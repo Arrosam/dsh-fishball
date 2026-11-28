@@ -79,18 +79,32 @@ export interface FishballQuestion {
 /**
  * Phase 2 (the user, 2026-11-28): a managed session's question or plan review handed to the user,
  * listed beside permission cards. It is an AskCard with these two fields more (permission cards
- * have neither). The frozen AskCard declaration is left untouched; `ui.asks.list()` returns these
- * too, and `ui.asks.answer` also takes their answers. The K3 `ui.d.ts` signature is not widened
- * yet: that is a frozen-contract change awaiting the user's decision.
+ * have neither), so a reader typed for AskCard keeps working; `ui.asks` (ui.d.ts) lists both, as
+ * the user approved widening K3 the same day.
  * - `kind`: `managed-question` or `plan-review`;
  * - `questions`: the questions still waiting for a row answer, in the row shape (`detail` is a
  *   plan review's plan). A question card's rows are collected and sent as one batch by the last row.
- * Answered as `{answers}` (a question's rows) or `{approve, feedback?}` (a plan review).
+ * Answered with a `ManagedAskAnswer`; its `choices` mean nothing for it.
  */
 export interface ManagedAskCard extends AskCard {
   readonly kind: 'managed-question' | 'plan-review'
   readonly questions: readonly (FishballQuestion & { readonly detail?: string })[]
 }
+
+/**
+ * A managed question card's row answers: one item per question answered now (a skip is an empty
+ * selection without custom text). Core keeps them until every question of the call has one, then
+ * sends the whole batch as Fishball's `question_answer`.
+ */
+export type ManagedQuestionAnswer = {
+  readonly answers: readonly { readonly id: string; readonly selected: readonly string[]; readonly custom?: string }[]
+}
+
+/** A plan review's answer: `approve: true` alone, or `approve: false` (keep planning) with optional feedback. */
+export type PlanReviewAnswer = { readonly approve: true } | { readonly approve: false; readonly feedback?: string }
+
+/** The answer a `ManagedAskCard` takes; an answer of another card kind's shape is refused `invalid-arguments`. */
+export type ManagedAskAnswer = ManagedQuestionAnswer | PlanReviewAnswer
 
 /** Pending questions from one manager-local batch; keeps the original card ID and common handle. */
 export interface FishballQuestionCard {
@@ -112,5 +126,5 @@ export interface FishballQuestionReply {
 /** Snapshot on the asks-only SSE route and the shared page stream's asks topic. */
 export interface AskCardFrame {
   readonly managerSessionId: string | null
-  readonly cards: readonly (AskCard | FishballQuestionCard)[]
+  readonly cards: readonly (AskCard | ManagedAskCard | FishballQuestionCard)[]
 }

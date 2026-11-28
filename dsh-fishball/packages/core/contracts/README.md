@@ -252,3 +252,12 @@ legacy full submission). A skip has no selection or custom text. Unanswered rows
 turn to finish. There is no connector RPC, remote offer, or target epoch for this flow. Target-bound
 permission cards and forwarded managed-session questions and plan reviews keep their existing paths.
 See [DESIGN](<../../../DESIGN.md#fishball-question-cards>).
+
+## Managed questions and plan reviews (phase 2, 2026-11-28)
+
+A managed session's question or plan review that Fishball hands to the user is a `ManagedAskCard`
+(`ask-card.d.ts`): an `AskCard` with `kind` (`managed-question` / `plan-review`) and its pending
+`questions`. `ui.asks` lists it beside permission cards and answers it with a `ManagedAskAnswer`
+(`{answers}` or `{approve, feedback?}`). The user approved widening K3 for it the same day;
+`AskCard` and `AskCardAnswer` are unchanged, so permission-card readers keep working. See
+[DESIGN](<../../../DESIGN.md#managed-session-questions-and-plan-reviews-in-the-pile-phase-2-2026-11-28>).

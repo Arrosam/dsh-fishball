@@ -20,7 +20,7 @@
  * F-LINK-SAVE); the seam adds no behaviour. Each `onChange` returns its disposer and calls its
  * listener after each change of the matching read, never with a token value.
  */
-import type { AskCard, AskCardAnswer } from './ask-card.js'
+import type { AskCard, AskCardAnswer, ManagedAskAnswer, ManagedAskCard } from './ask-card.js'
 import type { FishballTargets } from './targets.js'
 
 /** A listener's disposer. */
@@ -57,10 +57,13 @@ export interface FishballUi {
    * the card's own target (MULTI-0: by the card's opaque `handle`, never a raw `approvalId`; an
    * unknown handle answers `SEAM_TARGETS.refusal.unknownTarget`); a late answer on a card that is
    * not `open` changes nothing and answers the K1 refusal.
+   * Phase 2 (the user, 2026-11-28): the list also holds managed sessions' questions and plan
+   * reviews (`ManagedAskCard`, an AskCard with `kind` and `questions`), answered with a
+   * `ManagedAskAnswer`. Permission cards and their `AskCardAnswer` are unchanged.
    */
   readonly asks: {
-    list(): readonly AskCard[]
-    onChange(fn: (cards: readonly AskCard[]) => void): Dispose
-    answer(handle: string, answer: AskCardAnswer): Promise<UiResult>
+    list(): readonly (AskCard | ManagedAskCard)[]
+    onChange(fn: (cards: readonly (AskCard | ManagedAskCard)[]) => void): Dispose
+    answer(handle: string, answer: AskCardAnswer | ManagedAskAnswer): Promise<UiResult>
   }
 }
