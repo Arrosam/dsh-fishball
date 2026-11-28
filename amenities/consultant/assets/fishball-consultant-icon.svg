@@ -1,1 +1,18 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" role="img" aria-label="Fishball Consultant"><rect width="64" height="64" rx="15" fill="#281c39"/><path d="M13 17h38v26H32L19 51v-8h-6z" fill="#fff"/><path d="M21 25h22v4H21zm0 9h15v4H21z" fill="#ec0a6e"/></svg>
+<svg width="36" height="36" viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg">
+  <!-- fishball-consultant's package icon (ICON-SET): the badge is a lightbulb, a bulb over its base line (drawn for this repository on DSH's 16-unit grid; DSH's set has no bulb): the consultant's advisory second opinion. A bulb, not a speech bubble, so it stays apart from fishball-ui's bubble at 30 px.
+       ICON-SET shared look (copied, not imported: the Fishball side imports nothing of the DSH side):
+       FishMark from Arrosam/fishball (Surfaces.kt, f4a887d, MIT, same author) on an ink tile, and a
+       paper badge in an ink ring at the bottom right, in front of the fish. The colours are the
+       launcher's palette and live only in these assets: ink #101010, paper #F2F2EE, accent #EC0A6E.
+       The tile carries its own background, so one asset reads on DSH's light and dark themes (the
+       Plugins page shows it as an <img>, which currentColor and theme CSS never reach). -->
+  <rect width="24" height="24" rx="5" fill="#101010"/>
+  <path d="M7.4 16.6 L7.4 9.9 L11.3 5.6 L18.4 5.6 L18.4 12.7 L14.1 16.6 Z M7.4 16.6 L2.6 21.4 L7.4 21.4 Z" fill="#F2F2EE"/>
+  <path d="M14.6 7.4 h2 v2 h-2 Z" fill="#EC0A6E"/>
+  <circle cx="17.6" cy="17.6" r="6.2" fill="#101010"/>
+  <circle cx="17.6" cy="17.6" r="5" fill="#F2F2EE"/>
+  <g transform="translate(14.08 14.08) scale(0.44)" stroke="#101010" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" fill="none">
+    <path d="M5.75 11.25V10.4C4.4 9.6 3.5 8.15 3.5 6.5C3.5 4 5.5 2 8 2C10.5 2 12.5 4 12.5 6.5C12.5 8.15 11.6 9.6 10.25 10.4V11.25Z"/>
+    <path d="M6.25 14H9.75"/>
+  </g>
+</svg>
