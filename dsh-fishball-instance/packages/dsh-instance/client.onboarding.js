@@ -99,6 +99,12 @@ window.__ModuleLoader__.load({
       unsupported: 'unsupported',
       ready: 'ready',
     })
+    /**
+     * Watchdog states with nothing to configure in this step: its footer offers "Continue", not
+     * "Skip for now" (the user, 2026-11-28: skipping was the only way forward when Watchdog was
+     * not installed). `loading` is not one of them: it may still become `ready`.
+     */
+    const WATCHDOG_UNCONFIGURABLE = Object.freeze([WATCHDOG_STATE.missing, WATCHDOG_STATE.disabled, WATCHDOG_STATE.error, WATCHDOG_STATE.unsupported])
     const SEP = Object.freeze({ reason: ' — ', list: ', ' })
 
     const MODEL = Object.freeze({
@@ -279,6 +285,7 @@ window.__ModuleLoader__.load({
       back: 'Back',
       next: 'Next',
       skipStep: 'Skip for now',
+      continue: 'Continue',
       'step.fishball-model': 'Fishball Model',
       'step.watchdog': 'Watchdog',
       'step.memory': 'Memory & Context',
@@ -320,12 +327,12 @@ window.__ModuleLoader__.load({
       'watchdog.saved': 'Watchdog model saved.',
       'watchdog.saveFailed': 'Could not save the Watchdog model. Please try again.',
       'watchdog.missing': 'Watchdog (dsh-connector-watchdog) is not installed in this DSH.',
-      'watchdog.missingHint': 'You can continue without it now, or install dsh-connector-amenities from Plugins whenever you want Watchdog supervision.',
+      'watchdog.missingHint': 'Continue without it for now. To add it later, open Plugins in this DSH and install dsh-connector-amenities (it includes Watchdog), then choose its model in Plugins → dsh-connector-amenities.',
       'watchdog.notEnabled': 'Watchdog is installed, but currently disabled.',
-      'watchdog.notEnabledHint': 'Enable dsh-connector-amenities / dsh-connector-watchdog in Plugins to configure its model, or skip this step for now.',
+      'watchdog.notEnabledHint': 'Continue for now. To use it, enable dsh-connector-amenities / dsh-connector-watchdog in Plugins and choose its model there.',
       'watchdog.error': 'Watchdog encountered a loading error and is currently unavailable.',
-      'watchdog.errorHint': 'Check Watchdog\'s status in Plugins to resolve the issue, or skip this step and configure it later.',
-      'watchdog.schemaOld': 'The currently loaded Watchdog version does not expose a dedicated model setting yet. You can skip this step and configure it once updated.',
+      'watchdog.errorHint': 'Continue for now, and check Watchdog\'s status in Plugins to resolve the issue and configure it later.',
+      'watchdog.schemaOld': 'The currently loaded Watchdog version does not expose a dedicated model setting yet. Continue for now and configure it once updated.',
       'watchdog.openPlugins': 'Open Plugins',
       'memory.title': 'Add a memory or context plugin (recommended)',
       'memory.lead': 'Fishball has no built-in long-term memory. Installing a memory or long-context plugin helps Fishball remember your preferences, project context, and long-running work.',
@@ -341,7 +348,15 @@ window.__ModuleLoader__.load({
       'memory.loading': 'Checking installed Fishball plugins…',
       'memory.loadFailed': 'Could not check installed Fishball plugins right now.',
       'welcome.title': 'Welcome to Fishball',
-      'welcome.body': 'Everything is ready for you. Hand over any session whenever you want an extra pair of hands, and Fishball will keep watch, coordinate tasks, and nudge you only when it truly needs you.',
+      'welcome.body': '{lead} {handover}',
+      'welcome.ready': 'Everything is ready for you.',
+      'welcome.readyOptional': 'Fishball is ready. Optional: {items} — you can set them up later in Plugins.',
+      'welcome.notReady': 'Almost ready. Not set up yet: {items}.',
+      'welcome.handover': 'Hand over any session whenever you want an extra pair of hands, and Fishball will keep watch, coordinate tasks, and nudge you only when it truly needs you.',
+      'welcome.item.fishball': 'Fishball model',
+      'welcome.item.watchdog': 'Watchdog',
+      'welcome.item.memory': 'memory',
+      'welcome.itemSeparator': ', ',
       'welcome.start': 'Start using Fishball',
       'welcome.starting': 'Opening Fishball…',
       'welcome.summaryFishball': 'Fishball model',
@@ -358,6 +373,7 @@ window.__ModuleLoader__.load({
       back: '上一步',
       next: '下一步',
       skipStep: '暂不配置',
+      continue: '继续',
       'step.fishball-model': 'Fishball 模型',
       'step.watchdog': 'Watchdog 模型',
       'step.memory': '记忆与上下文',
@@ -399,12 +415,12 @@ window.__ModuleLoader__.load({
       'watchdog.saved': 'Watchdog 模型已保存。',
       'watchdog.saveFailed': '未能保存 Watchdog 模型，请重试。',
       'watchdog.missing': '当前 DSH 尚未安装 Watchdog（dsh-connector-watchdog）。',
-      'watchdog.missingHint': '你可以先跳过此步，之后需要自动巡查与权限审批时，在插件页安装 dsh-connector-amenities 即可。',
+      'watchdog.missingHint': '可以先继续。之后需要时，在当前 DSH 的插件页安装 dsh-connector-amenities（包含 Watchdog），再到“插件 → dsh-connector-amenities”中选择它的模型。',
       'watchdog.notEnabled': 'Watchdog 已安装，但当前未启用。',
-      'watchdog.notEnabledHint': '请在插件页启用 dsh-connector-amenities / dsh-connector-watchdog 后再配置模型，也可以先跳过此步。',
+      'watchdog.notEnabledHint': '可以先继续。需要时在插件页启用 dsh-connector-amenities / dsh-connector-watchdog，再在那里选择模型。',
       'watchdog.error': 'Watchdog 插件加载出错，当前不可用。',
-      'watchdog.errorHint': '请前往插件页查看并修复 Watchdog 错误，也可以先跳过此步稍后再配置。',
-      'watchdog.schemaOld': '当前加载的 Watchdog 版本尚未包含独立模型配置项。你可以先跳过此步，更新后再来配置。',
+      'watchdog.errorHint': '可以先继续，之后在插件页查看并修复 Watchdog 错误后再配置。',
+      'watchdog.schemaOld': '当前加载的 Watchdog 版本尚未包含独立模型配置项。可以先继续，更新后再来配置。',
       'watchdog.openPlugins': '打开插件页',
       'memory.title': '推荐配置记忆或上下文插件',
       'memory.lead': 'Fishball 本身不内置长期记忆。建议安装一个记忆或长上下文插件，帮助 Fishball 在跨会话与超长任务中记住偏好与项目背景。',
@@ -420,7 +436,15 @@ window.__ModuleLoader__.load({
       'memory.loading': '正在检查 Fishball 已安装的插件…',
       'memory.loadFailed': '暂时无法读取 Fishball 已安装的插件列表。',
       'welcome.title': '欢迎来到 Fishball',
-      'welcome.body': '一切都已为你准备妥当。随时把需要推进的会话交给 Fishball，它会默默帮你盯住进度、理顺任务，只在真正需要你拍板时轻轻提醒你。',
+      'welcome.body': '{lead}{handover}',
+      'welcome.ready': '一切都已为你准备妥当。',
+      'welcome.readyOptional': 'Fishball 已就绪。可选：{items}——之后可在插件页设置。',
+      'welcome.notReady': '即将就绪。尚未设置：{items}。',
+      'welcome.handover': '随时把需要推进的会话交给 Fishball，它会默默帮你盯住进度、理顺任务，只在真正需要你拍板时轻轻提醒你。',
+      'welcome.item.fishball': 'Fishball 模型',
+      'welcome.item.watchdog': 'Watchdog',
+      'welcome.item.memory': '记忆插件',
+      'welcome.itemSeparator': '、',
       'welcome.start': '开始使用 Fishball',
       'welcome.starting': '正在进入 Fishball…',
       'welcome.summaryFishball': 'Fishball 模型',
@@ -1036,12 +1060,29 @@ window.__ModuleLoader__.load({
             : h('p', { className: CLS.hint }, t('memory.skipNote')))
       }
 
+      /**
+       * The welcome's lead sentence, from what is actually set (the user, 2026-11-28: it said
+       * "Everything is ready" with two of three items unset). Watchdog and memory are optional, so
+       * with Fishball's model set the page is ready and names them as optional; without it, the
+       * page lists every unset item.
+       */
+      function welcomeLead({ fishballLabel, watchdogLabel, installedMemoryNames }) {
+        const unset = [
+          [fishballLabel === null, 'welcome.item.fishball'],
+          [watchdogLabel === null, 'welcome.item.watchdog'],
+          [installedMemoryNames.length === 0, 'welcome.item.memory'],
+        ].filter(([missing]) => missing).map(([, key]) => t(key))
+        const items = unset.join(t('welcome.itemSeparator'))
+        if (unset.length === 0) return t('welcome.ready')
+        return fishballLabel === null ? t('welcome.notReady', { items }) : t('welcome.readyOptional', { items })
+      }
+
       /** Page 4: Warm welcome screen with concise setup summary and Start CTA. */
       function WelcomeStep({ fishballLabel, watchdogLabel, installedMemoryNames }) {
         return h('div', { className: CLS.welcome, 'data-onboarding-welcome': true },
           h('div', { className: CLS.welcomeBadge, 'aria-hidden': true }, h(FishMark, { size: ICON_PX.welcome, smiling: true })),
           h('h2', { className: CLS.welcomeTitle }, t('welcome.title')),
-          h('p', { className: CLS.welcomeText }, t('welcome.body')),
+          h('p', { className: CLS.welcomeText }, t('welcome.body', { lead: welcomeLead({ fishballLabel, watchdogLabel, installedMemoryNames }), handover: t('welcome.handover') })),
           h('div', { className: CLS.summary },
             h('div', { className: CLS.summaryRow },
               h('span', { className: CLS.summaryKey }, t('welcome.summaryFishball')),
@@ -1208,6 +1249,11 @@ window.__ModuleLoader__.load({
               : h(WelcomeStep, { fishballLabel, watchdogLabel, installedMemoryNames })
 
         const lastStep = stepIndex === STEPS.length - 1
+        // Nothing to set here: "Continue" says moving on is the normal path, not a skip.
+        const nothingToSet = currentStep === STEP.watchdog && WATCHDOG_UNCONFIGURABLE.includes(watchdog.state)
+        const forward = stepHasValue ? { label: t('next'), primary: true }
+          : nothingToSet ? { label: t('continue'), primary: true }
+            : { label: t('skipStep'), primary: false }
 
         return h('section', { className: CLS.root, 'aria-label': portalTitle, 'data-fishball-onboarding': GATE.active, 'data-onboarding-step': currentStep },
           h(PortalHeader, {
@@ -1243,10 +1289,10 @@ window.__ModuleLoader__.load({
                         onClick: () => void finish(OUTCOME.completed),
                       }, finishing ? t('welcome.starting') : t('welcome.start'))
                       : h(Button, {
-                        type: 'button', size: 'sm', variant: stepHasValue ? 'primary' : 'outline',
+                        type: 'button', size: 'sm', variant: forward.primary ? 'primary' : 'outline',
                         'data-onboarding-next': true,
                         onClick: () => setStepIndex((index) => Math.min(STEPS.length - 1, index + 1)),
-                      }, stepHasValue ? t('next') : t('skipStep'))))))))
+                      }, forward.label)))))))
       }
 
       /**
