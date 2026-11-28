@@ -30,10 +30,12 @@ const controlsFor = (controls, info) => ({ ...controls,
 })
 
 class JudgeModelError extends Error {
-  constructor(code, cooldownMs) {
+  /** `field` names which check failed (a fixed word, never model text), for the judge view. */
+  constructor(code, cooldownMs, field) {
     super(code)
     this.code = code
     if (cooldownMs !== undefined) this.cooldownMs = cooldownMs
+    if (field !== undefined) this.field = field
   }
 }
 
@@ -90,12 +92,12 @@ function requestInput(input) {
 
 function checkUsage(usage, contextWindow) {
   const counts = [usage?.inputTokens, usage?.cacheReadTokens ?? 0, usage?.cacheWriteTokens ?? 0, usage?.outputTokens]
-  if (!counts.every(value => Number.isSafeInteger(value) && value >= 0)) throw new JudgeModelError(WHY.invalidOutput)
+  if (!counts.every(value => Number.isSafeInteger(value) && value >= 0)) throw new JudgeModelError(WHY.invalidOutput, undefined, MODEL.check.usage)
   const [input, read, write, output] = counts
   if (input + read + write > JUDGE_LIMIT.inputTokens || (contextWindow !== undefined && input + read + write + output > contextWindow)) {
     throw new JudgeModelError(WHY.inputBudget)
   }
-  if (output > JUDGE_LIMIT.outputTokens) throw new JudgeModelError(WHY.invalidOutput)
+  if (output > JUDGE_LIMIT.outputTokens) throw new JudgeModelError(WHY.invalidOutput, undefined, MODEL.check.outputTokens)
 }
 
 async function readText(call, options, signal) {
@@ -109,7 +111,7 @@ async function readText(call, options, signal) {
       case CHUNK.finish:
         finish = chunk.reason?.kind
         if (finish === FINISH.error || finish === FINISH.aborted) throw safeFailure(chunk.reason.failure, signal)
-        if (finish === FINISH.length || finish === FINISH.tools) throw new JudgeModelError(WHY.invalidOutput)
+        if (finish === FINISH.length || finish === FINISH.tools) throw new JudgeModelError(WHY.invalidOutput, undefined, MODEL.check.finish + finish)
         if (finish !== FINISH.stop) throw new JudgeModelError(WHY.modelFailed)
         break
       case CHUNK.usage:
@@ -136,13 +138,13 @@ async function readText(call, options, signal) {
         if (typeof next !== 'string') throw new JudgeModelError(WHY.invalidOutput)
         // DSH treats the finalized block as canonical, even if the adapter amended its deltas.
         bufferedBytes += Buffer.byteLength(next) - (type === CHUNK.end ? Buffer.byteLength(previous?.text ?? '') : 0)
-        if (bufferedBytes > OUTPUT_BYTE_LIMIT) throw new JudgeModelError(WHY.invalidOutput)
+        if (bufferedBytes > OUTPUT_BYTE_LIMIT) throw new JudgeModelError(WHY.invalidOutput, undefined, MODEL.check.bytes)
         blocks.set(index, { kind, text: type === CHUNK.end ? next : (previous?.text ?? '') + next,
           framed: previous?.framed, closed: type === CHUNK.end })
         break
       }
       default:
-        throw new JudgeModelError(WHY.invalidOutput)
+        throw new JudgeModelError(WHY.invalidOutput, undefined, MODEL.check.chunk + chunk?.type)
     }
   }
   if (finish !== FINISH.stop || [...blocks.values()].some(block => block.framed && !block.closed)) {

@@ -212,7 +212,9 @@ export function createAutomation({ ctx, store, model, gates, waitsElsewhere = ()
       let text
       try { text = await send() }
       catch (error) {
-        return settle(agent, turnKey, { outcome: RECEIPT.rejected, reason: error?.code ?? WHY.modelFailed, route }, error?.code === WHY.rateLimited ? PAUSE.quota : undefined)
+        const field = typeof error?.field === 'string' ? { field: error.field } : {}
+        if (error?.field) log.warn(LOG.judgeFailed, sessionId, (error.code ?? WHY.modelFailed) + ' at ' + error.field)
+        return settle(agent, turnKey, { outcome: RECEIPT.rejected, reason: error?.code ?? WHY.modelFailed, ...field, route }, error?.code === WHY.rateLimited ? PAUSE.quota : undefined)
       }
       // A human message after this turn's end (while the judge ran): the human wins, nothing applies.
       if (state.humanSeq !== own.humanSeq) return settle(agent, turnKey, { outcome: RECEIPT.rejected, reason: WHY.superseded, route }, PAUSE.human)

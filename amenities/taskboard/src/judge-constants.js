@@ -93,6 +93,8 @@ export const CONTINUATION_SOURCE = 'taskboard-continuation'
 /** Pinned-route view fields for the settings page. */
 export const MODEL = Object.freeze({
   reasoningOff: 'off', textInput: 'text', bytesPerToken: 128, timeoutError: 'TimeoutError',
+  /** Which port check refused a reply (shown as `last.field`; fixed words only). */
+  check: Object.freeze({ usage: 'usage', outputTokens: 'output-tokens', finish: 'finish:', bytes: 'output-bytes', chunk: 'chunk:' }),
   /** dsh-llm failure codes the port maps to its own reasons. */
   failure: Object.freeze({ timeout: 'TIMEOUT', contextWindow: 'CONTEXT_WINDOW_EXCEEDED', unavailable: Object.freeze(['NO_ADAPTER', 'UNKNOWN_MODEL', 'ACCOUNT_SIGN_IN_REQUIRED', 'MISSING_CREDENTIAL']) }),
 })
