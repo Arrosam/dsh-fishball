@@ -7,8 +7,10 @@ import { registerPackageCases } from './package/cases.mjs'
 import { registerEmbedLocaleCases } from './package/embed-locale-cases.mjs'
 import { registerFrameLayoutCases } from './package/frame-layout-cases.mjs'
 import { registerNavCases } from './package/nav-cases.mjs'
+import { registerUxPolishCases } from './package/ux-polish-cases.mjs'
 
 registerPackageCases()
 registerNavCases()
+registerUxPolishCases()
 registerEmbedLocaleCases()
 registerFrameLayoutCases()

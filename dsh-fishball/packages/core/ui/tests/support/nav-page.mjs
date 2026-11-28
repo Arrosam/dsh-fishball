@@ -141,14 +141,19 @@ function realShortcuts(page) {
  * - `translate` `(namespace, key) => word` for the page's locale seat (the default answers the key);
  * - `primitives` (GENTLE-TOOLS avatar) extra exports of the primitives module over the stand-ins
  *   (e.g. FISH_LOGO_PATH / FISH_LOGO_VIEWBOX, which the stand-ins do not carry);
- * - `prepare(page, ctx)` runs before the page client loads (startup services such as configForms).
+ * - `prepare(page, ctx)` runs before the page client loads (startup services such as configForms);
+ * - `session(method)` (UX-POLISH R3) answers the page's `/api/fishball/session` requests (GET, POST):
+ *   a Response or a promise of one (a pending promise holds the lookup); the default answers the manager.
+ *
+ * UX-POLISH R2: `ctx.uiConversation.userText.register(rule)` (DSH's UserText registry, dsh-client-ui-conversation
+ * contract/user-text.ts) records each rule in `log.userTextRules` as `{rule, disposed}`; its disposer marks it.
  *
  * MULTI-3 observation points: `log.registrations` (every `slots.register` options: name, id, key,
  * priority), `log.edits` (every shortcut edit operation), `log.toggles` (`layout.toggleSidebar`
  * calls), `styles()` (the text of every style rule or sheet the page mounted, through
  * `CSSStyleSheet` or a `<style>` element) and `html` (the `<html>` element's attributes).
  */
-export async function navPage(t, { lang = NAV_PAGE.langs[0], openFails = 0, holdConfig = false, failEdits = false, launcher = {}, width = NAV_PAGE.wideWidth, shell, translate, primitives: extraPrimitives = {}, prepare = () => {} } = {}) {
+export async function navPage(t, { lang = NAV_PAGE.langs[0], openFails = 0, holdConfig = false, failEdits = false, launcher = {}, width = NAV_PAGE.wideWidth, shell, translate, primitives: extraPrimitives = {}, prepare = () => {}, session } = {}) {
   // Host refs: a host element with a ref gets a stable stand-in element (React's commit does the
   // same), so a component that portals into another's element (the Settings launcher into the
   // nav's seat) can find it. `createPortal(node, container)` renders an `fbtest-portal` host node
@@ -164,13 +169,16 @@ export async function navPage(t, { lang = NAV_PAGE.langs[0], openFails = 0, hold
   }
   const shim = createReactShim({ stale() {}, hostRef })
   const { React } = shim
-  const log = { opens: [], panels: [], openSettings: 0, fetches: [], errors: [], registrations: [], edits: [], toggles: 0, conversationDefinitions: [] }
+  const log = { opens: [], panels: [], openSettings: 0, fetches: [], sessionRequests: [], errors: [], registrations: [], edits: [], toggles: 0, conversationDefinitions: [], userTextRules: [] }
   const page = createBrowserSandbox({
     lang, baseURI: NAV_PAGE.baseURI,
-    fetch: async (input) => {
-      const url = new URL(String(input), NAV_PAGE.baseURI)
+    fetch: async (input, init) => {
+      const url = new URL(String(input?.url ?? input), NAV_PAGE.baseURI)
       log.fetches.push(url.pathname)
       if (url.pathname !== NAV_PAGE.sessionRoute) return new Response('', { status: 404 })
+      const method = String(init?.method ?? input?.method ?? 'GET').toUpperCase()
+      log.sessionRequests.push(method)
+      if (session) return session(method)
       return new Response(JSON.stringify({ sessionId: NAV_PAGE.manager }), { status: 200, headers: { 'content-type': 'application/json' } })
     },
   })
@@ -281,6 +289,13 @@ export async function navPage(t, { lang = NAV_PAGE.langs[0], openFails = 0, hold
         register(definition) {
           const entry = { kind: definition?.kind, target: definition?.target, disposed: false }
           log.conversationDefinitions.push(entry)
+          return () => { entry.disposed = true }
+        },
+      },
+      userText: {
+        register(rule) {
+          const entry = { rule, disposed: false }
+          log.userTextRules.push(entry)
           return () => { entry.disposed = true }
         },
       },

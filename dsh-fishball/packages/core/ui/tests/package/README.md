@@ -54,6 +54,10 @@ rows live in core's `cordis.patch.yml`); UI-POLISH-F SPEC §1; PLAN-MULTI §6.4.
 | LOGO-FIX-3 wide sidebar (+ interrupt fade, retained collapse on the rail layout); LOGO-FIX 480px narrow bar | ST | The wide brand is visible and on the Tab path when open, never a bar action or a Tab stop when closed |
 | MULTI-SHEET-EP-01 / -EP-02 bar, sheet (rail layout); MULTI-DRAWER-DT-01 open drawer / mid width (drawer layout) | EP, DT | The expanded sheet leaves a 48px gutter; the rightbar stays in column 3; the drawer replaces the bar |
 | SHOT-TARGET-URL-EP-01 / -EP-02 | EP | The expanded target address keeps its full URL as text and title, wraps or ellipsizes without an orphan |
+| UXP-ANSWER-ST-01 registered → disposed / replaced page ([ux-polish-cases.mjs](<ux-polish-cases.mjs>)) | ST | One DSH user-text rule while the page runs; removed on dispose |
+| UXP-ANSWER-EP-01 hidden (5) / unchanged (15) | EP, BVA | A valid trailing `\n\nFishball question card answer: {cardId, answers[]}` is displayed as ""; anything else is unchanged (DSH's UserText reconciliation, as its contract states it) |
+| UXP-START-DT-01 (10 lookups × en/zh), UXP-START-ST-01 (3) | DT, ST | The first lookup shows `starting` ("Starting Fishball…" / "正在启动 Fishball…") with no Retry, also while POST is pending; a failure shows unavailable with Retry; success shows none |
+| UXP-TABLE-EP-01 rules; UXP-TABLE-BVA-01 control / 390px / 1280px (Chromium) | EP, BVA | Tables in a Fishball bubble get overflow-x auto without hover, scroll inside the bubble, the bubble stays in the column, no page overflow |
 
 ## Not here
 

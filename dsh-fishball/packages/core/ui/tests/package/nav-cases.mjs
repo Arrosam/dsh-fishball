@@ -35,19 +35,19 @@ const STATUSES = Object.freeze({
 /** Subtree of `node` (itself included). */
 const below = (node) => [node, ...(node.children ?? []).filter((c) => typeof c !== 'string').flatMap(below)]
 /** Every text node under `node`, trimmed, non-empty. */
-const texts = (node) => (typeof node === 'string' ? [node.trim()].filter(Boolean) : (node.children ?? []).flatMap(texts))
+export const texts = (node) => (typeof node === 'string' ? [node.trim()].filter(Boolean) : (node.children ?? []).flatMap(texts))
 /**
  * Re-baselined (MULTI-3 requirement F): Fishball's own tray (nav.fishball-page-navigation with
  * Fishball / Plugins) is removed; the Settings launcher, the status and Retry remain on the page,
  * wherever they are drawn, so they are looked up page-wide by their hooks.
  */
-const controls = (page) => page.nodes().filter((n) => n.tag === 'button' && n.props[NAV.hook] !== undefined)
-const control = (page, which) => controls(page).find((n) => n.props[NAV.hook] === which)
+export const controls = (page) => page.nodes().filter((n) => n.tag === 'button' && n.props[NAV.hook] !== undefined)
+export const control = (page, which) => controls(page).find((n) => n.props[NAV.hook] === which)
 const launcher = (page) => page.nodes().find((n) => n.tag === 'button' && String(n.props.className ?? '').split(' ').includes(NAV.launcherClass))
 /** The page's status items: the status by 'status', Retry by 'retry'. */
-const statusItems = (page) => page.nodes().flatMap((n) => (n.props[NAV.statusHook] !== undefined ? ['status'] : n.tag === 'button' && n.props[NAV.hook] === NAV.retry ? [NAV.retry] : []))
+export const statusItems = (page) => page.nodes().flatMap((n) => (n.props[NAV.statusHook] !== undefined ? ['status'] : n.tag === 'button' && n.props[NAV.hook] === NAV.retry ? [NAV.retry] : []))
 /** The status's accessible text: its own text, else its aria-label (a small status control). */
-const statusText = (node) => texts(node).join(' ') || node.props['aria-label'] || ''
+export const statusText = (node) => texts(node).join(' ') || node.props['aria-label'] || ''
 const tooltips = (page) => page.nodes().filter((n) => n.props.role === 'tooltip')
 
 /** One control is an icon button: one svg aria-hidden, no text node, the aria-label, a Tooltip with the same label. */

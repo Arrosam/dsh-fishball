@@ -147,11 +147,17 @@ window.__ModuleLoader__.load({
     const NAV = Object.freeze({ settings: 'settings', fishball: 'fishball', retry: 'retry' })
     /** Gate states: pending waits for real native events, never for a timer. */
     const GATE = Object.freeze({ pending: 'pending', protected: 'protected', failed: 'failed' })
-    /** The navigation status kinds (`data-fishball-nav-status`) and the DSH StateDot each shows. */
+    /**
+     * The navigation status kinds (`data-fishball-nav-status`), the DSH StateDot each shows and
+     * whether Retry stands beside it. `starting`: the page's first session lookup has not answered
+     * yet (the user, 2026-11-28: after "Start using Fishball" the page flashed "unavailable" with
+     * Retry while that lookup's POST was still creating the session), so nothing has failed.
+     */
     const NAV_STATUS = Object.freeze({
-      unavailable: Object.freeze({ kind: 'unavailable', dot: 'error' }),
-      failed: Object.freeze({ kind: 'failed', dot: 'error' }),
-      pending: Object.freeze({ kind: 'pending', dot: 'ongoing' }),
+      starting: Object.freeze({ kind: 'starting', dot: 'ongoing', retry: false }),
+      unavailable: Object.freeze({ kind: 'unavailable', dot: 'error', retry: true }),
+      failed: Object.freeze({ kind: 'failed', dot: 'error', retry: true }),
+      pending: Object.freeze({ kind: 'pending', dot: 'ongoing', retry: true }),
     })
     /**
      * Fishball's messages to the user (the user, 2026-11-21): on this page only what Fishball sends
@@ -180,6 +186,22 @@ window.__ModuleLoader__.load({
       // synthetic rows the same way (ui-chat CHAT_SYNTHETIC_SEQ_OFFSETS, at most ±0.9).
       anchorOffset: 0.01,
       labels: Object.freeze({ copy: 'copy', copied: 'copied', code: 'codeBlock.title', wrap: 'codeBlock.wrap', unwrap: 'codeBlock.unwrap', footnotes: 'markdown.footnotes' }),
+    })
+    /**
+     * The machine envelope at the end of a question-card answer (fishball-core src/asks/questions.js
+     * replyText; the user, 2026-11-28: the chat must show the readable summary, Fishball still gets
+     * {cardId, answers}). This classic module imports nothing of core, so `prefix` restates core's
+     * QUESTION_CARD.answerPrefix; change both together. A DSH user-text rule (ui-conversation
+     * `userText`, both SDKs) gives the blank line and the envelope an empty display, so the bubble
+     * shows only the summary while the message, its copy action and the model keep the full text.
+     * A rule sees only the text, so it hides only a trailing, parseable envelope: anything else,
+     * the user's own words included, is drawn as typed.
+     */
+    const ANSWER_ENVELOPE = Object.freeze({
+      id: 'fishball-page.answer-envelope', textNode: 'text', hiddenDisplay: '',
+      separator: '\n\n', prefix: 'Fishball question card answer: ',
+      // Before DSH's whitespace rules (trim 1000, collapse 1010), which can start on the same blank line.
+      order: 500,
     })
     /** The seat DSH draws around one message Node (ChatNodeSeat's `data-chat-flow-kind`, both SDKs). */
     const MESSAGE_ROW = `[data-chat-flow-kind="${MESSAGE.kind}"]`
@@ -272,8 +294,8 @@ window.__ModuleLoader__.load({
       passTypes: Object.freeze(['reload', 'traverse']), primaryButton: 0,
     })
     const TEXT = Object.freeze({
-      en: { back: 'Fishball', settings: 'Settings', unavailable: 'Fishball session unavailable', shortcuts: 'Fishball shortcut protection unavailable', pending: 'Preparing Fishball shortcut protection', retry: 'Retry' },
-      zh: { back: 'Fishball', settings: '设置', unavailable: 'Fishball 会话不可用', shortcuts: 'Fishball 快捷键保护不可用', pending: '正在准备 Fishball 快捷键保护', retry: '重试' },
+      en: { back: 'Fishball', settings: 'Settings', starting: 'Starting Fishball…', unavailable: 'Fishball session unavailable', shortcuts: 'Fishball shortcut protection unavailable', pending: 'Preparing Fishball shortcut protection', retry: 'Retry' },
+      zh: { back: 'Fishball', settings: '设置', starting: '正在启动 Fishball…', unavailable: 'Fishball 会话不可用', shortcuts: 'Fishball 快捷键保护不可用', pending: '正在准备 Fishball 快捷键保护', retry: '重试' },
     })
 
     /**
@@ -398,7 +420,11 @@ window.__ModuleLoader__.load({
         `${root}:not(${deepseek}) ${avatarOf}{background:${fishEye} center/contain no-repeat ${fish.bodyColor};${masked(fishBody)}}`,
         `${root}${deepseek} ${avatarOf}{background:${AVATAR.deepseekColor};${masked(deepseekMark)}}`,
         `${root} ${message}>[data-slot="conversation.chat.node"]>*{padding:8px 14px;border-radius:var(--dsw-radius-xs) var(--dsw-radius-xl) var(--dsw-radius-xl) var(--dsw-radius-xl);background:var(--dsw-alias-bg-module-platform);box-shadow:inset 0 0 0 .5px var(--dsw-alias-border-l2);min-width:0}`,
-        `${root} ${PAGE.main} .md-table-wide{width:auto;max-width:100%;margin-left:0;padding-left:0}`,
+        // Tables stay inside the bubble and scroll there (the user, 2026-11-28: wide tables were cut
+        // off at the bubble's edge). DSH's wide-table wrapper (`.md-table-wide`) breaks out of the
+        // column and, on hover-capable pointers, scrolls only while hovered (overflow-x hidden
+        // otherwise), which hides the clipped columns; here it keeps to the bubble and always scrolls.
+        `${root} ${PAGE.main} .md-table-wide{width:auto;max-width:100%;margin-left:0;padding-left:0;padding-bottom:0;overflow-x:auto}`,
       ]
       for (const rule of rules) sheet.insertRule(rule, sheet.cssRules.length)
       document.adoptedStyleSheets = [...document.adoptedStyleSheets, sheet]
@@ -727,6 +753,27 @@ window.__ModuleLoader__.load({
       }
     }
 
+    /** Whether `json` is a card answer's envelope body: an object with a string cardId and an answers array. */
+    function isAnswerEnvelope(json) {
+      try {
+        const value = JSON.parse(json)
+        return typeof value?.cardId === 'string' && Array.isArray(value.answers)
+      } catch { return false }
+    }
+
+    /** The user-text rule that hides a trailing answer envelope (ANSWER_ENVELOPE). */
+    const answerEnvelopeRule = Object.freeze({
+      id: ANSWER_ENVELOPE.id,
+      order: ANSWER_ENVELOPE.order,
+      match(text, from) {
+        const start = text.lastIndexOf(ANSWER_ENVELOPE.separator + ANSWER_ENVELOPE.prefix)
+        if (start < from) return undefined
+        const body = text.slice(start + ANSWER_ENVELOPE.separator.length + ANSWER_ENVELOPE.prefix.length)
+        if (!isAnswerEnvelope(body)) return undefined
+        return { id: ANSWER_ENVELOPE.textNode, start, end: text.length, data: { text: text.slice(start), display: ANSWER_ENVELOPE.hiddenDisplay } }
+      },
+    })
+
     /** The validated fragment continuation; an absent or unlisted value is null. */
     function readContinuation() {
       // The fragment body is a query string (`view=settings&lang=zh`); URL parses it as one.
@@ -973,6 +1020,9 @@ window.__ModuleLoader__.load({
       // openSession can reject while the manager is on screen; that rejection is not shown.
       const lookupFailed = createCell(false)
       const selectFailed = createCell(false)
+      // Whether any lookup has answered (either way). Until then a null manager means "not known
+      // yet", not "unavailable": the page-open lookup can be mid-POST, creating the session.
+      const answered = createCell(false)
       const shows = target => source.getSnapshot().key === target
       /**
        * openSession throws `unknown session` for an id the session list does not carry yet
@@ -1030,9 +1080,10 @@ window.__ModuleLoader__.load({
           // child's origin; only then may the child's shortcut preferences be written.
           shortcuts.start()
           manager.set(value)
+          answered.set(true)
           mark()
         }, () => {
-          if (!disposed) { lookupFailed.set(true); manager.set(null); mark() }
+          if (!disposed) { lookupFailed.set(true); manager.set(null); answered.set(true); mark() }
         }).finally(() => { lookup = null })
         return lookup
       }
@@ -1047,6 +1098,7 @@ window.__ModuleLoader__.load({
       return {
         lookupFailed,
         selectFailed,
+        answered,
         retry() {
           shortcuts.retry()
           // Re-arm the selection only after the lookup answered, so it uses that answer, never
@@ -1061,6 +1113,7 @@ window.__ModuleLoader__.load({
           window.removeEventListener(PAGE.reread, reread)
           lookupFailed.clear()
           selectFailed.clear()
+          answered.clear()
           document.documentElement.removeAttribute(PAGE.ready)
         },
       }
@@ -1092,10 +1145,12 @@ window.__ModuleLoader__.load({
     const Empty = () => null
     /**
      * The navigation status (`NAV_STATUS` kind and dot, and its text), or null when the page is
-     * protected and needs none. Session trouble outranks the shortcut gate; a known manager behind a
+     * protected and needs none. A first lookup still in flight outranks everything (nothing has
+     * failed yet); then session trouble outranks the shortcut gate; a known manager behind a
      * pending gate is shown as pending, never as a blank page.
      */
-    function navStatus(text, { unavailable, gate }) {
+    function navStatus(text, { starting, unavailable, gate }) {
+      if (starting) return { ...NAV_STATUS.starting, text: text.starting }
       if (unavailable) return { ...NAV_STATUS.unavailable, text: text.unavailable }
       if (gate === GATE.failed) return { ...NAV_STATUS.failed, text: text.shortcuts }
       if (gate === GATE.pending) return { ...NAV_STATUS.pending, text: text.pending }
@@ -1181,6 +1236,7 @@ window.__ModuleLoader__.load({
         own(ctx.uiConversation.events.register(messageDefinition()))
         own(ctx.slots.inject(MESSAGE.slot, () => ctx.slots.register({ name: MESSAGE.slot, key: MESSAGE.kind, locale: MESSAGE.locale }, MessageNodeView)))
         own(mountReplyFold())
+        own(ctx.uiConversation.userText.register(answerEnvelopeRule))
         document.documentElement.setAttribute(PAGE.root, '')
         own(() => document.documentElement.removeAttribute(PAGE.root))
         const manager = createCell(null)
@@ -1221,9 +1277,10 @@ window.__ModuleLoader__.load({
           const lookupFailed = useCell(session.lookupFailed)
           const selectFailed = useCell(session.selectFailed)
           const assigned = useCell(manager)
+          const answered = useCell(session.answered)
           const state = useCell(gate)
           const narrow = useNarrow()
-          const status = navStatus(text, { unavailable: lookupFailed || selectFailed || assigned === null, gate: state })
+          const status = navStatus(text, { starting: !answered, unavailable: lookupFailed || selectFailed || assigned === null, gate: state })
           return h('div', { className: PAGE.css.footer, 'data-wide': wide ? '' : undefined },
             h(PageControl, { wide, kind: NAV.fishball, label: text.back, Icon: FishLogo, onClick: () => session.back() }),
             status === null ? null : h(React.Fragment, null,
@@ -1233,7 +1290,7 @@ window.__ModuleLoader__.load({
               h(Tooltip, { ...(narrow ? PAGE.tooltip.bar : PAGE.tooltip.rail), label: status.text, disabled: wide },
                 h('span', { className: PAGE.css.status, role: 'status', [PAGE.statusKind]: status.kind },
                   h(StateDot, { state: status.dot }), h('span', { className: wide ? undefined : PAGE.css.hidden }, status.text))),
-              h(PageControl, { wide, kind: NAV.retry, label: text.retry, Icon: IconRefreshOutlineRegular, onClick: () => session.retry() })))
+              status.retry ? h(PageControl, { wide, kind: NAV.retry, label: text.retry, Icon: IconRefreshOutlineRegular, onClick: () => session.retry() }) : null))
         }
         // Consume the native launcher owner callback instead of inventing a global settings API: the
         // launcher draws in DSH's own settings seat in the sidebar's foot (wide row, rail, rc.1

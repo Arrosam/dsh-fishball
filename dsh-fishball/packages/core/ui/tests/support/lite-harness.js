@@ -525,7 +525,11 @@
         slots, layout, uiWorkspace, locale, configForms: { get: (ns) => ns === 'locale' ? localeForm : undefined },
         uiSession: { adapter: { current } },
         // MSG-USER: DSH's dsh-client-ui-conversation service, recorded no-op (the page now requires it).
-        uiConversation: { events: { register(definition) { (api.conversationDefinitions ??= []).push(definition?.kind); return () => {} } } },
+        uiConversation: {
+          events: { register(definition) { (api.conversationDefinitions ??= []).push(definition?.kind); return () => {} } },
+          // UX-POLISH R2: DSH's UserText registry (dsh-client-ui-conversation, every supported SDK), recorded no-op.
+          userText: { register(rule) { (api.userTextRules ??= []).push(rule?.id); return () => {} } },
+        },
         sessions: recorder('sessions', { list, async archive() {}, async fork() {}, async create() {} }),
         shortcuts: api.facade.shortcuts,
       }
