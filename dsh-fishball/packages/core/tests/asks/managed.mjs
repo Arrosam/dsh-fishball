@@ -20,13 +20,17 @@
  * - DT MANAGED-DT-02: answer shape × card kind → sent or invalid-arguments;
  * - ST MANAGED-ST-02: a filed card closed by settlement, retirement or Fishball's own answer;
  * - MANAGED-UC-01: two concurrent answers; MANAGED-ROUTE-01: the answer route's two new bodies.
+ * Added after review (R11–R13):
+ * - DT MANAGED-DT-03: the final batch send's refusal code → collected answers cleared or kept;
+ * - DT MANAGED-DT-04: turn-end hand-off answered expired × approvals_list result → filed or not;
+ * - EP MANAGED-EP-03: the legacy ask_user tool × offer type → unknown-offer or filed.
  */
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { caseName } from 'fishball-test-helpers/cases'
-import { APPROVAL_DECISION, PLAN_REVIEW } from 'fishball-test-helpers/connector-contract/mcp-schema'
-import { CODE, EVENT_TYPE, K3, ROUTE, TOOL, WAIT } from './constants.mjs'
-import { askEvent, request, retirementOf, routesFor, settlementOf, turns, worldFor } from './world.mjs'
+import { APPROVAL_DECISION, PLAN_REVIEW, REFUSAL } from 'fishball-test-helpers/connector-contract/mcp-schema'
+import { ASK_TOOL, CODE, EVENT_TYPE, K3, ROUTE, TOOL, WAIT } from './constants.mjs'
+import { askEvent, offerOf, request, retirementOf, routesFor, settlementOf, turns, worldFor } from './world.mjs'
 import { SOURCE, askHandle } from '../support/targets-oracle.mjs'
 
 const T = { timeout: WAIT.testMs }
@@ -40,7 +44,15 @@ const M = Object.freeze({
   id: Object.freeze({
     ep01: 'MANAGED-EP-01', ep02: 'MANAGED-EP-02', dt01: 'MANAGED-DT-01', dt02: 'MANAGED-DT-02',
     st01: 'MANAGED-ST-01', st02: 'MANAGED-ST-02', bva01: 'MANAGED-BVA-01', uc01: 'MANAGED-UC-01', route: 'MANAGED-ROUTE-01',
+    dt03: 'MANAGED-DT-03', dt04: 'MANAGED-DT-04', ep03: 'MANAGED-EP-03',
   }),
+  /** R11: final-send refusals that clear the collected answers, and those that keep them. */
+  clearing: Object.freeze([REFUSAL.limitExceeded, REFUSAL.badAnswer]),
+  keeping: Object.freeze([CODE.disconnected, CODE.operationFailed]),
+  /** R12: an approvals_list refusal and a thrown transport failure (fixture). */
+  listRefusal: REFUSAL.unavailable,
+  listFault: 'fbtest: approvals_list transport fault',
+  otherOffer: 'fbtest-other.r1',
   /** R4: the card kinds by offer type. */
   kindOf: Object.freeze({ [EVENT_TYPE.question]: 'managed-question', [EVENT_TYPE.planReview]: 'plan-review' }),
   types: Object.freeze([EVENT_TYPE.question, EVENT_TYPE.planReview]),
@@ -66,6 +78,7 @@ const M = Object.freeze({
   /** Marks a descriptor without `questions` (an `undefined` argument would take the default). */
   absent: Symbol('questions absent'),
   notOpen: 'the card is still listed open',
+  notListedOpen: 'the card is not listed open',
 })
 
 const Q = Object.freeze({
@@ -414,4 +427,79 @@ export function registerManagedQuestionCases() {
       assert.deepEqual(questionCalls(w), [expected(event)])
     })
   }
+
+  // ============================================================== R11: final-send refusal × collected answers (DT)
+  for (const code of [...M.clearing, ...M.keeping]) {
+    const cleared = M.clearing.includes(code)
+    row(M.id.dt03, `multi × ${code}`, `a two-question card, one collected, final send refused ${code} → the card stays open and ${cleared ? 'every question is listed again (collected answers cleared)' : 'only the last question is listed (collected answer kept)'}`, async (t) => {
+      const w = await worldFor(t)
+      const event = await filedCard(w, EVENT_TYPE.question, [Q.single, Q.free])
+      const free = pick(M.qid.free, [], M.text.custom)
+      const single = pick(M.qid.single, [M.labels.yes])
+      assert.deepEqual(await answerRows(w, event, free), OK)
+      w.link.answers.push(refused(code))
+      const answered = await answerRows(w, event, single)
+      assert.equal(answered.ok, false, json(answered))
+      assert.ok(isOpen(w, event), M.notListedOpen)
+      assert.deepEqual(pendingIds(w, event), cleared ? [M.qid.single, M.qid.free] : [M.qid.single])
+      // The next state: cleared → both must be answered again; kept → the last alone sends the whole batch.
+      if (cleared) assert.deepEqual(await answerRows(w, event, free), OK, 'a cleared answer could not be given again')
+      assert.deepEqual(await answerRows(w, event, single), OK)
+      assert.deepEqual(questionCalls(w), [{ ...callOf(event), answers: [single, free] }, { ...callOf(event), answers: [single, free] }])
+      assert.equal(isOpen(w, event), false, M.notOpen)
+    })
+  }
+  row(M.id.dt03, `single × ${M.clearing[0]}`, `a single-question card whose send is refused ${M.clearing[0]} stays open with its one question; a new answer sends again`, async (t) => {
+    const w = await worldFor(t)
+    const event = await filedCard(w)
+    w.link.answers.push(refused(M.clearing[0]))
+    assert.equal((await answerRows(w, event, pick(M.qid.single, [M.labels.yes]))).ok, false)
+    assert.ok(isOpen(w, event))
+    assert.deepEqual(pendingIds(w, event), [M.qid.single])
+    assert.deepEqual(await answerRows(w, event, pick(M.qid.single, [M.labels.no])), OK)
+    assert.equal(questionCalls(w).length, 2)
+  })
+
+  // ============================================================== R12: expired hand-off × approvals_list (DT)
+  for (const type of M.types) {
+    for (const [rule, listed, filed] of [
+      ['listed with its offerId', (e) => ({ ok: true, approvals: [structuredClone(e.payload)] }), true],
+      ['listed under another offerId', (e) => ({ ok: true, approvals: [{ ...structuredClone(e.payload), offerId: M.otherOffer }] }), false],
+      ['empty list', () => ({ ok: true, approvals: [] }), false],
+      ['approvals_list refused', () => refused(M.listRefusal), false],
+      ['approvals_list throws', () => ({ reject: new Error(M.listFault) }), false],
+    ]) {
+      row(M.id.dt04, `${type} × ${rule}`, `turn-end hand-off of a ${type} answered expired → approvals_list {sessionId}; ${rule} → ${filed ? 'filed anyway' : 'no card'}`, async (t) => {
+        const w = await worldFor(t)
+        const event = managedEvent(type)
+        await w.poll(event)
+        w.link.approvals.set(event.sourceSessionId, listed(event))
+        w.link.answers.push(refused(CODE.expired))
+        await endTurn(w, event)
+        assert.deepEqual(questionCalls(w), [{ ...callOf(event), toUser: true }])
+        assert.deepEqual(w.link.listed(), [{ sessionId: event.sourceSessionId }])
+        assert.equal(isOpen(w, event), filed, json(w.service.list()))
+      })
+    }
+  }
+
+  // ============================================================== R13: the legacy ask_user tool (EP)
+  for (const type of M.types) {
+    row(M.id.ep03, type, `ask_user({offer_id}) for a polled ${type} → unknown-offer; nothing filed or sent`, async (t) => {
+      const w = await worldFor(t)
+      const event = managedEvent(type)
+      await w.poll(event)
+      assert.deepEqual(await w.tool.execute({ [ASK_TOOL.arg]: offerOf(event) }), refused(CODE.unknownOffer))
+      assert.deepEqual(w.service.list(), [])
+      assert.deepEqual(questionCalls(w), [])
+    })
+  }
+  row(M.id.ep03, EVENT_TYPE.permission, 'ask_user({offer_id}) for a polled permission beside a managed question → the permission is filed; the question is not', async (t) => {
+    const w = await worldFor(t)
+    const question = managedEvent()
+    const permission = askEvent({ type: EVENT_TYPE.permission })
+    await w.poll(question, permission)
+    assert.equal((await w.tool.execute({ [ASK_TOOL.arg]: offerOf(permission) }))?.ok, true)
+    assert.deepEqual(w.service.list().map((c) => c.handle), [handleOf(permission)])
+  })
 }
