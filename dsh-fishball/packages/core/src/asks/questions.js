@@ -7,7 +7,7 @@ import { codeOf } from '../events/diagnostics.js'
 import { emitIsolated, subscribe } from '../link/listeners.js'
 import { renderJson } from '../tool-output.js'
 import { ASK_LOG, ASK_TOOL, ASK_TOOL_DEFINITION, CARD_STATE, QUESTION_CARD as Q } from './constants.js'
-import { answersOf, isSkip, questionsOf, questionSchema, QUESTION_PARAMETERS, WITHDRAW_PARAMETERS, withdrawalOf } from './question-shape.js'
+import { answersOf, isSkip, questionProblems, questionsOf, questionSchema, QUESTION_PARAMETERS, WITHDRAW_PARAMETERS, withdrawalOf } from './question-shape.js'
 
 const { refusal: REFUSAL } = MCP
 const refusal = (code) => ({ ok: false, code })
@@ -20,9 +20,23 @@ export async function openQuestionCards(ctx, { defineDomain, domainTable }) {
   return { table: domain.table(Q.table), close: () => domain.close() }
 }
 
-function replyText(cardId, answers) {
-  return Q.answerPrefix + JSON.stringify({ cardId, answers })
+/**
+ * The answer message Fishball receives (the user, 2026-11-28: what the user sees in the chat must
+ * be readable; Fishball keeps its structured data). One summary line per answered question, then
+ * the unchanged envelope as the last line: the model reads {cardId, answers} from it as before,
+ * and fishball-page hides it from the bubble (client.js ANSWER_ENVELOPE, which restates the prefix).
+ * Built from the card's own questions, so a retry or a recovery sends the identical text.
+ */
+function replyText({ cardId, questions }, answers) {
+  const textOf = new Map(questions.map(({ id, question }) => [id, question]))
+  const summary = answers.map((answer) => (isSkip(answer)
+    ? Q.answerSummary.skipped(textOf.get(answer.id))
+    : Q.answerSummary.answered(textOf.get(answer.id), [...answer.selected, ...(answer.custom ? [answer.custom] : [])].join(Q.answerSummary.choiceSeparator))))
+  return [...summary, '', Q.answerPrefix + JSON.stringify({ cardId, answers })].join(Q.answerSummary.lineBreak)
 }
+
+/** ask_user's refusal: every problem by path, then a call that would be accepted. */
+const invalidText = (problems) => `${Q.invalid.lead} ${problems.join(Q.invalid.separator)}.${Q.invalid.example}${JSON.stringify(Q.invalid.exampleCall)}`
 
 const textBlock = (text) => ({ type: 'text', text })
 
@@ -104,7 +118,7 @@ export function createQuestionCards({ table, resolveAgent, ownsSession, flush, w
         if (steered === undefined) await live.followup(wake)
         else await live.steer(wake)
       } else if (pending === undefined && !tried.has(messageId)) {
-        await live.followup(freezeMessage({ id: messageId, role: 'user', source: Q.replySource, content: [textBlock(replyText(cardId, answers))] }))
+        await live.followup(freezeMessage({ id: messageId, role: 'user', source: Q.replySource, content: [textBlock(replyText(record, answers))] }))
       }
       tried.add(messageId)
     }
@@ -139,7 +153,7 @@ export function createQuestionCards({ table, resolveAgent, ownsSession, flush, w
       if (live?.id !== record.sessionId) return refusal(REFUSAL.expired)
       if (retry !== undefined) return deliver(record, retry, live, true)
       // Persist each reply's identity and claim its question IDs in the same write, before enqueue.
-      const { id: messageId } = createUserMessage({ source: Q.replySource, content: [textBlock(replyText(cardId, answers))] })
+      const { id: messageId } = createUserMessage({ source: Q.replySource, content: [textBlock(replyText(record, answers))] })
       const reply = { messageId, answers }
       const answered = { ...record, answeredIds, outbox: [...outbox, reply], skippedIds: skippedIds({ ...record, outbox: [reply] }) }
       await table.put(cardId, answered)
@@ -193,8 +207,10 @@ export function createQuestionCards({ table, resolveAgent, ownsSession, flush, w
       parameters: QUESTION_PARAMETERS,
       output: { schema: ASK_TOOL_DEFINITION.schema, render: renderJson },
       async execute(input) {
-        const questions = questionsOf(input?.questions)
-        if (questions === undefined) throw new TypeError(Q.invalidQuestions)
+        // A raw definition gets no validation from DSH (constants.js ASK_TOOL_DEFINITION).
+        const problems = questionProblems(input?.questions)
+        if (problems.length > 0) throw new TypeError(invalidText(problems))
+        const questions = questionsOf(input.questions)
         const result = await run(async () => {
           if (!ownsSession(sessionId)) return refusal(REFUSAL.expired)
           const cardId = Q.idPrefix + randomUUID()

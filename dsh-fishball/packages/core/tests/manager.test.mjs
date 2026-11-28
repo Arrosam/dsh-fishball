@@ -6,5 +6,7 @@ import { registerManagerCases } from './manager/cases.mjs'
 
 import './manager/ptc.mjs'
 import './manager/question-cards.mjs'
+import { registerQuestionValidationCases } from './manager/question-validation.mjs'
 
 registerManagerCases()
+registerQuestionValidationCases()

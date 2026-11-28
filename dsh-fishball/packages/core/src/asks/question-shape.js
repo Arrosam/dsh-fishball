@@ -19,16 +19,57 @@ const optional = (value, valid) => value === undefined || valid(value)
 const isBoolean = (value) => typeof value === 'boolean'
 const unique = (values) => new Set(values).size === values.length
 
-function validOptions(options) {
-  return Array.isArray(options) && options.every((item) => isRecord(item) && nonBlank(item.label) && optional(item.description, isString))
-    && unique(options.map(({ label }) => label))
+const RULE = QUESTION_CARD.invalid.rule
+const at = (path, rule) => path + QUESTION_CARD.invalid.pathSeparator + rule
+/** Each later repeat of a value: [index, index of its first use]. */
+function repeats(values) {
+  const first = new Map()
+  return values.flatMap((value, index) => {
+    if (!isString(value)) return []
+    if (!first.has(value)) { first.set(value, index); return [] }
+    return [[index, first.get(value)]]
+  })
+}
+
+function optionProblems(path, options) {
+  if (!Array.isArray(options)) return [at(path, RULE.options)]
+  const problems = options.flatMap((item, index) => {
+    const here = `${path}[${index}]`
+    if (isString(item)) return [at(here, RULE.bareOption)]
+    if (!isRecord(item)) return [at(here, RULE.option)]
+    return [
+      ...(nonBlank(item.label) ? [] : [at(`${here}.label`, RULE.text)]),
+      ...(optional(item.description, isString) ? [] : [at(`${here}.description`, RULE.optionalText)]),
+    ]
+  })
+  const labels = options.map((item) => (isRecord(item) && nonBlank(item.label) ? item.label : undefined))
+  return [...problems, ...repeats(labels).map(([index, first]) => at(`${path}[${index}].label`, RULE.distinctLabel(first)))]
+}
+
+/**
+ * Every problem of an ask_user `questions` argument, each "<path>: <rule>" in the call's own field
+ * names (e.g. "questions[1].options[0].label: required, a non-empty string"): each question's
+ * fields in order, then repeated ids; empty when valid. Unknown extra fields stay allowed and are dropped by questionsOf.
+ */
+export function questionProblems(questions, path = QUESTION_CARD.invalid.field) {
+  if (!Array.isArray(questions) || questions.length === 0) return [at(path, RULE.questions)]
+  const problems = questions.flatMap((item, index) => {
+    const here = `${path}[${index}]`
+    if (!isRecord(item)) return [at(here, RULE.question)]
+    return [
+      ...(nonBlank(item.id) ? [] : [at(`${here}.id`, RULE.text)]),
+      ...(nonBlank(item.question) ? [] : [at(`${here}.question`, RULE.text)]),
+      ...(optional(item.header, isString) ? [] : [at(`${here}.header`, RULE.optionalText)]),
+      ...(item.options === undefined ? [] : optionProblems(`${here}.options`, item.options)),
+      ...(optional(item.multi_select, isBoolean) ? [] : [at(`${here}.multi_select`, RULE.flag)]),
+    ]
+  })
+  const ids = questions.map((item) => (isRecord(item) && nonBlank(item.id) ? item.id : undefined))
+  return [...problems, ...repeats(ids).map(([index, first]) => at(`${path}[${index}].id`, RULE.distinctId(first)))]
 }
 
 export function questionsOf(questions) {
-  if (!Array.isArray(questions) || questions.length === 0 || !questions.every((item) => isRecord(item)
-    && nonBlank(item.id) && nonBlank(item.question) && optional(item.header, isString)
-    && optional(item.options, validOptions) && optional(item.multi_select, isBoolean))) return undefined
-  if (!unique(questions.map(({ id }) => id))) return undefined
+  if (questionProblems(questions).length > 0) return undefined
   return questions.map(({ id, header, question, options, multi_select }) => ({
     id, question,
     ...(header === undefined ? {} : { header }),

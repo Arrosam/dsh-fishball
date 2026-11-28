@@ -36,8 +36,40 @@ export const QUESTION_CARD = Object.freeze({
   singleAnswer: 1,
   description: 'Show one row per question in Fishball and return a shared cardId immediately. Do not wait or poll; each answer arrives later as its own user message with that cardId and the answered question ID.',
   answerPrefix: 'Fishball question card answer: ',
+  /** The readable lines above the envelope (questions.js replyText): "Answered: 测试 1 → 能看到". */
+  answerSummary: Object.freeze({
+    answered: (question, answer) => `Answered: ${question} → ${answer}`,
+    skipped: (question) => `Skipped: ${question}`,
+    choiceSeparator: ', ',
+    lineBreak: '\n',
+  }),
   answerUnavailable: 'Fishball question answer could not be durably queued',
-  invalidQuestions: 'Provide a nonempty list of questions with distinct IDs and valid options.',
+  /**
+   * ask_user's refusal of malformed arguments (the user, 2026-11-28: name the exact field and the
+   * rule, and show a valid call; the onboarding lab's model needed three tries on the old generic
+   * text). `questionsOf` reports every problem as "<path>: <rule>"; this frames them.
+   */
+  invalid: Object.freeze({
+    lead: 'ask_user: invalid arguments.',
+    /** The argument's own name, the root of every reported path. */
+    field: 'questions',
+    separator: '; ',
+    pathSeparator: ': ',
+    example: ' Example of a valid call: ',
+    exampleCall: Object.freeze({ questions: [{ id: 'q1', question: 'Which colour should the button be?', header: 'Colour', options: [{ label: 'Red', description: 'Warm accent' }, { label: 'Blue' }] }] }),
+    rule: Object.freeze({
+      questions: 'required, a non-empty array of question objects',
+      question: 'must be an object {id, question, header?, options?, multi_select?}',
+      text: 'required, a non-empty string',
+      distinctId: (index) => `must be distinct; already used by questions[${index}].id`,
+      optionalText: 'must be a string when given',
+      options: 'must be an array of option objects when given',
+      bareOption: 'must be an object {label, description?}, not a bare string',
+      option: 'must be an object {label, description?}',
+      distinctLabel: (index) => `must be distinct within the question; already used by options[${index}].label`,
+      flag: 'must be true or false when given',
+    }),
+  }),
   fileUnavailable: 'Fishball question card could not be saved',
   malformed: 'fishball-core: malformed local question card',
   /** ask_user_withdraw (the user, 2026-11-28: "允许fishball移除掉提问卡内的问题"). */

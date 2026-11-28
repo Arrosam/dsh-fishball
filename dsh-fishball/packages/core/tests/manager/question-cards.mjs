@@ -16,6 +16,8 @@ const HOST = Object.freeze({
   callBudget: 3_000, get: 'GET', post: 'POST', userMessage: 'user/message', user: 'user',
   carrierDescription: 'Open a question card without waiting', namespace: 'tools',
   answerPrefix: 'Fishball question card answer: ',
+  /** R2 (the lead, 2026-11-29): a readable summary, a blank line, then the unchanged envelope as the last line. */
+  summary: Object.freeze({ answered: 'Answered: ', skipped: 'Skipped: ', arrow: ' → ', join: ', ', blank: '\n\n', line: '\n' }),
   model: { provider: 'question-card-fixture', model: 'scripted' }, reply: 'Answer received.',
 })
 const LONG = Object.freeze({
@@ -31,10 +33,10 @@ const WITHDRAW = Object.freeze({
   ownOnly: /\bonly\b[^.]*\b(?:own|Fishball['’]s)\b[^.]*\bquestion cards?\b/i,
   notOthers: /\b(?:never|not)\b[^.]*\bpermission\b[^.]*\bmanaged sessions?\b/i,
 })
-const options = { skip: sdkMissing, timeout: HOST.timeout }
-const textOf = ({ content }) => content.filter(({ type }) => type === 'text').map(({ text }) => text).join('\n')
+export const options = { skip: sdkMissing, timeout: HOST.timeout }
+export const textOf = ({ content }) => content.filter(({ type }) => type === 'text').map(({ text }) => text).join('\n')
 
-async function withWorld(t, scenario) {
+export async function withWorld(t, scenario) {
   const sdk = await openSdk(t)
   const home = await mkdtemp(join(await realpath(tmpdir()), HOST.tempPrefix))
   t.after(() => rm(home, { recursive: true, force: true }))
@@ -96,7 +98,7 @@ async function withWorld(t, scenario) {
   await scenario({ sdk, home, boot, inspect })
 }
 
-async function call(agent, name, args) {
+export async function call(agent, name, args) {
   const id = randomUUID()
   const { results } = await agent.ctx.tools.execute({
     agent, signal: AbortSignal.timeout(HOST.callBudget),
@@ -106,7 +108,7 @@ async function call(agent, name, args) {
   return results[0].result
 }
 
-function cardIdOf(out) {
+export function cardIdOf(out) {
   assert.equal(out.isError, false, textOf(out))
   const value = JSON.parse(textOf(out))
   assert.ok(typeof value.cardId === 'string' && value.cardId.length > 0, 'tool must return a non-empty card id')
@@ -114,7 +116,7 @@ function cardIdOf(out) {
   return value.cardId
 }
 
-function expectPending({ managerSessionId, cards }, sessionId, expected) {
+export function expectPending({ managerSessionId, cards }, sessionId, expected) {
   assert.equal(managerSessionId, sessionId)
   const pending = cards.filter(({ state }) => state === FORM.open)
   assert.equal(pending.length, expected.length, 'unexpected pending card count')
@@ -128,7 +130,7 @@ function expectPending({ managerSessionId, cards }, sessionId, expected) {
   }
 }
 
-const userMessages = (agent) => agent.session.snapshotEvents()
+export const userMessages = (agent) => agent.session.snapshotEvents()
   .filter(({ type, data }) => type === HOST.userMessage && data.source?.kind === HOST.user).map(({ data }) => data)
 const userInputs = ({ messages }) => messages.filter(({ role, source }) => role === HOST.user && source?.kind === HOST.user)
 
@@ -154,12 +156,32 @@ async function captureModel({ ctx, sdk }, onRequest = () => {}) {
   return requests
 }
 
-function expectUserAnswer(message, expected) {
+/**
+ * R2: the delivered text the requirement spells out, from the card's questions and the answers: one
+ * summary line per answered question in question order ("Answered: <question> → <labels, custom>" or
+ * "Skipped: <question>"), a blank line, then "Fishball question card answer: " + JSON.stringify({cardId, answers}).
+ */
+export function answerText(questions, { cardId, answers }) {
+  const { summary } = HOST
+  const byId = new Map(answers.map((answer) => [answer.id, answer]))
+  const lines = questions.filter(({ id }) => byId.has(id)).map(({ id, question }) => {
+    const { selected, custom } = byId.get(id)
+    const parts = [...selected, ...(custom?.trim() ? [custom.trim()] : [])]
+    return parts.length ? summary.answered + question + summary.arrow + parts.join(summary.join) : summary.skipped + question
+  })
+  return lines.join(summary.line) + summary.blank + HOST.answerPrefix + JSON.stringify({ cardId, answers })
+}
+
+/** The envelope is the last line, still JSON after the prefix, carrying the cardId and answers; the whole text is exactly R2's. */
+export function expectUserAnswer(message, expected, questions) {
   assert.equal(message?.role, HOST.user)
   assert.equal(message.source?.kind, HOST.user)
   const text = textOf(message)
-  assert.ok(text.startsWith(HOST.answerPrefix), 'the existing question answer envelope must be preserved')
-  assert.deepEqual(JSON.parse(text.slice(HOST.answerPrefix.length)), expected)
+  const last = text.split(HOST.summary.line).at(-1)
+  assert.ok(last.startsWith(HOST.answerPrefix), 'the envelope must be the last line: ' + JSON.stringify(text))
+  assert.deepEqual(JSON.parse(last.slice(HOST.answerPrefix.length)), expected)
+  assert.ok(text.includes(HOST.summary.blank + HOST.answerPrefix), 'a blank line must separate the summary from the envelope: ' + JSON.stringify(text))
+  assert.equal(text, answerText(questions, expected), 'the delivered text is the summary, a blank line, then the envelope')
 }
 
 caseTest(id, '', 'native Fishball offers only its own ask_user; an ordinary DSH session retains its native question tool', options, (t) => withWorld(t, async ({ boot, home, inspect }) => {
@@ -210,7 +232,7 @@ caseTest(id, '', 'PTC ask_user returns a cardId inside the program before any us
     await manager.whenIdle()
     expectPending(await snapshot(), manager.id, [])
     assert.equal(userMessages(manager).length, 1, 'one normal user message, excluding DSH context events')
-    expectUserAnswer(userMessages(manager)[0], { cardId: sdkValue.cardId, answers: skip })
+    expectUserAnswer(userMessages(manager)[0], { cardId: sdkValue.cardId, answers: skip }, freeBatch)
   }, { ptc: true, scriptedRuntime })
 }))
 
@@ -262,10 +284,10 @@ caseTest(id, '', 'native cards survive reload and restart, and settle once throu
     })
     await manager.whenIdle()
     assert.equal(userMessages(manager).length, initialUserMessageCount + 1)
-    expectUserAnswer(userMessages(manager).at(-1), freePayload)
+    expectUserAnswer(userMessages(manager).at(-1), freePayload, freeBatch)
     assert.equal(modelInputs.length, 1, 'answer must enter the normal manager model turn')
     assert.equal(modelInputs[0].sessionId, sessionId)
-    expectUserAnswer(userInputs(modelInputs[0]).at(-1), freePayload)
+    expectUserAnswer(userInputs(modelInputs[0]).at(-1), freePayload, freeBatch)
     assert.deepEqual(userMessages(other), [], 'another session must not receive the answer')
 
     const multiPayload = { cardId: multi.cardId, answers: batchAnswers }
@@ -273,7 +295,7 @@ caseTest(id, '', 'native cards survive reload and restart, and settle once throu
     await manager.whenIdle()
     expectPending(await snapshot(), sessionId, [])
     assert.equal(userMessages(manager).length, initialUserMessageCount + 2)
-    expectUserAnswer(userMessages(manager).at(-1), multiPayload)
+    expectUserAnswer(userMessages(manager).at(-1), multiPayload, batch)
     assert.equal((await answer(multiPayload.cardId, multiPayload.answers)).ok, false, 'settled cards refuse replay')
     assert.equal(userMessages(manager).length, initialUserMessageCount + 2)
   })
@@ -281,8 +303,8 @@ caseTest(id, '', 'native cards survive reload and restart, and settle once throu
   await boot(async ({ manager, snapshot }) => {
     assert.equal(manager.id, sessionId)
     expectPending(await snapshot(), sessionId, [])
-    expectUserAnswer(userMessages(manager).at(-2), { cardId: free.cardId, answers: freeAnswers })
-    expectUserAnswer(userMessages(manager).at(-1), { cardId: multi.cardId, answers: batchAnswers })
+    expectUserAnswer(userMessages(manager).at(-2), { cardId: free.cardId, answers: freeAnswers }, freeBatch)
+    expectUserAnswer(userMessages(manager).at(-1), { cardId: multi.cardId, answers: batchAnswers }, batch)
   })
 }))
 
@@ -299,7 +321,7 @@ caseTest(id, '', 'a four-question batch returns before submission and delivers o
     await manager.whenIdle()
     expectPending(await snapshot(), manager.id, [])
     assert.equal(userMessages(manager).length, 1, 'the batch must emit one ordinary user message')
-    expectUserAnswer(userMessages(manager)[0], { cardId, answers })
+    expectUserAnswer(userMessages(manager)[0], { cardId, answers }, questions)
     assert.equal((await answer(cardId, answers)).ok, false, 'the settled batch refuses replay')
     assert.equal(userMessages(manager).length, 1, 'replay must not emit a second user message')
   })
@@ -320,7 +342,7 @@ caseTest(id, '', 'singleton submissions reach the manager in order of submission
       await manager.whenIdle()
       accepted.push({ cardId, answers })
       assert.equal(userMessages(manager).length, accepted.length, 'each singleton answer delivers one message before the next answer is sent')
-      expectUserAnswer(userMessages(manager).at(-1), accepted.at(-1))
+      expectUserAnswer(userMessages(manager).at(-1), accepted.at(-1), questions)
     }
 
     await withAsksStream(async (next) => {
@@ -330,7 +352,7 @@ caseTest(id, '', 'singleton submissions reach the manager in order of submission
     })
     assert.equal(requests.length, 1, 'the first answer alone wakes the idle manager')
     assert.equal(requests[0].sessionId, manager.id)
-    expectUserAnswer(userInputs(requests[0]).at(-1), accepted[0])
+    expectUserAnswer(userInputs(requests[0]).at(-1), accepted[0], questions)
 
     const [first, second] = batchAnswers
     const remaining = [...batch, LONG.skipped]
@@ -374,7 +396,14 @@ caseTest(id, '', 'a failed singleton enqueue leaves that question visible when a
     await manager.whenIdle()
     expectPending(await snapshot(), manager.id, [{ cardId, questions: [FORM.first] }])
     assert.equal(userMessages(manager).length, 1, 'only the accepted sibling delivers a message')
-    expectUserAnswer(userMessages(manager)[0], { cardId, answers })
+    expectUserAnswer(userMessages(manager)[0], { cardId, answers }, batch)
+
+    // R2 retry: the refused answer, sent again, delivers the summary text for that one question.
+    const retried = [first]
+    assert.ok((await answer(cardId, retried)).ok, 'the refused answer must be accepted on retry')
+    await manager.whenIdle()
+    assert.equal(userMessages(manager).length, 2)
+    expectUserAnswer(userMessages(manager)[1], { cardId, answers: retried }, batch)
   })
 }))
 
@@ -433,7 +462,7 @@ for (const { title, questions, submissions, remaining } of RESTART) {
       const modeled = userInputs(requests.at(-1)).slice(1)
       for (const actual of [admitted, modeled]) {
         assert.equal(actual.length, payloads.length, 'every answer must appear exactly once')
-        payloads.forEach((expected, index) => expectUserAnswer(actual[index], expected))
+        payloads.forEach((expected, index) => expectUserAnswer(actual[index], expected, questions))
       }
       expectPending(await snapshot(), sessionId, pending(cardId))
     }, { autoOpen: false })
@@ -511,7 +540,7 @@ caseTest(id, 'withdraw some', 'listed ids are withdrawn once (duplicates count o
     await manager.whenIdle()
     expectPending(await snapshot(), manager.id, [{ cardId, questions: [LONG.notes] }])
     assert.equal(userMessages(manager).length, 1, 'only the remaining answer is delivered')
-    expectUserAnswer(userMessages(manager)[0], sibling)
+    expectUserAnswer(userMessages(manager)[0], sibling, questions)
   })
 }))
 
@@ -574,6 +603,6 @@ caseTest(id, 'withdraw survives restart', 'a withdrawal persists with the card: 
     await manager.whenIdle()
     expectPending(await snapshot(), manager.id, [])
     assert.equal(userMessages(manager).length, 1)
-    expectUserAnswer(userMessages(manager)[0], { cardId, answers: [batchAnswers[1]] })
+    expectUserAnswer(userMessages(manager)[0], { cardId, answers: [batchAnswers[1]] }, batch)
   })
 }))

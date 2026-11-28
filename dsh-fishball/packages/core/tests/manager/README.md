@@ -25,6 +25,18 @@ R-FIX-CORE review fixes (RFIX-F05…F18, RFIX2) and the Watchdog persona (WD-PER
   change with `git archive` of core's own folder at the parent of the commit that brought WATCHDOG into
   persona.js; fishball-shared is linked by name for its imports.
 
+## UX-POLISH rows (2026-11-29)
+
+[question-validation.mjs](<question-validation.mjs>) (registered by `../manager.test.mjs`), from the lead's
+requirements R1 and R2 only: MGR-QVAL-EP-01 (one partition per validation rule, the exact
+`<path>: <rule>` problem), -DT-01 (every problem of one call listed with "; ", nothing filed; the same message
+through DSH's tool batch), -UC-01 (the message's example is itself a valid call), -EP-02 (valid inputs:
+extra fields, optional parts, empty options), and MGR-QSUM-DT-01 (the answer summary: labels / custom /
+both / skipped, trimmed custom, question order). The manager's own `ask_user` is looked up in its scope
+(`ctx.tools.get('ask_user', manager)`) in the booted world of [question-cards.mjs](<question-cards.mjs>), whose
+MGR-QUESTION rows now expect the summary, a blank line and the unchanged envelope as the last line
+(`expectUserAnswer`), including after a refused enqueue is retried and after restart recovery.
+
 ## Regression rows
 
 RFIX2 (the 90% create/update bound, fix 9c1a2057): `node scripts/test.mjs fishball-core --against=08c81c9f --
