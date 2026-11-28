@@ -206,11 +206,13 @@ window.__ModuleLoader__.load({
     /**
      * Generic client-side portal gate service provided by the shell so a child-instance plugin can
      * present first-run onboarding inside the Fishball portal without coupling `dsh-connector-ui`
-     * to onboarding logic or state.
+     * to onboarding logic or state, and hold the portal entry mounted across transient restarts
+     * (`holdPortal() → dispose`).
      */
     const PORTAL_SERVICE = Object.freeze({
       name: 'dshConnectorUiPortal',
       apiVersion: 1,
+      gateError: 'dshConnectorUiPortal: gate must be a function',
     })
     const SLOT = Object.freeze({
       overlay: 'shell.overlay',
@@ -417,6 +419,32 @@ window.__ModuleLoader__.load({
         use: (seat) => { const store = stores.get(seat); return React.useSyncExternalStore(store.subscribe, store.get) },
       })
     })()
+
+    /**
+     * Reference-counted portal hold used by `holdPortal()`: keeps open Fishball portal views
+     * registered across transient child/host reloads until every active hold disposes.
+     */
+    function createPortalHolds() {
+      let count = 0
+      const listeners = new Set()
+      return {
+        active: () => count > 0,
+        subscribe(listener) {
+          listeners.add(listener)
+          return () => listeners.delete(listener)
+        },
+        hold() {
+          let held = true
+          count += 1
+          return () => {
+            if (!held) return
+            held = false
+            count -= 1
+            if (count === 0) for (const listener of [...listeners]) listener()
+          }
+        },
+      }
+    }
 
     /** The sidebar mark before (or without) the attention part: Fishball's icon alone, with no latch (R-UI-09). */
     const PlainMark = ({ size }) => h(FishballIcon, { size, unread: false })
@@ -787,9 +815,10 @@ window.__ModuleLoader__.load({
      * A snapshot without `windows` is the store's unknown state (a hidden tab or a dropped stream,
      * dsh-agent-connector's eventStore), so the entries stay as they were until a real frame.
      * @param View - `(useTitle) => Component`, the window for one entry.
+     * @param portalHolds - ref-counted hold controller that retains registered entries across transient drops.
      * @returns the disposer of every entry and the subscription.
      */
-    function followWindows(ctx, t, store, { View, FirstMark, Plain }) {
+    function followWindows(ctx, t, store, { View, FirstMark, Plain }, portalHolds) {
       /** id → {row: {order, label, Icon}, disposeRow, disposeView, title: valueStore} */
       const entries = new Map()
       const sameRow = (a, b) => a.order === b.order && a.label === b.label && a.Icon === b.Icon
@@ -803,7 +832,7 @@ window.__ModuleLoader__.load({
           Icon: index === 0 ? FirstMark : Plain,
         }]))
         for (const [id, entry] of [...entries]) {
-          if (wanted.has(id)) continue
+          if (wanted.has(id) || portalHolds.active()) continue
           entry.disposeRow()
           entry.disposeView()
           entries.delete(id)
@@ -823,10 +852,12 @@ window.__ModuleLoader__.load({
           }
         }
       }
-      const unsubscribe = store.subscribe(reconcile)
+      const unsubscribeStore = store.subscribe(reconcile)
+      const unsubscribeHolds = portalHolds.subscribe(reconcile)
       reconcile()
       return () => {
-        unsubscribe()
+        unsubscribeStore()
+        unsubscribeHolds()
         for (const entry of entries.values()) { entry.disposeRow(); entry.disposeView() }
         entries.clear()
       }
@@ -860,14 +891,16 @@ window.__ModuleLoader__.load({
       const t = ctx.locale.bind(NS)
       ctx.effect(() => ctx.locale.register(NS, { en, zh }), 'fishball: dictionaries')
       ctx.effect(mountStyles, 'fishball: styles')
-      // Expose a generic portal gate registration point for a child-instance plugin (such as
-      // dsh-instance's first-run onboarding) without adding any onboarding logic to this package.
+      const portalHolds = createPortalHolds()
+      // Expose a generic portal gate registration and hold seam for a child-instance plugin (such
+      // as dsh-instance's first-run onboarding) without adding any onboarding logic here.
       ctx.provide(PORTAL_SERVICE.name, Object.freeze({
         apiVersion: PORTAL_SERVICE.apiVersion,
         registerGate(Gate) {
-          if (typeof Gate !== 'function') throw new TypeError('dshConnectorUiPortal: gate must be a function')
+          if (typeof Gate !== 'function') throw new TypeError(PORTAL_SERVICE.gateError)
           return seats.register(SEAT.portalGate, Gate)
         },
+        holdPortal: () => portalHolds.hold(),
       }))
       // One Fishball view in DSH's main area and one sidebar row per agent with a window here
       // (followWindows), as Plugins and Tasks register theirs (§7). The window by availability
@@ -877,7 +910,7 @@ window.__ModuleLoader__.load({
       const parts = { View, FirstMark: makeMark(PlainMark), Plain: PlainMark }
       const store = snapshotStore(available.ui)
       // Both slots must be declared before an entry registers, so the follower runs inside both.
-      ctx.effect(() => ctx.slots.inject(SLOT.main, () => ctx.slots.inject(SLOT.panelList, () => followWindows(ctx, t, store, parts))), 'fishball: sidebar rows and windows')
+      ctx.effect(() => ctx.slots.inject(SLOT.main, () => ctx.slots.inject(SLOT.panelList, () => followWindows(ctx, t, store, parts, portalHolds))), 'fishball: sidebar rows and windows')
     }
     return module.exports
   },

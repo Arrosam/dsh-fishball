@@ -30,15 +30,18 @@ async function portalServiceOf(page) {
   return { root, portal: root.get(PORTAL.serviceName) }
 }
 
-/** Wait until the Fishball window main entry is registered in `SLOT.main`. */
-async function waitMainEntry(page) {
-  const ready = await page.waitFor(() => page.entries(SLOT.main).length > 0, WAIT_MS)
-  assert.ok(ready, 'embed-UI did not register a main slot entry for the Fishball window')
+/** Wait until the Fishball window sidebar and main entries are registered. */
+async function waitWindowEntries(page) {
+  const ready = await page.waitFor(
+    () => page.entries(SLOT.fish).length > 0 && page.entries(SLOT.main).length > 0,
+    WAIT_MS,
+  )
+  assert.ok(ready, 'embed-UI did not register sidebar.panellist and main slot entries for the Fishball window')
 }
 
 export function registerPortalGateCases(sdk) {
   describe(`dsh-connector-ui portal gate seam [SDK ${sdk}]`, () => {
-    test('EP: provides dshConnectorUiPortal service with apiVersion 1 and registerGate', async (t) => {
+    test('EP: provides dshConnectorUiPortal service with apiVersion 1, registerGate, and holdPortal', async (t) => {
       const world = await hostWorld(t, sdk)
       const page = await openPage(t, world)
       const { portal } = await portalServiceOf(page)
@@ -46,18 +49,23 @@ export function registerPortalGateCases(sdk) {
       assert.ok(portal, 'dshConnectorUiPortal service should be provided when available.page === true')
       assert.equal(portal.apiVersion, PORTAL.apiVersion)
       assert.equal(typeof portal.registerGate, 'function')
+      assert.equal(typeof portal.holdPortal, 'function')
 
       const noopGate = ({ renderFrame }) => renderFrame()
-      const dispose = portal.registerGate(noopGate)
-      assert.equal(typeof dispose, 'function', 'registerGate must return a dispose function')
-      dispose()
+      const disposeGate = portal.registerGate(noopGate)
+      assert.equal(typeof disposeGate, 'function', 'registerGate must return a dispose function')
+      disposeGate()
+
+      const disposeHold = portal.holdPortal()
+      assert.equal(typeof disposeHold, 'function', 'holdPortal must return a dispose function')
+      disposeHold()
       assert.deepEqual(page.errors, [])
     })
 
     test('DT-1: without a registered gate, FishballChildView mounts the frame directly and fires pageOpened once', async (t) => {
       const world = await hostWorld(t, sdk)
       const page = await openPage(t, world)
-      await waitMainEntry(page)
+      await waitWindowEntries(page)
 
       const view = await page.mount(SLOT.main)
       const framed = await page.waitFor(() => byTag(view.tree(), IFRAME_TAG).length > 0, WAIT_MS)
@@ -71,7 +79,7 @@ export function registerPortalGateCases(sdk) {
     test('ST-1: gate blocks frame & admit until renderFrame() is called; pageOpened fires once per mount', async (t) => {
       const world = await hostWorld(t, sdk)
       const page = await openPage(t, world)
-      await waitMainEntry(page)
+      await waitWindowEntries(page)
       const { portal } = await portalServiceOf(page)
       const { React } = page.shim
       const received = []
@@ -127,7 +135,7 @@ export function registerPortalGateCases(sdk) {
     test('ST-2: registering and disposing a gate while FishballChildView is already mounted updates reactively', async (t) => {
       const world = await hostWorld(t, sdk)
       const page = await openPage(t, world)
-      await waitMainEntry(page)
+      await waitWindowEntries(page)
       const { portal } = await portalServiceOf(page)
       const { React } = page.shim
 
@@ -152,7 +160,7 @@ export function registerPortalGateCases(sdk) {
     test('ST-3: disposing a gate before mount restores direct frame rendering', async (t) => {
       const world = await hostWorld(t, sdk)
       const page = await openPage(t, world)
-      await waitMainEntry(page)
+      await waitWindowEntries(page)
       const { portal } = await portalServiceOf(page)
       const { React } = page.shim
       let called = 0
@@ -175,7 +183,7 @@ export function registerPortalGateCases(sdk) {
     test('ST-4 / BVA: replacing a gate and disposing the stale gate does NOT clear the newer gate', async (t) => {
       const world = await hostWorld(t, sdk)
       const page = await openPage(t, world)
-      await waitMainEntry(page)
+      await waitWindowEntries(page)
       const { portal } = await portalServiceOf(page)
       const { React } = page.shim
 
@@ -209,7 +217,7 @@ export function registerPortalGateCases(sdk) {
     test('EP / ST-5: immediate passthrough gate and toggle cycles keep pageOpened at 1 per mount', async (t) => {
       const world = await hostWorld(t, sdk)
       const page = await openPage(t, world)
-      await waitMainEntry(page)
+      await waitWindowEntries(page)
       const { portal } = await portalServiceOf(page)
       const { React } = page.shim
 
@@ -242,6 +250,155 @@ export function registerPortalGateCases(sdk) {
 
       assert.equal(page.posts(OPENED_ROUTE).length, 1, 'pageOpened must fire only once across gate toggles')
       assert.deepEqual(page.errors, [])
+    })
+
+    describe('holdPortal window-retention lifecycle (DT + ST + BVA)', () => {
+      test('DT-Hold-0 (regression): without a hold, windows dropping to [] disposes sidebar.panellist and main entries immediately', async (t) => {
+        const world = await hostWorld(t, sdk)
+        const page = await openPage(t, world)
+        await waitWindowEntries(page)
+
+        world.handover.set({ principals: [] })
+        assert.deepEqual(world.backend.snapshot().windows, [])
+        const cleared = await page.waitFor(
+          () => page.entries(SLOT.fish).length === 0 && page.entries(SLOT.main).length === 0,
+          WAIT_MS,
+        )
+        assert.ok(cleared, 'without holdPortal, windows: [] must dispose sidebar.panellist and main entries')
+        assert.deepEqual(page.errors, [])
+      })
+
+      test('ST-Hold-1: active hold retains sidebar.panellist and main entries while windows is []; releasing hold while still absent disposes cleanly', async (t) => {
+        const world = await hostWorld(t, sdk)
+        const page = await openPage(t, world)
+        await waitWindowEntries(page)
+        const { portal } = await portalServiceOf(page)
+
+        const [initialFish] = page.entries(SLOT.fish)
+        const [initialMain] = page.entries(SLOT.main)
+
+        const release = portal.holdPortal()
+        t.after(() => release())
+
+        // Drop windows to [] while held
+        world.handover.set({ principals: [] })
+        assert.deepEqual(world.backend.snapshot().windows, [])
+        await page.settle()
+
+        // Both sidebar row and main entry stay registered (exact same registrations, not torn down)
+        assert.equal(page.entries(SLOT.fish).length, 1, 'sidebar.panellist entry must remain registered while held')
+        assert.equal(page.entries(SLOT.main).length, 1, 'main entry must remain registered while held')
+        assert.equal(page.entries(SLOT.fish)[0], initialFish, 'sidebar entry must not be re-created while held')
+        assert.equal(page.entries(SLOT.main)[0], initialMain, 'main entry must not be re-created while held')
+
+        // Release last active hold while windows is still [] -> immediately reconciles and disposes
+        release()
+        const disposed = await page.waitFor(
+          () => page.entries(SLOT.fish).length === 0 && page.entries(SLOT.main).length === 0,
+          WAIT_MS,
+        )
+        assert.ok(disposed, 'releasing last hold when windows is still [] must dispose sidebar.panellist and main entries')
+        assert.deepEqual(page.errors, [])
+      })
+
+      test('ST-Hold-2: window drops to [] and returns before hold dispose -> releasing hold keeps entries with zero spurious teardown', async (t) => {
+        const world = await hostWorld(t, sdk)
+        const initialPrincipals = world.handover.principals()
+        const page = await openPage(t, world)
+        await waitWindowEntries(page)
+        const { portal } = await portalServiceOf(page)
+
+        const [initialFish] = page.entries(SLOT.fish)
+        const [initialMain] = page.entries(SLOT.main)
+
+        const release = portal.holdPortal()
+        t.after(() => release())
+
+        // Temporarily drop windows to []
+        world.handover.set({ principals: [] })
+        assert.deepEqual(world.backend.snapshot().windows, [])
+        await page.settle()
+        assert.equal(page.entries(SLOT.fish).length, 1)
+        assert.equal(page.entries(SLOT.main).length, 1)
+
+        // Restore window BEFORE releasing hold
+        world.handover.set({ principals: initialPrincipals })
+        assert.equal(world.backend.snapshot().windows.length, 1)
+        await page.settle()
+
+        // Release hold -> entries stay intact with zero spurious teardown
+        release()
+        await page.settle()
+        assert.equal(page.entries(SLOT.fish).length, 1, 'sidebar entry must stay registered when window returned before release')
+        assert.equal(page.entries(SLOT.main).length, 1, 'main entry must stay registered when window returned before release')
+        assert.equal(page.entries(SLOT.fish)[0], initialFish, 'zero spurious teardown of sidebar entry')
+        assert.equal(page.entries(SLOT.main)[0], initialMain, 'zero spurious teardown of main entry')
+        assert.deepEqual(page.errors, [])
+      })
+
+      test('ST-Hold-3: nested holds keep entries mounted until ALL holds are released', async (t) => {
+        const world = await hostWorld(t, sdk)
+        const page = await openPage(t, world)
+        await waitWindowEntries(page)
+        const { portal } = await portalServiceOf(page)
+
+        const holdA = portal.holdPortal()
+        const holdB = portal.holdPortal()
+        t.after(() => { holdA(); holdB() })
+
+        world.handover.set({ principals: [] })
+        assert.deepEqual(world.backend.snapshot().windows, [])
+        await page.settle()
+
+        // Releasing only holdA must keep window mounted (holdB still active)
+        holdA()
+        await page.settle()
+        assert.equal(page.entries(SLOT.fish).length, 1, 'releasing holdA alone must keep sidebar entry while holdB is active')
+        assert.equal(page.entries(SLOT.main).length, 1, 'releasing holdA alone must keep main entry while holdB is active')
+
+        // Releasing holdB (last hold) disposes both
+        holdB()
+        const disposed = await page.waitFor(
+          () => page.entries(SLOT.fish).length === 0 && page.entries(SLOT.main).length === 0,
+          WAIT_MS,
+        )
+        assert.ok(disposed, 'releasing both nested holds must dispose entries when windows is []')
+        assert.deepEqual(page.errors, [])
+      })
+
+      test('BVA-Hold-4: idempotent double-dispose decrements only its own hold and cannot release another active hold', async (t) => {
+        const world = await hostWorld(t, sdk)
+        const page = await openPage(t, world)
+        await waitWindowEntries(page)
+        const { portal } = await portalServiceOf(page)
+
+        const holdA = portal.holdPortal()
+        const holdB = portal.holdPortal()
+        t.after(() => { holdA(); holdB() })
+
+        world.handover.set({ principals: [] })
+        assert.deepEqual(world.backend.snapshot().windows, [])
+        await page.settle()
+
+        // Double-disposing holdA must only decrement once, leaving holdB active
+        holdA()
+        holdA()
+        holdA()
+        await page.settle()
+        assert.equal(page.entries(SLOT.fish).length, 1, 'double-disposing holdA must NOT release holdB (sidebar)')
+        assert.equal(page.entries(SLOT.main).length, 1, 'double-disposing holdA must NOT release holdB (main)')
+
+        // Disposing holdB once clears the window; repeating dispose is idempotent
+        holdB()
+        const disposed = await page.waitFor(
+          () => page.entries(SLOT.fish).length === 0 && page.entries(SLOT.main).length === 0,
+          WAIT_MS,
+        )
+        assert.ok(disposed, 'disposing holdB must release the final hold')
+        holdB()
+        await page.settle()
+        assert.deepEqual(page.errors, [])
+      })
     })
   })
 }
