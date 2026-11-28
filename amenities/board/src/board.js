@@ -52,8 +52,8 @@ const TEXT = Object.freeze({
   title: 'Short title, unique among open cards.',
   status: 'todo | in_progress | waiting | paused | done | dropped.',
   note: 'The latest note only (no history).',
-  waitingOn: 'Required exactly when status is waiting: user, or ses:<sessionId>.',
-  links: 'At most 8: {to: ses:<id>, relation: about}, {to: ev:<seq>, relation: source}, {to: bd_<id>, relation: blocks}.',
+  waitingOn: 'Required exactly when status is waiting: user, or ses:<targetId>:<sessionId> (targetId: the DSH target id the session is on, as in its tools\' descriptions).',
+  links: 'At most 8: {to: ses:<targetId>:<sessionId>, relation: about}, {to: ev:<seq>, relation: source}, {to: bd_<id>, relation: blocks}.',
   clear: 'true: take this done or dropped card off the board now; it stays archived.',
   read: 'Read the work board in full. Open cards only unless includeClosed is true (then also done and dropped cards still on the board).',
   includeClosed: 'Also return done and dropped cards still on the board.',
@@ -226,6 +226,8 @@ function planWrite(items, now, session) {
         if (isOpen(card.status) && openTitles.has(card.title)) refuse(REFUSAL.duplicateTitle)
         item.resolved = card
         item.changed = card !== previous
+        // validateLinks keeps a link the card already stores even in an older ref grammar.
+        item.storedLinks = previous?.links
       })
       if (item.error) continue
       const card = item.resolved
@@ -246,7 +248,7 @@ function planWrite(items, now, session) {
     const graph = await linkGraph(candidate, changed, getCard)
     // Only new or edited cards are link-checked; an unchanged card keeps its committed links.
     for (const item of items) {
-      if (!item.error && item.changed) await stage(item, () => { const code = validateLinks(item.resolved, graph); if (code) refuse(code) })
+      if (!item.error && item.changed) await stage(item, () => { const code = validateLinks(item.resolved, graph, item.storedLinks); if (code) refuse(code) })
     }
     const failed = items.find(item => item.error)
     if (failed) refuse(failed.error)

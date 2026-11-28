@@ -15,7 +15,7 @@ window.__ModuleLoader__.load({
     const UMBRELLA = Object.freeze({
       id: 'fishball-amenities',
       locale: 'fishball-amenities',
-      /** The member rows with settings, by row id (cordis.patch.yml); fishball-board's settings have no reader and fishball-taskboard has none, so neither serves any. */
+      /** The member rows with settings, by row id (cordis.patch.yml); fishball-board and fishball-taskboard have none, so neither serves any. */
       rows: Object.freeze(["fishball-heartbeat"]),
       rowKeySeparator: '#',
       slot: Object.freeze({ bundle: 'plugins.bundle.config', row: 'plugins.row.config' }),

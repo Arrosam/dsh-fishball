@@ -11,8 +11,8 @@
  * MockTimers); a live change is loader.update with a volatile-only config, so "not remounted" is
  * "the row's fiber passed through no state" (cordis 'internal/status') and stayed the same fiber.
  *
- * Not here: HB-LC-SC-02 and HB-LC-EP-01 row 3 read fishball-board's Config (another package of this
- * repository): they are integration rows.
+ * Not here: HB-LC-SC-02 and HB-LC-EP-01 row 3 read fishball-board's row (it exports no Config; another package of
+ * this repository): they are integration rows.
  */
 import assert from 'node:assert/strict'
 import { importBound } from 'fishball-test-helpers/bind'

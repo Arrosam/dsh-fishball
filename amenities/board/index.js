@@ -4,7 +4,6 @@ import { createBoardTools } from './src/board.js'
 import { registerBoardSearch } from './src/search.js'
 import { followInstance, reportCoreMissing } from 'fishball-shared/instance-follower'
 
-export { Config } from './src/config.js'
 export const name = NAMESPACE
 // Both supported Cordis versions treat every injected name as required, even with '?', so
 // fishball-core's `fishballInstance` is looked up at runtime and never injected (R-FB-06).
@@ -33,7 +32,9 @@ export function apply(ctx) {
   const binding = followInstance(ctx, HOST, (instance) => {
     const sessionId = () => instance.manager.sessionId()
     return instance.manager.registerSetup(NAMESPACE, (agentCtx) => {
-      // X2 disposal removes tools and search guidance. B5 owns the remaining board guide/context.
+      // X2 disposal removes the tools and the search guidance. The board has no context block of its
+      // own: the planned one (B5) was cancelled by the user (2026-11-28), core's automatic wake-ups
+      // already bring Fishball what it needs.
       for (const tool of createBoardTools({ openStore, sessionId, now })) agentCtx.tools.register(tool)
       registerBoardSearch(agentCtx, { openStore, sessionId })
     })

@@ -14,11 +14,14 @@ ago or more is no longer on the board, and no archived record is deleted).
 It needs `fishball-core` in the same DSH; without it the row loads, logs `fishball-core-missing` once
 and stays idle. It binds `fishballInstance` apiVersion 2, fishball-core's contract since MULTI-0; a core
 with another apiVersion is an older instance and reads as missing. It uses only the instance's X1
-`manager.sessionId()` and X2 `manager.registerSetup()`, which MULTI-0 left unchanged. Known limit: a
-`ses:<id>` reference (`waitingOn`, an `about` link) names a session id only, not the DSH target it is
-on, so with several targets it does not say which one is meant; the board never routes by it. Core and fishball-ui name the board nowhere
-(SHELVE-BOARD). Its settings (`inject`, `contextCards`, `doneWindowHours`) are read by nothing yet, so
-no settings page offers them.
+`manager.sessionId()` and X2 `manager.registerSetup()`, which MULTI-0 left unchanged. A session
+reference (`waitingOn`, an `about` link) names the DSH target it is on: `ses:<targetId>:<sessionId>`,
+`<targetId>` being core's local target id (`parent`, or `t-` and 16 base32 letters), since one Fishball
+manages several DSH targets. A new bare `ses:<id>` is refused (`waiting-target`, `link-invalid`); a
+card that already stores one keeps it, readable and restatable. Core and fishball-ui name the board nowhere
+(SHELVE-BOARD). It has no settings and no context block of its own: the planned board context (B5) and
+its settings (`inject`, `contextCards`, `doneWindowHours`) were dropped by the user (2026-11-28), since
+core's automatic wake-ups already bring Fishball what it needs.
 
 ## Structure
 
@@ -30,7 +33,7 @@ no settings page offers them.
 | `src/search.js` | `board_search` |
 | `src/store.js`, `src/archive.js` | the board file and the append-only archive |
 | `src/transitions.js`, `src/ids.js` | card status transitions and ids |
-| `src/config.js`, `src/constants.js` | the row's `Config` and values |
+| `src/constants.js` | the row's values |
 | `assets/` | the plugin icon |
 | `tests/` | its own tests (not shipped) |
 
@@ -44,9 +47,10 @@ node scripts/test.mjs fishball-board --against=<git-ref>
 
 | entry | what it covers |
 |---|---|
-| `peers.test.mjs` | the board without core (`fishball-core-missing`, boot ok, does nothing), with a fake core (its manager setup), the 30-day visibility window and the append-only archive (7 cases) |
+| `peers.test.mjs` | the board without core or beside an older instance (`fishball-core-missing`, boot ok, does nothing), with a fake apiVersion 2 core (its manager setup and tools), the row surface (no `Config`), the 30-day visibility window and the append-only archive (11 cases) |
+| `refs.test.mjs` | target-qualified session refs `ses:<targetId>:<sessionId>` in `waitingOn` and links, pre-change bare refs kept, and `waitingOn` required when waiting (55 cases) |
 
 Details and the case-id index: [tests/README.md](<tests/README.md>). Integration:
-[`integration-amenities`](<../../dsh-fishball/packages/integration-amenities/README.md>) checks the board's `Config` through DSH's
-settings service and its icon in the family; [`integration-release`](<../../dsh-fishball/packages/integration-release/README.md>) the
+[`integration-amenities`](<../../dsh-fishball/packages/integration-amenities/README.md>) checks through DSH's settings service that
+the board has no settings and its icon in the family; [`integration-release`](<../../dsh-fishball/packages/integration-release/README.md>) the
 package boundaries and release folder. Rules and runner: [docs/testing/README.md](<../../dsh-fishball/docs/testing/README.md>).

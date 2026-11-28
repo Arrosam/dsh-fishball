@@ -55,5 +55,5 @@ whole flow over a real Session, the incident of 2026-11-22).
 
 ## Not here
 
-HB-LC-SC-02 (fishball-board's Config stays non-volatile) and HB-LC-EP-01 row 3 (DSH serves no
-fishball-board namespace) read another package's Config: they are integration rows.
+HB-LC-SC-02 (fishball-board exports no Config) and HB-LC-EP-01 row 3 (DSH serves no
+fishball-board namespace) read another package's row: they are integration rows.

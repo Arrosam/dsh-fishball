@@ -44,8 +44,7 @@
     "fishball-test-helpers": "1.0.0-alpha.1"
   },
   "peerDependencies": {
-    "@deepseek-ai/dsh-tools": "*",
-    "@deepseek-ai/schemastery": "*"
+    "@deepseek-ai/dsh-tools": "*"
   },
   "//dsh": "No dsh.client: this package has no browser code (only a package with browser code declares one, so no package resolves from two loader sources).",
   "dsh": {

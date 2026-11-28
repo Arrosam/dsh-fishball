@@ -9,7 +9,8 @@
  *   manager scope (board_write, board_read, board_search and the board-search prompt section);
  * - X8 / Q-14 (`attention.signal(pluginId, {important})`, answered `{ok: true, accepted: true}`
  *   or `unsupported-operation`), the fake core member's answers (world.mjs);
- * - the X0 namespace rule (pluginId = the npm package name).
+ * - the X0 namespace rule (pluginId = the npm package name);
+ * - the user's decision of 2026-11-28 (ROW: no settings, no `Config` export; B5 context block cancelled).
  * K1's `REFUSAL.unsupportedOperation` is the one spelling of the refusal code (restated below).
  *
  * The user dropped the board export (2026-11-15): no `board_export` tool, no export offer on
@@ -47,6 +48,19 @@ export const DSH = Object.freeze({
 export const PLUGIN = Object.freeze({
   /** Its own package since the amenities split (the user, 2026-11-21). */
   board: Object.freeze({ name: 'fishball-board', entry: path.join(import.meta.dirname, '..', '..', 'index.js') }),
+})
+
+/**
+ * The board's row surface (the user, 2026-11-28: the board's settings are removed, so the row exports
+ * no `Config`; the planned board context block B5 is cancelled, so the board's only manager
+ * system-prompt contribution is the `fishball-board-search` section): the '.' export is exactly
+ * `{name: 'fishball-board', inject: ['tools'], apply}`.
+ */
+export const ROW = Object.freeze({
+  exports: Object.freeze(['apply', 'inject', 'name']),
+  inject: Object.freeze(['tools']),
+  /** The removed settings export. */
+  config: 'Config',
 })
 
 /** R-FB-06: the one line a feature plugin logs without fishball-core. */

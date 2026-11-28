@@ -20,7 +20,7 @@ that a component of the `fishball-amenities` bundle), installed alone or through
 
 ### Why a sibling of `fishball-board`, not built on it
 
-`fishball-board` (shelved, `amenities/board`) is session-centred: a card waits on `ses:<id>`, links to
+`fishball-board` (shelved, `amenities/board`) is session-centred: a card waits on `ses:<targetId>:<sessionId>`, links to
 `ses:`/`ev:`/`bd_` references and keeps an append-only archive. Its panel is read-only by the
 user's decision (board Q3 A) and its cards are flat, with no subtasks or progress. The taskboard
 needs the opposite on each point: no session links, user editing, a task tree, progress, memos and a

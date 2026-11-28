@@ -25,8 +25,8 @@ that names them. Open `fishball-heartbeat` there (the arrow beside its name) to 
 (`intervalSeconds`, `maxConsecutive`, `compactThresholdTokens`). A saved change applies at once: the
 heartbeat re-applies itself with the new values, without a DSH restart, and the values are kept in the
 profile's `cordis.patch.yml`. `fishball-board` and `fishball-taskboard` have no settings page: the
-taskboard settings are in its sidebar, and the board's settings (`inject`, `contextCards`, `doneWindowHours`) are
-read by nothing yet, so they are not offered.
+taskboard settings are in its sidebar, and the board has no settings (its unused ones were dropped with
+the board context, 2026-11-28).
 
 Known limit: the pages are this umbrella's (`client.js`); the heartbeat has no browser code. Installed
 alone, without the umbrella, `fishball-heartbeat` has no settings page: edit its row's `config` in the
@@ -67,6 +67,6 @@ node scripts/test.mjs fishball-amenities --against=<git-ref>
 
 Details and the case-id index: [tests/README.md](<tests/README.md>). Integration:
 [`integration-amenities`](<../../dsh-fishball/packages/integration-amenities/README.md>) (the icons as one family with core's and
-fishball-ui's, the board's `Config` through DSH's settings service, the root workspaces) and
+fishball-ui's, the board's lack of settings through DSH's settings service, the root workspaces) and
 [`integration-release`](<../../dsh-fishball/packages/integration-release/README.md>) (package boundaries, release folder). Rules and runner:
 [docs/testing/README.md](<../../dsh-fishball/docs/testing/README.md>).

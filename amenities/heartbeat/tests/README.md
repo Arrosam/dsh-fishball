@@ -90,4 +90,4 @@ node scripts/test.mjs fishball-heartbeat --against=23e334c8 -- --test-name-patte
 
 ### Integration rows (not here)
 
-HB-LC-SC-02 and HB-LC-EP-01 row 3 need fishball-board's Config; the integration packages hold them.
+HB-LC-SC-02 and HB-LC-EP-01 row 3 read fishball-board's row (it has no Config); the integration packages hold them.

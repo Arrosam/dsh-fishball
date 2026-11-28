@@ -21,7 +21,8 @@
  * rows 1–2, the neighbours 1 and 3 of the one valid apiVersion 2, whose on-point is PEERS-EP-01 row
  * 1). Read as a decision table, the seam has one rule per outcome: instance present AND apiVersion
  * === 2 → the manager setup; otherwise (no instance, apiVersion 1, 3 or absent) → no core. No case of
- * this task has states to walk, so there is no ST row. PEERS-* ids are this suite's own.
+ * this task has states to walk, so there is no ST row. PEERS-ROW-01 is a direct check of the row
+ * surface (the user, 2026-11-28: no Config, B5 cancelled). PEERS-* ids are this suite's own.
  *
  * Level: integration, in-process (world.mjs): the board's real row on a loader of the current DSH,
  * with and without a fake `fishballInstance` (`apiVersion: 2`, or an older one) and a fake clock for the board
@@ -41,13 +42,14 @@
  */
 import assert from 'node:assert/strict'
 import test from 'node:test'
+import { rowModule } from 'fishball-test-helpers/bind'
 import { caseName } from 'fishball-test-helpers/cases'
-import { BOARD, CORE_MISSING, FIXTURE, INSTANCE, PLUGIN, RETENTION, WAIT } from './constants.mjs'
+import { BOARD, CORE_MISSING, FIXTURE, INSTANCE, PLUGIN, RETENTION, ROW, WAIT } from './constants.mjs'
 import { fakeClock } from './subject.mjs'
 import { worldFor } from './world.mjs'
 
 const T = { timeout: WAIT.testMs }
-const ID = Object.freeze({ uc06: 'PLAT-UC-06', ep04: 'PLAT-EP-04', ep01: 'PEERS-EP-01', ep02: 'PEERS-EP-02', bva01: 'PLAT-BVA-01', peersBva01: 'PEERS-BVA-01' })
+const ID = Object.freeze({ uc06: 'PLAT-UC-06', ep04: 'PLAT-EP-04', ep01: 'PEERS-EP-01', ep02: 'PEERS-EP-02', bva01: 'PLAT-BVA-01', peersBva01: 'PEERS-BVA-01', row01: 'PEERS-ROW-01' })
 
 /** One test per case row on the current DSH: `<ID> <row> [DSH <version>] <title>`. */
 function row(id, part, title, fn) { test(caseName(id, part, title), T, fn) }
@@ -165,6 +167,21 @@ export function registerFeatPeersCases() {
       assert.deepEqual([...w.global.tools.keys()], [], 'nothing in the global tool registry')
     })
   }
+
+  // PEERS-ROW-01: the row surface after the settings removal (2026-11-28): exactly {name, inject, apply},
+  // no Config; in the manager scope the board's only prompt contribution is fishball-board-search.
+  row(ID.row01, 1, `the row module exports exactly {name: '${PLUGIN.board.name}', inject: ${JSON.stringify(ROW.inject)}, apply} (no ${ROW.config}); the manager scope gets no prompt section or context but ${BOARD.section.search}`, async (t) => {
+    const mod = await rowModule(PLUGIN.board.entry)
+    assert.equal(ROW.config in mod, false, `no ${ROW.config} export`)
+    assert.deepEqual(Object.keys(mod).sort(), [...ROW.exports], 'exactly name, inject, apply')
+    assert.equal(mod.name, PLUGIN.board.name)
+    assert.deepEqual(mod.inject, [...ROW.inject])
+    const w = await worldFor(t, { core: true })
+    await w.load(PLUGIN.board)
+    assert.ok(w.active(PLUGIN.board), 'the board row is up')
+    assert.deepEqual([...w.manager.scope.sections.keys()], [BOARD.section.search], 'the only system-prompt section')
+    assert.deepEqual([...w.manager.scope.contexts.keys()], [], 'no system-prompt context (B5 cancelled)')
+  })
 
   // PEERS-BVA-01: the neighbours of the one valid apiVersion (2) are older instances, i.e. no core.
   for (const value of INSTANCE.bva) {

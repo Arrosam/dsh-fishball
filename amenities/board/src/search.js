@@ -73,10 +73,7 @@ async function search(store, { query, status, limit }, signal) {
   return { ok: true, query, results, truncated }
 }
 
-/**
- * X2 owns disposal; search guidance stays available even when board context injection is off.
- * A search-owned section leaves B5's full board guide independently registerable.
- */
+/** X2 owns disposal: the section goes with the manager-scope registration, as the tools do. */
 export function registerBoardSearch(agentCtx, options) {
   agentCtx.systemPrompt.section({ name: SEARCH.sectionName, order: CONTEXT_ORDER.guide, text: TEXT.guide })
   agentCtx.tools.register(createBoardSearch(options))
