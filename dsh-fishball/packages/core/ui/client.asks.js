@@ -40,8 +40,21 @@ window.__ModuleLoader__.load({
       ownSessionLabel: 'Fishball',
       pileFill: '--dsw-alias-bg-layer-1',
       badgeMax: 99,
-      questionsPerRow: 1,
       summarySeparator: ' · ',
+      /**
+       * The whole pile folds to its heading (the user, 2026-11-28: collapsed by default). The choice
+       * is kept in sessionStorage so remounts (switching conversations) and reloads in the same tab
+       * keep it; a new tab starts folded. Stored as `pileOpenValue` when open, removed when folded.
+       */
+      pileOpenKey: 'fishball-asks:pile-open',
+      pileOpenValue: '1',
+      // A row arriving while the pile is folded tints the heading for this long (the user asked for
+      // a brief signal instead of auto-expanding).
+      arrivalHighlightMs: 1600,
+      // Two keyframe names with the same frames: switching name is what makes CSS replay a tint.
+      arrivalPhases: Object.freeze(['a', 'b']),
+      arrivalAnimation: 'fb-ask-arrival',
+      arrivalTint: '--dsw-alias-state-business-tertiary',
       // Retain a few visible lines when chrome wraps at very short viewport heights.
       minQuestionListHeight: 'min(3lh, 20vh)',
       // Core's published answer route and card states, restated because fishball-ui imports nothing
@@ -58,8 +71,8 @@ window.__ModuleLoader__.load({
       allowChoice: 'allow',
       kind: Object.freeze({ permission: 'permission', question: 'question' }),
       css: Object.freeze({
-        pileHead: 'fb-ask-pile-head', summary: 'fb-ask-summary', request: 'fb-ask-request', kind: 'fb-ask-kind',
-        id: 'fishball-asks-style', root: 'fb-asks', card: 'fb-ask-card', meta: 'fb-ask-meta', preview: 'fb-ask-preview', chevron: 'fb-ask-chevron',
+        pileHead: 'fb-ask-pile-head', pileToggle: 'fb-ask-pile-toggle', summary: 'fb-ask-summary', request: 'fb-ask-request', kind: 'fb-ask-kind',
+        id: 'fishball-asks-style', root: 'fb-asks', card: 'fb-ask-card', meta: 'fb-ask-meta', chevron: 'fb-ask-chevron',
         source: 'fb-ask-source', hidden: 'fb-ask-visually-hidden', from: 'fb-ask-from', time: 'fb-ask-time', body: 'fb-ask-body', badge: 'fb-ask-badge',
         question: 'fb-ask-question', detail: 'fb-ask-detail', label: 'fb-ask-label', args: 'fb-ask-args', row: 'fb-ask-row', reason: 'fb-ask-reason', error: 'fb-ask-error',
         fields: 'fb-ask-fields', option: 'fb-ask-option', questionCard: 'fb-ask-question-card',
@@ -125,15 +138,28 @@ window.__ModuleLoader__.load({
     const css = [
       // V1 had one neutral, capped surface with a sticky heading and hairline separators.
       `.${ASKS_UI.css.root}{max-height:${ASKS_UI.pileHeight};display:block;overflow:auto;overscroll-behavior:contain;border:.5px solid var(--dsw-alias-border-l2);border-radius:var(--dsw-radius-lg);background:var(${ASKS_UI.pileFill});color:var(--dsw-alias-label-secondary);font-size:13px;line-height:1.5;scroll-padding-top:${ASKS_UI.pileHeadingSpace}}`,
-      `.${ASKS_UI.css.pileHead}{position:sticky;top:0;z-index:1;display:flex;align-items:center;gap:8px;margin:0;padding:8px 12px;border-bottom:.5px solid var(--dsw-alias-border-l2);background:var(${ASKS_UI.pileFill});color:var(--dsw-alias-label-primary);font:inherit;font-weight:600}`,
+      `.${ASKS_UI.css.pileHead}{position:sticky;top:0;z-index:1;margin:0;background:var(${ASKS_UI.pileFill});color:var(--dsw-alias-label-primary);font:inherit;font-weight:600}`,
+      // The heading is the pile's one toggle; its hairline separates it from the rows only when open.
+      `.${ASKS_UI.css.pileToggle}{display:flex;align-items:center;gap:8px;width:100%;border:0;padding:8px 12px;background:none;color:inherit;font:inherit;text-align:start;cursor:pointer}`,
+      `.${ASKS_UI.css.pileToggle}:hover{background:var(--dsw-alias-interactive-bg-hover)}`,
+      `.${ASKS_UI.css.pileToggle}:focus-visible{${focusRing}}`,
+      `.${ASKS_UI.css.pileToggle}[aria-expanded="true"]{border-bottom:.5px solid var(--dsw-alias-border-l2)}`,
+      `.${ASKS_UI.css.pileToggle} .${ASKS_UI.css.chevron}{margin-inline-start:auto}`,
+      `.${ASKS_UI.css.pileToggle}[aria-expanded="true"] .${ASKS_UI.css.chevron}{transform:translateY(2px) rotate(225deg)}`,
+      ...ASKS_UI.arrivalPhases.flatMap((phase) => [
+        `@keyframes ${ASKS_UI.arrivalAnimation}-${phase}{from{background:var(${ASKS_UI.arrivalTint})}to{background:var(${ASKS_UI.pileFill})}}`,
+        `[data-fishball-asks-arrived="${phase}"] .${ASKS_UI.css.pileHead}{animation:${ASKS_UI.arrivalAnimation}-${phase} ${ASKS_UI.arrivalHighlightMs}ms ease-out}`,
+      ]),
+      // Reduced motion: the same signal as a steady tint for the highlight's duration, no fade.
+      `@media (prefers-reduced-motion:reduce){[data-fishball-asks-arrived] .${ASKS_UI.css.pileHead}{animation:none;background:var(${ASKS_UI.arrivalTint})}}`,
       `.${ASKS_UI.css.badge}{padding:0 6px;border-radius:var(--dsw-radius-sm);background:var(--dsw-alias-bg-layer-3);color:var(--dsw-alias-label-primary)}`,
       `.${ASKS_UI.css.card}+.${ASKS_UI.css.card}{border-top:.5px solid var(--dsw-alias-border-l2)}`,
       `.${ASKS_UI.css.meta}{display:flex;flex:none;align-items:center;gap:8px;width:100%;border:0;padding:8px 12px;background:none;color:inherit;font:inherit;text-align:start;cursor:pointer}`,
       `.${ASKS_UI.css.meta}:hover{background:var(--dsw-alias-interactive-bg-hover)}`,
       `.${ASKS_UI.css.meta}:focus-visible{${focusRing}}`,
+      // A collapsed row is one title line, cut with an ellipsis; the full title is its tooltip.
       `.${ASKS_UI.css.summary}{display:grid;flex:1;min-width:0}`,
-      `.${ASKS_UI.css.request},.${ASKS_UI.css.preview}{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}`,
-      `.${ASKS_UI.css.request}{color:var(--dsw-alias-label-primary)}`,
+      `.${ASKS_UI.css.request}{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--dsw-alias-label-primary)}`,
       `.${ASKS_UI.css.chevron}{flex:none;width:6px;height:6px;margin-inline:4px;border:solid currentColor;border-width:0 1px 1px 0;transform:translateY(-2px) rotate(45deg)}`,
       `.${ASKS_UI.css.meta}[aria-expanded="true"] .${ASKS_UI.css.chevron}{transform:translateY(2px) rotate(225deg)}`,
       `.${ASKS_UI.css.from}{display:flex;align-items:center;flex-wrap:wrap;gap:8px;font:var(--dsw-font-xxs-12);color:var(--dsw-alias-label-secondary)}`,
@@ -210,7 +236,7 @@ window.__ModuleLoader__.load({
         }, t('choice.' + choice)))))
     }
 
-    const emptyDraft = Object.freeze({ selected: Object.freeze([]), custom: '', skipped: false })
+    const emptyDraft = Object.freeze({ selected: Object.freeze([]), custom: '' })
 
     function QuestionFields({ question, draft, locked, update, t }) {
       const group = React.useId()
@@ -222,7 +248,7 @@ window.__ModuleLoader__.load({
           const choose = (event) => {
             const selected = !multi ? [label] : event.target.checked
               ? [...draft.selected, label] : draft.selected.filter((item) => item !== label)
-            update({ selected, custom: multi ? draft.custom : '', skipped: false })
+            update({ selected, custom: multi ? draft.custom : '' })
           }
           return h('label', { key: label, className: ASKS_UI.css.option },
             h('input', {
@@ -234,26 +260,25 @@ window.__ModuleLoader__.load({
         // Like DSH's question tool, typing replaces a radio answer but can accompany checked options.
         h(AnswerText, {
           label: t('question.custom'), value: draft.custom, locked,
-          onChange: (custom) => update({ selected: multi ? draft.selected : emptyDraft.selected, custom, skipped: false }),
-        }),
-        h('div', null, h(AskAction, {
-          'aria-pressed': draft.skipped, variant: draft.skipped ? 'primary' : 'outline',
-          onClick: () => update({ ...emptyDraft, skipped: !draft.skipped }),
-        }, t('question.skip'))))
+          onChange: (custom) => update({ selected: multi ? draft.selected : emptyDraft.selected, custom }),
+        }))
     }
 
     function QuestionBody({ card, question, expanded, locked, send, t }) {
       const [draft, setDraft] = React.useState(emptyDraft)
       if (!expanded) return null
-      const { selected, custom, skipped } = draft
+      const { selected, custom } = draft
       const answerText = custom.trim()
-      const canSend = skipped || selected.length > 0 || answerText !== ''
-      const submit = () => send({ cardId: card.cardId, answers: [{ id: question.id, selected, ...(answerText ? { custom: answerText } : {}) }] })
+      const canSend = selected.length > 0 || answerText !== ''
+      const post = (answer) => send({ cardId: card.cardId, answers: [{ id: question.id, ...answer }] })
       return h(React.Fragment, null,
         h('div', { className: ASKS_UI.css.questionList, role: 'region', 'aria-label': t('question.list'), tabIndex: 0 },
           h(QuestionFields, { question, draft, locked, update: setDraft, t })),
+        // A row holds one question, so Skip sends at once (the skip wire shape: no selection and no
+        // text); the earlier mark-then-send step only served multi-question cards.
         h('div', { className: ASKS_UI.css.row },
-          h(AskAction, { variant: 'primary', disabled: locked || !canSend, onClick: submit }, t('question.submit'))))
+          h(AskAction, { variant: 'primary', disabled: locked || !canSend, onClick: () => post({ selected, ...(answerText ? { custom: answerText } : {}) }) }, t('question.submit')),
+          h(AskAction, { variant: 'secondary', disabled: locked, onClick: () => post({ selected: [...emptyDraft.selected] }) }, t('question.skip'))))
     }
 
     const isQuestion = (card) => card.kind === ASKS_UI.kind.question
@@ -261,6 +286,45 @@ window.__ModuleLoader__.load({
     const rowsOf = (card) => isQuestion(card)
       ? card.questions.map((question) => ({ card, question, key: JSON.stringify([card.cardId, question.id]) }))
       : [{ card, key: card.handle }]
+
+    // sessionStorage can be absent or throw (privacy modes, sandboxed frames): the pile then just
+    // starts folded and forgets the choice, which is the default behaviour anyway.
+    function readPileOpen() {
+      try { return globalThis.sessionStorage?.getItem(ASKS_UI.pileOpenKey) === ASKS_UI.pileOpenValue } catch { return false }
+    }
+    function writePileOpen(open) {
+      try {
+        if (open) globalThis.sessionStorage?.setItem(ASKS_UI.pileOpenKey, ASKS_UI.pileOpenValue)
+        else globalThis.sessionStorage?.removeItem(ASKS_UI.pileOpenKey)
+      } catch { /* the choice lasts until the dock unmounts */ }
+    }
+
+    /**
+     * Whether a row arrived while the pile is folded, true for `arrivalHighlightMs`; its value
+     * alternates between two words so a second arrival replays the tint. Called by the always-mounted
+     * dock (not the pile, which unmounts at zero rows), so the first row into an empty pile counts.
+     * Never an arrival: the rows of the first live frame, of a newly shown conversation (`scope`),
+     * or a removal. An open pile shows the row itself.
+     */
+    function useArrival(scope, rows, live, pileOpen) {
+      const seen = React.useRef(null)
+      // 0 = no highlight; each arrival bumps it, which restarts the timer below.
+      const [pulse, setPulse] = React.useState(0)
+      React.useEffect(() => {
+        const keys = new Set(rows.map(({ key }) => key))
+        const previous = seen.current
+        seen.current = { scope, keys, live }
+        const fresh = previous?.scope === scope && previous.live && live && [...keys].some((key) => !previous.keys.has(key))
+        if (fresh && !pileOpen) setPulse((count) => count + 1)
+      })
+      React.useEffect(() => { if (pileOpen) setPulse(0) }, [pileOpen])
+      React.useEffect(() => {
+        if (pulse === 0) return undefined
+        const timer = setTimeout(() => setPulse(0), ASKS_UI.arrivalHighlightMs)
+        return () => clearTimeout(timer)
+      }, [pulse])
+      return pulse === 0 ? undefined : ASKS_UI.arrivalPhases[pulse % ASKS_UI.arrivalPhases.length]
+    }
 
     function makeDock(ctx, stream, kit, presses) {
       function AskRow({ row: { card, question, key }, expanded, toggle, t, stale, lang }) {
@@ -275,8 +339,10 @@ window.__ModuleLoader__.load({
             (answer) => ({ refused: kit.refusalText(answer, lang) }))
         }
         const kind = question ? ASKS_UI.kind.question : ASKS_UI.kind.permission
-        const preview = (question ?? card).question
-        const header = question?.header?.trim() || t('header.' + kind)
+        // The collapsed row shows only this title line; the question text appears once expanded.
+        // Without a header (always so for a permission) the question text itself names the row,
+        // since a generic "Question"/"Permission" title would leave collapsed rows indistinguishable.
+        const header = question?.header?.trim() || (question ?? card).question
         const session = card.sessionTitle ?? (question ? ASKS_UI.ownSessionLabel : card.sessionId)
         const request = session + ASKS_UI.summarySeparator + header
         const source = card.source?.name ?? t('dsh.unnamed')
@@ -290,10 +356,9 @@ window.__ModuleLoader__.load({
           className: ASKS_UI.css.meta, type: 'button', 'aria-expanded': expanded, 'aria-controls': panelId,
           onClick: toggle,
         },
+        // No per-row count: a row holds exactly one question or one permission request.
         h('span', { className: ASKS_UI.css.summary },
-          h('span', { className: ASKS_UI.css.request, title: request }, request),
-          h('span', { className: ASKS_UI.css.preview, title: preview }, preview)),
-        question && h(Tag, { tone: 'neutral' }, ASKS_UI.questionsPerRow),
+          h('span', { className: ASKS_UI.css.request, title: request }, request)),
         h('span', { className: ASKS_UI.css.chevron, 'aria-hidden': true })),
         h('div', { className: ASKS_UI.css.body, id: panelId, hidden: !expanded },
           expanded && h('div', { className: ASKS_UI.css.from },
@@ -307,7 +372,8 @@ window.__ModuleLoader__.load({
           expanded && refused !== null ? h('p', { className: ASKS_UI.css.error, role: 'alert' }, refused) : null))
       }
 
-      function OpenAsks({ rows, t, lang, health }) {
+      function OpenAsks({ rows, t, lang, health, pileOpen, togglePile, arrived }) {
+        const rowsId = React.useId()
         const multiple = rows.length > 1
         const [accordion, setAccordion] = React.useState(() => ({ multiple, expanded: multiple ? null : rows[0].key }))
         const enteringMulti = multiple && !accordion.multiple
@@ -316,15 +382,28 @@ window.__ModuleLoader__.load({
         const expanded = !enteringMulti && stillOpen ? accordion.expanded : null
         if (multiple !== accordion.multiple || expanded !== accordion.expanded) setAccordion({ multiple, expanded })
         const stale = health !== kit.HEALTH.live
-        return h('section', { className: [kit.css.dock, ASKS_UI.css.root].join(' '), 'aria-label': t('waiting'), 'data-fishball-asks': true, 'data-fishball-asks-stale': stale ? health : undefined },
-          h('h2', { className: ASKS_UI.css.pileHead }, t('waiting'),
+        return h('section', {
+          className: [kit.css.dock, ASKS_UI.css.root].join(' '), 'aria-label': t('waiting'), 'data-fishball-asks': true,
+          'data-fishball-asks-stale': stale ? health : undefined, 'data-fishball-asks-arrived': arrived,
+        },
+          h('h2', { className: ASKS_UI.css.pileHead },
+            h('button', {
+              className: ASKS_UI.css.pileToggle, type: 'button', 'aria-expanded': pileOpen, 'aria-controls': rowsId,
+              // Focus the toggle itself (Safari does not on click), so folding never leaves focus
+              // inside the rows it hides.
+              'data-fishball-asks-toggle': true, onClick: (event) => { event.currentTarget.focus(); togglePile() },
+            }, t('waiting'),
             h('span', { className: ASKS_UI.css.badge, 'data-fishball-asks-count': rows.length },
-              rows.length > ASKS_UI.badgeMax ? ASKS_UI.badgeMax + '+' : rows.length)),
+              rows.length > ASKS_UI.badgeMax ? ASKS_UI.badgeMax + '+' : rows.length),
+            h('span', { className: ASKS_UI.css.chevron, 'aria-hidden': true }))),
+          // Outside the folded region: a stale stream is worth seeing even with the pile folded.
           stale ? h(kit.StreamNotice, { health, lang }) : null,
-          rows.map((row) => h(AskRow, {
-            key: row.key, row, t, stale, lang, expanded: expanded === row.key,
-            toggle: () => setAccordion({ multiple, expanded: expanded === row.key ? null : row.key }),
-          })))
+          // Rows stay mounted while the pile is folded, so typed drafts survive folding it.
+          h('div', { id: rowsId, hidden: !pileOpen, 'data-fishball-asks-rows': true },
+            rows.map((row) => h(AskRow, {
+              key: row.key, row, t, stale, lang, expanded: expanded === row.key,
+              toggle: () => setAccordion({ multiple, expanded: expanded === row.key ? null : row.key }),
+            }))))
       }
 
       // The slot's t prop re-renders the dock when the locale changes.
@@ -332,9 +411,13 @@ window.__ModuleLoader__.load({
         const lang = kit.useLang(ctx)
         const { frame: { managerSessionId, cards }, health } = React.useSyncExternalStore(stream.subscribe, stream.get)
         // Only Fishball's own conversation shows cards. Settled cards stay in history, not the dock.
-        if (!sessionId || sessionId !== managerSessionId) return null
-        const rows = cards.filter((card) => card.state === ASKS_UI.openState && (!isQuestion(card) || card.sessionId === sessionId)).flatMap(rowsOf)
-        return rows.length ? h(OpenAsks, { key: sessionId, rows, t, lang, health }) : null
+        const own = Boolean(sessionId) && sessionId === managerSessionId
+        const rows = own ? cards.filter((card) => card.state === ASKS_UI.openState && (!isQuestion(card) || card.sessionId === sessionId)).flatMap(rowsOf) : []
+        // The pile's fold and arrival state live here, above the pile, which unmounts at zero rows.
+        const [pileOpen, setPileOpen] = React.useState(readPileOpen)
+        const togglePile = () => { const next = !pileOpen; setPileOpen(next); writePileOpen(next) }
+        const arrived = useArrival(own ? sessionId : null, rows, health === kit.HEALTH.live, pileOpen)
+        return rows.length ? h(OpenAsks, { key: sessionId, rows, t, lang, health, pileOpen, togglePile, arrived }) : null
       }
     }
 

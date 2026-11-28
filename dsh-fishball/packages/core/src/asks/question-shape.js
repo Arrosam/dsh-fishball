@@ -10,6 +10,7 @@ const question = objectOf({
 }, ['id', 'question'])
 
 export const QUESTION_PARAMETERS = objectOf({ questions: arrayOf(question, { minItems: 1 }) }, ['questions'])
+export const WITHDRAW_PARAMETERS = objectOf({ cardId: string, questionIds: arrayOf(string) }, ['cardId'])
 
 const isString = (value) => typeof value === 'string'
 const nonBlank = (value) => isString(value) && value.trim() !== ''
@@ -36,6 +37,15 @@ export function questionsOf(questions) {
   }))
 }
 
+/** A withdrawal's `{cardId, questionIds?}` (duplicates dropped), or undefined when malformed. */
+export function withdrawalOf(input) {
+  if (!isRecord(input) || !isString(input.cardId) || !optional(input.questionIds, (ids) => Array.isArray(ids) && ids.every(isString))) return undefined
+  return { cardId: input.cardId, ...(input.questionIds === undefined ? {} : { questionIds: [...new Set(input.questionIds)] }) }
+}
+
+/** A skipped answer: no option and no text (the persona's "empty selections ... mean skipped"). */
+export const isSkip = ({ selected, custom }) => selected.length === 0 && !custom
+
 /** Normalize submitted answers in question order. An empty item is a skip, not permission. */
 export function answersOf(questions, answers) {
   if (!Array.isArray(answers) || answers.length === 0 || !answers.every((item) => isRecord(item)
@@ -55,12 +65,17 @@ export function answersOf(questions, answers) {
   return checked.length === answers.length ? checked : undefined
 }
 
+const idList = (value) => value === undefined || (Array.isArray(value) && value.every(nonBlank) && unique(value))
 const validReply = (questions, reply) => isRecord(reply) && nonBlank(reply.messageId) && answersOf(questions, reply.answers) !== undefined
 
 export const questionSchema = Object.freeze({
   parse(value) {
     if (!isRecord(value) || !nonBlank(value.cardId) || !nonBlank(value.sessionId)) throw new TypeError(QUESTION_CARD.malformed)
-    if (value.settled === true && value.reply === undefined && value.outbox === undefined) return value
+    // A settled stub keeps only the id lists ask_user_withdraw reports from (absent on older stubs).
+    if (value.settled === true && value.reply === undefined && value.outbox === undefined) {
+      if (![value.answeredIds, value.skippedIds, value.withdrawnIds].every(idList)) throw new TypeError(QUESTION_CARD.malformed)
+      return value
+    }
     if (!Number.isSafeInteger(value.askedAt) || questionsOf(value.questions) === undefined) throw new TypeError(QUESTION_CARD.malformed)
     if (value.reply !== undefined) {
       // Older builds kept one full-batch reply. Normalize on read so an upgrade can recover it.
@@ -68,13 +83,16 @@ export const questionSchema = Object.freeze({
       const { reply, settled, ...record } = value
       return { ...record, outbox: [reply], answeredIds: settled ? reply.answers.map(({ id }) => id) : [] }
     }
-    const { questions, answeredIds = [], outbox = [] } = value
+    const { questions, answeredIds = [], outbox = [], skippedIds = [], withdrawnIds = [] } = value
     const ids = new Set(questions.map(({ id }) => id))
-    if (!Array.isArray(answeredIds) || !unique(answeredIds) || !answeredIds.every((id) => ids.has(id))
+    const within = (list) => idList(list) && list.every((id) => ids.has(id))
+    if (!within(answeredIds) || !within(skippedIds) || !within(withdrawnIds)
       || !Array.isArray(outbox) || !outbox.every((reply) => validReply(questions, reply))
       || !unique(outbox.map(({ messageId }) => messageId))) throw new TypeError(QUESTION_CARD.malformed)
     const queuedIds = outbox.flatMap(({ answers }) => answers.map(({ id }) => id))
-    if (!unique(queuedIds)) throw new TypeError(QUESTION_CARD.malformed)
+    // A withdrawn question was never answered, and a skipped one was.
+    const claimed = new Set([...answeredIds, ...queuedIds])
+    if (!unique(queuedIds) || withdrawnIds.some((id) => claimed.has(id)) || !skippedIds.every((id) => claimed.has(id))) throw new TypeError(QUESTION_CARD.malformed)
     return value
   },
 })

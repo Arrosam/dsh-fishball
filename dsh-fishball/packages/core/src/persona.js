@@ -11,11 +11,12 @@ const T = MCP.tools
 const D = APPROVAL.decision
 const TALK = MESSAGE_TOOL.send
 const ASK_QUESTION = ASK_TOOL.fileCard
+const WITHDRAW_QUESTIONS = ASK_TOOL.withdrawQuestions
 const NOTIFY = modelNameOf(FACADE.notifyTool)
 const NAME = TARGETS.toolName
 const DECISION_NOTE = 'one sentence to the user: what to decide and why it needs them'
 
-export const PTC_GUIDE = `**Batching tools.** Use ${MANAGER_PTC.transport} for new calls, not old direct tool calls. Batch independent calls; use Promise.all for independent reads. Await and check results before dependent calls; return or log needed results. ${ASK_QUESTION} returns a card id, not an answer: finish without waiting. Check earlier effects before retrying. Never request a wider program sandbox.`
+export const PTC_GUIDE = `**Batching tools.** Use ${MANAGER_PTC.transport} for new calls, not old direct tool calls. Batch independent calls; use Promise.all for independent reads. Await and check results before dependent calls; return or log needed results. ${ASK_QUESTION} returns a card id, not an answer: finish without waiting; ${WITHDRAW_QUESTIONS} removes its questions that no longer matter. Check earlier effects before retrying. Never request a wider program sandbox.`
 
 export const PERSONA_ROLE = [
   '**DSH targets.**',

@@ -21,8 +21,8 @@ export const SYS = Object.freeze({
   coreMissingLine: 'fishball-core-missing',
   members: Object.freeze(['manager', 'events', 'ui', 'bridge', 'attention', 'page']),
   uiMembers: Object.freeze(['managerSessionId', 'targets', 'asks']),
-  /** Core's own direct manager tools (reminders, message_user, ask_user) and its private Skills prefix. */
-  coreTools: Object.freeze(['schedule_create', 'schedule_list', 'schedule_update', 'schedule_delete', 'message_user', 'ask_user']),
+  /** Core's own direct manager tools (reminders, message_user, ask_user, ask_user_withdraw) and its private Skills prefix. */
+  coreTools: Object.freeze(['schedule_create', 'schedule_list', 'schedule_update', 'schedule_delete', 'message_user', 'ask_user', 'ask_user_withdraw']),
   privateSkill: /^private_skill_/,
   managerTools: NATIVE_MANAGER_TOOLS,
   impossibleEngine: '>=99.0.0',

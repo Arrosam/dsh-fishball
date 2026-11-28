@@ -170,7 +170,10 @@ export async function apply(ctx, config) {
   ctx.effect(() => service.manager.registerSetup(MAIN.setupId.reminders, (agentCtx) => { reminders.registerTools(agentCtx.tools) }))
   // message_user: the manager's one way to speak to the user on the Fishball page (manager/message-user.js).
   ctx.effect(() => service.manager.registerSetup(MAIN.setupId.message, (agentCtx) => { registerMessageTools(agentCtx.tools) }))
-  ctx.effect(() => service.manager.registerSetup(MAIN.setupId.questions, (agentCtx, live) => { agentCtx.tools.register(questions.toolFor(live.id)) }))
+  ctx.effect(() => service.manager.registerSetup(MAIN.setupId.questions, (agentCtx, live) => {
+    agentCtx.tools.register(questions.toolFor(live.id))
+    agentCtx.tools.register(questions.withdrawToolFor(live.id))
+  }))
   ctx.effect(() => attachPrivateSkills(ctx, service.manager))
 
   // 6. routes. Without DSH's web listener there is no web callback; Connect then uses the loopback one.

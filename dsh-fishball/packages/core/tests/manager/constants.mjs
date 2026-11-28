@@ -60,6 +60,8 @@ export const TOOLS = Object.freeze({
   base: Object.freeze(['read', 'read_image', 'working_directory']),
   reminders: Object.freeze(['schedule_create', 'schedule_list', 'schedule_update', 'schedule_delete']),
   ask: 'ask_user',
+  /** The manager's own withdraw beside ask_user (the user, 2026-11-28), registered with it. */
+  withdraw: 'ask_user_withdraw',
   privateSkill: /^private_skill_/,
   /** MSG-USER (2026-11-21): core's manager-only `message_user` (MESSAGE_TOOL.send), one of core's own tools. */
   message: 'message_user',

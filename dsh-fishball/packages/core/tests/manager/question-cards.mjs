@@ -22,6 +22,15 @@ const LONG = Object.freeze({
   notes: { ...FORM.free, id: 'notes' },
   skipped: { id: 'release-date', question: 'When should the release start?', options: [{ label: 'Today' }] },
 })
+/** ask_user_withdraw (the user, 2026-11-28: Fishball may withdraw questions it asked). */
+const WITHDRAW = Object.freeze({
+  tool: 'ask_user_withdraw', unknownCard: 'unknown-card', expired: 'expired', conflict: 409,
+  unknownId: 'fbtest-not-on-this-card',
+  /** The description's two promises, found in prose. */
+  immediate: /\breturns? (?:\w+ )?immediately\b/i,
+  ownOnly: /\bonly\b[^.]*\b(?:own|Fishball['’]s)\b[^.]*\bquestion cards?\b/i,
+  notOthers: /\b(?:never|not)\b[^.]*\bpermission\b[^.]*\bmanaged sessions?\b/i,
+})
 const options = { skip: sdkMissing, timeout: HOST.timeout }
 const textOf = ({ content }) => content.filter(({ type }) => type === 'text').map(({ text }) => text).join('\n')
 
@@ -430,3 +439,141 @@ for (const { title, questions, submissions, remaining } of RESTART) {
     }, { autoOpen: false })
   }))
 }
+
+// ===================================================== ask_user_withdraw (the user, 2026-11-28)
+const ids = (questions) => questions.map(({ id }) => id)
+const report = (cardId, lists = {}) => ({ ok: true, cardId, withdrawn: [], answered: [], skipped: [], unknown: [], ...lists })
+async function withdraw(agent, args) {
+  const out = await call(agent, WITHDRAW.tool, args)
+  assert.equal(out.isError, false, textOf(out))
+  return JSON.parse(textOf(out))
+}
+/** Withdraw and see the page stream push the shrunk card list (onChange fired). */
+async function withdrawLive(withAsksStream, agent, args, remaining) {
+  return withAsksStream(async (next) => {
+    await next()
+    const result = await withdraw(agent, args)
+    const pending = remaining.length ? [{ cardId: args.cardId, questions: remaining }] : []
+    expectPending(await next(({ cards }) => cards.filter(({ state }) => state === FORM.open).length === pending.length &&
+      cards.every((card) => card.cardId !== args.cardId || card.questions.length === remaining.length)), agent.id, pending)
+    return result
+  })
+}
+async function expectExpired(answer, cardId, answers) {
+  const response = await answer(cardId, answers)
+  assert.equal(response.status, WITHDRAW.conflict, 'a late answer for a withdrawn question is refused')
+  assert.deepEqual(await response.json(), { ok: false, code: WITHDRAW.expired })
+}
+
+caseTest(id, 'withdraw tool', 'ask_user_withdraw is offered to Fishball beside ask_user, never to an ordinary session; it says it returns immediately and touches only Fishball\'s own question cards', options, (t) => withWorld(t, async ({ boot, home, inspect }) => {
+  await boot(async ({ ctx, manager }) => {
+    const { agent: other } = await ctx.agents.create({ meta: { cwd: home } })
+    const fishball = (await inspect(manager)).tools
+    const tool = fishball.find(({ name }) => name === WITHDRAW.tool)
+    assert.ok(tool, 'Fishball must offer ' + WITHDRAW.tool)
+    assert.ok(fishball.some(({ name }) => name === FORM.ask))
+    assert.ok(!(await inspect(other)).tools.some(({ name }) => name === WITHDRAW.tool), 'the withdraw tool must not leak to ordinary sessions')
+    for (const pattern of [WITHDRAW.immediate, WITHDRAW.ownOnly, WITHDRAW.notOthers]) assert.match(tool.description, pattern)
+  })
+}))
+
+caseTest(id, 'withdraw prompt', 'the PTC manager prompt names ask_user_withdraw in Fishball\'s own guidance', options, (t) => withWorld(t, async ({ boot, inspect }) => {
+  await boot(async ({ manager }) => {
+    const { sections } = await inspect(manager)
+    const prose = sections.filter(({ name }) => !name.startsWith('tools:')).map(({ text }) => text)
+    assert.equal(prose.filter((text) => text.includes(WITHDRAW.tool)).length > 0, true, 'no guidance line names ' + WITHDRAW.tool)
+  }, { ptc: true, scriptedRuntime: async () => ({ logs: [] }) })
+}))
+
+caseTest(id, 'withdraw all', 'omitted questionIds withdraw every pending question: the card leaves the list at once, a repeat is idempotent, nothing reaches the manager, a late answer is expired', options, (t) => withWorld(t, async ({ boot }) => {
+  await boot(async ({ manager, snapshot, answer, withAsksStream }) => {
+    const cardId = cardIdOf(await call(manager, FORM.ask, { questions: batch }))
+    assert.deepEqual(await withdrawLive(withAsksStream, manager, { cardId }, []), report(cardId, { withdrawn: ids(batch) }))
+    assert.deepEqual(await withdraw(manager, { cardId }), report(cardId, { withdrawn: ids(batch) }), 'withdrawing again reports the same ids')
+    await expectExpired(answer, cardId, [batchAnswers[0]])
+    await manager.whenIdle()
+    expectPending(await snapshot(), manager.id, [])
+    assert.deepEqual(userMessages(manager), [], 'a withdrawn question never sends an answer message')
+  })
+}))
+
+caseTest(id, 'withdraw some', 'listed ids are withdrawn once (duplicates count once), ids not on the card are unknown, [] withdraws nothing; the rest still answer normally', options, (t) => withWorld(t, async ({ boot }) => {
+  await boot(async ({ manager, snapshot, answer, withAsksStream }) => {
+    const questions = [...batch, LONG.notes]
+    const cardId = cardIdOf(await call(manager, FORM.ask, { questions }))
+    assert.deepEqual(await withdraw(manager, { cardId, questionIds: [] }), report(cardId), 'an empty list withdraws nothing')
+    expectPending(await snapshot(), manager.id, [{ cardId, questions }])
+    const result = await withdrawLive(withAsksStream, manager, { cardId, questionIds: [FORM.first.id, FORM.first.id, WITHDRAW.unknownId] }, [FORM.second, LONG.notes])
+    assert.deepEqual(result, report(cardId, { withdrawn: [FORM.first.id], unknown: [WITHDRAW.unknownId] }))
+    await expectExpired(answer, cardId, [batchAnswers[0]])
+    const sibling = { cardId, answers: [batchAnswers[1]] }
+    assert.equal((await answer(cardId, sibling.answers)).ok, true, 'a remaining question still answers')
+    await manager.whenIdle()
+    expectPending(await snapshot(), manager.id, [{ cardId, questions: [LONG.notes] }])
+    assert.equal(userMessages(manager).length, 1, 'only the remaining answer is delivered')
+    expectUserAnswer(userMessages(manager)[0], sibling)
+  })
+}))
+
+caseTest(id, 'withdraw answered and skipped', 'answered and skipped questions stand and are reported, not refused; the rest of the card is withdrawn and it leaves the list', options, (t) => withWorld(t, async ({ boot }) => {
+  await boot(async ({ manager, snapshot, answer }) => {
+    const questions = [...batch, LONG.notes, LONG.skipped]
+    const cardId = cardIdOf(await call(manager, FORM.ask, { questions }))
+    for (const answers of [[batchAnswers[0]], [{ id: LONG.skipped.id, selected: [] }]]) {
+      assert.equal((await answer(cardId, answers)).ok, true)
+      await manager.whenIdle()
+    }
+    const delivered = userMessages(manager).length
+    assert.deepEqual(await withdraw(manager, { cardId, questionIds: [FORM.first.id, LONG.skipped.id, FORM.second.id] }),
+      report(cardId, { withdrawn: [FORM.second.id], answered: [FORM.first.id], skipped: [LONG.skipped.id] }))
+    expectPending(await snapshot(), manager.id, [{ cardId, questions: [LONG.notes] }])
+    assert.deepEqual(await withdraw(manager, { cardId }), report(cardId, { withdrawn: [FORM.second.id, LONG.notes.id], answered: [FORM.first.id], skipped: [LONG.skipped.id] }),
+      'omitted ids report every question of the card by its state')
+    expectPending(await snapshot(), manager.id, [])
+    await manager.whenIdle()
+    assert.equal(userMessages(manager).length, delivered, 'withdrawing sends nothing to the manager')
+  })
+}))
+
+caseTest(id, 'withdraw queued answer', 'an answer accepted but not yet delivered counts as answered (a queued skip as skipped)', options, (t) => withWorld(t, async ({ boot, sdk }) => {
+  const { createUserMessage } = await sdk.host('dsh-llm')
+  const holdTurn = async ({ signal }) => { if (!signal.aborted) await new Promise((resolve) => signal.addEventListener('abort', resolve, { once: true })) }
+  await boot(async ({ manager, requests, answer }) => {
+    const questions = [...batch, LONG.skipped]
+    const cardId = cardIdOf(await call(manager, FORM.ask, { questions }))
+    manager.steer(createUserMessage({ source: { kind: HOST.user }, content: [{ type: 'text', text: HOST.reply }] }))
+    assert.ok(await until(() => requests.length > 0, HOST.callBudget), 'manager did not reach the held model request')
+    for (const answers of [[batchAnswers[1]], [{ id: LONG.skipped.id, selected: [] }]]) assert.equal((await answer(cardId, answers)).ok, true)
+    assert.deepEqual(await withdraw(manager, { cardId }), report(cardId, { withdrawn: [FORM.first.id], answered: [FORM.second.id], skipped: [LONG.skipped.id] }))
+  }, { modelHook: holdTurn })
+}))
+
+caseTest(id, 'withdraw unknown card', 'an unknown card id is a refusal, not an error; malformed input is a tool error; nothing changes', options, (t) => withWorld(t, async ({ boot }) => {
+  await boot(async ({ manager, snapshot }) => {
+    const cardId = cardIdOf(await call(manager, FORM.ask, { questions: freeBatch }))
+    assert.deepEqual(await withdraw(manager, { cardId: randomUUID() }), { ok: false, code: WITHDRAW.unknownCard })
+    for (const [label, args] of [
+      ['no cardId', {}], ['cardId not a string', { cardId: 1 }], ['questionIds not an array', { cardId, questionIds: FORM.free.id }],
+      ['questionIds not strings', { cardId, questionIds: [1] }],
+    ]) assert.equal((await call(manager, WITHDRAW.tool, args)).isError, true, label)
+    expectPending(await snapshot(), manager.id, [{ cardId, questions: freeBatch }])
+  })
+}))
+
+caseTest(id, 'withdraw survives restart', 'a withdrawal persists with the card: after a restart the question stays gone, a late answer is expired and its sibling still answers', options, (t) => withWorld(t, async ({ boot }) => {
+  const cardId = await boot(async ({ manager }) => {
+    const cardId = cardIdOf(await call(manager, FORM.ask, { questions: batch }))
+    assert.deepEqual(await withdraw(manager, { cardId, questionIds: [FORM.first.id] }), report(cardId, { withdrawn: [FORM.first.id] }))
+    return cardId
+  })
+  await boot(async ({ manager, snapshot, answer }) => {
+    expectPending(await snapshot(), manager.id, [{ cardId, questions: [FORM.second] }])
+    await expectExpired(answer, cardId, [batchAnswers[0]])
+    assert.deepEqual(await withdraw(manager, { cardId, questionIds: [FORM.first.id] }), report(cardId, { withdrawn: [FORM.first.id] }))
+    assert.equal((await answer(cardId, [batchAnswers[1]])).ok, true)
+    await manager.whenIdle()
+    expectPending(await snapshot(), manager.id, [])
+    assert.equal(userMessages(manager).length, 1)
+    expectUserAnswer(userMessages(manager)[0], { cardId, answers: [batchAnswers[1]] })
+  })
+}))

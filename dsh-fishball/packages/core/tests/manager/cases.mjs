@@ -25,7 +25,7 @@ import { registerRfix2ManagerCases } from './rfix2.mjs'
 import { registerWatchdogPersonaCases } from './watchdog-persona.mjs'
 
 const SYS = Object.freeze({ timeout: 900000 })
-const isCoreTool = (name) => TOOLS.reminders.includes(name) || name === TOOLS.ask || name === TOOLS.message || TOOLS.privateSkill.test(name)
+const isCoreTool = (name) => TOOLS.reminders.includes(name) || name === TOOLS.ask || name === TOOLS.withdraw || name === TOOLS.message || TOOLS.privateSkill.test(name)
 const set = (path, value) => ({ op: OP.set, path: [...path], value })
 const unset = (path) => ({ op: OP.unset, path: [...path] })
 /** Core's own settings namespace through DSH's settings service (the base world ops). */

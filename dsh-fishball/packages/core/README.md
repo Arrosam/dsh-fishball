@@ -119,7 +119,7 @@ Every tool of a target is offered to the manager as `mcp__<target>__<tool>_<id>`
 characters), so two DSHs' `sessions_list` never collide. Each target has its own namespaced
 `ask_user({offer_id})` for permission offers. A tool's description names its target. A renamed
 target's tools are renamed together; an old name is never reused for another target. Fishball's own
-`ask_user`, `message_user`, reminder and private Skill tools are unprefixed and exist once.
+`ask_user`, `ask_user_withdraw`, `message_user`, reminder and private Skill tools are unprefixed and exist once.
 
 ### Fishball’s own question cards
 
@@ -129,6 +129,9 @@ The tool persists one local card for the batch and returns `{cardId}` without wa
 uses the same ask-card layer and page stream as permission cards. Only the Fishball owner can
 see and answer it. The bounded Waiting for you pile scrolls between permission rows and question rows.
 Each question opens, answers, or skips independently. Submitting one row leaves other rows pending.
+`ask_user_withdraw({cardId, questionIds?})` removes still-pending questions from one of these cards
+at once (omitted `questionIds`: all pending); it reports which were withdrawn, already answered,
+skipped or unknown, and nothing is ever delivered for a withdrawn question.
 
 Each submission queues one user-role follow-up containing the original `cardId` and one answer
 (`id`, `selected`, optional `custom`) in the existing `answers` array. If Fishball is idle, the message wakes it; if it is busy, the current turn finishes first.

@@ -7,7 +7,7 @@ import { codeOf } from '../events/diagnostics.js'
 import { emitIsolated, subscribe } from '../link/listeners.js'
 import { renderJson } from '../tool-output.js'
 import { ASK_LOG, ASK_TOOL, ASK_TOOL_DEFINITION, CARD_STATE, QUESTION_CARD as Q } from './constants.js'
-import { answersOf, questionsOf, questionSchema, QUESTION_PARAMETERS } from './question-shape.js'
+import { answersOf, isSkip, questionsOf, questionSchema, QUESTION_PARAMETERS, WITHDRAW_PARAMETERS, withdrawalOf } from './question-shape.js'
 
 const { refusal: REFUSAL } = MCP
 const refusal = (code) => ({ ok: false, code })
@@ -49,16 +49,29 @@ export function createQuestionCards({ table, resolveAgent, ownsSession, flush, w
   const admitted = (live, id) => live.session.snapshotEvents().some((event) => event.type === Q.event.admitted && event.data.id === id)
 
   const confirmedIds = ({ answeredIds = [] }, { answers }) => [...new Set([...answeredIds, ...answers.map(({ id }) => id)])]
+  const queuedIds = ({ outbox = [] }) => outbox.flatMap(({ answers }) => answers.map(({ id }) => id))
+  // Skips are recorded when claimed; an outbox from before skippedIds existed still says so itself.
+  const skippedIds = ({ skippedIds: recorded = [], outbox = [] }) => [...new Set([...recorded,
+    ...outbox.flatMap(({ answers }) => answers.filter(isSkip).map(({ id }) => id))])]
+  /**
+   * A card with nothing left to show or deliver shrinks to a stub. The stub keeps the id lists, so
+   * a later ask_user_withdraw still reports those questions as answered, skipped or withdrawn.
+   * Stubs settled by builds before ask_user_withdraw kept no ids: their questions report `unknown`.
+   */
+  const settledOr = (record, next) => {
+    const { cardId, sessionId, questions, withdrawnIds = [] } = next
+    const answeredIds = next.answeredIds ?? []
+    if (next.outbox?.length || answeredIds.length + withdrawnIds.length !== questions.length) return next
+    return { cardId, sessionId, settled: true, answeredIds, skippedIds: skippedIds(record), withdrawnIds }
+  }
 
   async function complete(record, messageId) {
     // Remove only the admitted reply; later replies from the same batch can still be queued.
-    const { cardId, sessionId, questions, answeredIds, outbox } = record
+    const { cardId, answeredIds, outbox } = record
     const reply = outbox.find((item) => item.messageId === messageId)
     const pending = outbox.filter((item) => item !== reply)
     const completed = confirmedIds(record, reply)
-    await table.put(cardId, pending.length === 0 && completed.length === questions.length
-      ? { cardId, sessionId, settled: true }
-      : { ...record, answeredIds: completed, outbox: pending })
+    await table.put(cardId, settledOr(record, { ...record, skippedIds: skippedIds(record), answeredIds: completed, outbox: pending }))
     outstanding.delete(messageId)
     if (completed.length !== answeredIds.length) publish()
   }
@@ -112,12 +125,15 @@ export function createQuestionCards({ table, resolveAgent, ownsSession, flush, w
     return run(async () => {
       const record = table.get(cardId)
       if (record === undefined || !ownsSession(record.sessionId)) return refusal(SEAM_TARGETS.refusal.unknownTarget)
+      // A late click on a row Fishball withdrew: the question is no longer open (UI: "expired"),
+      // checked before `settled` because withdrawing the last pending question settles the card.
+      if (Array.isArray(input) && input.some((item) => record.withdrawnIds?.includes(item?.id))) return refusal(REFUSAL.expired)
       if (record.settled) return refusal(REFUSAL.alreadySettled)
       const answers = answersOf(record.questions, input)
       if (answers === undefined || (answers.length !== Q.singleAnswer && answers.length !== record.questions.length)) return refusal(REFUSAL.invalidArguments)
       const { answeredIds = [], outbox = [] } = record
       const retry = outbox.find((reply) => JSON.stringify(reply.answers) === JSON.stringify(answers))
-      const claimed = new Set([...answeredIds, ...outbox.flatMap((reply) => reply.answers.map(({ id }) => id))])
+      const claimed = new Set([...answeredIds, ...queuedIds(record)])
       if (retry === undefined && answers.some(({ id }) => claimed.has(id))) return refusal(REFUSAL.alreadySettled)
       const live = await resolveAgent(record.sessionId)
       if (live?.id !== record.sessionId) return refusal(REFUSAL.expired)
@@ -125,17 +141,48 @@ export function createQuestionCards({ table, resolveAgent, ownsSession, flush, w
       // Persist each reply's identity and claim its question IDs in the same write, before enqueue.
       const { id: messageId } = createUserMessage({ source: Q.replySource, content: [textBlock(replyText(cardId, answers))] })
       const reply = { messageId, answers }
-      const answered = { ...record, answeredIds, outbox: [...outbox, reply] }
+      const answered = { ...record, answeredIds, outbox: [...outbox, reply], skippedIds: skippedIds({ ...record, outbox: [reply] }) }
       await table.put(cardId, answered)
       outstanding.set(messageId, cardId)
       return deliver(answered, reply, live)
     })
   }
 
+  /**
+   * ask_user_withdraw: removes still-pending questions of `sessionId`'s own card. Answered,
+   * queued and skipped questions stand (they are reported, not refused); repeats are idempotent.
+   * Only cards this module files are reachable, so permission cards and managed sessions'
+   * questions can never be withdrawn here.
+   */
+  function withdraw(sessionId, { cardId, questionIds }) {
+    return run(async () => {
+      const record = table.get(cardId)
+      if (record === undefined || record.sessionId !== sessionId || !ownsSession(sessionId)) return refusal(Q.withdraw.unknownCard)
+      const { questions = [], answeredIds = [], withdrawnIds = [] } = record
+      const skipped = new Set(skippedIds(record))
+      const answered = new Set([...answeredIds, ...queuedIds(record)])
+      const asked = new Set([...questions.map(({ id }) => id), ...answered, ...withdrawnIds])
+      const requested = questionIds ?? [...asked]
+      const report = { ok: true, cardId, withdrawn: [], answered: [], skipped: [], unknown: [] }
+      for (const id of requested) {
+        if (!asked.has(id)) report.unknown.push(id)
+        else if (skipped.has(id)) report.skipped.push(id)
+        else if (answered.has(id)) report.answered.push(id)
+        else report.withdrawn.push(id)
+      }
+      const added = report.withdrawn.filter((id) => !withdrawnIds.includes(id))
+      if (added.length > 0) {
+        await table.put(cardId, settledOr(record, { ...record, withdrawnIds: [...withdrawnIds, ...added] }))
+        publish()
+      }
+      return report
+    })
+  }
+
   return Object.freeze({
-    list: () => records().flatMap(({ sessionId, settled, cardId, questions, askedAt, answeredIds = [] }) => {
+    list: () => records().flatMap(({ sessionId, settled, cardId, questions, askedAt, answeredIds = [], withdrawnIds = [] }) => {
       if (settled || !ownsSession(sessionId)) return []
-      const pending = questions.filter(({ id }) => !answeredIds.includes(id))
+      const pending = questions.filter(({ id }) => !answeredIds.includes(id) && !withdrawnIds.includes(id))
       return pending.length === 0 ? [] : [{ kind: Q.kind, handle: cardId, cardId, sessionId, questions: pending, askedAt, state: CARD_STATE.open }]
     }),
     onChange: (fn) => subscribe(listeners, fn),
@@ -157,6 +204,18 @@ export function createQuestionCards({ table, resolveAgent, ownsSession, flush, w
         })
         if (result.cardId === undefined) throw new Error(Q.fileUnavailable)
         return result
+      },
+    }),
+    withdrawToolFor: (sessionId) => ({
+      name: ASK_TOOL.withdrawQuestions,
+      description: Q.withdraw.description,
+      parameters: WITHDRAW_PARAMETERS,
+      output: { schema: ASK_TOOL_DEFINITION.schema, render: renderJson },
+      async execute(input) {
+        // A raw definition gets no validation from DSH (constants.js ASK_TOOL_DEFINITION).
+        const withdrawal = withdrawalOf(input)
+        if (withdrawal === undefined) throw new TypeError(Q.withdraw.invalid)
+        return withdraw(sessionId, withdrawal)
       },
     }),
     async recover(liveAgent) {

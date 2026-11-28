@@ -20,7 +20,7 @@ const RISK = APPROVAL.risk
 export const CARD_STATE = Object.freeze({ open: 'open', answered: 'answered', closed: 'closed', voided: SEAM_TARGETS.ask.voided })
 
 /** The manager’s filing tool name. */
-export const ASK_TOOL = Object.freeze({ fileCard: 'ask_user' })
+export const ASK_TOOL = Object.freeze({ fileCard: 'ask_user', withdrawQuestions: 'ask_user_withdraw' })
 
 export const QUESTION_CARD = Object.freeze({
   kind: 'question',
@@ -40,6 +40,14 @@ export const QUESTION_CARD = Object.freeze({
   invalidQuestions: 'Provide a nonempty list of questions with distinct IDs and valid options.',
   fileUnavailable: 'Fishball question card could not be saved',
   malformed: 'fishball-core: malformed local question card',
+  /** ask_user_withdraw (the user, 2026-11-28: "允许fishball移除掉提问卡内的问题"). */
+  withdraw: Object.freeze({
+    description: 'Withdraw pending questions from one of your own ask_user cards; returns immediately. Omit questionIds to withdraw every pending question (the report then covers every question on the card). '
+      + 'Withdrawn rows leave the user\'s panel and never get an answer. Reports ids withdrawn, already answered, skipped or unknown; answered and skipped ones stand. '
+      + 'Only for Fishball\'s own question cards, never permission cards or managed sessions\' questions.',
+    invalid: 'Provide a cardId and, optionally, a list of question IDs.',
+    unknownCard: 'unknown-card',
+  }),
 })
 
 export const ASKS = Object.freeze({
