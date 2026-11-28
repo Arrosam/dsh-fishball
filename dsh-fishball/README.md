@@ -44,7 +44,7 @@ These are the **Fishball-side** packages (installed in a Fishball DSH: either a 
 | [`fishball-board`](../amenities/board/README.md) | Optional amenity: Fishball's session-linked work board. Its own bundle. |
 | [`fishball-heartbeat`](../amenities/heartbeat/README.md) | Optional amenity: keeps Fishball's prompt cache warm with useful heartbeat turns while it is idle. Its own bundle. |
 | [`fishball-taskboard`](../amenities/taskboard/README.md) | Optional amenity: Fishball's task board and memo pad, with the right sidebar's **Task board** tab. Its own bundle. |
-| [`fishball-consultant`](../amenities/consultant/README.md) | Optional amenity: approval-gated cross-DSH skill consultation; catalog-only when the protected connector port is unavailable. |
+| [`fishball-consultant`](../amenities/consultant/README.md) | Optional amenity: advisory-only second opinions from a tool-less subagent of Fishball's own session. |
 | [`fishball-amenities`](../amenities/fishball-amenities/README.md) | Umbrella: installs all four amenities together and exposes their settings. |
 | [`fishball-shared`](packages/shared) | A library inside the Fishball-side tarballs (the core/ui seam and the amenities' instance follower). Not a plugin. |
 

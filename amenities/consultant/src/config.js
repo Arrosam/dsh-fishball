@@ -1,16 +1,21 @@
 import Schema from '@deepseek-ai/schemastery'
-import { DEFAULTS } from './constants.js'
+import { MODEL_SETTING } from './constants.js'
 
-const string = () => Schema.string().default('').volatile()
-const budget = (fallback) => Schema.natural().min(1).max(Number.MAX_SAFE_INTEGER).default(fallback).volatile()
+/**
+ * One volatile field, as Watchdog's `model`: DSH's settings service serves and writes only volatile
+ * fields. Sub-fields are optional so an absent `model` parses; completeness is checked by modelOf.
+ * `loose` (as core's own settings) reads any stored value the schema refuses as unset instead of
+ * failing the row's Config parse, which would stop the row from loading. That covers the previous
+ * design's `model: "provider/model"` string (a route from the main DSH's catalog, not this one):
+ * the owner picks the model again. The retired target and limit fields are ignored by the object.
+ */
 export const Config = Schema.object({
-  targetId: string(), endpointEpoch: string(), workspaceId: string(), model: string(), reasoningEffort: string(),
-  paused: Schema.boolean().default(DEFAULTS.paused).volatile(),
-  asksPerSubject: budget(DEFAULTS.asksPerSubject), asksPerDay: budget(DEFAULTS.asksPerDay),
+  [MODEL_SETTING.field]: Schema.object(Object.fromEntries(MODEL_SETTING.keys.map((key) => [key, Schema.string()])))
+    .default({}).loose().description(MODEL_SETTING.description).volatile(),
 })
 
-// Volatile DSH settings are live references; reread before reserving and before dispatch.
-export const snapshotConfig = (config) => Object.fromEntries(Object.keys(DEFAULTS).map((key) => {
-  const value = config?.[key]
-  return [key, typeof value?.get === 'function' ? value.get() : value]
-}))
+/** Volatile DSH settings are live references; read the current value at each ask. */
+export const readModel = (config) => {
+  const value = config?.[MODEL_SETTING.field]
+  return typeof value?.get === 'function' ? value.get() : value
+}

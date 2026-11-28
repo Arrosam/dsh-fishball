@@ -26,7 +26,7 @@ amenities/
   board/                       plugin: the session-linked work board (shelved in core’s view)
   heartbeat/                   plugin: cache-warming heartbeat turns
   taskboard/                   plugin: task board and memo pad (the Task board tab)
-  consultant/                  plugin: opt-in cross-DSH skill consultation
+  consultant/                  plugin: advisory-only consultant subagent
   fishball-amenities/          umbrella: bundles the four Fishball amenities and inserts their rows
 dsh-fishball/scripts/
   test.mjs                      one package's tests on the current DSH

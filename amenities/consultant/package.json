@@ -1,7 +1,7 @@
 {
   "name": "fishball-consultant",
   "version": "1.0.0-alpha.1",
-  "description": "Advisory-only second opinions for Fishball. Fails closed without a protected connector capability.",
+  "description": "Advisory-only second opinions for Fishball, from a tool-less consultant subagent of Fishball's own session.",
   "icon": "./assets/fishball-consultant-icon.svg",
   "license": "MIT",
   "repository": {
@@ -17,7 +17,8 @@
   "exports": {
     ".": "./index.js",
     "./package.json": "./package.json",
-    "./client": "./client.js"
+    "./client": "./client.js",
+    "./advisor": "./src/advisor.js"
   },
   "files": [
     "assets/fishball-consultant-icon.svg",
@@ -26,7 +27,6 @@
     "src/",
     "cordis.patch.yml",
     "README.md",
-    "CONTRACT.md",
     "LICENSE"
   ],
   "engines": {
@@ -40,9 +40,7 @@
     "fishball-shared"
   ],
   "peerDependencies": {
-    "@deepseek-ai/dsh-tools": "*",
-    "@deepseek-ai/schemastery": "*",
-    "@deepseek-ai/dsh-storage-domain": "*"
+    "@deepseek-ai/schemastery": "*"
   },
   "dsh": {
     "bundle": {

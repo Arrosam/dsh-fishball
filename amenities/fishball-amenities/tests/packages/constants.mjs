@@ -42,6 +42,18 @@ export const OLD_FOLDER = (name) => name.replace(/^fishball-/, '')
 /** A row's module name: a package name, never a path into a folder (./x, ../x, /x, file:x). */
 export const PATH_ROW = /^(?:\.{1,2}\/|\/|file:)/
 
+/**
+ * The consultant's own agent preset row (the lead's requirement, 2026-11-29): the standalone
+ * consultant patch and the collection patch each insert it once, identically. Its only plugin is the
+ * advisor (no tool plugins).
+ */
+export const CONSULTANT_PRESET = Object.freeze({
+  id: 'preset-fishball-consultant',
+  name: '@deepseek-ai/dsh-agent-preset',
+  presetId: 'fishball-consultant',
+  plugins: Object.freeze([Object.freeze({ id: 'fishball-consultant-advisor', name: 'fishball-consultant/advisor' })]),
+})
+
 /** JavaScript sources a package holds; a bundled copy (node_modules) is another package's. */
 export const SOURCE = Object.freeze({ js: /\.(?:c|m)?js$/, skip: Object.freeze(['node_modules']) })
 

@@ -11,7 +11,7 @@ Version `1.0.0-alpha.1`, DSH `>=0.2.1-rc.5`.
 | [`fishball-board`](<../board/README.md>) | Fishball's session-linked work board: manager-only tools to keep a persistent list of work cards and search their permanent history. |
 | [`fishball-heartbeat`](<../heartbeat/README.md>) | Keeps Fishball's prompt cache warm while it is idle with useful heartbeat turns; off until both of its timer settings are set; when it stops, it compacts a long context once. |
 | [`fishball-taskboard`](<../taskboard/README.md>) | Fishball's own task board and memo pad, which the user views and edits in the right sidebar's **Task board** tab. |
-| [`fishball-consultant`](<../consultant/README.md>) | Advisory-only second opinions. Configuration and threads are available; no consultation is sent without a proven protected connector capability. |
+| [`fishball-consultant`](<../consultant/README.md>) | Advisory-only second opinions from a tool-less consultant subagent of Fishball's own session, reclaimed after each consultation. |
 
 All four ship in this release through this umbrella (DESIGN §33). Installing `fishball-amenities`
 installs all four and loads them: its dependencies bring the packages (bundled in its tarball with
@@ -37,15 +37,14 @@ page whether installed alone or through the umbrella.
 
 To remove Consultant while keeping the collection, **disable its row**. Its bundled code is still
 installed. This Fishball build does not support physically removing a bundled member. A standalone
-Consultant package can be uninstalled through DSH; this does not erase history, installation source
-or caches. Archive live consultations first and verify the target's receipt before removal.
+Consultant package can be uninstalled through DSH; this does not erase installation source or caches.
 
 ## Structure
 
 | path | what |
 |---|---|
 | `package.json` | manifest: depends on and bundles the four amenities and `fishball-shared`; `dsh.client` web |
-| `cordis.patch.yml` | inserts `fishball-amenities`, `fishball-board`, `fishball-heartbeat`, `fishball-taskboard` and `fishball-consultant` by package name |
+| `cordis.patch.yml` | inserts `fishball-amenities`, `fishball-board`, `fishball-heartbeat`, `fishball-taskboard` and `fishball-consultant` by package name, plus the consultant's agent preset |
 | `index.js` | the umbrella's own empty row |
 | `client.js` | the plugin-page hint and Heartbeat's settings page, built from the schema DSH serves |
 | `assets/` | the plugin icon |

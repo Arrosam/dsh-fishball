@@ -21,7 +21,7 @@ import { caseTest } from 'fishball-test-helpers/cases'
 import { CONSULTANT, LIBRARY, MEMBERS, PACKAGES, UMBRELLA, VERSION, dirOf, fileOf, manifestOf } from '../support/packages.mjs'
 import { packedFiles } from '../support/pack.mjs'
 import { removeTemps } from '../support/temp.mjs'
-import { LIBRARY_EXPORTS, MANIFEST, OLD_FOLDER, PATH_ROW, SOURCE } from './constants.mjs'
+import { CONSULTANT_PRESET, LIBRARY_EXPORTS, MANIFEST, OLD_FOLDER, PATH_ROW, SOURCE } from './constants.mjs'
 import { bareName, bundledOf, dependencyOf, describeRef, dshInspect, inside, json, memberRefs, patchRows } from './observe.mjs'
 
 const ID = Object.freeze({
@@ -85,8 +85,12 @@ export function registerAmenityPackageCases() {
   }
 
   // ---- AM-EP-03: the umbrella's patch inserts its own row and every member's row, by package name ----
-  const collectionRows = [UMBRELLA, ...MEMBERS, CONSULTANT].map(({ name }) => ({ id: name, name }))
-  caseTest(ID.ep03, 'rows', `the umbrella's patch inserts exactly the rows ${collectionRows.map((r) => r.name).join(', ')}, each id equal to its package name`, async () => {
+  // It also carries the consultant's preset row and, inside it, the advisor plugin row (patchRows lists
+  // nested preset plugins too); neither is a package row, so neither is named after a package.
+  const packageRows = [UMBRELLA, ...MEMBERS, CONSULTANT].map(({ name }) => ({ id: name, name }))
+  const presetRows = [CONSULTANT_PRESET, ...CONSULTANT_PRESET.plugins].map(idName)
+  const collectionRows = [...packageRows, ...presetRows]
+  caseTest(ID.ep03, 'rows', `the umbrella's patch inserts exactly the rows ${packageRows.map((r) => r.name).join(', ')}, each id equal to its package name, and the consultant preset rows ${presetRows.map((r) => r.id).join(', ')}`, async () => {
     const rows = (await patchRows(UMBRELLA)).map(idName)
     assert.deepEqual(byId(rows), byId(collectionRows))
   })
@@ -139,10 +143,29 @@ export function registerAmenityPackageCases() {
   })
   caseTest(ID.collection, 'row', 'the standalone and collection patches insert the same single consultant row', async () => {
     const expected = { id: CONSULTANT.name, name: CONSULTANT.name, config: {} }
-    const carried = (await patchRows(UMBRELLA))
-      .filter((row) => row.id === CONSULTANT.name || row.name === CONSULTANT.name)
+    const plainRow = async (pkg) => (await patchRows(pkg)).filter((row) => row.id === CONSULTANT.name || row.name === CONSULTANT.name)
+    const carried = await plainRow(UMBRELLA)
     assert.deepEqual(carried, [expected])
-    assert.deepEqual(await patchRows(CONSULTANT), carried)
+    assert.deepEqual(await plainRow(CONSULTANT), carried)
+  })
+  caseTest(ID.collection, 'all rows', "the standalone consultant patch inserts only its row and its preset rows, and the collection carries each of them identically", async () => {
+    const own = await patchRows(CONSULTANT)
+    assert.deepEqual(byId(own.map(idName)), byId([{ id: CONSULTANT.name, name: CONSULTANT.name }, ...presetRows]))
+    const ownIds = new Set(own.map((row) => row.id))
+    assert.deepEqual(byId((await patchRows(UMBRELLA)).filter((row) => ownIds.has(row?.id))), byId(own))
+  })
+  caseTest(ID.collection, 'preset', 'the standalone and collection patches each insert the same single consultant preset row, whose only plugin is the advisor', async () => {
+    const presetsOf = async (pkg) => (await patchRows(pkg)).filter((row) => row?.id === CONSULTANT_PRESET.id)
+    const own = await presetsOf(CONSULTANT)
+    const carried = await presetsOf(UMBRELLA)
+    for (const [label, presets] of [[CONSULTANT.name, own], [UMBRELLA.name, carried]]) {
+      assert.equal(presets.length, 1, label + ' inserts the preset row ' + presets.length + ' times')
+      const [preset] = presets
+      assert.equal(preset.name, CONSULTANT_PRESET.name, label)
+      assert.equal(preset.config?.id, CONSULTANT_PRESET.presetId, label)
+      assert.deepEqual(preset.config?.plugins, CONSULTANT_PRESET.plugins, label)
+    }
+    assert.deepEqual(carried, own)
   })
 
   // ---- AM-EP-06: the umbrella ships no member folder of its own ----

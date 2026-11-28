@@ -1,329 +1,108 @@
+// src/host.js mountTools: the one consultant_ask tool (schema, render, execute delegating to
+// consultant.ask and never throwing) and the optional prompt section. Fakes only.
 import assert from 'node:assert/strict'
-import { register } from 'node:module'
 import test from 'node:test'
-import { createConsultant } from '../src/consultant.js'
+import './support/sdk.mjs'
+import { fakeAgentCtx, fakeExec } from './support/fakes.mjs'
 
-const PLUGIN = 'fishball-consultant'
-const OWNER = 'profile-owner'
-const TARGET = { targetId: 'review-target', endpointEpoch: 'epoch-current' }
-const OLD_EPOCH = 'epoch-replaced'
-const SPACE = 'neutral-space'
-const ROUTE = 'provider/review-v1'
-const EFFORT = 'medium'
-const TITLE = 'Migration review'
-const TOPIC = { kind: 'topic', id: 'topic-1' }
-const QUESTION = 'Which approach is easier to roll back?'
-const REASON = 'Review is finished.'
-const FOREIGN = 'not-owner'
-const METADATA = ['models_list', 'workspaces_list']
-const ROUTE_NAMES = ['create-topic', 'decision', 'detail', 'discard', 'discovery', 'list', 'reconcile']
-const TOOL_NAMES = ['consultant_ask', 'consultant_close']
-const FORM = 'application/x-www-form-urlencoded'
-const JSON_TYPE = 'application/json'
-const INVALID = 'INVALID_INPUT'
+const { mountTools } = await import('../src/host.js')
 
-// Resolve only the two SDK peers against test doubles. No SDK install, profile, socket, or
-// network is needed. fishball-shared resolves through this package's declared dependency.
-const dataModule = (source) => 'data:text/javascript,' + encodeURIComponent(source)
-const testModules = {
-  '@deepseek-ai/dsh-storage-domain': dataModule('export const defineDomain = (definition) => definition'),
-  '@deepseek-ai/schemastery': dataModule(
-    'const chain = () => Object.fromEntries(["default", "volatile", "min", "max"].map((key) => [key, chain]));'
-    + 'export default { string: chain, boolean: chain, natural: chain, object: (shape) => shape }',
-  ),
-}
-register(dataModule('let modules; export function initialize(data) { modules = data }'
-  + 'export function resolve(name, context, next) {'
-  + 'return Object.hasOwn(modules, name) ? { url: modules[name], shortCircuit: true } : next(name, context) }'),
-{ parentURL: import.meta.url, data: testModules })
+const TOOL_NAME = 'consultant_ask'
+const RETIRED_TOOL = 'consultant_close'
+const FIELDS = Object.freeze(['subject', 'question', 'evidence'])
+const REQUIRED = Object.freeze(['question'])
+const STRING = 'string'
+const OBJECT = 'object'
+const SECTION = Object.freeze({ name: 'fishball-consultant', orderName: 'DEPLOYMENT_PERSONA_SUFFIX', mentions: ['consultant_ask', 'CONFIGURE_MODEL'] })
+const ORDER = 4200
+const NON_FINITE_ORDERS = Object.freeze([undefined, NaN, Infinity, -Infinity, '4200', null])
+const UNAVAILABLE = 'UNAVAILABLE'
+const QUESTION = 'Which migration is easier to roll back?'
+const AGENT = Object.freeze({ id: 'manager-agent' })
+const ANSWER = Object.freeze({ ok: true, advice: 'Prefer plan B.' })
 
-const { mountTools, openLedger, ownerCards, registerRoutes } = await import('../src/host.js')
-const { createDiscovery } = await import('../src/discovery.js')
-const { apply } = await import('../index.js')
-
-function toolsForAgent() {
-  const tools = new Map()
-  return { tools, agentCtx: { tools: { register(tool) {
-    assert.ok(!tools.has(tool.name), 'a manager tool is registered only once')
-    tools.set(tool.name, tool)
-  } } } }
-}
-
-function webHost() {
-  const routes = new Map()
-  const routePath = (name) => '/api/' + PLUGIN + '/' + name
-  return {
-    routes,
-    registry: { register(route) {
-      assert.ok(!routes.has(route.path), 'a route is registered only once')
-      assert.deepEqual(route.methods, ['POST'])
-      routes.set(route.path, route)
-      return () => routes.delete(route.path)
-    } },
-    async post(name, body, options = {}) {
-      const path = routePath(name)
-      const route = routes.get(path)
-      assert.ok(route, 'expected registered route ' + path)
-      const request = new Request('https://profile.invalid' + path, {
-        method: 'POST', headers: { 'content-type': options.type ?? JSON_TYPE },
-        body: options.raw ?? JSON.stringify(body),
-      })
-      const response = await route.fetch(request)
-      return { status: response.status, data: await response.json(), cache: response.headers.get('cache-control') }
-    },
-  }
-}
-
-function storageHost() {
-  let value
+/** A consultant fake recording ask(input, exec) and answering with answer(). */
+function fakeConsultant(answer = async () => ANSWER) {
   const calls = []
-  let onWrite = () => {}
-  return {
-    calls,
-    beforeWrite(hook) { onWrite = hook },
-    storage: { domain: { async open(domain) {
-      calls.push(['open', domain.name, domain.version])
-      value ??= structuredClone(domain.global.initial)
-      return { global: {
-        get: () => structuredClone(value),
-        async set(next) {
-          calls.push(['write', domain.name])
-          await onWrite()
-          value = structuredClone(domain.global.schema.parse(next))
-        },
-      }, close: async () => { calls.push(['close', domain.name]) } }
-    } } },
-  }
+  return { calls, consultant: { ask: (input, exec) => { calls.push({ input, exec }); return answer() } } }
 }
 
-function bridgeHost() {
-  const calls = []
-  const privateValue = 'private-target-metadata'
-  const models = { ok: true,
-    models: [{ model: ROUTE, provider: 'provider', name: 'Review', reasoningEfforts: [EFFORT], privateValue }],
-    unavailableProviders: [{ provider: 'offline-provider', privateValue }],
-  }
-  const workspaces = { ok: true, workspaces: [
-    { workspaceId: SPACE, title: 'Neutral review', available: true, privateValue },
-    { workspaceId: 'offline-space', title: 'Offline', available: false },
-  ] }
-  let target = { ...TARGET, name: 'Demo target', state: 'connected', privateValue }
-  let beforeReply = () => {}
-  const instance = {
-    apiVersion: 2,
-    ui: { targets: { list: () => ({ targets: [target] }) } },
-    bridge(pluginId, allowlist, selector) {
-      calls.push(['bridge', pluginId, [...allowlist].sort(), selector])
-      // Advertise support for anything, including ordinary worker methods; the consumer must
-      // still constrain both the handle and actual calls to read-only metadata.
-      return { supports: () => true, async call(name, input) {
-        calls.push(['call', name, input])
-        await beforeReply()
-        return ({ models_list: models, workspaces_list: workspaces })[name]
-      } }
-    },
-  }
-  return { calls, instance, privateValue, replaceEpoch() { target = { ...target, endpointEpoch: OLD_EPOCH } }, beforeReply(hook) { beforeReply = hook } }
+function mounted(options) {
+  const host = fakeAgentCtx(options)
+  const fake = fakeConsultant(options?.answer)
+  mountTools(host.agentCtx, fake.consultant)
+  return { ...host, ...fake }
 }
 
-const expectTools = (tools) => assert.deepEqual([...tools.keys()].sort(), TOOL_NAMES)
+const textOf = async (section) => (typeof section.text === 'function' ? section.text({}) : section.text)
 
-function expectMetadataOnly(calls) {
-  const bridges = calls.filter(([op]) => op === 'bridge')
-  const invocations = calls.filter(([op]) => op === 'call')
-  assert.ok(bridges.length > 0, 'the configured catalog was reachable')
-  assert.deepEqual(invocations.map(([, name]) => name).sort(), METADATA)
-  assert.deepEqual(bridges, [['bridge', PLUGIN, METADATA, TARGET]])
-  assert.ok(invocations.every(([, , input]) => input === undefined || Object.keys(input).length === 0), 'catalog gets no brief')
-}
-
-test('manager scope mounts only ask and close, with closed input schemas and no implicit dispatch', async () => {
-  const { agentCtx, tools } = toolsForAgent()
-  const calls = []
-  const ask = { subject: TOPIC, question: QUESTION }
-  const close = { subject: TOPIC, reason: REASON }
-  mountTools(agentCtx, {
-    ask(input) { calls.push(input); return { ok: true, status: 'awaiting-consent' } },
-    close(input) { calls.push(input); return { ok: true, status: 'awaiting-user-close' } },
-  })
-  expectTools(tools)
-  assert.deepEqual(calls, [])
-  for (const [name, payload, optional, expected] of [
-    [TOOL_NAMES[0], ask, ['evidence'], 'awaiting-consent'],
-    [TOOL_NAMES[1], close, [], 'awaiting-user-close'],
-  ]) {
-    const tool = tools.get(name)
-    assert.equal(tool.parameters.additionalProperties, false)
-    assert.equal(tool.parameters.properties.subject.additionalProperties, false)
-    assert.deepEqual([...tool.parameters.required].sort(), Object.keys(payload).sort())
-    assert.deepEqual(Object.keys(tool.parameters.properties).sort(), [...Object.keys(payload), ...optional].sort())
-    assert.equal((await tool.execute(payload)).status, expected)
-  }
-  assert.deepEqual(calls, [ask, close])
+test('EP: exactly one tool, consultant_ask, is registered; consultant_close is not', () => {
+  const { tools } = mounted({ order: ORDER })
+  assert.deepEqual(tools.map((t) => t.name), [TOOL_NAME])
+  assert.ok(!tools.some((t) => t.name === RETIRED_TOOL))
 })
 
-test('the dedicated decision route consumes only an existing host card and supplies the fixed owner once', async (t) => {
-  const web = webHost()
-  const cards = ownerCards(OWNER)
-  const decisions = []
-  const card = () => cards.open({ brief: { question: QUESTION, history: [] } }, (decision) => {
-    decisions.push(decision)
-    return { ok: true }
-  })
-  const { cardId } = card()
-  const body = { cardId, decision: 'allow' }
-  t.after(registerRoutes(web.registry, { consultant: {}, discover: () => assert.fail('no discovery'), cards }))
-  assert.deepEqual([...web.routes.keys()].map((path) => path.split('/').at(-1)).sort(), ROUTE_NAMES)
-  for (const invalid of [{ ...body, ownerId: FOREIGN }, { ...body, decision: 'skip' }, { ...body, cardId: 'ordinary-ask-user-card' }]) {
-    assert.equal((await web.post('decision', invalid)).data.ok, false)
-  }
-  assert.deepEqual(decisions, [])
-  const answers = await Promise.all([web.post('decision', body), web.post('decision', body)])
-  assert.equal(answers.filter(({ data }) => data.ok === true).length, 1)
-  assert.deepEqual(decisions, [{ ...body, ownerId: OWNER }])
-  const cancelled = card()
-  cards.cancel(cancelled.cardId)
-  const cleared = card()
-  cards.clear()
-  for (const expired of [cancelled, cleared]) {
-    assert.equal((await web.post('decision', { ...expired, decision: 'allow' })).data.ok, false)
-  }
-  assert.equal(decisions.length, 1)
+test('EP: the parameters schema is a closed object with string subject/question/evidence and question required', () => {
+  const [tool] = mounted({ order: ORDER }).tools
+  const schema = tool.parameters
+  assert.equal(schema.type, OBJECT)
+  assert.equal(schema.additionalProperties, false)
+  assert.deepEqual(schema.required, REQUIRED)
+  assert.deepEqual(Object.keys(schema.properties).sort(), [...FIELDS].sort())
+  for (const field of FIELDS) assert.equal(schema.properties[field].type, STRING, field)
 })
 
-test('HTTP validation rejects non-JSON, malformed, oversized and extra-field bodies without dispatch', async (t) => {
-  const web = webHost()
-  const calls = []
-  const dispatch = () => { calls.push('dispatch'); return { ok: true } }
-  t.after(registerRoutes(web.registry, { consultant: { createTopic: dispatch }, discover: dispatch, cards: { answer: dispatch } }))
-  for (const [route, body, options] of [
-    ['decision', null, { raw: 'cardId=card&decision=allow', type: FORM }],
-    ['decision', null, { raw: '{unclosed:' }],
-    ['create-topic', { title: 'é'.repeat(8192) }],
-    ['discovery', { ...TARGET, question: QUESTION }],
-    ['create-topic', [TITLE]],
-  ]) {
-    const { status, data, cache } = await web.post(route, body, options)
-    assert.equal(status, 400, route)
-    assert.equal(data.code, INVALID)
-    assert.equal(cache, 'no-store')
+// DSH's tool output contract (dsh-tools ToolOutput): render(args, value) -> ContentBlock[].
+test('EP: the output renders the value as one JSON text block', async () => {
+  const [tool] = mounted({ order: ORDER }).tools
+  assert.equal(typeof tool.output?.render, 'function')
+  for (const value of [ANSWER, { ok: false, code: UNAVAILABLE, message: QUESTION }]) {
+    assert.deepEqual(await tool.output.render({ question: QUESTION }, value), [{ type: 'text', text: JSON.stringify(value) }])
   }
-  assert.deepEqual(calls, [])
 })
 
-const INVALID_ROUTE_INPUTS = [
-  ['create-topic', 'createTopic', [{}, { title: null }, { title: '  ' }]],
-  ['detail', 'detail', [{}, { subject: 'topic-1' }, { subject: { ...TOPIC, workspaceId: SPACE } }]],
-  ['discard', 'discard', [{}, { subject: { ...TOPIC, id: '' } }]],
-  ['reconcile', 'reconcile', [{}, { subject: { ...TOPIC, kind: 'unknown' } }]],
-  ['discovery', null, [{ targetId: TARGET.targetId }, { ...TARGET, endpointEpoch: 2 }]],
-]
-for (const [route, method, inputs] of INVALID_ROUTE_INPUTS) {
-  test('malformed ' + route + ' payloads do not reach the action', async (t) => {
-    const web = webHost()
-    const calls = []
-    const dispatch = (input) => { calls.push(input); return { ok: true } }
-    t.after(registerRoutes(web.registry, { consultant: method ? { [method]: dispatch } : {}, discover: dispatch, cards: {} }))
-    for (const input of inputs) {
-      const { data } = await web.post(route, input)
-      assert.deepEqual(calls, [], 'must validate before dispatch: ' + JSON.stringify(input))
-      assert.equal(data.code, INVALID)
-    }
-  })
-}
-
-test('discovery projects only read-only target, workspace and model metadata', async () => {
-  const h = bridgeHost()
-  const discover = createDiscovery(() => h.instance)
-  const overview = await discover({})
-  assert.deepEqual(overview.targets, [{ ...TARGET, name: 'Demo target', state: 'connected' }])
-  assert.deepEqual(h.calls, [], 'listing available targets does not open a bridge')
-  const result = await discover(TARGET)
-  assert.equal(result.complete, true)
-  assert.deepEqual(result.models.map(({ id, reasoningEfforts, available }) => ({ id, reasoningEfforts, available })),
-    [{ id: ROUTE, reasoningEfforts: [EFFORT], available: true }])
-  assert.deepEqual(result.workspaces, [{ id: SPACE, name: 'Neutral review' }])
-  assert.deepEqual(result.unavailableProviders, [{ id: 'offline-provider' }])
-  assert.ok(!JSON.stringify(result).includes(h.privateValue))
-  expectMetadataOnly(h.calls)
+test('ST: execute passes input and exec to consultant.ask and returns its result', async () => {
+  const w = mounted({ order: ORDER })
+  const { exec } = fakeExec(AGENT)
+  const input = { question: QUESTION }
+  assert.deepEqual(await w.tools[0].execute(input, exec), ANSWER)
+  assert.equal(w.calls.length, 1)
+  assert.equal(w.calls[0].input, input)
+  assert.equal(w.calls[0].exec, exec)
 })
 
-test('discovery rejects a stale epoch before bridge creation and discards an in-flight result after replacement', async () => {
-  const h = bridgeHost()
-  const discover = createDiscovery(() => h.instance)
-  const rejected = await discover({ ...TARGET, endpointEpoch: OLD_EPOCH })
-  assert.equal(rejected.status.code, 'UNAVAILABLE')
-  assert.deepEqual(h.calls, [])
-  const reply = Promise.withResolvers()
-  h.beforeReply(() => reply.promise)
-  const pending = discover(TARGET)
-  expectMetadataOnly(h.calls)
-  h.replaceEpoch()
-  reply.resolve()
-  const stale = await pending
-  assert.equal(stale.complete, false)
-  assert.equal(stale.status.code, 'UNAVAILABLE')
-  assert.deepEqual(stale.models, [])
-  assert.deepEqual(stale.workspaces, [])
-})
-
-test('the named consultant storage domain drains commits before closing and retains topics on reopen', async () => {
-  const ctx = storageHost()
-  const domain = 'fishball_consultant'
-  const first = await openLedger(ctx)
-  const consultant = (ledger) => createConsultant({ ledger, getConfig: () => ({}) })
-  const started = Promise.withResolvers()
-  const finish = Promise.withResolvers()
-  ctx.beforeWrite(() => { started.resolve(); return finish.promise })
-  const create = consultant(first.ledger).createTopic(TITLE)
-  await started.promise
-  const close = first.close()
-  try { assert.deepEqual(ctx.calls, [['open', domain, 1], ['write', domain]]) }
-  finally { finish.resolve() }
-  const topic = await create
-  assert.equal(topic.ok, true)
-  await close
-  assert.deepEqual(ctx.calls.at(-1), ['close', domain])
-  const reopened = await openLedger(ctx)
-  try {
-    const detail = await consultant(reopened.ledger).detail(topic.subject)
-    assert.ok(JSON.stringify(detail).includes(TITLE))
-  } finally { await reopened.close() }
-})
-
-test('production apply has no protected capability or worker fallback even with a reachable catalog', async (t) => {
-  const h = bridgeHost()
-  const web = webHost()
-  const storage = storageHost()
-  const { agentCtx, tools } = toolsForAgent()
-  const effects = []
-  const setups = []
-  h.instance.manager = {
-    registerSetup(pluginId, setup) {
-      setups.push(pluginId)
-      setup(agentCtx)
-      return () => tools.clear()
-    },
-    notify: () => assert.fail('no advisory notification without a protected capability'),
+test('DT: execute returns refuse UNAVAILABLE when consultant.ask throws or rejects', async () => {
+  const failures = [() => { throw new Error('sync failure') }, async () => { throw new Error('async failure') }]
+  for (const answer of failures) {
+    const w = mounted({ order: ORDER, answer })
+    const value = await w.tools[0].execute({ question: QUESTION }, fakeExec(AGENT).exec)
+    assert.equal(value.ok, false)
+    assert.equal(value.code, UNAVAILABLE)
+    assert.equal(typeof value.message, 'string')
   }
-  await apply({ storage: storage.storage, connection: { fetch: web.registry }, get: (key) => key === 'fishballInstance' ? h.instance : undefined,
-    on() {}, effect: (setup) => effects.push(setup()), logger: () => ({ warn: () => assert.fail('compatible core is present') }),
-  }, { ...TARGET, workspaceId: SPACE, model: ROUTE, reasoningEffort: EFFORT })
-  async function teardown() {
-    for (const off of effects.splice(0).reverse()) await off()
+})
+
+test('DT: a finite section order adds one fishball-consultant section mentioning consultant_ask and CONFIGURE_MODEL', async () => {
+  for (const order of [ORDER, 0, -1]) {
+    const { sections, orderQueries } = mounted({ order })
+    assert.ok(orderQueries.includes(SECTION.orderName))
+    assert.equal(sections.length, 1)
+    assert.equal(sections[0].name, SECTION.name)
+    assert.equal(sections[0].order, order)
+    const text = await textOf(sections[0])
+    for (const word of SECTION.mentions) assert.ok(text.includes(word), word)
   }
-  t.after(teardown)
-  assert.deepEqual(setups, [PLUGIN])
-  expectTools(tools)
-  assert.deepEqual(h.calls, [], 'mounting the plugin does not dispatch')
-  const { data: created } = await web.post('create-topic', { title: TITLE })
-  assert.equal(created.ok, true)
-  const response = await tools.get(TOOL_NAMES[0]).execute({ subject: created.subject, question: QUESTION })
-  assert.equal(response.code, 'UNAVAILABLE')
-  assert.equal(response.reason, 'missing-guarantee')
-  expectMetadataOnly(h.calls)
-  assert.ok(!JSON.stringify(await web.post('detail', { subject: created.subject })).includes(QUESTION), 'the blocked ask created no disclosure record')
-  await teardown()
-  assert.equal(web.routes.size, 0)
-  assert.equal(tools.size, 0)
+})
+
+test('DT: a non-finite order adds no section and does not throw; the tool is still registered', () => {
+  for (const order of NON_FINITE_ORDERS) {
+    const { sections, tools } = mounted({ order })
+    assert.equal(sections.length, 0, String(order))
+    assert.deepEqual(tools.map((t) => t.name), [TOOL_NAME])
+  }
+})
+
+test('DT: no systemPrompt adds no section and does not throw', () => {
+  const { tools } = mounted({ systemPrompt: false })
+  assert.deepEqual(tools.map((t) => t.name), [TOOL_NAME])
 })

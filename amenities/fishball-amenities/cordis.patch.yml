@@ -22,3 +22,17 @@
     - id: fishball-consultant
       name: 'fishball-consultant'
       config: {}
+# The consultant subagent's own agent preset (src/advisor.js). It has no tool plugins, and the advisor
+# plugin hides every inherited tool, so a consultation can only read the question and evidence it is
+# given and answer. consultant_ask selects it by id; it is never the default preset. A high order keeps
+# it last in any preset roster.
+    - id: preset-fishball-consultant
+      name: '@deepseek-ai/dsh-agent-preset'
+      config:
+        id: fishball-consultant
+        name: Fishball Consultant
+        description: Advisory-only consultant subagent with no tools.
+        order: 1000
+        plugins:
+          - id: fishball-consultant-advisor
+            name: 'fishball-consultant/advisor'
