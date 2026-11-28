@@ -26,27 +26,29 @@
           <ol class="tree" id="task-children"></ol></details>
         <div class="demo-link"><span id="overview-run"></span><button class="text-button" data-goto="settings">演示同会话续行 →</button></div>
       </section>
-      <section id="memo" class="view" hidden><div class="section-head"><h2>会话备忘</h2><span class="stamp session-name"></span></div><p class="desc">本会话成功压缩后，下次模型请求可带入自己的非空备忘和未完成任务数。备忘不送给自动更新模型。</p>
+      <section id="memo" class="view" hidden><div class="section-head"><h2>会话备忘</h2><span class="stamp session-name"></span></div><p class="desc">本会话成功压缩后，下次模型请求可带入自己的非空备忘和未完成任务数。独立轮末判定不会另发备忘。</p>
         <article class="paper" id="memo-card"><div class="label">备忘 01</div><p id="memo-text"></p><button class="text-button" id="edit-memo">编辑示例 →</button></article>
         <div id="memo-form" class="paper" hidden><label for="memo-input">修改本会话备忘</label><textarea id="memo-input" rows="4"></textarea><div class="actions"><button class="action" id="apply-memo">应用到样稿</button><button class="secondary" id="cancel-memo">取消</button></div></div>
       </section>
       <section id="activity" class="view" hidden><div class="section-head"><h2>更新与复核</h2><span class="stamp session-name"></span></div>
-        <article class="record" id="review"><div class="kicker"><span>本会话 · 自动更新建议快照</span><span class="chip amber">待复核</span></div><h3>核对下载入口</h3><div class="compare"><div><small>生成建议时</small><b>进行中 · 75%</b></div><div><small>建议值 · 未写入</small><b>已完成 · 100%</b></div></div><blockquote>“桌面端下载入口已经能正常打开。”</blockquote><p>这条依据没有覆盖移动端。先核对验收清单，再决定是否标记完成。</p><div class="hint">只读复核记录，不会据此结束任务或重置无进展计数。</div></article>
+        <p class="desc">直接工具更新或嵌套新增中的“已完成”或 100% 一律进入待复核；不改成正式完成。原执行者不能批准自己的提议。只有待复核的项不会再被选作工作。</p>
+        <div id="reviews"></div>
         <div id="review-empty" class="empty" hidden><h3>暂无复核建议</h3><p>这里只显示本会话的记录。</p></div>
       </section>
-      <section id="settings" class="view" hidden><div class="section-head"><h2>会话设置</h2><span class="stamp session-name"></span></div><p class="desc">两项功能独立，默认关闭。下面的操作只改变本页示例。</p>
-        <article class="record"><div class="setting-head"><div><span class="label">01　模型分析</span><h3><label for="auto">自动更新任务</label></h3></div><label class="switch"><input id="auto" type="checkbox" role="switch" aria-label="自动更新任务"><span></span><b></b></label></div><p>启用后，所选模型供应商会收到本会话本轮最终可见回复和本板完整任务树（含已关闭或无关的任务及说明）；不另发备忘、附件、工具输出或完整对话。最终答复仍可能转述敏感内容，跟随模式可能更换供应商。</p><label class="field-label" for="model">分析模型</label><select id="model" disabled><option value="source">跟随本会话模型</option><optgroup label="宿主模型目录 · 示例"><option value="catalog">DeepSeek ／ 示例模型 A</option></optgroup></select><p id="model-note" class="hint"></p><details class="disclosure"><summary>哪些修改需要复核？</summary><p>只更新有依据的已有未结束任务：状态、进度、追加备注。完成或 100% 只生成复核建议，不直接写入。保存前若任务板版本已变化，本批不写入。</p></details></article>
-        <article class="record"><div class="setting-head"><div><span class="label">02　同会话续行</span><h3>自动开始下一轮</h3></div><span class="chip" id="run-state"></span></div>
-          <p>仅当本会话有待办（todo）或进行中（in_progress）任务时才续行。本轮结束后重新读自己的板：仍可行动，就在本会话开始下一轮，不等待其他会话。</p>
-          <p class="guard"><b>设计与真实 goal 的区别</b>　真实 goal 由宿主管理，有未结束的原生 goal（包括已暂停或阻塞）时由它优先，不再叠加任务板续行。任务板借用同会话逐轮推进的方式，每次续行都是一个可能消耗模型额度的工作轮。本样稿只模拟其结果：不发消息、不调用模型，也不创建、修改或恢复真实 goal。</p>
-          <div class="demo"><h3>逐轮演示</h3><p>只有人可以启用或恢复。点击后开始一个模拟工作轮，再用按钮给出该轮的结束结果；没有定时器。</p>
-            <p id="run-result" role="status"></p><p class="hint" id="run-count"></p>
-            <div class="actions"><button class="action" id="enable">启用本会话续行</button><button class="action" id="resume" hidden>恢复本会话续行</button><button class="secondary" id="takeover">人工接管</button><button class="secondary" id="stop">停止续行</button></div>
-            <div class="actions round-actions"><button class="secondary" id="stalled">模拟一轮无进展</button><button class="secondary" id="progress">模拟一轮有进展</button><button class="secondary" id="clear">模拟可行动项全部受阻</button></div>
-            <p class="hint">连续 3 个已执行的板轮没有实质进展即暂停；每次人工授权最多准入 12 轮。触及任一上限，均需人工恢复。接管或停止后不自行重启。可行动项为零即停止，不代表所有任务均已完成。</p>
-          </div>
-        </article>
-      </section>
+      <section id="settings" class="view" hidden><div class="section-head"><h2>会话判定与续行</h2><span class="stamp session-name"></span></div>
+        <article class="record"><span class="label">判定设置</span><h3>每个正常主会话轮末，独立判一次</h3><p>人工发起的普通轮、任务板唤醒的工作轮、最后一轮都适用；空板、全闭或全受阻也不跳过。判定不使用工具，不在主会话产生新轮末。它在同一个回包内提议修订并决定继续或停止；宿主只能否决，不能替它决定继续。</p>
+          <div class="policy"><label for="global-run">全局判定与续行</label><label class="switch"><input id="global-run" aria-label="全局判定与续行" type="checkbox" role="switch" checked><span></span><b></b></label></div><div class="policy"><label for="local-run">本会话判定与续行</label><label class="switch"><input id="local-run" aria-label="本会话判定与续行" type="checkbox" role="switch" checked><span></span><b></b></label></div>
+          <p class="hint">默认均开启。关闭任一开关、暂停或已知等人、出错、额度不足时不外发、不唤醒。重开不补跑，也不解除暂停。</p>
+          <label class="field-label" for="route">本会话判定模型</label><select id="route"><option value="follow">跟随本轮最终答复的实际模型</option><option value="fixed">固定：示例供应商乙 / 判定模型 B</option></select>
+          <p class="guard"><b>数据去向</b>　所选供应商收到本轮最终可见答复与本会话完整任务树（含已关闭、无关项及备注）；不另发独立备忘、历史对话或附件。无法确认实际路由或固定模型不可用时跳过，不换模型。输入上限 8192 token、输出上限 1024 token，超时 30 秒；完整输入超限即跳过，不截板。一次回包最多提议 20 行修订，并非只发送 20 项任务。判定调用与被唤醒的工作轮均可能收费。</p>
+          <label class="field-label" for="driver">模拟部署条件</label><select id="driver"><option value="board">完整接管 Goal，且真人输入最终优先</option><option value="manual">Goal 接管不完整 · 仅手动</option><option value="delivery">真人最终优先未验证 · 仅手动</option></select><p class="hint">任一条件不满足，仅保留手动维护。本页不调用模型，不发送真实消息，不改动宿主 Goal。</p></article>
+        <article class="record"><div class="setting-head"><div><span class="label">交互演示 · 本页内存</span><h3>从轮末到下一条消息</h3></div><span class="chip" id="run-state"></span></div>
+          <div class="demo-step"><b>① 主会话正常结束</b><p>点击一次模拟一个新轮末。有已唤醒的工作轮时，按钮将结束该轮，而非创建人工轮。</p><div class="actions"><button class="action" id="normal-end">模拟人工轮正常结束</button><button class="secondary" id="last-end">模拟最后一轮：余下可行动项全部受阻</button></div></div>
+          <div class="demo-step"><label class="field-label" for="reply">② 选择独立判定的示例回包</label><select id="reply"><option value="advance">有证据的修订，并继续</option><option value="continue">无修订，继续核验产物</option><option value="stop">无修订，正常停止</option><option value="stopPatch">有证据的修订，但停止</option><option value="wait">停止，需等人工答复</option><option value="badText">恶意回包：附带未许可的指令</option><option value="stale">错回包：板修订过期</option><option value="failure">判定调用失败</option></select><div class="actions"><button class="action" id="receive">返回模拟结果</button></div><details class="disclosure"><summary>查看本次结构化回包</summary><pre id="packet">尚无回包。</pre></details></div>
+          <div class="demo-step receipt"><b>③ 宿主结果</b><p id="run-result" role="status"></p><p class="hint" id="run-count"></p></div>
+          <details class="disclosure"><summary>模拟暂停、竞态与恢复</summary><label class="field-label" for="hold">暂停原因</label><select id="hold"><option value="pause">人工暂停</option><option value="interrupt">真人竞争发送或打断</option><option value="waiting">宿主已知需人工审批或答复</option><option value="error">主会话出错</option><option value="quota">额度不足</option></select><div class="actions"><button class="secondary" id="pause">触发暂停</button><button class="secondary" id="resume">明确恢复</button></div><p>可在等待回包时关闭或暂停，再尝试返回。迟到结果整包丢弃。恢复只等新的正常轮末。</p></details>
+          <p class="hint">每一次被接受的有效判定都计入防空转，包括人工轮与 stop。连续 3 次没有可核验的净前移就暂停，不设总轮数上限。待复核建议、自报百分比或补记旧成果均不算进展。</p>
+        </article></section>
     </div>
   </div>
   <footer><span>通用任务板 · 交互设计提案</span><span>仅本页示例，不连接 DSH，刷新即重置。</span></footer>

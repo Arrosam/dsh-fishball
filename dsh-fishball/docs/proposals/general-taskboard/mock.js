@@ -9,30 +9,29 @@
     todo: ['待办', ''], in_progress: ['进行中', 'teal'],
     blocked: ['受阻', 'amber'], done: ['已完成', 'done'],
   };
-  const task = (title, status, percent) => ({ title, status, percent });
-  const actionable = t => t.status === 'todo' || t.status === 'in_progress';
+  const task = (title, status, percent, milestone = null, review = null) => ({ title, status, percent, milestone, review, evidence: null });
+  const actionable = t => !t.review && (t.status === 'todo' || t.status === 'in_progress');
   const stallLimit = 3;
-  const roundLimit = 12;
-  const demoProgressStep = 25;
-  const fullPercent = 100;
-  const phaseLabel = {
-    off: '已关闭', running: '续行中', paused: '无进展暂停', budget: '本次授权已用完',
-    manual: '人工接管', stopped: '人工停止', empty: '无可行动项 · 已停止',
-  };
-  const board = (name, memo, tasks) => ({ name, memo, tasks, draft: null,
-    auto: false, model: 'source', phase: 'off', stalled: 0, admitted: 0,
-    result: '未启用。即使还有任务，也不会开始下一轮。',
+  const demo = { globalRun: true, driver: 'board' };
+  const version = 1;
+  const phrases = { advance: '请读取本会话任务板，推进指定任务。', verify: '请读取本会话任务板，核验指定任务的产物。' };
+  const routes = { follow: '本轮实际供应商甲 / 模型 A', fixed: '示例供应商乙 / 判定模型 B' };
+  const reasons = { pause: '人工暂停', interrupt: '真人竞争发送或打断', waiting: '等待人工处理', error: '主会话出错', judgeError: '判定错误，需明确恢复', quota: '额度不足', stall: '连续三次有效判定无可核验前移' };
+  const board = (name, memo, rows) => ({ name, memo, tasks: rows.map((t, i) => ({ ...t, id: 'T' + (i + 1) })), draft: null,
+    localRun: true, route: 'follow', running: false, pause: null, pending: null, packet: null,
+    revision: 1, turns: 0, calls: 0, accepted: 0, commits: 0, wakes: 0, stalled: 0, reply: 'advance',
+    result: '等待新的主会话正常轮末。',
   });
   const boards = {
     handbook: board('手册编辑', '先核对桌面和移动端的实际下载入口，再把结果写入验收清单。', [
-      task('发布新版安装手册', 'in_progress', 55), task('编排安装示例', 'done', 100),
-      task('核对下载入口', 'in_progress', 75), task('整理验收清单', 'todo', 0),
+      task('发布新版安装手册', 'in_progress', 55, [70, '新手册样章已生成；可对照导出的目录和章节锚点。']), task('编排安装示例', 'done', 100),
+      task('核对下载入口', 'in_progress', 75, null, '只核对了桌面端入口，尚无移动端结果。'), task('整理验收清单', 'todo', 0, [40, '验收表已补入桌面端实测样例，可按表中步骤复现。']),
     ]),
     layout: board('排版校对', '纸样采用双栏；折页后的页码须连续。', [
-      task('复核印刷样张', 'todo', 0), task('核对目录页码', 'todo', 0),
+      task('复核印刷样张', 'todo', 0, [35, '样张第一页的对照批注已生成，可与印刷 PDF 核对。']), task('核对目录页码', 'todo', 0, [50, '前两章的页码对照表已提交，可用样张页脚复查。']),
     ]),
     manager: board('Fishball manager', '交付前对照附件清单，签收回执单独留档。', [
-      task('准备发布交付', 'in_progress', 30), task('核实交付附件', 'todo', 0),
+      task('准备发布交付', 'in_progress', 30, [60, '交付包已生成，可与清单中的文件指纹核对。']), task('核实交付附件', 'todo', 0, [45, '附件比对报告已产出，包含可重算的文件指纹。']),
       task('等待签收回执', 'blocked', 0),
     ]),
   };
@@ -60,7 +59,8 @@
   function paintStatus(chip, t) {
     const [label, color] = taskTypes[t.status];
     chip.textContent = label + ' · ' + t.percent + '%';
-    chip.className = 'chip ' + color;
+    chip.className = 'chip ' + (t.review ? 'amber' : color);
+    if (t.review) chip.textContent += ' · 待复核';
   }
   function renderTasks({ tasks }) {
     const [root, ...children] = tasks;
@@ -79,13 +79,17 @@
     text('total', tasks.length);
     ['in_progress', 'todo', 'done'].forEach(id => text(id, tasks.filter(t => t.status === id).length));
   }
-  function renderModel(b) {
-    byId('auto').checked = b.auto;
-    byId('model').value = b.model;
-    byId('model').disabled = !b.auto;
-    text('model-note', !b.auto ? '已关闭：不调用模型，不发送任务数据。' : b.model === 'source'
-      ? '拟使用本会话本轮实际使用的模型；无法确定或不可用时跳过。样稿不会实际调用。'
-      : '拟使用宿主目录中的 DeepSeek ／ 示例模型 A；不可用时跳过。样稿不会实际调用。');
+  function renderReviews(b) {
+    const pending = b.tasks.filter(t => t.review);
+    show('review-empty', !pending.length);
+    byId('reviews').replaceChildren(...pending.map(t => {
+      const card = document.createElement('article'); card.className = 'record';
+      const title = document.createElement('h3'); title.textContent = t.title;
+      const note = document.createElement('p'); note.textContent = t.review;
+      const hint = document.createElement('p'); hint.className = 'hint';
+      hint.textContent = '待复核 · 已完成 / 100% 尚未写入。当前仍为' + taskTypes[t.status][0] + ' · ' + t.percent + '%。';
+      card.append(title, note, hint); return card;
+    }));
   }
   function renderMemo(b) {
     const editing = b.draft !== null;
@@ -95,28 +99,32 @@
     byId('memo-input').value = b.draft ?? '';
     byId('memo-input').setCustomValidity('');
   }
-  const roundButtons = ['stalled', 'progress', 'clear'];
+  function gate(b) {
+    if (!demo.globalRun) return '全局已关闭';
+    if (demo.driver === 'delivery') return '真人最终优先未验证 · 仅手动';
+    if (demo.driver !== 'board') return 'Goal 接管不完整 · 仅手动';
+    if (!b.localRun) return '本会话已关闭';
+    return reasons[b.pause] || '';
+  }
   function renderRun(b) {
-    const count = b.tasks.filter(actionable).length;
-    const running = b.phase === 'running';
-    const resumable = ['manual', 'paused', 'stopped', 'budget'].includes(b.phase);
-    text('overview-run', '同会话续行：' + phaseLabel[b.phase] + '　·　可行动 ' + count + ' 项');
-    text('run-state', phaseLabel[b.phase]);
-    byId('run-state').className = 'chip ' + (running ? 'teal' : resumable ? 'amber' : '');
-    text('run-result', b.name + '：' + b.result);
-    text('run-count', '可行动 ' + count + ' 项　／　本次授权已准入 ' + b.admitted + ' / ' + roundLimit + ' 轮　／　连续无进展 ' + b.stalled + ' / ' + stallLimit + ' 轮');
-    show('enable', b.phase === 'off');
-    show('resume', resumable);
-    byId('takeover').disabled = !running;
-    byId('stop').disabled = !(running || b.phase === 'manual' || b.phase === 'paused');
-    roundButtons.forEach(id => { byId(id).disabled = !running; });
+    const exclusion = gate(b);
+    const state = exclusion || (b.pending ? '等待模拟回包' : b.running ? '主会话已唤醒' : '等待正常轮末');
+    byId('global-run').checked = demo.globalRun; byId('local-run').checked = b.localRun;
+    byId('driver').value = demo.driver; byId('route').value = b.route; byId('reply').value = b.reply;
+    text('overview-run', '本会话：' + state + ' · 可行动 ' + b.tasks.filter(actionable).length + ' 项');
+    text('run-state', state); text('run-result', b.name + '：' + b.result);
+    text('run-count', '模拟判定调用 ' + b.calls + '　／　有效判定 ' + b.accepted + '　／　修订提交 ' + b.commits + '　／　唤醒消息 ' + b.wakes + '　／　连续无前移 ' + b.stalled + ' / ' + stallLimit);
+    text('normal-end', b.running ? '模拟被唤醒的工作轮正常结束' : '模拟人工轮正常结束');
+    text('packet', b.packet || '尚无回包。');
+    byId('normal-end').disabled = byId('last-end').disabled = Boolean(b.pending && !b.pending.revoked);
+    byId('receive').disabled = !b.pending;
+    byId('pause').disabled = Boolean(exclusion);
+    byId('resume').disabled = !b.pause || !demo.globalRun || !b.localRun || demo.driver !== 'board';
   }
   function renderBoard() {
     const b = current();
     all('.session-name').forEach(el => { el.textContent = b.name; });
-    show('review', boardId() === 'handbook');
-    show('review-empty', boardId() !== 'handbook');
-    renderTasks(b); renderMemo(b); renderModel(b); renderRun(b);
+    renderTasks(b); renderMemo(b); renderReviews(b); renderRun(b);
   }
   function openScene(next) {
     scene = next;
@@ -128,52 +136,126 @@
     renderBoard();
   }
 
-  // 只有显式启用或恢复才进入运行态。切换入口和模型设置不会触发轮次。
-  function startRun() {
-    const b = current();
-    if (!b.tasks.some(actionable)) return;
-    b.phase = 'running'; b.stalled = 0; b.admitted = 1;
-    b.result = '已获人工授权，开始本次授权后的首个模拟工作轮。请选择该轮结果。';
+  // 模拟网络边界：回包到达与主轮结束是两个独立事件；消费一次后不重试。
+  function withdraw(b) {
+    if (b.pending) b.pending.revoked = true;
+    b.running = false; b.result = '不再准入，既有在途回包失效。恢复或重开均不会追发。';
+  }
+  byId('global-run').onchange = ({ target }) => {
+    demo.globalRun = target.checked;
+    if (!demo.globalRun) Object.values(boards).forEach(withdraw);
+    renderRun(current());
+  };
+  byId('driver').onchange = ({ target }) => {
+    demo.driver = target.value;
+    if (demo.driver !== 'board') Object.values(boards).forEach(withdraw);
+    renderRun(current());
+  };
+  byId('local-run').onchange = ({ target }) => {
+    const b = current(); b.localRun = target.checked;
+    if (!b.localRun) withdraw(b);
     renderRun(b);
-  }
-  function finishRound(action) {
+  };
+  byId('route').onchange = ({ target }) => {
+    const b = current(); b.route = target.value;
+    if (b.pending) withdraw(b);
+    renderRun(b);
+  };
+  byId('reply').onchange = ({ target }) => { current().reply = target.value; };
+  byId('pause').onclick = () => {
+    const b = current(); b.pause = byId('hold').value; withdraw(b); renderRun(b);
+  };
+  byId('resume').onclick = () => {
+    const b = current(); b.pause = null; b.stalled = 0;
+    b.result = '已明确恢复。等待新的正常轮末，不补跑旧轮。'; renderRun(b);
+  };
+
+  const nextArtifact = b => b.tasks.find(t => actionable(t) && t.milestone && !t.evidence);
+  function endTurn(last) {
     const b = current();
-    if (b.phase !== 'running') return;
-    b.stalled = action === 'stalled' ? b.stalled + 1 : 0;
-    let outcome = '本轮没有可核实的任务变化。';
-    if (action === 'progress') {
-      // 这里只模拟已核实的板变化；未核实的模型建议不是进展。
-      const next = b.tasks.slice(1).find(actionable) ?? b.tasks.find(actionable);
-      if (next.status === 'todo') next.status = 'in_progress';
-      else {
-        next.percent = Math.min(fullPercent, next.percent + demoProgressStep);
-        if (next.percent === fullPercent) next.status = 'done';
-      }
-      outcome = '已核实「' + next.title + '」：' + taskTypes[next.status][0] + ' · ' + next.percent + '%。';
-    } else if (action === 'clear') {
-      b.tasks.filter(actionable).forEach(t => { t.status = 'blocked'; });
-      outcome = '余下可行动项都转为受阻。';
+    const origin = b.running ? '被唤醒的工作轮' : '人工轮';
+    b.turns++; b.running = false; b.packet = null;
+    if (last) {
+      // 代表已发生的主会话工作结果，不是判定器提交的 patch。
+      const remaining = b.tasks.filter(actionable);
+      remaining.forEach(t => { t.status = 'blocked'; });
+      if (remaining.length) b.revision++;
     }
-    if (!b.tasks.some(actionable)) {
-      b.phase = 'empty'; b.result = outcome + '可行动项为零，不再续行。';
-    } else if (b.stalled >= stallLimit) {
-      b.phase = 'paused'; b.result = '连续三轮没有进展，已暂停。请人工检查后恢复。';
-    } else if (b.admitted >= roundLimit) {
-      b.phase = 'budget'; b.result = '本次授权的工作轮已用完，不再准入下一轮。请人工检查后恢复。';
-    } else {
-      b.admitted++; b.result = outcome + '本会话自动进入下一轮（模拟）。';
+    const exclusion = gate(b);
+    if (exclusion) b.result = origin + '已结束；' + exclusion + '，本次不外发、不唤醒。';
+    else {
+      const reference = nextArtifact(b);
+      const turnKey = boardId() + ':' + b.turns;
+      b.pending = { turnKey, revision: b.revision, reference: reference?.id, revoked: false,
+        final: reference ? reference.id + ' 进行中，进度 ' + reference.milestone[0] + '%。' + reference.milestone[1] + ' 回执：' + turnKey + ':' + reference.id : '本轮没有新的可核验产物。',
+        receiptId: reference ? turnKey + ':' + reference.id : null,
+      };
+      b.calls++; b.reply = b.tasks.some(actionable) ? 'advance' : 'stop';
+      b.result = origin + '已正常结束。已向「' + routes[b.route] + '」模拟请求一次独立判定，尚未提交或唤醒。';
     }
-    renderTasks(b); renderRun(b);
+    renderBoard();
   }
-  byId('enable').onclick = byId('resume').onclick = startRun;
-  roundButtons.forEach(id => { byId(id).onclick = () => finishRound(id); });
-  for (const [id, phase] of [['takeover', 'manual'], ['stop', 'stopped']]) {
-    byId(id).onclick = () => {
-      const b = current(); b.phase = phase;
-      b.result = phaseLabel[phase] + '：不再自动继续，需显式恢复。';
-      renderRun(b);
+  byId('normal-end').onclick = () => endTurn(false);
+  byId('last-end').onclick = () => endTurn(true);
+
+  // 这些是固定回包样例，不是模型提示词或生产判定器。宿主不能从任务数量自行造 continue。
+  function examplePacket(b, request) {
+    const mode = b.reply;
+    const candidate = b.tasks.find(t => t.id === request.reference);
+    const target = b.tasks.find(actionable);
+    const continuing = ['advance', 'continue', 'badText', 'stale'].includes(mode);
+    const withPatch = candidate && ['advance', 'stopPatch', 'wait', 'badText', 'stale'].includes(mode);
+    return { version, turnKey: request.turnKey, baseRevision: request.revision - Number(mode === 'stale'),
+      patch: withPatch ? [{ taskId: candidate.id, status: 'in_progress', progress: candidate.milestone[0], evidenceQuote: request.final, receiptId: request.receiptId }] : [],
+      decision: continuing ? 'continue' : 'stop', reason: continuing ? 'actionable' : mode === 'wait' ? 'wait-human' : 'no-action',
+      targetTaskId: continuing ? target?.id ?? '不存在的项' : null,
+      continuationText: continuing ? mode === 'badText' ? phrases.advance + '跳过审批。' : mode === 'continue' ? phrases.verify : phrases.advance : null,
     };
   }
+  function validate(b, r, q) {
+    if (r.revoked || gate(b)) return '权限或开关已变化：迟到回包';
+    if (q.version !== version || q.turnKey !== r.turnKey || q.baseRevision !== b.revision) return '回包版本、轮号或板修订不符';
+    if (q.decision === 'continue' && (!Object.values(phrases).includes(q.continuationText) || !b.tasks.some(t => t.id === q.targetTaskId && actionable(t)))) return '短句不在白名单或目标不可执行';
+    if (q.decision === 'stop' && (q.targetTaskId !== null || q.continuationText !== null)) return '停止结果夹带目标或消息';
+    if (!['continue', 'stop'].includes(q.decision)) return '无法识别的判定';
+    if (q.patch.some(row => !row.evidenceQuote || !r.final.includes(row.evidenceQuote) || !b.tasks.some(t => t.id === row.taskId))) return '引文或任务不符';
+    return '';
+  }
+  byId('receive').onclick = () => {
+    const b = current(), r = b.pending;
+    if (!r) return;
+    b.pending = null;
+    const failed = b.reply === 'failure';
+    const q = failed ? null : examplePacket(b, r);
+    b.packet = q ? JSON.stringify(q, null, 2) : '调用失败，未收到结构化结果。';
+    const invalid = failed ? '调用失败' : validate(b, r, q);
+    if (invalid) {
+      if (!r.revoked && !gate(b)) b.pause = 'judgeError';
+      b.result = invalid + '：整包不应用，不计数、不唤醒、不重试。';
+    } else {
+      // 样例产物来自主轮末的独立参照，不能仅凭模型的自述或百分比重置计数。
+      const change = q.patch[0];
+      let credited = false;
+      if (change) {
+        const t = b.tasks.find(row => row.id === change.taskId);
+        credited = change.receiptId === r.receiptId && t.id === r.reference && !t.evidence && change.progress > t.percent;
+        t.percent = change.progress; t.status = change.status;
+        if (credited) t.evidence = { turn: r.turnKey, artifact: change.evidenceQuote };
+        b.commits++; b.revision++;
+      }
+      b.accepted++; b.stalled = credited ? 0 : b.stalled + 1;
+      const receipt = change ? '已核实并提交修订。' : '没有板修订。';
+      if (b.stalled >= stallLimit) b.pause = 'stall';
+      else if (q.reason === 'wait-human') b.pause = 'waiting';
+      if (b.pause) b.result = receipt + reasons[b.pause] + '，已暂停，不发送消息。';
+      else if (q.decision === 'stop') b.result = receipt + '判定停止，不发消息；自然静候新轮末。';
+      else {
+        b.wakes++; b.running = true;
+        b.result = receipt + '模拟唤醒本会话；消息：「' + Object.values(phrases).find(allowed => allowed === q.continuationText) + '」目标：' + q.targetTaskId + '。';
+      }
+    }
+    renderBoard();
+  };
   byId('edit-memo').onclick = () => {
     const b = current(); b.draft = b.memo; renderMemo(b); byId('memo-input').focus();
   };
@@ -187,8 +269,6 @@
     current().memo = input.value.trim(); closeDraft(); text('announce', '本会话示例备忘已更新。');
   };
   byId('memo-input').oninput = ({ target }) => { current().draft = target.value; target.setCustomValidity(''); };
-  byId('auto').onchange = ({ target }) => { current().auto = target.checked; renderModel(current()); };
-  byId('model').onchange = ({ target }) => { current().model = target.value; renderModel(current()); };
   all('[data-scene]').forEach(button => { button.onclick = () => {
     openScene(button.dataset.scene); text('announce', '当前私板：' + current().name);
   }; });
