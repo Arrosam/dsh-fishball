@@ -63,6 +63,8 @@ const M = Object.freeze({
     ['padded', '  FBTEST-F tighten step 2 ', 'FBTEST-F tighten step 2'],
   ]),
   autoEscalate: 'autoEscalatePermissions',
+  /** Marks a descriptor without `questions` (an `undefined` argument would take the default). */
+  absent: Symbol('questions absent'),
   notOpen: 'the card is still listed open',
 })
 
@@ -78,7 +80,7 @@ const Q = Object.freeze({
 
 /** A K1 question / plan-review offer whose descriptor carries `questions` (or the given raw value). */
 function managedEvent(type = EVENT_TYPE.question, questions = type === EVENT_TYPE.planReview ? [Q.plan] : [Q.single], options = {}) {
-  return askEvent({ ...options, type, extra: questions === undefined ? {} : { questions: structuredClone(questions) } })
+  return askEvent({ ...options, type, extra: questions === M.absent ? {} : { questions: structuredClone(questions) } })
 }
 const handleOf = (event, source = SOURCE.a) => askHandle(source, event.payload.approvalId)
 const cardOf = (w, event, source = SOURCE.a) => w.service.list().find((c) => c.handle === handleOf(event, source))
@@ -160,7 +162,7 @@ export function registerManagedQuestionCases() {
     assert.notEqual(cardOf(w, event).questions[0].multi_select, true)
   })
   for (const [label, questions] of [
-    ['questions absent', undefined], ['questions empty', []], ['questions not an array', M.text.single], ['an item without question text', [{ id: M.qid.single }]],
+    ['questions absent', M.absent], ['questions empty', []], ['questions not an array', M.text.single], ['an item without question text', [{ id: M.qid.single }]],
   ]) {
     row(M.id.ep01, `malformed: ${label}`, `a question offer with ${label} is ignored: neither handedToUser nor turn end files it, nothing is sent`, async (t) => {
       const w = await worldFor(t)
