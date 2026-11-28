@@ -8,7 +8,7 @@ Version `1.0.0-alpha.1`, DSH `>=0.2.1-rc.5`.
 
 | Package | What it is |
 |---|---|
-| [`fishball-board`](<../board/README.md>) | Fishball's session-linked work board (binds `fishballInstance` apiVersion 1, so beside today's core it stays idle). |
+| [`fishball-board`](<../board/README.md>) | Fishball's session-linked work board: manager-only tools to keep a persistent list of work cards and search their permanent history. |
 | [`fishball-heartbeat`](<../heartbeat/README.md>) | Keeps Fishball's prompt cache warm while it is idle with useful heartbeat turns; off until both of its timer settings are set; when it stops, it compacts a long context once. |
 | [`fishball-taskboard`](<../taskboard/README.md>) | Fishball's own task board and memo pad, which the user views and edits in the right sidebar's **Task board** tab. |
 | [`fishball-consultant`](<../consultant/README.md>) | Advisory-only second opinions. Configuration and threads are available; no consultation is sent without a proven protected connector capability. |

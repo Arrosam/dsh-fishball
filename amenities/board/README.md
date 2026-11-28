@@ -12,9 +12,11 @@ scope only, through `fishballInstance.manager.registerSetup`), over a board kept
 ago or more is no longer on the board, and no archived record is deleted).
 
 It needs `fishball-core` in the same DSH; without it the row loads, logs `fishball-core-missing` once
-and stays idle. Known limit: it binds `fishballInstance` apiVersion 1 (its frozen contract), and
-fishball-core is at apiVersion 2 since MULTI-0, so beside today's core it also stays idle until the
-board is updated to core's current contract (DESIGN §33). Core and fishball-ui name the board nowhere
+and stays idle. It binds `fishballInstance` apiVersion 2, fishball-core's contract since MULTI-0; a core
+with another apiVersion is an older instance and reads as missing. It uses only the instance's X1
+`manager.sessionId()` and X2 `manager.registerSetup()`, which MULTI-0 left unchanged. Known limit: a
+`ses:<id>` reference (`waitingOn`, an `about` link) names a session id only, not the DSH target it is
+on, so with several targets it does not say which one is meant; the board never routes by it. Core and fishball-ui name the board nowhere
 (SHELVE-BOARD). Its settings (`inject`, `contextCards`, `doneWindowHours`) are read by nothing yet, so
 no settings page offers them.
 

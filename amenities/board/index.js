@@ -11,11 +11,14 @@ export const name = NAMESPACE
 export const inject = ['tools']
 
 // Extension points §1: a missing service OR another apiVersion is an "older instance".
+// apiVersion is fishball-core's current one (MULTI-0: 2, core's MAIN.apiVersion). The board reads
+// only `manager.sessionId()` (X1) and `manager.registerSetup()` (X2), which MULTI-0 left unchanged;
+// it reads none of the members whose shape changed (`ui`, `bridge`, `attention`).
 // No Fishball contract module is imported for these values: this package must load with no
 // fishball-core and no connector installed (R-FB-06), so it cannot resolve `fishball-core/contracts`.
 // `appReady` is DSH's launcher readiness service (dsh profile-boot, both SDKs).
 const HOST = Object.freeze({
-  service: 'fishballInstance', profile: 'profileContext', apiVersion: 1, serviceEvent: 'internal/service',
+  service: 'fishballInstance', profile: 'profileContext', apiVersion: 2, serviceEvent: 'internal/service',
   appReady: 'appReady',
 })
 
