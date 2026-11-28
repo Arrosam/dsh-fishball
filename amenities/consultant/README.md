@@ -21,7 +21,9 @@ session in the main DSH and does not use the connector.
 There are no saved threads, approvals or limits. A follow-up is a new ask whose evidence includes the
 earlier advice. Errors: `INVALID_INPUT`, `CONFIGURE_MODEL` (no model set: "Configure the consultant
 model in Plugins → fishball-consultant."), `UNAVAILABLE` (the subagent could not be started) and
-`CONSULTATION_FAILED` (it stopped without completing; partial advice and DSH's diagnostic are included).
+`CONSULTATION_FAILED` (it stopped without completing; partial advice and DSH's diagnostic are included)
+and `EMPTY_ADVICE` (it finished without any advice text: "The consultant gave no advice; you can ask
+again.").
 Nothing is retried automatically. A consultation can take minutes, so Fishball is told to pass a longer
 `timeoutMs` to `run_code`; that deadline (or cancelling the turn) disposes of the subagent. In
 native (non-PTC) mode there is no deadline: the call waits until the consultant answers or the user

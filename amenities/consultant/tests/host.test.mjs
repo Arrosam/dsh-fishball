@@ -13,7 +13,7 @@ const FIELDS = Object.freeze(['subject', 'question', 'evidence'])
 const REQUIRED = Object.freeze(['question'])
 const STRING = 'string'
 const OBJECT = 'object'
-const SECTION = Object.freeze({ name: 'fishball-consultant', orderName: 'DEPLOYMENT_PERSONA_SUFFIX', mentions: ['consultant_ask', 'CONFIGURE_MODEL'] })
+const SECTION = Object.freeze({ name: 'fishball-consultant', orderName: 'DEPLOYMENT_PERSONA_SUFFIX', mentions: ['consultant_ask', 'CONFIGURE_MODEL', 'EMPTY_ADVICE'] })
 const ORDER = 4200
 const NON_FINITE_ORDERS = Object.freeze([undefined, NaN, Infinity, -Infinity, '4200', null])
 const UNAVAILABLE = 'UNAVAILABLE'
@@ -82,7 +82,7 @@ test('DT: execute returns refuse UNAVAILABLE when consultant.ask throws or rejec
   }
 })
 
-test('DT: a finite section order adds one fishball-consultant section mentioning consultant_ask and CONFIGURE_MODEL', async () => {
+test('DT: a finite section order adds one fishball-consultant section mentioning consultant_ask, CONFIGURE_MODEL and EMPTY_ADVICE', async () => {
   for (const order of [ORDER, 0, -1]) {
     const { sections, orderQueries } = mounted({ order })
     assert.ok(orderQueries.includes(SECTION.orderName))

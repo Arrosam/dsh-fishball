@@ -8,8 +8,11 @@ import { fakeExec, fakeLogger, fakeSubagents, settle, track } from './support/fa
 
 const { createConsultant, promptOf } = await import('../src/consultant.js')
 
-const CODE = Object.freeze({ model: 'CONFIGURE_MODEL', unavailable: 'UNAVAILABLE', failed: 'CONSULTATION_FAILED', input: 'INVALID_INPUT' })
+const CODE = Object.freeze({ model: 'CONFIGURE_MODEL', unavailable: 'UNAVAILABLE', failed: 'CONSULTATION_FAILED', input: 'INVALID_INPUT', empty: 'EMPTY_ADVICE' })
 const CONFIGURE_MESSAGE = 'Configure the consultant model in Plugins \u2192 fishball-consultant.'
+const EMPTY_REFUSAL = Object.freeze({ ok: false, code: 'EMPTY_ADVICE', message: 'The consultant gave no advice; you can ask again.' })
+const BLANK_TEXTS = Object.freeze(['', ' ', '\n', '\t', ' \n\t \r\n '])
+const ONE_CHAR = 'x'
 const SPEC = Object.freeze({ provider: 'spawn', agentPreset: 'fishball-consultant', delivery: 'caller', defaultLabel: 'Consultant' })
 const ABSENT_SPEC_KEYS = Object.freeze(['name', 'outputSchema', 'childId'])
 const STOP = Object.freeze({ completed: 'completed', aborted: 'aborted', error: 'error', others: ['aborted', 'error', 'max-tokens', 'refusal'] })
@@ -164,18 +167,53 @@ test('EP 5: completed returns { ok: true, advice } from the trimmed text blocks 
   assert.equal(s.run.disposals, 1)
 })
 
-test('BVA 5: completed with no text blocks gives empty advice', async () => {
+/** Completes one ask with output and returns its value; the subagent must be disposed exactly once. */
+async function completedWith(output) {
   const w = world()
   const s = await started(w)
-  s.run.result.resolve({ output: [IMAGE_BLOCK], stopReason: STOP.completed })
-  assert.deepEqual(await s.pending, { ok: true, advice: '' })
+  s.run.result.resolve({ output, stopReason: STOP.completed })
+  const value = await s.pending
+  assert.equal(s.run.disposals, 1, 'disposed once before ask resolved')
+  return value
+}
+
+test('EP 5 empty: completed with no output, no text blocks or only non-text blocks refuses EMPTY_ADVICE (exactly ok/code/message)', async () => {
+  for (const output of [[], [IMAGE_BLOCK], [IMAGE_BLOCK, TOOL_BLOCK]]) {
+    assert.deepEqual(await completedWith(output), EMPTY_REFUSAL, JSON.stringify(output))
+  }
+})
+
+test('BVA 5 empty: completed whose text is empty or whitespace only (spaces, newlines, tabs) refuses EMPTY_ADVICE', async () => {
+  for (const blank of BLANK_TEXTS) {
+    assert.deepEqual(await completedWith([text(blank)]), EMPTY_REFUSAL, JSON.stringify(blank))
+    assert.deepEqual(await completedWith([text(blank), IMAGE_BLOCK, text(blank)]), EMPTY_REFUSAL, 'several blank blocks ' + JSON.stringify(blank))
+  }
+})
+
+test('BVA 5 non-empty: a single non-space character, even padded with whitespace, is advice', async () => {
+  assert.deepEqual(await completedWith([text(ONE_CHAR)]), { ok: true, advice: ONE_CHAR })
+  for (const blank of BLANK_TEXTS) {
+    assert.deepEqual(await completedWith([text(blank), text(ONE_CHAR), IMAGE_BLOCK, text(blank)]), { ok: true, advice: ONE_CHAR }, JSON.stringify(blank))
+  }
+})
+
+test('ST 6 empty: an empty completed answer waits for dispose before resolving', async () => {
+  const w = world({ subagents: fakeSubagents({ gateDispose: true }) })
+  const s = await started(w)
+  s.run.result.resolve({ output: [], stopReason: STOP.completed })
+  await settle()
   assert.equal(s.run.disposals, 1)
+  assert.equal(s.state.settled, false, 'still awaiting dispose')
+  s.run.disposeGate.resolve()
+  assert.deepEqual(await s.pending, EMPTY_REFUSAL)
 })
 
 test('DT 5: another stopReason refuses CONSULTATION_FAILED with stopReason, advice only when non-empty, diagnostic when present', async () => {
   const rows = [
     { output: [text(PARTIAL)], diagnostic: DIAGNOSTIC, advice: PARTIAL },
     { output: [text(PAD)], diagnostic: undefined, advice: undefined },
+    { output: [text(BLANK_TEXTS.at(-1))], diagnostic: DIAGNOSTIC, advice: undefined },
+    { output: [text(ONE_CHAR)], diagnostic: undefined, advice: ONE_CHAR },
     { output: [], diagnostic: DIAGNOSTIC, advice: undefined },
   ]
   for (const stopReason of STOP.others) {
@@ -221,6 +259,7 @@ test('DT 6: a rejecting dispose changes no outcome, never throws, and is logged 
   const outcomes = [
     [(run) => run.result.resolve(completed(ADVICE)), (v) => assert.deepEqual(v, { ok: true, advice: ADVICE })],
     [(run) => run.result.resolve({ output: [], stopReason: STOP.error }), (v) => assertRefusal(v, CODE.failed)],
+    [(run) => run.result.resolve({ output: [], stopReason: STOP.completed }), (v) => assert.deepEqual(v, EMPTY_REFUSAL)],
     [(run) => run.result.reject(codeError(RESULT_CODE)), (v) => assertRefusal(v, CODE.failed)],
   ]
   for (const [finish, check] of outcomes) {

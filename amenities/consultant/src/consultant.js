@@ -68,7 +68,8 @@ export function createConsultant({ getModel, getSubagents, logger }) {
     try {
       const result = await activation.result
       const advice = adviceOf(result.output)
-      if (result.stopReason === STOP.completed) return { ok: true, advice }
+      // A completed run without text (or only whitespace) gave Fishball nothing to weigh (the user, 2026-11-29).
+      if (result.stopReason === STOP.completed) return advice ? { ok: true, advice } : refuse(C.empty)
       return refuse(C.failed, { stopReason: result.stopReason, ...(advice && { advice }), ...(result.diagnostic && { diagnostic: result.diagnostic }) })
     } catch (error) {
       return refuse(C.failed, detailOf(error))

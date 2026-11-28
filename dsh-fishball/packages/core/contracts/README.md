@@ -227,7 +227,8 @@ same in standalone and hosted mode, and no plugin injects a section into it.
 - **Guarded rows:** the ten session-creating rows and `dsh-instance`.
 - **Shipped presets:** `preset-standard`, `preset-ptc`, `preset-cordis` and `preset-minimal` are
   switched off, not deleted. They are the same on both SDKs.
-- **Offered preset:** `fishball`, the default and the only one.
+- **Offered preset:** `fishball`, the default and the only DSH-shipped one left. An amenity may add
+  its own (fishball-consultant's tool-less consultant preset), which DSH lists too.
 - **Policy:** sandbox `read-only`; approval `ask`; permission
   presets `[read-only]`, default `read-only`.
 - **Manager tools:** expected host tools `read`, `read_image` and `working_directory`.

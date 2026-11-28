@@ -27,7 +27,9 @@
 # Agent presets (Q-S6-2 decided B, amended; requirements 1.24). The session-creating tools live inside
 # each shipped preset's `config.plugins`, which no patch can reach (S6 §3.2), so every DSH-shipped
 # preset is switched OFF here, never deleted. The ids are the same on both SDKs
-# (`dsh-web-app/presets/`). Core's own preset is the only one offered (design `9a531192` §1.0, §7; requirements 1.37).
+# (`dsh-web-app/presets/`). Core's own preset is the default and the only DSH-shipped choice left (design `9a531192`
+# §1.0, §7; requirements 1.37). An amenity may add its own preset (fishball-consultant's tool-less consultant preset;
+# accepted by the user, 2026-11-29), which DSH lists because presets have no hidden flag.
 - { id: preset-standard, disabled: true }
 - { id: preset-ptc, disabled: true }
 - { id: preset-cordis, disabled: true }

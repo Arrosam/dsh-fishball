@@ -14,9 +14,10 @@ const EXPECTED = Object.freeze({
   subagent: { service: 'subagents', provider: 'spawn', preset: 'fishball-consultant', delivery: 'caller', label: 'Consultant' },
   tool: { ask: 'consultant_ask', fields: ['subject', 'question', 'evidence'] },
   limit: { subjectBytes: 256, questionBytes: 4096, evidenceBytes: 8192 },
-  codes: { model: 'CONFIGURE_MODEL', unavailable: 'UNAVAILABLE', failed: 'CONSULTATION_FAILED', input: 'INVALID_INPUT' },
+  codes: { model: 'CONFIGURE_MODEL', unavailable: 'UNAVAILABLE', failed: 'CONSULTATION_FAILED', input: 'INVALID_INPUT', empty: 'EMPTY_ADVICE' },
 })
 const CONFIGURE_MESSAGE = 'Configure the consultant model in Plugins \u2192 fishball-consultant.'
+const EMPTY_MESSAGE = 'The consultant gave no advice; you can ask again.'
 const EXTRA = Object.freeze({ reason: 'sample-reason', stopReason: 'error' })
 
 const nonEmptyString = (value) => typeof value === 'string' && value.trim().length > 0
@@ -56,4 +57,8 @@ test('DT: refuse(code) is { ok: false, code, message } for every code; refuse(co
 
 test('EP: the CONFIGURE_MODEL refusal carries the exact required message', () => {
   assert.equal(refuse(C.model).message, CONFIGURE_MESSAGE)
+})
+
+test('EP: the EMPTY_ADVICE refusal is exactly { ok: false, code, message } with the required message', () => {
+  assert.deepEqual(refuse(C.empty), { ok: false, code: EXPECTED.codes.empty, message: EMPTY_MESSAGE })
 })
