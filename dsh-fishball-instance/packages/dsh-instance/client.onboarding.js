@@ -686,12 +686,12 @@ window.__ModuleLoader__.load({
       return { state, diagnostic, saved, scope, writable }
     }
 
-    function makeOnboardingGate({ ctx, t, statusT, shared, syncKit, fishballKit }) {
+    function makeOnboardingGate({ ctx, t, statusT, shared, syncKit, fishballKit, holdPortal, localState }) {
       const resolvePm = fishballKit.resolvePluginManager
       const inventory = fishballKit.getInventory(ctx.remote, () => resolvePm(ctx, ctx.remote))
       // Once this browser session knows onboarding is finished, subsequent portal opens yield to
       // the frame synchronously with zero loading flash and zero background polling.
-      let completedLocally = false
+      const sessionState = localState ?? { completedLocally: false }
 
       /** Page 1: Sync models from DSH + choose Fishball's model and reasoning effort via side-by-side dropdowns. */
       function FishballModelStep({ childReady, canRefresh, model, catalog, onRefreshState, onModelSaved }) {
@@ -1077,6 +1077,13 @@ window.__ModuleLoader__.load({
           return () => { mountedRef.current = false }
         }, [])
 
+        // Keep the open portal panel mounted across transient child restarts or host reloads while onboarding is active.
+        React.useEffect(() => {
+          if (gate.status !== GATE.active) return undefined
+          const release = holdPortal?.()
+          return typeof release === 'function' ? release : undefined
+        }, [gate.status])
+
         // Load main DSH's model catalog once onboarding becomes active (used by Watchdog & summary).
         React.useEffect(() => {
           if (gate.status !== GATE.active) return undefined
@@ -1247,9 +1254,9 @@ window.__ModuleLoader__.load({
        * with zero extra hooks or timers as soon as onboarding is completed or skipped.
        */
       return function OnboardingGate({ title, renderFrame }) {
-        const [done, setDone] = React.useState(() => completedLocally)
+        const [done, setDone] = React.useState(() => sessionState.completedLocally)
         const handleDone = React.useCallback((persistLocally) => {
-          if (persistLocally) completedLocally = true
+          if (persistLocally) sessionState.completedLocally = true
           setDone(true)
         }, [])
         return done ? renderFrame() : h(OnboardingFlow, { title, renderFrame, onDone: handleDone })
@@ -1269,10 +1276,12 @@ window.__ModuleLoader__.load({
         const statusT = ctx.locale.bind(shared.locale)
         ctx.effect(() => ctx.locale.register(FEATURE.ns, { en, zh }), FEATURE.name + ': dictionaries')
         ctx.effect(() => shared.mountStyle(FEATURE.styleId, css), FEATURE.name + ': styles')
-        const Gate = makeOnboardingGate({ ctx, t, statusT, shared, syncKit, fishballKit })
+        const localState = { completedLocally: false }
         ctx.inject([FEATURE.portalService], (scope) => {
           const portal = scope[FEATURE.portalService]
           if (portal?.apiVersion !== FEATURE.portalVersion || typeof portal.registerGate !== 'function') return
+          const holdPortal = typeof portal.holdPortal === 'function' ? () => portal.holdPortal() : undefined
+          const Gate = makeOnboardingGate({ ctx, t, statusT, shared, syncKit, fishballKit, holdPortal, localState })
           scope.effect(() => portal.registerGate(Gate), FEATURE.name + ': portal gate')
         })
       },

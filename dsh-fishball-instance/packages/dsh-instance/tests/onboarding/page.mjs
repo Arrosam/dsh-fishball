@@ -25,6 +25,7 @@ export async function openOnboardingPage(t, sdk, {
   installedFishballBundles = [],
   missingProviders = FIXTURE.missingProviders,
   syncedCatalog = FIXTURE.syncedCatalog,
+  withHoldPortal = true,
   respond = () => undefined,
 } = {}) {
   let currentWatchdogMode = watchdogMode
@@ -296,9 +297,10 @@ export async function openOnboardingPage(t, sdk, {
     remote.pluginManager = pluginManagerFace
   }
 
-  // Provide `dshConnectorUiPortal` to capture the registered OnboardingGate
+  // Provide `dshConnectorUiPortal` to capture the registered OnboardingGate & holdPortal calls
   let activeGate = null
   const portalRegistrations = []
+  const portalHolds = { acquired: 0, released: 0, active: 0, disposeCalls: 0 }
   const portal = {
     apiVersion: PORTAL.apiVersion,
     registerGate(Gate) {
@@ -306,6 +308,22 @@ export async function openOnboardingPage(t, sdk, {
       portalRegistrations.push(Gate)
       return () => { if (activeGate === Gate) activeGate = null }
     },
+    ...(withHoldPortal
+      ? {
+          holdPortal() {
+            portalHolds.acquired += 1
+            portalHolds.active += 1
+            let disposed = false
+            return () => {
+              portalHolds.disposeCalls += 1
+              if (disposed) return
+              disposed = true
+              portalHolds.released += 1
+              portalHolds.active -= 1
+            }
+          },
+        }
+      : {}),
   }
 
   const { missingKeys, decorateLocale } = trackLocale()
@@ -336,6 +354,7 @@ export async function openOnboardingPage(t, sdk, {
     shim,
     missingKeys,
     portalRegistrations,
+    portalHolds,
     get gate() { return activeGate },
     settle: settleAll,
     until: page.until,

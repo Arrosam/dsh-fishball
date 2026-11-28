@@ -474,7 +474,9 @@ export const CHILD_MODEL = Object.freeze({
 export const ONBOARDING = Object.freeze({
   file: 'onboarding.json',
   format: 1,
-  outcome: Object.freeze({ completed: 'completed', skipped: 'skipped', preconfigured: 'preconfigured' }),
+  outcome: Object.freeze({ inProgress: 'in_progress', completed: 'completed', skipped: 'skipped', preconfigured: 'preconfigured' }),
+  markerState: Object.freeze({ absent: 'absent', inProgress: 'in_progress', done: 'done' }),
+  timestamp: Object.freeze({ started: 'startedAt', completed: 'completedAt' }),
   /** Outcomes accepted by `complete()` and `POST /api/dsh-instance/onboarding/complete`. */
   completeOutcomes: Object.freeze(['completed', 'skipped']),
   writeFailedLog: 'onboarding marker write failed (%s)',

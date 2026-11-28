@@ -22,6 +22,11 @@ eachSdk((sdk) => {
       assert.equal(ONBOARDING.file, ONBOARDING_CONTRACT.file)
       assert.equal(ONBOARDING.format, ONBOARDING_CONTRACT.format)
       assert.deepEqual(ONBOARDING.outcome, ONBOARDING_CONTRACT.outcome)
+      assert.equal(ONBOARDING.outcome.inProgress, ONBOARDING_CONTRACT.outcome.inProgress)
+      assert.equal(typeof ONBOARDING.markerState, 'object')
+      assert.ok(ONBOARDING.markerState && Object.keys(ONBOARDING.markerState).length > 0, 'ONBOARDING.markerState must export marker states')
+      assert.equal(typeof ONBOARDING.timestamp, 'object')
+      assert.ok(ONBOARDING.timestamp && Object.keys(ONBOARDING.timestamp).length > 0, 'ONBOARDING.timestamp must export timestamp field names')
     })
 
     describe('normalizeModelSelection (EP + BVA)', () => {

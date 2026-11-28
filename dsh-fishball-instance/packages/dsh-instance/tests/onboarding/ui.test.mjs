@@ -1255,5 +1255,90 @@ eachSdk((sdk) => {
         }
       })
     })
+
+    describe('Portal hold lifecycle (ST + DT + EP)', () => {
+      caseTest(sdk, 'ONBOARD-UI-ST-36', 'complete', 'ST: OnboardingFlow calls portal.holdPortal() once active, keeps hold across steps, and disposes on completion', async (t) => {
+        const page = await openOnboardingPage(t, sdk)
+        assert.equal(page.portalHolds.acquired, 0, 'hold must not be acquired before gate mounts')
+
+        await page.mountGate()
+        await waitForStep(page, UI_STEP.fishballModel)
+        assert.equal(page.portalHolds.acquired, 1, 'holdPortal() must be called once when gate becomes active')
+        assert.equal(page.portalHolds.active, 1)
+        assert.equal(page.portalHolds.released, 0)
+
+        // Advance through Steps 1 -> 2 -> 3 -> 4: hold remains active without duplicate acquisition
+        await page.select(modelSelectOf(page), KEY_PLAIN)
+        assert.ok(await page.until(() => page.byAttr(UI_ATTR.modelSaved).length >= 1))
+        await advanceToStep(page, UI_STEP.welcome)
+        assert.equal(page.portalHolds.acquired, 1)
+        assert.equal(page.portalHolds.active, 1)
+        assert.equal(page.portalHolds.released, 0)
+
+        // Complete onboarding -> transitions to frame and disposes portal hold
+        await page.press(page.byAttr(UI_ATTR.start)[0])
+        assert.ok(await page.until(() => page.hasFrame()))
+        assert.equal(page.portalHolds.active, 0, 'portal hold must be disposed after onboarding completes')
+        assert.equal(page.portalHolds.released, 1)
+        assert.deepEqual(page.world.errors, [])
+      })
+
+      caseTest(sdk, 'ONBOARD-UI-ST-37', 'skip', 'ST: OnboardingFlow disposes portal.holdPortal() when user skips onboarding', async (t) => {
+        const page = await openOnboardingPage(t, sdk)
+        await page.mountGate()
+        await waitForStep(page, UI_STEP.fishballModel)
+        assert.equal(page.portalHolds.acquired, 1)
+        assert.equal(page.portalHolds.active, 1)
+
+        await page.press(page.byAttr(UI_ATTR.skipAll)[0])
+        assert.ok(await page.until(() => page.hasFrame()))
+        assert.equal(page.portalHolds.active, 0, 'portal hold must be disposed after Skip All')
+        assert.equal(page.portalHolds.released, 1)
+        assert.deepEqual(page.world.errors, [])
+      })
+
+      caseTest(sdk, 'ONBOARD-UI-ST-38', 'unmount', 'ST: OnboardingFlow disposes portal.holdPortal() cleanly on unmount', async (t) => {
+        const page = await openOnboardingPage(t, sdk)
+        await page.mountGate()
+        await waitForStep(page, UI_STEP.fishballModel)
+        assert.equal(page.portalHolds.acquired, 1)
+        assert.equal(page.portalHolds.active, 1)
+
+        await page.unmountGate()
+        assert.equal(page.portalHolds.active, 0, 'portal hold must be disposed when OnboardingFlow unmounts')
+        assert.equal(page.portalHolds.released, 1)
+        assert.deepEqual(page.world.errors, [])
+      })
+
+      caseTest(sdk, 'ONBOARD-UI-DT-39', 'passthrough', 'DT: OnboardingFlow never calls portal.holdPortal() when initial state is completed=true/needed=false or fails open', async (t) => {
+        const completedPage = await openOnboardingPage(t, sdk, {
+          onboardingState: { ok: true, completed: true, needed: false, childReady: true, model: FIXTURE.modelA, catalog: FIXTURE.catalog },
+        })
+        await completedPage.mountGate()
+        assert.ok(await completedPage.until(() => completedPage.hasFrame()))
+        assert.equal(completedPage.portalHolds.acquired, 0, 'must NOT call holdPortal() when onboarding is already completed')
+        assert.equal(completedPage.portalHolds.active, 0)
+        assert.deepEqual(completedPage.world.errors, [])
+
+        const failOpenPage = await openOnboardingPage(t, sdk, { failState: true })
+        await failOpenPage.mountGate()
+        assert.ok(await failOpenPage.until(() => failOpenPage.hasFrame()))
+        assert.equal(failOpenPage.portalHolds.acquired, 0, 'must NOT call holdPortal() when state fetch fails open')
+        assert.equal(failOpenPage.portalHolds.active, 0)
+      })
+
+      caseTest(sdk, 'ONBOARD-UI-EP-40', 'legacy-portal', 'EP: OnboardingFlow works gracefully with zero errors when dshConnectorUiPortal.holdPortal is absent', async (t) => {
+        const page = await openOnboardingPage(t, sdk, { withHoldPortal: false })
+        await page.mountGate()
+        await waitForStep(page, UI_STEP.fishballModel)
+
+        await page.select(modelSelectOf(page), KEY_PLAIN)
+        assert.ok(await page.until(() => page.byAttr(UI_ATTR.modelSaved).length >= 1))
+        await advanceToStep(page, UI_STEP.welcome)
+        await page.press(page.byAttr(UI_ATTR.start)[0])
+        assert.ok(await page.until(() => page.hasFrame()))
+        assert.deepEqual(page.world.errors, [])
+      })
+    })
   })
 })

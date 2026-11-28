@@ -10,6 +10,34 @@ import { caseTest, eachSdk } from '@dsh-instance/test-helpers/cases'
 import { CHILD_MODEL_CONTRACT, FIXTURE, HTTP, ONBOARDING_CONTRACT, ONBOARDING_ROUTES } from './constants.mjs'
 import { onboardingModule, onboardingRoutesWorld, tempDir } from './subject.mjs'
 
+const MARKER_MODE = Object.freeze({
+  private: 0o600,
+  loose: 0o644,
+  mask: 0o777,
+})
+
+function writeMarkerFile(markerPath, raw, mode = MARKER_MODE.private) {
+  fs.writeFileSync(markerPath, raw, { mode })
+  fs.chmodSync(markerPath, mode)
+}
+
+function deferred() {
+  let resolve
+  let reject
+  const promise = new Promise((res, rej) => { resolve = res; reject = rej })
+  return { promise, resolve, reject }
+}
+
+function assertInProgressMarker(markerPath) {
+  assert.equal(fs.existsSync(markerPath), true, 'expected onboarding.json in_progress marker on disk')
+  const marker = JSON.parse(fs.readFileSync(markerPath, 'utf8'))
+  assert.equal(marker.format, ONBOARDING_CONTRACT.format)
+  assert.equal(marker.outcome, ONBOARDING_CONTRACT.outcome.inProgress)
+  assert.equal(typeof marker.startedAt, 'string')
+  assert.ok(!Number.isNaN(Date.parse(marker.startedAt)), 'startedAt must be a valid ISO timestamp')
+  return marker
+}
+
 function makeFakeChildModel({
   namespacePresent = true,
   model = null,
@@ -17,6 +45,8 @@ function makeFakeChildModel({
   failRead = false,
   setResult,
   failSet = false,
+  onRead,
+  onSet,
 } = {}) {
   let currentModel = model
   const calls = { read: 0, set: [] }
@@ -26,11 +56,13 @@ function makeFakeChildModel({
     set model(v) { currentModel = v },
     async read() {
       calls.read += 1
+      if (onRead) await onRead(calls.read)
       if (failRead) throw Object.assign(new Error('channel unavailable'), { code: CHILD_MODEL_CONTRACT.errorCode })
       return { ok: true, namespacePresent, model: currentModel, catalog }
     },
     async set(selection) {
       calls.set.push(selection)
+      if (onSet) await onSet(selection)
       if (failSet) throw new Error('transport error')
       if (setResult !== undefined) return setResult
       currentModel = selection
@@ -46,7 +78,7 @@ eachSdk((sdk) => {
         const { createOnboarding } = await onboardingModule(sdk)
         const root = tempDir(t)
         const markerPath = path.join(root, ONBOARDING_CONTRACT.file)
-        fs.writeFileSync(markerPath, JSON.stringify({
+        writeMarkerFile(markerPath, JSON.stringify({
           format: ONBOARDING_CONTRACT.format,
           outcome: ONBOARDING_CONTRACT.outcome.completed,
           completedAt: '2026-11-23T00:00:00.000Z',
@@ -147,14 +179,14 @@ eachSdk((sdk) => {
         assert.equal(cm.calls.read, readsBefore)
       })
 
-      caseTest(sdk, 'ONBOARD-HOST-ST-06', 'main', 'DT-6 & ST-7: active onboarding session stays needed=true after selectModel() until complete() is called', async (t) => {
+      caseTest(sdk, 'ONBOARD-HOST-ST-06', 'main', 'DT-6 & ST-7: fresh child state() persists in_progress marker and stays needed=true after selectModel() until complete() is called', async (t) => {
         const { createOnboarding } = await onboardingModule(sdk)
         const root = tempDir(t)
         const markerPath = path.join(root, ONBOARDING_CONTRACT.file)
         const cm = makeFakeChildModel({ namespacePresent: true, model: null, catalog: FIXTURE.catalog })
         const onboarding = createOnboarding({ childModel: () => cm, root: () => root, warn: () => {} })
 
-        // State 6: enter active onboarding session
+        // State 6: enter active onboarding session -> persists { format: 1, outcome: 'in_progress', startedAt }
         const s1 = await onboarding.state()
         assert.deepEqual(s1, {
           ok: true,
@@ -164,7 +196,7 @@ eachSdk((sdk) => {
           model: null,
           catalog: FIXTURE.catalog,
         })
-        assert.equal(fs.existsSync(markerPath), false)
+        assertInProgressMarker(markerPath)
 
         // Select a model during Step 1
         const sel = await onboarding.selectModel(FIXTURE.modelB)
@@ -181,14 +213,14 @@ eachSdk((sdk) => {
           model: FIXTURE.modelB,
           catalog: FIXTURE.catalog,
         })
-        assert.equal(fs.existsSync(markerPath), false, 'marker MUST NOT be written before complete()')
+        assertInProgressMarker(markerPath)
 
-        // Repeat state() call (e.g. after syncing models) also remains active
+        // Repeat state() call (e.g. after syncing models) also remains active with in_progress marker
         const s3 = await onboarding.state()
         assert.equal(s3.completed, false)
         assert.equal(s3.needed, true)
         assert.deepEqual(s3.model, FIXTURE.modelB)
-        assert.equal(fs.existsSync(markerPath), false)
+        assertInProgressMarker(markerPath)
       })
 
       for (const outcome of [ONBOARDING_CONTRACT.outcome.completed, ONBOARDING_CONTRACT.outcome.skipped]) {
@@ -268,7 +300,7 @@ eachSdk((sdk) => {
         const markerPath = path.join(root, ONBOARDING_CONTRACT.file)
         const onboarding = createOnboarding({ childModel: () => undefined, root: () => root, warn: () => {} })
 
-        for (const bad of ['preconfigured', '', null, 'done', 123]) {
+        for (const bad of ['preconfigured', ONBOARDING_CONTRACT.outcome.inProgress, '', null, 'done', 123]) {
           const res = await onboarding.complete(bad)
           assert.deepEqual(res, { ok: false, code: 'invalid-request' }, `outcome ${JSON.stringify(bad)} must be refused`)
         }
@@ -278,6 +310,297 @@ eachSdk((sdk) => {
         const def = await onboarding.complete(undefined)
         assert.deepEqual(def, { ok: true, completed: true, outcome: ONBOARDING_CONTRACT.outcome.completed })
         assert.equal(fs.existsSync(markerPath), true)
+      })
+
+      caseTest(sdk, 'ONBOARD-HOST-ST-16', 'restart', 'ST: in_progress survives host reload / fresh createOnboarding() instance after selectModel() without auto-preconfiguring', async (t) => {
+        const { createOnboarding } = await onboardingModule(sdk)
+        const root = tempDir(t)
+        const markerPath = path.join(root, ONBOARDING_CONTRACT.file)
+        const cm = makeFakeChildModel({ namespacePresent: true, model: null, catalog: FIXTURE.catalog })
+
+        // Instance 1: enter onboarding & save model in Step 1
+        const beforeRestart = createOnboarding({ childModel: () => cm, root: () => root, warn: () => {} })
+        await beforeRestart.state()
+        assertInProgressMarker(markerPath)
+        assert.deepEqual(await beforeRestart.selectModel(FIXTURE.modelB), { ok: true, model: FIXTURE.modelB })
+
+        // Instance 2: brand-new createOnboarding() (all in-memory state reset, child now holds modelB)
+        const afterRestart = createOnboarding({ childModel: () => cm, root: () => root, warn: () => {} })
+        const resumed = await afterRestart.state()
+        assert.deepEqual(resumed, {
+          ok: true,
+          completed: false,
+          needed: true,
+          childReady: true,
+          model: FIXTURE.modelB,
+          catalog: FIXTURE.catalog,
+        })
+        assertInProgressMarker(markerPath)
+
+        // Completing on the restarted instance finalizes marker on disk
+        await afterRestart.complete(ONBOARDING_CONTRACT.outcome.completed)
+        const afterComplete = createOnboarding({ childModel: () => cm, root: () => root, warn: () => {} })
+        const done = await afterComplete.state()
+        assert.equal(done.ok, true)
+        assert.equal(done.completed, true)
+        assert.equal(done.needed, false)
+      })
+
+      caseTest(sdk, 'ONBOARD-HOST-ST-17', 'select-direct', 'ST: selectModel() directly on absent onboarding.json persists in_progress so a fresh instance resumes onboarding', async (t) => {
+        const { createOnboarding } = await onboardingModule(sdk)
+        const root = tempDir(t)
+        const markerPath = path.join(root, ONBOARDING_CONTRACT.file)
+        const cm = makeFakeChildModel({ namespacePresent: true, model: null, catalog: FIXTURE.catalog })
+
+        const first = createOnboarding({ childModel: () => cm, root: () => root, warn: () => {} })
+        assert.equal(fs.existsSync(markerPath), false)
+        assert.deepEqual(await first.selectModel(FIXTURE.modelA), { ok: true, model: FIXTURE.modelA })
+        assertInProgressMarker(markerPath)
+
+        // Brand-new instance sees in_progress and does NOT overwrite with preconfigured
+        const second = createOnboarding({ childModel: () => cm, root: () => root, warn: () => {} })
+        const state = await second.state()
+        assert.deepEqual(state, {
+          ok: true,
+          completed: false,
+          needed: true,
+          childReady: true,
+          model: FIXTURE.modelA,
+          catalog: FIXTURE.catalog,
+        })
+        assertInProgressMarker(markerPath)
+      })
+
+      const finishedMarkers = [
+        ['completed', JSON.stringify({ format: ONBOARDING_CONTRACT.format, outcome: ONBOARDING_CONTRACT.outcome.completed, completedAt: '2026-11-23T00:00:00.000Z' }), MARKER_MODE.private],
+        ['skipped', JSON.stringify({ format: ONBOARDING_CONTRACT.format, outcome: ONBOARDING_CONTRACT.outcome.skipped, completedAt: '2026-11-23T00:00:00.000Z' }), MARKER_MODE.private],
+        ['preconfigured', JSON.stringify({ format: ONBOARDING_CONTRACT.format, outcome: ONBOARDING_CONTRACT.outcome.preconfigured, completedAt: '2026-11-23T00:00:00.000Z' }), MARKER_MODE.private],
+        ['corrupt-non-json', '{not valid json!!!', MARKER_MODE.private],
+        ['loose-perms-0644', JSON.stringify({ format: ONBOARDING_CONTRACT.format, outcome: ONBOARDING_CONTRACT.outcome.inProgress, startedAt: '2026-11-23T00:00:00.000Z' }), MARKER_MODE.loose],
+      ]
+      for (const [label, rawMarker, mode] of finishedMarkers) {
+        caseTest(sdk, 'ONBOARD-HOST-DT-18', label, `DT: existing finished/invalid marker (${label}, mode 0${mode.toString(8)}) returns completed=true, needed=false and selectModel() never overwrites it`, async (t) => {
+          const { createOnboarding } = await onboardingModule(sdk)
+          const root = tempDir(t)
+          const markerPath = path.join(root, ONBOARDING_CONTRACT.file)
+          writeMarkerFile(markerPath, rawMarker, mode)
+          if (process.platform !== 'win32') {
+            assert.equal(fs.statSync(markerPath).mode & MARKER_MODE.mask, mode, `fixture marker must have mode 0${mode.toString(8)}`)
+          }
+          const cm = makeFakeChildModel({ namespacePresent: true, model: null, catalog: FIXTURE.catalog })
+          const onboarding = createOnboarding({ childModel: () => cm, root: () => root, warn: () => {} })
+
+          const s = await onboarding.state()
+          assert.equal(s.ok, true)
+          assert.equal(s.completed, true)
+          assert.equal(s.needed, false)
+          assert.equal(cm.calls.read, 0, 'finished/invalid marker must short-circuit without calling childModel.read()')
+
+          // Calling selectModel must never clobber the finished/invalid marker file on disk
+          const res = await onboarding.selectModel(FIXTURE.modelB)
+          assert.deepEqual(res, { ok: true, model: FIXTURE.modelB })
+          assert.equal(fs.readFileSync(markerPath, 'utf8'), rawMarker, `selectModel() must not overwrite ${label} marker`)
+        })
+      }
+
+      for (const outcome of [ONBOARDING_CONTRACT.outcome.completed, ONBOARDING_CONTRACT.outcome.skipped]) {
+        caseTest(sdk, 'ONBOARD-HOST-RACE-19', `state-vs-${outcome}`, `ST race: in-flight state() (model:null and model:set) racing with complete("${outcome}") never overwrites finished marker`, async (t) => {
+          const { createOnboarding } = await onboardingModule(sdk)
+          for (const initialModel of [null, FIXTURE.modelA]) {
+            const root = tempDir(t)
+            const markerPath = path.join(root, ONBOARDING_CONTRACT.file)
+            const readStarted = deferred()
+            const allowReadFinish = deferred()
+            const cm = makeFakeChildModel({
+              namespacePresent: true,
+              model: initialModel,
+              catalog: FIXTURE.catalog,
+              onRead: async () => {
+                readStarted.resolve()
+                await allowReadFinish.promise
+              },
+            })
+            const onboarding = createOnboarding({ childModel: () => cm, root: () => root, warn: () => {} })
+
+            const pendingState = onboarding.state()
+            await readStarted.promise
+
+            // Complete while state() is suspended inside childModel.read()
+            const completed = await onboarding.complete(outcome)
+            assert.deepEqual(completed, { ok: true, completed: true, outcome })
+
+            // Let in-flight state() finish — must NOT overwrite finished marker with in_progress or preconfigured
+            allowReadFinish.resolve()
+            await pendingState
+
+            const marker = JSON.parse(fs.readFileSync(markerPath, 'utf8'))
+            assert.equal(marker.outcome, outcome, `complete("${outcome}") must win on disk over racing state(model=${initialModel ? 'set' : 'null'})`)
+            const after = await onboarding.state()
+            assert.equal(after.completed, true)
+            assert.equal(after.needed, false)
+          }
+        })
+
+        caseTest(sdk, 'ONBOARD-HOST-RACE-20', `select-vs-${outcome}`, `ST race: in-flight selectModel() racing with complete("${outcome}") never overwrites finished marker`, async (t) => {
+          const { createOnboarding } = await onboardingModule(sdk)
+          const root = tempDir(t)
+          const markerPath = path.join(root, ONBOARDING_CONTRACT.file)
+          const setStarted = deferred()
+          const allowSetFinish = deferred()
+          const cm = makeFakeChildModel({
+            namespacePresent: true,
+            model: null,
+            catalog: FIXTURE.catalog,
+            onSet: async () => {
+              setStarted.resolve()
+              await allowSetFinish.promise
+            },
+          })
+          const onboarding = createOnboarding({ childModel: () => cm, root: () => root, warn: () => {} })
+
+          const pendingSelect = onboarding.selectModel(FIXTURE.modelA)
+          await setStarted.promise
+
+          const completed = await onboarding.complete(outcome)
+          assert.deepEqual(completed, { ok: true, completed: true, outcome })
+
+          allowSetFinish.resolve()
+          await pendingSelect
+
+          const marker = JSON.parse(fs.readFileSync(markerPath, 'utf8'))
+          assert.equal(marker.outcome, outcome, `complete("${outcome}") must win on disk over racing selectModel()`)
+          const after = await onboarding.state()
+          assert.equal(after.completed, true)
+          assert.equal(after.needed, false)
+        })
+      }
+
+      caseTest(sdk, 'ONBOARD-HOST-RACE-22', 'failed-complete-vs-state', 'ST race: failed complete() while state() is in flight returns {ok:false,code:"operation-failed"} and does NOT poison concurrent or subsequent state()', async (t) => {
+        const { createOnboarding } = await onboardingModule(sdk)
+        const dir = tempDir(t)
+        const validRoot = path.join(dir, 'root')
+        fs.mkdirSync(validRoot, { recursive: true })
+        const fileAsRoot = path.join(dir, 'unwritable-root')
+        fs.writeFileSync(fileAsRoot, 'blocker')
+        const markerPath = path.join(validRoot, ONBOARDING_CONTRACT.file)
+
+        let useBlockedRoot = false
+        const readStarted = deferred()
+        const allowReadFinish = deferred()
+        const cm = makeFakeChildModel({
+          namespacePresent: true,
+          model: null,
+          catalog: FIXTURE.catalog,
+          onRead: async () => {
+            readStarted.resolve()
+            await allowReadFinish.promise
+          },
+        })
+        const onboarding = createOnboarding({
+          childModel: () => cm,
+          root: () => (useBlockedRoot ? fileAsRoot : validRoot),
+          warn: () => {},
+        })
+
+        // Start state() -> passes readMarker (absent) and suspends inside childModel.read()
+        const pendingState = onboarding.state()
+        await readStarted.promise
+
+        // Trigger complete() while root() points to an unwritable path -> fails with { ok: false, code: 'operation-failed' }
+        useBlockedRoot = true
+        const failedComplete = await onboarding.complete(ONBOARDING_CONTRACT.outcome.completed)
+        assert.deepEqual(failedComplete, { ok: false, code: HTTP.operationFailed })
+
+        // Restore valid root and let the in-flight state() finish -> must NOT falsely report completed=true/needed=false
+        useBlockedRoot = false
+        allowReadFinish.resolve()
+        const racedState = await pendingState
+        assert.deepEqual(racedState, {
+          ok: true,
+          completed: false,
+          needed: true,
+          childReady: true,
+          model: null,
+          catalog: FIXTURE.catalog,
+        })
+        assertInProgressMarker(markerPath)
+
+        // Subsequent state() must also remain unpoisoned (still needed=true, completed=false)
+        const nextState = await onboarding.state()
+        assert.equal(nextState.ok, true)
+        assert.equal(nextState.completed, false)
+        assert.equal(nextState.needed, true)
+      })
+
+      caseTest(sdk, 'ONBOARD-HOST-RACE-23', 'queued-write-vs-complete', 'ST race: same-tick concurrent selectModel() and complete() serialize marker writes so complete() wins on disk', async (t) => {
+        const { createOnboarding } = await onboardingModule(sdk)
+        for (const outcome of [ONBOARDING_CONTRACT.outcome.completed, ONBOARDING_CONTRACT.outcome.skipped]) {
+          const root = tempDir(t)
+          const markerPath = path.join(root, ONBOARDING_CONTRACT.file)
+          const cm = makeFakeChildModel({ namespacePresent: true, model: null, catalog: FIXTURE.catalog })
+          const onboarding = createOnboarding({ childModel: () => cm, root: () => root, warn: () => {} })
+
+          const [selRes, completeRes] = await Promise.all([
+            onboarding.selectModel(FIXTURE.modelA),
+            onboarding.complete(outcome),
+          ])
+          assert.deepEqual(selRes, { ok: true, model: FIXTURE.modelA })
+          assert.deepEqual(completeRes, { ok: true, completed: true, outcome })
+
+          const marker = JSON.parse(fs.readFileSync(markerPath, 'utf8'))
+          assert.equal(marker.outcome, outcome, `complete("${outcome}") must win on disk when racing same-tick selectModel()`)
+          const after = await onboarding.state()
+          assert.equal(after.completed, true)
+          assert.equal(after.needed, false)
+        }
+      })
+
+      caseTest(sdk, 'ONBOARD-HOST-EP-21', 'unready-root', 'EP/BVA: unready root() (undefined) or unwritable root during writeInProgress degrades gracefully without throwing', async (t) => {
+        const { createOnboarding } = await onboardingModule(sdk)
+
+        // Case A: root() returns undefined
+        const cmA = makeFakeChildModel({ namespacePresent: true, model: null, catalog: FIXTURE.catalog })
+        const obUndefined = createOnboarding({ childModel: () => cmA, root: () => undefined, warn: () => {} })
+        assert.deepEqual(await obUndefined.state(), {
+          ok: true,
+          completed: false,
+          needed: true,
+          childReady: true,
+          model: null,
+          catalog: FIXTURE.catalog,
+        })
+        assert.deepEqual(await obUndefined.selectModel(FIXTURE.modelA), { ok: true, model: FIXTURE.modelA })
+
+        // Case B: root() points to an existing regular file so writing <root>/onboarding.json throws ENOTDIR/EEXIST
+        const dir = tempDir(t)
+        const fileAsRoot = path.join(dir, 'not-a-directory')
+        fs.writeFileSync(fileAsRoot, 'blocker')
+        const warnings = []
+        const cmB = makeFakeChildModel({ namespacePresent: true, model: null, catalog: FIXTURE.catalog })
+        const obBlocked = createOnboarding({ childModel: () => cmB, root: () => fileAsRoot, warn: (...a) => warnings.push(a) })
+        assert.deepEqual(await obBlocked.state(), {
+          ok: true,
+          completed: false,
+          needed: true,
+          childReady: true,
+          model: null,
+          catalog: FIXTURE.catalog,
+        })
+        assert.deepEqual(await obBlocked.selectModel(FIXTURE.modelA), { ok: true, model: FIXTURE.modelA })
+        assert.ok(warnings.length >= 1, 'writeInProgress failure should log a warning without rejecting')
+
+        // Case C: root() itself throws
+        const cmC = makeFakeChildModel({ namespacePresent: true, model: null, catalog: FIXTURE.catalog })
+        const obThrowing = createOnboarding({ childModel: () => cmC, root: () => { throw new Error('root unavailable') }, warn: () => {} })
+        assert.deepEqual(await obThrowing.state(), {
+          ok: true,
+          completed: false,
+          needed: true,
+          childReady: true,
+          model: null,
+          catalog: FIXTURE.catalog,
+        })
+        assert.deepEqual(await obThrowing.selectModel(FIXTURE.modelA), { ok: true, model: FIXTURE.modelA })
       })
     })
 

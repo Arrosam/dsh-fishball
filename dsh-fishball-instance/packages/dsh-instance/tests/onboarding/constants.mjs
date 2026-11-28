@@ -29,6 +29,7 @@ export const ONBOARDING_CONTRACT = Object.freeze({
     completed: 'completed',
     skipped: 'skipped',
     preconfigured: 'preconfigured',
+    inProgress: 'in_progress',
   }),
 })
 
