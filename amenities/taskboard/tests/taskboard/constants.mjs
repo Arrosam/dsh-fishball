@@ -295,6 +295,17 @@ export const FIXTURE = Object.freeze({
   slowChild: Object.freeze({ deltas: 8, delayMs: 500 }),
 })
 
+/**
+ * The E2E finding (the lead, 2026-11-29): taskboard_add takes `tasks` given as a string that JSON-encodes
+ * an array, decoded and treated exactly like the array. Test data for the other string classes.
+ */
+export const ENCODED = Object.freeze({
+  object: JSON.stringify({ title: 'fbtest encoded object' }),
+  number: JSON.stringify(5),
+  notJson: '[{"title": fbtest not json',
+  empty: '',
+})
+
 /** Harness waits only; never a product oracle. */
 /**
  * DSH 0.2.2-rc.3's default model-request retry policy (dsh-llm retry-policy.ts): RATE_LIMIT is retried up

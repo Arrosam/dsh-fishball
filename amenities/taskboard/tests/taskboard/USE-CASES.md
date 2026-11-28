@@ -31,6 +31,7 @@ the `write` tool.
 | TB-EP-01 | EP | the five tools are visible in a new session's own agent scope |
 | TB-EP-02 (5) | EP | todo, in_progress, blocked, dropped written (done is a review, TB-REV); an unknown status |
 | TB-EP-03 (7), TB-EP-04, TB-EP-05 (5), TB-EP-06 | EP | unknown keys with their paths; not-found; argument shapes; trimming |
+| TB-EP-13 (10) | EP | `tasks` as a JSON-encoded string (the lead's E2E finding): a valid array, nested subtasks, a done item (review), under a parentId, an invalid item, `[]` → exactly as the array; an object, a number, not JSON, empty → invalid-input `tasks` |
 | TB-DT-04 (7), TB-DT-05 (5) | DT | memo forms; add atomicity |
 | TB-ST-02 | ST | no-op keeps the revision, a refusal keeps it, a change adds 1 |
 | TB-BVA-01…07 | BVA | title, note, memo lengths (ascii, astral, padded); progress −1, 0, 99, 101, 1.5, "50"; depth 5/6; tasks 500/501; memos 200/201 |

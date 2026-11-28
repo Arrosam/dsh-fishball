@@ -16,7 +16,7 @@ import path from 'node:path'
 import { DSH_VERSION, VERSIONS_DIR } from 'fishball-test-helpers/dsh'
 import { importBound } from 'fishball-test-helpers/bind'
 import {
-  BOARD_KEYS, CODE, CREATED_KEYS, FAKE_CORE, FIELD, FIXTURE, ID, JUDGE_VIEW, LIMIT, MEMO_KEYS, NOT_A_STATUS, NOTICE, READ_KEYS, REVIEW,
+  BOARD_KEYS, CODE, CREATED_KEYS, ENCODED, FAKE_CORE, FIELD, FIXTURE, ID, JUDGE_VIEW, LIMIT, MEMO_KEYS, NOT_A_STATUS, NOTICE, READ_KEYS, REVIEW,
   REVISION, ROUTE, SAVE_KEYS, SESSION_ID, STATUS, STATUSES, SUBJECT, TAKEOVER, TASK_DEFAULT, TASK_KEYS, TOOL, TOOLS, UNFINISHED, UNKNOWN_KEY, WAIT,
 } from './constants.mjs'
 import { assertReview, byTitle, json, pick, refused, row, sortedKeys, text, unchanged } from './oracle.mjs'
@@ -162,6 +162,7 @@ function registerToolCases() {
       refused(await unchanged(tb, s, () => tb.tool(s, name, real)), CODE.invalidInput, field)
     })
   }
+  registerEncodedTasks()
   row('TB-EP-06', 1, 'padded title, note and memo are stored trimmed; a blank title or memo is refused', async () => {
     const tb = await world()
     const s = await tb.session()
@@ -237,6 +238,84 @@ function registerToolCases() {
     refused(await tb.tool(s, TOOL.update, { id: task.id, progress: LIMIT.progress.max + 1 }), CODE.invalidInput, FIELD.progress)
     assert.equal((await tb.ok(s, TOOL.update, { id: task.id, status: STATUS.blocked })).revision, board.revision + REVISION.step)
   })
+}
+
+// ================================================================================ JSON-encoded tasks (the lead's E2E finding)
+/**
+ * taskboard_add's `tasks` given as a string. One that JSON-encodes an array is decoded and treated exactly
+ * like the array: the same board, the same created entries, the same reviews, the same refusals. One that
+ * encodes an object or a number, is not JSON, or is empty is refused invalid-input, field tasks.
+ */
+function registerEncodedTasks() {
+  /** What a call leaves behind, without the random ids: created entries, tasks and reviews by title. */
+  async function outcome(tb, s, args) {
+    const value = await tb.tool(s, TOOL.add, args)
+    const board = await tb.board(s)
+    const titleOf = (id) => board.tasks.find((t) => t.id === id)?.title ?? null
+    return {
+      ok: value?.ok, code: value?.code ?? null, field: value?.field ?? null,
+      created: (value?.created ?? []).map((c) => [c.title, titleOf(c.parentId)]),
+      reviewRequested: (value?.reviewRequested ?? []).map(titleOf),
+      tasks: board.tasks.map((t) => [t.title, titleOf(t.parentId), t.status, t.progress, t.note]),
+      reviews: board.reviews.map((r) => [titleOf(r.taskId), r.proposedBy, r.suggestion]),
+      revision: board.revision,
+    }
+  }
+  /** The same call as an array and as its JSON string, each in a fresh session: the outcomes are equal. */
+  async function same(tb, tasks, extra = {}) {
+    const asArray = await outcome(tb, await tb.session(), { tasks, ...extra })
+    const asString = await outcome(tb, await tb.session(), { tasks: JSON.stringify(tasks), ...extra })
+    assert.deepEqual(asString, asArray, 'the encoded string is treated exactly like the array')
+    return asString
+  }
+  row('TB-EP-13', 'valid array', 'tasks as a string encoding a valid array: accepted, the same result as the array', async () => {
+    const tb = await world()
+    const out = await same(tb, [{ title: FIXTURE.goal, note: FIXTURE.note }, { title: FIXTURE.flights, status: STATUS.inProgress, progress: FIXTURE.progressMid }])
+    assert.equal(out.ok, true)
+    assert.deepEqual(out.created, [[FIXTURE.goal, null], [FIXTURE.flights, null]])
+    assert.equal(out.revision, REVISION.initial + REVISION.step)
+  })
+  row('TB-EP-13', 'nested', 'a string encoding nested subtasks: created depth-first under their parents, as the array', async () => {
+    const tb = await world()
+    const out = await same(tb, [{ title: FIXTURE.goal, subtasks: [{ title: FIXTURE.flights, subtasks: [{ title: FIXTURE.title(3) }] }, { title: FIXTURE.hotel }] }])
+    assert.equal(out.ok, true)
+    assert.deepEqual(out.created, [[FIXTURE.goal, null], [FIXTURE.flights, FIXTURE.goal], [FIXTURE.title(3), FIXTURE.flights], [FIXTURE.hotel, FIXTURE.goal]])
+  })
+  row('TB-EP-13', 'done item', 'a done item inside the encoded string still becomes a review (proposedBy tool); the task is created todo/0', async () => {
+    const tb = await world()
+    const out = await same(tb, [{ title: FIXTURE.goal, subtasks: [{ title: FIXTURE.flights, status: STATUS.done }] }])
+    assert.deepEqual(out.reviewRequested, [FIXTURE.flights])
+    assert.deepEqual(out.reviews, [[FIXTURE.flights, REVIEW.by.tool, { status: STATUS.done }]])
+    assert.deepEqual(out.tasks.find((t) => t[0] === FIXTURE.flights).slice(2, 4), [TASK_DEFAULT.status, TASK_DEFAULT.progress])
+  })
+  row('TB-EP-13', 'with parentId', 'a string encoding an array under a parentId: added under that parent, as the array', async () => {
+    const tb = await world()
+    for (const encode of [false, true]) {
+      const s = await tb.session()
+      const [goal] = await tb.add(s, [{ title: FIXTURE.goal }])
+      const tasks = [{ title: FIXTURE.flights }]
+      const value = await tb.ok(s, TOOL.add, { tasks: encode ? JSON.stringify(tasks) : tasks, parentId: goal.id })
+      assert.deepEqual(value.created.map((c) => [c.title, c.parentId]), [[FIXTURE.flights, goal.id]], encode ? 'encoded' : 'array')
+    }
+  })
+  row('TB-EP-13', 'invalid item', 'a string encoding an array with an invalid item is refused as the array is (invalid-input, tasks[0].progress); nothing created', async () => {
+    const tb = await world()
+    const out = await same(tb, [{ title: FIXTURE.goal, progress: LIMIT.progress.max + 1 }])
+    assert.deepEqual([out.ok, out.code, out.field], [false, CODE.invalidInput, FIELD.nested([0], FIELD.progress)])
+    assert.deepEqual(out.tasks, [])
+  })
+  row('TB-EP-13', 'empty array', 'a string encoding [] is refused as [] is (invalid-input, field tasks)', async () => {
+    const tb = await world()
+    const out = await same(tb, [])
+    assert.deepEqual([out.ok, out.code, out.field], [false, CODE.invalidInput, FIELD.tasks])
+  })
+  for (const [label, value] of [['an object', ENCODED.object], ['a number', ENCODED.number], ['not JSON', ENCODED.notJson], ['empty', ENCODED.empty]]) {
+    row('TB-EP-13', 'string ' + label, 'tasks as a string that is ' + label + ': invalid-input, field tasks; nothing changes', async () => {
+      const tb = await world()
+      const s = await seeded(tb)
+      refused(await unchanged(tb, s, () => tb.tool(s, TOOL.add, { tasks: value })), CODE.invalidInput, FIELD.tasks)
+    })
+  }
 }
 
 // ================================================================================ limits (BVA)
