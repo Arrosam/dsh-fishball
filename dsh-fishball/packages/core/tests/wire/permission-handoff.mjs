@@ -46,7 +46,8 @@ function mailbox() {
     payloadDigest: createHash(HANDOFF.digestAlgorithm).update(JSON.stringify(payload)).digest(HANDOFF.digestEncoding),
   })
   return {
-    offer(label, autoEscalatePermissions, type = EVENT.permission, revision = K1.OFFER_ID.firstRevision) {
+    /** `extra`: further descriptor members (a managed question's `questions`). */
+    offer(label, autoEscalatePermissions, type = EVENT.permission, revision = K1.OFFER_ID.firstRevision, extra = {}) {
       const approvalId = HANDOFF.approvalPrefix + label
       const offerId = K1.formatOfferId(approvalId, revision)
       const question = type !== EVENT.permission
@@ -55,6 +56,7 @@ function mailbox() {
         title: MULTI.event.prompt, prompt: label, choices: [], toolName: MULTI.event.toolName,
         at: Date.now(), callId: null, reason: HANDOFF.reason, quotes: [],
         ...(autoEscalatePermissions === undefined ? {} : { autoEscalatePermissions }),
+        ...extra,
       }
       return {
         ...event(type, MULTI.event.session, offerId, payload),
@@ -75,10 +77,12 @@ function mailbox() {
   }
 }
 
-async function openTarget(world, name, box) {
+/** `answersQuestions`: question_answer is accepted (K1 `{accepted: true}`); otherwise it keeps the fake's default answer. */
+async function openTarget(world, name, box, { answersQuestions = false } = {}) {
   const live = new Map()
   const escalated = new Set()
   const remote = await world.fake({ name, tools, onTool(tool, args) {
+    if (answersQuestions && tool === TOOL.questionAnswer) return { accepted: true }
     if (tool === TOOL.approvalsList) return { approvals: [...live.values()].filter((event) => event.sourceSessionId === args.sessionId).map((event) => event.payload) }
     if (tool === TOOL.approvalAnswer) {
       const offer = live.get(args.offerId)
@@ -238,4 +242,43 @@ caseTest(id, '', 'a stale escalation correlation and question/plan offers leave 
   assert.deepEqual(await cards(world), [])
   assert.deepEqual(calls(target.remote, HANDOFF.notify), [])
   assert.deepEqual(calls(target.remote, TOOL.approvalAnswer), [])
+})
+
+// W1 (the lead, 2026-11-28): ask_user_withdraw withdraws only Fishball's own question cards; a managed
+// session's question card (phase 2) is untouched whichever of its ids the manager names.
+const WITHDRAW = Object.freeze({
+  id: 'MANAGED-WITHDRAW-DT-01', tool: 'ask_user_withdraw', unknownCard: 'unknown-card', kind: 'managed-question',
+  question: Object.freeze({ id: 'fbtest-q-deploy', question: 'FBTEST Deploy to staging?', options: Object.freeze([Object.freeze({ label: 'FBTEST-Yes' }), Object.freeze({ label: 'FBTEST-No' })]) }),
+})
+caseTest(WITHDRAW.id, '', 'ask_user_withdraw naming a managed question card by its handle or approvalId (all or its one question) answers unknown-card; the card stays listed open and still answers through the route', testOptions, async () => {
+  const world = await standalone()
+  await setWake(world, HANDOFF.wake.window, HANDOFF.wake.deferredSeconds)
+  await world.h.call('ensure')
+  const box = mailbox()
+  const target = await openTarget(world, HANDOFF.office, box, { answersQuestions: true })
+  const offer = box.offer('managed-withdraw', undefined, EVENT.question, K1.OFFER_ID.firstRevision, { questions: [WITHDRAW.question] })
+  await target.enqueue(offer)
+  const call = { sessionId: offer.sourceSessionId, questionId: offer.payload.approvalId, offerId: offer.offer.offerId }
+  const handedOver = await runTool(world, toolNameOf(target.source, TOOL.questionAnswer), { ...call, toUser: true })
+  assert.equal(handedOver.ok, true, JSON.stringify(handedOver))
+  const handle = handleOf(target.source, offer)
+  const listed = async () => (await cards(world)).find((card) => card.handle === handle && card.state === HANDOFF.open)
+  const card = await until(listed, HANDOFF.settledMs, C.budget.poll)
+  assert.ok(card, 'the handed-over question was not listed: ' + JSON.stringify(await cards(world)))
+  assert.equal(card.kind, WITHDRAW.kind)
+
+  // Decision table: cardId (handle / approvalId) × questionIds (omitted = all / the card's one question).
+  for (const cardId of [handle, offer.payload.approvalId]) {
+    for (const questionIds of [undefined, [WITHDRAW.question.id]]) {
+      const args = questionIds === undefined ? { cardId } : { cardId, questionIds }
+      assert.deepEqual(await runTool(world, WITHDRAW.tool, args), { ok: false, code: WITHDRAW.unknownCard }, JSON.stringify(args))
+      assert.deepEqual(await listed(), card, 'withdrawing changed the managed card: ' + JSON.stringify(args))
+    }
+  }
+  assert.deepEqual(calls(target.remote, TOOL.questionAnswer), [{ ...call, toUser: true }], 'withdrawing sent something to the target')
+
+  const answers = [{ id: WITHDRAW.question.id, selected: [WITHDRAW.question.options[0].label] }]
+  const result = await world.route(MULTI.askAnswerRoute, { handle, answers })
+  assert.equal(result.json?.ok, true, result.text)
+  assert.deepEqual(calls(target.remote, TOOL.questionAnswer).at(-1), { ...call, answers })
 })
