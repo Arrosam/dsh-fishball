@@ -69,6 +69,14 @@ window.__ModuleLoader__.load({
        */
       handleField: 'handle',
       allowChoice: 'allow',
+      // A plan review's two actions, as the rows' `data-fishball-ask-choice`.
+      planChoice: Object.freeze({ approve: 'approve', reject: 'reject' }),
+      /**
+       * The connector's K1 PAYLOAD_LIMITS for a managed answer's text (`customChars`,
+       * `feedbackChars`), restated (fishball-ui imports nothing of the connector): a longer text
+       * would be refused `limit-exceeded` only once the call's last row sends.
+       */
+      managedTextMaxChars: 500,
       // A card's `kind` (core's AskCard): permissions carry none; `question` is Fishball's own card;
       // a managed session's question and plan review (core's MANAGED_CARD) answer by their handle.
       kind: Object.freeze({ permission: 'permission', question: 'question', managedQuestion: 'managed-question', planReview: 'plan-review' }),
@@ -218,10 +226,10 @@ window.__ModuleLoader__.load({
       initial: Object.freeze({ managerSessionId: null, cards: Object.freeze([]) }),
     })
 
-    function AnswerText({ label, value, locked, onChange }) {
+    function AnswerText({ label, value, locked, onChange, maxLength }) {
       return h('textarea', {
         className: ASKS_UI.css.reason, rows: ASKS_UI.reasonRows, value, placeholder: label, 'aria-label': label,
-        disabled: locked, onChange: (event) => onChange(event.target.value),
+        disabled: locked, maxLength, onChange: (event) => onChange(event.target.value),
       })
     }
 
@@ -250,7 +258,7 @@ window.__ModuleLoader__.load({
 
     const emptyDraft = Object.freeze({ selected: Object.freeze([]), custom: '' })
 
-    function QuestionFields({ question, draft, locked, update, t }) {
+    function QuestionFields({ question, draft, locked, update, t, maxLength }) {
       const group = React.useId()
       const multi = question.multi_select === true
       return h('fieldset', { className: ASKS_UI.css.fields, disabled: locked },
@@ -272,7 +280,7 @@ window.__ModuleLoader__.load({
         }),
         // Like DSH's question tool, typing replaces a radio answer but can accompany checked options.
         h(AnswerText, {
-          label: t('question.custom'), value: draft.custom, locked,
+          label: t('question.custom'), value: draft.custom, locked, maxLength,
           onChange: (custom) => update({ selected: multi ? draft.selected : emptyDraft.selected, custom }),
         }))
     }
@@ -286,7 +294,7 @@ window.__ModuleLoader__.load({
       const post = (answer) => send({ ...answerTarget(card), answers: [{ id: question.id, ...answer }] })
       return h(React.Fragment, null,
         h('div', { className: ASKS_UI.css.questionList, role: 'region', 'aria-label': t('question.list'), tabIndex: 0 },
-          h(QuestionFields, { question, draft, locked, update: setDraft, t })),
+          h(QuestionFields, { question, draft, locked, update: setDraft, t, maxLength: isQuestion(card) ? undefined : ASKS_UI.managedTextMaxChars })),
         // A row holds one question, so Skip sends at once (the skip wire shape: no selection and no
         // text); the earlier mark-then-send step only served multi-question cards.
         h('div', { className: ASKS_UI.css.row },
@@ -296,19 +304,21 @@ window.__ModuleLoader__.load({
 
     /**
      * A plan review (one question: the plan as its detail). Approve sends `approve` alone (the
-     * connector refuses feedback beside it); Reject keeps the session planning, with the feedback.
+     * connector refuses feedback beside it), so it is disabled while feedback is typed rather than
+     * dropping it; Reject keeps the session planning, with the feedback.
      */
     function PlanBody({ card, question, expanded, locked, send, t }) {
       const [feedback, setFeedback] = React.useState('')
       if (!expanded) return null
       const target = answerTarget(card)
+      const choice = ASKS_UI.planChoice
       return h(React.Fragment, null,
         h('p', { className: ASKS_UI.css.question }, question.question),
         question.detail == null ? null : h('pre', { className: ASKS_UI.css.args, 'data-fishball-ask-plan': true }, question.detail),
-        h(AnswerText, { label: t('plan.feedback'), value: feedback, locked, onChange: setFeedback }),
+        h(AnswerText, { label: t('plan.feedback'), value: feedback, locked, onChange: setFeedback, maxLength: ASKS_UI.managedTextMaxChars }),
         h('div', { className: ASKS_UI.css.row },
-          h(AskAction, { variant: 'primary', disabled: locked, 'data-fishball-ask-choice': 'approve', onClick: () => send({ ...target, approve: true }) }, t('plan.approve')),
-          h(AskAction, { variant: 'secondary', disabled: locked, 'data-fishball-ask-choice': 'reject', onClick: () => send({ ...target, approve: false, feedback }) }, t('plan.reject'))))
+          h(AskAction, { variant: 'primary', disabled: locked || feedback.trim() !== '', 'data-fishball-ask-choice': choice.approve, onClick: () => send({ ...target, approve: true }) }, t('plan.approve')),
+          h(AskAction, { variant: 'secondary', disabled: locked, 'data-fishball-ask-choice': choice.reject, onClick: () => send({ ...target, approve: false, feedback }) }, t('plan.reject'))))
     }
 
     const isQuestion = (card) => card.kind === ASKS_UI.kind.question

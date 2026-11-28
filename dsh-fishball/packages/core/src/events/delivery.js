@@ -384,25 +384,25 @@ export function createDelivery({ ledger, fishball, logger, delay = realDelay, li
    */
   // Only offers admitted to this manager turn get a fallback, not queued or intercepted offers:
   // opted-in permissions, and managed questions and plan reviews (asks/constants.js handsOffAtTurnEnd).
-  const permissionRefs = new WeakMap()
+  const handoffRefs = new WeakMap()
   const handover = createHandover({
     isMine: (messageId) => keysOf(messageId) !== undefined,
     admitted(messageId, agent) {
       if (fishball.onTurnEnd !== undefined) {
-        const refs = permissionRefs.get(agent) ?? []
+        const refs = handoffRefs.get(agent) ?? []
         for (const key of (keysOf(messageId) ?? []).filter(isTracked)) {
           const { event } = ledger.get(key)
           if (handsOffAtTurnEnd(event) && !givenUp.has(key)) {
             refs.push({ source: event.source, eventId: event.eventId })
           }
         }
-        if (refs.length > 0) permissionRefs.set(agent, refs)
+        if (refs.length > 0) handoffRefs.set(agent, refs)
       }
       return settle(messageId, STATE.admitted, (key) => (givenUp.delete(key) ? REASON.presentGivenUp : REASON.handled))
     },
     turnEnded(agent, disposed) {
-      const refs = permissionRefs.get(agent)
-      permissionRefs.delete(agent)
+      const refs = handoffRefs.get(agent)
+      handoffRefs.delete(agent)
       if (refs !== undefined && !disposed) {
         // Don't block session publication on a remote call.
         void Promise.resolve().then(() => closed ? undefined : fishball.onTurnEnd(refs))

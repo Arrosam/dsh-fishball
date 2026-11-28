@@ -50,6 +50,7 @@
 import { APPROVAL, TARGETS } from '../../contracts/constants.js'
 import { handleOf, keyOf } from '../targets/keys.js'
 import { ASKS, ASK_MISUSE, CARD_STATE, MANAGED_CARD } from './constants.js'
+import { isRecord, questionsOf } from './question-shape.js'
 
 const STATES = new Set(Object.values(CARD_STATE))
 const isText = (value) => typeof value === 'string'
@@ -66,9 +67,11 @@ const recordSchema = Object.freeze({
       && Number.isSafeInteger(value.askedAt) && STATES.has(value.state) && typeof value.filed === 'boolean'
       && (value.revision === undefined || value.revision === null || Number.isSafeInteger(value.revision))
       && [value.arguments, value.argumentsStatus, value.reason].every(isOptionalText)
-      // A managed question or plan review (MANAGED_CARD): its kind, questions and collected row answers.
-      && (value.kind === undefined || Object.values(MANAGED_CARD.kindOf).includes(value.kind))
-      && [value.questions, value.collected].every((list) => list === undefined || Array.isArray(list))
+      // A managed question or plan review (MANAGED_CARD) has its questions and collected row answers;
+      // checked per item, since `list()` reads them on every frame.
+      && (value.kind === undefined || (Object.values(MANAGED_CARD.kindOf).includes(value.kind)
+        && Array.isArray(value.questions) && value.questions.length > 0 && value.questions.every((item) => isText(item?.id))
+        && Array.isArray(value.collected) && value.collected.every((item) => isText(item?.id) && Array.isArray(item.selected))))
     if (!ok) throw new TypeError(ASK_MISUSE.record)
     return value
   },
@@ -134,25 +137,24 @@ export const cardKeyOf = (source, approvalId) => keyOf(TARGETS.key.kind.approval
  * intent is dropped: the connector composes the plan's batch from `approve` / `feedback` itself.
  * Undefined when the item lacks what a row needs.
  */
-function rowQuestionOf(item) {
-  if (!isText(item?.id) || !isText(item.question)) return undefined
-  if (item.options !== undefined && !(Array.isArray(item.options) && item.options.every((option) => isText(option?.label)))) return undefined
-  return {
-    id: item.id, question: item.question,
-    ...(isText(item.header) ? { header: item.header } : {}),
-    ...(isText(item.detail) ? { detail: item.detail } : {}),
-    ...(item.options === undefined ? {} : { options: item.options.map(({ label, description }) => ({ label, ...(isText(description) ? { description } : {}) })) }),
-    ...(item.multiSelect === true ? { multi_select: true } : {}),
-  }
+function rowQuestionsOf(items) {
+  if (!Array.isArray(items) || !items.every(isRecord)) return undefined
+  // K1's `multiSelect` is the rows' `multi_select`; Fishball's own validator does the rest.
+  const shaped = questionsOf(items.map(({ multiSelect, intent, detail, ...item }) => (multiSelect === true ? { ...item, multi_select: true } : item)))
+  return shaped?.map((question, index) => (isText(items[index].detail) ? { ...question, detail: items[index].detail } : question))
 }
 
-/** A managed offer's `{kind, questions, collected}`, `{}` for any other offer, or undefined when its questions are malformed. */
+/**
+ * A managed offer's `{kind, questions, collected}`, `{}` for any other offer, or undefined when its
+ * questions are malformed. A newer revision of the offer starts with nothing collected: the
+ * connector re-offers a request only after its earlier offer was retired, and that may come with
+ * other questions, so earlier row answers are not carried over.
+ */
 function managedFieldsOf(event) {
   const kind = MANAGED_CARD.kindOf[event.type]
   if (kind === undefined) return {}
-  const questions = Array.isArray(event.payload.questions) ? event.payload.questions.map(rowQuestionOf) : []
-  if (questions.length === 0 || questions.includes(undefined)) return undefined
-  return { kind, questions, collected: [] }
+  const questions = rowQuestionsOf(event.payload.questions)
+  return questions === undefined ? undefined : { kind, questions, collected: [] }
 }
 
 /** The record an offer event from `source` (a `TargetSource`) becomes, or undefined (see above). */
@@ -177,6 +179,7 @@ export function recordOf(event, source) {
     arguments: isText(descriptor.arguments) ? descriptor.arguments : null,
     argumentsStatus: isText(descriptor.argumentsStatus) ? descriptor.argumentsStatus : null,
     reason: textOrNull(descriptor.reason),
+    // A permission's answers; a managed card keeps the field (AskCard's shape) but answers by its questions.
     choices: [...(incomplete(descriptor.argumentsStatus) ? ASKS.incompleteChoices : ASKS.choices)],
     revision: Number.isSafeInteger(event.offer?.revision) ? event.offer.revision : null,
     askedAt: descriptor.at,
@@ -265,7 +268,7 @@ export function createCardStore(table, onChange) {
       automatic ? { filed: true, automaticallyFiled: true } : { filed: true })
     },
 
-    /** A managed card's row answers so far, kept while it is filed, open and still on `offerId` (index.js `answerManaged`). */
+    /** A managed card's row answers so far, kept while it is filed, open and still on `offerId` (index.js `commitManaged`). */
     collect: (key, offerId, collected) => move(key, (current) => isOffer(offerId)(current) && isOpen(current) && current.filed, { collected }),
 
     /** The committed answer on `offerId` wins over any close that arrived while it was in flight. */

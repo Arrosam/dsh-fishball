@@ -14,7 +14,7 @@ export const WITHDRAW_PARAMETERS = objectOf({ cardId: string, questionIds: array
 
 const isString = (value) => typeof value === 'string'
 const nonBlank = (value) => isString(value) && value.trim() !== ''
-const isRecord = (value) => value !== null && typeof value === 'object' && !Array.isArray(value)
+export const isRecord = (value) => value !== null && typeof value === 'object' && !Array.isArray(value)
 const optional = (value, valid) => value === undefined || valid(value)
 const isBoolean = (value) => typeof value === 'boolean'
 const unique = (values) => new Set(values).size === values.length

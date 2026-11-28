@@ -10,7 +10,7 @@
  * answer mapping the user chose, its owner-only routes and its log lines.
  */
 import { SEAM_TARGETS } from 'fishball-shared/ui-seam'
-import { APPROVAL, MCP } from '../../contracts/constants.js'
+import { APPROVAL, LINK, MCP } from '../../contracts/constants.js'
 
 const REFUSAL = MCP.refusal
 const DECISION = APPROVAL.decision
@@ -114,8 +114,14 @@ export const MANAGED_CARD = Object.freeze({
    * kind of Fishball's own question cards (QUESTION_CARD.kind), which the page draws apart.
    */
   kindOf: Object.freeze({ [MCP.eventTypes.question]: 'managed-question', [MCP.eventTypes.planReview]: 'plan-review' }),
-  /** The K1 `question_answer` arguments that name the answered question and offer, and the handoff flag (connector input schema). */
-  answerArguments: Object.freeze({ questionId: 'questionId', offerId: 'offerId', toUser: 'toUser' }),
+  /** The K1 `question_answer` arguments: the answered question and offer, the handoff flag and the answer parts (connector input schema). */
+  answerArguments: Object.freeze({ questionId: 'questionId', offerId: 'offerId', toUser: 'toUser', answers: 'answers', approve: 'approve', feedback: 'feedback' }),
+  /**
+   * A final batch refused with any other code leaves the request open but cannot be fixed by
+   * retrying the last row (e.g. `limit-exceeded` on an earlier row's text), so the collected rows
+   * come back to be answered again. These codes keep them: never sent, maybe sent, or closing.
+   */
+  keepsCollected: Object.freeze([LINK.disconnected, MCP.refusal.operationFailed, MCP.refusal.alreadySettled, MCP.refusal.expired]),
 })
 
 /** Whether an offer event goes to the user when the Fishball turn it was admitted to ends undecided. */

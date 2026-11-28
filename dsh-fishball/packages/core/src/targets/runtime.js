@@ -88,7 +88,7 @@ export function createTargetRuntime(ctx, options) {
       void asks.answered(source(), args)
     }
     if (toolName === MCP.tools.questionAnswer && result?.ok === true) {
-      void (args[MANAGED_CARD.answerArguments.toUser] === true ? asks.handedToUser?.(source(), args) : asks.answered(source(), args))
+      void (args[MANAGED_CARD.answerArguments.toUser] === true ? asks.handedToUser(source(), args) : asks.answered(source(), args))
     }
     sessions.called(toolName)
   }
