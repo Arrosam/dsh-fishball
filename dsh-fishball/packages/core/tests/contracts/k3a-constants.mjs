@@ -206,6 +206,62 @@ export const UI = Object.freeze({
   /** Self-check of the secret-name detector (EP): names caught, names not caught. */
   secretSamples: Object.freeze(['token', 'accessToken', 'refreshToken', 'credential', 'codeVerifier', 'authProvider']),
   plainSamples: Object.freeze(['state', 'url', 'code']),
+  /**
+   * Phase 2 (the user approved widening K3, 2026-11-28): reachable paths whose name matches
+   * `secretField` but are not secrets, each named by its exact path (never by name alone, so a
+   * `label` anywhere else, or any other secret-like name here, still fails the row).
+   * - FishballQuestion.options[].label: the option's display name a managed session's question or
+   *   plan review offers (K1's / DSH's question option label), drawn on the row as plain text; it
+   *   matches K3's secret test only through the word `label` (k3-constants SECRET_FIELD).
+   */
+  secretExemptions: Object.freeze(['FishballUi.asks.list.questions.options.label']),
+  /** Self-check of the exemption (EP): reachable-name entries it must NOT exempt. */
+  notExempted: Object.freeze([
+    Object.freeze({ name: 'token', where: 'FishballUi.asks.list.questions.options.token' }),
+    Object.freeze({ name: 'label', where: 'FishballUi.asks.list.label' }),
+    Object.freeze({ name: 'label', where: 'FishballUi.targets.list.label' }),
+    Object.freeze({ name: 'label', where: 'FishballUi.asks.list.questions.options.label.label' }),
+  ]),
+})
+
+/**
+ * Phase 2 (the user, 2026-11-28; contracts ask-card.d.ts / ui.d.ts / index.d.ts as widened that day):
+ * managed sessions' questions and plan reviews as ask cards beside permission cards.
+ */
+export const MANAGED = Object.freeze({
+  file: 'ask-card.d.ts',
+  index: 'index.d.ts',
+  /** index.d.ts: `export type { … } from './ask-card.js'`. */
+  reExport: /\bexport\s+type\s*\{([^}]*)\}\s*from\s*(['"])\.\/ask-card\.js\2/g,
+  exports: Object.freeze(['AskCard', 'AskCardAnswer', 'ManagedAskCard', 'ManagedAskAnswer', 'ManagedQuestionAnswer', 'PlanReviewAnswer']),
+  askCard: 'AskCard',
+  managedCard: 'ManagedAskCard',
+  question: 'FishballQuestion',
+  askAnswer: 'AskCardAnswer',
+  managedAnswer: 'ManagedAskAnswer',
+  questionAnswer: 'ManagedQuestionAnswer',
+  planAnswer: 'PlanReviewAnswer',
+  frame: 'AskCardFrame',
+  questionCard: 'FishballQuestionCard',
+  /** AskCard's own fields, unchanged by phase 2 (backward compatible). */
+  askCardFields: Object.freeze(['handle', 'source', 'approvalId', 'offerId', 'sessionId', 'sessionTitle', 'question', 'arguments', 'argumentsStatus', 'reason', 'choices', 'askedAt', 'state']),
+  /** What ManagedAskCard adds, exactly. */
+  added: Object.freeze({ kind: 'kind', questions: 'questions' }),
+  kinds: Object.freeze(['managed-question', 'plan-review']),
+  /** FishballQuestion's row fields plus the managed card's `detail`. */
+  questionFields: Object.freeze(['id', 'question', 'header', 'options', 'multi_select']),
+  detail: 'detail',
+  answerFields: Object.freeze({ choice: 'choice', text: 'text', choices: Object.freeze(['allow', 'reject']) }),
+  answers: 'answers',
+  answerItem: Object.freeze({ required: Object.freeze(['id', 'selected']), optional: Object.freeze(['custom']) }),
+  approve: 'approve',
+  feedback: 'feedback',
+  /** PlanReviewAnswer's branches: the `approve` literal → its exact members (optional ones marked). */
+  planBranches: Object.freeze({ true: Object.freeze({ approve: false }), false: Object.freeze({ approve: false, feedback: true }) }),
+  string: 'string',
+  /** ui.asks */
+  group: 'asks', list: 'list', onChange: 'onChange', answer: 'answer', cards: 'cards',
+  readonly: /^readonly\s/,
 })
 
 /** The HostedImportNames member names (the relayed surface), and the SDK's record union. */

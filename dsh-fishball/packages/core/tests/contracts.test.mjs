@@ -5,8 +5,10 @@ import { registerK3aCases } from './contracts/k3a-cases.mjs'
 import { registerMultiSecurityCases } from './contracts/multi-security-cases.mjs'
 import { registerOwnSchemaCases } from './contracts/own-schema-cases.mjs'
 import { registerK3aTargetCases } from './contracts/targets-cases.mjs'
+import { registerManagedAskContractCases } from './contracts/managed-ask-cases.mjs'
 
 registerK3aCases()
 registerK3aTargetCases()
 registerMultiSecurityCases()
 registerOwnSchemaCases()
+registerManagedAskContractCases()

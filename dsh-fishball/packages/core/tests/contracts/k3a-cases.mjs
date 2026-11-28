@@ -43,6 +43,11 @@ export const pick = (object, keys) => Object.fromEntries(keys.map((k) => [k, obj
 const sorted = (values) => [...values].sort()
 export const sameSet = (actual, expected, what) => assert.deepEqual(sorted(actual), sorted(expected), what)
 /** Both sides at once: core's constants module and the connector's published values. */
+/**
+ * The reachable names of fishballInstance.ui named like a token or secret, except the exact paths
+ * UI.secretExemptions names (phase 2: a question option's display label).
+ */
+export const secretHits = (names) => names.filter((n) => (UI.secretField.test(n.name) || n.name === UI.tokenCarrier) && !UI.secretExemptions.includes(n.where))
 export const both = async () => ({ c: await coreConstants(), pub: await connector() })
 /** A case over the current DSH's credentials library. */
 export function sdkCase(id, row, title, fn) {
@@ -466,8 +471,13 @@ export function registerK3aCases() {
     assert.deepEqual([first?.name, first?.type.trim()], [UI.answer.first, UI.answer.firstType])
   })
   caseTest('K3a-UI', 'no secret', 'no member, parameter or field reachable from fishballInstance.ui is named like a token or secret', () => {
-    const found = reachableNames(core(), TYPES.fishballUi).filter((n) => UI.secretField.test(n.name) || n.name === UI.tokenCarrier)
-    assert.deepEqual(found.map((n) => n.where), [])
+    assert.deepEqual(secretHits(reachableNames(core(), TYPES.fishballUi)).map((n) => n.where), [])
+  })
+  caseTest('K3a-UI', 'no secret', 'exemption self-check: each exempted path is exactly a reachable path today; a secret-like name anywhere else (or below an exempted path) is still caught', () => {
+    const reachable = reachableNames(core(), TYPES.fishballUi).map((n) => n.where)
+    assert.deepEqual(UI.secretExemptions.filter((where) => !reachable.includes(where)), [], 'a stale exemption (no longer reachable)')
+    assert.deepEqual(secretHits(UI.notExempted), [...UI.notExempted])
+    assert.deepEqual(secretHits(UI.secretExemptions.map((where) => ({ name: where.split('.').pop(), where }))), [])
   })
   caseTest('K3a-UI', 'no secret', 'secret-name detector self-check: token, accessToken, refreshToken, credential, codeVerifier, authProvider are caught; state, url, code are not', () => {
     const caught = (n) => UI.secretField.test(n) || n === UI.tokenCarrier
