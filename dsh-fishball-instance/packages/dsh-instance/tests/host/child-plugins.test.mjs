@@ -1,48 +1,16 @@
 /** Toggle the child's installed bundle list on the SDK's real plugin manager, without booting a child. */
 import assert from 'node:assert/strict'
-import fs from 'node:fs'
-import path from 'node:path'
 import { caseTest, eachSdk } from '@dsh-instance/test-helpers/cases'
-import { SDK } from '@dsh-instance/test-helpers/constants'
-import { cordisOf } from '@dsh-instance/test-helpers/sdk'
 import { gate, turn } from '@dsh-instance/test-helpers/wait'
-import { MANIFEST } from '../placement/constants.mjs'
-import { childProfile, installAnchor, writeFile } from '../placement/subject.mjs'
 import { PROTECTED } from '../support/constants.mjs'
 import { FIXTURE, TOGGLE } from './constants.mjs'
-import { load, scopeOf, scratch } from './worlds.mjs'
+import { pluginWorld, scopeOf } from './worlds.mjs'
 
-const PATCH = 'cordis.patch.yml'
 const DEPENDENCIES = Object.freeze({ [TOGGLE.name]: TOGGLE.version })
 const REFUSED_NAMES = Object.freeze([
   ...PROTECTED.map((name) => [name, TOGGLE.protected]),
   ...[TOGGLE.unknownName, FIXTURE.blank, FIXTURE.spaces].map((name) => [name, TOGGLE.unknown]),
 ])
-
-async function pluginWorld(t, sdk, { enabled = false, restart } = {}) {
-  const Context = await cordisOf(sdk)
-  const { createChildPlugins } = await load(sdk, 'childPlugins')
-  const home = scratch(t)
-  const profile = childProfile(home)
-  const manifest = path.join(profile, MANIFEST)
-  const plugin = path.join(profile, SDK.nodeModules, TOGGLE.name)
-  writeFile(manifest, { name: 'fishball-profile', dependencies: DEPENDENCIES, dsh: { profile: { bundles: [TOGGLE.name] } } })
-  writeFile(path.join(plugin, MANIFEST), { name: TOGGLE.name, version: TOGGLE.version, dsh: { bundle: { patch: './' + PATCH } } })
-  writeFile(path.join(plugin, PATCH), '[]\n')
-
-  const ctx = new Context()
-  scopeOf(t).defer(() => ctx.fiber.dispose())
-  ctx.provide('loader', { config: [], entries: () => [], list: () => [] })
-  ctx.provide('profileContext', {
-    name: 'main', home, cwd: home, dir: home, patchPath: path.join(home, PATCH),
-    installAnchor: installAnchor(sdk), startedBundles: [], overlays: [], telemetryDisabledEnv: '1',
-  })
-  const warnings = []
-  let restarts = 0
-  const plugins = createChildPlugins({ ctx, enabled: () => enabled, restart: () => { restarts++; return restart?.() }, warn: (...args) => warnings.push(args) })
-  const text = () => fs.readFileSync(manifest, 'utf8')
-  return { plugins, text, warnings, restarts: () => restarts }
-}
 
 async function toggle({ plugins, text, warnings }, enabled, applied) {
   const answer = await plugins.setEnabled(TOGGLE.name, enabled)

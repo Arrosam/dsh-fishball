@@ -50,3 +50,42 @@ makes `--check` succeed again.
 with the file selector given as an absolute path (or relative to the package). With the test in
 place, the original checker reported the timestamp-altered archive intact; Node reported 0 pass,
 5 fail (four subtests plus their parent). After the fix: 5 pass, 0 fail.
+
+## The Fishball set's member libraries are protected
+
+**Fix.** The child profile holds the members the instance places with the Fishball set at every
+start (fishball-board, fishball-consultant, fishball-heartbeat, fishball-shared,
+fishball-taskboard). The Fishball tab listed them, and its Uninstall ran `pnpm remove` on them in
+the child profile, which left the child unable to start. They are now in `CHILD_OWN_BUNDLES` (the
+list's `protected` names): never listed, and uninstall, use and either switch answer
+`{ok: false, code: 'protected'}` with no pnpm run, no package.json change and no restart.
+
+**Cases.** [child-plugins-protected.test.mjs](<../../packages/dsh-instance/tests/host/child-plugins-protected.test.mjs>),
+12 per SDK, on the SDK's real plugin manager with a recording pnpm stand-in:
+
+- CP-EP-PROTECT: the protected set is the earlier set plus exactly the five members; every library
+  a set bundle of this checkout (fishball-amenities, fishball-core) bundles at its own version is in it;
+- CP-DT-PROTECT-LIST: one row per state the manager reports (declared on / off, enabled but missing,
+  placed beside and enabled): neither the members nor the placed set are listed, while a third-party
+  bundle and a near-miss name in the same state are;
+- CP-DT-PROTECT: name class × operation (uninstall, use, switch on, switch off): members and the
+  earlier protected names are refused `protected`; near misses get the ordinary unknown-name refusals;
+  a third-party bundle is uninstalled as before (`pnpm remove` for it alone, instance on and off);
+- CP-ST-PROTECT: a refused member operation neither sets nor clears the busy state; allowed
+  operations before and after it still work.
+
+[child-plugins.test.mjs](<../../packages/dsh-instance/tests/host/child-plugins.test.mjs>)
+`CP-EP-TOGGLE refused names` covers the members through the shared `PROTECTED` list.
+
+**Shown.** The two files were run with a module hook that served `src/native-runtime/constants.js` and
+`src/host/child-plugins.js` from the commit before the fix, then against this checkout. Run on
+2026-11-28, both SDKs:
+
+| Code | Cases | Pass | Fail |
+| --- | --- | --- | --- |
+| before the fix | 30 | 12 | 18 |
+| this checkout | 30 | 30 | 0 |
+
+Before the fix, uninstalling fishball-board answered `{ok: true, applied: 'restarting'}` after
+running `pnpm remove`. The cases that pass on both are the two CP-ST-TOGGLE cases, earlier
+protected, near misses and the two third-party rows, which the fix must not change.

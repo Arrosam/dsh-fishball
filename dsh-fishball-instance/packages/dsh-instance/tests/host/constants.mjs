@@ -107,6 +107,34 @@ export const TOGGLE = Object.freeze({
   protected: 'protected', unknown: 'unknown-bundle', busy: 'busy',
 })
 
+/**
+ * The member-protection cases (README "Plugins for Fishball": the set's member libraries are never
+ * listed or uninstalled; PROTECTED / MEMBERS in ../support/constants.mjs). Near misses differ from
+ * a member by one character or a scope and are ordinary names. A third-party bundle is still
+ * listed, switched and uninstalled as before.
+ */
+export const MEMBER_CASE = Object.freeze({
+  thirdParty: 'fbtest-third-party',
+  nearMisses: Object.freeze(['fishball-boards', 'fishball-boar', '@fbtest/fishball-board', 'fishball-']),
+  /** child-plugins.js use(): a name that is not an official bundle the installation ships. */
+  notOfficial: 'not-official',
+  /** The pnpm command an uninstall of a declared package runs first (README). */
+  remove: 'remove',
+  /** The set's bundle packages in this checkout (test-helpers siblingPackage folders). */
+  setSources: Object.freeze(['fishball-amenities', 'core']),
+})
+
+/** A child package's fixture state: in the profile's dependencies, copied into node_modules, in dsh.profile.bundles. */
+export const PACKAGE_STATE = Object.freeze({
+  declaredOn: Object.freeze({ declared: true, copy: true, enabled: true }),
+  declaredOff: Object.freeze({ declared: true, copy: true, enabled: false }),
+  enabledMissing: Object.freeze({ declared: false, copy: false, enabled: true }),
+  placedOn: Object.freeze({ declared: false, copy: true, enabled: true }),
+})
+
+/** The pnpm stand-in's files (fakes.mjs fakePnpm). */
+export const PNPM = Object.freeze({ command: 'fbtest-pnpm', log: 'fbtest-pnpm-calls.log' })
+
 /** The connector's MCP route the child links to (README; HOSTED.mcpPath). */
 export const CONNECTOR_MCP = '/api/agent/mcp'
 

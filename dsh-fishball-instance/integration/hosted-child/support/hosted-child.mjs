@@ -106,8 +106,12 @@ export const INCOMPATIBLE = Object.freeze({ code: 'PROFILE_INCOMPATIBLE', imposs
 export const CODE = Object.freeze({ protected: 'protected', busy: 'busy', notReady: 'not-ready', removeFailed: 'remove-failed', instanceDisabled: 'instance-disabled' })
 export const APPLIED = Object.freeze({ nextStart: 'next-start', restarting: 'restarting' })
 export const HTTP = Object.freeze({ ok: 200, seeOther: 303, badRequest: 400, forbidden: 403 })
-/** The protected bundles the list route names (constants.js CHILD_OWN_BUNDLES, retired fishball-ui included). */
-export const PROTECTED = Object.freeze([...SET.base, ...SET.placed, SET.retired, SET.instance])
+/**
+ * The protected bundles the list route names (constants.js CHILD_OWN_BUNDLES, retired fishball-ui
+ * included), and the set's member packages the instance places with it at every start (README
+ * "Plugins for Fishball": the member libraries are never listed or uninstalled).
+ */
+export const PROTECTED = Object.freeze([...SET.base, ...SET.placed, ...SET.amenityPackages, SET.library, SET.retired, SET.instance])
 /** DSH's cancelInstall outcomes (dsh-plugin-manager CancelInstallOutcome, both SDKs). */
 export const CANCEL_OUTCOMES = Object.freeze(['cancelled', 'too-late', 'not-running'])
 

@@ -9,17 +9,23 @@
  *   credentialPair  the real client and receiver on one in-memory wire.
  *   routesWorld   registerInstanceRoutes (routes.js) over a fake Fetch registry.
  *   admissionWorld  the child-side row's registerAdmission (child-row.js) with the real redeemer.
+ *   pluginWorld   createChildPlugins (child-plugins.js) on the SDK's real plugin manager over a
+ *                 scratch child profile, with a recording pnpm stand-in; no child is booted.
  */
 import assert from 'node:assert/strict'
 import fs from 'node:fs'
 import path from 'node:path'
+import { SDK } from '@dsh-instance/test-helpers/constants'
 import { callRoute, nodeResponse } from '@dsh-instance/test-helpers/routes'
 import { cleanups, tempRoot } from '@dsh-instance/test-helpers/scratch'
+import { cordisOf } from '@dsh-instance/test-helpers/sdk'
+import { MANIFEST } from '../placement/constants.mjs'
+import { childProfile, installAnchor, writeFile } from '../placement/subject.mjs'
 import { credentialLink } from '../support/credential-link.mjs'
 import { fakeChildCredentials, fakeLifecycle, fakeTokens } from '../support/fakes.mjs'
 import { importInstance } from '../support/instance.mjs'
-import { FIXTURE, HOSTNAME, K3, MODULE, RECORD, TICKET } from './constants.mjs'
-import { fakeProviderSync, memoryRecord } from './fakes.mjs'
+import { FIXTURE, HOSTNAME, K3, MODULE, PACKAGE_STATE, RECORD, TICKET, TOGGLE } from './constants.mjs'
+import { fakePnpm, fakeProviderSync, memoryRecord } from './fakes.mjs'
 
 /** The origin the settings page sends its requests from. */
 export const ROUTE_ORIGIN = `http://${HOSTNAME.ipv4}:${FIXTURE.port}`
@@ -191,3 +197,52 @@ export async function admissionWorld(sdk, { now = () => FIXTURE.t0, cookie = FIX
   return { get, routes }
 }
 
+const PATCH = 'cordis.patch.yml'
+/** The world's default child: the toggle fixture alone, declared and switched on. */
+const TOGGLE_ONLY = Object.freeze({ [TOGGLE.name]: PACKAGE_STATE.declaredOn })
+
+/** Lay out a child profile holding `packages` (name → PACKAGE_STATE), each a bundle at TOGGLE.version. */
+function writeChildProfile(profile, packages) {
+  const names = Object.keys(packages)
+  const having = (key) => names.filter((name) => packages[name][key])
+  writeFile(path.join(profile, MANIFEST), {
+    name: 'fishball-profile',
+    dependencies: Object.fromEntries(having('declared').map((name) => [name, TOGGLE.version])),
+    dsh: { profile: { bundles: having('enabled') } },
+  })
+  for (const name of having('copy')) {
+    const dir = path.join(profile, SDK.nodeModules, name)
+    writeFile(path.join(dir, MANIFEST), { name, version: TOGGLE.version, dsh: { bundle: { patch: './' + PATCH } } })
+    writeFile(path.join(dir, PATCH), '[]\n')
+  }
+}
+
+/**
+ * createChildPlugins on `sdk` for a scratch main home whose child profile holds `packages`. DSH's
+ * own manager (the `pluginManager` service the child manager takes its pnpm command from) names the
+ * recording pnpm stand-in, so no real pnpm ever runs. `enabled`: the instance is switched on;
+ * `restart`: what the child's restart returns (a promise holds it).
+ */
+export async function pluginWorld(t, sdk, { enabled = false, restart, packages = TOGGLE_ONLY } = {}) {
+  const Context = await cordisOf(sdk)
+  const { createChildPlugins } = await load(sdk, 'childPlugins')
+  const home = scratch(t)
+  const profile = childProfile(home)
+  const manifest = path.join(profile, MANIFEST)
+  writeChildProfile(profile, packages)
+  const pnpm = fakePnpm(home)
+
+  const ctx = new Context()
+  scopeOf(t).defer(() => ctx.fiber.dispose())
+  ctx.provide('loader', { config: [], entries: () => [], list: () => [] })
+  ctx.provide('pluginManager', { pnpmCommand: pnpm.command })
+  ctx.provide('profileContext', {
+    name: 'main', home, cwd: home, dir: home, patchPath: path.join(home, PATCH),
+    installAnchor: installAnchor(sdk), startedBundles: [], overlays: [], telemetryDisabledEnv: '1',
+  })
+  const warnings = []
+  let restarts = 0
+  const plugins = createChildPlugins({ ctx, enabled: () => enabled, restart: () => { restarts++; return restart?.() }, warn: (...args) => warnings.push(args) })
+  const text = () => fs.readFileSync(manifest, 'utf8')
+  return { plugins, text, warnings, restarts: () => restarts, pnpm: pnpm.calls, bundles: () => JSON.parse(text()).dsh.profile.bundles }
+}
