@@ -1007,5 +1007,172 @@ class SlotVerifySourceTest(LabHarness):
                         with self.assert_refused(mode):
                             self.verify()
 
+
+class ProvisionBundledMembersTest(unittest.TestCase):
+    """R5: umbrella members are found through the source's node_modules and must stay inside it."""
+
+    REAL_MEMBERS = {"@modelcontextprotocol/client", "dsh-connector-adapter",
+                    "dsh-connector-watchdog", "dsh-connector-shared"}
+
+    def setUp(self):
+        self.root = Path(self.enterContext(tempfile.TemporaryDirectory())).resolve()
+        self.source = self.root / "source"
+        self.umbrella = self.source / Contract.AMENITIES_DIR
+        self.umbrella.mkdir(parents=True)
+        (self.source / "node_modules").mkdir()
+
+    def umbrella_manifest(self, *names, field=True):
+        manifest = {"name": Contract.AMENITIES_PACKAGE, **({"bundleDependencies": list(names)} if field else {})}
+        (self.umbrella / "package.json").write_text(json.dumps(manifest))
+
+    def linked_member(self, name, target):
+        target.mkdir(parents=True, exist_ok=True)
+        link = self.source / "node_modules" / name
+        link.parent.mkdir(parents=True, exist_ok=True)
+        link.symlink_to(os.path.relpath(target, link.parent), target_is_directory=True)
+        return target
+
+    def plain_member(self, name):
+        folder = self.source / "node_modules" / name
+        folder.mkdir(parents=True)
+        return folder
+
+    def test_umbrella_table(self):
+        self.assertEqual(provision.UMBRELLAS, ("connector_amenities",))
+
+    def test_missing_or_empty_field_means_no_members(self):
+        for field, names in ((False, ()), (True, ())):
+            with self.subTest(field=field):
+                self.umbrella_manifest(*names, field=field)
+                self.assertEqual(provision.bundled_members(self.source, self.umbrella), {})
+
+    def test_members_resolve_to_their_real_folders(self):
+        expected = {
+            "dsh-connector-watchdog": self.linked_member("dsh-connector-watchdog", self.source / "amenities/watchdog"),
+            "dsh-connector-shared": self.linked_member("dsh-connector-shared", self.source / "pkgs/shared"),
+            "@scope/pkg": self.plain_member("@scope/pkg"),
+            "@scope/linked": self.linked_member("@scope/linked", self.source / "pkgs/scoped-linked"),
+        }
+        self.umbrella_manifest(*expected)
+        result = provision.bundled_members(self.source, self.umbrella)
+        self.assertEqual(result, expected)
+        self.assertEqual(list(result), list(expected))
+        for name, folder in result.items():
+            with self.subTest(name=name):
+                self.assertIsInstance(folder, Path)
+                self.assertTrue(folder.is_relative_to(self.source))
+
+    def test_member_resolving_outside_the_source_is_refused(self):
+        outside = (self.root / "elsewhere", self.root / "sourcex" / "pkg", self.root)  # incl. shared prefix
+        for index, target in enumerate(outside):
+            with self.subTest(target=target):
+                name = f"escape-{index}"
+                self.linked_member(name, target)
+                self.umbrella_manifest(name)
+                with self.assertRaises(ValueError):
+                    provision.bundled_members(self.source, self.umbrella)
+
+    def test_missing_member_is_an_os_error(self):
+        self.linked_member("present", self.source / "pkgs/present")
+        dangling = self.source / "node_modules" / "dangling"
+        dangling.symlink_to(self.source / "pkgs/never", target_is_directory=True)
+        for names in (("absent",), ("present", "absent"), ("@scope/absent",), ("dangling",)):
+            with self.subTest(names=names):
+                self.umbrella_manifest(*names)
+                with self.assertRaises(FileNotFoundError):
+                    provision.bundled_members(self.source, self.umbrella)
+
+    def test_real_checkouts_bundle_the_connector_members(self):
+        # Read-only: only package manifests and node_modules links are resolved.
+        for checkout in dict.fromkeys((Contract.WORKTREE, Contract.PRIMARY)):
+            with self.subTest(checkout=checkout):
+                if not (checkout / "node_modules").is_dir():
+                    self.skipTest(f"{checkout} has no installed node_modules")
+                members = provision.bundled_members(checkout, checkout / Contract.AMENITIES_DIR)
+                self.assertEqual(set(members), self.REAL_MEMBERS)
+                for name, folder in members.items():
+                    self.assertTrue(folder.is_relative_to(checkout), name)
+                    self.assertTrue((folder / "package.json").is_file(), name)
+
+
+class ProvisionBundledLinksTest(LabHarness):
+    """R5: provision links umbrella members into the profile without declaring them."""
+
+    MEMBERS = {"dsh-connector-watchdog": "amenities/watchdog",
+               "dsh-connector-shared": "dsh-connector/packages/dsh-connector-shared",
+               "@scope/client": None}  # None: a real folder inside node_modules
+
+    def setUp(self):
+        super().setUp()
+        self.env = self.slot_env("dev-1")
+        self.env.mkdir(mode=0o700)
+        self.source = self.build_checkout(self.env / "checkout")
+        self.modules = self.env / Contract.PROFILE / "node_modules"
+        self.folders = {}
+        for name, sub in self.MEMBERS.items():
+            link = self.source / "node_modules" / name
+            link.parent.mkdir(parents=True, exist_ok=True)
+            if sub is None:
+                link.mkdir()
+                self.folders[name] = link
+            else:
+                (self.source / sub).mkdir(parents=True, exist_ok=True)
+                link.symlink_to(os.path.relpath(self.source / sub, link.parent), target_is_directory=True)
+                self.folders[name] = self.source / sub
+        (self.source / Contract.AMENITIES_DIR / "package.json").write_text(
+            json.dumps({"name": Contract.AMENITIES_PACKAGE, "bundleDependencies": list(self.MEMBERS)}))
+
+    def provision(self):
+        self.provision_slot(self.env, self.source)
+
+    def assert_member_links(self):
+        for name, folder in self.folders.items():
+            with self.subTest(member=name):
+                link = self.modules / name
+                self.assertTrue(link.is_symlink(), name)
+                self.assertEqual(link.resolve(strict=True), folder)
+
+    def test_members_are_linked_beside_the_declared_plugins(self):
+        self.provision()
+        self.assert_member_links()
+        for name, sub in {**Contract.PLUGIN_LINKS, Contract.AMENITIES_PACKAGE: Contract.AMENITIES_DIR}.items():
+            self.assertEqual((self.modules / name).resolve(strict=True), self.source / sub, name)
+        self.assertEqual(self.cli.Slot.__name__, "Slot")
+
+    def test_members_are_not_declared_in_the_profile_manifest(self):
+        self.provision()
+        manifest = json.loads((self.env / Contract.PROFILE / "package.json").read_text())
+        self.assertEqual(set(manifest["dependencies"]), {*Contract.PLUGIN_LINKS, Contract.AMENITIES_PACKAGE})
+        self.assertEqual(manifest["dsh"]["profile"]["bundles"], [*Contract.BASE_BUNDLES, Contract.AMENITIES_PACKAGE])
+
+    def test_reprovision_replaces_existing_member_links(self):
+        self.provision()
+        stale = self.build_checkout(self.root / "stale")
+        for name in self.MEMBERS:  # point every member link elsewhere, as an older install might
+            link = self.modules / name
+            link.unlink()
+            link.symlink_to(stale, target_is_directory=True)
+        self.provision()
+        self.assert_member_links()
+        self.provision()
+        self.assert_member_links()
+
+    def test_umbrella_without_members_adds_no_extra_links(self):
+        (self.source / Contract.AMENITIES_DIR / "package.json").write_text(
+            json.dumps({"name": Contract.AMENITIES_PACKAGE}))
+        self.provision()
+        top = {p.name for p in self.modules.iterdir()}
+        self.assertEqual(top, {*Contract.PLUGIN_LINKS, Contract.AMENITIES_PACKAGE})
+
+    def test_installed_slot_with_members_still_verifies(self):
+        env = self.slot_env("dev-1")
+        state = {"token": "test-dev-1", "generation": 1, "source": str(self.source), "head": "h",
+                 "installed": True, "provider": "qwen", "model_initialized": False}
+        (self.control / "dev-1.json").write_text(json.dumps(state))
+        (env / ".slot").write_text(state["token"])
+        self.provision()
+        self.assertEqual(self.cli.Slot("dev-1").verify_source(), self.source)
+
+
 if __name__ == "__main__":
     unittest.main()
