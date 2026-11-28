@@ -6,17 +6,37 @@ import shutil
 import subprocess
 
 from model import provider_patch, seed_credentials
+from runtime import json_write
 
 GIT = '/usr/bin/git'
 PLUGIN_PATHS = {
     'connector': 'dsh-connector/packages/dsh-connector',
     'instance': 'dsh-fishball-instance/packages/dsh-instance',
+    # Brings dsh-connector-watchdog (and the adapter), so onboarding's Watchdog step is testable.
+    'connector_amenities': 'amenities/connector-amenities',
 }
 FISHBALL = 'dsh-fishball'
 AMENITIES = 'amenities'
 BASE_BUNDLES = ('@deepseek-ai/dsh-base', '@deepseek-ai/dsh-web-app')
-PLUGIN_NAMES = {'connector': 'dsh-agent-connector', 'instance': 'dsh-instance'}
+PLUGIN_NAMES = {'connector': 'dsh-agent-connector', 'instance': 'dsh-instance',
+                'connector_amenities': 'dsh-connector-amenities'}
+# Slots installed before a plugin was added keep working until their next reinstall/relink/wipe.
+OPTIONAL_PLUGINS = ('connector_amenities',)
 COPY_DIRS = (FISHBALL, AMENITIES, 'dsh-connector', 'dsh-fishball-instance')
+PROFILE = 'dsh-home/profiles/web'
+WORKSPACE_REGISTRY = 'dsh-home/storages/workspace.json'
+WORKSPACE_ROW = 'workspace-controller'
+# DSH asks macOS for the user's Documents folder (osascript ignores HOME), so without this
+# override every lab parent registered its first-use Workspace in the real home.
+DOCUMENTS = 'os-home/Documents'
+DEFAULT_WORKSPACE = ('deepseek-harness', 'default-workspace')
+# Lab files that must never name a path inside the real user's home.
+HOME_CHECKED = (
+    WORKSPACE_REGISTRY, PROFILE + '/package.json', PROFILE + '/cordis.patch.yml',
+    'dsh-home/fishball/runtime/dsh-home/storages/workspace.json',
+    'dsh-home/fishball/runtime/dsh-home/profiles/fishball/package.json',
+    'dsh-home/fishball/runtime/dsh-home/profiles/fishball/cordis.patch.yml',
+)
 
 
 def git(root, *args):
@@ -81,7 +101,7 @@ def snapshot(plan, destination, staging):
 def provision(root, env, source, live, approval, provider):
     if provider == 'agnes':
         seed_credentials(root, env / 'dsh-home')
-    profile = env / 'dsh-home/profiles/web'
+    profile = env / PROFILE
     profile.mkdir(parents=True, exist_ok=True)
     paths = {key: source / subdir for key, subdir in PLUGIN_PATHS.items()}
     manifest = {'name': 'dsh-profile-web', 'private': True,
@@ -97,9 +117,14 @@ def provision(root, env, source, live, approval, provider):
             link.unlink()
         link.symlink_to(path, target_is_directory=True)
     instance = {'enabled': True, **({'fishballLiveRepo': str(source)} if live else {})}
-    patch = [{'id': 'dsh-connector', 'config': {'approval': {'port': approval}}},
-             {'id': 'dsh-instance', 'config': instance}, *provider_patch(provider)]
-    patch_path = profile / 'cordis.patch.yml'
+    merge_patch(root, env, [{'id': 'dsh-connector', 'config': {'approval': {'port': approval}}},
+                            {'id': 'dsh-instance', 'config': instance}, workspace_row(env),
+                            *provider_patch(provider)])
+
+
+def merge_patch(root, env, patch):
+    """Merge rows into the parent profile patch by id, keeping rows DSH wrote (connector tokens)."""
+    patch_path = env / PROFILE / 'cordis.patch.yml'
     # Connector token entries are stored in the writable profile patch, not a CLI overlay.
     if patch_path.is_symlink():
         raise ValueError('Linked parent profile patch refused')
@@ -124,3 +149,53 @@ process.stdout.write(JSON.stringify(old));
         patch = json.loads(subprocess.check_output(['/opt/homebrew/bin/node', '-e', merge, str(yaml), str(patch_path)],
                                                     text=True, input=json.dumps(patch), stderr=subprocess.DEVNULL, env={}))
     patch_path.write_text(json.dumps(patch, indent=2) + '\n')
+
+
+def documents_directory(env):
+    return env / DOCUMENTS
+
+
+def default_workspace(env):
+    return documents_directory(env).joinpath(*DEFAULT_WORKSPACE)
+
+
+def workspace_row(env):
+    return {'id': WORKSPACE_ROW, 'config': {'documentsDirectory': str(documents_directory(env))}}
+
+
+def repoint_default_workspace(env):
+    """Move a stopped slot's first-use Workspace registration into the slot. Returns whether it changed.
+
+    Only the registry record changes: the old folder (possibly in the real home) is never touched,
+    and its old Sessions stay stored under their recorded cwd, which DSH then leaves out of the
+    Workspace instead of re-attaching them.
+    """
+    registry = env / WORKSPACE_REGISTRY
+    if not registry.is_file():
+        return False
+    data = json.loads(registry.read_text())
+    workspaces = data['tables']['workspaces']
+    record = workspaces.get(data['global'].get('defaultWorkspaceId'))
+    if record is None or Path(record['path']).is_relative_to(env):
+        return False
+    target = default_workspace(env)
+    # DSH refuses to start when two Workspaces claim one path.
+    if any(other['path'] == str(target) for other in workspaces.values()):
+        raise ValueError('Another Workspace already uses the slot default workspace path')
+    target.mkdir(parents=True, exist_ok=True)
+    record['path'] = str(target)
+    json_write(registry, data)
+    return True
+
+
+def isolate_workspace(root, env):
+    """Keep a stopped slot's default Workspace inside the slot (also migrates older slots)."""
+    merge_patch(root, env, [workspace_row(env)])
+    repoint_default_workspace(env)
+
+
+def home_references(env, home):
+    """The checked lab files that name a path inside `home`; status reports them."""
+    marker = str(home).rstrip('/') + '/'
+    return sorted(name for name in HOME_CHECKED
+                  if (env / name).is_file() and marker in (env / name).read_text(errors='replace'))

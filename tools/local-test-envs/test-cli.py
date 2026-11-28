@@ -1,8 +1,11 @@
 """Read-only fb-env contract tests; no provisioned lab or DSH is required."""
 
+import copy
 import json
 import os
+import pwd
 import re
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -12,7 +15,9 @@ from importlib.machinery import SourceFileLoader
 from importlib.util import module_from_spec, spec_from_loader
 from io import StringIO
 from pathlib import Path
-from unittest.mock import patch
+from unittest.mock import Mock, patch
+
+import provision
 
 
 class Contract:
@@ -34,7 +39,55 @@ class Contract:
         "fishball": "dsh-fishball",
         "connector": "dsh-connector/packages/dsh-connector",
         "instance": "dsh-fishball-instance/packages/dsh-instance",
+        "connector_amenities": "amenities/connector-amenities",
     }
+    INSTALL_COMMANDS = ("create", "wipe", "reinstall")
+    NO_ONBOARDING = "--no-onboarding"
+    REAL_HOME = Path(pwd.getpwuid(os.getuid()).pw_dir)
+    SDK_YAML = Path("/Users/samuel/Library/Application Support/DSH/data/versions/0.2.2-rc.3/node_modules/yaml")
+    BASE_BUNDLES = ("@deepseek-ai/dsh-base", "@deepseek-ai/dsh-web-app", "dsh-agent-connector", "dsh-instance")
+    PLUGIN_LINKS = {  # package name -> checkout subdirectory
+        "dsh-agent-connector": "dsh-connector/packages/dsh-connector",
+        "dsh-instance": "dsh-fishball-instance/packages/dsh-instance",
+    }
+    AMENITIES_PACKAGE = "dsh-connector-amenities"
+    AMENITIES_DIR = "amenities/connector-amenities"
+    PROFILE = "dsh-home/profiles/web"
+    WORKSPACE_JSON = "dsh-home/storages/workspace.json"
+    HOME_CHECKED = (
+        "dsh-home/storages/workspace.json",
+        "dsh-home/profiles/web/package.json",
+        "dsh-home/profiles/web/cordis.patch.yml",
+        "dsh-home/fishball/runtime/dsh-home/storages/workspace.json",
+        "dsh-home/fishball/runtime/dsh-home/profiles/fishball/package.json",
+        "dsh-home/fishball/runtime/dsh-home/profiles/fishball/cordis.patch.yml",
+    )
+    SECRET_LINE = (
+        "# SECRET: the admission link below signs a browser tab in to this slot. Never paste it into "
+        "reports, evidence, screenshots, commits or chat; write <admission-link> instead."
+    )
+
+    @staticmethod
+    def documents(env):
+        return env / "os-home" / "Documents"
+
+    @staticmethod
+    def default_workspace(env):
+        return env / "os-home" / "Documents" / "deepseek-harness" / "default-workspace"
+
+    @staticmethod
+    def workspace_registry(path, default="bd12", extra=None):
+        records = {"bd12": {
+            "path": str(path), "title": "default-workspace", "sessionIds": ["session-1"],
+            "createdAt": "2026-11-28T09:40:04.319Z", "updatedAt": "2026-11-28T09:40:04.391Z",
+        }, **(extra or {})}
+        registry = {"unit": {"name": "workspace", "version": 2},
+                    "global": {"initialized": True, "workspaceIds": list(records), "archivedSessionIds": [],
+                               "pinnedSessionIds": []},
+                    "tables": {"workspaces": records}}
+        if default is not None:
+            registry["global"]["defaultWorkspaceId"] = default
+        return registry
 
 
 class FbEnvCliTest(unittest.TestCase):
@@ -63,29 +116,6 @@ class FbEnvCliTest(unittest.TestCase):
         for command in Contract.COMMANDS:
             with self.subTest(command=command):
                 self.assertRegex(help_text, rf"\b{re.escape(command)}\b")
-
-    def test_each_slot_has_its_fixed_loopback_pair(self):
-        for slot, ports in Contract.PORTS.items():
-            with self.subTest(slot=slot):
-                self.assertCountEqual(
-                    self.output("url", slot).strip().splitlines(),
-                    [f"{Contract.LOOPBACK}:{port}" for port in ports],
-                )
-
-    def test_url_requires_a_fixed_slot_and_accepts_no_overrides(self):
-        for args in (
-            (),
-            ("dev-0",),
-            ("dev-3",),
-            ("dev-01",),
-            (f"{Contract.LOOPBACK}:{Contract.PORTS['integration'][0]}",),
-            (Contract.PRIMARY,),
-            ("../integration",),
-            ("dev-1", "dev-2"),
-            ("dev-1", "--target", Contract.LOOPBACK),
-        ):
-            with self.subTest(args=args):
-                self.assert_rejected("url", *args)
 
     def test_plan_reports_packages_and_git_head_for_each_checkout_kind(self):
         for checkout in dict.fromkeys((Contract.PRIMARY, Contract.WORKTREE)):
@@ -139,48 +169,157 @@ class FbEnvCliTest(unittest.TestCase):
             self.assert_rejected("plan", foreign)
 
 
-class FbEnvOpenTest(unittest.TestCase):
-    SLOT = "dev-2"
+class LabHarness(unittest.TestCase):
+    """Runs the real fb-env entry point in-process against a private temp lab root."""
+
     RECORD_PID = 4321
     ADMISSION_MARKER = "synthetic-admission-marker"
-    MANUAL_FLAG = "--manual"
 
     def setUp(self):
-        loader = SourceFileLoader("fb_env_open_test", str(Contract.CLI))
+        loader = SourceFileLoader(f"fb_env_{type(self).__name__}", str(Contract.CLI))
         spec = spec_from_loader(loader.name, loader)
         self.cli = module_from_spec(spec)
         loader.exec_module(self.cli)
 
-        root = Path(self.enterContext(tempfile.TemporaryDirectory())).resolve()
-        control = root / "control"
-        control.mkdir()
-        self.slot = root / "envs" / self.SLOT
-        self.slot.mkdir(mode=0o700, parents=True)
-        state = {"token": "test-slot", "generation": 1, "source": str(Contract.WORKTREE), "head": "test-head"}
-        (control / f"{self.SLOT}.json").write_text(json.dumps(state))
-        (self.slot / ".slot").write_text(state["token"])
-        self.private_url = f"{Contract.LOOPBACK}:{Contract.PORTS[self.SLOT][0]}/admit?token={self.ADMISSION_MARKER}"
+        self.root = Path(self.enterContext(tempfile.TemporaryDirectory())).resolve()
+        self.control = self.root / "control"
+        for sub in ("control", "envs", "shared/sdk/node_modules"):
+            (self.root / sub).mkdir(mode=0o700, parents=True)
+        # Patch merging reads the pinned SDK's yaml package; link it read-only into the temp root.
+        (self.root / "shared/sdk/node_modules/yaml").symlink_to(Contract.SDK_YAML, target_is_directory=True)
+        self.outside = self.root / "outside-home"  # stands in for a real user home; never the real one
+        # The local provider needs no credential file, so no secret is read or copied.
+        (self.control / "provider.json").write_text(json.dumps({"provider": "qwen"}))
 
-        # Run the real command against a private fixture; never inspect the installed lab or start Chrome.
-        self.enterContext(patch.multiple(self.cli, ROOT=root, CONTROL=control))
+        # Never inspect the installed lab: every path is under the private temp root.
+        self.enterContext(patch.multiple(self.cli, ROOT=self.root, CONTROL=self.control))
         self.lab_ready = self.enterContext(patch.object(self.cli, "lab_ready"))
-        self.owned = self.enterContext(patch.object(self.cli.rt, "owned", return_value=False))
-        self.admission = self.enterContext(patch.object(self.cli.rt, "private_url", return_value=self.private_url))
-        self.spawn = self.enterContext(patch.object(subprocess, "Popen"))
 
-    def run_open(self, slot, *options):
+    def slot_env(self, slot):
+        return self.root / "envs" / slot
+
+    def register(self, slot, **state):
+        env = self.slot_env(slot)
+        env.mkdir(mode=0o700)
+        state = {"token": "test-" + slot, "generation": 1, "source": str(Contract.WORKTREE),
+                 "head": "test-head", **state}
+        (self.control / f"{slot}.json").write_text(json.dumps(state))
+        (env / ".slot").write_text(state["token"])
+        return env
+
+    def saved(self, slot):
+        return json.loads((self.control / f"{slot}.json").read_text())
+
+    def run_main(self, *argv):
         stdout, stderr = StringIO(), StringIO()
-        with (patch.object(sys, "argv", [str(Contract.CLI), "open", slot, *options]),
+        with (patch.object(sys, "argv", [str(Contract.CLI), *map(str, argv)]),
               patch.object(os, "umask"), redirect_stdout(stdout), redirect_stderr(stderr)):
             try:
                 status = self.cli.main()
             except SystemExit as exc:
                 status = exc.code
-        return status, stdout.getvalue() + stderr.getvalue()
+        return status, stdout.getvalue(), stderr.getvalue()
 
-    def record_parent(self):
-        record = {"pid": self.RECORD_PID, "anchor": str(self.slot / "parent.patch.yml")}
-        (self.slot / "process.json").write_text(json.dumps(record))
+    def assert_rejected_without_traceback(self, status, stdout, stderr):
+        self.assertIsInstance(status, int)
+        self.assertGreater(status, 0, stdout + stderr)
+        self.assertNotIn("Traceback (most recent call last):", stdout + stderr)
+
+    def record_parent(self, slot):
+        env = self.slot_env(slot)
+        record = {"pid": self.RECORD_PID, "anchor": str(env / "parent.patch.yml")}
+        (env / "process.json").write_text(json.dumps(record))
+
+    @staticmethod
+    def build_checkout(destination):
+        for sub in (*Contract.PLUGIN_LINKS.values(), Contract.AMENITIES_DIR):
+            (destination / sub).mkdir(parents=True)
+            (destination / sub / "package.json").write_text("{}\n")
+        return destination
+
+    def provision_slot(self, env, source=None):
+        """A dev slot installed by the current provision.provision, with its own checkout copy."""
+        source = source or self.build_checkout(env / "checkout")
+        self.cli.rt.isolated(env)
+        provision.provision(self.root, env, source, False, 46199, "qwen")
+        return source
+
+    def installed_slot(self, slot, **state):
+        defaults = {"installed": True, "provider": "qwen", "model_initialized": False,
+                    "source": str(self.root / "fixture-source")}
+        env = self.register(slot, **{**defaults, **state})
+        self.provision_slot(env)
+        return env
+
+
+class LaunchFakes:
+    """Replace process and HTTP side effects of Slot.start; the slot logic itself runs for real."""
+
+    REAL_POPEN = subprocess.Popen
+
+    def __init__(self, harness, slot, *, configured=True):
+        self.harness, self.env = harness, harness.slot_env(slot)
+        self.launches = []
+        self.at_launch = []
+        self.running = False  # the fake parent's liveness: set by launch, cleared by SIGTERM
+        cli = harness.cli
+        enter = harness.enterContext
+        enter(patch.object(cli.rt, "wait_for", side_effect=lambda predicate, _seconds: predicate()))
+        enter(patch.object(cli.rt, "free"))
+        enter(patch.object(cli.rt, "child_record", return_value=None))
+        enter(patch.object(cli.rt, "owned", side_effect=lambda _record: self.running))
+        enter(patch.object(cli.os, "kill", side_effect=self.kill))
+        enter(patch.object(cli.rt, "readiness", return_value="ready"))
+        self.configure = enter(patch.object(cli.rt, "configure_model", return_value=configured))
+        enter(patch.object(subprocess, "Popen", side_effect=self.popen))
+
+    def popen(self, cmd, *args, **kwargs):
+        if "_supervise" not in cmd:  # node/yaml merges and other helpers still run for real
+            return self.REAL_POPEN(cmd, *args, **kwargs)
+        self.at_launch.append(self.snapshot())
+        self.launches.append(cmd)
+        self.running = True
+        self.harness.record_parent(self.env.name)
+        (self.env / "admission").write_text(f"{Contract.LOOPBACK}:1/admit?token={self.harness.ADMISSION_MARKER}\n")
+        return Mock(poll=Mock(return_value=None))
+
+    def kill(self, pid, _signal):
+        if pid != self.harness.RECORD_PID:
+            raise AssertionError(f"signal sent to an unexpected PID {pid}")
+        self.running = False
+
+    def snapshot(self):
+        registry = self.env / Contract.WORKSPACE_JSON
+        patch_file = self.env / Contract.PROFILE / "cordis.patch.yml"
+        return {
+            "running": (self.env / "process.json").exists(),
+            "workspace": json.loads(registry.read_text()) if registry.exists() else None,
+            "patch": json.loads(patch_file.read_text()) if patch_file.exists() else None,
+        }
+
+
+def workspace_rows(patch_rows):
+    return [row for row in patch_rows if isinstance(row, dict) and row.get("id") == "workspace-controller"]
+
+
+class FbEnvOpenTest(LabHarness):
+    SLOT = "dev-2"
+    MANUAL_FLAG = "--manual"
+
+    def setUp(self):
+        super().setUp()
+        self.slot = self.register(self.SLOT)
+        self.private_url = f"{Contract.LOOPBACK}:{Contract.PORTS[self.SLOT][0]}/admit?token={self.ADMISSION_MARKER}"
+        self.owned = self.enterContext(patch.object(self.cli.rt, "owned", return_value=False))
+        self.admission = self.enterContext(patch.object(self.cli.rt, "private_url", return_value=self.private_url))
+        self.spawn = self.enterContext(patch.object(subprocess, "Popen"))
+
+    def run_open(self, slot, *options):
+        status, stdout, stderr = self.run_main("open", slot, *options)
+        return status, stdout + stderr
+
+    def record_parent(self, slot=SLOT):
+        super().record_parent(slot)
 
     def test_bare_open_directs_agents_to_browserskill_before_lab_access(self):
         with patch.object(self.cli, "Slot") as slot_type, patch.object(self.cli, "lock") as slot_lock:
@@ -235,6 +374,638 @@ class FbEnvOpenTest(unittest.TestCase):
         self.assertIn(self.private_url, argv)
         self.assertNotIn(self.ADMISSION_MARKER, output)
 
+
+
+class FbEnvOnboardingFlagTest(LabHarness):
+    """R1: --no-onboarding is an install-only option with an exact spelling."""
+
+    OTHER_COMMANDS = ("start", "stop", "restart", "relink", "status", "url", "logs", "destroy", "open")
+
+    def parse(self, *argv):
+        stderr = StringIO()
+        with redirect_stderr(stderr):
+            try:
+                return self.cli.parser().parse_args([str(arg) for arg in argv])
+            except SystemExit as exc:
+                return exc
+
+    def test_install_commands_accept_the_exact_flag(self):
+        for command in Contract.INSTALL_COMMANDS:
+            for slot in Contract.PORTS:
+                with self.subTest(command=command, slot=slot):
+                    self.assertNotIsInstance(self.parse(command, slot, Contract.NO_ONBOARDING), SystemExit)
+                    self.assertNotIsInstance(self.parse(command, slot), SystemExit)
+
+    def test_abbreviations_and_variants_are_rejected_before_lab_access(self):
+        variants = (Contract.NO_ONBOARDING[:-1], "--no-onboard", "--no", "--no-onboarding=1",
+                    "--no_onboarding", "--noonboarding", "--onboarding")
+        for command in Contract.INSTALL_COMMANDS:
+            for variant in variants:
+                with self.subTest(command=command, variant=variant):
+                    self.assert_rejected_without_traceback(*self.run_main(command, "dev-1", variant))
+        self.lab_ready.assert_not_called()
+
+    def test_other_commands_reject_the_flag_before_lab_access(self):
+        for command in self.OTHER_COMMANDS:
+            with self.subTest(command=command):
+                self.assert_rejected_without_traceback(*self.run_main(command, "integration", Contract.NO_ONBOARDING))
+        for command in ("cleanup", "probe-model", "install-cli"):
+            with self.subTest(command=command):
+                self.assert_rejected_without_traceback(*self.run_main(command, Contract.NO_ONBOARDING))
+        self.lab_ready.assert_not_called()
+
+
+class FbEnvOnboardingStateTest(LabHarness):
+    """R1: decision table of install command x flag -> saved onboarding, and start's model step."""
+
+    PLAN_HEAD = "fixture-head"
+
+    def setUp(self):
+        super().setUp()
+        self.source_fixture = self.build_checkout(self.root / "fixture-source")
+        plan = {"layout": "monorepo", "source": str(self.source_fixture), "head": self.PLAN_HEAD}
+        self.enterContext(patch.object(provision, "plan_source", return_value=plan))
+        self.enterContext(patch.object(provision, "snapshot",
+                                       side_effect=lambda _plan, destination, _staging: self.build_checkout(destination)))
+        self.enterContext(patch.object(provision, "git", return_value=self.PLAN_HEAD + "\n"))
+        self.enterContext(patch.object(self.cli, "STAGING", self.source_fixture))
+
+    def summary(self, stdout):
+        return json.loads(stdout)
+
+    def run_ok(self, *argv):
+        status, stdout, stderr = self.run_main(*argv)
+        self.assertEqual(status, 0, stdout + stderr)
+        return self.summary(stdout)
+
+    def test_create_saves_onboarding_from_the_flag(self):
+        for slot, flag, expected in (("dev-1", (), "auto"), ("dev-2", (Contract.NO_ONBOARDING,), "manual")):
+            with self.subTest(flag=flag):
+                LaunchFakes(self, slot)
+                result = self.run_ok("create", slot, "--source", self.source_fixture, *flag)
+                self.assertEqual(self.saved(slot)["onboarding"], expected)
+                self.assertEqual(result["fishball_onboarding"], expected)
+
+    def test_create_integration_saves_onboarding_from_the_flag(self):
+        fakes = LaunchFakes(self, "integration")
+        result = self.run_ok("create", "integration", Contract.NO_ONBOARDING)
+        self.assertEqual(self.saved("integration")["onboarding"], "manual")
+        self.assertEqual(result["fishball_onboarding"], "manual")
+        fakes.configure.assert_not_called()
+
+    def test_wipe_and_reinstall_reset_onboarding_from_the_flag(self):
+        # Every row starts from the opposite saved value so a kept value cannot pass.
+        rows = [(command, flag, before, after)
+                for command in ("wipe", "reinstall")
+                for flag, before, after in (((), "manual", "auto"), ((Contract.NO_ONBOARDING,), "auto", "manual"))]
+        for index, (command, flag, before, after) in enumerate(rows):
+            slot = ("dev-1", "dev-2")[index % 2]
+            with self.subTest(command=command, flag=flag):
+                if self.slot_env(slot).exists():
+                    self.cli.remove(self.slot_env(slot), self.slot_env(slot))
+                self.installed_slot(slot, onboarding=before, model_initialized=True)
+                fakes = LaunchFakes(self, slot)
+                result = self.run_ok(command, slot, *flag)
+                state = self.saved(slot)
+                self.assertEqual(state["onboarding"], after)
+                self.assertEqual(result["fishball_onboarding"], after)
+                if after == "manual":
+                    fakes.configure.assert_not_called()
+                    self.assertFalse(state["model_initialized"])
+                    self.assertFalse(result["fishball_model_initialized"])
+                else:
+                    fakes.configure.assert_called_once()
+                    self.assertTrue(state["model_initialized"])
+
+    def test_relink_always_resets_onboarding_to_auto(self):
+        for before in ("manual", "auto", None):
+            with self.subTest(before=before):
+                if self.slot_env("integration").exists():
+                    shutil.rmtree(self.slot_env("integration"))
+                extra = {} if before is None else {"onboarding": before}
+                env = self.register("integration", installed=True, provider="qwen", model_initialized=False,
+                                    source=str(self.source_fixture), **extra)
+                self.provision_slot(env, self.source_fixture)
+                fakes = LaunchFakes(self, "integration")
+                result = self.run_ok("relink", "integration")
+                self.assertEqual(self.saved("integration")["onboarding"], "auto")
+                self.assertEqual(result["fishball_onboarding"], "auto")
+                fakes.configure.assert_called_once()
+
+    def test_start_decision_table_for_configure_model(self):
+        # (saved onboarding or missing key, model_initialized) -> configure_model called?
+        rows = (
+            ("auto", False, True),
+            ("auto", True, False),
+            (None, False, True),  # slot created before the flag existed
+            (None, True, False),
+            ("manual", False, False),
+            ("manual", True, False),
+        )
+        for index, (onboarding, initialized, configures) in enumerate(rows):
+            slot = "dev-1" if index % 2 == 0 else "dev-2"
+            with self.subTest(onboarding=onboarding, initialized=initialized):
+                if self.slot_env(slot).exists():
+                    self.cli.remove(self.slot_env(slot), self.slot_env(slot))
+                extra = {} if onboarding is None else {"onboarding": onboarding}
+                self.installed_slot(slot, model_initialized=initialized, **extra)
+                fakes = LaunchFakes(self, slot)
+                result = self.run_ok("start", slot)
+                state = self.saved(slot)
+                if configures:
+                    fakes.configure.assert_called_once_with(
+                        self.slot_env(slot), Contract.PORTS[slot], self.RECORD_PID, "qwen", self.cli.model.PROVIDERS["qwen"][1])
+                    self.assertTrue(state["model_initialized"])
+                else:
+                    fakes.configure.assert_not_called()
+                    self.assertEqual(state["model_initialized"], initialized)
+                self.assertEqual(result["fishball_onboarding"], onboarding or "auto")
+                self.assertEqual(state.get("onboarding", "auto"), onboarding or "auto")
+
+    def test_manual_slot_stays_manual_across_start_and_restart(self):
+        self.installed_slot("dev-1", onboarding="manual")
+        fakes = LaunchFakes(self, "dev-1")
+        for command in ("start", "restart", "stop", "start"):
+            with self.subTest(command=command):
+                result = self.run_ok(command, "dev-1")
+                self.assertEqual(result["fishball_onboarding"], "manual")
+                self.assertEqual(self.saved("dev-1")["onboarding"], "manual")
+                self.assertFalse(self.saved("dev-1")["model_initialized"])
+        fakes.configure.assert_not_called()
+        # A later default reinstall returns the slot to automatic model setup.
+        result = self.run_ok("reinstall", "dev-1")
+        self.assertEqual(result["fishball_onboarding"], "auto")
+        fakes.configure.assert_called_once()
+
+    def test_failed_configuration_leaves_model_uninitialized_and_retries_on_next_start(self):
+        self.installed_slot("dev-1")
+        fakes = LaunchFakes(self, "dev-1", configured=False)
+        self.run_ok("start", "dev-1")
+        self.assertFalse(self.saved("dev-1")["model_initialized"])
+        fakes.configure.return_value = True
+        self.run_ok("restart", "dev-1")
+        self.assertTrue(self.saved("dev-1")["model_initialized"])
+        self.assertEqual(fakes.configure.call_count, 2)
+
+    def test_status_reports_saved_onboarding_and_defaults_old_slots_to_auto(self):
+        for slot, extra, expected in (("dev-1", {"onboarding": "manual"}, "manual"),
+                                      ("dev-2", {}, "auto"),
+                                      ("integration", {"onboarding": "auto"}, "auto")):
+            with self.subTest(slot=slot):
+                self.register(slot, installed=True, provider="qwen", model_initialized=False, **extra)
+                with patch.object(self.cli.rt, "owned", return_value=False):
+                    result = self.run_ok("status", slot)
+                self.assertEqual(result["fishball_onboarding"], expected)
+
+
+class FbEnvUrlTest(LabHarness):
+    """R2: url prints addresses and, only for a running owned parent, the admission link."""
+
+    def setUp(self):
+        super().setUp()
+        self.owned = self.enterContext(patch.object(self.cli.rt, "owned", return_value=False))
+        self.admission = self.enterContext(patch.object(self.cli.rt, "private_url", side_effect=self.private_url))
+
+    def private_url(self, env, ports, _pid):
+        return f"{Contract.LOOPBACK}:{ports[0]}/admit?slot={env.name}&token={self.ADMISSION_MARKER}"
+
+    @staticmethod
+    def address_lines(slot):
+        web, approval = Contract.PORTS[slot]
+        return [f"web-gui: {Contract.LOOPBACK}:{web}",
+                f"approval: {Contract.LOOPBACK}:{approval} (connector approval port, not a Web GUI)"]
+
+    def test_running_slot_prints_addresses_warning_and_admission_link(self):
+        self.owned.return_value = True
+        for slot in Contract.PORTS:
+            with self.subTest(slot=slot):
+                self.register(slot)
+                self.record_parent(slot)
+                self.admission.reset_mock()
+                status, stdout, stderr = self.run_main("url", slot)
+                self.assertEqual(status, 0, stderr)
+                link = self.private_url(self.slot_env(slot), Contract.PORTS[slot], self.RECORD_PID)
+                self.assertEqual(stdout.splitlines(),
+                                 [*self.address_lines(slot), Contract.SECRET_LINE, f"admission-link: {link}"])
+                self.admission.assert_called_once_with(self.slot_env(slot), Contract.PORTS[slot], self.RECORD_PID)
+                self.assertNotIn(self.ADMISSION_MARKER, stderr)
+
+    def test_stopped_slot_prints_addresses_and_fails_without_the_secret(self):
+        for slot in Contract.PORTS:
+            for stale_record in (False, True):  # a stale process record is still stopped
+                with self.subTest(slot=slot, stale_record=stale_record):
+                    if not self.slot_env(slot).exists():
+                        self.register(slot)
+                    if stale_record:
+                        self.record_parent(slot)
+                    status, stdout, stderr = self.run_main("url", slot)
+                    self.assert_rejected_without_traceback(status, stdout, stderr)
+                    self.assertEqual(stdout.splitlines(), self.address_lines(slot))
+                    self.assertIn("stopped", stderr.lower())
+                    self.assertNotIn(self.ADMISSION_MARKER, stdout + stderr)
+                    self.assertNotIn("admission-link", stdout + stderr)
+                    self.admission.assert_not_called()
+
+    def test_url_takes_the_slot_lock_after_lab_checks(self):
+        self.owned.return_value = True
+        self.register("dev-1")
+        self.record_parent("dev-1")
+        with patch.object(self.cli, "lock", wraps=self.cli.lock) as slot_lock:
+            status, _stdout, stderr = self.run_main("url", "dev-1")
+        self.assertEqual(status, 0, stderr)
+        self.lab_ready.assert_called()
+        slot_lock.assert_called_once_with("dev-1")
+
+    def test_uncreated_slot_is_rejected(self):
+        status, stdout, stderr = self.run_main("url", "dev-1")
+        self.assert_rejected_without_traceback(status, stdout, stderr)
+        self.admission.assert_not_called()
+        self.assertNotIn(self.ADMISSION_MARKER, stdout + stderr)
+
+    def test_url_requires_a_fixed_slot_and_accepts_no_overrides(self):
+        self.owned.return_value = True
+        for slot in Contract.PORTS:
+            self.register(slot)
+            self.record_parent(slot)
+        for args in (
+            (),
+            ("dev-0",),
+            ("dev-3",),
+            ("dev-01",),
+            ("Dev-1",),
+            (f"{Contract.LOOPBACK}:{Contract.PORTS['integration'][0]}",),
+            (Contract.PRIMARY,),
+            ("../integration",),
+            ("dev-1", "dev-2"),
+            ("dev-1", "--target", Contract.LOOPBACK),
+            ("dev-1", "--manual"),
+            ("dev-1", Contract.NO_ONBOARDING),
+        ):
+            with self.subTest(args=args):
+                status, stdout, stderr = self.run_main("url", *args)
+                self.assert_rejected_without_traceback(status, stdout, stderr)
+                self.assertNotIn(self.ADMISSION_MARKER, stdout + stderr)
+        self.admission.assert_not_called()
+
+
+def tree_state(path):
+    """Content and metadata of a directory tree, to prove it was not touched."""
+    entries = [(".", path.lstat().st_mtime_ns)]
+    for item in sorted(path.rglob("*")):
+        info = item.lstat()
+        entries.append((str(item.relative_to(path)), info.st_mtime_ns, item.read_bytes() if item.is_file() else None))
+    return entries
+
+
+class ProvisionWorkspaceTest(unittest.TestCase):
+    """R3: slot-owned Documents and default-workspace repointing, in temp fixtures only."""
+
+    def setUp(self):
+        self.root = Path(self.enterContext(tempfile.TemporaryDirectory())).resolve()
+        self.env = self.root / "envs" / "dev-1"
+        self.env.mkdir(parents=True)
+        self.old = self.root / "outside-home" / "Documents" / "deepseek-harness" / "default-workspace"
+        self.old.mkdir(parents=True)
+        (self.old / "keep.txt").write_text("user data\n")
+        self.registry = self.env / Contract.WORKSPACE_JSON
+
+    def write_registry(self, value):
+        self.registry.parent.mkdir(parents=True, exist_ok=True)
+        self.registry.write_text(json.dumps(value))
+        return self.registry.read_bytes()
+
+    def test_paths_are_inside_the_slot_os_home(self):
+        for env in (self.env, Path("/x/envs/dev-2"), Path("/a b/envs/integration")):
+            with self.subTest(env=env):
+                self.assertEqual(provision.documents_directory(env), env / "os-home" / "Documents")
+                self.assertEqual(provision.default_workspace(env), Contract.default_workspace(env))
+
+    def assert_unchanged(self, before, result):
+        self.assertIs(result, False)
+        self.assertEqual(self.registry.read_bytes() if self.registry.exists() else None, before)
+        self.assertFalse(provision.default_workspace(self.env).exists())
+
+    def test_missing_registry_changes_nothing(self):
+        before = tree_state(self.old)
+        self.assert_unchanged(None, provision.repoint_default_workspace(self.env))
+        self.assertFalse(self.registry.exists())
+        self.assertEqual(tree_state(self.old), before)
+
+    def test_registry_without_a_usable_default_changes_nothing(self):
+        cases = {
+            "no default id": Contract.workspace_registry(self.old, default=None),
+            "default record missing": Contract.workspace_registry(self.old, default="gone"),
+            "already inside env": Contract.workspace_registry(self.env / "workspace"),
+            "already the slot default": Contract.workspace_registry(Contract.default_workspace(self.env)),
+        }
+        for name, registry in cases.items():
+            with self.subTest(case=name):
+                before = self.write_registry(registry)
+                old = tree_state(self.old)
+                result = provision.repoint_default_workspace(self.env)
+                self.assertIs(result, False)
+                self.assertEqual(self.registry.read_bytes(), before)
+                self.assertEqual(tree_state(self.old), old)
+
+    def test_outside_default_is_repointed_into_the_slot(self):
+        other = {"ab34": {"path": str(self.old.parent / "other"), "title": "other", "sessionIds": [],
+                          "createdAt": "x", "updatedAt": "y"}}
+        registry = Contract.workspace_registry(self.old, extra=other)
+        self.write_registry(registry)
+        old = tree_state(self.old)
+
+        self.assertIs(provision.repoint_default_workspace(self.env), True)
+
+        target = Contract.default_workspace(self.env)
+        self.assertTrue(target.is_dir())
+        expected = copy.deepcopy(registry)
+        expected["tables"]["workspaces"]["bd12"]["path"] = str(target)
+        self.assertEqual(json.loads(self.registry.read_text()), expected)
+        self.assertEqual(tree_state(self.old), old)
+        self.assertEqual(sorted(p.name for p in self.registry.parent.iterdir()), ["workspace.json"])
+
+    def test_sibling_with_a_shared_prefix_is_outside_the_slot(self):
+        sibling = self.env.with_name(self.env.name + "x") / "Documents"
+        self.write_registry(Contract.workspace_registry(sibling))
+        self.assertIs(provision.repoint_default_workspace(self.env), True)
+        record = json.loads(self.registry.read_text())["tables"]["workspaces"]["bd12"]
+        self.assertEqual(record["path"], str(Contract.default_workspace(self.env)))
+        self.assertFalse(sibling.exists())
+
+    def test_missing_old_path_is_not_created(self):
+        missing = self.root / "outside-home" / "never-created"
+        self.write_registry(Contract.workspace_registry(missing))
+        self.assertIs(provision.repoint_default_workspace(self.env), True)
+        self.assertFalse(missing.exists())
+
+    def test_second_call_is_a_no_op(self):
+        self.write_registry(Contract.workspace_registry(self.old))
+        self.assertIs(provision.repoint_default_workspace(self.env), True)
+        after = self.registry.read_bytes()
+        self.assertIs(provision.repoint_default_workspace(self.env), False)
+        self.assertEqual(self.registry.read_bytes(), after)
+
+    def test_new_path_claimed_by_another_record_is_refused(self):
+        claim = {"zz99": {"path": str(Contract.default_workspace(self.env)), "title": "claim", "sessionIds": [],
+                          "createdAt": "x", "updatedAt": "y"}}
+        before = self.write_registry(Contract.workspace_registry(self.old, extra=claim))
+        old = tree_state(self.old)
+        with self.assertRaises(ValueError):
+            provision.repoint_default_workspace(self.env)
+        self.assertEqual(self.registry.read_bytes(), before)
+        self.assertEqual(tree_state(self.old), old)
+
+
+class ProvisionHomeReferencesTest(unittest.TestCase):
+    """R3: home_references lists only the known config files that mention a path in home."""
+
+    def setUp(self):
+        self.root = Path(self.enterContext(tempfile.TemporaryDirectory())).resolve()
+        self.env = self.root / "env"
+        self.home = self.root / "Users" / "sam"
+
+    def write(self, relative, text):
+        path = self.env / relative
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(text)
+
+    def test_no_files_means_no_references(self):
+        self.env.mkdir()
+        self.assertEqual(provision.home_references(self.env, self.home), [])
+
+    def test_each_checked_file_is_reported_when_it_mentions_home(self):
+        for relative in Contract.HOME_CHECKED:
+            with self.subTest(file=relative):
+                self.write(relative, json.dumps({"path": f"{self.home}/Documents/x"}))
+                self.assertEqual(provision.home_references(self.env, self.home), [relative])
+                (self.env / relative).unlink()
+
+    def test_all_references_are_sorted_relative_strings(self):
+        for relative in reversed(Contract.HOME_CHECKED):
+            self.write(relative, f"cwd: {self.home}/w\n")
+        result = provision.home_references(self.env, self.home)
+        self.assertEqual(result, sorted(Contract.HOME_CHECKED))
+        self.assertTrue(all(isinstance(item, str) for item in result))
+
+    def test_non_references_are_ignored(self):
+        texts = {
+            Contract.HOME_CHECKED[0]: f"{self.home}uel/Documents/x",     # shared prefix only
+            Contract.HOME_CHECKED[1]: json.dumps({"home": str(self.home)}),  # home itself, no path inside
+            Contract.HOME_CHECKED[2]: f"{self.env}/os-home/Documents",  # slot-owned path
+        }
+        for relative, text in texts.items():
+            self.write(relative, text)
+        self.write("dsh-home/other/config.json", f"{self.home}/elsewhere")  # not a checked file
+        self.write("os-home/Documents/note.txt", f"{self.home}/x")
+        self.assertEqual(provision.home_references(self.env, self.home), [])
+
+    def test_mixed_files(self):
+        self.write(Contract.HOME_CHECKED[3], f"{self.home}/x")
+        self.write(Contract.HOME_CHECKED[0], "nothing here")
+        self.write(Contract.HOME_CHECKED[5], f"- {self.home}/a\n- {self.home}/b\n")
+        self.assertEqual(provision.home_references(self.env, self.home),
+                         sorted([Contract.HOME_CHECKED[3], Contract.HOME_CHECKED[5]]))
+
+
+class ProvisionProfileTest(LabHarness):
+    """R3/R4: provision writes the Documents row and links the connector amenities plugin."""
+
+    def setUp(self):
+        super().setUp()
+        self.env = self.slot_env("dev-1")
+        self.env.mkdir(mode=0o700)
+        self.source = self.build_checkout(self.root / "fixture-source")
+        self.profile = self.env / Contract.PROFILE
+
+    def provision(self):
+        self.cli.rt.isolated(self.env)
+        provision.provision(self.root, self.env, self.source, False, 46103, "qwen")
+
+    def patch_rows(self):
+        return json.loads((self.profile / "cordis.patch.yml").read_text())
+
+    def test_plugin_tables_include_connector_amenities(self):
+        self.assertEqual(provision.PLUGIN_PATHS["connector_amenities"], Contract.AMENITIES_DIR)
+        self.assertEqual(provision.PLUGIN_NAMES["connector_amenities"], Contract.AMENITIES_PACKAGE)
+        for name, sub in Contract.PLUGIN_LINKS.items():
+            key = next(k for k, v in provision.PLUGIN_NAMES.items() if v == name)
+            self.assertEqual(provision.PLUGIN_PATHS[key], sub)
+
+    def test_fresh_profile_patch_has_the_documents_row(self):
+        self.provision()
+        rows = workspace_rows(self.patch_rows())
+        self.assertEqual(len(rows), 1)
+        self.assertEqual(rows[0]["config"]["documentsDirectory"], str(Contract.documents(self.env)))
+
+    def test_existing_patch_keeps_its_rows_and_gains_the_documents_row(self):
+        self.profile.mkdir(parents=True)
+        (self.profile / "cordis.patch.yml").write_text(
+            "- id: dsh-connector\n  config:\n    tokens:\n      - name: kept-token\n"
+            "- id: custom-row\n  config:\n    keep: true\n")
+        self.provision()
+        rows = self.patch_rows()
+        by_id = {row.get("id"): row for row in rows}
+        self.assertEqual(by_id["custom-row"]["config"], {"keep": True})
+        self.assertEqual(by_id["dsh-connector"]["config"]["tokens"], [{"name": "kept-token"}])
+        self.assertEqual(by_id["dsh-connector"]["config"]["approval"]["port"], 46103)
+        self.assertEqual([r["config"]["documentsDirectory"] for r in workspace_rows(rows)],
+                         [str(Contract.documents(self.env))])
+
+    def test_reprovision_does_not_duplicate_rows_or_links(self):
+        self.provision()
+        self.provision()
+        self.assertEqual(len(workspace_rows(self.patch_rows())), 1)
+        manifest = json.loads((self.profile / "package.json").read_text())
+        self.assertEqual(manifest["dsh"]["profile"]["bundles"].count(Contract.AMENITIES_PACKAGE), 1)
+        self.assertTrue((self.profile / "node_modules" / Contract.AMENITIES_PACKAGE).is_symlink())
+
+    def test_manifest_and_link_for_connector_amenities(self):
+        self.provision()
+        manifest = json.loads((self.profile / "package.json").read_text())
+        target = self.source / Contract.AMENITIES_DIR
+        self.assertEqual(manifest["dependencies"][Contract.AMENITIES_PACKAGE], f"link:{target}")
+        for name, sub in Contract.PLUGIN_LINKS.items():
+            self.assertEqual(manifest["dependencies"][name], f"link:{self.source / sub}")
+        self.assertEqual(manifest["dsh"]["profile"]["bundles"], [*Contract.BASE_BUNDLES, Contract.AMENITIES_PACKAGE])
+        link = self.profile / "node_modules" / Contract.AMENITIES_PACKAGE
+        self.assertTrue(link.is_symlink())
+        self.assertEqual(link.resolve(strict=True), target)
+
+
+class FbEnvWorkspaceLifecycleTest(LabHarness):
+    """R3: status reports home references; start repoints the default workspace before launch."""
+
+    SLOT = "dev-1"
+
+    def setUp(self):
+        super().setUp()
+        self.env = self.installed_slot(self.SLOT)
+        self.old = self.outside / "Documents/deepseek-harness/default-workspace"
+        self.old.mkdir(parents=True)
+        (self.old / "keep.txt").write_text("user data\n")
+        self.registry = self.env / Contract.WORKSPACE_JSON
+        self.registry.parent.mkdir(parents=True, exist_ok=True)
+
+    def status(self):
+        with patch.object(self.cli.rt, "owned", return_value=False):
+            status, stdout, stderr = self.run_main("status", self.SLOT)
+        self.assertEqual(status, 0, stderr)
+        return json.loads(stdout)
+
+    def test_status_lists_real_home_references(self):
+        self.assertEqual(self.status()["real_home_references"], [])
+        # Only a string naming the real home is written, inside the temp slot.
+        self.registry.write_text(json.dumps(Contract.workspace_registry(
+            f"{Contract.REAL_HOME}/Documents/deepseek-harness/default-workspace")))
+        self.assertEqual(self.status()["real_home_references"], [Contract.WORKSPACE_JSON])
+
+    def test_start_repoints_and_ensures_documents_row_before_launch(self):
+        self.registry.write_text(json.dumps(Contract.workspace_registry(self.old)))
+        patch_file = self.env / Contract.PROFILE / "cordis.patch.yml"
+        # A slot installed before this change has no workspace-controller row.
+        patch_file.write_text(json.dumps([r for r in json.loads(patch_file.read_text())
+                                          if r.get("id") != "workspace-controller"]))
+        old = tree_state(self.old)
+        fakes = LaunchFakes(self, self.SLOT)
+
+        status, stdout, stderr = self.run_main("start", self.SLOT)
+
+        self.assertEqual(status, 0, stdout + stderr)
+        self.assertEqual(len(fakes.launches), 1)
+        seen = fakes.at_launch[0]
+        self.assertFalse(seen["running"])
+        self.assertEqual(seen["workspace"]["tables"]["workspaces"]["bd12"]["path"],
+                         str(Contract.default_workspace(self.env)))
+        self.assertEqual([r["config"]["documentsDirectory"] for r in workspace_rows(seen["patch"])],
+                         [str(Contract.documents(self.env))])
+        self.assertTrue(Contract.default_workspace(self.env).is_dir())
+        self.assertEqual(tree_state(self.old), old)
+
+    def test_start_of_a_running_parent_does_not_rewrite_the_registry(self):
+        self.registry.write_text(json.dumps(Contract.workspace_registry(self.old)))
+        before = self.registry.read_bytes()
+        fakes = LaunchFakes(self, self.SLOT)
+        fakes.running = True
+        self.record_parent(self.SLOT)
+        (self.env / "admission").write_text(f"{Contract.LOOPBACK}:1/admit\n")
+        status, stdout, stderr = self.run_main("start", self.SLOT)
+        self.assertEqual(status, 0, stdout + stderr)
+        self.assertEqual(fakes.launches, [])
+        self.assertEqual(self.registry.read_bytes(), before)
+
+
+class SlotVerifySourceTest(LabHarness):
+    """R4: decision table for parent plugin links, with and without a declared amenities plugin."""
+
+    SLOT = "dev-1"
+
+    def setUp(self):
+        super().setUp()
+        self.env = self.installed_slot(self.SLOT)
+        self.origin = self.env / "checkout"
+        self.modules = self.env / Contract.PROFILE / "node_modules"
+        self.elsewhere = self.build_checkout(self.root / "elsewhere")
+
+    def verify(self):
+        return self.cli.Slot(self.SLOT).verify_source()
+
+    def assert_refused(self, mode):
+        # A dangling link cannot be resolved; any refusal the CLI reports cleanly (OSError or
+        # ValueError) is acceptable there. Missing or mismatched links are a ValueError by contract.
+        return self.assertRaises((ValueError, OSError) if mode == "dangling" else ValueError)
+
+    def make_old_manifest(self):
+        manifest_path = self.env / Contract.PROFILE / "package.json"
+        manifest = json.loads(manifest_path.read_text())
+        manifest["dependencies"].pop(Contract.AMENITIES_PACKAGE)
+        manifest["dsh"]["profile"]["bundles"].remove(Contract.AMENITIES_PACKAGE)
+        manifest_path.write_text(json.dumps(manifest))
+        (self.modules / Contract.AMENITIES_PACKAGE).unlink()
+
+    def set_link(self, name, mode):
+        link = self.modules / name
+        if link.is_symlink():
+            link.unlink()
+        sub = Contract.PLUGIN_LINKS.get(name, Contract.AMENITIES_DIR)
+        if mode == "wrong":
+            link.symlink_to(self.elsewhere / sub, target_is_directory=True)
+        elif mode == "directory":
+            link.mkdir()
+        elif mode == "dangling":
+            link.symlink_to(self.root / "missing", target_is_directory=True)
+        elif mode == "other-plugin":
+            link.symlink_to(self.origin / Contract.PLUGIN_LINKS["dsh-instance"], target_is_directory=True)
+
+    def test_fresh_install_verifies(self):
+        self.assertEqual(self.verify(), self.origin)
+
+    def test_old_manifest_without_amenities_verifies(self):
+        self.make_old_manifest()
+        self.assertEqual(self.verify(), self.origin)
+
+    def test_declared_amenities_link_must_point_at_origin(self):
+        for mode in ("missing", "wrong", "directory", "dangling", "other-plugin"):
+            with self.subTest(mode=mode):
+                self.set_link(Contract.AMENITIES_PACKAGE, mode)
+                with self.assert_refused(mode):
+                    self.verify()
+                if (self.modules / Contract.AMENITIES_PACKAGE).is_dir() and not (
+                        self.modules / Contract.AMENITIES_PACKAGE).is_symlink():
+                    (self.modules / Contract.AMENITIES_PACKAGE).rmdir()
+        self.provision_slot(self.env, self.origin)
+        self.assertEqual(self.verify(), self.origin)
+
+    def test_connector_and_instance_links_are_always_required(self):
+        for old_manifest in (False, True):
+            for name in Contract.PLUGIN_LINKS:
+                for mode in ("missing", "wrong", "dangling"):
+                    with self.subTest(old_manifest=old_manifest, plugin=name, mode=mode):
+                        self.provision_slot(self.env, self.origin)
+                        if old_manifest:
+                            self.make_old_manifest()
+                        self.set_link(name, mode)
+                        with self.assert_refused(mode):
+                            self.verify()
 
 if __name__ == "__main__":
     unittest.main()
