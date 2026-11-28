@@ -8,7 +8,9 @@
  *   registry), `profileContext` (a throwaway home), `sessions` (the SDK's real SessionStore). Every
  *   other name a row's own `inject` declares gets an inert stand-in, because a real DSH provides
  *   all its services and a row must not stay pending for want of one;
- * - `core: true` adds a fake `fishballInstance` (K3 `apiVersion: 1`) with the X1/X2/X8/X9 members:
+ * - `core: true` adds a fake `fishballInstance` with the X1/X2/X8/X9 members and, by default, the
+ *   compatible version fields (`INSTANCE.compatible`, K3 `apiVersion: 2`, MULTI-0); `version` swaps in
+ *   another partition's fields (an "older instance"):
  *   X1 `manager.sessionId()` names a real session of the SessionStore; X2 `registerSetup` runs each
  *   setup as its own fiber on a separate agent context whose `tools` and `systemPrompt` are the
  *   manager scope; X8 `attention.signal` is the fake core attention member (Q-14), recording every
@@ -24,7 +26,7 @@ import os from 'node:os'
 import path from 'node:path'
 import { rowModule } from 'fishball-test-helpers/bind'
 import { DSH_VERSION, importDsh } from 'fishball-test-helpers/dsh'
-import { ATTENTION, DSH, FIXTURE, INSTANCE_API_VERSION } from './constants.mjs'
+import { ATTENTION, DSH, FIXTURE, INSTANCE } from './constants.mjs'
 import { runTool } from './subject.mjs'
 
 const json = (value) => JSON.stringify(value)
@@ -63,9 +65,10 @@ function injectNames(inject) {
 
 /**
  * A world in a fresh canonical temp root, closed and removed by `t`'s cleanup.
- * Options: `core` (a fake fishballInstance), `attention` (its member's answer).
+ * Options: `core` (a fake fishballInstance), `attention` (its member's answer), `version` (the
+ * instance's version fields, one of the `INSTANCE` partitions' `fields`).
  */
-export async function worldFor(t, { core = false, attention = ATTENTION.accepted } = {}) {
+export async function worldFor(t, { core = false, attention = ATTENTION.accepted, version = INSTANCE.compatible.fields } = {}) {
   const root = await realpath(os.tmpdir())
   const dir = await mkdtemp(path.join(root, FIXTURE.tempPrefix))
   let world
@@ -76,11 +79,11 @@ export async function worldFor(t, { core = false, attention = ATTENTION.accepted
     assert.ok(path.basename(target).startsWith(FIXTURE.tempPrefix), 'refusing to remove ' + target)
     await rm(target, { recursive: true, force: true })
   })
-  world = await openWorld(dir, { core, attention })
+  world = await openWorld(dir, { core, attention, version })
   return world
 }
 
-async function openWorld(dir, { core, attention }) {
+async function openWorld(dir, { core, attention, version }) {
   const [{ Context }, { Loader }, { SessionStore, pluginRecordOf }] = await Promise.all([importDsh(DSH.cordis), importDsh(DSH.loader), importDsh(DSH.session)])
   const home = path.join(dir, FIXTURE.homeDir)
   fs.mkdirSync(home)
@@ -98,7 +101,7 @@ async function openWorld(dir, { core, attention }) {
   manager.agent = { id: manager.session.id, session: manager.session }
   const signals = []
   const instance = {
-    apiVersion: INSTANCE_API_VERSION,
+    ...version,
     manager: {
       sessionId: () => manager.session.id,
       async ensureSession() { return manager.session.id },
