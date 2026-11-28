@@ -50,7 +50,7 @@ let asks = 0
  */
 export function askEvent({
   title = FIXTURE.title, choices = [], sourceSessionId = FIXTURE.askingSession, type = EVENT_TYPE.ask,
-  reason = FIXTURE.reason, argumentsText, argumentsStatus,
+  reason = FIXTURE.reason, argumentsText, argumentsStatus, extra = {},
 } = {}) {
   asks += 1
   const approvalId = FIXTURE.approvalPrefix + asks
@@ -62,6 +62,8 @@ export function askEvent({
     // K1's descriptor: `arguments` and `argumentsStatus` are optional members (mcp-schema shapes.js).
     ...(argumentsText === undefined ? {} : { arguments: argumentsText }),
     ...(argumentsStatus === undefined ? {} : { argumentsStatus }),
+    // Phase 2 (managed questions): further descriptor members, e.g. `questions` or `autoEscalatePermissions`.
+    ...extra,
   }
   return offerEvent(type, descriptor, sourceSessionId, OFFER_ID.firstRevision)
 }
@@ -315,6 +317,8 @@ export async function worldFor(t, { agent = false, module, tableFault, sources =
     const { service, close } = asksOf
     Object.assign(world, {
       ctx: host.ctx, agent: host.agent, requests: host.requests, freezeMessage: host.freezeMessage, link, linkOf, table: opened.table, service, tool, tools, close, misrouted,
+      /** The createAsks() object itself (phase 2: handedToUser, escalatePending, retryHandoffs, answered). */
+      asks: asksOf,
       take: (page, s) => asksOf.take(page, s),
       voidWhere: (pred) => asksOf.voidWhere(pred),
       /** The target leaves (removed or retired): its link is gone and later calls for it are misrouted. */

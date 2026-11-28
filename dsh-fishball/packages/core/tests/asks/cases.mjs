@@ -26,6 +26,7 @@ import { asksModule, exported } from './subject.mjs'
 import { ID_PATTERN, SEAM_TARGETS, SOURCE, askHandle, askToolNameOf } from '../support/targets-oracle.mjs'
 import { until } from 'fishball-test-helpers/wait'
 import { registerMultiAskCases } from './multi.mjs'
+import { registerManagedQuestionCases } from './managed.mjs'
 
 const T = { timeout: WAIT.testMs }
 const json = (value) => JSON.stringify(value)
@@ -582,6 +583,8 @@ export function registerAskCases() {
   registerMultiAskCases()
   // R-FIX-CORE (F12): rfix.mjs.
   registerRfixAskCases()
+  // Phase 2: managed-session questions and plan reviews as rows (managed.mjs).
+  registerManagedQuestionCases()
   registerReconcileCases()
   // ============================================================== PLAT-UC-07 / ASK-UC-01 (system)
   row(ID.uc07, 'main 1–3', 'S1\'s ask reaches Fishball; its model calls ask_user → one open card in Fishball\'s conversation; the user\'s Allow is committed once as Fishball\'s approval_answer', async (t) => {

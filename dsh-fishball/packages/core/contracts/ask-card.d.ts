@@ -77,6 +77,21 @@ export interface FishballQuestion {
 }
 
 /** Pending questions from one manager-local batch; keeps the original card ID and common handle. */
+/**
+ * Phase 2 (the user, 2026-11-28): a managed session's question or plan review handed to the user,
+ * listed beside permission cards. It is an AskCard with these two fields more (permission cards
+ * have neither). Declared apart from the frozen AskCard, as FishballQuestionCard is, so the K3
+ * `ui.asks` surface keeps its frozen field set.
+ * - `kind`: `managed-question` or `plan-review`;
+ * - `questions`: the questions still waiting for a row answer, in the row shape (`detail` is a
+ *   plan review's plan). A question card's rows are collected and sent as one batch by the last row.
+ * Answered as `{answers}` (a question's rows) or `{approve, feedback?}` (a plan review).
+ */
+export interface ManagedAskCard extends AskCard {
+  readonly kind: 'managed-question' | 'plan-review'
+  readonly questions: readonly (FishballQuestion & { readonly detail?: string })[]
+}
+
 export interface FishballQuestionCard {
   readonly kind: 'question'
   readonly cardId: string

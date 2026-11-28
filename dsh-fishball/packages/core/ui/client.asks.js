@@ -69,7 +69,9 @@ window.__ModuleLoader__.load({
        */
       handleField: 'handle',
       allowChoice: 'allow',
-      kind: Object.freeze({ permission: 'permission', question: 'question' }),
+      // A card's `kind` (core's AskCard): permissions carry none; `question` is Fishball's own card;
+      // a managed session's question and plan review (core's MANAGED_CARD) answer by their handle.
+      kind: Object.freeze({ permission: 'permission', question: 'question', managedQuestion: 'managed-question', planReview: 'plan-review' }),
       css: Object.freeze({
         pileHead: 'fb-ask-pile-head', pileToggle: 'fb-ask-pile-toggle', summary: 'fb-ask-summary', request: 'fb-ask-request', kind: 'fb-ask-kind',
         id: 'fishball-asks-style', root: 'fb-asks', card: 'fb-ask-card', meta: 'fb-ask-meta', chevron: 'fb-ask-chevron',
@@ -110,6 +112,11 @@ window.__ModuleLoader__.load({
       'detail.incomplete': 'The arguments are incomplete, so this request can only be rejected.',
       'header.permission': 'Permission',
       'header.question': 'Question',
+      'header.managed-question': 'Question',
+      'header.plan-review': 'Plan review',
+      'plan.approve': 'Approve',
+      'plan.reject': 'Reject',
+      'plan.feedback': 'Feedback (optional)',
       'question.custom': 'Your own answer (optional)',
       'question.skip': 'Skip',
       'question.submit': 'Send answer',
@@ -128,6 +135,11 @@ window.__ModuleLoader__.load({
       'detail.incomplete': '参数不完整，因此只能拒绝此请求。',
       'header.permission': '权限',
       'header.question': '问题',
+      'header.managed-question': '问题',
+      'header.plan-review': '计划审阅',
+      'plan.approve': '批准',
+      'plan.reject': '拒绝',
+      'plan.feedback': '反馈（可选）',
       'question.custom': '你自己的回答（可选）',
       'question.skip': '跳过',
       'question.submit': '发送回答',
@@ -243,6 +255,7 @@ window.__ModuleLoader__.load({
       const multi = question.multi_select === true
       return h('fieldset', { className: ASKS_UI.css.fields, disabled: locked },
         h('legend', { className: ASKS_UI.css.question }, question.question),
+        question.detail == null ? null : h('p', { className: ASKS_UI.css.detail }, question.detail),
         question.options?.map(({ label, description }, index) => {
           const descriptionId = description ? group + '-description-' + index : undefined
           const choose = (event) => {
@@ -270,7 +283,7 @@ window.__ModuleLoader__.load({
       const { selected, custom } = draft
       const answerText = custom.trim()
       const canSend = selected.length > 0 || answerText !== ''
-      const post = (answer) => send({ cardId: card.cardId, answers: [{ id: question.id, ...answer }] })
+      const post = (answer) => send({ ...answerTarget(card), answers: [{ id: question.id, ...answer }] })
       return h(React.Fragment, null,
         h('div', { className: ASKS_UI.css.questionList, role: 'region', 'aria-label': t('question.list'), tabIndex: 0 },
           h(QuestionFields, { question, draft, locked, update: setDraft, t })),
@@ -281,10 +294,34 @@ window.__ModuleLoader__.load({
           h(AskAction, { variant: 'secondary', disabled: locked, onClick: () => post({ selected: [...emptyDraft.selected] }) }, t('question.skip'))))
     }
 
+    /**
+     * A plan review (one question: the plan as its detail). Approve sends `approve` alone (the
+     * connector refuses feedback beside it); Reject keeps the session planning, with the feedback.
+     */
+    function PlanBody({ card, question, expanded, locked, send, t }) {
+      const [feedback, setFeedback] = React.useState('')
+      if (!expanded) return null
+      const target = answerTarget(card)
+      return h(React.Fragment, null,
+        h('p', { className: ASKS_UI.css.question }, question.question),
+        question.detail == null ? null : h('pre', { className: ASKS_UI.css.args, 'data-fishball-ask-plan': true }, question.detail),
+        h(AnswerText, { label: t('plan.feedback'), value: feedback, locked, onChange: setFeedback }),
+        h('div', { className: ASKS_UI.css.row },
+          h(AskAction, { variant: 'primary', disabled: locked, 'data-fishball-ask-choice': 'approve', onClick: () => send({ ...target, approve: true }) }, t('plan.approve')),
+          h(AskAction, { variant: 'secondary', disabled: locked, 'data-fishball-ask-choice': 'reject', onClick: () => send({ ...target, approve: false, feedback }) }, t('plan.reject'))))
+    }
+
     const isQuestion = (card) => card.kind === ASKS_UI.kind.question
+    const isPlanReview = (card) => card.kind === ASKS_UI.kind.planReview
+    // Fishball's own question cards answer by cardId; every target's card by its opaque handle.
+    const answerTarget = (card) => (isQuestion(card) ? { cardId: card.cardId } : { [ASKS_UI.handleField]: card.handle })
+    const bodyOf = (card, question) => {
+      if (!question) return PermissionBody
+      return isPlanReview(card) ? PlanBody : QuestionBody
+    }
     // Question IDs are only unique within one call. Keep row, draft and press identity scoped to it.
-    const rowsOf = (card) => isQuestion(card)
-      ? card.questions.map((question) => ({ card, question, key: JSON.stringify([card.cardId, question.id]) }))
+    const rowsOf = (card) => Array.isArray(card.questions)
+      ? card.questions.map((question) => ({ card, question, key: JSON.stringify([card.cardId ?? card.handle, question.id]) }))
       : [{ card, key: card.handle }]
 
     // sessionStorage can be absent or throw (privacy modes, sandboxed frames): the pile then just
@@ -338,12 +375,13 @@ window.__ModuleLoader__.load({
           return presses.run(key, () => kit.press(ASKS_UI.answer, body),
             (answer) => ({ refused: kit.refusalText(answer, lang) }))
         }
-        const kind = question ? ASKS_UI.kind.question : ASKS_UI.kind.permission
+        const kind = card.kind ?? ASKS_UI.kind.permission
         // The collapsed row shows only this title line; the question text appears once expanded.
         // Without a header (always so for a permission) the question text itself names the row,
         // since a generic "Question"/"Permission" title would leave collapsed rows indistinguishable.
         const header = question?.header?.trim() || (question ?? card).question
-        const session = card.sessionTitle ?? (question ? ASKS_UI.ownSessionLabel : card.sessionId)
+        // A target's card names its session; only Fishball's own cards have no source.
+        const session = card.sessionTitle ?? (card.source ? card.sessionId : ASKS_UI.ownSessionLabel)
         const request = session + ASKS_UI.summarySeparator + header
         const source = card.source?.name ?? t('dsh.unnamed')
         return h('div', {
@@ -363,12 +401,12 @@ window.__ModuleLoader__.load({
         h('div', { className: ASKS_UI.css.body, id: panelId, hidden: !expanded },
           expanded && h('div', { className: ASKS_UI.css.from },
             h(Tag, { tone: 'neutral', className: ASKS_UI.css.kind }, t('header.' + kind)),
-            !question && h('span', { className: ASKS_UI.css.source, title: source, 'data-fishball-ask-source': card.source?.targetId },
+            card.source && h('span', { className: ASKS_UI.css.source, title: source, 'data-fishball-ask-source': card.source?.targetId },
               h('span', { className: ASKS_UI.css.hidden }, t('dsh')), source),
             h('span', null, t('from') + ': ' + session),
             h('span', { className: ASKS_UI.css.time }, new Date(card.askedAt).toLocaleString(ASKS_UI.timeLocale[lang]))),
           // Keep the draft owner mounted while removing collapsed controls from the tab order.
-          h(question ? QuestionBody : PermissionBody, { card, question, expanded, locked, send, t }),
+          h(bodyOf(card, question), { card, question, expanded, locked, send, t }),
           expanded && refused !== null ? h('p', { className: ASKS_UI.css.error, role: 'alert' }, refused) : null))
       }
 

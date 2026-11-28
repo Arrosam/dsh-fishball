@@ -14,7 +14,7 @@ import { codeOf } from '../events/diagnostics.js'
 import { createPairing, createRecords } from '../identity/index.js'
 import { LINK, LINK_SAVE, createLinkCredentials, emitIsolated, subscribe } from '../link/index.js'
 import { credentialNames } from '../link/credentials.js'
-import { ASK_TOOL } from '../asks/index.js'
+import { ASK_TOOL, MANAGED_CARD } from '../asks/index.js'
 import { TARGET_LOG } from './constants.js'
 import { toolNameOf } from './names.js'
 import { createRunningSessions } from './sessions.js'
@@ -82,9 +82,13 @@ export function createTargetRuntime(ctx, options) {
   disposers.push(sessions.dispose)
 
   // Fishball's own accepted answer settles its request; the connector sends no settlement for it (asks/index.js `answered`).
+  // A question handed to the user (`toUser`) settles nothing: it becomes a row instead (`handedToUser`).
   const called = (toolName, args, result) => {
     if (toolName === MCP.tools.approvalAnswer && args.answer?.decision !== APPROVAL.decision.escalate && result?.ok === true) {
       void asks.answered(source(), args)
+    }
+    if (toolName === MCP.tools.questionAnswer && result?.ok === true) {
+      void (args[MANAGED_CARD.answerArguments.toUser] === true ? asks.handedToUser?.(source(), args) : asks.answered(source(), args))
     }
     sessions.called(toolName)
   }

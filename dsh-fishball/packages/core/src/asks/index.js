@@ -46,8 +46,9 @@ import { tupleOfHandle } from '../targets/keys.js'
 import { emitIsolated, subscribe } from '../link/listeners.js'
 import { codeOf } from '../events/diagnostics.js'
 import { renderJson } from '../tool-output.js'
-import { ASKS, ASK_CODE, ASK_LOG, ASK_MISUSE, ASK_TOOL_DEFINITION, ASK_TEXT, CARD_STATE } from './constants.js'
-import { cardKeyOf, cardOf, createCardStore, recordOf } from './store.js'
+import { ASKS, ASK_CODE, ASK_LOG, ASK_MISUSE, ASK_TOOL_DEFINITION, ASK_TEXT, CARD_STATE, MANAGED_CARD } from './constants.js'
+import { answersOf } from './question-shape.js'
+import { cardKeyOf, cardOf, createCardStore, isManaged, pendingQuestionsOf, recordOf } from './store.js'
 
 const isHandoff = (event) => event?.type === MCP.eventTypes.notice && event.payload?.code === ASKS.permissionEscalated
 
@@ -58,7 +59,7 @@ const EVENT_TYPE = MCP.eventTypes
 
 export { openAskCards } from './store.js'
 export { registerAskRoutes } from './routes.js'
-export { ASKS, ASK_TOOL, CARD_STATE } from './constants.js'
+export { ASKS, ASK_TOOL, CARD_STATE, MANAGED_CARD } from './constants.js'
 
 const refusal = (code) => Object.freeze({ ok: false, code })
 const OK = Object.freeze({ ok: true })
@@ -69,6 +70,30 @@ function answerOf(answer) {
   if (answer === null || typeof answer !== 'object' || !ASKS.choices.includes(answer.choice)) return undefined
   if (answer.text !== undefined && typeof answer.text !== 'string') return undefined
   return answer
+}
+
+const isRecordValue = (value) => value !== null && typeof value === 'object' && !Array.isArray(value)
+
+/**
+ * A managed row's answer (MANAGED_CARD): `{answers}` for a question's rows (question-shape.js
+ * items), or `{approve, feedback?}` for a plan review; else undefined. Checked against the card's
+ * questions only once the card is known.
+ */
+function managedAnswerOf(answer) {
+  if (!isRecordValue(answer)) return undefined
+  if (Array.isArray(answer.answers) && answer.approve === undefined && answer.feedback === undefined) return { answers: answer.answers }
+  if (typeof answer.approve !== 'boolean' || answer.answers !== undefined) return undefined
+  if (answer.feedback !== undefined && (typeof answer.feedback !== 'string' || answer.approve)) return undefined
+  return answer
+}
+
+/**
+ * The K1 `question_answer` answer part of a plan review: the connector composes the batch. Keep
+ * planning sends trimmed feedback only when there is some, because it refuses a blank one.
+ */
+function planAnswerOf({ approve, feedback }) {
+  const text = feedback?.trim() ?? ''
+  return approve || text === '' ? { approve } : { approve, feedback: text }
 }
 
 /** The K1 `approval_answer` answer for the user's choice (the mapping the user chose, constants.js). */
@@ -186,13 +211,11 @@ export function createAsks({ targets, table, logger }) {
     try { await write() } catch (error) { logger?.warn(ASK_LOG.writeFailed, codeOf(error)) }
   }
 
-  /** The connector's answer for one card, applied to it. */
-  async function commit(record, answer) {
+  /** One answer tool's call for a card (`approval_answer` or `question_answer`), and the connector's answer applied to it. */
+  async function commit(record, toolName, args) {
     let result
     try {
-      result = await targets.callTool(record.source, TOOL.approvalAnswer, {
-        sessionId: record.sessionId, approvalId: record.approvalId, offerId: record.offerId, answer: approvalAnswerOf(answer),
-      })
+      result = await targets.callTool(record.source, toolName, { sessionId: record.sessionId, offerId: record.offerId, ...args })
     } catch (error) {
       // Sent, outcome unknown: the card stays open, and the ask's settlement closes it if it landed.
       logger?.warn(ASK_LOG.commitFailed, record.approvalId, codeOf(error))
@@ -208,6 +231,37 @@ export function createAsks({ targets, table, logger }) {
     return refusal(code)
   }
 
+  const commitPermission = (record, answer) => {
+    // A choice the card does not offer (Allow on incomplete arguments) is refused before sending.
+    if (!record.choices.includes(answer.choice)) return refusal(REFUSAL.invalidArguments)
+    return commit(record, TOOL.approvalAnswer, { approvalId: record.approvalId, answer: approvalAnswerOf(answer) })
+  }
+
+  /**
+   * A managed row's answer. A plan review is one row and sends at once. A question call's rows are
+   * collected on the card (the user, 2026-11-28: collect, then send once), because the connector
+   * takes one batch covering every question of the call; the last row sends the whole batch in
+   * question order. A failed send keeps the earlier rows' answers and leaves the last row open.
+   */
+  async function commitManaged(record, answer) {
+    const questionId = { [MANAGED_CARD.answerArguments.questionId]: record.approvalId }
+    if (record.kind === MANAGED_CARD.kindOf[EVENT_TYPE.planReview]) {
+      return answer.approve === undefined ? refusal(REFUSAL.invalidArguments) : commit(record, TOOL.questionAnswer, { ...questionId, ...planAnswerOf(answer) })
+    }
+    if (answer.answers === undefined) return refusal(REFUSAL.invalidArguments)
+    const collected = record.collected ?? []
+    if (answer.answers.some((item) => collected.some(({ id }) => id === item?.id))) return refusal(REFUSAL.alreadySettled)
+    const checked = answersOf(pendingQuestionsOf(record), answer.answers)
+    if (checked === undefined) return refusal(REFUSAL.invalidArguments)
+    const next = [...collected, ...checked]
+    if (next.length < record.questions.length) {
+      const moved = await store.collect(record.key, record.offerId, next)
+      return moved === undefined ? refusal(REFUSAL.expired) : OK
+    }
+    const answers = record.questions.map(({ id }) => next.find((item) => item.id === id))
+    return commit(record, TOOL.questionAnswer, { ...questionId, answers })
+  }
+
   const service = Object.freeze({
     list,
     onChange: (fn) => subscribe(listeners, fn),
@@ -216,10 +270,13 @@ export function createAsks({ targets, table, logger }) {
      * Argument checks come first and send nothing; a handle that names no card of core's answers
      * `unknown-target`; then a card that is not filed, closed or voided answers `expired`, and an
      * answered one `already-settled` (the K1 refusals a second answer gets at the connector).
+     * A permission card takes `{choice, text?}`; a managed question or plan review the answer of
+     * `managedAnswerOf`. An answer of the other card kind's shape is refused `invalid-arguments`.
      */
     answer(handle, answer) {
-      const checked = answerOf(answer)
-      if (typeof handle !== 'string' || checked === undefined) return Promise.resolve(refusal(REFUSAL.invalidArguments))
+      const permission = answerOf(answer)
+      const managed = managedAnswerOf(answer)
+      if (typeof handle !== 'string' || (permission === undefined && managed === undefined)) return Promise.resolve(refusal(REFUSAL.invalidArguments))
       const tuple = tupleOfHandle(handle)
       // Only a card's own kind of handle names a card (an event or session handle never does).
       const key = tuple?.kind === TARGETS.key.kind.approval ? cardKeyOf(tuple, tuple.remoteId) : undefined
@@ -228,9 +285,9 @@ export function createAsks({ targets, table, logger }) {
         const record = store.get(key)
         if (record?.filed !== true || record.state === CARD_STATE.closed || record.state === CARD_STATE.voided) return refusal(REFUSAL.expired)
         if (record.state === CARD_STATE.answered) return refusal(REFUSAL.alreadySettled)
-        // A choice the card does not offer (Allow on incomplete arguments) is refused before sending.
-        if (!record.choices.includes(checked.choice)) return refusal(REFUSAL.invalidArguments)
-        return commit(record, checked)
+        const checked = isManaged(record) ? managed : permission
+        if (checked === undefined) return refusal(REFUSAL.invalidArguments)
+        return (isManaged(record) ? commitManaged : commitPermission)(record, checked)
       })
     },
   })
@@ -312,7 +369,30 @@ export function createAsks({ targets, table, logger }) {
     },
   })
 
-  /** Hand undecided permissions admitted to the ending manager turn back to the connector. */
+  /**
+   * The handoff call of an undecided record: a permission's `escalate` (the connector's correlated
+   * notice then files the card), or a managed question's `toUser`, which sends no notice, so its
+   * acceptance files the row here (MANAGED_CARD; no action notice, the user's answer).
+   */
+  async function handOff(record) {
+    if (!isManaged(record)) {
+      return targets.callTool(record.source, TOOL.approvalAnswer, {
+        sessionId: record.sessionId, approvalId: record.approvalId, offerId: record.offerId,
+        answer: { decision: APPROVAL.decision.escalate },
+      })
+    }
+    const result = await targets.callTool(record.source, TOOL.questionAnswer, {
+      sessionId: record.sessionId, offerId: record.offerId,
+      [MANAGED_CARD.answerArguments.questionId]: record.approvalId, [MANAGED_CARD.answerArguments.toUser]: true,
+    })
+    if (result?.ok === true) await store.file(record.key, record.offerId, true)
+    return result
+  }
+
+  /**
+   * Hand undecided offers admitted to the ending manager turn back to the user: opted-in
+   * permissions, and every managed question and plan review (the user, 2026-11-28: as permissions).
+   */
   async function escalatePending(refs) {
     await intake
     for (const { source, eventId } of refs) {
@@ -322,14 +402,11 @@ export function createAsks({ targets, table, logger }) {
       await serial(key, async () => {
         const record = store.get(key)
         pendingHandoffs.delete(key)
-        if (closed || record?.eventId !== eventId || !record.autoEscalatePermissions
+        if (closed || record?.eventId !== eventId || !(record.autoEscalatePermissions || isManaged(record))
           || record.state !== CARD_STATE.open || record.automaticallyFiled) return
-        // Only the connector can say it is still live. Its correlated notice files the card.
+        // Only the connector can say it is still live.
         try {
-          const result = await targets.callTool(source, TOOL.approvalAnswer, {
-            sessionId: record.sessionId, approvalId: record.approvalId, offerId: record.offerId,
-            answer: { decision: APPROVAL.decision.escalate },
-          })
+          const result = await handOff(record)
           if (result?.code === LINK.disconnected) pendingHandoffs.set(key, { source, eventId })
         } catch (error) {
           pendingHandoffs.set(key, { source, eventId })
@@ -344,17 +421,30 @@ export function createAsks({ targets, table, logger }) {
     return escalatePending([...pendingHandoffs.values()].filter((ref) => epochKey(ref.source) === epoch))
   }
 
-  /** Final manager answers don't emit a settlement. Retire their pending or automatically filed card. */
-  function answered(source, args) {
-    const approvalId = args?.[ASKS.answerArguments.approvalId]
-    const offerId = args?.[ASKS.answerArguments.offerId]
+  /** Runs `task(key, offerId)` on the intake chain for a card-able request of `source`; nothing for malformed ids. */
+  function onIntake(source, approvalId, offerId, task) {
     if (typeof approvalId !== 'string' || typeof offerId !== 'string') return intake
-    const key = cardKeyOf(source, approvalId)
-    const run = intake.then(() => store.get(key)?.autoEscalatePermissions === true
-      ? store.closeOffer(key, offerId)
-      : store.dropUnfiled(key, offerId))
+    const run = intake.then(() => task(cardKeyOf(source, approvalId), offerId))
     intake = run.catch((error) => logger?.warn(ASK_LOG.writeFailed, codeOf(error)))
     return intake
+  }
+
+  /**
+   * Final manager answers don't emit a settlement. Retire their pending or automatically filed
+   * card. `args` are `approval_answer`'s, or `question_answer`'s (`questionId` is the request's approvalId).
+   */
+  function answered(source, args) {
+    const approvalId = args?.[ASKS.answerArguments.approvalId] ?? args?.[MANAGED_CARD.answerArguments.questionId]
+    return onIntake(source, approvalId, args?.[ASKS.answerArguments.offerId], (key, offerId) => {
+      const record = store.get(key)
+      return record?.autoEscalatePermissions === true || isManaged(record) ? store.closeOffer(key, offerId) : store.dropUnfiled(key, offerId)
+    })
+  }
+
+  /** Fishball's own accepted `question_answer` with `toUser`: its question or plan review becomes a row (MANAGED_CARD). */
+  function handedToUser(source, args) {
+    return onIntake(source, args?.[MANAGED_CARD.answerArguments.questionId], args?.[MANAGED_CARD.answerArguments.offerId],
+      (key, offerId) => (isManaged(store.get(key)) ? store.file(key, offerId, true) : undefined))
   }
 
   /**
@@ -375,6 +465,7 @@ export function createAsks({ targets, table, logger }) {
     toolFor,
     reconcile,
     answered,
+    handedToUser,
     escalatePending,
     retryHandoffs,
     voidWhere,

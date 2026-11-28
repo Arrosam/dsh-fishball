@@ -49,6 +49,7 @@
  */
 import { freezeMessage } from '@deepseek-ai/dsh-llm'
 import { MCP, MESSAGE, PRESENT_RETRY, REASON, STATE, TEXT, WAKE } from '../../contracts/constants.js'
+import { handsOffAtTurnEnd } from '../asks/constants.js'
 import { HOST, LOG } from './constants.js'
 import { codeOf } from './diagnostics.js'
 import { createHandover } from './handover.js'
@@ -381,7 +382,8 @@ export function createDelivery({ ledger, fishball, logger, delay = realDelay, li
    * the header). DSH's checkpoint before a model request (`session/flush`) waits for the admission
    * writes.
    */
-  // Only offers admitted to this manager turn get a fallback, not queued or intercepted offers.
+  // Only offers admitted to this manager turn get a fallback, not queued or intercepted offers:
+  // opted-in permissions, and managed questions and plan reviews (asks/constants.js handsOffAtTurnEnd).
   const permissionRefs = new WeakMap()
   const handover = createHandover({
     isMine: (messageId) => keysOf(messageId) !== undefined,
@@ -390,7 +392,7 @@ export function createDelivery({ ledger, fishball, logger, delay = realDelay, li
         const refs = permissionRefs.get(agent) ?? []
         for (const key of (keysOf(messageId) ?? []).filter(isTracked)) {
           const { event } = ledger.get(key)
-          if (event.type === MCP.eventTypes.permission && event.payload?.autoEscalatePermissions === true && !givenUp.has(key)) {
+          if (handsOffAtTurnEnd(event) && !givenUp.has(key)) {
             refs.push({ source: event.source, eventId: event.eventId })
           }
         }

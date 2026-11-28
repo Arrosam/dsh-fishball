@@ -12,7 +12,8 @@
  *   The stream is the connector's state stream (dsh-connector src/http.js `events`), copied because
  *   the two sides share no package (requirements 1.39).
  * - POST `ASK_ROUTE.answer` `{handle, choice, text?}` (MULTI-0: the card's opaque target-qualified
- *   `handle`, `SEAM_TARGETS.ask.handleField`, never a raw `approvalId`): `service.answer`; 200
+ *   `handle`, `SEAM_TARGETS.ask.handleField`, never a raw `approvalId`), or for a managed question's
+ *   row `{handle, answers}` and a plan review's `{handle, approve, feedback?}`: `service.answer`; 200
  *   `{ok: true}`, 404 for `unknown-target`, 409 for another refusal, 400 for an unreadable body or
  *   `invalid-arguments`. The same POST accepts `{cardId, answers}` for local questions without
  *   calling a target. Both streams include local question cards alongside permission cards.
@@ -81,10 +82,12 @@ export function registerAskRoutes(ctx, { service, managerSessionId, onManagerCha
     let body
     try { body = await request.json() } catch { return json(ASK_HTTP.badRequest, { ok: false, code: REFUSAL.invalidArguments }) }
     if (body === null || typeof body !== 'object') return json(ASK_HTTP.badRequest, { ok: false, code: REFUSAL.invalidArguments })
-    const { [SEAM_TARGETS.ask.handleField]: handle, choice, text, cardId, answers } = body
+    const { [SEAM_TARGETS.ask.handleField]: handle, cardId, answers } = body
+    // Only the answer fields the body holds, so the service tells the card kinds' shapes apart.
+    const answer = Object.fromEntries(ASK_ROUTE.answerFields.filter((field) => body[field] !== undefined).map((field) => [field, body[field]]))
     const result = Object.hasOwn(body, 'cardId') && service.answerQuestion !== undefined
       ? await service.answerQuestion(cardId, answers)
-      : await service.answer(handle, text === undefined ? { choice } : { choice, text })
+      : await service.answer(handle, answer)
     return json(statusOf(result), result)
   }
 

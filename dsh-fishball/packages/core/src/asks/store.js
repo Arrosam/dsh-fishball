@@ -49,7 +49,7 @@
  */
 import { APPROVAL, TARGETS } from '../../contracts/constants.js'
 import { handleOf, keyOf } from '../targets/keys.js'
-import { ASKS, ASK_MISUSE, CARD_STATE } from './constants.js'
+import { ASKS, ASK_MISUSE, CARD_STATE, MANAGED_CARD } from './constants.js'
 
 const STATES = new Set(Object.values(CARD_STATE))
 const isText = (value) => typeof value === 'string'
@@ -66,6 +66,9 @@ const recordSchema = Object.freeze({
       && Number.isSafeInteger(value.askedAt) && STATES.has(value.state) && typeof value.filed === 'boolean'
       && (value.revision === undefined || value.revision === null || Number.isSafeInteger(value.revision))
       && [value.arguments, value.argumentsStatus, value.reason].every(isOptionalText)
+      // A managed question or plan review (MANAGED_CARD): its kind, questions and collected row answers.
+      && (value.kind === undefined || Object.values(MANAGED_CARD.kindOf).includes(value.kind))
+      && [value.questions, value.collected].every((list) => list === undefined || Array.isArray(list))
     if (!ok) throw new TypeError(ASK_MISUSE.record)
     return value
   },
@@ -87,8 +90,15 @@ export async function openAskCards(ctx, { defineDomain, domainTable }) {
   return { table: domain.table(ASKS.table), close: () => domain.close() }
 }
 
+/** Whether a record is a managed question or plan review rather than a permission request. */
+export const isManaged = (record) => record?.kind !== undefined
+
+/** A managed record's questions still waiting for a row answer. */
+export const pendingQuestionsOf = (record) => record.questions.filter(({ id }) => !(record.collected ?? []).some((answer) => answer.id === id))
+
 /** The K3 `AskCard` of a record: its frozen public fields only. */
 export const cardOf = (record) => Object.freeze({
+  ...(isManaged(record) ? { kind: record.kind, questions: Object.freeze(pendingQuestionsOf(record)) } : {}),
   handle: record.handle,
   source: Object.freeze({ ...record.source }),
   approvalId: record.approvalId,
@@ -118,13 +128,43 @@ const incomplete = (status) => isText(status) && status !== APPROVAL.argumentsSt
 /** The record key of `approvalId` on the target epoch `source`. */
 export const cardKeyOf = (source, approvalId) => keyOf(TARGETS.key.kind.approval, source.targetId, source.endpointEpoch, approvalId)
 
+/**
+ * One K1 `questionItem` in the shape the page's question rows already draw (Fishball's own
+ * `multi_select`, question-shape.js), keeping `detail` (a plan review's plan). The plan-review
+ * intent is dropped: the connector composes the plan's batch from `approve` / `feedback` itself.
+ * Undefined when the item lacks what a row needs.
+ */
+function rowQuestionOf(item) {
+  if (!isText(item?.id) || !isText(item.question)) return undefined
+  if (item.options !== undefined && !(Array.isArray(item.options) && item.options.every((option) => isText(option?.label)))) return undefined
+  return {
+    id: item.id, question: item.question,
+    ...(isText(item.header) ? { header: item.header } : {}),
+    ...(isText(item.detail) ? { detail: item.detail } : {}),
+    ...(item.options === undefined ? {} : { options: item.options.map(({ label, description }) => ({ label, ...(isText(description) ? { description } : {}) })) }),
+    ...(item.multiSelect === true ? { multi_select: true } : {}),
+  }
+}
+
+/** A managed offer's `{kind, questions, collected}`, `{}` for any other offer, or undefined when its questions are malformed. */
+function managedFieldsOf(event) {
+  const kind = MANAGED_CARD.kindOf[event.type]
+  if (kind === undefined) return {}
+  const questions = Array.isArray(event.payload.questions) ? event.payload.questions.map(rowQuestionOf) : []
+  if (questions.length === 0 || questions.includes(undefined)) return undefined
+  return { kind, questions, collected: [] }
+}
+
 /** The record an offer event from `source` (a `TargetSource`) becomes, or undefined (see above). */
 export function recordOf(event, source) {
   const descriptor = event?.payload
   const fields = [descriptor?.approvalId, descriptor?.offerId, descriptor?.prompt, descriptor?.title, event?.eventId, event?.sourceSessionId]
   if (!fields.every(isText) || !Number.isSafeInteger(descriptor.at)) return undefined
+  const managed = managedFieldsOf(event)
+  if (managed === undefined) return undefined
   const key = cardKeyOf(source, descriptor.approvalId)
   return {
+    ...managed,
     key,
     handle: handleOf(key),
     source: { targetId: source.targetId, endpointEpoch: source.endpointEpoch, serverName: source.serverName, name: source.name },
@@ -224,6 +264,9 @@ export function createCardStore(table, onChange) {
         && (automatic ? !current.automaticallyFiled : !current.filed),
       automatic ? { filed: true, automaticallyFiled: true } : { filed: true })
     },
+
+    /** A managed card's row answers so far, kept while it is filed, open and still on `offerId` (index.js `answerManaged`). */
+    collect: (key, offerId, collected) => move(key, (current) => isOffer(offerId)(current) && isOpen(current) && current.filed, { collected }),
 
     /** The committed answer on `offerId` wins over any close that arrived while it was in flight. */
     answered: (key, offerId) => move(key, (current) => isOffer(offerId)(current) && current.state !== CARD_STATE.answered, { state: CARD_STATE.answered }),

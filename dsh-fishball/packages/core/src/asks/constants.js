@@ -61,9 +61,10 @@ export const ASKS = Object.freeze({
    * after C-WIRE-2 removed `ask_agent` ("不给ask_agent工具"), which left no producer of `ask`: a
    * permission request Fishball cannot decide may become a card on the Fishball page (e2e R2-06),
    * answered Allow once / Reject as Fishball's `approval_answer`. `ask` stays: K1 keeps the type
-   * frozen. Managed-session questions and plan reviews are not cards in this layer yet.
+   * frozen. `question` and `plan-review`: a managed session's questions and plan reviews become
+   * rows once handed to the user (MANAGED_CARD, the user's phase 2 of 2026-11-28).
    */
-  eventTypes: Object.freeze([MCP.eventTypes.permission, MCP.eventTypes.ask]),
+  eventTypes: Object.freeze([MCP.eventTypes.permission, MCP.eventTypes.ask, MCP.eventTypes.question, MCP.eventTypes.planReview]),
   /** The filing tool's one argument. */
   offerArgument: 'offer_id',
   /** The K1 `approval_answer` arguments that name the answered request and offer (connector input schema). */
@@ -97,6 +98,29 @@ export const ASKS = Object.freeze({
    */
   endedCodes: Object.freeze([APPROVAL.refusal.unknownSession]),
 })
+
+/**
+ * A managed session's question or plan review as a row in the pile (the user, 2026-11-28, phase 2;
+ * all four answers of that day: collect a multi-question call's rows and send once, hand off
+ * undecided ones at turn end, no notice, always on). The connector sends no handoff notice for
+ * them, so core files the row itself once `question_answer` with `toUser` is accepted: Fishball's
+ * own call, or core's at the end of the Fishball turn that left it undecided. The answer goes back
+ * as Fishball's `question_answer` on the row's offer; the first answer wins, as on the session's own
+ * card. A settlement (the user answered there) or a retirement (withdrawn, cancelled) closes it.
+ */
+export const MANAGED_CARD = Object.freeze({
+  /**
+   * The card `kind` of each offer type. Not the event types themselves: `question` is already the
+   * kind of Fishball's own question cards (QUESTION_CARD.kind), which the page draws apart.
+   */
+  kindOf: Object.freeze({ [MCP.eventTypes.question]: 'managed-question', [MCP.eventTypes.planReview]: 'plan-review' }),
+  /** The K1 `question_answer` arguments that name the answered question and offer, and the handoff flag (connector input schema). */
+  answerArguments: Object.freeze({ questionId: 'questionId', offerId: 'offerId', toUser: 'toUser' }),
+})
+
+/** Whether an offer event goes to the user when the Fishball turn it was admitted to ends undecided. */
+export const handsOffAtTurnEnd = (event) => Object.hasOwn(MANAGED_CARD.kindOf, event?.type)
+  || (event?.type === MCP.eventTypes.permission && event.payload?.autoEscalatePermissions === true)
 
 /** The filing tool's own refusal: no offer event of `ASKS.eventTypes` with that offer id was seen. PROPOSED spelling. */
 export const ASK_CODE = Object.freeze({ unknownOffer: 'unknown-offer' })
@@ -136,6 +160,8 @@ export const ASK_ROUTE = Object.freeze({
   get: 'GET',
   post: 'POST',
   requestBody: 'buffered',
+  /** The answer body's fields for a target's card: a permission's `choice` and `text`, a managed question's `answers`, a plan review's `approve` and `feedback`. */
+  answerFields: Object.freeze(['choice', 'text', 'answers', 'approve', 'feedback']),
 })
 
 export const ASK_HTTP = Object.freeze({
