@@ -1,0 +1,51 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light"><title>工作区任务板 · 设计预览</title>
+  <link rel="stylesheet" href="mock.css"><script defer src="mock.js"></script>
+</head>
+<body data-shell="plain">
+<a class="skip" href="#board-title">跳到任务板</a>
+<header class="lab"><div class="lab-id"><span class="lab-dot"></span><b>设计样稿</b><small>MOCK ONLY</small></div><a class="guide" href="walkthrough.html">阅读中文方案 ↗</a>
+  <nav aria-label="选择预览场景" class="scene"><button data-scene="plain" aria-pressed="true">普通 DSH</button><button data-scene="fish" aria-pressed="false">Fishball 嵌入</button><button data-scene="none" aria-pressed="false">无工作区</button></nav>
+</header>
+<main>
+  <div class="hostbar"><div class="brand"><span class="sign" aria-hidden="true">▤</span><strong id="brand">DSH</strong></div><span class="breadcrumb" id="crumb">插件　/　工作区任务板</span><small>界面提案 · 示例数据</small></div>
+  <div class="stage">
+    <aside class="chat" aria-label="Fishball 会话示意"><div class="eyebrow">FISHBALL ／ 会话</div><h2>发布准备</h2><div class="chat-rule"></div><p class="bubble user">安装手册还差哪一步？</p><div class="avatar" aria-hidden="true">F</div><p class="bubble">示例编排已经完成。核对入口还在进行中，验收记录留在右侧任务板。</p><div class="chat-note">对话区域示意，不会发送消息。</div></aside>
+    <div class="board" id="board">
+      <div class="eyebrow"><span class="lines" aria-hidden="true"></span> 工作区协作　/　TASK BOARD</div>
+      <div class="heading"><div><h1 id="board-title" tabindex="-1">工作区任务板</h1><p id="intro">已登记到这个工作区的会话共同维护任务与备忘。</p></div><div class="scope-control"><label for="scope">查看工作区</label><select id="scope"><option value="docs">文档工作室</option><option value="lab">排版实验室</option></select><b id="fixed-scope" hidden>文档工作室</b></div></div>
+      <div id="empty-scope" class="empty" hidden><span class="folder" aria-hidden="true">▱</span><h2>尚未选择工作区</h2><p>选择一个可访问的 DSH 工作区后，才能查看任务、备忘和自动化设置。这里没有全局任务板，选择工作区也不会更改任何会话的工作目录。</p><button class="action" data-scene="plain">选择示例工作区</button></div>
+      <div id="scoped">
+        <nav class="views" aria-label="任务板视图"><button data-view="overview" aria-current="page">任务</button><button data-view="memo">备忘</button><button data-view="activity">更新与复核</button><button data-view="settings">设置</button></nav>
+        <section id="overview" class="view">
+          <div id="tasks-sample"><div class="metrics"><div><strong>04</strong><span>全部任务</span></div><div><strong>02</strong><span>进行中</span></div><div><strong>01</strong><span>待办</span></div><div><strong>01</strong><span>已完成</span></div></div>
+          <div class="section-head"><h2>任务树</h2><span class="stamp">修订 18</span></div>
+          <details class="task-group" open><summary><span class="chev" aria-hidden="true"></span><span class="task-text"><small>主任务</small><b>发布新版安装手册</b></span><span class="chip teal">进行中</span></summary>
+            <div class="parent-progress"><progress aria-label="发布新版安装手册进度" value="55" max="100"></progress><b>55%</b></div>
+            <ol class="tree"><li><div class="task-row"><div><b>编排安装示例</b><p>命令与预期输出已配对。</p></div><span class="chip done">已完成</span></div></li><li><div class="task-row"><div><b>核对下载入口</b><p>已核对桌面版，还需验证移动端。</p></div><span class="chip teal">进行中</span></div><div class="child-progress"><progress aria-label="核对下载入口进度" value="75" max="100"></progress><b>75%</b></div><button class="text-button" data-goto="activity">查看待复核建议 →</button></li><li><div class="task-row"><div><b>整理验收清单</b><p>汇总实际验证结果，再交付手册。</p></div><span class="chip">待办 · 0%</span></div></li></ol>
+          </details></div>
+          <div id="tasks-empty" class="empty" hidden><span class="folder" aria-hidden="true">▱</span><h2>这个工作区还没有任务</h2><p>已选中「排版实验室」。其他工作区的任务不会出现在这里。</p></div>
+        </section>
+        <section id="memo" class="view" hidden><div class="section-head"><div><div class="eyebrow">MEMO PAD</div><h2>工作区备忘</h2></div><span class="stamp scope-name">文档工作室</span></div><p class="desc">给同一工作区后续会话留下约定。成功压缩后，下次模型请求可带入本工作区的非空备忘和未完成任务数。备忘不会作为自动更新模型的输入。</p>
+          <article class="paper" id="memo-card"><div class="label">备忘 01</div><p id="memo-text">先核对桌面和移动端的实际下载入口，再把结果写入验收清单。不要把会话结束当成验收通过。</p><button class="text-button" id="edit-memo">编辑示例 →</button></article>
+          <div id="memo-form" class="paper" hidden><label for="memo-input">修改备忘</label><textarea id="memo-input" rows="4"></textarea><div class="actions"><button class="action" id="apply-memo">应用到样稿</button><button class="secondary" id="cancel-memo">取消</button></div></div>
+          <div class="empty" id="memo-empty" hidden><h3>暂无备忘</h3><p>这里仅展示当前工作区的备忘。</p></div>
+        </section>
+        <section id="activity" class="view" hidden><div class="section-head"><div><div class="eyebrow">CHANGE LOG</div><h2>更新与复核</h2></div><span class="stamp scope-name">文档工作室</span></div>
+          <div id="activity-sample"><article class="record"><div class="kicker"><span>并发编辑 · 会话甲与会话乙</span><span class="chip amber">写入冲突</span></div><h3>另一会话先保存了进度</h3><p>两边都从修订 17 开始。会话甲已保存；会话乙的旧草稿没有覆盖它。</p><div class="compare"><div><small>当前任务板 · 修订 18</small><b>核对下载入口 · 75%</b></div><div><small>会话乙草稿 · 基于修订 17</small><b>核对下载入口 · 60%</b></div></div><details class="disclosure"><summary>下一步怎么办？</summary><p>保留草稿供对照。重新读取最新版本，核对后再编辑；不要无条件重试旧版保存。</p></details></article>
+          <article class="record"><div class="kicker"><span>自动更新建议 · 来源：入口核查</span><span class="chip amber">待复核</span></div><h3>核对下载入口</h3><div class="compare"><div><small>当前值</small><b>进行中 · 75%</b></div><div><small>建议值 · 未写入</small><b>已完成 · 100%</b></div></div><blockquote>“核对下载入口已完成，进度 100%。桌面端下载入口已经能正常打开。”</blockquote><p>这条依据没有覆盖移动端。先对照验收清单，再决定是否标记完成。</p><div class="hint">只读复核记录 · 此处不提供确认或拒绝操作。</div></article></div>
+          <div class="empty" id="activity-empty" hidden><h3>没有更新记录</h3><p>该工作区尚无提交或待复核建议。</p></div>
+        </section>
+        <section id="settings" class="view" hidden><div class="section-head"><div><div class="eyebrow">WORKSPACE SETTINGS</div><h2>自动化设置</h2></div><span class="stamp scope-name">文档工作室</span></div><p class="desc">新安装时，两项功能均关闭。以下选择仅用于演示，不修改已有安装的配置。</p>
+          <article class="record"><div class="setting-head"><div><span class="label">01　模型分析</span><h3><label for="auto">自动更新任务</label></h3></div><label class="switch"><input id="auto" type="checkbox" role="switch" aria-label="自动更新任务"><span></span><b></b></label></div><p>启用后，分析来源会话本轮的最终回复与本板相关任务字段。不会发送备忘或完整对话。</p><label class="field-label" for="model">分析模型</label><select id="model" disabled><option value="source">跟随来源会话模型</option><optgroup label="宿主模型目录 · 示例"><option value="catalog">DeepSeek ／ 示例模型 A</option></optgroup></select><p id="model-note" class="hint"></p><details class="disclosure"><summary>哪些修改需要复核？</summary><p>只更新有依据的已有未结束任务：状态、进度、追加备注。完成或 100% 只生成复核建议，不直接写入。保存前若任务板版本已变化，本批不写入。</p></details></article>
+          <article class="record"><div class="setting-head"><div><span class="label">02　空闲提醒</span><h3><label for="idle">提醒继续处理任务</label></h3></div><label class="switch"><input id="idle" type="checkbox" role="switch" aria-label="提醒继续处理任务"><span></span><b></b></label></div><p>还有待办或进行中的任务，且本板所有已登记会话连续空闲 60 秒，才考虑提醒。自动消息可能消耗模型额度。</p><p class="guard"><b>宿主能力限制</b>　标准 DSH 无法原子确认工作区仍空闲并向指定会话投递，因此仅在页面提示，不自动唤醒。仅当部署提供条件准入能力时才允许自动投递。</p><label class="field-label" for="recipient">接收提醒的会话（仅本板已登记的已有会话）</label><select id="recipient"></select><p id="recipient-note" class="hint" role="status"></p><details class="disclosure"><summary>什么情况下不会发送？</summary><p>仅向指定会话发送。目标忙时等待；未指定、已归档、跨工作区或不能确认状态时不发送。不新建会话，也不自动改发给当前会话。</p></details></article>
+        </section>
+      </div>
+    </div>
+  </div>
+  <footer><span>通用任务板 · 交互设计提案</span><span>仅本页示例，不连接 DSH，不保存到磁盘。</span></footer>
+</main><div class="sr" id="announce" role="status"></div><noscript><p>此为静态设计样稿。启用 JavaScript 可切换外壳与示例状态。</p></noscript>
+</body></html>
