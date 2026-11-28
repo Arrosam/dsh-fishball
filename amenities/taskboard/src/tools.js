@@ -17,7 +17,7 @@ const statuses = Object.values(STATUS).join(' | ')
 const TEXT = Object.freeze({
   read: `Read this session's task board: every task (a tree by parentId), every memo and the pending completion reviews. The board belongs to this session only; unfinished means ${OPEN_STATUSES.join(', ')}. The user can view and edit it at any time.`,
   add: `Add tasks to this session's task board. To break a goal into subtasks, pass the goal's id as parentId and the subtasks as tasks; each item may hold its own subtasks (at most ${LIMITS.depth} levels in all). One invalid item refuses the whole call and adds nothing. A done status or 100% progress is not written: it files a completion review for the user.`,
-  tasks: `1 or more items {title, note?, status?, progress?, subtasks?}: title 1–${LIMITS.titleChars.max} characters, note up to ${LIMITS.noteChars.max}, status ${statuses} (default todo), progress a whole number ${LIMITS.progress.min}–${LIMITS.progress.max} (default ${LIMITS.progress.min}).`,
+  tasks: `A JSON array (not a string) of 1 or more items {title, note?, status?, progress?, subtasks?}: title 1–${LIMITS.titleChars.max} characters, note up to ${LIMITS.noteChars.max}, status ${statuses} (default todo), progress a whole number ${LIMITS.progress.min}–${LIMITS.progress.max} (default ${LIMITS.progress.min}).`,
   parentId: 'Optional: the id of an existing task to add these under; omit for the top level.',
   update: "Update one task's title, note, status or progress. Give the id and at least one field. Status and progress are independent; you cannot delete a task (set dropped), only the user can. Setting done or 100% does not complete the task: it files a completion review that only the user can confirm.",
   id: 'The task id (t_…).',
@@ -54,6 +54,17 @@ function withoutCompletion(fields) {
   return { fields: kept, suggestion }
 }
 
+/**
+ * `tasks` as the model sent it. Its schema is an unconstrained JSON node (so a wrong shape gets this
+ * tool's typed refusal, not DSH's ToolArgsError), which exports no JSON type, and some models then
+ * send the array JSON-encoded as a string (the lab model agnes-2.5-flash, 2026-11-29 E2E): such a
+ * string is read as the array it encodes. Anything else is passed on and refused as before.
+ */
+function decodedTasks(tasks) {
+  if (typeof tasks !== 'string') return tasks
+  try { const value = JSON.parse(tasks); return Array.isArray(value) ? value : tasks } catch { return tasks }
+}
+
 /** addTasks with each item's completion fields replaced by the defaults and collected as proposals. */
 function addWithReviews(board, args, at) {
   const proposals = []
@@ -66,7 +77,7 @@ function addWithReviews(board, args, at) {
     if (item.subtasks !== undefined) next.subtasks = strip(item.subtasks)
     return next
   }) : items
-  const tasks = strip(args?.tasks)
+  const tasks = strip(decodedTasks(args?.tasks))
   const result = addTasks(board, isRecord(args) ? { ...args, ...(args.tasks === undefined ? {} : { tasks }) } : args, at, newId)
   const filed = result.board.tasks.slice(board.tasks.length).flatMap((task, index) => proposals[index] ? [{ taskId: task.id, suggestion: proposals[index] }] : [])
   return { ...result, filed }
