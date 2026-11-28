@@ -20,6 +20,11 @@ AMENITIES = 'amenities'
 BASE_BUNDLES = ('@deepseek-ai/dsh-base', '@deepseek-ai/dsh-web-app')
 PLUGIN_NAMES = {'connector': 'dsh-agent-connector', 'instance': 'dsh-instance',
                 'connector_amenities': 'dsh-connector-amenities'}
+# Umbrellas whose patch inserts rows for their bundled member packages. DSH resolves every row's
+# module from the profile root, and a packed install brings the members along, but a bare link:
+# does not, so the members are linked beside it (never declared, so they are not extra bundles).
+UMBRELLAS = ('connector_amenities',)
+BUNDLED_FIELD = 'bundleDependencies'
 # Slots installed before a plugin was added keep working until their next reinstall/relink/wipe.
 OPTIONAL_PLUGINS = ('connector_amenities',)
 COPY_DIRS = (FISHBALL, AMENITIES, 'dsh-connector', 'dsh-fishball-instance')
@@ -113,15 +118,31 @@ def provision(root, env, source, live, approval, provider):
     # DSH resolves link: dependencies from profile node_modules; no registry or install hooks.
     modules = profile / 'node_modules'
     modules.mkdir(exist_ok=True)
-    for key, path in paths.items():
-        link = modules / PLUGIN_NAMES[key]
+    links = {PLUGIN_NAMES[key]: path for key, path in paths.items()}
+    for key in UMBRELLAS:
+        links.update(bundled_members(source, paths[key]))
+    for name, path in links.items():
+        link = modules / name
         if link.is_symlink():
             link.unlink()
+        link.parent.mkdir(exist_ok=True)
         link.symlink_to(path, target_is_directory=True)
     instance = {'enabled': True, **({'fishballLiveRepo': str(source)} if live else {})}
     merge_patch(root, env, [{'id': 'dsh-connector', 'config': {'approval': {'port': approval}}},
                             {'id': 'dsh-instance', 'config': instance}, workspace_row(env),
                             *provider_patch(provider)])
+
+
+def bundled_members(source, umbrella):
+    """The umbrella's bundled packages as the source workspace resolves them (name -> real folder)."""
+    names = json.loads((umbrella / 'package.json').read_text()).get(BUNDLED_FIELD, [])
+    members = {}
+    for name in names:
+        target = (source / 'node_modules' / name).resolve(strict=True)
+        if not target.is_relative_to(source):
+            raise ValueError('Bundled package escapes the source workspace: ' + name)
+        members[name] = target
+    return members
 
 
 def merge_patch(root, env, patch):
