@@ -15,9 +15,9 @@ Use the installed controller, not a worktree script: `/Volumes/SSD1/DSH-TestLab/
 | `dev-2` | A second independent copy, parallel branch, or comparison baseline | http://127.0.0.1:46104 | http://127.0.0.1:46105 |
 | `integration` | Test the already-merged local staging checkout; never point it at a feature branch | http://127.0.0.1:46100 | http://127.0.0.1:46101 |
 
-For browser/UI testing, load `browser-skill`. Use `fb-env url SLOT` or the plain parent URL above in a BrowserSkill session explicitly bound to the verified, already connected lab browser profile. If the intended profile is not verified, connected or signed in to the slot, ask the user to confirm the BrowserSkill instance ID, connect the extension, or sign in privately in that profile as needed. Never read or capture the private admission link. Do not fall back to `fb-env open`, Chrome MCP/CDP, Playwright, or a fresh browser profile.
+For browser/UI testing, load `browser-skill`; BrowserSkill runs in the user's own Chrome, which is the intended setup. Sign in yourself: get the admission link with `/Volumes/SSD1/DSH-TestLab/fb-env url SLOT` and open it in a new tab with BrowserSkill. This signs that tab in to the slot; do not ask the user to sign in. Treat the link as a lab secret: never paste its token into reports, evidence, screenshots, commits, or chat; write `<admission-link>` instead. Only touch tabs you opened; do not read, change, or close the user's other tabs. Never use `fb-env open`, Chrome MCP/CDP, Playwright, or a fresh browser profile. Ask the user only if BrowserSkill is not connected at all.
 
-Once signed in, open **Fishball** in the parent sidebar (or **Plugins → dsh-instance → Open Fishball**). Bookmark only the plain parent URL; the child uses a dynamic loopback port, and the approval port is not the Web GUI. Do not use your personal browser profile for lab evidence.
+Once signed in, open **Fishball** in the parent sidebar (or **Plugins → dsh-instance → Open Fishball**). Bookmark only the plain parent URL; the child uses a dynamic loopback port, and the approval port is not the Web GUI.
 
 ## Commands
 

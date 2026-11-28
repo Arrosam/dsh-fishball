@@ -27,7 +27,7 @@ Shared changes are reported with affected packages, not silently fanned out. Roo
 
 ## Agent browser and UI testing
 
-Use `browser-skill` with the verified lab profile and the plain parent URL from the [local test environments skill](.agents/skills/local-test-envs/SKILL.md). If that profile is unavailable or needs sign-in, stop and ask the user for help. Do not run `fb-env open`, Playwright, Chrome MCP/CDP, or any other separate-profile launcher for agent browser testing. Choose non-browser checks when verifying code without a connected lab browser; existing headless regression harnesses are not substitutes for BrowserSkill.
+Use `browser-skill` in the user's Chrome and sign in yourself by opening the `fb-env url SLOT` admission link in a new tab, as described in the [local test environments skill](.agents/skills/local-test-envs/SKILL.md). Never paste the link's token anywhere; write `<admission-link>` instead. Only touch tabs you opened. Ask the user only if BrowserSkill is not connected at all. Do not run `fb-env open`, Playwright, Chrome MCP/CDP, or any other separate-profile launcher for agent browser testing. Choose non-browser checks when verifying code without a connected lab browser; existing headless regression harnesses are not substitutes for BrowserSkill.
 
 For human-only sign-in outside BrowserSkill, the installed controller still accepts `fb-env open SLOT --manual`. That starts an isolated Chrome with extensions disabled and `--use-mock-keychain`; it does not connect a profile to BrowserSkill.
 
