@@ -179,19 +179,19 @@ caseTest(id, '', 'new Fishball manager uses real scoped PTC without changing a n
   })
 }))
 
-caseTest(id, 'one task per session', 'Fishball limits each managed session to one task in its assembled prompt', OPTIONS, (t) => withWorld(t, async (world) => {
+caseTest(id, 'one target per session', 'Fishball limits each managed session to one target in its assembled prompt', OPTIONS, (t) => withWorld(t, async (world) => {
   await world.save({})
   await world.boot(async (host) => {
     const { sections } = await world.inspect(await managerAgent(host))
-    const role = sections.find(({ name, text }) => !name.startsWith('tools:') && text.includes('One session does one task'))
-    assert.ok(role, 'missing the exact one-task regression anchor')
-    const lifecycle = role.text.split(/\n\s*\n/).find((part) => part.includes('One session does one task'))
+    const role = sections.find(({ name, text }) => !name.startsWith('tools:') && text.includes('One session serves one target'))
+    assert.ok(role, 'missing the exact one-target regression anchor')
+    const lifecycle = role.text.split(/\n\s*\n/).find((part) => part.includes('One session serves one target'))
     const release = lifecycle.split(/(?<=[.!?])\s+|\n+/).find((part) => /\bsession_release\b/.test(part))
     assert.ok(release, 'missing session_release in the lifecycle rule')
     assert.match(release, /\b(?:done|complet\w*|finish\w*)\b/i)
-    assert.match(release, /\b(?:no rework|unless rework|rework (?:is not|isn’t|isn't) needed)\b/i)
-    assert.ok(/\bstop using\b/i.test(release) || /\b(?:do not|don['’]t|never) (?:reuse|use) released sessions?\b/i.test(lifecycle), 'released sessions must not be reused')
-    assert.match(lifecycle, /\bnew task\b[^.\n]*\b(?:new|fresh|separate) session\b|\b(?:new|fresh|separate) session\b[^.\n]*\bnew task\b/i)
+    assert.match(release, /\bbackground job\b[^.\n]*\bstop\b[^.\n]*\brelease\b/i, 'a finished session must not be kept alive for a background job')
+    assert.match(lifecycle, /\bManage only sessions whose target is still open\b/i, 'finished sessions must not stay managed')
+    assert.match(lifecycle, /\bnew target\b[^.\n]*\b(?:new|fresh|separate) session\b|\b(?:new|fresh|separate) session\b[^.\n]*\bnew target\b/i)
     // The positive assertion lives in the skills suite, which mounts the optional provider.
     assert.doesNotMatch(role.text, /\bprivate_skill_\w+\b/i, 'private skill tool instructions do not belong in the role')
     assert.ok(!role.text.includes(FIXTURE.guide), 'taskboard upkeep does not belong in the role')
