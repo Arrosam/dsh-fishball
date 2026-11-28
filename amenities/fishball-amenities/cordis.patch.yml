@@ -15,7 +15,7 @@
     - id: fishball-heartbeat
       name: 'fishball-heartbeat'
       config: {}
-    # Fishball's own task board and memo pad (docs/plugins/fishball-taskboard.md).
+    # A task board for every session and its turn-end judge (docs/plugins/fishball-taskboard.md).
     - id: fishball-taskboard
       name: 'fishball-taskboard'
       config: {}
@@ -36,3 +36,12 @@
         plugins:
           - id: fishball-consultant-advisor
             name: 'fishball-consultant/advisor'
+
+# fishball-taskboard takes over DSH's native /goal (its own cordis.patch.yml; change both together).
+- id: goal-round-driver
+  name: '@deepseek-ai/dsh-goal-round-driver'
+  disabled: true
+
+- id: ui-goal
+  name: '@deepseek-ai/dsh-client-ui-goal'
+  disabled: true

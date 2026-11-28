@@ -1,42 +1,48 @@
 /**
- * The UI's routes (docs/plugins/fishball-taskboard.md §4) on DSH's owner-only `connection.fetch`:
- * read the board, follow it (SSE), and save the user's edit. A save that changes the board wakes
- * Fishball once with a message saying what changed (§5): through core's `manager.notify` (X10),
- * which queues a `wake: true` notice as its own turn at once. It is not one of the link events
- * core's delivery list batches (DESIGN §29), so a user's edit is never held for the quiet window,
- * and its source is a plugin notice, so it pulls no waiting event batch into itself either.
+ * The UI's routes (docs/plugins/fishball-taskboard.md §4) on DSH's owner-only `connection.fetch`,
+ * each for one session named by `?session=`: read the board, follow it (SSE), save the user's edit,
+ * resolve a completion review, and read or change the turn-end judge settings.
+ * A save on the Fishball manager's own board still wakes Fishball once with what changed (§5),
+ * through core's `manager.notify`; any other session's save is just saved.
  */
 import { randomUUID } from 'node:crypto'
-import { CODE, HOST, LOG, NAMESPACE, ROUTE } from './constants.js'
-import { refusalValue, saveBoard, viewOf } from './board.js'
+import { CODE, HOST, JUDGE_ROUTE_KEYS, LOG, NAMESPACE, ROUTE } from './constants.js'
+import { isRecord, refusal, refusalValue, saveBoard, viewOf } from './board.js'
+import { publicReviews, pruneReviews, resolveReview } from './reviews.js'
 import { describeUserEdit } from './message.js'
-import { AUTO_PATH } from './auto-constants.js'
+import { JUDGE_LIMIT, ROUTE_FOLLOW } from './judge-constants.js'
+import { modelRoute } from './judge-model.js'
 
 const STATUS_OF = Object.freeze({
   [CODE.invalidInput]: ROUTE.status.badRequest,
   [CODE.limitReached]: ROUTE.status.badRequest,
+  [CODE.notFound]: ROUTE.status.notFound,
+  [CODE.noSession]: ROUTE.status.notFound,
   [CODE.stale]: ROUTE.status.conflict,
+  [CODE.selfReview]: ROUTE.status.badRequest,
 })
 
 const json = (status, value) => new Response(JSON.stringify(value), { status, headers: ROUTE.json })
-/** A refusal's answer; a read that throws (a quarantined or closed domain) is `board-unavailable`, 503. */
 const refused = (error, extra) => {
   const value = { ...refusalValue(error), ...extra }
   return json(STATUS_OF[value.code] ?? ROUTE.status.unavailable, value)
 }
 
-/** Core's manager, read per call: core may arrive, be replaced or leave while this row runs. */
-function managerOf(ctx) {
-  const instance = ctx.get(HOST.service)
-  return instance?.apiVersion === HOST.apiVersion && typeof instance.manager?.notify === 'function' ? instance.manager : undefined
+/** The board view a session's page reads (GET board, the SSE frames, the page-stream topic). */
+export const boardView = (store, sessionId, judgeVersion) => {
+  const row = store.row(sessionId)
+  return { ok: true, sessionId, ...viewOf(row.board), reviews: publicReviews(row.reviews), judgeVersion }
 }
 
-/**
- * Tell Fishball what the user changed. Never fails the save: the board is already committed, so a
- * missing or refusing core reads `notified: false` for the UI to show.
- */
-async function wakeFishball(ctx, before, after) {
-  const manager = managerOf(ctx)
+/** Fishball's manager when this session is it (looked up per call: core may come and go). */
+function managerFor(ctx, sessionId) {
+  const instance = ctx.get(HOST.fishball.service)
+  const manager = instance?.apiVersion === HOST.fishball.apiVersion ? instance.manager : undefined
+  return typeof manager?.notify === 'function' && manager.sessionId?.() === sessionId ? manager : undefined
+}
+
+async function tellFishball(ctx, sessionId, before, after) {
+  const manager = managerFor(ctx, sessionId)
   if (manager === undefined) return false
   try {
     await manager.notify({ pluginId: NAMESPACE, dedupeKey: HOST.userEditKey + randomUUID(), text: describeUserEdit(before, after), wake: true })
@@ -48,73 +54,135 @@ async function wakeFishball(ctx, before, after) {
 }
 
 /**
- * @param ctx - the row's context (`get`, `logger`, `connection`).
- * @param store - the row's store (store.js).
- * @param now - epoch milliseconds.
- * @returns {() => void} withdraws the routes and closes every open stream.
+ * @param ctx - the row's context.
+ * @param deps.store - the per-session store; deps.automation - the turn-end driver;
+ *   deps.model - the judge model port; deps.gates - the launch gates; deps.now - the clock.
+ * @returns {() => Promise<void>} withdraws the routes and closes every open stream.
  */
-export function registerRoutes(ctx, store, now = Date.now, auto) {
+export function registerRoutes(ctx, { store, automation, model, gates, now = Date.now }) {
   const streams = new Set()
+  // The pinnable list prepares one call per model: reuse it briefly (the panel re-reads on every
+  // judge event).
+  let models = { at: Number.NEGATIVE_INFINITY, list: Promise.resolve([]) }
+  const modelList = () => {
+    if (now() - models.at > HOST.modelsCacheMs) models = { at: now(), list: model.models().catch(() => []) }
+    return models.list
+  }
 
-  async function board(request) {
-    if (request.method === ROUTE.get) {
-      try { return json(ROUTE.status.ok, viewOf(store.read())) } catch (error) { return refused(error) }
-    }
-    let body
-    try { body = await request.json() } catch { return json(ROUTE.status.badRequest, { ok: false, code: CODE.invalidInput }) }
+  /** The session a request names, if it is one this DSH has (live, stored, or on disk). */
+  async function sessionOf(request) {
+    const id = new URL(request.url).searchParams.get(ROUTE.sessionParam)
+    if (typeof id !== 'string' || !HOST.sessionIdPattern.test(id)) throw refusal(CODE.invalidInput, ROUTE.sessionParam)
+    if (ctx.get(HOST.agents)?.get(id) !== undefined || store.hasRow(id)) return id
+    const query = ctx.get(HOST.sessionQuery)
+    let exists = false
+    try { exists = typeof query?.inspectSession === 'function' && await query.inspectSession(id, (session) => session.header?.id === id) === true } catch { exists = false }
+    if (!exists) throw refusal(CODE.noSession, ROUTE.sessionParam)
+    return id
+  }
+  const bodyOf = async (request) => {
+    try { const body = await request.json(); if (!isRecord(body)) throw new Error(); return body } catch { throw refusal(CODE.invalidInput) }
+  }
+  const route = (handler) => async (request) => {
+    let sessionId
     try {
-      const { before, after } = await store.change((current) => ({ board: saveBoard(current, body, now()) }))
-      const changed = after !== before
-      return json(ROUTE.status.ok, { ok: true, revision: after.revision, changed, notified: changed && await wakeFishball(ctx, before, after) })
+      sessionId = await sessionOf(request)
+      return json(ROUTE.status.ok, await handler(request, sessionId))
     } catch (error) {
       // `stale` names the current revision, so the UI knows the draft's base is behind.
-      return refused(error, error?.code === CODE.stale ? { revision: store.read().revision } : {})
+      return refused(error, error?.code === CODE.stale && sessionId ? { revision: store.row(sessionId).board.revision } : {})
     }
   }
 
-  function events(request) {
+  const board = route(async (request, sessionId) => {
+    if (request.method === ROUTE.get) return boardView(store, sessionId, automation.version())
+    const body = await bodyOf(request)
+    const { before, after } = await store.change(sessionId, (row) => {
+      const next = saveBoard(row.board, body, now())
+      // A review of a task the user deleted or closed has nothing left to confirm.
+      return next === row.board ? {} : { row: { ...row, board: next, reviews: pruneReviews(row.reviews, next) } }
+    })
+    const changed = after.board !== before.board
+    return { ok: true, revision: after.board.revision, changed, notified: changed && await tellFishball(ctx, sessionId, before.board, after.board) }
+  })
+
+  const review = route(async (request, sessionId) => {
+    const body = await bodyOf(request)
+    // The owner's own decision (this route is owner-only): the only place a review is confirmed.
+    const { after } = await store.change(sessionId, (row) => {
+      const resolved = resolveReview(row.board, row.reviews, body, { at: now(), owner: true })
+      return { row: { ...row, board: resolved.board, reviews: resolved.reviews } }
+    })
+    return { ok: true, revision: after.board.revision }
+  })
+
+  const judge = route(async (_request, sessionId) => {
+    const { control } = store.row(sessionId)
+    const gate = gates()
+    return {
+      ok: true, sessionId,
+      global: { enabled: store.settings().enabled },
+      session: { enabled: control.enabled, route: control.route },
+      models: await modelList(),
+      mode: automation.automatic() ? JUDGE_ROUTE_KEYS.automatic : JUDGE_ROUTE_KEYS.manual,
+      gates: gate,
+      pause: control.pause,
+      stall: { count: control.stall, limit: JUDGE_LIMIT.stallLimit },
+      intent: control.intent && { state: control.intent.state, taskId: control.intent.taskId },
+      last: control.last,
+    }
+  })
+
+  const settings = route(async (request, sessionId) => {
+    const body = await bodyOf(request)
+    const keys = Object.keys(body)
+    if (keys.length !== 1) throw refusal(CODE.invalidInput)
+    const [key] = keys
+    const value = body[key]
+    if (key === JUDGE_ROUTE_KEYS.global && typeof value === 'boolean') await automation.setGlobal(value)
+    else if (key === JUDGE_ROUTE_KEYS.enabled && typeof value === 'boolean') await automation.setSession(sessionId, value)
+    else if (key === JUDGE_ROUTE_KEYS.route && (value === ROUTE_FOLLOW || modelRoute(value))) {
+      await automation.setRoute(sessionId, value === ROUTE_FOLLOW ? value : { provider: value.provider, model: value.model })
+    } else throw refusal(CODE.invalidInput, key)
+    return { ok: true }
+  })
+
+  const resume = route(async (request, sessionId) => {
+    const body = await bodyOf(request)
+    if (Object.keys(body).length !== 0) throw refusal(CODE.invalidInput)
+    await automation.resume(sessionId)
+    return { ok: true }
+  })
+
+  async function events(request) {
+    // The session is checked before the stream opens, so a bad id answers as every route does.
+    let sessionId
+    try { sessionId = await sessionOf(request) } catch (error) { return refused(error) }
     const encoder = new TextEncoder()
     let close = () => {}
     const body = new ReadableStream({
       start(controller) {
         // A stream the browser already closed throws on enqueue; close it so it never breaks a commit.
-        const push = (current) => { try { controller.enqueue(encoder.encode(ROUTE.frame(JSON.stringify(viewOf(current))))) } catch { close() } }
-        // The first frame reads the store, which throws once the domain is quarantined or closed.
-        const first = () => { try { return store.read() } catch { return undefined } }
-        const off = store.onChange(push)
-        const pushAuto = (frame) => {
-          try { controller.enqueue(encoder.encode(`event: ${AUTO_PATH.event}\ndata: ${JSON.stringify(frame)}\n\n`)) } catch { close() }
-        }
-        const offAuto = auto && store.onAutoChange(pushAuto)
+        const send = (text) => { try { controller.enqueue(encoder.encode(text)) } catch { close() } }
+        const push = () => { try { send(ROUTE.frame(JSON.stringify(boardView(store, sessionId, automation.version())))) } catch { close() } }
+        const offBoard = store.onChange((changed) => { if (changed === sessionId) push() })
+        const offJudge = automation.onChange((changed, version) => {
+          if (changed === sessionId || changed === undefined) send(ROUTE.namedFrame(ROUTE.judgeEvent, JSON.stringify({ sessionId, version })))
+        })
         close = () => {
           if (!streams.delete(close)) return
-          off()
-          offAuto?.()
+          offBoard()
+          offJudge()
           request.signal?.removeEventListener(ROUTE.abort, close)
           try { controller.close() } catch { /* already closed by the reader */ }
         }
         streams.add(close)
         request.signal?.addEventListener(ROUTE.abort, close)
-        const current = first()
-        if (current === undefined) close()
-        else {
-          push(current)
-          if (auto) pushAuto(store.auditFrame())
-        }
+        push()
       },
       cancel: () => close(),
     })
     return new Response(body, { status: ROUTE.status.ok, headers: ROUTE.eventStream })
-  }
-
-  const autoRoute = (action) => async (request) => {
-    try {
-      let body
-      if (request.method === ROUTE.post) {
-        try { body = await request.json() } catch { throw Object.assign(new Error(CODE.invalidInput), { code: CODE.invalidInput }) }
-      }
-      return json(ROUTE.status.ok, await action(body))
-    } catch (error) { return refused(error, error?.code === CODE.stale ? { revision: store.read().revision } : {}) }
   }
 
   const disposers = []
@@ -123,19 +191,16 @@ export function registerRoutes(ctx, store, now = Date.now, auto) {
     await Promise.all(disposers.splice(0).map((withdraw) => withdraw?.()))
   }
   try {
-    for (const route of [
+    for (const entry of [
       { path: ROUTE.board, methods: [ROUTE.get, ROUTE.post], fetch: board },
       { path: ROUTE.events, methods: [ROUTE.get], fetch: events },
-      ...(auto ? [
-        { path: AUTO_PATH.view, methods: [ROUTE.get], fetch: autoRoute(auto.view) },
-        { path: AUTO_PATH.settings, methods: [ROUTE.post], fetch: autoRoute(auto.settings) },
-        { path: AUTO_PATH.undo, methods: [ROUTE.post], fetch: autoRoute(auto.undo) },
-        { path: AUTO_PATH.archiveNotice, methods: [ROUTE.post], fetch: autoRoute(auto.archiveNotice) },
-      ] : []),
-    ]) disposers.push(ctx.connection.fetch.register({ ...route, requestBody: ROUTE.requestBody }))
+      { path: ROUTE.review, methods: [ROUTE.post], fetch: review },
+      { path: ROUTE.judge, methods: [ROUTE.get], fetch: judge },
+      { path: ROUTE.judgeSettings, methods: [ROUTE.post], fetch: settings },
+      { path: ROUTE.judgeResume, methods: [ROUTE.post], fetch: resume },
+    ]) disposers.push(ctx.connection.fetch.register({ ...entry, requestBody: ROUTE.requestBody }))
   } catch (error) {
-    // A path another row claimed: withdraw what was registered, so no half-registered pair remains
-    // (core asks/routes.js does the same).
+    // A path another row claimed: withdraw what was registered, so no half-registered set remains.
     void dispose().catch(() => {})
     throw error
   }

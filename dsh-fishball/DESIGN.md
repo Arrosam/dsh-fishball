@@ -409,6 +409,8 @@ Decided by the user: off until the user sets an interval and a maximum of consec
 
 ## 31. `fishball-taskboard`: Fishball's own task board and memo pad (2026-11-21)
 
+**Superseded 2026-11-29** by [Task board for every session](#task-board-for-every-session-and-the-turn-end-judge-2026-11-29): the board is per session, the tools are in every agent, and the row no longer uses `followInstance`. Kept for the history of the decisions below.
+
 The user's request: Fishball gets tools to create tasks, break goals into subtasks, update status and progress, and read the board; tasks are not linked to sessions; the user can view and edit the board in the UI at any time, and a save wakes Fishball with what the user changed; the data persists; after successful compaction, the next manager request gets the current memos and an unfinished-task count if the board has memos. The full contract is [docs/plugins/fishball-taskboard.md](<docs/plugins/fishball-taskboard.md>).
 
 | Point | Decision |
@@ -454,7 +456,7 @@ The user's request: Fishball gets tools to create tasks, break goals into subtas
 | Point | Decision |
 |---|---|
 | Carrier | One owner-only SSE route of core's main row, `/api/fishball/page/events?lang=&tz=` (`fishball-shared` `SEAM_PAGE_STREAM`, core `src/page/stream.js`). Each message is `{topic, frame}`. Every topic's frame is sent at open, then one per change, never an unchanged one twice. The URL names no topics: the stream always carries every registered topic, so mounting a panel never reopens it. Only the page's language (the strip is drawn in it) or Reconnect replaces it. |
-| Topics | `fishballInstance.page.register(topic, {frame(url), onChange})`, additive in apiVersion 2. Core registers `asks`, the fishball-ui row registers `strip`, and fishball-taskboard registers `fishball-taskboard` while it is bound to the instance (`followInstance`). Taskboard auto-update adds its audit topic on the same carrier. A new amenity adds a topic, never a connection. |
+| Topics | `fishballInstance.page.register(topic, {frame(url), onChange})`, additive in apiVersion 2. Core registers `asks`, the fishball-ui row registers `strip`, and fishball-taskboard registers `fishball-taskboard` (the manager session's board) while a compatible instance is present. A new amenity adds a topic, never a connection. |
 | Browser | fishball-ui's client opens the one EventSource while any reader is mounted and demultiplexes by topic. A late reader gets the last frame. Health (live/stale/closed) and Reconnect are the carrier's. The kit's `topicStream` replaces `liveStream`/`langStream`, and the client service `fishballPageStream` (`subscribe(topic, {frame, health})`) is the amenities' way in. fishball-taskboard falls back to its own `/api/fishball-taskboard/events` only where that service is absent (standalone, no fishball-ui). |
 | Count | On the Fishball page: one Fishball connection, plus DSH's own `/plugins/events`. That is 2 of the 6, whatever the page draws. The older per-view routes (`/api/fishball/strip`, `/api/fishball/asks/events`) stay for other readers; the page no longer opens them. |
 | Rejected | A DSH stream Remote on DSH's own WebSocket, which would not count against the limit at all: `ctx.remote.$mount` accepts only contributions with the strict descriptors `dsh-typert-generator` writes at build time, and the Fishball packages are plain JS with no build step. HTTP/2 over TLS on loopback: it needs a certificate the browser trusts and DSH's webserver in https mode, which changes the user's DSH setup. Spreading streams over a second host name (127.0.0.1 and localhost): DSH's admission and session cookies are per host, and it only doubles the ceiling. Opening streams lazily or rationing them: the count would still grow with every amenity. |
@@ -504,16 +506,24 @@ The user asked for a managed session's questions and plan reviews to be answered
 | Fishball notice (2026-11-29) | Every new row of the pile, of any kind (Fishball's own questions, managed questions and plan reviews, permissions), is announced with embed-UI's `notify`, `important: true` (`src/asks/notices.js`, replacing the escalated-permission-only action notice). One notice per arrival batch (one feed change, one polled page, or one turn end's managed handoffs; an escalated permission arrives with the later page that carries its `permission-escalated` notice). A batch holds back only its own targets' rows: "Fishball: <row title>" for one row, "Fishball: N questions need your answer" for several. Rows already pending, at start or announced earlier, are never announced again while their card stays open. A refused notice is logged; there is no fallback destination. A target's row notifies its own DSH; Fishball's own questions notify the hosted parent, or every connected target when standalone. The persona tells Fishball not to send its own notice for them. The pile has an amber frame and heading while it has rows, folded or open. |
 | Close | First answer wins. A settlement (the session's own card was answered), a retirement (withdrawn, cancelled), the connector's `already-settled`/`expired`, or Fishball's own accepted `question_answer` closes the card. |
 
-## Task board auto-update Task board auto-update (2026-11-27)
+## Task board for every session, and the turn-end judge (2026-11-29)
 
-Automation of evidenced, nonterminal task fields follows the host DSH's default model unless the
-owner selects Off or pins a model from the host catalog. A connector-native work assignment and a
-proven root-turn boundary are prerequisites for the current Fishball integration. Core exposes an
-independent read-only observer and a generation-fenced freshness probe; neither owns an ack or
-disables ordinary delivery.
-Taskboard automation owns the model selection and the same atomic envelope as the manual board.
-Completion is a manager review, not an automatic board mutation; notification ownership is claimed
-after any actual change is durable. See [Task board auto-update](docs/plugins/fishball-taskboard.md#8-auto-update).
+Supersedes §31's manager-only board and the 2026-11-27 auto-update. The approved design is
+[docs/proposals/general-taskboard/](<docs/proposals/general-taskboard/README.md>); the contract is
+[docs/plugins/fishball-taskboard.md](<docs/plugins/fishball-taskboard.md>). The user's decisions
+(2026-11-28):
+
+| Point | Decision |
+|---|---|
+| Scope | Works in any DSH, for all sessions, without Fishball. Package and row stay `fishball-taskboard` at `amenities/taskboard`. Fishball only through an optional `ctx.get('fishballInstance')`; no other amenity's shared code. |
+| Board | One per session (tasks + memos + reviews), domain `taskboard_sessions`. Tools, guide and memo restore in every agent's own scope. The Fishball panel shows the manager session's own board. |
+| Judge | At every eligible turn end, one tool-less request to the judge model both patches the board and decides whether to wake the same session (whitelisted text). It also runs on empty boards and final turns; a stop may still write the final progress. Judge model: the model that produced the turn's final reply, or a pinned one; never a fallback. |
+| Defaults | On, globally and per session. |
+| Pause | After 3 consecutive valid judgments without verifiable progress; no total cap. Also on a human message or interrupt, a pending question or permission, an error or quota. Blocked tasks are not work to continue. Only an explicit resume clears it. |
+| Safety | Item-by-item patch validation; done/100% only through the owner's review; a malformed, stale or injected response is rejected whole (no change, no wake, no retry); the settings show the privacy note. |
+| /goal | Taken over on install: native driver and Web bar disabled by the bundle patch; `/goal` and the goal tools shadowed per agent; active goals imported as tasks. |
+| Launch gates | Automation runs only while /goal is verifiably taken over and the human-first fences are verified for the running agent loop; otherwise the board is manual only and the panel lists what is missing. |
+| Migration | The old Fishball board goes only to the verifiable original manager session (chat.json + a cold read of its log), into an empty board; otherwise it is kept and not imported. |
 
 ## Fishball Consultant
 

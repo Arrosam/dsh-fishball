@@ -1,24 +1,25 @@
 /**
- * Fishball's taskboard tools (docs/plugins/fishball-taskboard.md §3), registered only in the
- * manager's scope through X2, and checked again at run time against X1 `manager.sessionId()` (the
- * board's guard rule, board/src/board.js `createBoardGuard`): a tool that leaked into another scope
- * still refuses `not-manager` before touching the store. A refusal is the returned value
+ * The board's tools (docs/plugins/fishball-taskboard.md §3), registered in every agent's own scope:
+ * each call resolves the board of the calling agent's session (`exec.agent`), and refuses unless
+ * that agent is still the registry's current agent for its session, so a board is never written
+ * from another session or from a disposed agent. A refusal is the returned value
  * `{ok: false, code, field?}`; the tools never throw.
+ * No entrance completes a task by itself: a done or 100% from a tool becomes a completion review
+ * that only the board's owner (the user, in the UI) can confirm (reviews.js).
  */
 import { randomUUID } from 'node:crypto'
 import { defineTool } from '@deepseek-ai/dsh-tools'
-import { CODE, LIMITS, OPEN_STATUSES, STATUS, TOOL } from './constants.js'
-import { addTasks, changeMemo, refusal, refusalValue, updateTask, viewOf } from './board.js'
-import { pendingReview, publicReview } from './auto-state.js'
-import { resolveReview } from './auto-rules.js'
+import { CODE, LIMITS, OPEN_STATUSES, STATUS, TASK_DEFAULTS, TOOL } from './constants.js'
+import { addTasks, isRecord, refusal, refusalValue, updateTask, changeMemo, viewOf } from './board.js'
+import { completionOf, fileReviews, publicReviews, pruneReviews, resolveReview, REVIEW_BY } from './reviews.js'
 
 const statuses = Object.values(STATUS).join(' | ')
 const TEXT = Object.freeze({
-  read: `Read your task board: every task (a tree by parentId) and every memo. Tasks are your own notes of work, not tied to any session; unfinished means ${OPEN_STATUSES.join(', ')}. The user can view and edit this board at any time; you are told when they save a change.`,
-  add: `Add tasks to your task board. To break a goal into subtasks, pass the goal's id as parentId and the subtasks as tasks; each item may hold its own subtasks (at most ${LIMITS.depth} levels in all). One invalid item refuses the whole call and adds nothing.`,
+  read: `Read this session's task board: every task (a tree by parentId), every memo and the pending completion reviews. The board belongs to this session only; unfinished means ${OPEN_STATUSES.join(', ')}. The user can view and edit it at any time.`,
+  add: `Add tasks to this session's task board. To break a goal into subtasks, pass the goal's id as parentId and the subtasks as tasks; each item may hold its own subtasks (at most ${LIMITS.depth} levels in all). One invalid item refuses the whole call and adds nothing. A done status or 100% progress is not written: it files a completion review for the user.`,
   tasks: `1 or more items {title, note?, status?, progress?, subtasks?}: title 1–${LIMITS.titleChars.max} characters, note up to ${LIMITS.noteChars.max}, status ${statuses} (default todo), progress a whole number ${LIMITS.progress.min}–${LIMITS.progress.max} (default ${LIMITS.progress.min}).`,
   parentId: 'Optional: the id of an existing task to add these under; omit for the top level.',
-  update: "Update one task's title, note, status or progress. Give the id and at least one field. Status and progress are independent; you cannot delete a task (set dropped), only the user can.",
+  update: "Update one task's title, note, status or progress. Give the id and at least one field. Status and progress are independent; you cannot delete a task (set dropped), only the user can. Setting done or 100% does not complete the task: it files a completion review that only the user can confirm.",
   id: 'The task id (t_…).',
   required: 'Required. ',
   title: `1–${LIMITS.titleChars.max} characters.`,
@@ -29,56 +30,105 @@ const TEXT = Object.freeze({
   memoId: 'The memo id (m_…); omit to add a memo.',
   memoText: 'The memo text.',
   memoDelete: 'true: delete the memo with this id.',
-  review: 'Resolve a pending completion review after independently verifying the evidence. Read the board again before resolving; a worker saying it finished is not enough.',
+  review: 'Withdraw a pending completion review (decision "reject") when its task is not actually finished. Only the user can confirm a review.',
   reviewId: 'The reviewId from taskboard_read.',
   reviewVersion: 'The reviewVersion from taskboard_read.',
   baseRevision: 'The current board revision from taskboard_read.',
-  decision: 'Either "reject", or {confirm: ["status", "progress", "noteAppend"]} listing only independently verified fields present in the suggestion.',
+  decision: '"reject".',
 })
 
-// defineTool rejects schema violations (a missing `required` property included) before execute with
-// its own ToolArgsError, not this tool's typed refusal (board/src/board.js, same reason). So no field
-// is marked required and each is typed `json`: the board rules check them and refuse
-// `invalid-input` with the field that failed. Arguments that are not a JSON object at all are still
-// refused by defineTool itself (both SDKs); the doc says so.
+// defineTool rejects schema violations before execute with its own ToolArgsError, not this tool's
+// typed refusal. So no field is marked required and each is typed `json`: the board rules check them.
 const FIELD = (description) => ({ type: 'json', description })
 const JSON_OUTPUT = Object.freeze({ type: 'json' })
 const render = (_args, value) => [{ type: 'text', text: JSON.stringify(value) }]
 const newId = (prefix) => prefix + randomUUID()
 
+/** Split a write's completion fields off: they become a review, the rest is written. */
+function withoutCompletion(fields) {
+  const suggestion = completionOf(fields)
+  if (suggestion === undefined) return { fields }
+  const kept = { ...fields }
+  if (suggestion.status !== undefined) delete kept.status
+  if (suggestion.progress !== undefined) delete kept.progress
+  return { fields: kept, suggestion }
+}
+
+/** addTasks with each item's completion fields replaced by the defaults and collected as proposals. */
+function addWithReviews(board, args, at) {
+  const proposals = []
+  // Pre-order (an item before its subtasks), the order addTasks appends the created tasks in.
+  const strip = (items) => Array.isArray(items) ? items.map((item) => {
+    if (!isRecord(item)) return item
+    const { fields, suggestion } = withoutCompletion(item)
+    proposals.push(suggestion)
+    const next = { ...fields, ...(suggestion?.progress !== undefined ? { progress: TASK_DEFAULTS.progress } : {}) }
+    if (item.subtasks !== undefined) next.subtasks = strip(item.subtasks)
+    return next
+  }) : items
+  const tasks = strip(args?.tasks)
+  const result = addTasks(board, isRecord(args) ? { ...args, ...(args.tasks === undefined ? {} : { tasks }) } : args, at, newId)
+  const filed = result.board.tasks.slice(board.tasks.length).flatMap((task, index) => proposals[index] ? [{ taskId: task.id, suggestion: proposals[index] }] : [])
+  return { ...result, filed }
+}
+
+function updateWithReview(board, args, at) {
+  if (!isRecord(args)) throw refusal(CODE.invalidInput)
+  if (typeof args.id !== 'string') throw refusal(CODE.invalidInput, 'id')
+  const { fields, suggestion } = withoutCompletion(args)
+  const writes = Object.keys(fields).some((key) => key !== 'id')
+  if (suggestion !== undefined && !board.tasks.some((task) => task.id === args.id)) throw refusal(CODE.notFound, 'id')
+  const result = writes || suggestion === undefined ? updateTask(board, fields, at) : { board, task: board.tasks.find((task) => task.id === args.id) }
+  return { ...result, filed: suggestion === undefined ? [] : [{ taskId: args.id, suggestion }] }
+}
+
 /**
- * @param {{store: object, sessionId: () => string | undefined, now?: () => number}} options
- *   `store` the row's one store (store.js); `sessionId` X1; `now` epoch milliseconds.
- * @returns {object[]} registry-ready definitions for `agentCtx.tools.register`.
+ * @param options.store - the row's store (store.js).
+ * @param options.ownerOf - `(agent) => sessionId | undefined`: the session whose board the calling
+ *   agent may use, or undefined when it is not the registry's current agent.
+ * @param options.onWrite - `(sessionId, taskIds)` after a committed tool write (progress.js).
+ * @param options.now - epoch milliseconds.
  */
-export function createTools({ store, sessionId, now = Date.now }) {
+export function createTools({ store, ownerOf, onWrite = () => {}, now = Date.now }) {
   const guarded = (work) => async (args, exec) => {
-    const manager = sessionId()
-    if (typeof manager !== 'string' || manager === '' || String(exec?.agent?.session?.id) !== manager) return { ok: false, code: CODE.notManager }
-    try { return await work(args ?? {}) } catch (error) { return refusalValue(error) }
+    const sessionId = ownerOf(exec?.agent)
+    if (sessionId === undefined) return { ok: false, code: CODE.noSession }
+    try { return await work(sessionId, args ?? {}) } catch (error) { return refusalValue(error) }
   }
-  /** One change through the store; the value is `{ok, revision, ...result}`. */
-  const changing = (rule) => guarded(async (args) => {
-    const { after, result } = await store.change((board) => rule(board, args, now(), newId))
-    return { ok: true, revision: after.revision, ...result }
+  /** One change of the session's row: the rule returns `{board, filed?, ...result}`. */
+  const changing = (rule) => guarded(async (sessionId, args) => {
+    const at = now()
+    const { before, after, result } = await store.change(sessionId, (row) => {
+      const { board, filed = [], ...rest } = rule(row.board, args, at)
+      if (board === row.board && filed.length === 0) return rest
+      const reviews = pruneReviews(fileReviews(row.reviews, board, filed, { by: REVIEW_BY.tool, at, key: [board.revision, at] }), board)
+      return { row: { ...row, board, reviews }, ...rest, reviewRequested: filed.map((item) => item.taskId) }
+    })
+    const touched = after.board.tasks.filter((task) => before.board.tasks.find((old) => old.id === task.id) !== task).map((task) => task.id)
+    if (touched.length > 0) onWrite(sessionId, touched)
+    const { reviewRequested = [], ...rest } = result
+    return { ok: true, revision: after.board.revision, ...rest, ...(reviewRequested.length ? { reviewRequested } : {}) }
   })
   const tool = (name, description, parameters, execute) => defineTool({ name, description, parameters, output: { schema: JSON_OUTPUT, render }, execute })
   return [
-    tool(TOOL.read, TEXT.read, {}, guarded(async (args) => {
+    tool(TOOL.read, TEXT.read, {}, guarded(async (sessionId, args) => {
       if (Object.keys(args).length) throw refusal(CODE.invalidInput, Object.keys(args)[0])
-      const { board, auto } = store.readAuto()
-      const autoReviews = auto.reviews.filter(pendingReview).map(publicReview)
-      return { ok: true, ...viewOf(board), ...(autoReviews.length ? { autoReviews } : {}) }
+      const row = store.row(sessionId)
+      return { ok: true, ...viewOf(row.board), reviews: publicReviews(row.reviews) }
     })),
-    tool(TOOL.add, TEXT.add, { tasks: FIELD(TEXT.required + TEXT.tasks), parentId: FIELD(TEXT.parentId) }, changing(addTasks)),
+    tool(TOOL.add, TEXT.add, { tasks: FIELD(TEXT.required + TEXT.tasks), parentId: FIELD(TEXT.parentId) }, changing(addWithReviews)),
     tool(TOOL.update, TEXT.update, {
       id: FIELD(TEXT.required + TEXT.id), title: FIELD(TEXT.title), note: FIELD(TEXT.note), status: FIELD(TEXT.status), progress: FIELD(TEXT.progress),
-    }, changing(updateTask)),
-    tool(TOOL.memo, TEXT.memo, { id: FIELD(TEXT.memoId), text: FIELD(TEXT.memoText), delete: FIELD(TEXT.memoDelete) }, changing(changeMemo)),
+    }, changing(updateWithReview)),
+    tool(TOOL.memo, TEXT.memo, { id: FIELD(TEXT.memoId), text: FIELD(TEXT.memoText), delete: FIELD(TEXT.memoDelete) }, changing((board, args, at) => changeMemo(board, args, at, newId))),
     tool(TOOL.resolveReview, TEXT.review, { reviewId: FIELD(TEXT.reviewId), expectedReviewVersion: FIELD(TEXT.reviewVersion),
-      baseRevision: FIELD(TEXT.baseRevision), decision: FIELD(TEXT.decision) }, guarded(async (args) => {
-      const { after, result } = await store.change((board, auto) => resolveReview(board, auto, args, now()))
-      return { ok: true, revision: after.revision, ...result }
+      baseRevision: FIELD(TEXT.baseRevision), decision: FIELD(TEXT.decision) }, guarded(async (sessionId, args) => {
+      // The executor never approves its own work: the model may only withdraw a review.
+      const { after, result } = await store.change(sessionId, (row) => {
+        const resolved = resolveReview(row.board, row.reviews, args, { at: now(), owner: false })
+        return { row: { ...row, board: resolved.board, reviews: resolved.reviews }, reviewId: resolved.reviewId }
+      })
+      return { ok: true, revision: after.board.revision, ...result }
     })),
   ]
 }

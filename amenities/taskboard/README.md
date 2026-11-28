@@ -1,66 +1,53 @@
 # fishball-taskboard
 
-Fishball's own task board and memo pad: tasks with subtasks, status and progress, not linked to
-sessions. The user views and edits it in the right sidebar's **Task board** tab, and each save wakes
-Fishball with what changed. See [the design](<../../dsh-fishball/docs/plugins/fishball-taskboard.md>) and DESIGN §31.
-Version `1.0.0-alpha.1`, DSH `>=0.2.1-rc.5`.
+A task board and memo pad for **every DSH session**, and the **turn-end judge** that keeps a session
+working through its own board. It takes over DSH's native `/goal`. It works in any DSH; Fishball is
+optional. See [the contract](<../../dsh-fishball/docs/plugins/fishball-taskboard.md>) and the approved
+[design](<../../dsh-fishball/docs/proposals/general-taskboard/README.md>).
+Version `1.0.0-alpha.1`, DSH `>=0.2.1-rc.5` (automation verified on 0.2.2-rc.3 only; other versions run the board manual-only).
 
 ## What it does
 
-- **Tools** (manager scope only, through `fishballInstance.manager.registerSetup`, checked again against
-  the manager's session id): `taskboard_read`, `taskboard_add` (with nested `subtasks` and `parentId`),
-  `taskboard_update`, `taskboard_memo`.
-- **Storage**: one record in DSH's storage domain `fishball_taskboard`, one atomic write per change; it
-  survives restarts.
-- **Task board tab** (`client.js`): a right-sidebar tab; a draft is saved as one POST of the whole board
-  to `/api/fishball-taskboard/board`, refused `stale` if Fishball changed it meanwhile. With fishball-ui
-  on the page it reads the board as the `fishball-taskboard` topic of core's one page stream (DESIGN §34);
-  without fishball-ui it falls back to its own `/api/fishball-taskboard/events`.
-- **Wake**: a save that changes the board wakes Fishball once with what changed (`manager.notify({wake:
-  true})`), outside core's event batching.
-- **Compaction reminder**: the manager’s first model request after a successful compaction gets the
-  current memos, newest first, and an unfinished-task count. The block is capped at 4,000 characters
-  and reports any omitted memos. An empty memo pad adds no context.
-- The memo form, the statuses (todo, in_progress, blocked, done, dropped), who deletes (only the user)
-  and the limits are provisional values, PENDING the user's answer.
+- **One board per session** (domain `taskboard_sessions`): tasks with subtasks, status and progress,
+  memos, and completion reviews. A done or 100% from any write is a review only the owner confirms.
+- **Tools in every agent's scope**: `taskboard_read`, `taskboard_add`, `taskboard_update`,
+  `taskboard_memo`, `taskboard_resolve_review` (withdraw only), each on its own session's board.
+- **Task board tab** (`client.js`): the board of the session it is in, editable; the Turn-end judge
+  screen (switches, model, privacy note, pause/resume, reviews).
+- **Turn-end judge**: one tool-less judgment per eligible turn end; patches the board and may wake the
+  same session with a whitelisted continuation. Fail-closed; pauses after 3 judgments without
+  verifiable progress and on any human input, wait, error or quota.
+- **/goal takeover**: the bundle patch disables DSH's goal round driver and Goal bar; `/goal` and the
+  goal tools are shadowed in every agent.
+- **Compaction reminder**: a session's first request after a successful compaction gets its memos.
+- **Fishball** (optional): the manager's board on core's page stream; a save of it wakes Fishball; open
+  question cards count as waiting. The old Fishball board migrates only to the verified manager session.
 
 Install it on its own, or with the other amenities through the
-[`fishball-amenities`](<../fishball-amenities/README.md>) umbrella. Its routes and tab work without
-`fishball-core`; its tools, the wake and the compaction reminder need core in the same DSH (without it the
-row logs `fishball-core-missing` once). It is the only amenity with browser code (`client.js`).
+[`fishball-amenities`](<../fishball-amenities/README.md>) umbrella.
 
 ## Structure
 
 | path | what |
 |---|---|
-| `package.json`, `cordis.patch.yml` | manifest (`dsh.client` web; depends on and bundles `fishball-shared`) and the patch inserting row `fishball-taskboard` |
-| `index.js` | the row: opens the store, serves the routes, binds `fishballInstance` for the tools, the reminder and the page-stream topic |
+| `package.json`, `cordis.patch.yml` | manifest (`dsh.client` web) and the patch inserting row `fishball-taskboard` and disabling the native Goal driver and bar |
+| `index.js` | the row: store, routes, per-agent scopes, the automation, the Fishball topic |
 | `client.js` | the Task board tab (browser half) |
-| `src/board.js` | the board's pure rules: field bounds, the task tree, the four changes |
-| `src/store.js` | the storage-domain record |
-| `src/tools.js` | the four model tools |
-| `src/routes.js` | `/api/fishball-taskboard/board` (GET, POST) and `/api/fishball-taskboard/events` (SSE) |
-| `src/message.js` | the wake message after a user's save |
-| `src/reminder.js` | the compaction reminder |
-| `src/constants.js` | the row's values (the PENDING ones defined only here) |
-| `assets/` | the plugin icon |
-| `tests/` | its own tests (not shipped) |
+| `src/board.js` | the board's pure rules |
+| `src/store.js` | the per-session storage domain |
+| `src/tools.js`, `src/reviews.js` | the model tools; completion reviews |
+| `src/routes.js`, `src/message.js` | the UI routes; the Fishball wake message |
+| `src/automation.js` | the turn-end judge and continuation, with the human-first fences |
+| `src/judge-protocol.js`, `src/judge-model.js`, `src/judge-constants.js` | the closed protocol; the model port; its values |
+| `src/turns.js`, `src/progress.js` | what a turn's events prove; the no-progress counter |
+| `src/takeover.js`, `src/migration.js` | the /goal takeover and the gates; the legacy and goal imports |
+| `src/reminder.js`, `src/guide.js`, `src/constants.js` | the compaction reminder; the prompt guide; the values |
+| `assets/`, `tests/` | the icon; its own tests (not shipped) |
 
 ## Testing
 
 ```bash
-node scripts/test.mjs fishball-taskboard
-node scripts/test.mjs fishball-taskboard --file=view
-node scripts/test.mjs fishball-taskboard --against=746a18e0^ -- --test-name-pattern=TBV-B1   # the bar-fill regression rows (8 of 10 fail)
+npm test -w fishball-taskboard
 ```
 
-| entry | what it covers |
-|---|---|
-| `taskboard.test.mjs` | the row: tools, routes, wake notice, compaction reminder, persistence, the package surface (154 cases) |
-| `view.test.mjs` | the Task board tab, scripted and rendered in headless Chromium, light and dark (112 cases) |
-
-Details, the regression rows and the case-id index: [tests/README.md](<tests/README.md>). Integration:
-[`integration-page-stream`](<../../dsh-fishball/packages/integration-page-stream/README.md>) (the tab on fishball-ui's page carrier and the
-row's topic on core's page stream), [`integration-amenities`](<../../dsh-fishball/packages/integration-amenities/README.md>) (the icon
-family), [`integration-release`](<../../dsh-fishball/packages/integration-release/README.md>) (package boundaries, release folder). Rules and
-runner: [docs/testing/README.md](<../../dsh-fishball/docs/testing/README.md>).
+Rules and runner: [docs/testing/README.md](<../../dsh-fishball/docs/testing/README.md>).

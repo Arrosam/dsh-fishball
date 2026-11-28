@@ -25,11 +25,12 @@ const completed = (event) => event.type === HOST.compactionEnd && event.data?.er
 function pendingCompaction(session) {
   // If setup is recreated between compaction and the next request, recover the trigger
   // from the journal. A settled model attempt is the durable evidence of a dispatch.
+  // oxlint-disable-next-line -- the deprecated synchronous read is the only one on rc.3
   const boundary = session.snapshotEvents().findLast(event => completed(event) || HOST.settledAttempt.includes(event.type))
   return boundary && completed(boundary) ? boundary.seq : undefined
 }
 
-/** Restore the board once, on the manager's first model request after a successful compaction. */
+/** Restore the session's memos once, on its first model request after a successful compaction. */
 export function registerReminder(agentCtx, live, store) {
   let pending = pendingCompaction(live.session)
   let warned
@@ -46,9 +47,9 @@ export function registerReminder(agentCtx, live, store) {
     text: ({ signal }) => {
       if (pending === undefined || !signal || signal.aborted) return MEMO_CONTEXT.absent
       let board
-      try { board = store.read() }
+      try { board = store.row(live.session.id).board }
       catch {
-        // Quarantined board storage must not prevent the manager's model request.
+        // Quarantined board storage must not prevent the session's model request.
         if (warned !== pending) {
           warned = pending
           agentCtx.logger(NAMESPACE).warn(LOG.reminderUnavailable)

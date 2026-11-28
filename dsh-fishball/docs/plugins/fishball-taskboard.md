@@ -1,55 +1,59 @@
-# `fishball-taskboard`: Fishball's own task board and memo pad
+# `fishball-taskboard`: a task board for every session, and the turn-end judge
 
-Status: built 2026-11-21 on `feat/fishball-taskboard` (base `plugins-from-main-dsh` `165b734c`). Four
-choices the user has not answered yet are marked **PENDING**; their provisional values are the
-recommended answers, each one constant in `amenities/taskboard/src/constants.js`.
+Status: rewritten 2026-11-29 on `general-taskboard` to the approved design
+[docs/proposals/general-taskboard/](<../proposals/general-taskboard/README.md>). The earlier
+Fishball-only board (one global board, manager-only tools, opt-in auto-update) is replaced. The
+package and row keep the name `fishball-taskboard` (npm `fishball-taskboard`, folder
+`amenities/taskboard`), by the user's decision.
 
 ## 1. What it is
 
-Its own package and DSH bundle, `fishball-taskboard` (since the amenities split, 2026-11-21; before
-that a component of the `fishball-amenities` bundle), installed alone or through the
-`fishball-amenities` umbrella, beside the shelved `fishball-board`:
-- Fishball gets manager-only tools to create tasks, break a goal into subtasks, update a task's
-  status and progress, keep memos and read the board.
-- Tasks are **not linked to sessions**: no field names a session, an event or a turn.
-- The user views and edits the board in the UI at any time. Each save that changes the board wakes
-  Fishball with one message describing what the user changed.
-- The board lives in DSH's storage domain (`fishball_taskboard`), so it survives restarts.
-- After successful compaction, Fishball's next model request gets the current memo pad and an
-  unfinished-task count. An empty memo pad adds no context.
+A DSH plugin that works in **any** DSH, for **every** session, and needs no Fishball:
+- **One private board per session** (tasks with subtasks, status and progress; memos; pending
+  completion reviews), keyed by the DSH session id. A fork or a subagent is another session, with
+  its own empty board.
+- Every agent gets the board tools for its own session, a short prompt guide, and its memos back
+  after a compaction.
+- The user views and edits a session's board in that session's **Task board** tab.
+- **The turn-end judge** (the "upgraded /goal"): at each eligible turn end, one tool-less request to
+  the judge model both patches the board and decides whether to wake the same session with one
+  whitelisted continuation (§8). It is **on by default**, globally and per session.
+- It **takes over DSH's native /goal** (§9).
+- Fishball is optional: when `fishballInstance` is present, its manager session's own board is on
+  core's page stream, a save of that board wakes Fishball with what changed, and its open question
+  cards count as waiting on the human (§10).
 
-### Why a sibling of `fishball-board`, not built on it
-
-`fishball-board` (shelved, `amenities/board`) is session-centred: a card waits on `ses:<targetId>:<sessionId>`, links to
-`ses:`/`ev:`/`bd_` references and keeps an append-only archive. Its panel is read-only by the
-user's decision (board Q3 A) and its cards are flat, with no subtasks or progress. The taskboard
-needs the opposite on each point: no session links, user editing, a task tree, progress, memos and a
-compaction reminder. Building on the board would change a shelved package's frozen contract, and a
-later unshelving of the board would then carry taskboard behaviour. So the taskboard is its own
-package (`amenities/taskboard`), whose browser half is its own `dsh.client`. It shares only
-the generic `followInstance` / `reportCoreMissing` with the board, through `fishball-shared`'s
-`instance-follower` (moved there unchanged from the board's `src/instance.js` at the split).
+The amenities rule holds: the package depends on its environment (DSH; Fishball only through an
+optional `ctx.get('fishballInstance')` lookup) and on no other amenity. It no longer uses
+`fishball-shared`.
 
 ## 2. Data
 
-One document, the domain's global value, so every change is one atomic write:
+Storage domain `taskboard_sessions` (v1), table `boards`, one row per session id:
 
 ```
-{ revision: number,      // +1 per committed change; 0 for a new board
-  tasks: Task[],         // display order
-  memos: Memo[] }
-Task = { id: 't_<uuid>', parentId: string | null, title, note,
-         status: 'todo' | 'in_progress' | 'blocked' | 'done' | 'dropped',
-         progress: integer 0–100, createdAt, updatedAt }       // times: epoch ms
-Memo = { id: 'm_<uuid>', text, createdAt, updatedAt }
+{ board:   { revision, tasks: Task[], memos: Memo[] },       // as before, per session
+  reviews: Review[],                                          // pending completion reviews
+  control: { enabled, route: 'follow' | {provider, model},   // the session's switch and judge route
+             pause: null | {reason, at},                      // latched until an explicit resume
+             generation, stall, highWater, credited,          // fences and the progress counter
+             intent: null | {state, taskId, …}, last },        // the one continuation; the last judgment
+  receipts: [{turnKey, state, at}],                           // the last 64 judged turn ends
+  imports:  ['goal:<goalId>', …] }                            // native goals already imported
+Task   = { id: 't_<uuid>', parentId, title, note, status: 'todo'|'in_progress'|'blocked'|'done'|'dropped',
+           progress: 0–100, createdAt, updatedAt }
+Memo   = { id: 'm_<uuid>', text, createdAt, updatedAt }
+Review = { reviewId, reviewVersion, taskId, proposedBy: 'tool'|'judge'|'legacy',
+           suggestion: {status?: 'done', progress?: 100}, evidence?, createdAt }
 ```
 
-- **Unfinished** = `todo`, `in_progress` or `blocked`. **PENDING (statuses)**: the user may prefer
-  `todo`, `in_progress`, `done`.
-- **Memo pad** = a list of memos. **PENDING (memo)**: the user may prefer one free-text pad.
-- Progress is independent of status, and a parent's status or progress is never derived from its
-  subtasks: no such rule was given.
-- A new task is `todo`, progress 0, note `''`, unless the caller gives them.
+The domain's global value is `{enabled, legacy}`: the global switch and the legacy-import stamp.
+A session that never changed has no row: it reads as an empty board with the defaults. Every change
+runs through one queue (a change starts from the previous commit); a write with an unknown outcome
+stops all further writes until a restart re-reads.
+
+**Unfinished** = `todo`, `in_progress`, `blocked`. **Actionable** (what a continuation may
+target) = `todo`, `in_progress`: a blocked task is not work to continue (the user, 2026-11-28).
 
 **Limits** (**PENDING (limits)**), in Unicode code points after trimming; every check refuses,
 nothing is clamped or cut. The limits bound writes only: loading checks the stored board's
@@ -66,88 +70,63 @@ existing board unreadable:
 | depth (top level = 1) | ≤ 5 |
 | progress | integer 0–100 |
 
-## 3. Fishball's tools
+## 3. The tools
 
-Registered only in the manager's scope (X2 `manager.registerSetup('fishball-taskboard', …)`), and
-checked again at run time: the caller's `exec.agent.session.id` must be `manager.sessionId()`,
-else `{ok: false, code: 'not-manager'}`. A refusal is always the returned value
-`{ok: false, code, field?}`; the tools never throw. One exception is DSH's: arguments that are not
-a JSON object at all are refused by DSH's own tool registry (`ToolArgsError`) before the tool runs.
-No field is marked required in the schema (each description says "Required."), so a missing
-`tasks` or `id` gets the typed `invalid-input` refusal with that field.
+Registered in **every agent's own scope** (on `agent/created`, and for agents already live when the
+row starts). Each call resolves the board of `exec.agent.session.id` and refuses
+`{ok: false, code: 'no-session'}` unless that agent is still the registry's current agent for its
+session. A refusal is the returned value `{ok: false, code, field?}`; the tools never throw (DSH's own
+registry still refuses arguments that are not a JSON object).
 
 | Tool | Parameters | Success value |
 |---|---|---|
-| `taskboard_read` | none | `{ok: true, revision, unfinished, tasks, memos}` |
-| `taskboard_add` | `tasks` (required, 1+ items): `{title, note?, status?, progress?, subtasks?}`, `subtasks` the same shape, recursively; `parentId?` an existing task to add under | `{ok: true, revision, created: [{id, parentId, title}]}`, depth-first in item order |
-| `taskboard_update` | `id` (required) and at least one of `title`, `note`, `status`, `progress` | `{ok: true, revision, task}` |
-| `taskboard_memo` | no `id`: add (`text` required); `id` + `text`: replace the text; `id` + `delete: true`: delete | `{ok: true, revision, memo}` or `{ok: true, revision, deleted: id}` |
+| `taskboard_read` | none | `{ok: true, revision, unfinished, tasks, memos, reviews}` |
+| `taskboard_add` | `tasks` (1+ items `{title, note?, status?, progress?, subtasks?}`), `parentId?` | `{ok: true, revision, created: [{id, parentId, title}], reviewRequested?}` |
+| `taskboard_update` | `id` and at least one of `title`, `note`, `status`, `progress` | `{ok: true, revision, task, reviewRequested?}` |
+| `taskboard_memo` | no `id`: add; `id` + `text`: replace; `id` + `delete: true`: delete | `{ok: true, revision, memo}` / `{…, deleted}` |
+| `taskboard_resolve_review` | `{reviewId, expectedReviewVersion, baseRevision, decision: 'reject'}` | `{ok: true, revision, reviewId}` |
 
-- `taskboard_add` is how Fishball breaks a goal down: `parentId` = the goal, `tasks` = its
-  subtasks. One call is one write: one invalid item refuses the whole call and changes nothing.
-- An update that changes nothing commits nothing and keeps the revision.
-- **PENDING (delete)**: Fishball cannot delete a task (it can set `dropped`); only the user deletes,
-  in the UI, and deleting a task deletes its subtasks.
-- Codes: `not-manager`; `invalid-input`; `not-found`; `limit-reached`; `board-unavailable`
-  (storage failed). `field` is the path of what failed: `tasks[0].subtasks[1].progress`, an unknown
-  key such as `colour` or `tasks[0].colour`, `parentId` / `id` for `not-found`, `depth`, `tasks` or
-  `memos` for `limit-reached`, and `title|note|status|progress` for an update naming no field.
-- Titles, notes and memo texts are stored trimmed.
+- **No entrance completes a task by itself.** A `done` status or 100% progress from `taskboard_add`
+  (nested items included) or `taskboard_update` is not written: the task gets a pending review
+  (`reviewRequested: [taskId]`), and the rest of the write is applied (an added task starts `todo`/0).
+  Only the board's owner confirms a review, in the UI (§4). The model can withdraw one (`reject`);
+  a model `confirm` is refused `self-review`. A review whose task changed since it was filed cannot
+  be confirmed (`stale`); reviews of a task that is gone or closed are dropped.
+- Codes: `no-session`, `invalid-input`, `not-found`, `limit-reached`, `stale`, `self-review`,
+  `board-unavailable`. Field paths as before (`tasks[0].subtasks[1].progress`, `depth`, …).
+- The model cannot delete a task (it can set `dropped`); only the user deletes, in the UI.
 
 ## 3a. The prompt guide
 
-The same X2 setup registers one section in the manager's system prompt (name
-`fishball-taskboard`, order `DEPLOYMENT_PERSONA_PREFIX` + 2: right after the persona and core's
-private-skills section). The user asked for it (2026-11-22) because Fishball often forgot to keep
-the board current. Its text:
-
-```
-**Task board.** Keep your task board up to date.
-- When the user gives you a new task, add it with taskboard_add right away. Break multi-part work into subtasks.
-- Whenever a task or subtask makes progress or finishes, update its status and progress with taskboard_update right away, in the same turn.
-- When a session you manage finishes work, update the matching task before or together with reporting to the user.
-- Never leave finished work in todo or in_progress.
-```
-
-Without core there is no manager setup, so there is no section either (§7).
+One section in every agent's system prompt (name `fishball-taskboard`, order
+`DEPLOYMENT_PERSONA_PREFIX` + 2). The user asked for it (2026-11-22). Its text is `GUIDE_TEXT` in
+`src/guide.js`: keep the session's board current, split multi-part work, update progress in the same
+turn, done/100% files a review, and a `taskboard-continuation` message is not from the user.
 
 ## 4. The UI
 
-A **right sidebar tab** "Task board" (kind `fishball-taskboard`), opened from a checklist header
-action in the conversation header and from the right sidebar's guide page.
+The **Task board** tab (kind `fishball-taskboard`) is session-scoped: it shows the board of the
+session it is mounted in (the slot's `sessionId`), and every request carries `?session=<id>`. The
+view and edit modes are unchanged (summary, open rows, condensed closed tasks, Completed group,
+memos; Edit/Save/Cancel with stale protection), plus an **Awaiting review** tag on a task with a
+pending review (`data-fishball-review`). A **Turn-end judge** screen (button on the board) holds the
+switches, the model, the privacy note, the mode, the pause and Resume, the stall count, the
+continuation, the last judgment and the pending reviews with Confirm / Reject.
 
-The tab follows the board live (SSE) and shows the task tree, the memos and the unfinished count.
-The view (redesign, the user, 2026-11-22):
-- **Summary.** A count chip for each status present, and an overall bar: done tasks out of every
-  task that is not dropped, at every depth.
-- **Open tasks** (todo, in progress, blocked) are full rows: title, status chip, slim bar with its
-  percentage, and a muted note. A note over 120 code points, or with a line break, is clamped
-  behind Show more. The bar is the Fishball accent: magenta #EC0A6E, or DSH's accent under the
-  DeepSeek brand. A blocked task's bar is DSH's warning colour.
-- **Closed tasks never show a bar.** A closed task whose whole subtree is closed is *condensed*
-  ("condensing, not folding") into one line with its title and status. Done glows green; dropped
-  is grey. Its subtasks fold into it, and clicking the line reveals its note and direct children.
-  A closed parent with an open subtask stays a full row (no bar), with its subtasks listed.
-- **Completed group.** Top-level condensed tasks sit in a "Completed (n)" group, collapsed by default.
-- **Subtasks** hang off their parent on a connector line and can be collapsed.
-- **View state.** The open or closed state of each disclosure is view state only: never saved,
-  and reset when the tab remounts.
-- **Memos** are accent-edged cards.
+### Routes (DSH `connection.fetch`: owner-only, same-origin; every one takes `?session=<id>`)
 
-Edit mode lists every task flat in tree order, unchanged. The tab stays mounted while hidden (`keepMounted`), so a draft
-survives hiding the column, switching sessions or docking. **Edit** opens a draft: every field is
-editable; the user can add tasks, add a subtask under any task, delete a task (with its subtasks),
-and add, edit or delete memos. **Save** commits the draft, **Cancel** drops it; a refused save names the item and marks its row. While a draft is open,
-Fishball's changes are not mixed into it: a banner says the board changed meanwhile, and a save is
-refused as stale with the draft kept, so nothing typed is lost; **Reload** drops the draft.
-
-### Routes (DSH `connection.fetch`: owner-only, same-origin)
+A malformed id answers 400 `invalid-input`; an id that is not live, has no row and has no durable log
+answers 404 `no-session`.
 
 | Route | Answer |
 |---|---|
-| `GET /api/fishball-taskboard/board` | 200 the document plus `unfinished`; 503 `{ok: false, code: 'board-unavailable'}` |
-| `GET /api/fishball-taskboard/events` | SSE; each frame is the GET body: one at once, then one per committed change |
-| `POST /api/fishball-taskboard/board` | body `{baseRevision, tasks, memos}`, the complete wanted board. 200 `{ok: true, revision, changed, notified}`; 400 `{ok: false, code: 'invalid-input', field?}`; 409 `{ok: false, code: 'stale', revision}`; 503 `{ok: false, code: 'board-unavailable'}` |
+| `GET /api/fishball-taskboard/board` | `{ok, sessionId, revision, unfinished, tasks, memos, reviews, judgeVersion}` |
+| `POST /api/fishball-taskboard/board` | body `{baseRevision, tasks, memos}` as before; `{ok, revision, changed, notified}`; 409 `stale` with `revision` |
+| `GET /api/fishball-taskboard/events` | SSE: board frames as GET; `event: judge` `{sessionId, version}` when the judge view changes |
+| `POST /api/fishball-taskboard/review` | `{reviewId, expectedReviewVersion, baseRevision, decision: 'confirm'|'reject'}` (the owner's decision); 409 `stale` |
+| `GET /api/fishball-taskboard/judge` | `{global:{enabled}, session:{enabled, route}, models, mode, gates, pause, stall:{count, limit}, intent, last}` |
+| `POST /api/fishball-taskboard/judge/settings` | exactly one of `{global: bool}`, `{enabled: bool}`, `{route: 'follow'|{provider, model}}` |
+| `POST /api/fishball-taskboard/judge/resume` | `{}`: clears the latched pause and the stall count |
 
 POST: items are complete (tasks `{id, parentId, title, note, status, progress}`, memos `{id, text}`;
 `createdAt`/`updatedAt` may be sent and are ignored). An id the board has is an edit of that item; an unknown id is a new item and must match
@@ -156,13 +135,14 @@ task's `parentId` must name a task of the body (or be `null`), with no cycle. Cl
 `createdAt`/`updatedAt` are ignored. A change of order alone is a change. Errors: 400 `invalid-input` or `limit-reached` with the same
 `field` paths as the tools (`tasks[2].title`, `tasks[1].id` for a duplicate or malformed new id,
 `memos[0].text`, `baseRevision`); unparsable JSON is 400 `invalid-input` with no field. A body equal to the board commits nothing: `changed: false`,
-`notified: false`, and Fishball is not woken.
+`notified: false`, and nobody is told.
 
-## 5. Waking Fishball after a user save
+## 5. Telling Fishball after a user save
 
-After a committed save the row calls `manager.notify({pluginId: 'fishball-taskboard', dedupeKey:
-'fishball-taskboard:user-edit:<uuid>', text, wake: true})`. The text is one heading line, then one
-line per change:
+Only for the Fishball manager's own board, while a compatible core is bound: after a committed save
+the row calls `manager.notify({pluginId: 'fishball-taskboard', dedupeKey:
+'fishball-taskboard:user-edit:<uuid>', text, wake: true})`, with the text below. Any other session's
+save is only saved (`notified: false`, the tab says "Saved.").
 
 ```
 The user edited your task board in the UI (revision 7):
@@ -198,7 +178,9 @@ answers `notified: false`; the tab then says Fishball was not told.
 
 ## 6. The compaction reminder
 
-The row's X2 setup watches successful `compaction/end` events for the manager's session only.
+Per session, in each agent's own scope; otherwise as before:
+
+The row's X2 setup watches successful `compaction/end` events for that agent's own session.
 DSH refreshes the scoped runtime-context contribution at model request admission, after automatic
 compaction can run. It reads the current board, and dispatch clears the pending trigger. It never
 wakes the manager or puts memos in the system prompt. DSH may keep the now-superseded snapshot in
@@ -210,51 +192,115 @@ first. DSH escapes its reserved runtime-context closing delimiter in the model-f
 The memo section’s 4,000 Unicode character budget includes its framing and the unfinished-task count
 (with a `taskboard_read` pointer). Only whole memos fit; the block reports how many were omitted.
 An empty memo pad contributes nothing, even with unfinished tasks. This is on by default and has no
-UI setting; the existing settings screen is specific to auto-update.
+UI setting.
 
-## 7. Without core
+## 7. Without Fishball
 
-As the board (R-FB-06): with no compatible `fishballInstance` (`apiVersion` 2) the row registers no
-tools and logs one `fishball-core-missing` line at app ready. Its routes still serve the board, so
-the user can see and edit it; a save then answers `notified: false`.
+Everything above works without Fishball. Nothing is logged about a missing core.
 
-## 8. Auto-update
+## 8. The turn-end judge
 
-The board owner can select **Off**, **Host model (default)**, or a specific model under Task board
-→ Auto-update settings. With no saved choice, auto-update uses the host DSH's current default model:
-the current verified turn record carries final text but not the source session's model. Saved Off and
-specific model choices are preserved. This setting neither changes a session's model nor starts a
-work session. The chosen provider receives the certified final text and the whole task tree
-(including closed and unrelated rows: ID, parent ID, title, status, progress and note). The board
-sends no memo, history, attachment or tool result. Task notes and final text can contain sensitive data.
+The design is [goal-continuation.md](<../proposals/general-taskboard/goal-continuation.md>) and
+[host-contract.md](<../proposals/general-taskboard/host-contract.md>); this section says what the
+code does.
 
-- Only new, ordinary managed work started using native connector MCP can be certified on the same
-  live connector. Existing/restored sessions and arbitrary handovers still report normally, but
-  cannot authorize auto-update. Final text attached to the legacy field is not input to this feature.
-- The model sees no tools. At most one attempt runs at a time per board of 1–20 rows, with at most six
-  sent attempts per rolling hour, 30 seconds and no retries. A local byte bound limits the request;
-  when usage is reported, the input/output limits are 8,192 / 1,024 tokens. Only explicitly supported
-  standalone facts can change a task; unsupported wording is skipped.
-- A batch commits at one revision. It changes only evidenced open status, nondecreasing progress,
-  or an appended note fragment. A completion proposal remains pending review; a review-only batch
-  does not wake Fishball. Each actual batch sends at most one notice with each task's stored progress
-  and direct parent's stored progress (no rollup). Accepted delivery does not mean Fishball read it.
-- Manager-only `taskboard_read({})` returns optional `autoReviews` when pending. Use
-  `taskboard_resolve_review({reviewId,expectedReviewVersion,baseRevision,decision})` with `"reject"`
-  or `{confirm:["status","progress","noteAppend"]}` listing only independently verified fields
-  from the suggestion. A fresh reject may discard stale evidence without touching the board.
-- The owner can inspect and undo an unchanged latest batch in history. Undo never crosses any
-  unrelated board edit. Completed batch history expires after 30 days; unresolved reviews and
-  unconfirmed notices are retained. Archived unknown notices are not marked sent or retried.
-- The picker uses registered providers and their model catalogs from the DSH hosting the board.
-  A text route must prepare successfully. The board requests at most 1,024 output tokens and turns
-  reasoning off when the model supports that setting. On DSH 0.2.2-rc.3, the host's adapter may add
-  its usual request metadata (such as installed-plugin inventory); this does not pause auto-update.
-  A specific saved model is never silently replaced if it becomes unavailable.
+**When.** On every `turn/end` of a live root session's own turn (not a subagent session, not the
+inherited fork prefix), if: automation is available (both launch gates, §9), the global and the
+session switch are on, the board is not paused, and storage can write. Otherwise nothing is sent
+(`last` says why for a paused board and the skips below; an off switch records nothing). It runs on
+empty and all-closed boards and on the final turn too. Opening the panel, installing, adding a task
+or resuming triggers no judgment.
 
-The private v2 storage envelope keeps the old board document and automation records in one atomic
-value. A compatible v1 board opens without writing. A first write upgrades it; switching the model
-off does not downgrade the format. Before a downgrade stop writes, back up the full private domain,
-export and validate the v1 board, and explicitly restore it with version 1. Never open a v2 domain
-with a v1-only binary and assume that an empty board is recoverable. If a storage write reports an
-uncertain outcome, further writes pause until a restart reconciles the durable domain.
+**Skips (no call):** no final text (an interrupted, tool-ended or empty final message, max-tokens),
+more input already queued (`busy`: the next turn's end is judged), the route unknown or not
+callable (`route-unknown`, `model-unavailable`, `input-budget`), a duplicate turn key.
+**Stops (a latched pause, no call):** the user's Stop (`interrupt`); a turn error (`error`) or a
+quota / rate-limit failure (`quota`); a pending native question or permission in the session's log,
+or an open Fishball question card for the manager (`waiting`).
+
+**The request.** The turn's one receipt is reserved durably first (a restart never sends twice). Then
+one tool-less request, without session identity, through DSH's own LLM service (no agent loop, no
+retry; output ≤ 1,024 tokens, input ≤ 8,192 by a byte bound, 30 s). Route: the provider/model of
+the turn's final assistant message (default `follow`), or the user's pinned route; never another
+model. Content: the fixed protocol prompt and `{version: 1, turnKey, baseRevision, finalText,
+tasks}` with the **whole** task tree (closed and unrelated tasks and notes included, parents
+before children, a `pendingReview` flag). Not sent: memos, history, reasoning, tool output,
+attachments, other sessions.
+
+**The response** must be one JSON object with exactly `{version, turnKey, baseRevision, patch,
+decision, reason, targetTaskId, continuationText}`, echoing version, key and revision. Checked
+locally (`src/judge-protocol.js`); anything else (a fence, prose, a duplicate key, an unknown or
+missing field, a stale revision, a row on an unknown or closed task or twice on one task, more than
+20 rows, an `evidenceQuote` that is not an exact substring of the final text, a `progress` that the
+quote does not state as `N%`, a `noteAppend` outside the quote, a `receiptId` the host did not
+record for this turn, a target that is not actionable after the patch or is under review, a
+continuation text other than the two whitelisted sentences, a stop with a target or text, a
+reason that does not belong to the decision) rejects the **whole** response: no write, no wake,
+no retry (`last.outcome: 'rejected'`).
+
+**Accepting** is one store commit: the patch rows (done/100% become reviews, `proposedBy: 'judge'`),
+the progress count, the decision and the one continuation intent. `stop / wait-human` latches
+`wait-human`.
+
+**No-progress pause.** Each accepted judgment (human turn, board turn, final stop) is one count. It
+resets only when a task actionable at the turn's start got a committed net forward move this turn
+(todo → in progress, or progress above its high-water mark; by this turn's own tool or this
+judgment's patch) **and** the turn has a successful call of a non-board tool (its own receipt,
+credited once). A title/note change, a review request, a new task or the user's edit never resets
+it. The third count in a row latches `stall` even if the decision was continue. No total cap.
+
+**The continuation.** An accepted continue, when the session is idle with nothing queued, sends one
+`followup` with source `{kind: 'taskboard-continuation', taskId, turnKey}` and the text
+"<whitelisted sentence>\n<taskId>". Human first:
+1. A human message queued or inserted while the continuation waits withdraws it (by its own id) and
+   latches `human`; one inserted while a judgment is in flight latches `human` and the result is
+   discarded (the generation moved).
+2. At `agent/pre-step` the continuation is kept only while its reservation is live and valid
+   (generation, revision, target actionable, switches on, nothing human claimed or queued).
+   Otherwise it is stripped from the step, and every other claimed message runs as it would have.
+3. An always-empty required prompt context, evaluated by `refreshContext` after `prepareRequest`
+   and right before the step's input is written, checks again: a human message that arrived in that
+   window stops the step (`cancel(hook, {keepInbox: true})`), hands the step's other claimed input
+   back in order, and sends one empty wake marker of the board's own (stripped at the next claim) so
+   the loop starts the next turn, which claims the human message. The continuation never reaches
+   history in that case.
+An explicit **Resume** clears the latch and the count; the next normal turn end is the next
+judgment. Nothing is replayed.
+
+**Privacy note** (the settings, verbatim): "When on, at each eligible turn end this sends this
+turn's final reply and this session's complete task tree — including closed tasks, tasks unrelated
+to this turn, and task notes — to the judge model. It does not send separate memos, conversation
+history, attachments, reasoning or tool output. … Each judgment is a separate model call and costs
+usage even when it does not wake the session."
+
+## 9. Taking over /goal, and the launch gates
+
+[goal-takeover.md](<../proposals/general-taskboard/goal-takeover.md>). On DSH 0.2.2-rc.3:
+- The bundle patch disables `goal-round-driver` (the only native component that wakes a session for a
+  goal) and `ui-goal` (the Web Goal bar). The umbrella's patch repeats both.
+- `/goal` and the goal tools are mounted inside agent presets (one config value per preset, not
+  addressable row by row), so in every agent's own scope the row shadows `/goal` with a stand-in
+  that points to the task board, denies `get_goal`/`create_goal`/`update_goal`, and blanks their
+  `tool:goal` guidance.
+- The `goal` service stays: preset rows inject it, and removing it would refuse every new agent.
+  Its owner RPC writes (`goals/create`, …) therefore remain possible, but nothing can run them.
+- A live session's active, paused or blocked native goal is imported once (by goal id) as one task
+  and latches `goal-import`; a complete goal stays native history.
+
+**Gates.** `gates.goal` holds when the loader shows both native rows disabled and every agent
+resolves `/goal` to the stand-in and no goal tool. `gates.humanFirst` holds on the agent loop
+version whose admission order the fences were verified against (`0.2.2-rc.3`). If either fails,
+`mode: 'manual'`: no judgment and no wake; the board, tools and UI work as usual, and the panel
+lists what is missing.
+
+## 10. Fishball, and the legacy board
+
+- Core's page stream topic `fishball-taskboard` carries the **manager session's** board: frames
+  `{sessionId, board, judgeVersion}`. The tab uses it only when the frame names its own session;
+  otherwise it opens the row's own `/events?session=`.
+- **Migration.** The old global board (domain `fishball_taskboard`, v1 board or v2 `{board, auto}`)
+  is imported once into the session named by core's record `<home>/fishball/chat.json`, only when
+  that session's durable log is read cold and names the same id, and only into an empty board.
+  Pending old reviews become reviews (`proposedBy: 'legacy'`); old automation settings are not
+  carried over. Otherwise nothing is imported and the old data is left untouched (`legacy.state:
+  'quarantined'` with the reason). The old domain is never written.

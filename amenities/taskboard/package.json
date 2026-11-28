@@ -4,7 +4,7 @@
     "test": "node ../../dsh-fishball/scripts/test.mjs fishball-taskboard"
   },
   "version": "1.0.0-alpha.1",
-  "description": "Fishball's own task board and memo pad: tasks with subtasks, status and progress, editable by the user in the right sidebar's Task board tab. Its tools need fishball-core in the same DSH.",
+  "description": "A task board and memo pad for every DSH session, plus a turn-end judge that keeps a session working through its own board (it takes over /goal). Works in any DSH; Fishball is optional.",
   "icon": "./assets/fishball-taskboard-icon.svg",
   "license": "MIT",
   "repository": {
@@ -35,17 +35,11 @@
     "node": ">=22.14",
     "dsh": ">=0.2.1-rc.5"
   },
-  "//dependencies": "fishball-shared carries instance-follower, the one binding to fishballInstance that every Fishball amenity uses (it was board/src/instance.js inside fishball-amenities before the split). It is bundled, as fishball-core bundles it, so the tarball installs with no registry fetch for it.",
-  "dependencies": {
-    "fishball-shared": "1.0.0-alpha.1"
-  },
-  "bundleDependencies": [
-    "fishball-shared"
-  ],
   "devDependencies": {
     "fishball-test-helpers": "1.0.0-alpha.1"
   },
   "peerDependencies": {
+    "@deepseek-ai/dsh-commands": "*",
     "@deepseek-ai/dsh-llm": "*",
     "@deepseek-ai/dsh-storage-domain": "*",
     "@deepseek-ai/dsh-tools": "*"

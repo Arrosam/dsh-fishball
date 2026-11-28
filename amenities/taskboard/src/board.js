@@ -5,9 +5,9 @@
  * commits nothing for a no-op. A refusal throws `{code, field?}`; nothing here touches storage, a
  * clock or randomness: `at` (epoch ms) and `newId(prefix)` come from the caller.
  *
- * Tasks are not linked to sessions (the user's requirement): no field names a session or an event.
+ * A board belongs to one session (its store row's key); no task field names a session or an event.
  */
-import { CODE, ID, LIMITS, OPEN_STATUSES, STATUS, STORE, TASK_DEFAULTS } from './constants.js'
+import { ACTIONABLE_STATUSES, CODE, ID, LIMITS, OPEN_STATUSES, STATUS, STORE, TASK_DEFAULTS } from './constants.js'
 
 const FIELD = Object.freeze({
   task: Object.freeze(['id', 'parentId', 'title', 'note', 'status', 'progress', 'createdAt', 'updatedAt']),
@@ -29,13 +29,13 @@ export const emptyBoard = () => ({ revision: STORE.emptyRevision, tasks: [], mem
 export const refusal = (code, field, cause) => Object.assign(new Error(code, { cause }), { code, ...(field === undefined ? {} : { field }) })
 const refuse = (code, field) => { throw refusal(code, field) }
 
-const isRecord = (value) => value !== null && typeof value === 'object' && !Array.isArray(value)
 const onlyKeys = (record, keys, field) => {
   const extra = Object.keys(record).find((key) => !keys.includes(key))
   if (extra !== undefined) refuse(CODE.invalidInput, field ? field + '.' + extra : extra)
 }
 // Bounds count Unicode code points, as the board's do (board R1), not UTF-16 units.
 export const codePoints = (text) => [...text].length
+export const isRecord = (value) => value !== null && typeof value === 'object' && !Array.isArray(value)
 
 function text(value, bounds, field) {
   if (typeof value !== 'string') refuse(CODE.invalidInput, field)
@@ -61,6 +61,10 @@ const TASK_FIELD = Object.freeze({
 })
 
 export const isUnfinished = (task) => OPEN_STATUSES.includes(task.status)
+/** Work a continuation may target: todo or in progress, never blocked or closed. */
+export const isActionable = (task) => ACTIONABLE_STATUSES.includes(task.status)
+/** A done or 100% value: no write entrance may set it directly; it becomes a completion review. */
+export const reportsCompletion = ({ status, progress }) => status === STATUS.done || progress === LIMITS.progress.max
 export const unfinishedCount = (board) => board.tasks.filter(isUnfinished).length
 /** What Fishball's read and the UI's routes show: the document plus its unfinished count (§3, §4). */
 export const viewOf = (board) => ({ revision: board.revision, unfinished: unfinishedCount(board), tasks: board.tasks, memos: board.memos })

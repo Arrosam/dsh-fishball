@@ -1,7 +1,21 @@
 # fishball-taskboard's own row (docs/plugins/fishball-taskboard.md), used when this package is
-# installed on its own (the fishball-amenities umbrella's patch inserts the same row: change both
-# together). The row names the package, so its browser half is this package's own dsh.client.
+# installed on its own (the fishball-amenities umbrella's patch inserts the same row and the same
+# Goal overrides: change both together). The row names the package, so its browser half is this
+# package's own dsh.client.
 - insert:
     - id: fishball-taskboard
       name: 'fishball-taskboard'
       config: {}
+
+# The task board takes over DSH's native /goal (docs/proposals/general-taskboard/goal-takeover.md):
+# the native round driver (the only thing that wakes a session for a goal) and the Web Goal bar
+# are turned off. The goal service stays, because preset rows inject it; /goal and the goal tools
+# inside presets are shadowed in each agent's scope by the row itself. A name mismatch or a
+# missing id only warns, and the row then reports the gate as not met and stays manual.
+- id: goal-round-driver
+  name: '@deepseek-ai/dsh-goal-round-driver'
+  disabled: true
+
+- id: ui-goal
+  name: '@deepseek-ai/dsh-client-ui-goal'
+  disabled: true
