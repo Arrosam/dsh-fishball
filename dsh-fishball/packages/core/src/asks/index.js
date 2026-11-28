@@ -41,7 +41,6 @@
  */
 import { SEAM_TARGETS } from 'fishball-shared/ui-seam'
 import { APPROVAL, LINK, MCP, TARGETS } from '../../contracts/constants.js'
-import { FACADE } from '../bridge/constants.js'
 import { tupleOfHandle } from '../targets/keys.js'
 import { emitIsolated, subscribe } from '../link/listeners.js'
 import { codeOf } from '../events/diagnostics.js'
@@ -125,8 +124,11 @@ function keyedSerial() {
  *   is not current), and whether that epoch is current
  * @param {object} options.table the card KvTable, from `openAskCards`
  * @param {{warn: Function}} [options.logger] the background log
+ * @param {<T>(task: () => Promise<T>, sources: object[]) => Promise<T>} [options.batch] runs a polled
+ *   page's intake and a turn end's handoffs as one arrival batch of their target epochs (`sources`),
+ *   so their new rows get one Fishball notice (notices.js)
  */
-export function createAsks({ targets, table, logger }) {
+export function createAsks({ targets, table, logger, batch = (task) => task() }) {
   if (typeof targets?.callTool !== 'function' || typeof targets?.live !== 'function') throw new TypeError(ASK_MISUSE.targets)
   const listeners = new Set()
   const list = () => Object.freeze(store.cards().map(cardOf))
@@ -138,20 +140,13 @@ export function createAsks({ targets, table, logger }) {
   let intake = Promise.resolve()
   let closed = false
 
-  async function notify(source) {
-    try {
-      await targets.callTool(source, FACADE.notifyTool, { message: ASKS.automaticNotice, important: true })
-    } catch (error) { logger?.warn(ASK_LOG.noticeFailed, codeOf(error)) }
-  }
-
   /** Apply a card-able offer or one of its lifecycle events. */
   async function takeOne(event, source) {
     if (isHandoff(event)) {
       const record = store.byOffer(source, event.correlationId)
       if (record?.autoEscalatePermissions === true && record.state === CARD_STATE.open && targets.live(source)) {
-        const filed = await store.file(record.key, record.offerId, true)
-        // The same atomic filing transition serves ask_user. Replays never send another notice.
-        if (filed !== undefined) void notify(filed.source)
+        // Its panel row is announced with every other new row (notices.js).
+        await store.file(record.key, record.offerId, true)
       }
     } else if (ASKS.eventTypes.includes(event?.type)) {
       const record = recordOf(event, source)
@@ -177,7 +172,7 @@ export function createAsks({ targets, table, logger }) {
     const events = [...result.events]
     // Each event's failure is its own: a later settlement in the same page must still close its
     // card, because an acked page is never polled again.
-    const page = intake.then(async () => {
+    const page = intake.then(() => batch(async () => {
       const failed = []
       const epoch = epochKey(source)
       const blocked = failedIntake.get(epoch) ?? new Set()
@@ -197,7 +192,7 @@ export function createAsks({ targets, table, logger }) {
       if (blocked.size === 0) failedIntake.delete(epoch)
       else failedIntake.set(epoch, blocked)
       return Object.freeze(failed)
-    })
+    }, [source]))
     intake = page.then(() => undefined)
     return page
   }
@@ -381,7 +376,7 @@ export function createAsks({ targets, table, logger }) {
   /**
    * The handoff call of an undecided record: a permission's `escalate` (the connector's correlated
    * notice then files the card), or a managed question's `toUser`, which sends no notice, so its
-   * acceptance files the row here (MANAGED_CARD; no action notice, the user's answer).
+   * acceptance files the row here (MANAGED_CARD). Either row is announced by notices.js.
    */
   async function handOff(record) {
     if (!isManaged(record)) {
@@ -410,6 +405,12 @@ export function createAsks({ targets, table, logger }) {
    * permissions, and every managed question and plan review (the user, 2026-11-28: as permissions).
    */
   async function escalatePending(refs) {
+    // The batch starts once earlier pages are taken, so it holds the handoffs only, not the intake queue.
+    await intake
+    return batch(() => handOffAll(refs), refs.map(({ source }) => source))
+  }
+
+  async function handOffAll(refs) {
     await intake
     for (const { source, eventId } of refs) {
       if (closed || !targets.live(source)) continue

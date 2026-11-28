@@ -12,6 +12,7 @@ entry [../asks.test.mjs](<../asks.test.mjs>).
 | [cases.mjs](<cases.mjs>) | ASK-UC-01…03, -05…08, ASK-EP-01…07, ASK-BVA-01…03, ASK-DT-01…04, ASK-ST-01…03, PLAT-UC-07 |
 | [multi.mjs](<multi.mjs>) | MULTI-ASK-EP-01, -DT-01, -ST-01, -ROUTE-01 |
 | [rfix.mjs](<rfix.mjs>) | RFIX-F12-DT-01, RFIX-F12-ST-01 |
+| [notices.mjs](<notices.mjs>) | NOTICE-EP-01…04, NOTICE-DT-01/02, NOTICE-BVA-01/02, NOTICE-ST-01…04: Waiting-for-you notifications (the user, 2026-11-29, Part A) over createAsks, createQuestionCards, cardFeed and createAskNotices with a recording target port |
 
 ## How it is observed
 

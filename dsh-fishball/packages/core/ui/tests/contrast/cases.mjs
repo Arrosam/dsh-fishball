@@ -10,6 +10,10 @@
  *   shows the shared open-request count, text at least WCAG.text against its own fill;
  * - EP UIFF-TOKENS-EP-01: every declaration of Fishball's own sheets that applies to a measured
  *   element (ask card, sidebar target list, open ask badge) is token-only;
+ * - Decision table ASK-AMBER-DT-01 (the user, 2026-11-29, Part B): pile folded / open × theme → the
+ *   root's border is a --dsw-alias-state-warn-* token (painted, visible), the heading carries a warn
+ *   accent, and the heading title and count badge text reach WCAG.text on their painted backgrounds;
+ * - EP ASK-AMBER-EP-01: pending rows → the pile and its hooks exist; an empty frame → no pile;
  * - Control UIFF-ORACLE-CTRL-01: the measuring sees the audited defect (DSH's default placeholder
  *   token and DSH's own warning Tag measure below 4.5:1), so a pass is not an artefact of the page.
  * The WCAG arithmetic itself (old UIFF-ORACLE-BVA-01) is fishball-test-helpers' (HLP-WCAG-*).
@@ -19,8 +23,9 @@ import { after } from 'node:test'
 import { caseTest } from 'fishball-test-helpers/cases'
 import { backdrop, over } from 'fishball-test-helpers/wcag'
 import { BROWSER, THEME, WCAG, chromeBinary, contrast, parseColour, shown, stopBrowser } from '../support/contrast.mjs'
-import { ASK_BADGE, CARD_VARIANT, COLOUR_PROPS, CUSTOM_PROPERTY, DSH_TOKEN, HOOK, PLACEHOLDER } from './constants.mjs'
-import { BADGE_TARGET, WARNING_CONTROL_TARGET, askDocument, badgeDocument, probed, sidebarDocument, warningControl } from './page.mjs'
+import { byAttr } from 'fishball-test-helpers/react-shim'
+import { ASK_BADGE, CARD_VARIANT, COLOUR_PROPS, CUSTOM_PROPERTY, DSH_TOKEN, HOOK, PLACEHOLDER, WARN_FRAME } from './constants.mjs'
+import { BADGE_TARGET, PILE, PILE_TARGET, WARNING_CONTROL_TARGET, askDocument, badgeDocument, emptyDockTree, pileDocument, probed, sidebarDocument, warningControl } from './page.mjs'
 
 const json = (v) => JSON.stringify(v)
 const VARIANTS = Object.freeze(Object.keys(CARD_VARIANT))
@@ -106,5 +111,48 @@ export function registerContrastCases() {
     const { ratio } = badgePaint(reference)
     t.diagnostic(`control measured ${shown(ratio)}:1 (text ${reference.text} over ${json(reference.toneLayers)})`)
     assert.ok(ratio < WCAG.text, `DSH's ${ASK_BADGE.openTone} Tag measures ${shown(ratio)}:1, so the oracle cannot tell the audited defect apart`)
+  })
+  // ======================================== ASK-AMBER-DT-01 / EP-01: the amber frame (the user, 2026-11-29, Part B)
+  const warnIn = (d) => d.value.includes(WARN_FRAME.tokenPrefix)
+  for (const open of [false, true]) for (const theme of THEME.all()) {
+    const state = open ? 'open' : 'folded'
+    browserRow('ASK-AMBER-DT-01', `${state} ${theme.id}`, `(${theme.id}) the ${state} pile with pending rows: its root border uses a ${WARN_FRAME.tokenPrefix}* token, the heading has a warn accent, and the heading title and count badge reach ${WCAG.text}:1 on their painted backgrounds`, async (t) => {
+      const drawn = await pileDocument(t, { cards: WARN_FRAME.cards, open })
+      // The root's frame: an own-sheet border (or outline / inset ring) declaration naming a warn token, painted with a width.
+      const root = await probed(drawn, theme, { target: PILE_TARGET.root, root: PILE_TARGET.root })
+      const frame = root.declarations.filter((d) => WARN_FRAME.frameProps.some((p) => d.property === p || d.property.startsWith(p + '-')) && warnIn(d))
+      assert.ok(frame.length > 0, 'the pile root has no border declaration with a ' + WARN_FRAME.tokenPrefix + '* token: ' + json(root.declarations.filter((d) => WARN_FRAME.frameProps.some((p) => d.property.startsWith(p)))))
+      assert.ok(root.outlines.length > 0, 'the pile root paints no border or ring')
+      // The heading's amber accent (kept loose): an own-sheet text or background colour declaration on
+      // the heading title or one of its containers up to the root names a warn token; the frame's own
+      // border / outline / ring declarations do not count as the accent.
+      const heading = await probed(drawn, theme, { target: PILE_TARGET.title, root: PILE_TARGET.root })
+      const isFrame = (d) => WARN_FRAME.frameProps.some((p) => d.property === p || d.property.startsWith(p + '-'))
+      const accents = heading.declarations.filter((d) => (COLOUR_PROPS.includes(d.property) || d.property.startsWith(CUSTOM_PROPERTY)) && !isFrame(d) && warnIn(d))
+      assert.ok(accents.length > 0, 'the pile heading has no warn-token accent: ' + json(heading.declarations.map((d) => d.selector + ' { ' + d.property + ': ' + d.value + ' }')))
+      for (const [label, target] of [['heading title', PILE_TARGET.title], ['count badge', PILE_TARGET.count]]) {
+        const result = await probed(drawn, theme, { target, root: PILE_TARGET.root })
+        const fill = backdrop(result.layers)
+        const ratio = contrast(over(parseColour(result.text), fill), fill)
+        t.diagnostic(`${label} measured ${shown(ratio)}:1 (text ${result.text}, layers ${json(result.layers)})`)
+        assert.ok(ratio >= WCAG.text, `${label} contrast ${shown(ratio)}:1 < ${WCAG.text}:1 (${state}, ${theme.id}; text ${result.text} over ${json(result.layers)})`)
+      }
+      if (open) assert.equal(String(byAttr(drawn.tree, PILE.toggle)[0]?.props['aria-expanded']), 'true')
+    })
+    browserRow('ASK-AMBER-TOKENS-EP-01', `${state} ${theme.id}`, `(${theme.id}) the ${state} pile: every colour declaration of Fishball's own sheets on the heading title and the count badge uses DSH tokens only`, async (t) => {
+      const drawn = await pileDocument(t, { cards: WARN_FRAME.cards, open })
+      for (const target of [PILE_TARGET.title, PILE_TARGET.count]) {
+        const result = await probed(drawn, theme, { target, root: PILE_TARGET.root })
+        const colourDecls = result.declarations.filter((d) => COLOUR_PROPS.includes(d.property) || d.property.startsWith(CUSTOM_PROPERTY))
+        assert.deepEqual(colourDecls.filter((d) => d.literals.length > 0).map((d) => `${d.selector} { ${d.property}: ${d.value} }`), [], 'declarations with hard-coded colours on ' + target)
+      }
+    })
+  }
+  caseTest('ASK-AMBER-EP-01', 'pending vs empty', 'pending rows → the pile root, its toggle and its count hooks are drawn; an empty frame → no pile at all', async (t) => {
+    const { tree } = await pileDocument(t, { cards: WARN_FRAME.cards })
+    for (const hook of [PILE.section, PILE.toggle, PILE.count]) assert.ok(byAttr(tree, hook).length > 0, 'no ' + hook)
+    assert.equal(String(byAttr(tree, PILE.count)[0].props[PILE.count]), String(WARN_FRAME.cards))
+    const empty = await emptyDockTree(t)
+    assert.deepEqual(byAttr(empty, PILE.section), [], 'an empty pile is drawn')
   })
 }

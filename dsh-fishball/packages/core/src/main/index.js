@@ -31,6 +31,7 @@ import { SEAM_PAGE_STREAM, SEAM_TARGETS, UI_SEAM } from 'fishball-shared/ui-seam
 import { createAsks, openAskCards, registerAskRoutes } from '../asks/index.js'
 import { QUESTION_CARD } from '../asks/constants.js'
 import { cardFeed, createQuestionCards, openQuestionCards } from '../asks/questions.js'
+import { createAskNotices } from '../asks/notices.js'
 import { LOG as BRIDGE_LOG } from '../bridge/constants.js'
 // The Fishball branch's content of one event, the same for every target's.
 import { presentEvent as presentOf } from '../bridge/index.js'
@@ -127,7 +128,10 @@ export async function apply(ctx, config) {
       return info?.inputModalities === undefined || info.inputModalities.includes(MAIN.imageModality)
     },
   })
-  const asks = createAsks({ targets: ports, table: cards, logger })
+  // A page's or a turn end's new rows get one Fishball notice (asks/notices.js). The notices watch
+  // the panel's feed, built just below once both card sources exist and before any page is taken.
+  let notices
+  const asks = createAsks({ targets: ports, table: cards, logger, batch: (task, sources) => notices.batch(task, sources) })
   ctx.effect(() => () => asks.close())
   questions = createQuestionCards({
     table: questionTable, ownsSession: session.ownsSession,
@@ -135,6 +139,10 @@ export async function apply(ctx, config) {
     flush: (log) => ctx.get(QUESTION_CARD.services.sessions).flush(log),
     watchSession: (fn) => ctx.on(QUESTION_CARD.event.session, fn), logger,
   })
+  const deck = cardFeed(asks.service, questions)
+  // `targets` is bound below; a notice before then has no target to go to.
+  notices = createAskNotices({ feed: deck, targets: { list: () => targets?.service.list(), callTool: ports.callTool }, logger })
+  ctx.effect(() => () => notices.close())
   const events = createEvents({
     table: ledger,
     link: ports,
@@ -181,7 +189,6 @@ export async function apply(ctx, config) {
   const webCallback = webServer === undefined ? undefined : createWebCallback({ webServer })
   if (webCallback !== undefined) ctx.effect(() => () => webCallback.dispose())
   ctx.effect(() => registerTargetRoutes(ctx, targets, { callbackFor: (request) => webCallback?.callbackFor(request) }))
-  const deck = cardFeed(asks.service, questions)
   const frame = () => ({ managerSessionId: session.sessionId() ?? null, cards: deck.list() })
   const onChange = (fn) => {
     const offCards = deck.onChange(fn)

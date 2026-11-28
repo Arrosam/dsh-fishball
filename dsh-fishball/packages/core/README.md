@@ -141,8 +141,9 @@ their own session cards and the existing answer flow.
 ### Automatic permission cards
 
 When a current connector enables automatic permission cards, Fishball files the existing
-**Allow once / Reject** card on escalation and sends an action notice through Connector UI
-if available. If the model leaves an opted-in permission undecided in the turn that received
+**Allow once / Reject** card on escalation. Every new row of the "Waiting for you" panel
+(permissions, managed questions and plan reviews, Fishball's own questions) sends one Fishball
+notice per arrival batch through Connector UI if available. If the model leaves an opted-in permission undecided in the turn that received
 it, Fishball escalates it automatically. The first answer wins, including from the requesting
 session's approval prompt. The target’s namespaced `ask_user({offer_id})` remains a manual
 fallback for older or opted-out targets.

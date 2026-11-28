@@ -87,6 +87,11 @@ export const replayOf = (event) => structuredClone(event)
 export const settlementOf = (approvalId) => mailboxEvent(EVENT_TYPE.settlement, { approvalId, outcome: SETTLEMENT_OUTCOME.allowed, by: SETTLED_BY.user })
 /** A `retirement` withdrawing the event `retiredEventId`. */
 export const retirementOf = (retiredEventId) => mailboxEvent(EVENT_TYPE.retirement, { retiredEventId, reason: RETIREMENT_REASON.withdrawn })
+/**
+ * A K1 `notice` correlated with `offer` (its session and offer id), e.g. the connector's
+ * `permission-escalated` (the Fishball notice rows, notices.mjs).
+ */
+export const noticeOf = (offer, code, text = code) => mailboxEvent(EVENT_TYPE.notice, { code, text }, { sourceSessionId: offer.sourceSessionId, correlationId: offer.offer.offerId })
 /** The offer id an ask is filed by. */
 export const offerOf = (event) => event.offer.offerId
 
@@ -261,8 +266,9 @@ function faultyTable(table, fault) {
  * and removes its root. `agent: true` also registers `tool` in the DSH tool runtime of a real
  * Fishball agent. `restart()` closes everything and opens a new store over the same table.
  * `tableFault({op, args})` (R-FIX-CORE F12): a truthy answer makes that card-table write reject.
+ * `batch(task)`: handed to createAsks as its `batch` option (the notice rows, notices.mjs).
  */
-export async function worldFor(t, { agent = false, module, tableFault, sources = [SOURCE.a] } = {}) {
+export async function worldFor(t, { agent = false, module, tableFault, sources = [SOURCE.a], batch } = {}) {
   const root = await newRoot()
   // `module`: another build of the module to open first (the pre-F-FIX one, subject.mjs); a case
   // sets `world.mod` before `restart()`, which then opens that build over the same table.
@@ -298,7 +304,8 @@ export async function worldFor(t, { agent = false, module, tableFault, sources =
     }
     const link = linkOf(sources[0])
     const table = tableFault === undefined ? opened.table : faultyTable(opened.table, tableFault)
-    const asksOf = exported(world.mod, 'create')({ targets, table, logger: host.ctx.logger(FIXTURE.loggerName) })
+    // `batch` (the notice rows): createAsks' optional arrival-batch runner, passed only when a case gives one.
+    const asksOf = exported(world.mod, 'create')({ targets, table, logger: host.ctx.logger(FIXTURE.loggerName), ...(batch === undefined ? {} : { batch }) })
     // A case may close the store itself (ASK-UC-06); cleanup then does not close it a second time.
     let asksClosed = false
     const closeAsks = async () => { if (!asksClosed) { asksClosed = true; await asksOf.close() } }

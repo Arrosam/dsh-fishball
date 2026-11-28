@@ -28,6 +28,9 @@ translucent layer composited over what is behind it. Rows skip where no Chromium
 | UIFF-ASK-DT-01 `<permission\|ask> <en\|zh> <light\|dark>` (8) | DT | The textarea's placeholder is "Reason" / "理由", painted at least 4.5:1 against its fill |
 | RESHOOT-ASKBADGE-DT-01 `open <variant> <lang> <theme>` (8) | DT; BVA at 4.5:1 | The badge shows `1` for the single-request fixture, tone warning, text at least 4.5:1 against its fill; dark: equal to DSH's own warning Tag and to the token |
 | UIFF-TOKENS-EP-01 `<ask card\|target list\|open ask badge> <theme>` (6) | EP | Every colour declaration of Fishball's sheets on the measured elements uses DSH tokens only |
+| ASK-AMBER-DT-01 `<folded\|open> <light\|dark>` (4) | DT | The pending pile's root border uses a `--dsw-alias-state-warn-*` token and paints; a warn-token accent sits on the heading; the heading title and the count badge text reach 4.5:1 on their painted backgrounds (the user, 2026-11-29, Part B) |
+| ASK-AMBER-TOKENS-EP-01 `<folded\|open> <light\|dark>` (4) | EP | The heading title's and the count badge's colour declarations use DSH tokens only |
+| ASK-AMBER-EP-01 pending vs empty (1) | EP | Pending rows draw `data-fishball-asks`, `-toggle` and `-count`; an empty frame draws no pile |
 | UIFF-ORACLE-CTRL-01 placeholder × theme, warning Tag light (3) | Control | DSH's default placeholder token (1.26:1) and DSH's warning Tag on the page (1.96:1) measure below 4.5:1, so a pass is not an artefact |
 
 The two card variants: the drawn AskCard (ask-card.d.ts) carries no offer type, so "permission" is a card

@@ -11,6 +11,7 @@
  */
 import { SEAM_TARGETS } from 'fishball-shared/ui-seam'
 import { APPROVAL, LINK, MCP } from '../../contracts/constants.js'
+import { FACADE } from '../bridge/constants.js'
 
 const REFUSAL = MCP.refusal
 const DECISION = APPROVAL.decision
@@ -118,9 +119,8 @@ export const ASKS = Object.freeze({
    * a reject is sent as high.
    */
   riskOf: Object.freeze({ [DECISION.allow]: RISK.low, [DECISION.reject]: RISK.high }),
-  /** Correlated connector notice and the user-facing text for its action notification. */
+  /** Correlated connector notice: the connector escalated the permission, so core files its card. */
   permissionEscalated: 'permission-escalated',
-  automaticNotice: 'A permission request needs your decision in Fishball.',
   /** The connector requires a reason, even when the user leaves it blank. */
   defaultReason: 'The user answered on Fishball\'s card.',
   /** Connector answers that mean the ask is no longer open there: the card closes. */
@@ -156,6 +156,24 @@ export const MANAGED_CARD = Object.freeze({
    * come back to be answered again. These codes keep them: never sent, maybe sent, or closing.
    */
   keepsCollected: Object.freeze([LINK.disconnected, MCP.refusal.operationFailed, MCP.refusal.alreadySettled, MCP.refusal.expired]),
+})
+
+/**
+ * The Fishball notice for new rows in the "Waiting for you" panel (notices.js; the user,
+ * 2026-11-29: every new item needing an answer is announced, one notice per arrival batch). It is
+ * sent through embed-UI's `notify` with `important`, so the sidebar fish animates.
+ */
+export const ASK_NOTICE = Object.freeze({
+  tool: FACADE.notifyTool,
+  important: true,
+  /** One new row: its title, as the row's own title line names it. */
+  single: (title) => `Fishball: ${title}`,
+  /** Several new rows in one batch. */
+  several: (count) => `Fishball: ${count} questions need your answer`,
+  titleSeparator: ' · ',
+  /** embed-UI notify's limit in code points (dsh-connector `NOTIFY.maxChars`, R-FN-01), restated: a longer message is refused. */
+  maxChars: 4000,
+  ellipsis: '…',
 })
 
 /** Whether an offer event goes to the user when the Fishball turn it was admitted to ends undecided. */
@@ -220,7 +238,7 @@ export const ASK_LOG = Object.freeze({
   malformed: 'offer event %s ignored: malformed payload',
   commitFailed: 'ask card %s: the answer could not be sent (%s)',
   handoffFailed: 'permission handoff failed (%s)',
-  noticeFailed: 'permission action notice failed (%s)',
+  noticeFailed: 'Fishball notice for new asks failed (%s)',
   writeFailed: 'ask card store write failed (%s)',
   reconciled: 'ask card reconciliation: %d ended unfiled ask(s) deleted, %d kept',
   reconcileFailed: 'ask card reconciliation: a session\'s asks were kept (%s)',

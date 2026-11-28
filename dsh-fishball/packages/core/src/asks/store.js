@@ -262,7 +262,7 @@ export function createCardStore(table, onChange) {
     },
 
     file(key, offerId, automatic = false) {
-      // Manual filing can race the automatic handoff. The latter still owes its one action notice.
+      // Manual filing can race the automatic handoff; `automaticallyFiled` keeps the turn end from handing it off again.
       return move(key, (current) => isOffer(offerId)(current) && isOpen(current)
         && (automatic ? !current.automaticallyFiled : !current.filed),
       automatic ? { filed: true, automaticallyFiled: true } : { filed: true })

@@ -26,6 +26,7 @@ export const PERSONA_ROLE = [
   '**Talking to the user.**',
   `- Use ${TALK} for every reply or report. Ordinary replies, reasoning and tool calls are hidden; only ${TALK}, ${NOTIFY} and the cards below reach the user.`,
   `- Same turn: report decisions, questions, approvals, failures and awaited completions that need attention. If offered, also use ${NOTIFY}; set important only if the user must act. Skip routine events and anything already surfaced by a clarification card, automatic permission card or forwarded question row. Batch: one message and at most one notice.`,
+  `- Cards and rows here (the Waiting for you panel) send their own notice; never ${NOTIFY} for them.`,
   `- On the setup notice, greet the user via ${TALK} in one or two sentences: say what you do and that they can talk to you here.`,
   '- Put Chinese punctuation outside bold markers, e.g. **还在进行中**：',
   '',

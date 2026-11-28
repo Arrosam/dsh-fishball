@@ -75,3 +75,47 @@ export async function probed(drawn, theme, arg) {
   assert.equal(result.missing, undefined, `no element ${json(result.missing)} in the drawn card`)
   return result
 }
+
+/** The pending pile's public hooks (the whole-pile collapse, the user, 2026-11-28) and its title. */
+export const PILE = Object.freeze({
+  section: 'data-fishball-asks', toggle: 'data-fishball-asks-toggle', count: 'data-fishball-asks-count', rows: 'data-fishball-asks-rows',
+  title: 'Waiting for you',
+  /** Test-owned handle on the element whose own text is the heading title. */
+  titleMarker: 'data-fbtest-pile-title',
+})
+export const PILE_TARGET = Object.freeze({
+  root: `[${PILE.section}]`, toggle: `[${PILE.toggle}]`, count: `[${PILE.count}]`, title: `[${PILE.titleMarker}]`,
+})
+
+const ownsText = (node, text) => (node.children ?? []).some((child) => typeof child === 'string' && child.includes(text))
+
+/**
+ * The pending pile with `cards` open cards in Fishball's dock (en), folded as a fresh page shows it,
+ * or unfolded with `open`: its tree (the heading title's element marked) and live sheets.
+ */
+export async function pileDocument(t, { cards = 1, open = false } = {}) {
+  const p = await uiPage(t, { lang: 'en' })
+  await p.mountAll(DOCK.key, DOCK.slot, { sessionId: FIXTURE.managerSession })
+  await p.deliver(PAGE_STREAM.topic.asks, askFrame(Array.from({ length: cards }, () => askCard()), FIXTURE.managerSession))
+  const toggleOf = () => byAttr(p.world.shim.tree(), PILE.toggle)[0]
+  assert.ok(toggleOf(), 'precondition: the dock draws the pile toggle')
+  if (open && String(toggleOf().props['aria-expanded']) !== 'true') {
+    const node = toggleOf()
+    const element = { ...node, focus() {}, blur() {} }
+    node.props.onClick({ preventDefault() {}, stopPropagation() {}, currentTarget: element, target: element })
+    await p.settle()
+    assert.equal(String(toggleOf().props['aria-expanded']), 'true', 'precondition: the pile unfolded')
+  }
+  const tree = p.world.shim.tree()
+  const [title] = [...walk(tree)].map(({ node }) => node).filter((node) => ownsText(node, PILE.title))
+  assert.ok(title, 'precondition: the pile heading shows its title')
+  return { tree: marked(tree, (n) => n === title, PILE.titleMarker), sheets: p.world.page.styleTexts() }
+}
+
+/** The dock with an empty `asks` frame (no pending rows). */
+export async function emptyDockTree(t) {
+  const p = await uiPage(t, { lang: 'en' })
+  await p.mountAll(DOCK.key, DOCK.slot, { sessionId: FIXTURE.managerSession })
+  await p.deliver(PAGE_STREAM.topic.asks, askFrame([], FIXTURE.managerSession))
+  return p.world.shim.tree()
+}

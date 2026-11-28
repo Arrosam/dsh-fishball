@@ -55,6 +55,18 @@ window.__ModuleLoader__.load({
       arrivalPhases: Object.freeze(['a', 'b']),
       arrivalAnimation: 'fb-ask-arrival',
       arrivalTint: '--dsw-alias-state-business-tertiary',
+      /**
+       * The amber frame of a pile that has rows (the user, 2026-11-29: a vivid yellow frame so it is
+       * obvious something waits for an answer), DSH's warn tokens. The heading's fill is the warn
+       * tertiary (amber-100 light, amber-900 dark): the primary label on it is 17.5:1 light and 14.8:1
+       * dark. The count badge is warn primary (amber-500) in both themes, so its text is DSH's
+       * darkest static ink in both (8.8:1); the theme's primary label would be 2.1:1 on it in dark.
+       */
+      frame: '--dsw-alias-state-warn-primary',
+      frameWidth: '1.5px',
+      headFill: '--dsw-alias-state-warn-tertiary',
+      badgeFill: '--dsw-alias-state-warn-primary',
+      badgeInk: '--dsw-static-neutral-bluish-1000',
       // Retain a few visible lines when chrome wraps at very short viewport heights.
       minQuestionListHeight: 'min(3lh, 20vh)',
       // Core's published answer route and card states, restated because fishball-ui imports nothing
@@ -156,23 +168,24 @@ window.__ModuleLoader__.load({
 
     const focusRing = 'outline:var(--dsw-focus-ring-width) solid var(--dsw-focus-ring-color, var(--dsw-alias-state-business-primary));outline-offset:-2px'
     const css = [
-      // V1 had one neutral, capped surface with a sticky heading and hairline separators.
-      `.${ASKS_UI.css.root}{max-height:${ASKS_UI.pileHeight};display:block;overflow:auto;overscroll-behavior:contain;border:.5px solid var(--dsw-alias-border-l2);border-radius:var(--dsw-radius-lg);background:var(${ASKS_UI.pileFill});color:var(--dsw-alias-label-secondary);font-size:13px;line-height:1.5;scroll-padding-top:${ASKS_UI.pileHeadingSpace}}`,
-      `.${ASKS_UI.css.pileHead}{position:sticky;top:0;z-index:1;margin:0;background:var(${ASKS_UI.pileFill});color:var(--dsw-alias-label-primary);font:inherit;font-weight:600}`,
+      // V1's capped surface with a sticky heading and hairline separators, framed in amber: the pile
+      // is drawn only while it has rows, so the frame always means "something waits for you".
+      `.${ASKS_UI.css.root}{max-height:${ASKS_UI.pileHeight};display:block;overflow:auto;overscroll-behavior:contain;border:${ASKS_UI.frameWidth} solid var(${ASKS_UI.frame});border-radius:var(--dsw-radius-lg);background:var(${ASKS_UI.pileFill});color:var(--dsw-alias-label-secondary);font-size:13px;line-height:1.5;scroll-padding-top:${ASKS_UI.pileHeadingSpace}}`,
+      `.${ASKS_UI.css.pileHead}{position:sticky;top:0;z-index:1;margin:0;background:var(${ASKS_UI.headFill});color:var(--dsw-alias-label-primary);font:inherit;font-weight:600}`,
       // The heading is the pile's one toggle; its hairline separates it from the rows only when open.
       `.${ASKS_UI.css.pileToggle}{display:flex;align-items:center;gap:8px;width:100%;border:0;padding:8px 12px;background:none;color:inherit;font:inherit;text-align:start;cursor:pointer}`,
       `.${ASKS_UI.css.pileToggle}:hover{background:var(--dsw-alias-interactive-bg-hover)}`,
       `.${ASKS_UI.css.pileToggle}:focus-visible{${focusRing}}`,
-      `.${ASKS_UI.css.pileToggle}[aria-expanded="true"]{border-bottom:.5px solid var(--dsw-alias-border-l2)}`,
+      `.${ASKS_UI.css.pileToggle}[aria-expanded="true"]{border-bottom:${ASKS_UI.frameWidth} solid var(${ASKS_UI.frame})}`,
       `.${ASKS_UI.css.pileToggle} .${ASKS_UI.css.chevron}{margin-inline-start:auto}`,
       `.${ASKS_UI.css.pileToggle}[aria-expanded="true"] .${ASKS_UI.css.chevron}{transform:translateY(2px) rotate(225deg)}`,
       ...ASKS_UI.arrivalPhases.flatMap((phase) => [
-        `@keyframes ${ASKS_UI.arrivalAnimation}-${phase}{from{background:var(${ASKS_UI.arrivalTint})}to{background:var(${ASKS_UI.pileFill})}}`,
+        `@keyframes ${ASKS_UI.arrivalAnimation}-${phase}{from{background:var(${ASKS_UI.arrivalTint})}to{background:var(${ASKS_UI.headFill})}}`,
         `[data-fishball-asks-arrived="${phase}"] .${ASKS_UI.css.pileHead}{animation:${ASKS_UI.arrivalAnimation}-${phase} ${ASKS_UI.arrivalHighlightMs}ms ease-out}`,
       ]),
       // Reduced motion: the same signal as a steady tint for the highlight's duration, no fade.
       `@media (prefers-reduced-motion:reduce){[data-fishball-asks-arrived] .${ASKS_UI.css.pileHead}{animation:none;background:var(${ASKS_UI.arrivalTint})}}`,
-      `.${ASKS_UI.css.badge}{padding:0 6px;border-radius:var(--dsw-radius-sm);background:var(--dsw-alias-bg-layer-3);color:var(--dsw-alias-label-primary)}`,
+      `.${ASKS_UI.css.badge}{padding:0 6px;border-radius:var(--dsw-radius-sm);background:var(${ASKS_UI.badgeFill});color:var(${ASKS_UI.badgeInk})}`,
       `.${ASKS_UI.css.card}+.${ASKS_UI.css.card}{border-top:.5px solid var(--dsw-alias-border-l2)}`,
       `.${ASKS_UI.css.meta}{display:flex;flex:none;align-items:center;gap:8px;width:100%;border:0;padding:8px 12px;background:none;color:inherit;font:inherit;text-align:start;cursor:pointer}`,
       `.${ASKS_UI.css.meta}:hover{background:var(--dsw-alias-interactive-bg-hover)}`,

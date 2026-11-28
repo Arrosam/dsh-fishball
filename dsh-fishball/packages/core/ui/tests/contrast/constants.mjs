@@ -46,6 +46,13 @@ export const CARD_VARIANT = Object.freeze({
   ask: Object.freeze({ arguments: null, argumentsStatus: null }),
 })
 
+/**
+ * The pending pile's amber frame (the user, 2026-11-29, Part B): DSH's warning tokens
+ * (dsh-client-ui-theme --dsw-alias-state-warn-*), the properties that draw a frame, and the fixture's
+ * open-card count.
+ */
+export const WARN_FRAME = Object.freeze({ tokenPrefix: '--dsw-alias-state-warn-', frameProps: Object.freeze(['border', 'outline', 'box-shadow']), cards: 2 })
+
 /** Colour-bearing properties a token-only check reads, per measured element. */
 export const COLOUR_PROPS = Object.freeze(['color', 'background', 'background-color', 'box-shadow', 'border', 'border-color', 'outline', 'outline-color'])
 /** CSS-wide or derived colour words that are not a hard-coded colour value. */

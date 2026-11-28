@@ -16,6 +16,9 @@ const HANDOFF = Object.freeze({
   noticeCode: 'permission-escalated', notify: 'embed-ui.notify',
   noticeText: 'This permission needs your decision.', reason: 'Not needed for this task.',
   barrierCode: 'fbtest-replay-barrier',
+  /** The user's notice forms (2026-11-29) and the withdrawn fixed text. */
+  messagePrefix: 'Fishball: ', titleSeparator: ' · ', several: (count) => 'Fishball: ' + count + ' questions need your answer',
+  oldNotice: 'A permission request needs your decision in Fishball.',
   office: 'Office DSH', lab: 'Lab DSH', open: 'open', answered: 'answered',
   eventPrefix: 'fbtest-handoff-event-', approvalPrefix: 'fbtest-handoff-approval-',
   digestAlgorithm: 'sha256', digestEncoding: 'hex', settledMs: 8000,
@@ -144,11 +147,16 @@ async function waitForCard(world, target, event, failure) {
   return filed
 }
 
-function assertImportantNotice(target) {
+/**
+ * The one notice of a new row (the user, 2026-11-29): "Fishball: <session title> · <question>",
+ * important, on the card's own target; the old fixed permission text is gone.
+ */
+const noticeFor = (offer) => HANDOFF.messagePrefix + offer.payload.title + HANDOFF.titleSeparator + offer.payload.prompt
+function assertImportantNotice(target, offer) {
   const sent = calls(target.remote, HANDOFF.notify)
-  assert.equal(sent.length, 1, "expected exactly one notice on the card's target")
-  assert.equal(sent[0].important, true)
-  assert.ok(sent[0].message?.trim(), 'expected a user-facing message')
+  assert.equal(sent.length, 1, "expected exactly one notice on the card's target: " + JSON.stringify(sent))
+  assert.deepEqual(sent[0], { message: noticeFor(offer), important: true })
+  assert.notEqual(sent[0].message, HANDOFF.oldNotice, 'the old fixed permission text')
 }
 
 async function endTurn(world) { return world.h.call('turn', { sessionId: await world.h.call('managerId') }) }
@@ -179,7 +187,7 @@ caseTest(id, '', 'explicit escalation files only the correlated target offer, no
   assert.equal(manual.ok, true)
   assert.deepEqual(manual.card, card, 'ask_user did not return the card already filed by escalation')
   assert.deepEqual(await cards(world), [card])
-  assertImportantNotice(office)
+  assertImportantNotice(office, offer)
   assert.deepEqual(calls(lab.remote, HANDOFF.notify), [], 'another target received the notice')
 
   const result = await world.route(MULTI.askAnswerRoute, { handle: card.handle, choice: DECISION.reject, text: HANDOFF.reason })
@@ -217,7 +225,7 @@ caseTest(id, '', 'manager turn end auto-files the still-live opted-in permission
   assert.ok(await until(() => calls(target.remote, HANDOFF.notify).length, HANDOFF.settledMs, C.budget.poll), 'the auto-filed card did not notify its target')
   await endTurn(world)
   assert.deepEqual(await cards(world), [card], 'other offers auto-filed or the next turn duplicated the card')
-  assertImportantNotice(target)
+  assertImportantNotice(target, eligible)
   const decisions = calls(target.remote, TOOL.approvalAnswer).map(({ offerId, answer }) => ({ offerId, decision: answer.decision }))
   assert.deepEqual(decisions, [
     { offerId: decided.offer.offerId, decision: DECISION.reject },
@@ -281,4 +289,36 @@ caseTest(WITHDRAW.id, '', 'ask_user_withdraw naming a managed question card by i
   const result = await world.route(MULTI.askAnswerRoute, { handle, answers })
   assert.equal(result.json?.ok, true, result.text)
   assert.deepEqual(calls(target.remote, TOOL.questionAnswer).at(-1), { ...call, answers })
+})
+
+// Waiting-for-you notices (the user, 2026-11-29, Part A), system level: Fishball's own ask_user call
+// with three questions in a standalone DSH reaches every connected target as ONE notice each.
+const OWN_NOTICE = Object.freeze({
+  id: 'NOTICE-SYS-01',
+  questions: Object.freeze([
+    Object.freeze({ id: 'fbtest-own-a', header: 'FBTEST-H Branch', question: 'FBTEST Which branch?' }),
+    Object.freeze({ id: 'fbtest-own-b', question: 'FBTEST Which checks?' }),
+    Object.freeze({ id: 'fbtest-own-c', header: 'FBTEST-H Name', question: 'FBTEST Which name?' }),
+  ]),
+})
+caseTest(OWN_NOTICE.id, 'standalone, three questions', "Fishball's own ask_user with 3 questions, standalone with two connected targets → each target receives exactly one important notice \"Fishball: 3 questions need your answer\"; a later answer sends no further notice", testOptions, async () => {
+  const world = await standalone()
+  await setWake(world, HANDOFF.wake.window, HANDOFF.wake.deferredSeconds)
+  await world.h.call('ensure')
+  const box = mailbox()
+  const office = await openTarget(world, HANDOFF.office, box)
+  const lab = await openTarget(world, HANDOFF.lab, box)
+  const filed = await runTool(world, MULTI.ask, { questions: OWN_NOTICE.questions })
+  assert.equal(typeof filed.cardId, 'string', JSON.stringify(filed))
+  const expected = { message: HANDOFF.several(OWN_NOTICE.questions.length), important: true }
+  for (const target of [office, lab]) {
+    assert.ok(await until(() => calls(target.remote, HANDOFF.notify).length, HANDOFF.settledMs, C.budget.poll), 'no notice on ' + target.source.name)
+  }
+  await sleep(MULTI.budget.quietMs)
+  for (const target of [office, lab]) assert.deepEqual(calls(target.remote, HANDOFF.notify), [expected], target.source.name)
+  const answer = [{ id: OWN_NOTICE.questions[1].id, selected: [], custom: 'FBTEST-C ok' }]
+  const result = await world.route(MULTI.askAnswerRoute, { cardId: filed.cardId, answers: answer })
+  assert.equal(result.json?.ok, true, result.text)
+  await sleep(MULTI.budget.quietMs)
+  for (const target of [office, lab]) assert.deepEqual(calls(target.remote, HANDOFF.notify), [expected], 'an answer re-notified ' + target.source.name)
 })
