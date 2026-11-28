@@ -35,7 +35,7 @@ MANUAL_OPEN_ONLY = f'Use BrowserSkill for agent browser testing. {MANUAL_OPEN_FL
 REAL_HOME = Path(pwd.getpwuid(os.getuid()).pw_dir)
 NO_ONBOARDING_FLAG = '--no-onboarding'
 NO_ONBOARDING_HELP = 'leave Fishball onboarding and its model unset, so the first open shows the setup wizard'
-INSTALL_COMMANDS = {'create', 'reinstall', 'wipe'}
+ONBOARDING_COMMANDS = {'create', 'reinstall', 'wipe'}  # relink always restores automatic onboarding
 ONBOARDING = {'auto': 'auto', 'manual': 'manual'}
 URL_LINES = {
     'web': 'web-gui: {}',
@@ -116,7 +116,7 @@ class Slot:
             raise ValueError('Dev create requires --source /absolute/worktree')
         return provision.plan_source(source, STAGING, self.live)
 
-    def install(self, plan, reset, onboarding=ONBOARDING['auto']):
+    def install(self, plan, reset, onboarding):
         env = self.env
         source = Path(plan['source'])
         self.state['installed'] = False
@@ -141,7 +141,7 @@ class Slot:
                     entry.unlink()
         elif reset == 'reinstall':
             remove(env, env / 'dsh-home/fishball')
-            remove(env, env / 'dsh-home/profiles/web/node_modules')
+            remove(env, env / provision.PROFILE / 'node_modules')
         rt.isolated(env)
         provision.provision(ROOT, env, source, self.live, self.ports[1], provider())
         self.state.update(source=plan['source'], head=plan['head'], installed=True, provider=provider(),
@@ -323,7 +323,7 @@ def parser():
         sub.add_argument('env', choices=PORTS)
         if command in {'create', 'reinstall'}:
             sub.add_argument('--source', type=Path)
-        if command in INSTALL_COMMANDS:
+        if command in ONBOARDING_COMMANDS:
             sub.add_argument(NO_ONBOARDING_FLAG, action='store_true', help=NO_ONBOARDING_HELP)
         if command == 'open':
             sub.add_argument(MANUAL_OPEN_FLAG, action='store_true', help=MANUAL_OPEN_ONLY)
@@ -379,7 +379,7 @@ def dispatch(args):
             return outcome
     with lock(args.env) as lock_fd:
         slot = Slot(args.env)
-        onboarding = ONBOARDING['manual' if getattr(args, 'no_onboarding', False) else 'auto']
+        onboarding = ONBOARDING['manual'] if getattr(args, 'no_onboarding', False) else ONBOARDING['auto']
         if command == 'create':
             return slot.create(args.source, onboarding)
         if not slot.state:

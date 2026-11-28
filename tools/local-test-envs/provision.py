@@ -31,11 +31,13 @@ WORKSPACE_ROW = 'workspace-controller'
 DOCUMENTS = 'os-home/Documents'
 DEFAULT_WORKSPACE = ('deepseek-harness', 'default-workspace')
 # Lab files that must never name a path inside the real user's home.
+# The hosted Fishball child's DSH home; its files are checked (detection only, it is not migrated).
+CHILD_HOME = 'dsh-home/fishball/runtime/dsh-home'
+CHILD_PROFILE = CHILD_HOME + '/profiles/fishball'
 HOME_CHECKED = (
     WORKSPACE_REGISTRY, PROFILE + '/package.json', PROFILE + '/cordis.patch.yml',
-    'dsh-home/fishball/runtime/dsh-home/storages/workspace.json',
-    'dsh-home/fishball/runtime/dsh-home/profiles/fishball/package.json',
-    'dsh-home/fishball/runtime/dsh-home/profiles/fishball/cordis.patch.yml',
+    CHILD_HOME + '/' + WORKSPACE_REGISTRY.removeprefix('dsh-home/'),
+    CHILD_PROFILE + '/package.json', CHILD_PROFILE + '/cordis.patch.yml',
 )
 
 
@@ -128,7 +130,9 @@ def merge_patch(root, env, patch):
     # Connector token entries are stored in the writable profile patch, not a CLI overlay.
     if patch_path.is_symlink():
         raise ValueError('Linked parent profile patch refused')
+    previous = None
     if patch_path.exists():
+        previous = patch_path.read_text()
         yaml = root / 'shared/sdk/node_modules/yaml'
         merge = """
 const fs = require('node:fs');
@@ -148,7 +152,13 @@ process.stdout.write(JSON.stringify(old));
 """
         patch = json.loads(subprocess.check_output(['/opt/homebrew/bin/node', '-e', merge, str(yaml), str(patch_path)],
                                                     text=True, input=json.dumps(patch), stderr=subprocess.DEVNULL, env={}))
-    patch_path.write_text(json.dumps(patch, indent=2) + '\n')
+    text = json.dumps(patch, indent=2) + '\n'
+    # start merges on every launch: skip an unchanged file, and never leave the token rows half-written.
+    if text != previous:
+        temporary = patch_path.with_name('.' + patch_path.name + '.new')
+        temporary.unlink(missing_ok=True)
+        temporary.write_text(text)
+        temporary.replace(patch_path)
 
 
 def documents_directory(env):
@@ -166,26 +176,36 @@ def workspace_row(env):
 def repoint_default_workspace(env):
     """Move a stopped slot's first-use Workspace registration into the slot. Returns whether it changed.
 
-    Only the registry record changes: the old folder (possibly in the real home) is never touched,
-    and its old Sessions stay stored under their recorded cwd, which DSH then leaves out of the
-    Workspace instead of re-attaching them.
+    Only the registry record changes: the old folder (possibly in the real home) is never touched.
+    Old Sessions stay stored under their recorded cwd and listed in the record's sessionIds; DSH
+    filters them out of the Workspace (with a startup warning) instead of re-attaching them.
     """
     registry = env / WORKSPACE_REGISTRY
     if not registry.is_file():
         return False
     data = json.loads(registry.read_text())
     workspaces = data['tables']['workspaces']
-    record = workspaces.get(data['global'].get('defaultWorkspaceId'))
+    record = workspaces.get((data.get('global') or {}).get('defaultWorkspaceId'))
     if record is None or Path(record['path']).is_relative_to(env):
         return False
     target = default_workspace(env)
     # DSH refuses to start when two Workspaces claim one path.
     if any(other['path'] == str(target) for other in workspaces.values()):
         raise ValueError('Another Workspace already uses the slot default workspace path')
-    target.mkdir(parents=True, exist_ok=True)
+    private_directories(env, target)
     record['path'] = str(target)
     json_write(registry, data)
     return True
+
+
+def private_directories(env, target):
+    """Create target under env one level at a time, refusing links that would lead out of the slot."""
+    path = env
+    for part in target.relative_to(env).parts:
+        path = path / part
+        if path.is_symlink():
+            raise ValueError('Linked workspace directory refused: ' + str(path))
+        path.mkdir(exist_ok=True)
 
 
 def isolate_workspace(root, env):

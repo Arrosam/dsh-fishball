@@ -103,6 +103,8 @@ def wait_for(predicate, seconds):
 
 
 def private_url(env, ports, pid):
+    if not (env / 'admission').is_file():
+        raise ValueError('Environment is starting; retry when status is ready')
     url = (env / 'admission').read_text().strip()
     parsed = urlsplit(url)
     if (parsed.scheme, parsed.netloc) != ('http', f'{HOST}:{ports[0]}') or listeners(ports[0]) != {pid}:
