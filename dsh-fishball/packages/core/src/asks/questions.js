@@ -24,15 +24,16 @@ export async function openQuestionCards(ctx, { defineDomain, domainTable }) {
  * The answer message Fishball receives (the user, 2026-11-28: what the user sees in the chat must
  * be readable; Fishball keeps its structured data). One summary line per answered question, then
  * the unchanged envelope as the last line: the model reads {cardId, answers} from it as before,
- * and fishball-page hides it from the bubble (client.js ANSWER_ENVELOPE, which restates the prefix).
- * Built from the card's own questions, so a retry or a recovery sends the identical text.
+ * and fishball-page hides it from the bubble (client.js ANSWER_ENVELOPE, which restates the
+ * separator and the prefix). Built from the card's own questions, so within one build a retry or a
+ * recovery sends the identical text; a reply queued by an older build is re-sent in this shape.
  */
 function replyText({ cardId, questions }, answers) {
   const textOf = new Map(questions.map(({ id, question }) => [id, question]))
   const summary = answers.map((answer) => (isSkip(answer)
     ? Q.answerSummary.skipped(textOf.get(answer.id))
     : Q.answerSummary.answered(textOf.get(answer.id), [...answer.selected, ...(answer.custom ? [answer.custom] : [])].join(Q.answerSummary.choiceSeparator))))
-  return [...summary, '', Q.answerPrefix + JSON.stringify({ cardId, answers })].join(Q.answerSummary.lineBreak)
+  return summary.join(Q.answerSummary.lineBreak) + Q.answerSummary.envelopeSeparator + Q.answerPrefix + JSON.stringify({ cardId, answers })
 }
 
 /** ask_user's refusal: every problem by path, then a call that would be accepted. */

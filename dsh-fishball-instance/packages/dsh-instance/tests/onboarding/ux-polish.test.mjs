@@ -4,7 +4,8 @@
  *
  * Techniques:
  * - DT ONBOARD-UXP-DT-01 (R5): Fishball model × Watchdog model × memory plugin (2³ rules) × language → the
- *   Welcome copy: "Everything is ready…" only when all three are set; "Fishball is ready. Optional: …" with the
+ *   Welcome copy: "Everything is ready…" only when all three are set; "Fishball is ready. Optional, and can be set up
+ *   later in Plugins: …." (zh "Fishball 已就绪。以下为可选项，之后可在插件页设置：…。", items joined by "、") with the
  *   unset optional ones in order; "Almost ready. Not set up yet: …" with every unset one in order; each
  *   followed by the hand-over sentence;
  * - EP ONBOARD-UXP-EP-01 (R5): every memory recommendation counts as "memory set";
@@ -26,14 +27,18 @@ const VARIANT = 'data-fbtest-variant'
 const COPY = Object.freeze({
   en: Object.freeze({
     all: 'Everything is ready for you.',
-    fishball: (items) => 'Fishball is ready. Optional: ' + items + ' — you can set them up later in Plugins.',
+    fishball: (items) => 'Fishball is ready. Optional, and can be set up later in Plugins: ' + items + '.',
     almost: (items) => 'Almost ready. Not set up yet: ' + items + '.',
     handOver: 'Hand over any session whenever you want an extra pair of hands, and Fishball will keep watch, coordinate tasks, and nudge you only when it truly needs you.',
     items: Object.freeze({ fishball: 'Fishball model', watchdog: 'Watchdog', memory: 'memory' }),
     join: ', ',
     skip: 'Skip for now', next: 'Next', continue: 'Continue',
   }),
-  zh: Object.freeze({ skip: '暂不配置', next: '下一步', continue: '继续', allEn: 'Everything is ready' }),
+  zh: Object.freeze({
+    skip: '暂不配置', next: '下一步', continue: '继续', allEn: 'Everything is ready',
+    fishball: (items) => 'Fishball 已就绪。以下为可选项，之后可在插件页设置：' + items + '。',
+    join: '、',
+  }),
   missingHint: Object.freeze([/Plugins/, /dsh-connector-amenities/]),
   missingHintZh: Object.freeze([/插件|Plugins/, /dsh-connector-amenities/]),
   primary: 'primary',
@@ -120,6 +125,21 @@ eachSdk((sdk) => {
         seen.add(text)
       }
       assert.equal(seen.size, 3, 'the three zh Welcome variants must differ')
+    })
+    caseTest(sdk, 'ONBOARD-UXP-DT-01', 'zh optional list', 'R5 Chinese, Fishball model set, Watchdog and memory unset → "Fishball 已就绪。以下为可选项，之后可在插件页设置：<items>。" with the two items joined by "、"', async (t) => {
+      const page = await openOnboardingPage(t, sdk, setup({ model: true, watchdog: false, memory: false, lang: 'zh' }))
+      await page.mountGate()
+      await advanceTo(page, UI_STEP.welcome)
+      const text = textOf(page.byAttr(UI_ATTR.welcome)[0]).replace(/\s+/g, ' ')
+      const lead = /Fishball 已就绪。以下为可选项，之后可在插件页设置：([^。]+)。/.exec(text)
+      assert.ok(lead, 'expected the zh optional sentence; got: ' + text)
+      const items = lead[1].split(COPY.zh.join)
+      assert.equal(items.length, 2, 'two items joined by "、": ' + JSON.stringify(lead[1]))
+      assert.ok(items.every((item) => item.trim().length > 0 && !item.includes(COPY.en.join.trim())), 'items must be separated by "、" only: ' + JSON.stringify(items))
+      assert.match(items[0], /Watchdog/, 'Watchdog comes first: ' + JSON.stringify(items))
+      assert.match(items[1], /记忆/, 'memory comes second: ' + JSON.stringify(items))
+      assert.equal(text.includes(COPY.zh.fishball(lead[1])), true)
+      assert.deepEqual(page.missingKeys, [])
     })
 
     // ------------------------------------------------------------------ R6

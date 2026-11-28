@@ -42,6 +42,8 @@ export const QUESTION_CARD = Object.freeze({
     skipped: (question) => `Skipped: ${question}`,
     choiceSeparator: ', ',
     lineBreak: '\n',
+    /** Between the summary and the envelope: a blank line. fishball-page (client.js ANSWER_ENVELOPE) restates it with the prefix. */
+    envelopeSeparator: '\n\n',
   }),
   answerUnavailable: 'Fishball question answer could not be durably queued',
   /**

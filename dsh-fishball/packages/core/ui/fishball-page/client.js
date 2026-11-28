@@ -190,12 +190,13 @@ window.__ModuleLoader__.load({
     /**
      * The machine envelope at the end of a question-card answer (fishball-core src/asks/questions.js
      * replyText; the user, 2026-11-28: the chat must show the readable summary, Fishball still gets
-     * {cardId, answers}). This classic module imports nothing of core, so `prefix` restates core's
-     * QUESTION_CARD.answerPrefix; change both together. A DSH user-text rule (ui-conversation
-     * `userText`, both SDKs) gives the blank line and the envelope an empty display, so the bubble
-     * shows only the summary while the message, its copy action and the model keep the full text.
-     * A rule sees only the text, so it hides only a trailing, parseable envelope: anything else,
-     * the user's own words included, is drawn as typed.
+     * {cardId, answers}). This classic module imports nothing of core, so `separator` and `prefix`
+     * restate core's QUESTION_CARD.answerSummary.envelopeSeparator and answerPrefix; change them
+     * together. A DSH user-text rule (ui-conversation `userText`, both SDKs) gives the blank line
+     * and the envelope an empty display, so the bubble shows only the summary while the message, its
+     * copy action and the model keep the full text. The rule is client-wide (every conversation of
+     * this child DSH) and sees only the text, so it hides only a trailing, parseable envelope:
+     * anything else, the user's own words included, is drawn as typed.
      */
     const ANSWER_ENVELOPE = Object.freeze({
       id: 'fishball-page.answer-envelope', textNode: 'text', hiddenDisplay: '',

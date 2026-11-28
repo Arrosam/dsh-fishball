@@ -7,6 +7,10 @@
  *   blank line and envelope; texts that only contain the prefix, an invalid / non-trailing / incomplete
  *   envelope, or a user's own words -> shown unchanged (the lead's clarification: the rule sees only text);
  * - ST UXP-ANSWER-ST-01: the rule is registered while the page runs and removed when it is disposed;
+ * - EP UXP-ANSWER-SDK-01: the page registers its rule into DSH's real UserTextRegistry (the current DSH's
+ *   dsh-client-ui-conversation bundle, with DSH's own session / collapse / trim rules) and the user bubble's
+ *   evaluator, facts trimWhitespace + collapseWhitespace on and off, displays the summary alone; a control
+ *   without the page's rule shows the envelope; invalid envelopes display as DSH alone displays them;
  * - DT UXP-START-DT-01: the first session lookup (GET pending; GET null with POST pending; GET / POST failed or
  *   malformed; success) × language -> starting (no Retry) / unavailable with Retry / no status;
  * - ST UXP-START-ST-01: starting -> resolved -> no status; starting -> failed -> unavailable;
@@ -21,6 +25,7 @@ import { NAV_PAGE, navPage } from '../support/nav-page.mjs'
 import { AVATAR, PAGE_MARK } from '../support/brand.mjs'
 import { NAV } from './polish-constants.mjs'
 import { control, statusItems, statusText } from './nav-cases.mjs'
+import { USER_TEXT_SDK, realUserText } from '../support/user-text-sdk.mjs'
 
 const show = (v) => JSON.stringify(v)
 
@@ -237,6 +242,43 @@ export function registerUxPolishCases() {
     caseTest('UXP-ANSWER-EP-01', 'unchanged ' + row, 'a user text without a valid trailing envelope is shown unchanged', async (t) => {
       const page = await navPage(t)
       assert.equal(displayed(liveRules(page), text), text)
+    })
+  }
+
+  // R2 through DSH's real UserText registry and the user bubble's evaluator (the lead's review, 2026-11-29).
+  /** One page whose ctx.uiConversation.userText is DSH's real registry (DSH's own rules registered). */
+  const sdkPage = async (t) => {
+    const sdk = realUserText()
+    const page = await navPage(t, { prepare(_page, ctx) { ctx.uiConversation = { ...ctx.uiConversation, userText: sdk.registry } } })
+    assert.deepEqual(page.log.errors, [])
+    return { sdk, page }
+  }
+  const FACTS = Object.freeze({ on: Object.freeze({ trimWhitespace: true, collapseWhitespace: true }), off: Object.freeze({}) })
+  caseTest('UXP-ANSWER-SDK-01', 'registry', 'the page\'s rule joins DSH\'s own rules in the real registry and leaves it when the page is disposed', async (t) => {
+    const { sdk, page } = await sdkPage(t)
+    const ids = () => sdk.rules().map(({ id: ruleId }) => ruleId)
+    for (const own of USER_TEXT_SDK.dshRules) assert.ok(ids().includes(own), 'precondition: DSH\'s ' + own + ' rule is registered: ' + show(ids()))
+    assert.equal(ids().length, USER_TEXT_SDK.dshRules.length + 1, 'the page adds exactly one rule: ' + show(ids()))
+    await page.unmount()
+    assert.deepEqual([...ids()].sort(), [...USER_TEXT_SDK.dshRules].sort(), 'only DSH\'s own rules remain after dispose')
+  })
+  for (const [row, facts] of Object.entries(FACTS)) {
+    caseTest('UXP-ANSWER-SDK-01', 'summary, whitespace facts ' + row, 'DSH\'s user-bubble evaluator (trimWhitespace + collapseWhitespace ' + row + ') displays "summary\\n\\nFishball question card answer: {…}" as the summary', async (t) => {
+      const { sdk } = await sdkPage(t)
+      const text = ANSWER.summary + ANSWER.blank + envelopeLine()
+      assert.equal(sdk.display(text, facts), ANSWER.summary)
+    })
+  }
+  caseTest('UXP-ANSWER-SDK-01', 'control', 'control: the same message in DSH without the page\'s rule shows the envelope (so the row above measures the page)', async () => {
+    const sdk = realUserText()
+    const text = ANSWER.summary + ANSWER.blank + envelopeLine()
+    assert.ok(sdk.display(text, FACTS.on).includes(ANSWER.prefix), 'DSH alone hides the envelope')
+  })
+  for (const [row, text] of UNCHANGED.filter(([name]) => ['a user\'s own words', 'the envelope not at the end', 'not valid JSON', 'cardId missing', 'answers not an array'].includes(name))) {
+    caseTest('UXP-ANSWER-SDK-01', 'unchanged ' + row, 'with the page\'s rule, DSH displays a text without a valid trailing envelope exactly as DSH alone does', async (t) => {
+      const { sdk } = await sdkPage(t)
+      const plain = realUserText()
+      for (const facts of Object.values(FACTS)) assert.equal(sdk.display(text, facts), plain.display(text, facts), show(facts))
     })
   }
 
