@@ -1,29 +1,53 @@
-// Presentation fixtures only. No host calls, timers or persistent storage.
+// 私板示例只保存在页面内存。一次按钮操作代表一个事件，不运行宿主、模型或计时器。
 (() => {
   'use strict';
-  const byId = (id) => document.getElementById(id);
-  const all = (selector) => [...document.querySelectorAll(selector)];
+  const byId = id => document.getElementById(id);
+  const all = selector => [...document.querySelectorAll(selector)];
   const show = (id, visible) => { byId(id).hidden = !visible; };
   const text = (id, value) => { byId(id).textContent = value; };
-  const docs = 'docs';
-  const scopes = { docs: ['入口核查', '手册编辑'], lab: [] };
-  const shells = {
-    plain: { brand: 'DSH', crumb: '插件　/　工作区任务板', intro: '已登记到这个工作区的会话共同维护任务与备忘。' },
-    fish: { brand: 'Fishball', crumb: '发布准备　/　右侧任务板', intro: '这里嵌入同一块工作区任务板，不另建 Fishball 副本。' },
-    none: { brand: 'DSH', crumb: '插件　/　工作区任务板', intro: '没有可用的工作区上下文。' },
+  const taskTypes = {
+    todo: ['待办', ''], in_progress: ['进行中', 'teal'],
+    blocked: ['受阻', 'amber'], done: ['已完成', 'done'],
   };
-  const selection = byId('scope');
-  const fields = ['auto', 'idle', 'model', 'recipient'];
-  const options = Object.fromEntries(Object.keys(scopes).map(key => [key, {
-    auto: false, idle: false, model: 'source', recipient: '',
-  }]));
-  const defaults = { scope: docs, view: 'overview', scene: 'plain' };
-  let { scope, view, scene } = defaults;
-  const activeScope = () => scene === 'fish' ? docs : scope;
-  const say = message => text('announce', message);
+  const task = (title, status, percent) => ({ title, status, percent });
+  const actionable = t => t.status === 'todo' || t.status === 'in_progress';
+  const stallLimit = 3;
+  const roundLimit = 12;
+  const demoProgressStep = 25;
+  const fullPercent = 100;
+  const phaseLabel = {
+    off: '已关闭', running: '续行中', paused: '无进展暂停', budget: '本次授权已用完',
+    manual: '人工接管', stopped: '人工停止', empty: '无可行动项 · 已停止',
+  };
+  const board = (name, memo, tasks) => ({ name, memo, tasks, draft: null,
+    auto: false, model: 'source', phase: 'off', stalled: 0, admitted: 0,
+    result: '未启用。即使还有任务，也不会开始下一轮。',
+  });
+  const boards = {
+    handbook: board('手册编辑', '先核对桌面和移动端的实际下载入口，再把结果写入验收清单。', [
+      task('发布新版安装手册', 'in_progress', 55), task('编排安装示例', 'done', 100),
+      task('核对下载入口', 'in_progress', 75), task('整理验收清单', 'todo', 0),
+    ]),
+    layout: board('排版校对', '纸样采用双栏；折页后的页码须连续。', [
+      task('复核印刷样张', 'todo', 0), task('核对目录页码', 'todo', 0),
+    ]),
+    manager: board('Fishball manager', '交付前对照附件清单，签收回执单独留档。', [
+      task('准备发布交付', 'in_progress', 30), task('核实交付附件', 'todo', 0),
+      task('等待签收回执', 'blocked', 0),
+    ]),
+  };
+  const shells = {
+    plain: { brand: 'DSH', crumb: '插件　/　会话任务板', intro: '切换示例会话，查看各自的任务、备忘与续行状态。' },
+    fish: { brand: 'Fishball', crumb: '管理会话　/　右侧任务板', intro: '固定展示 manager 自己的板；它与普通会话使用相同的私板规则。' },
+  };
+  const selection = byId('session');
+  const plainIds = ['handbook', 'layout'];
+  selection.replaceChildren(...plainIds.map(key => new Option(boards[key].name, key)));
+  let scene = 'plain';
+  const boardId = () => scene === 'fish' ? 'manager' : selection.value;
+  const current = () => boards[boardId()];
 
-  function openView(next, moveFocus = false) {
-    view = next;
+  function openView(view, moveFocus = false) {
     all('.view').forEach(panel => { panel.hidden = panel.id !== view; });
     all('[data-view]').forEach(button => {
       if (button.dataset.view === view) {
@@ -33,87 +57,142 @@
     });
   }
 
-  function renderOptions() {
-    const current = options[activeScope()];
-    const sessions = scopes[activeScope()];
-    const recipient = byId('recipient');
-    recipient.replaceChildren(new Option(sessions.length ? '未指定会话' : '没有可用的已有会话', ''),
-      ...sessions.map(name => new Option(name, name)));
-    fields.forEach(id => {
-      const input = byId(id);
-      if (input.type === 'checkbox') input.checked = current[id];
-      else input.value = current[id];
-    });
-    byId('model').disabled = !current.auto;
-    recipient.disabled = !current.idle || !sessions.length;
-    text('model-note', !current.auto ? '已关闭：不会调用模型，也不会发送任务数据。' : current.model === 'source'
-      ? '按来源会话本轮实际使用的模型分析。无法确定或不可用时跳过，不切换到其他模型。'
-      : '数据去向：宿主目录中的 DeepSeek ／ 示例模型 A。模型不可用时不调用。');
-    text('recipient-note', !current.idle ? '已关闭：不发送提醒。' : !current.recipient
-      ? '未指定可用目标：不唤醒任何会话。' : '指定目标：' + current.recipient + '。标准宿主仅显示页面提示。');
+  function paintStatus(chip, t) {
+    const [label, color] = taskTypes[t.status];
+    chip.textContent = label + ' · ' + t.percent + '%';
+    chip.className = 'chip ' + color;
   }
-
-  function renderScope() {
-    const key = activeScope();
-    const sample = key === docs;
-    selection.value = key;
-    const name = selection.selectedOptions[0].textContent;
-    all('.scope-name').forEach(el => { el.textContent = name; });
-    text('fixed-scope', name);
-    ['tasks-sample', 'activity-sample'].forEach(id => show(id, sample));
-    ['tasks-empty', 'activity-empty', 'memo-empty'].forEach(id => show(id, !sample));
-    show('memo-card', sample && !editingMemo);
-    show('memo-form', sample && editingMemo);
-    renderOptions();
+  function renderTasks({ tasks }) {
+    const [root, ...children] = tasks;
+    text('task-title', root.title);
+    paintStatus(byId('task-status'), root);
+    byId('task-children').replaceChildren(...children.map(t => {
+      const row = document.createElement('li');
+      const title = document.createElement('b');
+      const chip = document.createElement('span');
+      row.className = 'task-row';
+      title.textContent = t.title;
+      paintStatus(chip, t);
+      row.append(title, chip);
+      return row;
+    }));
+    text('total', tasks.length);
+    ['in_progress', 'todo', 'done'].forEach(id => text(id, tasks.filter(t => t.status === id).length));
   }
-
-  function openScene(next) {
-    scene = next;
-    const shell = shells[scene];
-    document.body.dataset.shell = scene;
-    for (const [id, value] of Object.entries(shell)) text(id, value);
-    all('.scene button').forEach(b => b.setAttribute('aria-pressed', String(b.dataset.scene === scene)));
-    const absent = scene === 'none';
-    show('empty-scope', absent);
-    show('scoped', !absent);
-    document.querySelector('.scope-control').hidden = absent;
-    show('scope', scene === 'plain');
-    show('fixed-scope', scene === 'fish');
-    document.querySelector('label[for="scope"]').textContent = scene === 'fish' ? '嵌入工作区' : '查看工作区';
-    if (!absent) renderScope();
+  function renderModel(b) {
+    byId('auto').checked = b.auto;
+    byId('model').value = b.model;
+    byId('model').disabled = !b.auto;
+    text('model-note', !b.auto ? '已关闭：不调用模型，不发送任务数据。' : b.model === 'source'
+      ? '拟使用本会话本轮实际使用的模型；无法确定或不可用时跳过。样稿不会实际调用。'
+      : '拟使用宿主目录中的 DeepSeek ／ 示例模型 A；不可用时跳过。样稿不会实际调用。');
   }
-
-  // The only editable memo belongs to the populated workspace; its unfinished
-  // draft remains there even if the reviewer switches shells or workspaces.
-  let editingMemo = false;
-  function editMemo(editing) {
-    editingMemo = editing;
+  function renderMemo(b) {
+    const editing = b.draft !== null;
     show('memo-card', !editing);
     show('memo-form', editing);
-    const input = byId('memo-input');
-    input.setCustomValidity('');
-    if (editing) { input.value = byId('memo-text').textContent; input.focus(); }
-    else byId('edit-memo').focus();
+    text('memo-text', b.memo);
+    byId('memo-input').value = b.draft ?? '';
+    byId('memo-input').setCustomValidity('');
   }
-  byId('edit-memo').onclick = () => editMemo(true);
-  byId('cancel-memo').onclick = () => editMemo(false);
+  const roundButtons = ['stalled', 'progress', 'clear'];
+  function renderRun(b) {
+    const count = b.tasks.filter(actionable).length;
+    const running = b.phase === 'running';
+    const resumable = ['manual', 'paused', 'stopped', 'budget'].includes(b.phase);
+    text('overview-run', '同会话续行：' + phaseLabel[b.phase] + '　·　可行动 ' + count + ' 项');
+    text('run-state', phaseLabel[b.phase]);
+    byId('run-state').className = 'chip ' + (running ? 'teal' : resumable ? 'amber' : '');
+    text('run-result', b.name + '：' + b.result);
+    text('run-count', '可行动 ' + count + ' 项　／　本次授权已准入 ' + b.admitted + ' / ' + roundLimit + ' 轮　／　连续无进展 ' + b.stalled + ' / ' + stallLimit + ' 轮');
+    show('enable', b.phase === 'off');
+    show('resume', resumable);
+    byId('takeover').disabled = !running;
+    byId('stop').disabled = !(running || b.phase === 'manual' || b.phase === 'paused');
+    roundButtons.forEach(id => { byId(id).disabled = !running; });
+  }
+  function renderBoard() {
+    const b = current();
+    all('.session-name').forEach(el => { el.textContent = b.name; });
+    show('review', boardId() === 'handbook');
+    show('review-empty', boardId() !== 'handbook');
+    renderTasks(b); renderMemo(b); renderModel(b); renderRun(b);
+  }
+  function openScene(next) {
+    scene = next;
+    document.body.dataset.shell = scene;
+    for (const [id, value] of Object.entries(shells[scene])) text(id, value);
+    all('[data-scene]').forEach(b => b.setAttribute('aria-pressed', String(b.dataset.scene === scene)));
+    show('session', scene === 'plain'); show('session-label', scene === 'plain');
+    show('fixed-session', scene === 'fish');
+    renderBoard();
+  }
+
+  // 只有显式启用或恢复才进入运行态。切换入口和模型设置不会触发轮次。
+  function startRun() {
+    const b = current();
+    if (!b.tasks.some(actionable)) return;
+    b.phase = 'running'; b.stalled = 0; b.admitted = 1;
+    b.result = '已获人工授权，开始本次授权后的首个模拟工作轮。请选择该轮结果。';
+    renderRun(b);
+  }
+  function finishRound(action) {
+    const b = current();
+    if (b.phase !== 'running') return;
+    b.stalled = action === 'stalled' ? b.stalled + 1 : 0;
+    let outcome = '本轮没有可核实的任务变化。';
+    if (action === 'progress') {
+      // 这里只模拟已核实的板变化；未核实的模型建议不是进展。
+      const next = b.tasks.slice(1).find(actionable) ?? b.tasks.find(actionable);
+      if (next.status === 'todo') next.status = 'in_progress';
+      else {
+        next.percent = Math.min(fullPercent, next.percent + demoProgressStep);
+        if (next.percent === fullPercent) next.status = 'done';
+      }
+      outcome = '已核实「' + next.title + '」：' + taskTypes[next.status][0] + ' · ' + next.percent + '%。';
+    } else if (action === 'clear') {
+      b.tasks.filter(actionable).forEach(t => { t.status = 'blocked'; });
+      outcome = '余下可行动项都转为受阻。';
+    }
+    if (!b.tasks.some(actionable)) {
+      b.phase = 'empty'; b.result = outcome + '可行动项为零，不再续行。';
+    } else if (b.stalled >= stallLimit) {
+      b.phase = 'paused'; b.result = '连续三轮没有进展，已暂停。请人工检查后恢复。';
+    } else if (b.admitted >= roundLimit) {
+      b.phase = 'budget'; b.result = '本次授权的工作轮已用完，不再准入下一轮。请人工检查后恢复。';
+    } else {
+      b.admitted++; b.result = outcome + '本会话自动进入下一轮（模拟）。';
+    }
+    renderTasks(b); renderRun(b);
+  }
+  byId('enable').onclick = byId('resume').onclick = startRun;
+  roundButtons.forEach(id => { byId(id).onclick = () => finishRound(id); });
+  for (const [id, phase] of [['takeover', 'manual'], ['stop', 'stopped']]) {
+    byId(id).onclick = () => {
+      const b = current(); b.phase = phase;
+      b.result = phaseLabel[phase] + '：不再自动继续，需显式恢复。';
+      renderRun(b);
+    };
+  }
+  byId('edit-memo').onclick = () => {
+    const b = current(); b.draft = b.memo; renderMemo(b); byId('memo-input').focus();
+  };
+  function closeDraft() {
+    current().draft = null; renderMemo(current()); byId('edit-memo').focus();
+  }
+  byId('cancel-memo').onclick = closeDraft;
   byId('apply-memo').onclick = () => {
     const input = byId('memo-input');
     if (!input.value.trim()) { input.setCustomValidity('请输入备忘内容。'); input.reportValidity(); return; }
-    text('memo-text', input.value.trim()); editMemo(false); say('示例备忘已更新，仅当前页面可见。');
+    current().memo = input.value.trim(); closeDraft(); text('announce', '本会话示例备忘已更新。');
   };
-  byId('memo-input').oninput = event => event.target.setCustomValidity('');
+  byId('memo-input').oninput = ({ target }) => { current().draft = target.value; target.setCustomValidity(''); };
+  byId('auto').onchange = ({ target }) => { current().auto = target.checked; renderModel(current()); };
+  byId('model').onchange = ({ target }) => { current().model = target.value; renderModel(current()); };
   all('[data-scene]').forEach(button => { button.onclick = () => {
-    openScene(button.dataset.scene);
-    if (!button.closest('nav')) selection.focus();
-    say(shells[scene].intro);
+    openScene(button.dataset.scene); text('announce', '当前私板：' + current().name);
   }; });
   all('[data-view], [data-goto]').forEach(button => { button.onclick = () => openView(button.dataset.view ?? button.dataset.goto, !!button.dataset.goto); });
-  selection.onchange = () => { scope = selection.value; renderScope(); say('已切换到' + selection.selectedOptions[0].textContent); };
-  fields.forEach(id => { byId(id).onchange = ({ target }) => {
-    options[activeScope()][id] = target.type === 'checkbox' ? target.checked : target.value;
-    renderOptions();
-  }; });
-  openView(defaults.view);
-  openScene(defaults.scene);
+  selection.onchange = () => { renderBoard(); text('announce', '已切换到' + current().name); };
+  openScene(scene);
 })();

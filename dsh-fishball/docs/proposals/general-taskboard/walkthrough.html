@@ -1,60 +1,55 @@
 <!doctype html>
-<html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>一块工作区，一块任务板 · 设计走读</title><style>*{box-sizing:border-box}html{scroll-behavior:smooth}body{margin:0;background:#f7f7f1;color:#202f31;font:16px/1.85 system-ui,sans-serif}main{max-width:54rem;margin:auto;padding:2rem clamp(1.2rem,4vw,3rem) 5rem}header{border-top:5px solid #16705b;padding-top:1.2rem}small,b{color:#17634e;letter-spacing:.08em}h1{font-size:clamp(2rem,5vw,3.4rem);line-height:1.18;margin:.4em 0}h2{font-size:1.4rem;line-height:1.5;margin:.3em 0 .8em}p{overflow-wrap:anywhere}a{color:#116857;text-underline-offset:.18em}nav{display:flex;flex-wrap:wrap;gap:.5rem 1rem;border-block:1px solid #c8d7c8;padding:1rem 0;margin:1.5rem 0}section{margin:2.4rem 0;padding-bottom:1.2rem;border-bottom:1px solid #d5ddd3}section p+p{margin-top:1em}@media print{nav,header>a{display:none}}</style><main><header><small>DSH 插件设计评审 · 2026-11-28 · 尚未实施</small><h1>一块工作区，一块任务板</h1><p>安装在谁的 DSH，就服务谁的工作区和会话。旧 Fishball 板只迁移一次，不向其他工作区广播。</p><a href="index.html">打开交互原型 →</a>　<a href="host-contract.md">宿主接口核对表</a>　<a href="idle-reminder.md">提醒状态表</a></header><nav aria-label="目录"><a href="#s1">范围</a><a href="#s2">旧板归属</a><a href="#s3">工具与并发</a><a href="#s4">界面</a><a href="#s5">自动更新</a><a href="#s6">压缩后备忘</a><a href="#s7">空闲提醒</a><a href="#s8">依赖方向</a><a href="#s9">落地顺序</a><a href="#s10">请确认</a></nav>
-<section id="s1"><b>01 / 范围</b><h2>一块板的边界是工作区，不是会话，也不是 Fishball</h2>
-<p>同一个 DSH profile 中，A 工作区的两个会话读写同一棵任务树、同一本备忘。B 即使有同名任务、相同目录显示名，看到的也是另一块板。在另一台 DSH 装同一个 npm 包，不会订阅这里的会话，也不会同步这里的数据。任务仍不归某个会话所有；只有自动变更证据和提醒接收人需要记录来源会话。</p>
-<p>包继续留在 amenities/taskboard，安装名、bundle row 和现有工具名不变。Fishball 是装有该包的一台 DSH；Fishball 管理的其他 DSH 即使装了插件，也各自记账。不让一台 DSH 的“受管会话列表”冒充本机工作区。</p>
-<p>以 workspaceRegistry 的实体 id 为主键，反查其 sessionIds，要求当前宿主的会话恰属一处。cwd 只用于宿主验证，不能以路径、活动标签页、名称或上一次选择兜底。会话未归属时，不读写、不调用模型、不注入、不唤醒；面板提供“先把会话加入工作区”的指引，不自动创建默认板或私板。成员关系恢复后从下一次请求起生效。若会话换工作区，撤旧订阅和未提交意图，重新读新板；不搬动旧任务。历史会话已见过的内容不能从日志中撤回。删除工作区后该 id 的板隔离保留，不按同路径认领。</p>
-<p>“全会话”不要求逐一勾选成员：宿主登记的普通会话（包括已 attach 的 fork）自动享有同区任务板。rc.3 的本地委派子代理可能只有 parentSession 和复制的 cwd、没有 attach；这时不能从父权限推断子权限。建议宿主在创建时明确登记它的工作区后才启用板，不重放继承自父的日志。权限与忙闲分开：已知仍在执行的委派算父成员的工作；外部委派状态不明则不能宣称全闲。</p>
+<html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>一个会话，一块看板 · 设计走读</title><style>*{box-sizing:border-box}html{scroll-behavior:smooth}body{margin:0;background:#f7f7f1;color:#202f31;font:16px/1.85 system-ui,sans-serif}main{max-width:54rem;margin:auto;padding:2rem clamp(1.2rem,4vw,3rem) 5rem}header{border-top:5px solid #16705b;padding-top:1.2rem}small,b{color:#17634e;letter-spacing:.08em}h1{font-size:clamp(2rem,5vw,3.4rem);line-height:1.18;margin:.4em 0}h2{font-size:1.4rem;line-height:1.5;margin:.3em 0 .8em}p{overflow-wrap:anywhere}a{color:#116857;text-underline-offset:.18em}nav{display:flex;flex-wrap:wrap;gap:.5rem 1rem;border-block:1px solid #c8d7c8;padding:1rem 0;margin:1.5rem 0}section{margin:2.4rem 0;padding-bottom:1.2rem;border-bottom:1px solid #d5ddd3}section p+p{margin-top:1em}@media print{nav,header>a{display:none}}</style></head><body><main>
+<header><small>DSH 插件 · 设计评审 · 未部署</small><h1>一个会话，一块看板</h1><p>把一句话的 goal 换成一张任务清单：还有可推进项，就在原会话接着做；人一接手，自动续行就让开。</p><a href="index.html">试用交互样稿 →</a>　<a href="goal-continuation.md">原生 goal 与续行状态表</a>　<a href="host-contract.md">会话日志与宿主契约</a></header>
+<nav aria-label="目录"><a href="#s1">体验</a><a href="#s2">归属与工具</a><a href="#s3">迁移</a><a href="#s4">续行</a><a href="#s5">刹车</a><a href="#s6">自动更新</a><a href="#s7">压缩后备忘</a><a href="#s8">两个入口</a><a href="#s9">实施与验收</a><a href="#s10">待确认</a></nav>
+<section id="s1"><b>01 / 体验</b><h2>结束的是一轮，不一定是任务</h2>
+<p>假设「手册编辑」有两项任务：核对下载入口（进行中）、整理验收清单（待办）。用户在这个会话点「开启并继续」。第一项完成且写板后，会话正常结束一轮；板上还剩一项，插件向原会话送一条短提醒，它继续做第二项。不另建会话、不等别的会话停下来。</p>
+<p>任务关完就停。如果剩下的都被阻塞，显示「尚有阻塞项，没有可推进项」，而不是「全部完成」。人的消息或中断优先；之后在同一块板上点「恢复」才接着跑。刷新页面不会重新授权。样稿的按钮只模拟这些事件，不调用模型。</p>
 </section>
-<section id="s2"><b>02 / 旧板归属</b><h2>只搬一次：搬到旧 Fishball 管理会话实际所属的工作区</h2>
-<p>今天 fishball_taskboard 的 global 是整台 DSH 一份；store.js 兼容裸板与 v2 私有封套。core 的 manager/session.js::attachWorkspace 在本 profile 的 fishball/assistant 目录创建/找到工作区，再 attachSession(live.id)；迁移依据是这位管理会话在注册表的唯一成员关系，不是目录字符串。既不放入开发仓库的工作区，也不把旧板复制给所有会话正在用的工作区。</p>
-<p>建议开一个有独立名字/版本的新 storage domain，boards[workspaceId] 原子保存 {schema, board:{revision,tasks,memos}, auto:{settings,limits/receipts,batches,reviews,watermarks}, idle:{settings,arm,claim}, importStamp}。这是逻辑记录，不要求改写既有任务字段；任务保留 id、parentId、顺序、状态、进度、说明与时间；备忘保留 id、正文和时间。board.revision 只随内容变更递增；复核、设置、提醒消费等独立版本不能制造假内容变更。未使用的工作区读取 rev 0 的空板，不为每个会话生成记录。</p>
-<p>升级时先停旧写者，保留完整旧 domain 的只读快照，读出并校验 v1/v2。无持久旧数据的新装直接跳过导入；旧域从未写入时 get 也可能给出默认空板，不能据此断定存在待迁资产。无法区分且只有原始空值时不造导入凭据、不阻塞新板，有可疑持久值则保留供 owner 核对。只让可选的 core 适配器提供“旧管理会话 id”提示；插件核实归属。没有提示、搬家后未 attach、多个候选时，由 owner 在迁移界面确认唯一目标，确认前旧数据保持封存，不把旧内容预览给普通会话。目标已有任何行（即使只有设置、回执而没有任务），除非是同一次导入的凭据，否则拒绝覆盖/拼接，提供导出、备份和人工处理。损坏或未知版本只报错，不能当作空板。</p>
-<p>导入器串行独占；先持久化唯一导入意图（原快照指纹、选定目标、格式），再把板及同指纹凭据一道写入目标行；回读核对 id、数量、revision 与指纹后标记完成。重启只可继续同一意图；行已有相同凭据视为成功，不重新复制，不把“完成”跨两库当成一笔事务。宕机、写入结果未知或指纹变动先核对再开放写入。旧审计、未结复核及通知以只读历史独立保存，不加入新的待办/通知队列，不占用活跃复核容量，不重发；保留最近一小时已发送费用槽。迁移不触发提醒、不追跑历史轮次。兼容在途 picker 的 v2：null（关）、default（跟随）、{provider,model}（固定）分别保留，不以 staging 校验器把 default 当坏数据。保留原模型偏好但暂停外发，因参与范围已从单管理会话扩到整区，待 owner 重新确认。未合并的提醒分支不是生产数据格式。回滚时停新写者、另行导出升级后的增量，恢复旧包和旧快照，不以旧包打开新库。</p>
+<section id="s2"><b>02 / 归属与工具</b><h2>任务、备忘和续行权限都跟 session ID 走</h2>
+<p>在安装本插件的每个 DSH profile 内，用宿主稳定的 session.id 作为唯一板键，不以目录、工作区、标题或父会话推断。每个会话都有逻辑上的空板，首次写入才建行；同 ID 重开能读回内容，新 ID（包括 fork 或新建的受管会话）从空板开始。继承的对话前缀不是板快照或运行授权。归档保留数据但不启动它；还原/重启后也不自动付费续行。</p>
+<p>在已有和新建 live agent 上可见 taskboard_read/add/update/memo/resolve_review。工具以 exec.agent 取得自己的板，不接受目标 sessionId；宿主权限、沙箱和审批仍然生效。read 返回任务树、备忘、修订号和待核实建议。add 支持子树；update 改单个任务；memo 可增改删；删除任务仍只在 owner UI。resolve_review 带 reviewId、expectedReviewVersion、baseRevision 和 decision；核验证据后才能确认相应字段，不能把模型自述当作验收。</p>
+<p>新 storage domain 的 session 表每行保存板内容、修订、分析设置/回执、续行状态/预算、导入凭据。内容、控制和审计分别计版。没有跨会话抢单、合并或共享锁；同一板仍可能被用户编辑、工具或轮后分析同时修改。复用现有 store.change 的写入边界：行内复验、提交成功才通知；页面遇旧版本保留草稿，分析遇旧版本丢弃。状态未知不以空板覆盖。</p>
 </section>
-<section id="s3"><b>03 / 工具与并发</b><h2>A 写了以后，B 的旧草稿不能覆盖 A</h2>
-<p>在每个已归属会话的 agent 作用域安装 taskboard_read、taskboard_add、taskboard_update、taskboard_memo、taskboard_resolve_review 和维护指南。read 返回该板 revision、任务、备忘及待复核建议；add 支持父任务和子树；update 修改单个任务；memo 新增/改写/删除备忘；删除任务仍是用户界面操作。复核可拒绝或仅确认独立核实过的字段，带 expectedReviewVersion 与 baseRevision。同会话或另一会话说“完成了”都不是验收依据。指南改成“先读共享板，查重，记录已证实的事实”，不指示普通会话指挥其他会话，不撤掉宿主审批、工具过滤等限制。</p>
-<p>工具参数不接受 workspaceId，也不能用模型给的 sessionId 切板。每次执行由运行中会话身份解析归属；同样的边界约束上下文、工具返回和错误。UI 则是经宿主认证的 owner 操作：显式带 workspaceId 的读/改/订阅/设置/审计路由，逐次核实该 id 存在且可访问；旧的无范围写路由不兼容时拒绝，不映射到第一块板。workspace 成员不是独立用户 ACL；没有 owner 鉴权的宿主不能裸开管理路由。</p>
-<p>建议所有基于读快照的写入（包括工具改任务/备忘）携 baseRevision；纯新增也走同一规则，使两会话并发创建同一语义任务时后到者先看看已有条目。旧调用缺 revision 时回“先 read”而非隐式覆盖。除 revision 外，read 发给本会话一个不透明的快照凭据，绑定该会话、工作区、成员代次与修订；写入的队列内一并复验。A 与 B 恰好都是 r17 或会话 A→B→A 也必须拒绝旧调用；凭据只作前提校验，不能用来选择/访问别的板。所有入口共用每板一个变更队列：包括首行创建，在队列槽内读最新行、重验成员关系和版本、校验整棵树及限额，用 storageDomain 写整行并等待持久化后才发事件。已存在行可用 table.update；没有行不能先在队列外 get 再 put。单 profile 的单一插件写者；不把 JS 队列说成跨进程锁，不能保证唯一写者的后端暂停写。</p>
-<p>例：两个会话读 r17。A 加任务，成功变 r18；B 用 r17 改进度，得到 stale（HTTP 409、当前 r18），草稿还在；B 重读后自己判断是否重提。UI 收到 SSE 不覆盖脏草稿、不给自动重试按钮以外的隐式合并；无变化保存不增 revision。模型分析在队列外，回填时同样过版本栅栏。拒写不广播；unknown-state 隔离域，显式不可用，不能退成一块内存空板。复核/撤销复用现有批次、字段和版本保护，撤销不跨无关编辑。</p>
+<section id="s3"><b>03 / 迁移</b><h2>旧 Fishball 板只迁到原 manager 的会话</h2>
+<p>今天 fishball_taskboard 是全局值，可能是裸 v1 板或带自动更新状态的 v2。升级先停旧写者、保存只读快照。由 Fishball 适配器从本 profile 持久的 fishball/chat.json 和 manager 服务核实原管理 session ID；不按名字、目录、第一位开页者或远端任务的 target 猜。没有真实旧数据的新装直接开始用，不从默认空值伪造导入。</p>
+<p>原日志丢失时，manager 可能用同一 ID 重建会话；所以升级先于 manager 激活，以冷读的原日志头/历史指纹核实是同一对话。无法证明（含已同 ID 重建）则隔离原资产交由 owner 核查。先记一次导入意图（来源指纹、目标 ID 与原日志身份、格式），把板内容与 importStamp 一起写入该会话行，回读核对后结案。保留任务 id、层级、顺序、状态、进度、说明、时间、备忘及原修订。已有同凭据不重复；目标有别的行、找不到原 manager、原会话被替换、来源损坏或写入结果未知：封存原件，仅向 owner 提供核查/导出，不覆盖、不自动转给新 manager。中断后只继续同一意图。回滚时先停新写者、单独导出新增数据再恢复旧快照。</p>
+<p>旧审计、未结复核和通知只读归档，不重放、不占新队列容量；保留当期费用槽；不能还原已发送量就保守等待一小时再开放分析。可识别关、跟随与固定模型三种旧偏好，但来源从受管工作轮改为 manager 自己的轮，重新同意前不外发。迁移不自动开启续行。工作区版只是上一稿设计，没有已发布的工作区数据要拆分。</p>
+<p>管理会话读自己的板；受管会话由其所在的 DSH 实例安装同一个插件后，各自读写和续行，分配任务不会复制 manager 的条目。未装插件的远端没有这些能力，不在 Fishball 偷建影子板。可在 manager 板记录协调事项，但不自动镜像远端的私板。</p>
 </section>
-<section id="s4"><b>04 / 界面</b><h2>普通 DSH 看工作区；Fishball 页看同一块板的窄版</h2>
-<p>普通 Web 入口：插件管理器 → 任务板（工作区选择器 + 工作面板），即使没打开聊天也能编辑已有工作区。当前会话页另外保留标题栏的任务板按钮：打开右栏，固定到该会话的工作区。切换时丢弃迟到帧、先清旧板/草稿（有编辑先确认），再订阅新板；无归属不是“上次打开的板”。宿主没有承诺任意插件可往工作区标题塞原生 tab；不为这个入口修改宿主。</p>
-<p>面板共用一份任务树/进度、备忘、自动更新记录和设置；完成建议独立呈现证据，不等于任务已改成 done。Fishball 页用同一面板绑定管理会话的本地工作区，不提供跨 DSH 选择器。普通宿主每个可见 scope 共享一份订阅，最后一个面板关闭时释放；Fishball 的可选 page-stream 桥传同一 scope 的板/审计失效事件，不额外占常驻 SSE。自动设置、审计详情只对当前工作区 owner 展示。失联显示上次读到的版本并禁止盲写，可重连读取完整快照。</p>
-<p>原型首页可分别试普通 DSH、Fishball、无归属、并发冲突、完成复核与设置。两种外壳展示同一份演示数据，不代表有两份实现。交互只在浏览器本页演示，不向 DSH 写入或调用模型。</p>
+<section id="s4"><b>04 / 续行</b><h2>沿用 goal 的下一轮机制，不占用用户的 /goal</h2>
+<p>rc.3 的原生 goal 分两层：会话日志保存目标、阶段、修订号和已准入轮数；运行中的 agent 另有本次是否获准继续的标记。用户通过 /goal 创建、查看、编辑、暂停、恢复或清除目标。模型完成前须核验并更新 goal；驱动不是靠文本猜完成。原生默认总上限 256 轮，达到上限会阻塞；原生工具允许报告 blocked 的最低轮数不是任务板的「连续无进展」算法。</p>
+<p>原生驱动等同一个 agent 到 idle，必要时 flush 并等其委派树，然后用带来源的 followup 开新 turn，并在进入模型步骤前复验。不在 turn-stopping 里追加一步，也不是见到 turn/end 立刻推一条普通用户消息。普通竞争输入、失败、中断、达到预算、用户暂停和重启均有对应的让行或解除本次授权逻辑。板复用这套可见的宿主机制，不创建、编辑或完成原生 goal。</p>
+<p>板的触发条件改成「这一会话最新已提交的树里，还有 todo 或 in_progress」。打开或恢复时如本会话已就绪可先工作一轮；之后只在本会话正常结束工作并结算时决定是否接着做。例：「还有 1 项可推进：整理验收清单。请读本板，选一项推进并核实结果；需要人处理就停止。」只列少量转义后的任务标题与余数，不复述备忘或完整对话，不模拟人发言。</p>
+<p>沿用 goal 当前的 Agent/inbox/agent/pre-step 协议做本会话的续行驱动。rc.3 缺的是接受任意插件“是否继续”条件的公共 goal-round-driver 注册口，不是缺少开启下一轮的 API。完整协议可用时本期就自动续行；若某宿主不能标记并复验自己的自动消息、识别接管/等待状态，则停用该会话自动投递，在面板显示可复制的下一步，由人通过普通会话输入继续，不用定时器或盲发 followup 顶替。</p>
 </section>
-<section id="s5"><b>05 / 自动更新</b><h2>订阅本机所有会话，只分析可证明属于这块板的一轮</h2>
-<p>绕过 fishballInstance.events.observeTurnFinished / isCurrentWorkTurn 和 connector 的 assignment、target、endpointEpoch。按 <a href="host-contract.md">host-contract.md</a> 的 session/event 组装工作轮：记录开始的序号、工作区与绑定代次；在该会话 turn/end 冻结同轮最后有效步骤、完成原因、assistant 最终可见文本和该次请求模型。工具调用、思考、工具结果或上一轮的最后一句都不是 final。归属变更、重放、状态不明、取消/失败、空文本或不完整事件不送；插件自己的提醒/通知轮不能递归触发，包括提醒引出的纯自动工作。不能归因的输入不冒充人工输入。插件安装时只处理之后可完整观察的轮次，不导入会话历史。</p>
-<p>沿用在途工作 (b) 的宿主模型目录与配置 UI；“跟随”指产生这段 final 的会话当轮实际模型，不是当前页面所选、Fishball 管理模型或稍后改变的宿主默认模型。固定模型只从本机可调用的文本路由选择。缺路由/无法验证该轮模型则显示原因，绝不静默改用另一供应商。建议新板先关闭；开启时模型选择默认“跟随来源”。不再实现一套弱模型 picker，不改会话模型，不启动另一个 agent turn。</p>
-<p>以工作区、会话、轮边界序号形成持久去重凭据（会话 journal 独有）；提交前复核归属代次、同会话未被更新轮取代、源事件、板 revision、设置代次、模型路由和可写性。不同会话的序号不能互相比较。锁内登记 receipt/费用槽、锁外一次有界无工具推理、锁内复验提交；途中手改、关开功能、模型变化、卸载都取消或丢弃旧响应。保留当板至多一个在途、整树最多 20 行且有未完项、每滚动小时至多六次已发送、30 秒、单次无重试，本地字节限额及 8192/1024 输入/输出 token 预算。忙或过期记原因而非积压历史任务；未知是否已付费不重发。</p>
-<p>继续使用 src/auto-rules.js 的证据白名单：只改证据支持的开放状态、非递减进度、追加说明；done/100% 进完成复核。建议、撤销信息、来源标识和 revision 同行提交，记录不足则不写。批次保留期与 unresolved 规则不变。一般 DSH 在面板显示“已提交”或“待复核”，不为每次提交开启新 turn。</p>
-<p>开启前直说：所选 provider 将收到来源会话的最终可见文本和该工作区整棵任务树（含关闭、无关任务的标题、说明、层级、状态、进度）；不含 memo、原始工具结果、附件或完整对话，但 final 本身仍可能转述机密。跟随模式可能随来源改变 provider；宿主适配器仍可能附加其常规请求元数据。按区选择和撤回，不记原始 final 或完整请求到诊断日志；有限证据片段与审计由本区成员/owner 按权限可见，关闭不能撤回已发给供应商的内容。</p>
+<section id="s5"><b>05 / 刹车</b><h2>怎样停止，谁能重新启动</h2>
+<p>连续计数只算已经准入、完成并结算的板轮。用本轮开始时已有的可推进项与结束时的已提交事实比较；任务完成或可归因于该板轮、超过该任务本次授权历史高水位的状态或进度前移才算进展。加任务、改标题、只写备忘、输出「正在做」、产生待复核建议或只变修订号都不清零。3 轮无进展后不再发第 4 轮，显示停因、任务和「恢复」；每次授权总上限建议 12 个已准入板轮，与连续无进展计数独立，防止不断小幅改动无限续行。</p>
+<p>人发消息、点停止或打断时优先处理人工输入，撤销待发板轮。等问题答案、等许可期间不自动回答或绕过；正常回答/批准让原工作完成，不等于允许另起板轮。异常、额度/上下文耗尽、中断、归档/销毁、未知结束原因都不续。关掉板续行不删任务；撤销自己的待发预约，绝不取消无关人工轮；要中断已执行的工作，用宿主当前会话的停止操作。看板没有可推进项即结算停止；后来新增任务、模型改板、重播 end、打开页面、重启或退出原生 goal 都不是新的授权。</p>
+<p>唤醒与分析各有开关。对同一 turn/end，先等本轮已许可的分析在预算内提交或跳过，再读最新任务决定续行。若人已接管则不等分析，废弃过期结果；回执不明不补发。板轮里真实完成的工作也可以参加已开启的分析。写板或提交分析本身不发通知开启另一轮。详细准入、计数和验收表见 <a href="goal-continuation.md">goal-continuation.md</a>。</p>
 </section>
-<section id="s6"><b>06 / 压缩后备忘</b><h2>A 的压缩不会让 B 的下一轮多一段提示</h2>
-<p>保留 9cdcd701 的两个边界：触发属于 session，内容属于 workspace。每个 agent 监听自己 session 的成功 compaction/end，用 seq 记录待恢复标记；安装/恢复可从本会话 journal 的最近成功压缩与已落地请求尝试恢复标记，不能消费另一会话的标记。绑定变化直接废弃旧标记；若恢复时不能证明原归属，则不投递旧备忘。</p>
-<p>用 systemPrompt.context 的 required、interpolate:false 动态段，在实际模型请求 refreshContext 时按当前身份同步读最新已提交 board。模拟组装/已中止 signal 不消费；同一 agent 真正开始模型流才清标记（保留已完成尝试的恢复判据）。不写聊天消息、不唤醒，也不是每一轮把 memo 当系统指令。压缩序号进标记以免新一轮被去重；重复压缩只认最后成功的一次。无备忘不注入；存储不可用宁缺不阻断对话。</p>
-<p>复用既有渲染器：按新到旧整条选取，4000 个 Unicode 码点含框架和省略条数；明确标为不受信的数据，保留未完任务数与 read 指针。此处“未完”含 blocked；空闲提醒的“可行动”不含 blocked。此功能与供外部模型分析的开关无关：备忘只进同区会话自己下一次请求，仍会到该会话所用 provider。</p>
+<section id="s6"><b>06 / 自动更新</b><h2>轮后模型只分析这一会话，不替它开下一轮</h2>
+<p>通过 session/event 匹配完整的 turn/start…turn/end。仅对正常完成的终步，从同 turn/step 未中断的 assistant/message 取最终可见 text 和 message.source.provider/model；不找上一条非空文本，不把工具结果、流式碎片、思考或另一会话的消息当 final。以 (sessionId, turnStartSeq, turnEndSeq) 去重；热装跳过半轮，fork 跳过继承前缀。真实板轮的来源有专用标签，分析调用在 agent 之外、无工具，决不伪装成人工轮。</p>
+<p>默认不发送。启用后复用宿主目录选择器，默认跟随本轮实际请求，也可固定 provider/model；缺少对应路由就明确跳过，不静默回退。分析只发本会话的最终可见答复和本板完整任务树（包括已关或与当轮无关的项、说明、层级、状态和进度）；不直接发备忘、工具输出、附件或历史，但 final 可能转述敏感内容。跟随模型可能改变 provider，宿主也可能带上常规请求元数据。撤销仅阻止后续发送。</p>
+<p>本板有未完项、1–20 行、滚动一小时至多 6 次已发送、单次 30 秒、输入/输出上限 8192/1024 tokens，不重试。先登记本轮费用槽/回执，锁外分析，随后复验原会话、轮、板修订、设置代次。迟到、超限、关闭、中途被人工接管则跳过，不落原文日志。证据支持时才改开放状态、非递减进度或追加说明；done/100% 只送待核实建议。复核、撤销沿用批次与字段版本保护；面板展示，不再另发一条 manager 通知。</p>
 </section>
-<section id="s7"><b>07 / 空闲提醒</b><h2>只唤醒用户指定的会话；不能安全唤醒时，宁可提示</h2>
-<p>详细状态表见 <a href="idle-reminder.md">idle-reminder.md</a>。建议每个工作区默认关；开启后选一个已存在、属于本区且可接收的会话。没有目标、目标被移走/归档/不再可达时不选“下一个”，不创建、恢复会话或往正在工作的 inbox 塞一条。另一个工作区忙闲与此板无关。最近活跃会话配置少但对象会漂移；新建专用会话会多一段历史及一次授权；仅面板提示完全被动，适合不希望自动开轮的人，也是能力不足时的降级。</p>
-<p>只有 todo / in_progress 算可行动；目标在内的成员都不在工作，连续稳定 60 秒后在准入点再检查。重启、重复 stop、重复保存、插件消息、提醒本身的 turn、关再开不能再次消费同一提醒。真正的新工作周期、人工输入或有效任务板编辑如何重置见状态表。0.2.2-rc.3 有开始会话轮的 API，却没有把“全区仍空闲”与“只接收一次”原子绑定的宿主能力；没有可信的活动连续性时只显示可行动项和“空闲状态未知”；已证明连续 60 秒但缺原子准入时才显示“已到期，未发送”，不以检查一次再 send 假装满足需求。实现完整自动唤醒前需要通用宿主条件准入；不是给 Fishball 添加特权。</p>
+<section id="s7"><b>07 / 压缩后备忘</b><h2>只在原会话下一次模型请求恢复</h2>
+<p>沿用 9cdcd701：本会话成功的 compaction/end 以 seq 标记一次待恢复。下一次实际模型请求 refreshContext 时，从同一 session ID 的板读最新已提交备忘；不需要用户再发消息，也不因此唤醒会话。失败压缩不触发，多个成功压缩取最近一次，同名会话与 fork 不能消费对方的标记。</p>
+<p>动态 systemPrompt.context 用 required、interpolate:false，将备忘标为数据而非命令；按从新到旧挑完整条目，4000 Unicode 码点含框架、遗漏数及未完项提示。备忘为空不插入；本处「未完」含 blocked，续行的「可推进」不含它。预览 prompt 不消费，真正开始请求时才记消费；崩溃按日志核对，未知不跨会话补发。rc.3 的 refreshContext 在重试循环内。备忘只进本会话自己的请求，仍会发送给该请求使用的 provider；不进独立的分析请求。见 <a href="host-contract.md">host-contract.md</a>。</p>
 </section>
-<section id="s8"><b>08 / 依赖方向</b><h2>删掉的是管理会话的特殊地位，不是任务板的领域规则</h2>
-<p>amenities/taskboard 保留 board/store 的规则、工具、备忘渲染、复核/撤销、宿主模型调用、工作区 scope 和共用面板。index.js 删除 followInstance、reportCoreMissing、registerSetup/X2、manager.sessionId 与 page topic 的直接组装；tools.js 去掉 not-manager 检查而不是去掉授权；guide.js 去除 Fishball 角色/worker 指令；routes.js 去掉 managerOf/wakeFishball；auto-update.js 替换 connector 来源证明和 manager.notify。client.js 不再探测 fishballPageStream、不依赖 Fishball 颜色/文案或固定全局 feed。</p>
-<p>公开窄接口（拟议，不宣称 DSH 已有）：owner 页面可挂载本插件的 WorkspaceBoardPanel；按 scope 读取快照、订阅已提交内容/审计失效。fishball-core/fishball-ui 可选地消费它，为自己页面选择本地管理会话 scope、复用已有多路复用 stream。若要保留旧“用户手改立即通知管理者”，只从该工作区已提交的真实 owner 编辑产生带来源/幂等键的通知；通知失败不回滚存储。它不是空闲提醒，不因装了任务板就在任意 DSH 唤醒会话。通用版建议取消此隐式唤醒，是否保留 Fishball 的兼容选项待定。</p>
-<p>移除 package.json 中运行时及 bundleDependencies 的 fishball-shared，更新 dsh.client 注入、宿主 peers/最低版本和独立/umbrella 两种安装说明；核实 bundle patch 指向同一 row，不能开两个写者。保留包名以兼容安装。测试 helper 只可作 devDependency，不随包运行。原分支 core 的 managedActivitySnapshot / wake-if-idle 等思想用于比对，不能 cherry-pick 成通用插件的前提。“amenities 可以依赖它们所在的环境 … 但不能用其他 amenities 的 shared”：普通环境就是 DSH，不反向依赖 core、connector、其他 amenity 的 shared 或私有源码。未安装 taskboard 的 Fishball 照常工作。</p>
+<section id="s8"><b>08 / 两个入口</b><h2>同一组件，始终显示当前会话的板</h2>
+<p>普通 DSH 在插件面板（keyed main / sidebar.panellist）选择有权限查看的会话，或在会话右侧直接打开其板。选择器只切视图，不能替模型改变读写身份；后端验证 owner 与目标会话。切换后先撤订阅，丢弃前一个会话的迟到帧。显示任务树、备忘、复核/撤销、模型设置，以及「继续、暂停原因、恢复」；模型分析与板续行分别显示开关和费用说明。</p>
+<p>Fishball 右侧板固定传入本地 manager 的 ID，既不是另一套板也不是受管会话汇总。为防多页耗尽 HTTP/1 连接，可用 Fishball 既有复用流转发该会话失效通知，插件独立面板不依赖它。关闭弹层不会关掉已明确授权的续行；打开弹层也不会开轮。</p>
 </section>
-<section id="s9"><b>09 / 落地顺序</b><h2>先验证共享读写，再开放会产生模型费用的功能</h2>
-<p>第 1 阶段｜单独安装和数据。先在无 Fishball 的 DSH 验证宿主注入、已有/新建/恢复会话与 workspaceRegistry；实现按区 store、迁移预检和 tools。验收 A1/A2 共享、B 隔离、无归属/成员移走、旧 v1/v2、目标非空、导入中断/重试和未知写结果；同 revision 两写只有一笔成功；两板同版时，A→B、A→B→A 的旧任务/备忘/复核调用都被拒绝，也不把旧内容送模型；已登记 fork 与未登记委派会话分开测。</p>
-<p>第 2 阶段｜页面和压缩。增加通用面板、owner 路由与指南；复用 memo renderer 后验证自动/手动压缩、请求失败重试、并发会话、无备忘、4000 码点、含分隔符/模板符的恶意文本、旧板成员关系不明。验证 SSE 断线、迟到帧和草稿保留。单独装 Fishball 适配器，验证同一板/同一订阅和卸载；插件不在时页面照常打开。</p>
-<p>第 3 阶段｜合入 (b) 后再接事件。用合成 session journal / 假 provider，区分同 turn 与隔轮 final、同一步工具调用与最终回答、模型切换/不可用、开关中途关闭、自动来源循环、两会话乱序、重复投递、19/20/21 行及费用门槛；检查请求字段而非打印正文。测完成复核、撤销冲突及独立工作区并行。</p>
-<p>第 4 阶段｜提醒先上待办提示，再开条件唤醒。用虚拟时钟覆盖 59 999 / 60 000 ms、窗口内重新开工、目标在准入时变忙、人工输入与插件消息、目标被移走、重复结束事件、崩溃和取消勾选。宿主不能通过竞态用例就只交付面板提示。</p>
-<p>每阶段由另一代理仅按需求写黑盒包测试，独立复核后本地提交；分别运行 npm test -w fishball-taskboard，以及变动时单独运行 npm test -w fishball-core 或 npm test -w fishball-ui。不跑全仓、集成包或发布测试。用 /Volumes/SSD1/DSH-TestLab/fb-env 的 dev/staging 隔离环境验证“普通 DSH 只装任务板”和“Fishball 自己安装任务板”两种组合；不用真实 profile、真实 Web GUI 或真实用户数据。浏览器只用 browser-skill 绑定已核实的实验 profile，验证同区双会话、跨区/窄屏切换、两个入口的同板变更、关闭开关不产生自动轮。以上是实施验收门槛，不是本次原型已跑过的测试。</p>
+<section id="s9"><b>09 / 实施与验收</b><h2>先做私板与同会话续行，再接展示和分析</h2>
+<p>包继续留在 amenities/taskboard，npm 名仍为 fishball-taskboard。抽出 session store、驱动、journal 观察器与面板，不搬仓。删除 index.js 的 manager setup/X2、tools.js 的 not-manager、routes.js 的 wakeFishball、auto-update.js 的 connector turn 依赖及 fishball-shared 的运行/打包依赖。Fishball 通过公开窄接口提供原 manager 身份、嵌入面板以及当前会话的待人处理信号；适配器只需返回“有等待/无等待/未知”，不传问题正文；没有任务板也能运行。不能用其他 amenity 的私有代码。</p>
+<p>第一阶段交付 A/B 两个同目录会话各有任务/备忘、迁移裸板和 v2，目标非空或同 ID 重建拒绝导入、崩溃重启不重复。第二阶段即交付自动续行，不等全局宿主提供新 API：隔离的 rc.3 内验证第一个板轮、三个空转后无第四轮、进展清零、总数 12、不因 blocked/空板/失败/额度不足再启动、同会话问题和权限抢占、终步间到来的真人消息优先、原生 goal 冲突、flush/pre-step 前后竞态及重放不多发。第三阶段接轮后自动分析、备忘和两个界面，检验 provider 切换/缺失、杂入旧轮、付费上限、分析期间全关/中断及压缩请求重试。</p>
+<p>每阶段由独立代理据需求写黑盒测试，独立复核后提交；只跑改动包。用隔离的 fb-env 测普通 DSH 单装、Fishball manager 升级与已装插件的受管端；不测真实用户会话。本次提交交付的是走读与原型，不是已经部署的插件。</p>
 </section>
-<section id="s10"><b>10 / 请确认</b><h2>实施前的产品选择</h2>
-<p>没有归属工作区的会话，是否先不提供任务板，直到用户把它加入工作区？</p>
-<p>新工作区的自动更新是否默认关闭，由用户确认数据范围后开启？</p>
-<p>空闲提醒是否默认关闭，开启时只唤醒用户为该工作区指定的已有会话？</p>
-<p>Fishball 是否还需要保留“用户手工改板后立即通知管理会话”的可选兼容行为？</p>
+<section id="s10"><b>10 / 待确认</b><h2>建议采用的产品默认值</h2>
+<p>新会话要默认接着做吗？　建议默认关。人在本会话点击「开启并继续」即是一次运行授权；装插件、打开面板或导入旧板都不会花费额度。</p>
+<p>无进展多久停？　建议连续 3 个已执行的板轮没有实质进展就暂停；再加每次授权的总轮数预算。有进展只清零连续计数，不重置总预算。</p>
+<p>同一会话已有原生 goal 怎么办？　建议原生 goal 优先，板仍可读写，但不叠加两个续行器。原生 goal 完成或清除后，由人手动恢复板续行。</p>
+<p>新会话要默认用模型自动写板吗？　建议默认关。开启时默认跟随产生最终答复的实际模型；它与允许本会话自己继续工作是两个独立授权。</p>
 </section>
-</main></html>
+</main></body></html>

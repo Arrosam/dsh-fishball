@@ -76,6 +76,11 @@ details[open]>summary .chev{transform:rotate(45deg)}
 .tree p{margin:.22rem 0}
 .parent-progress,.child-progress{display:flex;align-items:center;gap:.55rem;margin:.45rem 0 0 1.25rem;color:var(--muted);font:600 .7... (line truncated to 2000 chars)
 .record{margin-top:.8rem}
+.demo{margin-top:1rem;padding-top:.8rem;border-top:1px solid var(--line)}
+.demo .actions,.demo-link{display:flex;align-items:center;flex-wrap:wrap;gap:.55rem;margin-top:.7rem}
+.demo button:disabled{color:var(--muted);background:var(--soft);border:1px dashed var(--line)}
+.demo-link{justify-content:space-between;color:var(--muted);font-size:.85rem}
+#run-result{color:var(--ink);font-weight:650}
 .record p,.desc,.empty p,.paper p{font-size:.92rem;line-height:1.7}
 .record h3{margin:.5rem 0}
 .kicker{font-size:.76rem;color:var(--muted);flex-wrap:wrap}

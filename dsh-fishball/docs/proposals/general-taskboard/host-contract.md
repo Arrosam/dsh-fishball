@@ -1,47 +1,41 @@
-# 普通 DSH 会话的宿主契约
+# 会话私有任务板的宿主契约
 
-**结论：可以从本机已绑定会话的日志重建一轮的最终文字和实际请求路由，可以在同一会话压缩后的下一次模型请求恢复备忘；不能把一组 `idle` 状态读数当作「全板空闲且已独占下一轮」的证明。** 前两项不需要 Fishball manager、connector 或第二个工作会话。严格自动叫醒需要额外的准入保证；缺它时只展示提醒，不向会话投递。
+**板属于会话，不属于打开它的窗口。** 同一台 DSH 内，板、备忘、修订、设置和操作回执都按宿主的 `session.id` 归属。Fishball 管理会话与普通会话使用完全相同的入口。只有本板已提交的 `todo` 或 `in_progress` 项才是续行理由；不等别的会话停工。本文规定插件怎样辨认会话、证明一轮输出，并把结果交给[同会话续行设计](goal-continuation.md)；不在这里另定义调度状态机。
 
-核对对象为已安装 DSH **0.2.2-rc.3** 的声明及实现，未启动实例、未读取用户会话。下列宿主路径均相对于该版本的 `node_modules/@deepseek-ai/`；`lib/types/` 是发行声明，`src/` 为该版随包实现。以下将宿主事实与通用板插件应补的规则分开。
+以下宿主事实核对自已安装的 DSH **0.2.2-rc.3**；包内路径均相对 `node_modules/@deepseek-ai/`。未运行实例或读取用户会话。
 
-## 一、谁在工作，谁能看板
+## 一、哪一块板，哪一个执行者
 
-| 要回答的问题 | 已有证据 | 通用板契约 |
-|---|---|---|
-| 哪一个会话？ | `dsh-agent/lib/types/index.d.ts` 的 `CreateAgentOptions.sessionId` 是 registry 与 journal 共用 ID；`dsh-agent/src/index.ts` 的 `AgentRegistry.get/list` 只返回本进程已发布实例。 | 插件记录本板与明确成员的持久绑定；注册、解绑有代际。每次工具执行、读取备忘、付费处理和发送前复验绑定。标题、显示名、cwd、最近活动者、浏览器当前 tab 都不是身份；不得按同目录批量读取日志。 |
-| 哪一个工作区？ | `dsh-workspace/src/index.ts` 的 `list/get/archivedSessionIds`、Workspace 的 `sessionIds`；归档不删除成员槽。`dsh-working-directory/src/index.ts` 的 `WorkingDirectoryService.get(session)` 返回当前生效目录，不等于创建时的 `session.header.cwd`。 | 区分宿主 workspace ID、当前 cwd、本板成员身份；换目录、重绑、归档或权限改变时复核原目标，绝不沿目录或标题找替身。冷会话只读检查可用 `dsh-session-query/src/index.ts:140–156` 的 `observeSession/inspectSession`，不为做检查创建或恢复 Agent。 |
-| 根、分叉还是子代理？ | `dsh-session/src/types.ts` 的 `SessionHeader.parentSession/isSeeded/origin/delegationDepth` 分别表达谱系/继承/粗分类/委派深度；继承前缀长为 `session.inheritedEventCount`。`dsh-subagent/src/index.ts` 的 `subagent/start,end` 报告 `runId,provider,id,parentSessionId,local`（`src/types.ts:95–115`），是一次驻留，不是一轮普通根会话执行。 | 父得权不等于子得权；子或 fork 即使带有父消息，也不能继承板绑定或替父上报。只归属当前绑定且 seq 不在继承前缀内的事实；外部 provider 缺本机日志时不能假装可观察。Team 自带的任务图是队内服务，不是本板的会话注册表。 |
-| 何时装/卸？ | `dsh-agent/src/runtime-types.ts:277–310` 的 `agent/created` 是 scoped、串行且被等待；source 为 startup/resume/clear/compact。`agent/disposed` 告知实例退场，不等于删会话。`AgentSetup` 是 factory 发布前的组装，不是全局监听所有创建的入口。 | 先订阅再与 live 列表对齐；按实际对象去重，卸载撤销作用域、取消未决工作。初始化不等待自己 `whenIdle()`，不阻塞宿主建会话。恢复按 ID 和代际重绑；不要把 `created(source:compact)` 当作每次成功压缩的通知。 |
+| 情形 | 插件可以认定什么 |
+|---|---|
+| 同一会话重开、改名、换目录，或由不同窗口打开 | 从宿主验证的会话身份取同一块板；写入比较该板修订。工具在本 Agent 作用域声明，执行时仍核验 `exec.agent` 是注册表中当前的同一对象，不接收模型自报的目标会话。界面读写也要核验调用者对目标会话的访问权限；当前页签只能用于选择，不能授权。缺身份即拒绝，不退回管理会话。 |
+| 分叉或本地子代理 | 新 ID 即另一块私板，不从父板复制任务、备忘或自动执行许可。分叉能看见继承的对话文字，不等于能读父板；已在旧消息中出现的文字也不能由插件追溯抹去。只认当前会话自己的完整轮次；排除继承前缀以及分叉时为未完父轮合成的结束事件。子代理退出不是父会话的一轮结束。 |
+| 受管工作会话 | 看板装在该会话所在 DSH，就从该机原生日志观察、只作用于其私板。被 Fishball 管理不授予管理会话读写这块板或代它开轮的权限。自动执行仍服从该会话现有的宿主管理、暂停、归档和投递限制；无法确认可执行，就不代投。只有 connector 返回事件而没有本地 Agent 时，不能以远端报告代替本地日志，也不能把报告拿到管理会话的板上分析。 |
+| 重启、热装、冷会话 | 持久的 ID 找回原板，不等于旧 Agent 还活着。先订阅创建/销毁，再核对已发布实例，按对象去重；实例退场撤销监听、取消未决分析。冷读、打开板、重放都不创建 Agent、不补发、不恢复旧的自动执行许可。真实恢复后重新装配，只按当前身份和授权处理后续工作。 |
 
-## 二、工具可见性和结果证据
+依据：`dsh-agent/src/index.ts` 的注册表、`src/runtime-types.ts:277–300` 的作用域生命周期；`dsh-tools/src/index.ts:121–152` 的条件注册；`dsh-session/src/types.ts:107–128` 的谱系字段及 `src/fork.ts:10–29` 的继承边界。不要单凭 `parentSession` 区分普通分叉和子代理。板操作以存储提交回执为准；`tools/result`（含 `run_code` 内层调用）是通知，不是事务，也不是最终答复。
 
-`dsh-tools/lib/types/contracts.d.ts` 的 `ToolDefinition/ToolRegistrationOptions/ToolRunContext` 及 `dsh-tools/src/index.ts:121–152`：`ctx.tools.register(definition,{when})` 返回 disposer。选专属 Agent 作用域，或在插件根注册后按实际 `when({agent,modelSelection,signal})` 限制每步可见性；false 同时从声明与可调度集合移除。定义需合法 output schema/render。处理器仍须按 **exec.agent、当前绑定和修订** 授权，不能接收模型传来的工作区/会话 ID 当权限；绕过条件、缺 agent、作用域被撤回均拒绝。不要全局暴露 manager 工具，也不要将 prompt 指引当 ACL。
+## 二、原生的一轮结束证据
 
-`dsh-tools/src/events.ts:8–49`：`tools/pre-execute` 在许可前、`tools/execute` 包围实际调度、`tools/post-execute` 仍可改写结果；旁听用 `tools/result(exec,result)`，检查 `isError`，而不是从工具名或 stream delta 声称成功。`src/pipeline.ts:406–425` 显示这是同步发起且隔离失败的通知，不是可回放队列、事务或回执。PTC 下 `run_code` 是外层：`dsh-tools/src/contracts.ts:175–201` 及 `dsh-tool-executor-ptc/src/ptc.ts` 的子调度传 `callId/rootCallId/parent/agent`；并行结果可乱序。不要据外层名称、程序文本、stdout 或切断的父调用推定内层已提交/回滚。**板操作的权威成功凭证是板存储事务的修订/回执**，而非任一层工具通知；工具观测也不是普通会话最终答复的来源。
+1. **取同一条连续日志。** 监听 `session/event(session,event)`，按 `event.seq` 而不是回调时的 `session.seq` 折叠；append 通知不等于持久化。恢复时可用 `dsh-session-query/src/index.ts:140–156,190–209` 针对一个获准的 ID 冷读：`inspectSession` 不挂载，`readSession` 返回单次校验的完整快照（有整份日志的成本）。先订阅、再读快照，按序拼接与去重。观察从授权生效点开始；缺号、只见半轮、身份变化或快照损坏均跳过，不追补历史付费调用。
+2. **终点是匹配的 `turn/end`，不是最后一次流输出。** `dsh-agent-loop/src/agent.ts:342–405,425–432,505–605`：`turn/start` 可以不产生请求；一个 turn 可多步、一步可重试。`agent/turn-stopping` 后还可能再走一步。只接受自有 `turn/start … turn/end` 之间 `reason.kind === 'completed'` 的终步：取该步非中断、无工具调用的最终 `assistant/message`，仅按顺序拼接 `data.message.content` 的 text 块。无完整非空文字就没有分析输入。工具自行结束、截断、中断、重试记录、空轮或非正常结束，都不能借上一条文字补齐；推理块、工具结果和摘要不采集。
+3. **模型来自生成这段文字的那次请求。** 终条 `data.message.source.provider/model` 由实际 `request.provider/model` 写入（同文件 `:572–588`）。它证明请求路由，不证明供应商内部实际硬件。「跟随」锁定该对值；「固定」使用显式选定的本机路由；关闭不调用。之后更换会话模型或宿主默认值不得改写旧证据。分析是另一次有界、无工具的请求，不改原 Agent 的模型、不另开会话。选路不可验证或不受支持就说明原因，不悄悄改用另一供应商。现有[模型适配器](../../../../amenities/taskboard/src/auto-model.js)的能力不等于宿主目录中的全部模型。
+4. **谁发起工作，与谁生成最后文字，是两个问题。** 区分入模的 `user/message.data.source`、插件投递凭据和渲染用的上下文；user 角色、提示词相同或 `kind:user` 本身均不是人工操作的证明（普通 RPC 也会生成此来源）。备忘注入不是发起者。板续行产生的真实工作轮也可分析：须该会话独立启用自动更新，且已准入的续行来源、同轮最终文字和所选路由均可验证。每个回合最多分析一次，分析结果只写本板，不产生新消息。纯通知、已知分析器输入和无法归属的来源均跳过。自动更新未开或模型不可用，不妨碍模型用本板工具提交进度。
 
-## 三、如何可靠地观察一轮（含热装、重启和重放）
+## 三、自动更新与续行如何交接（建议）
 
-1. **取原始日志，不抓 UI。** `dsh-session/src/index.ts:68–85` 定义 `ctx.on('session/event',(session,event)=>…)`：内存日志接受 append 后通知；批量 append 发布某成员时，`session.seq` 可已越过整批。只按 `event.seq` 推进；它不是 fsync、更不是板持久化。对已授权成员，使用 `dsh-session-projection/lib/types/index.d.ts` 的纯折叠（以 header 和 inheritedEventCount 初始化），或 `dsh-session-query/src/index.ts:190–209` 的 `readSession(sessionId)` 取经重放校验的单次完整快照。后者会物化整份日志，应限授权范围和资源；不存原始对话副本。不要让新代码依赖已标明禁止新增调用的 `Session.snapshotEvents/ownEvents/eventAt`（`dsh-session/src/index.ts:739–778`）。
-2. **从明确生效点连续折叠。** 绑定时记起始 seq/代际，不追认授权前的历史。先接实时事件，取一致快照至水位，再按 seq 拼接缓冲尾部；重复去重，遇缺号/截短/会话被换不跳过。新绑定跨过半轮，不能凭后半轮重建授权。暂存有限的轮/步、输入来源、最终候选和路由；以稳定的会话、板绑定代际、轮边界 seq 做观察键，结束 seq 为排序游标。receipt 与处理决定/写板在同一持久事务内；付费调用前先占用同一 receipt，崩溃后结果不明不重复扣费。重放/诊断/投影还原不触发副作用，证据不够记录跳过原因。
-3. **以真实边界结束，不以「看起来空闲」结束。** `dsh-agent-loop/src/agent.ts:333–428,441–485,505–605`：`turn/start{turn}` **先于**首次 claim、pre-step、step/start；可被拒绝或空结束，完全没有请求。`step/start/end` 之间可有多次尝试，重试的 `assistant/attempt`、`interrupted:true` 的部分答复、工具调用都不是最终文字。`agent/turn-stopping` 后还可能追加输入再走一步，只认本轮匹配的 `turn/end{turn,reason}`。保守自动更新只收 `reason.kind==='completed'` 且终步有同 turn/step 的非中断、非工具调用的最终 `assistant/message`；按顺序仅取其 `data.message.content` 的 text 块。工具自行 conclude、空文本、max-tokens、blocked、aborted、interrupted、error、forked、未知结束原因均不借前一答复补齐。不得采集 reasoning、工具参数/结果、摘要或另一会话的文字。
-4. **路由与来源分开。** 终条 `assistant/message.data.message.source.provider/model` 是生成这条答复的实际请求路由（`dsh-agent-loop/src/agent.ts:572–588`），并非模型供应商后台硬件/别名的证明。需要其余请求控制时按该次请求位置折叠当时有效的 `request/header`；`request/context` 只在路由、窗口等改变时写，不保证每步一条（同文件 `prepareRequest/buildRequest`）。不能用事后的 `agent.model.current()`、本机默认值或分析器模型补缺。分析器是另一次付费调用；选路、限制、超时用其自己的配置和宿主 `ctx.llm.listProviders/listModels/prepareCall`（`dsh-llm/src/index.ts`）；不改原会话模型，不另开可触发同一观察器的助手会话。现有 [模型适配器](../../../../amenities/taskboard/src/auto-model.js) 的路由/预算限制不因宿主支持更多模型而自动解除。
-5. **防自激。** 回放本轮实际进入的 `user/message.data.source`，不把角色为 user 等同于人：运行时上下文、压缩 checkpoint、插件提醒都可以是 user-role。使用宿主 `MessageSourceMap` 的扩展类型和由投递方持有的 deliveryId/板记录标识提醒；不能靠匹配提示词文本。`dsh-api-session-controller/src/index.ts:483–490` 的普通 prompt 固定构造 `user|retry` 加 `rpcId`，非 owner 可带 principal，单独的 `kind:user` 不是经过认证的人类来源。用持久的 `agent/inbox/spliced` （`dsh-agent-loop/src/inbox.ts`）区分接受、取走、取消；结合已绑定的来源/实际入模记录。提醒轮、自动通知、重复投递、已知分析器来源不可再次触发提醒/付费更新；混合来源不能明确归属时不自动行动。远端 Fishball 的 `observeTurnFinished/isCurrentWorkTurn` 和 assignment 是[现有适配器](../../../../amenities/taskboard/src/auto-update.js#L17-L25)的协议，不是本机 DSH 的同名事件。
+**同一个结束事件可能引出两件事，但顺序不能靠监听器碰巧先执行。** 原生 goal 驱动在本会话回到可用状态后调用 `agent.followup`，开始**同会话的下一 turn**，不是在上一 turn 内注入一步（`dsh-goal-round-driver/src/index.ts:145–209,274–300`）。反之，若别的钩子在 `turn-stopping` 插入本 turn 的下一步，那一刻还没有 final；等真正的 `turn/end`，只分析最后一份符合条件的输出。
 
-## 四、压缩后的同会话恢复
+| 同一会话的时序 | 建议处理 |
+|---|---|
+| 第 N 轮结束；其输出可能把最后一项从进行中改为阻塞 | 在处理 `turn/end` 时按「会话 ID＋起止 seq」先标记该轮待结算，再异步分析；发送请求前持久登记该轮回执与费用槽，推理不持有写锁。插件自己的下一轮候选必须先经过此标记；不可在 `idle` 回调中提前按旧板排队。分析关闭、不合格、超预算、超时或失败都能有界结算为「未更新」；不阻止正常聊天。 |
+| 分析返回，或本轮跳过分析 | 提交前复核当前实例、来源轮仍有效、板修订与设置代次未变；提交结果与回执同笔写入。只把结算信号交给续行驱动，由它重读**已提交**私板和当前运行条件。只剩 `blocked/done/dropped` 或空板就不开轮；仍有可推进项才考虑一次续行。模型的完成建议、待复核记录和通知都不等于已改状态。 |
+| 分析期间用户来信、原生 goal 先开轮、用户手改板，或插件卸载 | 该标记只约束任务板自己的续行，不锁宿主。让用户与原生驱动照常运行；下一轮已开始或快照已失效时，旧分析不得覆写新状态，旧候选不得重复投递。已付费用不退；发送结果不明不重试。后续只在新的有效条件下评估。 |
 
-`dsh-compaction/lib/types/types.d.ts` 与 `dsh-compaction-basic/src/region.ts:204–245,491–511`：成功的 summary compaction 为同一 Session 写 `compaction/start`、计量/来源记录 `compaction/summary`、checkpoint `user/message`（surface replace，旧日志并未消失）、`compaction/end`；失败 end 带 error。以成功 end 的 `session.id + event.seq` 设待恢复标记。手动 `compactNow` 使用 `runMaintenance`，turn 可为 null，也可因没有合适范围直接返回 null。工具结果 prune 是另一类替换；不能仅凭上下文变短、summary 文字、session created 或 turn 切换推断成功。
+现有 Fishball [自动更新器](../../../../amenities/taskboard/src/auto-update.js#L111-L193)可复用「先登记、锁外推理、提交前复验」；其 `observeTurnFinished/isCurrentWorkTurn`、远端 assignment 是旧适配协议，不是原生事件。旧的[提交后通知](../../../../amenities/taskboard/src/auto-update.js#L74-L97)会 `manager.notify({wake:true})`；新版应只更新本板视图或留不唤醒的记录，不能再制造一个竞争 turn。
 
-复用既有 [registerReminder](../../../../amenities/taskboard/src/reminder.js#L23-L64)（`9cdcd701`）的语义，不换成 pre-step 塞消息：只订阅原绑定的 session，在该 Agent 作用域注册命名 `systemPrompt.context({required:true,interpolate:false,text})`，按板的已提交数据渲染有界备忘，包含压缩标记以免快照去重吞掉同文；不主动开轮。宿主 `dsh-system-prompt/src/index.ts:78–89,515–526`；`dsh-agent-loop/src/agent.ts:447–485,546–569` 在**每次尝试的循环内**先 prepareRequest，再 `refreshContext → project → buildRequest`；因此首次预组装后发生的自动压缩和同一步 request-error retry 都有下一次实际准入刷新。只有原实例的 assistant-stream start 消耗实时标记，不在 dry-run/渲染时清掉；断线恢复按成功压缩与后续 settled attempt 的日志顺序对账，fork 只看自有后缀。宿主没有声称文本已被模型理解；标记证明的是请求交付边界。板读失败则跳过并诊断，不能让宿主正常推理失败。
+## 四、成功压缩后的备忘
 
-## 五、向已有会话开轮与严格空闲的缺口
-
-| 原语 | 确实能证明/执行 | 不能证明 |
-|---|---|---|
-| `agent.status`、`agent/status`、`whenIdle()` | `dsh-agent-loop/src/agent.ts:157–169,259–285`：running 与 idle 的进程内视图；等待当前 activity 链收束。 | maintenance 映成 idle 且进出不发 status 变更；idle 可以有 parked next-step、也可立刻接收其他工作；turn/end 时 driver 也可能立即处理下一轮。不是空闲持续时长或跨成员原子快照。 |
-| `agent.followup/steer/inject` | 同文件 `send/wakeDriver`：followup → next-turn + 唤醒；steer → next-step + 唤醒；inject → next-step **不唤醒**。这是开已有会话一轮的执行途径。 | 入队不是 turn/start、更不是完成。普通 RPC prompt 经异步准入/去重后调用前两者（`dsh-api-session-controller/src/commands.ts:321–375`），不支持「仅当这个版本仍空闲且其他成员也未启动」；空内容 retry 的专门分支不能当作通用 API。 |
-| `agent.runMaintenance(job)` | 同文件 `:204–221,235–256`：同步拒绝非真 idle、只保留这一个 agent 的 driver；期间唤醒输入可排队，收束后再 wake。 | 不排斥人工或其他插件入队，不锁其他 session、板或归档状态。即使 job 内检查队列再 followup，也不等于全板 CAS。 |
-| 会话和板之外的活动 | `dsh-agent/src/archive-admission.ts:15–37` 报告运行轮（含等审批/回答）；`dsh-workspace/src/index.ts` 的 `workspace/session-activity` 是归档前的一次 provider waterfall，可补充报告。 | 没有「本板无活动」事件。无新 token、缺 live 对象、冷存最后一条 end、UI 显示 inactive，都不能断言维护、待准入提交、后台工作或远端子代理皆停。 |
-
-**准入建议（缺失能力，不是 rc.3 导出名）：** 只对本板显式注册的全部成员核验，包括指定会话中的普通工作，不扫描所有同 cwd 会话；未挂载成员须有权威证据确认不运行，否则 unknown。指定目标还须确实存在、同一绑定、未归档且可投递。插件应拥有板版本、未完成项、成员版本、闲置窗口、原始投递 ID 与持久回执；宿主应在同一准入点比较成员活动版本、真实 driver/maintenance、inbox、在途输入与归档资格，成功才把带插件来源的消息一次交给指定既有会话；否则返回冲突/不可用。跨 provider 没有等价权威时不宣称覆盖。丢应答按原 ID 查回执，不盲重发。单进程互斥只协调本插件，不协调普通用户输入；不能用轮询、定时器、二次读状态或延长等待冒充这个保证。没有严格保证时关闭自动投递，保留板、手动操作、可核验的观察和压缩恢复。
-
-**验收分界：** 同一轮多次工具/重试只产生一个合格观察；用户换模型后之前的文字仍归实际请求路由；fork 继承父轮不计；热装/重放不重复分析；成功压缩后无新 turn 也可在下一实际请求恢复，失败压缩不恢复；一名成员等待用户、一名成员 maintenance、目标在检查后收到人工输入、或重启后回执不明时，均不能报告「已在全板空闲时发出一次」。
+- **触发：** `dsh-compaction-basic/src/region.ts:204–245,491–511`：成功摘要压缩有 `compaction/end` 且不带 error，手动压缩时可不在 turn 内。记当前会话最近一次成功结束的 seq。失败、无可压范围、工具输出裁剪及 `agent/created(source:compact)` 都不能代替这一证据。
+- **交付：** 沿用[备忘恢复器](../../../../amenities/taskboard/src/reminder.js#L23-L64)的方式，在该 Agent 作用域注册 `systemPrompt.context({required:true,interpolate:false,…})`。实际请求组装时读该私板最新已提交备忘，限制长度，带压缩 seq 以区分相同快照；无备忘不注入。宿主每次尝试均在 `prepareRequest` 后 `refreshContext` 再构造请求（`dsh-agent-loop/src/agent.ts:447–498,546–569`），因此同一步重试也可能是交付点。不向聊天发提醒，不单独唤醒。
+- **消费与恢复：** 只以本实例实际的助手流开始消费实时标记，不因渲染、预览或已中止的组装清除。冷恢复按自有日志中成功压缩和随后已结算的 `assistant/message|assistant/attempt` 顺序对账；未有发送证据则在下次真实请求再提供。不保证跨崩溃恰好一次，也不声称模型已理解。板暂不可读时跳过并诊断，不让会话请求失败。
