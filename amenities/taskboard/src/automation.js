@@ -221,8 +221,10 @@ export function createAutomation({ ctx, store, model, gates, waitsElsewhere = ()
       let plan
       try {
         plan = validateResponse(parseResponse(text), { turnKey, board: base, finalText: turn.finalText, reviews, receipts: new Map(turn.receipts.map((id) => [id, id])) })
-      } catch {
-        return settle(agent, turnKey, { outcome: RECEIPT.rejected, reason: WHY.invalidOutput, route })
+      } catch (error) {
+        // The failing field's path only (never the response text): enough to see why, nothing sent back.
+        log.warn(LOG.judgeFailed, sessionId, WHY.invalidOutput + (error?.field ? ' at ' + error.field : ''))
+        return settle(agent, turnKey, { outcome: RECEIPT.rejected, reason: WHY.invalidOutput, ...(typeof error?.field === 'string' ? { field: error.field } : {}), route })
       }
       await accept(agent, own, { turnKey, base, granted, plan, turn, route })
     } finally { if (state.judging === ticket) state.judging = undefined }
