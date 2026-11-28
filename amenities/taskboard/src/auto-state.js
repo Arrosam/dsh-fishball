@@ -1,6 +1,6 @@
 import { assertDocument, refusal } from './board.js'
 import { CODE, STATUS } from './constants.js'
-import { AUTO_LIMIT, AUTO_NOTICE, AUTO_REASON, AUTO_REVIEW } from './auto-constants.js'
+import { AUTO_LIMIT, AUTO_MODEL_DEFAULT, AUTO_NOTICE, AUTO_REASON, AUTO_REVIEW } from './auto-constants.js'
 
 export const integer = (value) => Number.isSafeInteger(value) && value >= 0
 export const identifier = (value) => typeof value === 'string' && value.length > 0 && value.length <= AUTO_LIMIT.idChars
@@ -23,10 +23,11 @@ const parent = (v) => v === null || shape(v, { taskId: str, title: str, status, 
 const change = (v) => shape(v, { taskId: str, title: str, progress: Number.isInteger, parent, evidence: str,
   fields: (d) => shape(d, {}, { status: diff(status), progress: diff(Number.isInteger), note: (n) => diff(str)(n) || shape(n, { before: (v) => v === null, after: str, appendOnly: (v) => v === true }) }),
 })
-export const modelSelection = (v) => v === null || shape(v, { provider: identifier, model: identifier })
+export const modelRoute = (v) => shape(v, { provider: identifier, model: identifier })
+export const modelSelection = (v) => v === null || v === AUTO_MODEL_DEFAULT || modelRoute(v)
 const batch = (v) => shape(v, {
   batchId: identifier, batchVersion: integer, baseRevision: integer, revision: integer, createdAt: integer,
-  model: (m) => m !== null && modelSelection(m), source, changes: arrayOf(change), reviewIds: arrayOf(identifier),
+  model: modelRoute, source, changes: arrayOf(change), reviewIds: arrayOf(identifier),
   notification: oneOf(AUTO_NOTICE),
 }, { undone: (u) => shape(u, { at: integer, revision: integer, actor: (a) => a === 'owner' }), archivedAt: integer })
 const decision = (v) => v === 'reject' || shape(v, { confirm: arrayOf(oneOf(Object.keys(patch))) })
@@ -44,7 +45,7 @@ const autoState = (v) => shape(v, {
   receipts: arrayOf(entry), watermarks: arrayOf(watermark), sent: arrayOf(integer), cooldownUntil: integer, counts: counters,
 }, { last: (x) => shape(x, { reason: oneOf(AUTO_REASON), at: integer }) })
 
-export const emptyAuto = () => ({ model: null, generation: 0, batches: [], reviews: [], receipts: [], watermarks: [], sent: [], cooldownUntil: 0, counts: {} })
+export const emptyAuto = () => ({ model: AUTO_MODEL_DEFAULT, generation: 0, batches: [], reviews: [], receipts: [], watermarks: [], sent: [], cooldownUntil: 0, counts: {} })
 
 /** The public document never acquires metadata keys. A malformed v2 is not an empty board. */
 export function assertStored(value) {

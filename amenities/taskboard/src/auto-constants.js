@@ -6,8 +6,11 @@ export const AUTO_LIMIT = Object.freeze({
   timeoutMs: 30000, retentionDays: RETENTION_DAYS, retentionMs: RETENTION_DAYS * 24 * HOUR_MS,
   bytes: 16 * 1024 * 1024, unresolved: 100, evidenceChars: 400, idChars: 256,
 })
+export const AUTO_MODEL_DEFAULT = 'default'
 export const AUTO_REASON = Object.freeze({
-  off: 'off', hostUnavailable: 'host-unavailable', storageUnavailable: 'storage-unavailable', modelUnavailable: 'model-unavailable',
+  off: 'off', hostUnavailable: 'host-unavailable', storageUnavailable: 'storage-unavailable',
+  storageVersionUnavailable: 'storage-version-unavailable', modelServiceUnavailable: 'model-service-unavailable',
+  modelUnavailable: 'model-unavailable', defaultModelUnavailable: 'default-model-unavailable',
   inputBudget: 'input-budget', modelFailed: 'model-failed', rateLimited: 'rate-limited',
   timeout: 'timeout', invalidOutput: 'invalid-output', invalidSource: 'invalid-source',
   rowBudget: 'row-budget', rateBudget: 'rate-budget', busy: 'busy', stale: 'stale',

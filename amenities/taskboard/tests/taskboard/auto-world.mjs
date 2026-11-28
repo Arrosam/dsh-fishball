@@ -13,6 +13,7 @@ export const MODELS = Object.freeze({
 })
 const SOURCE = Object.freeze({ targetId: 'fixture-target-a', endpointEpoch: 1, assignmentId: 'fixture-assignment', sessionId: 'fixture-worker' })
 const INITIAL_TIME_MS = Date.UTC(2026, 0, 1)
+const PREPARE_FAILURE = 'model-unavailable'
 const TASKBOARD_SRC = path.join(path.dirname(SUBJECT.entry), 'src')
 
 export function observation(text, { sequence = REVISION.step, eventId = 'fixture-event-' + sequence, source = SOURCE, reason = 'completed', truncated = false, purpose = 'work', proven = true } = {}) {
@@ -41,6 +42,8 @@ export async function autoWorld(t) {
   const modelPort = {
     has: (model) => has(model),
     async prepare(model, tasks, text, signal) {
+      // The real model port refuses an unavailable route before returning a dispatch handle.
+      if (!await has(model)) throw Object.assign(new Error(PREPARE_FAILURE), { code: PREPARE_FAILURE })
       return async () => {
         calls.push({ model, tasks: structuredClone(tasks), text, signal })
         return infer()

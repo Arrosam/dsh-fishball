@@ -1,13 +1,13 @@
 import { createHash } from 'node:crypto'
 import { isUnfinished, refusal } from './board.js'
 import { CODE, NAMESPACE } from './constants.js'
-import { AUTO_LIMIT, AUTO_NOTICE, AUTO_REASON as WHY, AUTO_WIRE } from './auto-constants.js'
-import { compactUndoNotes, identifier, integer, modelSelection, pendingReview, pruneAuto, publicReview, recentCalls,
+import { AUTO_LIMIT, AUTO_MODEL_DEFAULT, AUTO_NOTICE, AUTO_REASON as WHY, AUTO_WIRE } from './auto-constants.js'
+import { compactUndoNotes, identifier, integer, modelRoute, modelSelection, pendingReview, pruneAuto, publicReview, recentCalls,
   storageBytes, unknownNotice, unresolvedCount, withinRetention } from './auto-state.js'
 import { applyProposals, undoBatch } from './auto-rules.js'
 
 const keyOf = (...parts) => createHash('sha256').update(JSON.stringify(parts)).digest('hex')
-const sameModel = (a, b) => a?.provider === b?.provider && a?.model === b?.model
+const sameModel = (a, b) => a === b || (modelRoute(a) && modelRoute(b) && a.provider === b.provider && a.model === b.model)
 const project = ({ id, parentId, title, status, progress, note }) => ({ id, parentId, title, status, progress, note })
 const eligibleBoard = (board) => board.tasks.length <= AUTO_LIMIT.rows && board.tasks.some(isUnfinished)
 const lastSequence = (auto, key) => auto.watermarks.find((mark) => mark.key === key)?.sequence
@@ -56,9 +56,19 @@ function untilAbort(signal, work) {
 export function createAutoUpdate({ store, modelPort, now = Date.now }) {
   let binding, active, unsubscribe
   let settingsIntent = 0
-  const currentHost = () => Boolean(store.automation && store.canWrite?.() !== false && binding && typeof binding.events?.observeTurnFinished === 'function' &&
-    typeof binding.events?.isCurrentWorkTurn === 'function' && modelPort.available?.() !== false)
-  const isEnabled = () => currentHost() && store.readAuto().auto.model !== null
+  const hasTurnEvents = () => typeof binding?.events?.observeTurnFinished === 'function' &&
+    typeof binding.events.isCurrentWorkTurn === 'function'
+  const hostPause = () => {
+    if (store.canWrite?.() === false) return WHY.storageUnavailable
+    if (!store.automation) return WHY.storageVersionUnavailable
+    if (!hasTurnEvents()) return WHY.hostUnavailable
+    if (modelPort.available?.() === false) return WHY.modelServiceUnavailable
+  }
+  const isEnabled = () => !hostPause() && store.readAuto().auto.model !== null
+  // The current verified turn envelope contains text but no model route. Use the host's live
+  // default rather than guessing a local route for the remote session or reading the manager.
+  const resolveModel = selection => selection === AUTO_MODEL_DEFAULT ? modelPort.defaultSelection?.() : selection
+  const unavailableReason = selection => selection === AUTO_MODEL_DEFAULT ? WHY.defaultModelUnavailable : WHY.modelUnavailable
 
   async function log(reason, receiptKey, cooldownMs) {
     await store.change((board, auto) => {
@@ -152,8 +162,9 @@ export function createAutoUpdate({ store, modelPort, now = Date.now }) {
     let notify = false
     try {
       if (!await fresh()) return await log(WHY.invalidSource, receiptKey)
-      if (!await untilAbort(signal, () => modelPort.has(job.model))) return await log(WHY.modelUnavailable, receiptKey)
-      const send = await untilAbort(signal, () => modelPort.prepare(job.model, job.board.tasks.map(project), text, signal))
+      const model = resolveModel(job.model)
+      if (!model) return await log(unavailableReason(job.model), receiptKey)
+      const send = await untilAbort(signal, () => modelPort.prepare(model, job.board.tasks.map(project), text, signal))
       const { result: { claimed } } = await store.change(async (board, auto) => {
         if (!fence(board, auto) || !await fresh() || !fence(board, auto)) return { board }
         const at = now()
@@ -165,7 +176,7 @@ export function createAutoUpdate({ store, modelPort, now = Date.now }) {
       const current = store.readAuto()
       if (!fence(current.board, current.auto)) return await log(WHY.stale, receiptKey)
       const response = await untilAbort(signal, send)
-      if (!await untilAbort(signal, () => modelPort.has(job.model))) return await log(WHY.modelUnavailable, receiptKey)
+      if (!await untilAbort(signal, () => modelPort.has(model))) return await log(unavailableReason(job.model), receiptKey)
       const { result } = await store.change(async (board, original) => {
         const at = now()
         const auto = pruneAuto(original, at)
@@ -177,7 +188,7 @@ export function createAutoUpdate({ store, modelPort, now = Date.now }) {
         const { changes, reviews } = plan
         if (!changes.length && !reviews.length) return skip(WHY.noChange)
         const batch = { batchId, batchVersion: 1, baseRevision: board.revision, revision: plan.board.revision,
-          createdAt: at, source, model: job.model, changes, reviewIds: reviews.map(({ reviewId }) => reviewId),
+          createdAt: at, source, model, changes, reviewIds: reviews.map(({ reviewId }) => reviewId),
           notification: changes.length ? AUTO_NOTICE.pending : AUTO_NOTICE.none }
         const next = { ...auto, batches: [...auto.batches, batch], reviews: [...auto.reviews, ...reviews] }
         if (!capacity(next)) return skip(WHY.capacity)
@@ -185,7 +196,8 @@ export function createAutoUpdate({ store, modelPort, now = Date.now }) {
       })
       notify = result.notify === true
     } catch (error) {
-      const code = Object.values(WHY).includes(error?.code) ? error.code : WHY.modelFailed
+      const code = error?.code === WHY.modelUnavailable ? unavailableReason(job.model)
+        : Object.values(WHY).includes(error?.code) ? error.code : WHY.modelFailed
       await log(controller.signal.aborted ? WHY.stale : deadline.aborted ? WHY.timeout : code, receiptKey, error?.cooldownMs)
     } finally {
       active = undefined
@@ -194,7 +206,10 @@ export function createAutoUpdate({ store, modelPort, now = Date.now }) {
   }
 
   function refreshObserver() {
-    if (!isEnabled()) { unsubscribe?.(); unsubscribe = undefined; return }
+    // LLM services can appear after binding; check their availability on each turn, not at registration.
+    if (!store.automation || !hasTurnEvents() || store.readAuto().auto.model === null) {
+      unsubscribe?.(); unsubscribe = undefined; return
+    }
     if (unsubscribe !== undefined) return
     const instance = binding
     unsubscribe = instance.events.observeTurnFinished((event) => observe(instance, event).catch(() => {}))
@@ -220,7 +235,7 @@ export function createAutoUpdate({ store, modelPort, now = Date.now }) {
     if (!args || Object.keys(args).length !== 1 || !Object.hasOwn(args, 'model') || !modelSelection(args.model)) throw refusal(CODE.invalidInput, 'model')
     const model = args.model
     const intent = ++settingsIntent
-    if (model !== null && (!store.automation || modelPort.available?.() === false || !await modelPort.has(model))) throw refusal(CODE.invalidInput, 'model')
+    if (modelRoute(model) && (!store.automation || modelPort.available?.() === false || !await modelPort.has(model))) throw refusal(CODE.invalidInput, 'model')
     const { after, result } = await store.change((board, auto) => {
       // An older catalog lookup must not enable the feature after a more recent Off request.
       if (intent !== settingsIntent) throw refusal(CODE.stale)
@@ -238,11 +253,16 @@ export function createAutoUpdate({ store, modelPort, now = Date.now }) {
     const { board, auto: snapshot } = store.readAuto()
     const at = now()
     const auto = compactUndoNotes(pruneAuto(snapshot, at), board.revision, at)
-    const modelAvailable = auto.model === null || await Promise.resolve().then(() => modelPort.has(auto.model)).catch(() => false)
-    const reason = store.canWrite?.() === false ? WHY.storageUnavailable : !currentHost() ? WHY.hostUnavailable : auto.model === null ? WHY.off : !modelAvailable ? WHY.modelUnavailable :
-      unresolvedCount(auto) >= AUTO_LIMIT.unresolved || !capacity(auto) ? WHY.capacity : undefined
+    const pause = hostPause()
+    const defaultModel = resolveModel(AUTO_MODEL_DEFAULT)
+    const route = auto.model === AUTO_MODEL_DEFAULT ? defaultModel : auto.model
+    const modelAvailable = models.some(entry => sameModel(route, { provider: entry.provider, model: entry.model }))
+    const storagePaused = pause === WHY.storageUnavailable || pause === WHY.storageVersionUnavailable
+    const reason = storagePaused ? pause : auto.model === null ? WHY.off : pause ?? (!modelAvailable ? unavailableReason(auto.model) :
+      unresolvedCount(auto) >= AUTO_LIMIT.unresolved || !capacity(auto) ? WHY.capacity : undefined)
     const pendingIds = new Set(auto.reviews.filter(pendingReview).map(({ reviewId }) => reviewId))
-    return { ok: true, revision: board.revision, model: auto.model, models, available: currentHost() && modelAvailable,
+    return { ok: true, revision: board.revision, model: auto.model, models, available: reason === undefined,
+      ...(defaultModel ? { defaultModel } : {}),
       ...(reason === undefined ? {} : { reason }), retentionDays: AUTO_LIMIT.retentionDays,
       batches: auto.batches.map((batch) => ({ ...batch, undoable: withinRetention(batch, at) && batch.undone === undefined &&
         batch.changes.length > 0 && batch.revision === board.revision && batch.reviewIds.every((id) => pendingIds.has(id)) })),

@@ -701,9 +701,12 @@ function registerEditRows() {
 }
 
 const AUTO = Object.freeze({
-  audit: '/api/fishball-taskboard/auto', undo: '/api/fishball-taskboard/auto/undo',
+  audit: '/api/fishball-taskboard/auto', settings: '/api/fishball-taskboard/auto/settings', undo: '/api/fishball-taskboard/auto/undo',
+  followDefault: 'default', defaultLabel: 'Host model (default)', off: null, offLabel: 'Off',
+  storageUnavailable: 'storage-unavailable',
   settingsButton: 'Auto-update settings', historyButton: 'Update history', undoButton: 'Undo this batch', undoConfirm: 'Confirm batch undo',
   model: Object.freeze({ provider: 'fixture-provider', model: 'fixture-model' }),
+  display: Object.freeze({ providerName: 'Fixture Provider', name: 'Fixture Chat' }),
   batchId: 'fixture-batch', batchVersion: 3, oldProgress: 30, newProgress: 70, retentionDays: 30,
 })
 
@@ -720,10 +723,54 @@ function registerAutoRows() {
     await tab.deliver(initialBoard)
     await press(tab, tab.button(AUTO.settingsButton), AUTO.settingsButton)
     assert.match(tab.text(), /no calls, automatic writes, or notifications/i)
+    assert.match(tab.text(), /verified final assistant reply/i)
     assert.match(tab.text(), /entire task tree, including unrelated and closed tasks/i)
     assert.match(tab.text(), /Memos, conversation history, tool results, attachments, permissions, and credentials are not included/i)
     assert.ok(tab.requests().some(({ method, url }) => method === 'GET' && new URL(url).pathname === AUTO.audit))
     assert.ok(tab.requests().every(({ method }) => method !== 'POST'))
+  })
+  t('TBV-AUTO-04', 'Off; writes unavailable', 'reports a storage warning even when the saved model setting is Off', async (c) => {
+    const tab = await boardTab(c, { answer: () => ({ status: 200, json: auditSnapshot(revision, {
+      model: AUTO.off, available: false, reason: AUTO.storageUnavailable,
+    }) }) })
+    await tab.deliver(initialBoard)
+    await press(tab, tab.button(AUTO.settingsButton), AUTO.settingsButton)
+    assert.match(tab.text(), /storage could not be confirmed/i)
+    assert.match(tab.text(), /no calls, automatic writes, or notifications/i)
+  })
+  t('TBV-AUTO-03', 'default → pin → Off → default', 'saves three distinct model settings and no write on an unsaved pick', async (c) => {
+    let model = AUTO.followDefault
+    const catalogEntry = { ...AUTO.model, ...AUTO.display }
+    const label = AUTO.display.providerName + ' / ' + AUTO.display.name
+    const tab = await boardTab(c, { answer: ({ method, url, body }) => {
+      const pathname = new URL(url).pathname
+      if (method === 'POST' && pathname === AUTO.settings) {
+        model = JSON.parse(body).model
+        return { status: 200, json: { ok: true } }
+      }
+      assert.equal(pathname, AUTO.audit)
+      return { status: 200, json: auditSnapshot(revision, {
+        model, models: [catalogEntry], defaultModel: AUTO.model, reason: model === AUTO.off ? 'off' : undefined,
+      }) }
+    } })
+    const picker = () => tab.all().find((n) => n.tag === 'select')
+    const choices = () => own(picker()).filter((n) => n.tag === 'option')
+    const choice = (label) => choices().find((n) => textOf(n).trim() === label)
+    const posts = () => tab.requests().filter(({ method }) => method === 'POST')
+    await tab.deliver(initialBoard)
+    await press(tab, tab.button(AUTO.settingsButton), AUTO.settingsButton)
+    assert.deepEqual(choices().map((n) => textOf(n).trim()).sort(), [AUTO.offLabel, AUTO.defaultLabel, label].sort())
+    assert.equal(picker().props.value, choice(AUTO.defaultLabel).props.value)
+    assert.match(tab.text(), /current host default/i)
+    const expected = []
+    for (const [option, setting] of [[label, AUTO.model], [AUTO.offLabel, AUTO.off], [AUTO.defaultLabel, AUTO.followDefault]]) {
+      await tab.change(picker(), choice(option).props.value)
+      assert.equal(posts().length, expected.length, 'changing the draft must not save it')
+      await press(tab, tab.button(COPY.save), COPY.save)
+      expected.push({ model: setting })
+      assert.deepEqual(posts().map(({ url, body }) => [new URL(url).pathname, JSON.parse(body)]), expected.map((body) => [AUTO.settings, body]))
+      assert.equal(picker().props.value, choice(option).props.value)
+    }
   })
   t('TBV-AUTO-02', 'history; confirm; stale', 'undo requires explicit confirmation, sends only the batch version and board revision, and a 409 tells the owner to edit manually', async (c) => {
     const batch = {

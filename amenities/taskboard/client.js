@@ -92,13 +92,12 @@ window.__ModuleLoader__.load({
 
     const AUTO = Object.freeze({
       route: Object.freeze({ read: 'api/fishball-taskboard/auto', settings: 'api/fishball-taskboard/auto/settings', undo: 'api/fishball-taskboard/auto/undo', archive: 'api/fishball-taskboard/auto/archive-notice' }),
-      topic: 'fishball-taskboard-auto', event: 'auto', remoteSession: 'remote.session',
+      topic: 'fishball-taskboard-auto', event: 'auto',
       screen: Object.freeze({ settings: 'autoSettings', history: 'autoHistory', batch: 'autoBatch', review: 'autoReviews', diagnostics: 'autoDiagnostics' }),
-      state: Object.freeze({ loading: 'loading', ready: 'ready', failed: 'failed' }),
       field: Object.freeze({ status: 'autoStatus', progress: 'autoProgress', note: 'taskNote', noteAppend: 'autoNoteAppend' }),
       notice: Object.freeze({ unknown: 'unknown' }),
-      reason: Object.freeze({ off: 'off', storageUnavailable: 'storage-unavailable' }),
-      pending: 'pending', owner: 'owner', modelUnset: '', arrow: ' → ', pathSeparator: ' › ', summarySeparator: ' · ',
+      reason: Object.freeze({ storageUnavailable: 'storage-unavailable', storageVersionUnavailable: 'storage-version-unavailable' }),
+      pending: 'pending', owner: 'owner', modelOff: '', modelDefault: 'default', arrow: ' → ', pathSeparator: ' › ', summarySeparator: ' · ',
       limit: Object.freeze({ concurrency: 1, callsPerHour: 6, timeoutSeconds: 30, inputTokens: 8192, outputTokens: 1024, tasks: 20 }),
       hook: Object.freeze({
         tools: 'data-fishball-auto-tools', panel: 'data-fishball-auto-panel', model: 'data-fishball-auto-model',
@@ -139,24 +138,25 @@ window.__ModuleLoader__.load({
       autoReadFailed: 'Could not load auto-update information. You can still edit the board.',
       autoDisabled: 'Off — no calls, automatic writes, or notifications. You and Fishball can still edit the board.',
       autoOff: 'Off', autoEnabled: 'Enabled', autoPaused: 'Paused — {reason}', autoUnknown: 'Availability could not be verified.',
-      'autoReason.host-unavailable': 'this host cannot verify source turns or safely call an update model', 'autoReason.model-unavailable': 'the selected model is unavailable',
+      'autoReason.host-unavailable': 'verified turn events are unavailable', 'autoReason.model-unavailable': 'the selected model is unavailable',
+      'autoReason.model-service-unavailable': 'the DSH model service is unavailable', 'autoReason.default-model-unavailable': 'the host’s default model is unavailable',
       'autoReason.storage-unavailable': 'writes are paused because storage could not be confirmed; restart Fishball to check the saved state',
-      'autoReason.capacity': 'audit storage is at capacity', 'autoReason.off': 'no model selected',
-      autoModel: 'Update model', autoNoModel: 'No model (off)', autoTurnOff: 'Turn off auto-update',
-      autoModelLoading: 'Loading the local DSH model catalog…', autoModelFailed: 'Could not read the model catalog. Reopen settings to retry.',
-      autoNoChoices: 'No models in this DSH are eligible for task board auto-update.', autoStoredRoute: 'Saved route: {route}',
+      'autoReason.storage-version-unavailable': 'this DSH storage does not support auto-update',
+      'autoReason.capacity': 'audit storage is at capacity', 'autoReason.off': 'auto-update is off',
+      autoModel: 'Update model', autoDefaultModel: 'Host model (default)', autoTurnOff: 'Turn off auto-update',
+      autoNoChoices: 'No models in this DSH are eligible for task board auto-update.', autoStoredRoute: 'Saved route: {route}', autoDefaultRoute: 'Current host default: {route}',
       autoSettingsModelFailed: 'That model is no longer available. Choose another model or leave auto-update off.',
       autoSettingsFailed: 'Could not save the setting. The last confirmed choice is shown.',
       autoSaved: 'Auto-update setting saved.', autoSaving: 'Saving…',
       autoDataRoute: 'Selected route: {route}', autoDataBefore: 'Before selecting a model',
       autoData: 'The selected provider receives the verified final assistant reply for this turn and the entire task tree, including unrelated and closed tasks: task IDs, parent IDs, titles, statuses, progress, and notes. Memos, conversation history, tool results, attachments, permissions, and credentials are not included. Replies and notes can themselves contain sensitive information. A model in your local DSH catalog may run with an external provider.',
-      autoModelPolicy: 'This setting changes only task board auto-update. It never falls back to another model. Turning it off clears the model; turning it off or switching models invalidates in-flight results but cannot recall a request or refund usage.',
+      autoModelPolicy: 'This setting changes only task board auto-update. The default follows this DSH’s default model. A specific selection never falls back to another model. Turning auto-update off or changing the selection invalidates in-flight results but cannot recall a request or refund usage.',
       autoRules: 'Write rules (read-only)',
       autoRuleFields: 'Updates only existing open tasks: status, explicit non-decreasing progress below 100%, and evidence-based note additions. No new tasks, title or hierarchy changes, or memo edits.',
       autoRuleReview: 'Completion or 100% suggestions await Fishball review. The model cannot use tools.',
       autoRuleConflict: 'If the board changes before commit, the whole batch is skipped. Only actual task changes trigger a Fishball notification.',
       autoBudget: 'Call budget',
-      autoBudgetText: '{tasks} total tasks at most (including closed tasks); {concurrency} concurrent request; up to {callsPerHour} calls per rolling hour; {timeoutSeconds}-second timeout; at most {inputTokens} input and {outputTokens} output tokens; no automatic retry. If the full input does not fit, the turn is skipped.',
+      autoBudgetText: '{tasks} total tasks at most (including closed tasks); {concurrency} concurrent request; up to {callsPerHour} calls per rolling hour; {timeoutSeconds}-second timeout; requests up to {outputTokens} output tokens; no automatic retry. The full input must fit the local size limit. Reported usage is checked against {inputTokens} input and {outputTokens} output tokens.',
       autoUpdated: 'Automatically updated', autoUpdatedCount: '{n} tasks updated', autoUpdatedOne: '1 task updated',
       autoPending: 'Awaiting Fishball review', autoPendingCount: '{n} pending review', autoNotDone: 'Not marked complete by auto-update',
       autoNoteAppend: 'Note appended', autoStatus: 'Status', autoProgress: 'Progress', autoBatchLabel: 'Batch {id}',
@@ -228,24 +228,25 @@ window.__ModuleLoader__.load({
       autoReadFailed: '无法读取自动更新信息，仍可手动编辑任务板。',
       autoDisabled: '已关闭，不会调用模型、自动写入或通知。你和 Fishball 仍可照常编辑任务板。',
       autoOff: '已关闭', autoEnabled: '已启用', autoPaused: '已暂停：{reason}', autoUnknown: '无法确认当前是否可用。',
-      'autoReason.host-unavailable': '宿主无法验证本轮来源或安全地调用更新模型', 'autoReason.model-unavailable': '所选模型不可用',
+      'autoReason.host-unavailable': '无法获取经过验证的回合事件', 'autoReason.model-unavailable': '所选模型不可用',
+      'autoReason.model-service-unavailable': 'DSH 模型服务不可用', 'autoReason.default-model-unavailable': '宿主的默认模型不可用',
       'autoReason.storage-unavailable': '写入结果无法确认，已暂停写入；请重启 Fishball 核对已保存状态',
-      'autoReason.capacity': '审计存储已达上限', 'autoReason.off': '未选择模型',
-      autoModel: '更新模型', autoNoModel: '不选择模型（关闭）', autoTurnOff: '关闭自动更新',
-      autoModelLoading: '正在载入本机 DSH 模型目录…', autoModelFailed: '无法读取模型目录。请重新打开设置重试。',
-      autoNoChoices: '此 DSH 中没有符合任务板自动更新条件的模型。', autoStoredRoute: '已保存的路由：{route}',
+      'autoReason.storage-version-unavailable': '此 DSH 存储不支持自动更新',
+      'autoReason.capacity': '审计存储已达上限', 'autoReason.off': '自动更新已关闭',
+      autoModel: '更新模型', autoDefaultModel: '宿主模型（默认）', autoTurnOff: '关闭自动更新',
+      autoNoChoices: '此 DSH 中没有符合任务板自动更新条件的模型。', autoStoredRoute: '已保存的路由：{route}', autoDefaultRoute: '当前宿主默认模型：{route}',
       autoSettingsModelFailed: '此模型已不可用。请选择其他模型，或保持关闭。',
       autoSettingsFailed: '无法保存设置。当前显示上次确认的选择。',
       autoSaved: '自动更新设置已保存。', autoSaving: '正在保存…',
       autoDataRoute: '所选路由：{route}', autoDataBefore: '启用前确认',
       autoData: '所选供应商会收到经验证的本轮助手最终回复和整棵任务树，包括无关任务和已关闭任务：任务 ID、直属父任务 ID、标题、状态、进度和备注。不会发送备忘、历史对话、工具结果、附件、权限或凭据。回复和备注本身可能含敏感信息。本机 DSH 目录中的模型可能由外部供应商运行。',
-      autoModelPolicy: '此项只影响任务板自动更新，不会回退到其他模型。关闭会清空模型；关闭或换模型会让在途结果作废，但不能撤回已发出的请求或退回用量。',
+      autoModelPolicy: '此项只影响任务板自动更新，默认跟随此 DSH 的默认模型，指定模型不会回退到其他模型。关闭或更改选择会让在途结果作废，但不能撤回已发出的请求或退回用量。',
       autoRules: '写入规则（只读）',
       autoRuleFields: '只更新已有且未关闭的任务：状态、有明确依据的非倒退进度（低于 100%），或追加有证据的备注。不创建任务、不改标题和层级、不写备忘。',
       autoRuleReview: '完成或 100% 的建议留待 Fishball 复核。模型没有工具权限。',
       autoRuleConflict: '提交前任务板已变化则整批跳过。只有任务实际变化才通知 Fishball。',
       autoBudget: '调用预算',
-      autoBudgetText: '整棵树最多 {tasks} 项（含已关闭）；最多 {concurrency} 个并发，滚动一小时最多 {callsPerHour} 次；单次限时 {timeoutSeconds} 秒；最多 {inputTokens} 输入、{outputTokens} 输出 token；不自动重试。完整输入放不下时整次跳过。',
+      autoBudgetText: '整棵树最多 {tasks} 项（含已关闭）；最多 {concurrency} 个并发，滚动一小时最多 {callsPerHour} 次；单次限时 {timeoutSeconds} 秒；请求最多 {outputTokens} 个输出 token；不自动重试。完整输入必须符合本地大小限制；如有用量报告，将检查是否超过 {inputTokens} 个输入或 {outputTokens} 个输出 token。',
       autoUpdated: '自动更新', autoUpdatedCount: '{n} 项已更新', autoUpdatedOne: '1 项已更新',
       autoPending: '待 Fishball 复核', autoPendingCount: '{n} 项待复核', autoNotDone: '未被自动标为完成',
       autoNoteAppend: '追加备注', autoStatus: '状态', autoProgress: '进度', autoBatchLabel: '批次 {id}',
@@ -680,8 +681,9 @@ window.__ModuleLoader__.load({
     const autoCard = (title, ...children) => h('section', { className: S.card }, h('h4', { className: AUTO.css.label }, title), ...children)
     const autoFacts = (pairs) => h('dl', { className: AUTO.css.kv }, pairs.filter(([, value]) => value !== undefined).map(([label, value]) =>
       h(React.Fragment, { key: label }, h('dt', null, label), h('dd', null, value))))
-    const modelKey = (model) => model == null ? AUTO.modelUnset : JSON.stringify([model.provider, model.model])
-    const modelRoute = (model) => model == null ? undefined : model.provider + ' / ' + model.model
+    const modelKey = (model) => model === AUTO.modelDefault ? AUTO.modelDefault : model == null ? AUTO.modelOff : JSON.stringify([model.provider, model.model])
+    const modelRoute = (model) => model == null || model === AUTO.modelDefault ? undefined :
+      (model.providerName ?? model.provider) + ' / ' + (model.name ?? model.model)
     const versionText = (t, revision) => t('autoVersion', { revision })
     const timestamp = (at) => Number.isFinite(at) ? new Date(at).toLocaleString() : undefined
     const autoText = (t, namespace, value, fallback) => {
@@ -689,43 +691,26 @@ window.__ModuleLoader__.load({
       return Object.hasOwn(en, key) ? t(key) : fallback
     }
 
-    function useAutoCatalog(ctx) {
-      const [catalog, setCatalog] = React.useState({ status: AUTO.state.loading })
-      React.useEffect(() => {
-        let live = true
-        const fail = () => { if (live) setCatalog({ status: AUTO.state.failed }) }
-        // Match the core model picker's on-demand lookup; missing remote.session must not remove the tab.
-        void Promise.resolve().then(() => ctx.get(AUTO.remoteSession).modelCatalog()).then((answer) => {
-          if (!live) return
-          if (answer?.ok !== true || !Array.isArray(answer.value?.groups)) { fail(); return }
-          const labels = new Map(answer.value.groups.flatMap((group) => group.models.map((model) => [
-            modelKey({ provider: group.id, model: model.id }), group.name + ' / ' + model.name,
-          ])))
-          setCatalog({ status: AUTO.state.ready, labels })
-        }).catch(fail)
-        return () => { live = false }
-      }, [ctx])
-      return catalog
-    }
-
-    function AutoSettings({ ctx, t, audit, open }) {
+    function AutoSettings({ t, audit, open }) {
       const { snapshot, failure, refreshing, refresh } = audit
-      const catalog = useAutoCatalog(ctx)
       const id = React.useId()
       const [picked, setPicked] = React.useState(undefined)
       const [saving, setSaving] = React.useState(false)
       const [result, setResult] = React.useState(undefined)
       const current = modelKey(snapshot.model)
       const choices = new Map((snapshot.models ?? []).map((model) => [modelKey(model), model]))
-      const pickable = catalog.status === AUTO.state.ready
       const value = picked ?? current
       const selected = choices.get(value)
-      const route = modelRoute(selected ?? (value === current && value !== AUTO.modelUnset ? snapshot.model : null))
-      const labelOf = (model) => catalog.labels?.get(modelKey(model)) ?? modelRoute(model)
-      const paused = snapshot.reason ? snapshot.reason !== AUTO.reason.off : snapshot.model != null && snapshot.available !== true
+      const off = current === AUTO.modelOff
+      const defaultRoute = modelRoute(choices.get(modelKey(snapshot.defaultModel)) ?? snapshot.defaultModel)
+      const storedRoute = current === AUTO.modelDefault ? defaultRoute : modelRoute(choices.get(current) ?? snapshot.model)
+      const route = value === current ? storedRoute : value === AUTO.modelDefault ? defaultRoute : modelRoute(selected)
+      const special = value === AUTO.modelOff || value === AUTO.modelDefault
+      const storagePaused = snapshot.reason === AUTO.reason.storageUnavailable || snapshot.reason === AUTO.reason.storageVersionUnavailable
+      const paused = storagePaused || (!off && snapshot.available !== true)
       const autoStatus = paused ? t('autoPaused', { reason: autoText(t, 'autoReason', snapshot.reason, t('autoUnknown')) })
-        : snapshot.model == null ? t('autoOff') : t('autoEnabled')
-      const locked = saving || refreshing || failure || snapshot.reason === AUTO.reason.storageUnavailable
+        : off ? t('autoOff') : t('autoEnabled')
+      const locked = saving || refreshing || failure || storagePaused
       const saveModel = async (model) => {
         if (locked) return
         setSaving(true)
@@ -737,24 +722,25 @@ window.__ModuleLoader__.load({
         refresh()
         setSaving(false)
       }
-      const catalogNote = !pickable ? t(catalog.status === AUTO.state.loading ? 'autoModelLoading' : 'autoModelFailed') : choices.size === 0 ? t('autoNoChoices') : null
       const changePick = (event) => { setPicked(event.target.value); setResult(undefined) }
       return h(React.Fragment, null,
         autoCard(t('autoModel'),
           autoNotice(autoStatus),
-          snapshot.model == null ? autoNotice(t('autoDisabled')) : null,
-          snapshot.model == null ? null : h('p', null, t('autoStoredRoute', { route: modelRoute(snapshot.model) })),
+          off ? autoNotice(t('autoDisabled')) : null,
+          storedRoute ? h('p', null, t(current === AUTO.modelDefault ? 'autoDefaultRoute' : 'autoStoredRoute', { route: storedRoute })) : null,
           h('strong', null, route ? t('autoDataRoute', { route }) : t('autoDataBefore')),
           h('p', null, t('autoData')),
           h('label', { htmlFor: id, className: AUTO.css.label }, t('autoModel')),
           h('div', { className: S.field },
-            h('select', { id, className: S.select, value, disabled: !pickable || locked, onChange: changePick, [AUTO.hook.model]: true },
-              h('option', { value: AUTO.modelUnset }, t('autoNoModel')),
-              value !== AUTO.modelUnset && !selected ? h('option', { value, disabled: true }, value === current ? labelOf(snapshot.model) : value) : null,
-              [...choices].map(([key, model]) => h('option', { key, value: key }, labelOf(model)))),
-            autoButton(t('save'), () => void saveModel(selected ?? null), { disabled: !pickable || locked || value === current || (value !== AUTO.modelUnset && !selected) }),
-            snapshot.model != null ? autoButton(t('autoTurnOff'), () => void saveModel(null), { disabled: locked }) : null),
-          catalogNote ? autoNotice(catalogNote) : null,
+            h('select', { id, className: S.select, value, disabled: locked, onChange: changePick, [AUTO.hook.model]: true },
+              h('option', { value: AUTO.modelOff }, t('autoOff')),
+              h('option', { value: AUTO.modelDefault }, t('autoDefaultModel')),
+              !special && !selected ? h('option', { value, disabled: true }, value === current ? storedRoute : value) : null,
+              [...choices].map(([key, model]) => h('option', { key, value: key }, modelRoute(model)))),
+            autoButton(t('save'), () => void saveModel(selected ? { provider: selected.provider, model: selected.model }
+              : value === AUTO.modelDefault ? AUTO.modelDefault : null), { disabled: locked || value === current || (!special && !selected) }),
+            !off ? autoButton(t('autoTurnOff'), () => void saveModel(null), { disabled: locked }) : null),
+          choices.size === 0 ? autoNotice(t('autoNoChoices')) : null,
           saving ? autoNotice(t('autoSaving')) : null,
           result ? autoNotice(t(result.key), result.error) : null,
           h('p', { className: S.notice }, t('autoModelPolicy'))),
@@ -935,7 +921,7 @@ window.__ModuleLoader__.load({
       React.useEffect(() => title.current?.focus(), [panel])
       const { snapshot, failure, refreshing } = audit
       const screens = {
-        [AUTO.screen.settings]: () => h(AutoSettings, { ctx, t, audit, open }),
+        [AUTO.screen.settings]: () => h(AutoSettings, { t, audit, open }),
         [AUTO.screen.history]: () => h(AutoHistory, { t, snapshot, open }),
         [AUTO.screen.batch]: () => h(AutoBatch, { key: panel.id, t, batch: snapshot.batches.find((batch) => batch.batchId === panel.id), board, audit, lost, open }),
         [AUTO.screen.review]: () => h(AutoReviews, { t, snapshot, board, panel, open }),

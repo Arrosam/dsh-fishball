@@ -506,9 +506,11 @@ The user asked for a managed session's questions and plan reviews to be answered
 
 ## Task board auto-update Task board auto-update (2026-11-27)
 
-The user approved opt-in automation of evidenced, nonterminal task fields. A connector-native work
-assignment and a proven root-turn boundary are prerequisites. Core exposes an independent read-only
-observer and a generation-fenced freshness probe; neither owns an ack or disables ordinary delivery.
+Automation of evidenced, nonterminal task fields follows the host DSH's default model unless the
+owner selects Off or pins a model from the host catalog. A connector-native work assignment and a
+proven root-turn boundary are prerequisites for the current Fishball integration. Core exposes an
+independent read-only observer and a generation-fenced freshness probe; neither owns an ack or
+disables ordinary delivery.
 Taskboard automation owns the model selection and the same atomic envelope as the manual board.
 Completion is a manager review, not an automatic board mutation; notification ownership is claimed
 after any actual change is durable. See [Task board auto-update](docs/plugins/fishball-taskboard.md#8-auto-update).

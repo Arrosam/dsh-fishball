@@ -220,18 +220,21 @@ the user can see and edit it; a save then answers `notified: false`.
 
 ## 8. Auto-update
 
-Auto-update is **off until the board owner selects and saves an eligible model** under Task board
-→ Auto-update settings. It neither changes Fishball's own model nor starts a work session. The chosen
-provider receives the certified final text and the whole task tree (including closed and unrelated
-rows: ID, parent ID, title, status, progress and note). It receives no memo, history, attachment or
-tool result from the task board. A task note or final message can itself contain sensitive text.
+The board owner can select **Off**, **Host model (default)**, or a specific model under Task board
+→ Auto-update settings. With no saved choice, auto-update uses the host DSH's current default model:
+the current verified turn record carries final text but not the source session's model. Saved Off and
+specific model choices are preserved. This setting neither changes a session's model nor starts a
+work session. The chosen provider receives the certified final text and the whole task tree
+(including closed and unrelated rows: ID, parent ID, title, status, progress and note). The board
+sends no memo, history, attachment or tool result. Task notes and final text can contain sensitive data.
 
 - Only new, ordinary managed work started using native connector MCP can be certified on the same
   live connector. Existing/restored sessions and arbitrary handovers still report normally, but
   cannot authorize auto-update. Final text attached to the legacy field is not input to this feature.
 - The model sees no tools. At most one attempt runs at a time per board of 1–20 rows, with at most six
-  sent attempts per rolling hour, 30 seconds, no retries, and 8,192 input / 1,024 output tokens. Only
-  explicitly supported standalone facts can change a task; unsupported wording is skipped.
+  sent attempts per rolling hour, 30 seconds and no retries. A local byte bound limits the request;
+  when usage is reported, the input/output limits are 8,192 / 1,024 tokens. Only explicitly supported
+  standalone facts can change a task; unsupported wording is skipped.
 - A batch commits at one revision. It changes only evidenced open status, nondecreasing progress,
   or an appended note fragment. A completion proposal remains pending review; a review-only batch
   does not wake Fishball. Each actual batch sends at most one notice with each task's stored progress
@@ -243,10 +246,11 @@ tool result from the task board. A task note or final message can itself contain
 - The owner can inspect and undo an unchanged latest batch in history. Undo never crosses any
   unrelated board edit. Completed batch history expires after 30 days; unresolved reviews and
   unconfirmed notices are retained. Archived unknown notices are not marked sent or retried.
-- Models are restricted to verifiable official DeepSeek Flash/Pro Messages routes. The model picker
-  offers no routes when the host cannot exclude request extensions. In particular, stock DSH
-  0.2.2-rc.3 can attach installed-plugin inventory and does not offer a per-call opt-out; on that
-  host the automatic path stays unavailable, without affecting manual editing.
+- The picker uses registered providers and their model catalogs from the DSH hosting the board.
+  A text route must prepare successfully. The board requests at most 1,024 output tokens and turns
+  reasoning off when the model supports that setting. On DSH 0.2.2-rc.3, the host's adapter may add
+  its usual request metadata (such as installed-plugin inventory); this does not pause auto-update.
+  A specific saved model is never silently replaced if it becomes unavailable.
 
 The private v2 storage envelope keeps the old board document and automation records in one atomic
 value. A compatible v1 board opens without writing. A first write upgrades it; switching the model

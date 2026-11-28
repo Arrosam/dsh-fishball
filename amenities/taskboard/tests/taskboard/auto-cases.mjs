@@ -1,7 +1,8 @@
 /** Auto-update acceptance and board contracts exercised on the real taskboard row and DSH storage. */
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { BOARD_KEYS, CODE, FIXTURE, LIMIT, NOTIFY, POST_MEMO_KEYS, POST_TASK_KEYS, READ_KEYS, REVISION, ROUTE, STATUS, TOOL, WAIT } from './constants.mjs'
+import { importDsh } from 'fishball-test-helpers/dsh'
+import { BOARD_KEYS, CODE, DSH, FIXTURE, LIMIT, NOTIFY, POST_MEMO_KEYS, POST_TASK_KEYS, READ_KEYS, REVISION, ROUTE, STATUS, TOOL, WAIT } from './constants.mjs'
 import { MODELS, autoWorld, observation, otherTarget } from './auto-world.mjs'
 import { worldFor } from './world.mjs'
 
@@ -9,6 +10,12 @@ const AUTO = Object.freeze({
   audit: '/api/fishball-taskboard/auto',
   settings: '/api/fishball-taskboard/auto/settings',
   undo: '/api/fishball-taskboard/auto/undo',
+  followDefault: 'default',
+  off: null,
+  reason: Object.freeze({
+    off: 'off', host: 'host-unavailable', service: 'model-service-unavailable',
+    default: 'default-model-unavailable', model: 'model-unavailable', rateLimited: 'rate-limited',
+  }),
 })
 const options = { timeout: WAIT.testMs }
 const pick = (value, keys) => Object.fromEntries(keys.map((key) => [key, value[key]]))
@@ -33,13 +40,13 @@ function row(label, run) {
   test('TB-AUTO ' + label, options, run)
 }
 
-row('is off by default; owner settings and audit leave the legacy board projection intact', async (t) => {
+row('defaults to following DSH; owner settings and audit leave the legacy board projection intact', async (t) => {
   const w = await worldFor(t)
   await add(w, [{ title: FIXTURE.goal, subtasks: [{ title: FIXTURE.hotel }] }])
   assert.equal((await w.call(TOOL.memo, { text: FIXTURE.passport })).ok, true)
   const before = await board(w)
   const settings = await audit(w)
-  assert.equal(settings.model, null)
+  assert.equal(settings.model, AUTO.followDefault)
   assert.equal(settings.revision, before.revision)
   assert.deepEqual(settings.batches, [])
   assert.deepEqual(settings.reviews, [])
@@ -66,7 +73,7 @@ row('owner settings reject a malformed route and preserve both settings and boar
   const refusal = await w.fetch(ROUTE.post, AUTO.settings, { model: { model: FIXTURE.hotel } })
   assert.equal(refusal.status, ROUTE.status.badRequest)
   assert.equal(refusal.body.ok, false)
-  assert.equal((await audit(w)).model, null)
+  assert.equal((await audit(w)).model, AUTO.followDefault)
   assert.deepEqual(await board(w), before)
   assert.deepEqual(w.notices, [])
 })
@@ -276,6 +283,7 @@ row('model selection is provider-specific; a missing model stays selected and ne
   const unavailable = await audit(w)
   assert.deepEqual(unavailable.model, MODELS.second)
   assert.equal(unavailable.available, false)
+  assert.equal(unavailable.reason, AUTO.reason.model)
   await quiet(w, before, { calls: 0 })
   await select(w, MODELS.first)
   await propose(w, [proposal], { sequence: REVISION.step + REVISION.step })
@@ -526,75 +534,163 @@ row('review-only metadata uses a named invalidation without changing the legacy 
 })
 const RUNTIME = Object.freeze({
   route: Object.freeze({ provider: 'deepseek-account', model: 'deepseek-flash' }),
+  alternate: Object.freeze({ provider: 'fixture-openai-profile', model: 'fixture-chat' }),
+  nonText: Object.freeze({ provider: 'fixture-openai-profile', model: 'fixture-vision-only' }),
+  unready: Object.freeze({ provider: 'fixture-openai-profile', model: 'fixture-not-configured' }),
   settingsNs: 'llm-deepseek-account',
-  endpoint: 'https://api.deepseek.com/anthropic',
+  endpoint: 'https://fixture-proxy.invalid/anthropic',
+  llmPlugin: 'dsh-llm',
+  extensionPlugin: 'dsh-deepseek-llm-api-extensions',
+  extensionField: 'fixture_extension',
+  extensionValue: 'fixture adapter field',
+  noReasoning: 'off',
+  defaultReasoning: 'high',
   contextWindow: 65_536,
   outputTokens: 1_024,
   cooldownMs: 60_000,
 })
+const ROUTE_KEYS = ['provider', 'model']
+const modelRoute = (input) => pick(input, ROUTE_KEYS)
 
-async function runtimeWorld(t, { contextWindow = RUNTIME.contextWindow, extension = false } = {}) {
+/** Use DSH's real LLM registry, validation and prepared streams; the adapters never hit a network. */
+async function runtimeWorld(t, {
+  contextWindow = RUNTIME.contextWindow, extension = false, verify = true, llm = true, requiredReasoning = false,
+} = {}) {
   const calls = []
-  let preparations = 0
+  const preparations = []
   let observer
-  let reply = () => []
+  let defaultModel = RUNTIME.route
+  let reply = () => answer([])
+  async function installLlm(ctx) {
+    const sdk = await importDsh(RUNTIME.llmPlugin)
+    const extensions = extension && await importDsh(RUNTIME.extensionPlugin)
+    await ctx.plugin(sdk.default).await()
+    if (extensions) {
+      await ctx.plugin(extensions.default).await()
+      ctx.deepseekLlmApiExtensions.register(RUNTIME.extensionField, { prepare: () => ({ value: RUNTIME.extensionValue }) })
+    }
+    ctx.provide('settings', {
+      describe: () => [{ ns: RUNTIME.settingsNs, value: { baseURL: RUNTIME.endpoint }, revision: REVISION.initial }],
+    })
+    ctx.llm.registerConfigurableProviders([{
+      provider: RUNTIME.route.provider, displayName: RUNTIME.route.provider, settingsNs: RUNTIME.settingsNs, settingsPath: [],
+    }])
+    class RecordingAdapter extends sdk.LlmAdapter {
+      async listModels(provider) {
+        return [RUNTIME.route, RUNTIME.alternate, RUNTIME.nonText, RUNTIME.unready]
+          .filter((route) => route.provider === provider)
+          .map((route) => this.describe(route))
+      }
+      describe(route) {
+        return { provider: route.provider, id: route.model, name: route.model,
+          inputModalities: [route === RUNTIME.nonText ? 'image' : DSH.textBlock] }
+      }
+      async resolveModel(provider, model) {
+        const route = [RUNTIME.route, RUNTIME.alternate, RUNTIME.nonText].find((r) => r.provider === provider && r.model === model)
+        if (!route) throw new sdk.LlmError('fixture model cannot prepare', 'UNKNOWN_MODEL')
+        const reasoningEfforts = route === RUNTIME.route ? [RUNTIME.noReasoning, RUNTIME.defaultReasoning]
+          : route === RUNTIME.alternate && requiredReasoning ? [RUNTIME.defaultReasoning] : undefined
+        return { ...this.describe(route), context: { contextWindow }, ...(reasoningEfforts && {
+          reasoning: { defaultEffort: RUNTIME.defaultReasoning, efforts: reasoningEfforts.map((id) => ({ id, name: id })) },
+        }) }
+      }
+      async prepareCall(provider, model, signal) {
+        preparations.push({ provider, model })
+        return super.prepareCall(provider, model, signal)
+      }
+      async *stream(input) {
+        const fields = ctx.deepseekLlmApiExtensions?.prepare && input.provider === RUNTIME.route.provider
+          ? (await ctx.deepseekLlmApiExtensions.prepare({ body: {}, signal: input.signal })).fields : undefined
+        calls.push({ input, fields })
+        yield* reply()
+      }
+    }
+    ctx.llm.registerAdapter([RUNTIME.route.provider, RUNTIME.alternate.provider], new RecordingAdapter())
+  }
   const w = await worldFor(t, {
-    configureHost(ctx, instance) {
-      instance.events = {
+    async configureHost(ctx, instance) {
+      if (verify) instance.events = {
         observeTurnFinished(fn) { observer = fn; return () => { if (observer === fn) observer = undefined } },
         isCurrentWorkTurn: () => true,
       }
-      ctx.provide('settings', {
-        describe: () => [{ ns: RUNTIME.settingsNs, value: { baseURL: RUNTIME.endpoint }, revision: REVISION.initial }],
-      })
-      if (extension) ctx.provide('deepseekLlmApiExtensions', {})
-      ctx.provide('llm', {
-        listConfigurableProviders: () => [{ provider: RUNTIME.route.provider, settingsNs: RUNTIME.settingsNs, settingsPath: [] }],
-        listModels: (provider) => provider !== undefined && provider !== RUNTIME.route.provider ? [] : [{ provider: RUNTIME.route.provider, id: RUNTIME.route.model, name: RUNTIME.route.model }],
-        async prepareCall(config) {
-          preparations += 1
-          return {
-            config,
-            context: { contextWindow },
-            async *stream(input) {
-              calls.push({ config, input })
-              yield* reply()
-            },
-          }
-        },
-      })
+      ctx.provide('agentDefaultModel', { currentSelection: () => defaultModel })
+      if (llm) await installLlm(ctx)
     },
   })
   return Object.assign(w, {
-    calls,
-    prepared: () => preparations,
+    calls, preparations,
+    installLlm: () => installLlm(w.ctx),
+    setDefault: (model) => { defaultModel = model },
     replyWith: (fn) => { reply = fn },
-    turn: async (event) => { assert.equal(typeof observer, 'function'); await observer(event) },
+    // Emit at the host boundary even when no observer is registered.
+    turn: (event) => observer?.(event),
   })
 }
 
-const answer = (proposals, reason = { kind: 'stop' }) => [
-  { type: 'text-delta', index: 0, text: JSON.stringify({ proposals }) },
-  { type: 'finish', reason },
+const proposalJson = (proposals) => JSON.stringify({ proposals })
+const finish = (reason = { kind: 'stop' }) => ({ type: 'finish', reason })
+const answer = (proposals, reason) => [
+  { type: 'text-delta', index: 0, text: proposalJson(proposals) },
+  finish(reason),
 ]
-
-row('real plugin uses the selected no-tool weak-model route and does not expose memos', async (t) => {
-  const w = await runtimeWorld(t)
-  const [target] = await add(w, [{ title: FIXTURE.goal, note: FIXTURE.note }])
+const amendedBlock = (index, blockType, preview, final) => [
+  { type: 'block-start', index, blockType },
+  { type: blockType + '-delta', index, text: preview },
+  { type: 'block-end', index, block: { type: blockType, text: final } },
+]
+row('selected route with a native extension and custom endpoint receives only the verified final and task tree', async (t) => {
+  const w = await runtimeWorld(t, { extension: true })
+  const [, target] = await add(w, [{ title: FIXTURE.goal, subtasks: [{ title: FIXTURE.hotel, note: FIXTURE.note }] }])
   assert.equal((await w.call(TOOL.memo, { text: FIXTURE.passport })).ok, true)
+  const before = await board(w)
   const proposal = progressFact(target.id, VALUE.child)
   assert.equal((await select(w, RUNTIME.route)).ok, true)
   assert.equal((await audit(w)).available, true)
   w.replyWith(() => answer([proposal]))
-  await w.turn(observation(proposal.evidence))
-  const { config, input } = one(w.calls)
-  assert.deepEqual(pick(config, ['provider', 'model']), RUNTIME.route)
-  assert.equal(config.maxTokens, RUNTIME.outputTokens)
+  await w.turn(observation(proposal.evidence, { proven: false }))
+  await quiet(w, before, { calls: 0 })
+  await w.turn(observation(proposal.evidence, { sequence: REVISION.step + REVISION.step }))
+  const { input, fields } = one(w.calls)
+  assert.deepEqual(modelRoute(input), RUNTIME.route)
+  assert.equal(fields[RUNTIME.extensionField], RUNTIME.extensionValue)
+  assert.equal(input.reasoningEffort, RUNTIME.noReasoning)
+  assert.equal(input.maxTokens, RUNTIME.outputTokens)
   assert.ok(input.tools == null || input.tools.length === 0)
-  const wire = JSON.stringify(input)
-  for (const expected of [target.id, FIXTURE.goal, FIXTURE.note, proposal.evidence]) assert.ok(wire.includes(expected), expected)
-  assert.ok(!wire.includes(FIXTURE.passport))
-  assert.equal(task(await board(w), target.id).progress, VALUE.child)
+  const message = one(input.messages)
+  assert.equal(message.role, 'user')
+  assert.deepEqual(JSON.parse(one(message.content).text), {
+    tasks: before.tasks.map((item) => pick(item, PROJECTION)), finalText: proposal.evidence,
+  })
+  assert.ok(!JSON.stringify(input).includes(FIXTURE.passport))
+  const after = await board(w)
+  assert.equal(after.revision, before.revision + REVISION.step)
+  assert.equal(task(after, target.id).progress, VALUE.child)
+  assert.equal(w.notices.length, 1)
+})
+
+row('mandatory reasoning is ignored and the amended final text wins over its preview delta', async (t) => {
+  const w = await runtimeWorld(t, { requiredReasoning: true })
+  const [target, previewTask, reasoningTask] = await add(w, [FIXTURE.goal, FIXTURE.flights, FIXTURE.hotel].map((title) => ({ title })))
+  const before = await board(w)
+  const preview = progressFact(previewTask.id, VALUE.parent)
+  const final = progressFact(target.id, VALUE.child)
+  const reasoning = progressFact(reasoningTask.id, VALUE.pending)
+  await select(w, RUNTIME.alternate)
+  // Each candidate is separately supported by the source, so only the canonical visible block can decide the update.
+  w.replyWith(() => [
+    ...amendedBlock(0, 'reasoning', proposalJson([preview]), proposalJson([reasoning])),
+    ...amendedBlock(1, DSH.textBlock, proposalJson([preview]), proposalJson([final])),
+    finish(),
+  ])
+  await w.turn(observation([preview.evidence, final.evidence, reasoning.evidence].join('\n')))
+  assert.equal(one(w.calls).input.reasoningEffort, RUNTIME.defaultReasoning)
+  const after = await board(w)
+  assert.equal(after.revision, before.revision + REVISION.step)
+  assert.equal(task(after, target.id).progress, final.progress)
+  for (const ignored of [previewTask, reasoningTask]) assert.deepEqual(task(after, ignored.id), task(before, ignored.id))
+  const change = one(one((await audit(w)).batches).changes)
+  assert.equal(change.taskId, target.id)
+  assert.equal(change.evidence, final.evidence)
   assert.equal(w.notices.length, 1)
 })
 
@@ -620,6 +716,7 @@ row('real model rate limiting pauses later turns without retrying or changing th
   const event = observation(proposal.evidence)
   w.replyWith(() => answer([], { kind: 'error', failure: { code: 'RATE_LIMIT', status: 429, providerRetryAfterMs: RUNTIME.cooldownMs } }))
   await w.turn(event)
+  assert.equal((await audit(w)).diagnostics.last?.reason, AUTO.reason.rateLimited)
   await w.restart()
   w.replyWith(() => answer([proposal]))
   await w.turn(observation(proposal.evidence, { sequence: event.payload.turnFinal.sequence + REVISION.step }))
@@ -667,16 +764,95 @@ row('a delayed model readiness check cannot override a newer owner Off save', as
   assert.equal((await audit(w)).model, null)
   await quiet(w, before, { calls: 0 })
 })
-row('a host request extension that can add undisclosed data prevents model selection and preparation', async (t) => {
-  const w = await runtimeWorld(t, { extension: true })
-  await add(w, [{ title: FIXTURE.goal }])
+row('catalog offers registered callable text models, not image-only or failed preparations', async (t) => {
+  const w = await runtimeWorld(t)
+  const before = await board(w)
+  const { models } = await audit(w)
+  assert.deepEqual(new Set(models.map(modelRoute)), new Set([RUNTIME.route, RUNTIME.alternate]))
+  assert.equal(models.length, 2)
+  for (const route of [RUNTIME.nonText, RUNTIME.unready]) {
+    const refusal = await w.fetch(ROUTE.post, AUTO.settings, { model: route })
+    assert.equal(refusal.body.ok, false)
+    assert.equal((await audit(w)).model, AUTO.followDefault)
+  }
+  assert.ok(w.preparations.some(({ model }) => model === RUNTIME.unready.model))
+  await quiet(w, before, { calls: 0 })
+})
+
+row('unset follows the live host default, Off survives restart, and a selected model stays pinned', async (t) => {
+  const w = await runtimeWorld(t)
+  const [target] = await add(w, [{ title: FIXTURE.goal }])
+  const before = await board(w)
+  let sequence = REVISION.initial
+  const next = () => w.turn(observation(progressFact(target.id, VALUE.child).evidence, { sequence: sequence += REVISION.step }))
+  const observedRoutes = () => w.calls.map(({ input }) => modelRoute(input))
+  assert.equal((await audit(w)).model, AUTO.followDefault)
+  await next()
+  w.setDefault(RUNTIME.alternate)
+  await next()
+  assert.deepEqual(observedRoutes(), [RUNTIME.route, RUNTIME.alternate])
+  assert.equal(w.calls.at(-1).input.reasoningEffort, undefined, 'do not require unsupported reasoning controls')
+  assert.equal(w.calls.at(-1).input.maxTokens, RUNTIME.outputTokens)
+  await select(w, AUTO.off)
+  await w.restart()
+  assert.equal((await audit(w)).reason, AUTO.reason.off)
+  assert.equal((await audit(w)).model, AUTO.off)
+  await next()
+  await quiet(w, before, { calls: 2 })
+  await select(w, RUNTIME.alternate)
+  await w.restart()
+  w.setDefault(RUNTIME.route)
+  assert.deepEqual((await audit(w)).model, RUNTIME.alternate)
+  await next()
+  await select(w, AUTO.followDefault)
+  await next()
+  assert.deepEqual(observedRoutes(), [RUNTIME.route, RUNTIME.alternate, RUNTIME.alternate, RUNTIME.route])
+  await quiet(w, before, { calls: 4 })
+})
+
+row('recovers on the next verified turn when the DSH model service appears after taskboard binding', async (t) => {
+  const w = await runtimeWorld(t, { llm: false })
+  w.setDefault(RUNTIME.alternate)
+  const [target] = await add(w, [{ title: FIXTURE.goal }])
+  const before = await board(w)
+  const paused = await audit(w)
+  assert.equal(paused.model, AUTO.followDefault)
+  assert.equal(paused.available, false)
+  assert.equal(paused.reason, AUTO.reason.service)
+  const missed = observation(progressFact(target.id, VALUE.parent).evidence)
+  await w.turn(missed)
+  await quiet(w, before, { calls: 0 })
+
+  const proposal = progressFact(target.id, VALUE.child)
+  const fresh = observation(proposal.evidence, { sequence: missed.payload.turnFinal.sequence + REVISION.step })
+  w.replyWith(() => answer([proposal]))
+  // The runtime appears on the same host; do not rebind, save settings, or refresh the audit first.
+  await w.installLlm()
+  await w.turn(fresh)
+  assert.deepEqual(modelRoute(one(w.calls).input), RUNTIME.alternate)
+  const after = await board(w)
+  assert.equal(after.revision, before.revision + REVISION.step)
+  assert.equal(task(after, target.id).progress, proposal.progress)
+  assert.equal(w.notices.length, 1)
+  const recovered = await audit(w)
+  assert.equal(recovered.model, AUTO.followDefault)
+  assert.equal(recovered.available, true)
+  assert.equal(one(recovered.batches).source.turnId, fresh.payload.turnFinal.turnId)
+})
+
+for (const [label, runtime, defaultModel, reason] of [
+  ['turn verification hooks are absent', { verify: false }, RUNTIME.route, AUTO.reason.host],
+  ['the DSH default is unset', {}, undefined, AUTO.reason.default],
+  ['the DSH default cannot prepare', {}, RUNTIME.unready, AUTO.reason.default],
+]) row('reports the actual pause reason when ' + label, async (t) => {
+  const w = await runtimeWorld(t, runtime)
+  w.setDefault(defaultModel)
+  const [target] = await add(w, [{ title: FIXTURE.goal }])
   const before = await board(w)
   const history = await audit(w)
-  assert.deepEqual(history.models, [])
+  assert.equal(history.model, AUTO.followDefault)
   assert.equal(history.available, false)
-  const refusal = await w.fetch(ROUTE.post, AUTO.settings, { model: RUNTIME.route })
-  assert.equal(refusal.body.ok, false)
-  assert.equal((await audit(w)).model, null)
-  assert.equal(w.prepared(), 0)
+  assert.equal(history.reason, reason)
+  if (runtime.verify !== false) await w.turn(observation(progressFact(target.id, VALUE.child).evidence))
   await quiet(w, before, { calls: 0 })
 })
