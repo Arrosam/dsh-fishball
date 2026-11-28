@@ -28,8 +28,8 @@ the repository's root manifest, not a package: an integration row.
 | AM-EP-03 | the umbrella's patch: its row and every member's, no path row, no duplicate id |
 | AM-DT-02 | the umbrella's copy of a member's row equals the member's own |
 | AM-EP-04 | the umbrella depends on and bundles every member and fishball-shared, pinned |
-| AM-EP-05 | every member depends on and bundles fishball-shared, pinned |
+| AM-EP-05 | fishball-board and fishball-heartbeat depend on and bundle fishball-shared, pinned; fishball-taskboard (per-session rewrite) names it nowhere |
 | AM-EP-06 | the umbrella's `files` and packed files hold no member folder |
 | AM-COLLECTION | Consultant dependency pinned and bundled once; both install modes insert the same exact Consultant row |
 | AM-EP-08 | fishball-shared exports ./instance-follower and ./ui-seam |
-| AM-SC-01…03 | no member import leaves its root, none imports another member, each imports fishball-shared/instance-follower |
+| AM-SC-01…03 | no member import leaves its root, none imports another member; board and heartbeat import fishball-shared/instance-follower; fishball-taskboard imports nothing of fishball-shared, and the umbrella's and its own patch disable goal-round-driver and ui-goal |

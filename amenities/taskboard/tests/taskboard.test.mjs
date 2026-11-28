@@ -1,6 +1,7 @@
-// fishball-taskboard's row (Fishball's task board and memo pad: tools, routes, wake notice,
-// persistence), registered once on the current DSH (fishball-test-helpers/dsh DSH_VERSION);
-// see taskboard/cases.mjs and taskboard/USE-CASES.md. The Task board tab (the browser half) is tests/view/'s.
-import { registerTaskboardCases } from './taskboard/cases.mjs'
+// fishball-taskboard's board on each session (the tools in every agent's own scope, the owner routes
+// with ?session=, completion reviews, per-session isolation, the Fishball manager's user-edit
+// message and page-stream topic), on one booted DSH shared by the file; see taskboard/cases.mjs and
+// taskboard/USE-CASES.md. The turn-end judge is judge.test.mjs's; the Task board tab is view.test.mjs's.
+import { registerBoardCases } from './taskboard/cases.mjs'
 
-registerTaskboardCases()
+registerBoardCases()

@@ -1,65 +1,170 @@
 /**
- * One DSH for the fishball-taskboard cases, built in-process from the current DSH's real parts
- * (fishball-test-helpers/dsh importDsh): cordis, cordis-plugin-loader, dsh-session's SessionStore,
- * dsh-storage with dsh-storage-json and dsh-storage-domain over a temp root (ctx.storage.domain). The
- * row is mounted as a loader row (fishball-test-helpers/bind rowModule).
- * The fakes stand only for the host services the surface names:
- * - connection.fetch.register(route) → dispose: a recording registry; a case calls a route's
- *   fetch(request) with a real WHATWG Request;
- * - fishballInstance (apiVersion 2), provided by its own fiber so a case can remove it, with
- *   manager.sessionId(), manager.registerSetup(pluginId, fn) and manager.notify(input).
- *   registerSetup runs fn as its own fiber on the manager's agent context (a child of the root, so
- *   root events reach it), with a scope whose tools.register(definition) → dispose is tied to that
- *   fiber, as core's X2 scope is; live is scoped to a real Session of the root's SessionStore;
- * - appReady (optional): onReady(fn) → dispose, fired by the case.
- * The manager's agent context is not a fake: it is a dsh-scope scope (createScope, keyed by the live
- * agent) minted from a host plugin that injects the current DSH's real SystemPrompt service, so
- * agentCtx.systemPrompt.section() lands in the
- * manager's own layer and dies with the setup fiber. resume() is core's resume: the generation's
- * scope is disposed, a new live agent (same session) gets a new scope, and every registered setup
- * runs again on it.
- * Everything observed is public: the routes' Responses, the tools' values, the fakes' calls and the
- * log records.
+ * The booted DSH worlds of the fishball-taskboard cases: a real standalone DSH 0.2.2-rc.3 web profile
+ * (fishball-test-helpers/dsh-world) with this package installed as DSH's native add installs it, the
+ * scripted model as DSH's default model, the scripted judge and the extra ops of ./ext.mjs, and, when
+ * asked, the fake Fishball core of ./fake-core.mjs. Every board is per session, so one world per test
+ * file is shared by its cases and each case works in its own new session.
+ *
+ * - `sharedWorld(label, options)` boots one world on first use and stops it (and removes its home)
+ *   after the file; it answers a `Taskboard` handle.
+ * - `taskboardOptions(options)` gives the bootWorld/scenario options (packages, extension, overlay).
+ * - `Taskboard` wraps a world handle with the routes, tools and waits the cases use.
+ * Waits are harness timing only; an oracle never depends on them.
  */
 import assert from 'node:assert/strict'
-import fs from 'node:fs'
-import { mkdtemp, realpath, rm } from 'node:fs/promises'
-import os from 'node:os'
+import { after } from 'node:test'
+import { bootWorld, newHome, removeHome } from 'fishball-test-helpers/dsh-world'
+import { until, sleep } from 'fishball-test-helpers/wait'
 import path from 'node:path'
-import { rowModule } from 'fishball-test-helpers/bind'
-import { DSH_VERSION, importDsh } from 'fishball-test-helpers/dsh'
-import { spin } from 'fishball-test-helpers/wait'
-import { DSH, FIXTURE, INSTANCE, NOTIFY, ROUTE, SUBJECT, TOOL, WAIT } from './constants.mjs'
-import { runTool, runToolRaw } from './subject.mjs'
+import { FAKE_CORE, FIXTURE, JUDGE, POST_MEMO_KEYS, POST_TASK_KEYS, ROUTE, SUBJECT, TASK_DEFAULT, WAIT } from './constants.mjs'
 
+const EXTENSION = path.join(import.meta.dirname, 'ext.mjs')
+const FAKE_CORE_FILE = path.join(import.meta.dirname, 'fake-core.mjs')
 const json = (value) => JSON.stringify(value)
+const pick = (value, keys) => Object.fromEntries(keys.filter((k) => Object.hasOwn(value, k)).map((k) => [k, value[k]]))
 
-/** A few event-loop turns: lets a settled promise's tail (and a deferred inject) run before a read. */
-export async function turns() {
-  for (let i = 0; i < WAIT.immediateTurns; i += 1) await spin()
+/** bootWorld options: this package, the extension, the fake core when `core`, more overlay rows. */
+export function taskboardOptions({ core = false, overlay = [], packages = true } = {}) {
+  return {
+    packages: packages ? [SUBJECT.dir] : [],
+    extension: EXTENSION,
+    overlay: [...(core ? [{ insert: [{ id: FAKE_CORE.row, name: FAKE_CORE_FILE }] }] : []), ...overlay],
+  }
 }
 
+/** One world per test file, booted on first use; `after` stops it and removes its home. */
+export function sharedWorld(label, options) {
+  let world
+  let home
+  after(async () => { await world?.then((t) => t.w.stop()).catch(() => {}); removeHome(home, label) })
+  return () => (world ??= (async () => { home = newHome(label); return new Taskboard(await bootWorld(home, taskboardOptions(options))) })())
+}
 
-/** Reads SSE frames ("data: <json>\n\n") from a Response; next() waits for one frame. */
+const query = (route, sessionId) => route + (sessionId === undefined ? '' : '?' + ROUTE.sessionParam + '=' + encodeURIComponent(sessionId))
+
+/** A POST body item of a task or a memo (DOC §4: complete items). */
+export const postTask = (task) => pick(task, POST_TASK_KEYS)
+export const postMemo = (memo) => pick(memo, POST_MEMO_KEYS)
+/** A new task for a POST body (test data). */
+export const newTask = (title, extra = {}) => ({ id: FIXTURE.taskId(), parentId: TASK_DEFAULT.parentId, title, note: TASK_DEFAULT.note, status: TASK_DEFAULT.status, progress: TASK_DEFAULT.progress, ...extra })
+export const newMemo = (text) => ({ id: FIXTURE.memoId(), text })
+
+/** The world handle the cases use. */
+export class Taskboard {
+  constructor(w) { this.w = w }
+  call(op, args) { return this.w.call(op, args) }
+  request(route, init) { return this.w.request(route, init) }
+
+  // ---- sessions and turns
+  async session() { return (await this.w.call('create')).sessionId }
+  /** A session whose board holds `tasks` (POST body items) and `memos`, saved by the owner. */
+  async seeded(tasks, memos = []) {
+    const sessionId = await this.session()
+    const saved = await this.save(sessionId, { baseRevision: 0, tasks, memos })
+    assert.equal(saved.status, ROUTE.status.ok, 'seed save: ' + json(saved.json))
+    return sessionId
+  }
+  /** Starts one human turn (scripts answer its model requests) and waits until the session settles. */
+  async run(sessionId, scripts, text = FIXTURE.humanText(0), timeoutMs = WAIT.settleMs) {
+    await this.w.call('startTurn', { sessionId, scripts, text })
+    return this.settled(sessionId, timeoutMs)
+  }
+  /**
+   * Waits until the session is idle with an empty inbox and nothing moves for WAIT.quietMs: no new
+   * turn end, judge call or judgment. Answers the turn-end kinds.
+   */
+  async settled(sessionId, timeoutMs = WAIT.settleMs) {
+    let last = null
+    let stableSince = Date.now()
+    const done = await until(async () => {
+      const [inbox, ends, calls, view] = await Promise.all([this.w.call('inbox', { sessionId }), this.w.call('turnEnds', { sessionId }), this.w.call('judgeCalls'), this.judge(sessionId)])
+      const now = json([inbox, ends.length, calls.length, view.json?.last, view.json?.pause, view.json?.intent])
+      if (now !== last) { last = now; stableSince = Date.now(); return false }
+      return inbox.status === 'idle' && inbox.turn.length === 0 && inbox.step.length === 0 && Date.now() - stableSince >= WAIT.quietMs
+    }, timeoutMs, WAIT.pollMs)
+    assert.ok(done, 'the session settled: ' + last)
+    return this.w.call('turnEnds', { sessionId })
+  }
+  /** The user messages of a session's log by source kind. */
+  async messages(sessionId, kind) { return (await this.w.call('userMessages', { sessionId })).filter((m) => kind === undefined || m.kind === kind) }
+  continuations(sessionId) { return this.messages(sessionId, JUDGE.continuationKind) }
+
+  // ---- the scripted judge
+  plan(needle, steps) { return this.w.call('judgePlan', { needle, steps }) }
+  calls(needle) { return this.w.call('judgeCalls', needle === undefined ? {} : { needle }) }
+
+  // ---- tools in the session's own agent scope
+  /** One tool call; asserts the tool is visible and did not throw (DOC §3: the tools never throw). */
+  async tool(sessionId, name, args) {
+    const out = await this.w.call('tool', { sessionId, name, args })
+    assert.ok(!out.missing, name + ' is not visible in the session\'s scope')
+    assert.ok(!out.threw, name + ' threw instead of returning a refusal: ' + json(out.threw))
+    return out.value
+  }
+  async ok(sessionId, name, args) {
+    const value = await this.tool(sessionId, name, args)
+    assert.equal(value?.ok, true, name + ' succeeds: ' + json(value))
+    return value
+  }
+  async add(sessionId, tasks, parentId) { return (await this.ok(sessionId, 'taskboard_add', parentId === undefined ? { tasks } : { tasks, parentId })).created }
+
+  // ---- routes
+  get(route, sessionId) { return this.w.request(query(route, sessionId)) }
+  post(route, sessionId, body) { return this.w.request(query(route, sessionId), { method: ROUTE.post, body }) }
+  async board(sessionId) {
+    const r = await this.get(ROUTE.board, sessionId)
+    assert.equal(r.status, ROUTE.status.ok, 'GET board: ' + r.text)
+    return r.json
+  }
+  judge(sessionId) { return this.get(ROUTE.judge, sessionId) }
+  async judgeView(sessionId) {
+    const r = await this.judge(sessionId)
+    assert.equal(r.status, ROUTE.status.ok, 'GET judge: ' + r.text)
+    return r.json
+  }
+  save(sessionId, body) { return this.post(ROUTE.board, sessionId, body) }
+  /** A POST whose body is the given text as is (an unparsable body). */
+  async rawPost(route, sessionId, body) {
+    const res = await fetch(this.w.origin + query(route, sessionId), { method: ROUTE.post, headers: { cookie: this.w.cookie, origin: this.w.origin, [ROUTE.contentType]: ROUTE.json }, body })
+    const raw = await res.text()
+    let parsed
+    try { parsed = JSON.parse(raw) } catch { parsed = undefined }
+    return { status: res.status, json: parsed, text: raw }
+  }
+  /** The owner's save of edit(complete body of the current board). */
+  async userSave(sessionId, edit = (b) => b) {
+    const before = await this.board(sessionId)
+    const body = edit({ baseRevision: before.revision, tasks: before.tasks.map(postTask), memos: before.memos.map(postMemo) })
+    return { before, response: await this.save(sessionId, body) }
+  }
+  settings(sessionId, body) { return this.post(ROUTE.settings, sessionId, body) }
+  resume(sessionId) { return this.post(ROUTE.resume, sessionId, {}) }
+  review(sessionId, body) { return this.post(ROUTE.review, sessionId, body) }
+
+  /** Opens the SSE route of a session; `close()` when done. */
+  async events(sessionId) {
+    const controller = new AbortController()
+    const response = await fetch(this.w.origin + query(ROUTE.events, sessionId), { headers: { cookie: this.w.cookie, origin: this.w.origin }, signal: controller.signal })
+    return frames(response, controller)
+  }
+}
+
+/** Reads SSE frames from a Response: `next(timeoutMs, event?)` answers {event, body} or undefined. */
 export function frames(response, controller) {
   const reader = response.body.getReader()
   const decoder = new TextDecoder()
   let buffer = ''
-  const take = () => {
-    const end = buffer.indexOf(ROUTE.frameEnd)
-    if (end < 0) return undefined
-    const frame = buffer.slice(0, end)
-    buffer = buffer.slice(end + ROUTE.frameEnd.length)
-    const lines = frame.split(ROUTE.lineEnd)
-    const eventPrefix = 'event:'
-    const event = lines.find((line) => line.startsWith(eventPrefix))?.slice(eventPrefix.length).trim() ?? ''
-    const data = lines.filter((line) => line.startsWith(ROUTE.framePrefix)).map((line) => line.slice(ROUTE.framePrefix.length)).join(ROUTE.lineEnd)
-    return { event, data }
-  }
   let pending
+  const take = () => {
+    const end = buffer.indexOf(ROUTE.sse.frameEnd)
+    if (end < 0) return undefined
+    const lines = buffer.slice(0, end).split(ROUTE.sse.lineEnd)
+    buffer = buffer.slice(end + ROUTE.sse.frameEnd.length)
+    const value = (prefix) => lines.filter((l) => l.startsWith(prefix)).map((l) => l.slice(prefix.length).trim())
+    return { event: value(ROUTE.sse.event)[0] ?? '', data: value(ROUTE.sse.data).join(ROUTE.sse.lineEnd) }
+  }
   const read = () => (pending ??= reader.read().then((chunk) => { pending = undefined; return chunk }))
-  /** The next frame's JSON, or undefined when none arrives within timeoutMs. */
-  async function nextFrame(timeoutMs = WAIT.frameMs, event) {
+  async function next(timeoutMs = WAIT.frameMs, event) {
     const deadline = Date.now() + timeoutMs
     for (;;) {
       const frame = take()
@@ -69,225 +174,16 @@ export function frames(response, controller) {
       }
       const left = deadline - Date.now()
       if (left <= 0) return undefined
-      const chunk = await Promise.race([read(), new Promise((resolve) => setTimeout(resolve, left, { timeout: true }))])
+      const chunk = await Promise.race([read(), sleep(left).then(() => ({ timeout: true }))])
       if (chunk.timeout) continue
       if (chunk.done) return undefined
       buffer += decoder.decode(chunk.value, { stream: true })
     }
   }
   return {
-    next: async (timeoutMs) => (await nextFrame(timeoutMs, ''))?.body,
-    nextFrame,
+    status: response.status,
+    contentType: response.headers.get('content-type') ?? '',
+    next,
     close: () => { controller.abort(); return reader.cancel().catch(() => {}) },
   }
-}
-
-/** A recording connection.fetch registry. */
-function fetchRegistry() {
-  const routes = new Set()
-  return {
-    routes,
-    register(route) {
-      routes.add(route)
-      return () => { routes.delete(route) }
-    },
-  }
-}
-
-/**
- * A world in a fresh canonical temp root, closed and removed by t's cleanup. Options:
- * core (provide the fake fishballInstance at once), apiVersion, appReady (provide the fake), and
- * configureHost(ctx, instance) for extra host capabilities; createAgent(ctx) for model-facing cases.
- */
-export async function worldFor(t, { core = true, apiVersion = INSTANCE.apiVersion, appReady = false, configureHost, createAgent, moduleFor = () => rowModule(SUBJECT.entry) } = {}) {
-  const tmp = await realpath(os.tmpdir())
-  const root = await mkdtemp(path.join(tmp, FIXTURE.tempPrefix))
-  const mod = await moduleFor()
-  const parts = Object.fromEntries(await Promise.all([DSH.cordis, DSH.loader, DSH.session, DSH.storage, DSH.storageJson, DSH.storageDomain, DSH.systemPrompt, DSH.scope].map(async (n) => [n, await importDsh(n)])))
-  const world = { dsh: DSH_VERSION, root, mod, logs: [], notifyMode: NOTIFY.queued, notices: [], setups: [], noManager: false }
-  let host
-  t.after(async () => {
-    await host?.close()
-    for (const dir of fs.readdirSync(root, { recursive: true, withFileTypes: true }).filter((d) => d.isDirectory())) fs.chmodSync(path.join(dir.parentPath ?? dir.path, dir.name), FIXTURE.writableMode)
-    assert.ok(path.dirname(root) === tmp && path.basename(root).startsWith(FIXTURE.tempPrefix), 'refusing to remove ' + root)
-    await rm(root, { recursive: true, force: true })
-  })
-
-  async function open() {
-    const ctx = new parts[DSH.cordis].Context()
-    ctx.logger.exporter({ levels: { default: DSH.allLevels }, export: (m) => world.logs.push({ name: m.name, type: m.type, text: m.args.map((a) => (typeof a === 'string' ? a : json(a))).join(' ') }) })
-    await ctx.plugin(parts[DSH.session].SessionStore)
-    await ctx.plugin(parts[DSH.loader].Loader)
-    await ctx.plugin(parts[DSH.storage].default)
-    await ctx.plugin(parts[DSH.storageJson], { root: path.join(root, FIXTURE.domainDir) })
-    await ctx.plugin(parts[DSH.storageDomain], { backend: DSH.jsonBackend, routes: {} })
-    await ctx.plugin(parts[DSH.systemPrompt].SystemPrompt, {})
-    // A scope inherits the dependency API of the plugin that mints it (dsh-scope createScope).
-    let agentHost
-    await ctx.plugin({ name: FIXTURE.agentHost, inject: [DSH.services.systemPrompt], apply: (c) => { agentHost = c } })
-    const fetch = fetchRegistry()
-    ctx.provide(DSH.services.connection, { fetch })
-    const ready = { listeners: new Set() }
-    if (appReady) ctx.provide(DSH.services.appReady, { onReady(fn) { ready.listeners.add(fn); return () => { ready.listeners.delete(fn) } } })
-
-    const realAgent = await createAgent?.(ctx)
-    const session = realAgent?.session ?? ctx.sessions.create()
-    /** One manager generation: a live agent object of the one session and its agent scope. */
-    const mint = () => {
-      const live = { id: session.id, session }
-      return { live, scope: parts[DSH.scope].createScope(agentHost, live) }
-    }
-    let generation = realAgent ? { live: realAgent, scope: { ctx: realAgent.ctx } } : mint()
-    const scopeTools = new Map()
-    const fibers = new Set()
-    const registrations = new Set()
-    /** X2: the registration's fn runs as its own fiber on the current generation's agent context. */
-    function applySetup(registration) {
-      const { live, scope: agentScope } = generation
-      const fiber = agentScope.ctx.plugin({
-        apply: (scope) => registration.fn(scope.extend({ tools: {
-          register(definition) {
-            return scope.effect(() => {
-              scopeTools.set(definition.name, definition)
-              return () => { if (scopeTools.get(definition.name) === definition) scopeTools.delete(definition.name) }
-            })
-          },
-        } }), live),
-      })
-      registration.fibers.add(fiber)
-      fibers.add(fiber)
-    }
-    const instance = {
-      apiVersion,
-      manager: {
-        sessionId: () => (world.noManager ? undefined : session.id),
-        /** X2: fn runs as its own fiber on the manager's agent context; dispose removes it. */
-        registerSetup(pluginId, fn) {
-          world.setups.push(pluginId)
-          const registration = { fn, fibers: new Set() }
-          registrations.add(registration)
-          applySetup(registration)
-          return () => {
-            registrations.delete(registration)
-            const owned = [...registration.fibers]
-            for (const fiber of owned) fibers.delete(fiber)
-            return Promise.all(owned.map((fiber) => fiber.dispose()))
-          }
-        },
-        async notify(input) {
-          world.notices.push(structuredClone(input))
-          if (world.notifyMode === NOTIFY.reject) throw new Error('fbtest: notify refused (closed)')
-          return { status: world.notifyMode }
-        },
-      },
-    }
-    await configureHost?.(ctx, instance)
-    let coreFiber
-    const loader = ctx.loader
-    loader.builtins[SUBJECT.name] = mod
-    let rowId
-    let callSeq = 0
-    const agent = { id: session.id, session }
-    host = {
-      ctx, fetch, session, agent, scopeTools,
-      get live() { return generation.live },
-      /** Core's resume: the old generation's scope (and its setup fibers) goes, every setup runs on a new one. */
-      async resume() {
-        const previous = generation
-        await previous.scope.dispose()
-        for (const registration of registrations) { for (const fiber of registration.fibers) fibers.delete(fiber); registration.fibers.clear() }
-        generation = mint()
-        for (const registration of registrations) applySetup(registration)
-        await world.settle()
-        return previous.live
-      },
-      /** The sections the real SystemPrompt assembles for a scope key (null: the global view). */
-      async promptSections(key) {
-        const assembly = await ctx.get(DSH.services.systemPrompt).assemble(key === null ? {} : { scope: key })
-        return assembly.sections
-      },
-      async addCore() { coreFiber = ctx.plugin({ apply: (c) => { c.provide(DSH.services.instance, instance) } }); await coreFiber; await world.settle() },
-      async removeCore() { await coreFiber?.dispose(); coreFiber = undefined; await world.settle() },
-      async loadRow() { rowId = await loader.create({ name: DSH.builtinPrefix + SUBJECT.name }); await loader.await().catch(() => {}); await world.settle() },
-      async removeRow() { loader.remove(rowId); await loader.await().catch(() => {}); await world.settle() },
-      active: () => loader.resolve(rowId)?.fiber?.state === DSH.fiberActive,
-      fireReady: () => { for (const fn of [...ready.listeners]) fn() },
-      async settle() { await Promise.all([...fibers].map((f) => Promise.resolve(f).catch(() => {}))); await turns() },
-      call: (name, args, as, run = runTool) => {
-        const definition = scopeTools.get(name)
-        assert.ok(definition, 'the manager scope has no ' + name)
-        const exec = { callId: FIXTURE.callIdPrefix + ++callSeq, name, arguments: args, agent: as, signal: new AbortController().signal, deferContext() {}, concludeTurn() {} }
-        return run(definition, args, exec)
-      },
-      async close() { await ctx.fiber.dispose() },
-    }
-    if (core) await host.addCore()
-    await host.loadRow()
-  }
-
-  // The current DSH's parts, read through on each access (a restart replaces them).
-  for (const [key, read] of Object.entries({ ctx: () => host.ctx, session: () => host.session, live: () => host.live, agent: () => host.agent })) {
-    Object.defineProperty(world, key, { get: read, enumerable: true })
-  }
-  Object.assign(world, {
-    addCore: () => host.addCore(),
-    removeCore: () => host.removeCore(),
-    removeRow: () => host.removeRow(),
-    active: () => host.active(),
-    fireReady: () => host.fireReady(),
-    settle: () => host.settle(),
-    /** Core's resume of the manager session; returns the previous generation's live agent. */
-    resume: () => host.resume(),
-    /** The assembled sections of the manager's current scope, of another scope key, or (null) the global view. */
-    promptSections: (key = host.live) => host.promptSections(key),
-    /** Registers a section in the global layer for the rest of the DSH's life. */
-    globalSection: (section) => { host.ctx.get(DSH.services.systemPrompt).section(section) },
-    /** One tool call by the manager's agent. */
-    call: (name, args) => host.call(name, args, host.agent),
-    /** One tool call by `as` (another agent, or undefined for a call with no agent). */
-    callAs: (as, name, args) => host.call(name, args, as),
-    /** One call by the manager whose rejection the case asserts (DSH's own argument refusal). */
-    callRaw: (name, args) => host.call(name, args, host.agent, runToolRaw),
-    /** The tool names in DSH's sense: what the manager scope holds now. */
-    toolNames: () => [...host.scopeTools.keys()].sort(),
-    /** Lines whose text contains needle. */
-    linesWith: (needle) => world.logs.filter((l) => l.text.includes(needle)),
-    /** Another real Session of the same store. */
-    otherSession: () => host.ctx.sessions.create(),
-    /** Closes the whole DSH and opens a new one over the same root (a restart). */
-    async restart() { await host.close(); await open() },
-    /** The route registered for path and method. */
-    route(pathname, method) {
-      const found = [...host.fetch.routes].filter((r) => r.path === pathname && (r.methods === undefined || r.methods.includes(method)))
-      assert.equal(found.length, 1, 'one ' + method + ' ' + pathname + ' route is registered (found ' + found.length + ')')
-      return found[0]
-    },
-    /** Calls the route with a real Request; returns {status, body}. body is JSON (or a string as is). */
-    async fetch(method, pathname, body) {
-      const init = { method }
-      if (body !== undefined) Object.assign(init, { body: typeof body === 'string' ? body : json(body), headers: { [ROUTE.contentType]: ROUTE.json } })
-      const response = await world.route(pathname, method).fetch(new Request(ROUTE.origin + pathname, init))
-      const text = await response.text()
-      await turns()
-      return { status: response.status, body: text === '' ? undefined : JSON.parse(text) }
-    },
-    /** Opens the SSE route; the stream is closed by t's cleanup. */
-    async events(tc) {
-      const controller = new AbortController()
-      const response = await world.route(ROUTE.events, ROUTE.get).fetch(new Request(ROUTE.origin + ROUTE.events, { method: ROUTE.get, signal: controller.signal }))
-      const reader = frames(response, controller)
-      tc.after(() => reader.close())
-      return reader
-    },
-    /** taskboard_read's value (the board as Fishball sees it). */
-    read: () => host.call(TOOL.read, {}, host.agent),
-    /** Makes every folder of the domain root read-only: the next write fails (EACCES). */
-    breakStorage() {
-      const dirs = [path.join(root, FIXTURE.domainDir), ...fs.readdirSync(path.join(root, FIXTURE.domainDir), { recursive: true, withFileTypes: true }).filter((d) => d.isDirectory()).map((d) => path.join(d.parentPath ?? d.path, d.name))]
-      for (const dir of dirs) fs.chmodSync(dir, FIXTURE.readOnlyMode)
-      try { fs.writeFileSync(path.join(dirs.at(-1), FIXTURE.tempPrefix), ''); return false } catch { return true }
-    },
-  })
-  await open()
-  return world
 }

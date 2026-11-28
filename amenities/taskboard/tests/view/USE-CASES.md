@@ -115,16 +115,17 @@ duplicate rendering, and that a task in place is not in the group.
 | TBV-E2-DT-01 (7) | DT | Changed and told / changed and not told / nothing changed → view mode plus the line. Stale → edit mode, the exact text, the draft kept. `invalid-input` / `limit-reached` on `tasks[1]` → only that row `aria-invalid`, and its title named. `invalid-input` on `memos[0]` → that memo row marked. |
 | TBV-E2-ST-01 (1) | ST | A board frame arrives during edit → the "changed while you were editing" notice, the draft untouched and not mixed with the frame; Reload → the new board, draft dropped. |
 
-## Automatic updates
+## Session scope, judge panel, reviews (SPEC 17)
 
 | Row | Technique | What it covers |
 |---|---|---|
-| TBV-AUTO-01 (1) | EP | Settings before enabling: discloses the entire task tree and excluded data; opening settings does not write. |
-| TBV-AUTO-02 (1) | ST | Batch details and explicit undo confirmation; POST carries only the batch ID/version and board revision; a stale response directs the user to edit manually. |
+| TBV-S-EP-01 (2) | EP | the stream and the save carry `?session=` of the tab's `sessionId` (two sessions) |
+| TBV-J-UC-01 (4) | UC/EP | the judge panel: reads `judge?session=`, privacy note, models, posts nothing on open; paused → Resume posts `{}`; no pause → no Resume; manual → the missing gate item |
+| TBV-R-UC-01 (3) | UC | the review tag on a task; Confirm / Reject post `{reviewId, expectedReviewVersion, baseRevision, decision}` to `review?session=` |
 
 ## Totals
 
-114 cases: B1 10, V1 13, form and colour 43, V6 5, V7 5, V8 7, V9 10, V10–V11 6, V12 2, E 11, AUTO 2.
+121 cases: B1 10, V1 13, form and colour 43, V6 5, V7 5, V8 7, V9 10, V10–V11 6, V12 2, E 11, session/judge/review 9.
 
 ## Regression
 

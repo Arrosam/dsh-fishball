@@ -33,9 +33,12 @@ export function task(n, { parent = null, status = STATUS.todo, progress = 0, not
   return { id: FIXTURE.id(n), parentId: parent === null ? null : FIXTURE.id(parent), title, note, status, progress, createdAt: 1, updatedAt: 1 }
 }
 export const memo = (n, text) => ({ id: FIXTURE.memoId(n), text, createdAt: 1, updatedAt: 1 })
-/** A board document as the stream sends it: `unfinished` counts open tasks at every depth. */
-export function board(tasks, memos = [], revision = 1) {
-  return { revision, unfinished: tasks.filter((t) => STATUS.open.includes(t.status)).length, tasks, memos }
+/**
+ * A board document as the session's stream sends it (SPEC 4: the GET board view): `unfinished` counts
+ * open tasks at every depth; `reviews` the pending completion reviews; the tab's own session id.
+ */
+export function board(tasks, memos = [], revision = 1, { reviews = [], judgeVersion = 0, sessionId = FIXTURE.sessionId } = {}) {
+  return { ok: true, sessionId, revision, unfinished: tasks.filter((t) => STATUS.open.includes(t.status)).length, tasks, memos, reviews, judgeVersion }
 }
 
 // ------------------------------------------------------------------------------- the tab
@@ -84,8 +87,9 @@ function tabInfo(React, n) {
  * The Task board tab, mounted, in the scripted page.
  * @param options.lang - DSH UI language (en).
  * @param options.answer - `(call) => {status, json}` for the page's other requests (the save route).
+ * @param options.sessionId - the session the tab is mounted in (its slot's `sessionId` prop).
  */
-export async function boardTab(t, { lang = 'en', answer } = {}) {
+export async function boardTab(t, { lang = 'en', answer, sessionId = FIXTURE.sessionId } = {}) {
   const sources = eventSourceClass()
   const answers = { next: answer ?? (() => ({ status: HARNESS.notFound, text: '' })) }
   const w = createWorld({ clients: [{ id: TASKBOARD.moduleId, file: TASKBOARD.client }], lang })
@@ -98,7 +102,8 @@ export async function boardTab(t, { lang = 'en', answer } = {}) {
   async function mountBoard() {
     const body = w.entries(TASKBOARD.bodySlot).find((e) => e.options.key === TASKBOARD.moduleId)
     if (!body) throw new Error('fishball-taskboard registered no ' + TASKBOARD.bodySlot + ' body')
-    await page.mount(FIXTURE.mountKey, () => w.renderEntry(body, { useTabInfo: tabInfo(w.React, ++mounts) }))
+    // SPEC 17: the tab is session-scoped by the slot's sessionId prop.
+    await page.mount(FIXTURE.mountKey, () => w.renderEntry(body, { useTabInfo: tabInfo(w.React, ++mounts), sessionId }))
   }
   await mountBoard()
   const tree = () => w.shim.treeOf(FIXTURE.mountKey)
@@ -111,11 +116,18 @@ export async function boardTab(t, { lang = 'en', answer } = {}) {
     answer(fn) { answers.next = fn },
     /** Requests the tab made besides its stream (the save route). */
     requests: () => w.fetches.map((f) => ({ ...f })),
+    /** The tab's open streams to its events route (any query). */
+    streams: () => sources.at(TASKBOARD.events, w.base),
     /** One board frame on the tab's own stream (every open source to its events route). */
     async deliver(frame) {
       const open = sources.at(TASKBOARD.events, w.base)
       if (open.length === 0) throw new Error('the tab opened no stream to ' + TASKBOARD.events + '; sources: ' + JSON.stringify(sources.opened.map((s) => s.url)))
       for (const s of open) s.deliver(frame)
+      await page.settled()
+    },
+    /** One named event (SPEC 4: `event: judge` {sessionId, version}) on the tab's own stream. */
+    async deliverEvent(type, frame) {
+      for (const s of sources.at(TASKBOARD.events, w.base)) s.deliverEvent(type, frame)
       await page.settled()
     },
     /** The `<style>` sheets the tab mounted in the page's document (and adopted sheets), in order. */

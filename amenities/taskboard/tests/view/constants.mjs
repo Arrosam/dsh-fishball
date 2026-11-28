@@ -14,6 +14,13 @@ export const TASKBOARD = Object.freeze({
   bodySlot: 'sidebar.right.pane.tab',
   board: '/api/fishball-taskboard/board',
   events: '/api/fishball-taskboard/events',
+  /** SPEC 4: the per-session routes of the judge panel and the reviews; every request carries ?session=. */
+  judge: '/api/fishball-taskboard/judge',
+  settings: '/api/fishball-taskboard/judge/settings',
+  resume: '/api/fishball-taskboard/judge/resume',
+  review: '/api/fishball-taskboard/review',
+  sessionParam: 'session',
+  judgeEvent: 'judge',
 })
 
 /** DSH's right sidebar services the browser half injects (dsh-client-ui-sidebar-right): the controller and the tab-type registry. */
@@ -55,6 +62,11 @@ export const HOOK = Object.freeze({
   memo: 'data-fishball-memo',
   empty: 'data-fishball-empty',
   progressbar: 'progressbar',
+  /** SPEC 17: the judge panel, the review list's items and decision buttons, and a task's review tag. */
+  judgePanel: 'data-fishball-judge-panel',
+  reviewItem: 'data-fishball-review-item',
+  reviewDecision: 'data-fishball-review-decision',
+  reviewTag: 'data-fishball-review',
   /** V2: the page brand attribute on <html>. */
   brandAttr: 'data-fishball-page-brand',
   brandDeepseek: 'deepseek',
@@ -81,12 +93,35 @@ export const COPY = Object.freeze({
   deleteMemo: 'Delete memo',
   fields: Object.freeze(['Title', 'Status', 'Progress (%)', 'Note']),
   saved: 'Saved; Fishball was told what changed.',
-  savedUntold: 'Saved, but Fishball could not be told right now.',
+  /** DOC §5: a save of a session that is not the Fishball manager ("the tab says 'Saved.'"). */
+  savedPlain: 'Saved.',
   unchanged: 'Nothing changed.',
   /** The lead's answer (2026-11-22): the stale save's exact text. */
   stale: 'Not saved: the board changed meanwhile. Your draft is kept; Reload to start again from the current board.',
   changedMeanwhile: 'changed while you were editing',
   reload: 'Reload',
+  /** DOC §4 / SPEC 17: the judge screen's button and its parts. */
+  judgeOpen: 'Turn-end judge',
+  resume: 'Resume',
+  confirm: 'Confirm',
+  reject: 'Reject',
+  /** DOC §8: the privacy note's verbatim opening and its cost sentence. */
+  privacy: 'When on, at each eligible turn end this sends this turn\'s final reply and this session\'s complete task tree',
+  privacyCost: 'Each judgment is a separate model call and costs usage even when it does not wake the session.',
+})
+
+/** SPEC 4: a GET judge body (test data in the requirement's shape). */
+export const JUDGE_BODY = Object.freeze({
+  models: Object.freeze([Object.freeze({ provider: 'fbtest-provider', model: 'fbtest-model-a', providerName: 'Fbtest Provider', name: 'Fbtest Model A' }), Object.freeze({ provider: 'fbtest-provider', model: 'fbtest-model-b', providerName: 'Fbtest Provider', name: 'Fbtest Model B' })]),
+  missing: 'fbtest-gate-missing-item',
+  pauseReason: 'stall',
+  /** test data: a pause latched at this epoch time. */
+  pausedAt: 1,
+  stall: Object.freeze({ count: 2, limit: 3 }),
+  view: (sessionId, extra = {}) => ({
+    ok: true, sessionId, global: { enabled: true }, session: { enabled: true, route: 'follow' }, models: JUDGE_BODY.models, mode: 'automatic',
+    gates: { goal: { ok: true, missing: [] }, humanFirst: { ok: true, missing: [] } }, pause: null, stall: { count: 0, limit: 3 }, intent: null, last: null, ...extra,
+  }),
 })
 
 /** Colours the requirements name (V2, V4): the default Fishball accent and DSH tokens. */
@@ -127,6 +162,10 @@ export const FIXTURE = Object.freeze({
   /** The wrapper the rendered rows lay the tab out in (test-owned). */
   tabAttr: 'data-fbtest-tab',
   mountKey: 'fbtest-board',
+  /** The sessions the tab is mounted in (test data). */
+  sessionId: 'session-fbtest-view-a',
+  otherSessionId: 'session-fbtest-view-b',
+  review: (n, taskN) => ({ reviewId: 'r_fbtest_' + n, reviewVersion: 1, taskId: FIXTURE.id(taskN), proposedBy: 'judge', suggestion: { status: 'done' }, createdAt: 1 }),
   /** The right sidebar tab's test-owned ids (useTabInfo). */
   tabId: (n) => 'fbtest-tab-' + n,
 })

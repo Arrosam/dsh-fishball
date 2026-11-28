@@ -1,113 +1,93 @@
-# fishball-taskboard: derived cases
+# fishball-taskboard: derived cases (per-session board and turn-end judge)
 
-Written from the user's requirements (relayed by the lead, 2026-11-21), the design document
-[docs/plugins/fishball-taskboard.md](../../../../dsh-fishball/docs/plugins/fishball-taskboard.md) and the lead's answers Q1–Q24
-(folded into the document). Only the public surface was used: the row module's exports, its patch
-row and package manifest, the tools, the routes, the notify calls and the log line. No
-file of `amenities/taskboard/` (`packages/fishball-amenities/taskboard/` before the amenities
-split, 2026-11-21) other than `package.json` and `cordis.patch.yml` was read.
+Written from the requirements of the per-session rewrite (`.runtime-smoke/SPEC.md`, relayed by the lead
+2026-11-29, with the lead's additions: the three human-message windows of item 11; one quote per task and a
+status/progress supported by its quote, host-contract.md §四.2; the pre-request human race, the subagent-tree
+hold, `delivery-unknown` after a crash, any-field review staleness, a save dropping a closed task's review, the
+events route's 400/404, and a judgment superseded by a switch change), the rewritten
+[docs/plugins/fishball-taskboard.md](../../../../dsh-fishball/docs/plugins/fishball-taskboard.md) and the design in
+`docs/proposals/general-taskboard/`. The board rules of the old design that still hold (limits, tool forms,
+the POST contract, the user-edit message) are kept. Only public surface was used: the row module's exported
+names, `package.json`, `cordis.patch.yml`, the tools in an agent's scope, the routes, the session log, the
+inbox, the scripted model's requests and the fake core's records. No implementation file was read.
 
-**Level.** Integration and system, in-process ([world.mjs](world.mjs)): the real row mounted as a loader
-row of the current DSH, over that DSH's real `dsh-storage` + `dsh-storage-json` + `dsh-storage-domain`
-in a temp root and a real `SessionStore`. Fakes only for the host services: `connection.fetch` (a
-recording registry; routes are called with real `Request`s), `fishballInstance` (apiVersion 2, its own
-fiber so it can arrive and leave; X2 `registerSetup` runs each setup as a fiber on the manager's agent
-context with a fiber-tied `tools.register`; `notify` records and answers queued / held / rejects) and `appReady`. The manager's agent context is a real `dsh-scope` scope with
-the SDK's real `SystemPrompt` service, so the prompt guide is observed through `systemPrompt.assemble`;
-a resume disposes the generation's scope and runs every setup on a new one.
-A restart closes the whole DSH and opens a new one over the same root. Each case runs on the current
-DSH (`fishball-test-helpers/dsh`); release repeats them over the DSH matrix (docs/testing/README.md).
+**Level: system.** A real standalone DSH 0.2.2-rc.3 web profile (`fishball-test-helpers/dsh-world`) with this
+package installed as DSH installs it; the scripted model is DSH's default model; [ext.mjs](ext.mjs) adds
+world ops and the **scripted judge** (a judge call is the LLM request with no session id; its user message is
+the judge's JSON input; a plan keyed by a needle in the final text renders each response); [fake-core.mjs](fake-core.mjs)
+stands in for `fishballInstance` (manager, notify, page topics, question cards) where a case needs Fishball.
+Each entry file boots **one** world ([world.mjs](world.mjs) `sharedWorld`) and every case uses its own new
+session, so the cases are independent. Restart rows use `scenario` (one home, several boots).
 
-**Provisional.** The four PENDING choices (statuses, memo, limits, delete) are each one constant in
-[constants.mjs](constants.mjs) (`STATUS`/`UNFINISHED`, `LIMIT`, the memo forms, the delete rows); a case that
-depends on one says "provisional: PENDING (…)" in its title.
+In this world `bash` has no sandbox backend, so the "successful non-board tool call" of the progress rule is
+the `write` tool.
 
-**Decisions taken during the run (the lead, 2026-11-21, now in the document).** Arguments that are not a JSON object
-are DOC §3's one exception to "the tools never throw": DSH's own registry rejects them
-(`ToolArgsError`) before the tool runs; Q23's first answer for those two rows was withdrawn.
-
-## Use Cases (TB-UC, 4)
-
-| Id | Flow | Oracle |
-|---|---|---|
-| TB-UC-01 main | Fishball adds a goal, breaks it into subtasks under `parentId`, updates status + progress, reads | tool values, ids `t_<uuid>`, defaults (§2), revision +1 per change, task keys name no session |
-| TB-UC-02 main | the user deletes a task with 2 subtasks, changes one, adds a subtask and a memo in one save | 200 `{changed:true, notified:true}`, the board, one notify with §5's exact text |
-| TB-UC-03 main | tools and a POST, then a restart | GET and `taskboard_read` equal before/after; the revision continues |
-| TB-UC-05 main | no core | no tools, one warn `fishball-core-missing`, routes serve, a save stands with `notified:false` |
-
-## Equivalence Partitioning (TB-EP, 55, incl. 2 surface rows)
-
-| Id | Partitions |
-|---|---|
-| TB-EP-01 (4) | caller: the manager / another session / core names no manager / no agent → all tools run, or `not-manager` and unchanged |
-| TB-EP-02 (6) | each of the 5 statuses (unfinished in/out, provisional) + an unknown status (`status` / `tasks[0].status`) |
-| TB-EP-03 (7) | unknown key in update / add item / nested subtask / add top level / memo / a `sessionId` (REQ) / `delete` on update (PENDING delete) → `invalid-input` with the key's path |
-| TB-EP-04 (1) | unknown `id` (update, memo replace, memo delete) / unknown `parentId` → `not-found` with field |
-| TB-EP-05 (7) | argument shapes: null and a string → DSH rejects (`ToolArgsError`), unchanged; `tasks` a string, no `tasks` → `tasks`; update without `id` → `id`; update naming no field → `title\|note\|status\|progress`; memo add without text → `text` |
-| TB-EP-06 (1) | padded texts stored trimmed; blank title / memo refused |
-| TB-EP-07 (21) | POST bodies: unparsable JSON (no field), `baseRevision` missing / string / fraction, lists not arrays, unknown keys (top / item), missing `note` / `parentId`, progress "50" / 101, bad status, blank title, malformed / duplicate new id, dangling parent, cycle, bad memo id / blank / missing text → 400 with the path, unchanged, no notify |
-| TB-EP-08 (5) | core: apiVersion 2 / absent / apiVersion 1; absent + appReady (line at ready, not at load); present + appReady (no line) |
-| TB-EP-09 (1) | storage write fails → tool `board-unavailable`, POST 503 |
-| TB-EP-12 (2) | surface: `name`, `inject` (storage, storageDomain, connection), `apply`; its own package's patch row (named by the package) and manifest |
-
-## Prompt guide (TB-PG, 7; DOC §3a, the user 2026-11-22)
+## Board (taskboard.test.mjs, cases.mjs)
 
 | Id | Technique | Rows |
 |---|---|---|
-| TB-PG-01 (3) | EP core | apiVersion 2 → exactly one `fishball-taskboard` section in the manager scope with §3a's exact 5-line text; no core / apiVersion 1 → no section in the manager scope nor globally |
-| TB-PG-02 (2) | EP scope | manager scope has it, the global view and a worker scope do not; a global section of the same name is shadowed in the manager scope only |
-| TB-PG-03 (2) | BVA order | probes at order 1, 2 (name before), 2 (name after), 3 bracket the guide right after the persona prefix (order = `DEPLOYMENT_PERSONA_PREFIX` + 2); DSH's anchor value is 0 |
+| TB-EP-12 (2) | EP | row exports (name, inject incl. `agents`, apply); patch inserts the row and disables goal-round-driver and ui-goal; manifest |
+| TB-UC-01 | UC | a session's own agent: add, nest, update, read; GET board = the tool's board, keys incl. sessionId, reviews, judgeVersion |
+| TB-EP-01 | EP | the five tools are visible in a new session's own agent scope |
+| TB-EP-02 (5) | EP | todo, in_progress, blocked, dropped written (done is a review, TB-REV); an unknown status |
+| TB-EP-03 (7), TB-EP-04, TB-EP-05 (5), TB-EP-06 | EP | unknown keys with their paths; not-found; argument shapes; trimming |
+| TB-DT-04 (7), TB-DT-05 (5) | DT | memo forms; add atomicity |
+| TB-ST-02 | ST | no-op keeps the revision, a refusal keeps it, a change adds 1 |
+| TB-BVA-01…07 | BVA | title, note, memo lengths (ascii, astral, padded); progress −1, 0, 99, 101, 1.5, "50"; depth 5/6; tasks 500/501; memos 200/201 |
+| TB-REV-DT-01 (7) | DT | update / add with done, 100, both → review proposedBy tool, other fields written; a nested done subtask |
+| TB-REV-BVA-01 | BVA | 99 written, 100 a review |
+| TB-REV-DT-02 (4) | DT | resolve: model confirm → self-review; model reject; owner confirm applies; owner reject |
+| TB-REV-ST-01 (5) | ST | confirm after the board moved, or after the task's note / title / progress / status changed → 409 stale |
+| TB-REV-DT-03 (4) | DT | a user save deleting / dropping / closing done the task drops its review; changing another task keeps it |
+| TB-ROUTE-EP-01 (7) | EP | every route, the events stream included: no / malformed ?session= → 400 invalid-input; unknown → 404 no-session |
+| TB-EP-07 (20), TB-BVA-11 (4), TB-ST-03, TB-DT-02 equal body | EP/BVA/ST/DT | POST bodies; baseRevision current ± 1, −1; stale draft; equal bodies commit nothing |
+| TB-ST-05 | ST | SSE: first frame = GET; one per change; `event: judge` {sessionId, version} on a settings change |
+| TB-ISO-EP-01 (3), TB-ISO-ST-01 | EP/ST | two sessions (tools, GET, judge switch, save, events) never see each other; a fork has its own empty board |
+| TB-DT-02 (4) | DT | manager × notify queued / held / refuses; a non-manager session: changed, notified, notify called |
+| TB-UC-02, TB-DT-03 (9), TB-BVA-08 (4), TB-BVA-09 (4), TB-BVA-10 (4) | UC/DT/BVA | the manager's user-edit message text, quote cut, 40-line cap, deleted descendants |
+| TB-FB-EP-01 (2) | EP | the page-stream topic frame {sessionId, board, judgeVersion}; GET judge's defaults |
 
-## Boundary Value Analysis (TB-BVA, 44; limits provisional)
+## Turn-end judge (judge.test.mjs, judge-cases.mjs)
 
-| Id | Bound | Values |
+| Id | Technique | Rows |
 |---|---|---|
-| TB-BVA-01 (7) | title 1–200 (add and update) | 0, 1, 200, 201, 200 / 201 astral code points, 200 padded |
-| TB-BVA-02 (4) | note 0–2000 | 0, 1, 2000, 2001 |
-| TB-BVA-03 (4) | memo text 1–4000 (add and replace) | 0, 1, 4000, 4001 |
-| TB-BVA-04 (6) | progress integer 0–100 | −1, 0, 100, 101, 1.5, "50" |
-| TB-BVA-05 (3) | depth ≤ 5 | chain 5 / 6; under a depth-4 task 1 / 2 levels; under depth 5; POST 5 / 6 |
-| TB-BVA-06 (3) | tasks ≤ 500 | 499 + 1, the 501st; one call of 501 / 500; POST 501 / 500 |
-| TB-BVA-07 (1) | memos ≤ 200 | POST 201; 199 + 1 = 200; the 201st |
-| TB-BVA-08 (4) | quote cut 160 code points | 159, 160 (not cut), 161, 161 astral (first 160 + …) |
-| TB-BVA-09 (4) | 40 change lines | 39, 40, 41 (+"1 more change"), 42 (+"2 more changes") |
-| TB-BVA-10 (4) | deleted descendants | 0, 1 ("subtask"), 2 (a grandchild counts), 3 |
-| TB-BVA-11 (4) | `baseRevision` | current, current − 1, current + 1, −1 → 200 / 409 stale |
+| TB-J-EP-01 (3) | EP | the input JSON (exact keys, whole tree, closed tasks, notes, pendingReview, no memos/history, tool-less); empty board; 25 tasks sent whole |
+| TB-J-EP-02 (3) | EP | not eligible: max-tokens, empty final; busy (input queued) skipped, the next turn judged |
+| TB-J-EP-03 | EP | install/add/open panel/events/resume: zero calls |
+| TB-J-EP-04 (2) | EP | a subagent's turns and a fork's inherited prefix are not judged |
+| TB-J-DT-01 (4) | DT | route follow; pinned; pinned unknown model / provider → skipped, no substitute |
+| TB-J-DT-02 (2) | DT | session / global switch off → no call, no wake; on again → judged |
+| TB-J-EP-05 (11) | EP | judge/settings: 8 malformed bodies → 400 unchanged; 3 valid |
+| TB-J-DT-03 (49) | DT | every response deviation of SPEC 7, and two rows sharing one quote → rejected whole: no write, no wake, one call, invalid-output, no stall count |
+| TB-J-BVA-01 (2) | BVA | 20 patch rows (each its own quote) accepted, 21 rejected |
+| TB-J-DT-05 (23) | DT | a quote supports its row: status cues (todo/blocked/done, implicit or named in_progress, 中文 cues), another status's cue, negation, condition; N% vs decimals and longer numbers; 「仍阻塞，进度 10%」; done/100 rows still append their note |
+| TB-J-UC-01 (2), TB-J-UC-02 (3), TB-J-UC-03 (2) | UC | stop + patch; stop wait-human latches; continue wakes with sentence + newline + id (both sentences); judge done/100 → review proposedBy judge |
+| TB-J-DT-04 (11) | DT | progress: actionable at start × committed forward move (tool or patch) × successful non-board tool; title/note, review, new task, blocked, back to high-water, decrease → no reset |
+| TB-J-ST-01 (2) | ST | stall 1, 2, pause stall at 3 even on continue, no wake; rejected/skipped neither count nor reset |
+| TB-J-ST-02 | ST | 4 progressing turns: 3 continuations, no pause (no total cap) |
+| TB-J-ST-03 (5) | ST | interrupt; error; quota; rate limit failing on every DSH retry; Fishball question card (waiting) → latched pause, no call |
+| TB-J-ST-04 | ST | paused → skipped (paused) → resume {ok}, nothing replayed → judged again |
+| TB-J-ST-05 | ST | human while the judgment is in flight → pause human, continue discarded, human once |
+| TB-J-ST-06 (4) | ST | the human-first windows: (b) while the judge is answering; (c) continuation queued, claimed, between pre-step and request → human once, no continuation in history, pause human, inbox empty and idle |
+| TB-J-ST-07 | ST | a human message after the turn end, before the judge request is sent → no request, pause human |
+| TB-J-ST-08 | ST | an accepted continue waits for the session's own subagent: no continuation before the child's turn end |
+| TB-J-ST-09 | ST | global off → on during a judgment → rejected superseded, no patch, no wake |
 
-## Decision Tables (TB-DT, 34)
+## Compaction memos (compaction-memos.test.mjs)
 
-- **TB-DT-02 (8) save and wake.** Conditions: body equal / equal after trimming / changing; notify queued /
-  held / rejects; core present / removed. Actions: `changed`, `notified`, the save stands, notify called.
-  Plus: two saves give two unique dedupeKeys; client `createdAt`/`updatedAt` alone are no change.
-- **TB-DT-03 (14) change kind → notice line.** Add top-level / subtask; title (old title quoted); note;
-  status + progress; all parts in order title, note, status, progress, move; move to top; move under a
-  renamed parent (new title); reorder tasks; memo delete / change / add / reorder; every kind at once in
-  §5's order.
-- **TB-DT-04 (7) `taskboard_memo` forms** (provisional, PENDING memo): text → add; id + text → replace; id +
-  delete:true → delete; id alone → `text`; id + text + delete → `delete`; delete without id → `delete`;
-  delete:false → `delete`.
-- **TB-DT-05 (5) `taskboard_add` atomicity:** a bad deep subtask, a bad second item, a second item over the
-  depth, `tasks: []` → refused whole, nothing created; a valid nested call → one write, `created`
-  depth-first in item order, appended at the end (Q22).
+DSH's own `/compact` (a failed one: the scripted summary answers no text). TB-MEMO-ST (delivered once, edits and
+deletes shown, re-armed), TB-MEMO-DT (failed or another session's compaction does not arm; sessions never see each
+other's memos), TB-MEMO-EP (no memos → nothing; a fork's own pad), TB-MEMO-BVA (whole memos that fit; overflow →
+newest whole memos within 4000 and "2 omitted").
 
-## State Transitions (TB-ST, 9)
+## Restarts (lifecycle.test.mjs, lifecycle-cases.mjs)
 
-- **TB-ST-01 (system)** one task across two restarts: todo → in_progress → blocked (Fishball) → restart →
-  done (user, notice) → todo again (Fishball) → a sibling dropped (user, notice) → restart →
-  the goal deleted by the user (notice "and its 2 subtasks").
-- **TB-ST-02** revision: no-op updates (same status, progress, title + note, padded title) keep it, a
-  refusal keeps it, a change adds 1.
-- **TB-ST-03** draft: at r, Fishball commits r+1, the draft's save is 409 stale with r+1 and unchanged;
-  after a reload the save commits r+2.
-- **TB-ST-04** X2 binding: core absent → arrives (tools) → leaves (tools withdrawn) → arrives again;
-  the row removed → no tools.
-- **TB-ST-06 (3)** prompt guide: core absent (none) → arrives (one) → leaves (withdrawn with the tools)
-  → arrives again (one); the row removed → withdrawn; two resumes → the new scope has exactly one, the
-  old scope none, the tools still run.
-- **TB-ST-05** SSE: first frame = GET body; one frame per tool change and per user save; none for a no-op
-  save or a refused call.
-
-## Totals
-
-153 cases: UC 4, EP 55 (2 of them the package-surface rows), PG 7, BVA 44, DT 34, ST 9.
-The 10 prompt-guide rows are ported from 90807687.
+| Id | Rows |
+|---|---|
+| TB-GOAL-EP-01 (4) | rows disabled; /goal → `fishball-taskboard:goal`, success text names the task board; goal tools invisible; gates.goal ok |
+| TB-GOAL-DT-01 (4) | native goal active / paused / blocked → one task + pause goal-import; complete → nothing |
+| TB-GOAL-ST-01, ST-02 | import once across a restart; native rows enabled again → manual: no call, no wake, tools work |
+| TB-UC-03 | board, memos and switch survive a restart; the revision continues |
+| TB-REC-ST-01 (2) | a crash (SIGKILL) with a judgment in flight (receipt reserved) / a continuation queued (intent set) → after the restart pause delivery-unknown, no request resent, no continuation admitted, inbox empty |
+| TB-MIG-UC-01, MIG-ST-01 | v1 board into the session chat.json names, nobody else; old file untouched; idempotent |
+| TB-MIG-DT-01 (5) | v2 envelope (legacy review, old route not carried); no chat.json; a session with no log; chat.json not JSON; no sessionId → quarantined, untouched |

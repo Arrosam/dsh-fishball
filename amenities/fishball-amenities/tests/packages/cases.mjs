@@ -18,16 +18,29 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { after } from 'node:test'
 import { caseTest } from 'fishball-test-helpers/cases'
+import { importDsh } from 'fishball-test-helpers/dsh'
 import { CONSULTANT, LIBRARY, MEMBERS, PACKAGES, UMBRELLA, VERSION, dirOf, fileOf, manifestOf } from '../support/packages.mjs'
 import { packedFiles } from '../support/pack.mjs'
 import { removeTemps } from '../support/temp.mjs'
-import { CONSULTANT_PRESET, LIBRARY_EXPORTS, MANIFEST, OLD_FOLDER, PATH_ROW, SOURCE } from './constants.mjs'
+import { CONSULTANT_PRESET, DSH, LIBRARY_EXPORTS, MANIFEST, OLD_FOLDER, PATH_ROW, SOURCE } from './constants.mjs'
 import { bareName, bundledOf, dependencyOf, describeRef, dshInspect, inside, json, memberRefs, patchRows } from './observe.mjs'
 
 const ID = Object.freeze({
   ep01: 'AM-EP-01', ep02: 'AM-EP-02', ep03: 'AM-EP-03', ep04: 'AM-EP-04', ep05: 'AM-EP-05', ep06: 'AM-EP-06', ep08: 'AM-EP-08',
   collection: 'AM-COLLECTION',
   dt01: 'AM-DT-01', dt02: 'AM-DT-02', bva01: 'AM-BVA-01', sc01: 'AM-SC-01', sc02: 'AM-SC-02', sc03: 'AM-SC-03',
+})
+/**
+ * The per-session taskboard rewrite (docs/plugins/fishball-taskboard.md §1, §9, 2026-11-29): it no
+ * longer uses fishball-shared, and its patch and the umbrella's (repeated) disable DSH's native Goal
+ * round driver and Web Goal bar. Kept beside AM-EP-05 / AM-SC-03, the only rows it changes.
+ */
+const LIBRARY_FREE = Object.freeze({
+  member: 'fishball-taskboard',
+  nativeGoalRows: Object.freeze([
+    Object.freeze({ id: 'goal-round-driver', name: '@deepseek-ai/dsh-goal-round-driver' }),
+    Object.freeze({ id: 'ui-goal', name: '@deepseek-ai/dsh-client-ui-goal' }),
+  ]),
 })
 const idName = (row) => ({ id: row?.id, name: row?.name })
 const byId = (rows) => [...rows].sort((a, b) => String(a.id).localeCompare(String(b.id)))
@@ -121,8 +134,17 @@ export function registerAmenityPackageCases() {
     })
   }
 
-  // ---- AM-EP-05: each member carries fishball-shared itself ----
+  // ---- AM-EP-05: each member carries fishball-shared itself, except the taskboard (no longer uses it) ----
   for (const m of MEMBERS) {
+    if (m.name === LIBRARY_FREE.member) {
+      caseTest(ID.ep05, m.name, `${m.name} names ${LIBRARY.name} in no dependency field and does not bundle it`, () => {
+        const manifest = manifestOf(m)
+        const named = MANIFEST.depFields.filter((f) => Object.hasOwn(manifest[f] ?? {}, LIBRARY.name))
+        assert.deepEqual(named, [], 'dependency fields naming ' + LIBRARY.name)
+        assert.ok(!bundledOf(manifest).includes(LIBRARY.name), MANIFEST.bundled.join('/') + ': ' + json(bundledOf(manifest)))
+      })
+      continue
+    }
     caseTest(ID.ep05, m.name, `${m.name} lists ${LIBRARY.name} in dependencies at exactly ${VERSION} and in bundleDependencies`, () => {
       const manifest = manifestOf(m)
       assert.equal(dependencyOf(manifest, LIBRARY.name), VERSION, 'dependencies: ' + json(manifest[MANIFEST.dependencies]))
@@ -204,6 +226,23 @@ export function registerAmenityPackageCases() {
       })
       assert.deepEqual([...code.map(describeRef), ...named], [])
     })
+    if (m.name === LIBRARY_FREE.member) {
+      caseTest(ID.sc03, m.name, `${m.name} imports nothing of ${LIBRARY.name}, and the umbrella's patch disables ${LIBRARY_FREE.nativeGoalRows.map((r) => r.id).join(' and ')} as the taskboard's own does`, async () => {
+        const refs = (await memberRefs()).filter((r) => r.member === m && bareName(r.specifier) === LIBRARY.name)
+        assert.deepEqual(refs.map(describeRef), [])
+        const { loadOverlayPatches } = await importDsh(DSH.patchLoader)
+        for (const pkg of [UMBRELLA, m]) {
+          const file = fileOf(pkg, manifestOf(pkg)[MANIFEST.dsh][MANIFEST.bundle][MANIFEST.patchField])
+          const entries = loadOverlayPatches(DSH.patchLabel, file)
+          for (const row of LIBRARY_FREE.nativeGoalRows) {
+            const found = entries.filter((e) => e?.id === row.id)
+            assert.equal(found.length, 1, pkg.name + ': one patch entry for ' + row.id + ': ' + json(found))
+            assert.deepEqual([found[0].name, found[0].disabled], [row.name, true], pkg.name + ': ' + row.id + ' disabled under its package name')
+          }
+        }
+      })
+      continue
+    }
     caseTest(ID.sc03, m.name, `${m.name} takes the fishballInstance follower from ${LIBRARY_EXPORTS.follower.specifier}`, async () => {
       const refs = (await memberRefs()).filter((r) => r.member === m)
       assert.ok(refs.some((r) => r.specifier === LIBRARY_EXPORTS.follower.specifier), m.name + ' never imports ' + LIBRARY_EXPORTS.follower.specifier + ': ' + json(refs.map(describeRef)))

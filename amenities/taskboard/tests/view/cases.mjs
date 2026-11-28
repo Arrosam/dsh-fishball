@@ -10,7 +10,7 @@ import { BROWSER, chromeBinary, stopBrowser } from 'fishball-test-helpers/browse
 import { caseTest } from 'fishball-test-helpers/cases'
 import { contains, textOf } from 'fishball-test-helpers/react-shim'
 import { parseColour } from 'fishball-test-helpers/wcag'
-import { BOUND, COLOUR, COPY, FIXTURE, HOOK, STATUS, TASKBOARD, THEME } from './constants.mjs'
+import { BOUND, COLOUR, COPY, FIXTURE, HOOK, JUDGE_BODY, STATUS, TASKBOARD, THEME } from './constants.mjs'
 import { BAR_PROBE, STYLE_PROBE, board, boardTab, memo, own, ownText, rendered, task } from './page.mjs'
 
 const show = (v) => JSON.stringify(v)
@@ -652,7 +652,7 @@ function registerEditRows() {
   })
   const OUTCOMES = [
     ['changed, told', { status: 200, json: { ok: true, revision: 2, changed: true, notified: true } }, COPY.saved],
-    ['changed, not told', { status: 200, json: { ok: true, revision: 2, changed: true, notified: false } }, COPY.savedUntold],
+    ['changed, not told (a session that is not the Fishball manager)', { status: 200, json: { ok: true, revision: 2, changed: true, notified: false } }, COPY.savedPlain],
     ['nothing changed', { status: 200, json: { ok: true, revision: 1, changed: false, notified: false } }, COPY.unchanged],
   ]
   for (const [label, answer, line] of OUTCOMES) {
@@ -700,104 +700,89 @@ function registerEditRows() {
   })
 }
 
-const AUTO = Object.freeze({
-  audit: '/api/fishball-taskboard/auto', settings: '/api/fishball-taskboard/auto/settings', undo: '/api/fishball-taskboard/auto/undo',
-  followDefault: 'default', defaultLabel: 'Host model (default)', off: null, offLabel: 'Off',
-  storageUnavailable: 'storage-unavailable',
-  settingsButton: 'Auto-update settings', historyButton: 'Update history', undoButton: 'Undo this batch', undoConfirm: 'Confirm batch undo',
-  model: Object.freeze({ provider: 'fixture-provider', model: 'fixture-model' }),
-  display: Object.freeze({ providerName: 'Fixture Provider', name: 'Fixture Chat' }),
-  batchId: 'fixture-batch', batchVersion: 3, oldProgress: 30, newProgress: 70, retentionDays: 30,
-})
+// ============================================================================ SPEC 17: session scope, judge panel, reviews
 
-function auditSnapshot(revision, extra) {
-  return { ok: true, revision, model: null, available: true, reason: 'off', batches: [], reviews: [], diagnostics: {}, retentionDays: AUTO.retentionDays, ...extra }
+const pathOf = (url) => new URL(url, 'http://fbtest.invalid').pathname
+const sessionOf = (url) => new URL(url, 'http://fbtest.invalid').searchParams.get(TASKBOARD.sessionParam)
+/** The answer of the panel's requests: GET judge → `view`, every POST → {ok: true}; recorded by the page. */
+const judgeAnswer = (view) => ({ method, url }) => (method === 'POST' ? { status: 200, json: { ok: true } } : pathOf(url) === TASKBOARD.judge ? { status: 200, json: view } : { status: 404, json: { ok: false } })
+async function judgePanel(c, { view = JUDGE_BODY.view(FIXTURE.sessionId), frame = board([task(1)]) } = {}) {
+  const tab = await boardTab(c, { answer: judgeAnswer(view) })
+  await tab.deliver(frame)
+  await press(tab, tab.button(COPY.judgeOpen), COPY.judgeOpen)
+  return tab
 }
+const panelOf = (tab) => tab.byAttr(HOOK.judgePanel)[0]
+const posts = (tab) => tab.requests().filter((r) => r.method === 'POST')
 
 function registerAutoRows() {
-  const revision = 2
-  const taskRow = task(1, { status: STATUS.inProgress, progress: AUTO.newProgress })
-  const initialBoard = board([taskRow], [], revision)
-  t('TBV-AUTO-01', 'off; before enabling', 'settings discloses the full task projection and excluded data, and viewing it cannot save a setting', async (c) => {
-    const tab = await boardTab(c, { answer: () => ({ status: 200, json: auditSnapshot(revision) }) })
-    await tab.deliver(initialBoard)
-    await press(tab, tab.button(AUTO.settingsButton), AUTO.settingsButton)
-    assert.match(tab.text(), /no calls, automatic writes, or notifications/i)
-    assert.match(tab.text(), /verified final assistant reply/i)
-    assert.match(tab.text(), /entire task tree, including unrelated and closed tasks/i)
-    assert.match(tab.text(), /Memos, conversation history, tool results, attachments, permissions, and credentials are not included/i)
-    assert.ok(tab.requests().some(({ method, url }) => method === 'GET' && new URL(url).pathname === AUTO.audit))
-    assert.ok(tab.requests().every(({ method }) => method !== 'POST'))
-  })
-  t('TBV-AUTO-04', 'Off; writes unavailable', 'reports a storage warning even when the saved model setting is Off', async (c) => {
-    const tab = await boardTab(c, { answer: () => ({ status: 200, json: auditSnapshot(revision, {
-      model: AUTO.off, available: false, reason: AUTO.storageUnavailable,
-    }) }) })
-    await tab.deliver(initialBoard)
-    await press(tab, tab.button(AUTO.settingsButton), AUTO.settingsButton)
-    assert.match(tab.text(), /storage could not be confirmed/i)
-    assert.match(tab.text(), /no calls, automatic writes, or notifications/i)
-  })
-  t('TBV-AUTO-03', 'default → pin → Off → default', 'saves three distinct model settings and no write on an unsaved pick', async (c) => {
-    let model = AUTO.followDefault
-    const catalogEntry = { ...AUTO.model, ...AUTO.display }
-    const label = AUTO.display.providerName + ' / ' + AUTO.display.name
-    const tab = await boardTab(c, { answer: ({ method, url, body }) => {
-      const pathname = new URL(url).pathname
-      if (method === 'POST' && pathname === AUTO.settings) {
-        model = JSON.parse(body).model
-        return { status: 200, json: { ok: true } }
-      }
-      assert.equal(pathname, AUTO.audit)
-      return { status: 200, json: auditSnapshot(revision, {
-        model, models: [catalogEntry], defaultModel: AUTO.model, reason: model === AUTO.off ? 'off' : undefined,
-      }) }
-    } })
-    const picker = () => tab.all().find((n) => n.tag === 'select')
-    const choices = () => own(picker()).filter((n) => n.tag === 'option')
-    const choice = (label) => choices().find((n) => textOf(n).trim() === label)
-    const posts = () => tab.requests().filter(({ method }) => method === 'POST')
-    await tab.deliver(initialBoard)
-    await press(tab, tab.button(AUTO.settingsButton), AUTO.settingsButton)
-    assert.deepEqual(choices().map((n) => textOf(n).trim()).sort(), [AUTO.offLabel, AUTO.defaultLabel, label].sort())
-    assert.equal(picker().props.value, choice(AUTO.defaultLabel).props.value)
-    assert.match(tab.text(), /current host default/i)
-    const expected = []
-    for (const [option, setting] of [[label, AUTO.model], [AUTO.offLabel, AUTO.off], [AUTO.defaultLabel, AUTO.followDefault]]) {
-      await tab.change(picker(), choice(option).props.value)
-      assert.equal(posts().length, expected.length, 'changing the draft must not save it')
-      await press(tab, tab.button(COPY.save), COPY.save)
-      expected.push({ model: setting })
-      assert.deepEqual(posts().map(({ url, body }) => [new URL(url).pathname, JSON.parse(body)]), expected.map((body) => [AUTO.settings, body]))
-      assert.equal(picker().props.value, choice(option).props.value)
+  t('TBV-S-EP-01', 'stream', 'the tab mounted in a session opens its own stream with ?session=<that id>', async (c) => {
+    for (const sessionId of [FIXTURE.sessionId, FIXTURE.otherSessionId]) {
+      const tab = await boardTab(c, { sessionId })
+      const streams = tab.streams()
+      assert.ok(streams.length >= 1, 'a stream to ' + TASKBOARD.events)
+      for (const s of streams) assert.equal(sessionOf(s.url), sessionId, s.url)
     }
   })
-  t('TBV-AUTO-02', 'history; confirm; stale', 'undo requires explicit confirmation, sends only the batch version and board revision, and a 409 tells the owner to edit manually', async (c) => {
-    const batch = {
-      batchId: AUTO.batchId, batchVersion: AUTO.batchVersion, baseRevision: revision - 1, revision, createdAt: Date.UTC(2026, 0, 1),
-      model: AUTO.model, source: { sessionId: 'fixture-worker', targetId: 'fixture-target', turnId: 'fixture-turn' },
-      changes: [{ taskId: taskRow.id, title: taskRow.title, progress: AUTO.newProgress, parent: null,
-        fields: { progress: { before: AUTO.oldProgress, after: AUTO.newProgress } }, evidence: taskRow.title + ' is at ' + AUTO.newProgress + '% progress.' }],
-      reviewIds: [], notification: 'accepted', undoable: true,
-    }
-    const answer = ({ method }) => method === 'POST'
-      ? { status: 409, json: { ok: false, code: 'stale', revision: revision + 1 } }
-      : { status: 200, json: auditSnapshot(revision, { batches: [batch] }) }
-    const tab = await boardTab(c, { answer })
-    const posts = () => tab.requests().filter(({ method }) => method === 'POST')
-    await tab.deliver(initialBoard)
-    await press(tab, tab.button(AUTO.historyButton), AUTO.historyButton)
-    assert.ok(tab.text().includes(AUTO.batchId))
-    await press(tab, tab.button('Batch details'), 'the retained batch details')
-    assert.match(tab.text(), /no parent/i)
-    assert.match(tab.text(), /Fishball queue \(not read\)/i)
-    await press(tab, tab.button(AUTO.undoButton), AUTO.undoButton)
-    assert.deepEqual(posts(), [])
-    await press(tab, tab.button(AUTO.undoConfirm), AUTO.undoConfirm)
-    const [post] = posts()
-    assert.equal(posts().length, 1)
-    assert.equal(new URL(post.url).pathname, AUTO.undo)
-    assert.deepEqual(JSON.parse(post.body), { batchId: AUTO.batchId, expectedBatchVersion: AUTO.batchVersion, baseRevision: revision })
-    assert.match(tab.text(), /board or batch has changed.*edit manually/i)
+  t('TBV-S-EP-01', 'save', 'a save posts to the board route with ?session=<the tab\'s session>', async (c) => {
+    const tab = await boardTab(c, { sessionId: FIXTURE.otherSessionId, answer: () => ({ status: 200, json: { ok: true, revision: 2, changed: true, notified: false } }) })
+    await tab.deliver(board([task(1)], [], 1, { sessionId: FIXTURE.otherSessionId }))
+    await press(tab, tab.button(COPY.edit), COPY.edit)
+    await press(tab, tab.button(COPY.save), COPY.save)
+    const [post] = posts(tab)
+    assert.ok(post, 'a POST: ' + show(tab.requests()))
+    assert.deepEqual([pathOf(post.url), sessionOf(post.url)], [TASKBOARD.board, FIXTURE.otherSessionId])
   })
+  t('TBV-J-UC-01', 'panel', 'Turn-end judge opens data-fishball-judge-panel: it reads judge?session=, shows the privacy note and the models, and opening it posts nothing', async (c) => {
+    const tab = await judgePanel(c)
+    assert.ok(panelOf(tab), 'no [' + HOOK.judgePanel + ']')
+    const reads = tab.requests().filter((r) => r.method === 'GET' && pathOf(r.url) === TASKBOARD.judge)
+    assert.ok(reads.length >= 1 && reads.every((r) => sessionOf(r.url) === FIXTURE.sessionId), show(tab.requests()))
+    const textNow = tab.text()
+    assert.ok(textNow.includes(COPY.privacy), 'the privacy note: ' + textNow.slice(0, 600))
+    assert.ok(textNow.includes(COPY.privacyCost), 'the cost sentence')
+    const shown = shownValues(tab)
+    for (const m of JUDGE_BODY.models) assert.ok(shown.includes(m.name), 'model ' + m.name + ' offered')
+    assert.deepEqual(posts(tab), [], 'opening the panel posts nothing')
+  })
+  t('TBV-J-UC-01', 'paused', 'a paused session: the panel shows the pause and the stall count; Resume posts {} to judge/resume?session=', async (c) => {
+    const tab = await judgePanel(c, { view: JUDGE_BODY.view(FIXTURE.sessionId, { pause: { reason: JUDGE_BODY.pauseReason, at: JUDGE_BODY.pausedAt }, stall: JUDGE_BODY.stall }) })
+    const panel = panelOf(tab)
+    // SPEC 17 names no wording for the pause; the unpaused row below has no Resume, so the pause is what this shows.
+    assert.notEqual(textOf(panel), textOf(panelOf(await judgePanel(c))), 'the paused panel differs from an unpaused one')
+    assert.ok(textOf(panel).includes(String(JUDGE_BODY.stall.count)) && textOf(panel).includes(String(JUDGE_BODY.stall.limit)), 'the stall count is shown')
+    await press(tab, tab.button(COPY.resume, [panel]), COPY.resume)
+    const [post] = posts(tab)
+    assert.ok(post, 'Resume posted nothing')
+    assert.deepEqual([pathOf(post.url), sessionOf(post.url), JSON.parse(post.body)], [TASKBOARD.resume, FIXTURE.sessionId, {}])
+  })
+  t('TBV-J-UC-01', 'not paused', 'without a pause there is no Resume button', async (c) => {
+    const tab = await judgePanel(c)
+    assert.equal(tab.button(COPY.resume, [panelOf(tab)]), undefined)
+  })
+  t('TBV-J-UC-01', 'manual', 'manual mode: the panel names what is missing of the gate', async (c) => {
+    const tab = await judgePanel(c, { view: JUDGE_BODY.view(FIXTURE.sessionId, { mode: 'manual', gates: { goal: { ok: false, missing: [JUDGE_BODY.missing] }, humanFirst: { ok: true, missing: [] } } }) })
+    assert.ok(textOf(panelOf(tab)).includes(JUDGE_BODY.missing), textOf(panelOf(tab)).slice(0, 500))
+  })
+  t('TBV-R-UC-01', 'tag', 'a task with a pending review shows data-fishball-review; one without does not', async (c) => {
+    const tab = await boardTab(c)
+    await tab.deliver(board([task(1, { status: STATUS.inProgress }), task(2)], [], 1, { reviews: [FIXTURE.review(1, 1)] }))
+    assert.equal(ownBy(tab.row(1), HOOK.reviewTag).length, 1, 'task 1 has the review tag')
+    assert.equal(ownBy(tab.row(2), HOOK.reviewTag).length, 0, 'task 2 has none')
+  })
+  for (const [decision, label] of [['confirm', COPY.confirm], ['reject', COPY.reject]]) {
+    t('TBV-R-UC-01', decision, 'the panel lists each pending review (data-fishball-review-item); ' + label + ' posts {reviewId, expectedReviewVersion, baseRevision, decision: ' + decision + '} to review?session=', async (c) => {
+      const review = FIXTURE.review(1, 1)
+      const revision = 5
+      const tab = await judgePanel(c, { frame: board([task(1, { status: STATUS.inProgress })], [], revision, { reviews: [review] }) })
+      const items = tab.byAttr(HOOK.reviewItem)
+      assert.equal(items.length, 1, 'one review item')
+      const button = tab.buttons(items).find((b) => present(b, HOOK.reviewDecision) && (String(b.props[HOOK.reviewDecision]) === decision || textOf(b).trim() === label))
+      await press(tab, button, label)
+      const [post] = posts(tab)
+      assert.ok(post, label + ' posted nothing')
+      assert.deepEqual([pathOf(post.url), sessionOf(post.url)], [TASKBOARD.review, FIXTURE.sessionId])
+      assert.deepEqual(JSON.parse(post.body), { reviewId: review.reviewId, expectedReviewVersion: review.reviewVersion, baseRevision: revision, decision })
+    })
+  }
 }

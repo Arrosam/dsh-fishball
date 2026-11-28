@@ -1,122 +1,92 @@
 /**
- * Oracle values of the fishball-taskboard cases (USE-CASES.md), each with its source:
- * - REQ: the user's requirements as the lead relayed them (2026-11-21): tools to create tasks, break
- *   goals into subtasks, update status/progress and read the board; tasks are not linked to sessions;
- *   the user edits the board in the UI and each changing save wakes Fishball with what changed; data
- *   persists across restarts;
- * - DOC §n: docs/plugins/fishball-taskboard.md, with the lead's answers Q1–Q24 (2026-11-21), which the
- *   lead folded into the document;
- * - SURFACE: the public surface the lead named (row module, the host fakes' shapes, the log line);
- * - DSH: the installed SDKs' own vocabulary.
- * The four PENDING choices of DOC §2/§3 are each one constant here (PENDING below names them), and a
- * case that depends on one says "provisional" in its title.
- * No file of this package (packages/fishball-amenities/taskboard/ before the amenities split,
- * 2026-11-21) other than package.json and cordis.patch.yml was read.
+ * Oracle values of the fishball-taskboard row cases, each with its source:
+ * - SPEC n: the requirements of the per-session rewrite (.runtime-smoke/SPEC.md, relayed by the lead,
+ *   2026-11-29), item n;
+ * - DOC §n: docs/plugins/fishball-taskboard.md (rewritten 2026-11-29); the board rules (§2 limits,
+ *   §3 tool forms, §4 POST, §5 the user-edit message) are those of the old design, kept;
+ * - DESIGN: docs/proposals/general-taskboard/ (host-contract.md, goal-continuation.md,
+ *   goal-takeover.md);
+ * - CORE: fishball-core's published contracts (contracts/index.d.ts, ui.d.ts, ask-card.d.ts);
+ * - DSH: the installed DSH's own vocabulary (event types, failure codes, row ids).
+ * No file of this package other than package.json and cordis.patch.yml was read, and of index.js
+ * only its exported names.
  */
 import { randomUUID } from 'node:crypto'
 import path from 'node:path'
 
-/**
- * The current DSH's packages the world is built from (read only; fishball-test-helpers/dsh importDsh
- * takes the name inside the @deepseek-ai scope), and DSH's own names.
- */
-export const DSH = Object.freeze({
-  cordis: 'cordis',
-  loader: 'cordis-plugin-loader',
-  session: 'dsh-session',
-  storage: 'dsh-storage',
-  storageJson: 'dsh-storage-json',
-  storageDomain: 'dsh-storage-domain',
-  systemPrompt: 'dsh-system-prompt',
-  scope: 'dsh-scope',
-  /** dsh-storage-json's backend name: the domain facility's default route. */
-  jsonBackend: 'json',
-  /** A loader row naming a built-in plugin. */
-  builtinPrefix: 'cordis:',
-  /** cordis LoggerLevel.DEBUG: the exporter takes every level. */
-  allLevels: 3,
-  /** cordis FiberState.ACTIVE: the row is up. */
-  fiberActive: 2,
-  /** SURFACE: the services the row injects, and those it looks up at runtime. */
-  services: Object.freeze({ connection: 'connection', instance: 'fishballInstance', appReady: 'appReady', systemPrompt: 'systemPrompt' }),
-  /** SURFACE: the root event an appended session event is published on. */
-  sessionEvent: 'session/event',
-  /** dsh-session known event types. */
-  compactionEnd: 'compaction/end',
-  compactionStart: 'compaction/start',
-  textBlock: 'text',
-  /** The current DSH's own yaml copy (the repository installs none), resolved from its version folder. */
-  yaml: 'yaml',
-  sdkManifest: 'package.json',
-})
-
-/** Its own package since the amenities split (the user, 2026-11-21): this tests folder's package. */
 const PACKAGE_DIR = path.join(import.meta.dirname, '..', '..')
-/** SURFACE: the row module, its own package's patch row and manifest. */
+
+/** The package under test and its public files. */
 export const SUBJECT = Object.freeze({
+  dir: PACKAGE_DIR,
   name: 'fishball-taskboard',
   entry: path.join(PACKAGE_DIR, 'index.js'),
-  /** The lead's correction (2026-11-21): storage, storageDomain and connection, as core's main row. */
-  inject: Object.freeze(['connection', 'storage', 'storageDomain']),
+  /** SPEC 1: the row injects storage, storageDomain, connection and agents. */
+  inject: Object.freeze(['agents', 'connection', 'storage', 'storageDomain']),
   patch: path.join(PACKAGE_DIR, 'cordis.patch.yml'),
-  /** The row names the package, never a ./path (the amenities split). */
-  patchRow: Object.freeze({ id: 'fishball-taskboard', name: 'fishball-taskboard' }),
   manifest: path.join(PACKAGE_DIR, 'package.json'),
-  manifestName: 'fishball-taskboard',
+  patchRow: Object.freeze({ id: 'fishball-taskboard', name: 'fishball-taskboard' }),
   clientPlatform: 'web',
   clientExport: './client',
   encoding: 'utf8',
 })
 
-/** SURFACE / DOC §7: the K3 fishballInstance apiVersion the row binds to, and an older one. */
-export const INSTANCE = Object.freeze({ apiVersion: 2, older: 1 })
-/** SURFACE: notify's receipts; Q7: notified is true whenever notify resolves. */
-export const RECEIPT = Object.freeze({ queued: 'queued', held: 'held' })
-/** The fake notify's behaviours (world.mjs). */
-export const NOTIFY = Object.freeze({ queued: 'queued', held: 'held', reject: 'reject' })
-
-/** DOC §3: the tools; DOC §3/§4: the refusal codes. */
-export const TOOL = Object.freeze({ read: 'taskboard_read', add: 'taskboard_add', update: 'taskboard_update', memo: 'taskboard_memo', resolveReview: 'taskboard_resolve_review' })
-export const CODE = Object.freeze({
-  notManager: 'not-manager', invalidInput: 'invalid-input', notFound: 'not-found', limitReached: 'limit-reached',
-  unavailable: 'board-unavailable', stale: 'stale',
+/** SPEC 12 / DSH: the native Goal rows the bundle patch disables, and the stand-in. */
+export const TAKEOVER = Object.freeze({
+  disabledRows: Object.freeze([
+    Object.freeze({ id: 'goal-round-driver', name: '@deepseek-ai/dsh-goal-round-driver' }),
+    Object.freeze({ id: 'ui-goal', name: '@deepseek-ai/dsh-client-ui-goal' }),
+  ]),
+  command: 'goal',
+  commandLine: '/goal fbtest objective for the stand-in',
+  definitionId: 'fishball-taskboard:goal',
+  success: 'success',
+  /** SPEC 12: the stand-in's success text points to the task board. */
+  pointsTo: /task board/i,
+  goalTools: Object.freeze(['get_goal', 'create_goal', 'update_goal']),
 })
 
-/** DOC §2: the statuses. PENDING (statuses): the user may prefer todo, in_progress, done only. */
+/** SPEC 2 / DOC §3: the tools and their refusal codes. */
+export const TOOL = Object.freeze({ read: 'taskboard_read', add: 'taskboard_add', update: 'taskboard_update', memo: 'taskboard_memo', resolveReview: 'taskboard_resolve_review' })
+export const TOOLS = Object.freeze(Object.values(TOOL))
+export const CODE = Object.freeze({
+  noSession: 'no-session', invalidInput: 'invalid-input', notFound: 'not-found', limitReached: 'limit-reached',
+  stale: 'stale', selfReview: 'self-review', unavailable: 'board-unavailable',
+})
+
+/** DOC §2: the statuses. */
 export const STATUS = Object.freeze({ todo: 'todo', inProgress: 'in_progress', blocked: 'blocked', done: 'done', dropped: 'dropped' })
 export const STATUSES = Object.freeze(Object.values(STATUS))
-/** DOC §2: unfinished = todo, in_progress or blocked (PENDING (statuses)). */
 export const UNFINISHED = Object.freeze([STATUS.todo, STATUS.inProgress, STATUS.blocked])
-/**
- * DOC §3's one exception (the lead, 2026-11-21): arguments that are not a JSON object are refused by
- * DSH's own tool registry before the tool runs, as a rejection with this error name (both SDKs).
- */
-export const DSH_ARGS_ERROR = 'ToolArgsError'
-
-/** A status DOC §2 does not name. */
+/** SPEC 7: what a continue may target. */
+export const ACTIONABLE = Object.freeze([STATUS.todo, STATUS.inProgress])
 export const NOT_A_STATUS = 'finished'
-
-/** DOC §2: a new task's defaults. */
 export const TASK_DEFAULT = Object.freeze({ status: STATUS.todo, progress: 0, note: '', parentId: null })
-/** DOC §2 + REQ (no field names a session, an event or a turn): the stored items' keys, sorted. */
 export const TASK_KEYS = Object.freeze(['createdAt', 'id', 'note', 'parentId', 'progress', 'status', 'title', 'updatedAt'])
 export const MEMO_KEYS = Object.freeze(['createdAt', 'id', 'text', 'updatedAt'])
-/** DOC §3: the created entries' keys. */
 export const CREATED_KEYS = Object.freeze(['id', 'parentId', 'title'])
-/** DOC §3 and Q17: the read value's and the GET body's (and each SSE frame's) members, sorted. */
-export const READ_KEYS = Object.freeze(['memos', 'ok', 'revision', 'tasks', 'unfinished'])
-export const BOARD_KEYS = Object.freeze(['memos', 'revision', 'tasks', 'unfinished'])
-/** DOC §4: the POST body items' keys (Q15: complete). */
+/** DOC §3: taskboard_read's members. */
+export const READ_KEYS = Object.freeze(['memos', 'ok', 'reviews', 'revision', 'tasks', 'unfinished'])
+/** SPEC 4: GET board's members. */
+export const BOARD_KEYS = Object.freeze(['judgeVersion', 'memos', 'ok', 'reviews', 'revision', 'sessionId', 'tasks', 'unfinished'])
+/** SPEC 4: the board view the SSE default frames carry (GET's body). */
 export const POST_TASK_KEYS = Object.freeze(['id', 'parentId', 'title', 'note', 'status', 'progress'])
 export const POST_MEMO_KEYS = Object.freeze(['id', 'text'])
-/** DOC §2: a new board's revision, and the step per committed change. */
+export const SAVE_KEYS = Object.freeze(['changed', 'notified', 'ok', 'revision'])
 export const REVISION = Object.freeze({ initial: 0, step: 1 })
 
+/** SPEC 3: a review as read and GET list it. */
+export const REVIEW = Object.freeze({
+  keys: Object.freeze(['createdAt', 'reviewId', 'reviewVersion', 'suggestion', 'taskId', 'proposedBy']),
+  optionalKeys: Object.freeze(['evidence']),
+  by: Object.freeze({ tool: 'tool', judge: 'judge', legacy: 'legacy' }),
+  decision: Object.freeze({ confirm: 'confirm', reject: 'reject' }),
+})
+
 const UUID = '[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}'
-/** DOC §2: t_<uuid>, m_<uuid>. */
 export const ID = Object.freeze({ task: new RegExp('^t_' + UUID + '$'), memo: new RegExp('^m_' + UUID + '$'), taskPrefix: 't_', memoPrefix: 'm_' })
 
-/** DOC §2 limits, in code points after trimming (PENDING (limits)); depth: top level = 1. */
+/** DOC §2 limits (PENDING (limits)), code points after trimming; depth: top level = 1. */
 export const LIMIT = Object.freeze({
   title: Object.freeze({ min: 1, max: 200 }),
   note: Object.freeze({ min: 0, max: 2000 }),
@@ -127,49 +97,77 @@ export const LIMIT = Object.freeze({
   progress: Object.freeze({ min: 0, max: 100 }),
 })
 
-/** The PENDING labels a provisional case names (DOC §2/§3). */
-export const PENDING = Object.freeze({
-  statuses: 'provisional: PENDING (statuses)', memo: 'provisional: PENDING (memo)',
-  limits: 'provisional: PENDING (limits)', delete: 'provisional: PENDING (delete)',
-})
-
-/** DOC §3 (Q5, Q6, Q16, Q23) and DOC §4 (Q9, Q15, Q21): the field paths of a refusal. */
+/** DOC §3/§4: the refusal field paths. */
 export const FIELD = Object.freeze({
   tasks: 'tasks', memos: 'memos', depth: 'depth', id: 'id', parentId: 'parentId', text: 'text', delete: 'delete',
-  title: 'title', note: 'note', status: 'status', progress: 'progress', baseRevision: 'baseRevision',
-  /** Q6: an update naming no field. */
+  title: 'title', note: 'note', status: 'status', progress: 'progress', baseRevision: 'baseRevision', session: 'session',
   updateNone: 'title|note|status|progress',
-  /** tasks[i].subtasks[j]….key: a nested taskboard_add item's key (Q6). */
   nested: (indexes, key) => 'tasks' + indexes.map((index, level) => (level === 0 ? '' : '.subtasks') + '[' + index + ']').join('') + (key === undefined ? '' : '.' + key),
-  /** list[i].key: a POST body item's key (Q9). */
   item: (list, index, key) => list + '[' + index + '].' + key,
-  /** Q9: tasks[i].parentId for a cycle (which member of the cycle is reported is not fixed). */
   anyParentId: /^tasks\[\d+\]\.parentId$/,
 })
-/** Q5/Q9: a key no contract names. */
 export const UNKNOWN_KEY = 'colour'
 
-/** DOC §4: the routes and the HTTP answers. */
+/** SPEC 4: the routes (each takes ?session=ID) and the HTTP answers. */
 export const ROUTE = Object.freeze({
   board: '/api/fishball-taskboard/board',
   events: '/api/fishball-taskboard/events',
-  get: 'GET',
-  post: 'POST',
-  origin: 'http://127.0.0.1',
-  status: Object.freeze({ ok: 200, badRequest: 400, conflict: 409, unavailable: 503 }),
+  review: '/api/fishball-taskboard/review',
+  judge: '/api/fishball-taskboard/judge',
+  settings: '/api/fishball-taskboard/judge/settings',
+  resume: '/api/fishball-taskboard/judge/resume',
+  sessionParam: 'session',
   contentType: 'content-type',
   json: 'application/json',
-  framePrefix: 'data: ',
-  frameEnd: '\n\n',
-  lineEnd: '\n',
+  get: 'GET',
+  post: 'POST',
+  status: Object.freeze({ ok: 200, badRequest: 400, notFound: 404, conflict: 409, unavailable: 503 }),
+  judgeEvent: 'judge',
+  sse: Object.freeze({ data: 'data:', event: 'event:', frameEnd: '\n\n', lineEnd: '\n' }),
+})
+/** SPEC 4: GET judge's members, and its nested members. */
+export const JUDGE_VIEW = Object.freeze({
+  keys: Object.freeze(['gates', 'global', 'intent', 'last', 'mode', 'models', 'ok', 'pause', 'session', 'sessionId', 'stall']),
+  gates: Object.freeze(['goal', 'humanFirst']),
+  gateKeys: Object.freeze(['missing', 'ok']),
+  modelKeys: Object.freeze(['model', 'name', 'provider', 'providerName']),
+  mode: Object.freeze({ automatic: 'automatic', manual: 'manual' }),
+  follow: 'follow',
+  stallLimit: 3,
+  outcome: Object.freeze({ accepted: 'accepted', rejected: 'rejected', skipped: 'skipped' }),
+  /** SPEC 7, SPEC 10, DOC §8: the reasons the requirements name. */
+  reason: Object.freeze({ invalidOutput: 'invalid-output', paused: 'paused', busy: 'busy', superseded: 'superseded' }),
+  /** SPEC 10: the latched pause reasons. */
+  pause: Object.freeze({ human: 'human', interrupt: 'interrupt', waiting: 'waiting', error: 'error', quota: 'quota', stall: 'stall', waitHuman: 'wait-human', goalImport: 'goal-import', deliveryUnknown: 'delivery-unknown' }),
+})
+/** Session ids a route refuses: malformed (400) and well formed but unknown (404). */
+export const SESSION_ID = Object.freeze({
+  malformed: Object.freeze(['..%2Fetc', '%20', 'a%2Fb']),
+  unknown: () => 'session-' + randomUUID(),
 })
 
-/** DOC §5 (Q1–Q4, Q10–Q14, Q18–Q20): the wake notice after a user save. */
+/** SPEC 6 / 7: the judge protocol. */
+export const JUDGE = Object.freeze({
+  version: 1,
+  inputKeys: Object.freeze(['baseRevision', 'finalText', 'tasks', 'turnKey', 'version']),
+  taskKeys: Object.freeze(['id', 'note', 'parentId', 'pendingReview', 'progress', 'status', 'title']),
+  responseKeys: Object.freeze(['version', 'turnKey', 'baseRevision', 'patch', 'decision', 'reason', 'targetTaskId', 'continuationText']),
+  decision: Object.freeze({ continue: 'continue', stop: 'stop' }),
+  reason: Object.freeze({ actionable: 'actionable', noAction: 'no-action', waitHuman: 'wait-human' }),
+  /** SPEC 7: the two whitelisted continuation sentences, verbatim. */
+  advance: '请读取本会话任务板，推进指定任务。',
+  verify: '请读取本会话任务板，核验指定任务的产物。',
+  maxRows: 20,
+  /** SPEC 8: the continuation's source kind; its text is sentence + newline + task id. */
+  continuationKind: 'taskboard-continuation',
+  continuationText: (sentence, taskId) => sentence + '\n' + taskId,
+})
+
+/** DOC §5: the user-edit message after a save of the Fishball manager's board. */
 const QUOTE_CUT = 160
 const ELLIPSIS = '…'
 const ARROW = ' → '
 const MAX_LINES = 40
-const LINE_JOIN = '\n'
 const cut = (text) => { const points = [...text]; return points.length > QUOTE_CUT ? points.slice(0, QUOTE_CUT).join('') + ELLIPSIS : text }
 const quote = (text) => JSON.stringify(cut(text))
 export const NOTICE = Object.freeze({
@@ -178,7 +176,6 @@ export const NOTICE = Object.freeze({
   wake: true,
   quoteCut: QUOTE_CUT,
   maxLines: MAX_LINES,
-  quote,
   heading: (revision) => 'The user edited your task board in the UI (revision ' + revision + '):',
   footer: 'Call taskboard_read for the whole board.',
   addedTask: (title, parent) => '- added task ' + quote(title) + (parent === undefined ? '' : ' under ' + quote(parent)),
@@ -198,89 +195,111 @@ export const NOTICE = Object.freeze({
   deletedMemo: (text) => '- deleted memo ' + quote(text),
   reorderedMemos: '- reordered the memos',
   more: (n) => '- …and ' + n + (n === 1 ? ' more change' : ' more changes'),
-  /** The whole text: heading, at most 40 change lines (then the "more" line), footer. */
   text(revision, lines) {
     const shown = lines.length > MAX_LINES ? [...lines.slice(0, MAX_LINES), NOTICE.more(lines.length - MAX_LINES)] : lines
-    return [NOTICE.heading(revision), ...shown, NOTICE.footer].join(LINE_JOIN)
+    return [NOTICE.heading(revision), ...shown, NOTICE.footer].join('\n')
   },
 })
 
-/**
- * DOC §3a (the user, 2026-11-22): the one manager-scope prompt section the X2 setup registers. order is
- * DSH's getSectionOrder('DEPLOYMENT_PERSONA_PREFIX') + 2; DSH's value for that name is 0 (both SDKs).
- */
-const GUIDE_ORDER_ANCHOR = 0
-const GUIDE_ORDER_OFFSET = 2
-export const GUIDE = Object.freeze({
-  name: 'fishball-taskboard',
-  orderAnchor: 'DEPLOYMENT_PERSONA_PREFIX',
-  orderAnchorValue: GUIDE_ORDER_ANCHOR,
-  order: GUIDE_ORDER_ANCHOR + GUIDE_ORDER_OFFSET,
-  text: [
-    '**Task board.** Keep your task board up to date.',
-    '- When the user gives you a new task, add it with taskboard_add right away. Break multi-part work into subtasks.',
-    '- Whenever a task or subtask makes progress or finishes, update its status and progress with taskboard_update right away, in the same turn.',
-    '- When a session you manage finishes work, update the matching task before or together with reporting to the user.',
-    '- Never leave finished work in todo or in_progress.',
-  ].join('\n'),
+/** DOC §3a: the prompt guide section in every agent's scope. */
+export const GUIDE = Object.freeze({ name: 'fishball-taskboard', orderAnchor: 'DEPLOYMENT_PERSONA_PREFIX', offset: 2 })
+
+/** SPEC 15 / DOC §6: the memo block after a compaction. */
+export const MEMOS = Object.freeze({
+  header: 'Task board memos (your own notes)',
+  limit: 4000,
+  unfinished: /\b\d+\s+unfinished\s+tasks?\b/gi,
+  omitted: /\bomitted\b/i,
+  omittedCount: /\b(?:2\s+(?:older\s+)?memos?[^\n]*omitted|omitted[^\n]*\b2\s+(?:older\s+)?memos?)\b/i,
 })
-/** DSH's own section names (dsh-system-prompt), which a case tells apart from the guide. */
-export const DSH_SECTION = Object.freeze({ personaPrefix: 'deployment:persona-prefix' })
 
-/** DOC §7 / SURFACE: the one warn line without core, through ctx.logger('fishball-taskboard'). */
-export const LOG = Object.freeze({ logger: 'fishball-taskboard', coreMissing: 'fishball-core-missing', warn: 'warn' })
+/** SPEC 14 / DOC §10: the old global board and core's manager record. */
+export const LEGACY = Object.freeze({
+  domain: 'fishball_taskboard',
+  /** The old domain's unit versions: 1 the bare board, 2 the {board, auto} envelope. */
+  v1: 1,
+  v2: 2,
+  storagesDir: 'storages',
+  unitFile: (name) => name + '.json',
+  recordDir: 'fishball',
+  recordFile: 'chat.json',
+  oldReviewPending: 'pending',
+  /** Malformed manager records (test data): not JSON, and JSON without a sessionId. */
+  badRecord: '{not json',
+  noSessionRecord: '{"session":"x"}',
+  oldNotice: 'none',
+  oldModelDefault: 'default',
+})
 
-/** Fixture data; every value is a test value, not a product one. */
+/** DSH: the failure codes a scripted turn error carries (dsh-llm LLM_FAILURE_CODES). */
+export const FAILURE = Object.freeze({ plain: 'INVALID_REQUEST', quota: 'QUOTA', rateLimit: 'RATE_LIMIT' })
+
+/** The scripted model's names (fishball-test-helpers/fake-llm FAKE, FAKE_MODELS). */
+export const SCRIPT = Object.freeze({ maxTokens: 'max-tokens', unknownModel: 'fbtest-no-such-model', unknownProvider: 'fbtest-no-such-provider' })
+
+/** The world extension's (ext.mjs) fixed names; test data and DSH vocabulary only. */
+export const EXT = Object.freeze({
+  coreState: '__fbtestTaskboardCore',
+  userRole: 'user', userKind: 'user', textBlock: 'text', rawChars: 2000,
+  /** The keys a held judge call is parked under in the scripted model (it has no session id). */
+  judgeKeys: Object.freeze([undefined, null]),
+  unparsableAnswer: 'fbtest: the judge input was not JSON',
+  taskToken: /^\$task:(.+)$/,
+  fieldToken: /^\$(turnKey|baseRevision|version)([+-]\d+)?$/,
+  rawToken: /\{\{([^}]+)\}\}/g,
+  jsonName: 'json', jsonTailName: 'jsonTail', taskPrefix: 'task:',
+  validStop: (input) => ({ version: input.version, turnKey: input.turnKey, baseRevision: input.baseRevision, patch: [], decision: 'stop', reason: 'no-action', targetTaskId: null, continuationText: null }),
+  callPrefix: 'fbtest-tb-call-', compactCommand: '/compact',
+  compactionStart: 'compaction/start', compactionEnd: 'compaction/end', userMessage: 'user/message', turnEnd: 'turn/end', inboxSpliced: 'agent/inbox/spliced',
+  claimed: 'agent/inbox/claimed', inserted: 'agent/inbox/inserted', sessionEvent: 'session/event', killSignal: 'SIGKILL', request: 'agent/request', continuationKind: 'taskboard-continuation',
+  systemPrompt: 'systemPrompt', orderAnchor: 'DEPLOYMENT_PERSONA_PREFIX',
+  goalThen: Object.freeze({ keep: 'keep', pause: 'pause', complete: 'complete', block: 'block' }),
+  blockReason: Object.freeze({ code: 'fbtest-blocked', message: 'fbtest: blocked by the test' }),
+  frameUrl: 'http://127.0.0.1/api/fishball/page/events',
+})
+
+/** The fake Fishball core (fake-core.mjs): CORE's service name, apiVersion and topic. */
+export const FAKE_CORE = Object.freeze({
+  row: 'fbtest-fake-core',
+  service: 'fishballInstance',
+  apiVersion: 2,
+  notify: Object.freeze({ queued: 'queued', held: 'held', reject: 'reject' }),
+  refused: 'closed',
+  /** SPEC 16: the page-stream topic and its frame's members. */
+  topic: 'fishball-taskboard',
+  frameKeys: Object.freeze(['board', 'judgeVersion', 'sessionId']),
+  /** CORE ask-card.d.ts FishballQuestionCard: an open question card of the manager. */
+  questionCard: (sessionId) => ({ kind: 'question', cardId: 'fbtest-card-' + randomUUID(), handle: 'fbtest-handle-' + randomUUID(), sessionId, questions: [{ id: 'q1', question: 'fbtest question?' }], askedAt: Date.now(), state: 'open' }),
+})
+
+/** Fixture data; every value is test data. */
 export const FIXTURE = Object.freeze({
-  tempPrefix: 'fbtest-taskboard-',
-  /** The host plugin the manager's agent scope is minted from (world.mjs). */
-  agentHost: 'fbtest-taskboard-agent-host',
-  /** TB-ST-06: resumes in a row (more than one, so a second resume is not a first one again). */
-  resumes: 2,
-  /** Another agent's scope key (a worker), which must not see the manager-scope section. */
-  workerKey: Object.freeze({ id: 'fbtest-taskboard-worker' }),
-  /** A global section a case registers, to show the guide's name shadows only in the manager scope. */
-  globalGuideText: 'fbtest: a global section of the same name',
-  /**
-   * Global probe sections around the guide's order (BVA: order − 1, the same order with a name that
-   * sorts before / after 'fishball-taskboard' in code units, order + 1).
-   */
-  probe: Object.freeze({ step: 1, below: 'fbtest-probe-below', sameBefore: 'fbtest-probe-same', sameAfter: 'fishball-taskboard~fbtest', above: 'fbtest-probe-above' }),
-  domainDir: 'domain',
-  callIdPrefix: 'fbtest-tb-call-',
-  /** DOC §5's example board. */
-  goal: 'Plan trip',
-  flights: 'Book flights',
-  oldIdea: 'Old idea',
-  passport: 'Passport expires in May',
-  hotel: 'Book hotel',
-  visa: 'Visa needs 3 weeks',
-  note: 'window seat',
-  renamed: 'Plan the trip',
+  goal: 'Plan trip', flights: 'Book flights', hotel: 'Book hotel', oldIdea: 'Old idea',
+  passport: 'Passport expires in May', visa: 'Visa needs 3 weeks', note: 'window seat', renamed: 'Plan the trip',
   title: (n) => 'fbtest task ' + n,
-  memoText: (n) => 'fbtest memo ' + n,
-  /** One ASCII code point, and one astral one (two UTF-16 units, one code point). */
-  ascii: 'a',
-  astral: '\u{1F600}',
-  blank: '   ',
+  ascii: 'a', astral: '\u{1F600}', blank: '   ',
   pad: (text) => '  ' + text + ' \t',
-  progressMid: 30,
-  progressLate: 80,
+  progressMid: 30, progressLate: 80,
   taskId: () => ID.taskPrefix + randomUUID(),
   memoId: () => ID.memoPrefix + randomUUID(),
-  malformedTaskId: 't_123',
-  malformedMemoId: 'm_x',
-  unparsable: '{not json',
-  notAnObject: 'x',
-  /** BVA rows' progress values that are not integers 0–100. */
-  fraction: 1.5,
-  numericString: '50',
-  /** Client times the POST must ignore (DOC §4). */
-  clientTime: 1,
-  /** Storage fault: the domain folder made read-only (owner r-x), restored after. */
-  readOnlyMode: 0o555,
-  writableMode: 0o755,
+  malformedTaskId: 't_123', malformedMemoId: 'm_x',
+  unparsable: '{not json', notAnObject: 'x', fraction: 1.5, numericString: '50', clientTime: 1,
+  /** A unique marker a case writes into a final text so the scripted judge and the oracle find its turns. */
+  needle: () => 'fbtest-needle-' + randomUUID().slice(0, 8),
+  file: (n) => 'fbtest-file-' + n + '.txt',
+  fileText: 'fbtest file content',
+  shellCommand: 'echo fbtest',
+  humanText: (n) => 'fbtest human message ' + n,
+  marker: () => 'fbtest-marker-' + randomUUID().slice(0, 8),
+  /** A subagent's reply streamed slowly, so the child still works after the parent's turn end (test data). */
+  slowChild: Object.freeze({ deltas: 8, delayMs: 500 }),
 })
 
 /** Harness waits only; never a product oracle. */
-export const WAIT = Object.freeze({ testMs: 120_000, settleMs: 5_000, quietMs: 250, pollMs: 10, frameMs: 5_000, immediateTurns: 10 })
+/**
+ * DSH 0.2.2-rc.3's default model-request retry policy (dsh-llm retry-policy.ts): RATE_LIMIT is retried up
+ * to 5 times after the first attempt; a scripted failure on every attempt needs at least 6 scripts.
+ */
+export const DSH_RETRY = Object.freeze({ attempts: 6, retryMs: 60_000 })
+
+export const WAIT = Object.freeze({ testMs: 240_000, settleMs: 20_000, quietMs: 1_500, pollMs: 100, frameMs: 5_000, askTimeoutSeconds: 1 })
