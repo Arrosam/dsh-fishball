@@ -169,13 +169,15 @@ On DSH's Plugins page (`client.fishball.js`):
 - on each bundle's page: **Uninstall from Fishball** when Fishball has it; else **Use in
   Fishball** for an official bundle DSH ships (added to the child's list, no pnpm run); else
   **Install to Fishball** with the bundle's install source. Nothing for the bundles the
-  instance owns (the child's base bundles, fishball-core, dsh-instance), which the Host lists as
-  `protected`;
+  instance owns (the child's base bundles, the Fishball set and its member libraries,
+  dsh-instance), which the Host lists as `protected`;
 - the install dialog: package field, check, confirmation (name, version, description, source),
   progress with pnpm's output and **Cancel**, then the result (Fishball restarts) or the reason with
   **Retry** (or **Allow these scripts and retry**).
 
-The child's base bundles, the Fishball set and dsh-instance are never listed or uninstalled.
+The child's base bundles, the Fishball set, its member libraries (fishball-board,
+fishball-consultant, fishball-heartbeat, fishball-shared, fishball-taskboard) and dsh-instance are
+never listed or uninstalled.
 Routes (owner-only, same-origin): `GET /api/dsh-instance/plugins`, `POST …/plugins/inspect`
 `{spec}`, `…/install` `{spec, requestId, approvedBuilds?}`, `…/cancel` `{requestId}`,
 `…/uninstall` `{name}`, `…/use` `{name}`, `…/toggle` `{name, enabled}`. Progress arrives as DSH's own

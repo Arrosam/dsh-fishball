@@ -327,18 +327,25 @@ export const REFUSAL = Object.freeze({
  * The bundles of the child profile the instance itself owns, which the Fishball tab neither lists
  * nor uninstalls (design §28; lead, 2026-11-20: one constant for them): the child's base bundles
  * (RUNTIME.profile.bundles, restored by installation.js at every start), the placed Fishball set
- * (PLACEMENT.bundles, re-placed at every start by placement.js) and dsh-instance itself. Removing
- * any of them from the child's bundle list would be undone at the next start anyway. `fishball-ui`
- * is no longer placed (it became fishball-core's own UI row), but earlier instances installed and
- * selected it as a bundle, and existing children still hold it (the user's child, 2026-11-20); it
- * stays protected so the tab neither lists that leftover nor offers to remove a part of Fishball.
- * The Fishball
- * tab reads the list from the Host (GET /api/dsh-instance/plugins `protected`), so the browser
- * keeps no copy.
+ * (PLACEMENT.bundles, re-placed at every start by placement.js), the set's member libraries
+ * (PLACEMENT.checkout.libraries) and dsh-instance itself. Removing a bundle from the child's bundle
+ * list would be undone at the next start anyway.
+ * The libraries are never in the bundle list, but placement declares them as profile packages (live
+ * links or vendored copies), so the child's manager lists them as installed plugins. Uninstalling one
+ * ran `pnpm remove`, which dropped its declaration but could leave its live link; the next start's
+ * preflight then refused that undeclared external link at every start (the user's child,
+ * 2026-11-28; the user chose protection over a removable member). A member's own row is still
+ * switched off through its row settings, not here.
+ * `fishball-ui` is no longer placed (it became fishball-core's own UI row), but earlier instances
+ * installed and selected it as a bundle, and existing children still hold it (the user's child,
+ * 2026-11-20); it stays protected so the tab neither lists that leftover nor offers to remove a part
+ * of Fishball. The Fishball tab reads the list from the Host (GET /api/dsh-instance/plugins
+ * `protected`), so the browser keeps no copy.
  */
 export const CHILD_OWN_BUNDLES = Object.freeze([
   ...RUNTIME.profile.bundles,
   ...PLACEMENT.bundles.map((bundle) => bundle.name),
+  ...PLACEMENT.checkout.libraries.map((library) => library.name),
   PLACEMENT.retiredBundle,
   INSTANCE_PACKAGE,
 ])
