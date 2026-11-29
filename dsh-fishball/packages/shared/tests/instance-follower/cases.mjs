@@ -1,6 +1,6 @@
 /**
- * fishball-shared's `./instance-follower`: how each amenity (fishball-board, fishball-heartbeat,
- * fishball-taskboard) binds one contribution to a compatible `fishballInstance` and reports a missing
+ * fishball-shared's `./instance-follower`: how each amenity (fishball-heartbeat, fishball-taskboard,
+ * fishball-consultant) binds one contribution to a compatible `fishballInstance` and reports a missing
  * core once (README; DESIGN.md §33; extension points §1; R-FB-06). Black box over a real cordis
  * Context of the current DSH (world.mjs): the observations are `binding.attached()`, the instances
  * `attach` is handed, the disposes it returns being called, and `warn`'s calls. Oracles and their
@@ -88,19 +88,19 @@ export function registerInstanceFollowerCases() {
   const TRANSITIONS = [
     ['compatible → older', 'the contribution leaves the old instance; the older one gets nothing', async (w) => {
       await w.provideCore(API.current); await w.loadRow()
-      await w.replaceCore(API.board)
+      await w.replaceCore(API.older)
       assertBound(w, null, 'older')
       assert.equal(w.attaches[0].disposed, 1)
     }],
     ['older → compatible', 'nothing until the compatible instance arrives, then attached', async (w) => {
-      await w.provideCore(API.board); await w.loadRow()
+      await w.provideCore(API.older); await w.loadRow()
       assertBound(w, null, 'older')
       const next = await w.replaceCore(API.current)
       assertBound(w, next, 'compatible')
     }],
     ['absent → older → removed → compatible', 'only the compatible instance is ever attached (HB-EP-02 row 5)', async (w) => {
       await w.loadRow()
-      await w.provideCore(API.board)
+      await w.provideCore(API.older)
       await w.removeCore()
       const next = await w.provideCore(API.current)
       assertBound(w, next, 'compatible')
@@ -149,20 +149,20 @@ export function registerInstanceFollowerCases() {
   const STEP = Object.freeze({
     ready: (w) => w.ready(),
     core: (w) => w.provideCore(API.current),
-    older: (w) => w.provideCore(API.board),
+    older: (w) => w.provideCore(API.older),
     remove: (w) => w.removeCore(),
     dispose: (w) => w.disposeRow(),
   })
   const RULES = [
     [1, 'no appReady, no core', READY.none, NONE, 1, [], 1],
     [2, 'no appReady, compatible core', READY.none, API.current, 0, [], 0],
-    [3, 'no appReady, older core', READY.none, API.board, 1, [], 1],
+    [3, 'no appReady, older core', READY.none, API.older, 1, [], 1],
     [4, 'no appReady, no core, a core arrives later: the line stands, the core is still attached', READY.none, NONE, 1, ['core'], 1],
     [5, 'appReady, no core: nothing at load, one line at ready', READY.live, NONE, 0, ['ready'], 1],
     [6, 'appReady, a core arriving before ready: no line', READY.live, NONE, 0, ['core', 'ready'], 0],
     [7, 'appReady, compatible core at load: no line at ready', READY.live, API.current, 0, ['ready'], 0],
     [8, 'appReady, core removed before ready: one line at ready', READY.live, API.current, 0, ['remove', 'ready'], 1],
-    [9, 'appReady, an older core: one line at ready', READY.live, API.board, 0, ['ready'], 1],
+    [9, 'appReady, an older core: one line at ready', READY.live, API.older, 0, ['ready'], 1],
     [10, 'appReady already fired (a row enabled after boot), no core: one line at once', READY.fired, NONE, 1, [], 1],
     [11, 'appReady already fired, compatible core: no line', READY.fired, API.current, 0, [], 0],
     [12, 'appReady, row disposed before ready: no line at ready', READY.live, NONE, 0, ['dispose', 'ready'], 0],

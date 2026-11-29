@@ -47,8 +47,8 @@ export const DSH_FIELD = 'dsh'
  * Package names of the Fishball side and the instance, which live in other repositories: a DSH-side
  * package of this repository must never name them (R-ARCH-10, R-BND-01).
  */
-export const OTHER_SIDE = Object.freeze({ instance: 'dsh-instance', core: 'fishball-core', ui: 'fishball-ui', board: 'fishball-board', shared: 'fishball-shared' })
-export const SET_SIDE = Object.freeze([OTHER_SIDE.core, OTHER_SIDE.ui, OTHER_SIDE.board])
+export const OTHER_SIDE = Object.freeze({ instance: 'dsh-instance', core: 'fishball-core', ui: 'fishball-ui', shared: 'fishball-shared' })
+export const SET_SIDE = Object.freeze([OTHER_SIDE.core, OTHER_SIDE.ui])
 
 /** The product packages under the names the moved suites use (embed = the connector's UI component). */
 export const V3 = Object.freeze({
