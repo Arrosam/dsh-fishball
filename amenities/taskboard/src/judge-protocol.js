@@ -7,7 +7,7 @@
  * final reply verbatim, cites a receipt the host cannot verify, or pairs a decision with anything
  * but its allowed fields, is rejected whole: no board change, no wake, no retry.
  */
-import { codePoints, isActionable, isUnfinished, refusal } from './board.js'
+import { codePoints, isActionable, isReviewable, refusal } from './board.js'
 import { completionOf } from './reviews.js'
 import { CODE, ID, LIMITS, STATUS } from './constants.js'
 import {
@@ -20,21 +20,23 @@ const isPlain = (value) => value !== null && typeof value === 'object' && !Array
   (Object.getPrototypeOf(value) === Object.prototype || Object.getPrototypeOf(value) === null)
 const boundedId = (value) => typeof value === 'string' && value.length > 0 && codePoints(value) <= JUDGE_LIMIT.idChars
 const taskIdShape = (value) => typeof value === 'string' && value.startsWith(ID.task) && ID.uuid.test(value.slice(ID.task.length))
-/** The task statuses a patch may name (a completion is then turned into a review, never written). */
+/** The task statuses a patch may name (a completion is then turned into a review, never written; awaiting_review is never named). */
 const PATCH_STATUSES = Object.freeze([STATUS.todo, STATUS.inProgress, STATUS.blocked, STATUS.done])
 /** The task fields a patch row may set directly (noteAppend is applied separately). */
 const TASK_FIELDS = Object.freeze(['status', 'progress'])
 
-/** The request's user content: protocol fields, the final reply and the whole tree, nothing else. */
-export function judgeInput({ turnKey, board, finalText, reviews }) {
-  const pending = new Set(reviews.map((review) => review.taskId))
+/**
+ * The request's user content: protocol fields, the final reply and the whole tree, nothing else.
+ * A task under review shows as status awaiting_review, its one state (no separate flag).
+ */
+export function judgeInput({ turnKey, board, finalText }) {
   // Parent-child order: every task after its parent, siblings in board order.
   const ordered = []
   const walk = (parent) => { for (const task of board.tasks) if (task.parentId === parent) { ordered.push(task); walk(task.id) } }
   walk(null)
   return {
     version: JUDGE_VERSION, turnKey, baseRevision: board.revision, finalText,
-    tasks: ordered.map(({ id, parentId, title, note, status, progress }) => ({ id, parentId, title, note, status, progress, pendingReview: pending.has(id) })),
+    tasks: ordered.map(({ id, parentId, title, note, status, progress }) => ({ id, parentId, title, note, status, progress })),
   }
 }
 
@@ -125,7 +127,8 @@ function checkRow(row, index, { tasks, finalText, receipts }) {
   const { taskId, evidenceQuote } = row
   if (!taskIdShape(taskId)) reject(field + '.taskId')
   const task = tasks.get(taskId)
-  if (!task || !isUnfinished(task)) reject(field + '.taskId')
+  // Awaiting review waits on the owner: the judge may not change it, as an agent may not.
+  if (!task || !isReviewable(task)) reject(field + '.taskId')
   if (typeof evidenceQuote !== 'string' || evidenceQuote.trim() === '' || codePoints(evidenceQuote) > JUDGE_LIMIT.quoteChars ||
       !finalText.includes(evidenceQuote)) reject(field + '.evidenceQuote')
   const quote = evidenceQuote
@@ -159,9 +162,9 @@ function checkRow(row, index, { tasks, finalText, receipts }) {
  * The decision is checked after the patch is simulated, so a continue cannot target a task the
  * same patch closes or sends to review.
  * @param value - the parsed response.
- * @param context - `{turnKey, board, finalText, reviews, receipts: Map<receiptId, receipt>}`.
+ * @param context - `{turnKey, board, finalText, receipts: Map<receiptId, receipt>}`.
  */
-export function validateResponse(value, { turnKey, board, finalText, reviews, receipts }) {
+export function validateResponse(value, { turnKey, board, finalText, receipts }) {
   exactKeys(value, RESPONSE_KEYS, [], 'response')
   if (value.version !== JUDGE_VERSION) reject('version')
   if (value.turnKey !== turnKey) reject('turnKey')
@@ -197,7 +200,8 @@ export function validateResponse(value, { turnKey, board, finalText, reviews, re
     const changed = Object.fromEntries(Object.entries(fields).filter(([name, after]) => task[name] !== after))
     if (Object.keys(changed).length > 0) writes.set(task.id, changed)
   })
-  const reviewing = new Set([...reviews.map((review) => review.taskId), ...proposed.map((item) => item.taskId)])
+  // A task already awaiting review is not actionable; one this patch sends to review is not either.
+  const reviewing = new Set(proposed.map((item) => item.taskId))
   if (decision === DECISION.continue) {
     if (!taskIdShape(targetTaskId) || !CONTINUATION_TEXT.includes(continuationText)) reject('continuation')
     const target = tasks.get(targetTaskId)

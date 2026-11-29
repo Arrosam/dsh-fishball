@@ -4,8 +4,11 @@
  *   durable manager record `<home>/fishball/chat.json`, and only after that session's own log is
  *   read cold and names the same id. Anything else keeps the old data untouched and imports
  *   nothing (quarantine). The target must still be empty, so a board is never merged into.
- *   Pending old completion reviews become reviews marked `legacy`; the old automation settings
- *   are not carried over.
+ *   Pending old completion reviews become reviews marked `legacy`, their tasks awaiting_review;
+ *   the old automation settings are not carried over.
+ * - A stored per-session row from before awaiting_review existed: each pending review's task moves
+ *   to awaiting_review (reviews.js awaitStoredReviews), so no task keeps its old status beside a
+ *   pending review. A converted review carries its `before` record, so this runs once per review.
  * - A native /goal of a live session becomes one task of that session's board (goal-takeover.md):
  *   keyed by (sessionId, goalId), so a repeated import never adds a second task, and the import
  *   latches a pause, because an imported goal is never permission to run.
@@ -18,7 +21,7 @@ import { GOAL, HOST, ID, LEGACY, LIMITS, LOG, NAMESPACE, STATUS, TASK_DEFAULTS }
 import { PAUSE } from './judge-constants.js'
 import { assertDocument, codePoints } from './board.js'
 import { readLegacy } from './store.js'
-import { REVIEW_BY, fileReviews } from './reviews.js'
+import { REVIEW_BY, awaitStoredReviews, fileReviews } from './reviews.js'
 
 export const LEGACY_STATE = Object.freeze({ imported: 'imported', quarantined: 'quarantined', empty: 'empty' })
 const WHY_NOT = Object.freeze({
@@ -52,7 +55,7 @@ async function verifiedSession(ctx, sessionId) {
   catch { return false }
 }
 
-/** Old pending reviews (v2 `auto.reviews`), as legacy reviews against the imported board. */
+/** Old pending reviews (v2 `auto.reviews`), as legacy reviews against the imported board: `{board, reviews}`. */
 function legacyReviews(auto, board, at) {
   const pending = Array.isArray(auto?.reviews) ? auto.reviews.filter((review) => review?.status === PENDING && typeof review.taskId === 'string') : []
   const proposals = pending.map((review) => ({
@@ -87,14 +90,31 @@ export async function importLegacy(ctx, store, { defineDomain, now }) {
     await store.change(record.sessionId, (row, global) => {
       if (!isEmptyRow(row)) return { global: { ...global, legacy: { state: LEGACY_STATE.quarantined, why: WHY_NOT.notEmpty, at: now() } } }
       const imported = assertDocument({ revision: board.revision + 1, tasks: board.tasks, memos: board.memos })
+      const filed = legacyReviews(auto, imported, now())
       return {
-        row: { ...row, board: imported, reviews: legacyReviews(auto, imported, now()) },
+        row: { ...row, board: filed.board, reviews: filed.reviews },
         global: { ...global, legacy: { state: LEGACY_STATE.imported, sessionId: record.sessionId, revision: board.revision, at: now() } },
       }
     })
     if (store.settings().legacy?.state === LEGACY_STATE.imported) log.info(LOG.legacyImported, record.sessionId)
     else log.warn(LOG.legacyQuarantined, WHY_NOT.notEmpty)
   } catch { /* storage refused: the old data stays and the next start tries again */ }
+}
+
+/**
+ * Convert every stored row whose reviews predate awaiting_review (awaitStoredReviews). Runs at
+ * start, before the routes and tools see a row. Never throws: a row storage refuses stays as it
+ * is and is converted on the next start.
+ */
+export async function awaitPendingReviews(store, now) {
+  for (const sessionId of store.sessions()) {
+    try {
+      await store.change(sessionId, (row) => {
+        const next = awaitStoredReviews(row, now())
+        return next === row ? {} : { row: next }
+      })
+    } catch { /* storage refused: converted on the next start */ }
+  }
 }
 
 const clip = (text, max) => [...text].slice(0, max).join('')

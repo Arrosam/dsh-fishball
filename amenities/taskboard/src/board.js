@@ -7,7 +7,7 @@
  *
  * A board belongs to one session (its store row's key); no task field names a session or an event.
  */
-import { ACTIONABLE_STATUSES, CODE, ID, LIMITS, OPEN_STATUSES, STATUS, STORE, TASK_DEFAULTS } from './constants.js'
+import { ACTIONABLE_STATUSES, AGENT_STATUSES, CODE, ID, LIMITS, OPEN_STATUSES, REVIEWABLE_STATUSES, STATUS, STORE, TASK_DEFAULTS } from './constants.js'
 
 const FIELD = Object.freeze({
   task: Object.freeze(['id', 'parentId', 'title', 'note', 'status', 'progress', 'createdAt', 'updatedAt']),
@@ -44,28 +44,36 @@ function text(value, bounds, field) {
   if (length < bounds.min || length > bounds.max) refuse(CODE.invalidInput, field)
   return trimmed
 }
-function status(value, field) {
-  if (!Object.values(STATUS).includes(value)) refuse(CODE.invalidInput, field)
+const oneOf = (statuses) => (value, field) => {
+  if (!statuses.includes(value)) refuse(CODE.invalidInput, field)
   return value
 }
 function progress(value, field) {
   if (!Number.isInteger(value) || value < LIMITS.progress.min || value > LIMITS.progress.max) refuse(CODE.invalidInput, field)
   return value
 }
-/** The validators of a task's editable fields, by name. */
+/** The validators of a task's editable fields, by name (the owner's save: every status). */
 const TASK_FIELD = Object.freeze({
   title: (value, field) => text(value, LIMITS.titleChars, field),
   note: (value, field) => text(value, LIMITS.noteChars, field),
-  status,
+  status: oneOf(Object.values(STATUS)),
   progress,
 })
+/** An agent's add and update: awaiting_review only results from filing a review (reviews.js). */
+const AGENT_FIELD = Object.freeze({ ...TASK_FIELD, status: oneOf(AGENT_STATUSES) })
 
 export const isUnfinished = (task) => OPEN_STATUSES.includes(task.status)
-/** Work a continuation may target: todo or in progress, never blocked or closed. */
+/** Work a continuation may target: todo or in progress, never blocked, awaiting review or closed. */
 export const isActionable = (task) => ACTIONABLE_STATUSES.includes(task.status)
-/** A done or 100% value: no write entrance may set it directly; it becomes a completion review. */
-export const reportsCompletion = ({ status, progress }) => status === STATUS.done || progress === LIMITS.progress.max
+/** Open work a completion review may be filed for, and that a judge patch may change. */
+export const isReviewable = (task) => REVIEWABLE_STATUSES.includes(task.status)
+export const isAwaitingReview = (task) => task.status === STATUS.awaitingReview
 export const unfinishedCount = (board) => board.tasks.filter(isUnfinished).length
+/**
+ * `after` as one change of `before`: at most one revision step however many rules wrote it (a tool
+ * write and its review filing, or a judge patch and its reviews, commit as one revision).
+ */
+export const withRevision = (before, after) => after === before ? before : { ...after, revision: before.revision + 1 }
 /** What Fishball's read and the UI's routes show: the document plus its unfinished count (§3, §4). */
 export const viewOf = (board) => ({ revision: board.revision, unfinished: unfinishedCount(board), tasks: board.tasks, memos: board.memos })
 /** A refusal as the tools and routes answer it; anything uncoded is a storage failure. */
@@ -158,7 +166,7 @@ export function addTasks(board, args, at, newId) {
       const given = Object.fromEntries(Object.entries(item).filter(([, value]) => value !== undefined))
       const fields = { ...TASK_DEFAULTS, ...given }
       const task = { id: newId(ID.task), parentId: parent, createdAt: at, updatedAt: at }
-      for (const [name, check] of Object.entries(TASK_FIELD)) task[name] = check(fields[name], at_ + '.' + name)
+      for (const [name, check] of Object.entries(AGENT_FIELD)) task[name] = check(fields[name], at_ + '.' + name)
       added.push(task)
       if (item.subtasks !== undefined) build(item.subtasks, task.id, depth + 1, at_ + '.subtasks')
     })
@@ -176,7 +184,7 @@ export function updateTask(board, args, at) {
   if (typeof args.id !== 'string') refuse(CODE.invalidInput, 'id')
   const names = FIELD.update.filter((name) => Object.hasOwn(args, name))
   if (names.length === 0) refuse(CODE.invalidInput, FIELD.update.join('|'))
-  const changes = Object.fromEntries(names.map((name) => [name, TASK_FIELD[name](args[name], name)]))
+  const changes = Object.fromEntries(names.map((name) => [name, AGENT_FIELD[name](args[name], name)]))
   const index = board.tasks.findIndex((task) => task.id === args.id)
   if (index < 0) refuse(CODE.notFound, 'id')
   const previous = board.tasks[index]
@@ -259,7 +267,11 @@ export function saveBoard(board, body, at) {
   if (body.baseRevision !== board.revision) refuse(CODE.stale)
   const tasks = savedItems(body.tasks, board.tasks, TASK_LIST, at)
   const memos = savedItems(body.memos, board.memos, MEMO_LIST, at)
+  const before = new Map(board.tasks.map((task) => [task.id, task]))
   tasks.forEach((task, index) => {
+    // The owner may keep a task awaiting review or move it on (its review is then dropped), but
+    // only filing a review starts one: a save cannot invent a review that does not exist.
+    if (isAwaitingReview(task) && !(before.has(task.id) && isAwaitingReview(before.get(task.id)))) refuse(CODE.invalidInput, itemPath(TASK_LIST.field, index) + '.status')
     const parentField = itemPath(TASK_LIST.field, index) + '.parentId'
     if (task.parentId === task.id || (task.parentId !== null && !tasks.some((other) => other.id === task.parentId))) refuse(CODE.invalidInput, parentField)
     if (depthOf(tasks, task.id, parentField) > LIMITS.depth) refuse(CODE.limitReached, 'depth')

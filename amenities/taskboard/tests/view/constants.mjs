@@ -33,14 +33,24 @@ export const THEME = Object.freeze({
   all: () => [THEME.light, THEME.dark],
 })
 
-/** Statuses, their English labels, and which are open (spec header). */
+/**
+ * Statuses, their English labels, and which are open (spec header), with AR 1 / AR 10 (the
+ * awaiting-review change, the lead 2026-11-29): awaiting_review ("Awaiting review", zh "待复核") is
+ * unfinished, drawn as a full row, and its chip replaces In progress while the review is pending.
+ */
 export const STATUS = Object.freeze({
-  todo: 'todo', inProgress: 'in_progress', blocked: 'blocked', done: 'done', dropped: 'dropped',
-  /** V1: the chip order. */
-  order: Object.freeze(['todo', 'in_progress', 'blocked', 'done', 'dropped']),
-  open: Object.freeze(['todo', 'in_progress', 'blocked']),
+  todo: 'todo', inProgress: 'in_progress', blocked: 'blocked', awaitingReview: 'awaiting_review', done: 'done', dropped: 'dropped',
+  /** V1 / AR 1: the chip order (the status set's order). */
+  order: Object.freeze(['todo', 'in_progress', 'blocked', 'awaiting_review', 'done', 'dropped']),
+  /** Unfinished (AR 7): counted in the heading, drawn as full rows. */
+  open: Object.freeze(['todo', 'in_progress', 'blocked', 'awaiting_review']),
+  /** The open statuses whose row draws a progress bar (V2). */
+  barred: Object.freeze(['todo', 'in_progress', 'blocked']),
   closed: Object.freeze(['done', 'dropped']),
-  label: Object.freeze({ todo: 'To do', in_progress: 'In progress', blocked: 'Blocked', done: 'Done', dropped: 'Dropped' }),
+  label: Object.freeze({ todo: 'To do', in_progress: 'In progress', blocked: 'Blocked', awaiting_review: 'Awaiting review', done: 'Done', dropped: 'Dropped' }),
+  /** AR 1: the zh label of awaiting_review. */
+  zhAwaiting: '待复核',
+  zh: 'zh',
 })
 
 /** The public markup (spec "Public markup"): attribute names and selectors-as-props. */
@@ -66,6 +76,7 @@ export const HOOK = Object.freeze({
   judgePanel: 'data-fishball-judge-panel',
   reviewItem: 'data-fishball-review-item',
   reviewDecision: 'data-fishball-review-decision',
+  /** AR 10: the old separate review tag; it no longer exists on task rows. */
   reviewTag: 'data-fishball-review',
   /** V2: the page brand attribute on <html>. */
   brandAttr: 'data-fishball-page-brand',

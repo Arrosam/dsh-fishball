@@ -6,7 +6,7 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { caseName } from 'fishball-test-helpers/cases'
-import { REVIEW, WAIT } from './constants.mjs'
+import { CODE, FIELD, REVIEW, STATUS, WAIT } from './constants.mjs'
 
 export const json = (value) => JSON.stringify(value)
 export const sortedKeys = (value) => Object.keys(value ?? {}).sort()
@@ -46,3 +46,21 @@ export function assertReview(reviews, taskId, by, suggestion) {
 }
 
 export const byTitle = (board, title) => board.tasks.find((t) => t.title === title)
+export const byId = (board, id) => board.tasks.find((t) => t.id === id)
+
+/**
+ * AR 2: a filed completion review — the task is awaiting_review with `progress` (left as it was), and
+ * exactly one pending review of it (AR 2's invariant: a review exists exactly when its task awaits).
+ */
+export function assertAwaiting(board, taskId, by, suggestion, progress) {
+  const task = byId(board, taskId)
+  assert.deepEqual(pick(task ?? {}, ['status', 'progress']), { status: STATUS.awaitingReview, progress }, 'awaiting review, progress left as it was: ' + json(task))
+  return assertReview(board.reviews, taskId, by, suggestion)
+}
+/** AR 2: the invariant on a whole board: the reviewed task ids are exactly the awaiting_review task ids. */
+export function assertInvariant(board) {
+  const awaiting = board.tasks.filter((t) => t.status === STATUS.awaitingReview).map((t) => t.id).sort()
+  assert.deepEqual(board.reviews.map((r) => r.taskId).sort(), awaiting, 'a review exists exactly when its task is awaiting_review: ' + json({ reviews: board.reviews, awaiting }))
+}
+/** AR 5: an update of an awaiting_review task is refused awaiting-review, field id. */
+export const refusedAwaiting = (result) => refused(result, CODE.awaitingReview, FIELD.id)

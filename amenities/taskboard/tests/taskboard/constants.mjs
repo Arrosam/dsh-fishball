@@ -52,12 +52,22 @@ export const TOOLS = Object.freeze(Object.values(TOOL))
 export const CODE = Object.freeze({
   noSession: 'no-session', invalidInput: 'invalid-input', notFound: 'not-found', limitReached: 'limit-reached',
   stale: 'stale', selfReview: 'self-review', unavailable: 'board-unavailable',
+  /** AR 5: any taskboard_update of a task that is awaiting_review. */
+  awaitingReview: 'awaiting-review',
 })
 
-/** DOC §2: the statuses. */
-export const STATUS = Object.freeze({ todo: 'todo', inProgress: 'in_progress', blocked: 'blocked', done: 'done', dropped: 'dropped' })
+/**
+ * DOC §2 and AR 1 (the awaiting-review change, the lead 2026-11-29, "AR n" below: a task is either
+ * awaiting review or in progress, never both; only the owner's confirm makes it done): the statuses.
+ */
+export const STATUS = Object.freeze({ todo: 'todo', inProgress: 'in_progress', blocked: 'blocked', awaitingReview: 'awaiting_review', done: 'done', dropped: 'dropped' })
 export const STATUSES = Object.freeze(Object.values(STATUS))
-export const UNFINISHED = Object.freeze([STATUS.todo, STATUS.inProgress, STATUS.blocked])
+/** AR 7: unfinished counts awaiting_review too. */
+export const UNFINISHED = Object.freeze([STATUS.todo, STATUS.inProgress, STATUS.blocked, STATUS.awaitingReview])
+/** AR 5: what an agent's tools may write directly (done is a review; awaiting_review is never the agent's). */
+export const AGENT_WRITTEN = Object.freeze([STATUS.todo, STATUS.inProgress, STATUS.blocked, STATUS.dropped])
+/** AR 5: every tool description that names awaiting_review. */
+export const AWAITING_MENTION = new RegExp(STATUS.awaitingReview)
 /** SPEC 7: what a continue may target. */
 export const ACTIONABLE = Object.freeze([STATUS.todo, STATUS.inProgress])
 export const NOT_A_STATUS = 'finished'
@@ -150,7 +160,11 @@ export const SESSION_ID = Object.freeze({
 export const JUDGE = Object.freeze({
   version: 1,
   inputKeys: Object.freeze(['baseRevision', 'finalText', 'tasks', 'turnKey', 'version']),
-  taskKeys: Object.freeze(['id', 'note', 'parentId', 'pendingReview', 'progress', 'status', 'title']),
+  /** AR 6: no pendingReview flag; awaiting is visible as the status awaiting_review. */
+  taskKeys: Object.freeze(['id', 'note', 'parentId', 'progress', 'status', 'title']),
+  /** AR 6: the refused field of a patch row or continue naming an awaiting_review task. */
+  patchTaskField: (i) => 'patch[' + i + '].taskId',
+  targetField: 'targetTaskId',
   responseKeys: Object.freeze(['version', 'turnKey', 'baseRevision', 'patch', 'decision', 'reason', 'targetTaskId', 'continuationText']),
   decision: Object.freeze({ continue: 'continue', stop: 'stop' }),
   reason: Object.freeze({ actionable: 'actionable', noAction: 'no-action', waitHuman: 'wait-human' }),
@@ -214,6 +228,12 @@ export const MEMOS = Object.freeze({
 })
 
 /** SPEC 14 / DOC §10: the old global board and core's manager record. */
+/**
+ * AR 9: the package as it was before the awaiting-review change (the worktree's base commit), booted
+ * first so that a later boot of this package meets its stored rows (pending reviews on open tasks).
+ */
+export const OLD_PACKAGE = Object.freeze({ rev: 'd6c92160', here: '.', prefix: 'fbtest-old-taskboard-', maxBuffer: 1 << 28 })
+
 export const LEGACY = Object.freeze({
   domain: 'fishball_taskboard',
   /** The old domain's unit versions: 1 the bare board, 2 the {board, auto} envelope. */
@@ -240,7 +260,7 @@ export const SCRIPT = Object.freeze({ maxTokens: 'max-tokens', unknownModel: 'fb
 /** The world extension's (ext.mjs) fixed names; test data and DSH vocabulary only. */
 export const EXT = Object.freeze({
   coreState: '__fbtestTaskboardCore',
-  userRole: 'user', userKind: 'user', textBlock: 'text', rawChars: 2000,
+  userRole: 'user', systemRole: 'system', userKind: 'user', textBlock: 'text', rawChars: 2000,
   /** The keys a held judge call is parked under in the scripted model (it has no session id). */
   judgeKeys: Object.freeze([undefined, null]),
   unparsableAnswer: 'fbtest: the judge input was not JSON',

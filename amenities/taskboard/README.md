@@ -9,7 +9,9 @@ Version `1.0.0-alpha.1`, DSH `>=0.2.1-rc.5` (automation verified on 0.2.2-rc.3 o
 ## What it does
 
 - **One board per session** (domain `taskboard_sessions`): tasks with subtasks, status and progress,
-  memos, and completion reviews. A done or 100% from any write is a review only the owner confirms.
+  memos, and completion reviews. A done or 100% from any write is a review only the owner confirms:
+  the task is `awaiting_review` (one status, one chip) until the owner confirms it (done) or it is
+  rejected (back to its earlier status and progress).
 - **Tools in every agent's scope**: `taskboard_read`, `taskboard_add`, `taskboard_update`,
   `taskboard_memo`, `taskboard_resolve_review` (withdraw only), each on its own session's board.
 - **Task board tab** (`client.js`): the board of the session it is in, editable; the Turn-end judge

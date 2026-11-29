@@ -121,7 +121,20 @@ duplicate rendering, and that a task in place is not in the group.
 |---|---|---|
 | TBV-S-EP-01 (2) | EP | the stream and the save carry `?session=` of the tab's `sessionId` (two sessions) |
 | TBV-J-UC-01 (4) | UC/EP | the judge panel: reads `judge?session=`, privacy note, models, posts nothing on open; paused → Resume posts `{}`; no pause → no Resume; manual → the missing gate item |
-| TBV-R-UC-01 (3) | UC | the review tag on a task; Confirm / Reject post `{reviewId, expectedReviewVersion, baseRevision, decision}` to `review?session=` |
+| TBV-R-UC-01 (2) | UC | Confirm / Reject of a listed pending review (its task awaiting_review) post `{reviewId, expectedReviewVersion, baseRevision, decision}` to `review?session=` (the old review-tag row is withdrawn, AR 10) |
+
+## Awaiting review (AR, the lead 2026-11-29: one status per task; only the owner's confirm makes it done)
+
+| Row | Technique | What it covers |
+|---|---|---|
+| TBV-AR-ST-01 (2) | ST | one task's chip through frames in_progress → awaiting_review (review listed) → done (confirmed) / in_progress (rejected): exactly one `[data-fishball-status]` chip with that status and label each time, no `[data-fishball-review]` tag, no other status's label in the row |
+| TBV-AR-EP-01 (3) | EP | every status at once: one chip per row; an awaiting_review task is a full row, `data-status="awaiting_review"`, not in the Completed group, counted in "Tasks · n unfinished" and in a `data-fishball-count="awaiting_review"` chip; zh label 待复核 |
+| TBV-AR-DT-01 (1) | DT | Edit: the awaiting task's status field offers awaiting_review (with every other status); tasks of the other five statuses do not (Add task is not pressed: the scripted page has no `crypto` global, which client.js's new-task id uses — the same in the base commit) |
+| TBV-AR-DT-02 (2, rendered) | DT × themes | the awaiting_review chip's (colour, background, border) differs from in_progress, blocked, done and dropped |
+
+Also changed by AR: V1 chip order and the heading's count include awaiting_review (`STATUS.order`, `STATUS.open`);
+TBV-FORM-DT-01 gains two awaiting rows (top level, under an open parent → full); V2's bar rows stay on todo /
+in_progress / blocked (the requirement says nothing about an awaiting task's bar, so no row asserts one).
 
 ## Totals
 

@@ -6,7 +6,8 @@
  * one POST of the whole wanted board. A draft is never mixed with live changes: a save against an
  * older revision is refused `stale` and the draft stays, so nothing typed is lost. A second screen
  * shows the session's turn-end judge (switches, model, privacy, pause, last judgment) and lets the
- * owner decide the board's pending completion reviews.
+ * owner decide the board's pending completion reviews. A task under review has one state, the
+ * status awaiting_review (the user, 2026-11-29): its row shows that one chip, never a second tag.
  */
 window.__ModuleLoader__.load({
   id: 'fishball-taskboard',
@@ -33,8 +34,10 @@ window.__ModuleLoader__.load({
        */
       pageStream: Object.freeze({ client: 'fishballPageStream', topic: 'fishball-taskboard' }),
       health: Object.freeze({ live: 'live', closed: 'closed' }),
-      statuses: Object.freeze(['todo', 'in_progress', 'blocked', 'done', 'dropped']),
-      open: Object.freeze(['todo', 'in_progress', 'blocked']),
+      statuses: Object.freeze(['todo', 'in_progress', 'blocked', 'awaiting_review', 'done', 'dropped']),
+      open: Object.freeze(['todo', 'in_progress', 'blocked', 'awaiting_review']),
+      /** Set only by filing a completion review: an edit offers it only to a task already awaiting review. */
+      awaitingReview: 'awaiting_review',
       done: 'done',
       /** What the overall bar leaves out of its total: a dropped task is neither done nor still to do. */
       dropped: 'dropped',
@@ -66,17 +69,19 @@ window.__ModuleLoader__.load({
        * #EC0A6E is 4.36:1 on white, under the 4.5:1 text minimum.
        */
       accent: Object.freeze({ fishball: '#EC0A6E', brandAttribute: 'data-fishball-page-brand', deepseek: 'deepseek', business: '--dsw-alias-state-business-primary' }),
-      /** The custom properties the sheet sets: the accent and bar fill on the root; a status's tone (and blocked's fill) where data-status is. */
+      /** The custom properties the sheet sets: the accent and bar fill on the root; a status's tone (and blocked's and awaiting review's fill) where data-status is. */
       cssVar: Object.freeze({ accent: '--fb-tb-accent', tone: '--fb-tb-tone', fill: '--fb-tb-fill' }),
       /** The DSH tokens the status colours come from. */
       token: Object.freeze({
         secondary: '--dsw-alias-label-secondary', tertiary: '--dsw-alias-label-tertiary',
         warn: '--dsw-alias-state-warn-primary', success: '--dsw-alias-state-success-primary',
+        /** DSH's violet state colour: no other status uses it, so awaiting review reads apart from in progress (accent), blocked (amber) and done (green). */
+        review: '--dsw-alias-state-done-primary',
       }),
       /** View-only disclosure keys (the user, 2026-11-22: never saved, reset when the tab remounts); each names a state flipped from its default. */
       flip: Object.freeze({ subtasks: 'subtasks:', details: 'details:', note: 'note:', completed: 'completed' }),
       /** color-mix shares of the tone or accent, by use. */
-      mix: Object.freeze({ chip: '14%', summary: '4%', memo: '5%', glowBorder: '55%', glowRing: '14%', doneFill: '6%', error: '8%' }),
+      mix: Object.freeze({ chip: '14%', summary: '4%', memo: '5%', glowBorder: '55%', glowRing: '14%', doneFill: '6%', error: '8%', reviewBorder: '45%', reviewFill: '5%' }),
       /** The public hooks of the tab's markup (what tests and other parts may read). */
       hook: Object.freeze({
         root: 'data-fishball-taskboard', task: 'data-fishball-task', status: 'data-status', condensed: 'data-condensed', chip: 'data-fishball-status',
@@ -123,9 +128,9 @@ window.__ModuleLoader__.load({
       hook: Object.freeze({
         tools: 'data-fishball-judge-tools', panel: 'data-fishball-judge-panel', setting: 'data-fishball-judge-setting', model: 'data-fishball-judge-model',
         mode: 'data-fishball-judge-mode', resume: 'data-fishball-judge-resume', last: 'data-fishball-judge-last',
-        review: 'data-fishball-review', reviewItem: 'data-fishball-review-item', decision: 'data-fishball-review-decision',
+        reviewItem: 'data-fishball-review-item', decision: 'data-fishball-review-decision',
       }),
-      css: Object.freeze({ panel: 'fb-tb-judge-panel', label: 'fb-tb-judge-label', tag: 'fb-tb-judge-tag', kv: 'fb-tb-judge-kv', quote: 'fb-tb-judge-quote' }),
+      css: Object.freeze({ panel: 'fb-tb-judge-panel', label: 'fb-tb-judge-label', kv: 'fb-tb-judge-kv', quote: 'fb-tb-judge-quote' }),
     })
 
     const en = {
@@ -142,7 +147,7 @@ window.__ModuleLoader__.load({
       edit: 'Edit', save: 'Save', cancel: 'Cancel', reload: 'Reload',
       addTask: 'Add task', addSubtask: 'Add subtask', deleteTask: 'Delete task and its subtasks', addMemo: 'Add memo', deleteMemo: 'Delete memo',
       taskTitle: 'Title', taskNote: 'Note', taskStatus: 'Status', taskProgress: 'Progress (%)', memoText: 'Memo',
-      'status.todo': 'To do', 'status.in_progress': 'In progress', 'status.blocked': 'Blocked', 'status.done': 'Done', 'status.dropped': 'Dropped',
+      'status.todo': 'To do', 'status.in_progress': 'In progress', 'status.blocked': 'Blocked', 'status.awaiting_review': 'Awaiting review', 'status.done': 'Done', 'status.dropped': 'Dropped',
       loading: 'Loading…',
       lost: 'The board cannot be reached right now; retrying.',
       changedMeanwhile: 'The board changed while you were editing (the agent or another window). Reload to see it (your draft is dropped).',
@@ -191,7 +196,7 @@ window.__ModuleLoader__.load({
       judgeFailed: 'Could not save the setting. The current settings are shown.',
       judgeResumeFailed: 'Could not resume. The current state is shown; try again.',
       reviews: 'Pending completion reviews', noReviews: 'No pending completion reviews.',
-      awaitingReview: 'Awaiting review', reviewSuggested: 'Suggested', reviewEvidence: 'Evidence from the turn', reviewProposer: 'Proposed by',
+      reviewSuggested: 'Suggested', reviewEvidence: 'Evidence from the turn', reviewProposer: 'Proposed by',
       'proposer.judge': 'the turn-end judge', 'proposer.tool': 'the agent', 'proposer.legacy': 'an earlier auto-update',
       'review.confirm': 'Confirm', 'review.reject': 'Reject',
       reviewDone: 'Review decided.', reviewStale: 'Not decided: the board or the review changed meanwhile. The current state is shown; check again.',
@@ -211,7 +216,7 @@ window.__ModuleLoader__.load({
       edit: '编辑', save: '保存', cancel: '取消', reload: '重新载入',
       addTask: '添加任务', addSubtask: '添加子任务', deleteTask: '删除任务及其子任务', addMemo: '添加备忘', deleteMemo: '删除备忘',
       taskTitle: '标题', taskNote: '备注', taskStatus: '状态', taskProgress: '进度（%）', memoText: '备忘',
-      'status.todo': '待办', 'status.in_progress': '进行中', 'status.blocked': '受阻', 'status.done': '已完成', 'status.dropped': '已放弃',
+      'status.todo': '待办', 'status.in_progress': '进行中', 'status.blocked': '受阻', 'status.awaiting_review': '待复核', 'status.done': '已完成', 'status.dropped': '已放弃',
       loading: '正在载入…',
       lost: '暂时无法连接任务板，正在重试。',
       changedMeanwhile: '你编辑期间任务板已被修改（智能体或另一个窗口）。可重新载入查看（会丢弃草稿）。',
@@ -259,7 +264,7 @@ window.__ModuleLoader__.load({
       judgeFailed: '无法保存设置。当前显示的是现有设置。',
       judgeResumeFailed: '无法恢复。当前显示的是现有状态，请重试。',
       reviews: '完成待复核', noReviews: '没有待复核的完成建议。',
-      awaitingReview: '待复核', reviewSuggested: '建议', reviewEvidence: '本轮依据', reviewProposer: '提出方',
+      reviewSuggested: '建议', reviewEvidence: '本轮依据', reviewProposer: '提出方',
       'proposer.judge': '轮末判定', 'proposer.tool': '智能体', 'proposer.legacy': '早期的自动更新',
       'review.confirm': '确认', 'review.reject': '拒绝',
       reviewDone: '已决定复核。', reviewStale: '未决定：任务板或复核期间已变化。已显示当前状态，请重新核对。',
@@ -275,16 +280,17 @@ window.__ModuleLoader__.load({
     const toneVar = cssVar(BOARD.cssVar.tone)
     const warnVar = cssVar(BOARD.token.warn)
     /** Each status's colour, for its chip's dot and tint and a condensed row's mark. */
+    const reviewVar = cssVar(BOARD.token.review)
     const TONE = Object.freeze({
-      todo: cssVar(BOARD.token.secondary), in_progress: accentVar, blocked: warnVar,
+      todo: cssVar(BOARD.token.secondary), in_progress: accentVar, blocked: warnVar, awaiting_review: reviewVar,
       done: cssVar(BOARD.token.success), dropped: cssVar(BOARD.token.tertiary),
     })
     /**
      * An open row's bar fill (V2) differs from the root's accent only while blocked (DSH's warning
-     * colour); the root's accent is also what the overall bar uses.
+     * colour) or awaiting review (its own tone); the root's accent is also what the overall bar uses.
      */
-    const FILL = Object.freeze({ blocked: warnVar })
-    // Each status sets its tone (and an open one its bar fill) where its row or count chip is, so one chip, mark and fill rule serves all five.
+    const FILL = Object.freeze({ blocked: warnVar, awaiting_review: reviewVar })
+    // Each status sets its tone (and an open one its bar fill) where its row or count chip is, so one chip, mark and fill rule serves all six.
     const tones = BOARD.statuses.map((status) => `.${S.root} [${BOARD.hook.status}="${status}"],.${S.root} [${BOARD.hook.count}="${status}"]{${BOARD.cssVar.tone}:${TONE[status]}${FILL[status] ? ';' + BOARD.cssVar.fill + ':' + FILL[status] : ''}}`)
     const condensedOf = (status) => `.${S.condensed}[${BOARD.hook.status}="${status}"]`
     const css = [
@@ -330,6 +336,8 @@ window.__ModuleLoader__.load({
       `li.${S.condensed}{gap:0;border:1px solid var(--dsw-alias-border-l2);border-radius:var(--dsw-radius-sm);background:${layer}}`,
       `${condensedOf(BOARD.done)}{border-color:${mix(toneVar, BOARD.mix.glowBorder)};background:${mix(toneVar, BOARD.mix.doneFill, layer)};box-shadow:0 0 0 3px ${mix(toneVar, BOARD.mix.glowRing)},0 0 10px ${mix(toneVar, BOARD.mix.glowRing)}}`,
       `${condensedOf(BOARD.dropped)}{background:transparent}`,
+      // A task awaiting review is open (a full row) and waits on the owner: its card wears its own tone's edge and tint.
+      `li[${BOARD.hook.status}="${BOARD.awaitingReview}"]>.${S.card}{border-color:${mix(toneVar, BOARD.mix.reviewBorder)};background:${mix(toneVar, BOARD.mix.reviewFill, layer)}}`,
       `${condensedOf(BOARD.dropped)}>.${S.line}>.${S.title}{color:var(--dsw-alias-label-tertiary);text-decoration:line-through}`,
       `.${S.line}{display:flex;align-items:center;gap:8px;width:100%;box-sizing:border-box;min-width:0;padding:5px 10px;border:0;border-radius:inherit;background:none;font:inherit;color:inherit;text-align:start}`,
       `button.${S.line}{cursor:pointer}`,
@@ -348,13 +356,12 @@ window.__ModuleLoader__.load({
       `.${S.select}{height:28px;font:inherit;color:inherit;background:${layer};border:1px solid var(--dsw-alias-border-l3);border-radius:var(--dsw-radius-sm);padding:0 6px}`,
       `.${S.invalid}{outline:1px solid var(--dsw-alias-state-error-primary);outline-offset:1px}`,
       `.${S.empty}{margin:0;padding:16px 12px;text-align:center;border:1px dashed var(--dsw-alias-border-l3);border-radius:var(--dsw-radius-md);color:var(--dsw-alias-label-tertiary)}`,
-      // The judge screen and its review tag (an "Awaiting review" chip toned as a warning, not as the task's status).
+      // The judge screen.
       `.${JUDGE.css.panel}{display:flex;flex-direction:column;gap:10px;overflow-wrap:anywhere}`,
       `.${JUDGE.css.panel} :is(h3,h4,p,dl,dd,blockquote,ul){margin:0}`,
       `.${JUDGE.css.panel} ul{padding-inline-start:20px}`,
       `.${JUDGE.css.panel} .${S.select}{max-width:100%}`,
       `.${JUDGE.css.label}{font:var(--dsw-font-xs-strong-13)}`,
-      `.${JUDGE.css.tag}{${BOARD.cssVar.tone}:${warnVar}}`,
       `.${JUDGE.css.kv}{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,2fr);gap:4px 8px}`,
       `.${JUDGE.css.kv} dt{color:var(--dsw-alias-label-secondary)}`,
       `.${JUDGE.css.quote}{border-inline-start:2px solid var(--dsw-alias-border-l2);padding-inline-start:8px;white-space:pre-wrap}`,
@@ -570,11 +577,8 @@ window.__ModuleLoader__.load({
     /** Class names joined, the empty ones left out. */
     const classes = (...names) => names.filter(Boolean).join(BOARD.classSeparator)
     const percentText = (value) => value + BOARD.percentSign
+    /** A task's one status chip: awaiting review is a status of its own, so there is no second tag. */
     const Chip = ({ t, status }) => h('span', { className: S.chip, [BOARD.hook.chip]: status }, statusText(t, status))
-    /** A task's "Awaiting review" tag while the board holds a pending completion review for it (a chip toned as a warning). */
-    const ReviewTag = ({ task, view }) => (view.reviews.has(task.id)
-      ? h('span', { className: classes(S.chip, JUDGE.css.tag), [JUDGE.hook.review]: task.id }, view.t('awaitingReview'))
-      : null)
 
     /** A slim bar; its fill is the first child, `value` of `max` wide. */
     const Meter = ({ value, max, label, extra }) => h('span', {
@@ -607,8 +611,7 @@ window.__ModuleLoader__.load({
               ? disclosure({ className: S.toggle, open: shown, label: t(shown ? 'collapseSubtasks' : 'expandSubtasks'), onClick: () => view.flip(BOARD.flip.subtasks + task.id) }, chevron())
               : null,
             h('span', { className: S.title, [BOARD.hook.title]: true }, task.title),
-            h(Chip, { t, status: task.status }),
-            h(ReviewTag, { task, view })),
+            h(Chip, { t, status: task.status })),
           // A closed task's progress no longer matters (the user, 2026-11-22): no bar, no percentage.
           isOpen(task)
             ? h('div', { className: S.meta }, h(Meter, { value: task.progress, max: BOARD.progress.max, label: t('taskProgress') }), h('span', { className: S.percent }, percentText(task.progress)))
@@ -636,7 +639,6 @@ window.__ModuleLoader__.load({
         h('span', { className: S.mark, 'aria-hidden': true }, h(Mark, { size: BOARD.smallIcon })),
         h('span', { className: S.title, [BOARD.hook.title]: true }, task.title),
         h(Chip, { t, status: task.status }),
-        h(ReviewTag, { task, view }),
         hasDetails ? chevron() : null,
       ]
       return h('li', { className: S.condensed, [BOARD.hook.task]: task.id, [BOARD.hook.status]: task.status, [BOARD.hook.condensed]: true },
@@ -680,13 +682,21 @@ window.__ModuleLoader__.load({
 
     const rowClass = (invalid) => classes(S.row, invalid && S.invalid)
 
-    function TaskEdit({ task, depth, t, edit, add, remove, invalid }) {
+    /**
+     * The statuses an edit offers a task: awaiting review only to one that is awaiting review on the live
+     * board (the owner may keep it there or move it on, never start one: only filing a review does), or
+     * whose draft still holds it, so a live change while editing never leaves the select without its value.
+     */
+    const editStatuses = (task, live) => BOARD.statuses.filter((status) => status !== BOARD.awaitingReview ||
+      task.status === BOARD.awaitingReview || live.get(task.id)?.status === BOARD.awaitingReview)
+
+    function TaskEdit({ task, depth, t, edit, add, remove, invalid, live }) {
       const set = (name) => (event) => edit(task.id, name, event.target.value)
       return h('li', { className: rowClass(invalid), 'aria-invalid': invalid || undefined, style: { marginInlineStart: depth * BOARD.indentPx }, [BOARD.hook.task]: task.id, [BOARD.hook.status]: task.status },
         h(Input, { 'aria-label': t('taskTitle'), value: task.title, onChange: set('title') }),
         h('div', { className: S.field },
           h('select', { className: S.select, 'aria-label': t('taskStatus'), value: task.status, onChange: set('status') },
-            BOARD.statuses.map((status) => h('option', { key: status, value: status }, statusText(t, status)))),
+            editStatuses(task, live).map((status) => h('option', { key: status, value: status }, statusText(t, status)))),
           h(Input, { className: S.number, type: 'number', min: BOARD.progress.min, max: BOARD.progress.max, step: 1, 'aria-label': t('taskProgress'), value: String(task.progress),
             onChange: (event) => edit(task.id, 'progress', event.target.value === '' ? event.target.value : Number(event.target.value)) }),
           iconButton(t('addSubtask'), IconPlusOutlineRegular, () => add(task.id)),
@@ -805,8 +815,9 @@ window.__ModuleLoader__.load({
       const { busy, post } = actions
       const decide = (review, decision) => void post(JUDGE.route.review,
         { reviewId: review.reviewId, expectedReviewVersion: review.reviewVersion, baseRevision: board.revision, decision }, JUDGE.message.review)
+      // What Confirm writes: always Done, with 100% only when the review suggested it (the row's resolveReview).
       const suggested = (suggestion) => [
-        suggestion?.status === undefined ? undefined : statusText(t, suggestion.status),
+        statusText(t, BOARD.done),
         suggestion?.progress === undefined ? undefined : percentText(suggestion.progress),
       ].filter(Boolean).join(JUDGE.separator.list)
       return card(t('reviews'), reviews.length === 0 ? notice(t('noReviews')) : null,
@@ -870,6 +881,7 @@ window.__ModuleLoader__.load({
         if (judging && !editing) return h('div', { className: S.root, [BOARD.hook.root]: BOARD.mode.view },
           h(JudgePanel, { t, sessionId, board, lost, judgeVersion, close: judgeClose }))
         const shown = editing ? draft : board
+        const live = new Map(board.tasks.map((task) => [task.id, task]))
         const change = (next) => { setDraft(next); setOutcome(undefined) }
         const editTask = (id, name, value) => change({ ...draft, tasks: draft.tasks.map((task) => (task.id === id ? { ...task, [name]: value } : task)) })
         const addTask = (parentId) => change({ ...draft, tasks: [...draft.tasks, { id: randomId(BOARD.id.task), parentId, title: '', note: '', status: BOARD.statuses[0], progress: BOARD.progress.min }] })
@@ -886,8 +898,6 @@ window.__ModuleLoader__.load({
         }
         const view = {
           t, shape: shapeOf(shown.tasks),
-          // Tasks with a pending completion review (the live board's, also while a draft is shown), for their "Awaiting review" tag.
-          reviews: new Set((Array.isArray(board.reviews) ? board.reviews : []).map((review) => review.taskId)),
           flipped: (key) => flips.has(key),
           flip: (key) => setFlips((current) => { const next = new Set(current); if (!next.delete(key)) next.add(key); return next }),
         }
@@ -898,7 +908,7 @@ window.__ModuleLoader__.load({
           ? h(Empty, { t })
           : editing
             ? h('ul', { className: S.list }, treeOf(shown.tasks).map(({ task, depth }) =>
-              h(TaskEdit, { key: task.id, task, depth, t, edit: editTask, add: addTask, remove: removeTask, invalid: outcome?.itemId === task.id })))
+              h(TaskEdit, { key: task.id, task, depth, t, edit: editTask, add: addTask, remove: removeTask, invalid: outcome?.itemId === task.id, live })))
             : h(TaskTree, { view })
         return h('div', { className: S.root, [BOARD.hook.root]: editing ? BOARD.mode.edit : BOARD.mode.view },
           h('div', { className: S.bar },

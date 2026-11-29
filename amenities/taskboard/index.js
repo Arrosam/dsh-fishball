@@ -21,7 +21,7 @@ import { registerGuide } from './src/guide.js'
 import { createJudgeModel } from './src/judge-model.js'
 import { createAutomation } from './src/automation.js'
 import { MISSING, loopVersion, nativeRows, shadowGoal } from './src/takeover.js'
-import { importGoal, importLegacy } from './src/migration.js'
+import { awaitPendingReviews, importGoal, importLegacy } from './src/migration.js'
 
 export const name = NAMESPACE
 // `storage` + `storageDomain` for the boards, `connection` for the routes, `agents` for the
@@ -33,6 +33,8 @@ export async function apply(ctx) {
   const now = Date.now
   const store = await openStore(ctx, { defineDomain })
   ctx.effect(() => () => store.close())
+  // Before anything reads a row: no stored task keeps its old status beside a pending review.
+  await awaitPendingReviews(store, now)
   const model = createJudgeModel(ctx)
   const version = loopVersion(ctx)
   /** Agents whose scope failed to shadow a native Goal entry, with what is still missing. */

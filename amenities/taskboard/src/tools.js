@@ -5,21 +5,23 @@
  * from another session or from a disposed agent. A refusal is the returned value
  * `{ok: false, code, field?}`; the tools never throw.
  * No entrance completes a task by itself: a done or 100% from a tool becomes a completion review
- * that only the board's owner (the user, in the UI) can confirm (reviews.js).
+ * that only the board's owner (the user, in the UI) can confirm (reviews.js). Filing it moves the
+ * task to awaiting_review, which the agent can neither set nor change; it may only withdraw it.
  */
 import { randomUUID } from 'node:crypto'
 import { defineTool } from '@deepseek-ai/dsh-tools'
-import { CODE, LIMITS, OPEN_STATUSES, STATUS, TASK_DEFAULTS, TOOL } from './constants.js'
-import { addTasks, isRecord, refusal, refusalValue, updateTask, changeMemo, viewOf } from './board.js'
+import { AGENT_STATUSES, CODE, LIMITS, OPEN_STATUSES, STATUS, TASK_DEFAULTS, TOOL } from './constants.js'
+import { addTasks, isAwaitingReview, isRecord, refusal, refusalValue, updateTask, changeMemo, viewOf, withRevision } from './board.js'
 import { completionOf, fileReviews, publicReviews, pruneReviews, resolveReview, REVIEW_BY } from './reviews.js'
 
-const statuses = Object.values(STATUS).join(' | ')
+const statuses = AGENT_STATUSES.join(' | ')
+const AWAITING = STATUS.awaitingReview
 const TEXT = Object.freeze({
-  read: `Read this session's task board: every task (a tree by parentId), every memo and the pending completion reviews. The board belongs to this session only; unfinished means ${OPEN_STATUSES.join(', ')}. The user can view and edit it at any time.`,
-  add: `Add tasks to this session's task board. To break a goal into subtasks, pass the goal's id as parentId and the subtasks as tasks; each item may hold its own subtasks (at most ${LIMITS.depth} levels in all). One invalid item refuses the whole call and adds nothing. A done status or 100% progress is not written: it files a completion review for the user.`,
+  read: `Read this session's task board: every task (a tree by parentId), every memo and the pending completion reviews (each task with one is ${AWAITING}). The board belongs to this session only; unfinished means ${OPEN_STATUSES.join(', ')}. The user can view and edit it at any time.`,
+  add: `Add tasks to this session's task board. To break a goal into subtasks, pass the goal's id as parentId and the subtasks as tasks; each item may hold its own subtasks (at most ${LIMITS.depth} levels in all). One invalid item refuses the whole call and adds nothing. A done status or 100% progress is not written: it files a completion review for the user and the task becomes ${AWAITING}. You cannot set ${AWAITING} yourself.`,
   tasks: `A JSON array (not a string) of 1 or more items {title, note?, status?, progress?, subtasks?}: title 1–${LIMITS.titleChars.max} characters, note up to ${LIMITS.noteChars.max}, status ${statuses} (default todo), progress a whole number ${LIMITS.progress.min}–${LIMITS.progress.max} (default ${LIMITS.progress.min}).`,
   parentId: 'Optional: the id of an existing task to add these under; omit for the top level.',
-  update: "Update one task's title, note, status or progress. Give the id and at least one field. Status and progress are independent; you cannot delete a task (set dropped), only the user can. Setting done or 100% does not complete the task: it files a completion review that only the user can confirm.",
+  update: `Update one task's title, note, status or progress. Give the id and at least one field. Status and progress are independent; you cannot delete a task (set dropped), only the user can. Setting done or 100% does not complete the task: it files a completion review and the task becomes ${AWAITING} until the user confirms it (done) or it is rejected (back to its earlier status and progress). You cannot set ${AWAITING}, and a task that is ${AWAITING} cannot be updated (refused awaiting-review); withdraw its review with ${TOOL.resolveReview} first if the work is not finished.`,
   id: 'The task id (t_…).',
   required: 'Required. ',
   title: `1–${LIMITS.titleChars.max} characters.`,
@@ -30,7 +32,7 @@ const TEXT = Object.freeze({
   memoId: 'The memo id (m_…); omit to add a memo.',
   memoText: 'The memo text.',
   memoDelete: 'true: delete the memo with this id.',
-  review: 'Withdraw a pending completion review (decision "reject") when its task is not actually finished. Only the user can confirm a review.',
+  review: `Withdraw a pending completion review (decision "reject") when its task is not actually finished: the task leaves ${AWAITING} and returns to the status and progress it had before. Only the user can confirm a review (the task then becomes done).`,
   reviewId: 'The reviewId from taskboard_read.',
   reviewVersion: 'The reviewVersion from taskboard_read.',
   baseRevision: 'The current board revision from taskboard_read.',
@@ -106,9 +108,13 @@ function addWithReviews(board, args, at) {
 function updateWithReview(board, args, at) {
   if (!isRecord(args)) throw refusal(CODE.invalidInput)
   if (typeof args.id !== 'string') throw refusal(CODE.invalidInput, 'id')
+  // Awaiting review waits on the owner: the agent changes nothing of it (not even its title or a
+  // second done), so what the owner confirms is what was filed. A reject reopens it.
+  const current = board.tasks.find((task) => task.id === args.id)
+  if (current !== undefined && isAwaitingReview(current)) throw refusal(CODE.awaitingReview, 'id')
   const { fields, suggestion } = withoutCompletion(args)
   const writes = Object.keys(fields).some((key) => key !== 'id')
-  if (suggestion !== undefined && !board.tasks.some((task) => task.id === args.id)) throw refusal(CODE.notFound, 'id')
+  if (suggestion !== undefined && current === undefined) throw refusal(CODE.notFound, 'id')
   const result = writes || suggestion === undefined ? updateTask(board, fields, at) : { board, task: board.tasks.find((task) => task.id === args.id) }
   return { ...result, filed: suggestion === undefined ? [] : [{ taskId: args.id, suggestion }] }
 }
@@ -126,17 +132,27 @@ export function createTools({ store, ownerOf, onWrite = () => {}, now = Date.now
     if (sessionId === undefined) return { ok: false, code: CODE.noSession }
     try { return await work(sessionId, decodedArgs(args ?? {})) } catch (error) { return refusalValue(error) }
   }
+  /** Report a committed write's changed tasks (progress.js counts only this turn's own writes). */
+  const reportWrite = (sessionId, before, after) => {
+    const touched = after.board.tasks.filter((task) => before.board.tasks.find((old) => old.id === task.id) !== task).map((task) => task.id)
+    if (touched.length > 0) onWrite(sessionId, touched)
+  }
   /** One change of the session's row: the rule returns `{board, filed?, ...result}`. */
   const changing = (rule) => guarded(async (sessionId, args) => {
     const at = now()
     const { before, after, result } = await store.change(sessionId, (row) => {
-      const { board, filed = [], ...rest } = rule(row.board, args, at)
-      if (board === row.board && filed.length === 0) return rest
-      const reviews = pruneReviews(fileReviews(row.reviews, board, filed, { by: REVIEW_BY.tool, at, key: [board.revision, at] }), board)
-      return { row: { ...row, board, reviews }, ...rest, reviewRequested: filed.map((item) => item.taskId) }
+      const { board: written, filed = [], ...rest } = rule(row.board, args, at)
+      if (written === row.board && filed.length === 0) return rest
+      // The write and its review filing (the task to awaiting_review) commit as one revision.
+      const next = fileReviews(row.reviews, written, filed, { by: REVIEW_BY.tool, at, key: [written.revision, at] })
+      const board = withRevision(row.board, next.board)
+      // A completion of a closed or awaiting task files nothing: then nothing is written at all.
+      if (board === row.board && next.reviews === row.reviews) return rest
+      // The returned task is the committed one (awaiting_review once its review is filed).
+      const task = rest.task && board.tasks.find((item) => item.id === rest.task.id)
+      return { row: { ...row, board, reviews: pruneReviews(next.reviews, board) }, ...rest, ...(task ? { task } : {}), reviewRequested: filed.map((item) => item.taskId).filter((id) => board.tasks.some((item) => item.id === id && isAwaitingReview(item))) }
     })
-    const touched = after.board.tasks.filter((task) => before.board.tasks.find((old) => old.id === task.id) !== task).map((task) => task.id)
-    if (touched.length > 0) onWrite(sessionId, touched)
+    reportWrite(sessionId, before, after)
     const { reviewRequested = [], ...rest } = result
     return { ok: true, revision: after.board.revision, ...rest, ...(reviewRequested.length ? { reviewRequested } : {}) }
   })
@@ -155,10 +171,11 @@ export function createTools({ store, ownerOf, onWrite = () => {}, now = Date.now
     tool(TOOL.resolveReview, TEXT.review, { reviewId: FIELD(TEXT.reviewId), expectedReviewVersion: FIELD(TEXT.reviewVersion),
       baseRevision: FIELD(TEXT.baseRevision), decision: FIELD(TEXT.decision) }, guarded(async (sessionId, args) => {
       // The executor never approves its own work: the model may only withdraw a review.
-      const { after, result } = await store.change(sessionId, (row) => {
+      const { before, after, result } = await store.change(sessionId, (row) => {
         const resolved = resolveReview(row.board, row.reviews, args, { at: now(), owner: false })
         return { row: { ...row, board: resolved.board, reviews: resolved.reviews }, reviewId: resolved.reviewId }
       })
+      reportWrite(sessionId, before, after)
       return { ok: true, revision: after.board.revision, ...result }
     })),
   ]

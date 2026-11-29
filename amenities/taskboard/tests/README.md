@@ -24,6 +24,13 @@ world per entry file, one new session per case. The old in-process world (one gl
 tools, the fake core's X2 setup) and the opt-in auto-update rows (history, undo, batches) were withdrawn with
 that design (2026-11-29).
 
+## awaiting review (2026-11-29)
+
+The awaiting-review change (a task is awaiting review or in progress, never both; only the owner's confirm makes it
+done) is in both USE-CASES files under the **AR** rows. TB-MIG-AR-ST-01 boots this package at the base commit
+(`OLD_PACKAGE.rev`, extracted with `git archive` into a temp folder) to store reviews of open tasks, then boots the
+current one to observe the migration.
+
 ## view
 
 The view and edit rows are unchanged (see [view/USE-CASES.md](<view/USE-CASES.md>)); the tab is now mounted

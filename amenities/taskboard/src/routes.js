@@ -99,7 +99,7 @@ export function registerRoutes(ctx, { store, automation, model, gates, now = Dat
     const body = await bodyOf(request)
     const { before, after } = await store.change(sessionId, (row) => {
       const next = saveBoard(row.board, body, now())
-      // A review of a task the user deleted or closed has nothing left to confirm.
+      // A review of a task the user deleted or moved out of awaiting_review has nothing left to confirm.
       return next === row.board ? {} : { row: { ...row, board: next, reviews: pruneReviews(row.reviews, next) } }
     })
     const changed = after.board !== before.board
@@ -110,6 +110,7 @@ export function registerRoutes(ctx, { store, automation, model, gates, now = Dat
     const body = await bodyOf(request)
     // The owner's own decision (this route is owner-only): the only place a review is confirmed.
     const { after } = await store.change(sessionId, (row) => {
+      // Confirm makes the task done; reject returns it to its status before the review.
       const resolved = resolveReview(row.board, row.reviews, body, { at: now(), owner: true })
       return { row: { ...row, board: resolved.board, reviews: resolved.reviews } }
     })

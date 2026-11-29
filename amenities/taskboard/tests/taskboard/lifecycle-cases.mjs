@@ -12,12 +12,14 @@
  * formats are the old design's published storage (DOC §10) and DSH's own JSON unit layout.
  */
 import assert from 'node:assert/strict'
+import { execFileSync } from 'node:child_process'
 import fs from 'node:fs'
+import os from 'node:os'
 import path from 'node:path'
 import { scenario } from 'fishball-test-helpers/dsh-world'
 import { sleep, until } from 'fishball-test-helpers/wait'
-import { FIXTURE, JUDGE, JUDGE_VIEW, LEGACY, REVIEW, STATUS, TAKEOVER, TOOL, WAIT } from './constants.mjs'
-import { json, pick, row } from './oracle.mjs'
+import { FIXTURE, JUDGE, JUDGE_VIEW, LEGACY, LIMIT, OLD_PACKAGE, REVIEW, ROUTE, STATUS, SUBJECT, TAKEOVER, TOOL, WAIT } from './constants.mjs'
+import { assertAwaiting, assertInvariant, byId, json, pick, row } from './oracle.mjs'
 import { Taskboard, newTask, taskboardOptions } from './world.mjs'
 
 /** Test data of the scenario. */
@@ -202,6 +204,58 @@ const legacyRows = [
 ]
 const legacyFacts = legacyRows.map(([, seed], i) => legacyScenario('tb-legacy-' + i, seed))
 
+/**
+ * AR 9: this package before the awaiting-review change (OLD_PACKAGE.rev), extracted from git into a fresh
+ * temp folder: under it a completion review left its task open (todo / in_progress / blocked).
+ */
+function oldPackage() {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), OLD_PACKAGE.prefix))
+  const archive = execFileSync('git', ['-C', SUBJECT.dir, 'archive', '--format=tar', OLD_PACKAGE.rev, '--', OLD_PACKAGE.here], { maxBuffer: OLD_PACKAGE.maxBuffer })
+  execFileSync('tar', ['-x', '-C', dir], { input: archive })
+  return dir
+}
+/** The migration rows' open tasks before filing: their status and progress (test data). */
+const MIGRATE = Object.freeze({
+  rejected: Object.freeze({ title: 'fbtest migrated, then rejected', status: STATUS.inProgress, progress: FIXTURE.progressMid, filed: Object.freeze({ status: STATUS.done }) }),
+  confirmed: Object.freeze({ title: 'fbtest migrated, then confirmed', status: STATUS.blocked, progress: FIXTURE.progressLate, filed: Object.freeze({ progress: LIMIT.progress.max }) }),
+  todo: Object.freeze({ title: 'fbtest migrated todo', status: STATUS.todo, progress: 0, filed: Object.freeze({ status: STATUS.done }) }),
+})
+const reviewArgs = (board, taskId, decision) => { const review = board.reviews.find((r) => r.taskId === taskId); return { reviewId: review.reviewId, expectedReviewVersion: review.reviewVersion, baseRevision: board.revision, decision } }
+const migrationFacts = scenario('tb-migrate-awaiting', [
+  // Boot 1: the old package; each open task files a completion review (the old rule left it open).
+  async (boot, f) => {
+    f.oldDir = oldPackage()
+    const tb = new Taskboard(await boot({ packages: [f.oldDir] }))
+    f.session = await tb.session()
+    f.ids = {}
+    for (const [key, m] of Object.entries(MIGRATE)) {
+      const [created] = await tb.add(f.session, [{ title: m.title, status: m.status, progress: m.progress }])
+      await tb.ok(f.session, TOOL.update, { id: created.id, ...m.filed })
+      f.ids[key] = created.id
+    }
+    f.old = await tb.board(f.session)
+  },
+  // Boot 2: this package migrates; then the owner rejects one review.
+  async (boot, f) => {
+    const tb = new Taskboard(await boot(WITH_ROW))
+    await settle()
+    f.migrated = await tb.board(f.session)
+    const r = await tb.review(f.session, reviewArgs(f.migrated, f.ids.rejected, REVIEW.decision.reject))
+    f.rejectStatus = r.status
+    f.afterReject = await tb.board(f.session)
+  },
+  // Boot 3: idempotent; then the owner confirms the other.
+  async (boot, f) => {
+    const tb = new Taskboard(await boot(WITH_ROW))
+    await settle()
+    f.again = await tb.board(f.session)
+    const r = await tb.review(f.session, reviewArgs(f.again, f.ids.confirmed, REVIEW.decision.confirm))
+    f.confirmStatus = r.status
+    f.afterConfirm = await tb.board(f.session)
+    fs.rmSync(f.oldDir, { recursive: true, force: true })
+  },
+], taskboardOptions({ packages: false }))
+
 export function registerLifecycleCases() {
   // ---------------------------------------------------------------------------- SPEC 12: /goal takeover
   row('TB-GOAL-EP-01', 'rows', 'the loader shows goal-round-driver and ui-goal disabled', async () => {
@@ -278,6 +332,38 @@ export function registerLifecycleCases() {
     assert.deepEqual(f.legacyEmpty.tasks, [], 'another session gets nothing')
     assert.equal(f.legacyAfter, f.legacyBefore, 'the old domain file is untouched')
   })
+  // ---------------------------------------------------------------------------- AR 9: stored reviews of open tasks
+  row('TB-MIG-AR-ST-01', 'precondition', 'under the old package each filed review left its task open (todo / in_progress / blocked) with one pending review', async () => {
+    const f = await migrationFacts(); assert.ifError(f.error)
+    for (const [key, m] of Object.entries(MIGRATE)) assert.deepEqual(pick(byId(f.old, f.ids[key]), ['status', 'progress']), { status: m.status, progress: m.progress }, key)
+    assert.equal(f.old.reviews.length, Object.keys(MIGRATE).length)
+  })
+  row('TB-MIG-AR-ST-01', 'migrated', 'at start each task with a pending review moves to awaiting_review, progress and review kept; the invariant holds', async () => {
+    const f = await migrationFacts(); assert.ifError(f.error)
+    for (const [key, m] of Object.entries(MIGRATE)) {
+      const old = f.old.reviews.find((r) => r.taskId === f.ids[key])
+      const review = assertAwaiting(f.migrated, f.ids[key], REVIEW.by.tool, old.suggestion, m.progress)
+      assert.deepEqual(pick(review, ['reviewId', 'reviewVersion']), pick(old, ['reviewId', 'reviewVersion']), key + ': the same review')
+    }
+    assertInvariant(f.migrated)
+  })
+  row('TB-MIG-AR-ST-01', 'reject', 'a reject after the migration returns the task to the status and progress it had at migration time (in_progress 30%)', async () => {
+    const f = await migrationFacts(); assert.ifError(f.error)
+    assert.equal(f.rejectStatus, ROUTE.status.ok)
+    assert.deepEqual(pick(byId(f.afterReject, f.ids.rejected), ['status', 'progress']), pick(MIGRATE.rejected, ['status', 'progress']))
+    assertInvariant(f.afterReject)
+  })
+  row('TB-MIG-AR-ST-01', 'idempotent', 'a restart migrates nothing again: the board is as the reject left it', async () => {
+    const f = await migrationFacts(); assert.ifError(f.error)
+    assert.deepEqual(f.again.tasks, f.afterReject.tasks)
+    assert.deepEqual(f.again.reviews, f.afterReject.reviews)
+  })
+  row('TB-MIG-AR-ST-01', 'confirm', 'the owner\'s confirm of a migrated review suggesting progress 100 makes the task done at 100%', async () => {
+    const f = await migrationFacts(); assert.ifError(f.error)
+    assert.equal(f.confirmStatus, ROUTE.status.ok)
+    assert.deepEqual(pick(byId(f.afterConfirm, f.ids.confirmed), ['status', 'progress']), { status: STATUS.done, progress: LIMIT.progress.max })
+    assertInvariant(f.afterConfirm)
+  })
   row('TB-MIG-ST-01', 'idempotent', 'a restart after the import imports nothing again', async () => {
     const f = await facts(); assert.ifError(f.error)
     assert.deepEqual(f.legacyTargetAgain.tasks, f.legacyTarget.tasks)
@@ -298,7 +384,8 @@ export function registerLifecycleCases() {
       assert.equal(legacyReviews.length, 1, 'one legacy review: ' + json(f.live1.reviews))
       assert.equal(legacyReviews[0].taskId, ID(2))
       assert.deepEqual(legacyReviews[0].suggestion, { status: STATUS.done })
-      assert.equal(f.live1.tasks.find((t) => t.id === ID(2)).status, STATUS.todo, 'the old suggestion is not applied')
+      // AR 9: the legacy pending review lands as an awaiting_review task (its progress as it was), not done.
+      assert.deepEqual(pick(f.live1.tasks.find((t) => t.id === ID(2)), ['status', 'progress']), { status: STATUS.awaitingReview, progress: 0 }, 'the old suggestion is not applied; the task awaits review')
       assert.deepEqual(f.judge1.session.route, JUDGE_VIEW.follow, 'the old auto model route is not carried over')
     })
   })

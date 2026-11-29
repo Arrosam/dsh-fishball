@@ -129,6 +129,8 @@ function assertForm(tab, n, form, { status, note, progress }) {
     assert.ok(!isCondensed(row), `task ${n} should be a full row, it has data-condensed`)
     if (note) assert.ok(textOf(ownNote(row) ?? '').includes(note), `full task ${n}: note not shown`)
   }
+  const barred = STATUS.barred.includes(status)
+  if (open && !barred) return
   assert.equal(ownBars(row).length, open ? 1 : 0, `task ${n} (${status}, ${form}): progress bars`)
   if (open) assert.ok(ownText(row).includes(COPY.percent(progress)), `open task ${n}: no "${COPY.percent(progress)}" text`)
   else assert.doesNotMatch(ownText(row), PERCENT, `closed task ${n} shows a percentage`)
@@ -222,6 +224,9 @@ function registerRowFormRows() {
     ['done, done, blocked chain (V5 twice)', [mk(1, { status: STATUS.done }), mk(2, { parent: 1, status: STATUS.done }), mk(3, { parent: 2, status: STATUS.blocked })], { 1: 'full', 2: 'full', 3: 'full' }],
     ['done at depth 5 under an open chain', [mk(1), mk(2, { parent: 1 }), mk(3, { parent: 2 }), mk(4, { parent: 3, status: STATUS.inProgress }), mk(5, { parent: 4, status: STATUS.done })], { 1: 'full', 2: 'full', 3: 'full', 4: 'full', 5: 'condensed' }],
     ['open parent: a done leaf and a dropped child with an open child, in place', [mk(1), mk(2, { parent: 1, status: STATUS.done }), mk(3, { parent: 1, status: STATUS.dropped }), mk(4, { parent: 3, status: STATUS.blocked })], { 1: 'full', 2: 'condensed', 3: 'full', 4: 'full' }],
+    // AR 10: an awaiting_review task is a full row, never condensed or in the Completed group.
+    ['awaiting_review top-level leaf', [mk(1, { status: STATUS.awaitingReview }), mk(2)], { 1: 'full', 2: 'full' }],
+    ['awaiting_review leaf under an open parent', [mk(1, { status: STATUS.inProgress }), mk(2, { parent: 1, status: STATUS.awaitingReview })], { 1: 'full', 2: 'full' }],
   ]
   for (const [label, tasks, forms] of TABLE) {
     t('TBV-FORM-DT-01', label, 'view mode: open → full row with bar and "p%"; closed with an open descendant → full row, note, no bar; closed subtree → condensed (title + chip, data-condensed, no note, no bar), its descendants not rows; top-level closed subtree → Completed group only', async (c) => {
@@ -238,8 +243,8 @@ function registerRowFormRows() {
       assert.deepEqual(shown, order, 'rows not in tree order')
     })
   }
-  // V2: an open row per open status, note empty / non-empty, progress boundaries.
-  for (const status of STATUS.open) {
+  // V2: an open row per open status with a bar, note empty / non-empty, progress boundaries.
+  for (const status of STATUS.barred) {
     for (const [noteLabel, text] of [['no note', ''], ['a note', 'fbtest-view open note']]) {
       for (const progress of [0, 100]) {
         t('TBV-V2-EP-01', `${status}, ${noteLabel}, ${progress}%`, 'an open row: title, status chip with the label, one progressbar (aria 0..100, valuenow p), "p%" text, the note only when non-empty', async (c) => {
@@ -262,7 +267,7 @@ function registerRowFormRows() {
   // V2 rendered: fill colour by status × page brand × theme.
   for (const theme of THEME.all()) {
     for (const brand of [null, HOOK.brandDeepseek]) {
-      for (const status of STATUS.open) {
+      for (const status of STATUS.barred) {
         const want = status === STATUS.blocked ? 'warn' : brand ? 'business' : 'accent'
         tr('TBV-V2-DT-01', `${status}, brand ${brand ?? 'default'}, ${theme.id}`, `the bar fill colour is ${want === 'accent' ? 'the Fishball accent #EC0A6E' : 'DSH ' + COLOUR[want]}`, async (c) => {
           const tab = await boardTab(c)
@@ -764,17 +769,12 @@ function registerAutoRows() {
     const tab = await judgePanel(c, { view: JUDGE_BODY.view(FIXTURE.sessionId, { mode: 'manual', gates: { goal: { ok: false, missing: [JUDGE_BODY.missing] }, humanFirst: { ok: true, missing: [] } } }) })
     assert.ok(textOf(panelOf(tab)).includes(JUDGE_BODY.missing), textOf(panelOf(tab)).slice(0, 500))
   })
-  t('TBV-R-UC-01', 'tag', 'a task with a pending review shows data-fishball-review; one without does not', async (c) => {
-    const tab = await boardTab(c)
-    await tab.deliver(board([task(1, { status: STATUS.inProgress }), task(2)], [], 1, { reviews: [FIXTURE.review(1, 1)] }))
-    assert.equal(ownBy(tab.row(1), HOOK.reviewTag).length, 1, 'task 1 has the review tag')
-    assert.equal(ownBy(tab.row(2), HOOK.reviewTag).length, 0, 'task 2 has none')
-  })
+  registerAwaitingRows()
   for (const [decision, label] of [['confirm', COPY.confirm], ['reject', COPY.reject]]) {
     t('TBV-R-UC-01', decision, 'the panel lists each pending review (data-fishball-review-item); ' + label + ' posts {reviewId, expectedReviewVersion, baseRevision, decision: ' + decision + '} to review?session=', async (c) => {
       const review = FIXTURE.review(1, 1)
       const revision = 5
-      const tab = await judgePanel(c, { frame: board([task(1, { status: STATUS.inProgress })], [], revision, { reviews: [review] }) })
+      const tab = await judgePanel(c, { frame: board([task(1, { status: STATUS.awaitingReview })], [], revision, { reviews: [review] }) })
       const items = tab.byAttr(HOOK.reviewItem)
       assert.equal(items.length, 1, 'one review item')
       const button = tab.buttons(items).find((b) => present(b, HOOK.reviewDecision) && (String(b.props[HOOK.reviewDecision]) === decision || textOf(b).trim() === label))
@@ -783,6 +783,95 @@ function registerAutoRows() {
       assert.ok(post, label + ' posted nothing')
       assert.deepEqual([pathOf(post.url), sessionOf(post.url)], [TASKBOARD.review, FIXTURE.sessionId])
       assert.deepEqual(JSON.parse(post.body), { reviewId: review.reviewId, expectedReviewVersion: review.reviewVersion, baseRevision: revision, decision })
+    })
+  }
+}
+
+// ============================================================================ AR 10: awaiting review is a status, one chip per task
+/** The row's own status chips: exactly one is the requirement. */
+const ownChips = (row) => ownBy(row, HOOK.chip)
+/** AR 10: the row has exactly one status chip, of `status` with `label`, and no separate review tag. */
+function assertOneChip(row, status, label = STATUS.label[status]) {
+  assert.ok(row, 'no row')
+  const chips = ownChips(row)
+  assert.equal(chips.length, 1, 'exactly one status chip: ' + show(chips.map((ch) => [ch.props[HOOK.chip], textOf(ch)])))
+  assert.deepEqual([String(chips[0].props[HOOK.chip]), textOf(chips[0]).trim()], [status, label])
+  assert.equal(ownBy(row, HOOK.reviewTag).length, 0, 'no separate [' + HOOK.reviewTag + '] tag')
+  for (const other of STATUS.order.filter((s) => s !== status)) assert.ok(!ownText(row).includes(STATUS.label[other]), 'the row also says "' + STATUS.label[other] + '": ' + ownText(row))
+}
+/** The values a row's Status field offers in edit mode (its <option>s, or a primitive's options prop). */
+function statusOptions(row) {
+  const options = own(row).filter((n) => n.tag === 'option').map((n) => String(n.props.value ?? textOf(n).trim()))
+  if (options.length > 0) return options
+  const field = own(row).find((n) => n.props['aria-label'] === COPY.fields[1] && Array.isArray(n.props.options))
+  return (field?.props.options ?? []).map((o) => String(o?.value ?? o))
+}
+
+function registerAwaitingRows() {
+  // ST: a task's one chip through in_progress → awaiting_review (review filed) → done (owner confirmed) / → in_progress (rejected).
+  const step = (status, reviews = []) => board([task(1), task(2, { parent: 1, status, progress: 30 })], [], 1, { reviews })
+  const filed = [FIXTURE.review(1, 2)]
+  for (const [label, last] of [['confirmed', STATUS.done], ['rejected', STATUS.inProgress]]) {
+    t('TBV-AR-ST-01', label, 'one chip per task: In progress → Awaiting review (no second chip or tag, no "In progress") → ' + STATUS.label[last] + ' after the owner ' + label, async (c) => {
+      const tab = await boardTab(c)
+      for (const [status, reviews] of [[STATUS.inProgress, []], [STATUS.awaitingReview, filed], [last, []]]) {
+        await tab.deliver(step(status, reviews))
+        assertOneChip(tab.row(2), status)
+        assert.equal(tab.row(2).props[HOOK.status], status, 'data-status')
+      }
+    })
+  }
+  t('TBV-AR-EP-01', 'every status', 'every task row of every status has exactly one status chip, and no row has a review tag', async (c) => {
+    const tab = await boardTab(c)
+    const tasks = [task(1)].concat(STATUS.order.map((status, i) => task(i + 2, { parent: 1, status })))
+    await tab.deliver(board(tasks, [], 1, { reviews: [FIXTURE.review(1, 2 + STATUS.order.indexOf(STATUS.awaitingReview))] }))
+    for (const [i, status] of STATUS.order.entries()) assertOneChip(tab.row(i + 2), status)
+  })
+  t('TBV-AR-EP-01', 'full row', 'an awaiting_review task is a full row (not condensed) with data-status awaiting_review, counted in the heading and in a data-fishball-count="awaiting_review" chip', async (c) => {
+    const tab = await boardTab(c)
+    const frame = board([task(1, { status: STATUS.awaitingReview, note: 'fbtest-view awaiting note' }), task(2, { status: STATUS.done })], [], 1, { reviews: [FIXTURE.review(1, 1)] })
+    const awaiting = frame.tasks.filter((x) => x.status === STATUS.awaitingReview).length
+    await tab.deliver(frame)
+    const row = tab.row(1)
+    assert.ok(row && !isCondensed(row), 'a full row')
+    assert.equal(row.props[HOOK.status], STATUS.awaitingReview)
+    assert.ok(!(group(tab) && contains(group(tab), row)), 'not in the Completed group')
+    assert.ok(tab.all().filter((n) => n.tag === 'h2').some((n) => textOf(n).trim() === COPY.heading(frame.unfinished)), 'heading counts it')
+    const chip = tab.byAttr(HOOK.count, STATUS.awaitingReview, [tab.byAttr(HOOK.summary)[0]])[0]
+    assert.ok(chip, 'a count chip for awaiting_review')
+    assert.ok(textOf(chip).includes(STATUS.label.awaiting_review) && textOf(chip).includes(String(awaiting)), textOf(chip))
+  })
+  t('TBV-AR-EP-01', 'zh', 'in zh the awaiting_review chip reads ' + STATUS.zhAwaiting, async (c) => {
+    const tab = await boardTab(c, { lang: STATUS.zh })
+    await tab.deliver(board([task(1, { status: STATUS.awaitingReview })], [], 1, { reviews: [FIXTURE.review(1, 1)] }))
+    const chips = ownChips(tab.row(1))
+    assert.equal(chips.length, 1)
+    assert.equal(textOf(chips[0]).trim(), STATUS.zhAwaiting)
+  })
+  // Edit mode: awaiting_review is offered only to a task that is awaiting_review on the live board.
+  t('TBV-AR-DT-01', 'edit options', 'Edit: the awaiting_review task\'s status select offers awaiting_review (and the other statuses); every other task\'s select does not offer it', async (c) => {
+    const tab = await boardTab(c)
+    const others = STATUS.order.filter((s) => s !== STATUS.awaitingReview)
+    await tab.deliver(board([task(1, { status: STATUS.awaitingReview }), ...others.map((status, i) => task(i + 2, { status }))], [], 1, { reviews: [FIXTURE.review(1, 1)] }))
+    await press(tab, tab.button(COPY.edit), COPY.edit)
+    assert.deepEqual([...statusOptions(tab.row(1))].sort(), [...STATUS.order].sort(), 'the awaiting task offers every status')
+    others.forEach((status, i) => {
+      const offered = statusOptions(tab.row(i + 2))
+      assert.ok(offered.length > 0, 'precondition: task ' + (i + 2) + ' has status options')
+      assert.ok(!offered.includes(STATUS.awaitingReview), 'task ' + (i + 2) + ' (' + status + ') offers awaiting_review: ' + show(offered))
+    })
+  })
+  // AR 10: a distinct tone. The chip's drawn colours (text, background, border) differ from every other status's.
+  for (const theme of THEME.all()) {
+    tr('TBV-AR-DT-02', theme.id, 'rendered (' + theme.id + '): the awaiting_review chip\'s tone (colour, background, border) differs from in_progress, blocked, done and dropped', async (c) => {
+      const tab = await boardTab(c)
+      const compared = [STATUS.inProgress, STATUS.blocked, STATUS.done, STATUS.dropped]
+      const statuses = [STATUS.awaitingReview, ...compared]
+      await tab.deliver(board([task(1), ...statuses.map((status, i) => task(i + 2, { parent: 1, status }))], [], 1, { reviews: [FIXTURE.review(1, 2)] }))
+      const targets = Object.fromEntries(statuses.map((status, i) => [status, { selector: '[' + HOOK.chip + ']', row: id(i + 2) }]))
+      const drawn = (await rendered(tab, { theme, probe: STYLE_PROBE, arg: { targets } })).targets
+      const tone = (s) => { const d = drawn[s]; assert.ok(d, 'no chip drawn for ' + s); return [d.color, d.bg, d.sides.map((x) => x.colour).join()] }
+      for (const other of compared) assert.notDeepEqual(tone(STATUS.awaitingReview), tone(other), 'awaiting_review is drawn like ' + other + ': ' + show(tone(other)))
     })
   }
 }

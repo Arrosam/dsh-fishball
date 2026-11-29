@@ -10,10 +10,20 @@ export const STATUS = Object.freeze({
   todo: 'todo',
   inProgress: 'in_progress',
   blocked: 'blocked',
+  /**
+   * A task whose completion review waits on the board's owner (the user, 2026-11-29: "a task is
+   * either awaiting review or in progress; only after the review is it done"). Only filing a review
+   * sets it; only the owner's confirm (done) or a reject (back to the status before) leaves it.
+   */
+  awaitingReview: 'awaiting_review',
   done: 'done',
   dropped: 'dropped',
 })
-export const OPEN_STATUSES = Object.freeze([STATUS.todo, STATUS.inProgress, STATUS.blocked])
+/** Open work a completion review may be filed for and a judge patch may change (not awaiting review). */
+export const REVIEWABLE_STATUSES = Object.freeze([STATUS.todo, STATUS.inProgress, STATUS.blocked])
+export const OPEN_STATUSES = Object.freeze([...REVIEWABLE_STATUSES, STATUS.awaitingReview])
+/** The statuses an agent may write: awaiting_review is the result of filing a review, never a value. */
+export const AGENT_STATUSES = Object.freeze(Object.values(STATUS).filter((status) => status !== STATUS.awaitingReview))
 /** What a continuation may target: blocked tasks are not work to continue (the user, 2026-11-28). */
 export const ACTIONABLE_STATUSES = Object.freeze([STATUS.todo, STATUS.inProgress])
 
@@ -44,6 +54,8 @@ export const CODE = Object.freeze({
   unavailable: 'board-unavailable',
   stale: 'stale',
   selfReview: 'self-review',
+  /** An agent write to a task that waits on the owner's review: only the owner or a reject moves it. */
+  awaitingReview: 'awaiting-review',
 })
 
 /**

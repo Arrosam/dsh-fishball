@@ -8,8 +8,9 @@
  *   the user's own edits never count);
  * - the committed value is a net forward move past the task's high-water mark: the highest status
  *   rank and progress the task ever had on the board, credited or not (so a drop and a re-climb,
- *   or a late record of an earlier move, is no new progress). Blocked, closed, a pending review, a
- *   new or split task, a title or note change are not forward moves;
+ *   or a late record of an earlier move, is no new progress). Blocked, awaiting review (a filed
+ *   review), closed, a reject back to the earlier state, a new or split task, a title or note
+ *   change are not forward moves;
  * - the host recorded an independent action in the same turn: a successful call of a tool that is
  *   not the board's own (the board's write receipt only proves "the board changed"). A receipt
  *   already credited once is never credited again.
@@ -39,18 +40,17 @@ export function raiseHighWater(highWater, board) {
  * @param input.startBoard - the board committed when the turn began.
  * @param input.touched - task ids this turn's own tools or patch changed.
  * @param input.board - the board after the judgment's commit.
- * @param input.reviewing - task ids with a pending review after the commit.
  * @param input.highWater - `{taskId: {rank, progress}}` as of the turn's start.
  * @param input.receipts - this turn's independent receipt ids (successful non-board tool calls).
  * @param input.credited - receipt ids already credited.
  * @returns {{progressed: boolean, credited}}
  */
-export function assessProgress({ startBoard, touched, board, reviewing, highWater, receipts, credited }) {
+export function assessProgress({ startBoard, touched, board, highWater, receipts, credited }) {
   const fresh = receipts.filter((id) => !credited.includes(id))
   const before = new Map(startBoard.tasks.map((task) => [task.id, task]))
   const moved = board.tasks.some((task) => {
     const start = before.get(task.id)
-    if (!start || !isActionable(start) || !touched.has(task.id) || reviewing.has(task.id) || !isActionable(task)) return false
+    if (!start || !isActionable(start) || !touched.has(task.id) || !isActionable(task)) return false
     const mark = highWater[task.id] ?? markOf(start)
     const now = markOf(task)
     return now.rank > mark.rank || now.progress > mark.progress

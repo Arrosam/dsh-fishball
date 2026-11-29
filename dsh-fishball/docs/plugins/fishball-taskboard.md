@@ -40,11 +40,12 @@ Storage domain `taskboard_sessions` (v1), table `boards`, one row per session id
              intent: null | {state, taskId, …}, last },        // the one continuation; the last judgment
   receipts: [{turnKey, state, at}],                           // the last 64 judged turn ends
   imports:  ['goal:<goalId>', …] }                            // native goals already imported
-Task   = { id: 't_<uuid>', parentId, title, note, status: 'todo'|'in_progress'|'blocked'|'done'|'dropped',
+Task   = { id: 't_<uuid>', parentId, title, note, status: 'todo'|'in_progress'|'blocked'|'awaiting_review'|'done'|'dropped',
            progress: 0–100, createdAt, updatedAt }
 Memo   = { id: 'm_<uuid>', text, createdAt, updatedAt }
 Review = { reviewId, reviewVersion, taskId, proposedBy: 'tool'|'judge'|'legacy',
-           suggestion: {status?: 'done', progress?: 100}, evidence?, createdAt }
+           suggestion: {status?: 'done', progress?: 100}, evidence?, createdAt,
+           before: {status, progress} }                       // internal: what a reject restores; not shown
 ```
 
 The domain's global value is `{enabled, legacy}`: the global switch and the legacy-import stamp.
@@ -52,8 +53,17 @@ A session that never changed has no row: it reads as an empty board with the def
 runs through one queue (a change starts from the previous commit); a write with an unknown outcome
 stops all further writes until a restart re-reads.
 
-**Unfinished** = `todo`, `in_progress`, `blocked`. **Actionable** (what a continuation may
-target) = `todo`, `in_progress`: a blocked task is not work to continue (the user, 2026-11-28).
+**Unfinished** = `todo`, `in_progress`, `blocked`, `awaiting_review`. **Actionable** (what a continuation may
+target) = `todo`, `in_progress`: a blocked task is not work to continue (the user, 2026-11-28), and a task
+awaiting review waits on its owner.
+
+**One state per task** (the user, 2026-11-29: "a task is either awaiting review or in progress; only
+after the review is it done"). `awaiting_review` is a status, not a flag beside one: filing a
+completion review moves its task there in the same commit (keeping `before`), the owner's confirm
+makes it `done` (100% when that was suggested), and a reject or withdrawal puts `before`'s status and
+progress back. Either decision is one board revision. A pending review exists exactly while its task
+is `awaiting_review`: the owner's save that moves the task on drops the review. Only filing a review
+sets the status: no tool, judge patch or owner save may write `awaiting_review` onto another status.
 
 **Limits** (**PENDING (limits)**), in Unicode code points after trimming; every check refuses,
 nothing is clamped or cut. The limits bound writes only: loading checks the stored board's
@@ -87,13 +97,20 @@ registry still refuses arguments that are not a JSON object).
 | `taskboard_resolve_review` | `{reviewId, expectedReviewVersion, baseRevision, decision: 'reject'}` | `{ok: true, revision, reviewId}` |
 
 - **No entrance completes a task by itself.** A `done` status or 100% progress from `taskboard_add`
-  (nested items included) or `taskboard_update` is not written: the task gets a pending review
-  (`reviewRequested: [taskId]`), and the rest of the write is applied (an added task starts `todo`/0).
-  Only the board's owner confirms a review, in the UI (§4). The model can withdraw one (`reject`);
-  a model `confirm` is refused `self-review`. A review whose task changed since it was filed cannot
-  be confirmed (`stale`); reviews of a task that is gone or closed are dropped.
+  (nested items included) or `taskboard_update` is not written: the rest of the write is applied (an
+  added task starts at its other fields, default `todo`/0), the task gets a pending review
+  (`reviewRequested: [taskId]`) and becomes `awaiting_review`, all in one revision; the returned
+  `task` shows it. Only the board's owner confirms a review, in the UI (§4). The model can withdraw
+  one (`reject`: the task returns to its status and progress before); a model `confirm` is refused
+  `self-review`. A confirm of a review whose task is no longer awaiting review is `stale`.
+- **The agent cannot set or leave awaiting review.** `status: 'awaiting_review'` in an add or update is
+  refused `invalid-input` at that status's path. Any `taskboard_update` of a task that is
+  `awaiting_review` (title, note, status, progress, a second done) is refused `awaiting-review`
+  (field `id`) and changes nothing; only a reject reopens it. (`taskboard_add` does not check the
+  parent's status, as before, so subtasks can still be added under it.) A done or 100% for a task
+  that is closed or already awaiting review files nothing and writes nothing.
 - Codes: `no-session`, `invalid-input`, `not-found`, `limit-reached`, `stale`, `self-review`,
-  `board-unavailable`. Field paths as before (`tasks[0].subtasks[1].progress`, `depth`, …).
+  `awaiting-review`, `board-unavailable`. Field paths as before (`tasks[0].subtasks[1].progress`, `depth`, …).
 - The model cannot delete a task (it can set `dropped`); only the user deletes, in the UI.
 
 ## 3a. The prompt guide
@@ -101,15 +118,21 @@ registry still refuses arguments that are not a JSON object).
 One section in every agent's system prompt (name `fishball-taskboard`, order
 `DEPLOYMENT_PERSONA_PREFIX` + 2). The user asked for it (2026-11-22). Its text is `GUIDE_TEXT` in
 `src/guide.js`: keep the session's board current, split multi-part work, update progress in the same
-turn, done/100% files a review, and a `taskboard-continuation` message is not from the user.
+turn, done/100% files a review (the task is then `awaiting_review` until the user decides), and a
+`taskboard-continuation` message is not from the user.
 
 ## 4. The UI
 
 The **Task board** tab (kind `fishball-taskboard`) is session-scoped: it shows the board of the
 session it is mounted in (the slot's `sessionId`), and every request carries `?session=<id>`. The
 view and edit modes are unchanged (summary, open rows, condensed closed tasks, Completed group,
-memos; Edit/Save/Cancel with stale protection), plus an **Awaiting review** tag on a task with a
-pending review (`data-fishball-review`). A **Turn-end judge** screen (button on the board) holds the
+memos; Edit/Save/Cancel with stale protection). Each task row shows exactly one status chip
+(`data-fishball-status`); **Awaiting review** is that chip (its own violet tone, from DSH's
+`--dsw-alias-state-done-primary`, and a tinted card edge), never a second tag beside **In progress**.
+An awaiting task is open: a full row with its bar, counted as unfinished and in the summary. In Edit,
+the status list offers **Awaiting review** only to a task that already is; the owner may keep it there
+(its review stays) or move it on (its review is dropped). A save that sets it on any other task is
+refused 400 `invalid-input` at `tasks[i].status`. A **Turn-end judge** screen (button on the board) holds the
 switches, the model, the privacy note, the mode, the pause and Resume, the stall count, the
 continuation, the last judgment and the pending reviews with Confirm / Reject.
 
@@ -227,21 +250,22 @@ every judgment at max-tokens), so such a judgment costs more. Route: the provide
 the turn's final assistant message (default `follow`), or the user's pinned route; never another
 model. Content: the fixed protocol prompt and `{version: 1, turnKey, baseRevision, finalText,
 tasks}` with the **whole** task tree (closed and unrelated tasks and notes included, parents
-before children, a `pendingReview` flag). Not sent: memos, history, reasoning, tool output,
+before children; a task under review has status `awaiting_review`, there is no separate flag). Not sent: memos, history, reasoning, tool output,
 attachments, other sessions.
 
 **The response** must be one JSON object with exactly `{version, turnKey, baseRevision, patch,
 decision, reason, targetTaskId, continuationText}`, echoing version, key and revision. Checked
 locally (`src/judge-protocol.js`); anything else (a fence, prose, a duplicate key, an unknown or
-missing field, a stale revision, a row on an unknown or closed task or twice on one task, more than
+missing field, a stale revision, a row on an unknown, closed or `awaiting_review` task or twice on one task, more than
 20 rows, an `evidenceQuote` that is not an exact substring of the final text, a `progress` that the
 quote does not state as `N%`, a `noteAppend` outside the quote, a `receiptId` the host did not
-record for this turn, a target that is not actionable after the patch or is under review, a
+record for this turn, a target that is not actionable after the patch (awaiting review included) or that the patch sends to review, a
 continuation text other than the two whitelisted sentences, a stop with a target or text, a
 reason that does not belong to the decision) rejects the **whole** response: no write, no wake,
 no retry (`last.outcome: 'rejected'`).
 
-**Accepting** is one store commit: the patch rows (done/100% become reviews, `proposedBy: 'judge'`),
+**Accepting** is one store commit and at most one board revision: the patch rows (done/100% become
+reviews, `proposedBy: 'judge'`, their tasks `awaiting_review`),
 the progress count, the decision and the one continuation intent. `stop / wait-human` latches
 `wait-human`.
 
@@ -249,7 +273,8 @@ the progress count, the decision and the one continuation intent. `stop / wait-h
 resets only when a task actionable at the turn's start got a committed net forward move this turn
 (todo → in progress, or progress above its high-water mark; by this turn's own tool or this
 judgment's patch) **and** the turn has a successful call of a non-board tool (its own receipt,
-credited once). A title/note change, a review request, a new task or the user's edit never resets
+credited once). A title/note change, a review request (to `awaiting_review`), a reject back to the
+earlier state, a new task or the user's edit never resets
 it. The third count in a row latches `stall` even if the decision was continue. No total cap.
 
 **The continuation.** An accepted continue, when the session is idle with nothing queued, sends one
@@ -304,6 +329,16 @@ lists what is missing.
 - **Migration.** The old global board (domain `fishball_taskboard`, v1 board or v2 `{board, auto}`)
   is imported once into the session named by core's record `<home>/fishball/chat.json`, only when
   that session's durable log is read cold and names the same id, and only into an empty board.
-  Pending old reviews become reviews (`proposedBy: 'legacy'`); old automation settings are not
+  Pending old reviews become reviews (`proposedBy: 'legacy'`), their tasks `awaiting_review`; old automation settings are not
   carried over. Otherwise nothing is imported and the old data is left untouched (`legacy.state:
   'quarantined'` with the reason). The old domain is never written.
+- **Awaiting-review migration** (2026-11-29). At every start, before the tools and routes read a row,
+  each stored row with a review filed before `awaiting_review` existed (no `before` record) moves
+  that review's task to `awaiting_review`, keeping its status and progress at that time for a
+  reject. A review the old rules could no longer confirm is dropped instead: its task is gone or
+  closed, or changed since the review was filed (its old `snapshot` differs). A row where a task
+  moved gets one revision; a converted review is never converted again.
+- **One-way upgrade.** The storage domain stays v1: the new status is new data in the same shape. A
+  build from before this change refuses a row holding an `awaiting_review` task (its read check
+  knows only the old statuses), so going back needs the owner to resolve those reviews first. A
+  domain version bump would not help: an older build would then refuse to open the whole domain.

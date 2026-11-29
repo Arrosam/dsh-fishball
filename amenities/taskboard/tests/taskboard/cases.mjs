@@ -16,10 +16,10 @@ import path from 'node:path'
 import { DSH_VERSION, VERSIONS_DIR } from 'fishball-test-helpers/dsh'
 import { importBound } from 'fishball-test-helpers/bind'
 import {
-  BOARD_KEYS, CODE, CREATED_KEYS, ENCODED, FAKE_CORE, FIELD, FIXTURE, ID, JUDGE_VIEW, LIMIT, MEMO_KEYS, NOT_A_STATUS, NOTICE, READ_KEYS, REVIEW,
-  REVISION, ROUTE, SAVE_KEYS, SESSION_ID, STATUS, STATUSES, SUBJECT, TAKEOVER, TASK_DEFAULT, TASK_KEYS, TOOL, TOOLS, UNFINISHED, UNKNOWN_KEY, WAIT,
+  AGENT_WRITTEN, AWAITING_MENTION, BOARD_KEYS, CODE, CREATED_KEYS, ENCODED, FAKE_CORE, FIELD, FIXTURE, ID, JUDGE_VIEW, LIMIT, MEMO_KEYS, NOT_A_STATUS, NOTICE, READ_KEYS, REVIEW,
+  REVISION, ROUTE, SAVE_KEYS, SESSION_ID, STATUS, SUBJECT, TAKEOVER, TASK_DEFAULT, TASK_KEYS, TOOL, TOOLS, UNFINISHED, UNKNOWN_KEY, WAIT,
 } from './constants.mjs'
-import { assertReview, byTitle, json, pick, refused, row, sortedKeys, text, unchanged } from './oracle.mjs'
+import { assertAwaiting, assertInvariant, assertReview, byId, byTitle, json, pick, refused, refusedAwaiting, row, sortedKeys, text, unchanged } from './oracle.mjs'
 import { newMemo, newTask, postMemo, postTask, sharedWorld } from './world.mjs'
 
 const world = sharedWorld('tb-board', { core: true })
@@ -104,7 +104,7 @@ function registerToolCases() {
     const s = await tb.session()
     assert.deepEqual(await tb.call('visibleTools', { sessionId: s, names: TOOLS }), Object.fromEntries(TOOLS.map((n) => [n, true])))
   })
-  for (const status of STATUSES.filter((x) => x !== STATUS.done)) {
+  for (const status of AGENT_WRITTEN) {
     row('TB-EP-02', status, 'taskboard_update to ' + status + ' is written; unfinished counts it ' + (UNFINISHED.includes(status) ? 'in' : 'out'), async () => {
       const tb = await world()
       const s = await tb.session()
@@ -114,12 +114,24 @@ function registerToolCases() {
       assert.equal((await tb.ok(s, TOOL.read, {})).unfinished, UNFINISHED.includes(status) ? 1 : 0)
     })
   }
-  row('TB-EP-02', 'invalid', 'a status the board does not name is refused (update: status; add: tasks[0].status); nothing changes', async () => {
+  // AR 5: a status the board does not name, and awaiting_review (never the agent's to set), are refused alike.
+  for (const [label, status] of [['a status the board does not name', NOT_A_STATUS], ['awaiting_review (AR 5: only filing a review sets it)', STATUS.awaitingReview]]) {
+    row('TB-EP-02', status === NOT_A_STATUS ? 'invalid' : status, label + ' is refused invalid-input (update: status; add: tasks[0].status; nested: tasks[0].subtasks[0].status; under a parentId: tasks[0].status); nothing changes', async () => {
+      const tb = await world()
+      const s = await seeded(tb)
+      const id = (await tb.board(s)).tasks[0].id
+      refused(await unchanged(tb, s, () => tb.tool(s, TOOL.update, { id, status })), CODE.invalidInput, FIELD.status)
+      refused(await unchanged(tb, s, () => tb.tool(s, TOOL.add, { tasks: [{ title: FIXTURE.title(1), status }] })), CODE.invalidInput, FIELD.nested([0], FIELD.status))
+      refused(await unchanged(tb, s, () => tb.tool(s, TOOL.add, { tasks: [{ title: FIXTURE.title(1), subtasks: [{ title: FIXTURE.title(2), status }] }] })), CODE.invalidInput, FIELD.nested([0, 0], FIELD.status))
+      refused(await unchanged(tb, s, () => tb.tool(s, TOOL.add, { tasks: [{ title: FIXTURE.title(1), status }], parentId: id })), CODE.invalidInput, FIELD.nested([0], FIELD.status))
+    })
+  }
+  row('TB-AR-EP-01', 'descriptions', 'taskboard_read, _add, _update and _resolve_review each describe awaiting_review; read names it among the unfinished', async () => {
     const tb = await world()
-    const s = await seeded(tb)
-    const id = (await tb.board(s)).tasks[0].id
-    refused(await unchanged(tb, s, () => tb.tool(s, TOOL.update, { id, status: NOT_A_STATUS })), CODE.invalidInput, FIELD.status)
-    refused(await unchanged(tb, s, () => tb.tool(s, TOOL.add, { tasks: [{ title: FIXTURE.title(1), status: NOT_A_STATUS }] })), CODE.invalidInput, FIELD.nested([0], FIELD.status))
+    const s = await tb.session()
+    const descriptions = await tb.call('toolDescriptions', { sessionId: s, names: [TOOL.read, TOOL.add, TOOL.update, TOOL.resolveReview] })
+    for (const [name, description] of Object.entries(descriptions)) assert.match(String(description), AWAITING_MENTION, name + ': ' + description)
+    for (const status of UNFINISHED) assert.ok(String(descriptions[TOOL.read]).includes(status), 'taskboard_read names ' + status + ' as unfinished: ' + descriptions[TOOL.read])
   })
   const unknownRows = [
     [1, 'taskboard_update', (tb, s, id) => tb.tool(s, TOOL.update, { id, title: FIXTURE.renamed, [UNKNOWN_KEY]: FIXTURE.ascii }), UNKNOWN_KEY],
@@ -281,12 +293,12 @@ function registerEncodedTasks() {
     assert.equal(out.ok, true)
     assert.deepEqual(out.created, [[FIXTURE.goal, null], [FIXTURE.flights, FIXTURE.goal], [FIXTURE.title(3), FIXTURE.flights], [FIXTURE.hotel, FIXTURE.goal]])
   })
-  row('TB-EP-13', 'done item', 'a done item inside the encoded string still becomes a review (proposedBy tool); the task is created todo/0', async () => {
+  row('TB-EP-13', 'done item', 'a done item inside the encoded string still becomes a review (proposedBy tool); the task is created awaiting_review at progress 0 (AR 2)', async () => {
     const tb = await world()
     const out = await same(tb, [{ title: FIXTURE.goal, subtasks: [{ title: FIXTURE.flights, status: STATUS.done }] }])
     assert.deepEqual(out.reviewRequested, [FIXTURE.flights])
     assert.deepEqual(out.reviews, [[FIXTURE.flights, REVIEW.by.tool, { status: STATUS.done }]])
-    assert.deepEqual(out.tasks.find((t) => t[0] === FIXTURE.flights).slice(2, 4), [TASK_DEFAULT.status, TASK_DEFAULT.progress])
+    assert.deepEqual(out.tasks.find((t) => t[0] === FIXTURE.flights).slice(2, 4), [STATUS.awaitingReview, TASK_DEFAULT.progress])
   })
   row('TB-EP-13', 'with parentId', 'a string encoding an array under a parentId: added under that parent, as the array', async () => {
     const tb = await world()
@@ -353,7 +365,7 @@ function registerEncodedTasks() {
       refused(await unchanged(tb, s, () => tb.tool(s, TOOL.add, { tasks: [{ title: FIXTURE.title(1), progress: value }] })), CODE.invalidInput, FIELD.nested([0], FIELD.progress))
     })
   }
-  row('TB-EP-13', 'progress "100"', 'progress as the string "100" still becomes a completion review (update keeps the old progress; add creates todo/0)', async () => {
+  row('TB-EP-13', 'progress "100"', 'progress as the string "100" still becomes a completion review (AR 2: awaiting_review; update keeps the old progress; add starts at 0)', async () => {
     const tb = await world()
     const s = await seeded(tb)
     const task = (await tb.board(s)).tasks[1]
@@ -362,10 +374,8 @@ function registerEncodedTasks() {
     const added = await tb.ok(s, TOOL.add, { tasks: JSON.stringify([{ title: FIXTURE.title(1), progress: ENCODED.progress.full }]) })
     assert.deepEqual(added.reviewRequested, [added.created[0].id])
     const board = await tb.board(s)
-    assert.equal(board.tasks.find((t) => t.id === task.id).progress, task.progress)
-    assert.equal(board.tasks.find((t) => t.id === added.created[0].id).progress, TASK_DEFAULT.progress)
-    assertReview(board.reviews, task.id, REVIEW.by.tool, { progress: LIMIT.progress.max })
-    assertReview(board.reviews, added.created[0].id, REVIEW.by.tool, { progress: LIMIT.progress.max })
+    assertAwaiting(board, task.id, REVIEW.by.tool, { progress: LIMIT.progress.max }, task.progress)
+    assertAwaiting(board, added.created[0].id, REVIEW.by.tool, { progress: LIMIT.progress.max }, TASK_DEFAULT.progress)
   })
   // delete: a string encoding a boolean is that boolean.
   row('TB-EP-13', 'delete "true"', 'taskboard_memo with delete as the string "true": the memo is deleted', async () => {
@@ -531,147 +541,262 @@ function registerLimitCases() {
   })
 }
 
-// ================================================================================ completion reviews (SPEC 3)
+// ================================================================================ completion reviews (SPEC 3, AR 2–5, 7, 8)
+/**
+ * AR (the awaiting-review change): filing a completion review moves its task to awaiting_review in the
+ * same commit, progress left as it was; only the owner's confirm makes it done; a reject or withdraw
+ * returns it to the status and progress it had right before filing (revision + 1). A review exists
+ * exactly when its task is awaiting_review (checked after every step).
+ */
 function registerReviewCases() {
+  /** The task the review rows file on: in_progress at a mid progress, so "left as it was" is observable. */
+  const BEFORE = Object.freeze({ status: STATUS.inProgress, progress: FIXTURE.progressMid })
   const suggestions = [
     ['status done', { status: STATUS.done }, { status: STATUS.done }],
     ['progress 100', { progress: LIMIT.progress.max }, { progress: LIMIT.progress.max }],
     ['status done and progress 100', { status: STATUS.done, progress: LIMIT.progress.max }, { status: STATUS.done, progress: LIMIT.progress.max }],
   ]
+  /** A seeded session whose second task is BEFORE, with that task. */
+  async function working(tb, before = BEFORE) {
+    const s = await seeded(tb)
+    const id = (await tb.board(s)).tasks[1].id
+    await tb.ok(s, TOOL.update, { id, ...before })
+    return { s, task: byId(await tb.board(s), id) }
+  }
   for (const [label, fields, suggestion] of suggestions) {
-    row('TB-REV-DT-01', 'update ' + label, 'taskboard_update with ' + label + ' and a note: the note is written, the completion is not; reviewRequested [id]; one pending review proposedBy tool', async () => {
+    row('TB-REV-DT-01', 'update ' + label, 'taskboard_update with ' + label + ' and a note on an in_progress 30% task: one commit (revision + 1); the note is written; the task is awaiting_review at 30%; reviewRequested [id]; the returned task shows awaiting_review; one review proposedBy tool', async () => {
       const tb = await world()
-      const s = await seeded(tb)
-      const task = (await tb.board(s)).tasks[1]
+      const { s, task } = await working(tb)
+      const before = await tb.board(s)
       const result = await tb.ok(s, TOOL.update, { id: task.id, note: FIXTURE.note, ...fields })
       assert.deepEqual(result.reviewRequested, [task.id])
-      const after = (await tb.board(s)).tasks.find((t) => t.id === task.id)
-      assert.deepEqual(pick(after, ['status', 'progress', 'note']), { status: task.status, progress: task.progress, note: FIXTURE.note })
+      const after = await tb.board(s)
+      assert.deepEqual([result.revision, after.revision], [before.revision + REVISION.step, before.revision + REVISION.step], 'one revision bump, and the result names it')
+      assert.deepEqual(pick(result.task, ['id', 'status', 'progress', 'note']), { id: task.id, status: STATUS.awaitingReview, progress: task.progress, note: FIXTURE.note })
+      assert.equal(byId(after, task.id).note, FIXTURE.note)
+      assertAwaiting(after, task.id, REVIEW.by.tool, suggestion, task.progress)
+      assertInvariant(after)
       const read = await tb.ok(s, TOOL.read, {})
-      assertReview(read.reviews, task.id, REVIEW.by.tool, suggestion)
-      assert.deepEqual((await tb.board(s)).reviews, read.reviews, 'GET board lists the same reviews')
+      assert.deepEqual(read.reviews, after.reviews, 'taskboard_read lists the same reviews')
+      assert.equal(read.tasks.find((t) => t.id === task.id).status, STATUS.awaitingReview)
     })
-    row('TB-REV-DT-01', 'add ' + label, 'taskboard_add with ' + label + ': the task is created todo/0 with its title and note, and a review is filed', async () => {
+    row('TB-REV-DT-01', 'add ' + label, 'taskboard_add with ' + label + ': one commit; the task is created with its title and note, awaiting_review at progress 0 (its non-completion default), and a review is filed', async () => {
       const tb = await world()
       const s = await tb.session()
       const result = await tb.ok(s, TOOL.add, { tasks: [{ title: FIXTURE.goal, note: FIXTURE.note, ...fields }] })
       const [created] = result.created
       assert.deepEqual(result.reviewRequested, [created.id])
-      const task = (await tb.board(s)).tasks[0]
-      assert.deepEqual(pick(task, ['title', 'note', 'status', 'progress']), { title: FIXTURE.goal, note: FIXTURE.note, status: TASK_DEFAULT.status, progress: TASK_DEFAULT.progress })
-      assertReview((await tb.board(s)).reviews, created.id, REVIEW.by.tool, suggestion)
+      const board = await tb.board(s)
+      assert.deepEqual([result.revision, board.revision], [REVISION.initial + REVISION.step, REVISION.initial + REVISION.step])
+      assert.deepEqual(pick(board.tasks[0], ['title', 'note']), { title: FIXTURE.goal, note: FIXTURE.note })
+      assertAwaiting(board, created.id, REVIEW.by.tool, suggestion, TASK_DEFAULT.progress)
+      assertInvariant(board)
     })
   }
-  row('TB-REV-DT-01', 'nested', 'a nested subtask added done: only that subtask gets a review; its parent is written as given', async () => {
+  row('TB-REV-DT-01', 'add done at a progress', 'taskboard_add {status: done, progress 30}: the task starts at its non-completion fields (progress 30) and is awaiting_review', async () => {
+    const tb = await world()
+    const s = await tb.session()
+    const [created] = (await tb.ok(s, TOOL.add, { tasks: [{ title: FIXTURE.goal, status: STATUS.done, progress: FIXTURE.progressMid }] })).created
+    const board = await tb.board(s)
+    assert.deepEqual(pick(byId(board, created.id), ['status', 'progress']), { status: STATUS.awaitingReview, progress: FIXTURE.progressMid })
+    assertInvariant(board)
+  })
+  row('TB-REV-DT-01', 'nested', 'a nested subtask added done: only that subtask is awaiting_review with a review; its parent is written as given', async () => {
     const tb = await world()
     const s = await tb.session()
     const result = await tb.ok(s, TOOL.add, { tasks: [{ title: FIXTURE.goal, status: STATUS.inProgress, subtasks: [{ title: FIXTURE.flights, status: STATUS.done }] }] })
     const [goal, flights] = result.created
     assert.deepEqual(result.reviewRequested, [flights.id])
     const board = await tb.board(s)
-    assert.deepEqual(board.tasks.map((t) => [t.title, t.status]), [[FIXTURE.goal, STATUS.inProgress], [FIXTURE.flights, STATUS.todo]])
+    assert.deepEqual(board.tasks.map((t) => [t.title, t.status]), [[FIXTURE.goal, STATUS.inProgress], [FIXTURE.flights, STATUS.awaitingReview]])
     assert.equal(board.reviews.length, 1)
-    assertReview(board.reviews, flights.id, REVIEW.by.tool, { status: STATUS.done })
-    assert.equal(board.tasks.find((t) => t.id === goal.id).status, STATUS.inProgress)
+    assertAwaiting(board, flights.id, REVIEW.by.tool, { status: STATUS.done }, TASK_DEFAULT.progress)
+    assert.equal(byId(board, goal.id).status, STATUS.inProgress)
   })
-  row('TB-REV-BVA-01', 1, 'progress 99 is written with no review; 100 files a review and keeps 99', async () => {
+  row('TB-REV-BVA-01', 1, 'progress 99 is written with no review; 100 makes the task awaiting_review and keeps 99', async () => {
     const tb = await world()
     const s = await seeded(tb)
     const id = (await tb.board(s)).tasks[0].id
     const at99 = await tb.ok(s, TOOL.update, { id, progress: LIMIT.progress.max - 1 })
     assert.ok(!at99.reviewRequested?.length, 'no review at 99: ' + json(at99))
+    assert.equal(at99.task.status, TASK_DEFAULT.status, 'no awaiting_review at 99')
     assert.equal((await tb.board(s)).reviews.length, 0)
     await tb.ok(s, TOOL.update, { id, progress: LIMIT.progress.max })
-    const board = await tb.board(s)
-    assert.equal(board.tasks[0].progress, LIMIT.progress.max - 1)
-    assert.equal(board.reviews.length, 1)
+    assertAwaiting(await tb.board(s), id, REVIEW.by.tool, { progress: LIMIT.progress.max }, LIMIT.progress.max - 1)
   })
-  async function reviewed(tb) {
-    const s = await seeded(tb)
-    const task = (await tb.board(s)).tasks[1]
-    await tb.ok(s, TOOL.update, { id: task.id, status: STATUS.done })
+  row('TB-AR-EP-02', 'unfinished', 'an awaiting_review task is unfinished: taskboard_read and GET board count it; after the owner confirms it is not', async () => {
+    const tb = await world()
+    const s = await tb.session()
+    const [created] = (await tb.ok(s, TOOL.add, { tasks: [{ title: FIXTURE.goal, status: STATUS.done }] })).created
+    assert.deepEqual([(await tb.ok(s, TOOL.read, {})).unfinished, (await tb.board(s)).unfinished], [1, 1])
+    const board = await tb.board(s)
+    assert.equal((await tb.review(s, resolveArgs(board.reviews[0], board, REVIEW.decision.confirm))).status, ROUTE.status.ok)
+    assert.equal(byId(await tb.board(s), created.id).status, STATUS.done)
+    assert.deepEqual([(await tb.ok(s, TOOL.read, {})).unfinished, (await tb.board(s)).unfinished], [0, 0])
+  })
+  /** A task filed for review from `before` (taskboard_update with `fields`): the session, the task as it was, the board and its review. */
+  async function reviewed(tb, before = BEFORE, fields = { status: STATUS.done }) {
+    const { s, task } = await working(tb, before)
+    await tb.ok(s, TOOL.update, { id: task.id, ...fields })
     const board = await tb.board(s)
     return { s, task, board, review: board.reviews[0] }
   }
   const resolveArgs = (review, board, decision) => ({ reviewId: review.reviewId, expectedReviewVersion: review.reviewVersion, baseRevision: board.revision, decision })
-  row('TB-REV-DT-02', 'model confirm', 'taskboard_resolve_review confirm by the model is refused self-review; the review stays and the task is not done', async () => {
+
+  // ---- AR 5: an awaiting_review task is not the agent's to change
+  const lockedUpdates = [
+    ['title', { title: FIXTURE.renamed }], ['note', { note: FIXTURE.note }], ['progress + 1', { progress: FIXTURE.progressMid + 1 }],
+    ['status in_progress', { status: STATUS.inProgress }], ['status todo', { status: STATUS.todo }], ['status blocked', { status: STATUS.blocked }], ['status dropped', { status: STATUS.dropped }],
+    ['status done again', { status: STATUS.done }], ['progress 100 again', { progress: LIMIT.progress.max }], ['its own fields unchanged (status/progress as they are)', { progress: FIXTURE.progressMid }],
+  ]
+  for (const [label, fields] of lockedUpdates) {
+    row('TB-AR-DT-01', label, 'taskboard_update of an awaiting_review task (' + label + '): refused awaiting-review, field id; nothing changes, the review stays', async () => {
+      const tb = await world()
+      const { s, task } = await reviewed(tb)
+      refusedAwaiting(await unchanged(tb, s, () => tb.tool(s, TOOL.update, { id: task.id, ...fields })))
+      assertInvariant(await tb.board(s))
+    })
+  }
+  row('TB-AR-DT-01', 'subtask', 'taskboard_add of a subtask under an awaiting_review task is allowed; the parent stays awaiting_review with its review', async () => {
+    const tb = await world()
+    const { s, task, review } = await reviewed(tb)
+    const [child] = await tb.add(s, [{ title: FIXTURE.title(1) }], task.id)
+    const board = await tb.board(s)
+    assert.equal(child.parentId, task.id)
+    assert.equal(byId(board, child.id).status, TASK_DEFAULT.status)
+    assert.equal(assertAwaiting(board, task.id, REVIEW.by.tool, { status: STATUS.done }, task.progress).reviewId, review.reviewId)
+  })
+
+  // ---- AR 3, 4: resolving
+  row('TB-REV-DT-02', 'model confirm', 'taskboard_resolve_review confirm by the model is refused self-review; nothing changes, the task stays awaiting_review', async () => {
     const tb = await world()
     const { s, task, board, review } = await reviewed(tb)
     refused(await unchanged(tb, s, () => tb.tool(s, TOOL.resolveReview, resolveArgs(review, board, REVIEW.decision.confirm))), CODE.selfReview)
-    assert.notEqual((await tb.board(s)).tasks.find((t) => t.id === task.id).status, STATUS.done)
+    assert.equal(byId(await tb.board(s), task.id).status, STATUS.awaitingReview)
   })
-  row('TB-REV-DT-02', 'model reject', 'taskboard_resolve_review reject withdraws the review; the task is unchanged', async () => {
-    const tb = await world()
-    const { s, task, board, review } = await reviewed(tb)
-    const result = await tb.ok(s, TOOL.resolveReview, resolveArgs(review, board, REVIEW.decision.reject))
-    assert.equal(result.reviewId, review.reviewId)
-    const after = await tb.board(s)
-    assert.deepEqual(after.reviews, [])
-    assert.deepEqual(after.tasks.find((t) => t.id === task.id), board.tasks.find((t) => t.id === task.id))
-  })
-  row('TB-REV-DT-02', 'owner confirm', 'POST review confirm by the owner applies the suggestion (done) and clears the review', async () => {
-    const tb = await world()
-    const { s, task, board, review } = await reviewed(tb)
-    const r = await tb.review(s, resolveArgs(review, board, REVIEW.decision.confirm))
-    assert.equal(r.status, ROUTE.status.ok, r.text)
-    const after = await tb.board(s)
-    assert.equal(after.tasks.find((t) => t.id === task.id).status, STATUS.done)
-    assert.deepEqual(after.reviews, [])
-    assert.equal(after.revision, board.revision + REVISION.step)
-  })
-  row('TB-REV-DT-02', 'owner reject', 'POST review reject by the owner clears the review and leaves the task', async () => {
-    const tb = await world()
-    const { s, task, board, review } = await reviewed(tb)
-    assert.equal((await tb.review(s, resolveArgs(review, board, REVIEW.decision.reject))).status, ROUTE.status.ok)
-    const after = await tb.board(s)
-    assert.deepEqual(after.reviews, [])
-    assert.equal(after.tasks.find((t) => t.id === task.id).status, task.status)
-  })
-  row('TB-REV-ST-01', 'moved board', 'POST review confirm with an old baseRevision (another task changed) is 409 stale; nothing applied', async () => {
-    const tb = await world()
-    const { s, board, review } = await reviewed(tb)
-    await tb.ok(s, TOOL.update, { id: board.tasks[2].id, status: STATUS.blocked })
-    const r = await unchanged(tb, s, () => tb.review(s, resolveArgs(review, board, REVIEW.decision.confirm)))
-    assert.equal(r.status, ROUTE.status.conflict, r.text)
-    assert.equal(r.json?.code, CODE.stale)
-  })
-  // A model-filed review is stale once its task changed in ANY field since filing (one row per field).
-  const changes = [
-    ['note', (task) => ({ note: FIXTURE.note })],
-    ['title', (task) => ({ title: FIXTURE.renamed })],
-    ['progress', (task) => ({ progress: task.progress + 1 })],
-    ['status (still open)', () => ({ status: STATUS.blocked })],
+  // Reject returns the task to exactly where it was before filing, for every open status it may have had.
+  const priors = [
+    ['in_progress 30%', BEFORE], ['todo 0%', { status: STATUS.todo, progress: TASK_DEFAULT.progress }], ['blocked 80%', { status: STATUS.blocked, progress: FIXTURE.progressLate }],
   ]
-  for (const [field, change] of changes) {
-    row('TB-REV-ST-01', 'task changed: ' + field, 'the reviewed task\'s ' + field + ' changed since filing: confirm with the current baseRevision is 409 stale; nothing applied', async () => {
+  const rejecters = [
+    ['the agent (taskboard_resolve_review)', async (tb, s, args) => { const r = await tb.ok(s, TOOL.resolveReview, args); assert.equal(r.reviewId, args.reviewId); return r.revision }],
+    ['the owner (POST review)', async (tb, s, args) => { const r = await tb.review(s, args); assert.equal(r.status, ROUTE.status.ok, r.text); return r.json?.revision }],
+  ]
+  for (const [priorLabel, prior] of priors) {
+    for (const [who, reject] of rejecters) {
+      row('TB-REV-ST-02', who + ' from ' + priorLabel, 'a reject by ' + who + ' of a review filed from ' + priorLabel + ': the review is removed and the task is ' + priorLabel + ' again; revision + 1', async () => {
+        const tb = await world()
+        const { s, task, board, review } = await reviewed(tb, prior)
+        const revision = await reject(tb, s, resolveArgs(review, board, REVIEW.decision.reject))
+        const after = await tb.board(s)
+        assert.deepEqual(after.reviews, [])
+        assert.deepEqual(pick(byId(after, task.id), ['status', 'progress', 'title', 'note']), pick(task, ['status', 'progress', 'title', 'note']))
+        assert.equal(after.revision, board.revision + REVISION.step)
+        if (revision !== undefined) assert.equal(revision, after.revision, 'the answer names the new revision')
+        assertInvariant(after)
+      })
+    }
+  }
+  row('TB-REV-ST-02', 'added', 'a reject of a review filed by taskboard_add returns the task to its non-completion fields (todo 0%)', async () => {
+    const tb = await world()
+    const s = await tb.session()
+    const [created] = (await tb.ok(s, TOOL.add, { tasks: [{ title: FIXTURE.goal, status: STATUS.done }] })).created
+    const board = await tb.board(s)
+    await tb.ok(s, TOOL.resolveReview, resolveArgs(board.reviews[0], board, REVIEW.decision.reject))
+    const after = await tb.board(s)
+    assert.deepEqual(pick(byId(after, created.id), ['status', 'progress']), { status: TASK_DEFAULT.status, progress: TASK_DEFAULT.progress })
+    assert.deepEqual(after.reviews, [])
+  })
+  row('TB-REV-ST-02', 'after a reject', 'after a reject the agent may update the task again and file a new review', async () => {
+    const tb = await world()
+    const { s, task, board, review } = await reviewed(tb)
+    await tb.ok(s, TOOL.resolveReview, resolveArgs(review, board, REVIEW.decision.reject))
+    assert.equal((await tb.ok(s, TOOL.update, { id: task.id, progress: FIXTURE.progressLate })).task.progress, FIXTURE.progressLate)
+    await tb.ok(s, TOOL.update, { id: task.id, status: STATUS.done })
+    assertAwaiting(await tb.board(s), task.id, REVIEW.by.tool, { status: STATUS.done }, FIXTURE.progressLate)
+  })
+  // Confirm: done; progress 100 only when the suggestion had progress 100.
+  for (const [label, fields, progress] of [['status done', { status: STATUS.done }, FIXTURE.progressMid], ['progress 100', { progress: LIMIT.progress.max }, LIMIT.progress.max], ['status done and progress 100', { status: STATUS.done, progress: LIMIT.progress.max }, LIMIT.progress.max]]) {
+    row('TB-REV-DT-02', 'owner confirm ' + label, 'POST review confirm by the owner of a review suggesting ' + label + ' (filed at 30%): the task is done at ' + progress + '%; the review is cleared; revision + 1', async () => {
       const tb = await world()
-      const { s, task, review } = await reviewed(tb)
-      await tb.ok(s, TOOL.update, { id: task.id, ...change(task) })
-      const current = await tb.board(s)
-      // DOC §3: only a task that is gone or closed drops its review; an edit keeps it, unconfirmable.
-      assert.equal(current.reviews.length, 1, 'the review is still listed: ' + json(current.reviews))
-      const r = await unchanged(tb, s, () => tb.review(s, resolveArgs(review, current, REVIEW.decision.confirm)))
+      const { s, task, board, review } = await reviewed(tb, BEFORE, fields)
+      const r = await tb.review(s, resolveArgs(review, board, REVIEW.decision.confirm))
+      assert.equal(r.status, ROUTE.status.ok, r.text)
+      const after = await tb.board(s)
+      assert.deepEqual(pick(byId(after, task.id), ['status', 'progress']), { status: STATUS.done, progress })
+      assert.deepEqual(after.reviews, [])
+      assert.equal(after.revision, board.revision + REVISION.step)
+    })
+  }
+  // AR 3: confirm is refused 409 stale (nothing applied) on a wrong reviewVersion or baseRevision.
+  const staleRows = [
+    ['an old baseRevision (another task changed)', async (tb, s, board) => { await tb.ok(s, TOOL.update, { id: board.tasks[2].id, status: STATUS.blocked }) }, (review, board) => resolveArgs(review, board, REVIEW.decision.confirm)],
+    ['baseRevision + 1', async () => {}, (review, board) => ({ ...resolveArgs(review, board, REVIEW.decision.confirm), baseRevision: board.revision + REVISION.step })],
+    ['reviewVersion + 1', async () => {}, (review, board) => ({ ...resolveArgs(review, board, REVIEW.decision.confirm), expectedReviewVersion: review.reviewVersion + 1 })],
+  ]
+  for (const [label, between, args] of staleRows) {
+    row('TB-REV-ST-01', label, 'POST review confirm with ' + label + ' is 409 stale; nothing applied, the task stays awaiting_review', async () => {
+      const tb = await world()
+      const { s, board, review } = await reviewed(tb)
+      await between(tb, s, board)
+      const r = await unchanged(tb, s, () => tb.review(s, args(review, board)))
       assert.equal(r.status, ROUTE.status.conflict, r.text)
       assert.equal(r.json?.code, CODE.stale)
     })
   }
-  // A user save that deletes or closes the reviewed task drops its pending review.
+  // AR 3 names "no longer awaiting_review" as stale; by AR 2's invariant that task's review is gone too, so the
+  // route may equally answer the unchanged unknown-review refusal (AR 11). Either way nothing is applied.
+  row('TB-REV-ST-01', 'no longer awaiting', 'the owner\'s save moved the task to in_progress (its review dropped): a confirm of that review with the current baseRevision is refused (409 stale or 404 not-found reviewId); nothing applied', async () => {
+    const tb = await world()
+    const { s, task, review } = await reviewed(tb)
+    await tb.userSave(s, (b) => ({ ...b, tasks: edited(b.tasks, task.id, { status: STATUS.inProgress }) }))
+    const current = await tb.board(s)
+    const r = await unchanged(tb, s, () => tb.review(s, resolveArgs(review, current, REVIEW.decision.confirm)))
+    const refusals = [[ROUTE.status.conflict, CODE.stale], [ROUTE.status.notFound, CODE.notFound]]
+    assert.ok(refusals.some(([status, code]) => r.status === status && r.json?.code === code), 'refused: ' + r.status + ' ' + r.text)
+    assert.equal(byId(current, task.id).status, STATUS.inProgress)
+  })
+  // AR 8: the owner's save of an awaiting_review task, and of awaiting_review on any other task.
   const saves = [
-    ['deletes the task', (b, id) => ({ ...b, tasks: b.tasks.filter((t) => t.id !== id) })],
-    ['closes it as dropped', (b, id) => ({ ...b, tasks: edited(b.tasks, id, { status: STATUS.dropped }) })],
-    ['closes it as done', (b, id) => ({ ...b, tasks: edited(b.tasks, id, { status: STATUS.done }) })],
-    ['changes another task only (control)', (b, id) => ({ ...b, tasks: b.tasks.map((t) => (t.id === id ? t : { ...t, note: FIXTURE.note })) })],
+    ['deletes the task', (b, id) => ({ ...b, tasks: b.tasks.filter((t) => t.id !== id) }), false, null],
+    ['moves it to dropped', (b, id) => ({ ...b, tasks: edited(b.tasks, id, { status: STATUS.dropped }) }), false, STATUS.dropped],
+    ['moves it to done', (b, id) => ({ ...b, tasks: edited(b.tasks, id, { status: STATUS.done }) }), false, STATUS.done],
+    ['moves it to in_progress', (b, id) => ({ ...b, tasks: edited(b.tasks, id, { status: STATUS.inProgress }) }), false, STATUS.inProgress],
+    ['moves it to todo', (b, id) => ({ ...b, tasks: edited(b.tasks, id, { status: STATUS.todo }) }), false, STATUS.todo],
+    ['moves it to blocked', (b, id) => ({ ...b, tasks: edited(b.tasks, id, { status: STATUS.blocked }) }), false, STATUS.blocked],
+    ['keeps it awaiting_review, title and note edited', (b, id) => ({ ...b, tasks: edited(b.tasks, id, { title: FIXTURE.renamed, note: FIXTURE.note }) }), true, STATUS.awaitingReview],
+    ['changes another task only (control)', (b, id) => ({ ...b, tasks: b.tasks.map((t) => (t.id === id ? t : { ...t, note: FIXTURE.note })) }), true, STATUS.awaitingReview],
   ]
-  for (const [label, edit] of saves) {
-    const drops = !label.includes('control')
-    row('TB-REV-DT-03', label, 'a user save that ' + label + ': the pending review is ' + (drops ? 'dropped' : 'kept'), async () => {
+  for (const [label, edit, kept, status] of saves) {
+    row('TB-REV-DT-03', label, 'an owner save that ' + label + ': saved; the review is ' + (kept ? 'kept and still confirmable' : 'dropped'), async () => {
       const tb = await world()
       const { s, task } = await reviewed(tb)
       const { response } = await tb.userSave(s, (b) => edit(b, task.id))
       assert.equal(response.status, ROUTE.status.ok, response.text)
       const after = await tb.board(s)
-      assert.equal(after.reviews.filter((r) => r.taskId === task.id).length, drops ? 0 : 1, json(after.reviews))
-      assert.equal((await tb.ok(s, TOOL.read, {})).reviews.length, drops ? 0 : 1, 'taskboard_read agrees')
+      assert.equal(byId(after, task.id)?.status ?? null, status)
+      assert.equal(after.reviews.filter((r) => r.taskId === task.id).length, kept ? 1 : 0, json(after.reviews))
+      assert.equal((await tb.ok(s, TOOL.read, {})).reviews.length, kept ? 1 : 0, 'taskboard_read agrees')
+      assertInvariant(after)
+      if (!kept) return
+      const r = await tb.review(s, resolveArgs(after.reviews[0], after, REVIEW.decision.confirm))
+      assert.equal(r.status, ROUTE.status.ok, 'still confirmable: ' + r.text)
+      assert.equal(byId(await tb.board(s), task.id).status, STATUS.done)
+    })
+  }
+  const promote = [
+    ['an existing todo task', (b) => { const index = b.tasks.findIndex((t) => t.status === STATUS.todo); return { index, body: { ...b, tasks: edited(b.tasks, b.tasks[index].id, { status: STATUS.awaitingReview }) } } }],
+    ['a new task', (b) => ({ index: b.tasks.length, body: { ...b, tasks: [...b.tasks, newTask(FIXTURE.title(1), { status: STATUS.awaitingReview })] } })],
+  ]
+  for (const [label, make] of promote) {
+    row('TB-AR-DT-02', label, 'an owner save setting awaiting_review on ' + label + ' (not awaiting before): 400 invalid-input, field tasks[<index>].status; nothing saved', async () => {
+      const tb = await world()
+      const { s } = await reviewed(tb)
+      const before = await tb.board(s)
+      const { index, body } = make({ baseRevision: before.revision, tasks: before.tasks.map(postTask), memos: before.memos.map(postMemo) })
+      const r = await unchanged(tb, s, () => tb.save(s, body))
+      assert.equal(r.status, ROUTE.status.badRequest, r.text)
+      refused(r.json, CODE.invalidInput, FIELD.item(FIELD.tasks, index, FIELD.status))
     })
   }
 }

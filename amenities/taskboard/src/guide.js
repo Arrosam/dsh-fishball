@@ -10,7 +10,7 @@ export const GUIDE_TEXT = [
   '**Task board.** This session has its own task board. Keep it up to date.',
   `- When the user gives you a new task, add it with ${TOOL.add} right away. Break multi-part work into subtasks.`,
   `- Whenever a task or subtask makes progress, update its status and progress with ${TOOL.update} right away, in the same turn.`,
-  `- Setting ${STATUS.done} or 100% files a completion review for the user; it is not completion. Never leave finished work in ${STATUS.todo} or ${STATUS.inProgress}.`,
+  `- Setting ${STATUS.done} or 100% files a completion review for the user; it is not completion. The task is then ${STATUS.awaitingReview} until the user confirms it (${STATUS.done}) or it is rejected (back to where it was). Never leave finished work in ${STATUS.todo} or ${STATUS.inProgress}.`,
   '- A message whose source is the task board continuation is not from the user: it names one task to work on next. Read the board, do that task, and end the turn with a reply that states what changed.',
 ].join('\n')
 

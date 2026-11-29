@@ -75,7 +75,8 @@ export const ops = ({ ctx, model, world }) => {
       const user = textOf((options.messages ?? []).filter((m) => m.role === EXT.userRole).at(-1)?.content)
       let input = null
       try { input = JSON.parse(user) } catch { /* recorded raw */ }
-      model.judge.calls.push({ input, raw: input === null ? user.slice(0, EXT.rawChars) : null, model: options.model ?? null, provider: options.provider ?? null, tools: (options.tools ?? []).length, maxTokens: options.maxTokens ?? null, reasoningEffort: options.reasoningEffort ?? null, at: Date.now() })
+      const system = [options.system ?? '', ...(options.messages ?? []).filter((m) => m.role === EXT.systemRole).map((m) => textOf(m.content))].join('\n')
+      model.judge.calls.push({ input, raw: input === null ? user.slice(0, EXT.rawChars) : null, system, model: options.model ?? null, provider: options.provider ?? null, tools: (options.tools ?? []).length, maxTokens: options.maxTokens ?? null, reasoningEffort: options.reasoningEffort ?? null, at: Date.now() })
       if (input === null || typeof input.finalText !== 'string') return [{ text: EXT.unparsableAnswer }]
       const race = model.judge.onJudge
       if (race && input.finalText.includes(race.needle)) { model.judge.onJudge = undefined; race.fn() }
@@ -163,6 +164,8 @@ export const ops = ({ ctx, model, world }) => {
         return { value: await definition.execute(args, { callId, rootCallId: callId, name, arguments: args, agent, signal: new AbortController().signal }) }
       } catch (error) { return { threw: world.errorInfo(error) } }
     },
+    /** Each named tool's description as DSH resolves it in the session's agent scope (null when not visible). */
+    async toolDescriptions({ sessionId, names }) { const agent = await agentOf(sessionId); return Object.fromEntries(names.map((n) => [n, ctx.tools.get(n, agent)?.description ?? null])) },
     async visibleTools({ sessionId, names }) { const agent = await agentOf(sessionId); return Object.fromEntries(names.map((n) => [n, ctx.tools.get(n, agent) !== undefined])) },
     async promptSections({ sessionId, name }) {
       const agent = await agentOf(sessionId)

@@ -31,7 +31,7 @@ import {
   CONTINUATION_SOURCE, DECISION, INTENT, JUDGE_LIMIT, PAUSE, RECEIPT, ROUTE_FOLLOW, WHY,
 } from './judge-constants.js'
 import { STORE } from './constants.js'
-import { isActionable } from './board.js'
+import { isActionable, withRevision } from './board.js'
 
 const aborted = (signal) => new Promise((resolve) => signal.addEventListener('abort', resolve, { once: true }))
 import { judgeInput, parseResponse, validateResponse } from './judge-protocol.js'
@@ -200,9 +200,8 @@ export function createAutomation({ ctx, store, model, gates, waitsElsewhere = ()
       const mine = reserved.receipts.at(-1)
       if (mine?.turnKey !== turnKey || mine.state !== RECEIPT.reserved) return
       const base = reserved.board
-      const reviews = reserved.reviews
       let send
-      try { send = await model.prepare(route, judgeInput({ turnKey, board: base, finalText: turn.finalText, reviews }), lifetime.signal) }
+      try { send = await model.prepare(route, judgeInput({ turnKey, board: base, finalText: turn.finalText }), lifetime.signal) }
       catch (error) { return settle(agent, turnKey, { outcome: RECEIPT.skipped, reason: error?.code ?? WHY.modelUnavailable, route }) }
       // The commit point of sending (goal-continuation.md 三个提交点): re-checked synchronously right
       // before the bytes leave; a human message, a switch or a route change since then wins.
@@ -222,7 +221,7 @@ export function createAutomation({ ctx, store, model, gates, waitsElsewhere = ()
       if (!stillPermitted(agent, granted)) return settle(agent, turnKey, { outcome: RECEIPT.rejected, reason: WHY.superseded, route })
       let plan
       try {
-        plan = validateResponse(parseResponse(text), { turnKey, board: base, finalText: turn.finalText, reviews, receipts: new Map(turn.receipts.map((id) => [id, id])) })
+        plan = validateResponse(parseResponse(text), { turnKey, board: base, finalText: turn.finalText, receipts: new Map(turn.receipts.map((id) => [id, id])) })
       } catch (error) {
         // The failing field's path only (never the response text): enough to see why, nothing sent back.
         log.warn(LOG.judgeFailed, sessionId, WHY.invalidOutput + (error?.field ? ' at ' + error.field : ''))
@@ -256,11 +255,14 @@ export function createAutomation({ ctx, store, model, gates, waitsElsewhere = ()
             control: { ...row.control, last: { outcome: RECEIPT.rejected, reason: WHY.stale, route, at } } } }
         }
         const tasks = row.board.tasks.map((task) => plan.writes.has(task.id) ? { ...task, ...plan.writes.get(task.id), updatedAt: at } : task)
-        const board = plan.writes.size > 0 ? { ...row.board, tasks, revision: row.board.revision + 1 } : row.board
-        const reviews = pruneReviews(fileReviews(row.reviews, board, plan.reviews, { by: REVIEW_BY.judge, at, key: turnKey }), board)
+        const written = plan.writes.size > 0 ? { ...row.board, tasks } : row.board
+        // The patch and its reviews (each reviewed task to awaiting_review) are one revision.
+        const filed = fileReviews(row.reviews, written, plan.reviews, { by: REVIEW_BY.judge, at, key: turnKey })
+        const board = withRevision(row.board, filed.board)
+        const reviews = pruneReviews(filed.reviews, board)
         const startBoard = own.startBoard ?? base
         const touched = new Set([...own.touched, ...plan.writes.keys()])
-        const progress = assessProgress({ startBoard, touched, board, reviewing: new Set(reviews.map((r) => r.taskId)), highWater: own.startHigh ?? row.control.highWater, receipts: turn.receipts, credited: row.control.credited })
+        const progress = assessProgress({ startBoard, touched, board, highWater: own.startHigh ?? row.control.highWater, receipts: turn.receipts, credited: row.control.credited })
         const stall = progress.progressed ? 0 : row.control.stall + 1
         let pause = null
         if (plan.waitHuman) pause = { reason: PAUSE.waitHuman, at }

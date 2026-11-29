@@ -4,7 +4,7 @@
 // (a failed one: the scripted summary answers no text). A case observes the first model request of
 // the next turn and the user messages DSH admitted in that turn.
 import assert from 'node:assert/strict'
-import { FIXTURE, MEMOS, TOOL } from './taskboard/constants.mjs'
+import { FIXTURE, MEMOS, STATUS, TOOL } from './taskboard/constants.mjs'
 import { row } from './taskboard/oracle.mjs'
 import { sharedWorld } from './taskboard/world.mjs'
 
@@ -93,6 +93,16 @@ row('TB-MEMO-DT', 1, 'only a successful compaction of the session itself arms de
   await compaction(tb, s)
   const own = assertMemos(await request(tb, s), [MEMO_FIXTURE.latest], 0)
   assert.ok(!own.includes(MEMO_FIXTURE.other))
+})
+
+row('TB-MEMO-AR', 1, 'AR 7: the memo block\'s unfinished count includes an awaiting_review task (one awaiting, one todo, one dropped → 2)', async () => {
+  const tb = await world()
+  const s = await tb.session()
+  await memo(tb, s, MEMO_FIXTURE.latest)
+  await tb.ok(s, TOOL.add, { tasks: [{ title: FIXTURE.title(0), status: STATUS.done }, { title: FIXTURE.title(1) }, { title: FIXTURE.title(2), status: STATUS.dropped }] })
+  assert.equal((await tb.board(s)).tasks[0].status, STATUS.awaitingReview, 'precondition: the first task awaits review')
+  await compaction(tb, s)
+  assertMemos(await request(tb, s), [MEMO_FIXTURE.latest], 2)
 })
 
 row('TB-MEMO-EP', 1, 'a compaction with no memos injects nothing, even with unfinished tasks', async () => {
