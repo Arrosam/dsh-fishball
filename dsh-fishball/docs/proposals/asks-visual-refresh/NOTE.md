@@ -35,7 +35,7 @@ meaning.
 
 ## Spacing and shape
 
-- A 4px grid. Rows are 36px tall (today 37px including padding), and the heading is 40px.
+- A 4px grid. Rows are a fixed 36px (today they are sized by padding and line height, about 35px), and the heading is 40px.
 - One text column: the content of an open row starts at 36px (12px inset + 16px glyph + 8px
   gap). Question, options, box and actions all hang from that line. Hairlines between rows
   start at the same column, so the glyph column stays clean (macOS list style).
