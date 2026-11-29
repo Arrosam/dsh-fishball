@@ -180,7 +180,7 @@ header{padding:0 15px}
 <span class="num">03</span>
 <div>
 <h3>编写键盘导航指南</h3>
-<p>未关联会话 · Fishball 须通过工具关联会话后才能开始</p>
+<p>唤醒后，Fishball 须用工具把会话关联到本任务。宿主自动转为「进行中」，不能手动设置。</p>
 </div>
 <span class="tag todo">待办</span>
 </div>
@@ -228,12 +228,12 @@ header{padding:0 15px}
 <span class="key">CONTINUATION / T–01</span>
 <h2>每轮结束后再次判断</h2>
 <p class="bodycopy">Fishball 每次自然结束一轮并停下时，只要任务仍可推进、且本任务没有关联会话运行，就再次唤醒。无需等待工作会话状态改变。</p>
-<div class="info">连续两轮都满足条件，就唤醒两次。所有者手动按「停止」不是自然轮末，不触发此规则。</div>
+<div class="info">所有者手动停止不触发唤醒。进行中任务唤醒后，Fishball 可提示本任务的关联会话继续工作，或将任务标为受阻、待复核、已完成或已放弃。复核可选，Fishball 可直接确认完成。</div>
 </section>
 <section class="panel pad reviewbox">
 <span class="key">SESSION RETURN / T–01</span>
 <h2>测试会话回报了结果</h2>
-<p>14:12 · S-20 回报：键盘用例 8 / 8 通过。结果只写入 T–01 的进度，不更新 T–02，也不自动把任务标为完成。</p>
+<p>14:12 · S-20 回报：键盘用例 8 / 8 通过。更新器只记录 T–01 的进度，不写入 T–02，也不设置任何任务状态。</p>
 </section>
 </aside>
 </div>

@@ -508,7 +508,7 @@ The user asked for a managed session's questions and plan reviews to be answered
 
 ## Task board for every session, and the turn-end judge (2026-11-29)
 
-**Replacement direction (design only):** the user has withdrawn the general-board design below. The [Fishball task-scope proposal](<docs/proposals/task-scopes/README.md>) replaces it with one Fishball board, explicit worker attachments, scoped return updates and per-task routine/idle wakes. Uncapped actionable tasks continue after every ordinary Fishball stop if no attached worker is running; daily caps reset at the owner’s local midnight. The table records the staging implementation, not the target behavior.
+**Approved replacement (design only, not shipped):** the user has withdrawn the general-board design below. The [Fishball task-scope proposal](<docs/proposals/task-scopes/README.md>) replaces it with one Fishball board, explicit worker attachments, scoped return updates and per-task routine/idle wakes. Host rules enforce status transitions: attaching starts a `todo` task atomically; Fishball can mark work `done` directly or request optional review. Uncapped actionable tasks continue after every ordinary Fishball stop if no attached worker is running; daily caps reset at the owner’s local midnight. The table records the staging implementation, not the target behavior.
 
 The staging implementation superseded §31's manager-only board and the 2026-11-27 auto-update. Its design was
 [docs/proposals/general-taskboard/](<docs/proposals/general-taskboard/README.md>); the contract is
