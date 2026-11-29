@@ -20,6 +20,8 @@ import { gateOpensAt, repeatOpensAt, usedOn } from './routine.js'
 import { expireRoutines, forceRunning, sessionsOf, withActivity } from './tasks.js'
 
 const noticeKey = (noticeId) => SCHEDULE.notifyKeyPrefix + noticeId
+/** The kinds of reserved notice; the id prefix keeps a wake and an expiry apart in core's dedupe keys. */
+const NOTICE = Object.freeze({ wake: 'wake:', expiry: 'expiry:' })
 
 /** The earliest instant this task's routine lets it wake, given its episode. */
 export function routineOpensAt(routine, wake, now, timeZone) {
@@ -32,7 +34,10 @@ export function routineOpensAt(routine, wake, now, timeZone) {
  * undefined for an edge or timer. `deliverable`: whether a notice may be issued now.
  * @returns {{doc, wakeText?: string, expiries: {task, from}[], nextAt?: number}}
  */
-export function plan(doc, { now, stopKey, deliverable, stateOf, timeZone, newId }) {
+export function plan(doc, { now, stopKey: given, deliverable, stateOf, timeZone, newId }) {
+  // A stop that arrived while delivery was held (an open card, a busy Fishball) still counts once
+  // delivery is possible again: it is kept as `heldStop` and used by the next deliverable evaluation.
+  const stopKey = given ?? (deliverable ? doc.heldStop ?? undefined : undefined)
   // Expiry first: it wins a tie with a wake at the same instant (proposal "Expiry wins ties").
   const expired = expireRoutines(doc, stateOf, { now, newId })
   const expiries = expired.notices
@@ -70,11 +75,12 @@ export function plan(doc, { now, stopKey, deliverable, stateOf, timeZone, newId 
   for (const routine of Object.values(next.routines)) {
     if (routine.expiresAt !== null && routine.expiresAt > now) nextAt = Math.min(nextAt ?? routine.expiresAt, routine.expiresAt)
   }
-  next = { ...next, wakes, ...(stopKey === undefined ? {} : { stops: stopKey }) }
+  const heldStop = deliverable ? null : given ?? doc.heldStop ?? null
+  next = { ...next, wakes, heldStop, ...(stopKey === undefined ? {} : { stops: stopKey }) }
   const outbox = [
     ...next.outbox,
-    ...(expiries.length > 0 ? [{ noticeId: newId(NAMESPACE + ':expiry:'), text: expiryNotice(expiries), wake: true }] : []),
-    ...(entries.length > 0 ? [{ noticeId: newId(NAMESPACE + ':wake:'), text: wakeNotice(entries), wake: true }] : []),
+    ...(expiries.length > 0 ? [{ noticeId: newId(NOTICE.expiry), text: expiryNotice(expiries), wake: true }] : []),
+    ...(entries.length > 0 ? [{ noticeId: newId(NOTICE.wake), text: wakeNotice(entries), wake: true }] : []),
   ]
   return { doc: outbox.length === next.outbox.length ? next : { ...next, outbox }, expiries, nextAt }
 }

@@ -77,19 +77,23 @@ export async function apply(ctx) {
     bound = service
     disposers.push(() => { if (bound === service) bound = undefined })
 
-    /** Re-read every target epoch that has an active attachment; a retired epoch's bindings close. */
+    /** The target epochs that have an active attachment (the poll reads only these). */
     const epochs = () => {
       const seen = new Map()
       for (const item of activeBindings(store.read())) seen.set(item.targetId + '|' + item.endpointEpoch, item)
       return [...seen.values()]
     }
+    /** Every connected target's current epoch: an on-demand read also lists the unassigned sessions. */
+    const connectedEpochs = () => sessions.targets().filter((target) => target.state === HOST.targetConnected)
+    /** Re-read every connected target (closing the bindings of a retired epoch first). */
     async function refresh() {
       const targets = sessions.targets()
       // A target removed, or connected on a new endpoint epoch: its old bindings can never be confirmed again.
       const retired = (item) => { const target = targets.find((each) => each.targetId === item.targetId); return !target || (target.endpointEpoch !== item.endpointEpoch && target.state === HOST.targetConnected) }
       await store.change((doc) => { const next = closeBindings(doc, retired, END_REASON.retired, now()); return next === doc ? {} : { doc: next } }).catch(() => {})
-      await sessions.refreshAll(epochs())
+      await sessions.refreshAll(connectedEpochs())
     }
+    // Polled only while something is attached: unattached sessions need no timer of their own.
     const poll = setInterval(() => { if (epochs().length > 0) void refresh() }, SCHEDULE.pollMs)
     poll.unref?.()
     disposers.push(() => clearInterval(poll))
@@ -123,7 +127,8 @@ export async function apply(ctx) {
         const reason = event.data?.reason
         if (reason?.kind === HOST.aborted && reason.reason?.kind === HOST.humanCancel) {
           // The owner's Stop of Fishball pauses automatic delivery until they speak or resume.
-          void store.change((doc) => ({ doc: { ...doc, paused: { reason: PAUSE_REASON.ownerStop, at: now() } } })).catch(() => {})
+          // A stop held before it is dropped: the owner's Stop is not a stop that continues work.
+          void store.change((doc) => ({ doc: { ...doc, heldStop: null, paused: { reason: PAUSE_REASON.ownerStop, at: now() } } })).catch(() => {})
           return
         }
         pendingStop = agent.session.id + ':' + event.seq
