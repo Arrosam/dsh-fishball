@@ -51,7 +51,7 @@
     "@deepseek-ai/dsh-storage-domain": "*",
     "@deepseek-ai/dsh-tools": "*"
   },
-  "//dsh": "The only Fishball amenity with browser code (client.js, the Task board tab), so the only member with dsh.client.",
+  "//dsh": "Its browser half is client.js (the Task board tab), so it declares dsh.client; fishball-consultant also ships browser code with its own dsh.client.",
   "dsh": {
     "bundle": {
       "patch": "./cordis.patch.yml"

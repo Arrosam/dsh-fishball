@@ -19,10 +19,13 @@ No folder strings are used.
 
 ## Run
 
+**Release only** — never run it during development; see [Testing](../../../TESTING.md). From the monorepo root:
+
 ```bash
-node scripts/test.mjs fishball-integration-page-ui                       # all, current DSH (about 2 min)
-node scripts/test.mjs fishball-integration-page-ui --file=message-page   # one entry
+npm run test:release -- --component=dsh-fishball --only=fishball-integration-page-ui   # about 2 min per DSH
 ```
+
+It also runs with the other Fishball packages in `npm run test:release -- --component=dsh-fishball`.
 
 Rows that need Chromium skip, saying so, when no Chromium is installed (`FBTEST_CHROME` names one). CP-R2-06 needs
 no browser.

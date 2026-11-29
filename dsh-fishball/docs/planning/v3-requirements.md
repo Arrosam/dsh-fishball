@@ -1,6 +1,6 @@
 # Fishball V3: requirements (draft)
 
-Status: **draft for alignment, 2026-11-11. Docs only.** Branch `design/v3`, cut from
+Status: **approved V3 baseline; amended by [DESIGN.md](<../../DESIGN.md>)**, which wins where they differ. Drafted for alignment 2026-11-11. `fishball-board` (shelved in 1.42) was deleted from the repository on 2026-11-30 (the user). Branch `design/v3`, cut from
 `integrate/v2` at `505766e`. No product code or test cases exist for anything in this file yet.
 The design that answers these requirements is [v3-design.md](<v3-design.md>). Section 7 records
 every question and its answer. **All are decided**; the last, Q30, was answered with the

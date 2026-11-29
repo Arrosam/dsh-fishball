@@ -2,7 +2,7 @@
 
 **Verdict: FAIL as designed, PASS with one amendment.**
 
-DESIGN.md §7a.10 says the router "attaches with `userQuestions.attachWait`" to hold the wait. That claim alone holds the wait only while no session card is open. The session's own card also claims the wait, and its countdown rejects `ASK_TIMED_OUT` at the tool's timeout. rev11g opens the card at once, so the question became `continued` at 10.2 s.
+DESIGN.md §7a.10 (DESIGN as of 2026-11-01; that section was removed in the 2026-11-22 restructure) says the router "attaches with `userQuestions.attachWait`" to hold the wait. That claim alone holds the wait only while no session card is open. The session's own card also claims the wait, and its countdown rejects `ASK_TIMED_OUT` at the tool's timeout. rev11g opens the card at once, so the question became `continued` at 10.2 s.
 
 **Amendment (proved):** the router claims with `attachWait`, then passes the request on to the session card with `wait.timed: false`. The card shows as a blocking card: no claim and no countdown. The wait was then held past the tool's 10 s timeout, through the 30 s answer time, and on after the "pile" point. An answer from Fishball or from the card at 40 s resumed the same turn.
 

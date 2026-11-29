@@ -54,7 +54,7 @@
         │
         └── Fishball 子实例（~/.dsh/fishball/runtime）
               ├── fishball-core        助手运行时、人设与私有技能
-              └── fishball-amenities   工作板（Board）、心跳（Heartbeat）与任务板（Taskboard）
+              └── fishball-amenities   心跳（Heartbeat）、任务板（Taskboard）与顾问（Consultant）
 ```
 
 由 [`cordis.patch.yml`](cordis.patch.yml) 将四个核心包装配在一起：
@@ -144,11 +144,13 @@ dsh plugin --profile web add dsh-connector-amenities@1.0.0-alpha.1
 
 ```bash
 dsh plugin --profile fishball add fishball-core@1.0.0-alpha.1
-# 可选：安装工作板、心跳和任务板附加组件
+# 可选：安装心跳和任务板附加组件
 dsh plugin --profile fishball add fishball-amenities@1.0.0-alpha.1
 ```
 
 *（请按实际 profile 名称替换 `--profile fishball`。）*
+
+*（已发布的 `fishball-amenities@1.0.0-alpha.1` 包含心跳、旧版任务板和已移除的旧工作板。顾问（`fishball-consultant`）和仅供 Fishball 使用的新任务板将随下一个版本发布。）*
 
 ### 第三步：将 Fishball 连接到被管理的 DSH
 

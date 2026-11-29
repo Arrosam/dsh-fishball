@@ -4,7 +4,8 @@ Written from the requirements alone (requirements 1.34, 1.38 Q-U1 / Q-U2, 1.41 Q
 QD4, decided item #77; R-ARCH-04, R-UI-01/02/03/04/05/08/09/10/13, R-NAME-05/08, R-FN-01,
 R-EXT-13, design §13.6), the observable contract the dev session relayed (2026-11-16), and its
 correction of the same day (the V2 `dshConnector` fallback, `legacy`, stays until C-WIRE). Nothing
-under `packages/dsh-connector-ui/src/**` or `packages/dsh-connector-ui/index.js` was read.
+under `packages/dsh-connector-ui/src/**` or `packages/dsh-connector-ui/index.js` (now
+`packages/dsh-connector/ui/src/**` and `packages/dsh-connector/ui/index.js`) was read.
 `cases.mjs` registers one test per row below, named `<id> <row> [SDK …] <title> (<spec rows>)`.
 
 **Seams.** Real: each SDK's Cordis and plugin loader; C-EXT `createContributions`; C-UI-BACKEND

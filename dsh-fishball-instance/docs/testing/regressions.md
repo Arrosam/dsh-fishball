@@ -1,5 +1,7 @@
 # Regression cases
 
+> **Note (2026-11-30).** `fishball-board` was removed from the repository on 2026-11-30 (the user); the entries below that name it are history. Commands like `node scripts/test-package.mjs …` run from `dsh-fishball-instance/` and delegate to the root runner.
+
 A fix comes with cases that fail on the code before the fix and pass on the fix. This file records,
 for each fix, which cases those are and how the before/after run was shown.
 

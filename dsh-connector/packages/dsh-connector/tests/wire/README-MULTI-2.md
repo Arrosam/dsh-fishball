@@ -98,14 +98,17 @@ Statuses below reflect the MULTI-2 parent's serial runs after implementation rea
 
 ## Verification evidence — parent-run, 2026-11-18
 
+Historical evidence: the `.runtime/multi2-*.log` files named below were local run logs and are no
+longer present.
+
 Both supported SDKs (`0.2.1-rc.5`, `0.2.2-rc.1`) were exercised by the MULTI-2 parent in coordinated serial runs. The independent test author read the resulting summaries and the relevant passing MULTI-2 assertions; the author did not start concurrent heavy tests or inspect product implementation.
 
 | Parent-run scope | Pass | Fail | Skip | TODO | Evidence |
 |---|---:|---:|---:|---:|---|
-| Full connector wire, including unrestricted names, real identity resource, subscribed broadcast/filtering, effective no-op, disconnect/reopen, revocation and all local hostname-sampler assertions | 348 | 0 | 26 | 16 | [Wire final log](<../../../../.runtime/multi2-wire-final.log>) |
-| HTTP, settings page, hosted instance and succession, including both exact padded-name settings assertions and extra-credential isolation | 1,102 | 0 | 28 | 32 | [Deferred first log](<../../../../.runtime/multi2-deferred-first.log>) |
-| Final post-freeze connector interactions, including the separately owned page-branch additions (474 total) | 437 | 0 | 35 | 2 | [Interactions final log](<../../../../.runtime/multi2-interactions-final.log>) |
-| Broader affected suites outside the focused MULTI-2 gate | 3,674 | 365 | 595 | 433 | [Remaining affected log](<../../../../.runtime/multi2-affected-remaining.log>) |
+| Full connector wire, including unrestricted names, real identity resource, subscribed broadcast/filtering, effective no-op, disconnect/reopen, revocation and all local hostname-sampler assertions | 348 | 0 | 26 | 16 | Wire final log (`.runtime/multi2-wire-final.log`) |
+| HTTP, settings page, hosted instance and succession, including both exact padded-name settings assertions and extra-credential isolation | 1,102 | 0 | 28 | 32 | Deferred first log (`.runtime/multi2-deferred-first.log`) |
+| Final post-freeze connector interactions, including the separately owned page-branch additions (474 total) | 437 | 0 | 35 | 2 | Interactions final log (`.runtime/multi2-interactions-final.log`) |
+| Broader affected suites outside the focused MULTI-2 gate | 3,674 | 365 | 595 | 433 | Remaining affected log (`.runtime/multi2-affected-remaining.log`) |
 
 **Focused verdict:** no failing MULTI-2 behavioral assertion in the completed parent-run scopes above. The initially observed settings trimming defect (`  Office West  ` becoming `Office West`) now passes on both SDKs after the separately owned R-FIX-CUI merge; the exact assertion was retained, not weakened. Required standard SDK subscription-ID `_meta` routing was separately validated without allowing custom name/version notification payloads.
 

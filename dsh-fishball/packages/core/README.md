@@ -156,8 +156,8 @@ sessions every 15 s for the sidebar (DESIGN §35); with no page open it sends no
 ### Without the other plugins
 
 Core runs normally without `fishball-ui` (no page, no strip) and reports nothing about it. Core's
-status's set check has no member in 1.0.0-alpha.1, so it always reports the set `ok`. Core and
-fishball-ui name the amenities nowhere (`fishball-board`, `fishball-heartbeat`, `fishball-taskboard`, `fishball-consultant` ship
+status's set check has no member (its one member, fishball-board, was removed on 2026-11-30), so it
+always reports the set `ok`. Core and fishball-ui name the amenities nowhere (`fishball-heartbeat`, `fishball-taskboard`, `fishball-consultant` ship
 through the [`fishball-amenities`](<../../../amenities/fishball-amenities/README.md>) umbrella and bind to
 `fishballInstance` themselves).
 
@@ -195,8 +195,11 @@ through the [`fishball-amenities`](<../../../amenities/fishball-amenities/README
 
 ## Testing
 
+From the monorepo root ([Testing](<../../../TESTING.md>)):
+
 ```bash
-node scripts/test.mjs fishball-core                     # every entry file, current DSH
+npm test -w fishball-core                               # every entry file, current DSH
+npm run test:changed                                    # every package your changes touch
 node scripts/test.mjs fishball-core --file=link         # one entry file
 node scripts/test.mjs fishball-core -- --test-name-pattern=MULTI-1-FIX
 node scripts/test.mjs fishball-core --against=<git-ref> # today's tests on core's code at <ref>
@@ -220,11 +223,13 @@ Entry files (the [test index](<tests/README.md>) has the case-id prefixes and co
 | `persona.test.mjs` | the persona's bold-punctuation rule against DSH's own chat markdown parser |
 | `settings.test.mjs` | core's settings page in a scripted DSH page |
 | `skills.test.mjs` | private Skills tools and store |
+| `start-panels.test.mjs` | Fishball Start entries and the workspace-files guards against real DSH |
 | `status.test.mjs` | the status snapshot, strip line, set check and notices |
 | `wire.test.mjs` | the main row in a booted standalone DSH, multiple targets, lifecycle, running sessions |
 
 Rows that need fishball-ui (or another package) beside core are not here: each area README lists them
-under its integration rows, and the integration packages run them before a release
+under its integration rows, and the integration packages run them before a release only (`npm run test:release`; never during
+development)
 ([`integration-page-stream`](<../integration-page-stream/>): core's page stream with fishball-ui and
 fishball-taskboard; [`integration-release`](<../integration-release/>): package boundaries and the
 release folder; [`integration-amenities`](<../integration-amenities/README.md>): core's icon as the

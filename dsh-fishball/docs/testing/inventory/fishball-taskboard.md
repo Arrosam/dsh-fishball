@@ -1,5 +1,12 @@
 # Old-test behaviour inventory: fishball-taskboard
 
+> **Retired with the general board (d9c11f4d, 2026-11-29).** Every row below, TB-* and TBV-*, is
+> historical. Its **where now** file (`packages/fishball-taskboard/tests/taskboard.test.mjs`,
+> `…/view.test.mjs`) no longer exists, and behaviours such as the per-session board, the turn-end
+> judge and the /goal takeover were removed with that design. The current tests are in
+> [amenities/taskboard/tests/](<../../../../amenities/taskboard/tests/README.md>); its view rows use the new
+> TBV-* ids, which do not match the ones below.
+
 Generated from the baseline run of `integrate/2026-11-22-fixes` (0377153f) on DSH 0.2.1-rc.5 and 0.2.2-rc.1, before the restructure.
 One row per case id of an old suite: the number of distinct behaviours (test names, SDK folded) it registered,
 their baseline results, and one sample title. **Where now** is filled in by the port: the new test file, or

@@ -9,7 +9,8 @@ The K1d gate (W4) amends it from `design/v3` `9a531192`: the token-reveal amendm
 (§1.0c), `Mailbox.transfer` and the `SettingsWriter` / `SessionNotes` ports (W4 briefs G3).
 
 This module holds data, pure builders and pure rules only. It imports no DSH package and loads in
-plain Node, because `fishball-core` vendors a copy (design §9.1; until F-OWN-SCHEMA ends it). Every name below is frozen:
+plain Node. (It was written so `fishball-core` could vendor a copy, design §9.1; F-OWN-SCHEMA ended
+that: core keeps its own values and imports no copy, `dsh-fishball/packages/core/src/link/schema.js`.) Every name below is frozen:
 changing one is a K1 amendment. A value marked **PROPOSED** is one the requirements do not fix; it
 is frozen as written unless the user changes it at review. **DECIDED** marks a value the user
 decided at review (relayed by Fishball); `#n` is its row in [User decisions](#user-decisions). **[spec]** marks a point decided per MCP 2026-07-28 and
@@ -467,7 +468,7 @@ Each `K`-flagged case row whose answer is a behaviour rather than a value, keyed
 | K1b `GrantRegistry` | Registering a built-in, already-registered or unsupported `grant_type` throws `TypeError`, a wiring bug, as K3's `intercept` (DECIDED #17) (PROPOSED: open for the user's review). |
 | PLAT-UC-01 E5 | An `Mcp-Session-Id` header is ignored: the request is served statelessly and no session is created [spec: 2026-07-28 has no protocol sessions; S1 C21]. |
 | PLAT-BVA-02 | Body limit `ENDPOINT_LIMITS.bodyBytes` = 8 MiB: at the limit processed, one byte over 413; in-flight one over `inFlightPerPrincipal` 429 (PROPOSED values). |
-| PLAT-BVA-01 (K) | Left to FEAT-PEERS: the board's day length and whether 30 d is inclusive are board rules, not part of the MCP surface (the board is shelved, not in 1.0.0-alpha.1). |
+| PLAT-BVA-01 (K) | Left to FEAT-PEERS: the board's day length and whether 30 d is inclusive are board rules, not part of the MCP surface (historical: the board was shelved, then removed from the repository on 2026-11-30). |
 | PLAT-DT-02 (K) | Left to F-STATUS: `plugin-set-incomplete` and "rule 4 reports nothing missing" are core's status rules, not part of the MCP surface. |
 
 ## Internal module interfaces (`index.d.ts`, types only)
@@ -639,7 +640,7 @@ pending approval, plan review or question shows its warning dot instead; backgro
 | `dshConnectorTokens`, hosted status codes (08-hosted) | K3 / I-HOST |
 | interceptor priority range (EVT-DT-02 7) and core's interception (EVT) | K3 / F-INTERCEPT |
 | core's target status reporting (09 rows 74, 103); the codes are frozen above | F-LINK / F-STATUS |
-| `plugin-set-incomplete`, board 30 d edge (11-platform; the board is shelved, not in 1.0.0-alpha.1) | F-STATUS / FEAT-PEERS |
+| `plugin-set-incomplete`, board 30 d edge (11-platform; historical: the board was removed from the repository on 2026-11-30) | F-STATUS / FEAT-PEERS |
 | embed-UI rows (10-embed-ui-matrix) | U-SHELL / U-MARKS / U-RECORDS |
 | the `dsh-mcp-client` adapter | C-MCP-ADAPTER (S7c) |
 

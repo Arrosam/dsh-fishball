@@ -3,7 +3,8 @@
 An independent Fishball amenity for advisory-only second opinions. Fishball stays responsible for
 checking the advice, deciding and acting. Install it through Fishball Amenities or as a standalone
 bundle, not both. Without a compatible Fishball core it registers no manager tool; its settings page
-still opens.
+still opens. It is not published yet: it arrives with the next release (planned `1.0.0-alpha.4`,
+[recovered releases](<../../docs/recovered-releases.md>)).
 
 ## How a consultation works
 

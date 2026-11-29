@@ -33,10 +33,11 @@ Run workspace tests from the monorepo root. See the [monorepo testing guide](../
 
 | What | Command |
 | --- | --- |
+| Changed packages (day to day) | `npm run test:changed` |
 | One package (day to day) | `npm test --workspace <npm name>`, or `npm test` inside the package folder |
 | One package, some cases | `npm test --workspace <npm name> -- --test-name-pattern="MAILBOX"` |
 | The connector's UI component only | `node dsh-connector/scripts/test-package.mjs dsh-connector/packages/dsh-connector/ui` |
-| Before a release (everything, release matrix, in parallel) | `npm run test:release` |
+| Before a release only (everything, release matrix, in parallel) | `npm run test:release -- --component=dsh-connector` |
 
 `packages/dsh-connector/ui` (`dsh-connector-ui`) is a component that ships inside the
 `dsh-agent-connector` tarball, not a workspace of its own. Its suites belong to the connector

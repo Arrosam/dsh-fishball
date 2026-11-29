@@ -25,14 +25,18 @@ Release **1.0.0-alpha.1** (V3). The Fishball tarballs carry this version. This i
 reads, migrates and accepts nothing from an earlier Fishball release. The older "dsh-fishball (df)"
 preview is archived at tag `archive/df-preview-2026-10-23`.
 
-`npm run pack:v3` from the monorepo root builds the seven release tarballs (`fishball-shared`,
-`fishball-core`, `fishball-board`, `fishball-heartbeat`, `fishball-taskboard`, `fishball-consultant`,
+`npm run pack:v3` from the monorepo root builds the six release tarballs (`fishball-shared`,
+`fishball-core`, `fishball-heartbeat`, `fishball-taskboard`, `fishball-consultant`,
 `fishball-amenities`)
 into `dsh-fishball/.runtime/release/1.0.0-alpha.1/`, with `SHA256SUMS`, an offline pnpm store, `INSTALL.md`
 (install and uninstall, from npm or offline) and `PUBLISH.md` (the publish commands). When published,
 packages go to npm under the `alpha` tag by the maintainer only. The connector's npm name is
 **`dsh-agent-connector`** (`dsh-connector` is taken on npm); its folder, plugin row id and settings
 stay `dsh-connector`.
+
+The published `fishball-amenities@1.0.0-alpha.1` predates the checkout: it holds the heartbeat, an
+earlier task board and the old work board (`fishball-board`, removed from the repository on
+2026-11-30). `fishball-consultant` and the Fishball-only task board arrive with the next release.
 
 ## Packages
 
@@ -41,11 +45,10 @@ These are the **Fishball-side** packages (installed in a Fishball DSH: either a 
 | Package | What it does |
 | --- | --- |
 | [`fishball-core`](packages/core) | One plugin with 2 components: **`fishball-core`** (manager session, preset, persona, reminders, private Skills, MCP link, Connect, interception, status, ask cards, guard rows, bundle settings page) and **`fishball-ui`** (`./ui/`, Fishball page, Recommended tab (standalone only), the instance-run child's Plugins page notice, sidebar targets & pairing views, ask cards, brand row). |
-| [`fishball-board`](../amenities/board/README.md) | Optional amenity: Fishball's session-linked work board. Its own bundle. |
 | [`fishball-heartbeat`](../amenities/heartbeat/README.md) | Optional amenity: keeps Fishball's prompt cache warm with useful heartbeat turns while it is idle. Its own bundle. |
 | [`fishball-taskboard`](../amenities/taskboard/README.md) | Optional amenity: Fishball's task board and memo pad, with the right sidebar's **Task board** tab. Its own bundle. |
 | [`fishball-consultant`](../amenities/consultant/README.md) | Optional amenity: advisory-only second opinions from a tool-less subagent of Fishball's own session. |
-| [`fishball-amenities`](../amenities/fishball-amenities/README.md) | Umbrella: installs all four amenities together and exposes their settings. |
+| [`fishball-amenities`](../amenities/fishball-amenities/README.md) | Umbrella: installs all three amenities together and exposes their settings. |
 | [`fishball-shared`](packages/shared) | A library inside the Fishball-side tarballs (the core/ui seam and the amenities' instance follower). Not a plugin. |
 
 ### Related projects
@@ -57,16 +60,16 @@ The DSH-side connector and hosted runner are in this [monorepo](../README.md); t
 - **[`dsh-fishball-instance`](../dsh-fishball-instance/README.md)** — Hosted Fishball bridge plugin (`dsh-instance`) that installs and runs a Fishball child (`fishball-core` and `fishball-amenities`) inside a main DSH with `dsh-agent-connector`.
 
 Not in this release: fold-notify (its notify function is `dsh-connector-ui`'s `notify` tool) and the
-hosted settings bundle. Watchdog now ships as `dsh-connector-watchdog` in [`dsh-connector`](../dsh-connector/README.md) (installable via `dsh-connector-amenities`, or bundled into `dsh-fishball-bundle`). The amenities (`fishball-board`,
-`fishball-heartbeat`, `fishball-taskboard`, `fishball-consultant`) ship in this release through the `fishball-amenities`
+hosted settings bundle. Watchdog now ships as `dsh-connector-watchdog` in [`dsh-connector`](../dsh-connector/README.md) (installable via `dsh-connector-amenities`, or bundled into `dsh-fishball-bundle`). The amenities (`fishball-heartbeat`,
+`fishball-taskboard`, `fishball-consultant`) ship in this release through the `fishball-amenities`
 umbrella (the user, 2026-11-21) and are placed into the hosted child alongside `fishball-core` by `dsh-instance`. The repository root is not a
 plugin. See [docs/package-layout.md](<docs/package-layout.md>).
 
 ## Supported DSH versions
 
 - DSH **0.2.1-rc.5** and **0.2.2-rc.1**, either the DSH Web build or the one bundled with DSH-X.
-  Before a release the tests also run on the DSH this machine's launcher runs (`node dsh-fishball/scripts/test-release.mjs` from the monorepo root;
-  the list is `SUPPORTED` in `packages/test-helpers/dsh.mjs`).
+  Before a release the tests also run on the DSH this machine's launcher runs (`npm run test:release -- --component=dsh-fishball`
+  from the monorepo root; the list is `SUPPORTED` in `packages/test-helpers/dsh.mjs`).
 - Node: whichever one runs your DSH. The instance starts its child with DSH's own executable and
   arguments. The connector and release packing need Node 22.14 or later; DSH itself needs Node 24.9 or later.
 
@@ -80,18 +83,13 @@ This is the usual set-up. The commands use the profile `web`; use your own profi
    `dsh-connector-ui` packages), and delete `<DSH_HOME>/fishball/` if an earlier release left it.
    Nothing is migrated.
 
-2. **Install `dsh-agent-connector` and `dsh-instance` into your main DSH profile** (or for one-click setup including `dsh-connector-adapter` and `dsh-connector-watchdog`, install [`dsh-fishball-bundle`](https://github.com/Arrosam/dsh-fishball/tree/main) instead). You do not install `fishball-core` or `fishball-amenities` separately: `dsh-agent-connector` includes its UI component (`dsh-connector-ui`), and `dsh-instance` automatically installs both `fishball-core` (including `fishball-ui`) and `fishball-amenities` (`fishball-board`, `fishball-heartbeat`, `fishball-taskboard`, `fishball-consultant`) into its private child DSH.
+2. **Install Fishball into your main DSH profile.** You do not install `fishball-core` or `fishball-amenities` separately: `dsh-agent-connector` includes its UI component (`dsh-connector-ui`), and `dsh-instance` automatically installs both `fishball-core` (including `fishball-ui`) and `fishball-amenities` (`fishball-heartbeat`, `fishball-taskboard`, `fishball-consultant`) into its private child DSH.
 
-   - **Option A — Standard DSH install (from npm under `alpha`, via DSH Plugins page or CLI):**
-
-     In DSH's Plugins page (**Plugins → Add plugin**), install `dsh-agent-connector@1.0.0-alpha.2`
-     and `dsh-instance@1.0.0-alpha.1` (plus optionally `dsh-connector-amenities@1.0.0-alpha.1`), or run:
-
-     ```bash
-     dsh plugin --profile web add dsh-agent-connector@1.0.0-alpha.2 dsh-instance@1.0.0-alpha.1
-     # Optional: adapter + watchdog amenities
-     dsh plugin --profile web add dsh-connector-amenities@1.0.0-alpha.1
-     ```
+   - **Option A — From npm (the usual way):** install the bundle `dsh-fishball-bundle`, as the
+     [root README's install step](../README.md#1-install) shows. That page is the one source for the
+     command and the version. The bundle already holds `dsh-agent-connector`, `dsh-instance`,
+     `dsh-connector-adapter` and `dsh-connector-watchdog`. Do not install those packages separately
+     beside it: that creates duplicate plugin entries.
 
      When offline from npm, `dsh-instance` embeds `fishball-core` and `fishball-amenities` in
      `bundled/`. pnpm may list DSH's own packages as missing peers; DSH provides them when it runs,
@@ -110,10 +108,12 @@ This is the usual set-up. The commands use the profile `web`; use your own profi
      ```
 
      Install `dsh-agent-connector` and `dsh-instance` from their generated release folders using the
-     offline store helper:
+     offline store helper. Each packer prints its folder: the connector's is named after the
+     `dsh-agent-connector` manifest version (`scripts/pack.mjs`), the instance's after its release
+     version. Use these source installs instead of the bundle, never beside it:
 
      ```bash
-     (cd dsh-connector/.runtime/release/1.0.0-alpha.1 &&
+     (cd dsh-connector/.runtime/release/1.0.0-alpha.2 &&
        DSH_CONNECTOR_STORE="$(node "$PWD/offline-store.mjs" "$PWD/pnpm-store" "$(dsh plugin --profile web root --silent)" "$(dsh plugin --profile web store path --silent)")" &&
        dsh plugin --profile web add "$PWD/dsh-agent-connector-1.0.0-alpha.2.tgz" --offline --store-dir="$DSH_CONNECTOR_STORE" --cache-dir="$PWD/pnpm-cache" --registry=https://registry.npmjs.org)
 
@@ -130,7 +130,7 @@ This is the usual set-up. The commands use the profile `web`; use your own profi
    `INVALID_MAIN_HOME` and does not start.
 
 4. **Open Fishball** with the fish in the sidebar, or with **Open Fishball** on the instance's
-   settings page (DSH → Plugins → `dsh-instance`). Open DSH at `127.0.0.1` or `localhost`: the
+   settings page (DSH → Plugins → **Fishball instance**, the `dsh-instance` plugin). Open DSH at `127.0.0.1` or `localhost`: the
    window refuses other host names. With no model set, Fishball asks you to choose one.
 
 ## Install (standalone: Fishball in its own DSH)
@@ -139,7 +139,7 @@ Use a separate DSH (on this machine or another one) as Fishball, and link it to 
 to manage:
 
 1. In the **managed DSH**, install `dsh-agent-connector` (from `dsh-connector`'s release folder as
-   shown above, or `dsh plugin --profile web add dsh-agent-connector@1.0.0-alpha.2`).
+   shown above, or `dsh plugin --profile web add dsh-agent-connector@1.0.0-alpha.3`).
 2. In the **Fishball DSH**, install `fishball-core` (which already includes `fishball-ui`):
 
    - **From source release folder** (`npm run pack:v3` at the monorepo root):
@@ -150,7 +150,7 @@ to manage:
        dsh plugin --profile web add "$PWD/fishball-core-1.0.0-alpha.1.tgz" --offline --store-dir="$FISHBALL_STORE" --cache-dir="$PWD/pnpm-cache" --registry=https://registry.npmjs.org)
      ```
 
-   - **From npm (once published under `alpha`):**
+   - **From npm (published under `alpha`):**
 
      ```bash
      dsh plugin --profile web add fishball-core@1.0.0-alpha.1
@@ -176,8 +176,8 @@ served over https.
 
 - **All-in-one embedded bundle (`dsh-fishball-bundle`):** already includes `dsh-agent-connector`, `dsh-connector-adapter`, `dsh-connector-watchdog`, and `dsh-instance` (which installs `fishball-core` and `fishball-amenities` in its child DSH)—do not install any of those packages separately alongside it.
 - **Manual hosted mode (`dsh-instance` + `dsh-agent-connector`):** `fishball-amenities` is installed automatically inside Fishball's child DSH; on the main DSH you may optionally add `dsh-connector-amenities` for `dsh-connector-adapter` and `dsh-connector-watchdog`.
-- **Standalone Fishball DSH (`dsh-fishball`):** install `fishball-amenities` (umbrella for
-  `fishball-board`, `fishball-heartbeat`, `fishball-taskboard`, and `fishball-consultant`) or an individual amenity—never
+- **Standalone Fishball DSH (`fishball-core`):** install `fishball-amenities` (umbrella for
+  `fishball-heartbeat`, `fishball-taskboard`, and `fishball-consultant`) or an individual amenity—never
   both the umbrella and a member at the same time. See `dsh-fishball/.runtime/release/1.0.0-alpha.1/INSTALL.md`
   after packing for exact offline/online commands.
 - **Standalone managed DSH (`dsh-agent-connector`):** optionally install `dsh-connector-amenities` (or
@@ -301,12 +301,13 @@ the model list once more.
 Run the changed package’s tests from the monorepo root, on the current DSH:
 
 ```bash
-npm test --workspace fishball-heartbeat      # or fishball-core, fishball-ui, fishball-taskboard, …
+npm run test:changed                         # the packages your changes touch
+npm test --workspace fishball-heartbeat      # or one package: fishball-core, fishball-ui, fishball-taskboard, …
 ```
 
-There is no day-to-day whole-repository run. Before a Fishball release,
-`node dsh-fishball/scripts/test-release.mjs` runs the Fishball packages and integration packages in parallel, one worker each, over every
-supported DSH version. See [docs/testing/README.md](<docs/testing/README.md>).
+There is no day-to-day whole-repository run. Before a Fishball release only,
+`npm run test:release -- --component=dsh-fishball` runs the Fishball packages and integration packages in parallel, one worker each, over every
+supported DSH version. See [Testing](../TESTING.md) and [docs/testing/README.md](<docs/testing/README.md>).
 
 ## Licence
 

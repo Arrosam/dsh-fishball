@@ -16,7 +16,7 @@ user. Today there are three:
   `SEAM_BRAND`, the pairing words `SEAM_PAIRING`, and the page's one live connection
   `SEAM_PAGE_STREAM`), so fishball-ui never imports core.
 - `./instance-follower`: `followInstance` and `reportCoreMissing`, how each Fishball amenity
-  (`fishball-board`, `fishball-heartbeat`, `fishball-taskboard`) and fishball-ui's Node row bind to a
+  (`fishball-heartbeat`, `fishball-taskboard`, `fishball-consultant`) and fishball-ui's Node row bind to a
   compatible `fishballInstance` and report a missing core once. It was `board/src/instance.js` inside
   `fishball-amenities` until the amenities became their own packages (2026-11-21).
 - `./session-running`: `sessionRunning` and `SESSION_RUNNING`, the one rule for whether a connector
@@ -25,8 +25,8 @@ user. Today there are three:
   `fishball-taskboard`'s session state both apply it, so the board never wakes Fishball for a session
   the sidebar still shows as running (2026-11-29).
 
-It imports no other package. The DSH side has its own library, `dsh-connector-shared` (in the
-dsh-connector repository); no module is shared across the two sides.
+It imports no other package. The DSH side has its own library, `dsh-connector-shared` (in this
+monorepo's `dsh-connector/packages/dsh-connector-shared`); no module is shared across the two sides.
 
 ## Structure
 

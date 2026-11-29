@@ -30,18 +30,23 @@ Each package has its own suites in its own `tests/` folder. Day to day, run the 
 changed on the current DSH, from the monorepo root:
 
 ```bash
-npm test --workspace <npm name>     # or: npm test, inside the package folder
+npm run test:changed                # the packages your changes touch
+npm test --workspace <npm name>     # or one package (npm test, inside the package folder)
 ```
 
 The UI component's suites run with the connector (`npm test --workspace dsh-agent-connector`).
 Behaviour that needs more than one package is in the [integration packages](<integration/README.md>).
 
-Before a connector release, run the connector family’s packages and integration packages in parallel from `dsh-connector/` on the release matrix
-(DSH 0.2.1-rc.5, 0.2.2-rc.1, 0.2.2-rc.3); logs go to `.runtime/test-release/<run>/`:
+Before a connector release only (never during development; see [Testing](../TESTING.md)), run the
+connector family’s packages and integration packages in parallel on the release matrix
+(DSH 0.2.1-rc.5, 0.2.2-rc.1, 0.2.2-rc.3). Logs go to the repository root’s `.runtime/test-release/<run>/`.
+From the monorepo root:
 
 ```bash
-npm run test:release
+npm run test:release -- --component=dsh-connector
 ```
+
+`npm run test:release` from `dsh-connector/` does the same.
 
 The rules, options and environment variables are in [the testing guide](<docs/testing/README.md>).
 

@@ -8,7 +8,6 @@ This is the Fishball component’s documentation index. See the [monorepo README
 |---|---|---|---|
 | fishball-core | `packages/core` | [README](<../packages/core/README.md>) | [tests](<../packages/core/tests/README.md>) |
 | fishball-ui | `packages/core/ui` | [README](<../packages/core/ui/README.md>) | [tests](<../packages/core/ui/tests/README.md>) |
-| fishball-board | `amenities/board` | [README](<../../amenities/board/README.md>) | [tests](<../../amenities/board/tests/README.md>) |
 | fishball-heartbeat | `amenities/heartbeat` | [README](<../../amenities/heartbeat/README.md>) | [tests](<../../amenities/heartbeat/tests/README.md>) |
 | fishball-taskboard | `amenities/taskboard` | [README](<../../amenities/taskboard/README.md>) | [tests](<../../amenities/taskboard/tests/README.md>) |
 | fishball-consultant | `amenities/consultant` | [README](<../../amenities/consultant/README.md>) | [tests](<../../amenities/consultant/tests/README.md>) |

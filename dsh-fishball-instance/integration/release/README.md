@@ -14,7 +14,8 @@ It runs with dead proxies and registry and no user npm config, because the pack 
   tarball manifest and contents: no links, no junk, `bundled/` holding exactly the
   `fishball-amenities` and `fishball-core` tarballs byte for byte, and npm's own file list. It
   covers `--check` state transitions on a copy, `PLAT-EP-07 row 5` (bundled library copies,
-  including board, heartbeat and taskboard inside amenities), and an offline
+  including heartbeat, taskboard and consultant inside amenities; fishball-board was removed on
+  2026-11-30), and an offline
   `dsh plugin add` of the tarball with each SDK's CLI.
 - `tests/placement-install.test.mjs` (`PINST-*`, `RFI-F02`): the packed instance, unpacked,
   places `fishball-amenities` then `fishball-core` from the bundled tarballs while the registry
@@ -30,8 +31,11 @@ It runs with dead proxies and registry and no user npm config, because the pack 
 
 ## Run
 
-From `dsh-fishball-instance/`:
+**Release only** — never run it during development; see [Testing](../../../TESTING.md). From the
+monorepo root:
 
 ```bash
-node scripts/test-package.mjs integration/release
+npm run test:release -- --component=dsh-fishball-instance --only=@dsh-instance/integration-release
 ```
+
+It also runs with the instance's other packages in `npm run test:release -- --component=dsh-fishball-instance`.

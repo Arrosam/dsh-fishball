@@ -10,17 +10,20 @@ An integration package is a private npm workspace with no product code: only a `
 [`dsh-connector-test-helpers`](<../packages/dsh-connector-test-helpers/README.md>)) and a `tests/`
 folder laid out like a package's.
 
-**They run only before a release.** Day to day you run the package you changed. Before a release,
-`npm run test:release` runs every package and every integration package on the release matrix.
-You can still run one by hand:
+**Release only** — never run them during development; see [Testing](../../TESTING.md). Day to day
+you run the package you changed (`npm run test:changed` skips integration packages). Before a
+release, from the monorepo root:
 
 ```bash
-npm test --workspace <npm name>
+npm run test:release -- --component=dsh-connector
+npm run test:release -- --component=dsh-connector --only=<npm name>   # one integration package
 ```
+
+This runs every connector package and integration package on the release matrix.
 
 | Folder | npm name | What it checks |
 | --- | --- | --- |
-| [`connector-watchdog/`](<connector-watchdog/README.md>) | `dsh-connector-integration-watchdog` | `dsh-connector-watchdog` beside `dsh-agent-connector` in one real DSH (WD-L01…13). |
+| [`connector-watchdog/`](<connector-watchdog/README.md>) | `dsh-connector-integration-watchdog` | `dsh-connector-watchdog` beside `dsh-agent-connector` in one real DSH (WD-L00…L15). |
 | [`package-icons/`](<package-icons/README.md>) | `dsh-connector-integration-package-icons` | The plugin icons of every package together (PI-*). |
 
 See [the testing guide](<../docs/testing/README.md>).

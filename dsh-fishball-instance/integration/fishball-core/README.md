@@ -16,21 +16,25 @@ without launching anything: layout, placement of fishball-amenities and fishball
 - `tests/core-patch.test.mjs` (`HOST-EP-03 row 7`): core's patch rows as each SDK parses them (the
   guards path row, the unified UI rows into their own `ui/` packages, no slim rows, the
   `fishball-core/main` row). A placed child enables fishball-amenities before fishball-core;
-  Fishball UI and board are not independent bundles.
+  Fishball UI and the amenity members are not independent bundles (fishball-board was removed on
+  2026-11-30).
 - `tests/shipped-files.test.mjs` (`SHIP-UC-01`): the copy placed in the child is exactly
   `npm pack --dry-run --json` of the real core minus `README.md`, so the `!ui/tests/` exclusion
   (commit fab3837) is honoured.
 
 ## What it needs
 
-- The in-tree Fishball sources, read only (`FISHBALL_REPO` can override them). When absent, the
+- The in-tree Fishball sources (`dsh-fishball/packages/core` in this monorepo), read only (`FISHBALL_REPO` can override them). When absent, the
   cases are skipped with the reason.
 - The installed DSH SDKs, and `npm` on PATH (the dry run writes nothing and runs offline).
 
 ## Run
 
-From `dsh-fishball-instance/`:
+**Release only** — never run it during development; see [Testing](../../../TESTING.md). From the
+monorepo root:
 
 ```bash
-node scripts/test-package.mjs integration/fishball-core
+npm run test:release -- --component=dsh-fishball-instance --only=@dsh-instance/integration-fishball-core
 ```
+
+It also runs with the instance's other packages in `npm run test:release -- --component=dsh-fishball-instance`.

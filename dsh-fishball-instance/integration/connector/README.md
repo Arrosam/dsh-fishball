@@ -27,10 +27,13 @@ The instance against the **real** `dsh-agent-connector` from the in-tree connect
 
 ## Run
 
-From `dsh-fishball-instance/`:
+**Release only** — never run it during development; see [Testing](../../../TESTING.md). From the
+monorepo root:
 
 ```bash
-node scripts/test-package.mjs integration/connector
+npm run test:release -- --component=dsh-fishball-instance --only=@dsh-instance/integration-connector
 ```
+
+It also runs with the instance's other packages in `npm run test:release -- --component=dsh-fishball-instance`.
 
 There is one host per SDK for the succession file, and its two cases run in order.

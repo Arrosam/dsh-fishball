@@ -5,6 +5,10 @@
 > tools and event are namespaced `dsh-connector-watchdog.*` (the drift event is
 > `contributed:dsh-connector-watchdog.drift`). Decisions made since these notes:
 > - **Name:** `dsh-connector-watchdog`.
+> - **Old names below:** `fishball-connector` is now `dsh-agent-connector`, and
+>   `fishballConnectorTools` is now `dshConnectorTools`. The Watchdog test design
+>   `docs/test-design/v3/05-watchdog.md` no longer exists; its live cases are in
+>   [`integration/connector-watchdog`](../integration/connector-watchdog/README.md) (WD-L00…L15).
 > - **Interception (§4):** a generic connector feature, `dshConnectorSessions`
 >   (`packages/dsh-connector/host-services/sessions.d.ts`). Its permission delegates decide a managed
 >   session's request after the grant check and before any offer. The manager receives

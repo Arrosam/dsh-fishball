@@ -1,5 +1,7 @@
 # Behaviour inventory of the old suites
 
+> **Note (2026-11-30).** This record predates the monorepo merge. "Sibling repositories" and paths such as `/Volumes/SSD1/GitHub/dsh-fishball/packages/core` now mean the in-tree components (`dsh-connector/`, `dsh-fishball/packages/core`), and `scripts/test-package.mjs` now delegates to the root runner (`scripts/test-legacy.mjs`, `scripts/test-release.mjs`). `fishball-board` was removed from the repository on 2026-11-30 (the user); rows that name it are history.
+
 Step 1 of the test restructure. Source: every case the old `test/v3/dsh-instance/*/sdk-*.test.mjs`
 entry files registered at `fab3837` (the last commit before the restructure), listed once (each was
 registered twice, once per SDK: 0.2.1-rc.5 and 0.2.2-rc.1).

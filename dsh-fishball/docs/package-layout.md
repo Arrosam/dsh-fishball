@@ -23,11 +23,10 @@ dsh-fishball/packages/
   test-helpers/                 private, never shipped: fishball-test-helpers, the shared test tools
   integration-*/                private, never shipped: cross-package integration test packages
 amenities/
-  board/                       plugin: the session-linked work board (shelved in core’s view)
   heartbeat/                   plugin: cache-warming heartbeat turns
   taskboard/                   plugin: task board and memo pad (the Task board tab)
   consultant/                  plugin: advisory-only consultant subagent
-  fishball-amenities/          umbrella: bundles the four Fishball amenities and inserts their rows
+  fishball-amenities/          umbrella: bundles the three Fishball amenities and inserts their rows
 dsh-fishball/scripts/
   test.mjs                      one package's tests on the current DSH
   test-release.mjs              every package and integration package in parallel over the DSH matrix
