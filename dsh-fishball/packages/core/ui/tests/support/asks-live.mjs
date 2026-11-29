@@ -12,7 +12,8 @@
  * Every measurement is Chromium's own layout of what the client drew (clientHeight, scrollHeight,
  * computed styles); a trusted pointer move is DevTools input.
  */
-import { readFileSync } from 'node:fs'
+import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
+import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { BROWSER, frontendStyles, themeSheets } from 'fishball-test-helpers/browser'
 import { liteDictionaries, startLiteEnvironment } from './lite-env.mjs'
@@ -195,6 +196,16 @@ export function asksLive() {
         errors: () => run('__lite.log.errors'),
         /** Evaluate a page-side expression (a case's own probe). */
         evaluate: (expression) => run(expression),
+        /** Save a PNG of the asks seat (the panel) to `file`, by DevTools Page.captureScreenshot clipped to it. */
+        async screenshot(file) {
+          const rect = await run(`(() => { const r = document.getElementById('${ASKS_LIVE.seat}').getBoundingClientRect(); return { x: r.x + scrollX, y: r.y + scrollY, width: Math.max(1, r.width), height: Math.max(1, r.height) } })()`)
+          // An empty seat (nothing drawn) has no area to clip: the whole page is captured instead.
+          const clip = rect.height > 1 ? { clip: { ...rect, scale: 1 } } : {}
+          const { data } = await live.devtools.send('Page.captureScreenshot', { format: 'png', captureBeyondViewport: true, ...clip }, tab.sessionId)
+          mkdirSync(path.dirname(file), { recursive: true })
+          writeFileSync(file, Buffer.from(data, 'base64'))
+          return file
+        },
       }
     },
   }
