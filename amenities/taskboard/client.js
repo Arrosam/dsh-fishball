@@ -148,7 +148,7 @@ window.__ModuleLoader__.load({
         group: 'fb-tb-group', groupToggle: 'fb-tb-group-toggle', memo: 'fb-tb-memo', section: 'fb-tb-section', subheading: 'fb-tb-subheading',
         notice: 'fb-tb-notice', error: 'fb-tb-error', field: 'fb-tb-field', area: 'fb-tb-area', number: 'fb-tb-number', empty: 'fb-tb-empty', select: 'fb-tb-select', invalid: 'fb-tb-invalid',
         sessions: 'fb-tb-sessions', session: 'fb-tb-session', shortId: 'fb-tb-short-id', badge: 'fb-tb-badge', facts: 'fb-tb-facts', quote: 'fb-tb-quote',
-        fieldset: 'fb-tb-fieldset', screen: 'fb-tb-screen', top: 'fb-tb-top', actions: 'fb-tb-actions', corner: 'fb-tb-corner',
+        fieldset: 'fb-tb-fieldset', screen: 'fb-tb-screen', top: 'fb-tb-top', actions: 'fb-tb-actions', corner: 'fb-tb-corner', srOnly: 'fb-tb-sr-only',
       }),
     })
 
@@ -330,6 +330,7 @@ window.__ModuleLoader__.load({
       `.${S.top}{display:flex;align-items:center;gap:8px;min-width:0}`,
       `.${S.actions}{display:flex;align-items:center;gap:8px;flex-wrap:wrap;justify-content:flex-end}`,
       `.${S.corner}{flex:none;align-self:flex-start;display:inline-flex}`,
+      `.${S.srOnly}{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}`,
       `.${S.corner} button{color:var(--dsw-alias-label-tertiary)}`,
       `.${S.corner} button:hover,.${S.corner} button:focus-visible{color:var(--dsw-alias-label-primary)}`,
       `.${S.heading}:focus{outline:none}`,
@@ -994,8 +995,9 @@ window.__ModuleLoader__.load({
       }
       const held = board.imported?.held ?? 0
       return h(Screen, { title: t('settings'), back, focus: true, lines, extra: { [HOOK.settings]: true } },
+        // The section's heading names the picker; the label only ties it to the select (no second heading).
         h(Section, { title: t('updaterModel') },
-          h('label', { htmlFor: id, className: S.subheading }, t('updaterModel')),
+          h('label', { htmlFor: id, className: S.srOnly }, t('updaterModel')),
           h('select', { id, className: S.select, value: key, disabled: write.busy || models === undefined, onChange: pick, [HOOK.model]: true },
             h('option', { value: BOARD.offModel }, t('updaterOff')),
             // A saved model no longer offered still shows what is saved, but cannot be re-picked.

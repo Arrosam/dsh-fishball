@@ -170,7 +170,7 @@ Session links are read-only: only Fishball attaches and detaches.
 | `POST /api/fishball-taskboard/routine` | `{taskId, expectedVersion (required), routine: {maxWakesPerDay?, minIntervalSeconds?, durationSeconds? | unlimited: true} | null, renew?}` |
 | `POST /api/fishball-taskboard/settings` | exactly one of `{updaterModel: null|{provider, model}}`, `{resume: true}`, `{enableImported: true}` |
 | `GET /api/fishball-taskboard/models` | `{ok, models:[{provider, model, providerName, name}]}` (Fishball's own DSH catalog) |
-| `GET /api/fishball-taskboard/events` | SSE board frames (fallback when the page stream is absent) |
+| `GET /api/fishball-taskboard/events` | SSE board frames (fallback when the page stream is absent): each frame is the board view itself, carrying `managerSessionId` at its top level (the page stream's frame wraps it as `{managerSessionId, board}`) |
 
 Errors: 400 `invalid-input`/`limit-reached` with `field`; 409 `stale` and the transition codes of §3.1;
 503 `board-unavailable` without compatible core. The board is also the page-stream topic
