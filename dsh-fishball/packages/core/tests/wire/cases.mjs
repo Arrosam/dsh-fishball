@@ -21,6 +21,7 @@ import { registerMultiCases } from './multi.mjs'
 import { registerRetirementCases } from './retirement.mjs'
 import { registerRunningSessionsCases } from './running-sessions.mjs'
 import { registerRunningSessionsWatchCases } from './running-sessions-watch.mjs'
+import { registerRunningSessionsSubagentsCases } from './running-sessions-subagents.mjs'
 import { bootWire } from './world.mjs'
 
 const SYS = Object.freeze({ timeout: C.budget.boot + C.budget.call * 4 })
@@ -40,6 +41,7 @@ export function registerWireCases() {
   registerRetirementCases()
   registerRunningSessionsCases()
   registerRunningSessionsWatchCases()
+  registerRunningSessionsSubagentsCases()
   registerBrandConfigCases()
   registerWakeSystemCases()
   registerGuardAdmissionCases()

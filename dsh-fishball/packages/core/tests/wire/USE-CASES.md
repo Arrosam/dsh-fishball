@@ -138,6 +138,17 @@ over a scripted link, and `createTargets` with the scripted link swapped in by a
 | SESSIONS ST TargetView | ST (integration) | `runningSessions` follows the read, emits a snapshot on a change and none on an equal answer, `null` after a drop |
 | SESSIONS ST removed target | ST (integration) | a late answer after remove emits nothing |
 
+## SESSIONS-SUBAGENTS: a session stays listed while a subagent runs ([running-sessions-subagents.mjs](running-sessions-subagents.mjs))
+
+Requirement (relayed by the lead 2026-11-29): a session is listed iff `running === true` OR `runningSubagents` (the connector's count of running direct subagents) is an integer > 0; a malformed count (missing, negative, non-integer, string, NaN, boolean, null) is 0, so an older connector behaves as before. Each entry stays `{sessionId, title}`.
+
+| Row | Technique | Expected |
+| --- | --- | --- |
+| DT running × runningSubagents | DT, BVA (-1 / 0 / 1 / 2, 0.5 / 1.5), EP (many, MAX_SAFE_INTEGER, malformed kinds) | running true: always listed; otherwise listed only for a positive integer count |
+| DT shape / mixed / older connector | DT, EP | entries are exactly `{sessionId, title}`; the rule per session in answer order; no field anywhere = only running true |
+| ST one session over reads | ST (unit) | running,0 → idle,1 → idle,many → running,many stay listed with no onChange; idle,0 leaves (onChange); equal empty answer no onChange; idle,1 returns; field gone leaves |
+| ST TargetView | ST (integration) | `runningSessions` keeps the session while a subagent runs; snapshot re-emits on removal and return, never on an unchanged set |
+
 ## SESSIONS-WATCH: re-read while a Fishball page watches ([running-sessions-watch.mjs](running-sessions-watch.mjs))
 
 Requirements S1–S8 (the image-loop branch, relayed by the lead 2026-11-22). Interval `TARGET_SESSIONS.watchIntervalMs` = 15000 ms.

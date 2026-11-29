@@ -18,7 +18,7 @@ record); entry [../wire.test.mjs](<../wire.test.mjs>).
 | [multi.mjs](<multi.mjs>) | MULTI-TGT, -HOST, -CRED, -NAME, -TOOL, -CONN, -EVT-SYS, -ASK-SYS, -SVC |
 | [lifecycle.mjs](<lifecycle.mjs>) | MULTI-LIFE-CRED-DT-01, -CRED-ST-02, -SAVE-ST-01, -DRAIN-ST-01..03 |
 | [retirement.mjs](<retirement.mjs>) | MULTI-1-FIX (with its sub-cases "replacement probe…", "live retry…") |
-| [running-sessions.mjs](<running-sessions.mjs>), [running-sessions-watch.mjs](<running-sessions-watch.mjs>) | SESSIONS, SESSIONS-WATCH (unit and createTargets levels) |
+| [running-sessions.mjs](<running-sessions.mjs>), [running-sessions-watch.mjs](<running-sessions-watch.mjs>), [running-sessions-subagents.mjs](<running-sessions-subagents.mjs>) | SESSIONS, SESSIONS-WATCH, SESSIONS-SUBAGENTS (unit and createTargets levels) |
 | [brand-config.mjs](<brand-config.mjs>) | BRAND-CONFIG-DT-01, -ST-01 |
 | [batch.mjs](<batch.mjs>) | WAKE-SYS-TOOL-01, -EP-01, -EP-02, -ST-01 |
 
