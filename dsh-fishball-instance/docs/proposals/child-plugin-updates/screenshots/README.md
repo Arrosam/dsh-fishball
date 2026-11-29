@@ -1,25 +1,16 @@
-# Fishball plugins · BrowserSkill gallery
+# Plugins · Installed and Fishball
 
-Start with the **[light comparison](comparison-light.png)** or **[dark comparison](comparison-dark.png)**. Left is today’s Plugins → Fishball tab; right is the proposed manager. Compare the same packages: Install and Restart remain in the toolbar, each manageable row still has a switch and a trash action, and exact-version updates sit alongside them. The proposed inventory also explains why a protected component has no actions.
+Open the [interactive comparison](../compare.html) or [single Plugins page](../index.html). Each PNG shows **Installed on the left** and **Fishball on the right** at equal width in the same theme. The captions and state selector are outside the pages; they are not part of DSH.
 
-The [current tab](../before.html) was rendered from the checked-in Fishball client with fixture data and DSH 0.2.2-rc.3 controls/styles, **not captured from a live lab**. The [interactive proposal](../index.html) and its [side-by-side viewer](../compare.html) run offline. All PNGs were captured in BrowserSkill. Progress, success, rollback and lifecycle outcomes are simulated. Nothing was installed, removed, fetched or restarted.
+| Fishball state | What to look for | Light | Dark |
+|---|---|---|---|
+| Updates available | Exact-version buttons appear on eligible cards only. | [PNG](tabs-available-light.png) | [PNG](tabs-available-dark.png) |
+| Up to date | No eligible newer version; no per-card Update button. | [PNG](tabs-current-light.png) | [PNG](tabs-current-dark.png) |
+| Update all in progress | The list heading reports the active step of the serial batch. | [PNG](tabs-batch-light.png) | [PNG](tabs-batch-dark.png) |
+| Update failed | The list reports where the batch stopped and what was restored. | [PNG](tabs-failed-light.png) | [PNG](tabs-failed-dark.png) |
+| Restart needed | Verified changes wait for the existing Restart action. | [PNG](tabs-restart-light.png) | [PNG](tabs-restart-dark.png) |
+| Local plugin | An owner-added local package retains management controls, not a registry Update button. | [PNG](tabs-local-light.png) | [PNG](tabs-local-dark.png) |
 
-| View | Light | Dark |
-|---|---|---|
-| Current vs proposed · side by side | [Light](comparison-light.png) | [Dark](comparison-dark.png) |
-| Current Plugins → Fishball (rendered from source) | [Light](before-light.png) | [Dark](before-dark.png) |
-| Settings · Manage plugins opener | [Light](entry-light.png) | [Dark](entry-dark.png) |
-| Full manager · install, restart, switches, removal and available updates | [Light](available-light.png) | [Dark](available-dark.png) |
-| Install · choose source and package | [Light](install-light.png) | [Dark](install-dark.png) |
-| Install · inspect and confirm | [Light](install-confirm-light.png) | [Dark](install-confirm-dark.png) |
-| Uninstall · confirm child only | [Light](uninstall-light.png) | [Dark](uninstall-dark.png) |
-| Checked · no newer recommendations | [Light](current-light.png) | [Dark](current-dark.png) |
-| One update in progress | [Light](updating-light.png) | [Dark](updating-dark.png) |
-| Update all in progress | [Light](batch-light.png) | [Dark](batch-dark.png) |
-| Stopped batch · failing row restored and verified | [Light](failed-light.png) | [Dark](failed-dark.png) |
-| Local sources · no registry updates | [Light](local-light.png) | [Dark](local-dark.png) |
-| Staged updates · restart needed | [Light](restart-light.png) | [Dark](restart-dark.png) |
+The Plugins heading, subtitle/help, tab selector and selected panel belong to DSH. The main-profile toolbar is conditional in the stock page: it belongs on Installed, **not** on Fishball. Restart and Install for Fishball remain inside the Fishball panel. No additional navigation or changes to instance settings are proposed.
 
-[Restart confirmation](confirm-dark.png) names Fishball as the only restart target. For the full list of retained actions and where to find them, see the [parity inventory](../inventory.md).
-
-**Navigation check.** In both themes the opener and Back had identical bounding rectangles (CSS pixels): at a 1400 px viewport, x 1038, y 163, 142 × 34; at 390 px, x 255, y 140, 119 × 34.
+These are BrowserSkill captures of local fixture pages based on DSH 0.2.2-rc.3, not screenshots of a live profile. The original Fishball panel, before adding updates: [light](before-light.png) · [dark](before-dark.png). The [source inventory](../inventory.md) identifies the owner of each control. No registry, pnpm, install, uninstall, rollback, restart or settings service is invoked.

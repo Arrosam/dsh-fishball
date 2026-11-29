@@ -1,465 +1,68 @@
 <!doctype html>
-<html lang="en"><head>
-<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; connect-src 'none'; base-uri 'none'; form-action 'none'"><title>Fishball · Plugin manager</title>
-<style>
-:root{color-scheme:light;--bg:#fcfcfd;--surface:#fff;--soft:#f5f5f7;--ink:#202125;--muted:#62656e;--line:#dedfe4;--rule:#ebecf0;--brand:#345bcc;--brand-bg:#eef2ff;--brand-line:#d4ddf8;--primary:#263c88;--on-primary:#fff;--good:#216b4d;--good-bg:#eaf6ef;--warn:#8a5018;--warn-bg:#fdf3e3;--bad:#a33740;--bad-bg:#fff0f1;--mono:ui-monospace,'SF Mono',Menlo,Consolas,monospace;--radius:12px}
-html[data-theme=dark]{color-scheme:dark;--bg:#18191c;--surface:#202126;--soft:#292b31;--ink:#f1f2f5;--muted:#b0b2bd;--line:#3c3e46;--rule:#32343c;--brand:#b2c3ff;--brand-bg:#252e48;--brand-line:#414c6c;--primary:#b6c7ff;--on-primary:#172443;--good:#9edbb6;--good-bg:#24362e;--warn:#f3c48e;--warn-bg:#3e3023;--bad:#ffadb5;--bad-bg:#40272c}
-*{box-sizing:border-box}
-html{scrollbar-gutter:stable both-edges;background:var(--bg)}
-body{margin:0;color:var(--ink);background:var(--bg);font:14px/1.5 -apple-system,BlinkMacSystemFont,'Segoe UI',Arial,sans-serif;-webkit-font-smoothing:antialiased}
-button,select{font:inherit;color:inherit}
-button{cursor:pointer;background:var(--surface);border:1px solid var(--line);border-radius:8px;display:inline-flex;align-items:center;justify-content:center;gap:7px;font-size:13px;font-weight:560;min-height:32px;padding:5px 12px;white-space:nowrap}
-button:hover:not(:disabled),select:hover{background:var(--soft)}
-button:focus-visible,select:focus-visible,summary:focus-visible{outline:3px solid var(--brand);outline-offset:3px}
-button:disabled{opacity:.5;cursor:default}
-button.primary{border-color:var(--primary);background:var(--primary);color:var(--on-primary)}
-button.primary:hover:not(:disabled){filter:brightness(1.12);background:var(--primary)}
-.icon{width:16px;height:16px;flex:none;display:inline-block;vertical-align:middle}
-.wrap{width:min(960px,calc(100% - 64px));margin-inline:auto}
-.shell{border-bottom:1px solid var(--line);background:var(--surface)}
-.shell .wrap,.scope,.tools,.inline,.panel,.section-head,.local-row,.review,.tabstrip,.crumb{display:flex;align-items:center}
-.shell .wrap{height:50px;justify-content:space-between}
-.crumb{gap:12px;color:var(--muted);font-size:12px}
-.crumb b{color:var(--ink);font-size:14px}
-.slash{color:var(--line)}
-.scope{color:var(--muted);gap:7px;font-size:12px}
-.dot{width:7px;height:7px;border-radius:50%;background:var(--good)}
-.identity{display:flex;align-items:center;gap:12px;padding:24px 0 16px}
-.identity svg{width:42px;height:42px}
-.identity strong{font-size:20px;letter-spacing:-.035em}
-.identity small,small{font-size:12px;color:var(--muted)}
-.identity small{display:block}
-.tabstrip{gap:24px;border-bottom:1px solid var(--line);font-size:13px;color:var(--muted)}
-.tabstrip span{padding:5px 2px 10px}
-.tabstrip .active{border-bottom:2px solid var(--ink);color:var(--ink);font-weight:620}
-.head{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:12px;align-items:start;margin:23px 0 18px}
-h1,h2,h3,p{margin:0}
-h1{font-size:28px;line-height:1.18;letter-spacing:-.045em;font-weight:650}
-h2{font-size:15px;letter-spacing:-.015em}
-h3{font-size:14px}
-.head p,.panel p,.local-row p,.entry p{color:var(--muted);font-size:13px;line-height:1.5;margin-top:4px}
-.head p{margin-top:6px}
-#nav{width:142px;min-height:34px}
-.panel{gap:14px;padding:15px 16px;background:var(--tone-bg,var(--brand-bg));border:1px solid color-mix(in srgb,var(--tone,var(--brand)) 20%,var(--tone-bg,var(--brand-bg)));border-radius:var(--radius)}
-.panel-icon,.tile{width:36px;height:36px;display:grid;place-items:center;border-radius:9px;flex:none}
-.panel-icon{color:var(--tone,var(--brand));background:var(--surface)}
-.panel-icon .icon{width:20px;height:20px}
-.panel-copy{flex:1}
-.panel p{margin-top:2px}
-.good{--tone:var(--good);--tone-bg:var(--good-bg)}
-.warn{--tone:var(--warn);--tone-bg:var(--warn-bg)}
-.bad{--tone:var(--bad);--tone-bg:var(--bad-bg)}
-.neutral{--tone:var(--muted);--tone-bg:var(--soft)}
-.tools,.inline{gap:8px}
-.section-head{justify-content:space-between;margin:23px 0 9px}
-.inline{gap:9px}
-.count,.badge{font-size:11px;font-weight:580;line-height:18px;border-radius:6px;display:inline-flex;align-items:center;gap:5px;padding:0 6px;color:var(--tone,var(--brand));background:var(--tone-bg,var(--brand-bg))}
-.count{background:var(--soft);color:var(--muted);min-width:19px;justify-content:center}
-.card{border:1px solid var(--line);border-radius:var(--radius);overflow:hidden;background:var(--surface)}
-.grid{display:grid;grid-template-columns:minmax(225px,2.15fr) minmax(80px,.8fr) minmax(80px,.8fr) minmax(130px,1.1fr) 72px;align-items:center;gap:8px;padding:11px 16px}
-.labels{background:var(--soft);color:var(--muted);font-size:11px;font-weight:550;padding-block:6px}
-.row,.local-row+.local-row,.entry-row+.entry-row{border-top:1px solid var(--rule)}
-.name{display:flex;align-items:center;gap:11px;min-width:0}
-.name strong,.local-row strong{font-size:13px}
-.name small{display:block;font:11px/1.55 var(--mono);overflow-wrap:anywhere}
-.tile{background:var(--soft);color:var(--muted);width:34px;height:34px}
-.tile .icon{width:19px;height:19px}
-.tile.journal{color:var(--brand);background:var(--brand-bg)}
-.tile.palette{color:var(--warn);background:var(--warn-bg)}
-.tile.atlas{color:var(--good);background:var(--good-bg)}
-.version{font:12px/1.5 var(--mono)}
-.new{font-weight:650;color:var(--brand)}
-.result{font-size:12px;color:var(--tone,var(--brand));font-weight:550;display:flex;align-items:center;gap:5px}
-.result .icon{width:14px;height:14px}
-.row button{justify-self:end}
-.local-row{gap:10px;padding:10px 16px}
-.local-row>div:nth-child(2){flex:1}
-.local-row p{margin:1px 0 0;font-size:12px}
-.local-row .badge{margin-left:6px}
-.entry-row{padding:14px 16px}.entry .entry-status{margin:0}.entry-row>strong+.tools,.entry-row>strong+.entry-status,.entry-row .catalog+.tools{margin-top:8px}.entry .tools{flex-wrap:wrap}.entry .entry-row>p:last-child{margin-bottom:0}
-.entry-row>strong{font-size:14px}
-.entry-row p{margin:4px 0 10px}
-.review{justify-content:space-between;border-top:1px solid var(--line);margin:24px 0 20px;padding-top:12px;color:var(--muted);font-size:11px}
-.review summary{cursor:pointer;font-weight:550}
-.review label{margin-right:8px}
-.review select{background:var(--surface);border:1px solid var(--line);border-radius:6px;font-size:12px;padding:3px}
-.review details[open] summary{margin-bottom:8px}
-.review details{text-align:right}
-.quiet{font-size:12px;color:var(--muted)}
-.mobile-label{display:none}
-.spin{animation:spin 2s linear infinite}
-@keyframes spin{to{transform:rotate(360deg)}
-}
-@media(prefers-reduced-motion:reduce){.spin{animation:none}
-}
-@media(max-width:760px){.wrap{width:calc(100% - 32px)}
-.grid{grid-template-columns:minmax(155px,1.6fr) 67px 67px minmax(100px,1fr) 67px;gap:6px;padding-inline:10px}
-.panel{flex-wrap:wrap}
-.name{gap:7px}
-.tile{width:28px;height:28px}
-.identity{padding-block:16px 8px}
-.scope{font-size:11px}
-}
-@media(max-width:600px){.head{margin-top:16px}
-.head p{grid-column:1/-1}
-.crumb{gap:6px}
-.crumb b,.scope{font-size:11px}
-.head h1{font-size:22px}
-#nav{width:119px}
-.labels{display:none}
-.grid.row{grid-template-columns:1fr 1fr auto;gap:6px 12px;padding:12px}
-.row .name{grid-column:1/3}
-.row .result{grid-row:2;grid-column:3}
-.row>div:last-child{grid-row:1;grid-column:3;text-align:right}
-.row .version{grid-row:2}
-.mobile-label{display:block;font:10px/1.4 system-ui;color:var(--muted)}
-.panel .tools{flex-basis:100%}
-.local-row .badge{margin-left:0;display:table}
-.local-row>span.quiet{display:none}
-.section-head{align-items:baseline}
-.review{align-items:start;gap:12px}
-.review details[open] label{display:block;margin:4px 0}
-.scope .dot{display:none}
-.tile+.copy{min-width:0}
-}
+<html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' file:; style-src 'self' file: 'unsafe-inline'; connect-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'">
+<title>Plugins · Offline Fishball preview</title>
+<!-- DSH 0.2.2-rc.3 offline preview. Host controls are a representative static snapshot, not connected to a DSH.
+     React server-rendered the release's dsh-client-ui-plugin-manager/lib/client.js PluginManagerPage with ready fixture stores,
+     English locales, four basic configuration items, an optional bundle, the Fishball host bundle and the registered Fishball tab.
+     Installed and external panel markup come from that same render path; there is only one mounted host header.
+     Runtime-independent assets: compiled PluginManagerPage.module.css rules, header-scroll.ts, ui-primitives renderers,
+     CSS modules and icon artwork from dsh-web-frontend/dist/assets, with dsh-client-ui-theme platform color/font tokens.
+     Modal and Input templates were rendered from the shipped primitives, using a static portal for the Modal snapshot.
+     Fishball's original tab CSS comes from the source-rendered before.html; proposed child controls are owned by fishball-panel.js.
 
-/* Same settings frame and palette as the original proposal. The extra controls wrap
-   rather than forcing the child inventory into a horizontally scrolling table. */
-.manager-tools,.manage,.form-actions{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
-.manager-tools{justify-content:space-between;margin:20px 0 0}.manager-tools small{font-weight:500}
-.grid{grid-template-columns:minmax(175px,1.8fr) minmax(70px,.65fr) minmax(84px,.7fr) minmax(105px,.95fr) minmax(150px,1.2fr)}
-.manage{justify-content:flex-end;gap:6px}.manage button{margin:0}.manage .trash{min-width:30px;padding:4px}.trash:hover:not(:disabled){color:var(--bad)}
-.switch{min-height:0;width:32px;height:19px;padding:2px;border-radius:12px;background:var(--muted);border:0;justify-content:flex-start}.switch:before{content:'';width:15px;height:15px;border-radius:50%;background:#fff}.switch[aria-checked=true]{background:var(--primary);justify-content:flex-end}.switch:hover:not(:disabled){background:var(--muted)}.switch[aria-checked=true]:hover:not(:disabled){background:var(--primary)}
-.panel .tools{flex-wrap:wrap}.panel-copy,.local-row>div:nth-child(2){min-width:0}.panel h3,.name,.local-row strong{overflow-wrap:anywhere}.name strong{display:block}.local-row .badge{margin-left:0}
-.workflow{margin-top:16px}.workflow .card{padding:18px}.workflow h2{font-size:17px}.workflow p{color:var(--muted);font-size:13px;margin:4px 0 12px}.field{display:grid;gap:4px;color:var(--ink);font-size:12px;font-weight:600;min-width:0}.fields{display:grid;grid-template-columns:minmax(125px,.6fr) minmax(170px,1.8fr) auto;gap:10px;align-items:end}.field input,.field select,.version-choice{color:var(--ink);background:var(--surface);border:1px solid var(--line);border-radius:7px;padding:7px 9px;font:inherit;font-size:13px;line-height:1.4;min-width:0;width:100%;height:34px}.field input:focus-visible{outline:2px solid var(--brand)}
-.catalog{display:grid;gap:6px;margin-top:10px}.choice{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:9px 12px;background:var(--soft);border-radius:7px}.choice strong{font-size:13px}.choice small{display:block;overflow-wrap:anywhere}.choice select{width:auto}.form-actions{justify-content:flex-end;margin-top:12px}.workflow .error{color:var(--bad)}.danger{color:var(--bad)}.sr-only{position:absolute;clip-path:inset(50%);width:1px;height:1px;overflow:hidden}.review{justify-content:flex-start}.localName{display:flex;align-items:center;gap:6px;flex-wrap:wrap}
-@media(max-width:800px){.grid{grid-template-columns:minmax(125px,1.6fr) 62px 84px minmax(87px,1fr) 146px;gap:5px}.row .name{gap:6px}.row .tile{width:26px;height:26px}.wrap{width:calc(100% - 32px)}}
-@media(max-width:690px){.labels{display:none}.grid.row{grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:8px;padding:12px}.grid.row .name{grid-row:1;grid-column:1/3}.grid.row .version{grid-row:2}.grid.row .result{grid-row:3;grid-column:1}.grid.row .manage{grid-row:3;grid-column:2;justify-self:end}.mobile-label{display:block;font:10px/1.4 system-ui;color:var(--muted)}.panel{flex-wrap:wrap}.panel .tools{flex-basis:100%}.fields{grid-template-columns:1fr}.local-row{flex-wrap:wrap}.choice{flex-wrap:wrap}.local-row .manage{margin-left:auto}.head p{grid-column:auto}}
-</style></head><body>
-<header class="shell">
-<div class="wrap">
-<div class="crumb">
-<b>Plugins</b>
-<span class="slash">/</span>dsh-instance<span class="slash">/</span>Fishball settings</div>
-<span class="scope">Main DSH</span>
-</div>
-</header>
-<main class="wrap">
-<div class="identity" style="border-bottom:1px solid var(--line)">
-<svg aria-hidden="true" width="36" height="36" viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg">
-  <rect width="24" height="24" rx="5" fill="#101010"/>
-  <path d="M7.4 16.6 L7.4 9.9 L11.3 5.6 L18.4 5.6 L18.4 12.7 L14.1 16.6 Z M7.4 16.6 L2.6 21.4 L7.4 21.4 Z" fill="#F2F2EE"/>
-  <path d="M14.6 7.4 h2 v2 h-2 Z" fill="#EC0A6E"/>
-  <circle cx="17.6" cy="17.6" r="6.2" fill="#101010"/>
-  <circle cx="17.6" cy="17.6" r="5" fill="#F2F2EE"/>
-  <g transform="translate(14.08 14.08) scale(0.44)" stroke="#101010" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round">
-    <path d="M3 1.5H13A1.5 1.5 0 0 1 14.5 3V6A1.5 1.5 0 0 1 13 7.5H3A1.5 1.5 0 0 1 1.5 6V3A1.5 1.5 0 0 1 3 1.5Z"/>
-    <path d="M3 8.5H13A1.5 1.5 0 0 1 14.5 10V13A1.5 1.5 0 0 1 13 14.5H3A1.5 1.5 0 0 1 1.5 13V10A1.5 1.5 0 0 1 3 8.5Z"/>
-    <path d="M4.5 4.5H4.6"/>
-    <path d="M4.5 11.5H4.6"/>
-  </g>
-</svg>
-<div>
-<strong>Fishball instance</strong>
-<small>Private instance settings</small>
-</div>
-</div>
-<div class="head">
-<div>
-<h1 id="title">
-</h1>
-<p id="subtitle">
-</p>
-</div>
-<button id="nav">
-</button>
-</div>
-<div id="content">
-</div>
-<p id="announcement" class="sr-only" role="status"></p>
-<footer class="review">
-<span>Offline preview · Illustrative packages</span>
+MIT License
 
-</footer>
-</main>
-<noscript>This offline preview needs JavaScript to select a sample state.</noscript>
-<script>
-const paths = {
-  "journal": "M5 4h12v16H5z M8 4v16m2-11h4m-4 4h4",
-  "palette": "M12 3a9 9 0 1 0 0 18c3 0 2-3 1-4s0-3 2-3h2c6 0 4-11-5-11z M7.5 10h.1m2-3h.1m4 0h.1m3 3h.1",
-  "atlas": "M3 6l6-3 6 3 6-3v15l-6 3-6-3-6 3z M9 3v15m6-12v15",
-  "up": "M12 19V5m-6 6 6-6 6 6",
-  "check": "m5 12 4 4L19 6",
-  "spin": "M20 12a8 8 0 1 1-8-8",
-  "restart": "M4 9a8 8 0 1 1-.2 6M4 3v6h6",
-  "shield": "m12 3 8 3v6c0 5-5 8-8 10-3-2-8-5-8-10V6z M9 12l2 2 4-4",
-  "link": "m10 14 4-4m-4-2 3-3a4 4 0 0 1 6 6l-3 3m-2 2-3 3a4 4 0 0 1-6-6l3-3",
-  "file": "M6 3h8l4 4v14H6z m8 0v5h4",
-  "back": "M19 12H5m6-6-6 6 6 6",
-  "chev": "m9 6 6 6-6 6",
-  "box": "m3 7 9-4 9 4-9 4-9-4z M3 7v10l9 4 9-4V7m-9 4v10",
-  "alert": "M12 4 2 20h20z M12 9v4m0 3v.5",
-  "clock": "M21 12a9 9 0 1 1-18 0 9 9 0 0 1 18 0z M12 7v5l3 2"
-};
-function entryView(){
- const ready=!off&&!instanceFailed&&!busy(),dirty=launchOn===off, lock=blocked();
- const group=(title,inner)=>'<div class="entry-row"><strong>'+title+'</strong>'+inner+'</div>';
- const state=off?'disabled':job?.type==='restart'?'starting':instanceFailed?'failed':'running';
- const status='<div class="manager-tools entry-status"><div class="inline"><strong>Status</strong><span class="badge '+(instanceFailed?'bad':ready?'good':'neutral')+'">'+state+'</span></div><div class="tools">'+(instanceFailed?action('Retry','entry-retry',true,lock):'')+(!off?action('Restart','restart',false,lock):'')+'</div></div>';
- const list=modelView==='list'?missingModels().map(m=>'<label class="choice"><span><input type="checkbox" data-model="'+m+'" '+(selectedModels.has(m)?'checked':'')+'> '+m+'</span><small>Models: '+providers[m]+'</small></label>').join(''):'';
- return '<section class="entry card"><div class="entry-row">'+status+(instanceFailed?'<p>An enabled Fishball plugin cannot load in the instance, so it did not start.</p>':'')+(flow?.kind==='restart'?workflow():'')+'</div>'+
- group('Fishball','<div class="tools">'+action('Open Fishball','entry-open',true,!ready||lock)+action('Reconnect','entry-reconnect',false,lock)+'</div><p>Reuses the existing hosted entry when its credential is available.</p>'+(entryMessage?'<p role="status">'+entryMessage+'</p>':''))+
- group('Model for Fishball','<div class="tools">'+action(modelView==='result'?'Check again':'Check for new models','entry-check',false,!ready||lock)+'</div>'+(list?'<div class="catalog">'+list+'</div><div class="tools">'+action('Add selected','entry-add',true,!ready||lock||!selectedModels.size)+action('Cancel','entry-model-cancel',false,lock)+'</div>':'')+(!ready?'<p>Fishball is not running.</p>':modelView==='result'?'<p role="status">'+modelMessage+'</p>':'')+'<p>Copies API-key providers (including keys from environment variables) from DSH into Fishball; logins are not copied and none of Fishball’s existing data is changed. Fishball’s model catalog then checks what was added, which may read keys set for its other providers.</p>')+
- group('Launch','<div class="manager-tools entry-status"><span>Enabled</span><button class="switch" role="switch" aria-label="Enabled" aria-checked="'+launchOn+'" data-action="entry-switch" '+(lock?'disabled':'')+'></button></div><p>Start Fishball’s private instance after DSH is ready. Saving it off stops the instance at once and saving it on starts it; its private data is kept.</p><div class="tools">'+action('Save','entry-save',true,!dirty||lock||restartGate())+action('Discard','entry-discard',false,!dirty||lock)+'</div>')+'</section>';
-}
-const icon=k=>'<svg class="icon '+(k==='spin'?'spin':'')+'" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="'+paths[k]+'"/></svg>';
-const action=(label,value,primary=false,off=false,extra='')=>'<button data-action="'+value+'" class="'+(primary?'primary':'')+'" '+(off?'disabled':'')+' '+extra+'>'+label+'</button>';
-const section=(title,count,contents,note='')=>'<section><div class="section-head"><div class="inline"><h2>'+title+'</h2><span class="count">'+count+'</span></div><small>'+note+'</small></div><div class="card">'+contents+'</div></section>';
-const ver=(label,v,cls='')=>'<div class="version '+cls+'"><span class="mobile-label">'+label+'</span>'+v+'</div>';
+Copyright (c) 2026 DeepSeek
 
-// Offline catalog. Only these known choices resolve; a typed spec is never executed or fetched.
-const query = new URLSearchParams(location.search), fixture = query.get('state') || 'available';
-const pick = id => document.getElementById(id);
-const esc = value => String(value).replaceAll('&','&amp;').replaceAll('"','&quot;').replaceAll('<','&lt;').replaceAll('>','&gt;');
-const sources = {npm:'Npm registry',copy:'Local copy',live:'Live link',git:'Git',github:'GitHub',parent:'From main DSH',shipped:'Provided by DSH'};
-const catalog = [
- {key:'notes',name:'Margin Notes',id:'@papertrail/margin-notes',versions:['1.3.0','1.2.1'],source:'npm',about:'Keep short notes beside a Fishball conversation.'},
- {key:'timer',name:'Focus Timer',id:'@tidepool/focus-timer',versions:['2.1.0','2.0.2'],source:'npm',about:'Track focused work sessions in Fishball.'},
- {key:'bench',name:'Workshop Tools',id:'workshop-tools',versions:['0.4.1'],source:'copy',spec:'file:/sample/plugins/workshop-tools',about:'Copy this local plugin into the child profile.'},
- {key:'draft',name:'Draft Tools',id:'draft-tools',versions:['0.6.0'],source:'live',spec:'link:/sample/fishball/runtime/workspace/draft-tools',about:'Read the plugin from its linked checkout. Source edits remain visible.'},
- {key:'trail',name:'Trail Markers',id:'trail-markers',versions:['0.3.2'],source:'git',spec:'git+https://example.invalid/trail/markers.git#v0.3.2',about:'Install a bundle from the selected Git revision.'},
- {key:'clips',name:'Clipping Book',id:'clipping-book',versions:['1.1.0'],source:'github',spec:'github:papertrail/clipping-book#v1.1.0',about:'Install a GitHub-hosted bundle at the specified revision.'},
- {key:'index',name:'Card Index',id:'@papertrail/card-index',versions:['1.8.0'],source:'parent',spec:'@papertrail/card-index@1.8.0',about:'Inspect the source already used by main DSH. Its installation is unchanged.'},
- {key:'outline',name:'Outline View',id:'sample-outline-view',versions:['0.2.2-rc.3'],source:'parent',shipped:true,about:'Optional bundle shipped with DSH. No download is needed.'}
-];
-const initial = [
- ['journal','Field Journal','@marshlight/field-journal','1.4.0','1.5.0',true,'npm','journal'],
- ['color','Color Notes','@emberdesk/color-notes','2.2.1','2.2.3',true,'npm','palette'],
- ['atlas','Pocket Atlas','@waypost/pocket-atlas','0.9.2','0.9.2',false,'npm','atlas'],
- ['core','fishball-core','fishball-core','1.0.0-alpha.1',null,true,'live','link',true],
- ['labels','Workshop Labels','workshop-labels','0.7.3',null,false,'copy','file']
-];
-let rows = initial.map(([key,name,id,version,latest,enabled,source,glyph,protectedRow]) => ({key,name,id,version,latest,enabled,source,glyph,protectedRow}));
-const row = key => rows.find(r=>r.key===key), registry = () => rows.filter(r=>r.source==='npm');
-const eligible = () => registry().filter(r=>r.latest!==r.version && !r.failed), pending = () => rows.filter(r=>r.staged);
-const pickCatalog = key => catalog.find(item=>item.key===key);
-if(query.get('inspect')==='protected')catalog.find(i=>i.key==='bench').id='fishball-core';
-const source = Object.hasOwn(sources,query.get('source')) && query.get('source')!=='shipped' ? query.get('source') : 'npm';
-// The mock simulates the preflight verdict; it never probes a path. External owner links
-// are not placement-managed Fishball dev links and cannot bypass containment.
-const liveAllowed=query.get('preflight')==='allowed';
-const installRefusal=i=>rows.some(r=>r.protectedRow && r.id===i.id)?'Protected package: '+i.id+' belongs to Fishball. The inspected source cannot replace it.':i.source==='live'&&!liveAllowed?'Live link unavailable: child preflight has not approved this target. Choose Local copy instead.':'';
-let off=query.get('instance')==='off',instanceFailed=query.get('instance')==='failed',launchOn=!off,entryMessage='',modelView='',modelMessage='';
-const providers={'Sample Studio':'studio-chat','Demo Models':'demo-instruct'},addedModels=new Set(),selectedModels=new Set(),missingModels=()=>Object.keys(providers).filter(m=>!addedModels.has(m));
-const delayMs=1050;
-let viewingEntry = ['entry','baseline'].includes(fixture), checked=false, notice='', job=null, flow=null, timer=null;
-let failNext = query.get('outcome')==='failed', installOutcome=query.get('installOutcome');
-const busy=()=>job!==null, blocked=()=>busy()||flow!==null, gated=()=>blocked() || restartGate();
-const restartGate=()=>!off && pending().length>0;
-const staged = r=>{r.version=r.latest;r.staged=true;r.failed=false};
-if(fixture==='current')registry().forEach(r=>r.version=r.latest);
-if(fixture==='local')rows=rows.filter(r=>r.source!=='npm');
-if(['restart','batch','failed'].includes(fixture)) staged(row('journal'));
-if(fixture==='restart')staged(row('color'));
-if(fixture==='failed')row('color').failed=true;
-// URL progress states are deliberately stationary evidence frames. Jobs started by a user advance.
-if(['batch','updating'].includes(fixture))job={type:'update',keys:fixture==='batch'?['journal','color']:['journal'],at:fixture==='batch'?1:0};
-const openInstall=(source='npm')=>({kind:'install',step:'edit',source,text:'',matches:catalog.filter(i=>i.source===source),error:''});
-if(fixture==='install'){
- flow=openInstall(source);
- if(query.get('step')==='review'){const i=flow.matches[0];Object.assign(flow,{step:'review',key:i.key,version:i.versions[0]})}
-}
-if(fixture==='uninstall')flow={kind:'remove',key:'color'};
-if(query.get('confirm')==='1' && !off && !busy())flow={kind:'restart'};
-paths.trash='M3 6h18 M9 6V3h6v3 M5 6l1 15h12l1-15 M10 10v7m4-7v7';
-const labelFor=(text,r)=>'aria-label="'+esc(text+' '+r.name)+'" title="'+esc(text+' '+r.name)+'"';
-const stateName=r=>r.enabled?'Enabled':'Disabled';
-function controls(r){
- if(r.protectedRow)return '<span class="quiet">Managed by Fishball</span>';
- const disabled=gated()?' disabled':'';
- return '<button class="switch" role="switch" aria-checked="'+r.enabled+'" '+labelFor('Enable',r)+' data-action="toggle:'+r.key+'"'+disabled+'></button><button class="trash" '+labelFor('Uninstall',r)+' data-action="remove:'+r.key+'"'+disabled+'>'+icon('trash')+'</button>';
-}
-function status(r){
- if(job?.type==='update' && job.keys[job.at]===r.key)return ['spin','Validating',''];
- if(job?.type==='update' && job.keys.slice(job.at+1).includes(r.key))return ['clock','Queued','neutral'];
- if(r.failed)return ['shield','Rolled back','bad'];
- if(r.staged)return ['clock',off?'Next start':'Staged','warn'];
- return r.latest===r.version?['check','Up to date','good']:['up','New version',''];
-}
-const descriptions={journal:'Keep a searchable journal of field observations.',color:'Organize conversation notes by color.',atlas:'Browse a compact atlas of saved places.'};
-const describe=r=>esc(descriptions[r.key]||pickCatalog(r.key)?.about||r.name);
-function registryList(){
- const list=registry(); if(!list.length)return '';
- const heads='<div class="grid labels"><span>Package</span><span>Installed</span><span>Recommended</span><span>Status</span><span></span></div>';
- return section('Registry plugins',list.length,heads+list.map(r=>{
-  const [glyph,text,tone]=status(r);
-  const upd=r.version!==r.latest && !r.failed ? action('Update','update:'+r.key,false,blocked(),labelFor('Update',r)):'';
-  return '<div class="grid row"><div class="name"><div class="tile '+r.glyph+'">'+icon(r.glyph)+'</div><div title="'+describe(r)+'"><strong>'+r.name+'</strong><span class="sr-only">'+describe(r)+'</span><small>'+r.id+'</small><span class="quiet">'+stateName(r)+'</span></div></div>'+ver('Installed',r.version)+ver('Recommended',r.latest,r.version!==r.latest?'new':'')+'<span class="result '+tone+'">'+icon(glyph)+text+'</span><div class="manage">'+upd+controls(r)+'</div></div>';
- }).join(''),'Fishball profile');
-}
-function otherList(){
- const list=rows.filter(r=>r.source!=='npm');if(!list.length)return '';
- const why={live:'Reads from the linked checkout.',copy:'Source edits do not change the installed copy.',shipped:'Supplied by DSH; no registry update.',git:'Tracks an explicit Git revision.',github:'Tracks an explicit GitHub revision.'};
- return section('Other sources',list.length,list.map(r=>'<div class="local-row"><div class="tile">'+icon(r.glyph)+'</div><div><div class="localName"><strong>'+r.name+'</strong><span class="badge neutral">'+sources[r.source]+'</span><span class="quiet">'+stateName(r)+'</span></div><p>Installed <span class="version">'+r.version+'</span> · '+why[r.source]+'</p></div><div class="manage">'+controls(r)+'</div></div>').join(''),'Excluded from Update all');
-}
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
 
-const lifecycle=()=>off?'Applies at the next Fishball start.':'Fishball restarts to apply this change. Running work stops; main DSH stays running.';
-const btnRestart=()=>action('Restart Fishball','restart',true,blocked()||off);
-function summary(){
- const failed=rows.find(r=>r.failed), n=eligible().length, stagedRows=pending();
- if(job?.type==='update'){
-   const r=row(job.keys[job.at]);return ['spin','',job.keys.length>1?'Updating '+(job.at+1)+' of '+job.keys.length+' · '+r.name:'Updating '+r.name,'Validating '+r.version+' → '+r.latest+'. '+(job.at?'Previous updates are staged.':'No Fishball restart yet.'),''];
- }
- if(job)return ['spin','',job.title,job.detail,job.type==='install'?action('Cancel install','stop-install'):''];
- const refresh=action('Check again','check',false,blocked());
- if(failed)return ['shield','bad',failed.name+' update failed','Rolled back to '+failed.version+' and verified. '+(stagedRows.length?stagedRows.map(r=>r.name).join(', ')+' remains staged. ':'')+'Check again before retrying.',refresh+(stagedRows.length&&!off?btnRestart():'')];
- if(stagedRows.length)return ['restart','warn',off?'Applies at next start':'Restart needed',stagedRows.map(r=>r.name+' '+r.version).join(' · ')+'. '+(off?'Fishball stays switched off.':'Restart Fishball before installing, removing or switching plugins.'),off?'':btnRestart()];
- if(n)return ['up','',n+' update'+(n===1?'':'s')+' available','Update individually or stage the eligible plugins for one '+(off?'Fishball start.':'Fishball restart.')+' Last checked '+(checked?'just now.':'2 minutes ago.'),refresh+action('Update all','batch',true,blocked())];
- if(!registry().length)return ['link','neutral','No registry plugins to update','Local copies and live links are excluded from registry checks and Update all.',''];
- return ['check','good','All registry plugins are up to date',checked?'Last checked just now.':'The installed versions match the latest compatible releases.',refresh];
-}
-function panel(){const [glyph,tone,title,detail,buttons]=summary();return '<section class="panel '+tone+'"><div class="panel-icon">'+icon(glyph)+'</div><div class="panel-copy"><h3>'+title+'</h3><p>'+detail+'</p></div><div class="tools">'+buttons+'</div></section>'}
-const frame=(title,detail,body,buttons)=>'<section class="workflow" aria-label="'+title+'"><div class="card"><h2 tabindex="-1" id="flow-title">'+title+'</h2><p>'+detail+'</p>'+body+'<div class="form-actions">'+buttons+'</div></div></section>';
-const cancel=()=>action('Cancel','cancel');
-function choices(f){return f.matches.map(i=>{
- const available=row(i.key),v=f.pin||i.versions[0];
- const select=i.source==='npm'?'<select id="version-'+i.key+'" class="version-choice" aria-label="Version of '+i.name+'">'+i.versions.filter(x=>!f.pin||x===f.pin).map(x=>'<option>'+x+'</option>').join('')+'</select>':'<span class="version">'+v+'</span>';
- const label=available?(f.source==='parent'?'Uninstall from Fishball':'Installed'):i.shipped?'Use in Fishball':i.source==='parent'?'Install to Fishball':'Review';
- return '<div class="choice"><div><strong>'+i.name+'</strong><small>'+esc(i.spec||i.id)+'</small></div><div class="manage">'+select+action(label,'select:'+i.key,false,!!available&&f.source!=='parent')+'</div></div>';
- }).join('')}
-function installer(f){
- if(f.step==='failure'||f.step==='build'){
-  const i=pickCatalog(f.key),scripts=f.step==='build';
-  return frame(scripts?'Build approval needed':'Install failed',scripts?'A dependency requested a build script. No scripts have been approved.':'The inspected bundle could not be installed. Fishball selection is unchanged.',scripts?'<div class="choice"><span>Pending build</span><strong>sample-format-native</strong></div><p>Approve this specific dependency only if you trust its build script.</p>':'',cancel()+action(scripts?'Approve listed build and retry':'Retry install',scripts?'approve-build':'retry-install',true));
- }
- if(f.step==='review'){
-  const i=pickCatalog(f.key), reason=installRefusal(i);
-  return frame('Install '+i.name+'?',i.about,'<div class="choice"><div><strong>'+i.id+'</strong><small>'+sources[i.source]+' · '+esc(i.spec||i.id+'@'+f.version)+'</small></div><span class="version">'+f.version+'</span></div><p>Only install plugins you trust: a plugin runs with Fishball’s access. '+lifecycle()+'</p>'+(reason?'<p class="error">'+esc(reason)+'</p>':''),cancel()+action('Back','edit')+action('Install for Fishball','commit-install',true,!!reason));
- }
- const opts=Object.entries(sources).filter(([k])=>k!=='shipped').map(([k,label])=>'<option value="'+k+'" '+(f.source===k?'selected':'')+'>'+label+'</option>').join('');
- return frame('Install for Fishball','Choose a source and inspect a package before adding it to the child profile.',
-  '<div class="fields"><label class="field">Source<select id="source">'+opts+'</select></label><label class="field">'+(f.source==='npm'?'Package name or name@version':'Package or source spec')+'<input id="spec" value="'+esc(f.text)+'" placeholder="'+esc(f.matches[0]?.spec||catalog.find(i=>i.source===f.source)?.id||'Package name')+'"></label>'+action('Search','search')+'</div><div class="catalog">'+choices(f)+'</div>'+(f.error?'<p class="error" role="status">'+esc(f.error)+'</p>':''),cancel());
-}
-function workflow(){
- if(!flow)return '';
- if(flow.kind==='install')return installer(flow);
- if(flow.kind==='restart')return frame('Restart Fishball now?','Running work in Fishball stops and the Fishball window reloads. Main DSH stays running.','',cancel()+action('Restart Fishball','confirm-restart',true));
- const r=row(flow.key);return frame('Uninstall '+r.name+'?','Remove '+r.id+' from Fishball only. '+(r.source==='shipped'?'The installation-provided bundle stays on disk.':r.source==='live'||r.source==='copy'?'The original local source stays intact.':'Any copy in main DSH stays installed.')+' '+lifecycle(),'',cancel()+action('Uninstall from Fishball','commit-remove',true));
-}
-const main=pick('content');
-function draw(){
- pick('title').textContent=viewingEntry?'Fishball settings':'Fishball plugins';
- pick('subtitle').textContent=viewingEntry?'Manage Fishball’s private instance from this DSH.':'Manage plugins installed in the embedded Fishball only.';
- const nav=pick('nav');nav.innerHTML=viewingEntry?'Manage plugins '+icon('chev'):icon('back')+' Back';nav.setAttribute('aria-label',viewingEntry?'Manage plugins':'Back to Fishball settings');
- if(viewingEntry){main.innerHTML=entryView();return}
- const toolbar='<div class="manager-tools"><small>'+icon('box')+' Fishball profile · '+(off?'Switched off':'Running')+'</small><div class="tools">'+(!pending().length?action('Restart Fishball','restart',false,blocked()||off):'')+action('Install for Fishball','install',false,gated())+'</div></div>';
- main.innerHTML=(flow?.kind==='restart'?'':panel())+workflow()+toolbar+(notice?'<p class="quiet">'+esc(notice)+'</p>':'')+registryList()+otherList();
- pick('announcement').textContent=notice||summary()[2];
-}
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
 
-function search(){
- const f=flow, q=pick('spec').value.trim(), lower=q.toLowerCase(); f.text=q;f.pin=null;
- f.matches=catalog.filter(i=>{
-   if(i.source!==f.source)return false;
-   if(f.source==='npm' && q.startsWith(i.id+'@')){const pin=q.slice(i.id.length+1);if(i.versions.includes(pin)){f.pin=pin;return true}return false}
-   return !q || i.id.includes(lower)||i.name.toLowerCase().includes(lower)||i.spec===q||i.source==='copy'&&i.spec.slice('file:'.length)===q;
- });
- f.error=f.matches.length?'':'No matching package or version in this offline catalog. No changes made.';
-}
-function beginUpdate(keys){
- if(blocked()||!keys.length)return;
- // Freeze exact identities/versions before starting; a concurrent action cannot extend this job.
- const plan=keys.map(k=>row(k)).filter(r=>eligible().includes(r)).map(r=>({key:r.key,from:r.version,to:r.latest}));
- if(!plan.length)return;
- job={type:'update',keys:plan.map(p=>p.key),at:0};notice='';
- function advance(){
-   const p=plan[job.at], r=row(p.key);
-   if(!r||r.version!==p.from||r.latest!==p.to){notice='Plan changed. Check again.';job=null}
-   else if(failNext && job.at===plan.length-1){failNext=false;r.failed=true;job=null}
-   else {staged(r);job.at++;if(job.at===plan.length)job=null;else timer=setTimeout(advance,delayMs)}
-   draw();
- }
- timer=setTimeout(advance,delayMs);
-}
-function runPhase(type,title,detail,done){job={type,title,detail};timer=setTimeout(()=>{job=null;done();draw()},delayMs)}
-function applyChange(message){
- checked=true; // A changed child profile supersedes the previous inventory snapshot.
- if(off){notice=message+' Applies at the next Fishball start.';return}
- runPhase('restart','Restarting Fishball',message+' Waiting for the child to be ready.',()=>notice=message+' Fishball is running.');
-}
-function add(i,v){
- if(row(i.key)||restartGate()||installRefusal(i))return;
- const src=i.shipped?'shipped':i.source==='parent'?'npm':i.source;
- rows.push({key:i.key,id:i.id,name:i.name,version:v,latest:src==='npm'?i.versions[0]:null,enabled:true,source:src,glyph:src==='live'?'link':'box'});
- applyChange(i.name+(i.shipped?' enabled in Fishball.':' installed in Fishball.'));
-}
-function choose(key){
- const i=pickCatalog(key);if(!i || flow?.kind!=='install' || flow.step!=='edit' || !flow.matches.includes(i)||restartGate())return;
- if(row(key)){if(flow.source==='parent'&&!row(key).protectedRow)flow={kind:'remove',key};return}
- if(i.shipped){flow=null;add(i,i.versions[0]);return}
- const v=pick('version-'+key)?.value||i.versions[0];if(!i.versions.includes(v))return;
- Object.assign(flow,{step:'review',key,version:v});
-}
-function dispatch(actionKey){
- const [a,key]=actionKey.split(':'),r=row(key);
- if(a==='stop-install' && job?.type==='install'){clearTimeout(timer);job=null;notice='Install cancelled. The child profile is unchanged.';return}
- if(busy())return;
- if(a==='cancel'){flow=null;return}
- if(flow){
-   if(flow.kind==='install'){
-     if(restartGate())return;
-     if(a==='search' && flow.step==='edit')search();
-     if(a==='edit')flow.step='edit';
-     if(a==='select')choose(key);
-     const confirm=a==='commit-install'&&flow.step==='review', retry=a==='retry-install'&&flow.step==='failure', approved=a==='approve-build'&&flow.step==='build';
-     if(confirm||retry||approved){
-       const review=flow,i=pickCatalog(review.key),v=review.version;if(installRefusal(i))return;flow=null;
-       runPhase('install','Installing '+i.name,'Checking the inspected bundle '+i.id+' at '+v+'.',()=>{
-         if(['failed','build-blocked'].includes(installOutcome)){review.step=installOutcome==='failed'?'failure':'build';installOutcome=null;flow=review;return}
-         add(i,v);
-       });
-     }
-   }else if(a==='commit-remove' && flow.kind==='remove' && !restartGate()){
-     const victim=row(flow.key);if(!victim||victim.protectedRow)return;
-     rows=rows.filter(x=>x!==victim);flow=null;applyChange(victim.name+' removed from Fishball.');
-   }else if(a==='confirm-restart'&&flow.kind==='restart'&&!off){
-     flow=null;runPhase('restart','Restarting Fishball','Waiting for the child to be ready. Main DSH stays running.',()=>{instanceFailed=false;modelView='';rows.forEach(r=>r.staged=false);notice='Fishball is running.'});
-   }
-   return;
- }
- notice='';
- if(a.startsWith('entry-')&&viewingEntry){
-   if(a==='entry-switch')launchOn=!launchOn;
-   if(a==='entry-discard')launchOn=!off;
-   if(a==='entry-save'&&!restartGate()){off=!launchOn;instanceFailed=false;modelView='';if(!off)rows.forEach(r=>r.staged=false)}
-   if(a==='entry-retry'&&instanceFailed)runPhase('restart','Starting Fishball','Retrying the child only.',()=>instanceFailed=false);
-   if(a==='entry-reconnect')entryMessage='Simulated reconnect; no hosted credentials were accessed.';
-   if(a==='entry-open'&&!off&&!instanceFailed)entryMessage='Offline preview: no Fishball window was opened.';
-   if(a==='entry-model-cancel')modelView='';
-   if(!off&&!instanceFailed&&a==='entry-check'){selectedModels.clear();missingModels().forEach(m=>selectedModels.add(m));modelView=selectedModels.size?'list':'result';modelMessage='Nothing new to add.'}
-   if(!off&&!instanceFailed&&a==='entry-add'&&modelView==='list'&&selectedModels.size){modelMessage='Added '+selectedModels.size;selectedModels.forEach(m=>addedModels.add(m));modelView='result'}
-   return;
- }
- if(a==='restart'&&!off)flow={kind:'restart'};
- if(a==='check'){checked=true;registry().forEach(r=>r.failed=false);notice='Registry plugins checked just now.'}
- if(a==='update')beginUpdate([key]);
- if(a==='batch')beginUpdate(eligible().map(r=>r.key));
- if(gated())return;
- if(a==='install')flow=openInstall();
- if(!r||r.protectedRow)return;
- if(a==='remove')flow={kind:'remove',key};
- if(a==='toggle'){r.enabled=!r.enabled;if(!r.enabled && r.source==='shipped')rows=rows.filter(x=>x!==r);applyChange(r.name+(r.enabled?' enabled.':' disabled.'))}
-}
-let opener='install';
-function interact(a){const had=flow; if(!flow)opener=a;dispatch(a);draw();
- if(flow && (!had||a.startsWith('select:')))pick('flow-title')?.focus();
- else (main.querySelector('[data-action="'+(had&&!flow?opener:a)+'"]:not(:disabled)')||pick('nav')).focus({preventScroll:true});
-}
-main.onclick=e=>{const b=e.target.closest('button[data-action]');if(b&&!b.disabled)interact(b.dataset.action)};
-main.oninput=e=>{if(e.target.id==='spec'&&flow?.kind==='install'){flow.text=e.target.value}};
-main.onchange=e=>{if(e.target.dataset.model && modelView==='list'&&!blocked()){const m=e.target.dataset.model;if(e.target.checked)selectedModels.add(m);else selectedModels.delete(m);draw();main.querySelector('[data-model="'+m+'"]')?.focus();return}if(e.target.id==='source'&&flow?.kind==='install'){flow=openInstall(e.target.value);draw();pick('source').focus()}};
-main.onkeydown=e=>{if(e.target.id==='spec'&&e.key==='Enter'){e.preventDefault();interact('search')}else if(flow&&e.key==='Escape'){interact('cancel')}};
-pick('nav').onclick=()=>{viewingEntry=!viewingEntry;flow=null;draw()};
-document.documentElement.dataset.theme=query.get('theme')==='dark'?'dark':'light';
-draw();
-</script></body></html>
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+-->
+<link rel="stylesheet" href="official-frame.css">
+<script defer src="fishball-panel.js"></script><script defer src="official-frame.js"></script>
+</head><body>
+<svg class="sprite" aria-hidden="true" xmlns="http://www.w3.org/2000/svg"><defs>
+<symbol id="dsw-icon-info-outline-regular" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 14 14" fill="none" stroke-width="1"><path d="M12.5757 7.00012C12.5757 3.92085 10.0794 1.42463 7.00012 1.42456C3.9208 1.42456 1.42456 3.9208 1.42456 7.00012C1.42463 10.0794 3.92085 12.5757 7.00012 12.5757C10.0793 12.5756 12.5756 10.0793 12.5757 7.00012ZM13.8002 7.00012C13.8001 10.7559 10.7559 13.8001 7.00012 13.8002C3.2443 13.8002 0.199291 10.7559 0.199219 7.00012C0.199219 3.24426 3.24426 0.199219 7.00012 0.199219C10.7559 0.199291 13.8002 3.2443 13.8002 7.00012Z" fill="currentColor"></path><path d="M7.6127 3.18921V4.55986H6.38735V3.18921H7.6127Z" fill="currentColor"></path><path d="M7.6127 5.68921V10.8109H6.38735V5.68921H7.6127Z" fill="currentColor"></path></symbol>
+<symbol id="dsw-icon-refresh-outline-regular" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" fill="none" stroke-width="1"><path d="M14.5001 8C14.5 9.28552 14.1188 10.5422 13.4045 11.611C12.6903 12.6799 11.6752 13.5129 10.4875 14.0049C9.29982 14.4968 7.99295 14.6255 6.73212 14.3747C5.4713 14.124 4.31314 13.505 3.4041 12.596C2.49514 11.687 1.87614 10.5288 1.62537 9.26798C1.37459 8.00716 1.50331 6.70028 1.99525 5.51261C2.48719 4.32494 3.32025 3.30981 4.3891 2.59557C5.45795 1.88134 6.71458 1.50008 8.0001 1.5C9.9001 1.5 11.7001 2.3 13.0001 3.6L14.5001 5.1" stroke="currentColor"></path><path d="M14.4999 1.5V5.1H10.8999" stroke="currentColor"></path></symbol>
+<symbol id="dsw-icon-plus-outline-regular" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" fill="none" stroke-width="1"><path d="M8 2V14" stroke="currentColor"></path><path d="M2 8H14" stroke="currentColor"></path></symbol>
+<symbol id="dsw-icon-chevron-down-outline-regular" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" fill="none" stroke-width="1"><path d="M4 6L7.29289 9.29289C7.68342 9.68342 8.31658 9.68342 8.70711 9.29289L12 6" stroke="currentColor"></path></symbol>
+<symbol id="dsw-icon-chevron-right-outline-regular" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" fill="none" stroke-width="1"><path d="M6 12L9.29289 8.70711C9.68342 8.31658 9.68342 7.68342 9.29289 7.29289L6 4" stroke="currentColor"></path></symbol>
+<symbol id="dsw-icon-close-outline-regular" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" fill="none" stroke-width="1"><path d="M2.5 2.5L13.5 13.5" stroke="currentColor"></path><path d="M13.5 2.5L2.5 13.5" stroke="currentColor"></path></symbol>
+<symbol id="dsw-icon-plugin-pinwheel-outline-regular" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" fill="none" stroke-width="1"><path d="M7.84457 5.06199C11.6605 4.93876 14.7962 6.14848 14.8484 7.76397C14.8875 8.97461 13.1838 10.0696 10.7215 10.5942" stroke="currentColor"></path><path d="M5.12742 8.07731C5.00419 4.26138 6.21391 1.12568 7.8294 1.07351C9.04004 1.03441 10.135 2.73808 10.6596 5.20037" stroke="currentColor"></path><path d="M8.02457 10.6802C4.20865 10.8034 1.07294 9.5937 1.02077 7.97821C0.981678 6.76758 2.68535 5.67262 5.14763 5.14798" stroke="currentColor"></path><path d="M10.7476 7.89535C10.8708 11.7113 9.66109 14.847 8.0456 14.8991C6.83496 14.9382 5.74 13.2346 5.21536 10.7723" stroke="currentColor"></path></symbol>
+<symbol id="dsw-icon-trash-outline-regular" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" fill="none" stroke-width="1"><path d="M1.28149 3.88831H14.7187" stroke="currentColor"></path><path d="M5.41602 3.88833V2.47962C5.41602 2.29282 5.52492 2.11366 5.71876 1.98157C5.9126 1.84948 6.17551 1.77527 6.44964 1.77527H9.55053C9.82466 1.77527 10.0876 1.84948 10.2814 1.98157C10.4753 2.11366 10.5842 2.29282 10.5842 2.47962V3.88833" stroke="currentColor"></path><path d="M2.57349 3.88831L3.19366 13.2943C3.21937 13.5502 3.33952 13.7872 3.53065 13.9593C3.72178 14.1313 3.97016 14.2259 4.22729 14.2246H11.7728C12.0299 14.2259 12.2783 14.1313 12.4694 13.9593C12.6605 13.7872 12.7807 13.5502 12.8064 13.2943L13.4266 3.88831" stroke="currentColor"></path><path d="M6.44946 6.98926V11.1238" stroke="currentColor"></path><path d="M9.55054 6.98926V11.1238" stroke="currentColor"></path></symbol>
+</defs></svg>
+<section class="X_2TxG_page" data-plugin-panel="true" aria-busy="false"><div class="X_2TxG_pageBody" data-plugin-body="true"><div class="X_2TxG_pageBar X_2TxG_pageBarWithTabs" data-plugin-bar="true">
+<header class="X_2TxG_pageHead" data-window-drag="true"><div class="X_2TxG_pageHeading"><h1 class="X_2TxG_pageTitle" data-plugin-header-part="title">Plugins</h1><div class="X_2TxG_pageIntro" data-plugin-header-part="intro"><span>Install, enable, and configure plugins</span><button type="button" class="_button_1ulci_2 _ghost_1ulci_46 _sm_1ulci_28 X_2TxG_infoButton" aria-label="About plugins"><svg width="11" height="11" data-icon="dsw-icon-info-outline-regular" aria-hidden="true"><use href="#dsw-icon-info-outline-regular"></use></svg></button></div></div>
+<div class="X_2TxG_toolbar" data-plugin-toolbar="true" data-plugin-header-part="toolbar"><button type="button" class="_button_1ulci_2 _outline_1ulci_56 _sm_1ulci_28 X_2TxG_addButton" aria-label="Refresh" aria-busy="false"><span class="_icon_1ulci_78"><svg width="13" height="13" data-icon="dsw-icon-refresh-outline-regular" aria-hidden="true"><use href="#dsw-icon-refresh-outline-regular"></use></svg></span><span class="X_2TxG_toolbarLabel">Refresh</span></button><span class="X_2TxG_addGroup" role="group" aria-label="Add plugin"><button type="button" class="_button_1ulci_2 _primary_1ulci_36 _sm_1ulci_28 X_2TxG_addPrimary" aria-label="Add plugin"><span class="_icon_1ulci_78"><svg width="13" height="13" data-icon="dsw-icon-plus-outline-regular" aria-hidden="true"><use href="#dsw-icon-plus-outline-regular"></use></svg></span><span class="X_2TxG_toolbarLabel">Add plugin</span></button><span class="_root_70kcw_1" style="anchor-name:--dsh-menu-trigger-Rbgl"><button type="button" class="_button_1ulci_2 _primary_1ulci_36 _sm_1ulci_28 X_2TxG_addMore" aria-label="Choose how to add a plugin" aria-haspopup="menu" aria-expanded="false"><svg width="12" height="12" data-icon="dsw-icon-chevron-down-outline-regular" aria-hidden="true"><use href="#dsw-icon-chevron-down-outline-regular"></use></svg></button></span></span></div>
+<div class="X_2TxG_pageTabs" data-plugin-header-part="tabs"><div role="tablist" data-size="sm" aria-label="Plugin views" class="_tabs_1lga9_1 X_2TxG_pageTabList" style="grid-template-columns:repeat(2, minmax(0, 1fr))"><span class="_indicator_1lga9_11" aria-hidden="true" style="width:calc((100% - 2 * var(--segmented-tabs-inset)) / 2);transform:translateX(0%)"></span><button type="button" class="_pill_rs966_1 _interactive_rs966_16 _tab_1lga9_1" id=":R0:-installed" role="tab" aria-selected="true" aria-controls=":R0:-installed-panel" tabindex="0">Installed</button><button type="button" class="_pill_rs966_1 _interactive_rs966_16 _tab_1lga9_1" id=":R0:-dsh-instance-fishball" role="tab" aria-selected="false" aria-controls=":R0:-dsh-instance-fishball-panel" tabindex="-1">Fishball</button></div></div>
+</header></div>
+<div class="X_2TxG_installedPanel" role="tabpanel" id=":R0:-installed-panel" aria-labelledby=":R0:-installed">
+<section class="X_2TxG_group" data-plugin-scope="global" data-plugin-group="basic"><div class="X_2TxG_groupHead"><h3 class="X_2TxG_groupTitle">Built-in plugin settings</h3></div><ul class="X_2TxG_cards">
+<li class="X_2TxG_card X_2TxG_cardLink" data-plugin-item="shell"><div class="X_2TxG_cardHead"><span class="X_2TxG_cardIcon" aria-hidden="true"><svg width="36" height="36" viewBox="0 0 36 36" fill="none" xmlns="http://www.w3.org/2000/svg"><path d="M10 11L16.606 17.606C16.6841 17.6841 16.6841 17.8107 16.606 17.8888L10 24.4948" stroke="#679EFE" stroke-width="3.5"></path><path d="M20.1211 24.4946H26.8685" stroke="#679EFE" stroke-width="3.5"></path></svg></span><div class="X_2TxG_cardMain"><div class="X_2TxG_titleRow"><button type="button" class="X_2TxG_cardTitle X_2TxG_cardOpen" aria-label="View Shell" aria-describedby=":Rpcl:">Shell</button></div><span class="X_2TxG_cardDesc" id=":Rpcl:">Shell execution settings</span></div></div></li>
+<li class="X_2TxG_card X_2TxG_cardLink" data-plugin-item="agent-loop"><div class="X_2TxG_cardHead"><span class="X_2TxG_cardIcon" aria-hidden="true"><svg width="36" height="36" viewBox="0 0 36 36" fill="none" xmlns="http://www.w3.org/2000/svg"><path d="M18.0486 28.4901C12.0858 28.4901 7.25195 23.6562 7.25195 17.6934C13.2148 17.6934 18.0486 22.5272 18.0486 28.4901Z" fill="#A797FC"></path><path d="M18.0486 6.89667C12.0858 6.89667 7.25195 11.7305 7.25195 17.6934C13.2148 17.6934 18.0486 12.8595 18.0486 6.89667Z" fill="url(#dsh_plugin_art_Rd9cla)"></path><path d="M18.0485 28.4901C24.0114 28.4901 28.8452 23.6562 28.8452 17.6934C22.8824 17.6934 18.0485 22.5272 18.0485 28.4901Z" fill="#4561EE"></path><path d="M18.0485 6.89667C24.0114 6.89667 28.8452 11.7305 28.8452 17.6934C22.8824 17.6934 18.0485 12.8595 18.0485 6.89667Z" fill="#658EFF"></path><defs><linearGradient id="dsh_plugin_art_Rd9cla" x1="16.7911" y1="16.1655" x2="8.98192" y2="8.74289" gradientUnits="userSpaceOnUse"><stop stop-color="#A23AE7"></stop><stop offset="1" stop-color="#E2E2E2"></stop></linearGradient></defs></svg></span><div class="X_2TxG_cardMain"><div class="X_2TxG_titleRow"><button type="button" class="X_2TxG_cardTitle X_2TxG_cardOpen" aria-label="View Agent loop" aria-describedby=":R19cl:">Agent loop</button></div><span class="X_2TxG_cardDesc" id=":R19cl:">Agent turn settings</span></div></div></li>
+<li class="X_2TxG_card X_2TxG_cardLink" data-plugin-item="subagent"><div class="X_2TxG_cardHead"><span class="X_2TxG_cardIcon" aria-hidden="true"><svg width="36" height="36" viewBox="0 0 36 36" fill="none" xmlns="http://www.w3.org/2000/svg"><rect x="14.9893" y="15.1877" width="12.2365" height="12.2365" rx="2" fill="url(#dsh_plugin_art_Rdpcla)" fill-opacity="0.8"></rect><rect x="8.87109" y="9.0697" width="12.2365" height="12.2365" rx="2" fill="url(#dsh_plugin_art_Rdpclb)" fill-opacity="0.8"></rect><defs><linearGradient id="dsh_plugin_art_Rdpcla" x1="21.1075" y1="15.1877" x2="21.1075" y2="27.4243" gradientUnits="userSpaceOnUse"><stop stop-color="#45E7A4"></stop><stop offset="1" stop-color="#05909D"></stop></linearGradient><linearGradient id="dsh_plugin_art_Rdpclb" x1="14.9894" y1="9.0697" x2="14.9894" y2="21.3063" gradientUnits="userSpaceOnUse"><stop stop-color="#69B9FF"></stop><stop offset="1" stop-color="#324DE2"></stop></linearGradient></defs></svg></span><div class="X_2TxG_cardMain"><div class="X_2TxG_titleRow"><button type="button" class="X_2TxG_cardTitle X_2TxG_cardOpen" aria-label="View Subagents" aria-describedby=":R1pcl:">Subagents</button></div><span class="X_2TxG_cardDesc" id=":R1pcl:">Subagent settings</span></div></div></li>
+<li class="X_2TxG_card X_2TxG_cardLink" data-plugin-item="web-search"><div class="X_2TxG_cardHead"><span class="X_2TxG_cardIcon" aria-hidden="true"><svg width="36" height="36" viewBox="0 0 36 36" fill="none" xmlns="http://www.w3.org/2000/svg"><path d="M26.5362 26.9865L22.3813 22.8317" stroke="#658EFF" stroke-width="3"></path><g clip-path="url(#dsh_plugin_art_Re9clring)"><g transform="matrix(0.0119394 -0.00173904 0.00173904 0.0119394 15.7661 16.2159)"><foreignObject x="-958.94" y="-958.94" width="1917.88" height="1917.88"><div style="background:conic-gradient(from 90deg, rgb(65, 225, 172) 0deg, rgb(101, 142, 255) 62.0619deg, rgb(65, 225, 172) 360deg);height:100%;width:100%"></div></foreignObject></g></g><defs><clipPath id="dsh_plugin_art_Re9clring"><path d="M21.9717 16.2159H19.9717C19.9717 18.5386 18.0888 20.4215 15.7661 20.4215V22.4215V24.4215C20.2979 24.4215 23.9717 20.7478 23.9717 16.2159H21.9717ZM15.7661 22.4215V20.4215C13.4434 20.4215 11.5605 18.5386 11.5605 16.2159H9.56055H7.56055C7.56055 20.7478 11.2343 24.4215 15.7661 24.4215V22.4215ZM9.56055 16.2159H11.5605C11.5605 13.8933 13.4434 12.0104 15.7661 12.0104V10.0104V8.01038C11.2343 8.01038 7.56055 11.6841 7.56055 16.2159H9.56055ZM15.7661 10.0104V12.0104C18.0888 12.0104 19.9717 13.8933 19.9717 16.2159H21.9717H23.9717C23.9717 11.6841 20.2979 8.01038 15.7661 8.01038V10.0104Z"></path></clipPath></defs></svg></span><div class="X_2TxG_cardMain"><div class="X_2TxG_titleRow"><button type="button" class="X_2TxG_cardTitle X_2TxG_cardOpen" aria-label="View Web search" aria-describedby=":R29cl:">Web search</button></div><span class="X_2TxG_cardDesc" id=":R29cl:">Search provider settings</span></div></div></li></ul></section>
+<section class="X_2TxG_group" data-plugin-scope="global" data-plugin-group="extensions"><div class="X_2TxG_groupHead"><h3 class="X_2TxG_groupTitle">Experimental plugins</h3><button type="button" class="_button_1ulci_2 _ghost_1ulci_46 _sm_1ulci_28 X_2TxG_groupMore">More<svg width="14" height="14" data-icon="dsw-icon-chevron-right-outline-regular" aria-hidden="true"><use href="#dsw-icon-chevron-right-outline-regular"></use></svg></button></div><ul class="X_2TxG_cards">
+<li class="X_2TxG_card X_2TxG_cardLink" data-plugin-package="@deepseek-ai/dsh-experimental-voice-input-bundle" data-plugin-status="disabled"><div class="X_2TxG_cardHead"><span class="X_2TxG_cardIcon" aria-hidden="true"><svg width="36" height="36" viewBox="0 0 36 36" fill="none" xmlns="http://www.w3.org/2000/svg"><path d="M24.6294 8.63696C26.2862 8.63705 27.6294 9.98016 27.6294 11.637V12.7825C27.6292 14.4391 26.2861 15.7824 24.6294 15.7825H23.4839C22.6519 15.7825 21.5454 16.3459 21.5454 17.1778V18.1573C21.5454 18.7757 22.216 19.1966 22.8345 19.1965H24.6294C26.2861 19.1965 27.6292 20.5398 27.6294 22.1965V23.9924C27.6292 25.6491 26.2861 26.9924 24.6294 26.9924H22.8345C21.1778 26.9924 19.8347 25.649 19.8345 23.9924V22.1965C19.8345 21.7148 19.4957 21.2327 19.014 21.2327H16.4792C15.7975 21.2327 15.3374 22.0061 15.3374 22.6877V23.8333C15.3373 25.49 13.9942 26.8333 12.3374 26.8333H11.1919C9.53509 26.8333 8.19198 25.49 8.19189 23.8333V22.6877C8.19189 21.0309 9.53504 19.6877 11.1919 19.6877H12.3374C13.1964 19.6877 14.3999 19.0959 14.3999 18.2369V16.0185C14.3999 14.9518 15.2646 14.0872 16.3312 14.0872H19.435C20.0596 14.0872 20.484 13.4071 20.4839 12.7825V11.637C20.4839 9.98011 21.827 8.63696 23.4839 8.63696H24.6294ZM13.4116 11.2468C13.4116 12.6882 12.2431 13.8567 10.8018 13.8567C9.36037 13.8567 8.19189 12.6882 8.19189 11.2468C8.19189 9.80544 9.36037 8.63696 10.8018 8.63696C12.2431 8.63696 13.4116 9.80544 13.4116 11.2468Z" fill="url(#dsh_plugin_art_Rdqcla)"></path><defs><linearGradient id="dsh_plugin_art_Rdqcla" x1="15.1481" y1="9.94188" x2="15.1481" y2="13.6375" gradientUnits="userSpaceOnUse"><stop stop-color="#54ECE7"></stop><stop offset="1" stop-color="#658EFF"></stop></linearGradient></defs></svg></span><div class="X_2TxG_cardMain"><div class="X_2TxG_titleRow"><button type="button" class="X_2TxG_cardTitle X_2TxG_cardOpen" aria-label="View Voice input" aria-describedby=":R1qcl:">Voice input</button><span class="_tag_brmue_4 X_2TxG_statusTag" data-tone="info">Experimental</span></div><span class="X_2TxG_cardDesc" id=":R1qcl:">Dictate messages in the composer.</span></div><div class="X_2TxG_cardEnd"><span class="X_2TxG_bundleToggle"><span class="X_2TxG_toggleProgress" role="status"><span class="X_2TxG_progressAnnouncement"></span></span><button type="button" role="switch" aria-checked="false" aria-label="Enable Voice input" class="_switch_1ik0f_5"><span class="_thumb_1ik0f_33"></span></button></span></div></div></li></ul></section>
+<section class="X_2TxG_group" data-plugin-scope="global" data-plugin-group="bundles"><div class="X_2TxG_groupHead"><h3 class="X_2TxG_groupTitle">Installed plugins</h3></div><ul class="X_2TxG_cards">
+<li class="X_2TxG_card X_2TxG_cardLink" data-plugin-package="dsh-fishball-bundle" data-plugin-status="running"><div class="X_2TxG_cardHead"><span class="X_2TxG_cardIcon" aria-hidden="true"><svg width="36" height="36" viewBox="0 0 36 36" fill="none" xmlns="http://www.w3.org/2000/svg"><path d="M24.6294 8.63696C26.2862 8.63705 27.6294 9.98016 27.6294 11.637V12.7825C27.6292 14.4391 26.2861 15.7824 24.6294 15.7825H23.4839C22.6519 15.7825 21.5454 16.3459 21.5454 17.1778V18.1573C21.5454 18.7757 22.216 19.1966 22.8345 19.1965H24.6294C26.2861 19.1965 27.6292 20.5398 27.6294 22.1965V23.9924C27.6292 25.6491 26.2861 26.9924 24.6294 26.9924H22.8345C21.1778 26.9924 19.8347 25.649 19.8345 23.9924V22.1965C19.8345 21.7148 19.4957 21.2327 19.014 21.2327H16.4792C15.7975 21.2327 15.3374 22.0061 15.3374 22.6877V23.8333C15.3373 25.49 13.9942 26.8333 12.3374 26.8333H11.1919C9.53509 26.8333 8.19198 25.49 8.19189 23.8333V22.6877C8.19189 21.0309 9.53504 19.6877 11.1919 19.6877H12.3374C13.1964 19.6877 14.3999 19.0959 14.3999 18.2369V16.0185C14.3999 14.9518 15.2646 14.0872 16.3312 14.0872H19.435C20.0596 14.0872 20.484 13.4071 20.4839 12.7825V11.637C20.4839 9.98011 21.827 8.63696 23.4839 8.63696H24.6294ZM13.4116 11.2468C13.4116 12.6882 12.2431 13.8567 10.8018 13.8567C9.36037 13.8567 8.19189 12.6882 8.19189 11.2468C8.19189 9.80544 9.36037 8.63696 10.8018 8.63696C12.2431 8.63696 13.4116 9.80544 13.4116 11.2468Z" fill="url(#dsh_plugin_art_Rdrcla)"></path><defs><linearGradient id="dsh_plugin_art_Rdrcla" x1="15.1481" y1="9.94188" x2="15.1481" y2="13.6375" gradientUnits="userSpaceOnUse"><stop stop-color="#54ECE7"></stop><stop offset="1" stop-color="#658EFF"></stop></linearGradient></defs></svg></span><div class="X_2TxG_cardMain"><div class="X_2TxG_titleRow"><button type="button" class="X_2TxG_cardTitle X_2TxG_cardOpen" aria-label="View Fishball" aria-describedby=":R1rcl:">Fishball</button></div><span class="X_2TxG_cardDesc" id=":R1rcl:">Embed a Fishball child DSH inside the host.</span></div><div class="X_2TxG_cardEnd"><span class="X_2TxG_bundleToggle"><span class="X_2TxG_toggleProgress" role="status"><span class="X_2TxG_progressAnnouncement"></span></span><button type="button" role="switch" aria-checked="true" aria-label="Enable Fishball" class="_switch_1ik0f_5"><span class="_thumb_1ik0f_33"></span></button></span></div></div></li></ul></section></div></div></section>
+<template id="fishball-slot"><div role="tabpanel" id=":R0:-dsh-instance-fishball-panel" aria-labelledby=":R0:-dsh-instance-fishball" class="X_2TxG_tabPanel"></div></template>
+<template id="dsh-modal"><div class="_root_1ytzq_6" role="presentation"><div class="_mask_1ytzq_18" aria-hidden="true"></div><div tabindex="-1" class="_dialog_1ytzq_33" role="dialog" aria-modal="true" aria-label="Dialog"><div class="_content_1ytzq_63"><div class="_header_1ytzq_71"><h2 class="_title_1ytzq_79">Dialog</h2><button type="button" class="_close_1ytzq_103" aria-label="Close"><svg width="14" height="14" data-icon="dsw-icon-close-outline-regular" aria-hidden="true"><use href="#dsw-icon-close-outline-regular"></use></svg></button></div><p class="_description_1ytzq_124">Description</p><div class="_body_1ytzq_99" data-preview-body></div></div><div class="_footer_1ytzq_141" data-preview-footer></div></div></div></template>
+<template id="dsh-input"><span class="_wrap_14sgc_1"><input class="_input_14sgc_25"/></span></template>
+</body></html>

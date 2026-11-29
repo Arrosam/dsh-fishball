@@ -1,6 +1,6 @@
 # Hosted Fishball: current controls and their proposed places
 
-**Keep one full Fishball plugin manager in the parent DSH.** The proposal adds a way to open it from instance settings and keeps **Plugins → Fishball** as the other entry. It does not put a second list of plugin rows inline in settings. The manager changes packages in the private child profile; the parent’s own Plugins page and Fishball’s model and connection settings remain separate.
+**Only the Fishball segment on the main DSH Plugins page offers child plugin updates.** DSH’s [PluginManagerPage](<https://unpkg.com/@deepseek-ai/dsh-client-ui-plugin-manager@0.2.2-rc.3/src/client/PluginManagerPage.tsx>) renders the segmented tabs and selects the panel. Fishball [registers its content](<../../../packages/dsh-instance/client.fishball.js#L730-L736>) in the `plugins.tab` slot alongside Installed. Keep that frame: no settings entry or return button, breadcrumbs, or replacement navigation. Settings and the existing install and management shortcuts keep their own jobs.
 
 ## Existing behavior (source inventory, not the proposal)
 
@@ -51,14 +51,14 @@
 
 | Current action | Proposed place and behavior |
 |---|---|
-| Open Plugins → Fishball | Keep this parent entry into the **full manager**. The instance settings page gains a second entry to the **same manager**, retaining the first visual design rather than placing management inline. |
+| Open Plugins → Fishball | Select Fishball in the existing Installed/Fishball segmented tabs. Add only child package information, checks, exact-version updates and their status inside the Fishball panel. Installed continues to manage the main profile. |
 | See installed/selected child bundles; switch on/off; uninstall | Keep these actions in the manager, including on non-protected local, Git and tarball rows. Keep child-only removal confirmation, installed-off state, shipped selection semantics and protection. Eligibility for a registry update must not govern these controls. |
-| Install for Fishball from the tab or Add plugin menu | Manager install action and existing parent menu shortcut open the same inspect/confirm/progress dialog. Keep all source forms, cancellation, build approval and result states. |
+| Install for Fishball from the tab or Add plugin menu | The existing tab button and parent menu shortcut still open the original single-field inspect/confirm/progress dialog. Keep all source forms, cancellation, build approval and result states. |
 | Use/install/remove from a parent bundle detail | Retain the shortcuts and their decision order; use the same child service, confirmation dialogs and mutation guards as the manager. No conflation with the parent’s own bundle action. |
 | Install a recommended memory plugin during onboarding | Keep on its existing onboarding step; open the shared install flow, never silently install on skip/continue. |
 | Restart Fishball; turn the instance on/off; retry/open/reconnect | Keep instance lifecycle in settings. Preserve the shared confirmed Restart in the manager; no change to what Open, Retry, Reconnect or Enabled means. |
 | Check/add eligible providers, select a model, configure Watchdog/targets, open child native settings | Keep each in its existing parent, onboarding or child context as listed above. Do not turn model sync, profile placement or child configuration into package actions. |
-| No current child registry-update action | **New:** check eligible, own-name direct child registry dependencies; let the user choose and confirm an exact newer version. Keep installation-shipped, protected, local, Git, archive, aliased or otherwise ineligible packages out of that registry operation. Git install is not version browsing. See [proposal](<README.md>), [DSH version behavior](<DSH.md>) and [placement evidence](<placement.md>). |
+| No current child registry-update action | **New:** check eligible, own-name direct child registry dependencies; show the exact newer recommendation on each Update action and freeze those targets for Update all. Keep installation-shipped, protected, local, Git, archive, aliased or otherwise ineligible packages out of that registry operation. Git install is not version browsing. See [proposal](<README.md>), [DSH version behavior](<DSH.md>) and [placement evidence](<placement.md>). |
 | Current package changes normally restart an enabled child | **New staged-update exception:** do not activate staged updates through an unrelated automatic restart. While Fishball runs with staged updates, refuse changes that would auto-restart it, from every entry including parent detail/menu shortcuts, until the user explicitly confirms Fishball restart. While off, keep next-start behavior; revalidate or invalidate outstanding choices when the profile changes. Otherwise preserve the existing install/use/toggle/uninstall lifecycle. |
 
-Source inspection only: no running instance, registry lookup, live profile or browser session was used to derive this inventory.
+Evidence: this inventory describes the cited source. The [offline baseline](before.html) renders the registered tab with a populated child-store fixture and ready status; it does not mount the child service. Proposed check, update, restart and recovery states in the [mock](index.html) are examples, not outcomes observed on a running instance.
