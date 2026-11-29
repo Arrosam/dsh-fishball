@@ -107,7 +107,9 @@ function supports(quote, status) {
   const own = MATCH.status[status].filter((cue) => found(text, cue))
   if (own.length === 0 && status !== EVIDENCE.implicit) return false
   const rest = own.reduce(without, text)
-  return unqualified(rest) && Object.entries(MATCH.status).every(([other, cues]) => other === status || !cues.some((cue) => found(rest, cue)))
+  const allowed = EVIDENCE.compatible[status] ?? []
+  return unqualified(rest) && Object.entries(MATCH.status)
+    .every(([other, cues]) => other === status || allowed.includes(other) || !cues.some((cue) => found(rest, cue)))
 }
 
 /**

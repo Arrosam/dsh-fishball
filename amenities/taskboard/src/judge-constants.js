@@ -47,6 +47,12 @@ export const EVIDENCE = Object.freeze({
   }),
   /** The status a quote may support without naming it: moving a todo forward. */
   implicit: 'in_progress',
+  /**
+   * Cues that may sit beside a status without contradicting it: work that was started can then be
+   * finished or blocked ("started and finished", "started, then blocked"; the 2026-11-29 E2E). Any
+   * other status's cue still rejects.
+   */
+  compatible: Object.freeze({ done: Object.freeze(['in_progress']), blocked: Object.freeze(['in_progress']) }),
   negations: Object.freeze(['not', 'never', 'no', 'without', 'cannot', "n't", '未', '没', '不', '无', '尚未', '仍未']),
   conditions: Object.freeze(['if', 'unless', 'would', 'should', 'will', 'once', 'plan to', 'going to', '如果', '若', '假如', '一旦', '将会', '计划', '打算']),
   percentPhrase: /\d+\s*[%％]\s*(?:done|complete|completed|finished|完成)?/giu,
