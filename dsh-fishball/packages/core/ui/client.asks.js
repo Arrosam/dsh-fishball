@@ -13,7 +13,14 @@
  * The state is the server half's (src/asks/): the stream route sends `{managerSessionId, cards}`
  * and the answer route commits once. The same dock and accordion hold target permission cards and
  * the local manager's question batches. Permissions keep their opaque handle and choices; local
- * questions answer by cardId and carry one answer per question. Settled cards leave the dock.
+ * questions answer by cardId. Settled cards leave the dock.
+ *
+ * Batched answers (the user, 2026-11-29: one answer message saves Fishball turns and tokens): on a
+ * card with one pending question, its Send answer or Skip sends at once. On a card with several,
+ * they only mark the answer and move to the card's first unmarked question; the card sends itself,
+ * as one request with every marked answer, once all are marked. The pile's bottom Send answer sends
+ * what is marked so far, one request per card. Managed-session question rows follow the same rule
+ * (core collects their partial sends until the connector's batch is complete).
  *
  * Permission actions keep the approval wording of the earlier Fishball page (en and zh).
  */
@@ -48,6 +55,25 @@ window.__ModuleLoader__.load({
        */
       pileOpenKey: 'fishball-asks:pile-open',
       pileOpenValue: '1',
+      /** The marked, unsent answers (markStore), kept in sessionStorage like the fold. */
+      markedKey: 'fishball-asks:marked',
+      // `data-fishball-ask-marked` of a row and its label's key suffix.
+      markState: Object.freeze({ answered: 'answered', skipped: 'skipped' }),
+      // A card with this many pending questions sends a row's answer at once (as before batching).
+      singleQuestion: 1,
+      // A jump to the next unmarked question brings its row's top into view (scroll-padding keeps it below the heading).
+      focusScroll: 'start',
+      /**
+       * The question's free-text box (the user, 2026-11-29): one line when empty, growing up to
+       * `growMaxLines` lines of text, then scrolling inside. `growChrome` is its vertical padding and
+       * border (6px twice, .5px twice, the `reason` rule), added to the line height in max-height.
+       */
+      growRows: 1,
+      growMaxLines: 4,
+      growChrome: '13px',
+      // The overlay scrollbar stays visible this long after the box's last scroll event.
+      scrollIdleMs: 800,
+      scrollbarInk: '--dsw-alias-label-tertiary',
       // A row arriving while the pile is folded tints the heading for this long (the user asked for
       // a brief signal instead of auto-expanding).
       arrivalHighlightMs: 1600,
@@ -98,7 +124,7 @@ window.__ModuleLoader__.load({
         source: 'fb-ask-source', hidden: 'fb-ask-visually-hidden', from: 'fb-ask-from', time: 'fb-ask-time', body: 'fb-ask-body', badge: 'fb-ask-badge',
         question: 'fb-ask-question', detail: 'fb-ask-detail', label: 'fb-ask-label', args: 'fb-ask-args', row: 'fb-ask-row', reason: 'fb-ask-reason', error: 'fb-ask-error',
         fields: 'fb-ask-fields', option: 'fb-ask-option', questionCard: 'fb-ask-question-card',
-        questionList: 'fb-ask-question-list',
+        questionList: 'fb-ask-question-list', grow: 'fb-ask-grow', mark: 'fb-ask-mark', send: 'fb-ask-send',
       }),
       // K1's ARGUMENTS_STATUS word for whole arguments (core's AskCard.argumentsStatus, ask-card.d.ts).
       argumentsComplete: 'complete',
@@ -141,6 +167,8 @@ window.__ModuleLoader__.load({
       'question.skip': 'Skip',
       'question.submit': 'Send answer',
       'question.list': 'Questions',
+      'question.marked.answered': 'Answered · not sent',
+      'question.marked.skipped': 'Skipped · not sent',
     }
     const zh = {
       waiting: '等你处理',
@@ -164,6 +192,8 @@ window.__ModuleLoader__.load({
       'question.skip': '跳过',
       'question.submit': '发送回答',
       'question.list': '问题列表',
+      'question.marked.answered': '已回答 · 未发送',
+      'question.marked.skipped': '已跳过 · 未发送',
     }
 
     const focusRing = 'outline:var(--dsw-focus-ring-width) solid var(--dsw-focus-ring-color, var(--dsw-alias-state-business-primary));outline-offset:-2px'
@@ -226,6 +256,17 @@ window.__ModuleLoader__.load({
       `.${ASKS_UI.css.reason}::placeholder{color:var(${ASKS_UI.placeholderInk});opacity:1}`,
       `.${ASKS_UI.css.reason}:focus-visible{${focusRing}}`,
       `.${ASKS_UI.css.error}{margin:0;color:var(--dsw-alias-state-error-primary)}`,
+      // The growing box wraps (no horizontal scroll) and caps at growMaxLines; its scrollbar is an
+      // overlay: transparent until hover or a scroll (standard properties for Chrome and Firefox,
+      // the WebKit pseudo-elements for Safari, which ignores scrollbar-color).
+      `.${ASKS_UI.css.grow}{resize:none;overflow-x:hidden;overflow-y:auto;overflow-wrap:anywhere;max-height:calc(${ASKS_UI.growMaxLines}lh + ${ASKS_UI.growChrome});scrollbar-width:thin;scrollbar-color:transparent transparent}`,
+      `.${ASKS_UI.css.grow}:hover,.${ASKS_UI.css.grow}[data-fishball-ask-scrolling]{scrollbar-color:var(${ASKS_UI.scrollbarInk}) transparent}`,
+      `.${ASKS_UI.css.grow}::-webkit-scrollbar{width:6px;height:0}`,
+      `.${ASKS_UI.css.grow}::-webkit-scrollbar-thumb{border-radius:3px;background:transparent}`,
+      `.${ASKS_UI.css.grow}:hover::-webkit-scrollbar-thumb,.${ASKS_UI.css.grow}[data-fishball-ask-scrolling]::-webkit-scrollbar-thumb{background:var(${ASKS_UI.scrollbarInk})}`,
+      `.${ASKS_UI.css.mark}{flex:none;font:var(--dsw-font-xxs-12);color:var(--dsw-alias-label-tertiary)}`,
+      // The bottom Send answer stays reachable at the pile's foot while its rows scroll.
+      `.${ASKS_UI.css.send}{position:sticky;bottom:0;display:flex;align-items:center;justify-content:flex-end;flex-wrap:wrap;gap:8px;padding:8px 12px;border-top:.5px solid var(--dsw-alias-border-l2);background:var(${ASKS_UI.pileFill})}`,
     ].join('')
 
     /**
@@ -233,15 +274,57 @@ window.__ModuleLoader__.load({
      * retries by itself, and the kit marks the cached cards stale meanwhile, R-FIX-FUI), shared by
      * every mounted dock. A frame that is not the topic's shape keeps the last good snapshot.
      */
+    // Until the first frame: no cards known yet, so stored marks must not be pruned against it.
+    const NO_FRAME = Object.freeze({ managerSessionId: null, cards: Object.freeze([]) })
     const cardStream = (kit) => kit.topicStream({
       topic: kit.topic.asks,
       valid: (next) => next !== null && typeof next === 'object' && Array.isArray(next.cards),
-      initial: Object.freeze({ managerSessionId: null, cards: Object.freeze([]) }),
+      initial: NO_FRAME,
     })
 
-    function AnswerText({ label, value, locked, onChange, maxLength }) {
+    /**
+     * The box's height follows its text (CSS caps it at growMaxLines, then it scrolls). Measured again
+     * on each value and whenever its width changes: rewrapping changes the height, and a box first
+     * drawn inside the folded pile (display:none) has no size until the pile opens.
+     */
+    function useGrowingBox(value) {
+      const ref = React.useRef(null)
+      const fit = React.useCallback(() => {
+        const box = ref.current
+        if (!box || box.clientWidth === 0) return
+        box.style.height = 'auto'
+        box.style.height = box.scrollHeight + box.offsetHeight - box.clientHeight + 'px'
+      }, [])
+      React.useLayoutEffect(fit, [value, fit])
+      React.useEffect(() => {
+        const box = ref.current
+        if (!box || typeof ResizeObserver !== 'function') return undefined
+        let width = box.clientWidth
+        const observer = new ResizeObserver(() => { if (box.clientWidth !== width) { width = box.clientWidth; fit() } })
+        observer.observe(box)
+        return () => observer.disconnect()
+      }, [fit])
+      // The overlay scrollbar shows while scrolling (CSS shows it on hover); cleared after a pause.
+      const idle = React.useRef(undefined)
+      React.useEffect(() => () => clearTimeout(idle.current), [])
+      const onScroll = () => {
+        ref.current?.setAttribute('data-fishball-ask-scrolling', '')
+        clearTimeout(idle.current)
+        idle.current = setTimeout(() => ref.current?.removeAttribute('data-fishball-ask-scrolling'), ASKS_UI.scrollIdleMs)
+      }
+      return { ref, onScroll }
+    }
+
+    /**
+     * A reason, feedback or answer box. `grow` (a question's own answer) makes it follow its text
+     * (useGrowingBox); the others keep their fixed rows and manual resize.
+     */
+    function AnswerText({ label, value, locked, onChange, maxLength, grow = false }) {
+      const growing = useGrowingBox(value)
       return h('textarea', {
-        className: ASKS_UI.css.reason, rows: ASKS_UI.reasonRows, value, placeholder: label, 'aria-label': label,
+        ...(grow ? growing : {}),
+        className: grow ? ASKS_UI.css.reason + ' ' + ASKS_UI.css.grow : ASKS_UI.css.reason,
+        rows: grow ? ASKS_UI.growRows : ASKS_UI.reasonRows, value, placeholder: label, 'aria-label': label,
         disabled: locked, maxLength, onChange: (event) => onChange(event.target.value),
       })
     }
@@ -293,23 +376,24 @@ window.__ModuleLoader__.load({
         }),
         // Like DSH's question tool, typing replaces a radio answer but can accompany checked options.
         h(AnswerText, {
-          label: t('question.custom'), value: draft.custom, locked, maxLength,
+          label: t('question.custom'), value: draft.custom, locked, maxLength, grow: true,
           onChange: (custom) => update({ selected: multi ? draft.selected : emptyDraft.selected, custom }),
         }))
     }
 
-    function QuestionBody({ card, question, expanded, locked, send, t }) {
-      const [draft, setDraft] = React.useState(emptyDraft)
+    function QuestionBody({ card, question, expanded, locked, answer, mark, t }) {
+      // A marked answer (a reload included) is the draft the row reopens with, so it can be changed.
+      const [draft, setDraft] = React.useState(() => (mark ? { selected: mark.selected, custom: mark.custom ?? emptyDraft.custom } : emptyDraft))
       if (!expanded) return null
       const { selected, custom } = draft
       const answerText = custom.trim()
       const canSend = selected.length > 0 || answerText !== ''
-      const post = (answer) => send({ ...answerTarget(card), answers: [{ id: question.id, ...answer }] })
+      const post = (item) => answer({ id: question.id, ...item })
       return h(React.Fragment, null,
         h('div', { className: ASKS_UI.css.questionList, role: 'region', 'aria-label': t('question.list'), tabIndex: 0 },
           h(QuestionFields, { question, draft, locked, update: setDraft, t, maxLength: isQuestion(card) ? undefined : ASKS_UI.managedTextMaxChars })),
-        // A row holds one question, so Skip sends at once (the skip wire shape: no selection and no
-        // text); the earlier mark-then-send step only served multi-question cards.
+        // Skip is the skip wire shape (no selection and no text). Both buttons send at once on a
+        // card's last pending question and only mark the answer otherwise (OpenAsks `answerRow`).
         h('div', { className: ASKS_UI.css.row },
           h(AskAction, { variant: 'primary', disabled: locked || !canSend, onClick: () => post({ selected, ...(answerText ? { custom: answerText } : {}) }) }, t('question.submit')),
           h(AskAction, { variant: 'secondary', disabled: locked, onClick: () => post({ selected: [...emptyDraft.selected] }) }, t('question.skip'))))
@@ -342,21 +426,84 @@ window.__ModuleLoader__.load({
       if (!question) return PermissionBody
       return isPlanReview(card) ? PlanBody : QuestionBody
     }
+    // One call's identity: Fishball's own card by cardId, a managed one by its handle.
+    const cardKeyOf = (card) => card.cardId ?? card.handle
     // Question IDs are only unique within one call. Keep row, draft and press identity scoped to it.
     const rowsOf = (card) => Array.isArray(card.questions)
-      ? card.questions.map((question) => ({ card, question, key: JSON.stringify([card.cardId ?? card.handle, question.id]) }))
+      ? card.questions.map((question) => ({ card, question, key: JSON.stringify([cardKeyOf(card), question.id]) }))
       : [{ card, key: card.handle }]
+    // A card whose question rows batch their answers (Fishball's own and managed questions); a plan
+    // review is one row that acts at once, as a permission does.
+    const isBatched = (card) => Array.isArray(card.questions) && !isPlanReview(card)
+    // A batched card's sends are one press per card, so every row of it locks while one is in flight.
+    const cardPressKeyOf = (card) => JSON.stringify([cardKeyOf(card)])
+    const isSkipItem = ({ selected, custom }) => selected.length === 0 && !custom
+    const markStateOf = (item) => (isSkipItem(item) ? ASKS_UI.markState.skipped : ASKS_UI.markState.answered)
+    const isAnswerItem = (item) => item !== null && typeof item === 'object' && typeof item.id === 'string'
+      && Array.isArray(item.selected) && item.selected.every((label) => typeof label === 'string')
+      && (item.custom === undefined || typeof item.custom === 'string')
 
     // sessionStorage can be absent or throw (privacy modes, sandboxed frames): the pile then just
-    // starts folded and forgets the choice, which is the default behaviour anyway.
-    function readPileOpen() {
-      try { return globalThis.sessionStorage?.getItem(ASKS_UI.pileOpenKey) === ASKS_UI.pileOpenValue } catch { return false }
+    // starts folded and marks last until the page goes, which is the default behaviour anyway.
+    function readSession(key) {
+      try { return globalThis.sessionStorage?.getItem(key) ?? null } catch { return null }
     }
-    function writePileOpen(open) {
+    function writeSession(key, value) {
       try {
-        if (open) globalThis.sessionStorage?.setItem(ASKS_UI.pileOpenKey, ASKS_UI.pileOpenValue)
-        else globalThis.sessionStorage?.removeItem(ASKS_UI.pileOpenKey)
-      } catch { /* the choice lasts until the dock unmounts */ }
+        if (value === null) globalThis.sessionStorage?.removeItem(key)
+        else globalThis.sessionStorage?.setItem(key, value)
+      } catch { /* kept in memory only */ }
+    }
+    const readPileOpen = () => readSession(ASKS_UI.pileOpenKey) === ASKS_UI.pileOpenValue
+    const writePileOpen = (open) => writeSession(ASKS_UI.pileOpenKey, open ? ASKS_UI.pileOpenValue : null)
+
+    /** The stored marks `{[cardKey]: {[questionId]: item}}`, keeping only well-formed items. */
+    function readMarks() {
+      let stored
+      try { stored = JSON.parse(readSession(ASKS_UI.markedKey) ?? '{}') } catch { stored = {} }
+      if (stored === null || typeof stored !== 'object') return {}
+      return Object.fromEntries(Object.entries(stored).flatMap(([card, items]) => {
+        const kept = items !== null && typeof items === 'object' ? Object.entries(items).filter(([id, item]) => isAnswerItem(item) && item.id === id) : []
+        return kept.length ? [[card, Object.fromEntries(kept)]] : []
+      }))
+    }
+
+    /**
+     * Answers marked but not sent yet, per card and question. Held by the part, not a component, and
+     * mirrored in sessionStorage (the user, 2026-11-29: answers given but unsent should survive a
+     * re-render or a reload), so a remount or a reload in the same tab keeps them; a new tab starts
+     * with none. A mark of a question no longer pending is ignored by `of` and pruned by `keep`.
+     */
+    function markStore() {
+      let marks = Object.freeze(readMarks())
+      const listeners = new Set()
+      const set = (next) => {
+        marks = Object.freeze(next)
+        writeSession(ASKS_UI.markedKey, Object.keys(next).length ? JSON.stringify(next) : null)
+        for (const listener of [...listeners]) listener()
+      }
+      const without = (key) => Object.fromEntries(Object.entries(marks).filter(([card]) => card !== key))
+      const of = (card, all = marks) => card.questions.flatMap(({ id }) => all[cardKeyOf(card)]?.[id] ?? [])
+      return Object.freeze({
+        get: () => marks,
+        subscribe(listener) { listeners.add(listener); return () => listeners.delete(listener) },
+        /** A card's marks of its pending questions, in question order (of the snapshot `all`, else the current marks). */
+        of,
+        mark(card, item) { set({ ...marks, [cardKeyOf(card)]: { ...marks[cardKeyOf(card)], [item.id]: item } }) },
+        /** Drops a card's marks of `ids` (after they were sent). */
+        clear(card, ids) {
+          const kept = Object.entries(marks[cardKeyOf(card)] ?? {}).filter(([id]) => !ids.includes(id))
+          set(kept.length ? { ...without(cardKeyOf(card)), [cardKeyOf(card)]: Object.fromEntries(kept) } : without(cardKeyOf(card)))
+        },
+        /** Keeps the marks of the batched `cards`' pending questions only. */
+        keep(cards) {
+          const next = Object.fromEntries(cards.flatMap((card) => {
+            const items = of(card)
+            return items.length ? [[cardKeyOf(card), Object.fromEntries(items.map((item) => [item.id, item]))]] : []
+          }))
+          if (JSON.stringify(next) !== JSON.stringify(marks)) set(next)
+        },
+      })
     }
 
     /**
@@ -386,18 +533,48 @@ window.__ModuleLoader__.load({
       return pulse === 0 ? undefined : ASKS_UI.arrivalPhases[pulse % ASKS_UI.arrivalPhases.length]
     }
 
-    function makeDock(ctx, stream, kit, presses) {
-      function AskRow({ row: { card, question, key }, expanded, toggle, t, stale, lang }) {
+    function makeDock(ctx, stream, kit, presses, marks) {
+      /**
+       * One answer POST under press `key`; `fromBottom` records that the pile's bottom button sent
+       * it, so its refusal is shown there too. A stale frame may still show a settled card, so the
+       * callers post nothing until the stream is live. Resolves to whether the answer was accepted.
+       */
+      async function post(key, body, lang, fromBottom = false) {
+        if (presses.get(key).sending) return false
+        const { answer, stale } = await presses.run(key, () => kit.press(ASKS_UI.answer, body),
+          (reply) => ({ refused: kit.refusalText(reply, lang), fromBottom }))
+        return !stale && kit.refusalText(answer, lang) === null
+      }
+
+      /** Sends a batched card's `items` as one answer; accepted ones drop their marks. */
+      async function sendCard(card, items, lang, fromBottom) {
+        const sent = await post(cardPressKeyOf(card), { ...answerTarget(card), answers: items }, lang, fromBottom)
+        if (sent) marks.clear(card, items.map(({ id }) => id))
+      }
+
+      // A bottom send's refusal for one card, beside the bottom button.
+      function CardRefusal({ card }) {
+        const { refused, fromBottom } = kit.usePress(presses, cardPressKeyOf(card))
+        return fromBottom && refused !== null ? h('p', { className: ASKS_UI.css.error, role: 'alert' }, refused) : null
+      }
+
+      function AskRow({ row: { card, question, key }, expanded, toggle, t, stale, lang, answerRow, jump }) {
         const panelId = React.useId()
-        // Press state outlives the dock: remounts cannot unlock an in-flight answer. A stale frame
-        // may still show a settled card, so none of its controls can post until the stream is live.
-        const { sending, refused } = kit.usePress(presses, key)
+        const toggleRef = React.useRef(null)
+        // Press state outlives the dock: remounts cannot unlock an in-flight answer. A batched card's
+        // rows share their card's press, since one request answers several of them.
+        const pressKey = isBatched(card) ? cardPressKeyOf(card) : key
+        const { sending, refused } = kit.usePress(presses, pressKey)
+        const marked = React.useSyncExternalStore(marks.subscribe, () => (question ? marks.get()[cardKeyOf(card)]?.[question.id] : undefined))
+        const markState = marked ? markStateOf(marked) : undefined
         const locked = sending || stale
-        const send = (body) => {
-          if (stale || presses.get(key).sending) return
-          return presses.run(key, () => kit.press(ASKS_UI.answer, body),
-            (answer) => ({ refused: kit.refusalText(answer, lang) }))
-        }
+        const send = (body) => (stale ? undefined : post(pressKey, body, lang))
+        // A jump to this row (`jump` counts them): show its top and put focus on its title button.
+        React.useEffect(() => {
+          if (!jump) return
+          toggleRef.current?.scrollIntoView({ block: ASKS_UI.focusScroll })
+          toggleRef.current?.focus({ preventScroll: true })
+        }, [jump])
         const kind = card.kind ?? ASKS_UI.kind.permission
         // The collapsed row shows only this title line; the question text appears once expanded.
         // Without a header (always so for a permission) the question text itself names the row,
@@ -412,14 +589,16 @@ window.__ModuleLoader__.load({
           'data-fishball-ask': card.handle,
           'data-fishball-ask-question': question?.id,
           'data-fishball-ask-state': card.state, 'data-fishball-ask-kind': kind,
+          'data-fishball-ask-marked': markState,
         },
         h('button', {
-          className: ASKS_UI.css.meta, type: 'button', 'aria-expanded': expanded, 'aria-controls': panelId,
+          ref: toggleRef, className: ASKS_UI.css.meta, type: 'button', 'aria-expanded': expanded, 'aria-controls': panelId,
           onClick: toggle,
         },
         // No per-row count: a row holds exactly one question or one permission request.
         h('span', { className: ASKS_UI.css.summary },
           h('span', { className: ASKS_UI.css.request, title: request }, request)),
+        markState && h('span', { className: ASKS_UI.css.mark }, t('question.marked.' + markState)),
         h('span', { className: ASKS_UI.css.chevron, 'aria-hidden': true })),
         h('div', { className: ASKS_UI.css.body, id: panelId, hidden: !expanded },
           expanded && h('div', { className: ASKS_UI.css.from },
@@ -429,7 +608,7 @@ window.__ModuleLoader__.load({
             h('span', null, t('from') + ': ' + session),
             h('span', { className: ASKS_UI.css.time }, new Date(card.askedAt).toLocaleString(ASKS_UI.timeLocale[lang]))),
           // Keep the draft owner mounted while removing collapsed controls from the tab order.
-          h(bodyOf(card, question), { card, question, expanded, locked, send, t }),
+          h(bodyOf(card, question), { card, question, expanded, locked, send, t, mark: marked, answer: (item) => answerRow(card, item) }),
           expanded && refused !== null ? h('p', { className: ASKS_UI.css.error, role: 'alert' }, refused) : null))
       }
 
@@ -443,6 +622,31 @@ window.__ModuleLoader__.load({
         const expanded = !enteringMulti && stillOpen ? accordion.expanded : null
         if (multiple !== accordion.multiple || expanded !== accordion.expanded) setAccordion({ multiple, expanded })
         const stale = health !== kit.HEALTH.live
+        // The latest jump to a card's next unmarked question: its row key and a count that replays it.
+        const [jump, setJump] = React.useState({ key: null, count: 0 })
+        const allMarks = React.useSyncExternalStore(marks.subscribe, marks.get)
+        const batched = [...new Map(rows.filter(({ card }) => isBatched(card)).map(({ card }) => [cardKeyOf(card), card])).values()]
+        const markedCards = batched.filter((card) => marks.of(card, allMarks).length > 0)
+        /**
+         * A question row's Send answer or Skip (the user, 2026-11-29). A card's only pending question
+         * sends at once. Otherwise the answer is marked; once every pending question of the card is
+         * marked, the card sends them as one answer, else the card's first unmarked question opens.
+         */
+        const answerRow = (card, item) => {
+          if (stale) return
+          if (card.questions.length === ASKS_UI.singleQuestion) { void sendCard(card, [item], lang, false); return }
+          marks.mark(card, item)
+          const marked = marks.of(card)
+          const next = card.questions.find(({ id }) => !marked.some((answer) => answer.id === id))
+          if (next === undefined) { void sendCard(card, marked, lang, false); return }
+          const key = rowsOf(card).find(({ question }) => question.id === next.id).key
+          setAccordion({ multiple, expanded: key })
+          setJump(({ count }) => ({ key, count: count + 1 }))
+        }
+        // The pile's bottom Send answer: every card's marked answers so far, one request per card.
+        const sendMarked = () => { if (!stale) for (const card of markedCards) void sendCard(card, marks.of(card), lang, true) }
+        // One bottom press at a time: it stays disabled while any card's answer is in flight.
+        const anySending = React.useSyncExternalStore(presses.subscribe, () => batched.some((card) => presses.get(cardPressKeyOf(card)).sending))
         return h('section', {
           className: [kit.css.dock, ASKS_UI.css.root].join(' '), 'aria-label': t('waiting'), 'data-fishball-asks': true,
           'data-fishball-asks-stale': stale ? health : undefined, 'data-fishball-asks-arrived': arrived,
@@ -462,15 +666,23 @@ window.__ModuleLoader__.load({
           // Rows stay mounted while the pile is folded, so typed drafts survive folding it.
           h('div', { id: rowsId, hidden: !pileOpen, 'data-fishball-asks-rows': true },
             rows.map((row) => h(AskRow, {
-              key: row.key, row, t, stale, lang, expanded: expanded === row.key,
+              key: row.key, row, t, stale, lang, expanded: expanded === row.key, answerRow,
+              jump: jump.key === row.key ? jump.count : 0,
               toggle: () => setAccordion({ multiple, expanded: expanded === row.key ? null : row.key }),
-            }))))
+            })),
+            batched.length === 0 ? null : h('div', { className: ASKS_UI.css.send },
+              markedCards.map((card) => h(CardRefusal, { key: cardKeyOf(card), card })),
+              h(AskAction, {
+                variant: 'primary', 'data-fishball-asks-send': true, onClick: sendMarked,
+                disabled: stale || anySending || markedCards.length === 0,
+              }, t('question.submit')))))
       }
 
       // The slot's t prop re-renders the dock when the locale changes.
       return function FishballAsks({ sessionId, t }) {
         const lang = kit.useLang(ctx)
-        const { frame: { managerSessionId, cards }, health } = React.useSyncExternalStore(stream.subscribe, stream.get)
+        const { frame, health } = React.useSyncExternalStore(stream.subscribe, stream.get)
+        const { managerSessionId, cards } = frame
         // Only Fishball's own conversation shows cards. Settled cards stay in history, not the dock.
         const own = Boolean(sessionId) && sessionId === managerSessionId
         const rows = own ? cards.filter((card) => card.state === ASKS_UI.openState && (!isQuestion(card) || card.sessionId === sessionId)).flatMap(rowsOf) : []
@@ -478,6 +690,11 @@ window.__ModuleLoader__.load({
         const [pileOpen, setPileOpen] = React.useState(readPileOpen)
         const togglePile = () => { const next = !pileOpen; setPileOpen(next); writePileOpen(next) }
         const arrived = useArrival(own ? sessionId : null, rows, health === kit.HEALTH.live, pileOpen)
+        // Marks of questions no longer pending (answered elsewhere, withdrawn, settled) are dropped,
+        // judged by a live frame only: a stale one, or none yet, may not list a card still open.
+        React.useEffect(() => {
+          if (health === kit.HEALTH.live && frame !== NO_FRAME) marks.keep(cards.filter((card) => card.state === ASKS_UI.openState && isBatched(card)))
+        }, [cards, health, frame])
         return rows.length ? h(OpenAsks, { key: sessionId, rows, t, lang, health, pileOpen, togglePile, arrived }) : null
       }
     }
@@ -491,7 +708,7 @@ window.__ModuleLoader__.load({
         ctx.effect(() => ctx.slots.inject(ASKS_UI.slot, () => ctx.slots.register({
           name: ASKS_UI.slot, id: ASKS_UI.id, order: ASKS_UI.order, locale: ASKS_UI.locale,
           inject: (sessionId) => ({ sessionId }),
-        }, makeDock(ctx, stream, kit, kit.pressStore()))), 'fishball asks: card dock')
+        }, makeDock(ctx, stream, kit, kit.pressStore(), markStore()))), 'fishball asks: card dock')
       }
       return Object.freeze({ name: ASKS_UI.name, inject: ['slots', 'locale'], apply })
     }

@@ -34,8 +34,8 @@ export const QUESTION_CARD = Object.freeze({
   event: Object.freeze({ session: 'session/event', admitted: 'user/message' }),
   services: Object.freeze({ sessions: 'sessions', agents: 'agents' }),
   running: 'running',
-  singleAnswer: 1,
-  description: 'Show one row per question in Fishball and return a shared cardId immediately. Do not wait or poll; each answer arrives later as its own user message with that cardId and the answered question ID.',
+  description: 'Show one row per question in Fishball and return a shared cardId immediately. Do not wait or poll. Answers arrive later as a user message with that cardId and an answers array of question IDs, usually every question together; '
+    + 'if the user sends some first, each later message carries only the newly answered or skipped ones. An empty selection without text means skipped.',
   answerPrefix: 'Fishball question card answer: ',
   /** The readable lines above the envelope (questions.js replyText): "Answered: 测试 1 → 能看到". */
   answerSummary: Object.freeze({

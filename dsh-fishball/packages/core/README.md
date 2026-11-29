@@ -128,13 +128,15 @@ For its own clarifications, Fishball calls
 The tool persists one local card for the batch and returns `{cardId}` without waiting. The card
 uses the same ask-card layer and page stream as permission cards. Only the Fishball owner can
 see and answer it. The bounded Waiting for you pile scrolls between permission rows and question rows.
-Each question opens, answers, or skips independently. Submitting one row leaves other rows pending.
+On a card with several questions, Send answer or Skip marks the answer and opens the next unmarked
+one; the card sends all of them as one answer once every question is marked, and the pile's bottom
+Send answer sends the answers marked so far (the rest stay pending).
 `ask_user_withdraw({cardId, questionIds?})` removes still-pending questions from one of these cards
 at once (omitted `questionIds`: all pending); it reports which were withdrawn, already answered,
 skipped or unknown, and nothing is ever delivered for a withdrawn question.
 
-Each submission queues one user-role follow-up containing the original `cardId` and one answer
-(`id`, `selected`, optional `custom`) in the existing `answers` array. If Fishball is idle, the message wakes it; if it is busy, the current turn finishes first.
+Each submission queues one user-role follow-up containing the original `cardId` and every answer
+it carries (`id`, `selected`, optional `custom`) in the existing `answers` array. If Fishball is idle, the message wakes it; if it is busy, the current turn finishes first.
 Nothing is sent to a connector. Forwarded managed-session questions and plan reviews still use
 their own session cards and the existing answer flow.
 
