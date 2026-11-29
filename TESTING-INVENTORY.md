@@ -1,5 +1,7 @@
 # Package test inventory verification
 
+**Snapshot as of `66e460c7`.** The counts below record the test split at that commit and are not kept current (for example, `fishball-taskboard` and `fishball-consultant` have more entry files now). Run `npm run test:changed -- --list` or `npm run test:release -- --list` for the current files. `fishball-board` was removed from the repository on 2026-11-30 (the user); its row stays as history.
+
 Baseline: `66e460c7`. All 166 existing test entry files remain in the same workspaces. No existing tests were moved to integration, deleted, or re-timed. The two new root entry files exercise the test tooling. Entry-file counts below are static; the observed case totals are listed separately because cases can be generated at runtime and vary by SDK.
 
 | Workspace | Entry files before → after | Release-only |

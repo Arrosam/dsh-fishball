@@ -1,5 +1,7 @@
 # Coverage: the new tests against the inventory
 
+> **Note (2026-11-30).** This record predates the monorepo merge. "Sibling repositories" and paths such as `/Volumes/SSD1/GitHub/dsh-fishball/packages/core` now mean the in-tree components (`dsh-connector/`, `dsh-fishball/packages/core`), and `scripts/test-package.mjs` now delegates to the root runner (`scripts/test-legacy.mjs`, `scripts/test-release.mjs`). `fishball-board` was removed from the repository on 2026-11-30 (the user); rows that name it are history.
+
 Step 2 of the test restructure: every behaviour in [inventory.md](<inventory.md>) is checked against
 the new tests. How it was checked (2026-11-27): each package and each integration package was run on
 its own (`node scripts/test-package.mjs <folder>`), and each inventory case's `<ID> <part>` was

@@ -49,7 +49,7 @@ eachSdk((sdk) => {
     assert.deepEqual(rows.filter((r) => r.id === CORE_ROWS.main.id).map((r) => r.name), [CORE_ROWS.main.name])
   }, { skip })
 
-  caseTest(sdk, 'HOST-EP-03', 7, 'a hosted child places amenities before core (core last), with board copied as a dependency, not selected or recorded, and no standalone fishball-ui', async (t) => {
+  caseTest(sdk, 'HOST-EP-03', 7, 'a hosted child places amenities before core (core last), with an amenity member copied as a dependency, not selected or recorded, and no standalone fishball-ui', async (t) => {
     const c = await composeChild(sdk, cleanups(t))
     const manifest = readJson(path.join(c.profile, 'package.json'))
     const bundles = manifest.dsh.profile.bundles
@@ -59,9 +59,9 @@ eachSdk((sdk) => {
     assert.deepEqual(record.placed, [...SET.placed])
     for (const dir of ['vendor', 'node_modules']) {
       assert.equal(fs.existsSync(path.join(c.profile, dir, SET.retired)), false, SET.retired + ' in ' + dir)
-      assert.ok(fs.existsSync(path.join(c.profile, dir, SET.board, 'package.json')), SET.board + ' missing in ' + dir)
+      assert.ok(fs.existsSync(path.join(c.profile, dir, SET.member, 'package.json')), SET.member + ' missing in ' + dir)
     }
     assert.equal(Object.hasOwn(manifest.dependencies ?? {}, SET.retired), false, SET.retired + ' is a dependency')
-    assert.ok(Object.hasOwn(manifest.dependencies ?? {}, SET.board), SET.board + ' is not a dependency')
+    assert.ok(Object.hasOwn(manifest.dependencies ?? {}, SET.member), SET.member + ' is not a dependency')
   }, { skip })
 })

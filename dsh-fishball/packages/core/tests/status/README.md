@@ -20,13 +20,12 @@ unchanged from `test/v3/fishball-core/status/`).
   through Cordis's logger exporter, the plugin manager's recorded calls, the tools record file
   `<profileContext.home>/fishball/manager-tools.json`, and outbound network attempts
   (`../link/net-probe.mjs`, the link area's diagnostics-channel recorder).
-- **One notice per start:** [key-probe.mjs](<key-probe.mjs>) is a plain Node process standing for one DSH
-  start; UC-STATUS-03 "A2 new process" compares its keys across two such processes. It inherits
-  `FBTEST_DSH_VERSION` from the runner.
 - Vocabulary ([constants.mjs](<constants.mjs>)): K1's TargetStatus words and loopback names from the
   vendored connector contract (`fishball-test-helpers/connector-contract/mcp-schema`), core's
   `contracts/constants.js` (CONNECT, GUARDS), the relayed STATUS_MODEL spellings, DSH's host vocabulary.
-  The board in the set rows is a stand-in BundleInfo named `fishball-board`; no board code is read.
+  The board in the set rows is a stand-in BundleInfo named `fishball-board`, the former set member
+  (deleted from the repository, the user, 2026-11-30); an older profile may still list it. No board code
+  exists or is read.
 
 ## Not here
 

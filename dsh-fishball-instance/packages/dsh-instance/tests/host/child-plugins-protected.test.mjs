@@ -1,7 +1,7 @@
 /**
  * The Fishball set's member libraries are protected like the bundles the instance owns (README
  * "Plugins for Fishball": the child's base bundles, the Fishball set, its member libraries
- * fishball-board, fishball-consultant, fishball-heartbeat, fishball-shared, fishball-taskboard and
+ * fishball-consultant, fishball-heartbeat, fishball-shared, fishball-taskboard and
  * dsh-instance are never listed or uninstalled). Before, the Fishball tab listed the members and its
  * Uninstall ran pnpm remove on them, which left the child unable to start.
  * On the SDK's real plugin manager over a scratch child profile, with a recording pnpm stand-in.

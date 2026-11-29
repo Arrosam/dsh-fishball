@@ -13,12 +13,15 @@ Version `1.0.0-alpha.1`. Uninstall instructions and the instance index are in th
 
 Use [`dsh-fishball-bundle`](https://github.com/Arrosam/dsh-fishball/tree/main) for an all-in-one
 install; do not install it alongside `dsh-instance`. To install the components manually, quit DSH,
-then install `dsh-agent-connector@1.0.0-alpha.2` and `dsh-instance@1.0.0-alpha.1` in the same
-profile through the Plugins page, or run (replace `web` with your profile name):
+then install the published `dsh-agent-connector@1.0.0-alpha.3` and `dsh-instance@1.0.0-alpha.2` in
+the same profile through the Plugins page, or run (replace `web` with your profile name):
 
 ```bash
-dsh plugin --profile web add dsh-agent-connector@1.0.0-alpha.2 dsh-instance@1.0.0-alpha.1
+dsh plugin --profile web add dsh-agent-connector@1.0.0-alpha.3 dsh-instance@1.0.0-alpha.2
 ```
+
+The published `dsh-instance` places the published Fishball set; the consultant and the Fishball-only
+task board arrive with the next release.
 
 Missing peer warnings about DSH's own `@deepseek-ai/*` packages are expected; the host provides
 these at runtime. For a source or offline install, pack Fishball (`npm run pack:v3` at the monorepo root) and the connector
@@ -27,7 +30,7 @@ and follow the generated release’s `INSTALL.md`.
 
 The compatibility test SDKs are **0.2.1-rc.5** and **0.2.2-rc.1** (Web or DSH-X). Use Node **22.14+**
 for packing and **24.9+** for DSH. After starting DSH, open Fishball from the sidebar or from
-**DSH → Plugins → dsh-instance → Open Fishball** and choose a model when prompted.
+**DSH → Plugins → Fishball instance → Open Fishball** (the plugin's shown title) and choose a model when prompted.
 
 ## The child
 
@@ -41,11 +44,12 @@ for packing and **24.9+** for DSH. After starting DSH, open Fishball from the si
   and no token: the guards are fishball-core's own patch.
 - **Placement:** at every start, before the profile loads, `fishball-amenities` and `fishball-core`
   (which carries the Fishball UI) are copied into the child's profile and added to its bundles in
-  that order by default. The amenities bundle supplies board, consultant, heartbeat, and taskboard. A standalone
+  that order by default. The amenities bundle supplies consultant, heartbeat, and taskboard. A standalone
   `fishball-ui` from an earlier instance is still treated as the child's own. Sources: the bundled
   tarballs in a packed instance. From a checkout, `FISHBALL_REPO` can explicitly select the monorepo
   root or a legacy Fishball checkout root; it overrides automatic source lookup. In the monorepo,
-  core and shared live in `dsh-fishball/packages/`, and the five amenity packages live in `amenities/`.
+  core and shared live in `dsh-fishball/packages/`, and the Fishball amenity packages (the umbrella,
+consultant, heartbeat, taskboard) live in `amenities/`.
   Only the files each manifest's `files` list ships are copied, read as npm pack reads them: an entry
   starting with `!` excludes that path. The record
   `fishball-placement.json` keeps your switches: a plugin is on at its first placement, a later
@@ -179,9 +183,9 @@ On DSH's Plugins page (`client.fishball.js`):
   progress with pnpm's output and **Cancel**, then the result (Fishball restarts) or the reason with
   **Retry** (or **Allow these scripts and retry**).
 
-The child's base bundles, the Fishball set, its member libraries (fishball-board,
-fishball-consultant, fishball-heartbeat, fishball-shared, fishball-taskboard) and dsh-instance are
-never listed or uninstalled.
+The child's base bundles, the Fishball set, its member libraries (fishball-consultant,
+fishball-heartbeat, fishball-shared, fishball-taskboard) and dsh-instance are never listed or
+uninstalled. (fishball-board was removed from the repository on 2026-11-30.)
 Routes (owner-only, same-origin): `GET /api/dsh-instance/plugins`, `POST …/plugins/inspect`
 `{spec}`, `…/install` `{spec, requestId, approvedBuilds?}`, `…/cancel` `{requestId}`,
 `…/uninstall` `{name}`, `…/use` `{name}`, `…/toggle` `{name, enabled}`. Progress arrives as DSH's own
@@ -268,9 +272,9 @@ command and its refusal codes (`CHILD_RUNNING`, `CHILD_STATE_UNKNOWN`, `UNSAFE_D
 
 ## Testing
 
-`npm test` in this folder runs this package's own tests (`tests/`). The compatibility suites run
-on DSH 0.2.1-rc.5 and 0.2.2-rc.1. Pass a path to run one area:
-`node ../../scripts/test-package.mjs . tests/placement`.
+`npm test --workspace dsh-instance` from the monorepo root (or `npm test` in this folder) runs this
+package's own tests (`tests/`). The compatibility suites run on DSH 0.2.1-rc.5 and 0.2.2-rc.1. Pass a
+path to run one area: `node ../../scripts/test-package.mjs . tests/placement`.
 
 | Area | What it covers |
 | --- | --- |

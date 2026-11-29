@@ -1,6 +1,6 @@
 # Fishball V3: design draft
 
-Status: **draft, 2026-11-11, docs only.** It answers [v3-requirements.md](<v3-requirements.md>)
+Status: **approved V3 baseline; amended by [DESIGN.md](<../../DESIGN.md>)**, which wins where they differ. Drafted 2026-11-11. `fishball-board`, described below as shelved, was deleted from the repository on 2026-11-30 (the user). It answers [v3-requirements.md](<v3-requirements.md>)
 (R-…). Every question in requirements §7 is decided, Q30 last, with the user's own design of one
 typed event stream and an interception registry (requirements 1.11). No code, test or spike was
 run for this draft. DSH facts are from read-only inspection of the installed SDKs; MCP facts are

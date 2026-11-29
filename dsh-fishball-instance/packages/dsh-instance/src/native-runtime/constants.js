@@ -188,8 +188,8 @@ export const PLACEMENT = Object.freeze({
    * fishball-core last, so its guard patch reaches every row the others insert (R-FB-12).
    * `directory` names the legacy workspace folder; `monorepoDirectory` is relative to the monorepo
    * root. A packed instance ships the member as `bundled/<tarball(name, version)>` instead
-   * (REL-PACK output, never committed; Q-22). The hosted set is `fishball-amenities` (umbrella bundling `fishball-board`,
-   * `fishball-heartbeat`, `fishball-taskboard`) and `fishball-core` (which includes `fishball-ui`),
+   * (REL-PACK output, never committed; Q-22). The hosted set is `fishball-amenities` (umbrella bundling
+   * `fishball-heartbeat`, `fishball-taskboard`, `fishball-consultant`) and `fishball-core` (which includes `fishball-ui`),
    * installed together on child setup (the user, 2026-11-23).
    */
   bundles: Object.freeze([
@@ -256,11 +256,20 @@ export const PLACEMENT = Object.freeze({
     // The instance package sits at <root>/dsh-fishball-instance/packages/dsh-instance.
     workspaceRoot: '../../..',
     libraries: Object.freeze([
-      Object.freeze({ name: 'fishball-board', directory: 'fishball-board', monorepoDirectory: `${AMENITIES_COMPONENT}/board` }),
       Object.freeze({ name: 'fishball-consultant', directory: 'fishball-consultant', monorepoDirectory: `${AMENITIES_COMPONENT}/consultant` }),
       Object.freeze({ name: 'fishball-heartbeat', directory: 'fishball-heartbeat', monorepoDirectory: `${AMENITIES_COMPONENT}/heartbeat` }),
       Object.freeze({ name: 'fishball-shared', directory: 'shared', monorepoDirectory: `${FISHBALL_PACKAGES}/shared` }),
       Object.freeze({ name: 'fishball-taskboard', directory: 'fishball-taskboard', monorepoDirectory: `${AMENITIES_COMPONENT}/taskboard` }),
+    ]),
+    /**
+     * Former member libraries: fishball-board, deleted from the repository (the user, 2026-11-30). A
+     * child an earlier instance set up may still declare one, as a live link into a checkout that no
+     * longer has it or as a vendored copy. Placement recognises such a declaration, unlinks its live
+     * slot and drops it, so the start's preflight never meets the dangling link (a placed library is
+     * otherwise never removed). Nothing is placed for these names any more.
+     */
+    retiredLibraries: Object.freeze([
+      Object.freeze({ name: 'fishball-board', directory: 'fishball-board', monorepoDirectory: `${AMENITIES_COMPONENT}/board` }),
     ]),
   }),
   vendor: 'vendor',

@@ -13,7 +13,7 @@ export const UMBRELLA = Object.freeze({
   /** The configurable member rows (key "<umbrella>#<row id>"), each a dependency whose published export carries its Config. */
   rows: Object.freeze([Object.freeze({ id: 'fishball-heartbeat', pkg: 'fishball-heartbeat' })]),
   /** Rows that must never get a configure entry, even when DSH serves a namespace of that id. */
-  excluded: Object.freeze(['fishball-board', 'fishball-taskboard', 'fishball-amenities']),
+  excluded: Object.freeze(['fishball-taskboard', 'fishball-amenities']),
   inject: Object.freeze(['slots', 'locale', 'configForms', 'settingsSchema']),
   clientInject: '@deepseek-ai/dsh-client-ui-settings',
 })

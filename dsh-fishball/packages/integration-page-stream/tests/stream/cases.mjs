@@ -1,7 +1,8 @@
 /**
  * Core's one page stream with fishball-ui and fishball-taskboard installed (DESIGN §34; old
  * fishball-ui.connections system rows CONN-SYS-*, and the coverage gap PS-TB: fishball-taskboard
- * registers both its board and auto-update audit topics while bound to the instance).
+ * registers its one board topic while bound to the instance; the old auto-update audit topic,
+ * fishball-taskboard-auto (e7b74f07), was removed in 843db3ef).
  *
  * Levels: system. A real standalone DSH (fishball-test-helpers/dsh-world) with fishball-core,
  * fishball-ui (core's ./ui component row) and fishball-taskboard installed as DSH's add installs them;
@@ -16,8 +17,8 @@
  * PS-TB is meaningful only if it fails where the condition is absent. `--against` cannot show that here
  * (it swaps only the package under test, this integration package), so a controlled world stands in:
  * the same DSH with fishball-taskboard NOT bound (its row switched off through DSH's plugin manager, and
- * a second home where it is not installed at all) must carry neither taskboard topic, while the
- * core and ui topics stay; switching the row back on brings both topics back.
+ * a second home where it is not installed at all) must carry no taskboard topic, while the
+ * core and ui topics stay; switching the row back on brings the topic back.
  */
 import assert from 'node:assert/strict'
 import { after } from 'node:test'
@@ -34,8 +35,8 @@ const zone = Intl.DateTimeFormat().resolvedOptions().timeZone
 const query = (lang) => '?' + new URLSearchParams({ [CARRIER.langParam]: lang, [CARRIER.tzParam]: zone })
 const quiet = () => new Promise((resolve) => setTimeout(resolve, BUDGET.quietMs))
 const BASE_TOPICS = Object.freeze([TOPIC.asks, TOPIC.strip])
-// Audit is a topic on the same carrier even when auto-update is off by default.
-const TASKBOARD_TOPICS = Object.freeze([TOPIC.taskboard, TOPIC.taskboardAudit])
+// The taskboard registers one topic (HOST.pageTopic, its namespace).
+const TASKBOARD_TOPICS = Object.freeze([TOPIC.taskboard])
 const BUILT_IN = Object.freeze([...BASE_TOPICS, ...TASKBOARD_TOPICS])
 const OPEN_TOPICS = Object.freeze([...BUILT_IN, TOPIC.fake(0)])
 const topicsOf = (messages) => [...new Set(messages.map((m) => m?.topic))].sort()
@@ -174,7 +175,7 @@ export function registerStreamCases() {
   const frameOf = (messages, topic) => messages.find((m) => m.topic === topic)?.frame
 
   // ------------------------------------------------------------------ PS-TB: the taskboard's topics (coverage gap, DESIGN §34)
-  wireTest('PS-TB-DT-01', 'bound', 'fishball-taskboard bound with auto-update off: the carrier sends board and audit topics at open; the board frame equals GET /api/fishball-taskboard/board', async () => {
+  wireTest('PS-TB-DT-01', 'bound', 'fishball-taskboard bound: the carrier sends its board topic at open; the board frame equals GET /api/fishball-taskboard/board', async () => {
     const f = await read('atOpen', 'board')
     assert.ok(hasTopics(f.atOpen, TASKBOARD_TOPICS), 'missing taskboard topic: ' + show(topicsOf(f.atOpen)))
     assert.deepEqual(frameOf(f.atOpen, TOPIC.taskboard), f.board)
@@ -184,7 +185,7 @@ export function registerStreamCases() {
     assert.equal(f.rows[0].present, false, 'precondition: no taskboard row ' + show(f.rows))
     assert.deepEqual(topicsOf(f.atOpen.messages), [...BASE_TOPICS].sort())
   })
-  wireTest('PS-TB-ST-01', 'row off → on', "controlled world: fishball-taskboard's row off → a new carrier has only asks and strip; on again → both taskboard topics return", async () => {
+  wireTest('PS-TB-ST-01', 'row off → on', "controlled world: fishball-taskboard's row off → a new carrier has only asks and strip; on again → the taskboard topic returns", async () => {
     const f = await read('whenOff', 'whenOn', 'offRows')
     assert.equal(f.offRows[0].disabled, true, 'precondition: the row is off ' + show(f.offRows))
     assert.deepEqual(topicsOf(f.whenOff.messages), [...BASE_TOPICS].sort(), 'row off')
@@ -216,14 +217,14 @@ export function registerStreamCases() {
       assert.equal(f.badProviders[shape]?.name, TOPIC.typeError, show(f.badProviders[shape]))
     })
   }
-  wireTest('CONN-SYS-EP-04', 'duplicate', 'registering a topic name already registered throws (a fake topic twice, and each built-in name, including the taskboard audit topic)', async () => {
+  wireTest('CONN-SYS-EP-04', 'duplicate', 'registering a topic name already registered throws (a fake topic twice, and each built-in name, including the taskboard topic)', async () => {
     const f = await read('duplicate', 'builtinDuplicate')
     assert.equal(f.duplicate.ok, false, show(f.duplicate))
     for (const [name, answer] of Object.entries(f.builtinDuplicate)) assert.equal(answer.ok, false, name + ': ' + show(answer))
   })
 
   // ------------------------------------------------------------------ R4: the wire
-  wireTest('CONN-SYS-UC-01', 'open', `GET ${CARRIER.path}?lang&tz → 200 text/event-stream; at open exactly one {topic, frame} message per registered topic (asks, strip, both taskboard topics and the fake one)`, async () => {
+  wireTest('CONN-SYS-UC-01', 'open', `GET ${CARRIER.path}?lang&tz → 200 text/event-stream; at open exactly one {topic, frame} message per registered topic (asks, strip, the taskboard topic and the fake one)`, async () => {
     const f = await read('wireStatus', 'atOpen')
     assert.equal(f.wireStatus.status, 200)
     assert.match(String(f.wireStatus.type), /^text\/event-stream/)

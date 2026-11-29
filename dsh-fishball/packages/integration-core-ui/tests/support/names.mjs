@@ -3,7 +3,7 @@
  * Product values from core's published contracts and fishball-shared's ui-seam, by the names they publish.
  */
 export const NAMES = Object.freeze({
-  core: 'fishball-core', ui: 'fishball-ui', shared: 'fishball-shared', board: 'fishball-board',
+  core: 'fishball-core', ui: 'fishball-ui', shared: 'fishball-shared',
   instance: 'fishballInstance', status: 'fishballStatus',
   profileContext: 'profileContext',
   /** Set on a boot whose profile has core switched off (the world's ready then waits for DSH alone). */

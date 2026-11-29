@@ -30,11 +30,14 @@ export interface LinkStatus {
  * 2. writes the token value with `ctx.credentials.set(credentialRef, value)`; it stores it nowhere
  *    else, in the host or the child.
  *
- * Core (reader), per connection attempt:
- * 1. a saved copy for the target origin wins (`savedRecord`, R9); otherwise
- * 2. `ctx.credentials.resolve(credentialRef)` is the client secret, sent with `client_credentials`
- *    and `identity.id` as the client id;
- * 3. once the target accepted it in a token request, core writes `savedRecord` (the value, keyed by
+ * Core (reader), per connection attempt (as amended by the user's Q-LS1 = A, 2026-11-16;
+ * `src/link/credentials.js`):
+ * 1. a new value in `credentialRef` (`ctx.credentials.resolve(credentialRef)`) is tried first, as the
+ *    client secret sent with `client_credentials` and `identity.id` as the client id, unless the
+ *    target refused that same value while a saved copy exists (not resent until the reference
+ *    changes or core restarts); otherwise
+ * 2. the saved copy for the target origin (`savedRecord`, R9);
+ * 3. once the target accepted the reference's value in a token request, core writes `savedRecord` (the value, keyed by
  *    target origin, inside its payload) and then `ctx.credentials.unset(credentialRef)`;
  * 4. a refused value is not saved and stays where it is (R9); the instance's Reconnect overwrites it.
  *

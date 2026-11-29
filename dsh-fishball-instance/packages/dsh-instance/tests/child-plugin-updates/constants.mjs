@@ -87,6 +87,6 @@ export const FIX = Object.freeze({
 /** Fishball's own placed bundles (shown read-only as managed) and the names never shown at all. */
 export const OWN = Object.freeze({
   managed: Object.freeze(['fishball-amenities', 'fishball-core', 'fishball-ui']),
-  hidden: Object.freeze(['@deepseek-ai/dsh-base', '@deepseek-ai/dsh-web-app', 'fishball-board', 'fishball-consultant', 'fishball-heartbeat', 'fishball-shared', 'fishball-taskboard', 'dsh-instance']),
+  hidden: Object.freeze(['@deepseek-ai/dsh-base', '@deepseek-ai/dsh-web-app', 'fishball-consultant', 'fishball-heartbeat', 'fishball-shared', 'fishball-taskboard', 'dsh-instance']),
   vendor: (name) => 'file:./' + path.posix.join('vendor', name),
 })

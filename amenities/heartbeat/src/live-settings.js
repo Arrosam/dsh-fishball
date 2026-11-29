@@ -5,7 +5,7 @@
  * emits `loader/volatile-update` to the row's fiber (cordis-plugin-loader Entry._commitVolatile).
  *
  * It lives here, not in fishball-shared, because fishball-heartbeat is its only Fishball-side user
- * (fishball-shared holds only modules two Fishball packages use; fishball-board has no settings). Move it to fishball-shared when a second amenity needs it.
+ * (fishball-shared holds only modules two Fishball packages use). Move it to fishball-shared when a second amenity needs it.
  * It restates dsh-connector-shared/live-settings (the two sides share no module): keep the two in step.
  *
  * A member that computes everything at apply from plain values (its timers, its servers) keeps

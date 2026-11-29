@@ -115,7 +115,7 @@ export const TOGGLE = Object.freeze({
  */
 export const MEMBER_CASE = Object.freeze({
   thirdParty: 'fbtest-third-party',
-  nearMisses: Object.freeze(['fishball-boards', 'fishball-boar', '@fbtest/fishball-board', 'fishball-']),
+  nearMisses: Object.freeze(['fishball-heartbeats', 'fishball-heartbea', '@fbtest/fishball-heartbeat', 'fishball-']),
   /** child-plugins.js use(): a name that is not an official bundle the installation ships. */
   notOfficial: 'not-official',
   /** The pnpm command an uninstall of a declared package runs first (README). */

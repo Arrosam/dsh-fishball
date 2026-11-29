@@ -14,7 +14,7 @@ package checks the same rules on the real path: delegate → grant → offer.
 
 ## What it checks
 
-[`tests/live/`](<tests/live/USE-CASES.md>), cases WD-L01…13:
+[`tests/live/`](<tests/live/USE-CASES.md>), cases WD-L00…L15:
 
 - the bundle loads `dsh-connector-watchdog` and `preset-watchdog`, and its tools are listed;
 - only the manager may brief or refine; refusals for an empty purpose, a second brief, an unbriefed refine;
@@ -31,16 +31,12 @@ tokens; it is not a `*.test.mjs` suite, so no runner picks it up.
 
 ## Run
 
-Before a release it runs with everything else:
+**Release only** — never run it during development; see [Testing](../../../TESTING.md). From the monorepo root, it runs with the
+connector's other packages, or alone:
 
 ```bash
-npm run test:release
-```
-
-To run it alone (current DSH):
-
-```bash
-npm test --workspace dsh-connector-integration-watchdog
+npm run test:release -- --component=dsh-connector
+npm run test:release -- --component=dsh-connector --only=dsh-connector-integration-watchdog
 ```
 
 It boots a real DSH per version through `dsh-connector-test-helpers/connector-world`. See

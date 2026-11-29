@@ -3,7 +3,7 @@ import { FOCUS, REFUSAL, TEXT, TOOL } from './constants.js'
 
 const isRecord = value => value !== null && typeof value === 'object' && !Array.isArray(value)
 const refused = code => ({ ok: false, code })
-// Code points, as the board counts its bounds, so a surrogate pair is one character.
+// Code points, so a surrogate pair is one character.
 const length = text => [...text].length
 
 /** `{focus}` normalized, or undefined when the call is not exactly that shape within bounds. */
@@ -22,7 +22,7 @@ function parse(args) {
  * `invalid-input` or `focus-unavailable` (the store failed; nothing is reported as saved). It
  * never throws.
  *
- * The field is declared `json` and not required, as the board's are: dsh-tools' defineTool
+ * The field is declared `json` and not required: dsh-tools' defineTool
  * validates arguments against the schema before execute and throws its own ToolArgsError, so a
  * typed or required field would answer a malformed call with DSH's error instead of this tool's
  * one refusal. The description says it is a string. Arguments that are not an object at all are

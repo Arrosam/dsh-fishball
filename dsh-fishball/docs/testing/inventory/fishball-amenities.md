@@ -5,6 +5,9 @@ One row per case id of an old suite: the number of distinct behaviours (test nam
 their baseline results, and one sample title. **Where now** is filled in by the port: the new test file, or
 `retired: <reason>` (withdrawn, todo placeholder, subject moved to another repository), or `bug: <report id>`.
 
+fishball-board was deleted (the user, 2026-11-30). Its partitions of the AM-* rows below are retired; the
+rows still run for the other members. Paths predate 069f1690 (see [README.md](<README.md>)).
+
 ## test/v3/fishball-amenities/icons
 
 | case id | behaviours | baseline | sample | where now |

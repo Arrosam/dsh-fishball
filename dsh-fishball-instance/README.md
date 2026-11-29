@@ -18,7 +18,7 @@ describes its public contract.
 
 ## Integration packages
 
-Run only before a release. These tests use the in-tree connector and Fishball sources read-only,
+**Release only** — never run them during development; see [Testing](../TESTING.md). These tests use the in-tree connector and Fishball sources read-only,
 with isolated DSH homes.
 
 | Folder | What it tests |
@@ -30,11 +30,14 @@ with isolated DSH homes.
 
 ## Testing
 
-- **Day to day**, test one package: `npm test` in its folder (or
-  `node scripts/test-package.mjs <folder> [path …]` from `dsh-fishball-instance/`). From the
-  monorepo root, run `npm test --workspace dsh-instance`. There is no whole-repository day-to-day run.
-- **Before an instance release**: `npm run test:release` from `dsh-fishball-instance/` runs its packages and integration packages at
-  once, one worker process each, and prints one line per package; logs go to
+- **Day to day**, from the monorepo root: `npm run test:changed`, or one package with
+  `npm test --workspace dsh-instance` (also `npm test` in its folder, or
+  `node scripts/test-package.mjs <folder> [path …]` from `dsh-fishball-instance/`). There is no
+  whole-repository day-to-day run.
+- **Before an instance release only** (never during development; see [Testing](../TESTING.md)):
+  `npm run test:release -- --component=dsh-fishball-instance` from the monorepo root (or
+  `npm run test:release` from `dsh-fishball-instance/`) runs its packages and integration packages at
+  once, one worker process each, and prints one line per package; logs go to the repository root’s
   `.runtime/test-release/<run>/`. It uses the in-tree components by default (`DSH_CONNECTOR_REPO` and
   `FISHBALL_REPO` are explicit source overrides; use the connector component root and either the
   monorepo root or a legacy Fishball root, respectively), the Fishball release folder for
@@ -45,7 +48,7 @@ is installed; the runner links the workspace packages into `node_modules/`.
 
 | Document | What it holds |
 | --- | --- |
-| [docs/testing/writing-tests.md](<docs/testing/writing-tests.md>) | The rules: where a test lives, how a case is written and named, regression cases, no time limits, classifying a failure. |
+| [docs/testing/writing-tests.md](<docs/testing/writing-tests.md>) | The rules: where a test lives, how a case is written and named, regression cases, no time limits (except the hosted-child deadlines), classifying a failure. |
 | [docs/testing/inventory.md](<docs/testing/inventory.md>) | Every behaviour the old `test/v3` suites covered, how it fared on the old code, and where it is tested now. |
 | [docs/testing/coverage.md](<docs/testing/coverage.md>) | The check of the new tests against that inventory, and every expectation that was rewritten. |
 | [docs/testing/regressions.md](<docs/testing/regressions.md>) | Each fix's regression cases and how they were shown to fail before the fix. |

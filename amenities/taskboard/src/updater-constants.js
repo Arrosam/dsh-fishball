@@ -1,6 +1,6 @@
 /**
  * The return updater (contract §7; proposal "Auto-update: a narrow reader, not a second planner";
- * the earlier host contract docs/proposals/taskboard-auto-update/host-contract.md): one tool-less
+ * replacing the earlier auto-update of e7b74f07 and its since-deleted design): one tool-less
  * request, with a model the owner picked from Fishball's own DSH catalog, that may only add
  * evidenced progress and notes to the tasks the returning session is attached to.
  */

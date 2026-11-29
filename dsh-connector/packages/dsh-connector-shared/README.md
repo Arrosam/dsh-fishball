@@ -2,8 +2,9 @@
 
 An internal library of the DeepSeek Harness (DSH) connector packages. It is **not** a DSH plugin
 and has no settings, routes or UI. It ships bundled inside the packages that use it
-(`dsh-agent-connector`, `dsh-connector-ui`, `dsh-instance`, `dsh-connector-adapter` and
-`dsh-connector-watchdog`), so you never install it yourself.
+(`dsh-agent-connector`, which also carries its `dsh-connector-ui` component, `dsh-connector-adapter`
+and `dsh-connector-watchdog`), so you never install it yourself. `dsh-instance` does not use it: it
+keeps its own copies (`src/lib/redact.js`, `src/lib/request-host.js`).
 Its interface may change in any release.
 
 ## Exports
@@ -23,8 +24,8 @@ Node 22 or later. Used by packages for DSH **0.2.1-rc.5** and **0.2.2-rc.1**.
 ## Install and uninstall
 
 There is nothing to install or remove yourself. The library arrives inside the plugins that bundle
-it (`dsh plugin --profile <name> add dsh-agent-connector`, and likewise `dsh-connector-ui` or
-`dsh-instance`) and leaves with them (`dsh plugin --profile <name> remove <npm name>`).
+it (`dsh plugin --profile <name> add dsh-agent-connector`, and likewise `dsh-connector-adapter` or
+`dsh-connector-watchdog`) and leaves with them (`dsh plugin --profile <name> remove <npm name>`).
 
 ## Structure
 

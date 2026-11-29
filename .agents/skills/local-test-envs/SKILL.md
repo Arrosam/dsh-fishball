@@ -17,7 +17,7 @@ Use the installed controller, not a worktree script: `/Volumes/SSD1/DSH-TestLab/
 
 For browser/UI testing, load `browser-skill`; BrowserSkill runs in the user's own Chrome, which is the intended setup. Sign in yourself: `/Volumes/SSD1/DSH-TestLab/fb-env url SLOT` prints the plain `web-gui` and `approval` URLs, then a `# SECRET` line and the `admission-link` line (it waits for the slot lock during a start/wipe/reinstall, and fails with `stopped` or `starting` when the slot is not ready). Open the admission link in a new tab with BrowserSkill; do not echo it back in your own output. This signs that tab in to the slot; do not ask the user to sign in. Treat the link as a lab secret: never paste its token into reports, evidence, screenshots, commits, or chat; write `<admission-link>` instead. Only touch tabs you opened; do not read, change, or close the user's other tabs. Never use `fb-env open`, Chrome MCP/CDP, Playwright, or a fresh browser profile. Ask the user only if BrowserSkill is not connected at all.
 
-Once signed in, open **Fishball** in the parent sidebar (or **Plugins → dsh-instance → Open Fishball**). Bookmark only the plain parent URL; the child uses a dynamic loopback port, and the approval port is not the Web GUI.
+Once signed in, open **Fishball** in the parent sidebar (or **Plugins → Fishball instance → Open Fishball**; the Plugins page shows the `dsh-instance` plugin by its title, "Fishball instance"). Bookmark only the plain parent URL; the child uses a dynamic loopback port, and the approval port is not the Web GUI.
 
 ## Commands
 

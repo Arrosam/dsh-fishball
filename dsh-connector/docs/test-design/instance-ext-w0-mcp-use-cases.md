@@ -57,11 +57,17 @@ These stories are the source of the lower-level cases, not names pasted onto API
 
 ### Pinned sources
 
+**Historical evidence.** The worktree `../design-instance-ext` no longer exists. The links below point
+at the copies in [`dsh-fishball/docs/history/plugins/`](<../../../dsh-fishball/docs/history/plugins/>).
+`connector-mcp-option.md` there equals the pinned revision. `instance-extension-points.md` carries later
+status notes, so its line anchors may be off by a few lines. The pinned `DESIGN.md` is in Git history
+only.
+
 The source worktree `../design-instance-ext` was verified at **15d6f1f214144db3575f9bc0ba15238b1450c2a7**, exact user-pinned revision. Local test starting point was **aad37b27df0f02160f96570e5124d94e9dfb9f5b**. Checked-in old test-design prose is historical, **not** an alternative authority.
 
-- [Extension points, task table](<../../../design-instance-ext/docs/plugins/instance-extension-points.md#L506-L524>), [U20/U21 and one-way compatibility](<../../../design-instance-ext/docs/plugins/instance-extension-points.md#L204-L449>), [test outline](<../../../design-instance-ext/docs/plugins/instance-extension-points.md#L655-L686>), [waves](<../../../design-instance-ext/docs/plugins/instance-extension-points.md#L568-L610>), [timer-free scope](<../../../design-instance-ext/docs/plugins/instance-extension-points.md#L1433-L1502>).
-- [MCP direction/decisions](<../../../design-instance-ext/docs/plugins/connector-mcp-option.md#L1-L56>), [capability matrix/mailbox](<../../../design-instance-ext/docs/plugins/connector-mcp-option.md#L107-L172>), [attachment/routing/security/results](<../../../design-instance-ext/docs/plugins/connector-mcp-option.md#L174-L269>), [freeze/removal/waves](<../../../design-instance-ext/docs/plugins/connector-mcp-option.md#L272-L342>).
-- [Approved design’s superseding MCP amendment](<../../../design-instance-ext/DESIGN.md#L39-L54>). Earlier timer/legacy text is superseded, not a reason to retain old tests.
+- [Extension points, task table](<../../../dsh-fishball/docs/history/plugins/instance-extension-points.md#L506-L524>), [U20/U21 and one-way compatibility](<../../../dsh-fishball/docs/history/plugins/instance-extension-points.md#L204-L449>), [test outline](<../../../dsh-fishball/docs/history/plugins/instance-extension-points.md#L655-L686>), [waves](<../../../dsh-fishball/docs/history/plugins/instance-extension-points.md#L568-L610>), [timer-free scope](<../../../dsh-fishball/docs/history/plugins/instance-extension-points.md#L1433-L1502>).
+- [MCP direction/decisions](<../../../dsh-fishball/docs/history/plugins/connector-mcp-option.md#L1-L56>), [capability matrix/mailbox](<../../../dsh-fishball/docs/history/plugins/connector-mcp-option.md#L107-L172>), [attachment/routing/security/results](<../../../dsh-fishball/docs/history/plugins/connector-mcp-option.md#L174-L269>), [freeze/removal/waves](<../../../dsh-fishball/docs/history/plugins/connector-mcp-option.md#L272-L342>).
+- Approved design’s superseding MCP amendment (`DESIGN.md` lines 39–54 at that revision; `git show 15d6f1f2:DESIGN.md`). Earlier timer/legacy text is superseded, not a reason to retain old tests.
 
 ### Test-only boundary
 

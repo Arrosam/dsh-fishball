@@ -1,15 +1,16 @@
 # `dsh-connector/mcp-schema`: the K1 freeze
 
 The contract of the connector's MCP surface and of the internal seams W2 builds against. Sources:
-[v3-requirements.md](<../../../../docs/planning/v3-requirements.md>) and
-[v3-design.md](<../../../../docs/planning/v3-design.md>) at `test/v3-cases` `b1295de`; spikes V3-S1
+[v3-requirements.md](<../../../../dsh-fishball/docs/planning/v3-requirements.md>) and
+[v3-design.md](<../../../../dsh-fishball/docs/planning/v3-design.md>) at `test/v3-cases` `b1295de`; spikes V3-S1
 `9499ec6`, S2 `a499141`, S3 `b4dca86`, S7 `8e92b84`, S7b `141ac3b`; K2 `d1d0b25` (`../tools`).
 The K1d gate (W4) amends it from `design/v3` `9a531192`: the token-reveal amendment (design §5.1,
 §5.9; requirements 1.27–1.32), the page id and no chain cap (R-OA-22, R-OA-23), the neutral names
 (§1.0c), `Mailbox.transfer` and the `SettingsWriter` / `SessionNotes` ports (W4 briefs G3).
 
 This module holds data, pure builders and pure rules only. It imports no DSH package and loads in
-plain Node, because `fishball-core` vendors a copy (design §9.1; until F-OWN-SCHEMA ends it). Every name below is frozen:
+plain Node. (It was written so `fishball-core` could vendor a copy, design §9.1; F-OWN-SCHEMA ended
+that: core keeps its own values and imports no copy, `dsh-fishball/packages/core/src/link/schema.js`.) Every name below is frozen:
 changing one is a K1 amendment. A value marked **PROPOSED** is one the requirements do not fix; it
 is frozen as written unless the user changes it at review. **DECIDED** marks a value the user
 decided at review (relayed by Fishball); `#n` is its row in [User decisions](#user-decisions). **[spec]** marks a point decided per MCP 2026-07-28 and
@@ -60,6 +61,18 @@ tool (R-EXT-12).
 - **Payloads are V2's** (contract 1.2 §4; bounds `PAYLOAD_LIMITS`), timer-free, with these V3 changes: no
   `notifyWhenFinished` / `watchId` / `watchError`; `question_answer` names the `offerId` it answers,
   like `approval_answer` (S3: authority is the live offer id and the pair, design §3.4).
+- **Incomplete permission arguments.** With `requests.autoRejectIncompleteArguments` enabled
+  (the default), a new managed request with `truncated` or `unavailable` arguments that is not
+  already covered by a standing grant is rejected before an offer is created. No mailbox event is
+  emitted for the rejection itself. Turning it off restores manual review, where `allow` and
+  `grant` still refuse such arguments with `arguments-incomplete`.
+- **Automatic permission handoff.** A permission offer may carry `autoEscalatePermissions: true`
+  when the target enables automatic cards. If a manager completes its deciding turn without a
+  final answer, Fishball can escalate using the same offer id. On successful escalation the
+  connector emits a `notice` with code `permission-escalated` and the current offer id as its
+  correlation id. This does not settle the request. Fishball files the existing permission card
+  and sends its action notice; do not call `ask_user` or send a duplicate notice. Question and
+  plan-review handoff is unchanged.
 - **An `ask` event** (`ask_agent`) is answered with `approval_answer` on its `offer.offerId`, as
   V2's asked request was. *Withdrawn by C-WIRE-2:* there is no `ask_agent` (the user, 2026-11-17:
   "不给ask_agent工具"), so nothing produces an `ask`; the type and the `ask` decision stay frozen
@@ -85,6 +98,7 @@ K2's shared words (`limit-exceeded`, `forbidden`, `unknown-session`, `expired`, 
 `rate-limited`); V2's operation codes, unchanged (`not-referenced`, `too-large`,
 `images-unsupported`, `not-managed`, `feature-off`, `session-not-live`, `invalid-decision`,
 `risk-required`, `reason-required`, `allow-needs-low-risk`, `arguments-incomplete`,
+`grant-needs-low-risk` (new, HIGH-RISK-APPROVAL),
 `question-required`, `mode-user`, `bad-answer`, `already-settled`, `grant-invalid`,
 `prefix-not-shell-tool`, `prefix-empty`, `prefix-not-in-call`, `expires-at-required`,
 `expires-at-invalid`, `expires-at-past`, `unknown`, `ended`); new: `already-paired`, `id-taken`,
@@ -101,6 +115,19 @@ endpoint an invalid id is `invalid_client` (R-ID-02).
   absent (NAME-DT-01 rule 1).
 - `set_name({name})` with a string or `null` (clear) → `{ok: true, name}` or `name-taken` /
   `name-invalid`. A non-string, non-null `name` is `invalid-arguments` (schema).
+- **Generated names (K1 amendment; the user's decision, 2026-11-21, superseding R-NAME-04's "the
+  connector never assigns a name"):** a pair the connector would leave nameless gets a readable
+  generated name, "<Adjective> <Noun>" with a " 2", " 3", … suffix only when random draws keep
+  colliding, unique among the connector's pairs under `nameKey`. The connector assigns it in
+  `PairStore` (`src/pairs/store.js`): `pair` without a usable name answers the generated name
+  (`name` is a string; `nameAssigned: false` and `nameRefused` still report a refused name);
+  `set_name(null)` answers a fresh generated name in place of the cleared one; a refused `set_name`
+  keeps a held name, and names a still nameless pair with a generated one while answering the
+  refusal. The approval page's bind with an empty name field still binds nameless, so a page-bound
+  pair reads `ID: <id>` until its agent's first name call. Pairs stored nameless before the decision
+  are named when the store opens (except a page-bound one that has made no request yet). `name`
+  stays `string | null` in the schemas and types, for those cases and for `already-paired`'s
+  `bound.name`; `principalLabel` (R-NAME-08) stays the fallback for a nameless principal.
 
 ## Events
 
@@ -110,12 +137,18 @@ endpoint an invalid id is `invalid_client` (R-ID-02).
 - **Event shape (`MAILBOX_EVENT_SCHEMA`):** `{eventId, mailboxGeneration, sequence, type, at,
   sourceSessionId, correlationId, offer?, payload, payloadDigest}`; `offer = {offerId, revision,
   decisionKind}` on the answerable types (`ANSWERABLE_TYPES`).
-- **Payloads (`EVENT_PAYLOAD_SCHEMA`):** offers and `ask` carry the V2 descriptor; `settlement`
-  `{approvalId, outcome, by, answers?}`; `retirement` `{retiredEventId, reason}`;
+- **Payloads (`EVENT_PAYLOAD_SCHEMA`):** offers and `ask` carry the V2 descriptor (a permission a
+  `dshConnectorSessions` delegate claimed but did not decide adds `delegate: {name, outcome, reason?}`,
+  `DELEGATE_OUTCOME` `passed` (its reason, when it gave one) or `failed` (reason: the failure's code),
+  so a judged pass is told apart from a failed delegate; the user, 2026-11-21); `settlement`
+  `{approvalId, outcome, by, answers?, delegate?, risk?, reason?}` (`risk` and `reason`: a principal's
+  allow, grant or reject, HIGH-RISK-APPROVAL below); `retirement` `{retiredEventId, reason}`;
   `turn-finished` `{sessionId, outcome, finalMessage?, stop?}` (WAKE-REDUCE below); `state` `{sessionId, running,
   pendingInteraction}` (frozen, no producer); `message` `{text, images}`; `handover` / `takeback` `{sessionId, note}`;
-  `notice` `{code, text}` (no notice code is frozen yet: `NOTICE.codes` is empty, and each task that
-  produces one adds it as a K1 amendment; C-ROUTE produces none, K1c-4); contributor events `{namespace, event, data, summary?}`
+  `notice` `{code, text}` (`NOTICE.codes`: each task that produces one adds it as a K1 amendment;
+  C-ROUTE produces none, K1c-4; `question-call-ended`, the managed-request fix of 2026-11-21:
+  a managed session's question call ended but its turn went on, and the question stays open with its
+  manager, correlation id its offer id); contributor events `{namespace, event, data, summary?}`
   (design §13.5a).
 - **Offer ids (`OFFER_ID`):** `<requestId>.r<revision>`, revision from 1 (Q-S3-1).
 - **Resource:** `agent-events`, `dsh-agent://events`, `application/json`; `resources/read`
@@ -131,9 +164,35 @@ endpoint an invalid id is `invalid_client` (R-ID-02).
   settle nothing (the user's later answer does). `by` is `user`, `principal` or `delegate` (a
   main-DSH plugin registered through `dshConnectorSessions.delegates` decided it before any offer;
   the settlement then carries `delegate: {name, toolName, reason}`; the user, 2026-11-20). An escalated offer
-  (or a question sent `toUser`) is the user's: it leaves `approvals_list`, an agent's answer to it
-  is refused, and the user's answer in the session is its settlement, to the same pair
-  (C-WIRE-2). If its session leaves the pair's management first, it ends with no event.
+  (or a question sent `toUser`) stays open and listed (the managed-request lifecycle fix, 2026-11-21:
+  "Fishball can always answer while the request is open"): the first answer wins, the user's in the
+  session (its settlement goes to the same pair) or the principal's own. If its session leaves the
+  pair's management first, it ends with no event.
+
+### High-risk approvals (HIGH-RISK-APPROVAL; the user, 2026-11-21)
+
+The user: "a manager must be able to approve high-risk requests too"; deciding when is the
+manager's responsibility, not a hard block in the connector. One rule set (`decisionRuleBroken`)
+serves `approval_answer` and `prompt_answer`:
+
+| Answer | Rule | Refusal |
+| --- | --- | --- |
+| `allow` / `grant` without `risk` | a risk is named | `risk-required` |
+| `allow` / `grant` / `reject` with an empty or blank `reason` | a reason is given; for a high-risk allow it is the record of why | `reason-required` |
+| `grant` with `risk: high` | a standing grant stays low risk, whatever the setting: it covers later calls nobody has seen, and a prefix grant covers longer commands too | `grant-needs-low-risk` (new) |
+| `allow` with `risk: high` while the owner's `requests.allowHighRisk` is off | the earlier strict rule | `allow-needs-low-risk` |
+| `allow` with `risk: high`, a reason and complete arguments, setting on (default) | accepted: one call | — |
+
+- **Setting:** `requests.allowHighRisk`, a boolean, default `true`, volatile (read at each answer,
+  no remount), on the connector's settings page as **Agents may allow high-risk requests**.
+- **Record:** a principal's settlement (`allow`, `grant`, `reject`) carries the `risk` it named and
+  its trimmed `reason` (optional schema fields; `by: principal` settlements are still not sent to the
+  principal itself, WAKE-REDUCE A3). A decided high-risk allow also writes one `info` line to DSH's
+  log (`LOG.highRiskAllowed`: session, tool, request or prompt id, principal key, reason with secret
+  shapes masked by `dsh-connector-shared/redact`). That line is the one place a reason reaches the
+  log. V3 keeps no audit store (q6), so the log line is the durable record.
+- **Unchanged:** delegates (`by: delegate`, a one-call allow or reject with a reason), escalate and
+  `toUser` leaving the request open, the first answer winning, a refused answer leaving the offer live.
 
 ### Managed state (`ManagedState`, `MANAGED_REFUSAL`; task K1c)
 
@@ -400,7 +459,7 @@ Each `K`-flagged case row whose answer is a behaviour rather than a value, keyed
 | EVT-ST-01 row 8 | A second ack of an acked event is a no-op success while its receipt is remembered (`MAILBOX.ackedReceiptMs`, 1 day, DECIDED #36: kept), counted in `acked` as 0 (PROPOSED). |
 | AUTH-ST-05 rows 10–12c | Withdrawn by K1d (R-OA-23): no chain ends by age, so there is no renewal, no `chainsOf` and no `renewFromPage`. Re-entering a bound token with the same id on the page is a reconnect (`PairStore.reconnectFromPage`, R-OA-22). |
 | EVT-UC-01 E2 | A stale cursor names an older `mailboxGeneration`, which only lost or reset mailbox storage starts (DECIDED #W2-1); it gets `{resync: {reason: 'stale-cursor', headSequence}}`, never a silent skip. |
-| NAME-ST-01 rows 8–9 | `PairStore.succeed(old, successor)`: in one registry write the old pair is removed and the successor takes its name or its lack of one; `successor-unpaired` and any failure change nothing (R-NAME-07). An unpaired old entry succeeds with nothing changed (DECIDED #W2-2). |
+| NAME-ST-01 rows 8–9 | `PairStore.succeed(old, successor)`: in one registry write the old pair is removed and the successor takes its name (a nameless old pair moves none since the 2026-11-21 generated-names decision: the successor keeps its own); `successor-unpaired` and any failure change nothing (R-NAME-07). An unpaired old entry succeeds with nothing changed (DECIDED #W2-2). |
 | EVT-ST-01 row 5 | An offer settled by the user keeps its own event pending until acked; the `settlement` that follows is the signal; the offer event is not retired (PROPOSED). |
 | EVT-BVA-01 rows 5–6 | `inbox_poll` `limit` must be 1–`MAILBOX.pageMax` (100); 0 and 101 are `limit-exceeded`, never clamped (V2 contract §8: a value outside a limit is `limit-exceeded`). |
 | EVT-BVA-02 rows 1–4 | `maxQueuedInputs` = 200 (`QUEUE.maxQueuedInputs`); past it only `QUEUE.refusedTypes` and contributor events are `queue-full`. |
@@ -409,7 +468,7 @@ Each `K`-flagged case row whose answer is a behaviour rather than a value, keyed
 | K1b `GrantRegistry` | Registering a built-in, already-registered or unsupported `grant_type` throws `TypeError`, a wiring bug, as K3's `intercept` (DECIDED #17) (PROPOSED: open for the user's review). |
 | PLAT-UC-01 E5 | An `Mcp-Session-Id` header is ignored: the request is served statelessly and no session is created [spec: 2026-07-28 has no protocol sessions; S1 C21]. |
 | PLAT-BVA-02 | Body limit `ENDPOINT_LIMITS.bodyBytes` = 8 MiB: at the limit processed, one byte over 413; in-flight one over `inFlightPerPrincipal` 429 (PROPOSED values). |
-| PLAT-BVA-01 (K) | Left to FEAT-PEERS: the board's day length and whether 30 d is inclusive are board rules, not part of the MCP surface (the board is shelved, not in 1.0.0-alpha.1). |
+| PLAT-BVA-01 (K) | Left to FEAT-PEERS: the board's day length and whether 30 d is inclusive are board rules, not part of the MCP surface (historical: the board was shelved, then removed from the repository on 2026-11-30). |
 | PLAT-DT-02 (K) | Left to F-STATUS: `plugin-set-incomplete` and "rule 4 reports nothing missing" are core's status rules, not part of the MCP surface. |
 
 ## Internal module interfaces (`index.d.ts`, types only)
@@ -478,6 +537,7 @@ the rows below are behaviour and internal-port contracts the frozen texts left o
 | approval page: a code is minted after the bind's await | only while the entry still stands at the generation the token matched; otherwise the form shows again (`CodeRecord` unchanged) | F06 |
 | MCP endpoint: one bearer check before the body | a `subscriptions/listen` is verified again, synchronously with its reservation; a revoked one is 401 `invalid_token` | F07 |
 | `approval_answer` reject: needed `risk` (`risk-required`) | needs a non-empty reason only, as §7a.3 and the contract say; one rule shared with `prompt_answer` | F08 |
+| `approval_answer` / `prompt_answer` allow with `risk: high` → `allow-needs-low-risk` | accepted with a reason while `requests.allowHighRisk` is on (default); a high-risk `grant` → `grant-needs-low-risk`; settlements carry `risk` and `reason` | HIGH-RISK-APPROVAL (the user, 2026-11-21) |
 
 ## CONN-TOOLS amendment (2026-11-18): remove connector-owned questions
 
@@ -485,13 +545,13 @@ The user removes `question_ask` and `question_answer_own` and their exclusive ow
 `question_answer` remains for forwarded managed-session DSH questions and plan reviews; shared
 question/answer validators and generic `settlement.answers` remain. The historical dotted
 `question.ask` / `question.answerOwn` design is superseded, not a compatibility surface. This
-amendment adds no Fishball arbitrary-question facility ([DESIGN §26](<../../../../DESIGN.md#26-v3-conn-tools-and-ask-native-2026-11-18>)).
+amendment adds no Fishball arbitrary-question facility ([DESIGN §26](<../../../../dsh-fishball/DESIGN.md#26-v3-conn-tools-and-ask-native-2026-11-18>)).
 Authorization precedence is unchanged (R-OA-04/R-ID-06): removed-tool calls with pair-only tokens
 receive HTTP 403 `insufficient_scope` without effects; full-scope tokens receive unknown-tool -32602.
 
 ## MULTI-0 amendment (2026-11-18): server identity
 
-Additive only ([PLAN-MULTI](<../../../../docs/planning/v3-multi-dsh.md>) D04–D08, §4.1, §4.3, Q02); no
+Additive only ([PLAN-MULTI](<../../../../dsh-fishball/docs/planning/v3-multi-dsh.md>) D04–D08, §4.1, §4.3, Q02); no
 tool, schema, OAuth, receipt or event changes.
 
 - **`RESOURCE.identity`**: `dsh-identity`, `dsh-agent://identity`, `application/json`; listed by
@@ -538,17 +598,37 @@ connector sends only what no tool result already said. Fishball core batches wha
 | `settlement` `by: principal` | after the managing agent's own `approval_answer` / `question_answer` | **not produced** | the tool's result (`accepted`, `grantId`) is that outcome; `by: user` and `by: delegate` settlements are unchanged |
 | `turn-finished` | after every `turn/end`, `{sessionId, running, queued}` | once per standstill, `{sessionId, outcome, finalMessage?, stop?}` | it is the end signal and the report in one, so no `session_read` follows it; `running`/`queued` are always false at a standstill |
 
-- **Standstill:** the root session's agent, every subagent of its tree and every background job
-  (`ctx.jobs`, `running` / `stopping`) of the tree are idle, with nothing queued. A turn that ends
-  while anything still moves reports nothing; the next quiet edge checks again.
+- **Standstill:** the root session's agent and every subagent of its tree are idle, with no queued
+  input or live subagent run. A turn that ends before then reports nothing; the next quiet edge
+  checks again. Running or stopping background jobs do not delay this report (2026-11-27): a turn
+  can finish with a deliverable that depends on a job staying live, such as a preview server.
 - **`outcome: completed`** (last root turn `completed` or `max-tokens`): `finalMessage` is the root's
   last assistant text, at most `TURN_FINISHED.finalMessageBytes` (4096) UTF-8 bytes including the
   `TURN_FINISHED.truncationMarker` when cut (`truncated: true`).
 - **`outcome: stopped`**: any other end (an error, the user's Stop, a hook, an interruption, a
   plugin's stop such as the watchdog's); `stop = {kind, message}` says why.
 - **The manager's own stop** (`session_stop`, the cancel of `session_redirect`) reports nothing.
+  Since the user's decision of 2026-11-21 it stops the whole session tree: the root's running turn,
+  every running subagent (cancelled as DSH cancels a subagent with its parent) and every running
+  background job of the tree (killed), so the session truly stands still. That standstill, the
+  short no-op turns the stopped work's own settlement notices would start, and a root turn end that
+  was still held behind the running tree all report nothing; the next real turn reports as usual.
+  A plugin's stop (`dshConnectorSessions.stop`, e.g. the watchdog's) keeps DSH's Stop-button
+  meaning (the root's turn only) and is reported.
 - `session_start.running`, `session_message.running`, `session_redirect.running` (required): whether
   the session runs right after the delivery.
+
+## RUNNING-SUBAGENTS amendment (2026-11-29): a session busy only through its subagents
+
+The user's request (2026-11-29): Fishball shows a managed session in progress exactly while DSH's
+own sidebar spins for it. DSH 0.2.2-rc.3 spins a row (dsh-client-ui-workspace `sessionStatuses`)
+while the session's own turn runs or any direct subagent of its `subagentCatalog` runs, unless a
+pending approval, plan review or question shows its warning dot instead; background jobs never count.
+
+- **`sessions_list`**: each summary gains the required integer `runningSubagents`, how many of the
+  session's direct subagents are running now (agent status `running`). Additive: `running` keeps
+  its meaning (the root's own turn), which `session_stop` and the delivery results rely on. A reader
+  that predates the field sees none and keeps reading `running` alone.
 
 ## Left to a task (not frozen here)
 
@@ -560,7 +640,7 @@ connector sends only what no tool result already said. Fishball core batches wha
 | `dshConnectorTokens`, hosted status codes (08-hosted) | K3 / I-HOST |
 | interceptor priority range (EVT-DT-02 7) and core's interception (EVT) | K3 / F-INTERCEPT |
 | core's target status reporting (09 rows 74, 103); the codes are frozen above | F-LINK / F-STATUS |
-| `plugin-set-incomplete`, board 30 d edge (11-platform; the board is shelved, not in 1.0.0-alpha.1) | F-STATUS / FEAT-PEERS |
+| `plugin-set-incomplete`, board 30 d edge (11-platform; historical: the board was removed from the repository on 2026-11-30) | F-STATUS / FEAT-PEERS |
 | embed-UI rows (10-embed-ui-matrix) | U-SHELL / U-MARKS / U-RECORDS |
 | the `dsh-mcp-client` adapter | C-MCP-ADAPTER (S7c) |
 
@@ -609,7 +689,7 @@ constants migration, 2026-11-14).
 | K1c-1 | `ManagedState` (`managerOf`, `managed`, `manage`, `release`, `onChange`) and `MANAGED_REFUSAL`: root session ids as keys; `unknown-session` stays the caller's (C-TOOLS); Hand over and Take back stay K3's; durable, serial (first wins), visible to `managerOf` once a change resolves, a throwing listener does not stop the others | decided by Fishball, not the user (2026-11-14) |
 | K1c-2 | W3 Q-16: `session_release` commits no event of its own (no release event); its only events are the retirements of its live offers (`released`, to the releasing pair), which C-ROUTE's `release` performs; the offers then go to the user | decided by Fishball, not the user (2026-11-14) |
 | K1c-3 | W3 Q-17: the no-recipient `message` queue: held while no paired entry is designated; durable, bounded by `maxQueuedInputs` with `queue-full`, flushed in order once a paired entry is designated (connected or not); what does not fit stays queued in order; while it is not empty a new message joins its end; never dropped once accepted | decided by Fishball, not the user (2026-11-14); **withdrawn** by the user's q5 (2026-11-17, C-WIRE-2) |
-| K1c-4 | No `notice` code is frozen: `NOTICE.codes` stays empty, and C-ROUTE produces none | decided by Fishball, not the user (2026-11-14) |
+| K1c-4 | No `notice` code is frozen: `NOTICE.codes` stays empty, and C-ROUTE produces none | decided by Fishball, not the user (2026-11-14); **amended** 2026-11-21 by the user's decision "Keep it open, send the answer later": `NOTICE.codes.questionCallEnded` (`question-call-ended`), produced by the question domain; C-ROUTE still produces none |
 | K1d-1 | `Mailbox.transfer(from, to) → {moved}`: every pending event (held ones included) moves in order with its `eventId` and payload digest, renumbered in the new box; nothing committed; misuse is a synchronous `TypeError`. PROPOSED details: moved events follow the destination's own, `maxQueuedInputs` never refuses one, the destination's streams get the hint when `moved > 0` | decided by Fishball, not the user (2026-11-16; W4 briefs G3) |
 | K1d-2 | `Mailbox.retire` misuse (bad principal key, event id or reason) stays a synchronous `TypeError` before the call is queued | decided by Fishball (open-questions decided item 45, 2026-11-16) |
 | K1d-3 | `SettingsWriter` (`addToken`, `removeToken`, `setDesignated`) and `SessionNotes.system`: connector-internal ports C-WIRE binds; a write resolves after the save and the registry's sync. PROPOSED details: writes run in call order; `removeToken` of an absent key is a no-op; `system` rejects for an unknown session | decided by Fishball, not the user (2026-11-16; W4 briefs G3) |

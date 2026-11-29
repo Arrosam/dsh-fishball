@@ -52,14 +52,13 @@ record); entry [../wire.test.mjs](<../wire.test.mjs>).
   records (`source.events`) and checks each target's copy is its own record, once, acked on its own target.
 - MULTI-TOOL-ST-01, -ST-02, MULTI-SVC-DT-01: core itself calls `sessions_list {limit: 100}` on connect
   (running sessions, 2026-11-21; §35), so the rows count only their own calls (`MULTI.callArgs`).
-- WIRE-SYS: only the fishball-core composition stays; fishball-ui + core, the board stand-in and the
-  broken board are integration rows. WIRE-EP-02 scans core's folder only (fishball-shared's own rule
+- WIRE-SYS: only the fishball-core composition stays; fishball-ui + core is an integration row. The
+  board stand-in and broken-board compositions were dropped with fishball-board (the user, 2026-11-30). WIRE-EP-02 scans core's folder only (fishball-shared's own rule
   is fishball-shared's test).
 
 ## Integration rows (moved out)
 
-WIRE-SYS fishball-ui+fishball-core, fishball-board+fishball-ui+fishball-core and SHELVE broken board
-(need fishball-ui and the board stand-in installed beside core); SESSIONS-WATCH SYS S1–S4 (needs
+WIRE-SYS fishball-ui+fishball-core (needs fishball-ui installed beside core); SESSIONS-WATCH SYS S1–S4 (needs
 fishball-ui's strip topic on the page stream).
 ## Regression rows
 

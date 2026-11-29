@@ -49,7 +49,7 @@ Which of the last two runs, and whether any of fishball-ui runs, is decided by c
 | `package.json` | manifest: exports `.`, `./client`, `./core-missing`; `dsh.client` web; no `dsh.bundle` |
 | `index.js` | the Node row |
 | `client.js` | the browser entry: loads the parts, the shared kit (styles, page stream, `fishballPageStream`) |
-| `client.{entries,asks,strip,brand,model}.js` | the browser parts (flat chunks: DSH serves only `client.<name>.js` siblings) |
+| `client.{entries,asks,strip,brand}.js` | the browser parts (flat chunks: DSH serves only `client.<name>.js` siblings) |
 | `src/constants.js` | fishball-ui's own values |
 | `src/status/` | the sidebar targets' view model, its copy and route |
 | `src/pairing/` | a target's pairing view model and its copy |

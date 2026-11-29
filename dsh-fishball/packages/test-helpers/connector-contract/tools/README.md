@@ -1,8 +1,8 @@
 # `dsh-connector/tools`: the K2 freeze
 
 The contract of the contribution service `dshConnectorTools`. Sources:
-[v3-design.md §13](<../../../../docs/planning/v3-design.md>), R-EXT-01…20 in
-[v3-requirements.md](<../../../../docs/planning/v3-requirements.md>), and spike V3-S5 (`8f2788e`).
+[v3-design.md §13](<../../../../dsh-fishball/docs/planning/v3-design.md>), R-EXT-01…20 in
+[v3-requirements.md](<../../../../dsh-fishball/docs/planning/v3-requirements.md>), and spike V3-S5 (`8f2788e`).
 This module holds data, pure validators and types only. The registry behind the service belongs to
 C-EXT (`packages/dsh-connector/src/contrib/`). Each name below is frozen, so changing one is a K2
 amendment. A value marked **PROPOSED** is one the requirements do not fix: it is frozen as written
@@ -171,6 +171,8 @@ Types (`index.d.ts`): `DshConnectorTools`, `ContributedTool`, `ContributedCall`,
 
 Two type deviations from design §13.2:
 - `ContributedPrincipal.name` is `string | null`, because a principal may have no name
-  (R-NAME-04, decided after §13.2).
+  (R-NAME-04, decided after §13.2). Since the user's decision of 2026-11-21 the connector gives a
+  pair without a usable name a generated one, so `null` remains only for a page-bound pair before
+  its agent's first name call.
 - `execute` returns a Promise, as in the design; C-EXT still contains a synchronous return or
   throw.

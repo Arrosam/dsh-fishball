@@ -70,7 +70,6 @@ const OWNED = Object.freeze({
   'fishball-amenities': pkg('1.0.0'), // the packed distribution's exact registry pin: still instance-owned
   'fishball-ui': pkg(OWN.vendor('fishball-ui')),
   'fishball-shared': pkg('1.0.0', { enabled: false }),
-  'fishball-board': pkg('1.0.0', { enabled: false }),
   'dsh-instance': pkg('1.0.0'),
   '@deepseek-ai/dsh-base': pkg(undefined, { version: null }),
 })

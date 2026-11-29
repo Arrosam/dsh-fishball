@@ -8,7 +8,7 @@ import path from 'node:path'
 import { FAKE } from 'fishball-test-helpers/fake-llm'
 
 export const C = Object.freeze({
-  core: 'fishball-core', ui: 'fishball-ui', board: 'fishball-board', shared: 'fishball-shared',
+  core: 'fishball-core', ui: 'fishball-ui', shared: 'fishball-shared',
   /** core's own folder and its static-scan roots inside it (fishball-shared is scanned by its own tests). */
   coreDir: path.join(import.meta.dirname, '..', '..'),
   budget: { boot: 180000, call: 60000, stop: 20000, poll: 100 },
@@ -21,13 +21,14 @@ export const C = Object.freeze({
   // The bare ask_user and its ask_user_withdraw belong to the manager; target asks still have target-qualified names.
   coreTools: ['schedule_create', 'schedule_list', 'schedule_update', 'schedule_delete', 'message_user', 'ask_user', 'ask_user_withdraw'],
   privateSkill: /^private_skill_/,
-  baseTools: ['read', 'read_image', 'working_directory'], boardToolPrefix: 'board_',
+  baseTools: ['read', 'read_image', 'working_directory'],
   /**
    * SHELVE-BOARD: fishball-board is shelved, not in 1.0.0-alpha.1. The user, 2026-11-18:
    * "fishball-board先从这次release中移除，我要改的地方太多了。先封存，留到下一批再说。所以不要预留在子实例的Fishball内。"
    * Core's set check has no board member: with the board absent, present, or present and broken (a copy
    * whose engines.dsh no SDK meets, so DSH skips it as incompatible), core's `set` is `ok`, nothing
    * missing. Without the board, the manager's prompt never mentions it (no persona or tool mention).
+   * fishball-board was later deleted from the repository (the user, 2026-11-30); the rule still holds.
    */
   shelved: Object.freeze({
     set: Object.freeze({ status: 'ok', missing: Object.freeze([]) }),

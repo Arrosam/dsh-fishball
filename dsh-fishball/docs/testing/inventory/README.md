@@ -13,6 +13,9 @@ was retired, or the integration package that covers it.
 - A **behaviour** is one test name with the SDK tag folded (`[SDK 0.2.1-rc.5]` and `[SDK 0.2.2-rc.1]` of
   one case are one behaviour). A **case id** is the first word of a name (`HB-CAU-DT`, `MULTI-NAME-ST-01`):
   one row of these tables groups the behaviours of one id.
+- Paths in the **where now** columns predate 069f1690, which moved the amenities from
+  `dsh-fishball/packages/fishball-*` to `amenities/*` (for example `packages/fishball-heartbeat/tests/…` is
+  now `amenities/heartbeat/tests/…`). The rows keep the old paths.
 - Each id is filed under the package whose functionality it tests; ids of packages that now live in
   other repositories (`dsh-connector`, `dsh-instance`, `dsh-connector-adapter`) are in
   [retired-subjects.md](<retired-subjects.md>).
@@ -26,10 +29,13 @@ was retired, or the integration package that covers it.
 | [fishball-taskboard.md](<fishball-taskboard.md>) | 2 | 64 | 266 |
 | [fishball-heartbeat.md](<fishball-heartbeat.md>) | 2 | 38 | 226 |
 | [fishball-amenities.md](<fishball-amenities.md>) | 3 | 42 | 173 |
-| [fishball-board.md](<fishball-board.md>) | 1 | 1 | 2 |
 | [integration.md](<integration.md>) | 1 | 12 | 16 |
 | [retired-subjects.md](<retired-subjects.md>) | 5 | 16 | 20 |
 | **all** | | **1105** | **3995** |
+
+The totals still count one suite of the deleted fishball-board inventory (1 case id, 2 behaviours:
+fishball-core wire's two E2E-CORE `WIRE` todos, misfiled under `test/v3/fishball-board/peers` and retired).
+That file was deleted with fishball-board (the user, 2026-11-30).
 
 These totals describe the original baseline only. See [staging additions](<staging-f8bcb158.md>)
 for the tests that landed on staging after that snapshot.
@@ -45,12 +51,12 @@ These are entry files, not registered cases or execution results.
 | fishball-ui | 10 |
 | fishball-shared | 2 |
 | fishball-test-helpers | 11 |
-| fishball-integration-amenities | 3 |
+| fishball-integration-amenities | 2 |
 | fishball-integration-core-ui | 5 |
 | fishball-integration-page-stream | 2 |
 | fishball-integration-page-ui | 6 |
 | fishball-integration-release | 2 |
-| **Total** | **58** |
+| **Total** | **57** |
 
 The nested fishball-child-plugins, fishball-page and fishball-recommend-plugins workspaces have no
 entry files of their own; their existing coverage stays in fishball-ui or the integration suites.

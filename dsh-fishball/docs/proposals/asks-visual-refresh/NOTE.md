@@ -1,4 +1,6 @@
-# "Waiting for you" panel — visual refresh (proposal, mock only)
+# "Waiting for you" panel — visual refresh
+
+**Status: approved revision 2, implemented in 6315faad with the user's two changes** (DESIGN.md "Answer in the pile"). The count uses secondary ink, not tertiary, so it reaches 4.5:1 in both themes (02ff5e14). The batch footer shows progress pips and "Send answered questions", with no explanatory text. The code in `packages/core/ui/client.asks.js` wins where this note differs. The rest of this note is the review record of the mock.
 
 Revision 2, after the user's review of revision 1. Static mock: [index.html](index.html) (open
 through any static server, for example `python3 -m http.server` in this folder, then
@@ -6,7 +8,7 @@ through any static server, for example `python3 -m http.server` in this folder, 
 It reads only DSH alias tokens, mirrored for the mock in [tokens.css](tokens.css) (DSH
 0.2.2-rc.3, dsh-client-ui-theme). [mock.css](mock.css) (a stand-in chat column) and
 [mock.js](mock.js) (auto-grow, overlay thumb, folding, option picking) are page chrome only.
-No product code changes.
+The mock itself changed no product code.
 
 Screenshots (dark left, light right): [collapsed](screenshots/collapsed.png),
 [open-rows](screenshots/open-rows.png), [question-card](screenshots/question-card.png) (multi

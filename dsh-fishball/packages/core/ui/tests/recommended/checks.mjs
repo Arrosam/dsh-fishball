@@ -55,14 +55,14 @@ export const RP_CHECK = freezeData({
   sourceUrl: /^https?:\/\//,
   /**
    * AC9 re-baselined for V3 (REMOVE-WD; R-FB-01 as amended, design §1.0): the instance places
-   * fishball-core and fishball-ui whatever the tab does (fishball-board no longer: SHELVE-BOARD, the
-   * user 2026-11-18, "先封存…不要预留在子实例的Fishball内"), so a board row or a
-   * `bundled/` path is no longer evidence against AC9. What AC9 still forbids is anything placed,
-   * inserted or depended on *because of* the tab: a recommended package, the recommendation module
-   * as a standalone bundle, or a feature plugin the tab would need (install matrix row 13b: core
-   * alone is a full Fishball DSH, so the tab cannot require the board).
+   * fishball-core and fishball-ui whatever the tab does, so a `bundled/` path is no longer evidence
+   * against AC9. What AC9 still forbids is anything placed, inserted or depended on *because of* the
+   * tab: a recommended package, the recommendation module as a standalone bundle, or a feature plugin
+   * the tab would need (install matrix row 13b: core alone is a full Fishball DSH, so the tab cannot
+   * require an amenity). The feature plugins are the optional Fishball amenities and their umbrella;
+   * fishball-board, once the only one listed here, was deleted (the user, 2026-11-30).
    */
-  featurePlugins: ['fishball-board'],
+  featurePlugins: ['fishball-amenities', 'fishball-heartbeat', 'fishball-taskboard', 'fishball-consultant'],
   dependencyFields: ['dependencies', 'peerDependencies', 'optionalDependencies', 'bundleDependencies', 'bundledDependencies'],
   manifest: 'package.json',
   noteKeyOwner: 'meow-memory',

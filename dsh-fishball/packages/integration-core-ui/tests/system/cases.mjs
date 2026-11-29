@@ -1,19 +1,16 @@
 /**
  * A booted standalone DSH with fishball-core and fishball-ui (core's ./ui/ component; one bundle), old
  * fishball-ui/package UI-UC-01 + EFIX3-UI-SYS-01, fishball-ui/model-dialog MODEL-SYS-01 / STRIP-SYS-01 /
- * STRIP-DT-02 / MODEL-ST-03, fishball-core/wire WIRE-SYS (the ui+core and board stand-in+ui+core
- * compositions, SHELVE broken board), fishball-core/status PLAT-DT-02's integration row, and
+ * STRIP-DT-02 / MODEL-ST-03, fishball-core/wire WIRE-SYS (the ui+core composition; the board stand-in
+ * and broken-board compositions went with fishball-board, the user 2026-11-30), fishball-core/status
+ * PLAT-DT-02's integration row, and
  * SESSIONS-WATCH SYS S1–S4 (DESIGN §35: the strip topic on the page stream while a page watches).
  *
- * Techniques: UC (UI-UC-01 composition and E1), EP (composition partitions: ui+core, board+ui+core,
- * broken board), ST (core off by HMR → UI rows gone, picker restored; S1–S4 watch transitions), BVA (one
+ * Techniques: UC (UI-UC-01 composition and E1), EP (the ui+core composition), ST (core off by HMR → UI rows gone, picker restored; S1–S4 watch transitions), BVA (one
  * watch interval). Level: system. Observed through DSH's loader, settings and plugin manager, core's and
  * fishball-ui's published services, the owner routes, the page's boot graph, and the scripted model.
  */
 import assert from 'node:assert/strict'
-import fs from 'node:fs'
-import os from 'node:os'
-import path from 'node:path'
 import { caseTest } from 'fishball-test-helpers/cases'
 import { scenario } from 'fishball-test-helpers/dsh-world'
 import { startFakeDsh } from 'fishball-test-helpers/fake-connector'
@@ -27,7 +24,6 @@ import { EXTENSION, corePackages } from '../support/world.mjs'
 import { SYS } from './constants.mjs'
 
 const show = (v) => JSON.stringify(v)
-const BOARD_DIR = path.join(import.meta.dirname, '..', 'fixtures', 'fishball-board')
 // These rows assert directly offered tools, not the default PTC transport.
 const NATIVE_MANAGER = [{ id: NAMES.core, config: { ptc: false } }]
 
@@ -61,15 +57,6 @@ async function graphIds(h) {
   const m = SYS.bootGraph.exec(html)
   if (!m) throw new Error('the page carries no __DSH_BOOT__ graph')
   return JSON.parse(m[1]).entries.map((e) => e.id).filter((id) => !id.startsWith(SYS.dshScope))
-}
-/** A copy of the board stand-in whose engines.dsh no DSH meets (DSH skips it as incompatible). */
-function brokenBoard() {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), SYS.brokenPrefix))
-  fs.cpSync(BOARD_DIR, dir, { recursive: true })
-  const file = path.join(dir, 'package.json')
-  const pkg = JSON.parse(fs.readFileSync(file, 'utf8'))
-  fs.writeFileSync(file, JSON.stringify({ ...pkg, engines: { ...pkg.engines, dsh: SYS.impossibleEngine } }))
-  return dir
 }
 /** Per-target token reference (core's contracts TARGETS.credentials). */
 const tokenRefOf = ({ targetId, endpointEpoch }) => {
@@ -109,26 +96,6 @@ export function registerSystemCases() {
       rows: await h.call('activeRows', { ids: [SYS.modelRow, ROWS.coreMissing, ...Object.keys(ROWS.component)] }),
       strip: (await h.request(SYS.stripRoute + SYS.langs[0])).status,
       connect: await h.request(SEAM_TARGETS.route.connect, { method: 'POST', body: { [SEAM_TARGETS.route.targetIdField]: SYS.unknownTarget } }),
-    }
-  }], { packages: corePackages(), extension: EXTENSION })
-
-  const board = scenario(SYS.home.board, [async (boot, f) => {
-    const h = await boot({ overlay: NATIVE_MANAGER })
-    f.rows = await h.call('rows', { ids: [NAMES.board] })
-    f.set = await settledSet(h)
-    f.shape = await h.call('shape')
-    f.tools = await h.call('managerTools')
-  }], { packages: corePackages([{ dir: BOARD_DIR, name: NAMES.board }]), extension: EXTENSION })
-
-  const broken = scenario(SYS.home.broken, [async (boot, f) => {
-    const dir = brokenBoard()
-    try {
-      const h = await boot({ packages: [{ dir, name: NAMES.board }] })
-      f.set = await settledSet(h)
-      f.rows = await h.call('rows', { ids: [NAMES.board] })
-    } finally {
-      // Guard the one recursive delete: the mkdtemp copy this step made.
-      if (path.dirname(dir) === fs.realpathSync(os.tmpdir()) && path.basename(dir).startsWith(SYS.brokenPrefix)) fs.rmSync(dir, { recursive: true, force: true })
     }
   }], { packages: corePackages(), extension: EXTENSION })
 
@@ -242,17 +209,16 @@ export function registerSystemCases() {
     assert.deepEqual(f.set, SYS.setOk)
   })
 
-  // ---------------------------------------------------------------- WIRE-SYS compositions (ui+core, board stand-in+ui+core)
-  for (const [label, read, withBoard] of [['fishball-ui+fishball-core', readBoth, false], ['fishball-board+fishball-ui+fishball-core', reader(board), true]]) {
+  // ---------------------------------------------------------------- WIRE-SYS composition (ui+core)
+  for (const [label, read] of [['fishball-ui+fishball-core', readBoth]]) {
     t('WIRE-SYS', label, `${label}: apiVersion ${SEAM_PAGE_STREAM.apiVersion} and the public service shape (${SYS.members.join(', ')}; ui ${SYS.uiMembers.join(', ')})`, async () => {
       const f = await read('shape')
       assert.equal(f.shape.apiVersion, SEAM_PAGE_STREAM.apiVersion)
       for (const key of SYS.members) assert.ok(f.shape.shape[key], key)
       for (const key of SYS.uiMembers) assert.ok(f.shape.shape.ui[key], 'ui.' + key)
     })
-    t('WIRE-SYS', label + ' SHELVE', `${label}: the set is ok, nothing missing, never naming fishball-board${withBoard ? ' (the stand-in board row loaded)' : ''}`, async () => {
+    t('WIRE-SYS', label + ' SHELVE', `${label}: the set is ok, nothing missing, never naming fishball-board`, async () => {
       const f = await read('set')
-      if (withBoard) assert.deepEqual(f.rows.map((r) => [r.present, r.disabled]), [[true, false]], 'the stand-in board row is not loaded')
       assert.deepEqual(f.set, SYS.setOk)
     })
     t('WIRE-SYS', label + ' tools', `${label}: the manager's model tools are exactly the preset's (${SYS.managerTools.join(', ')}) plus core's own`, async () => {
@@ -262,10 +228,6 @@ export function registerSystemCases() {
       assert.deepEqual(f.tools.filter((n) => !own(n)).sort(), [...SYS.managerTools].sort())
     })
   }
-  t('WIRE-SYS', 'SHELVE broken', 'a broken fishball-board (no DSH meets its engines.dsh) + ui + core: the set is ok, nothing missing', async () => {
-    const f = await reader(broken)('set')
-    assert.deepEqual(f.set, SYS.setOk)
-  })
 
   // ---------------------------------------------------------------- SESSIONS-WATCH SYS S1–S4 (DESIGN §35)
   const readWatch = reader(watch)

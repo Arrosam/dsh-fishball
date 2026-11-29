@@ -12,10 +12,10 @@
  * The order of TOOLS is the `tools/list` order of the core tools, ahead of every contributed
  * tool (R-EXT-12).
  */
-import { REFUSAL, RESYNC_REASON, RISK, TOOL } from './constants.js'
+import { APPROVAL_FIELD_TEXT, APPROVAL_TOOL_TEXT, REFUSAL, RESYNC_REASON, TOOL } from './constants.js'
 import { array, boolean, constant, frozen, integer, nullable, object, oneOfStrings, string } from './schema.js'
 import {
-  approvalAnswer, defaultModel, delivery, descriptor, grantSummary, mailboxEvent, modelSummary, promptDecision, promptSummary,
+  approvalAnswer, riskField, defaultModel, delivery, descriptor, grantSummary, mailboxEvent, modelSummary, promptDecision, promptSummary,
   questionAnswerItem, readMessage, sessionSummary, time, unavailableProvider, workspaceSummary,
 } from './shapes.js'
 
@@ -56,22 +56,24 @@ const DEFINITIONS = [
   tool(TOOL.sessionMessage, 'Send a message to a session you manage. An unconfirmed delivery is never retried.',
     object({ sessionId: string(), message: string(), attachments: attachments() }),
     success({ status: delivery(), running: boolean() })),
-  tool(TOOL.sessionRedirect, 'Cancel the running turn of a session you manage and send a new message.',
+  tool(TOOL.sessionRedirect, 'Cancel the running turn of a session you manage, with its subagents and background jobs, and send a new message.',
     object({ sessionId: string(), message: string(), attachments: attachments() }),
     success({ status: delivery(), running: boolean() })),
-  tool(TOOL.sessionStop, 'Stop the running turn of a session you manage.',
+  tool(TOOL.sessionStop, 'Stop a session you manage: its running turn, its subagents and its background jobs.',
     object({ sessionId: string() }, { reason: string() }),
     success({ stopped: constant(true) })),
   tool(TOOL.sessionRead, 'Read the latest messages of a session you manage, within the given bounds.',
-    object({ sessionId: string(), maxMessages: integer(), maxBytes: integer() }),
-    success({ messages: array(readMessage()), truncated: boolean() })),
+    object({ sessionId: string(), maxMessages: integer(), maxBytes: integer() },
+      { checkTurn: object({ assignmentId: string(), turnSeq: integer('Root turn/end journal sequence, not an assistant message sequence') }, {}, 'Set both message bounds to zero to check ordinary-work root turn provenance without returning history.') }),
+    success({ messages: array(readMessage()), truncated: boolean() }),
+    success({ current: boolean() })),
   tool(TOOL.sessionRelease, 'Give a session you manage back to the user, with a reason.',
     object({ sessionId: string(), reason: string() }),
     success({ sessionId: string(), managed: constant(false) })),
   tool(TOOL.approvalsList, 'List the live permission requests, questions and plan reviews of a session you manage.',
     object({ sessionId: string() }),
     success({ approvals: array(descriptor()) })),
-  tool(TOOL.approvalAnswer, 'Answer a permission request by its current offer id.',
+  tool(TOOL.approvalAnswer, APPROVAL_TOOL_TEXT.approvalAnswer,
     object({ sessionId: string(), approvalId: string(), offerId: string(), answer: approvalAnswer() }),
     success({ accepted: constant(true) }, { grantId: string(), expiresAt: time() })),
   tool(TOOL.questionAnswer, 'Answer a question or plan review by its current offer id; questionId is its approvalId.',
@@ -81,8 +83,8 @@ const DEFINITIONS = [
   tool(TOOL.promptsList, 'List the permission prompts the user is being shown in sessions you manage.',
     object({}),
     success({ prompts: array(promptSummary()) })),
-  tool(TOOL.promptAnswer, 'Allow or reject a permission prompt the user is being shown, with a reason.',
-    object({ sessionId: string(), promptId: string(), decision: promptDecision(), reason: string() }, { risk: oneOfStrings(Object.values(RISK)) }),
+  tool(TOOL.promptAnswer, APPROVAL_TOOL_TEXT.promptAnswer,
+    object({ sessionId: string(), promptId: string(), decision: promptDecision(), reason: string(APPROVAL_FIELD_TEXT.reason) }, { risk: riskField() }),
     success({ promptId: string(), decision: promptDecision(), managed: boolean() })),
   tool(TOOL.grantsList, 'List your standing grants.',
     object({}),
@@ -113,7 +115,8 @@ const DEFINITIONS = [
       refusalSchema({ bound: pairBound(), advice: string() }),
     ),
   },
-  tool(TOOL.setName, 'Set or clear (null) your display name. Names are unique per connector, compared without letter case.',
+  // The user's decision, 2026-11-21: a clear (null) gives a generated name, so no agent is shown as "ID: <id>".
+  tool(TOOL.setName, 'Set your display name, or pass null for a generated one. Names are unique per connector, compared without letter case.',
     object({ name: nullable(string()) }),
     success({ name: nullable(string()) })),
 ]

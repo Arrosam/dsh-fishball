@@ -370,6 +370,8 @@ async function copiedSources(paths, boot, installation, signal, set) {
 
 /** The only top-level profile slots live placement owns. */
 const livePackages = [...PLACEMENT.bundles, ...PLACEMENT.checkout.libraries]
+/** Slots an earlier instance may have declared: the current ones and the retired libraries, which are only unlinked. */
+const declaredPackages = [...livePackages, ...PLACEMENT.checkout.retiredLibraries]
 
 /** Exact managed link targets as declared by the previously validated profile manifest. */
 export async function declaredLiveLinks(profile) {
@@ -380,7 +382,7 @@ export async function declaredLiveLinks(profile) {
 function liveDependencies(dependencies) {
   const { live, checkout } = PLACEMENT
   const links = new Map()
-  for (const { name, directory, monorepoDirectory } of livePackages) {
+  for (const { name, directory, monorepoDirectory } of declaredPackages) {
     const spec = dependencies?.[name]
     if (typeof spec !== 'string' || !spec.startsWith(live.protocol)) continue
     const target = spec.slice(live.protocol.length)
@@ -492,6 +494,8 @@ export async function placeBundles(paths, boot, installation, signal, fishballLi
   const bundles = [...current.filter((name) => !names.includes(name)), ...enabled]
   const dependencies = { ...declared }
   if (!linked && !set) for (const name of previous.keys()) delete dependencies[name]
+  // A retired library is never placed again; its old declaration (live link or vendored copy) goes.
+  for (const { name } of PLACEMENT.checkout.retiredLibraries) delete dependencies[name]
   for (const source of sources) dependencies[source.name] = source.dependency ?? PLACEMENT.dependency(source.name)
   const unchanged = sameBundles(current, bundles) && Object.keys(declared).length === Object.keys(dependencies).length
     && Object.entries(dependencies).every(([name, spec]) => declared[name] === spec)

@@ -17,7 +17,7 @@ export const MODULE = Object.freeze({
  * The Fishball set's member libraries, which the instance places with the set at every start
  * (README "Plugins for Fishball": never listed or uninstalled).
  */
-export const MEMBERS = Object.freeze(['fishball-board', 'fishball-consultant', 'fishball-heartbeat', 'fishball-shared', 'fishball-taskboard'])
+export const MEMBERS = Object.freeze(['fishball-consultant', 'fishball-heartbeat', 'fishball-shared', 'fishball-taskboard'])
 /** Protected before the members were: the child's base bundles, the set, the retired fishball-ui and dsh-instance. */
 export const EARLIER_PROTECTED = Object.freeze(['@deepseek-ai/dsh-base', '@deepseek-ai/dsh-web-app', 'fishball-amenities', 'fishball-core', 'fishball-ui', 'dsh-instance'])
 /** Fishball plugin management (README "Plugins for Fishball"): packages the child owns. */

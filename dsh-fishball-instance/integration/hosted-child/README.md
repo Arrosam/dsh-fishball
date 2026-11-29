@@ -2,13 +2,14 @@
 
 Integration tests of `dsh-instance` with a **real host DSH and a real hosted child**: the instance
 linked into a throwaway DSH home's profile, beside the real connector, placing the real Fishball bundles
-into a child it launches. Run before a release (`npm run test:release`), never day to day.
+into a child it launches. **Release only** — never run it during development; see
+[Testing](../../../TESTING.md).
 
 ## What it tests
 
 | File | Behaviour |
 | --- | --- |
-| `tests/placement.test.mjs` | Placement (README "Placement"): the set (fishball-amenities, then fishball-core), its record, on/off rules PLAT-DT-01 1–9, the incompatible-member block, board placed as an amenity dependency rather than as a standalone bundle, the launch overlay's shape and removal, what the child page serves (HOST-UC-08 A3), HOST-ST-01 rows 1–3, HOST-UC-01 E2. |
+| `tests/placement.test.mjs` | Placement (README "Placement"): the set (fishball-amenities, then fishball-core), its record, on/off rules PLAT-DT-01 1–9, the incompatible-member block, the amenity members placed as dependencies of the umbrella rather than as standalone bundles (fishball-board was removed on 2026-11-30), the launch overlay's shape and removal, what the child page serves (HOST-UC-08 A3), HOST-ST-01 rows 1–3, HOST-UC-01 E2. |
 | `tests/child-plugins.test.mjs` | The Fishball tab's routes (README "Plugins for Fishball", "Settings page" Restart): CP-R1…R10 — fences, list, install, use, protected bundles, uninstall, remove-failed, restart (ready, queued, failed), busy and cancel on a registry that never answers, switched off, not-ready. |
 | `tests/private-sdk-copy.test.mjs` | A compatible private SDK copy remains in place across child restarts (R4-EP-01, R4-ST-01). |
 | `tests/hosted-token.test.mjs` | The hosted token and lifecycle (README "The hosted token", "Ready", "Model sync", "Uninstall"): the first start's one entry and the child's pairing, restart and Reconnect, where the value may appear, model sync and its one automatic run, ready/stop/fatal start, reinstall succession, the uninstall command, the child stopping with its host. |
@@ -32,11 +33,10 @@ Fishball core (its `engines.dsh` made impossible) under the OS temp folder, remo
 
 ## How to run
 
-From `dsh-fishball-instance/`:
+Release only. From the monorepo root:
 
 ```sh
-node scripts/test-package.mjs integration/hosted-child
-node scripts/test-package.mjs integration/hosted-child tests/placement.test.mjs   # one file
+npm run test:release -- --component=dsh-fishball-instance --only=@dsh-instance/integration-hosted-child
 ```
 
 Each run gets its own HOME, TMPDIR and test-homes folder. Each case has 180 s, with a separate
@@ -45,6 +45,11 @@ the fixture closes its socket and cancels outstanding HTTP on cleanup. Deadline 
 SDK, case and active stage without logging admissions or credentials. If a timed-out case needs
 its shared world torn down, the remaining cases in that world report the missing prerequisite.
 A full run takes minutes.
+
+These deadlines are the one exception to the "no time limits" rule in
+[writing-tests.md](<../../docs/testing/writing-tests.md>). A hosted child can hang on the DSH SDK's
+credential writer lock (see below), and each restart can spend 30 s on it; without a bound one stuck
+case stalled the whole release run (`support/deadline.mjs`, 9ab17207).
 
 ## Fixtures
 

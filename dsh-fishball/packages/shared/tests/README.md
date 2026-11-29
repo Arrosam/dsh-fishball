@@ -44,7 +44,8 @@ board), the extension points §1 (one versioned `fishballInstance`; a missing se
 `apiVersion` is an "older instance", nothing attached), R-FB-06 (one `fishball-core-missing` line
 per load, at DSH's app ready, or at load on a host without `appReady`), and the rows of the old
 amenity suites that observed it (fishball-heartbeat HB-EP-02 rows 1–7, fishball-taskboard TB-EP-08
-rows 1–5, fishball-board PLAT-EP-04 row 1 / PEERS-EP-01 row 1, which stay in those packages). Values:
+rows 1–5, which stay in those packages; fishball-board's PLAT-EP-04 row 1 / PEERS-EP-01 row 1 went with
+that package, deleted on 2026-11-30). Values:
 [instance-follower/constants.mjs](<instance-follower/constants.mjs>).
 
 **Techniques.**

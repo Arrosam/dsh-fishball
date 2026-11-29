@@ -88,6 +88,7 @@ node scripts/test.mjs fishball-heartbeat --against=23e334c8 -- --test-name-patte
 | LS-BVA-01 | BVA | count 0 / 1 / 10 / 11 / 3.5 |
 | LS-DT-01 | DT | re-run failures restart the row; an ordinary change remounts; equal values do nothing |
 
-### Integration rows (not here)
+### Retired rows
 
-HB-LC-SC-02 and HB-LC-EP-01 row 3 read fishball-board's row (it has no Config); the integration packages hold them.
+HB-LC-SC-02 and HB-LC-EP-01 row 3 read fishball-board's row (it had no Config). They were retired with
+fishball-board (deleted, the user, 2026-11-30).

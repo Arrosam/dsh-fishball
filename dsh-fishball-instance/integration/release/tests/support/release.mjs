@@ -28,7 +28,7 @@ export const INSTANCE = Object.freeze({
   folder: path.relative(REPO, instanceDir),
 })
 const SHARED = 'fishball-shared'
-const AMENITY_PACKAGES = Object.freeze(['fishball-board', 'fishball-consultant', 'fishball-heartbeat', 'fishball-taskboard'])
+const AMENITY_PACKAGES = Object.freeze(['fishball-consultant', 'fishball-heartbeat', 'fishball-taskboard'])
 const setMember = (name, libraries) => Object.freeze({ name, tarball: name + '-' + VERSION + '.tgz', libraries: Object.freeze(libraries) })
 const AMENITIES = setMember('fishball-amenities', [...AMENITY_PACKAGES, SHARED])
 export const CORE = setMember('fishball-core', [SHARED, '@modelcontextprotocol/client'])

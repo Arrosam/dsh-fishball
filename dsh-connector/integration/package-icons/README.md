@@ -25,16 +25,12 @@ shell); without one they are skipped and say so.
 
 ## Run
 
-Before a release it runs with everything else:
+**Release only** — never run it during development; see [Testing](../../../TESTING.md). From the monorepo root, it runs with the
+connector's other packages, or alone:
 
 ```bash
-npm run test:release
-```
-
-To run it alone (current DSH):
-
-```bash
-npm test --workspace dsh-connector-integration-package-icons
+npm run test:release -- --component=dsh-connector
+npm run test:release -- --component=dsh-connector --only=dsh-connector-integration-package-icons
 ```
 
 See [the testing guide](<../../docs/testing/README.md>) and [the integration packages](<../README.md>).

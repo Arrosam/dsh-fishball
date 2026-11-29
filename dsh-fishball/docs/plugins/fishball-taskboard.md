@@ -36,16 +36,19 @@ starts from the previous commit; a write with an unknown outcome stops all later
   wakes:  { [taskId]: WakeState },  // issued instants, last stop key, expired period
   stops:  '<managerSessionId>|<seq>' | null,  // the last manager stop evaluated (dedupe)
   heldStop: same | null,            // a stop that arrived while delivery was held; used when it opens
-  outbox: [{noticeId, taskIds, text, wake}],  // reserved notices until core accepts them (same dedupe key on retry)
+  outbox: [{noticeId, taskIds, text, wake, unconfirmed?}],  // reserved notices until core accepts them (same dedupe key on retry)
+  receipts: string[],               // return receipts already handled (dedupe across restarts; latest 64)
   paused: null | { reason: 'owner-stop', at },// owner Stop of Fishball latches automatic delivery
   updater: { model: null | { provider, model } },
   timeZone: string | null,          // owner's IANA zone (last sent by the owner's page), else the host's
   imported: null | { source, sourceRevision, fingerprint, at },
-  activity: Activity[] }            // bounded per task (latest 20 per task)
+  cutover: null | { state: 'empty'|'imported'|'conflict', why?, at },  // set once the cutover (§8) ran
+  cutoverBlocked: null | { why, at },  // the cutover could not run yet (no ownership proof, unreadable source); retried at each start
+  activity: { [taskId]: Activity[] } }  // Activity = {at, kind, text}; latest 20 per task, newest first
 Task    = { id: 't_<uuid>', parentId, title, note, status, progress, version, createdAt, updatedAt,
             blockedReason?: 'routine_expired' | 'waiting_for_owner', hold?: true }   // hold: imported, not yet enabled
 Binding = { bindingId, taskId, targetId, endpointEpoch, sessionId, title, attachedAt,
-            endedAt: null | number, endReason: null | 'detached'|'released'|'deleted',
+            endedAt: null | number, endReason: null | 'detached'|'released'|'retired'|'deleted'|'dropped',
             lastReport?: { at, outcome, text, truncated } }
 Routine = { maxWakesPerDay: int ≥ 1 | null, minIntervalSeconds: int ≥ 1 | null,
             durationSeconds: int ≥ 1 | null (null = unlimited), startAt, expiresAt | null, period }
@@ -60,8 +63,8 @@ owner's confirmation. `awaiting_review` is an ordinary status meaning "waiting f
 the owner (or Fishball) changes like any other.
 
 Statuses: `todo`, `in_progress`, `blocked`, `awaiting_review`, `done`, `dropped`. New tasks start
-`todo`. Limits as before (title 1–200, note 0–2000, memo 1–4000, ≤ 500 tasks, ≤ 200 memos, depth ≤ 5,
-progress integer 0–100). `version` starts at 1 and rises with every change of that task.
+`todo`. Limits: title 1–200, note 0–2000, memo 1–4000, ≤ 500 tasks, ≤ 200 memos, depth ≤ 5,
+progress integer 0–100. `version` starts at 1 and rises with every change of that task.
 
 ### Session state
 
@@ -80,7 +83,11 @@ Each active binding has a **state**, never stored as a task status:
 - `idle`: connected, still managed by this Fishball, not running or waiting (or its `turn-finished` was just seen);
 - `unknown`: the target is not connected, its epoch retired, or no answer yet.
 A managed-sessions read (`sessions_list` through core's target-bound bridge) that no longer lists
-the session closes its bindings with reason `released` (release, take-back or deletion).
+the session closes its bindings with reason `released` (release, take-back or deletion). A binding
+closes with `retired` only on proof that its epoch is gone: its target is connected on another
+endpoint epoch. A missing target or a failed read proves nothing; the binding stays, `unknown`.
+The owner's Drop closes a task's bindings with `dropped` (§3.1); `taskboard_detach` closes one with `detached`.
+`deleted` appears only on boards saved before the owner's hard delete was removed (2026-11-30).
 
 ## 3. Tools (Fishball's manager scope only)
 
@@ -89,19 +96,22 @@ returns the new `revision`.
 
 | Tool | Parameters | Success |
 |---|---|---|
-| `taskboard_read` | `taskIds?` (subset) | `{ok, revision, timeZone, paused, targets:[{targetId, name, state}], tasks:[TaskView], memos}` |
+| `taskboard_read` | `taskIds?` (subset) | `{ok, revision, managerSessionId, timeZone, now, paused, updater, imported, cutoverBlocked, targets:[{targetId, name, state}], unassigned:[{targetId, sessionId, title, state}], unfinished, memos, tasks:[TaskView]}` |
 | `taskboard_add` | `tasks` (1+ `{title, note?, status?, progress?, subtasks?}`), `parentId?` | `{ok, revision, created:[{id, parentId, title}]}` |
 | `taskboard_update` | `id`, at least one of `title, note, status, progress`, `expectedVersion?` | `{ok, revision, task}` |
-| `taskboard_memo` | as before | as before |
+| `taskboard_memo` | `id?`, `text?`, `delete?`: no `id` adds a memo (`text`); `id` + `text` replaces its text; `id` + `delete: true` deletes it | `{ok, revision, memo}`; a delete answers `{ok, revision, deleted: id}` |
 | `taskboard_attach` | `taskId`, `sessionId`, `target?` (targetId or target name; optional when exactly one target is connected), `expectedVersion?` | `{ok, revision, bindingId, sessionState, from, to}` |
 | `taskboard_detach` | `taskId`, `bindingId` | `{ok, revision, closed: bool}` |
-| `taskboard_set_routine` | `taskId`, `expectedVersion?`, and either `clear: true` or `maxWakesPerDay?`, `minIntervalSeconds?`, `durationSeconds?` / `unlimited: true`, `renew?` | `{ok, revision, routine, timeZone, today:{date, used, limit}, nextAt}` |
+| `taskboard_set_routine` | `taskId`, `expectedVersion?`, and either `clear: true` or `maxWakesPerDay?`, `minIntervalSeconds?`, `durationSeconds?` / `unlimited: true`, `renew?` | `{ok, revision, routine, timeZone, today:{date, used, limit}, nextAt?, task}` |
 
 TaskView = Task + `sessions:[{bindingId, targetId, endpointEpoch, sessionId, title, state, shared, lastReport?}]`,
-`allowed`, `lock?: {code, hint}`, `routine?` (with `today: {date, used, limit}`), `wake: {state, reason, nextAt?, lastAt?}`
+`allowed` (the statuses a manual change may pick now, §3.1; `[]` while locked), `lock?` (`{code, hint}` while a
+waiting, running or unknown session locks the status), `routine?` (with `today: {date, used, limit}`), `wake: {state, reason, nextAt?, lastAt?}`
 (`state` `waiting-for-owner` while an attached session waits, the card's "Waiting for you"; `reason` is the state, or
 `daily-limit` / `min-interval` / `next-day` while a routine holds it; `delivery: 'unconfirmed'` while a reserved
-wake was not accepted by core), `activity`.
+wake was not accepted by core), `activity`. `unassigned` lists the managed sessions the connected targets list
+now that are attached to no task (shown, never turned into tasks). `unfinished` counts tasks not `done`/`dropped`.
+In the view `imported` also carries `held`, the number of tasks still held.
 
 `taskboard_add` refuses an initial status other than `todo` (`INITIAL_STATUS_MUST_BE_TODO`).
 `taskboard_attach` verifies with a fresh managed-sessions read that the session exists on that target
@@ -235,7 +245,7 @@ change to the summary.
 
 | Route | Body → answer |
 |---|---|
-| `GET /api/fishball-taskboard/board?tz=<IANA>` | the board view (`taskboard_read`'s value plus `updater`, `imported`); a valid `tz` is stored as the owner's zone |
+| `GET /api/fishball-taskboard/board?tz=<IANA>` | the board view (the same value as `taskboard_read` of the whole board); a valid `tz` is stored as the owner's zone |
 | `POST /api/fishball-taskboard/drop` | `{taskId, expectedVersion}` → `{ok, revision, task, sessions:[{bindingId, sessionId, targetId, outcome}]}` with outcome `released`, `stopped`, `detached` or `failed` (§3.1) |
 | `POST /api/fishball-taskboard/reopen` | `{taskId, expectedVersion, instruction?}` → `{ok, revision, task}` (§3.1) |
 | `POST /api/fishball-taskboard/settings` | exactly one of `{updaterModel: null|{provider, model}}`, `{resume: true}`, `{enableImported: true}` |

@@ -25,7 +25,6 @@ export const TOPIC = Object.freeze({
   asks: SEAM_PAGE_STREAM.topic.asks,
   strip: SEAM_PAGE_STREAM.topic.strip,
   taskboard: NAMES.taskboardTopic,
-  taskboardAudit: 'fishball-taskboard-auto',
   fake: (i) => 'fbtest-topic-' + i,
   wireKeys: Object.freeze([SEAM_PAGE_STREAM.field.frame, SEAM_PAGE_STREAM.field.topic].sort()),
   service: NAMES.instance,

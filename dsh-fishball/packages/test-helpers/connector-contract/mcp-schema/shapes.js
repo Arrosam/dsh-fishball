@@ -6,8 +6,8 @@
  * checks against PAYLOAD_LIMITS and the connector settings, with the codes contract 1.2 names.
  */
 import {
-  ANSWER_DECISIONS, APPROVAL_KIND, ARGUMENTS_STATUS, DECISION_KIND, DELIVERY, EVENT_TYPE, GRANT_KIND, IMAGE_TYPES, PLAN_REVIEW,
-  PROMPT_DECISIONS, READ_ROLE, RETIREMENT_REASON, RISK, SETTLED_BY, SETTLEMENT_OUTCOME, TURN_OUTCOME,
+  ANSWER_DECISIONS, APPROVAL_FIELD_TEXT, APPROVAL_KIND, ARGUMENTS_STATUS, DECISION_KIND, DELEGATE_OUTCOME, DELIVERY, EVENT_TYPE, GRANT_KIND, IMAGE_TYPES, PLAN_REVIEW,
+  PROMPT_DECISIONS, READ_ROLE, RETIREMENT_REASON, RISK, SETTLED_BY, SETTLEMENT_OUTCOME, TURN_PROVENANCE, TURN_OUTCOME,
 } from './constants.js'
 import { anyValue, array, boolean, constant, integer, nullable, object, oneOfStrings, string } from './schema.js'
 
@@ -34,7 +34,8 @@ export const questionAnswerItem = () => object({ id: string(), selected: array(s
 
 /**
  * The live request a principal decides (contract 1.2 §5.1, timer-free). `offerId` is
- * `<approvalId>.r<revision>` (OFFER_ID); a `question` kind carries `questions`.
+ * `<approvalId>.r<revision>` (OFFER_ID); a `question` kind carries `questions`. A permission a
+ * delegate claimed but did not decide carries `delegate` (DELEGATE_OUTCOME).
  */
 export const descriptor = () => object(
   {
@@ -42,11 +43,21 @@ export const descriptor = () => object(
     choices: array(string()), title: string(), at: time(), toolName: string(), callId: nullable(string()),
     reason: string(), quotes: array(string()),
   },
-  { arguments: string(), argumentsStatus: oneOfStrings(Object.values(ARGUMENTS_STATUS)), questions: array(questionItem()) },
+  {
+    arguments: string(), argumentsStatus: oneOfStrings(Object.values(ARGUMENTS_STATUS)), questions: array(questionItem()),
+    delegate: object({ name: string(), outcome: oneOfStrings(Object.values(DELEGATE_OUTCOME)) }, { reason: string() }),
+    autoEscalatePermissions: boolean(),
+  },
 )
 
+/**
+ * One managed session (sessions_list). `running`: the root's own turn; `runningSubagents`: how many
+ * of its direct subagents run now (RUNNING-SUBAGENTS amendment, README), so a reader can show the
+ * session busy exactly while DSH's sidebar spins for it.
+ */
 export const sessionSummary = () => object({
-  sessionId: sessionId(), title: string(), workspaceId: nullable(string()), running: boolean(), pendingInteraction: boolean(),
+  sessionId: sessionId(), title: string(), workspaceId: nullable(string()), running: boolean(),
+  runningSubagents: integer('how many of the session\'s direct subagents are running now'), pendingInteraction: boolean(),
 })
 
 /**
@@ -88,10 +99,13 @@ export const grantSpec = () => object(
  * `approval_answer`'s answer. The decisions a principal may send are APPROVAL_DECISION without
  * `ask`, and there is no `question` field (X-SEC X-02; the user's answer, 2026-11-17: an `ask` is
  * refused; there is no ask_agent to carry it back): a schema-level `invalid-arguments`.
+ * `risk` and `reason` carry what a connected agent must supply (HIGH-RISK-APPROVAL): annotations
+ * only, inside DSH's schema subset.
  */
+export const riskField = () => oneOfStrings(Object.values(RISK), APPROVAL_FIELD_TEXT.risk)
 export const approvalAnswer = () => object(
   { decision: oneOfStrings(ANSWER_DECISIONS) },
-  { risk: oneOfStrings(Object.values(RISK)), reason: string(), grant: grantSpec() },
+  { risk: riskField(), reason: string(APPROVAL_FIELD_TEXT.reason), grant: grantSpec() },
 )
 
 export const promptSummary = () => object({
@@ -131,9 +145,9 @@ export const mailboxEvent = () => object(
  * Event payloads by type (R-EVS-02). Offers carry the descriptor the matching `approvals_list`
  * row has, so a client never needs a second read to decide. `turn-finished` (WAKE-REDUCE) is the
  * session's standstill and its report in one: `completed` with the last assistant text (bounded,
- * TURN_FINISHED), or `stopped` with why; a stop by the manager itself sends none. `state` keeps its
+ * TURN_PROVENANCE), or `stopped` with why; a stop by the manager itself sends none. `state` keeps its
  * frozen shape with no producer (folded into the session tools' `running`). A `settlement` carries
- * `answers` for an answered session question or plan review.
+ * `answers` for an answered session question or plan review, and a principal's `risk` and `reason`.
  */
 export const EVENT_PAYLOAD_SHAPES = Object.freeze({
   [EVENT_TYPE.permission]: descriptor,
@@ -142,12 +156,21 @@ export const EVENT_PAYLOAD_SHAPES = Object.freeze({
   [EVENT_TYPE.ask]: descriptor,
   [EVENT_TYPE.settlement]: () => object(
     { approvalId: string(), outcome: oneOfStrings(Object.values(SETTLEMENT_OUTCOME)), by: oneOfStrings(Object.values(SETTLED_BY)) },
-    { answers: array(questionAnswerItem()), delegate: object({ name: string(), toolName: string(), reason: string() }) },
+    {
+      answers: array(questionAnswerItem()), delegate: object({ name: string(), toolName: string(), reason: string() }),
+      // HIGH-RISK-APPROVAL: a principal's allow, grant or reject records the risk it named and its reason.
+      risk: oneOfStrings(Object.values(RISK)), reason: string(),
+    },
   ),
   [EVENT_TYPE.retirement]: () => object({ retiredEventId: string(), reason: oneOfStrings(Object.values(RETIREMENT_REASON)) }),
   [EVENT_TYPE.turnFinished]: () => object(
     { sessionId: sessionId(), outcome: oneOfStrings(Object.values(TURN_OUTCOME)) },
-    { finalMessage: object({ text: string(), truncated: boolean() }), stop: object({ kind: string(), message: string() }) },
+    {
+      finalMessage: object({ text: string(), truncated: boolean() }), stop: object({ kind: string(), message: string() }),
+      turnFinal: object({ version: { ...integer(), const: TURN_PROVENANCE.version }, turnId: string(), sequence: integer(), reason: string() },
+        { message: object({ text: string(), truncated: boolean() }), messageSeq: integer() }),
+      assignment: object({ id: string(), purpose: constant(TURN_PROVENANCE.workPurpose) }),
+    },
   ),
   [EVENT_TYPE.state]: () => object({ sessionId: sessionId(), running: boolean(), pendingInteraction: boolean() }),
   [EVENT_TYPE.message]: () => object({ text: string(), images: array(imageRef()) }),
