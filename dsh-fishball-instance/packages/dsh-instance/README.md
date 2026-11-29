@@ -207,7 +207,8 @@ verified updates stay. A failed item's package.json, pnpm-lock.yaml and resolved
 compared with its baseline and, if needed, put back and reinstalled from the frozen lockfile with
 DSH's runner; only an equal comparison after a write is reported as rolled back (a refusal before
 pnpm ran says "not updated"). Otherwise every package change is refused (`recovery-required`) until
-a later **Check for updates** finds the files equal to that baseline again. The baseline is held in
+a **Check for updates** restores the files toward that baseline (the same restore and frozen-lockfile
+reinstall) and finds them equal again; the instance's Restart and Retry wait meanwhile. The baseline is held in
 memory only (not journalled): after a reload of the instance row an unverified tree is not known. An
 item without a lockfile is refused before anything is written; a run DSH stopped for build scripts
 fails as `build-blocked` (no script approval is offered for an update). Any successful install,
@@ -218,7 +219,7 @@ and the instance is on, install, use, switch and uninstall are refused (`restart
 each would restart Fishball and apply the updates without the owner's confirmation; the owner uses
 the existing **Restart**. The next start that reads the profile after an update clears it from the
 staged list when it settles, ready or failed (so a plugin that broke the start can be switched off
-or removed); an update staged while that start runs stays staged. While the instance is off,
+or removed). A start waits for a running update job to end before it reads the profile. While the instance is off,
 updates apply at its next start and other changes behave as before.
 
 The child manager's scope isolates the main DSH's `hmr` and `pluginPackages` services, so DSH's own

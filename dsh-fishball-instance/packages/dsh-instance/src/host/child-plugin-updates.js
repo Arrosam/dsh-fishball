@@ -173,8 +173,12 @@ export function createChildPluginUpdates({ facts, manager, gate, profileReady, e
   async function runCheck(live) {
     try {
       checks = new Map()
-      // An unverified tree is released only when it compares equal to its baseline again.
-      if (recoveryBase !== null && unchanged(await snapshot(), recoveryBase)) { recovery = null; recoveryBase = null }
+      // An unverified tree is repaired toward its baseline first (the same restore a failed item
+      // runs), and released only when it then compares equal to that baseline.
+      if (recoveryBase !== null) {
+        const { verified } = await restore(recoveryBase, { name: recovery.name })
+        if (verified) { recovery = null; recoveryBase = null }
+      }
       // Serial on purpose: DSH bounds each lookup, not a whole refresh, and a slow registry should
       // see one package's lookups at a time (DSH's own page checks serially too).
       for (const bundle of await eligible(live)) {
@@ -254,6 +258,9 @@ export function createChildPluginUpdates({ facts, manager, gate, profileReady, e
     return { code, verified, wrote: answer?.result?.packageResult !== undefined || rewrote, base }
   }
 
+  /** The running job's end, awaited by a start so it never reads a tree pnpm is writing. */
+  let jobDone = Promise.resolve()
+
   async function runJob(live, held) {
     try {
       for (const item of job.items) {
@@ -304,17 +311,22 @@ export function createChildPluginUpdates({ facts, manager, gate, profileReady, e
     if (checking !== undefined) return refusal(U.code.busy)
     const held = new Map(names.map((name) => [name, checks.get(name)]))
     if ([...held].some(([name, check]) => check?.status !== U.check.update || owned(name))) return refusal(U.code.stale)
-    // The child as it is now must still be what each check saw: eligible and at the checked
-    // version. A change on disk since the check (another writer, a manual edit) needs a fresh check.
-    const now = new Map((await eligible(live)).map((bundle) => [bundle.name, bundle.version]))
-    if ([...held].some(([name, check]) => now.get(name) !== check.installed)) return refusal(U.code.stale)
+    // Claimed before the inventory is read, so no other change can land between the read and the job.
     if (!gate.claim()) return refusal(U.code.busy)
+    let current
+    try {
+      // The child as it is now must still be what each check saw: eligible and at the checked
+      // version. A change on disk since the check (another writer, a manual edit) needs a fresh check.
+      const now = new Map((await eligible(live)).map((bundle) => [bundle.name, bundle.version]))
+      current = [...held].every(([name, check]) => now.get(name) === check.installed)
+    } catch (error) { gate.release(); throw error }
+    if (!current) { gate.release(); return refusal(U.code.stale) }
     job = {
       id: randomUUID(),
       running: true,
       items: names.map((name) => ({ name, from: held.get(name).installed, to: held.get(name).target, state: U.item.queued })),
     }
-    void runJob(live, held)
+    jobDone = runJob(live, held)
     return status()
   }
 
@@ -332,8 +344,13 @@ export function createChildPluginUpdates({ facts, manager, gate, profileReady, e
     blocking: () => (recovery !== null ? U.code.recovery : staged.length > 0 && enabled() ? U.code.restartPending : undefined),
     /** Another package change succeeded: the held checks describe a tree that no longer exists. */
     invalidate() { checks = new Map(); checkedAt = null },
-    /** A start is about to read the profile. @returns the mark of the last update that start loads. */
-    beginStart: () => marks,
+    /** Whether a failed update left unverified files (the instance's Restart and Retry wait for them too). */
+    recoveryRequired: () => recovery !== null,
+    /**
+     * A start is about to read the profile: waits for a running update job to end (it writes the
+     * child's tree). @returns Promise of the mark of the last update that start loads.
+     */
+    beginStart: async () => { await jobDone; return marks },
     /**
      * That start settled, ready or failed: the updates staged before it are now loaded (a failed
      * start leaves the owner free to switch off or remove the plugin that broke it). Without a mark,

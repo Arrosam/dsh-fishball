@@ -89,6 +89,8 @@ window.__ModuleLoader__.load({
       item: Object.freeze({ running: 'running', staged: 'staged', failed: 'failed', notAttempted: 'not-attempted' }),
       /** The phase a running item shows before the Host names one. */
       firstPhase: 'checking',
+      /** Instance states of a start or stop in progress (client.status.js STATUS_UI.restartMoving). */
+      moving: Object.freeze(['starting', 'stopping']),
       recovery: Object.freeze({ verified: 'verified', required: 'required' }),
       applies: Object.freeze({ restart: 'restart', nextStart: 'next-start' }),
       pollMs: 1000,
@@ -145,7 +147,7 @@ window.__ModuleLoader__.load({
       'code.stale-check': 'The check is out of date. Check for updates again.',
       'code.no-lockfile': 'Fishball has no pnpm lockfile, so the old version could not be restored. Nothing was changed.',
       'code.verification-failed': 'The installed result was not the expected version.',
-      'code.recovery-required': 'A failed update left Fishball\'s plugin files unverified. Restore them, then use Check for updates.',
+      'code.recovery-required': 'A failed update left Fishball\'s plugin files unverified. Use Check for updates to restore and verify them.',
       'code.not-found': 'The registry does not have this version.',
       'code.network': 'No registry could be reached.',
       'problem.invalid-spec': 'This is not a package spec pnpm accepts.',
@@ -196,7 +198,7 @@ window.__ModuleLoader__.load({
       'updates.failed': 'Update failed: {name}. {reason}',
       'updates.rolledBack': 'Rolled back to {version}.',
       'updates.notAttempted': 'Not attempted: {names}.',
-      'updates.recovery': '{name} could not be restored and verified. Plugin changes wait until Fishball\'s plugin files match their state before the update; then use Check for updates.',
+      'updates.recovery': '{name} could not be restored and verified, so plugin changes wait. Use Check for updates to restore Fishball\'s plugin files and verify them again.',
       'updates.restart': 'Restart needed: {list} staged. Use Restart above to apply; other plugin changes wait until then.',
       'updates.nextStart': 'Applies at the next Fishball start: {list} staged.',
       'updates.entry': '{name} {version}',
@@ -306,7 +308,7 @@ window.__ModuleLoader__.load({
       'updates.failed': '更新失败：{name}。{reason}',
       'updates.rolledBack': '已回滚到 {version}。',
       'updates.notAttempted': '未尝试：{names}。',
-      'updates.recovery': '{name} 无法恢复并验证。在 Fishball 的插件文件恢复到更新前的状态之前，插件更改会等待；之后请检查更新。',
+      'updates.recovery': '{name} 无法恢复并验证，插件更改会等待。请使用“检查更新”恢复 Fishball 的插件文件并重新验证。',
       'updates.restart': '需要重启：{list} 已暂存。请用上方的“重启”应用；其他插件更改需等到那时。',
       'updates.nextStart': '下次 Fishball 启动时生效：{list} 已暂存。',
       'updates.entry': '{name} {version}',
@@ -332,7 +334,7 @@ window.__ModuleLoader__.load({
       'code.stale-check': '检查结果已过期。请重新检查更新。',
       'code.no-lockfile': 'Fishball 没有 pnpm 锁文件，无法恢复旧版本。未做任何更改。',
       'code.verification-failed': '安装结果不是预期的版本。',
-      'code.recovery-required': '一次失败的更新使 Fishball 的插件文件处于未验证状态。请先恢复，再检查更新。',
+      'code.recovery-required': '一次失败的更新使 Fishball 的插件文件处于未验证状态。请使用“检查更新”恢复并验证。',
       'code.not-found': '源中没有这个版本。',
       'code.network': '无法连接任何源。',
     }
@@ -826,10 +828,11 @@ window.__ModuleLoader__.load({
           return () => clearInterval(timer)
         }, [moving])
         const eligible = Object.entries(value?.rows ?? {}).filter(([, check]) => check.status === UPDATES.check.update).map(([name]) => name)
-        const blocked = !value?.available || operating || value?.recovery !== null
+        const blocked = !value?.available || operating
+        // Under recovery, Check is the way out: the Host first restores the files, then verifies them.
         return h('div', { className: OWN_CLS.groupTools },
           h(Button, { type: 'button', size: 'sm', variant: 'outline', disabled: blocked, 'aria-busy': value?.checking === true, 'data-fishball-check': true, onClick: () => void inventory.startUpdates(FISHBALL_API.check, {}) }, t('updates.check')),
-          h(Button, { type: 'button', size: 'sm', variant: 'outline', disabled: blocked || eligible.length === 0, 'data-fishball-update-all': true, onClick: () => void inventory.startUpdates(FISHBALL_API.update, { names: eligible }) }, t('updates.all')))
+          h(Button, { type: 'button', size: 'sm', variant: 'outline', disabled: blocked || value?.recovery !== null || eligible.length === 0, 'data-fishball-update-all': true, onClick: () => void inventory.startUpdates(FISHBALL_API.update, { names: eligible }) }, t('updates.all')))
       }
 
       function UpdatesLine() {
@@ -850,6 +853,10 @@ window.__ModuleLoader__.load({
        */
       function RestartButton() {
         const [status, setStatus] = shared.useInstanceStatus()
+        // A start that settled has loaded (or tried) the staged updates; the Host has released them,
+        // and nothing else tells the tab, so read the update status again then.
+        const settled = status?.state !== undefined && !UPDATES.moving.includes(status.state)
+        React.useEffect(() => { if (settled) void inventory.readUpdates() }, [settled, status?.state])
         return h(shared.RestartAction, { t: statusT, status, setStatus })
       }
 

@@ -356,6 +356,7 @@ export function createChildPlugins({ ctx, restart, enabled, warn }) {
      */
     beginStart: updates.beginStart,
     started: updates.started,
+    recoveryRequired: updates.recoveryRequired,
 
     /**
      * The child's own plugins: every bundle it installed or switched on, without the bundles the
@@ -410,9 +411,10 @@ export function createChildPlugins({ ctx, restart, enabled, warn }) {
         if (result.application === C.cancelled) return refusal(C.cancelled)
         if (!outcome.installed(result)) {
           // Only a run pnpm stopped for scripts is build-blocked; DSH lists every undecided build in the profile.
-          if (result.packageResult?.kind === C.buildBlocked) return refusal(C.buildBlocked, { pendingBuilds: result.pendingBuilds ?? [] })
-          warn(C.log.failed, C.module.manager, result.error?.code ?? result.application)
-          return refusal(result.error?.code ?? C.code.operation)
+          const code = outcome.code(result)
+          warn(C.log.failed, C.module.manager, code)
+          // Only a blocked install offers the scripts for approval (an update never does).
+          return code === C.buildBlocked ? refusal(code, { pendingBuilds: result.pendingBuilds ?? [] }) : refusal(code)
         }
         await addBundle(result.bundle)
         return { ok: true, name: result.bundle, version: result.version ?? null, applied: applyChange() }
