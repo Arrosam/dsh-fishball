@@ -5,7 +5,7 @@
  */
 import assert from 'node:assert/strict'
 import { caseTest } from 'fishball-test-helpers/cases'
-import { CODE, FIXTURE, TARGET, WAIT } from './constants.mjs'
+import { CODE, FIXTURE, SUMMARY, TARGET, WAIT } from './constants.mjs'
 import { json } from './world.mjs'
 
 /** One system case on the file's shared world; the board is retired afterwards. */
@@ -29,18 +29,26 @@ export function refused(out, code, { taskId, from, to } = {}) {
   }
 }
 
+/**
+ * One sessions_list summary: `running`, and `runningSubagents` only when given (undefined = a
+ * connector without the field, as every row before RUN).
+ */
+function summaryOf(base, running, runningSubagents) {
+  const { [SUMMARY.subagents]: _dropped, ...rest } = base
+  return { ...rest, [SUMMARY.running]: running, ...(runningSubagents === undefined ? {} : { [SUMMARY.subagents]: runningSubagents }) }
+}
 /** A managed remote session on target a (test data), listed by the fake connector. */
-export async function worker(tb, { running = false, target = TARGET.a, title = FIXTURE.remoteTitle } = {}) {
+export async function worker(tb, { running = false, runningSubagents, target = TARGET.a, title = FIXTURE.remoteTitle } = {}) {
   const sessionId = FIXTURE.remoteSession()
   const others = (tb.listed ??= new Map()).get(target.targetId) ?? []
-  const listed = [...others, { sessionId, title, running }]
+  const listed = [...others, summaryOf({ sessionId, title }, running, runningSubagents)]
   tb.listed.set(target.targetId, listed)
   await tb.sessions(target, listed)
   return sessionId
 }
-/** Sets one listed session's running flag, or removes it (`gone`). */
-export async function setWorker(tb, sessionId, { running, gone = false, target = TARGET.a } = {}) {
-  const listed = (tb.listed.get(target.targetId) ?? []).filter((s) => !(gone && s.sessionId === sessionId)).map((s) => (s.sessionId === sessionId ? { ...s, running } : s))
+/** Sets one listed session's running flag and runningSubagents (undefined: no field), or removes it (`gone`). */
+export async function setWorker(tb, sessionId, { running, runningSubagents, gone = false, target = TARGET.a } = {}) {
+  const listed = (tb.listed.get(target.targetId) ?? []).filter((s) => !(gone && s.sessionId === sessionId)).map((s) => (s.sessionId === sessionId ? summaryOf(s, running, runningSubagents) : s))
   tb.listed.set(target.targetId, listed)
   await tb.sessions(target, listed)
 }

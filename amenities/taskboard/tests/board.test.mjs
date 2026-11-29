@@ -3,7 +3,7 @@
 // task in progress), detach and release, and the owner's routes. One booted DSH with the fake core;
 // see system/USE-CASES.md (TBS-*).
 import assert from 'node:assert/strict'
-import { CODE, DECISION, FIXTURE, ROUTE, SESSION_STATE, STATUS, TARGET, TOOL, TOOLS, BOARD_EXTRA_KEYS } from './system/constants.mjs'
+import { CODE, DECISION, FIXTURE, ROUTE, RUN_ROWS, SESSION_STATE, STATUS, TARGET, TOOL, TOOLS, BOARD_EXTRA_KEYS } from './system/constants.mjs'
 import { refused, row, sessionOf, setWorker, worker } from './system/cases.mjs'
 import { connected, failed, json, sharedWorld } from './system/world.mjs'
 
@@ -125,6 +125,61 @@ row(world, 'TBS-ST-02', 'running lock', 'running forces a blocked task to in_pro
   refused(await tb.tool(TOOL.update, { id, status: STATUS.todo }), CODE.notAllowed)
   assert.equal((await tb.ok(TOOL.update, { id, status: STATUS.done })).task.status, STATUS.done)
 })
+// ---------------------------------------------------------------- running by subagents (RUN, C §2 "Session state")
+RUN_ROWS.forEach((r, i) => {
+  row(world, 'TBS-DT-02', i + 1, r.label + ': attach and taskboard_read report the session ' + r.state, async (tb) => {
+    const id = await tb.addOne(FIXTURE.title('run state ' + (i + 1)))
+    const s = await worker(tb, { running: r.running, runningSubagents: r.runningSubagents })
+    const out = await tb.attach(id, s, TARGET.a.targetId)
+    assert.equal(out.sessionState, r.state, 'attach sessionState: ' + json(out))
+    const t = await tb.taskWhen(id, stateIs(s, r.state), 'taskboard_read reports ' + r.state)
+    assert.equal(t.status, STATUS.inProgress, 'attaching starts a todo task either way (rule 3)')
+  })
+})
+row(world, 'TBS-ST-07', 'subagents force todo', 'a todo task whose attached session turns running by subagents only (running false, runningSubagents 1) is forced to in_progress; every manual change is SESSIONS_STILL_RUNNING; subagents done, it may leave', async (tb) => {
+  const id = await tb.addOne(FIXTURE.title('subagents todo'))
+  await tb.ok(TOOL.update, { id, status: STATUS.blocked })
+  const s = await worker(tb)
+  await tb.attach(id, s, TARGET.a.targetId)
+  assert.equal((await tb.ok(TOOL.update, { id, status: STATUS.todo })).task.status, STATUS.todo, 'precondition: a todo task with an idle attachment')
+  await setWorker(tb, s, { running: false, runningSubagents: 1 })
+  await tb.taskWhen(id, (t) => t.status === STATUS.inProgress && stateIs(s, SESSION_STATE.running)(t), 'subagents running force in_progress')
+  const out = await tb.tool(TOOL.update, { id, status: STATUS.done })
+  refused(out, CODE.stillRunning, { taskId: id, from: STATUS.inProgress, to: STATUS.done })
+  assert.deepEqual((out.sessions ?? []).map((x) => x.sessionId), [s])
+  assert.deepEqual(out.allowed, [])
+  refused(await tb.tool(TOOL.update, { id, status: STATUS.blocked }), CODE.stillRunning)
+  await setWorker(tb, s, { running: false, runningSubagents: 0 })
+  const idle = await tb.taskWhen(id, stateIs(s, SESSION_STATE.idle), 'idle once no subagent runs')
+  assert.equal(idle.status, STATUS.inProgress, 'stopping never rewinds the status')
+  assert.equal((await tb.ok(TOOL.update, { id, status: STATUS.done })).task.status, STATUS.done)
+})
+row(world, 'TBS-ST-07', 'subagents hold', 'an in_progress task stays in_progress while its session\'s root turn has ended but a subagent runs (running true → running false, runningSubagents 2): leaving is SESSIONS_STILL_RUNNING', async (tb) => {
+  const id = await tb.addOne(FIXTURE.title('subagents hold'))
+  const s = await worker(tb)
+  await tb.attach(id, s, TARGET.a.targetId)
+  await setWorker(tb, s, { running: true, runningSubagents: 2 })
+  await tb.taskWhen(id, stateIs(s, SESSION_STATE.running), 'the session runs')
+  await setWorker(tb, s, { running: false, runningSubagents: 2 })
+  await tb.quiet()
+  const t = await tb.task(id)
+  assert.deepEqual([t.status, sessionOf(t, s)?.state], [STATUS.inProgress, SESSION_STATE.running], 'still running by its subagents: ' + json(t.sessions))
+  refused(await tb.tool(TOOL.update, { id, status: STATUS.awaitingReview }), CODE.stillRunning, { taskId: id, from: STATUS.inProgress, to: STATUS.awaitingReview })
+})
+for (const [label, runningSubagents] of [['0', 0], ['missing', undefined]]) {
+  row(world, 'TBS-ST-07', 'idle ' + label, 'contrast: a todo task whose attached session reads running false × runningSubagents ' + label + ' stays todo (idle) and may change by hand', async (tb) => {
+    const id = await tb.addOne(FIXTURE.title('idle ' + label))
+    await tb.ok(TOOL.update, { id, status: STATUS.blocked })
+    const s = await worker(tb)
+    await tb.attach(id, s, TARGET.a.targetId)
+    await tb.ok(TOOL.update, { id, status: STATUS.todo })
+    await setWorker(tb, s, { running: false, runningSubagents })
+    await tb.quiet()
+    const t = await tb.task(id)
+    assert.deepEqual([t.status, sessionOf(t, s)?.state], [STATUS.todo, SESSION_STATE.idle], json(t))
+    assert.equal((await tb.ok(TOOL.update, { id, status: STATUS.blocked })).task.status, STATUS.blocked)
+  })
+}
 row(world, 'TBS-ST-03', 'unknown lock', 'a disconnected target makes the session unknown: leaving in_progress is SESSION_STATE_UNKNOWN, nothing switches; after detach it may leave', async (tb) => {
   const id = await tb.addOne(FIXTURE.title('unknown'))
   const s = await worker(tb)

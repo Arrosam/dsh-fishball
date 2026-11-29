@@ -15,8 +15,8 @@ npm test -w fishball-taskboard
 | `rules.test.mjs` | unit | src/rules.js: the full §3.1 decision table (6 sources × 6 targets × 7 session mixes), allowedTargets, forcedInProgress |
 | `routine.test.mjs` | unit | src/routine.js: validation boundaries, edit vs renew, the owner's local day (Pacific/Auckland, both 2026 DST days), the 2/day + 6 h example, gate equality, expiry |
 | `wake.test.mjs` | unit | src/wake.js: eligibility partitions and the exact fixed entry texts |
-| `board.test.mjs` | system | the tools in the manager's scope only, attach and its refusals, host-derived in_progress, detach, release, the owner's routes and reviews |
-| `wake-delivery.test.mjs` | system | notices, uncapped stops, owner Stop, question card, unknown/closed partitions, interception, routine expiry |
+| `board.test.mjs` | system | the tools in the manager's scope only, attach and its refusals, host-derived in_progress (also by running subagents alone), detach, release, the owner's routes and reviews |
+| `wake-delivery.test.mjs` | system | notices, uncapped stops, owner Stop, question card, unknown/closed partitions, running subagents never wake, interception, routine expiry |
 | `auto-update.test.mjs` | system | the scoped updater: off without a model, the scripted model, whole-answer rejection, skip partitions |
 | `cutover.test.mjs` | system | the import of the old general board (booted from git at 32160546) and of the original global v1 board |
 | `review-findings.test.mjs` | system | the contract changes of 065e4eaf: expiry deferred while running, a re-added routine's new period, return / closed-binding / routine-change edges, an unaccepted reservation, re-attach after todo, routine expectedVersion, wake reason / today / nextAt / open reviews, a reject's `to` |
@@ -36,7 +36,9 @@ each with its source, in [unit/constants.mjs](<unit/constants.mjs>) and [system/
   `agent.ctx` fiber; `notify` records, dedupes, and with `wake: true` starts a real manager turn while the case
   allows), `events` (observers, isCurrentWorkTurn, intercept registrations; a case injects a turn-finished event
   and sees whether it was intercepted or "delivered to Fishball"), `bridge` (`sessions_list` from the case's
-  table; a removed target or another epoch answers `unknown-target`), `ui.targets`, `ui.asks`,
+  table, each summary `{sessionId, title, running}` plus `runningSubagents` when a row sets it, so a row without it is an
+  older connector; a removed target or another epoch answers `unknown-target`), `ui.targets` (its `runningSessions` by the contract's
+  rule, restated in the fake, not imported from fishball-shared), `ui.asks`,
   `ui.managerSessionId` and `page.register`. Auto-update requests are the scripted model's tool-less calls
   (system/ext.mjs records and answers them). Each file boots one world in an isolated test home; each case uses
   its own tasks and retires them afterwards (harness only).

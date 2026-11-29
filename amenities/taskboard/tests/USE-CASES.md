@@ -2,7 +2,9 @@
 
 Sources: **C** = docs/plugins/fishball-taskboard.md (line numbers of the 2026-11-29 rewrite: §2 26-69, §3 71-94,
 §3.1 96-131, §4 133-161, §5 163-187, §6 189-207, §7 209-220, §8 222-231); **P** = docs/proposals/task-scopes/README.md;
-**CUT** = docs/proposals/task-scopes/cutover.md; **API** = the lead's pure-module API (2026-11-29). Techniques:
+**CUT** = docs/proposals/task-scopes/cutover.md; **API** = the lead's pure-module API (2026-11-29); **RUN** = the user's running rule of 2026-11-29 (R1, R4: a session is
+running when `sessions_list`'s `running` is true or `runningSubagents` is an integer > 0; missing reads 0, negative /
+non-integer does not count; C §2 "Session state" since ec7914b0). Techniques:
 EP equivalence partitions, BVA boundary values, DT decision tables, ST state transitions, UC use cases.
 
 ## Unit: rules.js (rules.test.mjs)
@@ -53,6 +55,8 @@ EP equivalence partitions, BVA boundary values, DT decision tables, ST state tra
 | TBS-EP-04 | EP | 3 | SESSION_NOT_MANAGED, TARGET_UNAVAILABLE, TARGET_AMBIGUOUS: no binding, no revision | C §3 90-93, §3.1 125 |
 | TBS-DT-01 | DT | 3 | START_VIA_ATTACH / IN_PROGRESS_VIA_RUNNING_SESSION; todo → done NOT_ALLOWED with allowed [blocked, dropped]; no partial edit | C §3.1 rules 2, 5; 123-125 |
 | TBS-ST-02 | ST | 1 | blocked + running → forced in_progress; SESSIONS_STILL_RUNNING (sessions, allowed []); stopped: stays, in_progress → todo NOT_ALLOWED, → done allowed | C §3.1 rules 1, 4, 7, precedence |
+| TBS-DT-02 | DT | 10 | running × runningSubagents → attach's sessionState and taskboard_read's state: false × 1, 2 → running; false × 0, missing, -1, 0.5, "1" → idle; true × 0, 3, missing → running | RUN (the user, 2026-11-29, R1/R4 d); C §2 Session state |
+| TBS-ST-07 | ST | 4 | subagents only (running false, runningSubagents 1) forces a todo task to in_progress, every manual change SESSIONS_STILL_RUNNING (sessions, allowed []), subagents 0 → idle, may leave; root ended with runningSubagents 2 holds in_progress (→ awaiting_review refused); contrast false × 0 / missing: stays todo, idle, a manual change allowed | RUN (R4 a, b); C §2, §3.1 rules 1, 4, precedence |
 | TBS-ST-03 | ST | 1 | target failed → unknown; SESSION_STATE_UNKNOWN; no auto-switch; detach, then leave | C §2 67, §3.1 rule 4, §5 165 |
 | TBS-ST-04 | ST | 1 | detach closes, status kept; again closed: false | C §3 93-94, rule 7 |
 | TBS-ST-05 | ST | 1 | a session no longer listed → binding released, status kept | C §2 68-69 |
@@ -72,6 +76,8 @@ EP equivalence partitions, BVA boundary values, DT decision tables, ST state tra
 | TBW-EP-01 | EP | 1 | an open question card: no wake at a stop | C §5 163-164 |
 | TBW-EP-02 | EP | 2 | unknown never wakes or switches; running never wakes | C §5 165-167 |
 | TBW-EP-03 | EP | 4 | blocked, awaiting_review, done, dropped never wake | C §5 167 |
+| TBW-EP-05 | EP | 4 | an attached in_progress task at a Fishball stop: running false × runningSubagents 1 and true × 1 → no wake; false × 0 and false × missing → one wake with the in_progress text (attached) | RUN (R4 c and contrast); C §2, §5 165-167 |
+| TBW-ST-04 | ST | 1 | a todo task whose session runs by subagents only is not woken at a stop; runningSubagents 0 → idle → the next stop wakes it | RUN (R4 c); C §5 |
 | TBW-EP-04 | EP | 1 | attached turn-finished intercepted (not delivered to Fishball), lastReport, a held notice; an unattached one keeps core's handling | C §5 183-187 |
 | TBW-ST-03 | ST | 1 | a 1 s routine expires: blocked routine_expired, exactly one expiry notice, no wake afterwards | C §6 197-201 |
 

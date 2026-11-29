@@ -7,6 +7,10 @@
  * - CORE: fishball-core's published contracts (contracts/index.d.ts, events.d.ts, targets.d.ts, ui.d.ts)
  *   and the members the lead listed for the fake core (2026-11-29);
  * - DSH: the installed DSH's vocabulary (event types, the user cancel reason);
+ * - RUN: the user's running rule of 2026-11-29 (R1, R4; C §2 "Session state"): a `sessions_list` summary
+ *   carries `running` (the root turn runs) and `runningSubagents` (its direct subagents running now);
+ *   the session is running when running is true or runningSubagents is an integer > 0 (DSH's sidebar
+ *   spinner); a missing field reads 0, a negative or non-integer one does not count;
  * - OLD: this package at commit 32160546 (the general per-session board), booted from git to write real
  *   old data; its tools and the global v1 layout of the original board (the old tests' LEGACY seed).
  * Test data and harness timing are marked as such. No implementation file was read.
@@ -114,5 +118,23 @@ export const ROUTINE = Object.freeze({ oneADay: 1, largeDaily: 1000, hourSeconds
 /** C §4 settings and review bodies' fixed words. */
 export const DECISION = Object.freeze({ confirm: 'confirm', reject: 'reject' })
 export const PLUGIN_ID = 'fishball-taskboard'
+/** RUN: the summary's field names (K1 sessions_list, the connector's runningSubagents). */
+export const SUMMARY = Object.freeze({ running: 'running', subagents: 'runningSubagents' })
+/**
+ * RUN / C §2: the state an attached session's summary gives (R4 d and its contrast rows).
+ * `runningSubagents: undefined` is a summary without the field (an older connector).
+ */
+export const RUN_ROWS = Object.freeze([
+  ['running false × runningSubagents 1 (subagents only)', false, 1, SESSION_STATE.running],
+  ['running false × runningSubagents 2', false, 2, SESSION_STATE.running],
+  ['running false × runningSubagents 0', false, 0, SESSION_STATE.idle],
+  ['running false × runningSubagents missing', false, undefined, SESSION_STATE.idle],
+  ['running false × runningSubagents -1', false, -1, SESSION_STATE.idle],
+  ['running false × runningSubagents 0.5', false, 0.5, SESSION_STATE.idle],
+  ['running false × runningSubagents "1"', false, '1', SESSION_STATE.idle],
+  ['running true × runningSubagents 0', true, 0, SESSION_STATE.running],
+  ['running true × runningSubagents 3', true, 3, SESSION_STATE.running],
+  ['running true × runningSubagents missing', true, undefined, SESSION_STATE.running],
+].map(([label, running, runningSubagents, state]) => Object.freeze({ label, running, runningSubagents, state })))
 /** Harness timing only; never an oracle. */
 export const WAIT = Object.freeze({ pollMs: 100, quietMs: 1500, untilMs: 20000, testMs: 240000, expiryMarginMs: 1500 })

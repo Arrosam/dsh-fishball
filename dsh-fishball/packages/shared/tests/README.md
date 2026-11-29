@@ -1,8 +1,8 @@
 # fishball-shared's tests
 
 The package's own tests (docs/testing/README.md). fishball-shared is a library with no DSH row: its
-two modules are tested by their published names (`fishball-shared/ui-seam`,
-`fishball-shared/instance-follower`), as its users import them. Run them with
+three modules are tested by their published names (`fishball-shared/ui-seam`,
+`fishball-shared/instance-follower`, `fishball-shared/session-running`), as its users import them. Run them with
 
 ```bash
 node scripts/test.mjs fishball-shared
@@ -12,6 +12,7 @@ node scripts/test.mjs fishball-shared
 |---|---|---|
 | `ui-seam.test.mjs` | [ui-seam/](<ui-seam/cases.mjs>) | the fishball-core / fishball-ui seam: the `./ui-seam` export, every export's exact frozen value and shape, SEAM_TARGETS' routes, SEAM_PAGE_STREAM |
 | `instance-follower.test.mjs` | [instance-follower/](<instance-follower/cases.mjs>) | `followInstance` (binding to a compatible `fishballInstance`, following its arrival, replacement and removal) and `reportCoreMissing` (one warning) |
+| `session-running.test.mjs` | [session-running/](<session-running/cases.mjs>) | `sessionRunning` (the sidebar spinner's running rule for a `sessions_list` summary) and `SESSION_RUNNING` |
 
 Written 2026-11-27 for the test restructure (port-shared). fishball-shared had no tests of its own;
 its behaviour was observed only through its users' suites. No row needs a second package of this
@@ -67,7 +68,37 @@ fiber providing `fishballInstance`, so its arrival, reload and removal are cordi
 listener called at once). Oracles: `binding.attached()`, the instances handed to `attach`, each
 returned dispose's calls, and `warn`'s calls.
 
-**Regression.** No row of either area names a fix commit.
+## session-running
+
+**Sources.** The user's requirements of 2026-11-29 (relayed by the lead): R1, the connector's
+`sessions_list` summary carries `running` (the root turn runs) and `runningSubagents` (its direct
+subagents running now); a session counts as running when `running === true` or `runningSubagents` is
+an integer > 0 (DSH's sidebar spinner); a missing field reads 0, a negative or non-integer value
+(0.5, `'1'`, NaN, `true`, `null`) does not count, background jobs do not count; R2, the module's
+exports `sessionRunning(summary) → boolean` and the frozen `SESSION_RUNNING`
+`{runningField: 'running', subagentsField: 'runningSubagents', noSubagents: 0}`, imports nothing,
+and a missing or non-object summary is `false`. Values: [session-running/constants.mjs](<session-running/constants.mjs>).
+
+**Techniques.**
+- Use Case SR-UC-01 (main, exports, SESSION_RUNNING, immutable, data only);
+- Decision Table SR-DT-01 rows 1–9: `running` true / false / absent × `runningSubagents` absent / 0 / 1;
+- Boundary Value Analysis SR-BVA-01 rows 1–12: `runningSubagents` -1, 0, 1, 2, MAX_SAFE_INTEGER, 0.5,
+  each under `running` false (rows 1–6) and true (rows 7–12);
+- Equivalence Partitioning: malformed counts (SR-EP-01 rows 1–9: `'1'`, NaN, `true`, `null`, 1.5,
+  Infinity, an object, an array, `''`; plus "root runs" and "field only"), a `running` other than
+  `true` (SR-EP-02 rows 1–4), non-object summaries (SR-EP-03 rows 1–7: undefined, null, a string, a
+  number, true, false, a symbol; plus "no argument" and "empty object"), background-job members
+  (SR-EP-04 "jobs", "jobs and a subagent": test data, no connector field).
+52 cases.
+
+**How it is observed.** The module's exports as imported by name, called with frozen summaries (a
+write to the input would throw); the result must be exactly `true` or `false`. The package
+manifest's `exports`; the module's source text only for "imports nothing" (comments blanked, the same
+import forms as UI-UC-07's `DATA_ONLY`). Its users' behaviour (core's sidebar list,
+fishball-taskboard's session state) is observed in their own suites (core SESSIONS-SUBAGENTS,
+fishball-taskboard TBS-DT-02 / TBW-EP-05).
+
+**Regression.** No row of any area names a fix commit.
 
 ## Case-id index
 
@@ -75,4 +106,7 @@ UI-UC-07 (main, UI_SEAM, UI_GUARDS, SEAM_STATUS, data only) · SEAM-EP-01 (docum
 immutable) · SEAM-EP-02 (UI_STATUS, UI_INSTANCE, SEAM_PAIRING, SEAM_BRAND) · SEAM-EP-03 (values,
 action routes, list route, withdrawn, words) · SEAM-EP-04 (values, route, fields, member) ·
 SEAM-BVA-01 (rows 1–3) · FOLLOW-EP-01 (rows 1–5) · FOLLOW-EP-02 (rows 2–5) · FOLLOW-BVA-01 (rows 1–6) ·
-FOLLOW-ST-01 (walk) · FOLLOW-ST-02 (rows 1–6) · CORE-MISSING-DT-01 (rows 1–13).
+FOLLOW-ST-01 (walk) · FOLLOW-ST-02 (rows 1–6) · CORE-MISSING-DT-01 (rows 1–13) · SR-UC-01 (main, exports,
+SESSION_RUNNING, immutable, data only) · SR-DT-01 (rows 1–9) · SR-BVA-01 (rows 1–12) · SR-EP-01 (rows 1–9,
+root runs, field only) · SR-EP-02 (rows 1–4) · SR-EP-03 (rows 1–7, no argument, empty object) ·
+SR-EP-04 (jobs, jobs and a subagent).

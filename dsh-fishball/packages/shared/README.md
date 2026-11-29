@@ -50,6 +50,7 @@ node scripts/test.mjs fishball-shared --against=<git-ref>
 |---|---|
 | `ui-seam.test.mjs` | every export of `./ui-seam`: exact frozen values and shapes, SEAM_TARGETS' routes, SEAM_PAGE_STREAM (24 cases) |
 | `instance-follower.test.mjs` | `followInstance` (binding, arrival, replacement, removal) and `reportCoreMissing` (one warning) (35 cases) |
+| `session-running.test.mjs` | `sessionRunning` (running × runningSubagents, the count's edges, malformed and non-object summaries, background jobs) and `SESSION_RUNNING`'s frozen value; imports nothing (52 cases) |
 
 Details and the case-id index: [tests/README.md](<tests/README.md>). Its users' tests observe it too.
 [`integration-release`](<../integration-release/>) checks the "each module has at least two users" rule

@@ -4,7 +4,7 @@
 // closed partitions, interception of attached returns, and routine expiry. See system/USE-CASES.md (TBW-*).
 import assert from 'node:assert/strict'
 import { sleep } from 'fishball-test-helpers/wait'
-import { BLOCKED_REASON, FAKE_CORE, FIXTURE, MS_PER_SECOND, PLUGIN_ID, ROUTE, STATUS, TARGET, TOOL, WAIT, WAKE_TEXT } from './system/constants.mjs'
+import { BLOCKED_REASON, FAKE_CORE, FIXTURE, MS_PER_SECOND, PLUGIN_ID, ROUTE, SESSION_STATE, STATUS, TARGET, TOOL, WAIT, WAKE_TEXT } from './system/constants.mjs'
 import { row, setWorker, worker } from './system/cases.mjs'
 import { failed, json, sharedWorld } from './system/world.mjs'
 
@@ -118,6 +118,45 @@ row(world, 'TBW-EP-02', 'running', 'a task with a running attached session never
   const mark = await tb.noticeMark()
   await tb.ownerTurn()
   await wakesOf(tb, id, mark, 0)
+})
+// RUN (C §2 "Session state", §5): a session running by its subagents only never wakes; contrast rows wake.
+for (const [label, running, runningSubagents, wakes] of [
+  ['running false × runningSubagents 1 (subagents only)', false, 1, 0],
+  ['running true × runningSubagents 1', true, 1, 0],
+  ['running false × runningSubagents 0', false, 0, 1],
+  ['running false × runningSubagents missing', false, undefined, 1],
+]) {
+  row(world, 'TBW-EP-05', label, 'an in_progress task whose attached session reads ' + label + ' is woken ' + wakes + ' time(s) at a Fishball stop', async (tb) => {
+    const id = await tb.addOne(FIXTURE.title('run wake'))
+    const s = await worker(tb)
+    await tb.attach(id, s, TARGET.a.targetId)
+    await setWorker(tb, s, { running, runningSubagents })
+    await tb.taskWhen(id, (t) => t.sessions.find((x) => x.sessionId === s)?.state === (wakes ? SESSION_STATE.idle : SESSION_STATE.running), 'the session state')
+    await tb.quiet()
+    const mark = await tb.noticeMark()
+    await tb.ownerTurn()
+    const found = await wakesOf(tb, id, mark, wakes)
+    if (wakes) assert.ok(found[0].text.includes(WAKE_TEXT.inProgress) && !found[0].text.includes(WAKE_TEXT.inProgress + WAKE_TEXT.noAttachment), 'the in_progress text with an attachment: ' + found[0].text)
+  })
+}
+row(world, 'TBW-ST-04', 'subagents end', 'a todo task (attached, blocked → todo) whose session runs by subagents only is not woken at a stop; once runningSubagents is 0 the next stop wakes it', async (tb) => {
+  const id = await tb.addOne(FIXTURE.title('subagents wake'))
+  await tb.ok(TOOL.update, { id, status: STATUS.blocked })
+  const s = await worker(tb)
+  await tb.attach(id, s, TARGET.a.targetId)
+  await tb.ok(TOOL.update, { id, status: STATUS.todo })
+  await setWorker(tb, s, { running: false, runningSubagents: 1 })
+  await tb.taskWhen(id, (t) => t.sessions.find((x) => x.sessionId === s)?.state === SESSION_STATE.running, 'running by subagents')
+  await tb.quiet()
+  let mark = await tb.noticeMark()
+  await tb.ownerTurn()
+  await wakesOf(tb, id, mark, 0)
+  await setWorker(tb, s, { running: false, runningSubagents: 0 })
+  await tb.taskWhen(id, (t) => t.sessions.find((x) => x.sessionId === s)?.state === SESSION_STATE.idle, 'idle again')
+  await tb.quiet()
+  mark = await tb.noticeMark()
+  await tb.ownerTurn()
+  await wakesOf(tb, id, mark, 1)
 })
 for (const status of [STATUS.blocked, STATUS.awaitingReview, STATUS.done, STATUS.dropped]) {
   row(world, 'TBW-EP-03', status, 'a ' + status + ' task never wakes at a manager stop', async (tb) => {
