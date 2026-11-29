@@ -368,6 +368,32 @@ async function copiedSources(paths, boot, installation, signal, set) {
   return [...members, ...distinctLibraries(libraries)]
 }
 
+/** The profile folders a copy placement writes each package into (both slots of replaceSlot). */
+const copyParents = [PLACEMENT.vendor, PLACEMENT.modules]
+
+/**
+ * Delete what a copy placement left of a retired library (PLACEMENT.checkout.retiredLibraries):
+ * its `vendor/` and `node_modules/` copies and any interrupted swap beside them. Nothing loads or
+ * declares them any more, but the files would stay forever (the user, 2026-11-30: delete them).
+ * Only an owned real directory holding that package's manifest is removed: a link is the live-link
+ * path's (retireLiveLinks) and is left as it is. A folder that is missing, linked or not this user's
+ * is skipped rather than refused, so cleanup never blocks a start that placed nothing there (a
+ * packed start). A missing slot is nothing to do, so every start may run it.
+ */
+async function removeRetiredCopies(profile) {
+  const owned = (info) => info?.isDirectory() && info.uid === process.getuid()
+  for (const parent of copyParents) {
+    const directory = path.join(profile, parent)
+    if (!owned(await exists(directory))) continue
+    for (const { name } of PLACEMENT.checkout.retiredLibraries) {
+      await removeLeftovers(directory, name)
+      const slot = path.join(directory, name)
+      // lstat: a link is never a directory here, so its target is never reached.
+      if (owned(await exists(slot)) && await namedManifest(slot, name)) await rm(slot, { recursive: true })
+    }
+  }
+}
+
 /** The only top-level profile slots live placement owns. */
 const livePackages = [...PLACEMENT.bundles, ...PLACEMENT.checkout.libraries]
 /** Slots an earlier instance may have declared: the current ones and the retired libraries, which are only unlinked. */
@@ -481,7 +507,7 @@ export async function placeBundles(paths, boot, installation, signal, fishballLi
   const sources = linked ? live : await copiedSources(paths, boot, installation, signal, set)
   if (!linked) {
     for (const source of sources) {
-      for (const parent of [PLACEMENT.vendor, PLACEMENT.modules]) {
+      for (const parent of copyParents) {
         await replaceSlot(path.join(paths.profile, parent), source.name, (target) => writePackage(source.root, source.files, source.manifest, target))
       }
     }
@@ -500,8 +526,10 @@ export async function placeBundles(paths, boot, installation, signal, fishballLi
   const unchanged = sameBundles(current, bundles) && Object.keys(declared).length === Object.keys(dependencies).length
     && Object.entries(dependencies).every(([name, spec]) => declared[name] === spec)
   // Commit the live specs before creating external links. A missing slot can be retried;
-  // an undeclared external link cannot pass preflight. Old vendor artifacts remain inert.
+  // an undeclared external link cannot pass preflight. Old vendor artifacts of current members remain inert.
   if (!unchanged) await writeProfileBundles(boot, paths.profile, { ...manifest, dependencies }, bundles)
+  // After the declaration is gone, so an interrupted start never declares a deleted copy.
+  if (!linked) await removeRetiredCopies(paths.profile)
   if (linked) await linkSources(paths.profile, live)
   if (names.some((name) => !placed.has(name))) await writePrivate(recordFile, { format: PLACEMENT.recordFormat, placed: names })
   return liveLinks

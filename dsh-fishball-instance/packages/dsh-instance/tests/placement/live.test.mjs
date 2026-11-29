@@ -4,7 +4,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { caseTest, eachSdk } from '@dsh-instance/test-helpers/cases'
 import { cleanups } from '@dsh-instance/test-helpers/scratch'
-import { AMENITY_PACKAGES, BUNDLES, CHILD, FAKE_REPO, MANIFEST, OVERLAY, RETIRED_BOARD, SET } from './constants.mjs'
+import { AMENITY_PACKAGES, BUNDLES, CHILD, CODE, FAKE_REPO, MANIFEST, OVERLAY, RETIRED_BOARD, RETIRED_COPIES, SET } from './constants.mjs'
 import { childProfile, composeWorld, deleteCopies, fakeFishball, fishballBundles, native, placedCopy, profileBundles, profileManifest, setProfileBundles, tracesOf, writeFile } from './subject.mjs'
 
 const LIVE = Object.freeze({
@@ -77,8 +77,9 @@ function assertDefaultPlacement({ mainHome }) {
 
 /**
  * PLACE-RETIRED: how an earlier instance left fishball-board in the child. Each seed returns the
- * board entries that may remain afterwards: none for the dangling live link (it must go), the
- * pre-existing copies for the vendored board (the requirement only forbids creating new ones).
+ * board entries a live start may leave: none for the dangling live link (it must go), the
+ * pre-existing copies for the vendored board (live mode only forbids creating new ones). A default
+ * (copy) start deletes the copies too, so it leaves none (BOARD_STARTS retiresCopies).
  */
 const BOARD_SEEDS = [
   ['PLACE-RETIRED-01', 'dangling live link', async (world) => {
@@ -91,15 +92,102 @@ const BOARD_SEEDS = [
   }],
   ['PLACE-RETIRED-02', 'vendored copy', async (world) => {
     await world.compose()
-    for (const dir of CHILD.copyDirs) writeFile(path.join(placedCopy(world.mainHome, RETIRED_BOARD.name, dir), MANIFEST), { name: RETIRED_BOARD.name, version: SET.version })
+    for (const dir of CHILD.copyDirs) writeBoardCopy(world.mainHome, dir, RETIRED_BOARD.name)
     declareDependencies(world.mainHome, { [RETIRED_BOARD.name]: CHILD.dependency(RETIRED_BOARD.name) })
     return CHILD.copyDirs.map((dir) => dir + '/' + RETIRED_BOARD.name)
   }],
 ]
-/** The next start's placement mode and what it must place, as before the board was removed. */
+/** The next start's placement mode, what it must place, and whether it deletes the board's copies (R1, R4). */
 const BOARD_STARTS = [
-  ['live start', (world) => world.composeLive(), assertLiveResolution],
-  ['default start', (world) => world.compose(), assertDefaultPlacement],
+  ['live start', (world) => world.composeLive(), assertLiveResolution, false],
+  ['default start', (world) => world.compose(), assertDefaultPlacement, true],
+]
+
+/** A package folder (its manifest and one file) at `at`; name null leaves the manifest out. */
+function writePackageFolder(at, name) {
+  if (name !== null) writeFile(path.join(at, MANIFEST), { name, version: SET.version })
+  writeFile(path.join(at, RETIRED_COPIES.content), '// ' + path.basename(at) + '\n')
+}
+
+/**
+ * A folder named `entry` in one of the profile's copy folders. A board copy or swap leftover holds the
+ * board's own manifest, as placement writes it (what makes it placement-owned); a near miss its own name.
+ */
+const writeBoardCopy = (mainHome, dir, entry, name = boardOwned(entry) ? RETIRED_BOARD.name : entry) => writePackageFolder(placedCopy(mainHome, entry, dir), name)
+
+/** Every file below a folder, relative and sorted: what "untouched" compares. */
+const filesBelow = (at) => fs.readdirSync(at, { recursive: true }).sort()
+
+/** Whether a copy-folder entry is one the copy start owns for the board (R1): the folder or a swap leftover. */
+const boardOwned = (entry) => entry === RETIRED_BOARD.name || RETIRED_COPIES.swapMarks.some((mark) => entry.startsWith(RETIRED_BOARD.name + mark))
+
+/** Every copy-folder entry the board does not own, per folder, and the non-board dependencies: what a start must keep (R2, R3). */
+function otherState(mainHome) {
+  const entries = Object.fromEntries(CHILD.copyDirs.map((dir) => {
+    const at = path.join(childProfile(mainHome), dir)
+    return [dir, fs.existsSync(at) ? fs.readdirSync(at).filter((entry) => !boardOwned(entry)).sort() : []]
+  }))
+  const { [RETIRED_BOARD.name]: board, ...dependencies } = profileManifest(mainHome).dependencies
+  return { entries, dependencies }
+}
+
+/** A folder outside the profile under the temp root, holding a board-named package. */
+function outsideBoard(world) {
+  const target = path.join(world.root, RETIRED_COPIES.outside)
+  writePackageFolder(target, RETIRED_BOARD.name)
+  return target
+}
+
+/** PLACE-RETIRED-04, board slots placement does not own: [part, plant(world, slot) → the folder that must survive]. */
+const FOREIGN_SLOTS = [
+  ['symlink out of the profile', (world, slot) => {
+    const target = outsideBoard(world)
+    fs.symlinkSync(target, slot, 'dir')
+    return target
+  }],
+  ['folder without package.json', (world, slot) => (writePackageFolder(slot, null), slot)],
+  ['folder of another package', (world, slot) => (writePackageFolder(slot, LIVE.unrelated), slot)],
+]
+
+/** The profile's vendor/ folder, removed with a guard: the copy folder directly inside the child profile. */
+function removeVendor(mainHome) {
+  const vendor = path.join(childProfile(mainHome), VENDOR)
+  if (path.dirname(vendor) !== childProfile(mainHome)) throw new Error('unexpected vendor folder ' + vendor)
+  fs.rmSync(vendor, { recursive: true, force: true })
+  return vendor
+}
+
+/**
+ * PLACE-RETIRED-05, vendor/ states: [part, prepare(world) → { kept, link } (the folder that must
+ * survive and the link that must stay, or nulls), the refusal code, or null when the start succeeds].
+ * A linked vendor/ is refused by copy placement's existing safety rule (lead's decision, 2026-11-30).
+ */
+const VENDOR_STATES = [
+  ['missing', ({ mainHome }) => (removeVendor(mainHome), { kept: null, link: null }), null],
+  ['a symlink to a folder with a board copy', (world) => {
+    const kept = path.join(world.root, RETIRED_COPIES.outsideVendor)
+    writePackageFolder(path.join(kept, RETIRED_BOARD.name), RETIRED_BOARD.name)
+    const link = removeVendor(world.mainHome)
+    fs.symlinkSync(kept, link, 'dir')
+    return { kept, link }
+  }, CODE.unsafeDirectory],
+]
+
+const nearMissCopies = (mainHome) => CHILD.copyDirs.flatMap((dir) => RETIRED_COPIES.nearMisses.map((entry) => path.join(placedCopy(mainHome, entry, dir), RETIRED_COPIES.content)))
+const allLeftovers = (dir) => RETIRED_COPIES.leftovers.map((entry) => [dir, entry])
+
+/**
+ * PLACE-RETIRED-03 decision table, the board's on-disk state before a copy start: [part, copy-folder
+ * entries ([folder, entry]), whether the profile declares it]. Absent and one-copy rows are R2's boundaries.
+ */
+const COPY_STATES = [
+  ['absent', [], false],
+  ['vendor copy only', [[VENDOR, RETIRED_BOARD.name]], true],
+  ['node_modules copy only', [[MODULES, RETIRED_BOARD.name]], true],
+  ['both copies, declared', CHILD.copyDirs.map((dir) => [dir, RETIRED_BOARD.name]), true],
+  ['both copies, undeclared', CHILD.copyDirs.map((dir) => [dir, RETIRED_BOARD.name]), false],
+  ['swap leftovers only', CHILD.copyDirs.flatMap(allLeftovers), false],
+  ['both copies and swap leftovers', CHILD.copyDirs.flatMap((dir) => [[dir, RETIRED_BOARD.name], ...allLeftovers(dir)]), true],
 ]
 
 /** An unrelated plugin the owner installed in the child (a registry spec with its installed folder). */
@@ -188,7 +276,7 @@ eachSdk((sdk) => {
   })
 
   for (const [id, seedTitle, seed] of BOARD_SEEDS) {
-    for (const [startTitle, start, assertPlaced] of BOARD_STARTS) {
+    for (const [startTitle, start, assertPlaced, retiresCopies] of BOARD_STARTS) {
       caseTest(sdk, id, startTitle, 'ST placed → ' + seedTitle + ' of the removed fishball-board declared → start → restart; EP ' + startTitle + ': both starts succeed, drop the board and place the current set', async (t) => {
         const world = await liveWorld(t, sdk)
         const leftovers = await seed(world)
@@ -198,12 +286,68 @@ eachSdk((sdk) => {
           assertPlaced(world)
           assert.deepEqual(fishballBundles(world.mainHome), BUNDLES, round)
           const traces = tracesOf(world.mainHome, RETIRED_BOARD.name)
-          assert.deepEqual(traces.filter((trace) => !leftovers.includes(trace)), [], round + ': fishball-board traces')
+          const allowed = retiresCopies ? [] : leftovers
+          assert.deepEqual(traces.filter((trace) => !allowed.includes(trace)), [], round + ': fishball-board traces')
           assert.equal(profileManifest(world.mainHome).dependencies[LIVE.unrelated], SET.version, round + ': unrelated dependency kept')
           assert.ok(fs.existsSync(path.join(placedCopy(world.mainHome, LIVE.unrelated, MODULES), MANIFEST)), round + ': unrelated package kept')
         }
       })
     }
+  }
+
+  for (const [part, entries, declared] of COPY_STATES) {
+    caseTest(sdk, 'PLACE-RETIRED-03', part, 'DT board copy state × near misses → copy start → restart: deletes every board-owned copy and leftover, keeps everything else', async (t) => {
+      const world = await liveWorld(t, sdk)
+      await world.compose()
+      declareUnrelated(world.mainHome)
+      for (const dir of CHILD.copyDirs) for (const entry of RETIRED_COPIES.nearMisses) writeBoardCopy(world.mainHome, dir, entry)
+      for (const [dir, entry] of entries) writeBoardCopy(world.mainHome, dir, entry)
+      if (declared) declareDependencies(world.mainHome, { [RETIRED_BOARD.name]: CHILD.dependency(RETIRED_BOARD.name) })
+      const kept = otherState(world.mainHome)
+      for (const round of ['start', 'restart']) {
+        await world.compose()
+        assertDefaultPlacement(world)
+        assert.deepEqual(fishballBundles(world.mainHome), BUNDLES, round)
+        assert.deepEqual(otherState(world.mainHome), kept, round + ': other packages and dependencies unchanged')
+        for (const file of nearMissCopies(world.mainHome)) assert.ok(fs.existsSync(file), round + ': near miss kept ' + file)
+        const nearMissTraces = CHILD.copyDirs.flatMap((dir) => RETIRED_COPIES.nearMisses.map((entry) => dir + '/' + entry))
+        assert.deepEqual(tracesOf(world.mainHome, RETIRED_BOARD.name).filter((trace) => !nearMissTraces.includes(trace)), [], round + ': fishball-board traces')
+      }
+    })
+  }
+
+  for (const dir of CHILD.copyDirs) {
+    for (const [part, plant] of FOREIGN_SLOTS) {
+      caseTest(sdk, 'PLACE-RETIRED-04', dir + ' ' + part, 'EP a board slot placement does not own → copy start: it is left untouched (a link is not followed, its target keeps its contents)', async (t) => {
+        const world = await liveWorld(t, sdk)
+        await world.compose()
+        const kept = plant(world, placedCopy(world.mainHome, RETIRED_BOARD.name, dir))
+        const before = filesBelow(kept)
+        // Only that nothing is deleted is required here; whether the start accepts the foreign slot is not.
+        await Promise.allSettled([world.compose()])
+        assert.ok(fs.lstatSync(kept).isDirectory(), 'the foreign folder is still a real folder')
+        assert.deepEqual(filesBelow(kept), before, 'the foreign folder keeps every entry')
+      })
+    }
+  }
+
+  for (const [part, prepare, refusal] of VENDOR_STATES) {
+    caseTest(sdk, 'PLACE-RETIRED-05', part, 'BV vendor/ ' + part + ' with a node_modules board copy → copy start: ' + (refusal ?? 'succeeds and places the set') + '; nothing through a link is deleted', async (t) => {
+      const world = await liveWorld(t, sdk)
+      await world.compose()
+      writeBoardCopy(world.mainHome, MODULES, RETIRED_BOARD.name)
+      const { kept, link } = prepare(world)
+      const before = kept && filesBelow(kept)
+      if (refusal) {
+        await assert.rejects(world.compose(), { code: refusal })
+      } else {
+        await world.compose()
+        assert.deepEqual(fishballBundles(world.mainHome), BUNDLES)
+        assert.equal(fs.lstatSync(placedCopy(world.mainHome, RETIRED_BOARD.name, MODULES), { throwIfNoEntry: false }), undefined, 'the node_modules board copy is deleted')
+      }
+      if (kept) assert.deepEqual(filesBelow(kept), before, 'the folder vendor/ links to keeps every entry')
+      if (link) assert.equal(fs.readlinkSync(link), kept, 'the vendor/ link is still there')
+    })
   }
 
   for (const [part, invalidRepo, diagnostic] of INVALID_REPOS) {

@@ -266,7 +266,8 @@ export const PLACEMENT = Object.freeze({
      * child an earlier instance set up may still declare one, as a live link into a checkout that no
      * longer has it or as a vendored copy. Placement recognises such a declaration, unlinks its live
      * slot and drops it, so the start's preflight never meets the dangling link (a placed library is
-     * otherwise never removed). Nothing is placed for these names any more.
+     * otherwise never removed). A copy start also deletes its copies under `vendor/` and
+     * `node_modules/` (placement.js removeRetiredCopies). Nothing is placed for these names any more.
      */
     retiredLibraries: Object.freeze([
       Object.freeze({ name: 'fishball-board', directory: 'fishball-board', monorepoDirectory: `${AMENITIES_COMPONENT}/board` }),
