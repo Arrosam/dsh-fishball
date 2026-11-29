@@ -111,8 +111,11 @@ export interface TargetRecord {
  * - `removable` / `urlEditable`: `false` for the parent (PLAN-MULTI §3.3), `true` otherwise;
  * - `runningSessions` (additive, the sidebar's nested list): the sessions this Fishball manages on
  *   this target (K1 `sessions_list`: its managed root sessions, started or handed over) that are
- *   running, in the connector's order. Read on each `connected` and after a polled `state`,
- *   `turn-finished`, `handover`, `takeback` or `retirement` event, never polled on a timer.
+ *   in progress, in the connector's order: the root's turn or any direct subagent running
+ *   (`running` or `runningSubagents` > 0, as DSH's sidebar spinner). Read on each `connected`,
+ *   after a polled `state`, `turn-finished`, `handover`, `takeback` or `retirement` event,
+ *   after Fishball's own session tool calls, and every `TARGET_SESSIONS.watchIntervalMs` while a
+ *   Fishball page watches (DESIGN.md §35).
  *   `null` (unknown) while not connected and before the first answer on the current connection; a
  *   failed read keeps the last list. `title` is untrusted remote text (as `name`, D06), `''` when
  *   the connector sent none.

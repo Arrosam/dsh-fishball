@@ -459,6 +459,8 @@ export function createSessionPort(ctx, options) {
         // session still exists and is described without a title; only DSH's own not-found means
         // there is no such session.
         if (await isSessionGone(ctx, sessionId)) return undefined
+        // Without the projection the subagent catalog is unknown too, so `runningSubagents` reads
+        // 0 for such a session: a reader then shows it busy only while its own turn runs.
         projection = { values: {} }
       }
       if (projection === null || projection === undefined) return undefined

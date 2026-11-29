@@ -507,7 +507,7 @@ globalThis.__ModuleLoader__?.load({
        * idle (dsh-client-ui-workspace Rows.tsx `showStatus`); in every other state (running,
        * subagents running, a pending interaction, a finished turn not yet viewed) its own dot takes
        * the cell. The trailing seat draws the mark exactly while this seat is not mounted, so a
-       * managed row always shows one fish without restating DSH's status rule here (the user's bug
+       * managed row always shows one fish wherever DSH's dot sits (whether it flips is `spinsIn`'s; the user's bug
        * of 2026-11-21: a managed session whose own turn had ended while its subagents still ran
        * showed DSH's subagent dot and no fish, because the trailing mark waited for `running`).
        */
