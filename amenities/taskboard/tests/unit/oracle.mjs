@@ -3,7 +3,7 @@
  * 4-6 and the precedence paragraph, as the user decided on 2026-11-30) only; never from the implementation.
  */
 import assert from 'node:assert/strict'
-import { CODE, OPEN, SESSION_STATE, STATUS, TABLE, TASK_ID, sessionsOf, taskOf } from './constants.mjs'
+import { CODE, HINT, OPEN, SESSION_STATE, STATUS, TABLE, TASK_ID, sessionsOf, taskOf } from './constants.mjs'
 
 const has = (states, state) => states.includes(state)
 export const sorted = (list) => [...list].sort()
@@ -53,6 +53,7 @@ export function assertTransition(rules, from, to, states) {
   assert.ok(!out.allowed.includes(STATUS.inProgress), 'allowed never lists in_progress')
   assert.equal(typeof out.hint, 'string')
   assert.ok(out.hint.trim().length > 0, 'a recovery hint')
+  if (code === CODE.startViaAttach) assert.ok(out.hint.startsWith(HINT.startViaAttach), 'the START_VIA_ATTACH hint begins "' + HINT.startViaAttach + '": ' + json(out.hint))
   const locking = LOCKING_STATE[code]
   if (locking === undefined) return
   const pair = (s) => json([s.bindingId, s.sessionId])

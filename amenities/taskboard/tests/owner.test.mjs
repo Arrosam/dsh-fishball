@@ -378,6 +378,9 @@ function assertReopenWake(text, task, instruction) {
   assert.ok(text.includes(JSON.stringify(task.title)), 'the title JSON-quoted: ' + text)
   assert.ok(text.includes(OWNER.wakeProgress(task.progress)), 'the "' + OWNER.wakeProgress(task.progress) + '" status part: ' + text)
   assert.ok(text.includes(WAKE_TEXT.todo), 'the todo instruction: ' + text)
+  // The user's table of 2026-11-30 (later revision): the reopen wake's todo text ends "You may also mark it dropped."
+  assert.ok(text.includes(OWNER.reopenWakeEnd), 'the reopen wake says "' + OWNER.reopenWakeEnd + '": ' + text)
+  assert.ok(!text.includes(OWNER.oldReopenWakeEnd), 'no longer "' + OWNER.oldReopenWakeEnd + '": ' + text)
   if (instruction === undefined) return
   const quoted = JSON.stringify(instruction)
   const lines = text.split('\n').filter((l) => l.includes(quoted))
@@ -447,7 +450,8 @@ for (const [label, gate, reason] of [['daily maximum 1 used', { maxWakesPerDay: 
     await tb.quiet()
     await tb.ok(TOOL.routine, { taskId: id, ...gate, unlimited: true })
     assert.equal((await tb.task(id)).wake?.reason, reason, 'precondition: the routine holds the task')
-    await tb.ok(TOOL.update, { id, status: STATUS.blocked })
+    // todo → dropped → done by hand (no manual todo → blocked since the user's table of 2026-11-30, later revision).
+    await tb.ok(TOOL.update, { id, status: STATUS.dropped })
     await tb.ok(TOOL.update, { id, status: STATUS.done })
     await tb.quiet()
     const used = (await tb.task(id)).routine?.today?.used
@@ -502,10 +506,11 @@ row(world, 'TBO-ST-13', 'one wake per episode', 'the reopen wake is one wake: wi
 })
 
 // ================================================================= A 2: the withdrawn owner writes
-row(world, 'TBO-EP-21', 'POST board', 'the withdrawn whole-board save (a legal todo → blocked) answers non-2xx and changes nothing', async (tb) => {
+// Updated: the legal change is todo → dropped (todo → blocked is no longer a manual move, the user's table of 2026-11-30).
+row(world, 'TBO-EP-21', 'POST board', 'the withdrawn whole-board save (a legal todo → dropped) answers non-2xx and changes nothing', async (tb) => {
   const id = await tb.addOne(FIXTURE.title('save withdrawn'))
   const before = await tb.read()
-  const { response } = await tb.save((body) => ({ ...body, tasks: body.tasks.map((t) => (t.id === id ? { ...t, status: STATUS.blocked } : t)) }))
+  const { response } = await tb.save((body) => ({ ...body, tasks: body.tasks.map((t) => (t.id === id ? { ...t, status: STATUS.dropped } : t)) }))
   assert.ok(!ROUTE.success(response.status), 'not a save: ' + response.status + ' ' + response.text)
   await unchanged(tb, before, id)
 })

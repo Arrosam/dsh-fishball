@@ -38,9 +38,13 @@ for (const from of STATUSES) {
 // ST: one task's path through the rules (C §3.1 rules 1-5, the 2026-11-30 table): todo → (attach, host)
 // in_progress → running locks it → stopped, leave to awaiting_review → done ⇄ dropped; a closed task never goes
 // back to an open status by hand (only the owner's Reopen does), never in_progress by hand.
-caseTest('RL-ST-01', 'path', 'a task path: manual start refused, running lock, leave when stopped, done ⇄ dropped, no manual way back to open', () => {
+caseTest('RL-ST-01', 'path', 'a task path: manual start refused, todo → blocked refused (allowed [dropped]), running lock, leave when stopped, done ⇄ dropped, no manual way back to open', () => {
   const step = (from, to, states) => rules.transitionRefusal({ task: taskOf(from), to, sessions: sessionsOf(states) })
   assert.equal(step(STATUS.todo, STATUS.inProgress, [])?.code, CODE.startViaAttach)
+  // The user's table of 2026-11-30 (later revision): todo leaves by hand only to dropped.
+  const toBlocked = step(STATUS.todo, STATUS.blocked, [])
+  assert.deepEqual([toBlocked?.code, toBlocked?.allowed], [CODE.notAllowed, [STATUS.dropped]], 'no manual todo → blocked: ' + json(toBlocked))
+  assert.equal(step(STATUS.todo, STATUS.dropped, []), undefined)
   assert.equal(rules.forcedInProgress(taskOf(STATUS.todo), sessionsOf([SESSION_STATE.running])), true)
   assert.equal(step(STATUS.inProgress, STATUS.done, [SESSION_STATE.running])?.code, CODE.stillRunning)
   assert.equal(step(STATUS.inProgress, STATUS.awaitingReview, [SESSION_STATE.idle]), undefined)

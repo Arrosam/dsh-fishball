@@ -162,7 +162,8 @@ row(world, 'TBW-ST-04', 'subagents end', 'a todo task (attached, done, reopened 
 for (const status of [STATUS.blocked, STATUS.awaitingReview, STATUS.done, STATUS.dropped]) {
   row(world, 'TBW-EP-03', status, 'a ' + status + ' task never wakes at a manager stop', async (tb) => {
     const id = await tb.addOne(FIXTURE.title(status))
-    if (status === STATUS.blocked || status === STATUS.dropped) await tb.ok(TOOL.update, { id, status })
+    // No manual todo → blocked (the user's table of 2026-11-30, later revision): blocked comes from in_progress.
+    if (status === STATUS.dropped) await tb.ok(TOOL.update, { id, status })
     else {
       await tb.attach(id, await worker(tb), TARGET.a.targetId)
       await tb.ok(TOOL.update, { id, status })

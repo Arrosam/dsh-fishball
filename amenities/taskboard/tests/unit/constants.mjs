@@ -28,16 +28,19 @@ export const CODE = Object.freeze({
 
 /**
  * The user's status table (2026-11-30, C §3.1): exactly the manual targets of each status (Fishball's
- * taskboard_update) when no lock applies; in_progress is never a manual target (rule 2).
+ * taskboard_update) when no lock applies; in_progress is never a manual target (rule 2). Updated by the user's
+ * table of 2026-11-30 (later revision): todo leaves by hand only to dropped (no manual todo → blocked).
  */
 export const TABLE = Object.freeze({
-  [STATUS.todo]: Object.freeze([STATUS.blocked, STATUS.dropped]),
+  [STATUS.todo]: Object.freeze([STATUS.dropped]),
   [STATUS.inProgress]: Object.freeze([STATUS.blocked, STATUS.awaitingReview, STATUS.done, STATUS.dropped]),
   [STATUS.blocked]: Object.freeze([STATUS.awaitingReview, STATUS.done, STATUS.dropped]),
   [STATUS.awaitingReview]: Object.freeze([STATUS.done, STATUS.dropped]),
   [STATUS.done]: Object.freeze([STATUS.dropped]),
   [STATUS.dropped]: Object.freeze([STATUS.done]),
 })
+/** The user's table (2026-11-30, later revision): the start of the START_VIA_ATTACH refusal's hint. */
+export const HINT = Object.freeze({ startViaAttach: 'From todo you may only set dropped.' })
 /** C §3.1 (2026-11-30): open statuses carry the session locks; closed ones (done, dropped) have none. */
 export const OPEN = Object.freeze([STATUS.todo, STATUS.inProgress, STATUS.blocked, STATUS.awaitingReview])
 

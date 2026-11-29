@@ -24,12 +24,13 @@ export const ACTIONABLE_STATUSES = Object.freeze([STATUS.todo, STATUS.inProgress
 /**
  * The manual status table (the user, 2026-11-30): where Fishball may move a task by hand; nothing
  * else is allowed. Any status may become dropped; any but todo may become done; only in_progress and
- * blocked may become awaiting_review; only todo and in_progress may become blocked. in_progress is
+ * blocked may become awaiting_review; only in_progress may become blocked (todo leaves only to
+ * dropped by hand; the host starts it or blocks it for a wait). in_progress is
  * never set by hand: the host enters it (attach to a todo task, a running attached session, a wait's
  * end; rules.js). The owner's Reopen of a done or dropped task to todo is the owner's own write (owner.js).
  */
 export const MANUAL_TARGETS = Object.freeze({
-  [STATUS.todo]: Object.freeze([STATUS.blocked, STATUS.dropped]),
+  [STATUS.todo]: Object.freeze([STATUS.dropped]),
   [STATUS.inProgress]: Object.freeze([STATUS.blocked, STATUS.awaitingReview, STATUS.done, STATUS.dropped]),
   [STATUS.blocked]: Object.freeze([STATUS.awaitingReview, STATUS.done, STATUS.dropped]),
   [STATUS.awaitingReview]: Object.freeze([STATUS.done, STATUS.dropped]),
@@ -70,7 +71,7 @@ export const TEXT = Object.freeze({
   reviewField: (name, from, to) => name + ' ' + from + ' → ' + to,
 })
 
-/** MANUAL_TARGETS in words ("todo → blocked or dropped; …"), so the hint and the tool text never drift from it. */
+/** MANUAL_TARGETS in words ("todo → dropped; …"), so the hint and the tool text never drift from it. */
 export const MANUAL_TABLE_TEXT = Object.entries(MANUAL_TARGETS)
   .map(([from, targets]) => from + TEXT.arrow + [targets.slice(0, -1).join(', '), targets.at(-1)].filter(Boolean).join(' or ')).join('; ')
 
@@ -86,7 +87,7 @@ export const TRANSITION_CODE = Object.freeze({
 })
 /** The recovery line each transition refusal carries. */
 export const TRANSITION_HINT = Object.freeze({
-  [TRANSITION_CODE.startViaAttach]: 'From todo you may set blocked or dropped. Use taskboard_attach on this task to start it; the host moves it to in_progress.',
+  [TRANSITION_CODE.startViaAttach]: 'From todo you may only set dropped. Use taskboard_attach on this task to start it; the host moves it to in_progress.',
   [TRANSITION_CODE.inProgressViaRunning]: 'Nobody sets in_progress by hand: attach a session to this task and make it run (or prompt an attached one); a running attached session moves an open task to in_progress. A done or dropped task is never moved by its sessions; only the owner can reopen it (to todo).',
   [TRANSITION_CODE.stillRunning]: 'An attached session is still running, which keeps this task in_progress. Stop those sessions first (or wait until they finish), then change the status.',
   [TRANSITION_CODE.waitingForOwner]: 'An attached session is waiting for the owner (a question, plan review or permission), which keeps this task blocked. Once the owner answers, the task returns to in_progress by itself; then change the status if needed.',

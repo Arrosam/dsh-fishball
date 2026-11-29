@@ -130,7 +130,7 @@ has no session that should change it; the owner's Drop closes every attachment a
 
 | From | By hand (Fishball's `taskboard_update`) | By the owner (board) | By the host |
 |---|---|---|---|
-| `todo` | `blocked`, `dropped` | Drop → `dropped` | → `in_progress` (attach, or a running session); → `blocked` (a waiting session) |
+| `todo` | `dropped` | Drop → `dropped` | → `in_progress` (attach, or a running session); → `blocked` (a waiting session) |
 | `in_progress` | `blocked`, `awaiting_review`, `done`, `dropped` (rule 4) | Drop → `dropped` | → `blocked` (a waiting session, or routine expiry) |
 | `blocked` | `awaiting_review`, `done`, `dropped` | Drop → `dropped` | → `in_progress` (a running session, or the end of a wait); a waiting session sets reason `waiting_for_owner` |
 | `awaiting_review` | `done`, `dropped` | Drop → `dropped` | → `in_progress` (a running session: rework); → `blocked` (a waiting session) |
@@ -138,8 +138,8 @@ has no session that should change it; the owner's Drop closes every attachment a
 | `dropped` | `done` | Reopen → `todo` (instruction required) | none |
 
 Nothing else is allowed. In words: any status may become `dropped`; any but `todo` may become
-`done`; only `in_progress` and `blocked` may become `awaiting_review`; only `todo` and
-`in_progress` may become `blocked` by hand; `in_progress` is never set by hand.
+`done`; only `in_progress` and `blocked` may become `awaiting_review`; only
+`in_progress` may become `blocked` by hand (`todo` leaves by hand only to `dropped`); `in_progress` is never set by hand.
 
 0. **Waiting forces `blocked`.** While any attached session is `waiting`, each open task it is
    attached to becomes `blocked` with `blockedReason: 'waiting_for_owner'` (an earlier block

@@ -54,15 +54,19 @@ export const WAITING = Object.freeze({
 /**
  * The user's status table of 2026-11-30 (C §3.1): Fishball's manual targets per status when no lock applies, the
  * open statuses (which carry the session locks and the host's moves) and the closed ones (never moved by sessions).
+ * Updated by the user's table of 2026-11-30 (later revision): todo leaves by hand only to dropped (no todo → blocked);
+ * the host's moves (a waiting session blocks a todo task, attach / running start it) are unchanged.
  */
 export const TABLE = Object.freeze({
-  todo: Object.freeze(['blocked', 'dropped']),
+  todo: Object.freeze(['dropped']),
   in_progress: Object.freeze(['blocked', 'awaiting_review', 'done', 'dropped']),
   blocked: Object.freeze(['awaiting_review', 'done', 'dropped']),
   awaiting_review: Object.freeze(['done', 'dropped']),
   done: Object.freeze(['dropped']),
   dropped: Object.freeze(['done']),
 })
+/** The user's table (2026-11-30, later revision): the START_VIA_ATTACH hint's start. */
+export const HINT = Object.freeze({ startViaAttach: 'From todo you may only set dropped.' })
 export const OPEN_STATUSES = Object.freeze(['todo', 'in_progress', 'blocked', 'awaiting_review'])
 export const CLOSED_STATUSES = Object.freeze(['done', 'dropped'])
 /** C §6 (the user, 2026-11-30): the expiry notice's line for a status change, and for a status kept. */
@@ -240,6 +244,8 @@ export const OWNER = Object.freeze({
   reopenedLine: (instruction) => 'reopened by the owner: ' + instruction,
   field: Object.freeze({ taskId: 'taskId', expectedVersion: 'expectedVersion', instruction: 'instruction' }),
   wakeProgress: (progress) => '(todo, ' + progress + '%)',
+  /** The user's table (2026-11-30, later revision): the reopen wake's todo text ends so (was "blocked or dropped"). */
+  reopenWakeEnd: 'You may also mark it dropped.', oldReopenWakeEnd: 'blocked or dropped',
   guideSection: 'fishball-taskboard',
   guide: Object.freeze([
     ['names taskboard_read', /taskboard_read/],

@@ -20,15 +20,15 @@ export const ask = (tb, s, extra = {}) => setWorker(tb, s, { running: false, pen
 /** The wait ends: pendingInteraction false with the given running flag. */
 export const answered = (tb, s, running = false) => setWorker(tb, s, { running, pendingInteraction: false })
 
-/** A task at `status` with one idle attached session on target a (todo: attach, done, the owner's Reopen); answers {id, s, bindingId}. */
+/** A task at `status` with one idle attached session on target a (todo: attach, done, the owner's Reopen; others: attach, then by hand from in_progress); answers {id, s, bindingId}. */
 export async function taskAt(tb, status, label = status) {
   const id = await tb.addOne(FIXTURE.title('wait ' + label))
   const s = await worker(tb, { pendingInteraction: false })
-  if (status === STATUS.blocked) await tb.ok(TOOL.update, { id, status: STATUS.blocked })
   const { bindingId } = await tb.attach(id, s, TARGET.a.targetId)
   // 2026-11-30 table: todo is reached again only by the owner's Reopen, which keeps the binding.
   if (status === STATUS.todo) await backToTodo(tb, id)
-  if ([STATUS.awaitingReview, STATUS.done, STATUS.dropped].includes(status)) await tb.ok(TOOL.update, { id, status })
+  // Blocked by hand from in_progress (no manual todo → blocked since the 2026-11-30 table, later revision).
+  if ([STATUS.blocked, STATUS.awaitingReview, STATUS.done, STATUS.dropped].includes(status)) await tb.ok(TOOL.update, { id, status })
   const t = await tb.task(id)
   assert.equal(t.status, status, 'precondition: the task is ' + status + ': ' + json(t))
   return { id, s, bindingId }

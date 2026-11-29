@@ -40,21 +40,26 @@ export async function unchanged(tb, before, id) {
   }
 }
 
-/** A task taken to a closed status without sessions: todo → blocked → done | dropped (C §3.1 rules 5, 6). */
+/**
+ * A task taken to a closed status without sessions by legal manual moves: todo → dropped (→ done) (C §3.1 rules 5, 6;
+ * updated for the user's table of 2026-11-30, later revision: todo leaves by hand only to dropped).
+ */
 export async function closedTask(tb, label, status, { progress } = {}) {
   const id = await tb.addOne(FIXTURE.title(label))
   if (progress !== undefined) await tb.ok(TOOL.update, { id, progress })
-  await tb.ok(TOOL.update, { id, status: STATUS.blocked })
-  await tb.ok(TOOL.update, { id, status })
+  await tb.ok(TOOL.update, { id, status: STATUS.dropped })
+  if (status !== STATUS.dropped) await tb.ok(TOOL.update, { id, status })
   return id
 }
-/** An open task of `status` (todo / blocked / awaiting_review need no session; in_progress gets an idle one). */
+/**
+ * An open task of `status`: todo needs no session; the others get an idle attached session (attach → in_progress),
+ * then blocked / awaiting_review by hand from in_progress (no manual todo → blocked since the 2026-11-30 table).
+ */
 export async function openTask(tb, label, status) {
   const id = await tb.addOne(FIXTURE.title(label))
   if (status === STATUS.todo) return id
-  if (status === STATUS.blocked) { await tb.ok(TOOL.update, { id, status }); return id }
   await tb.attach(id, await worker(tb), TARGET.a.targetId)
-  if (status === STATUS.awaitingReview) await tb.ok(TOOL.update, { id, status })
+  if (status !== STATUS.inProgress) await tb.ok(TOOL.update, { id, status })
   return id
 }
 
