@@ -19,6 +19,10 @@ stands in for `fishballInstance` (manager, notify, page topics, question cards) 
 Each entry file boots **one** world ([world.mjs](world.mjs) `sharedWorld`) and every case uses its own new
 session, so the cases are independent. Restart rows use `scenario` (one home, several boots).
 
+The scripted model declares no reasoning efforts, so ext.mjs `judgeModel` registers scripted judge models with
+DSH's `LlmResolvedModelInfo.reasoning` (on prepareCall and resolveModel), and a judge step may stream a reasoning
+block, pad its visible answer to an exact byte count, report an outputTokens, or finish max-tokens.
+
 In this world `bash` has no sandbox backend, so the "successful non-board tool call" of the progress rule is
 the `write` tool.
 
@@ -61,7 +65,10 @@ the `write` tool.
 | TB-J-EP-05 (11) | EP | judge/settings: 8 malformed bodies → 400 unchanged; 3 valid |
 | TB-J-DT-03 (49) | DT | every response deviation of SPEC 7, and two rows sharing one quote → rejected whole: no write, no wake, one call, invalid-output, no stall count |
 | TB-J-BVA-01 (2) | BVA | 20 patch rows (each its own quote) accepted, 21 rejected |
-| TB-J-DT-05 (23) | DT | a quote supports its row: status cues (todo/blocked/done, implicit or named in_progress, 中文 cues), another status's cue, negation, condition; N% vs decimals and longer numbers; 「仍阻塞，进度 10%」; done/100 rows still append their note |
+| TB-J-DT-05 (33) | DT | a quote supports its row (an in_progress cue beside a done or blocked cue does not reject that status; done beside blocked does): status cues (todo/blocked/done, implicit or named in_progress, 中文 cues), another status's cue, negation, condition; N% vs decimals and longer numbers; 「仍阻塞，进度 10%」; done/100 rows still append their note |
+| TB-J-CAP-DT-01 (4) | DT | the judge model offers 'off' → reasoning off + maxTokens 1024; no reasoning info / efforts without off (with and without a default) → maxTokens 4096, never off |
+| TB-J-CAP-BVA-01 (4), BVA-02, BVA-03 (4) | BVA | visible answer 1024×128 bytes accepted, +1 rejected (both partitions); a 2048-token reasoning block accepted; reported outputTokens at the request's cap accepted, +1 rejected (1024 and 4096) |
+| TB-J-CAP-EP-01 | EP | a max-tokens finish rejects whole, last.field `finish:max-tokens` |
 | TB-J-UC-01 (2), TB-J-UC-02 (3), TB-J-UC-03 (2) | UC | stop + patch; stop wait-human latches; continue wakes with sentence + newline + id (both sentences); judge done/100 → review proposedBy judge |
 | TB-J-DT-04 (11) | DT | progress: actionable at start × committed forward move (tool or patch) × successful non-board tool; title/note, review, new task, blocked, back to high-water, decrease → no reset |
 | TB-J-ST-01 (2) | ST | stall 1, 2, pause stall at 3 even on continue, no wake; rejected/skipped neither count nor reset |

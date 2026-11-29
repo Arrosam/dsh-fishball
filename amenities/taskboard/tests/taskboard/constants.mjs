@@ -256,6 +256,8 @@ export const EXT = Object.freeze({
   goalThen: Object.freeze({ keep: 'keep', pause: 'pause', complete: 'complete', block: 'block' }),
   blockReason: Object.freeze({ code: 'fbtest-blocked', message: 'fbtest: blocked by the test' }),
   frameUrl: 'http://127.0.0.1/api/fishball/page/events',
+  /** A scripted judge reasoning block: its stream index (apart from the text's) and its filler. */
+  reasoningIndex: 99, reasoningBlock: 'reasoning', reasoningFill: 'r', padChar: ' ', usage: 'usage',
 })
 
 /** The fake Fishball core (fake-core.mjs): CORE's service name, apiVersion and topic. */
@@ -304,6 +306,32 @@ export const ENCODED = Object.freeze({
   number: JSON.stringify(5),
   notJson: '[{"title": fbtest not json',
   empty: '',
+})
+
+/**
+ * The judge output cap (the user's decision, 2026-11-29, relayed by the lead). A judge model that
+ * offers the reasoning effort 'off' is asked for reasoning off and maxTokens 1024; one that offers no
+ * 'off' is asked for maxTokens 4096 (reasoning headroom) and not for reasoning off. Either way the
+ * visible answer (text blocks) is bounded by 1024 tokens' worth of bytes, 128 bytes a token; reported
+ * outputTokens above the request's own cap rejects invalid-output; a max-tokens finish rejects whole
+ * with last.field 'finish:max-tokens'.
+ */
+export const JUDGE_CAP = Object.freeze({
+  visibleTokens: 1024,
+  headroomTokens: 4096,
+  bytesPerToken: 128,
+  visibleBytes: 1024 * 128,
+  off: 'off',
+  maxTokensField: 'finish:max-tokens',
+})
+/** Scripted judge models, one per reasoning partition (test data; DSH's LlmModelReasoningInfo shape). */
+export const JUDGE_MODELS = Object.freeze({
+  offered: Object.freeze({ id: 'fbtest-judge-offers-off', reasoning: Object.freeze({ efforts: Object.freeze([{ id: 'off', name: 'Off' }, { id: 'high', name: 'High' }]) }) }),
+  noReasoning: Object.freeze({ id: 'fbtest-judge-no-reasoning', reasoning: null }),
+  noOff: Object.freeze({ id: 'fbtest-judge-no-off', reasoning: Object.freeze({ efforts: Object.freeze([{ id: 'low', name: 'Low' }, { id: 'high', name: 'High' }]) }) }),
+  noOffDefault: Object.freeze({ id: 'fbtest-judge-no-off-default', reasoning: Object.freeze({ efforts: Object.freeze([{ id: 'low', name: 'Low' }, { id: 'high', name: 'High' }]), defaultEffort: 'high' }) }),
+  /** The scripted model's context window for these models (test data, large enough for any judge input). */
+  window: 128000,
 })
 
 /** Harness waits only; never a product oracle. */

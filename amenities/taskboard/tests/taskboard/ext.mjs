@@ -10,7 +10,9 @@
  * renders one response from that input (ext.mjs `render`). An unplanned call answers a valid
  * stop / no-action with an empty patch.
  */
-import { FakeAdapter } from 'fishball-test-helpers/fake-llm'
+import { FAKE, FakeAdapter } from 'fishball-test-helpers/fake-llm'
+
+const FAKE_PROVIDER = () => FAKE.provider
 import { importRuntime } from 'fishball-test-helpers/runtime'
 import { EXT } from './constants.mjs'
 
@@ -42,6 +44,16 @@ function substituteRaw(text, input, json) {
 }
 
 /**
+ * The text padded with insignificant JSON whitespace right after its opening brace to exactly `bytes`
+ * UTF-8 bytes (unchanged when `bytes` is undefined or the text is already that long).
+ */
+function padded(text, bytes) {
+  const size = Buffer.byteLength(text)
+  if (bytes === undefined || bytes <= size) return text
+  return text.slice(0, 1) + EXT.padChar.repeat(bytes - size) + text.slice(1)
+}
+
+/**
  * One judge response text: `step.value` (template) over a valid stop, `step.omit` keys removed,
  * then `step.raw` (a raw template, {{json}} = that object) or `step.before` + JSON + `step.after`.
  */
@@ -63,22 +75,54 @@ export const ops = ({ ctx, model, world }) => {
       const user = textOf((options.messages ?? []).filter((m) => m.role === EXT.userRole).at(-1)?.content)
       let input = null
       try { input = JSON.parse(user) } catch { /* recorded raw */ }
-      model.judge.calls.push({ input, raw: input === null ? user.slice(0, EXT.rawChars) : null, model: options.model ?? null, provider: options.provider ?? null, tools: (options.tools ?? []).length, maxTokens: options.maxTokens ?? null, at: Date.now() })
+      model.judge.calls.push({ input, raw: input === null ? user.slice(0, EXT.rawChars) : null, model: options.model ?? null, provider: options.provider ?? null, tools: (options.tools ?? []).length, maxTokens: options.maxTokens ?? null, reasoningEffort: options.reasoningEffort ?? null, at: Date.now() })
       if (input === null || typeof input.finalText !== 'string') return [{ text: EXT.unparsableAnswer }]
       const race = model.judge.onJudge
       if (race && input.finalText.includes(race.needle)) { model.judge.onJudge = undefined; race.fn() }
       const plan = model.judge.plans.find((p) => p.steps.length > 0 && input.finalText.includes(p.needle))
-      return [{ text: render(plan?.steps.shift() ?? {}, input) }]
+      const step = plan?.steps.shift() ?? {}
+      // The stream's extra shape (a reasoning block, a reported outputTokens), applied by the stream wrapper below.
+      model.judge.shape = { reasoningBytes: step.reasoningBytes, outputTokens: step.outputTokens }
+      const text = padded(render(step, input), step.padTo)
+      return [{ text, ...(step.finish ? { finish: step.finish } : {}) }]
     }
   }
   // Every LLM call is prepared through the scripted adapter first; an armed race fires on the next one.
+  // The scripted model declares no reasoning efforts; a judge model the case registers (judgeModel) does,
+  // as DSH's LlmResolvedModelInfo.reasoning, on both prepareCall and resolveModel.
+  model.reasoningFor ??= {}
+  const withReasoning = (info) => (model.reasoningFor[info?.id] ? { ...info, reasoning: model.reasoningFor[info.id] } : info)
   if (!model.prepareWrapped) {
     model.prepareWrapped = true
     const prepare = FakeAdapter.prototype.prepareCall
-    FakeAdapter.prototype.prepareCall = function (...args) {
+    FakeAdapter.prototype.prepareCall = async function (...args) {
       const race = model.judge.onPrepare
       if (race?.armed) { model.judge.onPrepare = undefined; race.fn() }
-      return prepare.apply(this, args)
+      const call = await prepare.apply(this, args)
+      return { ...call, model: withReasoning(call.model) }
+    }
+    const resolve = FakeAdapter.prototype.resolveModel
+    FakeAdapter.prototype.resolveModel = async function (...args) { return withReasoning(await resolve.apply(this, args)) }
+    // A judge call's stream (no session, no purpose) may carry a reasoning block and a reported outputTokens.
+    const stream = FakeAdapter.prototype.stream
+    FakeAdapter.prototype.stream = async function* (options) {
+      if (options.purpose || (options.sessionId !== undefined && options.sessionId !== null)) { yield* stream.call(this, options); return }
+      let reasoned = false
+      for await (const chunk of stream.call(this, options)) {
+        const shape = model.judge.shape ?? {}
+        if (!reasoned && shape.reasoningBytes && chunk.type === 'block-start') {
+          reasoned = true
+          const reasoning = EXT.reasoningFill.repeat(shape.reasoningBytes)
+          yield { type: 'block-start', index: EXT.reasoningIndex, blockType: EXT.reasoningBlock }
+          yield { type: 'reasoning-delta', index: EXT.reasoningIndex, text: reasoning }
+          yield { type: 'block-end', index: EXT.reasoningIndex, block: { type: EXT.reasoningBlock, text: reasoning } }
+          // Recorded on the call, so a case can assert the block was really streamed.
+          const call = model.judge.calls.at(-1)
+          if (call) call.reasoningBytes = Buffer.byteLength(reasoning)
+        }
+        if (chunk.type === EXT.usage && shape.outputTokens !== undefined) { yield { ...chunk, usage: { ...chunk.usage, outputTokens: shape.outputTokens } }; continue }
+        yield chunk
+      }
     }
   }
   const agentOf = (sessionId) => world.agentOf(sessionId)
@@ -87,6 +131,12 @@ export const ops = ({ ctx, model, world }) => {
   let callSeq = 0
   return {
     // ---- the scripted judge
+    /** Registers a scripted model id with its reasoning info (null: none) and publishes the catalog change. */
+    judgeModel: ({ id, reasoning, window }) => {
+      if (reasoning) model.reasoningFor[id] = reasoning
+      if (!Object.hasOwn(model.windows, id)) { model.windows[id] = window; model.adapterHandle?.replace([FAKE_PROVIDER()]) }
+      return true
+    },
     judgePlan: ({ needle, steps }) => { model.judge.plans.push({ needle, steps }); return true },
     /** The judge calls whose input's final text contains needle (all calls without one). */
     judgeCalls: ({ needle } = {}) => model.judge.calls.filter((c) => needle === undefined || c.input?.finalText?.includes(needle) || c.raw?.includes(needle)),

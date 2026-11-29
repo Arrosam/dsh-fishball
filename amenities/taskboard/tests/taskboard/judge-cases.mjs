@@ -11,7 +11,7 @@
 import assert from 'node:assert/strict'
 import { FAKE, FAKE_MODELS } from 'fishball-test-helpers/fake-llm'
 import { sleep, until } from 'fishball-test-helpers/wait'
-import { DSH_RETRY, FAILURE, FAKE_CORE, FIXTURE, JUDGE, JUDGE_VIEW, LIMIT, REVIEW, ROUTE, SCRIPT, STATUS, TOOL, WAIT } from './constants.mjs'
+import { DSH_RETRY, FAILURE, FAKE_CORE, FIXTURE, JUDGE, JUDGE_CAP, JUDGE_MODELS, JUDGE_VIEW, LIMIT, REVIEW, ROUTE, SCRIPT, STATUS, TOOL, WAIT } from './constants.mjs'
 import { assertReview, json, pick, row, sortedKeys } from './oracle.mjs'
 import { newTask, sharedWorld } from './world.mjs'
 
@@ -76,6 +76,7 @@ export function registerJudgeCases() {
   registerRouteAndSwitches()
   registerProtocol()
   registerEvidence()
+  registerOutputCap()
   registerAcceptance()
   registerProgress()
   registerStops()
@@ -378,6 +379,11 @@ function registerEvidence() {
     ['"if 50% parses" (condition) → progress 50', {}, 'if 50% parses', { progress: 50 }, false],
     ['"not 50% yet" (negation) → progress 50', {}, 'not 50% yet', { progress: 50 }, false],
     ['"parsed 50% of it" → progress 50', {}, 'parsed 50% of it', { progress: 50 }, true],
+    // The lead's E2E rule: an in_progress cue beside a blocked cue does not reject a row for blocked.
+    ['"Started, then blocked on X" → status blocked', {}, 'Started, then blocked on X', { status: STATUS.blocked }, true],
+    ['"进行中，后来阻塞" → status blocked', {}, '进行中，后来阻塞', { status: STATUS.blocked }, true],
+    ['"started, then blocked unless X" (condition) → status blocked', {}, 'started, then blocked unless X', { status: STATUS.blocked }, false],
+    ['"completed the parser but blocked on deploy" (done beside blocked) → status blocked', {}, 'completed the parser but blocked on deploy', { status: STATUS.blocked }, false],
   ]
   rows.forEach(([label, initial, quote, fields, accepted], index) => {
     row('TB-J-DT-05', index + 1, label + ': ' + (accepted ? 'accepted, committed' : 'rejected whole'), async () => {
@@ -388,6 +394,26 @@ function registerEvidence() {
       assert.deepEqual(pick(out.board.tasks[0], Object.keys(fields)), fields)
     })
   })
+  // The lead's E2E rule for done: an in_progress cue beside a done cue still supports done; a blocked
+  // cue beside it, a negation or a condition still rejects. An accepted done is a review (SPEC 3).
+  const doneRows = [
+    ['"Started and finished the task"', 'Started and finished the task', true],
+    ['"in progress, now completed"', 'in progress, now completed', true],
+    ['"进行中，现已完成"', '进行中，现已完成', true],
+    ['"completed the parser but blocked on deploy" (done beside blocked)', 'completed the parser but blocked on deploy', false],
+    ['"started but not finished" (negation)', 'started but not finished', false],
+    ['"started, will be done soon" (condition)', 'started, will be done soon', false],
+  ]
+  for (const [label, quote, accepted] of doneRows) {
+    row('TB-J-DT-05', 'done ' + label, label + ' → status done: ' + (accepted ? 'accepted as a judge review; the task stays todo' : 'rejected whole'), async () => {
+      const tb = await world()
+      const out = await judged(tb, { final: (n) => n + ' ' + quote, steps: [{ value: { patch: [patchRow(T0, quote, { status: STATUS.done })] } }] })
+      if (!accepted) { assertRejected(out); return }
+      assertAccepted(out)
+      assert.equal(out.board.tasks[0].status, STATUS.todo)
+      assertReview(out.board.reviews, out.board.tasks[0].id, REVIEW.by.judge, { status: STATUS.done })
+    })
+  }
   for (const [label, quote, fields, suggestion] of [
     ['"completed" → done', 'fbtest step completed; fact: fbtest fact', { status: STATUS.done }, { status: STATUS.done }],
     ['"完成" → done', 'fbtest 步骤完成；fact: fbtest fact', { status: STATUS.done }, { status: STATUS.done }],
@@ -403,6 +429,75 @@ function registerEvidence() {
       assertReview(out.board.reviews, task.id, REVIEW.by.judge, suggestion)
     })
   }
+}
+
+// ================================================================================ the judge output cap (2026-11-29)
+function registerOutputCap() {
+  /** A judged turn whose judge is the pinned scripted model `m` (registered with its reasoning info first). */
+  async function capped(tb, m, step = {}) {
+    await tb.call('judgeModel', { id: m.id, reasoning: m.reasoning, window: JUDGE_MODELS.window })
+    return judged(tb, { steps: [step], before: async (s) => assert.equal((await tb.settings(s, { route: { provider: FAKE.provider, model: m.id } })).status, ROUTE.status.ok) })
+  }
+  const offers = [
+    ['offers off', JUDGE_MODELS.offered, JUDGE_CAP.visibleTokens, JUDGE_CAP.off],
+    ['no reasoning info', JUDGE_MODELS.noReasoning, JUDGE_CAP.headroomTokens, null],
+    ['efforts without off', JUDGE_MODELS.noOff, JUDGE_CAP.headroomTokens, null],
+  ]
+  for (const [label, m, maxTokens, effort] of offers) {
+    row('TB-J-CAP-DT-01', label, 'a judge model with ' + label + ': the request asks maxTokens ' + maxTokens + (effort ? ' and reasoning off' : ' and does not set reasoning off'), async () => {
+      const tb = await world()
+      const out = await capped(tb, m)
+      assert.equal(out.calls.length, 1)
+      assert.equal(out.calls[0].model, m.id, 'precondition: the pinned judge model answered')
+      assert.equal(out.calls[0].maxTokens, maxTokens)
+      if (effort) assert.equal(out.calls[0].reasoningEffort, effort)
+      else assert.notEqual(out.calls[0].reasoningEffort, JUDGE_CAP.off)
+      assertAccepted(out)
+    })
+  }
+  row('TB-J-CAP-DT-01', 'efforts without off, with a default', 'a judge model whose efforts lack off (a default effort declared): maxTokens 4096, and the request never asks for off', async () => {
+    const tb = await world()
+    const out = await capped(tb, JUDGE_MODELS.noOffDefault)
+    assert.equal(out.calls[0]?.maxTokens, JUDGE_CAP.headroomTokens)
+    assert.notEqual(out.calls[0]?.reasoningEffort, JUDGE_CAP.off)
+    assertAccepted(out)
+  })
+  // BVA on the visible answer's bytes: 1024 * 128 accepted, one byte more rejected; on both cap partitions.
+  for (const [label, m] of [['offers off', JUDGE_MODELS.offered], ['no off', JUDGE_MODELS.noOff]]) {
+    for (const [bytes, accepted] of [[JUDGE_CAP.visibleBytes, true], [JUDGE_CAP.visibleBytes + 1, false]]) {
+      row('TB-J-CAP-BVA-01', label + ' ' + bytes, 'a visible answer of ' + bytes + ' bytes (model ' + label + '): ' + (accepted ? 'accepted' : 'rejected invalid-output'), async () => {
+        const tb = await world()
+        const out = await capped(tb, m, { padTo: bytes })
+        if (accepted) assertAccepted(out)
+        else assertRejected(out)
+      })
+    }
+  }
+  // Reasoning text is not the visible answer: it may run past 1024 tokens' worth, up to the 4096 bound.
+  row('TB-J-CAP-BVA-02', 'reasoning beyond the visible bound', 'a model without off: a reasoning block of 2048 tokens\' worth of bytes beside a small answer is accepted', async () => {
+    const tb = await world()
+    const out = await capped(tb, JUDGE_MODELS.noOff, { reasoningBytes: 2 * JUDGE_CAP.visibleBytes })
+    assert.equal(out.calls[0]?.reasoningBytes, 2 * JUDGE_CAP.visibleBytes, 'precondition: the reasoning block was streamed')
+    assertAccepted(out)
+  })
+  // BVA on the reported outputTokens against the request's own cap.
+  for (const [label, m, cap] of [['offers off', JUDGE_MODELS.offered, JUDGE_CAP.visibleTokens], ['no off', JUDGE_MODELS.noOff, JUDGE_CAP.headroomTokens]]) {
+    for (const [tokens, accepted] of [[cap, true], [cap + 1, false]]) {
+      row('TB-J-CAP-BVA-03', label + ' ' + tokens, 'reported outputTokens ' + tokens + ' against the request cap ' + cap + ': ' + (accepted ? 'accepted' : 'rejected invalid-output'), async () => {
+        const tb = await world()
+        const out = await capped(tb, m, { outputTokens: tokens })
+        if (accepted) assertAccepted(out)
+        else assertRejected(out)
+      })
+    }
+  }
+  row('TB-J-CAP-EP-01', 'max-tokens finish', 'a complete-looking answer that finishes max-tokens is rejected whole: no write, no wake, last.field finish:max-tokens', async () => {
+    const tb = await world()
+    const quote = 'fbtest made 50% of the work'
+    const out = await judged(tb, { final: (n) => n + ' ' + quote, steps: [{ finish: SCRIPT.maxTokens, value: { ...cont(titled(0)), patch: [patchRow(titled(0), quote, { progress: 50 })] } }] })
+    assertRejected(out)
+    assert.equal(out.view.last?.field, JUDGE_CAP.maxTokensField, 'last: ' + json(out.view.last))
+  })
 }
 
 // ================================================================================ SPEC 7, 8: accepted results
