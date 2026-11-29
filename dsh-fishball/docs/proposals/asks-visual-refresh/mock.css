@@ -1,4 +1,4 @@
-/* Page chrome for the mock only: not part of the proposal. */
+/* Page chrome for the mock only: not part of the proposal. It imitates DSH's chat column. */
 html { background: #e9eaed; }
 body { margin: 0; padding: 28px 32px 48px; font: 14px/22px -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; color: #1b1c1f; }
 .page-head { max-width: 1240px; margin: 0 auto 20px; }
@@ -6,26 +6,28 @@ body { margin: 0; padding: 28px 32px 48px; font: 14px/22px -apple-system, BlinkM
 .page-head p, .sub { margin: 0; color: #5d6168; font-size: 13px; }
 code { font: 12px ui-monospace, Menlo, monospace; }
 .pair { max-width: 1240px; margin: 0 auto 28px; }
-.pair h2 { margin: 0 0 2px; font-size: 15px; font-weight: 600; }
-.pair .sub { margin-bottom: 10px; max-width: 900px; }
+.pair > h2 { margin: 0 0 2px; font-size: 15px; font-weight: 600; }
+.pair .sub { margin-bottom: 10px; max-width: 920px; }
 .cols { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 16px; }
 /* ?only=<section id> shows one section, for per-state screenshots. */
 body[data-only] .page-head, body[data-only] .pair:not([data-shown]) { display: none; }
 body[data-only] { padding: 16px; }
 body[data-only] .pair { margin: 0 auto; }
-.col { position: relative; padding: 36px 28px 24px; border-radius: 14px; background: var(--dsw-alias-bg-base); color: var(--dsw-alias-label-primary); box-shadow: 0 0 0 .5px rgba(0,0,0,.12); }
-.theme { position: absolute; top: 10px; left: 14px; font: 500 11px/16px var(--dsw-font-family); letter-spacing: .04em; text-transform: uppercase; color: var(--dsw-alias-label-tertiary); }
-.stage { display: grid; grid-template-columns: minmax(0, 1fr); gap: 14px; }
-.stage .fb-asks { --fb-pile-max: 640px; }
-.dock { padding: 0 8px; }
+.col { position: relative; padding: 40px 28px 20px; border-radius: 14px; background: var(--dsw-alias-bg-base); color: var(--dsw-alias-label-primary); box-shadow: 0 0 0 .5px rgba(0,0,0,.12); }
+.theme { position: absolute; top: 12px; left: 16px; font: 500 11px/16px var(--dsw-font-family); letter-spacing: .04em; text-transform: uppercase; color: var(--dsw-alias-label-tertiary); }
+.stage { display: grid; grid-template-columns: minmax(0, 1fr); gap: 16px; }
+.stage .fb-asks { --fb-pile-max: 680px; }
+/* DSH seats its input docks 16px inside the composer's edges, 8px above it. */
+.composer-stack { display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px; }
+.dock { padding: 0 16px; }
 .msg { display: grid; gap: 4px; }
 .who { font: var(--dsw-font-xxs-12); color: var(--dsw-alias-label-secondary); }
 .bot { justify-self: start; padding: 8px 14px; border-radius: 14px; background: var(--dsw-alias-card-fill); box-shadow: inset 0 0 0 .5px var(--dsw-alias-border-l1); font: var(--dsw-font-s-14); color: var(--dsw-alias-label-primary); }
-.msg-meta { justify-self: end; margin-top: -8px; font: var(--dsw-font-xxs-12); color: var(--dsw-alias-label-tertiary); }
-.composer { display: flex; align-items: flex-end; justify-content: space-between; min-height: 88px; padding: 12px 12px 10px 14px; border-radius: var(--dsw-radius-xl); background: var(--dsw-specific-input-major); box-shadow: var(--dsw-elevation-panel); --dsw-elevation-stroke-color: var(--dsw-alias-border-l2); color: var(--dsw-alias-label-tertiary); font: var(--dsw-font-s-14); }
-.composer span:first-child { align-self: flex-start; }
+.msg-meta { justify-self: end; margin-top: -10px; font: var(--dsw-font-xxs-12); color: var(--dsw-alias-label-tertiary); }
+.composer { display: flex; flex-direction: column; justify-content: space-between; min-height: 96px; padding: 12px 12px 10px 14px; border-radius: var(--dsw-radius-xl); background: var(--dsw-specific-input-major); box-shadow: var(--dsw-elevation-panel); --dsw-elevation-stroke-color: var(--dsw-alias-border-l2); color: var(--dsw-alias-label-tertiary); font: var(--dsw-font-s-14); }
+.composer .tools { display: flex; justify-content: space-between; align-items: center; }
+.plus { width: 24px; text-align: center; font-size: 18px; color: var(--dsw-alias-label-secondary); }
 .send { display: grid; place-items: center; width: 30px; height: 30px; border-radius: 50%; background: var(--dsw-alias-button-info-fill); color: #fff; opacity: .5; }
-.boxes { display: grid; gap: 18px; }
-.boxes figure { display: grid; gap: 8px; margin: 0; }
-.boxes { padding: 0 8px; }
+.boxes { display: grid; gap: 16px; padding: 0 16px; }
+.boxes figure { display: grid; gap: 6px; margin: 0; }
 .boxes figcaption { font: var(--dsw-font-xxs-strong-12); color: var(--dsw-alias-label-tertiary); }
