@@ -25,11 +25,15 @@ Ship grouping, the attachment prerequisite, scoped return updates, per-task idle
 
 Fishball chooses an action; a host script decides whether it is legal. The same table governs tool calls, owner edits (including bulk saves) and review actions. The host checks the current task version and source status under its board write lock. Prompts explain the rules; no model approves, infers or overrides a transition. New tasks start in `todo`. “Archived” means `dropped`, not a seventh status.
 
-| Current status | Explicit status changes Fishball may request | Effect of a verified `taskboard_attach` |
+**Decided by the user (2026-11-29): `in_progress` is host-derived.** "If the task has no attached session, one must be attached first. If it already has attached sessions, a session must be active (running) for an in_progress task not to wake Fishball. Whenever an attached session is running, the task automatically becomes in_progress, and it is forced to stay there. To change in_progress to another status, the attached sessions must be stopped first."
+
+| Current status | Explicit status changes Fishball or the owner may request | Host-driven changes |
 |---|---|---|
-| `todo` | `blocked` or `dropped` only. A manual `in_progress` is illegal even if a binding exists. | Record the binding and change to `in_progress` in the **same commit**. No second update, no automatic worker start. |
-| `in_progress` | `blocked`, `awaiting_review`, `done` or `dropped`. Otherwise leave it in progress and coordinate its sessions. No direct reset to `todo`. | Add the binding; leave status unchanged. |
-| `blocked`, `awaiting_review`, `done` or `dropped` | Any of the other five statuses. For a manual move to `in_progress` we recommend requiring a verified active attachment to **this** task (see open question below). | Add the binding only; do not silently unblock, reopen or resolve a review. |
+| `todo` | `blocked` or `dropped` only. A manual `in_progress` is refused `START_VIA_ATTACH`. | A verified `taskboard_attach` records the binding and moves the task to `in_progress` in the **same commit**, even if the session is idle (the user's earlier rule; the task then wakes Fishball until a session runs or the status changes). |
+| `in_progress` | `blocked`, `awaiting_review`, `done` or `dropped`, **only while no attached session is running** (`SESSIONS_STILL_RUNNING`, listing them; recovery: stop them first) **or unknown** (`SESSION_STATE_UNKNOWN`). Never back to `todo`. | Stays `in_progress` while any attached session runs. |
+| `blocked`, `awaiting_review`, `done` or `dropped` | Any other status **except `in_progress`** (`IN_PROGRESS_VIA_RUNNING_SESSION`). | Becomes `in_progress` as soon as an attached session is confirmed running; an open review is closed as superseded history. |
+
+Nobody sets `in_progress` by hand: it appears only through an attach to a `todo` task or a running attached session. "Running" is the connector's managed-session `running` flag (the source of core's running sidebar list); a trusted `turn-finished` (standstill of the whole tree) marks a session idle. An **unknown** state (target disconnected, epoch replaced, no answer yet) never moves a task and never wakes Fishball.
 
 Writing the current status is a no-op, not a fresh transition or a wake. Losing the last attachment never rewinds a task already in progress. Moving out of `done` or `dropped` is an explicit reopen: those statuses are terminal **for scheduling**, not immutable. No status change releases or resumes a worker, resets a budget, renews an expired routine or clears an import hold.
 
@@ -51,7 +55,8 @@ Writing the current status is a no-op, not a fresh transition or a wake. Losing 
 |---|---|
 | Manual `todo → in_progress` | `START_VIA_ATTACH` — “From todo you may set blocked or dropped. Use taskboard_attach on this task to start it.” |
 | `todo → done` or `in_progress → todo` | `STATUS_TRANSITION_NOT_ALLOWED` — list the legal manual targets from the source row above. Do not silently select an intermediate status. |
-| Manual reopen to `in_progress` without a verified active binding (recommended) | `ACTIVE_ATTACHMENT_REQUIRED` — omit in_progress from the available manual targets; “Attach a managed session to this task, then request in_progress; or set todo to plan it again.” |
+| Manual `in_progress` from blocked, awaiting_review, done or dropped | `IN_PROGRESS_VIA_RUNNING_SESSION` — “Attach a session to this task and make it run (or prompt an attached one); a running attached session moves the task to in_progress.” |
+| Leaving `in_progress` while an attached session runs / is unknown | `SESSIONS_STILL_RUNNING` (with the running sessions) — “Stop those sessions first”; `SESSION_STATE_UNKNOWN` — “Wait until it is known, or detach it.” |
 
 `taskboard_add` also refuses an initial status other than `todo` (`INITIAL_STATUS_MUST_BE_TODO`); it cannot create a task already in progress or done. A refused write makes **no** partial edits, review, wake, debit, binding or revision change. Reject an entire bulk edit on its first invalid transition; return the offending task ID. Stale requests must reload, not apply against a different source status.
 
@@ -94,8 +99,8 @@ Under the serialized writer, recheck ownership/liveness, expiry, status, trigger
 
 **Fixed host text per task entry.** Select the line from the task’s current status at issue, including when multiple tasks share a notice. Never ask the updater to compose it.
 
-- `todo` — “Attach a managed session to **this task** to move it to in_progress. The host makes that change on attach.”
-- `in_progress` — “Mark this task blocked, awaiting_review, done or dropped, or prompt its attached session(s) to continue.” If none remain, append “Attach a session first if continuing.” Do not resume a user-stopped worker without authorization.
+- `todo` — “Attach a managed session to this task (taskboard_attach) to move it to in_progress. The host makes that change on attach; you cannot set in_progress yourself.”
+- `in_progress` — “No attached session is running. Mark this task blocked, awaiting_review, done or dropped, or prompt its attached session(s) to continue (a running session keeps the task in_progress).” If none remain, append “Attach a session first if continuing.” Do not resume a user-stopped worker without authorization.
 
 A short structured wake entry (in addition to that instruction) might read: **“Daily dependency and CI check” · In progress · last worker returned.** Attached: `build/epoch-2/s7` idle, 0 running; latest report: dependencies consistent, 3 CI checks passed; wake 2/2 for 29 November, minimum 4 h, expires 2 December 00:00 (`Pacific/Auckland`). Include board/task revision, trigger/notice ID, relevant bindings and bounded evidence or updater skip reason. For expiry: old status → blocked, period/deadline, remaining workers, preserved evidence, “review or renew; no work started.” Titles, notes and worker excerpts are quoted **data**. No other task’s transcript or assumed next command.
 
@@ -122,14 +127,14 @@ A short structured wake entry (in addition to that instruction) might read: **�
 | Updater model | The owner chooses from Fishball’s host model catalog. No selection means no automatic update; deterministic waking still works. |
 | Migrated tasks | Keep them held until the owner enables them. Import does not dispatch work. |
 
-## Open question: reopening work without a session
+## Decided: reopening work without a session
 
-Should Fishball be able to set `in_progress` on a blocked, awaiting-review, done or dropped task with no session attached? **Recommendation: refuse; keep the previous status.** A task may lose its last worker after it started, but a deliberate start or restart should have an identifiable worker. With a verified attachment (idle is fine), allow the direct change. Without one, attach first and then request `in_progress`, or return the task to `todo` for replanning. This is a recommendation for those four source statuses, not an exception to the absolute attach-only rule from `todo`.
+Superseded by the user's decision above (2026-11-29): no status, from any source, is set to `in_progress` by hand. A task reopens to `in_progress` only when an attached session runs.
 
 ## Acceptance examples for the implementation phase
 
 - A to do, B running: wake only A with the attach instruction. A manual start on A fails in tool and UI even with a retained binding. A verified attach commits both the pair and `in_progress`; a failed attach commits neither. Replay the receipt: no extra revision or wake.
-- Exercise each source/destination in the table, including no-ops and a mixed invalid bulk save. Fishball may directly mark an in-progress task done or choose review; a stale approval after it leaves review cannot overwrite the new status. For each of the four reopenable statuses, test `in_progress` with and without a verified binding.
+- Exercise each source/destination in the table, including no-ops and a mixed invalid bulk save. Fishball may directly mark an in-progress task done or choose review; a stale approval after it leaves review cannot overwrite the new status. For each of the four reopenable statuses, test a manual `in_progress` (always refused) and a running attached session (always forces it).
 - X serves A+B, Y serves B. X returns while Y runs: one model call for A+B, never C. A patch setting progress to 100 leaves status and review unchanged; a patch containing a status field is rejected in full. An evidenced completion note changes no status; if A remains in progress, only A wakes with the four status choices and continue option. If Fishball has explicitly moved A to review first, A does not wake. Detach X→A during inference: no stale patch lands.
 - Uncapped A remains idle throughout: its first wake runs manager turn 51. Stop 51 → one more wake; replay stop 51 or restart → no duplicate; stop 52 → another wake even with unchanged workers. If a worker starts in turn 53, stop 53 does not wake A. Repeat with awaiting review, blocked, unknown ownership and explicit owner Stop: no automatic continuation.
 - With A uncapped, B capped at 2/day with a slot left, and C interval-only but not yet due, two ordinary manager stops with unchanged quiet workers wake only A twice. A new B work cycle may spend its remaining slot; C must still wait its interval. Restart after an owner Stop: timers, returns and heartbeats cannot clear the hold.

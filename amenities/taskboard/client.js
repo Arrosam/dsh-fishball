@@ -1,13 +1,17 @@
 /**
  * fishball-taskboard's browser half (docs/plugins/fishball-taskboard.md §4): the "Task board" tab of
  * DSH's right sidebar (a page type of `sidebarRightTabs`, opened by kind), a checklist entry in the
- * conversation header and one on the sidebar guide. Each DSH session has its own board: the tab shows
- * the board of the session it is mounted in, follows it over a stream and saves the user's edit with
- * one POST of the whole wanted board. A draft is never mixed with live changes: a save against an
- * older revision is refused `stale` and the draft stays, so nothing typed is lost. A second screen
- * shows the session's turn-end judge (switches, model, privacy, pause, last judgment) and lets the
- * owner decide the board's pending completion reviews. A task under review has one state, the
- * status awaiting_review (the user, 2026-11-29): its row shows that one chip, never a second tag.
+ * conversation header and one on the sidebar guide. There is one board, Fishball's own: the tab and
+ * the entry show it only on the Fishball manager's conversation (the board's `managerSessionId`);
+ * any other session's tab says the board belongs to Fishball and shows no data.
+ *
+ * Three screens share one frame (`Screen`): the board (tasks with their attached sessions,
+ * routine badge and wake line, the unassigned sessions, memos; an edit mode that saves the whole
+ * board), a task's detail (sessions with their last reports, the routine form, the open review,
+ * the activity) and the settings (auto-update model, paused-by-Stop, imported tasks). The server is
+ * authoritative for every rule: the UI offers only what the board view allows (`allowed`) and
+ * shows the server's refusal where it applies. A task under review has one state, the status
+ * awaiting_review (the user, 2026-11-29): its row shows that one chip, never a second tag.
  */
 window.__ModuleLoader__.load({
   id: 'fishball-taskboard',
@@ -24,38 +28,62 @@ window.__ModuleLoader__.load({
       name: 'fishball-taskboard',
       locale: 'fishball-taskboard',
       kind: 'fishball-taskboard',
-      route: Object.freeze({ board: 'api/fishball-taskboard/board', events: 'api/fishball-taskboard/events' }),
-      /** Every request names the board's session in this query parameter (its value URL-encoded). */
-      sessionQuery: '?session=',
+      route: Object.freeze({
+        board: 'api/fishball-taskboard/board', events: 'api/fishball-taskboard/events', routine: 'api/fishball-taskboard/routine',
+        review: 'api/fishball-taskboard/review', settings: 'api/fishball-taskboard/settings', models: 'api/fishball-taskboard/models',
+      }),
+      /** The reads name the owner's IANA zone; the server keeps the last valid one as the board's day (§6). */
+      zoneQuery: '?tz=',
       /**
-       * Core's page stream (fishball-shared `SEAM_PAGE_STREAM`, restated: a chunk imports no module):
-       * the browser service fishball-ui provides, and the board's topic on it (the row's
-       * `HOST.pageTopic`). Its frames are `{sessionId, board, judgeVersion}` for the host's session only.
+       * Core's page stream (fishball-shared `SEAM_PAGE_STREAM`, restated): the browser service
+       * fishball-ui provides, and the board's topic on it. Its frames are `{managerSessionId, board}`.
        */
       pageStream: Object.freeze({ client: 'fishballPageStream', topic: 'fishball-taskboard' }),
       health: Object.freeze({ live: 'live', closed: 'closed' }),
       statuses: Object.freeze(['todo', 'in_progress', 'blocked', 'awaiting_review', 'done', 'dropped']),
       open: Object.freeze(['todo', 'in_progress', 'blocked', 'awaiting_review']),
-      /** Set only by filing a completion review: an edit offers it only to a task already awaiting review. */
+      /** A new task starts here (§2); an edit offers it nothing else, the server decides every later move. */
+      initialStatus: 'todo',
       awaitingReview: 'awaiting_review',
       done: 'done',
       /** What the overall bar leaves out of its total: a dropped task is neither done nor still to do. */
       dropped: 'dropped',
+      expiredReason: 'routine_expired',
+      wakeExpired: 'expired',
       progress: Object.freeze({ min: 0, max: 100 }),
       percent: 100,
       percentSign: '%',
       classSeparator: ' ',
+      textSeparator: ' · ',
+      routeSeparator: ' / ',
       id: Object.freeze({ task: 't_', memo: 'm_' }),
-      code: Object.freeze({ stale: 'stale', invalid: 'invalid-input', limit: 'limit-reached' }),
-      http: Object.freeze({ ok: 200, conflict: 409 }),
-      /** A save error's field path names a draft item by its array index (`tasks[3].title`, routes §4). */
+      /** A session's short id: this prefix and the first characters of its id (the mock's `S-…`). */
+      shortId: Object.freeze({ prefix: 'S-', length: 6 }),
+      seconds: Object.freeze({ minute: 60, hour: 3600, day: 86400 }),
+      /** A routine field holds a whole number or nothing. */
+      whole: /^\d+$/,
+      decisions: Object.freeze({ confirm: 'confirm', reject: 'reject' }),
+      code: Object.freeze({ stale: 'stale', invalid: 'invalid-input', limit: 'limit-reached', unavailable: 'board-unavailable' }),
+      http: Object.freeze({ ok: 200 }),
+      /** A save error's field path names a draft item by its array index (`tasks[3].title`). */
       itemField: /^(tasks|memos)\[(\d+)\]/,
+      screen: Object.freeze({ board: 'board', detail: 'detail', settings: 'settings' }),
+      /** The select value of "no auto-update model": the settings route takes it as `null`. */
+      offModel: '',
+      /** Intl options of the board's clock: a same-day time, or a date and time. */
+      clock: Object.freeze({
+        day: Object.freeze({ year: 'numeric', month: '2-digit', day: '2-digit' }),
+        time: Object.freeze({ hour: '2-digit', minute: '2-digit' }),
+        dated: Object.freeze({ month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' }),
+      }),
       header: Object.freeze({ slot: 'conversation.session.header.actions', id: 'fishball-taskboard', order: 92 }),
+      tabSlot: 'sidebar.right.pane.tab',
       guide: Object.freeze({ id: 'board', order: 60 }),
       tooltip: Object.freeze({ side: 'bottom', align: 'end', portal: true }),
       button: Object.freeze({ type: 'button', size: 'sm', variant: 'ghost' }),
-      /** The view's own disclosure controls are native buttons (see `disclosure`), typed as BOARD.button.type. */
-      nativeButton: 'button',
+      variant: Object.freeze({ primary: 'primary', outline: 'outline' }),
+      /** The view's own controls are native elements of these types. */
+      native: Object.freeze({ button: 'button', radio: 'radio', number: 'number' }),
       icon: 16,
       smallIcon: 14,
       indentPx: 16,
@@ -64,214 +92,187 @@ window.__ModuleLoader__.load({
       styleId: 'fishball-taskboard-style',
       /**
        * The accent: Fishball's magenta (fishball-ui's brand `accent.fishball.color`), or DSH's own
-       * accent while the Fishball page wears the DeepSeek brand (fishball-page's `brand.attribute` on
-       * <html>, restated: a chunk imports no module). Only fills and marks use it, never small text:
-       * #EC0A6E is 4.36:1 on white, under the 4.5:1 text minimum.
+       * accent while the Fishball page wears the DeepSeek brand. Only fills and marks use it, never
+       * small text: #EC0A6E is 4.36:1 on white, under the 4.5:1 text minimum.
        */
       accent: Object.freeze({ fishball: '#EC0A6E', brandAttribute: 'data-fishball-page-brand', deepseek: 'deepseek', business: '--dsw-alias-state-business-primary' }),
-      /** The custom properties the sheet sets: the accent and bar fill on the root; a status's tone (and blocked's and awaiting review's fill) where data-status is. */
       cssVar: Object.freeze({ accent: '--fb-tb-accent', tone: '--fb-tb-tone', fill: '--fb-tb-fill' }),
-      /** The DSH tokens the status colours come from. */
       token: Object.freeze({
         secondary: '--dsw-alias-label-secondary', tertiary: '--dsw-alias-label-tertiary',
         warn: '--dsw-alias-state-warn-primary', success: '--dsw-alias-state-success-primary',
         /** DSH's violet state colour: no other status uses it, so awaiting review reads apart from in progress (accent), blocked (amber) and done (green). */
         review: '--dsw-alias-state-done-primary',
       }),
-      /** View-only disclosure keys (the user, 2026-11-22: never saved, reset when the tab remounts); each names a state flipped from its default. */
+      /** View-only disclosure keys (never saved, reset when the tab remounts); each names a state flipped from its default. */
       flip: Object.freeze({ subtasks: 'subtasks:', details: 'details:', note: 'note:', completed: 'completed' }),
-      /** color-mix shares of the tone or accent, by use. */
-      mix: Object.freeze({ chip: '14%', summary: '4%', memo: '5%', glowBorder: '55%', glowRing: '14%', doneFill: '6%', error: '8%', reviewBorder: '45%', reviewFill: '5%' }),
+      mix: Object.freeze({ chip: '14%', summary: '4%', memo: '5%', glowBorder: '55%', glowRing: '14%', doneFill: '6%', error: '8%', reviewBorder: '45%', reviewFill: '5%', badge: '45%' }),
+      /** Locale key prefixes of the server's vocabularies; a value without copy is shown as given (or not at all, `wake.`). */
+      vocab: Object.freeze({ status: 'status.', session: 'session.', wake: 'wake.', activity: 'activity.', by: 'by.', outcome: 'outcome.' }),
       /** The public hooks of the tab's markup (what tests and other parts may read). */
       hook: Object.freeze({
         root: 'data-fishball-taskboard', task: 'data-fishball-task', status: 'data-status', condensed: 'data-condensed', chip: 'data-fishball-status',
         title: 'data-fishball-title', summary: 'data-fishball-taskboard-summary', count: 'data-fishball-count', overall: 'data-fishball-overall',
         completed: 'data-fishball-completed', note: 'data-fishball-note', details: 'data-fishball-task-details', memo: 'data-fishball-memo', empty: 'data-fishball-empty',
+        foreign: 'data-fishball-foreign', sessionRow: 'data-fishball-session-row', sessionState: 'data-fishball-session-state', shared: 'data-fishball-shared',
+        unassigned: 'data-fishball-unassigned', routine: 'data-fishball-routine', routineForm: 'data-fishball-routine-form', wake: 'data-fishball-wake',
+        detail: 'data-fishball-task-detail', lock: 'data-fishball-lock', report: 'data-fishball-report', review: 'data-fishball-review',
+        decision: 'data-fishball-review-decision', activity: 'data-fishball-activity', refusal: 'data-fishball-refusal', settings: 'data-fishball-settings',
+        model: 'data-fishball-updater-model', paused: 'data-fishball-paused', imported: 'data-fishball-imported', action: 'data-fishball-action',
       }),
+      /** The board's root wears its mode (view, edit) or its screen. */
       mode: Object.freeze({ view: 'view', edit: 'edit' }),
+      /** What a routine badge says it holds (its hook's value). */
+      routineKind: Object.freeze({ none: 'none', daily: 'daily', interval: 'interval', both: 'both' }),
+      /** The screens' buttons that tests address (their hook values). */
+      action: Object.freeze({ save: 'save-routine', remove: 'remove-routine', renew: 'renew-routine', resume: 'resume', enable: 'enable-imported', settings: 'settings', edit: 'edit', back: 'back' }),
       css: Object.freeze({
         root: 'fb-tb', bar: 'fb-tb-bar', heading: 'fb-tb-heading', list: 'fb-tb-list', row: 'fb-tb-row', head: 'fb-tb-head', subtasks: 'fb-tb-subtasks',
-        card: 'fb-tb-card', title: 'fb-tb-title', memoText: 'fb-tb-memo-text', meta: 'fb-tb-meta', note: 'fb-tb-note', noteBox: 'fb-tb-note-box', clamp: 'fb-tb-clamp', link: 'fb-tb-link', meter: 'fb-tb-meter', fill: 'fb-tb-fill', percent: 'fb-tb-percent',
+        card: 'fb-tb-card', title: 'fb-tb-title', titleButton: 'fb-tb-title-button', memoText: 'fb-tb-memo-text', meta: 'fb-tb-meta', note: 'fb-tb-note', noteBox: 'fb-tb-note-box',
+        clamp: 'fb-tb-clamp', link: 'fb-tb-link', meter: 'fb-tb-meter', fill: 'fb-tb-fill', percent: 'fb-tb-percent',
         chip: 'fb-tb-chip', summary: 'fb-tb-summary', counts: 'fb-tb-counts', count: 'fb-tb-count', overall: 'fb-tb-overall',
         toggle: 'fb-tb-toggle', chevron: 'fb-tb-chevron', condensed: 'fb-tb-condensed', line: 'fb-tb-line', mark: 'fb-tb-mark', details: 'fb-tb-details',
-        group: 'fb-tb-group', groupToggle: 'fb-tb-group-toggle', memo: 'fb-tb-memo', section: 'fb-tb-section',
+        group: 'fb-tb-group', groupToggle: 'fb-tb-group-toggle', memo: 'fb-tb-memo', section: 'fb-tb-section', subheading: 'fb-tb-subheading',
         notice: 'fb-tb-notice', error: 'fb-tb-error', field: 'fb-tb-field', area: 'fb-tb-area', number: 'fb-tb-number', empty: 'fb-tb-empty', select: 'fb-tb-select', invalid: 'fb-tb-invalid',
+        sessions: 'fb-tb-sessions', session: 'fb-tb-session', shortId: 'fb-tb-short-id', badge: 'fb-tb-badge', facts: 'fb-tb-facts', quote: 'fb-tb-quote',
+        fieldset: 'fb-tb-fieldset', screen: 'fb-tb-screen',
       }),
-    })
-
-
-    /** The turn-end judge screen: the row's judge and review routes and their vocabulary (the row's src/judge-constants.js, restated). */
-    const JUDGE = Object.freeze({
-      route: Object.freeze({
-        read: 'api/fishball-taskboard/judge', settings: 'api/fishball-taskboard/judge/settings',
-        resume: 'api/fishball-taskboard/judge/resume', review: 'api/fishball-taskboard/review',
-      }),
-      /** The row's own stream names its judge signal `event: judge` ({sessionId, version}). */
-      event: 'judge',
-      follow: 'follow',
-      manual: 'manual',
-      /** The settings route takes exactly one of these fields per POST. */
-      setting: Object.freeze({ global: 'global', session: 'enabled', route: 'route' }),
-      decisions: Object.freeze(['confirm', 'reject']),
-      /** The two switches are native checkboxes announced as switches. */
-      toggle: Object.freeze({ type: 'checkbox', role: 'switch' }),
-      variant: 'outline',
-      separator: Object.freeze({ route: ' / ', list: ' · ' }),
-      /** Locale key prefixes of the server's vocabularies; a value without copy is shown as given. */
-      vocab: Object.freeze({ pause: 'pause.', why: 'why.', outcome: 'outcome.', decision: 'decision.', intent: 'intent.', proposer: 'proposer.', review: 'review.' }),
-      /** The outcome lines of the screen's POSTs, by route family (`usePost`). */
-      message: Object.freeze({
-        setting: Object.freeze({ stale: 'judgeFailed', failed: 'judgeFailed' }),
-        resume: Object.freeze({ stale: 'judgeResumeFailed', failed: 'judgeResumeFailed' }),
-        review: Object.freeze({ done: 'reviewDone', stale: 'reviewStale', failed: 'reviewFailed' }),
-      }),
-      hook: Object.freeze({
-        tools: 'data-fishball-judge-tools', panel: 'data-fishball-judge-panel', setting: 'data-fishball-judge-setting', model: 'data-fishball-judge-model',
-        mode: 'data-fishball-judge-mode', resume: 'data-fishball-judge-resume', last: 'data-fishball-judge-last',
-        reviewItem: 'data-fishball-review-item', decision: 'data-fishball-review-decision',
-      }),
-      css: Object.freeze({ panel: 'fb-tb-judge-panel', label: 'fb-tb-judge-label', kv: 'fb-tb-judge-kv', quote: 'fb-tb-judge-quote' }),
     })
 
     const en = {
       title: 'Task board',
       open: 'Open task board',
-      guideDescription: "This session's tasks and memos; you can edit them.",
+      guideDescription: "Fishball's tasks, the sessions working on them and when they wake Fishball.",
+      foreign: 'The task board belongs to Fishball.',
+      unavailable: 'The task board is unavailable: Fishball is not running here.',
       tasks: 'Tasks', memos: 'Memos',
       unfinished: '{n} unfinished',
       empty: 'Nothing yet.',
       completed: 'Completed ({n})',
       overall: '{done} of {total} done', overallLabel: 'Overall progress',
-      collapseSubtasks: 'Collapse subtasks', expandSubtasks: 'Expand subtasks',
+      collapseSubtasks: 'Collapse subtasks', expandSubtasks: 'Expand subtasks', showDetails: 'Show details',
       showMore: 'Show more', showLess: 'Show less',
-      edit: 'Edit', save: 'Save', cancel: 'Cancel', reload: 'Reload',
+      edit: 'Edit', save: 'Save', cancel: 'Cancel', reload: 'Reload', back: 'Back', settings: 'Settings',
       addTask: 'Add task', addSubtask: 'Add subtask', deleteTask: 'Delete task and its subtasks', addMemo: 'Add memo', deleteMemo: 'Delete memo',
       taskTitle: 'Title', taskNote: 'Note', taskStatus: 'Status', taskProgress: 'Progress (%)', memoText: 'Memo',
       'status.todo': 'To do', 'status.in_progress': 'In progress', 'status.blocked': 'Blocked', 'status.awaiting_review': 'Awaiting review', 'status.done': 'Done', 'status.dropped': 'Dropped',
       loading: 'Loading…',
       lost: 'The board cannot be reached right now; retrying.',
-      changedMeanwhile: 'The board changed while you were editing (the agent or another window). Reload to see it (your draft is dropped).',
+      changedMeanwhile: 'The board changed while you were editing. Reload to see it (your draft is dropped).',
       closed: 'The board cannot be reached. Reopen this tab to try again.',
       stale: 'Not saved: the board changed meanwhile. Your draft is kept; Reload to start again from the current board.',
-      invalid: 'Not saved: {field} has a value that is not valid (marked below).',
+      changed: 'Not done: the board changed meanwhile. The current board is shown; check and try again.',
+      invalid: 'Not saved: {field} has a value that is not valid.',
       untitled: 'an untitled item',
       limit: 'Not saved: the board would be over its limit ({field}).',
-      failed: 'Not saved: the board could not be written. Try again.',
-      // A save tells a host (Fishball) only on its own session's board; elsewhere `notified` is false and that is normal.
+      refused: 'Refused ({code}). {hint}',
+      failed: 'Not done: the board could not be written. Try again.',
       saved: 'Saved.',
-      savedTold: 'Saved; Fishball was told what changed.',
-      unchanged: 'Nothing changed.',
-      judgeOpen: 'Turn-end judge', judgeBack: 'Back to task board', judgeSettings: 'Settings',
-      judgeReadFailed: 'Could not load the turn-end judge. You can still edit the board.',
-      judgeGlobal: 'Turn-end judge and wake (all sessions)', judgeSession: 'For this session',
-      judgeBoth: 'Both must be on for this session to be judged and woken.',
-      judgeModel: 'Judge model', judgeFollow: "Follow the model that wrote this turn's final reply (default)",
-      judgePrivacy: "When on, at each eligible turn end this sends this turn's final reply and this session's complete task tree — including closed tasks, tasks unrelated to this turn, and task notes — to the judge model. It does not send separate memos, conversation history, attachments, reasoning or tool output. Sensitive text that is already in the final reply or a task note is sent. Each judgment is a separate model call and costs usage even when it does not wake the session. Turning this off cannot recall a request already sent.",
-      judgeRecipient: 'Recipient: {route}', judgeRecipientFollow: "Recipient: the provider of each turn's final reply (may change between turns)",
-      judgeManual: 'Manual board only: the judge and automatic wake are off on this DSH because:',
-      judgeAutomatic: 'Automatic: each eligible turn end is judged once; the session is woken only on an accepted continue.',
-      judgePaused: 'Paused: {reason}', judgeResume: 'Resume', judgeResumeHint: 'Resuming waits for the next normal turn end; nothing is replayed.',
-      'pause.human': 'a person sent a message', 'pause.interrupt': 'the turn was interrupted', 'pause.waiting': 'the session is waiting for input',
-      'pause.wait-human': 'the last reply waits for a human decision', 'pause.error': 'the turn ended with an error', 'pause.quota': 'a usage limit was reached',
-      'pause.stall': 'too many judgments without verifiable progress', 'pause.judge-failed': 'a judgment failed',
-      'pause.delivery-unknown': 'the delivery of a continuation could not be confirmed', 'pause.goal-import': 'a goal was imported into the board',
-      'pause.owner': 'paused by the board owner',
-      judgeStall: 'Judgments without verifiable progress: {count} of {limit}',
-      judgeIntent: 'Continuation {state} for task {title}',
-      'intent.pending': 'pending', 'intent.queued': 'queued', 'intent.dispatched': 'dispatched',
-      missingTask: 'a task no longer on the board',
-      judgeLast: 'Last judgment', judgeNoLast: 'No turn end has been judged yet.',
-      judgeOutcome: 'Outcome', judgeReason: 'Reason', judgeTime: 'Time', judgeDecision: 'Decision', judgeWoke: 'Woke the session', judgeRoute: 'Model',
-      yes: 'Yes', no: 'No',
-      'outcome.accepted': 'Accepted', 'outcome.rejected': 'Rejected', 'outcome.skipped': 'Skipped',
-      'decision.continue': 'Continue', 'decision.stop': 'Stop',
-      'why.off': 'the judge is off for all sessions', 'why.session-off': 'the judge is off for this session', 'why.paused': 'the board is paused',
-      'why.manual-only': 'this DSH runs the board manually only', 'why.no-final': 'the turn had no final reply', 'why.subagent': 'a subagent turn',
-      'why.inherited': 'an inherited turn', 'why.duplicate': 'this turn end was already judged', 'why.busy': 'another judgment was running',
-      'why.waiting': 'the session is waiting for input', 'why.route-unknown': "the model of the turn's final reply is unknown",
-      'why.model-unavailable': 'the judge model is unavailable', 'why.input-budget': 'the input did not fit the judge budget',
-      'why.storage-unavailable': 'the board storage could not be confirmed', 'why.superseded': 'a newer turn end superseded it',
-      'why.invalid-output': 'the judge returned invalid output', 'why.timeout': 'the judge request timed out', 'why.model-failed': 'the judge request failed',
-      'why.stale': 'the board changed during the judgment', 'why.rate-limited': 'the provider rate-limited the request', 'why.accepted': 'accepted',
-      judgeFailed: 'Could not save the setting. The current settings are shown.',
-      judgeResumeFailed: 'Could not resume. The current state is shown; try again.',
-      reviews: 'Pending completion reviews', noReviews: 'No pending completion reviews.',
-      reviewSuggested: 'Suggested', reviewEvidence: 'Evidence from the turn', reviewProposer: 'Proposed by',
-      'proposer.judge': 'the turn-end judge', 'proposer.tool': 'the agent', 'proposer.legacy': 'an earlier auto-update',
-      'review.confirm': 'Confirm', 'review.reject': 'Reject',
-      reviewDone: 'Review decided.', reviewStale: 'Not decided: the board or the review changed meanwhile. The current state is shown; check again.',
-      reviewFailed: 'Could not decide the review. Try again.',
+      // Attached sessions.
+      sessions: 'Sessions', sessionsOf: 'Sessions attached to {title}', untitledSession: 'Untitled session',
+      'session.running': 'running', 'session.idle': 'idle', 'session.unknown': 'unknown', shared: 'shared',
+      unassigned: 'Unassigned sessions', noSessions: 'No session is attached. Only Fishball attaches and detaches sessions.',
+      lastReport: 'Last report · {time} · {outcome}', truncated: '(truncated)',
+      'outcome.completed': 'completed', 'outcome.stopped': 'stopped',
+      // Routine badge and wake line.
+      'routine.none': 'No limit', 'routine.daily': '{n}/day', 'routine.every': 'every {interval}',
+      hours: '{n}h', minutes: '{n}m',
+      'wake.due': 'Wakes Fishball', 'wake.next': 'Next wake {time}', 'wake.waiting': 'Waiting for the next opportunity',
+      'wake.running': 'Waiting: session running', 'wake.unknown': 'State unknown', 'wake.expired': 'Expired — blocked',
+      'wake.held': 'Held until you enable imported tasks', 'wake.paused': 'Paused by your Stop',
+      // Task detail.
+      openTask: 'Open {title}', missingTask: 'This task is no longer on the board.',
+      locked: 'The status cannot change now: {hint}',
+      routine: 'Routine', routineNone: 'No routine: this task wakes Fishball each time Fishball stops while it can move on.',
+      routineDaily: 'Daily maximum of wakes (empty: none)', routineInterval: 'Minimum interval (empty: none)', intervalHours: 'Minimum interval, hours', intervalMinutes: 'Minimum interval, minutes',
+      routineDuration: 'Duration', unlimited: 'Unlimited', finite: 'Finite', durationDays: 'Duration, days', durationHours: 'Duration, hours',
+      daysUnit: 'days', hoursUnit: 'hours', minutesUnit: 'minutes',
+      saveRoutine: 'Save routine', removeRoutine: 'Remove routine', renew: 'Renew',
+      routineSaved: 'Routine saved.', routineGate: 'Set a daily maximum, a minimum interval, or both.',
+      routineWhole: 'Use whole numbers.', routinePositive: 'The daily maximum, the interval and a finite duration must be above zero.',
+      today: 'Today', todayCount: '{used}/{limit} ({zone})', todayUsed: '{used} ({zone})',
+      nextWake: 'Next wake', lastWake: 'Last wake', expires: 'Expires', noExpiry: 'Never',
+      expiredNotice: 'The routine expired ({time}): the task is blocked and wakes nothing. Renew or remove the routine.',
+      activity: 'Activity', noActivity: 'Nothing yet.',
+      'activity.wake': 'Wake', 'activity.expiry': 'Expiry', 'activity.return': 'Return', 'activity.update': 'Update',
+      'activity.status': 'Status', 'activity.attach': 'Attach', 'activity.detach': 'Detach', 'activity.skip': 'Skipped',
+      review: 'Review', reviewBy: 'Requested by', reviewAt: 'Requested', reviewTitle: 'Title then', reviewProgress: 'Progress then', reviewNote: 'Note then',
+      'by.fishball': 'Fishball', 'by.owner': 'you', 'by.import': 'the import',
+      confirm: 'Confirm', reject: 'Reject', rejectTo: 'Reject to', reviewDone: 'Review decided.',
+      // Settings.
+      updaterModel: 'Auto-update model', updaterOff: 'Off (no automatic updates)',
+      updaterPrivacy: 'When on, each time a session attached to a task returns, its final report and the attached tasks’ titles, notes, status and progress are sent to this model. It only records progress and notes; it never changes a status. Off: no request is made; Fishball is still woken.',
+      modelsFailed: 'Could not load the models. Try again later.',
+      settingSaved: 'Setting saved.',
+      paused: 'Paused by your Stop: tasks do not wake Fishball until you send it a message or resume.', resume: 'Resume',
+      imported: '{n} imported tasks are held: they will not wake Fishball until you enable them.', enableImported: 'Enable imported tasks',
     }
     const zh = {
       title: '任务板',
       open: '打开任务板',
-      guideDescription: '本会话的任务和备忘，可由你编辑。',
+      guideDescription: 'Fishball 的任务、在做这些任务的会话，以及它们何时唤醒 Fishball。',
+      foreign: '任务板属于 Fishball。',
+      unavailable: '任务板不可用：此处没有运行 Fishball。',
       tasks: '任务', memos: '备忘',
       unfinished: '{n} 项未完成',
       empty: '还没有内容。',
       completed: '已结束（{n}）',
       overall: '已完成 {done}/{total}', overallLabel: '总体进度',
-      collapseSubtasks: '收起子任务', expandSubtasks: '展开子任务',
+      collapseSubtasks: '收起子任务', expandSubtasks: '展开子任务', showDetails: '显示详情',
       showMore: '展开', showLess: '收起',
-      edit: '编辑', save: '保存', cancel: '取消', reload: '重新载入',
+      edit: '编辑', save: '保存', cancel: '取消', reload: '重新载入', back: '返回', settings: '设置',
       addTask: '添加任务', addSubtask: '添加子任务', deleteTask: '删除任务及其子任务', addMemo: '添加备忘', deleteMemo: '删除备忘',
       taskTitle: '标题', taskNote: '备注', taskStatus: '状态', taskProgress: '进度（%）', memoText: '备忘',
       'status.todo': '待办', 'status.in_progress': '进行中', 'status.blocked': '受阻', 'status.awaiting_review': '待复核', 'status.done': '已完成', 'status.dropped': '已放弃',
       loading: '正在载入…',
       lost: '暂时无法连接任务板，正在重试。',
-      changedMeanwhile: '你编辑期间任务板已被修改（智能体或另一个窗口）。可重新载入查看（会丢弃草稿）。',
+      changedMeanwhile: '你编辑期间任务板已被修改。可重新载入查看（会丢弃草稿）。',
       closed: '无法连接任务板。请重新打开此标签页重试。',
       stale: '未保存：任务板期间已被修改。草稿已保留；重新载入可从当前任务板重新开始。',
-      invalid: '未保存：{field} 有无效的值（已在下方标出）。',
+      changed: '未完成：任务板期间已被修改。已显示当前任务板，请核对后重试。',
+      invalid: '未保存：{field} 有无效的值。',
       untitled: '一个无标题的条目',
       limit: '未保存：任务板会超出上限（{field}）。',
-      failed: '未保存：无法写入任务板，请重试。',
+      refused: '被拒绝（{code}）。{hint}',
+      failed: '未完成：无法写入任务板，请重试。',
       saved: '已保存。',
-      savedTold: '已保存，并已告知 Fishball 改了什么。',
-      unchanged: '没有改动。',
-      judgeOpen: '轮末判定', judgeBack: '返回任务板', judgeSettings: '设置',
-      judgeReadFailed: '无法读取轮末判定信息，仍可手动编辑任务板。',
-      judgeGlobal: '轮末判定与唤醒（所有会话）', judgeSession: '本会话',
-      judgeBoth: '两个开关都开启，本会话才会被判定和唤醒。',
-      judgeModel: '判定模型', judgeFollow: '跟随写出本轮最终答复的模型（默认）',
-      judgePrivacy: '开启后，每个合格轮末会把本轮最终答复和本会话完整任务树（包括已关闭、与本轮无关的任务和任务备注）发送给判定模型。不发送单独的备忘、对话历史、附件、推理或工具输出；已写入最终答复或任务备注的敏感信息仍会发送。每次判定都是一次单独的模型调用，即使不唤醒也会产生费用。关闭不能撤回已发送的请求。',
-      judgeRecipient: '接收方：{route}', judgeRecipientFollow: '接收方：每轮最终答复所用的供应商（各轮可能不同）',
-      judgeManual: '仅手动任务板：此 DSH 上判定和自动唤醒已关闭，原因：',
-      judgeAutomatic: '自动：每个合格轮末判定一次；只有被接受的“继续”才会唤醒会话。',
-      judgePaused: '已暂停：{reason}', judgeResume: '恢复', judgeResumeHint: '恢复后等待下一个正常轮末；不会重放任何内容。',
-      'pause.human': '有人发送了消息', 'pause.interrupt': '本轮被中断', 'pause.waiting': '会话正在等待输入',
-      'pause.wait-human': '上一条答复在等待人工决定', 'pause.error': '本轮以错误结束', 'pause.quota': '已达用量上限',
-      'pause.stall': '连续多次判定没有可验证的进展', 'pause.judge-failed': '判定失败',
-      'pause.delivery-unknown': '无法确认续行消息是否送达', 'pause.goal-import': '已把目标导入任务板',
-      'pause.owner': '任务板所有者已暂停',
-      judgeStall: '没有可验证进展的判定：{count}/{limit}',
-      judgeIntent: '续行{state}，任务：{title}',
-      'intent.pending': '待处理', 'intent.queued': '已排队', 'intent.dispatched': '已发出',
-      missingTask: '一个已不在任务板上的任务',
-      judgeLast: '最近一次判定', judgeNoLast: '还没有判定过轮末。',
-      judgeOutcome: '结果', judgeReason: '原因', judgeTime: '时间', judgeDecision: '决定', judgeWoke: '是否唤醒会话', judgeRoute: '模型',
-      yes: '是', no: '否',
-      'outcome.accepted': '已接受', 'outcome.rejected': '已拒绝', 'outcome.skipped': '已跳过',
-      'decision.continue': '继续', 'decision.stop': '停止',
-      'why.off': '所有会话的判定已关闭', 'why.session-off': '本会话的判定已关闭', 'why.paused': '任务板已暂停',
-      'why.manual-only': '此 DSH 仅手动使用任务板', 'why.no-final': '本轮没有最终答复', 'why.subagent': '子智能体的轮次',
-      'why.inherited': '继承来的轮次', 'why.duplicate': '此轮末已判定过', 'why.busy': '另一次判定正在进行',
-      'why.waiting': '会话正在等待输入', 'why.route-unknown': '无法确定本轮最终答复所用的模型',
-      'why.model-unavailable': '判定模型不可用', 'why.input-budget': '输入超出判定预算',
-      'why.storage-unavailable': '无法确认任务板存储', 'why.superseded': '已被更新的轮末取代',
-      'why.invalid-output': '判定模型返回无效', 'why.timeout': '判定请求超时', 'why.model-failed': '判定请求失败',
-      'why.stale': '判定期间任务板已变化', 'why.rate-limited': '供应商限流', 'why.accepted': '已接受',
-      judgeFailed: '无法保存设置。当前显示的是现有设置。',
-      judgeResumeFailed: '无法恢复。当前显示的是现有状态，请重试。',
-      reviews: '完成待复核', noReviews: '没有待复核的完成建议。',
-      reviewSuggested: '建议', reviewEvidence: '本轮依据', reviewProposer: '提出方',
-      'proposer.judge': '轮末判定', 'proposer.tool': '智能体', 'proposer.legacy': '早期的自动更新',
-      'review.confirm': '确认', 'review.reject': '拒绝',
-      reviewDone: '已决定复核。', reviewStale: '未决定：任务板或复核期间已变化。已显示当前状态，请重新核对。',
-      reviewFailed: '无法决定复核，请重试。',
+      sessions: '会话', sessionsOf: '{title} 的关联会话', untitledSession: '无标题会话',
+      'session.running': '运行中', 'session.idle': '空闲', 'session.unknown': '未知', shared: '共用',
+      unassigned: '未分配的会话', noSessions: '没有关联会话。只有 Fishball 能关联或解除会话。',
+      lastReport: '最近回报 · {time} · {outcome}', truncated: '（已截断）',
+      'outcome.completed': '已完成', 'outcome.stopped': '已停止',
+      'routine.none': '不设限制', 'routine.daily': '每日 {n} 次', 'routine.every': '每 {interval}',
+      hours: '{n} 小时', minutes: '{n} 分钟',
+      'wake.due': '唤醒 Fishball', 'wake.next': '下次唤醒 {time}', 'wake.waiting': '等待下一次时机',
+      'wake.running': '等待中：会话运行中', 'wake.unknown': '状态未知', 'wake.expired': '已到期——受阻',
+      'wake.held': '暂停，直到你启用导入的任务', 'wake.paused': '已因你的停止而暂停',
+      openTask: '打开 {title}', missingTask: '此任务已不在任务板上。',
+      locked: '状态现在无法更改：{hint}',
+      routine: '例程', routineNone: '没有例程：只要任务可推进，Fishball 每次停下都会被此任务唤醒。',
+      routineDaily: '每日最多唤醒次数（留空：不限）', routineInterval: '最短间隔（留空：不限）', intervalHours: '最短间隔，小时', intervalMinutes: '最短间隔，分钟',
+      routineDuration: '有效期限', unlimited: '不限', finite: '有限', durationDays: '期限，天', durationHours: '期限，小时',
+      daysUnit: '天', hoursUnit: '小时', minutesUnit: '分钟',
+      saveRoutine: '保存例程', removeRoutine: '移除例程', renew: '续期',
+      routineSaved: '例程已保存。', routineGate: '请设置每日最多次数、最短间隔，或两者都设。',
+      routineWhole: '请填写整数。', routinePositive: '每日次数、间隔和有限期限都必须大于零。',
+      today: '今天', todayCount: '{used}/{limit}（{zone}）', todayUsed: '{used}（{zone}）',
+      nextWake: '下次唤醒', lastWake: '上次唤醒', expires: '到期', noExpiry: '永不',
+      expiredNotice: '例程已到期（{time}）：任务已受阻，不再唤醒。请续期或移除例程。',
+      activity: '动态', noActivity: '还没有动态。',
+      'activity.wake': '唤醒', 'activity.expiry': '到期', 'activity.return': '回报', 'activity.update': '更新',
+      'activity.status': '状态', 'activity.attach': '关联', 'activity.detach': '解除关联', 'activity.skip': '跳过',
+      review: '复核', reviewBy: '提出方', reviewAt: '提出时间', reviewTitle: '当时的标题', reviewProgress: '当时的进度', reviewNote: '当时的备注',
+      'by.fishball': 'Fishball', 'by.owner': '你', 'by.import': '导入',
+      confirm: '确认', reject: '拒绝', rejectTo: '拒绝后改为', reviewDone: '已决定复核。',
+      updaterModel: '自动更新模型', updaterOff: '关闭（不自动更新）',
+      updaterPrivacy: '开启后，每当关联到任务的会话返回，它的最终回报以及所关联任务的标题、备注、状态和进度会发送给此模型。它只记录进度和备注，从不更改状态。关闭时不发出任何请求，Fishball 仍会被唤醒。',
+      modelsFailed: '无法载入模型列表，请稍后重试。',
+      settingSaved: '设置已保存。',
+      paused: '已因你的停止而暂停：在你给 Fishball 发消息或恢复之前，任务不会唤醒它。', resume: '恢复',
+      imported: '{n} 个导入的任务被暂停：启用之前它们不会唤醒 Fishball。', enableImported: '启用导入的任务',
     }
 
     const S = BOARD.css
+    const HOOK = BOARD.hook
     const mix = (color, share, base = 'transparent') => `color-mix(in srgb,${color} ${share},${base})`
     const layer = 'var(--dsw-alias-bg-layer-1)'
     /** A custom property read as a CSS value: each built `var(...)` comes from here. */
@@ -279,30 +280,34 @@ window.__ModuleLoader__.load({
     const accentVar = cssVar(BOARD.cssVar.accent)
     const toneVar = cssVar(BOARD.cssVar.tone)
     const warnVar = cssVar(BOARD.token.warn)
-    /** Each status's colour, for its chip's dot and tint and a condensed row's mark. */
     const reviewVar = cssVar(BOARD.token.review)
+    const secondaryVar = cssVar(BOARD.token.secondary)
+    /** Each status's colour, for its chip's dot and tint and a condensed row's mark. */
     const TONE = Object.freeze({
-      todo: cssVar(BOARD.token.secondary), in_progress: accentVar, blocked: warnVar, awaiting_review: reviewVar,
+      todo: secondaryVar, in_progress: accentVar, blocked: warnVar, awaiting_review: reviewVar,
       done: cssVar(BOARD.token.success), dropped: cssVar(BOARD.token.tertiary),
     })
-    /**
-     * An open row's bar fill (V2) differs from the root's accent only while blocked (DSH's warning
-     * colour) or awaiting review (its own tone); the root's accent is also what the overall bar uses.
-     */
+    /** Each session state's colour, for its badge: running is the accent, unknown a warning. */
+    const SESSION_TONE = Object.freeze({ running: accentVar, idle: secondaryVar, unknown: warnVar })
+    /** An open row's bar fill differs from the root's accent only while blocked or awaiting review. */
     const FILL = Object.freeze({ blocked: warnVar, awaiting_review: reviewVar })
-    // Each status sets its tone (and an open one its bar fill) where its row or count chip is, so one chip, mark and fill rule serves all six.
-    const tones = BOARD.statuses.map((status) => `.${S.root} [${BOARD.hook.status}="${status}"],.${S.root} [${BOARD.hook.count}="${status}"]{${BOARD.cssVar.tone}:${TONE[status]}${FILL[status] ? ';' + BOARD.cssVar.fill + ':' + FILL[status] : ''}}`)
-    const condensedOf = (status) => `.${S.condensed}[${BOARD.hook.status}="${status}"]`
+    const tones = BOARD.statuses.map((status) => `.${S.root} [${HOOK.status}="${status}"],.${S.root} [${HOOK.count}="${status}"]{${BOARD.cssVar.tone}:${TONE[status]}${FILL[status] ? ';' + BOARD.cssVar.fill + ':' + FILL[status] : ''}}`)
+    const sessionTones = Object.entries(SESSION_TONE).map(([state, tone]) => `.${S.root} [${HOOK.sessionState}="${state}"]{${BOARD.cssVar.tone}:${tone}}`)
+    const condensedOf = (status) => `.${S.condensed}[${HOOK.status}="${status}"]`
     const css = [
       `.${S.root}{${BOARD.cssVar.accent}:${BOARD.accent.fishball};${BOARD.cssVar.fill}:${accentVar};display:flex;flex-direction:column;gap:12px;padding:12px;height:100%;box-sizing:border-box;overflow:auto;overflow-x:hidden;font:var(--dsw-font-xs-13);color:var(--dsw-alias-label-primary)}`,
       `[${BOARD.accent.brandAttribute}="${BOARD.accent.deepseek}"] .${S.root}{${BOARD.cssVar.accent}:${cssVar(BOARD.accent.business)}}`,
       ...tones,
+      ...sessionTones,
       // Only the tab's own native controls: DSH's Buttons keep their own focus style.
-      `${[S.toggle, S.line, S.link, S.groupToggle, S.area, S.select].map((name) => `.${name}:focus-visible`).join(',')}{outline:var(--dsw-focus-ring-width) solid var(--dsw-focus-ring-color,var(--dsw-alias-state-business-primary));outline-offset:1px}`,
+      `${[S.toggle, S.link, S.groupToggle, S.area, S.select, S.titleButton].map((name) => `.${name}:focus-visible`).join(',')},.${S.root} summary:focus-visible,.${S.root} input[type=radio]:focus-visible{outline:var(--dsw-focus-ring-width) solid var(--dsw-focus-ring-color,var(--dsw-alias-state-business-primary));outline-offset:1px}`,
+      `.${S.screen}{display:flex;flex-direction:column;gap:12px;min-width:0;overflow-wrap:anywhere}`,
+      `.${S.screen} :is(h3,p,dl,dd,blockquote,fieldset){margin:0}`,
       `.${S.bar}{display:flex;align-items:center;gap:8px;flex-wrap:wrap}`,
       `.${S.heading}{margin:0;font:var(--dsw-font-s-strong-14);flex:1;min-width:0}`,
-      `.${S.section}{margin-top:8px}`,
-      // The summary: counts per status, then the overall bar, on a faint accent tint.
+      `.${S.heading}:focus{outline:none}`,
+      `.${S.subheading}{font:var(--dsw-font-xs-strong-13)}`,
+      `.${S.section}{display:flex;flex-direction:column;gap:8px;padding:10px 12px;border:1px solid var(--dsw-alias-border-l2);border-radius:var(--dsw-radius-md);background:${layer};min-width:0}`,
       `.${S.summary}{display:flex;flex-direction:column;gap:8px;padding:10px 12px;border:1px solid var(--dsw-alias-border-l2);border-radius:var(--dsw-radius-md);background:${mix(accentVar, BOARD.mix.summary, layer)}}`,
       `.${S.counts}{display:flex;flex-wrap:wrap;gap:4px}`,
       `.${S.count} strong{font:var(--dsw-font-xxs-strong-12);color:var(--dsw-alias-label-primary)}`,
@@ -315,12 +320,14 @@ window.__ModuleLoader__.load({
       `.${S.card},.${S.row}{display:flex;flex-direction:column;gap:6px;padding:10px 12px;border:1px solid var(--dsw-alias-border-l2);border-radius:var(--dsw-radius-md);background:${layer};min-width:0}`,
       `.${S.head}{display:flex;align-items:flex-start;gap:6px;min-width:0}`,
       `.${S.title}{flex:1;min-width:0;font:var(--dsw-font-xs-strong-13);overflow-wrap:anywhere}`,
+      // A task's title is the button that opens its detail; it reads as the title, not as a control.
+      `.${S.titleButton}{flex:1;min-width:0;padding:0;border:0;background:none;font:var(--dsw-font-xs-strong-13);color:inherit;text-align:start;overflow-wrap:anywhere;cursor:pointer}`,
+      `.${S.titleButton}:hover{text-decoration:underline}`,
       `.${S.chip}{flex-shrink:0;display:inline-flex;align-items:center;gap:5px;height:20px;padding:0 8px;border-radius:var(--dsw-radius-xl);background:${mix(toneVar, BOARD.mix.chip)};font:var(--dsw-font-xxs-12);color:var(--dsw-alias-label-secondary);white-space:nowrap}`,
       `.${S.chip}::before{content:"";width:6px;height:6px;border-radius:50%;background:${toneVar}}`,
-      `.${S.meta}{display:flex;align-items:center;gap:8px;min-width:0}`,
+      `.${S.meta}{display:flex;align-items:center;gap:8px;min-width:0;flex-wrap:wrap;font:var(--dsw-font-xxs-12);color:var(--dsw-alias-label-secondary)}`,
       `.${S.meter}{flex:1;min-width:24px;height:4px;border-radius:var(--dsw-radius-xs);background:var(--dsw-alias-border-l2);overflow:hidden}`,
-      // The fill is a <span>: without display:block it is an inline box, whose width and height are
-      // ignored, so it rendered 0x0 at every progress value (the empty bar the user saw).
+      // The fill is a <span>: without display:block it is an inline box whose width is ignored.
       `.${S.fill}{display:block;height:100%;border-radius:inherit;background:${cssVar(BOARD.cssVar.fill)}}`,
       `.${S.percent}{flex-shrink:0;min-width:4ch;text-align:end;font:var(--dsw-font-xxs-12);font-variant-numeric:tabular-nums;color:var(--dsw-alias-label-secondary)}`,
       `.${S.noteBox}{display:flex;flex-direction:column;align-items:flex-start;gap:2px;min-width:0}`,
@@ -332,115 +339,105 @@ window.__ModuleLoader__.load({
       `.${S.chevron}{display:inline-flex;flex-shrink:0;color:var(--dsw-alias-label-tertiary);transition:transform .15s}`,
       `[aria-expanded="false"]>.${S.chevron}{transform:rotate(-90deg)}`,
       // A closed task condensed to one line (the user, 2026-11-22: "condensing, not folding"): done glows green, dropped is grey.
-      // `li.` (0,1,1) only to follow the list items' gap rule; the status rules below (0,2,0) must outrank it.
       `li.${S.condensed}{gap:0;border:1px solid var(--dsw-alias-border-l2);border-radius:var(--dsw-radius-sm);background:${layer}}`,
       `${condensedOf(BOARD.done)}{border-color:${mix(toneVar, BOARD.mix.glowBorder)};background:${mix(toneVar, BOARD.mix.doneFill, layer)};box-shadow:0 0 0 3px ${mix(toneVar, BOARD.mix.glowRing)},0 0 10px ${mix(toneVar, BOARD.mix.glowRing)}}`,
       `${condensedOf(BOARD.dropped)}{background:transparent}`,
       // A task awaiting review is open (a full row) and waits on the owner: its card wears its own tone's edge and tint.
-      `li[${BOARD.hook.status}="${BOARD.awaitingReview}"]>.${S.card}{border-color:${mix(toneVar, BOARD.mix.reviewBorder)};background:${mix(toneVar, BOARD.mix.reviewFill, layer)}}`,
-      `${condensedOf(BOARD.dropped)}>.${S.line}>.${S.title}{color:var(--dsw-alias-label-tertiary);text-decoration:line-through}`,
-      `.${S.line}{display:flex;align-items:center;gap:8px;width:100%;box-sizing:border-box;min-width:0;padding:5px 10px;border:0;border-radius:inherit;background:none;font:inherit;color:inherit;text-align:start}`,
-      `button.${S.line}{cursor:pointer}`,
-      `.${S.line}>.${S.title}{font:var(--dsw-font-xs-13);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}`,
+      `li[${HOOK.status}="${BOARD.awaitingReview}"]>.${S.card}{border-color:${mix(toneVar, BOARD.mix.reviewBorder)};background:${mix(toneVar, BOARD.mix.reviewFill, layer)}}`,
+      `${condensedOf(BOARD.dropped)} .${S.titleButton}{color:var(--dsw-alias-label-tertiary);text-decoration:line-through}`,
+      `.${S.line}{display:flex;align-items:center;gap:8px;width:100%;box-sizing:border-box;min-width:0;padding:5px 10px}`,
+      `.${S.line}>.${S.titleButton}{font:var(--dsw-font-xs-13);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}`,
       `.${S.mark}{display:inline-flex;flex-shrink:0;color:${toneVar}}`,
       `.${S.details}{display:flex;flex-direction:column;gap:6px;padding:0 10px 8px}`,
       `.${S.group}{display:flex;flex-direction:column;gap:6px}`,
       `.${S.groupToggle}{align-self:flex-start;display:inline-flex;align-items:center;gap:4px;padding:2px 4px 2px 0;border:0;background:none;font:var(--dsw-font-xxs-strong-12);color:var(--dsw-alias-label-secondary);cursor:pointer}`,
       `.${S.memo}{background:${mix(accentVar, BOARD.mix.memo, layer)};box-shadow:inset 3px 0 0 ${accentVar}}`,
       `.${S.memoText}{margin:0;white-space:pre-wrap;overflow-wrap:anywhere}`,
+      // Attached sessions hang off the title on a connector line (the approved mock).
+      `.${S.sessions}{display:flex;flex-direction:column;gap:3px;margin:0 0 0 5px;padding:0 0 0 12px;list-style:none;border-inline-start:1px solid var(--dsw-alias-border-l3)}`,
+      `.${S.session}{display:flex;align-items:center;flex-wrap:wrap;gap:6px;min-width:0;font:var(--dsw-font-xxs-12);color:var(--dsw-alias-label-secondary)}`,
+      `.${S.shortId}{font-family:var(--dsw-font-mono);color:var(--dsw-alias-label-tertiary)}`,
+      `.${S.badge}{display:inline-flex;align-items:center;height:18px;padding:0 6px;border:1px solid ${mix(toneVar, BOARD.mix.badge, 'var(--dsw-alias-border-l3)')};border-radius:var(--dsw-radius-xs);font:var(--dsw-font-xxs-12);color:var(--dsw-alias-label-secondary);white-space:nowrap}`,
+      `.${S.facts}{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,2fr);gap:4px 8px}`,
+      `.${S.facts} dt{color:var(--dsw-alias-label-secondary)}`,
+      `.${S.quote}{border-inline-start:2px solid var(--dsw-alias-border-l2);padding-inline-start:8px;white-space:pre-wrap;font:var(--dsw-font-xxs-12)}`,
+      `.${S.fieldset}{display:flex;flex-direction:column;gap:6px;padding:0;border:0;min-width:0}`,
+      `.${S.fieldset} legend{padding:0;margin-bottom:4px;font:var(--dsw-font-xxs-strong-12)}`,
       `.${S.notice}{margin:0;font:var(--dsw-font-xxs-12);color:var(--dsw-alias-label-secondary)}`,
       `.${S.error}{margin:0;padding:6px 10px;border-radius:var(--dsw-radius-sm);background:${mix('var(--dsw-alias-state-error-primary)', BOARD.mix.error)};font:var(--dsw-font-xxs-12);color:var(--dsw-alias-state-error-primary)}`,
       `.${S.field}{display:flex;gap:6px;align-items:center;flex-wrap:wrap}`,
       `.${S.area}{width:100%;box-sizing:border-box;min-height:48px;resize:vertical;font:var(--dsw-font-xxs-12);color:inherit;background:transparent;border:1px solid var(--dsw-alias-border-l3);border-radius:var(--dsw-radius-sm);padding:6px 8px}`,
       `.${S.number}{width:64px}`,
-      `.${S.select}{height:28px;font:inherit;color:inherit;background:${layer};border:1px solid var(--dsw-alias-border-l3);border-radius:var(--dsw-radius-sm);padding:0 6px}`,
+      `.${S.select}{height:28px;max-width:100%;font:inherit;color:inherit;background:${layer};border:1px solid var(--dsw-alias-border-l3);border-radius:var(--dsw-radius-sm);padding:0 6px}`,
       `.${S.invalid}{outline:1px solid var(--dsw-alias-state-error-primary);outline-offset:1px}`,
       `.${S.empty}{margin:0;padding:16px 12px;text-align:center;border:1px dashed var(--dsw-alias-border-l3);border-radius:var(--dsw-radius-md);color:var(--dsw-alias-label-tertiary)}`,
-      // The judge screen.
-      `.${JUDGE.css.panel}{display:flex;flex-direction:column;gap:10px;overflow-wrap:anywhere}`,
-      `.${JUDGE.css.panel} :is(h3,h4,p,dl,dd,blockquote,ul){margin:0}`,
-      `.${JUDGE.css.panel} ul{padding-inline-start:20px}`,
-      `.${JUDGE.css.panel} .${S.select}{max-width:100%}`,
-      `.${JUDGE.css.label}{font:var(--dsw-font-xs-strong-13)}`,
-      `.${JUDGE.css.kv}{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,2fr);gap:4px 8px}`,
-      `.${JUDGE.css.kv} dt{color:var(--dsw-alias-label-secondary)}`,
-      `.${JUDGE.css.quote}{border-inline-start:2px solid var(--dsw-alias-border-l2);padding-inline-start:8px;white-space:pre-wrap}`,
     ].join('')
 
     const url = (path) => new URL(path, document.baseURI)
     const randomId = (prefix) => prefix + crypto.randomUUID()
-    /** A route of the row for one session's board: every request names its session (BOARD.sessionQuery). */
-    const sessionPath = (path, sessionId) => path + BOARD.sessionQuery + encodeURIComponent(sessionId)
-
-    // A frame that is not a board keeps the last good one (both sources), so the tab never draws a broken board.
+    /** The browser's IANA zone, sent on each read so the board's day is the owner's (§6). */
+    const zonePath = (path) => {
+      const zone = Intl.DateTimeFormat().resolvedOptions().timeZone
+      return zone ? path + BOARD.zoneQuery + encodeURIComponent(zone) : path
+    }
+    /** A field that may be missing or broken on a frame, read as a list. */
+    const list = (value) => (Array.isArray(value) ? value : [])
+    // A frame that is not a board keeps the last good one, so the tab never draws a broken board.
     const isBoard = (value) => value !== null && typeof value === 'object' && Array.isArray(value.tasks) && Array.isArray(value.memos)
 
+    /** Same-origin board requests; status 0 when no answer came. Never throws. */
+    async function request(path, payload, signal) {
+      try {
+        const write = payload === undefined ? {} : { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(payload) }
+        const response = await fetch(url(path), { credentials: 'same-origin', cache: 'no-store', signal, ...write })
+        return { status: response.status, body: await response.json().catch(() => null) }
+      } catch { return { status: 0, body: null } }
+    }
+
     /**
-     * One session's board as the row streams it: `{board, lost, closed, judgeVersion}`, shared by
-     * every mounted tab of that session. `judgeVersion` changes whenever that session's judge view
-     * does, so the judge screen re-reads on its change (the same rule on both sources).
+     * The one board as the page holds it: `{board, lost, closed, unavailable}`, shared by every
+     * mounted tab and header entry, and held only while one is mounted.
      *
-     * On the Fishball page the board may be a topic of core's one page stream (`BOARD.pageStream`), read
-     * through fishball-ui's `fishballPageStream` service: a browser holds at most 6 HTTP/1.1
-     * connections per host, shared by every tab, and DSH's own calls (sending a message, uploads)
-     * queue behind open streams, so an amenity adds a topic, never a connection (the user,
-     * 2026-11-21). That topic carries only the host's own session, so a tab takes its frames only
-     * while they name its session; when the service is absent (no fishball-ui or core: a standalone
-     * install) or its first valid frame names another session, the tab opens the row's own route for
-     * its session instead, where EventSource retries by itself after an error and a valid frame
-     * clears `lost`; `closed`: it gave up. Either way the source is held only while a tab is mounted.
+     * Opening reads the board once (GET with the owner's zone: that read is what stores the zone, and it
+     * draws the board before a first frame), then follows it. On the Fishball page the board is a topic
+     * of core's one page stream (`BOARD.pageStream`): a browser holds at most 6 HTTP/1.1 connections per
+     * host, shared by every tab, and DSH's own calls queue behind open streams, so an amenity adds a
+     * topic, never a connection (the user, 2026-11-21). When that service is absent, the row's own SSE
+     * route is opened instead; EventSource retries by itself and a valid frame clears `lost`.
      */
-    function createFeed(ctx, sessionId) {
-      let state = { board: undefined, lost: false, closed: false, judgeVersion: undefined }
+    function createFeed(ctx) {
+      let state = { board: undefined, lost: false, closed: false, unavailable: false }
       const listeners = new Set()
       let leave
       const set = (next) => { state = { ...state, ...next }; listeners.forEach((listener) => listener()) }
-      // A frame without a version keeps the last one, so it never looks like a judge change.
-      const versionOf = (version) => (Number.isFinite(version) ? version : state.judgeVersion)
       // `false` refuses the frame on the page connection, so its health does not clear the tab's notice.
-      const take = (board, judgeVersion) => {
+      const take = (board) => {
         if (!isBoard(board)) return false
-        set({ board, lost: false, closed: false, judgeVersion: versionOf(judgeVersion) })
+        set({ board, lost: false, closed: false, unavailable: false })
         return true
       }
-      /** The row's own route for this session: the fallback. */
       function ownSource() {
-        const source = new EventSource(url(sessionPath(BOARD.route.events, sessionId)), { withCredentials: true })
-        source.onmessage = (event) => { try { const board = JSON.parse(event.data); take(board, board?.judgeVersion) } catch { set({ lost: true }) } }
-        source.addEventListener?.(JUDGE.event, (event) => {
-          try { const signal = JSON.parse(event.data); if (signal?.sessionId === sessionId) set({ judgeVersion: versionOf(signal.version) }) } catch { /* a broken signal changes nothing */ }
-        })
+        const source = new EventSource(url(zonePath(BOARD.route.events)), { withCredentials: true })
+        source.onmessage = (event) => { try { take(JSON.parse(event.data)) } catch { set({ lost: true }) } }
         source.onerror = () => set({ lost: true, closed: source.readyState === EventSource.CLOSED })
         return () => source.close()
       }
+      // The frame names the manager beside the board; it wins over the board's own copy.
+      const pageBoard = (frame) => (isBoard(frame?.board) && frame.managerSessionId !== undefined ? { ...frame.board, managerSessionId: frame.managerSessionId } : frame?.board)
       function open() {
-        const shared = ctx.get(BOARD.pageStream.client)
-        if (typeof shared?.subscribe !== 'function') return ownSource()
-        let onPage = true
-        let ended = false
-        let matched = false
-        let leaveSource
-        // Deferred: the page stream may replay its last frame inside subscribe(), before leaveSource is set.
-        const toOwn = () => {
-          if (!onPage || ended) return
-          onPage = false
-          const leavePage = leaveSource
-          leaveSource = ownSource()
-          leavePage?.()
-        }
-        leaveSource = shared.subscribe(BOARD.pageStream.topic, {
-          frame: (frame) => {
-            if (!onPage || typeof frame?.sessionId !== 'string' || !isBoard(frame.board)) return false
-            if (frame.sessionId !== sessionId) {
-              if (!matched) queueMicrotask(toOwn)
-              return false
-            }
-            matched = true
-            return take(frame.board, frame.judgeVersion)
-          },
-          health: (word) => { if (onPage) set({ lost: word !== BOARD.health.live, closed: word === BOARD.health.closed }) },
+        const abort = new AbortController()
+        void request(zonePath(BOARD.route.board), undefined, abort.signal).then(({ body }) => {
+          if (abort.signal.aborted || state.board !== undefined || take(body)) return
+          set({ unavailable: body?.code === BOARD.code.unavailable })
         })
-        return () => { ended = true; leaveSource?.() }
+        const shared = ctx.get(BOARD.pageStream.client)
+        const leaveSource = typeof shared?.subscribe === 'function'
+          ? shared.subscribe(BOARD.pageStream.topic, {
+            frame: (frame) => take(pageBoard(frame)),
+            health: (word) => set({ lost: word !== BOARD.health.live, closed: word === BOARD.health.closed }),
+          })
+          : ownSource()
+        return () => { abort.abort(); leaveSource?.() }
       }
       return {
         get: () => state,
@@ -458,80 +455,65 @@ window.__ModuleLoader__.load({
       }
     }
 
+    /** The active language, re-rendering on its change (copy and dates follow it). */
+    const useLanguage = (ctx) => React.useSyncExternalStore((listener) => ctx.locale.subscribe(listener), () => ctx.locale.getLocale().active)
+    const useFeed = (feed) => React.useSyncExternalStore(feed.subscribe, feed.get)
+
     /**
-     * One feed per session id, shared by that session's tabs. A feed holds no source while no tab
-     * is subscribed, so it is kept for the page's life: a tab remounting (or React re-running its
-     * effects) must find the same feed rather than open a second one.
+     * The board's clock: an instant in the board's zone, as a time when it is on the board's today
+     * (server `now`), else with its date. A zone or language Intl does not know falls back to the
+     * browser's own rather than breaking the tab.
      */
-    function createFeeds(ctx) {
-      const feeds = new Map()
-      return { of(sessionId) { if (!feeds.has(sessionId)) feeds.set(sessionId, createFeed(ctx, sessionId)); return feeds.get(sessionId) } }
-    }
-
-    /** Same-origin board requests; status 0 when no answer came. Never throws. */
-    async function request(path, payload, signal) {
-      try {
-        const write = payload === undefined ? {} : { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(payload) }
-        const response = await fetch(url(path), { credentials: 'same-origin', cache: 'no-store', signal, ...write })
-        return { status: response.status, body: await response.json().catch(() => null) }
-      } catch { return { status: 0, body: null } }
-    }
-
-    const save = (draft, sessionId) => request(sessionPath(BOARD.route.board, sessionId), draft)
-
-    /** The session's judge view, re-read on mount (the screen opening), on `signal` (judgeVersion) and on refresh(). */
-    function useJudge(sessionId, signal) {
-      const [reload, setReload] = React.useState(0)
-      const [loaded, setLoaded] = React.useState(undefined)
-      React.useEffect(() => {
-        const abort = new AbortController()
-        void request(sessionPath(JUDGE.route.read, sessionId), undefined, abort.signal).then(({ status, body }) => {
-          if (abort.signal.aborted) return
-          const valid = status === BOARD.http.ok && body?.ok === true && body.sessionId === sessionId
-            && body.global !== null && typeof body.global === 'object' && body.session !== null && typeof body.session === 'object'
-          setLoaded((last) => ({ view: valid ? body : last?.view, failure: !valid }))
-        })
-        return () => abort.abort()
-      }, [sessionId, signal, reload])
-      return { view: loaded?.view, failure: loaded?.failure, refresh: () => setReload((n) => n + 1) }
-    }
-
-    /** The judge screen's POSTs: one at a time; each answer re-reads the judge view and sets the outcome line (JUDGE.message). */
-    function usePost(sessionId, refresh) {
-      const [busy, setBusy] = React.useState(false)
-      const [result, setResult] = React.useState(undefined)
-      const post = async (path, payload, message) => {
-        if (busy) return
-        setBusy(true)
-        setResult(undefined)
-        const { status, body } = await request(sessionPath(path, sessionId), payload)
-        const ok = status === BOARD.http.ok && body?.ok === true
-        const key = ok ? message.done : status === BOARD.http.conflict || body?.code === BOARD.code.stale ? message.stale : message.failed
-        setResult(key ? { key, error: !ok } : undefined)
-        refresh()
-        setBusy(false)
+    function clockOf(board, language) {
+      const make = (options) => {
+        try { return new Intl.DateTimeFormat(language, { ...options, timeZone: board.timeZone }) } catch { return new Intl.DateTimeFormat(undefined, options) }
       }
-      return { busy, result, post }
+      const day = make(BOARD.clock.day)
+      const time = make(BOARD.clock.time)
+      const dated = make(BOARD.clock.dated)
+      const today = Number.isFinite(board.now) ? day.format(board.now) : undefined
+      return (at) => (Number.isFinite(at) ? (day.format(at) === today ? time : dated).format(at) : undefined)
     }
 
-    /**
-     * The draft item a refused field names (`tasks[3].title` → the fourth draft task), so the error
-     * shows its title and marks its row: rows are drawn in tree order, not the draft's array order.
-     */
+    /** The draft item a refused field names (`tasks[3].title` → the fourth draft task). */
     function itemOf(draft, field) {
       const match = BOARD.itemField.exec(field ?? '')
       return match ? draft[match[1]][Number(match[2])] : undefined
     }
 
-    /** The outcome line of a save, from the route's answer (§4); `itemId` marks the refused row. */
-    function outcomeOf(t, { status, body }, draft) {
-      if (status === BOARD.http.ok && body?.ok) return { text: !body.changed ? t('unchanged') : body.notified ? t('savedTold') : t('saved'), done: true }
-      if (body?.code === BOARD.code.stale) return { text: t('stale'), error: true }
-      const item = itemOf(draft, body?.field)
-      const field = item ? (item.title ?? item.text) || t('untitled') : body?.field ?? ''
-      if (body?.code === BOARD.code.invalid) return { text: t('invalid', { field }), error: true, itemId: item?.id }
-      if (body?.code === BOARD.code.limit) return { text: t('limit', { field }), error: true, itemId: item?.id }
+    /**
+     * The outcome line of any write, from the route's answer: `done` names its success copy. A board
+     * save passes its draft, so a refusal names and marks the item it concerns (`itemId`): by the
+     * refused field, or by the transition refusal's `taskId`.
+     */
+    function outcomeOf(t, { status, body }, done, draft) {
+      if (status === BOARD.http.ok && body?.ok === true) return { text: t(done), done: true }
+      const code = body?.code
+      if (code === BOARD.code.stale) return { text: t(draft ? 'stale' : 'changed'), error: true }
+      if (code === BOARD.code.unavailable) return { text: t('unavailable'), error: true }
+      const item = draft ? itemOf(draft, body?.field) : undefined
+      const itemId = item?.id ?? body?.taskId
+      if (code === BOARD.code.invalid || code === BOARD.code.limit) {
+        const field = item ? (item.title ?? item.text) || t('untitled') : body?.field ?? ''
+        return { text: t(code === BOARD.code.invalid ? 'invalid' : 'limit', { field }), error: true, itemId }
+      }
+      if (typeof code === 'string') return { text: t('refused', { code, hint: body.hint ?? '' }), error: true, itemId }
       return { text: t('failed'), error: true }
+    }
+
+    /** One write at a time for a screen; its outcome line stays until the next write or screen. */
+    function useWrite(t) {
+      const [busy, setBusy] = React.useState(false)
+      const [outcome, setOutcome] = React.useState(undefined)
+      const send = async (path, payload, done, draft) => {
+        setBusy(true)
+        setOutcome(undefined)
+        const result = outcomeOf(t, await request(path, payload), done, draft)
+        setBusy(false)
+        setOutcome(result)
+        return result
+      }
+      return { busy, outcome, send, clear: () => setOutcome(undefined) }
     }
 
     /** Tasks in tree order with their depth (top level 0), following parentId from the board's order. */
@@ -567,23 +549,53 @@ window.__ModuleLoader__.load({
       return { kids, allClosed }
     }
 
-    const statusText = (t, status) => t('status.' + status)
+    /** A server vocabulary value as copy; a value without copy is shown as given (`fallback` overrides). */
+    const vocabText = (t, prefix, value, fallback = value) => (Object.hasOwn(en, prefix + value) ? t(prefix + value) : fallback)
+    const statusText = (t, status) => vocabText(t, BOARD.vocab.status, status)
+    const shortIdOf = (sessionId) => BOARD.shortId.prefix + String(sessionId).slice(0, BOARD.shortId.length)
+    const percentOf = (value, max) => (max > 0 ? (value / max) * BOARD.percent : BOARD.progress.min)
+    const percentText = (value) => value + BOARD.percentSign
+    /** Class names joined, the empty ones left out. */
+    const classes = (...names) => names.filter(Boolean).join(BOARD.classSeparator)
+    const joinText = (...parts) => parts.filter(Boolean).join(BOARD.textSeparator)
+    const button = (label, onClick, props) => h(Button, { ...BOARD.button, onClick, ...props }, label)
     const iconButton = (label, Icon, onClick) => h(Tooltip, { ...BOARD.tooltip, label }, h(Button, { ...BOARD.button, 'aria-label': label, onClick }, h(Icon, { size: BOARD.icon })))
     const chevron = () => h('span', { className: S.chevron, 'aria-hidden': true }, h(IconChevronDownOutlineRegular, { size: BOARD.smallIcon }))
     /** A native disclosure button: `open` is its aria-expanded; the chevron turns with it (sheet). */
     const disclosure = ({ className, open, onClick, label }, ...children) =>
-      h(BOARD.nativeButton, { type: BOARD.button.type, className, 'aria-expanded': open, 'aria-label': label, onClick }, ...children)
-    const percentOf = (value, max) => (max > 0 ? (value / max) * BOARD.percent : BOARD.progress.min)
-    /** Class names joined, the empty ones left out. */
-    const classes = (...names) => names.filter(Boolean).join(BOARD.classSeparator)
-    const percentText = (value) => value + BOARD.percentSign
+      h(BOARD.native.button, { type: BOARD.button.type, className, 'aria-expanded': open, 'aria-label': label, onClick }, ...children)
+
     /** A task's one status chip: awaiting review is a status of its own, so there is no second tag. */
-    const Chip = ({ t, status }) => h('span', { className: S.chip, [BOARD.hook.chip]: status }, statusText(t, status))
+    const Chip = ({ t, status }) => h('span', { className: S.chip, [HOOK.chip]: status }, statusText(t, status))
+    /** A line for the user: an error is an alert, anything else a polite status. */
+    const Notice = ({ text, error = false, extra }) => h('p', { className: error ? S.error : S.notice, role: error ? 'alert' : 'status', ...extra }, text)
+    const Empty = ({ t }) => h('p', { className: S.empty, [HOOK.empty]: true }, t('empty'))
+    /** A titled block of a screen. */
+    const Section = ({ title, extra, children }) => h('section', { className: S.section, ...extra }, h('h3', { className: S.subheading }, title), children)
+    /** Label/value pairs; the pairs without a value are left out. */
+    const Facts = ({ pairs }) => h('dl', { className: S.facts }, pairs.filter(([, value]) => value !== undefined && value !== null).map(([label, value]) =>
+      h(React.Fragment, { key: label }, h('dt', null, label), h('dd', null, value))))
 
     /** A slim bar; its fill is the first child, `value` of `max` wide. */
     const Meter = ({ value, max, label, extra }) => h('span', {
       className: S.meter, role: 'progressbar', 'aria-label': label, 'aria-valuemin': BOARD.progress.min, 'aria-valuemax': max, 'aria-valuenow': value, ...extra,
     }, h('span', { className: S.fill, style: { width: percentText(percentOf(value, max)) } }))
+
+    /**
+     * Every screen's frame: its heading (focused when the screen opens, so a keyboard or screen-reader
+     * user lands on it), Back when it has one, its actions, and its outcome and connection lines.
+     */
+    function Screen({ title, back, actions, focus, lines, extra, children }) {
+      const heading = React.useRef(null)
+      React.useEffect(() => { if (focus) heading.current?.focus() }, [])
+      return h('section', { className: S.screen, 'aria-label': title, ...extra },
+        h('div', { className: S.bar },
+          h('h2', { className: S.heading, tabIndex: -1, ref: heading }, title),
+          actions,
+          back ? button(back.label, back.onClick, { variant: BOARD.variant.outline, [HOOK.action]: BOARD.action.back }) : null),
+        lines.filter(Boolean).map((line, index) => h(Notice, { key: index, ...line })),
+        children)
+    }
 
     const codePoints = (text) => [...text].length
     /** A muted note; a long one (BOARD.note) is clamped behind Show more / Show less. */
@@ -592,41 +604,89 @@ window.__ModuleLoader__.load({
       const long = codePoints(text) > BOARD.note.clampChars || text.includes(BOARD.note.lineBreak)
       const open = view.flipped(BOARD.flip.note + id)
       return h('div', { className: S.noteBox },
-        h('p', { className: classes(S.note, long && !open && S.clamp), [BOARD.hook.note]: true }, text),
+        h('p', { className: classes(S.note, long && !open && S.clamp), [HOOK.note]: true }, text),
         long ? disclosure({ className: S.link, open, onClick: () => view.flip(BOARD.flip.note + id) }, view.t(open ? 'showLess' : 'showMore')) : null)
     }
+
+    /** One attached (or unassigned) session: short id, its title (untrusted: plain text), state, shared mark. */
+    const SessionRow = ({ t, session, children }) => h('li', { className: S.session, [HOOK.sessionRow]: session.sessionId },
+      h('code', { className: S.shortId }, shortIdOf(session.sessionId)),
+      h('span', null, session.title || t('untitledSession')),
+      h('span', { className: S.badge, [HOOK.sessionState]: session.state }, vocabText(t, BOARD.vocab.session, session.state)),
+      session.shared ? h('span', { className: S.badge, [HOOK.shared]: true }, t('shared')) : null,
+      children)
+    /** Sessions on the connector line; `more` adds a row's extra content (the detail's last report). */
+    const SessionList = ({ t, sessions, label, more }) => (sessions.length > 0
+      ? h('ul', { className: S.sessions, 'aria-label': label }, sessions.map((session) =>
+        h(SessionRow, { key: session.bindingId ?? session.sessionId, t, session }, more?.(session))))
+      : null)
+
+    /** "4h", "1h 30m", "45m": an interval as the routine badge says it. */
+    function intervalText(t, seconds) {
+      const hours = Math.floor(seconds / BOARD.seconds.hour)
+      const minutes = Math.floor((seconds % BOARD.seconds.hour) / BOARD.seconds.minute)
+      return [hours > 0 && t('hours', { n: hours }), minutes > 0 && t('minutes', { n: minutes })].filter(Boolean).join(BOARD.classSeparator)
+    }
+    /** A routine's badge: "2/day · 6h", "2/day", "every 4h", or "No limit" without a routine. */
+    function routineBadge(t, routine) {
+      const daily = Number.isInteger(routine?.maxWakesPerDay) ? t('routine.daily', { n: routine.maxWakesPerDay }) : undefined
+      const interval = Number.isInteger(routine?.minIntervalSeconds) ? intervalText(t, routine.minIntervalSeconds) : undefined
+      const kind = daily && interval ? BOARD.routineKind.both : daily ? BOARD.routineKind.daily : interval ? BOARD.routineKind.interval : BOARD.routineKind.none
+      const text = kind === BOARD.routineKind.none ? t('routine.none') : daily ? joinText(daily, interval) : t('routine.every', { interval })
+      return { kind, text }
+    }
+    /** A task's wake line; nothing for a state without copy (a task that does not wake). */
+    const wakeText = (t, wake, clock) => (wake?.state === 'waiting' && Number.isFinite(wake.nextAt)
+      ? t('wake.next', { time: clock(wake.nextAt) })
+      : vocabText(t, BOARD.vocab.wake, wake?.state, null))
+
+    /** An open task's routine badge and wake line. */
+    function WakeMeta({ t, task, clock }) {
+      const badge = routineBadge(t, task.routine)
+      const wake = wakeText(t, task.wake, clock)
+      return h('div', { className: S.meta },
+        h('span', { className: S.badge, [HOOK.routine]: badge.kind }, badge.text),
+        wake ? h('span', { [HOOK.wake]: task.wake.state }, wake) : null)
+    }
+
+    /** The task's title as the button that opens its detail. */
+    const TitleButton = ({ task, view }) => h(BOARD.native.button, {
+      type: BOARD.button.type, className: S.titleButton, [HOOK.title]: true, onClick: () => view.openTask(task.id),
+    }, task.title)
 
     /** A task as the view draws it: condensed when its whole subtree is closed, else a full row. */
     const TaskNode = ({ task, view }) => h(view.shape.allClosed(task) ? CondensedRow : FullRow, { task, view })
 
-    /** A full row: title, status, (open only) bar and percentage, note, and its subtasks on a connector. */
+    /** A full row: title, status, its sessions, (open only) bar, routine badge and wake line, note, subtasks. */
     function FullRow({ task, view }) {
       const { t } = view
       const children = view.shape.kids(task.id)
       const shown = !view.flipped(BOARD.flip.subtasks + task.id)
-      return h('li', { [BOARD.hook.task]: task.id, [BOARD.hook.status]: task.status },
+      return h('li', { [HOOK.task]: task.id, [HOOK.status]: task.status },
         h('div', { className: S.card },
           h('div', { className: S.head },
             children.length > 0
               ? disclosure({ className: S.toggle, open: shown, label: t(shown ? 'collapseSubtasks' : 'expandSubtasks'), onClick: () => view.flip(BOARD.flip.subtasks + task.id) }, chevron())
               : null,
-            h('span', { className: S.title, [BOARD.hook.title]: true }, task.title),
+            h(TitleButton, { task, view }),
             h(Chip, { t, status: task.status })),
-          // A closed task's progress no longer matters (the user, 2026-11-22): no bar, no percentage.
+          h(SessionList, { t, sessions: list(task.sessions), label: t('sessionsOf', { title: task.title }) }),
+          // A closed task's progress and wakes no longer matter (the user, 2026-11-22): no bar, no badge.
           isOpen(task)
-            ? h('div', { className: S.meta }, h(Meter, { value: task.progress, max: BOARD.progress.max, label: t('taskProgress') }), h('span', { className: S.percent }, percentText(task.progress)))
+            ? h(React.Fragment, null,
+              h('div', { className: S.meta }, h(Meter, { value: task.progress, max: BOARD.progress.max, label: t('taskProgress') }), h('span', { className: S.percent }, percentText(task.progress))),
+              h(WakeMeta, { t, task, clock: view.clock }))
             : null,
           h(Note, { id: task.id, text: task.note, view })),
         shown ? h(Subtasks, { tasks: children, view }) : null)
     }
 
-    /** A task's subtasks on the connector line; nothing when it has none. */
     const Subtasks = ({ tasks, view }) => (tasks.length > 0 ? h('ul', { className: S.subtasks }, tasks.map((child) => h(TaskNode, { key: child.id, task: child, view }))) : null)
 
     /**
-     * A closed task with a closed subtree, condensed to one line: a mark, the title and the status;
-     * done glows green, dropped is grey (sheet). When it has a note or subtasks, the line is a button
-     * that reveals them (the direct children, each condensed in turn); never a bar.
+     * A closed task with a closed subtree, condensed to one line: a mark, the title (opening its
+     * detail) and the status; done glows green, dropped is grey. A note or subtasks hide behind its
+     * own disclosure button; never a bar.
      */
     function CondensedRow({ task, view }) {
       const { t } = view
@@ -634,19 +694,14 @@ window.__ModuleLoader__.load({
       const hasDetails = Boolean(task.note) || children.length > 0
       const open = view.flipped(BOARD.flip.details + task.id)
       const Mark = task.status === BOARD.done ? IconCheckCircleFillRegular : IconCloseCircleFillRegular
-      // Spread as separate children below, so these need no keys.
-      const line = [
-        h('span', { className: S.mark, 'aria-hidden': true }, h(Mark, { size: BOARD.smallIcon })),
-        h('span', { className: S.title, [BOARD.hook.title]: true }, task.title),
-        h(Chip, { t, status: task.status }),
-        hasDetails ? chevron() : null,
-      ]
-      return h('li', { className: S.condensed, [BOARD.hook.task]: task.id, [BOARD.hook.status]: task.status, [BOARD.hook.condensed]: true },
-        hasDetails ? disclosure({ className: S.line, open, onClick: () => view.flip(BOARD.flip.details + task.id) }, ...line) : h('div', { className: S.line }, ...line),
+      return h('li', { className: S.condensed, [HOOK.task]: task.id, [HOOK.status]: task.status, [HOOK.condensed]: true },
+        h('div', { className: S.line },
+          h('span', { className: S.mark, 'aria-hidden': true }, h(Mark, { size: BOARD.smallIcon })),
+          h(TitleButton, { task, view }),
+          h(Chip, { t, status: task.status }),
+          hasDetails ? disclosure({ className: S.toggle, open, label: t('showDetails'), onClick: () => view.flip(BOARD.flip.details + task.id) }, chevron()) : null),
         hasDetails && open
-          ? h('div', { className: S.details, [BOARD.hook.details]: true },
-            h(Note, { id: task.id, text: task.note, view }),
-            h(Subtasks, { tasks: children, view }))
+          ? h('div', { className: S.details, [HOOK.details]: true }, h(Note, { id: task.id, text: task.note, view }), h(Subtasks, { tasks: children, view }))
           : null)
     }
 
@@ -655,17 +710,17 @@ window.__ModuleLoader__.load({
       const count = (status) => tasks.filter((task) => task.status === status).length
       const total = tasks.length - count(BOARD.dropped)
       const done = count(BOARD.done)
-      return h('div', { className: S.summary, [BOARD.hook.summary]: true },
+      return h('div', { className: S.summary, [HOOK.summary]: true },
         h('div', { className: S.counts }, BOARD.statuses.filter((status) => count(status) > 0).map((status) =>
-          h('span', { key: status, className: classes(S.chip, S.count), [BOARD.hook.count]: status }, h('strong', null, count(status)), statusText(t, status)))),
+          h('span', { key: status, className: classes(S.chip, S.count), [HOOK.count]: status }, h('strong', null, count(status)), statusText(t, status)))),
         total > 0
           ? h('div', { className: S.overall },
-            h(Meter, { value: done, max: total, label: t('overallLabel'), extra: { [BOARD.hook.overall]: true } }),
+            h(Meter, { value: done, max: total, label: t('overallLabel'), extra: { [HOOK.overall]: true } }),
             h('span', { className: S.percent }, t('overall', { done, total })))
           : null)
     }
 
-    /** The view's task list: open top-level work first, then the closed ones in a Completed group (collapsed by default). */
+    /** The task list: open top-level work first, then the closed ones in a Completed group (collapsed by default). */
     function TaskTree({ view }) {
       const top = view.shape.kids(null)
       const finished = top.filter(view.shape.allClosed)
@@ -674,7 +729,7 @@ window.__ModuleLoader__.load({
       return h(React.Fragment, null,
         current.length > 0 ? h('ul', { className: S.list }, current.map((task) => h(TaskNode, { key: task.id, task, view }))) : null,
         finished.length > 0
-          ? h('div', { className: S.group, [BOARD.hook.completed]: true },
+          ? h('div', { className: S.group, [HOOK.completed]: true },
             disclosure({ className: S.groupToggle, open, onClick: () => view.flip(BOARD.flip.completed) }, chevron(), view.t('completed', { n: finished.length })),
             open ? h('ul', { className: S.list }, finished.map((task) => h(CondensedRow, { key: task.id, task, view }))) : null)
           : null)
@@ -683,36 +738,40 @@ window.__ModuleLoader__.load({
     const rowClass = (invalid) => classes(S.row, invalid && S.invalid)
 
     /**
-     * The statuses an edit offers a task: awaiting review only to one that is awaiting review on the live
-     * board (the owner may keep it there or move it on, never start one: only filing a review does), or
-     * whose draft still holds it, so a live change while editing never leaves the select without its value.
+     * The statuses an edit offers a task: its live status and what the board view says it may be set to
+     * now (`allowed`, never in_progress: the host derives that one), plus the draft's own value so a live
+     * change while editing never leaves the select without it. A new task offers only its start.
      */
-    const editStatuses = (task, live) => BOARD.statuses.filter((status) => status !== BOARD.awaitingReview ||
-      task.status === BOARD.awaitingReview || live.get(task.id)?.status === BOARD.awaitingReview)
+    function editStatuses(task, live) {
+      const current = live.get(task.id)
+      const offered = current ? [current.status, ...list(current.allowed)] : [BOARD.initialStatus]
+      return BOARD.statuses.filter((status) => status === task.status || offered.includes(status))
+    }
 
-    function TaskEdit({ task, depth, t, edit, add, remove, invalid, live }) {
+    function TaskEdit({ task, depth, t, edit, add, remove, refusal, live }) {
       const set = (name) => (event) => edit(task.id, name, event.target.value)
-      return h('li', { className: rowClass(invalid), 'aria-invalid': invalid || undefined, style: { marginInlineStart: depth * BOARD.indentPx }, [BOARD.hook.task]: task.id, [BOARD.hook.status]: task.status },
+      const lock = live.get(task.id)?.lock
+      return h('li', { className: rowClass(refusal), 'aria-invalid': refusal ? true : undefined, style: { marginInlineStart: depth * BOARD.indentPx }, [HOOK.task]: task.id, [HOOK.status]: task.status },
         h(Input, { 'aria-label': t('taskTitle'), value: task.title, onChange: set('title') }),
         h('div', { className: S.field },
           h('select', { className: S.select, 'aria-label': t('taskStatus'), value: task.status, onChange: set('status') },
             editStatuses(task, live).map((status) => h('option', { key: status, value: status }, statusText(t, status)))),
-          h(Input, { className: S.number, type: 'number', min: BOARD.progress.min, max: BOARD.progress.max, step: 1, 'aria-label': t('taskProgress'), value: String(task.progress),
+          h(Input, { className: S.number, type: BOARD.native.number, min: BOARD.progress.min, max: BOARD.progress.max, step: 1, 'aria-label': t('taskProgress'), value: String(task.progress),
             onChange: (event) => edit(task.id, 'progress', event.target.value === '' ? event.target.value : Number(event.target.value)) }),
           iconButton(t('addSubtask'), IconPlusOutlineRegular, () => add(task.id)),
           iconButton(t('deleteTask'), IconTrashOutlineRegular, () => remove(task.id))),
+        lock ? h(Notice, { text: t('locked', { hint: lock.hint ?? lock.code }), extra: { [HOOK.lock]: lock.code } }) : null,
+        refusal ? h(Notice, { text: refusal, error: true, extra: { [HOOK.refusal]: true } }) : null,
         h('textarea', { className: S.area, 'aria-label': t('taskNote'), value: task.note, onChange: set('note') }))
     }
 
     /** A memo: a card with the accent edge (view), or its text area and delete (edit). */
     function MemoRow({ memo, editing, t, edit, remove, invalid }) {
-      if (!editing) return h('li', { className: classes(S.card, S.memo), [BOARD.hook.memo]: memo.id }, h('p', { className: S.memoText }, memo.text))
-      return h('li', { className: rowClass(invalid), 'aria-invalid': invalid || undefined, [BOARD.hook.memo]: memo.id },
+      if (!editing) return h('li', { className: classes(S.card, S.memo), [HOOK.memo]: memo.id }, h('p', { className: S.memoText }, memo.text))
+      return h('li', { className: rowClass(invalid), 'aria-invalid': invalid || undefined, [HOOK.memo]: memo.id },
         h('textarea', { className: S.area, 'aria-label': t('memoText'), value: memo.text, onChange: (event) => edit(memo.id, event.target.value) }),
         h('div', { className: S.field }, iconButton(t('deleteMemo'), IconTrashOutlineRegular, () => remove(memo.id))))
     }
-
-    const Empty = ({ t }) => h('p', { className: S.empty, [BOARD.hook.empty]: true }, t('empty'))
 
     /** A draft board: the fields the route takes, nothing else (§4). */
     const draftOf = (board) => ({
@@ -721,232 +780,327 @@ window.__ModuleLoader__.load({
       memos: board.memos.map(({ id, text }) => ({ id, text })),
     })
 
+    // ---- The routine form ----------------------------------------------------------------------
 
-    const judgeButton = (label, onClick, props) => h(Button, { ...BOARD.button, variant: JUDGE.variant, onClick, ...props }, label)
-    const notice = (text, error = false) => h('p', { className: error ? S.error : S.notice, role: error ? 'alert' : 'status' }, text)
-    const card = (title, ...children) => h('section', { className: S.card }, h('h4', { className: JUDGE.css.label }, title), ...children)
-    const facts = (pairs) => h('dl', { className: JUDGE.css.kv }, pairs.filter(([, value]) => value !== undefined).map(([label, value]) =>
-      h(React.Fragment, { key: label }, h('dt', null, label), h('dd', null, value))))
-    const timestamp = (at) => (Number.isFinite(at) ? new Date(at).toLocaleString() : undefined)
-    /** A server vocabulary value as copy (JUDGE.vocab); a value this chunk has no copy for is shown as given. */
-    const vocabText = (t, prefix, value) => (Object.hasOwn(en, prefix + value) ? t(prefix + value) : value)
-    const routeKey = (route) => (route === JUDGE.follow ? JUDGE.follow : JSON.stringify([route.provider, route.model]))
-    /** A pinned route as "providerName / name", from the pinnable models when it is one of them, else its raw ids. */
-    const routeText = (route, models) => {
-      const known = models.find((model) => routeKey(model) === routeKey(route))
-      return [known?.providerName ?? route.provider, known?.name ?? route.model].join(JUDGE.separator.route)
-    }
-    const titleOf = (t, board, taskId) => {
-      const task = board.tasks.find((each) => each.id === taskId)
-      return task ? task.title || t('untitled') : t('missingTask')
-    }
-
-    /** A switch: a native checkbox announced as one (JUDGE.toggle), posting its new value at once. */
-    const judgeSwitch = ({ label, checked, disabled, onChange, field }) => h('label', { className: S.field },
-      h('input', { type: JUDGE.toggle.type, role: JUDGE.toggle.role, checked, disabled, onChange: (event) => onChange(event.target.checked), [JUDGE.hook.setting]: field }),
-      label)
-
-    /** The two switches, the judge model, the privacy note and its recipient. */
-    function JudgeSettings({ t, view, actions }) {
-      const id = React.useId()
-      const { busy, post } = actions
-      const models = Array.isArray(view.models) ? view.models : []
-      const route = view.session.route ?? JUDGE.follow
-      const current = routeKey(route)
-      const pinned = current !== JUDGE.follow
-      const choices = new Map(models.map((model) => [routeKey(model), model]))
-      const setting = (field, value) => void post(JUDGE.route.settings, { [field]: value }, JUDGE.message.setting)
-      const pick = (event) => {
-        const model = choices.get(event.target.value)
-        setting(JUDGE.setting.route, model ? { provider: model.provider, model: model.model } : JUDGE.follow)
+    /** Whole units of `seconds` (a remainder below the smaller unit is not shown: the form edits whole units). */
+    const unitsOf = (seconds, big, small) => (Number.isInteger(seconds)
+      ? [String(Math.floor(seconds / big)), String(Math.floor((seconds % big) / small))]
+      : ['', ''])
+    /** The form's fields from a saved routine (or empty, Unlimited, without one). */
+    function formOf(routine) {
+      const [intervalHours, intervalMinutes] = unitsOf(routine?.minIntervalSeconds, BOARD.seconds.hour, BOARD.seconds.minute)
+      const [durationDays, durationHours] = unitsOf(routine?.durationSeconds, BOARD.seconds.day, BOARD.seconds.hour)
+      return {
+        daily: Number.isInteger(routine?.maxWakesPerDay) ? String(routine.maxWakesPerDay) : '',
+        intervalHours, intervalMinutes, durationDays, durationHours,
+        unlimited: !Number.isInteger(routine?.durationSeconds),
       }
-      return card(t('judgeSettings'),
-        judgeSwitch({ label: t('judgeGlobal'), checked: view.global.enabled === true, disabled: busy, field: JUDGE.setting.global, onChange: (on) => setting(JUDGE.setting.global, on) }),
-        judgeSwitch({ label: t('judgeSession'), checked: view.session.enabled === true, disabled: busy, field: JUDGE.setting.session, onChange: (on) => setting(JUDGE.setting.session, on) }),
-        notice(t('judgeBoth')),
-        h('label', { htmlFor: id, className: JUDGE.css.label }, t('judgeModel')),
-        h('select', { id, className: S.select, value: current, disabled: busy, onChange: pick, [JUDGE.hook.model]: true },
-          h('option', { value: JUDGE.follow }, t('judgeFollow')),
-          // A pin no longer among the pinnable models still shows what is saved, but cannot be re-picked.
-          pinned && !choices.has(current) ? h('option', { value: current, disabled: true }, routeText(route, models)) : null,
-          [...choices].map(([key, model]) => h('option', { key, value: key }, routeText(model, models)))),
-        h('p', null, t('judgePrivacy')),
-        h('strong', null, pinned ? t('judgeRecipient', { route: routeText(route, models) }) : t('judgeRecipientFollow')))
     }
+    /** A field as a whole number, `null` when empty, NaN when it is not one. */
+    const wholeOf = (text) => (text.trim() === '' ? null : BOARD.whole.test(text.trim()) ? Number(text.trim()) : Number.NaN)
+    /** Seconds from whole-unit fields, `null` when both are empty. */
+    const secondsOf = (big, small, bigUnit, smallUnit) => (big === null && small === null ? null : (big ?? 0) * bigUnit + (small ?? 0) * smallUnit)
+    /**
+     * The form read as routine settings, checked only for the obvious (whole numbers, above zero, at
+     * least one gate): the server applies the full rules and its refusal is shown as it comes.
+     */
+    function settingsOfForm(form) {
+      const fields = [form.daily, form.intervalHours, form.intervalMinutes, form.durationDays, form.durationHours].map(wholeOf)
+      if (fields.some(Number.isNaN)) return { error: 'routineWhole' }
+      const [daily, intervalHours, intervalMinutes, durationDays, durationHours] = fields
+      const interval = secondsOf(intervalHours, intervalMinutes, BOARD.seconds.hour, BOARD.seconds.minute)
+      const duration = form.unlimited ? null : secondsOf(durationDays, durationHours, BOARD.seconds.day, BOARD.seconds.hour)
+      if (daily === 0 || interval === 0 || (!form.unlimited && !(duration > 0))) return { error: 'routinePositive' }
+      if (daily === null && interval === null) return { error: 'routineGate' }
+      return { settings: { maxWakesPerDay: daily, minIntervalSeconds: interval, durationSeconds: duration } }
+    }
+    /** Routine settings as the route takes them: only the gates set, and a duration or `unlimited`. */
+    const routinePayload = ({ maxWakesPerDay, minIntervalSeconds, durationSeconds }) => ({
+      ...(Number.isInteger(maxWakesPerDay) ? { maxWakesPerDay } : {}),
+      ...(Number.isInteger(minIntervalSeconds) ? { minIntervalSeconds } : {}),
+      ...(Number.isInteger(durationSeconds) ? { durationSeconds } : { unlimited: true }),
+    })
+    const isExpired = (task) => task.blockedReason === BOARD.expiredReason || task.wake?.state === BOARD.wakeExpired
 
-    /** Mode, pause (with Resume), stall count and the pending continuation. */
-    function JudgeState({ t, view, board, actions }) {
-      const { busy, post } = actions
-      const gates = view.gates ?? {}
-      const missing = [...(gates.goal?.missing ?? []), ...(gates.humanFirst?.missing ?? [])]
-      const automatic = view.mode !== JUDGE.manual && view.global.enabled === true && view.session.enabled === true
-      return h(React.Fragment, null,
-        view.mode === JUDGE.manual
-          ? h('div', { className: S.error, role: 'alert', [JUDGE.hook.mode]: view.mode }, t('judgeManual'), h('ul', null, missing.map((item, index) => h('li', { key: index }, item))))
-          : automatic ? h('p', { className: S.notice, role: 'status', [JUDGE.hook.mode]: view.mode }, t('judgeAutomatic')) : null,
-        view.pause ? h('div', { className: S.card },
-          notice(t('judgePaused', { reason: vocabText(t, JUDGE.vocab.pause, view.pause.reason) }), true),
-          h('div', { className: S.field }, judgeButton(t('judgeResume'), () => void post(JUDGE.route.resume, {}, JUDGE.message.resume), { disabled: busy, [JUDGE.hook.resume]: true })),
-          notice(t('judgeResumeHint'))) : null,
-        view.stall ? notice(t('judgeStall', { count: view.stall.count, limit: view.stall.limit })) : null,
-        view.intent ? notice(t('judgeIntent', { state: vocabText(t, JUDGE.vocab.intent, view.intent.state), title: titleOf(t, board, view.intent.taskId) })) : null)
-    }
-
-    /** The last judgment's receipt. */
-    function JudgeLast({ t, last, models }) {
-      if (!last) return card(t('judgeLast'), notice(t('judgeNoLast')))
-      return h('div', { [JUDGE.hook.last]: last.outcome }, card(t('judgeLast'), facts([
-        [t('judgeOutcome'), vocabText(t, JUDGE.vocab.outcome, last.outcome)],
-        [t('judgeReason'), vocabText(t, JUDGE.vocab.why, last.reason)],
-        [t('judgeTime'), timestamp(last.at)],
-        [t('judgeDecision'), last.decision === undefined ? undefined : vocabText(t, JUDGE.vocab.decision, last.decision)],
-        [t('judgeWoke'), typeof last.woke === 'boolean' ? t(last.woke ? 'yes' : 'no') : undefined],
-        [t('judgeRoute'), last.route ? routeText(last.route, models) : undefined],
-      ])))
-    }
+    /** A whole-number field of the form (empty: none). */
+    const NumberField = ({ label, value, onChange, unit, disabled }) => h('label', { className: S.field },
+      h(Input, { className: S.number, type: BOARD.native.number, min: BOARD.progress.min, step: 1, 'aria-label': label, value, disabled, onChange }), unit)
 
     /**
-     * The board's pending completion reviews (from the streamed board), each decided by the owner against
-     * the current board revision and the review's version. On 409 the stale line shows and the judge view
-     * is re-read; the board itself needs no extra read, since its stream already carries the newer revision.
+     * A task's routine: what it did today and when it wakes next, then the settings form (Save, Remove,
+     * Renew). Keyed by the saved settings (TaskDetail), so a routine changed elsewhere resets the form.
      */
-    function JudgeReviews({ t, board, lost, actions }) {
-      const reviews = Array.isArray(board.reviews) ? board.reviews : []
-      const { busy, post } = actions
-      const decide = (review, decision) => void post(JUDGE.route.review,
-        { reviewId: review.reviewId, expectedReviewVersion: review.reviewVersion, baseRevision: board.revision, decision }, JUDGE.message.review)
-      // What Confirm writes: always Done, with 100% only when the review suggested it (the row's resolveReview).
-      const suggested = (suggestion) => [
-        statusText(t, BOARD.done),
-        suggestion?.progress === undefined ? undefined : percentText(suggestion.progress),
-      ].filter(Boolean).join(JUDGE.separator.list)
-      return card(t('reviews'), reviews.length === 0 ? notice(t('noReviews')) : null,
-        ...reviews.map((review) => h('div', { key: review.reviewId, className: S.card, [JUDGE.hook.reviewItem]: review.reviewId },
-          h('strong', null, titleOf(t, board, review.taskId)),
-          facts([[t('reviewSuggested'), suggested(review.suggestion)], [t('reviewProposer'), vocabText(t, JUDGE.vocab.proposer, review.proposedBy)]]),
-          review.evidence ? h('div', null, notice(t('reviewEvidence')), h('blockquote', { className: JUDGE.css.quote }, review.evidence)) : null,
-          h('div', { className: S.field }, JUDGE.decisions.map((decision) =>
-            judgeButton(t(JUDGE.vocab.review + decision), () => decide(review, decision), { key: decision, disabled: busy || lost, [JUDGE.hook.decision]: decision }))))))
+    function RoutineForm({ t, task, board, clock, write }) {
+      const routine = task.routine
+      const [form, setForm] = React.useState(() => formOf(routine))
+      const [error, setError] = React.useState(undefined)
+      const name = React.useId()
+      const field = (key) => (event) => { setForm({ ...form, [key]: event.target.value }); setError(undefined) }
+      const send = (value, extra) => void write.send(BOARD.route.routine, { taskId: task.id, expectedVersion: task.version, routine: value, ...extra }, 'routineSaved')
+      const save = () => { const read = settingsOfForm(form); if (read.error) setError(read.error); else send(routinePayload(read.settings)) }
+      const today = routine?.today
+      const zone = board.timeZone
+      const expired = isExpired(task)
+      const radio = (unlimited, label) => h('label', { className: S.field },
+        h('input', { type: BOARD.native.radio, name, checked: form.unlimited === unlimited, onChange: () => { setForm({ ...form, unlimited }); setError(undefined) } }), label)
+      const disabled = write.busy
+      return h(Section, { title: t('routine'), extra: { [HOOK.routineForm]: task.id } },
+        h(WakeMeta, { t, task, clock }),
+        routine
+          ? h(Facts, { pairs: [
+            [t('today'), today ? (Number.isInteger(today.limit) ? t('todayCount', { used: today.used, limit: today.limit, zone }) : t('todayUsed', { used: today.used, zone })) : undefined],
+            [t('nextWake'), clock(task.wake?.nextAt)],
+            [t('lastWake'), clock(task.wake?.lastAt)],
+            [t('expires'), routine.expiresAt === null ? t('noExpiry') : clock(routine.expiresAt)],
+          ] })
+          : h(Notice, { text: t('routineNone') }),
+        expired ? h(Notice, { text: t('expiredNotice', { time: clock(routine?.expiresAt) ?? '' }), error: true }) : null,
+        h(NumberField, { label: t('routineDaily'), value: form.daily, onChange: field('daily'), disabled }),
+        h('fieldset', { className: S.fieldset, disabled },
+          h('legend', null, t('routineInterval')),
+          h('div', { className: S.field },
+            h(NumberField, { label: t('intervalHours'), value: form.intervalHours, onChange: field('intervalHours'), unit: t('hoursUnit') }),
+            h(NumberField, { label: t('intervalMinutes'), value: form.intervalMinutes, onChange: field('intervalMinutes'), unit: t('minutesUnit') }))),
+        h('fieldset', { className: S.fieldset, disabled },
+          h('legend', null, t('routineDuration')),
+          radio(true, t('unlimited')),
+          radio(false, t('finite')),
+          h('div', { className: S.field },
+            h(NumberField, { label: t('durationDays'), value: form.durationDays, onChange: field('durationDays'), unit: t('daysUnit'), disabled: form.unlimited }),
+            h(NumberField, { label: t('durationHours'), value: form.durationHours, onChange: field('durationHours'), unit: t('hoursUnit'), disabled: form.unlimited }))),
+        error ? h(Notice, { text: t(error), error: true }) : null,
+        h('div', { className: S.field },
+          button(t('saveRoutine'), save, { variant: BOARD.variant.primary, disabled, [HOOK.action]: BOARD.action.save }),
+          routine ? button(t('removeRoutine'), () => send(null), { variant: BOARD.variant.outline, disabled, [HOOK.action]: BOARD.action.remove }) : null,
+          // Renewing restarts the saved duration (a new period); it resends the saved settings, not the form's.
+          routine && (expired || routine.expiresAt !== null)
+            ? button(t('renew'), () => send(routinePayload(routine), { renew: true }), { variant: BOARD.variant.outline, disabled, [HOOK.action]: BOARD.action.renew })
+            : null))
     }
 
-    /** The judge screen: read on open, again on each judge-version change and after each POST. */
-    function JudgePanel({ t, sessionId, board, lost, judgeVersion, close }) {
-      const title = React.useRef(null)
-      React.useEffect(() => title.current?.focus(), [])
-      const judge = useJudge(sessionId, judgeVersion)
-      const actions = usePost(sessionId, judge.refresh)
-      const { view, failure } = judge
-      const models = Array.isArray(view?.models) ? view.models : []
-      return h('section', { className: JUDGE.css.panel, 'aria-label': t('judgeOpen'), [JUDGE.hook.panel]: true },
-        h('div', { className: S.bar }, h('h3', { className: S.heading, tabIndex: -1, ref: title }, t('judgeOpen')), judgeButton(t('judgeBack'), close)),
-        lost ? notice(t('lost')) : null,
-        failure ? h('div', { className: S.field }, notice(t('judgeReadFailed'), true), judgeButton(t('reload'), judge.refresh)) : null,
-        actions.result ? notice(t(actions.result.key), actions.result.error) : null,
-        view ? h(React.Fragment, null,
-          h(JudgeState, { t, view, board, actions }),
-          h(JudgeSettings, { t, view, actions }),
-          h(JudgeLast, { t, last: view.last, models })) : failure ? null : notice(t('loading')),
-        h(JudgeReviews, { t, board, lost, actions }))
+    /** The open review: what was asked to be confirmed, and Confirm / Reject to a status the task may take. */
+    function Review({ t, task, clock, write }) {
+      const review = task.review
+      const destinations = list(task.allowed)
+      const [to, setTo] = React.useState(destinations[0])
+      const chosen = destinations.includes(to) ? to : destinations[0]
+      const decide = (decision, extra) => void write.send(BOARD.route.review, { reviewId: review.reviewId, decision, ...extra }, 'reviewDone')
+      const id = React.useId()
+      return h(Section, { title: t('review'), extra: { [HOOK.review]: review.reviewId } },
+        h(Facts, { pairs: [
+          [t('reviewBy'), vocabText(t, BOARD.vocab.by, review.by)],
+          [t('reviewAt'), clock(review.at)],
+          [t('reviewTitle'), review.snapshot?.title],
+          [t('reviewProgress'), Number.isFinite(review.snapshot?.progress) ? percentText(review.snapshot.progress) : undefined],
+        ] }),
+        review.snapshot?.note ? h('blockquote', { className: S.quote, 'aria-label': t('reviewNote') }, review.snapshot.note) : null,
+        h('div', { className: S.field },
+          button(t('confirm'), () => decide(BOARD.decisions.confirm), { variant: BOARD.variant.primary, disabled: write.busy, [HOOK.decision]: BOARD.decisions.confirm }),
+          destinations.length > 0 ? h(React.Fragment, null,
+            h('label', { htmlFor: id }, t('rejectTo')),
+            h('select', { id, className: S.select, value: chosen, onChange: (event) => setTo(event.target.value) },
+              destinations.map((status) => h('option', { key: status, value: status }, statusText(t, status)))),
+            button(t('reject'), () => decide(BOARD.decisions.reject, { to: chosen }), { variant: BOARD.variant.outline, disabled: write.busy, [HOOK.decision]: BOARD.decisions.reject }))
+            : null))
     }
 
+    /** A session's last report, quoted and collapsed (its text comes from the session: plain text). */
+    const LastReport = ({ t, report, clock }) => (report
+      ? h('details', { [HOOK.report]: report.outcome },
+        h('summary', null, t('lastReport', { time: clock(report.at) ?? '', outcome: vocabText(t, BOARD.vocab.outcome, report.outcome) })),
+        h('blockquote', { className: S.quote }, report.text, report.truncated ? h('span', null, ' ', t('truncated')) : null))
+      : null)
 
-    function makeTab(ctx, feeds) {
+    /** A task's detail screen: status, lock, note, sessions, routine, review, activity. */
+    function TaskDetail({ t, board, task, clock, write, back, lines }) {
+      const routineKey = JSON.stringify(task.routine ? [task.routine.maxWakesPerDay, task.routine.minIntervalSeconds, task.routine.durationSeconds, task.routine.period] : null)
+      const sessions = list(task.sessions)
+      const activity = list(task.activity)
+      return h(Screen, { title: task.title, back, focus: true, lines, extra: { [HOOK.detail]: task.id } },
+        h('div', { className: S.meta, [HOOK.task]: task.id, [HOOK.status]: task.status },
+          h(Chip, { t, status: task.status }),
+          isOpen(task) ? h(Meter, { value: task.progress, max: BOARD.progress.max, label: t('taskProgress') }) : null,
+          isOpen(task) ? h('span', { className: S.percent }, percentText(task.progress)) : null),
+        task.lock ? h(Notice, { text: t('locked', { hint: task.lock.hint ?? task.lock.code }), extra: { [HOOK.lock]: task.lock.code } }) : null,
+        task.note ? h('p', { className: S.note, [HOOK.note]: true }, task.note) : null,
+        h(Section, { title: t('sessions') },
+          sessions.length > 0
+            ? h(SessionList, { t, sessions, label: t('sessionsOf', { title: task.title }), more: (session) => h(LastReport, { t, report: session.lastReport, clock }) })
+            : h(Notice, { text: t('noSessions') })),
+        h(RoutineForm, { key: routineKey, t, task, board, clock, write }),
+        task.review ? h(Review, { key: task.review.reviewId, t, task, clock, write }) : null,
+        h(Section, { title: t('activity') },
+          activity.length === 0 ? h(Notice, { text: t('noActivity') }) : h('ol', { className: S.list }, activity.map((entry, index) =>
+            h('li', { key: index, [HOOK.activity]: entry.kind },
+              h('span', { className: S.meta }, joinText(clock(entry.at), vocabText(t, BOARD.vocab.activity, entry.kind))),
+              h('span', null, entry.text))))))
+    }
+
+    // ---- Settings ------------------------------------------------------------------------------
+
+    const modelKey = (model) => (model ? JSON.stringify([model.provider, model.model]) : BOARD.offModel)
+    const modelText = (model) => [model.providerName ?? model.provider, model.name ?? model.model].join(BOARD.routeSeparator)
+
+    /** Fishball's own DSH models the updater may use, read when the settings screen opens. */
+    function useModels() {
+      const [models, setModels] = React.useState(undefined)
+      React.useEffect(() => {
+        const abort = new AbortController()
+        void request(BOARD.route.models, undefined, abort.signal).then(({ status, body }) => {
+          if (abort.signal.aborted) return
+          setModels(status === BOARD.http.ok && body?.ok === true && Array.isArray(body.models) ? { list: body.models } : { failed: true })
+        })
+        return () => abort.abort()
+      }, [])
+      return models
+    }
+
+    /** The settings screen: the auto-update model with its privacy note, the Stop pause and the imported tasks. */
+    function Settings({ t, board, write, back, lines }) {
+      const models = useModels()
+      const id = React.useId()
+      const choices = new Map(list(models?.list).map((model) => [modelKey(model), model]))
+      const current = board.updater?.model ?? null
+      const key = modelKey(current)
+      const setting = (payload) => void write.send(BOARD.route.settings, payload, 'settingSaved')
+      const pick = (event) => {
+        const model = choices.get(event.target.value)
+        setting({ updaterModel: model ? { provider: model.provider, model: model.model } : null })
+      }
+      const held = board.imported?.held ?? 0
+      return h(Screen, { title: t('settings'), back, focus: true, lines, extra: { [HOOK.settings]: true } },
+        h(Section, { title: t('updaterModel') },
+          h('label', { htmlFor: id, className: S.subheading }, t('updaterModel')),
+          h('select', { id, className: S.select, value: key, disabled: write.busy || models === undefined, onChange: pick, [HOOK.model]: true },
+            h('option', { value: BOARD.offModel }, t('updaterOff')),
+            // A saved model no longer offered still shows what is saved, but cannot be re-picked.
+            current && !choices.has(key) ? h('option', { value: key, disabled: true }, modelText(current)) : null,
+            [...choices].map(([value, model]) => h('option', { key: value, value }, modelText(model)))),
+          models?.failed ? h(Notice, { text: t('modelsFailed'), error: true }) : null,
+          h('p', { className: S.note }, t('updaterPrivacy'))),
+        board.paused
+          ? h(Section, { title: t('wake.paused'), extra: { [HOOK.paused]: board.paused.reason } },
+            h(Notice, { text: t('paused') }),
+            h('div', null, button(t('resume'), () => setting({ resume: true }), { variant: BOARD.variant.primary, disabled: write.busy, [HOOK.action]: BOARD.action.resume })))
+          : null,
+        held > 0
+          ? h(Section, { title: t('enableImported'), extra: { [HOOK.imported]: held } },
+            h(Notice, { text: t('imported', { n: held }) }),
+            h('div', null, button(t('enableImported'), () => setting({ enableImported: true }), { variant: BOARD.variant.primary, disabled: write.busy, [HOOK.action]: BOARD.action.enable })))
+          : null)
+    }
+
+    // ---- The tab -------------------------------------------------------------------------------
+
+    /**
+     * The manager's board: its screens, the edit draft and the view's disclosures. The draft lives here,
+     * so a draft is never mixed with live changes: a save against an older revision is refused `stale`
+     * and the draft stays, so nothing typed is lost.
+     */
+    function ManagerBoard({ t, board, lost, closed, language }) {
+      const [screen, setScreen] = React.useState({ name: BOARD.screen.board })
+      // Focus moves to a screen's heading on every switch, but not when the tab first mounts.
+      const [moved, setMoved] = React.useState(false)
+      const [draft, setDraft] = React.useState(undefined)
+      const [flips, setFlips] = React.useState(() => new Set())
+      const write = useWrite(t)
+      const clock = React.useMemo(() => clockOf(board, language), [board.timeZone, board.now, language])
+      const go = (name, taskId) => { setScreen({ name, taskId }); setMoved(true); write.clear() }
+      const back = { label: t('back'), onClick: () => go(BOARD.screen.board) }
+      const lines = [lost ? { text: closed ? t('closed') : t('lost') } : null, write.outcome ? { text: write.outcome.text, error: write.outcome.error } : null]
+      const editing = draft !== undefined
+      // Each screen is keyed by its name, so switching remounts its frame and its heading takes the focus.
+      const framed = (content) => h(Root, { mode: editing ? BOARD.mode.edit : BOARD.mode.view }, content)
+      if (screen.name === BOARD.screen.settings) return framed(h(Settings, { key: screen.name, t, board, write, back, lines }))
+      if (screen.name === BOARD.screen.detail) {
+        const task = board.tasks.find((each) => each.id === screen.taskId)
+        return framed(task
+          ? h(TaskDetail, { key: task.id, t, board, task, clock, write, back, lines })
+          : h(Screen, { key: screen.name, title: t('title'), back, focus: true, lines: [...lines, { text: t('missingTask') }] }))
+      }
+      const shown = editing ? draft : board
+      const live = new Map(board.tasks.map((task) => [task.id, task]))
+      const change = (next) => { setDraft(next); write.clear() }
+      const editTask = (id, name, value) => change({ ...draft, tasks: draft.tasks.map((task) => (task.id === id ? { ...task, [name]: value } : task)) })
+      const addTask = (parentId) => change({ ...draft, tasks: [...draft.tasks, { id: randomId(BOARD.id.task), parentId, title: '', note: '', status: BOARD.initialStatus, progress: BOARD.progress.min }] })
+      const removeTask = (id) => { const gone = subtree(draft.tasks, id); change({ ...draft, tasks: draft.tasks.filter((task) => !gone.has(task.id)) }) }
+      const editMemo = (id, text) => change({ ...draft, memos: draft.memos.map((memo) => (memo.id === id ? { ...memo, text } : memo)) })
+      const addMemo = () => change({ ...draft, memos: [...draft.memos, { id: randomId(BOARD.id.memo), text: '' }] })
+      const removeMemo = (id) => change({ ...draft, memos: draft.memos.filter((memo) => memo.id !== id) })
+      const submit = async () => { if ((await write.send(BOARD.route.board, draft, 'saved', draft)).done) setDraft(undefined) }
+      const view = {
+        t, clock, shape: shapeOf(shown.tasks),
+        flipped: (key) => flips.has(key),
+        flip: (key) => setFlips((current) => { const next = new Set(current); if (!next.delete(key)) next.add(key); return next }),
+        openTask: (taskId) => go(BOARD.screen.detail, taskId),
+      }
+      const refused = write.outcome?.error ? write.outcome : undefined
+      const addButton = (label, onClick) => h('div', null, h(Button, { ...BOARD.button, onClick }, h(IconPlusOutlineRegular, { size: BOARD.icon }), ' ', label))
+      // Edit mode lists every task flat in tree order (no condensing, grouping or collapse), so each field stays reachable.
+      const tasks = shown.tasks.length === 0
+        ? h(Empty, { t })
+        : editing
+          ? h('ul', { className: S.list }, treeOf(shown.tasks).map(({ task, depth }) =>
+            h(TaskEdit, { key: task.id, task, depth, t, edit: editTask, add: addTask, remove: removeTask, refusal: refused?.itemId === task.id ? refused.text : undefined, live })))
+          : h(TaskTree, { view })
+      const actions = editing
+        ? [button(t('save'), submit, { key: 'save', variant: BOARD.variant.primary, disabled: write.busy }),
+          button(t('cancel'), () => change(undefined), { key: 'cancel', disabled: write.busy })]
+        : [h(Button, { key: 'edit', ...BOARD.button, onClick: () => change(draftOf(board)), [HOOK.action]: BOARD.action.edit }, h(IconEditOutlineRegular, { size: BOARD.icon }), ' ', t('edit')),
+          button(t('settings'), () => go(BOARD.screen.settings), { key: 'settings', [HOOK.action]: BOARD.action.settings })]
+      const unassigned = list(board.unassigned)
+      return framed(h(Screen, {
+        key: screen.name, title: joinText(t('tasks'), t('unfinished', { n: shown.tasks.filter(isOpen).length })), actions, focus: moved,
+        lines: [...lines, editing && board.revision !== draft.baseRevision ? { text: t('changedMeanwhile') } : null],
+      },
+      editing && board.revision !== draft.baseRevision ? h('div', null, button(t('reload'), () => change(undefined))) : null,
+      !editing && shown.tasks.length > 0 ? h(Summary, { tasks: shown.tasks, t }) : null,
+      tasks,
+      editing ? addButton(t('addTask'), () => addTask(null)) : null,
+      !editing && unassigned.length > 0
+        ? h(Section, { title: t('unassigned'), extra: { [HOOK.unassigned]: true } }, h(SessionList, { t, sessions: unassigned, label: t('unassigned') }))
+        : null,
+      h('div', { className: S.bar }, h('h3', { className: S.heading }, t('memos'))),
+      shown.memos.length === 0 ? h(Empty, { t }) : h('ul', { className: S.list },
+        shown.memos.map((memo) => h(MemoRow, { key: memo.id, memo, editing, t, edit: editMemo, remove: removeMemo, invalid: refused?.itemId === memo.id }))),
+      editing ? addButton(t('addMemo'), addMemo) : null))
+    }
+
+    /** The board's root, wearing its mode (view or edit) for the page's own parts and tests. */
+    const Root = ({ mode, children }) => h('div', { className: S.root, [HOOK.root]: mode }, children)
+
+    function makeTab(ctx, feed) {
       const t = ctx.locale.bind(BOARD.locale)
       /**
-       * One session's board. Keyed by the session (TaskboardTab), so a new `sessionId` remounts it:
-       * the old feed's subscription is dropped (its late frames reach no one) and a draft, outcome or
-       * open judge screen of the previous session never carries over to the next one's board.
+       * The tab on one session: the board itself only on the manager's conversation, a short note on
+       * any other (the board's data is never drawn there).
        */
-      function SessionBoard({ sessionId }) {
-        React.useSyncExternalStore((listener) => ctx.locale.subscribe(listener), () => ctx.locale.getSnapshot())
-        const feed = feeds.of(sessionId)
-        const { board, lost, closed, judgeVersion } = React.useSyncExternalStore(feed.subscribe, feed.get)
-        const lostText = closed ? t('closed') : t('lost')
-        const [draft, setDraft] = React.useState(undefined)
-        const [busy, setBusy] = React.useState(false)
-        const [outcome, setOutcome] = React.useState(undefined)
-        // The view's disclosures: the keys flipped from their default (BOARD.flip). Tab state only.
-        const [flips, setFlips] = React.useState(() => new Set())
-        const [judging, setJudging] = React.useState(false)
-        const boardTitle = React.useRef(null)
-        const focusBoard = React.useRef(false)
-        React.useEffect(() => {
-          if (judging || !focusBoard.current) return
-          focusBoard.current = false
-          boardTitle.current?.focus()
-        }, [judging])
-        if (board === undefined) return h('div', { className: S.root }, h('p', { className: S.notice, role: 'status' }, lost ? lostText : t('loading')))
-        const editing = draft !== undefined
-        const judgeClose = () => { focusBoard.current = true; setJudging(false) }
-        if (judging && !editing) return h('div', { className: S.root, [BOARD.hook.root]: BOARD.mode.view },
-          h(JudgePanel, { t, sessionId, board, lost, judgeVersion, close: judgeClose }))
-        const shown = editing ? draft : board
-        const live = new Map(board.tasks.map((task) => [task.id, task]))
-        const change = (next) => { setDraft(next); setOutcome(undefined) }
-        const editTask = (id, name, value) => change({ ...draft, tasks: draft.tasks.map((task) => (task.id === id ? { ...task, [name]: value } : task)) })
-        const addTask = (parentId) => change({ ...draft, tasks: [...draft.tasks, { id: randomId(BOARD.id.task), parentId, title: '', note: '', status: BOARD.statuses[0], progress: BOARD.progress.min }] })
-        const removeTask = (id) => { const gone = subtree(draft.tasks, id); change({ ...draft, tasks: draft.tasks.filter((task) => !gone.has(task.id)) }) }
-        const editMemo = (id, text) => change({ ...draft, memos: draft.memos.map((memo) => (memo.id === id ? { ...memo, text } : memo)) })
-        const addMemo = () => change({ ...draft, memos: [...draft.memos, { id: randomId(BOARD.id.memo), text: '' }] })
-        const removeMemo = (id) => change({ ...draft, memos: draft.memos.filter((memo) => memo.id !== id) })
-        const submit = async () => {
-          setBusy(true)
-          const result = outcomeOf(t, await save(draft, sessionId), draft)
-          setBusy(false)
-          setOutcome(result)
-          if (result.done) setDraft(undefined)
-        }
-        const view = {
-          t, shape: shapeOf(shown.tasks),
-          flipped: (key) => flips.has(key),
-          flip: (key) => setFlips((current) => { const next = new Set(current); if (!next.delete(key)) next.add(key); return next }),
-        }
-        const unfinished = shown.tasks.filter(isOpen).length
-        const addButton = (label, onClick) => h('div', null, h(Button, { ...BOARD.button, onClick }, h(IconPlusOutlineRegular, { size: BOARD.icon }), ' ', label))
-        // Edit mode lists every task flat in tree order (no condensing, grouping or collapse), so each field stays reachable.
-        const tasks = shown.tasks.length === 0
-          ? h(Empty, { t })
-          : editing
-            ? h('ul', { className: S.list }, treeOf(shown.tasks).map(({ task, depth }) =>
-              h(TaskEdit, { key: task.id, task, depth, t, edit: editTask, add: addTask, remove: removeTask, invalid: outcome?.itemId === task.id, live })))
-            : h(TaskTree, { view })
-        return h('div', { className: S.root, [BOARD.hook.root]: editing ? BOARD.mode.edit : BOARD.mode.view },
-          h('div', { className: S.bar },
-            h('h2', { className: S.heading, tabIndex: -1, ref: boardTitle }, t('tasks'), ' · ', t('unfinished', { n: unfinished })),
-            editing
-              ? [h(Button, { key: 'save', ...BOARD.button, variant: 'primary', disabled: busy, onClick: submit }, t('save')),
-                h(Button, { key: 'cancel', ...BOARD.button, disabled: busy, onClick: () => change(undefined) }, t('cancel'))]
-              : h(Button, { ...BOARD.button, onClick: () => change(draftOf(board)) }, h(IconEditOutlineRegular, { size: BOARD.icon }), ' ', t('edit'))),
-          lost ? h('p', { className: S.notice, role: 'status' }, lostText) : null,
-          editing && board.revision !== draft.baseRevision
-            ? h('p', { className: S.notice, role: 'status' }, t('changedMeanwhile'), ' ', h(Button, { ...BOARD.button, onClick: () => change(undefined) }, t('reload')))
-            : null,
-          outcome ? h('p', { className: outcome.error ? S.error : S.notice, role: outcome.error ? 'alert' : 'status' }, outcome.text) : null,
-          !editing && shown.tasks.length > 0 ? h(Summary, { tasks: shown.tasks, t }) : null,
-          !editing ? h('div', { className: S.bar, [JUDGE.hook.tools]: true }, judgeButton(t('judgeOpen'), () => setJudging(true))) : null,
-          tasks,
-          editing ? addButton(t('addTask'), () => addTask(null)) : null,
-          h('div', { className: classes(S.bar, S.section) }, h('h2', { className: S.heading }, t('memos'))),
-          shown.memos.length === 0 ? h(Empty, { t }) : h('ul', { className: S.list },
-            shown.memos.map((memo) => h(MemoRow, { key: memo.id, memo, editing, t, edit: editMemo, remove: removeMemo, invalid: outcome?.itemId === memo.id }))),
-          editing ? addButton(t('addMemo'), addMemo) : null)
-      }
       return function TaskboardTab({ sessionId }) {
-        return h(SessionBoard, { key: sessionId, sessionId })
+        const language = useLanguage(ctx)
+        const { board, lost, closed, unavailable } = useFeed(feed)
+        if (board === undefined) return h(Root, { mode: BOARD.mode.view }, h(Notice, { text: unavailable ? t('unavailable') : lost ? t(closed ? 'closed' : 'lost') : t('loading') }))
+        if (board.managerSessionId !== sessionId) return h(Root, { mode: BOARD.mode.view }, h(Notice, { text: t('foreign'), extra: { [HOOK.foreign]: true } }))
+        return h(ManagerBoard, { t, board, lost, closed, language })
       }
     }
 
-    function makeHeaderEntry(ctx) {
+    function makeHeaderEntry(ctx, feed) {
       const t = ctx.locale.bind(BOARD.locale)
-      return function TaskboardEntry() {
-        React.useSyncExternalStore((listener) => ctx.locale.subscribe(listener), () => ctx.locale.getSnapshot())
+      /**
+       * The checklist button, only on the manager's conversation: it needs the board's
+       * `managerSessionId`, so a mounted entry holds the board feed like a mounted tab does.
+       */
+      return function TaskboardEntry({ sessionId }) {
+        useLanguage(ctx)
+        const { board } = useFeed(feed)
+        if (board === undefined || board.managerSessionId !== sessionId) return null
         return iconButton(t('open'), IconChecklistOutlineRegular, () => ctx.sidebarRight.openTab(BOARD.kind))
       }
     }
 
     function apply(ctx) {
       const t = ctx.locale.bind(BOARD.locale)
-      const feeds = createFeeds(ctx)
+      const feed = createFeed(ctx)
       ctx.effect(() => ctx.locale.register(BOARD.locale, { en, zh }), BOARD.name + ': dictionaries')
       ctx.effect(() => {
         const style = document.createElement('style')
@@ -955,17 +1109,16 @@ window.__ModuleLoader__.load({
         document.head.appendChild(style)
         return () => style.remove()
       }, BOARD.name + ': styles')
-      // A page type: opened by kind, one per pane, recognising no resource address (as ui-schedule's task
-      // tab). `keepMounted`: the draft lives in the body's state, so hiding the column, switching
-      // sessions or docking must not unmount it, or the user's typing would be lost (§4).
+      // A page type: opened by kind, one per pane, recognising no resource address. `keepMounted`: the
+      // draft lives in the body's state, so hiding the column or docking must not unmount it (§4).
       ctx.effect(() => ctx.sidebarRightTabs.register({
         id: BOARD.name, kind: BOARD.kind, keepMounted: true, title: () => t('title'),
         guide: [{ id: BOARD.guide.id, order: BOARD.guide.order, title: () => t('title'), description: () => t('guideDescription'), icon: IconChecklistOutlineRegular }],
       }), BOARD.name + ': tab type')
-      ctx.effect(() => ctx.slots.inject('sidebar.right.pane.tab', () => ctx.slots.register({ name: 'sidebar.right.pane.tab', key: BOARD.name, locale: BOARD.locale }, makeTab(ctx, feeds))), BOARD.name + ': tab body')
+      ctx.effect(() => ctx.slots.inject(BOARD.tabSlot, () => ctx.slots.register({ name: BOARD.tabSlot, key: BOARD.name, locale: BOARD.locale }, makeTab(ctx, feed))), BOARD.name + ': tab body')
       ctx.effect(() => ctx.slots.inject(BOARD.header.slot, () => ctx.slots.register({
         name: BOARD.header.slot, id: BOARD.header.id, order: BOARD.header.order, locale: BOARD.locale,
-      }, makeHeaderEntry(ctx))), BOARD.name + ': header entry')
+      }, makeHeaderEntry(ctx, feed))), BOARD.name + ': header entry')
     }
 
     return { name: BOARD.name, inject: ['slots', 'locale', 'sidebarRight', 'sidebarRightTabs'], apply }

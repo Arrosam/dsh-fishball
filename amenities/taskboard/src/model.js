@@ -1,27 +1,26 @@
 /**
- * The judge's model port (host-contract.md §二–§三): one tool-less request through DSH's own LLM
- * service, single dispatch, no agent loop, no session identity, no retry. The route is either the
- * model that produced the turn's final reply (the default) or the user's pinned route; a route this
+ * The updater's model port: one tool-less request through DSH's own LLM service, single dispatch,
+ * no agent loop, no session identity, no retry. The route is the one the owner picked; a route this
  * DSH cannot call is skipped, never replaced by another model. Lists the host's callable text models
- * for the pin (folded in from taskboard-child-model-picker 91241ee3).
+ * for the picker. Kept from the withdrawn turn-end judge's port, which was the same kind of call.
  */
 import { Buffer } from 'node:buffer'
 import { HOST } from './constants.js'
-import { JUDGE_LIMIT, JUDGE_SYSTEM as SYSTEM, MODEL, WHY } from './judge-constants.js'
+import { UPDATE_LIMIT, UPDATE_SYSTEM as SYSTEM, MODEL, WHY } from './updater-constants.js'
 
-const identifier = (value) => typeof value === 'string' && value.length > 0 && value.length <= JUDGE_LIMIT.idChars
+const identifier = (value) => typeof value === 'string' && value.length > 0 && value.length <= UPDATE_LIMIT.idChars
 export const modelRoute = (value) => value !== null && typeof value === 'object' && !Array.isArray(value) &&
   Object.keys(value).length === 2 && identifier(value.provider) && identifier(value.model)
 
 const LLM = HOST.llm
 const REASONING_OFF = MODEL.reasoningOff
-const RATE_LIMIT_STATUS = HOST.rateLimitStatus
+const RATE_LIMIT_STATUS = MODEL.rateLimitStatus
 const MAX_DATE_MS = 8_640_000_000_000_000
 // Bound buffering even when there is no usage report: generous bytes per allowed output token.
 /** Buffering bounds even without a usage report: the answer's own cap, and the reasoning's headroom. */
 const BYTE_LIMIT = Object.freeze({
-  answer: JUDGE_LIMIT.outputTokens * MODEL.bytesPerToken,
-  reasoning: JUDGE_LIMIT.reasoningOutputTokens * MODEL.bytesPerToken,
+  answer: UPDATE_LIMIT.outputTokens * MODEL.bytesPerToken,
+  reasoning: UPDATE_LIMIT.reasoningOutputTokens * MODEL.bytesPerToken,
 })
 const CHUNK = Object.freeze({ start: 'block-start', delta: 'text-delta', reasoning: 'reasoning-delta', end: 'block-end', usage: 'usage', finish: 'finish' })
 const TEXT = MODEL.textInput
@@ -35,13 +34,13 @@ const reasoningOff = (info) => info.reasoning?.efforts.some(({ id }) => id === R
  * The call's controls: reasoning off where the model offers it. A model that cannot turn it off
  * (it always reasons) gets the reasoning headroom as its output cap, so the reasoning cannot use up
  * the answer's budget (the user, 2026-11-29: the lab model agnes-2.5-flash otherwise ended every
- * judgment at max-tokens). The visible answer is still bounded by JUDGE_LIMIT.outputTokens.
+ * call at max-tokens). The visible answer is still bounded by UPDATE_LIMIT.outputTokens.
  */
 const controlsFor = (controls, info) => reasoningOff(info)
   ? { ...controls, reasoningEffort: REASONING_OFF }
-  : { ...controls, maxTokens: JUDGE_LIMIT.reasoningOutputTokens }
+  : { ...controls, maxTokens: UPDATE_LIMIT.reasoningOutputTokens }
 
-class JudgeModelError extends Error {
+class ModelError extends Error {
   /** `field` names which check failed (a fixed word, never model text), for the judge view. */
   constructor(code, cooldownMs, field) {
     super(code)
@@ -53,22 +52,22 @@ class JudgeModelError extends Error {
 
 function safeFailure(error, signal, fallback = WHY.modelFailed) {
   if (signal?.aborted) {
-    return new JudgeModelError(signal.reason?.name === MODEL.timeoutError ? WHY.timeout : WHY.modelFailed)
+    return new ModelError(signal.reason?.name === MODEL.timeoutError ? WHY.timeout : WHY.modelFailed)
   }
-  if (error instanceof JudgeModelError) return error
+  if (error instanceof ModelError) return error
   const failure = error?.failure ?? error
-  if (failure?.status === RATE_LIMIT_STATUS || HOST.quotaCodes.includes(failure?.code)) {
+  if (failure?.status === RATE_LIMIT_STATUS || MODEL.quotaCodes.includes(failure?.code)) {
     const delay = failure.providerRetryAfterMs
     const cooldownMs = Number.isFinite(delay) && delay > 0
       ? Math.min(Math.ceil(delay), MAX_DATE_MS - Date.now()) : undefined
-    return new JudgeModelError(WHY.rateLimited, cooldownMs)
+    return new ModelError(WHY.rateLimited, cooldownMs)
   }
-  if (failure?.code === MODEL.failure.timeout || error?.name === MODEL.timeoutError) return new JudgeModelError(WHY.timeout)
-  if (failure?.code === MODEL.failure.contextWindow) return new JudgeModelError(WHY.inputBudget)
+  if (failure?.code === MODEL.failure.timeout || error?.name === MODEL.timeoutError) return new ModelError(WHY.timeout)
+  if (failure?.code === MODEL.failure.contextWindow) return new ModelError(WHY.inputBudget)
   if (MODEL.failure.unavailable.includes(failure?.code)) {
-    return new JudgeModelError(WHY.modelUnavailable)
+    return new ModelError(WHY.modelUnavailable)
   }
-  return new JudgeModelError(fallback)
+  return new ModelError(fallback)
 }
 
 // Race the host as well as passing it the signal. A stalled SDK iterator's return()
@@ -98,7 +97,7 @@ function requestInput(input) {
   // Bound the local payload without assuming a provider's tokenizer: bytes over-count tokens, so a
   // payload that fits is within the budget. Too large is skipped, never trimmed (no partial board).
   const tokens = Buffer.byteLength(SYSTEM) + Buffer.byteLength(text)
-  if (tokens > JUDGE_LIMIT.inputTokens) throw new JudgeModelError(WHY.inputBudget)
+  if (tokens > UPDATE_LIMIT.inputTokens) throw new ModelError(WHY.inputBudget)
   return { text, tokens }
 }
 
@@ -109,12 +108,12 @@ function requestInput(input) {
  */
 function checkUsage(usage, contextWindow, maxTokens) {
   const counts = [usage?.inputTokens, usage?.cacheReadTokens ?? 0, usage?.cacheWriteTokens ?? 0, usage?.outputTokens]
-  if (!counts.every(value => Number.isSafeInteger(value) && value >= 0)) throw new JudgeModelError(WHY.invalidOutput, undefined, MODEL.check.usage)
+  if (!counts.every(value => Number.isSafeInteger(value) && value >= 0)) throw new ModelError(WHY.invalidOutput, undefined, MODEL.check.usage)
   const [input, read, write, output] = counts
-  if (input + read + write > JUDGE_LIMIT.inputTokens || (contextWindow !== undefined && input + read + write + output > contextWindow)) {
-    throw new JudgeModelError(WHY.inputBudget)
+  if (input + read + write > UPDATE_LIMIT.inputTokens || (contextWindow !== undefined && input + read + write + output > contextWindow)) {
+    throw new ModelError(WHY.inputBudget)
   }
-  if (output > maxTokens) throw new JudgeModelError(WHY.invalidOutput, undefined, MODEL.check.outputTokens)
+  if (output > maxTokens) throw new ModelError(WHY.invalidOutput, undefined, MODEL.check.outputTokens)
 }
 
 async function readText(call, options, signal) {
@@ -124,16 +123,16 @@ async function readText(call, options, signal) {
   let finish
   for await (const chunk of call.stream(options)) {
     signal.throwIfAborted()
-    if (finish !== undefined) throw new JudgeModelError(WHY.invalidOutput)
+    if (finish !== undefined) throw new ModelError(WHY.invalidOutput)
     switch (chunk?.type) {
       case CHUNK.finish:
         finish = chunk.reason?.kind
         if (finish === FINISH.error || finish === FINISH.aborted) throw safeFailure(chunk.reason.failure, signal)
-        if (finish === FINISH.length || finish === FINISH.tools) throw new JudgeModelError(WHY.invalidOutput, undefined, MODEL.check.finish + finish)
-        if (finish !== FINISH.stop) throw new JudgeModelError(WHY.modelFailed)
+        if (finish === FINISH.length || finish === FINISH.tools) throw new ModelError(WHY.invalidOutput, undefined, MODEL.check.finish + finish)
+        if (finish !== FINISH.stop) throw new ModelError(WHY.modelFailed)
         break
       case CHUNK.usage:
-        checkUsage(chunk.usage, call.context?.contextWindow, call.config.maxTokens ?? JUDGE_LIMIT.outputTokens)
+        checkUsage(chunk.usage, call.context?.contextWindow, call.config.maxTokens ?? UPDATE_LIMIT.outputTokens)
         break
       case CHUNK.start:
       case CHUNK.delta:
@@ -145,36 +144,36 @@ async function readText(call, options, signal) {
         const previous = blocks.get(index)
         if ((kind !== TEXT && kind !== REASONING) || !Number.isSafeInteger(index) || index < 0 ||
             previous?.closed || (previous && previous.kind !== kind)) {
-          throw new JudgeModelError(WHY.invalidOutput)
+          throw new ModelError(WHY.invalidOutput)
         }
         if (type === CHUNK.start) {
-          if (previous) throw new JudgeModelError(WHY.invalidOutput)
+          if (previous) throw new ModelError(WHY.invalidOutput)
           blocks.set(index, { kind, text: '', framed: true })
           break
         }
         const next = type === CHUNK.end ? chunk.block?.text : chunk.text
-        if (typeof next !== 'string') throw new JudgeModelError(WHY.invalidOutput)
+        if (typeof next !== 'string') throw new ModelError(WHY.invalidOutput)
         // DSH treats the finalized block as canonical, even if the adapter amended its deltas.
         buffered[kind] += Buffer.byteLength(next) - (type === CHUNK.end ? Buffer.byteLength(previous?.text ?? '') : 0)
         if (buffered[TEXT] > BYTE_LIMIT.answer || buffered[REASONING] > BYTE_LIMIT.reasoning) {
-          throw new JudgeModelError(WHY.invalidOutput, undefined, MODEL.check.bytes)
+          throw new ModelError(WHY.invalidOutput, undefined, MODEL.check.bytes)
         }
         blocks.set(index, { kind, text: type === CHUNK.end ? next : (previous?.text ?? '') + next,
           framed: previous?.framed, closed: type === CHUNK.end })
         break
       }
       default:
-        throw new JudgeModelError(WHY.invalidOutput, undefined, MODEL.check.chunk + chunk?.type)
+        throw new ModelError(WHY.invalidOutput, undefined, MODEL.check.chunk + chunk?.type)
     }
   }
   if (finish !== FINISH.stop || [...blocks.values()].some(block => block.framed && !block.closed)) {
-    throw new JudgeModelError(WHY.invalidOutput)
+    throw new ModelError(WHY.invalidOutput)
   }
   // Reasoning is never part of the answer; the protocol parses the visible text strictly.
   return [...blocks.values()].filter(block => block.kind === TEXT).map(block => block.text).join('')
 }
 
-export function createJudgeModel(ctx) {
+export function createModelPort(ctx) {
   const service = name => typeof ctx.get === 'function' ? ctx.get(name) : ctx[name]
   const available = () => {
     const llm = service(LLM)
@@ -183,28 +182,28 @@ export function createJudgeModel(ctx) {
   }
 
   async function prepareListed(llm, route, tokens, signal) {
-    const requested = { ...route, maxTokens: JUDGE_LIMIT.outputTokens }
+    const requested = { ...route, maxTokens: UPDATE_LIMIT.outputTokens }
     // Negotiate optional reasoning controls from the metadata captured by this exact prepared call.
     // No retry after dispatch: the adapter may materialize its own defaults when off isn't supported.
     const call = await untilAbort(signal, () => llm.prepareCall(requested, signal, controlsFor))
     if (call?.config?.provider !== route.provider || call.config.model !== route.model ||
-        typeof call.stream !== 'function' || !supportsText(call)) throw new JudgeModelError(WHY.modelUnavailable)
+        typeof call.stream !== 'function' || !supportsText(call)) throw new ModelError(WHY.modelUnavailable)
     const window = call.context?.contextWindow
-    if (Number.isSafeInteger(window) && window < tokens + (call.config.maxTokens ?? JUDGE_LIMIT.outputTokens)) throw new JudgeModelError(WHY.inputBudget)
+    if (Number.isSafeInteger(window) && window < tokens + (call.config.maxTokens ?? UPDATE_LIMIT.outputTokens)) throw new ModelError(WHY.inputBudget)
     return call
   }
 
   async function prepareRoute(route, tokens, signal) {
-    if (!available() || !modelRoute(route)) throw new JudgeModelError(WHY.modelUnavailable)
+    if (!available() || !modelRoute(route)) throw new ModelError(WHY.modelUnavailable)
     const llm = service(LLM)
     const entries = await untilAbort(signal, () => llm.listModels(route.provider))
-    if (!entries.some(entry => entry.id === route.model && supportsText(entry))) throw new JudgeModelError(WHY.modelUnavailable)
+    if (!entries.some(entry => entry.id === route.model && supportsText(entry))) throw new ModelError(WHY.modelUnavailable)
     return prepareListed(llm, route, tokens, signal)
   }
 
   async function has(model) {
     try {
-      await prepareRoute(model, MIN_INPUT, AbortSignal.timeout(JUDGE_LIMIT.timeoutMs))
+      await prepareRoute(model, MIN_INPUT, AbortSignal.timeout(UPDATE_LIMIT.timeoutMs))
       return true
     } catch {
       return false
@@ -217,7 +216,7 @@ export function createJudgeModel(ctx) {
     async models() {
       if (!available()) return []
       const llm = service(LLM)
-      const signal = AbortSignal.timeout(JUDGE_LIMIT.timeoutMs)
+      const signal = AbortSignal.timeout(UPDATE_LIMIT.timeoutMs)
       // The live registry includes adapters without settings rows and excludes dormant profiles.
       const providers = llm.listProviders?.() ?? llm.listConfigurableProviders().filter(entry => !entry.error)
         .map(entry => ({ id: entry.provider, name: entry.displayName }))
@@ -235,7 +234,7 @@ export function createJudgeModel(ctx) {
     },
     /** Prepare one call for `input`; resolves a single-use send() that returns the reply text. */
     async prepare(model, input, signal) {
-      const deadline = AbortSignal.timeout(JUDGE_LIMIT.timeoutMs)
+      const deadline = AbortSignal.timeout(UPDATE_LIMIT.timeoutMs)
       const bounded = signal ? AbortSignal.any([signal, deadline]) : deadline
       try {
         bounded.throwIfAborted()
@@ -250,7 +249,7 @@ export function createJudgeModel(ctx) {
         return async () => {
           try {
             bounded.throwIfAborted()
-            if (sent) throw new JudgeModelError(WHY.modelFailed)
+            if (sent) throw new ModelError(WHY.modelFailed)
             sent = true
             // No agent loop, session identity, tools, or retry executor. Prepared SDK streams are single-dispatch.
             return await untilAbort(bounded, () => readText(call, options, bounded))

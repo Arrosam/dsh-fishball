@@ -1,0 +1,118 @@
+/**
+ * The observed state of the managed sessions on Fishball's targets (contract §2 "Session state";
+ * proposal "Signals required, not assumed"). Read through core's target-bound bridge only (its
+ * public X12 surface), never connector internals:
+ * - `running` / `idle`: the connector's `sessions_list` `running` flag of a session this Fishball
+ *   manages, the same source as core's running-session sidebar list. A trusted `turn-finished`
+ *   (a standstill of the whole session tree) marks it idle at once;
+ * - `unknown`: its target is not connected, its endpoint epoch is not the current one, or no
+ *   successful read yet. Unknown never wakes Fishball and never moves a task (the user, 2026-11-29).
+ * A complete successful read of a connected target that no longer lists a session reports it gone
+ * (`onGone`): released, taken back or deleted. A partial page (the connector's maximum) proves nothing.
+ * Reads happen on demand (attach, a Fishball stop, a return) and on a bounded poll only while some
+ * binding is active; no per-task pollers, no transcript reads.
+ */
+import { HOST, LOG, NAMESPACE, SESSION_STATE } from './constants.js'
+
+export const sessionKey = (targetId, endpointEpoch, sessionId) => JSON.stringify([targetId, endpointEpoch, sessionId])
+
+/**
+ * @param {object} deps
+ * @param {() => object | undefined} deps.instance - the bound fishballInstance, or undefined.
+ * @param {(targetId: string, endpointEpoch: string, ids: Set<string>) => void} deps.onGone - after a
+ *   complete read of that epoch, called with the session ids it lists (the caller closes the rest).
+ * @param {() => void} deps.onChange - after any observed state changed.
+ * @param {{warn: Function}} deps.logger
+ */
+export function createSessions({ instance, onGone, onChange, logger }) {
+  /** key → {state, title} of the last read; a missing key is unknown. */
+  const seen = new Map()
+  /** `targetId|epoch` → the read in flight (one per epoch; a trigger meanwhile asks for one more). */
+  const reads = new Map()
+
+  const targets = () => { try { return instance()?.ui?.targets?.list()?.targets ?? [] } catch { return [] } }
+  const targetOf = (targetId) => targets().find((target) => target.targetId === targetId)
+  const connected = (targetId, endpointEpoch) => {
+    const target = targetOf(targetId)
+    return target?.endpointEpoch === endpointEpoch && target.state === HOST.targetConnected
+  }
+
+  function adopt(targetId, endpointEpoch, sessions) {
+    let changed = false
+    const listed = new Set()
+    for (const session of sessions) {
+      if (typeof session?.sessionId !== 'string') continue
+      listed.add(session.sessionId)
+      const next = { state: session.running === true ? SESSION_STATE.running : SESSION_STATE.idle, title: typeof session.title === 'string' ? session.title : '' }
+      const key = sessionKey(targetId, endpointEpoch, session.sessionId)
+      const before = seen.get(key)
+      if (before?.state !== next.state || before?.title !== next.title) { seen.set(key, next); changed = true }
+    }
+    for (const key of [...seen.keys()]) {
+      const [target, epoch, sessionId] = JSON.parse(key)
+      if (target === targetId && epoch === endpointEpoch && !listed.has(sessionId)) { seen.delete(key); changed = true }
+    }
+    return { changed, listed }
+  }
+
+  /** One complete read of one target epoch; resolves whether it succeeded. */
+  async function readOnce(targetId, endpointEpoch) {
+    const bound = instance()
+    if (!bound || !connected(targetId, endpointEpoch)) return false
+    let answer
+    try {
+      answer = await bound.bridge(NAMESPACE, [HOST.sessionsList], { targetId, endpointEpoch })
+        .call(HOST.sessionsList, { [HOST.listLimitArgument]: HOST.listLimit })
+    } catch (error) { logger.warn(LOG.inventoryFailed, targetId, error?.code ?? error?.name); return false }
+    if (answer?.ok !== true || !Array.isArray(answer.sessions) || !connected(targetId, endpointEpoch)) return false
+    const { changed, listed } = adopt(targetId, endpointEpoch, answer.sessions)
+    // A full page may have left sessions out: never treat their absence as a release.
+    if (answer.sessions.length < HOST.listLimit) onGone(targetId, endpointEpoch, listed)
+    if (changed) onChange()
+    return true
+  }
+
+  /** Read one target epoch now, coalescing with a read in flight (the last read is never older than the last trigger). */
+  function refresh(targetId, endpointEpoch) {
+    const id = targetId + '|' + endpointEpoch
+    const running = reads.get(id)
+    if (running) { running.again = true; return running.done }
+    const entry = { again: true }
+    entry.done = (async () => {
+      let ok = false
+      try { while (entry.again) { entry.again = false; ok = await readOnce(targetId, endpointEpoch) } } finally { reads.delete(id) }
+      return ok
+    })()
+    reads.set(id, entry)
+    return entry.done
+  }
+
+  return Object.freeze({
+    targets,
+    targetOf,
+    /** The observed state of one session: running, idle or unknown. */
+    stateOf(targetId, endpointEpoch, sessionId) {
+      if (!connected(targetId, endpointEpoch)) return SESSION_STATE.unknown
+      return seen.get(sessionKey(targetId, endpointEpoch, sessionId))?.state ?? SESSION_STATE.unknown
+    },
+    titleOf: (targetId, endpointEpoch, sessionId) => seen.get(sessionKey(targetId, endpointEpoch, sessionId))?.title,
+    /** Every listed session of the connected targets: `{targetId, endpointEpoch, sessionId, title, state}`. */
+    listed() {
+      return [...seen.entries()].map(([key, value]) => {
+        const [targetId, endpointEpoch, sessionId] = JSON.parse(key)
+        return { targetId, endpointEpoch, sessionId, title: value.title, state: connected(targetId, endpointEpoch) ? value.state : SESSION_STATE.unknown }
+      })
+    },
+    refresh,
+    /** Read every given epoch (the targets of the active bindings); resolves when all settled. */
+    refreshAll: (epochs) => Promise.all(epochs.map(({ targetId, endpointEpoch }) => refresh(targetId, endpointEpoch))),
+    /** A trusted standstill of the session's whole tree: idle until the next read says otherwise. */
+    stopped(targetId, endpointEpoch, sessionId) {
+      const key = sessionKey(targetId, endpointEpoch, sessionId)
+      const before = seen.get(key)
+      if (before?.state === SESSION_STATE.idle) return
+      seen.set(key, { state: SESSION_STATE.idle, title: before?.title ?? '' })
+      onChange()
+    },
+  })
+}

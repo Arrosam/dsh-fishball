@@ -1,20 +1,22 @@
 /**
- * The task board guide (docs/plugins/fishball-taskboard.md §3a): a section of every session's
- * system prompt that asks the agent to keep its own board current. The user asked for it
- * (2026-11-22) because the board was often left stale; the tool descriptions alone say what the
- * tools do, not when to call them.
+ * The task board guide (contract §3; the user asked for a guide on 2026-11-22 because the board was
+ * often left stale): one section of Fishball's own system prompt. It says when to use the tools and
+ * what the host decides, so Fishball plans big goals, attaches its sessions and drives tasks forward
+ * (the user, 2026-11-29: "it can plan big goals itself, push goals forward on its own, and
+ * coordinate the sessions"). The tool descriptions say how; this says when.
  */
 import { GUIDE, STATUS, TOOL } from './constants.js'
 
 export const GUIDE_TEXT = [
-  '**Task board.** This session has its own task board. Keep it up to date.',
-  `- When the user gives you a new task, add it with ${TOOL.add} right away. Break multi-part work into subtasks.`,
-  `- Whenever a task or subtask makes progress, update its status and progress with ${TOOL.update} right away, in the same turn.`,
-  `- Setting ${STATUS.done} or 100% files a completion review for the user; it is not completion. The task is then ${STATUS.awaitingReview} until the user confirms it (${STATUS.done}) or it is rejected (back to where it was). Never leave finished work in ${STATUS.todo} or ${STATUS.inProgress}.`,
-  '- A message whose source is the task board continuation is not from the user: it names one task to work on next. Read the board, do that task, and end the turn with a reply that states what changed.',
+  '**Task board.** Your task board is the plan of the work you manage. Keep it current.',
+  `- Break a large goal into tasks and subtasks with ${TOOL.add}. New tasks are ${STATUS.todo}.`,
+  `- Start a task by attaching the managed session that works on it with ${TOOL.attach} (a session may serve several linked tasks). The host moves a ${STATUS.todo} task to ${STATUS.inProgress}; you never set ${STATUS.inProgress} yourself. While an attached session runs, its tasks stay ${STATUS.inProgress}.`,
+  `- When a task's sessions are stopped, decide: mark it ${STATUS.done} (you may do this directly), ${STATUS.awaitingReview} (to ask the user), ${STATUS.blocked} or ${STATUS.dropped}, or prompt its session(s) to continue. Record what you learn in its note and progress.`,
+  `- The board wakes you for a ${STATUS.todo} or ${STATUS.inProgress} task whose attached sessions are all stopped. A routine (${TOOL.setRoutine}) limits how often a task wakes you; without one it wakes you after each of your turns until you act on it.`,
+  '- A refused status change says why and which statuses are allowed; follow its hint instead of retrying.',
 ].join('\n')
 
-/** Register the guide in one agent's prompt scope; its disposal removes it with the tools. */
+/** Register the guide in the manager's prompt scope; its disposal removes it with the tools. */
 export function registerGuide(agentCtx) {
   const prompt = agentCtx.systemPrompt
   prompt.section({ name: GUIDE.sectionName, order: prompt.getSectionOrder(GUIDE.anchor) + GUIDE.offset, text: GUIDE_TEXT })

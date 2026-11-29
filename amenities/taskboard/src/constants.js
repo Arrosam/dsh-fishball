@@ -1,8 +1,8 @@
 /**
- * fishball-taskboard's values (docs/plugins/fishball-taskboard.md). The plugin works in any DSH: one
- * private board per session (tasks + memos) and, at each eligible turn end, one tool-less judge
- * request that both patches that board and decides whether to wake the same session (the approved
- * general-taskboard design, docs/proposals/general-taskboard/). Fishball is one host among others.
+ * fishball-taskboard's values (docs/plugins/fishball-taskboard.md). Fishball's own task board: one
+ * board per Fishball profile, sessions attached to tasks, host-enforced statuses, per-task wakes and
+ * routines (the approved task-scope proposal, docs/proposals/task-scopes/, with the user's decision
+ * on in_progress of 2026-11-29: in_progress is host-derived from running attached sessions).
  */
 export const NAMESPACE = 'fishball-taskboard'
 
@@ -10,22 +10,59 @@ export const STATUS = Object.freeze({
   todo: 'todo',
   inProgress: 'in_progress',
   blocked: 'blocked',
-  /**
-   * A task whose completion review waits on the board's owner (the user, 2026-11-29: "a task is
-   * either awaiting review or in progress; only after the review is it done"). Only filing a review
-   * sets it; only the owner's confirm (done) or a reject (back to the status before) leaves it.
-   */
+  /** Fishball (or an import) asks the owner to decide; review is optional (Fishball may mark done). */
   awaitingReview: 'awaiting_review',
   done: 'done',
   dropped: 'dropped',
 })
-/** Open work a completion review may be filed for and a judge patch may change (not awaiting review). */
-export const REVIEWABLE_STATUSES = Object.freeze([STATUS.todo, STATUS.inProgress, STATUS.blocked])
-export const OPEN_STATUSES = Object.freeze([...REVIEWABLE_STATUSES, STATUS.awaitingReview])
-/** The statuses an agent may write: awaiting_review is the result of filing a review, never a value. */
-export const AGENT_STATUSES = Object.freeze(Object.values(STATUS).filter((status) => status !== STATUS.awaitingReview))
-/** What a continuation may target: blocked tasks are not work to continue (the user, 2026-11-28). */
+export const STATUSES = Object.freeze(Object.values(STATUS))
+/** What wakes Fishball when no attached session runs (proposal §When a task wakes Fishball). */
 export const ACTIONABLE_STATUSES = Object.freeze([STATUS.todo, STATUS.inProgress])
+/** Where a todo task may go by hand: it starts only through an attach (rule 5). */
+export const TODO_MANUAL_TARGETS = Object.freeze([STATUS.blocked, STATUS.dropped])
+/** Where an in_progress task may go once every attached session is stopped (rule 4). */
+export const IN_PROGRESS_MANUAL_TARGETS = Object.freeze([STATUS.blocked, STATUS.awaitingReview, STATUS.done, STATUS.dropped])
+/** Closed for scheduling only: they may still be reopened by hand. */
+export const CLOSED_STATUSES = Object.freeze([STATUS.done, STATUS.dropped])
+
+/**
+ * An attached session's observed state; never a task status. `unknown` (target not connected,
+ * epoch replaced, no answer yet) neither wakes Fishball nor forces in_progress: the user asked that
+ * an unconfirmed state never act on its own.
+ */
+export const SESSION_STATE = Object.freeze({ running: 'running', idle: 'idle', unknown: 'unknown' })
+
+/** Refusal codes of the host's status rules (contract §3.1). */
+export const TRANSITION_CODE = Object.freeze({
+  startViaAttach: 'START_VIA_ATTACH',
+  inProgressViaRunning: 'IN_PROGRESS_VIA_RUNNING_SESSION',
+  stillRunning: 'SESSIONS_STILL_RUNNING',
+  stateUnknown: 'SESSION_STATE_UNKNOWN',
+  notAllowed: 'STATUS_TRANSITION_NOT_ALLOWED',
+  initialTodo: 'INITIAL_STATUS_MUST_BE_TODO',
+})
+/** The recovery line each transition refusal carries. */
+export const TRANSITION_HINT = Object.freeze({
+  [TRANSITION_CODE.startViaAttach]: 'From todo you may set blocked or dropped. Use taskboard_attach on this task to start it; the host moves it to in_progress.',
+  [TRANSITION_CODE.inProgressViaRunning]: 'Nobody sets in_progress by hand: attach a session to this task and make it run (or prompt an attached one); a running attached session moves the task to in_progress.',
+  [TRANSITION_CODE.stillRunning]: 'An attached session is still running, which keeps this task in_progress. Stop those sessions first (or wait until they finish), then change the status.',
+  [TRANSITION_CODE.stateUnknown]: 'An attached session\'s state is unknown (its DSH is not connected). Wait until it is known, or detach it, then change the status.',
+  [TRANSITION_CODE.notAllowed]: 'Pick one of the allowed statuses.',
+  [TRANSITION_CODE.initialTodo]: 'New tasks start as todo; attach a session to start one.',
+})
+
+export const CODE = Object.freeze({
+  invalidInput: 'invalid-input',
+  notFound: 'not-found',
+  limitReached: 'limit-reached',
+  unavailable: 'board-unavailable',
+  stale: 'stale',
+  notManager: 'not-manager',
+  sessionNotManaged: 'SESSION_NOT_MANAGED',
+  targetUnavailable: 'TARGET_UNAVAILABLE',
+  targetAmbiguous: 'TARGET_AMBIGUOUS',
+  ...TRANSITION_CODE,
+})
 
 /** Unicode code points after trimming; a top-level task has depth 1. */
 export const LIMITS = Object.freeze({
@@ -36,6 +73,18 @@ export const LIMITS = Object.freeze({
   memos: 200,
   depth: 5,
   progress: Object.freeze({ min: 0, max: 100 }),
+  /** Activity entries kept per task, newest first (the UI's list). */
+  activity: 20,
+  /** Issued wake instants kept per task: enough for any daily cap's day and the last interval. */
+  issued: 64,
+  /** Closed bindings kept as history, oldest dropped first. */
+  closedBindings: 200,
+  /** Return receipts (auto-update dedupe across restarts). */
+  receipts: 64,
+  /** One auto-update note fragment; a report is quoted to the activity at most this long. */
+  noteAppendChars: 400,
+  reportChars: 400,
+  firstVersion: 1,
 })
 
 export const TASK_DEFAULTS = Object.freeze({ note: '', status: STATUS.todo, progress: LIMITS.progress.min })
@@ -43,25 +92,28 @@ export const TASK_DEFAULTS = Object.freeze({ note: '', status: STATUS.todo, prog
 export const ID = Object.freeze({
   task: 't_',
   memo: 'm_',
+  binding: 'b_',
+  review: 'r_',
   uuid: /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/,
+  /** The UI's short session label: 'S-' and the first characters of the remote id. */
+  shortSessionPrefix: 'S-',
 })
 
-export const CODE = Object.freeze({
-  noSession: 'no-session',
-  invalidInput: 'invalid-input',
-  notFound: 'not-found',
-  limitReached: 'limit-reached',
-  unavailable: 'board-unavailable',
-  stale: 'stale',
-  selfReview: 'self-review',
-  /** An agent write to a task that waits on the owner's review: only the owner or a reject moves it. */
-  awaitingReview: 'awaiting-review',
-})
+export const BLOCKED_REASON = Object.freeze({ routineExpired: 'routine_expired' })
+export const END_REASON = Object.freeze({ detached: 'detached', released: 'released', retired: 'retired', deleted: 'deleted' })
+export const REVIEW_BY = Object.freeze({ fishball: 'fishball', owner: 'owner', import: 'import' })
+export const REVIEW_DECISION = Object.freeze({ confirm: 'confirm', reject: 'reject', moved: 'moved', superseded: 'superseded' })
+export const ACTIVITY = Object.freeze({ wake: 'wake', expiry: 'expiry', return: 'return', update: 'update', status: 'status', attach: 'attach', detach: 'detach', skip: 'skip' })
+export const PAUSE_REASON = Object.freeze({ ownerStop: 'owner-stop' })
+export const IMPORT_SOURCE = Object.freeze({ general: 'general-board', legacy: 'legacy-board' })
+export const CUTOVER = Object.freeze({ empty: 'empty', imported: 'imported', conflict: 'conflict' })
 
-/**
- * The legacy Fishball board (one global value of domain `fishball_taskboard`, v1 bare board or v2
- * `{board, auto}`): read only, for the one-time migration to the original manager session.
- */
+/** The one board: one global value of this domain (each change is one atomic write). */
+export const STORE = Object.freeze({ domain: 'fishball_task_scopes', version: 1, emptyRevision: 0 })
+
+/** The staging general board (one row per DSH session): read once, never written (cutover.md). */
+export const GENERAL = Object.freeze({ domain: 'taskboard_sessions', version: 1, table: 'boards', importedState: 'imported' })
+/** The original Fishball-only board (v1 bare board, v2 {board, auto}): read once, never written. */
 export const LEGACY = Object.freeze({
   domain: 'fishball_taskboard',
   version: 1,
@@ -73,40 +125,28 @@ export const LEGACY = Object.freeze({
   pendingReview: 'pending',
 })
 
-/** The per-session store: one table row per session id; the global value holds the global switches. */
-export const STORE = Object.freeze({
-  domain: 'taskboard_sessions',
-  version: 1,
-  table: 'boards',
-  emptyRevision: 0,
-  /** Turn receipts kept per session: enough to refuse a replayed turn end after a restart. */
-  receipts: 64,
-})
-
 export const TOOL = Object.freeze({
   read: 'taskboard_read',
   add: 'taskboard_add',
   update: 'taskboard_update',
   memo: 'taskboard_memo',
-  resolveReview: 'taskboard_resolve_review',
+  attach: 'taskboard_attach',
+  detach: 'taskboard_detach',
+  setRoutine: 'taskboard_set_routine',
 })
-export const TOOL_NAMES = Object.freeze(Object.values(TOOL))
 
-export const GUIDE = Object.freeze({
-  sectionName: NAMESPACE,
-  anchor: 'DEPLOYMENT_PERSONA_PREFIX',
-  offset: 2,
-})
+/** The guide's prompt section, right after the persona prefix (past core's private-skills section). */
+export const GUIDE = Object.freeze({ sectionName: NAMESPACE, anchor: 'DEPLOYMENT_PERSONA_PREFIX', offset: 2 })
 
 /** The UI's routes; the browser half restates them (a chunk imports no module). */
 export const ROUTE = Object.freeze({
   board: '/api/fishball-taskboard/board',
   events: '/api/fishball-taskboard/events',
-  judge: '/api/fishball-taskboard/judge',
-  judgeSettings: '/api/fishball-taskboard/judge/settings',
-  judgeResume: '/api/fishball-taskboard/judge/resume',
+  routine: '/api/fishball-taskboard/routine',
   review: '/api/fishball-taskboard/review',
-  sessionParam: 'session',
+  settings: '/api/fishball-taskboard/settings',
+  models: '/api/fishball-taskboard/models',
+  zoneParam: 'tz',
   get: 'GET',
   post: 'POST',
   requestBody: 'buffered',
@@ -114,106 +154,36 @@ export const ROUTE = Object.freeze({
   json: Object.freeze({ 'content-type': 'application/json', 'cache-control': 'no-store' }),
   eventStream: Object.freeze({ 'content-type': 'text/event-stream; charset=utf-8', 'cache-control': 'no-store', connection: 'keep-alive' }),
   frame: (json) => `data: ${json}\n\n`,
-  namedFrame: (name, json) => `event: ${name}\ndata: ${json}\n\n`,
-  judgeEvent: 'judge',
   abort: 'abort',
+  settings: Object.freeze({ updaterModel: 'updaterModel', resume: 'resume', enableImported: 'enableImported' }),
 })
 
-/** The judge settings route's body keys and modes. */
-export const JUDGE_ROUTE_KEYS = Object.freeze({ global: 'global', enabled: 'enabled', route: 'route', automatic: 'automatic', manual: 'manual' })
-
-/** DSH's own names this row reads. */
+/** DSH's and fishball-core's names this row reads. */
 export const HOST = Object.freeze({
-  agents: 'agents',
-  tools: 'tools',
-  commands: 'commands',
-  llm: 'llm',
-  goals: 'goals',
-  subagents: 'subagents',
-  userQuestions: 'userQuestions',
-  sessionQuery: 'sessionQuery',
-  sessionEvent: 'session/event',
-  agentCreated: 'agent/created',
-  agentDisposed: 'agent/disposed',
-  agentStatus: 'agent/status',
-  inboxInserted: 'agent/inbox/inserted',
-  preStep: 'agent/pre-step',
-  assistantStream: 'agent/assistant-stream',
-  streamStart: 'start',
-  idle: 'idle',
-  compactionEnd: 'compaction/end',
+  /** Fishball core: looked up, never injected (R-FB-06); its page stream member and topic. */
+  service: 'fishballInstance', apiVersion: 2, serviceEvent: 'internal/service', appReady: 'appReady',
+  pageMember: 'page', pageTopic: NAMESPACE, openCard: 'open',
+  llm: 'llm', sessionQuery: 'sessionQuery', profileContext: 'profileContext',
+  sessionEvent: 'session/event', agentStatus: 'agent/status',
+  turnEnd: 'turn/end', userMessage: 'user/message', compactionEnd: 'compaction/end',
   settledAttempt: Object.freeze(['assistant/message', 'assistant/attempt']),
-  turnStart: 'turn/start',
-  turnEnd: 'turn/end',
-  assistantMessage: 'assistant/message',
-  toolResult: 'tool/result',
-  ptcDispatch: 'tool/ptc-dispatch',
-  approvalAsked: 'approval/asked',
-  approvalDecided: 'approval/decided',
-  textBlock: 'text',
-  toolCallBlock: 'tool-call',
-  subagentOrigin: 'subagent',
-  completed: 'completed',
-  aborted: 'aborted',
-  blocked: 'blocked',
-  error: 'error',
-  /** Cancel causes of a human stop (the stop button and the queue's controls send 'user'). */
-  humanCancel: 'user',
-  hookCancel: 'hook',
-  /** The ordinary human prompt source and a human's answer to a native question. */
-  humanSources: Object.freeze(['user', 'user-question-reply', 'retry']),
-  questionReplySource: 'user-question-reply',
-  /** The loop's own per-step context message: never someone's input. */
-  runtimeContextSource: 'runtime-context',
-  userMessage: 'user/message',
-  rejectStep: 'reject',
-  nextTurn: 'next-turn',
-  nextStepTarget: 'next-step',
-  ptcTool: 'run_code',
-  /** Fishball is optional: looked up, never injected; its page stream and local question cards. */
-  fishball: Object.freeze({ service: 'fishballInstance', apiVersion: 2, serviceEvent: 'internal/service', pageMember: 'page', pageTopic: 'fishball-taskboard', openCard: 'open' }),
-  appReady: 'appReady',
-  loader: 'loader',
-  profileContext: 'profileContext',
-  sessions: 'sessions',
-  /** The native Goal rows the bundle patch disables: the round driver and the Web Goal bar. */
-  goalRows: Object.freeze({ driver: '@deepseek-ai/dsh-goal-round-driver', bar: '@deepseek-ai/dsh-client-ui-goal' }),
-  goalChanged: 'goal/changed',
-  goalSection: 'tool:goal',
-  /**
-   * The agent-loop versions whose admission order the human-first fence was verified against
-   * (dsh-agent-loop agent.ts: claim → tools/prompt → pre-step → prepareRequest → refreshContext →
-   * signal check → user/message append). Any other version runs the board manual-only.
-   */
-  verifiedLoop: Object.freeze(['0.2.2-rc.3']),
-  loopManifest: '@deepseek-ai/dsh-agent-loop/package.json',
-  loopAnchor: '@deepseek-ai/dsh-tools',
+  assistantStream: 'agent/assistant-stream', streamStart: 'start',
+  running: 'running', idle: 'idle',
+  /** A turn the owner stopped: `turn/end` reason aborted with the Stop button's cause. */
+  aborted: 'aborted', humanCancel: 'user',
+  /** The owner's own words in the manager session (dsh-llm MessageSourceMap.user). */
+  humanSource: 'user',
+  /** The connector's turn-finished event, its tools, and its work-turn provenance (fishball-core contracts MCP). */
+  turnFinished: 'turn-finished', sessionsList: 'sessions_list', listLimit: 100, listLimitArgument: 'limit',
+  outcomeCompleted: 'completed', targetConnected: 'connected',
+  sessionIdPattern: /^[A-Za-z0-9_.:-]{1,256}$/,
+  /** The page stream's query parameter for the reader's IANA zone (fishball-shared SEAM_PAGE_STREAM.zoneParameter). */
+  zoneParam: 'tz', urlBase: 'http://localhost',
   /** How long the pinnable model list is reused (each entry is a prepared call). */
   modelsCacheMs: 60000,
-  sessionIdPattern: /^[A-Za-z0-9_.:-]{1,256}$/,
-  userEditKey: NAMESPACE + ':user-edit:',
-  /** Failure codes that mean the provider refused for quota or rate. */
-  quotaCodes: Object.freeze(['QUOTA', 'ACCOUNT_QUOTA', 'RATE_LIMIT', 'HTTP_429']),
-  rateLimitStatus: 429,
 })
 
-/** The native Goal entry points the takeover removes (goal-takeover.md). */
-export const GOAL = Object.freeze({
-  command: 'goal',
-  tools: Object.freeze(['get_goal', 'create_goal', 'update_goal']),
-  service: 'goals',
-  active: 'active', paused: 'paused', blocked: 'blocked', complete: 'complete',
-  changeEvent: 'goal/change',
-  definitionId: NAMESPACE + ':goal',
-  hint: '[anything]',
-  description: 'Long-running work now lives on this session\'s task board',
-  /** The stand-in's answer: the native goal is off; the board continues work at turn ends. */
-  answer: 'The native /goal is turned off in this DSH: the task board took it over. Add the work to this session\'s task board (the Task board tab, or ask the agent to use taskboard_add); at each turn end the board judges whether to continue it.',
-  importKey: (goalId) => 'goal:' + goalId,
-  importNote: (phase, rounds, max, blocked) => `Imported from /goal (${phase}, ${rounds} of ${max} rounds${blocked ? '; blocked: ' + blocked : ''}).`,
-})
-
-/** The one-shot memo context; its budget includes the framing and omission line. */
+/** The one-shot memo context after a compaction; its budget includes the framing and omission line. */
 export const MEMO_CONTEXT = Object.freeze({
   name: NAMESPACE + ':memos',
   order: 220,
@@ -224,20 +194,30 @@ export const MEMO_CONTEXT = Object.freeze({
   omitted: (count) => count === 0 ? '' : `\n\n${count} memo${count === 1 ? '' : 's'} omitted; call ${TOOL.read} for the full board.`,
 })
 
-/**
- * The human-first fence: an always-empty required context evaluated at every prompt assembly,
- * including refreshContext right before a request's input is admitted (goal-continuation.md §消息).
- */
-export const FENCE_CONTEXT = Object.freeze({ name: NAMESPACE + ':human-first', order: 221, text: '', cancelReason: NAMESPACE + '/human-first' })
-
 export const MESSAGE = Object.freeze({ quoteChars: 160, ellipsis: '…', maxLines: 40 })
 
+/**
+ * The scheduler's timing. `maxTimerMs`: a far routine boundary is re-armed in steps, because
+ * setTimeout's limit is 2^31-1 ms and a woken machine must re-check the clock anyway.
+ * `settleMs`: how long after the manager's turn/end the agent may still read running (DSH publishes
+ * turn/end before the status edge); the stop is evaluated at the idle edge or after this delay.
+ */
+export const SCHEDULE = Object.freeze({
+  maxTimerMs: 3_600_000, settleMs: 250, notifyKeyPrefix: NAMESPACE + ':',
+  /**
+   * How often the managed sessions of the targets with active attachments are re-read. A session
+   * that starts running by itself sends no event (the connector reports running only in its tool
+   * results), so this bounds how long a started session goes unseen. 15 s is core's own value for
+   * its running-session sidebar list (targets/constants.js TARGET_SESSIONS.watchIntervalMs).
+   */
+  pollMs: 15000,
+})
+
 export const LOG = Object.freeze({
-  notifyFailed: 'user edit not delivered to Fishball (%s)',
+  notifyFailed: 'task board notice not delivered to Fishball (%s)',
   reminderUnavailable: 'could not read the task board for the compaction reminder',
-  legacyQuarantined: 'the old Fishball task board was kept but not migrated (%s)',
-  legacyImported: 'the old Fishball task board was migrated to session %s',
-  goalCommandTaken: 'the /goal name is still registered by another plugin; the task board did not take it',
-  judgeFailed: 'task board judgment for a turn of session %s was rejected (%s)',
-  redeliverFailed: 'could not hand pending input back to session %s after the human-first fence',
+  cutover: 'task board cutover: %s (%s)',
+  inventoryFailed: 'could not read the managed sessions of target %s (%s)',
+  updateFailed: 'task board auto-update skipped (%s)',
+  coreMissing: 'fishball-core-missing: the task board is Fishball\'s and stays inert without a compatible fishball-core',
 })
