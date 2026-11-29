@@ -455,7 +455,7 @@ function registerOutputCap() {
       assertAccepted(out)
     })
   }
-  row('TB-J-CAP-DT-01', 'efforts without off, with a default', 'a judge model whose efforts lack off (a default effort declared): maxTokens 4096, and the request never asks for off', async () => {
+  row('TB-J-CAP-DT-01', 'efforts without off, with a default', 'a judge model whose efforts lack off (a default effort declared): maxTokens 8192, and the request never asks for off', async () => {
     const tb = await world()
     const out = await capped(tb, JUDGE_MODELS.noOffDefault)
     assert.equal(out.calls[0]?.maxTokens, JUDGE_CAP.headroomTokens)
@@ -473,7 +473,7 @@ function registerOutputCap() {
       })
     }
   }
-  // Reasoning text is not the visible answer: it may run past 1024 tokens' worth, up to the 4096 bound.
+  // Reasoning text is not the visible answer: it may run past 1024 tokens' worth, up to the 8192 bound.
   row('TB-J-CAP-BVA-02', 'reasoning beyond the visible bound', 'a model without off: a reasoning block of 2048 tokens\' worth of bytes beside a small answer is accepted', async () => {
     const tb = await world()
     const out = await capped(tb, JUDGE_MODELS.noOff, { reasoningBytes: 2 * JUDGE_CAP.visibleBytes })

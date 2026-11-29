@@ -318,14 +318,14 @@ export const ENCODED = Object.freeze({
 /**
  * The judge output cap (the user's decision, 2026-11-29, relayed by the lead). A judge model that
  * offers the reasoning effort 'off' is asked for reasoning off and maxTokens 1024; one that offers no
- * 'off' is asked for maxTokens 4096 (reasoning headroom) and not for reasoning off. Either way the
+ * 'off' is asked for maxTokens 8192 (reasoning headroom) and not for reasoning off. Either way the
  * visible answer (text blocks) is bounded by 1024 tokens' worth of bytes, 128 bytes a token; reported
  * outputTokens above the request's own cap rejects invalid-output; a max-tokens finish rejects whole
  * with last.field 'finish:max-tokens'.
  */
 export const JUDGE_CAP = Object.freeze({
   visibleTokens: 1024,
-  headroomTokens: 4096,
+  headroomTokens: 8192,
   bytesPerToken: 128,
   visibleBytes: 1024 * 128,
   off: 'off',

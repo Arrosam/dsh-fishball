@@ -221,7 +221,7 @@ or an open Fishball question card for the manager (`waiting`).
 **The request.** The turn's one receipt is reserved durably first (a restart never sends twice). Then
 one tool-less request, without session identity, through DSH's own LLM service (no agent loop, no
 retry; input ≤ 8,192 by a byte bound, 30 s). The visible answer is capped at 1,024 tokens. Reasoning
-is turned off where the model offers that; a model that always reasons gets a 4,096-token output cap
+is turned off where the model offers that; a model that always reasons gets an 8,192-token output cap
 (reasoning headroom plus the answer, the user's decision of 2026-11-29: the lab model otherwise ended
 every judgment at max-tokens), so such a judgment costs more. Route: the provider/model of
 the turn's final assistant message (default `follow`), or the user's pinned route; never another
