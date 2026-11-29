@@ -105,8 +105,10 @@ export function createService({ store, sessions, stateOf, scheduler, instance, m
       const task = taskIn(doc, args.taskId)
       checkVersion(task, args.expectedVersion)
       const wake = doc.wakes[task.id] ?? { issued: [] }
-      // A routine change is an edge (contract §5): the task's next eligibility is a fresh episode.
-      const edged = newEpisode(doc, [task.id])
+      // A routine change is an edge (contract §5): the task's next eligibility is a fresh episode. It
+      // also raises the task's version, so a form or call that read an older version is refused stale.
+      const index = doc.tasks.indexOf(task)
+      const edged = newEpisode({ ...doc, tasks: doc.tasks.with(index, { ...task, version: task.version + 1, updatedAt: at }) }, [task.id])
       if (args.clear === true) {
         // Removing the routine removes both gates and its expiry; the issued history (usage) and the
         // highest period used stay, so clearing and re-adding never refunds or reuses either.
@@ -116,7 +118,7 @@ export function createService({ store, sessions, stateOf, scheduler, instance, m
       }
       if (args.clear !== undefined) invalid('clear')
       const input = Object.fromEntries(ROUTINE_FIELDS.filter((key) => args[key] !== undefined).map((key) => [key, args[key]]))
-      const routine = normalizeRoutine(input, { now: at, previous: doc.routines[task.id], lastPeriod: wake.lastPeriod })
+      const routine = normalizeRoutine(input, { now: at, previous: doc.routines[task.id], lastPeriod: wake.lastPeriod, expiredPeriod: wake.expiredPeriod })
       return { doc: { ...edged, routines: { ...edged.routines, [task.id]: routine } }, routine }
     }).then((result) => {
       const doc = store.read()

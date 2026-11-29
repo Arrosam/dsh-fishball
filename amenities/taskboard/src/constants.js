@@ -33,7 +33,9 @@ export const CLOSED_STATUSES = Object.freeze([STATUS.done, STATUS.dropped])
 export const SESSION_STATE = Object.freeze({ running: 'running', idle: 'idle', unknown: 'unknown' })
 
 /** Why a task is not waking now (the board view's `wake.reason`); otherwise the reason is its state. */
-export const WAKE_REASON = Object.freeze({ dailyLimit: 'daily-limit', minInterval: 'min-interval' })
+export const WAKE_REASON = Object.freeze({ dailyLimit: 'daily-limit', minInterval: 'min-interval', nextDay: 'next-day' })
+/** Why a reserved wake is still in the outbox after a failed send (proposal: "delivery unconfirmed"). */
+export const DELIVERY = Object.freeze({ unconfirmed: 'unconfirmed' })
 
 /** Fixed text pieces of activity lines and keys (no model composes them). */
 export const TEXT = Object.freeze({
@@ -42,6 +44,9 @@ export const TEXT = Object.freeze({
   unlimited: 'unlimited',
   /** Separator of composite in-memory keys (target epoch, manager stop). */
   keySeparator: '|',
+  listSeparator: ', ',
+  /** The in-memory key of one target endpoint epoch. */
+  epochKey: (targetId, endpointEpoch) => targetId + '|' + endpointEpoch,
 })
 
 /** Refusal codes of the host's status rules (contract §3.1). */
@@ -118,7 +123,7 @@ export const REVIEW_DECISION = Object.freeze({ confirm: 'confirm', reject: 'reje
 export const ACTIVITY = Object.freeze({ wake: 'wake', expiry: 'expiry', return: 'return', update: 'update', status: 'status', attach: 'attach', detach: 'detach', skip: 'skip' })
 export const PAUSE_REASON = Object.freeze({ ownerStop: 'owner-stop' })
 export const IMPORT_SOURCE = Object.freeze({ general: 'general-board', legacy: 'legacy-board' })
-export const CUTOVER = Object.freeze({ empty: 'empty', imported: 'imported', conflict: 'conflict' })
+export const CUTOVER = Object.freeze({ empty: 'empty', imported: 'imported', conflict: 'conflict', blocked: 'blocked' })
 
 /** The one board: one global value of this domain (each change is one atomic write). */
 export const STORE = Object.freeze({ domain: 'fishball_task_scopes', version: 1, emptyRevision: 0 })

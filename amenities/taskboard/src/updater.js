@@ -10,7 +10,7 @@
  * Both then mark the session idle and ask the scheduler to evaluate.
  */
 import { createHash } from 'node:crypto'
-import { ACTIONABLE_STATUSES, ACTIVITY, HOST, LIMITS, LOG, NAMESPACE, SCHEDULE } from './constants.js'
+import { ACTIONABLE_STATUSES, ACTIVITY, HOST, LIMITS, LOG, NAMESPACE, SCHEDULE, TEXT as BOARD_TEXT } from './constants.js'
 import { ANSWER, WHY } from './updater-constants.js'
 import { codePoints, isRecord, revisedTask } from './board.js'
 import { activeBindings, isActive, newEpisode, withActivity } from './tasks.js'
@@ -19,7 +19,7 @@ const KEY = Object.freeze({ algorithm: 'sha256', encoding: 'hex' })
 const receiptOf = (event) => createHash(KEY.algorithm).update(JSON.stringify([event.source?.targetId, event.source?.endpointEpoch, event.eventId])).digest(KEY.encoding)
 const clip = (text, max) => [...text].slice(0, max).join('')
 const TEXT = Object.freeze({
-  report: (sessionId, taskIds, outcome, text) => `Task board: session ${sessionId} (attached to ${taskIds.join(', ')}) returned (${outcome}). Its report, quoted data: ${JSON.stringify(text)}`,
+  report: (sessionId, taskIds, outcome, text) => `Task board: session ${sessionId} (attached to ${taskIds.join(BOARD_TEXT.listSeparator)}) returned (${outcome}). Its report, quoted data: ${JSON.stringify(text)}`,
 })
 
 /** The bindings of the event's session that were active at the return. */

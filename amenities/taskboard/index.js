@@ -83,7 +83,7 @@ export async function apply(ctx) {
     /** The target epochs that have an active attachment (the poll reads only these). */
     const epochs = () => {
       const seen = new Map()
-      for (const item of activeBindings(store.read())) seen.set(item.targetId + TEXT.keySeparator + item.endpointEpoch, item)
+      for (const item of activeBindings(store.read())) seen.set(TEXT.epochKey(item.targetId, item.endpointEpoch), item)
       return [...seen.values()]
     }
     /** Every connected target's current epoch: an on-demand read also lists the unassigned sessions. */

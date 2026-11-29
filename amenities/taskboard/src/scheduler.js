@@ -130,6 +130,8 @@ export function createScheduler({ store, stateOf, deliverable, notify, timeZone,
         await notify({ pluginId: NAMESPACE, dedupeKey: noticeKey(item.noticeId), text: item.text, wake: item.wake })
       } catch (error) {
         logger.warn(LOG.notifyFailed, error?.code ?? error?.name)
+        // Kept reserved (no second debit); the view shows its tasks' delivery as unconfirmed.
+        if (!item.unconfirmed) await store.change((doc) => ({ doc: { ...doc, outbox: doc.outbox.map((entry) => entry.noticeId === item.noticeId ? { ...entry, unconfirmed: true } : entry) } }))
         continue
       }
       await store.change((doc) => ({ doc: { ...doc, outbox: doc.outbox.filter((entry) => entry.noticeId !== item.noticeId) } }))

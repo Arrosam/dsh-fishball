@@ -108,16 +108,21 @@ export async function cutover(ctx, store, { defineDomain, now, newId }) {
   if (store.read().cutover !== null) return
   let chosen
   try { chosen = await chooseSource(ctx, { defineDomain }) } catch { chosen = { why: WHY_NOT.unreadable } }
-  // An unreadable or unproved source is retried at the next start rather than stamped: the owner's data may still arrive.
-  if (chosen.why) { log.warn(LOG.cutover, CUTOVER.conflict, chosen.why); return }
+  // An unreadable or unproved source is retried at the next start rather than stamped (the owner's
+  // data may still arrive); meanwhile the owner sees why (cutover.md §1: report the blocker).
+  if (chosen.why) {
+    log.warn(LOG.cutover, CUTOVER.blocked, chosen.why)
+    await store.change((doc) => (doc.cutoverBlocked?.why === chosen.why ? {} : { doc: { ...doc, cutoverBlocked: { why: chosen.why, at: now() } } })).catch(() => {})
+    return
+  }
   try {
     await store.change((doc) => {
       if (doc.cutover !== null) return {}
       const at = now()
-      if (chosen.none) return { doc: { ...doc, cutover: { state: CUTOVER.empty, at } } }
+      if (chosen.none) return { doc: { ...doc, cutoverBlocked: null, cutover: { state: CUTOVER.empty, at } } }
       if (doc.tasks.length > 0 || doc.memos.length > 0) return { doc: { ...doc, cutover: { state: CUTOVER.conflict, why: WHY_NOT.notEmpty, at } } }
       const copy = imported(chosen.board, chosen.pending, chosen.source, chosen.board.revision, at, newId)
-      return { doc: { ...doc, tasks: copy.tasks, memos: copy.memos, reviews: copy.reviews, imported: copy.imported, cutover: { state: CUTOVER.imported, at } } }
+      return { doc: { ...doc, cutoverBlocked: null, tasks: copy.tasks, memos: copy.memos, reviews: copy.reviews, imported: copy.imported, cutover: { state: CUTOVER.imported, at } } }
     })
     const state = store.read().cutover
     // Both placeholders always get a word: an empty argument leaves the logger's %s unformatted.

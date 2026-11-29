@@ -2,7 +2,7 @@
  * The board as Fishball's read tool, the owner's routes and the page-stream topic show it (contract
  * §3 TaskView, §4). Pure: the caller passes the clock, the observed session states and the zone.
  */
-import { SESSION_STATE, STATUS, CLOSED_STATUSES } from './constants.js'
+import { CLOSED_STATUSES, DELIVERY, SESSION_STATE, STATUS } from './constants.js'
 import { allowedTargets, lockView } from './rules.js'
 import { isEligible } from './wake.js'
 import { isExpired, localDay, routineOpensAt, usedOn } from './routine.js'
@@ -18,7 +18,12 @@ function wakeOf(doc, task, sessions, routine, { now, timeZone }) {
   const wake = doc.wakes[task.id] ?? { issued: [] }
   const lastAt = wake.issued.at(-1)
   // `reason` is the state itself, or the routine gate that holds a waiting task (contract §4: "the next eligible time and its reason").
-  const at = (state, opening = {}) => ({ state, reason: opening.reason ?? state, ...(opening.at === undefined ? {} : { nextAt: opening.at }), ...(lastAt === undefined ? {} : { lastAt }) })
+  // A reserved wake that core has not confirmed is shown, not retried as a new one (proposal: "delivery unconfirmed").
+  const unconfirmed = doc.outbox.some((item) => item.unconfirmed && item.taskIds?.includes(task.id))
+  const at = (state, opening = {}) => ({
+    state, reason: opening.reason ?? state, ...(opening.at === undefined ? {} : { nextAt: opening.at }), ...(lastAt === undefined ? {} : { lastAt }),
+    ...(unconfirmed ? { delivery: DELIVERY.unconfirmed } : {}),
+  })
   if (task.hold) return at(WAKE_STATE.held)
   if (routine && isExpired(routine, now) || task.blockedReason) return at(WAKE_STATE.expired)
   if (task.status !== STATUS.todo && task.status !== STATUS.inProgress) return at(WAKE_STATE.notActionable)
@@ -64,6 +69,8 @@ export function boardView(doc, { stateOf, now, timeZone, targets, listed, manage
     ok: true, revision: doc.revision, managerSessionId: managerSessionId ?? null, timeZone, now, paused: doc.paused,
     updater: doc.updater,
     imported: doc.imported && { ...doc.imported, held },
+    // The old board could not be imported yet (no ownership proof): shown to the owner, retried at each start.
+    cutoverBlocked: doc.cutoverBlocked ?? null,
     targets: targets.map(({ targetId, name, state }) => ({ targetId, name: name ?? null, state })),
     unassigned: listed.filter((session) => !attached.has(sessionKey(session)))
       .map(({ targetId, sessionId, title, state }) => ({ targetId, sessionId, title, state })),

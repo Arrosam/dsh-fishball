@@ -71,8 +71,8 @@ export function createSessions({ instance, onGone, onChange, logger }) {
     if (answer?.ok !== true || !Array.isArray(answer.sessions) || !connected(targetId, endpointEpoch)) return false
     // A full page may have left sessions out: never treat their absence as a release.
     const complete = answer.sessions.length < HOST.listLimit
-    if (complete) completeEpochs.add(targetId + TEXT.keySeparator + endpointEpoch)
-    else completeEpochs.delete(targetId + TEXT.keySeparator + endpointEpoch)
+    if (complete) completeEpochs.add(TEXT.epochKey(targetId, endpointEpoch))
+    else completeEpochs.delete(TEXT.epochKey(targetId, endpointEpoch))
     const { changed, listed } = adopt(targetId, endpointEpoch, answer.sessions, complete)
     if (complete) onGone(targetId, endpointEpoch, listed)
     if (changed) onChange()
@@ -81,7 +81,7 @@ export function createSessions({ instance, onGone, onChange, logger }) {
 
   /** Read one target epoch now, coalescing with a read in flight (the last read is never older than the last trigger). */
   function refresh(targetId, endpointEpoch) {
-    const id = targetId + TEXT.keySeparator + endpointEpoch
+    const id = TEXT.epochKey(targetId, endpointEpoch)
     const running = reads.get(id)
     if (running) { running.again = true; return running.done }
     const entry = { again: true }
@@ -102,7 +102,7 @@ export function createSessions({ instance, onGone, onChange, logger }) {
       if (!connected(targetId, endpointEpoch)) return SESSION_STATE.unknown
       return seen.get(sessionKey(targetId, endpointEpoch, sessionId))?.state ?? SESSION_STATE.unknown
     },
-    complete: (targetId, endpointEpoch) => completeEpochs.has(targetId + TEXT.keySeparator + endpointEpoch),
+    complete: (targetId, endpointEpoch) => completeEpochs.has(TEXT.epochKey(targetId, endpointEpoch)),
     titleOf: (targetId, endpointEpoch, sessionId) => seen.get(sessionKey(targetId, endpointEpoch, sessionId))?.title,
     /** Every listed session of the connected targets: `{targetId, endpointEpoch, sessionId, title, state}`. */
     listed() {

@@ -20,7 +20,7 @@ export const schemaOf = (parse) => ({ parse, safeParse: (value) => { try { retur
 
 export const emptyDoc = () => ({
   revision: STORE.emptyRevision, tasks: [], memos: [], reviews: [], bindings: [], routines: {}, wakes: {}, activity: {},
-  receipts: [], outbox: [], stops: null, heldStop: null, paused: null, updater: { model: null }, timeZone: null, imported: null, cutover: null,
+  receipts: [], outbox: [], stops: null, heldStop: null, paused: null, updater: { model: null }, timeZone: null, imported: null, cutover: null, cutoverBlocked: null,
 })
 
 /**

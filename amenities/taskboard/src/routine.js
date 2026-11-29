@@ -104,7 +104,10 @@ export function routineOpensAt(routine, wake, now, timeZone) {
   if (at <= now) return { at }
   const last = wake.issued.length > 0 ? Math.max(...wake.issued) : undefined
   const intervalHolds = routine.minIntervalSeconds !== null && last !== undefined && at <= last + routine.minIntervalSeconds * TIME.msPerSecond
-  return { at, reason: intervalHolds ? WAKE_REASON.minInterval : WAKE_REASON.dailyLimit }
+  if (intervalHolds) return { at, reason: WAKE_REASON.minInterval }
+  // Waiting for the next local day with slots left (a daily-only repeat) is not a spent allowance.
+  const spent = routine.maxWakesPerDay !== null && usedOn(wake.issued, now, timeZone) >= routine.maxWakesPerDay
+  return { at, reason: spent ? WAKE_REASON.dailyLimit : WAKE_REASON.nextDay }
 }
 
 /**
@@ -116,7 +119,7 @@ export function routineOpensAt(routine, wake, now, timeZone) {
  * routine cleared and added again never reuses a period whose expiry was already handled.
  * @throws a refusal `{code: 'invalid-input', field}`
  */
-export function normalizeRoutine(input, { now, previous, lastPeriod = 0 }) {
+export function normalizeRoutine(input, { now, previous, lastPeriod = 0, expiredPeriod }) {
   if (input === null || typeof input !== 'object' || Array.isArray(input)) invalid('routine')
   const extra = Object.keys(input).find((key) => !KEYS.includes(key))
   if (extra !== undefined) invalid(extra)
@@ -130,7 +133,10 @@ export function normalizeRoutine(input, { now, previous, lastPeriod = 0 }) {
   const durationSeconds = unlimited ? null : optionalPositive(input, 'durationSeconds')
   const renew = input.renew === true || previous === undefined
   const startAt = renew ? now : previous.startAt
-  const period = renew ? Math.max(previous?.period ?? 0, lastPeriod) + 1 : previous.period
+  // An edit after this period's expiry was handled moves the deadline into a new period, so a later
+  // expiry blocks and notifies again rather than being taken as already handled.
+  const handled = previous !== undefined && expiredPeriod === previous.period
+  const period = renew || handled ? Math.max(previous?.period ?? 0, lastPeriod) + 1 : previous.period
   const expiresAt = durationSeconds === null ? null : startAt + durationSeconds * TIME.msPerSecond
   if (!renew && expiresAt !== null && expiresAt <= now) invalid('durationSeconds')
   return { maxWakesPerDay, minIntervalSeconds, durationSeconds, startAt, expiresAt, period }

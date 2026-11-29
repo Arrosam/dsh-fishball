@@ -87,7 +87,8 @@ returns the new `revision`.
 
 TaskView = Task + `sessions:[{bindingId, targetId, endpointEpoch, sessionId, title, state, shared, lastReport?}]`,
 `routine?` (with `today: {date, used, limit}`), `wake: {state, reason, nextAt?, lastAt?}` (`reason` is the state, or
-`daily-limit` / `min-interval` while a routine holds it), `review?` (the open one), `activity`. `taskboard_read`
+`daily-limit` / `min-interval` / `next-day` while a routine holds it; `delivery: 'unconfirmed'` while a reserved
+wake was not accepted by core), `review?` (the open one), `activity`. `taskboard_read`
 also returns the open `reviews`.
 
 `taskboard_add` refuses an initial status other than `todo` (`INITIAL_STATUS_MUST_BE_TODO`).
@@ -211,7 +212,7 @@ ordinary edit keeps `startAt`; `renew` restarts the duration (a new `period`).
 is applied (blocked, and the notice) as soon as its sessions stop, so an expired task is never left
 in progress without work. Its schedule closes: no further work wakes until the owner renews or
 removes the routine. Fishball gets **one** notice per task and period (not counted as a wake).
-`done`/`dropped` tasks expire silently. Periods only rise: clearing and re-adding a routine starts a
+`done`/`dropped` tasks expire silently. A routine change raises the task's `version`. Periods only rise: clearing and re-adding a routine starts a
 new period, never one whose expiry was already handled.
 
 ## 7. Auto-update
@@ -234,5 +235,7 @@ else the original global `fishball_taskboard` v1/v2 board. Tasks, memos, ids, or
 kept; a task with a pending review imports as `awaiting_review` with a review; every imported task gets
 `hold` (no wake) until the owner presses **Enable imported tasks**. Imported `in_progress` stays as
 history with zero attachments. The import and its receipt are one write; a repeat imports nothing; an
-already-populated destination without a receipt is a conflict (nothing imported, logged). Old domains
+already-populated destination without a receipt is a conflict (nothing imported, logged). A manager
+record whose session cannot be proved blocks the import (no other source is taken instead); the board
+view's `cutoverBlocked` tells the owner why, and the next start tries again. Old domains
 are never changed. Other sessions' private boards are never read.

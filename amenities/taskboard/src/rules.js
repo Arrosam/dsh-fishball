@@ -14,11 +14,12 @@
 import {
   IN_PROGRESS_MANUAL_TARGETS, SESSION_STATE, STATUS, STATUSES, TODO_MANUAL_TARGETS, TRANSITION_CODE, TRANSITION_HINT,
 } from './constants.js'
+import { anyIn } from './tasks.js'
 
 const inState = (sessions, state) => sessions.filter((session) => session.state === state)
 
 /** Whether an attached session's running state must move this task to in_progress now (rule 1). */
-export const forcedInProgress = (task, sessions) => task.status !== STATUS.inProgress && inState(sessions, SESSION_STATE.running).length > 0
+export const forcedInProgress = (task, sessions) => task.status !== STATUS.inProgress && anyIn(sessions, SESSION_STATE.running)
 
 /**
  * Why the status cannot be changed by hand now, or undefined: a running session locks any status
@@ -27,7 +28,7 @@ export const forcedInProgress = (task, sessions) => task.status !== STATUS.inPro
 function lockOf(task, sessions) {
   const running = inState(sessions, SESSION_STATE.running)
   if (running.length > 0) return { code: TRANSITION_CODE.stillRunning, sessions: running }
-  if (task.status === STATUS.inProgress && inState(sessions, SESSION_STATE.unknown).length > 0) return { code: TRANSITION_CODE.stateUnknown }
+  if (task.status === STATUS.inProgress && anyIn(sessions, SESSION_STATE.unknown)) return { code: TRANSITION_CODE.stateUnknown }
   return undefined
 }
 

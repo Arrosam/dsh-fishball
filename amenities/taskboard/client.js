@@ -132,6 +132,7 @@ window.__ModuleLoader__.load({
         detail: 'data-fishball-task-detail', lock: 'data-fishball-lock', report: 'data-fishball-report', review: 'data-fishball-review',
         decision: 'data-fishball-review-decision', activity: 'data-fishball-activity', refusal: 'data-fishball-refusal', settings: 'data-fishball-settings',
         model: 'data-fishball-updater-model', paused: 'data-fishball-paused', imported: 'data-fishball-imported', action: 'data-fishball-action',
+        cutoverBlocked: 'data-fishball-import-blocked', delivery: 'data-fishball-delivery',
       }),
       /** The board's root wears its mode (view, edit) or its screen. */
       mode: Object.freeze({ view: 'view', edit: 'edit' }),
@@ -193,7 +194,9 @@ window.__ModuleLoader__.load({
       'wake.due': 'Wakes Fishball', 'wake.next': 'Next wake {time}', 'wake.waiting': 'Waiting for the next opportunity',
       'wake.running': 'Waiting: session running', 'wake.unknown': 'State unknown', 'wake.expired': 'Expired — blocked',
       'wake.held': 'Held until you enable imported tasks', 'wake.paused': 'Paused by your Stop',
-      'reason.daily-limit': 'Daily maximum reached', 'reason.min-interval': 'Minimum interval not yet passed',
+      'reason.daily-limit': 'Daily maximum reached', 'reason.min-interval': 'Minimum interval not yet passed', 'reason.next-day': 'Next local day',
+      deliveryUnconfirmed: 'Delivery to Fishball unconfirmed', importBlocked: 'Old board not imported',
+      importBlockedText: 'The previous task board could not be imported yet ({why}). Nothing was changed; it is tried again at each start.',
       // Task detail.
       openTask: 'Open {title}', missingTask: 'This task is no longer on the board.',
       locked: 'The status cannot change now: {hint}',
@@ -262,7 +265,9 @@ window.__ModuleLoader__.load({
       'wake.due': '唤醒 Fishball', 'wake.next': '下次唤醒 {time}', 'wake.waiting': '等待下一次时机',
       'wake.running': '等待中：会话运行中', 'wake.unknown': '状态未知', 'wake.expired': '已到期——受阻',
       'wake.held': '暂停，直到你启用导入的任务', 'wake.paused': '已因你的停止而暂停',
-      'reason.daily-limit': '已达每日上限', 'reason.min-interval': '最短间隔未满',
+      'reason.daily-limit': '已达每日上限', 'reason.min-interval': '最短间隔未满', 'reason.next-day': '等到本地次日',
+      deliveryUnconfirmed: '未确认已送达 Fishball', importBlocked: '旧任务板未导入',
+      importBlockedText: '暂时无法导入之前的任务板（{why}）。未作任何改动；每次启动时会重试。',
       openTask: '打开 {title}', missingTask: '此任务已不在任务板上。',
       locked: '状态现在无法更改：{hint}',
       routine: '例程', routineNone: '没有例程：只要任务可推进，Fishball 每次停下都会被此任务唤醒。',
@@ -668,7 +673,8 @@ window.__ModuleLoader__.load({
       const wake = wakeText(t, task.wake, clock)
       return h('div', { className: S.meta },
         h('span', { className: S.badge, [HOOK.routine]: badge.kind }, badge.text),
-        wake ? h('span', { [HOOK.wake]: task.wake.state }, wake) : null)
+        wake ? h('span', { [HOOK.wake]: task.wake.state }, wake) : null,
+        task.wake?.delivery ? h('span', { [HOOK.delivery]: task.wake.delivery }, t('deliveryUnconfirmed')) : null)
     }
 
     /** The task's title as the button that opens its detail. */
@@ -1023,6 +1029,10 @@ window.__ModuleLoader__.load({
           ? h(Section, { title: t('enableImported'), extra: { [HOOK.imported]: held } },
             h(Notice, { text: t('imported', { n: held }) }),
             h('div', null, button(t('enableImported'), () => setting({ enableImported: true }), { variant: BOARD.variant.primary, disabled: write.busy, [HOOK.action]: BOARD.action.enable })))
+          : null,
+        // The old board could not be imported yet (its owner could not be proved); it is retried at each start.
+        board.cutoverBlocked
+          ? h(Section, { title: t('importBlocked'), extra: { [HOOK.cutoverBlocked]: true } }, h(Notice, { text: t('importBlockedText', { why: board.cutoverBlocked.why }), error: true }))
           : null)
     }
 
