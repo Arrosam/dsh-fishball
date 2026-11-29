@@ -161,10 +161,14 @@ settled; the child's bundle list is written under DSH's profile lock.
 
 On DSH's Plugins page (`client.fishball.js`):
 
-- a **Fishball** tab: the child's own plugins (name, optional version, description) with an
-  on/off switch and **Uninstall** (confirmed first), plus **Restart** (the settings page's,
+- a **Fishball** tab: the child's own plugins (each plugin's own icon as DSH reads it for its
+  Installed tab, else DSH's default artwork; name, optional version, source tag, description) with
+  an on/off switch and **Uninstall** (confirmed first), plus **Restart** (the settings page's,
   same rules and confirmation) and **Install for Fishball**. Switching off keeps the package
-  installed; the switch changes only the child's enabled bundle list;
+  installed; the switch changes only the child's enabled bundle list. Fishball's own placed
+  bundles (fishball-amenities, fishball-core) follow as read-only cards;
+- version checks and updates on that tab (see below): **Check for updates** and **Update all**
+  beside the list heading, one status line under it, and **Update to x.y.z** on an eligible card;
 - **Install for Fishball** in DSH's Add plugin menu;
 - on each bundle's page: **Uninstall from Fishball** when Fishball has it; else **Use in
   Fishball** for an official bundle DSH ships (added to the child's list, no pnpm run); else
@@ -184,6 +188,47 @@ Routes (owner-only, same-origin): `GET /api/dsh-instance/plugins`, `POST …/plu
 `plugin-manager/install-state` and `install-log` events. Uninstall first runs `pnpm remove` for
 a package the child profile declares, then drops the plugin from the child's list, so a failed
 removal (`remove-failed`) changes nothing.
+
+### Updates
+
+Only an owner-added registry plugin under its own name is checked or updated: DSH's own verdict
+(`listBundles` `update: 'registry'`, or 0.2.2-rc.1's `updatable`). Local copies, live links, Git,
+tarballs, installation copies and Fishball's own bundles never get an Update. The check is DSH's
+`listVersions` per package, serially, once on the tab's first open in a page session and on
+**Check for updates**; the offered version is the one DSH's own page offers first (highest returned
+version that is a bundle, compatible, not deprecated, not a prerelease). A refused lookup is never
+"up to date"; with omitted versions and no candidate the tab says no recommendation was found.
+
+**Update** and **Update all** run one host job: the names, versions and answering registries are
+frozen at the click, items run in order through DSH's `updateBundle` (no-HMR path), and each result
+is verified (the resolved manifest is the expected name and version; no other direct dependency or
+the selection changed). The first failure stops the job: later items are not attempted, earlier
+verified updates stay. A failed item's package.json, pnpm-lock.yaml and resolved dependencies are
+compared with its baseline and, if needed, put back and reinstalled from the frozen lockfile with
+DSH's runner; only an equal comparison after a write is reported as rolled back (a refusal before
+pnpm ran says "not updated"). Otherwise every package change is refused (`recovery-required`) until
+a **Check for updates** restores the files toward that baseline (the same restore and frozen-lockfile
+reinstall) and finds them equal again; the instance's Restart and Retry wait meanwhile. The baseline is held in
+memory only (not journalled): after a reload of the instance row an unverified tree is not known. An
+item without a lockfile is refused before anything is written; a run DSH stopped for build scripts
+fails as `build-blocked` (no script approval is offered for an update). Any successful install,
+use, switch or uninstall drops the held checks, so Update needs a fresh check.
+
+An update changes files only: it never restarts Fishball or this DSH. While verified updates wait
+and the instance is on, install, use, switch and uninstall are refused (`restart-pending`) because
+each would restart Fishball and apply the updates without the owner's confirmation; the owner uses
+the existing **Restart**. The next start that reads the profile after an update clears it from the
+staged list when it settles, ready or failed (so a plugin that broke the start can be switched off
+or removed). A start waits for a running update job to end before it reads the profile. While the instance is off,
+updates apply at its next start and other changes behave as before.
+
+The child manager's scope isolates the main DSH's `hmr` and `pluginPackages` services, so DSH's own
+`ownerContext.get('hmr')` finds none there: installs and updates take DSH's no-HMR path and never
+call the main DSH's hot reload (remove-then-reinstall, `reconcileProfile`) or republish its runtime
+resolution. Every check and update repeats that lookup first; if it ever found an HMR, updates
+would stay unavailable. Updates
+also need an SDK whose manager has `listVersions`/`updateBundle` (0.2.2-rc.1 and later).
+Routes: `GET …/plugins/updates`, `POST …/plugins/check` `{}`, `POST …/plugins/update` `{names}`.
 
 Limits:
 - bundle detail images are not served for Fishball-only bundles: the child manager's

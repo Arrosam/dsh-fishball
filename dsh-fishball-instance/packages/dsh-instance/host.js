@@ -23,6 +23,7 @@ import { parseRemoteEmbedUrl, registerRemoteEmbed, remoteEmbedAdmission } from '
 import { registerInstanceRoutes } from './src/host/routes.js'
 import { registerProviderSyncRoutes } from './src/host/provider-sync-routes.js'
 import { CHILD_PLUGINS, createChildPlugins } from './src/host/child-plugins.js'
+import { CHILD_UPDATES } from './src/host/child-plugin-updates.js'
 import { registerChildPluginRoutes } from './src/host/child-plugin-routes.js'
 import { createChildProviderSync, CHILD_SYNC } from './src/provider-sync-service.js'
 import { createInitialSync } from './src/host/initial-sync.js'
@@ -346,10 +347,14 @@ export async function apply(ctx, config) {
       return start()
     }
     const current = (async () => {
+      /** childPlugins.beginStart()'s mark once this start reads the child's profile. */
+      let updateMark
       set(PLUGIN.state.starting)
       try {
         await awaitBarrier()
         if (closed) return status()
+        // Updates staged before this point are what this start reads (child-plugin-updates.js).
+        updateMark = await childPlugins.beginStart()
         await bounded(owner.start(), owner.limits.startupTimeoutMs)
         if (!closed && state === PLUGIN.state.starting) {
           set(PLUGIN.state.ready)
@@ -372,6 +377,9 @@ export async function apply(ctx, config) {
           failStart(error, PLUGIN.code.exited)
         }
       }
+      // Ready or failed, the start loaded the updates staged before it: they no longer hold other
+      // package changes back, so the owner can switch off or remove a plugin that broke the start.
+      if (updateMark !== undefined) childPlugins.started(updateMark)
       return status()
     })().finally(() => { if (startup === current) startup = undefined })
     startup = current
@@ -525,10 +533,17 @@ export async function apply(ctx, config) {
     // (otherwise the instance reports "running" while never pairing or appearing in the sidebar).
     notice: () => hostedNow?.notice() ?? (hostedFailed && state !== PLUGIN.state.failed ? HOSTED.notice.recordUnreadable : null),
     busy: () => childPlugins.busy(),
-    retry: async () => { await locator.retry(); return status() },
+    // Retry and Restart wait while a failed update left the child's plugin files unverified (design:
+    // freeze the restart affordance until reconciled); the Fishball tab's Check repairs them.
+    retry: async () => {
+      if (childPlugins.recoveryRequired()) return { ...status(), refused: CHILD_UPDATES.code.recovery }
+      await locator.retry()
+      return status()
+    },
     // The page's Restart is refused while a Fishball plugin change (or the restart it queued) runs;
     // that change's own restart goes straight to requestRestart, so it is never refused this way.
-    restart: () => (childPlugins.busy() ? { ...status(), refused: CHILD_PLUGINS.code.busy } : requestRestart()),
+    restart: () => (childPlugins.busy() ? { ...status(), refused: CHILD_PLUGINS.code.busy }
+      : childPlugins.recoveryRequired() ? { ...status(), refused: CHILD_UPDATES.code.recovery } : requestRestart()),
     reconnect: () => locator.reconnect(),
     open: async ({ hostname, lang, request }) => {
       try {
