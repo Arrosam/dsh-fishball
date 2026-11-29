@@ -8,7 +8,7 @@ import path from 'node:path'
 
 export const MANIFEST = 'package.json'
 /** The Fishball-side packages no instance file may import or depend on (R-ARCH-10). */
-export const FISHBALL_SIDE = Object.freeze(['fishball-core', 'fishball-ui', 'fishball-board', 'fishball-shared'])
+export const FISHBALL_SIDE = Object.freeze(['fishball-core', 'fishball-ui', 'fishball-shared'])
 /** The connector's packages: no peer, no import (I-READY, design §1.0b; G5). */
 export const CONNECTOR_SIDE = Object.freeze(['dsh-agent-connector', 'dsh-connector', 'dsh-connector-ui', 'dsh-connector-shared'])
 /** Every dependency field a manifest can name a package in. */

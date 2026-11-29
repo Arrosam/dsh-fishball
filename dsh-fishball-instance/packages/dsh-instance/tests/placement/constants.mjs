@@ -121,7 +121,13 @@ export const SET = Object.freeze({
   prefix: 'fishball-',
 })
 export const BUNDLES = Object.freeze([SET.amenities, SET.core])
-export const AMENITY_PACKAGES = Object.freeze(['fishball-board', 'fishball-heartbeat', 'fishball-taskboard'])
+/**
+ * The package removed from the repository on 2026-11-30 (README "Plugins for Fishball"). A child an
+ * earlier instance set up may still declare it, as a live link into the checkout's amenities/board
+ * (now absent) or as a vendored copy; the next start drops the declaration and places nothing of it.
+ */
+export const RETIRED_BOARD = Object.freeze({ name: 'fishball-board', liveFolder: Object.freeze(['amenities', 'board']) })
+export const AMENITY_PACKAGES = Object.freeze(['fishball-heartbeat', 'fishball-taskboard'])
 
 /** The fake dsh-fishball checkout FISHBALL_REPO points at: packages/<folder> per package. */
 export const FAKE_REPO = Object.freeze({

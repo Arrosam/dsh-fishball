@@ -4,8 +4,8 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { caseTest, eachSdk } from '@dsh-instance/test-helpers/cases'
 import { cleanups } from '@dsh-instance/test-helpers/scratch'
-import { AMENITY_PACKAGES, BUNDLES, CHILD, FAKE_REPO, MANIFEST, OVERLAY, SET } from './constants.mjs'
-import { childProfile, composeWorld, deleteCopies, fakeFishball, fishballBundles, native, placedCopy, profileBundles, profileManifest, setProfileBundles, writeFile } from './subject.mjs'
+import { AMENITY_PACKAGES, BUNDLES, CHILD, FAKE_REPO, MANIFEST, OVERLAY, RETIRED_BOARD, SET } from './constants.mjs'
+import { childProfile, composeWorld, deleteCopies, fakeFishball, fishballBundles, native, placedCopy, profileBundles, profileManifest, setProfileBundles, tracesOf, writeFile } from './subject.mjs'
 
 const LIVE = Object.freeze({
   checkout: 'live checkout',
@@ -75,6 +75,39 @@ function assertDefaultPlacement({ mainHome }) {
   }
 }
 
+/**
+ * PLACE-RETIRED: how an earlier instance left fishball-board in the child. Each seed returns the
+ * board entries that may remain afterwards: none for the dangling live link (it must go), the
+ * pre-existing copies for the vendored board (the requirement only forbids creating new ones).
+ */
+const BOARD_SEEDS = [
+  ['PLACE-RETIRED-01', 'dangling live link', async (world) => {
+    await world.composeLive()
+    const target = path.join(world.liveRepo, ...RETIRED_BOARD.liveFolder)
+    assert.equal(fs.existsSync(target), false, 'the board is absent from the checkout')
+    fs.symlinkSync(target, placedCopy(world.mainHome, RETIRED_BOARD.name, MODULES), 'dir')
+    declareDependencies(world.mainHome, { [RETIRED_BOARD.name]: linkSpec(target) })
+    return []
+  }],
+  ['PLACE-RETIRED-02', 'vendored copy', async (world) => {
+    await world.compose()
+    for (const dir of CHILD.copyDirs) writeFile(path.join(placedCopy(world.mainHome, RETIRED_BOARD.name, dir), MANIFEST), { name: RETIRED_BOARD.name, version: SET.version })
+    declareDependencies(world.mainHome, { [RETIRED_BOARD.name]: CHILD.dependency(RETIRED_BOARD.name) })
+    return CHILD.copyDirs.map((dir) => dir + '/' + RETIRED_BOARD.name)
+  }],
+]
+/** The next start's placement mode and what it must place, as before the board was removed. */
+const BOARD_STARTS = [
+  ['live start', (world) => world.composeLive(), assertLiveResolution],
+  ['default start', (world) => world.compose(), assertDefaultPlacement],
+]
+
+/** An unrelated plugin the owner installed in the child (a registry spec with its installed folder). */
+function declareUnrelated(mainHome) {
+  writeFile(path.join(placedCopy(mainHome, LIVE.unrelated, MODULES), MANIFEST), { name: LIVE.unrelated, version: SET.version })
+  declareDependencies(mainHome, { [LIVE.unrelated]: SET.version })
+}
+
 const INVALID_REPOS = [
   ['relative', () => LIVE.checkout, /fishballLiveRepo|absolute/i],
   ['missing', ({ root }) => path.join(root, LIVE.missingRoot), /fishballLiveRepo|no checkout/i],
@@ -105,7 +138,7 @@ eachSdk((sdk) => {
     }
   })
 
-  caseTest(sdk, 'LIVE-UC-01', 'fresh', 'links the seven checkout packages without making vendor copies or enabling extra bundles', async (t) => {
+  caseTest(sdk, 'LIVE-UC-01', 'fresh', 'links the six checkout packages without making vendor copies or enabling extra bundles', async (t) => {
     const world = await liveWorld(t, sdk)
     await world.composeLive()
     assertLiveResolution(world)
@@ -153,6 +186,25 @@ eachSdk((sdk) => {
     assert.deepEqual(fishballBundles(mainHome), BUNDLES)
     assert.equal(fs.lstatSync(placedCopy(mainHome, LIVE.consultant, MODULES), { throwIfNoEntry: false }), undefined, 'default placement removes the dangling live-only link')
   })
+
+  for (const [id, seedTitle, seed] of BOARD_SEEDS) {
+    for (const [startTitle, start, assertPlaced] of BOARD_STARTS) {
+      caseTest(sdk, id, startTitle, 'ST placed → ' + seedTitle + ' of the removed fishball-board declared → start → restart; EP ' + startTitle + ': both starts succeed, drop the board and place the current set', async (t) => {
+        const world = await liveWorld(t, sdk)
+        const leftovers = await seed(world)
+        declareUnrelated(world.mainHome)
+        for (const round of ['start', 'restart']) {
+          await start(world)
+          assertPlaced(world)
+          assert.deepEqual(fishballBundles(world.mainHome), BUNDLES, round)
+          const traces = tracesOf(world.mainHome, RETIRED_BOARD.name)
+          assert.deepEqual(traces.filter((trace) => !leftovers.includes(trace)), [], round + ': fishball-board traces')
+          assert.equal(profileManifest(world.mainHome).dependencies[LIVE.unrelated], SET.version, round + ': unrelated dependency kept')
+          assert.ok(fs.existsSync(path.join(placedCopy(world.mainHome, LIVE.unrelated, MODULES), MANIFEST)), round + ': unrelated package kept')
+        }
+      })
+    }
+  }
 
   for (const [part, invalidRepo, diagnostic] of INVALID_REPOS) {
     caseTest(sdk, 'LIVE-EP-01', part, 'rejects an invalid live repo instead of falling back to an available copy source', async (t) => {
