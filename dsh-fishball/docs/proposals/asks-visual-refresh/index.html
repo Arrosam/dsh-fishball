@@ -1,0 +1,676 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Fishball · “Waiting for you” — visual refresh (mock, revision 2)</title>
+<link rel="stylesheet" href="tokens.css"><link rel="stylesheet" href="asks.css"><link rel="stylesheet" href="mock.css">
+</head><body>
+<header class="page-head"><h1>Fishball · “Waiting for you” panel — visual refresh, revision 2</h1>
+<p>Static mock, not product code. Each state is drawn twice: DSH dark on the left, DSH light on the right. Colours come only from DSH alias tokens (<code>tokens.css</code>). The proposal itself is <code>asks.css</code>. See <a href="NOTE.md">NOTE.md</a>.</p></header>
+
+<section class="pair" id="collapsed"><h2>1 · Folded (the default)</h2><p class="sub">The folded panel is one 40px line above the composer: an amber frame, an amber dot, "Waiting for you", the count, and the waiting titles in quiet ink. There is no space below it.</p>
+  <div class="cols"><div class="theme-dark col"><span class="theme">Dark</span>
+<div class="stage">
+  <div class="msg"><span class="who">Fishball</span><div class="bot">Three questions before I book the trip — they're waiting above the composer.</div></div>
+  <div class="composer-stack"><div class="dock">
+<section class="fb-asks" aria-label="Waiting for you" >
+  <h2 class="fb-ask-pile-head"><button type="button" class="fb-ask-pile-toggle" aria-expanded="false">
+    <span class="fb-ask-beacon" aria-hidden="true"></span>Waiting for you<span class="fb-ask-count">6</span>
+    <span class="fb-ask-peek">Drink · Extras · Return date · Run bash · Which test runner? · Auth refactor plan</span><svg class="fb-ask-chevron" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4.5 6.25 8 9.75l3.5-3.5"/></svg></button></h2>
+  <div class="fb-ask-fold"><div class="fb-ask-scroll"><div class="fb-ask-rows">
+<div class="fb-ask-card"  data-state="answered">
+  <button type="button" class="fb-ask-meta" aria-expanded="false">
+    <span class="fb-ask-glyph" aria-hidden="true"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><circle cx="8" cy="8" r="5.75" fill="currentColor" fill-opacity=".16"/><path d="m5.6 8.1 1.7 1.7 3.2-3.5"/></svg></span>
+    <span class="fb-ask-request" title="Fishball · Drink">Fishball<i>·</i><b>Drink</b></span>
+    <span class="fb-ask-given">Coffee</span>
+    <svg class="fb-ask-chevron" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4.5 6.25 8 9.75l3.5-3.5"/></svg>
+  </button>
+  <div class="fb-ask-fold"><div><div class="fb-ask-body"></div></div></div>
+</div>
+<div class="fb-ask-card"  >
+  <button type="button" class="fb-ask-meta" aria-expanded="false">
+    <span class="fb-ask-glyph" aria-hidden="true"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4"><circle cx="8" cy="8" r="5.75"/></svg></span>
+    <span class="fb-ask-request" title="Fishball · Return date">Fishball<i>·</i><b>Return date</b></span>
+    
+    <svg class="fb-ask-chevron" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4.5 6.25 8 9.75l3.5-3.5"/></svg>
+  </button>
+  <div class="fb-ask-fold"><div><div class="fb-ask-body"></div></div></div>
+</div></div></div></div>
+  
+</section></div>
+  <div class="composer"><span>Message or run a task, / commands, @ files or sessions</span><span class="tools"><span class="plus">+</span><span class="send">↑</span></span></div></div>
+</div></div><div class="theme-light col"><span class="theme">Light</span>
+<div class="stage">
+  <div class="msg"><span class="who">Fishball</span><div class="bot">Three questions before I book the trip — they're waiting above the composer.</div></div>
+  <div class="composer-stack"><div class="dock">
+<section class="fb-asks" aria-label="Waiting for you" >
+  <h2 class="fb-ask-pile-head"><button type="button" class="fb-ask-pile-toggle" aria-expanded="false">
+    <span class="fb-ask-beacon" aria-hidden="true"></span>Waiting for you<span class="fb-ask-count">6</span>
+    <span class="fb-ask-peek">Drink · Extras · Return date · Run bash · Which test runner? · Auth refactor plan</span><svg class="fb-ask-chevron" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4.5 6.25 8 9.75l3.5-3.5"/></svg></button></h2>
+  <div class="fb-ask-fold"><div class="fb-ask-scroll"><div class="fb-ask-rows">
+<div class="fb-ask-card"  data-state="answered">
+  <button type="button" class="fb-ask-meta" aria-expanded="false">
+    <span class="fb-ask-glyph" aria-hidden="true"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><circle cx="8" cy="8" r="5.75" fill="currentColor" fill-opacity=".16"/><path d="m5.6 8.1 1.7 1.7 3.2-3.5"/></svg></span>
+    <span class="fb-ask-request" title="Fishball · Drink">Fishball<i>·</i><b>Drink</b></span>
+    <span class="fb-ask-given">Coffee</span>
+    <svg class="fb-ask-chevron" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4.5 6.25 8 9.75l3.5-3.5"/></svg>
+  </button>
+  <div class="fb-ask-fold"><div><div class="fb-ask-body"></div></div></div>
+</div>
+<div class="fb-ask-card"  >
+  <button type="button" class="fb-ask-meta" aria-expanded="false">
+    <span class="fb-ask-glyph" aria-hidden="true"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4"><circle cx="8" cy="8" r="5.75"/></svg></span>
+    <span class="fb-ask-request" title="Fishball · Return date">Fishball<i>·</i><b>Return date</b></span>
+    
+    <svg class="fb-ask-chevron" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4.5 6.25 8 9.75l3.5-3.5"/></svg>
+  </button>
+  <div class="fb-ask-fold"><div><div class="fb-ask-body"></div></div></div>
+</div></div></div></div>
+  
+</section></div>
+  <div class="composer"><span>Message or run a task, / commands, @ files or sessions</span><span class="tools"><span class="plus">+</span><span class="send">↑</span></span></div></div>
+</div></div></div>
+</section>
+<section class="pair" id="open-rows"><h2>2 · Open, every row folded</h2><p class="sub">One line per question: a status glyph, the session in tertiary ink, the title in primary ink. No per-row badge. An answered row shows its answer on the right.</p>
+  <div class="cols"><div class="theme-dark col"><span class="theme">Dark</span>
+<div class="stage">
+  <div class="msg"><span class="who">Fishball</span><div class="bot">Three questions before I book the trip — they're waiting above the composer.</div></div>
+  <div class="composer-stack"><div class="dock">
+<section class="fb-asks" aria-label="Waiting for you" data-open>
+  <h2 class="fb-ask-pile-head"><button type="button" class="fb-ask-pile-toggle" aria-expanded="true">
+    <span class="fb-ask-beacon" aria-hidden="true"></span>Waiting for you<span class="fb-ask-count">6</span>
+    <span class="fb-ask-peek">Drink · Extras · Return date · Run bash · Which test runner? · Auth refactor plan</span><svg class="fb-ask-chevron" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4.5 6.25 8 9.75l3.5-3.5"/></svg></button></h2>
+  <div class="fb-ask-fold"><div class="fb-ask-scroll"><div class="fb-ask-rows">
+<div class="fb-ask-card"  data-state="answered">
+  <button type="button" class="fb-ask-meta" aria-expanded="false">
+    <span class="fb-ask-glyph" aria-hidden="true"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><circle cx="8" cy="8" r="5.75" fill="currentColor" fill-opacity=".16"/><path d="m5.6 8.1 1.7 1.7 3.2-3.5"/></svg></span>
+    <span class="fb-ask-request" title="Fishball · Drink">Fishball<i>·</i><b>Drink</b></span>
+    <span class="fb-ask-given">Coffee</span>
+    <svg class="fb-ask-chevron" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4.5 6.25 8 9.75l3.5-3.5"/></svg>
+  </button>
+  <div class="fb-ask-fold"><div><div class="fb-ask-body"></div></div></div>
+</div>
+<div class="fb-ask-card"  >
+  <button type="button" class="fb-ask-meta" aria-expanded="false">
+    <span class="fb-ask-glyph" aria-hidden="true"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4"><circle cx="8" cy="8" r="5.75"/></svg></span>
+    <span class="fb-ask-request" title="Fishball · Extras">Fishball<i>·</i><b>Extras</b></span>
+    
+    <svg class="fb-ask-chevron" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4.5 6.25 8 9.75l3.5-3.5"/></svg>
+  </button>
+  <div class="fb-ask-fold"><div><div class="fb-ask-body"></div></div></div>
+</div>
+<div class="fb-ask-card"  >
+  <button type="button" class="fb-ask-meta" aria-expanded="false">
+    <span class="fb-ask-glyph" aria-hidden="true"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4"><circle cx="8" cy="8" r="5.75"/></svg></span>
+    <span class="fb-ask-request" title="Fishball · Return date">Fishball<i>·</i><b>Return date</b></span>
+    
+    <svg class="fb-ask-chevron" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4.5 6.25 8 9.75l3.5-3.5"/></svg>
+  </button>
+  <div class="fb-ask-fold"><div><div class="fb-ask-body"></div></div></div>
+</div>
+<div class="fb-ask-card"  >
+  <button type="button" class="fb-ask-meta" aria-expanded="false">
+    <span class="fb-ask-glyph" aria-hidden="true"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"><path d="M8 1.9 12.9 3.7v3.7c0 3-2 5.3-4.9 6.7-2.9-1.4-4.9-3.7-4.9-6.7V3.7z"/><path d="M8 5.4v3" stroke-linecap="round"/><circle cx="8" cy="10.4" r=".4" fill="currentColor"/></svg></span>
+    <span class="fb-ask-request" title="Refactor auth · Run bash: npm test -- --runInBand">Refactor auth<i>·</i><b>Run bash: npm test -- --runInBand</b></span>
+    
+    <svg class="fb-ask-chevron" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4.5 6.25 8 9.75l3.5-3.5"/></svg>
+  </button>
+  <div class="fb-ask-fold"><div><div class="fb-ask-body"></div></div></div>
+</div>
+<div class="fb-ask-card"  >
+  <button type="button" class="fb-ask-meta" aria-expanded="false">
+    <span class="fb-ask-glyph" aria-hidden="true"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"><path d="M2.75 4.75a2.5 2.5 0 0 1 2.5-2.5h5.5a2.5 2.5 0 0 1 2.5 2.5v3.5a2.5 2.5 0 0 1-2.5 2.5H7l-3 2.6v-2.7a2.5 2.5 0 0 1-1.25-2.4z"/></svg></span>
+    <span class="fb-ask-request" title="Refactor auth · Which test runner?">Refactor auth<i>·</i><b>Which test runner?</b></span>
+    
+    <svg class="fb-ask-chevron" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4.5 6.25 8 9.75l3.5-3.5"/></svg>
+  </button>
+  <div class="fb-ask-fold"><div><div class="fb-ask-body"></div></div></div>
+</div>
+<div class="fb-ask-card"  >
+  <button type="button" class="fb-ask-meta" aria-expanded="false">
+    <span class="fb-ask-glyph" aria-hidden="true"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"><rect x="3" y="2" width="10" height="12" rx="2.25"/><path d="M5.75 5.5h4.5M5.75 8h4.5M5.75 10.5h2.5"/></svg></span>
+    <span class="fb-ask-request" title="Docs site · Plan review: Auth refactor plan">Docs site<i>·</i><b>Plan review: Auth refactor plan</b></span>
+    
+    <svg class="fb-ask-chevron" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4.5 6.25 8 9.75l3.5-3.5"/></svg>
+  </button>
+  <div class="fb-ask-fold"><div><div class="fb-ask-body"></div></div></div>
+</div></div></div></div>
+  
+<div class="fb-ask-batch">
+  <span class="fb-ask-pips" aria-hidden="true"><i data-done></i><i ></i><i ></i></span>
+  <span class="fb-ask-batch-text"><b>1 of 3</b> answered · sends by itself once all are answered</span>
+  <button type="button" class="fb-ask-btn" data-variant="outline" >Send answer</button>
+</div>
+</section></div>
+  <div class="composer"><span>Message or run a task, / commands, @ files or sessions</span><span class="tools"><span class="plus">+</span><span class="send">↑</span></span></div></div>
+</div></div><div class="theme-light col"><span class="theme">Light</span>
+<div class="stage">
+  <div class="msg"><span class="who">Fishball</span><div class="bot">Three questions before I book the trip — they're waiting above the composer.</div></div>
+  <div class="composer-stack"><div class="dock">
+<section class="fb-asks" aria-label="Waiting for you" data-open>
+  <h2 class="fb-ask-pile-head"><button type="button" class="fb-ask-pile-toggle" aria-expanded="true">
+    <span class="fb-ask-beacon" aria-hidden="true"></span>Waiting for you<span class="fb-ask-count">6</span>
+    <span class="fb-ask-peek">Drink · Extras · Return date · Run bash · Which test runner? · Auth refactor plan</span><svg class="fb-ask-chevron" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4.5 6.25 8 9.75l3.5-3.5"/></svg></button></h2>
+  <div class="fb-ask-fold"><div class="fb-ask-scroll"><div class="fb-ask-rows">
+<div class="fb-ask-card"  data-state="answered">
+  <button type="button" class="fb-ask-meta" aria-expanded="false">
+    <span class="fb-ask-glyph" aria-hidden="true"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><circle cx="8" cy="8" r="5.75" fill="currentColor" fill-opacity=".16"/><path d="m5.6 8.1 1.7 1.7 3.2-3.5"/></svg></span>
+    <span class="fb-ask-request" title="Fishball · Drink">Fishball<i>·</i><b>Drink</b></span>
+    <span class="fb-ask-given">Coffee</span>
+    <svg class="fb-ask-chevron" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4.5 6.25 8 9.75l3.5-3.5"/></svg>
+  </button>
+  <div class="fb-ask-fold"><div><div class="fb-ask-body"></div></div></div>
+</div>
+<div class="fb-ask-card"  >
+  <button type="button" class="fb-ask-meta" aria-expanded="false">
+    <span class="fb-ask-glyph" aria-hidden="true"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4"><circle cx="8" cy="8" r="5.75"/></svg></span>
+    <span class="fb-ask-request" title="Fishball · Extras">Fishball<i>·</i><b>Extras</b></span>
+    
+    <svg class="fb-ask-chevron" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4.5 6.25 8 9.75l3.5-3.5"/></svg>
+  </button>
+  <div class="fb-ask-fold"><div><div class="fb-ask-body"></div></div></div>
+</div>
+<div class="fb-ask-card"  >
+  <button type="button" class="fb-ask-meta" aria-expanded="false">
+    <span class="fb-ask-glyph" aria-hidden="true"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4"><circle cx="8" cy="8" r="5.75"/></svg></span>
+    <span class="fb-ask-request" title="Fishball · Return date">Fishball<i>·</i><b>Return date</b></span>
+    
+    <svg class="fb-ask-chevron" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4.5 6.25 8 9.75l3.5-3.5"/></svg>
+  </button>
+  <div class="fb-ask-fold"><div><div class="fb-ask-body"></div></div></div>
+</div>
+<div class="fb-ask-card"  >
+  <button type="button" class="fb-ask-meta" aria-expanded="false">
+    <span class="fb-ask-glyph" aria-hidden="true"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"><path d="M8 1.9 12.9 3.7v3.7c0 3-2 5.3-4.9 6.7-2.9-1.4-4.9-3.7-4.9-6.7V3.7z"/><path d="M8 5.4v3" stroke-linecap="round"/><circle cx="8" cy="10.4" r=".4" fill="currentColor"/></svg></span>
+    <span class="fb-ask-request" title="Refactor auth · Run bash: npm test -- --runInBand">Refactor auth<i>·</i><b>Run bash: npm test -- --runInBand</b></span>
+    
+    <svg class="fb-ask-chevron" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4.5 6.25 8 9.75l3.5-3.5"/></svg>
+  </button>
+  <div class="fb-ask-fold"><div><div class="fb-ask-body"></div></div></div>
+</div>
+<div class="fb-ask-card"  >
+  <button type="button" class="fb-ask-meta" aria-expanded="false">
+    <span class="fb-ask-glyph" aria-hidden="true"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"><path d="M2.75 4.75a2.5 2.5 0 0 1 2.5-2.5h5.5a2.5 2.5 0 0 1 2.5 2.5v3.5a2.5 2.5 0 0 1-2.5 2.5H7l-3 2.6v-2.7a2.5 2.5 0 0 1-1.25-2.4z"/></svg></span>
+    <span class="fb-ask-request" title="Refactor auth · Which test runner?">Refactor auth<i>·</i><b>Which test runner?</b></span>
+    
+    <svg class="fb-ask-chevron" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4.5 6.25 8 9.75l3.5-3.5"/></svg>
+  </button>
+  <div class="fb-ask-fold"><div><div class="fb-ask-body"></div></div></div>
+</div>
+<div class="fb-ask-card"  >
+  <button type="button" class="fb-ask-meta" aria-expanded="false">
+    <span class="fb-ask-glyph" aria-hidden="true"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"><rect x="3" y="2" width="10" height="12" rx="2.25"/><path d="M5.75 5.5h4.5M5.75 8h4.5M5.75 10.5h2.5"/></svg></span>
+    <span class="fb-ask-request" title="Docs site · Plan review: Auth refactor plan">Docs site<i>·</i><b>Plan review: Auth refactor plan</b></span>
+    
+    <svg class="fb-ask-chevron" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4.5 6.25 8 9.75l3.5-3.5"/></svg>
+  </button>
+  <div class="fb-ask-fold"><div><div class="fb-ask-body"></div></div></div>
+</div></div></div></div>
+  
+<div class="fb-ask-batch">
+  <span class="fb-ask-pips" aria-hidden="true"><i data-done></i><i ></i><i ></i></span>
+  <span class="fb-ask-batch-text"><b>1 of 3</b> answered · sends by itself once all are answered</span>
+  <button type="button" class="fb-ask-btn" data-variant="outline" >Send answer</button>
+</div>
+</section></div>
+  <div class="composer"><span>Message or run a task, / commands, @ files or sessions</span><span class="tools"><span class="plus">+</span><span class="send">↑</span></span></div></div>
+</div></div></div>
+</section>
+<section class="pair" id="question-card"><h2>3 · A 3-question card, partway answered (multi select)</h2><p class="sub">Drink is answered. Extras is open: "Pick any" in the subtitle, two options picked (blue edge and wash), one not. Skip and Send answer on one line. The footer Send answer sends what has been given so far.</p>
+  <div class="cols"><div class="theme-dark col"><span class="theme">Dark</span>
+<div class="stage">
+  <div class="msg"><span class="who">Fishball</span><div class="bot">Three questions before I book the trip — they're waiting above the composer.</div></div>
+  <div class="composer-stack"><div class="dock">
+<section class="fb-asks" aria-label="Waiting for you" data-open>
+  <h2 class="fb-ask-pile-head"><button type="button" class="fb-ask-pile-toggle" aria-expanded="true">
+    <span class="fb-ask-beacon" aria-hidden="true"></span>Waiting for you<span class="fb-ask-count">3</span>
+    <span class="fb-ask-peek">Drink · Extras · Return date</span><svg class="fb-ask-chevron" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4.5 6.25 8 9.75l3.5-3.5"/></svg></button></h2>
+  <div class="fb-ask-fold"><div class="fb-ask-scroll"><div class="fb-ask-rows">
+<div class="fb-ask-card"  data-state="answered">
+  <button type="button" class="fb-ask-meta" aria-expanded="false">
+    <span class="fb-ask-glyph" aria-hidden="true"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><circle cx="8" cy="8" r="5.75" fill="currentColor" fill-opacity=".16"/><path d="m5.6 8.1 1.7 1.7 3.2-3.5"/></svg></span>
+    <span class="fb-ask-request" title="Fishball · Drink">Fishball<i>·</i><b>Drink</b></span>
+    <span class="fb-ask-given">Coffee</span>
+    <svg class="fb-ask-chevron" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4.5 6.25 8 9.75l3.5-3.5"/></svg>
+  </button>
+  <div class="fb-ask-fold"><div><div class="fb-ask-body"></div></div></div>
+</div>
+<div class="fb-ask-card" data-expanded >
+  <button type="button" class="fb-ask-meta" aria-expanded="true">
+    <span class="fb-ask-glyph" aria-hidden="true"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4"><circle cx="8" cy="8" r="5.75"/><circle cx="8" cy="8" r="2.5" fill="currentColor" stroke="none"/></svg></span>
+    <span class="fb-ask-request" title="Fishball · Extras">Fishball<i>·</i><b>Extras</b></span>
+    
+    <svg class="fb-ask-chevron" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4.5 6.25 8 9.75l3.5-3.5"/></svg>
+  </button>
+  <div class="fb-ask-fold"><div><div class="fb-ask-body">
+  <div class="fb-ask-from"><span class="kind" >Question</span><span class="dot">·</span><span>Fishball</span><time>18:40</time></div>
+  <div class="fb-ask-lead"><p class="fb-ask-question">Which extras should I book for the flight?</p><p class="fb-ask-detail"><b>Pick any</b> · I’ll skip the rest</p></div>
+  <div class="fb-ask-options" role="group" aria-label="Pick any">
+    
+<label class="fb-ask-option" data-selected><input type="checkbox" name="x" checked aria-label="Lounge access">
+  <b>Lounge access</b><span>Auckland domestic lounge, about NZ$45</span></label>
+    
+<label class="fb-ask-option" data-selected><input type="checkbox" name="x" checked aria-label="Extra legroom">
+  <b>Extra legroom</b><span>Row 4 or the exit rows</span></label>
+    
+<label class="fb-ask-option" ><input type="checkbox" name="x"  aria-label="Vegetarian meal">
+  <b>Vegetarian meal</b></label>
+  </div>
+  <div class="fb-ask-text" ><textarea rows="1" placeholder="Your own answer (optional)" aria-label="Your own answer (optional)"></textarea><span class="fb-ask-thumb" aria-hidden="true"></span></div>
+  <div class="fb-ask-actions"><button type="button" class="fb-ask-btn" data-variant="ghost" >Skip</button><button type="button" class="fb-ask-btn" data-variant="primary" >Send answer</button></div></div></div></div>
+</div>
+<div class="fb-ask-card"  >
+  <button type="button" class="fb-ask-meta" aria-expanded="false">
+    <span class="fb-ask-glyph" aria-hidden="true"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4"><circle cx="8" cy="8" r="5.75"/></svg></span>
+    <span class="fb-ask-request" title="Fishball · Return date">Fishball<i>·</i><b>Return date</b></span>
+    
+    <svg class="fb-ask-chevron" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4.5 6.25 8 9.75l3.5-3.5"/></svg>
+  </button>
+  <div class="fb-ask-fold"><div><div class="fb-ask-body"></div></div></div>
+</div></div></div></div>
+  
+<div class="fb-ask-batch">
+  <span class="fb-ask-pips" aria-hidden="true"><i data-done></i><i ></i><i ></i></span>
+  <span class="fb-ask-batch-text"><b>1 of 3</b> answered · sends by itself once all are answered</span>
+  <button type="button" class="fb-ask-btn" data-variant="outline" >Send answer</button>
+</div>
+</section></div>
+  <div class="composer"><span>Message or run a task, / commands, @ files or sessions</span><span class="tools"><span class="plus">+</span><span class="send">↑</span></span></div></div>
+</div></div><div class="theme-light col"><span class="theme">Light</span>
+<div class="stage">
+  <div class="msg"><span class="who">Fishball</span><div class="bot">Three questions before I book the trip — they're waiting above the composer.</div></div>
+  <div class="composer-stack"><div class="dock">
+<section class="fb-asks" aria-label="Waiting for you" data-open>
+  <h2 class="fb-ask-pile-head"><button type="button" class="fb-ask-pile-toggle" aria-expanded="true">
+    <span class="fb-ask-beacon" aria-hidden="true"></span>Waiting for you<span class="fb-ask-count">3</span>
+    <span class="fb-ask-peek">Drink · Extras · Return date</span><svg class="fb-ask-chevron" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4.5 6.25 8 9.75l3.5-3.5"/></svg></button></h2>
+  <div class="fb-ask-fold"><div class="fb-ask-scroll"><div class="fb-ask-rows">
+<div class="fb-ask-card"  data-state="answered">
+  <button type="button" class="fb-ask-meta" aria-expanded="false">
+    <span class="fb-ask-glyph" aria-hidden="true"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><circle cx="8" cy="8" r="5.75" fill="currentColor" fill-opacity=".16"/><path d="m5.6 8.1 1.7 1.7 3.2-3.5"/></svg></span>
+    <span class="fb-ask-request" title="Fishball · Drink">Fishball<i>·</i><b>Drink</b></span>
+    <span class="fb-ask-given">Coffee</span>
+    <svg class="fb-ask-chevron" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4.5 6.25 8 9.75l3.5-3.5"/></svg>
+  </button>
+  <div class="fb-ask-fold"><div><div class="fb-ask-body"></div></div></div>
+</div>
+<div class="fb-ask-card" data-expanded >
+  <button type="button" class="fb-ask-meta" aria-expanded="true">
+    <span class="fb-ask-glyph" aria-hidden="true"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4"><circle cx="8" cy="8" r="5.75"/><circle cx="8" cy="8" r="2.5" fill="currentColor" stroke="none"/></svg></span>
+    <span class="fb-ask-request" title="Fishball · Extras">Fishball<i>·</i><b>Extras</b></span>
+    
+    <svg class="fb-ask-chevron" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4.5 6.25 8 9.75l3.5-3.5"/></svg>
+  </button>
+  <div class="fb-ask-fold"><div><div class="fb-ask-body">
+  <div class="fb-ask-from"><span class="kind" >Question</span><span class="dot">·</span><span>Fishball</span><time>18:40</time></div>
+  <div class="fb-ask-lead"><p class="fb-ask-question">Which extras should I book for the flight?</p><p class="fb-ask-detail"><b>Pick any</b> · I’ll skip the rest</p></div>
+  <div class="fb-ask-options" role="group" aria-label="Pick any">
+    
+<label class="fb-ask-option" data-selected><input type="checkbox" name="x" checked aria-label="Lounge access">
+  <b>Lounge access</b><span>Auckland domestic lounge, about NZ$45</span></label>
+    
+<label class="fb-ask-option" data-selected><input type="checkbox" name="x" checked aria-label="Extra legroom">
+  <b>Extra legroom</b><span>Row 4 or the exit rows</span></label>
+    
+<label class="fb-ask-option" ><input type="checkbox" name="x"  aria-label="Vegetarian meal">
+  <b>Vegetarian meal</b></label>
+  </div>
+  <div class="fb-ask-text" ><textarea rows="1" placeholder="Your own answer (optional)" aria-label="Your own answer (optional)"></textarea><span class="fb-ask-thumb" aria-hidden="true"></span></div>
+  <div class="fb-ask-actions"><button type="button" class="fb-ask-btn" data-variant="ghost" >Skip</button><button type="button" class="fb-ask-btn" data-variant="primary" >Send answer</button></div></div></div></div>
+</div>
+<div class="fb-ask-card"  >
+  <button type="button" class="fb-ask-meta" aria-expanded="false">
+    <span class="fb-ask-glyph" aria-hidden="true"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4"><circle cx="8" cy="8" r="5.75"/></svg></span>
+    <span class="fb-ask-request" title="Fishball · Return date">Fishball<i>·</i><b>Return date</b></span>
+    
+    <svg class="fb-ask-chevron" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4.5 6.25 8 9.75l3.5-3.5"/></svg>
+  </button>
+  <div class="fb-ask-fold"><div><div class="fb-ask-body"></div></div></div>
+</div></div></div></div>
+  
+<div class="fb-ask-batch">
+  <span class="fb-ask-pips" aria-hidden="true"><i data-done></i><i ></i><i ></i></span>
+  <span class="fb-ask-batch-text"><b>1 of 3</b> answered · sends by itself once all are answered</span>
+  <button type="button" class="fb-ask-btn" data-variant="outline" >Send answer</button>
+</div>
+</section></div>
+  <div class="composer"><span>Message or run a task, / commands, @ files or sessions</span><span class="tools"><span class="plus">+</span><span class="send">↑</span></span></div></div>
+</div></div></div>
+</section>
+<section class="pair" id="single-select"><h2>3b · Single select</h2><p class="sub">"Pick one": the same option boxes, exactly one picked. There are no radio markers. The subtitle says how many may be picked, and the box carries the state.</p>
+  <div class="cols"><div class="theme-dark col"><span class="theme">Dark</span>
+<div class="stage">
+  
+  <div class="composer-stack"><div class="dock">
+<section class="fb-asks" aria-label="Waiting for you" data-open>
+  <h2 class="fb-ask-pile-head"><button type="button" class="fb-ask-pile-toggle" aria-expanded="true">
+    <span class="fb-ask-beacon" aria-hidden="true"></span>Waiting for you<span class="fb-ask-count">2</span>
+    <span class="fb-ask-peek">Drink · Seat</span><svg class="fb-ask-chevron" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4.5 6.25 8 9.75l3.5-3.5"/></svg></button></h2>
+  <div class="fb-ask-fold"><div class="fb-ask-scroll"><div class="fb-ask-rows">
+<div class="fb-ask-card"  data-state="answered">
+  <button type="button" class="fb-ask-meta" aria-expanded="false">
+    <span class="fb-ask-glyph" aria-hidden="true"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><circle cx="8" cy="8" r="5.75" fill="currentColor" fill-opacity=".16"/><path d="m5.6 8.1 1.7 1.7 3.2-3.5"/></svg></span>
+    <span class="fb-ask-request" title="Fishball · Drink">Fishball<i>·</i><b>Drink</b></span>
+    <span class="fb-ask-given">Coffee</span>
+    <svg class="fb-ask-chevron" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4.5 6.25 8 9.75l3.5-3.5"/></svg>
+  </button>
+  <div class="fb-ask-fold"><div><div class="fb-ask-body"></div></div></div>
+</div>
+<div class="fb-ask-card" data-expanded >
+  <button type="button" class="fb-ask-meta" aria-expanded="true">
+    <span class="fb-ask-glyph" aria-hidden="true"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4"><circle cx="8" cy="8" r="5.75"/><circle cx="8" cy="8" r="2.5" fill="currentColor" stroke="none"/></svg></span>
+    <span class="fb-ask-request" title="Fishball · Seat">Fishball<i>·</i><b>Seat</b></span>
+    
+    <svg class="fb-ask-chevron" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4.5 6.25 8 9.75l3.5-3.5"/></svg>
+  </button>
+  <div class="fb-ask-fold"><div><div class="fb-ask-body">
+  <div class="fb-ask-from"><span class="kind" >Question</span><span class="dot">·</span><span>Fishball</span><time>18:40</time></div>
+  <div class="fb-ask-lead"><p class="fb-ask-question">Window or aisle?</p><p class="fb-ask-detail"><b>Pick one</b></p></div>
+  <div class="fb-ask-options" role="radiogroup" aria-label="Pick one">
+    
+<label class="fb-ask-option" data-selected><input type="radio" name="s" checked aria-label="Window">
+  <b>Window</b></label>
+    
+<label class="fb-ask-option" ><input type="radio" name="s"  aria-label="Aisle">
+  <b>Aisle</b></label>
+  </div>
+  <div class="fb-ask-text" ><textarea rows="1" placeholder="Your own answer (optional)" aria-label="Your own answer (optional)"></textarea><span class="fb-ask-thumb" aria-hidden="true"></span></div>
+  <div class="fb-ask-actions"><button type="button" class="fb-ask-btn" data-variant="ghost" >Skip</button><button type="button" class="fb-ask-btn" data-variant="primary" >Send answer</button></div></div></div></div>
+</div></div></div></div>
+  
+<div class="fb-ask-batch">
+  <span class="fb-ask-pips" aria-hidden="true"><i data-done></i><i ></i></span>
+  <span class="fb-ask-batch-text"><b>1 of 2</b> answered · sends by itself once all are answered</span>
+  <button type="button" class="fb-ask-btn" data-variant="outline" >Send answer</button>
+</div>
+</section></div>
+  <div class="composer"><span>Message or run a task, / commands, @ files or sessions</span><span class="tools"><span class="plus">+</span><span class="send">↑</span></span></div></div>
+</div></div><div class="theme-light col"><span class="theme">Light</span>
+<div class="stage">
+  
+  <div class="composer-stack"><div class="dock">
+<section class="fb-asks" aria-label="Waiting for you" data-open>
+  <h2 class="fb-ask-pile-head"><button type="button" class="fb-ask-pile-toggle" aria-expanded="true">
+    <span class="fb-ask-beacon" aria-hidden="true"></span>Waiting for you<span class="fb-ask-count">2</span>
+    <span class="fb-ask-peek">Drink · Seat</span><svg class="fb-ask-chevron" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4.5 6.25 8 9.75l3.5-3.5"/></svg></button></h2>
+  <div class="fb-ask-fold"><div class="fb-ask-scroll"><div class="fb-ask-rows">
+<div class="fb-ask-card"  data-state="answered">
+  <button type="button" class="fb-ask-meta" aria-expanded="false">
+    <span class="fb-ask-glyph" aria-hidden="true"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><circle cx="8" cy="8" r="5.75" fill="currentColor" fill-opacity=".16"/><path d="m5.6 8.1 1.7 1.7 3.2-3.5"/></svg></span>
+    <span class="fb-ask-request" title="Fishball · Drink">Fishball<i>·</i><b>Drink</b></span>
+    <span class="fb-ask-given">Coffee</span>
+    <svg class="fb-ask-chevron" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4.5 6.25 8 9.75l3.5-3.5"/></svg>
+  </button>
+  <div class="fb-ask-fold"><div><div class="fb-ask-body"></div></div></div>
+</div>
+<div class="fb-ask-card" data-expanded >
+  <button type="button" class="fb-ask-meta" aria-expanded="true">
+    <span class="fb-ask-glyph" aria-hidden="true"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4"><circle cx="8" cy="8" r="5.75"/><circle cx="8" cy="8" r="2.5" fill="currentColor" stroke="none"/></svg></span>
+    <span class="fb-ask-request" title="Fishball · Seat">Fishball<i>·</i><b>Seat</b></span>
+    
+    <svg class="fb-ask-chevron" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4.5 6.25 8 9.75l3.5-3.5"/></svg>
+  </button>
+  <div class="fb-ask-fold"><div><div class="fb-ask-body">
+  <div class="fb-ask-from"><span class="kind" >Question</span><span class="dot">·</span><span>Fishball</span><time>18:40</time></div>
+  <div class="fb-ask-lead"><p class="fb-ask-question">Window or aisle?</p><p class="fb-ask-detail"><b>Pick one</b></p></div>
+  <div class="fb-ask-options" role="radiogroup" aria-label="Pick one">
+    
+<label class="fb-ask-option" data-selected><input type="radio" name="s" checked aria-label="Window">
+  <b>Window</b></label>
+    
+<label class="fb-ask-option" ><input type="radio" name="s"  aria-label="Aisle">
+  <b>Aisle</b></label>
+  </div>
+  <div class="fb-ask-text" ><textarea rows="1" placeholder="Your own answer (optional)" aria-label="Your own answer (optional)"></textarea><span class="fb-ask-thumb" aria-hidden="true"></span></div>
+  <div class="fb-ask-actions"><button type="button" class="fb-ask-btn" data-variant="ghost" >Skip</button><button type="button" class="fb-ask-btn" data-variant="primary" >Send answer</button></div></div></div></div>
+</div></div></div></div>
+  
+<div class="fb-ask-batch">
+  <span class="fb-ask-pips" aria-hidden="true"><i data-done></i><i ></i></span>
+  <span class="fb-ask-batch-text"><b>1 of 2</b> answered · sends by itself once all are answered</span>
+  <button type="button" class="fb-ask-btn" data-variant="outline" >Send answer</button>
+</div>
+</section></div>
+  <div class="composer"><span>Message or run a task, / commands, @ files or sessions</span><span class="tools"><span class="plus">+</span><span class="send">↑</span></span></div></div>
+</div></div></div>
+</section>
+<section class="pair" id="permission"><h2>4 · Permission row</h2><p class="sub">A target DSH asks to run a tool. The meta line names the kind (in amber ink), the source DSH and the session. The arguments sit in a code sheet and the session's reason in a labelled quote. Reject and Allow once.</p>
+  <div class="cols"><div class="theme-dark col"><span class="theme">Dark</span>
+<div class="stage">
+  
+  <div class="composer-stack"><div class="dock">
+<section class="fb-asks" aria-label="Waiting for you" data-open>
+  <h2 class="fb-ask-pile-head"><button type="button" class="fb-ask-pile-toggle" aria-expanded="true">
+    <span class="fb-ask-beacon" aria-hidden="true"></span>Waiting for you<span class="fb-ask-count">3</span>
+    <span class="fb-ask-peek"></span><svg class="fb-ask-chevron" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4.5 6.25 8 9.75l3.5-3.5"/></svg></button></h2>
+  <div class="fb-ask-fold"><div class="fb-ask-scroll"><div class="fb-ask-rows">
+<div class="fb-ask-card" data-expanded >
+  <button type="button" class="fb-ask-meta" aria-expanded="true">
+    <span class="fb-ask-glyph" aria-hidden="true"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"><path d="M8 1.9 12.9 3.7v3.7c0 3-2 5.3-4.9 6.7-2.9-1.4-4.9-3.7-4.9-6.7V3.7z"/><path d="M8 5.4v3" stroke-linecap="round"/><circle cx="8" cy="10.4" r=".4" fill="currentColor"/></svg></span>
+    <span class="fb-ask-request" title="Refactor auth · Run bash: npm test -- --runInBand">Refactor auth<i>·</i><b>Run bash: npm test -- --runInBand</b></span>
+    
+    <svg class="fb-ask-chevron" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4.5 6.25 8 9.75l3.5-3.5"/></svg>
+  </button>
+  <div class="fb-ask-fold"><div><div class="fb-ask-body">
+  <div class="fb-ask-from"><span class="kind" data-tone="warn">Permission</span><span class="dot">·</span><span>Samuels-Mac-mini</span><span class="dot">·</span><span>Refactor auth</span><time>18:41</time></div>
+  <div class="fb-ask-lead"><p class="fb-ask-question">Allow bash to run the test suite?</p></div>
+  <div><p class="fb-ask-label">Arguments</p><pre class="fb-ask-sheet">{ "command": "npm test -- --runInBand --coverage=false",
+  "workdir": "packages/auth", "timeoutMs": 600000 }</pre></div>
+  <p class="fb-ask-quote"><b>The session's reason</b>Confirm the token refresh change did not break the auth tests.</p>
+  <div class="fb-ask-text" ><textarea rows="1" placeholder="Reason" aria-label="Reason"></textarea><span class="fb-ask-thumb" aria-hidden="true"></span></div>
+  <div class="fb-ask-actions"><button type="button" class="fb-ask-btn" data-variant="outline" >Reject</button><button type="button" class="fb-ask-btn" data-variant="primary" >Allow once</button></div></div></div></div>
+</div>
+<div class="fb-ask-card"  >
+  <button type="button" class="fb-ask-meta" aria-expanded="false">
+    <span class="fb-ask-glyph" aria-hidden="true"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"><path d="M2.75 4.75a2.5 2.5 0 0 1 2.5-2.5h5.5a2.5 2.5 0 0 1 2.5 2.5v3.5a2.5 2.5 0 0 1-2.5 2.5H7l-3 2.6v-2.7a2.5 2.5 0 0 1-1.25-2.4z"/></svg></span>
+    <span class="fb-ask-request" title="Refactor auth · Which test runner?">Refactor auth<i>·</i><b>Which test runner?</b></span>
+    
+    <svg class="fb-ask-chevron" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4.5 6.25 8 9.75l3.5-3.5"/></svg>
+  </button>
+  <div class="fb-ask-fold"><div><div class="fb-ask-body"></div></div></div>
+</div>
+<div class="fb-ask-card"  >
+  <button type="button" class="fb-ask-meta" aria-expanded="false">
+    <span class="fb-ask-glyph" aria-hidden="true"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"><rect x="3" y="2" width="10" height="12" rx="2.25"/><path d="M5.75 5.5h4.5M5.75 8h4.5M5.75 10.5h2.5"/></svg></span>
+    <span class="fb-ask-request" title="Docs site · Plan review: Auth refactor plan">Docs site<i>·</i><b>Plan review: Auth refactor plan</b></span>
+    
+    <svg class="fb-ask-chevron" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4.5 6.25 8 9.75l3.5-3.5"/></svg>
+  </button>
+  <div class="fb-ask-fold"><div><div class="fb-ask-body"></div></div></div>
+</div></div></div></div>
+  
+</section></div>
+  <div class="composer"><span>Message or run a task, / commands, @ files or sessions</span><span class="tools"><span class="plus">+</span><span class="send">↑</span></span></div></div>
+</div></div><div class="theme-light col"><span class="theme">Light</span>
+<div class="stage">
+  
+  <div class="composer-stack"><div class="dock">
+<section class="fb-asks" aria-label="Waiting for you" data-open>
+  <h2 class="fb-ask-pile-head"><button type="button" class="fb-ask-pile-toggle" aria-expanded="true">
+    <span class="fb-ask-beacon" aria-hidden="true"></span>Waiting for you<span class="fb-ask-count">3</span>
+    <span class="fb-ask-peek"></span><svg class="fb-ask-chevron" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4.5 6.25 8 9.75l3.5-3.5"/></svg></button></h2>
+  <div class="fb-ask-fold"><div class="fb-ask-scroll"><div class="fb-ask-rows">
+<div class="fb-ask-card" data-expanded >
+  <button type="button" class="fb-ask-meta" aria-expanded="true">
+    <span class="fb-ask-glyph" aria-hidden="true"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"><path d="M8 1.9 12.9 3.7v3.7c0 3-2 5.3-4.9 6.7-2.9-1.4-4.9-3.7-4.9-6.7V3.7z"/><path d="M8 5.4v3" stroke-linecap="round"/><circle cx="8" cy="10.4" r=".4" fill="currentColor"/></svg></span>
+    <span class="fb-ask-request" title="Refactor auth · Run bash: npm test -- --runInBand">Refactor auth<i>·</i><b>Run bash: npm test -- --runInBand</b></span>
+    
+    <svg class="fb-ask-chevron" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4.5 6.25 8 9.75l3.5-3.5"/></svg>
+  </button>
+  <div class="fb-ask-fold"><div><div class="fb-ask-body">
+  <div class="fb-ask-from"><span class="kind" data-tone="warn">Permission</span><span class="dot">·</span><span>Samuels-Mac-mini</span><span class="dot">·</span><span>Refactor auth</span><time>18:41</time></div>
+  <div class="fb-ask-lead"><p class="fb-ask-question">Allow bash to run the test suite?</p></div>
+  <div><p class="fb-ask-label">Arguments</p><pre class="fb-ask-sheet">{ "command": "npm test -- --runInBand --coverage=false",
+  "workdir": "packages/auth", "timeoutMs": 600000 }</pre></div>
+  <p class="fb-ask-quote"><b>The session's reason</b>Confirm the token refresh change did not break the auth tests.</p>
+  <div class="fb-ask-text" ><textarea rows="1" placeholder="Reason" aria-label="Reason"></textarea><span class="fb-ask-thumb" aria-hidden="true"></span></div>
+  <div class="fb-ask-actions"><button type="button" class="fb-ask-btn" data-variant="outline" >Reject</button><button type="button" class="fb-ask-btn" data-variant="primary" >Allow once</button></div></div></div></div>
+</div>
+<div class="fb-ask-card"  >
+  <button type="button" class="fb-ask-meta" aria-expanded="false">
+    <span class="fb-ask-glyph" aria-hidden="true"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"><path d="M2.75 4.75a2.5 2.5 0 0 1 2.5-2.5h5.5a2.5 2.5 0 0 1 2.5 2.5v3.5a2.5 2.5 0 0 1-2.5 2.5H7l-3 2.6v-2.7a2.5 2.5 0 0 1-1.25-2.4z"/></svg></span>
+    <span class="fb-ask-request" title="Refactor auth · Which test runner?">Refactor auth<i>·</i><b>Which test runner?</b></span>
+    
+    <svg class="fb-ask-chevron" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4.5 6.25 8 9.75l3.5-3.5"/></svg>
+  </button>
+  <div class="fb-ask-fold"><div><div class="fb-ask-body"></div></div></div>
+</div>
+<div class="fb-ask-card"  >
+  <button type="button" class="fb-ask-meta" aria-expanded="false">
+    <span class="fb-ask-glyph" aria-hidden="true"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"><rect x="3" y="2" width="10" height="12" rx="2.25"/><path d="M5.75 5.5h4.5M5.75 8h4.5M5.75 10.5h2.5"/></svg></span>
+    <span class="fb-ask-request" title="Docs site · Plan review: Auth refactor plan">Docs site<i>·</i><b>Plan review: Auth refactor plan</b></span>
+    
+    <svg class="fb-ask-chevron" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4.5 6.25 8 9.75l3.5-3.5"/></svg>
+  </button>
+  <div class="fb-ask-fold"><div><div class="fb-ask-body"></div></div></div>
+</div></div></div></div>
+  
+</section></div>
+  <div class="composer"><span>Message or run a task, / commands, @ files or sessions</span><span class="tools"><span class="plus">+</span><span class="send">↑</span></span></div></div>
+</div></div></div>
+</section>
+<section class="pair" id="plan-review"><h2>5 · Managed-session plan review</h2><p class="sub">The plan shows as readable prose, not monospace. Feedback is optional. Reject and Approve.</p>
+  <div class="cols"><div class="theme-dark col"><span class="theme">Dark</span>
+<div class="stage">
+  
+  <div class="composer-stack"><div class="dock">
+<section class="fb-asks" aria-label="Waiting for you" data-open>
+  <h2 class="fb-ask-pile-head"><button type="button" class="fb-ask-pile-toggle" aria-expanded="true">
+    <span class="fb-ask-beacon" aria-hidden="true"></span>Waiting for you<span class="fb-ask-count">3</span>
+    <span class="fb-ask-peek"></span><svg class="fb-ask-chevron" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4.5 6.25 8 9.75l3.5-3.5"/></svg></button></h2>
+  <div class="fb-ask-fold"><div class="fb-ask-scroll"><div class="fb-ask-rows">
+<div class="fb-ask-card"  >
+  <button type="button" class="fb-ask-meta" aria-expanded="false">
+    <span class="fb-ask-glyph" aria-hidden="true"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"><path d="M8 1.9 12.9 3.7v3.7c0 3-2 5.3-4.9 6.7-2.9-1.4-4.9-3.7-4.9-6.7V3.7z"/><path d="M8 5.4v3" stroke-linecap="round"/><circle cx="8" cy="10.4" r=".4" fill="currentColor"/></svg></span>
+    <span class="fb-ask-request" title="Refactor auth · Run bash: npm test -- --runInBand">Refactor auth<i>·</i><b>Run bash: npm test -- --runInBand</b></span>
+    
+    <svg class="fb-ask-chevron" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4.5 6.25 8 9.75l3.5-3.5"/></svg>
+  </button>
+  <div class="fb-ask-fold"><div><div class="fb-ask-body"></div></div></div>
+</div>
+<div class="fb-ask-card"  >
+  <button type="button" class="fb-ask-meta" aria-expanded="false">
+    <span class="fb-ask-glyph" aria-hidden="true"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"><path d="M2.75 4.75a2.5 2.5 0 0 1 2.5-2.5h5.5a2.5 2.5 0 0 1 2.5 2.5v3.5a2.5 2.5 0 0 1-2.5 2.5H7l-3 2.6v-2.7a2.5 2.5 0 0 1-1.25-2.4z"/></svg></span>
+    <span class="fb-ask-request" title="Refactor auth · Which test runner?">Refactor auth<i>·</i><b>Which test runner?</b></span>
+    
+    <svg class="fb-ask-chevron" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4.5 6.25 8 9.75l3.5-3.5"/></svg>
+  </button>
+  <div class="fb-ask-fold"><div><div class="fb-ask-body"></div></div></div>
+</div>
+<div class="fb-ask-card" data-expanded >
+  <button type="button" class="fb-ask-meta" aria-expanded="true">
+    <span class="fb-ask-glyph" aria-hidden="true"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"><rect x="3" y="2" width="10" height="12" rx="2.25"/><path d="M5.75 5.5h4.5M5.75 8h4.5M5.75 10.5h2.5"/></svg></span>
+    <span class="fb-ask-request" title="Docs site · Plan review: Auth refactor plan">Docs site<i>·</i><b>Plan review: Auth refactor plan</b></span>
+    
+    <svg class="fb-ask-chevron" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4.5 6.25 8 9.75l3.5-3.5"/></svg>
+  </button>
+  <div class="fb-ask-fold"><div><div class="fb-ask-body">
+  <div class="fb-ask-from"><span class="kind" >Plan review</span><span class="dot">·</span><span>Studio-iMac</span><span class="dot">·</span><span>Docs site</span><time>18:42</time></div>
+  <div class="fb-ask-lead"><p class="fb-ask-question">Approve this plan and let the session start editing?</p><p class="fb-ask-detail">Typing feedback turns Approve off — send it with Reject.</p></div>
+  <div class="fb-ask-sheet" data-prose><h4>Auth refactor plan</h4><ol>
+    <li>Move token refresh into <code>session/refresh.ts</code> behind one retry policy.</li>
+    <li>Replace the two hand-rolled timers with the shared scheduler.</li>
+    <li>Add tests for expiry at the boundary (0 s, 59 s, 60 s).</li>
+    <li>Update the README's sequence diagram.</li></ol></div>
+  <div class="fb-ask-text" ><textarea rows="1" placeholder="Feedback (optional)" aria-label="Feedback (optional)"></textarea><span class="fb-ask-thumb" aria-hidden="true"></span></div>
+  <div class="fb-ask-actions"><button type="button" class="fb-ask-btn" data-variant="outline" >Reject</button><button type="button" class="fb-ask-btn" data-variant="primary" >Approve</button></div></div></div></div>
+</div></div></div></div>
+  
+</section></div>
+  <div class="composer"><span>Message or run a task, / commands, @ files or sessions</span><span class="tools"><span class="plus">+</span><span class="send">↑</span></span></div></div>
+</div></div><div class="theme-light col"><span class="theme">Light</span>
+<div class="stage">
+  
+  <div class="composer-stack"><div class="dock">
+<section class="fb-asks" aria-label="Waiting for you" data-open>
+  <h2 class="fb-ask-pile-head"><button type="button" class="fb-ask-pile-toggle" aria-expanded="true">
+    <span class="fb-ask-beacon" aria-hidden="true"></span>Waiting for you<span class="fb-ask-count">3</span>
+    <span class="fb-ask-peek"></span><svg class="fb-ask-chevron" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4.5 6.25 8 9.75l3.5-3.5"/></svg></button></h2>
+  <div class="fb-ask-fold"><div class="fb-ask-scroll"><div class="fb-ask-rows">
+<div class="fb-ask-card"  >
+  <button type="button" class="fb-ask-meta" aria-expanded="false">
+    <span class="fb-ask-glyph" aria-hidden="true"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"><path d="M8 1.9 12.9 3.7v3.7c0 3-2 5.3-4.9 6.7-2.9-1.4-4.9-3.7-4.9-6.7V3.7z"/><path d="M8 5.4v3" stroke-linecap="round"/><circle cx="8" cy="10.4" r=".4" fill="currentColor"/></svg></span>
+    <span class="fb-ask-request" title="Refactor auth · Run bash: npm test -- --runInBand">Refactor auth<i>·</i><b>Run bash: npm test -- --runInBand</b></span>
+    
+    <svg class="fb-ask-chevron" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4.5 6.25 8 9.75l3.5-3.5"/></svg>
+  </button>
+  <div class="fb-ask-fold"><div><div class="fb-ask-body"></div></div></div>
+</div>
+<div class="fb-ask-card"  >
+  <button type="button" class="fb-ask-meta" aria-expanded="false">
+    <span class="fb-ask-glyph" aria-hidden="true"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"><path d="M2.75 4.75a2.5 2.5 0 0 1 2.5-2.5h5.5a2.5 2.5 0 0 1 2.5 2.5v3.5a2.5 2.5 0 0 1-2.5 2.5H7l-3 2.6v-2.7a2.5 2.5 0 0 1-1.25-2.4z"/></svg></span>
+    <span class="fb-ask-request" title="Refactor auth · Which test runner?">Refactor auth<i>·</i><b>Which test runner?</b></span>
+    
+    <svg class="fb-ask-chevron" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4.5 6.25 8 9.75l3.5-3.5"/></svg>
+  </button>
+  <div class="fb-ask-fold"><div><div class="fb-ask-body"></div></div></div>
+</div>
+<div class="fb-ask-card" data-expanded >
+  <button type="button" class="fb-ask-meta" aria-expanded="true">
+    <span class="fb-ask-glyph" aria-hidden="true"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"><rect x="3" y="2" width="10" height="12" rx="2.25"/><path d="M5.75 5.5h4.5M5.75 8h4.5M5.75 10.5h2.5"/></svg></span>
+    <span class="fb-ask-request" title="Docs site · Plan review: Auth refactor plan">Docs site<i>·</i><b>Plan review: Auth refactor plan</b></span>
+    
+    <svg class="fb-ask-chevron" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4.5 6.25 8 9.75l3.5-3.5"/></svg>
+  </button>
+  <div class="fb-ask-fold"><div><div class="fb-ask-body">
+  <div class="fb-ask-from"><span class="kind" >Plan review</span><span class="dot">·</span><span>Studio-iMac</span><span class="dot">·</span><span>Docs site</span><time>18:42</time></div>
+  <div class="fb-ask-lead"><p class="fb-ask-question">Approve this plan and let the session start editing?</p><p class="fb-ask-detail">Typing feedback turns Approve off — send it with Reject.</p></div>
+  <div class="fb-ask-sheet" data-prose><h4>Auth refactor plan</h4><ol>
+    <li>Move token refresh into <code>session/refresh.ts</code> behind one retry policy.</li>
+    <li>Replace the two hand-rolled timers with the shared scheduler.</li>
+    <li>Add tests for expiry at the boundary (0 s, 59 s, 60 s).</li>
+    <li>Update the README's sequence diagram.</li></ol></div>
+  <div class="fb-ask-text" ><textarea rows="1" placeholder="Feedback (optional)" aria-label="Feedback (optional)"></textarea><span class="fb-ask-thumb" aria-hidden="true"></span></div>
+  <div class="fb-ask-actions"><button type="button" class="fb-ask-btn" data-variant="outline" >Reject</button><button type="button" class="fb-ask-btn" data-variant="primary" >Approve</button></div></div></div></div>
+</div></div></div></div>
+  
+</section></div>
+  <div class="composer"><span>Message or run a task, / commands, @ files or sessions</span><span class="tools"><span class="plus">+</span><span class="send">↑</span></span></div></div>
+</div></div></div>
+</section>
+<section class="pair" id="textbox"><h2>6 · Custom answer box: empty, 1 line, 4 lines, overflowing</h2><p class="sub">Empty, the box is 2 lines tall. It holds that height while the text fits, grows line by line to 4 lines, then scrolls inside. The native bar is hidden. A 5px overlay thumb shows while scrolling and widens to 7px on hover.</p>
+  <div class="cols"><div class="theme-dark col"><span class="theme">Dark</span><div class="boxes">
+      <figure><figcaption>Empty (2-line floor)</figcaption><div class="fb-ask-text" ><textarea rows="1" placeholder="Your own answer (optional)" aria-label="Your own answer (optional)"></textarea><span class="fb-ask-thumb" aria-hidden="true"></span></div></figure>
+      <figure><figcaption>1 line typed (still 2 lines tall)</figcaption><div class="fb-ask-text" ><textarea rows="1" placeholder="Your own answer (optional)" aria-label="Your own answer (optional)">Window seat if possible</textarea><span class="fb-ask-thumb" aria-hidden="true"></span></div></figure>
+      <figure><figcaption>4 lines (the cap)</figcaption><div class="fb-ask-text" ><textarea rows="1" placeholder="Your own answer (optional)" aria-label="Your own answer (optional)">Window seat if possible, ideally on the left side.
+I would rather not sit near the galley.
+If legroom is gone, an aisle is fine.
+No red-eye on the way back.</textarea><span class="fb-ask-thumb" aria-hidden="true"></span></div></figure>
+      <figure><figcaption>Overflowing, mid-scroll (thumb shown)</figcaption><div class="fb-ask-text" data-pinned><textarea rows="1" placeholder="Your own answer (optional)" aria-label="Your own answer (optional)">Window seat if possible, ideally on the left side.
+I would rather not sit near the galley.
+If legroom is gone, an aisle is fine.
+No red-eye on the way back.
+Book the lounge only if the layover is longer than an hour.
+Keep the total under NZ$600.
+Send the itinerary to my work email too.</textarea><span class="fb-ask-thumb" aria-hidden="true"></span></div></figure>
+    </div></div><div class="theme-light col"><span class="theme">Light</span><div class="boxes">
+      <figure><figcaption>Empty (2-line floor)</figcaption><div class="fb-ask-text" ><textarea rows="1" placeholder="Your own answer (optional)" aria-label="Your own answer (optional)"></textarea><span class="fb-ask-thumb" aria-hidden="true"></span></div></figure>
+      <figure><figcaption>1 line typed (still 2 lines tall)</figcaption><div class="fb-ask-text" ><textarea rows="1" placeholder="Your own answer (optional)" aria-label="Your own answer (optional)">Window seat if possible</textarea><span class="fb-ask-thumb" aria-hidden="true"></span></div></figure>
+      <figure><figcaption>4 lines (the cap)</figcaption><div class="fb-ask-text" ><textarea rows="1" placeholder="Your own answer (optional)" aria-label="Your own answer (optional)">Window seat if possible, ideally on the left side.
+I would rather not sit near the galley.
+If legroom is gone, an aisle is fine.
+No red-eye on the way back.</textarea><span class="fb-ask-thumb" aria-hidden="true"></span></div></figure>
+      <figure><figcaption>Overflowing, mid-scroll (thumb shown)</figcaption><div class="fb-ask-text" data-pinned><textarea rows="1" placeholder="Your own answer (optional)" aria-label="Your own answer (optional)">Window seat if possible, ideally on the left side.
+I would rather not sit near the galley.
+If legroom is gone, an aisle is fine.
+No red-eye on the way back.
+Book the lounge only if the layover is longer than an hour.
+Keep the total under NZ$600.
+Send the itinerary to my work email too.</textarea><span class="fb-ask-thumb" aria-hidden="true"></span></div></figure>
+    </div></div></div>
+</section>
+<section class="pair" id="answered"><h2>7 · The answered bubble in the chat</h2><p class="sub">The user message after sending shows one question → answer pair per row, with skipped answers drawn quietly. The model still gets the same "Answered: … → …" text and envelope.</p>
+  <div class="cols"><div class="theme-dark col"><span class="theme">Dark</span><div class="stage"><div class="fb-answered" role="group" aria-label="Answered">
+      <div class="fb-answered-head"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><circle cx="8" cy="8" r="6.25"/><path d="m5.6 8.1 1.7 1.7 3.2-3.5"/></svg>Answered 3 questions</div>
+      <dl><div><dt>Tea or coffee?</dt><dd>Coffee</dd></div>
+      <div><dt>Which extras should I book for the flight?</dt><dd>Lounge access, Extra legroom, Window seat if possible</dd></div>
+      <div><dt>When do you want to fly back?</dt><dd data-skipped>Skipped</dd></div></dl></div>
+      <div class="msg-meta">18:44</div>
+      <div class="msg"><span class="who">Fishball</span><div class="bot">Got it — coffee, lounge and extra legroom. I'll keep the return date open for now.</div></div></div></div><div class="theme-light col"><span class="theme">Light</span><div class="stage"><div class="fb-answered" role="group" aria-label="Answered">
+      <div class="fb-answered-head"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><circle cx="8" cy="8" r="6.25"/><path d="m5.6 8.1 1.7 1.7 3.2-3.5"/></svg>Answered 3 questions</div>
+      <dl><div><dt>Tea or coffee?</dt><dd>Coffee</dd></div>
+      <div><dt>Which extras should I book for the flight?</dt><dd>Lounge access, Extra legroom, Window seat if possible</dd></div>
+      <div><dt>When do you want to fly back?</dt><dd data-skipped>Skipped</dd></div></dl></div>
+      <div class="msg-meta">18:44</div>
+      <div class="msg"><span class="who">Fishball</span><div class="bot">Got it — coffee, lounge and extra legroom. I'll keep the return date open for now.</div></div></div></div></div>
+</section>
+<script src="mock.js"></script>
+</body></html>

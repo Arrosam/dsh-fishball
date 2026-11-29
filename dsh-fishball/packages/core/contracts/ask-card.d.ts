@@ -117,7 +117,10 @@ export interface FishballQuestionCard {
   readonly state: 'open'
 }
 
-/** POST one answer, or the untouched legacy full batch. A skip is an empty selection without custom text. */
+/**
+ * POST the answers given so far: any non-empty set of the card's still-pending questions (the full
+ * batch included), delivered to Fishball as one message. A skip is an empty selection without custom text.
+ */
 export interface FishballQuestionReply {
   readonly cardId: string
   readonly answers: readonly { readonly id: string; readonly selected: readonly string[]; readonly custom?: string }[]

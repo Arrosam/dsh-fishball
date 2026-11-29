@@ -116,20 +116,25 @@ export function registerContrastCases() {
   const warnIn = (d) => d.value.includes(WARN_FRAME.tokenPrefix)
   for (const open of [false, true]) for (const theme of THEME.all()) {
     const state = open ? 'open' : 'folded'
-    browserRow('ASK-AMBER-DT-01', `${state} ${theme.id}`, `(${theme.id}) the ${state} pile with pending rows: its root border uses a ${WARN_FRAME.tokenPrefix}* token, the heading has a warn accent, and the heading title and count badge reach ${WCAG.text}:1 on their painted backgrounds`, async (t) => {
+    browserRow('ASK-AMBER-DT-01', `${state} ${theme.id}`, `(${theme.id}) the ${state} pile with pending rows: its root has a ${WARN_FRAME.width} ${WARN_FRAME.primary} frame, the heading's warn accent is its small amber dot (no warn fill), and the heading title and count badge reach ${WCAG.text}:1 on their painted backgrounds`, async (t) => {
       const drawn = await pileDocument(t, { cards: WARN_FRAME.cards, open })
-      // The root's frame: an own-sheet border (or outline / inset ring) declaration naming a warn token, painted with a width.
-      const root = await probed(drawn, theme, { target: PILE_TARGET.root, root: PILE_TARGET.root })
-      const frame = root.declarations.filter((d) => WARN_FRAME.frameProps.some((p) => d.property === p || d.property.startsWith(p + '-')) && warnIn(d))
-      assert.ok(frame.length > 0, 'the pile root has no border declaration with a ' + WARN_FRAME.tokenPrefix + '* token: ' + json(root.declarations.filter((d) => WARN_FRAME.frameProps.some((p) => d.property.startsWith(p)))))
-      assert.ok(root.outlines.length > 0, 'the pile root paints no border or ring')
-      // The heading's amber accent (kept loose): an own-sheet text or background colour declaration on
-      // the heading title or one of its containers up to the root names a warn token; the frame's own
-      // border / outline / ring declarations do not count as the accent.
+      // The root's frame (the approved redesign, the user, 2026-11-29): a 1px border in --dsw-alias-state-warn-primary,
+      // declared in Fishball's own sheet and painted in that token's colour.
+      const warnPrimary = token(WARN_FRAME.primary)
+      const root = await probed(drawn, theme, { target: PILE_TARGET.root, root: PILE_TARGET.root, colours: [warnPrimary] })
+      const frame = root.declarations.filter((d) => WARN_FRAME.frameProps.some((p) => d.property === p || d.property.startsWith(p + '-')) && d.value.includes(WARN_FRAME.primary))
+      assert.ok(frame.length > 0, 'the pile root has no border declaration with ' + WARN_FRAME.primary + ': ' + json(root.declarations.filter((d) => WARN_FRAME.frameProps.some((p) => d.property.startsWith(p)))))
+      assert.ok(frame.some((d) => d.value.includes(WARN_FRAME.width)), 'the frame is ' + WARN_FRAME.width + ' wide: ' + json(frame))
+      const borders = root.outlines.filter((o) => o.kind.startsWith(WARN_FRAME.borderKind))
+      assert.ok(borders.length > 0, 'the pile root paints no border')
+      assert.ok(borders.every((o) => o.colour === root.colours[warnPrimary]), 'the frame is painted in ' + WARN_FRAME.primary + ' (' + root.colours[warnPrimary] + '): ' + json(borders))
+      // The heading's warn accent is the small amber dot (span.fb-ask-beacon) painted in warn-primary, not a
+      // tinted heading: no own-sheet background on the heading title or its containers names a warn token.
+      const beacon = await probed(drawn, theme, { target: WARN_FRAME.beacon, root: PILE_TARGET.root, colours: [warnPrimary] })
+      assert.equal(beacon.layers[0], beacon.colours[warnPrimary], 'the heading dot is painted in ' + WARN_FRAME.primary + ': ' + json(beacon.layers))
       const heading = await probed(drawn, theme, { target: PILE_TARGET.title, root: PILE_TARGET.root })
-      const isFrame = (d) => WARN_FRAME.frameProps.some((p) => d.property === p || d.property.startsWith(p + '-'))
-      const accents = heading.declarations.filter((d) => (COLOUR_PROPS.includes(d.property) || d.property.startsWith(CUSTOM_PROPERTY)) && !isFrame(d) && warnIn(d))
-      assert.ok(accents.length > 0, 'the pile heading has no warn-token accent: ' + json(heading.declarations.map((d) => d.selector + ' { ' + d.property + ': ' + d.value + ' }')))
+      const fills = heading.declarations.filter((d) => WARN_FRAME.fillProps.includes(d.property) && warnIn(d))
+      assert.deepEqual(fills, [], 'the heading has no warn fill')
       for (const [label, target] of [['heading title', PILE_TARGET.title], ['count badge', PILE_TARGET.count]]) {
         const result = await probed(drawn, theme, { target, root: PILE_TARGET.root })
         const fill = backdrop(result.layers)

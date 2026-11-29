@@ -144,8 +144,10 @@ export function createQuestionCards({ table, resolveAgent, ownsSession, flush, w
       // checked before `settled` because withdrawing the last pending question settles the card.
       if (Array.isArray(input) && input.some((item) => record.withdrawnIds?.includes(item?.id))) return refusal(REFUSAL.expired)
       if (record.settled) return refusal(REFUSAL.alreadySettled)
+      // Any set of the card's questions in one request (the user, 2026-11-29: the card sends every
+      // answer given so far as one message); a question already claimed is refused below.
       const answers = answersOf(record.questions, input)
-      if (answers === undefined || (answers.length !== Q.singleAnswer && answers.length !== record.questions.length)) return refusal(REFUSAL.invalidArguments)
+      if (answers === undefined) return refusal(REFUSAL.invalidArguments)
       const { answeredIds = [], outbox = [] } = record
       const retry = outbox.find((reply) => JSON.stringify(reply.answers) === JSON.stringify(answers))
       const claimed = new Set([...answeredIds, ...queuedIds(record)])

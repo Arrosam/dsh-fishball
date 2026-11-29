@@ -107,6 +107,8 @@ export const ASK_SOURCE = Object.freeze({
   sourcePrefix: Object.freeze({ en: 'DSH:', zh: 'DSH：' }),
   unnamed: FRAME.placeholder.unnamed,
   expired: 'expired',
+  /** The source span's hook (the approved redesign, the user, 2026-11-29). */
+  sourceHook: 'data-fishball-ask-source',
 })
 
 /** Requirement D: what the conversation input dock no longer holds. */
