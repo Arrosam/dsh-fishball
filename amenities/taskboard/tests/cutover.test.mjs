@@ -73,11 +73,13 @@ const general = scenario('tb-cutover', [
     f.home = tb.w.home
     f.global = seedGlobal(f.home)
     seedRecord(f.home, f.manager)
+  },
+  // Boot 2: this package with the fake core naming the same manager session. The "before" snapshots are read
+  // here, once boot 1 has stopped: the old package's own turn-end judge may still write its record while boot 1
+  // runs (harness timing), and the oracle is about the import, not about the old package's own writes.
+  async (boot, f) => {
     f.generalBefore = readUnit(f.home, OLD.generalDomain)
     f.globalBefore = readUnit(f.home, OLD.globalDomain)
-  },
-  // Boot 2: this package with the fake core naming the same manager session.
-  async (boot, f) => {
     const tb = new Taskboard(await boot(worldOptions({ env: { [FAKE_CORE.managerEnv]: f.manager } })))
     await tb.startManager(f.manager)
     await tb.quiet()

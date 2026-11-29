@@ -13,6 +13,12 @@
  *   to Fishball");
  * - bridge(pluginId, operations, {targetId, endpointEpoch}): sessions_list from the case's table; a
  *   removed target or another epoch answers unknown-target, a target not connected disconnected;
+ *   session_stop / session_release {sessionId, reason} (the owner's Drop, C §4) are recorded with their
+ *   args and answer from the case's table per session and operation (`sessionOps`, ext.mjs
+ *   coreSessionOps): ok (the default) → {ok: true}, refuse → {ok: false, code}, throw → a thrown error,
+ *   hold → kept in flight until coreSessionOpsRelease, then ok.
+ *   An accepted stop makes the listed session idle; an accepted release removes it from the listing
+ *   (it is no longer managed), as the connector's own operations do;
  * - ui.targets.list()/onChange, ui.asks.list()/onChange, ui.managerSessionId(), page.register.
  * Its state is one global object ext.mjs reads and sets.
  */
@@ -25,7 +31,7 @@ export const state = (globalThis[FAKE_CORE.stateKey] ??= {
   manager: process.env[FAKE_CORE.managerEnv] || undefined,
   setups: [], applied: new WeakMap(), notices: [], keys: new Set(), turnBudget: 0,
   observers: new Set(), intercepts: [], dispatched: [], currentWork: true, bridgeCalls: [],
-  targets: [], sessions: {}, targetListeners: new Set(), cards: [], cardListeners: new Set(), topics: new Map(),
+  targets: [], sessions: {}, sessionOps: {}, heldOps: [], targetListeners: new Set(), cards: [], cardListeners: new Set(), topics: new Map(),
 })
 export const name = FAKE_CORE.row
 
@@ -57,6 +63,21 @@ function targetView(t) {
 export const targetsSnapshot = () => ({ version: FAKE_CORE.targetsVersion, targets: state.targets.map(targetView) })
 export function targetsChanged() { const snap = targetsSnapshot(); for (const fn of [...state.targetListeners]) fn(snap) }
 export function cardsChanged() { for (const fn of [...state.cardListeners]) fn(state.cards) }
+
+/** One session_stop / session_release on connected target `t`, answered from the case's table. */
+async function sessionOp(t, op, args) {
+  let answer = state.sessionOps[args?.sessionId]?.[op] ?? FAKE_CORE.opAnswer.ok
+  // hold: kept in flight until the case lets it go (ext.mjs coreSessionOpsRelease), then answered ok.
+  if (answer === FAKE_CORE.opAnswer.hold) { await new Promise((resolve) => state.heldOps.push(resolve)); answer = FAKE_CORE.opAnswer.ok }
+  if (answer === FAKE_CORE.opAnswer.throw) throw new Error(FAKE_CORE.opThrown + op)
+  if (answer === FAKE_CORE.opAnswer.refuse) return { ok: false, code: FAKE_CORE.opRefused }
+  const listed = state.sessions[t.targetId] ?? []
+  state.sessions[t.targetId] = op === FAKE_CORE.sessionRelease
+    ? listed.filter((s) => s.sessionId !== args?.sessionId)
+    : listed.map((s) => (s.sessionId === args?.sessionId ? { ...s, [SUMMARY.running]: false, [SUMMARY.subagents]: 0 } : s))
+  targetsChanged()
+  return { ok: true }
+}
 
 export function apply(ctx) {
   // ext.mjs reaches these through the shared state (the row and the extension may be two module instances).
@@ -106,10 +127,11 @@ export function apply(ctx) {
     return Object.freeze({
       supports: (op) => operations.includes(op) && find() !== undefined,
       async call(op, args) {
-        state.bridgeCalls.push({ pluginId, op, target, at: Date.now() })
+        state.bridgeCalls.push({ pluginId, op, target: target ? { targetId: target.targetId, endpointEpoch: target.endpointEpoch } : null, args: args === undefined ? null : JSON.parse(JSON.stringify(args)), at: Date.now() })
         const t = find()
         if (!t) return { ok: false, code: FAKE_CORE.unknownTarget }
         if (t.state !== FAKE_CORE.targetState.connected) return { ok: false, code: FAKE_CORE.disconnected }
+        if (FAKE_CORE.sessionOps.includes(op)) return sessionOp(t, op, args)
         if (op !== FAKE_CORE.sessionsList) return { ok: false, code: FAKE_CORE.unknownTarget }
         return { ok: true, sessions: (state.sessions[t.targetId] ?? []).map((s) => ({ ...s })) }
       },

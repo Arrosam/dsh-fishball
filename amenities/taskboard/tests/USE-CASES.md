@@ -62,11 +62,11 @@ EP equivalence partitions, BVA boundary values, DT decision tables, ST state tra
 | TBS-ST-04 | ST | 1 | detach closes, status kept; again closed: false | C §3 93-94, rule 7 |
 | TBS-ST-05 | ST | 1 | a session no longer listed → binding released, status kept | C §2 68-69 |
 | TBS-UC-02 | UC | 1 | one session on two todo tasks: both in_progress, shown under both, shared | C §1 15-17, §3 86; P 120 |
-| TBS-EP-05 | EP | 3 | owner save: in_progress → 409 START_VIA_ATTACH with taskId, whole save refused; stale → 409; a legal change one revision | C §4 146, 153; §3.1 precedence (HTTP 409) |
-| TBS-EP-06 | EP | 2 | ?tz stores a valid IANA zone only; routine 0 → 400 invalid-input with field, the tool too | C §4 145, 147, 153 |
+| ~~TBS-EP-05~~ | | | withdrawn with the owner's save (Q A 2); see TBO-EP-21 | |
+| TBS-EP-06 | EP | 2 | ?tz stores a valid IANA zone only; taskboard_set_routine with maxWakesPerDay 0 → invalid-input (the route half withdrawn, Q A 2) | C §4 145, 147, 153 |
 | TBS-ST-06 | ST | 5 | Fishball's in_progress → done / awaiting_review / blocked / dropped (sessions stopped) applies at once in one revision, no `review` on the task and no `reviews` in the read or the board; a POST to the withdrawn review route is no decision and changes nothing | NR; C §2, §3.1 |
-| TBS-ST-08 | ST | 5 | the owner's save moves awaiting_review → todo / blocked / done / dropped in one revision; → in_progress 409 IN_PROGRESS_VIA_RUNNING_SESSION, nothing changed | NR (R-B); C §3.1 rule 6, precedence |
-| TBS-EP-07 | EP | 6 | without core: no tools; GET/POST board, settings, models → 503 board-unavailable; zero model calls (inert.test.mjs) | C §1 13-14, §4 154 |
+| TBS-ST-08 | ST | 5 | Fishball moves awaiting_review → todo / blocked / done / dropped in one revision; → in_progress refused IN_PROGRESS_VIA_RUNNING_SESSION, nothing changed (the owner's save withdrawn, Q A 2) | NR (R-B); C §3.1 rule 6, precedence |
+| TBS-EP-07 | EP | 7 | without core: no tools; GET board, POST settings, GET models, POST drop, POST reopen → 503 board-unavailable; zero model calls (inert.test.mjs) | C §1 13-14, §4 154; Q E 1, F |
 
 ## System: waking Fishball (wake-delivery.test.mjs)
 
@@ -122,7 +122,7 @@ Source: the lead's message of 2026-11-29 (items 1-8) and the contract lines it c
 | TBR-ST-03 | ST | 3 | a return, a closed binding, a routine change each wake an eligible uncapped task again at once | C §5 168-169; item 3 |
 | TBR-ST-04 | ST | 1 | core refusing: a stop does not debit a second reservation; retries keep one dedupe key | C §2 40; item 4 |
 | TBR-ST-05 | ST | 1 | todo again with the binding kept: re-attach → in_progress, same binding, no duplicate | item 5; P 43 |
-| TBR-EP-01 | EP | 1 | POST routine without expectedVersion → 400 invalid-input field expectedVersion | C §4 158; item 6 |
+| ~~TBR-EP-01~~ | | | withdrawn with the routine route (Q A 2); see TBO-EP-21 | |
 | TBR-EP-02 | EP | 3 | set_routine today {date, used, limit} and nextAt; wake.reason daily-limit / min-interval / = state | C §3 88-91; item 7; C §6 203 (usage never refunded) |
 
 TBR-EP-03 (the read view's reviews) and TBR-EP-04 (a reject's `to`) were withdrawn with the review queue (NR); see TBS-ST-06 / TBS-ST-08.
@@ -156,16 +156,87 @@ word "back".
 | TBV-EP-02 | EP | 1 | the summary bar's next element is the list (`ul`/`ol`) holding the task rows: nothing in between | U1 |
 | TBV-ST-01 | ST | 1 | board → gear → `[data-fishball-settings]`; one back control, icon-only `[data-fishball-action=back]` "Back to task board" (svg, no text, tooltip) → board (view mode, summary, gear) | U2; C §4 159-161 |
 | TBV-EP-03 | EP | 1 | settings holds `[data-fishball-updater-model]`; no `[data-fishball-review]`; no text "Turn-end judge" | U6; C §4 155 |
-| TBV-UC-02 | UC | 1 | pressing `[data-fishball-title]` opens the detail (the summary gone); one back control, the same icon-only button → board | U4; C §4 152, 159-161 |
-| TBV-ST-02 | ST | 1 | board → Edit (`[data-fishball-action=edit]`) → edit mode, no gear and no "Task board settings" control | U5; C §4 158 |
+| ~~TBV-UC-02~~, ~~TBV-ST-02~~ | | | withdrawn: there is no detail and no Edit (Q A 1, A 4) | |
 | TBV-BVA-01 | BVA | 2 | tab 360 / 320 px (rendered, light): the settings back button's box = the gear's (x, y, width, height ±1 px); both right edges ±4 px of the screen content's right edge, top at the header row | U3 |
-| TBV-BVA-02 | BVA | 2 | tab 360 / 320 px with a long task title: the detail's back button = the gear's box (±1 px), in the corner | U3, U4 |
+| ~~TBV-BVA-02~~ | | | withdrawn with the detail (Q A 4) | |
 | TBV-DT-01 | DT | 4 | light / dark × :hover / :focus-visible forced by CDP: the gear's computed colour or background differs from its colour at rest | U7; C §4 158 |
+
+## View: the read-only board, quotes, Drop and Reopen (view.test.mjs, view/quote-cases.mjs)
+
+Source: Q (A–F) and the lead's answers (Q3 lines and copy; a failed session's alert). Hooks and copy:
+[view/constants.mjs](<view/constants.mjs>) `Q`. Test readings: the count's legend order is document order; a label
+is the aria-label, text or tooltip; "outcome line" is a role status line containing "Task dropped" / "Task reopened".
+
+| Id | Technique | Cases | Rows | Source |
+|---|---|---|---|---|
+| TBQ-BVA-01 | BVA | 5 | segments: the mock 2/1/1/1, one status, one of each, thirds, a single task — order, data-count, width n/open %, sum 100%, legend with count + label, no closed legend | Q B |
+| TBQ-BVA-02 | BVA | 6 | average: the mock → 40; 0,1 → 1; 0,0,1 → 0; 49,50 → 50; 100; 0 — role meter, aria-valuenow, "n%" | Q B |
+| TBQ-EP-01 | EP | 1 | an open parent and its open children counted once each | Q B |
+| TBQ-ST-01 | ST | 1 | collapsing a parent's subtasks leaves the counts, widths and average | Q B |
+| TBQ-EP-02 | EP | 2 | empty board / only closed: board-clean, svg fish, "Well done, board clean", no meter, no open segment | Q B |
+| TBQ-EP-03 | EP | 1 | no form field, no edit/add/delete/save/routine control | Q A 1 |
+| TBQ-EP-04 | EP | 1 | no "No limit", no "Waiting: session running" | Q A 3 |
+| TBQ-EP-05 | EP | 1 | rows carry data-fishball-task and data-status; one native quote button per task (open, child, closed) with title and glyph, no control inside | Q C |
+| TBQ-DT-01 | DT, BVA | 14 | limit chip: ≤ 3 / 2 wakes/day; ≥ 4h, 1h 30m, 45m, 30s, 1s, 1m, 1h 1s, 1d, 1d 1h 1m 1s apart; both "≤ 3 wakes/day · ≥ 4h apart"; no routine / duration only → none | Q C |
+| TBQ-BVA-03 | BVA, EP | 4 | running 0 (idle + unknown) / 1 / 2 / 3: the count text or none; each session row S-<6>, title, state badge | Q C |
+| TBQ-EP-06 | EP | 1 | a shared session under both tasks with [data-fishball-shared] | Q C |
+| TBQ-DT-02 | DT | 8 | nothing running × due ("Wakes Fishball"), waiting ("Next wake"), unknown ("State unknown"), held, paused, expired; running × held / expired: both facts | Q C |
+| TBQ-EP-07 | EP | 1 | open tasks show "p%", closed ones not | Q C |
+| TBQ-EP-08 | EP | 1 | "Completed (n)" counts closed-subtree roots; a closed parent with an open child is a full row | Q C, F |
+| TBQ-ST-02 | ST | 3 | insertQuote(JSON {id, title}, {label Task, title, detail id, body}) once per press (hostile title), "Quoted task: <title>" status, no request, no navigation, repeat and a second task in order; a closed task is quotable; Enter / Space add at most one each | Q D |
+| TBQ-EP-09 | EP | 1 | zh: the summary label 任务 | Q D |
+| TBQ-ST-03 | ST | 2 | insertQuote false / no inputActions: "Can't add a quote to this composer right now.", no request, board unchanged | Q D |
+| TBQ-EP-10 | EP | 1 | another session's tab shows no board | Q D |
+| TBQ-EP-11 | EP | 1 | one "Drop task" button per open card, none on closed rows | Q E |
+| TBQ-ST-04 | ST | 2 | Escape in the confirmation (bubbling from confirm-drop) cancels, no request (review (g)); drop → confirmation (confirm-drop, cancel in its place) → cancel (no request) → drop → confirm: one POST {taskId, expectedVersion}; the new board shows it in Completed; "Task dropped" status | Q E 5 |
+| TBQ-EP-12 | EP | 1 | a drop answer with failed sessions: an alert naming each by S-<6>, not the released one | the lead (2026-11-30) |
+| TBQ-EP-13 | EP | 3 | drop refused 409 stale (the stale copy) / 409 not allowed / 503: an alert line, no success line | Q E 5; the lead's Q3 |
+| TBQ-EP-14 | EP | 1 | one "Reopen task" button per closed row in Completed, none on open cards | Q F |
+| TBQ-ST-05 | ST | 3 | reopen → input (placeholder), confirm-reopen, cancel in its place → cancel → again, type, confirm: one POST {taskId, expectedVersion, instruction}, "Task reopened"; Enter in the empty input confirms (no instruction); Escape closes, no request | Q F |
+| TBQ-EP-15 | EP | 3 | reopen refused 409 stale / 409 SESSIONS_STILL_RUNNING / 400: an alert line | Q F; the lead's Q3 |
+| TBQ-EP-16 | EP | 1 | settings keeps the model picker, Resume and Enable imported tasks (imported.held > 0, the lead) | Q A 4 |
+| TBQ-BVA-04 | BVA | 4 | 360 / 320 px (rendered): the Drop / Reopen confirmation's Cancel has the button's box ±1 px | Q E, F |
+
+## System: the owner's Drop and Reopen, the withdrawn writes, the guide (owner.test.mjs)
+
+Source: Q (E, F, A 2, G) and the lead's review additions of 2026-11-30 ((a) stopped, (b) serialized drops,
+(d) a late attach, (e) Fishball closing meanwhile; (c) a non-writable board is not forced by this harness; (f) hint
+texts are not asserted). Test readings: a refusal's `field` is checked when the answer names one; "an owner line"
+is an activity entry of kind `owner`; the reopen wake's instruction is on its own line when a line of the text holds
+the JSON-quoted instruction and neither the task id nor the todo instruction.
+
+| Id | Technique | Cases | Rows | Source |
+|---|---|---|---|---|
+| TBO-EP-01 / TBO-EP-11 | EP, BVA | 10 + 10 | drop / reopen with body null, an array, a string; taskId missing or a number; expectedVersion missing, 1.5, "1", MAX_SAFE_INTEGER+1, null → 400 invalid-input (field), nothing changes | Q E 1, F |
+| TBO-BVA-01 / TBO-BVA-11 | BVA | 5 + 5 | expectedVersion v−1, v+1, 0, −1, MAX_SAFE_INTEGER → 409 stale, nothing changes | Q E 1, F |
+| TBO-EP-02 / TBO-EP-12 | EP | 1 + 1 | an unknown task → 404 not-found | Q E 1, F |
+| TBO-EP-03 | EP | 2 | drop of done / dropped → 409 STATUS_TRANSITION_NOT_ALLOWED, no session_stop / release | Q E 1 |
+| TBO-EP-04 | EP | 4 | drop of todo / in_progress / blocked / awaiting_review: 200 {ok, revision, task, sessions}, dropped at version+1, "<from> → dropped" and an owner line, no active attachment | Q E 3 |
+| TBO-EP-05 | EP | 1 | a dropped parent's subtasks are unchanged | Q E 3 |
+| TBO-DT-01 | DT | 7 | unshared idle / running, both ok → stop then release (its target, non-empty reason) → released; stop refused / throws → only session_stop, failed; release refused / throws → stop then release, stopped; target unreachable → failed; the drop commits, the binding closed; one notice wake false naming id, title, session | Q E 2, E 4 (confirmed by the user); the lead's review (a) |
+| TBO-DT-02 | DT | 5 | shared with an open in_progress / blocked / awaiting_review / todo task → detached, no stop/release, the other task's binding, status, version untouched; shared with a done task only → released | Q E 2, E 4 (confirmed by the user) |
+| TBO-DT-03 | DT | 1 | four bindings → released / detached / failed / stopped in one answer, all closed, one notice naming all four | Q E 2-4; review (a) |
+| TBO-ST-02 | ST | 1 | two concurrent drops of A and B sharing S: S stopped and released exactly once, one answer released and one detached, both dropped | review (b) |
+| TBO-ST-03 | ST | 1 | a session attached while the drop's session_stop is held (fake core `hold`): listed detached and closed, or (the attach queued behind the drop) attached after the commit to the dropped task; the row logs which | review (d) |
+| TBO-ST-04 | ST | 2 | Fishball sets done / dropped while the stop is held: 409 STATUS_TRANSITION_NOT_ALLOWED with sessions, Fishball's status kept, bindings closed, a wake:false notice; or (queued behind the drop) Fishball's change applied after it; the row logs which | review (e) |
+| TBO-ST-01 | ST | 1 | a dropped task wakes neither at the drop nor at a later manager stop | Q E 4 |
+| TBO-EP-13 | EP | 4 | reopen of an open task → 409 STATUS_TRANSITION_NOT_ALLOWED | Q F |
+| TBO-DT-11 | DT | 1 | done × running: forced to in_progress (rule 1), reopen → 409 STATUS_TRANSITION_NOT_ALLOWED | Q F; the lead's Q1 |
+| TBO-BVA-12 | BVA | 5 | instruction of 501 code points, 501 emoji, a line feed, a carriage return, a number → 400 invalid-input field instruction | Q F |
+| TBO-BVA-13 | BVA | 8 | instruction none, "", blank, 1, 500 code points, 500 emoji (1000 UTF-16 units), 500 padded with spaces (trimmed), quotes and markup: 200 todo at version+1, status + owner line (with the instruction), one wake: id, JSON-quoted title, "(todo, p%)", the todo text, the instruction JSON-quoted on its own line | Q F |
+| TBO-ST-11 | ST | 1 | todo → dropped (owner) → todo (owner): version +2, both owner lines, one reopen wake | Q E, F |
+| TBO-EP-14 | EP | 1 | a done task's idle binding is kept by reopen | the lead's Q2 |
+| TBO-DT-12 | DT | 2 | a routine holding ordinary wakes (1/day used, 1 h interval): the reopen still wakes once; today.used +1 | Q F |
+| TBO-ST-12 | ST | 2 | paused by the owner's Stop → no wake, Resume → one; a question card open → no wake, closed → one | Q F (existing delivery rules) |
+| TBO-ST-13 | ST | 1 | one wake per episode: no second wake or notice naming the task | Q F |
+| TBO-EP-21 | EP | 3 | POST board (a legal change) and POST routine (a valid routine) answer non-2xx and change nothing; GET board ?tz unchanged | Q A 2 |
+| TBO-EP-31 | EP | 2 | the manager's system prompt section "fishball-taskboard" names taskboard_read, quote, id, title, drop, reopen; another session has none | Q G |
 
 ## Not covered here
 
-The Task board tab (browser half, C §4) beyond its header corner (the board list, edit, routines, sessions) and the
-page-stream frame's server side were not part of these tasks. The corner rows use DSH's Button and icon stand-ins, so
+The page-stream frame's server side, and DSH's own serialization of a quote into the sent message (a Markdown
+blockquote; DSH-owned, the harness cannot drive DSH's composer), are not covered. Native Enter / Space activation of
+a button is not simulated by the scripted page. The corner rows use DSH's Button and icon stand-ins, so
 the real Button's own styles are not measured. Routine
 pacing over real time beyond the 1 s expiry row (daily resets, interval timers) is covered at unit level only;
 the system world runs on the real clock.

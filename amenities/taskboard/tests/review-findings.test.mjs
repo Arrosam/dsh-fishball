@@ -5,7 +5,7 @@
 // system/USE-CASES.md (TBR-*).
 import assert from 'node:assert/strict'
 import { sleep } from 'fishball-test-helpers/wait'
-import { BLOCKED_REASON, CODE, FAKE_CORE, FIELD, FIXTURE, MS_PER_SECOND, ROUTE, ROUTINE, SESSION_STATE, STATUS, TARGET, TOOL, WAIT, WAKE_REASON, WAKE_TEXT } from './system/constants.mjs'
+import { BLOCKED_REASON, FAKE_CORE, FIXTURE, MS_PER_SECOND, ROUTINE, SESSION_STATE, STATUS, TARGET, TOOL, WAIT, WAKE_REASON, WAKE_TEXT } from './system/constants.mjs'
 import { row, sessionOf, setWorker, worker } from './system/cases.mjs'
 import { json, sharedWorld } from './system/world.mjs'
 
@@ -85,11 +85,8 @@ row(world, 'TBR-ST-05', 're-attach', 'a task moved back to todo with its binding
   const t = await tb.task(id)
   assert.deepEqual([t.status, t.sessions.filter((x) => x.sessionId === s).length], [STATUS.inProgress, 1])
 })
-row(world, 'TBR-EP-01', 'routine expectedVersion', 'POST routine without expectedVersion is 400 invalid-input field expectedVersion', async (tb) => {
-  const id = await tb.addOne(FIXTURE.title('no version'))
-  const r = await tb.post(ROUTE.routine, { taskId: id, routine: { maxWakesPerDay: ROUTINE.oneADay, unlimited: true } })
-  assert.deepEqual([r.status, r.json?.code, r.json?.field], [ROUTE.status.badRequest, CODE.invalidInput, FIELD.expectedVersion], r.text)
-})
+// TBR-EP-01 (POST routine's expectedVersion) was withdrawn with the routine route (the lead's requirements of
+// 2026-11-30, A 2); the route now changes nothing: owner.test.mjs TBO-EP-21.
 row(world, 'TBR-EP-02', 'wake reason', 'a woken task under 1/day: set_routine answers today {date, used, limit} and nextAt; the read view\'s wake.reason is daily-limit', async (tb) => {
   const id = await tb.addOne(FIXTURE.title('daily'))
   await tb.quiet()

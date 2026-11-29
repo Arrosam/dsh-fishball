@@ -34,6 +34,7 @@ export const CODE = Object.freeze({
   stillRunning: 'SESSIONS_STILL_RUNNING', stateUnknown: 'SESSION_STATE_UNKNOWN', notAllowed: 'STATUS_TRANSITION_NOT_ALLOWED',
   initialTodo: 'INITIAL_STATUS_MUST_BE_TODO', notManaged: 'SESSION_NOT_MANAGED', targetUnavailable: 'TARGET_UNAVAILABLE',
   targetAmbiguous: 'TARGET_AMBIGUOUS', stale: 'stale', unavailable: 'board-unavailable', invalidInput: 'invalid-input',
+  notFound: 'not-found',
 })
 /** C §2 Binding.endReason, Task.blockedReason. */
 export const END_REASON = Object.freeze({ detached: 'detached', released: 'released' })
@@ -47,9 +48,13 @@ export const WAKE_TEXT = Object.freeze({
 /** C §4 routes and HTTP answers (C §3.1 P: transition refusals and stale are 409). */
 export const ROUTE = Object.freeze({
   board: '/api/fishball-taskboard/board', routine: '/api/fishball-taskboard/routine',
+  /** Q (the lead's requirements of 2026-11-30, E/F): the owner's Drop and Reopen. */
+  drop: '/api/fishball-taskboard/drop', reopen: '/api/fishball-taskboard/reopen',
   settings: '/api/fishball-taskboard/settings', models: '/api/fishball-taskboard/models', events: '/api/fishball-taskboard/events',
   tzParam: 'tz', post: 'POST',
-  status: Object.freeze({ ok: 200, badRequest: 400, conflict: 409, unavailable: 503 }),
+  status: Object.freeze({ ok: 200, badRequest: 400, notFound: 404, conflict: 409, unavailable: 503 }),
+  /** 2xx: a route that answered success. */
+  success: (status) => status >= 200 && status < 300,
 })
 /** C §4: the board view's members beyond taskboard_read's. */
 export const BOARD_EXTRA_KEYS = Object.freeze(['updater', 'imported'])
@@ -63,6 +68,11 @@ export const FAKE_CORE = Object.freeze({
   receipt: Object.freeze({ queued: 'queued', held: 'held', duplicate: 'duplicate' }),
   noticeSource: Object.freeze({ kind: 'fishball-notice', form: 'plugin' }),
   sessionsList: 'sessions_list', unknownTarget: 'unknown-target', disconnected: 'disconnected',
+  /** C §4 Drop: the per-target bridge operations the host calls, in this order, and the fake's answers (test data). */
+  sessionStop: 'session_stop', sessionRelease: 'session_release',
+  sessionOps: Object.freeze(['session_stop', 'session_release']),
+  opAnswer: Object.freeze({ ok: 'ok', refuse: 'refuse', throw: 'throw', hold: 'hold' }),
+  opRefused: 'fbtest-op-refused', opThrown: 'fbtest bridge threw on ',
   targetsVersion: 1, turnFinished: 'turn-finished', outcome: Object.freeze({ completed: 'completed', stopped: 'stopped' }),
   workPurpose: 'work', askOpen: 'open', textBlock: 'text', topic: 'fishball-taskboard',
   targetState: Object.freeze({ connected: 'connected', failed: 'failed' }),
@@ -177,5 +187,37 @@ export const UPDATER_FIXTURE = Object.freeze({
   blank: '   ', fence: '```json\n', fenceEnd: '\n```', around: 'fbtest here is the patch: ', extraKey: 'fbtestExtra',
   halfProgress: 50.5, stringProgress: '50',
 })
+/**
+ * Q (the lead's requirements of 2026-11-30): the owner's Drop (E) and Reopen (F), and Fishball's guide (G).
+ * - Drop's per-binding outcomes; the activity's owner kind and status line;
+ * - Reopen's instruction bound (Unicode code points after trimming) and the reopen wake's parts;
+ * - the guide section's name and the facts it must state.
+ */
+export const OWNER = Object.freeze({
+  outcome: Object.freeze({ released: 'released', stopped: 'stopped', detached: 'detached', failed: 'failed' }),
+  ownerKind: 'owner',
+  statusLine: (from, to) => from + ' → ' + to,
+  sessionKeys: Object.freeze(['bindingId', 'outcome', 'sessionId', 'targetId']),
+  instructionMax: 500,
+  field: Object.freeze({ taskId: 'taskId', expectedVersion: 'expectedVersion', instruction: 'instruction' }),
+  wakeProgress: (progress) => '(todo, ' + progress + '%)',
+  guideSection: 'fishball-taskboard',
+  guide: Object.freeze([
+    ['names taskboard_read', /taskboard_read/],
+    ['speaks of quotes', /quot/i],
+    ['names the id', /\bid\b/],
+    ['names the title', /\btitle\b/i],
+    ['speaks of dropping', /drop/i],
+    ['speaks of reopening', /reopen/i],
+  ]),
+  /** Test data: an emoji is one code point and two UTF-16 units. */
+  emoji: '🐟',
+  instruction: (label) => 'fbtest continue ' + label + ' ' + unique(),
+  hostileInstruction: 'fbtest say "hi" to <b>them</b> \\ now',
+  lineBreaks: Object.freeze([['\n', 'a line feed'], ['\r', 'a carriage return']]),
+})
+/** Code points of a string (an emoji counts once). */
+export const codePoints = (s) => [...s].length
+
 /** Harness timing only; never an oracle. */
 export const WAIT = Object.freeze({ pollMs: 100, quietMs: 1500, untilMs: 20000, testMs: 240000, expiryMarginMs: 1500 })

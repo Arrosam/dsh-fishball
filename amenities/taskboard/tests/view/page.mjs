@@ -27,12 +27,22 @@ import { BOUND, FIXTURE, HARNESS, HOOK, PAGE_STREAM, RIGHT_SIDEBAR, TASKBOARD } 
 
 // ------------------------------------------------------------------------------- board data (C §3, §4)
 
-/** One TaskView (C §3) with no session, routine or activity (test data). */
-export function task(n, { title = FIXTURE.title(n), status = 'todo' } = {}) {
+/**
+ * One TaskView (C §3; test data): no session, routine or activity unless given. `parent` is the n of
+ * the parent task; `routine` the routine's gates (a full Routine view is filled in); `wake` the host's
+ * wake view (default the state "due" for a waking status, else the status itself).
+ */
+export function task(n, { title = FIXTURE.title(n), status = 'todo', progress = 0, version = 1, parent = null, sessions = [], routine, wake } = {}) {
+  const waking = status === 'todo' || status === 'in_progress'
   return {
-    id: FIXTURE.id(n), parentId: null, title, note: '', status, progress: 0, version: 1, createdAt: 1, updatedAt: 1,
-    sessions: [], wake: { state: status, reason: status }, activity: [],
+    id: FIXTURE.id(n), parentId: parent === null ? null : FIXTURE.id(parent), title, note: '', status, progress, version, createdAt: n, updatedAt: n,
+    sessions, wake: wake ?? (waking ? { state: FIXTURE.wakeDue, reason: FIXTURE.wakeDue } : { state: status, reason: status }), activity: [],
+    ...(routine === undefined ? {} : { routine: { maxWakesPerDay: null, minIntervalSeconds: null, durationSeconds: null, startAt: 1, expiresAt: null, period: 1, today: { date: FIXTURE.today, used: 0, limit: routine.maxWakesPerDay ?? null }, ...routine } }),
   }
+}
+/** One attached session of a TaskView (C §3 TaskView.sessions; test data). */
+export function session(sessionId, { state = 'idle', shared = false, title = FIXTURE.sessionTitle(sessionId) } = {}) {
+  return { bindingId: 'b-' + sessionId, targetId: FIXTURE.targetId, endpointEpoch: FIXTURE.epoch, sessionId, title, state, shared }
 }
 /** The board view (C §4: taskboard_read's value plus updater and imported). */
 export function board(tasks) {
@@ -58,9 +68,26 @@ function tabInfo(React) {
   return () => React.useSyncExternalStore(() => () => {}, () => info)
 }
 
-/** The tab mounted in the manager's session on a scripted page with the page-stream stand-in. */
-export async function boardTab(t) {
-  const w = createWorld({ clients: [{ id: TASKBOARD.moduleId, file: exportPath(TASKBOARD.package, TASKBOARD.clientExport) }] })
+/**
+ * A recording stand-in for DSH's session-scoped `inputActions` (dsh-client-ui-conversation
+ * contract/input.ts InputActions): `insertQuote(text, summary?)` is recorded and answers `answer`
+ * (true: the composer accepted it). Only the member the tab may use is real.
+ */
+export function quoteSpy(answer = true) {
+  const spy = { calls: [], answer }
+  spy.actions = Object.freeze({ insertQuote(text, summary) { spy.calls.push(summary === undefined ? { text } : { text, summary: structuredClone(summary) }); return spy.answer } })
+  return spy
+}
+
+/**
+ * The tab mounted on a scripted page with the page-stream stand-in, in the manager's session (or
+ * `sessionId`), with DSH's `inputActions` owner prop (`quotes`: a quoteSpy, or null for none) and the
+ * UI language `lang`. `tab.answer(path, fn)` answers the tab's requests to `path` (recorded in
+ * `tab.fetches()`); unanswered routes are 404.
+ */
+export async function boardTab(t, { sessionId = FIXTURE.manager, quotes = quoteSpy(), lang = 'en' } = {}) {
+  const w = createWorld({ lang, clients: [{ id: TASKBOARD.moduleId, file: exportPath(TASKBOARD.package, TASKBOARD.clientExport) }] })
+  const answers = new Map([[TASKBOARD.models, () => ({ status: HARNESS.ok, json: { ok: true, models: FIXTURE.models } })]])
   const subscribers = []
   Object.assign(w.services, {
     [RIGHT_SIDEBAR.controller]: { openTab() {}, openResource() {} },
@@ -68,11 +95,12 @@ export async function boardTab(t) {
     [PAGE_STREAM.client]: { subscribe(topic, sink) { const s = { topic, sink }; subscribers.push(s); return () => { s.gone = true } } },
   })
   w.provided.push(RIGHT_SIDEBAR.controller, RIGHT_SIDEBAR.tabs, PAGE_STREAM.client)
-  w.fetchOther = (call) => (call.path === TASKBOARD.models ? { status: HARNESS.ok, json: { ok: true, models: FIXTURE.models } } : { status: HARNESS.notFound, text: '' })
+  w.fetchOther = (call) => (answers.get(call.path) ?? (() => ({ status: HARNESS.notFound, text: '' })))(call)
   const page = await loadPage(t, w)
   const body = w.entries(TASKBOARD.bodySlot).find((e) => e.options.key === TASKBOARD.moduleId)
   if (!body) throw new Error(TASKBOARD.moduleId + ' registered no ' + TASKBOARD.bodySlot + ' body')
-  await page.mount(FIXTURE.mountKey, () => w.renderEntry(body, { useTabInfo: tabInfo(w.React), sessionId: FIXTURE.manager }))
+  const owner = { useTabInfo: tabInfo(w.React), sessionId, ...(quotes ? { inputActions: quotes.actions } : {}) }
+  await page.mount(FIXTURE.mountKey, () => w.renderEntry(body, owner))
   const tree = () => w.shim.treeOf(FIXTURE.mountKey)
   const all = () => findAll(tree(), () => true)
   const tab = {
@@ -100,6 +128,51 @@ export async function boardTab(t) {
     },
     /** Pointer over a node (its onMouseEnter, as the Tooltip stand-in listens). */
     async hover(node) { node.props.onMouseEnter?.({ currentTarget: node, target: node }); await page.settled() },
+    /** A key pressed in a focused node (its onKeyDown, then onKeyUp; a key event with `key`). */
+    async key(node, key) {
+      if (!node) throw new Error('no node for key ' + key)
+      const event = { key, code: key, preventDefault() {}, stopPropagation() {}, currentTarget: node, target: node, nativeEvent: { isComposing: false } }
+      node.props.onKeyDown?.(event)
+      node.props.onKeyUp?.(event)
+      await page.settled()
+    },
+    /**
+     * A key pressed with focus in `node`, bubbling as in the DOM: onKeyDown of `node`, then of each
+     * ancestor up to the tab's root, until a handler calls stopPropagation.
+     */
+    async keyBubbling(node, key) {
+      if (!node) throw new Error('no node for key ' + key)
+      const parents = new Map(tab.walk().map(({ node: n, parent }) => [n, parent]))
+      let stopped = false
+      const event = { key, code: key, preventDefault() {}, stopPropagation() { stopped = true }, target: node, nativeEvent: { isComposing: false } }
+      for (let at = node; at && !stopped; at = parents.get(at)) at.props.onKeyDown?.({ ...event, currentTarget: at })
+      await page.settled()
+    },
+    /** Typing `value` into an input (its onChange / onInput with the new value). */
+    async type(node, value) {
+      if (!node) throw new Error('no input to type into')
+      const target = { value }
+      node.props.onChange?.({ target, currentTarget: target })
+      node.props.onInput?.({ target, currentTarget: target })
+      await page.settled()
+    },
+    quotes,
+    answer(path, fn) { answers.set(path, fn) },
+    fetches: () => w.fetches,
+    /** Text-bearing `role` nodes (status / alert lines). */
+    lines: (role) => findAll(tree(), (n) => n.props?.role === role && textOf(n).trim() !== '').map((n) => textOf(n).trim()),
+    /** The child-index path of `node` from the tab's root (its slot in the tree). */
+    pathOf(node) {
+      const find = (nodes, at) => {
+        for (let i = 0; i < nodes.length; i += 1) {
+          const n = nodes[i]
+          if (n === node) return [...at, i]
+          if (typeof n !== 'string') { const p = find(n.children ?? [], [...at, i]); if (p) return p }
+        }
+        return null
+      }
+      return find(tree(), [])
+    },
   }
   return tab
 }

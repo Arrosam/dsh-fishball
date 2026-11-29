@@ -1,9 +1,10 @@
 /**
  * The Task board tab's header corner (TBV-*; tests/USE-CASES.md "View: the header corner"), from the
  * user's requirements U1–U7 of 2026-11-29 and C §4 alone. page.mjs says how the tab is drawn and measured.
- * Techniques: UC (the gear, the detail's back), EP (forbidden controls, settings content), ST (board →
- * settings → board, board → detail → board, board → edit), BVA (tab widths 360 / 320 px), DT (pseudo
- * state × theme for U7).
+ * Techniques: UC (the gear), EP (forbidden controls, settings content), ST (board → settings → board),
+ * BVA (tab widths 360 / 320 px), DT (pseudo state × theme for U7).
+ * The task detail and Edit rows (TBV-UC-02, TBV-ST-02, TBV-BVA-02) were withdrawn with those screens (the
+ * lead's requirements of 2026-11-30, A 1 and A 4: the board is read-only and a task never opens).
  */
 import assert from 'node:assert/strict'
 import path from 'node:path'
@@ -34,10 +35,6 @@ const gear = (tab) => tab.action(HOOK.settingsAction)
 const back = (tab) => tab.action(HOOK.backAction)
 const settingsScreen = (tab) => tab.byAttr(HOOK.settingsScreen)[0]
 const openSettings = async (tab) => { await tab.press(gear(tab)[0], 'settings gear'); assert.ok(settingsScreen(tab), 'precondition: the settings screen opened') }
-const openDetail = async (tab) => {
-  await tab.press(tab.byAttr(HOOK.title)[0], '[' + HOOK.title + ']')
-  assert.equal(tab.byAttr(HOOK.summary).length, 0, 'precondition: the detail replaced the board screen')
-}
 
 /** U1/U2: one icon-only button: aria-label `label`, svg content, no visible text; its tooltip on hover reads `label`. */
 async function assertIconOnly(tab, nodes, label, what) {
@@ -59,9 +56,9 @@ function headerOf(tab, node) {
   for (let at = parents.get(node); at; at = parents.get(at)) if (tab.walk().some(({ node: n }) => n.tag === HOOK.heading && contains(at, n))) return at
   return null
 }
-/** Back on the board: view mode, the summary and the gear drawn, no settings screen. */
+/** Back on the board: the tab's root, the summary and the gear drawn, no settings screen (there is no edit mode any more, A 1). */
 function assertBoard(tab, why) {
-  assert.equal(tab.mode(), HOOK.mode.view, why + ': mode')
+  assert.ok(tab.root(), why + ': the tab root is drawn')
   assert.equal(tab.byAttr(HOOK.summary).length, 1, why + ': the board summary is drawn')
   assert.equal(settingsScreen(tab), undefined, why + ': the settings screen is gone')
   assert.equal(gear(tab).length, 1, why + ': the gear is back')
@@ -116,26 +113,7 @@ export function registerCornerCases() {
     assert.ok(!tab.text().includes(COPY.judge), 'settings mentions "' + COPY.judge + '"')
   })
 
-  // ------------------------------------------------------------------ U4: a task's detail
-  caseTest('TBV-UC-02', 'detail back', 'pressing a task title opens its detail, whose one back control is the icon-only "Back to task board"; pressing it returns to the board', async (c) => {
-    const tab = await onBoard(c)
-    await openDetail(tab)
-    await assertIconOnly(tab, back(tab), COPY.back, 'the detail back button')
-    assert.deepEqual(backControls(tab).map((b) => b.props[HOOK.ariaLabel] ?? textOf(b)), [COPY.back], 'the detail has more than one back control')
-    await tab.press(back(tab)[0], 'back button')
-    assertBoard(tab, 'after Back')
-  })
-
-  // ------------------------------------------------------------------ U5: editing
-  caseTest('TBV-ST-02', 'board → edit', 'after pressing [data-fishball-action=edit] the tab is in edit mode and offers no gear', async (c) => {
-    const tab = await onBoard(c)
-    await tab.press(tab.action(HOOK.editAction)[0], 'Edit')
-    assert.equal(tab.mode(), HOOK.mode.edit, 'mode after Edit')
-    assert.equal(gear(tab).length, 0, 'the gear is offered while editing')
-    assert.equal(tab.buttons().filter((b) => b.props[HOOK.ariaLabel] === COPY.settings).length, 0, 'a "' + COPY.settings + '" control while editing')
-  })
-
-  // ------------------------------------------------------------------ U3, U4: the same spot (rendered)
+  // ------------------------------------------------------------------ U3: the same spot (rendered)
   /** U3's corner clauses for one probe; the list of those broken. */
   function cornerViolations(p, what) {
     const out = []
@@ -162,14 +140,6 @@ export function registerCornerCases() {
       const b = await probe(tab, width, HOOK.backAction, shoot && evidence(HARNESS.evidence.settings))
       assert.ok(!g.missing && !b.missing, 'not drawn: ' + show([g, b]))
       assert.deepEqual([...cornerViolations(g, 'gear'), ...cornerViolations(b, 'settings back'), ...sameBox(b.control, g.control)], [], 'gear ' + show(g.control) + ' back ' + show(b.control))
-    })
-    tr('TBV-BVA-02', width + ' px', `at a ${width} px tab a task detail's back button (a long title) has the gear's box (±${BOUND.samePx} px) in the same corner`, async (c) => {
-      const tab = await onBoard(c, { title: FIXTURE.longTitle })
-      const g = await probe(tab, width, HOOK.settingsAction)
-      await openDetail(tab)
-      const b = await probe(tab, width, HOOK.backAction)
-      assert.ok(!g.missing && !b.missing, 'not drawn: ' + show([g, b]))
-      assert.deepEqual([...cornerViolations(b, 'detail back'), ...sameBox(b.control, g.control)], [], 'gear ' + show(g.control) + ' back ' + show(b.control))
     })
   }
 
