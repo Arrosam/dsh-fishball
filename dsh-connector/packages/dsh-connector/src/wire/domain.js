@@ -28,9 +28,10 @@ import { rootSessionOf, storedRootOf, titleOf } from '../session-info.js'
 import { DOMAIN } from './constants.js'
 import { LOG } from '../domain/constants.js'
 import { RefusalError, diagnosticOf } from '../errors.js'
-import { validateValue } from '../schema-value/index.js'
+import { argumentsRefusal } from '../schema-value/refusal.js'
 import { payloadRefusal } from '../mcp/tools/payload-rules.js'
 import { startManaged } from '../mcp/tools/start.js'
+import { EMPTY_ARRAYS } from '../mcp/tools/constants.js'
 
 /** The port's role words → K1 READ_ROLE: only the connector's own sender is renamed. */
 const ROLE_OF = Object.freeze({ [SESSION_INFO.roles.fishball]: READ_ROLE.principal })
@@ -40,7 +41,7 @@ function neutral(message) {
   return { ...message, role, author: message.author === message.role ? role : message.author }
 }
 
-const refused = (code) => Object.freeze({ ok: false, code })
+const refused = (code, message) => Object.freeze(message === undefined ? { ok: false, code } : { ok: false, code, message })
 
 /** session_start's K1 input schema: what `dshConnectorSessions.start` takes as `args` (frozen). */
 const START_INPUT = TOOLS.find((definition) => definition.name === TOOL.sessionStart).inputSchema
@@ -171,12 +172,12 @@ export async function createSessionDomain(ctx, { storageDomain, readLimits, read
      * `read` is `session_read`'s bounded read, neutral roles included. `start` is `session_start`
      * for a principal a plugin acts for (start.js): the same checks (K1 schema, payload rules), the
      * same start, and the plugin's `afterManaged` runs once the session is managed and before its
-     * first message (the user, 2026-11-21: Watchdog briefs a session as it is created).
+     * first message (the user, 2026-11-21: Watchdog briefs a session as it is created). A refused
+     * argument set answers `message` naming each field, as the `session_start` tool does.
      */
     async function start({ principalKey, args, afterManaged }) {
-      if (!validateValue(START_INPUT, args).ok) return refused(REFUSAL.invalidArguments)
-      const code = payloadRefusal(TOOL.sessionStart, args, now())
-      if (code !== undefined) return refused(code)
+      const argumentRefusal = argumentsRefusal(START_INPUT, args, { rule: (checked) => payloadRefusal(TOOL.sessionStart, checked, now()), invalidCode: REFUSAL.invalidArguments, emptyArrays: EMPTY_ARRAYS })
+      if (argumentRefusal !== undefined) return refused(argumentRefusal.code, argumentRefusal.message)
       try {
         return Object.freeze(await startManaged({ sessions, managed: routing.managed, logger }, args, principalKey, afterManaged))
       } catch (error) {

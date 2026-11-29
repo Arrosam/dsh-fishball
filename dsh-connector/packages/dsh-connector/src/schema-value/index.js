@@ -26,7 +26,7 @@ import { validateJsonSchemaValue } from '@deepseek-ai/dsh-tools'
  * The root label handed to DSH. Its diagnostics put this label in front of every path, so the
  * paths read `$`, `$.key`, `$.list[0]`.
  */
-const ROOT_PATH = '$'
+export const ROOT_PATH = '$'
 
 /**
  * DSH's violation texts name the failing path in one of two forms (`json-schema.js` `checkValue`,
@@ -37,14 +37,19 @@ const ROOT_PATH = '$'
  * the path. That needs a key or value shaped like DSH's own sentence. `reason` always holds DSH's
  * full text, so a log can still tell what happened.
  */
-const PATH_FORMS = Object.freeze([
-  Object.freeze(/^"(.*)" (?:must|is) /s),
-  Object.freeze(/^missing required property "(.*)"$/s),
-])
+export const PATH_FORMS = Object.freeze({
+  /** `"<path>" must …` / `"<path>" is not …`: a value at the path (undeclared keys included). */
+  atPath: Object.freeze(/^"(.*)" (?:must|is) /s),
+  /** `missing required property "<path>"`. */
+  missing: Object.freeze(/^missing required property "(.*)"$/s),
+  /** `"<path>" is not a declared property …`: a narrower `atPath` (arguments.js tells it apart). */
+  undeclared: Object.freeze(/^"(.*)" is not a declared property/s),
+})
+const PATH_ORDER = Object.freeze([PATH_FORMS.atPath, PATH_FORMS.missing])
 
 /** The path a DSH violation names. Falls back to the root if DSH ever words a violation differently. */
 function pathOf(violation) {
-  for (const form of PATH_FORMS) {
+  for (const form of PATH_ORDER) {
     const match = form.exec(violation)
     if (match) return match[1]
   }

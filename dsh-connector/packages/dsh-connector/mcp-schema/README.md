@@ -57,6 +57,14 @@ tool (R-EXT-12).
   checks (design §3.2), with V2's `LIMITS` and codes (`limit-exceeded`, …).
 - **Objects are closed:** an undeclared argument (`notifyWhenFinished` included) is
   `invalid-arguments` with `isError: true` [spec: tools § Security Considerations; TQ-12].
+- **Refusals name the fields** (the user, 2026-11-30): every `invalid-arguments` of a core tool, a
+  contributed tool and `dshConnectorSessions.start` carries `message`, one shared wording
+  (`src/schema-value/arguments.js`): `<field>: required <type> (<description>)`, `<field>: expected
+  <type>`, `<field>: not a declared argument`, or a payload rule's `<field>: expected <bound>`
+  (`sessionId: expected a non-empty string`). Nested paths read `answers[0].id`, the arguments
+  object itself `arguments`; a required `attachments` adds "pass [] if none". At most 10 problems
+  and "… and N more"; at most 500 characters (K2's refusal message bound); argument values are
+  never echoed. `session_start`'s missing or empty `folder` keeps its folder advice after them.
 - **Payloads are V2's** (contract 1.2 §4; bounds `PAYLOAD_LIMITS`), timer-free, with these V3 changes: no
   `notifyWhenFinished` / `watchId` / `watchError`; `question_answer` names the `offerId` it answers,
   like `approval_answer` (S3: authority is the live offer id and the pair, design §3.4).
@@ -584,6 +592,10 @@ is `invalid-arguments`), read DSH at call time, keep no state and send no event.
   DSH cannot read is `feature-off`, as for `session_start`.
 - `sessions_list` is unchanged: it already gives each managed session's id, title, `workspaceId`,
   `running` and `pendingInteraction`; `workspaces_list` resolves that id to a title and path.
+  `pendingInteraction` (2026-11-30) is true while the root has a forwarded approval or question
+  (plan review included) waiting in DSH, exactly the kinds DSH's row shows its warning dot for; an
+  `other` forwarded request does not count. A reader treats such a session as waiting on the owner,
+  not running, as DSH's warning beats its spinner (fishball-shared `session-running`).
 
 ## WAKE-REDUCE amendment (2026-11-21): fewer events, turn-finished carries the report
 

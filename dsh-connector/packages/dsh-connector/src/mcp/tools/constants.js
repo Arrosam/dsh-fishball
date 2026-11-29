@@ -34,6 +34,14 @@ export const ENVELOPE_KEYS = Object.freeze(['ok', 'code', 'message'])
 /** Static recovery advice: never echo the supplied path, title or a host exception. */
 export const FOLDER_ADVICE = 'Set folder to a registered workspace ID or an absolute path to an existing directory. For workspace placement, use that workspace’s ID or its registered directory, not its display name.'
 
+/**
+ * The required K1 array arguments `[]` is valid for (the schema subset has no minItems, so it cannot
+ * say so): a message's hostRefs and `inbox_ack`'s receipts (an empty ack acks nothing); their
+ * refusal line adds "pass [] if none" (the user's example, 2026-11-30). `attachment_put`'s `chunks`
+ * is not one: it needs at least one chunk, so that advice would only earn a second refusal.
+ */
+export const EMPTY_ARRAYS = Object.freeze(new Set(['attachments', 'receipts']))
+
 /** The JSON-RPC -32602 message of an unknown tool. It names no tool: the client knows which it called. */
 export const UNKNOWN_TOOL = 'Unknown tool'
 

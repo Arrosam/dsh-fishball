@@ -77,10 +77,14 @@ export interface SessionStartArgs {
   readonly reasoningEffort?: string
 }
 
-/** session_start's answer: its K1 success fields, or a K1 refusal code. */
+/**
+ * session_start's answer: its K1 success fields, or a K1 refusal code. An `invalid-arguments`
+ * refusal carries `message`, naming each missing or invalid field and what it expects, in the
+ * `session_start` tool's words; the other codes (`limit-exceeded`, …) name their bound and carry none.
+ */
 export type SessionStartResult =
   | { readonly ok: true; readonly sessionId: string; readonly managed: boolean; readonly running: boolean; readonly titleError?: string; readonly workspaceError?: string }
-  | { readonly ok: false; readonly code: string }
+  | { readonly ok: false; readonly code: string; readonly message?: string }
 
 export interface DshConnectorSessions {
   readonly apiVersion: 1

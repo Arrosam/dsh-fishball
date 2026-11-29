@@ -254,7 +254,7 @@ export function createWatchdog({ store, services, judge, config, timers = global
       if (managed) supervised = (await brief({ sessionId, purpose, scope }, principalKey)).ok === true
     }
     const started = await sessions.start({ principalKey, args: startArgs, afterManaged })
-    if (started.ok !== true) return Object.freeze({ ok: false, code: started.code, message: TEXT.startRefused(started.code) })
+    if (started.ok !== true) return Object.freeze({ ok: false, code: started.code, message: TEXT.startRefused(started.code, started.message) })
     const { ok: _ok, ...fields } = started
     return ok({ ...fields, supervised })
   }
