@@ -5,7 +5,7 @@ decision, 2026-11-21) is quoted in [constants.mjs](<constants.mjs>): every ameni
 bundle at 1.0.0-alpha.1, the umbrella pulls them in and inserts their rows in its own patch, only a package with
 browser code carries `dsh.client`, a member installed alone uses its own patch.
 
-**Techniques.** EP per package (AM-EP-01…06, 08), DT for `dsh.client` × browser code (AM-DT-01) and the
+**Techniques.** EP per package (AM-EP-01…06, 08, 09), DT for `dsh.client` × browser code (AM-DT-01) and the
 umbrella's rows × each member's own (AM-DT-02), BVA on the pinned version (AM-BVA-01), static rows (AM-SC-01…03).
 
 **How it is observed** ([observe.mjs](<observe.mjs>)). The members and their library are this package's
@@ -28,8 +28,9 @@ the repository's root manifest, not a package: an integration row.
 | AM-EP-03 | the umbrella's patch: its row and every member's, no path row, no duplicate id |
 | AM-DT-02 | the umbrella's copy of a member's row equals the member's own |
 | AM-EP-04 | the umbrella depends on and bundles every member and fishball-shared, pinned |
-| AM-EP-05 | fishball-board and fishball-heartbeat depend on and bundle fishball-shared, pinned; fishball-taskboard (per-session rewrite) names it nowhere |
+| AM-EP-05 | every member (fishball-board, fishball-heartbeat, fishball-taskboard) depends on and bundles fishball-shared, pinned (the task-scope cutover, 2026-11-29: the taskboard uses the follower again) |
 | AM-EP-06 | the umbrella's `files` and packed files hold no member folder |
 | AM-COLLECTION | Consultant dependency pinned and bundled once; both install modes insert the same exact Consultant row |
 | AM-EP-08 | fishball-shared exports ./instance-follower and ./ui-seam |
-| AM-SC-01…03 | no member import leaves its root, none imports another member; board and heartbeat import fishball-shared/instance-follower; fishball-taskboard imports nothing of fishball-shared, and the umbrella's and its own patch disable goal-round-driver and ui-goal |
+| AM-EP-09 | neither the umbrella's patch nor any member's own patch has an entry for `goal-round-driver` or `ui-goal` (cutover.md: the plugin-owned native Goal disables are removed) |
+| AM-SC-01…03 | no member import leaves its root, none imports another member; every member, fishball-taskboard included, imports fishball-shared/instance-follower |

@@ -1,0 +1,124 @@
+/**
+ * A stand-in for fishball-core's `fishballInstance` (apiVersion 2), loaded as a DSH row of the booted
+ * world (overlay insert; its name is this file). It provides exactly the members the lead listed
+ * (2026-11-29), shaped by core's published contracts:
+ * - manager.sessionId(), manager.registerSetup(pluginId, fn): fn runs as a fiber of the manager agent's
+ *   own context (agent.ctx) with the live agent, once per agent object, when the manager agent is created
+ *   (agent/created) or when the world names it (ext.mjs coreStart);
+ * - manager.notify(input): recorded; a seen dedupeKey answers duplicate; wake: true answers queued and,
+ *   while the case's turn budget lasts, starts one real manager turn (agent.followup of a
+ *   fishball-notice message); wake: false answers held;
+ * - events.observeTurnFinished / isCurrentWorkTurn / intercept: recorded; ext.mjs coreTurnFinished
+ *   dispatches one event (observers, then the highest-priority matching registration, else "delivered
+ *   to Fishball");
+ * - bridge(pluginId, operations, {targetId, endpointEpoch}): sessions_list from the case's table; a
+ *   removed target or another epoch answers unknown-target, a target not connected disconnected;
+ * - ui.targets.list()/onChange, ui.asks.list()/onChange, ui.managerSessionId(), page.register.
+ * Its state is one global object ext.mjs reads and sets.
+ */
+import { importRuntime } from 'fishball-test-helpers/runtime'
+import { FAKE_CORE } from './constants.mjs'
+
+const { createUserMessage } = await importRuntime('dsh-llm')
+
+export const state = (globalThis[FAKE_CORE.stateKey] ??= {
+  manager: process.env[FAKE_CORE.managerEnv] || undefined,
+  setups: [], applied: new WeakMap(), notices: [], keys: new Set(), turnBudget: 0,
+  observers: new Set(), intercepts: [], dispatched: [], currentWork: true, bridgeCalls: [],
+  targets: [], sessions: {}, targetListeners: new Set(), cards: [], cardListeners: new Set(), topics: new Map(),
+})
+export const name = FAKE_CORE.row
+
+/** Runs every registered setup not yet run on this manager agent. */
+export async function runSetups(agent) {
+  if (!agent || agent.id !== state.manager) return
+  let done = state.applied.get(agent)
+  if (!done) state.applied.set(agent, done = new Set())
+  for (const setup of state.setups) {
+    if (done.has(setup)) continue
+    done.add(setup)
+    const fiber = agent.ctx.plugin({ name: 'fbtest-setup-' + setup.pluginId, apply: (scope) => setup.fn(scope, agent) })
+    setup.fibers.add(fiber)
+    await fiber
+  }
+}
+
+function targetView(t) {
+  const connected = t.state === FAKE_CORE.targetState.connected
+  const running = (state.sessions[t.targetId] ?? []).filter((s) => s.running).map((s) => ({ sessionId: s.sessionId, title: s.title }))
+  return { targetId: t.targetId, endpointEpoch: t.endpointEpoch, serverName: t.name, name: t.name, kind: 'remote', state: t.state, runningSessions: connected ? running : null }
+}
+export const targetsSnapshot = () => ({ version: FAKE_CORE.targetsVersion, targets: state.targets.map(targetView) })
+export function targetsChanged() { const snap = targetsSnapshot(); for (const fn of [...state.targetListeners]) fn(snap) }
+export function cardsChanged() { for (const fn of [...state.cardListeners]) fn(state.cards) }
+
+export function apply(ctx) {
+  // ext.mjs reaches these through the shared state (the row and the extension may be two module instances).
+  state.api = { runSetups, targetsChanged, cardsChanged, agents: () => ctx.get('agents') }
+  ctx.on('agent/created', ({ agent }) => runSetups(agent))
+  const manager = Object.freeze({
+    sessionId: () => state.manager,
+    registerSetup(pluginId, fn) {
+      const setup = { pluginId, fn, fibers: new Set() }
+      state.setups.push(setup)
+      const live = state.manager ? ctx.get('agents')?.get(state.manager) : undefined
+      if (live) void runSetups(live)
+      return () => {
+        state.setups = state.setups.filter((s) => s !== setup)
+        for (const fiber of setup.fibers) fiber.dispose()
+        setup.fibers.clear()
+      }
+    },
+    async notify(input) {
+      const copy = JSON.parse(JSON.stringify(input))
+      // A refusing core (the case's switch): recorded, not accepted, the key not remembered.
+      if (state.refuse) { state.notices.push({ ...copy, at: Date.now(), receipt: FAKE_CORE.refused }); throw Object.assign(new Error(FAKE_CORE.refused), { code: FAKE_CORE.refused }) }
+      if (state.keys.has(copy.dedupeKey)) { state.notices.push({ ...copy, at: Date.now(), receipt: FAKE_CORE.receipt.duplicate }); return { status: FAKE_CORE.receipt.duplicate } }
+      state.keys.add(copy.dedupeKey)
+      const receipt = copy.wake ? FAKE_CORE.receipt.queued : FAKE_CORE.receipt.held
+      const agent = state.manager ? ctx.get('agents')?.get(state.manager) : undefined
+      const started = Boolean(copy.wake && agent && state.turnBudget > 0)
+      state.notices.push({ ...copy, at: Date.now(), receipt, startedTurn: started })
+      if (started) {
+        state.turnBudget -= 1
+        await agent.followup(createUserMessage({ content: [{ type: FAKE_CORE.textBlock, text: copy.text }], source: { ...FAKE_CORE.noticeSource, pluginId: copy.pluginId } }))
+      }
+      return { status: receipt }
+    },
+  })
+  const events = Object.freeze({
+    observeTurnFinished(fn) { state.observers.add(fn); return () => state.observers.delete(fn) },
+    async isCurrentWorkTurn() { return state.currentWork },
+    intercept(registration, handler) {
+      const entry = { ...registration, handler, order: state.intercepts.length, live: true }
+      state.intercepts.push(entry)
+      return () => { entry.live = false }
+    },
+  })
+  function bridge(pluginId, operations, target) {
+    const find = () => state.targets.find((t) => t.targetId === target?.targetId && (target.endpointEpoch === undefined || t.endpointEpoch === target.endpointEpoch))
+    return Object.freeze({
+      supports: (op) => operations.includes(op) && find() !== undefined,
+      async call(op, args) {
+        state.bridgeCalls.push({ pluginId, op, target, at: Date.now() })
+        const t = find()
+        if (!t) return { ok: false, code: FAKE_CORE.unknownTarget }
+        if (t.state !== FAKE_CORE.targetState.connected) return { ok: false, code: FAKE_CORE.disconnected }
+        if (op !== FAKE_CORE.sessionsList) return { ok: false, code: FAKE_CORE.unknownTarget }
+        return { ok: true, sessions: (state.sessions[t.targetId] ?? []).map((s) => ({ ...s })) }
+      },
+    })
+  }
+  ctx.provide(FAKE_CORE.service, Object.freeze({
+    apiVersion: FAKE_CORE.apiVersion,
+    manager, events, bridge,
+    page: Object.freeze({
+      register(topic, provider) { state.topics.set(topic, provider); return () => { if (state.topics.get(topic) === provider) state.topics.delete(topic) } },
+    }),
+    ui: Object.freeze({
+      managerSessionId: () => state.manager,
+      targets: Object.freeze({ list: targetsSnapshot, onChange(fn) { state.targetListeners.add(fn); return () => state.targetListeners.delete(fn) } }),
+      asks: Object.freeze({ list: () => state.cards, onChange(fn) { state.cardListeners.add(fn); return () => state.cardListeners.delete(fn) } }),
+    }),
+  }))
+}

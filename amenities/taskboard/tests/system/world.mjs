@@ -1,0 +1,157 @@
+/**
+ * The booted DSH worlds of the fishball-taskboard system rows: a real standalone DSH web profile
+ * (fishball-test-helpers/dsh-world) with this package installed as DSH installs it, the scripted model
+ * as DSH's default model, the world ops of ./ext.mjs and, unless `core: false`, the fake Fishball core
+ * of ./fake-core.mjs. One world per test file (`sharedWorld`); its manager is one real DSH session the
+ * fake core names, so the board's tools run in that agent's own scope.
+ * Waits are harness timing only; an oracle never depends on them.
+ */
+import assert from 'node:assert/strict'
+import path from 'node:path'
+import { after } from 'node:test'
+import { bootWorld, newHome, removeHome } from 'fishball-test-helpers/dsh-world'
+import { sleep, until } from 'fishball-test-helpers/wait'
+import { FAKE_CORE, POST_MEMO_KEYS, POST_TASK_KEYS, ROUTE, STATUS, SUBJECT, TARGET, TOOL, WAIT } from './constants.mjs'
+
+const EXTENSION = path.join(import.meta.dirname, 'ext.mjs')
+const FAKE_CORE_FILE = path.join(import.meta.dirname, 'fake-core.mjs')
+export const json = (value) => JSON.stringify(value)
+export const pick = (value, keys) => Object.fromEntries(keys.filter((k) => Object.hasOwn(value ?? {}, k)).map((k) => [k, value[k]]))
+const CLOSED = Object.freeze([STATUS.done, STATUS.dropped])
+/** Diagnostics only: which log lines a failure message carries. */
+const LOG = Object.freeze({ info: 'info', tail: 8, chars: 400 })
+
+/** bootWorld options: this package (or `packages`), the extension, the fake core unless `core: false`. */
+export function worldOptions({ core = true, packages = [SUBJECT.dir], env = {} } = {}) {
+  return { packages, extension: EXTENSION, env, overlay: core ? [{ insert: [{ id: FAKE_CORE.row, name: FAKE_CORE_FILE }] }] : [] }
+}
+
+/** One world per test file, booted on first use; `after` stops it and removes its home. */
+export function sharedWorld(label, options = {}) {
+  let world
+  let home
+  after(async () => { await world?.then((t) => t.w.stop()).catch(() => {}); removeHome(home, label) })
+  return () => (world ??= (async () => {
+    home = newHome(label)
+    const tb = new Taskboard(await bootWorld(home, worldOptions(options)))
+    if (options.core !== false) await tb.startManager()
+    return tb
+  })())
+}
+
+/** A connected target of the fake core (test data). */
+export const connected = (t) => ({ ...t, state: FAKE_CORE.targetState.connected })
+export const failed = (t) => ({ ...t, state: FAKE_CORE.targetState.failed })
+
+export class Taskboard {
+  constructor(w) { this.w = w }
+  call(op, args) { return this.w.call(op, args) }
+
+  // ---- the manager and other sessions
+  async session() { return (await this.w.call('create')).sessionId }
+  async startManager(sessionId) {
+    this.manager = sessionId ?? await this.session()
+    await this.w.call('coreStart', { sessionId: this.manager })
+    await this.reset()
+  }
+  /** Per case: target a connected (b absent), no question card, no notice-started turns, current-work true. */
+  async reset() {
+    await this.call('coreTargets', { targets: [connected(TARGET.a)] })
+    await this.call('coreCards', { cards: [] })
+    await this.call('coreBudget', { turns: 0 })
+    await this.call('coreCurrentWork', { value: true })
+    await this.call('coreRefuse', { value: false })
+  }
+  /** The remote sessions target `t` lists (`[{sessionId, title, running}]`). */
+  sessions(t, sessions) { return this.call('coreSessions', { targetId: t.targetId, sessions }) }
+
+  // ---- tools in an agent's own scope (C §3: the tools never throw)
+  async tool(name, args, sessionId = this.manager) {
+    const out = await this.w.call('tool', { sessionId, name, args })
+    assert.ok(!out.missing, name + ' is not visible in the manager scope')
+    assert.ok(!out.threw, name + ' threw instead of returning a refusal: ' + json(out.threw))
+    return out.value
+  }
+  async ok(name, args) {
+    const value = await this.tool(name, args)
+    if (value?.ok !== true) assert.fail(name + ' succeeds: ' + json(value) + '\nrow log: ' + json(await this.rowProblems()))
+    return value
+  }
+  /** Diagnostics only: the package row's latest warn/error log lines and DSH's hmr lines naming it. */
+  async rowProblems() {
+    const lines = await this.w.call('logs', {})
+    return lines.filter((l) => (l.name === SUBJECT.name && l.type !== LOG.info) || (l.text ?? '').includes(SUBJECT.name + ' (')).slice(-LOG.tail).map((l) => l.name + ' ' + l.type + ': ' + String(l.text).slice(0, LOG.chars))
+  }
+  async addOne(title, extra = {}) { return (await this.ok(TOOL.add, { tasks: [{ title, ...extra }] })).created[0].id }
+  async read(taskIds) { return this.ok(TOOL.read, taskIds === undefined ? {} : { taskIds }) }
+  async task(id) { return (await this.read([id])).tasks.find((t) => t.id === id) }
+  async attach(taskId, sessionId, target) { return this.ok(TOOL.attach, { taskId, sessionId, ...(target === undefined ? {} : { target }) }) }
+  /** Waits until the task matches `predicate` (harness timing); answers it. */
+  async taskWhen(id, predicate, label) {
+    let last
+    const ok = await until(async () => { last = await this.task(id); return predicate(last) }, WAIT.untilMs, WAIT.pollMs)
+    assert.ok(ok, (label ?? 'the task reached the expected state') + ': ' + json(last))
+    return last
+  }
+
+  // ---- manager turns and notices
+  /** One owner turn on the manager (the scripted model answers plain text), then quiet. */
+  async ownerTurn() { await this.w.call('turn', { sessionId: this.manager }); await this.quiet() }
+  /**
+   * The owner's Stop of a running manager turn: a turn whose first model request is held (the base op
+   * startTurn holdAt 1), then the base op stopTurn (DSH's user cancel reason; it lets the held request go).
+   */
+  async ownerStop() {
+    await this.w.call('startTurn', { sessionId: this.manager, holdAt: 1 })
+    assert.ok(await until(() => this.w.call('held', { sessionId: this.manager }), WAIT.untilMs, WAIT.pollMs), 'precondition: the manager turn is running')
+    await this.w.call('stopTurn', { sessionId: this.manager })
+    await this.quiet()
+  }
+  noticeMark() { return this.call('coreNoticeCount') }
+  notices(from = 0) { return this.call('coreNotices', { from }) }
+  /** The notices from `from` whose text names `taskId`. */
+  async noticesOf(taskId, from = 0) { return (await this.notices(from)).filter((n) => String(n.text).includes(taskId)) }
+  /** Waits until the manager is idle and the notice count stays still for WAIT.quietMs. */
+  async quiet() {
+    let last = null
+    let since = Date.now()
+    const done = await until(async () => {
+      const [status, count, calls] = await Promise.all([this.call('status', { sessionId: this.manager }), this.noticeMark(), this.call('updaterCallCount')])
+      const now = json([status, count, calls])
+      if (now !== last) { last = now; since = Date.now(); return false }
+      return status.status === 'idle' && status.turn === 0 && Date.now() - since >= WAIT.quietMs
+    }, WAIT.untilMs * 3, WAIT.pollMs)
+    assert.ok(done, 'the manager settled: ' + last)
+  }
+
+  // ---- routes (owner)
+  get(route) { return this.w.request(route) }
+  post(route, body) { return this.w.request(route, { method: ROUTE.post, body }) }
+  async board(query = '') {
+    const r = await this.get(ROUTE.board + query)
+    assert.equal(r.status, ROUTE.status.ok, 'GET board: ' + r.text)
+    return r.json
+  }
+  /** The owner's whole-board save of edit(current board as a POST body). */
+  async save(edit = (b) => b) {
+    const before = await this.board()
+    const body = edit({ baseRevision: before.revision, tasks: before.tasks.map((t) => pick(t, POST_TASK_KEYS)), memos: before.memos.map((m) => pick(m, POST_MEMO_KEYS)) })
+    return { before, response: await this.post(ROUTE.board, body) }
+  }
+
+  /**
+   * After a case: closes what it left open so later evaluations see only their own tasks (detach every
+   * active binding, then drop every open task), resumes a pause, and restores the fake core. Harness only.
+   */
+  async retire() {
+    await this.reset()
+    await this.post(ROUTE.settings, { resume: true }).catch(() => {})
+    const board = await this.read().catch(() => ({ tasks: [] }))
+    for (const t of board.tasks) {
+      for (const s of t.sessions ?? []) await this.tool(TOOL.detach, { taskId: t.id, bindingId: s.bindingId }).catch(() => {})
+      if (!CLOSED.includes(t.status)) await this.tool(TOOL.update, { id: t.id, status: STATUS.dropped }).catch(() => {})
+    }
+    await sleep(WAIT.pollMs)
+    await this.quiet().catch(() => {})
+  }
+}

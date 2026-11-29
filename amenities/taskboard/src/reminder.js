@@ -1,3 +1,7 @@
+/**
+ * The compaction reminder (contract §1): Fishball's memos once, on its first model request after a
+ * successful compaction, so its own notes survive the context cut.
+ */
 import { HOST, LOG, MEMO_CONTEXT, NAMESPACE } from './constants.js'
 import { codePoints, unfinishedCount } from './board.js'
 
@@ -47,7 +51,7 @@ export function registerReminder(agentCtx, live, store) {
     text: ({ signal }) => {
       if (pending === undefined || !signal || signal.aborted) return MEMO_CONTEXT.absent
       let board
-      try { board = store.row(live.session.id).board }
+      try { board = store.read() }
       catch {
         // Quarantined board storage must not prevent the session's model request.
         if (warned !== pending) {

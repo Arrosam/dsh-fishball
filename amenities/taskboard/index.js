@@ -1,122 +1,174 @@
 /**
- * fishball-taskboard's row (docs/plugins/fishball-taskboard.md): a task board and memo pad for every
- * DSH session, and the turn-end judge that keeps one session working through its own board
- * (docs/proposals/general-taskboard/). It works in any DSH and needs no Fishball:
- * - one board per session (store.js), with the tools, guide, compaction memo restore and the
- *   /goal stand-in in every agent's own scope;
- * - the UI's routes, per session (routes.js);
- * - the turn-end judge and continuation (automation.js), only while both launch gates hold
- *   (takeover.js); otherwise the board is manual only;
- * - Fishball, when present, is looked up (never injected): its manager's board is on core's page
- *   stream, and its open question cards count as waiting on the human.
+ * fishball-taskboard's row (docs/plugins/fishball-taskboard.md): Fishball's own task board, with
+ * managed sessions attached to tasks, host-enforced statuses, per-task wakes, routines and a scoped
+ * auto-update (the approved task-scope proposal, docs/proposals/task-scopes/). It replaces the
+ * general per-session board, its turn-end judge and its /goal takeover.
+ * - The store and the owner's routes exist with the row; the routes answer 503 without core.
+ * - While a compatible `fishballInstance` is bound (fishball-shared's instance follower): the
+ *   manager-only tools, guide and memo reminder (X2 `registerSetup`), the page-stream topic, the
+ *   session observer, the returns interceptor and observer, and the wake scheduler.
  * Its browser half is client.js.
  */
 import { defineDomain } from '@deepseek-ai/dsh-storage-domain'
-import { FENCE_CONTEXT, HOST, NAMESPACE } from './src/constants.js'
+import { followInstance, reportCoreMissing } from 'fishball-shared/instance-follower'
+import { END_REASON, HOST, LOG, NAMESPACE, PAUSE_REASON, SCHEDULE, CODE, TEXT } from './src/constants.js'
 import { openStore } from './src/store.js'
+import { cutover } from './src/migration.js'
+import { createModelPort } from './src/model.js'
+import { createSessions } from './src/sessions.js'
+import { createScheduler } from './src/scheduler.js'
+import { createService, newId } from './src/service.js'
 import { createTools } from './src/tools.js'
-import { boardView, registerRoutes } from './src/routes.js'
-import { registerReminder } from './src/reminder.js'
+import { createReturns } from './src/updater.js'
+import { registerRoutes } from './src/routes.js'
 import { registerGuide } from './src/guide.js'
-import { createJudgeModel } from './src/judge-model.js'
-import { createAutomation } from './src/automation.js'
-import { MISSING, loopVersion, nativeRows, shadowGoal } from './src/takeover.js'
-import { awaitPendingReviews, importGoal, importLegacy } from './src/migration.js'
+import { registerReminder } from './src/reminder.js'
+import { activeBindings, closeBindings, zoneOf } from './src/tasks.js'
 
 export const name = NAMESPACE
-// `storage` + `storageDomain` for the boards, `connection` for the routes, `agents` for the
-// per-session scopes. Everything else (llm, loader, sessionQuery, goals, fishballInstance) is
-// looked up, so the board itself runs in any composition.
-export const inject = ['storage', 'storageDomain', 'connection', 'agents']
+// `storage` + `storageDomain` for the board, `connection` for the routes; `fishballInstance` and
+// `llm` are looked up, never injected, so the row loads without core (R-FB-06).
+export const inject = ['storage', 'storageDomain', 'connection']
 
 export async function apply(ctx) {
   const now = Date.now
+  const logger = ctx.logger(NAMESPACE)
   const store = await openStore(ctx, { defineDomain })
   ctx.effect(() => () => store.close())
-  // Before anything reads a row: no stored task keeps its old status beside a pending review.
-  await awaitPendingReviews(store, now)
-  const model = createJudgeModel(ctx)
-  const version = loopVersion(ctx)
-  /** Agents whose scope failed to shadow a native Goal entry, with what is still missing. */
-  const unshadowed = new Map()
-  const gates = () => {
-    const goal = [...nativeRows(ctx).missing, ...new Set([...unshadowed.values()].flat())]
-    const humanFirst = HOST.verifiedLoop.includes(version) ? [] : [MISSING.loop(version)]
-    return { goal: { ok: goal.length === 0, missing: goal }, humanFirst: { ok: humanFirst.length === 0, missing: humanFirst } }
+  await cutover(ctx, store, { defineDomain, now, newId })
+  const model = createModelPort(ctx)
+  let models = { at: Number.NEGATIVE_INFINITY, list: Promise.resolve([]) }
+  const modelList = () => {
+    // The pickable list prepares one call per model: reuse it briefly.
+    if (now() - models.at > HOST.modelsCacheMs) models = { at: now(), list: model.models().catch(() => []) }
+    return models.list
   }
-  const fishball = () => {
-    const instance = ctx.get(HOST.fishball.service)
-    return instance?.apiVersion === HOST.fishball.apiVersion ? instance : undefined
-  }
-  // Fishball's open question cards are its manager's pending asks to the human.
-  const waitsElsewhere = (sessionId) => {
-    const instance = fishball()
-    if (instance?.manager?.sessionId?.() !== sessionId) return false
-    try { return (instance.ui?.asks?.list?.() ?? []).some((card) => card.state === HOST.fishball.openCard) } catch { return true }
-  }
-  const automation = createAutomation({ ctx, store, model, gates, waitsElsewhere, now })
-  ctx.effect(() => () => automation.dispose())
-  ctx.effect(() => registerRoutes(ctx, { store, automation, model, gates, now }))
-  void importLegacy(ctx, store, { defineDomain, now })
+  /** The service of the bound instance, for the routes (undefined without core). */
+  let bound
+  const changed = new Set()
+  const notifyChanged = () => { for (const fn of changed) { try { fn() } catch { /* a listener never fails another */ } } }
+  ctx.effect(() => store.onChange(notifyChanged))
+  ctx.effect(() => registerRoutes(ctx, { service: () => bound, models: modelList, onBoard: (fn) => { changed.add(fn); return () => changed.delete(fn) } }))
 
-  const tools = createTools({
-    store, now,
-    ownerOf: (agent) => agent !== undefined && ctx.agents.get(agent.id) === agent ? agent.session.id : undefined,
-    onWrite: automation.toolWrote,
-  })
-  const scopes = new Map()
-  /** Everything one agent's scope carries; removed with the agent (its scope is disposed). */
-  function attach(agent) {
-    if (scopes.has(agent)) return scopes.get(agent)
-    const fiber = agent.ctx.inject(['systemPrompt', 'tools', 'commands'], (scope) => {
-      for (const tool of tools) scope.tools.register(tool)
-      registerGuide(scope)
-      registerReminder(scope, agent, store)
-      const missing = shadowGoal(scope, agent)
-      if (missing.length > 0) unshadowed.set(agent, missing)
-      scope.systemPrompt.context({
-        name: FENCE_CONTEXT.name, order: FENCE_CONTEXT.order, required: true, interpolate: false,
-        text: (context) => automation.fence(agent, context),
+  const binding = followInstance(ctx, HOST, (instance) => {
+    const current = () => (ctx.get(HOST.service) === instance ? instance : undefined)
+    const disposers = []
+    let disposed = false
+    let live
+    let pendingStop
+    let settleTimer
+    disposers.push(() => { disposed = true; clearTimeout(settleTimer) })
+    // Fishball may be told only while it is idle, not stopped by its owner and not waiting on the owner's answer.
+    const deliverable = (doc) => doc.paused === null && live !== undefined && live.status !== HOST.running && !openCards()
+    function openCards() { try { return (instance.ui?.asks?.list?.() ?? []).some((card) => card.state === HOST.openCard) } catch { return true } }
+    const sessions = createSessions({
+      instance: current, logger,
+      onChange: () => { notifyChanged(); void scheduler.evaluate() },
+      onGone: (targetId, endpointEpoch, listed) => void store.change((doc) => {
+        const next = closeBindings(doc, (item) => item.targetId === targetId && item.endpointEpoch === endpointEpoch && !listed.has(item.sessionId), END_REASON.released, now())
+        return next === doc ? {} : { doc: next }
+      }).catch(() => {}),
+    })
+    const stateOf = (item) => sessions.stateOf(item.targetId, item.endpointEpoch, item.sessionId)
+    const scheduler = createScheduler({
+      store, stateOf, deliverable, now, newId, logger,
+      notify: (input) => instance.manager.notify(input),
+      timeZone: zoneOf,
+    })
+    disposers.push(() => scheduler.dispose())
+    const service = createService({ store, sessions, stateOf, scheduler, instance: current, model, now })
+    bound = service
+    disposers.push(() => { if (bound === service) bound = undefined })
+
+    /** The target epochs that have an active attachment (the poll reads only these). */
+    const epochs = () => {
+      const seen = new Map()
+      for (const item of activeBindings(store.read())) seen.set(TEXT.epochKey(item.targetId, item.endpointEpoch), item)
+      return [...seen.values()]
+    }
+    /** Every connected target's current epoch: an on-demand read also lists the unassigned sessions. */
+    const connectedEpochs = () => sessions.targets().filter((target) => target.state === HOST.targetConnected)
+    /**
+     * Re-read every connected target. A binding closes as retired only on proof: its target is
+     * connected on another endpoint epoch. A target missing from the list, or a list that could not
+     * be read (core rebinding, a transient failure), proves nothing: its bindings stay, unknown
+     * (proposal "Lost link, failed inventory: keep binding").
+     */
+    async function refresh() {
+      if (disposed) return
+      const targets = sessions.targets()
+      const retired = (item) => targets.some((each) => each.targetId === item.targetId && each.endpointEpoch !== item.endpointEpoch && each.state === HOST.targetConnected)
+      await store.change((doc) => { const next = closeBindings(doc, retired, END_REASON.retired, now()); return next === doc ? {} : { doc: next } }).catch(() => {})
+      await sessions.refreshAll(connectedEpochs())
+    }
+    // Polled only while something is attached: unattached sessions need no timer of their own.
+    const poll = setInterval(() => { if (epochs().length > 0) void refresh() }, SCHEDULE.pollMs)
+    poll.unref?.()
+    disposers.push(() => clearInterval(poll))
+    disposers.push(instance.ui?.targets?.onChange?.(() => { void refresh().then(() => scheduler.evaluate()) }) ?? (() => {}))
+    disposers.push(instance.ui?.asks?.onChange?.(() => { void scheduler.evaluate() }) ?? (() => {}))
+
+    // Returns: attached sessions' turn-finished belong to the board (no competing core wake).
+    const returns = createReturns({ store, sessions, scheduler, model, instance: current, now, logger })
+    disposers.push(instance.events.intercept(returns.registration, (event, ctl) => returns.intercept(event, ctl)))
+    disposers.push(instance.events.observeTurnFinished((event) => returns.observe(event)))
+
+    /** An ordinary Fishball stop, evaluated once the manager reads idle (DSH ends the turn first). */
+    async function stopped(stopKey) {
+      if (disposed) return
+      await refresh()
+      await scheduler.evaluate(stopKey)
+    }
+    disposers.push(instance.manager.registerSetup(NAMESPACE, (agentCtx, agent) => {
+      live = agent
+      const isManager = (exec) => exec?.agent === agent && instance.manager.sessionId?.() === agent.session.id
+      for (const tool of createTools({ service, isManager, notManager: { ok: false, code: CODE.notManager } })) agentCtx.tools.register(tool)
+      registerGuide(agentCtx)
+      registerReminder(agentCtx, agent, store)
+      agentCtx.on(HOST.sessionEvent, (session, event) => {
+        if (session !== agent.session) return
+        if (event.type === HOST.userMessage && event.data?.source?.kind === HOST.humanSource) {
+          // The owner's own next message lifts the Stop latch.
+          void store.change((doc) => (doc.paused ? { doc: { ...doc, paused: null } } : {})).catch(() => {})
+          return
+        }
+        if (event.type !== HOST.turnEnd) return
+        const reason = event.data?.reason
+        if (reason?.kind === HOST.aborted && reason.reason?.kind === HOST.humanCancel) {
+          // The owner's Stop of Fishball pauses automatic delivery until they speak or resume.
+          // A stop held before it is dropped: the owner's Stop is not a stop that continues work.
+          void store.change((doc) => ({ doc: { ...doc, heldStop: null, paused: { reason: PAUSE_REASON.ownerStop, at: now() } } })).catch(() => {})
+          return
+        }
+        pendingStop = agent.session.id + TEXT.keySeparator + event.seq
+        const key = pendingStop
+        // The agent may still read running right after turn/end; the idle edge (or this delay) evaluates it.
+        clearTimeout(settleTimer)
+        settleTimer = setTimeout(() => { if (pendingStop === key && agent.status !== HOST.running) { pendingStop = undefined; void stopped(key) } }, SCHEDULE.settleMs)
+        settleTimer.unref?.()
       })
-      scope.on(HOST.preStep, (payload, next) => automation.preStep(payload, next))
-      scope.effect(() => () => unshadowed.delete(agent))
-      void automation.reconcile(agent).then(() => importGoal(ctx, store, agent, now)).then(() => automation.changed(agent.session.id))
-    })
-    scopes.set(agent, fiber)
-    return fiber
-  }
-  for (const agent of ctx.agents.list()) attach(agent)
-  ctx.on(HOST.agentCreated, async ({ agent }) => { await attach(agent) })
-  ctx.on(HOST.agentDisposed, ({ agent }) => { scopes.delete(agent); unshadowed.delete(agent) })
-  ctx.on(HOST.sessionEvent, (session, event) => automation.onSessionEvent(session, event))
-  ctx.on(HOST.inboxInserted, (payload) => automation.onInserted(payload))
-  ctx.on(HOST.agentStatus, (payload) => automation.onStatus(payload))
-  // A native goal written later (an owner RPC still reaches the goal service; its driver is off)
-  // becomes a paused board task, so no native goal ever runs or stays out of sight.
-  ctx.on(HOST.goalChanged, ({ agent }) => { void importGoal(ctx, store, agent, now).then(() => automation.changed(agent.session.id)) })
+      agentCtx.on(HOST.agentStatus, ({ agent: subject, status }) => {
+        if (subject !== agent || status !== HOST.idle) return
+        const key = pendingStop
+        pendingStop = undefined
+        void (key === undefined ? scheduler.evaluate() : stopped(key))
+      })
+      agentCtx.effect(() => () => { if (live === agent) live = undefined })
+      void refresh().then(() => scheduler.evaluate())
+    }))
 
-  // Fishball's manager board on core's one page stream, while a compatible core is bound.
-  let disposeTopic
-  const follow = () => {
-    disposeTopic?.()
-    disposeTopic = undefined
-    const instance = fishball()
-    const register = instance?.[HOST.fishball.pageMember]?.register
-    if (typeof register !== 'function') return
-    const managerId = () => instance.manager?.sessionId?.()
-    disposeTopic = register(HOST.fishball.pageTopic, {
-      frame: () => {
-        const sessionId = managerId()
-        return sessionId === undefined ? undefined : { sessionId, board: boardView(store, sessionId, automation.version()), judgeVersion: automation.version() }
+    // The board on core's one page stream; the page tells the owner's zone in its query.
+    const topic = instance[HOST.pageMember]?.register?.(HOST.pageTopic, {
+      frame: (url) => {
+        const zone = url ? new URL(url, HOST.urlBase).searchParams.get(HOST.zoneParam) : null
+        if (zone) service.setZone(zone)
+        return { managerSessionId: instance.manager.sessionId?.() ?? null, board: service.view() }
       },
-      onChange: (fn) => {
-        const offBoard = store.onChange((sessionId) => { if (sessionId === managerId()) fn() })
-        const offJudge = automation.onChange((sessionId) => { if (sessionId === managerId() || sessionId === undefined) fn() })
-        return () => { offBoard(); offJudge() }
-      },
+      onChange: (fn) => { changed.add(fn); return () => changed.delete(fn) },
     })
-  }
-  follow()
-  ctx.on(HOST.fishball.serviceEvent, (serviceName) => { if (serviceName === HOST.fishball.service) follow() })
-  ctx.effect(() => () => disposeTopic?.())
+    if (topic) disposers.push(topic)
+    void refresh().then(() => scheduler.evaluate())
+    return () => { for (const dispose of disposers.splice(0).reverse()) { try { dispose?.() } catch { /* each disposer runs */ } } }
+  })
+  reportCoreMissing(ctx, HOST, binding, () => logger.warn(LOG.coreMissing))
 }

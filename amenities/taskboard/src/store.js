@@ -1,125 +1,114 @@
 /**
- * The per-session boards (host-contract.md §一): one row per DSH session id in the storage domain
- * `taskboard_sessions`, keyed by the host-verified session id, never by a title, folder or parent.
- * A row holds that session's board (tasks + memos), its completion reviews, its automation control
- * (switch, route, latched pause, counters, the one continuation intent) and its turn receipts.
- * Every change runs through one queue, so a change always starts from what the previous one
+ * Fishball's one board (contract §2): one global value of the storage domain `fishball_task_scopes`,
+ * so every change (a task with its binding, a status with its review, a wake with its debit) is one
+ * atomic write. Every change runs through one queue, so it starts from what the previous one
  * committed; a write whose result is unknown stops all later writes until a restart re-reads.
+ *
+ * `revision` rises only when something the owner edits or sees as board content changed (tasks,
+ * memos, bindings, routines, reviews): the scheduler's own bookkeeping (wake instants, the last stop,
+ * activity) must not make the owner's open draft stale.
  */
-import { CODE, LEGACY, STORE } from './constants.js'
-import { assertDocument, emptyBoard, isRecord, refusal } from './board.js'
-import { ROUTE_FOLLOW } from './judge-constants.js'
+import { CODE, LEGACY, STORE, GENERAL } from './constants.js'
+import { isRecord, refusal } from './board.js'
 
-const isInt = (value) => Number.isSafeInteger(value) && value >= 0
-/** A schema object in zod's shape (defineDomain probes `safeParse(null)` on a global). */
-const schemaOf = (parse) => ({ parse, safeParse: (value) => { try { return { success: true, data: parse(value) } } catch (error) { return { success: false, error } } } })
+const CONTENT = Object.freeze(['tasks', 'memos', 'bindings', 'routines', 'reviews'])
+const LISTS = Object.freeze(['tasks', 'memos', 'bindings', 'reviews', 'receipts', 'outbox'])
+const MAPS = Object.freeze(['routines', 'wakes', 'activity'])
 const broken = () => { throw refusal(CODE.unavailable) }
+/** A schema object in zod's shape (defineDomain probes `safeParse(null)` on a global). */
+export const schemaOf = (parse) => ({ parse, safeParse: (value) => { try { return { success: true, data: parse(value) } } catch (error) { return { success: false, error } } } })
 
-/** Structural checks only: a later, smaller limit must never make a stored row unreadable. */
-function assertRow(value) {
-  if (!isRecord(value) || !isRecord(value.control) || !Array.isArray(value.reviews) || !Array.isArray(value.receipts) || !Array.isArray(value.imports)) broken()
-  assertDocument(value.board)
-  const { control } = value
-  if (typeof control.enabled !== 'boolean' || !isInt(control.generation) || !isInt(control.stall) ||
-      !(control.route === ROUTE_FOLLOW || (isRecord(control.route) && typeof control.route.provider === 'string' && typeof control.route.model === 'string')) ||
-      !(control.pause === null || (isRecord(control.pause) && typeof control.pause.reason === 'string')) ||
-      !isRecord(control.highWater) || !Array.isArray(control.credited) || !(control.intent === null || isRecord(control.intent)) ||
-      !(control.last === null || isRecord(control.last))) broken()
-  if (!value.reviews.every((review) => isRecord(review) && typeof review.reviewId === 'string' && typeof review.taskId === 'string' && isInt(review.reviewVersion))) broken()
-  if (!value.receipts.every((receipt) => isRecord(receipt) && typeof receipt.turnKey === 'string')) broken()
-  return value
-}
-
-function assertGlobal(value) {
-  if (!isRecord(value) || typeof value.enabled !== 'boolean' || !(value.legacy === null || isRecord(value.legacy))) broken()
-  return value
-}
-
-export const emptyControl = () => ({ enabled: true, route: ROUTE_FOLLOW, pause: null, generation: 0, stall: 0, highWater: {}, credited: [], intent: null, last: null })
-/** The logical empty board every session has; it is only written on its first change. */
-export const emptyRow = () => ({ board: emptyBoard(), reviews: [], control: emptyControl(), receipts: [], imports: [] })
-export const emptyGlobal = () => ({ enabled: true, legacy: null })
-
-export const SESSIONS_SPEC = Object.freeze({
-  name: STORE.domain, version: STORE.version,
-  tables: { [STORE.table]: { valueSchema: schemaOf(assertRow) } },
-  global: { schema: schemaOf(assertGlobal), initial: emptyGlobal() },
+export const emptyDoc = () => ({
+  revision: STORE.emptyRevision, tasks: [], memos: [], reviews: [], bindings: [], routines: {}, wakes: {}, activity: {},
+  receipts: [], outbox: [], stops: null, heldStop: null, paused: null, updater: { model: null }, timeZone: null, imported: null, cutover: null, cutoverBlocked: null,
 })
 
 /**
- * The old Fishball board, read only for migration (v1: the bare board; v2: `{board, auto}`). The
- * spec mirrors the old one so the open validates the stored stamp; it is closed after one read and
- * never written, so the original stays sealed for the owner (migration.js).
+ * Structural checks only (types of the containers and of each task's identity), so a later, smaller
+ * limit never makes a stored board unreadable and takes the owner's routes down with it.
  */
-function assertLegacy(value) {
-  if (isRecord(value) && Object.hasOwn(value, 'board')) { assertDocument(value.board); return value }
-  return assertDocument(value)
+export function assertDoc(value) {
+  if (!isRecord(value) || !Number.isSafeInteger(value.revision)) broken()
+  if (!LISTS.every((name) => Array.isArray(value[name])) || !MAPS.every((name) => isRecord(value[name]))) broken()
+  if (!value.tasks.every((task) => isRecord(task) && typeof task.id === 'string' && Number.isSafeInteger(task.version))) broken()
+  if (!isRecord(value.updater) || !(value.paused === null || isRecord(value.paused))) broken()
+  return value
 }
-export const LEGACY_SPEC = Object.freeze({
-  name: LEGACY.domain, version: LEGACY.envelopeVersion, compatibleVersions: [LEGACY.version], tables: {},
-  global: { schema: schemaOf(assertLegacy), initial: emptyBoard() },
+
+export const SPEC = Object.freeze({
+  name: STORE.domain, version: STORE.version, tables: {},
+  global: { schema: schemaOf(assertDoc), initial: emptyDoc() },
 })
 
 /**
  * @param ctx - the row's context with `ctx.storage.domain`.
  * @param defineDomain - dsh-storage-domain's declaration helper.
- * @returns the store: synchronous reads, queued durable changes, change listeners.
+ * @returns the store: `read()`, `change(fn)`, `onChange(fn)`, `canWrite()`, `close()`.
  */
 export async function openStore(ctx, { defineDomain }) {
-  const domain = await ctx.storage.domain.open(defineDomain(SESSIONS_SPEC))
-  const table = domain.table(STORE.table)
+  const domain = await ctx.storage.domain.open(defineDomain(SPEC))
   const listeners = new Set()
   let tail = Promise.resolve()
   let writesUncertain = false
 
-  const row = (sessionId) => table.get(sessionId) ?? emptyRow()
-  const hasRow = (sessionId) => table.get(sessionId) !== undefined
-  const settings = () => domain.global.get()
-
   /**
-   * Run `fn(row, global)` in the queue; it returns `{row?, global?, ...result}`. An omitted or
-   * identical `row`/`global` writes nothing. Listeners hear `(sessionId, row)` after a commit.
-   * `sessionId` undefined changes the global value only (`row` is then null and ignored).
+   * Run `fn(doc)` in the queue; it returns `{doc?, ...result}`. An omitted or identical `doc` writes
+   * nothing. The revision rises by one when board content changed. Listeners hear `(after, before)`.
    */
-  function change(sessionId, fn) {
+  function change(fn) {
     const result = tail.then(async () => {
       if (writesUncertain) throw refusal(CODE.unavailable)
-      const before = sessionId === undefined ? null : row(sessionId)
-      const global = settings()
-      const { row: proposed = before, global: nextGlobal = global, ...rest } = await fn(before, global)
-      const after = sessionId === undefined ? before : proposed
-      try {
-        if (after !== before) await table.put(sessionId, assertRow(after))
-        if (nextGlobal !== global) await domain.global.set(nextGlobal)
-      } catch (error) {
-        // A JSON backend may publish a rename and then fail fsync: never write another snapshot
-        // from a state that may not be the durable one.
-        writesUncertain = true
-        throw refusal(CODE.unavailable, undefined, error)
+      const before = domain.global.get()
+      const { doc: proposed = before, ...rest } = await fn(before)
+      const content = CONTENT.some((name) => proposed[name] !== before[name])
+      const after = proposed === before ? before : { ...proposed, revision: before.revision + (content ? 1 : 0) }
+      if (after !== before) {
+        try { await domain.global.set(assertDoc(after)) } catch (error) {
+          // A JSON backend may publish a rename and then fail fsync: never write another snapshot
+          // from a state that may not be the durable one.
+          writesUncertain = true
+          throw refusal(CODE.unavailable, undefined, error)
+        }
+        for (const listener of listeners) { try { listener(after, before) } catch { /* a page listener never fails a commit */ } }
       }
-      if (after !== before || nextGlobal !== global) {
-        for (const listener of listeners) { try { listener(sessionId, after) } catch { /* a page listener never fails a commit */ } }
-      }
-      return { before, after, global: nextGlobal, result: rest }
+      return { before, after, result: rest }
     })
     tail = result.catch(() => {})
     return result
   }
 
   return Object.freeze({
-    row, hasRow, settings, change,
-    sessions: () => [...table.keys()],
+    read: () => domain.global.get(),
+    change,
     canWrite: () => !writesUncertain,
     onChange: (fn) => { listeners.add(fn); return () => listeners.delete(fn) },
     close: () => domain.close(),
   })
 }
 
-/** Read the legacy Fishball board once; `undefined` when the domain never held a board. */
-export async function readLegacy(ctx, { defineDomain }) {
-  const domain = await ctx.storage.domain.open(defineDomain(LEGACY_SPEC))
-  try {
-    const value = domain.global.get()
-    return Object.hasOwn(value, 'board') ? value : { board: value }
-  } finally { await domain.close() }
+/**
+ * Structural reads of the two old layouts (cutover.md): opened once, read, closed, never written.
+ * dsh-storage-domain refuses a global schema that accepts null (null is its "never written"
+ * sentinel), so an absent global reads as the empty-object sentinel `ABSENT_GLOBAL` instead.
+ */
+const anyValue = schemaOf((value) => value)
+const anyGlobal = schemaOf((value) => (value === null ? broken() : value))
+export const isAbsentGlobal = (value) => isRecord(value) && Object.keys(value).length === 0
+export const GENERAL_SPEC = Object.freeze({
+  name: GENERAL.domain, version: GENERAL.version, tables: { [GENERAL.table]: { valueSchema: anyValue } },
+  global: { schema: anyGlobal, initial: {} },
+})
+export const LEGACY_SPEC = Object.freeze({
+  name: LEGACY.domain, version: LEGACY.envelopeVersion, compatibleVersions: [LEGACY.version], tables: {},
+  global: { schema: anyGlobal, initial: {} },
+})
+
+/**
+ * Read one old domain with `read(domain)` and close it again. A domain this DSH cannot open (absent
+ * stamp of another version, a corrupt file) reads as `{failed: true}`, never as empty.
+ */
+export async function readOld(ctx, { defineDomain }, spec, read) {
+  let domain
+  try { domain = await ctx.storage.domain.open(defineDomain(spec)) } catch { return { failed: true } }
+  try { return { value: read(domain) } } catch { return { failed: true } } finally { await domain.close().catch(() => {}) }
 }

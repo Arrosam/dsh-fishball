@@ -1,39 +1,50 @@
 # fishball-taskboard's tests
 
-The package's own tests (docs/testing/README.md). Run them with
+The package's own tests (docs/testing/README.md), written black-box from the requirements only: the
+contract [docs/plugins/fishball-taskboard.md](<../../../dsh-fishball/docs/plugins/fishball-taskboard.md>) (C §n;
+2026-11-29, task scopes, with its §3.1 "Precedence of refusals"), the proposal and its cutover
+(docs/proposals/task-scopes/), and the pure-module API the lead gave the test writer. No implementation file
+was read. Run them with
 
 ```bash
 npm test -w fishball-taskboard
 ```
 
-| entry | area | what it covers |
+| entry | level | what it covers |
 |---|---|---|
-| `taskboard.test.mjs` | [taskboard/cases.mjs](<taskboard/cases.mjs>) | each session's board: tools in every agent's own scope, owner routes with `?session=`, completion reviews, isolation, SSE, the Fishball manager's user-edit message and page topic |
-| `judge.test.mjs` | [taskboard/judge-cases.mjs](<taskboard/judge-cases.mjs>) | the turn-end judge: eligibility, route and switches, the closed response protocol (fail closed), stop/continue, the progress guard, stop conditions, human-first races |
-| `lifecycle.test.mjs` | [taskboard/lifecycle-cases.mjs](<taskboard/lifecycle-cases.mjs>) | across restarts: /goal takeover and native-goal import, legacy migration, persistence, manual mode |
-| `compaction-memos.test.mjs` | per-session memos after DSH's own `/compact` | delivered once, per session, bounded whole memos |
-| `view.test.mjs` | [view/](<view/USE-CASES.md>) | the Task board tab (browser half): view and edit modes, session scope, the judge panel and reviews |
+| `rules.test.mjs` | unit | src/rules.js: the full §3.1 decision table (6 sources × 6 targets × 7 session mixes), allowedTargets, forcedInProgress |
+| `routine.test.mjs` | unit | src/routine.js: validation boundaries, edit vs renew, the owner's local day (Pacific/Auckland, both 2026 DST days), the 2/day + 6 h example, gate equality, expiry |
+| `wake.test.mjs` | unit | src/wake.js: eligibility partitions and the exact fixed entry texts |
+| `board.test.mjs` | system | the tools in the manager's scope only, attach and its refusals, host-derived in_progress, detach, release, the owner's routes and reviews |
+| `wake-delivery.test.mjs` | system | notices, uncapped stops, owner Stop, question card, unknown/closed partitions, interception, routine expiry |
+| `auto-update.test.mjs` | system | the scoped updater: off without a model, the scripted model, whole-answer rejection, skip partitions |
+| `cutover.test.mjs` | system | the import of the old general board (booted from git at 32160546) and of the original global v1 board |
+| `review-findings.test.mjs` | system | the contract changes of 065e4eaf: expiry deferred while running, a re-added routine's new period, return / closed-binding / routine-change edges, an unaccepted reservation, re-attach after todo, routine expectedVersion, wake reason / today / nextAt / open reviews, a reject's `to` |
+| `inert.test.mjs` | system | without a compatible fishballInstance: no tools, 503 routes, no model calls |
 
-The cases, their derivation and the oracle sources are in [taskboard/USE-CASES.md](<taskboard/USE-CASES.md>);
-the oracle values, each with its source, are in [taskboard/constants.mjs](<taskboard/constants.mjs>).
+The cases, their technique and their source lines are in [USE-CASES.md](<USE-CASES.md>); the oracle values,
+each with its source, in [unit/constants.mjs](<unit/constants.mjs>) and [system/constants.mjs](<system/constants.mjs>).
 
-**How it is observed.** A real standalone DSH 0.2.2-rc.3 (`fishball-test-helpers/dsh-world`) with this
-package installed, the scripted model and a scripted judge ([taskboard/ext.mjs](<taskboard/ext.mjs>)), and
-for Fishball rows a stand-in `fishballInstance` ([taskboard/fake-core.mjs](<taskboard/fake-core.mjs>)). One
-world per entry file, one new session per case. The old in-process world (one global board, manager-only
-tools, the fake core's X2 setup) and the opt-in auto-update rows (history, undo, batches) were withdrawn with
-that design (2026-11-29).
+**How it is observed.**
+- Unit: the pure modules (src/constants.js, rules.js, routine.js, wake.js) are imported bound to the current DSH
+  ([unit/subject.mjs](<unit/subject.mjs>)) and called with explicit `now` values; the decision table's oracle is
+  [unit/oracle.mjs](<unit/oracle.mjs>), derived from C §3.1 alone.
+- System: a real standalone DSH (`fishball-test-helpers/dsh-world`) with this package installed, the scripted model
+  as DSH's default, the world ops of [system/ext.mjs](<system/ext.mjs>) and a fake Fishball core
+  ([system/fake-core.mjs](<system/fake-core.mjs>)) providing `fishballInstance` apiVersion 2 with exactly the
+  members the lead listed: `manager` (one real DSH session is the manager: registerSetup runs in its own
+  `agent.ctx` fiber; `notify` records, dedupes, and with `wake: true` starts a real manager turn while the case
+  allows), `events` (observers, isCurrentWorkTurn, intercept registrations; a case injects a turn-finished event
+  and sees whether it was intercepted or "delivered to Fishball"), `bridge` (`sessions_list` from the case's
+  table; a removed target or another epoch answers `unknown-target`), `ui.targets`, `ui.asks`,
+  `ui.managerSessionId` and `page.register`. Auto-update requests are the scripted model's tool-less calls
+  (system/ext.mjs records and answers them). Each file boots one world in an isolated test home; each case uses
+  its own tasks and retires them afterwards (harness only).
+- Cutover: one home boots the old general package (git archive of 32160546) to write real `taskboard_sessions` rows
+  for the manager and a private sibling, the original global `fishball_taskboard` v1 board and core's manager
+  record are seeded, then this package boots twice (import, then restart).
 
-## awaiting review (2026-11-29)
+Waits are harness timing only (system/constants.mjs WAIT); an oracle never depends on them.
 
-The awaiting-review change (a task is awaiting review or in progress, never both; only the owner's confirm makes it
-done) is in both USE-CASES files under the **AR** rows. TB-MIG-AR-ST-01 boots this package at the base commit
-(`OLD_PACKAGE.rev`, extracted with `git archive` into a temp folder) to store reviews of open tasks, then boots the
-current one to observe the migration.
-
-## view
-
-The view and edit rows are unchanged (see [view/USE-CASES.md](<view/USE-CASES.md>)); the tab is now mounted
-with a `sessionId`, and the auto-update rows (TBV-AUTO-*) are replaced by the session-scope, judge-panel
-and review rows (TBV-S-EP-01, TBV-J-UC-01, TBV-R-UC-01). A save that was not told (`notified: false`) now
-shows "Saved." (DOC §5).
+The old tests (the per-session board, the turn-end judge, the /goal takeover, the per-session tab) were removed
+with that design (2026-11-29).

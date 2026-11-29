@@ -1,0 +1,355 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Fishball · 任务范围设计样稿</title>
+<style>:root{color-scheme:light;--ink:#24242a;--muted:#64646f;--line:#dedde0;--paper:#fff;--base:#f5f4f2;--pink:#b50c5b;--bright:#eb1975;--tint:#ffedf5;--green:#206846;--mono:ui-monospace,SFMono-Regular,Consolas,monospace;font:15px/1.45 -apple-system,BlinkMacSystemFont,'Segoe UI','PingFang SC',sans-serif;color:var(--ink);background:var(--base)}
+*{box-sizing:border-box}
+body{margin:0}
+p,h1,h2,h3,ol,dl,dt,dd{margin:0}
+a{color:inherit;text-decoration:none}
+a:focus-visible,summary:focus-visible{outline:3px solid var(--pink);outline-offset:4px}
+header,.bar,.row,.spread,.brand,nav,.tag,.signal{display:flex;align-items:center}
+.spread,.bar{justify-content:space-between;gap:12px}
+header{height:56px;border-bottom:1px solid var(--line);background:white;padding:0 clamp(20px,4vw,65px);gap:19px}
+.brand{gap:10px;font-size:18px;letter-spacing:-.04em;font-weight:750}
+.brand svg{width:31px;height:31px}
+.crumb,.small,p,dt{color:var(--muted)}
+.crumb{padding-left:18px;border-left:1px solid var(--line);font-size:13px}
+.stamp,.eyebrow,.num,.key,.folio{font:600 11px/1.5 var(--mono);letter-spacing:.09em}
+.stamp{margin-left:auto;border:1px solid var(--line);padding:4px 9px;border-radius:4px;color:var(--muted)}
+main{max-width:1280px;margin:auto;padding:27px clamp(22px,4vw,62px) 20px}
+.eyebrow{color:var(--pink);display:flex;align-items:center;gap:8px}
+.eyebrow:before{content:'';width:18px;height:2px;background:var(--bright)}
+h1{font-size:clamp(33px,3.8vw,53px);line-height:1.18;letter-spacing:-.06em;margin:5px 0 4px}
+h2{font-size:20px;letter-spacing:-.035em}
+h3{font-size:16px;letter-spacing:-.015em}
+.subtitle{font-size:15px}
+.topline{display:flex;align-items:flex-end;justify-content:space-between;gap:12px}
+.folio{color:var(--muted)}
+nav{margin:18px 0;gap:4px;padding:4px;border:1px solid var(--line);background:#eeedee;border-radius:7px;width:fit-content}
+nav a{font-size:13px;font-weight:650;padding:6px 14px;border-radius:4px}
+nav a[aria-current]{background:white;box-shadow:0 1px 3px #20152422}
+.cols{display:grid;grid-template-columns:minmax(0,1.53fr) minmax(0,1fr);align-items:start;gap:16px}
+.stack{display:grid;gap:14px}
+.panel{border:1px solid var(--line);border-radius:11px;background:var(--paper);overflow:hidden}
+.panelhead,.pad{padding:18px 21px}
+.panelhead{display:flex;align-items:center;justify-content:space-between;gap:10px;border-bottom:1px solid var(--line)}
+.key{color:var(--muted);font-size:10px}
+.asidehead{margin-bottom:12px}
+.small{font-size:12px}
+.tag{width:fit-content;gap:5px;white-space:nowrap;font-size:11px;font-weight:650;border-radius:4px;padding:3px 8px}
+.tag:before,.signal:before{content:'';width:6px;height:6px;border-radius:50%;background:currentColor}
+.todo{background:#ededf1;color:#4c4c55}
+.active{background:var(--tint);color:var(--pink)}
+.review{background:#eeeafc;color:#5e489c}
+.blocked{background:#fff1de;color:#865419}
+.done{background:#e6f4eb;color:var(--green)}
+.item{padding:12px 20px;border-bottom:1px solid var(--line);gap:14px;display:grid;grid-template-columns:22px minmax(0,1fr) auto;align-items:center}
+.item p{font-size:12px;margin-top:1px}
+.num{color:#73717a;font-size:11px}
+.archive{background:#fafafa;border-bottom:0;font-size:12px;padding:10px 21px;color:var(--muted)}
+.archive summary{cursor:pointer}
+.archive p{margin-top:8px}
+.dark{background:#252329;border-color:#252329;color:white;position:relative}
+.dark p,.dark .key{color:#ccc7cf}
+.dark h2{font-size:23px;letter-spacing:-.04em;margin:5px 0}
+.dark .jump{color:#ffc1de}
+.dark .rule{border-top:1px solid #4c4650;padding-top:12px;margin-top:12px}
+
+.jump{display:inline-flex;color:var(--pink);font-size:13px;align-items:center;gap:10px;font-weight:650}
+.jump:hover{text-decoration:underline}
+.fact{padding:10px 0;border-bottom:1px solid var(--line);align-items:baseline}
+.fact:last-child{border:0;padding-bottom:0}
+.fact:first-child{padding-top:0}
+.fact dt{font-size:13px}
+.fact dd{font-size:13px;font-weight:650;text-align:right}
+.info{background:#f8f7f6;border-left:3px solid #807685;padding:9px 12px;margin-top:12px;color:#514e57;font-size:12px}
+.reviewbox{border-left:3px solid #8973ad}
+.reviewbox p{font-size:13px;margin-top:4px}
+.gates{list-style:none;padding:0}
+.gate{padding:15px 20px;display:grid;grid-template-columns:32px 1fr;gap:12px}
+.gate+.gate{border-top:1px solid var(--line)}
+.index{width:32px;height:32px;display:grid;place-items:center;background:#f5f1f3;color:var(--pink);border:1px solid #e7dde2;border-radius:7px;font:650 13px var(--mono)}
+.gate p{font-size:13px;margin-top:4px}
+.signal{gap:6px;color:var(--green);font-size:12px;font-weight:650}
+.callout{font-size:13px;border:1px solid #ead7e1;background:#fff5f9;padding:11px 15px;border-radius:7px}
+.callout strong{color:var(--pink)}
+.event{display:grid;grid-template-columns:70px 1fr;gap:12px;padding:11px 0;border-bottom:1px solid var(--line);font-size:13px}
+.event:last-child{border:0;padding-bottom:0}
+.when{font:600 11px/1.8 var(--mono);color:var(--muted)}
+.event p{font-size:12px;margin-top:3px}
+.footer{display:flex;justify-content:space-between;gap:10px;border-top:1px solid var(--line);padding-top:10px;margin-top:19px;font-size:11px;color:var(--muted)}
+[hidden]{display:none!important}
+@media(max-width:780px){.cols{grid-template-columns:1fr}
+.folio{display:none}
+.topline{align-items:start}
+.crumb{display:none}
+main{padding:19px 14px}
+.panelhead,.pad{padding:15px}
+.item{padding:12px}
+.item h3{font-size:14px}
+header{padding:0 15px}
+.footer{flex-wrap:wrap}
+}
+.item:nth-child(2){background:#fff8fb;box-shadow:inset 3px 0 var(--bright)}.item:nth-child(2) .num{color:var(--pink)}.workers{list-style:none;padding:0 0 0 15px;margin:5px 0 0 5px;border-left:1px solid #c8c2c6;display:grid;gap:3px}.workers li{position:relative;display:flex;align-items:center;gap:8px;font-size:12px;color:#4a4851}.workers li:before{content:'';position:absolute;left:-15px;width:10px;height:1px;background:#c8c2c6}.workers code{font:600 11px var(--mono);color:#64606b}.workers em{font-style:normal;border:1px solid #d4ced2;padding:0 5px;border-radius:4px;font-size:11px}.item:has(.workers){align-items:start}.item:has(.workers)>.num{line-height:23px}@media(max-width:600px){.item:has(.workers){column-gap:6px}.workers{padding-left:11px}.workers li{gap:4px;flex-wrap:wrap}}
+.bodycopy,.expiry p,.choice p{font-size:13px;margin-top:5px}.choice{display:grid;grid-template-columns:108px 1fr;gap:12px;align-items:baseline;padding:12px 0;border-bottom:1px solid var(--line);font-size:13px}.choice:last-child{border:0;padding-bottom:0}.choice p{margin:0}.expiry{border-left:3px solid #b58040;background:#fffaf2}.item{padding-block:10px}.fact{padding-block:9px}.dark p{font-size:14px}.archive span{font-size:11px}.stamp,.folio{letter-spacing:.04em}@media(max-width:780px){.choice{grid-template-columns:90px 1fr}.folio{display:inline;font-size:10px}.topline{display:grid}.archive span{display:block}}
+</style>
+</head>
+<body>
+<header>
+<div class="brand">
+<svg aria-hidden="true" width="36" height="36" viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg">
+
+  <rect width="24" height="24" rx="5" fill="#101010"/>
+  <path d="M7.4 16.6 L7.4 9.9 L11.3 5.6 L18.4 5.6 L18.4 12.7 L14.1 16.6 Z M7.4 16.6 L2.6 21.4 L7.4 21.4 Z" fill="#F2F2EE"/>
+  <path d="M14.6 7.4 h2 v2 h-2 Z" fill="#EC0A6E"/>
+  <circle cx="17.6" cy="17.6" r="6.2" fill="#101010"/>
+  <circle cx="17.6" cy="17.6" r="5" fill="#F2F2EE"/>
+  <g transform="translate(14.08 14.08) scale(0.44)" stroke="#101010" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" fill="none">
+    <path d="M1.5 4.5L3 6L5.5 3"/>
+    <path d="M8.5 4.5H14.5"/>
+    <path d="M1.5 11.5L3 13L5.5 10"/>
+    <path d="M8.5 11.5H14.5"/>
+  </g>
+</svg>Fishball</div>
+<span class="crumb">管理会话　/　任务板</span>
+<span class="stamp">设计样稿 · SYNTHETIC DATA</span>
+</header>
+<main>
+<section data-view="board">
+<div class="eyebrow">WORKSPACE / TASK BOARD</div>
+<div class="topline">
+<div>
+<h1>任务板</h1>
+<p class="subtitle">管理功能开发、缺陷修复、文档与例程，按任务跟踪会话。</p>
+</div>
+<span class="folio">29 NOV 2026　／　Pacific/Auckland</span>
+</div>
+<nav aria-label="视图">
+<a href="#board" aria-current="page">任务总览</a>
+<a href="#routine" >例程详情</a>
+</nav>
+<div class="cols">
+<div class="stack">
+<section class="panel ">
+<div class="panelhead">
+<h2>任务清单</h2>
+<span class="key">08 TASKS</span>
+</div>
+<div class="item">
+<span class="num">01</span>
+<div>
+<h3>为命令面板添加快捷搜索</h3>
+<ul class="workers" aria-label="T–01 关联会话">
+<li>
+<code>S-14</code>
+<span>交互设计</span>
+<em>空闲</em>
+</li>
+<li>
+<code>S-18</code>
+<span>搜索开发</span>
+<em>空闲</em>
+</li>
+<li>
+<code>S-20</code>
+<span>回归测试</span>
+<em>已停止</em>
+</li>
+</ul>
+</div>
+<span class="tag active">进行中</span>
+</div>
+<div class="item">
+<span class="num">02</span>
+<div>
+<h3>修复切换标签后的焦点丢失</h3>
+<ul class="workers" aria-label="T–02 关联会话">
+<li>
+<code>S-22</code>
+<span>缺陷修复</span>
+<em>运行中</em>
+</li>
+</ul>
+</div>
+<span class="tag active">进行中</span>
+</div>
+<div class="item">
+<span class="num">03</span>
+<div>
+<h3>编写键盘导航指南</h3>
+<p>唤醒后，Fishball 须用工具把会话关联到本任务。宿主自动转为「进行中」，不能手动设置。</p>
+</div>
+<span class="tag todo">待办</span>
+</div>
+<div class="item">
+<span class="num">04</span>
+<div>
+<h3>合并发布候选分支</h3>
+<p>已提交候选版本与检查结果 · 等待所有者明确确认</p>
+</div>
+<span class="tag review">待复核</span>
+</div>
+<div class="item">
+<span class="num">05</span>
+<div>
+<h3>确定旧配置的兼容期限</h3>
+<p>等待所有者决定：继续兼容，还是在下个版本移除？</p>
+</div>
+<span class="tag blocked">受阻</span>
+</div>
+<div class="item">
+<span class="num">06</span>
+<div>
+<h3>每日依赖与 CI 检查</h3>
+<a class="jump" href="#routine">查看例程策略与动态 →</a>
+</div>
+<span class="tag active">进行中</span>
+</div>
+<details class="archive">
+<summary>已结束（2）　<span>已完成 · 整理发布清单　／　已放弃 · 替换图标集</span>
+</summary>
+<p>T–07 清单已经所有者确认。T–08 已放弃；两个任务均不再唤醒。</p>
+</details>
+</section>
+</div>
+<aside class="stack">
+<section class="panel pad dark">
+<span class="key">SELECTED TASK / T–01</span>
+<h2>快捷搜索</h2>
+<p>本任务关联 3 个会话，当前没有会话运行。14:13 Fishball 结束本轮时，T–01 触发了下一轮；T–02 的修复仍在进行。</p>
+<div class="rule">
+<span class="key">策略　不设频率　／　不限期</span>
+</div>
+</section>
+<section class="panel pad">
+<span class="key">CONTINUATION / T–01</span>
+<h2>每轮结束后再次判断</h2>
+<p class="bodycopy">Fishball 每次自然结束一轮并停下时，只要任务仍可推进、且本任务没有关联会话运行，就再次唤醒。无需等待工作会话状态改变。</p>
+<div class="info">所有者手动停止不触发唤醒。进行中任务唤醒后，Fishball 可提示本任务的关联会话继续工作，或将任务标为受阻、待复核、已完成或已放弃。复核可选，Fishball 可直接确认完成。</div>
+</section>
+<section class="panel pad reviewbox">
+<span class="key">SESSION RETURN / T–01</span>
+<h2>测试会话回报了结果</h2>
+<p>14:12 · S-20 回报：键盘用例 8 / 8 通过。更新器只记录 T–01 的进度，不写入 T–02，也不设置任何任务状态。</p>
+</section>
+</aside>
+</div>
+</section>
+<section data-view="routine" hidden>
+<div class="eyebrow">ROUTINE / T–06</div>
+<div class="topline">
+<div>
+<h1>每日依赖与 CI 检查</h1>
+<p class="subtitle">检查依赖变更，跟踪 CI 结果，汇总待修复项。</p>
+</div>
+<span class="folio">29 NOV 2026　／　Pacific/Auckland</span>
+</div>
+<nav aria-label="视图">
+<a href="#board" >任务总览</a>
+<a href="#routine" aria-current="page">例程详情</a>
+</nav>
+<div class="cols">
+<div class="stack">
+<section class="panel ">
+<div class="panelhead">
+<h2>唤醒条件</h2>
+<span class="key">POLICY / T–06</span>
+</div>
+<div class="pad">
+<dl>
+<div class="fact spread">
+<dt>本任务的关联会话</dt>
+<dd>S-34 · CI 巡检 · 空闲</dd>
+</div>
+<div class="fact spread">
+<dt>每日最多唤醒</dt>
+<dd>2 次 · 用户本地日历日</dd>
+</div>
+<div class="fact spread">
+<dt>最短间隔</dt>
+<dd>自上次唤醒实际经过 4 小时</dd>
+</div>
+<div class="fact spread">
+<dt>有效期限</dt>
+<dd>有限 · 至 12 月 2 日 00:00</dd>
+</div>
+</dl>
+<div class="info">本任务须可推进且无运行中的关联会话。每日额度和最短间隔须同时满足；用户时区 Pacific/Auckland 的午夜重置额度，不重置间隔。</div>
+</div>
+</section>
+<section class="panel pad">
+<span class="key">ALTERNATIVES</span>
+<h2>其他频率设置</h2>
+<div class="choice">
+<b>只设每日次数</b>
+<p>同一连续空闲阶段再次唤醒要等下一个本地日，不会连发用完额度。</p>
+</div>
+<div class="choice">
+<b>只设最短间隔</b>
+<p>持续空闲时，两次唤醒之间也须满指定时长。</p>
+</div>
+<div class="choice">
+<b>不设频率</b>
+<p>每次 Fishball 自然轮末停下且任务仍可推进、本任务无会话运行，就再次唤醒；即使会话没变化也一样。手动停止除外。</p>
+</div>
+</section>
+</div>
+<aside class="stack">
+<section class="panel pad dark">
+<span class="key">ACTIVATIONS / 29 NOV</span>
+<h2>今天已唤醒 2 / 2 次</h2>
+<p>即使等待满 4 小时，今天也不会再唤醒。</p>
+</section>
+<section class="panel pad">
+<div class="spread">
+<h2>本任务动态</h2>
+<span class="key">29 NOV · NZDT</span>
+</div>
+<div class="event">
+<time class="when">12:04</time>
+<div>
+<b>结果事件 · 不计次数</b>
+<p>S-34 回报：依赖一致，3 项 CI 检查通过。</p>
+</div>
+</div>
+<div class="event">
+<time class="when">12:00</time>
+<div>
+<b>唤醒 Fishball · 第 2 次</b>
+<p>相隔 4 小时，今日尚有 1 次额度。</p>
+</div>
+</div>
+<div class="event">
+<time class="when">09:00</time>
+<div>
+<b>进度事件 · 不计次数</b>
+<p>已核对锁文件，等待 CI 结果。</p>
+</div>
+</div>
+<div class="event">
+<time class="when">08:00</time>
+<div>
+<b>唤醒 Fishball · 第 1 次</b>
+<p>本地日首次；距前次唤醒已满 4 小时。</p>
+</div>
+</div>
+</section>
+<section class="panel pad expiry">
+<span class="key">EXPIRY NOTICE / 到期示例</span>
+<h2>到期通知不计入唤醒</h2>
+<p>12 月 2 日 00:00 仍未结束（含待复核），则转为受阻、保留证据，通知 Fishball 一次，不占额度。已完成、已放弃不变。若期限设为「不限」，则不会到期。</p>
+</section>
+</aside>
+</div>
+</section>
+<footer class="footer">
+<span>Fishball　/　任务板设计提案</span>
+<span>模拟工作区 · 不连接 DSH，不执行唤醒</span>
+</footer>
+</main>
+<script>function showView(){const name=location.hash==='#routine'?'routine':'board';document.querySelectorAll('[data-view]').forEach(section=>section.hidden=section.dataset.view!==name);window.scrollTo(0,0)}addEventListener('hashchange',showView);showView();</script>
+</body>
+</html>
