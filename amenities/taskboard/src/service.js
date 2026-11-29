@@ -154,18 +154,18 @@ export function createService({ store, sessions, scheduler, instance, model, now
     if (keys.length !== 1) invalid()
     const [key] = keys
     const value = body[key]
-    if (key === ROUTE.settings.updaterModel) {
+    if (key === ROUTE.settingKeys.updaterModel) {
       if (value !== null && !(isRecord(value) && Object.keys(value).length === 2 && typeof value.provider === 'string' && typeof value.model === 'string')) invalid(key)
       // Only a model this DSH can call now may be picked; none picked turns auto-update off.
       if (value !== null && !await model.has(value)) invalid(key)
       return write((doc) => ({ doc: { ...doc, updater: { model: value } } }))
     }
-    if (key === ROUTE.settings.resume && value === true) return write((doc) => (doc.paused ? { doc: { ...doc, paused: null } } : {}))
-    if (key === ROUTE.settings.enableImported && value === true) {
+    if (key === ROUTE.settingKeys.resume && value === true) return write((doc) => (doc.paused ? { doc: { ...doc, paused: null } } : {}))
+    if (key === ROUTE.settingKeys.enableImported && value === true) {
       return write((doc, at) => {
         if (!doc.tasks.some((task) => task.hold)) return {}
         let next = { ...doc, tasks: doc.tasks.map((task) => { if (!task.hold) return task; const { hold: _hold, ...rest } = task; return rest }) }
-        for (const task of doc.tasks.filter((item) => item.hold)) next = withActivity(next, task.id, ACTIVITY.status, ROUTE.settings.enableImported, at)
+        for (const task of doc.tasks.filter((item) => item.hold)) next = withActivity(next, task.id, ACTIVITY.status, ROUTE.settingKeys.enableImported, at)
         return { doc: next }
       })
     }

@@ -155,7 +155,8 @@ export const ROUTE = Object.freeze({
   eventStream: Object.freeze({ 'content-type': 'text/event-stream; charset=utf-8', 'cache-control': 'no-store', connection: 'keep-alive' }),
   frame: (json) => `data: ${json}\n\n`,
   abort: 'abort',
-  settings: Object.freeze({ updaterModel: 'updaterModel', resume: 'resume', enableImported: 'enableImported' }),
+  /** The settings route's body keys (exactly one per POST). */
+  settingKeys: Object.freeze({ updaterModel: 'updaterModel', resume: 'resume', enableImported: 'enableImported' }),
 })
 
 /** DSH's and fishball-core's names this row reads. */
