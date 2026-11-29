@@ -87,13 +87,17 @@ window.__ModuleLoader__.load({
     const UPDATES = Object.freeze({
       check: Object.freeze({ update: 'update', current: 'current', unsure: 'unsure', failed: 'failed' }),
       item: Object.freeze({ running: 'running', staged: 'staged', failed: 'failed', notAttempted: 'not-attempted' }),
+      /** The phase a running item shows before the Host names one. */
+      firstPhase: 'checking',
       recovery: Object.freeze({ verified: 'verified', required: 'required' }),
       applies: Object.freeze({ restart: 'restart', nextStart: 'next-start' }),
       pollMs: 1000,
       separator: ', ',
     })
     /** Card source kinds the Host reports (child-plugins.js CHILD_PLUGINS.source); these get a Tag, a registry copy none. */
-    const SOURCE_TAGGED = Object.freeze(['local', 'link', 'git', 'tarball', 'shipped'])
+    const SOURCE_TAGGED = Object.freeze(['local', 'link', 'git', 'tarball', 'shipped', 'checkout'])
+    /** A Fishball bundle placement copied into the child (`file:./vendor/…`) is a checkout copy, not an owner's local plugin. */
+    const MANAGED_SOURCE = Object.freeze({ local: 'checkout' })
     const LINK = Object.freeze({ target: '_blank', rel: 'noopener noreferrer' })
 
     const en = {
@@ -141,7 +145,7 @@ window.__ModuleLoader__.load({
       'code.stale-check': 'The check is out of date. Check for updates again.',
       'code.no-lockfile': 'Fishball has no pnpm lockfile, so the old version could not be restored. Nothing was changed.',
       'code.verification-failed': 'The installed result was not the expected version.',
-      'code.recovery-required': 'A failed update left Fishball\'s plugins unverified. Repair them before updating again.',
+      'code.recovery-required': 'A failed update left Fishball\'s plugin files unverified. Restore them, then use Check for updates.',
       'code.not-found': 'The registry does not have this version.',
       'code.network': 'No registry could be reached.',
       'problem.invalid-spec': 'This is not a package spec pnpm accepts.',
@@ -192,7 +196,7 @@ window.__ModuleLoader__.load({
       'updates.failed': 'Update failed: {name}. {reason}',
       'updates.rolledBack': 'Rolled back to {version}.',
       'updates.notAttempted': 'Not attempted: {names}.',
-      'updates.recovery': '{name} could not be restored and verified. Repair Fishball\'s plugins before updating again.',
+      'updates.recovery': '{name} could not be restored and verified. Plugin changes wait until Fishball\'s plugin files match their state before the update; then use Check for updates.',
       'updates.restart': 'Restart needed: {list} staged. Use Restart above to apply; other plugin changes wait until then.',
       'updates.nextStart': 'Applies at the next Fishball start: {list} staged.',
       'updates.entry': '{name} {version}',
@@ -211,6 +215,7 @@ window.__ModuleLoader__.load({
       'source.git': 'Git',
       'source.tarball': 'Tarball',
       'source.shipped': 'Provided by DSH',
+      'source.checkout': 'Checkout copy',
       managed: 'Managed by Fishball',
     }
     const zh = {
@@ -301,7 +306,7 @@ window.__ModuleLoader__.load({
       'updates.failed': '更新失败：{name}。{reason}',
       'updates.rolledBack': '已回滚到 {version}。',
       'updates.notAttempted': '未尝试：{names}。',
-      'updates.recovery': '{name} 无法恢复并验证。请先修复 Fishball 的插件再更新。',
+      'updates.recovery': '{name} 无法恢复并验证。在 Fishball 的插件文件恢复到更新前的状态之前，插件更改会等待；之后请检查更新。',
       'updates.restart': '需要重启：{list} 已暂存。请用上方的“重启”应用；其他插件更改需等到那时。',
       'updates.nextStart': '下次 Fishball 启动时生效：{list} 已暂存。',
       'updates.entry': '{name} {version}',
@@ -320,13 +325,14 @@ window.__ModuleLoader__.load({
       'source.git': 'Git',
       'source.tarball': '压缩包',
       'source.shipped': '由 DSH 提供',
+      'source.checkout': '检出副本',
       managed: '由 Fishball 管理',
       'code.restart-pending': '已更新的插件正在等待 Fishball 重启。请先重启，再进行此更改。',
       'code.updates-unavailable': '当前 DSH 无法更新 Fishball 的插件。',
       'code.stale-check': '检查结果已过期。请重新检查更新。',
       'code.no-lockfile': 'Fishball 没有 pnpm 锁文件，无法恢复旧版本。未做任何更改。',
       'code.verification-failed': '安装结果不是预期的版本。',
-      'code.recovery-required': '一次失败的更新使 Fishball 的插件处于未验证状态。请先修复再更新。',
+      'code.recovery-required': '一次失败的更新使 Fishball 的插件文件处于未验证状态。请先恢复，再检查更新。',
       'code.not-found': '源中没有这个版本。',
       'code.network': '无法连接任何源。',
     }
@@ -379,6 +385,9 @@ window.__ModuleLoader__.load({
       iconBoxPx: '48px',
       deleteBtnPx: '28px',
       cardNoteIndent: '70px',
+      toolsGap: '8px',
+      bodyFont: '13px',
+      bodyLine: '20px',
     })
     const ownCss = (STYLE) => [
       `.${OWN_CLS.tab}{display:flex;flex-direction:column;gap:${DSH_PLUGIN_TOKENS.tabGap};min-width:0;color:var(--dsw-alias-label-primary);font:var(--dsw-font-xs-13);line-height:${STYLE.lineHeight}}`,
@@ -396,9 +405,11 @@ window.__ModuleLoader__.load({
       `.${OWN_CLS.cardIcon}{width:${DSH_PLUGIN_TOKENS.iconBoxPx};height:${DSH_PLUGIN_TOKENS.iconBoxPx};border:.5px solid var(--dsw-alias-border-l3);border-radius:var(--dsw-radius-lg,10px);color:var(--dsw-alias-label-secondary);flex:none;display:inline-flex;align-items:center;justify-content:center}`,
       // DSH's .packageImage: a manifest image keeps its proportions inside the artwork square.
       `.${OWN_CLS.cardImage}{object-fit:contain}`,
-      `.${OWN_CLS.groupTools}{display:flex;align-items:center;flex-wrap:wrap;gap:8px;flex:none}`,
+      `.${OWN_CLS.groupTools}{display:flex;align-items:center;flex-wrap:wrap;gap:${DSH_PLUGIN_TOKENS.toolsGap};flex:none}`,
       // The one update line: the group's secondary text, aligned with the list heading.
-      `.${OWN_CLS.updatesLine}{margin:0;color:var(--dsw-alias-label-secondary);font-size:13px;line-height:20px;overflow-wrap:anywhere}`,
+      // Empty while there is nothing to say; the live region itself stays mounted so changes are announced.
+      `.${OWN_CLS.updatesLine}{margin:0;color:var(--dsw-alias-label-secondary);font-size:${DSH_PLUGIN_TOKENS.bodyFont};line-height:${DSH_PLUGIN_TOKENS.bodyLine};overflow-wrap:anywhere}`,
+      `.${OWN_CLS.updatesLine}:empty{display:none}`,
       `.${OWN_CLS.updatesLineError}{color:var(--dsw-alias-state-error-primary)}`,
       `.${OWN_CLS.cardMain}{display:flex;flex-direction:column;flex:1;gap:4px;min-width:0}`,
       `.${OWN_CLS.titleRow}{display:flex;flex-wrap:wrap;align-items:center;gap:8px;min-width:0}`,
@@ -542,8 +553,11 @@ window.__ModuleLoader__.load({
       const useUpdates = () => useStore(inventory.updates)
       /** Whether a version check or update job runs on the Host (it holds the package operation slot then). */
       const updatesMoving = (value) => value?.checking === true || value?.job?.running === true
-      /** Verified updates wait for the owner's Restart; the Host refuses other changes meanwhile (instance on). */
-      const restartPending = (value) => (value?.staged?.length ?? 0) > 0 && value?.applies === UPDATES.applies.restart
+      /**
+       * Other package changes wait: verified updates await the owner's Restart (instance on), or a
+       * failed update left unverified files. The Host refuses them then.
+       */
+      const restartPending = (value) => ((value?.staged?.length ?? 0) > 0 && value?.applies === UPDATES.applies.restart) || (value?.recovery ?? null) !== null
       /** A package operation runs on the Host: a change from this page, or a version check or update job. */
       const useOperating = () => {
         const { value } = useUpdates()
@@ -655,10 +669,13 @@ window.__ModuleLoader__.load({
       /** A source the card names in a Tag (a registry copy needs none). */
       const sourceTag = (source) => (SOURCE_TAGGED.includes(source) ? t('source.' + source) : null)
 
+      /** A running item's phase, in words. */
+      const phaseText = (item) => t('phase.' + (item.phase ?? UPDATES.firstPhase))
+
       /** What an update did to this card's package, in a Tag: the job's item state, else a staged update. */
       function updateTag(name, value) {
         const item = value?.job?.items?.find((entry) => entry.name === name)
-        if (item?.state === UPDATES.item.running) return t('phase.' + (item.phase ?? 'checking'))
+        if (item?.state === UPDATES.item.running) return phaseText(item)
         if (item?.state === UPDATES.item.failed) {
           if (item.recovery === UPDATES.recovery.required) return t('state.repair')
           return t(item.restored === undefined ? 'state.notUpdated' : 'state.rolledBack')
@@ -724,7 +741,7 @@ window.__ModuleLoader__.load({
       /** One of Fishball's own placed bundles: the same card, read-only (the instance places and protects it). */
       function ManagedCard({ bundle }) {
         return h('li', { className: OWN_CLS.card, 'data-fishball-managed': bundle.name },
-          h(CardHead, { bundle, tags: [sourceTag(bundle.source), t('managed')], end: null }))
+          h(CardHead, { bundle, tags: [sourceTag(MANAGED_SOURCE[bundle.source] ?? bundle.source), t('managed')], end: null }))
       }
 
       function ChildList({ child }) {
@@ -757,7 +774,7 @@ window.__ModuleLoader__.load({
         if (value.checking) parts.push(t('updates.checking'))
         else if (value.job?.running && active >= 0) {
           const item = items[active]
-          parts.push(t('updates.progress', { index: active + 1, total: items.length, name: item.name, from: item.from, to: item.to, phase: t('phase.' + (item.phase ?? 'checking')) }))
+          parts.push(t('updates.progress', { index: active + 1, total: items.length, name: item.name, from: item.from, to: item.to, phase: phaseText(item) }))
           if (items.some((other) => other.state === UPDATES.item.staged)) parts.push(t('updates.earlierStaged'))
         } else {
           const failed = items.find((item) => item.state === UPDATES.item.failed)
@@ -771,11 +788,13 @@ window.__ModuleLoader__.load({
             const rows = Object.entries(value.rows)
             const named = (status) => rows.filter(([, check]) => check.status === status).map(([name]) => name)
             const count = named(UPDATES.check.update).length
+            const unsure = named(UPDATES.check.unsure)
+            const failed = named(UPDATES.check.failed)
             if (rows.length === 0) parts.push(t('updates.none'))
             else if (count > 0) parts.push(count === 1 ? t('updates.availableOne') : t('updates.available', { count }))
-            else if (named(UPDATES.check.failed).length + named(UPDATES.check.unsure).length === 0) parts.push(t('updates.current'))
-            if (named(UPDATES.check.unsure).length > 0) parts.push(t('updates.unsure', { names: namesOf(named(UPDATES.check.unsure)) }))
-            if (named(UPDATES.check.failed).length > 0) parts.push(t('updates.checkFailed', { names: namesOf(named(UPDATES.check.failed)) }))
+            else if (failed.length + unsure.length === 0) parts.push(t('updates.current'))
+            if (unsure.length > 0) parts.push(t('updates.unsure', { names: namesOf(unsure) }))
+            if (failed.length > 0) parts.push(t('updates.checkFailed', { names: namesOf(failed) }))
           }
         }
         if (value.staged.length > 0 && !value.checking && !value.job?.running) {
@@ -793,19 +812,19 @@ window.__ModuleLoader__.load({
       function UpdateTools() {
         const { value } = useUpdates()
         const operating = useOperating()
-        const waiting = (value?.staged?.length ?? 0) > 0
         const moving = updatesMoving(value)
         React.useEffect(() => {
-          if (value?.available === true && value.checkedAt === null && !moving && !autoChecked) {
-            autoChecked = true
-            void inventory.startUpdates(FISHBALL_API.check, {})
+          // Counts as done only once the Host accepted it (a busy Host leaves it for a later render).
+          if (value?.available === true && value.checkedAt === null && !moving && !operating && !autoChecked) {
+            void inventory.startUpdates(FISHBALL_API.check, {}).then(() => { if (inventory.updates.get().refused === null) autoChecked = true })
           }
-        }, [value?.available, value?.checkedAt, moving])
+        }, [value?.available, value?.checkedAt, moving, operating])
+        // Read again only while the Host works (a check or a job); staged updates wait without polling.
         React.useEffect(() => {
-          if (!moving && !waiting) return undefined
+          if (!moving) return undefined
           const timer = setInterval(() => { if (!document.hidden) void inventory.readUpdates() }, UPDATES.pollMs)
           return () => clearInterval(timer)
-        }, [moving, waiting])
+        }, [moving])
         const eligible = Object.entries(value?.rows ?? {}).filter(([, check]) => check.status === UPDATES.check.update).map(([name]) => name)
         const blocked = !value?.available || operating || value?.recovery !== null
         return h('div', { className: OWN_CLS.groupTools },
@@ -819,7 +838,7 @@ window.__ModuleLoader__.load({
         // Always mounted, so a screen reader hears each change politely (not each poll: same text, no announcement).
         return h('p', {
           className: [OWN_CLS.updatesLine, line?.error ? OWN_CLS.updatesLineError : ''].filter(Boolean).join(' '),
-          role: 'status', 'aria-live': 'polite', 'data-fishball-updates-line': true, hidden: line === null,
+          role: 'status', 'aria-live': 'polite', 'data-fishball-updates-line': true,
         }, line?.text ?? '')
       }
 
@@ -850,7 +869,9 @@ window.__ModuleLoader__.load({
 
       /** "Install for Fishball" in DSH's Add plugin menu, laid out like DSH's own items. */
       function AddMenuItem({ onDismiss }) {
-        return h(MenuItemButton, { icon: h(IconDownloadOutlineRegular, { size: ICON_PX.button }), onSelect: () => { onDismiss?.(); openDialog() } },
+        // The Host would refuse the install while updates wait for a restart or files are unverified.
+        const busy = useTabBusy()
+        return h(MenuItemButton, { icon: h(IconDownloadOutlineRegular, { size: ICON_PX.button }), disabled: busy, onSelect: () => { onDismiss?.(); openDialog() } },
           h('span', { className: OWN_CLS.main }, h('span', null, t('installForFishball')), h('span', { className: CLS.hint }, t('installForFishballDescription'))))
       }
 
@@ -859,20 +880,21 @@ window.__ModuleLoader__.load({
         const child = useChild()
         const main = useMain()
         const action = useAction()
+        const tabBusy = useTabBusy()
         React.useEffect(() => { void inventory.refresh() }, [])
         const name = subject?.kind === FEATURE.bundleSubject ? subject.pkg?.name : undefined
         if (name === undefined || child.protected.includes(name) || child.status !== STATE_DOT.done) return null
-        if (childBundle(child, name) !== undefined) return h(UninstallButton, { name, label: t('uninstallFromFishball') })
+        if (childBundle(child, name) !== undefined) return h(UninstallButton, { name, label: t('uninstallFromFishball'), disabled: tabBusy })
         const bundle = main.find((entry) => entry.name === name)
         if (bundle === undefined) return null
         if ((bundle.official || bundle.optional) && bundle.availability === BUNDLE.shipped) {
           return h(React.Fragment, null, action.message,
-            h(Button, { type: 'button', size: 'sm', variant: 'outline', disabled: action.busy, 'aria-busy': action.busy, 'data-fishball-use': name, onClick: () => void action.run(FISHBALL_API.use, { name }, name) },
+            h(Button, { type: 'button', size: 'sm', variant: 'outline', disabled: action.busy || tabBusy, 'aria-busy': action.busy, 'data-fishball-use': name, onClick: () => void action.run(FISHBALL_API.use, { name }, name) },
               action.busy ? t('working') : t('useInFishball')))
         }
         // BundleInfo.source is always absolute for a local copy: DSH's dependencySpec resolves a
         // recorded `file:`/`link:` path against the main profile (`~` expanded), so it installs from anywhere.
-        if (typeof bundle.source === 'string') return h(Button, { type: 'button', size: 'sm', variant: 'outline', 'data-fishball-install-to': name, onClick: () => openDialog(bundle.source) }, t('installToFishball'))
+        if (typeof bundle.source === 'string') return h(Button, { type: 'button', size: 'sm', variant: 'outline', disabled: tabBusy, 'data-fishball-install-to': name, onClick: () => openDialog(bundle.source) }, t('installToFishball'))
         return null
       }
 

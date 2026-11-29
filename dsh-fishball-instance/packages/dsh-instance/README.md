@@ -205,19 +205,27 @@ is verified (the resolved manifest is the expected name and version; no other di
 the selection changed). The first failure stops the job: later items are not attempted, earlier
 verified updates stay. A failed item's package.json, pnpm-lock.yaml and resolved dependencies are
 compared with its baseline and, if needed, put back and reinstalled from the frozen lockfile with
-DSH's runner; only an equal comparison is reported as rolled back, otherwise further updates are
-refused (`recovery-required`). An item without a lockfile is refused before anything is written.
+DSH's runner; only an equal comparison after a write is reported as rolled back (a refusal before
+pnpm ran says "not updated"). Otherwise every package change is refused (`recovery-required`) until
+a later **Check for updates** finds the files equal to that baseline again. The baseline is held in
+memory only (not journalled): after a reload of the instance row an unverified tree is not known. An
+item without a lockfile is refused before anything is written; a run DSH stopped for build scripts
+fails as `build-blocked` (no script approval is offered for an update). Any successful install,
+use, switch or uninstall drops the held checks, so Update needs a fresh check.
 
 An update changes files only: it never restarts Fishball or this DSH. While verified updates wait
 and the instance is on, install, use, switch and uninstall are refused (`restart-pending`) because
 each would restart Fishball and apply the updates without the owner's confirmation; the owner uses
-the existing **Restart**. The next ready start clears the staged list. While the instance is off,
+the existing **Restart**. The next start that reads the profile after an update clears it from the
+staged list when it settles, ready or failed (so a plugin that broke the start can be switched off
+or removed); an update staged while that start runs stays staged. While the instance is off,
 updates apply at its next start and other changes behave as before.
 
-The child manager's scope isolates the main DSH's `hmr` service, so DSH's own
+The child manager's scope isolates the main DSH's `hmr` and `pluginPackages` services, so DSH's own
 `ownerContext.get('hmr')` finds none there: installs and updates take DSH's no-HMR path and never
-call the main DSH's hot reload (remove-then-reinstall, `reconcileProfile`). The manager records
-whether that lookup saw an HMR (`sharesParentHmr`); if it did, updates stay unavailable. Updates
+call the main DSH's hot reload (remove-then-reinstall, `reconcileProfile`) or republish its runtime
+resolution. Every check and update repeats that lookup first; if it ever found an HMR, updates
+would stay unavailable. Updates
 also need an SDK whose manager has `listVersions`/`updateBundle` (0.2.2-rc.1 and later).
 Routes: `GET …/plugins/updates`, `POST …/plugins/check` `{}`, `POST …/plugins/update` `{names}`.
 

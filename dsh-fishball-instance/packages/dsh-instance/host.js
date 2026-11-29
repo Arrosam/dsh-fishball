@@ -346,14 +346,16 @@ export async function apply(ctx, config) {
       return start()
     }
     const current = (async () => {
+      /** childPlugins.beginStart()'s mark once this start reads the child's profile. */
+      let updateMark
       set(PLUGIN.state.starting)
       try {
         await awaitBarrier()
         if (closed) return status()
+        // Updates staged before this point are what this start reads (child-plugin-updates.js).
+        updateMark = childPlugins.beginStart()
         await bounded(owner.start(), owner.limits.startupTimeoutMs)
         if (!closed && state === PLUGIN.state.starting) {
-          // Updates staged before this start are loaded by it: the owner's restart has applied them.
-          childPlugins.updates.started()
           set(PLUGIN.state.ready)
           // The child's provider-sync transport is attached by now (index.js attach). Not awaited:
           // the first-install model sync never holds up or fails a start (initial-sync.js).
@@ -374,6 +376,9 @@ export async function apply(ctx, config) {
           failStart(error, PLUGIN.code.exited)
         }
       }
+      // Ready or failed, the start loaded the updates staged before it: they no longer hold other
+      // package changes back, so the owner can switch off or remove a plugin that broke the start.
+      if (updateMark !== undefined) childPlugins.started(updateMark)
       return status()
     })().finally(() => { if (startup === current) startup = undefined })
     startup = current

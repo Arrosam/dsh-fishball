@@ -59,8 +59,12 @@ const BODY = Object.freeze({
     : undefined),
   /** Nothing to read: a check takes no argument, so any field is malformed. */
   empty: (body) => (Object.keys(body).length === 0 ? {} : undefined),
-  /** Names only: the server holds versions and registries, so a page cannot choose a target. */
-  update: (body) => (Object.keys(body).length === 1 && Array.isArray(body.names) && body.names.length > 0 && body.names.every(isText)
+  /**
+   * Names only: the server holds versions and registries, so a page cannot choose a target. A name
+   * is taken exactly as the list gave it: padding is malformed, not trimmed.
+   */
+  update: (body) => (Object.keys(body).length === 1 && Array.isArray(body.names) && body.names.length > 0
+    && body.names.every((name) => isText(name) && name === name.trim())
     && new Set(body.names).size === body.names.length
     ? { names: [...body.names] }
     : undefined),
@@ -83,7 +87,7 @@ const post = (connection, parse, run) => sameOriginJsonPost(connection, sameOrig
 export function registerChildPluginRoutes(ctx, plugins) {
   const connection = ctx.connection
   const dropGet = registerGetRoute(ctx, { path: R.list, fetch: sameOriginJsonHandler(connection, sameOrigin, REFUSAL.failed, () => plugins.list()) })
-  const dropUpdates = registerGetRoute(ctx, { path: R.updates, fetch: sameOriginJsonHandler(connection, sameOrigin, REFUSAL.failed, () => plugins.updates.status()) })
+  const dropUpdates = registerGetRoute(ctx, { path: R.updates, fetch: sameOriginJsonHandler(connection, sameOrigin, REFUSAL.failed, () => plugins.updates()) })
   const dropPost = registerPostRoutes(ctx, [
     { path: R.inspect, fetch: post(connection, BODY.spec, (spec) => plugins.inspect(spec)) },
     { path: R.install, fetch: post(connection, BODY.install, (input) => plugins.install(input)) },
@@ -91,8 +95,8 @@ export function registerChildPluginRoutes(ctx, plugins) {
     { path: R.toggle, fetch: post(connection, BODY.toggle, ({ name, enabled }) => plugins.setEnabled(name, enabled)) },
     { path: R.uninstall, fetch: post(connection, BODY.name, (name) => plugins.uninstall(name)) },
     { path: R.use, fetch: post(connection, BODY.name, (name) => plugins.use(name)) },
-    { path: R.check, fetch: post(connection, BODY.empty, () => plugins.updates.check()) },
-    { path: R.update, fetch: post(connection, BODY.update, (input) => plugins.updates.update(input)) },
+    { path: R.check, fetch: post(connection, BODY.empty, () => plugins.check()) },
+    { path: R.update, fetch: post(connection, BODY.update, (input) => plugins.update(input)) },
   ], R.label)
   return () => { dropGet?.(); dropUpdates?.(); dropPost?.() }
 }

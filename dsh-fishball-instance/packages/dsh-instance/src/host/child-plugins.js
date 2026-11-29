@@ -14,11 +14,12 @@
  *   DSH's own; the instance serves its own routes (child-plugin-routes.js);
  * - it takes the main manager's registries and pnpm command, and reads its package-operation
  *   bounds live, so a change on DSH's page reaches the next child install;
- * - the parent's `hmr` service is isolated from its scope, so DSH's own `ownerContext.get('hmr')`
- *   finds none and every operation takes DSH's no-HMR path: an install or update writes the child's
- *   files and nothing else, never the main DSH's hot reload (`reconcileProfile`, `runExclusive`,
- *   remove-then-reinstall). The manager records whether that lookup still saw one
- *   (`sharesParentHmr`); version updates (child-plugin-updates.js) refuse to run if it did.
+ * - the parent's `hmr` and `pluginPackages` services are isolated from its scope, so DSH's own
+ *   `ownerContext.get('hmr')` finds none and every operation takes DSH's no-HMR path: an install or
+ *   update writes the child's files and nothing else, never the main DSH's hot reload
+ *   (`reconcileProfile`, `runExclusive`, remove-then-reinstall) or its runtime resolution
+ *   (`pluginPackages.refresh`). Version updates (child-plugin-updates.js) repeat DSH's lookup before
+ *   every check and update and refuse to run if it ever finds an HMR.
  * Installs pass `enabled: false`; this module then writes the child's bundle list (files.js
  * writeProfileBundles, which keeps a backup) and restarts the child.
  *
@@ -45,7 +46,9 @@ import { createChildPluginUpdates, registryUpdatable } from './child-plugin-upda
 
 export const CHILD_PLUGINS = Object.freeze({
   module: Object.freeze({ manager: '@deepseek-ai/dsh-plugin-manager', operations: '@deepseek-ai/dsh-plugin-manager/operations', boot: '@deepseek-ai/dsh-app-boot', atomicWrite: '@deepseek-ai/dsh-atomic-write' }),
-  service: Object.freeze({ pluginManager: 'pluginManager', profileContext: 'profileContext', connection: 'connection', hmr: 'hmr' }),
+  service: Object.freeze({ pluginManager: 'pluginManager', profileContext: 'profileContext', connection: 'connection', hmr: 'hmr', pluginPackages: 'pluginPackages' }),
+  /** DSH's Host event naming an update's step (dsh-plugin-manager PluginUpdateProgress). */
+  updateState: 'plugin-manager/update-state',
   /**
    * The settings DSH's running manager resolved from the profile, copied onto the child's so both
    * install the same way; read from the live service, so `!!js` loader values are evaluated.
@@ -148,9 +151,6 @@ async function mountManager(ctx, facts) {
   class ChildPluginManager extends PluginManager {
     constructor(scope, config) {
       super(scope, config)
-      // DSH's own lookup (updateBundle, installBundle, configure and reload all ask
-      // ownerContext.get('hmr')): with the isolation below it must find nothing.
-      this.sharesParentHmr = scope.get(C.service.hmr) !== undefined
       // DSH's gateway serves every service carrying this binding; the instance has its own routes.
       this.typertRemote = undefined
       for (const key of C.inherited) if (dsh()?.[key] !== undefined) this[key] = dsh()[key]
@@ -167,8 +167,10 @@ async function mountManager(ctx, facts) {
   // /api/plugin-manager/detail-file in its constructor, which DSH's own manager already holds, and
   // a second register throws "already registered". Without it the child manager serves no detail
   // images; nothing else it runs reads `connection`.
-  // `hmr` is isolated so the main DSH's hot reload is invisible here (the module comment says why).
-  const scope = ctx.isolate(C.service.pluginManager).isolate(C.service.connection).isolate(C.service.hmr).extend({ [C.service.profileContext]: facts })
+  // `hmr` and `pluginPackages` are isolated so the main DSH's hot reload and runtime resolution are
+  // invisible here (the module comment says why).
+  const scope = ctx.isolate(C.service.pluginManager).isolate(C.service.connection).isolate(C.service.hmr).isolate(C.service.pluginPackages)
+    .extend({ [C.service.profileContext]: facts })
   return new Promise((resolve, reject) => {
     // The fiber is kept so a manager that did not start in time, or whose plugin failed, is
     // disposed rather than left running beside the next attempt's.
@@ -227,16 +229,22 @@ export function createChildPlugins({ ctx, restart, enabled, warn }) {
   })
 
   /**
-   * Run one package operation, refusing while another runs, before the child profile exists, or
-   * while verified updates wait for the owner's restart: this change would restart Fishball itself
-   * (applyChange) and so apply those updates without the owner's confirmation.
+   * Run one package operation, refusing while another runs, before the child profile exists, while
+   * a failed update left unverified files, or while verified updates wait for the owner's restart:
+   * this change would restart Fishball itself (applyChange) and so apply those updates without the
+   * owner's confirmation. A successful change drops the held version checks (they describe the old tree).
    */
   async function exclusive(task) {
     if (running) return refusal(C.code.busy)
     if (!profileReady()) return refusal(C.code.notReady)
-    if (updates.restartPending()) return refusal(C.code.restartPending)
+    const blocked = updates.blocking()
+    if (blocked !== undefined) return refusal(blocked)
     running = true
-    try { return await task() } catch (error) { return refusal(codeOf(error)) } finally {
+    try {
+      const answer = await task()
+      if (answer?.ok === true) updates.invalidate()
+      return answer
+    } catch (error) { return refusal(codeOf(error)) } finally {
       const queued = restarting
       restarting = undefined
       if (queued === undefined) running = false
@@ -313,20 +321,41 @@ export function createChildPlugins({ ctx, restart, enabled, warn }) {
     return live
   }
 
+  /**
+   * How an install and an update read DSH's ChangeResult: installed or not, and the refusal code
+   * (a run pnpm stopped for build scripts is build-blocked; no approval is offered for an update).
+   */
+  const outcome = Object.freeze({
+    refusal, codeOf,
+    installed: (result) => C.installed.includes(result?.application),
+    code: (result) => (result?.packageResult?.kind === C.buildBlocked ? C.buildBlocked
+      : result?.application === C.cancelled ? C.cancelled : result?.error?.code ?? C.code.operation),
+  })
+
   const updates = createChildPluginUpdates({
-    facts, gate, profileReady, enabled, warn,
+    facts, gate, profileReady, enabled, warn, outcome,
     manager: requireManager,
     owned: (name) => OWN.has(name),
     runPnpm: (args) => runChildPnpm(args, C.code.operation),
     atomicWrite: () => hostModule(facts, C.module.atomicWrite),
+    // DSH emits its update steps on the row's context (the manager's ownerContext is a child of it).
+    onUpdateState: (listener) => ctx.on(C.updateState, listener),
   })
 
   return Object.freeze({
     /** Whether a package operation, the restart it queued, or a version check or update runs (the settings page's Restart is refused then). */
     busy: () => running,
 
-    /** Version checks and updates (child-plugin-updates.js): status, check, update, and the start hook. */
-    updates,
+    /** Version checks and updates (child-plugin-updates.js): the update status, a check, an update job. */
+    updates: updates.status,
+    check: updates.check,
+    update: updates.update,
+    /**
+     * The lifecycle's start hooks (host.js): beginStart() just before a start reads the child's
+     * profile, started(mark) once that start settled, ready or failed.
+     */
+    beginStart: updates.beginStart,
+    started: updates.started,
 
     /**
      * The child's own plugins: every bundle it installed or switched on, without the bundles the
@@ -379,7 +408,7 @@ export function createChildPlugins({ ctx, restart, enabled, warn }) {
         if (dropped) return refusal(C.cancelled)
         const result = await live.installBundle(spec, { enabled: false, requestId, ...(approvedBuilds === undefined ? {} : { approvedBuilds }) })
         if (result.application === C.cancelled) return refusal(C.cancelled)
-        if (!C.installed.includes(result.application)) {
+        if (!outcome.installed(result)) {
           // Only a run pnpm stopped for scripts is build-blocked; DSH lists every undecided build in the profile.
           if (result.packageResult?.kind === C.buildBlocked) return refusal(C.buildBlocked, { pendingBuilds: result.pendingBuilds ?? [] })
           warn(C.log.failed, C.module.manager, result.error?.code ?? result.application)
