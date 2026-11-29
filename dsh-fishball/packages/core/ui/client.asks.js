@@ -75,8 +75,11 @@ window.__ModuleLoader__.load({
       growChrome: '13px',
       // The overlay scrollbar stays visible this long after the box's last scroll event.
       scrollIdleMs: 800,
-      // The box's attribute while its scrollbar shows (useGrowingBox).
+      // The box's attributes while its scrollbar shows, and while its text overflows the cap (useGrowingBox).
       scrollbarShown: 'data-fishball-ask-scrollbar',
+      scrollable: 'data-fishball-ask-scrollable',
+      // Overflow up to this many pixels is line-height rounding, not a fifth line: the box does not scroll for it.
+      roundingPx: 1,
       scrollbarInk: '--dsw-alias-label-tertiary',
       // A row arriving while the pile is folded tints the heading for this long (the user asked for
       // a brief signal instead of auto-expanding).
@@ -261,14 +264,17 @@ window.__ModuleLoader__.load({
       `.${ASKS_UI.css.reason}::placeholder{color:var(${ASKS_UI.placeholderInk});opacity:1}`,
       `.${ASKS_UI.css.reason}:focus-visible{${focusRing}}`,
       `.${ASKS_UI.css.error}{margin:0;color:var(--dsw-alias-state-error-primary)}`,
-      // The growing box wraps (no horizontal scroll) and caps at growMaxLines; its scrollbar is an
-      // overlay: transparent until hover or a scroll (standard properties for Chrome and Firefox,
-      // the WebKit pseudo-elements for Safari, which ignores scrollbar-color).
-      `.${ASKS_UI.css.grow}{resize:none;overflow-x:hidden;overflow-y:auto;overflow-wrap:anywhere;max-height:calc(${ASKS_UI.growMaxLines}lh + ${ASKS_UI.growChrome});scrollbar-width:thin;scrollbar-color:transparent transparent}`,
-      `.${ASKS_UI.css.grow}:hover,.${ASKS_UI.css.grow}[${ASKS_UI.scrollbarShown}]{scrollbar-color:var(${ASKS_UI.scrollbarInk}) transparent}`,
-      `.${ASKS_UI.css.grow}::-webkit-scrollbar{width:6px;height:0}`,
+      // The growing box wraps (no horizontal scroll) and caps at growMaxLines (useGrowingBox decides
+      // whether it scrolls). Its scrollbar is an overlay, transparent until the box shows it (hover or
+      // a scroll). Chrome and Safari draw it with the WebKit pseudo-elements; Chrome ignores those once
+      // a standard scrollbar property is set, and did not repaint on a scrollbar-color change (lab,
+      // 2026-11-29), so the standard properties are only for browsers without them (Firefox).
+      `.${ASKS_UI.css.grow}{resize:none;overflow-x:hidden;overflow-y:hidden;overflow-wrap:anywhere;max-height:calc(${ASKS_UI.growMaxLines}lh + ${ASKS_UI.growChrome})}`,
+      `.${ASKS_UI.css.grow}[${ASKS_UI.scrollable}]{overflow-y:auto}`,
+      `@supports not selector(::-webkit-scrollbar){.${ASKS_UI.css.grow}{scrollbar-width:thin;scrollbar-color:transparent transparent}.${ASKS_UI.css.grow}[${ASKS_UI.scrollbarShown}]{scrollbar-color:var(${ASKS_UI.scrollbarInk}) transparent}}`,
+      `.${ASKS_UI.css.grow}::-webkit-scrollbar{width:6px;height:0;background:transparent}`,
       `.${ASKS_UI.css.grow}::-webkit-scrollbar-thumb{border-radius:3px;background:transparent}`,
-      `.${ASKS_UI.css.grow}:hover::-webkit-scrollbar-thumb,.${ASKS_UI.css.grow}[${ASKS_UI.scrollbarShown}]::-webkit-scrollbar-thumb{background:var(${ASKS_UI.scrollbarInk})}`,
+      `.${ASKS_UI.css.grow}[${ASKS_UI.scrollbarShown}]::-webkit-scrollbar-thumb{background:var(${ASKS_UI.scrollbarInk})}`,
       `.${ASKS_UI.css.mark}{flex:none;font:var(--dsw-font-xxs-12);color:var(--dsw-alias-label-tertiary)}`,
       // The bottom Send answer stays reachable at the pile's foot while its rows scroll.
       `.${ASKS_UI.css.send}{position:sticky;bottom:0;display:flex;align-items:center;justify-content:flex-end;flex-wrap:wrap;gap:8px;padding:8px 12px;border-top:.5px solid var(--dsw-alias-border-l2);background:var(${ASKS_UI.pileFill})}`,
@@ -299,6 +305,7 @@ window.__ModuleLoader__.load({
         if (!box || box.clientWidth === 0) return
         box.style.height = 'auto'
         box.style.height = box.scrollHeight + box.offsetHeight - box.clientHeight + 'px'
+        box.toggleAttribute(ASKS_UI.scrollable, box.scrollHeight - box.clientHeight > ASKS_UI.roundingPx)
       }, [])
       React.useLayoutEffect(fit, [value, fit])
       React.useEffect(() => {
@@ -310,9 +317,8 @@ window.__ModuleLoader__.load({
         return () => observer.disconnect()
       }, [fit])
       /**
-       * The overlay scrollbar shows while the pointer is over the box or it scrolls (until a pause).
-       * Set from pointer events rather than CSS :hover alone: Chrome does not repaint a scrollbar
-       * whose scrollbar-color changes by :hover (seen in the lab, 2026-11-29), but does on an attribute.
+       * The overlay scrollbar shows while the pointer is over the box or it scrolls (until a pause),
+       * as an attribute the scrollbar rules read (see the `grow` rules).
        */
       const state = React.useRef({ over: false, scrolling: false, idle: undefined })
       React.useEffect(() => () => clearTimeout(state.current.idle), [])
