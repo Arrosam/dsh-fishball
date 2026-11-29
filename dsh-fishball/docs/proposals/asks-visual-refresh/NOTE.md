@@ -65,8 +65,10 @@ options. Revision 2 removes each of these, so the panel reads like DSH's own inp
   input still fills each box (transparent), so keyboard, `aria-checked` and group semantics
   are unchanged. The group carries `role="radiogroup"` or `group` and the same "Pick one/any"
   label for screen readers.
-- Contrast: the blue edge is 3.9:1 on the dark surface and 4.6:1 on the light one, both past
-  the 3:1 non-text minimum (WCAG 1.4.11). The text stays primary ink on a ≤10% wash.
+- Contrast, computed from the token values: the picked edge is 6.0:1 against the panel surface in
+  dark and 4.2:1 in light, both past the 3:1 non-text minimum (WCAG 1.4.11). An unpicked box's
+  hairline is only 1.7:1 / 1.3:1, so picked vs unpicked differ clearly in edge as well as fill
+  and weight. Label text on the picked wash is 11.1:1 (dark) and 16.7:1 (light).
 
 ## Type
 
