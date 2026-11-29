@@ -245,15 +245,6 @@ row(world, 'TBW8-DT-03', 'title only', 'W5 contrast: an update of the title only
   const title = FIXTURE.title('renamed while waiting')
   assert.equal((await tb.ok(TOOL.update, { id, title })).task.title, title)
 })
-row(world, 'TBW8-DT-04', 'owner save', 'W5: the owner\'s whole-board save of blocked → done while a session waits is 409 SESSIONS_WAITING_FOR_OWNER with the taskId; the whole save is refused', async (tb) => {
-  const { id, s } = await taskAt(tb, STATUS.inProgress, 'save')
-  await ask(tb, s)
-  await whenBlocked(tb, id, s)
-  const { before, response } = await tb.save((body) => ({ ...body, tasks: body.tasks.map((t) => (t.id === id ? { ...t, status: STATUS.done } : t)) }))
-  assert.deepEqual([response.status, response.json?.code, response.json?.taskId], [ROUTE.status.conflict, CODE.waitingForOwner, id], response.text)
-  const after = await tb.board()
-  assert.deepEqual([after.revision, after.tasks.find((t) => t.id === id).status], [before.revision, STATUS.blocked])
-})
 row(world, 'TBW8-EP-03', 'board lock', 'W5: while a session waits the board view\'s task.allowed is [] and task.lock is {code: SESSIONS_WAITING_FOR_OWNER, hint}; once answered the lock is gone', async (tb) => {
   const { id, s } = await taskAt(tb, STATUS.inProgress, 'lock')
   await ask(tb, s)

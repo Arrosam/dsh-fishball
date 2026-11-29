@@ -95,6 +95,54 @@ export const FIXTURE = Object.freeze({
   tabAttr: 'data-fbtest-tab',
   timeZone: 'Pacific/Auckland',
   models: Object.freeze([Object.freeze({ provider: 'fbtest-provider', model: 'fbtest-model', providerName: 'Fbtest Provider', name: 'Fbtest Model' })]),
+  /** Q rows: a wake state that wakes now, the board's local day, the target of attached sessions. */
+  wakeDue: 'due', today: '2026-11-30', targetId: 't-fbtestviewaaaaaaaa', epoch: 'e-fbtestviewaaaaaaaa',
+  sessionTitle: (sessionId) => 'fbtest worker ' + sessionId,
+  sessionId: (n) => 'sess' + n + 'abcdef-fbtest-view-' + n,
+  otherSession: 'session-fbtest-not-the-manager',
+  /** A title JSON must escape (quotes, a backslash, angle brackets, a line break). */
+  hostileTitle: 'fbtest "quoted" \\ back <b>bold</b>\nnext line',
+})
+
+/**
+ * Q: the read-only board, task quotes, owner Drop / Reopen (the lead's requirements of 2026-11-30, A–F;
+ * C §4 as updated for them). The public markup and the English copy they name.
+ */
+export const Q = Object.freeze({
+  /** B: open statuses in their fixed order; done/dropped are never counted. */
+  open: Object.freeze(['in_progress', 'blocked', 'awaiting_review', 'todo']),
+  closed: Object.freeze(['done', 'dropped']),
+  label: Object.freeze({ in_progress: 'In progress', blocked: 'Blocked', awaiting_review: 'Awaiting review', todo: 'To do' }),
+  hook: Object.freeze({
+    statusBar: 'data-fishball-status-bar', segment: 'data-fishball-segment', count: 'data-count',
+    legend: 'data-fishball-count', average: 'data-fishball-average', clean: 'data-fishball-board-clean', fish: 'data-fishball-fish',
+    task: 'data-fishball-task', status: 'data-status', quote: 'data-fishball-quote', limit: 'data-fishball-limit',
+    running: 'data-fishball-running', sessionRow: 'data-fishball-session-row', sessionState: 'data-fishball-session-state',
+    shared: 'data-fishball-shared', wake: 'data-fishball-wake', confirm: 'data-fishball-confirm', reopenInput: 'data-fishball-reopen-input',
+    expanded: 'aria-expanded', valueNow: 'aria-valuenow', placeholder: 'placeholder',
+  }),
+  action: Object.freeze({ drop: 'drop', confirmDrop: 'confirm-drop', cancel: 'cancel', reopen: 'reopen', confirmReopen: 'confirm-reopen' }),
+  role: Object.freeze({ meter: 'meter', status: 'status', alert: 'alert' }),
+  copy: Object.freeze({
+    clean: 'Well done, board clean',
+    quoted: (title) => 'Quoted task: ' + title,
+    quoteRefused: "Can't add a quote to this composer right now.",
+    taskLabel: Object.freeze({ en: 'Task', zh: '任务' }),
+    dropLabel: 'Drop task', reopenLabel: 'Reopen task',
+    completed: /^Completed \((\d+)\)$/,
+    running: (n) => (n === 1 ? '1 session running' : n + ' sessions running'),
+    wake: Object.freeze({ due: 'Wakes Fishball', waiting: 'Next wake', unknown: 'State unknown' }),
+    /** A: text that must appear nowhere. */
+    gone: Object.freeze(['No limit', 'Waiting: session running']),
+    sessionState: Object.freeze({ running: 'running', idle: 'idle', unknown: 'unknown' }),
+    shortId: (sessionId) => 'S-' + sessionId.slice(0, 6),
+  }),
+  /** A: actions of the removed screens and modes. */
+  removedActions: Object.freeze(['edit', 'add', 'delete', 'save', 'remove-routine', 'renew-routine', 'save-routine']),
+  route: Object.freeze({ drop: '/api/fishball-taskboard/drop', reopen: '/api/fishball-taskboard/reopen', board: '/api/fishball-taskboard/board', post: 'POST' }),
+  key: Object.freeze({ enter: 'Enter', escape: 'Escape' }),
+  /** Harness tolerance of the segment widths' sum (percentage points) and of a slot's rendered box (px). */
+  widthSumTolerance: 0.1,
 })
 
 /** Harness only, never an oracle. */

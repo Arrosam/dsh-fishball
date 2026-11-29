@@ -1,6 +1,7 @@
 /**
  * The board's task and memo rules (contract §2–§3): field bounds, the task tree, Fishball's add /
- * update / memo and the owner's whole-board save. Each takes the board document and returns the next
+ * update / memo (the owner's whole-board save was removed on 2026-11-30: the board is read-only to the
+ * owner but for Drop and Reopen, owner.js). Each takes the board document and returns the next
  * one, or the same object when nothing changes, so the store commits nothing for a no-op; the store
  * adds the revision. A refusal throws `{code, field?}`, or a transition refusal (rules.js) carried
  * whole. Pure: `at` (epoch ms), `newId(prefix)` and `sessionsOf(taskId)` (the observed state of the
@@ -16,12 +17,6 @@ const FIELD = Object.freeze({
   update: Object.freeze(['title', 'note', 'status', 'progress']),
   updateArgs: Object.freeze(['id', 'title', 'note', 'status', 'progress', 'expectedVersion']),
   memoArgs: Object.freeze(['id', 'text', 'delete']),
-  save: Object.freeze(['baseRevision', 'tasks', 'memos']),
-  /** What a saved task item may carry; the server owns the times, the version and the flags. */
-  savedTask: Object.freeze(['id', 'parentId', 'title', 'note', 'status', 'progress', 'createdAt', 'updatedAt']),
-  savedMemo: Object.freeze(['id', 'text', 'createdAt', 'updatedAt']),
-  /** The fields an owner save compares to decide whether a task changed. */
-  editable: Object.freeze(['parentId', 'title', 'note', 'status', 'progress']),
 })
 
 export const refusal = (code, field, cause) => Object.assign(new Error(code, { cause }), { code, ...(field === undefined ? {} : { field }) })
@@ -83,14 +78,6 @@ export function depthOf(tasks, id, field) {
 function checkCounts(tasks, memos) {
   if (tasks.length > LIMITS.tasks) refuse(CODE.limitReached, 'tasks')
   if (memos.length > LIMITS.memos) refuse(CODE.limitReached, 'memos')
-}
-
-/** Every task id under `id` (not itself), in board order. */
-export function descendantsOf(tasks, id) {
-  const found = []
-  const walk = (parent) => { for (const task of tasks) if (task.parentId === parent) { found.push(task.id); walk(task.id) } }
-  walk(id)
-  return found
 }
 
 /** A new task always starts todo (contract §3: INITIAL_STATUS_MUST_BE_TODO); in_progress comes only from the host. */
@@ -189,72 +176,6 @@ export function changeMemo(doc, args, at, newId) {
   if (previous.text === replacement) return { doc, memo: previous }
   const memo = { ...previous, text: replacement, updatedAt: at }
   return { doc: { ...doc, memos: doc.memos.with(index, memo) }, memo }
-}
-
-const validId = (value, prefix) => typeof value === 'string' && value.startsWith(prefix) && ID.uuid.test(value.slice(prefix.length))
-
-/** One list of an owner save: complete items, unique ids; a new id must be well formed. */
-function savedItems(items, previous, { field, keys, prefix, check }) {
-  if (!Array.isArray(items)) refuse(CODE.invalidInput, field)
-  const before = new Map(previous.map((item) => [item.id, item]))
-  const ids = new Set()
-  return items.map((item, index) => {
-    const path = itemPath(field, index)
-    if (!isRecord(item)) refuse(CODE.invalidInput, path)
-    onlyKeys(item, keys, path)
-    const old = before.get(item.id)
-    if (ids.has(item.id) || (!old && !validId(item.id, prefix))) refuse(CODE.invalidInput, path + '.id')
-    ids.add(item.id)
-    return { item, old, values: check(item, path, old), path }
-  })
-}
-
-const TASK_LIST = Object.freeze({
-  field: 'tasks', keys: FIELD.savedTask, prefix: ID.task,
-  check: (item, path) => {
-    if (!(item.parentId === null || typeof item.parentId === 'string')) refuse(CODE.invalidInput, path + '.parentId')
-    return { parentId: item.parentId, ...Object.fromEntries(Object.entries(TASK_FIELD).map(([name, check]) => [name, check(item[name], path + '.' + name)])) }
-  },
-})
-const MEMO_LIST = Object.freeze({
-  field: 'memos', keys: FIELD.savedMemo, prefix: ID.memo,
-  check: (item, path) => ({ text: text(item.text, LIMITS.memoChars, path + '.text') }),
-})
-const sameList = (left, right) => left.length === right.length && left.every((item, index) => item === right[index])
-
-/**
- * The owner's save from the UI: `{baseRevision, tasks, memos}`, the complete wanted board. A
- * current id the body leaves out is deleted (with its subtasks: a kept subtask's parent must be in
- * the body). Every status change is checked by the same rules as Fishball's; the first refused one
- * refuses the whole save with its task id. A save against another revision is `stale`.
- * @returns {{doc, deleted: string[]}}
- */
-export function saveBoard(doc, body, at, sessionsOf) {
-  if (!isRecord(body)) refuse(CODE.invalidInput)
-  onlyKeys(body, FIELD.save)
-  if (!Number.isSafeInteger(body.baseRevision)) refuse(CODE.invalidInput, 'baseRevision')
-  if (body.baseRevision !== doc.revision) refuse(CODE.stale)
-  const tasks = savedItems(body.tasks, doc.tasks, TASK_LIST).map(({ item, old, values, path }) => {
-    if (!old) return { id: item.id, parentId: values.parentId, title: values.title, note: values.note,
-      status: initialStatus(values.status, path + '.status', item.id), progress: values.progress, version: LIMITS.firstVersion, createdAt: at, updatedAt: at }
-    if (values.status !== old.status) {
-      const refused = transitionRefusal({ task: old, to: values.status, sessions: sessionsOf(old.id) })
-      if (refused) throw transitionError(refused)
-    }
-    return revisedTask(old, values, at)
-  })
-  const memos = savedItems(body.memos, doc.memos, MEMO_LIST).map(({ item, old, values }) =>
-    old && old.text === values.text ? old : { id: item.id, text: values.text, createdAt: old?.createdAt ?? at, updatedAt: at })
-  tasks.forEach((task, index) => {
-    const parentField = itemPath(TASK_LIST.field, index) + '.parentId'
-    if (task.parentId === task.id || (task.parentId !== null && !tasks.some((other) => other.id === task.parentId))) refuse(CODE.invalidInput, parentField)
-    if (depthOf(tasks, task.id, parentField) > LIMITS.depth) refuse(CODE.limitReached, 'depth')
-  })
-  checkCounts(tasks, memos)
-  const kept = new Set(tasks.map((task) => task.id))
-  const deleted = doc.tasks.filter((task) => !kept.has(task.id)).map((task) => task.id)
-  if (sameList(tasks, doc.tasks) && sameList(memos, doc.memos)) return { doc, deleted }
-  return { doc: { ...doc, tasks, memos }, deleted }
 }
 
 /** Unfinished = not done and not dropped (the guide's and the memo reminder's count). */

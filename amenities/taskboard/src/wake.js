@@ -29,6 +29,34 @@ export const WAKE_TEXT = Object.freeze({
   expiry: (task, from) => `- Task ${task.id} ${JSON.stringify(task.title)}: ${from} → ${task.status} (routine expired). Review or renew it; no work was started.`,
 })
 
+/**
+ * The owner's Drop and Reopen as Fishball reads them (fixed host text; titles and the owner's line
+ * are JSON-quoted data). A drop is a notice, never a wake: the owner closed the task.
+ */
+const OUTCOME_TEXT = Object.freeze({
+  released: 'stopped and released to the user',
+  stopped: 'stopped, but it could not be released (it is no longer attached; it is still yours to manage)',
+  detached: 'detached only (it still serves another open task, or was attached while the drop ran)',
+  failed: 'could not be stopped or released, so it may still be running; detached',
+})
+const sessionLine = ({ binding, outcome }) => `session ${binding.sessionId} on ${binding.targetId}: ${OUTCOME_TEXT[outcome]}`
+export const OWNER_TEXT = Object.freeze({
+  dropNotice: (task, results) => [
+    `Task board: the owner dropped task ${task.id} ${JSON.stringify(task.title)} (was ${task.status}). Do not continue it; it stays on the board as dropped.`,
+    ...(results.length === 0 ? ['  No session was attached.'] : results.map((result) => '  · ' + sessionLine(result))),
+  ].join('\n'),
+  dropActivity: (results) => ['dropped by the owner', ...results.map(sessionLine)].join('; '),
+  /** Fishball closed the task while the drop stopped its sessions: those stops stand, the status stays. */
+  dropOvertaken: (task, results) => [
+    `Task board: the owner dropped task ${task.id} ${JSON.stringify(task.title)}, but it was already ${task.status}, so its status was kept. Its sessions were handled for the drop:`,
+    ...results.map((result) => '  · ' + sessionLine(result)),
+  ].join('\n'),
+  reopenHeading: 'Task board: the owner reopened a task. It is todo again and the host started no session for it. Re-plan it.',
+  reopenInstruction: (text) => `  The owner's instruction (their words, quoted): ${JSON.stringify(text)}`,
+  reopenNotice: (entry, instruction) => [OWNER_TEXT.reopenHeading, entry, ...(instruction ? [OWNER_TEXT.reopenInstruction(instruction)] : []), WAKE_TEXT.closing].join('\n'),
+  reopenActivity: (instruction) => 'reopened by the owner' + (instruction ? ': ' + instruction : ''),
+})
+
 /** Whether this task should wake Fishball now (before any routine gate). */
 export function isEligible({ task, sessions, routine, now }) {
   if (!ACTIONABLE_STATUSES.includes(task.status) || task.hold === true || task.blockedReason !== undefined) return false

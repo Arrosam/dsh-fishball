@@ -56,6 +56,12 @@ export const ops = ({ ctx, model, world }) => {
     coreSessions({ targetId, sessions }) { core().sessions[targetId] = sessions.map((x) => ({ ...x })); core().api.targetsChanged(); return true },
     coreCards({ cards }) { core().cards = cards; core().api.cardsChanged(); return true },
     coreRefuse({ value }) { core().refuse = value; return true },
+    /** session_stop / session_release answers for one session: `{session_stop?, session_release?}` of FAKE_CORE.opAnswer. */
+    coreSessionOps({ sessionId, answers }) { core().sessionOps[sessionId] = { ...answers }; return true },
+    coreSessionOpsReset() { core().sessionOps = {}; for (const release of core().heldOps.splice(0)) release(); return true },
+    /** session ops kept in flight by a `hold` answer, and their release (all of them). */
+    coreSessionOpsHeld: () => core().heldOps.length,
+    coreSessionOpsRelease() { for (const release of core().heldOps.splice(0)) release(); return true },
     coreBudget({ turns }) { core().turnBudget = turns; return true },
     coreCurrentWork({ value }) { core().currentWork = value; return true },
     /** Harness diagnostics: what the fake core holds (setups, the manager, whether its agent is live). */
@@ -64,6 +70,13 @@ export const ops = ({ ctx, model, world }) => {
     coreNoticeCount: () => core().notices.length,
     coreIntercepts: () => core().intercepts.map((r) => ({ pluginId: r.pluginId, types: r.types, priority: r.priority ?? 0, live: r.live })),
     coreBridgeCalls: ({ from = 0 } = {}) => core().bridgeCalls.slice(from),
+    coreBridgeCount: () => core().bridgeCalls.length,
+    /** The session's system prompt sections as DSH assembles them for its agent (`[{name, text}]`). */
+    async promptSections({ sessionId }) {
+      const agent = await world.agentOf(sessionId)
+      const assembly = await ctx.get('systemPrompt').assemble({ scope: agent })
+      return assembly.sections.map((s) => ({ name: s.name, text: s.text }))
+    },
     coreTopics: () => [...core().topics.keys()],
     coreFrame: ({ topic }) => core().topics.get(topic)?.frame?.(FAKE_CORE.frameUrl) ?? null,
     /**

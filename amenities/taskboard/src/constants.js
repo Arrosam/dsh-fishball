@@ -12,7 +12,7 @@ export const STATUS = Object.freeze({
   blocked: 'blocked',
   /**
    * An ordinary status meaning "waiting for the owner": no review record or confirmation queue goes
-   * with it (the user, 2026-11-29); the owner or Fishball changes it like any other status.
+   * with it (the user, 2026-11-29); Fishball changes it like any other status once the owner replies.
    */
   awaitingReview: 'awaiting_review',
   done: 'done',
@@ -120,7 +120,6 @@ export const ID = Object.freeze({
   task: 't_',
   memo: 'm_',
   binding: 'b_',
-  uuid: /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/,
   /** The UI's short session label: 'S-' and the first characters of the remote id. */
   shortSessionPrefix: 'S-',
 })
@@ -132,9 +131,10 @@ export const ID = Object.freeze({
  * set blocked).
  */
 export const BLOCKED_REASON = Object.freeze({ routineExpired: 'routine_expired', waitingForOwner: 'waiting_for_owner' })
-export const END_REASON = Object.freeze({ detached: 'detached', released: 'released', retired: 'retired', deleted: 'deleted' })
-/** `review`: an old board's pending review, applied directly at the cutover or at open (migration.js). */
-export const ACTIVITY = Object.freeze({ wake: 'wake', expiry: 'expiry', return: 'return', update: 'update', status: 'status', attach: 'attach', detach: 'detach', skip: 'skip', review: 'review' })
+/** `deleted` stays readable: boards saved before the owner's delete was removed (2026-11-30) carry it. `dropped`: the owner's Drop. */
+export const END_REASON = Object.freeze({ detached: 'detached', released: 'released', retired: 'retired', deleted: 'deleted', dropped: 'dropped' })
+/** `review`: an old board's pending review, applied directly at the cutover or at open (migration.js). `owner`: the owner's Drop or Reopen. */
+export const ACTIVITY = Object.freeze({ wake: 'wake', expiry: 'expiry', return: 'return', update: 'update', status: 'status', attach: 'attach', detach: 'detach', skip: 'skip', review: 'review', owner: 'owner' })
 export const PAUSE_REASON = Object.freeze({ ownerStop: 'owner-stop' })
 export const IMPORT_SOURCE = Object.freeze({ general: 'general-board', legacy: 'legacy-board' })
 export const CUTOVER = Object.freeze({ empty: 'empty', imported: 'imported', conflict: 'conflict', blocked: 'blocked' })
@@ -175,8 +175,13 @@ export const GUIDE = Object.freeze({ sectionName: NAMESPACE, anchor: 'DEPLOYMENT
 export const ROUTE = Object.freeze({
   board: '/api/fishball-taskboard/board',
   events: '/api/fishball-taskboard/events',
-  routine: '/api/fishball-taskboard/routine',
   settings: '/api/fishball-taskboard/settings',
+  /**
+   * The owner's only two task writes (the user, 2026-11-30): Drop an open task, Reopen a closed one.
+   * Everything else (tasks, notes, statuses, routines) is Fishball's, through its tools.
+   */
+  drop: '/api/fishball-taskboard/drop',
+  reopen: '/api/fishball-taskboard/reopen',
   models: '/api/fishball-taskboard/models',
   zoneParam: 'tz',
   get: 'GET',
@@ -208,6 +213,8 @@ export const HOST = Object.freeze({
   humanSource: 'user',
   /** The connector's turn-finished event, its tools, and its work-turn provenance (fishball-core contracts MCP). */
   turnFinished: 'turn-finished', sessionsList: 'sessions_list', listLimit: 100, listLimitArgument: 'limit',
+  /** The connector's tree stop and release (fishball-core contracts MCP.tools), which the owner's Drop calls through core's bridge. */
+  sessionStop: 'session_stop', sessionRelease: 'session_release',
   outcomeCompleted: 'completed', targetConnected: 'connected',
   sessionIdPattern: /^[A-Za-z0-9_.:-]{1,256}$/,
   /** The page stream's query parameter for the reader's IANA zone (fishball-shared SEAM_PAGE_STREAM.zoneParameter). */
@@ -230,6 +237,28 @@ export const MEMO_CONTEXT = Object.freeze({
 export const MESSAGE = Object.freeze({ quoteChars: 160, ellipsis: '…', maxLines: 40 })
 
 /**
+ * The owner's Drop and Reopen (the user, 2026-11-30). A Reopen may carry one line for Fishball: why
+ * the task was reopened and how to go on. Its bound counts code points after trimming.
+ */
+export const OWNER = Object.freeze({
+  instructionChars: 500,
+  lineBreak: /[\r\n]/,
+  /** Why the connector is told the session is stopped and given back (session_stop / session_release `reason`). */
+  reason: 'The owner dropped the task this session worked on.',
+  /**
+   * A Drop's outcome for each attached session: stopped and released; stopped but not released (it
+   * no longer runs); only detached (it serves another open task); neither stopped nor released.
+   */
+  outcome: Object.freeze({ released: 'released', stopped: 'stopped', detached: 'detached', failed: 'failed' }),
+  /** The owner's refusal hints: the board offers the owner only Drop and Reopen, not the tools' moves. */
+  hint: Object.freeze({
+    closed: 'This task is already done or dropped. Reopen it instead.',
+    open: 'Only a done or dropped task can be reopened.',
+    running: 'A session attached to this task is running, which keeps it in progress. Ask Fishball to stop it, or wait until it stops.',
+  }),
+})
+
+/**
  * The scheduler's timing. `maxTimerMs`: a far routine boundary is re-armed in steps, because
  * setTimeout's limit is 2^31-1 ms and a woken machine must re-check the clock anyway.
  * `settleMs`: how long after the manager's turn/end the agent may still read running (DSH publishes
@@ -238,7 +267,7 @@ export const MESSAGE = Object.freeze({ quoteChars: 160, ellipsis: '…', maxLine
 export const SCHEDULE = Object.freeze({
   maxTimerMs: 3_600_000, settleMs: 250, notifyKeyPrefix: NAMESPACE + ':',
   /** The kinds of reserved notice; the prefix keeps them apart in core's dedupe keys. */
-  notice: Object.freeze({ wake: 'wake:', expiry: 'expiry:', report: 'return:' }),
+  notice: Object.freeze({ wake: 'wake:', expiry: 'expiry:', report: 'return:', owner: 'owner:' }),
   /**
    * How often the managed sessions of the targets with active attachments are re-read. A session
    * that starts running by itself sends no event (the connector reports running only in its tool
