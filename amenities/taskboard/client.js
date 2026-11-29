@@ -5,25 +5,28 @@
  * the entry show it only on the Fishball manager's conversation (the board's `managerSessionId`);
  * any other session's tab says the board belongs to Fishball and shows no data.
  *
- * Three screens share one frame (`Screen`): the board (tasks with their attached sessions,
- * routine badge and wake line, the unassigned sessions, memos; an edit mode that saves the whole
- * board), a task's detail (sessions with their last reports, the routine form, the activity) and the settings (auto-update model, paused-by-Stop, imported tasks). The server is
- * authoritative for every rule: the UI offers only what the board view allows (`allowed`) and
- * shows the server's refusal where it applies. awaiting_review is an ordinary status ("waiting for
- * the owner"), changed in an edit like any other; there is no review queue and no Confirm / Reject
- * (the user, 2026-11-29: what Fishball and the auto-update write applies to the board directly).
+ * Two screens share one frame (`Screen`): the board and the settings (auto-update model,
+ * paused-by-Stop, imported tasks). The board is read-only (the user, 2026-11-30): no task detail, no
+ * edit mode, no routine form; tasks, statuses and routines are Fishball's, through its tools. It shows
+ * one stacked bar of the open tasks per status, their average progress, and each task's activation
+ * limit, running sessions and wake. A task's card quotes it into Fishball's composer through DSH's own
+ * quote action (`inputActions.insertQuote`, the one DSH's "Quote" selection pill calls), so the owner
+ * tells Fishball what to do in chat. The owner's only writes are Drop (an open task) and Reopen (a done
+ * or dropped one, with an optional line for Fishball). The server is authoritative for every rule and
+ * its refusal is shown as it comes.
  */
 window.__ModuleLoader__.load({
   id: 'fishball-taskboard',
   factory(require) {
     const React = require('react')
     const {
-      Button, Input, Tooltip, IconChecklistOutlineRegular, IconPlusOutlineRegular, IconTrashOutlineRegular, IconEditOutlineRegular,
+      Button, Tooltip, IconChecklistOutlineRegular, IconArchiveOutlineRegular, IconUnarchiveOutlineRegular,
       IconChevronDownOutlineRegular, IconCheckCircleFillRegular, IconCloseCircleFillRegular, IconSettingsOutlineRegular, IconCloseOutlineRegular,
+      IconClockOutlineRegular,
     } = require('@deepseek-ai/dsh-client-ui-primitives')
     const h = React.createElement
 
-    /** Seconds per unit: the routine's spans are seconds on the wire (§2). */
+    /** Seconds per unit: a routine's minimum interval is seconds on the wire (§2). */
     const SECONDS = Object.freeze({ second: 1, minute: 60, hour: 3600, day: 86400 })
     /** The row's constants as this chunk needs them (restated: a browser chunk imports no module). */
     const BOARD = Object.freeze({
@@ -31,8 +34,9 @@ window.__ModuleLoader__.load({
       locale: 'fishball-taskboard',
       kind: 'fishball-taskboard',
       route: Object.freeze({
-        board: 'api/fishball-taskboard/board', events: 'api/fishball-taskboard/events', routine: 'api/fishball-taskboard/routine',
+        board: 'api/fishball-taskboard/board', events: 'api/fishball-taskboard/events',
         settings: 'api/fishball-taskboard/settings', models: 'api/fishball-taskboard/models',
+        drop: 'api/fishball-taskboard/drop', reopen: 'api/fishball-taskboard/reopen',
       }),
       /** The reads name the owner's IANA zone; the server keeps the last valid one as the board's day (§6). */
       zoneQuery: '?tz=',
@@ -43,44 +47,36 @@ window.__ModuleLoader__.load({
       pageStream: Object.freeze({ client: 'fishballPageStream', topic: 'fishball-taskboard' }),
       health: Object.freeze({ live: 'live', closed: 'closed' }),
       statuses: Object.freeze(['todo', 'in_progress', 'blocked', 'awaiting_review', 'done', 'dropped']),
-      open: Object.freeze(['todo', 'in_progress', 'blocked', 'awaiting_review']),
-      /** A new task starts here (§2); an edit offers it nothing else, the server decides every later move. */
-      initialStatus: 'todo',
+      /**
+       * The open statuses in the summary bar's order (the approved design, 2026-11-30): what runs, what
+       * is stuck, what waits on the owner, what is next. done and dropped are never counted there.
+       */
+      open: Object.freeze(['in_progress', 'blocked', 'awaiting_review', 'todo']),
       awaitingReview: 'awaiting_review',
       done: 'done',
-      /** What the overall bar leaves out of its total: a dropped task is neither done nor still to do. */
       dropped: 'dropped',
-      expiredReason: 'routine_expired',
-      /** The wake states the view acts on (the server's TaskView.wake.state). */
-      wakeState: Object.freeze({ waiting: 'waiting', expired: 'expired' }),
-      /** A routine's counts and spans are whole numbers from 1 (§2). */
-      routine: Object.freeze({ min: 1 }),
+      running: 'running',
+      /** The wake states the view acts on (TaskView.wake.state); held and expired stay visible beside running sessions. */
+      wakeState: Object.freeze({ waiting: 'waiting', held: 'held', expired: 'expired' }),
       progress: Object.freeze({ min: 0, max: 100 }),
+      /** The Reopen line's bound, restated from the host (OWNER.instructionChars): the field stops there. */
+      instructionChars: 500,
+      key: Object.freeze({ enter: 'Enter', escape: 'Escape' }),
       percent: 100,
       percentSign: '%',
       classSeparator: ' ',
       textSeparator: ' · ',
+      listSeparator: ', ',
+      /** A Drop's outcome for a session it could not stop or release (the host's OWNER.outcome.failed). */
+      failedOutcome: 'failed',
       routeSeparator: ' / ',
-      id: Object.freeze({ task: 't_', memo: 'm_' }),
       /** A session's short id: this prefix and the first characters of its id (the mock's `S-…`). */
       shortId: Object.freeze({ prefix: 'S-', length: 6 }),
       /** A span as copy, largest unit first (locale key, seconds); units of zero are left out. */
       spanUnits: Object.freeze([['days', SECONDS.day], ['hours', SECONDS.hour], ['minutes', SECONDS.minute], ['seconds', SECONDS.second]].map(Object.freeze)),
-      /**
-       * The routine form's two span groups: each edits whole `big` and `small` units (seconds), with these
-       * form fields. A saved span that is not a whole number of `small` units cannot be shown by them.
-       */
-      span: Object.freeze({
-        interval: Object.freeze({ big: SECONDS.hour, small: SECONDS.minute, fields: Object.freeze(['intervalHours', 'intervalMinutes']), key: 'minIntervalSeconds', inexact: 'inexactInterval' }),
-        duration: Object.freeze({ big: SECONDS.day, small: SECONDS.hour, fields: Object.freeze(['durationDays', 'durationHours', 'unlimited']), key: 'durationSeconds', inexact: 'inexactDuration' }),
-      }),
-      /** A routine field holds a whole number or nothing. */
-      whole: /^\d+$/,
-      code: Object.freeze({ stale: 'stale', invalid: 'invalid-input', limit: 'limit-reached', unavailable: 'board-unavailable' }),
+      code: Object.freeze({ stale: 'stale', unavailable: 'board-unavailable' }),
       http: Object.freeze({ ok: 200 }),
-      /** A save error's field path names a draft item by its array index (`tasks[3].title`). */
-      itemField: /^(tasks|memos)\[(\d+)\]/,
-      screen: Object.freeze({ board: 'board', detail: 'detail', settings: 'settings' }),
+      screen: Object.freeze({ board: 'board', settings: 'settings' }),
       /** The select value of "no auto-update model": the settings route takes it as `null`. */
       offModel: '',
       /** Intl options of the board's clock: a same-day time, or a date and time. */
@@ -94,14 +90,26 @@ window.__ModuleLoader__.load({
       guide: Object.freeze({ id: 'board', order: 60 }),
       tooltip: Object.freeze({ side: 'bottom', align: 'end', portal: true }),
       button: Object.freeze({ type: 'button', size: 'sm', variant: 'ghost' }),
-      variant: Object.freeze({ primary: 'primary', outline: 'outline' }),
+      variant: Object.freeze({ primary: 'primary' }),
       /** The view's own controls are native elements of these types. */
-      native: Object.freeze({ button: 'button', radio: 'radio', number: 'number' }),
+      native: Object.freeze({ button: 'button', text: 'text' }),
       icon: 16,
       smallIcon: 14,
-      indentPx: 16,
+      /** The limit chip's clock, a size below the small icons so the chip stays one text line high. */
+      limitIcon: 12,
+      /**
+       * The owner's Drop / Reopen slot box (CSS px): the action and the Cancel that replaces it have this
+       * one size whatever their icon, so the way back covers exactly the control that was pressed.
+       */
+      slotPx: 28,
+      /** The board-clean fish's size (CSS px). */
+      fishPx: 44,
       /** A note longer than this many code points, or with a line break, is clamped behind "Show more". */
       note: Object.freeze({ clampChars: 120, lineBreak: '\n' }),
+      /** The quote glyph of the approved mock (DSH ships no quote icon), drawn at the card's top right. */
+      quoteGlyph: Object.freeze({ viewBox: '0 0 24 24', path: 'M4 5h7v6l-4 6H4l3-6H4z M14 5h7v6l-4 6h-3l3-6h-3z', stroke: 1.6 }),
+      /** What a click on a card's plain parts leaves to the control it landed on, or to an open confirmation (it never quotes then). */
+      interactive: 'button,a,input,textarea,select,summary,label,[data-fishball-confirm]',
       styleId: 'fishball-taskboard-style',
       /**
        * The accent: Fishball's magenta (fishball-ui's brand `accent.fishball.color`), or DSH's own
@@ -109,6 +117,17 @@ window.__ModuleLoader__.load({
        * small text: #EC0A6E is 4.36:1 on white, under the 4.5:1 text minimum.
        */
       accent: Object.freeze({ fishball: '#EC0A6E', brandAttribute: 'data-fishball-page-brand', deepseek: 'deepseek', business: '--dsw-alias-state-business-primary' }),
+      /**
+       * The smiling fish of the instance's onboarding welcome (dsh-instance client.onboarding.js
+       * `FISH_MARK`, hero view box and `smileEye`), restated: a browser chunk imports nothing, and the
+       * board shows it when no open task is left (the user, 2026-11-30). Change both together.
+       */
+      fish: Object.freeze({
+        viewBox: '1.6 4.6 17.8 17.8',
+        body: 'M7.4 16.6 L7.4 9.9 L11.3 5.6 L18.4 5.6 L18.4 12.7 L14.1 16.6 Z M7.4 16.6 L2.6 21.4 L7.4 21.4 Z',
+        smileEye: 'M15.0 6.9 L17.0 8.9 L16.4 9.5 L15.0 8.1 L13.6 9.5 L13.0 8.9 Z',
+        fill: 'currentColor',
+      }),
       cssVar: Object.freeze({ accent: '--fb-tb-accent', tone: '--fb-tb-tone', fill: '--fb-tb-fill' }),
       token: Object.freeze({
         secondary: '--dsw-alias-label-secondary', tertiary: '--dsw-alias-label-tertiary',
@@ -118,37 +137,46 @@ window.__ModuleLoader__.load({
       }),
       /** View-only disclosure keys (never saved, reset when the tab remounts); each names a state flipped from its default. */
       flip: Object.freeze({ subtasks: 'subtasks:', details: 'details:', note: 'note:', completed: 'completed' }),
-      mix: Object.freeze({ chip: '14%', summary: '4%', memo: '5%', glowBorder: '55%', glowRing: '14%', doneFill: '6%', error: '8%', reviewBorder: '45%', reviewFill: '5%', badge: '45%' }),
+      mix: Object.freeze({ chip: '14%', summary: '4%', memo: '5%', glowBorder: '55%', glowRing: '14%', doneFill: '6%', error: '8%', reviewBorder: '45%', reviewFill: '5%', badge: '45%', hover: '6%' }),
       /** Locale key prefixes of the server's vocabularies; a value without copy is shown as given (or not at all, `wake.`). */
-      vocab: Object.freeze({ status: 'status.', session: 'session.', wake: 'wake.', reason: 'reason.', activity: 'activity.', outcome: 'outcome.' }),
+      vocab: Object.freeze({ status: 'status.', session: 'session.', wake: 'wake.', reason: 'reason.' }),
       /** The public hooks of the tab's markup (what tests and other parts may read). */
       hook: Object.freeze({
         root: 'data-fishball-taskboard', task: 'data-fishball-task', status: 'data-status', condensed: 'data-condensed', chip: 'data-fishball-status',
-        title: 'data-fishball-title', summary: 'data-fishball-taskboard-summary', count: 'data-fishball-count', overall: 'data-fishball-overall',
+        title: 'data-fishball-title', summary: 'data-fishball-taskboard-summary', count: 'data-fishball-count',
+        bar: 'data-fishball-status-bar', segment: 'data-fishball-segment', segmentCount: 'data-count', average: 'data-fishball-average',
+        clean: 'data-fishball-board-clean', fish: 'data-fishball-fish', quote: 'data-fishball-quote', limit: 'data-fishball-limit', running: 'data-fishball-running',
+        confirm: 'data-fishball-confirm', reopenInput: 'data-fishball-reopen-input',
         completed: 'data-fishball-completed', note: 'data-fishball-note', details: 'data-fishball-task-details', memo: 'data-fishball-memo', empty: 'data-fishball-empty',
         foreign: 'data-fishball-foreign', sessionRow: 'data-fishball-session-row', sessionState: 'data-fishball-session-state', shared: 'data-fishball-shared',
-        unassigned: 'data-fishball-unassigned', routine: 'data-fishball-routine', routineForm: 'data-fishball-routine-form', wake: 'data-fishball-wake',
-        detail: 'data-fishball-task-detail', lock: 'data-fishball-lock', report: 'data-fishball-report',
-        activity: 'data-fishball-activity', refusal: 'data-fishball-refusal', settings: 'data-fishball-settings',
+        unassigned: 'data-fishball-unassigned', wake: 'data-fishball-wake', settings: 'data-fishball-settings',
         model: 'data-fishball-updater-model', paused: 'data-fishball-paused', imported: 'data-fishball-imported', action: 'data-fishball-action',
         cutoverBlocked: 'data-fishball-import-blocked', delivery: 'data-fishball-delivery',
       }),
-      /** The board's root wears its mode (view, edit) or its screen. */
-      mode: Object.freeze({ view: 'view', edit: 'edit' }),
-      /** What a routine badge says it holds (its hook's value). */
-      routineKind: Object.freeze({ none: 'none', daily: 'daily', interval: 'interval', both: 'both' }),
-      /** The screens' buttons that tests address (their hook values). */
-      action: Object.freeze({ save: 'save-routine', remove: 'remove-routine', renew: 'renew-routine', resume: 'resume', enable: 'enable-imported', settings: 'settings', edit: 'edit', back: 'back' }),
+      /** The board's root wears its mode: the board is read-only, so always `view`. */
+      mode: Object.freeze({ view: 'view' }),
+      /** The buttons that tests address (their hook values). */
+      action: Object.freeze({
+        resume: 'resume', enable: 'enable-imported', settings: 'settings', back: 'back',
+        drop: 'drop', confirmDrop: 'confirm-drop', reopen: 'reopen', confirmReopen: 'confirm-reopen', cancel: 'cancel',
+      }),
+      /** The two owner actions: the route each posts to and its success copy. */
+      owner: Object.freeze({
+        drop: Object.freeze({ name: 'drop', route: 'drop', done: 'dropped' }),
+        reopen: Object.freeze({ name: 'reopen', route: 'reopen', done: 'reopened' }),
+      }),
       css: Object.freeze({
-        root: 'fb-tb', bar: 'fb-tb-bar', heading: 'fb-tb-heading', list: 'fb-tb-list', row: 'fb-tb-row', head: 'fb-tb-head', subtasks: 'fb-tb-subtasks',
-        card: 'fb-tb-card', title: 'fb-tb-title', titleButton: 'fb-tb-title-button', memoText: 'fb-tb-memo-text', meta: 'fb-tb-meta', note: 'fb-tb-note', noteBox: 'fb-tb-note-box',
+        root: 'fb-tb', bar: 'fb-tb-bar', heading: 'fb-tb-heading', list: 'fb-tb-list', head: 'fb-tb-head', subtasks: 'fb-tb-subtasks',
+        card: 'fb-tb-card', title: 'fb-tb-title', memoText: 'fb-tb-memo-text', meta: 'fb-tb-meta', note: 'fb-tb-note', noteBox: 'fb-tb-note-box',
         clamp: 'fb-tb-clamp', link: 'fb-tb-link', meter: 'fb-tb-meter', fill: 'fb-tb-fill', percent: 'fb-tb-percent',
         chip: 'fb-tb-chip', summary: 'fb-tb-summary', counts: 'fb-tb-counts', count: 'fb-tb-count', overall: 'fb-tb-overall',
+        stack: 'fb-tb-stack', segment: 'fb-tb-segment', clean: 'fb-tb-clean', fish: 'fb-tb-fish',
+        quote: 'fb-tb-quote', quoteMark: 'fb-tb-quote-mark', limit: 'fb-tb-limit', running: 'fb-tb-running', slot: 'fb-tb-slot', confirm: 'fb-tb-confirm', input: 'fb-tb-input',
         toggle: 'fb-tb-toggle', chevron: 'fb-tb-chevron', condensed: 'fb-tb-condensed', line: 'fb-tb-line', mark: 'fb-tb-mark', details: 'fb-tb-details',
         group: 'fb-tb-group', groupToggle: 'fb-tb-group-toggle', memo: 'fb-tb-memo', section: 'fb-tb-section', subheading: 'fb-tb-subheading',
-        notice: 'fb-tb-notice', error: 'fb-tb-error', field: 'fb-tb-field', area: 'fb-tb-area', number: 'fb-tb-number', empty: 'fb-tb-empty', select: 'fb-tb-select', invalid: 'fb-tb-invalid',
-        sessions: 'fb-tb-sessions', session: 'fb-tb-session', shortId: 'fb-tb-short-id', badge: 'fb-tb-badge', facts: 'fb-tb-facts', quote: 'fb-tb-quote',
-        fieldset: 'fb-tb-fieldset', screen: 'fb-tb-screen', top: 'fb-tb-top', actions: 'fb-tb-actions', corner: 'fb-tb-corner', srOnly: 'fb-tb-sr-only',
+        notice: 'fb-tb-notice', error: 'fb-tb-error', empty: 'fb-tb-empty', select: 'fb-tb-select',
+        sessions: 'fb-tb-sessions', session: 'fb-tb-session', shortId: 'fb-tb-short-id', badge: 'fb-tb-badge',
+        screen: 'fb-tb-screen', top: 'fb-tb-top', corner: 'fb-tb-corner', srOnly: 'fb-tb-sr-only',
       }),
     })
 
@@ -162,59 +190,41 @@ window.__ModuleLoader__.load({
       unfinished: '{n} unfinished',
       empty: 'Nothing yet.',
       completed: 'Completed ({n})',
-      overall: '{done} of {total} done', overallLabel: 'Overall progress',
       collapseSubtasks: 'Collapse subtasks', expandSubtasks: 'Expand subtasks', showDetails: 'Show details',
       showMore: 'Show more', showLess: 'Show less',
-      edit: 'Edit', save: 'Save', cancel: 'Cancel', reload: 'Reload', settings: 'Settings',
-      boardSettings: 'Task board settings', backToBoard: 'Back to task board',
-      addTask: 'Add task', addSubtask: 'Add subtask', deleteTask: 'Delete task and its subtasks', addMemo: 'Add memo', deleteMemo: 'Delete memo',
-      taskTitle: 'Title', taskNote: 'Note', taskStatus: 'Status', taskProgress: 'Progress (%)', memoText: 'Memo',
+      settings: 'Settings', boardSettings: 'Task board settings', backToBoard: 'Back to task board',
       'status.todo': 'To do', 'status.in_progress': 'In progress', 'status.blocked': 'Blocked', 'status.awaiting_review': 'Awaiting review', 'status.done': 'Done', 'status.dropped': 'Dropped',
       loading: 'Loading…',
       lost: 'The board cannot be reached right now; retrying.',
-      changedMeanwhile: 'The board changed while you were editing. Reload to see it (your draft is dropped).',
       closed: 'The board cannot be reached. Reopen this tab to try again.',
-      stale: 'Not saved: the board changed meanwhile. Your draft is kept; Reload to start again from the current board.',
       changed: 'Not done: the board changed meanwhile. The current board is shown; check and try again.',
-      invalid: 'Not saved: {field} has a value that is not valid.',
-      untitled: 'an untitled item',
-      limit: 'Not saved: the board would be over its limit ({field}).',
       refused: 'Refused ({code}). {hint}',
       failed: 'Not done: the board could not be written. Try again.',
-      saved: 'Saved.',
-      // Attached sessions.
-      sessions: 'Sessions', sessionsOf: 'Sessions attached to {title}', untitledSession: 'Untitled session',
+      // The summary.
+      openByStatus: 'Open tasks by status', average: 'Average progress of open tasks', clean: 'Well done, board clean',
+      // A card.
+      progress: 'Progress',
+      quoteTask: 'Quote {title} in Fishball chat', quoteLabel: 'Task', quoted: 'Quoted task: {title}',
+      quoteRefused: "Can't add a quote to this composer right now.",
+      'limit.daily': '≤ {n} wakes/day', 'limit.interval': '≥ {span} apart',
+      running1: '1 session running', runningN: '{n} sessions running',
+      sessionsOf: 'Sessions attached to {title}', untitledSession: 'Untitled session',
       'session.running': 'running', 'session.idle': 'idle', 'session.unknown': 'unknown', shared: 'shared',
-      unassigned: 'Unassigned sessions', noSessions: 'No session is attached. Only Fishball attaches and detaches sessions.',
-      lastReport: 'Last report · {time} · {outcome}', truncated: '(truncated)',
-      'outcome.completed': 'completed', 'outcome.stopped': 'stopped',
-      // Routine badge and wake line.
-      'routine.none': 'No limit', 'routine.daily': '{n}/day', 'routine.every': 'every {interval}',
+      unassigned: 'Unassigned sessions',
       days: '{n}d', hours: '{n}h', minutes: '{n}m', seconds: '{n}s',
       'wake.due': 'Wakes Fishball', 'wake.next': 'Next wake {time}', 'wake.waiting': 'Waiting for the next opportunity',
-      'wake.running': 'Waiting: session running', 'wake.unknown': 'State unknown', 'wake.expired': 'Expired — blocked',
+      'wake.unknown': 'State unknown', 'wake.expired': 'Routine expired',
       'wake.held': 'Held until you enable imported tasks', 'wake.paused': 'Paused by your Stop',
       'reason.daily-limit': 'Daily maximum reached', 'reason.min-interval': 'Minimum interval not yet passed', 'reason.next-day': 'Next local day',
       deliveryUnconfirmed: 'Delivery to Fishball unconfirmed', importBlocked: 'Old board not imported',
       importBlockedText: 'The previous task board could not be imported yet ({why}). Nothing was changed; it is tried again at each start.',
-      // Task detail.
-      openTask: 'Open {title}', missingTask: 'This task is no longer on the board.',
-      locked: 'The status cannot change now: {hint}',
-      routine: 'Routine', routineNone: 'No routine: this task wakes Fishball each time Fishball stops while it can move on.',
-      routineDaily: 'Daily maximum of wakes (empty: none)', routineInterval: 'Minimum interval (empty: none)', intervalHours: 'Minimum interval, hours', intervalMinutes: 'Minimum interval, minutes',
-      routineDuration: 'Duration', unlimited: 'Unlimited', finite: 'Finite', durationDays: 'Duration, days', durationHours: 'Duration, hours',
-      daysUnit: 'days', hoursUnit: 'hours', minutesUnit: 'minutes',
-      saveRoutine: 'Save routine', removeRoutine: 'Remove routine', renew: 'Renew',
-      routineSaved: 'Routine saved.', routineGate: 'Set a daily maximum, a minimum interval, or both.',
-      inexactInterval: 'The saved minimum interval is {value}, which these fields cannot show exactly. Change the interval to save the routine.',
-      inexactDuration: 'The saved duration is {value}, which these fields cannot show exactly. Change the duration to save the routine.',
-      routineWhole: 'Use whole numbers.', routinePositive: 'The daily maximum, the interval and a finite duration must be above zero.',
-      today: 'Today', todayCount: '{used}/{limit} ({zone})', todayUsed: '{used} ({zone})',
-      nextWake: 'Next wake', lastWake: 'Last wake', expires: 'Expires', noExpiry: 'Never',
-      expiredNotice: 'The routine expired ({time}): the task is blocked and wakes nothing. Renew or remove the routine.',
-      activity: 'Activity', noActivity: 'Nothing yet.',
-      'activity.wake': 'Wake', 'activity.expiry': 'Expiry', 'activity.return': 'Return', 'activity.update': 'Update',
-      'activity.status': 'Status', 'activity.attach': 'Attach', 'activity.detach': 'Detach', 'activity.skip': 'Skipped', 'activity.review': 'Old review applied',
+      // The owner's Drop and Reopen.
+      cancel: 'Cancel',
+      dropTask: 'Drop task', dropConfirm: 'Drop this task? Its sessions are stopped and handed back to you (one another open task uses is only detached). It keeps its history.', confirmDrop: 'Drop',
+      dropped: 'Task dropped.',
+      droppedUnstopped: 'Task dropped. These sessions could not be stopped and were only detached: {sessions}. Fishball has been told.',
+      reopenTask: 'Reopen task', reopenPlaceholder: 'Why reopen / how to continue (optional)', confirmReopen: 'Reopen',
+      reopened: 'Task reopened.',
       // Settings.
       updaterModel: 'Auto-update model', updaterOff: 'Off (no automatic updates)',
       updaterPrivacy: 'When on, each time a session attached to a task returns, its final report and the attached tasks’ titles, notes, status and progress are sent to this model. It only records progress and notes; it never changes a status. Off: no request is made; Fishball is still woken.',
@@ -233,56 +243,38 @@ window.__ModuleLoader__.load({
       unfinished: '{n} 项未完成',
       empty: '还没有内容。',
       completed: '已结束（{n}）',
-      overall: '已完成 {done}/{total}', overallLabel: '总体进度',
       collapseSubtasks: '收起子任务', expandSubtasks: '展开子任务', showDetails: '显示详情',
       showMore: '展开', showLess: '收起',
-      edit: '编辑', save: '保存', cancel: '取消', reload: '重新载入', settings: '设置',
-      boardSettings: '任务板设置', backToBoard: '返回任务板',
-      addTask: '添加任务', addSubtask: '添加子任务', deleteTask: '删除任务及其子任务', addMemo: '添加备忘', deleteMemo: '删除备忘',
-      taskTitle: '标题', taskNote: '备注', taskStatus: '状态', taskProgress: '进度（%）', memoText: '备忘',
+      settings: '设置', boardSettings: '任务板设置', backToBoard: '返回任务板',
       'status.todo': '待办', 'status.in_progress': '进行中', 'status.blocked': '受阻', 'status.awaiting_review': '待复核', 'status.done': '已完成', 'status.dropped': '已放弃',
       loading: '正在载入…',
       lost: '暂时无法连接任务板，正在重试。',
-      changedMeanwhile: '你编辑期间任务板已被修改。可重新载入查看（会丢弃草稿）。',
       closed: '无法连接任务板。请重新打开此标签页重试。',
-      stale: '未保存：任务板期间已被修改。草稿已保留；重新载入可从当前任务板重新开始。',
       changed: '未完成：任务板期间已被修改。已显示当前任务板，请核对后重试。',
-      invalid: '未保存：{field} 有无效的值。',
-      untitled: '一个无标题的条目',
-      limit: '未保存：任务板会超出上限（{field}）。',
       refused: '被拒绝（{code}）。{hint}',
       failed: '未完成：无法写入任务板，请重试。',
-      saved: '已保存。',
-      sessions: '会话', sessionsOf: '{title} 的关联会话', untitledSession: '无标题会话',
+      openByStatus: '按状态统计的未结束任务', average: '未结束任务的平均进度', clean: '干得好，任务板清空了',
+      progress: '进度',
+      quoteTask: '在 Fishball 对话中引用 {title}', quoteLabel: '任务', quoted: '已引用任务：{title}',
+      quoteRefused: '现在无法向此输入框添加引用。',
+      'limit.daily': '每日 ≤ {n} 次唤醒', 'limit.interval': '间隔 ≥ {span}',
+      running1: '1 个会话运行中', runningN: '{n} 个会话运行中',
+      sessionsOf: '{title} 的关联会话', untitledSession: '无标题会话',
       'session.running': '运行中', 'session.idle': '空闲', 'session.unknown': '未知', shared: '共用',
-      unassigned: '未分配的会话', noSessions: '没有关联会话。只有 Fishball 能关联或解除会话。',
-      lastReport: '最近回报 · {time} · {outcome}', truncated: '（已截断）',
-      'outcome.completed': '已完成', 'outcome.stopped': '已停止',
-      'routine.none': '不设限制', 'routine.daily': '每日 {n} 次', 'routine.every': '每 {interval}',
+      unassigned: '未分配的会话',
       days: '{n} 天', hours: '{n} 小时', minutes: '{n} 分钟', seconds: '{n} 秒',
       'wake.due': '唤醒 Fishball', 'wake.next': '下次唤醒 {time}', 'wake.waiting': '等待下一次时机',
-      'wake.running': '等待中：会话运行中', 'wake.unknown': '状态未知', 'wake.expired': '已到期——受阻',
+      'wake.unknown': '状态未知', 'wake.expired': '例程已到期',
       'wake.held': '暂停，直到你启用导入的任务', 'wake.paused': '已因你的停止而暂停',
       'reason.daily-limit': '已达每日上限', 'reason.min-interval': '最短间隔未满', 'reason.next-day': '等到本地次日',
       deliveryUnconfirmed: '未确认已送达 Fishball', importBlocked: '旧任务板未导入',
       importBlockedText: '暂时无法导入之前的任务板（{why}）。未作任何改动；每次启动时会重试。',
-      openTask: '打开 {title}', missingTask: '此任务已不在任务板上。',
-      locked: '状态现在无法更改：{hint}',
-      routine: '例程', routineNone: '没有例程：只要任务可推进，Fishball 每次停下都会被此任务唤醒。',
-      routineDaily: '每日最多唤醒次数（留空：不限）', routineInterval: '最短间隔（留空：不限）', intervalHours: '最短间隔，小时', intervalMinutes: '最短间隔，分钟',
-      routineDuration: '有效期限', unlimited: '不限', finite: '有限', durationDays: '期限，天', durationHours: '期限，小时',
-      daysUnit: '天', hoursUnit: '小时', minutesUnit: '分钟',
-      saveRoutine: '保存例程', removeRoutine: '移除例程', renew: '续期',
-      routineSaved: '例程已保存。', routineGate: '请设置每日最多次数、最短间隔，或两者都设。',
-      inexactInterval: '已保存的最短间隔是 {value}，这些输入框无法精确表示。修改间隔后才能保存例程。',
-      inexactDuration: '已保存的期限是 {value}，这些输入框无法精确表示。修改期限后才能保存例程。',
-      routineWhole: '请填写整数。', routinePositive: '每日次数、间隔和有限期限都必须大于零。',
-      today: '今天', todayCount: '{used}/{limit}（{zone}）', todayUsed: '{used}（{zone}）',
-      nextWake: '下次唤醒', lastWake: '上次唤醒', expires: '到期', noExpiry: '永不',
-      expiredNotice: '例程已到期（{time}）：任务已受阻，不再唤醒。请续期或移除例程。',
-      activity: '动态', noActivity: '还没有动态。',
-      'activity.wake': '唤醒', 'activity.expiry': '到期', 'activity.return': '回报', 'activity.update': '更新',
-      'activity.status': '状态', 'activity.attach': '关联', 'activity.detach': '解除关联', 'activity.skip': '跳过', 'activity.review': '旧复核已应用',
+      cancel: '取消',
+      dropTask: '放弃任务', dropConfirm: '放弃此任务？它的会话会被停止并交还给你（仍被其他未结束任务使用的会话只解除关联）。任务记录会保留。', confirmDrop: '放弃',
+      dropped: '任务已放弃。',
+      droppedUnstopped: '任务已放弃。以下会话无法停止，仅已解除关联：{sessions}。已告知 Fishball。',
+      reopenTask: '重新打开任务', reopenPlaceholder: '为什么重新打开 / 如何继续（可选）', confirmReopen: '重新打开',
+      reopened: '任务已重新打开。',
       updaterModel: '自动更新模型', updaterOff: '关闭（不自动更新）',
       updaterPrivacy: '开启后，每当关联到任务的会话返回，它的最终回报以及所关联任务的标题、备注、状态和进度会发送给此模型。它只记录进度和备注，从不更改状态。关闭时不发出任何请求，Fishball 仍会被唤醒。',
       modelsFailed: '无法载入模型列表，请稍后重试。',
@@ -290,7 +282,6 @@ window.__ModuleLoader__.load({
       paused: '已因你的停止而暂停：在你给 Fishball 发消息或恢复之前，任务不会唤醒它。', resume: '恢复',
       imported: '{n} 个导入的任务被暂停：启用之前它们不会唤醒 Fishball。', enableImported: '启用导入的任务',
     }
-
     const S = BOARD.css
     const HOOK = BOARD.hook
     const mix = (color, share, base = 'transparent') => `color-mix(in srgb,${color} ${share},${base})`
@@ -302,61 +293,79 @@ window.__ModuleLoader__.load({
     const warnVar = cssVar(BOARD.token.warn)
     const reviewVar = cssVar(BOARD.token.review)
     const secondaryVar = cssVar(BOARD.token.secondary)
-    /** Each status's colour, for its chip's dot and tint and a condensed row's mark. */
+    const successVar = cssVar(BOARD.token.success)
+    /** Each status's colour, for its chip's dot and tint, its summary segment and a condensed row's mark. */
     const TONE = Object.freeze({
       todo: secondaryVar, in_progress: accentVar, blocked: warnVar, awaiting_review: reviewVar,
-      done: cssVar(BOARD.token.success), dropped: cssVar(BOARD.token.tertiary),
+      done: successVar, dropped: cssVar(BOARD.token.tertiary),
     })
     /** Each session state's colour, for its badge: running is the accent, unknown a warning. */
     const SESSION_TONE = Object.freeze({ running: accentVar, idle: secondaryVar, unknown: warnVar })
-    /** An open row's bar fill differs from the root's accent only while blocked or awaiting review. */
-    const FILL = Object.freeze({ blocked: warnVar, awaiting_review: reviewVar })
-    const tones = BOARD.statuses.map((status) => `.${S.root} [${HOOK.status}="${status}"],.${S.root} [${HOOK.count}="${status}"]{${BOARD.cssVar.tone}:${TONE[status]}${FILL[status] ? ';' + BOARD.cssVar.fill + ':' + FILL[status] : ''}}`)
+    const tones = BOARD.statuses.map((status) => [HOOK.status, HOOK.count, HOOK.segment].map((hook) => `.${S.root} [${hook}="${status}"]`).join(',') + `{${BOARD.cssVar.tone}:${TONE[status]}}`)
     const sessionTones = Object.entries(SESSION_TONE).map(([state, tone]) => `.${S.root} [${HOOK.sessionState}="${state}"]{${BOARD.cssVar.tone}:${tone}}`)
     const condensedOf = (status) => `.${S.condensed}[${HOOK.status}="${status}"]`
+    const focusRing = 'outline:var(--dsw-focus-ring-width) solid var(--dsw-focus-ring-color,var(--dsw-alias-state-business-primary));outline-offset:1px'
     const css = [
-      `.${S.root}{${BOARD.cssVar.accent}:${BOARD.accent.fishball};${BOARD.cssVar.fill}:${accentVar};display:flex;flex-direction:column;gap:12px;padding:12px;height:100%;box-sizing:border-box;overflow:auto;overflow-x:hidden;font:var(--dsw-font-xs-13);color:var(--dsw-alias-label-primary)}`,
+      `.${S.root}{${BOARD.cssVar.accent}:${BOARD.accent.fishball};display:flex;flex-direction:column;gap:12px;padding:12px;height:100%;box-sizing:border-box;overflow:auto;overflow-x:hidden;font:var(--dsw-font-xs-13);color:var(--dsw-alias-label-primary)}`,
       `[${BOARD.accent.brandAttribute}="${BOARD.accent.deepseek}"] .${S.root}{${BOARD.cssVar.accent}:${cssVar(BOARD.accent.business)}}`,
       ...tones,
       ...sessionTones,
       // Only the tab's own native controls: DSH's Buttons keep their own focus style.
-      `${[S.toggle, S.link, S.groupToggle, S.area, S.select, S.titleButton].map((name) => `.${name}:focus-visible`).join(',')},.${S.root} summary:focus-visible,.${S.root} input[type=radio]:focus-visible{outline:var(--dsw-focus-ring-width) solid var(--dsw-focus-ring-color,var(--dsw-alias-state-business-primary));outline-offset:1px}`,
+      `${[S.toggle, S.link, S.groupToggle, S.select, S.quote, S.input].map((name) => `.${name}:focus-visible`).join(',')},.${S.root} summary:focus-visible{${focusRing}}`,
       `.${S.screen}{display:flex;flex-direction:column;gap:12px;min-width:0;overflow-wrap:anywhere}`,
-      `.${S.screen} :is(h3,p,dl,dd,blockquote,fieldset){margin:0}`,
+      `.${S.screen} :is(h3,p){margin:0}`,
       `.${S.bar}{display:flex;align-items:center;gap:8px;flex-wrap:wrap}`,
       `.${S.heading}{margin:0;font:var(--dsw-font-s-strong-14);flex:1;min-width:0}`,
-      // A screen's header: the heading, its actions (they wrap among themselves) and the corner control,
-      // which never wraps and sits at the top right, so a screen switch never moves it.
+      // A screen's header: the heading and the corner control, which never wraps and sits at the top
+      // right, so a screen switch never moves it.
       `.${S.top}{display:flex;align-items:center;gap:8px;min-width:0}`,
-      `.${S.actions}{display:flex;align-items:center;gap:8px;flex-wrap:wrap;justify-content:flex-end}`,
       `.${S.corner}{flex:none;align-self:flex-start;display:inline-flex}`,
       `.${S.srOnly}{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}`,
-      `.${S.corner} button{color:var(--dsw-alias-label-tertiary)}`,
-      `.${S.corner} button:hover,.${S.corner} button:focus-visible{color:var(--dsw-alias-label-primary)}`,
+      `:is(.${S.corner},.${S.slot}) button{color:var(--dsw-alias-label-tertiary)}`,
+      `:is(.${S.corner},.${S.slot}) button:hover,:is(.${S.corner},.${S.slot}) button:focus-visible{color:var(--dsw-alias-label-primary)}`,
       `.${S.heading}:focus{outline:none}`,
       `.${S.subheading}{font:var(--dsw-font-xs-strong-13)}`,
       `.${S.section}{display:flex;flex-direction:column;gap:8px;padding:10px 12px;border:1px solid var(--dsw-alias-border-l2);border-radius:var(--dsw-radius-md);background:${layer};min-width:0}`,
-      `.${S.summary}{display:flex;flex-direction:column;gap:8px;padding:10px 12px;border:1px solid var(--dsw-alias-border-l2);border-radius:var(--dsw-radius-md);background:${mix(accentVar, BOARD.mix.summary, layer)}}`,
-      `.${S.counts}{display:flex;flex-wrap:wrap;gap:4px}`,
+      // The summary: one stacked bar of the open tasks (the user, 2026-11-30), a one-line legend and the average.
+      `.${S.summary}{display:flex;flex-direction:column;gap:6px;padding:8px 10px;border:1px solid var(--dsw-alias-border-l2);border-radius:var(--dsw-radius-md);background:${mix(accentVar, BOARD.mix.summary, layer)}}`,
+      `.${S.stack}{display:flex;height:8px;border-radius:var(--dsw-radius-xs);overflow:hidden;background:var(--dsw-alias-border-l2)}`,
+      // The fill is a <span>: without display:block it is an inline box whose width is ignored.
+      `.${S.segment}{display:block;height:100%;background:${toneVar}}`,
+      `.${S.segment}+.${S.segment}{box-shadow:inset 1px 0 0 ${layer}}`,
+      `.${S.counts}{display:flex;flex-wrap:wrap;gap:2px 10px;font:var(--dsw-font-xxs-12);color:var(--dsw-alias-label-secondary)}`,
+      `.${S.count}{display:inline-flex;align-items:center;gap:4px;white-space:nowrap}`,
+      `.${S.count}::before{content:"";width:6px;height:6px;border-radius:50%;background:${toneVar}}`,
       `.${S.count} strong{font:var(--dsw-font-xxs-strong-12);color:var(--dsw-alias-label-primary)}`,
-      `.${S.overall}{display:flex;align-items:center;gap:8px}`,
-      `.${S.overall} .${S.meter}{height:6px}`,
+      `.${S.overall}{display:flex;align-items:center;gap:8px;font:var(--dsw-font-xxs-12);color:var(--dsw-alias-label-secondary)}`,
+      `.${S.overall} .${S.meter}{height:4px}`,
+      `.${S.clean}{display:flex;align-items:center;gap:10px;color:var(--dsw-alias-label-primary);font:var(--dsw-font-xs-strong-13)}`,
+      `.${S.clean} .${S.stack}{flex:1;min-width:24px}`,
+      `.${S.fish}{flex:none;width:${BOARD.fishPx}px;height:${BOARD.fishPx}px}`,
       `.${S.list},.${S.subtasks}{display:flex;flex-direction:column;gap:6px;margin:0;padding:0;list-style:none;min-width:0}`,
       `.${S.list}>li,.${S.subtasks}>li{display:flex;flex-direction:column;gap:6px;min-width:0}`,
       // A subtask list hangs off its parent on a connector line.
       `.${S.subtasks}{margin-inline-start:9px;padding-inline-start:10px;border-inline-start:1px solid var(--dsw-alias-border-l2)}`,
-      `.${S.card},.${S.row}{display:flex;flex-direction:column;gap:6px;padding:10px 12px;border:1px solid var(--dsw-alias-border-l2);border-radius:var(--dsw-radius-md);background:${layer};min-width:0}`,
+      // A card quotes its task when its plain parts are clicked (TaskCard): it reads as one target.
+      `.${S.card}{display:flex;flex-direction:column;gap:6px;padding:10px 12px;border:1px solid var(--dsw-alias-border-l2);border-radius:var(--dsw-radius-md);background:${layer};min-width:0;cursor:pointer}`,
+      `:is(.${S.card}:not(.${S.memo}),.${S.line}):hover{background:${mix(accentVar, BOARD.mix.hover, layer)}}`,
       `.${S.head}{display:flex;align-items:flex-start;gap:6px;min-width:0}`,
-      `.${S.title}{flex:1;min-width:0;font:var(--dsw-font-xs-strong-13);overflow-wrap:anywhere}`,
-      // A task's title is the button that opens its detail; it reads as the title, not as a control.
-      `.${S.titleButton}{flex:1;min-width:0;padding:0;border:0;background:none;font:var(--dsw-font-xs-strong-13);color:inherit;text-align:start;overflow-wrap:anywhere;cursor:pointer}`,
-      `.${S.titleButton}:hover{text-decoration:underline}`,
+      // The quote button is the card's title with the quote mark at its right edge, the card's top right.
+      `.${S.quote}{flex:1;min-width:0;display:flex;align-items:flex-start;gap:6px;padding:0;border:0;background:none;color:inherit;font:var(--dsw-font-xs-strong-13);text-align:start;cursor:pointer}`,
+      `.${S.title}{flex:1;min-width:0;overflow-wrap:anywhere}`,
+      `.${S.quoteMark}{flex:none;display:inline-flex;color:var(--dsw-alias-label-tertiary)}`,
+      `:is(.${S.card},.${S.line}):hover .${S.quoteMark},.${S.quote}:focus-visible .${S.quoteMark}{color:${accentVar}}`,
       `.${S.chip}{flex-shrink:0;display:inline-flex;align-items:center;gap:5px;height:20px;padding:0 8px;border-radius:var(--dsw-radius-xl);background:${mix(toneVar, BOARD.mix.chip)};font:var(--dsw-font-xxs-12);color:var(--dsw-alias-label-secondary);white-space:nowrap}`,
       `.${S.chip}::before{content:"";width:6px;height:6px;border-radius:50%;background:${toneVar}}`,
+      `.${S.limit}{flex-shrink:0;display:inline-flex;align-items:center;gap:4px;height:20px;padding:0 7px;border:1px solid var(--dsw-alias-border-l3);border-radius:var(--dsw-radius-xl);font:var(--dsw-font-xxs-12);color:var(--dsw-alias-label-secondary);white-space:nowrap}`,
       `.${S.meta}{display:flex;align-items:center;gap:8px;min-width:0;flex-wrap:wrap;font:var(--dsw-font-xxs-12);color:var(--dsw-alias-label-secondary)}`,
+      `.${S.slot}{margin-inline-start:auto;flex:none;display:inline-flex}`,
+      `.${S.slot} button{box-sizing:border-box;width:${BOARD.slotPx}px;height:${BOARD.slotPx}px;min-width:${BOARD.slotPx}px;padding:0;display:inline-flex;align-items:center;justify-content:center}`,
+      `.${S.slot} svg{flex:none}`,
+      `.${S.running}{font:var(--dsw-font-xxs-strong-12);color:var(--dsw-alias-label-primary)}`,
+      `.${S.running}::before{content:"";display:inline-block;width:6px;height:6px;margin-inline-end:6px;border-radius:50%;background:${accentVar}}`,
       `.${S.meter}{flex:1;min-width:24px;height:4px;border-radius:var(--dsw-radius-xs);background:var(--dsw-alias-border-l2);overflow:hidden}`,
-      // The fill is a <span>: without display:block it is an inline box whose width is ignored.
-      `.${S.fill}{display:block;height:100%;border-radius:inherit;background:${cssVar(BOARD.cssVar.fill)}}`,
+      // The average is one neutral fill (the approved design): it is not a status colour.
+      `.${S.fill}{display:block;height:100%;border-radius:inherit;background:${secondaryVar}}`,
       `.${S.percent}{flex-shrink:0;min-width:4ch;text-align:end;font:var(--dsw-font-xxs-12);font-variant-numeric:tabular-nums;color:var(--dsw-alias-label-secondary)}`,
       `.${S.noteBox}{display:flex;flex-direction:column;align-items:flex-start;gap:2px;min-width:0}`,
       `.${S.note}{margin:0;white-space:pre-wrap;overflow-wrap:anywhere;font:var(--dsw-font-xxs-12);color:var(--dsw-alias-label-secondary)}`,
@@ -370,39 +379,32 @@ window.__ModuleLoader__.load({
       `li.${S.condensed}{gap:0;border:1px solid var(--dsw-alias-border-l2);border-radius:var(--dsw-radius-sm);background:${layer}}`,
       `${condensedOf(BOARD.done)}{border-color:${mix(toneVar, BOARD.mix.glowBorder)};background:${mix(toneVar, BOARD.mix.doneFill, layer)};box-shadow:0 0 0 3px ${mix(toneVar, BOARD.mix.glowRing)},0 0 10px ${mix(toneVar, BOARD.mix.glowRing)}}`,
       `${condensedOf(BOARD.dropped)}{background:transparent}`,
-      // A task awaiting review is open (a full row) and waits on the owner (an ordinary status): its card wears its own tone's edge and tint.
+      // A task awaiting review is open (a full card) and waits on the owner: its card wears its own tone's edge and tint.
       `li[${HOOK.status}="${BOARD.awaitingReview}"]>.${S.card}{border-color:${mix(toneVar, BOARD.mix.reviewBorder)};background:${mix(toneVar, BOARD.mix.reviewFill, layer)}}`,
-      `${condensedOf(BOARD.dropped)} .${S.titleButton}{color:var(--dsw-alias-label-tertiary);text-decoration:line-through}`,
-      `.${S.line}{display:flex;align-items:center;gap:8px;width:100%;box-sizing:border-box;min-width:0;padding:5px 10px}`,
-      `.${S.line}>.${S.titleButton}{font:var(--dsw-font-xs-13);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}`,
+      `${condensedOf(BOARD.dropped)} .${S.title}{color:var(--dsw-alias-label-tertiary);text-decoration:line-through}`,
+      `.${S.line}{display:flex;align-items:center;gap:8px;width:100%;box-sizing:border-box;min-width:0;padding:5px 10px;cursor:pointer;border-radius:inherit}`,
+      `.${S.line} .${S.quote}{align-items:center;font:var(--dsw-font-xs-13)}`,
+      `.${S.line} .${S.title}{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}`,
       `.${S.mark}{display:inline-flex;flex-shrink:0;color:${toneVar}}`,
       `.${S.details}{display:flex;flex-direction:column;gap:6px;padding:0 10px 8px}`,
+      `.${S.confirm}{display:flex;align-items:center;gap:8px;flex-wrap:wrap;cursor:auto}`,
+      `.${S.details} .${S.confirm}{padding-top:6px}`,
+      `.${S.input}{flex:1;min-width:120px;height:28px;box-sizing:border-box;padding:0 8px;font:var(--dsw-font-xxs-12);color:inherit;background:${layer};border:1px solid var(--dsw-alias-border-l3);border-radius:var(--dsw-radius-sm)}`,
       `.${S.group}{display:flex;flex-direction:column;gap:6px}`,
       `.${S.groupToggle}{align-self:flex-start;display:inline-flex;align-items:center;gap:4px;padding:2px 4px 2px 0;border:0;background:none;font:var(--dsw-font-xxs-strong-12);color:var(--dsw-alias-label-secondary);cursor:pointer}`,
-      `.${S.memo}{background:${mix(accentVar, BOARD.mix.memo, layer)};box-shadow:inset 3px 0 0 ${accentVar}}`,
+      `.${S.memo}{cursor:auto;background:${mix(accentVar, BOARD.mix.memo, layer)};box-shadow:inset 3px 0 0 ${accentVar}}`,
       `.${S.memoText}{margin:0;white-space:pre-wrap;overflow-wrap:anywhere}`,
       // Attached sessions hang off the title on a connector line (the approved mock).
       `.${S.sessions}{display:flex;flex-direction:column;gap:3px;margin:0 0 0 5px;padding:0 0 0 12px;list-style:none;border-inline-start:1px solid var(--dsw-alias-border-l3)}`,
       `.${S.session}{display:flex;align-items:center;flex-wrap:wrap;gap:6px;min-width:0;font:var(--dsw-font-xxs-12);color:var(--dsw-alias-label-secondary)}`,
       `.${S.shortId}{font-family:var(--dsw-font-mono);color:var(--dsw-alias-label-tertiary)}`,
       `.${S.badge}{display:inline-flex;align-items:center;height:18px;padding:0 6px;border:1px solid ${mix(toneVar, BOARD.mix.badge, 'var(--dsw-alias-border-l3)')};border-radius:var(--dsw-radius-xs);font:var(--dsw-font-xxs-12);color:var(--dsw-alias-label-secondary);white-space:nowrap}`,
-      `.${S.facts}{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,2fr);gap:4px 8px}`,
-      `.${S.facts} dt{color:var(--dsw-alias-label-secondary)}`,
-      `.${S.quote}{border-inline-start:2px solid var(--dsw-alias-border-l2);padding-inline-start:8px;white-space:pre-wrap;font:var(--dsw-font-xxs-12)}`,
-      `.${S.fieldset}{display:flex;flex-direction:column;gap:6px;padding:0;border:0;min-width:0}`,
-      `.${S.fieldset} legend{padding:0;margin-bottom:4px;font:var(--dsw-font-xxs-strong-12)}`,
       `.${S.notice}{margin:0;font:var(--dsw-font-xxs-12);color:var(--dsw-alias-label-secondary)}`,
       `.${S.error}{margin:0;padding:6px 10px;border-radius:var(--dsw-radius-sm);background:${mix('var(--dsw-alias-state-error-primary)', BOARD.mix.error)};font:var(--dsw-font-xxs-12);color:var(--dsw-alias-state-error-primary)}`,
-      `.${S.field}{display:flex;gap:6px;align-items:center;flex-wrap:wrap}`,
-      `.${S.area}{width:100%;box-sizing:border-box;min-height:48px;resize:vertical;font:var(--dsw-font-xxs-12);color:inherit;background:transparent;border:1px solid var(--dsw-alias-border-l3);border-radius:var(--dsw-radius-sm);padding:6px 8px}`,
-      `.${S.number}{width:64px}`,
       `.${S.select}{height:28px;max-width:100%;font:inherit;color:inherit;background:${layer};border:1px solid var(--dsw-alias-border-l3);border-radius:var(--dsw-radius-sm);padding:0 6px}`,
-      `.${S.invalid}{outline:1px solid var(--dsw-alias-state-error-primary);outline-offset:1px}`,
       `.${S.empty}{margin:0;padding:16px 12px;text-align:center;border:1px dashed var(--dsw-alias-border-l3);border-radius:var(--dsw-radius-md);color:var(--dsw-alias-label-tertiary)}`,
     ].join('')
-
     const url = (path) => new URL(path, document.baseURI)
-    const randomId = (prefix) => prefix + crypto.randomUUID()
     /** The browser's IANA zone, sent on each read so the board's day is the owner's (§6). */
     const zonePath = (path) => {
       const zone = Intl.DateTimeFormat().resolvedOptions().timeZone
@@ -503,60 +505,37 @@ window.__ModuleLoader__.load({
       return (at) => (Number.isFinite(at) ? (day.format(at) === today ? time : dated).format(at) : undefined)
     }
 
-    /** The draft item a refused field names (`tasks[3].title` → the fourth draft task). */
-    function itemOf(draft, field) {
-      const match = BOARD.itemField.exec(field ?? '')
-      return match ? draft[match[1]][Number(match[2])] : undefined
-    }
-
-    /**
-     * The outcome line of any write, from the route's answer: `done` names its success copy. A board
-     * save passes its draft, so a refusal names and marks the item it concerns (`itemId`): by the
-     * refused field, or by the transition refusal's `taskId`.
-     */
-    function outcomeOf(t, { status, body }, done, draft) {
-      if (status === BOARD.http.ok && body?.ok === true) return { text: t(done), done: true }
-      const code = body?.code
-      if (code === BOARD.code.stale) return { text: t(draft ? 'stale' : 'changed'), error: true }
-      if (code === BOARD.code.unavailable) return { text: t('unavailable'), error: true }
-      const item = draft ? itemOf(draft, body?.field) : undefined
-      const itemId = item?.id ?? body?.taskId
-      if (code === BOARD.code.invalid || code === BOARD.code.limit) {
-        const field = item ? (item.title ?? item.text) || t('untitled') : body?.field ?? ''
-        return { text: t(code === BOARD.code.invalid ? 'invalid' : 'limit', { field }), error: true, itemId }
+    /** A Drop's sessions that could not be stopped or released (the owner's line names them). */
+    const failedOf = (body) => list(body?.sessions).filter((session) => session.outcome === BOARD.failedOutcome).map((session) => shortIdOf(session.sessionId))
+    /** The outcome line of any write, from the route's answer: `done` names its success copy. */
+    function outcomeOf(t, { status, body }, done) {
+      if (status === BOARD.http.ok && body?.ok === true) {
+        const failed = failedOf(body)
+        return failed.length > 0 ? { text: t('droppedUnstopped', { sessions: failed.join(BOARD.listSeparator) }), done: true, error: true } : { text: t(done), done: true }
       }
-      if (typeof code === 'string') return { text: t('refused', { code, hint: body.hint ?? '' }), error: true, itemId }
+      const code = body?.code
+      if (code === BOARD.code.stale) return { text: t('changed'), error: true }
+      if (code === BOARD.code.unavailable) return { text: t('unavailable'), error: true }
+      if (typeof code === 'string') return { text: t('refused', { code, hint: body.hint ?? '' }), error: true }
       return { text: t('failed'), error: true }
     }
 
-    /** One write at a time for a screen; its outcome line stays until the next write or screen. */
+    /**
+     * One write at a time for a screen; its outcome line stays until the next write or screen. `say`
+     * shows a line that is no write's (the quote's answer), in the same place.
+     */
     function useWrite(t) {
       const [busy, setBusy] = React.useState(false)
       const [outcome, setOutcome] = React.useState(undefined)
-      const send = async (path, payload, done, draft) => {
+      const send = async (path, payload, done) => {
         setBusy(true)
         setOutcome(undefined)
-        const result = outcomeOf(t, await request(path, payload), done, draft)
+        const result = outcomeOf(t, await request(path, payload), done)
         setBusy(false)
         setOutcome(result)
         return result
       }
-      return { busy, outcome, send, clear: () => setOutcome(undefined) }
-    }
-
-    /** Tasks in tree order with their depth (top level 0), following parentId from the board's order. */
-    function treeOf(tasks) {
-      const rows = []
-      const walk = (parent, depth) => { for (const task of tasks) if (task.parentId === parent) { rows.push({ task, depth }); walk(task.id, depth + 1) } }
-      walk(null, 0)
-      return rows
-    }
-    /** `id` and every task under it. */
-    function subtree(tasks, id) {
-      const ids = new Set([id])
-      const walk = (parent) => { for (const task of tasks) if (task.parentId === parent) { ids.add(task.id); walk(task.id) } }
-      walk(id)
-      return ids
+      return { busy, outcome, send, say: setOutcome, clear: () => setOutcome(undefined) }
     }
 
     const isOpen = (task) => BOARD.open.includes(task.status)
@@ -590,7 +569,7 @@ window.__ModuleLoader__.load({
     const iconButton = (label, Icon, onClick, extra) => h(Tooltip, { ...BOARD.tooltip, label }, h(Button, { ...BOARD.button, 'aria-label': label, onClick, ...extra }, h(Icon, { size: BOARD.icon })))
     /**
      * The screen header's corner control, icon-only and quiet until hovered: the board's settings gear,
-     * and on every other screen the way back in exactly the same spot and size (the user, 2026-11-29:
+     * and on the settings screen the way back in exactly the same spot and size (the user, 2026-11-29:
      * after a click the eyes stay where they clicked, so the way back must appear right there).
      */
     const Corner = ({ label, Icon, onClick, action }) => h('span', { className: S.corner }, iconButton(label, Icon, onClick, { [HOOK.action]: action }))
@@ -606,28 +585,36 @@ window.__ModuleLoader__.load({
     const Empty = ({ t }) => h('p', { className: S.empty, [HOOK.empty]: true }, t('empty'))
     /** A titled block of a screen. */
     const Section = ({ title, extra, children }) => h('section', { className: S.section, ...extra }, h('h3', { className: S.subheading }, title), children)
-    /** Label/value pairs; the pairs without a value are left out. */
-    const Facts = ({ pairs }) => h('dl', { className: S.facts }, pairs.filter(([, value]) => value !== undefined && value !== null).map(([label, value]) =>
-      h(React.Fragment, { key: label }, h('dt', null, label), h('dd', null, value))))
 
-    /** A slim bar; its fill is the first child, `value` of `max` wide. */
-    const Meter = ({ value, max, label, extra }) => h('span', {
-      className: S.meter, role: 'progressbar', 'aria-label': label, 'aria-valuemin': BOARD.progress.min, 'aria-valuemax': max, 'aria-valuenow': value, ...extra,
+    /** A slim bar; its fill is the first child, `value` of `max` wide. `role`: progressbar for a task, meter for the average. */
+    const Meter = ({ value, max, label, role = 'progressbar', extra }) => h('span', {
+      className: S.meter,
+      // Without a role (drawn inside an element that carries it) the bar is decoration: no aria values.
+      ...(role ? { role, 'aria-label': label, 'aria-valuemin': BOARD.progress.min, 'aria-valuemax': max, 'aria-valuenow': value } : { 'aria-hidden': true }),
+      ...extra,
     }, h('span', { className: S.fill, style: { width: percentText(percentOf(value, max)) } }))
+
+    /** The smiling fish of Fishball's onboarding welcome (BOARD.fish). */
+    const Fish = () => h('svg', { className: S.fish, viewBox: BOARD.fish.viewBox, 'aria-hidden': true, [HOOK.fish]: true },
+      h('path', { d: BOARD.fish.body, fill: BOARD.fish.fill }),
+      h('path', { d: BOARD.fish.smileEye, fill: BOARD.accent.fishball }))
+    /** The quote mark at a card's top right: what activating the card does. */
+    const QuoteGlyph = () => h('span', { className: S.quoteMark, 'aria-hidden': true },
+      h('svg', { width: BOARD.smallIcon, height: BOARD.smallIcon, viewBox: BOARD.quoteGlyph.viewBox, fill: 'none' },
+        h('path', { d: BOARD.quoteGlyph.path, stroke: 'currentColor', strokeWidth: BOARD.quoteGlyph.stroke, strokeLinejoin: 'round' })))
 
     /**
      * Every screen's frame: its heading (focused when the screen opens, so a keyboard or screen-reader
-     * user lands on it), its actions, its corner control (`corner`: the board's settings gear, or
-     * `back`: the close button another screen puts in that same corner) and its outcome and connection
-     * lines. The header never wraps the corner: it stays at the top right on every screen.
+     * user lands on it), its corner control (`corner`: the board's settings gear, or `back`: the close
+     * button the settings screen puts in that same corner) and its outcome and connection lines. The
+     * header never wraps the corner: it stays at the top right on every screen.
      */
-    function Screen({ title, back, corner, actions, focus, lines, extra, children }) {
+    function Screen({ title, back, corner, focus, lines, extra, children }) {
       const heading = React.useRef(null)
       React.useEffect(() => { if (focus) heading.current?.focus() }, [])
       return h('section', { className: S.screen, 'aria-label': title, ...extra },
         h('div', { className: S.top },
           h('h2', { className: S.heading, tabIndex: -1, ref: heading }, title),
-          actions ? h('span', { className: S.actions }, actions) : null,
           back ? h(Corner, { label: back.label, Icon: IconCloseOutlineRegular, onClick: back.onClick, action: BOARD.action.back }) : corner ?? null),
         lines.filter(Boolean).map((line, index) => h(Notice, { key: index, ...line })),
         children)
@@ -645,77 +632,154 @@ window.__ModuleLoader__.load({
     }
 
     /** One attached (or unassigned) session: short id, its title (untrusted: plain text), state, shared mark. */
-    const SessionRow = ({ t, session, children }) => h('li', { className: S.session, [HOOK.sessionRow]: session.sessionId },
+    const SessionRow = ({ t, session }) => h('li', { className: S.session, [HOOK.sessionRow]: session.sessionId },
       h('code', { className: S.shortId }, shortIdOf(session.sessionId)),
       h('span', null, session.title || t('untitledSession')),
       h('span', { className: S.badge, [HOOK.sessionState]: session.state }, vocabText(t, BOARD.vocab.session, session.state)),
-      session.shared ? h('span', { className: S.badge, [HOOK.shared]: true }, t('shared')) : null,
-      children)
-    /** Sessions on the connector line; `more` adds a row's extra content (the detail's last report). */
-    const SessionList = ({ t, sessions, label, more }) => (sessions.length > 0
-      ? h('ul', { className: S.sessions, 'aria-label': label }, sessions.map((session) =>
-        h(SessionRow, { key: session.bindingId ?? session.sessionId, t, session }, more?.(session))))
+      session.shared ? h('span', { className: S.badge, [HOOK.shared]: true }, t('shared')) : null)
+    /** Sessions on the connector line. */
+    const SessionList = ({ t, sessions, label }) => (sessions.length > 0
+      ? h('ul', { className: S.sessions, 'aria-label': label }, sessions.map((session) => h(SessionRow, { key: session.bindingId ?? session.sessionId, t, session })))
       : null)
 
-    /** "4h", "1h 30m", "1m 30s": a span of seconds exactly, as the badge and the form's notices say it. */
+    /** "4h", "1h 30m", "1m 30s": a span of seconds exactly. */
     function spanText(t, seconds) {
       let rest = seconds
       return BOARD.spanUnits.map(([key, size]) => { const n = Math.floor(rest / size); rest -= n * size; return n > 0 ? t(key, { n }) : '' })
         .filter(Boolean).join(BOARD.classSeparator)
     }
-    /** A routine's badge: "2/day · 6h", "2/day", "every 4h", or "No limit" without a routine. */
-    function routineBadge(t, routine) {
-      const daily = Number.isInteger(routine?.maxWakesPerDay) ? t('routine.daily', { n: routine.maxWakesPerDay }) : undefined
-      const interval = Number.isInteger(routine?.minIntervalSeconds) ? spanText(t, routine.minIntervalSeconds) : undefined
-      const kind = daily && interval ? BOARD.routineKind.both : daily ? BOARD.routineKind.daily : interval ? BOARD.routineKind.interval : BOARD.routineKind.none
-      const text = kind === BOARD.routineKind.none ? t('routine.none') : daily ? joinText(daily, interval) : t('routine.every', { interval })
-      return { kind, text }
+    /**
+     * A routine's activation limit as the card's chip: "≤ 3 wakes/day", "≥ 4h apart" or both. Nothing
+     * without a gate (the user, 2026-11-30: no "No limit" chip); a duration is the routine's expiry,
+     * not a limit, and shows only as the expired wake.
+     */
+    function limitText(t, routine) {
+      const daily = Number.isInteger(routine?.maxWakesPerDay) ? t('limit.daily', { n: routine.maxWakesPerDay }) : undefined
+      const interval = Number.isInteger(routine?.minIntervalSeconds) ? t('limit.interval', { span: spanText(t, routine.minIntervalSeconds) }) : undefined
+      return joinText(daily, interval) || undefined
+    }
+    const LimitChip = ({ t, routine }) => {
+      const text = limitText(t, routine)
+      return text ? h('span', { className: S.limit, [HOOK.limit]: true }, h(IconClockOutlineRegular, { size: BOARD.limitIcon }), text) : null
     }
     /** Why a waiting task waits (daily-limit, min-interval); nothing for a reason that only repeats the state. */
     const reasonText = (t, wake) => vocabText(t, BOARD.vocab.reason, wake?.reason, null)
-    /** A task's wake line; nothing for a state without copy (a task that does not wake). */
+    /** A task's wake line; nothing for a state without copy (running, not-actionable). */
     const wakeText = (t, wake, clock) => (wake?.state === BOARD.wakeState.waiting && Number.isFinite(wake.nextAt)
       ? joinText(t('wake.next', { time: clock(wake.nextAt) }), reasonText(t, wake))
       : vocabText(t, BOARD.vocab.wake, wake?.state, null))
+    /** The attached sessions this snapshot confirms running (idle and unknown never count). */
+    const runningOf = (task) => list(task.sessions).filter((session) => session.state === BOARD.running).length
 
-    /** An open task's routine badge and wake line. */
+    /**
+     * What keeps a task going, replacing the old "Waiting: session running": "2 sessions running" while
+     * any runs, else the host's wake line. A held or expired wake stays beside running work, so an
+     * unconfirmed delivery is never masked (the approved design).
+     */
     function WakeMeta({ t, task, clock }) {
-      const badge = routineBadge(t, task.routine)
-      const wake = wakeText(t, task.wake, clock)
+      const running = runningOf(task)
+      const wakeShown = running === 0 || [BOARD.wakeState.held, BOARD.wakeState.expired].includes(task.wake?.state)
+      const wake = wakeShown ? wakeText(t, task.wake, clock) : null
+      if (running === 0 && !wake && !task.wake?.delivery) return null
       return h('div', { className: S.meta },
-        h('span', { className: S.badge, [HOOK.routine]: badge.kind }, badge.text),
+        running > 0 ? h('span', { className: S.running, [HOOK.running]: running }, running === 1 ? t('running1') : t('runningN', { n: running })) : null,
         wake ? h('span', { [HOOK.wake]: task.wake.state }, wake) : null,
         task.wake?.delivery ? h('span', { [HOOK.delivery]: task.wake.delivery }, t('deliveryUnconfirmed')) : null)
     }
 
-    /** The task's title as the button that opens its detail. */
-    const TitleButton = ({ task, view }) => h(BOARD.native.button, {
-      type: BOARD.button.type, className: S.titleButton, [HOOK.title]: true, onClick: () => view.openTask(task.id),
-    }, task.title)
+    /** The quote a card puts in Fishball's composer: one JSON object, the full id and the title as shown. */
+    const quoteTextOf = (task) => JSON.stringify({ id: task.id, title: task.title })
+    /**
+     * Whether a click on a card's plain parts quotes it: not when it landed on one of the card's own
+     * controls (they act for themselves) and not when it ends a text selection.
+     */
+    function quotesOnClick(event) {
+      if (event.target?.closest?.(BOARD.interactive)) return false
+      const selection = globalThis.getSelection?.()
+      const selecting = selection && !selection.isCollapsed && selection.toString().trim() !== ''
+      // Only a selection made in this card holds the quote back; one elsewhere (the chat) does not.
+      return !(selecting && event.currentTarget?.contains?.(selection.anchorNode))
+    }
+    /**
+     * The card's one large target: its title as a native button with the quote mark at its right
+     * (Enter and Space quote too). The rest of the card forwards a plain click to it (`onClick` of
+     * the card); its other controls are siblings, never inside this button.
+     */
+    const QuoteButton = ({ task, view }) => h(BOARD.native.button, {
+      type: BOARD.button.type, className: S.quote, [HOOK.quote]: task.id, [HOOK.title]: true,
+      'aria-label': view.t('quoteTask', { title: task.title }), title: view.t('quoteTask', { title: task.title }),
+      onClick: () => view.quote(task),
+    }, h('span', { className: S.title }, task.title), h(QuoteGlyph))
+    const cardClick = (task, view) => (event) => { if (quotesOnClick(event)) view.quote(task) }
 
-    /** A task as the view draws it: condensed when its whole subtree is closed, else a full row. */
+    /**
+     * The owner's action on a card (Drop on an open task, Reopen on a closed one): a quiet icon button
+     * that, once pressed, becomes Cancel in the very same slot (the user's rule: the way back sits
+     * where the control was). The confirmation it opens takes the focus; Cancel stays under the pointer.
+     */
+    function OwnerSlot({ task, kind, view }) {
+      const pending = view.pending?.taskId === task.id && view.pending.kind === kind.name
+      const [label, Icon, action] = pending
+        ? [view.t('cancel'), IconCloseOutlineRegular, BOARD.action.cancel]
+        : kind.name === BOARD.owner.drop.name ? [view.t('dropTask'), IconArchiveOutlineRegular, BOARD.action.drop] : [view.t('reopenTask'), IconUnarchiveOutlineRegular, BOARD.action.reopen]
+      return h('span', { className: S.slot }, iconButton(label, Icon, () => view.setPending(pending ? undefined : { taskId: task.id, kind: kind.name }), { [HOOK.action]: action, disabled: view.busy }))
+    }
+
+    /** Escape closes an open confirmation, as its Cancel does. */
+    const closeOnEscape = (view) => (event) => { if (event.key === BOARD.key.escape) { event.preventDefault(); view.setPending(undefined) } }
+    /** Drop's short confirmation under the card's facts. */
+    const DropConfirm = ({ task, view }) => h('div', { className: S.confirm, [HOOK.confirm]: BOARD.owner.drop.name, onKeyDown: closeOnEscape(view) },
+      h('span', { className: S.note }, view.t('dropConfirm')),
+      button(view.t('confirmDrop'), () => view.act(BOARD.owner.drop, task), { variant: BOARD.variant.primary, disabled: view.busy, autoFocus: true, [HOOK.action]: BOARD.action.confirmDrop }))
+
+    /** Reopen's one line for Fishball (optional): Enter confirms, Escape closes it as Cancel does. */
+    function ReopenConfirm({ task, view }) {
+      const [text, setText] = React.useState('')
+      const confirm = () => view.act(BOARD.owner.reopen, task, text)
+      // The field takes both keys itself: Enter confirms, Escape cancels (as Drop's confirmation does).
+      const onKeyDown = (event) => { if (event.key === BOARD.key.enter) { event.preventDefault(); confirm() } else closeOnEscape(view)(event) }
+      return h('div', { className: S.confirm, [HOOK.confirm]: BOARD.owner.reopen.name },
+        h('input', {
+          type: BOARD.native.text, className: S.input, [HOOK.reopenInput]: true, value: text, autoFocus: true, maxLength: BOARD.instructionChars,
+          placeholder: view.t('reopenPlaceholder'), 'aria-label': view.t('reopenPlaceholder'), disabled: view.busy,
+          onChange: (event) => setText(event.target.value), onKeyDown,
+        }),
+        button(view.t('confirmReopen'), confirm, { variant: BOARD.variant.primary, disabled: view.busy, [HOOK.action]: BOARD.action.confirmReopen }))
+    }
+    const isPending = (view, task, kind) => view.pending?.taskId === task.id && view.pending.kind === kind.name
+
+    /** A task as the view draws it: condensed when its whole subtree is closed, else a full card. */
     const TaskNode = ({ task, view }) => h(view.shape.allClosed(task) ? CondensedRow : FullRow, { task, view })
 
-    /** A full row: title, status, its sessions, (open only) bar, routine badge and wake line, note, subtasks. */
+    /**
+     * A full card: title (quoting it), status, progress, activation limit and the owner's Drop; what
+     * keeps it going (running sessions or the wake); its sessions; its note; then its subtasks. A closed
+     * parent of open work is a full card too: it shows no progress and offers Reopen.
+     */
     function FullRow({ task, view }) {
       const { t } = view
       const children = view.shape.kids(task.id)
       const shown = !view.flipped(BOARD.flip.subtasks + task.id)
+      const open = isOpen(task)
+      const kind = open ? BOARD.owner.drop : BOARD.owner.reopen
       return h('li', { [HOOK.task]: task.id, [HOOK.status]: task.status },
-        h('div', { className: S.card },
+        h('div', { className: S.card, onClick: cardClick(task, view) },
           h('div', { className: S.head },
             children.length > 0
               ? disclosure({ className: S.toggle, open: shown, label: t(shown ? 'collapseSubtasks' : 'expandSubtasks'), onClick: () => view.flip(BOARD.flip.subtasks + task.id) }, chevron())
               : null,
-            h(TitleButton, { task, view }),
-            h(Chip, { t, status: task.status })),
+            h(QuoteButton, { task, view })),
+          h('div', { className: S.meta },
+            h(Chip, { t, status: task.status }),
+            // A closed task's progress and wakes no longer matter (the user, 2026-11-22): no bar.
+            open ? h(Meter, { value: task.progress, max: BOARD.progress.max, label: t('progress') }) : null,
+            open ? h('span', { className: S.percent }, percentText(task.progress)) : null,
+            h(LimitChip, { t, routine: task.routine }),
+            h(OwnerSlot, { task, kind, view })),
+          isPending(view, task, BOARD.owner.drop) ? h(DropConfirm, { task, view }) : null,
+          isPending(view, task, BOARD.owner.reopen) ? h(ReopenConfirm, { task, view }) : null,
+          open ? h(WakeMeta, { t, task, clock: view.clock }) : null,
           h(SessionList, { t, sessions: list(task.sessions), label: t('sessionsOf', { title: task.title }) }),
-          // A closed task's progress and wakes no longer matter (the user, 2026-11-22): no bar, no badge.
-          isOpen(task)
-            ? h(React.Fragment, null,
-              h('div', { className: S.meta }, h(Meter, { value: task.progress, max: BOARD.progress.max, label: t('taskProgress') }), h('span', { className: S.percent }, percentText(task.progress))),
-              h(WakeMeta, { t, task, clock: view.clock }))
-            : null,
           h(Note, { id: task.id, text: task.note, view })),
         shown ? h(Subtasks, { tasks: children, view }) : null)
     }
@@ -723,40 +787,60 @@ window.__ModuleLoader__.load({
     const Subtasks = ({ tasks, view }) => (tasks.length > 0 ? h('ul', { className: S.subtasks }, tasks.map((child) => h(TaskNode, { key: child.id, task: child, view }))) : null)
 
     /**
-     * A closed task with a closed subtree, condensed to one line: a mark, the title (opening its
-     * detail) and the status; done glows green, dropped is grey. A note or subtasks hide behind its
-     * own disclosure button; never a bar.
+     * A closed task with a closed subtree, condensed to one line: a mark, the title (quoting it), the
+     * status, its details disclosure and Reopen; done glows green, dropped is grey. A note, sessions
+     * or subtasks hide behind the details disclosure; never a bar.
      */
     function CondensedRow({ task, view }) {
       const { t } = view
       const children = view.shape.kids(task.id)
-      const hasDetails = Boolean(task.note) || children.length > 0
+      const sessions = list(task.sessions)
+      const hasDetails = Boolean(task.note) || children.length > 0 || sessions.length > 0
       const open = view.flipped(BOARD.flip.details + task.id)
       const Mark = task.status === BOARD.done ? IconCheckCircleFillRegular : IconCloseCircleFillRegular
       return h('li', { className: S.condensed, [HOOK.task]: task.id, [HOOK.status]: task.status, [HOOK.condensed]: true },
-        h('div', { className: S.line },
+        h('div', { className: S.line, onClick: cardClick(task, view) },
           h('span', { className: S.mark, 'aria-hidden': true }, h(Mark, { size: BOARD.smallIcon })),
-          h(TitleButton, { task, view }),
+          h(QuoteButton, { task, view }),
           h(Chip, { t, status: task.status }),
-          hasDetails ? disclosure({ className: S.toggle, open, label: t('showDetails'), onClick: () => view.flip(BOARD.flip.details + task.id) }, chevron()) : null),
+          hasDetails ? disclosure({ className: S.toggle, open, label: t('showDetails'), onClick: () => view.flip(BOARD.flip.details + task.id) }, chevron()) : null,
+          h(OwnerSlot, { task, kind: BOARD.owner.reopen, view })),
+        isPending(view, task, BOARD.owner.reopen) ? h('div', { className: S.details }, h(ReopenConfirm, { task, view })) : null,
         hasDetails && open
-          ? h('div', { className: S.details, [HOOK.details]: true }, h(Note, { id: task.id, text: task.note, view }), h(Subtasks, { tasks: children, view }))
+          ? h('div', { className: S.details, [HOOK.details]: true },
+            h(SessionList, { t, sessions, label: t('sessionsOf', { title: task.title }) }),
+            h(Note, { id: task.id, text: task.note, view }),
+            h(Subtasks, { tasks: children, view }))
           : null)
     }
 
-    /** Counts per status (statuses with none left out) and the overall bar: done of every task not dropped. */
+    /** A width of a stacked bar's segment: its share of `total` in percent. */
+    const shareOf = (count, total) => percentText(percentOf(count, total))
+    /**
+     * The summary (the user, 2026-11-30): ONE stacked bar of the open tasks, a segment per open status
+     * in BOARD.open's order, wide as its share; a one-line legend of the nonzero counts; and the mean
+     * reported progress of the same open tasks (each counted once, a new task's 0 included). done and
+     * dropped are not counted. With no open task: a full green bar, the onboarding's smiling fish and
+     * "Well done, board clean"; no average.
+     */
     function Summary({ tasks, t }) {
-      const count = (status) => tasks.filter((task) => task.status === status).length
-      const total = tasks.length - count(BOARD.dropped)
-      const done = count(BOARD.done)
+      const open = tasks.filter(isOpen)
+      if (open.length === 0) {
+        return h('div', { className: S.summary, [HOOK.summary]: true },
+          h('div', { className: S.clean, [HOOK.clean]: true }, h(Fish), h('span', null, t('clean')),
+            h('span', { className: S.stack, 'aria-hidden': true }, h('span', { className: S.segment, [HOOK.segment]: BOARD.done, style: { width: shareOf(1, 1) } }))))
+      }
+      const counts = BOARD.open.map((status) => [status, open.filter((task) => task.status === status).length]).filter(([, n]) => n > 0)
+      const legend = counts.map(([status, n]) => n + BOARD.classSeparator + statusText(t, status)).join(BOARD.textSeparator)
+      const average = Math.round(open.reduce((sum, task) => sum + task.progress, 0) / open.length)
       return h('div', { className: S.summary, [HOOK.summary]: true },
-        h('div', { className: S.counts }, BOARD.statuses.filter((status) => count(status) > 0).map((status) =>
-          h('span', { key: status, className: classes(S.chip, S.count), [HOOK.count]: status }, h('strong', null, count(status)), statusText(t, status)))),
-        total > 0
-          ? h('div', { className: S.overall },
-            h(Meter, { value: done, max: total, label: t('overallLabel'), extra: { [HOOK.overall]: true } }),
-            h('span', { className: S.percent }, t('overall', { done, total })))
-          : null)
+        h('div', { className: S.stack, role: 'img', 'aria-label': t('openByStatus') + ': ' + legend, [HOOK.bar]: true },
+          counts.map(([status, n]) => h('span', { key: status, className: S.segment, [HOOK.segment]: status, [HOOK.segmentCount]: n, style: { width: shareOf(n, open.length) } }))),
+        h('div', { className: S.counts, 'aria-hidden': true }, counts.map(([status, n]) =>
+          h('span', { key: status, className: S.count, [HOOK.count]: status }, h('strong', null, n), statusText(t, status)))),
+        h('div', {
+          className: S.overall, role: 'meter', 'aria-label': t('average'), 'aria-valuemin': BOARD.progress.min, 'aria-valuemax': BOARD.progress.max, 'aria-valuenow': average, [HOOK.average]: true,
+        }, h('span', null, t('average')), h(Meter, { value: average, max: BOARD.progress.max, role: null }), h('span', { className: S.percent }, percentText(average))))
     }
 
     /** The task list: open top-level work first, then the closed ones in a Completed group (collapsed by default). */
@@ -772,194 +856,6 @@ window.__ModuleLoader__.load({
             disclosure({ className: S.groupToggle, open, onClick: () => view.flip(BOARD.flip.completed) }, chevron(), view.t('completed', { n: finished.length })),
             open ? h('ul', { className: S.list }, finished.map((task) => h(CondensedRow, { key: task.id, task, view }))) : null)
           : null)
-    }
-
-    const rowClass = (invalid) => classes(S.row, invalid && S.invalid)
-
-    /**
-     * The statuses an edit offers a task: its live status and what the board view says it may be set to
-     * now (`allowed`, never in_progress: the host derives that one), plus the draft's own value so a live
-     * change while editing never leaves the select without it. A new task offers only its start.
-     */
-    function editStatuses(task, live) {
-      const current = live.get(task.id)
-      const offered = current ? [current.status, ...list(current.allowed)] : [BOARD.initialStatus]
-      return BOARD.statuses.filter((status) => status === task.status || offered.includes(status))
-    }
-
-    function TaskEdit({ task, depth, t, edit, add, remove, refusal, live }) {
-      const set = (name) => (event) => edit(task.id, name, event.target.value)
-      const lock = live.get(task.id)?.lock
-      return h('li', { className: rowClass(refusal), 'aria-invalid': refusal ? true : undefined, style: { marginInlineStart: depth * BOARD.indentPx }, [HOOK.task]: task.id, [HOOK.status]: task.status },
-        h(Input, { 'aria-label': t('taskTitle'), value: task.title, onChange: set('title') }),
-        h('div', { className: S.field },
-          h('select', { className: S.select, 'aria-label': t('taskStatus'), value: task.status, onChange: set('status') },
-            editStatuses(task, live).map((status) => h('option', { key: status, value: status }, statusText(t, status)))),
-          h(Input, { className: S.number, type: BOARD.native.number, min: BOARD.progress.min, max: BOARD.progress.max, step: 1, 'aria-label': t('taskProgress'), value: String(task.progress),
-            onChange: (event) => edit(task.id, 'progress', event.target.value === '' ? event.target.value : Number(event.target.value)) }),
-          iconButton(t('addSubtask'), IconPlusOutlineRegular, () => add(task.id)),
-          iconButton(t('deleteTask'), IconTrashOutlineRegular, () => remove(task.id))),
-        lock ? h(Notice, { text: t('locked', { hint: lock.hint ?? lock.code }), extra: { [HOOK.lock]: lock.code } }) : null,
-        refusal ? h(Notice, { text: refusal, error: true, extra: { [HOOK.refusal]: true } }) : null,
-        h('textarea', { className: S.area, 'aria-label': t('taskNote'), value: task.note, onChange: set('note') }))
-    }
-
-    /** A memo: a card with the accent edge (view), or its text area and delete (edit). */
-    function MemoRow({ memo, editing, t, edit, remove, invalid }) {
-      if (!editing) return h('li', { className: classes(S.card, S.memo), [HOOK.memo]: memo.id }, h('p', { className: S.memoText }, memo.text))
-      return h('li', { className: rowClass(invalid), 'aria-invalid': invalid || undefined, [HOOK.memo]: memo.id },
-        h('textarea', { className: S.area, 'aria-label': t('memoText'), value: memo.text, onChange: (event) => edit(memo.id, event.target.value) }),
-        h('div', { className: S.field }, iconButton(t('deleteMemo'), IconTrashOutlineRegular, () => remove(memo.id))))
-    }
-
-    /** A draft board: the fields the route takes, nothing else (§4). */
-    const draftOf = (board) => ({
-      baseRevision: board.revision,
-      tasks: board.tasks.map(({ id, parentId, title, note, status, progress }) => ({ id, parentId, title, note, status, progress })),
-      memos: board.memos.map(({ id, text }) => ({ id, text })),
-    })
-
-    // ---- The routine form ----------------------------------------------------------------------
-
-    /**
-     * A span group's fields from a saved span, in whole units. A remainder below the small unit cannot
-     * be shown, so such a span is flagged (`inexactSpans`) and Save waits for the owner to change it.
-     */
-    const unitsOf = (seconds, { big, small }) => (Number.isInteger(seconds)
-      ? [String(Math.floor(seconds / big)), String(Math.floor((seconds % big) / small))]
-      : ['', ''])
-    /** The saved spans the form's fields cannot show exactly, as `[group name, seconds]`. */
-    const inexactSpans = (routine) => Object.entries(BOARD.span)
-      .map(([name, span]) => [name, routine?.[span.key]])
-      .filter(([name, seconds]) => Number.isInteger(seconds) && seconds % BOARD.span[name].small !== 0)
-    /** The form's fields from a saved routine (or empty, Unlimited, without one). */
-    function formOf(routine) {
-      const [intervalHours, intervalMinutes] = unitsOf(routine?.minIntervalSeconds, BOARD.span.interval)
-      const [durationDays, durationHours] = unitsOf(routine?.durationSeconds, BOARD.span.duration)
-      return {
-        daily: Number.isInteger(routine?.maxWakesPerDay) ? String(routine.maxWakesPerDay) : '',
-        intervalHours, intervalMinutes, durationDays, durationHours,
-        unlimited: !Number.isInteger(routine?.durationSeconds),
-      }
-    }
-    /** A field as a whole number, `null` when empty, NaN when it is not one. */
-    const wholeOf = (text) => (text.trim() === '' ? null : BOARD.whole.test(text.trim()) ? Number(text.trim()) : Number.NaN)
-    /** Seconds from a span group's whole-unit fields, `null` when both are empty. */
-    const secondsOf = (big, small, span) => (big === null && small === null ? null : (big ?? 0) * span.big + (small ?? 0) * span.small)
-    /**
-     * The form read as routine settings, checked only for the obvious (whole numbers, above zero, at
-     * least one gate): the server applies the full rules and its refusal is shown as it comes.
-     */
-    function settingsOfForm(form) {
-      const fields = [form.daily, form.intervalHours, form.intervalMinutes, form.durationDays, form.durationHours].map(wholeOf)
-      if (fields.some(Number.isNaN)) return { error: 'routineWhole' }
-      const [daily, intervalHours, intervalMinutes, durationDays, durationHours] = fields
-      const interval = secondsOf(intervalHours, intervalMinutes, BOARD.span.interval)
-      const duration = form.unlimited ? null : secondsOf(durationDays, durationHours, BOARD.span.duration)
-      if (daily === 0 || interval === 0 || (!form.unlimited && !(duration > 0))) return { error: 'routinePositive' }
-      if (daily === null && interval === null) return { error: 'routineGate' }
-      return { settings: { maxWakesPerDay: daily, minIntervalSeconds: interval, durationSeconds: duration } }
-    }
-    /** Routine settings as the route takes them: only the gates set, and a duration or `unlimited`. */
-    const routinePayload = ({ maxWakesPerDay, minIntervalSeconds, durationSeconds }) => ({
-      ...(Number.isInteger(maxWakesPerDay) ? { maxWakesPerDay } : {}),
-      ...(Number.isInteger(minIntervalSeconds) ? { minIntervalSeconds } : {}),
-      ...(Number.isInteger(durationSeconds) ? { durationSeconds } : { unlimited: true }),
-    })
-    const isExpired = (task) => task.blockedReason === BOARD.expiredReason || task.wake?.state === BOARD.wakeState.expired
-
-    /** A whole-number field of the form (empty: none). */
-    const NumberField = ({ label, value, onChange, unit, disabled }) => h('label', { className: S.field },
-      h(Input, { className: S.number, type: BOARD.native.number, min: BOARD.routine.min, step: 1, 'aria-label': label, value, disabled, onChange }), unit)
-
-    /**
-     * A task's routine: what it did today and when it wakes next, then the settings form (Save, Remove,
-     * Renew). Keyed by the saved settings (TaskDetail), so a routine changed elsewhere resets the form.
-     */
-    function RoutineForm({ t, task, board, clock, write }) {
-      const routine = task.routine
-      // The saved routine as fields: what a span group's fields are compared with to tell an owner's change.
-      const initial = React.useMemo(() => formOf(routine), [])
-      const [form, setForm] = React.useState(initial)
-      const [error, setError] = React.useState(undefined)
-      const name = React.useId()
-      const update = (key, value) => { setForm({ ...form, [key]: value }); setError(undefined) }
-      const field = (key) => (event) => update(key, event.target.value)
-      // A changed field of a span group means the owner chose its new value, so its saved span no longer holds Save back.
-      const changed = (name) => BOARD.span[name].fields.some((key) => form[key] !== initial[key])
-      const holding = inexactSpans(routine).filter(([name]) => !changed(name))
-      const send = (value, extra) => void write.send(BOARD.route.routine, { taskId: task.id, expectedVersion: task.version, routine: value, ...extra }, 'routineSaved')
-      const save = () => { const read = settingsOfForm(form); if (read.error) setError(read.error); else send(routinePayload(read.settings)) }
-      const today = routine?.today
-      const zone = board.timeZone
-      const expired = isExpired(task)
-      const radio = (unlimited, label) => h('label', { className: S.field },
-        h('input', { type: BOARD.native.radio, name, checked: form.unlimited === unlimited, onChange: () => update('unlimited', unlimited) }), label)
-      const disabled = write.busy
-      return h(Section, { title: t('routine'), extra: { [HOOK.routineForm]: task.id } },
-        h(WakeMeta, { t, task, clock }),
-        routine
-          ? h(Facts, { pairs: [
-            [t('today'), today ? (Number.isInteger(today.limit) ? t('todayCount', { used: today.used, limit: today.limit, zone }) : t('todayUsed', { used: today.used, zone })) : undefined],
-            [t('nextWake'), joinText(clock(task.wake?.nextAt), reasonText(t, task.wake)) || undefined],
-            [t('lastWake'), clock(task.wake?.lastAt)],
-            [t('expires'), routine.expiresAt === null ? t('noExpiry') : clock(routine.expiresAt)],
-          ] })
-          : h(Notice, { text: t('routineNone') }),
-        expired ? h(Notice, { text: t('expiredNotice', { time: clock(routine?.expiresAt) ?? '' }), error: true }) : null,
-        h(NumberField, { label: t('routineDaily'), value: form.daily, onChange: field('daily'), disabled }),
-        h('fieldset', { className: S.fieldset, disabled },
-          h('legend', null, t('routineInterval')),
-          h('div', { className: S.field },
-            h(NumberField, { label: t('intervalHours'), value: form.intervalHours, onChange: field('intervalHours'), unit: t('hoursUnit') }),
-            h(NumberField, { label: t('intervalMinutes'), value: form.intervalMinutes, onChange: field('intervalMinutes'), unit: t('minutesUnit') }))),
-        h('fieldset', { className: S.fieldset, disabled },
-          h('legend', null, t('routineDuration')),
-          radio(true, t('unlimited')),
-          radio(false, t('finite')),
-          h('div', { className: S.field },
-            h(NumberField, { label: t('durationDays'), value: form.durationDays, onChange: field('durationDays'), unit: t('daysUnit'), disabled: form.unlimited }),
-            h(NumberField, { label: t('durationHours'), value: form.durationHours, onChange: field('durationHours'), unit: t('hoursUnit'), disabled: form.unlimited }))),
-        holding.map(([name, seconds]) => h(Notice, { key: name, text: t(BOARD.span[name].inexact, { value: spanText(t, seconds) }) })),
-        error ? h(Notice, { text: t(error), error: true }) : null,
-        h('div', { className: S.field },
-          button(t('saveRoutine'), save, { variant: BOARD.variant.primary, disabled: disabled || holding.length > 0, [HOOK.action]: BOARD.action.save }),
-          routine ? button(t('removeRoutine'), () => send(null), { variant: BOARD.variant.outline, disabled, [HOOK.action]: BOARD.action.remove }) : null,
-          // Renewing restarts the saved duration (a new period); it resends the saved settings, not the form's.
-          routine && (expired || routine.expiresAt !== null)
-            ? button(t('renew'), () => send(routinePayload(routine), { renew: true }), { variant: BOARD.variant.outline, disabled, [HOOK.action]: BOARD.action.renew })
-            : null))
-    }
-
-    /** A session's last report, quoted and collapsed (its text comes from the session: plain text). */
-    const LastReport = ({ t, report, clock }) => (report
-      ? h('details', { [HOOK.report]: report.outcome },
-        h('summary', null, t('lastReport', { time: clock(report.at) ?? '', outcome: vocabText(t, BOARD.vocab.outcome, report.outcome) })),
-        h('blockquote', { className: S.quote }, report.text, report.truncated ? h('span', null, ' ', t('truncated')) : null))
-      : null)
-
-    /** A task's detail screen: status, lock, note, sessions, routine, activity. */
-    function TaskDetail({ t, board, task, clock, write, back, lines }) {
-      const routineKey = JSON.stringify(task.routine ? [task.routine.maxWakesPerDay, task.routine.minIntervalSeconds, task.routine.durationSeconds, task.routine.period] : null)
-      const sessions = list(task.sessions)
-      const activity = list(task.activity)
-      return h(Screen, { title: task.title, back, focus: true, lines, extra: { [HOOK.detail]: task.id } },
-        h('div', { className: S.meta, [HOOK.task]: task.id, [HOOK.status]: task.status },
-          h(Chip, { t, status: task.status }),
-          isOpen(task) ? h(Meter, { value: task.progress, max: BOARD.progress.max, label: t('taskProgress') }) : null,
-          isOpen(task) ? h('span', { className: S.percent }, percentText(task.progress)) : null),
-        task.lock ? h(Notice, { text: t('locked', { hint: task.lock.hint ?? task.lock.code }), extra: { [HOOK.lock]: task.lock.code } }) : null,
-        task.note ? h('p', { className: S.note, [HOOK.note]: true }, task.note) : null,
-        h(Section, { title: t('sessions') },
-          sessions.length > 0
-            ? h(SessionList, { t, sessions, label: t('sessionsOf', { title: task.title }), more: (session) => h(LastReport, { t, report: session.lastReport, clock }) })
-            : h(Notice, { text: t('noSessions') })),
-        h(RoutineForm, { key: routineKey, t, task, board, clock, write }),
-        h(Section, { title: t('activity') },
-          activity.length === 0 ? h(Notice, { text: t('noActivity') }) : h('ol', { className: S.list }, activity.map((entry, index) =>
-            h('li', { key: index, [HOOK.activity]: entry.kind },
-              h('span', { className: S.meta }, joinText(clock(entry.at), vocabText(t, BOARD.vocab.activity, entry.kind))),
-              h('span', null, entry.text))))))
     }
 
     // ---- Settings ------------------------------------------------------------------------------
@@ -1024,96 +920,76 @@ window.__ModuleLoader__.load({
     // ---- The tab -------------------------------------------------------------------------------
 
     /**
-     * The manager's board: its screens, the edit draft and the view's disclosures. The draft lives here,
-     * so a draft is never mixed with live changes: a save against an older revision is refused `stale`
-     * and the draft stays, so nothing typed is lost.
+     * The manager's board: the board and settings screens, the view's disclosures, and the owner's one
+     * pending action (Drop's confirmation or Reopen's line, one card at a time). `inputActions` is DSH's
+     * session composer action face (the slot's standard prop): a card's quote goes in through it,
+     * exactly as DSH's own selection Quote does, so DSH keeps the draft, its undo and its persistence,
+     * and serializes the quote's text as a Markdown blockquote when the owner sends.
      */
-    function ManagerBoard({ t, board, lost, closed, language }) {
-      const [screen, setScreen] = React.useState({ name: BOARD.screen.board })
+    function ManagerBoard({ t, board, lost, closed, language, inputActions }) {
+      const [screen, setScreen] = React.useState(BOARD.screen.board)
       // Focus moves to a screen's heading on every switch, but not when the tab first mounts.
       const [moved, setMoved] = React.useState(false)
-      const [draft, setDraft] = React.useState(undefined)
       const [flips, setFlips] = React.useState(() => new Set())
+      const [pending, setPending] = React.useState(undefined)
       const write = useWrite(t)
       const clock = React.useMemo(() => clockOf(board, language), [board.timeZone, board.now, language])
-      const go = (name, taskId) => { setScreen({ name, taskId }); setMoved(true); write.clear() }
-      // Every other screen's way back is the close button in the corner where the gear was.
-      const back = { label: t('backToBoard'), onClick: () => go(BOARD.screen.board) }
+      const go = (name) => { setScreen(name); setMoved(true); setPending(undefined); write.clear() }
       const lines = [lost ? { text: closed ? t('closed') : t('lost') } : null, write.outcome ? { text: write.outcome.text, error: write.outcome.error } : null]
-      const editing = draft !== undefined
       // Each screen is keyed by its name, so switching remounts its frame and its heading takes the focus.
-      const framed = (content) => h(Root, { mode: editing ? BOARD.mode.edit : BOARD.mode.view }, content)
-      if (screen.name === BOARD.screen.settings) return framed(h(Settings, { key: screen.name, t, board, write, back, lines }))
-      if (screen.name === BOARD.screen.detail) {
-        const task = board.tasks.find((each) => each.id === screen.taskId)
-        return framed(task
-          ? h(TaskDetail, { key: task.id, t, board, task, clock, write, back, lines })
-          : h(Screen, { key: screen.name, title: t('title'), back, focus: true, lines: [...lines, { text: t('missingTask') }] }))
+      const framed = (content) => h(Root, { mode: BOARD.mode.view }, content)
+      // The settings screen's way back is the close button in the corner where the gear was.
+      if (screen === BOARD.screen.settings) return framed(h(Settings, { key: screen, t, board, write, back: { label: t('backToBoard'), onClick: () => go(BOARD.screen.board) }, lines }))
+      /**
+       * Quote one task into the composer. DSH's answer is authoritative: a refusal (a locked or busy
+       * composer) changes nothing and says so. Nothing is sent and the task is not touched.
+       */
+      const quote = (task) => {
+        const text = quoteTextOf(task)
+        let accepted = false
+        try { accepted = inputActions?.insertQuote?.(text, { label: t('quoteLabel'), title: task.title, detail: task.id, body: text }) === true } catch { accepted = false }
+        write.say(accepted ? { text: t('quoted', { title: task.title }) } : { text: t('quoteRefused'), error: true })
       }
-      const shown = editing ? draft : board
-      const live = new Map(board.tasks.map((task) => [task.id, task]))
-      const change = (next) => { setDraft(next); write.clear() }
-      const editTask = (id, name, value) => change({ ...draft, tasks: draft.tasks.map((task) => (task.id === id ? { ...task, [name]: value } : task)) })
-      const addTask = (parentId) => change({ ...draft, tasks: [...draft.tasks, { id: randomId(BOARD.id.task), parentId, title: '', note: '', status: BOARD.initialStatus, progress: BOARD.progress.min }] })
-      const removeTask = (id) => { const gone = subtree(draft.tasks, id); change({ ...draft, tasks: draft.tasks.filter((task) => !gone.has(task.id)) }) }
-      const editMemo = (id, text) => change({ ...draft, memos: draft.memos.map((memo) => (memo.id === id ? { ...memo, text } : memo)) })
-      const addMemo = () => change({ ...draft, memos: [...draft.memos, { id: randomId(BOARD.id.memo), text: '' }] })
-      const removeMemo = (id) => change({ ...draft, memos: draft.memos.filter((memo) => memo.id !== id) })
-      const submit = async () => { if ((await write.send(BOARD.route.board, draft, 'saved', draft)).done) setDraft(undefined) }
+      const act = async (kind, task, instruction) => {
+        const payload = { taskId: task.id, expectedVersion: task.version, ...(instruction === undefined ? {} : { instruction }) }
+        if ((await write.send(BOARD.route[kind.route], payload, kind.done)).done) setPending(undefined)
+      }
       const view = {
-        t, clock, shape: shapeOf(shown.tasks),
+        t, clock, shape: shapeOf(board.tasks), pending, busy: write.busy, quote, act,
+        setPending: (next) => { setPending(next); write.clear() },
         flipped: (key) => flips.has(key),
         flip: (key) => setFlips((current) => { const next = new Set(current); if (!next.delete(key)) next.add(key); return next }),
-        openTask: (taskId) => go(BOARD.screen.detail, taskId),
       }
-      const refused = write.outcome?.error ? write.outcome : undefined
-      const addButton = (label, onClick) => h('div', null, h(Button, { ...BOARD.button, onClick }, h(IconPlusOutlineRegular, { size: BOARD.icon }), ' ', label))
-      // Edit mode lists every task flat in tree order (no condensing, grouping or collapse), so each field stays reachable.
-      const tasks = shown.tasks.length === 0
-        ? h(Empty, { t })
-        : editing
-          ? h('ul', { className: S.list }, treeOf(shown.tasks).map(({ task, depth }) =>
-            h(TaskEdit, { key: task.id, task, depth, t, edit: editTask, add: addTask, remove: removeTask, refusal: refused?.itemId === task.id ? refused.text : undefined, live })))
-          : h(TaskTree, { view })
-      const actions = editing
-        ? [button(t('save'), submit, { key: 'save', variant: BOARD.variant.primary, disabled: write.busy }),
-          button(t('cancel'), () => change(undefined), { key: 'cancel', disabled: write.busy })]
-        : [h(Button, { key: 'edit', ...BOARD.button, onClick: () => change(draftOf(board)), [HOOK.action]: BOARD.action.edit }, h(IconEditOutlineRegular, { size: BOARD.icon }), ' ', t('edit'))]
-      // Not offered while editing (as before): leaving for settings would drop the open draft.
-      const corner = editing ? null : h(Corner, { label: t('boardSettings'), Icon: IconSettingsOutlineRegular, onClick: () => go(BOARD.screen.settings), action: BOARD.action.settings })
+      const corner = h(Corner, { label: t('boardSettings'), Icon: IconSettingsOutlineRegular, onClick: () => go(BOARD.screen.settings), action: BOARD.action.settings })
       const unassigned = list(board.unassigned)
-      return framed(h(Screen, {
-        key: screen.name, title: joinText(t('tasks'), t('unfinished', { n: shown.tasks.filter(isOpen).length })), actions, corner, focus: moved,
-        lines: [...lines, editing && board.revision !== draft.baseRevision ? { text: t('changedMeanwhile') } : null],
-      },
-      editing && board.revision !== draft.baseRevision ? h('div', null, button(t('reload'), () => change(undefined))) : null,
-      !editing && shown.tasks.length > 0 ? h(Summary, { tasks: shown.tasks, t }) : null,
-      tasks,
-      editing ? addButton(t('addTask'), () => addTask(null)) : null,
-      !editing && unassigned.length > 0
-        ? h(Section, { title: t('unassigned'), extra: { [HOOK.unassigned]: true } }, h(SessionList, { t, sessions: unassigned, label: t('unassigned') }))
-        : null,
-      h('div', { className: S.bar }, h('h3', { className: S.heading }, t('memos'))),
-      shown.memos.length === 0 ? h(Empty, { t }) : h('ul', { className: S.list },
-        shown.memos.map((memo) => h(MemoRow, { key: memo.id, memo, editing, t, edit: editMemo, remove: removeMemo, invalid: refused?.itemId === memo.id }))),
-      editing ? addButton(t('addMemo'), addMemo) : null))
+      return framed(h(Screen, { key: screen, title: joinText(t('tasks'), t('unfinished', { n: board.tasks.filter(isOpen).length })), corner, focus: moved, lines },
+        h(Summary, { tasks: board.tasks, t }),
+        // No hint line between the summary and the list (the user's U1, 2026-11-29): the quote mark and
+        // each card's label ("Quote … in Fishball chat") say what a click does.
+        board.tasks.length === 0 ? h(Empty, { t }) : h(TaskTree, { view }),
+        unassigned.length > 0
+          ? h(Section, { title: t('unassigned'), extra: { [HOOK.unassigned]: true } }, h(SessionList, { t, sessions: unassigned, label: t('unassigned') }))
+          : null,
+        h('div', { className: S.bar }, h('h3', { className: S.heading }, t('memos'))),
+        board.memos.length === 0 ? h(Empty, { t }) : h('ul', { className: S.list },
+          board.memos.map((memo) => h('li', { key: memo.id, className: classes(S.card, S.memo), [HOOK.memo]: memo.id }, h('p', { className: S.memoText }, memo.text))))))
     }
 
-    /** The board's root, wearing its mode (view or edit) for the page's own parts and tests. */
+    /** The board's root, wearing its mode for the page's own parts and tests. */
     const Root = ({ mode, children }) => h('div', { className: S.root, [HOOK.root]: mode }, children)
 
     function makeTab(ctx, feed) {
       const t = ctx.locale.bind(BOARD.locale)
       /**
        * The tab on one session: the board itself only on the manager's conversation, a short note on
-       * any other (the board's data is never drawn there).
+       * any other (the board's data is never drawn there). `inputActions` is that session's composer.
        */
-      return function TaskboardTab({ sessionId }) {
+      return function TaskboardTab({ sessionId, inputActions }) {
         const language = useLanguage(ctx)
         const { board, lost, closed, unavailable } = useFeed(feed)
         if (board === undefined) return h(Root, { mode: BOARD.mode.view }, h(Notice, { text: unavailable ? t('unavailable') : lost ? t(closed ? 'closed' : 'lost') : t('loading') }))
         if (board.managerSessionId !== sessionId) return h(Root, { mode: BOARD.mode.view }, h(Notice, { text: t('foreign'), extra: { [HOOK.foreign]: true } }))
-        return h(ManagerBoard, { t, board, lost, closed, language })
+        return h(ManagerBoard, { t, board, lost, closed, language, inputActions })
       }
     }
 
@@ -1143,7 +1019,8 @@ window.__ModuleLoader__.load({
         return () => style.remove()
       }, BOARD.name + ': styles')
       // A page type: opened by kind, one per pane, recognising no resource address. `keepMounted`: the
-      // draft lives in the body's state, so hiding the column or docking must not unmount it (§4).
+      // disclosures and a half-typed Reopen line live in the body's state, so hiding the column or
+      // docking must not unmount it (§4).
       ctx.effect(() => ctx.sidebarRightTabs.register({
         id: BOARD.name, kind: BOARD.kind, keepMounted: true, title: () => t('title'),
         guide: [{ id: BOARD.guide.id, order: BOARD.guide.order, title: () => t('title'), description: () => t('guideDescription'), icon: IconChecklistOutlineRegular }],

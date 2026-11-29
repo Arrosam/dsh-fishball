@@ -104,7 +104,7 @@ connected; `TARGET_AMBIGUOUS` when `target` is omitted and not exactly one is co
 already-active pair is a no-op (same `bindingId`). Detach never stops, releases or restarts the
 session; a closed or unknown binding is a no-op (`closed: false`).
 
-### 3.1 Status rules (host code; the same rules for the tools and the owner's save)
+### 3.1 Status rules (host code; the same rules for every manual change)
 
 The user's decision (2026-11-29): `in_progress` is host-derived.
 
@@ -137,37 +137,84 @@ this task may be set to now (never `in_progress`), and `hint` says how to recove
 changes nothing (no partial edit, no wake, no revision). A stale `expectedVersion` is `stale`.
 
 An allowed change applies in the same commit, whoever makes it: Fishball's `done` is done at once
-and files nothing; `awaiting_review` only records the status (no snapshot, no review record), and
-the owner later changes it in the board's edit like any other status.
+and files nothing; `awaiting_review` only records the status (no snapshot, no review record); the
+owner answers in chat and Fishball changes it like any other status.
+
+**The owner's Drop and Reopen** (the user, 2026-11-30) are the owner's only task writes (§4):
+- **Drop** (an open task, `POST …/drop {taskId, expectedVersion}`): the host first stops and releases
+  every session attached to the task through core's per-target bridge (`session_stop`, which stops
+  the session's turn, subagents and background jobs, then `session_release`, both with a fixed
+  reason), so rule 4 holds by construction; a session that also serves another **open** task is only
+  detached (its work for that task goes on). A session that cannot be stopped or released (target
+  offline, a refusal) is still detached and the drop proceeds; the board's outcome line and Fishball's
+  notice name it (both rules: the user's decision, 2026-11-30). A session stopped but not released
+  is reported `stopped`. Drops run one at a time, and none starts while the board cannot be written
+  (`board-unavailable`), so no stop goes unrecorded. A session attached while the drop ran is only
+  detached and listed so. If Fishball closed the task meanwhile, the task keeps its status, its
+  attachments still close, Fishball is told what was done to them, and the owner gets
+  `STATUS_TRANSITION_NOT_ALLOWED` carrying `sessions`. Then one commit:
+  every attachment of the task closed (`dropped`), status `dropped`, an `owner` activity line, and
+  one notice to Fishball (`wake: false`) naming each session and what happened to it. Subtasks are
+  unchanged. Refusals: `invalid-input`, `not-found`, `stale`, and `STATUS_TRANSITION_NOT_ALLOWED`
+  for a done or dropped task (also when Fishball closed it while the sessions were being stopped).
+- **Reopen** (a `done` or `dropped` task, `POST …/reopen {taskId, expectedVersion, instruction?}`):
+  status `todo`, no new session attached (an existing attachment is kept), an `owner` activity line, and
+  the owner's wake reserved in the same commit: the usual `todo` wake entry, then the owner's
+  instruction JSON-quoted on its own line. It is debited like any wake (today's count, the next
+  interval) but not held by the routine's gates, starts the task's new episode (no second wake before
+  Fishball's next stop) and is retired unsent only if the task is closed again first. `instruction`: optional, one line, at most 500
+  code points after trimming (`invalid-input` field `instruction`). An open task is refused
+  `STATUS_TRANSITION_NOT_ALLOWED`; one with a running attached session `SESSIONS_STILL_RUNNING`
+  (rule 1 forces it `in_progress` at the next evaluation).
+- There is no hard delete: an abandoned task is dropped and keeps its history.
 
 ## 4. The UI (Fishball page only)
 
 The right-sidebar **Task board** tab and its header entry appear only on the Fishball manager's
 conversation (the page stream's frame names `managerSessionId`); another session's tab says the task
-board belongs to Fishball and shows no data. The board view: a task list with **one status chip per
-task** (awaiting review keeps its violet look), each task's attached sessions listed under it
-(`S-…` short id, title, state: running / idle / unknown), a routine badge, and the wake state.
-There is no review queue, Confirm or Reject anywhere (the user, 2026-11-29); an `awaiting_review`
-task is changed in **Edit** like any other.
-Selecting a task opens its detail: routine settings (daily maximum, minimum interval, duration or
-unlimited; validated by the same rules as the tool), today's activations in the owner's time zone,
-the next eligible time and its reason, the expiry notice, and the task's activity (wakes, returns,
-auto-updates, status changes). A settings screen holds the auto-update model picker (with its privacy
-note), the paused-by-Stop state with Resume, and the import notice with **Enable imported tasks**.
-It opens from an icon-only settings gear in the board header's top-right corner (tooltip and label
-"Task board settings", quiet until hovered; not offered while editing). Every other screen (settings,
-a task's detail) puts its way back, an icon-only close "Back to task board", in that same corner at the
-same size (the user, 2026-11-29: after a click the eyes stay where they clicked, so the way back must
-be right there).
-Session links are read-only: only Fishball attaches and detaches.
+board belongs to Fishball and shows no data. **The board is read-only** (the user, 2026-11-30): there
+is no task detail, no edit mode, no routine form and no hard delete. Tasks, notes, statuses and
+routines are set by Fishball with its tools; the owner tells Fishball in chat. Approved design:
+[docs/proposals/taskboard-quotes/](<../proposals/taskboard-quotes/README.md>), with the user's later
+change to the summary.
+
+- **Summary.** One compact stacked bar of the **open** tasks, a segment per status in the order in
+  progress, blocked, awaiting review, to do, each as wide as its share; `done` and `dropped` are not
+  counted. A one-line legend gives the nonzero counts. Below it, the **average progress of open
+  tasks**: the rounded mean of the same tasks' reported progress, each task once (parents and
+  children alike; a new task's 0 counts). With no open task: a full green bar, the smiling fish of the
+  instance's onboarding welcome and "Well done, board clean", without the average.
+- **A card** (open work; closed-subtree roots condense into the collapsed **Completed** group): title,
+  status, progress (open only), an **activation limit** chip only when the routine sets a gate
+  ("≤ 3 wakes/day", "≥ 4h apart", or both; no chip otherwise), and what keeps the task going: "1
+  session running" / "N sessions running" (running confirmed in this snapshot; idle and unknown never
+  count), else the host's wake line; a held or expired wake stays beside running work. Every attached
+  session is listed (`S-…` short id, title, running / idle / unknown, shared).
+- **Quote.** A card's title is one native button with a quote mark at the card's top right; a click on
+  the card's plain parts, Enter or Space quotes the task into Fishball's composer through DSH's own
+  session action `inputActions.insertQuote(text, summary)` (the one DSH's selection Quote calls): the
+  text is `JSON.stringify({id, title})`, the summary `{label: "Task", title, detail: id, body: text}`.
+  DSH owns the draft (several removable quotes, undo, persistence) and serializes each quote's text
+  as a Markdown blockquote of the sent message. A click never sends, never navigates and never
+  changes the task; a refusal says "Can't add a quote to this composer right now." Fishball's guide
+  says how to read such a quote (§3).
+- **Drop** (open cards) and **Reopen** (closed tasks, in Completed or as a closed parent): a quiet
+  icon button that becomes **Cancel** in the very same slot while its short confirmation (Drop) or
+  its one-line "Why reopen / how to continue (optional)" field (Reopen; Enter confirms, Escape
+  cancels) is open (§3.1).
+- **Settings** (unchanged): an icon-only gear in the board header's top-right corner opens the
+  auto-update model picker (with its privacy note), the paused-by-Stop state with Resume, and the
+  import notice with **Enable imported tasks**; its way back, an icon-only close "Back to task board",
+  sits in that same corner at the same size (the user, 2026-11-29: after a click the eyes stay where
+  they clicked, so the way back must be right there).
 
 ### Routes (owner-only `connection.fetch`; no session parameter)
 
 | Route | Body → answer |
 |---|---|
 | `GET /api/fishball-taskboard/board?tz=<IANA>` | the board view (`taskboard_read`'s value plus `updater`, `imported`); a valid `tz` is stored as the owner's zone |
-| `POST /api/fishball-taskboard/board` | `{baseRevision, tasks, memos}` (tasks `{id, parentId, title, note, status, progress}`): the owner's whole-board save under §3.1; the first invalid transition refuses the whole save with its `taskId`; 409 `stale` |
-| `POST /api/fishball-taskboard/routine` | `{taskId, expectedVersion (required), routine: {maxWakesPerDay?, minIntervalSeconds?, durationSeconds? | unlimited: true} | null, renew?}` |
+| `POST /api/fishball-taskboard/drop` | `{taskId, expectedVersion}` → `{ok, revision, task, sessions:[{bindingId, sessionId, targetId, outcome}]}` with outcome `released`, `stopped`, `detached` or `failed` (§3.1) |
+| `POST /api/fishball-taskboard/reopen` | `{taskId, expectedVersion, instruction?}` → `{ok, revision, task}` (§3.1) |
 | `POST /api/fishball-taskboard/settings` | exactly one of `{updaterModel: null|{provider, model}}`, `{resume: true}`, `{enableImported: true}` |
 | `GET /api/fishball-taskboard/models` | `{ok, models:[{provider, model, providerName, name}]}` (Fishball's own DSH catalog) |
 | `GET /api/fishball-taskboard/events` | SSE board frames (fallback when the page stream is absent): each frame is the board view itself, carrying `managerSessionId` at its top level (the page stream's frame wraps it as `{managerSessionId, board}`) |

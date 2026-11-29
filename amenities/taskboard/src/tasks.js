@@ -64,18 +64,6 @@ export function withTasks(doc, next, { at, blockedReason }) {
   return { ...result, tasks }
 }
 
-/** Remove deleted tasks' attachments, routines, wake state and activity. */
-export function withoutTasks(doc, ids, at) {
-  if (ids.length === 0) return doc
-  const gone = new Set(ids)
-  const drop = (map) => Object.fromEntries(Object.entries(map).filter(([id]) => !gone.has(id)))
-  return {
-    ...doc,
-    bindings: doc.bindings.map((binding) => gone.has(binding.taskId) && isActive(binding) ? { ...binding, endedAt: at, endReason: END_REASON.deleted } : binding),
-    routines: drop(doc.routines), wakes: drop(doc.wakes), activity: drop(doc.activity),
-  }
-}
-
 /** Keep the closed-binding history bounded (oldest closed first out); active ones are never dropped. */
 function pruned(bindings) {
   const closed = bindings.filter((binding) => !isActive(binding))

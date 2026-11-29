@@ -1,7 +1,8 @@
 /**
  * The owner's routes (contract §4) on DSH's owner-only `connection.fetch`: read and follow the one
- * board, save the owner's edit, set a routine, change the settings, list the
- * models the updater may use. Without a compatible Fishball core every route answers 503
+ * board, drop or reopen a task, change the settings, list the models the updater may use. The board
+ * is read-only otherwise (the user, 2026-11-30): the whole-board save and the routine form are gone;
+ * tasks, statuses and routines are Fishball's, through its tools. Without a compatible Fishball core every route answers 503
  * `board-unavailable`: the board is Fishball's, and the general per-session routes are gone
  * (a stale client naming a session is never redirected to Fishball's board).
  */
@@ -42,8 +43,6 @@ export function registerRoutes(ctx, { service, models, onBoard }) {
   }
   const post = (action) => route(async (request, current) => action(current, await bodyOf(request)))
 
-  const board = route(async (request, current) => request.method === ROUTE.get ? current.view() : current.saveOwner(await bodyOf(request)))
-
   async function events(request) {
     let current
     try { current = bound(request) } catch (error) { return refused(error) }
@@ -77,14 +76,10 @@ export function registerRoutes(ctx, { service, models, onBoard }) {
   }
   try {
     for (const entry of [
-      { path: ROUTE.board, methods: [ROUTE.get, ROUTE.post], fetch: board },
+      { path: ROUTE.board, methods: [ROUTE.get], fetch: route(async (_request, current) => current.view()) },
       { path: ROUTE.events, methods: [ROUTE.get], fetch: events },
-      { path: ROUTE.routine, methods: [ROUTE.post], fetch: post((current, body) => {
-        // The owner's form names the version it edited, so a stale form never overwrites a newer routine.
-        if (!Number.isSafeInteger(body.expectedVersion)) throw refusal(CODE.invalidInput, 'expectedVersion')
-        const { routine, ...rest } = body
-        return current.setRoutine(routine === null ? { ...rest, clear: true } : isRecord(routine) ? { ...rest, ...routine } : (() => { throw refusal(CODE.invalidInput, 'routine') })())
-      }) },
+      { path: ROUTE.drop, methods: [ROUTE.post], fetch: post((current, body) => current.drop(body)) },
+      { path: ROUTE.reopen, methods: [ROUTE.post], fetch: post((current, body) => current.reopen(body)) },
       { path: ROUTE.settings, methods: [ROUTE.post], fetch: post((current, body) => current.settings(body)) },
       { path: ROUTE.models, methods: [ROUTE.get], fetch: route(async () => ({ ok: true, models: await models() })) },
     ]) disposers.push(ctx.connection.fetch.register({ ...entry, requestBody: ROUTE.requestBody }))

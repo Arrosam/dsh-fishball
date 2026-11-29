@@ -14,7 +14,7 @@
  * A reserved notice is kept in the outbox until core accepted it; a retry reuses its dedupe key,
  * which core's notify deduplicates, so a restart never sends a second copy or debits twice.
  */
-import { ACTIVITY, LIMITS, LOG, SCHEDULE, NAMESPACE } from './constants.js'
+import { ACTIVITY, CLOSED_STATUSES, LIMITS, LOG, SCHEDULE, NAMESPACE } from './constants.js'
 import { isEligible, wakeEntry, wakeNotice, expiryNotice } from './wake.js'
 import { routineOpensAt, usedOn } from './routine.js'
 import { expireRoutines, forceRunning, sessionsOf, withActivity } from './tasks.js'
@@ -27,7 +27,7 @@ const NOTICE = SCHEDULE.notice
  * undefined for an edge or timer. `deliverable`: whether a notice may be issued now.
  * @returns {{doc, wakeText?: string, expiries: {task, from}[], nextAt?: number}}
  */
-export function plan(doc, { now, stopKey: given, deliverable, stateOf, timeZone, newId }) {
+export function plan(doc, { now, stopKey: given, deliverable, stateOf, timeZone, newId, held = new Set() }) {
   // A stop that arrived while delivery was held (an open card, a busy Fishball) still counts once
   // delivery is possible again: it is kept as `heldStop` and used by the next deliverable evaluation.
   const stopKey = given ?? (deliverable ? doc.heldStop ?? undefined : undefined)
@@ -41,7 +41,9 @@ export function plan(doc, { now, stopKey: given, deliverable, stateOf, timeZone,
   const wakes = { ...next.wakes }
   // A task with an unresolved reserved wake gets no second one: the first is delivered (or
   // reconciled) before another is debited (proposal "a pending reservation blocks all competing attempts").
-  const reserved = new Set(next.outbox.flatMap((item) => item.taskIds ?? []))
+  // `held`: tasks an owner's Drop is closing (createScheduler `hold`): while their sessions are stopped
+  // and released, losing those sessions is no edge that wakes Fishball for them.
+  const reserved = new Set([...next.outbox.flatMap((item) => item.taskIds ?? []), ...held])
   for (const task of next.tasks) {
     const sessions = sessionsOf(next, task.id, stateOf)
     const routine = next.routines[task.id]
@@ -96,8 +98,13 @@ export function createScheduler({ store, stateOf, deliverable, notify, timeZone,
   let tail = Promise.resolve()
   const stillEligible = (doc, taskId) => {
     const task = doc.tasks.find((item) => item.id === taskId)
-    return task !== undefined && isEligible({ task, sessions: sessionsOf(doc, taskId, stateOf), routine: doc.routines[taskId], now: now() })
+    return task !== undefined && !holds.has(taskId) && isEligible({ task, sessions: sessionsOf(doc, taskId, stateOf), routine: doc.routines[taskId], now: now() })
   }
+  /** taskId → how many owner actions hold it out of waking now (`hold`). */
+  const holds = new Map()
+  // The owner's Reopen wake carries their instruction: an expired routine or a running session does
+  // not retire it, only the task being closed again (or gone) before it was delivered.
+  const stillOpen = (doc, taskId) => doc.tasks.some((item) => item.id === taskId && !CLOSED_STATUSES.includes(item.status))
   let disposed = false
 
   const arm = (nextAt) => {
@@ -122,7 +129,7 @@ export function createScheduler({ store, stateOf, deliverable, notify, timeZone,
       // A wake whose tasks were all handled meanwhile (done, attached session running, …) is
       // obsolete: retired unsent, its debit kept (proposal: "if Fishball handles the task first,
       // suppress the obsolete entry"; "stale means retire it, not a second debit").
-      if (item.taskIds?.length > 0 && !item.taskIds.some((taskId) => stillEligible(store.read(), taskId))) {
+      if (item.taskIds?.length > 0 && !item.taskIds.some((taskId) => (item.owner ? stillOpen : stillEligible)(store.read(), taskId))) {
         await store.change((doc) => ({ doc: { ...doc, outbox: doc.outbox.filter((entry) => entry.noticeId !== item.noticeId) } }))
         continue
       }
@@ -143,7 +150,7 @@ export function createScheduler({ store, stateOf, deliverable, notify, timeZone,
     const run = tail.then(async () => {
       if (disposed || !store.canWrite()) return
       const { result } = await store.change((doc) => {
-        const planned = plan(doc, { now: now(), stopKey, deliverable: deliverable(doc), stateOf, timeZone: timeZone(doc), newId })
+        const planned = plan(doc, { now: now(), stopKey, deliverable: deliverable(doc), stateOf, timeZone: timeZone(doc), newId, held: new Set(holds.keys()) })
         return { doc: planned.doc, nextAt: planned.nextAt }
       })
       arm(result.nextAt)
@@ -155,6 +162,22 @@ export function createScheduler({ store, stateOf, deliverable, notify, timeZone,
 
   return Object.freeze({
     evaluate,
+    /**
+     * Keep `taskId` from waking Fishball until the returned release is called (the owner's Drop: its
+     * stop and release unlist the session, which would otherwise read as "no session left" and wake
+     * Fishball for the task being dropped). A reserved wake of it is not sent meanwhile either.
+     */
+    hold(taskId) {
+      holds.set(taskId, (holds.get(taskId) ?? 0) + 1)
+      let released = false
+      return () => {
+        if (released) return
+        released = true
+        const left = holds.get(taskId) - 1
+        if (left > 0) holds.set(taskId, left)
+        else holds.delete(taskId)
+      }
+    },
     flush: () => { tail = tail.then(flush).catch(() => {}); return tail },
     dispose() { disposed = true; arm(undefined) },
   })
