@@ -55,14 +55,34 @@ function withoutCompletion(fields) {
 }
 
 /**
- * `tasks` as the model sent it. Its schema is an unconstrained JSON node (so a wrong shape gets this
- * tool's typed refusal, not DSH's ToolArgsError), which exports no JSON type, and some models then
- * send the array JSON-encoded as a string (the lab model agnes-2.5-flash, 2026-11-29 E2E): such a
- * string is read as the array it encodes. Anything else is passed on and refused as before.
+ * A value as the model meant it. Every parameter's schema is an unconstrained JSON node (so a wrong
+ * shape gets this tool's typed refusal, not DSH's ToolArgsError), which exports no JSON type, and
+ * some models then send every value JSON-encoded as a string (the lab model agnes-2.5-flash, the
+ * 2026-11-29 E2E: `tasks: "[…]"`, `progress: "50"`, `delete: "true"`). A string is decoded only
+ * when it encodes a value of the kind the field takes; text fields stay text, and anything else is
+ * passed on and refused as before.
  */
-function decodedTasks(tasks) {
-  if (typeof tasks !== 'string') return tasks
-  try { const value = JSON.parse(tasks); return Array.isArray(value) ? value : tasks } catch { return tasks }
+const DECODES = Object.freeze({
+  tasks: Array.isArray,
+  progress: Number.isInteger,
+  delete: (value) => typeof value === 'boolean',
+})
+function decoded(name, value) {
+  const wanted = DECODES[name]
+  if (wanted === undefined || typeof value !== 'string') return value
+  try { const parsed = JSON.parse(value); return wanted(parsed) ? parsed : value } catch { return value }
+}
+/** Each argument decoded (decoded()); items of `tasks` and their subtasks too. */
+function decodedArgs(args) {
+  if (!isRecord(args)) return args
+  const out = Object.fromEntries(Object.entries(args).map(([name, value]) => [name, decoded(name, value)]))
+  if (Array.isArray(out.tasks)) out.tasks = out.tasks.map(decodedArgs)
+  if (Array.isArray(out.subtasks)) out.subtasks = out.subtasks.map(decodedArgs)
+  else if (Object.hasOwn(out, 'subtasks')) {
+    const subtasks = decoded('tasks', out.subtasks)
+    out.subtasks = Array.isArray(subtasks) ? subtasks.map(decodedArgs) : subtasks
+  }
+  return out
 }
 
 /** addTasks with each item's completion fields replaced by the defaults and collected as proposals. */
@@ -77,7 +97,7 @@ function addWithReviews(board, args, at) {
     if (item.subtasks !== undefined) next.subtasks = strip(item.subtasks)
     return next
   }) : items
-  const tasks = strip(decodedTasks(args?.tasks))
+  const tasks = strip(args?.tasks)
   const result = addTasks(board, isRecord(args) ? { ...args, ...(args.tasks === undefined ? {} : { tasks }) } : args, at, newId)
   const filed = result.board.tasks.slice(board.tasks.length).flatMap((task, index) => proposals[index] ? [{ taskId: task.id, suggestion: proposals[index] }] : [])
   return { ...result, filed }
@@ -104,7 +124,7 @@ export function createTools({ store, ownerOf, onWrite = () => {}, now = Date.now
   const guarded = (work) => async (args, exec) => {
     const sessionId = ownerOf(exec?.agent)
     if (sessionId === undefined) return { ok: false, code: CODE.noSession }
-    try { return await work(sessionId, args ?? {}) } catch (error) { return refusalValue(error) }
+    try { return await work(sessionId, decodedArgs(args ?? {})) } catch (error) { return refusalValue(error) }
   }
   /** One change of the session's row: the rule returns `{board, filed?, ...result}`. */
   const changing = (rule) => guarded(async (sessionId, args) => {
