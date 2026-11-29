@@ -6,7 +6,6 @@ import test from 'node:test';
 import { checkAmenity } from './amenity-boundaries.mjs';
 
 const LAYOUT = {
-  board: ['amenities/board', 'fishball-board'],
   consultant: ['amenities/consultant', 'fishball-consultant'],
   heartbeat: ['amenities/heartbeat', 'fishball-heartbeat'],
   taskboard: ['amenities/taskboard', 'fishball-taskboard'],
@@ -71,7 +70,7 @@ async function assertForbiddenEdge(root, directory, addEdge, removeEdge) {
 }
 
 for (const [owners, environment, shared] of [
-  [['board', 'consultant', 'heartbeat', 'taskboard'], 'core', 'fishballShared'],
+  [['consultant', 'heartbeat', 'taskboard'], 'core', 'fishballShared'],
   [['watchdog', 'adapter'], 'connector', 'connectorShared'],
 ]) {
   for (const owner of owners) {
@@ -88,17 +87,17 @@ for (const [owners, environment, shared] of [
 }
 
 const MANIFEST_CASES = [
-  ['board', 'dependencies', 'heartbeat'],
-  ['board', 'dependencies', 'fishballUmbrella'],
-  ['board', 'dependencies', 'connectorUmbrella'],
-  ['heartbeat', 'dependencies', 'board'],
-  ['board', 'devDependencies', 'heartbeat'],
+  ['consultant', 'dependencies', 'heartbeat'],
+  ['consultant', 'dependencies', 'fishballUmbrella'],
+  ['consultant', 'dependencies', 'connectorUmbrella'],
+  ['heartbeat', 'dependencies', 'taskboard'],
+  ['consultant', 'devDependencies', 'heartbeat'],
   ['watchdog', 'peerDependencies', 'adapter'],
   ['adapter', 'optionalDependencies', 'watchdog'],
-  ['board', 'bundledDependencies', 'heartbeat'],
-  ['board', 'bundleDependencies', 'heartbeat'],
-  ['board', 'dependencies', 'consultant', 'scoped'],
-  ['board', 'dependencies', 'heartbeat', 'npm alias'],
+  ['consultant', 'bundledDependencies', 'heartbeat'],
+  ['consultant', 'bundleDependencies', 'heartbeat'],
+  ['heartbeat', 'dependencies', 'consultant', 'scoped'],
+  ['consultant', 'dependencies', 'heartbeat', 'npm alias'],
 ];
 
 // Only the tested field changes; duplicating the bundle entry in dependencies could mask a miss.
@@ -117,9 +116,9 @@ for (const [owner, field, target, form = 'direct'] of MANIFEST_CASES) {
   });
 }
 
-test('board can import its own code but not heartbeat through a package import alias', async (t) => {
+test('consultant can import its own code but not heartbeat through a package import alias', async (t) => {
   const { root, packages } = fixture(t);
-  const { directory, writeManifest, writeSource } = packages.board;
+  const { directory, writeManifest, writeSource } = packages.consultant;
   const alias = '#feature';
   const setAlias = (target) => writeManifest({ imports: { [alias]: target } });
   const restoreLocalAlias = () => setAlias(`./${FIXTURE.feature}`);
@@ -133,28 +132,28 @@ test('board can import its own code but not heartbeat through a package import a
 });
 
 const SOURCE_CASES = [
-  ['board', 'bare side-effect sibling import', (p) => staticImport(p.heartbeat.name)],
+  ['consultant', 'bare side-effect sibling import', (p) => staticImport(p.heartbeat.name)],
   ['consultant', 'namespace import of taskboard', (p) => `import * as taskboard from '${p.taskboard.name}';\n`],
-  ['taskboard', 'bare sibling import', (p) => staticImport(p.board.name)],
-  ['taskboard', 'multiline static import of board',
+  ['taskboard', 'bare sibling import', (p) => staticImport(p.heartbeat.name)],
+  ['taskboard', 'multiline static import of heartbeat',
     (p) => `  import
-      * as board
+      * as heartbeat
     from
-        '${p.board.name}';
+        '${p.heartbeat.name}';
 `],
-  ['board', 'Fishball umbrella import', (p) => staticImport(p.fishballUmbrella.name)],
-  ['board', 'Connector umbrella subpath import', (p) => staticImport(`${p.connectorUmbrella.name}/feature`)],
-  ['board', 'sibling subpath re-export', (p) => `export * from '${p.heartbeat.name}/feature';\n`],
-  ['board', 'scoped sibling import', (p) => staticImport(p.consultant.name), { scoped: true }],
-  ['board', 'scoped sibling subpath import', (p) => staticImport(`${p.consultant.name}/feature`), { scoped: true }],
+  ['consultant', 'Fishball umbrella import', (p) => staticImport(p.fishballUmbrella.name)],
+  ['consultant', 'Connector umbrella subpath import', (p) => staticImport(`${p.connectorUmbrella.name}/feature`)],
+  ['consultant', 'sibling subpath re-export', (p) => `export * from '${p.heartbeat.name}/feature';\n`],
+  ['heartbeat', 'scoped sibling import', (p) => staticImport(p.consultant.name), { scoped: true }],
+  ['heartbeat', 'scoped sibling subpath import', (p) => staticImport(`${p.consultant.name}/feature`), { scoped: true }],
   ['watchdog', 'dynamic import of adapter', (p) => `void import('${p.adapter.name}');\n`, { file: 'src/lazy.mjs' }],
   ['adapter', 'require of watchdog', (p) => `require('${p.watchdog.name}');\n`, { file: 'src/load.cjs' }],
-  ['board', 'relative sibling entry import', () => staticImport('../../heartbeat/src/index.js')],
-  ['board', 'normalized relative import of a sibling’s private shared code',
+  ['consultant', 'relative sibling entry import', () => staticImport('../../heartbeat/src/index.js')],
+  ['consultant', 'normalized relative import of a sibling’s private shared code',
     () => staticImport('./private/../../../heartbeat/src/private/shared.js')],
-  ['board', 'relative Fishball umbrella import', () => staticImport('../../fishball-amenities/src/index.js')],
-  ['board', 'relative Connector umbrella import', () => staticImport('../../connector-amenities/src/index.js')],
-  ['board', 'relative source import of its environment',
+  ['consultant', 'relative Fishball umbrella import', () => staticImport('../../fishball-amenities/src/index.js')],
+  ['consultant', 'relative Connector umbrella import', () => staticImport('../../connector-amenities/src/index.js')],
+  ['consultant', 'relative source import of its environment',
     () => staticImport('../../../dsh-fishball/packages/core/src/index.js')],
   ['watchdog', 'relative adapter import across layout roots',
     () => staticImport('../../../dsh-connector/packages/dsh-connector-adapter/src/index.js')],

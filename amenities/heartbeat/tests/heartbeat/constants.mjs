@@ -75,8 +75,7 @@ export const HEARTBEAT = Object.freeze({
 /**
  * R2/R3 of the amenities' settings pages (the lead, 2026-11-22): the heartbeat's two settings are
  * volatile and keep their type, bounds and descriptions (the text before this change, git HEAD); a
- * live change re-applies the row without remounting it. (fishball-board's fields staying non-volatile
- * is another package's Config: an integration row, not this package's.)
+ * live change re-applies the row without remounting it.
  */
 export const LIVE = Object.freeze({
   fields: Object.freeze([

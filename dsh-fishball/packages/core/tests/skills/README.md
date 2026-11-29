@@ -33,5 +33,5 @@ once on the current DSH. Ported from the legacy `test/private-skills/` (sk-*.tes
   worker send gate, not the Skills modules; the observable halves run in SK-EP-19-06/07, SK-UC-25-A2,
   SK-UC-UI-M.
 - SK-ST-12-T4's overlay half: the hosted child's `launchOverlay` (leaves `<child home>/skills` out of the
-  stock skill rows) was dsh-instance's and moved to the dsh-fishball-instance repository (6b7c53bf). Core's
+  stock skill rows) was dsh-instance's and moved to the `dsh-fishball-instance/` component of this monorepo (6b7c53bf). Core's
   half (no worker, preset or global view gains the provider or tools) runs.

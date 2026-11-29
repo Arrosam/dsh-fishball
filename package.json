@@ -83,7 +83,6 @@
   },
   "workspaces": [
     "dsh-fishball/packages/core",
-    "amenities/board",
     "amenities/heartbeat",
     "amenities/taskboard",
     "amenities/consultant",

@@ -5,8 +5,8 @@
  * and their library are this package's dependencies, reached by name (../support/packages.mjs). No
  * implementation file is opened; the static rows read only the specifiers.
  *
- * Techniques: Equivalence Partitioning per package (AM-EP; the partitions are the three members and the
- * umbrella), a Decision Table for dsh.client (AM-DT-01: browser code yes/no x dsh.client present) and for
+ * Techniques: Equivalence Partitioning per package (AM-EP; the partitions are the two members and the
+ * umbrella; the consultant has its own AM-COLLECTION rows), a Decision Table for dsh.client (AM-DT-01: browser code yes/no x dsh.client present) and for
  * the umbrella's rows against each member's own (AM-DT-02), Boundary Values on the pinned version
  * (AM-BVA-01: exactly 1.0.0-alpha.1, not a range) and static rows (AM-SC: no import leaves a member's
  * root, no member imports another, each member takes the follower from fishball-shared) and the

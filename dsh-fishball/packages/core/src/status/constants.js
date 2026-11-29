@@ -22,10 +22,10 @@ export const STATUS_MODEL = Object.freeze({
    */
   brand: SEAM_BRAND,
   /**
-   * The set members core checks (requirements 1.34, 1.37, 1.41). Empty in 1.0.0-alpha.1: its one
-   * member, fishball-board, is shelved from this release (SHELVE-BOARD, the user, 2026-11-18), so the
-   * check finds nothing to report and the set is always `ok`. The check itself stays for a later
-   * member; add fishball-board back here when it is released again.
+   * The set members core checks (requirements 1.34, 1.37, 1.41). Empty: its one member,
+   * fishball-board, was shelved (SHELVE-BOARD, the user, 2026-11-18) and then deleted from the
+   * repository (the user, 2026-11-30), so the check finds nothing to report and the set is always
+   * `ok`. The check itself stays for a later member.
    */
   members: Object.freeze([]),
   control: SEAM_STATUS.control,

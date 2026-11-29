@@ -36,7 +36,7 @@ test('HLP-CASE-BVA-01 case names: a digit row is "row n", any other part as give
 })
 
 test('HLP-PKG-EP-01 the catalogue knows every plugin package, fishball-ui nested in fishball-core, and itself', () => {
-  for (const name of [T.core, T.ui, T.other, 'fishball-heartbeat', 'fishball-board', 'fishball-amenities', 'fishball-shared', T.self]) assert.ok(packages().has(name), name)
+  for (const name of [T.core, T.ui, T.other, 'fishball-heartbeat', 'fishball-consultant', 'fishball-amenities', 'fishball-shared', T.self]) assert.ok(packages().has(name), name)
   const core = packageByName(T.core)
   assert.ok(core.excludes.includes(packageByName(T.ui).abs), "fishball-ui's folder is not fishball-core's")
   assert.equal(packageOf(path.join(packageByName(T.ui).abs, 'client.js')).name, T.ui)

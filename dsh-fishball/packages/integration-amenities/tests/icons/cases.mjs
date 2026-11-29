@@ -7,7 +7,7 @@
  * (PI-EP-06). The per-amenity rows and the oracles' self-checks are fishball-amenities' own tests.
  *
  * Techniques: EP (the reference is one more partition of every per-icon rule; PI-EP-06 over all
- * six icons pairwise), state (light and dark scheme), consistency (base equality with the reference).
+ * five icons pairwise), state (light and dark scheme), consistency (base equality with the reference).
  * Level: unit (manifests and SVGs), integration (DSH's readPluginMeta, npm pack --dry-run), system
  * (a real Chromium decoding DSH's data URL). Values: constants.mjs.
  */

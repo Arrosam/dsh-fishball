@@ -15,7 +15,7 @@ window.__ModuleLoader__.load({
     const UMBRELLA = Object.freeze({
       id: 'fishball-amenities',
       locale: 'fishball-amenities',
-      /** The member rows with settings, by row id (cordis.patch.yml); fishball-board and fishball-taskboard have none, so neither serves any. */
+      /** The member rows with settings, by row id (cordis.patch.yml); fishball-taskboard has none, so it serves none. */
       rows: Object.freeze(["fishball-heartbeat"]),
       rowKeySeparator: '#',
       slot: Object.freeze({ bundle: 'plugins.bundle.config', row: 'plugins.row.config' }),
@@ -61,7 +61,7 @@ window.__ModuleLoader__.load({
     const RULE_WORD = Object.freeze({ unique: 'invalid.unique', url: 'invalid.url' })
 
     const en = {
-      hint: 'This installs the Fishball amenities, fishball-board, fishball-heartbeat, fishball-taskboard and fishball-consultant (each also installable on its own). Open a component below to configure it.',
+      hint: 'This installs the Fishball amenities, fishball-heartbeat, fishball-taskboard and fishball-consultant (each also installable on its own). Open a component below to configure it.',
       'summary.fishball-heartbeat': 'Keeps Fishball\'s prompt cache warm while it is idle.',
       'field.intervalSeconds': 'Heartbeat interval (seconds)',
       'field.maxConsecutive': 'Heartbeats in a row',
@@ -82,7 +82,7 @@ window.__ModuleLoader__.load({
       discard: 'Discard',
     }
     const zh = {
-      hint: '此插件一并安装 Fishball 的附加组件 fishball-board、fishball-heartbeat、fishball-taskboard 与 fishball-consultant（也可分别单独安装）。点开下方的组件即可配置它。',
+      hint: '此插件一并安装 Fishball 的附加组件 fishball-heartbeat、fishball-taskboard 与 fishball-consultant（也可分别单独安装）。点开下方的组件即可配置它。',
       'summary.fishball-heartbeat': '在 Fishball 空闲时保持其提示缓存温热。',
       'field.intervalSeconds': '心跳间隔（秒）',
       'field.maxConsecutive': '连续心跳次数',

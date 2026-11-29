@@ -6,7 +6,7 @@ The package's own tests (docs/testing/README.md). Run them with
 node scripts/test.mjs fishball-amenities
 ```
 
-fishball-amenities is the umbrella: it depends on and bundles fishball-board, fishball-heartbeat,
+fishball-amenities is the umbrella: it depends on and bundles fishball-heartbeat,
 fishball-taskboard, fishball-consultant and fishball-shared, so its tests reach those by name (their published exports and manifests)
 — never another package. Shared reading of them is [support/](<support/>): `packages.mjs` (each package's folder
 as Node resolves it from here), `pack.mjs` (`npm pack --dry-run`), `temp.mjs` (throwaway folders).
@@ -17,7 +17,7 @@ as Node resolves it from here), `pack.mjs` (`npm pack --dry-run`), `temp.mjs` (t
 | `icons.test.mjs` | [icons/](<icons/README.md>) | each shipped package's plugin icon: DSH's reader, SVG, self-containment, light/dark render, ICON-SET base (PI-*) |
 | `settings-page.test.mjs` | [settings-page/](<settings-page/README.md>) | the umbrella's client: the bundle hint and each configurable member row's Configure page over DSH's real settings service and form (PG-*) |
 
-Not here (integration rows; `.runtime/port/port-amenities-mapping.tsv`): the root workspaces (AM-EP-07) and the
+Not here (integration rows; [port-amenities-mapping.tsv](<../../../dsh-fishball/docs/testing/port/port-amenities-mapping.tsv>)): the root workspaces (AM-EP-07) and the
 icon rows that compare with fishball-core's or fishball-ui's icon. The heartbeat and live-settings suites that
 lived under `test/v3/fishball-amenities/` are fishball-heartbeat's own tests now.
 

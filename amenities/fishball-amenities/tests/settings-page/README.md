@@ -27,7 +27,7 @@ Ported from `test/v3/fishball-amenities/settings-page` (2026-11-22, the test res
   0.2.2-rc.1). On a version without one the newest installed version that has one serves (as the old suite pinned
   0.2.2-rc.3's for every SDK); Cordis, schemastery and dsh-settings are still the DSH under test.
 
-Configurable rows: `fishball-heartbeat`; never: `fishball-board`, `fishball-taskboard`, `fishball-amenities`.
+Configurable rows: `fishball-heartbeat`; never: `fishball-taskboard`, `fishball-amenities`.
 
 ## Use cases
 

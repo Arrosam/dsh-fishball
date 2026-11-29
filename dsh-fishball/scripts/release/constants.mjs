@@ -27,14 +27,13 @@ export const RELEASE_DIR = path.join(REPO, '.runtime', 'release', VERSION)
  * dependency, but publishing it first also keeps it installable on its own. `library` marks the two
  * libraries, which are not DSH plugins (R-ARCH-08: no `dsh` field) and carry no engines.dsh.
  * The amenities ship in the release with Fishball, inside the fishball-amenities umbrella, and
- * each is also its own published package (the user, 2026-11-21). fishball-core and fishball-ui still
- * name fishball-board nowhere (SHELVE-BOARD).
+ * each is also its own published package (the user, 2026-11-21). fishball-board was deleted from the
+ * repository (the user, 2026-11-30), so it is neither packed nor published.
  */
 export const PACKAGES = Object.freeze([
   Object.freeze({ key: 'fishballShared', folder: 'dsh-fishball/packages/shared', library: true }),
   Object.freeze({ key: 'core', folder: 'dsh-fishball/packages/core' }),
   // The amenities, each its own package (the user, 2026-11-21), before the umbrella that bundles them.
-  Object.freeze({ key: 'board', folder: 'amenities/board' }),
   Object.freeze({ key: 'heartbeat', folder: 'amenities/heartbeat' }),
   Object.freeze({ key: 'taskboard', folder: 'amenities/taskboard' }),
   Object.freeze({ key: 'consultant', folder: 'amenities/consultant' }),
@@ -50,7 +49,6 @@ export const INSTALL_SETS = Object.freeze({
   // The umbrella bundles its amenities, so its one tarball installs them all (as before the split).
   // Each amenity can also be installed alone.
   amenities: Object.freeze(['amenities']),
-  board: Object.freeze(['board']),
   heartbeat: Object.freeze(['heartbeat']),
   taskboard: Object.freeze(['taskboard']),
   consultant: Object.freeze(['consultant']),

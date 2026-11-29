@@ -50,7 +50,9 @@ host services (`appReady`, `pluginManager`, `loader`, the two Cordis events).
 留到下一批再说。所以不要预留在子实例的Fishball内。" fishball-board is shelved from 1.0.0-alpha.1. Core's
 set check, whose only member was the board, now has **no member** (`STATUS_MODEL.members` is `[]`):
 core never reports `fishball-board`, and after app ready `set` is always `{status: ok, missing: []}`,
-whatever the board's state. The check's mechanism stays for a later member.
+whatever the board's state. The check's mechanism stays for a later member. The package itself was
+deleted from the repository later (the user, 2026-11-30); the rows keep a stand-in, since an older
+profile may still list it.
 
 1. Until app ready, `set` is null.
 2. At app ready core reads `pluginManager.listBundles()` and the loader's entries and computes `set`
@@ -71,8 +73,8 @@ whatever the board's state. The check's mechanism stays for a later member.
   Watchdog (R-FB-07 withdrawn), any bundle that is not a checked member (now every bundle).
 
 The board in these rows is a stand-in (constants.mjs `BOARD`): a fake BundleInfo only named
-`fishball-board`, with one row of that id, as F-WIRE's stand-in fixture (`wire/fixtures/fishball-board`)
-has. `packages/board` is never read or loaded by this suite.
+`fishball-board`, with one row of that id. No board package exists any more (deleted 2026-11-30, the
+user), and none is read or loaded by this suite.
 
 ### PLAT-DT-02 (rewritten for board only; re-baselined by SHELVE-BOARD 2026-11-18)
 

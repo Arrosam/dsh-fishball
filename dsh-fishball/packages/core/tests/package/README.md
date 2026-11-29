@@ -12,5 +12,5 @@ row, no row or module of the instance), no import of the DSH side in its shipped
 
 The instance-side rows (no file shipped by both core and the instance, the instance ships none of the
 moved code, the status line is the instance's, the instance registers nothing in the panel header)
-and HOST-UC-08 (a real hosted child) have their subject in the dsh-fishball-instance repository
+and HOST-UC-08 (a real hosted child) have their subject in the `dsh-fishball-instance/` component of this monorepo
 (6b7c53bf). The withdrawn slim-panel rows (skip) are not ported.

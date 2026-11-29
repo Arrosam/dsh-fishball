@@ -2,8 +2,8 @@
  * Values of the release and package-boundary rows. Sources (never an implementation): the REL-PACK task
  * and the user's release brief of 2026-11-17 (old test/v3/release/pack constants), R-ARCH-08 / R-BND-01 /
  * F-UI / the amenities split (old test/v3/contract/package-boundaries constants), the user's decision of
- * 2026-11-21 (2e1dbfd4: the amenities, fishball-board included, ship with Fishball, SHELVE-BOARD's release
- * half ended; core and fishball-ui still name the board nowhere), and the test restructure
+ * 2026-11-21 (2e1dbfd4: the amenities ship with Fishball; core and fishball-ui name the board nowhere),
+ * the user's decision of 2026-11-30 (fishball-board deleted from the repository), and the test restructure
  * (docs/testing/README.md, 2026-11-22: tests/ folders never ship; fishball-test-helpers is private and no
  * package under test imports it). A value marked "harness" is a budget or plumbing, not an oracle.
  */
@@ -18,23 +18,22 @@ export const FISHBALL = Object.freeze({
   core: 'fishball-core',
   ui: 'fishball-ui',
   amenities: 'fishball-amenities',
-  board: 'fishball-board',
   heartbeat: 'fishball-heartbeat',
   taskboard: 'fishball-taskboard',
   consultant: 'fishball-consultant',
   helpers: 'fishball-test-helpers',
 })
 /** Every package under test (fishball-test-helpers is a test tool, not one of them). */
-export const NAMES = Object.freeze([FISHBALL.library, FISHBALL.core, FISHBALL.ui, FISHBALL.board, FISHBALL.heartbeat, FISHBALL.taskboard, FISHBALL.consultant, FISHBALL.amenities])
+export const NAMES = Object.freeze([FISHBALL.library, FISHBALL.core, FISHBALL.ui, FISHBALL.heartbeat, FISHBALL.taskboard, FISHBALL.consultant, FISHBALL.amenities])
 /** The amenities: each finds core only through the optional `fishballInstance` service (design §9.1), never by import. */
-export const FEATURES = Object.freeze([FISHBALL.board, FISHBALL.heartbeat, FISHBALL.taskboard])
+export const FEATURES = Object.freeze([FISHBALL.heartbeat, FISHBALL.taskboard])
 
 /**
  * The release: one tarball per published package (scripts/release/constants.mjs PACKAGES is the pack's
  * own list; fishball-ui ships inside fishball-core's tarball, its manifest is private). `folder` is the
  * repository.directory every manifest names; it is read from the catalogue by name, never written here.
  */
-export const RELEASED = Object.freeze([FISHBALL.library, FISHBALL.core, FISHBALL.board, FISHBALL.heartbeat, FISHBALL.taskboard, FISHBALL.consultant, FISHBALL.amenities])
+export const RELEASED = Object.freeze([FISHBALL.library, FISHBALL.core, FISHBALL.heartbeat, FISHBALL.taskboard, FISHBALL.consultant, FISHBALL.amenities])
 export const LIBRARIES = Object.freeze([FISHBALL.library])
 /**
  * A package shipped inside another's tarball (fishball-core's manifest `files` lists `ui/`; fishball-ui is
@@ -100,7 +99,7 @@ export const USERS_RULE = Object.freeze({
     { partition: 'BVA no importer', direct: [], via: [], pass: false },
     { partition: 'BVA one importer', direct: [FISHBALL.core], via: [], pass: false },
     { partition: 'BVA two importers', direct: [FISHBALL.core, FISHBALL.ui], via: [], pass: true },
-    { partition: 'EP three importers', direct: [FISHBALL.core, FISHBALL.ui, FISHBALL.board], via: [], pass: true },
+    { partition: 'EP three importers', direct: [FISHBALL.core, FISHBALL.ui, FISHBALL.heartbeat], via: [], pass: true },
     { partition: 'EP one package importing it from two files counts once', direct: [FISHBALL.core, FISHBALL.core], via: [], pass: false },
     { partition: 'EP the library importing its own module does not count', direct: [FISHBALL.core, FISHBALL.library], via: [], pass: false },
     { partition: 'EP two packages reaching it only through a re-exporting library module', direct: [], via: [FISHBALL.core, FISHBALL.ui], pass: true },
@@ -110,10 +109,12 @@ export const USERS_RULE = Object.freeze({
 /**
  * SHELVE-BOARD's code half, still standing after 2e1dbfd4 (its message: "SHELVE-BOARD's rule that core
  * and fishball-ui never name the board still holds"): no identifier or string of their shipped JS, no
- * shipped data file (READMEs and licences are prose) and no manifest field names the board.
+ * shipped data file (READMEs and licences are prose) and no manifest field names the board. Since
+ * fishball-board was deleted (the user, 2026-11-30) the rule guards that core keeps no special case
+ * for it; the name is a literal here because the package no longer exists.
  */
 export const SHELVED_BOARD = Object.freeze({
-  pkg: FISHBALL.board,
+  pkg: 'fishball-board',
   holders: Object.freeze([FISHBALL.core, FISHBALL.ui]),
   mention: /fishball-board|(?<![a-z])board(?![a-z])/i,
   prose: /(?:^|\/)(?:README|LICENSE|THIRD_PARTY_NOTICES)[^/]*$/i,
@@ -213,8 +214,7 @@ export const DSH = Object.freeze({
 export const SETS = Object.freeze([
   Object.freeze({ key: 'standalone', pkgs: Object.freeze([FISHBALL.core]), other: FISHBALL.heartbeat }),
   Object.freeze({ key: 'amenities', pkgs: Object.freeze([FISHBALL.amenities]), other: FISHBALL.core }),
-  Object.freeze({ key: 'board', pkgs: Object.freeze([FISHBALL.board]), other: FISHBALL.heartbeat }),
-  Object.freeze({ key: 'heartbeat', pkgs: Object.freeze([FISHBALL.heartbeat]), other: FISHBALL.board }),
+  Object.freeze({ key: 'heartbeat', pkgs: Object.freeze([FISHBALL.heartbeat]), other: FISHBALL.taskboard }),
   Object.freeze({ key: 'taskboard', pkgs: Object.freeze([FISHBALL.taskboard]), other: FISHBALL.heartbeat }),
   Object.freeze({ key: 'consultant', pkgs: Object.freeze([FISHBALL.consultant]), other: FISHBALL.heartbeat }),
 ])

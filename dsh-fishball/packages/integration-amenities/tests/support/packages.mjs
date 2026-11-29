@@ -1,6 +1,6 @@
 /**
  * The packages these rows read, each found BY NAME (fishball-test-helpers/packages' catalogue of the
- * workspace), never by a folder string: the four amenities, fishball-core (the icon family's reference),
+ * workspace), never by a folder string: the three amenities and their umbrella, fishball-core (the icon family's reference),
  * fishball-ui (its shipped icon asset) and the library fishball-shared. All are this package's
  * dependencies (package.json), so the independence check admits them.
  */
@@ -15,7 +15,6 @@ export { REPO }
 const pkg = (name, extra = {}) => Object.freeze({ name, ...extra })
 export const PKG = Object.freeze({
   amenities: pkg('fishball-amenities'),
-  board: pkg('fishball-board'),
   heartbeat: pkg('fishball-heartbeat'),
   taskboard: pkg('fishball-taskboard'),
   consultant: pkg('fishball-consultant'),
@@ -27,8 +26,11 @@ export const PKG = Object.freeze({
   ui: pkg('fishball-ui', { asset: 'assets/fishball-ui-icon.svg' }),
   shared: pkg('fishball-shared'),
 })
-/** The icon subjects (the amenities umbrella and its members) and the family reference. */
-export const SUBJECTS = Object.freeze([PKG.amenities, PKG.board, PKG.heartbeat, PKG.taskboard])
+/**
+ * The icon subjects (the amenities umbrella and its members) and the family reference. The consultant
+ * is not an icon subject here (only AM-EP-07 reads it); fishball-board was deleted (the user, 2026-11-30).
+ */
+export const SUBJECTS = Object.freeze([PKG.amenities, PKG.heartbeat, PKG.taskboard])
 export const REFERENCE = PKG.core
 
 const dirs = new Map()

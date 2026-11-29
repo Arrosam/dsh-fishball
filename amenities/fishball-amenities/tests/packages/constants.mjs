@@ -36,7 +36,7 @@ export const LIBRARY_EXPORTS = Object.freeze({
   seam: Object.freeze({ exportKey: './ui-seam', exportFile: './ui-seam.js' }),
 })
 
-/** The members' old folders inside the umbrella, before the split (fishball-board → board/, …). */
+/** The members' old folders inside the umbrella, before the split (fishball-heartbeat → heartbeat/, …). */
 export const OLD_FOLDER = (name) => name.replace(/^fishball-/, '')
 
 /** A row's module name: a package name, never a path into a folder (./x, ../x, /x, file:x). */

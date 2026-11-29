@@ -4,7 +4,7 @@ import { fileURLToPath } from 'node:url'
 import { bareName, specifiers, stripComments } from './module-specifiers.mjs'
 
 const POLICY = Object.freeze({
-  fishball: Object.freeze(['amenities/board', 'amenities/heartbeat', 'amenities/taskboard', 'amenities/consultant']),
+  fishball: Object.freeze(['amenities/heartbeat', 'amenities/taskboard', 'amenities/consultant']),
   connector: Object.freeze(['dsh-connector/packages/dsh-connector-adapter', 'amenities/watchdog']),
   bundles: Object.freeze(['amenities/fishball-amenities', 'amenities/connector-amenities']),
   environment: Object.freeze({ fishball: ['fishball-core', 'fishball-shared', 'fishball-ui', 'fishball-page', 'fishball-child-plugins', 'fishball-recommend-plugins'], connector: ['dsh-agent-connector', 'dsh-connector-shared'] }),

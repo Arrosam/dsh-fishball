@@ -72,7 +72,7 @@ export const FOCUS = Object.freeze({
 export const TOOL = Object.freeze({
   name: 'heartbeat_focus',
   argKeys: Object.freeze(['focus']),
-  // dsh-tools schema and content words. The field is `json`, as the board's are (tool.js).
+  // dsh-tools schema and content words. The field is `json` (tool.js says why).
   jsonType: 'json',
   textBlock: 'text',
 })

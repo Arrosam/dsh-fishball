@@ -5,8 +5,10 @@ Ported from `test/v3/fishball-amenities/icons` (2026-11-22, the test restructure
 `readPluginMeta`: a relative path inside the package, a regular file ≤ 256 KiB, a base64 data URL) are quoted in
 [constants.mjs](<constants.mjs>); the ICON-SET base (the user, 2026-11-18) in [icon-set.mjs](<icon-set.mjs>).
 
-Subjects: the umbrella and the members it ships (fishball-amenities, fishball-board, fishball-heartbeat,
-fishball-taskboard); fishball-shared is the library (PI-DT-01 rule 2).
+Subjects: the umbrella and the members it ships (fishball-amenities, fishball-heartbeat,
+fishball-taskboard); fishball-shared is the library (PI-DT-01 rule 2). The consultant is not a subject
+here (it is left out of `MEMBERS` in [../support/packages.mjs](<../support/packages.mjs>)), so its icon is not
+checked by this package.
 
 **Techniques.** EP per package (PI-EP-01…05), pairwise distinctness (PI-EP-06), DT package kind × icon (PI-DT-01),
 the oracle's own checks (PI-DT-02 self-containment over synthetic SVGs, PI-DT-03 visibility over controls), BVA on

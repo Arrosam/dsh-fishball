@@ -35,9 +35,9 @@ export const MODEL = Object.freeze({
   fishball: Object.freeze({ on: 'on', off: 'fishball-off' }),
   set: Object.freeze({ ok: 'ok', incomplete: 'plugin-set-incomplete' }),
   reason: Object.freeze({ skipped: 'skipped', failed: 'failed' }),
-  // SHELVE-BOARD (the user, 2026-11-18): fishball-board is shelved from 1.0.0-alpha.1, so the board,
-  // the only member after requirements 1.34–1.41 (R-BND-05), left the check. No member remains; the
-  // check's mechanism is kept for a later member.
+  // SHELVE-BOARD (the user, 2026-11-18): fishball-board, the only member after requirements 1.34–1.41
+  // (R-BND-05), left the check; the package was deleted later (the user, 2026-11-30). No member
+  // remains; the check's mechanism is kept for a later member.
   members: Object.freeze([]),
   control: Object.freeze({ connect: 'connect', cancel: 'cancel' }),
   serviceName: 'fishballStatus',
@@ -149,10 +149,11 @@ export const NEVER_REPORTED = Object.freeze({
 
 /**
  * SHELVE-BOARD (the user, 2026-11-18): "fishball-board先从这次release中移除，我要改的地方太多了。先封存，
- * 留到下一批再说。所以不要预留在子实例的Fishball内。" The board in these rows is a stand-in: a fake
- * BundleInfo only named fishball-board, with one row of the same id, as F-WIRE's stand-in fixture
- * (wire/fixtures/fishball-board) has. packages/board is never read or loaded. `mention` is REL-PACK's
- * one board-mention rule: no snapshot set and no strip line may match it.
+ * 留到下一批再说。所以不要预留在子实例的Fishball内。" The package was deleted from the repository later
+ * (the user, 2026-11-30). The board in these rows is a stand-in for that former member: a fake
+ * BundleInfo only named fishball-board, with one row of the same id, as an older profile may still list
+ * it. No board code exists or is loaded. `mention` is REL-PACK's one board-mention rule: no snapshot
+ * set and no strip line may match it.
  */
 export const BOARD = Object.freeze({
   name: 'fishball-board',

@@ -6,7 +6,7 @@
 import { NATIVE_MANAGER_TOOLS } from '../support/names.mjs'
 
 export const SYS = Object.freeze({
-  home: Object.freeze({ both: 'fbcu-both', board: 'fbcu-board', broken: 'fbcu-broken', watch: 'fbcu-watch' }),
+  home: Object.freeze({ both: 'fbcu-both', watch: 'fbcu-watch' }),
   langs: Object.freeze(['en', 'zh']),
   ok: 200,
   on: 'on',
@@ -25,8 +25,6 @@ export const SYS = Object.freeze({
   coreTools: Object.freeze(['schedule_create', 'schedule_list', 'schedule_update', 'schedule_delete', 'message_user', 'ask_user', 'ask_user_withdraw']),
   privateSkill: /^private_skill_/,
   managerTools: NATIVE_MANAGER_TOOLS,
-  impossibleEngine: '>=99.0.0',
-  brokenPrefix: 'fbtest-cu-broken-board-',
   bootGraph: /(?:globalThis\["__DSH_BOOT__"\]|window\.__DSH_BOOT__)\s*=\s*(\{.*?\});?\s*<\/script>/s,
   dshScope: '@deepseek-ai/',
   targetName: 'Office-DSH',
