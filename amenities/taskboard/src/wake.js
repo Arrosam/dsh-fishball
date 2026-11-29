@@ -3,12 +3,17 @@
  * Fishball" and "Fixed host text per task entry"). Pure.
  *
  * A task is eligible when it is todo or in_progress, not held by an import, not expired, and none
- * of its attached sessions is running or unknown. Zero attachments count as zero running; an
- * unknown state never wakes (the user, 2026-11-29: an unconfirmed state never acts on its own).
+ * of its attached sessions is running, waiting or unknown. Zero attachments count as zero running; an
+ * unknown state never wakes (the user, 2026-11-29: an unconfirmed state never acts on its own); a
+ * waiting one never wakes either: its question reaches Fishball through its normal channel (the
+ * user, 2026-11-30), and the host blocks the task meanwhile.
  */
 import { ACTIONABLE_STATUSES, SESSION_STATE, STATUS, TEXT, TOOL } from './constants.js'
 import { isExpired } from './routine.js'
 import { anyIn } from './tasks.js'
+
+/** The attached-session states that keep a task from waking Fishball. */
+const HOLDING_STATES = Object.freeze([SESSION_STATE.running, SESSION_STATE.waiting, SESSION_STATE.unknown])
 
 /** The instruction each entry ends with, chosen from the task's status at issue (never composed by a model). */
 export const WAKE_TEXT = Object.freeze({
@@ -28,7 +33,7 @@ export const WAKE_TEXT = Object.freeze({
 export function isEligible({ task, sessions, routine, now }) {
   if (!ACTIONABLE_STATUSES.includes(task.status) || task.hold === true || task.blockedReason !== undefined) return false
   if (routine !== undefined && routine !== null && isExpired(routine, now)) return false
-  return !anyIn(sessions, SESSION_STATE.running) && !anyIn(sessions, SESSION_STATE.unknown)
+  return !HOLDING_STATES.some((state) => anyIn(sessions, state))
 }
 
 /** One notice entry: the task as quoted data and the fixed instruction for its status. */

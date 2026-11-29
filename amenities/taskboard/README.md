@@ -13,9 +13,11 @@ Version `1.0.0-alpha.1`, DSH `>=0.2.1-rc.5`; needs `fishball-core` (apiVersion 2
 - **Manager-only tools**: `taskboard_read`, `taskboard_add`, `taskboard_update`, `taskboard_memo`,
   `taskboard_attach`, `taskboard_detach`, `taskboard_set_routine`.
 - **Host-enforced statuses**: attaching a session to a `todo` task starts it; a running attached
-  session forces and holds `in_progress`; nobody sets `in_progress` by hand; refusals carry a code,
-  the allowed statuses and a hint.
-- **Per-task wakes**: a `todo`/`in_progress` task with no attached session running wakes Fishball,
+  session forces and holds `in_progress`; an attached session waiting for the owner (a question,
+  plan review or permission) holds the task `blocked` ("Waiting for you") until the wait ends, then
+  it returns to `in_progress`; nobody sets `in_progress` by hand; refusals carry a code, the allowed
+  statuses and a hint.
+- **Per-task wakes**: a `todo`/`in_progress` task with no attached session running or waiting wakes Fishball,
   again after each of its ordinary turns, or as its **routine** allows (daily maximum in the owner's
   local day, minimum interval, duration; expiry blocks the task and sends one notice).
 - **Returns**: an attached session's `turn-finished` is the board's (no competing core wake); with an

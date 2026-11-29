@@ -73,10 +73,15 @@ window.__ModuleLoader__.load({
         row: 'fb-target-row', name: 'fb-target-name', badge: 'fb-target-badge', chevron: 'fb-target-chevron', details: 'fb-target-details',
         line: 'fb-target-line', label: 'fb-target-label', url: 'fb-target-url', actions: 'fb-target-actions', link: 'fb-target-link',
         notice: 'fb-targets-notice', empty: 'fb-targets-empty', rail: 'fb-targets-rail', dot: 'fb-targets-dot', pairing: 'fb-target-pairing', error: 'fb-target-error',
-        sessions: 'fb-target-sessions', session: 'fb-target-session', sessionTitle: 'fb-target-session-title',
+        sessions: 'fb-target-sessions', session: 'fb-target-session', sessionTitle: 'fb-target-session-title', sessionDot: 'fb-target-session-dot',
       }),
-      /** A running session's StateDot: DSH's in-progress look, as a connecting target's. */
-      sessionDot: 'ongoing',
+      /**
+       * A listed session's StateDot by its state (`SEAM_TARGETS.sessionState`, restated), as DSH's own
+       * session row draws it (dsh-client-ui-workspace Rows.tsx `sessionStatuses`): running spins
+       * (`ongoing`); waiting on the owner is the amber `warning` dot, never a spinner.
+       */
+      sessionDot: Object.freeze({ running: 'ongoing', waiting: 'warning' }),
+      sessionStateAttribute: 'data-fishball-target-session-state',
       /**
        * Each public state's look (`SEAM_TARGETS.state`): DSH's Tag tone and StateDot state, and the
        * badge ink where DSH's Tag tone alone is too faint (UI-FIX-F). An unknown state draws failed,
@@ -127,6 +132,7 @@ window.__ModuleLoader__.load({
       // A target's running sessions: indented under its row as the details are, one quiet line each.
       `.${C.sessions}{display:grid;gap:2px;margin:0;padding:0 10px 6px 26px;list-style:none}`,
       `.${C.session}{display:flex;align-items:center;gap:8px;min-width:0;min-height:24px;font:var(--dsw-font-xs-13);color:var(--dsw-alias-label-secondary)}`,
+      `.${C.sessionDot}{display:inline-flex;flex:none}`,
       `.${C.sessionTitle}{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;unicode-bidi:plaintext}`,
       `.${C.pairing}{display:grid;gap:6px;padding:8px;border-radius:var(--dsw-radius-sm);background:var(--dsw-alias-state-warn-tertiary);color:var(--dsw-alias-label-secondary)}`,
       `.${C.error}{margin:0;color:var(--dsw-alias-state-error-primary)}`,
@@ -225,11 +231,16 @@ window.__ModuleLoader__.load({
         refused === null ? null : h('p', { className: C.error, role: 'alert', 'data-fishball-target-refused': true }, refused))
     }
 
-    /** A target's running managed sessions under its row (the module header): text only, no control. */
+    /**
+     * A target's running and waiting managed sessions under its row (the module header): text only,
+     * no control. The dot carries the state's words as its text alternative, so colour and motion
+     * are not the only signal.
+     */
     function Sessions({ target, words }) {
       return h('ul', { className: C.sessions, 'aria-label': words.sessions, 'data-fishball-target-sessions': target.targetId },
-        target.sessions.map((session) => h('li', { key: session.sessionId, className: C.session, 'data-fishball-target-session': session.sessionId },
-          h(StateDot, { state: TARGETS_UI.sessionDot }),
+        target.sessions.map((session) => h('li', { key: session.sessionId, className: C.session, 'data-fishball-target-session': session.sessionId, [TARGETS_UI.sessionStateAttribute]: session.state },
+          h('span', { className: C.sessionDot, role: 'img', 'aria-label': words[session.state], title: words[session.state] },
+            h(StateDot, { state: TARGETS_UI.sessionDot[session.state] ?? TARGETS_UI.sessionDot.running })),
           // Plain text children: React escapes them, so a markup-looking title is shown as it is (D06).
           h('span', { className: C.sessionTitle, title: session.title }, session.title))))
     }

@@ -12,6 +12,8 @@
  *
  * `words.sessions` (the heading of a target's running managed sessions) and `untitledSession` (a
  * session the connector sent no title for): PROPOSED wording, en and zh, for the user's review.
+ * `words.running` / `words.waiting` name a listed session's state beside its dot (the waiting
+ * words are the user's "Waiting for you", 2026-11-30; zh PROPOSED).
  */
 import { SEAM_STATUS, SEAM_TARGETS } from 'fishball-shared/ui-seam'
 
@@ -55,6 +57,8 @@ export const STATUS_TEXT = Object.freeze({
       openApproval: 'Open the approval page',
       settings: 'Fishball settings',
       sessions: 'Running sessions',
+      running: 'Running',
+      waiting: 'Waiting for you',
     }),
     untitledSession: 'Untitled session',
   }),
@@ -93,6 +97,8 @@ export const STATUS_TEXT = Object.freeze({
       openApproval: '打开授权页面',
       settings: 'Fishball 设置',
       sessions: '运行中的会话',
+      running: '运行中',
+      waiting: '等待你处理',
     }),
     untitledSession: '未命名会话',
   }),

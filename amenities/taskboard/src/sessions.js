@@ -8,6 +8,9 @@
  *   (`runningSubagents` above 0), so a session whose root turn ended while its subagents still work
  *   holds its task in_progress and does not wake Fishball. A trusted `turn-finished` (a standstill
  *   of the whole session tree) marks it idle at once;
+ * - `waiting`: the summary's `pendingInteraction` (fishball-shared `sessionWaiting`): it waits on
+ *   the owner (a question, plan review or permission prompt). Waiting beats running, as DSH's
+ *   warning dot beats its spinner; it holds its tasks blocked (rules.js);
  * - `unknown`: its target is not connected, its endpoint epoch is not the current one, or no
  *   successful read yet. Unknown never wakes Fishball and never moves a task (the user, 2026-11-29).
  * A complete successful read of a connected target that no longer lists a session reports it gone
@@ -17,9 +20,11 @@
  */
 import { HOST, LOG, NAMESPACE, SESSION_STATE, TEXT } from './constants.js'
 import { sessionKey as keyOf } from './tasks.js'
-import { sessionRunning } from 'fishball-shared/session-running'
+import { sessionRunning, sessionWaiting } from 'fishball-shared/session-running'
 
 const sessionKey = (targetId, endpointEpoch, sessionId) => keyOf({ targetId, endpointEpoch, sessionId })
+/** One summary's observed state: waiting beats running (module header). */
+const observed = (session) => (sessionWaiting(session) ? SESSION_STATE.waiting : sessionRunning(session) ? SESSION_STATE.running : SESSION_STATE.idle)
 
 /**
  * @param {object} deps
@@ -51,7 +56,7 @@ export function createSessions({ instance, onGone, onChange, logger }) {
     for (const session of sessions) {
       if (typeof session?.sessionId !== 'string') continue
       listed.add(session.sessionId)
-      const next = { state: sessionRunning(session) ? SESSION_STATE.running : SESSION_STATE.idle, title: typeof session.title === 'string' ? session.title : '' }
+      const next = { state: observed(session), title: typeof session.title === 'string' ? session.title : '' }
       const key = sessionKey(targetId, endpointEpoch, session.sessionId)
       const before = seen.get(key)
       if (before?.state !== next.state || before?.title !== next.title) { seen.set(key, next); changed = true }
@@ -101,7 +106,7 @@ export function createSessions({ instance, onGone, onChange, logger }) {
   return Object.freeze({
     targets,
     targetOf,
-    /** The observed state of one session: running, idle or unknown. */
+    /** The observed state of one session: running, waiting, idle or unknown. */
     stateOf(targetId, endpointEpoch, sessionId) {
       if (!connected(targetId, endpointEpoch)) return SESSION_STATE.unknown
       return seen.get(sessionKey(targetId, endpointEpoch, sessionId))?.state ?? SESSION_STATE.unknown

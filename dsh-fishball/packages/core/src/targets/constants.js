@@ -28,21 +28,34 @@ export const TARGET_LOG = Object.freeze({
  *   100; a larger value is refused `limit-exceeded`, never clamped). One page is all core reads: the
  *   list is the caller's managed root sessions only, so a manager holding more is not expected;
  * - `refreshOn`: the mailbox event types the connector pushes for a managed session whose running
- *   state or management may have changed (agent status, a finished turn, handover, take-back,
- *   retirement); a polled page holding one of them asks for a new list. `state` stays for a
- *   connector before WAKE-REDUCE (dsh-connector 44a414c, 2026-11-21), which no longer produces it;
+ *   or waiting state or management may have changed (agent status, a finished turn, handover,
+ *   take-back, retirement; and since waiting is listed, 2026-11-30, the offers that start a wait,
+ *   `question` / `plan-review` (DSH's own card opens beside the offer) and `permission` (it is the
+ *   owner's only once escalated, when DSH's prompt shows), and the `settlement` that ends one, the
+ *   `retirement` of a withdrawn one); a polled page holding one of them asks for a new list. A wait
+ *   that ends with no such event (a question kept open after its call ended, then closed in its card
+ *   by the session's own end) is seen at the next watch poll; `state` stays for a connector before WAKE-REDUCE
+ *   (dsh-connector 44a414c, 2026-11-21), which no longer produces it;
  * - `refreshAfter`: the connector tools whose answer reports a session as running (WAKE-REDUCE:
- *   "running" is now told by these tools' results, not by an event), so the bridge's answer to
- *   Fishball's own call asks for a new list;
+ *   "running" is now told by these tools' results, not by an event), and Fishball's own answers that
+ *   can end a wait (`question_answer`, `approval_answer`), so the bridge's answer to Fishball's own
+ *   call asks for a new list;
  * - `unexpected`: the code logged for an answer that is neither a success with `sessions` nor a refusal.
- * Which summary counts as running (`running` or `runningSubagents` above 0) is fishball-shared's
- * `session-running` rule, shared with fishball-taskboard.
+ * Which summary is listed (running: `running` or `runningSubagents` above 0; waiting:
+ * `pendingInteraction`, which beats running) is fishball-shared's `session-running` rule, shared
+ * with fishball-taskboard.
  */
 export const TARGET_SESSIONS = Object.freeze({
   limitArgument: 'limit',
   listLimit: 100,
-  refreshOn: Object.freeze([MCP.eventTypes.state, MCP.eventTypes.turnFinished, MCP.eventTypes.handover, MCP.eventTypes.takeback, MCP.eventTypes.retirement]),
-  refreshAfter: Object.freeze([MCP.tools.sessionStart, MCP.tools.sessionMessage, MCP.tools.sessionRedirect, MCP.tools.sessionStop, MCP.tools.sessionRelease]),
+  refreshOn: Object.freeze([
+    MCP.eventTypes.state, MCP.eventTypes.turnFinished, MCP.eventTypes.handover, MCP.eventTypes.takeback, MCP.eventTypes.retirement,
+    MCP.eventTypes.question, MCP.eventTypes.planReview, MCP.eventTypes.permission, MCP.eventTypes.settlement,
+  ]),
+  refreshAfter: Object.freeze([
+    MCP.tools.sessionStart, MCP.tools.sessionMessage, MCP.tools.sessionRedirect, MCP.tools.sessionStop, MCP.tools.sessionRelease,
+    MCP.tools.questionAnswer, MCP.tools.approvalAnswer,
+  ]),
   unexpected: 'unexpected-answer',
   /**
    * How often a target's running sessions are read while a Fishball page watches (sessions.js). The

@@ -112,7 +112,9 @@ export interface TargetRecord {
  * - `runningSessions` (additive, the sidebar's nested list): the sessions this Fishball manages on
  *   this target (K1 `sessions_list`: its managed root sessions, started or handed over) that are
  *   in progress, in the connector's order: the root's turn or any direct subagent running
- *   (`running` or `runningSubagents` > 0, as DSH's sidebar spinner). Read on each `connected`,
+ *   (`running` or `runningSubagents` > 0, as DSH's sidebar spinner; `state: running`), or waiting
+ *   on the owner (`pendingInteraction`: a question, plan review or permission; `state: waiting`,
+ *   DSH's warning dot, which beats running; 2026-11-30). Read on each `connected`,
  *   after a polled `state`, `turn-finished`, `handover`, `takeback` or `retirement` event,
  *   after Fishball's own session tool calls, and every `TARGET_SESSIONS.watchIntervalMs` while a
  *   Fishball page watches (DESIGN.md §35).
@@ -139,10 +141,14 @@ export interface TargetView extends TargetSource {
   readonly runningSessions: readonly RunningSession[] | null
 }
 
-/** One running managed session of a target (`TargetView.runningSessions`); `sessionId` is the remote id. */
+/**
+ * One running or waiting managed session of a target (`TargetView.runningSessions`); `sessionId` is
+ * the remote id; `state` is a `SEAM_TARGETS.sessionState` word.
+ */
 export interface RunningSession {
   readonly sessionId: string
   readonly title: string
+  readonly state: 'running' | 'waiting'
 }
 
 /** The whole list, in ascending `order` (Q12: no count cap). An empty list is valid (standalone first run). */

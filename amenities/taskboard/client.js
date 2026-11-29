@@ -184,7 +184,7 @@ window.__ModuleLoader__.load({
       saved: 'Saved.',
       // Attached sessions.
       sessions: 'Sessions', sessionsOf: 'Sessions attached to {title}', untitledSession: 'Untitled session',
-      'session.running': 'running', 'session.idle': 'idle', 'session.unknown': 'unknown', shared: 'shared',
+      'session.running': 'running', 'session.waiting': 'waiting for you', 'session.idle': 'idle', 'session.unknown': 'unknown', shared: 'shared',
       unassigned: 'Unassigned sessions', noSessions: 'No session is attached. Only Fishball attaches and detaches sessions.',
       lastReport: 'Last report · {time} · {outcome}', truncated: '(truncated)',
       'outcome.completed': 'completed', 'outcome.stopped': 'stopped',
@@ -193,6 +193,7 @@ window.__ModuleLoader__.load({
       days: '{n}d', hours: '{n}h', minutes: '{n}m', seconds: '{n}s',
       'wake.due': 'Wakes Fishball', 'wake.next': 'Next wake {time}', 'wake.waiting': 'Waiting for the next opportunity',
       'wake.running': 'Waiting: session running', 'wake.unknown': 'State unknown', 'wake.expired': 'Expired — blocked',
+      'wake.waiting-for-owner': 'Waiting for you',
       'wake.held': 'Held until you enable imported tasks', 'wake.paused': 'Paused by your Stop',
       'reason.daily-limit': 'Daily maximum reached', 'reason.min-interval': 'Minimum interval not yet passed', 'reason.next-day': 'Next local day',
       deliveryUnconfirmed: 'Delivery to Fishball unconfirmed', importBlocked: 'Old board not imported',
@@ -254,7 +255,7 @@ window.__ModuleLoader__.load({
       failed: '未完成：无法写入任务板，请重试。',
       saved: '已保存。',
       sessions: '会话', sessionsOf: '{title} 的关联会话', untitledSession: '无标题会话',
-      'session.running': '运行中', 'session.idle': '空闲', 'session.unknown': '未知', shared: '共用',
+      'session.running': '运行中', 'session.waiting': '等待你处理', 'session.idle': '空闲', 'session.unknown': '未知', shared: '共用',
       unassigned: '未分配的会话', noSessions: '没有关联会话。只有 Fishball 能关联或解除会话。',
       lastReport: '最近回报 · {time} · {outcome}', truncated: '（已截断）',
       'outcome.completed': '已完成', 'outcome.stopped': '已停止',
@@ -262,6 +263,7 @@ window.__ModuleLoader__.load({
       days: '{n} 天', hours: '{n} 小时', minutes: '{n} 分钟', seconds: '{n} 秒',
       'wake.due': '唤醒 Fishball', 'wake.next': '下次唤醒 {time}', 'wake.waiting': '等待下一次时机',
       'wake.running': '等待中：会话运行中', 'wake.unknown': '状态未知', 'wake.expired': '已到期——受阻',
+      'wake.waiting-for-owner': '等待你处理',
       'wake.held': '暂停，直到你启用导入的任务', 'wake.paused': '已因你的停止而暂停',
       'reason.daily-limit': '已达每日上限', 'reason.min-interval': '最短间隔未满', 'reason.next-day': '等到本地次日',
       deliveryUnconfirmed: '未确认已送达 Fishball', importBlocked: '旧任务板未导入',
@@ -308,7 +310,7 @@ window.__ModuleLoader__.load({
       done: cssVar(BOARD.token.success), dropped: cssVar(BOARD.token.tertiary),
     })
     /** Each session state's colour, for its badge: running is the accent, unknown a warning. */
-    const SESSION_TONE = Object.freeze({ running: accentVar, idle: secondaryVar, unknown: warnVar })
+    const SESSION_TONE = Object.freeze({ running: accentVar, waiting: warnVar, idle: secondaryVar, unknown: warnVar })
     /** An open row's bar fill differs from the root's accent only while blocked or awaiting review. */
     const FILL = Object.freeze({ blocked: warnVar, awaiting_review: reviewVar })
     const tones = BOARD.statuses.map((status) => `.${S.root} [${HOOK.status}="${status}"],.${S.root} [${HOOK.count}="${status}"]{${BOARD.cssVar.tone}:${TONE[status]}${FILL[status] ? ';' + BOARD.cssVar.fill + ':' + FILL[status] : ''}}`)

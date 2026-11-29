@@ -68,6 +68,14 @@ const ADMITTED = () => {}
 const SESSION_ADDRESS = Object.freeze({ session: 'session', subagent: 'subagent', anyMode: 'unknown' })
 /** dsh-agent's status for a Session with a turn in progress; 0.2.1 exposes it on the live agent. */
 export const RUNNING_AGENT = 'running'
+/**
+ * The passive `pendingInput` kinds that make a session wait on the owner (`pendingInteraction`):
+ * DSH's own row shows its warning dot only for a forwarded approval or question (a plan review is
+ * a question there; 0.2.2-rc.3 dsh-api-session-controller state/controller.ts `pendingInput`,
+ * dsh-client-ui-workspace tree.ts `visiblePendingKind`). An `other` forwarded request keeps DSH's
+ * spinner, so it is not a wait here either.
+ */
+const WAITING_INPUT = Object.freeze(['approval', 'question'])
 
 const LIST_ACTIVITY = Object.freeze({
   event: 'api-session/activity',
@@ -252,7 +260,7 @@ export function createSessionPort(ctx, options) {
       const passive = await ctx.sessionController.state({ sessionId }, NEVER_ABORTED)
       return {
         running: passive.running === true,
-        pendingInteraction: Array.isArray(passive.pendingInput) && passive.pendingInput.length > 0,
+        pendingInteraction: Array.isArray(passive.pendingInput) && passive.pendingInput.some((kind) => WAITING_INPUT.includes(kind)),
       }
     }
     return { running: ctx.agents.get(sessionId)?.status === RUNNING_AGENT, pendingInteraction: false }
