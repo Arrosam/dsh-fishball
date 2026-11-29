@@ -11,7 +11,7 @@ export const GUIDE_TEXT = [
   '**Task board.** Your task board is the plan of the work you manage. Keep it current.',
   `- Break a large goal into tasks and subtasks with ${TOOL.add}. New tasks are ${STATUS.todo}.`,
   `- Start a task by attaching the managed session that works on it with ${TOOL.attach} (a session may serve several linked tasks). The host moves a ${STATUS.todo} task to ${STATUS.inProgress}; you never set ${STATUS.inProgress} yourself. While an attached session runs, its tasks stay ${STATUS.inProgress}.`,
-  `- When a task's sessions are stopped, decide: mark it ${STATUS.done} (you may do this directly), ${STATUS.awaitingReview} (to ask the user), ${STATUS.blocked} or ${STATUS.dropped}, or prompt its session(s) to continue. Record what you learn in its note and progress.`,
+  `- When a task's sessions are stopped, decide: mark it ${STATUS.done}, ${STATUS.awaitingReview} (it waits for the user, who changes it when they choose), ${STATUS.blocked} or ${STATUS.dropped}, or prompt its session(s) to continue. Every status you set applies at once; nothing waits for a confirmation. Record what you learn in its note and progress.`,
   `- The board wakes you for a ${STATUS.todo} or ${STATUS.inProgress} task whose attached sessions are all stopped. A routine (${TOOL.setRoutine}) limits how often a task wakes you; without one it wakes you after each of your turns until you act on it.`,
   '- A refused status change says why and which statuses are allowed; follow its hint instead of retrying.',
 ].join('\n')

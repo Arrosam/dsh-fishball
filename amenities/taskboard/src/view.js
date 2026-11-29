@@ -45,14 +45,12 @@ const routineView = (routine, wake, { now, timeZone }) => ({
 export function taskView(doc, task, { stateOf, now, timeZone }) {
   const sessions = sessionsOf(doc, task.id, stateOf)
   const routine = doc.routines[task.id]
-  const review = doc.reviews.find((item) => item.taskId === task.id && item.resolved === null)
   const lock = lockView(task, sessions)
   return {
     ...task, sessions, allowed: allowedTargets(task, sessions),
     ...(lock ? { lock } : {}),
     ...(routine ? { routine: routineView(routine, doc.wakes[task.id], { now, timeZone }) } : {}),
     wake: wakeOf(doc, task, sessions, routine, { now, timeZone }),
-    ...(review ? { review: { reviewId: review.reviewId, at: review.at, by: review.by, snapshot: review.snapshot } } : {}),
     activity: doc.activity[task.id] ?? [],
   }
 }
@@ -76,7 +74,6 @@ export function boardView(doc, { stateOf, now, timeZone, targets, listed, manage
       .map(({ targetId, sessionId, title, state }) => ({ targetId, sessionId, title, state })),
     unfinished: doc.tasks.filter((task) => !CLOSED_STATUSES.includes(task.status)).length,
     memos: doc.memos,
-    reviews: doc.reviews.filter((review) => review.resolved === null),
     tasks: wanted.map((task) => taskView(doc, task, { stateOf, now, timeZone })),
   }
 }

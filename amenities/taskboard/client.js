@@ -7,11 +7,11 @@
  *
  * Three screens share one frame (`Screen`): the board (tasks with their attached sessions,
  * routine badge and wake line, the unassigned sessions, memos; an edit mode that saves the whole
- * board), a task's detail (sessions with their last reports, the routine form, the open review,
- * the activity) and the settings (auto-update model, paused-by-Stop, imported tasks). The server is
+ * board), a task's detail (sessions with their last reports, the routine form, the activity) and the settings (auto-update model, paused-by-Stop, imported tasks). The server is
  * authoritative for every rule: the UI offers only what the board view allows (`allowed`) and
- * shows the server's refusal where it applies. A task under review has one state, the status
- * awaiting_review (the user, 2026-11-29): its row shows that one chip, never a second tag.
+ * shows the server's refusal where it applies. awaiting_review is an ordinary status ("waiting for
+ * the owner"), changed in an edit like any other; there is no review queue and no Confirm / Reject
+ * (the user, 2026-11-29: what Fishball and the auto-update write applies to the board directly).
  */
 window.__ModuleLoader__.load({
   id: 'fishball-taskboard',
@@ -32,7 +32,7 @@ window.__ModuleLoader__.load({
       kind: 'fishball-taskboard',
       route: Object.freeze({
         board: 'api/fishball-taskboard/board', events: 'api/fishball-taskboard/events', routine: 'api/fishball-taskboard/routine',
-        review: 'api/fishball-taskboard/review', settings: 'api/fishball-taskboard/settings', models: 'api/fishball-taskboard/models',
+        settings: 'api/fishball-taskboard/settings', models: 'api/fishball-taskboard/models',
       }),
       /** The reads name the owner's IANA zone; the server keeps the last valid one as the board's day (§6). */
       zoneQuery: '?tz=',
@@ -76,7 +76,6 @@ window.__ModuleLoader__.load({
       }),
       /** A routine field holds a whole number or nothing. */
       whole: /^\d+$/,
-      decisions: Object.freeze({ confirm: 'confirm', reject: 'reject' }),
       code: Object.freeze({ stale: 'stale', invalid: 'invalid-input', limit: 'limit-reached', unavailable: 'board-unavailable' }),
       http: Object.freeze({ ok: 200 }),
       /** A save error's field path names a draft item by its array index (`tasks[3].title`). */
@@ -121,7 +120,7 @@ window.__ModuleLoader__.load({
       flip: Object.freeze({ subtasks: 'subtasks:', details: 'details:', note: 'note:', completed: 'completed' }),
       mix: Object.freeze({ chip: '14%', summary: '4%', memo: '5%', glowBorder: '55%', glowRing: '14%', doneFill: '6%', error: '8%', reviewBorder: '45%', reviewFill: '5%', badge: '45%' }),
       /** Locale key prefixes of the server's vocabularies; a value without copy is shown as given (or not at all, `wake.`). */
-      vocab: Object.freeze({ status: 'status.', session: 'session.', wake: 'wake.', reason: 'reason.', activity: 'activity.', by: 'by.', outcome: 'outcome.' }),
+      vocab: Object.freeze({ status: 'status.', session: 'session.', wake: 'wake.', reason: 'reason.', activity: 'activity.', outcome: 'outcome.' }),
       /** The public hooks of the tab's markup (what tests and other parts may read). */
       hook: Object.freeze({
         root: 'data-fishball-taskboard', task: 'data-fishball-task', status: 'data-status', condensed: 'data-condensed', chip: 'data-fishball-status',
@@ -129,8 +128,8 @@ window.__ModuleLoader__.load({
         completed: 'data-fishball-completed', note: 'data-fishball-note', details: 'data-fishball-task-details', memo: 'data-fishball-memo', empty: 'data-fishball-empty',
         foreign: 'data-fishball-foreign', sessionRow: 'data-fishball-session-row', sessionState: 'data-fishball-session-state', shared: 'data-fishball-shared',
         unassigned: 'data-fishball-unassigned', routine: 'data-fishball-routine', routineForm: 'data-fishball-routine-form', wake: 'data-fishball-wake',
-        detail: 'data-fishball-task-detail', lock: 'data-fishball-lock', report: 'data-fishball-report', review: 'data-fishball-review',
-        decision: 'data-fishball-review-decision', activity: 'data-fishball-activity', refusal: 'data-fishball-refusal', settings: 'data-fishball-settings',
+        detail: 'data-fishball-task-detail', lock: 'data-fishball-lock', report: 'data-fishball-report',
+        activity: 'data-fishball-activity', refusal: 'data-fishball-refusal', settings: 'data-fishball-settings',
         model: 'data-fishball-updater-model', paused: 'data-fishball-paused', imported: 'data-fishball-imported', action: 'data-fishball-action',
         cutoverBlocked: 'data-fishball-import-blocked', delivery: 'data-fishball-delivery',
       }),
@@ -149,7 +148,7 @@ window.__ModuleLoader__.load({
         group: 'fb-tb-group', groupToggle: 'fb-tb-group-toggle', memo: 'fb-tb-memo', section: 'fb-tb-section', subheading: 'fb-tb-subheading',
         notice: 'fb-tb-notice', error: 'fb-tb-error', field: 'fb-tb-field', area: 'fb-tb-area', number: 'fb-tb-number', empty: 'fb-tb-empty', select: 'fb-tb-select', invalid: 'fb-tb-invalid',
         sessions: 'fb-tb-sessions', session: 'fb-tb-session', shortId: 'fb-tb-short-id', badge: 'fb-tb-badge', facts: 'fb-tb-facts', quote: 'fb-tb-quote',
-        fieldset: 'fb-tb-fieldset', screen: 'fb-tb-screen', reviewBox: 'fb-tb-review-box',
+        fieldset: 'fb-tb-fieldset', screen: 'fb-tb-screen',
       }),
     })
 
@@ -214,11 +213,7 @@ window.__ModuleLoader__.load({
       expiredNotice: 'The routine expired ({time}): the task is blocked and wakes nothing. Renew or remove the routine.',
       activity: 'Activity', noActivity: 'Nothing yet.',
       'activity.wake': 'Wake', 'activity.expiry': 'Expiry', 'activity.return': 'Return', 'activity.update': 'Update',
-      'activity.status': 'Status', 'activity.attach': 'Attach', 'activity.detach': 'Detach', 'activity.skip': 'Skipped',
-      review: 'Review', reviewBy: 'Requested by', reviewAt: 'Requested', reviewTitle: 'Title then', reviewProgress: 'Progress then', reviewNote: 'Note then',
-      'by.fishball': 'Fishball', 'by.owner': 'you', 'by.import': 'the import',
-      confirm: 'Confirm', reject: 'Reject', rejectTo: 'Reject to', reviewDone: 'Review decided.',
-      reviewAsk: 'Waiting for your review (requested by {by}). Confirm marks it done.', reviewOf: 'Review of {title}',
+      'activity.status': 'Status', 'activity.attach': 'Attach', 'activity.detach': 'Detach', 'activity.skip': 'Skipped', 'activity.review': 'Old review applied',
       // Settings.
       updaterModel: 'Auto-update model', updaterOff: 'Off (no automatic updates)',
       updaterPrivacy: 'When on, each time a session attached to a task returns, its final report and the attached tasks’ titles, notes, status and progress are sent to this model. It only records progress and notes; it never changes a status. Off: no request is made; Fishball is still woken.',
@@ -285,11 +280,7 @@ window.__ModuleLoader__.load({
       expiredNotice: '例程已到期（{time}）：任务已受阻，不再唤醒。请续期或移除例程。',
       activity: '动态', noActivity: '还没有动态。',
       'activity.wake': '唤醒', 'activity.expiry': '到期', 'activity.return': '回报', 'activity.update': '更新',
-      'activity.status': '状态', 'activity.attach': '关联', 'activity.detach': '解除关联', 'activity.skip': '跳过',
-      review: '复核', reviewBy: '提出方', reviewAt: '提出时间', reviewTitle: '当时的标题', reviewProgress: '当时的进度', reviewNote: '当时的备注',
-      'by.fishball': 'Fishball', 'by.owner': '你', 'by.import': '导入',
-      confirm: '确认', reject: '拒绝', rejectTo: '拒绝后改为', reviewDone: '已决定复核。',
-      reviewAsk: '等待你复核（提出方：{by}）。确认后标记为已完成。', reviewOf: '复核：{title}',
+      'activity.status': '状态', 'activity.attach': '关联', 'activity.detach': '解除关联', 'activity.skip': '跳过', 'activity.review': '旧复核已应用',
       updaterModel: '自动更新模型', updaterOff: '关闭（不自动更新）',
       updaterPrivacy: '开启后，每当关联到任务的会话返回，它的最终回报以及所关联任务的标题、备注、状态和进度会发送给此模型。它只记录进度和备注，从不更改状态。关闭时不发出任何请求，Fishball 仍会被唤醒。',
       modelsFailed: '无法载入模型列表，请稍后重试。',
@@ -369,7 +360,7 @@ window.__ModuleLoader__.load({
       `li.${S.condensed}{gap:0;border:1px solid var(--dsw-alias-border-l2);border-radius:var(--dsw-radius-sm);background:${layer}}`,
       `${condensedOf(BOARD.done)}{border-color:${mix(toneVar, BOARD.mix.glowBorder)};background:${mix(toneVar, BOARD.mix.doneFill, layer)};box-shadow:0 0 0 3px ${mix(toneVar, BOARD.mix.glowRing)},0 0 10px ${mix(toneVar, BOARD.mix.glowRing)}}`,
       `${condensedOf(BOARD.dropped)}{background:transparent}`,
-      // A task awaiting review is open (a full row) and waits on the owner: its card wears its own tone's edge and tint.
+      // A task awaiting review is open (a full row) and waits on the owner (an ordinary status): its card wears its own tone's edge and tint.
       `li[${HOOK.status}="${BOARD.awaitingReview}"]>.${S.card}{border-color:${mix(toneVar, BOARD.mix.reviewBorder)};background:${mix(toneVar, BOARD.mix.reviewFill, layer)}}`,
       `${condensedOf(BOARD.dropped)} .${S.titleButton}{color:var(--dsw-alias-label-tertiary);text-decoration:line-through}`,
       `.${S.line}{display:flex;align-items:center;gap:8px;width:100%;box-sizing:border-box;min-width:0;padding:5px 10px}`,
@@ -393,8 +384,6 @@ window.__ModuleLoader__.load({
       `.${S.notice}{margin:0;font:var(--dsw-font-xxs-12);color:var(--dsw-alias-label-secondary)}`,
       `.${S.error}{margin:0;padding:6px 10px;border-radius:var(--dsw-radius-sm);background:${mix('var(--dsw-alias-state-error-primary)', BOARD.mix.error)};font:var(--dsw-font-xxs-12);color:var(--dsw-alias-state-error-primary)}`,
       `.${S.field}{display:flex;gap:6px;align-items:center;flex-wrap:wrap}`,
-      // A card's review sits apart from the note, under a hairline in the review tone.
-      `.${S.reviewBox}{display:flex;flex-direction:column;gap:6px;padding-top:6px;border-top:1px solid ${mix(reviewVar, BOARD.mix.reviewBorder)}}`,
       `.${S.area}{width:100%;box-sizing:border-box;min-height:48px;resize:vertical;font:var(--dsw-font-xxs-12);color:inherit;background:transparent;border:1px solid var(--dsw-alias-border-l3);border-radius:var(--dsw-radius-sm);padding:6px 8px}`,
       `.${S.number}{width:64px}`,
       `.${S.select}{height:28px;max-width:100%;font:inherit;color:inherit;background:${layer};border:1px solid var(--dsw-alias-border-l3);border-radius:var(--dsw-radius-sm);padding:0 6px}`,
@@ -709,9 +698,7 @@ window.__ModuleLoader__.load({
               h('div', { className: S.meta }, h(Meter, { value: task.progress, max: BOARD.progress.max, label: t('taskProgress') }), h('span', { className: S.percent }, percentText(task.progress))),
               h(WakeMeta, { t, task, clock: view.clock }))
             : null,
-          h(Note, { id: task.id, text: task.note, view }),
-          // An open review is decided on the card itself (one click), not only on the detail screen.
-          task.review ? h(CardReview, { key: task.review.reviewId, t, task, write: view.write }) : null),
+          h(Note, { id: task.id, text: task.note, view })),
         shown ? h(Subtasks, { tasks: children, view }) : null)
     }
 
@@ -926,48 +913,6 @@ window.__ModuleLoader__.load({
             : null))
     }
 
-    /**
-     * The owner's decision on a task's open review: Confirm (→ done), or Reject to a status the task may
-     * take (the first allowed one preselected, so a reject is one click too). The one control both the
-     * board's card and the task's detail draw (the user, 2026-11-29: reviewing must not need the
-     * withdrawn judge screen or a second screen at all).
-     */
-    function ReviewDecision({ t, task, write }) {
-      const review = task.review
-      const destinations = list(task.allowed)
-      const [to, setTo] = React.useState(destinations[0])
-      const chosen = destinations.includes(to) ? to : destinations[0]
-      const decide = (decision, extra) => void write.send(BOARD.route.review, { reviewId: review.reviewId, decision, ...extra }, 'reviewDone')
-      const id = React.useId()
-      return h('div', { className: S.field, role: 'group', 'aria-label': t('reviewOf', { title: task.title }) },
-        button(t('confirm'), () => decide(BOARD.decisions.confirm), { variant: BOARD.variant.primary, disabled: write.busy, [HOOK.decision]: BOARD.decisions.confirm }),
-        destinations.length > 0 ? h(React.Fragment, null,
-          h('label', { htmlFor: id }, t('rejectTo')),
-          h('select', { id, className: S.select, value: chosen, onChange: (event) => setTo(event.target.value) },
-            destinations.map((status) => h('option', { key: status, value: status }, statusText(t, status)))),
-          button(t('reject'), () => decide(BOARD.decisions.reject, { to: chosen }), { variant: BOARD.variant.outline, disabled: write.busy, [HOOK.decision]: BOARD.decisions.reject }))
-          : null)
-    }
-
-    /** A card's open review: who asked, then the decision itself, right on the board. */
-    const CardReview = ({ t, task, write }) => h('div', { className: S.reviewBox, [HOOK.review]: task.review.reviewId },
-      h('p', { className: S.meta }, t('reviewAsk', { by: vocabText(t, BOARD.vocab.by, task.review.by) })),
-      h(ReviewDecision, { t, task, write }))
-
-    /** The open review on the detail screen: what was asked to be confirmed, and the same decision. */
-    function Review({ t, task, clock, write }) {
-      const review = task.review
-      return h(Section, { title: t('review'), extra: { [HOOK.review]: review.reviewId } },
-        h(Facts, { pairs: [
-          [t('reviewBy'), vocabText(t, BOARD.vocab.by, review.by)],
-          [t('reviewAt'), clock(review.at)],
-          [t('reviewTitle'), review.snapshot?.title],
-          [t('reviewProgress'), Number.isFinite(review.snapshot?.progress) ? percentText(review.snapshot.progress) : undefined],
-        ] }),
-        review.snapshot?.note ? h('blockquote', { className: S.quote, 'aria-label': t('reviewNote') }, review.snapshot.note) : null,
-        h(ReviewDecision, { t, task, write }))
-    }
-
     /** A session's last report, quoted and collapsed (its text comes from the session: plain text). */
     const LastReport = ({ t, report, clock }) => (report
       ? h('details', { [HOOK.report]: report.outcome },
@@ -975,7 +920,7 @@ window.__ModuleLoader__.load({
         h('blockquote', { className: S.quote }, report.text, report.truncated ? h('span', null, ' ', t('truncated')) : null))
       : null)
 
-    /** A task's detail screen: status, lock, note, sessions, routine, review, activity. */
+    /** A task's detail screen: status, lock, note, sessions, routine, activity. */
     function TaskDetail({ t, board, task, clock, write, back, lines }) {
       const routineKey = JSON.stringify(task.routine ? [task.routine.maxWakesPerDay, task.routine.minIntervalSeconds, task.routine.durationSeconds, task.routine.period] : null)
       const sessions = list(task.sessions)
@@ -992,7 +937,6 @@ window.__ModuleLoader__.load({
             ? h(SessionList, { t, sessions, label: t('sessionsOf', { title: task.title }), more: (session) => h(LastReport, { t, report: session.lastReport, clock }) })
             : h(Notice, { text: t('noSessions') })),
         h(RoutineForm, { key: routineKey, t, task, board, clock, write }),
-        task.review ? h(Review, { key: task.review.reviewId, t, task, clock, write }) : null,
         h(Section, { title: t('activity') },
           activity.length === 0 ? h(Notice, { text: t('noActivity') }) : h('ol', { className: S.list }, activity.map((entry, index) =>
             h('li', { key: index, [HOOK.activity]: entry.kind },
@@ -1101,7 +1045,6 @@ window.__ModuleLoader__.load({
         flipped: (key) => flips.has(key),
         flip: (key) => setFlips((current) => { const next = new Set(current); if (!next.delete(key)) next.add(key); return next }),
         openTask: (taskId) => go(BOARD.screen.detail, taskId),
-        write,
       }
       const refused = write.outcome?.error ? write.outcome : undefined
       const addButton = (label, onClick) => h('div', null, h(Button, { ...BOARD.button, onClick }, h(IconPlusOutlineRegular, { size: BOARD.icon }), ' ', label))

@@ -10,7 +10,10 @@ export const STATUS = Object.freeze({
   todo: 'todo',
   inProgress: 'in_progress',
   blocked: 'blocked',
-  /** Fishball (or an import) asks the owner to decide; review is optional (Fishball may mark done). */
+  /**
+   * An ordinary status meaning "waiting for the owner": no review record or confirmation queue goes
+   * with it (the user, 2026-11-29); the owner or Fishball changes it like any other status.
+   */
   awaitingReview: 'awaiting_review',
   done: 'done',
   dropped: 'dropped',
@@ -47,6 +50,9 @@ export const TEXT = Object.freeze({
   listSeparator: ', ',
   /** The in-memory key of one target endpoint epoch. */
   epochKey: (targetId, endpointEpoch) => targetId + '|' + endpointEpoch,
+  /** The activity line of an old pending review applied directly (its suggestion, or "kept" without one). */
+  reviewApplied: (changes) => 'pending review applied: ' + (changes.length > 0 ? changes.join(', ') : 'kept'),
+  reviewField: (name, from, to) => name + ' ' + from + ' → ' + to,
 })
 
 /** Refusal codes of the host's status rules (contract §3.1). */
@@ -110,7 +116,6 @@ export const ID = Object.freeze({
   task: 't_',
   memo: 'm_',
   binding: 'b_',
-  review: 'r_',
   uuid: /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/,
   /** The UI's short session label: 'S-' and the first characters of the remote id. */
   shortSessionPrefix: 'S-',
@@ -118,9 +123,8 @@ export const ID = Object.freeze({
 
 export const BLOCKED_REASON = Object.freeze({ routineExpired: 'routine_expired' })
 export const END_REASON = Object.freeze({ detached: 'detached', released: 'released', retired: 'retired', deleted: 'deleted' })
-export const REVIEW_BY = Object.freeze({ fishball: 'fishball', owner: 'owner', import: 'import' })
-export const REVIEW_DECISION = Object.freeze({ confirm: 'confirm', reject: 'reject', moved: 'moved', superseded: 'superseded' })
-export const ACTIVITY = Object.freeze({ wake: 'wake', expiry: 'expiry', return: 'return', update: 'update', status: 'status', attach: 'attach', detach: 'detach', skip: 'skip' })
+/** `review`: an old board's pending review, applied directly at the cutover or at open (migration.js). */
+export const ACTIVITY = Object.freeze({ wake: 'wake', expiry: 'expiry', return: 'return', update: 'update', status: 'status', attach: 'attach', detach: 'detach', skip: 'skip', review: 'review' })
 export const PAUSE_REASON = Object.freeze({ ownerStop: 'owner-stop' })
 export const IMPORT_SOURCE = Object.freeze({ general: 'general-board', legacy: 'legacy-board' })
 export const CUTOVER = Object.freeze({ empty: 'empty', imported: 'imported', conflict: 'conflict', blocked: 'blocked' })
@@ -140,6 +144,8 @@ export const LEGACY = Object.freeze({
   record: Object.freeze({ directory: 'fishball', file: 'chat.json', encoding: 'utf8', maxChars: 4096 }),
   profileService: 'profileContext',
   pendingReview: 'pending',
+  /** The list a board stored before the review queue was removed may still carry (settleStoredReviews). */
+  reviewsField: 'reviews',
 })
 
 export const TOOL = Object.freeze({
@@ -160,7 +166,6 @@ export const ROUTE = Object.freeze({
   board: '/api/fishball-taskboard/board',
   events: '/api/fishball-taskboard/events',
   routine: '/api/fishball-taskboard/routine',
-  review: '/api/fishball-taskboard/review',
   settings: '/api/fishball-taskboard/settings',
   models: '/api/fishball-taskboard/models',
   zoneParam: 'tz',

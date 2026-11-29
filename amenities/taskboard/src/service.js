@@ -4,9 +4,8 @@
  * the observed session states, then asks the scheduler to evaluate the affected edge.
  */
 import { randomUUID } from 'node:crypto'
-import { ACTIVITY, CODE, END_REASON, HOST, REVIEW_BY, REVIEW_DECISION, ROUTE, STATUS, STATUSES } from './constants.js'
-import { addTasks, changeMemo, isRecord, refusal, revisedTask, saveBoard, transitionError, updateTask } from './board.js'
-import { transitionRefusal } from './rules.js'
+import { ACTIVITY, CODE, END_REASON, HOST, ROUTE } from './constants.js'
+import { addTasks, changeMemo, isRecord, refusal, saveBoard, updateTask } from './board.js'
 import { isTimeZone, localDay, normalizeRoutine, usedOn } from './routine.js'
 import { attach, closeBindings, newEpisode, sessionsOf, withActivity, withTasks, withoutTasks, zoneOf } from './tasks.js'
 import { boardView } from './view.js'
@@ -92,7 +91,7 @@ export function createService({ store, sessions, stateOf, scheduler, instance, m
   function updateTaskTool(args) {
     return write((doc, at) => {
       const { doc: changed, task } = updateTask(doc, args, at, sessionsFor(doc))
-      const next = withTasks(doc, changed.tasks, { at, newId, by: REVIEW_BY.fishball })
+      const next = withTasks(doc, changed.tasks, { at })
       return { doc: next, task: next.tasks.find((item) => item.id === task.id) }
     })
   }
@@ -137,29 +136,8 @@ export function createService({ store, sessions, stateOf, scheduler, instance, m
     return write((doc, at) => {
       const { doc: saved, deleted } = saveBoard(doc, body, at, sessionsFor(doc))
       if (saved === doc) return { changed: false }
-      const next = withoutTasks(withTasks({ ...doc, memos: saved.memos }, saved.tasks, { at, newId, by: REVIEW_BY.owner }), deleted, at)
+      const next = withoutTasks(withTasks({ ...doc, memos: saved.memos }, saved.tasks, { at }), deleted, at)
       return { doc: next, changed: true }
-    })
-  }
-
-  /** The owner's review decision: confirm makes done; reject moves to a legal `to` under the rules. */
-  function decideReview(body) {
-    if (!isRecord(body) || typeof body.reviewId !== 'string') invalid('reviewId')
-    if (![REVIEW_DECISION.confirm, REVIEW_DECISION.reject].includes(body.decision)) invalid('decision')
-    return write((doc, at) => {
-      const review = doc.reviews.find((item) => item.reviewId === body.reviewId)
-      if (!review) throw refusal(CODE.notFound, 'reviewId')
-      const index = doc.tasks.findIndex((task) => task.id === review.taskId)
-      const task = doc.tasks[index]
-      // Only the review still open on an unchanged awaiting task can be decided.
-      if (review.resolved !== null || task?.status !== STATUS.awaitingReview || task.version !== review.taskVersion) throw refusal(CODE.stale, 'reviewId')
-      const to = body.decision === REVIEW_DECISION.confirm ? STATUS.done : body.to
-      // A reject names where the task goes; staying in review is not a decision.
-      if (!STATUSES.includes(to) || to === STATUS.awaitingReview) invalid('to')
-      const refused = transitionRefusal({ task, to, sessions: sessionsOf(doc, task.id, stateOf) })
-      if (refused) throw transitionError(refused)
-      const next = withTasks(doc, doc.tasks.with(index, revisedTask(task, { status: to }, at)), { at, newId, decision: body.decision })
-      return { doc: next }
     })
   }
 
@@ -198,6 +176,6 @@ export function createService({ store, sessions, stateOf, scheduler, instance, m
     add: (args) => write((doc, at) => { const { doc: next, created } = addTasks(doc, args, at, newId); return { doc: next, created } }),
     update: updateTaskTool,
     memo: (args) => write((doc, at) => { const { doc: next, ...rest } = changeMemo(doc, args, at, newId); return { doc: next, ...rest } }),
-    attach: attachSession, detach: detachSession, setRoutine, saveOwner, decideReview, settings,
+    attach: attachSession, detach: detachSession, setRoutine, saveOwner, settings,
   })
 }

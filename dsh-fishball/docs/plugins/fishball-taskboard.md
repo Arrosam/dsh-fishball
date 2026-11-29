@@ -31,7 +31,6 @@ starts from the previous commit; a write with an unknown outcome stops all later
 ```
 { revision,                         // +1 per committed change
   tasks:  Task[], memos: Memo[],
-  reviews: Review[],                // history of awaiting_review snapshots; at most one open per task
   bindings: Binding[],              // active and closed attachments (closed kept as history, bounded)
   routines: { [taskId]: Routine },
   wakes:  { [taskId]: WakeState },  // issued instants, last stop key, expired period
@@ -52,9 +51,13 @@ Routine = { maxWakesPerDay: int ≥ 1 | null, minIntervalSeconds: int ≥ 1 | nu
             durationSeconds: int ≥ 1 | null (null = unlimited), startAt, expiresAt | null, period }
 WakeState = { issued: number[] (epoch ms, latest 64), stopKey?: string, edge?: number,
               expiredPeriod?: number }
-Review  = { reviewId, taskId, taskVersion, snapshot: {title, note, progress}, by: 'fishball'|'owner'|'import',
-            at, resolved: null | { decision: 'confirm'|'reject', to, at } }
 ```
+
+There is no review record or queue (the user, 2026-11-29: "updates from the automatic judgment
+should just be applied to the board directly; there's no need to ask here again"). Every change the
+host rules allow applies at once, from Fishball, the owner or the auto-update; nothing waits for the
+owner's confirmation. `awaiting_review` is an ordinary status meaning "waiting for the owner", which
+the owner (or Fishball) changes like any other.
 
 Statuses: `todo`, `in_progress`, `blocked`, `awaiting_review`, `done`, `dropped`. New tasks start
 `todo`. Limits as before (title 1–200, note 0–2000, memo 1–4000, ≤ 500 tasks, ≤ 200 memos, depth ≤ 5,
@@ -81,7 +84,7 @@ returns the new `revision`.
 
 | Tool | Parameters | Success |
 |---|---|---|
-| `taskboard_read` | `taskIds?` (subset) | `{ok, revision, timeZone, paused, targets:[{targetId, name, state}], tasks:[TaskView], memos, reviews}` |
+| `taskboard_read` | `taskIds?` (subset) | `{ok, revision, timeZone, paused, targets:[{targetId, name, state}], tasks:[TaskView], memos}` |
 | `taskboard_add` | `tasks` (1+ `{title, note?, status?, progress?, subtasks?}`), `parentId?` | `{ok, revision, created:[{id, parentId, title}]}` |
 | `taskboard_update` | `id`, at least one of `title, note, status, progress`, `expectedVersion?` | `{ok, revision, task}` |
 | `taskboard_memo` | as before | as before |
@@ -92,8 +95,7 @@ returns the new `revision`.
 TaskView = Task + `sessions:[{bindingId, targetId, endpointEpoch, sessionId, title, state, shared, lastReport?}]`,
 `routine?` (with `today: {date, used, limit}`), `wake: {state, reason, nextAt?, lastAt?}` (`reason` is the state, or
 `daily-limit` / `min-interval` / `next-day` while a routine holds it; `delivery: 'unconfirmed'` while a reserved
-wake was not accepted by core), `review?` (the open one), `activity`. `taskboard_read`
-also returns the open `reviews`.
+wake was not accepted by core), `activity`.
 
 `taskboard_add` refuses an initial status other than `todo` (`INITIAL_STATUS_MUST_BE_TODO`).
 `taskboard_attach` verifies with a fresh managed-sessions read that the session exists on that target
@@ -102,14 +104,13 @@ connected; `TARGET_AMBIGUOUS` when `target` is omitted and not exactly one is co
 already-active pair is a no-op (same `bindingId`). Detach never stops, releases or restarts the
 session; a closed or unknown binding is a no-op (`closed: false`).
 
-### 3.1 Status rules (host code; the same rules for the tools, the owner's save and review actions)
+### 3.1 Status rules (host code; the same rules for the tools and the owner's save)
 
 The user's decision (2026-11-29): `in_progress` is host-derived.
 
 1. **Running forces `in_progress`.** Whenever an attached session is confirmed `running`, each task it
    is attached to that is not `in_progress` becomes `in_progress` (from any status), and stays there
-   while any attached session runs. An open review of such a task is closed as history
-   (`resolved.decision: 'superseded'`).
+   while any attached session runs.
 2. **Nobody sets `in_progress` by hand.** A manual `in_progress` is refused: from `todo`
    `START_VIA_ATTACH`, from any other status `IN_PROGRESS_VIA_RUNNING_SESSION`.
 3. **Attaching starts a `todo` task.** A verified attach to a `todo` task records the binding and
@@ -135,10 +136,9 @@ A refusal carries `{ok: false, code, taskId, from, to, allowed, hint}`; `allowed
 this task may be set to now (never `in_progress`), and `hint` says how to recover. A refused write
 changes nothing (no partial edit, no wake, no revision). A stale `expectedVersion` is `stale`.
 
-Moving to `awaiting_review` records a review with a fresh snapshot in the same commit (optional:
-Fishball may mark work `done` directly). The owner confirms (→ `done`) or rejects to a legal
-destination; a review whose task has left `awaiting_review` or whose `taskVersion` no longer matches
-is `stale`.
+An allowed change applies in the same commit, whoever makes it: Fishball's `done` is done at once
+and files nothing; `awaiting_review` only records the status (no snapshot, no review record), and
+the owner later changes it in the board's edit like any other status.
 
 ## 4. The UI (Fishball page only)
 
@@ -147,11 +147,8 @@ conversation (the page stream's frame names `managerSessionId`); another session
 board belongs to Fishball and shows no data. The board view: a task list with **one status chip per
 task** (awaiting review keeps its violet look), each task's attached sessions listed under it
 (`S-…` short id, title, state: running / idle / unknown), a routine badge, and the wake state.
-A task `awaiting_review` shows its open review on its own card, under a review-tone hairline: who
-asked ("Waiting for your review (requested by …)"), **Confirm** (→ `done`, one click) and **Reject**
-to a status the task may take now (the first allowed one preselected). The same control appears on the
-task's detail with the review's snapshot (the user, 2026-11-29: the withdrawn turn-end judge screen
-was the only place to decide a review on staging). Reviews imported at cutover (§8) show the same way.
+There is no review queue, Confirm or Reject anywhere (the user, 2026-11-29); an `awaiting_review`
+task is changed in **Edit** like any other.
 Selecting a task opens its detail: routine settings (daily maximum, minimum interval, duration or
 unlimited; validated by the same rules as the tool), today's activations in the owner's time zone,
 the next eligible time and its reason, the expiry notice, and the task's activity (wakes, returns,
@@ -166,7 +163,6 @@ Session links are read-only: only Fishball attaches and detaches.
 | `GET /api/fishball-taskboard/board?tz=<IANA>` | the board view (`taskboard_read`'s value plus `updater`, `imported`); a valid `tz` is stored as the owner's zone |
 | `POST /api/fishball-taskboard/board` | `{baseRevision, tasks, memos}` (tasks `{id, parentId, title, note, status, progress}`): the owner's whole-board save under §3.1; the first invalid transition refuses the whole save with its `taskId`; 409 `stale` |
 | `POST /api/fishball-taskboard/routine` | `{taskId, expectedVersion (required), routine: {maxWakesPerDay?, minIntervalSeconds?, durationSeconds? | unlimited: true} | null, renew?}` |
-| `POST /api/fishball-taskboard/review` | `{reviewId, decision: 'confirm'|'reject', to?}` (`to` required for reject) |
 | `POST /api/fishball-taskboard/settings` | exactly one of `{updaterModel: null|{provider, model}}`, `{resume: true}`, `{enableImported: true}` |
 | `GET /api/fishball-taskboard/models` | `{ok, models:[{provider, model, providerName, name}]}` (Fishball's own DSH catalog) |
 | `GET /api/fishball-taskboard/events` | SSE board frames (fallback when the page stream is absent) |
@@ -247,14 +243,21 @@ On a trusted `turn-finished` (`events.observeTurnFinished`) of a session with ac
 - before the commit `isCurrentWorkTurn` is checked again; the patch is applied all or nothing, only
   while every patched task's binding captured at the return is still active and the task still
   `todo`/`in_progress`, else nothing is written (`stale`). It sets progress and appends the note; it
-  never changes a status (100% included). Every skip is a fixed word in the task's activity.
+  never changes a status (100% included). A valid patch is applied directly: it is not proposed to the
+  owner and waits for no confirmation (the user, 2026-11-29). Every skip is a fixed word in the task's
+  activity.
 
 ## 8. Cutover
 
 At first start the store imports once (cutover.md): the verified manager session's row of the staging
 general board (`taskboard_sessions`, verified by core's manager record and that session's own log), or
 else the original global `fishball_taskboard` v1/v2 board. Tasks, memos, ids, order and times are
-kept; a task with a pending review imports as `awaiting_review` with a review; every imported task gets
+kept. A pending review is not carried over as a review: its suggested change (a known `status`
+and/or a `progress` 0–100) is applied to its task directly and logged in the task's activity
+(`review`: "pending review applied: status in_progress → done, progress 80 → 100", or "kept" when it
+suggested nothing new); a review naming no imported task is dropped. A board stored before the
+review queue was removed has its open reviews applied the same way, and its `reviews` list dropped,
+at the next start. Every imported task gets
 `hold` (no wake) until the owner presses **Enable imported tasks**. Imported `in_progress` stays as
 history with zero attachments. The import and its receipt are one write; a repeat imports nothing; an
 already-populated destination without a receipt is a conflict (nothing imported, logged). A manager

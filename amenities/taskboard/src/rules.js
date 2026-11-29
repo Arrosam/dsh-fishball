@@ -9,7 +9,8 @@
  * - While any attached session runs, no manual change is allowed from any status: the host is about
  *   to force (or already holds) in_progress, so a change would be undone at once.
  * - blocked / awaiting_review / done / dropped may go to any other status except in_progress.
- * The same rules serve the tools, the owner's whole-board save and review decisions.
+ * The same rules serve the tools and the owner's whole-board save; an allowed change applies at
+ * once (no change waits for a confirmation; the user, 2026-11-29).
  */
 import {
   IN_PROGRESS_MANUAL_TARGETS, SESSION_STATE, STATUS, STATUSES, TODO_MANUAL_TARGETS, TRANSITION_CODE, TRANSITION_HINT,

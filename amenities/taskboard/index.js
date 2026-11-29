@@ -13,7 +13,7 @@ import { defineDomain } from '@deepseek-ai/dsh-storage-domain'
 import { followInstance, reportCoreMissing } from 'fishball-shared/instance-follower'
 import { END_REASON, HOST, LOG, NAMESPACE, PAUSE_REASON, SCHEDULE, CODE, TEXT } from './src/constants.js'
 import { openStore } from './src/store.js'
-import { cutover } from './src/migration.js'
+import { cutover, settleStoredReviews } from './src/migration.js'
 import { createModelPort } from './src/model.js'
 import { createSessions } from './src/sessions.js'
 import { createScheduler } from './src/scheduler.js'
@@ -35,7 +35,8 @@ export async function apply(ctx) {
   const logger = ctx.logger(NAMESPACE)
   const store = await openStore(ctx, { defineDomain })
   ctx.effect(() => () => store.close())
-  await cutover(ctx, store, { defineDomain, now, newId })
+  await cutover(ctx, store, { defineDomain, now })
+  await settleStoredReviews(store, now)
   const model = createModelPort(ctx)
   let models = { at: Number.NEGATIVE_INFINITY, list: Promise.resolve([]) }
   const modelList = () => {

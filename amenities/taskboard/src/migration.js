@@ -6,17 +6,21 @@
  *    durable manager record names it and that session's own log, read cold, names the same id;
  * 2. else the original Fishball-only board (`fishball_taskboard` v1 bare board or v2 `{board, auto}`).
  * Other sessions' rows are never read. Every imported task is held (no wake) until the owner enables
- * it; an imported in_progress is history with zero attachments; a pending review imports as the one
- * status awaiting_review with a review record. The import, its receipt and the cutover stamp are one
+ * it; an imported in_progress is history with zero attachments. There is no review queue any more
+ * (the user, 2026-11-29: nothing waits for the owner's confirmation), so an old pending review is
+ * resolved by applying its suggested change directly, logged in the task's activity
+ * (`applyPendingReviews`); a board stored with a `reviews` list loses it the same way at open
+ * (`settleStoredReviews`). The import, its receipt and the cutover stamp are one
  * write, so a repeat imports nothing; a destination that already has content without a receipt is
  * a conflict and nothing is imported.
  */
 import { createHash } from 'node:crypto'
 import { readFile } from 'node:fs/promises'
 import path from 'node:path'
-import { CUTOVER, GENERAL, HOST, ID, IMPORT_SOURCE, LEGACY, LIMITS, LOG, NAMESPACE, REVIEW_BY, STATUS, STATUSES } from './constants.js'
+import { ACTIVITY, CUTOVER, GENERAL, HOST, IMPORT_SOURCE, LEGACY, LIMITS, LOG, NAMESPACE, STATUSES, TEXT } from './constants.js'
 import { GENERAL_SPEC, LEGACY_SPEC, isAbsentGlobal, readOld } from './store.js'
-import { isRecord } from './board.js'
+import { isRecord, revisedTask } from './board.js'
+import { withActivity } from './tasks.js'
 
 const WHY_NOT = Object.freeze({
   noRecord: 'no manager record', badRecord: 'unreadable manager record', noLog: 'the manager session log could not be verified',
@@ -54,22 +58,62 @@ function heldTask(task, status, at) {
 }
 const validTask = (task) => isRecord(task) && typeof task.id === 'string' && typeof task.title === 'string' && STATUSES.includes(task.status)
 
-/** The import: tasks held, pending reviews as awaiting_review with a review record. */
-function imported(board, pendingTaskIds, source, sourceRevision, at, newId) {
+/** The task fields an old review suggested: a known status and/or a valid progress; anything else is ignored. */
+function suggestedFields(review) {
+  const suggestion = isRecord(review.suggestion) ? review.suggestion : {}
+  const progress = suggestion.progress
+  return {
+    ...(STATUSES.includes(suggestion.status) ? { status: suggestion.status } : {}),
+    ...(Number.isInteger(progress) && progress >= LIMITS.progress.min && progress <= LIMITS.progress.max ? { progress } : {}),
+  }
+}
+
+/**
+ * Resolve old pending reviews by applying each one's suggested change to its task directly (the
+ * user, 2026-11-29), with one activity line per review naming what changed ("kept" when it suggested
+ * nothing new, e.g. a review that only recorded an awaiting_review the task keeps). A review whose
+ * task is not on the board is dropped. Returns `{tasks, activity}` of the document.
+ */
+export function applyPendingReviews(doc, reviews, at) {
+  let next = doc
+  for (const review of reviews.filter((item) => isRecord(item) && typeof item.taskId === 'string')) {
+    const index = next.tasks.findIndex((task) => task.id === review.taskId)
+    if (index < 0) continue
+    const task = next.tasks[index]
+    const fields = suggestedFields(review)
+    const changes = Object.entries(fields).filter(([name, value]) => task[name] !== value).map(([name, value]) => TEXT.reviewField(name, task[name], value))
+    next = withActivity({ ...next, tasks: next.tasks.with(index, revisedTask(task, fields, at)) }, task.id, ACTIVITY.review, TEXT.reviewApplied(changes), at)
+  }
+  return next
+}
+
+/** The import: tasks held, the source's pending reviews applied directly. */
+function imported(board, pendingReviews, source, sourceRevision, at) {
   const kept = board.tasks.filter(validTask)
   // A task whose parent was not importable keeps its place at the top level rather than dangling,
   // so the owner's later saves (which check every parent) still work.
   const ids = new Set(kept.map((task) => task.id))
-  const tasks = kept.map((task) => (task.parentId === null || ids.has(task.parentId) ? task : { ...task, parentId: null })).map((task) => heldTask(task, pendingTaskIds.has(task.id) && task.status !== STATUS.done && task.status !== STATUS.dropped ? STATUS.awaitingReview : task.status, at))
-  const reviews = tasks.filter((task) => task.status === STATUS.awaitingReview).map((task) => ({
-    reviewId: newId(ID.review), taskId: task.id, taskVersion: task.version,
-    snapshot: { title: task.title, note: task.note, progress: task.progress }, by: REVIEW_BY.import, at, resolved: null,
-  }))
+  const tasks = kept.map((task) => (task.parentId === null || ids.has(task.parentId) ? task : { ...task, parentId: null })).map((task) => heldTask(task, task.status, at))
+  const applied = applyPendingReviews({ tasks, activity: {} }, pendingReviews, at)
   const fingerprint = createHash(FINGERPRINT.algorithm).update(JSON.stringify(board)).digest(FINGERPRINT.encoding)
-  return { tasks, memos: board.memos.filter((memo) => isRecord(memo) && typeof memo.id === 'string'), reviews, imported: { source, sourceRevision, fingerprint, at } }
+  return { tasks: applied.tasks, activity: applied.activity, memos: board.memos.filter((memo) => isRecord(memo) && typeof memo.id === 'string'), imported: { source, sourceRevision, fingerprint, at } }
 }
 
-/** The chosen source: `{board, pending: Set<taskId>, source}`, `{none: true}`, or `{why}`. */
+/**
+ * A board stored before the review queue was removed may still carry `reviews`: its open ones are
+ * applied directly (applyPendingReviews) and the list is dropped, in one write. Runs at every open;
+ * a board without the list is left as it is, so this is a no-op after the first run. Never throws.
+ */
+export async function settleStoredReviews(store, now) {
+  await store.change((doc) => {
+    if (!Object.hasOwn(doc, LEGACY.reviewsField)) return {}
+    const open = Array.isArray(doc.reviews) ? doc.reviews.filter((review) => review?.resolved === null) : []
+    const { reviews: _dropped, ...rest } = applyPendingReviews(doc, open, now())
+    return { doc: rest }
+  }).catch(() => { /* storage refused: the next start tries again */ })
+}
+
+/** The chosen source: `{board, pending: review[], source}`, `{none: true}`, or `{why}`. */
 async function chooseSource(ctx, deps) {
   const record = await managerRecord(ctx)
   // A manager record whose session cannot be proved: its row may hold the canonical board, so no
@@ -82,9 +126,9 @@ async function chooseSource(ctx, deps) {
     if (general.failed) return { why: WHY_NOT.unreadable }
     const row = general.value
     if (row !== undefined && hasContent(row.board)) {
-      // The general board's own awaiting_review tasks already carry their single status; a review
-      // stored before that change (no `before`) still names its task.
-      const pending = new Set((row.reviews ?? []).map((review) => review?.taskId).filter((id) => typeof id === 'string'))
+      // The general board kept only pending reviews (a decided one was removed); each carries its
+      // `suggestion` (status done and/or progress 100), applied directly on import.
+      const pending = Array.isArray(row.reviews) ? row.reviews : []
       return { board: row.board, pending, source: IMPORT_SOURCE.general }
     }
   }
@@ -95,7 +139,7 @@ async function chooseSource(ctx, deps) {
   const board = Object.hasOwn(value, 'board') ? value.board : value
   if (!hasContent(board)) return { none: true }
   const reviews = Array.isArray(value.auto?.reviews) ? value.auto.reviews : []
-  const pending = new Set(reviews.filter((review) => review?.status === LEGACY.pendingReview).map((review) => review.taskId))
+  const pending = reviews.filter((review) => review?.status === LEGACY.pendingReview)
   return { board, pending, source: IMPORT_SOURCE.legacy }
 }
 
@@ -103,7 +147,7 @@ async function chooseSource(ctx, deps) {
  * Run the cutover once (`doc.cutover` set means done). Never throws: a failure leaves everything as
  * it was, and the next start tries again.
  */
-export async function cutover(ctx, store, { defineDomain, now, newId }) {
+export async function cutover(ctx, store, { defineDomain, now }) {
   const log = ctx.logger(NAMESPACE)
   if (store.read().cutover !== null) return
   let chosen
@@ -121,8 +165,8 @@ export async function cutover(ctx, store, { defineDomain, now, newId }) {
       const at = now()
       if (chosen.none) return { doc: { ...doc, cutoverBlocked: null, cutover: { state: CUTOVER.empty, at } } }
       if (doc.tasks.length > 0 || doc.memos.length > 0) return { doc: { ...doc, cutover: { state: CUTOVER.conflict, why: WHY_NOT.notEmpty, at } } }
-      const copy = imported(chosen.board, chosen.pending, chosen.source, chosen.board.revision, at, newId)
-      return { doc: { ...doc, cutoverBlocked: null, tasks: copy.tasks, memos: copy.memos, reviews: copy.reviews, imported: copy.imported, cutover: { state: CUTOVER.imported, at } } }
+      const copy = imported(chosen.board, chosen.pending, chosen.source, chosen.board.revision, at)
+      return { doc: { ...doc, cutoverBlocked: null, tasks: copy.tasks, memos: copy.memos, activity: { ...doc.activity, ...copy.activity }, imported: copy.imported, cutover: { state: CUTOVER.imported, at } } }
     })
     const state = store.read().cutover
     // Both placeholders always get a word: an empty argument leaves the logger's %s unformatted.

@@ -32,9 +32,9 @@ export function plan(doc, { now, stopKey: given, deliverable, stateOf, timeZone,
   // delivery is possible again: it is kept as `heldStop` and used by the next deliverable evaluation.
   const stopKey = given ?? (deliverable ? doc.heldStop ?? undefined : undefined)
   // Expiry first: it wins a tie with a wake at the same instant (proposal "Expiry wins ties").
-  const expired = expireRoutines(doc, stateOf, { now, newId })
+  const expired = expireRoutines(doc, stateOf, { now })
   const expiries = expired.notices
-  let next = forceRunning(expired.doc, stateOf, { at: now, newId }).doc
+  let next = forceRunning(expired.doc, stateOf, { at: now }).doc
   const entries = []
   const members = []
   let nextAt

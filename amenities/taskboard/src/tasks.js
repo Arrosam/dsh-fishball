@@ -1,11 +1,12 @@
 /**
  * The board document's bookkeeping beside the task rules (contract §2–§3.1, §6): attachments,
- * reviews, per-task activity, the host-forced in_progress and routine expiry. Pure: every function
+ * per-task activity, the host-forced in_progress and routine expiry. There is no review queue (the
+ * user, 2026-11-29: every allowed change applies directly; awaiting_review is an ordinary status). Pure: every function
  * takes the document and returns the next one (the same object when nothing changed); the caller
  * passes the clock, ids and the observed session states (`stateOf(binding)`).
  */
 import {
-  ACTIVITY, BLOCKED_REASON, CLOSED_STATUSES, END_REASON, ID, LIMITS, REVIEW_BY, REVIEW_DECISION, SESSION_STATE, STATUS, TEXT,
+  ACTIVITY, BLOCKED_REASON, CLOSED_STATUSES, END_REASON, ID, LIMITS, SESSION_STATE, STATUS, TEXT,
 } from './constants.js'
 import { forcedInProgress } from './rules.js'
 import { isExpired } from './routine.js'
@@ -41,30 +42,18 @@ export function withActivity(doc, taskId, kind, text, at) {
   return { ...doc, activity: { ...doc.activity, [taskId]: list } }
 }
 
-const openReviewIndex = (reviews, taskId) => reviews.findIndex((review) => review.taskId === taskId && review.resolved === null)
-
 /**
- * Commit task changes with their bookkeeping: entering awaiting_review files a review with a fresh
- * snapshot; leaving it resolves the open one (`decision`, default 'moved'); a status change clears a
- * routine-expiry reason (unless `blockedReason` names the one this change sets) and is logged.
- * `next` is the full new task list.
+ * Commit task changes with their bookkeeping: a status change is applied as it is (no change waits
+ * for a confirmation), clears a routine-expiry reason (unless `blockedReason` names the one this
+ * change sets) and is logged. `next` is the full new task list.
  */
-export function withTasks(doc, next, { at, by = REVIEW_BY.fishball, decision = REVIEW_DECISION.moved, newId, blockedReason }) {
+export function withTasks(doc, next, { at, blockedReason }) {
   if (next === doc.tasks) return doc
   const before = new Map(doc.tasks.map((task) => [task.id, task]))
-  let reviews = doc.reviews
   let result = doc
   const tasks = next.map((task) => {
     const old = before.get(task.id)
     if (old === undefined || old.status === task.status) return task
-    const index = openReviewIndex(reviews, task.id)
-    if (index >= 0) reviews = reviews.with(index, { ...reviews[index], resolved: { decision, to: task.status, at } })
-    if (task.status === STATUS.awaitingReview) {
-      reviews = [...reviews, {
-        reviewId: newId(ID.review), taskId: task.id, taskVersion: task.version,
-        snapshot: { title: task.title, note: task.note, progress: task.progress }, by, at, resolved: null,
-      }]
-    }
     result = withActivity(result, task.id, ACTIVITY.status, old.status + TEXT.arrow + task.status, at)
     // The expiry reason describes that one blocked state; any later status replaces it.
     if (blockedReason !== undefined) return { ...task, blockedReason }
@@ -72,10 +61,10 @@ export function withTasks(doc, next, { at, by = REVIEW_BY.fishball, decision = R
     const { blockedReason: _reason, ...rest } = task
     return rest
   })
-  return { ...result, tasks, reviews }
+  return { ...result, tasks }
 }
 
-/** Remove deleted tasks' attachments, routines, wake state and activity, and resolve their reviews. */
+/** Remove deleted tasks' attachments, routines, wake state and activity. */
 export function withoutTasks(doc, ids, at) {
   if (ids.length === 0) return doc
   const gone = new Set(ids)
@@ -83,7 +72,6 @@ export function withoutTasks(doc, ids, at) {
   return {
     ...doc,
     bindings: doc.bindings.map((binding) => gone.has(binding.taskId) && isActive(binding) ? { ...binding, endedAt: at, endReason: END_REASON.deleted } : binding),
-    reviews: doc.reviews.map((review) => gone.has(review.taskId) && review.resolved === null ? { ...review, resolved: { decision: REVIEW_DECISION.moved, to: null, at } } : review),
     routines: drop(doc.routines), wakes: drop(doc.wakes), activity: drop(doc.activity),
   }
 }
@@ -110,7 +98,7 @@ export function attach(doc, { taskId, targetId, endpointEpoch, sessionId, title 
   if (existing && task.status !== STATUS.todo) return { doc, binding: existing, from: task.status, to: task.status }
   const binding = existing ?? { bindingId: newId(ID.binding), taskId, targetId, endpointEpoch, sessionId, title, attachedAt: at, endedAt: null, endReason: null }
   let next = withActivity(existing ? doc : { ...doc, bindings: pruned([...doc.bindings, binding]) }, taskId, ACTIVITY.attach, sessionId, at)
-  if (task.status === STATUS.todo) next = withTasks(next, next.tasks.with(index, revisedTask(task, { status: STATUS.inProgress }, at)), { at, newId })
+  if (task.status === STATUS.todo) next = withTasks(next, next.tasks.with(index, revisedTask(task, { status: STATUS.inProgress }, at)), { at })
   return { doc: next, binding, from: task.status, to: next.tasks[index].status }
 }
 
@@ -139,10 +127,10 @@ export function newEpisode(doc, taskIds) {
 
 /**
  * Rule 1: every task with a running attached session that is not in_progress becomes in_progress
- * now, its open review closed as superseded. Unknown states move nothing.
+ * now. Unknown states move nothing.
  * @returns {{doc, moved: string[]}}
  */
-export function forceRunning(doc, stateOf, { at, newId }) {
+export function forceRunning(doc, stateOf, { at }) {
   const moved = []
   const tasks = doc.tasks.map((task) => {
     if (!forcedInProgress(task, sessionsOf(doc, task.id, stateOf))) return task
@@ -150,7 +138,7 @@ export function forceRunning(doc, stateOf, { at, newId }) {
     return revisedTask(task, { status: STATUS.inProgress }, at)
   })
   if (moved.length === 0) return { doc, moved }
-  return { doc: withTasks(doc, tasks, { at, newId, decision: REVIEW_DECISION.superseded }), moved }
+  return { doc: withTasks(doc, tasks, { at }), moved }
 }
 
 /**
@@ -161,7 +149,7 @@ export function forceRunning(doc, stateOf, { at, newId }) {
  * expired); Fishball's one notice is sent when the task is actually handled. done/dropped expire silently.
  * @returns {{doc, notices: {task, from}[]}} the tasks Fishball must be told about once.
  */
-export function expireRoutines(doc, stateOf, { now, newId }) {
+export function expireRoutines(doc, stateOf, { now }) {
   const notices = []
   let next = doc
   for (const [taskId, routine] of Object.entries(doc.routines)) {
@@ -172,7 +160,7 @@ export function expireRoutines(doc, stateOf, { now, newId }) {
     if (CLOSED_STATUSES.includes(task.status)) continue
     if (task.status !== STATUS.blocked) {
       const index = next.tasks.indexOf(task)
-      next = withTasks(next, next.tasks.with(index, revisedTask(task, { status: STATUS.blocked }, now)), { at: now, newId, blockedReason: BLOCKED_REASON.routineExpired })
+      next = withTasks(next, next.tasks.with(index, revisedTask(task, { status: STATUS.blocked }, now)), { at: now, blockedReason: BLOCKED_REASON.routineExpired })
     }
     next = withActivity(next, taskId, ACTIVITY.expiry, TEXT.because(task.status + TEXT.arrow + STATUS.blocked, BLOCKED_REASON.routineExpired), now)
     notices.push({ task: next.tasks.find((item) => item.id === taskId), from: task.status })

@@ -21,7 +21,7 @@ Version `1.0.0-alpha.1`, DSH `>=0.2.1-rc.5`; needs `fishball-core` (apiVersion 2
 - **Returns**: an attached session's `turn-finished` is the board's (no competing core wake); with an
   owner-picked model, a scoped auto-update records progress and notes, never a status.
 - **Task board tab** (`client.js`) on the Fishball page: tasks with their sessions, routine settings,
-  wake state, activity, review, settings. **Compaction reminder**: memos after a compaction.
+  wake state, activity, settings (no review queue: every allowed change applies directly). **Compaction reminder**: memos after a compaction.
 - **Cutover**: the general board's verified manager row (or the original Fishball board) is imported
   once; imported tasks wait until the owner enables them. The native /goal is no longer taken over.
 
@@ -31,7 +31,7 @@ Version `1.0.0-alpha.1`, DSH `>=0.2.1-rc.5`; needs `fishball-core` (apiVersion 2
 |---|---|
 | `index.js` | the row: store, routes, cutover; while core is bound: tools, guide, reminder, observers, scheduler, page topic |
 | `client.js` | the Task board tab (browser half) |
-| `src/board.js`, `src/rules.js`, `src/tasks.js` | task/memo rules; the status rules; bindings, reviews, activity, forced in_progress, expiry |
+| `src/board.js`, `src/rules.js`, `src/tasks.js` | task/memo rules; the status rules; bindings, activity, forced in_progress, expiry |
 | `src/routine.js`, `src/wake.js`, `src/scheduler.js` | routine gates and local days; eligibility and wake text; the scheduler |
 | `src/sessions.js`, `src/updater.js`, `src/model.js`, `src/updater-constants.js` | session states; returns and auto-update; the model port |
 | `src/service.js`, `src/tools.js`, `src/routes.js`, `src/view.js` | shared operations; tools; owner routes; the board view |

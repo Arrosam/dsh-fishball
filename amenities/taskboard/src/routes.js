@@ -1,6 +1,6 @@
 /**
  * The owner's routes (contract §4) on DSH's owner-only `connection.fetch`: read and follow the one
- * board, save the owner's edit, set a routine, decide a review, change the settings, list the
+ * board, save the owner's edit, set a routine, change the settings, list the
  * models the updater may use. Without a compatible Fishball core every route answers 503
  * `board-unavailable`: the board is Fishball's, and the general per-session routes are gone
  * (a stale client naming a session is never redirected to Fishball's board).
@@ -85,7 +85,6 @@ export function registerRoutes(ctx, { service, models, onBoard }) {
         const { routine, ...rest } = body
         return current.setRoutine(routine === null ? { ...rest, clear: true } : isRecord(routine) ? { ...rest, ...routine } : (() => { throw refusal(CODE.invalidInput, 'routine') })())
       }) },
-      { path: ROUTE.review, methods: [ROUTE.post], fetch: post((current, body) => current.decideReview(body)) },
       { path: ROUTE.settings, methods: [ROUTE.post], fetch: post((current, body) => current.settings(body)) },
       { path: ROUTE.models, methods: [ROUTE.get], fetch: route(async () => ({ ok: true, models: await models() })) },
     ]) disposers.push(ctx.connection.fetch.register({ ...entry, requestBody: ROUTE.requestBody }))

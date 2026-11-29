@@ -1,25 +1,26 @@
 /**
  * Fishball's one board (contract §2): one global value of the storage domain `fishball_task_scopes`,
- * so every change (a task with its binding, a status with its review, a wake with its debit) is one
+ * so every change (a task with its binding, a wake with its debit) is one
  * atomic write. Every change runs through one queue, so it starts from what the previous one
  * committed; a write whose result is unknown stops all later writes until a restart re-reads.
  *
  * `revision` rises only when something the owner edits or sees as board content changed (tasks,
- * memos, bindings, routines, reviews): the scheduler's own bookkeeping (wake instants, the last stop,
+ * memos, bindings, routines): the scheduler's own bookkeeping (wake instants, the last stop,
  * activity) must not make the owner's open draft stale.
  */
 import { CODE, LEGACY, STORE, GENERAL } from './constants.js'
 import { isRecord, refusal } from './board.js'
 
-const CONTENT = Object.freeze(['tasks', 'memos', 'bindings', 'routines', 'reviews'])
-const LISTS = Object.freeze(['tasks', 'memos', 'bindings', 'reviews', 'receipts', 'outbox'])
+const CONTENT = Object.freeze(['tasks', 'memos', 'bindings', 'routines'])
+// A board stored with the withdrawn review list still reads; migration.js settleStoredReviews drops it.
+const LISTS = Object.freeze(['tasks', 'memos', 'bindings', 'receipts', 'outbox'])
 const MAPS = Object.freeze(['routines', 'wakes', 'activity'])
 const broken = () => { throw refusal(CODE.unavailable) }
 /** A schema object in zod's shape (defineDomain probes `safeParse(null)` on a global). */
 export const schemaOf = (parse) => ({ parse, safeParse: (value) => { try { return { success: true, data: parse(value) } } catch (error) { return { success: false, error } } } })
 
 export const emptyDoc = () => ({
-  revision: STORE.emptyRevision, tasks: [], memos: [], reviews: [], bindings: [], routines: {}, wakes: {}, activity: {},
+  revision: STORE.emptyRevision, tasks: [], memos: [], bindings: [], routines: {}, wakes: {}, activity: {},
   receipts: [], outbox: [], stops: null, heldStop: null, paused: null, updater: { model: null }, timeZone: null, imported: null, cutover: null, cutoverBlocked: null,
 })
 
