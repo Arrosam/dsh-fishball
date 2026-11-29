@@ -7,7 +7,9 @@
  * The scripted updater. An auto-update request (C §7: "one tool-less request") is told apart from a
  * conversation request as the request that has no session id or offers no tool (every manager turn
  * offers the board's tools) and is not DSH's own compaction or title call. Each such request is recorded
- * and answered with the next scripted answer (default `{"patch":[]}`).
+ * and answered with the next scripted answer (default `{"patch":[]}`): a string is the visible text; an
+ * object `{script, hold}` is a fake-llm script (so a case can end the reply in tool calls, at max-tokens or
+ * with an error) and, with `hold`, is recorded and then kept in flight until `updaterRelease`.
  */
 import fs from 'node:fs'
 import path from 'node:path'
@@ -25,7 +27,7 @@ const textOf = (content) => (Array.isArray(content) ? content.map((b) => b?.text
 const core = () => globalThis[FAKE_CORE.stateKey]
 
 export const ops = ({ ctx, model, world }) => {
-  model.updater ??= { answers: [], calls: [] }
+  model.updater ??= { answers: [], calls: [], releases: [] }
   if (!model.updaterWrapped) {
     model.updaterWrapped = true
     const stream = FakeAdapter.prototype.stream
@@ -34,9 +36,10 @@ export const ops = ({ ctx, model, world }) => {
       const noSession = options.sessionId === undefined || options.sessionId === null
       if (dsh || !(noSession || (options.tools ?? []).length === 0)) { yield* stream.call(this, options); return }
       const users = (options.messages ?? []).filter((m) => m.role === EXT.userRole)
-      model.updater.calls.push({ at: Date.now(), sessionId: options.sessionId ?? null, purpose: options.purpose ?? null, tools: (options.tools ?? []).length, model: options.model ?? null, user: textOf(users.at(-1)?.content).slice(0, EXT.rawChars), system: String(options.system ?? '').slice(0, EXT.rawChars) })
-      const text = model.updater.answers.shift() ?? EXT.emptyPatch
-      for (const chunk of chunksFor([{ text }])) yield chunk
+      model.updater.calls.push({ at: Date.now(), sessionId: options.sessionId ?? null, purpose: options.purpose ?? null, tools: (options.tools ?? []).length, model: options.model ?? null, user: textOf(users.at(-1)?.content).slice(0, EXT.rawChars), system: String(options.system ?? '').slice(0, EXT.rawChars), roles: (options.messages ?? []).map((m) => m.role) })
+      const answer = model.updater.answers.shift() ?? EXT.emptyPatch
+      if (typeof answer === 'object' && answer.hold) await new Promise((resolve) => model.updater.releases.push(resolve))
+      for (const chunk of chunksFor(typeof answer === 'string' ? [{ text: answer }] : answer.script)) yield chunk
     }
   }
   let callSeq = 0
@@ -99,6 +102,11 @@ export const ops = ({ ctx, model, world }) => {
     updaterAnswers({ answers }) { model.updater.answers.push(...answers); return true },
     updaterCalls: ({ from = 0 } = {}) => model.updater.calls.slice(from),
     updaterCallCount: () => model.updater.calls.length,
+    /** Requests kept in flight by a `hold` answer, and their release (all of them). */
+    updaterHeld: () => model.updater.releases.length,
+    updaterRelease() { for (const release of model.updater.releases.splice(0)) release(); return true },
+    /** Drops answers a previous case left unused, so no case answers with another's script. */
+    updaterReset() { model.updater.answers.length = 0; return true },
 
     // ---- tools in an agent's own scope
     async tool({ sessionId, name, args }) {

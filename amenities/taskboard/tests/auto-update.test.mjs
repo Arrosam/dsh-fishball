@@ -4,24 +4,11 @@
 // change, and no request for a stopped or truncated turn. See system/USE-CASES.md (TBU-*).
 import assert from 'node:assert/strict'
 import { FAKE_CORE, FIXTURE, MODEL, ROUTE, STATUS, TARGET, TOOL } from './system/constants.mjs'
-import { row, worker } from './system/cases.mjs'
+import { row } from './system/cases.mjs'
+import { bound, finish, patch, setModel, settledCalls } from './system/updater.mjs'
 import { json, sharedWorld } from './system/world.mjs'
 
 const world = sharedWorld('tb-update')
-let sequence = 0
-/** One managed session's return (CORE turn-finished), test data. */
-const finish = (tb, sessionId, { outcome = FAKE_CORE.outcome.completed, text = FIXTURE.reportText('return'), truncated = false } = {}) =>
-  tb.call('coreTurnFinished', { target: TARGET.a, sessionId, outcome, text, truncated, eventId: FIXTURE.eventId(), turnId: FIXTURE.turnId(), sequence: ++sequence })
-const setModel = (tb, updaterModel) => tb.post(ROUTE.settings, { updaterModel })
-const patch = (rows) => JSON.stringify({ patch: rows })
-/** Sets up one bound in_progress task and its session; answers {id, s}. */
-async function bound(tb, label) {
-  const id = await tb.addOne(FIXTURE.title(label))
-  const s = await worker(tb)
-  await tb.attach(id, s, TARGET.a.targetId)
-  return { id, s }
-}
-async function settledCalls(tb, from) { await tb.quiet(); return tb.call('updaterCalls', { from }) }
 
 row(world, 'TBU-EP-01', 'off', 'with no owner-picked model a completed attached return makes zero LLM requests', async (tb) => {
   assert.equal((await setModel(tb, null)).status, ROUTE.status.ok)

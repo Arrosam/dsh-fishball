@@ -136,5 +136,25 @@ export const RUN_ROWS = Object.freeze([
   ['running true × runningSubagents 3', true, 3, SESSION_STATE.running],
   ['running true × runningSubagents missing', true, undefined, SESSION_STATE.running],
 ].map(([label, running, runningSubagents, state]) => Object.freeze({ label, running, runningSubagents, state })))
+/**
+ * C §7 (the 2026-11-29 rewrite, lines 234-250; the user: "a simple single-turn request that only updates
+ * the task board"): the request's user JSON and its rows, the only accepted answer's keys, the bounds of
+ * progress and noteAppend, and the fixed skip words of the task's activity.
+ */
+export const UPDATER = Object.freeze({
+  requestKeys: Object.freeze(['report', 'tasks']),
+  taskKeys: Object.freeze(['id', 'note', 'progress', 'status', 'title']),
+  userRole: 'user',
+  progressMin: 0, progressMax: 100, noteMaxChars: 400,
+  skip: Object.freeze({ invalidOutput: 'invalid-output', stale: 'stale' }),
+})
+/** Test data of the updater rows (the scripted reply's tool call and error code; fake-llm step kinds). */
+export const UPDATER_FIXTURE = Object.freeze({
+  tool: 'taskboard_update', failCode: 'fbtest-updater-failure', maxTokens: 'max-tokens',
+  /** A note of exactly n characters, unique per call. */
+  noteOf: (n) => { const head = 'fbtest note ' + unique() + ' '; return (head + 'x'.repeat(Math.max(0, n - head.length))).slice(0, n) },
+  blank: '   ', fence: '```json\n', fenceEnd: '\n```', around: 'fbtest here is the patch: ', extraKey: 'fbtestExtra',
+  halfProgress: 50.5, stringProgress: '50',
+})
 /** Harness timing only; never an oracle. */
 export const WAIT = Object.freeze({ pollMs: 100, quietMs: 1500, untilMs: 20000, testMs: 240000, expiryMarginMs: 1500 })

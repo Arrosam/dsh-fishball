@@ -91,6 +91,24 @@ EP equivalence partitions, BVA boundary values, DT decision tables, ST state tra
 | TBU-EP-03 | EP | 4 | stopped, truncated, empty, isCurrentWorkTurn false: zero requests | C §7 213-214 |
 | TBU-EP-04 | EP | 1 | only bound todo/in_progress tasks in scope (awaiting_review excluded) | C §7 211 |
 
+## System: the strict auto-update (auto-update-strict.test.mjs)
+
+Source: **C7** = C §7 as rewritten in 4f3bef47 (lines 234-250), with the user's words (2026-11-29): "a simple
+single-turn request that only updates the task board; it must return structured output and is not allowed to do
+any other operation". Only what TBU-EP-01..04 / TBU-UC-01 do not cover.
+
+| Id | Technique | Cases | Rows | Source |
+|---|---|---|---|---|
+| TBU-UC-02 | UC | 2 | the one request: no session, no tools, exactly one (user) message, the JSON {tasks:[{id, title, status, progress, note}], report} with the bound task's values, the same system text at a second return; an error finish is not retried (one request) and writes nothing | C7 234-238 |
+| TBU-EP-05 | EP | 9 | invalid JSON, prose around the JSON, a code fence, an extra top-level key, patch not an array, a row with title, a row with another key, an unbound taskId, a duplicate taskId: one request, nothing written, activity invalid-output | C7 242-246, 250 |
+| TBU-BVA-01 | BVA | 9 | progress -1 / 101 / 50.5 / "50" and noteAppend blank / 401 chars rejected whole (beside a valid field); progress 0, noteAppend of exactly 400, an empty patch accepted (no status change, no invalid-output) | C7 244-246, 249 |
+| TBU-EP-06 | EP | 2 | a valid patch in a reply that ends in tool calls, or at max-tokens: invalid-output, nothing written | C7 240-241 |
+| TBU-DT-01 | DT | 6 | while the request is held in flight, A (patched with B) leaves in_progress (blocked, dropped) or its binding is detached: nothing of A or B written, activity stale; isCurrentWorkTurn false at commit: nothing written; contrast: a B-only patch is written when an unrelated task is added or the unpatched A leaves in_progress | C7 247-250 |
+| TBU-ST-01 | ST | 1 | a return whose patch is applied delivers the same notices (wake flag, receipt) as the same return with the updater off, and no notice carries the patch | C7 236 ("no message and no wake") |
+
+The scripted model (system/ext.mjs) answers an updater request with a string (the visible text) or a fake-llm script
+(tool calls, max-tokens, an error finish), optionally held in flight until the case releases it.
+
 ## System: the contract changes of 065e4eaf (review-findings.test.mjs)
 
 Source: the lead's message of 2026-11-29 (items 1-8) and the contract lines it changed (C §2 38-40, §3 88-91, §4 158, §6 208-215).

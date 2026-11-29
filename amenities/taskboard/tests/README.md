@@ -18,6 +18,7 @@ npm test -w fishball-taskboard
 | `board.test.mjs` | system | the tools in the manager's scope only, attach and its refusals, host-derived in_progress (also by running subagents alone), detach, release, the owner's routes and reviews |
 | `wake-delivery.test.mjs` | system | notices, uncapped stops, owner Stop, question card, unknown/closed partitions, running subagents never wake, interception, routine expiry |
 | `auto-update.test.mjs` | system | the scoped updater: off without a model, the scripted model, whole-answer rejection, skip partitions |
+| `auto-update-strict.test.mjs` | system | the strict one-request updater of C §7 (4f3bef47): the request's shape, every rejected answer shape and its boundaries, the reply's finish, the all-or-nothing commit, no message or wake |
 | `cutover.test.mjs` | system | the import of the old general board (booted from git at 32160546) and of the original global v1 board |
 | `review-findings.test.mjs` | system | the contract changes of 065e4eaf: expiry deferred while running, a re-added routine's new period, return / closed-binding / routine-change edges, an unaccepted reservation, re-attach after todo, routine expectedVersion, wake reason / today / nextAt / open reviews, a reject's `to` |
 | `inert.test.mjs` | system | without a compatible fishballInstance: no tools, 503 routes, no model calls |
@@ -40,7 +41,8 @@ each with its source, in [unit/constants.mjs](<unit/constants.mjs>) and [system/
   older connector; a removed target or another epoch answers `unknown-target`), `ui.targets` (its `runningSessions` by the contract's
   rule, restated in the fake, not imported from fishball-shared), `ui.asks`,
   `ui.managerSessionId` and `page.register`. Auto-update requests are the scripted model's tool-less calls
-  (system/ext.mjs records and answers them). Each file boots one world in an isolated test home; each case uses
+  (system/ext.mjs records and answers them, with a text or a fake-llm script, optionally held in flight;
+  [system/updater.mjs](<system/updater.mjs>) holds the updater rows' shared steps). Each file boots one world in an isolated test home; each case uses
   its own tasks and retires them afterwards (harness only).
 - Cutover: one home boots the old general package (git archive of 32160546) to write real `taskboard_sessions` rows
   for the manager and a private sibling, the original global `fishball_taskboard` v1 board and core's manager

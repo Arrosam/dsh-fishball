@@ -61,6 +61,9 @@ export class Taskboard {
     await this.call('coreBudget', { turns: 0 })
     await this.call('coreCurrentWork', { value: true })
     await this.call('coreRefuse', { value: false })
+    // A case's unused updater answers or held requests never reach the next case.
+    await this.call('updaterRelease')
+    await this.call('updaterReset')
   }
   /** The remote sessions target `t` lists (`[{sessionId, title, running}]`). */
   sessions(t, sessions) { return this.call('coreSessions', { targetId: t.targetId, sessions }) }
