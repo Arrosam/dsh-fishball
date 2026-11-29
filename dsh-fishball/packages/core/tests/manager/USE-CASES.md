@@ -42,6 +42,11 @@ One scenario per SDK, two boots of one home under the repo's TEST_HOMES (os.tmpd
 | MGR-ID-ST-01 | ST across restart | Connect in B | the same id |
 | MGR-ID-ST-02 / 03 | ST | set `identity.id` = `fbtest-owner-id-1` / unset it | that id / the generated id again |
 | MGR-MOD-ST-01…06 | ST | unset → routable → unroutable → unset → routable → (restart) → unset | request model: default, b, default, default, b on activation, default |
+| MGR-QBATCH-BVA-01 ×4 | BVA (1, 2, 3, 4 of 4) | POST {cardId, answers} naming that many pending questions, out of order | accepted; ONE user message: "Answered: … / Skipped: …" lines in question order, blank line, envelope with those answers in question order; the rest stay pending |
+| MGR-QBATCH-ST-01 | ST pending → partly → answered | two, then the other two | two messages, each with only its answers; the card leaves the list; replays already-settled |
+| MGR-QBATCH-DT-01 (6 rows in one case) | DT (named question state) | answered / withdrawn / unknown / duplicate / malformed / none beside a pending one | already-settled / expired / invalid-arguments ×4; nothing changes, nothing is sent |
+| MGR-QBATCH-DT-02 | DT (queued) | manager busy: send, identical retry, a part, a queued one beside a pending one, the rest | accepted, retry (no second message), already-settled ×2, accepted; two messages after the turn |
+| MGR-QBATCH-EP-01 | EP (prose) | ask_user description and the guidance line naming it | names cardId; "later", "together/one message", "skip"; never "its own message" / "answered independently" |
 
 ## Todo rows (owners)
 - MGR-SET-ST-03, **F-WIRE**: GET `/api/fishball/session` before any ensure on a fresh home (null or an id) is not specified.

@@ -63,7 +63,7 @@ Entry: [`../model-dialog.test.mjs`](<../model-dialog.test.mjs>). Ported from `te
 | TGT-SB-DT-03 pairing answer | DT | A refused pairing choice → role=alert `[data-fishball-pairing-failed]` with the code |
 | TGT-SB-ST-06 stale / closed; Reconnect | ST | The stream notice, every action disabled, the pairing warning still readable, Reconnect only when closed; one Reconnect reopens one page connection |
 | TGT-DOCK-EP-01 no strip / no pairing card | EP (requirement D) | No dock entry `fishball-strip`; no `[data-fishball-pairing]`, no pairing stream |
-| TGT-ASK-EP-01 source × en/zh; null | EP | `data-fishball-ask` = handle; "DSH:" prefix and the name as text; null → "Name unavailable" |
+| TGT-ASK-EP-01 source × en/zh; null | EP | `data-fishball-ask` = handle; "DSH:" prefix and the name as text: a markup-looking name is literal in `[data-fishball-ask-source]` and no element is made from it (the redesign's own `<b>` title and option labels are allowed, the user, 2026-11-29); null → "Name unavailable" |
 | TGT-ASK-EP-02 / -EP-03 | EP | POST `/api/fishball/asks/answer` with exactly `{handle, choice, text}`; equal approvalIds → each card its own handle |
 | TGT-ASK-ST-01 voided × en/zh | ST | A voided (finished) card is not drawn in the composer dock (f24f814a) |
 | TGT-ASK-DT-01 answer × status | DT | 404, 409 `expired`, network → one role=alert in the card with the code |

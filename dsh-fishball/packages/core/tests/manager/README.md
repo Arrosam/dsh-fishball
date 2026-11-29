@@ -37,6 +37,20 @@ both / skipped, trimmed custom, question order). The manager's own `ask_user` is
 MGR-QUESTION rows now expect the summary, a blank line and the unchanged envelope as the last line
 (`expectUserAnswer`), including after a refused enqueue is retried and after restart recovery.
 
+## Batched question answers (2026-11-29)
+
+From the user's requirements R8 and R9 only, in [question-cards.mjs](<question-cards.mjs>) (registered by
+`../manager.test.mjs`), MGR-QBATCH (8 cases): -BVA-01 (one POST naming 1, 2, 3 or all 4 pending questions is
+accepted and queues ONE user message: summary lines in question order, a blank line, the envelope with those
+answers in question order), -ST-01 (some first, the rest later; replays refused already-settled), -DT-01 (an
+answered question in the request -> already-settled, a withdrawn one -> expired, unknown id / duplicate id /
+malformed / empty -> invalid-arguments; nothing changes or is sent), -DT-02 (while the manager is busy: an
+identical retry of a queued reply is a retry, a part of it or a queued question beside a pending one is
+already-settled, the rest is queued too; exactly two messages arrive), -EP-01 (the ask_user description and the
+persona name the cardId, say the answers come later, usually together, the rest possibly later, empty = skipped,
+and no longer say each answer is its own message). The older MGR-QUESTION rows stay valid: a one-question send
+and the legacy full batch are subsets.
+
 ## Regression rows
 
 RFIX2 (the 90% create/update bound, fix 9c1a2057): `node scripts/test.mjs fishball-core --against=08c81c9f --

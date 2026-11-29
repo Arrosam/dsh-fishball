@@ -606,3 +606,151 @@ caseTest(id, 'withdraw survives restart', 'a withdrawal persists with the card: 
     expectUserAnswer(userMessages(manager)[0], { cardId, answers: [batchAnswers[1]] }, batch)
   })
 }))
+
+// ===================================================== batched answers (the user, 2026-11-29: R8, R9)
+/**
+ * R8 black-box rows, from the requirement alone: one POST {cardId, answers} may carry any non-empty
+ * subset of the card's still-pending questions and queues exactly ONE user message (the summary in
+ * question order, a blank line, the envelope with the answers in question order); a later send of
+ * the rest is accepted. Techniques: BVA over the subset size (1, 2, n-1, n of n = 4), DT over the
+ * named questions' states (pending / answered / queued / withdrawn / unknown / duplicate /
+ * malformed) -> accepted or the refusal code, ST pending -> partly answered -> answered.
+ */
+const BATCH = Object.freeze({
+  id: 'MGR-QBATCH',
+  questions: Object.freeze([...batch, LONG.notes, LONG.skipped]),
+  answers: Object.freeze([...batchAnswers, { id: LONG.notes.id, selected: [], custom: FORM.text }, { id: LONG.skipped.id, selected: [] }]),
+  code: Object.freeze({ settled: 'already-settled', expired: 'expired', invalid: 'invalid-arguments' }),
+  unknownId: 'fbtest-not-a-question-of-this-card',
+  /** R9: the old promise, gone; the new ones, found in prose. */
+  ownMessage: /\bits own (?:user )?message\b|\banswered independently\b/i,
+  together: /\btogether\b|\bone (?:user )?message\b|\bsame (?:user )?message\b/i,
+  later: /\blater\b/i,
+  skipped: /\bskip/i,
+})
+/** The answers for `indexes` of BATCH.questions, in the order the indexes are given. */
+const answersAt = (indexes) => indexes.map((index) => BATCH.answers[index])
+const inQuestionOrder = (answers) => BATCH.questions.flatMap(({ id: qid }) => answers.filter((answer) => answer.id === qid))
+const questionsBut = (indexes) => BATCH.questions.filter((_q, index) => !indexes.includes(index))
+
+async function expectRefusal(response, code, label) {
+  assert.equal(response.ok, false, label + ': must be refused')
+  assert.deepEqual(await response.json(), { ok: false, code }, label)
+}
+
+/** Accept `indexes` in one POST; one more user message carrying exactly those, in question order. */
+async function sendSubset({ manager, answer }, cardId, indexes, label) {
+  const before = userMessages(manager).length
+  const response = await answer(cardId, answersAt(indexes))
+  assert.ok(response.ok, label + ': HTTP ' + response.status + ' ' + await response.text())
+  await manager.whenIdle()
+  assert.equal(userMessages(manager).length, before + 1, label + ': exactly one user message per accepted request')
+  expectUserAnswer(userMessages(manager).at(-1), { cardId, answers: inQuestionOrder(answersAt(indexes)) }, BATCH.questions)
+}
+
+const SUBSETS = [
+  ['1 of 4', [2]],
+  ['2 of 4, given out of order', [3, 0]],
+  ['3 of 4 (neither one nor all)', [1, 3, 0]],
+  ['4 of 4 (the legacy full batch), reversed', [3, 2, 1, 0]],
+]
+for (const [label, indexes] of SUBSETS) {
+  caseTest(BATCH.id, 'BVA-01 ' + label, 'a POST naming ' + indexes.length + ' of the 4 pending questions is accepted and queues ONE user message: one summary line per answered question in question order, a blank line, the envelope with those answers in question order; the rest stay pending', options, (t) => withWorld(t, async ({ boot }) => {
+    await boot(async (world) => {
+      const { manager, snapshot } = world
+      const cardId = cardIdOf(await call(manager, FORM.ask, { questions: BATCH.questions }))
+      await sendSubset(world, cardId, indexes, label)
+      const remaining = questionsBut(indexes)
+      expectPending(await snapshot(), manager.id, remaining.length ? [{ cardId, questions: remaining }] : [])
+    })
+  }))
+}
+
+caseTest(BATCH.id, 'ST-01 some first, the rest later', 'pending -> two answered in one POST (one message) -> the other two in a later POST (one more message carrying only those two) -> the card leaves the list; a replay of either send is refused already-settled', options, (t) => withWorld(t, async ({ boot }) => {
+  await boot(async (world) => {
+    const { manager, snapshot, answer } = world
+    const cardId = cardIdOf(await call(manager, FORM.ask, { questions: BATCH.questions }))
+    await sendSubset(world, cardId, [1, 3], 'first send')
+    expectPending(await snapshot(), manager.id, [{ cardId, questions: questionsBut([1, 3]) }])
+    await sendSubset(world, cardId, [2, 0], 'later send')
+    expectPending(await snapshot(), manager.id, [])
+    assert.equal(userMessages(manager).length, 2)
+    for (const indexes of [[1, 3], [0, 2]]) await expectRefusal(await answer(cardId, answersAt(indexes)), BATCH.code.settled, 'replay of ' + indexes)
+    await manager.whenIdle()
+    assert.equal(userMessages(manager).length, 2, 'a refused replay sends nothing')
+  })
+}))
+
+caseTest(BATCH.id, 'DT-01 refusals', 'after Q2 is answered and Q4 withdrawn: [Q3,Q2] -> already-settled, [Q3,Q4] -> expired, [Q3,unknown] / [Q3,Q3] / a malformed answer / [] -> invalid-arguments; each refusal changes nothing and sends nothing; [Q3,Q1] is then accepted as one message', options, (t) => withWorld(t, async ({ boot }) => {
+  await boot(async (world) => {
+    const { manager, snapshot, answer } = world
+    const cardId = cardIdOf(await call(manager, FORM.ask, { questions: BATCH.questions }))
+    await sendSubset(world, cardId, [1], 'answer Q2')
+    assert.deepEqual(await withdraw(manager, { cardId, questionIds: [LONG.skipped.id] }), report(cardId, { withdrawn: [LONG.skipped.id] }))
+    const open = [{ cardId, questions: [FORM.first, LONG.notes] }]
+    expectPending(await snapshot(), manager.id, open)
+    const delivered = userMessages(manager).length
+    for (const [label, answers, code] of [
+      ['an answered question beside a pending one', answersAt([2, 1]), BATCH.code.settled],
+      ['a withdrawn question beside a pending one', answersAt([2, 3]), BATCH.code.expired],
+      ['an unknown question id beside a pending one', [BATCH.answers[2], { id: BATCH.unknownId, selected: [] }], BATCH.code.invalid],
+      ['the same pending question twice', answersAt([2, 2]), BATCH.code.invalid],
+      ['a malformed answer beside a valid one', [BATCH.answers[0], { id: LONG.notes.id, selected: FORM.text }], BATCH.code.invalid],
+      ['no answers', [], BATCH.code.invalid],
+    ]) {
+      await expectRefusal(await answer(cardId, answers), code, label)
+      await manager.whenIdle()
+      assert.equal(userMessages(manager).length, delivered, label + ': nothing is sent')
+      expectPending(await snapshot(), manager.id, open)
+    }
+    await sendSubset(world, cardId, [2, 0], 'the remaining pending questions')
+    expectPending(await snapshot(), manager.id, [])
+  })
+}))
+
+caseTest(BATCH.id, 'DT-02 queued', 'while the manager is busy: [Q3,Q1] is queued; the identical retry is a retry (accepted, no second message); [Q1] alone or [Q3,Q2] (naming a queued question) is refused already-settled; [Q4,Q2] is queued too; after the turn exactly two answer messages arrive, in order', options, (t) => withWorld(t, async ({ boot, sdk }) => {
+  const { createUserMessage } = await sdk.host('dsh-llm')
+  const gate = Promise.withResolvers()
+  let held = false
+  // Only the first model request waits for the gate: the answers stay queued (accepted, not yet delivered).
+  const holdFirst = async () => { if (!held) { held = true; await gate.promise } }
+  await boot(async ({ manager, requests, answer, snapshot }) => {
+    const cardId = cardIdOf(await call(manager, FORM.ask, { questions: BATCH.questions }))
+    manager.steer(createUserMessage({ source: { kind: HOST.user }, content: [{ type: 'text', text: HOST.reply }] }))
+    assert.ok(await until(() => requests.length > 0, HOST.callBudget), 'manager did not reach the held model request')
+    const first = answersAt([2, 0])
+    for (const label of ['first send', 'identical retry']) {
+      const response = await answer(cardId, first)
+      assert.ok(response.ok, label + ': HTTP ' + response.status + ' ' + await response.text())
+    }
+    for (const [label, indexes] of [['a part of the queued reply', [0]], ['a queued question beside a pending one', [2, 1]]]) {
+      await expectRefusal(await answer(cardId, answersAt(indexes)), BATCH.code.settled, label)
+    }
+    const second = answersAt([3, 1])
+    assert.ok((await answer(cardId, second)).ok, 'the other two questions are still pending')
+    expectPending(await snapshot(), manager.id, [])
+    gate.resolve()
+    assert.ok(await until(async () => { await manager.whenIdle(); return userMessages(manager).length >= 3 }, HOST.timeout), 'the queued answers were not delivered')
+    await manager.whenIdle()
+    const delivered = userMessages(manager).slice(1)
+    assert.equal(delivered.length, 2, 'one message per accepted request; the retry adds none')
+    expectUserAnswer(delivered[0], { cardId, answers: inQuestionOrder(first) }, BATCH.questions)
+    expectUserAnswer(delivered[1], { cardId, answers: inQuestionOrder(second) }, BATCH.questions)
+  }, { modelHook: holdFirst })
+}))
+
+caseTest(BATCH.id, 'EP-01 description and persona', 'the ask_user description and Fishball\'s own guidance name the cardId and say answers arrive later, usually together in one message, the rest possibly later; empty selection = skipped; neither says each answer is its own message', options, (t) => withWorld(t, async ({ boot, inspect }) => {
+  await boot(async ({ manager }) => {
+    const { tools, sections } = await inspect(manager)
+    const tool = tools.find(({ name }) => name === FORM.ask)
+    assert.ok(tool, 'Fishball must offer ' + FORM.ask)
+    const guidance = sections.filter(({ name }) => !name.startsWith('tools:')).flatMap(({ text }) => text.split(HOST.summary.line))
+      .filter((line) => line.includes(FORM.ask) && line.includes('cardId'))
+    assert.ok(guidance.length > 0, 'no guidance line names ' + FORM.ask + ' and the cardId')
+    for (const [label, text] of [['description', tool.description], ['persona', guidance.join(HOST.summary.line)]]) {
+      assert.ok(text.includes('cardId'), label + ' must name the cardId: ' + text)
+      assert.doesNotMatch(text, BATCH.ownMessage, label + ' still says each answer is its own message')
+      for (const pattern of [BATCH.together, BATCH.later, BATCH.skipped]) assert.match(text, pattern, label + ': ' + text)
+    }
+  })
+}))

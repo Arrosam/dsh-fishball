@@ -712,7 +712,15 @@ export function registerTargetsCases() {
       const own = p.within(FIXTURE.handles[0])
       const holder = own.find((n) => (n.children ?? []).some((ch) => typeof ch === 'string' && ch.includes(FIXTURE.names.markup)))
       assert.ok(holder, 'the source name is not shown as text')
-      assert.equal(own.filter((n) => n.tag === 'b').length, 0)
+      // The approved redesign (the user, 2026-11-29) uses <b> for the row title and option labels, so the rule is
+      // about the source only: its markup-looking name is literal text and no element is made from it.
+      const [source] = own.filter((n) => n.props[ASK_SOURCE.sourceHook] !== undefined)
+      assert.ok(source, 'no source span [' + ASK_SOURCE.sourceHook + ']')
+      assert.ok(p.text([source]).includes(FIXTURE.names.markup), 'the source span shows the name literally')
+      const inSource = [source, ...own.filter((n) => isBelow(source, n))]
+      const madeTags = [...FIXTURE.names.markup.matchAll(/<\s*([a-z][\w-]*)/gi)].map((m) => m[1].toLowerCase())
+      assert.deepEqual(inSource.filter((n) => madeTags.includes(n.tag)).map((n) => n.tag), [], 'an element was made from the source string')
+      assert.ok(!own.some((n) => madeTags.includes(n.tag) && (n.children ?? []).some((ch) => typeof ch === 'string' && FIXTURE.names.markup.includes('>' + ch + '<'))), 'the source markup was parsed into an element')
       assert.ok(p.text(own).includes(ASK_SOURCE.sourcePrefix[lang]), `no ${show(ASK_SOURCE.sourcePrefix[lang])} prefix`)
       assert.equal(holder.props['aria-label'], undefined, 'an aria-label on the source span')
     })
