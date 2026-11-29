@@ -19,11 +19,12 @@ user. Today there are three:
   (`fishball-board`, `fishball-heartbeat`, `fishball-taskboard`) and fishball-ui's Node row bind to a
   compatible `fishballInstance` and report a missing core once. It was `board/src/instance.js` inside
   `fishball-amenities` until the amenities became their own packages (2026-11-21).
-- `./session-running`: `sessionRunning` and `SESSION_RUNNING`, the one rule for whether a connector
-  `sessions_list` summary counts as running (its root turn runs, or `runningSubagents` is above 0, as
-  DSH's sidebar spinner reads it). `fishball-core`'s running-session sidebar list and
-  `fishball-taskboard`'s session state both apply it, so the board never wakes Fishball for a session
-  the sidebar still shows as running (2026-11-29).
+- `./session-running`: `sessionRunning`, `sessionWaiting` and `SESSION_RUNNING`, the one rule for
+  whether a connector `sessions_list` summary counts as running (its root turn runs, or
+  `runningSubagents` is above 0, as DSH's sidebar spinner reads it) or waits on the owner
+  (`pendingInteraction`, which beats running: DSH's warning dot, 2026-11-30). `fishball-core`'s
+  session sidebar list and `fishball-taskboard`'s session state both apply it, so the board never wakes
+  Fishball for a session the sidebar still shows as running (2026-11-29).
 
 It imports no other package. The DSH side has its own library, `dsh-connector-shared` (in the
 dsh-connector repository); no module is shared across the two sides.
@@ -35,7 +36,7 @@ dsh-connector repository); no module is shared across the two sides.
 | `package.json` | manifest: exports `./ui-seam`, `./instance-follower`, `./session-running`; no `dsh` field |
 | `ui-seam.js` | the core / fishball-ui seam: frozen data only |
 | `instance-follower.js` | `followInstance`, `reportCoreMissing` |
-| `session-running.js` | `sessionRunning`, `SESSION_RUNNING` |
+| `session-running.js` | `sessionRunning`, `sessionWaiting`, `SESSION_RUNNING` |
 | `tests/` | its own tests (not shipped) |
 
 ## Testing

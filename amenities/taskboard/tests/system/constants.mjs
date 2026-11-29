@@ -27,17 +27,29 @@ export const TOOL = Object.freeze({
 })
 export const TOOLS = Object.freeze(Object.values(TOOL))
 export const STATUS = Object.freeze({ todo: 'todo', inProgress: 'in_progress', blocked: 'blocked', awaitingReview: 'awaiting_review', done: 'done', dropped: 'dropped' })
-export const SESSION_STATE = Object.freeze({ running: 'running', idle: 'idle', unknown: 'unknown' })
+/** C §2; WAIT (2026-11-30): 'waiting' (pendingInteraction true), never running at the same time. */
+export const SESSION_STATE = Object.freeze({ running: 'running', waiting: 'waiting', idle: 'idle', unknown: 'unknown' })
 /** C §3, §3.1, §4. */
 export const CODE = Object.freeze({
   startViaAttach: 'START_VIA_ATTACH', inProgressViaRunning: 'IN_PROGRESS_VIA_RUNNING_SESSION',
   stillRunning: 'SESSIONS_STILL_RUNNING', stateUnknown: 'SESSION_STATE_UNKNOWN', notAllowed: 'STATUS_TRANSITION_NOT_ALLOWED',
   initialTodo: 'INITIAL_STATUS_MUST_BE_TODO', notManaged: 'SESSION_NOT_MANAGED', targetUnavailable: 'TARGET_UNAVAILABLE',
   targetAmbiguous: 'TARGET_AMBIGUOUS', stale: 'stale', unavailable: 'board-unavailable', invalidInput: 'invalid-input',
+  /** WAIT W5 (2026-11-30). */
+  waitingForOwner: 'SESSIONS_WAITING_FOR_OWNER',
 })
 /** C §2 Binding.endReason, Task.blockedReason. */
 export const END_REASON = Object.freeze({ detached: 'detached', released: 'released' })
-export const BLOCKED_REASON = Object.freeze({ routineExpired: 'routine_expired' })
+export const BLOCKED_REASON = Object.freeze({ routineExpired: 'routine_expired', waitingForOwner: 'waiting_for_owner' })
+/**
+ * WAIT: the user's decisions of 2026-11-30 (relayed by the lead, W1–W9): the refusal while a session
+ * waits, the board view's wake states, and the activity line of a status change ('<from> → <to>').
+ */
+export const WAITING = Object.freeze({
+  code: 'SESSIONS_WAITING_FOR_OWNER',
+  wakeState: 'waiting-for-owner', expiredState: 'expired',
+  transition: (from, to) => from + ' → ' + to,
+})
 /** C §5: the fixed per-entry instructions, verbatim. */
 export const WAKE_TEXT = Object.freeze({
   todo: 'Attach a managed session to this task (taskboard_attach) to move it to in_progress. The host makes that change on attach; you cannot set in_progress yourself.',
@@ -140,7 +152,11 @@ export const APPLIED = Object.freeze({
 export const STORE = Object.freeze({ domain: 'fishball_task_scopes', v2: 2, pending: 'pending' })
 export const PLUGIN_ID = 'fishball-taskboard'
 /** RUN: the summary's field names (K1 sessions_list, the connector's runningSubagents). */
-export const SUMMARY = Object.freeze({ running: 'running', subagents: 'runningSubagents' })
+export const SUMMARY = Object.freeze({
+  running: 'running', subagents: 'runningSubagents',
+  /** WAIT (the user, 2026-11-30): the session waits on the owner; core's listed entry states (SEAM_TARGETS.sessionState). */
+  pending: 'pendingInteraction', state: Object.freeze({ running: 'running', waiting: 'waiting' }),
+})
 /**
  * RUN / C §2: the state an attached session's summary gives (R4 d and its contrast rows).
  * `runningSubagents: undefined` is a summary without the field (an older connector).

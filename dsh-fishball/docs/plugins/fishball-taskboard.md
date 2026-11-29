@@ -17,7 +17,7 @@ with the user's decision on `in_progress` of the same day (§3.1). It **replaces
   and the remote root session id. It may serve several tasks; it is shown under each.
 - **Host-enforced statuses** (§3.1). No model approves or infers a transition.
 - **Per-task wakes** (§5): a task that is `todo` or `in_progress` and has no attached session
-  confirmed running wakes Fishball. No fleet-wide "all sessions stopped" rule.
+  confirmed running (or waiting for the owner) wakes Fishball. No fleet-wide "all sessions stopped" rule.
 - **Routines** (§6): per-task frequency, duration, expiry.
 - **Auto-update** (§7): when an attached session returns, one tool-less request, with a model the owner
   picked from Fishball's own DSH, records progress and notes on that session's tasks only. Never a status.
@@ -43,7 +43,7 @@ starts from the previous commit; a write with an unknown outcome stops all later
   imported: null | { source, sourceRevision, fingerprint, at },
   activity: Activity[] }            // bounded per task (latest 20 per task)
 Task    = { id: 't_<uuid>', parentId, title, note, status, progress, version, createdAt, updatedAt,
-            blockedReason?: 'routine_expired', hold?: true }   // hold: imported, not yet enabled
+            blockedReason?: 'routine_expired' | 'waiting_for_owner', hold?: true }   // hold: imported, not yet enabled
 Binding = { bindingId, taskId, targetId, endpointEpoch, sessionId, title, attachedAt,
             endedAt: null | number, endReason: null | 'detached'|'released'|'deleted',
             lastReport?: { at, outcome, text, truncated } }
@@ -72,7 +72,12 @@ Each active binding has a **state**, never stored as a task status:
   spinner rule, 2026-11-29). A root whose own turn ended while its subagents still work stays
   `running`, so it holds its task `in_progress` and does not wake Fishball; a connector without
   `runningSubagents` reads 0;
-- `idle`: connected, still managed by this Fishball, not running (or its `turn-finished` was just seen);
+- `waiting` (2026-11-30): the summary's `pendingInteraction` is true: the session waits on the owner
+  (a question, plan review or permission prompt; fishball-shared `sessionWaiting`). Waiting beats
+  running, as DSH's amber warning dot beats its spinner (Rows.tsx `sessionStatuses`), so such a
+  session is never also `running`. It holds its tasks `blocked` (§3.1 rule 0) and never wakes Fishball,
+  which gets the question through its normal channel;
+- `idle`: connected, still managed by this Fishball, not running or waiting (or its `turn-finished` was just seen);
 - `unknown`: the target is not connected, its epoch retired, or no answer yet.
 A managed-sessions read (`sessions_list` through core's target-bound bridge) that no longer lists
 the session closes its bindings with reason `released` (release, take-back or deletion).
@@ -93,7 +98,8 @@ returns the new `revision`.
 | `taskboard_set_routine` | `taskId`, `expectedVersion?`, and either `clear: true` or `maxWakesPerDay?`, `minIntervalSeconds?`, `durationSeconds?` / `unlimited: true`, `renew?` | `{ok, revision, routine, timeZone, today:{date, used, limit}, nextAt}` |
 
 TaskView = Task + `sessions:[{bindingId, targetId, endpointEpoch, sessionId, title, state, shared, lastReport?}]`,
-`routine?` (with `today: {date, used, limit}`), `wake: {state, reason, nextAt?, lastAt?}` (`reason` is the state, or
+`allowed`, `lock?: {code, hint}`, `routine?` (with `today: {date, used, limit}`), `wake: {state, reason, nextAt?, lastAt?}`
+(`state` `waiting-for-owner` while an attached session waits, the card's "Waiting for you"; `reason` is the state, or
 `daily-limit` / `min-interval` / `next-day` while a routine holds it; `delivery: 'unconfirmed'` while a reserved
 wake was not accepted by core), `activity`.
 
@@ -106,11 +112,22 @@ session; a closed or unknown binding is a no-op (`closed: false`).
 
 ### 3.1 Status rules (host code; the same rules for the tools and the owner's save)
 
-The user's decision (2026-11-29): `in_progress` is host-derived.
+The user's decisions: `in_progress` is host-derived (2026-11-29); so is `blocked` while a session
+waits for the owner (2026-11-30: "on the task board it counts as blocked").
 
+0. **Waiting forces `blocked`.** While any attached session is `waiting`, each task it is attached to
+   becomes `blocked` with `blockedReason: 'waiting_for_owner'` (from any status, an earlier block
+   included), and stays there; waiting beats running (one waiting, one running: `blocked`). When no
+   attached session waits any more and none is `unknown`, the task returns to `in_progress` and the
+   usual rules apply (with nothing running it wakes Fishball; an unknown session moves nothing, so the
+   task stays blocked until its state is known). **One line:** a pending wait makes the task blocked;
+   when it ends the task goes back to `in_progress`, whoever had set `blocked` before (who set it is
+   not tracked). A routine that expires during the wait takes the block over (§6), and a wait that
+   ends on a task whose routine had already expired leaves it `blocked` with `routine_expired`
+   (the usual rule for an expired routine; no second notice).
 1. **Running forces `in_progress`.** Whenever an attached session is confirmed `running`, each task it
    is attached to that is not `in_progress` becomes `in_progress` (from any status), and stays there
-   while any attached session runs.
+   while any attached session runs, unless one waits (rule 0).
 2. **Nobody sets `in_progress` by hand.** A manual `in_progress` is refused: from `todo`
    `START_VIA_ATTACH`, from any other status `IN_PROGRESS_VIA_RUNNING_SESSION`.
 3. **Attaching starts a `todo` task.** A verified attach to a `todo` task records the binding and
@@ -124,8 +141,9 @@ The user's decision (2026-11-29): `in_progress` is host-derived.
 5. **From `todo`** only `blocked` or `dropped` (otherwise `STATUS_TRANSITION_NOT_ALLOWED`).
 
    **Precedence of refusals:** a requested `in_progress` is always `START_VIA_ATTACH` (from `todo`) or
-   `IN_PROGRESS_VIA_RUNNING_SESSION`. Otherwise, while any attached session runs, **every** manual change
-   from any status is refused `SESSIONS_STILL_RUNNING` (rule 1 holds or is about to force `in_progress`);
+   `IN_PROGRESS_VIA_RUNNING_SESSION`. Otherwise, while any attached session waits, **every** manual
+   change from any status is refused `SESSIONS_WAITING_FOR_OWNER` (with `sessions`; rule 0 holds or is
+   about to force `blocked`); then, while any runs, `SESSIONS_STILL_RUNNING` (with `sessions`; rule 1);
    an unknown session blocks only a change out of `in_progress` (`SESSION_STATE_UNKNOWN`); then the
    table's own `STATUS_TRANSITION_NOT_ALLOWED` (e.g. `in_progress → todo` with all sessions stopped).
    Routes answer transition refusals and `stale` with HTTP 409.
@@ -146,7 +164,8 @@ The right-sidebar **Task board** tab and its header entry appear only on the Fis
 conversation (the page stream's frame names `managerSessionId`); another session's tab says the task
 board belongs to Fishball and shows no data. The board view: a task list with **one status chip per
 task** (awaiting review keeps its violet look), each task's attached sessions listed under it
-(`S-…` short id, title, state: running / idle / unknown), a routine badge, and the wake state.
+(`S-…` short id, title, state: running / waiting for you / idle / unknown), a routine badge, and the
+wake state ("Waiting for you" while an attached session waits; the task's chip then reads blocked).
 There is no review queue, Confirm or Reject anywhere (the user, 2026-11-29); an `awaiting_review`
 task is changed in **Edit** like any other.
 Selecting a task opens its detail: routine settings (daily maximum, minimum interval, duration or
@@ -179,7 +198,10 @@ Errors: 400 `invalid-input`/`limit-reached` with `field`; 409 `stale` and the tr
 ## 5. Waking Fishball
 
 **Eligible task** = status `todo` or `in_progress`, no import `hold`, routine not expired, no attached
-session `running`, and no attached session `unknown` (unknown never wakes, and never auto-switches).
+session `running` or `waiting`, and no attached session `unknown` (unknown never wakes, and never
+auto-switches). A task blocked because a session waits never wakes Fishball: the question reaches it
+through its normal channel; when the wait ends the task returns to `in_progress` (an edge) and wakes
+by the rules below if nothing runs.
 Zero attachments counts as zero running. `blocked`, `awaiting_review`, `done`, `dropped` never wake.
 
 **When:** Fishball must be idle (its manager agent not running), not paused by the owner, and with no
@@ -218,9 +240,10 @@ ordinary edit keeps `startAt`; `renew` restarts the duration (a new `period`).
 
 **Expiry** (at or after `expiresAt`, checked before any wake): a `todo`, `awaiting_review` or
 `blocked` task becomes `blocked` with `blockedReason: 'routine_expired'`; an `in_progress` task becomes
-`blocked` too, except while an attached session runs: rule 1 keeps it `in_progress`, and the expiry
-is applied (blocked, and the notice) as soon as its sessions stop, so an expired task is never left
-in progress without work. Its schedule closes: no further work wakes until the owner renews or
+`blocked` too, except while an attached session runs or waits: rule 1 keeps it `in_progress` (rule 0
+`blocked` for waiting), and the expiry is applied (blocked with reason `routine_expired`, and the
+notice) as soon as its sessions stop, so an expired task is never left in progress without work nor
+returned there when a wait ends. Its schedule closes: no further work wakes until the owner renews or
 removes the routine. Fishball gets **one** notice per task and period (not counted as a wake).
 `done`/`dropped` tasks expire silently. A routine change raises the task's `version`. Periods only rise: clearing and re-adding a routine starts a
 new period, never one whose expiry was already handled.

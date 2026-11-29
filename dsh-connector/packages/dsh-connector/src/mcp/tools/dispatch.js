@@ -22,9 +22,11 @@
  * 2. a contributed name → C-EXT's own pipeline (`contributions.call`), unchanged; a throw from it
  *    (C-EXT is built never to) is `operation-failed`, so no thrown message reaches the client;
  * 3. the arguments against K1's closed `inputSchema` → `invalid-arguments` (an undeclared
- *    `notifyWhenFinished` included, R-WATCH-03);
+ *    `notifyWhenFinished` included, R-WATCH-03), its `message` naming every missing or invalid
+ *    field and what it expects (schema-value/refusal.js, the user's 2026-11-30 request);
  * 4. the payload rules (payload-rules.js: contract 1.2 §8's lengths, counts, bytes and required
- *    reasons) → their K1 code;
+ *    reasons) → their K1 code, an `invalid-arguments` one naming its field the same way;
+ *    session_start's missing or empty `folder` adds the folder advice to either;
  * 5. the tool's body (handlers.js). A `{ok: false, code}` is that refusal; a code outside K1's
  *    REFUSAL is a wiring fault, logged by that code and answered `operation-failed`. A throw is a
  *    refusal only for a domain `RefusalError` whose code is in K1's REFUSAL; anything else
@@ -40,8 +42,9 @@ import { ProtocolError, ProtocolErrorCode } from '@modelcontextprotocol/server'
 import { PAIR_ONLY, REFUSAL, SCOPE, TOOL, TOOLS, okResult, refusalResult } from '../../../mcp-schema/index.js'
 import { FolderRefusal, RefusalError, diagnosticOf } from '../../errors.js'
 import { validateValue } from '../../schema-value/index.js'
+import { argumentsRefusal } from '../../schema-value/refusal.js'
 import { exceedsToolInputLimit } from '../../schema-value/tool-input.js'
-import { ENVELOPE_KEYS, FOLDER_ADVICE, LOG, TOOLS_METHOD, UNKNOWN_TOOL } from './constants.js'
+import { EMPTY_ARRAYS, ENVELOPE_KEYS, FOLDER_ADVICE, LOG, TOOLS_METHOD, UNKNOWN_TOOL } from './constants.js'
 import { payloadRefusal } from './payload-rules.js'
 
 /** The codes a refusal may carry: K1's vocabulary only (R-CON-02). */
@@ -61,6 +64,10 @@ const CORE = new Map(TOOLS.map((definition) => [definition.name, Object.freeze({
 const PAIR_ONLY_TOOLS = TOOLS.filter((definition) => PAIR_ONLY.tools.includes(definition.name))
 
 const fullPower = (caller) => caller.scope === SCOPE.full
+
+/** session_start's folder advice for arguments whose `folder` is missing, not a string, or empty. */
+const folderAdvice = (name) => (name !== TOOL.sessionStart ? undefined
+  : (args) => (typeof args?.folder !== 'string' || args.folder.length === 0 ? FOLDER_ADVICE : undefined))
 const unknownTool = () => new ProtocolError(ProtocolErrorCode.InvalidParams, UNKNOWN_TOOL)
 
 /** A domain refusal's code, when it is K1 vocabulary. */
@@ -95,11 +102,8 @@ export function createDispatch({ handlers, contributions, pairs, now, logger }) 
     const { name, inputSchema } = core.definition
     try {
       if (exceedsToolInputLimit(args)) return refusalResult(REFUSAL.limitExceeded)
-      const refused = validateValue(inputSchema, args).ok ? payloadRefusal(name, args, now()) : REFUSAL.invalidArguments
-      if (refused !== undefined) {
-        const badFolder = name === TOOL.sessionStart && (typeof args?.folder !== 'string' || args.folder.length === 0)
-        return refusalResult(refused, {}, badFolder ? FOLDER_ADVICE : undefined)
-      }
+      const refused = argumentsRefusal(inputSchema, args, { rule: (checked) => payloadRefusal(name, checked, now()), invalidCode: REFUSAL.invalidArguments, advice: folderAdvice(name), emptyArrays: EMPTY_ARRAYS })
+      if (refused !== undefined) return refusalResult(refused.code, {}, refused.message)
       return envelope(core, await handlers[name](args, { caller }))
     } catch (error) {
       const code = refusalCode(error)

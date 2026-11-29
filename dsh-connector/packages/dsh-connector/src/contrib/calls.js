@@ -5,7 +5,8 @@
  * 1. the name resolves to a visible registration, else `undefined` (the MCP layer answers
  *    JSON-RPC -32602 "unknown tool"; a quarantined tool is unknown too);
  * 2. the argument JSON fits the endpoint element limit and min(declared, ceiling) bytes, else `limit-exceeded`;
- * 3. the arguments are valid against `inputSchema`, else `invalid-arguments`;
+ * 3. the arguments are valid against `inputSchema`, else `invalid-arguments`, its `message` naming
+ *    every missing or invalid field (schema-value/refusal.js, as for core tools);
  * 4. fewer than TOOL_LIMITS.contributorInFlightCalls calls of the contributor are running, else
  *    `queue-full`. There is no per-contributor call rate (K2).
  * Authentication, pair-only filtering and the per-principal limits are the MCP layer's (C-HTTP,
@@ -24,6 +25,7 @@ import { redact } from 'dsh-connector-shared/redact'
 import { FAILURE_KIND, LOG, RESULT_FIELD, RESULT_KEYS } from './constants.js'
 import { byteLength, snapshotJson } from './json.js'
 import { validateValue } from '../schema-value/index.js'
+import { argumentsRefusal } from '../schema-value/refusal.js'
 import { exceedsToolInputLimit } from '../schema-value/tool-input.js'
 
 /** Any lossless JSON object: what `data` must be before its own schema is checked (Fishball A). */
@@ -100,7 +102,8 @@ export function createCalls({ registry, logger }) {
     try { text = JSON.stringify(args) } catch { return refusalResult(CALL_CODE.invalidArguments) }
     if (text === undefined) return refusalResult(CALL_CODE.invalidArguments)
     if (byteLength(text) > reg.limits.argumentBytes) return refusalResult(CALL_CODE.limitExceeded)
-    if (!validateValue(reg.def.inputSchema, args).ok) return refusalResult(CALL_CODE.invalidArguments)
+    const refused = argumentsRefusal(reg.def.inputSchema, args, { invalidCode: CALL_CODE.invalidArguments })
+    if (refused !== undefined) return refusalResult(refused.code, {}, refused.message)
     if (registry.runningFor(reg.act) >= TOOL_LIMITS.contributorInFlightCalls) return refusalResult(CALL_CODE.queueFull)
     return undefined
   }

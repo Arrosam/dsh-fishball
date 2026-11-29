@@ -160,6 +160,12 @@ export const SEAM_TARGETS = Object.freeze({
   kind: Object.freeze({ parent: 'parent', remote: 'remote' }),
   identity: Object.freeze({ pending: 'pending', live: 'live', unsupported: 'unsupported', stale: 'stale' }),
   placeholder: Object.freeze({ unnamed: 'name-unavailable', unset: 'not-set' }),
+  /**
+   * A listed managed session's state (`TargetView.runningSessions[].state`, 2026-11-30): `running`
+   * (the spinner) or `waiting` (it waits on the owner: DSH's amber warning dot; fishball-shared
+   * `sessionWaiting`, which beats running).
+   */
+  sessionState: Object.freeze({ running: 'running', waiting: 'waiting' }),
   route: Object.freeze({
     list: '/api/fishball/targets',
     read: 'GET',

@@ -368,6 +368,32 @@ function registerUseCases(sdk) {
     for (const args of [{}, { key: 1 }]) await assertRefusedResult(sdk, await world.call(D, toolOf(c), args), CALL_CODE.invalidArguments)
     assert.equal(c.calls.length, 0, 'execute ran')
   })
+  // R-ARGS (the user, 2026-11-30): a contributed tool's invalid-arguments message names each field as the core tools do.
+  for (const [label, args, parts] of [
+    ['missing key', {}, ['key: required string']],
+    ['key of the wrong type', { key: 1 }, ['key: expected string']],
+    // FIXTURE.inputSchema is open (no additionalProperties: false), so an undeclared argument fails nothing there.
+  ]) {
+    row(sdk, ID.uc01, 'E1 (fields: ' + label + ')', 'invalid arguments (' + label + ') → invalid-arguments whose message names ' + parts.join(' and ') + '; no value echoed; execute never runs', async (t) => {
+      const world = await worldFor(t, sdk)
+      const c = await world.add(FIXTURE.pkg.board)
+      const sc = await assertRefusedResult(sdk, await world.call(D, toolOf(c), args), CALL_CODE.invalidArguments)
+      assert.equal(typeof sc.message, 'string', 'no message: ' + json(sc))
+      for (const part of parts) assert.ok(sc.message.includes(part), json(part) + ' not in: ' + sc.message)
+      assert.ok(!sc.message.includes(FIXTURE.marker) && !sc.message.includes(FIXTURE.secretPath), 'a value was echoed: ' + sc.message)
+      assert.equal(c.calls.length, 0, 'execute ran')
+    })
+  }
+  // The lead's correction (2026-11-30): a contributed tool's required array never says "pass [] if none" (its minimum is unknown).
+  row(sdk, ID.uc01, 'E1 (fields: required array)', 'a contributed tool with a required array field: missing → "items: required array", without "pass [] if none"', async (t) => {
+    const world = await worldFor(t, sdk)
+    const schema = { type: 'object', properties: { items: { type: 'array', items: { type: 'string' } } }, required: ['items'] }
+    const c = await world.add(FIXTURE.pkg.board, { definition: () => ({ inputSchema: schema }) })
+    const sc = await assertRefusedResult(sdk, await world.call(D, toolOf(c), {}), CALL_CODE.invalidArguments)
+    assert.ok(sc.message?.includes('items: required array'), json(sc))
+    assert.ok(!sc.message.includes('pass [] if none'), 'a contributed array says "pass [] if none": ' + sc.message)
+    assert.equal(c.calls.length, 0, 'execute ran')
+  })
   row(sdk, ID.uc01, 'E2 (401)', 'an unauthenticated request → 401 before any MCP processing', null, LATER.http)
   row(sdk, ID.uc01, 'E2 (pair-only)', 'a pair-only access token does not see the tool', null, LATER.tools)
   row(sdk, ID.uc01, 'E3', 'register with no loader entry → contributor-unidentified; nothing registered', async (t) => {

@@ -31,9 +31,11 @@ export const CLOSED_STATUSES = Object.freeze([STATUS.done, STATUS.dropped])
 /**
  * An attached session's observed state; never a task status. `unknown` (target not connected,
  * epoch replaced, no answer yet) neither wakes Fishball nor forces in_progress: the user asked that
- * an unconfirmed state never act on its own.
+ * an unconfirmed state never act on its own. `waiting` (2026-11-30): the session waits on the owner
+ * (a pending question, plan review or permission prompt; fishball-shared `sessionWaiting`); it is
+ * never also `running`, and it holds its tasks blocked (rules.js).
  */
-export const SESSION_STATE = Object.freeze({ running: 'running', idle: 'idle', unknown: 'unknown' })
+export const SESSION_STATE = Object.freeze({ running: 'running', waiting: 'waiting', idle: 'idle', unknown: 'unknown' })
 
 /** Why a task is not waking now (the board view's `wake.reason`); otherwise the reason is its state. */
 export const WAKE_REASON = Object.freeze({ dailyLimit: 'daily-limit', minInterval: 'min-interval', nextDay: 'next-day' })
@@ -60,6 +62,7 @@ export const TRANSITION_CODE = Object.freeze({
   startViaAttach: 'START_VIA_ATTACH',
   inProgressViaRunning: 'IN_PROGRESS_VIA_RUNNING_SESSION',
   stillRunning: 'SESSIONS_STILL_RUNNING',
+  waitingForOwner: 'SESSIONS_WAITING_FOR_OWNER',
   stateUnknown: 'SESSION_STATE_UNKNOWN',
   notAllowed: 'STATUS_TRANSITION_NOT_ALLOWED',
   initialTodo: 'INITIAL_STATUS_MUST_BE_TODO',
@@ -69,6 +72,7 @@ export const TRANSITION_HINT = Object.freeze({
   [TRANSITION_CODE.startViaAttach]: 'From todo you may set blocked or dropped. Use taskboard_attach on this task to start it; the host moves it to in_progress.',
   [TRANSITION_CODE.inProgressViaRunning]: 'Nobody sets in_progress by hand: attach a session to this task and make it run (or prompt an attached one); a running attached session moves the task to in_progress.',
   [TRANSITION_CODE.stillRunning]: 'An attached session is still running, which keeps this task in_progress. Stop those sessions first (or wait until they finish), then change the status.',
+  [TRANSITION_CODE.waitingForOwner]: 'An attached session is waiting for the owner (a question, plan review or permission), which keeps this task blocked. Once the owner answers, the task returns to in_progress by itself; then change the status if needed.',
   [TRANSITION_CODE.stateUnknown]: 'An attached session\'s state is unknown (its DSH is not connected). Wait until it is known, or detach it, then change the status.',
   [TRANSITION_CODE.notAllowed]: 'Pick one of the allowed statuses.',
   [TRANSITION_CODE.initialTodo]: 'New tasks start as todo; attach a session to start one.',
@@ -121,7 +125,13 @@ export const ID = Object.freeze({
   shortSessionPrefix: 'S-',
 })
 
-export const BLOCKED_REASON = Object.freeze({ routineExpired: 'routine_expired' })
+/**
+ * Why the host blocked a task. `waitingForOwner` (2026-11-30): an attached session waits on the
+ * owner; the task returns to in_progress when no attached session waits any more (rules.js). It is
+ * set over any earlier block, the owner's or an expiry's (the user: keep it simple, don't track who
+ * set blocked).
+ */
+export const BLOCKED_REASON = Object.freeze({ routineExpired: 'routine_expired', waitingForOwner: 'waiting_for_owner' })
 export const END_REASON = Object.freeze({ detached: 'detached', released: 'released', retired: 'retired', deleted: 'deleted' })
 /** `review`: an old board's pending review, applied directly at the cutover or at open (migration.js). */
 export const ACTIVITY = Object.freeze({ wake: 'wake', expiry: 'expiry', return: 'return', update: 'update', status: 'status', attach: 'attach', detach: 'detach', skip: 'skip', review: 'review' })

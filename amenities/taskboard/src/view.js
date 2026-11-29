@@ -2,7 +2,7 @@
  * The board as Fishball's read tool, the owner's routes and the page-stream topic show it (contract
  * §3 TaskView, §4). Pure: the caller passes the clock, the observed session states and the zone.
  */
-import { CLOSED_STATUSES, DELIVERY, SESSION_STATE, STATUS } from './constants.js'
+import { BLOCKED_REASON, CLOSED_STATUSES, DELIVERY, SESSION_STATE, STATUS } from './constants.js'
 import { allowedTargets, lockView } from './rules.js'
 import { isEligible } from './wake.js'
 import { isExpired, localDay, routineOpensAt, usedOn } from './routine.js'
@@ -12,6 +12,8 @@ import { activeBindings, anyIn, sessionKey, sessionsOf } from './tasks.js'
 export const WAKE_STATE = Object.freeze({
   due: 'due', waiting: 'waiting', running: 'running', unknown: 'unknown', notActionable: 'not-actionable',
   held: 'held', expired: 'expired', paused: 'paused',
+  /** An attached session waits on the owner: the task is blocked and never wakes (the card's "Waiting for you"). */
+  waitingForOwner: 'waiting-for-owner',
 })
 
 function wakeOf(doc, task, sessions, routine, { now, timeZone }) {
@@ -25,7 +27,8 @@ function wakeOf(doc, task, sessions, routine, { now, timeZone }) {
     ...(unconfirmed ? { delivery: DELIVERY.unconfirmed } : {}),
   })
   if (task.hold) return at(WAKE_STATE.held)
-  if (routine && isExpired(routine, now) || task.blockedReason) return at(WAKE_STATE.expired)
+  if (anyIn(sessions, SESSION_STATE.waiting)) return at(WAKE_STATE.waitingForOwner)
+  if (routine && isExpired(routine, now) || task.blockedReason === BLOCKED_REASON.routineExpired) return at(WAKE_STATE.expired)
   if (task.status !== STATUS.todo && task.status !== STATUS.inProgress) return at(WAKE_STATE.notActionable)
   if (anyIn(sessions, SESSION_STATE.running)) return at(WAKE_STATE.running)
   if (anyIn(sessions, SESSION_STATE.unknown)) return at(WAKE_STATE.unknown)

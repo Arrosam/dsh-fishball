@@ -1,6 +1,7 @@
 /**
  * The board document's bookkeeping beside the task rules (contract §2–§3.1, §6): attachments,
- * per-task activity, the host-forced in_progress and routine expiry. There is no review queue (the
+ * per-task activity, the host-forced statuses (blocked while a session waits, in_progress while one
+ * runs) and routine expiry. There is no review queue (the
  * user, 2026-11-29: every allowed change applies directly; awaiting_review is an ordinary status). Pure: every function
  * takes the document and returns the next one (the same object when nothing changed); the caller
  * passes the clock, ids and the observed session states (`stateOf(binding)`).
@@ -8,7 +9,7 @@
 import {
   ACTIVITY, BLOCKED_REASON, CLOSED_STATUSES, END_REASON, ID, LIMITS, SESSION_STATE, STATUS, TEXT,
 } from './constants.js'
-import { forcedInProgress } from './rules.js'
+import { forcedBlocked, forcedInProgress, waitEnded } from './rules.js'
 import { isExpired } from './routine.js'
 import { revisedTask } from './board.js'
 
@@ -44,8 +45,9 @@ export function withActivity(doc, taskId, kind, text, at) {
 
 /**
  * Commit task changes with their bookkeeping: a status change is applied as it is (no change waits
- * for a confirmation), clears a routine-expiry reason (unless `blockedReason` names the one this
- * change sets) and is logged. `next` is the full new task list.
+ * for a confirmation), clears the task's earlier block reason (unless `blockedReason` names the one
+ * this change sets, or the changed task carries a new reason of its own, as the host's waiting block
+ * does) and is logged. `next` is the full new task list.
  */
 export function withTasks(doc, next, { at, blockedReason }) {
   if (next === doc.tasks) return doc
@@ -55,9 +57,9 @@ export function withTasks(doc, next, { at, blockedReason }) {
     const old = before.get(task.id)
     if (old === undefined || old.status === task.status) return task
     result = withActivity(result, task.id, ACTIVITY.status, old.status + TEXT.arrow + task.status, at)
-    // The expiry reason describes that one blocked state; any later status replaces it.
+    // A block reason describes that one blocked state; any later status replaces it.
     if (blockedReason !== undefined) return { ...task, blockedReason }
-    if (task.blockedReason === undefined) return task
+    if (task.blockedReason === undefined || task.blockedReason !== old.blockedReason) return task
     const { blockedReason: _reason, ...rest } = task
     return rest
   })
@@ -126,16 +128,35 @@ export function newEpisode(doc, taskIds) {
 }
 
 /**
- * Rule 1: every task with a running attached session that is not in_progress becomes in_progress
- * now. Unknown states move nothing.
+ * The status (and block reason) the host forces on this task now (rules.js), or undefined. A wait
+ * that ends on a task whose routine has expired returns it to the usual rule for an expired routine
+ * (blocked, routine_expired) rather than to in_progress: that expiry was handled (and noticed)
+ * already, so nothing else would ever block it again (§6: never left in progress without work).
+ */
+function hostChange(task, sessions, expired) {
+  if (forcedBlocked(task, sessions)) return { status: STATUS.blocked, blockedReason: BLOCKED_REASON.waitingForOwner }
+  if (waitEnded(task, sessions)) return expired ? { blockedReason: BLOCKED_REASON.routineExpired } : { status: STATUS.inProgress }
+  if (forcedInProgress(task, sessions)) return { status: STATUS.inProgress }
+  return undefined
+}
+
+/**
+ * The host-derived statuses (rules.js): a task with a waiting attached session becomes blocked with
+ * reason waiting_for_owner (from any status, an existing block included); a task blocked for waiting
+ * whose sessions no longer wait (and none is unknown) returns to in_progress (or, its routine
+ * expired, keeps blocked with the expiry's reason); otherwise a task with a
+ * running attached session becomes in_progress (rule 1). Unknown states move nothing. A repeated
+ * evaluation of the same states changes nothing more.
  * @returns {{doc, moved: string[]}}
  */
-export function forceRunning(doc, stateOf, { at }) {
+export function forceHostStatuses(doc, stateOf, { at }) {
   const moved = []
   const tasks = doc.tasks.map((task) => {
-    if (!forcedInProgress(task, sessionsOf(doc, task.id, stateOf))) return task
+    const routine = doc.routines[task.id]
+    const change = hostChange(task, sessionsOf(doc, task.id, stateOf), routine !== undefined && isExpired(routine, at))
+    if (change === undefined) return task
     moved.push(task.id)
-    return revisedTask(task, { status: STATUS.inProgress }, at)
+    return revisedTask(task, change, at)
   })
   if (moved.length === 0) return { doc, moved }
   return { doc: withTasks(doc, tasks, { at }), moved }
@@ -143,10 +164,11 @@ export function forceRunning(doc, stateOf, { at }) {
 
 /**
  * Routine expiry (contract §6): each task whose routine period expired and was not yet handled gets
- * `expiredPeriod`; an open task that is not held in_progress by a running session becomes blocked
- * with reason routine_expired. A task kept in_progress by a running session at expiry is blocked once
- * its sessions stop (the period stays pending until then, so it is never stuck in_progress while
- * expired); Fishball's one notice is sent when the task is actually handled. done/dropped expire silently.
+ * `expiredPeriod`; an open task that is not held by a running or waiting session becomes blocked
+ * with reason routine_expired. A task held in_progress by a running session, or blocked by a waiting
+ * one, at expiry is blocked for the expiry once its sessions stop (the period stays pending until
+ * then, so it is never left in_progress while expired, nor returned there when the wait ends);
+ * Fishball's one notice is sent when the task is actually handled. done/dropped expire silently.
  * @returns {{doc, notices: {task, from}[]}} the tasks Fishball must be told about once.
  */
 export function expireRoutines(doc, stateOf, { now }) {
@@ -155,14 +177,20 @@ export function expireRoutines(doc, stateOf, { now }) {
   for (const [taskId, routine] of Object.entries(doc.routines)) {
     const task = next.tasks.find((item) => item.id === taskId)
     if (!task || !isExpired(routine, now) || next.wakes[taskId]?.expiredPeriod === routine.period) continue
-    if (anyIn(sessionsOf(next, taskId, stateOf), SESSION_STATE.running)) continue
+    const sessions = sessionsOf(next, taskId, stateOf)
+    if (anyIn(sessions, SESSION_STATE.running) || anyIn(sessions, SESSION_STATE.waiting)) continue
     next = { ...next, wakes: { ...next.wakes, [taskId]: { ...(next.wakes[taskId] ?? {}), expiredPeriod: routine.period } } }
     if (CLOSED_STATUSES.includes(task.status)) continue
+    const index = next.tasks.indexOf(task)
     if (task.status !== STATUS.blocked) {
-      const index = next.tasks.indexOf(task)
       next = withTasks(next, next.tasks.with(index, revisedTask(task, { status: STATUS.blocked }, now)), { at: now, blockedReason: BLOCKED_REASON.routineExpired })
+    } else if (task.blockedReason === BLOCKED_REASON.waitingForOwner) {
+      // The expiry takes over a waiting block, so the wait's end no longer returns it to in_progress.
+      next = { ...next, tasks: next.tasks.with(index, revisedTask(task, { blockedReason: BLOCKED_REASON.routineExpired }, now)) }
     }
-    next = withActivity(next, taskId, ACTIVITY.expiry, TEXT.because(task.status + TEXT.arrow + STATUS.blocked, BLOCKED_REASON.routineExpired), now)
+    // A task already blocked keeps its status; its line names only the new reason.
+    const moved = task.status === STATUS.blocked ? STATUS.blocked : task.status + TEXT.arrow + STATUS.blocked
+    next = withActivity(next, taskId, ACTIVITY.expiry, TEXT.because(moved, BLOCKED_REASON.routineExpired), now)
     notices.push({ task: next.tasks.find((item) => item.id === taskId), from: task.status })
   }
   return { doc: next, notices }

@@ -111,7 +111,34 @@ export function registerStartCases(sdk) {
     for (const [label, args, code] of REFUSALS) {
       const before = await w.call('sessionIds')
       const r = await serviceStart(w, p, args(folder))
-      assert.deepEqual(r.value, { ok: false, code }, label + ': ' + JSON.stringify(r))
+      // R-ARGS (2026-11-30): an invalid-arguments refusal now carries a message; the code is the contract.
+      assert.deepEqual([r.value?.ok, r.value?.code], [false, code], label + ': ' + JSON.stringify(r))
+      if (code === REFUSAL.invalidArguments) assert.equal(typeof r.value.message, 'string', label + ': no message')
+      assert.deepEqual(r.calls, [], label + ': afterManaged was called')
+      assert.deepEqual(await w.call('sessionIds'), before, label + ': a session was created')
+    }
+  })
+
+  // R-ARGS (the user, 2026-11-30): start({principalKey, args}) refuses bad arguments with {ok: false, code: invalid-arguments, message}
+  // naming the fields as the core tools do; nothing is created and afterManaged is never called.
+  const NAMED = [
+    ['missing attachments', (f) => { const { attachments, ...rest } = startArgs(f); return rest }, ['attachments: required array', 'pass [] if none']],
+    ['a title of the wrong type', (f) => startArgs(f, { title: 5 }), ['title: expected string']],
+    ['an unknown field', (f) => startArgs(f, { fbixExtra: 'fbix-secret-value' }), ['fbixExtra: not a declared argument']],
+    // The folder advice is required of the MCP tool (mcp-tools ARGS-FIELD-EP); the service must name the field.
+    ['an empty folder', () => startArgs(''), ['folder']],
+    ['several missing', () => ({ attachments: [] }), ['folder: required string', 'title: required string', 'message: required string']],
+  ]
+  row(sdk, 'SRV-START-07', 'EP (refusal messages name the fields)', 'start() refusals of bad arguments are {ok: false, code: invalid-arguments, message} and the message names each field (required <type> / expected <type> / not a declared argument; the folder advice); no value echoed; no session, no afterManaged', async (t) => {
+    const w = await world(sdk)
+    const p = await principal(t, w)
+    const folder = await w.call('folder', { name: tok('srvstart') })
+    for (const [label, args, parts] of NAMED) {
+      const before = await w.call('sessionIds')
+      const r = await serviceStart(w, p, args(folder))
+      assert.deepEqual([r.value?.ok, r.value?.code, typeof r.value?.message], [false, REFUSAL.invalidArguments, 'string'], label + ': ' + JSON.stringify(r))
+      for (const part of parts) assert.ok(r.value.message.includes(part), label + ': ' + JSON.stringify(part) + ' not in ' + r.value.message)
+      assert.ok(!r.value.message.includes('fbix-secret-value'), label + ': a value was echoed')
       assert.deepEqual(r.calls, [], label + ': afterManaged was called')
       assert.deepEqual(await w.call('sessionIds'), before, label + ': a session was created')
     }

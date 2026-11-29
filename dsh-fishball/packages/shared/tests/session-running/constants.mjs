@@ -26,8 +26,8 @@ export const SUBJECT = Object.freeze({
   manifest: path.join(PACKAGE_DIR, 'package.json'),
 })
 
-/** R2: the module's exports. */
-export const EXPORTS = Object.freeze(['SESSION_RUNNING', 'sessionRunning'])
+/** R2 and W-A (2026-11-30: the new export sessionWaiting): the module's exports. */
+export const EXPORTS = Object.freeze(['SESSION_RUNNING', 'sessionRunning', 'sessionWaiting'])
 /** R2: SESSION_RUNNING's exact value. */
 export const SESSION_RUNNING = Object.freeze({ runningField: 'running', subagentsField: 'runningSubagents', noSubagents: 0 })
 

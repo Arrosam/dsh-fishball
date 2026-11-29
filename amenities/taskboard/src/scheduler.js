@@ -4,7 +4,8 @@
  * writer, so the check, the debit (issued instant) and the reserved notice commit together:
  *
  * 1. expire routines (one expiry notice per task and period, not a wake);
- * 2. running attached sessions force in_progress (rule 1);
+ * 2. the host-derived statuses: waiting attached sessions force blocked, a wait's end returns
+ *    in_progress, running attached sessions force in_progress (rule 1);
  * 3. per task: an eligible task without a routine wakes when it first became eligible in this
  *    episode (an edge) and again at every distinct ordinary Fishball stop; with a routine it wakes
  *    when its gates open (an edge uses gateOpensAt, a continued episode repeatOpensAt), and a timer
@@ -17,7 +18,7 @@
 import { ACTIVITY, LIMITS, LOG, SCHEDULE, NAMESPACE } from './constants.js'
 import { isEligible, wakeEntry, wakeNotice, expiryNotice } from './wake.js'
 import { routineOpensAt, usedOn } from './routine.js'
-import { expireRoutines, forceRunning, sessionsOf, withActivity } from './tasks.js'
+import { expireRoutines, forceHostStatuses, sessionsOf, withActivity } from './tasks.js'
 
 const noticeKey = (noticeId) => SCHEDULE.notifyKeyPrefix + noticeId
 const NOTICE = SCHEDULE.notice
@@ -34,7 +35,7 @@ export function plan(doc, { now, stopKey: given, deliverable, stateOf, timeZone,
   // Expiry first: it wins a tie with a wake at the same instant (proposal "Expiry wins ties").
   const expired = expireRoutines(doc, stateOf, { now })
   const expiries = expired.notices
-  let next = forceRunning(expired.doc, stateOf, { at: now }).doc
+  let next = forceHostStatuses(expired.doc, stateOf, { at: now }).doc
   const entries = []
   const members = []
   let nextAt

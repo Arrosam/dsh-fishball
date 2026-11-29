@@ -83,6 +83,8 @@ export const SEAM_TARGETS = Object.freeze({
     kind: Object.freeze({ parent: 'parent', remote: 'remote' }),
     identity: Object.freeze({ pending: 'pending', live: 'live', unsupported: 'unsupported', stale: 'stale' }),
     placeholder: Object.freeze({ unnamed: 'name-unavailable', unset: 'not-set' }),
+    /** W-B (the lead's relay, 2026-11-30): a listed managed session's state, running or waiting. */
+    sessionState: Object.freeze({ running: 'running', waiting: 'waiting' }),
     route: Object.freeze({
       list: TARGETS_ROUTE,
       read: 'GET',
@@ -109,7 +111,7 @@ export const SEAM_TARGETS = Object.freeze({
   /** The route keys that are not action paths. */
   routeMeta: Object.freeze(['list', 'read', 'method', 'targetIdField', 'fields']),
   /** Word groups whose words must differ within the group. */
-  wordGroups: Object.freeze(['state', 'kind', 'identity', 'placeholder', 'refusal']),
+  wordGroups: Object.freeze(['state', 'kind', 'identity', 'placeholder', 'refusal', 'sessionState']),
   /** The MULTI-0 withdrawn K3a routes (review S6): no seam route names them. */
   withdrawn: Object.freeze(['/api/fishball/connect', '/api/fishball/connect/cancel']),
 })
