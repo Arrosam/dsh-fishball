@@ -183,7 +183,7 @@ export function createService({ store, sessions, stateOf, scheduler, instance, m
     return { ok: true, revision: done.revision, task, sessions }
   }
 
-  /** The owner's Reopen of a done or dropped task, with an optional one-line instruction for Fishball. */
+  /** The owner's Reopen of a done or dropped task, with its required one-line instruction for Fishball. */
   async function reopen(body) {
     const args = ownerArgs(body)
     const instruction = instructionOf(args.instruction)

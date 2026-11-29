@@ -27,18 +27,19 @@ export const CODE = Object.freeze({
 })
 
 /**
- * C §3.1 rules 4-6: the manual targets of each status when no attached session runs and none blocks
- * the change (in_progress itself is never a manual target, rule 2).
+ * The user's status table (2026-11-30, C §3.1): exactly the manual targets of each status (Fishball's
+ * taskboard_update) when no lock applies; in_progress is never a manual target (rule 2).
  */
-const OTHERS = (from) => Object.freeze(STATUSES.filter((s) => s !== from && s !== STATUS.inProgress))
 export const TABLE = Object.freeze({
   [STATUS.todo]: Object.freeze([STATUS.blocked, STATUS.dropped]),
   [STATUS.inProgress]: Object.freeze([STATUS.blocked, STATUS.awaitingReview, STATUS.done, STATUS.dropped]),
-  [STATUS.blocked]: OTHERS(STATUS.blocked),
-  [STATUS.awaitingReview]: OTHERS(STATUS.awaitingReview),
-  [STATUS.done]: OTHERS(STATUS.done),
-  [STATUS.dropped]: OTHERS(STATUS.dropped),
+  [STATUS.blocked]: Object.freeze([STATUS.awaitingReview, STATUS.done, STATUS.dropped]),
+  [STATUS.awaitingReview]: Object.freeze([STATUS.done, STATUS.dropped]),
+  [STATUS.done]: Object.freeze([STATUS.dropped]),
+  [STATUS.dropped]: Object.freeze([STATUS.done]),
 })
+/** C §3.1 (2026-11-30): open statuses carry the session locks; closed ones (done, dropped) have none. */
+export const OPEN = Object.freeze([STATUS.todo, STATUS.inProgress, STATUS.blocked, STATUS.awaitingReview])
 
 /** The decision table's session-state columns (C §2: none, idle, running, unknown, and mixes of them). */
 const S = SESSION_STATE

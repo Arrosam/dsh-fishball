@@ -12,7 +12,7 @@
  * limit, running sessions and wake. A task's card quotes it into Fishball's composer through DSH's own
  * quote action (`inputActions.insertQuote`, the one DSH's "Quote" selection pill calls), so the owner
  * tells Fishball what to do in chat. The owner's only writes are Drop (an open task) and Reopen (a done
- * or dropped one, with an optional line for Fishball). The server is authoritative for every rule and
+ * or dropped one, with a required line for Fishball). The server is authoritative for every rule and
  * its refusal is shown as it comes.
  */
 window.__ModuleLoader__.load({
@@ -227,7 +227,7 @@ window.__ModuleLoader__.load({
       dropTask: 'Drop task', dropConfirm: 'Drop this task? Its sessions are stopped and handed back to you (one another open task uses is only detached). It keeps its history.', confirmDrop: 'Drop',
       dropped: 'Task dropped.',
       droppedUnstopped: 'Task dropped. These sessions could not be stopped and were only detached: {sessions}. Fishball has been told.',
-      reopenTask: 'Reopen task', reopenPlaceholder: 'Why reopen / how to continue (optional)', confirmReopen: 'Reopen',
+      reopenTask: 'Reopen task', reopenPlaceholder: 'Why reopen / how to continue (required)', confirmReopen: 'Reopen',
       reopened: 'Task reopened.',
       // Settings.
       updaterModel: 'Auto-update model', updaterOff: 'Off (no automatic updates)',
@@ -278,7 +278,7 @@ window.__ModuleLoader__.load({
       dropTask: '放弃任务', dropConfirm: '放弃此任务？它的会话会被停止并交还给你（仍被其他未结束任务使用的会话只解除关联）。任务记录会保留。', confirmDrop: '放弃',
       dropped: '任务已放弃。',
       droppedUnstopped: '任务已放弃。以下会话无法停止，仅已解除关联：{sessions}。已告知 Fishball。',
-      reopenTask: '重新打开任务', reopenPlaceholder: '为什么重新打开 / 如何继续（可选）', confirmReopen: '重新打开',
+      reopenTask: '重新打开任务', reopenPlaceholder: '为什么重新打开 / 如何继续（必填）', confirmReopen: '重新打开',
       reopened: '任务已重新打开。',
       updaterModel: '自动更新模型', updaterOff: '关闭（不自动更新）',
       updaterPrivacy: '开启后，每当关联到任务的会话返回，它的最终回报以及所关联任务的标题、备注、状态和进度会发送给此模型。它只记录进度和备注，从不更改状态。关闭时不发出任何请求，Fishball 仍会被唤醒。',
@@ -739,10 +739,14 @@ window.__ModuleLoader__.load({
       h('span', { className: S.note }, view.t('dropConfirm')),
       button(view.t('confirmDrop'), () => view.act(BOARD.owner.drop, task), { variant: BOARD.variant.primary, disabled: view.busy, autoFocus: true, [HOOK.action]: BOARD.action.confirmDrop }))
 
-    /** Reopen's one line for Fishball (optional): Enter confirms, Escape closes it as Cancel does. */
+    /**
+     * Reopen's one line for Fishball, required (the user, 2026-11-30; the host refuses a blank one):
+     * Reopen stays disabled until it holds text. Enter confirms, Escape closes it as Cancel does.
+     */
     function ReopenConfirm({ task, view }) {
       const [text, setText] = React.useState('')
-      const confirm = () => view.act(BOARD.owner.reopen, task, text)
+      const blank = text.trim() === ''
+      const confirm = () => { if (!blank) view.act(BOARD.owner.reopen, task, text) }
       // The field takes both keys itself: Enter confirms, Escape cancels (as Drop's confirmation does).
       const onKeyDown = (event) => { if (event.key === BOARD.key.enter) { event.preventDefault(); confirm() } else closeOnEscape(view)(event) }
       return h('div', { className: S.confirm, [HOOK.confirm]: BOARD.owner.reopen.name },
@@ -751,7 +755,7 @@ window.__ModuleLoader__.load({
           placeholder: view.t('reopenPlaceholder'), 'aria-label': view.t('reopenPlaceholder'), disabled: view.busy,
           onChange: (event) => setText(event.target.value), onKeyDown,
         }),
-        button(view.t('confirmReopen'), confirm, { variant: BOARD.variant.primary, disabled: view.busy, [HOOK.action]: BOARD.action.confirmReopen }))
+        button(view.t('confirmReopen'), confirm, { variant: BOARD.variant.primary, disabled: view.busy || blank, [HOOK.action]: BOARD.action.confirmReopen }))
     }
     const isPending = (view, task, kind) => view.pending?.taskId === task.id && view.pending.kind === kind.name
 

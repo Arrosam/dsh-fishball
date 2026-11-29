@@ -22,13 +22,15 @@ export function ownerArgs(body) {
   return body
 }
 
-/** The optional Reopen line: trimmed, none when empty, one line of at most OWNER.instructionChars. */
+/**
+ * The Reopen's required line (the user, 2026-11-30: a reopen must say why and how to go on):
+ * trimmed, not empty, one line of at most OWNER.instructionChars.
+ */
 export function instructionOf(value) {
-  if (value === undefined || value === null) return undefined
   if (typeof value !== 'string') invalid('instruction')
   const text = value.trim()
-  if (OWNER.lineBreak.test(text) || codePoints(text) > OWNER.instructionChars) invalid('instruction')
-  return text === '' ? undefined : text
+  if (text === '' || OWNER.lineBreak.test(text) || codePoints(text) > OWNER.instructionChars) invalid('instruction')
+  return text
 }
 
 /** The task the owner named at the version they saw, or the refusal (not found, stale). */

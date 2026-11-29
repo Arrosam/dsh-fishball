@@ -1,13 +1,14 @@
-// rules.js (C §3.1): the full manual status-transition decision table (6 sources × 6 targets × 7
-// session mixes), allowedTargets and forcedInProgress; see unit/USE-CASES.md (RL-*).
+// rules.js (C §3.1, the user's status table of 2026-11-30): the full manual status-transition decision table
+// (6 sources × 6 targets × 7 session mixes), allowedTargets and forcedInProgress; see USE-CASES.md (RL-*).
 import assert from 'node:assert/strict'
 import { caseTest } from 'fishball-test-helpers/cases'
-import { CODE, SESSION_MIXES, SESSION_STATE, STATUS, STATUSES, TASK_ID, sessionsOf, taskOf } from './unit/constants.mjs'
-import { expectedAllowed, expectedCode, expectedForced, sorted } from './unit/oracle.mjs'
+import { CODE, SESSION_MIXES, SESSION_STATE, STATUS, STATUSES, sessionsOf, taskOf } from './unit/constants.mjs'
+import { assertTransition, expectedAllowed, expectedCode, expectedForced, sorted } from './unit/oracle.mjs'
 import { constants, rules } from './unit/subject.mjs'
 
 const json = (v) => JSON.stringify(v)
 const MIXES = Object.entries(SESSION_MIXES)
+const outcome = (from, to, states) => expectedCode(from, to, states) ?? (to === from ? 'no-op (allowed)' : 'allowed')
 
 caseTest('RL-EP-01', 'constants', 'src/constants.js exports STATUS, SESSION_STATE and TRANSITION_CODE with the contract values', () => {
   assert.deepEqual({ ...constants.STATUS }, { ...STATUS })
@@ -21,31 +22,12 @@ caseTest('RL-EP-01', 'constants', 'src/constants.js exports STATUS, SESSION_STAT
 for (const from of STATUSES) {
   for (const [mix, states] of MIXES) {
     for (const to of STATUSES) {
-      const code = expectedCode(from, to, states)
-      caseTest('RL-DT-01', from + ' → ' + to + ' / ' + mix, from + ' → ' + to + ' with sessions ' + mix + ': ' + (code ?? (to === from ? 'no-op (allowed)' : 'allowed')), () => {
-        const sessions = sessionsOf(states)
-        const out = rules.transitionRefusal({ task: taskOf(from), to, sessions })
-        if (code === undefined) { assert.equal(out, undefined, 'allowed: ' + json(out)); return }
-        assert.equal(out?.ok, false, json(out))
-        assert.equal(out.code, code, json(out))
-        assert.deepEqual([out.taskId, out.from, out.to], [TASK_ID, from, to])
-        assert.deepEqual(sorted(out.allowed), sorted(expectedAllowed(from, states)), 'allowed: ' + json(out.allowed))
-        assert.ok(!out.allowed.includes(STATUS.inProgress), 'allowed never lists in_progress')
-        assert.equal(typeof out.hint, 'string')
-        assert.ok(out.hint.trim().length > 0, 'a recovery hint')
-        if (code === CODE.stillRunning) {
-          assert.deepEqual(sorted((out.sessions ?? []).map((s) => s.sessionId)), sorted(sessions.filter((s) => s.state === SESSION_STATE.running).map((s) => s.sessionId)), 'sessions lists exactly the running ones: ' + json(out.sessions))
-        }
+      caseTest('RL-DT-01', from + ' → ' + to + ' / ' + mix, from + ' → ' + to + ' with sessions ' + mix + ': ' + outcome(from, to, states), () => {
+        assertTransition(rules, from, to, states)
       })
     }
-  }
-}
-
-for (const from of STATUSES) {
-  for (const [mix, states] of MIXES) {
     caseTest('RL-DT-02', from + ' / ' + mix, 'allowedTargets of a ' + from + ' task with sessions ' + mix + ' = ' + json(expectedAllowed(from, states)), () => {
-      const out = rules.allowedTargets(taskOf(from), sessionsOf(states))
-      assert.deepEqual(sorted(out), sorted(expectedAllowed(from, states)))
+      assert.deepEqual(sorted(rules.allowedTargets(taskOf(from), sessionsOf(states))), sorted(expectedAllowed(from, states)))
     })
     caseTest('RL-DT-03', from + ' / ' + mix, 'forcedInProgress of a ' + from + ' task with sessions ' + mix + ' = ' + expectedForced(from, states), () => {
       assert.equal(rules.forcedInProgress(taskOf(from), sessionsOf(states)), expectedForced(from, states))
@@ -53,16 +35,20 @@ for (const from of STATUSES) {
   }
 }
 
-// ST: one task's path through the rules (C §3.1 rules 1, 3, 4, 7): todo → (attach, host) in_progress →
-// running locks it → stopped, leave to awaiting_review → done → reopen to todo; never in_progress by hand.
-caseTest('RL-ST-01', 'path', 'a task path: manual start refused, running lock, leave when stopped, reopen to todo, never in_progress by hand', () => {
+// ST: one task's path through the rules (C §3.1 rules 1-5, the 2026-11-30 table): todo → (attach, host)
+// in_progress → running locks it → stopped, leave to awaiting_review → done ⇄ dropped; a closed task never goes
+// back to an open status by hand (only the owner's Reopen does), never in_progress by hand.
+caseTest('RL-ST-01', 'path', 'a task path: manual start refused, running lock, leave when stopped, done ⇄ dropped, no manual way back to open', () => {
   const step = (from, to, states) => rules.transitionRefusal({ task: taskOf(from), to, sessions: sessionsOf(states) })
   assert.equal(step(STATUS.todo, STATUS.inProgress, [])?.code, CODE.startViaAttach)
   assert.equal(rules.forcedInProgress(taskOf(STATUS.todo), sessionsOf([SESSION_STATE.running])), true)
   assert.equal(step(STATUS.inProgress, STATUS.done, [SESSION_STATE.running])?.code, CODE.stillRunning)
   assert.equal(step(STATUS.inProgress, STATUS.awaitingReview, [SESSION_STATE.idle]), undefined)
   assert.equal(step(STATUS.awaitingReview, STATUS.done, [SESSION_STATE.idle]), undefined)
-  assert.equal(step(STATUS.done, STATUS.todo, []), undefined)
+  assert.equal(step(STATUS.done, STATUS.dropped, [SESSION_STATE.running]), undefined, 'a closed task has no session lock')
+  assert.equal(step(STATUS.dropped, STATUS.done, [SESSION_STATE.idle]), undefined)
+  assert.equal(step(STATUS.done, STATUS.todo, [])?.code, CODE.notAllowed, 'back to todo only by the owner\'s Reopen')
   assert.equal(step(STATUS.done, STATUS.inProgress, [SESSION_STATE.idle])?.code, CODE.inProgressViaRunning)
   assert.equal(rules.forcedInProgress(taskOf(STATUS.inProgress), sessionsOf([SESSION_STATE.running])), false, 'already in_progress: nothing to force')
+  assert.equal(rules.forcedInProgress(taskOf(STATUS.done), sessionsOf([SESSION_STATE.running])), false, 'running never moves a closed task')
 })

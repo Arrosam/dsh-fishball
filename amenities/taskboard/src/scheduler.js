@@ -3,9 +3,10 @@
  * "One opportunity, one notification"). One evaluation at a time; each runs under the store's
  * writer, so the check, the debit (issued instant) and the reserved notice commit together:
  *
- * 1. expire routines (one expiry notice per task and period, not a wake);
- * 2. the host-derived statuses: waiting attached sessions force blocked, a wait's end returns
- *    in_progress, running attached sessions force in_progress (rule 1);
+ * 1. the host-derived statuses: waiting attached sessions force blocked, a wait's end returns
+ *    in_progress, running attached sessions force in_progress (rule 1); first, so a task whose wait
+ *    just ended is in_progress when its expired routine blocks it;
+ * 2. expire routines (one expiry notice per task and period, not a wake);
  * 3. per task: an eligible task without a routine wakes when it first became eligible in this
  *    episode (an edge) and again at every distinct ordinary Fishball stop; with a routine it wakes
  *    when its gates open (an edge uses gateOpensAt, a continued episode repeatOpensAt), and a timer
@@ -32,10 +33,10 @@ export function plan(doc, { now, stopKey: given, deliverable, stateOf, timeZone,
   // A stop that arrived while delivery was held (an open card, a busy Fishball) still counts once
   // delivery is possible again: it is kept as `heldStop` and used by the next deliverable evaluation.
   const stopKey = given ?? (deliverable ? doc.heldStop ?? undefined : undefined)
-  // Expiry first: it wins a tie with a wake at the same instant (proposal "Expiry wins ties").
-  const expired = expireRoutines(doc, stateOf, { now })
+  // Expiry before any wake: it wins a tie with a wake at the same instant (proposal "Expiry wins ties").
+  const expired = expireRoutines(forceHostStatuses(doc, stateOf, { at: now }).doc, stateOf, { now })
   const expiries = expired.notices
-  let next = forceHostStatuses(expired.doc, stateOf, { at: now }).doc
+  let next = expired.doc
   const entries = []
   const members = []
   let nextAt

@@ -14,12 +14,13 @@ npm test -w fishball-taskboard
 
 | entry | level | what it covers |
 |---|---|---|
-| `rules.test.mjs` | unit | src/rules.js: the full §3.1 decision table (6 sources × 6 targets × 7 session mixes), allowedTargets, forcedInProgress |
+| `rules.test.mjs` | unit | src/rules.js: the full §3.1 decision table (6 sources × 6 targets × 7 session mixes; the user's table of 2026-11-30, closed tasks without a session lock), allowedTargets, forcedInProgress |
 | `routine.test.mjs` | unit | src/routine.js: validation boundaries, edit vs renew, the owner's local day (Pacific/Auckland, both 2026 DST days), the 2/day + 6 h example, gate equality, expiry |
 | `wake.test.mjs` | unit | src/wake.js: eligibility partitions and the exact fixed entry texts |
 | `board.test.mjs` | system | the tools in the manager's scope only, attach and its refusals, host-derived in_progress (also by running subagents alone), detach, release, GET board ?tz; changes apply at once (no review queue), awaiting_review is ordinary |
 | `owner.test.mjs` | system | the owner's Drop (refusals, the commit, per-session stop → release / detach only / failed, one wake-less notice) and Reopen (refusals, the instruction's bounds, todo, one owner wake past routine gates and after a hold), the withdrawn POST board / routine, Fishball's guide section |
 | `owner-waiting.test.mjs` | system | the owner's Drop of a task held blocked by a waiting session (the lead, 2026-11-30): allowed from every origin status, stop → release / failed / stopped / detached (shared with another open task), dropped for good with one wake-less notice, stale still refused, Reopen afterwards |
+| `status-table.test.mjs` | system | the user's status decisions of 2026-11-30: the manual table 6 × 6 and the view's allowed, closed tasks never moved by running / waiting sessions and movable by hand done ⇄ dropped, the host's moves of each open status, the wait's end, expiry per status and after a wait |
 | `wake-delivery.test.mjs` | system | notices, uncapped stops, owner Stop, question card, unknown/closed partitions, running subagents never wake, interception, routine expiry |
 | `auto-update.test.mjs` | system | the scoped updater: off without a model, the scripted model, whole-answer rejection, skip partitions |
 | `auto-update-strict.test.mjs` | system | the strict one-request updater of C §7 (4f3bef47): the request's shape, every rejected answer shape and its boundaries, the reply's finish, the all-or-nothing commit, no message or wake |

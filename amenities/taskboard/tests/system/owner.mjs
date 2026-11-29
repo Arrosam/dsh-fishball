@@ -13,6 +13,18 @@ export const reopen = (tb, body) => tb.post(ROUTE.reopen, body)
 /** The body of a Drop / Reopen of the task's current version (`extra` adds or overrides members). */
 export async function bodyOf(tb, id, extra = {}) { return { taskId: id, expectedVersion: (await tb.task(id)).version, ...extra } }
 
+/** B (the user, 2026-11-30): a Reopen body of the task's current version with a required, valid instruction. */
+export const reopenBodyOf = (tb, id, extra = {}) => bodyOf(tb, id, { instruction: OWNER.instruction('reopen'), ...extra })
+/**
+ * A closed task back to todo, keeping its active bindings: done by hand if open, then the owner's Reopen (the only
+ * way to todo after the 2026-11-30 table; C §3.1 Reopen keeps an existing attachment). Answers the reopen answer.
+ */
+export async function backToTodo(tb, id) {
+  if (![STATUS.done, STATUS.dropped].includes((await tb.task(id)).status)) await tb.ok(TOOL.update, { id, status: STATUS.done })
+  const r = await reopen(tb, await reopenBodyOf(tb, id))
+  assert.equal(r.status, ROUTE.status.ok, 'precondition: the owner reopens the task: ' + r.text)
+  return r
+}
 /** A refused route: `status` and {ok: false, code}; `field`, when the answer names one, is the expected one. */
 export function refusedRoute(r, status, code, field) {
   assert.deepEqual([r.status, r.json?.ok, r.json?.code], [status, false, code], 'refusal: ' + r.status + ' ' + r.text)

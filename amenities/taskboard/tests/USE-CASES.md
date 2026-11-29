@@ -6,6 +6,8 @@ rewrite and its later changes); **P** = docs/proposals/task-scopes/README.md, ci
 running when `sessions_list`'s `running` is true or `runningSubagents` is an integer > 0; missing reads 0, negative /
 non-integer does not count; C §2 "Session state" since ec7914b0). Techniques:
 **NR** = no review queue (the user, 2026-11-29; e72c10de, C §2/§3.1/§4/§8, and the lead's R-A..R-D of the same day).
+**ST30** = the user's status decisions of 2026-11-30 (A the manual table and locks, B Reopen's required instruction, C host
+moves and closed tasks never moved by sessions, D routine expiry per status), written into C §3.1, §4, §6.
 EP equivalence partitions, BVA boundary values, DT decision tables, ST state transitions, UC use cases.
 
 ## Unit: rules.js (rules.test.mjs)
@@ -13,10 +15,10 @@ EP equivalence partitions, BVA boundary values, DT decision tables, ST state tra
 | Id | Technique | Cases | Rows | Source |
 |---|---|---|---|---|
 | RL-EP-01 | EP | 1 | STATUS, SESSION_STATE, TRANSITION_CODE values | API; C §2, §3.1 |
-| RL-DT-01 | DT | 252 | transitionRefusal for every from (6) × to (6) × sessions none / idle / running / unknown / idle+running / idle+unknown / running+unknown: code, taskId/from/to, allowed (sorted), no in_progress in allowed, a hint, `sessions` = the running ones for SESSIONS_STILL_RUNNING; a no-op is allowed | C §3.1 rules 2, 4-7, precedence, refusal shape |
-| RL-DT-02 | DT | 42 | allowedTargets per status × mix: [] while one runs, [] for in_progress with an unknown, else the table's row | C §3.1 rules 4-6, precedence; API |
-| RL-DT-03 | DT | 42 | forcedInProgress: true iff status ≠ in_progress and one session runs | C §3.1 rule 1; API |
-| RL-ST-01 | ST | 1 | todo → (manual refused) → forced in_progress → running lock → awaiting_review → done → todo; reopen to in_progress refused | C §3.1 rules 1-7 |
+| RL-DT-01 | DT | 252 | transitionRefusal for every from (6) × to (6) × sessions none / idle / running / unknown / idle+running / idle+unknown / running+unknown against the ST30 table (todo → blocked, dropped; in_progress → blocked, awaiting_review, done, dropped; blocked → awaiting_review, done, dropped; awaiting_review → done, dropped; done → dropped; dropped → done): code, taskId/from/to, allowed (sorted), no in_progress in allowed, a hint, `sessions` = the running ones for SESSIONS_STILL_RUNNING; the running lock on open tasks only (done ⇄ dropped allowed while one runs); a no-op is allowed | C §3.1 table, rules 2, 4-6, precedence, refusal shape; ST30 A |
+| RL-DT-02 | DT | 42 | allowedTargets per status × mix: [] while one runs on an open task, [] for in_progress with an unknown, else the table's row (a closed task keeps its row) | C §3.1, precedence; API; ST30 A |
+| RL-DT-03 | DT | 42 | forcedInProgress: true iff the status is open, ≠ in_progress, and one session runs (never done / dropped) | C §3.1 rule 1; ST30 C |
+| RL-ST-01 | ST | 1 | todo → (manual refused) → forced in_progress → running lock → awaiting_review → done ⇄ dropped (also while running); done → todo by hand refused NOT_ALLOWED; → in_progress refused; running never forces a done task | C §3.1 rules 1-5; ST30 A, C |
 
 ## Unit: routine.js (routine.test.mjs)
 
@@ -57,7 +59,7 @@ EP equivalence partitions, BVA boundary values, DT decision tables, ST state tra
 | TBS-DT-01 | DT | 3 | START_VIA_ATTACH / IN_PROGRESS_VIA_RUNNING_SESSION; todo → done NOT_ALLOWED with allowed [blocked, dropped]; no partial edit | C §3.1 rules 2, 5 |
 | TBS-ST-02 | ST | 1 | blocked + running → forced in_progress; SESSIONS_STILL_RUNNING (sessions, allowed []); stopped: stays, in_progress → todo NOT_ALLOWED, → done allowed | C §3.1 rules 1, 4, 7, precedence |
 | TBS-DT-02 | DT | 10 | running × runningSubagents → attach's sessionState and taskboard_read's state: false × 1, 2 → running; false × 0, missing, -1, 0.5, "1" → idle; true × 0, 3, missing → running | RUN (the user, 2026-11-29, R1/R4 d); C §2 Session state |
-| TBS-ST-07 | ST | 4 | subagents only (running false, runningSubagents 1) forces a todo task to in_progress, every manual change SESSIONS_STILL_RUNNING (sessions, allowed []), subagents 0 → idle, may leave; root ended with runningSubagents 2 holds in_progress (→ awaiting_review refused); contrast false × 0 / missing: stays todo, idle, a manual change allowed | RUN (R4 a, b); C §2, §3.1 rules 1, 4, precedence |
+| TBS-ST-07 | ST | 4 | (updated, ST30 A: a todo task with a binding is reached by attach → done → the owner's Reopen) subagents only (running false, runningSubagents 1) forces a todo task to in_progress, every manual change SESSIONS_STILL_RUNNING (sessions, allowed []), subagents 0 → idle, may leave; root ended with runningSubagents 2 holds in_progress (→ awaiting_review refused); contrast false × 0 / missing: stays todo, idle, a manual change allowed | RUN (R4 a, b); C §2, §3.1 rules 1, 4, precedence |
 | TBS-ST-03 | ST | 1 | target failed → unknown; SESSION_STATE_UNKNOWN; no auto-switch; detach, then leave | C §2, §3.1 rule 4, §5 |
 | TBS-ST-04 | ST | 1 | detach closes, status kept; again closed: false | C §3, rule 7 |
 | TBS-ST-05 | ST | 1 | a session no longer listed → binding released, status kept | C §2 |
@@ -65,7 +67,7 @@ EP equivalence partitions, BVA boundary values, DT decision tables, ST state tra
 | ~~TBS-EP-05~~ | | | withdrawn with the owner's save (Q A 2); see TBO-EP-21 | |
 | TBS-EP-06 | EP | 2 | ?tz stores a valid IANA zone only; taskboard_set_routine with maxWakesPerDay 0 → invalid-input (the route half withdrawn, Q A 2) | C §4 |
 | TBS-ST-06 | ST | 5 | Fishball's in_progress → done / awaiting_review / blocked / dropped (sessions stopped) applies at once in one revision, no `review` on the task and no `reviews` in the read or the board; a POST to the withdrawn review route is no decision and changes nothing | NR; C §2, §3.1 |
-| TBS-ST-08 | ST | 5 | Fishball moves awaiting_review → todo / blocked / done / dropped in one revision; → in_progress refused IN_PROGRESS_VIA_RUNNING_SESSION, nothing changed (the owner's save withdrawn, Q A 2) | NR (R-B); C §3.1 rule 6, precedence |
+| TBS-ST-08 | ST | 5 | (updated, ST30 A) Fishball moves awaiting_review → done / dropped in one revision; → todo / blocked refused STATUS_TRANSITION_NOT_ALLOWED with allowed [done, dropped], nothing changed; → in_progress refused IN_PROGRESS_VIA_RUNNING_SESSION (the owner's save withdrawn, Q A 2) | NR (R-B); C §3.1 table, precedence; ST30 A |
 | TBS-EP-07 | EP | 7 | without core: no tools; GET board, POST settings, GET models, POST drop, POST reopen → 503 board-unavailable; zero model calls (inert.test.mjs) | C §1, §4; Q E 1, F |
 
 ## System: waking Fishball (wake-delivery.test.mjs)
@@ -79,9 +81,9 @@ EP equivalence partitions, BVA boundary values, DT decision tables, ST state tra
 | TBW-EP-02 | EP | 2 | unknown never wakes or switches; running never wakes | C §5 |
 | TBW-EP-03 | EP | 4 | blocked, awaiting_review, done, dropped never wake | C §5 |
 | TBW-EP-05 | EP | 4 | an attached in_progress task at a Fishball stop: running false × runningSubagents 1 and true × 1 → no wake; false × 0 and false × missing → one wake with the in_progress text (attached) | RUN (R4 c and contrast); C §2, §5 |
-| TBW-ST-04 | ST | 1 | a todo task whose session runs by subagents only is not woken at a stop; runningSubagents 0 → idle → the next stop wakes it | RUN (R4 c); C §5 |
+| TBW-ST-04 | ST | 1 | a todo task (attached; done, reopened by the owner, keeping the binding) whose session runs by subagents only is not woken at a stop; runningSubagents 0 → idle → the next stop wakes it | RUN (R4 c); C §5; ST30 A |
 | TBW-EP-04 | EP | 1 | attached turn-finished intercepted (not delivered to Fishball), lastReport, a held notice; an unattached one keeps core's handling | C §5 |
-| TBW-ST-03 | ST | 1 | a 1 s routine expires: blocked routine_expired, exactly one expiry notice, no wake afterwards | C §6 |
+| TBW-ST-03 | ST | 1 | (updated, ST30 D) a 1 s routine on a todo task expires: it stays todo (wake expired), exactly one expiry notice with "stays todo (routine expired; it no longer wakes you)", no wake afterwards | C §6; ST30 D |
 
 ## System: auto-update (auto-update.test.mjs)
 
@@ -118,10 +120,10 @@ Source: the lead's message of 2026-11-29 (items 1-8) and the contract parts it c
 | Id | Technique | Cases | Rows | Source |
 |---|---|---|---|---|
 | TBR-ST-01 | ST | 1 | expiry while running: in_progress, no notice; stopped: blocked routine_expired, exactly one notice | C §6; item 1 |
-| TBR-ST-02 | ST | 1 | clear + re-add: a higher period; it expires and notifies again (two notices in total) | C §6; item 2 |
+| TBR-ST-02 | ST | 1 | (updated, ST30 D) clear + re-add on a todo task: a higher period; it expires and notifies again (two notices in total), the task still todo, wake expired | C §6; item 2; ST30 D |
 | TBR-ST-03 | ST | 3 | a return, a closed binding, a routine change each wake an eligible uncapped task again at once | C §5; item 3 |
 | TBR-ST-04 | ST | 1 | core refusing: a stop does not debit a second reservation; retries keep one dedupe key | C §2; item 4 |
-| TBR-ST-05 | ST | 1 | todo again with the binding kept: re-attach → in_progress, same binding, no duplicate | item 5; P "taskboard_attach" |
+| TBR-ST-05 | ST | 1 | todo again with the binding kept (done, then the owner's Reopen): re-attach → in_progress, same binding, no duplicate | item 5; P "taskboard_attach"; ST30 A, B |
 | ~~TBR-EP-01~~ | | | withdrawn with the routine route (Q A 2); see TBO-EP-21 | |
 | TBR-EP-02 | EP | 3 | set_routine today {date, used, limit} and nextAt; wake.reason daily-limit / min-interval / = state | C §3; item 7; C §6 (usage never refunded) |
 
@@ -172,22 +174,22 @@ while waiting. The fake core lists waiting sessions with state `waiting` (system
 
 | Id | Technique | Cases | Rows | Source |
 |---|---|---|---|---|
-| RW-DT-01 | DT | 180 | transitionRefusal from (6) × to (6) × mixes with a waiting session (waiting, idle+waiting, running+waiting, unknown+waiting, waiting+waiting): in_progress keeps START_VIA_ATTACH / IN_PROGRESS_VIA_RUNNING_SESSION, every other change SESSIONS_WAITING_FOR_OWNER with allowed [], a hint, sessions = the waiting ones; a no-op allowed | W5 |
-| RW-DT-02 / -03 | DT | 30 + 30 | allowedTargets [] and forcedInProgress false while one waits | W5, W6 |
+| RW-DT-01 | DT | 180 | transitionRefusal from (6) × to (6) × mixes with a waiting session (waiting, idle+waiting, running+waiting, unknown+waiting, waiting+waiting): in_progress keeps START_VIA_ATTACH / IN_PROGRESS_VIA_RUNNING_SESSION; on an open task every other change SESSIONS_WAITING_FOR_OWNER with allowed [], a hint, sessions = the waiting ones; on done / dropped no lock (the table: done → dropped, dropped → done allowed, the rest NOT_ALLOWED with allowed = the row); a no-op allowed | W5; ST30 A |
+| RW-DT-02 / -03 | DT | 30 + 30 | allowedTargets [] on an open task while one waits (a closed task keeps its row); forcedInProgress false while one waits | W5, W6; ST30 A |
 | RW-EP-01 / -02 | EP | 10 + 2 | todo / in_progress with a waiting session not eligible; contrast idle eligible | W4 |
 | RW-ST-01 | ST | 1 | waiting → refused (also over running) → idle → the table again; running → SESSIONS_STILL_RUNNING | W5 |
 | RL-EP-01 | EP | (amended) | BLOCKED_REASON {routineExpired, waitingForOwner}; SESSION_STATE.waiting; TRANSITION_CODE gains waitingForOwner | WAIT |
-| TBW8-DT-01 | DT | 7 | each of the 6 statuses → blocked waiting_for_owner, session waiting, version up and "<from> → blocked" logged; a summary also running with subagents is still waiting | W1, W9 |
+| TBW8-DT-01 | DT | 5 | (updated, ST30 C) each of the 4 open statuses → blocked waiting_for_owner, session waiting, version up and "<from> → blocked" logged (todo reached by Reopen); a summary also running with subagents is still waiting; done / dropped moved to TBT-DT-02 | W1, W9; ST30 C |
 | TBW8-DT-02 | DT | 1 | one waiting + one running → blocked | W1 |
 | TBW8-EP-01 | EP | 3 | pendingInteraction "true" / 1 / null: no wait | WAIT |
 | TBW8-ST-01 | ST | 4 | the wait ends (answered, stopped, detached, released), nothing running → in_progress, blockedReason gone, version up, "blocked → in_progress", one wake with one in_progress entry | W2, W9 |
-| TBW8-ST-02 / -03 / -04 | ST | 1 + 1 + 2 | ends running → in_progress, no wake; two waiting: one answered still blocked; blocked or done by hand then waiting → in_progress at the end | W2 |
+| TBW8-ST-02 / -03 / -04 | ST | 1 + 1 + 2 | ends running → in_progress, no wake; two waiting: one answered still blocked; blocked by hand then waiting → reason waiting_for_owner → in_progress at the end; (updated, ST30 C) done by hand then waiting → stays done throughout (same version) | W2; ST30 C |
 | TBW8-ST-05 | ST | 2 | unknown (target failed) after the wait, or a second session unknown: stays blocked until known | W3 |
 | TBW8-EP-02 | EP | 2 | no wake at stops while waiting; attaching a waiting session to todo never wakes | W4 |
 | TBW8-DT-03 | DT | 7 | update → todo / awaiting_review / done / dropped refused (shape, nothing changed); in_progress keeps its codes; precedence over running; a title-only update allowed (TBW8-DT-04, the owner's whole-board save, left with that save on taskboard-quotes) | W5 |
 | TBW8-EP-03 | EP | 1 | board view: allowed [] and lock {code, hint} while waiting; gone after | W5 |
 | TBW8-ST-06 | ST | 1 | repeated evaluations: same version, one "in_progress → blocked", no "blocked → in_progress" | W6 |
-| TBW8-EP-04 / -05 | EP | 2 + 2 | wake waiting-for-owner (read and board), session state waiting, unassigned waiting; routine-expired shows expired; waiting_for_owner is not expired | W7 |
+| TBW8-EP-04 / -05 | EP | 2 + 2 | wake waiting-for-owner (read and board), session state waiting, unassigned waiting; (updated, ST30 D) an expired todo task stays todo and shows expired; waiting_for_owner is not expired | W7; ST30 D |
 | TBW8-ST-07 | ST | 2 | expiry during a wait deferred (no notice); answered → blocked routine_expired, one expiry notice, no wake; answered running → in_progress, then stopped → expired | W8 |
 
 ## View: the read-only board, quotes, Drop and Reopen (view.test.mjs, view/quote-cases.mjs)
@@ -221,8 +223,8 @@ is the aria-label, text or tooltip; "outcome line" is a role status line contain
 | TBQ-EP-12 | EP | 1 | a drop answer with failed sessions: an alert naming each by S-<6>, not the released one | the lead (2026-11-30) |
 | TBQ-EP-13 | EP | 3 | drop refused 409 stale (the stale copy) / 409 not allowed / 503: an alert line, no success line | Q E 5; the lead's Q3 |
 | TBQ-EP-14 | EP | 1 | one "Reopen task" button per closed row in Completed, none on open cards | Q F |
-| TBQ-ST-05 | ST | 3 | reopen → input (placeholder), confirm-reopen, cancel in its place → cancel → again, type, confirm: one POST {taskId, expectedVersion, instruction}, "Task reopened"; Enter in the empty input confirms (no instruction); Escape closes, no request | Q F |
-| TBQ-EP-15 | EP | 3 | reopen refused 409 stale / 409 SESSIONS_STILL_RUNNING / 400: an alert line | Q F; the lead's Q3 |
+| TBQ-ST-05 | ST | 4 | reopen → input (placeholder "Why reopen / how to continue (required)"), confirm-reopen, cancel in its place → cancel → again, type, confirm: one POST {taskId, expectedVersion, instruction}, "Task reopened"; (updated, ST30 B) with the line empty / blank confirm-reopen is disabled and Enter sends nothing, an instruction typed enables it and Enter POSTs it once; Escape closes, no request | Q F; C §4; ST30 B |
+| TBQ-EP-15 | EP | 3 | reopen (an instruction typed) refused 409 stale / 409 SESSIONS_STILL_RUNNING / 400: an alert line | Q F; the lead's Q3; ST30 B |
 | TBQ-EP-16 | EP | 1 | settings keeps the model picker, Resume and Enable imported tasks (imported.held > 0, the lead) | Q A 4 |
 | TBQ-BVA-04 | BVA | 4 | 360 / 320 px (rendered): the Drop / Reopen confirmation's Cancel has the button's box ±1 px | Q E, F |
 | TBQ-DT-03 | DT | 3 | a blocked card with wake.state waiting-for-owner × other sessions none / 1 running / idle: "Waiting for you", "1 session running" only beside the running one, one "Drop task" button | DW R5; C §4 card |
@@ -238,12 +240,33 @@ is unlisted (as the fake core does). The view rows are TBQ-DT-03 and TBQ-ST-06 a
 
 | Id | Technique | Cases | Rows | Source |
 |---|---|---|---|---|
-| TBOW-EP-01 | EP | 6 | a task that was todo / in_progress / blocked / awaiting_review / done / dropped, forced blocked by its waiting session (Fishball's → dropped refused SESSIONS_WAITING_FOR_OWNER): Drop 200 {ok, revision, task, sessions}, session_stop then session_release on its target (non-empty reason), outcome released; dropped at a higher version, no attachment, blockedReason and wake.state not waiting (read and board view); one wake:false notice naming id, title, session; no wake at a later manager stop, stays dropped | DW R1, R2 |
+| TBOW-EP-01 | EP | 4 | (updated, ST30 C: a wait never moves done / dropped, so those 2 origins were removed) a task that was todo / in_progress / blocked / awaiting_review, forced blocked by its waiting session (Fishball's → dropped refused SESSIONS_WAITING_FOR_OWNER): Drop 200 {ok, revision, task, sessions}, session_stop then session_release on its target (non-empty reason), outcome released; dropped at a higher version, no attachment, blockedReason and wake.state not waiting (read and board view); one wake:false notice naming id, title, session; no wake at a later manager stop, stays dropped | DW R1, R2 |
 | TBOW-DT-01 | DT | 5 | the waiting session's stop refused / throws → failed (stop only); release refused / throws → stopped (stop then release); its target disconnected (unknown) → failed: the drop commits for good although the session still waits (unattached), one wake:false notice | DW R2; C §3.1 Drop |
 | TBOW-DT-02 | DT | 1 | one waiting and one running session: both stopped then released, both released, one notice naming both | DW R2 |
-| TBOW-DT-03 | DT | 2 | the waiting session also serves another task (in_progress, or done by hand; both then blocked by the wait): detached, no session_stop / release; the other task keeps binding, version, blocked waiting_for_owner, Fishball still refused there | DW R3 |
+| TBOW-DT-03 | DT | 2 | the waiting session also serves another in_progress task (then blocked by the wait): detached, no session_stop / release; the other task keeps binding, version, blocked waiting_for_owner, Fishball still refused there; (updated, ST30 C) the other task done by hand stays done (not open): the session is stopped then released (released), the done task unchanged | DW R3; C §3.1 Drop; ST30 C |
 | TBOW-BVA-01 | BVA | 2 | expectedVersion v−1 / v+1 on the waiting-blocked task: still 409 stale, nothing changes, no session touched, still blocked | DW R2; C §3.1 Drop refusals |
-| TBOW-ST-01 | ST | 2 | blocked (waiting) → Drop (released, or stop refused with the session still waiting) → Reopen: 200 todo at version+1, no attachment, not forced blocked, one reopen wake with the todo entry | DW R4 |
+| TBOW-ST-01 | ST | 2 | blocked (waiting) → Drop (released, or stop refused with the session still waiting) → Reopen (with an instruction): 200 todo at version+1, no attachment, not forced blocked, one reopen wake with the todo entry | DW R4 |
+
+## System: the status table, host moves and expiry (status-table.test.mjs)
+
+Source: ST30 (the user, 2026-11-30, A–D) and C §3.1 / §6 as rewritten for it. Tasks at a status come from
+system/waiting.mjs `taskAt` (one idle attached session; todo via attach, done and the owner's Reopen). Test readings:
+"the host evaluated" is the session's new state read back plus a quiet manager and one manager stop; an expiry notice
+is a notice naming the task whose text holds " (routine expired; it no longer wakes you)".
+
+| Id | Technique | Cases | Rows | Source |
+|---|---|---|---|---|
+| TBT-DT-01 | DT | 36 | taskboard_update from (6) × to (6) with an idle session: the table's cells allowed (version + 1), a no-op keeps the version, in_progress START_VIA_ATTACH / IN_PROGRESS_VIA_RUNNING_SESSION, every other cell STATUS_TRANSITION_NOT_ALLOWED with allowed = the row, nothing changed | ST30 A; C §3.1 table, rules 2, 5, 6 |
+| TBT-EP-01 | EP | 6 | per status, the board view's and taskboard_read's allowed = the row, no lock | ST30 A; C §3 TaskView |
+| TBT-DT-02 | DT | 4 | done / dropped × the session running / waiting: status, version, activity unchanged after the host evaluated and a manager stop; never blocked by the wait | ST30 C; C §3.1 |
+| TBT-DT-03 | DT | 4 | done / dropped × running / waiting: no lock, allowed [dropped] / [done]; done → dropped / dropped → done by hand allowed, not moved afterwards | ST30 A; C §3.1 precedence |
+| TBT-DT-04 | DT | 5 | todo / in_progress / blocked (by hand) / awaiting_review (rework) × running → in_progress (version up, "<from> → in_progress"; in_progress itself unchanged), stopped keeps in_progress; blocked routine_expired × running → in_progress | ST30 C; C §3.1 rule 1 |
+| TBT-DT-05 | DT | 1 | blocked routine_expired × waiting → reason waiting_for_owner; the wait ends → "blocked → in_progress" and blocked routine_expired again; one expiry notice in all | ST30 C, D; C §3.1 rule 0, §6 |
+| TBT-ST-01 | ST | 2 | todo / awaiting_review blocked by a wait → the wait ends (nothing running) → in_progress, blockedReason gone | ST30 C |
+| TBT-DT-06 | DT | 6 | expiry per status (idle session): in_progress → blocked routine_expired + "in_progress → blocked (routine expired; …)"; todo / blocked / awaiting_review keep status and reason + "stays <status> (…)"; done / dropped silent; one notice per period, no work wake at a later stop | ST30 D; C §6 |
+| TBT-ST-02 | ST | 1 | a todo task blocked by a wait whose routine expires meanwhile: deferred (no notice); the wait ends → "blocked → in_progress" then blocked routine_expired, one notice "in_progress → blocked (…)", no work wake | ST30 D; C §6 |
+
+Waiting × each open status is TBW8-DT-01; the wait's end from in_progress / blocked is TBW8-ST-01 / -04.
 
 ## System: the owner's Drop and Reopen, the withdrawn writes, the guide (owner.test.mjs)
 
@@ -255,9 +278,9 @@ the JSON-quoted instruction and neither the task id nor the todo instruction.
 
 | Id | Technique | Cases | Rows | Source |
 |---|---|---|---|---|
-| TBO-EP-01 / TBO-EP-11 | EP, BVA | 10 + 10 | drop / reopen with body null, an array, a string; taskId missing or a number; expectedVersion missing, 1.5, "1", MAX_SAFE_INTEGER+1, null → 400 invalid-input (field), nothing changes | Q E 1, F |
-| TBO-BVA-01 / TBO-BVA-11 | BVA | 5 + 5 | expectedVersion v−1, v+1, 0, −1, MAX_SAFE_INTEGER → 409 stale, nothing changes | Q E 1, F |
-| TBO-EP-02 / TBO-EP-12 | EP | 1 + 1 | an unknown task → 404 not-found | Q E 1, F |
+| TBO-EP-01 / TBO-EP-11 | EP, BVA | 10 + 10 | drop / reopen (reopen bodies carry a valid instruction, ST30 B) with body null, an array, a string; taskId missing or a number; expectedVersion missing, 1.5, "1", MAX_SAFE_INTEGER+1, null → 400 invalid-input (field), nothing changes | Q E 1, F |
+| TBO-BVA-01 / TBO-BVA-11 | BVA | 5 + 5 | expectedVersion v−1, v+1, 0, −1, MAX_SAFE_INTEGER (reopen with a valid instruction) → 409 stale, nothing changes | Q E 1, F |
+| TBO-EP-02 / TBO-EP-12 | EP | 1 + 1 | an unknown task (reopen with a valid instruction) → 404 not-found | Q E 1, F |
 | TBO-EP-03 | EP | 2 | drop of done / dropped → 409 STATUS_TRANSITION_NOT_ALLOWED, no session_stop / release | Q E 1 |
 | TBO-EP-04 | EP | 4 | drop of todo / in_progress / blocked / awaiting_review: 200 {ok, revision, task, sessions}, dropped at version+1, "<from> → dropped" and an owner line, no active attachment | Q E 3 |
 | TBO-EP-05 | EP | 1 | a dropped parent's subtasks are unchanged | Q E 3 |
@@ -269,11 +292,12 @@ the JSON-quoted instruction and neither the task id nor the todo instruction.
 | TBO-ST-04 | ST | 2 | Fishball sets done / dropped while the stop is held: 409 STATUS_TRANSITION_NOT_ALLOWED with sessions, Fishball's status kept, bindings closed, a wake:false notice; or (queued behind the drop) Fishball's change applied after it; the row logs which | review (e) |
 | TBO-ST-01 | ST | 1 | a dropped task wakes neither at the drop nor at a later manager stop | Q E 4 |
 | TBO-EP-13 | EP | 4 | reopen of an open task → 409 STATUS_TRANSITION_NOT_ALLOWED | Q F |
-| TBO-DT-11 | DT | 1 | done × running: forced to in_progress (rule 1), reopen → 409 STATUS_TRANSITION_NOT_ALLOWED | Q F; the lead's Q1 |
-| TBO-BVA-12 | BVA | 5 | instruction of 501 code points, 501 emoji, a line feed, a carriage return, a number → 400 invalid-input field instruction | Q F |
-| TBO-BVA-13 | BVA | 8 | instruction none, "", blank, 1, 500 code points, 500 emoji (1000 UTF-16 units), 500 padded with spaces (trimmed), quotes and markup: 200 todo at version+1, status + owner line (with the instruction), one wake: id, JSON-quoted title, "(todo, p%)", the todo text, the instruction JSON-quoted on its own line | Q F |
+| TBO-DT-11 | DT | 1 | (updated, ST30 C) done × running: stays done (same version, no activity line); reopen → 409 SESSIONS_STILL_RUNNING, nothing changes | Q F; ST30 B, C |
+| TBO-BVA-12 | BVA | 5 | instruction of 501 code points, 501 emoji, a line feed, a carriage return, a number → 400 invalid-input field instruction, nothing changes, no wake | Q F |
+| TBO-BVA-13 | BVA | 5 | (updated, ST30 B: none / "" / blank moved to TBO-BVA-14) instruction 1, 500 code points, 500 emoji (1000 UTF-16 units), 500 padded with spaces (trimmed), quotes and markup: 200 todo at version+1, status line and the owner line "reopened by the owner: <instruction>", one wake: id, JSON-quoted title, "(todo, p%)", the todo text, the instruction JSON-quoted on its own line | Q F; ST30 B |
+| TBO-BVA-14 | BVA | 4 | instruction absent, null, "", "   " → 400 invalid-input field instruction, nothing changes, no wake | ST30 B; C §3.1 Reopen |
 | TBO-ST-11 | ST | 1 | todo → dropped (owner) → todo (owner): version +2, both owner lines, one reopen wake | Q E, F |
-| TBO-EP-14 | EP | 1 | a done task's idle binding is kept by reopen | the lead's Q2 |
+| TBO-EP-14 | EP | 1 | a done task's idle binding is kept by reopen (with an instruction) | the lead's Q2 |
 | TBO-DT-12 | DT | 2 | a routine holding ordinary wakes (1/day used, 1 h interval): the reopen still wakes once; today.used +1 | Q F |
 | TBO-ST-12 | ST | 2 | paused by the owner's Stop → no wake, Resume → one; a question card open → no wake, closed → one | Q F (existing delivery rules) |
 | TBO-ST-13 | ST | 1 | one wake per episode: no second wake or notice naming the task | Q F |

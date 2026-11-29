@@ -123,42 +123,56 @@ session; a closed or unknown binding is a no-op (`closed: false`).
 ### 3.1 Status rules (host code; the same rules for every manual change)
 
 The user's decisions: `in_progress` is host-derived (2026-11-29); so is `blocked` while a session
-waits for the owner (2026-11-30: "on the task board it counts as blocked").
+waits for the owner (2026-11-30: "on the task board it counts as blocked"); one status table for
+every move (2026-11-30). **Open** statuses: `todo`, `in_progress`, `blocked`, `awaiting_review`.
+**Closed**: `done`, `dropped`; attached sessions never move a closed task (done or dropped work
+has no session that should change it; the owner's Drop closes every attachment anyway).
 
-0. **Waiting forces `blocked`.** While any attached session is `waiting`, each task it is attached to
-   becomes `blocked` with `blockedReason: 'waiting_for_owner'` (from any status, an earlier block
+| From | By hand (Fishball's `taskboard_update`) | By the owner (board) | By the host |
+|---|---|---|---|
+| `todo` | `blocked`, `dropped` | Drop → `dropped` | → `in_progress` (attach, or a running session); → `blocked` (a waiting session) |
+| `in_progress` | `blocked`, `awaiting_review`, `done`, `dropped` (rule 4) | Drop → `dropped` | → `blocked` (a waiting session, or routine expiry) |
+| `blocked` | `awaiting_review`, `done`, `dropped` | Drop → `dropped` | → `in_progress` (a running session, or the end of a wait); a waiting session sets reason `waiting_for_owner` |
+| `awaiting_review` | `done`, `dropped` | Drop → `dropped` | → `in_progress` (a running session: rework); → `blocked` (a waiting session) |
+| `done` | `dropped` | Reopen → `todo` (instruction required) | none |
+| `dropped` | `done` | Reopen → `todo` (instruction required) | none |
+
+Nothing else is allowed. In words: any status may become `dropped`; any but `todo` may become
+`done`; only `in_progress` and `blocked` may become `awaiting_review`; only `todo` and
+`in_progress` may become `blocked` by hand; `in_progress` is never set by hand.
+
+0. **Waiting forces `blocked`.** While any attached session is `waiting`, each open task it is
+   attached to becomes `blocked` with `blockedReason: 'waiting_for_owner'` (an earlier block
    included), and stays there; waiting beats running (one waiting, one running: `blocked`). When no
    attached session waits any more and none is `unknown`, the task returns to `in_progress` and the
    usual rules apply (with nothing running it wakes Fishball; an unknown session moves nothing, so the
    task stays blocked until its state is known). **One line:** a pending wait makes the task blocked;
    when it ends the task goes back to `in_progress`, whoever had set `blocked` before (who set it is
-   not tracked). A routine that expires during the wait takes the block over (§6), and a wait that
-   ends on a task whose routine had already expired leaves it `blocked` with `routine_expired`
-   (the usual rule for an expired routine; no second notice).
-1. **Running forces `in_progress`.** Whenever an attached session is confirmed `running`, each task it
-   is attached to that is not `in_progress` becomes `in_progress` (from any status), and stays there
-   while any attached session runs, unless one waits (rule 0).
+   not tracked). A routine that expired meanwhile is applied once the wait has ended (§6).
+1. **Running forces `in_progress`.** Whenever an attached session is confirmed `running`, each open
+   task it is attached to that is not `in_progress` becomes `in_progress` (a hand-set or expired
+   `blocked`, and `awaiting_review` for rework, included), and stays there while any attached session
+   runs, unless one waits (rule 0).
 2. **Nobody sets `in_progress` by hand.** A manual `in_progress` is refused: from `todo`
    `START_VIA_ATTACH`, from any other status `IN_PROGRESS_VIA_RUNNING_SESSION`.
 3. **Attaching starts a `todo` task.** A verified attach to a `todo` task records the binding and
    moves the task to `in_progress` in the same commit, even when the session is idle (the user's
    earlier rule; such a task then wakes Fishball until a session runs or the status changes).
-   Attaching to any other status records the binding only; rule 1 still applies.
-4. **Leaving `in_progress`** (to `blocked`, `awaiting_review`, `done`, `dropped`) needs every attached
-   session stopped: refused `SESSIONS_STILL_RUNNING` (with `sessions`) while one runs, and
-   `SESSION_STATE_UNKNOWN` while one is unknown (detach it, or wait). `in_progress → todo` is refused
-   `STATUS_TRANSITION_NOT_ALLOWED`.
-5. **From `todo`** only `blocked` or `dropped` (otherwise `STATUS_TRANSITION_NOT_ALLOWED`).
+   Attaching to any other status records the binding only; rules 0 and 1 still apply.
+4. **Leaving `in_progress`** by hand needs every attached session stopped: refused
+   `SESSIONS_STILL_RUNNING` (with `sessions`) while one runs, and `SESSION_STATE_UNKNOWN` while one
+   is unknown (detach it, or wait).
+5. **Manual moves follow the table**; any other target is `STATUS_TRANSITION_NOT_ALLOWED`.
 
    **Precedence of refusals:** a requested `in_progress` is always `START_VIA_ATTACH` (from `todo`) or
-   `IN_PROGRESS_VIA_RUNNING_SESSION`. Otherwise, while any attached session waits, **every** manual
-   change from any status is refused `SESSIONS_WAITING_FOR_OWNER` (with `sessions`; rule 0 holds or is
-   about to force `blocked`); then, while any runs, `SESSIONS_STILL_RUNNING` (with `sessions`; rule 1);
-   an unknown session blocks only a change out of `in_progress` (`SESSION_STATE_UNKNOWN`); then the
-   table's own `STATUS_TRANSITION_NOT_ALLOWED` (e.g. `in_progress → todo` with all sessions stopped).
+   `IN_PROGRESS_VIA_RUNNING_SESSION`. Otherwise, on an open task, while any attached session waits,
+   **every** manual change is refused `SESSIONS_WAITING_FOR_OWNER` (with `sessions`; rule 0 holds or
+   is about to force `blocked`); then, while any runs, `SESSIONS_STILL_RUNNING` (with `sessions`;
+   rule 1); an unknown session blocks only a change out of `in_progress` (`SESSION_STATE_UNKNOWN`);
+   then the table's own `STATUS_TRANSITION_NOT_ALLOWED` (e.g. `in_progress → todo`). A closed task
+   has no session lock: the host never moves it, and its manual targets are closed too.
    Routes answer transition refusals and `stale` with HTTP 409.
-6. **From `blocked`, `awaiting_review`, `done`, `dropped`** any other status except `in_progress` (rule 2).
-7. Writing the current status is a no-op. Losing the last attachment never rewinds a status.
+6. Writing the current status is a no-op. Losing the last attachment never rewinds a status.
 
 A refusal carries `{ok: false, code, taskId, from, to, allowed, hint}`; `allowed` lists the statuses
 this task may be set to now (never `in_progress`), and `hint` says how to recover. A refused write
@@ -188,13 +202,13 @@ owner answers in chat and Fishball changes it like any other status.
   one notice to Fishball (`wake: false`) naming each session and what happened to it. Subtasks are
   unchanged. Refusals: `invalid-input`, `not-found`, `stale`, and `STATUS_TRANSITION_NOT_ALLOWED`
   for a done or dropped task (also when Fishball closed it while the sessions were being stopped).
-- **Reopen** (a `done` or `dropped` task, `POST …/reopen {taskId, expectedVersion, instruction?}`):
+- **Reopen** (a `done` or `dropped` task, `POST …/reopen {taskId, expectedVersion, instruction}`):
   status `todo`, no new session attached (an existing attachment is kept), an `owner` activity line, and
   the owner's wake reserved in the same commit: the usual `todo` wake entry, then the owner's
   instruction JSON-quoted on its own line. It is debited like any wake (today's count, the next
   interval) but not held by the routine's gates, starts the task's new episode (no second wake before
-  Fishball's next stop) and is retired unsent only if the task is closed again first. `instruction`: optional, one line, at most 500
-  code points after trimming (`invalid-input` field `instruction`). An open task is refused
+  Fishball's next stop) and is retired unsent only if the task is closed again first. `instruction`: required (the user, 2026-11-30: a reopen says why and how to go on), one line, 1 to 500
+  code points after trimming; missing, blank, multi-line or longer is `invalid-input` field `instruction`. An open task is refused
   `STATUS_TRANSITION_NOT_ALLOWED`; one with a running attached session `SESSIONS_STILL_RUNNING`
   (rule 1 forces it `in_progress` at the next evaluation).
 - There is no hard delete: an abandoned task is dropped and keeps its history.
@@ -233,7 +247,7 @@ change to the summary.
   says how to read such a quote (§3).
 - **Drop** (open cards) and **Reopen** (closed tasks, in Completed or as a closed parent): a quiet
   icon button that becomes **Cancel** in the very same slot while its short confirmation (Drop) or
-  its one-line "Why reopen / how to continue (optional)" field (Reopen; Enter confirms, Escape
+  its one-line "Why reopen / how to continue (required)" field (Reopen, disabled while it is blank; Enter confirms, Escape
   cancels) is open (§3.1).
 - **Settings** (unchanged): an icon-only gear in the board header's top-right corner opens the
   auto-update model picker (with its privacy note), the paused-by-Stop state with Resume, and the
@@ -247,7 +261,7 @@ change to the summary.
 |---|---|
 | `GET /api/fishball-taskboard/board?tz=<IANA>` | the board view (the same value as `taskboard_read` of the whole board); a valid `tz` is stored as the owner's zone |
 | `POST /api/fishball-taskboard/drop` | `{taskId, expectedVersion}` → `{ok, revision, task, sessions:[{bindingId, sessionId, targetId, outcome}]}` with outcome `released`, `stopped`, `detached` or `failed` (§3.1) |
-| `POST /api/fishball-taskboard/reopen` | `{taskId, expectedVersion, instruction?}` → `{ok, revision, task}` (§3.1) |
+| `POST /api/fishball-taskboard/reopen` | `{taskId, expectedVersion, instruction}` → `{ok, revision, task}` (§3.1) |
 | `POST /api/fishball-taskboard/settings` | exactly one of `{updaterModel: null|{provider, model}}`, `{resume: true}`, `{enableImported: true}` |
 | `GET /api/fishball-taskboard/models` | `{ok, models:[{provider, model, providerName, name}]}` (Fishball's own DSH catalog) |
 | `GET /api/fishball-taskboard/events` | SSE board frames (fallback when the page stream is absent): each frame is the board view itself, carrying `managerSessionId` at its top level (the page stream's frame wraps it as `{managerSessionId, board}`) |
@@ -299,13 +313,17 @@ duration`; `unlimited` means no expiry. Opportunities:
 Usage is kept as issued instants: editing, clearing, re-adding or renewing never refunds it. An
 ordinary edit keeps `startAt`; `renew` restarts the duration (a new `period`).
 
-**Expiry** (at or after `expiresAt`, checked before any wake): a `todo`, `awaiting_review` or
-`blocked` task becomes `blocked` with `blockedReason: 'routine_expired'`; an `in_progress` task becomes
-`blocked` too, except while an attached session runs or waits: rule 1 keeps it `in_progress` (rule 0
-`blocked` for waiting), and the expiry is applied (blocked with reason `routine_expired`, and the
-notice) as soon as its sessions stop, so an expired task is never left in progress without work nor
-returned there when a wait ends. Its schedule closes: no further work wakes until the owner renews or
-removes the routine. Fishball gets **one** notice per task and period (not counted as a wake).
+**Expiry** (at or after `expiresAt`, checked before any wake, after the host-derived statuses of
+§3.1): only an `in_progress` task changes status (the status table, the user 2026-11-30): it becomes
+`blocked` with `blockedReason: 'routine_expired'`. A `todo`, `blocked` or `awaiting_review` task
+keeps its status (a block keeps its reason: who set it is not tracked) and gets the notice only.
+While an attached session runs or waits, or the task is still `blocked` for a wait (a session's state
+unknown), the expiry waits: when the wait ends the task returns to `in_progress` (rule 0) and is then
+blocked for the expiry in the same evaluation, so an expired task is never left in progress without
+work. The same holds later in a handled period: a task that is `in_progress` again (a session ran
+on it, or a wait ended) is blocked for the expiry again once its sessions stop, without a second notice. Its schedule closes: no further work wakes (an expired `todo` task included) until the owner
+renews or removes the routine. Fishball gets **one** notice per task and period (not counted as a
+wake). *Provisional (open with the user):* the `todo` case (status kept, one notice, no more wakes).
 `done`/`dropped` tasks expire silently. A routine change raises the task's `version`. Periods only rise: clearing and re-adding a routine starts a
 new period, never one whose expiry was already handled.
 

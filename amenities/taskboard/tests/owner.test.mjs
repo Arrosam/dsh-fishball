@@ -3,9 +3,9 @@
 // and Fishball's guide (G). One booted DSH with the fake core; see USE-CASES.md (TBO-*).
 import assert from 'node:assert/strict'
 import { sleep, until } from 'fishball-test-helpers/wait'
-import { CODE, FAKE_CORE, FIXTURE, OWNER, ROUTE, ROUTINE, STATUS, TARGET, TOOL, WAIT, WAKE_TEXT, codePoints } from './system/constants.mjs'
+import { CODE, FAKE_CORE, FIXTURE, OWNER, ROUTE, ROUTINE, SESSION_STATE, STATUS, TARGET, TOOL, WAIT, WAKE_TEXT, codePoints } from './system/constants.mjs'
 import { row, sessionOf, setWorker, worker } from './system/cases.mjs'
-import { activityHas, assertDropNotice, assertStopThenRelease, bodyOf, closedTask, drop, dropAnswer, openTask, refusedRoute, reopen, sessionOps, unchanged } from './system/owner.mjs'
+import { activityHas, assertDropNotice, assertStopThenRelease, backToTodo, bodyOf, closedTask, drop, dropAnswer, openTask, refusedRoute, reopen, reopenBodyOf, sessionOps, unchanged } from './system/owner.mjs'
 import { failed, json, sharedWorld } from './system/world.mjs'
 
 const world = sharedWorld('tb-owner')
@@ -28,12 +28,13 @@ const BAD_DROP_BODIES = Object.freeze([
   ['expectedVersion MAX_SAFE_INTEGER + 1', (b) => ({ ...b, expectedVersion: Number.MAX_SAFE_INTEGER + 1 }), OWNER.field.expectedVersion],
   ['expectedVersion null', (b) => ({ ...b, expectedVersion: null }), OWNER.field.expectedVersion],
 ])
-for (const [route, call] of [['drop', drop], ['reopen', reopen]]) {
+// B (the user, 2026-11-30): a reopen body always carries a valid instruction here, so each row tests its own field.
+for (const [route, call, bodyFor, extra] of [['drop', drop, bodyOf, {}], ['reopen', reopen, reopenBodyOf, { instruction: OWNER.instruction('refused') }]]) {
   for (const [label, make, field] of BAD_DROP_BODIES) {
     row(world, route === 'drop' ? 'TBO-EP-01' : 'TBO-EP-11', label, 'POST ' + route + ' with ' + label + ' is 400 invalid-input' + (field ? ' (field ' + field + ' when named)' : '') + '; nothing changes', async (tb) => {
       const id = route === 'drop' ? await tb.addOne(FIXTURE.title(route + ' bad')) : await closedTask(tb, route + ' bad', STATUS.done)
       const before = await tb.read()
-      refusedRoute(await call(tb, make(await bodyOf(tb, id))), ROUTE.status.badRequest, CODE.invalidInput, field)
+      refusedRoute(await call(tb, make(await bodyFor(tb, id))), ROUTE.status.badRequest, CODE.invalidInput, field)
       await unchanged(tb, before, id)
     })
   }
@@ -43,13 +44,13 @@ for (const [route, call] of [['drop', drop], ['reopen', reopen]]) {
       const id = route === 'drop' ? await openTask(tb, route + ' stale', STATUS.blocked) : await closedTask(tb, route + ' stale', STATUS.done)
       const before = await tb.read()
       const { version } = before.tasks.find((t) => t.id === id)
-      refusedRoute(await call(tb, { taskId: id, expectedVersion: at(version) }), ROUTE.status.conflict, CODE.stale)
+      refusedRoute(await call(tb, { taskId: id, expectedVersion: at(version), ...extra }), ROUTE.status.conflict, CODE.stale)
       await unchanged(tb, before, id)
     })
   }
   row(world, route === 'drop' ? 'TBO-EP-02' : 'TBO-EP-12', 'unknown task', 'POST ' + route + ' of an unknown task id is 404 not-found', async (tb) => {
     const before = await tb.read()
-    refusedRoute(await call(tb, { taskId: FIXTURE.oldId(999), expectedVersion: 1 }), ROUTE.status.notFound, CODE.notFound)
+    refusedRoute(await call(tb, { taskId: FIXTURE.oldId(999), expectedVersion: 1, ...extra }), ROUTE.status.notFound, CODE.notFound)
     await unchanged(tb, before)
   })
 }
@@ -151,10 +152,9 @@ for (const otherStatus of [STATUS.inProgress, STATUS.blocked, STATUS.awaitingRev
       await tb.attach(other, t.s, TARGET.a.targetId)
       if (otherStatus !== STATUS.inProgress) await tb.ok(TOOL.update, { id: other, status: otherStatus })
     } else {
-      // todo with an active binding: blocked first, attach (records the binding only), then back to todo.
-      await tb.ok(TOOL.update, { id: other, status: STATUS.blocked })
+      // todo with an active binding (2026-11-30 table): attach, done, then the owner's Reopen, which keeps it.
       await tb.attach(other, t.s, TARGET.a.targetId)
-      await tb.ok(TOOL.update, { id: other, status: STATUS.todo })
+      await backToTodo(tb, other)
     }
     const before = await tb.task(other)
     assert.deepEqual([before.status, sessionOf(before, t.s)?.shared], [otherStatus, true], 'precondition: ' + json(before))
@@ -316,19 +316,26 @@ for (const status of OPEN) {
   row(world, 'TBO-EP-13', status, 'POST reopen of an open (' + status + ') task is 409 STATUS_TRANSITION_NOT_ALLOWED; nothing changes', async (tb) => {
     const id = await openTask(tb, 'reopen open', status)
     const before = await tb.read()
-    refusedRoute(await reopen(tb, await bodyOf(tb, id)), ROUTE.status.conflict, CODE.notAllowed)
+    refusedRoute(await reopen(tb, await reopenBodyOf(tb, id)), ROUTE.status.conflict, CODE.notAllowed)
     await unchanged(tb, before, id)
   })
 }
-// The lead (2026-11-30): rule 1 forces a closed task whose attached session runs to in_progress, so it is open.
-row(world, 'TBO-DT-11', 'done × running', 'a done task whose attached session starts running is forced to in_progress; reopen then answers 409 STATUS_TRANSITION_NOT_ALLOWED', async (tb) => {
+// C (the user, 2026-11-30): running never moves a closed task, so a done task stays done; the owner's Reopen is
+// then refused SESSIONS_STILL_RUNNING (B). Changed from the old "forced to in_progress" reading.
+row(world, 'TBO-DT-11', 'done × running', 'a done task whose attached session starts running stays done (same version, no new activity); reopen then answers 409 SESSIONS_STILL_RUNNING; nothing changes', async (tb) => {
   const id = await tb.addOne(FIXTURE.title('reopen running'))
   const s = await worker(tb)
   await tb.attach(id, s, TARGET.a.targetId)
   await tb.ok(TOOL.update, { id, status: STATUS.done })
+  const done = await tb.task(id)
   await setWorker(tb, s, { running: true })
-  await tb.taskWhen(id, (t) => t.status === STATUS.inProgress && sessionOf(t, s)?.state === 'running', 'rule 1 forces in_progress')
-  refusedRoute(await reopen(tb, await bodyOf(tb, id)), ROUTE.status.conflict, CODE.notAllowed)
+  await tb.taskWhen(id, (t) => sessionOf(t, s)?.state === SESSION_STATE.running, 'the session runs')
+  await tb.quiet()
+  const held = await tb.task(id)
+  assert.deepEqual([held.status, held.version, held.activity?.length], [STATUS.done, done.version, done.activity?.length], 'running never moves a closed task: ' + json(held))
+  const before = await tb.read()
+  refusedRoute(await reopen(tb, await reopenBodyOf(tb, id)), ROUTE.status.conflict, CODE.stillRunning)
+  await unchanged(tb, before, id)
   await setWorker(tb, s, { running: false })
 })
 const longOf = (n, unit = 'x') => unit.repeat(n)
@@ -339,12 +346,25 @@ const INVALID_INSTRUCTIONS = Object.freeze([
   ['a carriage return inside', 'fbtest a\rb'],
   ['a number', 42],
 ])
-for (const [label, instruction] of INVALID_INSTRUCTIONS) {
-  row(world, 'TBO-BVA-12', label, 'POST reopen with an instruction of ' + label + ' is 400 invalid-input field instruction; nothing changes', async (tb) => {
-    const id = await closedTask(tb, 'reopen bad text', STATUS.done)
-    const before = await tb.read()
-    refusedRoute(await reopen(tb, await bodyOf(tb, id, { instruction })), ROUTE.status.badRequest, CODE.invalidInput, OWNER.field.instruction)
-    await unchanged(tb, before, id)
+// B (the user, 2026-11-30): the instruction is required; absent, null, empty or blank is refused like the rows above.
+const MISSING_INSTRUCTIONS = Object.freeze([
+  ['absent', {}],
+  ['null', { instruction: null }],
+  ['empty ""', { instruction: '' }],
+  ['blank (spaces only)', { instruction: OWNER.blank }],
+])
+for (const [id, label, extra] of [
+  ...INVALID_INSTRUCTIONS.map(([label, instruction]) => ['TBO-BVA-12', 'an instruction of ' + label, { instruction }]),
+  ...MISSING_INSTRUCTIONS.map(([label, extra]) => ['TBO-BVA-14', 'the instruction ' + label, extra]),
+]) {
+  row(world, id, label, 'POST reopen with ' + label + ' is 400 invalid-input field instruction; nothing changes, no wake', async (tb) => {
+    const task = await closedTask(tb, 'reopen bad text', STATUS.done)
+    await tb.quiet()
+    const [before, mark] = [await tb.read(), await tb.noticeMark()]
+    refusedRoute(await reopen(tb, await bodyOf(tb, task, extra)), ROUTE.status.badRequest, CODE.invalidInput, OWNER.field.instruction)
+    await unchanged(tb, before, task)
+    await tb.quiet()
+    assert.deepEqual(await wakesNaming(tb, task, mark), [], 'a refused reopen wakes nothing')
   })
 }
 
@@ -364,10 +384,8 @@ function assertReopenWake(text, task, instruction) {
   assert.ok(lines.length >= 1, 'the owner\'s instruction JSON-quoted: ' + text)
   assert.ok(lines.some((l) => !l.includes(task.id) && !l.includes(WAKE_TEXT.todo)), 'the instruction on its own line: ' + text)
 }
+// B (2026-11-30): none / empty / blank moved to TBO-BVA-14 (now refused); every valid row carries its text.
 const VALID_INSTRUCTIONS = Object.freeze([
-  ['none', undefined, undefined],
-  ['empty', '', undefined],
-  ['blank', '   ', undefined],
   ['1 code point', 'y', 'y'],
   ['500 code points', longOf(OWNER.instructionMax), longOf(OWNER.instructionMax)],
   ['500 emoji (1000 UTF-16 units)', longOf(OWNER.instructionMax, OWNER.emoji), longOf(OWNER.instructionMax, OWNER.emoji)],
@@ -375,13 +393,13 @@ const VALID_INSTRUCTIONS = Object.freeze([
   ['quotes and markup', OWNER.hostileInstruction, OWNER.hostileInstruction],
 ])
 for (const [label, instruction, effective] of VALID_INSTRUCTIONS) {
-  row(world, 'TBO-BVA-13', label, 'POST reopen of a done task with instruction ' + label + ': 200 {ok, revision, task} todo at version + 1, activity status + owner line' + (effective ? ' carrying the instruction' : '') + '; one wake with the todo entry' + (effective ? ' and the instruction on its own line' : ''), async (tb) => {
-    if (effective !== undefined) assert.ok(codePoints(effective) <= OWNER.instructionMax, 'test data within the bound')
+  row(world, 'TBO-BVA-13', label, 'POST reopen of a done task with instruction ' + label + ': 200 {ok, revision, task} todo at version + 1, activity status line and the owner line "reopened by the owner: <instruction>"; one wake with the todo entry and the instruction on its own line', async (tb) => {
+    assert.ok(codePoints(effective) <= OWNER.instructionMax, 'test data within the bound')
     const id = await closedTask(tb, 'reopen ' + label, STATUS.done)
     await tb.quiet()
     const before = await tb.task(id)
     const mark = await tb.noticeMark()
-    const r = await reopen(tb, await bodyOf(tb, id, instruction === undefined ? {} : { instruction }))
+    const r = await reopen(tb, await bodyOf(tb, id, { instruction }))
     assert.equal(r.status, ROUTE.status.ok, r.text)
     assert.deepEqual([r.json?.ok, typeof r.json?.revision, r.json?.task?.id, r.json?.task?.status], [true, 'number', id, STATUS.todo], r.text)
     const after = await tb.task(id)
@@ -389,7 +407,7 @@ for (const [label, instruction, effective] of VALID_INSTRUCTIONS) {
     assert.ok(activityHas(after, OWNER.statusLine(STATUS.done, STATUS.todo)), 'status line: ' + json(after.activity))
     const owner = (after.activity ?? []).filter((a) => a.kind === OWNER.ownerKind)
     assert.ok(owner.length >= 1, 'an owner line: ' + json(after.activity))
-    if (effective) assert.ok(owner.some((a) => String(a.text).includes(effective)), 'the owner line carries the instruction: ' + json(owner))
+    assert.ok(owner.some((a) => String(a.text).includes(OWNER.reopenedLine(effective))), 'the owner line "' + OWNER.reopenedLine('…') + '": ' + json(owner))
     const wakes = await reopenWakes(tb, id, mark)
     assert.equal(wakes.length, 1, 'one reopen wake: ' + json(wakes.map((n) => n.text)))
     assertReopenWake(wakes[0].text, after, effective)
@@ -417,7 +435,7 @@ row(world, 'TBO-EP-14', 'binding kept', 'reopening a done task that kept an idle
   const s = await worker(tb)
   const { bindingId } = await tb.attach(id, s, TARGET.a.targetId)
   await tb.ok(TOOL.update, { id, status: STATUS.done })
-  const r = await reopen(tb, await bodyOf(tb, id))
+  const r = await reopen(tb, await reopenBodyOf(tb, id))
   assert.equal(r.status, ROUTE.status.ok, r.text)
   const after = await tb.task(id)
   assert.deepEqual([after.status, after.sessions.map((x) => x.bindingId)], [STATUS.todo, [bindingId]], json(after))
@@ -435,7 +453,7 @@ for (const [label, gate, reason] of [['daily maximum 1 used', { maxWakesPerDay: 
     const used = (await tb.task(id)).routine?.today?.used
     assert.equal(typeof used, 'number', 'precondition: routine.today.used')
     const mark = await tb.noticeMark()
-    assert.equal((await reopen(tb, await bodyOf(tb, id))).status, ROUTE.status.ok)
+    assert.equal((await reopen(tb, await reopenBodyOf(tb, id))).status, ROUTE.status.ok)
     const wakes = await reopenWakes(tb, id, mark)
     assert.equal(wakes.length, 1, 'the owner wake passes the gate: ' + json(wakes.map((n) => n.text)))
     assertReopenWake(wakes[0].text, await tb.task(id))
@@ -474,7 +492,7 @@ row(world, 'TBO-ST-13', 'one wake per episode', 'the reopen wake is one wake: wi
   const id = await closedTask(tb, 'reopen once', STATUS.done, { progress: FIXTURE.progress })
   await tb.quiet()
   const mark = await tb.noticeMark()
-  assert.equal((await reopen(tb, await bodyOf(tb, id))).status, ROUTE.status.ok)
+  assert.equal((await reopen(tb, await reopenBodyOf(tb, id))).status, ROUTE.status.ok)
   await tb.quiet()
   await tb.quiet()
   const wakes = await wakesNaming(tb, id, mark)

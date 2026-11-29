@@ -51,6 +51,27 @@ export const WAITING = Object.freeze({
   wakeState: 'waiting-for-owner', expiredState: 'expired',
   transition: (from, to) => from + ' → ' + to,
 })
+/**
+ * The user's status table of 2026-11-30 (C §3.1): Fishball's manual targets per status when no lock applies, the
+ * open statuses (which carry the session locks and the host's moves) and the closed ones (never moved by sessions).
+ */
+export const TABLE = Object.freeze({
+  todo: Object.freeze(['blocked', 'dropped']),
+  in_progress: Object.freeze(['blocked', 'awaiting_review', 'done', 'dropped']),
+  blocked: Object.freeze(['awaiting_review', 'done', 'dropped']),
+  awaiting_review: Object.freeze(['done', 'dropped']),
+  done: Object.freeze(['dropped']),
+  dropped: Object.freeze(['done']),
+})
+export const OPEN_STATUSES = Object.freeze(['todo', 'in_progress', 'blocked', 'awaiting_review'])
+export const CLOSED_STATUSES = Object.freeze(['done', 'dropped'])
+/** C §6 (the user, 2026-11-30): the expiry notice's line for a status change, and for a status kept. */
+const EXPIRED_SUFFIX = ' (routine expired; it no longer wakes you)'
+export const EXPIRY = Object.freeze({
+  suffix: EXPIRED_SUFFIX,
+  changed: (from, to) => from + ' → ' + to + EXPIRED_SUFFIX,
+  stays: (status) => 'stays ' + status + EXPIRED_SUFFIX,
+})
 /** C §5: the fixed per-entry instructions, verbatim. */
 export const WAKE_TEXT = Object.freeze({
   todo: 'Attach a managed session to this task (taskboard_attach) to move it to in_progress. The host makes that change on attach; you cannot set in_progress yourself.',
@@ -215,6 +236,8 @@ export const OWNER = Object.freeze({
   statusLine: (from, to) => from + ' → ' + to,
   sessionKeys: Object.freeze(['bindingId', 'outcome', 'sessionId', 'targetId']),
   instructionMax: 500,
+  /** B (the user, 2026-11-30): the reopen's activity line carries the instruction. */
+  reopenedLine: (instruction) => 'reopened by the owner: ' + instruction,
   field: Object.freeze({ taskId: 'taskId', expectedVersion: 'expectedVersion', instruction: 'instruction' }),
   wakeProgress: (progress) => '(todo, ' + progress + '%)',
   guideSection: 'fishball-taskboard',
@@ -231,6 +254,8 @@ export const OWNER = Object.freeze({
   instruction: (label) => 'fbtest continue ' + label + ' ' + unique(),
   hostileInstruction: 'fbtest say "hi" to <b>them</b> \\ now',
   lineBreaks: Object.freeze([['\n', 'a line feed'], ['\r', 'a carriage return']]),
+  /** Test data: whitespace only (blank after trimming). */
+  blank: '   ',
 })
 /** Code points of a string (an emoji counts once). */
 export const codePoints = (s) => [...s].length

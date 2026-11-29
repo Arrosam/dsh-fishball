@@ -21,11 +21,22 @@ export const STATUS = Object.freeze({
 export const STATUSES = Object.freeze(Object.values(STATUS))
 /** What wakes Fishball when no attached session runs (proposal §When a task wakes Fishball). */
 export const ACTIONABLE_STATUSES = Object.freeze([STATUS.todo, STATUS.inProgress])
-/** Where a todo task may go by hand: it starts only through an attach (rule 5). */
-export const TODO_MANUAL_TARGETS = Object.freeze([STATUS.blocked, STATUS.dropped])
-/** Where an in_progress task may go once every attached session is stopped (rule 4). */
-export const IN_PROGRESS_MANUAL_TARGETS = Object.freeze([STATUS.blocked, STATUS.awaitingReview, STATUS.done, STATUS.dropped])
-/** Closed for scheduling only: they may still be reopened by hand. */
+/**
+ * The manual status table (the user, 2026-11-30): where Fishball may move a task by hand; nothing
+ * else is allowed. Any status may become dropped; any but todo may become done; only in_progress and
+ * blocked may become awaiting_review; only todo and in_progress may become blocked. in_progress is
+ * never set by hand: the host enters it (attach to a todo task, a running attached session, a wait's
+ * end; rules.js). The owner's Reopen of a done or dropped task to todo is the owner's own write (owner.js).
+ */
+export const MANUAL_TARGETS = Object.freeze({
+  [STATUS.todo]: Object.freeze([STATUS.blocked, STATUS.dropped]),
+  [STATUS.inProgress]: Object.freeze([STATUS.blocked, STATUS.awaitingReview, STATUS.done, STATUS.dropped]),
+  [STATUS.blocked]: Object.freeze([STATUS.awaitingReview, STATUS.done, STATUS.dropped]),
+  [STATUS.awaitingReview]: Object.freeze([STATUS.done, STATUS.dropped]),
+  [STATUS.done]: Object.freeze([STATUS.dropped]),
+  [STATUS.dropped]: Object.freeze([STATUS.done]),
+})
+/** Closed: attached sessions never move them (the user, 2026-11-30); the owner's Reopen opens them again. */
 export const CLOSED_STATUSES = Object.freeze([STATUS.done, STATUS.dropped])
 
 /**
@@ -45,6 +56,8 @@ export const DELIVERY = Object.freeze({ unconfirmed: 'unconfirmed' })
 /** Fixed text pieces of activity lines and keys (no model composes them). */
 export const TEXT = Object.freeze({
   arrow: ' → ',
+  /** An expiry notice's line for a task whose status the expiry keeps. */
+  stays: 'stays ',
   because: (text, reason) => text + ' (' + reason + ')',
   unlimited: 'unlimited',
   /** Separator of composite in-memory keys (target epoch, manager stop). */
@@ -56,6 +69,10 @@ export const TEXT = Object.freeze({
   reviewApplied: (changes) => 'pending review applied: ' + (changes.length > 0 ? changes.join(', ') : 'kept'),
   reviewField: (name, from, to) => name + ' ' + from + ' → ' + to,
 })
+
+/** MANUAL_TARGETS in words ("todo → blocked or dropped; …"), so the hint and the tool text never drift from it. */
+export const MANUAL_TABLE_TEXT = Object.entries(MANUAL_TARGETS)
+  .map(([from, targets]) => from + TEXT.arrow + [targets.slice(0, -1).join(', '), targets.at(-1)].filter(Boolean).join(' or ')).join('; ')
 
 /** Refusal codes of the host's status rules (contract §3.1). */
 export const TRANSITION_CODE = Object.freeze({
@@ -70,11 +87,11 @@ export const TRANSITION_CODE = Object.freeze({
 /** The recovery line each transition refusal carries. */
 export const TRANSITION_HINT = Object.freeze({
   [TRANSITION_CODE.startViaAttach]: 'From todo you may set blocked or dropped. Use taskboard_attach on this task to start it; the host moves it to in_progress.',
-  [TRANSITION_CODE.inProgressViaRunning]: 'Nobody sets in_progress by hand: attach a session to this task and make it run (or prompt an attached one); a running attached session moves the task to in_progress.',
+  [TRANSITION_CODE.inProgressViaRunning]: 'Nobody sets in_progress by hand: attach a session to this task and make it run (or prompt an attached one); a running attached session moves an open task to in_progress. A done or dropped task is never moved by its sessions; only the owner can reopen it (to todo).',
   [TRANSITION_CODE.stillRunning]: 'An attached session is still running, which keeps this task in_progress. Stop those sessions first (or wait until they finish), then change the status.',
   [TRANSITION_CODE.waitingForOwner]: 'An attached session is waiting for the owner (a question, plan review or permission), which keeps this task blocked. Once the owner answers, the task returns to in_progress by itself; then change the status if needed.',
   [TRANSITION_CODE.stateUnknown]: 'An attached session\'s state is unknown (its DSH is not connected). Wait until it is known, or detach it, then change the status.',
-  [TRANSITION_CODE.notAllowed]: 'Pick one of the allowed statuses.',
+  [TRANSITION_CODE.notAllowed]: 'Pick one of the allowed statuses. The table: ' + MANUAL_TABLE_TEXT + '. For rework on an awaiting_review task, prompt its attached session: once it runs, the task is in_progress again.',
   [TRANSITION_CODE.initialTodo]: 'New tasks start as todo; attach a session to start one.',
 })
 
@@ -128,7 +145,7 @@ export const ID = Object.freeze({
  * Why the host blocked a task. `waitingForOwner` (2026-11-30): an attached session waits on the
  * owner; the task returns to in_progress when no attached session waits any more (rules.js). It is
  * set over any earlier block, the owner's or an expiry's (the user: keep it simple, don't track who
- * set blocked).
+ * set blocked). Never on a done or dropped task: attached sessions do not move those.
  */
 export const BLOCKED_REASON = Object.freeze({ routineExpired: 'routine_expired', waitingForOwner: 'waiting_for_owner' })
 /** `deleted` stays readable: boards saved before the owner's delete was removed (2026-11-30) carry it. `dropped`: the owner's Drop. */
@@ -254,7 +271,7 @@ export const OWNER = Object.freeze({
   hint: Object.freeze({
     closed: 'This task is already done or dropped. Reopen it instead.',
     open: 'Only a done or dropped task can be reopened.',
-    running: 'A session attached to this task is running, which keeps it in progress. Ask Fishball to stop it, or wait until it stops.',
+    running: 'A session attached to this task is running, which would move it to in progress at once. Ask Fishball to stop it, or wait until it stops.',
   }),
 })
 
