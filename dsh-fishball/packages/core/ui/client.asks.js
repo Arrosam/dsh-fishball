@@ -245,7 +245,9 @@ window.__ModuleLoader__.load({
         `@keyframes ${ASKS_UI.arrivalAnimation}-${phase}{from{transform:scale(1);opacity:.55}to{transform:scale(3.2);opacity:0}}`,
         `[data-fishball-asks-arrived="${phase}"] .${C.beacon}::after{animation:${ASKS_UI.arrivalAnimation}-${phase} ${ASKS_UI.ringMs}ms ${L.ease} ${ASKS_UI.rings}}`,
       ]),
-      `.${C.count}{flex:none;color:var(--dsw-alias-label-tertiary);font-weight:400;font-variant-numeric:tabular-nums}`,
+      // The count in secondary ink, not the mock's tertiary: tertiary is 3.7:1 on the light surface,
+      // below the 4.5:1 the count text must reach (RESHOOT-ASKBADGE); secondary is 5.8:1 light, 8.0:1 dark.
+      `.${C.count}{flex:none;color:var(--dsw-alias-label-secondary);font-weight:400;font-variant-numeric:tabular-nums}`,
       // Folded, the waiting titles as one quiet line, so the folded pile says what waits.
       `.${C.peek}{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--dsw-alias-label-tertiary);font:var(--dsw-font-xxs-12)}`,
       `.${C.root}[data-fishball-asks-open] .${C.peek}{visibility:hidden}`,
