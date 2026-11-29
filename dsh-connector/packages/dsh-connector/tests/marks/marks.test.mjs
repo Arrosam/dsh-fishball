@@ -4,9 +4,11 @@ import { forEachVersion } from 'dsh-connector-test-helpers/cases'
 import { registerMarksCases } from './cases.mjs'
 import { registerMovedMarksCases } from './moved-cases.mjs'
 import { registerMultiMarksCases } from './multi-cases.mjs'
+import { registerRunningMarksCases } from './running-cases.mjs'
 
 forEachVersion((version) => {
   registerMarksCases(version)
   registerMovedMarksCases(version)
   registerMultiMarksCases(version)
+  registerRunningMarksCases(version)
 })

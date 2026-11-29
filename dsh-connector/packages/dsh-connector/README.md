@@ -272,8 +272,8 @@ The connector adds these to DSH's own session UI, with or without `dsh-connector
 - Fishball's V1 fish (body in the text colour, magenta eye; dsh-fishball v0.1.0's mark) in a
   managed session's sidebar row, in every row state: in the leading cell while the row is idle,
   after the time label while DSH's own dot takes that cell (running, subagents running, waiting
-  for an answer, a finished turn not yet viewed). It flips while the session runs, and holds still
-  when motion is reduced.
+  for an answer, a finished turn not yet viewed). It flips exactly while DSH's own dot in that row
+  spins (the session's turn or one of its subagents running), and holds still when motion is reduced.
 - An agent without a name shows as **ID:** and its id. A subagent's header acts on its root session.
 
 The words are in English and Chinese. Nothing shows while the connector row is not loaded.
@@ -309,7 +309,8 @@ session comes to a standstill and DSH's sidebar no longer shows it busy. A manag
 reports no `turn-finished`; the settlement notices of the stopped work wake nothing.
 
 `sessions_list` returns only the sessions the agent manages, each with its id, title, `workspaceId`
-(null when ungrouped) and whether it is running or waiting on a request. `workspaces_list` returns
+(null when ungrouped), whether its own turn is running or waiting on a request, and how many of its
+direct subagents are running (`runningSubagents`). `workspaces_list` returns
 every registered workspace (`workspaceId`, title, absolute path, and whether the directory exists
 now), so an agent can pass a valid `folder` to `session_start` and name a session's workspace.
 `models_list` returns the models DSH's live catalog offers now, each with the exact

@@ -118,6 +118,14 @@ globalThis.__ModuleLoader__?.load({
      */
     const ROOT = Object.freeze({ subagentOrigin: 'subagent', maxDepth: 8 })
     /**
+     * When DSH's own row dot spins (0.2.2-rc.3 dsh-client-ui-workspace Rows.tsx `sessionStatuses`,
+     * tree.ts `runningChildCount`): a pending interaction of one of `warningKinds` shows its warning
+     * dot instead; otherwise the dot spins while the session or a direct child of its
+     * `catalog` projection runs. Restated because a browser chunk cannot import DSH's
+     * tree; change it with DSH's rule.
+     */
+    const SPINNER = Object.freeze({ warningKinds: Object.freeze(['approval', 'plan-review', 'question']), catalog: 'subagentCatalog' })
+    /**
      * The refusals with their own words (the backend's answers: K3 HandOverRefusalCode,
      * TakeBackRefusalCode, and its own `invalid-request`). Any other answer, `operation-failed`
      * or no answer at all, reads `refusalFailed`. `noCode` marks an answer that carried no code.
@@ -481,7 +489,7 @@ globalThis.__ModuleLoader__?.load({
 
       /**
        * One managed row's mark: V1's fish and "Managed by <agent>" as its text
-       * alternative. It is still while idle and flips while the row runs; the label carries the
+       * alternative. It is still while idle and flips while DSH's row dot spins; the label carries the
        * state, so reduced motion loses no information.
        */
       function ManagedMark({ t, mark, running }) {
@@ -540,24 +548,40 @@ globalThis.__ModuleLoader__?.load({
 
       /**
        * The mark in a DSH session row's trailing seat (0.2.2's always-mounted seat), drawn while the
-       * row's leading seat is not mounted (`leading`): it flips while DSH reads the session running
-       * and holds still otherwise (subagents running, a pending interaction, a finished turn).
+       * row's leading seat is not mounted (`leading`): it flips exactly while DSH's own dot in that
+       * row spins (`spinsIn`: the session's turn or a direct subagent running, the user's request
+       * of 2026-11-29) and holds still otherwise (a pending interaction, a finished turn).
        * 0.2.1-rc.5 has no trailing seat: slots.inject waits for the declaration and this entry never
        * mounts (no error).
        */
       function makeRowRunningMark(t) {
-        return function ConnectorManagedRowRunningMark({ sessionId, useSessionStatus }) {
+        return function ConnectorManagedRowRunningMark({ sessionId, useSessionStatus, useSessions }) {
           const mark = markOf(useSnapshot(), sessionId)
-          // A child owns the hooks, so an unmanaged row never subscribes to DSH's status source.
-          return mark === undefined ? null : h(RowTrailingMark, { t, mark, useSessionStatus })
+          // A child owns the hooks, so an unmanaged row never subscribes to DSH's status sources.
+          return mark === undefined ? null : h(RowTrailingMark, { t, mark, useSessionStatus, useSessions })
         }
       }
 
+      /**
+       * Whether DSH's row dot for `sessionId` spins now (SPINNER), from the two standard sources
+       * DSH's sidebar derives it from: the status map (live running, pending interaction) and the
+       * session list (its running hint and each session's subagent catalog).
+       */
+      function spinsIn(statuses, list, sessionId) {
+        if (SPINNER.warningKinds.includes(statuses.get(sessionId)?.pendingInteraction?.kind)) return false
+        const runs = (id) => (statuses.get(id)?.running ?? list?.byId?.[id]?.running) === true
+        const children = list?.projectionsBySession?.[sessionId]?.values?.[SPINNER.catalog]
+        return runs(sessionId) || (Array.isArray(children) && children.some((child) => runs(child?.id)))
+      }
+
       /** The trailing entry's managed half: hooks are unconditional, the null return is not. */
-      function RowTrailingMark({ t, mark, useSessionStatus }) {
+      function RowTrailingMark({ t, mark, useSessionStatus, useSessions }) {
         React.useSyncExternalStore(leading.subscribe, leading.version)
-        // A selector keeps this mark from re-rendering on every other row's status change.
-        const running = useSessionStatus((statuses) => statuses.get(mark.sessionId)?.running === true)
+        // Whole snapshots, as DSH's own browser reads them: the answer combines both sources and
+        // each snapshot is a stable reference between changes.
+        const statuses = useSessionStatus((snapshot) => snapshot)
+        const list = typeof useSessions === 'function' ? useSessions((snapshot) => snapshot) : undefined
+        const running = spinsIn(statuses, list, mark.sessionId)
         return leading.has(mark.sessionId) ? null : h(ManagedMark, { t, mark, running })
       }
 

@@ -6,6 +6,7 @@ import { registerMultiNameCases } from './multi-name-cases.mjs'
 import { registerMultiWireCases } from './multi-cases.mjs'
 import { registerDiscoveryWireCases } from './discovery-cases.mjs'
 import { registerTaskboardCheckTurnCases } from './taskboard-check-turn-cases.mjs'
+import { registerRunningSubagentsWireCases } from './running-subagents-cases.mjs'
 
 forEachVersion((version) => {
   registerWireCases(version)
@@ -13,4 +14,5 @@ forEachVersion((version) => {
   registerMultiWireCases(version)
   registerDiscoveryWireCases(version)
   registerTaskboardCheckTurnCases(version)
+  registerRunningSubagentsWireCases(version)
 })

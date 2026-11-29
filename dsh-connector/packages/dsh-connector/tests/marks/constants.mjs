@@ -22,6 +22,25 @@ export const PRESENCE = Object.freeze([
 ])
 
 /**
+ * MARKS-RUN rows (running-cases.mjs): the managed row's fish flips exactly while DSH's own row dot
+ * spins (the lead's relay, 2026-11-29: dsh-client-ui-workspace 0.2.2-rc.3 Rows.tsx sessionStatuses
+ * and tree.ts runningChildCount). DSH's words: the pending kinds that show a warning dot instead of
+ * the spinner ('approval', 'plan-review', 'question'), one kind that does not ('other'), and the
+ * CSS media feature the still fish follows. The session ids are fixture data.
+ */
+export const RUNNING = Object.freeze({
+  id: 'MARKS-RUN',
+  pending: Object.freeze({ approval: 'approval', planReview: 'plan-review', question: 'question', other: 'other' }),
+  /** Direct subagents A and B of the row, A's own child G, and a session outside the row's tree. */
+  sessions: Object.freeze({ childA: 'fbtest-run-child-a', childB: 'fbtest-run-child-b', grandchild: 'fbtest-run-grandchild', stranger: 'fbtest-run-stranger' }),
+  /** A subagent's summary origin in DSH's sessions list. */
+  subagentOrigin: 'subagent',
+  /** A truthy `running` that is not the boolean true (DSH compares with === true). */
+  truthyNotTrue: 1,
+  reducedMotion: 'prefers-reduced-motion',
+})
+
+/**
  * MARKS-MULTI rows (multi-cases.mjs): one DSH with several agents (several Fishball instances or
  * other paired principals). Fixture data only; the words are MARKS.words / TEXT. `renamed` is the
  * chosen agent's new name in a rename (or a swap) while the dialog is open.

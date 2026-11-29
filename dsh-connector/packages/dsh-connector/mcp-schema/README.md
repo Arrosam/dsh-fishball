@@ -617,6 +617,18 @@ connector sends only what no tool result already said. Fishball core batches wha
 - `session_start.running`, `session_message.running`, `session_redirect.running` (required): whether
   the session runs right after the delivery.
 
+## RUNNING-SUBAGENTS amendment (2026-11-29): a session busy only through its subagents
+
+The user's request (2026-11-29): Fishball shows a managed session in progress exactly while DSH's
+own sidebar spins for it. DSH 0.2.2-rc.3 spins a row (dsh-client-ui-workspace `sessionStatuses`)
+while the session's own turn runs or any direct subagent of its `subagentCatalog` runs, unless a
+pending approval, plan review or question shows its warning dot instead; background jobs never count.
+
+- **`sessions_list`**: each summary gains the required integer `runningSubagents`, how many of the
+  session's direct subagents are running now (agent status `running`). Additive: `running` keeps
+  its meaning (the root's own turn), which `session_stop` and the delivery results rely on. A reader
+  that predates the field sees none and keeps reading `running` alone.
+
 ## Left to a task (not frozen here)
 
 | What (case rows flagged `K`) | Task |

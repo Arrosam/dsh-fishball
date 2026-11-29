@@ -163,6 +163,8 @@ export const REVIEW_X = Object.freeze({
   effect: Object.freeze({ message: 'message', redirect: 'redirect', stop: 'stop', read: 'read', attachment: 'attachment', prompt: 'prompt' }),
   /** The management change while the lookup is held. */
   change: Object.freeze({ takeBack: 'take back', handOver: 'take back, then hand over to Q' }),
+  /** RUNNING-SUBAGENTS amendment: the summary's direct subagents running now (none in these rows). */
+  runningSubagents: 0,
   promptId: 'prm_fbtest_rx',
   attachmentId: 'fbtest-rx-attachment',
   mediaType: 'image/png',
