@@ -8,38 +8,17 @@ import assert from 'node:assert/strict'
 import { sleep, until } from 'fishball-test-helpers/wait'
 import { BLOCKED_REASON, CODE, FIXTURE, MS_PER_SECOND, ROUTE, ROUTINE, SESSION_STATE, STATUS, TARGET, TOOL, WAIT, WAITING, WAKE_TEXT } from './system/constants.mjs'
 import { refused, row, sessionOf, setWorker, worker } from './system/cases.mjs'
+import { answered, ask, blockedByWait, stateIs, taskAt, whenBlocked } from './system/waiting.mjs'
 import { connected, failed, json, sharedWorld } from './system/world.mjs'
 
 const world = sharedWorld('tb-waiting')
 const ALL = Object.freeze([STATUS.todo, STATUS.inProgress, STATUS.blocked, STATUS.awaitingReview, STATUS.done, STATUS.dropped])
-const stateIs = (sessionId, state) => (t) => sessionOf(t, sessionId)?.state === state
-const blockedByWait = (t) => t.status === STATUS.blocked && t.blockedReason === BLOCKED_REASON.waitingForOwner
 const isWake = (n) => n.wake === true && (String(n.text).includes(WAKE_TEXT.todo) || String(n.text).includes(WAKE_TEXT.inProgress))
 const wakesOf = async (tb, id, from) => (await tb.noticesOf(id, from)).filter(isWake)
 const entryCount = (text, taskId) => String(text).split(taskId).length - 1
 /** W9: whether the task's activity logs the status change from → to ('<from> → <to>'). */
 const logged = (t, from, to) => json(t?.activity ?? []).includes(WAITING.transition(from, to))
 const transitions = (t, from, to) => (t?.activity ?? []).filter((a) => json(a).includes(WAITING.transition(from, to))).length
-
-/** The session asks the owner (a question, plan review or permission): pendingInteraction true, its turn not running. */
-const ask = (tb, s, extra = {}) => setWorker(tb, s, { running: false, pendingInteraction: true, ...extra })
-/** The wait ends: pendingInteraction false with the given running flag. */
-const answered = (tb, s, running = false) => setWorker(tb, s, { running, pendingInteraction: false })
-
-/** A task at `status` with one idle attached session on target a; answers {id, s, bindingId}. */
-async function taskAt(tb, status, label = status) {
-  const id = await tb.addOne(FIXTURE.title('wait ' + label))
-  const s = await worker(tb, { pendingInteraction: false })
-  if (status === STATUS.todo || status === STATUS.blocked) await tb.ok(TOOL.update, { id, status: STATUS.blocked })
-  const { bindingId } = await tb.attach(id, s, TARGET.a.targetId)
-  if (status === STATUS.todo) await tb.ok(TOOL.update, { id, status: STATUS.todo })
-  if ([STATUS.awaitingReview, STATUS.done, STATUS.dropped].includes(status)) await tb.ok(TOOL.update, { id, status })
-  const t = await tb.task(id)
-  assert.equal(t.status, status, 'precondition: the task is ' + status + ': ' + json(t))
-  return { id, s, bindingId }
-}
-/** Waits until the task is blocked by the wait and its session reads waiting. */
-const whenBlocked = (tb, id, s, why = 'W1: the wait forces blocked (waiting_for_owner)') => tb.taskWhen(id, (t) => blockedByWait(t) && stateIs(s, SESSION_STATE.waiting)(t), why)
 
 // ---------------------------------------------------------------- W1: waiting forces blocked from any status
 for (const status of ALL) {

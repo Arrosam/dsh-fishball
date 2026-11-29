@@ -62,6 +62,15 @@ export function assertStopThenRelease(ops, sessionId) {
   assert.ok(typeof reason === 'string' && reason.trim() !== '', 'session_release carries a non-empty reason: ' + json(ops[1].args))
   if (ops[0].args?.reason !== undefined) assert.equal(typeof ops[0].args.reason, 'string', 'session_stop reason is a string when given')
 }
+/** E 4: exactly one notice naming the task since `mark`, wake false, naming the title and every session. */
+export async function assertDropNotice(tb, { id, title }, mark, sessionIds) {
+  await tb.quiet()
+  const named = await tb.noticesOf(id, mark)
+  assert.equal(named.length, 1, 'one notice naming the dropped task: ' + json(named.map((n) => [n.wake, n.text])))
+  assert.equal(named[0].wake, false, 'the drop notice never wakes')
+  assert.ok(String(named[0].text).includes(title), 'the notice names the title: ' + named[0].text)
+  for (const s of sessionIds) assert.ok(String(named[0].text).includes(s), 'the notice names session ' + s + ': ' + named[0].text)
+}
 /** E 3: a 200 drop answer {ok, revision, task, sessions:[{bindingId, sessionId, targetId, outcome}]}; answers sessions by id. */
 export function dropAnswer(r, id) {
   assert.equal(r.status, ROUTE.status.ok, 'drop: ' + r.text)

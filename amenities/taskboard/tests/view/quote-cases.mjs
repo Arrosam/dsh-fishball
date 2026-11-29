@@ -411,6 +411,36 @@ export function registerQuoteCases() {
     })
   }
 
+  // ================================================================ R5: Drop while a session waits (UI)
+  // The lead (2026-11-30; C §4 card): a task blocked because a session waits says "Waiting for you", beside any
+  // running work, and still offers the owner's Drop (Drop is the owner's answer; the wait does not lock it).
+  const W = Q.copy.waitingForOwner
+  const waitingWake = { state: W.state, reason: W.state }
+  for (const [label, others, count] of [['waiting only', [], 0], ['waiting + 1 running', ['running'], 1], ['waiting + idle', ['idle'], 0]]) {
+    caseTest('TBQ-DT-03', label, 'a blocked card with wake.state ' + W.state + ' and sessions ' + show([W.session, ...others]) + ': "' + W.text + '"' + (count ? ' and "' + Q.copy.running(count) + '"' : ', no running count') + '; one "' + Q.copy.dropLabel + '" button', async (c) => {
+      const sessions = [W.session, ...others].map((state, i) => session(FIXTURE.sessionId(i + 1), { state }))
+      const tab = await onBoard(c, [P(1, 'blocked', 30, { sessions, wake: waitingWake })])
+      const row = rowOf(tab, 1)
+      assert.ok(norm(ownText(row)).includes(W.text), 'shows "' + W.text + '": ' + norm(ownText(row)))
+      const running = ownBy(row, H.running)
+      if (count === 0) assert.deepEqual(running, [], 'no running count')
+      else assert.deepEqual(running.map((n) => norm(textOf(n))), [Q.copy.running(count)], 'the running count beside the wait')
+      const [b, more] = dropOf(tab, 1)
+      assert.ok(b && !more && b.tag === HOOK.button && labelled(b, Q.copy.dropLabel), 'one drop button: ' + show(dropOf(tab, 1).map((x) => x.props[HOOK.ariaLabel])))
+    })
+  }
+  caseTest('TBQ-ST-06', 'drop while waiting', 'R5/R2: on the "' + W.text + '" card Drop → Confirm POSTs {taskId, expectedVersion} once; the answer (released) shows "Task dropped" and no error line', async (c) => {
+    const s = FIXTURE.sessionId(1)
+    const t1 = P(1, 'blocked', 30, { version: 5, sessions: [session(s, { state: W.session })], wake: waitingWake })
+    const tab = await onBoard(c, [t1])
+    const bodies = dropRoute(tab, () => ({ status: 200, json: { ok: true, revision: 6, task: { ...t1, status: 'dropped', version: 6, sessions: [], wake: { state: 'dropped', reason: 'dropped' } }, sessions: [{ bindingId: 'b-' + s, sessionId: s, targetId: FIXTURE.targetId, outcome: 'released' }] } }))
+    await tab.press(dropOf(tab, 1)[0], 'drop')
+    await tab.press(actionIn(rowOf(tab, 1), Q.action.confirmDrop)[0], 'confirm')
+    assert.deepEqual(bodies.map((b) => [b.method, b.json()]), [[Q.route.post, { taskId: id(1), expectedVersion: 5 }]], 'one POST')
+    assert.ok(tab.lines(Q.role.status).some((l) => l.includes('Task dropped')), 'outcome line: ' + show([tab.lines(Q.role.status), tab.lines(Q.role.alert)]))
+    assert.deepEqual(tab.lines(Q.role.alert), [], 'no error line')
+  })
+
   // ================================================================ F: Reopen (UI)
   const reopenRoute = (tab, answer) => { const bodies = []; tab.answer(Q.route.reopen, (call) => { bodies.push(call); return answer(call) }); return bodies }
   const reopenOf = (tab, n) => actionIn(rowOf(tab, n), Q.action.reopen)

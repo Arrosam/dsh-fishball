@@ -225,6 +225,25 @@ is the aria-label, text or tooltip; "outcome line" is a role status line contain
 | TBQ-EP-15 | EP | 3 | reopen refused 409 stale / 409 SESSIONS_STILL_RUNNING / 400: an alert line | Q F; the lead's Q3 |
 | TBQ-EP-16 | EP | 1 | settings keeps the model picker, Resume and Enable imported tasks (imported.held > 0, the lead) | Q A 4 |
 | TBQ-BVA-04 | BVA | 4 | 360 / 320 px (rendered): the Drop / Reopen confirmation's Cancel has the button's box ±1 px | Q E, F |
+| TBQ-DT-03 | DT | 3 | a blocked card with wake.state waiting-for-owner × other sessions none / 1 running / idle: "Waiting for you", "1 session running" only beside the running one, one "Drop task" button | DW R5; C §4 card |
+| TBQ-ST-06 | ST | 1 | the "Waiting for you" card: Drop → Confirm, one POST {taskId, expectedVersion}, a released answer → "Task dropped", no alert | DW R5, R2 |
+
+## Drop while a session waits (owner-waiting.test.mjs, view/quote-cases.mjs)
+
+Source: **DW** = the lead's decision of 2026-11-30 (R1–R5): the owner's Drop of a task the host holds `blocked`
+(`waiting_for_owner`) because an attached session waits is allowed: the waiting lock refuses only Fishball's manual
+changes (C §3.1 rule 0, precedence, "The owner's Drop and Reopen"). Test readings: "not forced back" is checked after
+the session's listing is published again (still waiting, when core kept it) and one manager stop; a released session
+is unlisted (as the fake core does). The view rows are TBQ-DT-03 and TBQ-ST-06 above.
+
+| Id | Technique | Cases | Rows | Source |
+|---|---|---|---|---|
+| TBOW-EP-01 | EP | 6 | a task that was todo / in_progress / blocked / awaiting_review / done / dropped, forced blocked by its waiting session (Fishball's → dropped refused SESSIONS_WAITING_FOR_OWNER): Drop 200 {ok, revision, task, sessions}, session_stop then session_release on its target (non-empty reason), outcome released; dropped at a higher version, no attachment, blockedReason and wake.state not waiting (read and board view); one wake:false notice naming id, title, session; no wake at a later manager stop, stays dropped | DW R1, R2 |
+| TBOW-DT-01 | DT | 5 | the waiting session's stop refused / throws → failed (stop only); release refused / throws → stopped (stop then release); its target disconnected (unknown) → failed: the drop commits for good although the session still waits (unattached), one wake:false notice | DW R2; C §3.1 Drop |
+| TBOW-DT-02 | DT | 1 | one waiting and one running session: both stopped then released, both released, one notice naming both | DW R2 |
+| TBOW-DT-03 | DT | 2 | the waiting session also serves another task (in_progress, or done by hand; both then blocked by the wait): detached, no session_stop / release; the other task keeps binding, version, blocked waiting_for_owner, Fishball still refused there | DW R3 |
+| TBOW-BVA-01 | BVA | 2 | expectedVersion v−1 / v+1 on the waiting-blocked task: still 409 stale, nothing changes, no session touched, still blocked | DW R2; C §3.1 Drop refusals |
+| TBOW-ST-01 | ST | 2 | blocked (waiting) → Drop (released, or stop refused with the session still waiting) → Reopen: 200 todo at version+1, no attachment, not forced blocked, one reopen wake with the todo entry | DW R4 |
 
 ## System: the owner's Drop and Reopen, the withdrawn writes, the guide (owner.test.mjs)
 

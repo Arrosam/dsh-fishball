@@ -5,7 +5,7 @@ import assert from 'node:assert/strict'
 import { sleep, until } from 'fishball-test-helpers/wait'
 import { CODE, FAKE_CORE, FIXTURE, OWNER, ROUTE, ROUTINE, STATUS, TARGET, TOOL, WAIT, WAKE_TEXT, codePoints } from './system/constants.mjs'
 import { row, sessionOf, setWorker, worker } from './system/cases.mjs'
-import { activityHas, assertStopThenRelease, bodyOf, closedTask, drop, dropAnswer, openTask, refusedRoute, reopen, sessionOps, unchanged } from './system/owner.mjs'
+import { activityHas, assertDropNotice, assertStopThenRelease, bodyOf, closedTask, drop, dropAnswer, openTask, refusedRoute, reopen, sessionOps, unchanged } from './system/owner.mjs'
 import { failed, json, sharedWorld } from './system/world.mjs'
 
 const world = sharedWorld('tb-owner')
@@ -97,15 +97,6 @@ async function withSession(tb, label, { running = false } = {}) {
   await tb.attach(id, s, TARGET.a.targetId)
   if (running) { await setWorker(tb, s, { running: true }); await tb.taskWhen(id, (t) => sessionOf(t, s)?.state === 'running', 'the session runs') }
   return { id, s, title: (await tb.task(id)).title }
-}
-/** E 4: exactly one notice naming the task since `mark`, wake false, naming the title and every session. */
-async function assertDropNotice(tb, { id, title }, mark, sessionIds) {
-  await tb.quiet()
-  const named = await tb.noticesOf(id, mark)
-  assert.equal(named.length, 1, 'one notice naming the dropped task: ' + json(named.map((n) => [n.wake, n.text])))
-  assert.equal(named[0].wake, false, 'the drop notice never wakes')
-  assert.ok(String(named[0].text).includes(title), 'the notice names the title: ' + named[0].text)
-  for (const s of sessionIds) assert.ok(String(named[0].text).includes(s), 'the notice names session ' + s + ': ' + named[0].text)
 }
 for (const running of [false, true]) {
   row(world, 'TBO-DT-01', running ? 'running, ok' : 'idle, ok', 'a ' + (running ? 'running' : 'idle') + ' unshared session: the host calls session_stop then session_release (non-empty reason) on its target; both ok → outcome released; one notice, wake false, names id, title and session', async (tb) => {

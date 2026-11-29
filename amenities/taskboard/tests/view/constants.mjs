@@ -132,6 +132,8 @@ export const Q = Object.freeze({
     completed: /^Completed \((\d+)\)$/,
     running: (n) => (n === 1 ? '1 session running' : n + ' sessions running'),
     wake: Object.freeze({ due: 'Wakes Fishball', waiting: 'Next wake', unknown: 'State unknown' }),
+    /** C §3 TaskView.wake, §4 card (WAIT, 2026-11-30): the wake state while an attached session waits, and its line. */
+    waitingForOwner: Object.freeze({ state: 'waiting-for-owner', session: 'waiting', text: 'Waiting for you' }),
     /** A: text that must appear nowhere. */
     gone: Object.freeze(['No limit', 'Waiting: session running']),
     sessionState: Object.freeze({ running: 'running', idle: 'idle', unknown: 'unknown' }),

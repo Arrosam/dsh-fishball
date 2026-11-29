@@ -19,12 +19,13 @@ npm test -w fishball-taskboard
 | `wake.test.mjs` | unit | src/wake.js: eligibility partitions and the exact fixed entry texts |
 | `board.test.mjs` | system | the tools in the manager's scope only, attach and its refusals, host-derived in_progress (also by running subagents alone), detach, release, GET board ?tz; changes apply at once (no review queue), awaiting_review is ordinary |
 | `owner.test.mjs` | system | the owner's Drop (refusals, the commit, per-session stop → release / detach only / failed, one wake-less notice) and Reopen (refusals, the instruction's bounds, todo, one owner wake past routine gates and after a hold), the withdrawn POST board / routine, Fishball's guide section |
+| `owner-waiting.test.mjs` | system | the owner's Drop of a task held blocked by a waiting session (the lead, 2026-11-30): allowed from every origin status, stop → release / failed / stopped / detached (shared with another open task), dropped for good with one wake-less notice, stale still refused, Reopen afterwards |
 | `wake-delivery.test.mjs` | system | notices, uncapped stops, owner Stop, question card, unknown/closed partitions, running subagents never wake, interception, routine expiry |
 | `auto-update.test.mjs` | system | the scoped updater: off without a model, the scripted model, whole-answer rejection, skip partitions |
 | `auto-update-strict.test.mjs` | system | the strict one-request updater of C §7 (4f3bef47): the request's shape, every rejected answer shape and its boundaries, the reply's finish, the all-or-nothing commit, no message or wake |
 | `cutover.test.mjs` | system | the import of the old general board (booted from git at 32160546), the original global v1 board and a legacy v2 envelope; pending reviews applied at import and on a stored board |
 | `review-findings.test.mjs` | system | the contract changes of 065e4eaf: expiry deferred while running, a re-added routine's new period, return / closed-binding / routine-change edges, an unaccepted reservation, re-attach after todo, routine expectedVersion, wake reason / today / nextAt |
-| `view.test.mjs` | component + rendered | the Task board tab's header corner (the user's U1–U7, 2026-11-29): the icon-only settings gear, the way back in the same spot, settings content, quiet until hovered; the read-only board (2026-11-30): the summary bar, legend and average, the board-clean state, cards (limit chip, running count, sessions, wake line), quoting through `inputActions.insertQuote`, the inline Drop / Reopen confirmations and their lines, the Cancel in the same box |
+| `view.test.mjs` | component + rendered | the Task board tab's header corner (the user's U1–U7, 2026-11-29): the icon-only settings gear, the way back in the same spot, settings content, quiet until hovered; the read-only board (2026-11-30): the summary bar, legend and average, the board-clean state, cards (limit chip, running count, sessions, wake line, "Waiting for you" with its Drop), quoting through `inputActions.insertQuote`, the inline Drop / Reopen confirmations and their lines, the Cancel in the same box |
 | `inert.test.mjs` | system | without a compatible fishballInstance: no tools, 503 routes (Drop and Reopen too), no model calls |
 
 The cases, their technique and their source lines are in [USE-CASES.md](<USE-CASES.md>); the oracle values,
@@ -49,7 +50,8 @@ each with its source, in [unit/constants.mjs](<unit/constants.mjs>) and [system/
   `ui.managerSessionId` and `page.register`. Auto-update requests are the scripted model's tool-less calls
   (system/ext.mjs records and answers them, with a text or a fake-llm script, optionally held in flight;
   [system/updater.mjs](<system/updater.mjs>) holds the updater rows' shared steps). Each file boots one world in an isolated test home; each case uses
-  its own tasks and retires them afterwards (harness only).
+  its own tasks and retires them afterwards (harness only). Shared steps: [system/owner.mjs](<system/owner.mjs>) (Drop /
+  Reopen) and [system/waiting.mjs](<system/waiting.mjs>) (a session asking the owner, the waiting block).
 - Cutover: the old domains' "before" snapshots are read after boot 1 has stopped (the old package's own judge may
   still write its record while it runs; harness timing, 2026-11-30). One home boots the old general package (git archive of 32160546) to write real `taskboard_sessions` rows
   for the manager and a private sibling, the original global `fishball_taskboard` v1 board and core's manager
