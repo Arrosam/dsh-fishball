@@ -555,8 +555,10 @@ window.__ModuleLoader__.load({
        * update is not such a change, so the Update buttons follow useOperating alone.
        */
       const useTabBusy = () => {
+        // Both hooks run on every render (React's hook order); only their results are combined.
         const operating = useOperating()
-        return operating || restartPending(useUpdates().value)
+        const { value } = useUpdates()
+        return operating || restartPending(value)
       }
       /** The child's bundle named `name`, or undefined. */
       const childBundle = (child, name) => child.bundles.find((bundle) => bundle.name === name)
