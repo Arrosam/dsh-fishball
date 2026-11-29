@@ -33,9 +33,8 @@ export const QUESTION_CARD = Object.freeze({
   replySource: Object.freeze({ kind: 'user' }),
   event: Object.freeze({ session: 'session/event', admitted: 'user/message' }),
   services: Object.freeze({ sessions: 'sessions', agents: 'agents' }),
-  running: 'running',
-  description: 'Show one row per question in Fishball and return a shared cardId immediately. Do not wait or poll. Answers arrive later as a user message with that cardId and an answers array of question IDs, usually every question together; '
-    + 'when several cards are open they are answered together, one message per cardId. If the user sends some first, each later message carries only the newly answered or skipped ones. An empty selection without text means skipped.',
+  description: 'Show one row per question in Fishball and return a shared cardId immediately. Do not wait or poll. Answers arrive later as ONE user message that covers every card answered in that send: '
+    + 'its envelope {cards: [{cardId, answers}]} groups the answers by cardId, each answer naming its question id; usually every open question is in it. If the user sends some first, each later message carries only the newly answered or skipped ones. An empty selection without text means skipped.',
   answerPrefix: 'Fishball question card answer: ',
   /** The readable lines above the envelope (questions.js replyText): "Answered: 测试 1 → 能看到". */
   answerSummary: Object.freeze({
@@ -47,6 +46,8 @@ export const QUESTION_CARD = Object.freeze({
     envelopeSeparator: '\n\n',
   }),
   answerUnavailable: 'Fishball question answer could not be durably queued',
+  /** Log line (printf) when a held reply did not reach Fishball and its questions went back to the pile (questions.js `release`). */
+  answerReturned: 'question answer did not reach Fishball; %d card(s) back in the pile',
   /**
    * ask_user's refusal of malformed arguments (the user, 2026-11-28: name the exact field and the
    * rule, and show a valid call; the onboarding lab's model needed three tries on the old generic
@@ -218,6 +219,10 @@ export const ASK_ROUTE = Object.freeze({
   get: 'GET',
   post: 'POST',
   requestBody: 'buffered',
+  /** One send of Fishball's own question cards: `{cards: [{cardId, answers}]}` (questions.js `answer`). */
+  cardsField: 'cards',
+  /** The older one-card body `{cardId, answers}`, a send of that one card; `cards` wins when a body has both. */
+  cardIdField: 'cardId',
   /** The answer body's fields for a target's card: a permission's `choice` and `text`, a managed question's `answers`, a plan review's `approve` and `feedback`. */
   answerFields: Object.freeze(['choice', 'text', 'answers', 'approve', 'feedback']),
 })

@@ -15,8 +15,10 @@
  *   `handle`, `SEAM_TARGETS.ask.handleField`, never a raw `approvalId`), or for a managed question's
  *   row `{handle, answers}` and a plan review's `{handle, approve, feedback?}`: `service.answer`; 200
  *   `{ok: true}`, 404 for `unknown-target`, 409 for another refusal, 400 for an unreadable body or
- *   `invalid-arguments`. The same POST accepts `{cardId, answers}` for local questions without
- *   calling a target. Both streams include local question cards alongside permission cards.
+ *   `invalid-arguments`. The same POST accepts `{cards: [{cardId, answers}]}` for local questions
+ *   without calling a target: one send, all or nothing, delivered to Fishball as one message; the
+ *   older one-card body `{cardId, answers}` is that send with one card. Both streams include local
+ *   question cards alongside permission cards.
  */
 import { SEAM_TARGETS } from 'fishball-shared/ui-seam'
 import { MCP } from '../../contracts/constants.js'
@@ -85,8 +87,10 @@ export function registerAskRoutes(ctx, { service, managerSessionId, onManagerCha
     const { [SEAM_TARGETS.ask.handleField]: handle, cardId, answers } = body
     // Only the answer fields the body holds, so the service tells the card kinds' shapes apart.
     const answer = Object.fromEntries(ASK_ROUTE.answerFields.filter((field) => body[field] !== undefined).map((field) => [field, body[field]]))
-    const result = Object.hasOwn(body, 'cardId') && service.answerQuestion !== undefined
-      ? await service.answerQuestion(cardId, answers)
+    const questionCards = Object.hasOwn(body, ASK_ROUTE.cardsField) ? body[ASK_ROUTE.cardsField]
+      : Object.hasOwn(body, ASK_ROUTE.cardIdField) ? [{ cardId, answers }] : undefined
+    const result = questionCards !== undefined && service.answerQuestion !== undefined
+      ? await service.answerQuestion(questionCards)
       : await service.answer(handle, answer)
     return json(statusOf(result), result)
   }

@@ -1,10 +1,11 @@
 /**
  * The hand-over rules core uses whenever it gives the Fishball agent a message of its own as one
  * turn (design §6.4; spike V3-S2 `a499141` "hold, don't queue"): the delivery list of events
- * (delivery.js) and the reminders (manager/reminders.js, R-FIX F08). Both hand a message over only
+ * (delivery.js), the reminders (manager/reminders.js, R-FIX F08) and the question-card replies
+ * (asks/questions.js, 2026-11-30). Each hands a message over only
  * inside `runMaintenance` (true idle), remove a copy an earlier process left pending first, follow
  * the agent's live events, and decide an unadmitted claim by how its turn ended. Shared here
- * (`createHandover`) so the two cannot drift apart; each owner keeps only its own record of what
+ * (`createHandover`) so they cannot drift apart; each owner keeps only its own record of what
  * it handed over and what an outcome means for it.
  */
 import { REASON } from '../../contracts/constants.js'
@@ -42,7 +43,7 @@ function whenTrulyIdle(agent, job, retry) {
 }
 
 /**
- * The live half of a hand-over, for one owner (the event delivery, the reminders): it follows each
+ * The live half of a hand-over, for one owner (the event delivery, the reminders, the question replies): it follows each
  * agent the owner hands messages to, all through the agent's public live events (dsh-agent, both
  * SDKs), never its log, and tells the owner what became of each of its messages:
  * - `agent/inbox/claimed`: a turn took the message (it is admitted, or its turn ends next);
@@ -126,7 +127,9 @@ export function createHandover({ isMine, admitted, dropped, redeliver, idle, clo
       watch(agent)
       return whenTrulyIdle(agent, async () => {
         for (const id of stale) removeCopy(agent, id)
-        agent.followup(message)
+        // Awaited in case an agent's followup is async (a façade or a test double): its refusal then
+        // rejects this hand-over for the owner's catch, as a synchronous throw already does.
+        await agent.followup(message)
       }, () => { if (!closed()) idle() })
     },
     /**

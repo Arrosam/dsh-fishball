@@ -1,10 +1,11 @@
 import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
+import { existsSync } from 'node:fs'
 import { mkdtemp, realpath, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { caseTest } from 'fishball-test-helpers/cases'
-import { until } from 'fishball-test-helpers/wait'
+import { sleep, until } from 'fishball-test-helpers/wait'
 import { SEAM_PAGE_STREAM } from 'fishball-shared/ui-seam'
 import { FORM, batch, batchAnswers, freeBatch, freeAnswers } from 'fishball-test-helpers/manager-question-cards'
 import { openHost, openSdk, sdkMissing } from './ptc-host.mjs'
@@ -16,7 +17,11 @@ const HOST = Object.freeze({
   callBudget: 3_000, get: 'GET', post: 'POST', userMessage: 'user/message', user: 'user',
   carrierDescription: 'Open a question card without waiting', namespace: 'tools',
   answerPrefix: 'Fishball question card answer: ',
-  /** R2 (the lead, 2026-11-29): a readable summary, a blank line, then the unchanged envelope as the last line. */
+  /**
+   * R2 (the lead, 2026-11-29): a readable summary, a blank line, then the envelope as the last line.
+   * Merged send (the user, 2026-11-30, G): the envelope is {cards: [{cardId, answers}]} for every accepted
+   * request, a legacy one-card {cardId, answers} request included.
+   */
   summary: Object.freeze({ answered: 'Answered: ', skipped: 'Skipped: ', arrow: ' → ', join: ', ', blank: '\n\n', line: '\n' }),
   model: { provider: 'question-card-fixture', model: 'scripted' }, reply: 'Answer received.',
 })
@@ -89,9 +94,12 @@ export async function withWorld(t, scenario) {
     }
     const snapshot = () => withAsksStream((next) => next())
     const answer = (cardId, answers) => request(HOST.post, FORM.answer, { cardId, answers })
+    /** F (the user, 2026-11-30): one batch {cards: [{cardId, answers}, …]}; `post` sends any body as is. */
+    const answerCards = (cards) => request(HOST.post, FORM.answer, { cards })
+    const post = (body) => request(HOST.post, FORM.answer, body)
     try {
       await mount()
-      return await run({ ctx, requests, manager: autoOpen ? await ensure() : undefined, reload, snapshot, answer, withAsksStream })
+      return await run({ ctx, requests, manager: autoOpen ? await ensure() : undefined, reload, snapshot, answer, answerCards, post, withAsksStream })
     } finally { await close() }
   }
   const inspect = (agent) => agent.ctx.systemPrompt.assemble(assembleContextFor(agent))
@@ -156,33 +164,44 @@ async function captureModel({ ctx, sdk }, onRequest = () => {}) {
   return requests
 }
 
+/** `answers` reordered to the order of `questions` (the requirement's order for the summary and the envelope). */
+const toQuestionOrder = (questions, answers) => questions.flatMap(({ id: qid }) => answers.filter((answer) => answer.id === qid))
+
 /**
- * R2: the delivered text the requirement spells out, from the card's questions and the answers: one
- * summary line per answered question in question order ("Answered: <question> → <labels, custom>" or
- * "Skipped: <question>"), a blank line, then "Fishball question card answer: " + JSON.stringify({cardId, answers}).
+ * G (the user, 2026-11-30): the delivered text of ONE accepted request, from its cards in request order
+ * (each {questions, cardId, answers}): one summary line per answered question, card after card, each card's
+ * in question order ("Answered: <question> → <labels, custom>" or "Skipped: <question>"), joined by "\n";
+ * a blank line; then "Fishball question card answer: " + JSON.stringify({cards: [{cardId, answers}]}), each
+ * card's answers in question order.
  */
-export function answerText(questions, { cardId, answers }) {
+export function combinedText(entries) {
   const { summary } = HOST
-  const byId = new Map(answers.map((answer) => [answer.id, answer]))
-  const lines = questions.filter(({ id }) => byId.has(id)).map(({ id, question }) => {
-    const { selected, custom } = byId.get(id)
+  const lines = entries.flatMap(({ questions, answers }) => toQuestionOrder(questions, answers).map(({ id: qid, selected, custom }) => {
+    const { question } = questions.find((item) => item.id === qid)
     const parts = [...selected, ...(custom?.trim() ? [custom.trim()] : [])]
     return parts.length ? summary.answered + question + summary.arrow + parts.join(summary.join) : summary.skipped + question
-  })
-  return lines.join(summary.line) + summary.blank + HOST.answerPrefix + JSON.stringify({ cardId, answers })
+  }))
+  return lines.join(summary.line) + summary.blank + HOST.answerPrefix + JSON.stringify(envelopeOf(entries))
 }
+const envelopeOf = (entries) => ({ cards: entries.map(({ questions, cardId, answers }) => ({ cardId, answers: toQuestionOrder(questions, answers) })) })
 
-/** The envelope is the last line, still JSON after the prefix, carrying the cardId and answers; the whole text is exactly R2's. */
-export function expectUserAnswer(message, expected, questions) {
+/** R2 for one card: the one-card case of G. */
+export const answerText = (questions, { cardId, answers }) => combinedText([{ questions, cardId, answers }])
+
+/** The envelope is the last line, still JSON after the prefix, carrying every card; the whole text is exactly G's. */
+export function expectCombinedAnswer(message, entries) {
   assert.equal(message?.role, HOST.user)
   assert.equal(message.source?.kind, HOST.user)
   const text = textOf(message)
   const last = text.split(HOST.summary.line).at(-1)
   assert.ok(last.startsWith(HOST.answerPrefix), 'the envelope must be the last line: ' + JSON.stringify(text))
-  assert.deepEqual(JSON.parse(last.slice(HOST.answerPrefix.length)), expected)
+  assert.deepEqual(JSON.parse(last.slice(HOST.answerPrefix.length)), envelopeOf(entries))
   assert.ok(text.includes(HOST.summary.blank + HOST.answerPrefix), 'a blank line must separate the summary from the envelope: ' + JSON.stringify(text))
-  assert.equal(text, answerText(questions, expected), 'the delivered text is the summary, a blank line, then the envelope')
+  assert.equal(text, combinedText(entries), 'the delivered text is the summary, a blank line, then the envelope')
 }
+
+/** One card's answer message (a legacy request, or a {cards} request of one card). */
+export const expectUserAnswer = (message, { cardId, answers }, questions) => expectCombinedAnswer(message, [{ questions, cardId, answers }])
 
 caseTest(id, '', 'native Fishball offers only its own ask_user; an ordinary DSH session retains its native question tool', options, (t) => withWorld(t, async ({ boot, home, inspect }) => {
   await boot(async ({ ctx, manager, snapshot }) => {
@@ -609,7 +628,8 @@ caseTest(id, 'withdraw survives restart', 'a withdrawal persists with the card: 
 
 // ===================================================== batched answers (the user, 2026-11-29: R8, R9)
 /**
- * R8 black-box rows, from the requirement alone: one POST {cardId, answers} may carry any non-empty
+ * R8 black-box rows, from the requirement alone (envelope updated to {cards: [...]} by the merged send,
+ * 2026-11-30): one POST {cardId, answers} may carry any non-empty
  * subset of the card's still-pending questions and queues exactly ONE user message (the summary in
  * question order, a blank line, the envelope with the answers in question order); a later send of
  * the rest is accepted. Techniques: BVA over the subset size (1, 2, n-1, n of n = 4), DT over the
@@ -752,5 +772,469 @@ caseTest(BATCH.id, 'EP-01 description and persona', 'the ask_user description an
       assert.doesNotMatch(text, BATCH.ownMessage, label + ' still says each answer is its own message')
       for (const pattern of [BATCH.together, BATCH.later, BATCH.skipped]) assert.match(text, pattern, label + ': ' + text)
     }
+  })
+}))
+
+// ===================================================== merged send (the user, 2026-11-30: F, G, I)
+/**
+ * Black-box rows from the requirements alone (no implementation file read). POST {cards: [{cardId, answers}, …]}
+ * is ONE request: accepted all-or-nothing, and it queues exactly ONE user message for the manager whatever the
+ * number of cards (G: every card's summary lines in request order, each card's in question order, a blank
+ * line, the envelope {cards: [{cardId, answers}]}). The legacy {cardId, answers} is a one-card batch.
+ * Techniques: BVA over the card count (1, 2, 3) and the answered share of each card (some / all); DT over
+ * one bad card beside a good one (unknown -> 404 unknown-target, withdrawn -> 409 expired, settled / queued
+ * -> 409 already-settled, malformed -> 400 invalid-arguments); EP over the body shape (cards / legacy / neither);
+ * ST pending -> queued (exact retry accepted, nothing new) -> delivered -> replay refused, and queued across a
+ * restart (recovered once, every card completed). Regression rows B2 / B3 are the user's staging reports.
+ */
+const MERGED = Object.freeze({
+  id: 'MGR-MERGED',
+  status: Object.freeze({ unknown: 404, conflict: 409, invalid: 400 }),
+  code: Object.freeze({ unknown: 'unknown-target', expired: 'expired', settled: 'already-settled', invalid: 'invalid-arguments' }),
+  /** Three cards; B reuses A's first question id ('branch') so grouping by cardId is what tells them apart. */
+  specs: Object.freeze([
+    Object.freeze({ questions: batch, answers: batchAnswers }),
+    Object.freeze({ questions: freeBatch, answers: freeAnswers }),
+    Object.freeze({ questions: [LONG.notes, LONG.skipped], answers: [{ id: LONG.notes.id, selected: [], custom: FORM.text }, { id: LONG.skipped.id, selected: [] }] }),
+  ]),
+  /** I: the old promise, gone; the new ones, found in prose. */
+  perCard: /\bone (?:user )?message (?:per|for each|for every) (?:card|cardId)\b|\bper cardId\b|\beach card(?:Id)?\b[^.]*\bits own (?:user )?message\b/i,
+  combined: /\b(?:one|a single|single|combined)\b[^.]*\bmessage\b/i,
+  everyCard: /\b(?:every|all|each|several)\b[^.]*\bcards?\b|\bcards?\b[^.]*\b(?:every|all|each)\b/i,
+  grouped: /\bgroup\w*\b[^.]*\bcardId\b|\bcardId\b[^.]*\bgroup\w*/i,
+  questionIds: /\bquestion ids?\b|\bquestion `?id`?s?\b/i,
+})
+/** File every spec as its own card; returns [{questions, answers, cardId}] in filing order. */
+async function fileCards(manager, specs = MERGED.specs) {
+  const entries = []
+  for (const spec of specs) entries.push({ ...spec, cardId: cardIdOf(await call(manager, FORM.ask, { questions: spec.questions })) })
+  return entries
+}
+/** The request body for `entries` (each answers given in reverse, to show the envelope reorders them). */
+const cardsOf = (entries) => entries.map(({ cardId, answers }) => ({ cardId, answers: [...answers].reverse() }))
+const pendingOf = (entries) => entries.map(({ cardId, questions }) => ({ cardId, questions }))
+async function expectRefused(response, status, code, label) {
+  assert.equal(response.status, status, label + ': HTTP status')
+  assert.deepEqual(await response.json(), { ok: false, code }, label)
+}
+/** A quiet pause after delivery, so a second (wrong) message would have arrived. */
+const HELD_QUIET_MS = 500
+/**
+ * Wait until the manager holds `count` user messages and is idle (held replies, 2026-11-30: an accepted reply is
+ * handed over only once the manager is idle, so it may arrive after an idle point).
+ */
+async function delivered(manager, count) {
+  assert.ok(await until(async () => { await manager.whenIdle(); return userMessages(manager).length >= count }, HOST.timeout), 'expected ' + count + ' user message(s), got ' + userMessages(manager).length)
+  await manager.whenIdle()
+  await sleep(HELD_QUIET_MS)
+  await manager.whenIdle()
+}
+const holdUntilAbort = async ({ signal }) => { if (!signal.aborted) await new Promise((resolve) => signal.addEventListener('abort', resolve, { once: true })) }
+/** A model hook holding only the first request until `release()`; the manager is busy meanwhile. */
+function firstHeld() {
+  const gate = Promise.withResolvers()
+  let held = false
+  return { hook: async () => { if (!held) { held = true; await gate.promise } }, release: () => gate.resolve() }
+}
+async function busy(sdk, manager, requests) {
+  const { createUserMessage } = await sdk.host('dsh-llm')
+  manager.steer(createUserMessage({ source: { kind: HOST.user }, content: [{ type: 'text', text: HOST.reply }] }))
+  assert.ok(await until(() => requests.length > 0, HOST.callBudget), 'manager did not reach the held model request')
+}
+
+for (const count of [1, 2, 3]) {
+  caseTest(MERGED.id, 'BVA-01 ' + count + ' card' + (count > 1 ? 's' : '') + ', all answered', 'one POST {cards} naming ' + count + ' fully answered card(s) in reverse filing order is accepted and queues exactly ONE user message: every card\'s summary lines in request order (each in question order), a blank line, the envelope {cards} in request order; every card leaves the list', options, (t) => withWorld(t, async ({ boot }) => {
+    await boot(async ({ manager, snapshot, answerCards }) => {
+      const entries = (await fileCards(manager, MERGED.specs.slice(0, count))).reverse()
+      const response = await answerCards(cardsOf(entries))
+      assert.ok(response.ok, 'HTTP ' + response.status + ' ' + await response.text())
+      await delivered(manager, 1)
+      assert.equal(userMessages(manager).length, 1, 'exactly one user message per accepted request')
+      expectCombinedAnswer(userMessages(manager)[0], entries)
+      expectPending(await snapshot(), manager.id, [])
+    })
+  }))
+}
+
+for (const count of [2, 3]) {
+  caseTest(MERGED.id, 'REG-B3 ' + count + ' cards, idle manager', 'regression B3: ' + count + ' open cards all answered in one POST {cards} -> exactly ONE admitted user message containing every card\'s answers (not only the first card\'s); the model turn sees it once', options, (t) => withWorld(t, async ({ boot }) => {
+    await boot(async ({ manager, requests, snapshot, answerCards }) => {
+      const entries = await fileCards(manager, MERGED.specs.slice(0, count))
+      assert.ok((await answerCards(cardsOf(entries))).ok)
+      await delivered(manager, 1)
+      assert.equal(userMessages(manager).length, 1)
+      expectCombinedAnswer(userMessages(manager)[0], entries)
+      assert.equal(requests.length, 1, 'one manager turn')
+      expectCombinedAnswer(userInputs(requests[0]).at(-1), entries)
+      expectPending(await snapshot(), manager.id, [])
+    })
+  }))
+  caseTest(MERGED.id, 'REG-B3 ' + count + ' cards, busy manager', 'regression B3 while the manager is running a turn: ' + count + ' cards answered in one POST {cards} are queued; after the turn exactly ONE answer message is admitted, carrying every card', options, (t) => withWorld(t, async ({ boot, sdk }) => {
+    const held = firstHeld()
+    await boot(async ({ manager, requests, snapshot, answerCards }) => {
+      const entries = await fileCards(manager, MERGED.specs.slice(0, count))
+      await busy(sdk, manager, requests)
+      assert.ok((await answerCards(cardsOf(entries))).ok, 'a busy manager still accepts the batch')
+      expectPending(await snapshot(), manager.id, [])
+      held.release()
+      assert.ok(await until(async () => { await manager.whenIdle(); return userMessages(manager).length >= 2 }, HOST.timeout), 'the queued answer was not delivered')
+      await manager.whenIdle()
+      const arrived = userMessages(manager).slice(1)
+      assert.equal(arrived.length, 1, 'one admitted message for the whole batch: ' + JSON.stringify(arrived.map(textOf)))
+      expectCombinedAnswer(arrived[0], entries)
+    }, { modelHook: held.hook })
+  }))
+}
+
+caseTest(MERGED.id, 'REG-B2 some confirmed', 'regression B2: three cards, a POST {cards} with only the confirmed ones (A\'s second question, C\'s skip; nothing of B) -> exactly one message carrying exactly those; A\'s first question, B and C\'s notes stay pending; they answer later in a second single message', options, (t) => withWorld(t, async ({ boot }) => {
+  await boot(async ({ manager, snapshot, answerCards }) => {
+    const [a, b, c] = await fileCards(manager)
+    const partial = [{ ...a, answers: [a.answers[1]] }, { ...c, answers: [c.answers[1]] }]
+    assert.ok((await answerCards(cardsOf(partial))).ok)
+    await delivered(manager, 1)
+    assert.equal(userMessages(manager).length, 1)
+    expectCombinedAnswer(userMessages(manager)[0], partial)
+    expectPending(await snapshot(), manager.id, [{ cardId: a.cardId, questions: [FORM.first] }, { cardId: b.cardId, questions: b.questions }, { cardId: c.cardId, questions: [LONG.notes] }])
+    const rest = [{ ...a, answers: [a.answers[0]] }, b, { ...c, answers: [c.answers[0]] }]
+    assert.ok((await answerCards(cardsOf(rest))).ok)
+    await delivered(manager, 2)
+    assert.equal(userMessages(manager).length, 2, 'the later send is one more message')
+    expectCombinedAnswer(userMessages(manager)[1], rest)
+    expectPending(await snapshot(), manager.id, [])
+  })
+}))
+
+caseTest(MERGED.id, 'EP-01 legacy body', 'the legacy {cardId, answers} is a one-card batch: accepted, one message, the same text as {cards: [that card]} (envelope {cards: [...]}); both partitions also refuse a body with neither', options, (t) => withWorld(t, async ({ boot }) => {
+  await boot(async ({ manager, answer, answerCards, post }) => {
+    const [a, b] = await fileCards(manager, MERGED.specs.slice(0, 2))
+    assert.ok((await answer(a.cardId, a.answers)).ok)
+    assert.ok((await answerCards([{ cardId: b.cardId, answers: b.answers }])).ok)
+    await delivered(manager, 2)
+    const [legacy, single] = userMessages(manager)
+    expectCombinedAnswer(legacy, [a])
+    expectCombinedAnswer(single, [b])
+    await expectRefused(await post({}), MERGED.status.invalid, MERGED.code.invalid, 'neither cards nor cardId')
+    await expectRefused(await post({ answers: a.answers }), MERGED.status.invalid, MERGED.code.invalid, 'answers without cardId')
+  })
+}))
+
+/** DT: one bad card beside a good one -> the whole batch refused with that card's code; nothing claimed or sent. */
+const BAD_BATCHES = [
+  ['an unknown card', MERGED.status.unknown, MERGED.code.unknown, ({ a }) => [a, { cardId: randomUUID(), answers: freeAnswers }]],
+  ['a withdrawn question', MERGED.status.conflict, MERGED.code.expired, ({ a, b }) => [a, { cardId: b.cardId, answers: [b.answers[0]] }]],
+  ['an already answered card', MERGED.status.conflict, MERGED.code.settled, ({ a, settled }) => [a, settled]],
+  ['cards empty (BVA 0)', MERGED.status.invalid, MERGED.code.invalid, () => []],
+  ['the same cardId twice', MERGED.status.invalid, MERGED.code.invalid, ({ a }) => [{ cardId: a.cardId, answers: [a.answers[0]] }, { cardId: a.cardId, answers: [a.answers[1]] }]],
+  ['a card with answers empty', MERGED.status.invalid, MERGED.code.invalid, ({ a, c }) => [a, { cardId: c.cardId, answers: [] }]],
+  ['a card without cardId', MERGED.status.invalid, MERGED.code.invalid, ({ a, c }) => [a, { answers: c.answers }]],
+  ['an unknown question id', MERGED.status.invalid, MERGED.code.invalid, ({ a, c }) => [a, { cardId: c.cardId, answers: [{ id: BATCH.unknownId, selected: [] }] }]],
+  ['a malformed answer', MERGED.status.invalid, MERGED.code.invalid, ({ a, c }) => [a, { cardId: c.cardId, answers: [{ id: LONG.notes.id, selected: FORM.text }] }]],
+  ['cards not an array', MERGED.status.invalid, MERGED.code.invalid, ({ a }) => a],
+]
+caseTest(MERGED.id, 'DT-01 all or nothing', 'a batch with one bad card beside a good one is refused whole (unknown -> 404 unknown-target; withdrawn -> 409 expired; answered -> 409 already-settled; empty / duplicate cardId / empty answers / no cardId / unknown question / malformed / not an array -> 400 invalid-arguments): no card changes, nothing is sent; the good part is then accepted alone', options, (t) => withWorld(t, async ({ boot }) => {
+  await boot(async ({ manager, snapshot, answer, answerCards }) => {
+    const [a, b, c] = await fileCards(manager, [MERGED.specs[0], { questions: batch, answers: batchAnswers }, MERGED.specs[2]])
+    const [done] = await fileCards(manager, [MERGED.specs[1]])
+    assert.ok((await answer(done.cardId, done.answers)).ok)
+    await delivered(manager, 1)
+    assert.deepEqual(await withdraw(manager, { cardId: b.cardId, questionIds: [FORM.first.id] }), report(b.cardId, { withdrawn: [FORM.first.id] }))
+    const open = [pendingOf([a])[0], { cardId: b.cardId, questions: [FORM.second] }, pendingOf([c])[0]]
+    const sent = userMessages(manager).length
+    const parts = { a: { cardId: a.cardId, answers: a.answers }, b, c, settled: { cardId: done.cardId, answers: done.answers } }
+    for (const [label, status, code, make] of BAD_BATCHES) {
+      await expectRefused(await answerCards(make(parts)), status, code, label)
+      await manager.whenIdle()
+      assert.equal(userMessages(manager).length, sent, label + ': nothing is sent')
+      expectPending(await snapshot(), manager.id, open)
+    }
+    const good = [a, { ...b, answers: [b.answers[1]] }]
+    assert.ok((await answerCards(cardsOf(good))).ok, 'nothing was claimed by the refused batches')
+    await delivered(manager, sent + 1)
+    assert.equal(userMessages(manager).length, sent + 1)
+    expectCombinedAnswer(userMessages(manager).at(-1), good)
+  })
+}))
+
+caseTest(MERGED.id, 'ST-01 queued retry', 'manager busy: {cards: [A, B]} queued; the exact retry is accepted and adds nothing; a part of it ([A] alone) is refused 409 already-settled; after the turn ONE message arrives; a replay after delivery is refused already-settled and sends nothing', options, (t) => withWorld(t, async ({ boot, sdk }) => {
+  const held = firstHeld()
+  await boot(async ({ manager, requests, answerCards }) => {
+    const entries = await fileCards(manager, MERGED.specs.slice(0, 2))
+    await busy(sdk, manager, requests)
+    const body = cardsOf(entries)
+    for (const label of ['first send', 'exact retry']) {
+      const response = await answerCards(body)
+      assert.ok(response.ok, label + ': HTTP ' + response.status + ' ' + await response.text())
+    }
+    await expectRefused(await answerCards(body.slice(0, 1)), MERGED.status.conflict, MERGED.code.settled, 'a part of the queued batch')
+    held.release()
+    assert.ok(await until(async () => { await manager.whenIdle(); return userMessages(manager).length >= 2 }, HOST.timeout), 'the queued answer was not delivered')
+    await manager.whenIdle()
+    const arrived = userMessages(manager).slice(1)
+    assert.equal(arrived.length, 1, 'the retry added no message')
+    expectCombinedAnswer(arrived[0], entries)
+    await expectRefused(await answerCards(body), MERGED.status.conflict, MERGED.code.settled, 'replay after delivery')
+    await manager.whenIdle()
+    assert.equal(userMessages(manager).length, 2)
+  }, { modelHook: held.hook })
+}))
+
+caseTest(MERGED.id, 'ST-02 withdraw a queued batch', 'manager busy: {cards: [A Q2 answered, C skip]} queued; ask_user_withdraw on A reports Q2 answered and Q1 withdrawn, on C the skip skipped and notes withdrawn; after the turn the ONE queued message still arrives once', options, (t) => withWorld(t, async ({ boot, sdk }) => {
+  const held = firstHeld()
+  await boot(async ({ manager, requests, snapshot, answerCards }) => {
+    const [a, c] = await fileCards(manager, [MERGED.specs[0], MERGED.specs[2]])
+    await busy(sdk, manager, requests)
+    const queued = [{ ...a, answers: [a.answers[1]] }, { ...c, answers: [c.answers[1]] }]
+    assert.ok((await answerCards(cardsOf(queued))).ok)
+    assert.deepEqual(await withdraw(manager, { cardId: a.cardId }), report(a.cardId, { withdrawn: [FORM.first.id], answered: [FORM.second.id] }))
+    assert.deepEqual(await withdraw(manager, { cardId: c.cardId }), report(c.cardId, { withdrawn: [LONG.notes.id], skipped: [LONG.skipped.id] }))
+    expectPending(await snapshot(), manager.id, [])
+    held.release()
+    assert.ok(await until(async () => { await manager.whenIdle(); return userMessages(manager).length >= 2 }, HOST.timeout), 'the queued answer was not delivered')
+    await manager.whenIdle()
+    const arrived = userMessages(manager).slice(1)
+    assert.equal(arrived.length, 1)
+    expectCombinedAnswer(arrived[0], queued)
+  }, { modelHook: held.hook })
+}))
+
+caseTest(MERGED.id, 'ST-03 restart recovery', 'a {cards: [A, B, C]} batch accepted during a live turn and unadmitted at shutdown is re-delivered ONCE after a clean restart (one message carrying all three cards, not one per card), and every card is complete', options, (t) => withWorld(t, async ({ boot, sdk }) => {
+  const { sessionId, entries } = await boot(async ({ manager, requests, answerCards, snapshot }) => {
+    const entries = await fileCards(manager)
+    await busy(sdk, manager, requests)
+    assert.ok((await answerCards(cardsOf(entries))).ok)
+    expectPending(await snapshot(), manager.id, [])
+    assert.equal(userMessages(manager).length, 1, 'the answer must still be unadmitted when shutdown begins')
+    return { sessionId: manager.id, entries }
+  }, { modelHook: holdUntilAbort })
+  await boot(async ({ ctx, requests, snapshot }) => {
+    assert.ok(await until(() => requests.find((item) => item.sessionId === sessionId), HOST.callBudget), 'the queued batch must wake the manager after restart')
+    const manager = ctx.agents.get(sessionId)
+    assert.ok(await until(() => userMessages(manager).length > 1, HOST.callBudget), 'the batch must reach the manager after restart')
+    await manager.whenIdle()
+    const admitted = userMessages(manager).slice(1)
+    assert.equal(admitted.length, 1, 'recovered once, not once per card: ' + JSON.stringify(admitted.map(textOf)))
+    expectCombinedAnswer(admitted[0], entries)
+    expectPending(await snapshot(), sessionId, [])
+  }, { autoOpen: false })
+}))
+
+caseTest(MERGED.id, 'EP-02 description and persona', 'the ask_user description and Fishball\'s own guidance say ONE combined message per send covers every answered card, grouped by cardId with question ids; neither says one message per cardId', options, (t) => withWorld(t, async ({ boot, inspect }) => {
+  await boot(async ({ manager }) => {
+    const { tools, sections } = await inspect(manager)
+    const tool = tools.find(({ name }) => name === FORM.ask)
+    assert.ok(tool, 'Fishball must offer ' + FORM.ask)
+    const guidance = sections.filter(({ name }) => !name.startsWith('tools:')).flatMap(({ text }) => text.split(HOST.summary.line))
+      .filter((line) => line.includes(FORM.ask) || line.includes('cardId'))
+    for (const [label, text] of [['description', tool.description], ['persona', guidance.join(HOST.summary.line)]]) {
+      assert.doesNotMatch(text, MERGED.perCard, label + ' still promises one message per card')
+      for (const pattern of [MERGED.combined, MERGED.everyCard, MERGED.grouped, MERGED.questionIds]) assert.match(text, pattern, label + ': ' + text)
+    }
+  })
+}))
+
+
+// ===================================================== held replies (the lead's relay, 2026-11-30: delivery to a busy manager)
+/**
+ * Black-box rows from the relayed requirement alone: an accepted send is held by core while the manager runs a
+ * turn and handed over only when it is idle, as its own turn; its questions are off the pile meanwhile. If the
+ * user stops the turn that claimed the reply before it reached the model, the reply is dropped and its questions
+ * come back to the pile (answerable again); another failure (owner teardown) hands it over once more, and a
+ * second failure gives the questions back too. Techniques: ST (pending -> held -> delivered; held -> claimed ->
+ * stopped -> pending again), DT (how the claiming turn ends: user Stop / teardown once / teardown twice).
+ */
+const HELD = Object.freeze({
+  preStep: 'agent/pre-step',
+  cause: Object.freeze({ user: Object.freeze({ kind: 'user' }), disposed: Object.freeze({ kind: 'disposed' }) }),
+  settleMs: 1_500,
+  /** Within the case's own timeout, so a missing step fails with its message. */
+  waitMs: 10_000,
+})
+/** Cancel, with `cause`, the first `times` turns whose model input carries a Fishball answer envelope. */
+function cancelClaims(manager, cause, times) {
+  const seen = { claims: 0 }
+  manager.ctx.on(HELD.preStep, (input, next) => {
+    if (seen.claims >= times || !JSON.stringify(input.messages).includes(HOST.answerPrefix)) return next()
+    seen.claims += 1
+    manager.cancel(cause)
+    return next()
+  })
+  return seen
+}
+const answerPrompts = (requests) => requests.filter((request) => userInputs(request).some((m) => textOf(m).includes(HOST.answerPrefix)))
+
+caseTest(MERGED.id, 'ST-04 held while busy', 'manager busy: two sends (A, then B and C) are accepted and held: no new user message, their questions off the pile; after the turn each arrives as its own turn, one message per send, in send order', options, (t) => withWorld(t, async ({ boot, sdk }) => {
+  const held = firstHeld()
+  await boot(async ({ manager, requests, snapshot, answerCards }) => {
+    const [a, b, c] = await fileCards(manager)
+    await busy(sdk, manager, requests)
+    assert.ok((await answerCards(cardsOf([a]))).ok)
+    assert.ok((await answerCards(cardsOf([b, c]))).ok)
+    expectPending(await snapshot(), manager.id, [])
+    await sleep(HELD.settleMs)
+    assert.equal(userMessages(manager).length, 1, 'nothing reaches the busy manager while its turn runs')
+    held.release()
+    assert.ok(await until(async () => { await manager.whenIdle(); return userMessages(manager).length >= 3 }, HOST.timeout), 'the held sends were not delivered')
+    await manager.whenIdle()
+    const arrived = userMessages(manager).slice(1)
+    assert.equal(arrived.length, 2, 'one message per send')
+    expectCombinedAnswer(arrived[0], [a])
+    expectCombinedAnswer(arrived[1], [b, c])
+    const turns = answerPrompts(requests)
+    assert.ok(turns.length >= 2, 'each held send is its own turn')
+    assert.equal(userInputs(turns[0]).filter((m) => textOf(m).includes(HOST.answerPrefix)).length, 1, 'the first answer turn carries one send only')
+  }, { modelHook: held.hook })
+}))
+
+for (const [how, cause, times, givenBack] of [
+  ['user Stop', HELD.cause.user, 1, true],
+  ['owner teardown once', HELD.cause.disposed, 1, false],
+  ['owner teardown twice', HELD.cause.disposed, 2, true],
+]) {
+  caseTest(MERGED.id, 'DT-02 claim ends by ' + how, 'the turn claiming a {cards: [A, C]} reply ends by ' + how + ' before the model sees it -> ' + (givenBack ? 'the reply is dropped: A and C are back on the pile and answer again as one message' : 'handed over once more: one delivered message, the pile stays empty'), options, (t) => withWorld(t, async ({ boot }) => {
+    await boot(async ({ manager, requests, snapshot, answerCards }) => {
+      const [a, c] = await fileCards(manager, [MERGED.specs[0], MERGED.specs[2]])
+      const seen = cancelClaims(manager, cause, times)
+      assert.ok((await answerCards(cardsOf([a, c]))).ok)
+      assert.ok(await until(() => seen.claims >= times, HELD.waitMs), 'harness: no turn claimed the reply ' + times + ' time(s), claims: ' + seen.claims)
+      await manager.whenIdle()
+      await sleep(HELD.settleMs)
+      await manager.whenIdle()
+      if (givenBack) {
+        assert.ok(await until(async () => (await snapshot()).cards.filter(({ state }) => state === FORM.open).length === 2, HELD.waitMs), 'the questions did not come back to the pile')
+        expectPending(await snapshot(), manager.id, pendingOf([a, c]))
+        const again = await answerCards(cardsOf([a, c]))
+        assert.ok(again.ok, 'answerable again: HTTP ' + again.status + ' ' + await again.text())
+        assert.ok(await until(async () => { await manager.whenIdle(); return answerPrompts(requests).length > 0 }, HELD.waitMs), 'the new answer did not reach the model')
+        await manager.whenIdle()
+      } else {
+        expectPending(await snapshot(), manager.id, [])
+      }
+      const modeled = answerPrompts(requests)
+      assert.equal(modeled.length, 1, 'the model saw the answer exactly once')
+      expectCombinedAnswer(userInputs(modeled[0]).findLast((m) => textOf(m).includes(HOST.answerPrefix)), [a, c])
+      expectPending(await snapshot(), manager.id, [])
+    })
+  }))
+}
+
+
+// ===================================================== lost hand-over and restart order (the lead's relay, 2026-11-30)
+/**
+ * DT-03: the reply is handed to the manager, but its pending entry vanishes without any event while the agent is
+ * idle (simulated by swallowing that one hand-over call, `followup`: the agent never sees the message and no
+ * discard event is emitted; disposing the manager agent itself always goes through DSH's agent registry and emits
+ * its events, so that variant is not faked here). DT over what comes next: another accepted send / an ordinary user
+ * turn (an idle edge) -> the lost reply still arrives exactly once, the later send as its own message, nothing stuck.
+ * ST-05: three sends held while busy, in an order that differs from their cardIds' lexical order, survive a clean
+ * restart and arrive one per turn in send order.
+ */
+const LOST = Object.freeze({ seam: 'followup', userText: 'FBTEST ordinary user turn after a lost hand-over.' })
+/** Swallow the manager's next hand-over call (no message reaches it, no event); returns how many were swallowed. */
+function loseNextHandOver(t, manager) {
+  const lost = { count: 0 }
+  const real = manager[LOST.seam].bind(manager)
+  const mock = t.mock.method(manager, LOST.seam, async (...args) => {
+    if (lost.count > 0) return real(...args)
+    lost.count += 1
+    return undefined
+  })
+  lost.restore = () => mock.mock.restore()
+  return lost
+}
+const answerTexts = (manager) => userMessages(manager).map(textOf).filter((text) => text.includes(HOST.answerPrefix))
+
+for (const next of ['another send', 'an idle edge']) {
+  caseTest(MERGED.id, 'DT-03 lost hand-over, then ' + next, 'a reply handed to the idle manager whose entry vanishes without an event; then ' + next + ' -> the lost reply arrives exactly once' + (next === 'another send' ? ', the later send as its own message after it' : '') + '; nothing is stuck and the pile is empty', options, (t) => withWorld(t, async ({ boot, sdk }) => {
+    await boot(async ({ manager, snapshot, answerCards }) => {
+      const [a, b] = await fileCards(manager, MERGED.specs.slice(0, 2))
+      const lost = loseNextHandOver(t, manager)
+      assert.ok((await answerCards(cardsOf([a]))).ok, 'the first send is accepted')
+      assert.ok(await until(() => lost.count === 1, HELD.waitMs), 'harness: the hand-over was never attempted')
+      await sleep(HELD.settleMs)
+      assert.deepEqual(answerTexts(manager), [], 'harness: the lost reply did not reach the manager')
+      if (next === 'another send') {
+        assert.ok((await answerCards(cardsOf([b]))).ok, 'the later send is accepted')
+      } else {
+        const { createUserMessage } = await sdk.host('dsh-llm')
+        manager.steer(createUserMessage({ source: { kind: HOST.user }, content: [{ type: 'text', text: LOST.userText }] }))
+      }
+      const expected = next === 'another send' ? [[a], [b]] : [[a]]
+      assert.ok(await until(async () => { await manager.whenIdle(); return answerTexts(manager).length >= expected.length }, HELD.waitMs * 2),
+        'the lost reply is stuck: ' + JSON.stringify(answerTexts(manager)))
+      await manager.whenIdle()
+      await sleep(HELD.settleMs)
+      await manager.whenIdle()
+      const arrived = userMessages(manager).filter((m) => textOf(m).includes(HOST.answerPrefix))
+      assert.equal(arrived.length, expected.length, 'each reply exactly once: ' + JSON.stringify(arrived.map(textOf)))
+      expected.forEach((entries, index) => expectCombinedAnswer(arrived[index], entries))
+      expectPending(await snapshot(), manager.id, next === 'another send' ? [] : [pendingOf([b])[0]])
+    })
+  }))
+}
+
+caseTest(MERGED.id, 'ST-05 restart keeps send order', 'three sends held while busy, sent in an order unlike their cardIds\' lexical order, then a clean restart before delivery -> after the restart they arrive one per turn, in send order, each exactly once', options, (t) => withWorld(t, async ({ boot, sdk }) => {
+  const { sessionId, order } = await boot(async ({ manager, requests, answerCards, snapshot }) => {
+    const filed = await fileCards(manager)
+    // Send in reverse lexical order of the cardIds (a sort-by-id would deliver them the other way round).
+    const order = [...filed].sort((x, y) => y.cardId.localeCompare(x.cardId))
+    assert.notDeepEqual(order.map(({ cardId }) => cardId), [...order].map(({ cardId }) => cardId).sort(), 'harness: send order equals lexical order')
+    await busy(sdk, manager, requests)
+    for (const entry of order) assert.ok((await answerCards(cardsOf([entry]))).ok)
+    expectPending(await snapshot(), manager.id, [])
+    assert.deepEqual(answerTexts(manager), [], 'the sends must still be held when shutdown begins')
+    return { sessionId: manager.id, order }
+  }, { modelHook: holdUntilAbort })
+  await boot(async ({ ctx, requests, snapshot }) => {
+    assert.ok(await until(() => requests.some((item) => item.sessionId === sessionId), HOST.callBudget), 'the held sends must wake the manager after restart')
+    const manager = ctx.agents.get(sessionId)
+    assert.ok(await until(async () => { await manager.whenIdle(); return answerTexts(manager).length >= order.length }, HOST.timeout), 'not every held send arrived: ' + answerTexts(manager).length)
+    await manager.whenIdle()
+    await sleep(HELD.settleMs)
+    const arrived = userMessages(manager).filter((m) => textOf(m).includes(HOST.answerPrefix))
+    assert.equal(arrived.length, order.length, 'each send exactly once')
+    order.forEach((entry, index) => expectCombinedAnswer(arrived[index], [entry]))
+    const turns = answerPrompts(requests)
+    assert.equal(turns.length, order.length, 'one turn per send')
+    turns.forEach((request, index) => {
+      const answers = userInputs(request).filter((m) => textOf(m).includes(HOST.answerPrefix))
+      expectCombinedAnswer(answers.at(-1), [order[index]])
+    })
+    expectPending(await snapshot(), sessionId, [])
+  }, { autoOpen: false })
+}))
+
+
+/**
+ * DT-04 (the lead's relay, 2026-11-30): a reply held for one manager session must not block a later manager. The
+ * replacement is real, not faked: core names its manager in one durable record under the profile home
+ * (`<home>/fishball/chat.json`, the design's "chat.json"); a clean restart without it starts a NEW manager session.
+ * Where the old held reply goes is not specified, so only the new manager's own send is checked.
+ */
+const REPLACED = Object.freeze({ record: Object.freeze(['fishball', 'chat.json']) })
+caseTest(MERGED.id, 'DT-04 a held reply of an earlier manager does not block', 'a send is held for a busy manager; after a clean restart with that manager no longer the recorded one, a NEW manager session starts; a card it files and that is answered reaches the new manager as its own single message', options, (t) => withWorld(t, async ({ boot, home, sdk }) => {
+  const oldId = await boot(async ({ manager, requests, answerCards, snapshot }) => {
+    const [held] = await fileCards(manager, [MERGED.specs[0]])
+    await busy(sdk, manager, requests)
+    assert.ok((await answerCards(cardsOf([held]))).ok, 'the send is accepted and held')
+    expectPending(await snapshot(), manager.id, [])
+    assert.deepEqual(answerTexts(manager), [], 'harness: the reply must still be held at shutdown')
+    return manager.id
+  }, { modelHook: holdUntilAbort })
+  const record = join(home, ...REPLACED.record)
+  assert.ok(existsSync(record), 'harness: core keeps no manager record at ' + record)
+  await rm(record)
+  await boot(async ({ manager, snapshot, answerCards }) => {
+    assert.notEqual(manager.id, oldId, 'harness: no new manager session was started')
+    const [fresh] = await fileCards(manager, [MERGED.specs[1]])
+    assert.ok((await answerCards(cardsOf([fresh]))).ok, 'the new manager\'s card is answered')
+    assert.ok(await until(async () => { await manager.whenIdle(); return answerTexts(manager).length >= 1 }, HELD.waitMs * 2),
+      'the new manager\'s reply is blocked: ' + JSON.stringify(answerTexts(manager)))
+    await manager.whenIdle()
+    await sleep(HELD.settleMs)
+    await manager.whenIdle()
+    const own = userMessages(manager).filter((m) => textOf(m).includes(fresh.cardId))
+    assert.equal(own.length, 1, 'the new card\'s answer arrives exactly once')
+    expectCombinedAnswer(own[0], [fresh])
+    expectPending(await snapshot(), manager.id, [])
   })
 }))

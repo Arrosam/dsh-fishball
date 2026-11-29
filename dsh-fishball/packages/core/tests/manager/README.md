@@ -51,6 +51,30 @@ persona name the cardId, say the answers come later, usually together, the rest 
 and no longer say each answer is its own message). The older MGR-QUESTION rows stay valid: a one-question send
 and the legacy full batch are subsets.
 
+## Merged send (2026-11-30)
+
+From the user's requirements F, G, I and the lead's relayed delivery rules only, in [question-cards.mjs](<question-cards.mjs>)
+(registered by `../manager.test.mjs`), MGR-MERGED (22 cases): one POST `{cards: [{cardId, answers}, …]}` is ONE
+request, accepted all-or-nothing, and queues exactly ONE user message whatever the number of cards (every card's
+"Answered: … / Skipped: …" lines in request order, each in question order, a blank line, then the envelope
+`{cards: [...]}`). -BVA-01 (1, 2, 3 cards), -REG-B3 (2 and 3 cards, idle and busy manager: one admitted message
+with every card), -REG-B2 (only the confirmed answers; the rest stay pending and answer later in one more message),
+-EP-01 (the legacy `{cardId, answers}` is a one-card batch with the same `{cards}` envelope; a body with neither
+is refused), -DT-01 (one bad card beside a good one refuses the whole batch: unknown 404 unknown-target, withdrawn
+409 expired, settled 409 already-settled, malformed 400 invalid-arguments; nothing is claimed), -ST-01 (an exact
+retry of a queued batch adds nothing; a part of it is already-settled), -ST-02 (ask_user_withdraw reports a queued
+batch's questions answered / skipped), -ST-03 (a held batch is recovered ONCE after a restart), -ST-04 (sends made
+while the manager is busy are held, off the pile, and arrive one turn each, in send order), -DT-02 (the turn claiming
+the reply ends by user Stop → dropped, questions back on the pile; by teardown once → handed over again; twice →
+given back), -EP-02 (ask_user's description and the persona describe one combined message per send, grouped by cardId
+with question ids; no "one message per cardId"), -DT-03 (a hand-over whose entry vanishes without an event while the
+manager is idle, simulated by swallowing the manager's one `followup` call: another send or an ordinary user turn
+still delivers the lost reply exactly once, the later send as its own message), -ST-05 (three sends held while busy,
+sent against their cardIds' lexical order, survive a clean restart and arrive one per turn in send order), -DT-04 (a
+reply held for a busy manager, then a clean restart without core's manager record `<home>/fishball/chat.json`, so a NEW
+manager session starts: a card the new manager files and that is answered reaches it as its own single message). The MGR-QUESTION / MGR-QBATCH / MGR-QSUM rows now expect the
+`{cards}` envelope (`expectUserAnswer` is the one-card case of `expectCombinedAnswer`).
+
 ## Regression rows
 
 RFIX2 (the 90% create/update bound, fix 9c1a2057): `node scripts/test.mjs fishball-core --against=08c81c9f --

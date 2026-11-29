@@ -47,6 +47,20 @@ One scenario per SDK, two boots of one home under the repo's TEST_HOMES (os.tmpd
 | MGR-QBATCH-DT-01 (6 rows in one case) | DT (named question state) | answered / withdrawn / unknown / duplicate / malformed / none beside a pending one | already-settled / expired / invalid-arguments ×4; nothing changes, nothing is sent |
 | MGR-QBATCH-DT-02 | DT (queued) | manager busy: send, identical retry, a part, a queued one beside a pending one, the rest | accepted, retry (no second message), already-settled ×2, accepted; two messages after the turn |
 | MGR-QBATCH-EP-01 | EP (prose) | ask_user description and the guidance line naming it | names cardId; "later", "together/one message", "skip"; never "its own message" / "answered independently" |
+| MGR-MERGED-BVA-01 ×3 | BVA (1, 2, 3 cards) | POST {cards} of fully answered cards in reverse order | ONE message: every card's lines in request order, blank line, envelope {cards} |
+| MGR-MERGED-REG-B3 ×4 | regression (2, 3 cards × idle / busy) | every card answered in one POST | exactly ONE admitted message carrying every card |
+| MGR-MERGED-REG-B2 | regression (partial) | only the confirmed answers of three cards | one message with exactly those; the rest pending, later one more message |
+| MGR-MERGED-EP-01 | EP (body shape) | legacy {cardId, answers}; {cards:[one]}; neither | one-card batch, {cards} envelope; 400 invalid-arguments |
+| MGR-MERGED-DT-01 (10 rows in one case) | DT (one bad card beside a good one) | unknown / withdrawn / settled / empty / duplicate / empty answers / no cardId / unknown question / malformed / not an array | 404 unknown-target / 409 expired / 409 already-settled / 400 ×7; nothing claimed or sent |
+| MGR-MERGED-ST-01 | ST (queued → retry → delivered → replay) | manager busy | retry accepted, nothing new; a part already-settled; one message; replay already-settled |
+| MGR-MERGED-ST-02 | ST (queued → withdrawn) | ask_user_withdraw on a queued batch's cards | answered / skipped reported; the one message still arrives once |
+| MGR-MERGED-ST-03 | ST (restart) | a held 3-card batch at shutdown | recovered ONCE, all cards complete |
+| MGR-MERGED-ST-04 | ST (held while busy) | two sends during a turn | off the pile, nothing admitted; then one turn each, in send order |
+| MGR-MERGED-DT-02 ×3 | DT (how the claiming turn ends) | user Stop / teardown once / teardown twice | dropped, back on the pile / handed over again / given back |
+| MGR-MERGED-DT-03 ×2 | DT (after a lost hand-over: another send / an idle edge) | the reply's hand-over to the idle manager vanishes without an event (its `followup` swallowed once) | the lost reply arrives exactly once; the later send as its own message; nothing stuck |
+| MGR-MERGED-ST-05 | ST (held → restart → delivered) | three sends held while busy, sent against their cardIds' lexical order; clean restart | one turn per send, in send order, each once |
+| MGR-MERGED-DT-04 | DT (held reply of a replaced manager) | reply held while busy; restart without `fishball/chat.json` → new manager; it files and gets an answer | the new manager's answer arrives once, not blocked |
+| MGR-MERGED-EP-02 | EP (prose) | ask_user description and persona | one combined message, every card, grouped by cardId, question ids; never one message per cardId |
 
 ## Todo rows (owners)
 - MGR-SET-ST-03, **F-WIRE**: GET `/api/fishball/session` before any ensure on a fresh home (null or an id) is not specified.

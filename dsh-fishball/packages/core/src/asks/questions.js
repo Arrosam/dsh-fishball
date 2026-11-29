@@ -2,12 +2,14 @@
 import { randomUUID } from 'node:crypto'
 import { createUserMessage, freezeMessage } from '@deepseek-ai/dsh-llm'
 import { SEAM_TARGETS } from 'fishball-shared/ui-seam'
-import { MCP } from '../../contracts/constants.js'
+import { MCP, REASON } from '../../contracts/constants.js'
 import { codeOf } from '../events/diagnostics.js'
+import { HOST } from '../events/constants.js'
+import { createHandover } from '../events/handover.js'
 import { emitIsolated, subscribe } from '../link/listeners.js'
 import { renderJson } from '../tool-output.js'
 import { ASK_LOG, ASK_TOOL, ASK_TOOL_DEFINITION, CARD_STATE, QUESTION_CARD as Q } from './constants.js'
-import { answersOf, isSkip, questionProblems, questionsOf, questionSchema, QUESTION_PARAMETERS, WITHDRAW_PARAMETERS, withdrawalOf } from './question-shape.js'
+import { answersOf, isRecord, isSkip, questionProblems, questionsOf, questionSchema, QUESTION_PARAMETERS, WITHDRAW_PARAMETERS, withdrawalOf } from './question-shape.js'
 
 const { refusal: REFUSAL } = MCP
 const refusal = (code) => ({ ok: false, code })
@@ -21,19 +23,32 @@ export async function openQuestionCards(ctx, { defineDomain, domainTable }) {
 }
 
 /**
- * The answer message Fishball receives (the user, 2026-11-28: what the user sees in the chat must
- * be readable; Fishball keeps its structured data). One summary line per answered question, then
- * the unchanged envelope as the last line: the model reads {cardId, answers} from it as before,
- * and fishball-page hides it from the bubble (client.js ANSWER_ENVELOPE, which restates the
- * separator and the prefix). Built from the card's own questions, so within one build a retry or a
- * recovery sends the identical text; a reply queued by an older build is re-sent in this shape.
+ * The one answer message Fishball receives for a send (the user, 2026-11-28: what the user sees in
+ * the chat must be readable; Fishball keeps its structured data; and 2026-11-30: every card answered
+ * in one send arrives as ONE message). One summary line per answered question, cards in the send's
+ * order, then the envelope as the last line: `{cards: [{cardId, answers}]}`, which the model reads and
+ * fishball-page hides from the bubble (fishball-page/client.js ANSWER_ENVELOPE, which restates the separator and
+ * the prefix). `parts` is `[{record, answers}]`, built from each card's own questions, so a retry or
+ * a recovery sends the identical text; a reply queued by an older build is re-sent in this shape.
  */
-function replyText({ cardId, questions }, answers) {
-  const textOf = new Map(questions.map(({ id, question }) => [id, question]))
-  const summary = answers.map((answer) => (isSkip(answer)
-    ? Q.answerSummary.skipped(textOf.get(answer.id))
-    : Q.answerSummary.answered(textOf.get(answer.id), [...answer.selected, ...(answer.custom ? [answer.custom] : [])].join(Q.answerSummary.choiceSeparator))))
-  return summary.join(Q.answerSummary.lineBreak) + Q.answerSummary.envelopeSeparator + Q.answerPrefix + JSON.stringify({ cardId, answers })
+function replyText(parts) {
+  const summary = parts.flatMap(({ record, answers }) => {
+    const questionText = new Map(record.questions.map(({ id, question }) => [id, question]))
+    return answers.map((answer) => (isSkip(answer)
+      ? Q.answerSummary.skipped(questionText.get(answer.id))
+      : Q.answerSummary.answered(questionText.get(answer.id), [...answer.selected, ...(answer.custom ? [answer.custom] : [])].join(Q.answerSummary.choiceSeparator))))
+  })
+  const cards = parts.map(({ record, answers }) => ({ cardId: record.cardId, answers }))
+  return summary.join(Q.answerSummary.lineBreak) + Q.answerSummary.envelopeSeparator + Q.answerPrefix + JSON.stringify({ cards })
+}
+
+/**
+ * The cards of one answer request, `[{cardId, answers}]` (answers still unchecked), or undefined when
+ * the request is malformed: a non-empty list of distinct cardIds.
+ */
+function requestedCards(cards) {
+  if (!Array.isArray(cards) || cards.length === 0 || !cards.every((item) => isRecord(item) && typeof item.cardId === 'string')) return undefined
+  return new Set(cards.map(({ cardId }) => cardId)).size === cards.length ? cards : undefined
 }
 
 /** ask_user's refusal: every problem by path, then a call that would be accepted. */
@@ -43,13 +58,14 @@ const textBlock = (text) => ({ type: 'text', text })
 
 export function createQuestionCards({ table, resolveAgent, ownsSession, flush, watchSession, logger }) {
   const listeners = new Set()
+  const warnFailed = (error) => logger?.warn(ASK_LOG.commitFailed, Q.kind, codeOf(error))
   let tail = Promise.resolve()
   let closed = false
   const run = (task) => {
     const result = tail.then(async () => {
       if (closed) return refusal(REFUSAL.operationFailed)
       try { return await task() }
-      catch (error) { logger?.warn(ASK_LOG.commitFailed, Q.kind, codeOf(error)); return refusal(REFUSAL.operationFailed) }
+      catch (error) { warnFailed(error); return refusal(REFUSAL.operationFailed) }
     })
     tail = result.then(() => undefined)
     return result
@@ -57,11 +73,24 @@ export function createQuestionCards({ table, resolveAgent, ownsSession, flush, w
   const publish = () => emitIsolated(listeners)
   const records = () => [...table.entries()].map(([, record]) => record)
 
-  // Weakly track attempted replies per live agent. The log is authoritative across restarts;
-  // within one agent a claimed reply may not have its user/message receipt yet.
-  const attempts = new WeakMap()
-  const outstanding = new Map(records().flatMap(({ cardId, outbox = [] }) => outbox.map(({ messageId }) => [messageId, cardId])))
+  /**
+   * One queued reply message per send, which may answer several cards: each card's outbox keeps its
+   * own share `{messageId, answers, cards}`, where `cards` is the send's cardIds in order (absent on
+   * replies queued by builds that sent one message per card: that card alone). messageId → cardIds.
+   */
+  const cardsOfReply = (cardId, reply) => reply.cards ?? [cardId]
+  // In send order (`queuedAt`; replies of older builds first), so a restart re-delivers them in order.
+  const outstanding = new Map(records().flatMap(({ cardId, outbox = [] }) => outbox.map((reply) => [reply, cardsOfReply(cardId, reply)]))
+    .sort(([left], [right]) => (left.queuedAt ?? 0) - (right.queuedAt ?? 0)).map(([reply, cards]) => [reply.messageId, cards]))
+  /** A reply's shares that are still queued, `[{record, reply}]` in the send's order. */
+  const partsOf = (messageId) => (outstanding.get(messageId) ?? []).flatMap((cardId) => {
+    const record = table.get(cardId)
+    const reply = record?.outbox?.find((item) => item.messageId === messageId)
+    return reply === undefined ? [] : [{ record, reply }]
+  })
+  const textOf = (parts) => replyText(parts.map(({ record, reply }) => ({ record, answers: reply.answers })))
   const admitted = (live, id) => live.session.snapshotEvents().some((event) => event.type === Q.event.admitted && event.data.id === id)
+  const messageOf = (messageId) => freezeMessage({ id: messageId, role: 'user', source: Q.replySource, content: [textBlock(textOf(partsOf(messageId)))] })
 
   const confirmedIds = ({ answeredIds = [] }, { answers }) => [...new Set([...answeredIds, ...answers.map(({ id }) => id)])]
   const queuedIds = ({ outbox = [] }) => outbox.flatMap(({ answers }) => answers.map(({ id }) => id))
@@ -80,88 +109,189 @@ export function createQuestionCards({ table, resolveAgent, ownsSession, flush, w
     return { cardId, sessionId, settled: true, answeredIds, skippedIds: skippedIds(record), withdrawnIds }
   }
 
-  async function complete(record, messageId) {
-    // Remove only the admitted reply; later replies from the same batch can still be queued.
-    const { cardId, answeredIds, outbox } = record
-    const reply = outbox.find((item) => item.messageId === messageId)
-    const pending = outbox.filter((item) => item !== reply)
-    const completed = confirmedIds(record, reply)
-    await table.put(cardId, settledOr(record, { ...record, skippedIds: skippedIds(record), answeredIds: completed, outbox: pending }))
+  /** Records every share of an admitted reply as answered; each card keeps its later replies queued. */
+  async function complete(messageId) {
+    let changed = false
+    for (const { record, reply } of partsOf(messageId)) {
+      const { answeredIds = [], outbox } = record
+      const completed = confirmedIds(record, reply)
+      await table.put(record.cardId, settledOr(record, { ...record, skippedIds: skippedIds(record), answeredIds: completed, outbox: outbox.filter((item) => item !== reply) }))
+      if (completed.length !== answeredIds.length) changed = true
+    }
     outstanding.delete(messageId)
-    if (completed.length !== answeredIds.length) publish()
+    retried.delete(messageId)
+    if (changed) publish()
   }
 
   const unwatch = watchSession((log, event) => {
-    if (event.type !== Q.event.admitted || !ownsSession(log.id)) return
-    const cardId = outstanding.get(event.data.id)
-    if (cardId !== undefined) void run(async () => {
-      const latest = table.get(cardId)
-      if (!latest?.outbox?.some(({ messageId }) => messageId === event.data.id)) return
+    if (event.type !== Q.event.admitted || !ownsSession(log.id) || !outstanding.has(event.data.id)) return
+    void run(async () => {
+      if (partsOf(event.data.id).length === 0) return
       if (!await flush(log)) throw new Error(Q.answerUnavailable)
-      await complete(latest, event.data.id)
+      await complete(event.data.id)
     })
   })
 
-  async function deliver(record, { messageId, answers }, live, recovering = false) {
-    const { cardId } = record
-    const received = admitted(live, messageId)
-    if (!received) {
-      let tried = attempts.get(live)
-      if (tried === undefined) attempts.set(live, tried = new Set())
-      const steered = live.inbox.nextStep.find((message) => message.id === messageId)
-      const pending = steered ?? live.inbox.nextTurn.find((message) => message.id === messageId)
-      if (pending !== undefined && recovering && live.status !== Q.running) {
-        // Restored inbox entries do not wake DSH. Requeue a tracked tail entry when
-        // possible, so all earlier answers retain their original place in the queue.
-        const tail = live.inbox.nextTurn.at(-1)
-        const wake = steered ?? (outstanding.has(tail?.id) ? tail : pending)
-        live.inbox.remove(wake.id)
-        if (steered === undefined) await live.followup(wake)
-        else await live.steer(wake)
-      } else if (pending === undefined && !tried.has(messageId)) {
-        await live.followup(freezeMessage({ id: messageId, role: 'user', source: Q.replySource, content: [textBlock(replyText(record, answers))] }))
-      }
-      tried.add(messageId)
+  /**
+   * Delivery (the 2026-11-30 rework; the user's reports that answers never reached Fishball): a
+   * reply is handed to the manager only when it is truly idle, through the hand-over the events
+   * and reminders use (events/handover.js), never queued behind a running turn. A followup queued
+   * on a busy agent is lost when that turn is stopped or fails, and nothing wakes it again until
+   * the next start (events/delivery.js, S2 rows 12-13); that stranded every answer sent while
+   * Fishball was working. Until it is admitted a reply stays in its cards' outboxes (durable, its
+   * questions off the pile). One reply is handed over at a time, oldest first; the agent's next idle
+   * edge hands over the next. A reply that did not reach the model: after the user's Stop of its
+   * turn (or the user removing it from the queue) its questions go straight back to the pile
+   * (`release`), so they can be answered again and nothing restarts a turn the user just stopped;
+   * after any other end (an error, owner teardown) it is handed over once more, and a second such
+   * end gives them back too, so a failure is visible instead of a silent loss or an endless retry.
+   */
+  // messageId → the agent it was handed to, until the hand-over tells what became of it.
+  const handed = new Map()
+  const retried = new Set()
+  const giveBack = (messageId) => { handed.delete(messageId); void run(() => release(messageId)).finally(drive) }
+  const again = (messageId) => {
+    if (retried.has(messageId)) return giveBack(messageId)
+    handed.delete(messageId)
+    retried.add(messageId)
+    drive()
+  }
+  const handover = createHandover({
+    isMine: (messageId) => handed.has(messageId),
+    // Completion is recorded by the session watcher above (it also covers recovery); here the
+    // next reply may go.
+    admitted: (messageId) => { handed.delete(messageId); drive() },
+    dropped: (messageId, reason) => (reason === REASON.userStopped ? giveBack(messageId) : again(messageId)),
+    redeliver: again,
+    idle: () => drive(),
+    closed: () => closed,
+  })
+
+  /** Hands the oldest waiting reply to the manager when it is truly idle; a busy agent's idle edge calls again. */
+  function drive() {
+    if (!closed) void run(handOverNext)
+  }
+  // Never throws (runs inside `run`). A hand-over the agent refuses (its followup throws) gives the
+  // reply's questions straight back (`release`), so they are never left claimed: a later send that
+  // differs would otherwise be refused already-settled for good. Any other failure is logged and
+  // retried at the next idle edge or start.
+  async function handOverNext() {
+    try { await tryHandOver() } catch (error) { warnFailed(error) }
+  }
+  async function tryHandOver() {
+    if (handed.size > 0 && !await abandoned()) return
+    // The oldest reply of the manager core owns now: a reply held for an earlier manager session
+    // (replaced since) must not stand in front of every later send.
+    const messageId = [...outstanding.keys()].find((id) => { const parts = partsOf(id); return parts.length > 0 && ownsSession(parts[0].record.sessionId) })
+    if (messageId === undefined) return
+    const { sessionId } = partsOf(messageId)[0].record
+    const live = await resolveAgent(sessionId)
+    if (live?.id !== sessionId) return
+    // Already admitted (by an earlier process whose completion write did not land, or just now,
+    // before the session watcher's task ran): record it, after the log is durable, as the watcher does.
+    if (admitted(live, messageId)) {
+      if (!await flush(live.session)) throw new Error(Q.answerUnavailable)
+      await complete(messageId)
+      drive()
+      return
     }
-    if (!await flush(live.session)) throw new Error(Q.answerUnavailable)
-    if (received) await complete(record, messageId)
-    else {
-      const completed = confirmedIds(record, { answers })
-      if (completed.length !== record.answeredIds.length) {
-        await table.put(cardId, { ...record, answeredIds: completed })
-        publish()
-      }
+    const job = handover.handOver(live, messageOf(messageId))
+    if (job === undefined) return
+    handed.set(messageId, live)
+    // Awaited, so an answer POST to an idle manager resolves once its turn holds the reply.
+    try { await job } catch (error) {
+      warnFailed(error)
+      handed.delete(messageId)
+      await release(messageId)
     }
-    return ok
   }
 
-  function answer(cardId, input) {
-    if (typeof cardId !== 'string') return Promise.resolve(refusal(REFUSAL.invalidArguments))
+  /**
+   * Whether the reply handed over is lost without any event telling so (review W1): its agent was
+   * replaced, or it sits idle with the reply neither pending in its inbox nor admitted. It is then
+   * handed over again (not counted as a failure: it never reached a turn).
+   */
+  async function abandoned() {
+    const [[messageId, agent]] = handed
+    const live = await resolveAgent(agent.id)
+    const pending = (list) => list.some((message) => message.id === messageId)
+    const lost = live !== agent || (agent.status === HOST.idle && !pending(agent.inbox.nextTurn) && !pending(agent.inbox.nextStep) && !admitted(agent, messageId))
+    if (lost) handed.delete(messageId)
+    return lost
+  }
+
+  /** Gives a reply's questions back to the pile: its share leaves every card's outbox. */
+  async function release(messageId) {
+    const parts = partsOf(messageId)
+    for (const { record, reply } of parts) {
+      await table.put(record.cardId, { ...record, outbox: record.outbox.filter((item) => item !== reply), skippedIds: (record.skippedIds ?? []).filter((id) => !reply.answers.some((answer) => answer.id === id)) })
+    }
+    outstanding.delete(messageId)
+    retried.delete(messageId)
+    if (parts.length > 0) { logger?.warn(Q.answerReturned, parts.length); publish() }
+  }
+
+  /** The queued reply an exact repeat of `checked` (same cards in order, same answers) belongs to, if any. */
+  function retryOf(checked) {
+    const cardIds = checked.map(({ record }) => record.cardId)
+    const same = (reply, answers) => JSON.stringify(reply.answers) === JSON.stringify(answers)
+    const first = checked[0].record.outbox?.find((reply) => same(reply, checked[0].answers))
+    if (first === undefined || JSON.stringify(cardsOfReply(cardIds[0], first)) !== JSON.stringify(cardIds)) return undefined
+    return checked.every(({ record, answers }) => record.outbox?.some((reply) => reply.messageId === first.messageId && same(reply, answers))) ? first.messageId : undefined
+  }
+
+  /**
+   * One send from the pile: `cards` is `[{cardId, answers}]`, each any non-empty set of that card's
+   * still-pending questions (the user, 2026-11-30: everything answered in one send reaches Fishball
+   * as ONE message, grouped by cardId). All or nothing: the first refusal of any card refuses the
+   * whole send and claims nothing. An exact repeat of a queued send re-delivers it, nothing new.
+   */
+  function answer(cards) {
+    const requested = requestedCards(cards)
+    if (requested === undefined) return Promise.resolve(refusal(REFUSAL.invalidArguments))
     return run(async () => {
-      const record = table.get(cardId)
-      if (record === undefined || !ownsSession(record.sessionId)) return refusal(SEAM_TARGETS.refusal.unknownTarget)
-      // A late click on a row Fishball withdrew: the question is no longer open (UI: "expired"),
-      // checked before `settled` because withdrawing the last pending question settles the card.
-      if (Array.isArray(input) && input.some((item) => record.withdrawnIds?.includes(item?.id))) return refusal(REFUSAL.expired)
-      if (record.settled) return refusal(REFUSAL.alreadySettled)
-      // Any set of the card's questions in one request (the user, 2026-11-29: the card sends every
-      // answer given so far as one message); a question already claimed is refused below.
-      const answers = answersOf(record.questions, input)
-      if (answers === undefined) return refusal(REFUSAL.invalidArguments)
-      const { answeredIds = [], outbox = [] } = record
-      const retry = outbox.find((reply) => JSON.stringify(reply.answers) === JSON.stringify(answers))
-      const claimed = new Set([...answeredIds, ...queuedIds(record)])
-      if (retry === undefined && answers.some(({ id }) => claimed.has(id))) return refusal(REFUSAL.alreadySettled)
-      const live = await resolveAgent(record.sessionId)
-      if (live?.id !== record.sessionId) return refusal(REFUSAL.expired)
-      if (retry !== undefined) return deliver(record, retry, live, true)
-      // Persist each reply's identity and claim its question IDs in the same write, before enqueue.
-      const { id: messageId } = createUserMessage({ source: Q.replySource, content: [textBlock(replyText(record, answers))] })
-      const reply = { messageId, answers }
-      const answered = { ...record, answeredIds, outbox: [...outbox, reply], skippedIds: skippedIds({ ...record, outbox: [reply] }) }
-      await table.put(cardId, answered)
-      outstanding.set(messageId, cardId)
-      return deliver(answered, reply, live)
+      const checked = []
+      for (const { cardId, answers: input } of requested) {
+        const record = table.get(cardId)
+        if (record === undefined || !ownsSession(record.sessionId)) return refusal(SEAM_TARGETS.refusal.unknownTarget)
+        // A late click on a row Fishball withdrew: the question is no longer open (UI: "expired"),
+        // checked before `settled` because withdrawing the last pending question settles the card.
+        if (Array.isArray(input) && input.some((item) => record.withdrawnIds?.includes(item?.id))) return refusal(REFUSAL.expired)
+        if (record.settled) return refusal(REFUSAL.alreadySettled)
+        const answers = answersOf(record.questions, input)
+        if (answers === undefined) return refusal(REFUSAL.invalidArguments)
+        checked.push({ record, answers })
+      }
+      const retry = retryOf(checked)
+      const claimedAgain = ({ record, answers }) => {
+        const claimed = new Set([...(record.answeredIds ?? []), ...queuedIds(record)])
+        return answers.some(({ id }) => claimed.has(id))
+      }
+      if (retry === undefined && checked.some(claimedAgain)) return refusal(REFUSAL.alreadySettled)
+      // ownsSession held for every card, so they all belong to the one manager session.
+      const { sessionId } = checked[0].record
+      const live = await resolveAgent(sessionId)
+      if (live?.id !== sessionId) return refusal(REFUSAL.expired)
+      // An exact repeat is already held for delivery: accepted, nothing new.
+      if (retry !== undefined) { await handOverNext(); return ok }
+      // Persist the reply's identity and claim its question IDs on every card before delivery.
+      // The writes are per card (the table has no multi-key transaction): a crash between them
+      // leaves the later cards unclaimed, so their questions are simply still pending.
+      // Only the id is taken here; the text is built from the stored shares when handed over (messageOf).
+      const { id: messageId } = createUserMessage({ source: Q.replySource, content: [] })
+      const cardIds = checked.map(({ record }) => record.cardId)
+      const queuedAt = Date.now()
+      outstanding.set(messageId, cardIds)
+      for (const { record, answers } of checked) {
+        const reply = { messageId, answers, cards: cardIds, queuedAt }
+        await table.put(record.cardId, { ...record, answeredIds: record.answeredIds ?? [], outbox: [...(record.outbox ?? []), reply], skippedIds: skippedIds({ ...record, outbox: [reply] }) })
+      }
+      publish()
+      // Handed over now when the manager is idle (inside this serialized task); otherwise held
+      // until its next idle edge, and accepted. Refused only when the idle manager refused it: its
+      // questions are pending again, so the browser keeps the marks and shows the refusal.
+      await handOverNext()
+      return outstanding.has(messageId) ? ok : refusal(REFUSAL.operationFailed)
     })
   }
 
@@ -197,9 +327,12 @@ export function createQuestionCards({ table, resolveAgent, ownsSession, flush, w
   }
 
   return Object.freeze({
-    list: () => records().flatMap(({ sessionId, settled, cardId, questions, askedAt, answeredIds = [], withdrawnIds = [] }) => {
+    list: () => records().flatMap((record) => {
+      const { sessionId, settled, cardId, questions, askedAt, answeredIds = [], withdrawnIds = [] } = record
       if (settled || !ownsSession(sessionId)) return []
-      const pending = questions.filter(({ id }) => !answeredIds.includes(id) && !withdrawnIds.includes(id))
+      // A question held for delivery (in an outbox) has left the pile; a released one comes back.
+      const claimed = new Set([...answeredIds, ...withdrawnIds, ...queuedIds(record)])
+      const pending = questions.filter(({ id }) => !claimed.has(id))
       return pending.length === 0 ? [] : [{ kind: Q.kind, handle: cardId, cardId, sessionId, questions: pending, askedAt, state: CARD_STATE.open }]
     }),
     onChange: (fn) => subscribe(listeners, fn),
@@ -237,20 +370,17 @@ export function createQuestionCards({ table, resolveAgent, ownsSession, flush, w
         return withdraw(sessionId, withdrawal)
       },
     }),
+    /**
+     * At app ready: replies held when the last process ended are handed over again, one message
+     * per send however many cards it answers (a copy left pending in DSH's inbox is removed first,
+     * events/handover.js). A row reload may join an agent between its inbox claim and its
+     * user/message append, so that activity finishes before a delivery counts as missing.
+     */
     async recover(liveAgent) {
       const pending = records().filter(({ sessionId, outbox }) => outbox?.length && ownsSession(sessionId))
       if (pending.length === 0) return
-      const { sessionId } = pending[0]
-      // A row reload may join an agent between its inbox claim and user/message append. Let
-      // that activity finish before deciding the delivery is missing; never wait in the tool.
-      await liveAgent(sessionId)?.whenIdle()
-      for (const { cardId, outbox } of pending) for (const { messageId } of outbox) await run(async () => {
-        const current = table.get(cardId)
-        const reply = current?.outbox?.find((item) => item.messageId === messageId)
-        if (reply === undefined || !ownsSession(sessionId)) return
-        const live = await resolveAgent(sessionId)
-        if (live?.id === sessionId) await deliver(current, reply, live, true)
-      })
+      await liveAgent(pending[0].sessionId)?.whenIdle()
+      drive()
     },
     close() {
       closed = true

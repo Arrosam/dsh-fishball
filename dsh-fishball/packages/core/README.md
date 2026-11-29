@@ -128,16 +128,19 @@ For its own clarifications, Fishball calls
 The tool persists one local card for the batch and returns `{cardId}` without waiting. The card
 uses the same ask-card layer and page stream as permission cards. Only the Fishball owner can
 see and answer it. The bounded Waiting for you pile scrolls between permission rows and question rows.
-With several questions in the pile, Confirm or Skip marks the answer and opens the next unmarked
-one in the pile, whichever card it belongs to; once every question in the pile is marked, every
-card's answers are sent together, one answer per card, and the pile's footer
-button "Send answered questions" sends the answers marked so far (the rest stay pending).
+Confirm or Skip only marks the answer (the row shows it; it can be changed, or removed with Undo)
+and opens the next unmarked question in the pile, whichever card it belongs to; nothing is sent
+while any question waits. Once every question in the pile is marked, all of Fishball's own cards
+are sent together as ONE message, and the pile's footer button "Send answered questions" sends the
+answers marked so far the same way (the rest stay pending).
 `ask_user_withdraw({cardId, questionIds?})` removes still-pending questions from one of these cards
 at once (omitted `questionIds`: all pending); it reports which were withdrawn, already answered,
 skipped or unknown, and nothing is ever delivered for a withdrawn question.
 
-Each submission queues one user-role follow-up containing the original `cardId` and every answer
-it carries (`id`, `selected`, optional `custom`) in the existing `answers` array. If Fishball is idle, the message wakes it; if it is busy, the current turn finishes first.
+Each send queues one user-role follow-up for every card it answers: a readable line per question,
+then the envelope `{cards: [{cardId, answers}]}` with each answer's `id`, `selected` and optional
+`custom`. Core holds the send and hands it to Fishball as its own turn once Fishball is idle; if the user
+stops that turn before Fishball saw it, the questions come back to the pile.
 Nothing is sent to a connector. Forwarded managed-session questions and plan reviews still use
 their own session cards and the existing answer flow.
 
