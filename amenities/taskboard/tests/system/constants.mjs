@@ -1,0 +1,118 @@
+/**
+ * Oracle values and harness names of the system rows (a booted DSH with this package and a fake
+ * Fishball core), each with its source:
+ * - C §n: docs/plugins/fishball-taskboard.md (2026-11-29, task scopes), section n; C §3.1 P its
+ *   "Precedence of refusals" paragraph;
+ * - CUT: docs/proposals/task-scopes/cutover.md;
+ * - CORE: fishball-core's published contracts (contracts/index.d.ts, events.d.ts, targets.d.ts, ui.d.ts)
+ *   and the members the lead listed for the fake core (2026-11-29);
+ * - DSH: the installed DSH's vocabulary (event types, the user cancel reason);
+ * - OLD: this package at commit 32160546 (the general per-session board), booted from git to write real
+ *   old data; its tools and the global v1 layout of the original board (the old tests' LEGACY seed).
+ * Test data and harness timing are marked as such. No implementation file was read.
+ */
+import path from 'node:path'
+
+const PACKAGE_DIR = path.join(import.meta.dirname, '..', '..')
+export const SUBJECT = Object.freeze({ dir: PACKAGE_DIR, name: 'fishball-taskboard' })
+
+/** C §3 (and OLD's taskboard_read/_add/_update/_memo for the cutover's first boot). */
+export const TOOL = Object.freeze({
+  read: 'taskboard_read', add: 'taskboard_add', update: 'taskboard_update', memo: 'taskboard_memo',
+  attach: 'taskboard_attach', detach: 'taskboard_detach', routine: 'taskboard_set_routine',
+})
+export const TOOLS = Object.freeze(Object.values(TOOL))
+export const STATUS = Object.freeze({ todo: 'todo', inProgress: 'in_progress', blocked: 'blocked', awaitingReview: 'awaiting_review', done: 'done', dropped: 'dropped' })
+export const SESSION_STATE = Object.freeze({ running: 'running', idle: 'idle', unknown: 'unknown' })
+/** C §3, §3.1, §4. */
+export const CODE = Object.freeze({
+  startViaAttach: 'START_VIA_ATTACH', inProgressViaRunning: 'IN_PROGRESS_VIA_RUNNING_SESSION',
+  stillRunning: 'SESSIONS_STILL_RUNNING', stateUnknown: 'SESSION_STATE_UNKNOWN', notAllowed: 'STATUS_TRANSITION_NOT_ALLOWED',
+  initialTodo: 'INITIAL_STATUS_MUST_BE_TODO', notManaged: 'SESSION_NOT_MANAGED', targetUnavailable: 'TARGET_UNAVAILABLE',
+  targetAmbiguous: 'TARGET_AMBIGUOUS', stale: 'stale', unavailable: 'board-unavailable', invalidInput: 'invalid-input',
+})
+/** C §2 Binding.endReason, Task.blockedReason. */
+export const END_REASON = Object.freeze({ detached: 'detached', released: 'released' })
+export const BLOCKED_REASON = Object.freeze({ routineExpired: 'routine_expired' })
+/** C §5: the fixed per-entry instructions, verbatim. */
+export const WAKE_TEXT = Object.freeze({
+  todo: 'Attach a managed session to this task (taskboard_attach) to move it to in_progress. The host makes that change on attach; you cannot set in_progress yourself.',
+  inProgress: 'No attached session is running. Mark this task blocked, awaiting_review, done or dropped, or prompt its attached session(s) to continue (a running session keeps the task in_progress).',
+  noAttachment: ' Attach a session first if continuing.',
+})
+/** C §4 routes and HTTP answers (C §3.1 P: transition refusals and stale are 409). */
+export const ROUTE = Object.freeze({
+  board: '/api/fishball-taskboard/board', routine: '/api/fishball-taskboard/routine', review: '/api/fishball-taskboard/review',
+  settings: '/api/fishball-taskboard/settings', models: '/api/fishball-taskboard/models', events: '/api/fishball-taskboard/events',
+  tzParam: 'tz', post: 'POST',
+  status: Object.freeze({ ok: 200, badRequest: 400, conflict: 409, unavailable: 503 }),
+})
+/** C §4: the board view's members beyond taskboard_read's. */
+export const BOARD_EXTRA_KEYS = Object.freeze(['updater', 'imported'])
+export const POST_TASK_KEYS = Object.freeze(['id', 'parentId', 'title', 'note', 'status', 'progress'])
+export const POST_MEMO_KEYS = Object.freeze(['id', 'text'])
+
+/** CORE: the fake core's names (its row, service, apiVersion) and the K1/K3 vocabulary it serves. */
+export const FAKE_CORE = Object.freeze({
+  row: 'fbtest-fake-core', service: 'fishballInstance', apiVersion: 2, stateKey: '__fbtestTaskScopesCore',
+  managerEnv: 'FBTEST_FAKE_CORE_MANAGER',
+  receipt: Object.freeze({ queued: 'queued', held: 'held', duplicate: 'duplicate' }),
+  noticeSource: Object.freeze({ kind: 'fishball-notice', form: 'plugin' }),
+  sessionsList: 'sessions_list', unknownTarget: 'unknown-target', disconnected: 'disconnected',
+  targetsVersion: 1, turnFinished: 'turn-finished', outcome: Object.freeze({ completed: 'completed', stopped: 'stopped' }),
+  workPurpose: 'work', askOpen: 'open', textBlock: 'text', topic: 'fishball-taskboard',
+  targetState: Object.freeze({ connected: 'connected', failed: 'failed' }),
+  /** Test data the fake fills an event with; "fishball" names core's ordinary delivery. */
+  /** CORE manager/service.js ExtensionError code a closed notice path throws. */
+  refused: 'closed',
+  mailbox: 'mbx-fbtest', assignment: 'asg-fbtest', digest: 'digest-fbtest', fishball: 'fishball', frameUrl: 'http://127.0.0.1/api/fishball/page/events',
+})
+/** Test data: the targets and remote sessions the fake connector reports. */
+export const TARGET = Object.freeze({
+  a: Object.freeze({ targetId: 't-fbtestaaaaaaaaaaaa', endpointEpoch: 'e-fbtestaaaaaaaaaaaa', name: 'fbtest-dsh-a' }),
+  b: Object.freeze({ targetId: 't-fbtestbbbbbbbbbbbb', endpointEpoch: 'e-fbtestbbbbbbbbbbbb', name: 'fbtest-dsh-b' }),
+})
+/** DSH: the world's scripted provider/model (fishball-test-helpers/fake-llm FAKE) and DSH's user cancel. */
+export const MODEL = Object.freeze({ provider: 'fishball-test', model: 'test-model' })
+export const DSH = Object.freeze({ userKind: 'user', textBlock: 'text', turnEnd: 'turn/end', userMessage: 'user/message', storagesDir: 'storages', json: '.json' })
+/** OLD: the original global board's domain and v1 layout; core's manager record. */
+export const OLD = Object.freeze({
+  rev: '32160546', here: '.', prefix: 'fbtest-old-taskboard-', maxBuffer: 1 << 28,
+  globalDomain: 'fishball_taskboard', generalDomain: 'taskboard_sessions', v1: 1,
+  recordDir: 'fishball', recordFile: 'chat.json',
+})
+/** Test data. */
+let counter = 0
+const unique = () => Date.now().toString(36) + '-' + (++counter)
+export const FIXTURE = Object.freeze({
+  title: (label) => 'fbtest ' + label + ' ' + unique(),
+  remoteSession: () => 'session-fbtest-remote-' + unique(),
+  remoteTitle: 'fbtest worker',
+  reportText: (label) => 'fbtest report ' + label + ' ' + unique(),
+  noteAppend: 'fbtest updater note',
+  progress: 40, otherProgress: 70, fullProgress: 100, startProgress: 0, emptyText: '', prose: 'fbtest not json',
+  humanText: 'fbtest owner message',
+  eventId: () => 'evt-fbtest-' + unique(),
+  turnId: () => 'turn-fbtest-' + unique(),
+  assignmentId: 'asg-fbtest',
+  routineSeconds: 1,
+  /** CORE ask-card.d.ts: an open managed question card of the manager. */
+  questionCard: (sessionId) => ({ kind: 'question', cardId: 'fbtest-card-' + unique(), handle: 'fbtest-handle-' + unique(), sessionId, questions: [], askedAt: Date.now(), state: 'open' }),
+  tz: 'Pacific/Auckland', badTz: 'Not/AZone',
+  oldTitle: (n) => 'fbtest old task ' + n, oldMemo: 'fbtest old memo', privateTitle: 'fbtest private board task',
+  oldProgress: 30, stamp: Date.UTC(2026, 0, 1), oldRevision: 7,
+  oldId: (n) => 't_00000000-0000-4000-8000-' + String(n).padStart(12, '0'),
+  oldMemoId: 'm_00000000-0000-4000-8000-000000000001',
+})
+export const MS_PER_SECOND = 1000
+/** C §3 TaskView.wake.reason while a routine holds a task (065e4eaf contract change 7). */
+export const WAKE_REASON = Object.freeze({ dailyLimit: 'daily-limit', minInterval: 'min-interval' })
+/** C §4: request fields named in refusals. */
+export const FIELD = Object.freeze({ expectedVersion: 'expectedVersion', to: 'to' })
+/** Test data for routines in the system rows. */
+export const ROUTINE = Object.freeze({ oneADay: 1, largeDaily: 1000, hourSeconds: 3600 })
+/** C §4 settings and review bodies' fixed words. */
+export const DECISION = Object.freeze({ confirm: 'confirm', reject: 'reject' })
+export const PLUGIN_ID = 'fishball-taskboard'
+/** Harness timing only; never an oracle. */
+export const WAIT = Object.freeze({ pollMs: 100, quietMs: 1500, untilMs: 20000, testMs: 240000, expiryMarginMs: 1500 })

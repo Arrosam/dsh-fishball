@@ -1,0 +1,119 @@
+# fishball-taskboard: derived cases (task scopes)
+
+Sources: **C** = docs/plugins/fishball-taskboard.md (line numbers of the 2026-11-29 rewrite: §2 26-69, §3 71-94,
+§3.1 96-131, §4 133-161, §5 163-187, §6 189-207, §7 209-220, §8 222-231); **P** = docs/proposals/task-scopes/README.md;
+**CUT** = docs/proposals/task-scopes/cutover.md; **API** = the lead's pure-module API (2026-11-29). Techniques:
+EP equivalence partitions, BVA boundary values, DT decision tables, ST state transitions, UC use cases.
+
+## Unit: rules.js (rules.test.mjs)
+
+| Id | Technique | Cases | Rows | Source |
+|---|---|---|---|---|
+| RL-EP-01 | EP | 1 | STATUS, SESSION_STATE, TRANSITION_CODE values | API; C §2 57, §3.1 |
+| RL-DT-01 | DT | 252 | transitionRefusal for every from (6) × to (6) × sessions none / idle / running / unknown / idle+running / idle+unknown / running+unknown: code, taskId/from/to, allowed (sorted), no in_progress in allowed, a hint, `sessions` = the running ones for SESSIONS_STILL_RUNNING; a no-op is allowed | C §3.1 rules 2, 4-7 (101-121), precedence (115-120), refusal shape (123-125) |
+| RL-DT-02 | DT | 42 | allowedTargets per status × mix: [] while one runs, [] for in_progress with an unknown, else the table's row | C §3.1 rules 4-6, precedence; API |
+| RL-DT-03 | DT | 42 | forcedInProgress: true iff status ≠ in_progress and one session runs | C §3.1 rule 1 (100-103); API |
+| RL-ST-01 | ST | 1 | todo → (manual refused) → forced in_progress → running lock → awaiting_review → done → todo; reopen to in_progress refused | C §3.1 rules 1-7 |
+
+## Unit: routine.js (routine.test.mjs)
+
+| Id | Technique | Cases | Rows | Source |
+|---|---|---|---|---|
+| RT-EP-01 | EP | 3 | daily only + unlimited; interval only + duration (expiresAt = start + d×1000); both gates | C §6 189-193; API |
+| RT-BVA-01 | BVA | 21 | each of maxWakesPerDay, minIntervalSeconds, durationSeconds at 1 and MAX_SAFE_INTEGER (accepted); 0, -1, 1.5, "1", MAX_SAFE_INTEGER+1 (invalid-input with that field) | C §2 49-50; API |
+| RT-EP-02 | EP | 4 | no gate; no span; both duration and unlimited; unlimited false | C §6 191; API |
+| RT-ST-01 | ST | 3 | edit keeps startAt and period; renew sets startAt = now, period + 1; edit to unlimited | C §6 204-205; API |
+| RT-BVA-02 | BVA | 4 | edited routine with expiresAt = now - 1 s / = now (refused) / now + 1 s (accepted); the same with renew accepted | API; P 45 |
+| RT-BVA-03 | BVA | 12 | localDay at 23:59:59.999 / 00:00 / UTC midnight in Auckland and UTC, and around both DST transitions (repeated 02:30, the 02:00-03:00 gap) | C §6 190; P 83, 136 |
+| RT-BVA-04 | BVA | 8 | startOfNextDay incl. the 25 h (5 Apr) and 23 h (27 Sep) days | P 83, 136; API |
+| RT-EP-03 | EP | 12 | usedOn: the example (2 then reset at local midnight); crossing UTC midnight inside one Auckland day does not reset; a 28 Nov wake is not 29 Nov's; UTC bucketing differs; both DST days | C §6 190; P 83, 85, 136 |
+| RT-BVA-05 | BVA | 14 | gateOpensAt: the P example (11:00 and 18:30 on 29 Nov → 00:30 30 Nov, also at 00:00, 00:29:59.999 and 00:30 exactly), 11:00 → 17:00 (equality), interval-only, daily-only, both gates, DST interval in actual hours, DST daily resets | C §6 189-193; P 81, 85, 136 |
+| RT-BVA-06 | BVA | 4 | isExpired: unlimited; 1 ms before / at / after expiresAt | C §6 197; API |
+
+## Unit: wake.js (wake.test.mjs)
+
+| Id | Technique | Cases | Rows | Source |
+|---|---|---|---|---|
+| WK-DT-01 | DT | 42 | isEligible per status (6) × session mix (7): only todo/in_progress with no running and no unknown | C §5 165-167 |
+| WK-EP-01 | EP | 2 | an imported task with hold | C §5 165, §8 227 |
+| WK-EP-02 | EP | 6 | no routine / unlimited / not yet expired | C §5 165 |
+| WK-BVA-01 | BVA | 4 | at expiresAt and 1 ms after: not eligible | C §6 197 |
+| WK-EP-03 | EP | 1 | blockedReason routine_expired | API |
+| WK-EP-04 | EP | 3 | wakeEntry: id, title quoted as a JSON string (a hostile title), the exact todo text; the in_progress text with an attachment; with none plus " Attach a session first if continuing." | C §5 177-180 |
+
+## System: the board (board.test.mjs)
+
+| Id | Technique | Cases | Rows | Source |
+|---|---|---|---|---|
+| TBS-EP-01 | EP | 2 | the seven tools in the manager's scope; none in another session | C §1 11-14, §3 71 |
+| TBS-EP-02 | EP | 1 | taskboard_read members; GET board adds updater, imported | C §3 78, §4 145 |
+| TBS-EP-03 | EP | 6 | add with an initial status other than todo → INITIAL_STATUS_MUST_BE_TODO, no revision; todo/none → todo at version 1 | C §2 59, §3 89 |
+| TBS-UC-01 | UC | 2 | attach an idle session to a todo task: one revision, from todo to in_progress, sessionState idle, binding (targetId, epoch); target by name and omitted with one connected | C §3 82, 90-93, §3.1 rule 3 (106-109) |
+| TBS-ST-01 | ST | 2 | an active pair again: same bindingId; attach to blocked records the binding only | C §3 93, §3.1 rule 3 |
+| TBS-EP-04 | EP | 3 | SESSION_NOT_MANAGED, TARGET_UNAVAILABLE, TARGET_AMBIGUOUS: no binding, no revision | C §3 90-93, §3.1 125 |
+| TBS-DT-01 | DT | 3 | START_VIA_ATTACH / IN_PROGRESS_VIA_RUNNING_SESSION; todo → done NOT_ALLOWED with allowed [blocked, dropped]; no partial edit | C §3.1 rules 2, 5; 123-125 |
+| TBS-ST-02 | ST | 1 | blocked + running → forced in_progress; SESSIONS_STILL_RUNNING (sessions, allowed []); stopped: stays, in_progress → todo NOT_ALLOWED, → done allowed | C §3.1 rules 1, 4, 7, precedence |
+| TBS-ST-03 | ST | 1 | target failed → unknown; SESSION_STATE_UNKNOWN; no auto-switch; detach, then leave | C §2 67, §3.1 rule 4, §5 165 |
+| TBS-ST-04 | ST | 1 | detach closes, status kept; again closed: false | C §3 93-94, rule 7 |
+| TBS-ST-05 | ST | 1 | a session no longer listed → binding released, status kept | C §2 68-69 |
+| TBS-UC-02 | UC | 1 | one session on two todo tasks: both in_progress, shown under both, shared | C §1 15-17, §3 86; P 120 |
+| TBS-EP-05 | EP | 3 | owner save: in_progress → 409 START_VIA_ATTACH with taskId, whole save refused; stale → 409; a legal change one revision | C §4 146, 153; §3.1 precedence (HTTP 409) |
+| TBS-EP-06 | EP | 2 | ?tz stores a valid IANA zone only; routine 0 → 400 invalid-input with field, the tool too | C §4 145, 147, 153 |
+| TBS-ST-06 | ST | 2 | in_progress → awaiting_review opens a review; confirm → done; confirm again 409 stale; reject to in_progress 409, to todo ok | C §3.1 127-130, §4 148 |
+| TBS-EP-07 | EP | 6 | without core: no tools; GET/POST board, settings, models → 503 board-unavailable; zero model calls (inert.test.mjs) | C §1 13-14, §4 154 |
+
+## System: waking Fishball (wake-delivery.test.mjs)
+
+| Id | Technique | Cases | Rows | Source |
+|---|---|---|---|---|
+| TBW-UC-01 | UC | 2 | edges while idle: notices with one entry per task and the fixed texts (todo; in_progress with no attachment); two tasks at one stop share one notice | C §5 168-180 |
+| TBW-ST-01 | ST | 2 | uncapped: a wake at each of two owner turns; notice-run turns wake once per distinct stop, no key twice | C §5 166-167; P 77, 79 |
+| TBW-ST-02 | ST | 2 | owner Stop latches paused, nothing delivered; the owner's next message clears it; Resume clears it | C §5 181-182, §4 149 |
+| TBW-EP-01 | EP | 1 | an open question card: no wake at a stop | C §5 163-164 |
+| TBW-EP-02 | EP | 2 | unknown never wakes or switches; running never wakes | C §5 165-167 |
+| TBW-EP-03 | EP | 4 | blocked, awaiting_review, done, dropped never wake | C §5 167 |
+| TBW-EP-04 | EP | 1 | attached turn-finished intercepted (not delivered to Fishball), lastReport, a held notice; an unattached one keeps core's handling | C §5 183-187 |
+| TBW-ST-03 | ST | 1 | a 1 s routine expires: blocked routine_expired, exactly one expiry notice, no wake afterwards | C §6 197-201 |
+
+## System: auto-update (auto-update.test.mjs)
+
+| Id | Technique | Cases | Rows | Source |
+|---|---|---|---|---|
+| TBU-EP-01 | EP | 1 | no model → zero LLM requests | C §7 212 |
+| TBU-UC-01 | UC | 2 | the scripted model: one tool-less request with the bound task and the report, no unbound task; progress / noteAppend applied, status unchanged; progress 100 changes no status | C §7 211-218 |
+| TBU-EP-02 | EP | 4 | a status field, an unknown task, another shape, prose: the whole answer rejected | C §7 216-217 |
+| TBU-EP-03 | EP | 4 | stopped, truncated, empty, isCurrentWorkTurn false: zero requests | C §7 213-214 |
+| TBU-EP-04 | EP | 1 | only bound todo/in_progress tasks in scope (awaiting_review excluded) | C §7 211 |
+
+## System: the contract changes of 065e4eaf (review-findings.test.mjs)
+
+Source: the lead's message of 2026-11-29 (items 1-8) and the contract lines it changed (C §2 38-40, §3 88-91, §4 158, §6 208-215).
+
+| Id | Technique | Cases | Rows | Source |
+|---|---|---|---|---|
+| TBR-ST-01 | ST | 1 | expiry while running: in_progress, no notice; stopped: blocked routine_expired, exactly one notice | C §6 208-212; item 1 |
+| TBR-ST-02 | ST | 1 | clear + re-add: a higher period; it expires and notifies again (two notices in total) | C §6 214-215; item 2 |
+| TBR-ST-03 | ST | 3 | a return, a closed binding, a routine change each wake an eligible uncapped task again at once | C §5 168-169; item 3 |
+| TBR-ST-04 | ST | 1 | core refusing: a stop does not debit a second reservation; retries keep one dedupe key | C §2 40; item 4 |
+| TBR-ST-05 | ST | 1 | todo again with the binding kept: re-attach → in_progress, same binding, no duplicate | item 5; P 43 |
+| TBR-EP-01 | EP | 1 | POST routine without expectedVersion → 400 invalid-input field expectedVersion | C §4 158; item 6 |
+| TBR-EP-02 | EP | 3 | set_routine today {date, used, limit} and nextAt; wake.reason daily-limit / min-interval / = state | C §3 88-91; item 7; C §6 203 (usage never refunded) |
+| TBR-EP-03 | EP | 1 | taskboard_read's reviews hold the open review | C §3 90-91; item 7 |
+| TBR-EP-04 | EP | 3 | reject with to missing / awaiting_review / not a status → 400 invalid-input field to, review stays | item 8; C §4 148 |
+
+## System: cutover (cutover.test.mjs)
+
+| Id | Technique | Cases | Rows | Source |
+|---|---|---|---|---|
+| TBC-UC-01 | UC | 3 | precondition (the old package wrote both rows); the manager's row imported by id with statuses, progress, memo, receipt; imported in_progress with zero attachments; pending old review → awaiting_review | C §8 223-229; CUT 13-16 |
+| TBC-EP-01 | EP | 1 | one source: the global board not appended; the sibling's private board never read; the sibling has no tool | C §8 231; CUT 11, 14 |
+| TBC-ST-01 | ST | 2 | every imported task held (no wake at import or a stop, zero model calls); Enable imported tasks clears every hold, starts nothing | C §8 227-228; CUT 15, 26 |
+| TBC-EP-02 | EP | 1 | neither old domain changed | C §8 231 |
+| TBC-ST-02 | ST | 1 | a restart imports nothing again | C §8 229-230 |
+| TBC-EP-03 | EP | 1 | no manager row: the global v1 board imported (ids, memo), held, untouched | C §8 225; CUT 14 |
+
+## Not covered here
+
+The Task board tab (browser half, C §4 133-143) and the page-stream frame were not part of this task. Routine
+pacing over real time beyond the 1 s expiry row (daily resets, interval timers) is covered at unit level only;
+the system world runs on the real clock.

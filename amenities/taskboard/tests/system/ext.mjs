@@ -1,0 +1,124 @@
+/**
+ * The booted DSH world's extension for the fishball-taskboard system rows
+ * (fishball-test-helpers/dsh-world): more world ops, run inside the DSH child. Everything they read is
+ * public: DSH's tool registry in an agent's own scope, the session log, the scripted model's requests
+ * and the fake Fishball core's records (fake-core.mjs, through its global state).
+ *
+ * The scripted updater. An auto-update request (C §7: "one tool-less request") is told apart from a
+ * conversation request as the request that has no session id or offers no tool (every manager turn
+ * offers the board's tools) and is not DSH's own compaction or title call. Each such request is recorded
+ * and answered with the next scripted answer (default `{"patch":[]}`).
+ */
+import fs from 'node:fs'
+import path from 'node:path'
+import { FAKE, FakeAdapter, chunksFor } from 'fishball-test-helpers/fake-llm'
+import { importRuntime } from 'fishball-test-helpers/runtime'
+import { FAKE_CORE } from './constants.mjs'
+
+const { createUserMessage } = await importRuntime('dsh-llm')
+const EXT = Object.freeze({
+  dshPurposes: Object.freeze(['compaction', 'session-title']), emptyPatch: '{"patch":[]}', userRole: 'user', textBlock: 'text',
+  callPrefix: 'fbtest-tb-call-', rawChars: 20000, userKind: 'user', turnEnd: 'turn/end', userMessage: 'user/message',
+})
+const STORAGE = Object.freeze({ dir: 'storages', ext: '.json' })
+const textOf = (content) => (Array.isArray(content) ? content.map((b) => b?.text ?? '').join('') : String(content ?? ''))
+const core = () => globalThis[FAKE_CORE.stateKey]
+
+export const ops = ({ ctx, model, world }) => {
+  model.updater ??= { answers: [], calls: [] }
+  if (!model.updaterWrapped) {
+    model.updaterWrapped = true
+    const stream = FakeAdapter.prototype.stream
+    FakeAdapter.prototype.stream = async function* (options) {
+      const dsh = EXT.dshPurposes.includes(options.purpose)
+      const noSession = options.sessionId === undefined || options.sessionId === null
+      if (dsh || !(noSession || (options.tools ?? []).length === 0)) { yield* stream.call(this, options); return }
+      const users = (options.messages ?? []).filter((m) => m.role === EXT.userRole)
+      model.updater.calls.push({ at: Date.now(), sessionId: options.sessionId ?? null, purpose: options.purpose ?? null, tools: (options.tools ?? []).length, model: options.model ?? null, user: textOf(users.at(-1)?.content).slice(0, EXT.rawChars), system: String(options.system ?? '').slice(0, EXT.rawChars) })
+      const text = model.updater.answers.shift() ?? EXT.emptyPatch
+      for (const chunk of chunksFor([{ text }])) yield chunk
+    }
+  }
+  let callSeq = 0
+  const human = (text) => createUserMessage({ content: [{ type: EXT.textBlock, text }], source: { kind: EXT.userKind } })
+  return {
+    // ---- the fake core
+    async coreStart({ sessionId }) {
+      const s = core()
+      s.manager = sessionId
+      await s.api.runSetups(await world.agentOf(sessionId))
+      return true
+    },
+    coreTargets({ targets }) { core().targets = targets.map((t) => ({ ...t })); core().api.targetsChanged(); return true },
+    coreSessions({ targetId, sessions }) { core().sessions[targetId] = sessions.map((x) => ({ ...x })); core().api.targetsChanged(); return true },
+    coreCards({ cards }) { core().cards = cards; core().api.cardsChanged(); return true },
+    coreRefuse({ value }) { core().refuse = value; return true },
+    coreBudget({ turns }) { core().turnBudget = turns; return true },
+    coreCurrentWork({ value }) { core().currentWork = value; return true },
+    /** Harness diagnostics: what the fake core holds (setups, the manager, whether its agent is live). */
+    coreDiag: () => { const s = core(); const agent = s.manager ? ctx.get('agents')?.get(s.manager) : undefined; return { manager: s.manager ?? null, setups: s.setups.map((x) => ({ pluginId: x.pluginId, fibers: x.fibers.size })), agentLive: Boolean(agent), agentId: agent?.id ?? null, api: Boolean(s.api), services: Boolean(ctx.get('fishballInstance')) } },
+    coreNotices: ({ from = 0 } = {}) => core().notices.slice(from),
+    coreNoticeCount: () => core().notices.length,
+    coreIntercepts: () => core().intercepts.map((r) => ({ pluginId: r.pluginId, types: r.types, priority: r.priority ?? 0, live: r.live })),
+    coreBridgeCalls: ({ from = 0 } = {}) => core().bridgeCalls.slice(from),
+    coreTopics: () => [...core().topics.keys()],
+    coreFrame: ({ topic }) => core().topics.get(topic)?.frame?.(FAKE_CORE.frameUrl) ?? null,
+    /**
+     * One managed session's turn-finished (CORE InterceptedEvent): every observer sees it, then the live
+     * registration with the highest priority (earliest among equals) whose types include it and whose
+     * filter returns true gets it, else it is "delivered to Fishball". Answers the disposition.
+     */
+    async coreTurnFinished({ target, sessionId, outcome, text, truncated = false, eventId, turnId, sequence }) {
+      const s = core()
+      const event = {
+        source: { targetId: target.targetId, endpointEpoch: target.endpointEpoch, serverName: target.name, name: target.name },
+        eventId, mailboxGeneration: FAKE_CORE.mailbox, sequence, type: FAKE_CORE.turnFinished, at: Date.now(),
+        sourceSessionId: sessionId, correlationId: null,
+        payload: {
+          sessionId, outcome,
+          ...(text === undefined ? {} : { finalMessage: { text, truncated } }),
+          ...(outcome === FAKE_CORE.outcome.stopped ? { stop: { kind: EXT.userKind, message: '' } } : {}),
+          assignment: { id: FAKE_CORE.assignment, purpose: FAKE_CORE.workPurpose },
+          turnFinal: { version: 1, turnId, sequence, reason: outcome },
+        },
+        payloadDigest: FAKE_CORE.digest,
+      }
+      for (const fn of [...s.observers]) { try { await fn(event) } catch { /* an observer's failure is its own */ } }
+      const candidates = s.intercepts.filter((r) => { if (!r.live || !r.types.includes(event.type)) return false; try { return r.filter ? r.filter(event) === true : true } catch { return false } })
+      candidates.sort((a, b) => (b.priority ?? 0) - (a.priority ?? 0) || a.order - b.order)
+      const winner = candidates[0]
+      if (!winner) { s.dispatched.push({ eventId, to: FAKE_CORE.fishball }); return { to: FAKE_CORE.fishball } }
+      let accepted = false
+      const ctl = { accept: async () => { accepted = true; return true }, commit: async (send) => send(), release: async () => false }
+      try { await winner.handler(event, ctl) } catch (error) { s.dispatched.push({ eventId, to: FAKE_CORE.fishball, error: String(error?.message) }); return { to: FAKE_CORE.fishball, threw: true } }
+      s.dispatched.push({ eventId, to: winner.pluginId, accepted })
+      return { to: winner.pluginId, accepted }
+    },
+
+    // ---- the scripted updater
+    updaterAnswers({ answers }) { model.updater.answers.push(...answers); return true },
+    updaterCalls: ({ from = 0 } = {}) => model.updater.calls.slice(from),
+    updaterCallCount: () => model.updater.calls.length,
+
+    // ---- tools in an agent's own scope
+    async tool({ sessionId, name, args }) {
+      const agent = await world.agentOf(sessionId)
+      const definition = ctx.tools.get(name, agent)
+      if (!definition) return { missing: true }
+      const callId = EXT.callPrefix + ++callSeq
+      try {
+        return { value: await definition.execute(args, { callId, rootCallId: callId, name, arguments: args, agent, signal: new AbortController().signal }) }
+      } catch (error) { return { threw: world.errorInfo(error) } }
+    },
+    async visibleTools({ sessionId, names }) { const agent = await world.agentOf(sessionId); return Object.fromEntries(names.map((n) => [n, ctx.tools.get(n, agent) !== undefined])) },
+
+    // ---- the manager session
+    async humanFollowup({ sessionId, text }) { (await world.agentOf(sessionId)).followup(human(text)); return true },
+    async status({ sessionId }) { const a = await world.agentOf(sessionId); return { status: a.status, turn: a.inbox.nextTurn.length, step: a.inbox.nextStep.length } },
+    async turnEnds({ sessionId }) { return (await world.logEvents(sessionId)).filter((e) => e.type === EXT.turnEnd).map((e) => ({ seq: e.seq, kind: e.data.reason?.kind ?? null })) },
+    async userTexts({ sessionId }) { return (await world.logEvents(sessionId)).filter((e) => e.type === EXT.userMessage).map((e) => ({ kind: e.data.source?.kind ?? null, text: textOf(e.data.content) })) },
+    modelId: () => FAKE,
+    /** The board row's storage files as DSH's JSON storage units (<home>/storages/<domain>.json), raw text or null. */
+    storageUnit: ({ domain }) => { const file = path.join(world.home, STORAGE.dir, domain + STORAGE.ext); return fs.existsSync(file) ? fs.readFileSync(file, 'utf8') : null },
+  }
+}
