@@ -128,7 +128,7 @@ For its own clarifications, Fishball calls
 The tool persists one local card for the batch and returns `{cardId}` without waiting. The card
 uses the same ask-card layer and page stream as permission cards. Only the Fishball owner can
 see and answer it. The bounded Waiting for you pile scrolls between permission rows and question rows.
-On a card with several questions, Send answer or Skip marks the answer and opens the next unmarked
+On a card with several questions, Confirm or Skip marks the answer and opens the next unmarked
 one; the card sends all of them as one answer once every question is marked, and the pile's footer
 button "Send answered questions" sends the answers marked so far (the rest stay pending).
 `ask_user_withdraw({cardId, questionIds?})` removes still-pending questions from one of these cards

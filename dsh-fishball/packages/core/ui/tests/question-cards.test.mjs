@@ -16,7 +16,7 @@ import { asksLive } from './support/asks-live.mjs'
 const UI = Object.freeze({
   manager: 'manager-dock', other: 'other-dock',
   when: Date.UTC(2026, 0, 1), post: 'POST', ok: 200,
-  pileTitle: 'Waiting for you', send: 'Send answer', skip: 'Skip', allow: 'Allow once', reject: 'Reject',
+  pileTitle: 'Waiting for you', send: 'Confirm', skip: 'Skip', allow: 'Allow once', reject: 'Reject',
   countLimit: 99, conflict: 409, expired: 'expired', expiredText: 'This request is no longer open.', alert: 'alert',
   /** One-line rows (the user, 2026-11-28): "<session> · <header or question text>". */
   separator: ' · ', ownSession: 'Fishball', kindTag: 'Tag', questionKind: 'Question', permissionKind: 'Permission',
@@ -224,7 +224,7 @@ function expectCollapsedRow(page, prompt) {
   if (prompt.header?.trim()) assert.ok(!textOf(toggle).includes(prompt.question), 'the question text is not in the row header')
 }
 
-/** An open question row shows the question, options with descriptions, the custom box, Send answer and Skip. */
+/** An open question row shows the question, options with descriptions, the custom box, Confirm and Skip. */
 function expectQuestionBody(page, prompt) {
   const row = rowFor(page, prompt)
   const shown = visibleText(row)
@@ -257,7 +257,7 @@ caseTest('ASK-QUESTIONS-ST-01', 'disclosure and ownership', 'each question has i
 })
 
 // Updated for batched answers (the user, 2026-11-29, R1–R3): on a card with two or more pending questions a
-// row's Send answer only marks it; the card is sent once every pending question is marked. A one-question
+// row's Confirm only marks it; the card is sent once every pending question is marked. A one-question
 // card still sends at once. The drafts stay separate as before.
 caseTest('ASK-QUESTIONS-ST-02', 'answer forms', 'single-choice, multi-choice and free-text drafts stay separate even when cards share a question id; the one-question card sends at once, the two-question card once both rows are marked', async (t) => {
   const page = await openPage(t)
@@ -366,20 +366,20 @@ const parentsOf = (tree) => new Map([...walk(tree)].map(({ node, parent }) => [n
 const isStandIn = (name) => (node) => node.props[STAND_IN.primitive] === name
 
 // Requirement B (the user, 2026-11-28): Skip is one step. Updated by the redesign (the user, 2026-11-29):
-// Skip comes first, then the primary Send answer; on a card with several pending questions Skip marks the
+// Skip comes first, then the primary Confirm; on a card with several pending questions Skip marks the
 // question skipped (R2) and the bottom button sends the marks (R4), still in the skip wire shape.
-caseTest('ASK-QUESTIONS-ST-04', 'one-step skip', 'Skip (secondary) then Send answer (primary) share the bottom line; Skip marks the skip shape at once, whatever the draft, and the bottom button sends it', async (t) => {
+caseTest('ASK-QUESTIONS-ST-04', 'one-step skip', 'Skip (secondary) then Confirm (primary) share the bottom line; Skip marks the skip shape at once, whatever the draft, and the bottom button sends it', async (t) => {
   const page = await openPage(t)
   await page.show([long])
   await expand(page, LONG.skip)
   const send = rowAction(page, LONG.skip, UI.send)
   const skip = rowAction(page, LONG.skip, UI.skip)
-  assert.ok(send && skip, 'an open question row offers Send answer and Skip')
+  assert.ok(send && skip, 'an open question row offers Confirm and Skip')
   const parents = parentsOf(page.dock())
   const line = parents.get(send)
-  assert.equal(parents.get(skip), line, 'Skip and Send answer must sit in the same row container')
+  assert.equal(parents.get(skip), line, 'Skip and Confirm must sit in the same row container')
   assert.ok(line.children.indexOf(skip) < line.children.indexOf(send), 'Skip comes first')
-  assert.equal(send.props[STAND_IN.variant], UI.primary, 'Send answer is the primary action')
+  assert.equal(send.props[STAND_IN.variant], UI.primary, 'Confirm is the primary action')
   assert.notEqual(skip.props[STAND_IN.variant], UI.primary, 'Skip is a secondary action')
   assert.equal(skip.props[UI.pressed], undefined, 'Skip has no toggled state')
   assert.ok(send.props.disabled, 'Send waits for an answer')
@@ -479,7 +479,7 @@ caseTest('ASK-PILE-ST-01', 'mixed accordion', 'permission and question rows disc
     const fieldset = fieldFor(rowFor(page, prompt).children, prompt)
     assert.ok(fieldset, 'missing choice group for ' + prompt.question)
     assert.equal(findAll([fieldset], (node) => node.props.type === type || node.props.role === type).length, prompt.options.length)
-    assert.ok(rowAction(page, prompt, UI.send), 'the answer action must visibly say Send answer')
+    assert.ok(rowAction(page, prompt, UI.send), 'the answer action must visibly say Confirm')
   }
 
   await expand(page, approval)
@@ -731,7 +731,7 @@ caseTest('ASK-WITHDRAW-UI-02', 'late click', 'answering a row already withdrawn 
 // ===================================================== batched answers (the user, 2026-11-29: R1–R7)
 /**
  * Black-box rows from the requirements alone. A card is "batched" while it has two or more pending
- * questions: a row's Send answer / Skip then only marks that question (no POST), and focus moves to the
+ * questions: a row's Confirm / Skip then only marks that question (no POST), and focus moves to the
  * first unmarked pending question of the same card; the last mark sends the card as ONE POST. The
  * bottom Send answer sends what is marked, one POST per card. Techniques: DT (pending count 1 vs 2+ ×
  * Send / Skip × source row kind), ST (unmarked -> marked -> re-marked -> sent -> gone; refused ->
@@ -822,7 +822,7 @@ function expectFocusOn(page, ask, q) {
   // That the row is scrolled into view is layout, measured in Chromium (ASK-BATCH-LIVE-01).
 }
 
-caseTest('ASK-BATCH-DT-01', 'one pending question: Send', 'a card whose pending questions number exactly one: its Send answer POSTs at once with that one answer; no mark', async (t) => {
+caseTest('ASK-BATCH-DT-01', 'one pending question: Send', 'a card whose pending questions number exactly one: its Confirm POSTs at once with that one answer; no mark', async (t) => {
   const page = await openPage(t)
   await page.show([free])
   await typeAnswer(page, free, FORM.free, FORM.text)
@@ -1022,7 +1022,7 @@ caseTest('ASK-BATCH-EP-03', 'stale marks', 'a reload whose frame no longer lists
   assert.deepEqual(posts(reloaded), [postFor(two, { id: FORM.second.id, selected: [] })])
 })
 
-caseTest('ASK-BATCH-ST-04', 'stale stream', 'while the stream is stale nothing can be sent: row Send answer / Skip and the bottom button are disabled, marks stay; a live frame enables them again', async (t) => {
+caseTest('ASK-BATCH-ST-04', 'stale stream', 'while the stream is stale nothing can be sent: row Confirm / Skip and the bottom button are disabled, marks stay; a live frame enables them again', async (t) => {
   const page = await openPage(t)
   await page.show([four])
   await act(page, four, four.questions[0], UI.skip)

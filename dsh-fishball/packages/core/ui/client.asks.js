@@ -16,7 +16,7 @@
  * questions answer by cardId. Settled cards leave the dock.
  *
  * Batched answers (the user, 2026-11-29: one answer message saves Fishball turns and tokens): on a
- * card with one pending question, its Send answer or Skip sends at once. On a card with several,
+ * card with one pending question, its Confirm or Skip sends at once. On a card with several,
  * they only mark the answer and move to the card's first unmarked question; the card sends itself,
  * as one request with every marked answer, once all are marked. The pile's bottom "Send answered
  * questions" sends what is marked so far, one request per card. Managed-session question rows follow the same rule
@@ -169,7 +169,7 @@ window.__ModuleLoader__.load({
       'plan.hint': 'Typing feedback turns Approve off — send it with Reject.',
       'question.custom': 'Your own answer (optional)',
       'question.skip': 'Skip',
-      'question.submit': 'Send answer',
+      'question.submit': 'Confirm',
       'question.pick.one': 'Pick one',
       'question.pick.any': 'Pick any',
       'question.skipped': 'Skipped',
@@ -196,7 +196,7 @@ window.__ModuleLoader__.load({
       'plan.hint': '填写反馈后无法批准，请用“拒绝”发送反馈。',
       'question.custom': '你自己的回答（可选）',
       'question.skip': '跳过',
-      'question.submit': '发送回答',
+      'question.submit': '确认',
       'question.pick.one': '单选',
       'question.pick.any': '多选',
       'question.skipped': '已跳过',
@@ -769,7 +769,7 @@ window.__ModuleLoader__.load({
         const batched = [...new Map(rows.filter(({ card }) => isBatched(card)).map(({ card }) => [cardKeyOf(card), card])).values()]
         const markedCards = batched.filter((card) => marks.unsent(card, allMarks).length > 0)
         /**
-         * A question row's Send answer or Skip (the user, 2026-11-29). A card's only pending question
+         * A question row's Confirm or Skip (the user, 2026-11-29). A card's only pending question
          * sends at once. Otherwise the answer is marked; once every pending question of the card is
          * marked, the card sends them as one answer, else the card's first unmarked question opens.
          */
