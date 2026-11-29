@@ -5,6 +5,7 @@ Sources: **C** = docs/plugins/fishball-taskboard.md (line numbers of the 2026-11
 **CUT** = docs/proposals/task-scopes/cutover.md; **API** = the lead's pure-module API (2026-11-29); **RUN** = the user's running rule of 2026-11-29 (R1, R4: a session is
 running when `sessions_list`'s `running` is true or `runningSubagents` is an integer > 0; missing reads 0, negative /
 non-integer does not count; C §2 "Session state" since ec7914b0). Techniques:
+**NR** = no review queue (the user, 2026-11-29; e72c10de, C §2/§3.1/§4/§8, and the lead's R-A..R-D of the same day).
 EP equivalence partitions, BVA boundary values, DT decision tables, ST state transitions, UC use cases.
 
 ## Unit: rules.js (rules.test.mjs)
@@ -48,7 +49,7 @@ EP equivalence partitions, BVA boundary values, DT decision tables, ST state tra
 | Id | Technique | Cases | Rows | Source |
 |---|---|---|---|---|
 | TBS-EP-01 | EP | 2 | the seven tools in the manager's scope; none in another session | C §1 11-14, §3 71 |
-| TBS-EP-02 | EP | 1 | taskboard_read members; GET board adds updater, imported | C §3 78, §4 145 |
+| TBS-EP-02 | EP | 1 | taskboard_read members; GET board adds updater, imported; neither carries `reviews` | C §3 78, §4 145; NR |
 | TBS-EP-03 | EP | 6 | add with an initial status other than todo → INITIAL_STATUS_MUST_BE_TODO, no revision; todo/none → todo at version 1 | C §2 59, §3 89 |
 | TBS-UC-01 | UC | 2 | attach an idle session to a todo task: one revision, from todo to in_progress, sessionState idle, binding (targetId, epoch); target by name and omitted with one connected | C §3 82, 90-93, §3.1 rule 3 (106-109) |
 | TBS-ST-01 | ST | 2 | an active pair again: same bindingId; attach to blocked records the binding only | C §3 93, §3.1 rule 3 |
@@ -63,7 +64,8 @@ EP equivalence partitions, BVA boundary values, DT decision tables, ST state tra
 | TBS-UC-02 | UC | 1 | one session on two todo tasks: both in_progress, shown under both, shared | C §1 15-17, §3 86; P 120 |
 | TBS-EP-05 | EP | 3 | owner save: in_progress → 409 START_VIA_ATTACH with taskId, whole save refused; stale → 409; a legal change one revision | C §4 146, 153; §3.1 precedence (HTTP 409) |
 | TBS-EP-06 | EP | 2 | ?tz stores a valid IANA zone only; routine 0 → 400 invalid-input with field, the tool too | C §4 145, 147, 153 |
-| TBS-ST-06 | ST | 2 | in_progress → awaiting_review opens a review; confirm → done; confirm again 409 stale; reject to in_progress 409, to todo ok | C §3.1 127-130, §4 148 |
+| TBS-ST-06 | ST | 5 | Fishball's in_progress → done / awaiting_review / blocked / dropped (sessions stopped) applies at once in one revision, no `review` on the task and no `reviews` in the read or the board; a POST to the withdrawn review route is no decision and changes nothing | NR; C §2, §3.1 |
+| TBS-ST-08 | ST | 5 | the owner's save moves awaiting_review → todo / blocked / done / dropped in one revision; → in_progress 409 IN_PROGRESS_VIA_RUNNING_SESSION, nothing changed | NR (R-B); C §3.1 rule 6, precedence |
 | TBS-EP-07 | EP | 6 | without core: no tools; GET/POST board, settings, models → 503 board-unavailable; zero model calls (inert.test.mjs) | C §1 13-14, §4 154 |
 
 ## System: waking Fishball (wake-delivery.test.mjs)
@@ -122,19 +124,21 @@ Source: the lead's message of 2026-11-29 (items 1-8) and the contract lines it c
 | TBR-ST-05 | ST | 1 | todo again with the binding kept: re-attach → in_progress, same binding, no duplicate | item 5; P 43 |
 | TBR-EP-01 | EP | 1 | POST routine without expectedVersion → 400 invalid-input field expectedVersion | C §4 158; item 6 |
 | TBR-EP-02 | EP | 3 | set_routine today {date, used, limit} and nextAt; wake.reason daily-limit / min-interval / = state | C §3 88-91; item 7; C §6 203 (usage never refunded) |
-| TBR-EP-03 | EP | 1 | taskboard_read's reviews hold the open review | C §3 90-91; item 7 |
-| TBR-EP-04 | EP | 3 | reject with to missing / awaiting_review / not a status → 400 invalid-input field to, review stays | item 8; C §4 148 |
+
+TBR-EP-03 (the read view's reviews) and TBR-EP-04 (a reject's `to`) were withdrawn with the review queue (NR); see TBS-ST-06 / TBS-ST-08.
 
 ## System: cutover (cutover.test.mjs)
 
 | Id | Technique | Cases | Rows | Source |
 |---|---|---|---|---|
-| TBC-UC-01 | UC | 3 | precondition (the old package wrote both rows); the manager's row imported by id with statuses, progress, memo, receipt; imported in_progress with zero attachments; pending old review → awaiting_review | C §8 223-229; CUT 13-16 |
+| TBC-UC-01 | UC | 3 | precondition (the old package wrote both rows); the manager's row imported by id with statuses, progress, memo, receipt; imported in_progress with zero attachments; a pending old review (a filed done) applied: done, progress kept, one `review` entry "pending review applied: status … → done", held, no review shown | C §8; CUT 13-16; NR (R-C) |
 | TBC-EP-01 | EP | 1 | one source: the global board not appended; the sibling's private board never read; the sibling has no tool | C §8 231; CUT 11, 14 |
 | TBC-ST-01 | ST | 2 | every imported task held (no wake at import or a stop, zero model calls); Enable imported tasks clears every hold, starts nothing | C §8 227-228; CUT 15, 26 |
 | TBC-EP-02 | EP | 1 | neither old domain changed | C §8 231 |
 | TBC-ST-02 | ST | 1 | a restart imports nothing again | C §8 229-230 |
 | TBC-EP-03 | EP | 1 | no manager row: the global v1 board imported (ids, memo), held, untouched | C §8 225; CUT 14 |
+| TBC-UC-02 | UC | 3 | a legacy v2 envelope's pending reviews: done at 100 applied ("status in_progress → done", "progress 30 → 100"), held; an unknown status and progress 150 ignored ("kept"); a task without one gets no entry; no review shown | C §8; NR (R-C) |
+| TBC-ST-03 | ST | 1 | a board this package stored, given the old open `reviews` list, is settled at the next start: the one suggesting done at 100 applied (one entry), the one without a suggestion "kept", the list gone from the view and the stored value | C §8; NR (R-D) |
 
 ## Not covered here
 

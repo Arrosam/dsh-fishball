@@ -46,7 +46,7 @@ export const WAKE_TEXT = Object.freeze({
 })
 /** C §4 routes and HTTP answers (C §3.1 P: transition refusals and stale are 409). */
 export const ROUTE = Object.freeze({
-  board: '/api/fishball-taskboard/board', routine: '/api/fishball-taskboard/routine', review: '/api/fishball-taskboard/review',
+  board: '/api/fishball-taskboard/board', routine: '/api/fishball-taskboard/routine',
   settings: '/api/fishball-taskboard/settings', models: '/api/fishball-taskboard/models', events: '/api/fishball-taskboard/events',
   tzParam: 'tz', post: 'POST',
   status: Object.freeze({ ok: 200, badRequest: 400, conflict: 409, unavailable: 503 }),
@@ -115,8 +115,29 @@ export const WAKE_REASON = Object.freeze({ dailyLimit: 'daily-limit', minInterva
 export const FIELD = Object.freeze({ expectedVersion: 'expectedVersion', to: 'to' })
 /** Test data for routines in the system rows. */
 export const ROUTINE = Object.freeze({ oneADay: 1, largeDaily: 1000, hourSeconds: 3600 })
-/** C §4 settings and review bodies' fixed words. */
-export const DECISION = Object.freeze({ confirm: 'confirm', reject: 'reject' })
+/**
+ * C §2, §3, §4 (e72c10de; the user, 2026-11-29: no review queue): the withdrawn review route and its old body
+ * words (C §4 before e72c10de), and the view members that no longer exist.
+ */
+export const WITHDRAWN = Object.freeze({
+  reviewRoute: '/api/fishball-taskboard/review', decision: 'confirm', reviewId: 'r_fbtest-withdrawn',
+  readKey: 'reviews', taskKey: 'review',
+})
+/**
+ * C §8 (e72c10de) and the lead's R-C / R-D (2026-11-29): a pending review is applied to its task and
+ * logged as one activity entry of kind 'review' starting 'pending review applied: ', listing
+ * 'status <from> → <to>' / 'progress <from> → <to>', or 'kept'.
+ */
+export const APPLIED = Object.freeze({
+  kind: 'review', prefix: 'pending review applied: ', kept: 'kept',
+  status: (from, to) => 'status ' + from + ' → ' + to, progress: (from, to) => 'progress ' + from + ' → ' + to,
+  /** The general board's (OLD) and the lead's suggestion of a filed done: done at 100. */
+  suggestion: Object.freeze({ status: 'done', progress: 100 }),
+  /** Test data: suggestion values the contract does not accept (an unknown status, progress over 100). */
+  invalid: Object.freeze({ status: 'fbtest-not-a-status', progress: 150 }),
+})
+/** The task-scopes board's storage domain (C §2) and the legacy v2 envelope (CUT; the lead's R-C), test data shape. */
+export const STORE = Object.freeze({ domain: 'fishball_task_scopes', v2: 2, pending: 'pending' })
 export const PLUGIN_ID = 'fishball-taskboard'
 /** RUN: the summary's field names (K1 sessions_list, the connector's runningSubagents). */
 export const SUMMARY = Object.freeze({ running: 'running', subagents: 'runningSubagents' })

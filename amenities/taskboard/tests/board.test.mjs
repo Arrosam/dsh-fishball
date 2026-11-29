@@ -3,12 +3,12 @@
 // task in progress), detach and release, and the owner's routes. One booted DSH with the fake core;
 // see system/USE-CASES.md (TBS-*).
 import assert from 'node:assert/strict'
-import { CODE, DECISION, FIXTURE, ROUTE, RUN_ROWS, SESSION_STATE, STATUS, TARGET, TOOL, TOOLS, BOARD_EXTRA_KEYS } from './system/constants.mjs'
+import { CODE, FIXTURE, ROUTE, RUN_ROWS, SESSION_STATE, STATUS, TARGET, TOOL, TOOLS, BOARD_EXTRA_KEYS, WITHDRAWN } from './system/constants.mjs'
 import { refused, row, sessionOf, setWorker, worker } from './system/cases.mjs'
 import { connected, failed, json, sharedWorld } from './system/world.mjs'
 
 const world = sharedWorld('tb-board')
-const READ_KEYS = Object.freeze(['memos', 'ok', 'paused', 'reviews', 'revision', 'targets', 'tasks', 'timeZone'])
+const READ_KEYS = Object.freeze(['memos', 'ok', 'paused', 'revision', 'targets', 'tasks', 'timeZone'])
 const NOT_TODO = Object.freeze([STATUS.inProgress, STATUS.blocked, STATUS.awaitingReview, STATUS.done, STATUS.dropped])
 const sameRevision = async (tb, before) => assert.equal((await tb.read()).revision, before, 'a refused write changes no revision')
 const stateIs = (sessionId, state) => (t) => sessionOf(t, sessionId)?.state === state
@@ -25,6 +25,8 @@ row(world, 'TBS-EP-02', 'read', 'taskboard_read answers the contract members; GE
   for (const key of READ_KEYS) assert.ok(Object.hasOwn(read, key), 'read has ' + key + ': ' + json(Object.keys(read)))
   const board = await tb.board()
   for (const key of [...READ_KEYS, ...BOARD_EXTRA_KEYS]) assert.ok(Object.hasOwn(board, key), 'GET board has ' + key)
+  // C §3 (e72c10de): no review queue, so neither view carries a reviews list.
+  for (const [name, view] of [['read', read], ['GET board', board]]) assert.ok(!Object.hasOwn(view, WITHDRAWN.readKey), name + ' has no ' + WITHDRAWN.readKey + ': ' + json(Object.keys(view)))
 })
 for (const status of NOT_TODO) {
   row(world, 'TBS-EP-03', status, 'taskboard_add with initial status ' + status + ' is refused INITIAL_STATUS_MUST_BE_TODO and writes nothing', async (tb) => {
@@ -258,27 +260,50 @@ row(world, 'TBS-EP-06', 'routine invalid', 'POST routine with maxWakesPerDay 0 i
   assert.equal(typeof r.json?.field, 'string')
   refused(await tb.tool(TOOL.routine, { taskId: id, maxWakesPerDay: 0, unlimited: true }), CODE.invalidInput)
 })
-row(world, 'TBS-ST-06', 'review', 'in_progress → awaiting_review records an open review; the owner\'s confirm makes it done; a confirm of a task that left review is 409 stale', async (tb) => {
-  const id = await tb.addOne(FIXTURE.title('review'))
-  const s = await worker(tb)
-  await tb.attach(id, s, TARGET.a.targetId)
-  await tb.ok(TOOL.update, { id, status: STATUS.awaitingReview })
-  const review = (await tb.task(id)).review
-  assert.ok(review?.reviewId, 'an open review: ' + json(review))
-  const ok = await tb.post(ROUTE.review, { reviewId: review.reviewId, decision: DECISION.confirm })
-  assert.equal(ok.status, ROUTE.status.ok, ok.text)
-  assert.equal((await tb.task(id)).status, STATUS.done)
-  const again = await tb.post(ROUTE.review, { reviewId: review.reviewId, decision: DECISION.confirm })
-  assert.deepEqual([again.status, again.json?.code], [ROUTE.status.conflict, CODE.stale])
-})
-row(world, 'TBS-ST-06', 'reject', 'the owner\'s reject to todo returns the task to todo; a reject to in_progress is refused 409', async (tb) => {
-  const id = await tb.addOne(FIXTURE.title('reject'))
+/** An attached, idle, in_progress task moved to awaiting_review by Fishball (C §3.1 rule 4); answers its id. */
+async function awaiting(tb, label) {
+  const id = await tb.addOne(FIXTURE.title(label))
   await tb.attach(id, await worker(tb), TARGET.a.targetId)
   await tb.ok(TOOL.update, { id, status: STATUS.awaitingReview })
-  const { reviewId } = (await tb.task(id)).review
-  const bad = await tb.post(ROUTE.review, { reviewId, decision: DECISION.reject, to: STATUS.inProgress })
-  assert.equal(bad.status, ROUTE.status.conflict, bad.text)
-  const ok = await tb.post(ROUTE.review, { reviewId, decision: DECISION.reject, to: STATUS.todo })
-  assert.equal(ok.status, ROUTE.status.ok, ok.text)
-  assert.equal((await tb.task(id)).status, STATUS.todo)
+  return id
+}
+const noReview = (t) => assert.ok(!Object.hasOwn(t ?? {}, WITHDRAWN.taskKey), 'no ' + WITHDRAWN.taskKey + ' on the task: ' + json(t))
+// C §2, §3.1 (e72c10de; the user, 2026-11-29): every allowed change applies at once; there is no review record.
+for (const status of [STATUS.done, STATUS.awaitingReview, STATUS.blocked, STATUS.dropped]) {
+  row(world, 'TBS-ST-06', 'direct ' + status, 'Fishball\'s in_progress → ' + status + ' (sessions stopped) applies at once in one revision; no review on the task, the read or the board', async (tb) => {
+    const id = await tb.addOne(FIXTURE.title('direct ' + status))
+    await tb.attach(id, await worker(tb), TARGET.a.targetId)
+    const before = (await tb.read()).revision
+    const out = await tb.ok(TOOL.update, { id, status })
+    assert.deepEqual([out.revision, out.task?.status], [before + 1, status], json(out))
+    const [read, board] = [await tb.read(), await tb.board()]
+    noReview(read.tasks.find((t) => t.id === id))
+    noReview(board.tasks.find((t) => t.id === id))
+    assert.ok(!Object.hasOwn(read, WITHDRAWN.readKey) && !Object.hasOwn(board, WITHDRAWN.readKey), 'no reviews list')
+  })
+}
+row(world, 'TBS-ST-06', 'no review route', 'a POST to the withdrawn review route is not a successful decision and changes neither the task nor the revision', async (tb) => {
+  const id = await awaiting(tb, 'no route')
+  const before = await tb.board()
+  const r = await tb.post(WITHDRAWN.reviewRoute, { reviewId: WITHDRAWN.reviewId, decision: WITHDRAWN.decision })
+  assert.notEqual(r.status, ROUTE.status.ok, 'not a decision: ' + r.status + ' ' + r.text)
+  const after = await tb.board()
+  assert.deepEqual([after.revision, after.tasks.find((t) => t.id === id).status], [before.revision, STATUS.awaitingReview])
+})
+// R-B (the lead, 2026-11-29; C §3.1 rule 6): awaiting_review is ordinary: the owner's save moves it like blocked.
+for (const to of [STATUS.todo, STATUS.blocked, STATUS.done, STATUS.dropped]) {
+  row(world, 'TBS-ST-08', 'save → ' + to, 'the owner\'s save moves an awaiting_review task to ' + to + ' in one revision', async (tb) => {
+    const id = await awaiting(tb, 'owner ' + to)
+    const { before, response } = await tb.save((body) => ({ ...body, tasks: body.tasks.map((t) => (t.id === id ? { ...t, status: to } : t)) }))
+    assert.equal(response.status, ROUTE.status.ok, response.text)
+    const after = await tb.board()
+    assert.deepEqual([after.revision, after.tasks.find((t) => t.id === id).status], [before.revision + 1, to])
+  })
+}
+row(world, 'TBS-ST-08', 'save → in_progress', 'the owner\'s save of awaiting_review → in_progress is 409 IN_PROGRESS_VIA_RUNNING_SESSION; nothing changes', async (tb) => {
+  const id = await awaiting(tb, 'owner in_progress')
+  const { before, response } = await tb.save((body) => ({ ...body, tasks: body.tasks.map((t) => (t.id === id ? { ...t, status: STATUS.inProgress } : t)) }))
+  assert.deepEqual([response.status, response.json?.code, response.json?.taskId], [ROUTE.status.conflict, CODE.inProgressViaRunning, id], response.text)
+  const after = await tb.board()
+  assert.deepEqual([after.revision, after.tasks.find((t) => t.id === id).status], [before.revision, STATUS.awaitingReview])
 })

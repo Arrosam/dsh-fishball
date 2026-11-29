@@ -1,11 +1,11 @@
 // System rows of the contract changes of 2026-11-29 (commit 065e4eaf, the lead's message; C §2, §3, §4,
 // §6): expiry deferred while a session runs, a re-added routine's new period, return / closed-binding /
 // routine-change edges, the unaccepted reservation, re-attach after todo, the routine route's
-// expectedVersion, the read view's wake reason, reviews and today, and the reject's `to`. See
+// expectedVersion, the read view's wake reason and today. See
 // system/USE-CASES.md (TBR-*).
 import assert from 'node:assert/strict'
 import { sleep } from 'fishball-test-helpers/wait'
-import { BLOCKED_REASON, CODE, DECISION, FAKE_CORE, FIELD, FIXTURE, MS_PER_SECOND, ROUTE, ROUTINE, SESSION_STATE, STATUS, TARGET, TOOL, WAIT, WAKE_REASON, WAKE_TEXT } from './system/constants.mjs'
+import { BLOCKED_REASON, CODE, FAKE_CORE, FIELD, FIXTURE, MS_PER_SECOND, ROUTE, ROUTINE, SESSION_STATE, STATUS, TARGET, TOOL, WAIT, WAKE_REASON, WAKE_TEXT } from './system/constants.mjs'
 import { row, sessionOf, setWorker, worker } from './system/cases.mjs'
 import { json, sharedWorld } from './system/world.mjs'
 
@@ -112,21 +112,5 @@ row(world, 'TBR-EP-02', 'reason is state', 'without a routine wake.reason equals
   const t = await tb.task(await tb.addOne(FIXTURE.title('plain')))
   assert.equal(t.wake?.reason, t.wake?.state, json(t.wake))
 })
-row(world, 'TBR-EP-03', 'reviews', 'taskboard_read returns the open review of an awaiting_review task in reviews', async (tb) => {
-  const id = await tb.addOne(FIXTURE.title('open review'))
-  await tb.attach(id, await worker(tb), TARGET.a.targetId)
-  await tb.ok(TOOL.update, { id, status: STATUS.awaitingReview })
-  const read = await tb.read()
-  assert.ok(read.reviews.some((r) => r.taskId === id && r.resolved === null), json(read.reviews))
-})
-for (const [label, to] of [['missing', undefined], ['awaiting_review', STATUS.awaitingReview], ['not a status', FIXTURE.title('nope')]]) {
-  row(world, 'TBR-EP-04', 'reject to ' + label, 'a review reject with to ' + label + ' is 400 invalid-input field to; the review stays open', async (tb) => {
-    const id = await tb.addOne(FIXTURE.title('reject to'))
-    await tb.attach(id, await worker(tb), TARGET.a.targetId)
-    await tb.ok(TOOL.update, { id, status: STATUS.awaitingReview })
-    const { reviewId } = (await tb.task(id)).review
-    const r = await tb.post(ROUTE.review, { reviewId, decision: DECISION.reject, ...(to === undefined ? {} : { to }) })
-    assert.deepEqual([r.status, r.json?.code, r.json?.field], [ROUTE.status.badRequest, CODE.invalidInput, FIELD.to], r.text)
-    assert.equal((await tb.task(id)).status, STATUS.awaitingReview)
-  })
-}
+// TBR-EP-03 (the read view's reviews) and TBR-EP-04 (a reject's `to`) were withdrawn with the review queue
+// (e72c10de; the user, 2026-11-29); their replacements are board.test.mjs TBS-ST-06 / TBS-ST-08.
