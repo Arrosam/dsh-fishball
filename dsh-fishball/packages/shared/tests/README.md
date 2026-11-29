@@ -100,6 +100,24 @@ fishball-taskboard TBS-DT-02 / TBW-EP-05).
 
 **Regression.** No row of any area names a fix commit.
 
+### Waiting (waiting-cases.mjs, SW-*)
+
+**Sources.** The user's requirement of 2026-11-30 (relayed by the lead, "W-A"): a summary's
+`pendingInteraction: true` means the session waits on the owner (question, plan review, permission
+prompt); new export `sessionWaiting(summary)` is true exactly then; `sessionRunning` is false whenever
+it is true (DSH's sidebar: warning beats spinning); a `pendingInteraction` other than exactly `true`
+is not waiting; `runningSubagents` is not reduced for waiting subagents; malformed or non-object
+summaries (null, undefined, a string, an array) are neither. SESSION_RUNNING may gain
+`pendingInteraction`, so SR-UC-01 now checks only its three original fields.
+
+**Techniques.** SW-UC-01 (export, question, warning beats spinning, no argument); SW-DT-01 rows 1–12
+(pendingInteraction true / false / absent × running true / false × runningSubagents 0 / 2); SW-BVA-01
+(runningSubagents -1, 0, 1, MAX_SAFE_INTEGER under pendingInteraction true and false); SW-EP-01 (not
+exactly true: "true", 1, null, {}, false, missing; malformed counts while waiting); SW-EP-02 (non-objects,
+including an array carrying the fields); SW-EP-03 (waiting subagents still count; sessionWaiting
+independent of the running fields); SW-ST-01 (one session over six reads). The ui-seam oracle gains
+`SEAM_TARGETS.sessionState` {running, waiting} (W-B).
+
 ## Case-id index
 
 UI-UC-07 (main, UI_SEAM, UI_GUARDS, SEAM_STATUS, data only) · SEAM-EP-01 (documented, frozen,

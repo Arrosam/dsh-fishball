@@ -51,14 +51,15 @@ export function registerSessionRunningCases() {
     assert.deepEqual(Object.keys(subject).sort(), [...EXPORTS].sort())
     assert.equal(typeof subject.sessionRunning, FUNCTION)
   })
-  caseTest('SR-UC-01', 'SESSION_RUNNING', 'SESSION_RUNNING is {runningField: running, subagentsField: runningSubagents, noSubagents: 0}, deeply frozen', () => {
-    assert.deepEqual(subject.SESSION_RUNNING, { ...SESSION_RUNNING })
+  // W-A (2026-11-30): SESSION_RUNNING may gain the field name 'pendingInteraction'; only these three are asserted.
+  caseTest('SR-UC-01', 'SESSION_RUNNING', 'SESSION_RUNNING has runningField running, subagentsField runningSubagents, noSubagents 0, deeply frozen', () => {
+    for (const [key, value] of Object.entries(SESSION_RUNNING)) assert.equal(subject.SESSION_RUNNING[key], value, key)
     assert.deepEqual(unfrozen(subject.SESSION_RUNNING, 'SESSION_RUNNING'), [])
   })
   caseTest('SR-UC-01', 'immutable', 'a write to SESSION_RUNNING is refused (strict mode) and changes nothing', () => {
     assert.throws(() => { subject.SESSION_RUNNING.noSubagents = 1 }, TypeError)
     assert.throws(() => { subject.SESSION_RUNNING.extra = SESSION_RUNNING.runningField }, TypeError)
-    assert.deepEqual(subject.SESSION_RUNNING, { ...SESSION_RUNNING })
+    for (const [key, value] of Object.entries(SESSION_RUNNING)) assert.equal(subject.SESSION_RUNNING[key], value, key)
   })
   caseTest('SR-UC-01', 'data only', 'session-running imports nothing', () => {
     const code = fs.readFileSync(SUBJECT.file, 'utf8').replace(DATA_ONLY.blockComment, '').replace(DATA_ONLY.lineComment, '')

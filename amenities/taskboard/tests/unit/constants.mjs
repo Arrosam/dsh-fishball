@@ -12,7 +12,8 @@
 export const STATUS = Object.freeze({ todo: 'todo', inProgress: 'in_progress', blocked: 'blocked', awaitingReview: 'awaiting_review', done: 'done', dropped: 'dropped' })
 export const STATUSES = Object.freeze(Object.values(STATUS))
 /** C §2 "Session state" / API SESSION_STATE. */
-export const SESSION_STATE = Object.freeze({ running: 'running', idle: 'idle', unknown: 'unknown' })
+/** WAIT (the user, 2026-11-30): SESSION_STATE.waiting = 'waiting'. */
+export const SESSION_STATE = Object.freeze({ running: 'running', waiting: 'waiting', idle: 'idle', unknown: 'unknown' })
 /** C §3, §3.1 / API TRANSITION_CODE. */
 export const CODE = Object.freeze({
   startViaAttach: 'START_VIA_ATTACH',
@@ -21,6 +22,8 @@ export const CODE = Object.freeze({
   stateUnknown: 'SESSION_STATE_UNKNOWN',
   notAllowed: 'STATUS_TRANSITION_NOT_ALLOWED',
   initialTodo: 'INITIAL_STATUS_MUST_BE_TODO',
+  /** WAIT W5 (2026-11-30): a manual status change while an attached session waits on the owner. */
+  waitingForOwner: 'SESSIONS_WAITING_FOR_OWNER',
 })
 
 /**

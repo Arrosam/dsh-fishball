@@ -13,6 +13,9 @@ caseTest('RL-EP-01', 'constants', 'src/constants.js exports STATUS, SESSION_STAT
   assert.deepEqual({ ...constants.STATUS }, { ...STATUS })
   assert.deepEqual({ ...constants.SESSION_STATE }, { ...SESSION_STATE })
   assert.deepEqual(sorted(Object.values(constants.TRANSITION_CODE)), sorted(Object.values(CODE)))
+  // WAIT (the user, 2026-11-30): a task blocked by a waiting session carries blockedReason waiting_for_owner.
+  assert.equal(constants.BLOCKED_REASON?.waitingForOwner, 'waiting_for_owner', 'BLOCKED_REASON.waitingForOwner')
+  assert.equal(constants.BLOCKED_REASON?.routineExpired, 'routine_expired', 'BLOCKED_REASON.routineExpired')
 })
 
 for (const from of STATUSES) {

@@ -372,7 +372,7 @@ const startsWith = ({ managed = true, manager = (k) => k, answer = {} } = {}) =>
   return { ok: true, sessionId: ROOT, managed, running: true, ...answer }
 }
 /** A scripted start that refuses with `code` before anything is created (afterManaged is never called). */
-const refusesWith = (code) => async (input, w) => { w.state.starts.push({ principalKey: input.principalKey, args: { ...input.args } }); return { ok: false, code } }
+const refusesWith = (code, message) => async (input, w) => { w.state.starts.push({ principalKey: input.principalKey, args: { ...input.args } }); return { ok: false, code, ...(message === undefined ? {} : { message }) } }
 
 test('EP: TOOL.sessionStart is watchdog_session_start; watchdog_brief\'s description points to it', () => {
   assert.equal(TOOL.sessionStart, 'watchdog_session_start')
@@ -456,6 +456,16 @@ test('DT: session_start refuses → {ok: false, code: start\'s code, message: "s
     assert.deepEqual(r, { ok: false, code, message: 'session_start refused: ' + code }, code)
     assert.equal(r.message, TEXT.startRefused(code), code)
     assert.equal(w.state.starts.length, 1, code + ': start was not called once')
+    assert.equal(w.store.get(ROOT), undefined, code + ': briefed after a refusal')
+    assert.equal(w.timers.pending.size, 0, code)
+  }
+})
+// R-ARGS (the lead, 2026-11-30): the connector's refusal message is appended: 'session_start refused: <code> (<connector message>)'.
+test('DT: session_start refuses with a message → watchdog_session_start\'s message is "session_start refused: <code> (<connector message>)"; nothing briefed', async (t) => {
+  for (const [code, message] of [['invalid-arguments', 'Invalid arguments: attachments: required array (pass [] if none)'], ['forbidden', 'fbtest relative folder']]) {
+    const w = await world(t, { manager: undefined, start: refusesWith(code, message) })
+    const r = await startCall(w, { scope: 'tests' })
+    assert.deepEqual(r, { ok: false, code, message: 'session_start refused: ' + code + ' (' + message + ')' }, code)
     assert.equal(w.store.get(ROOT), undefined, code + ': briefed after a refusal')
     assert.equal(w.timers.pending.size, 0, code)
   }

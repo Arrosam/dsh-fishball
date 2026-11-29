@@ -49,9 +49,12 @@ export async function runSetups(agent) {
  * contract, not imported from fishball-shared, so the fake does not share the subject's rule.
  */
 const inProgress = (s) => s[SUMMARY.running] === true || (Number.isInteger(s[SUMMARY.subagents]) && s[SUMMARY.subagents] > 0)
+/** W-B (2026-11-30): waiting sessions (pendingInteraction true) are listed too, state 'waiting', which beats running. */
+const waiting = (s) => s[SUMMARY.pending] === true
+const listedState = (s) => (waiting(s) ? SUMMARY.state.waiting : SUMMARY.state.running)
 function targetView(t) {
   const connected = t.state === FAKE_CORE.targetState.connected
-  const running = (state.sessions[t.targetId] ?? []).filter(inProgress).map((s) => ({ sessionId: s.sessionId, title: s.title }))
+  const running = (state.sessions[t.targetId] ?? []).filter((s) => waiting(s) || inProgress(s)).map((s) => ({ sessionId: s.sessionId, title: s.title, state: listedState(s) }))
   return { targetId: t.targetId, endpointEpoch: t.endpointEpoch, serverName: t.name, name: t.name, kind: 'remote', state: t.state, runningSessions: connected ? running : null }
 }
 export const targetsSnapshot = () => ({ version: FAKE_CORE.targetsVersion, targets: state.targets.map(targetView) })

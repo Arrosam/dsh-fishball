@@ -209,6 +209,8 @@ export const SEAM = Object.freeze({
     kind: Object.freeze({ parent: 'parent', remote: 'remote' }),
     identity: Object.freeze({ pending: 'pending', live: 'live', unsupported: 'unsupported', stale: 'stale' }),
     placeholder: Object.freeze({ unnamed: 'name-unavailable', unset: 'not-set' }),
+    /** W-B (the lead's relay, 2026-11-30): a listed managed session's state (TargetView.runningSessions[].state). */
+    sessionState: Object.freeze({ running: 'running', waiting: 'waiting' }),
     route: Object.freeze({
       list: ROUTE_BASE,
       read: 'GET',

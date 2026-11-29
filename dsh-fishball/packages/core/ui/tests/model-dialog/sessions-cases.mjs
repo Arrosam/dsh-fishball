@@ -31,6 +31,8 @@ const WORDS = Object.freeze({
   untitled: Object.freeze({ en: 'Untitled session', zh: '未命名会话' }),
 })
 const running = (n) => Array.from({ length: n }, (_x, i) => ({ sessionId: SESSION.idPrefix + i, title: SESSION.titlePrefix + i }))
+/** W-B (2026-11-30): the frame gives each session a state; an entry without one reads 'running'. */
+const withState = (list, state = 'running') => list.map((s) => ({ ...s, state }))
 const frameOf = async (targets, lang = FRAME.langs[0]) => (await viewModule()).targetsView(snapshotOf(targets), lang, zone)
 
 export function registerSessionsCases() {
@@ -41,7 +43,7 @@ export function registerSessionsCases() {
     t('SES-VIEW-BVA-01', `${n} sessions`, `${n} running session(s) → sessions has ${n} entries {sessionId, title} in core's order`, async () => {
       const list = running(n)
       const [v] = plain((await frameOf([targetView(0, { runningSessions: list })])).targets)
-      assert.deepEqual(v.sessions, list)
+      assert.deepEqual(v.sessions, withState(list))
     })
   }
   for (const [label, value] of [['null', null], ['absent', undefined], ['not an array', SESSION.badValue]]) {
@@ -60,7 +62,7 @@ export function registerSessionsCases() {
   for (const lang of FRAME.langs) {
     t('SES-VIEW-EP-03', `untitled ${lang}`, `(${lang}) an empty title reads ${JSON.stringify(WORDS.untitled[lang])}; words.sessions is ${JSON.stringify(WORDS.heading[lang])}`, async () => {
       const frame = await frameOf([targetView(0, { runningSessions: [{ sessionId: SESSION.plainId, title: '' }] })], lang)
-      assert.deepEqual(plain(frame.targets[0].sessions), [{ sessionId: SESSION.plainId, title: WORDS.untitled[lang] }])
+      assert.deepEqual(plain(frame.targets[0].sessions), [{ sessionId: SESSION.plainId, title: WORDS.untitled[lang], state: 'running' }])
       assert.equal(frame.words.sessions, WORDS.heading[lang])
     })
   }

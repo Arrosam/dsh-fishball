@@ -23,7 +23,7 @@ export function refused(out, code, { taskId, from, to } = {}) {
   if (taskId !== undefined) assert.equal(out.taskId, taskId)
   if (from !== undefined) assert.equal(out.from, from)
   if (to !== undefined) assert.equal(out.to, to)
-  if ([CODE.startViaAttach, CODE.inProgressViaRunning, CODE.stillRunning, CODE.stateUnknown, CODE.notAllowed].includes(code)) {
+  if ([CODE.startViaAttach, CODE.inProgressViaRunning, CODE.stillRunning, CODE.stateUnknown, CODE.notAllowed, CODE.waitingForOwner].includes(code)) {
     assert.ok(Array.isArray(out.allowed), 'allowed: ' + json(out))
     assert.equal(typeof out.hint, 'string', 'hint: ' + json(out))
   }
@@ -33,22 +33,27 @@ export function refused(out, code, { taskId, from, to } = {}) {
  * One sessions_list summary: `running`, and `runningSubagents` only when given (undefined = a
  * connector without the field, as every row before RUN).
  */
-function summaryOf(base, running, runningSubagents) {
-  const { [SUMMARY.subagents]: _dropped, ...rest } = base
-  return { ...rest, [SUMMARY.running]: running, ...(runningSubagents === undefined ? {} : { [SUMMARY.subagents]: runningSubagents }) }
+function summaryOf(base, running, runningSubagents, pendingInteraction) {
+  const { [SUMMARY.subagents]: _dropped, [SUMMARY.pending]: _pending, ...rest } = base
+  return {
+    ...rest, [SUMMARY.running]: running,
+    ...(runningSubagents === undefined ? {} : { [SUMMARY.subagents]: runningSubagents }),
+    // WAIT (2026-11-30): pendingInteraction only when given (undefined = a connector without the field).
+    ...(pendingInteraction === undefined ? {} : { [SUMMARY.pending]: pendingInteraction }),
+  }
 }
 /** A managed remote session on target a (test data), listed by the fake connector. */
-export async function worker(tb, { running = false, runningSubagents, target = TARGET.a, title = FIXTURE.remoteTitle } = {}) {
+export async function worker(tb, { running = false, runningSubagents, pendingInteraction, target = TARGET.a, title = FIXTURE.remoteTitle } = {}) {
   const sessionId = FIXTURE.remoteSession()
   const others = (tb.listed ??= new Map()).get(target.targetId) ?? []
-  const listed = [...others, summaryOf({ sessionId, title }, running, runningSubagents)]
+  const listed = [...others, summaryOf({ sessionId, title }, running, runningSubagents, pendingInteraction)]
   tb.listed.set(target.targetId, listed)
   await tb.sessions(target, listed)
   return sessionId
 }
-/** Sets one listed session's running flag and runningSubagents (undefined: no field), or removes it (`gone`). */
-export async function setWorker(tb, sessionId, { running, runningSubagents, gone = false, target = TARGET.a } = {}) {
-  const listed = (tb.listed.get(target.targetId) ?? []).filter((s) => !(gone && s.sessionId === sessionId)).map((s) => (s.sessionId === sessionId ? summaryOf(s, running, runningSubagents) : s))
+/** Sets one listed session's running flag, runningSubagents and pendingInteraction (undefined: no field), or removes it (`gone`). */
+export async function setWorker(tb, sessionId, { running, runningSubagents, pendingInteraction, gone = false, target = TARGET.a } = {}) {
+  const listed = (tb.listed.get(target.targetId) ?? []).filter((s) => !(gone && s.sessionId === sessionId)).map((s) => (s.sessionId === sessionId ? summaryOf(s, running, runningSubagents, pendingInteraction) : s))
   tb.listed.set(target.targetId, listed)
   await tb.sessions(target, listed)
 }

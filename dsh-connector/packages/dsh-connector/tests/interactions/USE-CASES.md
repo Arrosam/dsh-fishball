@@ -113,7 +113,9 @@ and the first message are unchanged. E1 schema violation or empty folder → `in
 invisible/empty title or too many attachments → `limit-exceeded`; missing folder → `unknown-session`;
 relative folder → `forbidden`; unknown model → `invalid-decision`; nothing created, afterManaged never
 called. `startInput` deep-equals K1 session_start's inputSchema and is frozen; the core session_start
-answers as before. Rows: SRV-START-01…06 (start-cases.mjs).
+answers as before. Rows: SRV-START-01…07 (start-cases.mjs). SRV-START-07 (R-ARGS, 2026-11-30): bad arguments are refused
+{ok: false, code: invalid-arguments, message} and the message names each field (required <type>, expected <type>,
+not a declared argument), never echoing a value.
 
 ## Derived cases
 

@@ -31,8 +31,10 @@ import { linkScope, scriptedLink } from './running-sessions-link.mjs'
 const SCRIPTED = path.join(import.meta.dirname, 'running-sessions-link.mjs')
 export const coreFile = (...parts) => path.join(C.coreDir, 'src', ...parts)
 const E = MCP.eventTypes
-const TRIGGERS = Object.freeze([E.state, E.turnFinished, E.handover, E.takeback, E.retirement])
-const OTHERS = Object.freeze([E.message, E.permission, E.question, E.planReview, E.settlement, E.ask, E.notice, 'contributed:fbtest-x'])
+// W-B (the lead, 2026-11-30): a wait starts with a question / plan-review / permission offer and ends with a settlement,
+// so those events refresh the list too.
+const TRIGGERS = Object.freeze([E.state, E.turnFinished, E.handover, E.takeback, E.retirement, E.question, E.planReview, E.permission, E.settlement])
+const OTHERS = Object.freeze([E.message, E.ask, E.notice, 'contributed:fbtest-x'])
 const LIMIT = 100
 export const ROW_MS = 5000
 export const settle = async () => { for (let i = 0; i < 5; i++) await tick() }
@@ -117,7 +119,8 @@ export function registerRunningSessionsCases() {
   })
   // WAKE-REDUCE (dsh-connector 44a414c): the connector no longer sends `state`, so Fishball's own
   // answered session calls are what tell core a session may have started running.
-  for (const tool of [MCP.tools.sessionStart, MCP.tools.sessionMessage, MCP.tools.sessionRedirect, MCP.tools.sessionStop, MCP.tools.sessionRelease]) {
+  // W-B (2026-11-30): Fishball's own answers that can end a wait (question_answer, approval_answer) read again too.
+  for (const tool of [MCP.tools.sessionStart, MCP.tools.sessionMessage, MCP.tools.sessionRedirect, MCP.tools.sessionStop, MCP.tools.sessionRelease, MCP.tools.questionAnswer, MCP.tools.approvalAnswer]) {
     row(`EP an answered ${tool} call reads again`, async () => {
       const { s, read } = await unit()
       s.connect(); s.answer(0, listed()); await settle()
@@ -128,7 +131,7 @@ export function registerRunningSessionsCases() {
   row('EP an answered call of any other tool reads nothing', async () => {
     const { s, read } = await unit()
     s.connect(); s.answer(0, listed()); await settle()
-    for (const tool of [MCP.tools.sessionsList, MCP.tools.sessionRead, MCP.tools.approvalAnswer, MCP.tools.inboxPoll, 'fbtest-x.tool']) read.called(tool)
+    for (const tool of [MCP.tools.sessionsList, MCP.tools.sessionRead, MCP.tools.inboxPoll, 'fbtest-x.tool']) read.called(tool)
     assert.equal(s.calls.length, 1)
   })
   row('EP an answered session call while not connected, or after dispose, reads nothing', async () => {
@@ -170,7 +173,8 @@ export function registerRunningSessionsCases() {
     s.answer(0, listed(session('r1', true, '<b>x</b>'), session('idle', false), session('r2', true, ''), { sessionId: 'odd', running: 'yes' }, { running: true }, null, { ...session('r3', true), title: 7 }))
     await settle()
     assert.deepEqual(JSON.parse(JSON.stringify(read.list())), [
-      { sessionId: 'r1', title: '<b>x</b>' }, { sessionId: 'r2', title: '' }, { sessionId: 'r3', title: '' },
+      // W-B (2026-11-30): each entry carries state (SEAM_TARGETS.sessionState.running here).
+      { sessionId: 'r1', title: '<b>x</b>', state: 'running' }, { sessionId: 'r2', title: '', state: 'running' }, { sessionId: 'r3', title: '', state: 'running' },
     ])
   })
   row('ST a session that stops leaves the list; onChange only on a change', async () => {
@@ -251,7 +255,7 @@ export function registerRunningSessionsCases() {
       const before = w.emitted.length
       w.link.answer(0, listed(session('a', true, 'Fix the login'), session('b', false)))
       await settle()
-      assert.deepEqual(JSON.parse(JSON.stringify(w.view().runningSessions)), [{ sessionId: 'a', title: 'Fix the login' }])
+      assert.deepEqual(JSON.parse(JSON.stringify(w.view().runningSessions)), [{ sessionId: 'a', title: 'Fix the login', state: 'running' }])
       assert.ok(w.emitted.length > before, 'no snapshot emitted for the change')
       const count = w.emitted.length
       w.link.page(E.state); w.link.answer(1, listed(session('a', true, 'Fix the login'))); await settle()

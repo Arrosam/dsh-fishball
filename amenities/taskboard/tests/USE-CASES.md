@@ -162,6 +162,35 @@ word "back".
 | TBV-BVA-02 | BVA | 2 | tab 360 / 320 px with a long task title: the detail's back button = the gear's box (±1 px), in the corner | U3, U4 |
 | TBV-DT-01 | DT | 4 | light / dark × :hover / :focus-visible forced by CDP: the gear's computed colour or background differs from its colour at rest | U7; C §4 158 |
 
+## Waiting for the owner (rules-waiting.test.mjs, waiting.test.mjs)
+
+Source: **WAIT** = the user's decisions of 2026-11-30 relayed by the lead (W1–W9): `pendingInteraction: true` in a
+session's `sessions_list` summary makes it `waiting` (never running at once); a waiting attached session forces its
+task to `blocked` / `waiting_for_owner` from any status, beating running; the wait's end returns the task to
+`in_progress` whoever set blocked; unknown holds the block; no wake while waiting; manual changes refused
+`SESSIONS_WAITING_FOR_OWNER` (allowed [], hint, sessions); board lock; wake state `waiting-for-owner`; expiry deferred
+while waiting. The fake core lists waiting sessions with state `waiting` (system/fake-core.mjs).
+
+| Id | Technique | Cases | Rows | Source |
+|---|---|---|---|---|
+| RW-DT-01 | DT | 180 | transitionRefusal from (6) × to (6) × mixes with a waiting session (waiting, idle+waiting, running+waiting, unknown+waiting, waiting+waiting): in_progress keeps START_VIA_ATTACH / IN_PROGRESS_VIA_RUNNING_SESSION, every other change SESSIONS_WAITING_FOR_OWNER with allowed [], a hint, sessions = the waiting ones; a no-op allowed | W5 |
+| RW-DT-02 / -03 | DT | 30 + 30 | allowedTargets [] and forcedInProgress false while one waits | W5, W6 |
+| RW-EP-01 / -02 | EP | 10 + 2 | todo / in_progress with a waiting session not eligible; contrast idle eligible | W4 |
+| RW-ST-01 | ST | 1 | waiting → refused (also over running) → idle → the table again; running → SESSIONS_STILL_RUNNING | W5 |
+| RL-EP-01 | EP | (amended) | BLOCKED_REASON {routineExpired, waitingForOwner}; SESSION_STATE.waiting; TRANSITION_CODE gains waitingForOwner | WAIT |
+| TBW8-DT-01 | DT | 7 | each of the 6 statuses → blocked waiting_for_owner, session waiting, version up and "<from> → blocked" logged; a summary also running with subagents is still waiting | W1, W9 |
+| TBW8-DT-02 | DT | 1 | one waiting + one running → blocked | W1 |
+| TBW8-EP-01 | EP | 3 | pendingInteraction "true" / 1 / null: no wait | WAIT |
+| TBW8-ST-01 | ST | 4 | the wait ends (answered, stopped, detached, released), nothing running → in_progress, blockedReason gone, version up, "blocked → in_progress", one wake with one in_progress entry | W2, W9 |
+| TBW8-ST-02 / -03 / -04 | ST | 1 + 1 + 2 | ends running → in_progress, no wake; two waiting: one answered still blocked; blocked or done by hand then waiting → in_progress at the end | W2 |
+| TBW8-ST-05 | ST | 2 | unknown (target failed) after the wait, or a second session unknown: stays blocked until known | W3 |
+| TBW8-EP-02 | EP | 2 | no wake at stops while waiting; attaching a waiting session to todo never wakes | W4 |
+| TBW8-DT-03 / -04 | DT | 8 | update → todo / awaiting_review / done / dropped refused (shape, nothing changed); in_progress keeps its codes; precedence over running; a title-only update allowed; owner save 409 with taskId | W5 |
+| TBW8-EP-03 | EP | 1 | board view: allowed [] and lock {code, hint} while waiting; gone after | W5 |
+| TBW8-ST-06 | ST | 1 | repeated evaluations: same version, one "in_progress → blocked", no "blocked → in_progress" | W6 |
+| TBW8-EP-04 / -05 | EP | 2 + 2 | wake waiting-for-owner (read and board), session state waiting, unassigned waiting; routine-expired shows expired; waiting_for_owner is not expired | W7 |
+| TBW8-ST-07 | ST | 2 | expiry during a wait deferred (no notice); answered → blocked routine_expired, one expiry notice, no wake; answered running → in_progress, then stopped → expired | W8 |
+
 ## Not covered here
 
 The Task board tab (browser half, C §4) beyond its header corner (the board list, edit, routines, sessions) and the

@@ -59,7 +59,8 @@ function summary(running, runningSubagents, id = SUB.id) {
   if (runningSubagents !== MISSING) s.runningSubagents = runningSubagents
   return s
 }
-const KEPT = Object.freeze([{ sessionId: SUB.id, title: SUB.title }])
+// W-B (2026-11-30): each entry is {sessionId, title, state}; a session kept by its subagents is running.
+const KEPT = Object.freeze([{ sessionId: SUB.id, title: SUB.title, state: 'running' }])
 const plain = (list) => JSON.parse(JSON.stringify(list))
 
 /** One unit read answered with `sessions`; returns the kept list. */
@@ -94,10 +95,10 @@ export function registerRunningSessionsSubagentsCases() {
       assert.deepEqual(plain(list), kept ? KEPT : [])
     })
   }
-  row('DT kept entries are exactly {sessionId, title}: runningSubagents does not leak', async () => {
+  row('DT kept entries are exactly {sessionId, title, state}: runningSubagents does not leak', async () => {
     const list = await readOnce(summary(false, SUB.many, 'a'), summary(true, SUB.one, 'b'), summary(true, MISSING, 'c'))
     assert.deepEqual(list.map((x) => x.sessionId), ['a', 'b', 'c'])
-    for (const entry of list) assert.deepEqual(Object.keys(entry).sort(), ['sessionId', 'title'], JSON.stringify(entry))
+    for (const entry of list) assert.deepEqual(Object.keys(entry).sort(), ['sessionId', 'state', 'title'], JSON.stringify(entry))
   })
   row('DT a mixed answer keeps the rule per session, in answer order', async () => {
     const list = await readOnce(

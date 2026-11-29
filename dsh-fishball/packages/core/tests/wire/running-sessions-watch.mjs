@@ -111,7 +111,7 @@ export function registerRunningSessionsWatchCases() {
     assert.deepEqual(s.calls.at(-1).args, { limit: 100 })
     const changed = changes.n
     await answerLast(s, listed(session('a', true, 'Started alone'), session('idle', false)))
-    assert.deepEqual(JSON.parse(JSON.stringify(read.list())), [{ sessionId: 'a', title: 'Started alone' }])
+    assert.deepEqual(JSON.parse(JSON.stringify(read.list())), [{ sessionId: 'a', title: 'Started alone', state: 'running' }])
     assert.equal(changes.n, changed + 1, 'the new session did not fire onChange')
     clock.tick()
     await answerLast(s, listed(session('a', false)))
@@ -350,7 +350,7 @@ export function registerRunningSessionsWatchCases() {
       assert.deepEqual([a.calls.length, b.calls.length], [3, 3], 'not one read per target at the interval')
       const count = world.emitted.length
       a.answer(2, listed(session('x', true, 'By itself'))); b.answer(2, listed()); await settle()
-      assert.deepEqual(JSON.parse(JSON.stringify(world.view().runningSessions)), [{ sessionId: 'x', title: 'By itself' }])
+      assert.deepEqual(JSON.parse(JSON.stringify(world.view().runningSessions)), [{ sessionId: 'x', title: 'By itself', state: 'running' }])
       assert.ok(world.emitted.length > count, 'no snapshot for the new session')
       b.drop()
       t.mock.timers.tick(W.intervalMs)
