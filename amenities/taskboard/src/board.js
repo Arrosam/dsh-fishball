@@ -236,7 +236,7 @@ export function saveBoard(doc, body, at, sessionsOf) {
   if (body.baseRevision !== doc.revision) refuse(CODE.stale)
   const tasks = savedItems(body.tasks, doc.tasks, TASK_LIST).map(({ item, old, values, path }) => {
     if (!old) return { id: item.id, parentId: values.parentId, title: values.title, note: values.note,
-      status: initialStatus(values.status, path + '.status', undefined), progress: values.progress, version: LIMITS.firstVersion, createdAt: at, updatedAt: at }
+      status: initialStatus(values.status, path + '.status', item.id), progress: values.progress, version: LIMITS.firstVersion, createdAt: at, updatedAt: at }
     if (values.status !== old.status) {
       const refused = transitionRefusal({ task: old, to: values.status, sessions: sessionsOf(old.id) })
       if (refused) throw transitionError(refused)

@@ -16,18 +16,11 @@
  */
 import { ACTIVITY, LIMITS, LOG, SCHEDULE, NAMESPACE } from './constants.js'
 import { isEligible, wakeEntry, wakeNotice, expiryNotice } from './wake.js'
-import { gateOpensAt, repeatOpensAt, usedOn } from './routine.js'
+import { routineOpensAt, usedOn } from './routine.js'
 import { expireRoutines, forceRunning, sessionsOf, withActivity } from './tasks.js'
 
 const noticeKey = (noticeId) => SCHEDULE.notifyKeyPrefix + noticeId
-/** The kinds of reserved notice; the id prefix keeps a wake and an expiry apart in core's dedupe keys. */
-const NOTICE = Object.freeze({ wake: 'wake:', expiry: 'expiry:' })
-
-/** The earliest instant this task's routine lets it wake, given its episode. */
-export function routineOpensAt(routine, wake, now, timeZone) {
-  const issuedSince = wake.issued.some((at) => at >= wake.eligibleSince)
-  return issuedSince ? repeatOpensAt(routine, wake.issued, now, timeZone) : gateOpensAt(routine, wake.issued, now, timeZone)
-}
+const NOTICE = SCHEDULE.notice
 
 /**
  * Plan one evaluation over the document (pure). `stopKey`: the Fishball stop being evaluated, or
@@ -43,8 +36,12 @@ export function plan(doc, { now, stopKey: given, deliverable, stateOf, timeZone,
   const expiries = expired.notices
   let next = forceRunning(expired.doc, stateOf, { at: now, newId }).doc
   const entries = []
+  const members = []
   let nextAt
   const wakes = { ...next.wakes }
+  // A task with an unresolved reserved wake gets no second one: the first is delivered (or
+  // reconciled) before another is debited (proposal "a pending reservation blocks all competing attempts").
+  const reserved = new Set(next.outbox.flatMap((item) => item.taskIds ?? []))
   for (const task of next.tasks) {
     const sessions = sessionsOf(next, task.id, stateOf)
     const routine = next.routines[task.id]
@@ -55,11 +52,12 @@ export function plan(doc, { now, stopKey: given, deliverable, stateOf, timeZone,
     }
     const wake = before.eligibleSince === undefined ? { ...before, eligibleSince: now } : before
     let due
+    if (reserved.has(task.id)) { wakes[task.id] = wake; continue }
     if (routine === undefined) {
       const issuedSince = wake.issued.some((at) => at >= wake.eligibleSince)
       due = !issuedSince || (stopKey !== undefined && wake.stopKey !== stopKey)
     } else {
-      const opens = routineOpensAt(routine, wake, now, timeZone)
+      const opens = routineOpensAt(routine, wake, now, timeZone).at
       due = now >= opens
       // Only a future opening arms the timer: one already open waits for Fishball's next idle edge,
       // which evaluates again, so a busy Fishball never spins the timer.
@@ -70,8 +68,10 @@ export function plan(doc, { now, stopKey: given, deliverable, stateOf, timeZone,
     wakes[task.id] = { ...wake, issued, ...(stopKey === undefined ? {} : { stopKey }) }
     const usage = routine?.maxWakesPerDay ? { used: usedOn(issued, now, timeZone), limit: routine.maxWakesPerDay } : undefined
     entries.push(wakeEntry({ task, sessions, usage }))
-    next = withActivity(next, task.id, ACTIVITY.wake, String(entries.length), now)
+    members.push(task.id)
   }
+  const wakeId = entries.length > 0 ? newId(NOTICE.wake) : undefined
+  for (const taskId of members) next = withActivity(next, taskId, ACTIVITY.wake, wakeId, now)
   for (const routine of Object.values(next.routines)) {
     if (routine.expiresAt !== null && routine.expiresAt > now) nextAt = Math.min(nextAt ?? routine.expiresAt, routine.expiresAt)
   }
@@ -79,8 +79,8 @@ export function plan(doc, { now, stopKey: given, deliverable, stateOf, timeZone,
   next = { ...next, wakes, heldStop, ...(stopKey === undefined ? {} : { stops: stopKey }) }
   const outbox = [
     ...next.outbox,
-    ...(expiries.length > 0 ? [{ noticeId: newId(NOTICE.expiry), text: expiryNotice(expiries), wake: true }] : []),
-    ...(entries.length > 0 ? [{ noticeId: newId(NOTICE.wake), text: wakeNotice(entries), wake: true }] : []),
+    ...(expiries.length > 0 ? [{ noticeId: newId(NOTICE.expiry), taskIds: [], text: expiryNotice(expiries), wake: true }] : []),
+    ...(entries.length > 0 ? [{ noticeId: wakeId, taskIds: members, text: wakeNotice(entries), wake: true }] : []),
   ]
   return { doc: outbox.length === next.outbox.length ? next : { ...next, outbox }, expiries, nextAt }
 }
@@ -94,6 +94,10 @@ export function plan(doc, { now, stopKey: given, deliverable, stateOf, timeZone,
 export function createScheduler({ store, stateOf, deliverable, notify, timeZone, now, newId, logger }) {
   let timer
   let tail = Promise.resolve()
+  const stillEligible = (doc, taskId) => {
+    const task = doc.tasks.find((item) => item.id === taskId)
+    return task !== undefined && isEligible({ task, sessions: sessionsOf(doc, taskId, stateOf), routine: doc.routines[taskId], now: now() })
+  }
   let disposed = false
 
   const arm = (nextAt) => {
@@ -105,16 +109,28 @@ export function createScheduler({ store, stateOf, deliverable, notify, timeZone,
     timer.unref?.()
   }
 
-  /** Send what the outbox holds while Fishball may be told; an accepted item leaves the outbox. */
+  /**
+   * Send what the outbox holds; an accepted item leaves it. A wake waits until Fishball may be told
+   * (a held report, `wake: false`, is admitted by core at Fishball's next turn and may go now). One
+   * failed item does not hold back the others; it stays reserved and is retried under the same
+   * dedupe key, which core deduplicates, so the debit is kept and never charged twice.
+   */
   async function flush() {
-    if (!deliverable(store.read())) return
+    const open = deliverable(store.read())
     for (const item of store.read().outbox) {
+      if (item.wake && !open) continue
+      // A wake whose tasks were all handled meanwhile (done, attached session running, …) is
+      // obsolete: retired unsent, its debit kept (proposal: "if Fishball handles the task first,
+      // suppress the obsolete entry"; "stale means retire it, not a second debit").
+      if (item.taskIds?.length > 0 && !item.taskIds.some((taskId) => stillEligible(store.read(), taskId))) {
+        await store.change((doc) => ({ doc: { ...doc, outbox: doc.outbox.filter((entry) => entry.noticeId !== item.noticeId) } }))
+        continue
+      }
       try {
         await notify({ pluginId: NAMESPACE, dedupeKey: noticeKey(item.noticeId), text: item.text, wake: item.wake })
       } catch (error) {
-        // Unknown or refused: the reserved item stays; the next evaluation retries it under the same key.
         logger.warn(LOG.notifyFailed, error?.code ?? error?.name)
-        return
+        continue
       }
       await store.change((doc) => ({ doc: { ...doc, outbox: doc.outbox.filter((entry) => entry.noticeId !== item.noticeId) } }))
     }
@@ -137,6 +153,7 @@ export function createScheduler({ store, stateOf, deliverable, notify, timeZone,
 
   return Object.freeze({
     evaluate,
+    flush: () => { tail = tail.then(flush).catch(() => {}); return tail },
     dispose() { disposed = true; arm(undefined) },
   })
 }

@@ -2,24 +2,24 @@
  * Returns of attached sessions (contract §5 "Returns", §7; proposal "No competing return wake" and
  * "Auto-update: a narrow reader"):
  * - `intercept`: a turn-finished of a session attached to a task is the board's, so core does not
- *   wake Fishball for it; its report becomes the binding's `lastReport` and one held notice
- *   (admitted at Fishball's next turn, never a wake). Unattached sessions keep core's handling.
+ *   wake Fishball for it; its report becomes the binding's `lastReport` and one held notice in the
+ *   board's outbox (admitted at Fishball's next turn, never a wake). Unattached sessions keep core's handling.
  * - `observe`: the scoped auto-update. Only the tasks bound at the return, only todo/in_progress,
  *   only a completed, non-truncated, current work turn, only with an owner-picked model. The only
  *   accepted answer is progress and noteAppend for those tasks; a status rejects it whole.
  * Both then mark the session idle and ask the scheduler to evaluate.
  */
 import { createHash } from 'node:crypto'
-import { ACTIONABLE_STATUSES, ACTIVITY, HOST, LIMITS, LOG, NAMESPACE } from './constants.js'
+import { ACTIONABLE_STATUSES, ACTIVITY, HOST, LIMITS, LOG, NAMESPACE, SCHEDULE } from './constants.js'
 import { ANSWER, WHY } from './updater-constants.js'
 import { codePoints, isRecord, revisedTask } from './board.js'
-import { activeBindings, withActivity } from './tasks.js'
+import { activeBindings, isActive, newEpisode, withActivity } from './tasks.js'
 
 const KEY = Object.freeze({ algorithm: 'sha256', encoding: 'hex' })
 const receiptOf = (event) => createHash(KEY.algorithm).update(JSON.stringify([event.source?.targetId, event.source?.endpointEpoch, event.eventId])).digest(KEY.encoding)
 const clip = (text, max) => [...text].slice(0, max).join('')
 const TEXT = Object.freeze({
-  report: (binding, outcome, text) => `Task board: session ${binding.sessionId} (attached to ${binding.taskId}) returned (${outcome}). Its report, quoted data: ${JSON.stringify(text)}`,
+  report: (sessionId, taskIds, outcome, text) => `Task board: session ${sessionId} (attached to ${taskIds.join(', ')}) returned (${outcome}). Its report, quoted data: ${JSON.stringify(text)}`,
 })
 
 /** The bindings of the event's session that were active at the return. */
@@ -61,7 +61,12 @@ function patched(task, row, at) {
 export function createReturns({ store, sessions, scheduler, model, instance, now, logger }) {
   const log = (doc, taskIds, kind, text, at) => taskIds.reduce((next, taskId) => withActivity(next, taskId, kind, text, at), doc)
 
-  /** Record the return on its bindings; a duplicate (same receipt) records nothing. */
+  /**
+   * Record the return on its bindings, with its held report notice in the outbox, in the same commit
+   * as the receipt: a restart that re-offers the event finds the receipt and the notice together
+   * (the scheduler's flush delivers it, `wake: false`). The return is an edge for every bound task.
+   * A duplicate (same receipt) records nothing.
+   */
   async function record(event) {
     const receipt = receiptOf(event)
     const report = reportOf(event)
@@ -71,21 +76,16 @@ export function createReturns({ store, sessions, scheduler, model, instance, now
       const at = now()
       const lastReport = { at, outcome: report.outcome, text: clip(report.text, LIMITS.reportChars), truncated: report.truncated || codePoints(report.text) > LIMITS.reportChars }
       const ids = new Set(bindings.map((binding) => binding.bindingId))
-      let next = { ...doc, receipts: [...doc.receipts, receipt].slice(-LIMITS.receipts), bindings: doc.bindings.map((binding) => ids.has(binding.bindingId) ? { ...binding, lastReport } : binding) }
-      next = log(next, bindings.map((binding) => binding.taskId), ACTIVITY.return, lastReport.text, at)
+      const taskIds = [...new Set(bindings.map((binding) => binding.taskId))]
+      const notice = { noticeId: SCHEDULE.notice.report + receipt, taskIds: [], text: TEXT.report(event.payload.sessionId, taskIds, report.outcome, lastReport.text), wake: false }
+      let next = {
+        ...doc, receipts: [...doc.receipts, receipt].slice(-LIMITS.receipts), outbox: [...doc.outbox, notice],
+        bindings: doc.bindings.map((binding) => ids.has(binding.bindingId) ? { ...binding, lastReport } : binding),
+      }
+      next = newEpisode(log(next, taskIds, ACTIVITY.return, lastReport.text, at), taskIds)
       return { doc: next, bindings }
     })
     return result.bindings
-  }
-
-  /** The report as one held notice (no wake): Fishball reads it with its next turn. */
-  async function holdReport(event, bindings) {
-    const manager = instance()?.manager
-    if (typeof manager?.notify !== 'function' || bindings.length === 0) return
-    const report = reportOf(event)
-    try {
-      await manager.notify({ pluginId: NAMESPACE, dedupeKey: NAMESPACE + ':return:' + receiptOf(event), text: TEXT.report(bindings[0], report.outcome, clip(report.text, LIMITS.reportChars)), wake: false })
-    } catch (error) { logger.warn(LOG.notifyFailed, error?.code ?? error?.name) }
   }
 
   /** The scoped auto-update for the tasks bound at this return; never a status. */
@@ -106,8 +106,10 @@ export function createReturns({ store, sessions, scheduler, model, instance, now
       if (rows.length === 0) return skip(WHY.noChange)
       await store.change((current) => {
         const at = now()
-        // Applied only while each binding is still active and its task still actionable.
-        const live = new Set(boundAt(current, event).map((binding) => binding.taskId))
+        // Applied only while the very bindings captured at the return are still active (a detach and
+        // re-attach during the call is a new binding) and their task is still actionable.
+        const captured = new Set(bindings.map((binding) => binding.bindingId))
+        const live = new Set(current.bindings.filter((binding) => captured.has(binding.bindingId) && isActive(binding)).map((binding) => binding.taskId))
         let next = current
         for (const row of rows) {
           const index = next.tasks.findIndex((task) => task.id === row.taskId)
@@ -130,9 +132,8 @@ export function createReturns({ store, sessions, scheduler, model, instance, now
     registration: Object.freeze({ pluginId: NAMESPACE, types: Object.freeze([HOST.turnFinished]), filter }),
     async intercept(event, ctl) {
       if (!await ctl.accept()) return
-      const bindings = await record(event)
+      await record(event)
       sessions.stopped(event.source.targetId, event.source.endpointEpoch, event.payload.sessionId)
-      await holdReport(event, bindings)
       void scheduler.evaluate()
     },
     /** The observer runs for every trusted return; only attached ones are updated. */

@@ -12,9 +12,10 @@
  * Reads happen on demand (attach, a Fishball stop, a return) and on a bounded poll only while some
  * binding is active; no per-task pollers, no transcript reads.
  */
-import { HOST, LOG, NAMESPACE, SESSION_STATE } from './constants.js'
+import { HOST, LOG, NAMESPACE, SESSION_STATE, TEXT } from './constants.js'
+import { sessionKey as keyOf } from './tasks.js'
 
-export const sessionKey = (targetId, endpointEpoch, sessionId) => JSON.stringify([targetId, endpointEpoch, sessionId])
+const sessionKey = (targetId, endpointEpoch, sessionId) => keyOf({ targetId, endpointEpoch, sessionId })
 
 /**
  * @param {object} deps
@@ -27,6 +28,8 @@ export const sessionKey = (targetId, endpointEpoch, sessionId) => JSON.stringify
 export function createSessions({ instance, onGone, onChange, logger }) {
   /** key → {state, title} of the last read; a missing key is unknown. */
   const seen = new Map()
+  /** The epochs (`targetId|epoch`) whose last successful read was a complete list. */
+  const completeEpochs = new Set()
   /** `targetId|epoch` → the read in flight (one per epoch; a trigger meanwhile asks for one more). */
   const reads = new Map()
 
@@ -37,7 +40,8 @@ export function createSessions({ instance, onGone, onChange, logger }) {
     return target?.endpointEpoch === endpointEpoch && target.state === HOST.targetConnected
   }
 
-  function adopt(targetId, endpointEpoch, sessions) {
+  /** Take one answer; `complete`: it listed every managed session, so an absent one is gone. */
+  function adopt(targetId, endpointEpoch, sessions, complete) {
     let changed = false
     const listed = new Set()
     for (const session of sessions) {
@@ -48,7 +52,7 @@ export function createSessions({ instance, onGone, onChange, logger }) {
       const before = seen.get(key)
       if (before?.state !== next.state || before?.title !== next.title) { seen.set(key, next); changed = true }
     }
-    for (const key of [...seen.keys()]) {
+    for (const key of complete ? [...seen.keys()] : []) {
       const [target, epoch, sessionId] = JSON.parse(key)
       if (target === targetId && epoch === endpointEpoch && !listed.has(sessionId)) { seen.delete(key); changed = true }
     }
@@ -65,16 +69,19 @@ export function createSessions({ instance, onGone, onChange, logger }) {
         .call(HOST.sessionsList, { [HOST.listLimitArgument]: HOST.listLimit })
     } catch (error) { logger.warn(LOG.inventoryFailed, targetId, error?.code ?? error?.name); return false }
     if (answer?.ok !== true || !Array.isArray(answer.sessions) || !connected(targetId, endpointEpoch)) return false
-    const { changed, listed } = adopt(targetId, endpointEpoch, answer.sessions)
     // A full page may have left sessions out: never treat their absence as a release.
-    if (answer.sessions.length < HOST.listLimit) onGone(targetId, endpointEpoch, listed)
+    const complete = answer.sessions.length < HOST.listLimit
+    if (complete) completeEpochs.add(targetId + TEXT.keySeparator + endpointEpoch)
+    else completeEpochs.delete(targetId + TEXT.keySeparator + endpointEpoch)
+    const { changed, listed } = adopt(targetId, endpointEpoch, answer.sessions, complete)
+    if (complete) onGone(targetId, endpointEpoch, listed)
     if (changed) onChange()
     return true
   }
 
   /** Read one target epoch now, coalescing with a read in flight (the last read is never older than the last trigger). */
   function refresh(targetId, endpointEpoch) {
-    const id = targetId + '|' + endpointEpoch
+    const id = targetId + TEXT.keySeparator + endpointEpoch
     const running = reads.get(id)
     if (running) { running.again = true; return running.done }
     const entry = { again: true }
@@ -95,6 +102,7 @@ export function createSessions({ instance, onGone, onChange, logger }) {
       if (!connected(targetId, endpointEpoch)) return SESSION_STATE.unknown
       return seen.get(sessionKey(targetId, endpointEpoch, sessionId))?.state ?? SESSION_STATE.unknown
     },
+    complete: (targetId, endpointEpoch) => completeEpochs.has(targetId + TEXT.keySeparator + endpointEpoch),
     titleOf: (targetId, endpointEpoch, sessionId) => seen.get(sessionKey(targetId, endpointEpoch, sessionId))?.title,
     /** Every listed session of the connected targets: `{targetId, endpointEpoch, sessionId, title, state}`. */
     listed() {

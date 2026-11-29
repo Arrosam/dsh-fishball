@@ -4,11 +4,11 @@
  * the observed session states, then asks the scheduler to evaluate the affected edge.
  */
 import { randomUUID } from 'node:crypto'
-import { ACTIVITY, CODE, END_REASON, HOST, REVIEW_BY, REVIEW_DECISION, ROUTE, STATUS } from './constants.js'
+import { ACTIVITY, CODE, END_REASON, HOST, REVIEW_BY, REVIEW_DECISION, ROUTE, STATUS, STATUSES } from './constants.js'
 import { addTasks, changeMemo, isRecord, refusal, revisedTask, saveBoard, transitionError, updateTask } from './board.js'
 import { transitionRefusal } from './rules.js'
-import { isTimeZone, normalizeRoutine } from './routine.js'
-import { attach, closeBindings, sessionsOf, withActivity, withTasks, withoutTasks } from './tasks.js'
+import { isTimeZone, localDay, normalizeRoutine, usedOn } from './routine.js'
+import { attach, closeBindings, newEpisode, sessionsOf, withActivity, withTasks, withoutTasks, zoneOf } from './tasks.js'
 import { boardView } from './view.js'
 
 export const newId = (prefix) => prefix + randomUUID()
@@ -22,16 +22,13 @@ const checkVersion = (task, expected) => {
 }
 const ROUTINE_ARGS = Object.freeze(['taskId', 'expectedVersion', 'clear', 'maxWakesPerDay', 'minIntervalSeconds', 'durationSeconds', 'unlimited', 'renew'])
 const ROUTINE_FIELDS = Object.freeze(['maxWakesPerDay', 'minIntervalSeconds', 'durationSeconds', 'unlimited', 'renew'])
-/** The host's zone when the owner's page has not told one yet (the proposal: the owner's local zone). */
-const hostZone = () => Intl.DateTimeFormat().resolvedOptions().timeZone
 
 /**
- * @param deps.store, deps.sessions (sessions.js), deps.scheduler, deps.instance() (the bound core),
- *   deps.model (model.js), deps.now.
+ * @param deps.store, deps.sessions (sessions.js), deps.stateOf(binding) (the observed state),
+ *   deps.scheduler, deps.instance() (the bound core), deps.model (model.js), deps.now.
  */
-export function createService({ store, sessions, scheduler, instance, model, now }) {
-  const stateOf = (binding) => sessions.stateOf(binding.targetId, binding.endpointEpoch, binding.sessionId)
-  const timeZone = (doc = store.read()) => doc.timeZone ?? hostZone()
+export function createService({ store, sessions, stateOf, scheduler, instance, model, now }) {
+  const timeZone = (doc = store.read()) => zoneOf(doc)
   const sessionsFor = (doc) => (taskId) => sessionsOf(doc, taskId, stateOf)
 
   /** One write: `fn(doc, at)` returns `{doc?, ...result}`; then an edge evaluation. */
@@ -69,7 +66,8 @@ export function createService({ store, sessions, scheduler, instance, model, now
     // A fresh, complete read proves the session exists there and is managed by this Fishball.
     if (!await sessions.refresh(target.targetId, target.endpointEpoch)) throw refusal(CODE.targetUnavailable, 'target')
     const title = sessions.titleOf(target.targetId, target.endpointEpoch, args.sessionId)
-    if (title === undefined) throw refusal(CODE.sessionNotManaged, 'sessionId')
+    // Absent from a complete list proves it is not managed here; absent from a full page proves nothing.
+    if (title === undefined) throw refusal(sessions.complete(target.targetId, target.endpointEpoch) ? CODE.sessionNotManaged : CODE.targetUnavailable, 'sessionId')
     return write((doc, at) => {
       const task = taskIn(doc, args.taskId)
       checkVersion(task, args.expectedVersion)
@@ -106,16 +104,30 @@ export function createService({ store, sessions, scheduler, instance, model, now
     return write((doc, at) => {
       const task = taskIn(doc, args.taskId)
       checkVersion(task, args.expectedVersion)
+      const wake = doc.wakes[task.id] ?? { issued: [] }
+      // A routine change is an edge (contract §5): the task's next eligibility is a fresh episode.
+      const edged = newEpisode(doc, [task.id])
       if (args.clear === true) {
-        // Removing the routine removes both gates and its expiry; the issued history (usage) stays.
-        const { [task.id]: _removed, ...routines } = doc.routines
-        return { doc: { ...doc, routines }, routine: null }
+        // Removing the routine removes both gates and its expiry; the issued history (usage) and the
+        // highest period used stay, so clearing and re-adding never refunds or reuses either.
+        const { [task.id]: removed, ...routines } = doc.routines
+        const lastPeriod = Math.max(wake.lastPeriod ?? 0, removed?.period ?? 0)
+        return { doc: { ...edged, routines, wakes: { ...edged.wakes, [task.id]: { ...(edged.wakes[task.id] ?? wake), lastPeriod } } }, routine: null }
       }
       if (args.clear !== undefined) invalid('clear')
       const input = Object.fromEntries(ROUTINE_FIELDS.filter((key) => args[key] !== undefined).map((key) => [key, args[key]]))
-      const routine = normalizeRoutine(input, { now: at, previous: doc.routines[task.id] })
-      return { doc: { ...doc, routines: { ...doc.routines, [task.id]: routine } }, routine }
-    }).then((result) => ({ ...result, timeZone: timeZone(), task: view({ taskIds: [args.taskId] }).tasks[0] }))
+      const routine = normalizeRoutine(input, { now: at, previous: doc.routines[task.id], lastPeriod: wake.lastPeriod })
+      return { doc: { ...edged, routines: { ...edged.routines, [task.id]: routine } }, routine }
+    }).then((result) => {
+      const doc = store.read()
+      const task = view({ taskIds: [args.taskId] }).tasks[0]
+      const issued = doc.wakes[args.taskId]?.issued ?? []
+      return {
+        ...result, timeZone: timeZone(doc),
+        today: { date: localDay(now(), timeZone(doc)), used: usedOn(issued, now(), timeZone(doc)), limit: result.routine?.maxWakesPerDay ?? null },
+        ...(task?.wake.nextAt === undefined ? {} : { nextAt: task.wake.nextAt }), task,
+      }
+    })
   }
 
   /** The owner's whole-board save (contract §4): the same status rules; deleted tasks lose their bindings. */
@@ -140,7 +152,8 @@ export function createService({ store, sessions, scheduler, instance, model, now
       // Only the review still open on an unchanged awaiting task can be decided.
       if (review.resolved !== null || task?.status !== STATUS.awaitingReview || task.version !== review.taskVersion) throw refusal(CODE.stale, 'reviewId')
       const to = body.decision === REVIEW_DECISION.confirm ? STATUS.done : body.to
-      if (typeof to !== 'string') invalid('to')
+      // A reject names where the task goes; staying in review is not a decision.
+      if (!STATUSES.includes(to) || to === STATUS.awaitingReview) invalid('to')
       const refused = transitionRefusal({ task, to, sessions: sessionsOf(doc, task.id, stateOf) })
       if (refused) throw transitionError(refused)
       const next = withTasks(doc, doc.tasks.with(index, revisedTask(task, { status: to }, at)), { at, newId, decision: body.decision })

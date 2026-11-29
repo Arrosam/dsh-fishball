@@ -32,6 +32,18 @@ export const CLOSED_STATUSES = Object.freeze([STATUS.done, STATUS.dropped])
  */
 export const SESSION_STATE = Object.freeze({ running: 'running', idle: 'idle', unknown: 'unknown' })
 
+/** Why a task is not waking now (the board view's `wake.reason`); otherwise the reason is its state. */
+export const WAKE_REASON = Object.freeze({ dailyLimit: 'daily-limit', minInterval: 'min-interval' })
+
+/** Fixed text pieces of activity lines and keys (no model composes them). */
+export const TEXT = Object.freeze({
+  arrow: ' → ',
+  because: (text, reason) => text + ' (' + reason + ')',
+  unlimited: 'unlimited',
+  /** Separator of composite in-memory keys (target epoch, manager stop). */
+  keySeparator: '|',
+})
+
 /** Refusal codes of the host's status rules (contract §3.1). */
 export const TRANSITION_CODE = Object.freeze({
   startViaAttach: 'START_VIA_ATTACH',
@@ -205,6 +217,8 @@ export const MESSAGE = Object.freeze({ quoteChars: 160, ellipsis: '…', maxLine
  */
 export const SCHEDULE = Object.freeze({
   maxTimerMs: 3_600_000, settleMs: 250, notifyKeyPrefix: NAMESPACE + ':',
+  /** The kinds of reserved notice; the prefix keeps them apart in core's dedupe keys. */
+  notice: Object.freeze({ wake: 'wake:', expiry: 'expiry:', report: 'return:' }),
   /**
    * How often the managed sessions of the targets with active attachments are re-read. A session
    * that starts running by itself sends no event (the connector reports running only in its tool

@@ -24,7 +24,7 @@ const BYTE_LIMIT = Object.freeze({
 })
 const CHUNK = Object.freeze({ start: 'block-start', delta: 'text-delta', reasoning: 'reasoning-delta', end: 'block-end', usage: 'usage', finish: 'finish' })
 const TEXT = MODEL.textInput
-const REASONING = 'reasoning'
+const REASONING = MODEL.reasoningBlock
 const FINISH = Object.freeze({ stop: 'stop', error: 'error', aborted: 'aborted', length: 'max-tokens', tools: 'tool-calls' })
 const MIN_INPUT = Buffer.byteLength(SYSTEM)
 const supportsText = value => value.inputModalities === undefined || value.inputModalities.includes(TEXT)
@@ -78,7 +78,7 @@ async function untilAbort(signal, work) {
   try {
     const pending = new Promise((_, reject) => {
       abort = () => reject(signal.reason)
-      signal.addEventListener('abort', abort, { once: true })
+      signal.addEventListener(MODEL.abortEvent, abort, { once: true })
     })
     const result = await Promise.race([pending, Promise.resolve().then(() => {
       signal.throwIfAborted()
@@ -87,7 +87,7 @@ async function untilAbort(signal, work) {
     signal.throwIfAborted()
     return result
   } finally {
-    signal.removeEventListener('abort', abort)
+    signal.removeEventListener(MODEL.abortEvent, abort)
   }
 }
 
@@ -241,7 +241,7 @@ export function createModelPort(ctx) {
         const request = requestInput(input)
         const call = await prepareRoute(model, request.tokens, bounded)
         const options = Object.freeze({ ...call.config, system: SYSTEM, signal: bounded, messages: Object.freeze([
-          Object.freeze({ role: 'user', source: Object.freeze({ kind: 'user' }), content: Object.freeze([
+          Object.freeze({ role: MODEL.userRole, source: Object.freeze({ kind: MODEL.userRole }), content: Object.freeze([
             Object.freeze({ type: TEXT, text: request.text }),
           ]) }),
         ]) })

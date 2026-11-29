@@ -56,7 +56,11 @@ const validTask = (task) => isRecord(task) && typeof task.id === 'string' && typ
 
 /** The import: tasks held, pending reviews as awaiting_review with a review record. */
 function imported(board, pendingTaskIds, source, sourceRevision, at, newId) {
-  const tasks = board.tasks.filter(validTask).map((task) => heldTask(task, pendingTaskIds.has(task.id) && task.status !== STATUS.done && task.status !== STATUS.dropped ? STATUS.awaitingReview : task.status, at))
+  const kept = board.tasks.filter(validTask)
+  // A task whose parent was not importable keeps its place at the top level rather than dangling,
+  // so the owner's later saves (which check every parent) still work.
+  const ids = new Set(kept.map((task) => task.id))
+  const tasks = kept.map((task) => (task.parentId === null || ids.has(task.parentId) ? task : { ...task, parentId: null })).map((task) => heldTask(task, pendingTaskIds.has(task.id) && task.status !== STATUS.done && task.status !== STATUS.dropped ? STATUS.awaitingReview : task.status, at))
   const reviews = tasks.filter((task) => task.status === STATUS.awaitingReview).map((task) => ({
     reviewId: newId(ID.review), taskId: task.id, taskVersion: task.version,
     snapshot: { title: task.title, note: task.note, progress: task.progress }, by: REVIEW_BY.import, at, resolved: null,
@@ -68,7 +72,12 @@ function imported(board, pendingTaskIds, source, sourceRevision, at, newId) {
 /** The chosen source: `{board, pending: Set<taskId>, source}`, `{none: true}`, or `{why}`. */
 async function chooseSource(ctx, deps) {
   const record = await managerRecord(ctx)
-  if (!record.why && await verifiedSession(ctx, record.sessionId)) {
+  // A manager record whose session cannot be proved: its row may hold the canonical board, so no
+  // other source may be imported in its place (cutover.md §1: without ownership proof, keep the data
+  // untouched and retry); the next start tries again.
+  if (record.why === WHY_NOT.badRecord) return { why: WHY_NOT.badRecord }
+  if (!record.why && !await verifiedSession(ctx, record.sessionId)) return { why: WHY_NOT.noLog }
+  if (!record.why) {
     const general = await readOld(ctx, deps, GENERAL_SPEC, (domain) => domain.table(GENERAL.table).get(record.sessionId))
     if (general.failed) return { why: WHY_NOT.unreadable }
     const row = general.value
@@ -99,13 +108,13 @@ export async function cutover(ctx, store, { defineDomain, now, newId }) {
   if (store.read().cutover !== null) return
   let chosen
   try { chosen = await chooseSource(ctx, { defineDomain }) } catch { chosen = { why: WHY_NOT.unreadable } }
-  // An unreadable source is retried at the next start rather than stamped: the owner's data may still arrive.
-  if (chosen.why === WHY_NOT.unreadable) { log.warn(LOG.cutover, CUTOVER.conflict, chosen.why); return }
+  // An unreadable or unproved source is retried at the next start rather than stamped: the owner's data may still arrive.
+  if (chosen.why) { log.warn(LOG.cutover, CUTOVER.conflict, chosen.why); return }
   try {
     await store.change((doc) => {
       if (doc.cutover !== null) return {}
       const at = now()
-      if (chosen.none || chosen.why) return { doc: { ...doc, cutover: { state: CUTOVER.empty, at, ...(chosen.why ? { why: chosen.why } : {}) } } }
+      if (chosen.none) return { doc: { ...doc, cutover: { state: CUTOVER.empty, at } } }
       if (doc.tasks.length > 0 || doc.memos.length > 0) return { doc: { ...doc, cutover: { state: CUTOVER.conflict, why: WHY_NOT.notEmpty, at } } }
       const copy = imported(chosen.board, chosen.pending, chosen.source, chosen.board.revision, at, newId)
       return { doc: { ...doc, tasks: copy.tasks, memos: copy.memos, reviews: copy.reviews, imported: copy.imported, cutover: { state: CUTOVER.imported, at } } }

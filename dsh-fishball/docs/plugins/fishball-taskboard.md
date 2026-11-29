@@ -35,7 +35,9 @@ starts from the previous commit; a write with an unknown outcome stops all later
   bindings: Binding[],              // active and closed attachments (closed kept as history, bounded)
   routines: { [taskId]: Routine },
   wakes:  { [taskId]: WakeState },  // issued instants, last stop key, expired period
-  stops:  { managerSessionId, seq } | null,   // the last manager stop evaluated (dedupe)
+  stops:  '<managerSessionId>|<seq>' | null,  // the last manager stop evaluated (dedupe)
+  heldStop: same | null,            // a stop that arrived while delivery was held; used when it opens
+  outbox: [{noticeId, taskIds, text, wake}],  // reserved notices until core accepts them (same dedupe key on retry)
   paused: null | { reason: 'owner-stop', at },// owner Stop of Fishball latches automatic delivery
   updater: { model: null | { provider, model } },
   timeZone: string | null,          // owner's IANA zone (last sent by the owner's page), else the host's
@@ -84,7 +86,9 @@ returns the new `revision`.
 | `taskboard_set_routine` | `taskId`, `expectedVersion?`, and either `clear: true` or `maxWakesPerDay?`, `minIntervalSeconds?`, `durationSeconds?` / `unlimited: true`, `renew?` | `{ok, revision, routine, timeZone, today:{date, used, limit}, nextAt}` |
 
 TaskView = Task + `sessions:[{bindingId, targetId, endpointEpoch, sessionId, title, state, shared, lastReport?}]`,
-`routine?`, `wake: {state, reason, nextAt?, today?}`, `review?` (the open one), `activity`.
+`routine?` (with `today: {date, used, limit}`), `wake: {state, reason, nextAt?, lastAt?}` (`reason` is the state, or
+`daily-limit` / `min-interval` while a routine holds it), `review?` (the open one), `activity`. `taskboard_read`
+also returns the open `reviews`.
 
 `taskboard_add` refuses an initial status other than `todo` (`INITIAL_STATUS_MUST_BE_TODO`).
 `taskboard_attach` verifies with a fresh managed-sessions read that the session exists on that target
@@ -151,7 +155,7 @@ Session links are read-only: only Fishball attaches and detaches.
 |---|---|
 | `GET /api/fishball-taskboard/board?tz=<IANA>` | the board view (`taskboard_read`'s value plus `updater`, `imported`); a valid `tz` is stored as the owner's zone |
 | `POST /api/fishball-taskboard/board` | `{baseRevision, tasks, memos}` (tasks `{id, parentId, title, note, status, progress}`): the owner's whole-board save under §3.1; the first invalid transition refuses the whole save with its `taskId`; 409 `stale` |
-| `POST /api/fishball-taskboard/routine` | `{taskId, expectedVersion, routine: {maxWakesPerDay?, minIntervalSeconds?, durationSeconds? | unlimited: true} | null, renew?}` |
+| `POST /api/fishball-taskboard/routine` | `{taskId, expectedVersion (required), routine: {maxWakesPerDay?, minIntervalSeconds?, durationSeconds? | unlimited: true} | null, renew?}` |
 | `POST /api/fishball-taskboard/review` | `{reviewId, decision: 'confirm'|'reject', to?}` (`to` required for reject) |
 | `POST /api/fishball-taskboard/settings` | exactly one of `{updaterModel: null|{provider, model}}`, `{resume: true}`, `{enableImported: true}` |
 | `GET /api/fishball-taskboard/models` | `{ok, models:[{provider, model, providerName, name}]}` (Fishball's own DSH catalog) |
@@ -203,9 +207,12 @@ ordinary edit keeps `startAt`; `renew` restarts the duration (a new `period`).
 
 **Expiry** (at or after `expiresAt`, checked before any wake): a `todo`, `awaiting_review` or
 `blocked` task becomes `blocked` with `blockedReason: 'routine_expired'`; an `in_progress` task becomes
-`blocked` too unless an attached session is running (rule 1 keeps it `in_progress`). Its schedule
-closes: no further work wakes until the owner renews or removes the routine. Fishball gets **one**
-notice per task and period (not counted as a wake). `done`/`dropped` tasks expire silently.
+`blocked` too, except while an attached session runs: rule 1 keeps it `in_progress`, and the expiry
+is applied (blocked, and the notice) as soon as its sessions stop, so an expired task is never left
+in progress without work. Its schedule closes: no further work wakes until the owner renews or
+removes the routine. Fishball gets **one** notice per task and period (not counted as a wake).
+`done`/`dropped` tasks expire silently. Periods only rise: clearing and re-adding a routine starts a
+new period, never one whose expiry was already handled.
 
 ## 7. Auto-update
 

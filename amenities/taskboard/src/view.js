@@ -5,9 +5,8 @@
 import { SESSION_STATE, STATUS, CLOSED_STATUSES } from './constants.js'
 import { allowedTargets, lockView } from './rules.js'
 import { isEligible } from './wake.js'
-import { isExpired, localDay, usedOn } from './routine.js'
-import { routineOpensAt } from './scheduler.js'
-import { activeBindings, sessionsOf } from './tasks.js'
+import { isExpired, localDay, routineOpensAt, usedOn } from './routine.js'
+import { activeBindings, anyIn, sessionKey, sessionsOf } from './tasks.js'
 
 /** The wake line's states (the UI's vocabulary). */
 export const WAKE_STATE = Object.freeze({
@@ -18,17 +17,18 @@ export const WAKE_STATE = Object.freeze({
 function wakeOf(doc, task, sessions, routine, { now, timeZone }) {
   const wake = doc.wakes[task.id] ?? { issued: [] }
   const lastAt = wake.issued.at(-1)
-  const at = (state, nextAt) => ({ state, ...(nextAt === undefined ? {} : { nextAt }), ...(lastAt === undefined ? {} : { lastAt }) })
+  // `reason` is the state itself, or the routine gate that holds a waiting task (contract §4: "the next eligible time and its reason").
+  const at = (state, opening = {}) => ({ state, reason: opening.reason ?? state, ...(opening.at === undefined ? {} : { nextAt: opening.at }), ...(lastAt === undefined ? {} : { lastAt }) })
   if (task.hold) return at(WAKE_STATE.held)
   if (routine && isExpired(routine, now) || task.blockedReason) return at(WAKE_STATE.expired)
   if (task.status !== STATUS.todo && task.status !== STATUS.inProgress) return at(WAKE_STATE.notActionable)
-  if (sessions.some((session) => session.state === SESSION_STATE.running)) return at(WAKE_STATE.running)
-  if (sessions.some((session) => session.state === SESSION_STATE.unknown)) return at(WAKE_STATE.unknown)
+  if (anyIn(sessions, SESSION_STATE.running)) return at(WAKE_STATE.running)
+  if (anyIn(sessions, SESSION_STATE.unknown)) return at(WAKE_STATE.unknown)
   if (doc.paused) return at(WAKE_STATE.paused)
   if (!isEligible({ task, sessions, routine, now })) return at(WAKE_STATE.notActionable)
   if (!routine) return at(WAKE_STATE.due)
-  const opens = routineOpensAt(routine, { ...wake, eligibleSince: wake.eligibleSince ?? now }, now, timeZone)
-  return opens <= now ? at(WAKE_STATE.due) : at(WAKE_STATE.waiting, opens)
+  const opening = routineOpensAt(routine, { ...wake, eligibleSince: wake.eligibleSince ?? now }, now, timeZone)
+  return opening.at <= now ? at(WAKE_STATE.due) : at(WAKE_STATE.waiting, opening)
 }
 
 const routineView = (routine, wake, { now, timeZone }) => ({
@@ -57,7 +57,7 @@ export function taskView(doc, task, { stateOf, now, timeZone }) {
  * task show as unassigned (never as new tasks).
  */
 export function boardView(doc, { stateOf, now, timeZone, targets, listed, managerSessionId, taskIds }) {
-  const attached = new Set(activeBindings(doc).map((binding) => JSON.stringify([binding.targetId, binding.endpointEpoch, binding.sessionId])))
+  const attached = new Set(activeBindings(doc).map(sessionKey))
   const wanted = taskIds === undefined ? doc.tasks : doc.tasks.filter((task) => taskIds.includes(task.id))
   const held = doc.tasks.filter((task) => task.hold).length
   return {
@@ -65,10 +65,11 @@ export function boardView(doc, { stateOf, now, timeZone, targets, listed, manage
     updater: doc.updater,
     imported: doc.imported && { ...doc.imported, held },
     targets: targets.map(({ targetId, name, state }) => ({ targetId, name: name ?? null, state })),
-    unassigned: listed.filter((session) => !attached.has(JSON.stringify([session.targetId, session.endpointEpoch, session.sessionId])))
+    unassigned: listed.filter((session) => !attached.has(sessionKey(session)))
       .map(({ targetId, sessionId, title, state }) => ({ targetId, sessionId, title, state })),
     unfinished: doc.tasks.filter((task) => !CLOSED_STATUSES.includes(task.status)).length,
     memos: doc.memos,
+    reviews: doc.reviews.filter((review) => review.resolved === null),
     tasks: wanted.map((task) => taskView(doc, task, { stateOf, now, timeZone })),
   }
 }

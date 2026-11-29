@@ -8,7 +8,7 @@
  * - Both gates must pass when both are set. Usage is the list of issued instants, never a counter,
  *   so editing, clearing, re-adding, renewing or changing the zone never refunds a wake.
  */
-import { CODE } from './constants.js'
+import { CODE, WAKE_REASON } from './constants.js'
 import { refusal } from './board.js'
 
 const TIME = Object.freeze({
@@ -94,13 +94,29 @@ export function repeatOpensAt(routine, issued, now, timeZone) {
 }
 
 /**
+ * The earliest instant this task's routine lets it wake, given its episode (`wake.eligibleSince`):
+ * the first wake of an episode uses gateOpensAt, a repeat in the same episode repeatOpensAt.
+ * @returns {{at: number, reason?: string}} `reason` names the gate that holds it, when one does.
+ */
+export function routineOpensAt(routine, wake, now, timeZone) {
+  const issuedSince = wake.issued.some((at) => at >= wake.eligibleSince)
+  const at = issuedSince ? repeatOpensAt(routine, wake.issued, now, timeZone) : gateOpensAt(routine, wake.issued, now, timeZone)
+  if (at <= now) return { at }
+  const last = wake.issued.length > 0 ? Math.max(...wake.issued) : undefined
+  const intervalHolds = routine.minIntervalSeconds !== null && last !== undefined && at <= last + routine.minIntervalSeconds * TIME.msPerSecond
+  return { at, reason: intervalHolds ? WAKE_REASON.minInterval : WAKE_REASON.dailyLimit }
+}
+
+/**
  * The validated routine for `input` ({maxWakesPerDay?, minIntervalSeconds?, durationSeconds? |
  * unlimited: true, renew?}). An edit keeps `previous`'s start and period; a renewal (or a first
  * routine) starts now as a new period. An edit whose deadline has already passed is refused: the
- * owner renews instead.
+ * proposal's taskboard_set_routine ("reject a past edited deadline unless intentionally expiring
+ * now"); the owner renews instead. `lastPeriod` is the task's highest period ever used, so a
+ * routine cleared and added again never reuses a period whose expiry was already handled.
  * @throws a refusal `{code: 'invalid-input', field}`
  */
-export function normalizeRoutine(input, { now, previous }) {
+export function normalizeRoutine(input, { now, previous, lastPeriod = 0 }) {
   if (input === null || typeof input !== 'object' || Array.isArray(input)) invalid('routine')
   const extra = Object.keys(input).find((key) => !KEYS.includes(key))
   if (extra !== undefined) invalid(extra)
@@ -114,7 +130,7 @@ export function normalizeRoutine(input, { now, previous }) {
   const durationSeconds = unlimited ? null : optionalPositive(input, 'durationSeconds')
   const renew = input.renew === true || previous === undefined
   const startAt = renew ? now : previous.startAt
-  const period = renew ? (previous?.period ?? 0) + 1 : previous.period
+  const period = renew ? Math.max(previous?.period ?? 0, lastPeriod) + 1 : previous.period
   const expiresAt = durationSeconds === null ? null : startAt + durationSeconds * TIME.msPerSecond
   if (!renew && expiresAt !== null && expiresAt <= now) invalid('durationSeconds')
   return { maxWakesPerDay, minIntervalSeconds, durationSeconds, startAt, expiresAt, period }

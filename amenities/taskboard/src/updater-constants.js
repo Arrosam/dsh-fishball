@@ -24,6 +24,8 @@ export const WHY = Object.freeze({
 /** The model port's values. */
 export const MODEL = Object.freeze({
   reasoningOff: 'off', textInput: 'text', bytesPerToken: 128, timeoutError: 'TimeoutError',
+  /** The stream's reasoning block kind, the AbortSignal event, and the one request message's role/source. */
+  reasoningBlock: 'reasoning', abortEvent: 'abort', userRole: 'user',
   /** Which port check refused a reply (fixed words only). */
   check: Object.freeze({ usage: 'usage', outputTokens: 'output-tokens', finish: 'finish:', bytes: 'output-bytes', chunk: 'chunk:' }),
   /** dsh-llm failure codes the port maps to its own reasons. */
@@ -34,7 +36,7 @@ export const MODEL = Object.freeze({
 })
 
 /** The only answer shape: `{"patch": [{taskId, progress?, noteAppend?}]}`. */
-export const ANSWER = Object.freeze({ keys: Object.freeze(['patch']), row: Object.freeze(['taskId', 'progress', 'noteAppend']), required: 'taskId' })
+export const ANSWER = Object.freeze({ keys: Object.freeze(['patch']), row: Object.freeze(['taskId', 'progress', 'noteAppend']) })
 
 /** The updater's fixed instructions. All user data is evidence only. */
 export const UPDATE_SYSTEM = [

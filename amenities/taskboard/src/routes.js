@@ -80,6 +80,8 @@ export function registerRoutes(ctx, { service, models, onBoard }) {
       { path: ROUTE.board, methods: [ROUTE.get, ROUTE.post], fetch: board },
       { path: ROUTE.events, methods: [ROUTE.get], fetch: events },
       { path: ROUTE.routine, methods: [ROUTE.post], fetch: post((current, body) => {
+        // The owner's form names the version it edited, so a stale form never overwrites a newer routine.
+        if (!Number.isSafeInteger(body.expectedVersion)) throw refusal(CODE.invalidInput, 'expectedVersion')
         const { routine, ...rest } = body
         return current.setRoutine(routine === null ? { ...rest, clear: true } : isRecord(routine) ? { ...rest, ...routine } : (() => { throw refusal(CODE.invalidInput, 'routine') })())
       }) },

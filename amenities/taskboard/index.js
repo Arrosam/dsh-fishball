@@ -11,7 +11,7 @@
  */
 import { defineDomain } from '@deepseek-ai/dsh-storage-domain'
 import { followInstance, reportCoreMissing } from 'fishball-shared/instance-follower'
-import { END_REASON, HOST, LOG, NAMESPACE, PAUSE_REASON, SCHEDULE, CODE } from './src/constants.js'
+import { END_REASON, HOST, LOG, NAMESPACE, PAUSE_REASON, SCHEDULE, CODE, TEXT } from './src/constants.js'
 import { openStore } from './src/store.js'
 import { cutover } from './src/migration.js'
 import { createModelPort } from './src/model.js'
@@ -23,7 +23,7 @@ import { createReturns } from './src/updater.js'
 import { registerRoutes } from './src/routes.js'
 import { registerGuide } from './src/guide.js'
 import { registerReminder } from './src/reminder.js'
-import { activeBindings, closeBindings } from './src/tasks.js'
+import { activeBindings, closeBindings, zoneOf } from './src/tasks.js'
 
 export const name = NAMESPACE
 // `storage` + `storageDomain` for the board, `connection` for the routes; `fishballInstance` and
@@ -53,8 +53,11 @@ export async function apply(ctx) {
   const binding = followInstance(ctx, HOST, (instance) => {
     const current = () => (ctx.get(HOST.service) === instance ? instance : undefined)
     const disposers = []
+    let disposed = false
     let live
     let pendingStop
+    let settleTimer
+    disposers.push(() => { disposed = true; clearTimeout(settleTimer) })
     // Fishball may be told only while it is idle, not stopped by its owner and not waiting on the owner's answer.
     const deliverable = (doc) => doc.paused === null && live !== undefined && live.status !== HOST.running && !openCards()
     function openCards() { try { return (instance.ui?.asks?.list?.() ?? []).some((card) => card.state === HOST.openCard) } catch { return true } }
@@ -70,26 +73,31 @@ export async function apply(ctx) {
     const scheduler = createScheduler({
       store, stateOf, deliverable, now, newId, logger,
       notify: (input) => instance.manager.notify(input),
-      timeZone: (doc) => doc.timeZone ?? Intl.DateTimeFormat().resolvedOptions().timeZone,
+      timeZone: zoneOf,
     })
     disposers.push(() => scheduler.dispose())
-    const service = createService({ store, sessions, scheduler, instance: current, model, now })
+    const service = createService({ store, sessions, stateOf, scheduler, instance: current, model, now })
     bound = service
     disposers.push(() => { if (bound === service) bound = undefined })
 
     /** The target epochs that have an active attachment (the poll reads only these). */
     const epochs = () => {
       const seen = new Map()
-      for (const item of activeBindings(store.read())) seen.set(item.targetId + '|' + item.endpointEpoch, item)
+      for (const item of activeBindings(store.read())) seen.set(item.targetId + TEXT.keySeparator + item.endpointEpoch, item)
       return [...seen.values()]
     }
     /** Every connected target's current epoch: an on-demand read also lists the unassigned sessions. */
     const connectedEpochs = () => sessions.targets().filter((target) => target.state === HOST.targetConnected)
-    /** Re-read every connected target (closing the bindings of a retired epoch first). */
+    /**
+     * Re-read every connected target. A binding closes as retired only on proof: its target is
+     * connected on another endpoint epoch. A target missing from the list, or a list that could not
+     * be read (core rebinding, a transient failure), proves nothing: its bindings stay, unknown
+     * (proposal "Lost link, failed inventory: keep binding").
+     */
     async function refresh() {
+      if (disposed) return
       const targets = sessions.targets()
-      // A target removed, or connected on a new endpoint epoch: its old bindings can never be confirmed again.
-      const retired = (item) => { const target = targets.find((each) => each.targetId === item.targetId); return !target || (target.endpointEpoch !== item.endpointEpoch && target.state === HOST.targetConnected) }
+      const retired = (item) => targets.some((each) => each.targetId === item.targetId && each.endpointEpoch !== item.endpointEpoch && each.state === HOST.targetConnected)
       await store.change((doc) => { const next = closeBindings(doc, retired, END_REASON.retired, now()); return next === doc ? {} : { doc: next } }).catch(() => {})
       await sessions.refreshAll(connectedEpochs())
     }
@@ -107,6 +115,7 @@ export async function apply(ctx) {
 
     /** An ordinary Fishball stop, evaluated once the manager reads idle (DSH ends the turn first). */
     async function stopped(stopKey) {
+      if (disposed) return
       await refresh()
       await scheduler.evaluate(stopKey)
     }
@@ -131,10 +140,12 @@ export async function apply(ctx) {
           void store.change((doc) => ({ doc: { ...doc, heldStop: null, paused: { reason: PAUSE_REASON.ownerStop, at: now() } } })).catch(() => {})
           return
         }
-        pendingStop = agent.session.id + ':' + event.seq
+        pendingStop = agent.session.id + TEXT.keySeparator + event.seq
         const key = pendingStop
         // The agent may still read running right after turn/end; the idle edge (or this delay) evaluates it.
-        setTimeout(() => { if (pendingStop === key && agent.status !== HOST.running) { pendingStop = undefined; void stopped(key) } }, SCHEDULE.settleMs).unref?.()
+        clearTimeout(settleTimer)
+        settleTimer = setTimeout(() => { if (pendingStop === key && agent.status !== HOST.running) { pendingStop = undefined; void stopped(key) } }, SCHEDULE.settleMs)
+        settleTimer.unref?.()
       })
       agentCtx.on(HOST.agentStatus, ({ agent: subject, status }) => {
         if (subject !== agent || status !== HOST.idle) return

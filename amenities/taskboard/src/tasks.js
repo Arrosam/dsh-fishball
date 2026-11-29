@@ -5,7 +5,7 @@
  * passes the clock, ids and the observed session states (`stateOf(binding)`).
  */
 import {
-  ACTIVITY, BLOCKED_REASON, CLOSED_STATUSES, END_REASON, ID, LIMITS, REVIEW_BY, REVIEW_DECISION, SESSION_STATE, STATUS,
+  ACTIVITY, BLOCKED_REASON, CLOSED_STATUSES, END_REASON, ID, LIMITS, REVIEW_BY, REVIEW_DECISION, SESSION_STATE, STATUS, TEXT,
 } from './constants.js'
 import { forcedInProgress } from './rules.js'
 import { isExpired } from './routine.js'
@@ -13,7 +13,13 @@ import { revisedTask } from './board.js'
 
 export const isActive = (binding) => binding.endedAt === null
 export const activeBindings = (doc, taskId) => doc.bindings.filter((binding) => isActive(binding) && (taskId === undefined || binding.taskId === taskId))
-const sameSession = (a, b) => a.targetId === b.targetId && a.endpointEpoch === b.endpointEpoch && a.sessionId === b.sessionId
+/** The one identity of a managed session: (targetId, endpointEpoch, remote root sessionId). */
+export const sessionKey = ({ targetId, endpointEpoch, sessionId }) => JSON.stringify([targetId, endpointEpoch, sessionId])
+export const sameSession = (a, b) => sessionKey(a) === sessionKey(b)
+/** Whether any of `sessions` is in `state`. */
+export const anyIn = (sessions, state) => sessions.some((session) => session.state === state)
+/** The host's zone when the owner's page has not told one yet (the proposal: the owner's local zone). */
+export const zoneOf = (doc) => doc.timeZone ?? Intl.DateTimeFormat().resolvedOptions().timeZone
 
 /**
  * The task's active attached sessions with their observed state, as the rules and the view take
@@ -40,9 +46,10 @@ const openReviewIndex = (reviews, taskId) => reviews.findIndex((review) => revie
 /**
  * Commit task changes with their bookkeeping: entering awaiting_review files a review with a fresh
  * snapshot; leaving it resolves the open one (`decision`, default 'moved'); a status change clears a
- * routine-expiry reason and is logged. `next` is the full new task list.
+ * routine-expiry reason (unless `blockedReason` names the one this change sets) and is logged.
+ * `next` is the full new task list.
  */
-export function withTasks(doc, next, { at, by = REVIEW_BY.fishball, decision = REVIEW_DECISION.moved, newId }) {
+export function withTasks(doc, next, { at, by = REVIEW_BY.fishball, decision = REVIEW_DECISION.moved, newId, blockedReason }) {
   if (next === doc.tasks) return doc
   const before = new Map(doc.tasks.map((task) => [task.id, task]))
   let reviews = doc.reviews
@@ -58,8 +65,9 @@ export function withTasks(doc, next, { at, by = REVIEW_BY.fishball, decision = R
         snapshot: { title: task.title, note: task.note, progress: task.progress }, by, at, resolved: null,
       }]
     }
-    result = withActivity(result, task.id, ACTIVITY.status, old.status + ' → ' + task.status, at)
+    result = withActivity(result, task.id, ACTIVITY.status, old.status + TEXT.arrow + task.status, at)
     // The expiry reason describes that one blocked state; any later status replaces it.
+    if (blockedReason !== undefined) return { ...task, blockedReason }
     if (task.blockedReason === undefined) return task
     const { blockedReason: _reason, ...rest } = task
     return rest
@@ -96,10 +104,12 @@ function pruned(bindings) {
 export function attach(doc, { taskId, targetId, endpointEpoch, sessionId, title }, { at, newId }) {
   const index = doc.tasks.findIndex((task) => task.id === taskId)
   const task = doc.tasks[index]
+  // A fresh attach on a task moved back to todo reaffirms an existing pair: no duplicate binding,
+  // one transition (proposal taskboard_attach). In any other status an active pair is a no-op.
   const existing = activeBindings(doc, taskId).find((binding) => sameSession(binding, { targetId, endpointEpoch, sessionId }))
-  if (existing) return { doc, binding: existing, from: task.status, to: task.status }
-  const binding = { bindingId: newId(ID.binding), taskId, targetId, endpointEpoch, sessionId, title, attachedAt: at, endedAt: null, endReason: null }
-  let next = withActivity({ ...doc, bindings: pruned([...doc.bindings, binding]) }, taskId, ACTIVITY.attach, sessionId, at)
+  if (existing && task.status !== STATUS.todo) return { doc, binding: existing, from: task.status, to: task.status }
+  const binding = existing ?? { bindingId: newId(ID.binding), taskId, targetId, endpointEpoch, sessionId, title, attachedAt: at, endedAt: null, endReason: null }
+  let next = withActivity(existing ? doc : { ...doc, bindings: pruned([...doc.bindings, binding]) }, taskId, ACTIVITY.attach, sessionId, at)
   if (task.status === STATUS.todo) next = withTasks(next, next.tasks.with(index, revisedTask(task, { status: STATUS.inProgress }, at)), { at, newId })
   return { doc: next, binding, from: task.status, to: next.tasks[index].status }
 }
@@ -109,8 +119,22 @@ export function closeBindings(doc, match, reason, at) {
   const closing = doc.bindings.filter((binding) => isActive(binding) && match(binding))
   if (closing.length === 0) return doc
   let next = { ...doc, bindings: pruned(doc.bindings.map((binding) => closing.includes(binding) ? { ...binding, endedAt: at, endReason: reason } : binding)) }
-  for (const binding of closing) next = withActivity(next, binding.taskId, ACTIVITY.detach, binding.sessionId + ' (' + reason + ')', at)
-  return next
+  for (const binding of closing) next = withActivity(next, binding.taskId, ACTIVITY.detach, TEXT.because(binding.sessionId, reason), at)
+  // Losing a session is an edge for its task: its next eligibility is a fresh episode.
+  return newEpisode(next, closing.map((binding) => binding.taskId))
+}
+
+/**
+ * Start a new wake episode for these tasks (contract §5 "Edges"): a return, a closed binding or a
+ * routine change lets an eligible task wake again at once (or as its gates allow), even when no
+ * evaluation saw it ineligible in between (a session may run and return between two polls).
+ */
+export function newEpisode(doc, taskIds) {
+  const affected = taskIds.filter((id) => doc.wakes[id]?.eligibleSince !== undefined)
+  if (affected.length === 0) return doc
+  const wakes = { ...doc.wakes }
+  for (const id of affected) { const { eligibleSince: _gone, ...rest } = wakes[id]; wakes[id] = rest }
+  return { ...doc, wakes }
 }
 
 /**
@@ -131,8 +155,10 @@ export function forceRunning(doc, stateOf, { at, newId }) {
 
 /**
  * Routine expiry (contract §6): each task whose routine period expired and was not yet handled gets
- * `expiredPeriod`; an open task becomes blocked with reason routine_expired unless an attached
- * session is running (rule 1 keeps it in_progress). done/dropped expire silently.
+ * `expiredPeriod`; an open task that is not held in_progress by a running session becomes blocked
+ * with reason routine_expired. A task kept in_progress by a running session at expiry is blocked once
+ * its sessions stop (the period stays pending until then, so it is never stuck in_progress while
+ * expired); Fishball's one notice is sent when the task is actually handled. done/dropped expire silently.
  * @returns {{doc, notices: {task, from}[]}} the tasks Fishball must be told about once.
  */
 export function expireRoutines(doc, stateOf, { now, newId }) {
@@ -141,17 +167,14 @@ export function expireRoutines(doc, stateOf, { now, newId }) {
   for (const [taskId, routine] of Object.entries(doc.routines)) {
     const task = next.tasks.find((item) => item.id === taskId)
     if (!task || !isExpired(routine, now) || next.wakes[taskId]?.expiredPeriod === routine.period) continue
+    if (anyIn(sessionsOf(next, taskId, stateOf), SESSION_STATE.running)) continue
     next = { ...next, wakes: { ...next.wakes, [taskId]: { ...(next.wakes[taskId] ?? {}), expiredPeriod: routine.period } } }
     if (CLOSED_STATUSES.includes(task.status)) continue
-    const running = sessionsOf(next, taskId, stateOf).some((session) => session.state === SESSION_STATE.running)
-    let after = task
-    if (!running && task.status !== STATUS.blocked) {
+    if (task.status !== STATUS.blocked) {
       const index = next.tasks.indexOf(task)
-      after = { ...revisedTask(task, { status: STATUS.blocked }, now), blockedReason: BLOCKED_REASON.routineExpired }
-      next = withTasks(next, next.tasks.with(index, after), { at: now, newId })
-      next = { ...next, tasks: next.tasks.with(index, { ...next.tasks[index], blockedReason: BLOCKED_REASON.routineExpired }) }
+      next = withTasks(next, next.tasks.with(index, revisedTask(task, { status: STATUS.blocked }, now)), { at: now, newId, blockedReason: BLOCKED_REASON.routineExpired })
     }
-    next = withActivity(next, taskId, ACTIVITY.expiry, task.status + ' → ' + after.status, now)
+    next = withActivity(next, taskId, ACTIVITY.expiry, TEXT.because(task.status + TEXT.arrow + STATUS.blocked, BLOCKED_REASON.routineExpired), now)
     notices.push({ task: next.tasks.find((item) => item.id === taskId), from: task.status })
   }
   return { doc: next, notices }

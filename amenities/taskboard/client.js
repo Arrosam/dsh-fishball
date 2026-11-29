@@ -23,6 +23,8 @@ window.__ModuleLoader__.load({
     } = require('@deepseek-ai/dsh-client-ui-primitives')
     const h = React.createElement
 
+    /** Seconds per unit: the routine's spans are seconds on the wire (§2). */
+    const SECONDS = Object.freeze({ second: 1, minute: 60, hour: 3600, day: 86400 })
     /** The row's constants as this chunk needs them (restated: a browser chunk imports no module). */
     const BOARD = Object.freeze({
       name: 'fishball-taskboard',
@@ -49,7 +51,10 @@ window.__ModuleLoader__.load({
       /** What the overall bar leaves out of its total: a dropped task is neither done nor still to do. */
       dropped: 'dropped',
       expiredReason: 'routine_expired',
-      wakeExpired: 'expired',
+      /** The wake states the view acts on (the server's TaskView.wake.state). */
+      wakeState: Object.freeze({ waiting: 'waiting', expired: 'expired' }),
+      /** A routine's counts and spans are whole numbers from 1 (§2). */
+      routine: Object.freeze({ min: 1 }),
       progress: Object.freeze({ min: 0, max: 100 }),
       percent: 100,
       percentSign: '%',
@@ -59,7 +64,16 @@ window.__ModuleLoader__.load({
       id: Object.freeze({ task: 't_', memo: 'm_' }),
       /** A session's short id: this prefix and the first characters of its id (the mock's `S-…`). */
       shortId: Object.freeze({ prefix: 'S-', length: 6 }),
-      seconds: Object.freeze({ minute: 60, hour: 3600, day: 86400 }),
+      /** A span as copy, largest unit first (locale key, seconds); units of zero are left out. */
+      spanUnits: Object.freeze([['days', SECONDS.day], ['hours', SECONDS.hour], ['minutes', SECONDS.minute], ['seconds', SECONDS.second]].map(Object.freeze)),
+      /**
+       * The routine form's two span groups: each edits whole `big` and `small` units (seconds), with these
+       * form fields. A saved span that is not a whole number of `small` units cannot be shown by them.
+       */
+      span: Object.freeze({
+        interval: Object.freeze({ big: SECONDS.hour, small: SECONDS.minute, fields: Object.freeze(['intervalHours', 'intervalMinutes']), key: 'minIntervalSeconds', inexact: 'inexactInterval' }),
+        duration: Object.freeze({ big: SECONDS.day, small: SECONDS.hour, fields: Object.freeze(['durationDays', 'durationHours', 'unlimited']), key: 'durationSeconds', inexact: 'inexactDuration' }),
+      }),
       /** A routine field holds a whole number or nothing. */
       whole: /^\d+$/,
       decisions: Object.freeze({ confirm: 'confirm', reject: 'reject' }),
@@ -107,7 +121,7 @@ window.__ModuleLoader__.load({
       flip: Object.freeze({ subtasks: 'subtasks:', details: 'details:', note: 'note:', completed: 'completed' }),
       mix: Object.freeze({ chip: '14%', summary: '4%', memo: '5%', glowBorder: '55%', glowRing: '14%', doneFill: '6%', error: '8%', reviewBorder: '45%', reviewFill: '5%', badge: '45%' }),
       /** Locale key prefixes of the server's vocabularies; a value without copy is shown as given (or not at all, `wake.`). */
-      vocab: Object.freeze({ status: 'status.', session: 'session.', wake: 'wake.', activity: 'activity.', by: 'by.', outcome: 'outcome.' }),
+      vocab: Object.freeze({ status: 'status.', session: 'session.', wake: 'wake.', reason: 'reason.', activity: 'activity.', by: 'by.', outcome: 'outcome.' }),
       /** The public hooks of the tab's markup (what tests and other parts may read). */
       hook: Object.freeze({
         root: 'data-fishball-taskboard', task: 'data-fishball-task', status: 'data-status', condensed: 'data-condensed', chip: 'data-fishball-status',
@@ -175,10 +189,11 @@ window.__ModuleLoader__.load({
       'outcome.completed': 'completed', 'outcome.stopped': 'stopped',
       // Routine badge and wake line.
       'routine.none': 'No limit', 'routine.daily': '{n}/day', 'routine.every': 'every {interval}',
-      hours: '{n}h', minutes: '{n}m',
+      days: '{n}d', hours: '{n}h', minutes: '{n}m', seconds: '{n}s',
       'wake.due': 'Wakes Fishball', 'wake.next': 'Next wake {time}', 'wake.waiting': 'Waiting for the next opportunity',
       'wake.running': 'Waiting: session running', 'wake.unknown': 'State unknown', 'wake.expired': 'Expired — blocked',
       'wake.held': 'Held until you enable imported tasks', 'wake.paused': 'Paused by your Stop',
+      'reason.daily-limit': 'Daily maximum reached', 'reason.min-interval': 'Minimum interval not yet passed',
       // Task detail.
       openTask: 'Open {title}', missingTask: 'This task is no longer on the board.',
       locked: 'The status cannot change now: {hint}',
@@ -188,6 +203,8 @@ window.__ModuleLoader__.load({
       daysUnit: 'days', hoursUnit: 'hours', minutesUnit: 'minutes',
       saveRoutine: 'Save routine', removeRoutine: 'Remove routine', renew: 'Renew',
       routineSaved: 'Routine saved.', routineGate: 'Set a daily maximum, a minimum interval, or both.',
+      inexactInterval: 'The saved minimum interval is {value}, which these fields cannot show exactly. Change the interval to save the routine.',
+      inexactDuration: 'The saved duration is {value}, which these fields cannot show exactly. Change the duration to save the routine.',
       routineWhole: 'Use whole numbers.', routinePositive: 'The daily maximum, the interval and a finite duration must be above zero.',
       today: 'Today', todayCount: '{used}/{limit} ({zone})', todayUsed: '{used} ({zone})',
       nextWake: 'Next wake', lastWake: 'Last wake', expires: 'Expires', noExpiry: 'Never',
@@ -241,10 +258,11 @@ window.__ModuleLoader__.load({
       lastReport: '最近回报 · {time} · {outcome}', truncated: '（已截断）',
       'outcome.completed': '已完成', 'outcome.stopped': '已停止',
       'routine.none': '不设限制', 'routine.daily': '每日 {n} 次', 'routine.every': '每 {interval}',
-      hours: '{n} 小时', minutes: '{n} 分钟',
+      days: '{n} 天', hours: '{n} 小时', minutes: '{n} 分钟', seconds: '{n} 秒',
       'wake.due': '唤醒 Fishball', 'wake.next': '下次唤醒 {time}', 'wake.waiting': '等待下一次时机',
       'wake.running': '等待中：会话运行中', 'wake.unknown': '状态未知', 'wake.expired': '已到期——受阻',
       'wake.held': '暂停，直到你启用导入的任务', 'wake.paused': '已因你的停止而暂停',
+      'reason.daily-limit': '已达每日上限', 'reason.min-interval': '最短间隔未满',
       openTask: '打开 {title}', missingTask: '此任务已不在任务板上。',
       locked: '状态现在无法更改：{hint}',
       routine: '例程', routineNone: '没有例程：只要任务可推进，Fishball 每次停下都会被此任务唤醒。',
@@ -253,6 +271,8 @@ window.__ModuleLoader__.load({
       daysUnit: '天', hoursUnit: '小时', minutesUnit: '分钟',
       saveRoutine: '保存例程', removeRoutine: '移除例程', renew: '续期',
       routineSaved: '例程已保存。', routineGate: '请设置每日最多次数、最短间隔，或两者都设。',
+      inexactInterval: '已保存的最短间隔是 {value}，这些输入框无法精确表示。修改间隔后才能保存例程。',
+      inexactDuration: '已保存的期限是 {value}，这些输入框无法精确表示。修改期限后才能保存例程。',
       routineWhole: '请填写整数。', routinePositive: '每日次数、间隔和有限期限都必须大于零。',
       today: '今天', todayCount: '{used}/{limit}（{zone}）', todayUsed: '{used}（{zone}）',
       nextWake: '下次唤醒', lastWake: '上次唤醒', expires: '到期', noExpiry: '永不',
@@ -621,23 +641,25 @@ window.__ModuleLoader__.load({
         h(SessionRow, { key: session.bindingId ?? session.sessionId, t, session }, more?.(session))))
       : null)
 
-    /** "4h", "1h 30m", "45m": an interval as the routine badge says it. */
-    function intervalText(t, seconds) {
-      const hours = Math.floor(seconds / BOARD.seconds.hour)
-      const minutes = Math.floor((seconds % BOARD.seconds.hour) / BOARD.seconds.minute)
-      return [hours > 0 && t('hours', { n: hours }), minutes > 0 && t('minutes', { n: minutes })].filter(Boolean).join(BOARD.classSeparator)
+    /** "4h", "1h 30m", "1m 30s": a span of seconds exactly, as the badge and the form's notices say it. */
+    function spanText(t, seconds) {
+      let rest = seconds
+      return BOARD.spanUnits.map(([key, size]) => { const n = Math.floor(rest / size); rest -= n * size; return n > 0 ? t(key, { n }) : '' })
+        .filter(Boolean).join(BOARD.classSeparator)
     }
     /** A routine's badge: "2/day · 6h", "2/day", "every 4h", or "No limit" without a routine. */
     function routineBadge(t, routine) {
       const daily = Number.isInteger(routine?.maxWakesPerDay) ? t('routine.daily', { n: routine.maxWakesPerDay }) : undefined
-      const interval = Number.isInteger(routine?.minIntervalSeconds) ? intervalText(t, routine.minIntervalSeconds) : undefined
+      const interval = Number.isInteger(routine?.minIntervalSeconds) ? spanText(t, routine.minIntervalSeconds) : undefined
       const kind = daily && interval ? BOARD.routineKind.both : daily ? BOARD.routineKind.daily : interval ? BOARD.routineKind.interval : BOARD.routineKind.none
       const text = kind === BOARD.routineKind.none ? t('routine.none') : daily ? joinText(daily, interval) : t('routine.every', { interval })
       return { kind, text }
     }
+    /** Why a waiting task waits (daily-limit, min-interval); nothing for a reason that only repeats the state. */
+    const reasonText = (t, wake) => vocabText(t, BOARD.vocab.reason, wake?.reason, null)
     /** A task's wake line; nothing for a state without copy (a task that does not wake). */
-    const wakeText = (t, wake, clock) => (wake?.state === 'waiting' && Number.isFinite(wake.nextAt)
-      ? t('wake.next', { time: clock(wake.nextAt) })
+    const wakeText = (t, wake, clock) => (wake?.state === BOARD.wakeState.waiting && Number.isFinite(wake.nextAt)
+      ? joinText(t('wake.next', { time: clock(wake.nextAt) }), reasonText(t, wake))
       : vocabText(t, BOARD.vocab.wake, wake?.state, null))
 
     /** An open task's routine badge and wake line. */
@@ -782,14 +804,21 @@ window.__ModuleLoader__.load({
 
     // ---- The routine form ----------------------------------------------------------------------
 
-    /** Whole units of `seconds` (a remainder below the smaller unit is not shown: the form edits whole units). */
-    const unitsOf = (seconds, big, small) => (Number.isInteger(seconds)
+    /**
+     * A span group's fields from a saved span, in whole units. A remainder below the small unit cannot
+     * be shown, so such a span is flagged (`inexactSpans`) and Save waits for the owner to change it.
+     */
+    const unitsOf = (seconds, { big, small }) => (Number.isInteger(seconds)
       ? [String(Math.floor(seconds / big)), String(Math.floor((seconds % big) / small))]
       : ['', ''])
+    /** The saved spans the form's fields cannot show exactly, as `[group name, seconds]`. */
+    const inexactSpans = (routine) => Object.entries(BOARD.span)
+      .map(([name, span]) => [name, routine?.[span.key]])
+      .filter(([name, seconds]) => Number.isInteger(seconds) && seconds % BOARD.span[name].small !== 0)
     /** The form's fields from a saved routine (or empty, Unlimited, without one). */
     function formOf(routine) {
-      const [intervalHours, intervalMinutes] = unitsOf(routine?.minIntervalSeconds, BOARD.seconds.hour, BOARD.seconds.minute)
-      const [durationDays, durationHours] = unitsOf(routine?.durationSeconds, BOARD.seconds.day, BOARD.seconds.hour)
+      const [intervalHours, intervalMinutes] = unitsOf(routine?.minIntervalSeconds, BOARD.span.interval)
+      const [durationDays, durationHours] = unitsOf(routine?.durationSeconds, BOARD.span.duration)
       return {
         daily: Number.isInteger(routine?.maxWakesPerDay) ? String(routine.maxWakesPerDay) : '',
         intervalHours, intervalMinutes, durationDays, durationHours,
@@ -798,8 +827,8 @@ window.__ModuleLoader__.load({
     }
     /** A field as a whole number, `null` when empty, NaN when it is not one. */
     const wholeOf = (text) => (text.trim() === '' ? null : BOARD.whole.test(text.trim()) ? Number(text.trim()) : Number.NaN)
-    /** Seconds from whole-unit fields, `null` when both are empty. */
-    const secondsOf = (big, small, bigUnit, smallUnit) => (big === null && small === null ? null : (big ?? 0) * bigUnit + (small ?? 0) * smallUnit)
+    /** Seconds from a span group's whole-unit fields, `null` when both are empty. */
+    const secondsOf = (big, small, span) => (big === null && small === null ? null : (big ?? 0) * span.big + (small ?? 0) * span.small)
     /**
      * The form read as routine settings, checked only for the obvious (whole numbers, above zero, at
      * least one gate): the server applies the full rules and its refusal is shown as it comes.
@@ -808,8 +837,8 @@ window.__ModuleLoader__.load({
       const fields = [form.daily, form.intervalHours, form.intervalMinutes, form.durationDays, form.durationHours].map(wholeOf)
       if (fields.some(Number.isNaN)) return { error: 'routineWhole' }
       const [daily, intervalHours, intervalMinutes, durationDays, durationHours] = fields
-      const interval = secondsOf(intervalHours, intervalMinutes, BOARD.seconds.hour, BOARD.seconds.minute)
-      const duration = form.unlimited ? null : secondsOf(durationDays, durationHours, BOARD.seconds.day, BOARD.seconds.hour)
+      const interval = secondsOf(intervalHours, intervalMinutes, BOARD.span.interval)
+      const duration = form.unlimited ? null : secondsOf(durationDays, durationHours, BOARD.span.duration)
       if (daily === 0 || interval === 0 || (!form.unlimited && !(duration > 0))) return { error: 'routinePositive' }
       if (daily === null && interval === null) return { error: 'routineGate' }
       return { settings: { maxWakesPerDay: daily, minIntervalSeconds: interval, durationSeconds: duration } }
@@ -820,11 +849,11 @@ window.__ModuleLoader__.load({
       ...(Number.isInteger(minIntervalSeconds) ? { minIntervalSeconds } : {}),
       ...(Number.isInteger(durationSeconds) ? { durationSeconds } : { unlimited: true }),
     })
-    const isExpired = (task) => task.blockedReason === BOARD.expiredReason || task.wake?.state === BOARD.wakeExpired
+    const isExpired = (task) => task.blockedReason === BOARD.expiredReason || task.wake?.state === BOARD.wakeState.expired
 
     /** A whole-number field of the form (empty: none). */
     const NumberField = ({ label, value, onChange, unit, disabled }) => h('label', { className: S.field },
-      h(Input, { className: S.number, type: BOARD.native.number, min: BOARD.progress.min, step: 1, 'aria-label': label, value, disabled, onChange }), unit)
+      h(Input, { className: S.number, type: BOARD.native.number, min: BOARD.routine.min, step: 1, 'aria-label': label, value, disabled, onChange }), unit)
 
     /**
      * A task's routine: what it did today and when it wakes next, then the settings form (Save, Remove,
@@ -832,24 +861,30 @@ window.__ModuleLoader__.load({
      */
     function RoutineForm({ t, task, board, clock, write }) {
       const routine = task.routine
-      const [form, setForm] = React.useState(() => formOf(routine))
+      // The saved routine as fields: what a span group's fields are compared with to tell an owner's change.
+      const initial = React.useMemo(() => formOf(routine), [])
+      const [form, setForm] = React.useState(initial)
       const [error, setError] = React.useState(undefined)
       const name = React.useId()
-      const field = (key) => (event) => { setForm({ ...form, [key]: event.target.value }); setError(undefined) }
+      const update = (key, value) => { setForm({ ...form, [key]: value }); setError(undefined) }
+      const field = (key) => (event) => update(key, event.target.value)
+      // A changed field of a span group means the owner chose its new value, so its saved span no longer holds Save back.
+      const changed = (name) => BOARD.span[name].fields.some((key) => form[key] !== initial[key])
+      const holding = inexactSpans(routine).filter(([name]) => !changed(name))
       const send = (value, extra) => void write.send(BOARD.route.routine, { taskId: task.id, expectedVersion: task.version, routine: value, ...extra }, 'routineSaved')
       const save = () => { const read = settingsOfForm(form); if (read.error) setError(read.error); else send(routinePayload(read.settings)) }
       const today = routine?.today
       const zone = board.timeZone
       const expired = isExpired(task)
       const radio = (unlimited, label) => h('label', { className: S.field },
-        h('input', { type: BOARD.native.radio, name, checked: form.unlimited === unlimited, onChange: () => { setForm({ ...form, unlimited }); setError(undefined) } }), label)
+        h('input', { type: BOARD.native.radio, name, checked: form.unlimited === unlimited, onChange: () => update('unlimited', unlimited) }), label)
       const disabled = write.busy
       return h(Section, { title: t('routine'), extra: { [HOOK.routineForm]: task.id } },
         h(WakeMeta, { t, task, clock }),
         routine
           ? h(Facts, { pairs: [
             [t('today'), today ? (Number.isInteger(today.limit) ? t('todayCount', { used: today.used, limit: today.limit, zone }) : t('todayUsed', { used: today.used, zone })) : undefined],
-            [t('nextWake'), clock(task.wake?.nextAt)],
+            [t('nextWake'), joinText(clock(task.wake?.nextAt), reasonText(t, task.wake)) || undefined],
             [t('lastWake'), clock(task.wake?.lastAt)],
             [t('expires'), routine.expiresAt === null ? t('noExpiry') : clock(routine.expiresAt)],
           ] })
@@ -868,9 +903,10 @@ window.__ModuleLoader__.load({
           h('div', { className: S.field },
             h(NumberField, { label: t('durationDays'), value: form.durationDays, onChange: field('durationDays'), unit: t('daysUnit'), disabled: form.unlimited }),
             h(NumberField, { label: t('durationHours'), value: form.durationHours, onChange: field('durationHours'), unit: t('hoursUnit'), disabled: form.unlimited }))),
+        holding.map(([name, seconds]) => h(Notice, { key: name, text: t(BOARD.span[name].inexact, { value: spanText(t, seconds) }) })),
         error ? h(Notice, { text: t(error), error: true }) : null,
         h('div', { className: S.field },
-          button(t('saveRoutine'), save, { variant: BOARD.variant.primary, disabled, [HOOK.action]: BOARD.action.save }),
+          button(t('saveRoutine'), save, { variant: BOARD.variant.primary, disabled: disabled || holding.length > 0, [HOOK.action]: BOARD.action.save }),
           routine ? button(t('removeRoutine'), () => send(null), { variant: BOARD.variant.outline, disabled, [HOOK.action]: BOARD.action.remove }) : null,
           // Renewing restarts the saved duration (a new period); it resends the saved settings, not the form's.
           routine && (expired || routine.expiresAt !== null)
