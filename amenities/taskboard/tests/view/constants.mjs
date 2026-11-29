@@ -1,0 +1,109 @@
+/**
+ * Oracle values and harness names of the Task board tab's corner rows (TBV-*; tests/USE-CASES.md
+ * "View: the header corner"). Sources:
+ * - U1–U7: the user's requirements of 2026-11-29, relayed by the lead (the settings gear, the way back
+ *   in the same spot, quiet until hovered);
+ * - C §4: docs/plugins/fishball-taskboard.md §4 (the tab on the Fishball manager's conversation, the
+ *   settings screen, the page-stream topic `fishball-taskboard` with frame {managerSessionId, board},
+ *   the board view = taskboard_read's value plus updater and imported; C §3 TaskView);
+ * - DESIGN §34 Browser: the client service `fishballPageStream` (`subscribe(topic, {frame, health})`),
+ *   the amenities' way in (fishball-shared/ui-seam SEAM_PAGE_STREAM.client);
+ * - DSH: the right sidebar's services and slot (dsh-client-ui-sidebar-right).
+ * Test data and harness values are marked. No implementation file was read.
+ */
+import { SEAM_PAGE_STREAM } from 'fishball-shared/ui-seam'
+
+/** C §4: the package, its browser half (published ./client), its tab slot and its page-stream topic. */
+export const TASKBOARD = Object.freeze({
+  package: 'fishball-taskboard',
+  clientExport: './client',
+  moduleId: 'fishball-taskboard',
+  bodySlot: 'sidebar.right.pane.tab',
+  topic: 'fishball-taskboard',
+  /** C §4 routes the settings screen reads (models for the auto-update picker). */
+  models: '/api/fishball-taskboard/models',
+})
+
+/** DESIGN §34: fishball-ui's browser carrier service; its subscriber gets `frame` calls. */
+export const PAGE_STREAM = Object.freeze({ client: SEAM_PAGE_STREAM.client })
+
+/** DSH's right sidebar services the browser half injects (dsh-client-ui-sidebar-right). */
+export const RIGHT_SIDEBAR = Object.freeze({ controller: 'sidebarRight', tabs: 'sidebarRightTabs' })
+
+/** The public markup U1–U6 name. */
+export const HOOK = Object.freeze({
+  root: 'data-fishball-taskboard',
+  mode: Object.freeze({ view: 'view', edit: 'edit' }),
+  action: 'data-fishball-action',
+  settingsAction: 'settings',
+  backAction: 'back',
+  editAction: 'edit',
+  settingsScreen: 'data-fishball-settings',
+  summary: 'data-fishball-taskboard-summary',
+  task: 'data-fishball-task',
+  title: 'data-fishball-title',
+  updaterModel: 'data-fishball-updater-model',
+  review: 'data-fishball-review',
+  ariaLabel: 'aria-label',
+  tooltipRole: 'tooltip',
+  svg: 'svg',
+  button: 'button',
+  heading: 'h2',
+})
+
+/** English copy U1–U6 name. */
+export const COPY = Object.freeze({
+  settings: 'Task board settings',
+  back: 'Back to task board',
+  /** U1: text buttons that must not exist on the board screen (U6: the judge text nowhere in settings). */
+  forbiddenButtons: Object.freeze(['Settings', 'Turn-end judge']),
+  judge: 'Turn-end judge',
+  /** U2: a back control is anything labelled or reading like a way back (test's reading of "only back control"). */
+  backWord: /\bback\b/i,
+})
+
+/** Numeric bounds of U3/U7 and the widths the rendered rows use. */
+export const BOUND = Object.freeze({
+  /** U3: "same x, y, width and height within 1px". */
+  samePx: 1,
+  /** U3: "right edge within a few px of the screen's right edge" (test's reading of "a few": 4 CSS px). */
+  cornerPx: 4,
+  /** U3/U7 and the evidence: a usual right sidebar tab (360) and the narrow one (320), CSS px. */
+  tabPx: 360,
+  narrowPx: 320,
+  widths: Object.freeze([360, 320]),
+  /** Colour channels compared within half an 8-bit step. */
+  channel: 0.5 / 255,
+})
+
+/** The two themes of fishball-test-helpers/browser documentOf: light is `body`, dark `body[data-ds-dark-theme]`. */
+export const THEME = Object.freeze({ light: Object.freeze({ id: 'light', dark: false }), dark: Object.freeze({ id: 'dark', dark: true }) })
+
+/** CDP pseudo states U7 forces on the gear (CSS.forcePseudoState). */
+export const PSEUDO = Object.freeze(['hover', 'focus-visible'])
+
+/** Test data. */
+export const FIXTURE = Object.freeze({
+  id: (n) => 't_00000000-0000-4000-8000-' + String(n).padStart(12, '0'),
+  title: (n) => 'fbtest-corner task ' + n,
+  /** A long title of ordinary words (the detail heading at the narrow width). */
+  longTitle: 'fbtest-corner a task title long enough to wrap the detail heading over several lines in a narrow tab',
+  /** The Fishball manager's session, the tab's own session (C §4: the tab on the manager's conversation). */
+  manager: 'session-fbtest-corner-manager',
+  mountKey: 'fbtest-corner-board',
+  tabId: 'fbtest-corner-tab',
+  tabAttr: 'data-fbtest-tab',
+  timeZone: 'Pacific/Auckland',
+  models: Object.freeze([Object.freeze({ provider: 'fbtest-provider', model: 'fbtest-model', providerName: 'Fbtest Provider', name: 'Fbtest Model' })]),
+})
+
+/** Harness only, never an oracle. */
+export const HARNESS = Object.freeze({
+  viewportHeight: 900,
+  notFound: 404,
+  ok: 200,
+  /** Opt-in evidence: PNGs are written only when this variable names a directory. */
+  evidenceEnv: 'FBTEST_EVIDENCE_DIR',
+  evidence: Object.freeze({ board: 'taskboard-board-light-360.png', settings: 'taskboard-settings-light-360.png' }),
+  png: 'png',
+})

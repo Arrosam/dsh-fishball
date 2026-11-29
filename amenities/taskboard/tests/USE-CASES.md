@@ -140,8 +140,32 @@ TBR-EP-03 (the read view's reviews) and TBR-EP-04 (a reject's `to`) were withdra
 | TBC-UC-02 | UC | 3 | a legacy v2 envelope's pending reviews: done at 100 applied ("status in_progress → done", "progress 30 → 100"), held; an unknown status and progress 150 ignored ("kept"); a task without one gets no entry; no review shown | C §8; NR (R-C) |
 | TBC-ST-03 | ST | 1 | a board this package stored, given the old open `reviews` list, is settled at the next start: the one suggesting done at 100 applied (one entry), the one without a suggestion "kept", the list gone from the view and the stored value | C §8; NR (R-D) |
 
+## View: the header corner (view.test.mjs)
+
+Source: **U** = the user's requirements of 2026-11-29 relayed by the lead (U1–U7); C §4 156-161 (the gear, the way
+back "in that same corner at the same size"). Hooks and copy: [view/constants.mjs](<view/constants.mjs>). Test readings
+(not stated by the source): "a few px" of U3 is ±4 CSS px; "top at the header row" means the control's top is within
+±4 px of the header row's top (the nearest ancestor holding the screen's h2) and not below the heading; a "back
+control" (U2 "the only back control") is `[data-fishball-action=back]` or any button whose label or text contains the
+word "back".
+
+| Id | Technique | Cases | Rows | Source |
+|---|---|---|---|---|
+| TBV-UC-01 | UC | 1 | the board screen has exactly one `[data-fishball-action=settings]` `<button>` in the header row (not in the summary): aria-label "Task board settings", an svg, no visible text, tooltip "Task board settings" on hover | U1; C §4 157-158 |
+| TBV-EP-01 | EP | 2 | no button with text or aria-label "Settings" / "Turn-end judge" on the board screen | U1 |
+| TBV-EP-02 | EP | 1 | the summary bar's next element is the list (`ul`/`ol`) holding the task rows: nothing in between | U1 |
+| TBV-ST-01 | ST | 1 | board → gear → `[data-fishball-settings]`; one back control, icon-only `[data-fishball-action=back]` "Back to task board" (svg, no text, tooltip) → board (view mode, summary, gear) | U2; C §4 159-161 |
+| TBV-EP-03 | EP | 1 | settings holds `[data-fishball-updater-model]`; no `[data-fishball-review]`; no text "Turn-end judge" | U6; C §4 155 |
+| TBV-UC-02 | UC | 1 | pressing `[data-fishball-title]` opens the detail (the summary gone); one back control, the same icon-only button → board | U4; C §4 152, 159-161 |
+| TBV-ST-02 | ST | 1 | board → Edit (`[data-fishball-action=edit]`) → edit mode, no gear and no "Task board settings" control | U5; C §4 158 |
+| TBV-BVA-01 | BVA | 2 | tab 360 / 320 px (rendered, light): the settings back button's box = the gear's (x, y, width, height ±1 px); both right edges ±4 px of the screen content's right edge, top at the header row | U3 |
+| TBV-BVA-02 | BVA | 2 | tab 360 / 320 px with a long task title: the detail's back button = the gear's box (±1 px), in the corner | U3, U4 |
+| TBV-DT-01 | DT | 4 | light / dark × :hover / :focus-visible forced by CDP: the gear's computed colour or background differs from its colour at rest | U7; C §4 158 |
+
 ## Not covered here
 
-The Task board tab (browser half, C §4 133-143) and the page-stream frame were not part of this task. Routine
+The Task board tab (browser half, C §4) beyond its header corner (the board list, edit, routines, sessions) and the
+page-stream frame's server side were not part of these tasks. The corner rows use DSH's Button and icon stand-ins, so
+the real Button's own styles are not measured. Routine
 pacing over real time beyond the 1 s expiry row (daily resets, interval timers) is covered at unit level only;
 the system world runs on the real clock.

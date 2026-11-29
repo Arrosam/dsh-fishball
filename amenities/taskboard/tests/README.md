@@ -21,6 +21,7 @@ npm test -w fishball-taskboard
 | `auto-update-strict.test.mjs` | system | the strict one-request updater of C §7 (4f3bef47): the request's shape, every rejected answer shape and its boundaries, the reply's finish, the all-or-nothing commit, no message or wake |
 | `cutover.test.mjs` | system | the import of the old general board (booted from git at 32160546), the original global v1 board and a legacy v2 envelope; pending reviews applied at import and on a stored board |
 | `review-findings.test.mjs` | system | the contract changes of 065e4eaf: expiry deferred while running, a re-added routine's new period, return / closed-binding / routine-change edges, an unaccepted reservation, re-attach after todo, routine expectedVersion, wake reason / today / nextAt |
+| `view.test.mjs` | component + rendered | the Task board tab's header corner (the user's U1–U7, 2026-11-29): the icon-only settings gear, the way back in the same spot on settings and a task's detail, no gear while editing, settings content, quiet until hovered |
 | `inert.test.mjs` | system | without a compatible fishballInstance: no tools, 503 routes, no model calls |
 
 The cases, their technique and their source lines are in [USE-CASES.md](<USE-CASES.md>); the oracle values,
@@ -48,7 +49,18 @@ each with its source, in [unit/constants.mjs](<unit/constants.mjs>) and [system/
   for the manager and a private sibling, the original global `fishball_taskboard` v1 board and core's manager
   record are seeded, then this package boots twice (import, then restart).
 
+- View ([view/page.mjs](<view/page.mjs>), adapted from the removed harness of 32160546): the package's published
+  `./client` runs alone in `fishball-test-helpers/scripted-page`, mounted as the right sidebar's tab in the
+  manager's session, with a stand-in for fishball-ui's `fishballPageStream` (DESIGN §34) on which the board arrives as
+  C §4's page-stream frame `{managerSessionId, board}` (topic `fishball-taskboard`; board = the GET board view).
+  Presses call the drawn element's handlers. Layout and colour rows write the drawn tree into
+  `fishball-test-helpers/browser` `documentOf` (DSH's page and theme sheets, then the tab's own) and measure it in
+  headless Chromium at a 360 / 320 px tab; U7 forces :hover / :focus-visible with CDP `CSS.forcePseudoState`. DSH's
+  Button and icons are stand-ins (a plain `<button>`, an empty `<svg>` at DSH's default icon size), so screenshots
+  show the icon buttons as empty boxes. With `FBTEST_EVIDENCE_DIR` set, TBV-BVA-01 360 px also writes PNGs of the
+  board and settings screens (light, 360 px) there. Rendered rows skip where no Chromium exists.
+
 Waits are harness timing only (system/constants.mjs WAIT); an oracle never depends on them.
 
 The old tests (the per-session board, the turn-end judge, the /goal takeover, the per-session tab) were removed
-with that design (2026-11-29).
+with that design (2026-11-29). The corner rows of `view.test.mjs` are the first view rows of the new tab.
