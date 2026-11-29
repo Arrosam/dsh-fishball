@@ -147,6 +147,11 @@ conversation (the page stream's frame names `managerSessionId`); another session
 board belongs to Fishball and shows no data. The board view: a task list with **one status chip per
 task** (awaiting review keeps its violet look), each task's attached sessions listed under it
 (`S-…` short id, title, state: running / idle / unknown), a routine badge, and the wake state.
+A task `awaiting_review` shows its open review on its own card, under a review-tone hairline: who
+asked ("Waiting for your review (requested by …)"), **Confirm** (→ `done`, one click) and **Reject**
+to a status the task may take now (the first allowed one preselected). The same control appears on the
+task's detail with the review's snapshot (the user, 2026-11-29: the withdrawn turn-end judge screen
+was the only place to decide a review on staging). Reviews imported at cutover (§8) show the same way.
 Selecting a task opens its detail: routine settings (daily maximum, minimum interval, duration or
 unlimited; validated by the same rules as the tool), today's activations in the owner's time zone,
 the next eligible time and its reason, the expiry notice, and the task's activity (wakes, returns,
@@ -226,10 +231,23 @@ On a trusted `turn-finished` (`events.observeTurnFinished`) of a session with ac
 - no owner-picked model (`updater.model` null) → no request; waking still works;
 - only an `outcome: completed` turn with non-truncated, non-empty final text that
   `events.isCurrentWorkTurn` confirms; otherwise zero requests (recorded in activity);
-- one tool-less request with `{tasks:[{id, title, status, progress, note}], report}`. The only accepted
-  answer is `{"patch":[{"taskId", "progress"?, "noteAppend"?}]}`; a `status` field, an unknown task or
-  any other shape rejects the whole answer. Applied only if each binding is still active and the task
-  still `todo`/`in_progress`. It never changes a status.
+- exactly one plain model request per return (the user, 2026-11-29: "a simple single-turn request that
+  only updates the task board"): DSH's `llm.prepareCall` and one stream, no agent loop, no session, no
+  tool declarations, no retry, no subagent, no message and no wake. It sends the fixed instructions as
+  the system text and one user message, the JSON `{tasks:[{id, title, status, progress, note}], report}`
+  (`<`/`｜` escaped; over 8192 bytes → skipped `input-budget`, never trimmed). A model that offers
+  reasoning off gets it off and `maxTokens` 1024; one that cannot gets `maxTokens` 8192 as reasoning
+  headroom, while the visible answer stays capped at 1024 tokens' worth of bytes. A reply that ends in
+  tool calls or at max-tokens, or carries any other chunk, is `invalid-output`;
+- the only accepted answer is the visible text being exactly one JSON object
+  `{"patch":[{"taskId", "progress"?, "noteAppend"?}]}`: no other key, each row only those keys, each
+  `taskId` one of the request's tasks at most once, `progress` an integer 0–100, `noteAppend` a
+  non-blank string of at most 400 characters. A `status` field, an unknown task, prose, a code fence or
+  any other shape rejects the whole answer (`invalid-output`, nothing written);
+- before the commit `isCurrentWorkTurn` is checked again; the patch is applied all or nothing, only
+  while every patched task's binding captured at the return is still active and the task still
+  `todo`/`in_progress`, else nothing is written (`stale`). It sets progress and appends the note; it
+  never changes a status (100% included). Every skip is a fixed word in the task's activity.
 
 ## 8. Cutover
 

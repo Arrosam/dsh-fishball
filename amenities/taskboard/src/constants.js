@@ -238,6 +238,7 @@ export const LOG = Object.freeze({
   reminderUnavailable: 'could not read the task board for the compaction reminder',
   cutover: 'task board cutover: %s (%s)',
   inventoryFailed: 'could not read the managed sessions of target %s (%s)',
-  updateFailed: 'task board auto-update skipped (%s)',
+  /** The reason, then which model-port check refused the reply (`noField` when none named one). */
+  updateFailed: 'task board auto-update skipped (%s; check %s)', noField: 'none',
   coreMissing: 'fishball-core-missing: the task board is Fishball\'s and stays inert without a compatible fishball-core',
 })

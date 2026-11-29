@@ -3,6 +3,11 @@
  * no agent loop, no session identity, no retry. The route is the one the owner picked; a route this
  * DSH cannot call is skipped, never replaced by another model. Lists the host's callable text models
  * for the picker. Kept from the withdrawn turn-end judge's port, which was the same kind of call.
+ *
+ * The request carries no tool declarations and no session: one system text (UPDATE_SYSTEM) and one
+ * user message (the JSON input). A reply that ends in tool calls, at max-tokens, with any chunk
+ * other than text or reasoning, or after its finish is refused (`invalid-output`); reasoning is
+ * dropped and only the visible text is returned for the updater's strict parse.
  */
 import { Buffer } from 'node:buffer'
 import { HOST } from './constants.js'
@@ -15,7 +20,6 @@ export const modelRoute = (value) => value !== null && typeof value === 'object'
 const LLM = HOST.llm
 const REASONING_OFF = MODEL.reasoningOff
 const RATE_LIMIT_STATUS = MODEL.rateLimitStatus
-const MAX_DATE_MS = 8_640_000_000_000_000
 // Bound buffering even when there is no usage report: generous bytes per allowed output token.
 /** Buffering bounds even without a usage report: the answer's own cap, and the reasoning's headroom. */
 const BYTE_LIMIT = Object.freeze({
@@ -41,11 +45,10 @@ const controlsFor = (controls, info) => reasoningOff(info)
   : { ...controls, maxTokens: UPDATE_LIMIT.reasoningOutputTokens }
 
 class ModelError extends Error {
-  /** `field` names which check failed (a fixed word, never model text), for the judge view. */
-  constructor(code, cooldownMs, field) {
+  /** `field` names which check failed (a fixed word, never model text), for the updater's log line. */
+  constructor(code, field) {
     super(code)
     this.code = code
-    if (cooldownMs !== undefined) this.cooldownMs = cooldownMs
     if (field !== undefined) this.field = field
   }
 }
@@ -56,12 +59,8 @@ function safeFailure(error, signal, fallback = WHY.modelFailed) {
   }
   if (error instanceof ModelError) return error
   const failure = error?.failure ?? error
-  if (failure?.status === RATE_LIMIT_STATUS || MODEL.quotaCodes.includes(failure?.code)) {
-    const delay = failure.providerRetryAfterMs
-    const cooldownMs = Number.isFinite(delay) && delay > 0
-      ? Math.min(Math.ceil(delay), MAX_DATE_MS - Date.now()) : undefined
-    return new ModelError(WHY.rateLimited, cooldownMs)
-  }
+  // No cooldown is kept: the updater never retries (one request per return).
+  if (failure?.status === RATE_LIMIT_STATUS || MODEL.quotaCodes.includes(failure?.code)) return new ModelError(WHY.rateLimited)
   if (failure?.code === MODEL.failure.timeout || error?.name === MODEL.timeoutError) return new ModelError(WHY.timeout)
   if (failure?.code === MODEL.failure.contextWindow) return new ModelError(WHY.inputBudget)
   if (MODEL.failure.unavailable.includes(failure?.code)) {
@@ -108,12 +107,12 @@ function requestInput(input) {
  */
 function checkUsage(usage, contextWindow, maxTokens) {
   const counts = [usage?.inputTokens, usage?.cacheReadTokens ?? 0, usage?.cacheWriteTokens ?? 0, usage?.outputTokens]
-  if (!counts.every(value => Number.isSafeInteger(value) && value >= 0)) throw new ModelError(WHY.invalidOutput, undefined, MODEL.check.usage)
+  if (!counts.every(value => Number.isSafeInteger(value) && value >= 0)) throw new ModelError(WHY.invalidOutput, MODEL.check.usage)
   const [input, read, write, output] = counts
   if (input + read + write > UPDATE_LIMIT.inputTokens || (contextWindow !== undefined && input + read + write + output > contextWindow)) {
     throw new ModelError(WHY.inputBudget)
   }
-  if (output > maxTokens) throw new ModelError(WHY.invalidOutput, undefined, MODEL.check.outputTokens)
+  if (output > maxTokens) throw new ModelError(WHY.invalidOutput, MODEL.check.outputTokens)
 }
 
 async function readText(call, options, signal) {
@@ -128,7 +127,7 @@ async function readText(call, options, signal) {
       case CHUNK.finish:
         finish = chunk.reason?.kind
         if (finish === FINISH.error || finish === FINISH.aborted) throw safeFailure(chunk.reason.failure, signal)
-        if (finish === FINISH.length || finish === FINISH.tools) throw new ModelError(WHY.invalidOutput, undefined, MODEL.check.finish + finish)
+        if (finish === FINISH.length || finish === FINISH.tools) throw new ModelError(WHY.invalidOutput, MODEL.check.finish + finish)
         if (finish !== FINISH.stop) throw new ModelError(WHY.modelFailed)
         break
       case CHUNK.usage:
@@ -156,14 +155,14 @@ async function readText(call, options, signal) {
         // DSH treats the finalized block as canonical, even if the adapter amended its deltas.
         buffered[kind] += Buffer.byteLength(next) - (type === CHUNK.end ? Buffer.byteLength(previous?.text ?? '') : 0)
         if (buffered[TEXT] > BYTE_LIMIT.answer || buffered[REASONING] > BYTE_LIMIT.reasoning) {
-          throw new ModelError(WHY.invalidOutput, undefined, MODEL.check.bytes)
+          throw new ModelError(WHY.invalidOutput, MODEL.check.bytes)
         }
         blocks.set(index, { kind, text: type === CHUNK.end ? next : (previous?.text ?? '') + next,
           framed: previous?.framed, closed: type === CHUNK.end })
         break
       }
       default:
-        throw new ModelError(WHY.invalidOutput, undefined, MODEL.check.chunk + chunk?.type)
+        throw new ModelError(WHY.invalidOutput, MODEL.check.chunk + chunk?.type)
     }
   }
   if (finish !== FINISH.stop || [...blocks.values()].some(block => block.framed && !block.closed)) {

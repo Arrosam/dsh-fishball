@@ -5,8 +5,12 @@
  *   wake Fishball for it; its report becomes the binding's `lastReport` and one held notice in the
  *   board's outbox (admitted at Fishball's next turn, never a wake). Unattached sessions keep core's handling.
  * - `observe`: the scoped auto-update. Only the tasks bound at the return, only todo/in_progress,
- *   only a completed, non-truncated, current work turn, only with an owner-picked model. The only
- *   accepted answer is progress and noteAppend for those tasks; a status rejects it whole.
+ *   only a completed, non-truncated, current work turn, only with an owner-picked model. Exactly one
+ *   tool-less model request (model.js); its answer is data, never an action: the only accepted
+ *   answer is progress and noteAppend for those tasks, and anything else (a status, an unknown or
+ *   unbound task, another shape) rejects it whole. It is applied all or nothing: when, at the commit,
+ *   the turn is no longer the current work turn or any patched task's binding or actionable status
+ *   is gone, nothing is written (`stale`). The update itself sends no message and wakes no one.
  * Both then mark the session idle and ask the scheduler to evaluate.
  */
 import { createHash } from 'node:crypto'
@@ -104,23 +108,28 @@ export function createReturns({ store, sessions, scheduler, model, instance, now
       const send = await model.prepare(route, { tasks: tasks.map(({ id, title, status, progress, note }) => ({ id, title, status, progress, note })), report: report.text })
       const rows = parsePatch(await send(), new Set(tasks.map((task) => task.id)))
       if (rows.length === 0) return skip(WHY.noChange)
-      await store.change((current) => {
+      // The design checks the work turn before the request and again before the commit.
+      if (!await instance()?.events?.isCurrentWorkTurn?.(event)) return skip(WHY.notCurrent)
+      const { result } = await store.change((current) => {
         const at = now()
         // Applied only while the very bindings captured at the return are still active (a detach and
-        // re-attach during the call is a new binding) and their task is still actionable.
+        // re-attach during the call is a new binding) and every patched task is still actionable;
+        // otherwise the whole patch is discarded (never a partial update).
         const captured = new Set(bindings.map((binding) => binding.bindingId))
         const live = new Set(current.bindings.filter((binding) => captured.has(binding.bindingId) && isActive(binding)).map((binding) => binding.taskId))
+        const indexes = rows.map((row) => current.tasks.findIndex((task) => task.id === row.taskId))
+        if (indexes.some((index, at) => index < 0 || !live.has(rows[at].taskId) || !ACTIONABLE_STATUSES.includes(current.tasks[index].status))) return { stale: true }
         let next = current
-        for (const row of rows) {
-          const index = next.tasks.findIndex((task) => task.id === row.taskId)
-          if (index < 0 || !live.has(row.taskId) || !ACTIONABLE_STATUSES.includes(next.tasks[index].status)) continue
+        rows.forEach((row, position) => {
+          const index = indexes[position]
           const task = patched(next.tasks[index], row, at)
           if (task !== next.tasks[index]) next = withActivity({ ...next, tasks: next.tasks.with(index, task) }, task.id, ACTIVITY.update, WHY.applied, at)
-        }
+        })
         return next === current ? {} : { doc: next }
       })
+      if (result.stale) return skip(WHY.stale)
     } catch (error) {
-      logger.warn(LOG.updateFailed, error?.code ?? error?.message)
+      logger.warn(LOG.updateFailed, error?.code ?? error?.message, error?.field ?? LOG.noField)
       return skip(Object.values(WHY).includes(error?.code ?? error?.message) ? (error.code ?? error.message) : WHY.modelFailed)
     }
   }
