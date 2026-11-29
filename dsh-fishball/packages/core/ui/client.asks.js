@@ -43,6 +43,8 @@ window.__ModuleLoader__.load({
       // V1 capped the entire pile at 45vh to leave the composer and transcript usable.
       pileHeight: '45vh',
       pileHeadingSpace: '38px',
+      // The sticky bottom Send answer bar: its sm button (28px), 8px padding twice and its hairline.
+      pileSendSpace: '45px',
       minQuestionCardHeight: '160px',
       ownSessionLabel: 'Fishball',
       pileFill: '--dsw-alias-bg-layer-1',
@@ -73,6 +75,8 @@ window.__ModuleLoader__.load({
       growChrome: '13px',
       // The overlay scrollbar stays visible this long after the box's last scroll event.
       scrollIdleMs: 800,
+      // The box's attribute while its scrollbar shows (useGrowingBox).
+      scrollbarShown: 'data-fishball-ask-scrollbar',
       scrollbarInk: '--dsw-alias-label-tertiary',
       // A row arriving while the pile is folded tints the heading for this long (the user asked for
       // a brief signal instead of auto-expanding).
@@ -200,7 +204,7 @@ window.__ModuleLoader__.load({
     const css = [
       // V1's capped surface with a sticky heading and hairline separators, framed in amber: the pile
       // is drawn only while it has rows, so the frame always means "something waits for you".
-      `.${ASKS_UI.css.root}{max-height:${ASKS_UI.pileHeight};display:block;overflow:auto;overscroll-behavior:contain;border:${ASKS_UI.frameWidth} solid var(${ASKS_UI.frame});border-radius:var(--dsw-radius-lg);background:var(${ASKS_UI.pileFill});color:var(--dsw-alias-label-secondary);font-size:13px;line-height:1.5;scroll-padding-top:${ASKS_UI.pileHeadingSpace}}`,
+      `.${ASKS_UI.css.root}{max-height:${ASKS_UI.pileHeight};display:block;overflow:auto;overscroll-behavior:contain;border:${ASKS_UI.frameWidth} solid var(${ASKS_UI.frame});border-radius:var(--dsw-radius-lg);background:var(${ASKS_UI.pileFill});color:var(--dsw-alias-label-secondary);font-size:13px;line-height:1.5;scroll-padding-top:${ASKS_UI.pileHeadingSpace};scroll-padding-bottom:${ASKS_UI.pileSendSpace}}`,
       `.${ASKS_UI.css.pileHead}{position:sticky;top:0;z-index:1;margin:0;background:var(${ASKS_UI.headFill});color:var(--dsw-alias-label-primary);font:inherit;font-weight:600}`,
       // The heading is the pile's one toggle; its hairline separates it from the rows only when open.
       `.${ASKS_UI.css.pileToggle}{display:flex;align-items:center;gap:8px;width:100%;border:0;padding:8px 12px;background:none;color:inherit;font:inherit;text-align:start;cursor:pointer}`,
@@ -232,9 +236,10 @@ window.__ModuleLoader__.load({
       `.${ASKS_UI.css.source}{min-width:0;max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;unicode-bidi:plaintext;font:var(--dsw-font-xxs-strong-12);color:var(--dsw-alias-label-primary)}`,
       `.${ASKS_UI.css.time}{margin-left:auto;white-space:nowrap}`,
       `.${ASKS_UI.css.body}{display:grid;gap:6px;padding:0 12px 10px}`,
-      // Reserve space for the accordion header and Submit before allocating space to questions.
-      // Scrolling the outer dock alone cannot reveal controls clipped by the card surface.
-      `.${ASKS_UI.css.questionCard}{display:flex;flex-direction:column;max-height:min(${ASKS_UI.pileHeight}, max(${ASKS_UI.minQuestionCardHeight}, calc(${ASKS_UI.pileHeight} - ${ASKS_UI.pileHeadingSpace})));overflow-y:auto}`,
+      // Reserve space for the pile's heading and its bottom Send answer bar, then the row's own
+      // header and Submit, before allocating space to questions. Scrolling the outer dock alone
+      // cannot reveal controls clipped by the card surface or covered by the sticky bar.
+      `.${ASKS_UI.css.questionCard}{display:flex;flex-direction:column;max-height:min(${ASKS_UI.pileHeight}, max(${ASKS_UI.minQuestionCardHeight}, calc(${ASKS_UI.pileHeight} - ${ASKS_UI.pileHeadingSpace} - ${ASKS_UI.pileSendSpace})));overflow-y:auto}`,
       `.${ASKS_UI.css.questionCard}>.${ASKS_UI.css.body}{display:flex;flex-direction:column;min-height:0}`,
       `.${ASKS_UI.css.questionCard}>.${ASKS_UI.css.body}>:not(.${ASKS_UI.css.questionList}){flex:none}`,
       // If wrapped chrome leaves too little room, the card itself can scroll instead of clipping.
@@ -260,10 +265,10 @@ window.__ModuleLoader__.load({
       // overlay: transparent until hover or a scroll (standard properties for Chrome and Firefox,
       // the WebKit pseudo-elements for Safari, which ignores scrollbar-color).
       `.${ASKS_UI.css.grow}{resize:none;overflow-x:hidden;overflow-y:auto;overflow-wrap:anywhere;max-height:calc(${ASKS_UI.growMaxLines}lh + ${ASKS_UI.growChrome});scrollbar-width:thin;scrollbar-color:transparent transparent}`,
-      `.${ASKS_UI.css.grow}:hover,.${ASKS_UI.css.grow}[data-fishball-ask-scrolling]{scrollbar-color:var(${ASKS_UI.scrollbarInk}) transparent}`,
+      `.${ASKS_UI.css.grow}:hover,.${ASKS_UI.css.grow}[${ASKS_UI.scrollbarShown}]{scrollbar-color:var(${ASKS_UI.scrollbarInk}) transparent}`,
       `.${ASKS_UI.css.grow}::-webkit-scrollbar{width:6px;height:0}`,
       `.${ASKS_UI.css.grow}::-webkit-scrollbar-thumb{border-radius:3px;background:transparent}`,
-      `.${ASKS_UI.css.grow}:hover::-webkit-scrollbar-thumb,.${ASKS_UI.css.grow}[data-fishball-ask-scrolling]::-webkit-scrollbar-thumb{background:var(${ASKS_UI.scrollbarInk})}`,
+      `.${ASKS_UI.css.grow}:hover::-webkit-scrollbar-thumb,.${ASKS_UI.css.grow}[${ASKS_UI.scrollbarShown}]::-webkit-scrollbar-thumb{background:var(${ASKS_UI.scrollbarInk})}`,
       `.${ASKS_UI.css.mark}{flex:none;font:var(--dsw-font-xxs-12);color:var(--dsw-alias-label-tertiary)}`,
       // The bottom Send answer stays reachable at the pile's foot while its rows scroll.
       `.${ASKS_UI.css.send}{position:sticky;bottom:0;display:flex;align-items:center;justify-content:flex-end;flex-wrap:wrap;gap:8px;padding:8px 12px;border-top:.5px solid var(--dsw-alias-border-l2);background:var(${ASKS_UI.pileFill})}`,
@@ -304,15 +309,22 @@ window.__ModuleLoader__.load({
         observer.observe(box)
         return () => observer.disconnect()
       }, [fit])
-      // The overlay scrollbar shows while scrolling (CSS shows it on hover); cleared after a pause.
-      const idle = React.useRef(undefined)
-      React.useEffect(() => () => clearTimeout(idle.current), [])
-      const onScroll = () => {
-        ref.current?.setAttribute('data-fishball-ask-scrolling', '')
-        clearTimeout(idle.current)
-        idle.current = setTimeout(() => ref.current?.removeAttribute('data-fishball-ask-scrolling'), ASKS_UI.scrollIdleMs)
+      /**
+       * The overlay scrollbar shows while the pointer is over the box or it scrolls (until a pause).
+       * Set from pointer events rather than CSS :hover alone: Chrome does not repaint a scrollbar
+       * whose scrollbar-color changes by :hover (seen in the lab, 2026-11-29), but does on an attribute.
+       */
+      const state = React.useRef({ over: false, scrolling: false, idle: undefined })
+      React.useEffect(() => () => clearTimeout(state.current.idle), [])
+      const show = (patch) => {
+        Object.assign(state.current, patch)
+        ref.current?.toggleAttribute(ASKS_UI.scrollbarShown, state.current.over || state.current.scrolling)
       }
-      return { ref, onScroll }
+      const onScroll = () => {
+        clearTimeout(state.current.idle)
+        show({ scrolling: true, idle: setTimeout(() => show({ scrolling: false }), ASKS_UI.scrollIdleMs) })
+      }
+      return { ref, onScroll, onPointerEnter: () => show({ over: true }), onPointerLeave: () => show({ over: false }) }
     }
 
     /**
