@@ -298,14 +298,21 @@ export const FIXTURE = Object.freeze({
 })
 
 /**
- * The E2E finding (the lead, 2026-11-29): taskboard_add takes `tasks` given as a string that JSON-encodes
- * an array, decoded and treated exactly like the array. Test data for the other string classes.
+ * The E2E findings (the lead, 2026-11-29): a string argument of taskboard_add / _update / _memo is decoded
+ * only when it encodes a value of that field's kind (tasks, subtasks: an array; progress: an integer;
+ * delete: a boolean) and is then treated exactly like that value; text fields are never decoded.
  */
 export const ENCODED = Object.freeze({
   object: JSON.stringify({ title: 'fbtest encoded object' }),
   number: JSON.stringify(5),
   notJson: '[{"title": fbtest not json',
   empty: '',
+  /** The lab model JSON-encodes every argument (the lead, 2026-11-29): the other fields' strings. */
+  subtasksKey: 'subtasks',
+  progress: Object.freeze({ integer: '50', integerValue: 50, zero: '0', full: '100', percent: '50%', fraction: '0.5', word: 'abc', over: '101', negative: '-1' }),
+  deleteTrue: 'true', deleteFalse: 'false', deleteWord: 'yes',
+  /** Text that looks like JSON; text fields are never decoded. */
+  text: Object.freeze({ number: '42', array: '[1, 2]', quoted: '"fbtest quoted"', bool: 'true' }),
 })
 
 /**

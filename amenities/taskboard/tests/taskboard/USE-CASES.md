@@ -35,10 +35,10 @@ the `write` tool.
 | TB-EP-01 | EP | the five tools are visible in a new session's own agent scope |
 | TB-EP-02 (5) | EP | todo, in_progress, blocked, dropped written (done is a review, TB-REV); an unknown status |
 | TB-EP-03 (7), TB-EP-04, TB-EP-05 (5), TB-EP-06 | EP | unknown keys with their paths; not-found; argument shapes; trimming |
-| TB-EP-13 (10) | EP | `tasks` as a JSON-encoded string (the lead's E2E finding): a valid array, nested subtasks, a done item (review), under a parentId, an invalid item, `[]` → exactly as the array; an object, a number, not JSON, empty → invalid-input `tasks` |
+| TB-EP-13 (27) | EP | JSON-encoded arguments (the lead's E2E findings): `tasks` as a string — a valid array, nested subtasks, a done item (review), under a parentId, an invalid item, `[]` → exactly as the array; an object, a number, not JSON, empty → invalid-input `tasks`. `subtasks` encoded inside a decoded or plain item → decoded; as an object / not JSON → `tasks[0].subtasks`. `progress` "50", "0" → the integer (update, add, nested); "50%", "0.5", "abc", "101", "-1" → invalid-input `progress`; "100" → a completion review. `delete` "true" deletes; "false", "yes" → `delete`. Text fields ("42", "[1, 2]", quoted, "true") stay literal; a JSON-quoted id / parentId is not decoded |
 | TB-DT-04 (7), TB-DT-05 (5) | DT | memo forms; add atomicity |
 | TB-ST-02 | ST | no-op keeps the revision, a refusal keeps it, a change adds 1 |
-| TB-BVA-01…07 | BVA | title, note, memo lengths (ascii, astral, padded); progress −1, 0, 99, 101, 1.5, "50"; depth 5/6; tasks 500/501; memos 200/201 |
+| TB-BVA-01…07 | BVA | title, note, memo lengths (ascii, astral, padded); progress −1, 0, 99, 101, 1.5 refused or written; "50" (a string) decoded to 50 by the tools; depth 5/6; tasks 500/501; memos 200/201 |
 | TB-REV-DT-01 (7) | DT | update / add with done, 100, both → review proposedBy tool, other fields written; a nested done subtask |
 | TB-REV-BVA-01 | BVA | 99 written, 100 a review |
 | TB-REV-DT-02 (4) | DT | resolve: model confirm → self-review; model reject; owner confirm applies; owner reject |

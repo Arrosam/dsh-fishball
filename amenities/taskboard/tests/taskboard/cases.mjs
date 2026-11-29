@@ -309,6 +309,108 @@ function registerEncodedTasks() {
     const out = await same(tb, [])
     assert.deepEqual([out.ok, out.code, out.field], [false, CODE.invalidInput, FIELD.tasks])
   })
+  // ---- every argument JSON-encoded (the lab model's E2E habit): decoded only into the field's own kind
+  row('TB-EP-13', 'subtasks encoded inside a decoded item', 'tasks encoded, and an item\'s subtasks encoded again inside it: decoded, the same result as the plain arrays', async () => {
+    const tb = await world()
+    const plain = [{ title: FIXTURE.goal, subtasks: [{ title: FIXTURE.flights }, { title: FIXTURE.hotel }] }]
+    const encoded = JSON.stringify([{ title: FIXTURE.goal, subtasks: JSON.stringify([{ title: FIXTURE.flights }, { title: FIXTURE.hotel }]) }])
+    const asArray = await outcome(tb, await tb.session(), { tasks: plain })
+    const asString = await outcome(tb, await tb.session(), { tasks: encoded })
+    assert.deepEqual(asString, asArray)
+    assert.deepEqual(asString.created, [[FIXTURE.goal, null], [FIXTURE.flights, FIXTURE.goal], [FIXTURE.hotel, FIXTURE.goal]])
+  })
+  row('TB-EP-13', 'subtasks encoded in a plain item', 'a plain tasks array whose item carries subtasks as an encoded array: decoded', async () => {
+    const tb = await world()
+    const out = await outcome(tb, await tb.session(), { tasks: [{ title: FIXTURE.goal, subtasks: JSON.stringify([{ title: FIXTURE.flights }]) }] })
+    assert.equal(out.ok, true)
+    assert.deepEqual(out.created, [[FIXTURE.goal, null], [FIXTURE.flights, FIXTURE.goal]])
+  })
+  for (const [label, value] of [['an object', ENCODED.object], ['not JSON', ENCODED.notJson]]) {
+    row('TB-EP-13', 'subtasks ' + label, 'an item\'s subtasks as a string that is ' + label + ': invalid-input, field tasks[0].subtasks; nothing created', async () => {
+      const tb = await world()
+      const s = await seeded(tb)
+      refused(await unchanged(tb, s, () => tb.tool(s, TOOL.add, { tasks: [{ title: FIXTURE.goal, subtasks: value }] })), CODE.invalidInput, FIELD.nested([0], ENCODED.subtasksKey))
+    })
+  }
+  // progress: a string encoding an integer is that integer; anything else is refused, field progress.
+  for (const [label, value, written] of [['"50"', ENCODED.progress.integer, ENCODED.progress.integerValue], ['"0"', ENCODED.progress.zero, LIMIT.progress.min]]) {
+    row('TB-EP-13', 'progress ' + label, 'progress as the string ' + label + ' is the integer ' + written + ' for update, add and a nested add', async () => {
+      const tb = await world()
+      const s = await seeded(tb)
+      const id = (await tb.board(s)).tasks[1].id
+      assert.equal((await tb.ok(s, TOOL.update, { id, progress: value })).task.progress, written)
+      const { created } = await tb.ok(s, TOOL.add, { tasks: [{ title: FIXTURE.title(1), progress: value, subtasks: [{ title: FIXTURE.title(2), progress: value }] }] })
+      const board = await tb.board(s)
+      for (const c of created) assert.equal(board.tasks.find((t) => t.id === c.id).progress, written, c.title)
+    })
+  }
+  for (const [label, value] of [['"50%"', ENCODED.progress.percent], ['"0.5"', ENCODED.progress.fraction], ['"abc"', ENCODED.progress.word], ['"101"', ENCODED.progress.over], ['"-1"', ENCODED.progress.negative]]) {
+    row('TB-EP-13', 'progress ' + label, 'progress as the string ' + label + ': invalid-input, field progress (update) / tasks[0].progress (add); nothing changes', async () => {
+      const tb = await world()
+      const s = await seeded(tb)
+      const id = (await tb.board(s)).tasks[1].id
+      refused(await unchanged(tb, s, () => tb.tool(s, TOOL.update, { id, progress: value })), CODE.invalidInput, FIELD.progress)
+      refused(await unchanged(tb, s, () => tb.tool(s, TOOL.add, { tasks: [{ title: FIXTURE.title(1), progress: value }] })), CODE.invalidInput, FIELD.nested([0], FIELD.progress))
+    })
+  }
+  row('TB-EP-13', 'progress "100"', 'progress as the string "100" still becomes a completion review (update keeps the old progress; add creates todo/0)', async () => {
+    const tb = await world()
+    const s = await seeded(tb)
+    const task = (await tb.board(s)).tasks[1]
+    const updated = await tb.ok(s, TOOL.update, { id: task.id, progress: ENCODED.progress.full })
+    assert.deepEqual(updated.reviewRequested, [task.id])
+    const added = await tb.ok(s, TOOL.add, { tasks: JSON.stringify([{ title: FIXTURE.title(1), progress: ENCODED.progress.full }]) })
+    assert.deepEqual(added.reviewRequested, [added.created[0].id])
+    const board = await tb.board(s)
+    assert.equal(board.tasks.find((t) => t.id === task.id).progress, task.progress)
+    assert.equal(board.tasks.find((t) => t.id === added.created[0].id).progress, TASK_DEFAULT.progress)
+    assertReview(board.reviews, task.id, REVIEW.by.tool, { progress: LIMIT.progress.max })
+    assertReview(board.reviews, added.created[0].id, REVIEW.by.tool, { progress: LIMIT.progress.max })
+  })
+  // delete: a string encoding a boolean is that boolean.
+  row('TB-EP-13', 'delete "true"', 'taskboard_memo with delete as the string "true": the memo is deleted', async () => {
+    const tb = await world()
+    const s = await seeded(tb)
+    const id = (await tb.board(s)).memos[0].id
+    const result = await tb.ok(s, TOOL.memo, { id, delete: ENCODED.deleteTrue })
+    assert.equal(result.deleted, id)
+    assert.deepEqual((await tb.board(s)).memos, [])
+  })
+  for (const [label, value] of [['"false"', ENCODED.deleteFalse], ['"yes"', ENCODED.deleteWord]]) {
+    row('TB-EP-13', 'delete ' + label, 'taskboard_memo with delete as the string ' + label + ': invalid-input, field delete (as delete: false is); nothing changes', async () => {
+      const tb = await world()
+      const s = await seeded(tb)
+      const id = (await tb.board(s)).memos[0].id
+      refused(await unchanged(tb, s, () => tb.tool(s, TOOL.memo, { id, delete: value })), CODE.invalidInput, FIELD.delete)
+    })
+  }
+  // Text fields are never decoded.
+  row('TB-EP-13', 'text fields', 'title, note and memo text that look like JSON stay the literal text (add, update, memo)', async () => {
+    const tb = await world()
+    const s = await tb.session()
+    const [task] = await tb.add(s, [{ title: ENCODED.text.number, note: ENCODED.text.array }])
+    let board = await tb.board(s)
+    assert.deepEqual(pick(board.tasks[0], ['title', 'note']), { title: ENCODED.text.number, note: ENCODED.text.array })
+    await tb.ok(s, TOOL.update, { id: task.id, title: ENCODED.text.quoted, note: ENCODED.text.bool })
+    const { memo } = await tb.ok(s, TOOL.memo, { text: ENCODED.text.number })
+    board = await tb.board(s)
+    assert.deepEqual(pick(board.tasks[0], ['title', 'note']), { title: ENCODED.text.quoted, note: ENCODED.text.bool })
+    assert.equal(board.memos.find((m) => m.id === memo.id).text, ENCODED.text.number)
+    await tb.ok(s, TOOL.memo, { id: memo.id, text: ENCODED.text.quoted })
+    assert.equal((await tb.board(s)).memos.find((m) => m.id === memo.id).text, ENCODED.text.quoted)
+  })
+  row('TB-EP-13', 'id and parentId', 'an id or parentId given JSON-quoted is not decoded: it names no task, so it is refused (field id / parentId); nothing changes', async () => {
+    const tb = await world()
+    const s = await seeded(tb)
+    const board = await tb.board(s)
+    const quoted = JSON.stringify(board.tasks[0].id)
+    const update = await unchanged(tb, s, () => tb.tool(s, TOOL.update, { id: quoted, status: STATUS.blocked }))
+    assert.deepEqual([update?.ok, update?.field], [false, FIELD.id], json(update))
+    const add = await unchanged(tb, s, () => tb.tool(s, TOOL.add, { tasks: [{ title: FIXTURE.title(1) }], parentId: quoted }))
+    assert.deepEqual([add?.ok, add?.field], [false, FIELD.parentId], json(add))
+    const memo = await unchanged(tb, s, () => tb.tool(s, TOOL.memo, { id: JSON.stringify(board.memos[0].id), text: FIXTURE.visa }))
+    assert.deepEqual([memo?.ok, memo?.field], [false, FIELD.id], json(memo))
+  })
   for (const [label, value] of [['an object', ENCODED.object], ['a number', ENCODED.number], ['not JSON', ENCODED.notJson], ['empty', ENCODED.empty]]) {
     row('TB-EP-13', 'string ' + label, 'tasks as a string that is ' + label + ': invalid-input, field tasks; nothing changes', async () => {
       const tb = await world()
@@ -357,13 +459,20 @@ function registerLimitCases() {
     })
   })
   // 100 is a valid value that files a review (SPEC 3); -1, 101, 1.5 and "50" are invalid.
-  const progressRows = [['-1', LIMIT.progress.min - 1, false], ['0', LIMIT.progress.min, true], ['99', LIMIT.progress.max - 1, true], ['101', LIMIT.progress.max + 1, false], ['1.5', FIXTURE.fraction, false], ['"50"', FIXTURE.numericString, false]]
+  // "50" (a string) is decoded to 50 by the tools since the lead's E2E rule (TB-EP-13); the POST body still refuses it (TB-EP-07).
+  const progressRows = [['-1', LIMIT.progress.min - 1, false], ['0', LIMIT.progress.min, true], ['99', LIMIT.progress.max - 1, true], ['101', LIMIT.progress.max + 1, false], ['1.5', FIXTURE.fraction, false], ['"50" (a string encoding an integer)', FIXTURE.numericString, true]]
   progressRows.forEach(([what, value, accepted], index) => {
     row('TB-BVA-04', index + 1, 'progress ' + what + ': ' + (accepted ? 'written' : 'invalid-input progress / tasks[0].progress'), async () => {
       const tb = await world()
       const s = await seeded(tb)
       const id = (await tb.board(s)).tasks[1].id
-      if (accepted) { assert.equal((await tb.ok(s, TOOL.update, { id, progress: value })).task.progress, value); await tb.ok(s, TOOL.add, { tasks: [{ title: FIXTURE.title(1), progress: value }] }); return }
+      if (accepted) {
+        const written = typeof value === 'string' ? JSON.parse(value) : value
+        assert.equal((await tb.ok(s, TOOL.update, { id, progress: value })).task.progress, written)
+        await tb.ok(s, TOOL.add, { tasks: [{ title: FIXTURE.title(1), progress: value }] })
+        assert.equal((await tb.board(s)).tasks.at(-1).progress, written)
+        return
+      }
       refused(await unchanged(tb, s, () => tb.tool(s, TOOL.update, { id, progress: value })), CODE.invalidInput, FIELD.progress)
       refused(await unchanged(tb, s, () => tb.tool(s, TOOL.add, { tasks: [{ title: FIXTURE.title(1), progress: value }] })), CODE.invalidInput, FIELD.nested([0], FIELD.progress))
     })
