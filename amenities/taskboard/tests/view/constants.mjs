@@ -157,3 +157,25 @@ export const HARNESS = Object.freeze({
   evidence: Object.freeze({ board: 'taskboard-board-light-360.png', settings: 'taskboard-settings-light-360.png' }),
   png: 'png',
 })
+/**
+ * AP: the owner's Approve (C §4 Approve; the approved design docs/proposals/taskboard-approve/ on
+ * taskboard-approve-design @5227ccf1, board.html; the lead's requirements of 2026-11-30): the public markup, DSH's
+ * Button variant, the route and the English / Chinese copy, verbatim; the opt-in evidence PNG names (harness).
+ */
+export const AP = Object.freeze({
+  action: 'approve',
+  /** The design's owner-controls container (board.html `span.owners`, as the client names it). */
+  owners: 'fb-tb-owners',
+  notice: 'fb-tb-notice',
+  variant: 'outline',
+  route: '/api/fishball-taskboard/approve',
+  label: Object.freeze({ en: 'Approve', zh: '批准' }),
+  aria: (title) => 'Approve ' + title,
+  approved: Object.freeze({ en: (title) => 'Approved: ' + title + '.', zh: (title) => '已批准：' + title + '。' }),
+  stale: 'Not done: the board changed meanwhile. The current board is shown; check and try again.',
+  refused: (code, hint) => 'Refused (' + code + '). ' + hint,
+  network: 'Not done: the board could not be written. Try again.',
+  /** Controls the design rules out. */
+  forbidden: /approve all|undo/i,
+  evidence: Object.freeze({ before: 'approve-before.png', after: 'approve-after.png' }),
+})

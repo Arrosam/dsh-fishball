@@ -237,3 +237,22 @@ export const codePoints = (s) => [...s].length
 
 /** Harness timing only; never an oracle. */
 export const WAIT = Object.freeze({ pollMs: 100, quietMs: 1500, untilMs: 20000, testMs: 240000, expiryMarginMs: 1500 })
+/**
+ * AP: the owner's Approve (C §3.1 "Approve", §4 Approve and its routes row; the approved design
+ * docs/proposals/taskboard-approve/ on taskboard-approve-design @5227ccf1; the lead's requirements of 2026-11-30):
+ * - its route (C §4 routes table);
+ * - a refusal's fixed `to` (the target status of an approve);
+ * - the task's owner activity line, verbatim;
+ * - Fishball's one notice, verbatim, the title JSON-quoted;
+ * - the line Fishball's guide (system prompt section fishball-taskboard) gains, verbatim (the lead's wording of
+ *   2026-11-30, second revision).
+ */
+export const APPROVE = Object.freeze({
+  route: '/api/fishball-taskboard/approve',
+  to: 'done',
+  ownerText: 'approved by the owner',
+  notice: (title, id) => 'Task board: Owner approved ' + JSON.stringify(title) + ' (task ' + id + '). Task is done. This is information only; no further work is requested.',
+  guideLine: '- Besides drop and reopen (below), the user can approve a task that is awaiting_review from the board: it becomes done and you are told once. That notice is information only; do not start more work on the task because of it.',
+  /** Test data: a title JSON must escape (quotes, a backslash, markup). */
+  hostileTitle: () => 'fbtest "approve" \\ <b>me</b> ' + unique(),
+})

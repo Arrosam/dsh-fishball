@@ -1,7 +1,7 @@
 /**
  * The owner's routes (contract §4) on DSH's owner-only `connection.fetch`: read and follow the one
- * board, drop or reopen a task, change the settings, list the models the updater may use. The board
- * is read-only otherwise (the user, 2026-11-30): the whole-board save and the routine form are gone;
+ * board, drop, approve or reopen a task, change the settings, list the models the updater may use. The
+ * board is read-only otherwise (the user, 2026-11-30): the whole-board save and the routine form are gone;
  * tasks, statuses and routines are Fishball's, through its tools. Without a compatible Fishball core every route answers 503
  * `board-unavailable`: the board is Fishball's, and the general per-session routes are gone
  * (a stale client naming a session is never redirected to Fishball's board).
@@ -79,6 +79,7 @@ export function registerRoutes(ctx, { service, models, onBoard }) {
       { path: ROUTE.board, methods: [ROUTE.get], fetch: route(async (_request, current) => current.view()) },
       { path: ROUTE.events, methods: [ROUTE.get], fetch: events },
       { path: ROUTE.drop, methods: [ROUTE.post], fetch: post((current, body) => current.drop(body)) },
+      { path: ROUTE.approve, methods: [ROUTE.post], fetch: post((current, body) => current.approve(body)) },
       { path: ROUTE.reopen, methods: [ROUTE.post], fetch: post((current, body) => current.reopen(body)) },
       { path: ROUTE.settings, methods: [ROUTE.post], fetch: post((current, body) => current.settings(body)) },
       { path: ROUTE.models, methods: [ROUTE.get], fetch: route(async () => ({ ok: true, models: await models() })) },

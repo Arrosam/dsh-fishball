@@ -83,3 +83,25 @@ export function dropAnswer(r, id) {
 }
 /** Whether the task's activity has an entry of kind `kind` (or any kind) whose text includes `text`. */
 export const activityHas = (task, text, kind) => (task?.activity ?? []).some((a) => (kind === undefined || a.kind === kind) && String(a.text ?? '').includes(text))
+// ================================================================= AP: the owner's Approve (owner-approve.test.mjs)
+// Appended (merge hygiene with taskboard-done-ignores-wait, the lead 2026-11-30); owner.test.mjs keeps its own
+// BAD_DROP_BODIES, which this list restates row for row, so both may share it once the branches meet.
+/** AP: the owner's Approve. */
+export const approve = (tb, body) => tb.post(APPROVE.route, body)
+/**
+ * Q E 1, F, AP: the request bodies an owner write refuses 400 invalid-input — not a record, taskId missing or not a
+ * string, expectedVersion not a safe integer — as [label, make(valid body), the field named when the answer names one].
+ */
+export const BAD_BODIES = Object.freeze([
+  ['body null', () => null, undefined],
+  ['body an array', () => [], undefined],
+  ['body a string', () => 'fbtest', undefined],
+  ['taskId missing', (b) => ({ expectedVersion: b.expectedVersion }), OWNER.field.taskId],
+  ['taskId a number', (b) => ({ ...b, taskId: 42 }), OWNER.field.taskId],
+  ['expectedVersion missing', (b) => ({ taskId: b.taskId }), OWNER.field.expectedVersion],
+  ['expectedVersion 1.5', (b) => ({ ...b, expectedVersion: 1.5 }), OWNER.field.expectedVersion],
+  ['expectedVersion "1"', (b) => ({ ...b, expectedVersion: String(b.expectedVersion) }), OWNER.field.expectedVersion],
+  ['expectedVersion MAX_SAFE_INTEGER + 1', (b) => ({ ...b, expectedVersion: Number.MAX_SAFE_INTEGER + 1 }), OWNER.field.expectedVersion],
+  ['expectedVersion null', (b) => ({ ...b, expectedVersion: null }), OWNER.field.expectedVersion],
+])
+import { APPROVE } from './constants.mjs'

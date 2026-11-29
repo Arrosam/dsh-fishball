@@ -8,7 +8,7 @@ import { ACTIVITY, CODE, END_REASON, HOST, NAMESPACE, OWNER, ROUTE, SCHEDULE } f
 import { addTasks, changeMemo, isRecord, refusal, updateTask } from './board.js'
 import { isTimeZone, localDay, normalizeRoutine, usedOn } from './routine.js'
 import { attach, closeBindings, newEpisode, sessionsOf, withActivity, withTasks, zoneOf } from './tasks.js'
-import { assertDroppable, dropCommit, dropPlan, instructionOf, overtakenRefusal, ownedTask, ownerArgs, reopenCommit } from './owner.js'
+import { approveCommit, assertDroppable, dropCommit, dropPlan, instructionOf, overtakenRefusal, ownedTask, ownerArgs, reopenCommit } from './owner.js'
 import { boardView } from './view.js'
 
 export const newId = (prefix) => prefix + randomUUID()
@@ -193,6 +193,28 @@ export function createService({ store, sessions, stateOf, scheduler, instance, m
     return { ...done, task: view({ taskIds: [args.taskId] }).tasks[0] }
   }
 
+  /**
+   * The owner's close-to-done: the one call an owner action that makes a task done goes through
+   * (today only Approve). One commit (owner.js approveCommit): done, Fishball told once, never woken.
+   *
+   * MERGE POINT (the user's rule, 2026-11-30): a task that becomes done or dropped by any path has its
+   * attached sessions stopped, detached and released (one also attached to another open task is only
+   * detached). That shared close path is built on branch taskboard-done-ignores-wait; wire it in here,
+   * in Drop's shape (dropNow above), not inside this one store write: check status and version before
+   * any stop; stop and release outside the store writer, queued on dropTail and under scheduler.hold;
+   * then commit, recording what was done to the sessions even if Fishball moved the task meanwhile;
+   * approveCommit then loses its running/waiting refusal and the answer gains `sessions` (the client's
+   * outcome line must then not call an approval "dropped", client.js outcomeOf).
+   * Kept separate from reopen's (identical) write-then-view lines so the two branches merge cleanly.
+   */
+  async function ownerCloseToDone(args) {
+    const done = await write((doc, at) => ({ doc: approveCommit(doc, { task: ownedTask(doc, args), at, noticeId: newId(SCHEDULE.notice.owner), stateOf }) }))
+    return { ...done, task: view({ taskIds: [args.taskId] }).tasks[0] }
+  }
+
+  /** The owner's Approve of a task awaiting review. */
+  const approve = (body) => ownerCloseToDone(ownerArgs(body))
+
   /** The owner's settings: exactly one of updaterModel, resume, enableImported. */
   async function settings(body) {
     const keys = isRecord(body) ? Object.keys(body) : []
@@ -228,6 +250,6 @@ export function createService({ store, sessions, stateOf, scheduler, instance, m
     add: (args) => write((doc, at) => { const { doc: next, created } = addTasks(doc, args, at, newId); return { doc: next, created } }),
     update: updateTaskTool,
     memo: (args) => write((doc, at) => { const { doc: next, ...rest } = changeMemo(doc, args, at, newId); return { doc: next, ...rest } }),
-    attach: attachSession, detach: detachSession, setRoutine, settings, drop, reopen,
+    attach: attachSession, detach: detachSession, setRoutine, settings, drop, approve, reopen,
   })
 }

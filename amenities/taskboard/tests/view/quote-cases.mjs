@@ -543,3 +543,5 @@ export function registerQuoteCases() {
     }
   }
 }
+/** The readers the Approve rows (view/approve-cases.mjs) share with these rows. */
+export { actionIn, completedCount, norm, onBoard, openCompleted, quoteOf, rowOf, tr }

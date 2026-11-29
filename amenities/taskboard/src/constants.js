@@ -133,7 +133,7 @@ export const ID = Object.freeze({
 export const BLOCKED_REASON = Object.freeze({ routineExpired: 'routine_expired', waitingForOwner: 'waiting_for_owner' })
 /** `deleted` stays readable: boards saved before the owner's delete was removed (2026-11-30) carry it. `dropped`: the owner's Drop. */
 export const END_REASON = Object.freeze({ detached: 'detached', released: 'released', retired: 'retired', deleted: 'deleted', dropped: 'dropped' })
-/** `review`: an old board's pending review, applied directly at the cutover or at open (migration.js). `owner`: the owner's Drop or Reopen. */
+/** `review`: an old board's pending review, applied directly at the cutover or at open (migration.js). `owner`: the owner's Drop, Approve or Reopen. */
 export const ACTIVITY = Object.freeze({ wake: 'wake', expiry: 'expiry', return: 'return', update: 'update', status: 'status', attach: 'attach', detach: 'detach', skip: 'skip', review: 'review', owner: 'owner' })
 export const PAUSE_REASON = Object.freeze({ ownerStop: 'owner-stop' })
 export const IMPORT_SOURCE = Object.freeze({ general: 'general-board', legacy: 'legacy-board' })
@@ -177,10 +177,12 @@ export const ROUTE = Object.freeze({
   events: '/api/fishball-taskboard/events',
   settings: '/api/fishball-taskboard/settings',
   /**
-   * The owner's only two task writes (the user, 2026-11-30): Drop an open task, Reopen a closed one.
-   * Everything else (tasks, notes, statuses, routines) is Fishball's, through its tools.
+   * The owner's only task writes (the user, 2026-11-30): Drop an open task, Approve one awaiting
+   * review (docs/proposals/taskboard-approve/), Reopen a closed one. Everything else (tasks, notes,
+   * statuses, routines) is Fishball's, through its tools.
    */
   drop: '/api/fishball-taskboard/drop',
+  approve: '/api/fishball-taskboard/approve',
   reopen: '/api/fishball-taskboard/reopen',
   models: '/api/fishball-taskboard/models',
   zoneParam: 'tz',
@@ -255,6 +257,19 @@ export const OWNER = Object.freeze({
     closed: 'This task is already done or dropped. Reopen it instead.',
     open: 'Only a done or dropped task can be reopened.',
     running: 'A session attached to this task is running, which keeps it in progress. Ask Fishball to stop it, or wait until it stops.',
+  }),
+})
+
+/**
+ * The owner's Approve (the approved design, docs/proposals/taskboard-approve/): one click accepts an
+ * awaiting_review task as done; no confirmation, no note. Its refusal hints (the board offers the
+ * owner only its own actions, not the tools' status moves). `busy` goes once the shared close
+ * path stops the sessions instead (service.js ownerCloseToDone).
+ */
+export const APPROVE = Object.freeze({
+  hint: Object.freeze({
+    notAwaiting: 'This task is no longer awaiting review, so it was not approved. Check its current status on the board.',
+    busy: 'A session attached to this task is running or waiting for you, so the host is about to move it. Wait until it stops, or ask Fishball.',
   }),
 })
 

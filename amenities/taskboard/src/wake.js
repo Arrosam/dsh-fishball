@@ -30,8 +30,9 @@ export const WAKE_TEXT = Object.freeze({
 })
 
 /**
- * The owner's Drop and Reopen as Fishball reads them (fixed host text; titles and the owner's line
- * are JSON-quoted data). A drop is a notice, never a wake: the owner closed the task.
+ * The owner's Drop, Approve and Reopen as Fishball reads them (fixed host text; titles and the
+ * owner's line are JSON-quoted data). A drop or an approval is a notice, never a wake: the owner
+ * closed the task.
  */
 const OUTCOME_TEXT = Object.freeze({
   released: 'stopped and released to the user',
@@ -51,6 +52,9 @@ export const OWNER_TEXT = Object.freeze({
     `Task board: the owner dropped task ${task.id} ${JSON.stringify(task.title)}, but it was already ${task.status}, so its status was kept. Its sessions were handled for the drop:`,
     ...results.map((result) => '  · ' + sessionLine(result)),
   ].join('\n'),
+  /** Information only (the approved design): it must not read as a request for more work. */
+  approveNotice: (task) => `Task board: Owner approved ${JSON.stringify(task.title)} (task ${task.id}). Task is done. This is information only; no further work is requested.`,
+  approveActivity: 'approved by the owner',
   reopenHeading: 'Task board: the owner reopened a task. It is todo again and the host started no session for it. Re-plan it.',
   reopenInstruction: (text) => `  The owner's instruction (their words, quoted): ${JSON.stringify(text)}`,
   reopenNotice: (entry, instruction) => [OWNER_TEXT.reopenHeading, entry, ...(instruction ? [OWNER_TEXT.reopenInstruction(instruction)] : []), WAKE_TEXT.closing].join('\n'),

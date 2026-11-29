@@ -26,7 +26,7 @@ The published `1.0.0-alpha.1` predates this board; it arrives with the next rele
   owner-picked model, a scoped auto-update records progress and notes, never a status.
 - **Task board tab** (`client.js`) on the Fishball page, read-only: one stacked bar of the open tasks,
   their average progress, each task's activation limit, running sessions and wake; a card quotes its task
-  into Fishball's composer (DSH's native quote action); the owner's Drop and Reopen; settings (the
+  into Fishball's composer (DSH's native quote action); the owner's Drop, Approve and Reopen; settings (the
   auto-update model, Resume, imported tasks). **Compaction reminder**: memos after a compaction.
 - **Cutover**: the general board's verified manager row (or the original Fishball board) is imported
   once; imported tasks wait until the owner enables them. The native /goal is no longer taken over.
@@ -41,7 +41,7 @@ The published `1.0.0-alpha.1` predates this board; it arrives with the next rele
 | `src/routine.js`, `src/wake.js`, `src/scheduler.js` | routine gates and local days; eligibility and wake text; the scheduler |
 | `src/sessions.js`, `src/updater.js`, `src/model.js`, `src/updater-constants.js` | session states; returns and auto-update; the model port |
 | `src/service.js`, `src/tools.js`, `src/routes.js`, `src/view.js` | shared operations; tools; owner routes; the board view |
-| `src/owner.js` | the owner's Drop and Reopen (pure plans and commits) |
+| `src/owner.js` | the owner's Drop, Approve and Reopen (pure plans and commits) |
 | `src/store.js`, `src/migration.js` | the store; the cutover |
 | `src/guide.js`, `src/reminder.js`, `src/constants.js` | the prompt guide; the compaction reminder; the values |
 

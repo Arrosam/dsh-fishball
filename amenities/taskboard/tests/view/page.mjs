@@ -82,11 +82,12 @@ export function quoteSpy(answer = true) {
 /**
  * The tab mounted on a scripted page with the page-stream stand-in, in the manager's session (or
  * `sessionId`), with DSH's `inputActions` owner prop (`quotes`: a quoteSpy, or null for none) and the
- * UI language `lang`. `tab.answer(path, fn)` answers the tab's requests to `path` (recorded in
+ * UI language `lang` (`hostRefs`: ref'd host elements get page DOM elements). `tab.answer(path, fn)` answers the tab's requests to `path` (recorded in
  * `tab.fetches()`); unanswered routes are 404.
  */
-export async function boardTab(t, { sessionId = FIXTURE.manager, quotes = quoteSpy(), lang = 'en' } = {}) {
-  const w = createWorld({ lang, clients: [{ id: TASKBOARD.moduleId, file: exportPath(TASKBOARD.package, TASKBOARD.clientExport) }] })
+export async function boardTab(t, { sessionId = FIXTURE.manager, quotes = quoteSpy(), lang = 'en', hostRefs = false } = {}) {
+  // hostRefs: a ref'd host element (the heading the Approve row watches) gets a page DOM element with focus().
+  const w = createWorld({ lang, hostRefs, clients: [{ id: TASKBOARD.moduleId, file: exportPath(TASKBOARD.package, TASKBOARD.clientExport) }] })
   const answers = new Map([[TASKBOARD.models, () => ({ status: HARNESS.ok, json: { ok: true, models: FIXTURE.models } })]])
   const subscribers = []
   Object.assign(w.services, {
@@ -157,6 +158,8 @@ export async function boardTab(t, { sessionId = FIXTURE.manager, quotes = quoteS
       await page.settled()
     },
     quotes,
+    /** Lets pending answers and renders run (an answer released by the case). */
+    settle: () => page.settled(),
     answer(path, fn) { answers.set(path, fn) },
     fetches: () => w.fetches,
     /** Text-bearing `role` nodes (status / alert lines). */

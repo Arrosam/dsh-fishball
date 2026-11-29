@@ -25,3 +25,10 @@ caseTest('TBS-EP-07', 'no model calls', 'without core the row makes no model cal
   const tb = await world()
   assert.equal(await tb.call('updaterCallCount'), 0)
 })
+// AP (C §4 errors): the owner's Approve joins Drop and Reopen without core.
+import { APPROVE } from './system/constants.mjs'
+caseTest('TBS-EP-07', 'POST ' + APPROVE.route, 'without core POST ' + APPROVE.route + ' answers 503 board-unavailable', { timeout: WAIT.testMs }, async () => {
+  const tb = await world()
+  const r = await tb.post(APPROVE.route, { taskId: FIXTURE.oldId(1), expectedVersion: 1 })
+  assert.deepEqual([r.status, r.json?.code], [ROUTE.status.unavailable, CODE.unavailable], r.text)
+})

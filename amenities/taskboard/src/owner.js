@@ -1,18 +1,20 @@
 /**
- * The owner's two task actions on the board (the user, 2026-11-30): Drop an open task, Reopen a
- * done or dropped one. Nothing else on the board is the owner's to write: tasks, notes, statuses and
- * routines are Fishball's, set through its tools. Pure: the caller passes the clock and ids; the
+ * The owner's task actions on the board (the user, 2026-11-30): Drop an open task, Approve one
+ * awaiting review (docs/proposals/taskboard-approve/), Reopen a done or dropped one. Nothing else on
+ * the board is the owner's to write: tasks, notes, statuses and routines are Fishball's, set through
+ * its tools. Pure: the caller passes the clock and ids; the
  * session stops and releases happen before `dropCommit` (service.js), so the commit records them.
  */
-import { ACTIVITY, CLOSED_STATUSES, CODE, END_REASON, LIMITS, OWNER, SESSION_STATE, STATUS, TRANSITION_CODE } from './constants.js'
+import { ACTIVITY, APPROVE, CLOSED_STATUSES, CODE, END_REASON, LIMITS, OWNER, SESSION_STATE, STATUS, TRANSITION_CODE } from './constants.js'
 import { codePoints, isRecord, refusal, revisedTask, transitionError } from './board.js'
 import { activeBindings, anyIn, closeBindings, sameSession, sessionsOf, withActivity, withTasks } from './tasks.js'
 import { usedOn } from './routine.js'
+import { lockView } from './rules.js'
 import { OWNER_TEXT, wakeEntry } from './wake.js'
 
 const invalid = (field) => { throw refusal(CODE.invalidInput, field) }
 const isClosed = (task) => CLOSED_STATUSES.includes(task.status)
-const ALLOWED = Object.freeze({ drop: Object.freeze([STATUS.dropped]), reopen: Object.freeze([STATUS.todo]) })
+const ALLOWED = Object.freeze({ drop: Object.freeze([STATUS.dropped]), approve: Object.freeze([STATUS.done]), reopen: Object.freeze([STATUS.todo]) })
 
 /** The owner's request `{taskId, expectedVersion, ...}` checked as a record with these two fields. */
 export function ownerArgs(body) {
@@ -97,6 +99,29 @@ export function dropCommit(doc, { taskId, results, at, noticeId }) {
   const text = overtaken ? task && all.length > 0 && OWNER_TEXT.dropOvertaken(task, all) : OWNER_TEXT.dropNotice(task, all)
   const outbox = text ? [...next.outbox, { noticeId, taskIds: [], text, wake: false }] : next.outbox
   return { doc: { ...next, outbox }, results: all, overtaken }
+}
+
+/**
+ * The Approve's one commit (the approved design, docs/proposals/taskboard-approve/; called only
+ * through service.js ownerCloseToDone): the awaiting_review task to done, the owner's line in its
+ * activity, and one notice that tells Fishball (`wake: false`, like Drop's: information only, never a
+ * request for more work). The manual status table is not consulted: this is the owner's own write,
+ * as Drop and Reopen are. A version the owner did not see is refused stale before this (ownedTask).
+ * The status is checked first, inside the commit: a task Fishball or the host moved meanwhile is
+ * refused with what the owner can act on. Until the shared close path replaces it (ownerCloseToDone's
+ * MERGE POINT), attachments are kept, and an attached session that already runs or waits refuses:
+ * the host is about to move the task (the same lock as Fishball's manual changes, rules.js lockView).
+ */
+export function approveCommit(doc, { task, at, noticeId, stateOf }) {
+  if (task.status !== STATUS.awaitingReview) throw notAllowed(task, ALLOWED.approve, APPROVE.hint.notAwaiting)
+  const lock = lockView(task, sessionsOf(doc, task.id, stateOf))
+  if (lock) throw notAllowed(task, ALLOWED.approve, APPROVE.hint.busy, lock.code)
+  const index = doc.tasks.indexOf(task)
+  let next = withTasks(doc, doc.tasks.with(index, revisedTask(task, { status: STATUS.done }, at)), { at })
+  next = withActivity(next, task.id, ACTIVITY.owner, OWNER_TEXT.approveActivity, at)
+  // No task ids: the scheduler's flush retires a notice whose tasks stopped being eligible, and a done
+  // task never is; this notice must reach Fishball once all the same (as Drop's does).
+  return { ...next, outbox: [...next.outbox, { noticeId, taskIds: [], text: OWNER_TEXT.approveNotice(task), wake: false }] }
 }
 
 /**

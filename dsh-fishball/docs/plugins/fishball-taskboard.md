@@ -168,7 +168,8 @@ An allowed change applies in the same commit, whoever makes it: Fishball's `done
 and files nothing; `awaiting_review` only records the status (no snapshot, no review record); the
 owner answers in chat and Fishball changes it like any other status.
 
-**The owner's Drop and Reopen** (the user, 2026-11-30) are the owner's only task writes (§4):
+**The owner's Drop, Approve and Reopen** (the user, 2026-11-30; Approve: the approved design
+[docs/proposals/taskboard-approve/](<../proposals/taskboard-approve/README.md>)) are the owner's only task writes (§4):
 - **Drop** (an open task, `POST …/drop {taskId, expectedVersion}`): the host first stops and releases
   every session attached to the task through core's per-target bridge (`session_stop`, which stops
   the session's turn, subagents and background jobs, then `session_release`, both with a fixed
@@ -197,6 +198,23 @@ owner answers in chat and Fishball changes it like any other status.
   code points after trimming (`invalid-input` field `instruction`). An open task is refused
   `STATUS_TRANSITION_NOT_ALLOWED`; one with a running attached session `SESSIONS_STILL_RUNNING`
   (rule 1 forces it `in_progress` at the next evaluation).
+- **Approve** (an `awaiting_review` task, `POST …/approve {taskId, expectedVersion}`): one commit sets
+  `done` (attachments are kept, as when Fishball marks a task done), adds an `owner` activity line and
+  holds one notice to Fishball (`wake: false`), exactly: `Task board: Owner approved "<title>" (task
+  <id>). Task is done. This is information only; no further work is requested.` (the title
+  JSON-quoted). It never wakes Fishball or asks for work. No
+  confirmation, no note, no undo (Reopen covers it), no bulk approve. Refusals: `invalid-input`,
+  `not-found`, `stale`; `STATUS_TRANSITION_NOT_ALLOWED` when the task is not `awaiting_review`
+  (checked first: it is what the owner can act on, and rules 0/1 move an awaiting-review task with a
+  running or waiting session at once, so that is the usual answer then); otherwise
+  `SESSIONS_WAITING_FOR_OWNER` / `SESSIONS_STILL_RUNNING` in the short window where a session already
+  reads waiting or running but the host has not yet moved the task (the same lock as Fishball's
+  manual changes; these refusals carry no `sessions`). Approve goes through the owner's one
+  close-to-done call (`service.js` `ownerCloseToDone`). *Pending merge:* the
+  user's rule of 2026-11-30 (a task that becomes `done` or `dropped` has its attached sessions
+  stopped, detached and released; one shared with another open task only detached) arrives with the
+  shared close path of branch `taskboard-done-ignores-wait` and replaces the kept attachments and
+  the running/waiting refusals above.
 - There is no hard delete: an abandoned task is dropped and keeps its history.
 
 ## 4. The UI (Fishball page only)
@@ -235,6 +253,11 @@ change to the summary.
   icon button that becomes **Cancel** in the very same slot while its short confirmation (Drop) or
   its one-line "Why reopen / how to continue (optional)" field (Reopen; Enter confirms, Escape
   cancels) is open (§3.1).
+- **Approve** (awaiting-review cards only): a labeled outline button immediately left of Drop. One
+  click approves (§3.1); it is a native button outside the title's quote button, so it never quotes
+  and leaves the composer draft untouched. Success shows "Approved: <title>." at the top of the board
+  and the task moves to Completed; focus moves to the board heading. A refusal shows the board's
+  error line (stale: "the board changed meanwhile"; otherwise the code and hint).
 - **Settings** (unchanged): an icon-only gear in the board header's top-right corner opens the
   auto-update model picker (with its privacy note), the paused-by-Stop state with Resume, and the
   import notice with **Enable imported tasks**; its way back, an icon-only close "Back to task board",
@@ -246,6 +269,7 @@ change to the summary.
 | Route | Body → answer |
 |---|---|
 | `GET /api/fishball-taskboard/board?tz=<IANA>` | the board view (the same value as `taskboard_read` of the whole board); a valid `tz` is stored as the owner's zone |
+| `POST /api/fishball-taskboard/approve` | `{taskId, expectedVersion}` → `{ok, revision, task}` (§3.1) |
 | `POST /api/fishball-taskboard/drop` | `{taskId, expectedVersion}` → `{ok, revision, task, sessions:[{bindingId, sessionId, targetId, outcome}]}` with outcome `released`, `stopped`, `detached` or `failed` (§3.1) |
 | `POST /api/fishball-taskboard/reopen` | `{taskId, expectedVersion, instruction?}` → `{ok, revision, task}` (§3.1) |
 | `POST /api/fishball-taskboard/settings` | exactly one of `{updaterModel: null|{provider, model}}`, `{resume: true}`, `{enableImported: true}` |

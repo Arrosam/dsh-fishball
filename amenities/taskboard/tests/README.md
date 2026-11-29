@@ -25,8 +25,9 @@ npm test -w fishball-taskboard
 | `auto-update-strict.test.mjs` | system | the strict one-request updater of C §7 (4f3bef47): the request's shape, every rejected answer shape and its boundaries, the reply's finish, the all-or-nothing commit, no message or wake |
 | `cutover.test.mjs` | system | the import of the old general board (booted from git at 32160546), the original global v1 board and a legacy v2 envelope; pending reviews applied at import and on a stored board |
 | `review-findings.test.mjs` | system | the contract changes of 065e4eaf: expiry deferred while running, a re-added routine's new period, return / closed-binding / routine-change edges, an unaccepted reservation, re-attach after todo, routine expectedVersion, wake reason / today / nextAt |
-| `view.test.mjs` | component + rendered | the Task board tab's header corner (the user's U1–U7, 2026-11-29): the icon-only settings gear, the way back in the same spot, settings content, quiet until hovered; the read-only board (2026-11-30): the summary bar, legend and average, the board-clean state, cards (limit chip, running count, sessions, wake line, "Waiting for you" with its Drop), quoting through `inputActions.insertQuote`, the inline Drop / Reopen confirmations and their lines, the Cancel in the same box |
-| `inert.test.mjs` | system | without a compatible fishballInstance: no tools, 503 routes (Drop and Reopen too), no model calls |
+| `view.test.mjs` | component + rendered | the Task board tab's header corner (the user's U1–U7, 2026-11-29): the icon-only settings gear, the way back in the same spot, settings content, quiet until hovered; the read-only board (2026-11-30): the summary bar, legend and average, the board-clean state, cards (limit chip, running count, sessions, wake line, "Waiting for you" with its Drop), quoting through `inputActions.insertQuote`, the inline Drop / Reopen confirmations and their lines, the Cancel in the same box; the owner's Approve (view/approve-cases.mjs) |
+| `owner-approve.test.mjs` | system | the owner's Approve (C §3.1 / §4 Approve, docs/proposals/taskboard-approve/): every source status, bad bodies, not-found, the version boundary, done at version + 1 with the owner line, one exact wake:false notice, no wake afterwards, awaiting_review → done → todo, the guide line; a "pre-merge" group (TBA-PM) for attached sessions until the shared close path lands |
+| `inert.test.mjs` | system | without a compatible fishballInstance: no tools, 503 routes (Drop, Reopen and Approve too), no model calls |
 
 The cases, their technique and their source lines are in [USE-CASES.md](<USE-CASES.md>); the oracle values,
 each with its source, in [unit/constants.mjs](<unit/constants.mjs>) and [system/constants.mjs](<system/constants.mjs>).
@@ -83,3 +84,9 @@ half, TBR-EP-01) were removed; TBO-EP-21 asserts both routes now change nothing.
 Not covered: the composer's own serialization of a quote as a Markdown blockquote when the owner sends (DSH-owned;
 the harness cannot drive DSH's composer). The scripted page has no native button activation, so the keyboard
 row (TBQ-ST-02 keyboard) only checks that Enter or Space adds at most one quote each.
+Approve (2026-11-30) was added from C §3.1 / §4 Approve, the approved design docs/proposals/taskboard-approve/
+(taskboard-approve-design @5227ccf1) and the lead's requirements; no implementation file was read. Its view rows
+mount the tab with `hostRefs` (page.mjs) so the board's h2 is a page element whose `focus()` is observed. With
+`FBTEST_EVIDENCE_DIR` set, TBA-V-BVA-01 360 px writes approve-before.png and approve-after.png (the design's example
+board before and after approving "Release notes", Completed expanded). The scripted page calls a disabled button's
+onClick, so the busy row checks `disabled` and the one request, not a second press.
