@@ -1,5 +1,6 @@
 // Fishball's question forms in the composer dock, with the page stream and answer route scripted.
 import assert from 'node:assert/strict'
+import path from 'node:path'
 import { after } from 'node:test'
 import { BROWSER as LIVE_BROWSER, chromeBinary } from 'fishball-test-helpers/browser'
 import { caseTest } from 'fishball-test-helpers/cases'
@@ -16,7 +17,7 @@ import { asksLive } from './support/asks-live.mjs'
 const UI = Object.freeze({
   manager: 'manager-dock', other: 'other-dock',
   when: Date.UTC(2026, 0, 1), post: 'POST', ok: 200,
-  pileTitle: 'Waiting for you', send: 'Send answer', skip: 'Skip', allow: 'Allow once', reject: 'Reject',
+  pileTitle: 'Waiting for you', send: 'Confirm', skip: 'Skip', allow: 'Allow once', reject: 'Reject',
   countLimit: 99, conflict: 409, expired: 'expired', expiredText: 'This request is no longer open.', alert: 'alert',
   /** One-line rows (the user, 2026-11-28): "<session> · <header or question text>". */
   separator: ' · ', ownSession: 'Fishball', kindTag: 'Tag', questionKind: 'Question', permissionKind: 'Permission',
@@ -224,7 +225,7 @@ function expectCollapsedRow(page, prompt) {
   if (prompt.header?.trim()) assert.ok(!textOf(toggle).includes(prompt.question), 'the question text is not in the row header')
 }
 
-/** An open question row shows the question, options with descriptions, the custom box, Send answer and Skip. */
+/** An open question row shows the question, options with descriptions, the custom box, Confirm and Skip. */
 function expectQuestionBody(page, prompt) {
   const row = rowFor(page, prompt)
   const shown = visibleText(row)
@@ -257,9 +258,11 @@ caseTest('ASK-QUESTIONS-ST-01', 'disclosure and ownership', 'each question has i
 })
 
 // Updated for batched answers (the user, 2026-11-29, R1–R3): on a card with two or more pending questions a
-// row's Send answer only marks it; the card is sent once every pending question is marked. A one-question
+// row's Confirm only marks it; the card is sent once every pending question is marked. A one-question
 // card still sends at once. The drafts stay separate as before.
-caseTest('ASK-QUESTIONS-ST-02', 'answer forms', 'single-choice, multi-choice and free-text drafts stay separate even when cards share a question id; the one-question card sends at once, the two-question card once both rows are marked', async (t) => {
+// Updated for panel-wide batching (the user, 2026-11-30): a Confirm only marks while any question row of
+// the panel is unmarked; the last mark sends every card at once, one POST each. The drafts stay separate as before.
+caseTest('ASK-QUESTIONS-ST-02', 'answer forms', 'single-choice, multi-choice and free-text drafts stay separate even when cards share a question id; nothing is sent until every row of the panel is marked, then each card is sent once with its own answers', async (t) => {
   const page = await openPage(t)
   await page.show([multi, free])
   const [preview, stable] = FORM.first.options.map(({ label }) => label)
@@ -276,18 +279,16 @@ caseTest('ASK-QUESTIONS-ST-02', 'answer forms', 'single-choice, multi-choice and
   await expand(page, FORM.first)
   assert.equal(option(page, FORM.first, preview).props.checked, true, 'the first row must retain its draft across collapses')
   await press(rowAction(page, FORM.first, UI.send))
-  assert.deepEqual(page.answers(), [], 'a row of a two-question card only marks its answer')
+  assert.deepEqual(page.answers(), [], 'a row only marks its answer while other rows of the panel are unmarked')
   await opened(page, FORM.free)
   assert.equal(textField(page, FORM.free).props.value, FORM.text, 'the other card must retain its draft')
   await press(rowAction(page, FORM.free, UI.send))
-  assert.deepEqual(page.answers(), [postFor(free, freeAnswers[0])], 'a one-question card sends at once')
-  await page.show([multi, { ...free, state: ASK.state.answered }])
-  expectPile(page, 2)
+  assert.deepEqual(page.answers(), [], 'a one-question card only marks too while another card has an unmarked row')
   await opened(page, FORM.second)
-  assert.ok(FORM.second.options.every(({ label }) => option(page, FORM.second, label).props.checked), 'the sibling row must retain its draft after another Send')
+  assert.ok(FORM.second.options.every(({ label }) => option(page, FORM.second, label).props.checked), 'the sibling row must retain its draft after another mark')
   await press(rowAction(page, FORM.second, UI.send))
-  assert.deepEqual(page.answers(), [postFor(free, freeAnswers[0]), { cardId: multi.cardId, answers: batchAnswers }], 'the last mark sends the whole card once')
-  await page.show([{ ...multi, state: ASK.state.answered }])
+  assert.deepEqual(byCard(page.answers()), byCard([postFor(free, freeAnswers[0]), { cardId: multi.cardId, answers: batchAnswers }]), 'the last mark sends both cards at once, each with only its own answers')
+  await page.show([{ ...multi, state: ASK.state.answered }, { ...free, state: ASK.state.answered }])
   assert.deepEqual(page.rows(), [], 'settled requests must leave the dock')
 })
 
@@ -366,20 +367,20 @@ const parentsOf = (tree) => new Map([...walk(tree)].map(({ node, parent }) => [n
 const isStandIn = (name) => (node) => node.props[STAND_IN.primitive] === name
 
 // Requirement B (the user, 2026-11-28): Skip is one step. Updated by the redesign (the user, 2026-11-29):
-// Skip comes first, then the primary Send answer; on a card with several pending questions Skip marks the
+// Skip comes first, then the primary Confirm; on a card with several pending questions Skip marks the
 // question skipped (R2) and the bottom button sends the marks (R4), still in the skip wire shape.
-caseTest('ASK-QUESTIONS-ST-04', 'one-step skip', 'Skip (secondary) then Send answer (primary) share the bottom line; Skip marks the skip shape at once, whatever the draft, and the bottom button sends it', async (t) => {
+caseTest('ASK-QUESTIONS-ST-04', 'one-step skip', 'Skip (secondary) then Confirm (primary) share the bottom line; Skip marks the skip shape at once, whatever the draft, and the bottom button sends it', async (t) => {
   const page = await openPage(t)
   await page.show([long])
   await expand(page, LONG.skip)
   const send = rowAction(page, LONG.skip, UI.send)
   const skip = rowAction(page, LONG.skip, UI.skip)
-  assert.ok(send && skip, 'an open question row offers Send answer and Skip')
+  assert.ok(send && skip, 'an open question row offers Confirm and Skip')
   const parents = parentsOf(page.dock())
   const line = parents.get(send)
-  assert.equal(parents.get(skip), line, 'Skip and Send answer must sit in the same row container')
+  assert.equal(parents.get(skip), line, 'Skip and Confirm must sit in the same row container')
   assert.ok(line.children.indexOf(skip) < line.children.indexOf(send), 'Skip comes first')
-  assert.equal(send.props[STAND_IN.variant], UI.primary, 'Send answer is the primary action')
+  assert.equal(send.props[STAND_IN.variant], UI.primary, 'Confirm is the primary action')
   assert.notEqual(skip.props[STAND_IN.variant], UI.primary, 'Skip is a secondary action')
   assert.equal(skip.props[UI.pressed], undefined, 'Skip has no toggled state')
   assert.ok(send.props.disabled, 'Send waits for an answer')
@@ -400,6 +401,8 @@ caseTest('ASK-QUESTIONS-ST-04', 'one-step skip', 'Skip (secondary) then Send ans
   assert.deepEqual(namedRows(page, LONG.skip), [], 'only the answered questions leave the pile')
 })
 
+// Updated for panel-wide batching (the user, 2026-11-30): Skip on one row of three only marks, so the
+// "locked while sending" state is reached by the panel's last mark (the auto send of both cards).
 caseTest('ASK-QUESTIONS-DT-01', 'Send and Skip enablement', 'nothing chosen: Send disabled, Skip enabled; an option or custom text enables Send; sending or a stale stream disables both', async (t) => {
   const gate = deferred()
   const page = await openPage(t, { answer: () => gate.promise })
@@ -414,6 +417,13 @@ caseTest('ASK-QUESTIONS-DT-01', 'Send and Skip enablement', 'nothing chosen: Sen
   await writeAnswer(page, FORM.free, FORM.text)
   assert.deepEqual(buttons(FORM.free), [false, false], 'custom text entered')
   await press(rowAction(page, FORM.free, UI.skip))
+  assert.deepEqual(page.answers(), [], 'one of three rows marked: nothing is sent')
+  await opened(page, FORM.first)
+  await press(rowAction(page, FORM.first, UI.send))
+  await opened(page, FORM.second)
+  await press(rowAction(page, FORM.second, UI.skip))
+  assert.equal(page.answers().length, 2, 'the last mark sends both cards')
+  await opened(page, FORM.free)
   assert.deepEqual(buttons(FORM.free), [true, true], 'locked while its answer is being sent')
   gate.resolve(answered())
   await settle()
@@ -479,7 +489,7 @@ caseTest('ASK-PILE-ST-01', 'mixed accordion', 'permission and question rows disc
     const fieldset = fieldFor(rowFor(page, prompt).children, prompt)
     assert.ok(fieldset, 'missing choice group for ' + prompt.question)
     assert.equal(findAll([fieldset], (node) => node.props.type === type || node.props.role === type).length, prompt.options.length)
-    assert.ok(rowAction(page, prompt, UI.send), 'the answer action must visibly say Send answer')
+    assert.ok(rowAction(page, prompt, UI.send), 'the answer action must visibly say Confirm')
   }
 
   await expand(page, approval)
@@ -701,6 +711,8 @@ caseTest('ASK-PILE-ST-06', 'drafts survive folding', 'text typed into a row and 
 })
 
 // ===================================================== withdrawn questions (the user, 2026-11-28)
+// Updated for panel-wide batching (the user, 2026-11-30): the kept question is answered with the other
+// card's row, since a lone mark no longer sends while another row of the panel is pending.
 caseTest('ASK-WITHDRAW-UI-01', 'live removal', 'a frame without the withdrawn questions removes their rows and lowers the count; the rest stay answerable', async (t) => {
   const page = await openPage(t)
   await page.show([long, free])
@@ -714,9 +726,14 @@ caseTest('ASK-WITHDRAW-UI-01', 'live removal', 'a frame without the withdrawn qu
   await opened(page, LONG.skip)
   await choose(page, LONG.skip, LONG.skip.options[0].label)
   await press(rowAction(page, LONG.skip, UI.send))
-  assert.deepEqual(page.answers(), [postFor(long, { id: LONG.skip.id, selected: [LONG.skip.options[0].label] })])
-  await page.show([free])
-  expectPile(page, 1)
+  assert.deepEqual(page.answers(), [], 'the free card\'s row is still unmarked')
+  await opened(page, FORM.free)
+  await writeAnswer(page, FORM.free, FORM.text)
+  await press(rowAction(page, FORM.free, UI.send))
+  assert.deepEqual(byCard(page.answers()), byCard([postFor(long, { id: LONG.skip.id, selected: [LONG.skip.options[0].label] }), postFor(free, freeAnswers[0])]),
+    'the kept question is sent with only its own answer, beside the other card')
+  await page.show([])
+  assert.deepEqual(page.rows(), [])
 })
 
 caseTest('ASK-WITHDRAW-UI-02', 'late click', 'answering a row already withdrawn on the server (409 expired) shows "This request is no longer open." in that row', async (t) => {
@@ -731,7 +748,7 @@ caseTest('ASK-WITHDRAW-UI-02', 'late click', 'answering a row already withdrawn 
 // ===================================================== batched answers (the user, 2026-11-29: R1–R7)
 /**
  * Black-box rows from the requirements alone. A card is "batched" while it has two or more pending
- * questions: a row's Send answer / Skip then only marks that question (no POST), and focus moves to the
+ * questions: a row's Confirm / Skip then only marks that question (no POST), and focus moves to the
  * first unmarked pending question of the same card; the last mark sends the card as ONE POST. The
  * bottom Send answer sends what is marked, one POST per card. Techniques: DT (pending count 1 vs 2+ ×
  * Send / Skip × source row kind), ST (unmarked -> marked -> re-marked -> sent -> gone; refused ->
@@ -822,7 +839,7 @@ function expectFocusOn(page, ask, q) {
   // That the row is scrolled into view is layout, measured in Chromium (ASK-BATCH-LIVE-01).
 }
 
-caseTest('ASK-BATCH-DT-01', 'one pending question: Send', 'a card whose pending questions number exactly one: its Send answer POSTs at once with that one answer; no mark', async (t) => {
+caseTest('ASK-BATCH-DT-01', 'one pending question: Send', 'a card whose pending questions number exactly one: its Confirm POSTs at once with that one answer; no mark', async (t) => {
   const page = await openPage(t)
   await page.show([free])
   await typeAnswer(page, free, FORM.free, FORM.text)
@@ -855,26 +872,35 @@ for (const label of [UI.send, UI.skip]) {
   })
 }
 
-caseTest('ASK-BATCH-ST-01', 'focus order', 'on a 4-question card, marking Q3 then Q1 then Q2 moves focus to Q1, Q2, then Q4 (the first unmarked, top to bottom, of the same card, never another card); marking Q4 sends ONE POST with all four in question order', async (t) => {
+// Updated for panel-wide batching (the user, 2026-11-30): focus goes to the first unmarked row of the whole
+// panel, whichever card holds it; the last mark sends both cards at once, the 4-question card still in question order.
+caseTest('ASK-BATCH-ST-01', 'focus order', 'a 2-question card above a 4-question card: marking four/Q3 moves focus to the panel\'s first unmarked row (two/Q1); marking four/Q1 leaves it there; marking two/Q1, two/Q2 then four/Q2 moves it to two/Q2, four/Q2, then four/Q4; marking four/Q4 sends one POST per card, the 4-question card\'s answers in question order', async (t) => {
   const page = await openPage(t)
-  await page.show([two, four])
+  const cards = [two, four]
+  await page.show(cards)
   const [q1, q2, q3, q4] = four.questions
   await pick(page, four, q3, q3.options[0].label)
   await act(page, four, q3, UI.send)
-  expectFocusOn(page, four, q1)
+  expectFocusOnFirstUnmarked(page, cards, [two, FORM.first])
   await pick(page, four, q1, q1.options[1].label)
   await act(page, four, q1, UI.send)
-  expectFocusOn(page, four, q2)
+  expectFocusOnFirstUnmarked(page, cards, [two, FORM.first])
+  await act(page, two, FORM.first, UI.skip)
+  expectFocusOnFirstUnmarked(page, cards, [two, FORM.second])
+  await act(page, two, FORM.second, UI.skip)
+  expectFocusOnFirstUnmarked(page, cards, [four, q2])
   await act(page, four, q2, UI.skip)
-  expectFocusOn(page, four, q4)
-  assert.deepEqual(posts(page), [], 'nothing is sent before the last mark')
-  for (const q of two.questions) assert.equal(markOf(page, two, q), null, 'the other card is untouched')
+  expectFocusOnFirstUnmarked(page, cards, [four, q4])
+  assert.deepEqual(posts(page), [], 'nothing is sent before the last mark of the panel')
   await typeAnswer(page, four, q4, FORM.text)
   await act(page, four, q4, UI.send)
-  assert.deepEqual(posts(page), [{ cardId: four.cardId, answers: [
-    { id: q1.id, selected: [q1.options[1].label] }, { id: q2.id, selected: [] },
-    { id: q3.id, selected: [q3.options[0].label] }, { id: q4.id, selected: [], custom: FORM.text },
-  ] }], 'one POST, every marked answer in question order, the skip as {id, selected: []}')
+  assert.deepEqual(byCard(posts(page)), byCard([
+    { cardId: four.cardId, answers: [
+      { id: q1.id, selected: [q1.options[1].label] }, { id: q2.id, selected: [] },
+      { id: q3.id, selected: [q3.options[0].label] }, { id: q4.id, selected: [], custom: FORM.text },
+    ] },
+    { cardId: two.cardId, answers: [{ id: FORM.first.id, selected: [] }, { id: FORM.second.id, selected: [] }] },
+  ]), 'one POST per card; every marked answer in question order, the skips as {id, selected: []}')
 })
 
 caseTest('ASK-BATCH-ST-02', 're-mark', 'a marked row re-opened shows its marked values; changing it and marking again replaces the mark (answered -> answered with the new choice -> skipped); the auto send carries the last mark', async (t) => {
@@ -922,6 +948,8 @@ caseTest('ASK-BATCH-BVA-01', 'bottom button', 'the bottom Send answer: absent wi
   assert.equal(bottomOf(page).shown, false, 'a folded pile shows no bottom button')
 })
 
+// Updated for panel-wide batching (the user, 2026-11-30): after the new frame the panel's first unmarked
+// row is the other card's question, so the jump after marking four/Q2 goes there, not to four/Q4.
 caseTest('ASK-BATCH-ST-03', 'partial send', 'marks on two cards, a draft on a third question: the bottom button POSTs once per card with only its marked answers; the next frame drops them and clears the marks; a later mark and bottom send carries only the newly marked answer', async (t) => {
   const page = await openPage(t)
   await page.show([two, four])
@@ -946,7 +974,7 @@ caseTest('ASK-BATCH-ST-03', 'partial send', 'marks on two cards, a draft on a th
   const [box] = inRow(page, four, q4, (node) => node.tag === 'textarea')
   assert.equal(box.props.value, FORM.text, 'the unmarked draft stays open on the card')
   await act(page, four, q2, UI.skip)
-  expectFocusOn(page, four, q4)
+  expectFocusOnFirstUnmarked(page, [{ ...two, questions: [FORM.first] }, { ...four, questions: [q2, q4] }], [two, FORM.first])
   await press(bottomOf(page).button)
   assert.deepEqual(posts(page).slice(2), [{ cardId: four.cardId, answers: [{ id: q2.id, selected: [] }] }], 'a later send carries only the newly marked one')
 })
@@ -1022,7 +1050,7 @@ caseTest('ASK-BATCH-EP-03', 'stale marks', 'a reload whose frame no longer lists
   assert.deepEqual(posts(reloaded), [postFor(two, { id: FORM.second.id, selected: [] })])
 })
 
-caseTest('ASK-BATCH-ST-04', 'stale stream', 'while the stream is stale nothing can be sent: row Send answer / Skip and the bottom button are disabled, marks stay; a live frame enables them again', async (t) => {
+caseTest('ASK-BATCH-ST-04', 'stale stream', 'while the stream is stale nothing can be sent: row Confirm / Skip and the bottom button are disabled, marks stay; a live frame enables them again', async (t) => {
   const page = await openPage(t)
   await page.show([four])
   await act(page, four, four.questions[0], UI.skip)
@@ -1258,4 +1286,309 @@ caseTest('ASK-BOX-ST-01', 'overlay scrollbar', 'hovered at 4 lines (no overflow)
   assert.ok(scrolling.scrollbarShown && scrolling.thumbOpacity > 0, 'while scrolling: the thumb shows, got ' + show(scrolling))
   const after_ = await box.until(invisible, BOX.idleMs)
   assert.ok(!after_.scrollbarShown && after_.thumbOpacity === 0, 'after scrolling stops: invisible again, got ' + show(after_))
+})
+
+
+// ===================================================== the whole panel decides (the user, 2026-11-30: R1–R6)
+/**
+ * Black-box rows from the requirements alone. Auto-send now waits for EVERY pending question row of the
+ * "Waiting for you" panel, across Fishball's own cards ({cardId, answers}) and managed cards ({handle,
+ * answers}); until then Confirm / Skip only marks and focus goes to the first unmarked question row of the
+ * panel, top to bottom (read from the drawn row order), whichever card holds it. Techniques: DT (which card
+ * is marked last × Confirm / Skip), ST (a card arrives mid-answer: marked → still marked → all sent),
+ * BVA (1 | 2 question rows in the panel, a permission row beside the one), EP (own / managed card for
+ * the skip shape and the never-touched / drafted-but-unmarked question).
+ */
+const PANEL = Object.freeze({
+  /** Test data: a third own card's lone question and labels marked "(Recommended)". */
+  extra: { id: 'panel-extra', question: 'Should the panel test add a changelog?', options: [{ label: 'Yes' }, { label: 'No' }] },
+  recommended: { id: 'panel-rec', question: 'Which mirror should the panel test use?', options: [{ label: 'North (Recommended)' }, { label: 'South' }] },
+  recommendedMulti: { id: 'panel-rec-multi', question: 'Which regions should the panel test cover?', multi_select: true, options: [{ label: 'East (Recommended)' }, { label: 'West' }] },
+  selected: 'data-selected',
+})
+/** Every question row of the panel in drawn order: {handle, id, mark}. */
+const panelOrder = (page) => page.rows().flatMap((row) => findAll([row], (node) => node.props[MARK.question] !== undefined).slice(0, 1)
+  .map((hook) => ({ handle: String(row.props[ASK.card]), id: String(hook.props[MARK.question]), mark: hook.props[MARK.marked] ?? null })))
+/** Focus is on the first unmarked question row of the panel, top to bottom; `expected` (optional) names it. */
+function expectFocusOnFirstUnmarked(page, cards, expected) {
+  const first = panelOrder(page).find((row) => row.mark === null)
+  assert.ok(first, 'no unmarked question row is left')
+  const ask = cards.find((c) => String(c.handle) === first.handle)
+  const q = ask.questions.find((item) => item.id === first.id)
+  if (expected) assert.deepEqual([first.handle, first.id], [String(expected[0].handle), expected[1].id], 'the first unmarked row of the panel')
+  expectFocusOn(page, ask, q)
+}
+/** Give `q` an answer (its first option, or text when it has none) and press `label`; answers the expected item. */
+async function markRow(page, ask, q, label) {
+  if (label === UI.send) {
+    if (q.options?.length) await pick(page, ask, q, q.options[0].label)
+    else await typeAnswer(page, ask, q, FORM.text)
+  }
+  await act(page, ask, q, label)
+  if (label === UI.skip) return { id: q.id, selected: [] }
+  return q.options?.length ? { id: q.id, selected: [q.options[0].label] } : { id: q.id, selected: [], custom: FORM.text }
+}
+const bodyKey = (ask) => (ask.kind === MARK.managed ? { handle: ask.handle } : { cardId: ask.cardId })
+/** R3: compare bodies by card, each card's answers keyed by question id (their order is not the subject). */
+const keyed = (bodies) => byCard(bodies).map((body) => ({ ...body, answers: [...body.answers].sort((a, b) => a.id.localeCompare(b.id)) }))
+const expectSent = (page, from, bodies, message) => assert.deepEqual(keyed(posts(page).slice(from)), keyed(bodies), message)
+
+for (const label of [UI.send, UI.skip]) {
+  for (const last of ['own', 'managed']) {
+    caseTest('ASK-PANEL-DT-01', label + ', ' + last + ' card marked last', 'own two-question card + managed one-question card: ' + label + ' marks without a POST (even the managed card\'s only row while the own card is pending); focus goes to the first unmarked row of the panel; the last mark sends both cards at once, one POST each with only its own answers', async (t) => {
+      const page = await openPage(t)
+      // The managed question shares its id with the own card's first (FORM.free / FORM.first: 'branch'): answers stay per card.
+      const managed = managedCard([FORM.free])
+      const cards = [two, managed]
+      await page.show(cards)
+      const steps = last === 'own'
+        ? [[managed, FORM.free], [two, FORM.first], [two, FORM.second]]
+        : [[two, FORM.first], [two, FORM.second], [managed, FORM.free]]
+      const given = new Map(cards.map((c) => [c, []]))
+      for (const [index, [ask, q]] of steps.entries()) {
+        given.get(ask).push(await markRow(page, ask, q, label))
+        if (index === steps.length - 1) break
+        assert.deepEqual(posts(page), [], 'nothing is sent while a question row of the panel is unmarked (after ' + ask.handle + '/' + q.id + ')')
+        assert.equal(markOf(page, ask, q), label === UI.send ? MARK.answered : MARK.skipped, 'the row is marked')
+        expectFocusOnFirstUnmarked(page, cards)
+      }
+      assert.equal(posts(page).length, cards.length, 'the last mark sends every card in the same action: ' + JSON.stringify(posts(page)))
+      expectSent(page, 0, cards.map((c) => ({ ...bodyKey(c), answers: given.get(c) })), 'one POST per card, each with only its own answers')
+    })
+  }
+}
+
+caseTest('ASK-PANEL-DT-02', 'three cards, focus across cards', 'own 2-question card, managed 2-question card, own 1-question card: marking rows out of order always moves focus to the first unmarked question row of the whole panel, top to bottom, in whichever card it is; three POSTs only after the last mark', async (t) => {
+  const page = await openPage(t)
+  const managed = managedCard([BIG.third, BIG.fourth])
+  const lone = card('panel-lone', [PANEL.extra])
+  const cards = [two, managed, lone]
+  await page.show(cards)
+  const order = panelOrder(page)
+  assert.equal(order.length, 5, 'five question rows: ' + JSON.stringify(order))
+  const find = ({ handle, id }) => { const ask = cards.find((c) => String(c.handle) === handle); return [ask, ask.questions.find((q) => q.id === id)] }
+  // Mark the last drawn row first, then the first, then the middle ones from the bottom up.
+  const sequence = [order[4], order[0], order[3], order[2], order[1]].map(find)
+  const given = new Map(cards.map((c) => [c, []]))
+  for (const [index, [ask, q]] of sequence.entries()) {
+    const label = index % 2 ? UI.skip : UI.send
+    given.get(ask).push(await markRow(page, ask, q, label))
+    if (index === sequence.length - 1) break
+    assert.deepEqual(posts(page), [], 'no POST after mark ' + (index + 1))
+    expectFocusOnFirstUnmarked(page, cards)
+  }
+  assert.equal(posts(page).length, cards.length)
+  expectSent(page, 0, cards.map((c) => ({ ...bodyKey(c), answers: given.get(c) })), 'one POST per card, each its own answers')
+})
+
+/** BVA over the panel's question rows: exactly 1 sends at once; 2 (on two one-question cards) waits. */
+const LONE_PANELS = Object.freeze([
+  ['1 own row', () => [card('panel-one', [PANEL.extra])], true],
+  ['1 managed row', () => [managedCard([PANEL.extra])], true],
+  ['1 own row beside a permission', () => [card('panel-one-p', [PANEL.extra]), askCard()], true],
+  ['2 rows on two own one-question cards', () => [card('panel-two-a', [PANEL.extra]), card('panel-two-b', [FORM.free])], false],
+  ['2 rows: own and managed one-question cards', () => [card('panel-two-c', [PANEL.extra]), managedCard([FORM.free])], false],
+])
+for (const [name, make, atOnce] of LONE_PANELS) {
+  for (const label of [UI.send, UI.skip]) {
+    caseTest('ASK-PANEL-BVA-01', name + ': ' + label, 'a panel with ' + name + ': ' + label + ' on the first question row ' + (atOnce ? 'sends it at once (one POST)' : 'only marks it (no POST) and focus goes to the other row'), async (t) => {
+      const page = await openPage(t)
+      const cards = make()
+      await page.show(cards)
+      const [ask] = cards
+      const q = ask.questions[0]
+      const item = await markRow(page, ask, q, label)
+      if (atOnce) {
+        assert.deepEqual(posts(page), [{ ...bodyKey(ask), answers: [item] }], 'the only question row sends at once')
+      } else {
+        assert.deepEqual(posts(page), [], 'two question rows in the panel: the first mark does not send')
+        expectFocusOnFirstUnmarked(page, cards, [cards[1], cards[1].questions[0]])
+      }
+    })
+  }
+}
+
+/** R2: what arrives mid-answer (EP: an own card, a managed card) × the earlier marks (answered, skipped). */
+for (const [kind, arriving] of [['own', () => card('panel-arrived', [PANEL.extra])], ['managed', () => managedCard([PANEL.extra])]]) {
+  caseTest('ASK-PANEL-ST-01', 'a ' + kind + ' card arrives mid-answer', 'Q1 of a two-question card answered, then a frame adds a ' + kind + ' card: Q1 keeps its mark and its chosen value; skipping Q2 does NOT send and focus jumps to the new card\'s question; marking it sends both cards at once', async (t) => {
+    const page = await openPage(t)
+    await page.show([two])
+    const first = await markRow(page, two, FORM.first, UI.send)
+    assert.deepEqual(posts(page), [])
+    const added = arriving()
+    const cards = [two, added]
+    await page.show(cards)
+    assert.equal(markOf(page, two, FORM.first), MARK.answered, 'the new card does not reset an earlier mark')
+    assert.equal(markOf(page, two, FORM.second), null)
+    assert.equal(markOf(page, added, PANEL.extra), null, 'the new card\'s question is pending')
+    await openRow(page, two, FORM.first)
+    assert.equal(choiceOf(page, two, FORM.first, FORM.first.options[0].label).props.checked, true, 'the marked value is kept')
+    const second = await markRow(page, two, FORM.second, UI.skip)
+    assert.deepEqual(posts(page), [], 'finishing the earlier card does not send while the new card\'s question is pending')
+    assert.equal(markOf(page, two, FORM.second), MARK.skipped)
+    expectFocusOnFirstUnmarked(page, cards, [added, PANEL.extra])
+    const third = await markRow(page, added, PANEL.extra, UI.send)
+    assert.equal(posts(page).length, 2, 'both cards are sent in the same action')
+    expectSent(page, 0, [{ ...bodyKey(two), answers: [first, second] }, { ...bodyKey(added), answers: [third] }])
+  })
+}
+
+caseTest('ASK-PANEL-ST-02', 'arrivals keep skips and drafts', 'two frames add cards one after the other while marks and a draft exist: skipped and answered marks stay, the unmarked draft stays unmarked and unsent, the bottom button still counts only the marks', async (t) => {
+  const page = await openPage(t)
+  const managed = managedCard([BIG.third, BIG.fourth])
+  await page.show([managed])
+  await markRow(page, managed, BIG.third, UI.skip)
+  const lone = card('panel-later', [PANEL.extra])
+  await page.show([managed, lone])
+  await pick(page, lone, PANEL.extra, PANEL.extra.options[1].label)
+  const later = card('panel-latest', [FORM.free])
+  await page.show([managed, lone, later])
+  assert.deepEqual([markOf(page, managed, BIG.third), markOf(page, managed, BIG.fourth), markOf(page, lone, PANEL.extra), markOf(page, later, FORM.free)],
+    [MARK.skipped, null, null, null], 'only the skip is a mark; the draft is not')
+  await openRow(page, lone, PANEL.extra)
+  assert.equal(choiceOf(page, lone, PANEL.extra, PANEL.extra.options[1].label).props.checked, true, 'the draft survives two arrivals')
+  assert.deepEqual(posts(page), [])
+  await press(bottomOf(page).button)
+  assert.deepEqual(posts(page), [{ handle: managed.handle, answers: [{ id: BIG.third.id, selected: [] }] }], 'the bottom button sends only the mark')
+})
+
+caseTest('ASK-PANEL-ST-03', 'bottom button across cards', 'marks on an own and a managed card with other rows pending: the bottom button sends one POST per card with marks (only the marked answers); the unmarked rows stay pending and a card with no marks gets no POST', async (t) => {
+  const page = await openPage(t)
+  const managed = managedCard([BIG.third, BIG.fourth])
+  const untouched = card('panel-untouched', [PANEL.extra])
+  await page.show([two, managed, untouched])
+  const own = await markRow(page, two, FORM.second, UI.send)
+  const skipped = await markRow(page, managed, BIG.fourth, UI.skip)
+  assert.deepEqual(posts(page), [])
+  await press(bottomOf(page).button)
+  assert.equal(posts(page).length, 2, 'one POST per card with marks: ' + JSON.stringify(posts(page)))
+  expectSent(page, 0, [{ ...bodyKey(two), answers: [own] }, { ...bodyKey(managed), answers: [skipped] }])
+  for (const [ask, q] of [[two, FORM.first], [managed, BIG.third], [untouched, PANEL.extra]]) assert.equal(markOf(page, ask, q), null, q.id + ' stays pending')
+})
+
+/** R6: Skip's shape whatever the draft (EP: no draft, an option, typed text, both) × own / managed card. */
+const DRAFTS = Object.freeze([
+  ['no draft', async () => {}],
+  ['an option picked', async (page, ask, q) => pick(page, ask, q, q.options[0].label)],
+  ['text typed', async (page, ask, q) => typeAnswer(page, ask, q, FORM.text)],
+  ['an option and text', async (page, ask, q) => { await pick(page, ask, q, q.options[0].label); await typeAnswer(page, ask, q, FORM.text) }],
+])
+for (const [kind, make] of [['own', (qs) => card('panel-skip', qs)], ['managed', (qs) => managedCard(qs)]]) {
+  for (const [draft, prepare] of DRAFTS) {
+    caseTest('ASK-PANEL-EP-01', kind + ' card, ' + draft, 'Skip on a ' + kind + ' card\'s row after ' + draft + ' sends {id, selected: []} with no custom, alone (one-row panel) and as a mark completed by a second row', async (t) => {
+      const page = await openPage(t)
+      const ask = make([PANEL.recommended, PANEL.extra])
+      await page.show([ask])
+      await prepare(page, ask, PANEL.recommended)
+      await act(page, ask, PANEL.recommended, UI.skip)
+      assert.equal(markOf(page, ask, PANEL.recommended), MARK.skipped)
+      await act(page, ask, PANEL.extra, UI.skip)
+      assert.deepEqual(posts(page), [{ ...bodyKey(ask), answers: [{ id: PANEL.recommended.id, selected: [] }, { id: PANEL.extra.id, selected: [] }] }])
+      for (const item of posts(page)[0].answers) assert.ok(!('custom' in item), 'a skip carries no custom: ' + JSON.stringify(item))
+    })
+  }
+}
+
+caseTest('ASK-PANEL-EP-02', 'untouched and drafted rows are never sent', 'own and managed cards: one row confirmed, one skipped, one drafted but not marked, one never touched; the bottom button sends only the two marks; the drafted and the untouched rows are in no POST', async (t) => {
+  const page = await openPage(t)
+  const managed = managedCard([BIG.third, BIG.fourth])
+  await page.show([two, managed])
+  const confirmed = await markRow(page, two, FORM.first, UI.send)
+  await pick(page, two, FORM.second, FORM.second.options[1].label)
+  const skipped = await markRow(page, managed, BIG.fourth, UI.skip)
+  assert.deepEqual(posts(page), [])
+  await press(bottomOf(page).button)
+  expectSent(page, 0, [{ ...bodyKey(two), answers: [confirmed] }, { ...bodyKey(managed), answers: [skipped] }])
+  const sentIds = posts(page).flatMap((body) => body.answers.map((a) => (body.handle ?? body.cardId) + '/' + a.id))
+  for (const [ask, q] of [[two, FORM.second], [managed, BIG.third]]) assert.ok(!sentIds.includes(ask.handle + '/' + q.id), q.id + ' was never marked and is not sent')
+})
+
+for (const [kind, make] of [['own', (qs) => card('panel-fresh', qs)], ['managed', (qs) => managedCard(qs)]]) {
+  caseTest('ASK-PANEL-EP-03', kind + ' card: nothing pre-selected', 'a ' + kind + ' card whose first options end in "(Recommended)" (single and multi): opened, no option is checked or data-selected, Confirm is disabled, and nothing is sent', async (t) => {
+    const page = await openPage(t)
+    const ask = make([PANEL.recommended, PANEL.recommendedMulti])
+    await page.show([ask])
+    for (const q of ask.questions) {
+      await openRow(page, ask, q)
+      const inputs = inRow(page, ask, q, (node) => node.tag === 'input')
+      assert.equal(inputs.length, q.options.length, 'one control per option')
+      assert.deepEqual(inputs.filter((node) => isSet(node, 'checked')).map((node) => node.props.value), [], 'no option is checked on render: ' + q.id)
+      assert.deepEqual(inRow(page, ask, q, (node) => isSet(node, PANEL.selected)).map(textOf), [], 'no option is data-selected on render: ' + q.id)
+      assert.deepEqual(inRow(page, ask, q, (node) => String(node.props['aria-checked']) === 'true').map(textOf), [], 'no option reads as checked: ' + q.id)
+      assert.ok(actionOf(page, ask, q, UI.send).props.disabled, 'Confirm waits for a choice: ' + q.id)
+    }
+    assert.deepEqual(posts(page), [])
+  })
+}
+
+// ===================================================== R2 in Chromium: a card arrives mid-answer
+const PANEL_LIVE = Object.freeze({
+  manager: 'fbtest-live-manager', shotEnv: 'FB_SHOT_DIR', shot: 'ASK-PANEL-LIVE-01.png',
+  a: card('live-panel-a', [{ id: 'la1', question: 'Live A first?', options: [{ label: 'Yes' }, { label: 'No' }] }, { id: 'la2', question: 'Live A second?', options: [{ label: 'Yes' }, { label: 'No' }] }]),
+  b: card('live-panel-b', [{ id: 'lb1', question: 'Live B only?', options: [{ label: 'Yes' }, { label: 'No' }] }]),
+})
+caseTest('ASK-PANEL-LIVE-01', 'card arrives mid-answer', 'in Chromium: own card A (2 questions), Skip A1; a frame adds card B (1 question); Skip A2 → no POST, and focus is on B\'s question header, expanded (a PNG of the panel goes to $FB_SHOT_DIR when set)', async (t) => {
+  if (!chromeBinary()) { t.skip(LIVE_BROWSER.skipNoChrome); return }
+  const page = await live.open(t, PANEL_LIVE.a, { needsBox: false })
+  const own = (c) => ({ ...c, sessionId: PANEL_LIVE.manager })
+  const frame = { managerSessionId: PANEL_LIVE.manager, cards: [own(PANEL_LIVE.a), own(PANEL_LIVE.b)] }
+  const state = await page.evaluate('(' + String(async function arrive(frame) {
+    const posted = window.__panelPosts = []
+    // Uncaught page errors (a render that throws empties the panel); reported with the state.
+    const thrown = []
+    window.addEventListener('error', (e) => thrown.push(String(e.error?.stack ?? e.message).split('\n').slice(0, 2).join(' ')))
+    const base = window.fetch.bind(window)
+    // Record the answer POSTs and accept them (200 {ok:true}); other requests go through.
+    window.fetch = async (url, init = {}) => {
+      if (String(init.method ?? 'GET').toUpperCase() !== 'POST') return base(url, init)
+      posted.push({ url: String(url), body: (() => { try { return JSON.parse(init.body) } catch { return String(init.body) } })() })
+      return new Response(JSON.stringify({ ok: true }), { status: 200, headers: { 'content-type': 'application/json' } })
+    }
+    const settle = () => new Promise((resolve) => setTimeout(resolve, 120))
+    // LITE's harness React rebuilds the DOM on each render: every element is looked up again after an action.
+    const row = (id) => document.querySelector('[data-fishball-ask-question="' + id + '"]')
+    const header = (id) => row(id)?.querySelector('button')
+    const skipOf = (id) => [...(row(id)?.querySelectorAll('button') ?? [])].find((b) => b.textContent.trim() === 'Skip')
+    for (let i = 0; i < 40 && !document.querySelector('[data-fishball-asks-open]'); i++) {
+      if (i % 5 === 0) document.querySelector('[data-fishball-asks-toggle]')?.click()
+      await settle()
+    }
+    for (let i = 0; i < 40 && !row('la2'); i++) await settle()
+    if (!row('la1')) return { missing: 'A rows' }
+    const skip = async (id) => {
+      if (!skipOf(id)) { header(id)?.click(); await settle() }
+      const button = skipOf(id)
+      if (!button) return false
+      button.click(); await settle()
+      return true
+    }
+    if (!await skip('la1')) return { missing: 'Skip on la1' }
+    const afterFirst = posted.length
+    window.asksProbe.deliver(frame)
+    for (let i = 0; i < 40 && !row('lb1'); i++) await settle()
+    if (!row('lb1')) return { missing: 'B row' }
+    const beforeSecond = ['la1', 'la2', 'lb1'].map((id) => row(id)?.getAttribute('data-fishball-ask-marked') ?? null)
+    if (!await skip('la2')) return { missing: 'Skip on la2' }
+    await settle()
+    const active = document.activeElement
+    const focusedRow = active?.closest('[data-fishball-ask-question]')?.getAttribute('data-fishball-ask-question') ?? null
+    return {
+      afterFirst, posts: posted.length, bodies: posted,
+      marks: ['la1', 'la2', 'lb1'].map((id) => row(id)?.getAttribute('data-fishball-ask-marked') ?? null),
+      focusedRow, focusedIsHeader: Boolean(active) && active === header('lb1'),
+      expanded: row('lb1')?.hasAttribute('data-fishball-ask-expanded') ?? false,
+      headerExpanded: header('lb1')?.getAttribute('aria-expanded') ?? null,
+      beforeSecond, rowsLeft: document.querySelectorAll('[data-fishball-ask-question]').length, thrown,
+    }
+  }) + ')(' + JSON.stringify(frame) + ')')
+  const dir = process.env[PANEL_LIVE.shotEnv]
+  if (dir) await page.screenshot(path.join(dir, PANEL_LIVE.shot))
+  assert.equal(state.missing, undefined, JSON.stringify(state))
+  assert.equal(state.afterFirst, 0, 'Skip on A1 of a 2-question panel does not POST')
+  assert.deepEqual(state.beforeSecond, [MARK.skipped, null, null], 'the arriving frame keeps A1 skipped: ' + JSON.stringify(state))
+  assert.deepEqual(state.thrown, [], 'the page threw (rows left: ' + state.rowsLeft + '): ' + JSON.stringify(state))
+  assert.equal(state.posts, 0, 'no POST while B\'s question is pending: ' + JSON.stringify(state.bodies))
+  assert.deepEqual(state.marks, [MARK.skipped, MARK.skipped, null], 'A1 and A2 skipped, B pending: ' + JSON.stringify(state))
+  assert.deepEqual([state.focusedRow, state.focusedIsHeader, state.expanded], ['lb1', true, true], 'focus is on B\'s expanded header: ' + JSON.stringify(state))
+  assert.deepEqual(await page.errors(), [])
 })

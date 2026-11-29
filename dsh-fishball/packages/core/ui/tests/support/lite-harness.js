@@ -81,12 +81,17 @@
   const Fragment = Symbol('Fragment')
   const roots = []
   let currentRoot = null
+  // The component instance whose hooks are being read: React keeps hooks per instance (by its key,
+  // else its place under its parent), so a row added above or beside another keeps each row's state.
+  let currentInstance = null
+  const instanceOf = (id) => ({ id, hookIndex: 0, children: 0 })
   function createElement(type, props, ...children) { return { type, props: props ?? {}, children: children.flat(Infinity) } }
   function hook(init) {
     const root = currentRoot
-    const index = root.hookIndex++
-    if (!(index in root.hooks)) root.hooks[index] = init()
-    return root.hooks[index]
+    const id = currentInstance.id + '#' + currentInstance.hookIndex++
+    root.seen.add(id)
+    if (!root.hooks.has(id)) root.hooks.set(id, init())
+    return root.hooks.get(id)
   }
   const depsChanged = (a, b) => !a || !b || a.length !== b.length || a.some((value, i) => !Object.is(value, b[i]))
   const React = {
@@ -171,7 +176,13 @@
     if (typeof node === 'string' || typeof node === 'number') { parent.appendChild(document.createTextNode(String(node))); return }
     if (node.portal) { const holder = document.createElement('div'); holder.dataset.fbtestPortal = root.container.dataset.fbtestSlot ?? ''; node.container.appendChild(holder); root.portals.push(holder); build(node.node, holder, root); return }
     if (node.type === Fragment) { build(node.children, parent, root); return }
-    if (typeof node.type === 'function') { build(node.type({ ...node.props, children: node.children.length <= 1 ? node.children[0] : node.children }), parent, root); return }
+    if (typeof node.type === 'function') {
+      const owner = currentInstance
+      const slot = node.props.key !== undefined ? 'k:' + String(node.props.key) : 'i:' + owner.children++
+      currentInstance = instanceOf(owner.id + '/' + slot + ':' + (node.type.name || 'anonymous'))
+      try { build(node.type({ ...node.props, children: node.children.length <= 1 ? node.children[0] : node.children }), parent, root) } finally { currentInstance = owner }
+      return
+    }
     const element = document.createElement(node.type)
     setProps(element, node.props, root)
     build(node.children.length ? node.children : node.props.children, element, root)
@@ -183,7 +194,8 @@
     for (const portal of root.portals.splice(0)) portal.remove()
     root.container.replaceChildren()
     currentRoot = root
-    root.hookIndex = 0
+    currentInstance = instanceOf('root')
+    root.seen = new Set()
     root.effects = []
     root.nextRefs = []
     let tree
@@ -191,18 +203,20 @@
       try { tree = root.Component(root.props()) } catch (error) { log.errors.push('render: ' + (error?.stack ?? error)) }
       // Nested components need the hook dispatcher too, but build failures must still escape.
       build(tree, root.container, root)
-    } finally { currentRoot = null }
+    } finally { currentRoot = null; currentInstance = null }
+    // An instance not drawn this time unmounted: its effects clean up and its state goes, as in React.
+    for (const [id, cell] of root.hooks) if (!root.seen.has(id)) { cell?.cleanup?.(); root.hooks.delete(id) }
     commitRefs(root, root.nextRefs)
     for (const cell of root.effects) { cell.cleanup?.(); const out = cell.fn(); cell.cleanup = typeof out === 'function' ? out : undefined }
   }
   function schedule(root) { if (root.pending || root.unmounted) return; root.pending = true; queueMicrotask(() => renderRoot(root)) }
   function mount(container, Component, props) {
-    const root = { container, Component, props, hooks: [], cleanups: new Set(), portals: [], effects: [] }
+    const root = { container, Component, props, hooks: new Map(), seen: new Set(), cleanups: new Set(), portals: [], effects: [] }
     roots.push(root)
     renderRoot(root)
     return () => {
       root.unmounted = true
-      for (const cell of root.hooks) cell?.cleanup?.()
+      for (const cell of root.hooks.values()) cell?.cleanup?.()
       for (const cleanup of root.cleanups) cleanup()
       for (const portal of root.portals.splice(0)) portal.remove()
       container.replaceChildren()

@@ -15,12 +15,14 @@
  * the local manager's question batches. Permissions keep their opaque handle and choices; local
  * questions answer by cardId. Settled cards leave the dock.
  *
- * Batched answers (the user, 2026-11-29: one answer message saves Fishball turns and tokens): on a
- * card with one pending question, its Send answer or Skip sends at once. On a card with several,
- * they only mark the answer and move to the card's first unmarked question; the card sends itself,
- * as one request with every marked answer, once all are marked. The pile's bottom "Send answered
- * questions" sends what is marked so far, one request per card. Managed-session question rows follow the same rule
- * (core collects their partial sends until the connector's batch is complete).
+ * Batched answers (the user, 2026-11-29: one answer message saves Fishball turns and tokens; and
+ * 2026-11-30: panel-wide): when the panel holds one pending question, its Confirm or Skip sends at
+ * once. With several, they only mark the answer and move to the panel's first unmarked question,
+ * whichever card it belongs to, including one that arrived meanwhile; once every question in the
+ * panel is marked, every card's marks are sent together, one request per card. The pile's bottom
+ * "Send answered questions" sends what is marked so far, one request per card. Managed-session
+ * question rows follow the same rule (core collects their partial sends until the connector's
+ * batch is complete).
  *
  * Permission actions keep the approval wording of the earlier Fishball page (en and zh).
  */
@@ -60,7 +62,7 @@ window.__ModuleLoader__.load({
       markedKey: 'fishball-asks:marked',
       // `data-fishball-ask-marked` of a row and its label's key suffix.
       markState: Object.freeze({ answered: 'answered', skipped: 'skipped' }),
-      // A card with this many pending questions sends a row's answer at once (as before batching).
+      // A panel with this many pending question rows sends a row's answer at once (as before batching).
       singleQuestion: 1,
       /**
        * The visual refresh (the user approved docs/proposals/asks-visual-refresh, revision 2,
@@ -169,7 +171,7 @@ window.__ModuleLoader__.load({
       'plan.hint': 'Typing feedback turns Approve off — send it with Reject.',
       'question.custom': 'Your own answer (optional)',
       'question.skip': 'Skip',
-      'question.submit': 'Send answer',
+      'question.submit': 'Confirm',
       'question.pick.one': 'Pick one',
       'question.pick.any': 'Pick any',
       'question.skipped': 'Skipped',
@@ -196,7 +198,7 @@ window.__ModuleLoader__.load({
       'plan.hint': '填写反馈后无法批准，请用“拒绝”发送反馈。',
       'question.custom': '你自己的回答（可选）',
       'question.skip': '跳过',
-      'question.submit': '发送回答',
+      'question.submit': '确认',
       'question.pick.one': '单选',
       'question.pick.any': '多选',
       'question.skipped': '已跳过',
@@ -489,8 +491,9 @@ window.__ModuleLoader__.load({
       const post = (item) => answer({ id: question.id, ...item })
       return h(React.Fragment, null,
         h(QuestionFields, { question, draft, locked, update: setDraft, t, maxLength: isQuestion(card) ? undefined : ASKS_UI.managedTextMaxChars }),
-        // Skip is the skip wire shape (no selection and no text). Both buttons send at once on a
-        // card's last pending question and only mark the answer otherwise (OpenAsks `answerRow`).
+        // Skip is the skip wire shape (no selection and no text), whatever the draft holds. Both
+        // buttons send at once on the panel's only pending question and only mark the answer
+        // otherwise (OpenAsks `answerRow`).
         h('div', { className: C.actions },
           h(AskAction, { variant: ASKS_UI.button.quiet, disabled: locked, onClick: () => post({ selected: [...emptyDraft.selected] }) }, t('question.skip')),
           h(AskAction, { variant: ASKS_UI.button.main, disabled: locked || !canSend, onClick: () => post({ selected, ...(answerText ? { custom: answerText } : {}) }) }, t('question.submit'))))
@@ -768,23 +771,29 @@ window.__ModuleLoader__.load({
         const allMarks = React.useSyncExternalStore(marks.subscribe, marks.get)
         const batched = [...new Map(rows.filter(({ card }) => isBatched(card)).map(({ card }) => [cardKeyOf(card), card])).values()]
         const markedCards = batched.filter((card) => marks.unsent(card, allMarks).length > 0)
+        // The pile's question rows (of batched cards) with no mark yet, top to bottom.
+        const unmarkedRows = () => rows.filter(({ card, question }) => isBatched(card) && !marks.of(card).some(({ id }) => id === question.id))
+        // Every card's marked answers so far, one request per card, sent together.
+        const sendAll = (fromBottom) => { for (const card of batched) { const items = marks.unsent(card); if (items.length > 0) void sendCard(card, items, lang, fromBottom) } }
         /**
-         * A question row's Send answer or Skip (the user, 2026-11-29). A card's only pending question
-         * sends at once. Otherwise the answer is marked; once every pending question of the card is
-         * marked, the card sends them as one answer, else the card's first unmarked question opens.
+         * A question row's Confirm or Skip (the user, 2026-11-29; panel-wide since 2026-11-30: a
+         * question that arrives mid-answer must be answered before anything is sent). The panel's
+         * only pending question sends at once. Otherwise the answer is marked; once every question
+         * row in the panel is marked, every card's marks are sent together (one request per card:
+         * the answer route and Fishball's reply message each name one cardId or handle), else the
+         * first unmarked question in the panel opens, whichever card it belongs to.
          */
         const answerRow = (card, item) => {
           if (stale) return
-          if (card.questions.length === ASKS_UI.singleQuestion) { void sendCard(card, [item], lang, false); return }
+          if (rows.filter(({ card: other }) => isBatched(other)).length === ASKS_UI.singleQuestion) { void sendCard(card, [item], lang, false); return }
           marks.mark(card, item)
-          const next = card.questions.find(({ id }) => !marks.of(card).some((answer) => answer.id === id))
-          if (next === undefined) { void sendCard(card, marks.unsent(card), lang, false); return }
-          const key = rowsOf(card).find(({ question }) => question.id === next.id).key
-          setAccordion({ multiple, expanded: key })
-          setJump(({ count }) => ({ key, count: count + 1 }))
+          const next = unmarkedRows()[0]
+          if (next === undefined) { sendAll(false); return }
+          setAccordion({ multiple, expanded: next.key })
+          setJump(({ count }) => ({ key: next.key, count: count + 1 }))
         }
-        // The pile's bottom button: every card's marked answers so far, one request per card.
-        const sendMarked = () => { if (!stale) for (const card of markedCards) void sendCard(card, marks.unsent(card), lang, true) }
+        // The pile's bottom button: what is marked so far, whatever is still unmarked.
+        const sendMarked = () => { if (!stale) sendAll(true) }
         // One bottom press at a time: it stays disabled while any card's answer is in flight.
         const anySending = React.useSyncExternalStore(presses.subscribe, () => batched.some((card) => presses.get(cardPressKeyOf(card)).sending))
         // Folded, the heading names what waits: the row titles as one quiet line.

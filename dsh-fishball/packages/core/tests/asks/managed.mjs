@@ -24,6 +24,11 @@
  * - DT MANAGED-DT-03: the final batch send's refusal code → collected answers cleared or kept;
  * - DT MANAGED-DT-04: turn-end hand-off answered expired × approvals_list result → filed or not;
  * - EP MANAGED-EP-03: the legacy ask_user tool × offer type → unknown-offer or filed.
+ * Added for the panel-wide Skip (the user, 2026-11-30, R7):
+ * - DT MANAGED-SKIP-DT-01: a multi-question card with "(Recommended)" option labels × how the skips
+ *   arrive (all in one answer / one row at a time) → one question_answer of {id, selected: []} only;
+ * - ST + BVA MANAGED-SKIP-ST-01: a partial skip (1 row, then the other 2; 2 rows, then the last 1) →
+ *   pending → collected → one final send whose skipped items carry no labels and no custom.
  */
 import assert from 'node:assert/strict'
 import test from 'node:test'
@@ -45,7 +50,10 @@ const M = Object.freeze({
     ep01: 'MANAGED-EP-01', ep02: 'MANAGED-EP-02', dt01: 'MANAGED-DT-01', dt02: 'MANAGED-DT-02',
     st01: 'MANAGED-ST-01', st02: 'MANAGED-ST-02', bva01: 'MANAGED-BVA-01', uc01: 'MANAGED-UC-01', route: 'MANAGED-ROUTE-01',
     dt03: 'MANAGED-DT-03', dt04: 'MANAGED-DT-04', ep03: 'MANAGED-EP-03',
+    skipDt: 'MANAGED-SKIP-DT-01', skipSt: 'MANAGED-SKIP-ST-01',
   }),
+  /** R7: the suffix a recommended option's label ends in (test data; a skip must not pick it). */
+  recommended: ' (Recommended)',
   /** R11: final-send refusals that clear the collected answers, and those that keep them. */
   clearing: Object.freeze([REFUSAL.limitExceeded, REFUSAL.badAnswer]),
   keeping: Object.freeze([CODE.disconnected, CODE.operationFailed]),
@@ -85,6 +93,9 @@ const Q = Object.freeze({
   single: Object.freeze({ id: M.qid.single, question: M.text.single, header: M.text.header, detail: M.text.detail, options: Object.freeze([Object.freeze({ label: M.labels.yes, description: M.text.optionNote }), Object.freeze({ label: M.labels.no })]), multiSelect: false }),
   multi: Object.freeze({ id: M.qid.multi, question: M.text.multi, options: Object.freeze([{ label: M.labels.red }, { label: M.labels.green }, { label: M.labels.blue }]), multiSelect: true }),
   free: Object.freeze({ id: M.qid.free, question: M.text.free }),
+  /** R7: a single and a multi question whose first option is labelled "... (Recommended)", and a free one. */
+  recSingle: Object.freeze({ id: M.qid.single, question: M.text.single, options: Object.freeze([{ label: M.labels.yes + M.recommended }, { label: M.labels.no }]), multiSelect: false }),
+  recMulti: Object.freeze({ id: M.qid.multi, question: M.text.multi, options: Object.freeze([{ label: M.labels.red + M.recommended }, { label: M.labels.green }, { label: M.labels.blue }]), multiSelect: true }),
   plan: Object.freeze({ id: M.qid.plan, question: M.text.plan, detail: M.text.planDetail, intent: Object.freeze({ kind: PLAN_REVIEW, approve: M.text.approveLabel }) }),
 })
 
@@ -482,6 +493,59 @@ export function registerManagedQuestionCases() {
       })
     }
   }
+
+  // ============================================================== R7 (2026-11-30): skipping a managed card (DT, ST + BVA)
+  const recommendedCard = [Q.recSingle, Q.recMulti, Q.free]
+  const skipOf = (q) => pick(q.id, [])
+  /** The one question_answer after skipping every row: all {id, selected: []}, no labels, no custom, in question order. */
+  function expectAllSkipped(w, event) {
+    const calls = questionCalls(w)
+    assert.equal(calls.length, 1, 'exactly one question_answer: ' + json(calls))
+    assert.deepEqual(calls[0], { ...callOf(event), answers: recommendedCard.map(skipOf) })
+    for (const item of calls[0].answers) {
+      assert.deepEqual(item.selected, [], 'a skipped item carries no labels: ' + json(item))
+      assert.ok(!('custom' in item), 'a skipped item carries no custom: ' + json(item))
+    }
+    assert.ok(!json(calls[0]).includes(M.recommended.trim()), 'no "(Recommended)" label was sent')
+    assert.equal(isOpen(w, event), false, M.notOpen)
+  }
+  row(M.id.skipDt, 'all skipped in one answer', 'a 3-question card with "(Recommended)" labels answered once with every item {id, selected: []} → {ok:true} and exactly one question_answer whose answers are all {id, selected: []}', async (t) => {
+    const w = await worldFor(t)
+    const event = await filedCard(w, EVENT_TYPE.question, recommendedCard)
+    assert.deepEqual(await answerRows(w, event, ...recommendedCard.map(skipOf)), OK)
+    expectAllSkipped(w, event)
+  })
+  row(M.id.skipDt, 'skipped one row at a time', 'the same card skipped row by row (last first) → the first two are collected (nothing sent); the last sends exactly one question_answer, all {id, selected: []}', async (t) => {
+    const w = await worldFor(t)
+    const event = await filedCard(w, EVENT_TYPE.question, recommendedCard)
+    for (const q of [...recommendedCard].reverse()) {
+      assert.deepEqual(await answerRows(w, event, skipOf(q)), OK, q.id)
+      if (q !== recommendedCard[0]) assert.deepEqual(questionCalls(w), [], 'sent before the last skip')
+    }
+    expectAllSkipped(w, event)
+  })
+  for (const first of [1, 2]) {
+    row(M.id.skipSt, `skip ${first} then ${recommendedCard.length - first}`, `a partial skip of ${first} row(s) is collected (still open, the rest pending, nothing sent); skipping the rest later sends ONE question_answer, every item {id, selected: []}`, async (t) => {
+      const w = await worldFor(t)
+      const event = await filedCard(w, EVENT_TYPE.question, recommendedCard)
+      const head = recommendedCard.slice(0, first)
+      const rest = recommendedCard.slice(first)
+      assert.deepEqual(await answerRows(w, event, ...head.map(skipOf)), OK)
+      assert.deepEqual(questionCalls(w), [], 'a partial skip was sent')
+      assert.ok(isOpen(w, event), M.notListedOpen)
+      assert.deepEqual(pendingIds(w, event), rest.map((q) => q.id))
+      assert.deepEqual(await answerRows(w, event, ...rest.map(skipOf)), OK)
+      expectAllSkipped(w, event)
+    })
+  }
+  row(M.id.skipSt, 'skip beside an answer', 'one row answered with its "(Recommended)" label first, the other two skipped later → one question_answer: the chosen label for that row, {id, selected: []} for the skipped ones', async (t) => {
+    const w = await worldFor(t)
+    const event = await filedCard(w, EVENT_TYPE.question, recommendedCard)
+    const chosen = pick(Q.recSingle.id, [Q.recSingle.options[0].label])
+    assert.deepEqual(await answerRows(w, event, chosen), OK)
+    assert.deepEqual(await answerRows(w, event, skipOf(Q.recMulti), skipOf(Q.free)), OK)
+    assert.deepEqual(questionCalls(w), [{ ...callOf(event), answers: [chosen, skipOf(Q.recMulti), skipOf(Q.free)] }])
+  })
 
   // ============================================================== R13: the legacy ask_user tool (EP)
   for (const type of M.types) {
