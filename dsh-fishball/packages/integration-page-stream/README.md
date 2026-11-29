@@ -2,7 +2,7 @@
 
 Integration tests (private, never shipped) for **fishball-core's one page stream** (DESIGN §34) with
 **fishball-ui** (its strip topic, its browser carrier `fishballPageStream`) and **fishball-taskboard** (its
-board and audit topics and its Task board tab). Ported from the old `test/v3/fishball-ui/connections`
+board topic and its Task board tab). Ported from the old `test/v3/fishball-ui/connections`
 system and taskboard rows, plus the coverage gap port-taskboard-board found.
 
 Integrates: fishball-core, fishball-ui, fishball-taskboard, fishball-shared (by name: `createRequire` from this
@@ -10,9 +10,11 @@ package and `fishball-test-helpers/packages` `exportPath`).
 
 ## Run
 
+**Release only** — never during development; see [TESTING.md](<../../../TESTING.md>). Run it with the
+release tests, from the repository root:
+
 ```bash
-node scripts/test.mjs fishball-integration-page-stream                 # all, current DSH
-node scripts/test.mjs fishball-integration-page-stream --file=stream    # the booted DSH rows only
+npm run test:release -- --component=dsh-fishball --only=fishball-integration-page-stream
 ```
 
 Page rows (Chromium) skip, saying so, where no Chromium exists (`FBTEST_CHROME` names one).
@@ -21,7 +23,7 @@ Page rows (Chromium) skip, saying so, where no Chromium exists (`FBTEST_CHROME` 
 
 | entry | ids | level | what |
 |---|---|---|---|
-| `stream.test.mjs` ([stream/](<tests/stream/cases.mjs>)) | **PS-TB-DT-01** bound / not installed, **PS-TB-ST-01**, **PS-TB-ST-02** (new) | system | fishball-taskboard registers `fishball-taskboard` and `fishball-taskboard-auto` while bound, even with auto-update off; the board frame equals `GET /api/fishball-taskboard/board`; a committed board change is one more board frame |
+| `stream.test.mjs` ([stream/](<tests/stream/cases.mjs>)) | **PS-TB-DT-01** bound / not installed, **PS-TB-ST-01**, **PS-TB-ST-02** (new) | system | fishball-taskboard registers its one topic, `fishball-taskboard`, while bound (the old `fishball-taskboard-auto` audit topic of e7b74f07 was removed in 843db3ef); the board frame equals `GET /api/fishball-taskboard/board`; a committed board change is one more board frame |
 | | CONN-SYS-EP-01…07, ST-01…04, UC-01 | system (wire) | core's Host registration `fishballInstance.page.register`: face, TypeErrors on bad topics and providers, duplicates (built-ins included), one `{topic, frame}` per topic at open, built-in frames, `frame(url)`, the strip in the carrier's language, change / no repeat / late / throwing / disposed |
 | | CONN-SYS-DT-01, ST-05, UC-02, UC-03, EP-08 | system (DSH's real page in Chromium) | exactly 2 EventSources (DSH's `/plugins/events` + the carrier) for 0 / 1 / 5 amenity topics, the Task board shown and hidden, after a text and an image send; the carrier opened once, no retired route; each send reaches the model and the composer leaves "sending" within 5 s; no budget warning |
 | `board-tab.test.mjs` ([board-tab/](<tests/board-tab/cases.mjs>)) | CONN-TB-01…05 | component (scripted page) | fishball-taskboard's tab beside fishball-ui's client rides the one carrier (hidden, two tabs, bad frames keep the last board); without fishball-ui it opens its own `/api/fishball-taskboard/events` |
@@ -33,7 +35,7 @@ against an old fishball-taskboard. A **controlled world** stands in, in the same
 - a second DSH home where fishball-taskboard is **not installed**: the carrier has only `asks` and `strip`
   (PS-TB-DT-01 "not installed");
 - in the main home, the taskboard's row **switched off** through DSH's plugin manager (unbound): a new carrier
-  has neither taskboard topic; switching the row back on restores both (PS-TB-ST-01).
+  has no taskboard topic; switching the row back on restores it (PS-TB-ST-01).
 
 ## Techniques and observation
 
