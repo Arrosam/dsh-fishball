@@ -469,6 +469,7 @@ The user's request: Fishball gets tools to create tasks, break goals into subtas
 |---|---|
 | Poll | Every `TARGET_SESSIONS.watchIntervalMs` (15 s, the implementer's choice: the user asked for a modest interval and gave no number), one `sessions_list` per connected target, only while a Fishball page holds core's page stream (§34). Core's `page.watching()` / `onWatch` says so. When the first page starts watching, one refresh runs at once. With no page open there is no timer and no call. |
 | Kept | The existing refreshes (connect, `refreshOn` events, the `called` hook) stay. No new connection and no new event type. |
+| In progress (2026-11-29) | The user: a session stays in this list while its root turn or any of its subagents runs, as DSH's own sidebar spinner shows it. The connector's `sessions_list` reports `runningSubagents` (its direct subagents running now, DSH's `runningChildCount`); core lists a session while `running` is true or `runningSubagents` is above 0. Background jobs do not count, as they do not for DSH's spinner. A connector without the field reads 0. No event marks a subagent starting or ending on its own, nor the end of the subagents a manager's `session_stop` cancels (that stop reports no `turn-finished`), so those changes reach the list at the next watch poll; a root turn held behind running subagents is followed by `turn-finished` at standstill, which refreshes at once. |
 
 ## Fishball-only programmatic tool calling
 

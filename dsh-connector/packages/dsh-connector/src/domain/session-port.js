@@ -50,6 +50,11 @@ const NEVER_ABORTED = new AbortController().signal
 
 /** The title projection (dsh-session-title) folded into every Session summary; absent is no title. */
 const TITLE_PROJECTION = 'title'
+/**
+ * The parent-owned catalog of a session's direct subagents (dsh-subagent `subagentCatalog`, its
+ * wire view: `[{id, ...}]`), the list DSH's own sidebar counts a row's running subagents from.
+ */
+const SUBAGENT_CATALOG_PROJECTION = 'subagentCatalog'
 /** DSH's history page needs a message budget of at least one (its request validator refuses 0, and a new session's cursor is -1). */
 const MIN_PAGE_MESSAGES = 1
 /** `admit` when the caller passes none (start's own first delivery): nothing to recheck. */
@@ -254,6 +259,19 @@ export function createSessionPort(ctx, options) {
   }
 
   /**
+   * How many of a session's direct subagents run now, by DSH's own sidebar rule (0.2.2-rc.3
+   * dsh-client-ui-workspace tree.ts `runningChildCount`): the children of its `subagentCatalog`
+   * whose agent status is running. Only direct children count, as DSH counts them, and background
+   * jobs never do: DSH's spinner ignores them. A child with no live agent is not running.
+   * @param projection - the session's projection values read by `describe`
+   */
+  function runningSubagentsOf(projection) {
+    const catalog = projection.values?.[SUBAGENT_CATALOG_PROJECTION]
+    if (!Array.isArray(catalog)) return 0
+    return catalog.filter((child) => ctx.agents.get(child?.id)?.status === RUNNING_AGENT).length
+  }
+
+  /**
    * The events a bounded read scans: the whole log, so empty-text messages and the caps are
    * counted by read() alone. 0.2.2 reads one page up to the passive cursor with a budget of every
    * event (a page counts messages, and the log has no more messages than events); 0.2.1 has no
@@ -441,6 +459,8 @@ export function createSessionPort(ctx, options) {
         // session still exists and is described without a title; only DSH's own not-found means
         // there is no such session.
         if (await isSessionGone(ctx, sessionId)) return undefined
+        // Without the projection the subagent catalog is unknown too, so `runningSubagents` reads
+        // 0 for such a session: a reader then shows it busy only while its own turn runs.
         projection = { values: {} }
       }
       if (projection === null || projection === undefined) return undefined
@@ -450,7 +470,9 @@ export function createSessionPort(ctx, options) {
       let pendingInteraction = false
       try { ({ running, pendingInteraction } = await activityOf(sessionId)) } catch { /* state read failure */ }
       const title = typeof projection.values?.[TITLE_PROJECTION] === 'string' ? projection.values[TITLE_PROJECTION] : ''
-      return { sessionId, title, workspaceId: workspaceOf(sessionId), running, pendingInteraction }
+      // `running` stays the root's own turn (session_stop and the delivery results rely on it);
+      // `runningSubagents` lets a reader show the session busy as DSH's sidebar does.
+      return { sessionId, title, workspaceId: workspaceOf(sessionId), running, runningSubagents: runningSubagentsOf(projection), pendingInteraction }
     },
     start,
     message,

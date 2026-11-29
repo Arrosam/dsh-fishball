@@ -1,7 +1,8 @@
 /**
  * One target epoch's running managed sessions (the sidebar's nested list): the sessions this
  * Fishball manages on that DSH (connector `sessions_list`: exactly the caller's managed root
- * sessions, those it started and those the user handed over) that are running now.
+ * sessions, those it started and those the user handed over) that are in progress now: the root's
+ * turn or any of its subagents running, as DSH's sidebar spinner reads it (`inProgress`).
  *
  * Refreshed once each time the link becomes `connected`, after any polled mailbox page holding an
  * event that can change the answer (`TARGET_SESSIONS.refreshOn`: the connector pushes them for
@@ -34,11 +35,19 @@ const LIST = MCP.tools.sessionsList
 /** The global interval; its handle is unref'd where it is armed, so it never keeps a stopping process alive. */
 const GLOBAL_TIMERS = Object.freeze({ setInterval: (fn, ms) => setInterval(fn, ms), clearInterval: (handle) => clearInterval(handle) })
 
-/** The running sessions of a `sessions_list` success, or `undefined` for any other answer. */
+/**
+ * Whether a listed session is in progress as DSH's own sidebar spins for it: its own turn runs, or
+ * one of its subagents does (the connector's `runningSubagents`, RUNNING-SUBAGENTS amendment; the
+ * user's request of 2026-11-29). A connector that predates the field sends none, which reads 0.
+ */
+const inProgress = (session) => session?.running === true
+  || (Number.isInteger(session?.[TARGET_SESSIONS.subagentsField]) && session[TARGET_SESSIONS.subagentsField] > 0)
+
+/** The in-progress sessions of a `sessions_list` success, or `undefined` for any other answer. */
 function runningOf(result) {
   if (result?.ok !== true || !Array.isArray(result.sessions)) return undefined
   return Object.freeze(result.sessions
-    .filter((session) => session?.running === true && typeof session.sessionId === 'string')
+    .filter((session) => inProgress(session) && typeof session.sessionId === 'string')
     .map((session) => Object.freeze({ sessionId: session.sessionId, title: typeof session.title === 'string' ? session.title : '' })))
 }
 

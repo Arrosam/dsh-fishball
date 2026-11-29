@@ -51,7 +51,7 @@ function fakeDomain() {
     h.reached.resolve()
     await h.opened.promise
   }
-  const summary = (sessionId) => ({ sessionId, title: RX.title, workspaceId: null, running: false, pendingInteraction: false })
+  const summary = (sessionId) => ({ sessionId, title: RX.title, workspaceId: null, running: false, runningSubagents: RX.runningSubagents, pendingInteraction: false })
   const prompt = { promptId: RX.promptId, sessionId: FIXTURE.s1, title: RX.title, toolName: RX.toolName, argumentsStatus: 'complete', since: FIXTURE.t0, managed: true }
   /** One delivery as the port documents it: admit after the await, and right before the side effect. */
   const deliver = (effect) => async ({ sessionId, admit }) => {

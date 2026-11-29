@@ -50,8 +50,14 @@ export const descriptor = () => object(
   },
 )
 
+/**
+ * One managed session (sessions_list). `running`: the root's own turn; `runningSubagents`: how many
+ * of its direct subagents run now (RUNNING-SUBAGENTS amendment, README), so a reader can show the
+ * session busy exactly while DSH's sidebar spins for it.
+ */
 export const sessionSummary = () => object({
-  sessionId: sessionId(), title: string(), workspaceId: nullable(string()), running: boolean(), pendingInteraction: boolean(),
+  sessionId: sessionId(), title: string(), workspaceId: nullable(string()), running: boolean(),
+  runningSubagents: integer('how many of the session\'s direct subagents are running now'), pendingInteraction: boolean(),
 })
 
 /**
