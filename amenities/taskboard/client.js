@@ -19,7 +19,7 @@ window.__ModuleLoader__.load({
     const React = require('react')
     const {
       Button, Input, Tooltip, IconChecklistOutlineRegular, IconPlusOutlineRegular, IconTrashOutlineRegular, IconEditOutlineRegular,
-      IconChevronDownOutlineRegular, IconCheckCircleFillRegular, IconCloseCircleFillRegular,
+      IconChevronDownOutlineRegular, IconCheckCircleFillRegular, IconCloseCircleFillRegular, IconSettingsOutlineRegular, IconCloseOutlineRegular,
     } = require('@deepseek-ai/dsh-client-ui-primitives')
     const h = React.createElement
 
@@ -148,7 +148,7 @@ window.__ModuleLoader__.load({
         group: 'fb-tb-group', groupToggle: 'fb-tb-group-toggle', memo: 'fb-tb-memo', section: 'fb-tb-section', subheading: 'fb-tb-subheading',
         notice: 'fb-tb-notice', error: 'fb-tb-error', field: 'fb-tb-field', area: 'fb-tb-area', number: 'fb-tb-number', empty: 'fb-tb-empty', select: 'fb-tb-select', invalid: 'fb-tb-invalid',
         sessions: 'fb-tb-sessions', session: 'fb-tb-session', shortId: 'fb-tb-short-id', badge: 'fb-tb-badge', facts: 'fb-tb-facts', quote: 'fb-tb-quote',
-        fieldset: 'fb-tb-fieldset', screen: 'fb-tb-screen',
+        fieldset: 'fb-tb-fieldset', screen: 'fb-tb-screen', top: 'fb-tb-top', actions: 'fb-tb-actions', corner: 'fb-tb-corner',
       }),
     })
 
@@ -165,7 +165,8 @@ window.__ModuleLoader__.load({
       overall: '{done} of {total} done', overallLabel: 'Overall progress',
       collapseSubtasks: 'Collapse subtasks', expandSubtasks: 'Expand subtasks', showDetails: 'Show details',
       showMore: 'Show more', showLess: 'Show less',
-      edit: 'Edit', save: 'Save', cancel: 'Cancel', reload: 'Reload', back: 'Back', settings: 'Settings',
+      edit: 'Edit', save: 'Save', cancel: 'Cancel', reload: 'Reload', settings: 'Settings',
+      boardSettings: 'Task board settings', backToBoard: 'Back to task board',
       addTask: 'Add task', addSubtask: 'Add subtask', deleteTask: 'Delete task and its subtasks', addMemo: 'Add memo', deleteMemo: 'Delete memo',
       taskTitle: 'Title', taskNote: 'Note', taskStatus: 'Status', taskProgress: 'Progress (%)', memoText: 'Memo',
       'status.todo': 'To do', 'status.in_progress': 'In progress', 'status.blocked': 'Blocked', 'status.awaiting_review': 'Awaiting review', 'status.done': 'Done', 'status.dropped': 'Dropped',
@@ -235,7 +236,8 @@ window.__ModuleLoader__.load({
       overall: '已完成 {done}/{total}', overallLabel: '总体进度',
       collapseSubtasks: '收起子任务', expandSubtasks: '展开子任务', showDetails: '显示详情',
       showMore: '展开', showLess: '收起',
-      edit: '编辑', save: '保存', cancel: '取消', reload: '重新载入', back: '返回', settings: '设置',
+      edit: '编辑', save: '保存', cancel: '取消', reload: '重新载入', settings: '设置',
+      boardSettings: '任务板设置', backToBoard: '返回任务板',
       addTask: '添加任务', addSubtask: '添加子任务', deleteTask: '删除任务及其子任务', addMemo: '添加备忘', deleteMemo: '删除备忘',
       taskTitle: '标题', taskNote: '备注', taskStatus: '状态', taskProgress: '进度（%）', memoText: '备忘',
       'status.todo': '待办', 'status.in_progress': '进行中', 'status.blocked': '受阻', 'status.awaiting_review': '待复核', 'status.done': '已完成', 'status.dropped': '已放弃',
@@ -323,6 +325,13 @@ window.__ModuleLoader__.load({
       `.${S.screen} :is(h3,p,dl,dd,blockquote,fieldset){margin:0}`,
       `.${S.bar}{display:flex;align-items:center;gap:8px;flex-wrap:wrap}`,
       `.${S.heading}{margin:0;font:var(--dsw-font-s-strong-14);flex:1;min-width:0}`,
+      // A screen's header: the heading, its actions (they wrap among themselves) and the corner control,
+      // which never wraps and sits at the top right, so a screen switch never moves it.
+      `.${S.top}{display:flex;align-items:center;gap:8px;min-width:0}`,
+      `.${S.actions}{display:flex;align-items:center;gap:8px;flex-wrap:wrap;justify-content:flex-end}`,
+      `.${S.corner}{flex:none;align-self:flex-start;display:inline-flex}`,
+      `.${S.corner} button{color:var(--dsw-alias-label-tertiary)}`,
+      `.${S.corner} button:hover,.${S.corner} button:focus-visible{color:var(--dsw-alias-label-primary)}`,
       `.${S.heading}:focus{outline:none}`,
       `.${S.subheading}{font:var(--dsw-font-xs-strong-13)}`,
       `.${S.section}{display:flex;flex-direction:column;gap:8px;padding:10px 12px;border:1px solid var(--dsw-alias-border-l2);border-radius:var(--dsw-radius-md);background:${layer};min-width:0}`,
@@ -577,7 +586,13 @@ window.__ModuleLoader__.load({
     const classes = (...names) => names.filter(Boolean).join(BOARD.classSeparator)
     const joinText = (...parts) => parts.filter(Boolean).join(BOARD.textSeparator)
     const button = (label, onClick, props) => h(Button, { ...BOARD.button, onClick, ...props }, label)
-    const iconButton = (label, Icon, onClick) => h(Tooltip, { ...BOARD.tooltip, label }, h(Button, { ...BOARD.button, 'aria-label': label, onClick }, h(Icon, { size: BOARD.icon })))
+    const iconButton = (label, Icon, onClick, extra) => h(Tooltip, { ...BOARD.tooltip, label }, h(Button, { ...BOARD.button, 'aria-label': label, onClick, ...extra }, h(Icon, { size: BOARD.icon })))
+    /**
+     * The screen header's corner control, icon-only and quiet until hovered: the board's settings gear,
+     * and on every other screen the way back in exactly the same spot and size (the user, 2026-11-29:
+     * after a click the eyes stay where they clicked, so the way back must appear right there).
+     */
+    const Corner = ({ label, Icon, onClick, action }) => h('span', { className: S.corner }, iconButton(label, Icon, onClick, { [HOOK.action]: action }))
     const chevron = () => h('span', { className: S.chevron, 'aria-hidden': true }, h(IconChevronDownOutlineRegular, { size: BOARD.smallIcon }))
     /** A native disclosure button: `open` is its aria-expanded; the chevron turns with it (sheet). */
     const disclosure = ({ className, open, onClick, label }, ...children) =>
@@ -601,16 +616,18 @@ window.__ModuleLoader__.load({
 
     /**
      * Every screen's frame: its heading (focused when the screen opens, so a keyboard or screen-reader
-     * user lands on it), Back when it has one, its actions, and its outcome and connection lines.
+     * user lands on it), its actions, its corner control (`corner`: the board's settings gear, or
+     * `back`: the close button another screen puts in that same corner) and its outcome and connection
+     * lines. The header never wraps the corner: it stays at the top right on every screen.
      */
-    function Screen({ title, back, actions, focus, lines, extra, children }) {
+    function Screen({ title, back, corner, actions, focus, lines, extra, children }) {
       const heading = React.useRef(null)
       React.useEffect(() => { if (focus) heading.current?.focus() }, [])
       return h('section', { className: S.screen, 'aria-label': title, ...extra },
-        h('div', { className: S.bar },
+        h('div', { className: S.top },
           h('h2', { className: S.heading, tabIndex: -1, ref: heading }, title),
-          actions,
-          back ? button(back.label, back.onClick, { variant: BOARD.variant.outline, [HOOK.action]: BOARD.action.back }) : null),
+          actions ? h('span', { className: S.actions }, actions) : null,
+          back ? h(Corner, { label: back.label, Icon: IconCloseOutlineRegular, onClick: back.onClick, action: BOARD.action.back }) : corner ?? null),
         lines.filter(Boolean).map((line, index) => h(Notice, { key: index, ...line })),
         children)
     }
@@ -1018,7 +1035,8 @@ window.__ModuleLoader__.load({
       const write = useWrite(t)
       const clock = React.useMemo(() => clockOf(board, language), [board.timeZone, board.now, language])
       const go = (name, taskId) => { setScreen({ name, taskId }); setMoved(true); write.clear() }
-      const back = { label: t('back'), onClick: () => go(BOARD.screen.board) }
+      // Every other screen's way back is the close button in the corner where the gear was.
+      const back = { label: t('backToBoard'), onClick: () => go(BOARD.screen.board) }
       const lines = [lost ? { text: closed ? t('closed') : t('lost') } : null, write.outcome ? { text: write.outcome.text, error: write.outcome.error } : null]
       const editing = draft !== undefined
       // Each screen is keyed by its name, so switching remounts its frame and its heading takes the focus.
@@ -1058,11 +1076,12 @@ window.__ModuleLoader__.load({
       const actions = editing
         ? [button(t('save'), submit, { key: 'save', variant: BOARD.variant.primary, disabled: write.busy }),
           button(t('cancel'), () => change(undefined), { key: 'cancel', disabled: write.busy })]
-        : [h(Button, { key: 'edit', ...BOARD.button, onClick: () => change(draftOf(board)), [HOOK.action]: BOARD.action.edit }, h(IconEditOutlineRegular, { size: BOARD.icon }), ' ', t('edit')),
-          button(t('settings'), () => go(BOARD.screen.settings), { key: 'settings', [HOOK.action]: BOARD.action.settings })]
+        : [h(Button, { key: 'edit', ...BOARD.button, onClick: () => change(draftOf(board)), [HOOK.action]: BOARD.action.edit }, h(IconEditOutlineRegular, { size: BOARD.icon }), ' ', t('edit'))]
+      // Not offered while editing (as before): leaving for settings would drop the open draft.
+      const corner = editing ? null : h(Corner, { label: t('boardSettings'), Icon: IconSettingsOutlineRegular, onClick: () => go(BOARD.screen.settings), action: BOARD.action.settings })
       const unassigned = list(board.unassigned)
       return framed(h(Screen, {
-        key: screen.name, title: joinText(t('tasks'), t('unfinished', { n: shown.tasks.filter(isOpen).length })), actions, focus: moved,
+        key: screen.name, title: joinText(t('tasks'), t('unfinished', { n: shown.tasks.filter(isOpen).length })), actions, corner, focus: moved,
         lines: [...lines, editing && board.revision !== draft.baseRevision ? { text: t('changedMeanwhile') } : null],
       },
       editing && board.revision !== draft.baseRevision ? h('div', null, button(t('reload'), () => change(undefined))) : null,

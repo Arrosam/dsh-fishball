@@ -154,6 +154,11 @@ unlimited; validated by the same rules as the tool), today's activations in the 
 the next eligible time and its reason, the expiry notice, and the task's activity (wakes, returns,
 auto-updates, status changes). A settings screen holds the auto-update model picker (with its privacy
 note), the paused-by-Stop state with Resume, and the import notice with **Enable imported tasks**.
+It opens from an icon-only settings gear in the board header's top-right corner (tooltip and label
+"Task board settings", quiet until hovered; not offered while editing). Every other screen (settings,
+a task's detail) puts its way back, an icon-only close "Back to task board", in that same corner at the
+same size (the user, 2026-11-29: after a click the eyes stay where they clicked, so the way back must
+be right there).
 Session links are read-only: only Fishball attaches and detaches.
 
 ### Routes (owner-only `connection.fetch`; no session parameter)
