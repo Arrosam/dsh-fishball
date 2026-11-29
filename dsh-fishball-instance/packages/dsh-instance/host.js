@@ -352,6 +352,8 @@ export async function apply(ctx, config) {
         if (closed) return status()
         await bounded(owner.start(), owner.limits.startupTimeoutMs)
         if (!closed && state === PLUGIN.state.starting) {
+          // Updates staged before this start are loaded by it: the owner's restart has applied them.
+          childPlugins.updates.started()
           set(PLUGIN.state.ready)
           // The child's provider-sync transport is attached by now (index.js attach). Not awaited:
           // the first-install model sync never holds up or fails a start (initial-sync.js).

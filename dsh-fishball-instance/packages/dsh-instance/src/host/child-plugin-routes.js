@@ -12,6 +12,9 @@
  * - POST plugins/toggle    `{name, enabled}` → `{ok, name, enabled, applied}`
  * - POST plugins/uninstall `{name}` → `{ok, name}`
  * - POST plugins/use       `{name}` → `{ok, name}`
+ * - GET  plugins/updates   → the version checks, update job and staged updates (child-plugin-updates.js status)
+ * - POST plugins/check     `{}` → starts a version check; answers the status at once
+ * - POST plugins/update    `{names}` → starts one sequential update job over held checks; answers the status at once
  * Progress is not served here: DSH forwards its own `plugin-manager/install-state` and
  * `install-log` events to the browser (dsh-api-remotes API_REMOTE_FORWARDED_EVENTS), and the
  * dialog filters them by the request id it chose.
@@ -29,6 +32,9 @@ export const CHILD_PLUGIN_ROUTE = Object.freeze({
   toggle: '/api/dsh-instance/plugins/toggle',
   uninstall: '/api/dsh-instance/plugins/uninstall',
   use: '/api/dsh-instance/plugins/use',
+  updates: '/api/dsh-instance/plugins/updates',
+  check: '/api/dsh-instance/plugins/check',
+  update: '/api/dsh-instance/plugins/update',
   // A spec, a name or a request id is short; this bounds what a page can make the Host parse.
   maxBodyBytes: JSON_ROUTE.maxBodyBytes,
   headers: JSON_ROUTE.headers,
@@ -51,6 +57,13 @@ const BODY = Object.freeze({
   toggle: (body) => (Object.keys(body).length === 2 && isText(body.name) && typeof body.enabled === 'boolean'
     ? { name: body.name.trim(), enabled: body.enabled }
     : undefined),
+  /** Nothing to read: a check takes no argument, so any field is malformed. */
+  empty: (body) => (Object.keys(body).length === 0 ? {} : undefined),
+  /** Names only: the server holds versions and registries, so a page cannot choose a target. */
+  update: (body) => (Object.keys(body).length === 1 && Array.isArray(body.names) && body.names.length > 0 && body.names.every(isText)
+    && new Set(body.names).size === body.names.length
+    ? { names: [...body.names] }
+    : undefined),
 })
 
 /** One POST: read the body with `read`, 400 when it does not take it, else `run(argument)`. */
@@ -70,6 +83,7 @@ const post = (connection, parse, run) => sameOriginJsonPost(connection, sameOrig
 export function registerChildPluginRoutes(ctx, plugins) {
   const connection = ctx.connection
   const dropGet = registerGetRoute(ctx, { path: R.list, fetch: sameOriginJsonHandler(connection, sameOrigin, REFUSAL.failed, () => plugins.list()) })
+  const dropUpdates = registerGetRoute(ctx, { path: R.updates, fetch: sameOriginJsonHandler(connection, sameOrigin, REFUSAL.failed, () => plugins.updates.status()) })
   const dropPost = registerPostRoutes(ctx, [
     { path: R.inspect, fetch: post(connection, BODY.spec, (spec) => plugins.inspect(spec)) },
     { path: R.install, fetch: post(connection, BODY.install, (input) => plugins.install(input)) },
@@ -77,6 +91,8 @@ export function registerChildPluginRoutes(ctx, plugins) {
     { path: R.toggle, fetch: post(connection, BODY.toggle, ({ name, enabled }) => plugins.setEnabled(name, enabled)) },
     { path: R.uninstall, fetch: post(connection, BODY.name, (name) => plugins.uninstall(name)) },
     { path: R.use, fetch: post(connection, BODY.name, (name) => plugins.use(name)) },
+    { path: R.check, fetch: post(connection, BODY.empty, () => plugins.updates.check()) },
+    { path: R.update, fetch: post(connection, BODY.update, (input) => plugins.updates.update(input)) },
   ], R.label)
-  return () => { dropGet?.(); dropPost?.() }
+  return () => { dropGet?.(); dropUpdates?.(); dropPost?.() }
 }

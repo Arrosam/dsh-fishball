@@ -13,7 +13,12 @@
  * - it is hidden from the browser gateway (`typertRemote`), so the browser's `pluginManager` stays
  *   DSH's own; the instance serves its own routes (child-plugin-routes.js);
  * - it takes the main manager's registries and pnpm command, and reads its package-operation
- *   bounds live, so a change on DSH's page reaches the next child install.
+ *   bounds live, so a change on DSH's page reaches the next child install;
+ * - the parent's `hmr` service is isolated from its scope, so DSH's own `ownerContext.get('hmr')`
+ *   finds none and every operation takes DSH's no-HMR path: an install or update writes the child's
+ *   files and nothing else, never the main DSH's hot reload (`reconcileProfile`, `runExclusive`,
+ *   remove-then-reinstall). The manager records whether that lookup still saw one
+ *   (`sharesParentHmr`); version updates (child-plugin-updates.js) refuse to run if it did.
  * Installs pass `enabled: false`; this module then writes the child's bundle list (files.js
  * writeProfileBundles, which keeps a backup) and restarts the child.
  *
@@ -33,13 +38,14 @@
  */
 import path from 'node:path'
 import { existsSync } from 'node:fs'
-import { CHILD_OWN_BUNDLES, REFUSAL, RUNTIME } from '../native-runtime/constants.js'
+import { CHILD_OWN_BUNDLES, PLACEMENT, REFUSAL, RUNTIME } from '../native-runtime/constants.js'
 import { pathsFor, writeProfileBundles } from '../native-runtime/files.js'
 import { hostModule } from '../native-runtime/placement.js'
+import { createChildPluginUpdates, registryUpdatable } from './child-plugin-updates.js'
 
 export const CHILD_PLUGINS = Object.freeze({
   module: Object.freeze({ manager: '@deepseek-ai/dsh-plugin-manager', operations: '@deepseek-ai/dsh-plugin-manager/operations', boot: '@deepseek-ai/dsh-app-boot', atomicWrite: '@deepseek-ai/dsh-atomic-write' }),
-  service: Object.freeze({ pluginManager: 'pluginManager', profileContext: 'profileContext', connection: 'connection' }),
+  service: Object.freeze({ pluginManager: 'pluginManager', profileContext: 'profileContext', connection: 'connection', hmr: 'hmr' }),
   /**
    * The settings DSH's running manager resolved from the profile, copied onto the child's so both
    * install the same way; read from the live service, so `!!js` loader values are evaluated.
@@ -64,8 +70,17 @@ export const CHILD_PLUGINS = Object.freeze({
   /** When a successful change takes effect: the child restarts now, or at its next start (instance off). */
   applied: Object.freeze({ restarting: 'restarting', nextStart: 'next-start' }),
   /** Refusal codes of this module; DSH's own ManagementError codes pass through as they are. */
+  /**
+   * Where a listed bundle comes from, for the tab's words (never the raw spec or path): DSH's own
+   * parseInstallSpec kinds, a local `link:` told apart from a `file:` copy, and an installation copy.
+   */
+  source: Object.freeze({ registry: 'registry', local: 'local', link: 'link', git: 'git', tarball: 'tarball', shipped: 'shipped', unknown: 'unknown' }),
+  linkPrefix: 'link:',
+  path: 'path',
+  /** The Fishball set the instance places, shown read-only (never `bundles`); its libraries and the base are not cards. */
+  managed: Object.freeze([...PLACEMENT.bundles.map((bundle) => bundle.name), PLACEMENT.retiredBundle]),
   code: Object.freeze({
-    busy: 'busy', notReady: REFUSAL.notReady, protected: 'protected', unknown: 'unknown-bundle',
+    restartPending: 'restart-pending', busy: 'busy', notReady: REFUSAL.notReady, protected: 'protected', unknown: 'unknown-bundle',
     notOfficial: 'not-official', alreadyInFishball: 'already-in-fishball', operation: 'operation-error',
     removeFailed: 'remove-failed', startTimeout: 'manager-start-timeout',
   }),
@@ -76,6 +91,31 @@ const OWN = new Set(CHILD_OWN_BUNDLES)
 
 const refusal = (code, extra = {}) => ({ ok: false, code, ...extra })
 const codeOf = (error) => (typeof error?.code === 'string' ? error.code : C.code.operation)
+const MANAGED = new Set(C.managed)
+
+/**
+ * Where a bundle comes from, from DSH's own facts: an installation copy, else DSH's parse of the
+ * saved spec it lists as `source` (a `link:` path is a live link, any other path a local copy).
+ */
+function sourceOf(bundle, parseInstallSpec) {
+  if (bundle.availability === C.shipped) return C.source.shipped
+  if (typeof bundle.source !== 'string') return C.source.unknown
+  let kind
+  try { kind = parseInstallSpec(bundle.source).kind } catch { return C.source.unknown }
+  if (kind === C.path) return bundle.source.startsWith(C.linkPrefix) ? C.source.link : C.source.local
+  return Object.values(C.source).includes(kind) ? kind : C.source.unknown
+}
+
+/** One card's facts for the browser: DSH's BundleInfo without its spec, paths or rows; the icon is DSH's own data: URL. */
+function cardOf(bundle, parseInstallSpec) {
+  const { name, version, description, enabled, installed, official, availability } = bundle
+  return {
+    name, version, description, enabled, installed, official, availability,
+    ...(typeof bundle.meta?.icon === 'string' ? { icon: bundle.meta.icon } : {}),
+    source: sourceOf(bundle, parseInstallSpec),
+    updatable: registryUpdatable(bundle),
+  }
+}
 
 /**
  * The child profile as DSH's manager sees a profile. Facts only DSH's own profile has are cleared
@@ -108,6 +148,9 @@ async function mountManager(ctx, facts) {
   class ChildPluginManager extends PluginManager {
     constructor(scope, config) {
       super(scope, config)
+      // DSH's own lookup (updateBundle, installBundle, configure and reload all ask
+      // ownerContext.get('hmr')): with the isolation below it must find nothing.
+      this.sharesParentHmr = scope.get(C.service.hmr) !== undefined
       // DSH's gateway serves every service carrying this binding; the instance has its own routes.
       this.typertRemote = undefined
       for (const key of C.inherited) if (dsh()?.[key] !== undefined) this[key] = dsh()[key]
@@ -124,7 +167,8 @@ async function mountManager(ctx, facts) {
   // /api/plugin-manager/detail-file in its constructor, which DSH's own manager already holds, and
   // a second register throws "already registered". Without it the child manager serves no detail
   // images; nothing else it runs reads `connection`.
-  const scope = ctx.isolate(C.service.pluginManager).isolate(C.service.connection).extend({ [C.service.profileContext]: facts })
+  // `hmr` is isolated so the main DSH's hot reload is invisible here (the module comment says why).
+  const scope = ctx.isolate(C.service.pluginManager).isolate(C.service.connection).isolate(C.service.hmr).extend({ [C.service.profileContext]: facts })
   return new Promise((resolve, reject) => {
     // The fiber is kept so a manager that did not start in time, or whose plugin failed, is
     // disposed rather than left running beside the next attempt's.
@@ -173,10 +217,24 @@ export function createChildPlugins({ ctx, restart, enabled, warn }) {
     return manager
   }
 
-  /** Run one package operation, refusing while another runs or before the child profile exists. */
+  /**
+   * The operation slot a version check or update job takes for its whole run (child-plugin-updates.js):
+   * false while another operation runs. Released by that module when it ends.
+   */
+  const gate = Object.freeze({
+    claim: () => (running ? false : (running = true)),
+    release: () => { running = false },
+  })
+
+  /**
+   * Run one package operation, refusing while another runs, before the child profile exists, or
+   * while verified updates wait for the owner's restart: this change would restart Fishball itself
+   * (applyChange) and so apply those updates without the owner's confirmation.
+   */
   async function exclusive(task) {
     if (running) return refusal(C.code.busy)
     if (!profileReady()) return refusal(C.code.notReady)
+    if (updates.restartPending()) return refusal(C.code.restartPending)
     running = true
     try { return await task() } catch (error) { return refusal(codeOf(error)) } finally {
       const queued = restarting
@@ -223,15 +281,22 @@ export function createChildPlugins({ ctx, restart, enabled, warn }) {
   /** The bundle named `name` in the child's list, or undefined. */
   const bundleNamed = async (name) => (await bundles()).find((bundle) => bundle.name === name)
 
-  /** pnpm remove in the child profile, with DSH's runner and the main manager's bounds. */
+  /** pnpm remove in the child profile, naming the registry the package came from as DSH's removal does. */
   async function removePackage(name) {
     const live = await requireManager()
-    const { runPluginCommand } = await hostModule(facts, C.module.operations)
     const registry = live.installedFrom.has(name) ? live.installedFrom.get(name) : live.configuredRegistries.registry
+    await runChildPnpm([C.remove, name, ...(typeof registry === 'string' ? [C.registryOption + registry] : [])], C.code.removeFailed)
+    live.installedFrom.delete(name)
+  }
+
+  /** DSH's runner in the child profile with the main manager's bounds; rejects when pnpm fails. */
+  async function runChildPnpm(args, failure) {
+    const live = await requireManager()
+    const { runPluginCommand } = await hostModule(facts, C.module.operations)
     const pnpm = facts.packageManager ?? { command: live.pnpmCommand }
     const result = await runPluginCommand(
       { profile: facts.name, dir: facts.dir, installAnchor: facts.installAnchor, cwd: facts.cwd, home: facts.home },
-      [C.remove, name, ...(typeof registry === 'string' ? [C.registryOption + registry] : [])],
+      args,
       {
         ...pnpm, execution: C.execution, activateNewBundles: false,
         // DSH's own manager passes inspectTimeoutMs to its runner as lookupTimeoutMs.
@@ -242,28 +307,48 @@ export function createChildPlugins({ ctx, restart, enabled, warn }) {
       },
     )
     if (result.exitCode !== 0 || result.timedOut === true) {
-      warn(C.log.failed, C.remove, result.exitCode)
-      throw Object.assign(new Error(C.code.removeFailed), { code: C.code.removeFailed })
+      warn(C.log.failed, args[0], result.exitCode)
+      throw Object.assign(new Error(failure), { code: failure })
     }
-    live.installedFrom.delete(name)
+    return live
   }
 
+  const updates = createChildPluginUpdates({
+    facts, gate, profileReady, enabled, warn,
+    manager: requireManager,
+    owned: (name) => OWN.has(name),
+    runPnpm: (args) => runChildPnpm(args, C.code.operation),
+    atomicWrite: () => hostModule(facts, C.module.atomicWrite),
+  })
+
   return Object.freeze({
-    /** Whether a package operation, or the restart it queued, runs (the settings page's Restart is refused then). */
+    /** Whether a package operation, the restart it queued, or a version check or update runs (the settings page's Restart is refused then). */
     busy: () => running,
+
+    /** Version checks and updates (child-plugin-updates.js): status, check, update, and the start hook. */
+    updates,
 
     /**
      * The child's own plugins: every bundle it installed or switched on, without the bundles the
      * instance owns (CHILD_OWN_BUNDLES), which come as `protected` so the browser keeps no copy.
-     * @returns {{ok: true, bundles: {name, version?, description?, enabled, installed, official, availability}[], protected: string[]} | {ok: false, code}}
+     * Each card carries DSH's own icon (its listBundles `meta.icon` data: URL, read by DSH from the
+     * package's manifest `icon` or exported `./icon`), its source kind and DSH's update verdict.
+     * `managed` holds the Fishball set the instance places (C.managed), shown read-only.
+     * @returns {{ok: true, bundles: {name, version?, description?, enabled, installed, official, availability, icon?, source, updatable}[], managed: {name, version?, description?, icon?, source}[], protected: string[]} | {ok: false, code}}
      */
     async list() {
       if (!profileReady()) return refusal(C.code.notReady)
       try {
-        const listed = (await bundles()).filter((bundle) => !OWN.has(bundle.name) && (bundle.installed || bundle.enabled))
+        const [all, { parseInstallSpec }] = await Promise.all([bundles(), hostModule(facts, C.module.manager)])
+        const present = all.filter((bundle) => bundle.installed || bundle.enabled)
+        const managed = present.filter((bundle) => MANAGED.has(bundle.name)).map((bundle) => {
+          const { name, version, description, icon, source } = cardOf(bundle, parseInstallSpec)
+          return { name, version, description, icon, source }
+        })
         return {
           ok: true,
-          bundles: listed.map(({ name, version, description, enabled, installed, official, availability }) => ({ name, version, description, enabled, installed, official, availability })),
+          bundles: present.filter((bundle) => !OWN.has(bundle.name)).map((bundle) => cardOf(bundle, parseInstallSpec)),
+          managed,
           protected: [...CHILD_OWN_BUNDLES],
         }
       } catch (error) { return refusal(codeOf(error)) }

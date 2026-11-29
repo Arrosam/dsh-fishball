@@ -3,9 +3,13 @@
  * the instance's client.js. Only the main DSH runs pnpm on the child profile, through the
  * instance's routes (src/host/child-plugin-routes.js). It contributes to DSH's own Plugins page:
  * - a **Fishball** tab (`plugins.tab`): styled after DSH's own Plugins page (`PluginManagerPage`),
- *   listing the child's plugins as DSH plugin cards with an icon, version badge, description,
+ *   listing the child's plugins as DSH plugin cards with the plugin's own icon (DSH's `meta.icon`,
+ *   drawn as DSH's PackageArtwork draws it, else DSH's default artwork), version badge, description,
  *   enable/disable `Switch`, and delete/uninstall button (confirmed first), alongside Restart and
- *   "Install for Fishball" at the top;
+ *   "Install for Fishball" at the top; Fishball's own placed bundles as quiet read-only cards; and
+ *   version checks with exact updates (docs/proposals/child-plugin-updates): "Check for updates" and
+ *   "Update all" beside the list heading, one plain-text line under it for progress, failure and
+ *   the restart the updates wait for, and "Update to x.y.z" on an eligible card;
  * - an "Install for Fishball" item in DSH's Add plugin menu (`plugins.add.actions`);
  * - on each main-DSH bundle page (`plugins.detail.actions`): Uninstall from Fishball, Use in
  *   Fishball (an official bundle the installation ships) or Install to Fishball (its source spec);
@@ -21,8 +25,8 @@ window.__ModuleLoader__.load({
     const module = { exports: {} }
     const React = require('react')
     const {
-      Button, Input, MenuItemButton, Modal, StateDot, Switch, Tag,
-      IconDownloadOutlineRegular, IconPluginPinwheelOutlineRegular, IconPlusOutlineRegular, IconTrashOutlineRegular,
+      Button, Input, MenuItemButton, Modal, StateDot, Switch, Tag, PluginArtworkDefault,
+      IconDownloadOutlineRegular, IconPlusOutlineRegular, IconTrashOutlineRegular,
     } = require('@deepseek-ai/dsh-client-ui-primitives')
     const h = React.createElement
 
@@ -44,6 +48,9 @@ window.__ModuleLoader__.load({
       toggle: 'api/dsh-instance/plugins/toggle',
       uninstall: 'api/dsh-instance/plugins/uninstall',
       use: 'api/dsh-instance/plugins/use',
+      updates: 'api/dsh-instance/plugins/updates',
+      check: 'api/dsh-instance/plugins/check',
+      update: 'api/dsh-instance/plugins/update',
       read: Object.freeze({ method: 'GET', cache: 'no-store', credentials: 'same-origin' }),
       post: Object.freeze({ method: 'POST', cache: 'no-store', credentials: 'same-origin', headers: Object.freeze({ 'content-type': 'application/json' }) }),
       unreadable: 'request-failed',
@@ -65,11 +72,28 @@ window.__ModuleLoader__.load({
     const LOG = Object.freeze({ lines: 200, separator: '\n' })
     /** Codes with their own words; any other shows "Refused: <code>". */
     const KNOWN_CODES = Object.freeze(['busy', 'not-ready', 'protected', 'unknown-bundle', 'not-official', 'already-in-fishball', 'operation-error', 'remove-failed',
-      'invalid-spec', 'already-installed', 'not-bundle', 'ambiguous-install', 'incompatible-version', 'cancelled', 'build-blocked', 'request-failed'])
+      'invalid-spec', 'already-installed', 'not-bundle', 'ambiguous-install', 'incompatible-version', 'cancelled', 'build-blocked', 'request-failed',
+      'restart-pending', 'updates-unavailable', 'stale-check', 'no-lockfile', 'verification-failed', 'recovery-required', 'not-found', 'network'])
     const KNOWN_PROBLEMS = Object.freeze(['invalid-spec', 'already-installed', 'not-found', 'not-a-package', 'not-a-bundle', 'network', 'unknown'])
     const STATE_DOT = Object.freeze({ ongoing: 'ongoing', done: 'done', error: 'error' })
     const TONE = Object.freeze({ version: 'neutral' })
-    const ICON_PX = Object.freeze({ button: 14, trash: 16, card: 22, spinner: 12 })
+    /** `card` is DSH's CARD_ARTWORK_SIZE: the 36-viewBox artwork inside the 48px card frame. */
+    const ICON_PX = Object.freeze({ button: 14, trash: 16, card: 36, spinner: 12 })
+    /**
+     * The Host's update status (src/host/child-plugin-updates.js CHILD_UPDATES): a package's check,
+     * a job item's state and phase, its recovery, and when staged updates apply. `pollMs` is the
+     * instance status's own cadence (client.status.js), used only while something moves or waits.
+     */
+    const UPDATES = Object.freeze({
+      check: Object.freeze({ update: 'update', current: 'current', unsure: 'unsure', failed: 'failed' }),
+      item: Object.freeze({ running: 'running', staged: 'staged', failed: 'failed', notAttempted: 'not-attempted' }),
+      recovery: Object.freeze({ verified: 'verified', required: 'required' }),
+      applies: Object.freeze({ restart: 'restart', nextStart: 'next-start' }),
+      pollMs: 1000,
+      separator: ', ',
+    })
+    /** Card source kinds the Host reports (child-plugins.js CHILD_PLUGINS.source); these get a Tag, a registry copy none. */
+    const SOURCE_TAGGED = Object.freeze(['local', 'link', 'git', 'tarball', 'shipped'])
     const LINK = Object.freeze({ target: '_blank', rel: 'noopener noreferrer' })
 
     const en = {
@@ -112,6 +136,14 @@ window.__ModuleLoader__.load({
       'code.cancelled': 'The install was cancelled.',
       'code.build-blocked': 'pnpm blocked build scripts of its dependencies.',
       'code.request-failed': 'DSH did not answer.',
+      'code.restart-pending': 'Updated plugins are waiting for Fishball to restart. Use Restart first, then make this change.',
+      'code.updates-unavailable': 'This DSH cannot update Fishball\'s plugins.',
+      'code.stale-check': 'The check is out of date. Check for updates again.',
+      'code.no-lockfile': 'Fishball has no pnpm lockfile, so the old version could not be restored. Nothing was changed.',
+      'code.verification-failed': 'The installed result was not the expected version.',
+      'code.recovery-required': 'A failed update left Fishball\'s plugins unverified. Repair them before updating again.',
+      'code.not-found': 'The registry does not have this version.',
+      'code.network': 'No registry could be reached.',
       'problem.invalid-spec': 'This is not a package spec pnpm accepts.',
       'problem.already-installed': 'Fishball already has this package, or DSH ships it (use "Use in Fishball" on its page).',
       'problem.not-found': 'No registry has this package.',
@@ -143,6 +175,43 @@ window.__ModuleLoader__.load({
       'dialog.pendingScripts': 'Scripts waiting for permission:',
       'dialog.allowScripts': 'Allow these scripts and retry',
       'dialog.retry': 'Retry',
+      'updates.check': 'Check for updates',
+      'updates.all': 'Update all',
+      'updates.to': 'Update to {version}',
+      'updates.toLabel': 'Update {name} to {version}',
+      'updates.unavailable': 'Updates are not available with this DSH version.',
+      'updates.checking': 'Checking for updates…',
+      'updates.progress': 'Updating {index} of {total}: {name} {from} → {to} · {phase}.',
+      'updates.earlierStaged': 'Earlier updates are staged.',
+      'updates.available': '{count} updates available. Fishball needs one restart to apply them.',
+      'updates.availableOne': '1 update available. Fishball needs a restart to apply it.',
+      'updates.current': 'Fishball\'s registry plugins are up to date.',
+      'updates.none': 'No registry plugins to update. Local copies, links and Fishball\'s own plugins are not updated here.',
+      'updates.unsure': 'No recommendation among the versions checked for {names}.',
+      'updates.checkFailed': 'Could not check {names}.',
+      'updates.failed': 'Update failed: {name}. {reason}',
+      'updates.rolledBack': 'Rolled back to {version}.',
+      'updates.notAttempted': 'Not attempted: {names}.',
+      'updates.recovery': '{name} could not be restored and verified. Repair Fishball\'s plugins before updating again.',
+      'updates.restart': 'Restart needed: {list} staged. Use Restart above to apply; other plugin changes wait until then.',
+      'updates.nextStart': 'Applies at the next Fishball start: {list} staged.',
+      'updates.entry': '{name} {version}',
+      'phase.checking': 'Checking',
+      'phase.installing': 'Installing',
+      'phase.verifying': 'Checking result',
+      'phase.restoring': 'Restoring',
+      'state.staged': 'Staged',
+      'state.nextStart': 'Next start',
+      'state.rolledBack': 'Rolled back',
+      'state.notUpdated': 'Not updated',
+      'state.repair': 'Needs repair',
+      'state.notAttempted': 'Not attempted',
+      'source.local': 'Local copy',
+      'source.link': 'Live link',
+      'source.git': 'Git',
+      'source.tarball': 'Tarball',
+      'source.shipped': 'Provided by DSH',
+      managed: 'Managed by Fishball',
     }
     const zh = {
       tab: 'Fishball',
@@ -215,6 +284,51 @@ window.__ModuleLoader__.load({
       'dialog.pendingScripts': '等待许可的脚本：',
       'dialog.allowScripts': '允许这些脚本并重试',
       'dialog.retry': '重试',
+      'updates.check': '检查更新',
+      'updates.all': '全部更新',
+      'updates.to': '更新到 {version}',
+      'updates.toLabel': '将 {name} 更新到 {version}',
+      'updates.unavailable': '当前 DSH 版本不支持更新。',
+      'updates.checking': '正在检查更新…',
+      'updates.progress': '正在更新第 {index} 个，共 {total} 个：{name} {from} → {to} · {phase}。',
+      'updates.earlierStaged': '之前的更新已暂存。',
+      'updates.available': '有 {count} 个更新。Fishball 需要重启一次才能应用。',
+      'updates.availableOne': '有 1 个更新。Fishball 需要重启才能应用。',
+      'updates.current': 'Fishball 的源插件均为最新。',
+      'updates.none': '没有可更新的源插件。本地副本、链接和 Fishball 自身的插件不在此更新。',
+      'updates.unsure': '已检查的版本中没有可推荐给 {names} 的版本。',
+      'updates.checkFailed': '无法检查 {names}。',
+      'updates.failed': '更新失败：{name}。{reason}',
+      'updates.rolledBack': '已回滚到 {version}。',
+      'updates.notAttempted': '未尝试：{names}。',
+      'updates.recovery': '{name} 无法恢复并验证。请先修复 Fishball 的插件再更新。',
+      'updates.restart': '需要重启：{list} 已暂存。请用上方的“重启”应用；其他插件更改需等到那时。',
+      'updates.nextStart': '下次 Fishball 启动时生效：{list} 已暂存。',
+      'updates.entry': '{name} {version}',
+      'phase.checking': '检查中',
+      'phase.installing': '安装中',
+      'phase.verifying': '核对结果',
+      'phase.restoring': '恢复中',
+      'state.staged': '已暂存',
+      'state.nextStart': '下次启动',
+      'state.rolledBack': '已回滚',
+      'state.notUpdated': '未更新',
+      'state.repair': '需要修复',
+      'state.notAttempted': '未尝试',
+      'source.local': '本地副本',
+      'source.link': '实时链接',
+      'source.git': 'Git',
+      'source.tarball': '压缩包',
+      'source.shipped': '由 DSH 提供',
+      managed: '由 Fishball 管理',
+      'code.restart-pending': '已更新的插件正在等待 Fishball 重启。请先重启，再进行此更改。',
+      'code.updates-unavailable': '当前 DSH 无法更新 Fishball 的插件。',
+      'code.stale-check': '检查结果已过期。请重新检查更新。',
+      'code.no-lockfile': 'Fishball 没有 pnpm 锁文件，无法恢复旧版本。未做任何更改。',
+      'code.verification-failed': '安装结果不是预期的版本。',
+      'code.recovery-required': '一次失败的更新使 Fishball 的插件处于未验证状态。请先修复再更新。',
+      'code.not-found': '源中没有这个版本。',
+      'code.network': '无法连接任何源。',
     }
 
     /**
@@ -243,6 +357,10 @@ window.__ModuleLoader__.load({
       bundleToggle: 'fb-instance-fb-bundle-toggle',
       deleteButton: 'fb-instance-fb-delete-btn',
       cardNote: 'fb-instance-fb-card-note',
+      cardImage: 'fb-instance-fb-card-image',
+      groupTools: 'fb-instance-fb-group-tools',
+      updatesLine: 'fb-instance-fb-updates-line',
+      updatesLineError: 'fb-instance-fb-updates-line-error',
       cardNoteError: 'fb-instance-fb-card-note-error',
       empty: 'fb-instance-fb-empty',
       main: 'fb-instance-fb-main',
@@ -274,7 +392,14 @@ window.__ModuleLoader__.load({
       `.${OWN_CLS.card}{border-radius:var(--dsw-radius-xl,12px);min-width:0;margin:0 ${DSH_PLUGIN_TOKENS.cardInsetX};transition:background .15s}`,
       `@media (hover:hover){.${OWN_CLS.card}:hover{background:var(--dsw-alias-interactive-bg-hover,var(--dsw-alias-bg-module-platform))}}`,
       `.${OWN_CLS.cardHead}{display:flex;align-items:center;gap:${DSH_PLUGIN_TOKENS.cardHeadGap};padding:${DSH_PLUGIN_TOKENS.cardPad}}`,
-      `.${OWN_CLS.cardIcon}{width:${DSH_PLUGIN_TOKENS.iconBoxPx};height:${DSH_PLUGIN_TOKENS.iconBoxPx};border:.5px solid var(--dsw-alias-border-l3);border-radius:var(--dsw-radius-lg,10px);color:var(--dsw-alias-label-secondary);background:var(--dsw-alias-bg-base);flex:none;display:inline-flex;align-items:center;justify-content:center}`,
+      // DSH's .cardIcon: a hairline frame without a fill, so a plugin's own artwork sits on the page as on Installed.
+      `.${OWN_CLS.cardIcon}{width:${DSH_PLUGIN_TOKENS.iconBoxPx};height:${DSH_PLUGIN_TOKENS.iconBoxPx};border:.5px solid var(--dsw-alias-border-l3);border-radius:var(--dsw-radius-lg,10px);color:var(--dsw-alias-label-secondary);flex:none;display:inline-flex;align-items:center;justify-content:center}`,
+      // DSH's .packageImage: a manifest image keeps its proportions inside the artwork square.
+      `.${OWN_CLS.cardImage}{object-fit:contain}`,
+      `.${OWN_CLS.groupTools}{display:flex;align-items:center;flex-wrap:wrap;gap:8px;flex:none}`,
+      // The one update line: the group's secondary text, aligned with the list heading.
+      `.${OWN_CLS.updatesLine}{margin:0;color:var(--dsw-alias-label-secondary);font-size:13px;line-height:20px;overflow-wrap:anywhere}`,
+      `.${OWN_CLS.updatesLineError}{color:var(--dsw-alias-state-error-primary)}`,
       `.${OWN_CLS.cardMain}{display:flex;flex-direction:column;flex:1;gap:4px;min-width:0}`,
       `.${OWN_CLS.titleRow}{display:flex;flex-wrap:wrap;align-items:center;gap:8px;min-width:0}`,
       `.${OWN_CLS.cardTitle}{font-size:14px;font-weight:500;line-height:20px;color:var(--dsw-alias-label-primary);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}`,
@@ -327,15 +452,33 @@ window.__ModuleLoader__.load({
      */
     function createInventory(remote) {
       // `protected`: the bundles the instance owns (the Host's CHILD_OWN_BUNDLES), which get no button.
-      const child = createStore({ status: STATE_DOT.ongoing, bundles: [], protected: [], code: null })
+      const child = createStore({ status: STATE_DOT.ongoing, bundles: [], managed: [], protected: [], code: null })
+      // The Host's update status (GET plugins/updates), or null before the first answer; `refused` is the last click's refusal.
+      const updates = createStore({ value: null, refused: null })
       const main = createStore([])
       // Shared count of in-flight child plugin mutations (toggle / uninstall / use), mirroring the
       // Host's single exclusive lock so sibling cards disable while any mutation runs.
       const activeOps = createStore(0)
       const readChild = async () => {
         const answer = await call(FISHBALL_API.list)
-        child.set(answer.ok ? { status: STATE_DOT.done, bundles: answer.bundles, protected: answer.protected ?? [], code: null } : { ...child.get(), status: STATE_DOT.error, code: answer.code })
+        child.set(answer.ok ? { status: STATE_DOT.done, bundles: answer.bundles, managed: answer.managed ?? [], protected: answer.protected ?? [], code: null } : { ...child.get(), status: STATE_DOT.error, code: answer.code })
       }
+      /** What, in an update status, changes the child's list: a job ending or staged updates being applied. */
+      const listSignature = (value) => JSON.stringify([value?.job?.running, value?.job?.items?.map((item) => item.state), value?.staged?.length])
+      /** Keep an update status (a read or an action's answer); a changed signature re-reads the list. */
+      const takeUpdates = (answer) => {
+        const previous = updates.get().value
+        if (!answer.ok) { updates.set({ ...updates.get(), refused: answer.code }); return }
+        updates.set({ value: answer, refused: null })
+        if (previous !== null && listSignature(previous) !== listSignature(answer)) void readChild()
+      }
+      const readUpdates = async () => {
+        const answer = await call(FISHBALL_API.updates)
+        // A failed read keeps what was shown; only an action's refusal is reported.
+        if (answer.ok) takeUpdates(answer)
+      }
+      /** Start a check or an update job; the Host answers its status at once. */
+      const startUpdates = async (path, payload) => takeUpdates(await call(path, payload))
       const readMain = async () => {
         try {
           const pm = typeof remote?.getPluginManager === 'function' ? remote.getPluginManager() : remote?.pluginManager
@@ -344,12 +487,14 @@ window.__ModuleLoader__.load({
           if (answer?.ok) main.set(answer.value)
         } catch { /* the page buttons then offer only what the child list tells */ }
       }
-      const refresh = () => Promise.all([readChild(), readMain()])
-      return { child, main, activeOps, refresh }
+      const refresh = () => Promise.all([readChild(), readMain(), readUpdates()])
+      return { child, main, activeOps, updates, readUpdates, startUpdates, refresh }
     }
 
     /** The install dialog's request: null, or `{id, spec?}` (a spec runs the check at once). */
     const dialogRequest = createStore(null)
+    /** The tab's own check on its first open runs once per page session (the design: check on first open, then on request). */
+    let autoChecked = false
     let dialogs = 0
     const openDialog = (spec) => dialogRequest.set({ id: ++dialogs, ...(spec === undefined ? {} : { spec }) })
     const closeDialog = () => dialogRequest.set(null)
@@ -394,7 +539,25 @@ window.__ModuleLoader__.load({
     function makeComponents({ t, statusT, shared, CLS, inventory, listen }) {
       const useChild = () => useStore(inventory.child)
       const useMain = () => useStore(inventory.main)
-      const useTabBusy = () => useStore(inventory.activeOps) > 0
+      const useUpdates = () => useStore(inventory.updates)
+      /** Whether a version check or update job runs on the Host (it holds the package operation slot then). */
+      const updatesMoving = (value) => value?.checking === true || value?.job?.running === true
+      /** Verified updates wait for the owner's Restart; the Host refuses other changes meanwhile (instance on). */
+      const restartPending = (value) => (value?.staged?.length ?? 0) > 0 && value?.applies === UPDATES.applies.restart
+      /** A package operation runs on the Host: a change from this page, or a version check or update job. */
+      const useOperating = () => {
+        const { value } = useUpdates()
+        return useStore(inventory.activeOps) > 0 || updatesMoving(value)
+      }
+      /**
+       * Install, switch and uninstall wait while an operation runs, and while staged updates await
+       * the owner's Restart (the Host refuses them then: each would restart Fishball itself). An
+       * update is not such a change, so the Update buttons follow useOperating alone.
+       */
+      const useTabBusy = () => {
+        const operating = useOperating()
+        return operating || restartPending(useUpdates().value)
+      }
       /** The child's bundle named `name`, or undefined. */
       const childBundle = (child, name) => child.bundles.find((bundle) => bundle.name === name)
 
@@ -458,13 +621,65 @@ window.__ModuleLoader__.load({
       }
 
       function InstallButton() {
-        return h(Button, { type: 'button', size: 'sm', variant: 'primary', icon: h(IconPlusOutlineRegular, { size: ICON_PX.button }), 'data-fishball-install-open': true, onClick: () => openDialog() }, t('installForFishball'))
+        const busy = useTabBusy()
+        return h(Button, { type: 'button', size: 'sm', variant: 'primary', disabled: busy, icon: h(IconPlusOutlineRegular, { size: ICON_PX.button }), 'data-fishball-install-open': true, onClick: () => openDialog() }, t('installForFishball'))
       }
 
-      /** One DSH-style plugin card in the Fishball tab: icon, title + version, description, Switch, Uninstall. */
+      /**
+       * A plugin's artwork as DSH's PackageArtwork draws it on Installed: the icon DSH read from the
+       * package (a data: URL, so the page fetches nothing) in an <img>, which keeps the image out of
+       * the page DOM; no icon, or one that fails to decode, shows DSH's default plugin artwork.
+       */
+      function PluginArtwork({ src }) {
+        const [failed, setFailed] = React.useState(undefined)
+        return typeof src !== 'string' || src === failed
+          ? h(PluginArtworkDefault, { size: ICON_PX.card })
+          : h('img', { className: OWN_CLS.cardImage, src, width: ICON_PX.card, height: ICON_PX.card, alt: '', 'data-fishball-icon': true, onError: () => setFailed(src) })
+      }
+
+      /** The card's head shared by plugin and managed cards: artwork, title with tags, description, and the end controls. */
+      function CardHead({ bundle, tags, end }) {
+        return h('div', { className: OWN_CLS.cardHead },
+          h('span', { className: OWN_CLS.cardIcon, 'aria-hidden': true }, h(PluginArtwork, { key: bundle.icon, src: bundle.icon })),
+          h('div', { className: OWN_CLS.cardMain },
+            h('div', { className: OWN_CLS.titleRow },
+              h('span', { className: OWN_CLS.cardTitle }, bundle.name),
+              bundle.version ? h(Tag, { tone: TONE.version }, bundle.version) : null,
+              ...tags.filter(Boolean).map((text) => h(Tag, { key: text, tone: TONE.version }, text))),
+            bundle.description ? h('p', { className: OWN_CLS.cardDesc }, bundle.description) : null),
+          end === null ? null : h('div', { className: OWN_CLS.cardEnd }, end))
+      }
+
+      /** A source the card names in a Tag (a registry copy needs none). */
+      const sourceTag = (source) => (SOURCE_TAGGED.includes(source) ? t('source.' + source) : null)
+
+      /** What an update did to this card's package, in a Tag: the job's item state, else a staged update. */
+      function updateTag(name, value) {
+        const item = value?.job?.items?.find((entry) => entry.name === name)
+        if (item?.state === UPDATES.item.running) return t('phase.' + (item.phase ?? 'checking'))
+        if (item?.state === UPDATES.item.failed) {
+          if (item.recovery === UPDATES.recovery.required) return t('state.repair')
+          return t(item.restored === undefined ? 'state.notUpdated' : 'state.rolledBack')
+        }
+        if (item?.state === UPDATES.item.notAttempted) return t('state.notAttempted')
+        if (value?.staged?.some((entry) => entry.name === name)) return t(value.applies === UPDATES.applies.nextStart ? 'state.nextStart' : 'state.staged')
+        return null
+      }
+
+      /** The target of an exact update this card offers, or undefined: a held check with a recommendation, nothing running. */
+      function offeredTarget(name, value) {
+        const check = value?.rows?.[name]
+        if (!value?.available || check?.status !== UPDATES.check.update || updatesMoving(value) || value.recovery !== null) return undefined
+        return check.target
+      }
+
+      /** One DSH-style plugin card in the Fishball tab: icon, title + version, description, Update, Switch, Uninstall. */
       function PluginCard({ bundle }) {
         const toggleAction = useAction()
         const tabBusy = useTabBusy()
+        const operating = useOperating()
+        const { value } = useUpdates()
+        const target = offeredTarget(bundle.name, value)
         const [uninstallNote, setUninstallNote] = React.useState(null)
         const handleToggle = (nextEnabled) => {
           if (tabBusy) return
@@ -473,14 +688,15 @@ window.__ModuleLoader__.load({
         }
         const note = uninstallNote ?? (toggleAction.rawMessage ? { text: toggleAction.rawMessage, error: toggleAction.isError } : null)
         return h('li', { className: OWN_CLS.card, 'data-fishball-plugin': bundle.name },
-          h('div', { className: OWN_CLS.cardHead },
-            h('span', { className: OWN_CLS.cardIcon, 'aria-hidden': true }, h(IconPluginPinwheelOutlineRegular, { size: ICON_PX.card })),
-            h('div', { className: OWN_CLS.cardMain },
-              h('div', { className: OWN_CLS.titleRow },
-                h('span', { className: OWN_CLS.cardTitle }, bundle.name),
-                bundle.version ? h(Tag, { tone: TONE.version }, bundle.version) : null),
-              bundle.description ? h('p', { className: OWN_CLS.cardDesc }, bundle.description) : null),
-            h('div', { className: OWN_CLS.cardEnd },
+          h(CardHead, {
+            bundle,
+            tags: [sourceTag(bundle.source), updateTag(bundle.name, value)],
+            end: h(React.Fragment, null,
+              target === undefined ? null : h(Button, {
+                type: 'button', size: 'sm', variant: 'outline', disabled: operating || toggleAction.busy,
+                'aria-label': t('updates.toLabel', { name: bundle.name, version: target }), 'data-fishball-update': bundle.name,
+                onClick: () => void inventory.startUpdates(FISHBALL_API.update, { names: [bundle.name] }),
+              }, t('updates.to', { version: target })),
               // Wrapper carries the data attribute for DSH's Switch (which does not spread rest props),
               // while Switch also receives `data-fishball-toggle` for direct control hooks.
               h('span', { className: OWN_CLS.bundleToggle, 'data-fishball-toggle-wrap': bundle.name },
@@ -498,15 +714,111 @@ window.__ModuleLoader__.load({
                 iconOnly: true,
                 disabled: tabBusy || toggleAction.busy,
                 onFeedback: setUninstallNote,
-              }))),
+              })),
+          }),
           note ? h('p', { className: [OWN_CLS.cardNote, note.error ? OWN_CLS.cardNoteError : CLS.hint].join(' '), role: note.error ? 'alert' : 'status' }, note.text) : null)
+      }
+
+      /** One of Fishball's own placed bundles: the same card, read-only (the instance places and protects it). */
+      function ManagedCard({ bundle }) {
+        return h('li', { className: OWN_CLS.card, 'data-fishball-managed': bundle.name },
+          h(CardHead, { bundle, tags: [sourceTag(bundle.source), t('managed')], end: null }))
       }
 
       function ChildList({ child }) {
         if (child.status === STATE_DOT.ongoing) return h('p', { className: OWN_CLS.empty, role: 'status' }, t('loading'))
         if (child.status === STATE_DOT.error && child.bundles.length === 0) return h('p', { className: OWN_CLS.error, role: 'alert' }, codeText(t, child.code))
-        if (child.bundles.length === 0) return h('p', { className: OWN_CLS.empty }, t('none'))
-        return h('ul', { className: OWN_CLS.cards }, child.bundles.map((bundle) => h(PluginCard, { key: bundle.name, bundle })))
+        const managed = child.managed ?? []
+        return h(React.Fragment, null,
+          child.bundles.length === 0 ? h('p', { className: OWN_CLS.empty }, t('none')) : null,
+          child.bundles.length + managed.length === 0 ? null : h('ul', { className: OWN_CLS.cards },
+            ...child.bundles.map((bundle) => h(PluginCard, { key: bundle.name, bundle })),
+            ...managed.map((bundle) => h(ManagedCard, { key: bundle.name, bundle }))))
+      }
+
+      /** Staged updates as "name version, …". */
+      const stagedList = (staged) => staged.map((entry) => t('updates.entry', { name: entry.name, version: entry.to })).join(UPDATES.separator)
+      const namesOf = (names) => names.join(UPDATES.separator)
+
+      /**
+       * The one plain-text line under the list heading: what a check or update job is doing, how a
+       * failed item ended, and what waits for a restart; else what the last check found.
+       * @returns {{text: string, error: boolean} | null}
+       */
+      function updatesLine(value, refused) {
+        if (value === null) return null
+        if (!value.available) return { text: t('updates.unavailable'), error: false }
+        const parts = []
+        let error = false
+        const items = value.job?.items ?? []
+        const active = items.findIndex((item) => item.state === UPDATES.item.running)
+        if (value.checking) parts.push(t('updates.checking'))
+        else if (value.job?.running && active >= 0) {
+          const item = items[active]
+          parts.push(t('updates.progress', { index: active + 1, total: items.length, name: item.name, from: item.from, to: item.to, phase: t('phase.' + (item.phase ?? 'checking')) }))
+          if (items.some((other) => other.state === UPDATES.item.staged)) parts.push(t('updates.earlierStaged'))
+        } else {
+          const failed = items.find((item) => item.state === UPDATES.item.failed)
+          if (failed !== undefined) {
+            error = true
+            if (failed.recovery === UPDATES.recovery.required) parts.push(t('updates.recovery', { name: failed.name }))
+            else parts.push(t('updates.failed', { name: failed.name, reason: [codeText(t, failed.code), failed.restored === undefined ? '' : t('updates.rolledBack', { version: failed.restored })].filter(Boolean).join(' ') }))
+            const skipped = items.filter((item) => item.state === UPDATES.item.notAttempted).map((item) => item.name)
+            if (skipped.length > 0) parts.push(t('updates.notAttempted', { names: namesOf(skipped) }))
+          } else if (value.staged.length === 0 && value.checkedAt !== null) {
+            const rows = Object.entries(value.rows)
+            const named = (status) => rows.filter(([, check]) => check.status === status).map(([name]) => name)
+            const count = named(UPDATES.check.update).length
+            if (rows.length === 0) parts.push(t('updates.none'))
+            else if (count > 0) parts.push(count === 1 ? t('updates.availableOne') : t('updates.available', { count }))
+            else if (named(UPDATES.check.failed).length + named(UPDATES.check.unsure).length === 0) parts.push(t('updates.current'))
+            if (named(UPDATES.check.unsure).length > 0) parts.push(t('updates.unsure', { names: namesOf(named(UPDATES.check.unsure)) }))
+            if (named(UPDATES.check.failed).length > 0) parts.push(t('updates.checkFailed', { names: namesOf(named(UPDATES.check.failed)) }))
+          }
+        }
+        if (value.staged.length > 0 && !value.checking && !value.job?.running) {
+          parts.push(t(value.applies === UPDATES.applies.nextStart ? 'updates.nextStart' : 'updates.restart', { list: stagedList(value.staged) }))
+        }
+        if (refused !== null) { parts.push(codeText(t, refused)); error = true }
+        return parts.length === 0 ? null : { text: parts.join(' '), error }
+      }
+
+      /**
+       * Check for updates and Update all beside the list heading, and the update line below it.
+       * The first open in a page session checks once by itself; while a check or job runs, or
+       * updates wait for a restart, the status is read again every UPDATES.pollMs.
+       */
+      function UpdateTools() {
+        const { value } = useUpdates()
+        const operating = useOperating()
+        const waiting = (value?.staged?.length ?? 0) > 0
+        const moving = updatesMoving(value)
+        React.useEffect(() => {
+          if (value?.available === true && value.checkedAt === null && !moving && !autoChecked) {
+            autoChecked = true
+            void inventory.startUpdates(FISHBALL_API.check, {})
+          }
+        }, [value?.available, value?.checkedAt, moving])
+        React.useEffect(() => {
+          if (!moving && !waiting) return undefined
+          const timer = setInterval(() => { if (!document.hidden) void inventory.readUpdates() }, UPDATES.pollMs)
+          return () => clearInterval(timer)
+        }, [moving, waiting])
+        const eligible = Object.entries(value?.rows ?? {}).filter(([, check]) => check.status === UPDATES.check.update).map(([name]) => name)
+        const blocked = !value?.available || operating || value?.recovery !== null
+        return h('div', { className: OWN_CLS.groupTools },
+          h(Button, { type: 'button', size: 'sm', variant: 'outline', disabled: blocked, 'aria-busy': value?.checking === true, 'data-fishball-check': true, onClick: () => void inventory.startUpdates(FISHBALL_API.check, {}) }, t('updates.check')),
+          h(Button, { type: 'button', size: 'sm', variant: 'outline', disabled: blocked || eligible.length === 0, 'data-fishball-update-all': true, onClick: () => void inventory.startUpdates(FISHBALL_API.update, { names: eligible }) }, t('updates.all')))
+      }
+
+      function UpdatesLine() {
+        const { value, refused } = useUpdates()
+        const line = updatesLine(value, refused)
+        // Always mounted, so a screen reader hears each change politely (not each poll: same text, no announcement).
+        return h('p', {
+          className: [OWN_CLS.updatesLine, line?.error ? OWN_CLS.updatesLineError : ''].filter(Boolean).join(' '),
+          role: 'status', 'aria-live': 'polite', 'data-fishball-updates-line': true, hidden: line === null,
+        }, line?.text ?? '')
       }
 
       /**
@@ -529,7 +841,8 @@ window.__ModuleLoader__.load({
             h('p', { className: OWN_CLS.intro }, t('intro')),
             h('div', { className: OWN_CLS.toolbar }, h(RestartButton), h(InstallButton))),
           h('section', { className: OWN_CLS.group },
-            h('div', { className: OWN_CLS.groupHead }, h('h3', { className: OWN_CLS.groupTitle }, t('installed'))),
+            h('div', { className: OWN_CLS.groupHead }, h('h3', { className: OWN_CLS.groupTitle }, t('installed')), child.status === STATE_DOT.done ? h(UpdateTools) : null),
+            h(UpdatesLine),
             h(ChildList, { child })))
       }
 
