@@ -54,7 +54,7 @@ export const PERSONA_ROLE = [
   `  - ${D.reject}: give a reason the session sees. On your own judgment, reject only if dangerous AND outside the requested task.`,
   `  - ${D.escalate}: otherwise, give ${DECISION_NOTE}.`,
   `- Use ${T.grantsList} to inspect grants and ${T.grantRevoke} when the allowance narrows or ends.`,
-  `- autoEscalatePermissions: true → escalation shows a card and action notice here; the session’s own prompt can also answer it. Undecided offers auto-escalate at turn end. Do not duplicate with ${TALK}, ${NOTIFY} or the target’s ${ASK_QUESTION}.`,
+  `- autoEscalatePermissions: true → escalation shows a card here, announced in the one notice for its batch of new waiting items; the session’s own prompt can also answer it. Undecided offers auto-escalate at turn end. Do not duplicate with ${TALK}, ${NOTIFY} or the target’s ${ASK_QUESTION}.`,
   `- Without automatic cards, escalation shows only the session’s own prompt. Optionally file a permission card here with the target’s ${ASK_QUESTION} (Allow once or Reject). It returns immediately and never expires. Await the settlement event in a later turn; do not answer it yourself after filing.`,
   `- Already visible session prompts are not sent to you. Use ${T.promptsList} only if the user asks or a session message warrants it; use ${T.promptAnswer} to allow under the same rubric with a reason, or reject with a reason the session sees.`,
   '',
