@@ -18,16 +18,28 @@ const REASONING_OFF = MODEL.reasoningOff
 const RATE_LIMIT_STATUS = HOST.rateLimitStatus
 const MAX_DATE_MS = 8_640_000_000_000_000
 // Bound buffering even when there is no usage report: generous bytes per allowed output token.
-const OUTPUT_BYTE_LIMIT = JUDGE_LIMIT.outputTokens * MODEL.bytesPerToken
+/** Buffering bounds even without a usage report: the answer's own cap, and the reasoning's headroom. */
+const BYTE_LIMIT = Object.freeze({
+  answer: JUDGE_LIMIT.outputTokens * MODEL.bytesPerToken,
+  reasoning: JUDGE_LIMIT.reasoningOutputTokens * MODEL.bytesPerToken,
+})
 const CHUNK = Object.freeze({ start: 'block-start', delta: 'text-delta', reasoning: 'reasoning-delta', end: 'block-end', usage: 'usage', finish: 'finish' })
 const TEXT = MODEL.textInput
 const REASONING = 'reasoning'
 const FINISH = Object.freeze({ stop: 'stop', error: 'error', aborted: 'aborted', length: 'max-tokens', tools: 'tool-calls' })
 const MIN_INPUT = Buffer.byteLength(SYSTEM)
 const supportsText = value => value.inputModalities === undefined || value.inputModalities.includes(TEXT)
-const controlsFor = (controls, info) => ({ ...controls,
-  ...(info.reasoning?.efforts.some(({ id }) => id === REASONING_OFF) ? { reasoningEffort: REASONING_OFF } : {}),
-})
+/** Whether the model offers reasoning off (then its whole output is the visible answer). */
+const reasoningOff = (info) => info.reasoning?.efforts.some(({ id }) => id === REASONING_OFF) === true
+/**
+ * The call's controls: reasoning off where the model offers it. A model that cannot turn it off
+ * (it always reasons) gets the reasoning headroom as its output cap, so the reasoning cannot use up
+ * the answer's budget (the user, 2026-11-29: the lab model agnes-2.5-flash otherwise ended every
+ * judgment at max-tokens). The visible answer is still bounded by JUDGE_LIMIT.outputTokens.
+ */
+const controlsFor = (controls, info) => reasoningOff(info)
+  ? { ...controls, reasoningEffort: REASONING_OFF }
+  : { ...controls, maxTokens: JUDGE_LIMIT.reasoningOutputTokens }
 
 class JudgeModelError extends Error {
   /** `field` names which check failed (a fixed word, never model text), for the judge view. */
@@ -90,19 +102,25 @@ function requestInput(input) {
   return { text, tokens }
 }
 
-function checkUsage(usage, contextWindow) {
+/**
+ * The reported usage within bounds: the input budget, and the output cap the call was prepared
+ * with (`maxTokens`: the answer's cap, or with headroom the reasoning plus the answer). The
+ * answer's own size is bounded separately by its bytes (readText).
+ */
+function checkUsage(usage, contextWindow, maxTokens) {
   const counts = [usage?.inputTokens, usage?.cacheReadTokens ?? 0, usage?.cacheWriteTokens ?? 0, usage?.outputTokens]
   if (!counts.every(value => Number.isSafeInteger(value) && value >= 0)) throw new JudgeModelError(WHY.invalidOutput, undefined, MODEL.check.usage)
   const [input, read, write, output] = counts
   if (input + read + write > JUDGE_LIMIT.inputTokens || (contextWindow !== undefined && input + read + write + output > contextWindow)) {
     throw new JudgeModelError(WHY.inputBudget)
   }
-  if (output > JUDGE_LIMIT.outputTokens) throw new JudgeModelError(WHY.invalidOutput, undefined, MODEL.check.outputTokens)
+  if (output > maxTokens) throw new JudgeModelError(WHY.invalidOutput, undefined, MODEL.check.outputTokens)
 }
 
 async function readText(call, options, signal) {
   const blocks = new Map()
-  let bufferedBytes = 0
+  // Reasoning and the answer are bounded apart: the answer always by its own cap.
+  const buffered = { [TEXT]: 0, [REASONING]: 0 }
   let finish
   for await (const chunk of call.stream(options)) {
     signal.throwIfAborted()
@@ -115,7 +133,7 @@ async function readText(call, options, signal) {
         if (finish !== FINISH.stop) throw new JudgeModelError(WHY.modelFailed)
         break
       case CHUNK.usage:
-        checkUsage(chunk.usage, call.context?.contextWindow)
+        checkUsage(chunk.usage, call.context?.contextWindow, call.config.maxTokens ?? JUDGE_LIMIT.outputTokens)
         break
       case CHUNK.start:
       case CHUNK.delta:
@@ -137,8 +155,10 @@ async function readText(call, options, signal) {
         const next = type === CHUNK.end ? chunk.block?.text : chunk.text
         if (typeof next !== 'string') throw new JudgeModelError(WHY.invalidOutput)
         // DSH treats the finalized block as canonical, even if the adapter amended its deltas.
-        bufferedBytes += Buffer.byteLength(next) - (type === CHUNK.end ? Buffer.byteLength(previous?.text ?? '') : 0)
-        if (bufferedBytes > OUTPUT_BYTE_LIMIT) throw new JudgeModelError(WHY.invalidOutput, undefined, MODEL.check.bytes)
+        buffered[kind] += Buffer.byteLength(next) - (type === CHUNK.end ? Buffer.byteLength(previous?.text ?? '') : 0)
+        if (buffered[TEXT] > BYTE_LIMIT.answer || buffered[REASONING] > BYTE_LIMIT.reasoning) {
+          throw new JudgeModelError(WHY.invalidOutput, undefined, MODEL.check.bytes)
+        }
         blocks.set(index, { kind, text: type === CHUNK.end ? next : (previous?.text ?? '') + next,
           framed: previous?.framed, closed: type === CHUNK.end })
         break
@@ -170,7 +190,7 @@ export function createJudgeModel(ctx) {
     if (call?.config?.provider !== route.provider || call.config.model !== route.model ||
         typeof call.stream !== 'function' || !supportsText(call)) throw new JudgeModelError(WHY.modelUnavailable)
     const window = call.context?.contextWindow
-    if (Number.isSafeInteger(window) && window < tokens + JUDGE_LIMIT.outputTokens) throw new JudgeModelError(WHY.inputBudget)
+    if (Number.isSafeInteger(window) && window < tokens + (call.config.maxTokens ?? JUDGE_LIMIT.outputTokens)) throw new JudgeModelError(WHY.inputBudget)
     return call
   }
 

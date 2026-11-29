@@ -4,6 +4,11 @@
  */
 export const JUDGE_LIMIT = Object.freeze({
   inputTokens: 8192, outputTokens: 1024, timeoutMs: 30000,
+  /**
+   * The output cap of a model that cannot turn reasoning off: reasoning headroom plus the answer
+   * (the user, 2026-11-29). The visible answer stays within outputTokens either way.
+   */
+  reasoningOutputTokens: 4096,
   patchRows: 20, quoteChars: 400, noteAppendChars: 400, idChars: 256,
   /** Consecutive valid judgments without verifiable progress before the board pauses. */
   stallLimit: 3,
