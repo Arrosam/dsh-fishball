@@ -508,6 +508,8 @@ The user asked for a managed session's questions and plan reviews to be answered
 
 ## Task board for every session, and the turn-end judge (2026-11-29)
 
+**Replacement direction (design only):** the user has withdrawn the general-board design below. The [Fishball task-scope proposal](<docs/proposals/task-scopes/README.md>) replaces it with one Fishball board, explicit worker attachments, scoped return updates and per-task routine/idle wakes. The table records the staging implementation, not the target behavior.
+
 Supersedes §31's manager-only board and the 2026-11-27 auto-update. The approved design is
 [docs/proposals/general-taskboard/](<docs/proposals/general-taskboard/README.md>); the contract is
 [docs/plugins/fishball-taskboard.md](<docs/plugins/fishball-taskboard.md>). The user's decisions
