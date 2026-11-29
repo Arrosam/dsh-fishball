@@ -5,10 +5,10 @@
 // dropped for good, Fishball gets one wake-less notice, and Reopen works as usual. One booted DSH with the fake
 // core; see USE-CASES.md "Drop while a session waits" (TBOW-*).
 import assert from 'node:assert/strict'
-import { BLOCKED_REASON, CODE, FAKE_CORE, FIXTURE, OPEN_STATUSES, OWNER, ROUTE, SESSION_STATE, STATUS, TARGET, TOOL, WAITING, WAKE_TEXT } from './system/constants.mjs'
+import { BLOCKED_REASON, CLOSING, CODE, FAKE_CORE, FIXTURE, OPEN_STATUSES, OWNER, ROUTE, SESSION_STATE, STATUS, TARGET, TOOL, WAITING, WAKE_TEXT } from './system/constants.mjs'
 import { refused, row, sessionOf, setWorker, worker } from './system/cases.mjs'
 import { assertDropNotice, assertStopThenRelease, bodyOf, drop, dropAnswer, refusedRoute, reopen, reopenBodyOf, sessionOps, unchanged } from './system/owner.mjs'
-import { ask, blockedByWait, stateIs, taskAt, whenBlocked } from './system/waiting.mjs'
+import { ask, blockedByWait, stateIs, taskAt, waitingFrom, whenBlocked } from './system/waiting.mjs'
 import { connected, failed, json, sharedWorld } from './system/world.mjs'
 
 const world = sharedWorld('tb-owner-waiting')
@@ -20,15 +20,20 @@ const wakesNaming = async (tb, id, from) => (await tb.noticesOf(id, from)).filte
  * the manager quiet afterwards. Answers {id, s, bindingId, title, version}.
  */
 async function waitingTask(tb, status, label) {
-  const t = await taskAt(tb, status, label)
-  await ask(tb, t.s)
+  // Updated, ST31: from todo is an already-waiting session attached to a todo task (a todo task holds no binding).
+  const t = await waitingFrom(tb, status, label)
   const blocked = await whenBlocked(tb, t.id, t.s)
   await tb.quiet()
   return { ...t, title: blocked.title, version: (await tb.task(t.id)).version }
 }
-/** R1: Fishball's manual change of the waiting task (here → dropped) is refused SESSIONS_WAITING_FOR_OWNER. */
+/**
+ * R1: Fishball's manual change of the waiting task is refused SESSIONS_WAITING_FOR_OWNER. Updated, ST31: closing is
+ * never locked, so the change is → awaiting_review (its allowed then lists only done, dropped).
+ */
 async function assertFishballRefused(tb, id) {
-  refused(await tb.tool(TOOL.update, { id, status: STATUS.dropped }), CODE.waitingForOwner, { taskId: id, from: STATUS.blocked, to: STATUS.dropped })
+  const out = await tb.tool(TOOL.update, { id, status: STATUS.awaitingReview })
+  refused(out, CODE.waitingForOwner, { taskId: id, from: STATUS.blocked, to: STATUS.awaitingReview })
+  assert.deepEqual([...out.allowed].sort(), [...CLOSING].sort(), 'allowed: ' + json(out.allowed))
 }
 /** R2: the dropped task at a higher version, no active attachment, no waiting block or waiting wake state (read and board view). */
 async function assertDroppedForGood(tb, id, version) {
@@ -62,7 +67,7 @@ const forget = (tb, s) => setWorker(tb, s, { gone: true })
 // C (the user, 2026-11-30): a wait never moves a done / dropped task, so only open origins become waiting-blocked
 // (the closed origins were removed from this row; a closed task's Drop stays refused, TBO-EP-03).
 for (const status of OPEN_STATUSES) {
-  row(world, 'TBOW-EP-01', 'from ' + status, 'R1/R2: a ' + status + ' task forced blocked by its waiting session (Fishball\'s change refused SESSIONS_WAITING_FOR_OWNER): the owner\'s Drop answers 200, session_stop then session_release (non-empty reason), outcome released; dropped at a higher version, no attachment, no waiting block or wake state; one wake:false notice; never woken or forced back afterwards', async (tb) => {
+  row(world, 'TBOW-EP-01', 'from ' + status, '(updated, ST31) R1/R2: a ' + status + ' task forced blocked by its waiting session (Fishball\'s → awaiting_review refused SESSIONS_WAITING_FOR_OWNER): the owner\'s Drop answers 200, session_stop then session_release (non-empty reason), outcome released; dropped at a higher version, no attachment, no waiting block or wake state; one wake:false notice; never woken or forced back afterwards', async (tb) => {
     const t = await waitingTask(tb, status, 'drop waiting ' + status)
     await assertFishballRefused(tb, t.id)
     const [mark, from] = [await tb.noticeMark(), await tb.call('coreBridgeCount')]
@@ -132,15 +137,16 @@ for (const otherStatus of [STATUS.inProgress, STATUS.done]) {
   const open = otherStatus === STATUS.inProgress
   row(world, 'TBOW-DT-03', 'shared, other was ' + otherStatus, open
     ? 'R3: the waiting session also serves another in_progress task (now blocked by the wait): the drop only detaches it (outcome detached, no session_stop / session_release); the other task keeps its binding, version and blocked waiting_for_owner, Fishball still refused there; the dropped task stays dropped'
-    : 'R3 with C: the waiting session also serves a done task (stays done, not blocked by the wait): not an open task, so the drop stops then releases the session (outcome released); the done task keeps status done and its version', async (tb) => {
+    : '(updated, ST31) R3 with C: the session was also attached to a task Fishball then set done (that close only detached it: shared with the open task); the done task has no session and is not moved by the wait; the drop stops then releases the session (outcome released); the done task keeps status done and its version', async (tb) => {
     const t = await taskAt(tb, STATUS.inProgress, 'drop waiting shared')
     const other = await tb.addOne(FIXTURE.title('drop waiting shared other'))
     await tb.attach(other, t.s, TARGET.a.targetId)
     if (!open) await tb.ok(TOOL.update, { id: other, status: otherStatus })
     await ask(tb, t.s)
     const blocked = await whenBlocked(tb, t.id, t.s)
-    const before = open ? await whenBlocked(tb, other, t.s, 'precondition: the other task is blocked by the wait too') : await tb.taskWhen(other, stateIs(t.s, SESSION_STATE.waiting), 'precondition: the session waits')
-    assert.equal(sessionOf(before, t.s)?.shared, true, 'precondition: shared')
+    const before = open ? await whenBlocked(tb, other, t.s, 'precondition: the other task is blocked by the wait too') : await tb.task(other)
+    if (open) assert.equal(sessionOf(before, t.s)?.shared, true, 'precondition: shared')
+    else assert.deepEqual(before.sessions, [], 'ST31: the done task kept no session')
     await tb.quiet()
     if (!open) assert.deepEqual([(await tb.task(other)).status, (await tb.task(other)).version], [STATUS.done, before.version], 'C: the wait never moves the done task')
     const [mark, from] = [await tb.noticeMark(), await tb.call('coreBridgeCount')]

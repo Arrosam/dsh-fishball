@@ -6,7 +6,6 @@ import assert from 'node:assert/strict'
 import { sleep } from 'fishball-test-helpers/wait'
 import { EXPIRY, FAKE_CORE, FIXTURE, MS_PER_SECOND, PLUGIN_ID, ROUTE, SESSION_STATE, STATUS, TARGET, TOOL, WAIT, WAITING, WAKE_TEXT } from './system/constants.mjs'
 import { row, setWorker, worker } from './system/cases.mjs'
-import { backToTodo } from './system/owner.mjs'
 import { failed, json, sharedWorld } from './system/world.mjs'
 
 const world = sharedWorld('tb-wake')
@@ -140,12 +139,12 @@ for (const [label, running, runningSubagents, wakes] of [
     if (wakes) assert.ok(found[0].text.includes(WAKE_TEXT.inProgress) && !found[0].text.includes(WAKE_TEXT.inProgress + WAKE_TEXT.noAttachment), 'the in_progress text with an attachment: ' + found[0].text)
   })
 }
-row(world, 'TBW-ST-04', 'subagents end', 'a todo task (attached, done, reopened by the owner) whose session runs by subagents only is not woken at a stop; once runningSubagents is 0 the next stop wakes it', async (tb) => {
+// Updated, ST31: a todo task never holds a binding (attaching starts it; a reopened task has none), so the row uses
+// an attached in_progress task whose session runs by subagents only.
+row(world, 'TBW-ST-04', 'subagents end', '(updated, ST31) an attached in_progress task whose session runs by subagents only is not woken at a stop; once runningSubagents is 0 the next stop wakes it', async (tb) => {
   const id = await tb.addOne(FIXTURE.title('subagents wake'))
   const s = await worker(tb)
   await tb.attach(id, s, TARGET.a.targetId)
-  // 2026-11-30 table: back to todo only through done and the owner's Reopen (which keeps the binding).
-  await backToTodo(tb, id)
   await setWorker(tb, s, { running: false, runningSubagents: 1 })
   await tb.taskWhen(id, (t) => t.sessions.find((x) => x.sessionId === s)?.state === SESSION_STATE.running, 'running by subagents')
   await tb.quiet()

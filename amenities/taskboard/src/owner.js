@@ -2,16 +2,16 @@
  * The owner's two task actions on the board (the user, 2026-11-30): Drop an open task, Reopen a
  * done or dropped one. Nothing else on the board is the owner's to write: tasks, notes, statuses and
  * routines are Fishball's, set through its tools. Pure: the caller passes the clock and ids; the
- * session stops and releases happen before `dropCommit` (service.js), so the commit records them.
+ * Drop runs through the shared close (close.js, service.js closeTask), which stops, detaches and releases the sessions.
  */
-import { ACTIVITY, CLOSED_STATUSES, CODE, END_REASON, LIMITS, OWNER, SESSION_STATE, STATUS, TRANSITION_CODE } from './constants.js'
+import { ACTIVITY, CODE, END_REASON, LIMITS, OWNER, STATUS, TRANSITION_CODE } from './constants.js'
 import { codePoints, isRecord, refusal, revisedTask, transitionError } from './board.js'
-import { activeBindings, anyIn, closeBindings, sameSession, sessionsOf, withActivity, withTasks } from './tasks.js'
+import { closeBindings, sessionsOf, withActivity, withTasks } from './tasks.js'
+import { isClosed } from './close.js'
 import { usedOn } from './routine.js'
 import { OWNER_TEXT, wakeEntry } from './wake.js'
 
 const invalid = (field) => { throw refusal(CODE.invalidInput, field) }
-const isClosed = (task) => CLOSED_STATUSES.includes(task.status)
 const ALLOWED = Object.freeze({ drop: Object.freeze([STATUS.dropped]), reopen: Object.freeze([STATUS.todo]) })
 
 /** The owner's request `{taskId, expectedVersion, ...}` checked as a record with these two fields. */
@@ -64,61 +64,39 @@ export function assertDroppable(task) {
 }
 
 /**
- * Each active attachment of the task, and what Drop does to its session: a session that also serves
- * another open task is only detached, so that task's work goes on; every other one is stopped and
- * given back to the owner (the user's decision, 2026-11-30).
+ * The Drop's status change in the shared close (close.js closeCommit), on the document whose
+ * attachments are already closed: dropped, or undefined when Fishball closed the task meanwhile (it
+ * keeps its status). The owner's activity line follows once the sessions' outcomes are known.
  */
-export function dropPlan(doc, taskId) {
-  const open = new Set(doc.tasks.filter((task) => !isClosed(task) && task.id !== taskId).map((task) => task.id))
-  const others = activeBindings(doc).filter((binding) => open.has(binding.taskId))
-  return activeBindings(doc, taskId).map((binding) => ({ binding, release: !others.some((other) => sameSession(other, binding)) }))
+export function dropChange(doc, taskId, at) {
+  const task = doc.tasks.find((item) => item.id === taskId)
+  if (isClosed(task)) return undefined
+  return withTasks(doc, doc.tasks.with(doc.tasks.indexOf(task), revisedTask(task, { status: STATUS.dropped }, at)), { at })
 }
 
-/**
- * The Drop's one commit, after its sessions were handled: the task's attachments closed, its status
- * dropped, the owner's line in its activity and the one notice that tells Fishball (never a wake: a
- * dropped task is not to be continued). `results`: `{binding, outcome}` per planned attachment
- * (OWNER.outcome). Never refuses once the sessions were handled, so what was done to them is always
- * recorded and told:
- * - a session attached while the drop ran was not stopped: it is detached and listed as such;
- * - a task Fishball closed meanwhile keeps its status (its attachments still close, and Fishball is
- *   told what the drop did to them); `overtaken` says so to the owner.
- * @returns {{doc, results, overtaken: boolean}}
- */
-export function dropCommit(doc, { taskId, results, at, noticeId }) {
-  const task = doc.tasks.find((item) => item.id === taskId)
-  const planned = new Set(results.map(({ binding }) => binding.bindingId))
-  const all = [...results, ...activeBindings(doc, taskId).filter((binding) => !planned.has(binding.bindingId)).map((binding) => ({ binding, outcome: OWNER.outcome.detached }))]
-  let next = closeBindings(doc, (binding) => binding.taskId === taskId, END_REASON.dropped, at)
-  const overtaken = task === undefined || isClosed(task)
-  if (!overtaken) {
-    const index = next.tasks.findIndex((item) => item.id === taskId)
-    next = withTasks(next, next.tasks.with(index, revisedTask(task, { status: STATUS.dropped }, at)), { at })
-    next = withActivity(next, taskId, ACTIVITY.owner, OWNER_TEXT.dropActivity(all), at)
-  }
-  const text = overtaken ? task && all.length > 0 && OWNER_TEXT.dropOvertaken(task, all) : OWNER_TEXT.dropNotice(task, all)
-  const outbox = text ? [...next.outbox, { noticeId, taskIds: [], text, wake: false }] : next.outbox
-  return { doc: { ...next, outbox }, results: all, overtaken }
-}
+/** The Drop's one notice (never a wake: a dropped task is not to be continued), or what was done for an overtaken one. */
+export const dropNotice = ({ before, results, overtaken }) => (overtaken ? results.length > 0 && OWNER_TEXT.dropOvertaken(before, results) : OWNER_TEXT.dropNotice(before, results)) || undefined
 
 /**
  * The Reopen's one commit: the done or dropped task back to todo (no session is attached), the
  * owner's line in its activity, and the owner's wake reserved at once. The wake is the owner's, not
  * the routine's: it is issued past the routine's gates but debited like any wake (today's count, the
  * next interval), and it starts the task's new episode, so the scheduler adds no second wake before
- * Fishball's next stop. Without a running session check a closed task could be reopened under a
- * session the host is about to force in_progress, so that is refused as for any manual change.
+ * Fishball's next stop. A closed task has no attachments (close.js), so a reopened one starts with
+ * no session, and no session can force it at once.
  * Accepted: an older multi-task wake still waiting in the outbox that names this task (kept because
  * another of its tasks is eligible) is still sent; its entry for this task is then stale beside the
  * owner's wake. Rewriting a reserved notice would break its dedupe key's one-text promise.
  */
 export function reopenCommit(doc, { task, instruction, at, noticeId, stateOf, timeZone }) {
   if (!isClosed(task)) throw notAllowed(task, ALLOWED.reopen, OWNER.hint.open)
-  const sessions = sessionsOf(doc, task.id, stateOf)
-  if (anyIn(sessions, SESSION_STATE.running)) throw notAllowed(task, ALLOWED.reopen, OWNER.hint.running, TRANSITION_CODE.stillRunning)
-  const index = doc.tasks.indexOf(task)
+  // A closed task has no attachments (close.js); one left on a board saved before that rule is
+  // detached here, so the reopened task starts with no session (its sweep stops and releases those).
+  const cleared = closeBindings(doc, (binding) => binding.taskId === task.id, END_REASON.closed, at)
+  const sessions = sessionsOf(cleared, task.id, stateOf)
+  const index = cleared.tasks.indexOf(task)
   const reopened = revisedTask(task, { status: STATUS.todo }, at)
-  let next = withTasks(doc, doc.tasks.with(index, reopened), { at })
+  let next = withTasks(cleared, cleared.tasks.with(index, reopened), { at })
   next = withActivity(next, task.id, ACTIVITY.owner, OWNER_TEXT.reopenActivity(instruction), at)
   next = withActivity(next, task.id, ACTIVITY.wake, noticeId, at)
   const wake = next.wakes[task.id] ?? { issued: [] }

@@ -43,6 +43,12 @@ export const TABLE = Object.freeze({
 export const HINT = Object.freeze({ startViaAttach: 'From todo you may only set dropped.' })
 /** C §3.1 (2026-11-30): open statuses carry the session locks; closed ones (done, dropped) have none. */
 export const OPEN = Object.freeze([STATUS.todo, STATUS.inProgress, STATUS.blocked, STATUS.awaitingReview])
+/**
+ * ST31 (the user, 2026-11-30: "As soon as a task enters done or dropped, automatically detach ALL its sessions, even
+ * if they are still running"; C §3.1 rule 4, precedence): the closing targets. A manual move to one the table lists is
+ * never locked by a waiting, running or unknown session; under a lock `allowed` lists only these targets of the row.
+ */
+export const CLOSING = Object.freeze([STATUS.done, STATUS.dropped])
 
 /** The decision table's session-state columns (C §2: none, idle, running, unknown, and mixes of them). */
 const S = SESSION_STATE

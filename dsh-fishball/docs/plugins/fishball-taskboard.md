@@ -125,13 +125,26 @@ session; a closed or unknown binding is a no-op (`closed: false`).
 The user's decisions: `in_progress` is host-derived (2026-11-29); so is `blocked` while a session
 waits for the owner (2026-11-30: "on the task board it counts as blocked"); one status table for
 every move (2026-11-30). **Open** statuses: `todo`, `in_progress`, `blocked`, `awaiting_review`.
-**Closed**: `done`, `dropped`; attached sessions never move a closed task (done or dropped work
-has no session that should change it; the owner's Drop closes every attachment anyway).
+**Closed**: `done`, `dropped`. **Closing detaches every session** (the user, 2026-11-30: "As soon as a
+task enters done or dropped, automatically detach ALL its sessions, even if they are still running.
+Stop the ones that can be stopped before detaching. Detaching also releases them from Fishball at
+the same time."): every way a task becomes `done` or `dropped` (Fishball's `taskboard_update`, the
+owner's Drop and Approve, the host's sweep) runs one shared close (`close.js`, `service.closeTask`):
+for each attached session, in order, `session_stop`, detach (one commit with the status change),
+`session_release`; the task is held meanwhile (no wake, no host-forced status, no expiry), so the stops
+cannot move it under the closer. A session that also
+serves another **open** task is only detached (its work goes on; kept from the owner's Drop). A
+stop or release that fails (the session unreachable, a refusal) still closes the task and detaches the
+session; the result names its outcome (`released`, `stopped`, `detached`, `failed`) and Fishball gets
+a notice naming it. So a closed task never has attachments, attaching to one is refused `TASK_CLOSED`,
+and a reopened task starts with no session. At start, and whenever a target connects, the host sweeps any
+closed task that still has attachments on a connected target (a board saved before this rule) through
+the same close; Reopen of such a task sweeps it first.
 
 | From | By hand (Fishball's `taskboard_update`) | By the owner (board) | By the host |
 |---|---|---|---|
 | `todo` | `dropped` | Drop → `dropped` | → `in_progress` (attach, or a running session); → `blocked` (a waiting session) |
-| `in_progress` | `blocked`, `awaiting_review`, `done`, `dropped` (rule 4) | Drop → `dropped` | → `blocked` (a waiting session, or routine expiry) |
+| `in_progress` | `blocked`, `awaiting_review` (rule 4); `done`, `dropped` (always: closing) | Drop → `dropped` | → `blocked` (a waiting session, or routine expiry) |
 | `blocked` | `awaiting_review`, `done`, `dropped` | Drop → `dropped` | → `in_progress` (a running session, or the end of a wait); a waiting session sets reason `waiting_for_owner` |
 | `awaiting_review` | `done`, `dropped` | Drop → `dropped` | → `in_progress` (a running session: rework); → `blocked` (a waiting session) |
 | `done` | `dropped` | Reopen → `todo` (instruction required) | none |
@@ -159,18 +172,19 @@ Nothing else is allowed. In words: any status may become `dropped`; any but `tod
    moves the task to `in_progress` in the same commit, even when the session is idle (the user's
    earlier rule; such a task then wakes Fishball until a session runs or the status changes).
    Attaching to any other status records the binding only; rules 0 and 1 still apply.
-4. **Leaving `in_progress`** by hand needs every attached session stopped: refused
-   `SESSIONS_STILL_RUNNING` (with `sessions`) while one runs, and `SESSION_STATE_UNKNOWN` while one
-   is unknown (detach it, or wait).
+4. **Leaving `in_progress`** by hand to `blocked` or `awaiting_review` needs every attached session
+   stopped: refused `SESSIONS_STILL_RUNNING` (with `sessions`) while one runs, and
+   `SESSION_STATE_UNKNOWN` while one is unknown (detach it, or wait). `done` and `dropped` are allowed
+   at any time from the statuses the table lists: closing stops and detaches the sessions first.
 5. **Manual moves follow the table**; any other target is `STATUS_TRANSITION_NOT_ALLOWED`.
 
    **Precedence of refusals:** a requested `in_progress` is always `START_VIA_ATTACH` (from `todo`) or
    `IN_PROGRESS_VIA_RUNNING_SESSION`. Otherwise, on an open task, while any attached session waits,
-   **every** manual change is refused `SESSIONS_WAITING_FOR_OWNER` (with `sessions`; rule 0 holds or
+   **every** manual change except closing (`done`, `dropped`) is refused `SESSIONS_WAITING_FOR_OWNER` (with `sessions`; rule 0 holds or
    is about to force `blocked`); then, while any runs, `SESSIONS_STILL_RUNNING` (with `sessions`;
    rule 1); an unknown session blocks only a change out of `in_progress` (`SESSION_STATE_UNKNOWN`);
    then the table's own `STATUS_TRANSITION_NOT_ALLOWED` (e.g. `in_progress → todo`). A closed task
-   has no session lock: the host never moves it, and its manual targets are closed too.
+   has no sessions, so no lock; `allowed` under a lock lists only the closing targets.
    Routes answer transition refusals and `stale` with HTTP 409.
 6. Writing the current status is a no-op. Losing the last attachment never rewinds a status.
 
@@ -183,10 +197,10 @@ and files nothing; `awaiting_review` only records the status (no snapshot, no re
 owner answers in chat and Fishball changes it like any other status.
 
 **The owner's Drop and Reopen** (the user, 2026-11-30) are the owner's only task writes (§4):
-- **Drop** (an open task, `POST …/drop {taskId, expectedVersion}`): the host first stops and releases
-  every session attached to the task through core's per-target bridge (`session_stop`, which stops
-  the session's turn, subagents and background jobs, then `session_release`, both with a fixed
-  reason), so rule 4 holds by construction; a session that also serves another **open** task is only
+- **Drop** (an open task, `POST …/drop {taskId, expectedVersion}`): the shared close of §3.1: the host
+  stops every session attached to the task through core's per-target bridge (`session_stop`, which
+  stops the session's turn, subagents and background jobs), detaches it, then gives it back
+  (`session_release`), both calls with a fixed reason; a session that also serves another **open** task is only
   detached (its work for that task goes on). A session that cannot be stopped or released (target
   offline, a refusal) is still detached and the drop proceeds; the board's outcome line and Fishball's
   notice name it (both rules: the user's decision, 2026-11-30). A session stopped but not released
@@ -203,14 +217,13 @@ owner answers in chat and Fishball changes it like any other status.
   unchanged. Refusals: `invalid-input`, `not-found`, `stale`, and `STATUS_TRANSITION_NOT_ALLOWED`
   for a done or dropped task (also when Fishball closed it while the sessions were being stopped).
 - **Reopen** (a `done` or `dropped` task, `POST …/reopen {taskId, expectedVersion, instruction}`):
-  status `todo`, no new session attached (an existing attachment is kept), an `owner` activity line, and
+  status `todo` with no session attached (a closed task has none, §3.1), an `owner` activity line, and
   the owner's wake reserved in the same commit: the usual `todo` wake entry, then the owner's
   instruction JSON-quoted on its own line. It is debited like any wake (today's count, the next
   interval) but not held by the routine's gates, starts the task's new episode (no second wake before
   Fishball's next stop) and is retired unsent only if the task is closed again first. `instruction`: required (the user, 2026-11-30: a reopen says why and how to go on), one line, 1 to 500
   code points after trimming; missing, blank, multi-line or longer is `invalid-input` field `instruction`. An open task is refused
-  `STATUS_TRANSITION_NOT_ALLOWED`; one with a running attached session `SESSIONS_STILL_RUNNING`
-  (rule 1 forces it `in_progress` at the next evaluation).
+  `STATUS_TRANSITION_NOT_ALLOWED`.
 - There is no hard delete: an abandoned task is dropped and keeps its history.
 
 ## 4. The UI (Fishball page only)

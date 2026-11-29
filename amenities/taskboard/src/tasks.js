@@ -133,12 +133,13 @@ function hostChange(task, sessions) {
  * whose sessions no longer wait (and none is unknown) returns to in_progress; otherwise a task with a
  * running attached session becomes in_progress (rule 1). Unknown states move nothing; done and
  * dropped tasks are never moved. A repeated
- * evaluation of the same states changes nothing more.
+ * evaluation of the same states changes nothing more. `held` tasks (being closed) are not moved.
  * @returns {{doc, moved: string[]}}
  */
-export function forceHostStatuses(doc, stateOf, { at }) {
+export function forceHostStatuses(doc, stateOf, { at, held = new Set() }) {
   const moved = []
   const tasks = doc.tasks.map((task) => {
+    if (held.has(task.id)) return task
     const change = hostChange(task, sessionsOf(doc, task.id, stateOf))
     if (change === undefined) return task
     moved.push(task.id)
@@ -156,17 +157,17 @@ export function forceHostStatuses(doc, stateOf, { at }) {
  * running or waiting session, or still blocked for a wait (a session's state unknown), is handled
  * once that ends (the period stays pending until then): the scheduler forces host statuses first,
  * so a task whose wait ended is in_progress again and is blocked for the expiry here. Fishball's one
- * notice is sent when the task is actually handled; a task that is in_progress again later in the
+ * notice is sent when the task is actually handled (`held` tasks, being closed, wait); a task that is in_progress again later in the
  * same period (a session ran, or a wait ended) is blocked again without a second notice.
  * done/dropped expire silently.
  * @returns {{doc, notices: {task, from}[]}} the tasks Fishball must be told about once.
  */
-export function expireRoutines(doc, stateOf, { now }) {
+export function expireRoutines(doc, stateOf, { now, held = new Set() }) {
   const notices = []
   let next = doc
   for (const [taskId, routine] of Object.entries(doc.routines)) {
     const task = next.tasks.find((item) => item.id === taskId)
-    if (!task || !isExpired(routine, now)) continue
+    if (!task || held.has(taskId) || !isExpired(routine, now)) continue
     const handled = next.wakes[taskId]?.expiredPeriod === routine.period
     // A handled period needs no more unless its task is in_progress again (a session ran, or a wait
     // ended, after the expiry): it is blocked again, silently (one notice per period), so an expired

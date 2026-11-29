@@ -38,7 +38,17 @@ export const CODE = Object.freeze({
   /** WAIT W5 (2026-11-30). */
   waitingForOwner: 'SESSIONS_WAITING_FOR_OWNER',
   notFound: 'not-found',
+  /** ST31 (the user, 2026-11-30; C §3.1): taskboard_attach to a done or dropped task. */
+  taskClosed: 'TASK_CLOSED',
 })
+/**
+ * ST31 (the user, 2026-11-30: "As soon as a task enters done or dropped, automatically detach ALL its sessions, even if
+ * they are still running. Stop the ones that can be stopped before detaching. Detaching also releases them"; C §3.1;
+ * the lead's update of the same day): the closing targets, and the endReason of a binding a close ended (Fishball's
+ * update and the start-up sweep: closed; the owner's Drop: dropped).
+ */
+export const CLOSING = Object.freeze(['done', 'dropped'])
+export const CLOSE_END = Object.freeze({ closed: 'closed', dropped: 'dropped' })
 /** C §2 Binding.endReason, Task.blockedReason. */
 export const END_REASON = Object.freeze({ detached: 'detached', released: 'released' })
 export const BLOCKED_REASON = Object.freeze({ routineExpired: 'routine_expired', waitingForOwner: 'waiting_for_owner' })

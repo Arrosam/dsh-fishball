@@ -14,12 +14,12 @@
  * - Otherwise a running attached session forces an open task to in_progress (forcedInProgress): a
  *   hand-set or expired block and awaiting_review (rework) included. Nobody sets in_progress by hand.
  * - A manual change follows MANUAL_TARGETS (constants.js) and nothing else.
- * - While any attached session of an open task waits or runs, no manual change is allowed: the host
- *   is about to force (or already holds) blocked or in_progress, so a change would be undone at once.
- *   A closed task is not locked: its manual targets are closed too, and the host never moves those.
- * - in_progress leaves by hand only when no attached session is unknown either.
- * The same rules serve every manual change (Fishball's tools; the owner's Reopen checks the running
- * lock too); an allowed change applies at once (no change waits for a confirmation; the user, 2026-11-29).
+ * - While any attached session of an open task waits or runs, no manual change to another open
+ *   status is allowed: the host is about to force (or already holds) blocked or in_progress, so it
+ *   would be undone at once. Closing (done, dropped) is always allowed: it stops and detaches every
+ *   attached session first (close.js), so a closed task never has one.
+ * - in_progress leaves by hand to an open status only when no attached session is unknown either.
+ * The same rules serve every manual change (Fishball's tools); an allowed change applies at once (no change waits for a confirmation; the user, 2026-11-29).
  */
 import {
   BLOCKED_REASON, CLOSED_STATUSES, MANUAL_TARGETS, SESSION_STATE, STATUS, TRANSITION_CODE, TRANSITION_HINT,
@@ -70,10 +70,14 @@ export function lockView(task, sessions) {
   return lock && { code: lock.code, hint: TRANSITION_HINT[lock.code] }
 }
 
-/** The statuses a manual change may pick now (MANUAL_TARGETS), the current one excluded; never in_progress (rule 2). */
+/**
+ * The statuses a manual change may pick now (MANUAL_TARGETS), the current one excluded; never
+ * in_progress (rule 2). A session lock leaves only the closing targets: closing a task stops and
+ * detaches its sessions (close.js; the user, 2026-11-30), so nothing would undo it.
+ */
 export function allowedTargets(task, sessions) {
-  if (lockOf(task, sessions)) return []
-  return [...MANUAL_TARGETS[task.status]]
+  const targets = MANUAL_TARGETS[task.status]
+  return lockOf(task, sessions) ? targets.filter((status) => CLOSED_STATUSES.includes(status)) : [...targets]
 }
 
 /** The refusal code of a manual change that allowedTargets does not offer, and the sessions behind it. */

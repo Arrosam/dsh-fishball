@@ -34,7 +34,8 @@ export function plan(doc, { now, stopKey: given, deliverable, stateOf, timeZone,
   // delivery is possible again: it is kept as `heldStop` and used by the next deliverable evaluation.
   const stopKey = given ?? (deliverable ? doc.heldStop ?? undefined : undefined)
   // Expiry before any wake: it wins a tie with a wake at the same instant (proposal "Expiry wins ties").
-  const expired = expireRoutines(forceHostStatuses(doc, stateOf, { at: now }).doc, stateOf, { now })
+  // `held` tasks are being closed (service.js closeTask): their sessions' stops must not move them meanwhile.
+  const expired = expireRoutines(forceHostStatuses(doc, stateOf, { at: now, held }).doc, stateOf, { now, held })
   const expiries = expired.notices
   let next = expired.doc
   const entries = []
@@ -43,8 +44,8 @@ export function plan(doc, { now, stopKey: given, deliverable, stateOf, timeZone,
   const wakes = { ...next.wakes }
   // A task with an unresolved reserved wake gets no second one: the first is delivered (or
   // reconciled) before another is debited (proposal "a pending reservation blocks all competing attempts").
-  // `held`: tasks an owner's Drop is closing (createScheduler `hold`): while their sessions are stopped
-  // and released, losing those sessions is no edge that wakes Fishball for them.
+  // `held`: tasks being closed (createScheduler `hold`): while their sessions are stopped and
+  // released, losing those sessions is no edge that wakes Fishball for them.
   const reserved = new Set([...next.outbox.flatMap((item) => item.taskIds ?? []), ...held])
   for (const task of next.tasks) {
     const sessions = sessionsOf(next, task.id, stateOf)
@@ -165,9 +166,10 @@ export function createScheduler({ store, stateOf, deliverable, notify, timeZone,
   return Object.freeze({
     evaluate,
     /**
-     * Keep `taskId` from waking Fishball until the returned release is called (the owner's Drop: its
-     * stop and release unlist the session, which would otherwise read as "no session left" and wake
-     * Fishball for the task being dropped). A reserved wake of it is not sent meanwhile either.
+     * Keep `taskId` from waking Fishball, and from any host-forced status or expiry, until the
+     * returned release is called (a close, service.js closeTask: its stops end a wait or a run, which
+     * would otherwise move the task or wake Fishball for the task being closed). A reserved wake of it
+     * is not sent meanwhile either.
      */
     hold(taskId) {
       holds.set(taskId, (holds.get(taskId) ?? 0) + 1)

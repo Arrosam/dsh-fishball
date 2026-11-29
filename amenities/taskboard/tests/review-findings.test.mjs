@@ -81,14 +81,19 @@ row(world, 'TBR-ST-04', 'reservation', 'while core refuses a reserved wake, a ma
   assert.equal(new Set(tried.map((n) => n.dedupeKey)).size, 1, 'one reservation, retried with its key: ' + json(tried.map((n) => n.dedupeKey)))
   await tb.call('coreRefuse', { value: false })
 })
-row(world, 'TBR-ST-05', 're-attach', 'a task moved back to todo with its binding kept: re-attaching the same session moves it to in_progress with the same binding', async (tb) => {
+// Updated, ST31: closing detaches every session, so a reopened todo task has no binding. The session's release is
+// refused (outcome stopped) so it stays managed; re-attaching it is a new attachment (the old pair is not active:
+// C §3 "an already-active pair is a no-op"), and it starts the task again.
+row(world, 'TBR-ST-05', 're-attach', '(updated, ST31) done (the session stopped, its release refused) → the owner\'s Reopen (todo, no binding) → re-attaching the same session moves it to in_progress with a new binding, one active attachment', async (tb) => {
   const id = await tb.addOne(FIXTURE.title('reattach'))
   const s = await worker(tb)
   const first = await tb.attach(id, s, TARGET.a.targetId)
-  // 2026-11-30 table: todo again only through done and the owner's Reopen, which keeps the binding.
+  await tb.call('coreSessionOps', { sessionId: s, answers: { [FAKE_CORE.sessionRelease]: FAKE_CORE.opAnswer.refuse } })
   await backToTodo(tb, id)
+  assert.deepEqual((await tb.task(id)).sessions, [], 'precondition: the reopened task has no binding')
   const again = await tb.attach(id, s, TARGET.a.targetId)
-  assert.deepEqual([again.bindingId, again.from, again.to], [first.bindingId, STATUS.todo, STATUS.inProgress])
+  assert.deepEqual([again.from, again.to], [STATUS.todo, STATUS.inProgress], json(again))
+  assert.notEqual(again.bindingId, first.bindingId, 'a new attachment')
   const t = await tb.task(id)
   assert.deepEqual([t.status, t.sessions.filter((x) => x.sessionId === s).length], [STATUS.inProgress, 1])
 })

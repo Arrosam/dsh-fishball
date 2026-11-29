@@ -506,7 +506,9 @@ export function registerQuoteCases() {
     await tab.keyBubbling(inputOf(tab, 1), Q.key.escape)
     assert.deepEqual([inputOf(tab, 1), reopenOf(tab, 1).length, bodies.length], [undefined, 1, 0])
   })
-  for (const [label, status, code] of [['stale', 409, 'stale'], ['sessions running', 409, 'SESSIONS_STILL_RUNNING'], ['bad instruction', 400, 'invalid-input']]) {
+  // Updated, ST31: Reopen no longer refuses SESSIONS_STILL_RUNNING (a closed task has no sessions); the 409 row is
+  // STATUS_TRANSITION_NOT_ALLOWED (an open task, C §3.1 Reopen).
+  for (const [label, status, code] of [['stale', 409, 'stale'], ['not allowed', 409, 'STATUS_TRANSITION_NOT_ALLOWED'], ['bad instruction', 400, 'invalid-input']]) {
     caseTest('TBQ-EP-15', label, 'a reopen refused ' + status + ' ' + code + ' shows a non-empty error line (role alert)', async (c) => {
       const tab = await onBoard(c, [P(1, 'done', 0)])
       reopenRoute(tab, () => ({ status, json: { ok: false, code, ...(status === 400 ? { field: 'instruction' } : {}) } }))

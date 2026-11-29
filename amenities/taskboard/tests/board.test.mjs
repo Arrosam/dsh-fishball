@@ -3,9 +3,8 @@
 // task in progress), detach and release, and the owner's routes. One booted DSH with the fake core;
 // see system/USE-CASES.md (TBS-*).
 import assert from 'node:assert/strict'
-import { CODE, FIXTURE, HINT, ROUTE, RUN_ROWS, SESSION_STATE, STATUS, TABLE, TARGET, TOOL, TOOLS, BOARD_EXTRA_KEYS, WITHDRAWN } from './system/constants.mjs'
+import { CLOSING, CODE, FIXTURE, HINT, ROUTE, RUN_ROWS, SESSION_STATE, STATUS, TABLE, TARGET, TOOL, TOOLS, BOARD_EXTRA_KEYS, WITHDRAWN } from './system/constants.mjs'
 import { refused, row, sessionOf, setWorker, worker } from './system/cases.mjs'
-import { backToTodo } from './system/owner.mjs'
 import { connected, failed, json, sharedWorld } from './system/world.mjs'
 
 const world = sharedWorld('tb-board')
@@ -135,14 +134,16 @@ row(world, 'TBS-DT-01', 'refusal is whole', 'a refused update with a title too c
   refused(await tb.tool(TOOL.update, { id, title: FIXTURE.title('renamed'), status: STATUS.done }), CODE.notAllowed)
   assert.equal((await tb.task(id)).title, title)
 })
-row(world, 'TBS-ST-02', 'running lock', 'running forces a blocked task (attach, then blocked by hand) to in_progress; while it runs every manual change is SESSIONS_STILL_RUNNING (listing it); stopped, it stays in_progress and may leave', async (tb) => {
+// Updated, ST31: closing (done / dropped) is never locked, so the lock is shown on → awaiting_review and its allowed
+// lists only the closing targets.
+row(world, 'TBS-ST-02', 'running lock', '(updated, ST31) running forces a blocked task (attach, then blocked by hand) to in_progress; while it runs every manual change but closing is SESSIONS_STILL_RUNNING (listing it, allowed [done, dropped]); stopped, it stays in_progress and may leave', async (tb) => {
   const { id, s } = await blockedTask(tb, 'running')
   await setWorker(tb, s, { running: true })
   await tb.taskWhen(id, (t) => t.status === STATUS.inProgress && stateIs(s, SESSION_STATE.running)(t), 'running forces in_progress')
-  const out = await tb.tool(TOOL.update, { id, status: STATUS.done })
-  refused(out, CODE.stillRunning, { taskId: id, from: STATUS.inProgress, to: STATUS.done })
+  const out = await tb.tool(TOOL.update, { id, status: STATUS.awaitingReview })
+  refused(out, CODE.stillRunning, { taskId: id, from: STATUS.inProgress, to: STATUS.awaitingReview })
   assert.deepEqual((out.sessions ?? []).map((x) => x.sessionId), [s])
-  assert.deepEqual(out.allowed, [])
+  assert.deepEqual([...out.allowed].sort(), [...CLOSING].sort())
   refused(await tb.tool(TOOL.update, { id, status: STATUS.todo }), CODE.stillRunning)
   await setWorker(tb, s, { running: false })
   const idle = await tb.taskWhen(id, stateIs(s, SESSION_STATE.idle), 'the session is idle again')
@@ -161,18 +162,18 @@ RUN_ROWS.forEach((r, i) => {
     assert.equal(t.status, STATUS.inProgress, 'attaching starts a todo task either way (rule 3)')
   })
 })
-row(world, 'TBS-ST-07', 'subagents force todo', 'a todo task whose attached session turns running by subagents only (running false, runningSubagents 1) is forced to in_progress; every manual change is SESSIONS_STILL_RUNNING; subagents done, it may leave', async (tb) => {
+// Updated, ST31: a todo task never holds a binding (a reopened task starts with none; attaching starts it), so the
+// session running by subagents only is attached to the todo task: in_progress, running; the lock spares closing.
+row(world, 'TBS-ST-07', 'subagents force todo', '(updated, ST31) attaching a session running by subagents only (running false, runningSubagents 1) to a todo task: in_progress, state running; every manual change but closing is SESSIONS_STILL_RUNNING (allowed [done, dropped]); subagents done, it may leave', async (tb) => {
   const id = await tb.addOne(FIXTURE.title('subagents todo'))
-  const s = await worker(tb)
-  await tb.attach(id, s, TARGET.a.targetId)
-  // 2026-11-30 table: back to todo only through done and the owner's Reopen, which keeps the binding.
-  assert.equal((await backToTodo(tb, id)).json.task.status, STATUS.todo, 'precondition: a todo task with an idle attachment')
-  await setWorker(tb, s, { running: false, runningSubagents: 1 })
-  await tb.taskWhen(id, (t) => t.status === STATUS.inProgress && stateIs(s, SESSION_STATE.running)(t), 'subagents running force in_progress')
-  const out = await tb.tool(TOOL.update, { id, status: STATUS.done })
-  refused(out, CODE.stillRunning, { taskId: id, from: STATUS.inProgress, to: STATUS.done })
+  const s = await worker(tb, { running: false, runningSubagents: 1 })
+  const attached = await tb.attach(id, s, TARGET.a.targetId)
+  assert.deepEqual([attached.from, attached.to, attached.sessionState], [STATUS.todo, STATUS.inProgress, SESSION_STATE.running], json(attached))
+  await tb.taskWhen(id, (t) => t.status === STATUS.inProgress && stateIs(s, SESSION_STATE.running)(t), 'subagents running hold in_progress')
+  const out = await tb.tool(TOOL.update, { id, status: STATUS.awaitingReview })
+  refused(out, CODE.stillRunning, { taskId: id, from: STATUS.inProgress, to: STATUS.awaitingReview })
   assert.deepEqual((out.sessions ?? []).map((x) => x.sessionId), [s])
-  assert.deepEqual(out.allowed, [])
+  assert.deepEqual([...out.allowed].sort(), [...CLOSING].sort())
   refused(await tb.tool(TOOL.update, { id, status: STATUS.blocked }), CODE.stillRunning)
   await setWorker(tb, s, { running: false, runningSubagents: 0 })
   const idle = await tb.taskWhen(id, stateIs(s, SESSION_STATE.idle), 'idle once no subagent runs')
@@ -191,17 +192,17 @@ row(world, 'TBS-ST-07', 'subagents hold', 'an in_progress task stays in_progress
   assert.deepEqual([t.status, sessionOf(t, s)?.state], [STATUS.inProgress, SESSION_STATE.running], 'still running by its subagents: ' + json(t.sessions))
   refused(await tb.tool(TOOL.update, { id, status: STATUS.awaitingReview }), CODE.stillRunning, { taskId: id, from: STATUS.inProgress, to: STATUS.awaitingReview })
 })
+// Updated, ST31 (no todo task holds a binding): the contrast is an attached in_progress task whose session reads idle.
 for (const [label, runningSubagents] of [['0', 0], ['missing', undefined]]) {
-  row(world, 'TBS-ST-07', 'idle ' + label, '(updated) contrast: a todo task whose attached session reads running false × runningSubagents ' + label + ' stays todo (idle) and may change by hand (to dropped, its only manual target)', async (tb) => {
+  row(world, 'TBS-ST-07', 'idle ' + label, '(updated, ST31) contrast: an attached session reading running false × runningSubagents ' + label + ' is idle: no lock (allowed = the in_progress row), in_progress → awaiting_review by hand allowed', async (tb) => {
     const id = await tb.addOne(FIXTURE.title('idle ' + label))
-    const s = await worker(tb)
+    const s = await worker(tb, { running: false, runningSubagents })
     await tb.attach(id, s, TARGET.a.targetId)
-    await backToTodo(tb, id)
-    await setWorker(tb, s, { running: false, runningSubagents })
     await tb.quiet()
     const t = await tb.task(id)
-    assert.deepEqual([t.status, sessionOf(t, s)?.state], [STATUS.todo, SESSION_STATE.idle], json(t))
-    assert.equal((await tb.ok(TOOL.update, { id, status: STATUS.dropped })).task.status, STATUS.dropped)
+    assert.deepEqual([t.status, sessionOf(t, s)?.state, t.lock], [STATUS.inProgress, SESSION_STATE.idle, undefined], json(t))
+    assert.deepEqual([...t.allowed].sort(), [...TABLE[STATUS.inProgress]].sort())
+    assert.equal((await tb.ok(TOOL.update, { id, status: STATUS.awaitingReview })).task.status, STATUS.awaitingReview)
   })
 }
 row(world, 'TBS-ST-03', 'unknown lock', 'a disconnected target makes the session unknown: leaving in_progress is SESSION_STATE_UNKNOWN, nothing switches; after detach it may leave', async (tb) => {
@@ -269,12 +270,16 @@ async function awaiting(tb, label) {
 const noReview = (t) => assert.ok(!Object.hasOwn(t ?? {}, WITHDRAWN.taskKey), 'no ' + WITHDRAWN.taskKey + ' on the task: ' + json(t))
 // C §2, §3.1 (e72c10de; the user, 2026-11-29): every allowed change applies at once; there is no review record.
 for (const status of [STATUS.done, STATUS.awaitingReview, STATUS.blocked, STATUS.dropped]) {
-  row(world, 'TBS-ST-06', 'direct ' + status, 'Fishball\'s in_progress → ' + status + ' (sessions stopped) applies at once in one revision; no review on the task, the read or the board', async (tb) => {
+  row(world, 'TBS-ST-06', 'direct ' + status, '(updated, ST31) Fishball\'s in_progress → ' + status + ' (sessions stopped) applies at once (the revision rises, the task\'s version once); no review on the task, the read or the board', async (tb) => {
     const id = await tb.addOne(FIXTURE.title('direct ' + status))
     await tb.attach(id, await worker(tb), TARGET.a.targetId)
     const before = (await tb.read()).revision
+    const version = (await tb.task(id)).version
     const out = await tb.ok(TOOL.update, { id, status })
-    assert.deepEqual([out.revision, out.task?.status], [before + 1, status], json(out))
+    // Updated, ST31: a close also stops, detaches and releases its sessions (the lead: more than one revision may be
+    // written), so only "the revision rises" and "the task's version rises once" are asserted.
+    assert.ok(out.revision > before, 'revision rises: ' + json(out))
+    assert.deepEqual([out.task?.status, (await tb.task(id)).version], [status, version + 1], json(out))
     const [read, board] = [await tb.read(), await tb.board()]
     noReview(read.tasks.find((t) => t.id === id))
     noReview(board.tasks.find((t) => t.id === id))
@@ -294,7 +299,7 @@ row(world, 'TBS-ST-06', 'no review route', 'a POST to the withdrawn review route
 // owner saves were withdrawn with Edit (A 2); the owner's way out is Drop (owner.test.mjs TBO-EP-04).
 for (const to of [STATUS.todo, STATUS.blocked, STATUS.done, STATUS.dropped]) {
   const allowed = TABLE[STATUS.awaitingReview].includes(to)
-  row(world, 'TBS-ST-08', '→ ' + to, allowed ? 'Fishball moves an awaiting_review task to ' + to + ' in one revision' : 'Fishball\'s awaiting_review → ' + to + ' is refused STATUS_TRANSITION_NOT_ALLOWED (allowed [done, dropped]); nothing changes', async (tb) => {
+  row(world, 'TBS-ST-08', '→ ' + to, allowed ? '(updated, ST31) Fishball moves an awaiting_review task to ' + to + ' at once (the task\'s version rises once)' : 'Fishball\'s awaiting_review → ' + to + ' is refused STATUS_TRANSITION_NOT_ALLOWED (allowed [done, dropped]); nothing changes', async (tb) => {
     const id = await awaiting(tb, 'fishball ' + to)
     const before = (await tb.read()).revision
     if (!allowed) {
@@ -305,8 +310,11 @@ for (const to of [STATUS.todo, STATUS.blocked, STATUS.done, STATUS.dropped]) {
       assert.equal((await tb.task(id)).status, STATUS.awaitingReview)
       return
     }
+    const version = (await tb.task(id)).version
     const out = await tb.ok(TOOL.update, { id, status: to })
-    assert.deepEqual([out.revision, (await tb.task(id)).status], [before + 1, to])
+    // Updated, ST31: a close may write more than one revision (the lead); the task's version rises once.
+    assert.ok(out.revision > before, json(out))
+    assert.deepEqual([(await tb.task(id)).status, (await tb.task(id)).version], [to, version + 1])
   })
 }
 row(world, 'TBS-ST-08', '→ in_progress', 'Fishball\'s awaiting_review → in_progress is refused IN_PROGRESS_VIA_RUNNING_SESSION; nothing changes', async (tb) => {

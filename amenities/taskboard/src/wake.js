@@ -37,7 +37,7 @@ export const WAKE_TEXT = Object.freeze({
 const OUTCOME_TEXT = Object.freeze({
   released: 'stopped and released to the user',
   stopped: 'stopped, but it could not be released (it is no longer attached; it is still yours to manage)',
-  detached: 'detached only (it still serves another open task, or was attached while the drop ran)',
+  detached: 'detached only (it still serves another open task, or was attached while the task closed)',
   failed: 'could not be stopped or released, so it may still be running; detached',
 })
 const sessionLine = ({ binding, outcome }) => `session ${binding.sessionId} on ${binding.targetId}: ${OUTCOME_TEXT[outcome]}`
@@ -56,6 +56,20 @@ export const OWNER_TEXT = Object.freeze({
   reopenInstruction: (text) => `  The owner's instruction (their words, quoted): ${JSON.stringify(text)}`,
   reopenNotice: (entry, instruction) => [OWNER_TEXT.reopenHeading, entry, OWNER_TEXT.reopenInstruction(instruction), WAKE_TEXT.closing].join('\n'),
   reopenActivity: (instruction) => 'reopened by the owner: ' + instruction,
+})
+
+/**
+ * A close by Fishball (or the host's sweep) as Fishball reads it, only when there is something to
+ * tell: a session that could not be stopped or released, or an update refused after the sessions
+ * were handled (the task changed meanwhile). Never a wake.
+ */
+export const CLOSE_TEXT = Object.freeze({
+  notice: ({ before, task, results, overtaken }) => [
+    overtaken
+      ? `Task board: your change to task ${before.id} ${JSON.stringify(before.title)} was refused (the task changed meanwhile; it is ${task.status}), but its sessions were already handled for the close:`
+      : `Task board: task ${task.id} ${JSON.stringify(task.title)} is ${task.status}; its sessions were stopped, released and detached, except:`,
+    ...results.map((result) => '  · ' + sessionLine(result)),
+  ].join('\n'),
 })
 
 /** Whether this task should wake Fishball now (before any routine gate). */

@@ -8,7 +8,7 @@ import assert from 'node:assert/strict'
 import { sleep, until } from 'fishball-test-helpers/wait'
 import { BLOCKED_REASON, CLOSED_STATUSES, CODE, EXPIRY, FIXTURE, MS_PER_SECOND, OPEN_STATUSES, SESSION_STATE, STATUS, TABLE, TARGET, TOOL, WAIT, WAITING, WAKE_TEXT } from './system/constants.mjs'
 import { refused, row, setWorker } from './system/cases.mjs'
-import { answered, ask, blockedByWait, stateIs, taskAt, whenBlocked } from './system/waiting.mjs'
+import { answered, ask, blockedByWait, stateIs, taskAt, todoWith, waitingFrom, whenBlocked } from './system/waiting.mjs'
 import { json, sharedWorld } from './system/world.mjs'
 
 const world = sharedWorld('tb-status-table')
@@ -82,13 +82,19 @@ for (const from of ALL) {
 }
 
 // ================================================================= C: closed tasks are never moved by sessions (DT)
+// Updated, ST31: a closed task has no session (its close stopped, detached and released it), so these rows republish
+// the former session's listing as running / waiting (as a connector would if it were managed again) and check that
+// the closed task neither moves nor gets a lock.
+/** ST31: the closed task's former session `s` is listed again with `state` (it is no longer attached). */
+const relist = (tb, s, state) => (state === SESSION_STATE.running ? setWorker(tb, s, { running: true, pendingInteraction: false }) : ask(tb, s))
 for (const status of CLOSED_STATUSES) {
-  for (const [state, make] of SESSION_MOVES) {
-    row(world, 'TBT-DT-02', status + ' × ' + state, 'C: a ' + status + ' task whose attached session turns ' + state + ' is not moved: same status, version and activity after the host evaluated (also after a manager stop)', async (tb) => {
+  for (const [state] of SESSION_MOVES) {
+    row(world, 'TBT-DT-02', status + ' × ' + state, '(updated, ST31) C: a ' + status + ' task has no session after its close; its former session listed ' + state + ' again moves nothing: same status, version and activity after the host evaluated (also after a manager stop)', async (tb) => {
       const { id, s } = await taskAt(tb, status, status + ' ' + state)
       await tb.quiet()
       const before = await tb.task(id)
-      await make(tb, id, s)
+      assert.deepEqual(before.sessions, [], 'ST31: no session on a closed task: ' + json(before.sessions))
+      await relist(tb, s, state)
       await tb.quiet()
       await tb.ownerTurn()
       const after = await tb.task(id)
@@ -96,13 +102,15 @@ for (const status of CLOSED_STATUSES) {
       assert.ok(!blockedByWait(after), 'never blocked by the wait')
     })
     const to = TABLE[status][0]
-    row(world, 'TBT-DT-03', status + ' × ' + state, 'A: a closed task has no session lock: with its session ' + state + ' the view lists allowed [' + to + '] (no lock) and ' + status + ' → ' + to + ' by hand is allowed; the host leaves it ' + to, async (tb) => {
+    row(world, 'TBT-DT-03', status + ' × ' + state, '(updated, ST31) A: a closed task has no session lock: with its former session listed ' + state + ' the view lists allowed [' + to + '] (no lock) and ' + status + ' → ' + to + ' by hand is allowed (sessions []); the host leaves it ' + to, async (tb) => {
       const { id, s } = await taskAt(tb, status, 'closed manual ' + state)
-      await make(tb, id, s)
+      await relist(tb, s, state)
+      await tb.quiet()
       const view = (await tb.board()).tasks.find((t) => t.id === id)
       assert.deepEqual([view.allowed, view.lock], [[to], undefined], 'allowed / lock: ' + json([view.allowed, view.lock]))
       const out = await tb.tool(TOOL.update, { id, status: to })
       assert.equal(out?.ok, true, 'allowed by hand: ' + json(out))
+      assert.deepEqual(out.sessions, [], 'ST31: an already-closed task has no sessions to handle: ' + json(out.sessions))
       await tb.quiet()
       assert.equal((await tb.task(id)).status, to, 'not moved afterwards')
     })
@@ -111,7 +119,17 @@ for (const status of CLOSED_STATUSES) {
 
 // ================================================================= C: the host's moves of the open statuses (DT)
 // Waiting × every open status → blocked waiting_for_owner is TBW8-DT-01; running × every open status here.
-for (const status of OPEN_STATUSES) {
+// Updated, ST31: a todo task holds no binding, so todo × running is the attach of a running session (rule 3 with 1).
+row(world, 'TBT-DT-04', 'todo × running', '(updated, ST31) attaching a running session to a todo task: in_progress at once (from todo, to in_progress, state running); it stops: in_progress kept (no rewind)', async (tb) => {
+  const { id, s, attached } = await todoWith(tb, { running: true, pendingInteraction: false }, 'running')
+  assert.deepEqual([attached.from, attached.to, attached.sessionState], [STATUS.todo, STATUS.inProgress, SESSION_STATE.running], json(attached))
+  await tb.taskWhen(id, (x) => x.status === STATUS.inProgress && stateIs(s, SESSION_STATE.running)(x), 'in_progress, running')
+  await setWorker(tb, s, { running: false, pendingInteraction: false })
+  await tb.taskWhen(id, stateIs(s, SESSION_STATE.idle), 'stopped')
+  await tb.quiet()
+  assert.equal((await tb.task(id)).status, STATUS.inProgress, 'stopping never rewinds the status')
+})
+for (const status of OPEN_STATUSES.filter((s) => s !== STATUS.todo)) {
   row(world, 'TBT-DT-04', status + ' × running', 'C rule 1: an attached session that runs makes a ' + status + ' task in_progress' + (status === STATUS.inProgress ? ' (already; no change)' : ' (version up, "' + WAITING.transition(status, STATUS.inProgress) + '")') + '; it stops: in_progress kept (no rewind)', async (tb) => {
     const { id, s } = await taskAt(tb, status, 'running ' + status)
     await tb.quiet()
@@ -151,10 +169,8 @@ row(world, 'TBT-DT-05', 'waiting beats an expiry block', 'C rule 0: a task block
 
 // ================================================================= C: the wait's end returns every open origin to in_progress (ST)
 for (const status of [STATUS.todo, STATUS.awaitingReview]) {
-  row(world, 'TBT-ST-01', status, 'C: a ' + status + ' task blocked by its waiting session returns to in_progress when the wait ends (nothing running), blockedReason gone', async (tb) => {
-    const { id, s } = await taskAt(tb, status, 'wait end ' + status)
-    await ask(tb, s)
-    await whenBlocked(tb, id, s)
+  row(world, 'TBT-ST-01', status, (status === STATUS.todo ? '(updated, ST31: an already-waiting session attached to the todo task) ' : '') + 'C: a ' + status + ' task blocked by its waiting session returns to in_progress when the wait ends (nothing running), blockedReason gone', async (tb) => {
+    const { id, s } = await waitingFrom(tb, status, 'wait end ' + status)
     await answered(tb, s)
     const t = await tb.taskWhen(id, (x) => x.status === STATUS.inProgress, 'in_progress after the wait')
     assert.ok(!t.blockedReason, json(t.blockedReason))
@@ -194,10 +210,8 @@ for (const [status, after, line] of EXPIRY_ROWS) {
     assert.equal((await expiryNotices(tb, id, mark)).length, 1, 'one notice per period')
   })
 }
-row(world, 'TBT-ST-02', 'todo, expiry during a wait', 'D: a todo task blocked by its waiting session whose routine expires meanwhile: deferred (no notice); the wait ends → in_progress → blocked routine_expired in the same evaluation, one notice "' + EXPIRY.changed(STATUS.inProgress, STATUS.blocked) + '", no work wake', async (tb) => {
-  const { id, s } = await taskAt(tb, STATUS.todo, 'todo expiry wait')
-  await ask(tb, s)
-  await whenBlocked(tb, id, s)
+row(world, 'TBT-ST-02', 'todo, expiry during a wait', '(updated, ST31: an already-waiting session attached to the todo task) D: a todo task blocked by its waiting session whose routine expires meanwhile: deferred (no notice); the wait ends → in_progress → blocked routine_expired in the same evaluation, one notice "' + EXPIRY.changed(STATUS.inProgress, STATUS.blocked) + '", no work wake', async (tb) => {
+  const { id, s } = await waitingFrom(tb, STATUS.todo, 'todo expiry wait')
   const mark = await tb.noticeMark()
   await expire(tb, id)
   assert.ok(blockedByWait(await tb.task(id)), 'deferred while waiting')

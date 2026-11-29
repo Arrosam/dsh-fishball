@@ -20,18 +20,53 @@ export const ask = (tb, s, extra = {}) => setWorker(tb, s, { running: false, pen
 /** The wait ends: pendingInteraction false with the given running flag. */
 export const answered = (tb, s, running = false) => setWorker(tb, s, { running, pendingInteraction: false })
 
-/** A task at `status` with one idle attached session on target a (todo: attach, done, the owner's Reopen; others: attach, then by hand from in_progress); answers {id, s, bindingId}. */
+/**
+ * A task at `status` with one idle session on target a, attached for the open statuses but todo (attach, then by hand
+ * from in_progress). Updated, ST31: todo comes from done and the owner's Reopen, and closed tasks never keep a binding,
+ * so for todo, done and dropped the session `s` is listed but no longer attached (its close released it).
+ * Answers {id, s, bindingId}.
+ */
 export async function taskAt(tb, status, label = status) {
   const id = await tb.addOne(FIXTURE.title('wait ' + label))
   const s = await worker(tb, { pendingInteraction: false })
   const { bindingId } = await tb.attach(id, s, TARGET.a.targetId)
-  // 2026-11-30 table: todo is reached again only by the owner's Reopen, which keeps the binding.
   if (status === STATUS.todo) await backToTodo(tb, id)
   // Blocked by hand from in_progress (no manual todo → blocked since the 2026-11-30 table, later revision).
   if ([STATUS.blocked, STATUS.awaitingReview, STATUS.done, STATUS.dropped].includes(status)) await tb.ok(TOOL.update, { id, status })
   const t = await tb.task(id)
   assert.equal(t.status, status, 'precondition: the task is ' + status + ': ' + json(t))
   return { id, s, bindingId }
+}
+/**
+ * ST31: the only way a todo task gets a session is the attach, which starts it (rule 3): a todo task with a new
+ * session listed with `summary` (fishball-test-helpers worker options), attached. Answers {id, s, bindingId, attached}.
+ */
+export async function todoWith(tb, summary, label) {
+  const id = await tb.addOne(FIXTURE.title('todo ' + label))
+  const s = await worker(tb, summary)
+  const attached = await tb.attach(id, s, TARGET.a.targetId)
+  return { id, s, bindingId: attached.bindingId, attached }
+}
+/**
+ * A task that started at open `status`, now blocked (waiting_for_owner) by its one attached session `s` that waits.
+ * Updated, ST31: a todo task holds no binding (a reopened task has none, an attach starts the task), so "from todo" is
+ * an attach of an already-waiting session to a todo task (rule 3 then rule 0). Answers {id, s, bindingId, before}
+ * with the task as it was before the wait (todo: right after taskboard_add).
+ */
+export async function waitingFrom(tb, status, label = status) {
+  if (status === STATUS.todo) {
+    const id = await tb.addOne(FIXTURE.title('wait ' + label))
+    const before = await tb.task(id)
+    const s = await worker(tb, { pendingInteraction: true })
+    const { bindingId } = await tb.attach(id, s, TARGET.a.targetId)
+    await whenBlocked(tb, id, s)
+    return { id, s, bindingId, before }
+  }
+  const t = await taskAt(tb, status, label)
+  const before = await tb.task(t.id)
+  await ask(tb, t.s)
+  await whenBlocked(tb, t.id, t.s)
+  return { ...t, before }
 }
 /** Waits until the task is blocked by the wait and its session `s` reads waiting; answers the task. */
 export const whenBlocked = (tb, id, s, why = 'W1: the wait forces blocked (waiting_for_owner)') => tb.taskWhen(id, (t) => blockedByWait(t) && stateIs(s, SESSION_STATE.waiting)(t), why)

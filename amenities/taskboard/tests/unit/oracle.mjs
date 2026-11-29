@@ -3,7 +3,7 @@
  * 4-6 and the precedence paragraph, as the user decided on 2026-11-30) only; never from the implementation.
  */
 import assert from 'node:assert/strict'
-import { CODE, HINT, OPEN, SESSION_STATE, STATUS, TABLE, TASK_ID, sessionsOf, taskOf } from './constants.mjs'
+import { CLOSING, CODE, HINT, OPEN, SESSION_STATE, STATUS, TABLE, TASK_ID, sessionsOf, taskOf } from './constants.mjs'
 
 const has = (states, state) => states.includes(state)
 export const sorted = (list) => [...list].sort()
@@ -23,13 +23,20 @@ function lockCode(from, states) {
 /** The session state a lock code lists in its refusal's `sessions`. */
 const LOCKING_STATE = Object.freeze({ [CODE.waitingForOwner]: SESSION_STATE.waiting, [CODE.stillRunning]: SESSION_STATE.running })
 
-/** C §3.1: the statuses a manual change may pick now: the table's row, [] while locked. */
-export const expectedAllowed = (from, states) => (lockCode(from, states) ? [] : [...TABLE[from]])
+/** ST31: the row's closing targets (done / dropped the table lists for `from`). */
+const closingOf = (from) => TABLE[from].filter((s) => CLOSING.includes(s))
+/** C §3.1 (updated, ST31): the statuses a manual change may pick now: the table's row; while locked only its closing targets. */
+export const expectedAllowed = (from, states) => (lockCode(from, states) ? closingOf(from) : [...TABLE[from]])
 
-/** C §3.1: undefined when from → to is allowed or a no-op, else the refusal code. */
+/**
+ * C §3.1: undefined when from → to is allowed or a no-op, else the refusal code. Updated, ST31: a closing target the
+ * row lists is allowed whatever the sessions do (closing stops and detaches them); a closing target the row does not
+ * list (todo → done) keeps the usual precedence (the lock, then STATUS_TRANSITION_NOT_ALLOWED).
+ */
 export function expectedCode(from, to, states) {
   if (to === from) return undefined
   if (to === STATUS.inProgress) return from === STATUS.todo ? CODE.startViaAttach : CODE.inProgressViaRunning
+  if (closingOf(from).includes(to)) return undefined
   return lockCode(from, states) ?? (TABLE[from].includes(to) ? undefined : CODE.notAllowed)
 }
 

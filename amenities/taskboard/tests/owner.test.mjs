@@ -5,7 +5,7 @@ import assert from 'node:assert/strict'
 import { sleep, until } from 'fishball-test-helpers/wait'
 import { CODE, FAKE_CORE, FIXTURE, OWNER, ROUTE, ROUTINE, SESSION_STATE, STATUS, TARGET, TOOL, WAIT, WAKE_TEXT, codePoints } from './system/constants.mjs'
 import { row, sessionOf, setWorker, worker } from './system/cases.mjs'
-import { activityHas, assertDropNotice, assertStopThenRelease, backToTodo, bodyOf, closedTask, drop, dropAnswer, openTask, refusedRoute, reopen, reopenBodyOf, sessionOps, unchanged } from './system/owner.mjs'
+import { activityHas, assertDropNotice, assertStopThenRelease, bodyOf, closeAnswer, closedTask, drop, dropAnswer, openTask, refusedRoute, reopen, reopenBodyOf, sessionOps, unchanged } from './system/owner.mjs'
 import { failed, json, sharedWorld } from './system/world.mjs'
 
 const world = sharedWorld('tb-owner')
@@ -144,18 +144,14 @@ row(world, 'TBO-DT-01', 'target unreachable', 'the session\'s target is not conn
   await assertDropNotice(tb, t, mark, [t.s])
 })
 // E 2 "also actively attached to another task that is OPEN → only detached" (confirmed by the user, 2026-11-30).
-for (const otherStatus of [STATUS.inProgress, STATUS.blocked, STATUS.awaitingReview, STATUS.todo]) {
+// Updated, ST31: a todo task can no longer hold a binding (attaching starts it, a reopened task has none), so the
+// "shared with todo" column was removed.
+for (const otherStatus of [STATUS.inProgress, STATUS.blocked, STATUS.awaitingReview]) {
   row(world, 'TBO-DT-02', 'shared with ' + otherStatus, 'a session also attached to an open (' + otherStatus + ') task: outcome detached, no session_stop / session_release, the other task\'s binding, status and version untouched', async (tb) => {
     const t = await withSession(tb, 'drop shared')
     const other = await tb.addOne(FIXTURE.title('drop shared other'))
-    if (otherStatus !== STATUS.todo) {
-      await tb.attach(other, t.s, TARGET.a.targetId)
-      if (otherStatus !== STATUS.inProgress) await tb.ok(TOOL.update, { id: other, status: otherStatus })
-    } else {
-      // todo with an active binding (2026-11-30 table): attach, done, then the owner's Reopen, which keeps it.
-      await tb.attach(other, t.s, TARGET.a.targetId)
-      await backToTodo(tb, other)
-    }
+    await tb.attach(other, t.s, TARGET.a.targetId)
+    if (otherStatus !== STATUS.inProgress) await tb.ok(TOOL.update, { id: other, status: otherStatus })
     const before = await tb.task(other)
     assert.deepEqual([before.status, sessionOf(before, t.s)?.shared], [otherStatus, true], 'precondition: ' + json(before))
     const [mark, ops] = [await tb.noticeMark(), await tb.call('coreBridgeCount')]
@@ -169,12 +165,15 @@ for (const otherStatus of [STATUS.inProgress, STATUS.blocked, STATUS.awaitingRev
     await assertDropNotice(tb, t, mark, [t.s])
   })
 }
-row(world, 'TBO-DT-02', 'shared with a closed task only', 'a session also attached to a done task (and no other open task) is not shared: stop then release, outcome released', async (tb) => {
+// Updated, ST31: the other task's close (done by Fishball) only detached the session (it still served the open task),
+// so the dropped task is its only attachment left: stop then release.
+row(world, 'TBO-DT-02', 'shared with a closed task only', '(updated, ST31) a session that was also attached to a task Fishball set done (that close only detached it, outcome detached) is not shared any more: the drop stops then releases it, outcome released', async (tb) => {
   const t = await withSession(tb, 'drop closed share')
   const other = await tb.addOne(FIXTURE.title('drop closed share other'))
   await tb.attach(other, t.s, TARGET.a.targetId)
-  await tb.ok(TOOL.update, { id: other, status: STATUS.done })
-  assert.ok(sessionOf(await tb.task(other), t.s), 'precondition: the done task keeps its active binding')
+  const closed = closeAnswer(await tb.ok(TOOL.update, { id: other, status: STATUS.done }), other, STATUS.done)
+  assert.equal(closed.get(t.s)?.outcome, detached, 'precondition: shared with an open task → detached: ' + json([...closed.values()]))
+  assert.deepEqual((await tb.task(other)).sessions, [], 'precondition: the done task keeps no binding')
   const ops = await tb.call('coreBridgeCount')
   const outcomes = dropAnswer(await drop(tb, await bodyOf(tb, t.id)), t.id)
   assert.equal(outcomes.get(t.s)?.outcome, released, json([...outcomes.values()]))
@@ -320,23 +319,23 @@ for (const status of OPEN) {
     await unchanged(tb, before, id)
   })
 }
-// C (the user, 2026-11-30): running never moves a closed task, so a done task stays done; the owner's Reopen is
-// then refused SESSIONS_STILL_RUNNING (B). Changed from the old "forced to in_progress" reading.
-row(world, 'TBO-DT-11', 'done × running', 'a done task whose attached session starts running stays done (same version, no new activity); reopen then answers 409 SESSIONS_STILL_RUNNING; nothing changes', async (tb) => {
+// Updated, ST31: Fishball's done while the session runs stops, detaches and releases it; the closed task has no
+// session, so Reopen no longer refuses SESSIONS_STILL_RUNNING: it answers 200 todo with no binding.
+row(world, 'TBO-DT-11', 'done × running', '(updated, ST31) Fishball sets done while its attached session runs: allowed, the session stopped then released (outcome released), no session left; the owner\'s Reopen then answers 200 todo with no binding (never SESSIONS_STILL_RUNNING)', async (tb) => {
   const id = await tb.addOne(FIXTURE.title('reopen running'))
   const s = await worker(tb)
   await tb.attach(id, s, TARGET.a.targetId)
-  await tb.ok(TOOL.update, { id, status: STATUS.done })
-  const done = await tb.task(id)
   await setWorker(tb, s, { running: true })
   await tb.taskWhen(id, (t) => sessionOf(t, s)?.state === SESSION_STATE.running, 'the session runs')
-  await tb.quiet()
-  const held = await tb.task(id)
-  assert.deepEqual([held.status, held.version, held.activity?.length], [STATUS.done, done.version, done.activity?.length], 'running never moves a closed task: ' + json(held))
-  const before = await tb.read()
-  refusedRoute(await reopen(tb, await reopenBodyOf(tb, id)), ROUTE.status.conflict, CODE.stillRunning)
-  await unchanged(tb, before, id)
-  await setWorker(tb, s, { running: false })
+  const from = await tb.call('coreBridgeCount')
+  const closed = closeAnswer(await tb.tool(TOOL.update, { id, status: STATUS.done }), id, STATUS.done)
+  assert.equal(closed.get(s)?.outcome, released, json([...closed.values()]))
+  assertStopThenRelease(await sessionOps(tb, from, s), s)
+  assert.deepEqual((await tb.task(id)).sessions, [], 'no session on the done task')
+  const r = await reopen(tb, await reopenBodyOf(tb, id))
+  assert.equal(r.status, ROUTE.status.ok, 'not SESSIONS_STILL_RUNNING: ' + r.text)
+  const after = await tb.task(id)
+  assert.deepEqual([after.status, after.sessions], [STATUS.todo, []], json(after))
 })
 const longOf = (n, unit = 'x') => unit.repeat(n)
 const INVALID_INSTRUCTIONS = Object.freeze([
@@ -433,15 +432,17 @@ row(world, 'TBO-ST-11', 'open → dropped → todo', 'a todo task dropped by the
   assert.equal(wakes.length, 1, json(wakes.map((n) => n.text)))
   assertReopenWake(wakes[0].text, after, instruction)
 })
-row(world, 'TBO-EP-14', 'binding kept', 'reopening a done task that kept an idle binding attaches nothing new and keeps the binding (the lead, 2026-11-30): todo, the same one session', async (tb) => {
+// Updated, ST31 (C §3.1 Reopen: "status todo with no session attached"): the done task's close detached its idle
+// session (endReason closed), and the reopened task starts with no binding.
+row(world, 'TBO-EP-14', 'no binding', '(updated, ST31) reopening a done task whose idle session was attached before it closed: todo with no binding (the close ended it with endReason closed; nothing is re-attached)', async (tb) => {
   const id = await tb.addOne(FIXTURE.title('reopen bound'))
   const s = await worker(tb)
-  const { bindingId } = await tb.attach(id, s, TARGET.a.targetId)
+  await tb.attach(id, s, TARGET.a.targetId)
   await tb.ok(TOOL.update, { id, status: STATUS.done })
   const r = await reopen(tb, await reopenBodyOf(tb, id))
   assert.equal(r.status, ROUTE.status.ok, r.text)
   const after = await tb.task(id)
-  assert.deepEqual([after.status, after.sessions.map((x) => x.bindingId)], [STATUS.todo, [bindingId]], json(after))
+  assert.deepEqual([after.status, after.sessions], [STATUS.todo, []], json(after))
 })
 // F: the owner wake passes the routine's gates and counts as a wake of the task.
 for (const [label, gate, reason] of [['daily maximum 1 used', { maxWakesPerDay: ROUTINE.oneADay }, 'daily-limit'], ['1 h interval', { minIntervalSeconds: ROUTINE.hourSeconds }, 'min-interval']]) {
