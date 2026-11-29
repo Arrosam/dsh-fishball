@@ -1,0 +1,374 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; connect-src 'none'; base-uri 'none'; form-action 'none'">
+<title>Current Plugins › Fishball · Offline baseline</title>
+<!-- Source: Node rendered the registered plugins.tab from packages/dsh-instance/client.fishball.js
+     with client.status.js RestartAction, a ready/not-busy status fixture, and a populated child store.
+     React server snapshots read the store synchronously. No polling, effects, or open modals.
+     Header follows DSH 0.2.2-rc.3 PluginManagerPage.tsx (resting, external tab selected).
+     Control renderers, SVG symbols, and CSS modules come from that release's web assets;
+     colors and fonts from dsh-client-ui-theme. Outer DSH window and navigation omitted.
+     The child route excludes protected bundles; fishball-core is not an editable row.
+
+MIT License
+
+Copyright (c) 2026 DeepSeek
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+-->
+<style>
+/* DSH rc.3 theme tokens used in this view */
+:root {
+  --dsh-font-family-text-default: -apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC',
+    'Hiragino Sans GB', 'Microsoft YaHei', 'Helvetica Neue', Helvetica, Arial, sans-serif;
+  --dsw-font-family: var(--dsh-font-family-text-default);
+  --dsh-font-family-code-default: 'SF Mono', 'JetBrains Mono', 'Fira Code', Consolas,
+    'Liberation Mono', Menlo, Courier, 'PingFang SC', 'Microsoft YaHei';
+  --ds-font-family-code: var(--dsh-font-family-code-default);
+  --dsw-radius-sm: 8px;
+  --dsw-radius-md: 12px;
+  --dsw-radius-lg: 16px;
+  --dsw-radius-xl: 20px;
+}
+body {
+  --dsw-font-family: var(--dsh-font-family-text, var(--dsh-font-family-text-default)), var(--dsh-font-family-text-default);
+  --ds-font-family-code: var(--dsh-font-family-code, var(--dsh-font-family-code-default)), var(--dsh-font-family-code-default);
+}
+body {
+  --dsw-static-amber-500: rgb(245, 158, 11);
+  --dsw-static-deepseek-400: rgb(122, 170, 255);
+  --dsw-static-deepseek-500: rgb(65, 118, 230);
+  --dsw-static-green-500: rgb(34, 197, 94);
+  --dsw-static-neutral-bluish-00: rgb(255, 255, 255);
+  --dsw-static-neutral-bluish-1000: rgb(15, 17, 21);
+  --dsw-static-neutral-bluish-100: rgb(235, 238, 242);
+  --dsw-static-neutral-bluish-300: rgb(207, 211, 214);
+  --dsw-static-neutral-bluish-400: rgb(173, 178, 184);
+  --dsw-static-neutral-bluish-500: rgb(151, 157, 166);
+  --dsw-static-neutral-bluish-50: rgb(249, 250, 251);
+  --dsw-static-neutral-bluish-600: rgb(129, 133, 140);
+  --dsw-static-neutral-bluish-60: rgb(245, 246, 247);
+  --dsw-static-neutral-bluish-700: rgb(97, 102, 107);
+  --dsw-static-neutral-bluish-750: rgb(67, 69, 74);
+  --dsw-static-neutral-bluish-800: rgb(53, 54, 56);
+  --dsw-static-neutral-bluish-850: rgb(44, 44, 46);
+  --dsw-static-neutral-bluish-875: rgb(35, 35, 36);
+  --dsw-static-neutral-bluish-950: rgb(21, 21, 23);
+  --dsw-static-red-400: rgb(242, 90, 90);
+  --dsw-static-red-600: rgb(236, 19, 19);
+}
+body[data-ds-dark-theme] {
+  --dsw-static-amber-500: rgb(245, 158, 11);
+  --dsw-static-deepseek-400: rgb(122, 170, 255);
+  --dsw-static-deepseek-500: rgb(65, 118, 230);
+  --dsw-static-green-500: rgb(34, 197, 94);
+  --dsw-static-neutral-bluish-00: rgb(255, 255, 255);
+  --dsw-static-neutral-bluish-1000: rgb(15, 17, 21);
+  --dsw-static-neutral-bluish-100: rgb(235, 238, 242);
+  --dsw-static-neutral-bluish-300: rgb(207, 211, 214);
+  --dsw-static-neutral-bluish-400: rgb(173, 178, 184);
+  --dsw-static-neutral-bluish-500: rgb(151, 157, 166);
+  --dsw-static-neutral-bluish-50: rgb(249, 250, 251);
+  --dsw-static-neutral-bluish-600: rgb(129, 133, 140);
+  --dsw-static-neutral-bluish-60: rgb(249, 250, 251);
+  --dsw-static-neutral-bluish-700: rgb(97, 102, 107);
+  --dsw-static-neutral-bluish-750: rgb(67, 69, 74);
+  --dsw-static-neutral-bluish-800: rgb(53, 54, 56);
+  --dsw-static-neutral-bluish-850: rgb(44, 44, 46);
+  --dsw-static-neutral-bluish-875: rgb(35, 35, 36);
+  --dsw-static-neutral-bluish-950: rgb(21, 21, 23);
+  --dsw-static-red-400: rgb(242, 90, 90);
+  --dsw-static-red-600: rgb(236, 19, 19);
+}
+body {
+  --dsw-alias-bg-base: var(--dsw-static-neutral-bluish-00);
+  --dsw-alias-bg-layer-1: var(--dsw-static-neutral-bluish-00);
+  --dsw-alias-bg-layer-2: var(--dsw-static-neutral-bluish-00);
+  --dsw-alias-bg-layer-3: var(--dsw-static-neutral-bluish-00);
+  --dsw-alias-bg-module-platform: var(--dsw-static-neutral-bluish-60);
+  --dsw-alias-border-l3: rgba(0, 0, 0, 0.12);
+  --dsw-alias-border-l4: rgba(0, 0, 0, 0.16);
+  --dsw-alias-brand-primary: var(--dsw-static-neutral-bluish-1000);
+  --dsw-alias-button-ghost-active-border: var(--dsw-static-neutral-bluish-500);
+  --dsw-alias-button-ghost-active-fill: var(--dsw-static-neutral-bluish-100);
+  --dsw-alias-button-primary-fill: var(--dsw-alias-brand-primary);
+  --dsw-alias-button-primary-hover: var(--dsw-static-neutral-bluish-750);
+  --dsw-alias-button-tool-bar-fill: rgba(84, 85, 87, 0.5);
+  --dsw-alias-button-tool-bar-hover: rgba(84, 85, 87, 0.6);
+  --dsw-alias-interactive-bg-active: rgba(38, 49, 72, 0.1);
+  --dsw-alias-interactive-bg-hover-danger: rgba(236, 19, 19, 0.05);
+  --dsw-alias-interactive-bg-hover: rgba(38, 49, 72, 0.06);
+  --dsw-alias-label-caption: var(--dsw-static-neutral-bluish-400);
+  --dsw-alias-label-primary-foreground: var(--dsw-static-neutral-bluish-00);
+  --dsw-alias-label-primary: var(--dsw-static-neutral-bluish-1000);
+  --dsw-alias-label-secondary: var(--dsw-static-neutral-bluish-700);
+  --dsw-alias-label-tertiary: var(--dsw-static-neutral-bluish-600);
+  --dsw-alias-state-business-primary: var(--dsw-static-deepseek-500);
+  --dsw-alias-state-error-primary: var(--dsw-static-red-600);
+  --dsw-alias-state-success-primary: var(--dsw-static-green-500);
+  --dsw-alias-state-warn-primary: var(--dsw-static-amber-500);
+  --dsw-alias-switch-thumb: var(--dsw-static-neutral-bluish-00);
+}
+body[data-ds-dark-theme] {
+  --dsw-alias-bg-base: var(--dsw-static-neutral-bluish-950);
+  --dsw-alias-bg-layer-1: var(--dsw-static-neutral-bluish-875);
+  --dsw-alias-bg-layer-2: var(--dsw-static-neutral-bluish-850);
+  --dsw-alias-bg-layer-3: var(--dsw-static-neutral-bluish-800);
+  --dsw-alias-bg-module-platform: var(--dsw-static-neutral-bluish-800);
+  --dsw-alias-border-l3: rgba(255, 255, 255, 0.16);
+  --dsw-alias-border-l4: rgba(255, 255, 255, 0.2);
+  --dsw-alias-brand-primary: var(--dsw-static-neutral-bluish-50);
+  --dsw-alias-button-ghost-active-border: var(--dsw-static-neutral-bluish-600);
+  --dsw-alias-button-ghost-active-fill: var(--dsw-static-neutral-bluish-750);
+  --dsw-alias-button-primary-fill: var(--dsw-alias-brand-primary);
+  --dsw-alias-button-primary-hover: var(--dsw-static-neutral-bluish-100);
+  --dsw-alias-button-tool-bar-fill: rgba(84, 85, 87, 0.5);
+  --dsw-alias-button-tool-bar-hover: rgba(84, 85, 87, 0.6);
+  --dsw-alias-interactive-bg-active: rgba(255, 255, 255, 0.14);
+  --dsw-alias-interactive-bg-hover-danger: rgba(242, 90, 90, 0.15);
+  --dsw-alias-interactive-bg-hover: rgba(255, 255, 255, 0.08);
+  --dsw-alias-label-caption: var(--dsw-static-neutral-bluish-600);
+  --dsw-alias-label-primary-foreground: var(--dsw-static-neutral-bluish-1000);
+  --dsw-alias-label-primary: var(--dsw-static-neutral-bluish-50);
+  --dsw-alias-label-secondary: var(--dsw-static-neutral-bluish-300);
+  --dsw-alias-label-tertiary: var(--dsw-static-neutral-bluish-400);
+  --dsw-alias-state-business-primary: var(--dsw-static-deepseek-400);
+  --dsw-alias-state-error-primary: var(--dsw-static-red-400);
+  --dsw-alias-state-success-primary: var(--dsw-static-green-500);
+  --dsw-alias-state-warn-primary: var(--dsw-static-amber-500);
+  --dsw-alias-switch-thumb: var(--dsw-static-neutral-bluish-400);
+}
+body {
+  --dsw-font-markdown-code-font-family: var(--ds-font-family-code);
+  --dsw-font-xs-13: 13px/20px var(--dsw-font-family);
+}
+html,body{height:100%;margin:0}*,*::before,*::after{box-sizing:border-box}body{background:var(--dsw-alias-bg-base);color:var(--dsw-alias-label-primary);font-family:var(--dsw-font-family)}button{font-family:inherit}.baseline{border-top:.5px solid var(--dsw-alias-border-l3);padding-top:12px;color:var(--dsw-alias-label-secondary);font:var(--dsw-font-xs-13)}.sprite{position:absolute;width:0;height:0;overflow:hidden}
+/* DSH rc.3 UI primitives */
+._button_1ulci_2{box-sizing:border-box;display:inline-flex;align-items:center;justify-content:center;gap:4px;border:none;border-radius:var(--dsw-radius-md);cursor:pointer;font-size:14px;line-height:22px;color:var(--dsw-alias-label-primary);background:transparent;padding:0 14px}._button_1ulci_2:disabled{cursor:not-allowed;opacity:.4}._md_1ulci_23{height:36px}._sm_1ulci_28{height:28px;font-size:12px;line-height:18px;padding:0 10px;border-radius:var(--dsw-radius-sm)}._primary_1ulci_36{background:var(--dsw-alias-button-primary-fill);color:var(--dsw-alias-label-primary-foreground)}@media(hover:hover){._primary_1ulci_36:hover:not(:disabled){background:var(--dsw-alias-button-primary-hover)}._ghost_1ulci_46:hover:not(:disabled){background:var(--dsw-alias-interactive-bg-hover)}}._ghost_1ulci_46:active:not(:disabled){background:var(--dsw-alias-interactive-bg-active)}._outline_1ulci_56{border:.5px solid transparent;background:transparent;box-shadow:inset 0 0 0 var(--dsh-hairline-width, .5px) var(--dsh-button-outline-color, var(--dsw-alias-border-l3))}@media(hover:hover){._outline_1ulci_56:hover:not(:disabled){background:var(--dsw-alias-interactive-bg-hover)}}._toolbar_1ulci_68{background:var(--dsw-alias-button-tool-bar-fill)}@media(hover:hover){._toolbar_1ulci_68:hover:not(:disabled){background:var(--dsw-alias-button-tool-bar-hover)}}._icon_1ulci_78{display:inline-flex;width:16px;height:16px;align-items:center;justify-content:center}
+._pill_rs966_1{display:inline-flex;align-items:center;gap:4px;height:24px;padding:0 8px;border:none;border-radius:999px;corner-shape:round;font-size:12px;line-height:18px;color:var(--dsw-alias-label-secondary);background:var(--dsw-alias-bg-layer-2)}._interactive_rs966_16{cursor:pointer}@media(hover:hover){._interactive_rs966_16:hover{background:var(--dsw-alias-interactive-bg-hover)}}._active_rs966_26{color:var(--dsw-alias-label-primary);background:var(--dsw-alias-button-ghost-active-fill);box-shadow:inset 0 0 0 1px var(--dsw-alias-button-ghost-active-border)}
+._tabs_1lga9_1{--segmented-tabs-inset: 4px;position:relative;display:grid;padding:var(--segmented-tabs-inset);border-radius:var(--dsw-radius-lg);background:var(--dsw-alias-bg-module-platform)}._indicator_1lga9_11{position:absolute;inset:var(--segmented-tabs-inset) auto var(--segmented-tabs-inset) var(--segmented-tabs-inset);box-sizing:border-box;border:.5px solid var(--dsw-alias-border-l3);border-radius:var(--dsw-radius-md);background:var(--dsw-alias-bg-layer-3);transition:transform .18s ease;pointer-events:none}._tab_1lga9_1{position:relative;justify-content:center;height:34px;padding:0 12px;border-radius:var(--dsw-radius-md);font-size:14px;line-height:20px;background:transparent;color:var(--dsw-alias-label-secondary);transition:color .18s ease}._tab_1lga9_1[aria-selected=true]{background:transparent;color:var(--dsw-alias-label-primary)}@media(hover:hover){._tab_1lga9_1:hover{background:transparent;color:var(--dsw-alias-label-primary)}}._tab_1lga9_1[aria-selected=true]{font-weight:600}._tabs_1lga9_1[data-size=sm]{--segmented-tabs-inset: 2px;border-radius:calc(var(--dsw-radius-md) + var(--segmented-tabs-inset))}._tabs_1lga9_1[data-size=sm] ._tab_1lga9_1{height:30px}._tabs_1lga9_1[data-size=sm] ._tab_1lga9_1[aria-selected=true]{font-weight:500}._tab_1lga9_1:focus-visible{outline:none;text-decoration:underline;text-decoration-thickness:1px;text-underline-offset:4px}@media(prefers-reduced-motion:reduce){._indicator_1lga9_11,._tab_1lga9_1{transition:none}}
+._tag_brmue_4{display:inline-flex;align-items:center;border-radius:999px;corner-shape:round;padding:1px 8px;font-size:11px;line-height:17px;font-weight:500;white-space:nowrap}._tag_brmue_4[data-tone=outline]{border:.5px solid var(--dsw-alias-border-l4);color:var(--dsw-alias-label-tertiary)}._tag_brmue_4[data-tone=solid]{background:var(--dsw-alias-label-primary);color:var(--dsw-alias-bg-layer-3)}._tag_brmue_4[data-tone=neutral]{background:var(--dsw-alias-bg-module-platform);color:var(--dsw-alias-label-secondary)}._tag_brmue_4[data-tone=quiet]{color:var(--dsw-alias-label-tertiary)}._tag_brmue_4[data-tone=success]{background:color-mix(in srgb,var(--dsw-alias-state-success-primary) 10%,transparent);color:var(--dsw-alias-state-success-primary)}._tag_brmue_4[data-tone=info]{background:color-mix(in srgb,var(--dsw-alias-state-business-primary) 10%,transparent);color:var(--dsw-alias-state-business-primary)}._tag_brmue_4[data-tone=warning]{background:color-mix(in srgb,var(--dsw-alias-state-warn-primary) 12%,transparent);color:var(--dsw-alias-state-warn-primary)}._tag_brmue_4[data-tone=danger]{background:color-mix(in srgb,var(--dsw-alias-state-error-primary) 10%,transparent);color:var(--dsw-alias-state-error-primary)}
+._switch_1ik0f_5{box-sizing:border-box;position:relative;flex:0 0 auto;width:36px;height:20px;padding:2px;border:0;border-radius:999px;corner-shape:round;background:var(--dsw-alias-border-l3);cursor:pointer}._switch_1ik0f_5[aria-checked=true]{background:var(--dsw-alias-brand-primary)}._switch_1ik0f_5:disabled{cursor:default;opacity:.5}._switch_1ik0f_5:focus-visible{outline:var(--dsw-focus-ring-width) solid var(--dsw-focus-ring-color, var(--dsw-alias-state-business-primary));outline-offset:2px}._thumb_1ik0f_33{display:block;width:16px;height:16px;border-radius:50%;corner-shape:round;background:var(--dsw-alias-label-primary-foreground);transition:transform .12s ease}._switch_1ik0f_5[aria-checked=false] ._thumb_1ik0f_33{background:var(--dsw-alias-switch-thumb)}._switch_1ik0f_5[aria-checked=true] ._thumb_1ik0f_33{transform:translate(16px)}
+/* Resting Plugins page header and panel from PluginManagerPage.module.css */
+.page {
+  --plugin-page-inset: clamp(24px, 4vw, 48px);
+
+  --plugin-page-top-inset: 28px;
+  --bundle-progress-size: 14px;
+  --bundle-toggle-gap: 8px;
+
+  --card-head-inset: 8px;
+  --card-icon-size: 48px;
+  --card-head-gap: 14px;
+
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  box-sizing: border-box;
+  height: 100%;
+
+  padding: 0 var(--plugin-page-inset);
+  color: var(--dsw-alias-label-primary);
+}
+
+@media (max-width: 767px) {
+  .page {
+    --plugin-page-inset: 20px;
+  }
+}
+
+.page > * {
+  flex: none;
+  width: 100%;
+  max-width: 960px;
+}
+
+.pageBody > .pageBar {
+  container: plugin-page-bar / inline-size;
+  align-self: flex-start;
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  width: calc(100% + 2 * var(--plugin-page-inset) + var(--plugin-page-scrollbar-width, 0px));
+  max-width: none;
+  margin-inline: calc(-1 * var(--plugin-page-inset));
+  box-sizing: border-box;
+  padding-inline: var(--plugin-page-inset);
+}
+
+.pageBar > .pageHead {
+  align-self: center;
+  width: 100%;
+  max-width: 960px;
+}
+
+.page > .pageBody {
+  flex: 1;
+  min-height: 0;
+  width: calc(100% + 2 * var(--plugin-page-inset));
+  max-width: none;
+  margin-inline: calc(-1 * var(--plugin-page-inset));
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 32px;
+  box-sizing: border-box;
+  padding: 0 var(--plugin-page-inset) 48px;
+  overflow-x: hidden;
+  overflow-y: auto;
+  position: relative;
+  scroll-padding-top: var(--plugin-header-scroll-padding, 0px);
+}
+
+.page > :not(.pageBody) + .pageBody {
+  padding-top: 32px;
+}
+
+.pageBody > * {
+  flex: none;
+  width: 100%;
+  max-width: 960px;
+}
+
+.pageHead {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 16px;
+  box-sizing: border-box;
+
+  padding-top: var(--plugin-page-top-inset);
+}
+.pageHeading {
+  min-width: 0;
+  max-width: 100%;
+  order: 1;
+}
+
+.pageTitle {
+  margin: 0;
+  font-size: 20px;
+  font-weight: 500;
+  line-height: 28px;
+}
+
+.pageIntro {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  margin: 4px 0 0;
+  font-size: 13px;
+  line-height: 20px;
+  color: var(--dsw-alias-label-secondary);
+}
+
+.infoButton {
+  flex: none;
+  width: 20px;
+  height: 20px;
+  padding: 0;
+  color: var(--dsw-alias-label-caption);
+}
+.pageTabs {
+  display: flex;
+  order: 3;
+  flex: 1 1 100%;
+}
+.pageTabList {
+  width: fit-content;
+  min-width: 240px;
+}
+
+@container plugin-page-bar (width < 600px) {
+  .pageBarWithTabs .pageHead {
+    align-items: center;
+  }
+
+  .pageBarWithTabs .pageHeading {
+    flex-basis: 100%;
+  }
+
+  .pageBarWithTabs .pageTabs {
+    order: 2;
+    flex: 0 0 auto;
+  }
+}
+@container plugin-page-bar (width < 372px) {
+  .pageTabList {
+    min-width: 0;
+  }
+}
+.tabPanel {
+  display: flex;
+  flex-direction: column;
+  gap: 24px;
+}
+/* Rules emitted by fishballPlugin.apply */
+.fb-instance-fb-tab{display:flex;flex-direction:column;gap:24px;min-width:0;color:var(--dsw-alias-label-primary);font:var(--dsw-font-xs-13);line-height:1.5}
+.fb-instance-fb-head{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:12px 16px}
+.fb-instance-fb-intro{margin:0;flex:1 1 280px;min-width:0;color:var(--dsw-alias-label-secondary);font-size:13px;line-height:20px}
+.fb-instance-fb-toolbar{display:flex;align-items:center;flex-wrap:wrap;gap:8px;flex:none}
+.fb-instance-fb-group{display:flex;flex-direction:column;gap:8px}
+.fb-instance-fb-group-head{display:flex;align-items:center;gap:8px}
+.fb-instance-fb-group-title{flex:1;margin:0;font-size:14px;font-weight:500;line-height:22px;color:var(--dsw-alias-label-primary)}
+.fb-instance-fb-cards{display:flex;flex-direction:column;gap:2px;margin:0;padding:0;list-style:none}
+.fb-instance-fb-card{border-radius:var(--dsw-radius-xl,12px);min-width:0;margin:0 -8px;transition:background .15s}@media (hover:hover){.fb-instance-fb-card:hover{background:var(--dsw-alias-interactive-bg-hover,var(--dsw-alias-bg-module-platform))}}
+.fb-instance-fb-card-head{display:flex;align-items:center;gap:14px;padding:8px}
+.fb-instance-fb-card-icon{width:48px;height:48px;border:.5px solid var(--dsw-alias-border-l3);border-radius:var(--dsw-radius-lg,10px);color:var(--dsw-alias-label-secondary);background:var(--dsw-alias-bg-base);flex:none;display:inline-flex;align-items:center;justify-content:center}
+.fb-instance-fb-card-main{display:flex;flex-direction:column;flex:1;gap:4px;min-width:0}
+.fb-instance-fb-title-row{display:flex;flex-wrap:wrap;align-items:center;gap:8px;min-width:0}
+.fb-instance-fb-card-title{font-size:14px;font-weight:500;line-height:20px;color:var(--dsw-alias-label-primary);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.fb-instance-fb-card-desc{margin:0;color:var(--dsw-alias-label-tertiary);font-size:13px;line-height:18px;display:-webkit-box;-webkit-line-clamp:1;-webkit-box-orient:vertical;overflow:hidden}
+.fb-instance-fb-card-end{position:relative;z-index:1;flex:none;display:inline-flex;align-items:center;gap:8px}
+.fb-instance-fb-bundle-toggle{display:inline-flex;align-items:center;gap:8px}
+.fb-instance-fb-delete-btn{width:28px;height:28px;border:0;border-radius:var(--dsw-radius-sm,6px);background:transparent;color:var(--dsw-alias-state-error-primary);cursor:pointer;display:inline-flex;align-items:center;justify-content:center;padding:0;transition:background .15s}@media (hover:hover){.fb-instance-fb-delete-btn:hover:not(:disabled){background:var(--dsw-alias-interactive-bg-hover-danger,color-mix(in srgb, var(--dsw-alias-state-error-primary) 10%, transparent))}}
+.fb-instance-fb-delete-btn:disabled{opacity:.5;cursor:default}
+.fb-instance-fb-delete-btn:focus-visible{outline:var(--dsw-focus-ring-width,2px) solid var(--dsw-focus-ring-color,var(--dsw-alias-state-business-primary));outline-offset:1px}
+.fb-instance-fb-card-note{margin-block:0 8px;margin-inline-start:70px;font-size:12px;line-height:1.5}
+.fb-instance-fb-card-note-error{color:var(--dsw-alias-state-error-primary)}
+.fb-instance-fb-empty{margin:0;color:var(--dsw-alias-label-tertiary);font-size:13px;line-height:20px}
+.fb-instance-fb-main{flex:1;min-width:0;display:grid;gap:2px}
+.fb-instance-fb-name{font-family:var(--dsw-font-markdown-code-font-family);overflow-wrap:anywhere}
+.fb-instance-fb-log{margin:0;max-height:240px;overflow:auto;padding:8px;border-radius:var(--dsw-radius-sm);background:var(--dsw-alias-bg-layer-1);font-family:var(--dsw-font-markdown-code-font-family);font-size:12px;white-space:pre-wrap;overflow-wrap:anywhere}
+.fb-instance-fb-dialog{display:grid;gap:12px;font:var(--dsw-font-xs-13);line-height:1.5}
+.fb-instance-fb-error{margin:0;color:var(--dsw-alias-state-error-primary);font-size:12px}
+</style></head><body>
+<script>document.body.toggleAttribute('data-ds-dark-theme',new URLSearchParams(location.search).get('theme')==='dark');</script>
+<svg class="sprite" aria-hidden="true" xmlns="http://www.w3.org/2000/svg"><defs>
+<symbol id="dsw-icon-info-outline-regular" viewBox="0 0 14 14" fill="none" stroke-width="1"><path d="M12.5757 7.00012C12.5757 3.92085 10.0794 1.42463 7.00012 1.42456C3.9208 1.42456 1.42456 3.9208 1.42456 7.00012C1.42463 10.0794 3.92085 12.5757 7.00012 12.5757C10.0793 12.5756 12.5756 10.0793 12.5757 7.00012ZM13.8002 7.00012C13.8001 10.7559 10.7559 13.8001 7.00012 13.8002C3.2443 13.8002 0.199291 10.7559 0.199219 7.00012C0.199219 3.24426 3.24426 0.199219 7.00012 0.199219C10.7559 0.199291 13.8002 3.2443 13.8002 7.00012Z" fill="currentColor"></path><path d="M7.6127 3.18921V4.55986H6.38735V3.18921H7.6127Z" fill="currentColor"></path><path d="M7.6127 5.68921V10.8109H6.38735V5.68921H7.6127Z" fill="currentColor"></path></symbol>
+<symbol id="dsw-icon-plugin-pinwheel-outline-regular" viewBox="0 0 16 16" fill="none" stroke-width="1"><path d="M7.84457 5.06199C11.6605 4.93876 14.7962 6.14848 14.8484 7.76397C14.8875 8.97461 13.1838 10.0696 10.7215 10.5942" stroke="currentColor"></path><path d="M5.12742 8.07731C5.00419 4.26138 6.21391 1.12568 7.8294 1.07351C9.04004 1.03441 10.135 2.73808 10.6596 5.20037" stroke="currentColor"></path><path d="M8.02457 10.6802C4.20865 10.8034 1.07294 9.5937 1.02077 7.97821C0.981678 6.76758 2.68535 5.67262 5.14763 5.14798" stroke="currentColor"></path><path d="M10.7476 7.89535C10.8708 11.7113 9.66109 14.847 8.0456 14.8991C6.83496 14.9382 5.74 13.2346 5.21536 10.7723" stroke="currentColor"></path></symbol>
+<symbol id="dsw-icon-plus-outline-regular" viewBox="0 0 16 16" fill="none" stroke-width="1"><path d="M8 2V14" stroke="currentColor"></path><path d="M2 8H14" stroke="currentColor"></path></symbol>
+<symbol id="dsw-icon-trash-outline-regular" viewBox="0 0 16 16" fill="none" stroke-width="1"><path d="M1.28149 3.88831H14.7187" stroke="currentColor"></path><path d="M5.41602 3.88833V2.47962C5.41602 2.29282 5.52492 2.11366 5.71876 1.98157C5.9126 1.84948 6.17551 1.77527 6.44964 1.77527H9.55053C9.82466 1.77527 10.0876 1.84948 10.2814 1.98157C10.4753 2.11366 10.5842 2.29282 10.5842 2.47962V3.88833" stroke="currentColor"></path><path d="M2.57349 3.88831L3.19366 13.2943C3.21937 13.5502 3.33952 13.7872 3.53065 13.9593C3.72178 14.1313 3.97016 14.2259 4.22729 14.2246H11.7728C12.0299 14.2259 12.2783 14.1313 12.4694 13.9593C12.6605 13.7872 12.7807 13.5502 12.8064 13.2943L13.4266 3.88831" stroke="currentColor"></path><path d="M6.44946 6.98926V11.1238" stroke="currentColor"></path><path d="M9.55054 6.98926V11.1238" stroke="currentColor"></path></symbol>
+</defs></svg>
+<main class="page"><div class="pageBody">
+<div class="pageBar pageBarWithTabs"><header class="pageHead">
+<div class="pageHeading"><h1 class="pageTitle">Plugins</h1><div class="pageIntro"><span>Install, enable, and configure plugins</span><button type="button" class="_button_1ulci_2 _ghost_1ulci_46 _sm_1ulci_28 infoButton" aria-label="About plugins"><svg width="11" height="11" data-icon="dsw-icon-info-outline-regular" aria-hidden="true"><use href="#dsw-icon-info-outline-regular"></use></svg></button></div></div>
+<div class="pageTabs"><div role="tablist" data-size="sm" aria-label="Plugin views" class="_tabs_1lga9_1 pageTabList" style="grid-template-columns:repeat(2, minmax(0, 1fr))"><span class="_indicator_1lga9_11" aria-hidden="true" style="width:calc((100% - 2 * var(--segmented-tabs-inset)) / 2);transform:translateX(100%)"></span><button type="button" class="_pill_rs966_1 _interactive_rs966_16 _tab_1lga9_1" id="installed" role="tab" aria-selected="false" tabindex="-1">Installed</button><button type="button" class="_pill_rs966_1 _interactive_rs966_16 _tab_1lga9_1" id="fishball" role="tab" aria-selected="true" aria-controls="fishball-panel" tabindex="0">Fishball</button></div></div>
+</header></div>
+<div class="tabPanel" role="tabpanel" id="fishball-panel" aria-labelledby="fishball">
+<div class="fb-instance-fb-tab" data-fishball-tab="true"><div class="fb-instance-fb-head"><p class="fb-instance-fb-intro">Plugins for the embedded Fishball. They are installed by this DSH into Fishball&#x27;s own profile; Fishball restarts after each change.</p><div class="fb-instance-fb-toolbar"><button type="button" class="_button_1ulci_2 _outline_1ulci_56 _sm_1ulci_28" aria-busy="false" data-fishball-instance-restart="true">Restart</button><button type="button" class="_button_1ulci_2 _primary_1ulci_36 _sm_1ulci_28" data-fishball-install-open="true"><span class="_icon_1ulci_78"><svg width="14" height="14" data-icon="dsw-icon-plus-outline-regular" aria-hidden="true"><use href="#dsw-icon-plus-outline-regular"></use></svg></span>Install for Fishball</button></div></div><section class="fb-instance-fb-group"><div class="fb-instance-fb-group-head"><h3 class="fb-instance-fb-group-title">Installed in Fishball</h3></div><ul class="fb-instance-fb-cards">
+<li class="fb-instance-fb-card" data-fishball-plugin="@marshlight/field-journal"><div class="fb-instance-fb-card-head"><span class="fb-instance-fb-card-icon" aria-hidden="true"><svg width="22" height="22" data-icon="dsw-icon-plugin-pinwheel-outline-regular" aria-hidden="true"><use href="#dsw-icon-plugin-pinwheel-outline-regular"></use></svg></span><div class="fb-instance-fb-card-main"><div class="fb-instance-fb-title-row"><span class="fb-instance-fb-card-title">@marshlight/field-journal</span><span class="_tag_brmue_4" data-tone="neutral">1.4.0</span></div><p class="fb-instance-fb-card-desc">Field Journal · Keep a searchable journal of field observations.</p></div><div class="fb-instance-fb-card-end"><span class="fb-instance-fb-bundle-toggle" data-fishball-toggle-wrap="@marshlight/field-journal"><button type="button" role="switch" aria-checked="true" aria-label="Enable @marshlight/field-journal in Fishball" class="_switch_1ik0f_5"><span class="_thumb_1ik0f_33"></span></button></span><button type="button" class="fb-instance-fb-delete-btn" aria-busy="false" aria-label="Uninstall" title="Uninstall" data-fishball-uninstall="@marshlight/field-journal"><svg width="16" height="16" data-icon="dsw-icon-trash-outline-regular" aria-hidden="true"><use href="#dsw-icon-trash-outline-regular"></use></svg></button></div></div></li>
+<li class="fb-instance-fb-card" data-fishball-plugin="@emberdesk/color-notes"><div class="fb-instance-fb-card-head"><span class="fb-instance-fb-card-icon" aria-hidden="true"><svg width="22" height="22" data-icon="dsw-icon-plugin-pinwheel-outline-regular" aria-hidden="true"><use href="#dsw-icon-plugin-pinwheel-outline-regular"></use></svg></span><div class="fb-instance-fb-card-main"><div class="fb-instance-fb-title-row"><span class="fb-instance-fb-card-title">@emberdesk/color-notes</span><span class="_tag_brmue_4" data-tone="neutral">2.2.1</span></div><p class="fb-instance-fb-card-desc">Color Notes · Save palette notes alongside your work.</p></div><div class="fb-instance-fb-card-end"><span class="fb-instance-fb-bundle-toggle" data-fishball-toggle-wrap="@emberdesk/color-notes"><button type="button" role="switch" aria-checked="true" aria-label="Enable @emberdesk/color-notes in Fishball" class="_switch_1ik0f_5"><span class="_thumb_1ik0f_33"></span></button></span><button type="button" class="fb-instance-fb-delete-btn" aria-busy="false" aria-label="Uninstall" title="Uninstall" data-fishball-uninstall="@emberdesk/color-notes"><svg width="16" height="16" data-icon="dsw-icon-trash-outline-regular" aria-hidden="true"><use href="#dsw-icon-trash-outline-regular"></use></svg></button></div></div></li>
+<li class="fb-instance-fb-card" data-fishball-plugin="@waypost/pocket-atlas"><div class="fb-instance-fb-card-head"><span class="fb-instance-fb-card-icon" aria-hidden="true"><svg width="22" height="22" data-icon="dsw-icon-plugin-pinwheel-outline-regular" aria-hidden="true"><use href="#dsw-icon-plugin-pinwheel-outline-regular"></use></svg></span><div class="fb-instance-fb-card-main"><div class="fb-instance-fb-title-row"><span class="fb-instance-fb-card-title">@waypost/pocket-atlas</span><span class="_tag_brmue_4" data-tone="neutral">0.9.2</span></div><p class="fb-instance-fb-card-desc">Pocket Atlas · Browse a compact reference atlas.</p></div><div class="fb-instance-fb-card-end"><span class="fb-instance-fb-bundle-toggle" data-fishball-toggle-wrap="@waypost/pocket-atlas"><button type="button" role="switch" aria-checked="false" aria-label="Enable @waypost/pocket-atlas in Fishball" class="_switch_1ik0f_5"><span class="_thumb_1ik0f_33"></span></button></span><button type="button" class="fb-instance-fb-delete-btn" aria-busy="false" aria-label="Uninstall" title="Uninstall" data-fishball-uninstall="@waypost/pocket-atlas"><svg width="16" height="16" data-icon="dsw-icon-trash-outline-regular" aria-hidden="true"><use href="#dsw-icon-trash-outline-regular"></use></svg></button></div></div></li>
+<li class="fb-instance-fb-card" data-fishball-plugin="workshop-labels"><div class="fb-instance-fb-card-head"><span class="fb-instance-fb-card-icon" aria-hidden="true"><svg width="22" height="22" data-icon="dsw-icon-plugin-pinwheel-outline-regular" aria-hidden="true"><use href="#dsw-icon-plugin-pinwheel-outline-regular"></use></svg></span><div class="fb-instance-fb-card-main"><div class="fb-instance-fb-title-row"><span class="fb-instance-fb-card-title">workshop-labels</span><span class="_tag_brmue_4" data-tone="neutral">0.7.3</span></div><p class="fb-instance-fb-card-desc">Workshop Labels · Organize projects with custom labels.</p></div><div class="fb-instance-fb-card-end"><span class="fb-instance-fb-bundle-toggle" data-fishball-toggle-wrap="workshop-labels"><button type="button" role="switch" aria-checked="false" aria-label="Enable workshop-labels in Fishball" class="_switch_1ik0f_5"><span class="_thumb_1ik0f_33"></span></button></span><button type="button" class="fb-instance-fb-delete-btn" aria-busy="false" aria-label="Uninstall" title="Uninstall" data-fishball-uninstall="workshop-labels"><svg width="16" height="16" data-icon="dsw-icon-trash-outline-regular" aria-hidden="true"><use href="#dsw-icon-trash-outline-regular"></use></svg></button></div></div></li></ul></section></div>
+</div>
+<footer class="baseline"><strong>Source-rendered baseline · Not live.</strong> Current Fishball tab in DSH 0.2.2-rc.3, shown with fixture packages. Controls are static.</footer>
+</div></main></body></html>

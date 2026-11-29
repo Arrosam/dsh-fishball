@@ -1,6 +1,6 @@
 <!doctype html>
 <html lang="en"><head>
-<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; connect-src 'none'; base-uri 'none'; form-action 'none'"><title>Fishball · Plugin updates</title>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; connect-src 'none'; base-uri 'none'; form-action 'none'"><title>Fishball · Plugin manager</title>
 <style>
 :root{color-scheme:light;--bg:#fcfcfd;--surface:#fff;--soft:#f5f5f7;--ink:#202125;--muted:#62656e;--line:#dedfe4;--rule:#ebecf0;--brand:#345bcc;--brand-bg:#eef2ff;--brand-line:#d4ddf8;--primary:#263c88;--on-primary:#fff;--good:#216b4d;--good-bg:#eaf6ef;--warn:#8a5018;--warn-bg:#fdf3e3;--bad:#a33740;--bad-bg:#fff0f1;--mono:ui-monospace,'SF Mono',Menlo,Consolas,monospace;--radius:12px}
 html[data-theme=dark]{color-scheme:dark;--bg:#18191c;--surface:#202126;--soft:#292b31;--ink:#f1f2f5;--muted:#b0b2bd;--line:#3c3e46;--rule:#32343c;--brand:#b2c3ff;--brand-bg:#252e48;--brand-line:#414c6c;--primary:#b6c7ff;--on-primary:#172443;--good:#9edbb6;--good-bg:#24362e;--warn:#f3c48e;--warn-bg:#3e3023;--bad:#ffadb5;--bad-bg:#40272c}
@@ -76,7 +76,7 @@ h3{font-size:14px}
 .local-row>div:nth-child(2){flex:1}
 .local-row p{margin:1px 0 0;font-size:12px}
 .local-row .badge{margin-left:6px}
-.entry-row{padding:16px}
+.entry-row{padding:14px 16px}.entry .entry-status{margin:0}.entry-row>strong+.tools,.entry-row>strong+.entry-status,.entry-row .catalog+.tools{margin-top:8px}.entry .tools{flex-wrap:wrap}.entry .entry-row>p:last-child{margin-bottom:0}
 .entry-row>strong{font-size:14px}
 .entry-row p{margin:4px 0 10px}
 .review{justify-content:space-between;border-top:1px solid var(--line);margin:24px 0 20px;padding-top:12px;color:var(--muted);font-size:11px}
@@ -123,6 +123,18 @@ h3{font-size:14px}
 .tile+.copy{min-width:0}
 }
 
+/* Same settings frame and palette as the original proposal. The extra controls wrap
+   rather than forcing the child inventory into a horizontally scrolling table. */
+.manager-tools,.manage,.form-actions{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.manager-tools{justify-content:space-between;margin:20px 0 0}.manager-tools small{font-weight:500}
+.grid{grid-template-columns:minmax(175px,1.8fr) minmax(70px,.65fr) minmax(84px,.7fr) minmax(105px,.95fr) minmax(150px,1.2fr)}
+.manage{justify-content:flex-end;gap:6px}.manage button{margin:0}.manage .trash{min-width:30px;padding:4px}.trash:hover:not(:disabled){color:var(--bad)}
+.switch{min-height:0;width:32px;height:19px;padding:2px;border-radius:12px;background:var(--muted);border:0;justify-content:flex-start}.switch:before{content:'';width:15px;height:15px;border-radius:50%;background:#fff}.switch[aria-checked=true]{background:var(--primary);justify-content:flex-end}.switch:hover:not(:disabled){background:var(--muted)}.switch[aria-checked=true]:hover:not(:disabled){background:var(--primary)}
+.panel .tools{flex-wrap:wrap}.panel-copy,.local-row>div:nth-child(2){min-width:0}.panel h3,.name,.local-row strong{overflow-wrap:anywhere}.name strong{display:block}.local-row .badge{margin-left:0}
+.workflow{margin-top:16px}.workflow .card{padding:18px}.workflow h2{font-size:17px}.workflow p{color:var(--muted);font-size:13px;margin:4px 0 12px}.field{display:grid;gap:4px;color:var(--ink);font-size:12px;font-weight:600;min-width:0}.fields{display:grid;grid-template-columns:minmax(125px,.6fr) minmax(170px,1.8fr) auto;gap:10px;align-items:end}.field input,.field select,.version-choice{color:var(--ink);background:var(--surface);border:1px solid var(--line);border-radius:7px;padding:7px 9px;font:inherit;font-size:13px;line-height:1.4;min-width:0;width:100%;height:34px}.field input:focus-visible{outline:2px solid var(--brand)}
+.catalog{display:grid;gap:6px;margin-top:10px}.choice{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:9px 12px;background:var(--soft);border-radius:7px}.choice strong{font-size:13px}.choice small{display:block;overflow-wrap:anywhere}.choice select{width:auto}.form-actions{justify-content:flex-end;margin-top:12px}.workflow .error{color:var(--bad)}.danger{color:var(--bad)}.sr-only{position:absolute;clip-path:inset(50%);width:1px;height:1px;overflow:hidden}.review{justify-content:flex-start}.localName{display:flex;align-items:center;gap:6px;flex-wrap:wrap}
+@media(max-width:800px){.grid{grid-template-columns:minmax(125px,1.6fr) 62px 84px minmax(87px,1fr) 146px;gap:5px}.row .name{gap:6px}.row .tile{width:26px;height:26px}.wrap{width:calc(100% - 32px)}}
+@media(max-width:690px){.labels{display:none}.grid.row{grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:8px;padding:12px}.grid.row .name{grid-row:1;grid-column:1/3}.grid.row .version{grid-row:2}.grid.row .result{grid-row:3;grid-column:1}.grid.row .manage{grid-row:3;grid-column:2;justify-self:end}.mobile-label{display:block;font:10px/1.4 system-ui;color:var(--muted)}.panel{flex-wrap:wrap}.panel .tools{flex-basis:100%}.fields{grid-template-columns:1fr}.local-row{flex-wrap:wrap}.choice{flex-wrap:wrap}.local-row .manage{margin-left:auto}.head p{grid-column:auto}}
 </style></head><body>
 <header class="shell">
 <div class="wrap">
@@ -162,21 +174,12 @@ h3{font-size:14px}
 <button id="nav">
 </button>
 </div>
-<div id="content" aria-live="polite">
+<div id="content">
 </div>
+<p id="announcement" class="sr-only" role="status"></p>
 <footer class="review">
 <span>Offline preview · Illustrative packages</span>
-<details>
-<summary>Preview controls</summary>
-<label>State <select id="state">
-</select>
-</label>
-<label>Theme <select id="theme">
-<option value="light">Light</option>
-<option value="dark">Dark</option>
-</select>
-</label>
-</details>
+
 </footer>
 </main>
 <noscript>This offline preview needs JavaScript to select a sample state.</noscript>
@@ -198,214 +201,265 @@ const paths = {
   "alert": "M12 4 2 20h20z M12 9v4m0 3v.5",
   "clock": "M21 12a9 9 0 1 1-18 0 9 9 0 0 1 18 0z M12 7v5l3 2"
 };
-const fixtures = {
-  "entry": "Instance settings",
-  "available": "Updates available",
-  "current": "Up to date",
-  "updating": "Updating one plugin",
-  "batch": "Update all in progress",
-  "failed": "Confirmed rollback",
-  "local": "Local sources",
-  "restart": "Restart needed",
-  "partial": "Restart after rollback"
-};
-const products = [
-  [
-    "Field Journal",
-    "@marshlight/field-journal",
-    "1.4.0",
-    "1.5.0",
-    "journal"
-  ],
-  [
-    "Color Notes",
-    "@emberdesk/color-notes",
-    "2.2.1",
-    "2.2.3",
-    "palette"
-  ],
-  [
-    "Pocket Atlas",
-    "@waypost/pocket-atlas",
-    "0.9.2",
-    "0.9.2",
-    "atlas"
-  ]
-];
-const localData = [
-  [
-    "link",
-    "fishball-core",
-    "Live link", "1.0.0-alpha.1", "Enabled",
-    "Reads from the Fishball checkout. Change the source outside this updater."
-  ],
-  [
-    "file",
-    "Workshop Labels",
-    "Local file copy", "0.7.3", "Disabled",
-    "Installed from a local package. Source edits do not change the installed copy."
-  ]
-];
-const fixtureInfo = {
-  "available": [
-    "up",
-    "",
-    "2 updates available",
-    "Update plugins individually or stage both for one Fishball restart."
-  ],
-  "current": [
-    "check",
-    "good",
-    "All registry plugins are up to date",
-    "The installed versions match the latest compatible releases."
-  ],
-  "updating": [
-    "spin",
-    "",
-    "Updating Field Journal",
-    "Validating the package before staging it. Fishball is still running."
-  ],
-  "batch": [
-    "spin",
-    "",
-    "Updating 2 of 2 · Color Notes",
-    "Field Journal is staged. Validating Color Notes before staging it."
-  ],
-  "failed": [
-    "shield",
-    "bad",
-    "Color Notes update failed · rollback confirmed",
-    "Validation failed. Version 2.2.1 was restored and verified. Field Journal is still staged."
-  ],
-  "local": [
-    "link",
-    "neutral",
-    "Local sources are read-only here",
-    "Local copies and live links are excluded from registry checks and Update all."
-  ],
-  "restart": [
-    "restart",
-    "warn",
-    "Restart needed",
-    "Two updates are staged. Restart Fishball once to load them; main DSH will keep running."
-  ],
-  "partial": [
-    "up",
-    "",
-    "1 update available",
-    "Fishball loaded the staged Field Journal update. Color Notes remains on its restored version."
-  ]
-};
-const flags = {
-  "available": [
-    "new",
-    "new",
-    "current"
-  ],
-  "current": [
-    "current",
-    "current",
-    "current"
-  ],
-  "updating": [
-    "working",
-    "new",
-    "current"
-  ],
-  "batch": [
-    "staged",
-    "working",
-    "current"
-  ],
-  "failed": [
-    "staged",
-    "restored",
-    "current"
-  ],
-  "local": [
-    "current",
-    "current",
-    "current"
-  ],
-  "restart": [
-    "staged",
-    "staged",
-    "current"
-  ],
-  "partial": [
-    "current",
-    "new",
-    "current"
-  ]
-};
-const labels = {
-  "new": [
-    "New version",
-    "up",
-    ""
-  ],
-  "current": [
-    "Up to date",
-    "check",
-    "good"
-  ],
-  "staged": [
-    "Staged",
-    "clock",
-    "warn"
-  ],
-  "working": [
-    "Validating",
-    "spin",
-    ""
-  ],
-  "restored": [
-    "Rolled back",
-    "shield",
-    "bad"
-  ]
-};
-const pick=id=>document.getElementById(id);
-const query=new URLSearchParams(location.search);
-let state=Object.hasOwn(fixtures,query.get('state'))?query.get('state'):'available';
-let theme=query.get('theme')==='dark'?'dark':'light';
-let returnTo='available', selected=0, sourceState='available', rechecked=false, confirmRestart=query.get('confirm')==='1';
+function entryView(){
+ const ready=!off&&!instanceFailed&&!busy(),dirty=launchOn===off, lock=blocked();
+ const group=(title,inner)=>'<div class="entry-row"><strong>'+title+'</strong>'+inner+'</div>';
+ const state=off?'disabled':job?.type==='restart'?'starting':instanceFailed?'failed':'running';
+ const status='<div class="manager-tools entry-status"><div class="inline"><strong>Status</strong><span class="badge '+(instanceFailed?'bad':ready?'good':'neutral')+'">'+state+'</span></div><div class="tools">'+(instanceFailed?action('Retry','entry-retry',true,lock):'')+(!off?action('Restart','restart',false,lock):'')+'</div></div>';
+ const list=modelView==='list'?missingModels().map(m=>'<label class="choice"><span><input type="checkbox" data-model="'+m+'" '+(selectedModels.has(m)?'checked':'')+'> '+m+'</span><small>Models: '+providers[m]+'</small></label>').join(''):'';
+ return '<section class="entry card"><div class="entry-row">'+status+(instanceFailed?'<p>An enabled Fishball plugin cannot load in the instance, so it did not start.</p>':'')+(flow?.kind==='restart'?workflow():'')+'</div>'+
+ group('Fishball','<div class="tools">'+action('Open Fishball','entry-open',true,!ready||lock)+action('Reconnect','entry-reconnect',false,lock)+'</div><p>Reuses the existing hosted entry when its credential is available.</p>'+(entryMessage?'<p role="status">'+entryMessage+'</p>':''))+
+ group('Model for Fishball','<div class="tools">'+action(modelView==='result'?'Check again':'Check for new models','entry-check',false,!ready||lock)+'</div>'+(list?'<div class="catalog">'+list+'</div><div class="tools">'+action('Add selected','entry-add',true,!ready||lock||!selectedModels.size)+action('Cancel','entry-model-cancel',false,lock)+'</div>':'')+(!ready?'<p>Fishball is not running.</p>':modelView==='result'?'<p role="status">'+modelMessage+'</p>':'')+'<p>Copies API-key providers (including keys from environment variables) from DSH into Fishball; logins are not copied and none of Fishball’s existing data is changed. Fishball’s model catalog then checks what was added, which may read keys set for its other providers.</p>')+
+ group('Launch','<div class="manager-tools entry-status"><span>Enabled</span><button class="switch" role="switch" aria-label="Enabled" aria-checked="'+launchOn+'" data-action="entry-switch" '+(lock?'disabled':'')+'></button></div><p>Start Fishball’s private instance after DSH is ready. Saving it off stops the instance at once and saving it on starts it; its private data is kept.</p><div class="tools">'+action('Save','entry-save',true,!dirty||lock||restartGate())+action('Discard','entry-discard',false,!dirty||lock)+'</div>')+'</section>';
+}
 const icon=k=>'<svg class="icon '+(k==='spin'?'spin':'')+'" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="'+paths[k]+'"/></svg>';
 const action=(label,value,primary=false,off=false,extra='')=>'<button data-action="'+value+'" class="'+(primary?'primary':'')+'" '+(off?'disabled':'')+' '+extra+'>'+label+'</button>';
 const section=(title,count,contents,note='')=>'<section><div class="section-head"><div class="inline"><h2>'+title+'</h2><span class="count">'+count+'</span></div><small>'+note+'</small></div><div class="card">'+contents+'</div></section>';
 const ver=(label,v,cls='')=>'<div class="version '+cls+'"><span class="mobile-label">'+label+'</span>'+v+'</div>';
-function registry(){
- const rows=products.map(([name,id,old,latest,glyph],i)=>{
- let key=state==='updating'?(i===selected?'working':flags[sourceState][i]):flags[state][i];
- const [text,mark,tone]=labels[key];const version=['current','staged'].includes(key)?latest:old;
- const update=(key==='new'||key==='restored'&&rechecked)?action('Update','one-'+i,false,state==='updating'||state==='batch','aria-label="Update '+name+'"'):'';
- return '<div class="grid row"><div class="name"><div class="tile '+glyph+'">'+icon(glyph)+'</div><div class="copy"><strong>'+name+'</strong> <span class="quiet">'+(glyph==='atlas'?'Disabled':'Enabled')+'</span><small>'+id+'</small></div></div>'+ver('Installed',version)+ver('Recommended',latest,latest!==version?'new':'')+'<span class="result '+tone+'">'+icon(mark)+text+'</span><div style="text-align:right">'+update+'</div></div>';
- }).join('');
- return section('Registry plugins',products.length,'<div class="grid labels"><span>Package</span><span>Installed</span><span>Recommended</span><span>Status</span><span></span></div>'+rows,'Fishball profile');
+
+// Offline catalog. Only these known choices resolve; a typed spec is never executed or fetched.
+const query = new URLSearchParams(location.search), fixture = query.get('state') || 'available';
+const pick = id => document.getElementById(id);
+const esc = value => String(value).replaceAll('&','&amp;').replaceAll('"','&quot;').replaceAll('<','&lt;').replaceAll('>','&gt;');
+const sources = {npm:'Npm registry',copy:'Local copy',live:'Live link',git:'Git',github:'GitHub',parent:'From main DSH',shipped:'Provided by DSH'};
+const catalog = [
+ {key:'notes',name:'Margin Notes',id:'@papertrail/margin-notes',versions:['1.3.0','1.2.1'],source:'npm',about:'Keep short notes beside a Fishball conversation.'},
+ {key:'timer',name:'Focus Timer',id:'@tidepool/focus-timer',versions:['2.1.0','2.0.2'],source:'npm',about:'Track focused work sessions in Fishball.'},
+ {key:'bench',name:'Workshop Tools',id:'workshop-tools',versions:['0.4.1'],source:'copy',spec:'file:/sample/plugins/workshop-tools',about:'Copy this local plugin into the child profile.'},
+ {key:'draft',name:'Draft Tools',id:'draft-tools',versions:['0.6.0'],source:'live',spec:'link:/sample/fishball/runtime/workspace/draft-tools',about:'Read the plugin from its linked checkout. Source edits remain visible.'},
+ {key:'trail',name:'Trail Markers',id:'trail-markers',versions:['0.3.2'],source:'git',spec:'git+https://example.invalid/trail/markers.git#v0.3.2',about:'Install a bundle from the selected Git revision.'},
+ {key:'clips',name:'Clipping Book',id:'clipping-book',versions:['1.1.0'],source:'github',spec:'github:papertrail/clipping-book#v1.1.0',about:'Install a GitHub-hosted bundle at the specified revision.'},
+ {key:'index',name:'Card Index',id:'@papertrail/card-index',versions:['1.8.0'],source:'parent',spec:'@papertrail/card-index@1.8.0',about:'Inspect the source already used by main DSH. Its installation is unchanged.'},
+ {key:'outline',name:'Outline View',id:'sample-outline-view',versions:['0.2.2-rc.3'],source:'parent',shipped:true,about:'Optional bundle shipped with DSH. No download is needed.'}
+];
+const initial = [
+ ['journal','Field Journal','@marshlight/field-journal','1.4.0','1.5.0',true,'npm','journal'],
+ ['color','Color Notes','@emberdesk/color-notes','2.2.1','2.2.3',true,'npm','palette'],
+ ['atlas','Pocket Atlas','@waypost/pocket-atlas','0.9.2','0.9.2',false,'npm','atlas'],
+ ['core','fishball-core','fishball-core','1.0.0-alpha.1',null,true,'live','link',true],
+ ['labels','Workshop Labels','workshop-labels','0.7.3',null,false,'copy','file']
+];
+let rows = initial.map(([key,name,id,version,latest,enabled,source,glyph,protectedRow]) => ({key,name,id,version,latest,enabled,source,glyph,protectedRow}));
+const row = key => rows.find(r=>r.key===key), registry = () => rows.filter(r=>r.source==='npm');
+const eligible = () => registry().filter(r=>r.latest!==r.version && !r.failed), pending = () => rows.filter(r=>r.staged);
+const pickCatalog = key => catalog.find(item=>item.key===key);
+if(query.get('inspect')==='protected')catalog.find(i=>i.key==='bench').id='fishball-core';
+const source = Object.hasOwn(sources,query.get('source')) && query.get('source')!=='shipped' ? query.get('source') : 'npm';
+// The mock simulates the preflight verdict; it never probes a path. External owner links
+// are not placement-managed Fishball dev links and cannot bypass containment.
+const liveAllowed=query.get('preflight')==='allowed';
+const installRefusal=i=>rows.some(r=>r.protectedRow && r.id===i.id)?'Protected package: '+i.id+' belongs to Fishball. The inspected source cannot replace it.':i.source==='live'&&!liveAllowed?'Live link unavailable: child preflight has not approved this target. Choose Local copy instead.':'';
+let off=query.get('instance')==='off',instanceFailed=query.get('instance')==='failed',launchOn=!off,entryMessage='',modelView='',modelMessage='';
+const providers={'Sample Studio':'studio-chat','Demo Models':'demo-instruct'},addedModels=new Set(),selectedModels=new Set(),missingModels=()=>Object.keys(providers).filter(m=>!addedModels.has(m));
+const delayMs=1050;
+let viewingEntry = ['entry','baseline'].includes(fixture), checked=false, notice='', job=null, flow=null, timer=null;
+let failNext = query.get('outcome')==='failed', installOutcome=query.get('installOutcome');
+const busy=()=>job!==null, blocked=()=>busy()||flow!==null, gated=()=>blocked() || restartGate();
+const restartGate=()=>!off && pending().length>0;
+const staged = r=>{r.version=r.latest;r.staged=true;r.failed=false};
+if(fixture==='current')registry().forEach(r=>r.version=r.latest);
+if(fixture==='local')rows=rows.filter(r=>r.source!=='npm');
+if(['restart','batch','failed'].includes(fixture)) staged(row('journal'));
+if(fixture==='restart')staged(row('color'));
+if(fixture==='failed')row('color').failed=true;
+// URL progress states are deliberately stationary evidence frames. Jobs started by a user advance.
+if(['batch','updating'].includes(fixture))job={type:'update',keys:fixture==='batch'?['journal','color']:['journal'],at:fixture==='batch'?1:0};
+const openInstall=(source='npm')=>({kind:'install',step:'edit',source,text:'',matches:catalog.filter(i=>i.source===source),error:''});
+if(fixture==='install'){
+ flow=openInstall(source);
+ if(query.get('step')==='review'){const i=flow.matches[0];Object.assign(flow,{step:'review',key:i.key,version:i.versions[0]})}
 }
-function local(){return section('Local sources',localData.length,localData.map(([glyph,name,source,version,enabled,why])=>'<div class="local-row"><div class="tile">'+icon(glyph)+'</div><div><strong>'+name+'</strong> <span class="badge neutral">'+source+'</span> <span class="quiet">'+enabled+'</span><p>Installed <span class="version">'+version+'</span> · '+why+'</p></div><span class="quiet">Read-only</span></div>').join(''),'Not checked for updates')}
-function panel(){let [glyph,tone,title,detail]=fixtureInfo[state];if(state==='updating')title='Updating '+products[selected][0];let tools='';
- if(state==='failed')detail+=rechecked?' Fresh check: 2.2.3 is recommended.':' Check again before retrying.';
- if(state==='available'){detail+=' Last checked '+(rechecked?'just now.':'2 minutes ago.');tools=action('Check again','check')+action('Update all','batch',true);}
- if(['restart','failed'].includes(state)){
-   tools=(state==='failed'?action('Check again','check'):'')+action('Restart Fishball','ask-restart',true);
-   if(confirmRestart){glyph='alert';tone='warn';title='Restart Fishball now?';detail='Running work in Fishball stops and its window reloads. Main DSH stays running.';tools=action('Cancel','cancel-restart')+action('Restart Fishball','confirm-restart',true)}
+if(fixture==='uninstall')flow={kind:'remove',key:'color'};
+if(query.get('confirm')==='1' && !off && !busy())flow={kind:'restart'};
+paths.trash='M3 6h18 M9 6V3h6v3 M5 6l1 15h12l1-15 M10 10v7m4-7v7';
+const labelFor=(text,r)=>'aria-label="'+esc(text+' '+r.name)+'" title="'+esc(text+' '+r.name)+'"';
+const stateName=r=>r.enabled?'Enabled':'Disabled';
+function controls(r){
+ if(r.protectedRow)return '<span class="quiet">Managed by Fishball</span>';
+ const disabled=gated()?' disabled':'';
+ return '<button class="switch" role="switch" aria-checked="'+r.enabled+'" '+labelFor('Enable',r)+' data-action="toggle:'+r.key+'"'+disabled+'></button><button class="trash" '+labelFor('Uninstall',r)+' data-action="remove:'+r.key+'"'+disabled+'>'+icon('trash')+'</button>';
+}
+function status(r){
+ if(job?.type==='update' && job.keys[job.at]===r.key)return ['spin','Validating',''];
+ if(job?.type==='update' && job.keys.slice(job.at+1).includes(r.key))return ['clock','Queued','neutral'];
+ if(r.failed)return ['shield','Rolled back','bad'];
+ if(r.staged)return ['clock',off?'Next start':'Staged','warn'];
+ return r.latest===r.version?['check','Up to date','good']:['up','New version',''];
+}
+const descriptions={journal:'Keep a searchable journal of field observations.',color:'Organize conversation notes by color.',atlas:'Browse a compact atlas of saved places.'};
+const describe=r=>esc(descriptions[r.key]||pickCatalog(r.key)?.about||r.name);
+function registryList(){
+ const list=registry(); if(!list.length)return '';
+ const heads='<div class="grid labels"><span>Package</span><span>Installed</span><span>Recommended</span><span>Status</span><span></span></div>';
+ return section('Registry plugins',list.length,heads+list.map(r=>{
+  const [glyph,text,tone]=status(r);
+  const upd=r.version!==r.latest && !r.failed ? action('Update','update:'+r.key,false,blocked(),labelFor('Update',r)):'';
+  return '<div class="grid row"><div class="name"><div class="tile '+r.glyph+'">'+icon(r.glyph)+'</div><div title="'+describe(r)+'"><strong>'+r.name+'</strong><span class="sr-only">'+describe(r)+'</span><small>'+r.id+'</small><span class="quiet">'+stateName(r)+'</span></div></div>'+ver('Installed',r.version)+ver('Recommended',r.latest,r.version!==r.latest?'new':'')+'<span class="result '+tone+'">'+icon(glyph)+text+'</span><div class="manage">'+upd+controls(r)+'</div></div>';
+ }).join(''),'Fishball profile');
+}
+function otherList(){
+ const list=rows.filter(r=>r.source!=='npm');if(!list.length)return '';
+ const why={live:'Reads from the linked checkout.',copy:'Source edits do not change the installed copy.',shipped:'Supplied by DSH; no registry update.',git:'Tracks an explicit Git revision.',github:'Tracks an explicit GitHub revision.'};
+ return section('Other sources',list.length,list.map(r=>'<div class="local-row"><div class="tile">'+icon(r.glyph)+'</div><div><div class="localName"><strong>'+r.name+'</strong><span class="badge neutral">'+sources[r.source]+'</span><span class="quiet">'+stateName(r)+'</span></div><p>Installed <span class="version">'+r.version+'</span> · '+why[r.source]+'</p></div><div class="manage">'+controls(r)+'</div></div>').join(''),'Excluded from Update all');
+}
+
+const lifecycle=()=>off?'Applies at the next Fishball start.':'Fishball restarts to apply this change. Running work stops; main DSH stays running.';
+const btnRestart=()=>action('Restart Fishball','restart',true,blocked()||off);
+function summary(){
+ const failed=rows.find(r=>r.failed), n=eligible().length, stagedRows=pending();
+ if(job?.type==='update'){
+   const r=row(job.keys[job.at]);return ['spin','',job.keys.length>1?'Updating '+(job.at+1)+' of '+job.keys.length+' · '+r.name:'Updating '+r.name,'Validating '+r.version+' → '+r.latest+'. '+(job.at?'Previous updates are staged.':'No Fishball restart yet.'),''];
  }
- return '<section class="panel '+tone+'"><div class="panel-icon">'+icon(glyph)+'</div><div class="panel-copy"><h3>'+title+'</h3><p>'+detail+'</p></div><div class="tools">'+tools+'</div></section>';
+ if(job)return ['spin','',job.title,job.detail,job.type==='install'?action('Cancel install','stop-install'):''];
+ const refresh=action('Check again','check',false,blocked());
+ if(failed)return ['shield','bad',failed.name+' update failed','Rolled back to '+failed.version+' and verified. '+(stagedRows.length?stagedRows.map(r=>r.name).join(', ')+' remains staged. ':'')+'Check again before retrying.',refresh+(stagedRows.length&&!off?btnRestart():'')];
+ if(stagedRows.length)return ['restart','warn',off?'Applies at next start':'Restart needed',stagedRows.map(r=>r.name+' '+r.version).join(' · ')+'. '+(off?'Fishball stays switched off.':'Restart Fishball before installing, removing or switching plugins.'),off?'':btnRestart()];
+ if(n)return ['up','',n+' update'+(n===1?'':'s')+' available','Update individually or stage the eligible plugins for one '+(off?'Fishball start.':'Fishball restart.')+' Last checked '+(checked?'just now.':'2 minutes ago.'),refresh+action('Update all','batch',true,blocked())];
+ if(!registry().length)return ['link','neutral','No registry plugins to update','Local copies and live links are excluded from registry checks and Update all.',''];
+ return ['check','good','All registry plugins are up to date',checked?'Last checked just now.':'The installed versions match the latest compatible releases.',refresh];
 }
-const entry='<section class="entry card"><div class="entry-row"><strong>Status</strong> <span class="badge good">running</span><p>Fishball is running in its private instance.</p></div><div class="entry-row"><strong>Fishball</strong><p>Open the embedded Fishball or reconnect it to this DSH.</p><div class="tools"><button disabled>Open Fishball</button><button disabled>Reconnect</button></div></div><div class="entry-row"><strong>Model for Fishball</strong><p>Check which providers can be added to this instance.</p><button disabled>Check for new models</button></div><div class="entry-row"><strong>Launch</strong><p>Enabled · Start Fishball’s private instance after DSH is ready.</p></div></section>';
-function draw(){const first=state==='entry';pick('title').textContent=first?'Fishball settings':'Plugin updates';pick('subtitle').textContent=first?'Manage Fishball’s private instance from this DSH.':'Review and update plugins installed in the embedded Fishball only.';
- // The same fixed-width element owns both actions, preserving the pointer target and keyboard focus.
- pick('nav').innerHTML=first?'Plugin updates '+icon('chev'):icon('back')+' Back';pick('nav').setAttribute('aria-label',first?'Open plugin updates':'Back to Fishball settings');
- document.documentElement.dataset.theme=theme;pick('state').value=state;pick('theme').value=theme;
- pick('content').innerHTML=first?entry:panel()+(state==='local'?local():registry()+local());
+function panel(){const [glyph,tone,title,detail,buttons]=summary();return '<section class="panel '+tone+'"><div class="panel-icon">'+icon(glyph)+'</div><div class="panel-copy"><h3>'+title+'</h3><p>'+detail+'</p></div><div class="tools">'+buttons+'</div></section>'}
+const frame=(title,detail,body,buttons)=>'<section class="workflow" aria-label="'+title+'"><div class="card"><h2 tabindex="-1" id="flow-title">'+title+'</h2><p>'+detail+'</p>'+body+'<div class="form-actions">'+buttons+'</div></div></section>';
+const cancel=()=>action('Cancel','cancel');
+function choices(f){return f.matches.map(i=>{
+ const available=row(i.key),v=f.pin||i.versions[0];
+ const select=i.source==='npm'?'<select id="version-'+i.key+'" class="version-choice" aria-label="Version of '+i.name+'">'+i.versions.filter(x=>!f.pin||x===f.pin).map(x=>'<option>'+x+'</option>').join('')+'</select>':'<span class="version">'+v+'</span>';
+ const label=available?(f.source==='parent'?'Uninstall from Fishball':'Installed'):i.shipped?'Use in Fishball':i.source==='parent'?'Install to Fishball':'Review';
+ return '<div class="choice"><div><strong>'+i.name+'</strong><small>'+esc(i.spec||i.id)+'</small></div><div class="manage">'+select+action(label,'select:'+i.key,false,!!available&&f.source!=='parent')+'</div></div>';
+ }).join('')}
+function installer(f){
+ if(f.step==='failure'||f.step==='build'){
+  const i=pickCatalog(f.key),scripts=f.step==='build';
+  return frame(scripts?'Build approval needed':'Install failed',scripts?'A dependency requested a build script. No scripts have been approved.':'The inspected bundle could not be installed. Fishball selection is unchanged.',scripts?'<div class="choice"><span>Pending build</span><strong>sample-format-native</strong></div><p>Approve this specific dependency only if you trust its build script.</p>':'',cancel()+action(scripts?'Approve listed build and retry':'Retry install',scripts?'approve-build':'retry-install',true));
+ }
+ if(f.step==='review'){
+  const i=pickCatalog(f.key), reason=installRefusal(i);
+  return frame('Install '+i.name+'?',i.about,'<div class="choice"><div><strong>'+i.id+'</strong><small>'+sources[i.source]+' · '+esc(i.spec||i.id+'@'+f.version)+'</small></div><span class="version">'+f.version+'</span></div><p>Only install plugins you trust: a plugin runs with Fishball’s access. '+lifecycle()+'</p>'+(reason?'<p class="error">'+esc(reason)+'</p>':''),cancel()+action('Back','edit')+action('Install for Fishball','commit-install',true,!!reason));
+ }
+ const opts=Object.entries(sources).filter(([k])=>k!=='shipped').map(([k,label])=>'<option value="'+k+'" '+(f.source===k?'selected':'')+'>'+label+'</option>').join('');
+ return frame('Install for Fishball','Choose a source and inspect a package before adding it to the child profile.',
+  '<div class="fields"><label class="field">Source<select id="source">'+opts+'</select></label><label class="field">'+(f.source==='npm'?'Package name or name@version':'Package or source spec')+'<input id="spec" value="'+esc(f.text)+'" placeholder="'+esc(f.matches[0]?.spec||catalog.find(i=>i.source===f.source)?.id||'Package name')+'"></label>'+action('Search','search')+'</div><div class="catalog">'+choices(f)+'</div>'+(f.error?'<p class="error" role="status">'+esc(f.error)+'</p>':''),cancel());
 }
-function goto(next){if(state!=='entry')returnTo=state;state=next;draw()}
-pick('state').innerHTML=Object.entries(fixtures).map(([id,label])=>'<option value="'+id+'">'+label+'</option>').join('');pick('state').onchange=e=>{selected=0;sourceState='available';confirmRestart=false;rechecked=false;goto(e.target.value)};pick('theme').onchange=e=>{theme=e.target.value;draw()};pick('nav').onclick=()=>goto(state==='entry'?returnTo:'entry');
-pick('content').onclick=e=>{const a=e.target.closest('button')?.dataset.action;if(!a)return;if(a.startsWith('one-')){sourceState=state;selected=Number(a.slice(4));goto('updating');return}
- if(a==='check'){rechecked=true;draw();return}
- if(a==='ask-restart'||a==='cancel-restart'){confirmRestart=a==='ask-restart';draw();return}
- if(a==='confirm-restart'){if(!confirmRestart)return;confirmRestart=false;goto(state==='failed'?'partial':'current');return}
- goto(a)};
+function workflow(){
+ if(!flow)return '';
+ if(flow.kind==='install')return installer(flow);
+ if(flow.kind==='restart')return frame('Restart Fishball now?','Running work in Fishball stops and the Fishball window reloads. Main DSH stays running.','',cancel()+action('Restart Fishball','confirm-restart',true));
+ const r=row(flow.key);return frame('Uninstall '+r.name+'?','Remove '+r.id+' from Fishball only. '+(r.source==='shipped'?'The installation-provided bundle stays on disk.':r.source==='live'||r.source==='copy'?'The original local source stays intact.':'Any copy in main DSH stays installed.')+' '+lifecycle(),'',cancel()+action('Uninstall from Fishball','commit-remove',true));
+}
+const main=pick('content');
+function draw(){
+ pick('title').textContent=viewingEntry?'Fishball settings':'Fishball plugins';
+ pick('subtitle').textContent=viewingEntry?'Manage Fishball’s private instance from this DSH.':'Manage plugins installed in the embedded Fishball only.';
+ const nav=pick('nav');nav.innerHTML=viewingEntry?'Manage plugins '+icon('chev'):icon('back')+' Back';nav.setAttribute('aria-label',viewingEntry?'Manage plugins':'Back to Fishball settings');
+ if(viewingEntry){main.innerHTML=entryView();return}
+ const toolbar='<div class="manager-tools"><small>'+icon('box')+' Fishball profile · '+(off?'Switched off':'Running')+'</small><div class="tools">'+(!pending().length?action('Restart Fishball','restart',false,blocked()||off):'')+action('Install for Fishball','install',false,gated())+'</div></div>';
+ main.innerHTML=(flow?.kind==='restart'?'':panel())+workflow()+toolbar+(notice?'<p class="quiet">'+esc(notice)+'</p>':'')+registryList()+otherList();
+ pick('announcement').textContent=notice||summary()[2];
+}
+
+function search(){
+ const f=flow, q=pick('spec').value.trim(), lower=q.toLowerCase(); f.text=q;f.pin=null;
+ f.matches=catalog.filter(i=>{
+   if(i.source!==f.source)return false;
+   if(f.source==='npm' && q.startsWith(i.id+'@')){const pin=q.slice(i.id.length+1);if(i.versions.includes(pin)){f.pin=pin;return true}return false}
+   return !q || i.id.includes(lower)||i.name.toLowerCase().includes(lower)||i.spec===q||i.source==='copy'&&i.spec.slice('file:'.length)===q;
+ });
+ f.error=f.matches.length?'':'No matching package or version in this offline catalog. No changes made.';
+}
+function beginUpdate(keys){
+ if(blocked()||!keys.length)return;
+ // Freeze exact identities/versions before starting; a concurrent action cannot extend this job.
+ const plan=keys.map(k=>row(k)).filter(r=>eligible().includes(r)).map(r=>({key:r.key,from:r.version,to:r.latest}));
+ if(!plan.length)return;
+ job={type:'update',keys:plan.map(p=>p.key),at:0};notice='';
+ function advance(){
+   const p=plan[job.at], r=row(p.key);
+   if(!r||r.version!==p.from||r.latest!==p.to){notice='Plan changed. Check again.';job=null}
+   else if(failNext && job.at===plan.length-1){failNext=false;r.failed=true;job=null}
+   else {staged(r);job.at++;if(job.at===plan.length)job=null;else timer=setTimeout(advance,delayMs)}
+   draw();
+ }
+ timer=setTimeout(advance,delayMs);
+}
+function runPhase(type,title,detail,done){job={type,title,detail};timer=setTimeout(()=>{job=null;done();draw()},delayMs)}
+function applyChange(message){
+ checked=true; // A changed child profile supersedes the previous inventory snapshot.
+ if(off){notice=message+' Applies at the next Fishball start.';return}
+ runPhase('restart','Restarting Fishball',message+' Waiting for the child to be ready.',()=>notice=message+' Fishball is running.');
+}
+function add(i,v){
+ if(row(i.key)||restartGate()||installRefusal(i))return;
+ const src=i.shipped?'shipped':i.source==='parent'?'npm':i.source;
+ rows.push({key:i.key,id:i.id,name:i.name,version:v,latest:src==='npm'?i.versions[0]:null,enabled:true,source:src,glyph:src==='live'?'link':'box'});
+ applyChange(i.name+(i.shipped?' enabled in Fishball.':' installed in Fishball.'));
+}
+function choose(key){
+ const i=pickCatalog(key);if(!i || flow?.kind!=='install' || flow.step!=='edit' || !flow.matches.includes(i)||restartGate())return;
+ if(row(key)){if(flow.source==='parent'&&!row(key).protectedRow)flow={kind:'remove',key};return}
+ if(i.shipped){flow=null;add(i,i.versions[0]);return}
+ const v=pick('version-'+key)?.value||i.versions[0];if(!i.versions.includes(v))return;
+ Object.assign(flow,{step:'review',key,version:v});
+}
+function dispatch(actionKey){
+ const [a,key]=actionKey.split(':'),r=row(key);
+ if(a==='stop-install' && job?.type==='install'){clearTimeout(timer);job=null;notice='Install cancelled. The child profile is unchanged.';return}
+ if(busy())return;
+ if(a==='cancel'){flow=null;return}
+ if(flow){
+   if(flow.kind==='install'){
+     if(restartGate())return;
+     if(a==='search' && flow.step==='edit')search();
+     if(a==='edit')flow.step='edit';
+     if(a==='select')choose(key);
+     const confirm=a==='commit-install'&&flow.step==='review', retry=a==='retry-install'&&flow.step==='failure', approved=a==='approve-build'&&flow.step==='build';
+     if(confirm||retry||approved){
+       const review=flow,i=pickCatalog(review.key),v=review.version;if(installRefusal(i))return;flow=null;
+       runPhase('install','Installing '+i.name,'Checking the inspected bundle '+i.id+' at '+v+'.',()=>{
+         if(['failed','build-blocked'].includes(installOutcome)){review.step=installOutcome==='failed'?'failure':'build';installOutcome=null;flow=review;return}
+         add(i,v);
+       });
+     }
+   }else if(a==='commit-remove' && flow.kind==='remove' && !restartGate()){
+     const victim=row(flow.key);if(!victim||victim.protectedRow)return;
+     rows=rows.filter(x=>x!==victim);flow=null;applyChange(victim.name+' removed from Fishball.');
+   }else if(a==='confirm-restart'&&flow.kind==='restart'&&!off){
+     flow=null;runPhase('restart','Restarting Fishball','Waiting for the child to be ready. Main DSH stays running.',()=>{instanceFailed=false;modelView='';rows.forEach(r=>r.staged=false);notice='Fishball is running.'});
+   }
+   return;
+ }
+ notice='';
+ if(a.startsWith('entry-')&&viewingEntry){
+   if(a==='entry-switch')launchOn=!launchOn;
+   if(a==='entry-discard')launchOn=!off;
+   if(a==='entry-save'&&!restartGate()){off=!launchOn;instanceFailed=false;modelView='';if(!off)rows.forEach(r=>r.staged=false)}
+   if(a==='entry-retry'&&instanceFailed)runPhase('restart','Starting Fishball','Retrying the child only.',()=>instanceFailed=false);
+   if(a==='entry-reconnect')entryMessage='Simulated reconnect; no hosted credentials were accessed.';
+   if(a==='entry-open'&&!off&&!instanceFailed)entryMessage='Offline preview: no Fishball window was opened.';
+   if(a==='entry-model-cancel')modelView='';
+   if(!off&&!instanceFailed&&a==='entry-check'){selectedModels.clear();missingModels().forEach(m=>selectedModels.add(m));modelView=selectedModels.size?'list':'result';modelMessage='Nothing new to add.'}
+   if(!off&&!instanceFailed&&a==='entry-add'&&modelView==='list'&&selectedModels.size){modelMessage='Added '+selectedModels.size;selectedModels.forEach(m=>addedModels.add(m));modelView='result'}
+   return;
+ }
+ if(a==='restart'&&!off)flow={kind:'restart'};
+ if(a==='check'){checked=true;registry().forEach(r=>r.failed=false);notice='Registry plugins checked just now.'}
+ if(a==='update')beginUpdate([key]);
+ if(a==='batch')beginUpdate(eligible().map(r=>r.key));
+ if(gated())return;
+ if(a==='install')flow=openInstall();
+ if(!r||r.protectedRow)return;
+ if(a==='remove')flow={kind:'remove',key};
+ if(a==='toggle'){r.enabled=!r.enabled;if(!r.enabled && r.source==='shipped')rows=rows.filter(x=>x!==r);applyChange(r.name+(r.enabled?' enabled.':' disabled.'))}
+}
+let opener='install';
+function interact(a){const had=flow; if(!flow)opener=a;dispatch(a);draw();
+ if(flow && (!had||a.startsWith('select:')))pick('flow-title')?.focus();
+ else (main.querySelector('[data-action="'+(had&&!flow?opener:a)+'"]:not(:disabled)')||pick('nav')).focus({preventScroll:true});
+}
+main.onclick=e=>{const b=e.target.closest('button[data-action]');if(b&&!b.disabled)interact(b.dataset.action)};
+main.oninput=e=>{if(e.target.id==='spec'&&flow?.kind==='install'){flow.text=e.target.value}};
+main.onchange=e=>{if(e.target.dataset.model && modelView==='list'&&!blocked()){const m=e.target.dataset.model;if(e.target.checked)selectedModels.add(m);else selectedModels.delete(m);draw();main.querySelector('[data-model="'+m+'"]')?.focus();return}if(e.target.id==='source'&&flow?.kind==='install'){flow=openInstall(e.target.value);draw();pick('source').focus()}};
+main.onkeydown=e=>{if(e.target.id==='spec'&&e.key==='Enter'){e.preventDefault();interact('search')}else if(flow&&e.key==='Escape'){interact('cancel')}};
+pick('nav').onclick=()=>{viewingEntry=!viewingEntry;flow=null;draw()};
+document.documentElement.dataset.theme=query.get('theme')==='dark'?'dark':'light';
 draw();
 </script></body></html>
