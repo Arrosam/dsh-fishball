@@ -9,14 +9,10 @@ truth. Fishball's tests may not import another workspace's source, so its two mo
 | `fishball-test-helpers/connector-contract/mcp-schema` | [mcp-schema/](<mcp-schema/README.md>) | K1: the MCP surface, OAuth documents and challenges, pairing rules, events |
 | `fishball-test-helpers/connector-contract/tools` | [tools/](<tools/README.md>) | K2: the contribution service's names, limits and validators |
 
-Version mirrored: neither module's README names a dsh-connector release. The copy is the one of
-`test/fixtures/dsh-connector-contract/` at 165b734c ("Pin the connector contract with
-workspaces_list and models_list"), which matched dsh-agent-connector's `feat/connector-discovery-tools`
-branch (DISCOVERY-TOOLS and WAKE-REDUCE amendments of 2026-11-21).
-
-**This copy is behind the source.** As of 2026-11-30, `mcp-schema/` differs from the connector's in
-`constants.js`, `index.js`, `shapes.js`, `tools.js`, `index.d.ts` and `README.md`, and `tools/`
-differs in `index.d.ts` and `README.md`.
+Version mirrored: neither module's README names a dsh-connector release. Both folders were copied
+again, unchanged, from `dsh-connector/packages/dsh-connector/{mcp-schema,tools}` at staging 9ef195d7
+(2026-11-30). Before that the copy was the one of `test/fixtures/dsh-connector-contract/` at 165b734c
+and had fallen behind the source.
 
 Rules: never edit a file here by hand. When the connector changes its contract, copy its modules
 again (both folders, unchanged) and update the paragraph above. The modules import no DSH package and

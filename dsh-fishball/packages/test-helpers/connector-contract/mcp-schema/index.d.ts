@@ -194,11 +194,17 @@ export interface Pair {
   readonly redirectUri?: string
 }
 
+/**
+ * `pair`'s answer. Since the user's decision of 2026-11-21 (README "Generated names") a success's
+ * `name` is the requested name or, without a usable one, a generated name (with `nameAssigned:
+ * false` and `nameRefused` when one was refused); `null` remains in the type for pairs stored before.
+ */
 export type PairResult =
   | { ok: true; paired: true; id: string; name: string | null; nameAssigned?: boolean; nameRefused?: 'name-taken' | 'name-invalid' }
   | { ok: false; code: 'already-paired'; bound: { idMatches: boolean; boundId: string; name: string | null; pairedAt: EpochMs; lastSeenAt: EpochMs | null }; advice: string }
   | { ok: false; code: 'id-taken' }
 
+/** `set_name`'s answer; `set_name(null)` answers a generated name since 2026-11-21 (README "Generated names"). */
 export type SetNameResult = { ok: true; name: string | null } | { ok: false; code: 'name-taken' | 'name-invalid' }
 
 /**
@@ -220,8 +226,9 @@ export interface PairStore {
   /**
    * `pair` (R-ID-03/04/13, R-NAME-06): already-paired before id-taken; a name never fails it. For a
    * machine client `id` is its OAuth client id (R-ID-01); the MCP tool's input is unchanged (K1d).
+   * Without a usable name the pair gets a generated name (README "Generated names", 2026-11-21).
    */
-  pair(entryKey: EntryKey, id: string, name: string | undefined, now: EpochMs): Promise<PairResult>
+  pair(entryKey: EntryKey, id: string, name: string | undefined, now: EpochMs, options?: { readonly hosted?: boolean }): Promise<PairResult>
   /**
    * The approval page's bind of an unpaired entry (R-OA-22; K1d): in one atomic step, with full
    * rights at once. `id` is the agent's AUTHORIZE_EXTENSION.agentIdParam, or the id DERIVED_AGENT_ID
@@ -242,7 +249,11 @@ export interface PairStore {
    */
   reconnectFromPage(entryKey: EntryKey, id: string, client: { clientIdUrl: string; redirectUri: string }):
     Promise<{ ok: true; pair: Pair } | { ok: false; code: 'already-paired' }>
-  /** `set_name`; `null` clears (R-NAME-02). */
+  /**
+   * `set_name`; `null` clears (R-NAME-02), which since 2026-11-21 replaces the name with a generated
+   * one; a refused name keeps a held name and names a nameless pair with a generated one (README
+   * "Generated names").
+   */
   setName(principalKey: PrincipalKey, name: string | null): Promise<SetNameResult>
   /** Records an authenticated request; writes at most once per PAIR_TIMING.lastSeenWriteIntervalMs. */
   seen(principalKey: PrincipalKey, now: EpochMs): void
@@ -251,8 +262,10 @@ export interface PairStore {
   /**
    * Reinstall succession's pair step (R-HOST-09, R-NAME-07; K1 amendment after W2, for C-SUCCEED's
    * `retire`). In one atomic registry write: the old entry's pair is removed (its id and name are
-   * freed, as `remove`) and the successor's pair takes the old one's name, or its lack of one
-   * (`null`), replacing the successor's own. So the name is never held twice and never refused.
+   * freed, as `remove`) and the successor's pair takes the old one's name, replacing the successor's
+   * own; a nameless old pair (one bound on the page that never named itself) moves no name, and the
+   * successor keeps its own (2026-11-21: no pair is left nameless by the connector). So the name is
+   * never held twice and never refused.
    * - The successor's entry is unpaired: `successor-unpaired`, nothing changes.
    * - The old entry is unpaired: `{ok: true, pair}` with the successor's unchanged pair, and
    *   nothing changes (it has no principal, so there is no name to move; Fishball 2026-11-14).
@@ -781,6 +794,9 @@ export interface GrantRegistry {
 // ---------------------------------------------------------------------------------------------
 
 export declare const ANSWER_DECISIONS: readonly ["allow", "grant", "reject", "escalate"]
+/** HIGH-RISK-APPROVAL: the model-facing words of approval_answer / prompt_answer and their risk and reason fields. */
+export declare const APPROVAL_TOOL_TEXT: { readonly approvalAnswer: string; readonly promptAnswer: string }
+export declare const APPROVAL_FIELD_TEXT: { readonly risk: string; readonly reason: string }
 export declare const ANSWERABLE_TYPES: readonly ["permission", "question", "plan-review", "ask"]
 export declare const APPROVAL_DECISION: { readonly allow: "allow"; readonly grant: "grant"; readonly reject: "reject"; readonly ask: "ask"; readonly escalate: "escalate" }
 export declare const APPROVAL_KIND: { readonly approval: "approval"; readonly question: "question" }
@@ -800,6 +816,7 @@ export declare const DERIVED_AGENT_ID: { readonly prefix: "cid-"; readonly chars
 export declare const ENDPOINT_LIMITS: { readonly bodyBytes: number; readonly maxToolInputElements: number; readonly inFlightPerPrincipal: number; readonly listenStreamsPerPrincipal: number; readonly requestsPerMinute: number; readonly requestBurst: number; readonly jsonRpcCode: number; readonly jsonRpcVersion: "2.0" }
 export declare const ENTRY_STATUS: { readonly ok: "ok" }
 export declare const TURN_OUTCOME: { readonly completed: "completed"; readonly stopped: "stopped" }
+export declare const TURN_PROVENANCE: { readonly version: 1; readonly workPurpose: 'work' }
 export declare const TURN_FINISHED: { readonly finalMessageBytes: 4096; readonly truncationMarker: "…[truncated]" }
 export declare const EVENT_TYPE: { readonly permission: "permission"; readonly question: "question"; readonly planReview: "plan-review"; readonly settlement: "settlement"; readonly retirement: "retirement"; readonly turnFinished: "turn-finished"; readonly state: "state"; readonly message: "message"; readonly ask: "ask"; readonly handover: "handover"; readonly takeback: "takeback"; readonly notice: "notice" }
 export declare const FAILURE_LIMIT: { readonly windowMs: number; readonly keyParts: readonly ["remoteAddress", "clientId"]; readonly perKeyPerWindow: number; readonly perAddressPerWindow: number }
@@ -833,7 +850,7 @@ export declare const LIFETIME: { readonly accessTokenMs: 3600000; readonly codeM
 export declare const MAILBOX: { readonly pageDefault: number; readonly pageMax: number; readonly disabledRetentionMs: 2592000000; readonly ackedReceiptMs: number }
 export declare const MANAGED_REFUSAL: { readonly alreadyManaged: "conflict"; readonly notManaged: "not-managed"; readonly otherManager: "forbidden" }
 export declare const NAME_RULES: { readonly minChars: 1; readonly maxChars: 64; readonly whitespaceRun: RegExp; readonly control: RegExp; readonly space: " "; readonly normalForm: "NFC"; readonly namelessPrefix: "ID: " }
-export declare const NOTICE: { readonly codeGrammar: RegExp; readonly codes: Readonly<Record<string, never>> }
+export declare const NOTICE: { readonly codeGrammar: RegExp; readonly codes: { readonly questionCallEnded: "question-call-ended"; readonly permissionEscalated: "permission-escalated" } }
 export declare const OAUTH_ERROR: { readonly invalidRequest: "invalid_request"; readonly invalidClient: "invalid_client"; readonly invalidGrant: "invalid_grant"; readonly unsupportedGrantType: "unsupported_grant_type"; readonly invalidTarget: "invalid_target"; readonly unsupportedResponseType: "unsupported_response_type"; readonly accessDenied: "access_denied"; readonly serverError: "server_error"; readonly temporarilyUnavailable: "temporarily_unavailable"; readonly invalidToken: "invalid_token"; readonly insufficientScope: "insufficient_scope" }
 export declare const OAUTH_ERROR_STATUS: { readonly invalid_request: 400; readonly invalid_client: 401; readonly invalid_grant: 400; readonly unsupported_grant_type: 400; readonly invalid_target: 400; readonly temporarily_unavailable: 429; readonly invalid_token: 401; readonly insufficient_scope: 403; readonly server_error: 500 }
 export declare const OFFER_ID: { readonly pattern: RegExp; readonly separator: ".r"; readonly firstRevision: 1 }
@@ -851,7 +868,7 @@ export declare const PROMPT_DECISIONS: readonly ["allow", "reject"]
 export declare const PROTOCOL: { readonly version: "2026-07-28"; readonly unsupportedVersionCode: -32022; readonly headerMismatchCode: -32020; readonly ignoredHeaders: readonly ["mcp-session-id"]; readonly clientCredentialsExtension: "io.modelcontextprotocol/oauth-client-credentials" }
 export declare const QUEUE: { readonly maxQueuedInputs: 200; readonly refusedTypes: readonly ["message", "turn-finished", "state", "notice"]; readonly contributedRefused: true }
 export declare const RATE_LIMITS: { readonly windowMs: number; readonly tokenRequestsPerWindow: number; readonly tokenRequestsPerAddressPerWindow: number; readonly retryAfterHeader: "retry-after" }
-export declare const REFUSAL: { readonly limitExceeded: "limit-exceeded"; readonly invalidArguments: "invalid-arguments"; readonly queueFull: "queue-full"; readonly rateLimited: "rate-limited"; readonly operationFailed: "operation-failed"; readonly forbidden: "forbidden"; readonly unknownSession: "unknown-session"; readonly expired: "expired"; readonly conflict: "conflict"; readonly unavailable: "unavailable"; readonly unsupportedOperation: "unsupported-operation"; readonly notReferenced: "not-referenced"; readonly tooLarge: "too-large"; readonly imagesUnsupported: "images-unsupported"; readonly notManaged: "not-managed"; readonly featureOff: "feature-off"; readonly sessionNotLive: "session-not-live"; readonly invalidDecision: "invalid-decision"; readonly riskRequired: "risk-required"; readonly reasonRequired: "reason-required"; readonly allowNeedsLowRisk: "allow-needs-low-risk"; readonly argumentsIncomplete: "arguments-incomplete"; readonly questionRequired: "question-required"; readonly modeUser: "mode-user"; readonly badAnswer: "bad-answer"; readonly alreadySettled: "already-settled"; readonly grantInvalid: "grant-invalid"; readonly prefixNotShellTool: "prefix-not-shell-tool"; readonly prefixEmpty: "prefix-empty"; readonly prefixNotInCall: "prefix-not-in-call"; readonly expiresRequired: "expires-at-required"; readonly expiresInvalid: "expires-at-invalid"; readonly expiresPast: "expires-at-past"; readonly grantUnknown: "unknown"; readonly grantEnded: "ended"; readonly empty: "empty"; readonly alreadyPaired: "already-paired"; readonly idTaken: "id-taken"; readonly nameInvalid: "name-invalid"; readonly nameTaken: "name-taken"; readonly unknownEvent: "unknown-event"; readonly digestMismatch: "digest-mismatch"; readonly successorUnpaired: "successor-unpaired" }
+export declare const REFUSAL: { readonly limitExceeded: "limit-exceeded"; readonly invalidArguments: "invalid-arguments"; readonly queueFull: "queue-full"; readonly rateLimited: "rate-limited"; readonly operationFailed: "operation-failed"; readonly forbidden: "forbidden"; readonly unknownSession: "unknown-session"; readonly expired: "expired"; readonly conflict: "conflict"; readonly unavailable: "unavailable"; readonly unsupportedOperation: "unsupported-operation"; readonly notReferenced: "not-referenced"; readonly tooLarge: "too-large"; readonly imagesUnsupported: "images-unsupported"; readonly notManaged: "not-managed"; readonly featureOff: "feature-off"; readonly sessionNotLive: "session-not-live"; readonly invalidDecision: "invalid-decision"; readonly riskRequired: "risk-required"; readonly reasonRequired: "reason-required"; readonly allowNeedsLowRisk: "allow-needs-low-risk"; readonly grantNeedsLowRisk: "grant-needs-low-risk"; readonly argumentsIncomplete: "arguments-incomplete"; readonly questionRequired: "question-required"; readonly modeUser: "mode-user"; readonly badAnswer: "bad-answer"; readonly alreadySettled: "already-settled"; readonly grantInvalid: "grant-invalid"; readonly prefixNotShellTool: "prefix-not-shell-tool"; readonly prefixEmpty: "prefix-empty"; readonly prefixNotInCall: "prefix-not-in-call"; readonly expiresRequired: "expires-at-required"; readonly expiresInvalid: "expires-at-invalid"; readonly expiresPast: "expires-at-past"; readonly grantUnknown: "unknown"; readonly grantEnded: "ended"; readonly empty: "empty"; readonly alreadyPaired: "already-paired"; readonly idTaken: "id-taken"; readonly nameInvalid: "name-invalid"; readonly nameTaken: "name-taken"; readonly unknownEvent: "unknown-event"; readonly digestMismatch: "digest-mismatch"; readonly successorUnpaired: "successor-unpaired" }
 export declare const REQUEST_GATE: {
   readonly checkOrder: readonly [405, 403, 503]
   readonly admitOrder: readonly [413, 429]
@@ -894,6 +911,7 @@ export declare const SCOPE: { readonly full: "agent"; readonly pair: "agent:pair
 export declare const SDK_PINS: { readonly "@modelcontextprotocol/server": "2.4.0"; readonly "@modelcontextprotocol/node": "2.1.2" }
 export declare const SETTINGS_REFUSAL: { readonly tokenDuplicate: "token-duplicate" }
 export declare const SETTLED_BY: { readonly user: "user"; readonly principal: "principal"; readonly delegate: "delegate" }
+export declare const DELEGATE_OUTCOME: { readonly passed: "passed"; readonly failed: "failed" }
 export declare const READ_ROLE: { readonly user: "user"; readonly assistant: "assistant"; readonly principal: "principal"; readonly agent: "agent"; readonly context: "context" }
 export declare const SETTLEMENT_OUTCOME: { readonly allowed: "allowed"; readonly rejected: "rejected"; readonly answered: "answered" }
 export declare const TARGET_CODE: { readonly unreachable: "TARGET_UNREACHABLE"; readonly refused: "TOKEN_REFUSED"; readonly incompatible: "TARGET_INCOMPATIBLE"; readonly revoked: "token-revoked"; readonly insecure: "target-insecure"; readonly invalid: "target-invalid" }
