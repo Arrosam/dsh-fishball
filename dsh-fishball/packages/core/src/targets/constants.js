@@ -34,9 +34,9 @@ export const TARGET_LOG = Object.freeze({
  * - `refreshAfter`: the connector tools whose answer reports a session as running (WAKE-REDUCE:
  *   "running" is now told by these tools' results, not by an event), so the bridge's answer to
  *   Fishball's own call asks for a new list;
- * - `unexpected`: the code logged for an answer that is neither a success with `sessions` nor a refusal;
- * - `subagentsField`: a summary's count of running direct subagents (connector RUNNING-SUBAGENTS
- *   amendment, 2026-11-29); a session counts as running while it is above 0, as DSH's spinner does.
+ * - `unexpected`: the code logged for an answer that is neither a success with `sessions` nor a refusal.
+ * Which summary counts as running (`running` or `runningSubagents` above 0) is fishball-shared's
+ * `session-running` rule, shared with fishball-taskboard.
  */
 export const TARGET_SESSIONS = Object.freeze({
   limitArgument: 'limit',
@@ -44,7 +44,6 @@ export const TARGET_SESSIONS = Object.freeze({
   refreshOn: Object.freeze([MCP.eventTypes.state, MCP.eventTypes.turnFinished, MCP.eventTypes.handover, MCP.eventTypes.takeback, MCP.eventTypes.retirement]),
   refreshAfter: Object.freeze([MCP.tools.sessionStart, MCP.tools.sessionMessage, MCP.tools.sessionRedirect, MCP.tools.sessionStop, MCP.tools.sessionRelease]),
   unexpected: 'unexpected-answer',
-  subagentsField: 'runningSubagents',
   /**
    * How often a target's running sessions are read while a Fishball page watches (sessions.js). The
    * connector sends no event when a session starts running, so this bounds how long a session that

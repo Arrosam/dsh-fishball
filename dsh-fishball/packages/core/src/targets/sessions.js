@@ -2,7 +2,8 @@
  * One target epoch's running managed sessions (the sidebar's nested list): the sessions this
  * Fishball manages on that DSH (connector `sessions_list`: exactly the caller's managed root
  * sessions, those it started and those the user handed over) that are in progress now: the root's
- * turn or any of its subagents running, as DSH's sidebar spinner reads it (`inProgress`).
+ * turn or any of its subagents running, as DSH's sidebar spinner reads it (fishball-shared
+ * `sessionRunning`, the rule fishball-taskboard's session state applies too).
  *
  * Refreshed once each time the link becomes `connected`, after any polled mailbox page holding an
  * event that can change the answer (`TARGET_SESSIONS.refreshOn`: the connector pushes them for
@@ -26,6 +27,7 @@
 import { LINK, MCP } from '../../contracts/constants.js'
 import { codeOf } from '../events/diagnostics.js'
 import { TARGET_LOG, TARGET_SESSIONS } from './constants.js'
+import { sessionRunning } from 'fishball-shared/session-running'
 
 const REFRESH_ON = new Set(TARGET_SESSIONS.refreshOn)
 const REFRESH_AFTER = new Set(TARGET_SESSIONS.refreshAfter)
@@ -35,19 +37,11 @@ const LIST = MCP.tools.sessionsList
 /** The global interval; its handle is unref'd where it is armed, so it never keeps a stopping process alive. */
 const GLOBAL_TIMERS = Object.freeze({ setInterval: (fn, ms) => setInterval(fn, ms), clearInterval: (handle) => clearInterval(handle) })
 
-/**
- * Whether a listed session is in progress as DSH's own sidebar spins for it: its own turn runs, or
- * one of its subagents does (the connector's `runningSubagents`, RUNNING-SUBAGENTS amendment; the
- * user's request of 2026-11-29). A connector that predates the field sends none, which reads 0.
- */
-const inProgress = (session) => session?.running === true
-  || (Number.isInteger(session?.[TARGET_SESSIONS.subagentsField]) && session[TARGET_SESSIONS.subagentsField] > 0)
-
 /** The in-progress sessions of a `sessions_list` success, or `undefined` for any other answer. */
 function runningOf(result) {
   if (result?.ok !== true || !Array.isArray(result.sessions)) return undefined
   return Object.freeze(result.sessions
-    .filter((session) => inProgress(session) && typeof session.sessionId === 'string')
+    .filter((session) => sessionRunning(session) && typeof session.sessionId === 'string')
     .map((session) => Object.freeze({ sessionId: session.sessionId, title: typeof session.title === 'string' ? session.title : '' })))
 }
 

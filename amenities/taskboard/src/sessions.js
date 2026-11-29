@@ -2,9 +2,12 @@
  * The observed state of the managed sessions on Fishball's targets (contract §2 "Session state";
  * proposal "Signals required, not assumed"). Read through core's target-bound bridge only (its
  * public X12 surface), never connector internals:
- * - `running` / `idle`: the connector's `sessions_list` `running` flag of a session this Fishball
- *   manages, the same source as core's running-session sidebar list. A trusted `turn-finished`
- *   (a standstill of the whole session tree) marks it idle at once;
+ * - `running` / `idle`: whether the connector's `sessions_list` summary of a session this Fishball
+ *   manages counts as running by fishball-shared's `sessionRunning`, the same source and rule as
+ *   core's running-session sidebar list: its root turn runs or any direct subagent does
+ *   (`runningSubagents` above 0), so a session whose root turn ended while its subagents still work
+ *   holds its task in_progress and does not wake Fishball. A trusted `turn-finished` (a standstill
+ *   of the whole session tree) marks it idle at once;
  * - `unknown`: its target is not connected, its endpoint epoch is not the current one, or no
  *   successful read yet. Unknown never wakes Fishball and never moves a task (the user, 2026-11-29).
  * A complete successful read of a connected target that no longer lists a session reports it gone
@@ -14,6 +17,7 @@
  */
 import { HOST, LOG, NAMESPACE, SESSION_STATE, TEXT } from './constants.js'
 import { sessionKey as keyOf } from './tasks.js'
+import { sessionRunning } from 'fishball-shared/session-running'
 
 const sessionKey = (targetId, endpointEpoch, sessionId) => keyOf({ targetId, endpointEpoch, sessionId })
 
@@ -47,7 +51,7 @@ export function createSessions({ instance, onGone, onChange, logger }) {
     for (const session of sessions) {
       if (typeof session?.sessionId !== 'string') continue
       listed.add(session.sessionId)
-      const next = { state: session.running === true ? SESSION_STATE.running : SESSION_STATE.idle, title: typeof session.title === 'string' ? session.title : '' }
+      const next = { state: sessionRunning(session) ? SESSION_STATE.running : SESSION_STATE.idle, title: typeof session.title === 'string' ? session.title : '' }
       const key = sessionKey(targetId, endpointEpoch, session.sessionId)
       const before = seen.get(key)
       if (before?.state !== next.state || before?.title !== next.title) { seen.set(key, next); changed = true }

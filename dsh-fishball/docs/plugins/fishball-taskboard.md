@@ -63,8 +63,12 @@ progress integer 0–100). `version` starts at 1 and rises with every change of 
 ### Session state
 
 Each active binding has a **state**, never stored as a task status:
-- `running`: the connector reports the managed root as running (`sessions_list` `running`, the same
-  source as the sidebar's running list; whether that covers running subagents is the connector's rule);
+- `running`: the connector's `sessions_list` summary of the managed root reports its root turn running
+  (`running` true) or any of its direct subagents running (`runningSubagents` above 0): the same
+  source and the same rule as the sidebar's running list (fishball-shared `sessionRunning`, DSH's
+  spinner rule, 2026-11-29). A root whose own turn ended while its subagents still work stays
+  `running`, so it holds its task `in_progress` and does not wake Fishball; a connector without
+  `runningSubagents` reads 0;
 - `idle`: connected, still managed by this Fishball, not running (or its `turn-finished` was just seen);
 - `unknown`: the target is not connected, its epoch retired, or no answer yet.
 A managed-sessions read (`sessions_list` through core's target-bound bridge) that no longer lists

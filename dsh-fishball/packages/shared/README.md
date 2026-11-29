@@ -9,7 +9,7 @@ never appears on a Plugins page. It ships inside the tarball of every Fishball-s
 as a bundled dependency, so an install fetches nothing from a registry. You never install it by hand.
 
 It holds only modules that at least two Fishball-side packages use: a module with one user lives in that
-user. Today there are two:
+user. Today there are three:
 
 - `./ui-seam`: the contract between `fishball-core` and `fishball-ui` (the status words, the
   `fishballInstance.ui` seam, the target list `SEAM_TARGETS` and its routes, the brand setting
@@ -19,6 +19,11 @@ user. Today there are two:
   (`fishball-board`, `fishball-heartbeat`, `fishball-taskboard`) and fishball-ui's Node row bind to a
   compatible `fishballInstance` and report a missing core once. It was `board/src/instance.js` inside
   `fishball-amenities` until the amenities became their own packages (2026-11-21).
+- `./session-running`: `sessionRunning` and `SESSION_RUNNING`, the one rule for whether a connector
+  `sessions_list` summary counts as running (its root turn runs, or `runningSubagents` is above 0, as
+  DSH's sidebar spinner reads it). `fishball-core`'s running-session sidebar list and
+  `fishball-taskboard`'s session state both apply it, so the board never wakes Fishball for a session
+  the sidebar still shows as running (2026-11-29).
 
 It imports no other package. The DSH side has its own library, `dsh-connector-shared` (in the
 dsh-connector repository); no module is shared across the two sides.
@@ -27,9 +32,10 @@ dsh-connector repository); no module is shared across the two sides.
 
 | path | what |
 |---|---|
-| `package.json` | manifest: exports `./ui-seam`, `./instance-follower`; no `dsh` field |
+| `package.json` | manifest: exports `./ui-seam`, `./instance-follower`, `./session-running`; no `dsh` field |
 | `ui-seam.js` | the core / fishball-ui seam: frozen data only |
 | `instance-follower.js` | `followInstance`, `reportCoreMissing` |
+| `session-running.js` | `sessionRunning`, `SESSION_RUNNING` |
 | `tests/` | its own tests (not shipped) |
 
 ## Testing
