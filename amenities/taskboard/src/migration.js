@@ -120,6 +120,7 @@ export async function cutover(ctx, store, { defineDomain, now, newId }) {
       return { doc: { ...doc, tasks: copy.tasks, memos: copy.memos, reviews: copy.reviews, imported: copy.imported, cutover: { state: CUTOVER.imported, at } } }
     })
     const state = store.read().cutover
-    log.info(LOG.cutover, state?.state, state?.why ?? store.read().imported?.source ?? '')
+    // Both placeholders always get a word: an empty argument leaves the logger's %s unformatted.
+    log.info(LOG.cutover, state?.state ?? CUTOVER.conflict, state?.why ?? store.read().imported?.source ?? state?.state ?? CUTOVER.conflict)
   } catch { /* storage refused: the next start tries again */ }
 }
