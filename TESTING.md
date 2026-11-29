@@ -45,3 +45,7 @@ See [the package inventory comparison](TESTING-INVENTORY.md) for the test-split 
 ## Independence
 
 Tests may import their own files or package, Node built-ins, and declared dependencies by package name through their public exports. Declare shared test helpers as dev dependencies in each consumer. Do not import other workspaces’ source or tests by path, or inherit a nested package’s dependency declarations from its parent. Cross-package scenarios belong in release-only integration workspaces. The runner checks static imports, re-exports, literal `import()` and `require()` calls, common path-literal references, and the existing amenity boundaries before executing the package.
+
+## Client chunk stamps
+
+DSH serves a package's `client.<name>.js` chunks at `?rev=` taken from the file stat of its `client.js` alone, with immutable caching, so a chunk edited on its own would reach browsers only after a hard reload. A chunked package's `client.js` therefore ends with a stamp of its chunks' names and bytes. After editing a chunk, run `node scripts/client-stamps.mjs`; the runner refuses to test (or `--list`) one package whose stamp is stale; `test:changed -- --list` only selects and does not check.

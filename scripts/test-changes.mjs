@@ -2,7 +2,7 @@ import { execFileSync } from 'node:child_process'
 import path from 'node:path'
 import { owner } from './test-workspaces.mjs'
 
-const ROOT_FILES = /^(?:tests\/|assets\/|locale\/|index\.js$|client(?:\.amenities)?\.js$|cordis\.patch\.yml$|scripts\/(?:test[.-]|module-specifiers\.mjs$|amenity-boundaries\.mjs$))/
+const ROOT_FILES = /^(?:tests\/|assets\/|locale\/|index\.js$|client(?:\.amenities)?\.js$|cordis\.patch\.yml$|scripts\/(?:test[.-]|module-specifiers\.mjs$|amenity-boundaries\.mjs$|client-stamps\.mjs$))/
 const GLOBAL_FILES = new Set(['package.json', 'package-lock.json', '.npmrc', '.node-version', '.nvmrc', '.gitignore'])
 const COMPONENT_SCRIPTS = /^(dsh-fishball(?:-instance)?|dsh-connector)\/scripts\//
 

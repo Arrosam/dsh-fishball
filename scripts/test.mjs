@@ -6,6 +6,7 @@ import { pathToFileURL } from 'node:url'
 import { changedPackages, git } from './test-changes.mjs'
 import { withWorkers } from './test-workers.mjs'
 import { checkPackage, formatProblems } from './test-independence.mjs'
+import { staleMessage, staleStamps } from './client-stamps.mjs'
 import { ROOT, MANIFEST, linkWorkspaces, suites, within, workspaces } from './test-workspaces.mjs'
 
 const OPTIONS = { changed: { type: 'boolean' }, base: { type: 'string' }, list: { type: 'boolean' }, serial: { type: 'boolean' }, against: { type: 'string' }, file: { type: 'string', multiple: true } }
@@ -27,6 +28,9 @@ function pickFiles(pkg, wanted, paths) {
 export async function runPackage(pkg, catalog, opts = {}) {
   const problems = checkPackage(pkg, catalog)
   if (problems.length) throw new Error(formatProblems(problems))
+  // A chunk edited without its stamp would reach browsers only after a hard reload (client-stamps.mjs).
+  const stale = staleStamps(pkg.abs, pkg.excludes)
+  if (stale.length) throw new Error(staleMessage(pkg.root, stale))
   if (opts.args?.some((arg) => !arg.startsWith('-') || arg === '--')) throw new Error('Pass Node test options as --option=value and select files with --file')
   const files = pickFiles(pkg, opts.file, opts.paths ?? [])
   if (opts.list) {

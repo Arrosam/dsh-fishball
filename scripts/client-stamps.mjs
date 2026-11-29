@@ -1,0 +1,114 @@
+#!/usr/bin/env node
+/**
+ * Side-chunk stamps. DSH's client modules (dsh-client-modules `artifactRevision`, the same from
+ * 0.2.1-rc.2 to 0.2.2-rc.5) give a package one rev, taken from the stat (mtime, ctime, size) of its
+ * `client.js` alone, and serve every package-local `client.<name>.js` beside it only at
+ * `?rev=<that rev>`, cached as immutable. A change to a chunk alone keeps its URL, so a browser
+ * keeps the old chunk until a hard reload. This is DSH's rule and the chunk URL is DSH's, so the
+ * packages work around it: a chunked package's client.js ends with a stamp of its chunks' names and
+ * bytes. A chunk change then changes client.js too, so git checkout and npm/pnpm installs rewrite it,
+ * and DSH gives every chunk a new rev.
+ *
+ * `node scripts/client-stamps.mjs` refreshes every stamp in the repository; the test runner refuses
+ * to test a package whose stamp is stale (scripts/test.mjs).
+ */
+import { createHash } from 'node:crypto'
+import fs from 'node:fs'
+import path from 'node:path'
+import { pathToFileURL } from 'node:url'
+
+export const STAMP = Object.freeze({
+  /** dsh-client-modules CLIENT_CHUNK, and the `client.node.*` names its route refuses. */
+  chunk: /^client\.[A-Za-z0-9][A-Za-z0-9._-]*\.js$/,
+  nodeChunk: 'client.node.',
+  /** The stamp is the last line of client.js: a comment, so the client's behaviour is unchanged. */
+  prefix: '/* Side-chunk stamp (DSH revisions client.*.js by client.js alone; scripts/client-stamps.mjs): ',
+  suffix: ' */',
+  eol: '\n',
+  hash: 'sha256',
+  digestLength: 16,
+  /** Frames each chunk's name and bytes so no byte can move across a boundary unnoticed. */
+  separator: '\0',
+  manifest: 'package.json',
+  clientExport: './client',
+  /** Test and spike fixtures are not served packages; installed dependencies are not ours. */
+  skipped: Object.freeze(['node_modules', 'tests', 'spikes']),
+  command: 'node scripts/client-stamps.mjs',
+})
+
+const ROOT = path.resolve(import.meta.dirname, '..')
+
+/** The client file a manifest serves to DSH (`dsh.client` plus `exports["./client"]`), if any. */
+function clientOf(manifestPath) {
+  const manifest = JSON.parse(fs.readFileSync(manifestPath, 'utf8'))
+  if (manifest.dsh?.client === undefined) return undefined
+  const target = manifest.exports?.[STAMP.clientExport]
+  const relative = typeof target === 'string' ? target : target?.default
+  return typeof relative === 'string' ? path.join(path.dirname(manifestPath), relative) : undefined
+}
+
+/** The chunk names DSH serves beside a client file, sorted. */
+export function chunksOf(client) {
+  return fs.readdirSync(path.dirname(client)).filter((name) => STAMP.chunk.test(name) && !name.startsWith(STAMP.nodeChunk)).sort()
+}
+
+/** The digest of a client file's chunks, or undefined when it has none (no stamp is needed). */
+export function digestOf(client) {
+  const chunks = chunksOf(client)
+  if (!chunks.length) return undefined
+  const hash = createHash(STAMP.hash)
+  for (const name of chunks) hash.update(name).update(STAMP.separator).update(fs.readFileSync(path.join(path.dirname(client), name))).update(STAMP.separator)
+  return hash.digest('hex').slice(0, STAMP.digestLength)
+}
+
+/** `text` with its stamp line replaced by the one for `digest` (removed when digest is undefined). */
+export function stamped(text, digest) {
+  const lines = (text.endsWith(STAMP.eol) ? text.slice(0, -STAMP.eol.length) : text).split(STAMP.eol)
+  const hasStamp = lines.at(-1).startsWith(STAMP.prefix)
+  // A client without chunks and without a stamp keeps its exact bytes (and so its DSH rev).
+  if (!hasStamp && digest === undefined) return text
+  if (hasStamp) lines.pop()
+  if (digest !== undefined) lines.push(STAMP.prefix + digest + STAMP.suffix)
+  return lines.join(STAMP.eol) + STAMP.eol
+}
+
+/** Every served client file under `dir`, outside the absolute folders in `skip`. */
+export function clientFiles(dir, skip = []) {
+  const found = []
+  const walk = (folder) => {
+    for (const entry of fs.readdirSync(folder, { withFileTypes: true })) {
+      if (entry.name.startsWith('.') || STAMP.skipped.includes(entry.name)) continue
+      const file = path.join(folder, entry.name)
+      if (entry.isDirectory()) { if (!skip.includes(file)) walk(file) }
+      else if (entry.name === STAMP.manifest) { const client = clientOf(file); if (client !== undefined && fs.existsSync(client)) found.push(client) }
+    }
+  }
+  walk(dir)
+  return found.sort()
+}
+
+/** Each client file whose stamp does not match its chunks, with the text it should have. */
+function pending(dir, skip) {
+  return clientFiles(dir, skip).flatMap((client) => {
+    const text = fs.readFileSync(client, 'utf8')
+    const next = stamped(text, digestOf(client))
+    return next === text ? [] : [{ client, next }]
+  })
+}
+
+/** The client files under `dir` whose stamp is stale or missing. */
+export const staleStamps = (dir, skip) => pending(dir, skip).map(({ client }) => client)
+
+/** Refresh every stale stamp under `dir`; returns the files written. */
+export function writeStamps(dir, skip) {
+  return pending(dir, skip).map(({ client, next }) => { fs.writeFileSync(client, next); return client })
+}
+
+/** Why the runner refuses a package with stale stamps, and the command that fixes it. */
+export const staleMessage = (root, files) =>
+  'stale side-chunk stamp (DSH would keep serving the old chunks at the same rev); run ' + STAMP.command + ':\n' +
+  files.map((file) => '  ' + path.relative(root, file)).join('\n')
+
+if (process.argv[1] && pathToFileURL(process.argv[1]).href === import.meta.url) {
+  for (const file of writeStamps(ROOT)) console.log('stamped ' + path.relative(ROOT, file))
+}
