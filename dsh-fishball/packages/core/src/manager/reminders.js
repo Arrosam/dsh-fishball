@@ -43,7 +43,7 @@ import { freezeMessage } from '@deepseek-ai/dsh-llm'
 import { defineTool } from '@deepseek-ai/dsh-tools'
 import { createHandover } from '../events/handover.js'
 import { renderJson } from '../tool-output.js'
-import { TOOL } from './reminder-tools.js'
+import { REMINDER_SOURCE, TOOL } from './reminder-tools.js'
 import {
   advance,
   decodeRecord,
@@ -135,7 +135,7 @@ const TIMER = Object.freeze({ maxDelayMs: 2_147_483_647, retryMs: 5_000 })
 
 /** The model-facing frame the schedule service uses; the chat shows `schedule` as "Reminder". */
 const DELIVERY = Object.freeze({
-  source: 'schedule',
+  source: REMINDER_SOURCE,
   mode: 'host',
   heading: '[SCHEDULE REMINDER]',
   origin: 'This is a scheduled message from the user',

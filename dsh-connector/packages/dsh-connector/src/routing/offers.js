@@ -27,12 +27,11 @@
  * nobody polls. A disable keeps them on, because the held box is pollable again on re-enable.
  * Only offers (K1 OFFER_TYPES) are recorded: C-WIRE-2 removed `ask_agent`, the producer of `ask`.
  *
- * Escalated (C-WIRE-2): a principal's `escalate` (or a question's `toUser`) also shows the request
- * to the user. K1 says escalate settles nothing, so the record stays until the first answer settles
- * it (the user's, to the same pair as every settlement, or the principal's) or its call ends
- * (withdrawn). It stays the agent's too (the user, 2026-11-21: "Fishball can always answer while
- * the request is open"): `liveOffers` lists it, its answer is accepted, a session leaving
- * management retires it as any other offer, and a succession re-issues it.
+ * A question's card also shows in its session, so the record stays until the first answer settles
+ * it (the user's on that card, to the same pair as every settlement, or the principal's) or its call
+ * ends (withdrawn); it stays the agent's to answer meanwhile (the user, 2026-11-21: "Fishball can
+ * always answer while the request is open"). Nothing is escalated to the user any more: C-WIRE-2's
+ * `escalate` was removed by the NO-DIRECT-TO-USER amendment, part 2 (mcp-schema README).
  *
  * One record per **request** (C-SUCCEED; R-HOST-09, Q-S3-1: one settlement record per request,
  * offer id `<requestId>.r<revision>`). A succession re-issues a live offer as revision n+1 to the
@@ -108,19 +107,11 @@ export function createOfferLedger({ mailbox, produce, onRetireFailed }) {
     /**
      * The live offers of `sessionId` with their holders and current descriptors (C-TOOLS'
      * `interactions.liveOffers` port, which C-WIRE binds to this: `approvals_list` and the answer
-     * check read the current `offerId` from here). Escalated ones are listed too (module comment).
+     * check read the current `offerId` from here).
      */
     liveOffers: (sessionId) => Object.freeze([...live.values()]
       .filter((record) => record.sessionId === sessionId)
       .map((record) => Object.freeze({ principalKey: record.principalKey, descriptor: Object.freeze(structuredClone(record.draft.payload)) }))),
-
-    /** A principal escalated the offer to the user (module comment). @returns whether it was live and not escalated yet */
-    escalate(offerId) {
-      const record = recordOf(offerId)
-      if (record === undefined || record.escalated === true) return false
-      record.escalated = true
-      return true
-    },
 
     /** An offer was answered: it is no longer live. @returns whether it was live */
     settle: (offerId) => take(offerId) !== undefined,

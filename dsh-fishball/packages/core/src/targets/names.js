@@ -59,9 +59,10 @@ const digestOf = (tuple) => createHash(TOOL.digestAlgorithm).update(JSON.stringi
 /**
  * The binding of one tool: its final name and the tuple it is bound to (the tool-bindings record).
  * @param {{targetId: string, endpointEpoch: string, name: string | null}} source the target epoch
- * @param {string} facade the façade name (a core tool, `__`-mapped contributed name, or local helper)
- * @param {string} rawName the name sent to the connector (or the local helper's own name)
- * @param {string} origin `TOOL.origin.remote` or `TOOL.origin.local`
+ * @param {string} facade the façade name (a core tool or `__`-mapped contributed name)
+ * @param {string} rawName the name sent to the connector
+ * @param {string} origin `TOOL.origin.remote` (bindings stored with the removed `local` origin, the
+ *   target-bound permission `ask_user`, stay only as tombstones)
  * @returns {{name: string, tuple: string, valid: boolean}} `valid` false when the result breaks the
  *   model-facing grammar (a façade with a character outside it): never registered
  */

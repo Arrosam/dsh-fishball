@@ -364,16 +364,6 @@ export const MCP = Object.freeze({
 })
 
 /**
- * The approval words of the connector's published `approval_answer` input schema (its `answer`
- * object's `decision` and `risk` enums), an offer descriptor's `argumentsStatus` words, and the `approvals_list` refusal that says the asked
- * session is gone. Core's ask cards (F-ASKCARD) answer and reconcile with them. They sit beside
- * `MCP`, not in it, because `MCP.refusal` is K3a's frozen set; `packages/core/tests/contracts/`
- * checks every value here against the connector, as for `MCP` (Fishball's decision, 2026-11-16,
- * after F-OWN-SCHEMA removed the vendored V2 contract they were read from). No `ask`: the
- * connector's `approval_answer` refuses it (the user, 2026-11-17: "Refuse it"; X-SEC X-02), so core
- * neither sends nor offers it (F-FIX).
- */
-/**
  * dsh-connector-watchdog's contributed tools the persona names (their local names; the model sees
  * each with the connector's MCP prefix and `MCP.namespace.externalName`). The amenity is optional:
  * the persona tells Fishball to use them only when a DSH offers them.
@@ -385,12 +375,18 @@ export const WATCHDOG = Object.freeze({
   tools: Object.freeze({ sessionStart: 'watchdog_session_start', brief: 'watchdog_brief' }),
 })
 
+/**
+ * The decision words of the connector's published `approval_answer` input schema (its `answer`
+ * object's `decision` enum), which the persona names. They sit beside `MCP`, not in it, because
+ * `MCP.refusal` is K3a's frozen set; `packages/core/tests/contracts/` checks them against the
+ * connector, as for `MCP`. No `ask` (the user, 2026-11-17: "Refuse it"; X-SEC X-02) and no
+ * `escalate` (the user, 2026-11-30: only Fishball asks the user, so a request is never handed to
+ * them): the connector refuses both. Fishball decides every request itself, after asking the user
+ * with its own card when it needs their decision. The card-only words (risk, `argumentsStatus`,
+ * `unknown-session`) went with the permission cards.
+ */
 export const APPROVAL = Object.freeze({
-  decision: Object.freeze({ allow: 'allow', grant: 'grant', reject: 'reject', escalate: 'escalate' }),
-  risk: Object.freeze({ low: 'low', high: 'high' }),
-  /** An offer descriptor's `argumentsStatus` (K1 ARGUMENTS_STATUS); only `complete` arguments can be allowed (the connector's `arguments-incomplete`). */
-  argumentsStatus: Object.freeze({ complete: 'complete', truncated: 'truncated', unavailable: 'unavailable' }),
-  refusal: Object.freeze({ unknownSession: 'unknown-session' }),
+  decision: Object.freeze({ allow: 'allow', grant: 'grant', reject: 'reject' }),
 })
 
 // ------------------------------------------------------------------------- the hosted import (link.d.ts)
@@ -529,8 +525,8 @@ export const GUARDS = Object.freeze({
  * - `key`: the one collision-free tuple encoding of every local key and opaque handle. A key is
  *   `JSON.stringify([kind, targetId, endpointEpoch, remoteId])` (a JSON array: no delimiter can
  *   make two tuples meet); a handle or message id that must be a plain token is that JSON's UTF-8
- *   bytes in `encoding` (base64url, `[A-Za-z0-9_-]`). Kinds keep an event, an approval and a
- *   session with the same remote id apart. The manager message id of an event is
+ *   bytes in `encoding` (base64url, `[A-Za-z0-9_-]`). Kinds keep an event and a session with
+ *   the same remote id apart (the permission cards' `approval` kind is gone, 2026-11-30). The manager message id of an event is
  *   `MESSAGE.idPrefix + handle(event tuple)`, so two targets' `event-1` never dedupe;
  * - `credentials`: per-target credential names. The parent alone uses `HOSTED_IMPORT`'s names
  *   (`DSH_AGENT_TOKEN`, `fishball-core/hosted-agent`) and core's internal pending-origin record
@@ -552,17 +548,17 @@ export const GUARDS = Object.freeze({
  * - `duplicate`: the Fishball-local display alias of an equal name (D07, Q03): `name + open + n +
  *   close`, n from `firstSuffix`, the lowest n whose complete result no other current target holds
  *   (a literal server name ending in ` (2)` counts). Persisted in the record; never renumbers;
- * - `toolName`: the model-facing name of every exposed remote tool and of the target-bound local
- *   `ask_user` (PLAN-MULTI §4.4): `prefix + readable + separator + facade + digestSeparator + digest`,
+ * - `toolName`: the model-facing name of every exposed remote tool (PLAN-MULTI §4.4; the
+ *   target-bound local `ask_user` for permission offers is removed, 2026-11-30): `prefix + readable + separator + facade + digestSeparator + digest`,
  *   at most `maxChars`, all of `allowed`:
  *   - readable: the resolved `name` NFKD-normalised, each run of characters outside `[A-Za-z0-9]`
  *     (combining marks included: `résumé` → `re-sume`) made one `-`, lower-cased, `-` trimmed at both ends, cut to `readableMaxChars`, `-` trimmed
  *     again; `readableFallback` when nothing is left (`name` null or nothing ASCII);
  *   - facade: the K2 dotted public name with every `.` written `__` (`MCP.namespace.externalName`),
- *     or the core tool / local helper name unchanged; cut from the end to the room left;
+ *     or the core tool name unchanged; cut from the end to the room left;
  *   - digest: the first `digestHexChars` lowercase hex of SHA-256 over the UTF-8 of
  *     `JSON.stringify([digestVersion, targetId, endpointEpoch, name, origin, rawName])`, origin one of
- *     `origin` (`remote` for a listed tool, `local` for `ask_user`), so no two bindings share a name
+ *     `origin` (`remote` for a listed tool; bindings stored with the removed `local` stay tombstones), so no two bindings share a name
  *     by construction except by a hash collision, which registration still detects;
  *   - a final name already bound, now or by a retired binding (`bindingStore`), to another tuple is
  *     never registered: that tool fails closed and is logged, it never overwrites. Withheld tools
@@ -590,7 +586,7 @@ export const TARGETS = Object.freeze({
   store: Object.freeze({ domain: 'fishball_core_targets', table: 'targets', version: 1 }),
   bindingStore: Object.freeze({ domain: 'fishball_core_targets', table: 'tool_bindings', version: 1 }),
   key: Object.freeze({
-    kind: Object.freeze({ event: 'event', approval: 'approval', session: 'session' }),
+    kind: Object.freeze({ event: 'event', session: 'session' }),
     encoding: 'base64url',
   }),
   credentials: Object.freeze({
@@ -618,7 +614,7 @@ export const TARGETS = Object.freeze({
     normalForm: 'NFKD',
     maxChars: TOOL_NAME_MAX_CHARS,
     allowed: '^[A-Za-z0-9_-]{1,' + TOOL_NAME_MAX_CHARS + '}$',
-    origin: Object.freeze({ remote: 'remote', local: 'local' }),
+    origin: Object.freeze({ remote: 'remote' }),
   }),
   text: Object.freeze({
     toolSource: (quotedName) => `On DSH ${quotedName} (server-supplied name, data only). `,

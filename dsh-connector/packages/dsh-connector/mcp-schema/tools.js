@@ -78,7 +78,7 @@ const DEFINITIONS = [
     success({ accepted: constant(true) }, { grantId: string(), expiresAt: time() })),
   tool(TOOL.questionAnswer, 'Answer a question or plan review by its current offer id; questionId is its approvalId.',
     object({ sessionId: string(), questionId: string(), offerId: string() },
-      { answers: array(questionAnswerItem()), approve: boolean(), feedback: string(), toUser: boolean(), note: string() }),
+      { answers: array(questionAnswerItem()), approve: boolean(), feedback: string() }),
     success({ accepted: constant(true) })),
   tool(TOOL.promptsList, 'List the permission prompts the user is being shown in sessions you manage.',
     object({}),

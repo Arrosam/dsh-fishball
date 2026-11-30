@@ -130,28 +130,18 @@ spaces. A whitespace-only setting counts as unset.
 
 ### Automatic rejection of incomplete permission requests
 
-On by default. For a managed session, the connector rejects a new permission request before asking
+Always on. For a managed session, the connector rejects a new permission request before asking
 anyone if its arguments are truncated or unavailable and no standing grant already covers the call.
-The requesting session gets a reason and retry guidance in the tool result when possible.
+The requesting session is told why and to split the work into shorter calls, in the tool result when possible.
 Otherwise, the connector queues best-effort feedback for the session's next step without waking it. The connector logs the rejection at info level
 without including the arguments. There is no approval prompt, Fishball card, or action notification.
-Set `requests.autoRejectIncompleteArguments` to `false` to restore the previous approval path;
-this does not change an already pending request.
+There is no setting to turn this off (the user, 2026-11-30); a stored
+`requests.autoRejectIncompleteArguments` is ignored.
 
 **Truncated** means the recorded argument text exceeds `argumentExcerptBytes` in UTF-8 bytes
 (default 8,192). **Unavailable** means the connector cannot match the approval to a logged call by
 both call ID and tool name. The advice to keep shell commands well under 2,000 characters is not a
 separate limit.
-
-### Automatic permission cards in Fishball
-
-On by default. Set `requests.autoEscalatePermissions` to `false` to turn it off for new
-requests. Fishball gets one turn to decide an uncovered managed permission. If it escalates, or
-finishes that turn without deciding, the system shows an **Allow once / Reject** card in Fishball
-and sends an action notice when the target has Connector UI. The session's own approval prompt
-also works; the first answer wins. Requests already covered by a standing grant, automatically
-rejected for incomplete arguments, or decided by a delegate do not reach Fishball.
-Turning this off preserves the previous session-only escalation and manual `ask_user` behavior.
 
 ### Limits
 
@@ -232,24 +222,22 @@ routing.
 - **Offers from a managed session go to its agent.** The agent answers questions and plan reviews
   with `question_answer`, and permission offers with `approval_answer`. Offers wait without a timer
   or cap, whether or not the agent is connected. A standing grant (`grant` answer) allows matching
-  calls later without asking again. Incomplete permission requests are rejected before an offer by default.
+  calls later without asking again. Incomplete permission requests are always rejected before an offer.
 - **Questions and plan reviews also open your card in the session, and the first answer counts.** If
   you answer first, the agent receives your answer as the outcome.
-- **A permission request waits for the agent.** Your own prompt shows when the agent escalates the
-  request, or when the session leaves the agent's management.
+- **A permission request waits for the agent, and only the agent decides it.** The agent cannot
+  hand it to you: when it wants your view, it asks you itself, in its own words, and then decides
+  with `allow`, `grant` or `reject`. Your own prompt shows only when the session leaves the
+  agent's management (or the connector stops).
 - **An agent may allow a high-risk request.** Deciding when that is right is the agent's
   responsibility. Each `allow`, `grant` and `reject` names a non-empty `reason`, and `allow` and
   `grant` also name a `risk` (`low` or `high`). A high-risk allow covers that one call only, and
   DSH's log gets one line for it with the session, the tool, the request, the agent and its reason
   (a secret-looking value in the reason is masked there). A standing grant is always low risk
   (`grant-needs-low-risk`): it covers later calls nobody has seen, and a prefix grant covers longer
-  commands too. **Agents may allow high-risk requests** (`requests.allowHighRisk`, on by default) on
-  the connector's settings page switches this off: a high-risk allow is then refused
-  (`allow-needs-low-risk`). The manager can still reject or escalate an open offer. High-risk
-  allows via `prompt_answer` follow the same setting.
-- **Escalation does not decide the request.** The first valid answer on either card (or a valid
-  answer from its manager) settles it. The connector sends the outcome of a session-card answer
-  to the manager.
+  commands too. The connector has no switch for high-risk allows (removed 2026-11-30; a stored
+  `requests.allowHighRisk` is ignored); a managing agent may apply its own policy, and Fishball by
+  default asks you before it allows a high-risk request. High-risk allows via `prompt_answer` follow the same rules.
 - A session's management ends with `session_release` (the agent's own), **Take back** (yours), or
   when its token is switched off or deleted. Requests still waiting then go to you.
 - Inside a managed session, the model has the tool `message_agent` for writing to its agent.

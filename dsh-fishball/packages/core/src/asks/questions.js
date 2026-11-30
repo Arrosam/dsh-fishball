@@ -1,4 +1,8 @@
-/** Local Fishball questions share the card layer, not a connector's offer lifecycle. */
+/**
+ * Fishball's own question cards, the only cards of the "Waiting for you" panel (the user, 2026-11-30:
+ * only Fishball asks the user; a managed session's request is never a card). Local to Fishball: no
+ * connector offer lifecycle.
+ */
 import { randomUUID } from 'node:crypto'
 import { createUserMessage, freezeMessage } from '@deepseek-ai/dsh-llm'
 import { SEAM_TARGETS } from 'fishball-shared/ui-seam'
@@ -278,8 +282,7 @@ export function createQuestionCards({ table, resolveAgent, ownsSession, flush, w
   /**
    * ask_user_withdraw: removes still-pending questions of `sessionId`'s own card. Answered,
    * queued and skipped questions stand (they are reported, not refused); repeats are idempotent.
-   * Only cards this module files are reachable, so permission cards and managed sessions'
-   * questions can never be withdrawn here.
+   * Only cards this module files are reachable.
    */
   function withdraw(sessionId, { cardId, questionIds }) {
     return run(async () => {
@@ -307,7 +310,8 @@ export function createQuestionCards({ table, resolveAgent, ownsSession, flush, w
   }
 
   return Object.freeze({
-    list: () => records().flatMap((record) => {
+    /** The panel's cards, oldest first: every card of the manager with a pending question. */
+    list: () => Object.freeze(records().flatMap((record) => {
       const { sessionId, settled, cardId, questions, askedAt, answeredIds = [], withdrawnIds = [] } = record
       if (settled || !ownsSession(sessionId)) return []
       // A question held for delivery (in an outbox) has left the pile; a released one comes back.
@@ -319,7 +323,7 @@ export function createQuestionCards({ table, resolveAgent, ownsSession, flush, w
         kind: Q.kind, handle: cardId, cardId, sessionId, questions: pending, askedAt, state: CARD_STATE.open,
         ...(returned.length > 0 ? { returnedAnswers: returned } : {}),
       }]
-    }),
+    }).sort((a, b) => a.askedAt - b.askedAt)),
     onChange: (fn) => subscribe(listeners, fn),
     answer,
     toolFor: (sessionId) => ({
@@ -391,21 +395,5 @@ export function createQuestionCards({ table, resolveAgent, ownsSession, flush, w
       listeners.clear()
       return tail
     },
-  })
-}
-
-/** One presentation feed; keep local and connector answer semantics in their respective owners. */
-export function cardFeed(permissions, questions) {
-  const list = () => Object.freeze([...permissions.list(), ...questions.list()].sort((a, b) => a.askedAt - b.askedAt))
-  return Object.freeze({
-    list,
-    onChange(fn) {
-      const push = () => fn(list())
-      const offPermissions = permissions.onChange(push)
-      const offQuestions = questions.onChange(push)
-      return () => { offPermissions(); offQuestions() }
-    },
-    answer: permissions.answer,
-    answerQuestion: questions.answer,
   })
 }

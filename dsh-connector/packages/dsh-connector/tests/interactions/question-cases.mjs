@@ -7,7 +7,7 @@
 import assert from 'node:assert/strict'
 import {
   DECISION_KIND, DECISION_TEXT, EVENT_TYPE, FIXTURE, IX, OFFER_ID, PAYLOAD_LIMITS, PLAN_REVIEW, REFUSAL, RELAYED, RETIREMENT_REASON, SETTLED_BY,
-  SETTLEMENT_OUTCOME, TOOL, formatOfferId,
+  SETTLEMENT_OUTCOME, TOOL, NO_DIRECT, formatOfferId,
 } from 'dsh-connector-test-helpers/connector-world/interactions-constants'
 import { row, withdrawn } from 'dsh-connector-test-helpers/connector-world/rows'
 import {
@@ -114,24 +114,42 @@ export function registerQuestionCases(sdk) {
       await free(w, sid)
     })
   }
-  // Re-baselined by the managed-request lifecycle fix (R1, relayed by the lead 2026-11-21): toUser does not
-  // settle the question, so it stays listed (was: unlisted) and the user's answer still settles it. The
-  // principal's own later answer being accepted is lifecycle-cases.mjs LIF-R1; here the user answers first.
-  row(sdk, 'FLW-12', 'ST (toUser with a note)', '{accepted: true}; the question stays listed with the same offerId (R1) and stays in its card; the user\'s answer → settlement {by user, answers}; a later answer is refused', async (t) => {
-    const { w, p, sid } = await asking(t)
-    const r = await questioned(w, p, sid)
-    assert.deepEqual(await qAnswer(p, r, { toUser: true, note: tok('note') }), accepted)
-    assert.equal((await listed(p, sid)).find((x) => x.approvalId === r.d.approvalId)?.offerId, r.offer.offerId, 'toUser unlisted the question or changed its offer')
-    assert.equal((await cardOf(w, r)).state, IX.card.open)
-    assert.equal(await w.call('cardAnswer', { sessionId: sid, answers: FIXTURE.answer.red }), true)
-    const s = await settlement(p.client, r.d.approvalId)
-    assert.deepEqual([s.payload.by, s.payload.answers], [SETTLED_BY.user, FIXTURE.answer.red])
-    assert.equal((await qAnswer(p, r, { answers: FIXTURE.answer.blue })).ok, false, 'a late answer after the user\'s was accepted')
-  })
-  row(sdk, 'FLW-12', `DT (toUser with answers)`, `→ ${REFUSAL.badAnswer}; still open`, async (t) => {
-    const { w, p, sid } = await asking(t)
-    const r = await questioned(w, p, sid)
-    await assertRefusedThenGood(w, p, r, { toUser: true, answers: FIXTURE.answer.blue }, REFUSAL.badAnswer, FIXTURE.answer.blue)
+  // Re-baselined by NO-DIRECT-TO-USER (the user, 2026-11-30): a managed session's question never reaches
+  // the user from the principal's side, so question_answer has no toUser and no note. Naming either is the
+  // generic undeclared-argument refusal (R-ARGS message); the question stays open and the principal's
+  // later answer is accepted and settles it, so a second answer is already-settled.
+  for (const [label, rest] of NO_DIRECT.calls) {
+    row(sdk, 'FLW-12', `DT (${label})`, `→ ${REFUSAL.invalidArguments} naming each of ${NO_DIRECT.removed.join(' / ')} it carries as "<field>: not a declared argument"; the question stays listed under the same offerId, its card open, the call waiting; a good batch is then accepted and is the result; a second answer → ${REFUSAL.alreadySettled}`, async (t) => {
+      const { w, p, sid } = await asking(t)
+      const r = await questioned(w, p, sid)
+      const reply = await qAnswer(p, r, rest(FIXTURE.answer.blue))
+      assert.deepEqual([reply.ok, reply.code], [false, REFUSAL.invalidArguments], JSON.stringify(reply))
+      assert.equal(typeof reply.message, 'string', 'no message: ' + JSON.stringify(reply))
+      for (const field of NO_DIRECT.removed.filter((name) => Object.hasOwn(rest(FIXTURE.answer.blue), name))) {
+        assert.ok(reply.message.includes(NO_DIRECT.undeclared(field)), field + ' not named: ' + reply.message)
+      }
+      await assertOpen(w, p, r)
+      assert.equal((await listed(p, sid)).find((x) => x.approvalId === r.d.approvalId)?.offerId, r.offer.offerId, 'the refused call changed the offer')
+      assert.deepEqual(await qAnswer(p, r, { answers: FIXTURE.answer.blue }), accepted)
+      assert.deepEqual(batchOf(await resultOf(w, sid, r.id)), FIXTURE.answer.blue)
+      const again = await qAnswer(p, r, { answers: FIXTURE.answer.red })
+      assert.deepEqual([again.ok, again.code], [false, REFUSAL.alreadySettled], 'the accepted answer did not settle the question: ' + JSON.stringify(again))
+    })
+  }
+  row(sdk, 'FLW-12', 'ST (plan review: toUser refused → approve → approve again)', `toUser → ${REFUSAL.invalidArguments}; the review stays open; approve is accepted (plan approved) and settles it: a second approve → ${REFUSAL.alreadySettled}`, async (t) => {
+    const w = await w0()
+    const p = await principal(t, w)
+    const sid = await managed(w, p, IX.dsh.standardPreset)
+    const r = await planned(w, p, sid)
+    const reply = await qAnswer(p, r, { [NO_DIRECT.removed[0]]: true })
+    assert.deepEqual([reply.ok, reply.code], [false, REFUSAL.invalidArguments], JSON.stringify(reply))
+    await assertOpen(w, p, r)
+    assert.deepEqual(await qAnswer(p, r, { approve: true }), accepted)
+    assert.match((await resultOf(w, sid, r.id)).text, IX.dsh.planApproved)
+    const again = await qAnswer(p, r, { approve: true })
+    assert.deepEqual([again.ok, again.code], [false, REFUSAL.alreadySettled], JSON.stringify(again))
+    await w.call('idle', { sessionId: sid })
+    await w.call('planCommand', { sessionId: sid, off: true })
   })
   row(sdk, 'FLW-13', 'EP (two questions in two sessions)', 'approvals_list is per session; answering one leaves the other answerable', async (t) => {
     const w = await w0()
@@ -247,7 +265,8 @@ export function registerQuestionCases(sdk) {
   for (const [label, rest, code] of [
     ['an answers batch on a plan review', (r) => ({ answers: [{ id: r.d.questions[0].id, selected: [r.d.questions[0].intent.approve] }] }), REFUSAL.badAnswer],
     ['approve and feedback', () => ({ approve: true, feedback: 'x' }), REFUSAL.badAnswer],
-    ['a note alone', () => ({ note: 'n' }), REFUSAL.badAnswer],
+    // NO-DIRECT-TO-USER (2026-11-30): `note` is no longer a declared argument (was: bad-answer).
+    ['a note alone', () => ({ note: 'n' }), REFUSAL.invalidArguments],
     // C-TOOLS payload rule before the domain (contract 1.2 §8, V2 requestQuestionAnswer): no part → invalid-arguments.
     ['an empty payload', () => ({}), REFUSAL.invalidArguments],
     ['an unknown question id', () => ({ approve: true }), REFUSAL.expired],
@@ -326,7 +345,6 @@ export function registerQuestionCases(sdk) {
   for (const [name, build, payload, limit] of [
     ['customChars', FIXTURE.free, (n) => ({ answers: [{ id: 'free', selected: [], custom: text(n) }] }), L.customChars],
     ['labelChars (a selected label)', (t) => FIXTURE.longLabel(t, L.labelChars), (n) => ({ answers: [{ id: 'long', selected: [text(n)] }] }), L.labelChars],
-    ['noteChars (with toUser)', FIXTURE.single, (n) => ({ toUser: true, note: text(n) }), L.noteChars],
   ]) {
     for (const [at, n] of [['=', limit], ['+ 1', limit + 1]]) {
       row(sdk, 'VAL-06', `BVA (${name} ${at} limit: ${n})`, n === limit ? 'accepted' : `→ ${REFUSAL.limitExceeded}; the question stays open`, async (t) => {

@@ -18,7 +18,7 @@
 - Model: uses DSH's settings. The context window defaults to the default model's size, and the user can set a smaller one.
 - Role: an information processing centre that does no work on its own (the user's summary: "processes information, does no work"). Its prompt should state this role explicitly. Its inputs are users, online search, other agent sessions, and hooks from installed plugins.
 - Capabilities: no local file writes. Plugin tools that save files are not exposed to Fishball at all. Everything else is allowed, including browser use and computer use through plugins.
-- Permissions exception: every permission request from another session always goes to Fishball. Fishball may approve requests only when the user has explicitly allowed it, through messages in the user's chat with Fishball (no settings file, no fixed list). With an allowance, it auto-approves what it judges low-risk and brings high-risk requests to the user. Without one, it escalates everything. The low/high-risk rubric lives in its prompt.
+- Permissions exception: every permission request from another session always goes to Fishball. Fishball may approve requests only when the user has explicitly allowed it, through messages in the user's chat with Fishball (no settings file, no fixed list). With an allowance, it auto-approves what it judges low-risk and asks the user about high-risk requests. Without one, it asks the user about everything. It asks with its own card, in its own words, and answers the request itself (the user, 2026-11-30: only Fishball asks the user). The low/high-risk rubric lives in its prompt.
 - It exposes a hook, so users can write plugins that add hooks to it.
 
 ## Vocabulary

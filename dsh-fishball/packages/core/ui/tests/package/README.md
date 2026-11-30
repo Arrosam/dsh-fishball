@@ -55,6 +55,15 @@ rows live in core's `cordis.patch.yml`); UI-POLISH-F SPEC §1; PLAN-MULTI §6.4.
 | MULTI-SHEET-EP-01 / -EP-02 bar, sheet (rail layout); MULTI-DRAWER-DT-01 open drawer / mid width (drawer layout) | EP, DT | The expanded sheet leaves a 48px gutter; the rightbar stays in column 3; the drawer replaces the bar |
 | SHOT-TARGET-URL-EP-01 / -EP-02 | EP | The expanded target address keeps its full URL as text and title, wraps or ellipsizes without an orphan |
 | UXP-ANSWER-ST-01 registered → disposed / replaced page ([ux-polish-cases.mjs](<ux-polish-cases.mjs>)) | ST | One DSH user-text rule while the page runs; removed on dispose |
+| HIDE-EP-01 ×4 ([hidden-input-cases.mjs](<hidden-input-cases.mjs>)) | EP | R4 (2026-11-30): a user/message whose source kind is `fishball-event` (with or without records), or `{kind: fishball-notice, pluginId: fishball-core-pending-requests}` (with or without `form`), is claimed by exactly one chat Definition: `{id, role: start, exclusive: true}` |
+| HIDE-EP-04 ×4 | EP | the claiming Definition's buildViewNode is always null (no row) |
+| HIDE-DT-01 ×13 / HIDE-EP-02 | DT, EP | not claimed: sources user, schedule, time-context, runtime-context; fishball-notice of heartbeat / taskboard / core, or with no pluginId; the reminder's pluginId under another kind; no / null source; a question-card answer |
+| HIDE-EP-03 | EP | the hiding Definition matches only user/message |
+| HIDE-ST-01 ×2 | ST | live while the page runs; gone after dispose; one live claim after a replaced page scope |
+
+The HIDE rows drive the registered Definition's public contract (match / start / buildViewNode); no harness
+here runs DSH's real conversation engine, so DSH's own handling of `exclusive` (no other Definition, no
+fallback row) is DSH's contract, not checked here.
 | UXP-ANSWER-EP-01 hidden (7) / unchanged (20) | EP, BVA | A valid trailing `\n\nFishball question card answer: {cards: [{cardId, answers[]}]}` (the merged send, 2026-11-30) or the old `{cardId, answers[]}` (history) is displayed as ""; anything else, malformed `{cards}` included, is unchanged (DSH's UserText reconciliation, as its contract states it) |
 | UXP-ANSWER-SDK-01 registry / summary × whitespace facts on, off / control / unchanged (5) | EP, ST | The page's rule runs in DSH's real UserTextRegistry and the user bubble's evaluator ([../support/user-text-sdk.mjs](<../support/user-text-sdk.mjs>): the current DSH's dsh-client-ui-conversation bundle with its own session / collapse / trim rules): the summary alone is displayed; DSH alone shows the envelope; other texts display as DSH alone displays them |
 | UXP-START-DT-01 (10 lookups × en/zh), UXP-START-ST-01 (3) | DT, ST | The first lookup shows `starting` ("Starting Fishball…" / "正在启动 Fishball…") with no Retry, also while POST is pending; a failure shows unavailable with Retry; success shows none |

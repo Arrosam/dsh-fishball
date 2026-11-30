@@ -105,8 +105,10 @@ export function registerK3aTargetCases() {
       assert.ok([...format.alphabet].every((ch) => IDS.keySegment.test(IDS.id.alphabet[0] + ch)), 'a letter outside the key-segment grammar')
     }
   })
-  caseTest('K3a-MULTI-EP-01', 'kinds', 'the key kinds event, approval and session are distinct', async () => {
-    distinct(Object.values((await targets()).key.kind), 'key kinds')
+  caseTest('K3a-MULTI-EP-01', 'kinds', 'the key kinds are exactly event and session, distinct (approval removed, NO-DIRECT-TO-USER part 2)', async () => {
+    const kinds = Object.values((await targets()).key.kind)
+    distinct(kinds, 'key kinds')
+    sameSet(kinds, Object.values(TARGETS_EXPECTED.key.kind), 'key kinds')
   })
   caseTest('K3a-MULTI-BVA-01', 'duplicate', 'the duplicate suffix is " (" + n + ")" from n = 2: open and close differ, firstSuffix is an integer ≥ 2', async () => {
     const { duplicate } = await targets()
@@ -341,11 +343,11 @@ export function registerK3aTargetCases() {
     for (const [key, k1] of Object.entries(SEAM.k1Status)) assert.equal(s.http[key], pub.HTTP_STATUS[k1], key)
     assert.equal(Object.values(pub.REFUSAL).includes(s.unavailableCode), false, s.unavailableCode)
   })
-  caseTest('K3a-MULTI-EP-05', 'ask answers', 'the seam states the ask route\'s new answers: 404 unknown-target for an unknown handle, a voided card K1 expired (409)', async () => {
-    const [s, { pub }] = [await seam(), await both()]
+  caseTest('K3a-MULTI-EP-05', 'ask removed', 'SEAM_TARGETS has no ask member and the seam no longer speaks of an ask handle or a voided card (NO-DIRECT-TO-USER part 2, R2); unknown-target stays', async () => {
+    const s = await seam()
+    assert.equal(Object.hasOwn(s, SEAM.askAnswers.removedKey), false, 'SEAM_TARGETS.ask is still there')
     const text = fs.readFileSync(SEAM.askAnswers.file, 'utf8')
-    assert.deepEqual(SEAM.askAnswers.words.filter((w) => !w.test(text)).map(String), [])
-    assert.equal(pub.REFUSAL[SEAM.voidedRefusal], SEAM.voidedRefusal, 'K1 REFUSAL.expired')
+    assert.deepEqual(SEAM.askAnswers.removedWords.filter((w) => w.test(text)).map(String), [])
     assert.equal(s.refusal.unknownTarget, SEAM.values.refusal.unknownTarget)
   })
   caseTest('K3a-MULTI-EP-05', 'words', 'state, kind, identity, placeholder, refusal and ask words are each distinct within their group', async () => {
@@ -385,11 +387,6 @@ export function registerK3aTargetCases() {
     const leaves = core().m.leaves(core().m.members(SEAM_DECL.view).get(SEAM_DECL.control).type)
     sameSet(leaves.filter((l) => l.literal !== undefined).map((l) => l.literal), Object.values(SEAM_STATUS.control), 'control literals')
     assert.deepEqual(leaves.filter((l) => l.literal === undefined).map((l) => l.other), [String(null)])
-  })
-  caseTest('K3a-DECL', 'voided', 'AskCard.state holds SEAM_TARGETS.ask.voided', async () => {
-    const leaves = core().m.leaves(core().m.members(SEAM_DECL.askCard).get(SEAM_DECL.state).type)
-    const { voided } = (await seam()).ask
-    assert.ok(leaves.some((l) => l.literal === voided), JSON.stringify(leaves))
   })
   caseTest('K3a-DECL', 'route fields', 'the route body names equal FishballTargets\' parameters: targetId first, add(url), choose(…, choice, …), {confirmed}', async () => {
     const { route } = await seam()

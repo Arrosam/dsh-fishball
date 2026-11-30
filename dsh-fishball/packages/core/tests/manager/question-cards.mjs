@@ -35,8 +35,9 @@ const WITHDRAW = Object.freeze({
   unknownId: 'fbtest-not-on-this-card',
   /** The description's two promises, found in prose. */
   immediate: /\breturns? (?:\w+ )?immediately\b/i,
-  ownOnly: /\bonly\b[^.]*\b(?:own|Fishball['’]s)\b[^.]*\bquestion cards?\b/i,
-  notOthers: /\b(?:never|not)\b[^.]*\bpermission\b[^.]*\bmanaged sessions?\b/i,
+  // "ask_user cards" or "question cards": since NO-DIRECT-TO-USER part 2 (2026-11-30) they are the only cards, so
+  // the description no longer needs to rule out permission cards or managed sessions' questions (`notOthers` withdrawn).
+  ownOnly: /\bonly\b[^.]*\b(?:own|Fishball['’]s)\b[^.]*\b(?:question|ask_user) cards?\b/i,
 })
 export const options = { skip: sdkMissing, timeout: HOST.timeout }
 export const textOf = ({ content }) => content.filter(({ type }) => type === 'text').map(({ text }) => text).join('\n')
@@ -505,7 +506,7 @@ caseTest(id, 'withdraw tool', 'ask_user_withdraw is offered to Fishball beside a
     assert.ok(tool, 'Fishball must offer ' + WITHDRAW.tool)
     assert.ok(fishball.some(({ name }) => name === FORM.ask))
     assert.ok(!(await inspect(other)).tools.some(({ name }) => name === WITHDRAW.tool), 'the withdraw tool must not leak to ordinary sessions')
-    for (const pattern of [WITHDRAW.immediate, WITHDRAW.ownOnly, WITHDRAW.notOthers]) assert.match(tool.description, pattern)
+    for (const pattern of [WITHDRAW.immediate, WITHDRAW.ownOnly]) assert.match(tool.description, pattern)
   })
 }))
 

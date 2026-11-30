@@ -15,7 +15,7 @@
 import assert from 'node:assert/strict'
 import { caseTest } from 'fishball-test-helpers/cases'
 import { ASK, askCards, askFrame } from '../support/ask-card.mjs'
-import { BAD_FRAMES, CONTROLS_PER_CARD, HEALTH, HEALTH_HOOK, LANGS, NOTICE_TEXT, TIME } from './constants.mjs'
+import { BAD_FRAMES, CONTROLS_PER_CARD, HEALTH, HEALTH_HOOK, LANGS, LIVE_ENABLED_PER_CARD, NOTICE_TEXT, TIME } from './constants.mjs'
 import { dockPage } from './page.mjs'
 
 const show = (v) => JSON.stringify(v)
@@ -42,8 +42,12 @@ function forceDefaultLocale(forced) {
 export function registerStreamCases() {
   const noticeOf = (p, among) => p.byHook(HEALTH_HOOK.notice, undefined, among)
   const within = (p) => p.within(p.root())
-  /** Ask-card controls: the choice buttons and the reason box. */
-  const askControls = (p) => [...p.byHook(ASK.choice, undefined, within(p)).filter((n) => n.tag === 'button'), ...within(p).filter((n) => n.tag === 'textarea')]
+  /** The open question row's controls: its buttons (Skip, Confirm) and its answer box (R5: no permission choices). */
+  const askControls = (p) => {
+    const row = p.byHook(ASK.card, undefined, within(p)).find((r) => p.within(r).some((n) => String(n.props[ASK.expanded]) === 'true'))
+    const inRow = row ? p.within(row) : []
+    return [...inRow.filter((n) => n.tag === 'button' && n.props[ASK.expanded] === undefined), ...inRow.filter((n) => n.tag === 'textarea')]
+  }
   async function disclose(p, card) {
     const [root] = p.byHook(ASK.card, card.handle)
     const toggle = p.within(root).find((n) => n.props[ASK.expanded] !== undefined)
@@ -66,7 +70,7 @@ export function registerStreamCases() {
           await disclose(p, card)
           const controls = askControls(p)
           assert.equal(controls.length, CONTROLS_PER_CARD)
-          assert.ok(controls.every((n) => n.props.disabled !== true), 'precondition: live controls enabled')
+          assert.equal(controls.filter((n) => n.props.disabled !== true).length, LIVE_ENABLED_PER_CARD, 'precondition: live controls enabled')
         }
         await p.fail(closed)
         const root = p.root()
@@ -75,26 +79,31 @@ export function registerStreamCases() {
         const notices = p.byHook(HEALTH_HOOK.notice, health, within(p))
         assert.equal(notices.length, 1, show(noticeOf(p).map((n) => n.props[HEALTH_HOOK.notice])))
         assert.ok(p.text(notices[0]).includes(NOTICE_TEXT[health][lang]))
-        for (const card of cards) assert.ok(p.text(root).includes(card.question), 'a cached card is not readable')
+        // Each cached card is still readable: opened, its row shows its question.
+        for (const card of cards) {
+          await disclose(p, card)
+          assert.ok(p.text(p.root()).includes(card.questions[0].question), 'a cached card is not readable')
+        }
         // A multi-card dock exposes only the expanded card's controls; check each in turn.
         for (const card of cards) {
           await disclose(p, card)
           const controls = askControls(p)
           assert.equal(controls.length, CONTROLS_PER_CARD, `controls ${controls.length}`)
-          assert.deepEqual(controls.filter((n) => n.props.disabled !== true).map((n) => n.tag + ':' + (n.props[ASK.choice] ?? '')), [], 'enabled while ' + health)
+          assert.deepEqual(controls.filter((n) => n.props.disabled !== true).map((n) => n.tag), [], 'enabled while ' + health)
         }
         assert.equal(p.byHook(HEALTH_HOOK.retry, undefined, within(p)).length, closed ? 1 : 0)
       })
     }
   }
-  caseTest('HEALTH-ST-04', 'asks recovery', 'asks stale → a fresh valid frame re-enables every choice and the reason box; the notice goes', async (c) => {
+  caseTest('HEALTH-ST-04', 'asks recovery', 'asks stale → a fresh valid frame re-enables Skip and the answer box (Confirm waits for an answer); the notice goes', async (c) => {
     const p = await dockPage(c)
     const cards = askCards(1)
     await p.deliverAsks(askFrame(cards))
     await p.fail(false)
     await p.deliverAsks(askFrame(cards))
     assert.deepEqual(noticeOf(p, within(p)), [])
-    assert.ok(askControls(p).length === CONTROLS_PER_CARD && askControls(p).every((n) => n.props.disabled !== true))
+    assert.equal(askControls(p).length, CONTROLS_PER_CARD)
+    assert.equal(askControls(p).filter((n) => n.props.disabled !== true).length, LIVE_ENABLED_PER_CARD)
   })
   for (const [label, raw] of BAD_FRAMES) {
     caseTest('HEALTH-EP-01', `asks ${label}`, `asks stale → a frame that is ${label} keeps the notice and the disabled controls`, async (c) => {

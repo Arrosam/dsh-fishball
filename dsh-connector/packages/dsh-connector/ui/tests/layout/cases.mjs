@@ -327,6 +327,7 @@ function settingsRows(sdk) {
           const rows = await measure(tab, SETTING_ROWS)
           assert.ok(rows.length >= SETTINGS.minRows, 'setting rows: ' + rows.length)
           for (const path of SETTINGS.requestSwitchPaths) assert.ok(rows.some((r) => r.path === path), path + ': no setting row')
+          assert.equal(rows.some((r) => r.path === SETTINGS.removedSwitchPath), false, SETTINGS.removedSwitchPath + ': a removed setting row is drawn')
           for (const r of rows) {
             assert.equal(r.tag, 'LABEL', r.path + ': the setting hook is not on a <label>')
             assertSettingRow(r, width)
@@ -345,8 +346,16 @@ function settingsRows(sdk) {
           await at(tab, width)
           // DSH 0.2.2-rc.3 shows the package README above the settings, so the token row can start
           // below the viewport, where it has no painted box. Scroll it into view as a user would.
-          await tab.evaluate(`[...document.querySelectorAll('[${SETTINGS.row}]')].find((row) => [...row.querySelectorAll('input')].some((i) => i.value === ${JSON.stringify(SETTINGS.longLabel)}))?.scrollIntoView({ block: 'center' })`)
-          await at(tab, width)
+          const reveal = `[...document.querySelectorAll('[${SETTINGS.row}]')].find((row) => [...row.querySelectorAll('input')].some((i) => i.value === ${JSON.stringify(SETTINGS.longLabel)}))?.scrollIntoView({ block: 'center' })`
+          // The page keeps laying itself out after a resize (DSH's README above the settings loads late), so a
+          // row revealed once can end up below the fold again: reveal it until its pair line is painted
+          // (harness wait, at most CHROME.revealTries times; the oracle below still judges the result).
+          const pairPainted = `(() => { const row = [...document.querySelectorAll('[${SETTINGS.row}]')].find((r) => [...r.querySelectorAll('input')].some((i) => i.value === ${JSON.stringify(SETTINGS.longLabel)})); return Boolean(row && U.painted(row.querySelector('[${SETTINGS.pair}]'))) })()`
+          for (let i = 0; i < CHROME.revealTries; i += 1) {
+            await tab.evaluate(reveal)
+            await at(tab, width)
+            if (await measure(tab, pairPainted)) break
+          }
           const { rows, newLabel, newToken } = await measure(tab, TOKEN_ROWS)
           assert.ok(!overlaps(newLabel, newToken), `the new-label field ${show(newLabel)} overlaps New token ${show(newToken)}`)
           const r = rows.find((x) => x.value === SETTINGS.longLabel)

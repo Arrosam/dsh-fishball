@@ -11,21 +11,20 @@
  * the session whose id the card stream names as the manager's. Every other session draws nothing.
  *
  * The state is the server half's (src/asks/): the stream route sends `{managerSessionId, cards}`
- * and the answer route commits once. The same dock and accordion hold target permission cards and
- * the local manager's question batches. Permissions keep their opaque handle and choices; local
- * questions answer by cardId. Settled cards leave the dock.
+ * and the answer route commits once. The dock holds Fishball's own question cards only, answered by
+ * cardId; an open card of any other kind is not drawn. Settled cards leave the dock.
+ *
+ * Only Fishball asks the user (the user, 2026-11-30): a managed session's question, plan review or
+ * permission request is never a row. Fishball asks the user with its own card and answers the
+ * session itself.
  *
  * Batched answers (the user, 2026-11-29: one answer message saves Fishball turns and tokens; and
  * 2026-11-30: panel-wide, and ONE message for all cards): Confirm or Skip only marks the answer
  * (shown on the row, editable, and Undo removes it) and moves to the panel's first unmarked
  * question, whichever card it belongs to, including one that arrived meanwhile. Once every question
- * in the panel is marked (so at once when the panel holds just one), the marks are sent: all of
- * Fishball's own cards in ONE request, which core delivers as ONE Fishball message grouped by cardId,
- * and each managed session's card in its own request (its answer goes to that session, not to
- * Fishball; core collects partial sends until the connector's batch is complete). The pile's bottom
+ * in the panel is marked (so at once when the panel holds just one), the marks are sent: all cards
+ * in ONE request, which core delivers as ONE Fishball message grouped by cardId. The pile's bottom
  * "Send answered questions" sends what is marked so far the same way; the rest stay pending.
- *
- * Permission actions keep the approval wording of the earlier Fishball page (en and zh).
  */
 window.__ModuleLoader__.load({
   id: 'fishball-ui',
@@ -69,18 +68,10 @@ window.__ModuleLoader__.load({
       // `data-fishball-ask-marked` of a row and its label's key suffix.
       markState: Object.freeze({ answered: 'answered', skipped: 'skipped' }),
       /**
-       * The press key of the one request that sends every own card's marks (`sendMarks`): every own
-       * row locks, and its refusal shows, under this one key. Distinct from cardPressKeyOf's
-       * JSON-array keys and from a permission row's handle.
+       * The press key of the one request that sends every card's marks (`sendMarks`): every row
+       * locks, and its refusal shows, under this one key.
        */
       ownSendKey: 'fishball-asks:own-send',
-      /**
-       * The answer "Send answered questions" gives each unanswered question of a managed card it
-       * sends (the user, 2026-11-30, decision 2 option B): the session's ask_user_question call
-       * ends only with an answer for every question, so the answered ones reach the session now and
-       * these tell its model to ask again. Model-facing, so one language, the user's wording.
-       */
-      notAnsweredYet: 'not answered yet — ask again later',
       // Core's one-request body for Fishball's own cards (ASK_ROUTE.cardsField): `{cards: [{cardId, answers}]}`.
       cardsField: 'cards',
       /**
@@ -92,7 +83,7 @@ window.__ModuleLoader__.load({
        */
       look: Object.freeze({
         frame: '--dsw-alias-state-warn-primary', pick: '--dsw-alias-state-business-primary', pickWash: '10%',
-        done: '--dsw-alias-state-success-primary', warnLabel: '--dsw-alias-state-warn-label',
+        done: '--dsw-alias-state-success-primary',
         thumb: '--dsw-alias-scrollbar-bg-l2', thumbHover: '--dsw-alias-scrollbar-hover-l2',
         indent: '40px', headHeight: '40px', rowHeight: '36px', footHeight: '44px',
         ease: 'cubic-bezier(.2,.8,.2,1)', fast: '120ms', fold: '220ms',
@@ -121,39 +112,21 @@ window.__ModuleLoader__.load({
       // (page-relative), and CARD_STATE. The cards arrive on the page stream's `asks` topic.
       answer: 'api/fishball/asks/answer',
       openState: 'open',
-      /**
-       * MULTI-0 (`SEAM_TARGETS.ask`, restated): the answer body names the card's opaque
-       * target-qualified `handle`, never its raw `approvalId`, so two DSHs' equal ids are two cards
-       * answered each through its own target (PLAN-MULTI §5).
-       */
-      handleField: 'handle',
-      allowChoice: 'allow',
-      // A plan review's two actions, as the rows' `data-fishball-ask-choice`.
-      planChoice: Object.freeze({ approve: 'approve', reject: 'reject' }),
-      /**
-       * The connector's K1 PAYLOAD_LIMITS for a managed answer's text (`customChars`,
-       * `feedbackChars`), restated (fishball-ui imports nothing of the connector): a longer text
-       * would be refused `limit-exceeded` only once the call's last row sends.
-       */
-      managedTextMaxChars: 500,
-      // A card's `kind` (core's AskCard): permissions carry none; `question` is Fishball's own card;
-      // a managed session's question and plan review (core's MANAGED_CARD) answer by their handle.
-      kind: Object.freeze({ permission: 'permission', question: 'question', managedQuestion: 'managed-question', planReview: 'plan-review' }),
-      // DSH Button variants: the main action, a quiet action (Skip), a bordered secondary (Reject, the footer).
+      // A card's `kind` (core's QUESTION_CARD.kind): Fishball's own question card, the only kind drawn.
+      questionKind: 'question',
+      // DSH Button variants: the main action, a quiet action (Skip, Undo), a bordered secondary (the footer).
       button: Object.freeze({ main: 'primary', quiet: 'ghost', other: 'outline' }),
       css: Object.freeze({
         id: 'fishball-asks-style', root: 'fb-asks', pileHead: 'fb-ask-pile-head', pileToggle: 'fb-ask-pile-toggle',
         beacon: 'fb-ask-beacon', count: 'fb-ask-count', peek: 'fb-ask-peek', chevron: 'fb-ask-chevron',
         fold: 'fb-ask-fold', scroll: 'fb-ask-scroll', rows: 'fb-ask-rows',
         card: 'fb-ask-card', meta: 'fb-ask-meta', glyph: 'fb-ask-glyph', request: 'fb-ask-request', given: 'fb-ask-given',
-        hidden: 'fb-ask-visually-hidden', body: 'fb-ask-body', from: 'fb-ask-from', kind: 'fb-ask-kind', source: 'fb-ask-source', time: 'fb-ask-time',
-        lead: 'fb-ask-lead', question: 'fb-ask-question', detail: 'fb-ask-detail', label: 'fb-ask-label', quote: 'fb-ask-quote',
+        body: 'fb-ask-body', from: 'fb-ask-from', kind: 'fb-ask-kind', time: 'fb-ask-time',
+        lead: 'fb-ask-lead', question: 'fb-ask-question', detail: 'fb-ask-detail',
         fields: 'fb-ask-fields', options: 'fb-ask-options', option: 'fb-ask-option',
-        text: 'fb-ask-text', reason: 'fb-ask-reason', thumb: 'fb-ask-thumb', sheet: 'fb-ask-sheet',
+        text: 'fb-ask-text', reason: 'fb-ask-reason', thumb: 'fb-ask-thumb',
         actions: 'fb-ask-actions', error: 'fb-ask-error', send: 'fb-ask-send', pips: 'fb-ask-pips',
       }),
-      // K1's ARGUMENTS_STATUS word for whole arguments (core's AskCard.argumentsStatus, ask-card.d.ts).
-      argumentsComplete: 'complete',
       /**
        * UI-FIX-F: the answer boxes' placeholder ink. DSH's own input placeholder token
        * (`--dsw-alias-label-dimmed`) is 1.26:1 on the box's layer-3 fill in both themes, so the hint
@@ -172,22 +145,7 @@ window.__ModuleLoader__.load({
 
     const en = {
       waiting: 'Waiting for you',
-      dsh: 'DSH:',
-      'dsh.unnamed': 'Name unavailable',
-      'choice.allow': 'Allow once',
-      'choice.reject': 'Reject',
-      reason: 'Reason',
-      'detail.arguments': 'Arguments',
-      'detail.reason': 'The session\'s reason',
-      'detail.incomplete': 'The arguments are incomplete, so this request can only be rejected.',
-      'header.permission': 'Permission',
       'header.question': 'Question',
-      'header.managed-question': 'Question',
-      'header.plan-review': 'Plan review',
-      'plan.approve': 'Approve',
-      'plan.reject': 'Reject',
-      'plan.feedback': 'Feedback (optional)',
-      'plan.hint': 'Typing feedback turns Approve off — send it with Reject.',
       'question.custom': 'Your own answer (optional)',
       'question.skip': 'Skip',
       'question.submit': 'Confirm',
@@ -201,22 +159,7 @@ window.__ModuleLoader__.load({
     }
     const zh = {
       waiting: '等你处理',
-      dsh: 'DSH：',
-      'dsh.unnamed': '名字未知',
-      'choice.allow': '允许一次',
-      'choice.reject': '拒绝',
-      reason: '理由',
-      'detail.arguments': '参数',
-      'detail.reason': '会话给出的理由',
-      'detail.incomplete': '参数不完整，因此只能拒绝此请求。',
-      'header.permission': '权限',
       'header.question': '问题',
-      'header.managed-question': '问题',
-      'header.plan-review': '计划审阅',
-      'plan.approve': '批准',
-      'plan.reject': '拒绝',
-      'plan.feedback': '反馈（可选）',
-      'plan.hint': '填写反馈后无法批准，请用“拒绝”发送反馈。',
       'question.custom': '你自己的回答（可选）',
       'question.skip': '跳过',
       'question.submit': '确认',
@@ -230,20 +173,17 @@ window.__ModuleLoader__.load({
     }
 
     /**
-     * The row glyphs of the refresh (16px line icons): waiting, open, answered, skipped, and a
-     * permission, a managed session's question and a plan review. Each is a list of SVG elements.
+     * The row glyphs of the refresh (16px line icons): waiting, open, answered and skipped. Each is
+     * a list of SVG elements.
      */
     const GLYPH = Object.freeze({
       waiting: [['circle', { cx: 8, cy: 8, r: 5.75 }]],
       open: [['circle', { cx: 8, cy: 8, r: 5.75 }], ['circle', { cx: 8, cy: 8, r: 2.5, fill: 'currentColor', stroke: 'none' }]],
       answered: [['circle', { cx: 8, cy: 8, r: 5.75, fill: 'currentColor', fillOpacity: 0.16 }], ['path', { d: 'm5.6 8.1 1.7 1.7 3.2-3.5' }]],
       skipped: [['circle', { cx: 8, cy: 8, r: 5.75 }], ['path', { d: 'M4 12 12 4' }]],
-      permission: [['path', { d: 'M8 1.9 12.9 3.7v3.7c0 3-2 5.3-4.9 6.7-2.9-1.4-4.9-3.7-4.9-6.7V3.7z' }], ['path', { d: 'M8 5.4v3' }], ['circle', { cx: 8, cy: 10.4, r: 0.4, fill: 'currentColor' }]],
-      'managed-question': [['path', { d: 'M2.75 4.75a2.5 2.5 0 0 1 2.5-2.5h5.5a2.5 2.5 0 0 1 2.5 2.5v3.5a2.5 2.5 0 0 1-2.5 2.5H7l-3 2.6v-2.7a2.5 2.5 0 0 1-1.25-2.4z' }]],
-      'plan-review': [['rect', { x: 3, y: 2, width: 10, height: 12, rx: 2.25 }], ['path', { d: 'M5.75 5.5h4.5M5.75 8h4.5M5.75 10.5h2.5' }]],
       chevron: [['path', { d: 'M4.5 6.25 8 9.75l3.5-3.5' }]],
     })
-    // The glyph names chosen by state (a marked row uses its markState word, a target's row its kind).
+    // The glyph names chosen by state (a marked row uses its markState word).
     const GLYPH_NAME = Object.freeze({ waiting: 'waiting', open: 'open', chevron: 'chevron' })
     const SVG = Object.freeze({ viewBox: '0 0 16 16', fill: 'none', stroke: 'currentColor', strokeWidth: 1.4, strokeLinecap: 'round', strokeLinejoin: 'round', 'aria-hidden': true })
     const Icon = ({ name, className }) => h('svg', { ...SVG, className }, GLYPH[name].map(([tag, props], index) => h(tag, { key: index, ...props })))
@@ -301,10 +241,7 @@ window.__ModuleLoader__.load({
       `.${C.body}[hidden]{display:none}`,
       `.${C.from}{display:flex;align-items:baseline;flex-wrap:wrap;gap:0 6px;margin-bottom:-6px;color:var(--dsw-alias-label-tertiary);font:var(--dsw-font-xxs-12)}`,
       `.${C.kind}{font-weight:500;color:var(--dsw-alias-label-secondary)}`,
-      `.${C.kind}[data-tone="warn"]{color:var(${L.warnLabel})}`,
-      `.${C.source}{min-width:0;max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;unicode-bidi:plaintext}`,
       `.${C.time}{margin-inline-start:auto;white-space:nowrap;font-variant-numeric:tabular-nums}`,
-      `.${C.hidden}{position:absolute;width:1px;height:1px;margin:-1px;padding:0;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap;border:0}`,
       `.${C.fields}{display:grid;gap:12px;min-width:0;margin:0;padding:0;border:0}`,
       // A rendered legend sits outside the fieldset's grid, so it carries the grid's gap itself.
       `.${C.lead}{display:grid;gap:2px;padding:0}`,
@@ -312,9 +249,6 @@ window.__ModuleLoader__.load({
       `.${C.question}{display:block;margin:0;white-space:pre-wrap;overflow-wrap:anywhere;color:var(--dsw-alias-label-primary);font:var(--dsw-font-s-strong-14)}`,
       `.${C.detail}{display:block;margin:0;white-space:pre-wrap;color:var(--dsw-alias-label-tertiary);font:var(--dsw-font-xxs-12)}`,
       `.${C.detail} b{font-weight:500;color:var(--dsw-alias-label-secondary)}`,
-      `.${C.label}{margin:0 0 4px;color:var(--dsw-alias-label-tertiary);font:var(--dsw-font-xxs-strong-12)}`,
-      `.${C.quote}{margin:0;color:var(--dsw-alias-label-secondary)}`,
-      `.${C.quote} b{display:block;color:var(--dsw-alias-label-tertiary);font:var(--dsw-font-xxs-strong-12)}`,
       // Options have no radio or checkbox marker: a bordered box, and a picked one in DSH's choice
       // blue (a 1px edge, a wash and a 500 label) so edge, fill and weight carry the state together.
       // The native input still fills the box, transparent, for keyboard and screen-reader semantics.
@@ -342,9 +276,6 @@ window.__ModuleLoader__.load({
       `.${C.text}:has(>[${ASKS_UI.scrollable}][${ASKS_UI.scrollbarShown}]) .${C.thumb}{opacity:1;transition-duration:${L.fast}}`,
       `.${C.text}:hover:has(>[${ASKS_UI.scrollable}]) .${C.thumb}{width:7px;background:var(${L.thumbHover})}`,
       `.${C.actions}{display:flex;align-items:center;justify-content:flex-end;flex-wrap:wrap;gap:8px;margin-top:-2px}`,
-      // Permission arguments stay code (monospace); a plan reads as prose in the same quiet sheet.
-      `.${C.sheet}{margin:0;max-height:10.5em;overflow:auto;padding:8px 12px;border-radius:var(--dsw-radius-sm);background:var(--dsw-alias-bg-module-platform);color:var(--dsw-alias-label-secondary);font:12px/18px var(--ds-font-family-code, monospace);white-space:pre-wrap;overflow-wrap:anywhere}`,
-      `.${C.sheet}[data-prose]{max-height:200px;padding:10px 12px;font:var(--dsw-font-xs-13);color:var(--dsw-alias-label-primary)}`,
       `.${C.error}{margin:0;color:var(--dsw-alias-state-error-primary);font:var(--dsw-font-xxs-12)}`,
       // The footer: the progress pips and Send answered questions, below the scrolling rows.
       `.${C.send}{flex:none;display:flex;align-items:center;flex-wrap:wrap;gap:10px;min-height:${L.footHeight};padding:8px 12px 8px 16px;box-shadow:inset 0 .5px 0 var(--dsw-alias-border-l2)}`,
@@ -420,13 +351,13 @@ window.__ModuleLoader__.load({
       return { box: { ref, onScroll, onPointerEnter: () => show({ over: true }), onPointerLeave: () => show({ over: false }) }, thumb }
     }
 
-    /** A reason, feedback or answer box: grows with its text (useGrowingBox) under an overlay thumb. */
-    function AnswerText({ label, value, locked, onChange, maxLength }) {
+    /** An answer box: grows with its text (useGrowingBox) under an overlay thumb. */
+    function AnswerText({ label, value, locked, onChange }) {
       const { box, thumb } = useGrowingBox(value)
       return h('div', { className: C.text },
         h('textarea', {
           ...box, className: C.reason, rows: B.rows, value, placeholder: label, 'aria-label': label,
-          disabled: locked, maxLength, onChange: (event) => onChange(event.target.value),
+          disabled: locked, onChange: (event) => onChange(event.target.value),
         }),
         h('span', { ref: thumb, className: C.thumb, 'aria-hidden': true }))
     }
@@ -438,36 +369,13 @@ window.__ModuleLoader__.load({
     }
 
     /**
-     * A body's question and its quiet subtitle. As a fieldset's `legend` its lines are spans (a
+     * A question's fieldset `legend`: the question and its quiet subtitle. Its lines are spans (a
      * legend holds phrasing content only), drawn as blocks.
      */
-    function Lead({ question, detail, as = 'div' }) {
-      const line = as === 'legend' ? 'span' : 'p'
-      return h(as, { className: C.lead },
-        h(line, { className: C.question }, question),
-        detail ? h(line, { className: C.detail }, detail) : null)
-    }
-
-    // The main action last, as DSH's own cards place it.
-    const mainLast = (choices) => [...choices].sort((a, b) => Number(a === ASKS_UI.allowChoice) - Number(b === ASKS_UI.allowChoice))
-
-    function PermissionBody({ card, expanded, locked, send, t }) {
-      const [reason, setReason] = React.useState('')
-      if (!expanded) return null
-      return h(React.Fragment, null,
-        h(Lead, { question: card.question }),
-        // Plain text children: React escapes the target's question, arguments and reason.
-        card.arguments == null ? null : h('div', { 'data-fishball-ask-arguments': true },
-          h('p', { className: C.label }, t('detail.arguments')),
-          h('pre', { className: C.sheet }, card.arguments)),
-        card.reason == null ? null : h('p', { className: C.quote, 'data-fishball-ask-reason': true }, h('b', null, t('detail.reason')), card.reason),
-        card.argumentsStatus != null && card.argumentsStatus !== ASKS_UI.argumentsComplete
-          ? h('p', { className: C.detail, 'data-fishball-ask-incomplete': true }, t('detail.incomplete')) : null,
-        h(AnswerText, { label: t('reason'), value: reason, locked, onChange: setReason }),
-        h('div', { className: C.actions }, mainLast(card.choices).map((choice) => h(AskAction, {
-          key: choice, variant: choice === ASKS_UI.allowChoice ? ASKS_UI.button.main : ASKS_UI.button.other, disabled: locked,
-          'data-fishball-ask-choice': choice, onClick: () => send({ [ASKS_UI.handleField]: card.handle, choice, text: reason }),
-        }, t('choice.' + choice)))))
+    function Lead({ question, detail }) {
+      return h('legend', { className: C.lead },
+        h('span', { className: C.question }, question),
+        detail ? h('span', { className: C.detail }, detail) : null)
     }
 
     const emptyDraft = Object.freeze({ selected: Object.freeze([]), custom: '' })
@@ -475,7 +383,7 @@ window.__ModuleLoader__.load({
     const draftOf = (item) => ({ selected: item.selected, custom: item.custom ?? emptyDraft.custom })
     const draftKeyOf = (item) => { const { selected, custom } = draftOf(item); return JSON.stringify([selected, custom.trim()]) }
 
-    function QuestionFields({ question, draft, locked, update, t, maxLength }) {
+    function QuestionFields({ question, draft, locked, update, t }) {
       const group = React.useId()
       const multi = question.multi_select === true
       const pick = t(multi ? 'question.pick.any' : 'question.pick.one')
@@ -484,7 +392,7 @@ window.__ModuleLoader__.load({
       const detail = options.length === 0 ? question.detail
         : h(React.Fragment, null, h('b', null, pick), question.detail == null ? null : ASKS_UI.summarySeparator + question.detail)
       return h('fieldset', { className: C.fields, disabled: locked },
-        h(Lead, { as: 'legend', question: question.question, detail }),
+        h(Lead, { question: question.question, detail }),
         options.length === 0 ? null : h('div', { className: C.options, role: multi ? 'group' : 'radiogroup', 'aria-label': pick },
           options.map(({ label, description }, index) => {
             const descriptionId = description ? group + '-description-' + index : undefined
@@ -504,12 +412,12 @@ window.__ModuleLoader__.load({
           })),
         // Like DSH's question tool, typing replaces a radio answer but can accompany checked options.
         h(AnswerText, {
-          label: t('question.custom'), value: draft.custom, locked, maxLength,
+          label: t('question.custom'), value: draft.custom, locked,
           onChange: (custom) => update({ selected: multi ? draft.selected : emptyDraft.selected, custom }),
         }))
     }
 
-    function QuestionBody({ card, question, expanded, locked, answer, unmark, mark, t }) {
+    function QuestionBody({ question, expanded, locked, answer, unmark, mark, t }) {
       // A marked answer (a reload included) is the draft the row reopens with, so it can be changed.
       const [draft, setDraft] = React.useState(() => (mark ? draftOf(mark) : emptyDraft))
       // A mark that arrives while the row is mounted (an answer DSH did not deliver, given back
@@ -533,7 +441,7 @@ window.__ModuleLoader__.load({
       if (!expanded) return null
       const post = (item) => answer({ id: question.id, ...item })
       return h(React.Fragment, null,
-        h(QuestionFields, { question, draft, locked, update: setDraft, t, maxLength: isQuestion(card) ? undefined : ASKS_UI.managedTextMaxChars }),
+        h(QuestionFields, { question, draft, locked, update: setDraft, t }),
         // Skip is the skip wire shape (no selection and no text), whatever the draft holds. Both
         // buttons mark the answer; the panel sends once every question is marked (OpenAsks
         // `answerRow`). Undo, on a marked answer not sent yet, makes the question pending again.
@@ -547,55 +455,17 @@ window.__ModuleLoader__.load({
           h(AskAction, { buttonRef: confirmRef, variant: ASKS_UI.button.main, disabled: locked || !canSend, onClick: () => post({ selected, ...(answerText ? { custom: answerText } : {}) }) }, t('question.submit'))))
     }
 
-    /**
-     * A plan review (one question: the plan as its detail). Approve sends `approve` alone (the
-     * connector refuses feedback beside it), so it is disabled while feedback is typed rather than
-     * dropping it, and the subtitle says so; Reject keeps the session planning, with the feedback.
-     */
-    function PlanBody({ card, question, expanded, locked, send, t }) {
-      const [feedback, setFeedback] = React.useState('')
-      if (!expanded) return null
-      const target = answerTarget(card)
-      const choice = ASKS_UI.planChoice
-      return h(React.Fragment, null,
-        h(Lead, { question: question.question, detail: t('plan.hint') }),
-        question.detail == null ? null : h('div', { className: C.sheet, 'data-prose': true, 'data-fishball-ask-plan': true }, question.detail),
-        h(AnswerText, { label: t('plan.feedback'), value: feedback, locked, onChange: setFeedback, maxLength: ASKS_UI.managedTextMaxChars }),
-        h('div', { className: C.actions },
-          h(AskAction, { variant: ASKS_UI.button.other, disabled: locked, 'data-fishball-ask-choice': choice.reject, onClick: () => send({ ...target, approve: false, feedback }) }, t('plan.reject')),
-          h(AskAction, { variant: ASKS_UI.button.main, disabled: locked || feedback.trim() !== '', 'data-fishball-ask-choice': choice.approve, onClick: () => send({ ...target, approve: true }) }, t('plan.approve'))))
-    }
-
-    const isQuestion = (card) => card.kind === ASKS_UI.kind.question
-    const isPlanReview = (card) => card.kind === ASKS_UI.kind.planReview
-    // Fishball's own question cards answer by cardId; every target's card by its opaque handle.
-    const answerTarget = (card) => (isQuestion(card) ? { cardId: card.cardId } : { [ASKS_UI.handleField]: card.handle })
-    const bodyOf = (card, question) => {
-      if (!question) return PermissionBody
-      return isPlanReview(card) ? PlanBody : QuestionBody
-    }
-    /**
-     * One call's identity: Fishball's own card by cardId, a managed one by its handle and offer. A
-     * re-offer keeps the handle but may change its questions (core resets the collected answers), so
-     * its marks, rows and press must not carry over from the replaced offer.
-     */
-    const cardKeyOf = (card) => card.cardId ?? JSON.stringify([card.handle, card.offerId])
+    // An open card the dock draws: Fishball's own question card (no other kind is ever a row).
+    const isOpenQuestion = (card) => card.state === ASKS_UI.openState && card.kind === ASKS_UI.questionKind
+    // One call's identity: its cardId.
+    const cardKeyOf = (card) => card.cardId
     // Question IDs are only unique within one call. Keep row, draft and press identity scoped to it.
-    const rowsOf = (card) => Array.isArray(card.questions)
-      ? card.questions.map((question) => ({ card, question, key: JSON.stringify([cardKeyOf(card), question.id]) }))
-      : [{ card, key: card.handle }]
-    // A card whose question rows batch their answers (Fishball's own and managed questions); a plan
-    // review is one row that acts at once, as a permission does.
-    const isBatched = (card) => Array.isArray(card.questions) && !isPlanReview(card)
-    // A batched card's sends are one press per card, so every row of it locks while one is in flight.
-    const cardPressKeyOf = (card) => JSON.stringify([cardKeyOf(card)])
-    // The press a batched card's rows send under: one shared by every own card (they go in one request).
-    const sendKeyOf = (card) => (isQuestion(card) ? ASKS_UI.ownSendKey : cardPressKeyOf(card))
+    const rowsOf = (card) => card.questions.map((question) => ({ card, question, key: JSON.stringify([cardKeyOf(card), question.id]) }))
     /**
-     * A row's title: its header, else the question text (always so for a permission), since a generic
-     * "Question" / "Permission" title would leave collapsed rows indistinguishable.
+     * A row's title: its header, else the question text, since a generic "Question" title would
+     * leave collapsed rows indistinguishable.
      */
-    const titleOf = ({ card, question }) => question?.header?.trim() || (question ?? card).question
+    const titleOf = ({ question }) => question.header?.trim() || question.question
     // A mark still fits its question when every picked label is still one of its options.
     const fits = (question, item) => item.selected.every((label) => question.options?.some((option) => option.label === label))
     const isSkipItem = ({ selected, custom }) => selected.length === 0 && !custom
@@ -674,10 +544,9 @@ window.__ModuleLoader__.load({
           const items = Object.entries(marks[cardKeyOf(card)] ?? {}).filter(([question]) => question !== id)
           set({ ...without(cardKeyOf(card)), ...(items.length ? { [cardKeyOf(card)]: Object.fromEntries(items) } : {}) })
         },
-        /** Flags a card's marks of `ids` as sent (after the answer was accepted), adding `extra` items (the footer's fillers) in the same write. */
-        sent(card, ids, extra = []) {
-          const current = { ...marks[cardKeyOf(card)], ...Object.fromEntries(extra.map((item) => [item.id, item])) }
-          const items = Object.entries(current).map(([id, item]) => [id, ids.includes(id) ? { ...item, sent: true } : item])
+        /** Flags a card's marks of `ids` as sent (after the answer was accepted). */
+        sent(card, ids) {
+          const items = Object.entries(marks[cardKeyOf(card)] ?? {}).map(([id, item]) => [id, ids.includes(id) ? { ...item, sent: true } : item])
           set({ ...without(cardKeyOf(card)), [cardKeyOf(card)]: Object.fromEntries(items) })
         },
         /**
@@ -697,7 +566,7 @@ window.__ModuleLoader__.load({
           for (const { card, item: { returnedAt, ...answer } } of fresh) next = { ...next, [cardKeyOf(card)]: { ...next[cardKeyOf(card)], [answer.id]: answer } }
           set(next)
         },
-        /** Keeps the marks of the batched `cards`' pending questions only. */
+        /** Keeps the marks of the `cards`' pending questions only. */
         keep(cards) {
           const next = Object.fromEntries(cards.flatMap((card) => {
             const items = of(card)
@@ -748,62 +617,39 @@ window.__ModuleLoader__.load({
       }
 
       /**
-       * Sends the batched `cards`' unsent marks: every own card in ONE request (core delivers it to
-       * Fishball as one message, all or nothing), and each managed card in its own request (to its
-       * session). Accepted marks are flagged sent (markStore); a refused send keeps its marks.
-       * `fillOf(card, items)` adds answers for a managed card's unmarked questions (the footer's
-       * `notAnsweredYet`); once accepted they are recorded as sent marks too, so those rows stay
-       * locked until the frame drops the answered card.
+       * Sends the `cards`' unsent marks in ONE request (core delivers it to Fishball as one message,
+       * all or nothing). Accepted marks are flagged sent (markStore); a refused send keeps its marks.
        */
-      function sendMarks(cards, lang, fillOf = () => []) {
+      function sendMarks(cards, lang) {
         const pending = cards.map((card) => ({ card, items: marks.unsent(card) })).filter(({ items }) => items.length > 0)
-        // One request under `pressKey` for the `parts` it answers; flags them sent once accepted.
-        const send = (pressKey, body, parts) => void post(pressKey, body, lang).then((sent) => {
-          if (!sent) return
-          for (const { card, items, filled = [] } of parts) marks.sent(card, [...items, ...filled].map(({ id }) => id), filled)
+        if (pending.length === 0) return
+        void post(ASKS_UI.ownSendKey, { [ASKS_UI.cardsField]: pending.map(({ card, items }) => ({ cardId: card.cardId, answers: items })) }, lang).then((sent) => {
+          if (sent) for (const { card, items } of pending) marks.sent(card, items.map(({ id }) => id))
         })
-        const own = pending.filter(({ card }) => isQuestion(card))
-        if (own.length > 0) send(ASKS_UI.ownSendKey, { [ASKS_UI.cardsField]: own.map(({ card, items }) => ({ cardId: card.cardId, answers: items })) }, own)
-        for (const { card, items } of pending.filter(({ card: other }) => !isQuestion(other))) {
-          const filled = fillOf(card, items)
-          send(cardPressKeyOf(card), { ...answerTarget(card), answers: [...items, ...filled] }, [{ card, items, filled }])
-        }
       }
 
-      // A managed card's unmarked questions, answered "not answered yet" (the footer, decision 2 B).
-      const notAnsweredOf = (card) => card.questions
-        .filter(({ id }) => !marks.of(card).some((mark) => mark.id === id))
-        .map(({ id }) => ({ id, selected: [], custom: ASKS_UI.notAnsweredYet }))
-
-      // A send's refusal for one press key, beside the bottom button. The one send of every own card
-      // is all or nothing (the user, 2026-11-30, decision 3), so it says first that nothing went.
-      function SendRefusal({ pressKey, t, lang }) {
-        const { refused } = kit.usePress(presses, pressKey)
-        if (refused === null) return null
-        const text = pressKey === ASKS_UI.ownSendKey ? kit.joinSentences(lang, t('question.sendRefused'), refused) : refused
-        return h('p', { className: C.error, role: 'alert' }, text)
+      // The send's refusal, beside the bottom button. The one send of every card is all or nothing
+      // (the user, 2026-11-30, decision 3), so it says first that nothing went.
+      function SendRefusal({ t, lang }) {
+        const { refused } = kit.usePress(presses, ASKS_UI.ownSendKey)
+        return refused === null ? null : h('p', { className: C.error, role: 'alert' }, kit.joinSentences(lang, t('question.sendRefused'), refused))
       }
 
       /** What a marked row shows on its right: the given answer, or "Skipped". */
       const givenOf = (item, t) => (isSkipItem(item) ? t('question.skipped') : [...item.selected, ...(item.custom ? [item.custom] : [])].join(ASKS_UI.choiceSeparator))
 
-      function AskRow({ row: { card, question, key }, expanded, toggle, t, stale, lang, answerRow, jump }) {
+      function AskRow({ row: { card, question }, expanded, toggle, t, stale, lang, answerRow, jump }) {
         const panelId = React.useId()
         const toggleRef = React.useRef(null)
-        // Press state outlives the dock: remounts cannot unlock an in-flight answer. A batched card's
-        // rows share their send's press (every own card's one, or the managed card's), since one
-        // request answers several of them.
-        const pressKey = isBatched(card) ? sendKeyOf(card) : key
-        // A batched row's send is panel-wide (it may answer cards whose rows are folded), so its
-        // refusal is shown once, beside the footer (SendRefusal), never only in whichever row is
-        // open; a permission or plan review row shows its own refusal here.
-        const { sending, refused: lastRefusal } = kit.usePress(presses, pressKey)
-        const refused = isBatched(card) ? null : lastRefusal
-        const marked = React.useSyncExternalStore(marks.subscribe, () => (question ? marks.of(card).find(({ id }) => id === question.id) : undefined))
+        // Press state outlives the dock: remounts cannot unlock an in-flight answer. Every row shares
+        // the one send's press, since one request answers all of them. That send is panel-wide (it
+        // may answer cards whose rows are folded), so its refusal is shown once, beside the footer
+        // (SendRefusal), never only in whichever row is open.
+        const { sending } = kit.usePress(presses, ASKS_UI.ownSendKey)
+        const marked = React.useSyncExternalStore(marks.subscribe, () => marks.of(card).find(({ id }) => id === question.id))
         const markState = marked ? markStateOf(marked) : undefined
         // A sent answer waits for the frame that drops its row; it cannot be changed meanwhile.
         const locked = sending || stale || marked?.sent === true
-        const send = (body) => (stale ? undefined : post(pressKey, body, lang))
         // A jump to this row (`jump` counts them): show its top and put focus on its title button.
         React.useEffect(() => {
           if (!jump) return
@@ -813,22 +659,19 @@ window.__ModuleLoader__.load({
           if (row && scroller) scroller.scrollTop += row.getBoundingClientRect().top - scroller.getBoundingClientRect().top
           row?.focus({ preventScroll: true })
         }, [jump])
-        const kind = card.kind ?? ASKS_UI.kind.permission
         // The collapsed row shows only this title line; the question text appears once expanded.
-        const header = titleOf({ card, question })
-        // A target's card names its session; only Fishball's own cards have no source.
-        const session = card.sessionTitle ?? (card.source ? card.sessionId : ASKS_UI.ownSessionLabel)
+        const header = titleOf({ question })
+        // Every row is Fishball's own question, so its session is always Fishball.
+        const session = ASKS_UI.ownSessionLabel
         const request = session + ASKS_UI.summarySeparator + header
-        const source = card.source?.name ?? t('dsh.unnamed')
-        // A marked row (any batched card) shows its progress, an open row that it is open; otherwise
-        // Fishball's own question waits, and a target's row shows what it is.
-        const glyph = markState ?? (expanded ? GLYPH_NAME.open : (isQuestion(card) ? GLYPH_NAME.waiting : kind))
+        // A marked row shows its progress, an open row that it is open; otherwise it waits.
+        const glyph = markState ?? (expanded ? GLYPH_NAME.open : GLYPH_NAME.waiting)
         const dot = h('span', { 'aria-hidden': true }, ASKS_UI.dot)
         return h('div', {
           className: C.card,
-          'data-fishball-ask': card.handle,
-          'data-fishball-ask-question': question?.id,
-          'data-fishball-ask-state': card.state, 'data-fishball-ask-kind': kind,
+          'data-fishball-ask': cardKeyOf(card),
+          'data-fishball-ask-question': question.id,
+          'data-fishball-ask-state': card.state, 'data-fishball-ask-kind': ASKS_UI.questionKind,
           'data-fishball-ask-marked': markState,
           'data-fishball-ask-expanded': expanded || undefined,
         },
@@ -837,23 +680,20 @@ window.__ModuleLoader__.load({
           onClick: toggle,
         },
         h('span', { className: C.glyph }, h(Icon, { name: glyph })),
-        // No per-row count: a row holds exactly one question or one permission request.
+        // No per-row count: a row holds exactly one question.
         h('span', { className: C.request, title: request }, session, h('i', { 'aria-hidden': true }, ASKS_UI.dot), h('b', null, header)),
         marked && h('span', { className: C.given }, givenOf(marked, t)),
         h(Icon, { name: GLYPH_NAME.chevron, className: C.chevron })),
         h('div', { className: C.body, id: panelId, hidden: !expanded },
           expanded && h('div', { className: C.from },
-            h('span', { className: C.kind, 'data-tone': kind === ASKS_UI.kind.permission ? 'warn' : undefined }, t('header.' + kind)),
-            card.source && h(React.Fragment, null, dot, h('span', { className: C.source, title: source, 'data-fishball-ask-source': card.source?.targetId },
-              h('span', { className: C.hidden }, t('dsh')), source)),
+            h('span', { className: C.kind }, t('header.question')),
             dot, h('span', null, session),
             h('time', { className: C.time }, new Date(card.askedAt).toLocaleString(ASKS_UI.timeLocale[lang]))),
           // Keep the draft owner mounted while removing collapsed controls from the tab order.
-          h(bodyOf(card, question), { card, question, expanded, locked, send, t, mark: marked, answer: (item) => answerRow(card, item), unmark: () => marks.unmark(card, question.id) }),
-          expanded && refused !== null ? h('p', { className: C.error, role: 'alert' }, refused) : null))
+          h(QuestionBody, { question, expanded, locked, t, mark: marked, answer: (item) => answerRow(card, item), unmark: () => marks.unmark(card, question.id) })))
       }
 
-      /** One pip per pending question of the pile's batched cards; marked ones are done. */
+      /** One pip per pending question of the pile's cards; marked ones are done. */
       function Progress({ cards, all, t }) {
         const pips = cards.flatMap((card) => {
           const done = new Set(marks.of(card, all).map(({ id }) => id))
@@ -877,37 +717,31 @@ window.__ModuleLoader__.load({
         // The latest jump to a card's next unmarked question: its row key and a count that replays it.
         const [jump, setJump] = React.useState({ key: null, count: 0 })
         const allMarks = React.useSyncExternalStore(marks.subscribe, marks.get)
-        const batched = [...new Map(rows.filter(({ card }) => isBatched(card)).map(({ card }) => [cardKeyOf(card), card])).values()]
-        const markedCards = batched.filter((card) => marks.unsent(card, allMarks).length > 0)
-        // The distinct sends of the batched cards (one for every own card, one per managed card).
-        const sendKeys = [...new Set(batched.map(sendKeyOf))]
-        // The pile's question rows (of batched cards) with no mark yet, top to bottom.
-        const unmarkedRows = () => rows.filter(({ card, question }) => isBatched(card) && !marks.of(card).some(({ id }) => id === question.id))
+        const cards = [...new Map(rows.map(({ card }) => [cardKeyOf(card), card])).values()]
+        const hasUnsent = cards.some((card) => marks.unsent(card, allMarks).length > 0)
+        // The pile's question rows with no mark yet, top to bottom.
+        const unmarkedRows = () => rows.filter(({ card, question }) => !marks.of(card).some(({ id }) => id === question.id))
         /**
          * A question row's Confirm or Skip (the user, 2026-11-29; reworked 2026-11-30: "send only
          * after ALL waiting questions are answered or skipped", as ONE message). The answer is only
-         * marked. Fishball's own cards are sent together (one message) once every own question in
-         * the panel is marked, a question that arrives mid-answer included; a managed-session
-         * question row does not hold that message back, since its answer goes to its own session.
-         * Managed rows keep staging's rule: they are sent once every question row in the panel is
-         * marked. Then, or otherwise, the panel's first unmarked question opens, whichever card.
+         * marked. The cards are sent together (one message) once every question in the panel is
+         * marked, a question that arrives mid-answer included; otherwise the panel's first unmarked
+         * question opens, whichever card it belongs to.
          */
         const answerRow = (card, item) => {
           if (stale) return
           marks.mark(card, item)
           const unmarked = unmarkedRows()
-          if (unmarked.length === 0) sendMarks(batched, lang)
-          else if (isQuestion(card) && !unmarked.some((row) => isQuestion(row.card))) sendMarks(batched.filter(isQuestion), lang)
+          if (unmarked.length === 0) sendMarks(cards, lang)
           const next = unmarked[0]
           if (next === undefined) return
           setAccordion({ multiple, expanded: next.key })
           setJump(({ count }) => ({ key: next.key, count: count + 1 }))
         }
-        // The pile's bottom button (the user, 2026-11-30, decision 2): what is marked so far; a managed
-        // card it sends answers its unmarked questions "not answered yet", since its call needs all.
-        const sendMarked = () => { if (!stale) sendMarks(batched, lang, notAnsweredOf) }
-        // One bottom press at a time: it stays disabled while any send is in flight.
-        const anySending = React.useSyncExternalStore(presses.subscribe, () => sendKeys.some((pressKey) => presses.get(pressKey).sending))
+        // The pile's bottom button (the user, 2026-11-30, decision 2): what is marked so far.
+        const sendMarked = () => { if (!stale) sendMarks(cards, lang) }
+        // One bottom press at a time: it stays disabled while the send is in flight.
+        const sending = React.useSyncExternalStore(presses.subscribe, () => presses.get(ASKS_UI.ownSendKey).sending)
         // Folded, the heading names what waits: the row titles as one quiet line.
         const peek = rows.map(titleOf).join(ASKS_UI.summarySeparator)
         return h('section', {
@@ -938,15 +772,15 @@ window.__ModuleLoader__.load({
                 jump: jump.key === row.key ? jump.count : 0,
                 toggle: () => setAccordion({ multiple, expanded: expanded === row.key ? null : row.key }),
               }))),
-            // The footer only where answers batch: the progress pips and the send of what is marked.
-            batched.length === 0 ? null : h('div', { className: C.send },
-              // Only a send whose marks are still unsent shows its refusal: the shared own-card key
-              // would otherwise keep an old card's refusal beside cards filed later.
-              [...new Set(markedCards.map(sendKeyOf))].map((pressKey) => h(SendRefusal, { key: pressKey, pressKey, t, lang })),
-              h(Progress, { cards: batched, all: allMarks, t }),
+            // The footer: the progress pips and the send of what is marked.
+            h('div', { className: C.send },
+              // Only while marks are still unsent: the shared key would otherwise keep an old card's
+              // refusal beside cards filed later.
+              hasUnsent ? h(SendRefusal, { t, lang }) : null,
+              h(Progress, { cards, all: allMarks, t }),
               h(AskAction, {
                 variant: ASKS_UI.button.other, 'data-fishball-asks-send': true, onClick: sendMarked,
-                disabled: stale || anySending || markedCards.length === 0,
+                disabled: stale || sending || !hasUnsent,
               }, t('question.sendAnswered')))))
       }
 
@@ -957,7 +791,7 @@ window.__ModuleLoader__.load({
         const { managerSessionId, cards } = frame
         // Only Fishball's own conversation shows cards. Settled cards stay in history, not the dock.
         const own = Boolean(sessionId) && sessionId === managerSessionId
-        const rows = own ? cards.filter((card) => card.state === ASKS_UI.openState && (!isQuestion(card) || card.sessionId === sessionId)).flatMap(rowsOf) : []
+        const rows = own ? cards.filter((card) => isOpenQuestion(card) && card.sessionId === sessionId).flatMap(rowsOf) : []
         // The pile's fold and arrival state live here, above the pile, which unmounts at zero rows.
         const [pileOpen, setPileOpen] = React.useState(readPileOpen)
         const togglePile = () => { const next = !pileOpen; setPileOpen(next); writePileOpen(next) }
@@ -967,7 +801,7 @@ window.__ModuleLoader__.load({
         // while core's manager is not ready (it lists no own card then) may omit a card still open.
         React.useEffect(() => {
           if (health !== kit.HEALTH.live || frame === NO_FRAME || managerSessionId == null) return
-          const open = cards.filter((card) => card.state === ASKS_UI.openState && isBatched(card))
+          const open = cards.filter(isOpenQuestion)
           marks.keep(open)
           marks.adopt(open)
         }, [cards, health, frame, managerSessionId])

@@ -25,7 +25,8 @@ import { pageModule } from './subject.mjs'
 
 const T = { timeout: WAIT.testMs }
 const ID = POLISH.id
-const APPROVAL_SWITCHES = Object.freeze([POLISH.highRisk.path, POLISH.autoHandoffPath, POLISH.autoRejectPath])
+// NO-DIRECT-TO-USER part 2 (2026-11-30): two switches; the automatic permission cards switch is removed.
+const APPROVAL_SWITCHES = Object.freeze([POLISH.highRisk.path, POLISH.autoRejectPath])
 const SWITCH_SETTINGS = APPROVAL_SWITCHES.map((path) => path.join('.'))
 const row = (sdk, id, part, title, fn) => test(caseName(sdk, id, part, title), T, fn)
 
@@ -108,9 +109,34 @@ export function registerPolishSettingsCases(sdk) {
     }
   })
 
+  // ---------------------------------------------------------------- NO-DIRECT-TO-USER part 2: no automatic permission cards switch
+  const ND = POLISH.noDirect
+  for (const lang of POLISH.langs) {
+    row(sdk, ND.id, `EP removed switch (${lang})`, `no row for ${ND.removedPath.join('.')} and none of its words; the high-risk hint says "${ND.highRiskOff[lang]}" and never "${ND.highRiskOldOff[lang]}"`, async (t) => {
+      const { view } = await openPolished(t, sdk, { lang })
+      assert.deepEqual(view.find(POLISH.attr.setting, ND.removedPath.join('.')), [])
+      // The hint is the row's sibling, not inside its <label>, so the page's whole text is read.
+      const page = view.text()
+      for (const word of ND.removedWords[lang]) assert.equal(page.includes(word), false, word)
+      assert.ok(page.includes(ND.highRiskOff[lang]), 'no high-risk "Off" sentence')
+      assert.equal(page.includes(ND.highRiskOldOff[lang]), false, ND.highRiskOldOff[lang])
+    })
+  }
+  for (const stored of [true, false]) {
+    row(sdk, ND.id, `ST stored removed setting (${stored})`, `a stored ${ND.removedPath.join('.')} ${stored} opens the page with no row for it; both kept switches show on; toggling one saves only its own path`, async (t) => {
+      const [group, field] = ND.removedPath
+      const { page, view } = await openPolished(t, sdk, { settings: { [group]: { [field]: stored } } })
+      assert.deepEqual(view.find(POLISH.attr.setting, ND.removedPath.join('.')), [])
+      for (const name of SWITCH_SETTINGS) assert.equal(switchIn(view, name).props.checked, true, name)
+      switchIn(view, highRiskSetting).props.onChange(false)
+      assert.ok(await page.until(() => page.value()[group]?.[POLISH.highRisk.path[1]] === false), 'the switch value was not saved')
+      assert.deepEqual(page.mutations.at(-1).ops, [{ op: CLIENT.setOp, path: POLISH.highRisk.path, value: false }])
+    })
+  }
+
   // ---------------------------------------------------------------- sections (EP over the language)
   for (const lang of POLISH.langs) {
-    row(sdk, ID.sections, lang, `three h3 sections in order: ${POLISH.headings[lang].join(', ')}; tokens in the first, the port, DSH name and all three permission switches in the second, the limits in the third`, async (t) => {
+    row(sdk, ID.sections, lang, `three h3 sections in order: ${POLISH.headings[lang].join(', ')}; tokens in the first, the port, DSH name and both permission switches in the second, the limits in the third`, async (t) => {
       const { view } = await openPolished(t, sdk, { labels: [FIXTURE.labelA], lang })
       const tree = view.tree()
       assert.deepEqual(headingsOf(tree).map(text), [...POLISH.headings[lang]])

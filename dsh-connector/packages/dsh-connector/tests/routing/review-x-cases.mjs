@@ -173,11 +173,13 @@ async function domainWorld(t, sdk, { highRisk = RX.requestSettings.allowHighRisk
     const events = [{ type: D.assistantEvent, data: { message: { content: [{ type: D.toolCallBlock, id: callId, name: RX.shellTool, arguments: JSON.stringify({ [RX.shellArgument]: command }) }] } } }]
     const agent = { id: sessionId, session: { snapshotEvents: () => events } }
     const control = new AbortController()
-    const stock = () => new Promise((resolve) => control.signal.addEventListener('abort', () => resolve(D.outcome.cancelled), { once: true }))
+    // `stockShown()`: whether the request reached the stock prompt (NO-DIRECT-TO-USER part 2: never for a managed session).
+    let shown = false
+    const stock = () => { shown = true; return new Promise((resolve) => control.signal.addEventListener('abort', () => resolve(D.outcome.cancelled), { once: true })) }
     const outcome = w.ctx.waterfall(agent, D.approvalWaterfall, { agent, toolName: RX.shellTool, callId, reason: RX.dshReason, signal: control.signal }, stock)
     let done = false
     outcome.then(() => { done = true }, () => { done = true })
-    const c = { outcome, settled: () => done, control, command }
+    const c = { outcome, settled: () => done, stockShown: () => shown, control, command }
     calls.push(c)
     return c
   }
@@ -703,17 +705,22 @@ function highRisk(sdk) {
     assert.equal(await r.outcome, D.outcome.allowed)
     assert.equal(highRiskLines(x).length, 1)
   })
-  row(sdk, 'HR-05', 'ST (Offered → escalate → allow + high + reason)', 'escalate leaves the request open; the high-risk allow closes the stock prompt and decides the call; settlement and record as HR-01; a second answer is refused (first answer wins)', async (t) => {
+  // Re-baselined by the NO-DIRECT-TO-USER amendment, part 2 (the user, 2026-11-30): there is no escalate;
+  // an unanswered request simply stays open (no timer), and the manager's later answer decides it.
+  row(sdk, 'HR-05', 'ST (Offered → unanswered → allow + high + reason)', 'the unanswered request stays live and undecided (no stock prompt); the high-risk allow decides the call; settlement and record as HR-01; a second answer is refused (first answer wins)', async (t) => {
     const x = await domainWorld(t, sdk)
     await manage(x, S.s, x.A)
     const r = await asked(x, S.s, RX.command(1))
-    assert.deepEqual(await answer(x, r, { decision: APPROVAL_DECISION.escalate }), { ok: true })
-    // The escalate's own step reaches the stock prompt asynchronously; until then the answer asks for a retry.
-    let reply
-    await until(async () => { reply = await answer(x, r, allowHigh()); return reply.code !== REFUSAL.operationFailed }, 'the escalated prompt to show')
+    await quiet()
+    assert.ok(offerFor(x, S.s, r.command), 'the unanswered offer left')
+    assert.equal(r.settled(), false, 'the unanswered call was decided')
+    assert.equal(r.stockShown(), false, 'a managed request reached the stock prompt')
+    assert.deepEqual((await x.d.interactions.listPrompts()).filter((p) => p.sessionId === S.s), [])
+    assert.deepEqual(x.settlements, [])
+    const reply = await answer(x, r, allowHigh())
     assert.deepEqual(reply, { ok: true })
     assert.equal(await r.outcome, D.outcome.allowed)
-    await until(() => x.settlements.length === 1, 'the escalated request\'s settlement')
+    await until(() => x.settlements.length === 1, 'the request\'s settlement')
     assert.deepEqual([x.settlements[0].by, x.settlements[0].risk, x.settlements[0].reason], [SETTLED_BY.principal, RISK.high, RX.highRisk.reason])
     assert.equal(highRiskLines(x).length, 1)
     assert.equal((await answer(x, r, allow())).ok, false, 'a second answer was accepted')

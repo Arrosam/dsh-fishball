@@ -60,9 +60,9 @@ export async function apply(ctx) {
     let pendingStop
     let settleTimer
     disposers.push(() => { disposed = true; clearTimeout(settleTimer) })
-    // Fishball may be told only while it is idle, not stopped by its owner and not waiting on the owner's answer.
-    const deliverable = (doc) => doc.paused === null && live !== undefined && live.status !== HOST.running && !openCards()
-    function openCards() { try { return (instance.ui?.asks?.list?.() ?? []).some((card) => card.state === HOST.openCard) } catch { return true } }
+    // Fishball may be told only while it is idle and not stopped by its owner. Core has no permission
+    // cards any more (the user, 2026-11-30: only Fishball asks the user), so no card holds a wake.
+    const deliverable = (doc) => doc.paused === null && live !== undefined && live.status !== HOST.running
     const sessions = createSessions({
       instance: current, logger,
       onChange: () => { notifyChanged(); void scheduler.evaluate() },
@@ -110,7 +110,6 @@ export async function apply(ctx) {
     // At startup and on target changes, sweep closed tasks after refreshing reachable sessions.
     const refreshAndSweep = () => { void refresh().then(service.sweepClosed).then(() => scheduler.evaluate()) }
     disposers.push(instance.ui?.targets?.onChange?.(refreshAndSweep) ?? (() => {}))
-    disposers.push(instance.ui?.asks?.onChange?.(() => { void scheduler.evaluate() }) ?? (() => {}))
 
     // Returns: attached sessions' turn-finished belong to the board (no competing core wake).
     const returns = createReturns({ store, sessions, scheduler, model, instance: current, now, logger })

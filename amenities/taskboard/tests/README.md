@@ -49,7 +49,7 @@ each with its source, in [unit/constants.mjs](<unit/constants.mjs>) and [system/
   older connector; a removed target or another epoch answers `unknown-target`; `session_stop` / `session_release` are
   recorded with their args and target and answer from the case's table per session, `ok` / `refuse` / `throw`
   (ext.mjs `coreSessionOps`); an accepted stop makes the session idle and an accepted release unlists it), `ui.targets` (its `runningSessions` by the contract's
-  rule, restated in the fake, not imported from fishball-shared), `ui.asks`,
+  rule, restated in the fake, not imported from fishball-shared), no `ui.asks` (R6, 2026-11-30; a case may offer an old one),
   `ui.managerSessionId` and `page.register`. Auto-update requests are the scripted model's tool-less calls
   (system/ext.mjs records and answers them, with a text or a fake-llm script, optionally held in flight;
   [system/updater.mjs](<system/updater.mjs>) holds the updater rows' shared steps). Each file boots one world in an isolated test home; each case uses

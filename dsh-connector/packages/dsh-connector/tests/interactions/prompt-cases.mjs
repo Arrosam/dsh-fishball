@@ -6,11 +6,11 @@
  * "Agent不能回答不归自己管的会话，只能操作自己管的会话". Techniques: UC, EP, BVA, DT, ST.
  */
 import assert from 'node:assert/strict'
-import { APPROVAL_DECISION, ARGUMENTS_STATUS, DECISION_TEXT, FIXTURE, IX, PAYLOAD_LIMITS, REFUSAL, RELAYED, RISK, SURFACE, TOOL } from 'dsh-connector-test-helpers/connector-world/interactions-constants'
+import { APPROVAL_DECISION, ARGUMENTS_STATUS, DECISION_TEXT, FIXTURE, IX, NO_DIRECT, PAYLOAD_LIMITS, REFUSAL, RELAYED, RISK, SURFACE, TOOL } from 'dsh-connector-test-helpers/connector-world/interactions-constants'
 import { row, withdrawn } from 'dsh-connector-test-helpers/connector-world/rows'
 import {
   A, answer, asked, call, cid, decided, free, handOver, managed, managedOf, okCall, permissionsFor, principal, quiet, refusedCall, resultOf, session,
-  setHighRisk, setLimit, step, titleOf, tok, untilStock, userClicks, world,
+  setHighRisk, setLimit, step, stockFor, titleOf, tok, untilStock, userClicks, world,
 } from 'dsh-connector-test-helpers/connector-world/interactions'
 
 const SET = RELAYED.setting
@@ -62,15 +62,39 @@ export function registerPromptCases(sdk) {
     assert.deepEqual(await promptsOf(q, sid), [], 'another principal lists it')
     await free(w, sid)
   })
-  row(sdk, 'FRZ-q7', 'EP (a prompt the caller escalated)', `not listed (${DECISION_TEXT.q7})`, async (t) => {
+  // Re-baselined by NO-DIRECT-TO-USER part 2 (the user, 2026-11-30): nothing is escalated, so q7's exclusion
+  // has nothing left to exclude; a managed request makes no stock prompt, and escalate is refused.
+  withdrawn(sdk, 'FRZ-q7', 'EP (a prompt the caller escalated)', `not listed (${DECISION_TEXT.q7})`, NO_DIRECT.quote)
+  row(sdk, 'FRZ-NODIRECT-01', 'EP (a managed request, escalate refused)', `a managed session's request makes no stock prompt and prompts_list stays [] for it; approval_answer escalate → ${REFUSAL.invalidArguments}; still [] after it`, async (t) => {
     const w = await world(sdk)
     const p = await principal(t, w)
     const sid = await managed(w, p)
     const r = await asked(w, p, sid)
-    await answer(p, r, A.escalate())
-    await untilStock(w, r.text)
+    await quiet()
     assert.deepEqual(await promptsOf(p, sid), [])
+    const reply = await answer(p, r, A.escalate())
+    assert.deepEqual([reply.ok, reply.code], [false, REFUSAL.invalidArguments], JSON.stringify(reply))
+    await quiet()
+    assert.deepEqual(await promptsOf(p, sid), [])
+    assert.deepEqual(await stockFor(w, r.text), [])
     await free(w, sid)
+  })
+  // prompts_list lists every prompt showing in a session the caller manages (no escalation filter): the stock
+  // prompt of a request handed back by release is listed once the session is handed over again.
+  row(sdk, 'FRZ-NODIRECT-02', 'ST (managed request → session_release → stock prompt → Hand over again)', 'the showing prompt is listed for P with its session and tool; prompt_answer allow decides the call', async (t) => {
+    const w = await world(sdk)
+    const p = await principal(t, w)
+    const sid = await managed(w, p)
+    const r = await asked(w, p, sid)
+    await okCall(p.client, TOOL.sessionRelease, { sessionId: sid, reason: FIXTURE.reason })
+    await untilStock(w, r.text)
+    await handOver(w, sid, p)
+    const [entry, ...more] = await promptsOf(p, sid)
+    assert.ok(entry, 'the showing prompt is not listed')
+    assert.deepEqual(more, [])
+    assert.deepEqual([entry.sessionId, entry.toolName], [sid, IX.fixture.askTool])
+    assert.deepEqual(await promptAnswer(p, entry, allow()), { ok: true, promptId: entry.promptId, decision: APPROVAL_DECISION.allow, managed: true })
+    assert.equal((await decided(w, r.text)).outcome, IX.outcome.allowed)
   })
   row(sdk, 'FRZ-unmanaged', 'EP (a prompt in a session nobody manages)', `not listed; prompt_answer on it → ${REFUSAL.notManaged}; management unchanged (${DECISION_TEXT.own})`, async (t) => {
     const w = await world(sdk)
@@ -124,7 +148,7 @@ export function registerPromptCases(sdk) {
     // Re-baselined by HIGH-RISK-APPROVAL: allow + high + reason is accepted (APRP-HR below); without a reason it is not.
     ['allow with risk high and reason whitespace', { ...allow('   '), risk: RISK.high }, REFUSAL.reasonRequired],
     [`reason ${PAYLOAD_LIMITS.reasonChars + 1}`, allow('r'.repeat(PAYLOAD_LIMITS.reasonChars + 1)), REFUSAL.limitExceeded],
-    ['decision escalate (schema: allow or reject only)', { decision: APPROVAL_DECISION.escalate, reason: FIXTURE.reason }, REFUSAL.invalidArguments],
+    ['decision escalate (schema: allow or reject only)', { decision: NO_DIRECT.escalate, reason: FIXTURE.reason }, REFUSAL.invalidArguments],
   ]) {
     row(sdk, 'APRP-05', `DT (${label})`, `→ ${code}; the prompt still shows and is listed`, async (t) => {
       const { w, p, sid, s, entry } = await heldPrompt(t, sdk)

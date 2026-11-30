@@ -332,20 +332,26 @@ export function registerManagerCases() {
   const matchingRules = (text, pattern) => personaLines(text).filter((line) => pattern.test(line)).join('\n')
   const topic = (text, pattern) => text.split(/\n\s*\n/).find((part) => pattern.test(part)) ?? ''
   const expectWords = (text, patterns) => assert.deepEqual(patterns.filter((pattern) => !pattern.test(text)).map(String), [])
-  test(name('MGR-SET-EP-04 3', 'approval_answer names its four decisions and escalation gives a one-sentence reason'), async () => {
+  // Re-baselined by NO-DIRECT-TO-USER part 2 (the user, 2026-11-30, R7): three decisions, no escalate.
+  test(name('MGR-SET-EP-04 3', 'approval_answer names its three decisions allow, grant and reject, and no escalate'), async () => {
     const text = await persona()
     const approval = topic(text, /\bapproval_answer\b/)
     expectWords(approval, PERSONA_FIX.decisions.map((d) => new RegExp('\\b' + d + '\\b', 'i')))
-    const escalation = matchingRules(text, /\bescalat\w*\b/i)
-    assert.match(escalation, /\b(?:one|a single|1)[ -]sentence\b/i)
-    assert.match(escalation, /\b(?:reason|why|explain|explanation)\b/i)
   })
-  test(name('MGR-SET-EP-04 4', 'permission escalation uses a card, including automatic escalation, with Allow once or Reject'), async () => {
+  test(name('MGR-SET-EP-04 4', 'no permission card, escalation or automatic escalation: the persona names none of escalate, autoEscalatePermissions, ask_user({offer_id}), Allow once or a permission card'), async () => {
     const text = await persona()
-    const permissions = matchingRules(text, PERSONA_FIX.permission)
-    const automatic = matchingRules(text, /\bautoEscalatePermissions\b/)
-    expectWords(permissions, [/\bcard\w*\b/i, PERSONA_FIX.allowOnce, PERSONA_FIX.reject])
-    assert.match(automatic, /\bcard\w*\b/i)
+    assert.deepEqual(PERSONA_FIX.noDirect.absent.filter((pattern) => pattern.test(text)).map(String), [])
+  })
+  test(name('MGR-SET-EP-04 9', 'only Fishball asks the user: one rule says so, naming the unprefixed ask_user card, the user\'s language and Fishball\'s own words, then question_answer / approval_answer; it mentions the turn-end reminder'), async () => {
+    const text = await persona()
+    const N = PERSONA_FIX.noDirect
+    const rule = text.split(/\n\s*\n/).find((part) => N.onlyYou.test(part)) ?? ''
+    assert.ok(rule, 'no rule says only Fishball asks the user')
+    expectWords(rule, [new RegExp('\\b' + PERSONA_FIX.askTool + '\\b'), N.unprefixed, N.language, N.ownWords, N.reminder])
+    expectWords(text, [/\bquestion_answer\b/, /\bapproval_answer\b/])
+  })
+  test(name('MGR-SET-EP-04 10', 'the persona\'s opening identity line is unchanged'), async () => {
+    assert.ok(personaLines(await persona()).includes(PERSONA_FIX.noDirect.identityLine), 'the identity line changed')
   })
   test(name('MGR-SET-EP-04 6', 'permission allowance checks the exact request and distinguishes low- and high-risk examples'), async () => {
     const text = await persona()
@@ -353,13 +359,18 @@ export function registerManagerCases() {
     expectWords(matchingRules(text, /\blow[ -]risk\b/i), PERSONA_FIX.lowRisk)
     expectWords(matchingRules(text, /\bhigh[ -]risk\b/i), PERSONA_FIX.highRisk)
   })
-  test(name('MGR-SET-EP-04 7', 'answer session questions and plan reviews only from the user’s words; otherwise send the session’s own card to the user'), async () => {
+  // Re-baselined by NO-DIRECT-TO-USER (the user, 2026-11-30, R6): no toUser and no turn-end hand-off; otherwise
+  // Fishball asks the user itself with ask_user, in the user's language and its own words, then answers.
+  test(name('MGR-SET-EP-04 7', 'answer session questions and plan reviews only from the user’s words; otherwise ask the user yourself with ask_user in your own words, then answer; nothing else shows it; the session’s own card can also answer'), async () => {
     const text = await persona()
     const questions = topic(text, /\bquestion_answer\b/)
     assert.ok(questions.includes('question_answer'), 'missing session question/plan review tool')
     expectWords(questions, [/\bquestions?\b/i, /\bplan(?:[ -]reviews?|s? for review)\b/i, /\bonly\b/i,
       /\buser(?:['’]s)?\s+(?:own )?(?:words|instructions|answer|explicit wording)\b/i,
-      /\b(?:otherwise|else|if not|when (?:they|it) (?:don['’]t|doesn['’]t))\b/i, /\btoUser\b/, /\b(?:own|same|original|existing)\b[^.]*\b(?:question )?card\b/i])
+      /\b(?:otherwise|else|if not|when (?:they|it) (?:don['’]t|doesn['’]t))\b/i, /\b(?:own|same|original|existing)\b[^.]*\b(?:question )?card\b/i,
+      ...PERSONA_FIX.questionsLine.present])
+    assert.deepEqual(PERSONA_FIX.questionsLine.absent.filter((pattern) => pattern.test(questions)).map(String), [], 'the questions line still hands questions to the user')
+    assert.deepEqual(PERSONA_FIX.questionsLine.absent.filter((pattern) => pattern.test(text)).map(String), [], 'the persona still names a removed hand-off')
     const own = text.split(/\n\s*\n/).find((part) => part.includes(PERSONA_FIX.askTool) && /\b(?:unprefixed|own)\b/i.test(part) && /\b(?:clarifications?|question card)\b/i.test(part)) ?? ''
     assert.match(own, /\b(?:non[ -]?blocking|never block(?:ing)?|returns? (?:\w+ )?immediately|never a blocking tool|without waiting)\b/i, 'manager’s own questions must use non-blocking ask_user')
   })

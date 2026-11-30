@@ -54,7 +54,7 @@ export class Taskboard {
     await this.w.call('coreStart', { sessionId: this.manager })
     await this.reset()
   }
-  /** Per case: target a connected (b absent), no question card, no notice-started turns, current-work true. */
+  /** Per case: target a connected (b absent), no ui.asks (R6), no notice-started turns, current-work true. */
   async reset() {
     await this.call('coreTargets', { targets: [connected(TARGET.a)] })
     await this.call('coreCards', { cards: [] })

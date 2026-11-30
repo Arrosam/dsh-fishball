@@ -91,14 +91,18 @@ row(world, 'TBW-ST-02', 'resume', 'Resume (POST settings {resume: true}) clears 
   assert.equal(r.status, ROUTE.status.ok, r.text)
   assert.equal((await tb.read()).paused, null)
 })
-row(world, 'TBW-EP-01', 'question card', 'an open question card holds delivery: a stop while it is open wakes nothing', async (tb) => {
-  const id = await tb.addOne(FIXTURE.title('card'))
-  await tb.quiet()
-  await tb.call('coreCards', { cards: [FIXTURE.questionCard(tb.manager)] })
-  const mark = await tb.noticeMark()
-  await tb.ownerTurn()
-  await wakesOf(tb, id, mark, 0)
-})
+// Re-baselined by R6 (the user, 2026-11-30): core has no ui.asks; a wake is deliverable while Fishball is idle and
+// not owner-paused, so neither an absent ui.asks nor an open card an older core still lists holds it.
+for (const [label, offered] of [['no ui.asks', false], ['ui.asks with an open card', true]]) {
+  row(world, 'TBW-EP-01', label, `${label}: a stop wakes the todo task once`, async (tb) => {
+    const id = await tb.addOne(FIXTURE.title('card ' + offered))
+    await tb.quiet()
+    await tb.call('coreCards', { cards: offered ? [FIXTURE.questionCard(tb.manager)] : [], offered })
+    const mark = await tb.noticeMark()
+    await tb.ownerTurn()
+    await wakesOf(tb, id, mark, 1)
+  })
+}
 row(world, 'TBW-EP-02', 'unknown', 'a task whose only session is unknown (target failed) never wakes, at a stop or on the edge', async (tb) => {
   const id = await tb.addOne(FIXTURE.title('unknown'))
   await tb.attach(id, await worker(tb), TARGET.a.targetId)

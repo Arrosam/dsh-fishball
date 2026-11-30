@@ -1,8 +1,8 @@
 /**
  * The one tuple encoding of every local key derived from a remote id (MULTI-0 `TARGETS.key`;
  * PLAN-MULTI §5). A key is `JSON.stringify([kind, targetId, endpointEpoch, remoteId])`: a JSON
- * array, so no delimiter inside a remote id can make two tuples meet. A handle (an ask card's, a
- * manager message id's tail) must be a plain token, so it is that JSON's UTF-8 in base64url.
+ * array, so no delimiter inside a remote id can make two tuples meet. A handle (a manager message
+ * id's tail) must be a plain token, so it is that JSON's UTF-8 in base64url.
  * Only the locally generated `targetId` / `endpointEpoch` route anything; server names never
  * enter a key. Pure.
  */

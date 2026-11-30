@@ -35,11 +35,14 @@ export const REFUSAL_KEY_OF = Object.freeze({
 /** K2's shared code list (dsh-agent-connector/tools `SHARED_CODES`) and the MANAGED_REFUSAL keys whose value it has. */
 export const K2_SHARED = Object.freeze({ exportName: 'SHARED_CODES', keys: Object.freeze(['alreadyManaged', 'otherManager']) })
 
-/** Spec item 2 as amended: NOTICE's fields and exact code vocabulary. */
+/**
+ * Spec item 2 as amended: NOTICE's fields and exact code vocabulary. NO-DIRECT-TO-USER amendment,
+ * part 2 (the user, 2026-11-30): `permission-escalated` is removed with `escalate`.
+ */
 export const NOTICE_SHAPE = Object.freeze({
   name: 'NOTICE',
   fields: Object.freeze(['codeGrammar', 'codes']),
-  codes: Object.freeze({ questionCallEnded: 'question-call-ended', permissionEscalated: 'permission-escalated' }),
+  codes: Object.freeze({ questionCallEnded: 'question-call-ended' }),
   /** index.d.ts types the code map as an object of readonly string literals. */
   codesType: (codes) => new RegExp('^\\{\\s*' + Object.entries(codes).map(([k, v]) => 'readonly\\s+' + k + '\\s*:\\s*["\']' + v + '["\']').join('\\s*[;,]?\\s*') + '\\s*[;,]?\\s*\\}$'),
 })

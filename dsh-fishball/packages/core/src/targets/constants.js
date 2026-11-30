@@ -14,8 +14,6 @@ export const TARGET_LOG = Object.freeze({
   saveBinding: 'saving a tool-name binding',
   forget: 'deleting a removed target\'s token material',
   binding: 'tool %s is not offered: its name is bound to another target or endpoint',
-  reconcile: 'reconciling a target\'s ask cards',
-  void: 'voiding a retired target\'s ask cards',
   intake: 'taking a polled event',
   page: 'taking a polled page',
   parentDuplicate: 'the instance points the parent at an endpoint an added target already has; both connect to it',
@@ -30,8 +28,8 @@ export const TARGET_LOG = Object.freeze({
  * - `refreshOn`: the mailbox event types the connector pushes for a managed session whose running
  *   or waiting state or management may have changed (agent status, a finished turn, handover,
  *   take-back, retirement; and since waiting is listed, 2026-11-30, the offers that start a wait,
- *   `question` / `plan-review` (DSH's own card opens beside the offer) and `permission` (it is the
- *   owner's only once escalated, when DSH's prompt shows), and the `settlement` that ends one, the
+ *   `question` / `plan-review` (DSH's own card opens beside the offer) and `permission` (Fishball's
+ *   alone to answer), and the `settlement` that ends one, the
  *   `retirement` of a withdrawn one); a polled page holding one of them asks for a new list. A wait
  *   that ends with no such event (a question kept open after its call ended, then closed in its card
  *   by the session's own end) is seen at the next watch poll; `state` stays for a connector before WAKE-REDUCE

@@ -69,7 +69,11 @@ export const SURFACE = Object.freeze({
     /** C-WIRE-2 (decision list item 8): approval.dshName, optional, no default. */
     dshName: 'dshName',
     requests: 'requests',
-    autoEscalatePermissions: 'autoEscalatePermissions',
+    /**
+     * Removed by the NO-DIRECT-TO-USER amendment, part 2 (the user, 2026-11-30): only a stored legacy
+     * config still names it, and it must load and change nothing.
+     */
+    removedAutoEscalatePermissions: 'autoEscalatePermissions',
     autoRejectIncompleteArguments: 'autoRejectIncompleteArguments',
     allowHighRisk: 'allowHighRisk',
     maxQueuedInputs: 'maxQueuedInputs',

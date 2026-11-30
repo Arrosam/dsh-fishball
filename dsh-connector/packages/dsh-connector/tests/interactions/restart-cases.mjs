@@ -14,7 +14,8 @@ import {
 
 const SET = RELAYED.setting
 const REQUESTS = SURFACE.settings.requests
-const REQUEST_DEFAULTS = Object.freeze({ [SURFACE.settings.autoEscalatePermissions]: true, [SURFACE.settings.autoRejectIncompleteArguments]: true, [SURFACE.settings.allowHighRisk]: true })
+// NO-DIRECT-TO-USER part 2 (2026-11-30): requests.autoEscalatePermissions is removed (IX-SET-02 checks its absence).
+const REQUEST_DEFAULTS = Object.freeze({ [SURFACE.settings.autoRejectIncompleteArguments]: true, [SURFACE.settings.allowHighRisk]: true })
 const restartWorld = (sdk) => world(sdk, WORLD.scenario.restart)
 /** The settings value DSH describes for the connector row. */
 const value = async (w) => (await w.settings())?.value ?? {}
@@ -57,7 +58,7 @@ export function registerRestartCases(sdk) {
   })
 
   // ------------------------------------------------------------------------- settings (the user's decisions)
-  row(sdk, 'IX-SET-01', 'EP (settings schema and defaults)', `the settings hold exactly tokens, approval, ${REQUESTS}, ${Object.keys(RELAYED.kept).join(', ')}; limits retain their defaults; all three permission options are booleans defaulting to true`, async () => {
+  row(sdk, 'IX-SET-01', 'EP (settings schema and defaults)', `the settings hold exactly tokens, approval, ${REQUESTS}, ${Object.keys(RELAYED.kept).join(', ')}; limits retain their defaults; both permission options are booleans defaulting to true`, async () => {
     const w = await world(sdk)
     const { value: v, schema } = await w.settings()
     assert.deepEqual(Object.keys(v).sort(), [SET.tokens, SET.approval, REQUESTS, ...Object.keys(RELAYED.kept)].sort())
@@ -72,11 +73,15 @@ export function registerRestartCases(sdk) {
       assert.equal(field.meta?.default, expected, key)
     }
   })
-  row(sdk, 'IX-SET-02', 'EP (removed fields)', `none of ${RELAYED.removed.join(', ')} is a setting; no routing.agentToken (${DECISION_TEXT.q5})`, async () => {
+  row(sdk, 'IX-SET-02', 'EP (removed fields)', `none of ${RELAYED.removed.join(', ')} is a setting; no routing.agentToken (${DECISION_TEXT.q5}); no requests.${SURFACE.settings.removedAutoEscalatePermissions} (NO-DIRECT-TO-USER part 2)`, async () => {
     const w = await world(sdk)
     const v = await value(w)
     for (const k of RELAYED.removed) assert.equal(Object.hasOwn(v, k), false, k + ' is still a setting')
     assert.equal(Object.hasOwn(v, SURFACE.settings.routing), false, 'routing is still a setting')
+    // NO-DIRECT-TO-USER part 2 (2026-11-30): no automatic permission cards switch in the schema.
+    const { schema } = await w.settings()
+    const group = schema.refs[schema.refs[schema.uid].dict[REQUESTS]]
+    assert.equal(Object.hasOwn(group?.dict ?? {}, SURFACE.settings.removedAutoEscalatePermissions), false, 'requests.autoEscalatePermissions is still a setting')
   })
   row(sdk, 'IX-SET-03', 'ST (approval.dshName unset → set → cleared, live)', 'dshName is optional (unset = undefined by default), accepts a string and is cleared again, with no remount', async () => {
     const w = await world(sdk)

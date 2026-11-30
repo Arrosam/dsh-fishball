@@ -1,32 +1,42 @@
+/**
+ * NO-DIRECT-TO-USER part 2 (the user, 2026-11-30, final: "Do not allow cards to go directly to the user.
+ * Managed sessions' questions can only go to Fishball. Only Fishball may ask the user."), R2 at system
+ * level: one real standalone Fishball DSH and fake target DSHs (wire/world.mjs).
+ * - PERMISSION-NODIRECT: a polled permission offer (with or without the removed autoEscalatePermissions
+ *   flag) and a `permission-escalated` notice never add a card or a notice; at a Fishball turn end
+ *   nothing calls approval_answer (no escalate); the offers still reach Fishball's conversation, and
+ *   Fishball's own target approval_answer still reaches the target unchanged.
+ * - MANAGED-WITHDRAW-DT-01, NOTICE-SYS-01 (kept): a managed question is never a card; Fishball's own
+ *   ask_user is announced once per target.
+ * The implementation was not read; only public surfaces (routes, the manager's tools, the fakes' calls).
+ */
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
 import { caseTest } from 'fishball-test-helpers/cases'
 import { setTimeout as sleep } from 'node:timers/promises'
 import * as K1 from 'fishball-test-helpers/connector-contract/mcp-schema'
 import { until } from 'fishball-test-helpers/wait'
-import { expectedCard } from '../asks/world.mjs'
 import { FAKE_DSH } from 'fishball-test-helpers/fake-connector'
 import { C, MULTI } from './constants.mjs'
 import { multiWorld } from './world.mjs'
-import { askHandle, askToolNameOf, connectorTools, toolNameOf } from '../support/targets-oracle.mjs'
+import { askToolNameOf, connectorTools, toolNameOf } from '../support/targets-oracle.mjs'
 
-const id = 'PERMISSION-HANDOFF'
+const id = 'PERMISSION-NODIRECT'
 
 const HANDOFF = Object.freeze({
-  noticeCode: 'permission-escalated', notify: 'embed-ui.notify',
+  /** The removed connector words (R1), which an old or foreign connector may still send. */
+  noticeCode: 'permission-escalated', autoEscalate: 'autoEscalatePermissions', escalate: 'escalate',
+  notify: 'embed-ui.notify',
   noticeText: 'This permission needs your decision.', reason: 'Not needed for this task.',
-  barrierCode: 'fbtest-replay-barrier',
-  /** The user's notice forms (2026-11-29) and the withdrawn fixed text. */
-  messagePrefix: 'Fishball: ', titleSeparator: ' · ', several: (count) => 'Fishball: ' + count + ' questions need your answer',
-  oldNotice: 'A permission request needs your decision in Fishball.',
-  office: 'Office DSH', lab: 'Lab DSH', open: 'open', answered: 'answered',
+  /** The user's notice forms (2026-11-29). */
+  several: (count) => 'Fishball: ' + count + ' questions need your answer',
+  office: 'Office DSH', lab: 'Lab DSH',
   eventPrefix: 'fbtest-handoff-event-', approvalPrefix: 'fbtest-handoff-approval-',
   digestAlgorithm: 'sha256', digestEncoding: 'hex', settledMs: 8000,
-  wake: Object.freeze({ set: 'set', window: ['wake', 'quietWindowSeconds'], deferredSeconds: 120, classes: ['wake', 'classes'], silent: 'silent' }),
+  wake: Object.freeze({ set: 'set', window: ['wake', 'quietWindowSeconds'], deferredSeconds: 120 }),
 })
 const { EVENT_TYPE: EVENT, TOOL, APPROVAL_DECISION: DECISION, RISK } = K1
 const testOptions = { timeout: C.budget.boot + C.budget.call }
-// The scripted model calls native tools directly; PTC exposes them through run_code instead.
 const standalone = multiWorld()
 const notifyTool = {
   name: HANDOFF.notify, description: 'Show a notice to the user.',
@@ -37,9 +47,9 @@ const notifyTool = {
 }
 const tools = [...connectorTools(K1.TOOLS), notifyTool]
 const sourceOf = ({ targetId, endpointEpoch, serverName, name }) => ({ targetId, endpointEpoch, serverName, name })
-const cards = (world) => world.h.call('askCards')
 const calls = (target, name) => target.callsOf(name).map(({ args }) => args)
-const handleOf = (source, event) => askHandle(source, event.payload.approvalId)
+/** The cards of the Waiting-for-you frame (GET /api/fishball/asks/events, first frame). */
+const cards = async (world) => (await world.firstFrame(MULTI.askEventsRoute)).frame.cards
 
 function mailbox() {
   let sequence = 0
@@ -49,8 +59,8 @@ function mailbox() {
     payloadDigest: createHash(HANDOFF.digestAlgorithm).update(JSON.stringify(payload)).digest(HANDOFF.digestEncoding),
   })
   return {
-    /** `extra`: further descriptor members (a managed question's `questions`). */
-    offer(label, autoEscalatePermissions, type = EVENT.permission, revision = K1.OFFER_ID.firstRevision, extra = {}) {
+    /** `flag`: the removed autoEscalatePermissions member (undefined = absent); `extra`: further descriptor members. */
+    offer(label, flag, type = EVENT.permission, revision = K1.OFFER_ID.firstRevision, extra = {}) {
       const approvalId = HANDOFF.approvalPrefix + label
       const offerId = K1.formatOfferId(approvalId, revision)
       const question = type !== EVENT.permission
@@ -58,7 +68,7 @@ function mailbox() {
         approvalId, offerId, kind: question ? K1.APPROVAL_KIND.question : K1.APPROVAL_KIND.approval,
         title: MULTI.event.prompt, prompt: label, choices: [], toolName: MULTI.event.toolName,
         at: Date.now(), callId: null, reason: HANDOFF.reason, quotes: [],
-        ...(autoEscalatePermissions === undefined ? {} : { autoEscalatePermissions }),
+        ...(flag === undefined ? {} : { [HANDOFF.autoEscalate]: flag }),
         ...extra,
       }
       return {
@@ -69,58 +79,24 @@ function mailbox() {
     notice({ sourceSessionId, correlationId }) {
       return event(EVENT.notice, sourceSessionId, correlationId, { code: HANDOFF.noticeCode, text: HANDOFF.noticeText })
     },
-    barrier() {
-      return event(EVENT.notice, null, null, { code: HANDOFF.barrierCode, text: HANDOFF.barrierCode })
-    },
-    retire(offer) {
-      return event(EVENT.retirement, offer.sourceSessionId, offer.correlationId, {
-        retiredEventId: offer.eventId, reason: K1.RETIREMENT_REASON.withdrawn,
-      })
-    },
   }
 }
 
-/** `answersQuestions`: question_answer is accepted (K1 `{accepted: true}`); otherwise it keeps the fake's default answer. */
-async function openTarget(world, name, box, { answersQuestions = false } = {}) {
-  const live = new Map()
-  const escalated = new Set()
-  const remote = await world.fake({ name, tools, onTool(tool, args) {
+/** `answersQuestions`: question_answer is accepted (K1 `{accepted: true}`). */
+async function openTarget(world, name, { answersQuestions = false } = {}) {
+  const remote = await world.fake({ name, tools, onTool(tool) {
     if (answersQuestions && tool === TOOL.questionAnswer) return { accepted: true }
-    if (tool === TOOL.approvalsList) return { approvals: [...live.values()].filter((event) => event.sourceSessionId === args.sessionId).map((event) => event.payload) }
-    if (tool === TOOL.approvalAnswer) {
-      const offer = live.get(args.offerId)
-      assert.equal(offer?.payload.approvalId, args.approvalId, 'answer did not name a live approval')
-      assert.equal(offer.sourceSessionId, args.sessionId)
-      if (args.answer.decision === DECISION.escalate) {
-        // Escalation retains the live offer for the eventual card answer.
-        if (!escalated.has(args.offerId) && offer.payload.autoEscalatePermissions === true) remote.enqueue(box.notice(offer))
-        escalated.add(args.offerId)
-      } else {
-        live.delete(args.offerId)
-      }
-      return { accepted: true }
-    }
+    if (tool === TOOL.approvalAnswer) return { accepted: true }
   } })
   const { view } = await world.connect(remote)
-  async function receive(events, receiptEvents = events) {
-    const from = remote.acked.length
-    remote.enqueue(...events)
-    const ids = receiptEvents.map(({ eventId }) => eventId)
-    const acked = await until(() => ids.every((id) => remote.acked.slice(from).some((r) => r.eventId === id)), HANDOFF.settledMs, C.budget.poll)
-    assert.ok(acked, 'Fishball did not take mailbox page: ' + ids.join(', '))
-  }
   return {
     remote, source: sourceOf(view),
-    enqueueReplay: (previous, marker) => receive([previous, marker], [marker]),
     async enqueue(...events) {
-      for (const event of events) {
-        if (event.offer !== undefined) {
-          for (const previous of live.values()) if (previous.payload.approvalId === event.payload.approvalId) live.delete(previous.offer.offerId)
-          live.set(event.offer.offerId, event)
-        }
-        if (event.type === EVENT.retirement) live.delete(event.correlationId)
-      }
-      await receive(events)
+      const from = remote.acked.length
+      remote.enqueue(...events)
+      const ids = events.map(({ eventId }) => eventId)
+      const acked = await until(() => ids.every((eid) => remote.acked.slice(from).some((r) => r.eventId === eid)), HANDOFF.settledMs, C.budget.poll)
+      assert.ok(acked, 'Fishball did not take mailbox page: ' + ids.join(', '))
     },
   }
 }
@@ -139,156 +115,106 @@ function answerArgs(offer) {
   }
 }
 
-async function waitForCard(world, target, event, failure) {
-  const handle = handleOf(target.source, event)
-  const filed = await until(async () => (await cards(world)).find((card) => card.handle === handle), HANDOFF.settledMs, C.budget.poll)
-  assert.ok(filed, failure)
-  assert.deepEqual(filed, expectedCard(event, HANDOFF.open, target.source))
-  return filed
-}
-
-/**
- * The one notice of a new row (the user, 2026-11-29): "Fishball: <session title> · <question>",
- * important, on the card's own target; the old fixed permission text is gone.
- */
-const noticeFor = (offer) => HANDOFF.messagePrefix + offer.payload.title + HANDOFF.titleSeparator + offer.payload.prompt
-function assertImportantNotice(target, offer) {
-  const sent = calls(target.remote, HANDOFF.notify)
-  assert.equal(sent.length, 1, "expected exactly one notice on the card's target: " + JSON.stringify(sent))
-  assert.deepEqual(sent[0], { message: noticeFor(offer), important: true })
-  assert.notEqual(sent[0].message, HANDOFF.oldNotice, 'the old fixed permission text')
-}
-
 async function endTurn(world) { return world.h.call('turn', { sessionId: await world.h.call('managerId') }) }
 async function setWake(world, path, value) {
   const saved = await world.h.call('mutate', { ns: C.core, ops: [{ op: HANDOFF.wake.set, path, value }] })
   assert.equal(saved.ok, true, JSON.stringify(saved))
 }
+/** No card, no notice, no approval_answer on `target`; never an escalate. */
+async function assertNothingToUser(world, target) {
+  assert.deepEqual(await cards(world), [], 'a card in the Waiting-for-you feed')
+  assert.deepEqual(calls(target.remote, HANDOFF.notify), [], 'a notice was sent')
+  assert.equal(calls(target.remote, TOOL.approvalAnswer).some((args) => args.answer?.decision === HANDOFF.escalate), false, 'an escalate was sent')
+}
 
-caseTest(id, '', 'explicit escalation files only the correlated target offer, notifies once, and uses the existing card answer path', testOptions, async () => {
+for (const [label, flag] of [['flag true', true], ['flag false', false], ['flag absent', undefined]]) {
+  caseTest(id, 'EP-01 ' + label, 'a polled permission offer (removed autoEscalatePermissions ' + label + ') and a manager turn end → no card, no notice, no approval_answer at all; the offer reaches Fishball\'s conversation; no target ask_user is offered', testOptions, async () => {
+    const world = await standalone()
+    await setWake(world, HANDOFF.wake.window, HANDOFF.wake.deferredSeconds)
+    await world.h.call('ensure')
+    const box = mailbox()
+    const target = await openTarget(world, HANDOFF.office)
+    const offer = box.offer('ep01', flag)
+    await target.enqueue(offer)
+    const requests = await endTurn(world)
+    assert.ok(requests.some((request) => request.texts.includes(offer.offer.offerId)), 'the offer did not reach the manager turn')
+    assert.equal(requests.some((request) => (request.tools ?? []).some((t) => t.name === askToolNameOf(target.source, MULTI.ask))), false, 'a target ask_user was offered')
+    await endTurn(world)
+    await sleep(MULTI.budget.quietMs)
+    await assertNothingToUser(world, target)
+    assert.deepEqual(calls(target.remote, TOOL.approvalAnswer), [], 'a turn end answered the permission')
+  })
+}
+
+caseTest(id, 'EP-02 permission-escalated notice', 'a polled notice with the removed code permission-escalated, correlated to a live permission → no card, no notice; Fishball\'s own approval_answer then reaches the target unchanged', testOptions, async () => {
   const world = await standalone()
-  await setWake(world, HANDOFF.wake.classes, { [EVENT.permission]: HANDOFF.wake.silent, [EVENT.notice]: HANDOFF.wake.silent })
+  await setWake(world, HANDOFF.wake.window, HANDOFF.wake.deferredSeconds)
+  await world.h.call('ensure')
   const box = mailbox()
-  const office = await openTarget(world, HANDOFF.office, box)
-  const lab = await openTarget(world, HANDOFF.lab, box)
-  const offer = box.offer('explicit', true)
-  // Match the offerId across targets so correlation alone cannot authorize routing.
-  await Promise.all([office.enqueue(offer), lab.enqueue(box.offer('explicit', false))])
-  assert.deepEqual(await cards(world), [], 'receipt of a permission is not explicit escalation')
-
-  const committed = box.notice(offer)
-  await office.enqueue(committed)
-  const card = await waitForCard(world, office, offer, 'the correlated permission-escalated notice did not file a card')
-  assert.ok(await until(() => calls(office.remote, HANDOFF.notify).length, HANDOFF.settledMs, C.budget.poll), 'the target received no notify call')
-
-  // The first receipt was already accepted; the next event's receipt fences replay intake.
-  await office.enqueueReplay(committed, box.barrier())
-  const manual = await runTool(world, askToolNameOf(office.source, MULTI.ask), { [MULTI.askArg]: offer.offer.offerId })
-  assert.equal(manual.ok, true)
-  assert.deepEqual(manual.card, card, 'ask_user did not return the card already filed by escalation')
-  assert.deepEqual(await cards(world), [card])
-  assertImportantNotice(office, offer)
-  assert.deepEqual(calls(lab.remote, HANDOFF.notify), [], 'another target received the notice')
-
-  const result = await world.route(MULTI.askAnswerRoute, { handle: card.handle, choice: DECISION.reject, text: HANDOFF.reason })
-  assert.equal(result.json?.ok, true, result.text)
+  const office = await openTarget(world, HANDOFF.office)
+  const lab = await openTarget(world, HANDOFF.lab)
+  const offer = box.offer('escalated', true)
+  await office.enqueue(offer)
+  await office.enqueue(box.notice(offer))
+  await sleep(MULTI.budget.quietMs)
+  await assertNothingToUser(world, office)
+  await assertNothingToUser(world, lab)
+  const result = await runTool(world, toolNameOf(office.source, TOOL.approvalAnswer), answerArgs(offer))
+  assert.equal(result.ok, true, JSON.stringify(result))
   assert.deepEqual(calls(office.remote, TOOL.approvalAnswer), [answerArgs(offer)])
   assert.deepEqual(calls(lab.remote, TOOL.approvalAnswer), [])
-  assert.deepEqual(await cards(world), [{ ...card, state: HANDOFF.answered }])
-})
-
-caseTest(id, '', 'manager turn end auto-files the still-live opted-in permission only', testOptions, async () => {
-  const world = await standalone()
-  // Defer the mailbox wake so the controlled user turn takes the queued offers into its model step.
-  await setWake(world, HANDOFF.wake.window, HANDOFF.wake.deferredSeconds)
-  await world.h.call('ensure')
-  const box = mailbox()
-  const target = await openTarget(world, HANDOFF.office, box)
-  const decided = box.offer('decided', true)
-  await target.enqueue(decided)
-  const result = await runTool(world, toolNameOf(target.source, TOOL.approvalAnswer), answerArgs(decided))
-  assert.equal(result.ok, true, JSON.stringify(result))
-  assert.deepEqual(calls(target.remote, TOOL.approvalAnswer), [answerArgs(decided)])
-  assert.deepEqual(await cards(world), [], 'an accepted manager decision became a card')
-
-  const eligible = box.offer('undecided', true)
-  const optedOut = box.offer('opt-out', false)
-  const omitted = box.offer('legacy-no-flag', undefined)
-  const withdrawn = box.offer('withdrawn', true)
-  const question = box.offer('question', true, EVENT.question)
-  const plan = box.offer('plan-review', true, EVENT.planReview)
-  await target.enqueue(eligible, optedOut, omitted, question, plan, withdrawn, box.retire(withdrawn))
-  assert.deepEqual(await cards(world), [], 'received offers auto-filed before a manager turn ended')
-  const requests = await endTurn(world)
-  assert.ok(requests.some((request) => request.texts.includes(eligible.offer.offerId)), 'the opted-in offer did not reach the manager turn')
-  const card = await waitForCard(world, target, eligible, 'manager turn end did not file the live opted-in request')
-  assert.ok(await until(() => calls(target.remote, HANDOFF.notify).length, HANDOFF.settledMs, C.budget.poll), 'the auto-filed card did not notify its target')
-  await endTurn(world)
-  assert.deepEqual(await cards(world), [card], 'other offers auto-filed or the next turn duplicated the card')
-  assertImportantNotice(target, eligible)
-  const decisions = calls(target.remote, TOOL.approvalAnswer).map(({ offerId, answer }) => ({ offerId, decision: answer.decision }))
-  assert.deepEqual(decisions, [
-    { offerId: decided.offer.offerId, decision: DECISION.reject },
-    { offerId: eligible.offer.offerId, decision: DECISION.escalate },
-  ], 'only the still-live opted-in permission should be escalated, without a final decision')
-})
-
-caseTest(id, '', 'a stale escalation correlation and question/plan offers leave the card list unchanged', testOptions, async () => {
-  const world = await standalone()
-  await setWake(world, HANDOFF.wake.window, HANDOFF.wake.deferredSeconds)
-  const box = mailbox()
-  const target = await openTarget(world, HANDOFF.office, box)
-  const expired = box.offer('revised', true)
-  const current = box.offer('revised', false, EVENT.permission, expired.offer.revision + 1)
-  const question = box.offer('question', true, EVENT.question)
-  const plan = box.offer('plan-review', true, EVENT.planReview)
-  await target.enqueue(expired, current, question, plan, box.notice(expired))
-  await world.h.call('ensure')
-  await endTurn(world)
-  // Give async delivery a bounded chance to produce an unexpected card or notification.
-  await sleep(MULTI.budget.quietMs)
   assert.deepEqual(await cards(world), [])
-  assert.deepEqual(calls(target.remote, HANDOFF.notify), [])
-  assert.deepEqual(calls(target.remote, TOOL.approvalAnswer), [])
 })
 
-// W1 (the lead, 2026-11-28): ask_user_withdraw withdraws only Fishball's own question cards; a managed
-// session's question card (phase 2) is untouched whichever of its ids the manager names.
+caseTest(id, 'DT-01 turn end over every kind', 'one turn end over permissions (flag true / false / absent), a question and a plan review → nothing sent to the target (no approval_answer, no question_answer, no notice), no card', testOptions, async () => {
+  const world = await standalone()
+  await setWake(world, HANDOFF.wake.window, HANDOFF.wake.deferredSeconds)
+  await world.h.call('ensure')
+  const box = mailbox()
+  const target = await openTarget(world, HANDOFF.office)
+  await target.enqueue(box.offer('t', true), box.offer('f', false), box.offer('a', undefined), box.offer('q', true, EVENT.question), box.offer('p', true, EVENT.planReview))
+  await endTurn(world)
+  await endTurn(world)
+  await sleep(MULTI.budget.quietMs)
+  await assertNothingToUser(world, target)
+  assert.deepEqual(calls(target.remote, TOOL.approvalAnswer), [])
+  assert.deepEqual(calls(target.remote, TOOL.questionAnswer), [])
+})
+
+// W1 (the lead, 2026-11-28), re-baselined by NO-DIRECT-TO-USER (the user, 2026-11-30, R2): a managed session's
+// question is never a card, so Fishball's own question_answer for it files nothing and sends no notice; the answer
+// reaches the target unchanged, and ask_user_withdraw naming it (by handle or approvalId) answers unknown-card.
 const WITHDRAW = Object.freeze({
-  id: 'MANAGED-WITHDRAW-DT-01', tool: 'ask_user_withdraw', unknownCard: 'unknown-card', kind: 'managed-question',
+  id: 'MANAGED-WITHDRAW-DT-01', tool: 'ask_user_withdraw', unknownCard: 'unknown-card',
   question: Object.freeze({ id: 'fbtest-q-deploy', question: 'FBTEST Deploy to staging?', options: Object.freeze([Object.freeze({ label: 'FBTEST-Yes' }), Object.freeze({ label: 'FBTEST-No' })]) }),
 })
-caseTest(WITHDRAW.id, '', 'ask_user_withdraw naming a managed question card by its handle or approvalId (all or its one question) answers unknown-card; the card stays listed open and still answers through the route', testOptions, async () => {
+caseTest(WITHDRAW.id, '', "a managed question offer and Fishball's own question_answer for it list no card and send no notice; the answer reaches the target as sent; ask_user_withdraw naming it by its approvalId or offerId (all or its one question) answers unknown-card and sends nothing", testOptions, async () => {
   const world = await standalone()
   await setWake(world, HANDOFF.wake.window, HANDOFF.wake.deferredSeconds)
   await world.h.call('ensure')
   const box = mailbox()
-  const target = await openTarget(world, HANDOFF.office, box, { answersQuestions: true })
+  const target = await openTarget(world, HANDOFF.office, { answersQuestions: true })
   const offer = box.offer('managed-withdraw', undefined, EVENT.question, K1.OFFER_ID.firstRevision, { questions: [WITHDRAW.question] })
   await target.enqueue(offer)
-  const call = { sessionId: offer.sourceSessionId, questionId: offer.payload.approvalId, offerId: offer.offer.offerId }
-  const handedOver = await runTool(world, toolNameOf(target.source, TOOL.questionAnswer), { ...call, toUser: true })
-  assert.equal(handedOver.ok, true, JSON.stringify(handedOver))
-  const handle = handleOf(target.source, offer)
-  const listed = async () => (await cards(world)).find((card) => card.handle === handle && card.state === HANDOFF.open)
-  const card = await until(listed, HANDOFF.settledMs, C.budget.poll)
-  assert.ok(card, 'the handed-over question was not listed: ' + JSON.stringify(await cards(world)))
-  assert.equal(card.kind, WITHDRAW.kind)
-
-  // Decision table: cardId (handle / approvalId) × questionIds (omitted = all / the card's one question).
-  for (const cardId of [handle, offer.payload.approvalId]) {
+  await endTurn(world)
+  await sleep(MULTI.budget.quietMs)
+  assert.deepEqual(await cards(world), [], 'a managed question became a card')
+  assert.deepEqual(calls(target.remote, TOOL.questionAnswer), [], 'core answered the managed question itself')
+  const answer = { sessionId: offer.sourceSessionId, questionId: offer.payload.approvalId, offerId: offer.offer.offerId, answers: [{ id: WITHDRAW.question.id, selected: [WITHDRAW.question.options[0].label] }] }
+  const answered = await runTool(world, toolNameOf(target.source, TOOL.questionAnswer), answer)
+  assert.equal(answered.ok, true, JSON.stringify(answered))
+  assert.deepEqual(calls(target.remote, TOOL.questionAnswer), [answer])
+  // Decision table: cardId (the offer's approvalId / offerId) × questionIds (omitted = all / the question's one id).
+  for (const cardId of [offer.payload.approvalId, offer.offer.offerId]) {
     for (const questionIds of [undefined, [WITHDRAW.question.id]]) {
       const args = questionIds === undefined ? { cardId } : { cardId, questionIds }
       assert.deepEqual(await runTool(world, WITHDRAW.tool, args), { ok: false, code: WITHDRAW.unknownCard }, JSON.stringify(args))
-      assert.deepEqual(await listed(), card, 'withdrawing changed the managed card: ' + JSON.stringify(args))
     }
   }
-  assert.deepEqual(calls(target.remote, TOOL.questionAnswer), [{ ...call, toUser: true }], 'withdrawing sent something to the target')
-
-  const answers = [{ id: WITHDRAW.question.id, selected: [WITHDRAW.question.options[0].label] }]
-  const result = await world.route(MULTI.askAnswerRoute, { handle, answers })
-  assert.equal(result.json?.ok, true, result.text)
-  assert.deepEqual(calls(target.remote, TOOL.questionAnswer).at(-1), { ...call, answers })
+  await sleep(MULTI.budget.quietMs)
+  assert.deepEqual(await cards(world), [], 'a card appeared')
+  assert.deepEqual(calls(target.remote, HANDOFF.notify), [], 'a managed question was announced')
+  assert.deepEqual(calls(target.remote, TOOL.questionAnswer), [answer], 'withdrawing or the turn end sent something to the target')
 })
 
 // Waiting-for-you notices (the user, 2026-11-29, Part A), system level: Fishball's own ask_user call
@@ -306,8 +232,8 @@ caseTest(OWN_NOTICE.id, 'standalone, three questions', "Fishball's own ask_user 
   await setWake(world, HANDOFF.wake.window, HANDOFF.wake.deferredSeconds)
   await world.h.call('ensure')
   const box = mailbox()
-  const office = await openTarget(world, HANDOFF.office, box)
-  const lab = await openTarget(world, HANDOFF.lab, box)
+  const office = await openTarget(world, HANDOFF.office)
+  const lab = await openTarget(world, HANDOFF.lab)
   const filed = await runTool(world, MULTI.ask, { questions: OWN_NOTICE.questions })
   assert.equal(typeof filed.cardId, 'string', JSON.stringify(filed))
   const expected = { message: HANDOFF.several(OWN_NOTICE.questions.length), important: true }

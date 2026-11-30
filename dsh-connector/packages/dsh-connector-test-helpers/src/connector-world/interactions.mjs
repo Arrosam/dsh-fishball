@@ -13,7 +13,7 @@ import assert from 'node:assert/strict'
 import { until } from '../wait.mjs'
 import { call, connect, createToken, fresh, managedOf, okCall, refusedCall, saveTokens, tokensOf } from './steps.mjs'
 import { scenario } from './world.mjs'
-import { BUDGET, EVENT_TYPE, FIXTURE, IX, K1, RELAYED, SURFACE, TOOL, WORLD } from './interactions-constants.mjs'
+import { BUDGET, EVENT_TYPE, FIXTURE, IX, K1, NO_DIRECT, RELAYED, SURFACE, TOOL, WORLD } from './interactions-constants.mjs'
 
 export { call, connect, fresh, managedOf, okCall, refusedCall, saveTokens, tokensOf }
 
@@ -22,7 +22,11 @@ export const world = (sdk, label = WORLD.scenario.main, env = {}, rowConfig) => 
 
 /** Isolate rows that need DSH to relay incomplete arguments for a manager decision. */
 export function permissionOptionOff(sdk, field) {
-  return world(sdk, 'ix-' + field + '-off', {}, () => ({ approval: { port: 0 }, [SURFACE.settings.requests]: { [field]: false } }))
+  return permissionOption(sdk, field, false)
+}
+/** A world whose stored `requests` group holds `field: value` (its own scenario per field and value). */
+export function permissionOption(sdk, field, value) {
+  return world(sdk, 'ix-' + field + (value ? '-on' : '-off'), {}, () => ({ approval: { port: 0 }, [SURFACE.settings.requests]: { [field]: value } }))
 }
 export const legacyIncompleteWorld = (sdk) => permissionOptionOff(sdk, SURFACE.settings.autoRejectIncompleteArguments)
 
@@ -191,9 +195,9 @@ export const isListed = async (p, r) => (await listed(p, r.sid)).some((x) => x.a
 /** Answer shapes. */
 export const A = Object.freeze({
   allow: (reason = FIXTURE.reason) => ({ decision: K1.APPROVAL_DECISION.allow, risk: K1.RISK.low, reason }),
-  // Every decision but escalate names its risk (V2's rule, relayed for C-WIRE-2).
   reject: (reason = FIXTURE.otherReason) => ({ decision: K1.APPROVAL_DECISION.reject, risk: K1.RISK.high, reason }),
-  escalate: () => ({ decision: K1.APPROVAL_DECISION.escalate }),
+  // The removed decision (NO-DIRECT-TO-USER part 2), for its refusal rows only.
+  escalate: (rest = {}) => ({ decision: NO_DIRECT.escalate, ...rest }),
   grant: (grant, reason = FIXTURE.reason) => ({ decision: K1.APPROVAL_DECISION.grant, risk: K1.RISK.low, reason, grant }),
 })
 export const prefixGrant = (prefix, ms = FIXTURE.hourMs) => ({ kind: K1.GRANT_KIND.prefix, prefix, expiresAt: Date.now() + ms })

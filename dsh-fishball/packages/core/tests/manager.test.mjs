@@ -7,6 +7,9 @@ import { registerManagerCases } from './manager/cases.mjs'
 import './manager/ptc.mjs'
 import './manager/question-cards.mjs'
 import { registerQuestionValidationCases } from './manager/question-validation.mjs'
+import { registerPendingRequestCases } from './manager/pending-requests.mjs'
 
 registerManagerCases()
 registerQuestionValidationCases()
+// R3 (the user, 2026-11-30): the turn-end reminder of undecided managed-session requests.
+registerPendingRequestCases()

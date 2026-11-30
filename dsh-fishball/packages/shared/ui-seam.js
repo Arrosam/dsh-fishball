@@ -145,11 +145,6 @@ export const SEAM_BRAND = Object.freeze({
  * - `route.list` (MULTI-0 amendment, MULTI-1's finding, 2026-11-18): `read` (GET), owner-only like
  *   the others, no body; 200 with the `TargetsSnapshot` JSON, exactly what `ui.targets.list()`
  *   returns. Core serves it so its own settings page reads the list without fishball-ui (Q-G1);
- * - `ask`: the ask card's answer body now names an opaque target-qualified `handle`
- *   (`AskCard.handle`), never a raw `approvalId`; `voided` is the state of a card whose target was
- *   removed or whose endpoint retired (Q07): read-only, never answered. The answer route keeps its
- *   statuses (200, 400 `invalid-arguments`, 409 for a refusal) and adds 404 `unknown-target` for an
- *   unknown handle; a `voided` card answers K1 `expired` (409), as a closed one does;
  * - `refusal`: the target actions' own codes (`TargetActionResult`); URL refusals stay K3a's
  *   `target-insecure` / `target-invalid`.
  */
@@ -182,7 +177,6 @@ export const SEAM_TARGETS = Object.freeze({
   }),
   http: Object.freeze({ ok: 200, badRequest: 400, notFound: 404, conflict: 409, unavailable: 503 }),
   unavailableCode: 'TARGETS_UNAVAILABLE',
-  ask: Object.freeze({ handleField: 'handle', voided: 'voided' }),
   refusal: Object.freeze({
     unknownTarget: 'unknown-target',
     targetDuplicate: 'target-duplicate',

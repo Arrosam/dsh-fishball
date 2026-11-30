@@ -9,8 +9,12 @@
  * implementation, which these rows never read.
  */
 
-/** The page languages and the placeholder each one shows (the user's words: "理由" in zh, "Reason" in en). */
-export const PLACEHOLDER = Object.freeze({ en: 'Reason', zh: '理由' })
+/**
+ * The page languages and the placeholder each one shows. NO-DIRECT-TO-USER part 2 (the user, 2026-11-30,
+ * R5) removed the permission card and its "Reason" / "理由" box; the measured box is now an own question
+ * row's answer box, whose placeholder is its label (the question-card rows' words, question.custom).
+ */
+export const PLACEHOLDER = Object.freeze({ en: 'Your own answer (optional)', zh: '你自己的回答（可选）' })
 
 /** DSH's own default placeholder colour (the frontend's `::placeholder` rule): the 1.26:1 before UI-FIX-F. */
 export const DSH_TOKEN = Object.freeze({ defaultPlaceholder: '--dsw-alias-label-dimmed' })
@@ -37,13 +41,13 @@ export const ASK_BADGE = Object.freeze({
 })
 
 /**
- * The card variants the decision tables draw. The drawn AskCard (ask-card.d.ts) carries no offer
- * type: a permission request and an ask differ by what their descriptor carries, so the two
- * partitions are a permission card with complete arguments and an ask card without arguments.
+ * The card variants the decision tables draw (re-baselined by R5, 2026-11-30: only Fishball's own question
+ * cards are drawn): a free-text question, and a question with options and a header (its answer box is the
+ * optional custom answer). Each is one lone row, which starts open.
  */
 export const CARD_VARIANT = Object.freeze({
-  permission: Object.freeze({ argumentsStatus: 'complete' }),
-  ask: Object.freeze({ arguments: null, argumentsStatus: null }),
+  'free question': Object.freeze({}),
+  'choice question': Object.freeze({ header: 'FBTEST-H Branch', options: Object.freeze([{ label: 'Preview' }, { label: 'Stable' }]) }),
 })
 
 /**

@@ -11,14 +11,13 @@
  *   change is what shows cards already stored when the page connected before the manager existed.
  *   The stream is the connector's state stream (dsh-connector src/http.js `events`), copied because
  *   the two sides share no package (requirements 1.39).
- * - POST `ASK_ROUTE.answer` `{handle, choice, text?}` (MULTI-0: the card's opaque target-qualified
- *   `handle`, `SEAM_TARGETS.ask.handleField`, never a raw `approvalId`), or for a managed question's
- *   row `{handle, answers}` and a plan review's `{handle, approve, feedback?}`: `service.answer`; 200
- *   `{ok: true}`, 404 for `unknown-target`, 409 for another refusal, 400 for an unreadable body or
- *   `invalid-arguments`. The same POST accepts `{cards: [{cardId, answers}]}` for local questions
- *   without calling a target: one send, all or nothing, delivered to Fishball as one message; the
- *   older one-card body `{cardId, answers}` is that send with one card. Both streams include local
- *   question cards alongside permission cards.
+ * - POST `ASK_ROUTE.answer` `{cards: [{cardId, answers}]}`: `service.answer` (Fishball's own
+ *   question cards, questions.js): one send, all or nothing, delivered to Fishball as one message;
+ *   the older one-card body `{cardId, answers}` is that send with one card. 200 `{ok: true}`, 404
+ *   for `unknown-target`, 409 for another refusal, 400 for an unreadable body or
+ *   `invalid-arguments`. Nothing is sent to a target. There are no permission or managed cards
+ *   (the user, 2026-11-30: only Fishball asks the user), so a body with neither field is
+ *   `invalid-arguments`.
  */
 import { SEAM_TARGETS } from 'fishball-shared/ui-seam'
 import { MCP } from '../../contracts/constants.js'
@@ -36,7 +35,7 @@ const statusOf = (result) => {
 /**
  * @param {object} ctx a Cordis context with DSH's `connection.fetch`
  * @param {object} options
- * @param {object} options.service the K3 `asks` service (index.js `createAsks().service`)
+ * @param {object} options.service the question cards (questions.js `createQuestionCards`: `list`, `onChange`, `answer`)
  * @param {() => string | undefined} options.managerSessionId the manager session's id once it exists
  * @param {(fn: () => void) => () => void} [options.onManagerChange] calls `fn` after the manager
  *   session's id changes and returns its disposer (F-WIRE binds it to the chat row's manager); without
@@ -84,14 +83,9 @@ export function registerAskRoutes(ctx, { service, managerSessionId, onManagerCha
     let body
     try { body = await request.json() } catch { return json(ASK_HTTP.badRequest, { ok: false, code: REFUSAL.invalidArguments }) }
     if (body === null || typeof body !== 'object') return json(ASK_HTTP.badRequest, { ok: false, code: REFUSAL.invalidArguments })
-    const { [SEAM_TARGETS.ask.handleField]: handle, cardId, answers } = body
-    // Only the answer fields the body holds, so the service tells the card kinds' shapes apart.
-    const answer = Object.fromEntries(ASK_ROUTE.answerFields.filter((field) => body[field] !== undefined).map((field) => [field, body[field]]))
-    const questionCards = Object.hasOwn(body, ASK_ROUTE.cardsField) ? body[ASK_ROUTE.cardsField]
-      : Object.hasOwn(body, ASK_ROUTE.cardIdField) ? [{ cardId, answers }] : undefined
-    const result = questionCards !== undefined && service.answerQuestion !== undefined
-      ? await service.answerQuestion(questionCards)
-      : await service.answer(handle, answer)
+    const cards = Object.hasOwn(body, ASK_ROUTE.cardsField) ? body[ASK_ROUTE.cardsField]
+      : Object.hasOwn(body, ASK_ROUTE.cardIdField) ? [{ cardId: body.cardId, answers: body.answers }] : undefined
+    const result = cards === undefined ? { ok: false, code: REFUSAL.invalidArguments } : await service.answer(cards)
     return json(statusOf(result), result)
   }
 

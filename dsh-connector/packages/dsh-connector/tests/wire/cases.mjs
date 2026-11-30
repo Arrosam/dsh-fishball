@@ -216,15 +216,24 @@ function staticRows(sdk) {
     assert.ok(entry.inject !== undefined, 'no inject')
   })
   // Re-baselined by C-WIRE-2 (q5: no routing object; item 8: approval.dshName optional, unset; item 9: the removed fields).
-  row(sdk, 'C-WIRE-R2', 'schema', 'Config resolves {} to exactly tokens [], approval {port: APPROVAL_LISTENER.defaultPort, dshName: undefined}, requests {autoEscalatePermissions: true, autoRejectIncompleteArguments: true, allowHighRisk: true}, and the kept limits at their defaults; no routing, no removed field', async () => {
+  // Re-baselined by the NO-DIRECT-TO-USER amendment, part 2 (the user, 2026-11-30): requests.autoEscalatePermissions is removed.
+  row(sdk, 'C-WIRE-R2', 'schema', 'Config resolves {} to exactly tokens [], approval {port: APPROVAL_LISTENER.defaultPort, dshName: undefined}, requests {autoRejectIncompleteArguments: true, allowHighRisk: true}, and the kept limits at their defaults; no routing, no removed field (no autoEscalatePermissions)', async () => {
     const value = await resolveConfig(sdk, {})
     assert.deepEqual(value[S.tokens], [])
     // Unset optional dshName resolves to a present key with value undefined (Schemastery; relayed 2026-11-17).
     assert.deepEqual(value[S.approval], { [S.port]: APPROVAL_LISTENER.defaultPort, [S.dshName]: undefined })
-    assert.deepEqual(value[S.requests], { [S.autoEscalatePermissions]: true, [S.autoRejectIncompleteArguments]: true, [S.allowHighRisk]: true })
+    assert.deepEqual(value[S.requests], { [S.autoRejectIncompleteArguments]: true, [S.allowHighRisk]: true })
     for (const [k, d] of Object.entries(S.limits)) assert.equal(value[k], d, 'default of ' + k)
     assert.deepEqual(Object.keys(value).sort(), [S.tokens, S.approval, S.requests, ...Object.keys(S.limits)].sort())
   })
+  // NO-DIRECT-TO-USER part 2: a stored config still holding the removed switch (either value) loads, and the kept switches resolve as without it.
+  for (const stored of [true, false]) {
+    row(sdk, 'C-WIRE-R2', `stored removed setting (${stored})`, `a stored requests {${S.removedAutoEscalatePermissions}: ${stored}} resolves without error; autoRejectIncompleteArguments and allowHighRisk keep their defaults (true)`, async () => {
+      const value = await resolveConfig(sdk, { [S.requests]: { [S.removedAutoEscalatePermissions]: stored } })
+      assert.equal(value[S.requests][S.autoRejectIncompleteArguments], true)
+      assert.equal(value[S.requests][S.allowHighRisk], true)
+    })
+  }
   for (const [label, given, ok] of [['true', true, true], ['false', false, true], ['a string', 'off', false], ['a number', 0, false]]) {
     row(sdk, 'C-WIRE-HR', `requests.allowHighRisk EP (${label})`, `requests.allowHighRisk ${JSON.stringify(given)} is ${ok ? 'accepted' : 'refused'} by the schema (HIGH-RISK-APPROVAL)`, async () => {
       const input = { [S.requests]: { [S.allowHighRisk]: given } }

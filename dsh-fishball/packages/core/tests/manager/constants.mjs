@@ -84,8 +84,10 @@ export const PERSONA_FIX = Object.freeze({
   export: 'PERSONA_ROLE',
   absentTool: 'ask_agent',
   /** `ask` offered as a decision word: quoted or code-spanned, `decision: ask`, "ask the session", or listed beside another decision. */
-  askDecision: Object.freeze([/[`'"]ask[`'"]/, /decision\W{0,4}ask\b/i, /\bask the session\b/i, /\bask\b\s*(?:,|\/|or)\s*(?:escalate|reject|grant|allow)\b/i, /\b(?:escalate|reject|grant|allow)\s*(?:,|\/|or)\s*ask\b/i]),
-  decisions: Object.freeze(['allow', 'grant', 'reject', 'escalate']),
+  // `decision: ask` / `decision=ask`, not prose such as "the user’s decision, ask with ask_user" (R7, 2026-11-30).
+  askDecision: Object.freeze([/[`'"]ask[`'"]/, /\bdecision\s*[:=]\s*[`'"]?ask\b/i, /\bask the session\b/i, /\bask\b\s*(?:,|\/|or)\s*(?:escalate|reject|grant|allow)\b/i, /\b(?:escalate|reject|grant|allow)\s*(?:,|\/|or)\s*ask\b/i]),
+  /** NO-DIRECT-TO-USER part 2 (the user, 2026-11-30): `escalate` is removed. */
+  decisions: Object.freeze(['allow', 'grant', 'reject']),
   askTool: 'ask_user',
   permission: /\bpermissions?\b/i,
   allowOnce: /allow once/i,
@@ -95,6 +97,39 @@ export const PERSONA_FIX = Object.freeze({
   highRisk: Object.freeze([/\bdelet\w*/i, /\boverwrit\w*/i, /\b(?:outside|external)\b/i, /\b(?:existing|pre-existing|preexisting|not created)\b/i, /\bcredentials?\b/i, /\b(?:outbound|external sends?|push|publish)\b/i, /\bsystem\b/i, /\baccounts?\b/i, /\bdanger-full-access\b/i, /\birreversible\b/i, /\bopaque\b/i, /\buser[ -]reserved\b|\breserved\b[^.]*\buser\b/i]),
   /** The retired wording of the ask card's source (an `ask` event filed as a card). */
   askEvent: /\ban [`'"]?ask[`'"]? event\b/i,
+  /**
+   * NO-DIRECT-TO-USER (the user, 2026-11-30, R6): the Questions and plan reviews line. `present`: Fishball
+   * asks the user itself with ask_user, in the user's language and its own words (never the session's
+   * wording), then answers from the reply; nothing else shows it to the user; it stays open until answered;
+   * first answer counts. `absent`: the removed hand-offs (toUser, turn-end hand-off, forwarded question row).
+   */
+  questionsLine: Object.freeze({
+    present: Object.freeze([
+      /\bask_user\b/, /\b(?:their|the user['’]s) (?:own )?language\b/i, /\b(?:your|its|Fishball['’]s) own words\b/i,
+      /\bnever\b[^.]*\b(?:pass(?:ing)? on|forward\w*|cop(?:y|ying)|relay\w*)\b[^.]*\bwording\b/i,
+      // "nothing else shows it to the user" (part 1) is now the persona's own "Only you ask the user" rule
+      // (R7, part 2, 2026-11-30), checked by MGR-SET-EP-04 9.
+      /\b(?:from|with) (?:their|the user['’]s) (?:reply|answer)\b/i,
+      /\b(?:stays|remains) open\b/i, /\bfirst answer (?:counts|wins)\b/i,
+    ]),
+    absent: Object.freeze([/\btoUser\b/, /\bturn end\b[^.]*\b(?:question|plan)/i, /\bforwarded question row\b/i, /\b(?:undecided ones|questions?)\b[^.]*\bgo to the user\b/i]),
+  }),
+  /**
+   * R7, NO-DIRECT-TO-USER part 2 (the user, 2026-11-30, final: "Only Fishball may ask the user."): the
+   * persona never names escalate, autoEscalatePermissions or a target ask_user for permissions; only
+   * Fishball asks the user, via its own unprefixed ask_user card in the user's language and its own
+   * words, then answers with question_answer / approval_answer; it mentions the turn-end reminder. The
+   * opening identity line is unchanged (as committed before this change).
+   */
+  noDirect: Object.freeze({
+    absent: Object.freeze([/\bescalat\w*/i, /\bautoEscalatePermissions\b/, /\bask_user\b[^.\n]*\boffer_id\b/, /\boffer_id\b/, /\bAllow once\b/i, /\bpermission card\w*\b/i]),
+    onlyYou: /\bonly (?:you|Fishball)\b[^.\n]*\bask\w*\b[^.\n]*\buser\b|\bonly (?:you|Fishball) ask(?:s)? the user\b/i,
+    unprefixed: /\bunprefixed\b/i,
+    language: /\b(?:the user['’]s|their) (?:own )?language\b/i,
+    ownWords: /\b(?:your|its) own words\b/i,
+    reminder: /\breminder\b/i,
+    identityLine: '**Your role.** You are Fishball, the user’s personal assistant. Coordinate only.',
+  }),
 })
 
 /**

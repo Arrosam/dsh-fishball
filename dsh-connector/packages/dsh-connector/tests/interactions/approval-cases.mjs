@@ -6,8 +6,8 @@
  */
 import assert from 'node:assert/strict'
 import {
-  APPROVAL_DECISION, ARGUMENTS_STATUS, DECISION_KIND, DECISION_TEXT, EVENT_TYPE, FIXTURE, IX, OFFER_ID, PAYLOAD_LIMITS, REFUSAL, RELAYED, SURFACE,
-  RETIREMENT_REASON, RISK, SETTLED_BY, SETTLEMENT_OUTCOME, TOOL, WORLD, formatOfferId,
+  APPROVAL_DECISION, ARGUMENTS_STATUS, DECISION_KIND, DECISION_TEXT, EVENT_TYPE, FIXTURE, IX, NO_DIRECT, OFFER_ID, PAYLOAD_LIMITS, REFUSAL, RELAYED, SURFACE,
+  RETIREMENT_REASON, RISK, TOOL, WORLD, formatOfferId,
 } from 'dsh-connector-test-helpers/connector-world/interactions-constants'
 import { row, withdrawn } from 'dsh-connector-test-helpers/connector-world/rows'
 import {
@@ -18,7 +18,8 @@ import {
 
 const SET = RELAYED.setting
 /** The descriptor's required keys and its optional ones (K1 shapes.js `descriptor`), for a permission request. */
-const DESCRIPTOR_KEYS = ['approvalId', 'arguments', 'argumentsStatus', 'at', 'autoEscalatePermissions', 'callId', 'choices', 'kind', 'offerId', 'prompt', 'quotes', 'reason', 'title', 'toolName']
+// NO-DIRECT-TO-USER part 2 (2026-11-30): no autoEscalatePermissions.
+const DESCRIPTOR_KEYS = ['approvalId', 'arguments', 'argumentsStatus', 'at', 'callId', 'choices', 'kind', 'offerId', 'prompt', 'quotes', 'reason', 'title', 'toolName']
 
 /** A refused answer: the code, still listed, the call still waiting (no outcome). */
 async function assertRefusedAnswer(w, p, r, a, code) {
@@ -213,10 +214,13 @@ export function registerApprovalCases(sdk) {
     const r = await asked(w, p, sid)
     await answer(p, r, A.allow())
     await decided(w, r.text)
-    for (const a of [A.allow(), A.reject(), A.escalate()]) {
+    for (const a of [A.allow(), A.reject()]) {
       const reply = await answer(p, r, a)
       assert.deepEqual([reply.ok, reply.code], [false, REFUSAL.alreadySettled], JSON.stringify(reply))
     }
+    // The removed escalate is refused at the schema before any settlement check (NO-DIRECT-TO-USER part 2).
+    const escalated = await answer(p, r, A.escalate())
+    assert.deepEqual([escalated.ok, escalated.code], [false, REFUSAL.invalidArguments], JSON.stringify(escalated))
     assert.equal((await w.call('calls')).filter((c) => c.text === r.text).length, 1)
   })
   row(sdk, 'APR-06', 'EP (another principal answers)', `Q → ${REFUSAL.forbidden} (${DECISION_TEXT.own}); P's answer then works`, async (t) => {
@@ -230,45 +234,22 @@ export function registerApprovalCases(sdk) {
     await assertLaterAllow(w, p, r)
   })
 
-  // ------------------------------------------------------------------------- escalate (state transitions)
-  // Re-baselined by the managed-request lifecycle fix (R2, relayed by the lead 2026-11-21): an escalate does
-  // not settle the request, so it stays in approvals_list (was: it left it) and the principal's answer is
-  // refused only once the user's click has settled it (was: already-settled at once). The
-  // principal's own later answer deciding the call is lifecycle-cases.mjs LIF-R2.
-  for (const [outcome, settled] of [[IX.outcome.allowed, SETTLEMENT_OUTCOME.allowed], [IX.outcome.rejected, SETTLEMENT_OUTCOME.rejected]]) {
-    row(sdk, 'APR-07 / DCD-04 / DCD-05', `ST (Offered → escalate → stock prompt → user ${outcome})`, `{accepted: true} (risk and reason optional); the stock prompt shows; the offer stays in approvals_list (R2); the user's click decides; settlement {${settled}, by user}; a later answer → ${REFUSAL.expired} or ${REFUSAL.alreadySettled}`, async (t) => {
-      const w = await w0()
-      const p = await principal(t, w)
-      const sid = await managed(w, p)
-      const r = await asked(w, p, sid)
-      assert.deepEqual(await answer(p, r, A.escalate()), { ok: true, accepted: true })
-      assert.equal((await untilStock(w, r.text)).length, 1)
-      assert.equal(await isListed(p, r), true, 'escalate unlisted the request')
-      await userClicks(w, r.text, outcome)
-      assert.equal((await decided(w, r.text)).outcome, outcome)
-      assert.deepEqual((await settlement(p.client, r.d.approvalId)).payload, { approvalId: r.d.approvalId, outcome: settled, by: SETTLED_BY.user })
-      const late = await answer(p, r, A.allow())
-      assert.equal(late.ok, false, 'a late answer after the user\'s click was accepted')
-      assert.ok([REFUSAL.expired, REFUSAL.alreadySettled].includes(late.code), late.code)
-    })
+  // ------------------------------------------------------------------------- escalate (removed)
+  // NO-DIRECT-TO-USER amendment, part 2 (the user, 2026-11-30, final: NO_DIRECT.quote): there is no
+  // escalate; its refusal and the manager-only lifecycle are auto-permission-handoff-cases.mjs (NODIRECT-PERM-*).
+  for (const outcome of [IX.outcome.allowed, IX.outcome.rejected]) {
+    withdrawn(sdk, 'APR-07 / DCD-04 / DCD-05', `ST (Offered → escalate → stock prompt → user ${outcome})`, 'an escalated request is decided by the user\'s click on the stock prompt', NO_DIRECT.quote)
   }
-  row(sdk, 'REG-01', 'DT (escalate with risk and an empty reason)', 'escalate with risk high and reason \'\' → {accepted: true}', async (t) => {
-    const w = await w0()
-    const p = await principal(t, w)
-    const sid = await managed(w, p)
-    const r = await asked(w, p, sid)
-    assert.deepEqual(await answer(p, r, { decision: APPROVAL_DECISION.escalate, risk: RISK.high, reason: '' }), { ok: true, accepted: true })
-    await untilStock(w, r.text)
-    await free(w, sid)
-  })
-  row(sdk, 'APR-20', 'EP (escalate; the stock prompt throws)', 'the call\'s outcome is unavailable', async (t) => {
+  withdrawn(sdk, 'REG-01', 'DT (escalate with risk and an empty reason)', 'escalate with risk high and reason \'\' → {accepted: true}; now NODIRECT-PERM-EP-02', NO_DIRECT.quote)
+  // Re-baselined: the stock prompt now shows for a managed request only after it leaves management.
+  row(sdk, 'APR-20', 'EP (released; the stock prompt throws)', 'session_release hands the waiting call to the stock prompt, which throws: the call\'s outcome is unavailable', async (t) => {
     const w = await w0()
     const p = await principal(t, w)
     const sid = await managed(w, p)
     await w.call('setStock', { mode: IX.stock.throws })
     t.after(() => w.call('setStock', { mode: IX.stock.hold }))
     const r = await asked(w, p, sid)
-    await answer(p, r, A.escalate())
+    await okCall(p.client, TOOL.sessionRelease, { sessionId: sid, reason: FIXTURE.reason })
     assert.equal((await decided(w, r.text)).outcome, IX.outcome.unavailable)
   })
 
@@ -308,13 +289,14 @@ export function registerApprovalCases(sdk) {
   })
 
   // ------------------------------------------------------------------------- cancelled, released, revoked
-  for (const [label, when] of [['before the principal read it', 'before'], ['after it was read', 'after'], ['while escalated', 'escalated'], ['by session_stop', 'stop']]) {
+  // 'while escalated' withdrawn by NO-DIRECT-TO-USER part 2 (2026-11-30): nothing is escalated.
+  withdrawn(sdk, 'APR-10 / APR-11 / APR-12 / STP-02b / DCD-07', 'ST (cancelled while escalated)', 'one retirement {withdrawn} of an escalated request', NO_DIRECT.quote)
+  for (const [label, when] of [['before the principal read it', 'before'], ['after it was read', 'after'], ['by session_stop', 'stop']]) {
     row(sdk, 'APR-10 / APR-11 / APR-12 / STP-02b / DCD-07', `ST (cancelled ${label})`, 'one retirement {withdrawn}; no longer listed; a later answer is refused; the call ends cancelled', async (t) => {
       const w = await w0()
       const p = await principal(t, w)
       const sid = await managed(w, p)
       const r = await asked(w, p, sid)
-      if (when === 'escalated') { await answer(p, r, A.escalate()); await untilStock(w, r.text) }
       if (when === 'after') await listed(p, sid)
       if (when === 'stop') await okCall(p.client, TOOL.sessionStop, { sessionId: sid })
       else await w.call('cancel', { sessionId: sid })

@@ -112,6 +112,9 @@ export function registerUiSeamCases() {
     assert.notEqual(route.read, route.method)
     assert.deepEqual(SEAM_TARGETS.actions.filter((k) => route[k] === route.list), [])
   })
+  caseTest('SEAM-EP-03', 'no ask', 'SEAM_TARGETS has no ask member: the target permission card is removed (NO-DIRECT-TO-USER part 2, R2)', () => {
+    assert.equal(Object.hasOwn(seam.SEAM_TARGETS, 'ask'), false)
+  })
   caseTest('SEAM-EP-03', 'withdrawn', 'no seam route is a withdrawn K3a Connect route (MULTI-0 review S6)', () => {
     const routes = Object.values(seam.SEAM_TARGETS.route).filter((v) => typeof v === 'string')
     assert.deepEqual(SEAM_TARGETS.withdrawn.filter((w) => routes.includes(w)), [])

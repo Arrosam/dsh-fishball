@@ -12,6 +12,16 @@ One scenario per SDK, two boots of one home under the repo's TEST_HOMES (os.tmpd
 
 | Row | Technique | Steps | Oracle |
 | --- | --- | --- | --- |
+| PEND-UC-01 | UC (R3, 2026-11-30) | a work turn ends with a permission, a question and a plan review undecided | one notify {pluginId fishball-core-pending-requests, dedupeKey (session + turn/end seq), text, wake: true}; reads sessions_list {limit: 100} then approvals_list {sessionId}; each line: target, session, quoted title, kind, id; ask_user / question_answer / approval_answer guidance |
+| PEND-EP-01 ×4 | EP (descriptor kinds) | approval / question / question with a plan-review intent / plain question | "permission request" / "question" / "plan review" / not "plan review" |
+| PEND-DT-01 ×12 | DT (admitted sources) | user, fishball-event, schedule → reminder; time-context, runtime-context, compact-checkpoint, own notice, another plugin's notice, notices + context, no message → none (no read); notice + user → reminder | lead's update 2026-11-30: a positive source list |
+| PEND-DT-02 ×7 | DT (turn-end reason) | completed, error, max-tokens, hook, parent → reminder; owner Stop, teardown (disposed) → none | |
+| PEND-DT-03 ×5 | DT (read failures) | sessions_list refused / throws on one target; approvals_list refused / throws for one session; every read fails | that target / session counts as none, the others listed; logged; all fail → none |
+| PEND-EP-02 ×2 | EP (target states) | connecting / failed / not-set never read; no target → none | |
+| PEND-BVA-01 ×3 | BVA (requests) | 0 → no notify; 4 over 2 targets and 3 sessions → one notify listing all; a title with quotes, newline and markup → quoted, no line of its own | |
+| PEND-EP-03 / -04 / -05 | EP | another session's turn → nothing; a failing notify → logged, the next work turn reminds again; PENDING_REQUESTS frozen with its pluginId | |
+| PEND-ST-01 ×4 | ST | work → reminder turn (notice only, none) → work (second reminder, other dedupeKey) → nothing undecided (none); stopped work then a notice turn → none; one per turn end; never answers | |
+| MGR-SET-EP-04 3 / 4 / 9 / 10 | EP (R7 persona) | approval_answer's decisions allow / grant / reject; no escalate, autoEscalatePermissions, offer_id, Allow once or permission card; a rule "only you ask the user" naming unprefixed ask_user, the user's language, own words and the reminder; question_answer and approval_answer named; identity line unchanged | |
 | MGR-REM-EP-01 | EP (manager scope) | manager turn | the request's tools include schedule_create/list/update/delete |
 | MGR-REM-EP-02 | EP (other scope) | `sessionController.create` + a turn | no core tool (reminders, ask_user, private_skill_*) |
 | MGR-REM-EP-03 | EP | GET/POST `/api/reminders`, `/api/reminders/<id>`, `/fishball/embed/api/reminders` | 404 |

@@ -54,7 +54,8 @@ export const ops = ({ ctx, model, world }) => {
     },
     coreTargets({ targets }) { core().targets = targets.map((t) => ({ ...t })); core().api.targetsChanged(); return true },
     coreSessions({ targetId, sessions }) { core().sessions[targetId] = sessions.map((x) => ({ ...x })); core().api.targetsChanged(); return true },
-    coreCards({ cards }) { core().cards = cards; core().api.cardsChanged(); return true },
+    /** `offered`: whether ui.asks exists at all (R6: the real core offers none). */
+    coreCards({ cards, offered = false }) { core().cards = cards; core().asksOffered = offered; core().api.cardsChanged(); return true },
     coreRefuse({ value }) { core().refuse = value; return true },
     /** session_stop / session_release answers for one session: `{session_stop?, session_release?}` of FAKE_CORE.opAnswer. */
     coreSessionOps({ sessionId, answers }) { core().sessionOps[sessionId] = { ...answers }; return true },

@@ -102,7 +102,6 @@ export const ASK_SOURCE = Object.freeze({
   slot: SIDEBAR.dockSlot,
   answerPath: '/api/fishball/asks/answer',
   eventsTopic: PAGE_STREAM.topic.asks,
-  bodyKeys: Object.freeze(['handle', 'choice', 'text']),
   /** Review amendment (f): the source is a visually hidden prefix and the name as text. */
   sourcePrefix: Object.freeze({ en: 'DSH:', zh: 'DSH：' }),
   unnamed: FRAME.placeholder.unnamed,

@@ -8,9 +8,12 @@ import { registerEmbedLocaleCases } from './package/embed-locale-cases.mjs'
 import { registerFrameLayoutCases } from './package/frame-layout-cases.mjs'
 import { registerNavCases } from './package/nav-cases.mjs'
 import { registerUxPolishCases } from './package/ux-polish-cases.mjs'
+import { registerHiddenInputCases } from './package/hidden-input-cases.mjs'
 
 registerPackageCases()
 registerNavCases()
 registerUxPolishCases()
+// R4 (2026-11-30): fishball-page hides connector event batches and the pending-requests reminder from the chat.
+registerHiddenInputCases()
 registerEmbedLocaleCases()
 registerFrameLayoutCases()

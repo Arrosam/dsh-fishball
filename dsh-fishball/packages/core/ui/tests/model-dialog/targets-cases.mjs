@@ -11,7 +11,7 @@
  */
 import assert from 'node:assert/strict'
 import { caseTest } from 'fishball-test-helpers/cases'
-import { ASK as ASK_CARD, askCard, askFrame } from '../support/ask-card.mjs'
+import { ASK as ASK_CARD, askCard, askFrame, removedPermissionCard } from '../support/ask-card.mjs'
 import { HEALTH_HOOK } from '../support/page-stream.mjs'
 import { CHOICE, STATE as PAIR_STATE, coreView } from '../support/pairing.mjs'
 import { isRow, sidebarPage } from '../support/b-sidebar.mjs'
@@ -690,85 +690,45 @@ export function registerTargetsCases() {
   })
 
   // ====================================================================== the ask card (requirement E)
-  const card = (overrides = {}) => {
-    const base = askCard()
-    return { ...base, handle: FIXTURE.handles[0], source: { targetId: FIXTURE.ids[0], endpointEpoch: FIXTURE.epoch, serverName: FIXTURE.names.plain, name: FIXTURE.names.plain }, ...overrides }
-  }
-  const askPage = async (c, cards, { lang = EN, answer } = {}) => {
+  // Re-baselined by NO-DIRECT-TO-USER part 2 (the user, 2026-11-30, R5): a target permission card is never drawn,
+  // so its DSH source line, its {handle, choice, text} post and its voided state are gone. TGT-ASK-EP-01/02/03 and
+  // TGT-ASK-ST-01 now pin the absence; an own question card is drawn and carries no source line. TGT-ASK-DT-01
+  // (the card's answer refusals) is withdrawn: an own card's refusals are ASK-BATCH-ST-05 / ASK-WITHDRAW-UI-02.
+  const askPage = async (c, cards, { lang = EN } = {}) => {
     const p = await sidebarPage(c, { lang, dock: true })
-    p.world.fetchOther = async (call) => { const at = new URL(call.url).pathname; p.posts.push({ ...call, path: at, json: JSON.parse(call.body ?? 'null') }); return answer ? answer(call) : { status: SEAM_TARGETS.http.ok, json: { ok: true } } }
+    p.world.fetchOther = async (call) => { const at = new URL(call.url).pathname; p.posts.push({ ...call, path: at, json: JSON.parse(call.body ?? 'null') }); return { status: SEAM_TARGETS.http.ok, json: { ok: true } } }
     for (const s of p.askStreams()) s.deliver(askFrame(cards, FIXTURE.managerSession))
     await p.settle()
     const cardsDrawn = () => p.nodes().filter((n) => n.props[ASK_CARD.card] !== undefined && n.props[ASK_CARD.card] !== false)
-    return { ...p, cardsDrawn, within: (handle) => { const root = cardsDrawn().find((n) => n.props[ASK_CARD.card] === handle); return root ? [root, ...p.nodes().filter((n) => isBelow(root, n))] : [] } }
+    return { ...p, cardsDrawn }
   }
-  const isBelow = (root, node) => (root.children ?? []).some((c) => c === node || (typeof c !== 'string' && isBelow(c, node)))
+  const sourceOf = (name = FIXTURE.names.plain) => ({ targetId: FIXTURE.ids[0], endpointEpoch: FIXTURE.epoch, serverName: name, name })
+  const permission = (overrides = {}) => removedPermissionCard({ sessionId: FIXTURE.managerSession, handle: FIXTURE.handles[0], source: sourceOf(), ...overrides })
+  const own = () => askCard({ sessionId: FIXTURE.managerSession })
   for (const lang of FRAME.langs) {
-    t('TGT-ASK-EP-01', `source ${lang}`, `(${lang}) the card shows the hidden prefix ${show(ASK_SOURCE.sourcePrefix[lang])} and card.source.name as text; ${ASK_CARD.card} = handle`, async (c) => {
-      const p = await askPage(c, [card({ source: { ...card().source, name: FIXTURE.names.markup } })], { lang })
-      const [root] = p.cardsDrawn()
-      assert.ok(root, 'no card')
-      assert.equal(root.props[ASK_CARD.card], FIXTURE.handles[0])
-      const own = p.within(FIXTURE.handles[0])
-      const holder = own.find((n) => (n.children ?? []).some((ch) => typeof ch === 'string' && ch.includes(FIXTURE.names.markup)))
-      assert.ok(holder, 'the source name is not shown as text')
-      // The approved redesign (the user, 2026-11-29) uses <b> for the row title and option labels, so the rule is
-      // about the source only: its markup-looking name is literal text and no element is made from it.
-      const [source] = own.filter((n) => n.props[ASK_SOURCE.sourceHook] !== undefined)
-      assert.ok(source, 'no source span [' + ASK_SOURCE.sourceHook + ']')
-      assert.ok(p.text([source]).includes(FIXTURE.names.markup), 'the source span shows the name literally')
-      const inSource = [source, ...own.filter((n) => isBelow(source, n))]
-      const madeTags = [...FIXTURE.names.markup.matchAll(/<\s*([a-z][\w-]*)/gi)].map((m) => m[1].toLowerCase())
-      assert.deepEqual(inSource.filter((n) => madeTags.includes(n.tag)).map((n) => n.tag), [], 'an element was made from the source string')
-      assert.ok(!own.some((n) => madeTags.includes(n.tag) && (n.children ?? []).some((ch) => typeof ch === 'string' && FIXTURE.names.markup.includes('>' + ch + '<'))), 'the source markup was parsed into an element')
-      assert.ok(p.text(own).includes(ASK_SOURCE.sourcePrefix[lang]), `no ${show(ASK_SOURCE.sourcePrefix[lang])} prefix`)
-      assert.equal(holder.props['aria-label'], undefined, 'an aria-label on the source span')
-    })
-    t('TGT-ASK-EP-01', `source null ${lang}`, `(${lang}) source.name null → ${show(ASK_SOURCE.unnamed[lang])}`, async (c) => {
-      const p = await askPage(c, [card({ source: { ...card().source, name: null, serverName: null } })], { lang })
-      assert.ok(p.text(p.within(FIXTURE.handles[0])).includes(ASK_SOURCE.unnamed[lang]), p.text(p.within(FIXTURE.handles[0])))
+    t('TGT-ASK-EP-01', `no source ${lang}`, `(${lang}) a target permission card (with its source) draws no card, no ${show(ASK_SOURCE.sourcePrefix[lang])} source line and no [${ASK_SOURCE.sourceHook}]; an own question card beside it is drawn without a source line`, async (c) => {
+      const mine = own()
+      const p = await askPage(c, [permission({ source: sourceOf(FIXTURE.names.markup) }), mine], { lang })
+      assert.deepEqual(p.cardsDrawn().map((n) => String(n.props[ASK_CARD.card])), [mine.handle])
+      assert.deepEqual(p.nodes().filter((n) => n.props[ASK_SOURCE.sourceHook] !== undefined).map((n) => n.tag), [], 'a DSH source line')
+      assert.equal(p.text(p.nodes()).includes(FIXTURE.names.markup), false, 'the permission\'s source name is shown')
     })
   }
-  t('TGT-ASK-EP-02', 'post by handle', `Reject → POST ${ASK_SOURCE.answerPath} with exactly {handle, choice, text}; no approvalId`, async (c) => {
-    const p = await askPage(c, [card()])
-    const reject = p.within(FIXTURE.handles[0]).find((n) => n.tag === 'button' && String(n.props[ASK_CARD.choice]) === ASK_CARD.choices.reject)
-    assert.ok(reject, 'no Reject')
-    await p.press(reject)
-    const posts = p.posts.filter((x) => x.path === ASK_SOURCE.answerPath)
-    assert.equal(posts.length, 1, show(p.posts.map((x) => x.path)))
-    assert.deepEqual(Object.keys(posts[0].json).sort(), [...ASK_SOURCE.bodyKeys].sort())
-    assert.equal(posts[0].json.handle, FIXTURE.handles[0])
-    assert.equal(posts[0].json.choice, ASK_CARD.choices.reject)
+  t('TGT-ASK-EP-02', 'nothing to post', `a target permission card offers nothing to press: no Allow once / Reject, and no POST to ${ASK_SOURCE.answerPath}`, async (c) => {
+    const p = await askPage(c, [permission()])
+    assert.deepEqual(p.nodes().filter((n) => n.tag === 'button' && [ASK_CARD.removed.allowOnce, ASK_CARD.removed.reject].includes(p.textOf(n).trim())).map((n) => p.textOf(n)), [])
+    assert.deepEqual(p.posts.filter((x) => x.path === ASK_SOURCE.answerPath), [])
   })
-  t('TGT-ASK-EP-03', 'equal approvalId', 'two cards with the same approvalId from two targets → two cards, each posting its own handle', async (c) => {
-    const a = card({ approvalId: FIXTURE.approvalId })
-    const b = card({ approvalId: FIXTURE.approvalId, handle: FIXTURE.handles[1], source: { ...card().source, targetId: FIXTURE.ids[1], name: FIXTURE.names.suffixed } })
+  t('TGT-ASK-EP-03', 'equal approvalId', 'two target permission cards with the same approvalId from two targets → neither is drawn', async (c) => {
+    const a = permission({ approvalId: FIXTURE.approvalId })
+    const b = permission({ approvalId: FIXTURE.approvalId, handle: FIXTURE.handles[1], source: { ...sourceOf(FIXTURE.names.suffixed), targetId: FIXTURE.ids[1] } })
     const p = await askPage(c, [a, b])
-    assert.deepEqual(p.cardsDrawn().map((n) => n.props[ASK_CARD.card]).sort(), [...FIXTURE.handles].sort())
-    // With two pending cards, disclose the chosen card before using its actions.
-    await p.press(p.within(FIXTURE.handles[1]).find((n) => String(n.props[ASK_CARD.expanded]) === 'false'))
-    const reject = p.within(FIXTURE.handles[1]).find((n) => n.tag === 'button' && String(n.props[ASK_CARD.choice]) === ASK_CARD.choices.reject)
-    await p.press(reject)
-    assert.deepEqual(p.posts.filter((x) => x.path === ASK_SOURCE.answerPath).map((x) => x.json.handle), [FIXTURE.handles[1]])
+    assert.deepEqual(p.cardsDrawn(), [])
   })
-  for (const lang of FRAME.langs) {
-    // Finished cards (answered, closed, voided) are core's history and dismiss from the composer
-    // dock: client.asks.js draws only open cards.
-    t('TGT-ASK-ST-01', `voided ${lang}`, `(${lang}) a voided card dismisses from the composer dock (finished cards do not render)`, async (c) => {
-      const v = card({ state: SEAM_TARGETS.ask.voided })
-      const p = await askPage(c, [v], { lang })
-      assert.equal(p.within(FIXTURE.handles[0]).length, 0, 'the voided card is still drawn')
-    })
-  }
-  for (const [label, answer, refused, code] of ANSWERS.filter(([l]) => ['200 ok', '404', '409', 'network'].includes(l))) {
-    t('TGT-ASK-DT-01', label, `an answer answered ${label} → ${refused ? `a role=alert in the card${code ? ` with ${code}` : ''}` : 'no alert'}`, async (c) => {
-      const p = await askPage(c, [card()], { answer: () => (label === '409' ? { status: SEAM_TARGETS.http.conflict, json: { ok: false, code: ASK_SOURCE.expired } } : answer) })
-      await p.press(p.within(FIXTURE.handles[0]).find((n) => n.tag === 'button' && String(n.props[ASK_CARD.choice]) === ASK_CARD.choices.reject))
-      const alerts = p.within(FIXTURE.handles[0]).filter((n) => n.props.role === SIDEBAR.alertRole && p.textOf(n).trim() !== '')
-      if (!refused) { assert.deepEqual(alerts.map((n) => p.textOf(n)), []); return }
-      assert.equal(alerts.length, 1, show(alerts.map((n) => p.textOf(n))))
-      const want = label === '409' ? ASK_SOURCE.expired : code
-      if (want) assert.ok(p.textOf(alerts[0]).includes(want), p.textOf(alerts[0]))
+  for (const state of [ASK_CARD.state.open, ASK_CARD.state.voided]) {
+    t('TGT-ASK-ST-01', `permission ${state}`, `a target permission card in state ${state} is not drawn`, async (c) => {
+      const p = await askPage(c, [permission({ state })])
+      assert.deepEqual(p.cardsDrawn(), [])
     })
   }
 }

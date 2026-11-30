@@ -146,8 +146,22 @@ export const POLISH = Object.freeze({
   stateDot: 'StateDot',
   input: 'Input',
   switch: 'Switch',
-  autoHandoffPath: Object.freeze(['requests', 'autoEscalatePermissions']),
   autoRejectPath: Object.freeze(['requests', 'autoRejectIncompleteArguments']),
+  /**
+   * NO-DIRECT-TO-USER amendment, part 2 (the user, 2026-11-30): the automatic permission cards switch
+   * is removed. Its path (a stored config may still hold it), and its old words (en, zh), which the
+   * page must no longer show; the high-risk hint's "Off" sentence now says the agent can only reject.
+   */
+  noDirect: Object.freeze({
+    id: 'UIPD-SET-NODIRECT',
+    removedPath: Object.freeze(['requests', 'autoEscalatePermissions']),
+    removedWords: Object.freeze({
+      en: Object.freeze(['Automatic permission cards in Fishball', 'Show a card and an action notice when a managed permission request needs your decision.']),
+      zh: Object.freeze(['在 Fishball 中自动显示权限卡片', '受管会话的权限请求需要您决定时，显示卡片和待处理通知。']),
+    }),
+    highRiskOff: Object.freeze({ en: 'Off: it can only reject such a request.', zh: '关闭：此类请求只能拒绝。' }),
+    highRiskOldOff: Object.freeze({ en: 'escalate', zh: '升级给你' }),
+  }),
   iconPrefix: 'Icon',
   /** The icon names' words the requirements give (a plus on New token; Copy swaps to a check). */
   icon: Object.freeze({ plus: /Plus/, copy: /Copy/, check: /Check/, warning: /Warning/ }),

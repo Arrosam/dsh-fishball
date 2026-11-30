@@ -96,19 +96,20 @@ export function registerAutoRejectIncompleteArgumentCases(sdk) {
     await assertQuietRejection(t, await world(sdk, SPEC.world), wideCommand())
   })
 
-  row('unavailable with handoff off', 'turning off automatic handoff does not turn off rejection of unavailable arguments', async (t) => {
-    const w = await permissionOptionOff(sdk, S.autoEscalatePermissions)
+  // Re-baselined by NO-DIRECT-TO-USER part 2 (2026-11-30): the handoff switch is removed; a stored one changes nothing.
+  row('unavailable with the removed handoff setting stored off', 'a stored requests.autoEscalatePermissions false does not turn off rejection of unavailable arguments', async (t) => {
+    const w = await permissionOptionOff(sdk, S.removedAutoEscalatePermissions)
     await assertQuietRejection(t, w, SPEC.command + tok('unavailable'), SPEC.missingCall)
   })
 
-  row('opt-out', 'opt-out restores manager handling and does not alter an existing offer or disable automatic handoff', async (t) => {
+  row('opt-out', 'opt-out restores manager handling and does not alter an existing offer; the offer carries no autoEscalatePermissions (removed, NO-DIRECT-TO-USER part 2)', async (t) => {
     const w = await legacyIncompleteWorld(sdk)
     const p = await principal(t, w)
     const sid = await managed(w, p)
     t.after(() => free(w, sid))
     const r = await asked(w, p, sid, { tool: SPEC.shell, text: wideCommand() })
     assert.equal(r.d.argumentsStatus, ARGUMENTS_STATUS.truncated)
-    assert.equal(r.d[S.autoEscalatePermissions], true)
+    assert.equal(Object.hasOwn(r.d, S.removedAutoEscalatePermissions), false)
     for (const risk of [RISK.low, RISK.high]) {
       const refusal = await answer(p, r, { ...A.allow(), risk })
       assert.deepEqual([refusal.ok, refusal.code], [false, REFUSAL.argumentsIncomplete], JSON.stringify(refusal))

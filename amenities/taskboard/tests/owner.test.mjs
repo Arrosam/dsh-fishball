@@ -475,19 +475,22 @@ row(world, 'TBO-ST-12', 'paused, then Resume', 'after an owner Stop the reopen w
   assert.equal(wakes.length, 1, json(wakes.map((n) => n.text)))
   assertReopenWake(wakes[0].text, await tb.task(id), instruction)
 })
-row(world, 'TBO-ST-12', 'question card, then closed', 'while a question card is open the reopen wake is held; once it closes exactly one wake carrying the instruction is issued', async (tb) => {
-  const id = await closedTask(tb, 'reopen card', STATUS.dropped)
-  await tb.quiet()
-  await tb.call('coreCards', { cards: [FIXTURE.questionCard(tb.manager)] })
-  const mark = await tb.noticeMark()
-  const instruction = OWNER.instruction('card')
-  assert.equal((await reopen(tb, await bodyOf(tb, id, { instruction }))).status, ROUTE.status.ok)
-  assert.deepEqual(await reopenWakes(tb, id, mark), [], 'no wake while the card is open')
-  await tb.call('coreCards', { cards: [] })
-  const wakes = await reopenWakes(tb, id, mark)
-  assert.equal(wakes.length, 1, json(wakes.map((n) => n.text)))
-  assertReopenWake(wakes[0].text, await tb.task(id), instruction)
-})
+// Re-baselined by R6 (the user, 2026-11-30): delivery no longer depends on fishballInstance.ui.asks. Fishball idle
+// and not owner-paused: the reopen wake is issued at once, whether core offers no ui.asks (as it now does) or an
+// older core still lists an open card there.
+for (const [label, offered] of [['no ui.asks', false], ['ui.asks with an open card', true]]) {
+  row(world, 'TBO-ST-12', label, `idle, not paused, ${label}: exactly one reopen wake carrying the instruction is issued at once`, async (tb) => {
+    const id = await closedTask(tb, 'reopen card ' + offered, STATUS.dropped)
+    await tb.quiet()
+    await tb.call('coreCards', { cards: offered ? [FIXTURE.questionCard(tb.manager)] : [], offered })
+    const mark = await tb.noticeMark()
+    const instruction = OWNER.instruction('card')
+    assert.equal((await reopen(tb, await bodyOf(tb, id, { instruction }))).status, ROUTE.status.ok)
+    const wakes = await reopenWakes(tb, id, mark)
+    assert.equal(wakes.length, 1, json(wakes.map((n) => n.text)))
+    assertReopenWake(wakes[0].text, await tb.task(id), instruction)
+  })
+}
 row(world, 'TBO-ST-13', 'one wake per episode', 'the reopen wake is one wake: with no manager turn started, no second wake for the task follows (only the one naming it)', async (tb) => {
   const id = await closedTask(tb, 'reopen once', STATUS.done, { progress: FIXTURE.progress })
   await tb.quiet()
