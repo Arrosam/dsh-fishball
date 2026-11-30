@@ -1,8 +1,8 @@
 # `dsh-connector/mcp-schema`: the K1 freeze
 
 The contract of the connector's MCP surface and of the internal seams W2 builds against. Sources:
-[v3-requirements.md](<../../../../docs/planning/v3-requirements.md>) and
-[v3-design.md](<../../../../docs/planning/v3-design.md>) at `test/v3-cases` `b1295de`; spikes V3-S1
+[v3-requirements.md](<../../../../dsh-fishball/docs/planning/v3-requirements.md>) and
+[v3-design.md](<../../../../dsh-fishball/docs/planning/v3-design.md>) at `test/v3-cases` `b1295de`; spikes V3-S1
 `9499ec6`, S2 `a499141`, S3 `b4dca86`, S7 `8e92b84`, S7b `141ac3b`; K2 `d1d0b25` (`../tools`).
 The K1d gate (W4) amends it from `design/v3` `9a531192`: the token-reveal amendment (design §5.1,
 §5.9; requirements 1.27–1.32), the page id and no chain cap (R-OA-22, R-OA-23), the neutral names
@@ -58,6 +58,14 @@ tool (R-EXT-12).
   checks (design §3.2), with V2's `LIMITS` and codes (`limit-exceeded`, …).
 - **Objects are closed:** an undeclared argument (`notifyWhenFinished` included) is
   `invalid-arguments` with `isError: true` [spec: tools § Security Considerations; TQ-12].
+- **Refusals name the fields** (the user, 2026-11-30): every `invalid-arguments` of a core tool, a
+  contributed tool and `dshConnectorSessions.start` carries `message`, one shared wording
+  (`src/schema-value/arguments.js`): `<field>: required <type> (<description>)`, `<field>: expected
+  <type>`, `<field>: not a declared argument`, or a payload rule's `<field>: expected <bound>`
+  (`sessionId: expected a non-empty string`). Nested paths read `answers[0].id`, the arguments
+  object itself `arguments`; a required `attachments` adds "pass [] if none". At most 10 problems
+  and "… and N more"; at most 500 characters (K2's refusal message bound); argument values are
+  never echoed. `session_start`'s missing or empty `folder` keeps its folder advice after them.
 - **Payloads are V2's** (contract 1.2 §4; bounds `PAYLOAD_LIMITS`), timer-free, with these V3 changes: no
   `notifyWhenFinished` / `watchId` / `watchError`; `question_answer` names the `offerId` it answers,
   like `approval_answer` (S3: authority is the live offer id and the pair, design §3.4).
@@ -545,13 +553,13 @@ The user removes `question_ask` and `question_answer_own` and their exclusive ow
 `question_answer` remains for forwarded managed-session DSH questions and plan reviews; shared
 question/answer validators and generic `settlement.answers` remain. The historical dotted
 `question.ask` / `question.answerOwn` design is superseded, not a compatibility surface. This
-amendment adds no Fishball arbitrary-question facility ([DESIGN §26](<../../../../DESIGN.md#26-v3-conn-tools-and-ask-native-2026-11-18>)).
+amendment adds no Fishball arbitrary-question facility ([DESIGN §26](<../../../../dsh-fishball/DESIGN.md#26-v3-conn-tools-and-ask-native-2026-11-18>)).
 Authorization precedence is unchanged (R-OA-04/R-ID-06): removed-tool calls with pair-only tokens
 receive HTTP 403 `insufficient_scope` without effects; full-scope tokens receive unknown-tool -32602.
 
 ## MULTI-0 amendment (2026-11-18): server identity
 
-Additive only ([PLAN-MULTI](<../../../../docs/planning/v3-multi-dsh.md>) D04–D08, §4.1, §4.3, Q02); no
+Additive only ([PLAN-MULTI](<../../../../dsh-fishball/docs/planning/v3-multi-dsh.md>) D04–D08, §4.1, §4.3, Q02); no
 tool, schema, OAuth, receipt or event changes.
 
 - **`RESOURCE.identity`**: `dsh-identity`, `dsh-agent://identity`, `application/json`; listed by
@@ -585,6 +593,10 @@ is `invalid-arguments`), read DSH at call time, keep no state and send no event.
   DSH cannot read is `feature-off`, as for `session_start`.
 - `sessions_list` is unchanged: it already gives each managed session's id, title, `workspaceId`,
   `running` and `pendingInteraction`; `workspaces_list` resolves that id to a title and path.
+  `pendingInteraction` (2026-11-30) is true while the root has a forwarded approval or question
+  (plan review included) waiting in DSH, exactly the kinds DSH's row shows its warning dot for; an
+  `other` forwarded request does not count. A reader treats such a session as waiting on the owner,
+  not running, as DSH's warning beats its spinner (fishball-shared `session-running`).
 
 ## WAKE-REDUCE amendment (2026-11-21): fewer events, turn-finished carries the report
 
