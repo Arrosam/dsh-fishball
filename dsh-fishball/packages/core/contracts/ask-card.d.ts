@@ -13,7 +13,8 @@ export interface FishballQuestion {
   readonly id: string
   readonly question: string
   readonly header?: string
-  readonly options?: readonly { readonly label: string; readonly description?: string }[]
+  /** `approve: true` marks the one option that approves a high-risk permission request (src/asks/high-risk.js). */
+  readonly options?: readonly { readonly label: string; readonly description?: string; readonly approve?: true }[]
   readonly multi_select?: boolean
 }
 

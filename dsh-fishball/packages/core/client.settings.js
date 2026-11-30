@@ -130,6 +130,8 @@ window.__ModuleLoader__.load({
        */
       summary: 'summary',
       separator: '.',
+      /** DSH's form patch op that sets one path (`configForms` `mutate`). */
+      mutateSet: 'set',
       connect: Object.freeze({
         read: Object.freeze({ method: 'GET', credentials: 'same-origin', cache: 'no-store' }),
         post: Object.freeze({ method: 'POST', credentials: 'same-origin', cache: 'no-store', headers: Object.freeze({ 'content-type': 'application/json' }) }),
@@ -863,26 +865,35 @@ window.__ModuleLoader__.load({
     }
 
     /**
+     * A control's live form snapshot and its write of one nested path (DSH's form `mutate`: a dotted
+     * `set` field would be one top-level key), with the failed-save flag the control shows.
+     */
+    function useNestedWrite(form) {
+      const snapshot = React.useSyncExternalStore((listener) => form.subscribe(listener), () => form.getSnapshot())
+      const [saveFailed, setSaveFailed] = React.useState(false)
+      const write = async (path, value) => {
+        let ok = false
+        try { ok = await form.mutate([{ op: PAGE.mutateSet, path: [...path], value }]) } catch { ok = false }
+        setSaveFailed(!ok)
+      }
+      return { snapshot, saveFailed, write }
+    }
+
+    /**
      * The high-risk approval gate (the user, 2026-11-30: the switch lives in Fishball): DSH's own
      * Switch, written at once through DSH's form like the brand control. A nested path, so it is
      * written with `mutate`; absent reads on.
      */
     function HighRiskControl({ form, t }) {
-      const snapshot = React.useSyncExternalStore((listener) => form.subscribe(listener), () => form.getSnapshot())
-      const [saveFailed, setSaveFailed] = React.useState(false)
+      const { snapshot, saveFailed, write } = useNestedWrite(form)
       const { path } = SHARED.highRisk
       const stored = path.reduce((node, key) => (isObject(node) ? node[key] : undefined), snapshot.value)
       const checked = typeof stored === 'boolean' ? stored : SHARED.highRisk.default
-      const write = async (value) => {
-        let ok = false
-        try { ok = await form.mutate([{ op: 'set', path: [...path], value }]) } catch { ok = false }
-        setSaveFailed(!ok)
-      }
       return h('section', { className: PAGE.css.card, 'data-fishball-high-risk': true, 'aria-label': t('highRiskTitle') },
         h('div', { className: PAGE.css.head },
           h('h3', { className: PAGE.css.title }, t('highRiskTitle')),
           // Right-aligned in the card head, as a card's action button is.
-          h('span', { className: PAGE.css.end }, h(Switch, { checked, label: t('highRiskTitle'), disabled: !snapshot.writable, onChange: (on) => void write(on) }))),
+          h('span', { className: PAGE.css.end }, h(Switch, { checked, label: t('highRiskTitle'), disabled: !snapshot.writable, onChange: (on) => void write(path, on) }))),
         h('p', { className: PAGE.css.hint }, t('highRiskHint')),
         saveFailed ? h('p', { className: PAGE.css.error, role: 'alert' }, t('highRiskSaveFailed')) : null)
     }
@@ -896,17 +907,12 @@ window.__ModuleLoader__.load({
      */
     function WakeControl({ form, t }) {
       const W = SHARED.wake
-      const snapshot = React.useSyncExternalStore((listener) => form.subscribe(listener), () => form.getSnapshot())
+      const { snapshot, saveFailed, write: writeAt } = useNestedWrite(form)
       const [drafts, setDrafts] = React.useState({})
-      const [saveFailed, setSaveFailed] = React.useState(false)
       const baseId = React.useId()
       const stored = isObject(snapshot.value?.[W.field]) ? snapshot.value[W.field] : {}
       const disabled = !snapshot.writable
-      const write = async (path, value) => {
-        let ok = false
-        try { ok = await form.mutate([{ op: 'set', path: [W.field, ...path], value }]) } catch { ok = false }
-        setSaveFailed(!ok)
-      }
+      const write = (path, value) => writeAt([W.field, ...path], value)
       const valid = (key, number) => Number.isSafeInteger(number) && number >= W.bounds[key]
       const numberOf = (key) => {
         const value = stored[key]

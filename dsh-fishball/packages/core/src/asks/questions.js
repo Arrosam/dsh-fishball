@@ -11,6 +11,7 @@ import { codeOf } from '../events/diagnostics.js'
 import { createHandover } from '../events/handover.js'
 import { emitIsolated, subscribe } from '../link/listeners.js'
 import { renderJson } from '../tool-output.js'
+import { HIGH_RISK } from './high-risk.js'
 import { ASK_LOG, ASK_TOOL, ASK_TOOL_DEFINITION, CARD_STATE, QUESTION_CARD as Q } from './constants.js'
 import { answersOf, isRecord, isSkip, questionProblems, questionsOf, questionSchema, QUESTION_PARAMETERS, WITHDRAW_PARAMETERS, withdrawalOf } from './question-shape.js'
 
@@ -299,14 +300,14 @@ export function createQuestionCards({ table, resolveAgent, ownsSession, flush, w
   function useApproval({ cardId, questionId }, give = false) {
     return run(async () => {
       const record = table.get(cardId)
-      if (record === undefined || !ownsSession(record.sessionId)) return refusal(Q.approval.unknownCard)
+      if (record === undefined || !ownsSession(record.sessionId)) return refusal(HIGH_RISK.refusal.unknownCard)
       const used = record.usedApprovalIds ?? []
       if (give) {
         if (used.includes(questionId)) await table.put(cardId, { ...record, usedApprovalIds: used.filter((id) => id !== questionId) })
         return ok
       }
-      if (!(record.approvedIds ?? []).includes(questionId)) return refusal(Q.approval.notApproved)
-      if (used.includes(questionId)) return refusal(Q.approval.used)
+      if (!(record.approvedIds ?? []).includes(questionId)) return refusal(HIGH_RISK.refusal.notApproved)
+      if (used.includes(questionId)) return refusal(HIGH_RISK.refusal.used)
       await table.put(cardId, { ...record, usedApprovalIds: [...used, questionId] })
       return ok
     })

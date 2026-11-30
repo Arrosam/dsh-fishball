@@ -43,12 +43,14 @@ export const Config = Schema.object({
   model: Schema.object({ provider: Schema.string(), model: Schema.string(), reasoningEffort: Schema.string() }).volatile(),
   // An invalid stored value is presentation, not a reason to abort core's startup.
   [SEAM_BRAND.setting]: Schema.string().loose().volatile(),
+  // HIGH-RISK: a malformed stored value reads as the default (on, `loose`): a safety switch fails
+  // closed, and a bad value never stops core's startup.
+  [HIGH_RISK.setting[0]]: Schema.object({
+    [HIGH_RISK.setting[1]]: Schema.boolean().default(HIGH_RISK.default).loose().volatile(),
+  }),
   // WAKE: the batching of events to Fishball (events/delivery.js). One field per listed event type,
   // so a word that is no class reads as that type's own default (`loose`) and the others keep
   // theirs; the delivery list checks the values again at its own boundary (events/wake.js).
-  [HIGH_RISK.setting[0]]: Schema.object({
-    [HIGH_RISK.setting[1]]: Schema.boolean().default(HIGH_RISK.default).volatile(),
-  }),
   wake: Schema.object({
     quietWindowSeconds: wholeAtLeast(WAKE.bounds.quietWindowSeconds, WAKE.defaults.quietWindowSeconds),
     maxBatch: wholeAtLeast(WAKE.bounds.maxBatch, WAKE.defaults.maxBatch),

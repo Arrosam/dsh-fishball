@@ -29,10 +29,8 @@ export const QUESTION_CARD = Object.freeze({
   services: Object.freeze({ sessions: 'sessions', agents: 'agents' }),
   /** The option field that marks a question's approving choice (src/asks/high-risk.js). */
   approveFlag: 'approve',
-  /** `useApproval`'s refusals (high-risk.js shows each to the model). */
-  approval: Object.freeze({ unknownCard: 'user-approval-unknown', notApproved: 'user-approval-not-given', used: 'user-approval-used' }),
   description: 'Show one row per question in Fishball and return a shared cardId immediately. Do not wait or poll. Answers arrive later as ONE user message that covers every card answered in that send: '
-    + 'its envelope {cards: [{cardId, answers}]} groups the answers by cardId, each answer naming its question id; usually every open question is in it. If the user sends some first, each later message carries only the newly answered or skipped ones. An empty selection without text means skipped. To ask the user to approve a high-risk permission request, use one single-choice question whose approving option has approve: true; then cite that cardId and question id in approval_answer\'s userApproval.',
+    + 'its envelope {cards: [{cardId, answers}]} groups the answers by cardId, each answer naming its question id; usually every open question is in it. If the user sends some first, each later message carries only the newly answered or skipped ones. An empty selection without text means skipped. To ask the user to approve a high-risk permission request, use one single-choice question whose approving option has approve: true; then cite that cardId and question id as userApproval in the allow.',
   answerPrefix: 'Fishball question card answer: ',
   /** The readable lines above the envelope (questions.js replyText): "Answered: 测试 1 → 能看到". */
   answerSummary: Object.freeze({

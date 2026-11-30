@@ -2,43 +2,57 @@
  * Fishball's high-risk approval gate (the user, 2026-11-30: "This high-risk switch should be in
  * Fishball. That way the requests still come in, and inside Fishball you can ask the user for
  * approval through the question card"). The connector no longer refuses a high-risk allow; this
- * core setting (`HIGH_RISK.setting`, default on) does, for Fishball's own `approval_answer` only.
+ * core setting (`HIGH_RISK.setting`, default on) does, for Fishball's own calls only.
  *
- * On: an `approval_answer` with decision `allow` and risk `high` must carry `userApproval:
- * {cardId, questionId}` naming one of Fishball's own question cards whose answer the user gave,
- * delivered, picking the option the card marked `approve: true` (questions.js `approvedBy`). A skip,
- * free text or another option approves nothing. Each approval is used up by one allow (one card
- * answer approves one request); a refused or failed send gives it back. Off: Fishball allows on its
+ * On: an allow with risk `high` (`approval_answer`, or `prompt_answer` on a managed session's
+ * showing prompt) must carry `userApproval: {cardId, questionId}` naming one of Fishball's own
+ * question cards whose answer the user gave, delivered, picking the option the card marked
+ * `approve: true` (questions.js `approvedBy`). A skip, free text or another option approves
+ * nothing. Each approval is used up by one allow (one card answer approves one request); it is
+ * given back only when the call is known not to have been accepted (a refusal, or a failure before
+ * sending): a call that may have reached the connector keeps it spent. Off: Fishball allows on its
  * own judgment. Either way core strips `userApproval` before the call: it is Fishball's field, not
  * the connector's (its schema refuses unknown fields), and the request still reaches only Fishball.
  * Checked host side, before anything is sent, so the model cannot talk its way past it.
+ *
+ * Known limit: the risk is the one Fishball names. A call Fishball labels `low` is not gated; the
+ * persona's rubric decides that label (DESIGN, high-risk row).
  */
 import { APPROVAL, MCP } from '../../contracts/constants.js'
-import { QUESTION_CARD } from './constants.js'
+import { FACADE_TEXT } from '../bridge/index.js'
 
 export const HIGH_RISK = Object.freeze({
   /** Core's setting path (main/config.js) and its default (the user: on). */
   setting: Object.freeze(['approvals', 'highRiskNeedsUser']),
   default: true,
-  /** The extra `approval_answer` argument this gate reads and strips. */
+  /** The tools an allow goes through, and where each keeps its decision and risk. */
+  tools: Object.freeze({
+    [MCP.tools.approvalAnswer]: Object.freeze((args) => ({ decision: args?.answer?.decision, risk: args?.answer?.risk })),
+    [MCP.tools.promptAnswer]: Object.freeze((args) => ({ decision: args?.decision, risk: args?.risk })),
+  }),
+  /** The extra argument this gate reads and strips. */
   argument: 'userApproval',
-  risk: 'high',
+  /** Every refusal of the gate and of the cards' one-shot approval (questions.js `useApproval`). */
   refusal: Object.freeze({
     needed: 'user-approval-required',
     invalid: 'user-approval-invalid',
+    unknownCard: 'user-approval-unknown',
+    notApproved: 'user-approval-not-given',
+    used: 'user-approval-used',
   }),
-  /** Model-facing reasons (PROPOSED wording). */
+  /** Model-facing reasons (PROPOSED wording). The tool names are base names; the model sees each target's own. */
   text: Object.freeze({
-    needed: 'A high-risk allow needs the user\'s approval first: ask them with your own ask_user card (one single-choice question whose approving option has approve: true), then send approval_answer again with userApproval {cardId, questionId}.',
-    [QUESTION_CARD.approval.unknownCard]: 'userApproval names no question card of yours.',
-    [QUESTION_CARD.approval.notApproved]: 'The user has not approved on that question (no answer yet, skipped, or another option). Do not allow.',
-    [QUESTION_CARD.approval.used]: 'That approval was already used for another request; ask the user again.',
-    invalid: 'userApproval must be {cardId, questionId}, both strings.',
+    'user-approval-required': 'A high-risk allow needs the user\'s approval first: ask them with your own ask_user card (one single-choice question whose approving option has approve: true), then send the allow again with userApproval {cardId, questionId}.',
+    'user-approval-invalid': 'userApproval must be {cardId, questionId}, both strings.',
+    'user-approval-unknown': 'userApproval names no question card of yours.',
+    'user-approval-not-given': 'The user has not approved on that question (no answer yet, skipped, or another option). Do not allow.',
+    'user-approval-used': 'That approval was already used for another request; ask the user again.',
+    unchecked: 'The approval could not be checked; nothing was sent. Try again.',
   }),
-  /** The JSON schema of the argument, added to approval_answer's own (façade tool definition). */
+  /** The JSON schema of the argument, added to the gated tools' own (façade tool definitions). */
   schema: Object.freeze({
     type: 'object',
-    description: 'Only for allow with risk "high": the cardId and questionId of your ask_user question the user answered by picking its approve option.',
+    description: 'Only for an allow with risk "high": the cardId and questionId of your ask_user question the user answered by picking its approve option.',
     properties: Object.freeze({ cardId: Object.freeze({ type: 'string' }), questionId: Object.freeze({ type: 'string' }) }),
     required: Object.freeze(['cardId', 'questionId']),
     additionalProperties: false,
@@ -47,32 +61,34 @@ export const HIGH_RISK = Object.freeze({
 
 const refusal = (code, message) => Object.freeze({ ok: false, code, message })
 const isText = (value) => typeof value === 'string' && value !== ''
+/** Whether a call's answer proves it was not accepted: a refusal, or a failure before anything was sent (bridge TEXT). */
+const notAccepted = (result) => result?.ok !== true && result?.message !== FACADE_TEXT.maybeSent
 
 /**
  * @param {object} options
  * @param {() => boolean} options.enabled the setting, read at each call
  * @param {(ref: {cardId: string, questionId: string}, give?: boolean) => Promise<{ok: boolean, code?: string}>} options.useApproval
  *   the question cards' one-shot approval (questions.js)
- * @returns {{tool: string, schema: object, guard(args: object, send: (args: object) => Promise<object>): Promise<object>}}
+ * @returns the bridge's `guard` option
  */
 export function createHighRiskGate({ enabled, useApproval }) {
-  /** Sends `args` without the gate's own field. */
+  /** `args` without the gate's own field. */
   const withoutRef = ({ [HIGH_RISK.argument]: _ref, ...rest }) => rest
   return Object.freeze({
-    tool: MCP.tools.approvalAnswer,
+    tools: Object.freeze(Object.keys(HIGH_RISK.tools)),
     argument: HIGH_RISK.argument,
     schema: HIGH_RISK.schema,
-    async guard(args, send) {
-      const gated = enabled() && args?.answer?.decision === APPROVAL.decision.allow && args.answer.risk === HIGH_RISK.risk
-      if (!gated) return send(withoutRef(args))
+    async guard(name, args, send) {
+      const { decision, risk } = HIGH_RISK.tools[name](args)
+      if (!enabled() || decision !== APPROVAL.decision.allow || risk !== APPROVAL.risk.high) return send(withoutRef(args))
       const ref = args[HIGH_RISK.argument]
-      if (ref === undefined) return refusal(HIGH_RISK.refusal.needed, HIGH_RISK.text.needed)
-      if (!isText(ref?.cardId) || !isText(ref?.questionId)) return refusal(HIGH_RISK.refusal.invalid, HIGH_RISK.text.invalid)
+      if (ref === undefined) return refusal(HIGH_RISK.refusal.needed, HIGH_RISK.text[HIGH_RISK.refusal.needed])
+      if (!isText(ref?.cardId) || !isText(ref?.questionId)) return refusal(HIGH_RISK.refusal.invalid, HIGH_RISK.text[HIGH_RISK.refusal.invalid])
       const used = await useApproval(ref)
-      if (used.ok !== true) return refusal(used.code, HIGH_RISK.text[used.code])
+      if (used.ok !== true) return refusal(used.code, HIGH_RISK.text[used.code] ?? HIGH_RISK.text.unchecked)
       const result = await send(withoutRef(args))
-      // Not accepted (refused, or failed before sending): the approval was not spent on a decision.
-      if (result?.ok !== true) await useApproval(ref, true)
+      // Spent unless the call surely did not land: a maybe-sent call could have used it already.
+      if (notAccepted(result)) await useApproval(ref, true)
       return result
     },
   })

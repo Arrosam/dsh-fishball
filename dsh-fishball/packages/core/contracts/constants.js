@@ -382,11 +382,13 @@ export const WATCHDOG = Object.freeze({
  * connector, as for `MCP`. No `ask` (the user, 2026-11-17: "Refuse it"; X-SEC X-02) and no
  * `escalate` (the user, 2026-11-30: only Fishball asks the user, so a request is never handed to
  * them): the connector refuses both. Fishball decides every request itself, after asking the user
- * with its own card when it needs their decision. The card-only words (risk, `argumentsStatus`,
+ * with its own card when it needs their decision. The card-only words (`argumentsStatus`,
  * `unknown-session`) went with the permission cards.
  */
 export const APPROVAL = Object.freeze({
   decision: Object.freeze({ allow: 'allow', grant: 'grant', reject: 'reject' }),
+  /** The `risk` enum; core's high-risk gate reads `high` (src/asks/high-risk.js). */
+  risk: Object.freeze({ low: 'low', high: 'high' }),
 })
 
 // ------------------------------------------------------------------------- the hosted import (link.d.ts)

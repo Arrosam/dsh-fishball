@@ -170,9 +170,10 @@ export function presentEvent(event) {
  *   looked up per call (it may load later); without one an image is shown as unavailable
  * @param {{info: Function, warn: Function}} [options.logger] the background log
  * @param {object} [options.naming] the target epoch's naming (see the header); default none
- * @param {{tool: string, argument: string, schema: object, guard(args: object, send: Function): Promise<object>}} [options.guard]
- *   one core policy wrapped around one tool's call (asks/high-risk.js): it may refuse before
- *   sending, or send changed arguments; its own argument is added to that tool's schema
+ * @param {{tools: readonly string[], argument: string, schema: object, guard(name: string, args: object, send: Function): Promise<object>}} [options.guard]
+ *   one core policy wrapped around some tools' calls (asks/high-risk.js): it may refuse before
+ *   sending, or send changed arguments; its own argument is added to those tools' schemas. It is
+ *   applied inside `call`, so the model's calls and a plugin's scoped client (`bridge`) both pass it
  * @param {(name: string, args: object, result: object) => void} [options.called] told of every
  *   call that reached the connector and answered, with the tool's raw name, its arguments and the
  *   answer (the target collection refreshes its running sessions after Fishball's own calls). A
@@ -216,7 +217,12 @@ export function createBridge({ link, ctx, gate = OPEN_GATE, imagesSupported = as
    * the connector is then unknown, so the caller must check before repeating it).
    * @param {object} [exec] the DSH tool execution, present only for the model's own calls
    */
-  async function call(name, args, exec) {
+  function call(name, args, exec) {
+    return guard?.tools.includes(name) ? guard.guard(name, args, (sent) => send(name, sent, exec)) : send(name, args, exec)
+  }
+
+  /** `call` past the guard. */
+  async function send(name, args, exec) {
     let refused
     try { refused = await check(name, args, exec) } catch (error) {
       logger?.warn(LOG.checkFailed, logName(name), codeOf(error))
@@ -240,9 +246,9 @@ export function createBridge({ link, ctx, gate = OPEN_GATE, imagesSupported = as
     const definition = {
       name: modelName,
       description: describe(label, tool.description ?? TEXT.noDescription),
-      parameters: guard?.tool === name ? withArgument(tool.inputSchema, guard) : tool.inputSchema,
+      parameters: guard?.tools.includes(name) ? withArgument(tool.inputSchema, guard) : tool.inputSchema,
       output: { schema: TOOL_OUTPUT.schema, render },
-      execute: (args, exec) => (guard?.tool === name ? guard.guard(args, (sent) => call(name, sent, exec)) : call(name, args, exec)),
+      execute: (args, exec) => call(name, args, exec),
     }
     return FACADE.imageTools.includes(name) ? withImageProjection(definition) : definition
   }
