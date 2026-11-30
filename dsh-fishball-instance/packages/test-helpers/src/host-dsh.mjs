@@ -13,6 +13,7 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
+import { parseJson } from './json.mjs'
 import { runtimeOf } from './sdk.mjs'
 
 const HOST = Object.freeze({
@@ -113,8 +114,7 @@ export async function bootHost(home, { sdk, links = [], env = {}, signal, onSpaw
   if (!cookie) throw new Error('login returned no cookie (status ' + login.status + ')')
   const parse = async (res) => {
     const text = await res.text()
-    let json
-    try { json = JSON.parse(text) } catch { json = undefined }
+    const json = parseJson(text)
     return { status: res.status, contentType: res.headers.get('content-type') ?? '', json, text }
   }
   const handle = {

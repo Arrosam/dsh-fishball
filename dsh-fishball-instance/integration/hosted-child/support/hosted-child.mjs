@@ -181,8 +181,9 @@ export function childFiles(home) {
   return f
 }
 
-export const insertedIds = (ops) => ops.filter((op) => Array.isArray(op?.insert)).flatMap((op) => op.insert).map((row) => row.id)
-export const insertedRow = (ops, id) => ops.filter((op) => Array.isArray(op?.insert)).flatMap((op) => op.insert).find((row) => row.id === id)
+const insertedRows = (ops) => ops.filter((op) => Array.isArray(op?.insert)).flatMap((op) => op.insert)
+export const insertedIds = (ops) => insertedRows(ops).map((row) => row.id)
+export const insertedRow = (ops, id) => insertedRows(ops).find((row) => row.id === id)
 export const disabledIds = (ops) => ops.filter((op) => op?.disabled === true).map((op) => op.id)
 
 /** Whether a process runs (signal 0; ESRCH when it is gone). */
