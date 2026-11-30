@@ -127,6 +127,10 @@ export async function bootWorld(home, { packages = [], env = {}, extension, over
     else p.reject(Object.assign(new Error('world op failed: ' + msg.error?.message), { info: msg.error }))
   })
   const tail = () => output.slice(-WORLD.outputTail)
+  const forceExit = (timeout) => {
+    child.kill('SIGKILL')
+    return until(() => exited, timeout, WORLD_BUDGET.pollMs)
+  }
   const h = {
     home, pid: child.pid, child,
     get output() { return output },
@@ -157,14 +161,13 @@ export async function bootWorld(home, { packages = [], env = {}, extension, over
       if (exited) return
       try { await h.call(WORLD.shutdownOp, {}, WORLD_BUDGET.stopMs) } catch { /* fall through to kill */ }
       await until(() => exited, WORLD_BUDGET.stopMs, WORLD_BUDGET.pollMs)
-      if (!exited) { child.kill('SIGKILL'); await until(() => exited, WORLD_BUDGET.stopMs, WORLD_BUDGET.pollMs) }
+      if (!exited) await forceExit(WORLD_BUDGET.stopMs)
       child.stdin.destroy()
     },
     /** A crash: the process is killed without a shutdown. */
     async kill() {
       if (exited) return
-      child.kill('SIGKILL')
-      await until(() => exited, WORLD_BUDGET.killMs, WORLD_BUDGET.pollMs)
+      await forceExit(WORLD_BUDGET.killMs)
       child.stdin.destroy()
     },
   }
@@ -180,7 +183,7 @@ export async function bootWorld(home, { packages = [], env = {}, extension, over
     if (!(await h.call(WORLD.waitReadyOp, {}, WORLD_BUDGET.bootMs))) throw new Error('DSH never became ready:\n' + tail())
     return h
   } catch (error) {
-    if (!exited) { child.kill('SIGKILL'); await until(() => exited, WORLD_BUDGET.killMs, WORLD_BUDGET.pollMs) }
+    if (!exited) await forceExit(WORLD_BUDGET.killMs)
     child.stdin.destroy()
     throw error
   }

@@ -39,15 +39,17 @@ export const SESSION_RUNNING = Object.freeze({
 /** A summary is a plain object; anything else (null, an array, a scalar) is malformed and neither runs nor waits. */
 const isSummary = (value) => typeof value === 'object' && value !== null && !Array.isArray(value)
 
+const isWaiting = (summary) => summary[SESSION_RUNNING.pendingField] === true
+
 /** Whether one `sessions_list` session summary waits on the owner (see the module header). */
 export function sessionWaiting(summary) {
-  return isSummary(summary) && summary[SESSION_RUNNING.pendingField] === true
+  return isSummary(summary) && isWaiting(summary)
 }
 
 /** Whether one `sessions_list` session summary counts as running (see the module header). */
 export function sessionRunning(summary) {
-  if (!isSummary(summary) || sessionWaiting(summary)) return false
-  const subagents = summary?.[SESSION_RUNNING.subagentsField]
-  return summary?.[SESSION_RUNNING.runningField] === true
+  if (!isSummary(summary) || isWaiting(summary)) return false
+  const subagents = summary[SESSION_RUNNING.subagentsField]
+  return summary[SESSION_RUNNING.runningField] === true
     || (Number.isInteger(subagents) && subagents > SESSION_RUNNING.noSubagents)
 }

@@ -98,8 +98,9 @@ export const HARNESS = Object.freeze({
 export const readBody = (req) => new Promise((resolve) => {
   const chunks = []
   req.on('data', (c) => chunks.push(c))
-  req.on('end', () => resolve(Buffer.concat(chunks).toString('utf8')))
-  req.on('error', () => resolve(Buffer.concat(chunks).toString('utf8')))
+  const done = () => resolve(Buffer.concat(chunks).toString('utf8'))
+  req.on('end', done)
+  req.on('error', done)
 })
 export const sendJson = (res, status, body, headers = {}) => {
   res.writeHead(status, { [WEB.contentType]: WEB.json, ...headers })
@@ -180,6 +181,13 @@ export class FakePairs {
   pairOf(entryKey) { return this.#pairs.get(entryKey) }
   byPrincipal(principalKey) { return this.list().find((p) => p.principalKey === principalKey) }
 
+  #checkedName(name, principalKey) {
+    const checked = K1.checkName(name)
+    if (!checked.ok) return { ok: false, code: K1.REFUSAL.nameInvalid }
+    if (this.#heldByOther(checked.name, principalKey)) return { ok: false, code: K1.REFUSAL.nameTaken }
+    return checked
+  }
+
   #heldByOther(name, principalKey) {
     const key = K1.nameKey(name)
     return this.list().some((p) => p.principalKey !== principalKey && p.name !== null && K1.nameKey(p.name) === key)
@@ -200,10 +208,9 @@ export class FakePairs {
     let assigned = null
     let refused
     if (name !== undefined) {
-      const checked = K1.checkName(name)
-      if (!checked.ok) refused = K1.REFUSAL.nameInvalid
-      else if (this.#heldByOther(checked.name, principalKey)) refused = K1.REFUSAL.nameTaken
-      else assigned = checked.name
+      const checked = this.#checkedName(name, principalKey)
+      if (checked.ok) assigned = checked.name
+      else refused = checked.code
     }
     this.#pairs.set(entryKey, { entryKey, principalKey, id, name: assigned, pairedAt: now, lastSeenAt: null })
     const outcome = name === undefined ? {} : { nameAssigned: assigned !== null, ...(refused === undefined ? {} : { nameRefused: refused }) }
@@ -216,9 +223,8 @@ export class FakePairs {
       this.#pairs.set(pair.entryKey, { ...pair, name: null })
       return { ok: true, name: null }
     }
-    const checked = K1.checkName(name)
-    if (!checked.ok) return { ok: false, code: K1.REFUSAL.nameInvalid }
-    if (this.#heldByOther(checked.name, principalKey)) return { ok: false, code: K1.REFUSAL.nameTaken }
+    const checked = this.#checkedName(name, principalKey)
+    if (!checked.ok) return checked
     this.#pairs.set(pair.entryKey, { ...pair, name: checked.name })
     return { ok: true, name: checked.name }
   }
