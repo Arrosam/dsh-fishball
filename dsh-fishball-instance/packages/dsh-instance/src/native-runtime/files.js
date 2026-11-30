@@ -11,14 +11,13 @@ const failUnsafeDirectory = () => fail('UNSAFE_DIRECTORY', 'Attached directories
 export async function exists(file) {
   try { return await lstat(file) } catch (error) { if (error.code === 'ENOENT') return undefined; throw error }
 }
-/** A real directory (not a link to one), owned by this user and closed to everyone else. */
-function assertPrivate(info) {
-  if (!info.isDirectory() || info.isSymbolicLink() || (info.mode & RUNTIME.groupOtherMask) || info.uid !== process.getuid()) failUnsafeDirectory()
+/** A real directory owned by this user, with none of the forbidden mode bits. */
+function assertDirectoryMode(info, forbidden) {
+  if (!info.isDirectory() || info.isSymbolicLink() || (info.mode & forbidden) || info.uid !== process.getuid()) failUnsafeDirectory()
 }
-/** A real user-owned directory that neither group nor others can write to (safe to tighten to `0700`). */
-function assertTightenable(info) {
-  if (!info.isDirectory() || info.isSymbolicLink() || info.uid !== process.getuid() || (info.mode & RUNTIME.groupOtherWriteMask)) failUnsafeDirectory()
-}
+const assertPrivate = (info) => assertDirectoryMode(info, RUNTIME.groupOtherMask)
+// An existing directory can be tightened only when nobody else can write to it.
+const assertTightenable = (info) => assertDirectoryMode(info, RUNTIME.groupOtherWriteMask)
 export async function privateDirectory(directory) {
   try { await mkdir(directory, { mode: RUNTIME.privateDirectoryMode }) } catch (error) { if (error.code !== 'EEXIST') throw error }
   assertPrivate(await lstat(directory))
@@ -176,20 +175,24 @@ export function snapshotPath(paths, instanceId) {
   if (!validId(instanceId)) fail('INVALID_INSTANCE')
   return path.join(paths.profile, RUNTIME.codeSnapshotPrefix + instanceId)
 }
+/** Verify the active owner at each retirement checkpoint. */
+async function assertActiveOwner(file, record) {
+  const active = await jsonPrivate(file)
+  if (active.instanceId !== record.instanceId || active.hostId !== record.hostId) fail('OWNERSHIP_CHANGED')
+}
 export async function removeLaunch(paths, record) {
   const directory = launchPath(paths, record.instanceId)
   await privateDirectory(directory)
   const owner = await jsonPrivate(path.join(directory, RUNTIME.marker))
   if (owner.instanceId !== record.instanceId || owner.hostId !== record.hostId) fail('UNOWNED_LAUNCH')
-  const active = await jsonPrivate(path.join(paths.root, RUNTIME.active))
-  if (active.instanceId !== record.instanceId || active.hostId !== record.hostId) fail('OWNERSHIP_CHANGED')
+  const active = path.join(paths.root, RUNTIME.active)
+  await assertActiveOwner(active, record)
   // Atomic directory retirement elects one cleaner across concurrent main owners.
   // A loser cannot unlink a successor's active record after the winner starts it.
   const retired = directory + '.retired'
   await rename(directory, retired)
-  const current = await jsonPrivate(path.join(paths.root, RUNTIME.active))
-  if (current.instanceId !== record.instanceId || current.hostId !== record.hostId) fail('OWNERSHIP_CHANGED')
-  await unlink(path.join(paths.root, RUNTIME.active))
+  await assertActiveOwner(active, record)
+  await unlink(active)
   // No data/profile cleanup: only the exact dead instance's retired launch directory.
   // Instance-bound code snapshots stay in the profile; never broaden deletion into user state.
   await rm(retired, { recursive: true })
@@ -202,9 +205,9 @@ export async function removeLaunch(paths, record) {
  */
 export async function removeInterruptedLaunch(paths, record) {
   if (await exists(launchPath(paths, record.instanceId))) return removeLaunch(paths, record)
-  const active = await jsonPrivate(path.join(paths.root, RUNTIME.active))
-  if (active.instanceId !== record.instanceId || active.hostId !== record.hostId) fail('OWNERSHIP_CHANGED')
-  await unlink(path.join(paths.root, RUNTIME.active))
+  const active = path.join(paths.root, RUNTIME.active)
+  await assertActiveOwner(active, record)
+  await unlink(active)
 }
 /**
  * Delete the runtime root and everything in it (uninstall, design §0.10). The caller has already

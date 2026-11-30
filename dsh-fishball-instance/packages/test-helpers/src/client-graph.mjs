@@ -14,7 +14,8 @@
  * @returns {{ materialize(key: string): unknown }} a graph entry by id, a chunk by `<id>/<file>`.
  */
 export function moduleTable({ page, platform, graph, loadChunk }) {
-  const registered = new Map(page.registrations.map((r) => [r.chunk === undefined ? r.id : r.id + '/' + r.chunk, r]))
+  const chunkKey = (id, file) => id + '/' + file
+  const registered = new Map(page.registrations.map((r) => [r.chunk === undefined ? r.id : chunkKey(r.id, r.chunk), r]))
   const exportsOf = new Map()
   const materialize = (key) => {
     if (!exportsOf.has(key)) exportsOf.set(key, registered.get(key).factory(requireFor(key.split('/')[0])))
@@ -30,10 +31,10 @@ export function moduleTable({ page, platform, graph, loadChunk }) {
     require.async = async (spec) => {
       if (!spec.startsWith('./')) return require(spec)
       const file = spec.slice(2)
-      const key = ownerId + '/' + file
+      const key = chunkKey(ownerId, file)
       if (!registered.has(key)) {
         await loadChunk(ownerId, file, graph.find((entry) => entry.id === ownerId))
-        for (const r of page.registrations) if (r.chunk !== undefined) registered.set(r.id + '/' + r.chunk, r)
+        for (const r of page.registrations) if (r.chunk !== undefined) registered.set(chunkKey(r.id, r.chunk), r)
       }
       return materialize(key)
     }

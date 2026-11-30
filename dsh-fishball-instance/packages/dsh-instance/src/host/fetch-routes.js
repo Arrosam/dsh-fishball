@@ -20,11 +20,17 @@ export const JSON_ROUTE = Object.freeze({
 export const isJsonRecord = (value) => typeof value === 'object' && value !== null && !Array.isArray(value)
 export const jsonResponse = (status, value, headers = JSON_ROUTE.headers) => new Response(JSON.stringify(value), { status, headers })
 
-/** Reads a bounded JSON object body, or returns `undefined` if unreadable, oversized or non-object. */
-export async function readJsonObjectBody(request, maxBytes = JSON_ROUTE.maxBodyBytes) {
+/** Returns the body text unless reading fails or its UTF-8 size exceeds the bound. */
+export async function readBoundedBody(request, maxBytes) {
   let text
   try { text = await request.text() } catch { return undefined }
-  if (Buffer.byteLength(text) > maxBytes) return undefined
+  return Buffer.byteLength(text) > maxBytes ? undefined : text
+}
+
+/** Reads a bounded JSON object body, or returns `undefined` if unreadable, oversized or non-object. */
+export async function readJsonObjectBody(request, maxBytes = JSON_ROUTE.maxBodyBytes) {
+  const text = await readBoundedBody(request, maxBytes)
+  if (text === undefined) return undefined
   try { const value = JSON.parse(text); return isJsonRecord(value) ? value : undefined } catch { return undefined }
 }
 
