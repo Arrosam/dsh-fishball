@@ -2,7 +2,7 @@
 
 Ported from `test/v3/fishball-amenities/packages` (2026-11-22, the test restructure). The requirement (the user's
 decision, 2026-11-21) is quoted in [constants.mjs](<constants.mjs>): every amenity is its own package and DSH
-bundle at 1.0.0-alpha.1, the umbrella pulls them in and inserts their rows in its own patch, only a package with
+bundle at 1.1.0-alpha.1, the umbrella pulls them in and inserts their rows in its own patch, only a package with
 browser code carries `dsh.client`, a member installed alone uses its own patch.
 
 **Techniques.** EP per package (AM-EP-01…06, 08, 09), DT for `dsh.client` × browser code (AM-DT-01) and the
@@ -27,7 +27,7 @@ the repository's root manifest, not a package: an integration row.
 | id | rows |
 |---|---|
 | AM-EP-01 | each package: own manifest and name; a patch inserting rows; DSH's inspection accepts it as bundle name@version |
-| AM-BVA-01 | each package's version is exactly 1.0.0-alpha.1 |
+| AM-BVA-01 | each package's version is exactly 1.1.0-alpha.1 |
 | AM-DT-01 | dsh.client (web), exports ./client and a shipped client.js exactly on the umbrella and fishball-taskboard (of the packages checked here; the consultant, which also ships client.js, is not in `MEMBERS`) |
 | AM-EP-02 | a member's own patch inserts only its own row, named by its package |
 | AM-EP-03 | the umbrella's patch: its row and every member's, no path row, no duplicate id |

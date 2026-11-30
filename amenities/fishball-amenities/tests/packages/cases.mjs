@@ -8,7 +8,7 @@
  * Techniques: Equivalence Partitioning per package (AM-EP; the partitions are the two members and the
  * umbrella; the consultant has its own AM-COLLECTION rows), a Decision Table for dsh.client (AM-DT-01: browser code yes/no x dsh.client present) and for
  * the umbrella's rows against each member's own (AM-DT-02), Boundary Values on the pinned version
- * (AM-BVA-01: exactly 1.0.0-alpha.1, not a range) and static rows (AM-SC: no import leaves a member's
+ * (AM-BVA-01: exactly 1.1.0-alpha.1, not a range) and static rows (AM-SC: no import leaves a member's
  * root, no member imports another, each member takes the follower from fishball-shared) and the
  * patch-entry partition of DSH's native Goal rows (AM-EP-09: none in any member's or the umbrella's patch).
  *

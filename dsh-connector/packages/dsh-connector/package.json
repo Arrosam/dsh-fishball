@@ -1,8 +1,8 @@
 {
   "name": "dsh-agent-connector",
   "//name": "The npm name is dsh-agent-connector (the user, 2026-11-17: dsh-connector is taken on npm by an unrelated package). Only the package name changed: the folder stays packages/dsh-connector, and the row id dsh-connector, its settings namespace and every /api/agent/* and /api/dsh-connector/* path are code constants and stay as they are. The profile row's `name` is the package specifier DSH loads, so cordis.patch.yml names the new package.",
-  "//version": "dsh-agent-connector 1.0.0-alpha.2 fixes the Plugins settings page and separates adapter/watchdog back to dsh-connector-amenities (the other V3 packages remain at 1.0.0-alpha.1).",
-  "version": "1.0.0-alpha.2",
+  "//version": "1.1.0-alpha.1 is the first unified release: every published package of the monorepo carries this version and pins its internal dependencies to it.",
+  "version": "1.1.0-alpha.1",
   "description": "Exposes this DeepSeek Harness to the agents that manage its sessions, over MCP with OAuth: sessions, permission requests, questions, plan reviews, prompts and grants route session → its managing agent → the user.",
   "icon": "./assets/connector-icon.svg",
   "license": "MIT",
@@ -53,7 +53,7 @@
   "dependencies": {
     "@modelcontextprotocol/node": "2.1.2",
     "@modelcontextprotocol/server": "2.4.0",
-    "dsh-connector-shared": "1.0.0-alpha.1",
+    "dsh-connector-shared": "1.1.0-alpha.1",
     "hono": "^4.11.4"
   },
   "//bundleDependencies": "dsh-connector-shared (R-ARCH-08, the DSH side's library) is bundled, as in the instance, so the tarball carries it and an install fetches nothing from a registry. The connector uses its ./redact, the secret-shape scrub a contributed tool's refusal message passes (design §13.5; C-EXT, decided by Fishball 2026-11-14).",

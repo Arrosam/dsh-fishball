@@ -13,7 +13,7 @@ const require = createRequire(import.meta.url)
 export const MANIFEST_FILE = 'package.json'
 
 /** The release version every package of the split carries (the user's decision, 2026-11-21). */
-export const VERSION = '1.0.0-alpha.1'
+export const VERSION = '1.1.0-alpha.1'
 
 /**
  * The packages of the split. `browser`: the package has browser code (the lead's layout: the

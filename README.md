@@ -90,10 +90,10 @@ Fishball is a highly extensible personal agent that **stays on your machine**. Y
 
 ### 1. Install
 
-Quit DSH first. Then install from DSH's UI (**Plugins → Add plugin → `dsh-fishball-bundle@1.0.0-alpha.3`**), or from your terminal (replace `web` with your DSH profile name):
+Quit DSH first. Then install from DSH's UI (**Plugins → Add plugin → `dsh-fishball-bundle@1.1.0-alpha.1`**), or from your terminal (replace `web` with your DSH profile name):
 
 ```bash
-dsh plugin --profile web add dsh-fishball-bundle@1.0.0-alpha.3
+dsh plugin --profile web add dsh-fishball-bundle@1.1.0-alpha.1
 ```
 
 *(pnpm may print missing-peer warnings for `@deepseek-ai/*` packages. DSH provides those at runtime, so the warnings are expected.)*
@@ -140,9 +140,9 @@ Run Fishball in its own DSH and point it at one or more DSH instances you want i
 **1. On each managed DSH:** quit it, then install the connector:
 
 ```bash
-dsh plugin --profile web add dsh-agent-connector@1.0.0-alpha.3
+dsh plugin --profile web add dsh-agent-connector@1.1.0-alpha.1
 # Optional: adapter + watchdog
-dsh plugin --profile web add dsh-connector-amenities@1.0.0-alpha.1
+dsh plugin --profile web add dsh-connector-amenities@1.1.0-alpha.1
 ```
 
 Start it, open **Plugins → Fishball connector**, enter a label under **Tokens** and click **New token**. Copy the `dsht_...` token now, because it is shown only once.
@@ -150,12 +150,11 @@ Start it, open **Plugins → Fishball connector**, enter a label under **Tokens*
 **2. On the Fishball DSH:** quit it, then install Fishball:
 
 ```bash
-dsh plugin --profile fishball add fishball-core@1.0.0-alpha.1
-# Optional: heartbeat and task board
-dsh plugin --profile fishball add fishball-amenities@1.0.0-alpha.1
+dsh plugin --profile fishball add fishball-core@1.1.0-alpha.1
+# Optional: heartbeat, task board and consultant
+dsh plugin --profile fishball add fishball-amenities@1.1.0-alpha.1
 ```
 
-*(The published `fishball-amenities@1.0.0-alpha.1` holds the heartbeat, an earlier task board and the old work board, which has since been removed. The consultant and the Fishball-only task board arrive with the next release.)*
 
 **3. Link them:** open **Plugins → fishball-core** on the Fishball DSH:
 
@@ -252,7 +251,7 @@ Any MCP-compatible agent can manage sessions on a DSH running `dsh-agent-connect
 
 ## Status
 
-Fishball is in **alpha**. Expect changes between releases. The published alpha packages predate `fishball-consultant` and the Fishball-only task board; both arrive with the next release. Please report problems on [GitHub](https://github.com/Arrosam/dsh-fishball).
+Fishball is in **alpha**. Expect changes between releases. Please report problems on [GitHub](https://github.com/Arrosam/dsh-fishball).
 
 ## Repository
 

@@ -22,7 +22,7 @@ split out on 2026-11-20 (6b7c53bf) and are now in the [connector](../dsh-connect
 and §27 record decisions Fishball relies on. Keep the components independently packaged and the
 Fishball-to-connector boundary on public MCP.
 
-**Current release.** 1.0.0-alpha.1. The board ships again inside the fishball-amenities umbrella with
+**Current release.** 1.1.0-alpha.1. The board ships again inside the fishball-amenities umbrella with
 fishball-heartbeat, fishball-taskboard (§33) and fishball-consultant; fishball-core and fishball-ui name none of them, and the
 hosted child places only fishball-core.
 

@@ -1,6 +1,6 @@
 {
   "name": "dsh-connector-amenities",
-  "version": "1.0.0-alpha.1",
+  "version": "1.1.0-alpha.1",
   "description": "Installs the optional DSH Connector amenities together: dsh-connector-adapter and dsh-connector-watchdog, each its own package.",
   "icon": "./assets/connector-amenities-icon.svg",
   "license": "MIT",
@@ -36,9 +36,9 @@
   },
   "dependencies": {
     "@modelcontextprotocol/client": "2.4.0",
-    "dsh-connector-adapter": "1.0.0-alpha.1",
-    "dsh-connector-watchdog": "1.0.0-alpha.1",
-    "dsh-connector-shared": "1.0.0-alpha.1"
+    "dsh-connector-adapter": "1.1.0-alpha.1",
+    "dsh-connector-watchdog": "1.1.0-alpha.1",
+    "dsh-connector-shared": "1.1.0-alpha.1"
   },
   "peerDependencies": {
     "@deepseek-ai/dsh-client-locale": "*",

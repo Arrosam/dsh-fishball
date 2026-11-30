@@ -2,7 +2,7 @@
 
 An umbrella that installs the optional Fishball amenities together. Each amenity is its own package and
 DSH bundle, installable on its own; this package depends on them and carries their settings pages.
-Version `1.0.0-alpha.1`, DSH `>=0.2.2-rc.3 <0.2.3-0`.
+Version `1.1.0-alpha.1`, DSH `>=0.2.2-rc.3 <0.2.3-0`.
 
 ## What it does
 

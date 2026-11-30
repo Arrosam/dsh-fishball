@@ -3,7 +3,7 @@
   "scripts": {
     "test": "node ../../dsh-fishball/scripts/test.mjs fishball-taskboard"
   },
-  "version": "1.0.0-alpha.1",
+  "version": "1.1.0-alpha.1",
   "description": "Fishball's own task board: it attaches managed sessions to tasks, enforces task statuses in host code, wakes Fishball per task when no attached session runs (with optional routines), and records returning sessions' progress with an owner-picked model. Needs fishball-core in the same DSH.",
   "icon": "./assets/fishball-taskboard-icon.svg",
   "license": "MIT",
@@ -37,7 +37,7 @@
   },
   "//dependencies": "fishball-shared carries instance-follower, the one binding to fishballInstance that every Fishball amenity uses; it is bundled so the tarball installs with no registry fetch for it.",
   "dependencies": {
-    "fishball-shared": "1.0.0-alpha.1"
+    "fishball-shared": "1.1.0-alpha.1"
   },
   "bundleDependencies": [
     "fishball-shared"

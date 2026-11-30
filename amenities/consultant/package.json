@@ -1,6 +1,6 @@
 {
   "name": "fishball-consultant",
-  "version": "1.0.0-alpha.1",
+  "version": "1.1.0-alpha.1",
   "description": "Advisory-only second opinions for Fishball, from a tool-less consultant subagent of Fishball's own session.",
   "icon": "./assets/fishball-consultant-icon.svg",
   "license": "MIT",
@@ -34,7 +34,7 @@
     "dsh": ">=0.2.2-rc.3 <0.2.3-0"
   },
   "dependencies": {
-    "fishball-shared": "1.0.0-alpha.1"
+    "fishball-shared": "1.1.0-alpha.1"
   },
   "bundleDependencies": [
     "fishball-shared"

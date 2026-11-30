@@ -2,7 +2,7 @@
  * Oracle values of the amenities-split rows (AM-*), taken only from the requirement the lead relayed
  * (the user's decision, 2026-11-21):
  * "Every fishball-amenities component is its own independent package with its own package.json, name
- * and version (1.0.0-alpha.1), installable on its own. fishball-amenities becomes a thin umbrella that
+ * and version (1.1.0-alpha.1), installable on its own. fishball-amenities becomes a thin umbrella that
  * pulls them in so they install together. Only a package with browser code carries dsh.client, so that
  * no package resolves from multiple loader sources. DSH activates only packages that are DIRECT profile
  * dependencies as bundles, so the umbrella's own cordis.patch.yml inserts its members' rows (the way

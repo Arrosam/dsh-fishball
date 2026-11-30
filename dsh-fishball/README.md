@@ -21,22 +21,18 @@ force ([DESIGN.md](DESIGN.md)) and [testing](<docs/testing/README.md>). The orig
 
 ## Status
 
-Release **1.0.0-alpha.1** (V3). The Fishball tarballs carry this version. This is a fresh install: it
+Release **1.1.0-alpha.1** (V3). The Fishball tarballs carry this version. This is a fresh install: it
 reads, migrates and accepts nothing from an earlier Fishball release. The older "dsh-fishball (df)"
 preview is archived at tag `archive/df-preview-2026-10-23`.
 
 `npm run pack:v3` from the monorepo root builds the six release tarballs (`fishball-shared`,
 `fishball-core`, `fishball-heartbeat`, `fishball-taskboard`, `fishball-consultant`,
 `fishball-amenities`)
-into `dsh-fishball/.runtime/release/1.0.0-alpha.1/`, with `SHA256SUMS`, an offline pnpm store, `INSTALL.md`
+into `dsh-fishball/.runtime/release/1.1.0-alpha.1/`, with `SHA256SUMS`, an offline pnpm store, `INSTALL.md`
 (install and uninstall, from npm or offline) and `PUBLISH.md` (the publish commands). When published,
 packages go to npm under the `alpha` tag by the maintainer only. The connector's npm name is
 **`dsh-agent-connector`** (`dsh-connector` is taken on npm); its folder, plugin row id and settings
 stay `dsh-connector`.
-
-The published `fishball-amenities@1.0.0-alpha.1` predates the checkout: it holds the heartbeat, an
-earlier task board and the old work board (`fishball-board`, removed from the repository on
-2026-11-30). `fishball-consultant` and the Fishball-only task board arrive with the next release.
 
 ## Packages
 
@@ -98,8 +94,8 @@ This is the usual set-up. The commands use the profile `web`; use your own profi
    - **Option B — From GitHub source (pack & install offline when needed):**
 
      Use a checkout of this monorepo and run the following from its root (pack Fishball before
-     `dsh-fishball-instance` so `dsh-instance` automatically embeds `fishball-core-1.0.0-alpha.1.tgz`
-     and `fishball-amenities-1.0.0-alpha.1.tgz` into `bundled/`):
+     `dsh-fishball-instance` so `dsh-instance` automatically embeds `fishball-core-1.1.0-alpha.1.tgz`
+     and `fishball-amenities-1.1.0-alpha.1.tgz` into `bundled/`):
 
      ```bash
      npm run pack:v3
@@ -113,13 +109,13 @@ This is the usual set-up. The commands use the profile `web`; use your own profi
      version. Use these source installs instead of the bundle, never beside it:
 
      ```bash
-     (cd dsh-connector/.runtime/release/1.0.0-alpha.2 &&
+     (cd dsh-connector/.runtime/release/1.1.0-alpha.1 &&
        DSH_CONNECTOR_STORE="$(node "$PWD/offline-store.mjs" "$PWD/pnpm-store" "$(dsh plugin --profile web root --silent)" "$(dsh plugin --profile web store path --silent)")" &&
-       dsh plugin --profile web add "$PWD/dsh-agent-connector-1.0.0-alpha.2.tgz" --offline --store-dir="$DSH_CONNECTOR_STORE" --cache-dir="$PWD/pnpm-cache" --registry=https://registry.npmjs.org)
+       dsh plugin --profile web add "$PWD/dsh-agent-connector-1.1.0-alpha.1.tgz" --offline --store-dir="$DSH_CONNECTOR_STORE" --cache-dir="$PWD/pnpm-cache" --registry=https://registry.npmjs.org)
 
-     (cd dsh-fishball-instance/.runtime/release/1.0.0-alpha.1 &&
+     (cd dsh-fishball-instance/.runtime/release/1.1.0-alpha.1 &&
        FISHBALL_INSTANCE_STORE="$(node "$PWD/offline-store.mjs" "$PWD/pnpm-store" "$(dsh plugin --profile web root --silent)" "$(dsh plugin --profile web store path --silent)")" &&
-       dsh plugin --profile web add "$PWD/dsh-instance-1.0.0-alpha.1.tgz" --offline --store-dir="$FISHBALL_INSTANCE_STORE" --cache-dir="$PWD/pnpm-cache" --registry=https://registry.npmjs.org)
+       dsh plugin --profile web add "$PWD/dsh-instance-1.1.0-alpha.1.tgz" --offline --store-dir="$FISHBALL_INSTANCE_STORE" --cache-dir="$PWD/pnpm-cache" --registry=https://registry.npmjs.org)
      ```
 
 3. **Start DSH.** The instance starts Fishball once DSH is ready. On its first start it creates the
@@ -139,21 +135,21 @@ Use a separate DSH (on this machine or another one) as Fishball, and link it to 
 to manage:
 
 1. In the **managed DSH**, install `dsh-agent-connector` (from `dsh-connector`'s release folder as
-   shown above, or `dsh plugin --profile web add dsh-agent-connector@1.0.0-alpha.3`).
+   shown above, or `dsh plugin --profile web add dsh-agent-connector@1.1.0-alpha.1`).
 2. In the **Fishball DSH**, install `fishball-core` (which already includes `fishball-ui`):
 
    - **From source release folder** (`npm run pack:v3` at the monorepo root):
 
      ```bash
-     (cd dsh-fishball/.runtime/release/1.0.0-alpha.1 &&
+     (cd dsh-fishball/.runtime/release/1.1.0-alpha.1 &&
        FISHBALL_STORE="$(node "$PWD/offline-store.mjs" "$PWD/pnpm-store" "$(dsh plugin --profile web root --silent)" "$(dsh plugin --profile web store path --silent)")" &&
-       dsh plugin --profile web add "$PWD/fishball-core-1.0.0-alpha.1.tgz" --offline --store-dir="$FISHBALL_STORE" --cache-dir="$PWD/pnpm-cache" --registry=https://registry.npmjs.org)
+       dsh plugin --profile web add "$PWD/fishball-core-1.1.0-alpha.1.tgz" --offline --store-dir="$FISHBALL_STORE" --cache-dir="$PWD/pnpm-cache" --registry=https://registry.npmjs.org)
      ```
 
    - **From npm (published under `alpha`):**
 
      ```bash
-     dsh plugin --profile web add fishball-core@1.0.0-alpha.1
+     dsh plugin --profile web add fishball-core@1.1.0-alpha.1
      ```
 
    As in the hosted install, remove any earlier Fishball packages first, and expect pnpm's missing-peer warning.
@@ -178,7 +174,7 @@ served over https.
 - **Manual hosted mode (`dsh-instance` + `dsh-agent-connector`):** `fishball-amenities` is installed automatically inside Fishball's child DSH; on the main DSH you may optionally add `dsh-connector-amenities` for `dsh-connector-adapter` and `dsh-connector-watchdog`.
 - **Standalone Fishball DSH (`fishball-core`):** install `fishball-amenities` (umbrella for
   `fishball-heartbeat`, `fishball-taskboard`, and `fishball-consultant`) or an individual amenity—never
-  both the umbrella and a member at the same time. See `dsh-fishball/.runtime/release/1.0.0-alpha.1/INSTALL.md`
+  both the umbrella and a member at the same time. See `dsh-fishball/.runtime/release/1.1.0-alpha.1/INSTALL.md`
   after packing for exact offline/online commands.
 - **Standalone managed DSH (`dsh-agent-connector`):** optionally install `dsh-connector-amenities` (or
   `dsh-connector-adapter` / `dsh-connector-watchdog` individually) alongside `dsh-agent-connector`.
