@@ -16,6 +16,8 @@ CHROME = '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome'
 POLL_SECONDS = 0.4
 START_SECONDS = 100
 STOP_SECONDS = 30
+NPM_RC_FILES = {'NPM_CONFIG_USERCONFIG': 'os-home/.npmrc-user',
+                'NPM_CONFIG_GLOBALCONFIG': 'os-home/.npmrc-global'}
 LOG_CODES = re.compile(r'[A-Z][A-Z_0-9]{5,60}')
 
 
@@ -46,10 +48,21 @@ def isolated(env):
         if path.resolve() != path:
             raise ValueError('Linked runtime directory refused')
         path.mkdir(parents=True, exist_ok=True)
-    return {**{k: str(env / v) for k, v in paths.items()},
+    # pnpm refuses one path loaded as both user and global config ("double-loading config"),
+    # so /dev/null for both broke `pnpm view`. Each gets its own empty file in the slot, which
+    # still keeps the real ~/.npmrc and global npmrc out of the lab. npm/pnpm run online (no
+    # NPM_CONFIG_OFFLINE) so plugin update checks reach the public registry; isolation comes from
+    # these empty config files and the per-slot caches, never from blocking the network.
+    rc_files = {}
+    for key, sub in NPM_RC_FILES.items():
+        path = env / sub
+        if path.resolve() != path:
+            raise ValueError('Linked npm config file refused')
+        path.touch(mode=0o600, exist_ok=True)
+        rc_files[key] = str(path)
+    return {**{k: str(env / v) for k, v in paths.items()}, **rc_files,
             'PATH': '/opt/homebrew/bin:/usr/bin:/bin:/usr/sbin:/sbin',
-            'NPM_CONFIG_USERCONFIG': '/dev/null', 'NPM_CONFIG_GLOBALCONFIG': '/dev/null',
-            'NPM_CONFIG_OFFLINE': 'true', 'GIT_CONFIG_NOSYSTEM': '1',
+            'GIT_CONFIG_NOSYSTEM': '1',
             'GIT_CONFIG_GLOBAL': '/dev/null', 'DO_NOT_TRACK': '1', 'LANG': 'en_US.UTF-8'}
 
 
