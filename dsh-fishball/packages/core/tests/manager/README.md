@@ -83,6 +83,21 @@ The MGR-QUESTION / MGR-QBATCH / MGR-QSUM rows expect the `{cards}` envelope (`ex
 `expectCombinedAnswer`); the MGR-QUESTION restart rows now expect the answers back as returnedAnswers after a clean
 restart (R3(c)) and the enqueue row a refused steer (R4).
 
+## Multi-choice questions (2026-12-01)
+
+From the lead's requirements R1–R4 of fix-ask-user-multiselect only (the model had called ask_user with the connector's
+camelCase `multiSelect`, which was dropped), in [question-multiselect.mjs](<question-multiselect.mjs>) (registered by
+`../manager.test.mjs`, reusing [question-validation.mjs](<question-validation.mjs>)'s helpers), MGR-QMULTI (11 cases,
+33 rows): -EP-01 the offered description names "multi_select: true" and that selected lists every ticked option; -EP-02 / -BVA-01 / -DT-01 /
+-DT-02 an own key `multiSelect` (any value, any index, also through DSH's tool batch) is refused with
+"questions[<i>].multiSelect: not a field; use multi_select", after a multi_select problem and before approve / request
+problems, nothing filed; -EP-03 other unknown fields are still accepted and dropped; -BVA-02 a 5-option multi_select card
+is listed with multi_select: true and answered with 1 / 2 / 5 labels, labels + custom, or a skip, each delivered as
+"Answered: <q> → A, B" + the envelope; -DT-03 duplicate / unknown labels and 2 labels on a single-choice question are refused.
+Already covered before this fix: multi_select must be a boolean (MGR-QVAL-EP-01), true / false accepted (MGR-QVAL-EP-02), the
+two-label summary (MGR-QSUM-DT-01), a multi-select batch answer with both labels (MGR-QUESTION, `batchAnswers`), approve on a
+multi_select question refused (HR-SHAPE-EP-01).
+
 ## Regression rows
 
 RFIX2 (the 90% create/update bound, fix 9c1a2057): `node scripts/test.mjs fishball-core --against=08c81c9f --

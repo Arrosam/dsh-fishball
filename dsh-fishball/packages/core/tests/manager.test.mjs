@@ -8,8 +8,11 @@ import './manager/ptc.mjs'
 import './manager/question-cards.mjs'
 import { registerQuestionValidationCases } from './manager/question-validation.mjs'
 import { registerPendingRequestCases } from './manager/pending-requests.mjs'
+import { registerQuestionMultiCases } from './manager/question-multiselect.mjs'
 
 registerManagerCases()
 registerQuestionValidationCases()
 // R3 (the user, 2026-11-30): the turn-end reminder of undecided managed-session requests.
 registerPendingRequestCases()
+// fix-ask-user-multiselect (the lead, 2026-12-01, R1–R4): multi-choice questions and the refused multiSelect.
+registerQuestionMultiCases()

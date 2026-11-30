@@ -2091,3 +2091,118 @@ caseTest('ASK-APPROVES-ST-01', 'choosing it is ordinary', 'picking the marked op
   await act(page, ask, APPROVES.question, UI.send)
   assert.deepEqual(page.answers(), [ownPost({ cardId: ask.cardId, answers: [{ id: APPROVES.question.id, selected: ['Approve'] }] })])
 })
+
+
+// ===================================================== multi-choice questions (the lead, 2026-12-01, R5: fix-ask-user-multiselect)
+/**
+ * Black-box rows from the requirement alone. A multi_select question draws checkboxes inside role="group"; a single-choice
+ * one (multi_select absent or false) radios inside role="radiogroup". Ticking several checkboxes then Confirm sends selected
+ * with all of them in the order they were ticked; Confirm is disabled with 0 ticked and no text, enabled with >= 1 ticked
+ * (or text), and disabled again after unticking back to 0; Skip sends selected: []. Already covered elsewhere: a radio
+ * answer replaces the previous one (ASK-QUESTIONS-ST-02), nothing pre-checked and Confirm disabled on render
+ * (ASK-PANEL-EP-03), Skip's shape on a single-choice row (ASK-PANEL-EP-01). Techniques: EP (multi_select true / false /
+ * absent), BVA (ticked 0 / 1 / 2 / 5 of 5, back to 0), ST (tick → untick → tick → Confirm), DT (ticked × text → Confirm).
+ */
+const CHOICE = Object.freeze({
+  five: { id: 'multi-five', question: 'Which checks should run before the release?', multi_select: true,
+    options: ['Lint', 'Unit tests', 'Smoke tests', 'Docs build', 'Benchmarks'].map((label) => ({ label })) },
+  single: { id: 'multi-single', question: 'Which branch gets the release?', options: [{ label: 'Preview' }, { label: 'Stable' }] },
+  singleFalse: { id: 'multi-single-false', question: 'Which mirror serves the release?', multi_select: false, options: [{ label: 'North' }, { label: 'South' }] },
+  role: Object.freeze({ multi: 'group', single: 'radiogroup' }),
+  type: Object.freeze({ multi: 'checkbox', single: 'radio' }),
+})
+const labelsOf = (q) => q.options.map(({ label }) => label)
+/** The option inputs of `q`'s open row, and the element with `role` that holds every one of them. */
+function choiceGroup(page, ask, q, role) {
+  const inputs = inRow(page, ask, q, (node) => node.tag === 'input' && labelsOf(q).includes(node.props.value))
+  assert.equal(inputs.length, q.options.length, 'one input per option: ' + q.id)
+  const groups = inRow(page, ask, q, (node) => node.props.role === role && inputs.every((input) => findAll([node], (n) => n === input).length === 1))
+  return { inputs, groups }
+}
+const confirmDisabled = (page, ask, q) => Boolean(actionOf(page, ask, q, UI.send).props.disabled)
+
+for (const [kind, q, role, type] of [
+  ['multi_select true', CHOICE.five, CHOICE.role.multi, CHOICE.type.multi],
+  ['multi_select absent', CHOICE.single, CHOICE.role.single, CHOICE.type.single],
+  ['multi_select false', CHOICE.singleFalse, CHOICE.role.single, CHOICE.type.single],
+]) {
+  caseTest('ASK-MULTI-EP-01', kind, 'a question with ' + kind + ': every option is an input of type ' + type + ' inside one element with role="' + role + '"; no ' + (type === CHOICE.type.multi ? 'radio' : 'checkbox') + ' and no role="' + (role === CHOICE.role.multi ? CHOICE.role.single : CHOICE.role.multi) + '" around them', async (t) => {
+    const page = await openPage(t)
+    const ask = card('multi-ep-' + q.id, [q])
+    await page.show([ask])
+    await openRow(page, ask, q)
+    const { inputs, groups } = choiceGroup(page, ask, q, role)
+    assert.deepEqual(inputs.map((node) => node.props.type), q.options.map(() => type), 'input types')
+    assert.ok(groups.length >= 1, 'no role="' + role + '" holds the options')
+    const other = role === CHOICE.role.multi ? CHOICE.role.single : CHOICE.role.multi
+    assert.deepEqual(choiceGroup(page, ask, q, other).groups, [], 'a role="' + other + '" holds the options')
+  })
+}
+
+caseTest('ASK-MULTI-ST-01', 'ticking order', 'a 5-option multi_select question: tick C, A, E (out of option order) then Confirm -> ONE POST whose selected is [C, A, E], the order of ticking; every ticked box stays checked', async (t) => {
+  const page = await openPage(t)
+  const ask = card('multi-order', [CHOICE.five])
+  await page.show([ask])
+  const [a, , c, , e] = labelsOf(CHOICE.five)
+  for (const label of [c, a, e]) await pick(page, ask, CHOICE.five, label)
+  assert.deepEqual(labelsOf(CHOICE.five).filter((label) => choiceOf(page, ask, CHOICE.five, label).props.checked), [a, c, e], 'several boxes stay ticked')
+  await act(page, ask, CHOICE.five, UI.send)
+  assert.deepEqual(posts(page), [postFor(ask, { id: CHOICE.five.id, selected: [c, a, e] })])
+})
+
+for (const count of [1, 2, 5]) {
+  caseTest('ASK-MULTI-BVA-01', count + ' of 5 ticked', 'a 5-option multi_select question with ' + count + ' box(es) ticked: Confirm is enabled and sends exactly those ' + count + ' labels in ticking order', async (t) => {
+    const page = await openPage(t)
+    const ask = card('multi-bva-' + count, [CHOICE.five])
+    await page.show([ask])
+    await openRow(page, ask, CHOICE.five)
+    assert.equal(confirmDisabled(page, ask, CHOICE.five), true, '0 ticked, no text: disabled')
+    const ticked = labelsOf(CHOICE.five).slice(0, count).reverse()
+    for (const label of ticked) await pick(page, ask, CHOICE.five, label)
+    assert.equal(confirmDisabled(page, ask, CHOICE.five), false, count + ' ticked: enabled')
+    await act(page, ask, CHOICE.five, UI.send)
+    assert.deepEqual(posts(page), [postFor(ask, { id: CHOICE.five.id, selected: ticked })])
+  })
+}
+
+caseTest('ASK-MULTI-ST-02', 'untick back to 0', 'multi_select: 0 ticked -> disabled; tick A -> enabled; tick B -> enabled; untick A -> enabled; untick B (0) -> disabled again and nothing sent; tick B again and Confirm sends [B]', async (t) => {
+  const page = await openPage(t)
+  const ask = card('multi-untick', [CHOICE.five])
+  await page.show([ask])
+  const [a, b] = labelsOf(CHOICE.five)
+  await openRow(page, ask, CHOICE.five)
+  const steps = [[null, true], [a, false], [b, false], [a, false], [b, true]]
+  for (const [label, disabled] of steps) {
+    if (label) await pick(page, ask, CHOICE.five, label)
+    assert.equal(confirmDisabled(page, ask, CHOICE.five), disabled, 'after toggling ' + label + ': Confirm disabled = ' + disabled)
+  }
+  assert.deepEqual(labelsOf(CHOICE.five).filter((label) => choiceOf(page, ask, CHOICE.five, label).props.checked), [], 'nothing is ticked')
+  assert.deepEqual(posts(page), [])
+  await pick(page, ask, CHOICE.five, b)
+  await act(page, ask, CHOICE.five, UI.send)
+  assert.deepEqual(posts(page), [postFor(ask, { id: CHOICE.five.id, selected: [b] })], 'an unticked label is not sent')
+})
+
+caseTest('ASK-MULTI-DT-01', 'text with 0 or 2 ticked', 'multi_select, decision table ticked × text: 0 ticked + text -> enabled, sends {selected: [], custom}; 2 ticked + text -> sends both labels and the custom text', async (t) => {
+  for (const [label, ticked] of [['0 ticked', []], ['2 ticked', labelsOf(CHOICE.five).slice(1, 3)]]) {
+    await t.test(label, async (st) => {
+      const page = await openPage(st)
+      const ask = card('multi-text-' + ticked.length, [CHOICE.five])
+      await page.show([ask])
+      for (const item of ticked) await pick(page, ask, CHOICE.five, item)
+      await typeAnswer(page, ask, CHOICE.five, FORM.text)
+      assert.equal(confirmDisabled(page, ask, CHOICE.five), false, 'text enables Confirm')
+      await act(page, ask, CHOICE.five, UI.send)
+      assert.deepEqual(posts(page), [postFor(ask, { id: CHOICE.five.id, selected: ticked, custom: FORM.text })])
+    })
+  }
+})
+
+caseTest('ASK-MULTI-EP-02', 'Skip with boxes ticked', 'a multi_select question with two boxes ticked: Skip sends {id, selected: []} with no custom', async (t) => {
+  const page = await openPage(t)
+  const ask = card('multi-skip', [CHOICE.five])
+  await page.show([ask])
+  for (const label of labelsOf(CHOICE.five).slice(0, 2)) await pick(page, ask, CHOICE.five, label)
+  await act(page, ask, CHOICE.five, UI.skip)
+  assert.deepEqual(posts(page), [postFor(ask, { id: CHOICE.five.id, selected: [] })])
+})

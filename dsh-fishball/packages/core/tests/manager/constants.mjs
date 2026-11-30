@@ -183,6 +183,34 @@ export const PERSONA_WATCHDOG = Object.freeze({
 export const PRESET = Object.freeze({ fishball: 'fishball' })
 
 /**
+ * MGR-QMULTI rows (the lead's requirements R1–R4, 2026-12-01, fix-ask-user-multiselect): the words of the ask_user
+ * description and the multiSelect problem, and fixture questions.
+ */
+export const MULTI = Object.freeze({
+  id: 'MGR-QMULTI',
+  flagWords: 'multi_select: true',
+  /** "selected lists every ticked option", found in one sentence of prose (all three meanings). */
+  everyTicked: Object.freeze([/\bselected\b/, /\b(?:every|each|all)\b/i, /\b(?:tick\w*|check\w*)\b/i]),
+  camelField: 'multiSelect',
+  camelRule: 'not a field; use multi_select',
+  /** The approve / request problems that must come after the multiSelect one (the HR rows' words). */
+  problem: Object.freeze({ oneApprove: 'at most one option may have approve: true', request: 'questions[0].request: required on a question with an approve option' }),
+  five: Object.freeze({ id: 'fbtest-checks', question: 'Which checks should run?', multi_select: true,
+    options: Object.freeze(['Lint', 'Unit tests', 'Smoke tests', 'Docs build', 'Benchmarks'].map((label) => Object.freeze({ label }))) }),
+  pick: Object.freeze({ id: 'fbtest-branch', question: 'Which branch?', options: Object.freeze([{ label: 'Preview' }, { label: 'Stable' }]) }),
+  pickFalse: Object.freeze({ id: 'fbtest-target', question: 'Which target?', multi_select: false, options: Object.freeze([{ label: 'Staging' }, { label: 'Production' }]) }),
+  unknownLabel: 'fbtest-not-an-option',
+  custom: 'and the release notes',
+  /** R4's delivered text, restated from the requirement (not imported from src) so the row checks it independently. */
+  summary: Object.freeze({
+    answered: (question, given) => 'Answered: ' + question + ' → ' + given,
+    skipped: (question) => 'Skipped: ' + question,
+    choiceSeparator: ', ',
+    envelopeLead: '\n\nFishball question card answer: ',
+  }),
+})
+
+/**
  * PRESETS-PERSONA rows (the user, 2026-11-30): the connector's new tool name, and the words of the
  * persona's preset line ("pass session_start's preset only as an id from presets_list; omit it for
  * DSH's default"). The patterns only find those meanings in prose.

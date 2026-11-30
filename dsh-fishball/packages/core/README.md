@@ -124,6 +124,9 @@ target's tools are renamed together; an old name is never reused for another tar
 
 For its own clarifications, Fishball calls
 `ask_user({questions: [{id, question, header?, options?: [{label, description?}], multi_select?}]})`.
+`multi_select: true` makes a question multi-choice: the card shows checkboxes and the answer's
+`selected` lists every ticked label. A camelCase `multiSelect` is refused with a pointer to
+`multi_select`; other unknown fields are dropped.
 The tool persists one local card for the batch and returns `{cardId}` without waiting. These
 cards are the only rows of the Waiting for you pile (core's `asks` page-stream topic). Only the
 Fishball owner can see and answer them. The bounded pile scrolls between its question rows.

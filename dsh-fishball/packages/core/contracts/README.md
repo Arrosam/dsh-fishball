@@ -242,7 +242,9 @@ same in standalone and hosted mode, and no plugin injects a section into it.
 ## Fishball’s own question cards
 
 The manager-only `ask_user({questions: [{id, question, header?, options?: [{label, description?}], multi_select?}]})`
-returns `{cardId}` after local persistence, not after an answer. Owner-only cards use the
+returns `{cardId}` after local persistence, not after an answer. `multi_select: true` allows
+several options (`selected` lists them all); a misnamed `multiSelect` is refused, other unknown
+fields are dropped. Owner-only cards use the
 `asks` page-stream topic. The wire card groups the remaining questions under the
 original ID; the UI renders each as a separate row of the Waiting for you pile. The existing
 answer route accepts one send `{cards: [{cardId, answers}]}`: for each card any non-empty set of

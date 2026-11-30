@@ -74,7 +74,8 @@ function approveProblems(path, { options, multi_select, [QUESTION_CARD.requestFi
 /**
  * Every problem of an ask_user `questions` argument, each "<path>: <rule>" in the call's own field
  * names (e.g. "questions[1].options[0].label: required, a non-empty string"): each question's
- * fields in order, then repeated ids; empty when valid. Unknown extra fields stay allowed and are dropped by questionsOf.
+ * fields in order, then repeated ids; empty when valid. Unknown extra fields stay allowed and are dropped by questionsOf,
+ * except a known misnaming (QUESTION_CARD.invalid.misnamed), refused so a multi-choice intent is not silently lost.
  */
 export function questionProblems(questions, path = QUESTION_CARD.invalid.field) {
   if (!Array.isArray(questions) || questions.length === 0) return [at(path, RULE.questions)]
@@ -87,6 +88,7 @@ export function questionProblems(questions, path = QUESTION_CARD.invalid.field) 
       ...(optional(item.header, isString) ? [] : [at(`${here}.header`, RULE.optionalText)]),
       ...(item.options === undefined ? [] : optionProblems(`${here}.options`, item.options)),
       ...(optional(item.multi_select, isBoolean) ? [] : [at(`${here}.multi_select`, RULE.flag)]),
+      ...Object.entries(QUESTION_CARD.invalid.misnamed).filter(([wrong]) => Object.hasOwn(item, wrong)).map(([wrong, right]) => at(`${here}.${wrong}`, RULE.misnamed(right))),
       ...approveProblems(here, item),
     ]
   })

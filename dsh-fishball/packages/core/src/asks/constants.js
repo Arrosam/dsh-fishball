@@ -37,7 +37,8 @@ export const QUESTION_CARD = Object.freeze({
   requestField: 'request',
   requestFields: Object.freeze({ sessionId: 'sessionId', requestId: 'requestId' }),
   description: 'Show one row per question in Fishball and return a shared cardId immediately. Do not wait or poll. Answers arrive later as ONE user message that covers every card answered in that send: '
-    + 'its envelope {cards: [{cardId, answers}]} groups the answers by cardId, each answer naming its question id; usually every open question is in it. If the user sends some first, each later message carries only the newly answered or skipped ones. An empty selection without text means skipped. To ask the user to approve a high-risk permission request, use one single-choice question with request {sessionId, requestId} (the request\'s approvalId, or a prompt\'s promptId) whose approving option has approve: true; then cite that cardId and question id as userApproval in the allow of that very request.',
+    + 'its envelope {cards: [{cardId, answers}]} groups the answers by cardId, each answer naming its question id; usually every open question is in it. If the user sends some first, each later message carries only the newly answered or skipped ones. An empty selection without text means skipped. To ask the user to approve a high-risk permission request, use one single-choice question with request {sessionId, requestId} (the request\'s approvalId, or a prompt\'s promptId) whose approving option has approve: true; then cite that cardId and question id as userApproval in the allow of that very request.'
+    + ' For a multi-choice question set multi_select: true (snake_case): the user may tick several options, and selected lists them all.',
   answerPrefix: 'Fishball question card answer: ',
   /** The readable lines above the envelope (questions.js replyText): "Answered: 测试 1 → 能看到". */
   answerSummary: Object.freeze({
@@ -63,6 +64,12 @@ export const QUESTION_CARD = Object.freeze({
     separator: '; ',
     pathSeparator: ': ',
     example: ' Example of a valid call: ',
+    /**
+     * Known misnamings of a question field → its real name. Other unknown fields are dropped, but
+     * these are refused: the connector's managed-session questions spell it `multiSelect`, the
+     * model copied that, and the card was silently filed single-choice (user-reported twice).
+     */
+    misnamed: Object.freeze({ multiSelect: 'multi_select' }),
     exampleCall: Object.freeze({ questions: [{ id: 'q1', question: 'Which colour should the button be?', header: 'Colour', options: [{ label: 'Red', description: 'Warm accent' }, { label: 'Blue' }] }] }),
     rule: Object.freeze({
       questions: 'required, a non-empty array of question objects',
@@ -75,6 +82,7 @@ export const QUESTION_CARD = Object.freeze({
       option: 'must be an object {label, description?, approve?}',
       distinctLabel: (index) => `must be distinct within the question; already used by options[${index}].label`,
       flag: 'must be true or false when given',
+      misnamed: (field) => `not a field; use ${field}`,
       oneApprove: 'at most one option may have approve: true',
       approveSingle: 'must not be true on a question with an approve option',
       request: 'must be {sessionId, requestId}, both non-empty strings',

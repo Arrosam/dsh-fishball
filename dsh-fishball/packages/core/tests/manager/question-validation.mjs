@@ -20,7 +20,7 @@ import { FORM } from 'fishball-test-helpers/manager-question-cards'
 import { answerText, call, cardIdOf, expectPending, expectUserAnswer, options, textOf, userMessages, withWorld } from './question-cards.mjs'
 
 const id = 'MGR-QVAL'
-const ERR = Object.freeze({
+export const ERR = Object.freeze({
   prefix: 'ask_user: invalid arguments.',
   separator: '; ',
   example: ' Example of a valid call: ',
@@ -39,8 +39,8 @@ const ERR = Object.freeze({
     flag: 'must be true or false when given',
   }),
 })
-const R = ERR.rule
-const problem = (path, rule) => path + ': ' + rule
+export const R = ERR.rule
+export const problem = (path, rule) => path + ': ' + rule
 const q = (n, extra = {}) => ({ id: 'q' + n, question: 'Question ' + n + '?', ...extra })
 
 /** The manager's own ask_user definition, as its scope resolves it. */
@@ -49,10 +49,10 @@ function askTool(manager) {
   assert.equal(typeof tool?.execute, 'function', 'the manager scope must resolve its own ask_user')
   return tool
 }
-const run = (manager, input) => askTool(manager).execute(input, { agent: manager, signal: AbortSignal.timeout(3_000) })
+export const run = (manager, input) => askTool(manager).execute(input, { agent: manager, signal: AbortSignal.timeout(3_000) })
 
 /** Parse a thrown validation message into its problem text and example (order-free problem check below). */
-function parseMessage(error) {
+export function parseMessage(error) {
   assert.ok(error instanceof TypeError, 'execute must throw a TypeError, got ' + (error?.constructor?.name ?? typeof error) + ': ' + error?.message)
   const message = error.message
   assert.ok(message.startsWith(ERR.prefix), 'message must start with ' + JSON.stringify(ERR.prefix) + ': ' + message)
@@ -70,7 +70,7 @@ function assertProblems(error, expected) {
   assert.equal(body.length, expected.join(ERR.separator).length, 'the message lists other or repeated problems; expected exactly ' + JSON.stringify(expected) + ' in: ' + message)
 }
 
-async function expectInvalid(manager, input, expected) {
+export async function expectInvalid(manager, input, expected) {
   let thrown
   try { await run(manager, input) } catch (error) { thrown = error }
   assert.ok(thrown, 'invalid input must throw, not file a card: ' + JSON.stringify(input))
@@ -79,7 +79,7 @@ async function expectInvalid(manager, input, expected) {
 }
 
 /** One booted manager per group; each row is a named subtest so a failure names its row. */
-const group = (row, title, rows, check, caseId = id) => caseTest(caseId, row, title, options, (t) => withWorld(t, async ({ boot }) => {
+export const group = (row, title, rows, check, caseId = id) => caseTest(caseId, row, title, options, (t) => withWorld(t, async ({ boot }) => {
   await boot(async (world) => {
     for (const [name, ...args] of rows) await t.test(name, () => check(world, ...args))
   })

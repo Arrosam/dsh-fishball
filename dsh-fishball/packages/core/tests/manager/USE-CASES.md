@@ -78,6 +78,14 @@ One scenario per SDK, two boots of one home under the repo's TEST_HOMES (os.tmpd
 | MGR-MERGED-DT-09 | DT (flush fault) | sessions.flush rejects once after the steer | 200 ok; off the pile, no returnedAnswers; admitted once |
 | MGR-MERGED-DT-10 | DT (refused re-send) | re-send of returned answers while the steer throws | 409 operation-failed; returnedAnswers unchanged; a later re-send clears them |
 | MGR-MERGED-EP-02 | EP (prose) | ask_user description and persona | one combined message, every card, grouped by cardId, question ids; never one message per cardId |
+| MGR-QMULTI-EP-01 | EP (prose, R1) | the ask_user description offered to the manager | contains "multi_select: true"; one sentence says selected lists every ticked option |
+| MGR-QMULTI-EP-02 ×10 | EP (R2: multiSelect values) | an own key multiSelect = true / false / null / "true" / 1 / {} / undefined; beside multi_select true / false; on a question without options | exactly "questions[0].multiSelect: not a field; use multi_select" in the usual framing; nothing filed, nothing sent |
+| MGR-QMULTI-BVA-01 ×3 | BVA (index) | multiSelect on the first / middle / last of three questions | the problem names that index |
+| MGR-QMULTI-DT-01 ×2 | DT (problem list) | multiSelect on two questions beside a header and a duplicate-label problem; one question with a bad multi_select, multiSelect, two approve options, no request | every problem once with "; ", example still valid JSON; in one question: multi_select problem < multiSelect < approve / request problems |
+| MGR-QMULTI-DT-02 | DT (through DSH) | the model's call with multiSelect: true via DSH's tool batch | a tool error carrying the problem; no card |
+| MGR-QMULTI-EP-03 ×4 | EP (other extra fields) | multiselect, multiple, foo, multi-select | accepted; the listed card has no such field (equals the question without it) |
+| MGR-QMULTI-BVA-02 ×6 | BVA (R3/R4) | multi_select: true, 5 options: filed; answered with 1 / 2 / 5 labels, 2 labels + custom, [] | listed with multi_select: true; accepted; "Answered: <q> → A, B[, custom]" or "Skipped: <q>", blank line, {cards} envelope with selected as sent |
+| MGR-QMULTI-DT-03 ×6 | DT (answer refusals) | multi: duplicate label, a duplicate among 3, unknown beside known, only unknown; single (absent / false): 2 labels | refused, pending, nothing sent; then a 1-label answer is accepted and delivered |
 
 ## Todo rows (owners)
 - MGR-SET-ST-03, **F-WIRE**: GET `/api/fishball/session` before any ensure on a fresh home (null or an id) is not specified.
