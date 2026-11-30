@@ -34,7 +34,7 @@ export const DSH_APP = Object.freeze({
 })
 
 /** The DSH versions a release supports (the release matrix; the first is every package's engines.dsh floor). */
-export const RELEASE_MATRIX = Object.freeze(['0.2.1-rc.5', '0.2.2-rc.1', '0.2.2-rc.3'])
+export const RELEASE_MATRIX = Object.freeze(['0.2.2-rc.3'])
 
 /** Layout of one installed DSH version. */
 export const SDK_LAYOUT = Object.freeze({

@@ -57,8 +57,8 @@ export const INSTALL_SETS = Object.freeze({
 /** The profile the documents and checks use, DSH's own Web template (dsh-app-boot PROFILE_TEMPLATES.web). */
 export const PROFILE = 'web'
 
-/** The two DSH runtimes this release supports (the user: "Must work on DSH 0.2.1-rc.5 and 0.2.2-rc.1"). */
-export const SDKS = Object.freeze(['0.2.1-rc.5', '0.2.2-rc.1'])
+/** The DSH runtimes this release supports (the user, 2026-12-01: DSH older than 0.2.2-rc.3 is no longer supported). */
+export const SDKS = Object.freeze(['0.2.2-rc.3'])
 
 /** Release folder layout (packages/integration-release pins the same names). */
 export const LAYOUT = Object.freeze({
@@ -108,7 +108,7 @@ export const JUNK = Object.freeze({
 
 /** The manifest fields REL-PACK sets in every package (REL-PACK item 1; the user's 2026-11-17 list). */
 export const MANIFEST = Object.freeze({
-  engines: Object.freeze({ node: '>=22.14', dsh: '>=0.2.1-rc.5' }),
+  engines: Object.freeze({ node: '>=22.14', dsh: '>=0.2.2-rc.3' }),
   repository: Object.freeze({ type: 'git', url: 'git+https://github.com/Arrosam/dsh-fishball.git' }),
   license: 'MIT',
   bundled: 'bundleDependencies',

@@ -25,7 +25,7 @@ export const UMBRELLA = Object.freeze({
 
 export const PAGE = Object.freeze({
   versionsDir: versionsDir,
-  sdks: Object.freeze(['0.2.1-rc.5', '0.2.2-rc.1', '0.2.2-rc.3']),
+  sdks: Object.freeze(['0.2.2-rc.3']),
   baseURI: 'http://127.0.0.1:4100/',
   lang: Object.freeze({ en: 'en', zh: 'zh' }),
   require: Object.freeze({ react: 'react', primitives: '@deepseek-ai/dsh-client-ui-primitives' }),

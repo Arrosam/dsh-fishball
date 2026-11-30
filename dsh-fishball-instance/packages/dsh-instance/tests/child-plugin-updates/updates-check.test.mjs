@@ -14,7 +14,6 @@
  * | CPU-ST-CHECK | state transitions | idle → checking → checked; coalesced repeat; serial | checking true at once, one lookup per name, one at a time, checkedAt set |
  * | CPU-BVA-WINDOW | BVA on DSH's 20-version window | 20 vs 21 newer versions, none suitable | current vs unsure |
  * | CPU-EP-REFUSE | EP over refusal | no child profile; update job running; listBundles fails; network | not-ready; busy; no rows and checkedAt null; failed network |
- * | CPU-EP-SDK | EP over SDK | 0.2.1-rc.5 (no listVersions) | available false; check/update refused updates-unavailable |
  * | CPU-EP-REGISTRY | use case | pnpm's own registry unreachable | the fallback answers and is the registry the update uses |
  */
 import assert from 'node:assert/strict'
@@ -89,7 +88,7 @@ for (const sdk of SDKS.inventory) {
     for (const bundle of list.bundles) {
       assert.ok(SOURCES.includes(bundle.source), 'source outside the contract: ' + show(bundle))
       // 0.2.1-rc.5's listBundles carries neither update nor updatable: nothing is updatable there.
-      assert.equal(bundle.updatable, ELIGIBLE.includes(bundle.name) && sdk !== SDKS.noUpdates, show(bundle))
+      assert.equal(bundle.updatable, ELIGIBLE.includes(bundle.name), show(bundle))
       assert.doesNotMatch(String(bundle.source), /[:/@#]/, 'a raw spec or path in source: ' + show(bundle))
     }
     assert.equal(byName['fbtest-s-registry-off'].enabled, false)
@@ -124,16 +123,6 @@ for (const sdk of SDKS.inventory) {
     assert.equal(list.managed.find((row) => row.name === 'fishball-core')?.icon, byName['fbtest-i-own'].icon)
   })
 }
-
-caseTest(SDKS.noUpdates, 'CPU-EP-SDK', 'no listVersions', 'an SDK without listVersions/updateBundle: updates unavailable, check and update refused, no lookup', async (t) => {
-  const w = await updateWorld(t, SDKS.noUpdates, { packages: { 'fbtest-s-registry': pkg('1.0.0') }, registry: { 'fbtest-s-registry': published({ '1.1.0': {} }) } })
-  const answer = await w.updates()
-  assert.equal(answer.ok, true, show(answer))
-  assert.equal(answer.available, false, show(answer))
-  assert.deepEqual(await w.plugins.check(), { ok: false, code: CODE.unavailable })
-  assert.deepEqual(await w.plugins.update({ names: ['fbtest-s-registry'] }), { ok: false, code: CODE.unavailable })
-  assert.deepEqual(w.listings('fbtest-s-registry'), [])
-})
 
 for (const sdk of SDKS.updates) {
   caseTest(sdk, 'CPU-ST-CHECK', 'initial', 'before any check: available, idle, checkedAt null, no rows, no job, nothing staged, no recovery; applies follows the switch', async (t) => {

@@ -19,7 +19,7 @@ All are plain ES modules with no dependencies.
 
 ## Compatibility
 
-Node 22 or later. Used by packages for DSH **0.2.1-rc.5** and **0.2.2-rc.1**.
+Node 22 or later. Used by packages for DSH **0.2.2-rc.3** and later.
 
 ## Install and uninstall
 

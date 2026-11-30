@@ -41,7 +41,7 @@ with isolated DSH homes.
   `.runtime/test-release/<run>/`. It uses the in-tree components by default (`DSH_CONNECTOR_REPO` and
   `FISHBALL_REPO` are explicit source overrides; use the connector component root and either the
   monorepo root or a legacy Fishball root, respectively), the Fishball release folder for
-  integration/release, and the installed DSH SDKs 0.2.1-rc.5 and 0.2.2-rc.1.
+  integration/release, and the installed DSH SDK 0.2.2-rc.3.
 
 Each run gets its own throwaway HOME, temp and XDG folders and never uses your `DSH_HOME`. Nothing
 is installed; the runner links the workspace packages into `node_modules/`.

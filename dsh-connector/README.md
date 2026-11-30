@@ -39,7 +39,7 @@ Behaviour that needs more than one package is in the [integration packages](<int
 
 Before a connector release only (never during development; see [Testing](../TESTING.md)), run the
 connector family’s packages and integration packages in parallel on the release matrix
-(DSH 0.2.1-rc.5, 0.2.2-rc.1, 0.2.2-rc.3). Logs go to the repository root’s `.runtime/test-release/<run>/`.
+(DSH 0.2.2-rc.3). Logs go to the repository root’s `.runtime/test-release/<run>/`.
 From the monorepo root:
 
 ```bash

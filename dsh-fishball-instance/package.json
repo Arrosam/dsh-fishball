@@ -10,7 +10,7 @@
   ],
   "engines": {
     "node": ">=22.14",
-    "dsh": ">=0.2.1-rc.5"
+    "dsh": ">=0.2.2-rc.3"
   },
   "scripts": {
     "test:release": "node scripts/test-release.mjs",

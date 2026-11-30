@@ -32,7 +32,7 @@ const LAYOUT = Object.freeze({ modules: 'node_modules', scope: '@deepseek-ai', e
  * The DSH versions a release is tested on: the versions the root README supports, and the current
  * one (added when it is not among them). Change this list with the README's "Supported DSH versions".
  */
-export const SUPPORTED = Object.freeze(['0.2.1-rc.5', '0.2.2-rc.1'])
+export const SUPPORTED = Object.freeze(['0.2.2-rc.3'])
 
 /** The launcher's version, or null when no launcher is installed. */
 export function launcherVersion() {

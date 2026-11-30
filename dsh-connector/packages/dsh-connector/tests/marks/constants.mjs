@@ -10,7 +10,7 @@ export { ATTR, BACKEND, CODES, EXPECT, FIXTURE, MARKS, MARKUP_TAGS, SLOT, TAG, T
 export { FISH, WRENCH } from 'dsh-connector-test-helpers/static/icon-set'
 
 /** The SDKs every row runs on (the suite files' names). */
-export const SDKS = Object.freeze(['0.2.1-rc.5', '0.2.2-rc.1'])
+export const SDKS = Object.freeze(['0.2.2-rc.3'])
 
 /** The page sets of the presence table (MARKS-DT-01): connector client entry C, embed-UI U, UI backend B. */
 export const PRESENCE = Object.freeze([

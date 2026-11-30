@@ -15,7 +15,7 @@ export const SUBJECT = Object.freeze({
 
 /** The installed SDKs and the DSH packages the cases mount rows on. */
 export const SDK = Object.freeze({
-  versions: Object.freeze(['0.2.1-rc.5', '0.2.2-rc.1', '0.2.2-rc.3']),
+  versions: Object.freeze(['0.2.2-rc.3']),
   versionsDir: versionsDir,
   cordis: '@deepseek-ai/cordis',
   loader: '@deepseek-ai/cordis-plugin-loader',

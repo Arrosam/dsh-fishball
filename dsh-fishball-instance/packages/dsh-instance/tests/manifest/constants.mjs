@@ -53,7 +53,7 @@ export const PACK_OUTPUT = 'bundled/'
 export const NPM_PACK = Object.freeze({ command: 'npm', args: Object.freeze(['pack', '--dry-run', '--json', '--ignore-scripts']), modules: 'node_modules/' })
 
 /** The row the instance's own patch inserts (design §0.2, D22): its package name. */
-export const INSTANCE = Object.freeze({ name: 'dsh-instance', patch: 'cordis.patch.yml', locales: Object.freeze(['en', 'zh']), engine: '>=0.2.1-rc.5' })
+export const INSTANCE = Object.freeze({ name: 'dsh-instance', patch: 'cordis.patch.yml', locales: Object.freeze(['en', 'zh']), engine: '>=0.2.2-rc.3' })
 
 /** Source files scanned for imports: the package's code, not its tests. */
 export const SCAN = Object.freeze({ extensions: Object.freeze(['.js', '.mjs', '.cjs']), skip: Object.freeze(['tests', 'node_modules']) })

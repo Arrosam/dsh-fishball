@@ -21,7 +21,7 @@ export const INSTALL_SETS = Object.freeze({
 })
 
 export const PROFILE = 'web'
-export const SDKS = Object.freeze(['0.2.1-rc.5', '0.2.2-rc.1'])
+export const SDKS = Object.freeze(['0.2.2-rc.3'])
 
 export const LAYOUT = Object.freeze({
   sums: 'SHA256SUMS',
@@ -52,7 +52,7 @@ export const JUNK = Object.freeze({
 })
 
 export const MANIFEST = Object.freeze({
-  engines: Object.freeze({ node: '>=22.14', dsh: '>=0.2.1-rc.5' }),
+  engines: Object.freeze({ node: '>=22.14', dsh: '>=0.2.2-rc.3' }),
   repository: Object.freeze({ type: 'git', url: 'git+https://github.com/Arrosam/dsh-fishball.git', directory: 'dsh-fishball-instance/packages/dsh-instance' }),
   license: 'MIT',
   bundled: 'bundleDependencies',

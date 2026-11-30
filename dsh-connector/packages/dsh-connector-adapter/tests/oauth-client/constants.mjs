@@ -17,9 +17,9 @@ import * as K1 from 'dsh-agent-connector/mcp-schema'
 
 export { K1 }
 
-/** The two SDKs every case runs on (R-OA-21 rule 11, R-COMPAT-01). */
+/** The SDKs every case runs on (R-OA-21 rule 11, R-COMPAT-01). */
 export const SDK = Object.freeze({
-  versions: Object.freeze(['0.2.1-rc.5', '0.2.2-rc.1']),
+  versions: Object.freeze(['0.2.2-rc.3']),
   versionsDir: versionsDir,
   nodeModules: 'node_modules',
   /** The MCP SDK the caller hands the library (2.2.0 on both hosts; brief "Library module"). */

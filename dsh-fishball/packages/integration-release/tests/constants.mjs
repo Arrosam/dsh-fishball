@@ -155,14 +155,14 @@ export const RELEASE = Object.freeze({
 
 /** Requirement 1: every top-level manifest in a tarball. */
 export const MANIFEST = Object.freeze({
-  enginesNode: '>=22.14', enginesDsh: '>=0.2.1-rc.5', dshEngine: 'dsh', license: 'MIT',
+  enginesNode: '>=22.14', enginesDsh: '>=0.2.2-rc.3', dshEngine: 'dsh', license: 'MIT',
   repositoryUrlPart: 'github.com/Arrosam/dsh-fishball', publishTag: 'alpha',
   zod: 'zod', zodRange: '*', zodForbiddenFields: Object.freeze(['dependencies', 'optionalDependencies', 'devDependencies']),
   peerField: 'peerDependencies', hostScope: '@deepseek-ai/', hostPeerRange: '*',
   exactInternalFields: Object.freeze(['dependencies', 'optionalDependencies']),
   dshSemverOptions: Object.freeze({ includePrerelease: true }),
-  /** BVA around `>=0.2.1-rc.5`: the prerelease just below the bound. */
-  dshBelowBound: '0.2.1-rc.4',
+  /** BVA around `>=0.2.2-rc.3`: the prerelease just below the bound. */
+  dshBelowBound: '0.2.2-rc.2',
   /** Fishball's release pin of its own MCP client (old mcp-pins.mjs; core's manifest note: pinned at 2.4.0). */
   mcpPins: Object.freeze({ [FISHBALL.core]: Object.freeze([Object.freeze({ name: '@modelcontextprotocol/client', version: '2.4.0' })]) }),
   semver: 'semver',

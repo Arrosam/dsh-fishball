@@ -4,7 +4,7 @@
 work on them, and is woken per task when no attached session is running. See
 [the contract](<../../dsh-fishball/docs/plugins/fishball-taskboard.md>) and the approved
 [task-scope proposal](<../../dsh-fishball/docs/proposals/task-scopes/README.md>).
-Version `1.0.0-alpha.1`, DSH `>=0.2.1-rc.5`; needs `fishball-core` (apiVersion 2) in the same DSH, else inert.
+Version `1.0.0-alpha.1`, DSH `>=0.2.2-rc.3`; needs `fishball-core` (apiVersion 2) in the same DSH, else inert.
 The published `1.0.0-alpha.1` predates this board; it arrives with the next release (planned `1.0.0-alpha.4`,
 [recovered releases](<../../docs/recovered-releases.md>)).
 

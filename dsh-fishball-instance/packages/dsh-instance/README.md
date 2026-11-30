@@ -28,7 +28,7 @@ these at runtime. For a source or offline install, pack Fishball (`npm run pack:
 (`npm run pack` from `dsh-connector/`) first. Then run `npm run pack` from `dsh-fishball-instance/`
 and follow the generated release’s `INSTALL.md`.
 
-The compatibility test SDKs are **0.2.1-rc.5** and **0.2.2-rc.1** (Web or DSH-X). Use Node **22.14+**
+The compatibility test SDK is **0.2.2-rc.3** (Web or DSH-X); older DSH is no longer supported. Use Node **22.14+**
 for packing and **24.9+** for DSH. After starting DSH, open Fishball from the sidebar or from
 **DSH → Plugins → Fishball instance → Open Fishball** (the plugin's shown title) and choose a model when prompted.
 
@@ -231,7 +231,7 @@ The child manager's scope isolates the main DSH's `hmr` and `pluginPackages` ser
 call the main DSH's hot reload (remove-then-reinstall, `reconcileProfile`) or republish its runtime
 resolution. Every check and update repeats that lookup first; if it ever found an HMR, updates
 would stay unavailable. Updates
-also need an SDK whose manager has `listVersions`/`updateBundle` (0.2.2-rc.1 and later).
+use the manager's `listVersions`/`updateBundle`, present in every supported DSH.
 Routes: `GET …/plugins/updates`, `POST …/plugins/check` `{}`, `POST …/plugins/update` `{names}`.
 
 Limits:
@@ -273,7 +273,7 @@ command and its refusal codes (`CHILD_RUNNING`, `CHILD_STATE_UNKNOWN`, `UNSAFE_D
 ## Testing
 
 `npm test --workspace dsh-instance` from the monorepo root (or `npm test` in this folder) runs this
-package's own tests (`tests/`). The compatibility suites run on DSH 0.2.1-rc.5 and 0.2.2-rc.1. Pass a
+package's own tests (`tests/`). The compatibility suites run on DSH 0.2.2-rc.3. Pass a
 path to run one area: `node ../../scripts/test-package.mjs . tests/placement`.
 
 | Area | What it covers |

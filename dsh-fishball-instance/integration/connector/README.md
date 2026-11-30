@@ -22,7 +22,7 @@ The instance against the **real** `dsh-agent-connector` from the in-tree connect
 
 - In-tree connector and Fishball sources, read only (`DSH_CONNECTOR_REPO` and `FISHBALL_REPO`
   can override them). A missing source registers the cases as skipped, with the reason.
-- The installed DSH SDKs (0.2.1-rc.5 and 0.2.2-rc.1; `FBTEST_DSH_VERSIONS` moves their folder).
+- The installed DSH SDKs (0.2.2-rc.3; `FBTEST_DSH_VERSIONS` moves their folder).
 - No network.
 
 ## Run

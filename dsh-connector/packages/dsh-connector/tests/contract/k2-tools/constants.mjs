@@ -19,7 +19,7 @@ export const TOOLS_MODULE = Object.freeze({
 })
 
 /** The SDKs every case runs on (R-COMPAT-01). */
-export const SDKS = Object.freeze(['0.2.1-rc.5', '0.2.2-rc.1'])
+export const SDKS = Object.freeze(['0.2.2-rc.3'])
 /** The MCP core package each SDK carries (2.2.0 on both), the oracle of the spec-defined shapes. */
 export const MCP_CORE = Object.freeze({ pkg: path.join('@modelcontextprotocol', 'core'), entry: path.join('dist', 'index.mjs') })
 

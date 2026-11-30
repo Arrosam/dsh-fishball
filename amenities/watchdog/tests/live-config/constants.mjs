@@ -38,7 +38,7 @@ export const FIELDS = Object.freeze([
 
 export const ALL_FIELDS = Object.freeze([MODEL_FIELD.name, ...FIELDS.map((f) => f.name)])
 
-export const SDK = Object.freeze({ versions: Object.freeze(['0.2.1-rc.5', '0.2.2-rc.1', '0.2.2-rc.3']), cordis: '@deepseek-ai/cordis', loader: '@deepseek-ai/cordis-plugin-loader', builtinPrefix: 'cordis:', fiberActive: 2 })
+export const SDK = Object.freeze({ versions: Object.freeze(['0.2.2-rc.3']), cordis: '@deepseek-ai/cordis', loader: '@deepseek-ai/cordis-plugin-loader', builtinPrefix: 'cordis:', fiberActive: 2 })
 
 /** Fixture data (test values). */
 export const FIXTURE = Object.freeze({
