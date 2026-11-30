@@ -264,6 +264,7 @@ This repository holds the bundle at its root and the components below. The npm p
 | [`dsh-connector/`](dsh-connector) | DSH-side connector, adapter and shared package |
 | [`dsh-fishball-instance/`](dsh-fishball-instance) | Hosted Fishball child runtime |
 | [`amenities/`](amenities) | Amenities for the parent and child profiles |
+| [`oauth-mcp-proxy/`](oauth-mcp-proxy) | Generic local OAuth MCP proxy (Keychain, tool allowlist); first profile: Gmail MCP self mode, no send |
 
 See the [workspace and release guide](docs/layout.md) and [Testing](TESTING.md) for development.
 
