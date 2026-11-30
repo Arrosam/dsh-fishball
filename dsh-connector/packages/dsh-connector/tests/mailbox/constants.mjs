@@ -115,7 +115,9 @@ export const RETIRE_FIXTURE = Object.freeze({
 })
 
 /** Harness timing only. */
-export const WAIT = Object.freeze({ testMs: 60000 })
+// A capacity row commits maxQueuedInputs (200) events before its check; under the release run's full
+// parallel load those rows took 37–63 s (EVT-BVA-02 row 2 hit the old 60 s cap), so the cap holds a margin.
+export const WAIT = Object.freeze({ testMs: 180000 })
 
 /** Owners of rows this task cannot check (v3-tasks.md W2–W4). */
 export const LATER = Object.freeze({
