@@ -17,7 +17,7 @@
  * refusal is a page result. A body over the sync body bound, or an Add body that is not
  * `{checkId: string, ids: string[]}`, is the one HTTP 400, with the same typed shape.
  */
-import { registerPostRoutes } from './fetch-routes.js'
+import { JSON_ROUTE, isJsonRecord, jsonResponse, readBoundedBody, registerPostRoutes } from './fetch-routes.js'
 
 /**
  * The owner route's transport rules (src/provider-sync-service.js re-exports them). Only the main
@@ -42,10 +42,9 @@ export const PROVIDER_SYNC_ROUTE = Object.freeze({
 /** The Add body's exact keys (§10 step 3). */
 const ADD_KEYS = Object.freeze(['checkId', 'ids'])
 
-const HTTP = Object.freeze({ ok: 200, badRequest: 400, forbidden: 403 })
-const json = (status, value) => new Response(JSON.stringify(value), { status, headers: SYNC_PAGE.headers })
+const HTTP = JSON_ROUTE.http
+const json = (status, value) => jsonResponse(status, value, SYNC_PAGE.headers)
 const refusal = (code) => ({ ok: false, error: { code } })
-const isRecord = (value) => typeof value === 'object' && value !== null && !Array.isArray(value)
 
 /**
  * The admission rule: same origin, or no Origin with a same-site fetch.
@@ -65,13 +64,6 @@ export function sameOrigin(connection, request) {
   try { return connection.requestRejection({ headers: request.headers }) === undefined } catch { return false }
 }
 
-/** The request body as text, or undefined when it cannot be read or is over the bound. */
-async function bodyOf(request) {
-  let text
-  try { text = await request.text() } catch { return undefined }
-  return Buffer.byteLength(text) > SYNC_PAGE.maxBodyBytes ? undefined : text
-}
-
 /**
  * The Add body: exactly `{checkId, ids}`, a string and an array of strings. Whether the ids
  * belong to the check is the coordinator's rule (`invalid-selection`), not this shape check.
@@ -87,7 +79,7 @@ function addPayload(text) {
  * Module-private: the main Add route is its only reader (the child has no Add route or relay op).
  */
 function addSelection(value) {
-  if (!isRecord(value) || Object.keys(value).length !== ADD_KEYS.length || !ADD_KEYS.every((key) => Object.hasOwn(value, key))) return undefined
+  if (!isJsonRecord(value) || Object.keys(value).length !== ADD_KEYS.length || !ADD_KEYS.every((key) => Object.hasOwn(value, key))) return undefined
   if (typeof value.checkId !== 'string' || !Array.isArray(value.ids) || value.ids.some((id) => typeof id !== 'string')) return undefined
   return { checkId: value.checkId, ids: [...value.ids] }
 }
@@ -99,13 +91,13 @@ function addSelection(value) {
 function handlerFor(connection, decode, call) {
   return async (request) => {
     if (!sameOrigin(connection, request)) return json(HTTP.forbidden, refusal(SYNC_PAGE.code.refused))
-    const text = await bodyOf(request)
+    const text = await readBoundedBody(request, SYNC_PAGE.maxBodyBytes)
     if (text === undefined) return json(HTTP.badRequest, refusal(SYNC_PAGE.code.large))
     const argument = decode(text)
     if (argument === undefined) return json(HTTP.badRequest, refusal(SYNC_PAGE.code.payload))
     let outcome
     try { outcome = await call(argument) } catch { outcome = refusal(SYNC_PAGE.code.refused) }
-    return json(HTTP.ok, isRecord(outcome) ? outcome : refusal(SYNC_PAGE.code.refused))
+    return json(HTTP.ok, isJsonRecord(outcome) ? outcome : refusal(SYNC_PAGE.code.refused))
   }
 }
 

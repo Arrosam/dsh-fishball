@@ -18,7 +18,7 @@
 import { requestHostname } from '../lib/request-host.js'
 import { INSTANCE_CODES, INSTANCE_STATES, LOOPBACK, REFUSAL } from '../native-runtime/constants.js'
 import { statusLaunchDetail } from './launch-detail.js'
-import { registerGetRoute, registerPostRoutes } from './fetch-routes.js'
+import { jsonResponse, readJsonObjectBody, registerGetRoute, registerPostRoutes } from './fetch-routes.js'
 
 export const INSTANCE_ROUTE = Object.freeze({
   status: '/api/dsh-instance/status',
@@ -51,18 +51,12 @@ export function publicStatus(value) {
   }
 }
 
-const json = (value, status = R.ok) => new Response(JSON.stringify(value), { status, headers: R.headers })
-
+const json = (value, status = R.ok) => jsonResponse(status, value, R.headers)
 
 /** `{lang}` with a K3 language, or undefined. */
 async function openBody(request) {
-  let text
-  try { text = await request.text() } catch { return undefined }
-  if (Buffer.byteLength(text) > R.maxBodyBytes) return undefined
-  let body
-  try { body = JSON.parse(text) } catch { return undefined }
-  const keys = body !== null && typeof body === 'object' && !Array.isArray(body) ? Object.keys(body) : []
-  return keys.length === 1 && LOOPBACK.langs.includes(body.lang) ? body.lang : undefined
+  const body = await readJsonObjectBody(request, R.maxBodyBytes)
+  return body && Object.keys(body).length === 1 && LOOPBACK.langs.includes(body.lang) ? body.lang : undefined
 }
 
 /**
