@@ -1,10 +1,16 @@
-/** Black-box coverage through DSH's permission waterfall, session log, and the manager's MCP client. */
+/**
+ * Black-box coverage through DSH's permission waterfall, session log, and the manager's MCP client.
+ * H2 (the user, 2026-11-30, final): a managed session's permission request with incomplete (truncated or
+ * unavailable) arguments is ALWAYS rejected automatically before any offer: there is no setting
+ * (requests.autoRejectIncompleteArguments is removed; a stored value, true or false, loads and changes nothing),
+ * and the session reads that it must split the work into shorter calls.
+ */
 import assert from 'node:assert/strict'
 import { row as interactionRow } from 'dsh-connector-test-helpers/connector-world/rows'
 import { ARGUMENTS_STATUS, BUDGET, FIXTURE, IX, K1, REFUSAL, RELAYED, RISK, SURFACE } from 'dsh-connector-test-helpers/connector-world/interactions-constants'
 import {
-  A, answer, argsFor, asked, assertCovered, bytes, cid, decided, eventually, free, isListed, legacyIncompleteWorld, listed,
-  managed, pending, permissionOptionOff, prefixGrant, principal, quiet, resultOf, resultsOf, session, setLimit, step,
+  A, answer, argsFor, asked, assertCovered, bytes, cid, decided, eventually, free, listed,
+  managed, pending, permissionOption, prefixGrant, principal, quiet, resultOf, resultsOf, session, setLimit, step,
   stockFor, tok, untilStock, userClicks, world,
 } from 'dsh-connector-test-helpers/connector-world/interactions'
 
@@ -16,7 +22,8 @@ const SPEC = Object.freeze({
   missingCall: Object.freeze({ nocall: true }),
   command: 'printf ',
   rejection: /incomplete|truncated|too long|not fully|unavailable/i,
-  shorter: /shorter (?:shell )?commands?/i,
+  // H2: "split the work into shorter calls" (the wording the session reads).
+  shorter: /split\b[^.]*\bshorter (?:shell )?(?:calls?|commands?)/i,
   shorterTarget: /well (?:under|below) (?:about |roughly |approximately |~\s*)?2[,.]?000\s+characters/i,
   justification: /(?:short|brief) (?:justification|reason|explanation)/i,
   rejectionLog: /auto[- ]?reject|reject.*(?:incomplete|truncated)|(?:incomplete|truncated).*reject/i,
@@ -46,7 +53,8 @@ async function listenForWakes(t, w, p) {
   return { sid, hints, before }
 }
 
-async function assertQuietRejection(t, w, text, extra) {
+/** H2: `text`'s call (with `extra` arguments) is rejected before any offer, quietly, and the session is told to split. */
+export async function assertQuietRejection(t, w, text, extra) {
   const p = await principal(t, w)
   const { sid, hints, before } = await listenForWakes(t, w, p)
   const r = drive(w, sid, text, extra)
@@ -96,38 +104,29 @@ export function registerAutoRejectIncompleteArgumentCases(sdk) {
     await assertQuietRejection(t, await world(sdk, SPEC.world), wideCommand())
   })
 
-  // Re-baselined by NO-DIRECT-TO-USER part 2 (2026-11-30): the handoff switch is removed; a stored one changes nothing.
-  row('unavailable with the removed handoff setting stored off', 'a stored requests.autoEscalatePermissions false does not turn off rejection of unavailable arguments', async (t) => {
-    const w = await permissionOptionOff(sdk, S.removedAutoEscalatePermissions)
-    await assertQuietRejection(t, w, SPEC.command + tok('unavailable'), SPEC.missingCall)
-  })
-
-  row('opt-out', 'opt-out restores manager handling and does not alter an existing offer; the offer carries no autoEscalatePermissions (removed, NO-DIRECT-TO-USER part 2)', async (t) => {
-    const w = await legacyIncompleteWorld(sdk)
-    const p = await principal(t, w)
-    const sid = await managed(w, p)
-    t.after(() => free(w, sid))
-    const r = await asked(w, p, sid, { tool: SPEC.shell, text: wideCommand() })
-    assert.equal(r.d.argumentsStatus, ARGUMENTS_STATUS.truncated)
-    assert.equal(Object.hasOwn(r.d, S.removedAutoEscalatePermissions), false)
-    for (const risk of [RISK.low, RISK.high]) {
-      const refusal = await answer(p, r, { ...A.allow(), risk })
-      assert.deepEqual([refusal.ok, refusal.code], [false, REFUSAL.argumentsIncomplete], JSON.stringify(refusal))
+  // H2 (2026-11-30): every removed request switch, stored either way, leaves incomplete arguments rejected automatically.
+  for (const field of [S.removedAutoRejectIncompleteArguments, S.removedAutoEscalatePermissions, S.removedAllowHighRisk]) {
+    for (const stored of [false, true]) {
+      row(`stored ${field} ${stored}`, `H2: a stored requests.${field} ${stored} does not turn off the automatic rejection of unavailable arguments`, async (t) => {
+        await assertQuietRejection(t, await permissionOption(sdk, field, stored), SPEC.command + tok('stored'), SPEC.missingCall)
+      })
     }
-    assert.equal(await isListed(p, r), true)
-    assert.deepEqual(await resultsOf(w, sid, r.id), [])
-    const before = await listed(p, sid)
-    const setAutoReject = async (value) => {
-      const receipt = await w.call('settingsMutate', { ops: [{ op: 'set', path: [S.requests, S.autoRejectIncompleteArguments], value }] })
-      assert.equal(receipt.ok, true, JSON.stringify(receipt))
-    }
-    // Other rows share this opted-out world and still need incomplete offers sent to the manager.
-    t.after(() => setAutoReject(false))
-    await setAutoReject(true)
-    assert.deepEqual(await listed(p, sid), before)
-    assert.deepEqual(await answer(p, r, A.reject()), ACCEPTED)
-    assert.ok((await resultOf(w, sid, r.id)).text.includes(RELAYED.rejected(FIXTURE.otherReason)))
-  })
+  }
+  // H2: replaces the removed opt-out row; the excerpt boundary (truncated just below the limit) is rejected too.
+  for (const [label, delta] of [['L − 1', -1], ['L − 8 (inside a 2-byte character run)', -8]]) {
+    row(`truncated ${label}`, `H2: arguments one byte (and eight, inside a 2-byte run) over argumentExcerptBytes are truncated, so the call is rejected before any offer, with the split guidance`, async (t) => {
+      const w = await world(sdk, SPEC.world)
+      const text = SPEC.command + tok('trunc')
+      const extra = { pad: FIXTURE.twoByte.repeat(FIXTURE.padChars) }
+      await setLimit(t, w, excerptField, bytes(JSON.stringify({ ...argsFor(SPEC.shell, text), ...extra })) + delta)
+      await assertQuietRejection(t, w, text, extra)
+    })
+  }
+  for (const [label, extra] of [['no call id', { nocall: true }], ['a call id not in the log', { fakecall: true }]]) {
+    row(`unavailable (${label})`, `H2: unavailable arguments (${label}) → rejected before any offer, with the split guidance`, async (t) => {
+      await assertQuietRejection(t, await world(sdk, SPEC.world), SPEC.command + tok('unav'), extra)
+    })
+  }
 
   row('excerpt boundary and grant', 'complete arguments at the excerpt limit remain eligible; a standing grant can cover a later truncated call', async (t) => {
     const w = await world(sdk, SPEC.world)

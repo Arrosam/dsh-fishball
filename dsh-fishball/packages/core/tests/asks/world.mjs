@@ -37,11 +37,13 @@ export async function turns() {
 }
 
 /**
- * The world of one case: the question cards over a real table, owned by `FIXTURE.managerSession`.
+ * The world of one case: the question cards over a real table, owned by `FIXTURE.managerSession`;
+ * `agent` (optional) is the live manager the store resolves for answers; `watch` (optional) is the store's
+ * `watchSession(fn)`, through which a case reports DSH's session events (an admitted reply).
  * `t.after` closes it and removes its root. `restart()` closes the store and opens a new one over
  * the same table.
  */
-export async function worldFor(t) {
+export async function worldFor(t, { agent, watch } = {}) {
   const root = await mkdtemp(path.join(await realpath(os.tmpdir()), FIXTURE.tempPrefix))
   const mod = await subject()
   let closers = []
@@ -62,8 +64,10 @@ export async function worldFor(t) {
     const opened = await mod.questions.openQuestionCards(ctx, await importDsh(DSH.storageDomain))
     closers.push(() => opened.close())
     const questions = mod.questions.createQuestionCards({
-      table: opened.table, ownsSession: (id) => id === FIXTURE.managerSession, resolveAgent: async () => undefined,
-      flush: async () => true, watchSession: () => () => {}, logger: ctx.logger(FIXTURE.loggerName),
+      // `agent`: a live manager stand-in (NOTICE-ST-05); without it an answer that needs Fishball's agent is refused.
+      table: opened.table, ownsSession: (id) => id === FIXTURE.managerSession, resolveAgent: async (id) => (id === FIXTURE.managerSession ? agent : undefined),
+      // `watch`: the case's own stand-in for DSH's session events (H3: an admitted reply), else none.
+      flush: async () => true, watchSession: watch ?? (() => () => {}), logger: ctx.logger(FIXTURE.loggerName),
     })
     closers.push(() => questions.close())
     Object.assign(world, { ctx, questions })

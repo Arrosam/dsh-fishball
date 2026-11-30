@@ -237,9 +237,8 @@ function headerRows(sdk) {
 /** Page-side: every setting row, measured (title, hint, input field, alerts, the row's content box). */
 const SETTING_ROWS = `(() => [...document.querySelectorAll('[${SETTINGS.setting}]')].map((label) => {
   const path = label.getAttribute('${SETTINGS.setting}')
-  // DSH's request settings render a switch rather than an input. Measure its layout column the same way.
-  const selector = ${JSON.stringify(SETTINGS.requestSwitchPaths)}.includes(path) ? '[role=${SETTINGS.switchRole}]' : 'input'
-  const control = label.querySelector(selector)
+  // Every setting row is a text field since the request switches were removed (NO-DIRECT part 2, H1, H2).
+  const control = label.querySelector('input')
   const row = label.parentElement
   const title = control ? [...label.children].find((c) => !c.contains(control)) : null
   // The control and its wrappers up to the first wrapper holding anything else.
@@ -326,8 +325,7 @@ function settingsRows(sdk) {
           await at(tab, width)
           const rows = await measure(tab, SETTING_ROWS)
           assert.ok(rows.length >= SETTINGS.minRows, 'setting rows: ' + rows.length)
-          for (const path of SETTINGS.requestSwitchPaths) assert.ok(rows.some((r) => r.path === path), path + ': no setting row')
-          assert.equal(rows.some((r) => r.path === SETTINGS.removedSwitchPath), false, SETTINGS.removedSwitchPath + ': a removed setting row is drawn')
+          for (const path of SETTINGS.removedSwitchPaths) assert.equal(rows.some((r) => r.path === path), false, path + ': a removed setting row is drawn')
           for (const r of rows) {
             assert.equal(r.tag, 'LABEL', r.path + ': the setting hook is not on a <label>')
             assertSettingRow(r, width)

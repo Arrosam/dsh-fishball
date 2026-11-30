@@ -10,7 +10,7 @@ import { APPROVAL_DECISION, ARGUMENTS_STATUS, DECISION_TEXT, FIXTURE, IX, NO_DIR
 import { row, withdrawn } from 'dsh-connector-test-helpers/connector-world/rows'
 import {
   A, answer, asked, call, cid, decided, free, handOver, managed, managedOf, okCall, permissionsFor, principal, quiet, refusedCall, resultOf, session,
-  setHighRisk, setLimit, step, stockFor, titleOf, tok, untilStock, userClicks, world,
+  permissionOption, setLimit, step, stockFor, titleOf, tok, untilStock, userClicks, world,
 } from 'dsh-connector-test-helpers/connector-world/interactions'
 
 const SET = RELAYED.setting
@@ -122,14 +122,19 @@ export function registerPromptCases(sdk) {
     assert.equal((await decided(w, s.text)).outcome, IX.outcome.allowed)
     assert.deepEqual(await promptsOf(p, sid), [])
   })
-  row(sdk, 'APRP-HR-02', `DT (allow + high + reason, ${SURFACE.settings.allowHighRisk} off)`, `→ ${REFUSAL.allowNeedsLowRisk}; the prompt still shows and is listed`, async (t) => {
-    const { w, p, sid, s, entry } = await heldPrompt(t, sdk)
-    await setHighRisk(t, w, false)
-    const reply = await promptAnswer(p, entry, { ...allow(), risk: RISK.high })
-    assert.deepEqual([reply.ok, reply.code], [false, REFUSAL.allowNeedsLowRisk], JSON.stringify(reply))
-    assert.equal((await promptsOf(p, sid)).length, 1)
-    assert.equal((await w.call('calls')).find((c) => c.text === s.text).outcome, null)
-    await free(w, sid)
+  // H1 (the user, 2026-11-30, final): prompt_answer has no owner switch either: a stored requests.allowHighRisk false
+  // changes nothing, and allow + high + reason is accepted.
+  row(sdk, 'APRP-HR-02', `DT (allow + high + reason, stored ${SURFACE.settings.removedAllowHighRisk} false)`, '{promptId, decision: allow, managed: true}; the prompt closes; the call runs allowed once', async (t) => {
+    const w = await permissionOption(sdk, SURFACE.settings.removedAllowHighRisk, false)
+    const p = await principal(t, w)
+    const sid = await session(w)
+    const s = await showing(w, sid)
+    await handOver(w, sid, p)
+    const [entry] = await promptsOf(p, sid)
+    assert.ok(entry, 'the showing prompt is not listed')
+    assert.deepEqual(await promptAnswer(p, entry, { ...allow(), risk: RISK.high }), { ok: true, promptId: entry.promptId, decision: APPROVAL_DECISION.allow, managed: true })
+    assert.equal((await decided(w, s.text)).outcome, IX.outcome.allowed)
+    assert.deepEqual(await promptsOf(p, sid), [])
   })
   row(sdk, 'APRP-02', 'DT (reject + reason)', '{promptId, decision: reject, managed: true}; the call is rejected and the agent sees the reason, not "the user rejected"', async (t) => {
     const { w, p, s, entry } = await heldPrompt(t, sdk)

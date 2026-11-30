@@ -33,6 +33,24 @@ target-namespaced `ask_user`; no escalation at a turn end; notices only for new 
 | ASKQ-DT-01 ×6 | DT | the service's ok / unknown-target / invalid-arguments / expired / already-settled / operation-failed → 200 / 404 / 400 / 409 / 409 / 409 |
 | NOTICE-* | EP, DT, BVA, ST | as notices.mjs's header; the permission and managed-offer rows are gone with the permission cards |
 
+## H3 and B1: high-risk approvals need the user's answer on Fishball's own card (the user, 2026-11-30 / 12-01)
+
+| Id | Technique | Rows |
+| --- | --- | --- |
+| HR-SHAPE-EP-01 | EP | approve true kept / false dropped; two approve options → "at most one option may have approve: true"; approve on multi_select → multi_select problem; approve not a boolean refused |
+| HR-BIND-EP-01 ×10 | EP | request missing → "questions[i].request: required on a question with an approve option"; a string / null / missing, empty, blank or non-string id → "must be {sessionId, requestId}, both non-empty strings"; a request without an approve option → "questions[i].options: needs exactly one option with approve: true"; extra request fields dropped |
+| HR-APPROVE-DT-01 ×6 | DT | Approve picked and admitted → approved; not admitted yet / other option / skip / custom text only / given back undelivered → user-approval-not-given |
+| HR-APPROVE-BVA-01 ×2 | BVA | only the question whose Approve was picked; unknown card → user-approval-unknown |
+| HR-GATE-EP-01 | EP | ON, per tool: no userApproval → required (message); 6 malformed shapes → invalid; unknown card → unknown; declined → not-given; nothing sent |
+| HR-GATE-ST-01 | ST | valid → sent once without userApproval, then used; connector refusal / refused or failed before sending → given back; "may have reached the connector" → kept spent |
+| HR-GATE-EP-02 | EP | the check itself fails → "The approval could not be checked; nothing was sent. Try again." |
+| HR-GATE-DT-01 | DT | ON: allow low, reject (with / without risk), grant low / high never gated (userApproval stripped); OFF: allow high sent unchecked (stripped); ON → OFF → ON live |
+| HR-GATE-EP-03 | EP | HIGH_RISK frozen, setting approvals.highRiskNeedsUser default on; gate tools exactly approval_answer, prompt_answer; argument userApproval |
+| HR-BIND-DT-01 | DT | an approval cited for another request id / another session / the other tool's request → user-approval-other-request (message), nothing sent, still usable for its own request |
+| HR-BIND-EP-02 | EP | useApproval gets {sessionId, requestId: approvalId} / {sessionId, requestId: promptId}; a give-back repeats ref and request |
+| HR-BIND-ST-01 ×2 | ST | a settled card keeps its unused approval (once); given back after a refusal → sent again, then used |
+| HR-BRIDGE-EP-01 | EP | real bridge: both façade schemas expose optional userApproval {cardId, questionId}; a plugin's scoped client is gated (nothing reaches the link) and stripped when off |
+
 Withdrawn with the permission card store (each drove `createAsks`, `ask_user({offer_id})`, handles, voiding,
 reconciliation or escalation): ASK-UC-01…08, ASK-EP-01…07, ASK-BVA-01…03, ASK-DT-01…04, ASK-ST-01…03,
 PLAT-UC-07, MULTI-ASK-EP/DT/ST/ROUTE, RFIX-F12-DT/ST, NODIRECT-EP-01…03, NODIRECT-DT-01, NODIRECT-LEGACY-*.

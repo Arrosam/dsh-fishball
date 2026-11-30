@@ -5,9 +5,10 @@
  * - the Waiting-for-you feed lists only Fishball's own question cards (kind 'question'), oldest first;
  * - GET /api/fishball/asks/events frames are `{managerSessionId, cards}` (the first at once, then one per
  *   change);
- * - POST /api/fishball/asks/answer takes `{cardId, answers}` only and passes them to the question
+ * - POST /api/fishball/asks/answer takes `{cards: [{cardId, answers}]}` (the merged send, staging 2026-11-30)
+ *   or the one-card `{cardId, answers}` (the same send with one card) and passes the cards to the question
  *   service; statuses 200 ok, 404 unknown-target, 400 invalid-arguments or an unreadable body, 409 any
- *   other refusal; a body without cardId (the removed `{handle, choice, text}`) is 400 invalid-arguments;
+ *   other refusal; a body with neither field (the removed `{handle, choice, text}`) is 400 invalid-arguments;
  * - the permission card store (src/asks/index.js, store.js) is gone.
  * Written from the requirements; the modules are driven through their exports only.
  *
@@ -157,6 +158,9 @@ export function registerAskCases() {
     ['{choice} alone', { choice: REMOVED.choices[1] }],
     ['{answers} without cardId', { answers: [] }],
     ['{cardId: 7}', { cardId: 7, answers: [] }],
+    ['{cards: []}', { cards: [] }],
+    ['{cards} not an array', { cards: 'x' }],
+    ['{cards: [{answers}]} without cardId', { cards: [{ answers: [] }] }],
     ['{}', {}],
     ['null', 'null'],
     ['an array', '[]'],
@@ -179,14 +183,33 @@ export function registerAskCases() {
     const reply = await post(r.routes, { cardId: FIXTURE.unknownCard, answers: [{ id: Q.bare.id, selected: [] }] })
     assert.deepEqual(reply, { status: ROUTE.status.notFound, json: refused(CODE.unknownTarget) })
   })
-  row(ID.ep02, 'passes cardId and answers', 'POST answer {cardId, answers, handle, choice}: the question service is called once with exactly (cardId, answers); the extra fields are not passed', async () => {
+  row(ID.ep02, 'one-card body', 'POST answer {cardId, answers, handle, choice}: the question service gets ONE send of exactly [{cardId, answers}]; the extra fields are not passed', async () => {
     const service = recordingService({ ok: true })
     const r = await routesFor(service)
     const answers = [{ id: Q.bare.id, selected: [], custom: FIXTURE.text }]
     const reply = await post(r.routes, { cardId: FIXTURE.unknownCard, answers, [REMOVED.handleField]: 'fbtest-handle', choice: REMOVED.choices[0] })
     await r.dispose()
     assert.equal(reply.status, ROUTE.status.ok)
-    assert.deepEqual(service.calls, [[FIXTURE.unknownCard, answers]])
+    assert.deepEqual(service.calls, [[[{ cardId: FIXTURE.unknownCard, answers }]]])
+  })
+  row(ID.ep02, 'merged body', 'POST answer {cards: [two cards]}: the question service gets ONE send of exactly those cards, in order', async () => {
+    const service = recordingService({ ok: true })
+    const r = await routesFor(service)
+    const cards = [{ cardId: FIXTURE.unknownCard, answers: [{ id: Q.bare.id, selected: [] }] }, { cardId: FIXTURE.otherCard, answers: [{ id: Q.headed.id, selected: ['Stable'] }] }]
+    const reply = await post(r.routes, { cards })
+    await r.dispose()
+    assert.equal(reply.status, ROUTE.status.ok)
+    assert.deepEqual(service.calls, [[cards]])
+  })
+  row(ID.uc02, 'real merged send refused without the agent', 'POST {cards: [an own card]} with no live manager agent: refused, not 200, and the card stays pending', async (t) => {
+    const w = await worldFor(t)
+    const cardId = await w.ask(Q.bare)
+    const r = await routesFor(w.questions)
+    t.after(() => r.dispose())
+    const reply = await post(r.routes, { cards: [{ cardId, answers: [{ id: Q.bare.id, selected: [], custom: FIXTURE.text }] }] })
+    assert.notEqual(reply.status, ROUTE.status.ok)
+    assert.equal(reply.json.ok, false)
+    assert.deepEqual(w.questions.list().map((c) => c.cardId), [cardId])
   })
 
   // ============================================================== ASKQ-DT-01: the service's answer → the route's status
@@ -201,7 +224,7 @@ export function registerAskCases() {
     row(ID.dt01, label, `the question service answers ${json(result)} → HTTP ${status} with that body`, async () => {
       const service = recordingService(result)
       const r = await routesFor(service)
-      const reply = await post(r.routes, { cardId: FIXTURE.unknownCard, answers: [] })
+      const reply = await post(r.routes, { cards: [{ cardId: FIXTURE.unknownCard, answers: [] }] })
       await r.dispose()
       assert.deepEqual(reply, { status, json: result })
     })

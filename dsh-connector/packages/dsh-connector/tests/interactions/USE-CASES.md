@@ -145,7 +145,9 @@ the code, the offer still listed, the call still waiting.
 | APR-04 | DT | allow + low + reason + complete | accepted, allowed once, no settlement event (A3) |
 | APR-05 | DT, BVA | high without a reason or with a blank reason; no risk; reason missing, '', whitespace; 500; 501; truncated arguments | each refusal code (`reason-required` for the missing/blank high-risk rows); then a valid answer is accepted |
 | APR-HR-01 | DT | allow + high + reason, default setting | accepted, allowed once, the tool's own output, no stock prompt, no settlement event (A3) |
-| APR-HR-02 | ST | `requests.allowHighRisk` off → allow + high → on | `allow-needs-low-risk`, still listed and waiting / then accepted live |
+| APR-HR-02 ×2 | EP | (H1, 2026-11-30) a stored removed `requests.allowHighRisk` false / true | loads; allow + high + reason accepted, the call runs; no stock prompt |
+| APR-HR-03 | EP | (H1) grant + high | `grant-needs-low-risk`, still listed and waiting; allow + high then decides it |
+| APRP-HR-02 | DT | (H1) prompt_answer allow + high + reason with a stored removed `requests.allowHighRisk` false | accepted; the call runs; the prompt closes |
 | NODIRECT-PERM-EP-01 | EP | a managed permission offer | choices exactly allow, grant, reject; no `autoEscalatePermissions`; no stock prompt; no `permission-escalated` notice |
 | NODIRECT-PERM-EP-02 ×3 | EP | escalate alone / with risk and reason / with an empty reason | `invalid-arguments`; still listed, undecided, no stock prompt, no notice; allow then decides it |
 | NODIRECT-PERM-DT-01 ×6 | DT | allow / grant / reject × reason '' / a reason | `reason-required`, nothing decided / accepted and settled (unlisted, second answer `already-settled`) |
@@ -156,7 +158,7 @@ the code, the offer still listed, the call still waiting.
 | FRZ-NODIRECT-02 | ST | managed request → release → stock prompt → Hand over again | listed by prompts_list; prompt_answer allow decides it |
 | LIF-R2 ×2 | ST | Offered → escalate refused → blank high-risk allow → allow; Offered → reject | `invalid-arguments`, still listed, no stock prompt, `reason-required`, allowed / rejected with the wording, no stock prompt |
 | LIF-R6 ×3 / LIF-R7 / LIF-R8 | ST, DT | unanswered → release / Take back / revoked; silence; delegate pass | retirement, then the stock prompt decides / still listed, no stock prompt, principal decides / offered, principal decides |
-| Auto-reject incomplete arguments | DT | auto-reject off; allow + low/high on a truncated offer | `arguments-incomplete` for both risk values; offer remains listed and call does not run |
+| Auto-reject incomplete arguments ×11 | DT, BVA, EP | (H2, 2026-11-30) default oversized; each removed request switch stored false / true; truncated at L − 1 / L − 8; unavailable (no call id / unknown call id) | always rejected before any offer and the delegate; no stock prompt, card, listed approval, event or wake; one info log; the session reads "split the work into shorter calls" with the ~2,000-character target and a short justification; unmanaged oversized still goes to the user |
 | APR-05r ×5 | DT | reject + risk + reason; reject + reason, no risk; reject with '' reason; reject with no reason; reject with whitespace reason | accepted with the rejection wording / accepted with the rejection wording / `reason-required` ×3 |
 | APR-05q | EP | `ask` (q1) | `invalid-decision`, offer stays |
 | APR-06 ×4 | EP | unknown approvalId, unknown offerId, already answered, Q | expired, expired, already-settled, forbidden |
@@ -164,8 +166,8 @@ the code, the offer still listed, the call still waiting.
 | APR-08 | ST | silence | still listed and waiting; no stock prompt |
 | APR-10 / APR-11 / APR-12 / STP-02b | ST | cancel before the read, after it; session_stop ("while escalated" withdrawn) | one retirement withdrawn, unlisted, a late answer refused |
 | APR-15r ×3 | ST | session_release / Take back / entry disabled while waiting | retirement released / released / revoked; the stock prompt shows |
-| APR-13 ×4 | BVA | argumentExcerptBytes L, L+1, L−1, L−8 (2-byte pad) | complete whole / complete / truncated prefix, no broken character |
-| APR-14 ×3 | EP | no call id; call id not in the log; call to another tool | unavailable; callId null only for the first; allow → arguments-incomplete |
+| APR-13 ×2 | BVA | argumentExcerptBytes L, L+1 | complete whole (L − 1 / L − 8 withdrawn by H2: rejected before any offer, auto-reject rows) |
+| APR-14 ×3 | — | withdrawn (H2) | unavailable arguments are rejected before any offer (auto-reject rows) |
 | APR-17 | EP | a subagent's request | sourceSessionId = the root |
 | APR-19 | EP | policy never | rejected; no event, no stock prompt |
 | APR-20 | EP | session_release hands the call to the stock prompt, which throws (was: escalate) | outcome unavailable |
@@ -242,6 +244,15 @@ descriptor's `autoEscalatePermissions`, the `permission-escalated` notice and th
 (auto-permission-handoff-cases.mjs) became NODIRECT-PERM-*; APR-07, REG-01, FRZ-q7, LIF-R2's
 escalate rows and "cancelled while escalated" are withdrawn; IX-SET-01/02 list two permission
 switches and check the removed one is absent.
+
+Re-baselined by H1 and H2 (the user, 2026-11-30, final): the connector has no `requests` settings at all.
+H1: no owner switch for high-risk allows (`requests.allowHighRisk` and `allow-needs-low-risk` removed): a
+manager's allow + high + reason is always accepted, prompt_answer likewise; grant + high is still
+`grant-needs-low-risk`. H2: incomplete arguments are always rejected automatically before any offer
+(`requests.autoRejectIncompleteArguments` removed); the session is told to split the work into shorter calls.
+A stored value of any removed switch loads and changes nothing. APR-05 "allow on truncated arguments",
+APR-13 L − 1 / L − 8, APR-14 and GRT-10 "allow on truncated arguments" are withdrawn (no offer exists);
+IX-SET-01/02 check there is no `requests` section.
 
 ## R-FIX-CUI (cui-cases.mjs)
 

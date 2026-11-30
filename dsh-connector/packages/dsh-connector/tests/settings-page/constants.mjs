@@ -132,8 +132,7 @@ export const POLISH = Object.freeze({
     en: Object.freeze(['Tokens', 'Approval page', 'Safety limits']),
     zh: Object.freeze(['Token', '授权页面', '安全限制']),
   }),
-  /** HIGH-RISK-APPROVAL: the switch row's id and config path. */
-  highRisk: Object.freeze({ id: 'UIPD-SET-HIGH-RISK', path: Object.freeze(['requests', 'allowHighRisk']) }),
+
   buttons: Object.freeze({
     en: Object.freeze({ up: 'Move up', down: 'Move down', remove: 'Delete' }),
     zh: Object.freeze({ up: '上移', down: '下移', remove: '删除' }),
@@ -146,21 +145,24 @@ export const POLISH = Object.freeze({
   stateDot: 'StateDot',
   input: 'Input',
   switch: 'Switch',
-  autoRejectPath: Object.freeze(['requests', 'autoRejectIncompleteArguments']),
   /**
-   * NO-DIRECT-TO-USER amendment, part 2 (the user, 2026-11-30): the automatic permission cards switch
-   * is removed. Its path (a stored config may still hold it), and its old words (en, zh), which the
-   * page must no longer show; the high-risk hint's "Off" sentence now says the agent can only reject.
+   * NO-DIRECT-TO-USER part 2 and H1 / H2 (the user, 2026-11-30, final): every `requests` switch is removed
+   * (automatic permission cards, "Agents may allow high-risk requests", the automatic rejection of incomplete
+   * arguments). Their paths (a stored config may still hold them) and their old words (en, zh), which the page
+   * must no longer show.
    */
   noDirect: Object.freeze({
     id: 'UIPD-SET-NODIRECT',
-    removedPath: Object.freeze(['requests', 'autoEscalatePermissions']),
+    removedPaths: Object.freeze([
+      Object.freeze(['requests', 'autoEscalatePermissions']),
+      Object.freeze(['requests', 'allowHighRisk']),
+      Object.freeze(['requests', 'autoRejectIncompleteArguments']),
+    ]),
     removedWords: Object.freeze({
-      en: Object.freeze(['Automatic permission cards in Fishball', 'Show a card and an action notice when a managed permission request needs your decision.']),
-      zh: Object.freeze(['在 Fishball 中自动显示权限卡片', '受管会话的权限请求需要您决定时，显示卡片和待处理通知。']),
+      en: Object.freeze(['Automatic permission cards in Fishball', 'Agents may allow high-risk requests', 'Reject incomplete permission requests automatically',
+        'Off: it can only reject such a request.', 'Reject requests from managed sessions when their arguments are truncated or unavailable']),
+      zh: Object.freeze(['在 Fishball 中自动显示权限卡片', 'Agent 可批准高风险请求', '自动拒绝参数不完整的权限请求', '关闭：此类请求只能拒绝。']),
     }),
-    highRiskOff: Object.freeze({ en: 'Off: it can only reject such a request.', zh: '关闭：此类请求只能拒绝。' }),
-    highRiskOldOff: Object.freeze({ en: 'escalate', zh: '升级给你' }),
   }),
   iconPrefix: 'Icon',
   /** The icon names' words the requirements give (a plus on New token; Copy swaps to a check). */

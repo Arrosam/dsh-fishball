@@ -250,7 +250,13 @@ export const REVIEW_X = Object.freeze({
   /** The session domain's live limits (only the argument excerpt is read on this path). */
   readLimits: Object.freeze({ argumentExcerptBytes: 8192, maxMessageBytes: 65536, readSessionMessages: 12, readSessionBytes: 12288 }),
   /** Resolved request settings at the domain boundary; the config reader applies defaults upstream. */
-  requestSettings: Object.freeze({ autoEscalatePermissions: true, autoRejectIncompleteArguments: true, allowHighRisk: true }),
+  // H1 / H2 / NO-DIRECT part 2 (the user, 2026-11-30): the connector reads no request switch any more. Rows hand the
+  // domain the removed ones anyway (either value) to show they change nothing.
+  requestSettings: Object.freeze({}),
+  removedRequestSettings: Object.freeze({
+    off: Object.freeze({ autoEscalatePermissions: false, autoRejectIncompleteArguments: false, allowHighRisk: false }),
+    on: Object.freeze({ autoEscalatePermissions: true, autoRejectIncompleteArguments: true, allowHighRisk: true }),
+  }),
   /** Fixture data. */
   ids: Object.freeze({ a: 'agent-a', b: 'agent-b' }),
   sessions: Object.freeze({ s: 'fbtest-rx-s', t: 'fbtest-rx-t' }),

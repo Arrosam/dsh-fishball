@@ -85,6 +85,7 @@ export const FIXTURE = Object.freeze({
   jsonType: 'application/json',
   unreadableBody: '{not json',
   unknownCard: 'fbtest-no-such-card',
+  otherCard: 'fbtest-other-card',
   text: 'FBTEST-WHY yes, staging is fine',
   /** Fishball's own questions (ask_user {questions}). */
   question: Object.freeze({

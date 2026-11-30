@@ -38,11 +38,14 @@ export function registerManagedAskContractCases() {
     assert.equal(membersOf(c(), TYPES.fishballUi).has(MANAGED.group), false)
   })
   // R2: the card-only approval words went with the permission cards; the persona's decision words stay, with no escalate.
-  caseTest('K3a-ASK', 'APPROVAL', `core's APPROVAL is exactly {decision: {${MANAGED.approvalDecisions.join(', ')}}}: no escalate, no risk, argumentsStatus or refusal`, async () => {
+  // H3 (the lead's update g, 2026-11-30): APPROVAL keeps risk {low, high} for the high-risk gate; still no escalate,
+  // argumentsStatus or refusal (the permission cards' words).
+  caseTest('K3a-ASK', 'APPROVAL', `core's APPROVAL is exactly {decision: {${MANAGED.approvalDecisions.join(', ')}}, risk: {${MANAGED.approvalRisks.join(', ')}}}: no escalate, argumentsStatus or refusal`, async () => {
     const { APPROVAL } = await coreConstants()
-    assert.deepEqual(Object.keys(APPROVAL), [MANAGED.approvalKey])
+    assert.deepEqual(Object.keys(APPROVAL).sort(), [MANAGED.approvalKey, MANAGED.riskKey].sort())
     assert.deepEqual(Object.values(APPROVAL[MANAGED.approvalKey]).sort(), [...MANAGED.approvalDecisions].sort())
-    assert.ok(Object.isFrozen(APPROVAL) && Object.isFrozen(APPROVAL[MANAGED.approvalKey]))
+    assert.deepEqual(Object.values(APPROVAL[MANAGED.riskKey]).sort(), [...MANAGED.approvalRisks].sort())
+    assert.ok(Object.isFrozen(APPROVAL) && Object.isFrozen(APPROVAL[MANAGED.approvalKey]) && Object.isFrozen(APPROVAL[MANAGED.riskKey]))
   })
   caseTest('K3a-ASK', 'AskCardFrame', `${MANAGED.frame}.cards holds ${MANAGED.questionCard} only`, () => {
     sameSet(unionOf(membersOf(c(), MANAGED.frame).get(MANAGED.cards).type), [MANAGED.questionCard], 'cards')

@@ -26,13 +26,15 @@ const ERR = Object.freeze({
   example: ' Example of a valid call: ',
   rule: Object.freeze({
     questions: 'required, a non-empty array of question objects',
-    question: 'must be an object {id, question, header?, options?, multi_select?}',
+    // B1 (the user, 2026-12-01): a question may also name the request its approve option approves.
+    question: 'must be an object {id, question, header?, options?, multi_select?, request?}',
     string: 'required, a non-empty string',
     distinctId: (j) => 'must be distinct; already used by questions[' + j + '].id',
     optionalString: 'must be a string when given',
     options: 'must be an array of option objects when given',
     bareOption: 'must be an object {label, description?}, not a bare string',
-    option: 'must be an object {label, description?}',
+    // H3 (the user, 2026-11-30): an option may also carry approve, so the rule names it.
+    option: 'must be an object {label, description?, approve?}',
     distinctLabel: (k) => 'must be distinct within the question; already used by options[' + k + '].label',
     flag: 'must be true or false when given',
   }),

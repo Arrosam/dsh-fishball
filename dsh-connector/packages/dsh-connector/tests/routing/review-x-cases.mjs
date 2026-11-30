@@ -136,9 +136,10 @@ function stubServices(ctx) {
  * One world for `t`: A (and B) paired, sessions S and T, the session domain composed over the real
  * routing. Returns `{w, d, seam, switches, settlements, A, B, call(...)}`.
  */
-async function domainWorld(t, sdk, { highRisk = RX.requestSettings.allowHighRisk } = {}) {
+async function domainWorld(t, sdk, { removed = RX.requestSettings } = {}) {
   const mod = await moduleOf(sdk, RX.domainEntry, [RX.domainFactory])
-  const switches = { failSettlement: false, failStage: false, highRiskAllowed: highRisk }
+  // `removed`: request switches the connector no longer has (H1 / H2), handed over anyway to show they change nothing.
+  const switches = { failSettlement: false, failStage: false, removed }
   let seam
   const w = await routeWorld(t, sdk, { port: reviewPort(switches), prepare: (ctx) => { seam = storageSeam(ctx); stubServices(ctx) } })
   // Every settlement the domain hands routing (HIGH-RISK-APPROVAL: a principal's carries risk and reason).
@@ -150,7 +151,7 @@ async function domainWorld(t, sdk, { highRisk = RX.requestSettings.allowHighRisk
       return typeof value === 'function' ? value.bind(target) : value
     },
   })
-  const readSettings = () => ({ ...RX.requestSettings, allowHighRisk: switches.highRiskAllowed })
+  const readSettings = () => ({ ...switches.removed })
   const d = await mod[RX.domainFactory](w.ctx, {
     storageDomain: w.helpers, readLimits: () => RX.readLimits, readSettings, routing, logger: w.logger,
   })
@@ -666,21 +667,20 @@ function highRisk(sdk) {
     })
   }
   for (const [label, spec] of [['exact', (command) => ({ kind: GRANT_KIND.exact, expiresAt: Date.now() + RX.grantMs })], ['prefix', (command) => ({ kind: GRANT_KIND.prefix, prefix: command, expiresAt: Date.now() + RX.grantMs })]]) {
-    row(sdk, 'HR-03', `DT (grant ${label} + high + reason)`, `→ ${REFUSAL.grantNeedsLowRisk} whatever the setting; no grant is listed; the offer stays live; the same call then allowed at high risk is not covered later`, async (t) => {
-      const x = await domainWorld(t, sdk, { highRisk: true })
-      await manage(x, S.s, x.A)
-      const r = await asked(x, S.s, RX.command(1))
-      const grant = { decision: APPROVAL_DECISION.grant, risk: RISK.high, reason: RX.highRisk.reason, grant: spec(r.command) }
-      assert.deepEqual(await answer(x, r, grant), { ok: false, code: REFUSAL.grantNeedsLowRisk })
-      x.switches.highRiskAllowed = false
-      assert.deepEqual(await answer(x, r, grant), { ok: false, code: REFUSAL.grantNeedsLowRisk })
-      assert.deepEqual(await listed(x), [])
-      assert.ok(offerFor(x, S.s, r.command), 'a refused grant ended the offer')
-      x.switches.highRiskAllowed = true
-      assert.deepEqual(await answer(x, r, allowHigh()), { ok: true })
-      assert.equal(await r.outcome, D.outcome.allowed)
-      assert.equal(await fateOf(x, S.s, r.command), 'offered', 'a high-risk allow left a standing grant behind')
-    })
+    for (const [setting, removed] of Object.entries(RX.removedRequestSettings)) {
+      row(sdk, 'HR-03', `DT (grant ${label} + high + reason, removed switches ${setting})`, `→ ${REFUSAL.grantNeedsLowRisk} whatever a stored removed switch says (H1); no grant is listed; the offer stays live; the same call then allowed at high risk is not covered later`, async (t) => {
+        const x = await domainWorld(t, sdk, { removed })
+        await manage(x, S.s, x.A)
+        const r = await asked(x, S.s, RX.command(1))
+        const grant = { decision: APPROVAL_DECISION.grant, risk: RISK.high, reason: RX.highRisk.reason, grant: spec(r.command) }
+        assert.deepEqual(await answer(x, r, grant), { ok: false, code: REFUSAL.grantNeedsLowRisk })
+        assert.deepEqual(await listed(x), [])
+        assert.ok(offerFor(x, S.s, r.command), 'a refused grant ended the offer')
+        assert.deepEqual(await answer(x, r, allowHigh()), { ok: true })
+        assert.equal(await r.outcome, D.outcome.allowed)
+        assert.equal(await fateOf(x, S.s, r.command), 'offered', 'a high-risk allow left a standing grant behind')
+      })
+    }
   }
   row(sdk, 'HR-03', 'DT (grant + low + reason)', 'accepted as before; the settlement records risk low and the reason; no high-risk record', async (t) => {
     const x = await domainWorld(t, sdk)
@@ -690,21 +690,22 @@ function highRisk(sdk) {
     assert.deepEqual(x.settlements.map((s) => [s.by, s.risk, s.reason]), [[SETTLED_BY.principal, RISK.low, RX.allowReason]])
     assert.deepEqual(highRiskLines(x), [])
   })
-  row(sdk, 'HR-04', 'ST (setting off → allow + high → setting on → allow + high)', `off: ${REFUSAL.allowNeedsLowRisk} (the earlier strict rule), the offer stays live, nothing recorded; low risk still allowed; on again (read live, no restart): accepted and recorded`, async (t) => {
-    const x = await domainWorld(t, sdk, { highRisk: false })
-    await manage(x, S.s, x.A)
-    const r = await asked(x, S.s, RX.command(1))
-    assert.deepEqual(await answer(x, r, allowHigh()), { ok: false, code: REFUSAL.allowNeedsLowRisk })
-    assert.ok(offerFor(x, S.s, r.command), 'a refused answer ended the offer')
-    assert.deepEqual(highRiskLines(x), [])
-    const low = await asked(x, S.s, RX.command(2))
-    assert.deepEqual(await answer(x, low, allow()), { ok: true })
-    assert.equal(await low.outcome, D.outcome.allowed)
-    x.switches.highRiskAllowed = true
-    assert.deepEqual(await answer(x, r, allowHigh()), { ok: true })
-    assert.equal(await r.outcome, D.outcome.allowed)
-    assert.equal(highRiskLines(x).length, 1)
-  })
+  // H1 (the user, 2026-11-30, final): the owner's switch is gone. Re-baselined from "setting off → allow-needs-low-risk":
+  // whatever a stored removed switch says, allow + high + reason is accepted and recorded; low risk too.
+  for (const [setting, removed] of Object.entries(RX.removedRequestSettings)) {
+    row(sdk, 'HR-04', `EP (removed switches ${setting} → allow + high)`, 'accepted and recorded (one high-risk line); a low-risk allow is accepted and writes no high-risk line', async (t) => {
+      const x = await domainWorld(t, sdk, { removed })
+      await manage(x, S.s, x.A)
+      const r = await asked(x, S.s, RX.command(1))
+      assert.deepEqual(await answer(x, r, allowHigh()), { ok: true })
+      assert.equal(await r.outcome, D.outcome.allowed)
+      assert.equal(highRiskLines(x).length, 1)
+      const low = await asked(x, S.s, RX.command(2))
+      assert.deepEqual(await answer(x, low, allow()), { ok: true })
+      assert.equal(await low.outcome, D.outcome.allowed)
+      assert.equal(highRiskLines(x).length, 1)
+    })
+  }
   // Re-baselined by the NO-DIRECT-TO-USER amendment, part 2 (the user, 2026-11-30): there is no escalate;
   // an unanswered request simply stays open (no timer), and the manager's later answer decides it.
   row(sdk, 'HR-05', 'ST (Offered → unanswered → allow + high + reason)', 'the unanswered request stays live and undecided (no stock prompt); the high-risk allow decides the call; settlement and record as HR-01; a second answer is refused (first answer wins)', async (t) => {
@@ -745,19 +746,15 @@ function highRisk(sdk) {
     assert.equal(line.text.includes(RX.highRisk.secret), false, line.text)
     assert.equal(x.settlements[0].reason, RX.highRisk.secretReason)
   })
-  for (const [label, on, want] of [['setting on', true, 'accepted'], ['setting off', false, REFUSAL.allowNeedsLowRisk]]) {
-    row(sdk, 'HR-08', `DT (prompt_answer: allow + high + reason, ${label})`, on ? 'accepted; the call runs; one record names the prompt and the answering manager' : `→ ${want}; the prompt still shows; nothing recorded`, async (t) => {
-      const x = await domainWorld(t, sdk, { highRisk: on })
+  // H1: prompt_answer has no owner switch either: a high-risk allow with a reason is accepted whatever a stored
+  // removed switch says, and recorded.
+  for (const [setting, removed] of Object.entries(RX.removedRequestSettings)) {
+    row(sdk, 'HR-08', `DT (prompt_answer: allow + high + reason, removed switches ${setting})`, 'accepted; the call runs; one record names the prompt and the answering manager', async (t) => {
+      const x = await domainWorld(t, sdk, { removed })
       const c = x.call(S.t, RX.command(1))
       let prompt
       await until(async () => { prompt = (await x.d.interactions.listPrompts()).find((p) => p.sessionId === S.t); return prompt }, 'the stock prompt to show')
       const reply = await x.d.interactions.answerPrompt({ promptId: prompt.promptId, ...allowHigh(), principalKey: x.A })
-      if (!on) {
-        assert.deepEqual(reply, { ok: false, code: want })
-        assert.ok((await x.d.interactions.listPrompts()).some((p) => p.promptId === prompt.promptId), 'a refused prompt answer closed the prompt')
-        assert.deepEqual(highRiskLines(x), [])
-        return
-      }
       assert.equal(reply?.ok, true, JSON.stringify(reply))
       assert.equal(await c.outcome, D.outcome.allowed)
       const lines = highRiskLines(x)

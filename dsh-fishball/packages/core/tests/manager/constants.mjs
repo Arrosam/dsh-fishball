@@ -130,6 +130,14 @@ export const PERSONA_FIX = Object.freeze({
     reminder: /\breminder\b/i,
     identityLine: '**Your role.** You are Fishball, the user’s personal assistant. Coordinate only.',
   }),
+  /**
+   * H3 (the user, 2026-11-30, final): one line tells Fishball, for a high-risk allow, to ask the user first with its
+   * own ask_user card in their language (an approve: true option), then allow citing userApproval; no escalate.
+   */
+  highRiskAsk: Object.freeze({
+    line: /\bhigh[ -]risk\b/i,
+    words: Object.freeze([/\bask_user\b/, /\b(?:their|the user['’]s) language\b/i, /\bapprove: true\b/, /\buserApproval\b/, /\bfirst\b|\bbefore\b/i]),
+  }),
 })
 
 /**

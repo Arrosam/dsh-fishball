@@ -242,6 +242,8 @@ export const MANAGED = Object.freeze({
   /** core's APPROVAL after part 2: only the decision words the persona names, no escalate. */
   approvalKey: 'decision',
   approvalDecisions: Object.freeze(['allow', 'grant', 'reject']),
+  riskKey: 'risk',
+  approvalRisks: Object.freeze(['low', 'high']),
 })
 
 /** The HostedImportNames member names (the relayed surface), and the SDK's record union. */

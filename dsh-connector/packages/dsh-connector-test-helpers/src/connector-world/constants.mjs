@@ -74,8 +74,12 @@ export const SURFACE = Object.freeze({
      * config still names it, and it must load and change nothing.
      */
     removedAutoEscalatePermissions: 'autoEscalatePermissions',
-    autoRejectIncompleteArguments: 'autoRejectIncompleteArguments',
-    allowHighRisk: 'allowHighRisk',
+    /**
+     * Removed by H1 / H2 (the user, 2026-11-30, final): the connector has no owner switch for high-risk allows
+     * and always rejects incomplete arguments; a stored value must load and change nothing.
+     */
+    removedAutoRejectIncompleteArguments: 'autoRejectIncompleteArguments',
+    removedAllowHighRisk: 'allowHighRisk',
     maxQueuedInputs: 'maxQueuedInputs',
     maxMessageBytes: 'maxMessageBytes',
     /**

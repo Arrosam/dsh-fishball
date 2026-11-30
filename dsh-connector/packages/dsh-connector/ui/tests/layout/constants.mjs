@@ -75,13 +75,8 @@ export const SETTINGS = Object.freeze({
   setting: 'data-dsh-connector-setting',
   /** The row's label holds the title and wrapped control; hint and errors are its siblings. */
   limitPath: 'maxQueuedInputs',
-  requestSwitchPaths: Object.freeze([
-    // NO-DIRECT-TO-USER part 2 (2026-11-30): requests.autoEscalatePermissions is removed.
-    'requests.allowHighRisk',
-    'requests.autoRejectIncompleteArguments',
-  ]),
-  /** The removed switch (NO-DIRECT-TO-USER part 2): no row carries it. */
-  removedSwitchPath: 'requests.autoEscalatePermissions',
+  /** NO-DIRECT-TO-USER part 2, H1, H2 (2026-11-30): every request switch is removed; no row carries any of them. */
+  removedSwitchPaths: Object.freeze(['requests.autoEscalatePermissions', 'requests.allowHighRisk', 'requests.autoRejectIncompleteArguments']),
   minRows: 7,
   /** Side by side needs ≥ 240 px for the words and for the input, plus the gap. */
   columnPx: 240,

@@ -11,12 +11,14 @@ import {
 } from 'dsh-connector-test-helpers/connector-world/interactions-constants'
 import { row, withdrawn } from 'dsh-connector-test-helpers/connector-world/rows'
 import {
-  A, answer, asked, bytes, call, cid, decided, eventually, free, handOver, isListed, legacyIncompleteWorld, listed, managed, ofType, okCall, pending, permissionsFor, principal,
-  quiet, reconnect, refusedCall, resultOf, retirement, session, setEnabled, setHighRisk, setLimit, settlement, settlementsOf, step, stockFor, takeBack, tok, turn,
+  A, answer, asked, bytes, call, cid, decided, eventually, exactGrant, free, handOver, isListed, listed, managed, ofType, okCall, pending, permissionOption, permissionsFor, principal,
+  quiet, reconnect, refusedCall, resultOf, retirement, session, setEnabled, setLimit, settlement, settlementsOf, step, stockFor, takeBack, tok, turn,
   titleOf, untilStock, userClicks, world,
 } from 'dsh-connector-test-helpers/connector-world/interactions'
 
 const SET = RELAYED.setting
+/** H2 (the user, 2026-11-30, final): incomplete arguments are always rejected before any offer, so no offer to answer. */
+const H2_TEXT = 'H2 (2026-11-30): a call with incomplete arguments is rejected before any offer (auto-reject-incomplete-arguments-cases.mjs)'
 /** The descriptor's required keys and its optional ones (K1 shapes.js `descriptor`), for a permission request. */
 // NO-DIRECT-TO-USER part 2 (2026-11-30): no autoEscalatePermissions.
 const DESCRIPTOR_KEYS = ['approvalId', 'arguments', 'argumentsStatus', 'at', 'callId', 'choices', 'kind', 'offerId', 'prompt', 'quotes', 'reason', 'title', 'toolName']
@@ -134,14 +136,26 @@ export function registerApprovalCases(sdk) {
     assert.deepEqual(settlementsOf(await pending(p.client), r.d.approvalId), [])
     assert.deepEqual(await stockFor(w, r.text), [])
   })
-  row(sdk, 'APR-HR-02', `ST (${SURFACE.settings.allowHighRisk} off → allow + high → on)`, `off: ${REFUSAL.allowNeedsLowRisk}, still listed and waiting; switched on live (no remount): the same allow is accepted`, async (t) => {
+  // H1 (the user, 2026-11-30, final): the connector has no owner switch; a stored requests.allowHighRisk (true or false)
+  // changes nothing: allow + high + reason is accepted, never allow-needs-low-risk (REFUSAL has no such code).
+  for (const stored of [false, true]) {
+    row(sdk, 'APR-HR-02', `EP (stored ${SURFACE.settings.removedAllowHighRisk} ${stored})`, `a stored requests.${SURFACE.settings.removedAllowHighRisk} ${stored} loads; allow + high + reason is accepted, the call runs allowed once; no stock prompt`, async (t) => {
+      const w = await permissionOption(sdk, SURFACE.settings.removedAllowHighRisk, stored)
+      const p = await principal(t, w)
+      const sid = await managed(w, p)
+      const r = await asked(w, p, sid)
+      assert.deepEqual(await answer(p, r, { ...A.allow(), risk: RISK.high }), { ok: true, accepted: true })
+      assert.equal((await decided(w, r.text)).outcome, IX.outcome.allowed)
+      assert.deepEqual(await stockFor(w, r.text), [])
+      await free(w, sid)
+    })
+  }
+  row(sdk, 'APR-HR-03', 'EP (grant + high)', `grant with risk high (and a reason) is still refused ${REFUSAL.grantNeedsLowRisk}; the request stays listed and waiting; allow + high then decides it`, async (t) => {
     const w = await w0()
     const p = await principal(t, w)
     const sid = await managed(w, p)
-    await setHighRisk(t, w, false)
     const r = await asked(w, p, sid)
-    await assertRefusedAnswer(w, p, r, { ...A.allow(), risk: RISK.high }, REFUSAL.allowNeedsLowRisk)
-    await setHighRisk(t, w, true)
+    await assertRefusedAnswer(w, p, r, { ...A.grant(exactGrant()), risk: RISK.high }, REFUSAL.grantNeedsLowRisk)
     assert.deepEqual(await answer(p, r, { ...A.allow(), risk: RISK.high }), { ok: true, accepted: true })
     assert.equal((await decided(w, r.text)).outcome, IX.outcome.allowed)
   })
@@ -152,17 +166,9 @@ export function registerApprovalCases(sdk) {
     const r = await asked(w, p, sid)
     assert.deepEqual(await answer(p, r, A.allow(FIXTURE.astral.repeat(PAYLOAD_LIMITS.reasonChars))), { ok: true, accepted: true })
   })
-  row(sdk, 'APR-05', 'DT (allow on truncated arguments)', `argumentExcerptBytes small → argumentsStatus truncated; allow → ${REFUSAL.argumentsIncomplete}; still listed; reject then answers`, async (t) => {
-    const w = await legacyIncompleteWorld(sdk)
-    const p = await principal(t, w)
-    const sid = await managed(w, p)
-    await setLimit(t, w, SET.argumentExcerptBytes, FIXTURE.shortExcerpt)
-    const r = await asked(w, p, sid, { extra: { pad: FIXTURE.padUnit.repeat(FIXTURE.wideBytesPad) } })
-    assert.equal(r.d.argumentsStatus, ARGUMENTS_STATUS.truncated)
-    await assertRefusedAnswer(w, p, r, A.allow(), REFUSAL.argumentsIncomplete)
-    assert.deepEqual(await answer(p, r, A.reject()), { ok: true, accepted: true })
-    assert.equal((await decided(w, r.text)).outcome, IX.outcome.rejected)
-  })
+  // H2 (2026-11-30): a truncated call is rejected before any offer, so there is nothing to allow; that rejection is
+  // auto-reject-incomplete-arguments-cases.mjs ('truncated …', 'stored …').
+  withdrawn(sdk, 'APR-05', 'DT (allow on truncated arguments)', `allow → ${REFUSAL.argumentsIncomplete} on a truncated offer`, H2_TEXT)
   // A reject with a reason is accepted whatever its risk, and with none (F08 re-baseline above).
   for (const [id, label, risked] of [['APR-05r / DIR-02', 'reject + risk + reason', true], ['APR-05r / RX-F08', 'reject + reason, no risk', false]]) {
     // Re-baselined by CONN-REPORT A3 (user-approved 2026-11-21): no settlement by principal; {accepted: true} is the outcome.
@@ -334,9 +340,13 @@ export function registerApprovalCases(sdk) {
   }
 
   // ------------------------------------------------------------------------- argument excerpts (BVA, live)
-  for (const [label, delta] of [['= L', 0], ['L + 1', 1], ['L − 1', -1], ['L − 8 (inside a 2-byte character run)', -8]]) {
+  // H2 (2026-11-30): below the limit the call is rejected before any offer (auto-reject 'truncated L − 1 / L − 8').
+  for (const label of ['L − 1', 'L − 8 (inside a 2-byte character run)']) {
+    withdrawn(sdk, 'APR-13', `BVA (argumentExcerptBytes ${label})`, 'a truncated offer: a prefix of the JSON within the limit', H2_TEXT)
+  }
+  for (const [label, delta] of [['= L', 0], ['L + 1', 1]]) {
     row(sdk, 'APR-13', `BVA (argumentExcerptBytes ${label})`, delta >= 0 ? 'complete, the whole JSON' : 'truncated: a prefix of the JSON within the limit, no broken character', async (t) => {
-      const w = await (delta < 0 ? legacyIncompleteWorld(sdk) : w0())
+      const w = await w0()
       const p = await principal(t, w)
       const sid = await managed(w, p)
       const text = tok('a13')
@@ -360,25 +370,12 @@ export function registerApprovalCases(sdk) {
     const w = await w0()
     assert.equal((await w.settings()).value[SET.argumentExcerptBytes], RELAYED.kept.argumentExcerptBytes)
   })
-  for (const [label, extra, nullId, otherTool] of [
-    ['no call id', { nocall: true }, true, false],
-    ['a call id not in the log', { fakecall: true }, false, false],
-    ['a call to another tool', { as: IX.fixture.otherTool }, false, true],
-  ]) {
-    row(sdk, 'APR-14', `EP (${label})`, `argumentsStatus unavailable; callId ${nullId ? 'null' : 'kept'}; allow → ${REFUSAL.argumentsIncomplete}; still offered`, async (t) => {
-      const w = await legacyIncompleteWorld(sdk)
-      const p = await principal(t, w)
-      const sid = await managed(w, p)
-      const r = await asked(w, p, sid, { extra })
-      assert.equal(r.d.argumentsStatus, ARGUMENTS_STATUS.unavailable)
-      assert.equal(r.d.callId === null, nullId, 'callId: ' + r.d.callId)
-      assert.equal(String(r.d.arguments ?? '').includes(r.text), false, 'arguments shown')
-      if (otherTool) assert.equal(r.d.toolName, IX.fixture.otherTool)
-      await assertRefusedAnswer(w, p, r, A.allow(), REFUSAL.argumentsIncomplete)
-      await free(w, sid)
-    })
+  // H2 (2026-11-30): unavailable arguments are rejected before any offer (auto-reject 'unavailable …').
+  for (const label of ['no call id', 'a call id not in the log', 'a call to another tool']) {
+    withdrawn(sdk, 'APR-14', `EP (${label})`, `argumentsStatus unavailable; allow → ${REFUSAL.argumentsIncomplete}; still offered`, H2_TEXT)
   }
 
+  // -------------------------------------------------------------------------
   // ------------------------------------------------------------------------- whose request, which policy
   row(sdk, 'APR-17', 'EP (a subagent\'s request)', 'the event belongs to the root session (sourceSessionId is the root)', async (t) => {
     const w = await w0()

@@ -350,6 +350,14 @@ export function registerManagerCases() {
     expectWords(rule, [new RegExp('\\b' + PERSONA_FIX.askTool + '\\b'), N.unprefixed, N.language, N.ownWords, N.reminder])
     expectWords(text, [/\bquestion_answer\b/, /\bapproval_answer\b/])
   })
+  test(name('MGR-SET-EP-04 11', 'H3: one persona line says, for a high-risk allow, first ask the user with your own ask_user card in their language (an approve: true option), then allow citing userApproval; no escalate anywhere'), async () => {
+    const text = await persona()
+    const H = PERSONA_FIX.highRiskAsk
+    const lines = personaLines(text).filter((line) => H.words.every((word) => word.test(line)))
+    assert.equal(lines.length >= 1, true, 'no single line names all of ' + H.words.map(String).join(', '))
+    assert.ok(lines.some((line) => H.line.test(line)), 'that line does not speak of high risk')
+    assert.doesNotMatch(text, /\bescalat\w*/i)
+  })
   test(name('MGR-SET-EP-04 10', 'the persona\'s opening identity line is unchanged'), async () => {
     assert.ok(personaLines(await persona()).includes(PERSONA_FIX.noDirect.identityLine), 'the identity line changed')
   })

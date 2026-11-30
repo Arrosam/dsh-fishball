@@ -4,6 +4,9 @@
 // settings. See settings/README.md.
 import { registerSettingsCases } from './settings/cases.mjs'
 import { registerModelPickerCases } from './settings/model-picker.mjs'
+import { registerHighRiskSettingCases } from './settings/high-risk.mjs'
 
 registerSettingsCases()
 registerModelPickerCases()
+// H3 (the user, 2026-11-30): the "High-risk approvals need your answer" switch.
+registerHighRiskSettingCases()
