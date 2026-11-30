@@ -108,6 +108,16 @@ export function ops({ ctx, model, world }) {
       return { offered: requests[0]?.tools.map((t) => t.name) ?? [], result: requests[1]?.last.filter((m) => m.role === N.toolRole).at(-1) ?? null }
     },
     async managerInboxIds() { return world.ops.inboxIds({ sessionId: await ensure() }) },
+    /** Manager turn ends and admitted messages for notification and wake assertions. */
+    async managerTurnJournal() {
+      const { userMessage } = N
+      const events = await world.logEvents(await ensure())
+      return events.flatMap(({ type, seq, data }) => {
+        if (type === userMessage) return [{ type, seq, id: data.id, source: data.source, text: data.content.filter((part) => part.type === 'text').map((part) => part.text).join('\n') }]
+        if (type === 'turn/end') return [{ type, seq, reason: data.reason }]
+        return []
+      })
+    },
     /** Core's own messages in the manager's log (source kind fishball-event), each {id, text, time}, and its turn starts. */
     async managerDeliveries() { const { messages, turns } = await world.ops.userMessages({ sessionId: await ensure(), kind: N.eventSource }); return { deliveries: messages, turns } },
     /**

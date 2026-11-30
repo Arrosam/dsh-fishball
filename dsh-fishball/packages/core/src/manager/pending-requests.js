@@ -23,7 +23,8 @@
  *   session or target is logged and skipped: the reminder is only a nudge, and the next turn end
  *   reads again.
  * - How: `wake: true`, one per turn end (`dedupeKey` names the session and the `turn/end` seq), so
- *   Fishball handles it as its own turn; nothing is sent when nothing is undecided or a read fails.
+ *   Fishball handles it as its own turn. If another work turn ends while a check is still reading,
+ *   only the newer check may send: a late result can otherwise wake Fishball again in the same idle period.
  */
 import { SEAM_TARGETS } from 'fishball-shared/ui-seam'
 import { MCP, MESSAGE } from '../../contracts/constants.js'
@@ -97,11 +98,12 @@ export function watchPendingRequests({ agentCtx, agent, targets, notify, logger 
   const { session } = agent
   // Whether the turn in progress admitted work (see the header).
   let worked = false
+  let latestWorkEnd
 
   async function remind(turnEndSeq) {
     const connected = (targets.list()?.targets ?? []).filter((view) => view.state === SEAM_TARGETS.state.connected)
     const lines = (await Promise.all(connected.map((view) => undecidedOn(view, targets.callTool, logger)))).flat()
-    if (lines.length === 0) return
+    if (turnEndSeq !== latestWorkEnd || lines.length === 0) return
     const text = [P.text.heading(lines.length), ...lines.map(P.text.line), P.text.closing].join(P.text.separator)
     await notify({ pluginId: P.pluginId, dedupeKey: P.dedupeKey(session.id, turnEndSeq), text, wake: true })
   }
@@ -113,8 +115,10 @@ export function watchPendingRequests({ agentCtx, agent, targets, notify, logger 
     else if (event.type === HOST.turnEnd) {
       const due = worked && remindable(event.data?.reason)
       worked = false
+      if (!due) return
+      latestWorkEnd = event.seq
       // Never on the publication path: the reads and the notice run after it.
-      if (due) void Promise.resolve().then(() => remind(event.seq)).catch((error) => logger?.warn(P.log.notifyFailed, codeOf(error)))
+      void Promise.resolve().then(() => remind(event.seq)).catch((error) => logger?.warn(P.log.notifyFailed, codeOf(error)))
     }
   })
 }
