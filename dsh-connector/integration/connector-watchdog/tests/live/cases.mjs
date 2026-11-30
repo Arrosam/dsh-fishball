@@ -178,18 +178,19 @@ export function registerWatchdogLiveCases(sdk) {
     ['a relative folder → forbidden (shared)', () => ({ folder: 'relative/fbwd-folder' }), REFUSAL.forbidden, REFUSAL.forbidden],
     ['a missing absolute folder → unknown-session (shared)', (f) => ({ folder: f + '-fbwd-missing' }), REFUSAL.unknownSession, REFUSAL.unknownSession],
     ['an invisible title → limit-exceeded (shared)', () => ({ title: '\u200b' }), REFUSAL.limitExceeded, REFUSAL.limitExceeded],
-    ['an empty folder → invalid-arguments, not answerable → operation-failed', () => ({ folder: '' }), WD.code.operationFailed, REFUSAL.invalidArguments],
+    ['an empty folder → invalid-arguments, not answerable → operation-failed', () => ({ folder: '' }), WD.code.operationFailed, REFUSAL.invalidArguments, WD.emptyFolderRefusal],
   ]
   row(sdk, 'WD-L13', 'DT (watchdog_session_start refusals over MCP)', 'empty purpose → empty-purpose; a start refusal keeps a declared or shared code and its message "session_start refused: <code>"; invalid-arguments (a K2 call code) → operation-failed with the K1 code in its message; nothing is created; every code is declared, shared or operation-failed', async (t) => {
     const { w, p } = await enabledWd(t, sdk)
     const folder = await w.call('folder', { name: tok('wdstart') })
-    for (const [label, extra, code, k1] of START_REFUSALS) {
-      // k1: the K1 code session_start refused with (null: Watchdog refused before any start).
+    for (const [label, extra, code, k1, detail] of START_REFUSALS) {
+      // k1: the K1 code session_start refused with (null: Watchdog refused before any start);
+      // detail: the connector's refusal message Watchdog appends (undefined: the refusal carries none).
       const before = await w.call('sessionIds')
       const r = await wd(p, WD.tool.sessionStart, { ...startArgsIn(folder), ...extra(folder) })
       assert.deepEqual([r.ok, r.code], [false, code], label + ': ' + JSON.stringify(r))
       assert.ok(WD.startDeclared.includes(r.code) || SHARED_CODES.includes(r.code), label + ': ' + r.code + ' is neither declared nor shared')
-      if (k1 !== null) assert.equal(r.message, WD.startRefused(k1), label)
+      if (k1 !== null) assert.equal(r.message, WD.startRefused(k1, detail), label)
       assert.deepEqual(await w.call('sessionIds'), before, label + ': a session was created')
     }
   })

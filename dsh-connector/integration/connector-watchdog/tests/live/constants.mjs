@@ -29,7 +29,16 @@ export const WD = Object.freeze({
   startOwn: Object.freeze(['purpose', 'scope']),
   /** The codes watchdog_session_start declares; any other refusal is a K2 SHARED_CODE or operation-failed. */
   startDeclared: Object.freeze(['forbidden', 'conflict', 'not-briefed', 'empty-purpose', 'nothing-to-refine', 'invalid-decision', 'feature-off', 'too-large']),
-  startRefused: (code) => `session_start refused: ${code}`,
+  /**
+   * A start refusal's message (watchdog TEXT.startRefused, 31209c8d): the K1 code, then the connector's
+   * own words in parentheses when it gave any (a refused argument set names each field, 2026-11-30).
+   */
+  startRefused: (code, detail) => `session_start refused: ${code}${detail === undefined ? '' : ` (${detail})`}`,
+  /**
+   * dshConnectorSessions.start's refusal of an empty folder (the connector's shared argument wording,
+   * mcp-schema README "Refusals name the fields"). The folder advice is the MCP tool's only, not the service's.
+   */
+  emptyFolderRefusal: 'Invalid arguments: folder: expected a non-empty string',
   driftType: 'contributed:dsh-connector-watchdog.drift',
   delegate: 'watchdog',
   code: Object.freeze({ forbidden: 'forbidden', conflict: 'conflict', notBriefed: 'not-briefed', emptyPurpose: 'empty-purpose', operationFailed: 'operation-failed' }),
