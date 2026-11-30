@@ -14,7 +14,7 @@ import { CARRIER, TB_PAGE, TOPIC } from '../constants.mjs'
 import { boardPage } from '../support/board-page.mjs'
 
 const show = (v) => JSON.stringify(v)
-const first = TB_PAGE.boardOf([TB_PAGE.titles.first])
+const first = TB_PAGE.frameOf([TB_PAGE.titles.first])
 /** One carrier and nothing else (no retired per-view route) ever opened. */
 function assertOneCarrier(p, why) {
   assert.equal(p.carriers().length, 1, why + ': open ' + show(p.paths()))
@@ -29,7 +29,7 @@ export function registerBoardTabCases() {
     assertOneCarrier(p, 'board alone')
     await p.push(TOPIC.taskboard, first)
     assert.ok(p.text().includes(TB_PAGE.titles.first), 'the carrier frame is not drawn: ' + p.text().slice(0, 200))
-    await p.push(TOPIC.taskboard, TB_PAGE.boardOf([TB_PAGE.titles.first, TB_PAGE.titles.second], 2))
+    await p.push(TOPIC.taskboard, TB_PAGE.frameOf([TB_PAGE.titles.first, TB_PAGE.titles.second], 2))
     assert.ok(p.text().includes(TB_PAGE.titles.second), 'a later frame is not drawn')
   })
   caseTest('CONN-TB-02', 'no visibility gating', 'the Task board tab hidden (tab.visible false, sidebar collapsed) → the carrier stays and is not reopened; a frame sent while hidden is drawn when shown again', async (t) => {
@@ -39,7 +39,7 @@ export function registerBoardTabCases() {
     const made = p.madeCarriers().length
     await p.setVisible(0, false)
     assertOneCarrier(p, 'hidden')
-    await p.push(TOPIC.taskboard, TB_PAGE.boardOf([TB_PAGE.titles.hidden], 2))
+    await p.push(TOPIC.taskboard, TB_PAGE.frameOf([TB_PAGE.titles.hidden], 2))
     await p.setVisible(0, true)
     assertOneCarrier(p, 'shown again')
     assert.equal(p.madeCarriers().length, made, 'hiding or showing the tab reopened the carrier')

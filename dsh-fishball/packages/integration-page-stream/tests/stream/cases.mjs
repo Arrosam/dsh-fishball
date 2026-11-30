@@ -41,6 +41,12 @@ const BUILT_IN = Object.freeze([...BASE_TOPICS, ...TASKBOARD_TOPICS])
 const OPEN_TOPICS = Object.freeze([...BUILT_IN, TOPIC.fake(0)])
 const topicsOf = (messages) => [...new Set(messages.map((m) => m?.topic))].sort()
 const hasTopics = (messages, wanted) => wanted.every((topic) => messages.some((m) => m?.topic === topic))
+/** A board view without its read-time clock (TASKBOARD.clock), so a frame and a GET of one revision compare equal. */
+const timeless = (board) => { const { [TASKBOARD.clock]: _clock, ...rest } = board ?? {}; return rest }
+/** The page-stream frame of the taskboard (`{managerSessionId, board}`, d9c11f4d) with its board timeless. */
+const boardFrame = (frame) => ({ ...frame, board: timeless(frame?.board) })
+/** GET /api/fishball-taskboard/board in the owner's zone, as the Task board reads it. */
+const boardQuery = '?' + new URLSearchParams({ [TASKBOARD.zoneParam]: zone })
 
 /** Open one carrier, wait for the expected topics, and return its messages at open. */
 async function atOpen(h, want) {
@@ -63,6 +69,12 @@ export function registerStreamCases() {
       await h.call('mutate', { ns: MODEL.namespace, ops: [{ op: 'set', path: [...MODEL.path], value: MODEL.routable }] })
       await h.call('idle', { sessionId: f.manager })
       f.face = await h.call('pageFace')
+      // The page's first board read stores the owner's zone (docs/plugins/fishball-taskboard.md §4), as
+      // the Task board does before it follows the stream. The store write runs after the answer
+      // (service.js setZone), and it is a board change: one more frame (the view's `now` differs). Let
+      // it land first, so the carrier's own tz finds it stored and the open sends one frame per topic.
+      await h.request(TASKBOARD.board + boardQuery)
+      await quiet()
 
       // R3: the registration contract.
       f.badTopics = {}
@@ -80,14 +92,14 @@ export function registerStreamCases() {
       await en.wait((m) => hasTopics(m, OPEN_TOPICS))
       await quiet()
       f.atOpen = [...en.messages]
-      f.board = (await h.request(TASKBOARD.board)).json
+      f.board = (await h.request(TASKBOARD.board + boardQuery)).json
       f.urls = await h.call('pageUrls', { topic: TOPIC.fake(0) })
       // PS-TB-ST-02: a committed board change is one more fishball-taskboard frame, equal to the new GET body.
-      const saved = await h.request(TASKBOARD.board, { method: 'POST', body: { baseRevision: f.board?.revision ?? 0, tasks: [TASKBOARD.task(TASKBOARD.title)], memos: [] } })
-      f.boardSave = { status: saved.status, json: saved.json }
+      // The owner's board is read-only since e3c8ceaa: Fishball adds the task with its own tool.
+      f.boardSave = await h.call('managerTool', { sessionId: f.manager, name: TASKBOARD.addTool, args: TASKBOARD.addArgs(TASKBOARD.title) })
       await en.wait((m) => m.filter((x) => x?.topic === TOPIC.taskboard).length >= 2)
       await quiet()
-      f.boardAfter = (await h.request(TASKBOARD.board)).json
+      f.boardAfter = (await h.request(TASKBOARD.board + boardQuery)).json
       f.boardFrames = en.of(TOPIC.taskboard).map((m) => m.frame)
       await h.call('pageChange', { topic: TOPIC.fake(0), value: fakeFrame(0, 1) })
       await en.wait((m) => m.filter((x) => x?.topic === TOPIC.fake(0)).length >= 2)
@@ -178,7 +190,7 @@ export function registerStreamCases() {
   wireTest('PS-TB-DT-01', 'bound', 'fishball-taskboard bound: the carrier sends its board topic at open; the board frame equals GET /api/fishball-taskboard/board', async () => {
     const f = await read('atOpen', 'board')
     assert.ok(hasTopics(f.atOpen, TASKBOARD_TOPICS), 'missing taskboard topic: ' + show(topicsOf(f.atOpen)))
-    assert.deepEqual(frameOf(f.atOpen, TOPIC.taskboard), f.board)
+    assert.deepEqual(boardFrame(frameOf(f.atOpen, TOPIC.taskboard)), { managerSessionId: f.manager, board: timeless(f.board) })
   })
   wireTest('PS-TB-DT-01', 'not installed', 'controlled world, fishball-taskboard not installed: the carrier sends only asks and strip', async () => {
     const f = await readUnbound('atOpen', 'rows')
@@ -191,11 +203,12 @@ export function registerStreamCases() {
     assert.deepEqual(topicsOf(f.whenOff.messages), [...BASE_TOPICS].sort(), 'row off')
     assert.deepEqual(topicsOf(f.whenOn.messages), [...BUILT_IN].sort(), 'row back on')
   })
-  wireTest('PS-TB-ST-02', 'board change', 'a committed board change (POST /api/fishball-taskboard/board) sends one more fishball-taskboard frame, equal to the new GET body', async () => {
+  wireTest('PS-TB-ST-02', 'board change', `a committed board change (Fishball's ${TASKBOARD.addTool}) sends one more fishball-taskboard frame, equal to the new GET body`, async () => {
     const f = await read('boardFrames', 'boardAfter', 'boardSave')
-    assert.equal(f.boardSave.status, 200, show(f.boardSave))
+    assert.equal(f.boardSave.offered, true, show(f.boardSave))
+    assert.equal(f.boardSave.value?.ok, true, show(f.boardSave))
     assert.ok(f.boardFrames.length >= 2, show(f.boardFrames))
-    assert.deepEqual(f.boardFrames.at(-1), f.boardAfter)
+    assert.deepEqual(boardFrame(f.boardFrames.at(-1)), { managerSessionId: f.manager, board: timeless(f.boardAfter) })
     assert.ok(f.boardAfter.tasks.some((t) => t.title === TASKBOARD.title), show(f.boardAfter))
   })
 

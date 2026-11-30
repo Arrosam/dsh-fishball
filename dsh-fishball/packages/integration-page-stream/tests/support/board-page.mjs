@@ -67,7 +67,8 @@ export async function boardPage(t, { withUi = true, lang = TB_PAGE.lang } = {}) 
       if (!body) throw new Error(NAMES.taskboard + ' registered no ' + TB_PAGE.bodySlot + ' body')
       const tab = tabInfo(w.React, id)
       tabs.set(id, tab)
-      await page.mount(key(id), () => w.renderEntry(body, { useTabInfo: tab.useTabInfo }))
+      // The slot's `sessionId` owner prop: the tab draws the board only on the manager's conversation.
+      await page.mount(key(id), () => w.renderEntry(body, { useTabInfo: tab.useTabInfo, sessionId: TB_PAGE.manager }))
     },
     async setVisible(id, visible) { tabs.get(id).set(visible); await page.settled() },
     async unmountBoard(id = 0) { await page.unmount(key(id)); tabs.delete(id) },

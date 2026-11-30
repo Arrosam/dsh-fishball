@@ -10,7 +10,7 @@ import { NAMES } from './names.mjs'
 export function prepare({ model }) { model.inputModalities = NAMES.imageModalities }
 export const ready = ({ ctx }) => Boolean(ctx.get(NAMES.instance))
 
-export function ops({ ctx, model }) {
+export function ops({ ctx, model, world }) {
   const instance = () => ctx.get(NAMES.instance)
   const topics = new Map()
   const describe = (error) => ({ name: error?.name ?? null, message: String(error?.message ?? error) })
@@ -46,6 +46,19 @@ export function ops({ ctx, model }) {
     pageDispose({ topic }) { topics.get(topic).dispose?.(); return true },
     pageDisposeAll() { for (const [topic, entry] of topics) { entry.dispose?.(); topics.delete(topic) } return true },
     pageUrls: ({ topic }) => topics.get(topic)?.urls ?? [],
+    /**
+     * One of Fishball's tools run in the manager agent's own scope, as its model would call it. DSH 0.2.2
+     * offers the model only run_code directly, so a scripted direct call would be refused before the tool.
+     */
+    async managerTool({ sessionId, name, args }) {
+      const agent = await world.agentOf(sessionId)
+      const definition = ctx.tools.get(name, agent)
+      if (!definition) return { offered: false }
+      const callId = NAMES.toolCallPrefix + name
+      try {
+        return { offered: true, value: await definition.execute(args, { callId, rootCallId: callId, name, arguments: args, agent, signal: new AbortController().signal }) }
+      } catch (error) { return { offered: true, threw: world.errorInfo(error) } }
+    },
     requestCount: () => model.requests.length,
     requestsCarry: ({ from, text }) => model.requests.slice(from).some((r) => JSON.stringify(r).includes(text)),
   }

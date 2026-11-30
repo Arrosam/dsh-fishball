@@ -36,9 +36,17 @@ export const TOPIC = Object.freeze({
 })
 export const TASKBOARD = Object.freeze({
   board: '/api/fishball-taskboard/board',
-  /** docs/plugins/fishball-taskboard.md §4: a complete task item of a POST body. */
-  task: (title) => ({ id: 't_00000000-0000-4000-8000-0000000000a1', parentId: null, title, note: '', status: 'todo', progress: 0 }),
+  /** The board route's query that stores the owner's zone (docs/plugins/fishball-taskboard.md §4). */
+  zoneParam: 'tz',
+  /**
+   * The board is read-only to the owner since e3c8ceaa (no POST board): a task is added by Fishball's
+   * own tool (docs/plugins/fishball-taskboard.md §3, taskboard_add {tasks:[{title}]}).
+   */
+  addTool: 'taskboard_add',
+  addArgs: (title) => ({ tasks: [{ title }] }),
   title: 'fbtest-ps task',
+  /** A board view field that is the host's clock at the read, so two reads never agree on it. */
+  clock: 'now',
 })
 /** Fishball's model for the scenario: a routable selection the scripted model serves (core's published path). */
 export const MODEL = Object.freeze({ namespace: NAMES.coreNamespace, path: FISHBALL_MODEL.path, routable: Object.freeze({ provider: FAKE.provider, model: FAKE_MODELS.b }) })
@@ -65,10 +73,19 @@ export const TB_PAGE = Object.freeze({
   client: SEAM_PAGE_STREAM.client,
   /** The taskboard's own standalone stream (docs/plugins/fishball-taskboard.md §4). */
   events: '/api/fishball-taskboard/events',
-  /** A board document as GET /api/fishball-taskboard/board answers it (fixture values). */
-  boardOf: (titles, revision = 1) => ({
-    revision, unfinished: titles.length, memos: [],
-    tasks: titles.map((title, i) => ({ id: 't_00000000-0000-4000-8000-00000000000' + i, parentId: null, title, note: '', status: 'todo', progress: 0, createdAt: 1, updatedAt: 1 })),
+  /** The Fishball manager's session the tab is mounted on (fixture value). */
+  manager: 'session-fbtest-ps-manager',
+  /**
+   * A frame of the page-stream topic: `{managerSessionId, board}` (docs/plugins/fishball-taskboard.md
+   * §4, since d9c11f4d), the board as GET /api/fishball-taskboard/board answers it (fixture values).
+   * The tab draws the board only on the manager's conversation.
+   */
+  frameOf: (titles, revision = 1) => ({
+    managerSessionId: TB_PAGE.manager,
+    board: {
+      revision, unfinished: titles.length, memos: [],
+      tasks: titles.map((title, i) => ({ id: 't_00000000-0000-4000-8000-00000000000' + i, parentId: null, title, note: '', status: 'todo', progress: 0, createdAt: 1, updatedAt: 1 })),
+    },
   }),
   titles: Object.freeze({ first: 'fbtest-conn task first', second: 'fbtest-conn task second', hidden: 'fbtest-conn task while hidden' }),
   invalid: Object.freeze([['null', null], ['a string', 'fbtest-not-a-board']]),

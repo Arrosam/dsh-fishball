@@ -14,5 +14,6 @@ export const NAMES = Object.freeze({
   taskboardRow: 'fishball-taskboard',
   imageModalities: Object.freeze(['text', 'image']),
   providerFailure: 'fbtest provider failure',
+  toolCallPrefix: 'fbtest-ps-call-',
   budget: Object.freeze({ readyMs: 60000, pollMs: 100 }),
 })
