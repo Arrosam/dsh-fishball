@@ -5,7 +5,8 @@
  * manager session's durable log.
  *
  * Rows:
- * - WAKE-SYS-TOOL-01: core's MCP.tools copy names workspaces_list and models_list, and the manager is
+ * - WAKE-SYS-TOOL-01: core's MCP.tools copy names workspaces_list and models_list (and, SESSION-PRESETS
+ *   2026-11-30, presets_list), and the manager is
  *   offered both, namespaced for the target, when the target lists them (the lead's request);
  * - WAKE-SYS-ST-01: three events committed together with a live-changed quiet window reach the manager
  *   as ONE delivery holding all three (items 2, 4);
@@ -32,7 +33,7 @@ const T = { timeout: C.budget.boot + MULTI.budget.connectMs * 4 }
 const row = (id, part, title, fn) => caseTest(id, part, title, T, fn)
 const sourceOf = (v) => ({ targetId: v.targetId, endpointEpoch: v.endpointEpoch, serverName: v.serverName, name: v.name })
 /** The two discovery tools (the connector's names, relayed 2026-11-21) and their MCP.tools keys. */
-const DISCOVERY = Object.freeze({ workspacesList: 'workspaces_list', modelsList: 'models_list' })
+const DISCOVERY = Object.freeze({ workspacesList: 'workspaces_list', modelsList: 'models_list', presetsList: 'presets_list' })
 const WAKE = Object.freeze({ path: ['wake', 'quietWindowSeconds'], windowSeconds: 2, msPerSecond: 1000, marker: 'FBTEST-WAKE-SYS-', final: 'FBTEST-FINAL-MESSAGE the session said this' })
 
 /** A K1-shaped tool definition the fake target lists (object input, open output), named `name`. */
@@ -47,10 +48,10 @@ function mailboxEvent(type, payload) {
 export function registerWakeSystemCases() {
   const standalone = multiWorld()
 
-  row('WAKE-SYS-TOOL-01', 'MCP.tools', 'core\'s MCP.tools copy has workspacesList: workspaces_list and modelsList: models_list', () => {
+  row('WAKE-SYS-TOOL-01', 'MCP.tools', 'core\'s MCP.tools copy has workspacesList: workspaces_list, modelsList: models_list and (SESSION-PRESETS) presetsList: presets_list', () => {
     for (const [key, name] of Object.entries(DISCOVERY)) assert.equal(MCP.tools[key], name, 'MCP.tools.' + key)
   })
-  row('WAKE-SYS-TOOL-01', 'offered', 'a target listing workspaces_list and models_list: the manager\'s model is offered both as that target\'s namespaced core tools', async () => {
+  row('WAKE-SYS-TOOL-01', 'offered', 'a target listing workspaces_list, models_list and presets_list: the manager\'s model is offered all three as that target\'s namespaced core tools', async () => {
     const w = await standalone()
     const fake = await w.fake({ name: MULTI.name.office, tools: [...connectorTools(K1.TOOLS), ...Object.values(DISCOVERY).map(discoveryTool)] })
     const a = await w.connect(fake)

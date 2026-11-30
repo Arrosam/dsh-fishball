@@ -20,6 +20,7 @@ const { createWatchdog } = await load('core.js')
 const { openBriefStore } = await load('store.js')
 const { parseVerdict } = await load('verdict.js')
 const { CODE, TOOL, VERDICT, DURING, DRIFT_EVENT, JUDGE_FAILURE, TEXT, JUDGE } = await load('constants.js')
+const { watchdogTools } = await load('tools.js')
 
 const P = 'principal-p'
 const Q = 'principal-q'
@@ -460,6 +461,66 @@ test('DT: session_start refuses → {ok: false, code: start\'s code, message: "s
     assert.equal(w.timers.pending.size, 0, code)
   }
 })
+// ------------------------------------------------------------------------------------------------ SESSION-PRESETS (the user, 2026-11-30)
+// watchdog_session_start's input is session_start's plus purpose/scope, so it accepts session_start's
+// optional preset and hands it to dshConnectorSessions.start unchanged; an unknown preset comes back as
+// the connector's invalid-arguments refusal, reported through TEXT.startRefused.
+
+/** A session_start input schema as the connector publishes it (fixture restating K1's shape: four required, three optional). */
+const START_INPUT = Object.freeze({
+  type: 'object',
+  properties: Object.freeze({
+    folder: Object.freeze({ type: 'string' }), title: Object.freeze({ type: 'string' }), message: Object.freeze({ type: 'string' }),
+    attachments: Object.freeze({ type: 'array', items: Object.freeze({ type: 'string' }) }),
+    model: Object.freeze({ type: 'string' }), reasoningEffort: Object.freeze({ type: 'string' }), preset: Object.freeze({ type: 'string' }),
+  }),
+  required: Object.freeze(['folder', 'title', 'message', 'attachments']),
+  additionalProperties: false,
+})
+const PRESET = 'fbtest-preset'
+const PRESET_REFUSAL = 'Invalid arguments: preset: expected one of ["fbtest-main","fbtest-bare"]'
+const startDefinition = () => watchdogTools(() => { throw new Error('harness: call reached') }, START_INPUT).find((d) => d.name === TOOL.sessionStart)
+
+test('EP (SESSION-PRESETS): watchdog_session_start\'s input has session_start\'s properties (preset included, as a string) plus purpose and scope; required = session_start\'s + purpose; preset optional', () => {
+  const def = startDefinition()
+  assert.ok(def, 'no watchdog_session_start definition')
+  const schema = def.inputSchema
+  for (const [key, node] of Object.entries(START_INPUT.properties)) assert.deepEqual(schema.properties?.[key], node, key)
+  for (const key of ['purpose', 'scope']) assert.equal(schema.properties?.[key]?.type, 'string', key)
+  assert.deepEqual([...schema.required].sort(), [...START_INPUT.required, 'purpose'].sort())
+  assert.equal(schema.required.includes('preset'), false, 'preset became required')
+})
+
+test('EP (SESSION-PRESETS): watchdog_session_start\'s description names preset among session_start\'s arguments', () => {
+  assert.match(TEXT.sessionStart, /\bpreset\b/)
+  assert.match(startDefinition().description, /\bpreset\b/)
+})
+
+// DT over preset × model → what dshConnectorSessions.start receives (purpose and scope never reach it).
+for (const [label, extra] of [
+  ['no preset, no model', {}],
+  ['preset only', { preset: PRESET }],
+  ['preset with model and reasoningEffort', { preset: PRESET, model: 'fake/fbtest', reasoningEffort: 'high' }],
+]) {
+  test('DT (SESSION-PRESETS): ' + label + ' → start receives session_start\'s arguments unchanged, preset only when given; the session is supervised', async (t) => {
+    const w = await world(t, { manager: undefined, start: startsWith() })
+    const r = await startCall(w, { scope: 'tests', ...extra })
+    assert.deepEqual(w.state.starts, [{ principalKey: P, args: { ...START_ARGS, ...extra }, afterManaged: 'function' }])
+    assert.equal(Object.hasOwn(w.state.starts[0].args, 'preset'), Object.hasOwn(extra, 'preset'))
+    assert.equal(r.data?.supervised, true, JSON.stringify(r))
+  })
+}
+
+test('DT (SESSION-PRESETS): an unknown preset → the connector refuses invalid-arguments → {ok: false, code: invalid-arguments, message: "session_start refused: invalid-arguments (<the preset refusal>)"}; nothing briefed, no patrol', async (t) => {
+  const w = await world(t, { manager: undefined, start: refusesWith('invalid-arguments', PRESET_REFUSAL) })
+  const r = await startCall(w, { scope: 'tests', preset: 'fbtest-no-such-preset' })
+  assert.deepEqual(r, { ok: false, code: 'invalid-arguments', message: 'session_start refused: invalid-arguments (' + PRESET_REFUSAL + ')' })
+  assert.equal(w.state.starts[0].args.preset, 'fbtest-no-such-preset')
+  assert.equal(w.store.get(ROOT), undefined)
+  assert.equal(w.wd.delegate.claims(ROOT), false)
+  assert.equal(w.timers.pending.size, 0)
+})
+
 // R-ARGS (the lead, 2026-11-30): the connector's refusal message is appended: 'session_start refused: <code> (<connector message>)'.
 test('DT: session_start refuses with a message → watchdog_session_start\'s message is "session_start refused: <code> (<connector message>)"; nothing briefed', async (t) => {
   for (const [code, message] of [['invalid-arguments', 'Invalid arguments: attachments: required array (pass [] if none)'], ['forbidden', 'fbtest relative folder']]) {

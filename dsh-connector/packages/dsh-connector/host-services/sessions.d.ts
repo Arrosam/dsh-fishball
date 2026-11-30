@@ -75,6 +75,8 @@ export interface SessionStartArgs {
   readonly attachments: readonly string[]
   readonly model?: string
   readonly reasoningEffort?: string
+  /** A usable DSH preset id (presets_list); omitted: DSH's default. An unknown or unusable id is `invalid-arguments`. */
+  readonly preset?: string
 }
 
 /**

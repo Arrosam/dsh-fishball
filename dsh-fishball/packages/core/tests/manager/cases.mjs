@@ -23,6 +23,7 @@ import {
 import { registerRfixManagerCases } from './rfix.mjs'
 import { registerRfix2ManagerCases } from './rfix2.mjs'
 import { registerWatchdogPersonaCases } from './watchdog-persona.mjs'
+import { registerPresetsPersonaCases } from './presets-persona.mjs'
 
 const SYS = Object.freeze({ timeout: 900000 })
 const isCoreTool = (name) => TOOLS.reminders.includes(name) || name === TOOLS.ask || name === TOOLS.withdraw || name === TOOLS.message || TOOLS.privateSkill.test(name)
@@ -377,6 +378,8 @@ export function registerManagerCases() {
   })
   // WD-PERSONA (the user's decision, 2026-11-22): Watchdog's session start, watchdog-persona.mjs.
   registerWatchdogPersonaCases({ read, name, test })
+  // PRESETS-PERSONA (the user, 2026-11-30): session_start's preset comes from presets_list, presets-persona.mjs.
+  registerPresetsPersonaCases({ name, test })
 
   // ------------------------------------------------------------------ MGR-ID: generated identity (R-ID-10, DESIGN §20)
   test(name('MGR-ID-EP-01', 'the first start writes no settings document and saves no identity.id into settings'), async () => {

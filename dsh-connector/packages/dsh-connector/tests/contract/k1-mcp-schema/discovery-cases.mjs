@@ -4,7 +4,7 @@
  * checked with each SDK's own validator.
  * EP: the two new names vs the unchanged sessions_list; accepted vs refused result shapes.
  * BVA: empty / one / several list items; optional fields absent / present; the input with zero
- * properties vs one argument; 22 tools, not 20 or 23.
+ * properties vs one argument; 23 tools (22 + SESSION-PRESETS' presets_list), not 22 or 24.
  * DT: success branch vs refusal branch of the oneOf output (each admits only its own shape).
  */
 import assert from 'node:assert/strict'

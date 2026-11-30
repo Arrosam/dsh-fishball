@@ -5,16 +5,18 @@
  * and a workspace's `available` is the same directory check session_start's `placeOf` applies
  * (folder.js), so a listed choice is one session_start accepts.
  *
- * Neither is scoped to managed sessions: both describe this DSH, not a session. Whether to scope or
+ * SESSION-PRESETS adds DSH's agent presets (`presets_list`, presets.js), the roster session_start's
+ * `preset` is checked against.
+ *
+ * None is scoped to managed sessions: each describes this DSH, not a session. Whether to scope or
  * hide workspaces per agent is a product decision not taken (see the package README).
  */
 import { REFUSAL } from '../../mcp-schema/index.js'
 import { RefusalError } from '../errors.js'
 import { modelCatalog, modelRoute, reasoningEffortsOf } from '../model-catalog.js'
 import { isDirectory } from './folder.js'
-
-/** `fields` without the keys whose value is undefined (optional output fields stay absent). */
-const defined = (fields) => Object.fromEntries(Object.entries(fields).filter(([, value]) => value !== undefined))
+import { presetRoster } from './presets.js'
+import { defined } from './support.js'
 
 /** DSH's ModelCatalog → models_list's fields. A provider failure's message is never passed on. */
 export function modelsOf(catalog) {
@@ -34,7 +36,7 @@ export function modelsOf(catalog) {
 
 /**
  * @param ctx - the row's context (`sessionController`, `workspaceRegistry`)
- * @returns `{models: {list}, workspaces: {list}}`, the discovery part of C-TOOLS' domain port
+ * @returns `{models: {list}, workspaces: {list}, presets: {list}}`, the discovery part of C-TOOLS' domain port
  */
 export function createDiscovery(ctx) {
   return Object.freeze({
@@ -51,5 +53,6 @@ export function createDiscovery(ctx) {
         workspaceId: workspace.id, title: workspace.title, path: workspace.path, available: await isDirectory(workspace.path),
       }))),
     }),
+    presets: Object.freeze({ list: () => presetRoster(ctx) }),
   })
 }

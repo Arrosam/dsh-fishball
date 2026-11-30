@@ -15,7 +15,7 @@
 import { APPROVAL_FIELD_TEXT, APPROVAL_TOOL_TEXT, REFUSAL, RESYNC_REASON, TOOL } from './constants.js'
 import { array, boolean, constant, frozen, integer, nullable, object, oneOfStrings, string } from './schema.js'
 import {
-  approvalAnswer, riskField, defaultModel, delivery, descriptor, grantSummary, mailboxEvent, modelSummary, promptDecision, promptSummary,
+  approvalAnswer, riskField, defaultModel, delivery, descriptor, grantSummary, mailboxEvent, modelSummary, promptDecision, presetSummary, promptSummary,
   questionAnswerItem, readMessage, sessionSummary, time, unavailableProvider, workspaceSummary,
 } from './shapes.js'
 
@@ -50,8 +50,12 @@ const DEFINITIONS = [
   tool(TOOL.modelsList, 'List the models this DSH can start a session on now. Pass a model\'s exact model string (provider/model) as session_start\'s model, and optionally one of its reasoningEfforts as reasoningEffort.',
     object({}),
     success({ models: array(modelSummary()), defaultModel: defaultModel(), unavailableProviders: array(unavailableProvider()) })),
-  tool(TOOL.sessionStart, 'Start a session and attempt to manage it and send its first message. Set folder to a registered workspace ID or an absolute path to an existing directory, not a display name. Use the workspace ID or its registered directory for workspace placement. An unregistered directory starts the session under Ungrouped. workspaces_list and models_list list the accepted folder, model and reasoningEffort values.',
-    object({ folder: string(), title: string(), message: string(), attachments: attachments() }, { model: string(), reasoningEffort: string() }),
+  // SESSION-PRESETS: what session_start's preset accepts, read live from DSH's preset registry.
+  tool(TOOL.presetsList, 'List the DSH presets a session can start with: id (pass it as session_start\'s preset), name if any, whether it is the default, whether it is usable now, and the plugins it composes.',
+    object({}),
+    success({ presets: array(presetSummary()) })),
+  tool(TOOL.sessionStart, 'Start a session and attempt to manage it and send its first message. Set folder to a registered workspace ID or an absolute path to an existing directory, not a display name. Use the workspace ID or its registered directory for workspace placement. An unregistered directory starts the session under Ungrouped. workspaces_list, models_list and presets_list list the accepted folder, model, reasoningEffort and preset values. Omit preset for DSH\'s default; an explicit model or reasoningEffort overrides the preset\'s.',
+    object({ folder: string(), title: string(), message: string(), attachments: attachments() }, { model: string(), reasoningEffort: string(), preset: string() }),
     success({ sessionId: string(), managed: boolean(), running: boolean() }, { titleError: string(), workspaceError: string() })),
   tool(TOOL.sessionMessage, 'Send a message to a session you manage. An unconfirmed delivery is never retried.',
     object({ sessionId: string(), message: string(), attachments: attachments() }),

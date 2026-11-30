@@ -110,6 +110,8 @@ export const SERVICE = Object.freeze({
 export const OPTIONAL_SERVICE = Object.freeze({
   /** DSH's session titles (dsh-base's session-title row; absent only if a profile turns that row off): session_start names the new session. */
   sessionTitle: 'sessionTitle',
+  /** DSH's agent preset registry (dsh-web-app's roster): presets_list and session_start's preset (src/domain/presets.js). */
+  agentPresets: 'agentPresets',
 })
 
 /**

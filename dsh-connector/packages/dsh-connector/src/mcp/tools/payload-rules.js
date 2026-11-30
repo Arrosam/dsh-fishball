@@ -29,7 +29,7 @@ const fail = (code) => { throw new PayloadRefusal(code) }
 
 /** The argument names the rules refuse (K1 tool input fields). */
 const FIELD = Object.freeze({
-  attachments: 'attachments', sessionId: 'sessionId', folder: 'folder', model: 'model', reasoningEffort: 'reasoningEffort',
+  attachments: 'attachments', sessionId: 'sessionId', folder: 'folder', model: 'model', reasoningEffort: 'reasoningEffort', preset: 'preset',
   workspaceId: 'workspaceId', limit: 'limit', maxMessages: 'maxMessages', maxBytes: 'maxBytes', checkTurn: 'checkTurn',
   assignmentId: 'assignmentId', turnSeq: 'turnSeq', approvalId: 'approvalId', offerId: 'offerId', questionId: 'questionId',
   answers: 'answers', id: 'id', selected: 'selected', approve: 'approve', feedback: 'feedback', promptId: 'promptId',
@@ -168,6 +168,7 @@ const RULES = Object.freeze({
     nonEmpty(args.folder, FIELD.folder)
     if (has(args, FIELD.model)) nonEmpty(args.model, FIELD.model)
     if (has(args, FIELD.reasoningEffort)) nonEmpty(args.reasoningEffort, FIELD.reasoningEffort)
+    if (has(args, FIELD.preset)) nonEmpty(args.preset, FIELD.preset)
     attachments(args.attachments)
   },
   [TOOL.sessionMessage]: delivery,

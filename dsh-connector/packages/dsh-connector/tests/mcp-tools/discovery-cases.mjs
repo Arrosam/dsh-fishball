@@ -1,5 +1,7 @@
 /**
- * DISCOVERY-TOOLS black-box rows (the user's decision, 2026-11-21): two full-scope core tools that
+ * DISCOVERY-TOOLS black-box rows (the user's decision, 2026-11-21), and SESSION-PRESETS' presets_list
+ * (the user, 2026-11-30: a third discovery tool, after models_list, reading `presets.list()`, answering
+ * {ok, presets}; an unreadable roster is feature-off): two full-scope core tools that
  * tell a manager what session_start accepts, read live from DSH through the domain port.
  * Requirements (written from the decision, not from src/domain/discovery.js or the handlers):
  * - models_list and workspaces_list are listed for a full caller, right after sessions_list, each
@@ -44,13 +46,15 @@ const NOT_A_CODE = 'fbtest-not-a-refusal-code'
 const SPECS = Object.freeze([
   { tool: TOOL.modelsList, port: 'models', wrap: (answer) => ({ ok: true, ...answer }), answer: () => ({ models: [D.effortModel], defaultModel: D.defaultWithEffort, unavailableProviders: [] }) },
   { tool: TOOL.workspacesList, port: 'workspaces', wrap: (answer) => ({ ok: true, workspaces: answer }), answer: () => [D.workspaces[0]] },
+  // SESSION-PRESETS (the user, 2026-11-30; port relayed by the lead: domain.presets.list() answers the mapped list).
+  { tool: TOOL.presetsList, port: 'presets', wrap: (answer) => ({ ok: true, presets: answer }), answer: () => [D.presets[0]] },
 ])
 
 /** A fake domain port: `list()` answers (or throws) `outcome()` per port member, and every call is recorded. */
 function fakeDomain(outcomes) {
   const calls = []
   const member = (port) => ({ async list(...args) { calls.push([port, args.length]); return outcomes[port]() } })
-  return { calls, domain: { models: member('models'), workspaces: member('workspaces') } }
+  return { calls, domain: { models: member('models'), workspaces: member('workspaces'), presets: member('presets') } }
 }
 /** P paired with a full token over the fake domain; `outcomes` default to each spec's ordinary answer. */
 async function world(t, sdk, outcomes = {}) {
@@ -62,12 +66,12 @@ async function world(t, sdk, outcomes = {}) {
 const callTool = (client, name, args) => client.callTool({ name, ...(args === undefined ? {} : { arguments: args }) })
 
 function partitions(sdk) {
-  caseTest(sdk, ID.ep, 'tools/list (full)', 'a full caller lists workspaces_list and models_list right after sessions_list, each with the closed empty input', async (t) => {
+  caseTest(sdk, ID.ep, 'tools/list (full)', 'a full caller lists workspaces_list and models_list right after sessions_list, then presets_list (SESSION-PRESETS), each with the closed empty input', async (t) => {
     const { client } = await world(t, sdk)
     const listed = (await client.listTools()).tools
     const names = listed.map((x) => x.name)
     const at = names.indexOf(TOOL.sessionsList)
-    assert.deepEqual(names.slice(at, at + 3), [TOOL.sessionsList, TOOL.workspacesList, TOOL.modelsList])
+    assert.deepEqual(names.slice(at, at + 5), [TOOL.sessionsList, TOOL.workspacesList, TOOL.modelsList, TOOL.presetsList, TOOL.sessionStart])
     for (const spec of SPECS) {
       const tool = listed.find((x) => x.name === spec.tool)
       assert.deepEqual(tool.inputSchema, D.emptyInput, spec.tool)
@@ -125,6 +129,15 @@ function boundaries(sdk) {
       assert.deepEqual(assertSuccess(await callTool(client, TOOL.workspacesList, {})), { ok: true, workspaces: list })
     })
   }
+  // SESSION-PRESETS: the port's mapped list passes through as given; optional name/description absent stay absent.
+  for (const [label, list] of [['empty roster', []], ['one preset, no name or description, no plugins', [D.presets[1]]], ['several: named default, bare, unusable', D.presets], ['roster order reversed', [...D.presets].reverse()]]) {
+    caseTest(sdk, ID.bva, `${TOOL.presetsList} (${label})`, 'passes through exactly, in roster order; absent name/description stay absent', async (t) => {
+      const { client } = await world(t, sdk, { presets: () => list })
+      const s = assertSuccess(await callTool(client, TOOL.presetsList, {}))
+      assert.deepEqual(s, { ok: true, presets: list })
+      for (const [i, p] of s.presets.entries()) for (const key of ['name', 'description']) assert.equal(Object.hasOwn(p, key), Object.hasOwn(list[i], key), p.id + ' ' + key)
+    })
+  }
 }
 
 /** Port answers that do not fit each tool's output schema (missing, mistyped or undeclared members). */
@@ -137,6 +150,12 @@ const MALFORMED = Object.freeze({
     ['reasoningEfforts not a list', () => ({ models: [{ ...D.plainModel, reasoningEfforts: 'low' }], defaultModel: D.defaultWithoutEffort, unavailableProviders: [] })],
     ['an effort id not a string', () => ({ models: [{ ...D.plainModel, reasoningEfforts: [1] }], defaultModel: D.defaultWithoutEffort, unavailableProviders: [] })],
     ['an undeclared model member', () => ({ models: [{ ...D.plainModel, fbtestExtra: true }], defaultModel: D.defaultWithoutEffort, unavailableProviders: [] })],
+  ],
+  [TOOL.presetsList]: [
+    ['not a list', () => ({ presets: D.presets })],
+    ['usable not a boolean', () => [{ ...D.presets[0], usable: 'yes' }]],
+    ['plugins missing', () => [{ id: D.presets[0].id, default: true, usable: true }]],
+    ['a broken diagnostic passed on (an undeclared member)', () => [{ ...D.presets[2], broken: D.secret }]],
   ],
   [TOOL.workspacesList]: [
     ['not a list', () => ({ workspaces: D.workspaces })],

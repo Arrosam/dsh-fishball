@@ -245,6 +245,7 @@ export const TOOL = Object.freeze({
   sessionsList: 'sessions_list',
   workspacesList: 'workspaces_list',
   modelsList: 'models_list',
+  presetsList: 'presets_list',
   sessionStart: 'session_start',
   sessionMessage: 'session_message',
   sessionRedirect: 'session_redirect',

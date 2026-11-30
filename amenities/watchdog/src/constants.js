@@ -82,7 +82,7 @@ export const START_CODE = Object.freeze({
 })
 
 export const TEXT = Object.freeze({
-  sessionStart: 'Start a session exactly as session_start does (same folder, title, message, attachments, model and reasoningEffort), and assign Watchdog to it in the same step, before its first message is sent, so Watchdog supervises it from its very first request. purpose and scope are watchdog_brief\'s. The answer is session_start\'s, plus supervised: whether the brief took effect (it needs the session to be managed by you). Use it instead of session_start followed by watchdog_brief: a request the session makes before a later brief always comes to you.',
+  sessionStart: 'Start a session exactly as session_start does (same folder, title, message, attachments, model, reasoningEffort and preset), and assign Watchdog to it in the same step, before its first message is sent, so Watchdog supervises it from its very first request. purpose and scope are watchdog_brief\'s. The answer is session_start\'s, plus supervised: whether the brief took effect (it needs the session to be managed by you). Use it instead of session_start followed by watchdog_brief: a request the session makes before a later brief always comes to you.',
   /**
    * A start refusal's message: its K1 code, which the connector replaces with operation-failed when
    * this tool may not answer it (K2), and the connector's own words when it gave any (a refused

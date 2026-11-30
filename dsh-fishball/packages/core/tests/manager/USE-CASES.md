@@ -33,6 +33,8 @@ One scenario per SDK, two boots of one home under the repo's TEST_HOMES (os.tmpd
 | WD-PERSONA-EP-05 | EP | `PERSONA_ROLE` | watchdog_brief named with "only … running … after the brief" |
 | WD-PERSONA-EP-06 | EP (source of the names) | persona.js in a temp copy whose contract `WATCHDOG.tools` names are swapped | the swapped names appear, the real ones do not (no literals) |
 | WD-PERSONA-DT-01 / 02 | DT (Watchdog offered / not) | `PERSONA_ROLE` | every Watchdog-tool line carries the condition; session_start guidance stays in Watchdog-free lines and nothing forbids session_start |
+| PRESETS-PERSONA-EP-01 | EP | core's contract `MCP.tools` | `presetsList: presets_list` (SESSION-PRESETS, the user 2026-11-30) |
+| PRESETS-PERSONA-EP-02 / 03 | EP | `PERSONA_ROLE` | a line names presets_list, session_start and preset; preset only as an id from presets_list; omit it for DSH's default |
 | WD-PERSONA-EP-07 | EP | session_start lines | placement (workspaceId as folder, verified ID or absolute path, workspaceError), model from models_list, hand-over still there |
 | WD-PERSONA-ST-01 | ST (before → after) | persona of the parent of the commit that brought WATCHDOG into persona.js vs now | every earlier line kept in order; the only new line is the Watchdog one (skipped if the clone lacks that history) |
 | WD-PERSONA-EP-08 / 09 | EP (style) | `PERSONA_ROLE` | one bold rule line, still last; no CR, no trailing newline; the Watchdog line has balanced `**` and no Chinese mark before a closing `**` |

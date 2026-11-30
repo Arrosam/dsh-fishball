@@ -22,7 +22,7 @@
  *     - `describe(sessionId) → Promise<SessionSummary | undefined>`: undefined for no such (or an
  *       archived) session;
  *     - `start(args, {onCreated}) → Promise<{sessionId, running, titleError?, workspaceError?}>`: the start
- *       (folder resolution, title, model, first message) with no watch; it awaits
+ *       (folder resolution, preset, title, model, first message) with no watch; it awaits
  *       `onCreated(sessionId)` once the session exists and before its first message, so the
  *       caller manages it before its first turn can produce an event (R-ROUTE-01);
  *     - `message`, `redirect({sessionId, message, attachments, admit}) → Promise<{status, running}>`
@@ -44,6 +44,8 @@
  *   - `domain.workspaces`: `list() → Promise<WorkspaceSummary[]>` (every registered workspace);
  *   - `domain.models`: `list() → Promise<{models, defaultModel, unavailableProviders}>` (DSH's live
  *     catalog; an unreadable catalog throws `RefusalError(feature-off)`) (DISCOVERY-TOOLS);
+ *   - `domain.presets`: `list() → Promise<PresetSummary[]>` (DSH's agent presets; [] without a
+ *     roster; an unreadable roster throws `RefusalError(feature-off)`) (SESSION-PRESETS);
  * - `contributions` (optional): C-EXT's `{list, call}`; contributed tools follow the core tools;
  * - `now`: the injected clock (epoch ms); `logger`: `{warn}`.
  *

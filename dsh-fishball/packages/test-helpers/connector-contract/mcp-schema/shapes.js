@@ -83,6 +83,18 @@ export const modelSummary = () => object(
 /** The model a session starts on when session_start names none. */
 export const defaultModel = () => object({ model: modelRoute() }, { reasoningEffort: string() })
 
+/**
+ * One DSH agent preset (presets_list, SESSION-PRESETS): `id` is what session_start's `preset`
+ * takes. A preset composes a session's plugins (persona, tools, prompt sections, skills); it
+ * carries no model, so `plugins` (the module of each enabled or conditional row, in order, once
+ * each) is its summary. `usable` is false while DSH cannot compose it (its diagnostic is not
+ * passed on); session_start refuses such an id.
+ */
+export const presetSummary = () => object(
+  { id: string(), default: boolean(), usable: boolean(), plugins: array(string()) },
+  { name: string(), description: string() },
+)
+
 /** A provider whose catalog could not be read now; its error text is never passed on. */
 export const unavailableProvider = () => object({ provider: string(), providerName: string() })
 

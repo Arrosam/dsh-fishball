@@ -29,7 +29,8 @@
  *    session_start's missing or empty `folder` adds the folder advice to either;
  * 5. the tool's body (handlers.js). A `{ok: false, code}` is that refusal; a code outside K1's
  *    REFUSAL is a wiring fault, logged by that code and answered `operation-failed`. A throw is a
- *    refusal only for a domain `RefusalError` whose code is in K1's REFUSAL; anything else
+ *    refusal only for a domain `RefusalError` whose code is in K1's REFUSAL (an `ArgumentRefusal`,
+ *    session_start's preset, keeps its words naming the field); anything else
  *    (`PairStore.pair`'s `TypeError` for an invalid id, W3 brief F6, included) is
  *    `operation-failed`, logged by its error code or class only, never its message, so no id,
  *    argument or token reaches the client or the log;
@@ -40,7 +41,7 @@
  */
 import { ProtocolError, ProtocolErrorCode } from '@modelcontextprotocol/server'
 import { PAIR_ONLY, REFUSAL, SCOPE, TOOL, TOOLS, okResult, refusalResult } from '../../../mcp-schema/index.js'
-import { FolderRefusal, RefusalError, diagnosticOf } from '../../errors.js'
+import { FolderRefusal, RefusalError, diagnosticOf, refusalDetail } from '../../errors.js'
 import { validateValue } from '../../schema-value/index.js'
 import { argumentsRefusal } from '../../schema-value/refusal.js'
 import { exceedsToolInputLimit } from '../../schema-value/tool-input.js'
@@ -108,7 +109,7 @@ export function createDispatch({ handlers, contributions, pairs, now, logger }) 
     } catch (error) {
       const code = refusalCode(error)
       if (code === undefined) return failed(LOG.toolFailed, diagnosticOf(error))
-      return refusalResult(code, {}, error instanceof FolderRefusal ? FOLDER_ADVICE : undefined)
+      return refusalResult(code, {}, error instanceof FolderRefusal ? FOLDER_ADVICE : refusalDetail(error))
     }
   }
 

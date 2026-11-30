@@ -10,7 +10,8 @@
  * - who manages a session is K1c `ManagedState`'s alone (the caller's `onCreated`); this port keeps
  *   no managed, watch or audit state.
  *
- * start runs create -> title -> model (when the caller named one) -> onCreated -> first delivery.
+ * start runs create (with the caller's preset, if any) -> title -> model (when the caller named one)
+ * -> onCreated -> first delivery.
  * It never creates a folder: `placeOf` (folder.js) resolves the folder to an existing workspace or
  * an existing absolute directory before this port is called.
  *
@@ -36,6 +37,7 @@ import { RefusalError } from '../errors.js'
 import { MODEL_ERROR, ModelChoiceError } from '../model-catalog.js'
 import { headerOf, isSessionGone, isSubagentHeader, senderOf, textOfEvent } from '../session-info.js'
 import { prepareSessionModel, applySessionModel } from '../session-model.js'
+import { checkedPreset, isPresetRejection, presetRefusal } from './presets.js'
 import { byteLength, cutToBytes } from '../text.js'
 import { createImagePort } from './images.js'
 import { stopTree } from './tree-stop.js'
@@ -354,12 +356,15 @@ export function createSessionPort(ctx, options) {
   /**
    * Create the session through DSH. DSH creates it first and adds it to the workspace second;
    * when only that step fails the session exists (under Ungrouped), so it still starts with DSH's
-   * own code for the partial failure (`workspaceError`).
+   * own code for the partial failure (`workspaceError`). A preset that went away or broke after
+   * start's check is refused by DSH before any session exists; it answers the check's own refusal,
+   * with the ids usable now (its consumed hostRefs stay consumed).
    */
-  async function createSession(target) {
+  async function createSession(target, agentPreset) {
     try {
-      return { sessionId: (await ctx.sessionController.create(target)).sessionId }
+      return { sessionId: (await ctx.sessionController.create(agentPreset === undefined ? target : { ...target, agentPreset })).sessionId }
     } catch (error) {
+      if (isPresetRejection(error)) throw await presetRefusal(ctx)
       const sessionId = error?.code === WORKSPACE_ERROR.dshCode ? error.details?.sessionId : undefined
       if (typeof sessionId !== 'string' || sessionId.length === 0) throw startRefusal(error)
       return { sessionId, workspaceError: WORKSPACE_ERROR.attachFailed }
@@ -391,15 +396,19 @@ export function createSessionPort(ctx, options) {
    * then, and reports the outcome itself. A failed first delivery still answers the sessionId
    * (logged): the session exists.
    */
-  async function start({ target, title, model, reasoningEffort, message, attachments: hostRefs = [], onCreated }) {
+  async function start({ target, title, model, reasoningEffort, preset, message, attachments: hostRefs = [], onCreated }) {
     // Bounded first: an oversized first message creates no session.
     boundMessage(message, readLimits())
     // Validate the model before anything is created, so a refused choice leaves no session behind.
     let selection
     try { selection = await prepareSessionModel(ctx, model, reasoningEffort) } catch (error) { throw startRefusal(error) }
-    // Consume hostRefs only after the model check: a refused model keeps the refs usable.
+    // The preset too (SESSION-PRESETS): DSH resolves it inside create, but an unknown id must be
+    // refused with the usable ids before a session exists. It composes plugins only, so the model
+    // selection above is applied after creation exactly as without a preset.
+    const agentPreset = await checkedPreset(ctx, preset)
+    // Consume hostRefs only after the model and preset checks: a refusal keeps the refs usable.
     const attachments = await attachmentsOf(hostRefs)
-    const created = await createSession(target)
+    const created = await createSession(target, agentPreset)
     const named = nameSession(created.sessionId, title)
     if (selection !== undefined) await applySessionModel(ctx, created.sessionId, selection)
     await onCreated(created.sessionId)

@@ -33,6 +33,21 @@ export class RefusalError extends Error {
   }
 }
 
+/**
+ * A refusal whose fixed words name the refused argument (`invalid-arguments` for a value only
+ * DSH's live state can judge, such as session_start's `preset`). `detail` is built from
+ * connector text and DSH ids only, never a thrown message.
+ */
+export class ArgumentRefusal extends RefusalError {
+  constructor(code, detail) {
+    super(code)
+    this.detail = detail
+  }
+}
+
+/** The refusal's own words, when it carries any. */
+export const refusalDetail = (error) => (error instanceof ArgumentRefusal ? error.detail : undefined)
+
 /** Marks a placement refusal so MCP can offer folder guidance without exposing thrown text. */
 export class FolderRefusal extends RefusalError {}
 
