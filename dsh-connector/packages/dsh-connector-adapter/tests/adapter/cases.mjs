@@ -42,6 +42,19 @@ export async function authorizedWorld(t, sdk, options) {
   const grant = (await w.n.record(M)).payload
   return { w, grant, E: grant.tokens.expiresAt }
 }
+/**
+ * Waits until the stored grant of `m` expires at or after `minExpiresAt` (a refresh's new grant is
+ * adopted) and a fake-clock timer is pending exactly at its E − LEAD; returns that E. Fails the case
+ * if that does not happen within WAIT.eventuallyMs.
+ */
+async function armedLifetime(w, minExpiresAt, lifetime = 0) {
+  const E = await eventually(async () => {
+    const expiresAt = (await w.n.record(M))?.payload?.tokens?.expiresAt
+    return expiresAt >= minExpiresAt && w.clock.pending().includes(expiresAt - K.leadMs - w.clock.now()) && expiresAt
+  })
+  assert.ok(E, `after lifetime ${lifetime}: no stored grant with its refresh timer armed at E − LEAD`)
+  return E
+}
 /** The stored access token of `m`. */
 export const storedToken = async (n, server = M) => (await n.record(server))?.payload?.tokens?.access_token
 
@@ -150,15 +163,20 @@ export function registerAdapterCases(sdk) {
     assert.equal(w.c.mcpRequests().at(-1).headers[WEB.authorization], WEB.bearer + at)
   })
   caseTest(sdk, 'AUTH-UC-12', 'main 8', 'across three lifetimes: one refresh per lifetime at E − LEAD; the child row is never restarted and keeps working', async (t) => {
-    const { w } = await authorizedWorld(t, sdk)
+    const { w, E: first } = await authorizedWorld(t, sdk)
     const fiber = w.n.child(M)
     const connects = discovers(w.c).length
+    // C counts a refresh when its request arrives, before N has stored and adopted the new grant and
+    // armed the next timer. Moving the fake clock before that reads the old E (no timer fires) or
+    // arms the new timer after the move (1 s past the clock, never fired): a load-dependent race.
+    // So each lifetime starts once the stored grant's E − LEAD timer is pending on the fake clock.
+    let E = await armedLifetime(w, first)
     for (let i = 1; i <= ROWS.lifetimes; i += 1) {
-      const E = (await w.n.record(M)).payload.tokens.expiresAt
       await w.clock.to(E - K.leadMs)
       assert.ok(await eventually(() => w.c.refreshRequests().length === i), `lifetime ${i}: ${w.c.refreshRequests().length} refreshes`)
       const call = await w.n.call(M, WHOAMI)
       assert.ok(call.value, `lifetime ${i}: the call failed: ${call.error}`)
+      E = await armedLifetime(w, E + K.tickMs, i)
     }
     assert.equal(w.c.refreshRequests().length, ROWS.lifetimes)
     assert.equal(w.n.child(M), fiber, 'the child row was replaced')
