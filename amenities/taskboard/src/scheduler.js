@@ -16,10 +16,10 @@
  * A reserved notice is kept in the outbox until core accepted it; a retry reuses its dedupe key,
  * which core's notify deduplicates, so a restart never sends a second copy or debits twice.
  */
-import { ACTIVITY, CLOSED_STATUSES, LIMITS, LOG, SCHEDULE, NAMESPACE } from './constants.js'
+import { ACTIVITY, CLOSED_STATUSES, LOG, SCHEDULE, NAMESPACE } from './constants.js'
 import { isEligible, wakeEntry, wakeNotice, expiryNotice } from './wake.js'
-import { routineOpensAt, usedOn } from './routine.js'
-import { expireRoutines, forceHostStatuses, sessionsOf, withActivity } from './tasks.js'
+import { dailyUsage, issuedThisEpisode, recordWake, routineOpensAt } from './routine.js'
+import { expireRoutines, forceHostStatuses, sessionsOf, withActivity, withoutEpisode } from './tasks.js'
 
 const noticeKey = (noticeId) => SCHEDULE.notifyKeyPrefix + noticeId
 const NOTICE = SCHEDULE.notice
@@ -52,15 +52,14 @@ export function plan(doc, { now, stopKey: given, deliverable, stateOf, timeZone,
     const routine = next.routines[task.id]
     const before = wakes[task.id] ?? { issued: [] }
     if (!isEligible({ task, sessions, routine, now })) {
-      if (before.eligibleSince !== undefined) { const { eligibleSince: _gone, ...rest } = before; wakes[task.id] = rest }
+      if (before.eligibleSince !== undefined) wakes[task.id] = withoutEpisode(before)
       continue
     }
     const wake = before.eligibleSince === undefined ? { ...before, eligibleSince: now } : before
     let due
     if (reserved.has(task.id)) { wakes[task.id] = wake; continue }
     if (routine === undefined) {
-      const issuedSince = wake.issued.some((at) => at >= wake.eligibleSince)
-      due = !issuedSince || (stopKey !== undefined && wake.stopKey !== stopKey)
+      due = !issuedThisEpisode(wake) || (stopKey !== undefined && wake.stopKey !== stopKey)
     } else {
       const opens = routineOpensAt(routine, wake, now, timeZone).at
       due = now >= opens
@@ -69,9 +68,9 @@ export function plan(doc, { now, stopKey: given, deliverable, stateOf, timeZone,
       if (!due) nextAt = Math.min(nextAt ?? opens, opens)
     }
     if (!due || !deliverable) { wakes[task.id] = wake; continue }
-    const issued = [...wake.issued, now].slice(-LIMITS.issued)
+    const issued = recordWake(wake.issued, now)
     wakes[task.id] = { ...wake, issued, ...(stopKey === undefined ? {} : { stopKey }) }
-    const usage = routine?.maxWakesPerDay ? { used: usedOn(issued, now, timeZone), limit: routine.maxWakesPerDay } : undefined
+    const usage = dailyUsage(routine, issued, now, timeZone)
     entries.push(wakeEntry({ task, sessions, usage }))
     members.push(task.id)
   }
@@ -119,6 +118,8 @@ export function createScheduler({ store, stateOf, deliverable, notify, timeZone,
     timer.unref?.()
   }
 
+  const retire = (noticeId) => store.change((doc) => ({ doc: { ...doc, outbox: doc.outbox.filter((entry) => entry.noticeId !== noticeId) } }))
+
   /**
    * Send what the outbox holds; an accepted item leaves it. A wake waits until Fishball may be told
    * (a held report, `wake: false`, is admitted by core at Fishball's next turn and may go now). One
@@ -133,7 +134,7 @@ export function createScheduler({ store, stateOf, deliverable, notify, timeZone,
       // obsolete: retired unsent, its debit kept (proposal: "if Fishball handles the task first,
       // suppress the obsolete entry"; "stale means retire it, not a second debit").
       if (item.taskIds?.length > 0 && !item.taskIds.some((taskId) => (item.owner ? stillOpen : stillEligible)(store.read(), taskId))) {
-        await store.change((doc) => ({ doc: { ...doc, outbox: doc.outbox.filter((entry) => entry.noticeId !== item.noticeId) } }))
+        await retire(item.noticeId)
         continue
       }
       try {
@@ -144,7 +145,7 @@ export function createScheduler({ store, stateOf, deliverable, notify, timeZone,
         if (!item.unconfirmed) await store.change((doc) => ({ doc: { ...doc, outbox: doc.outbox.map((entry) => entry.noticeId === item.noticeId ? { ...entry, unconfirmed: true } : entry) } }))
         continue
       }
-      await store.change((doc) => ({ doc: { ...doc, outbox: doc.outbox.filter((entry) => entry.noticeId !== item.noticeId) } }))
+      await retire(item.noticeId)
     }
   }
 

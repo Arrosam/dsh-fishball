@@ -6,7 +6,7 @@
 import { randomUUID } from 'node:crypto'
 import { ACTIVITY, CLOSE, CLOSED_STATUSES, CODE, END_REASON, HOST, NAMESPACE, ROUTE, SCHEDULE, SESSION_OUTCOME, TEXT } from './constants.js'
 import { addTasks, changeMemo, isRecord, refusal, updateTask } from './board.js'
-import { isTimeZone, localDay, normalizeRoutine, usedOn } from './routine.js'
+import { isTimeZone, localDay, normalizeRoutine, ROUTINE_FIELDS, usedOn } from './routine.js'
 import { activeBindings, attach, closeBindings, newEpisode, sessionsOf, withActivity, withTasks, zoneOf } from './tasks.js'
 import { OWNER_CLOSE, instructionOf, ownedTask, ownerArgs, reopenCommit } from './owner.js'
 import { closeCommit, closePlan, closeRecord, isClosed, worthTelling } from './close.js'
@@ -22,8 +22,7 @@ const taskIn = (doc, taskId) => {
 const checkVersion = (task, expected) => {
   if (expected !== undefined && expected !== task.version) throw refusal(CODE.stale, 'expectedVersion')
 }
-const ROUTINE_ARGS = Object.freeze(['taskId', 'expectedVersion', 'clear', 'maxWakesPerDay', 'minIntervalSeconds', 'durationSeconds', 'unlimited', 'renew'])
-const ROUTINE_FIELDS = Object.freeze(['maxWakesPerDay', 'minIntervalSeconds', 'durationSeconds', 'unlimited', 'renew'])
+const ROUTINE_ARGS = Object.freeze(['taskId', 'expectedVersion', 'clear', ...ROUTINE_FIELDS])
 
 /**
  * @param deps.store, deps.sessions (sessions.js), deps.stateOf(binding) (the observed state),

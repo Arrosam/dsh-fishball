@@ -102,6 +102,9 @@ export function closeBindings(doc, match, reason, at) {
   return newEpisode(next, closing.map((binding) => binding.taskId))
 }
 
+/** Clear the episode marker without dropping a task's wake history or last stop. */
+export const withoutEpisode = ({ eligibleSince: _gone, ...rest }) => rest
+
 /**
  * Start a new wake episode for these tasks (contract §5 "Edges"): a return, a closed binding or a
  * routine change lets an eligible task wake again at once (or as its gates allow), even when no
@@ -111,7 +114,7 @@ export function newEpisode(doc, taskIds) {
   const affected = taskIds.filter((id) => doc.wakes[id]?.eligibleSince !== undefined)
   if (affected.length === 0) return doc
   const wakes = { ...doc.wakes }
-  for (const id of affected) { const { eligibleSince: _gone, ...rest } = wakes[id]; wakes[id] = rest }
+  for (const id of affected) wakes[id] = withoutEpisode(wakes[id])
   return { ...doc, wakes }
 }
 
