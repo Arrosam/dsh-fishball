@@ -3,6 +3,4 @@
 import { forEachVersion } from 'dsh-connector-test-helpers/cases'
 import { registerWatchdogLiveCases } from './cases.mjs'
 
-forEachVersion((version) => {
-  registerWatchdogLiveCases(version)
-})
+forEachVersion(registerWatchdogLiveCases)

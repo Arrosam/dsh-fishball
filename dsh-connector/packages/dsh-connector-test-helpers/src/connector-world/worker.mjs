@@ -15,6 +15,7 @@ import fs from 'node:fs'
 import { randomUUID } from 'node:crypto'
 import path from 'node:path'
 import { pathToFileURL } from 'node:url'
+import { errorInfo, plain, serveWorker } from '../worker-ipc.mjs'
 import { FAKE, RUNTIME_ENV } from '../dsh/fake-llm-constants.mjs'
 import { until } from '../wait.mjs'
 import { BUDGET, DSH, ENV, FIXTURE, PACKAGES, SURFACE } from './constants.mjs'
@@ -137,8 +138,6 @@ const entryOf = (id) => [...ctx.loader.entries()].find((entry) => entry.options?
 const fiberTags = new WeakMap()
 let fiberCounter = 0
 const tagOf = (fiber) => { if (!fiber) return null; if (!fiberTags.has(fiber)) fiberTags.set(fiber, ++fiberCounter); return fiberTags.get(fiber) }
-const plain = (value) => (value === undefined ? null : JSON.parse(JSON.stringify(value)))
-const errorInfo = (e) => ({ name: e?.name ?? null, ctor: e?.constructor?.name ?? null, code: e?.code ?? null, message: String(e?.message ?? e).slice(0, 400) })
 const controller = () => ctx.sessionController.agents ?? ctx.sessionController
 const describeRow = () => ctx.settings.describe().find((d) => d.ns === SURFACE.rowId)
 
@@ -334,17 +333,4 @@ const ops = {
 
 if (extension?.ops) Object.assign(ops, await extension.ops({ ctx, model, agentOf, eventSummary, errorInfo, plain, createUserMessage, until, budget: BUDGET }))
 
-process.on('message', async (msg) => {
-  if (!msg || msg.type !== 'call') return
-  const op = ops[msg.op]
-  try {
-    if (!op) throw new Error('unknown worker op ' + msg.op)
-    const value = await op(msg.args ?? {})
-    process.send({ type: 'reply', id: msg.id, ok: true, value: value === undefined ? null : JSON.parse(JSON.stringify(value)) })
-    if (msg.op === 'shutdown') setTimeout(() => process.exit(0), 50)
-  } catch (error) {
-    process.send({ type: 'reply', id: msg.id, ok: false, error: errorInfo(error) })
-  }
-})
-process.on('disconnect', () => process.exit(1))
-process.send({ type: 'ready', pid: process.pid })
+serveWorker(ops)

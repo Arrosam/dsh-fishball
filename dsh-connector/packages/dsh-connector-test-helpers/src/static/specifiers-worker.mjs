@@ -12,8 +12,10 @@
  */
 import fs from 'node:fs'
 import { fileURLToPath, pathToFileURL } from 'node:url'
-import { parentPort, workerData } from 'node:worker_threads'
+import { workerData } from 'node:worker_threads'
 import { parse, walk } from './acorn.mjs'
+import { bareName } from './package-name.mjs'
+import { analyzeFiles } from './worker.mjs'
 
 const KIND = Object.freeze({
   static: 'static', dynamic: 'dynamic-import', require: 'require', requireResolve: 'require.resolve', metaResolve: 'import.meta.resolve',
@@ -27,10 +29,10 @@ function literal(node) {
 }
 
 /** Every specifier one file names: import/export-from, import(), require(), require.resolve(), import.meta.resolve(). */
-function references(file) {
+function references(source) {
   const refs = []
   const add = (kind, node) => refs.push({ kind, specifier: literal(node) })
-  walk.full(parse(fs.readFileSync(file, 'utf8')), (node) => {
+  walk.full(parse(source), (node) => {
     if ((node.type === 'ImportDeclaration' || node.type === 'ExportAllDeclaration' || node.type === 'ExportNamedDeclaration') && node.source) add(KIND.static, node.source)
     else if (node.type === 'ImportExpression') add(KIND.dynamic, node.source)
     else if (node.type === 'CallExpression') {
@@ -45,27 +47,16 @@ function references(file) {
   return refs
 }
 
-const bareName = (specifier) => {
-  const parts = specifier.split('/')
-  return specifier.startsWith('@') ? parts.slice(0, 2).join('/') : parts[0]
-}
-
-const results = {}
-for (const file of workerData.files) {
-  try {
-    const refs = references(file)
-    for (const ref of refs) {
-      if (ref.specifier === null || !workerData.resolveNames.includes(bareName(ref.specifier).toLowerCase())) continue
-      try {
-        const url = import.meta.resolve(ref.specifier, pathToFileURL(file).href)
-        if (url.startsWith('file:')) ref.resolved = fs.realpathSync(fileURLToPath(url))
-      } catch (error) {
-        ref.unresolved = error.code ?? error.message
-      }
+analyzeFiles((source, file) => {
+  const refs = references(source)
+  for (const ref of refs) {
+    if (ref.specifier === null || !workerData.resolveNames.includes(bareName(ref.specifier).toLowerCase())) continue
+    try {
+      const url = import.meta.resolve(ref.specifier, pathToFileURL(file).href)
+      if (url.startsWith('file:')) ref.resolved = fs.realpathSync(fileURLToPath(url))
+    } catch (error) {
+      ref.unresolved = error.code ?? error.message
     }
-    results[file] = { refs }
-  } catch (error) {
-    results[file] = { error: error.message, refs: [] }
   }
-}
-parentPort.postMessage({ results })
+  return { refs }
+}, () => ({ refs: [] }))

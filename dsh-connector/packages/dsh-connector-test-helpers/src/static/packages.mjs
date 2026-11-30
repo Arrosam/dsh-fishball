@@ -10,9 +10,12 @@ import fs from 'node:fs'
 import { mkdtemp, rm } from 'node:fs/promises'
 import path from 'node:path'
 import { promisify } from 'node:util'
-import { Worker } from 'node:worker_threads'
 import { MONOREPO } from '../repo.mjs'
 import { JS_FILE, LIBRARY_NAMES, NPM, PRODUCT, PRODUCT_NAMES, WORKER } from './constants.mjs'
+import { bareName } from './package-name.mjs'
+import { readWithWorker } from './worker.mjs'
+
+export { bareName }
 
 const run = promisify(execFile)
 const MANIFEST = 'package.json'
@@ -33,10 +36,6 @@ export const readManifest = (dir) => {
 }
 const inside = (parent, child) => child === parent || child.startsWith(parent + path.sep)
 const productName = (name) => PRODUCT_NAMES.find((n) => n.toLowerCase() === String(name).toLowerCase())
-export const bareName = (specifier) => {
-  const parts = specifier.split('/')
-  return specifier.startsWith('@') ? parts.slice(0, 2).join('/') : parts[0]
-}
 const isPath = (specifier) => specifier.startsWith('./') || specifier.startsWith('../') || specifier.startsWith('/')
 const posix = (p) => p.split(path.sep).join('/')
 
@@ -88,11 +87,7 @@ async function packedFiles(root, dir) {
 
 /** Specifiers of many files at once, read in the worker (see specifiers-worker.mjs). */
 function readSpecifiers(files) {
-  return new Promise((resolve, reject) => {
-    const worker = new Worker(WORKER.specifiers, { workerData: { files, resolveNames: PRODUCT_NAMES.map((n) => n.toLowerCase()) }, execArgv: [...WORKER.execArgv] })
-    worker.once('message', (m) => { resolve(m.results); worker.terminate() })
-    worker.once('error', reject)
-  })
+  return readWithWorker(WORKER.specifiers, { files, resolveNames: PRODUCT_NAMES.map((n) => n.toLowerCase()) })
 }
 
 /**
