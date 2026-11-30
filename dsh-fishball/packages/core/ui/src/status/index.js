@@ -18,6 +18,7 @@
  */
 import { SEAM_BRAND, SEAM_STATUS, SEAM_TARGETS } from 'fishball-shared/ui-seam'
 import { pairingView } from '../pairing/index.js'
+import { viewLine } from '../view-line.js'
 import { STATUS_DEFAULT_LANG, STATUS_TEXT } from './text.js'
 
 export { STATUS_TEXT } from './text.js'
@@ -31,7 +32,6 @@ export const TARGET_LINE = Object.freeze({
   identity: 'identity',
 })
 
-const entry = (kind, text) => Object.freeze({ kind, text })
 const STATES = Object.freeze(Object.values(SEAM_TARGETS.state))
 const stateOf = (word) => (STATES.includes(word) ? word : SEAM_TARGETS.state.failed)
 
@@ -44,7 +44,7 @@ function whyLine(target, text) {
   const line = target.line
   if (typeof line?.kind !== 'string') return null
   const word = text.line[line.kind] ?? line.kind
-  return entry(TARGET_LINE.why, line.code == null ? word : text.code(word, line.code))
+  return viewLine(TARGET_LINE.why, line.code == null ? word : text.code(word, line.code))
 }
 
 const SESSION_STATES = Object.freeze(Object.values(SEAM_TARGETS.sessionState))
@@ -70,9 +70,9 @@ function targetView(target, text, lang, timeZone) {
   const named = typeof target.name === 'string' && target.name !== ''
   const hasUrl = typeof target.url === 'string' && target.url !== ''
   const lines = [whyLine(target, text)]
-  if (Number.isInteger(target.contributedTools)) lines.push(entry(TARGET_LINE.tools, text.tools(target.contributedTools)))
+  if (Number.isInteger(target.contributedTools)) lines.push(viewLine(TARGET_LINE.tools, text.tools(target.contributedTools)))
   const identity = text.identity[target.identity]
-  if (identity !== undefined) lines.push(entry(TARGET_LINE.identity, identity))
+  if (identity !== undefined) lines.push(viewLine(TARGET_LINE.identity, identity))
   const control = Object.hasOwn(text.control, target.control) ? Object.freeze({ action: target.control, label: text.control[target.control] }) : null
   return Object.freeze({
     targetId: target.targetId,
@@ -105,9 +105,9 @@ export function targetsView(snapshot, lang = STATUS_DEFAULT_LANG, timeZone = und
   const text = STATUS_TEXT[lang] ?? STATUS_TEXT[STATUS_DEFAULT_LANG]
   const on = snapshot?.fishball === SEAM_STATUS.fishball.on
   const notices = []
-  if (!on) notices.push(entry(TARGET_LINE.off, text.line[TARGET_LINE.off]))
+  if (!on) notices.push(viewLine(TARGET_LINE.off, text.line[TARGET_LINE.off]))
   if (on && snapshot.set?.status === SEAM_STATUS.set.incomplete) {
-    notices.push(entry(TARGET_LINE.set, text.set(snapshot.set.missing.map((m) => text.member(m.name, text.reason[m.reason] ?? m.reason)).join(text.separator))))
+    notices.push(viewLine(TARGET_LINE.set, text.set(snapshot.set.missing.map((m) => text.member(m.name, text.reason[m.reason] ?? m.reason)).join(text.separator))))
   }
   const list = on && snapshot[SEAM_TARGETS.member]?.version === SEAM_TARGETS.snapshotVersion && Array.isArray(snapshot[SEAM_TARGETS.member].targets)
     ? snapshot[SEAM_TARGETS.member].targets : []

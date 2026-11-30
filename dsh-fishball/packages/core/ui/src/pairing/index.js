@@ -16,6 +16,7 @@
  * lines are plain text, so its bold prefix is not drawn there.
  */
 import { SEAM_PAIRING } from 'fishball-shared/ui-seam'
+import { viewLine } from '../view-line.js'
 import { PAIRING_DEFAULT_LANG, PAIRING_TEXT } from './text.js'
 
 export { PAIRING_DEFAULT_LANG, PAIRING_TEXT } from './text.js'
@@ -29,21 +30,18 @@ const { state: STATE, choice: CHOICE, nameRefusal: NAME_REFUSAL } = SEAM_PAIRING
 const TIME_STYLE = Object.freeze({ dateStyle: 'medium', timeStyle: 'short' })
 /** Between a name refusal and the name in use. */
 const SENTENCE_GAP = ' '
-/**
- * Each warning's line text key, the box it asks for (`confirm` key or null; keys of `PAIRING_TEXT`)
- * and the choice that box enables (R-ID-07: Continue, only once ticked).
- */
-const WARNING = Object.freeze({
-  [STATE.warnMatch]: Object.freeze({ text: 'warnMatch', confirm: 'confirm', confirms: CHOICE.continue }),
-  [STATE.warnMismatch]: Object.freeze({ text: 'warnMismatch', confirm: null, confirms: null }),
+/** Line copy by state. Warnings also take the principal and last-seen time, and allow choices. */
+const STATE_LINE = Object.freeze({
+  [STATE.warnMatch]: { text: 'warnMatch', warning: true, confirm: 'confirm', confirms: CHOICE.continue },
+  [STATE.warnMismatch]: { text: 'warnMismatch', warning: true, confirms: null },
+  [STATE.needToken]: { text: 'needToken' },
+  [STATE.needId]: { text: 'needId' },
+  [STATE.idMismatch]: { text: 'idMismatch' },
 })
-/** The one line of a held state without a warning. */
-const NEED = Object.freeze({ [STATE.needToken]: 'needToken', [STATE.needId]: 'needId', [STATE.idMismatch]: 'idMismatch' })
 /** Each choice's label key, in the copy. */
 const CHOICE_LABEL = Object.freeze({ [CHOICE.continue]: 'continue', [CHOICE.newTokenAndId]: 'newTokenAndId', [CHOICE.newToken]: 'newToken' })
 const NAME_TEXT = Object.freeze({ [NAME_REFUSAL.nameTaken]: 'nameTaken', [NAME_REFUSAL.nameInvalid]: 'nameInvalid' })
 
-const entry = (kind, text) => Object.freeze({ kind, text })
 const isName = (label) => typeof label?.name === 'string'
 /** A principal as core labels it (`principalLabel`, R-NAME-08): its name, or its prefix and id. */
 const labelText = (label) => (isName(label) ? label.name : `${label?.prefix ?? ''}${label?.id ?? ''}`)
@@ -57,18 +55,18 @@ function formatTime(epochMs, locale, timeZone) {
   }
 }
 
-function warningLine(view, text, timeZone) {
+function warningText(view, format, text, timeZone) {
   const warning = view.warning ?? {}
   const name = labelText(warning.inUse)
   const lastSeen = Number.isFinite(warning.lastSeenAt) ? formatTime(warning.lastSeenAt, text.locale, timeZone) : text.neverSeen
-  return entry(view.state, text[WARNING[view.state].text](name, lastSeen))
+  return format(name, lastSeen)
 }
 
 function nameLine(issue, text) {
   const key = NAME_TEXT[issue?.code]
   if (key === undefined) return null
   const inUse = isName(issue.inUse) ? text.nameInUse(issue.inUse.name) : text.nameless(issue.inUse?.id)
-  return entry(issue.code, text[key] + SENTENCE_GAP + inUse)
+  return viewLine(issue.code, text[key] + SENTENCE_GAP + inUse)
 }
 
 /**
@@ -83,21 +81,23 @@ function nameLine(issue, text) {
 export function pairingView(view, lang = PAIRING_DEFAULT_LANG, timeZone = undefined) {
   const text = PAIRING_TEXT[lang] ?? PAIRING_TEXT[PAIRING_DEFAULT_LANG]
   const state = typeof view?.state === 'string' ? view.state : null
-  const warning = Object.hasOwn(WARNING, state) ? WARNING[state] : undefined
+  const rule = Object.hasOwn(STATE_LINE, state) ? STATE_LINE[state] : undefined
   const lines = []
-  if (warning !== undefined) lines.push(warningLine(view, text, timeZone))
-  else if (Object.hasOwn(NEED, state)) lines.push(entry(state, text[NEED[state]]))
+  if (rule) {
+    const copy = text[rule.text]
+    lines.push(viewLine(state, rule.warning ? warningText(view, copy, text, timeZone) : copy))
+  }
   const name = nameLine(view?.nameIssue, text)
   if (name !== null) lines.push(name)
   // Only the choices core offers now, and only those this card can name.
-  const choices = warning === undefined ? [] : (view.choices ?? []).filter((choice) => Object.hasOwn(CHOICE_LABEL, choice))
-    .map((choice) => Object.freeze({ choice, label: text[CHOICE_LABEL[choice]], needsConfirm: choice === warning.confirms }))
+  const choices = !rule?.warning ? [] : (view.choices ?? []).filter((choice) => Object.hasOwn(CHOICE_LABEL, choice))
+    .map((choice) => Object.freeze({ choice, label: text[CHOICE_LABEL[choice]], needsConfirm: choice === rule.confirms }))
   return Object.freeze({
     state,
     key: JSON.stringify([state, view?.warning ?? null, view?.nameIssue ?? null]),
     title: text.title,
     lines: Object.freeze(lines),
-    confirm: typeof warning?.confirm === 'string' ? text[warning.confirm] : null,
+    confirm: rule?.confirm === undefined ? null : text[rule.confirm],
     choices: Object.freeze(choices),
     failed: text.chooseFailed,
   })
