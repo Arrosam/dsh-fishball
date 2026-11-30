@@ -13,6 +13,7 @@ import { ADAPTER, CHILD_ROW, LIMIT, REASON, SIGN_IN_TOOL, STATE, TEXT } from './
 /** An attempt that ends with one of these leaves `needs-authorization` (END); any other end is `failed`. */
 const ENDS_QUIETLY = Object.freeze([OAUTH_CLIENT.attemptEnd.denied, OAUTH_CLIENT.attemptEnd.rejected, OAUTH_CLIENT.attemptEnd.expired])
 const refusalOf = (status, reason) => ({ status, reason })
+const notAConnector = () => refusalOf(STATE.needsConfiguration, REASON.notADshConnector)
 
 /**
  * @param options.spec `{serverName, url}` from the settings.
@@ -188,10 +189,10 @@ export function createServer({ spec, key, routeId, configProblem, host }) {
 
   /** Discovery and the DSH-connector check (rule 2), before any authorization request. */
   async function discover() {
-    if (!isConnectorUrl(spec.url)) return refusalOf(STATE.needsConfiguration, REASON.notADshConnector)
+    if (!isConnectorUrl(spec.url)) return notAConnector()
     try {
       const discovery = await discoverServer({ sdk, serverUrl: spec.url, fetchFn, acceptResource: (prm) => isConnectorResource(spec.url, prm) })
-      if (discovery === undefined || !isConnectorAuthorizationServer(spec.url, discovery.authorizationServerMetadata)) return refusalOf(STATE.needsConfiguration, REASON.notADshConnector)
+      if (discovery === undefined || !isConnectorAuthorizationServer(spec.url, discovery.authorizationServerMetadata)) return notAConnector()
       return discovery
     } catch (error) {
       if (!(error instanceof OAuthAttemptError)) throw error

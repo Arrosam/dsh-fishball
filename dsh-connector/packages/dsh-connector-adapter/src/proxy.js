@@ -97,9 +97,14 @@ export async function startProxy({ servers, fetchFn }) {
     const abort = new AbortController()
     res.on(PROXY.closeEvent, () => abort.abort())
     // The child's own close aborts the request; any other failure means the connector is unreachable.
+    const markUnreachable = () => { if (!abort.signal.aborted) server.unreachable() }
     const failed = (error) => {
-      if (!abort.signal.aborted) server.unreachable()
+      markUnreachable()
       throw error
+    }
+    const rejectGrant = (failedToken) => {
+      refuse(res, PROXY.status.unauthorized)
+      return server.lose(failedToken)
     }
     const send = async (accessToken) => {
       const upstream = await fetchFn(server.upstream, { method: req.method, headers: forwardHeaders(req.headers, accessToken), body, redirect: PROXY.redirect, signal: abort.signal }).catch(failed)
@@ -122,17 +127,11 @@ export async function startProxy({ servers, fetchFn }) {
       const next = await server.recover(first).catch(failed)
       // No new token (no refresh token, or a refresh that declined): the grant is spent, so the
       // server needs authorization again (R-OA-21 rule 5; X-SEC X-07), not a live state for ever.
-      if (next === undefined || next === first) {
-        refuse(res, PROXY.status.unauthorized)
-        await server.lose(first)
-        return
-      }
+      if (next === undefined || next === first) return await rejectGrant(first)
       upstream = await send(next)
       if (upstream.status === PROXY.status.unauthorized) {
         await upstream.body?.cancel()
-        refuse(res, PROXY.status.unauthorized)
-        await server.lose(next)
-        return
+        return await rejectGrant(next)
       }
     }
     if (PROXY.redirectStatuses.includes(upstream.status)) {
@@ -152,7 +151,7 @@ export async function startProxy({ servers, fetchFn }) {
     const source = Readable.from(upstream.body)
     // Classified on the source's own error: it fires before pipeline() destroys the response, whose
     // close would make a broken connector body look like the child's own abort.
-    source.once(PROXY.errorEvent, () => { if (!abort.signal.aborted) server.unreachable() })
+    source.once(PROXY.errorEvent, markUnreachable)
     await pipeline(source, res)
   }
 

@@ -134,11 +134,11 @@ function containerScan(text, from, escaped, unclosedUntil, depth = 0) {
 function valueSpan(text, from, components, escaped, unclosedUntil) {
   const span = (start, end) => (end > start ? { start, end } : null)
   const first = text[from]
-  if (escapedQuoteAt(text, from)) {
-    const start = from + REDACTION.escapedQuoteLength
-    return span(start, quotedEnd(text, start, text[from + 1], true))
+  const escapedQuote = escapedQuoteAt(text, from)
+  if (escapedQuote || REDACTION.quotes.includes(first)) {
+    const start = from + (escapedQuote ? REDACTION.escapedQuoteLength : 1)
+    return span(start, quotedEnd(text, start, text[start - 1], escapedQuote))
   }
-  if (REDACTION.quotes.includes(first)) return span(from + 1, quotedEnd(text, from + 1, first, false))
   if (REDACTION.containerOpen.includes(first)) {
     const { end, open } = containerScan(text, from, escaped, unclosedUntil)
     return { ...span(from, end), open }
@@ -165,22 +165,19 @@ function privateSpans(text, carry) {
   // that line end cannot close either. One memo per text keeps every container scan together linear.
   const unclosedUntil = {}
   let open = null
-  if (carry) {
-    const resumed = containerScan(text, 0, carry.escaped, unclosedUntil, carry.depth)
-    assignments.push({ start: 0, end: resumed.end })
-    assignment.lastIndex = resumed.end
-    open = resumed.open
+  const record = (span) => {
+    assignments.push(span)
+    assignment.lastIndex = span.end
+    // Only a container can reach the text's end still open, and then no later assignment follows.
+    open = span.open ?? null
   }
+  if (carry) record({ start: 0, ...containerScan(text, 0, carry.escaped, unclosedUntil, carry.depth) })
   for (let match = assignment.exec(text); match; match = assignment.exec(text)) {
     const name = match.groups.name ?? match.groups.bare
     const components = nameComponents(name)
     if (!components.some((c) => REDACTION.sensitiveComponent.test(c))) continue
     const span = valueSpan(text, match.index + match[0].length, components, name.startsWith(REDACTION.escape), unclosedUntil)
-    if (!span) continue
-    assignments.push(span)
-    assignment.lastIndex = span.end
-    // Only a container can reach the text's end still open, and then no later assignment follows.
-    open = span.open ?? null
+    if (span) record(span)
   }
   const bearers = [...text.matchAll(REDACTION.bearer)].map((match) => {
     const [start, end] = match.indices.groups.credential
