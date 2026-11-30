@@ -538,6 +538,10 @@ window.__ModuleLoader__.load({
         for (const listener of [...listeners]) listener()
       }
       const without = (key) => Object.fromEntries(Object.entries(marks).filter(([card]) => card !== key))
+      const putMark = (all, key, item) => ({ ...all, [key]: { ...all[key], [item.id]: item } })
+      const cardEntries = (key) => Object.entries(marks[key] ?? {})
+      // Undo and send both rebuild the card at the end of the stored list. Only Undo drops an empty card.
+      const replaceCard = (key, entries) => set({ ...without(key), ...entries })
       const of = (card, all = marks) => card.questions.flatMap((question) => {
         const item = all[cardKeyOf(card)]?.[question.id]
         return item && fits(question, item) ? [item] : []
@@ -549,16 +553,18 @@ window.__ModuleLoader__.load({
         of,
         /** The marks of `of` not sent yet, as wire answers. */
         unsent: (card, all = marks) => of(card, all).filter((item) => !item.sent).map(wireOf),
-        mark(card, item) { set({ ...marks, [cardKeyOf(card)]: { ...marks[cardKeyOf(card)], [item.id]: item } }) },
+        mark(card, item) { set(putMark(marks, cardKeyOf(card), item)) },
         /** Removes a card's mark of question `id` (Undo). */
         unmark(card, id) {
-          const items = Object.entries(marks[cardKeyOf(card)] ?? {}).filter(([question]) => question !== id)
-          set({ ...without(cardKeyOf(card)), ...(items.length ? { [cardKeyOf(card)]: Object.fromEntries(items) } : {}) })
+          const key = cardKeyOf(card)
+          const items = cardEntries(key).filter(([question]) => question !== id)
+          replaceCard(key, items.length ? { [key]: Object.fromEntries(items) } : {})
         },
         /** Flags a card's marks of `ids` as sent (after the answer was accepted). */
         sent(card, ids) {
-          const items = Object.entries(marks[cardKeyOf(card)] ?? {}).map(([id, item]) => [id, ids.includes(id) ? { ...item, sent: true } : item])
-          set({ ...without(cardKeyOf(card)), [cardKeyOf(card)]: Object.fromEntries(items) })
+          const key = cardKeyOf(card)
+          const items = cardEntries(key).map(([id, item]) => [id, ids.includes(id) ? { ...item, sent: true } : item])
+          replaceCard(key, { [key]: Object.fromEntries(items) })
         },
         /**
          * Marks the answers DSH did not deliver (`card.returnedAnswers`, the user, 2026-11-30: they
@@ -574,7 +580,7 @@ window.__ModuleLoader__.load({
           if (kept.length !== adopted.size || fresh.length > 0) writeSession(ASKS_UI.adoptedKey, kept.length ? JSON.stringify(kept) : null)
           if (fresh.length === 0) return
           let next = marks
-          for (const { card, item: { returnedAt, ...answer } } of fresh) next = { ...next, [cardKeyOf(card)]: { ...next[cardKeyOf(card)], [answer.id]: answer } }
+          for (const { card, item: { returnedAt, ...answer } } of fresh) next = putMark(next, cardKeyOf(card), answer)
           set(next)
         },
         /** Keeps the marks of the `cards`' pending questions only. */

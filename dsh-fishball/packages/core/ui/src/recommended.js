@@ -58,19 +58,6 @@ export const RECOMMENDED_PLUGINS = Object.freeze([
   npm(RECOMMENDED_CATEGORY.channel, 'dsh-dingtalk-channel'),
 ])
 
-/** The fields every reader shows for an entry, before its own state and its optional note. */
-const identityOf = (item) => ({ packageName: item.packageName, spec: item.spec, source: item.source })
-
-/** The list grouped by category in display order, each item mapped by `mapItem`. */
-function grouped(mapItem) {
-  return {
-    highlighted: [...HIGHLIGHTED],
-    categories: Object.values(RECOMMENDED_CATEGORY).map((category) => ({
-      category,
-      plugins: RECOMMENDED_PLUGINS.filter((item) => item.category === category).map(mapItem),
-    })),
-  }
-}
 
 /**
  * The fixed list as the child's Fishball Recommended tab reads it (V2 RP). It carries no catalog
@@ -79,5 +66,10 @@ function grouped(mapItem) {
  *   spec: string, source: string, noteKey?: string}[]}[]}} a fresh JSON-safe copy.
  */
 export function recommendedList() {
-  return grouped((item) => ({ ...identityOf(item), ...noteOf(item) }))
+  const groups = Object.fromEntries(Object.values(RECOMMENDED_CATEGORY).map((category) => [category, []]))
+  for (const { category, ...entry } of RECOMMENDED_PLUGINS) groups[category].push(entry)
+  return {
+    highlighted: [...HIGHLIGHTED],
+    categories: Object.entries(groups).map(([category, plugins]) => ({ category, plugins })),
+  }
 }
