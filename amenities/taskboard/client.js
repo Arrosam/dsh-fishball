@@ -742,17 +742,22 @@ window.__ModuleLoader__.load({
     }, h('span', { className: S.title }, task.title), h(QuoteGlyph))
     const cardClick = (task, view) => (event) => { if (quotesOnClick(event)) view.quote(task) }
 
+    const isPending = (view, task, kind) => view.pending?.taskId === task.id && view.pending.kind === kind.name
+    const OWNER_CONTROLS = Object.freeze({
+      [BOARD.owner.drop.name]: Object.freeze({ label: 'dropTask', Icon: IconArchiveOutlineRegular, action: BOARD.action.drop }),
+      [BOARD.owner.reopen.name]: Object.freeze({ label: 'reopenTask', Icon: IconUnarchiveOutlineRegular, action: BOARD.action.reopen }),
+      cancel: Object.freeze({ label: 'cancel', Icon: IconCloseOutlineRegular, action: BOARD.action.cancel }),
+    })
+
     /**
      * The owner's action on a card (Drop on an open task, Reopen on a closed one): a quiet icon button
      * that, once pressed, becomes Cancel in the very same slot (the user's rule: the way back sits
      * where the control was). The confirmation it opens takes the focus; Cancel stays under the pointer.
      */
     function OwnerSlot({ task, kind, view }) {
-      const pending = view.pending?.taskId === task.id && view.pending.kind === kind.name
-      const [label, Icon, action] = pending
-        ? [view.t('cancel'), IconCloseOutlineRegular, BOARD.action.cancel]
-        : kind.name === BOARD.owner.drop.name ? [view.t('dropTask'), IconArchiveOutlineRegular, BOARD.action.drop] : [view.t('reopenTask'), IconUnarchiveOutlineRegular, BOARD.action.reopen]
-      return h('span', { className: S.slot }, iconButton(label, Icon, () => view.setPending(pending ? undefined : { taskId: task.id, kind: kind.name }), { [HOOK.action]: action, disabled: view.busy }))
+      const pending = isPending(view, task, kind)
+      const { label, Icon, action } = pending ? OWNER_CONTROLS.cancel : OWNER_CONTROLS[kind.name]
+      return h('span', { className: S.slot }, iconButton(view.t(label), Icon, () => view.setPending(pending ? undefined : { taskId: task.id, kind: kind.name }), { [HOOK.action]: action, disabled: view.busy }))
     }
 
     /** Escape closes an open confirmation, as its Cancel does. */
@@ -780,7 +785,6 @@ window.__ModuleLoader__.load({
         }),
         button(view.t('confirmReopen'), confirm, { variant: BOARD.variant.primary, disabled: view.busy || blank, [HOOK.action]: BOARD.action.confirmReopen }))
     }
-    const isPending = (view, task, kind) => view.pending?.taskId === task.id && view.pending.kind === kind.name
 
     /**
      * Approve (the approved design, docs/proposals/taskboard-approve/): a labeled native button,
@@ -795,6 +799,12 @@ window.__ModuleLoader__.load({
     const OwnerActions = ({ task, kind, view }) => (task.status === BOARD.awaitingReview
       ? h('span', { className: S.owners }, h(ApproveButton, { task, view }), h(OwnerSlot, { task, kind, view }))
       : h(OwnerSlot, { task, kind, view }))
+
+    /** Shared card facts, kept as siblings for the full card and the expanded condensed row. */
+    const taskFacts = (task, view, sessions) => {
+      const { t } = view
+      return [h(SessionList, { t, sessions, label: t('sessionsOf', { title: task.title }) }), h(Note, { id: task.id, text: task.note, view })]
+    }
 
     /** A task as the view draws it: condensed when its whole subtree is closed, else a full card. */
     const TaskNode = ({ task, view }) => h(view.shape.allClosed(task) ? CondensedRow : FullRow, { task, view })
@@ -827,8 +837,7 @@ window.__ModuleLoader__.load({
           isPending(view, task, BOARD.owner.drop) ? h(DropConfirm, { task, view }) : null,
           isPending(view, task, BOARD.owner.reopen) ? h(ReopenConfirm, { task, view }) : null,
           open ? h(WakeMeta, { t, task, clock: view.clock }) : null,
-          h(SessionList, { t, sessions: list(task.sessions), label: t('sessionsOf', { title: task.title }) }),
-          h(Note, { id: task.id, text: task.note, view })),
+          ...taskFacts(task, view, list(task.sessions))),
         shown ? h(Subtasks, { tasks: children, view }) : null)
     }
 
@@ -856,8 +865,7 @@ window.__ModuleLoader__.load({
         isPending(view, task, BOARD.owner.reopen) ? h('div', { className: S.details }, h(ReopenConfirm, { task, view })) : null,
         hasDetails && open
           ? h('div', { className: S.details, [HOOK.details]: true },
-            h(SessionList, { t, sessions, label: t('sessionsOf', { title: task.title }) }),
-            h(Note, { id: task.id, text: task.note, view }),
+            ...taskFacts(task, view, sessions),
             h(Subtasks, { tasks: children, view }))
           : null)
     }
@@ -891,6 +899,8 @@ window.__ModuleLoader__.load({
         }, h('span', null, t('average')), h(Meter, { value: average, max: BOARD.progress.max, role: null }), h('span', { className: S.percent }, percentText(average))))
     }
 
+    const topLevelList = (tasks, view, Row) => h('ul', { className: S.list }, tasks.map((task) => h(Row, { key: task.id, task, view })))
+
     /** The task list: open top-level work first, then the closed ones in a Completed group (collapsed by default). */
     function TaskTree({ view }) {
       const top = view.shape.kids(null)
@@ -898,11 +908,11 @@ window.__ModuleLoader__.load({
       const open = view.flipped(BOARD.flip.completed)
       const current = top.filter((task) => !view.shape.allClosed(task))
       return h(React.Fragment, null,
-        current.length > 0 ? h('ul', { className: S.list }, current.map((task) => h(TaskNode, { key: task.id, task, view }))) : null,
+        current.length > 0 ? topLevelList(current, view, TaskNode) : null,
         finished.length > 0
           ? h('div', { className: S.group, [HOOK.completed]: true },
             disclosure({ className: S.groupToggle, open, onClick: () => view.flip(BOARD.flip.completed) }, chevron(), view.t('completed', { n: finished.length })),
-            open ? h('ul', { className: S.list }, finished.map((task) => h(CondensedRow, { key: task.id, task, view }))) : null)
+            open ? topLevelList(finished, view, CondensedRow) : null)
           : null)
     }
 
@@ -937,6 +947,8 @@ window.__ModuleLoader__.load({
         const model = choices.get(event.target.value)
         setting({ updaterModel: model ? { provider: model.provider, model: model.model } : null })
       }
+      const settingButton = (label, payload, action) =>
+        h('div', null, button(t(label), () => setting(payload), { variant: BOARD.variant.primary, disabled: write.busy, [HOOK.action]: action }))
       const held = board.imported?.held ?? 0
       return h(Screen, { title: t('settings'), back, focus: true, lines, extra: { [HOOK.settings]: true } },
         // The section's heading names the picker; the label only ties it to the select (no second heading).
@@ -952,12 +964,12 @@ window.__ModuleLoader__.load({
         board.paused
           ? h(Section, { title: t('wake.paused'), extra: { [HOOK.paused]: board.paused.reason } },
             h(Notice, { text: t('paused') }),
-            h('div', null, button(t('resume'), () => setting({ resume: true }), { variant: BOARD.variant.primary, disabled: write.busy, [HOOK.action]: BOARD.action.resume })))
+            settingButton('resume', { resume: true }, BOARD.action.resume))
           : null,
         held > 0
           ? h(Section, { title: t('enableImported'), extra: { [HOOK.imported]: held } },
             h(Notice, { text: t('imported', { n: held }) }),
-            h('div', null, button(t('enableImported'), () => setting({ enableImported: true }), { variant: BOARD.variant.primary, disabled: write.busy, [HOOK.action]: BOARD.action.enable })))
+            settingButton('enableImported', { enableImported: true }, BOARD.action.enable))
           : null,
         // The old board could not be imported yet (its owner could not be proved); it is retried at each start.
         board.cutoverBlocked

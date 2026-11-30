@@ -9,6 +9,7 @@
 import { CODE, ROUTE } from './constants.js'
 import { isRecord, refusal, refusalValue } from './board.js'
 
+const OWNER_WRITES = Object.freeze(['drop', 'approve', 'reopen', 'settings'])
 const STATUS_OF = Object.freeze({
   [CODE.invalidInput]: ROUTE.status.badRequest,
   [CODE.limitReached]: ROUTE.status.badRequest,
@@ -41,7 +42,10 @@ export function registerRoutes(ctx, { service, models, onBoard }) {
   const route = (handler) => async (request) => {
     try { return json(ROUTE.status.ok, await handler(request, bound(request))) } catch (error) { return refused(error) }
   }
-  const post = (action) => route(async (request, current) => action(current, await bodyOf(request)))
+  const post = (method) => route(async (request, current) => {
+    const body = await bodyOf(request)
+    return current[method](body)
+  })
 
   async function events(request) {
     let current
@@ -78,10 +82,7 @@ export function registerRoutes(ctx, { service, models, onBoard }) {
     for (const entry of [
       { path: ROUTE.board, methods: [ROUTE.get], fetch: route(async (_request, current) => current.view()) },
       { path: ROUTE.events, methods: [ROUTE.get], fetch: events },
-      { path: ROUTE.drop, methods: [ROUTE.post], fetch: post((current, body) => current.drop(body)) },
-      { path: ROUTE.approve, methods: [ROUTE.post], fetch: post((current, body) => current.approve(body)) },
-      { path: ROUTE.reopen, methods: [ROUTE.post], fetch: post((current, body) => current.reopen(body)) },
-      { path: ROUTE.settings, methods: [ROUTE.post], fetch: post((current, body) => current.settings(body)) },
+      ...OWNER_WRITES.map((method) => ({ path: ROUTE[method], methods: [ROUTE.post], fetch: post(method) })),
       { path: ROUTE.models, methods: [ROUTE.get], fetch: route(async () => ({ ok: true, models: await models() })) },
     ]) disposers.push(ctx.connection.fetch.register({ ...entry, requestBody: ROUTE.requestBody }))
   } catch (error) {

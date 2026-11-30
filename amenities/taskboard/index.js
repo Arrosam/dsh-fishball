@@ -47,9 +47,10 @@ export async function apply(ctx) {
   /** The service of the bound instance, for the routes (undefined without core). */
   let bound
   const changed = new Set()
+  const onBoard = (fn) => { changed.add(fn); return () => changed.delete(fn) }
   const notifyChanged = () => { for (const fn of changed) { try { fn() } catch { /* a listener never fails another */ } } }
   ctx.effect(() => store.onChange(notifyChanged))
-  ctx.effect(() => registerRoutes(ctx, { service: () => bound, models: modelList, onBoard: (fn) => { changed.add(fn); return () => changed.delete(fn) } }))
+  ctx.effect(() => registerRoutes(ctx, { service: () => bound, models: modelList, onBoard }))
 
   const binding = followInstance(ctx, HOST, (instance) => {
     const current = () => (ctx.get(HOST.service) === instance ? instance : undefined)
@@ -106,8 +107,9 @@ export async function apply(ctx) {
     const poll = setInterval(() => { if (epochs().length > 0) void refresh() }, SCHEDULE.pollMs)
     poll.unref?.()
     disposers.push(() => clearInterval(poll))
-    // A target that connects can now be reached: a closed task's leftover sessions there are swept.
-    disposers.push(instance.ui?.targets?.onChange?.(() => { void refresh().then(() => service.sweepClosed()).then(() => scheduler.evaluate()) }) ?? (() => {}))
+    // At startup and on target changes, sweep closed tasks after refreshing reachable sessions.
+    const refreshAndSweep = () => { void refresh().then(service.sweepClosed).then(() => scheduler.evaluate()) }
+    disposers.push(instance.ui?.targets?.onChange?.(refreshAndSweep) ?? (() => {}))
     disposers.push(instance.ui?.asks?.onChange?.(() => { void scheduler.evaluate() }) ?? (() => {}))
 
     // Returns: attached sessions' turn-finished belong to the board (no competing core wake).
@@ -166,12 +168,10 @@ export async function apply(ctx) {
         if (zone) service.setZone(zone)
         return { managerSessionId: instance.manager.sessionId?.() ?? null, board: service.view() }
       },
-      onChange: (fn) => { changed.add(fn); return () => changed.delete(fn) },
+      onChange: onBoard,
     })
     if (topic) disposers.push(topic)
-    // The first read tells which sessions can be reached; then any closed task that still has
-    // attachments is closed by the shared rule (close.js), before the first evaluation.
-    void refresh().then(() => service.sweepClosed()).then(() => scheduler.evaluate())
+    refreshAndSweep()
     return () => { for (const dispose of disposers.splice(0).reverse()) { try { dispose?.() } catch { /* each disposer runs */ } } }
   })
   reportCoreMissing(ctx, HOST, binding, () => logger.warn(LOG.coreMissing))

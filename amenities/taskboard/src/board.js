@@ -7,7 +7,7 @@
  * whole. Pure: `at` (epoch ms), `newId(prefix)` and `sessionsOf(taskId)` (the observed state of the
  * task's active attached sessions) come from the caller.
  */
-import { CODE, ID, LIMITS, STATUS, STATUSES, TASK_DEFAULTS, TRANSITION_CODE, TRANSITION_HINT } from './constants.js'
+import { CLOSED_STATUSES, CODE, ID, LIMITS, STATUS, STATUSES, TASK_DEFAULTS, TRANSITION_CODE, TRANSITION_HINT } from './constants.js'
 import { transitionRefusal } from './rules.js'
 
 const FIELD = Object.freeze({
@@ -21,12 +21,16 @@ const FIELD = Object.freeze({
 
 export const refusal = (code, field, cause) => Object.assign(new Error(code, { cause }), { code, ...(field === undefined ? {} : { field }) })
 const refuse = (code, field) => { throw refusal(code, field) }
+export const invalid = (field) => refuse(CODE.invalidInput, field)
 /** A transition refusal (rules.js) as a thrown error that keeps its whole value. */
 export const transitionError = (value) => Object.assign(new Error(value.code), { code: value.code, transition: value })
 
-const onlyKeys = (record, keys, field) => {
-  const extra = Object.keys(record).find((key) => !keys.includes(key))
-  if (extra !== undefined) refuse(CODE.invalidInput, field ? field + '.' + extra : extra)
+export const extraKey = (record, keys) => Object.keys(record).find((key) => !keys.includes(key))
+
+function checkFields(record, keys, field) {
+  if (!isRecord(record)) invalid(field)
+  const extra = extraKey(record, keys)
+  if (extra !== undefined) invalid(field ? field + '.' + extra : extra)
 }
 // Bounds count Unicode code points, not UTF-16 units.
 export const codePoints = (text) => [...text].length
@@ -39,8 +43,9 @@ function text(value, bounds, field) {
   if (length < bounds.min || length > bounds.max) refuse(CODE.invalidInput, field)
   return trimmed
 }
+export const isProgress = (value) => Number.isInteger(value) && value >= LIMITS.progress.min && value <= LIMITS.progress.max
 function progress(value, field) {
-  if (!Number.isInteger(value) || value < LIMITS.progress.min || value > LIMITS.progress.max) refuse(CODE.invalidInput, field)
+  if (!isProgress(value)) invalid(field)
   return value
 }
 function status(value, field) {
@@ -90,6 +95,10 @@ function initialStatus(value, field, taskId) {
   })
 }
 
+export const checkVersion = (task, expected) => {
+  if (expected !== undefined && expected !== task.version) refuse(CODE.stale, 'expectedVersion')
+}
+
 /** The task with `changes` applied, its version raised; the same task when nothing differs. */
 export function revisedTask(task, changes, at) {
   if (Object.entries(changes).every(([name, value]) => task[name] === value)) return task
@@ -102,8 +111,7 @@ export function revisedTask(task, changes, at) {
  * @returns {{doc, created: {id, parentId, title}[]}}
  */
 export function addTasks(doc, args, at, newId) {
-  if (!isRecord(args)) refuse(CODE.invalidInput)
-  onlyKeys(args, FIELD.addArgs)
+  checkFields(args, FIELD.addArgs)
   const parentId = args.parentId ?? null
   if (parentId !== null && typeof parentId !== 'string') refuse(CODE.invalidInput, 'parentId')
   if (parentId !== null && !doc.tasks.some((task) => task.id === parentId)) refuse(CODE.notFound, 'parentId')
@@ -112,8 +120,7 @@ export function addTasks(doc, args, at, newId) {
     if (!Array.isArray(items) || items.length === 0) refuse(CODE.invalidInput, field)
     items.forEach((item, index) => {
       const path = itemPath(field, index)
-      if (!isRecord(item)) refuse(CODE.invalidInput, path)
-      onlyKeys(item, FIELD.addItem, path)
+      checkFields(item, FIELD.addItem, path)
       if (depth > LIMITS.depth) refuse(CODE.limitReached, 'depth')
       // An explicit `undefined` (a field the model left empty) reads as omitted.
       const given = Object.fromEntries(Object.entries(item).filter(([, value]) => value !== undefined))
@@ -136,8 +143,7 @@ export function addTasks(doc, args, at, newId) {
 
 /** taskboard_update: one task's title / note / status / progress under the status rules. */
 export function updateTask(doc, args, at, sessionsOf) {
-  if (!isRecord(args)) refuse(CODE.invalidInput)
-  onlyKeys(args, FIELD.updateArgs)
+  checkFields(args, FIELD.updateArgs)
   if (typeof args.id !== 'string') refuse(CODE.invalidInput, 'id')
   const names = FIELD.update.filter((name) => Object.hasOwn(args, name))
   if (names.length === 0) refuse(CODE.invalidInput, FIELD.update.join('|'))
@@ -145,7 +151,7 @@ export function updateTask(doc, args, at, sessionsOf) {
   const index = doc.tasks.findIndex((task) => task.id === args.id)
   if (index < 0) refuse(CODE.notFound, 'id')
   const previous = doc.tasks[index]
-  if (args.expectedVersion !== undefined && args.expectedVersion !== previous.version) refuse(CODE.stale, 'expectedVersion')
+  checkVersion(previous, args.expectedVersion)
   if (changes.status !== undefined) {
     const refused = transitionRefusal({ task: previous, to: changes.status, sessions: sessionsOf(previous.id) })
     if (refused) throw transitionError(refused)
@@ -156,8 +162,7 @@ export function updateTask(doc, args, at, sessionsOf) {
 
 /** taskboard_memo: add (no id), replace the text (id + text) or delete (id + delete: true). */
 export function changeMemo(doc, args, at, newId) {
-  if (!isRecord(args)) refuse(CODE.invalidInput)
-  onlyKeys(args, FIELD.memoArgs)
+  checkFields(args, FIELD.memoArgs)
   if (args.id === undefined) {
     if (args.delete !== undefined) refuse(CODE.invalidInput, 'delete')
     const memo = { id: newId(ID.memo), text: text(args.text, LIMITS.memoChars, 'text'), createdAt: at, updatedAt: at }
@@ -179,4 +184,4 @@ export function changeMemo(doc, args, at, newId) {
 }
 
 /** Unfinished = not done and not dropped (the guide's and the memo reminder's count). */
-export const unfinishedCount = (doc) => doc.tasks.filter((task) => task.status !== STATUS.done && task.status !== STATUS.dropped).length
+export const unfinishedCount = (doc) => doc.tasks.filter((task) => !CLOSED_STATUSES.includes(task.status)).length

@@ -66,6 +66,12 @@ export function withTasks(doc, next, { at, blockedReason }) {
   return { ...result, tasks }
 }
 
+/** Apply a status change and log it; `task` must be the object from `doc.tasks`. */
+export function withStatus(doc, task, status, at, blockedReason) {
+  const changed = revisedTask(task, { status }, at)
+  return withTasks(doc, doc.tasks.with(doc.tasks.indexOf(task), changed), { at, blockedReason })
+}
+
 /** Keep the closed-binding history bounded (oldest closed first out); active ones are never dropped. */
 function pruned(bindings) {
   const closed = bindings.filter((binding) => !isActive(binding))
@@ -88,7 +94,7 @@ export function attach(doc, { taskId, targetId, endpointEpoch, sessionId, title 
   if (existing && task.status !== STATUS.todo) return { doc, binding: existing, from: task.status, to: task.status }
   const binding = existing ?? { bindingId: newId(ID.binding), taskId, targetId, endpointEpoch, sessionId, title, attachedAt: at, endedAt: null, endReason: null }
   let next = withActivity(existing ? doc : { ...doc, bindings: pruned([...doc.bindings, binding]) }, taskId, ACTIVITY.attach, sessionId, at)
-  if (task.status === STATUS.todo) next = withTasks(next, next.tasks.with(index, revisedTask(task, { status: STATUS.inProgress }, at)), { at })
+  if (task.status === STATUS.todo) next = withStatus(next, task, STATUS.inProgress, at)
   return { doc: next, binding, from: task.status, to: next.tasks[index].status }
 }
 
@@ -102,6 +108,9 @@ export function closeBindings(doc, match, reason, at) {
   return newEpisode(next, closing.map((binding) => binding.taskId))
 }
 
+/** Clear the episode marker without dropping a task's wake history or last stop. */
+export const withoutEpisode = ({ eligibleSince: _gone, ...rest }) => rest
+
 /**
  * Start a new wake episode for these tasks (contract §5 "Edges"): a return, a closed binding or a
  * routine change lets an eligible task wake again at once (or as its gates allow), even when no
@@ -111,7 +120,7 @@ export function newEpisode(doc, taskIds) {
   const affected = taskIds.filter((id) => doc.wakes[id]?.eligibleSince !== undefined)
   if (affected.length === 0) return doc
   const wakes = { ...doc.wakes }
-  for (const id of affected) { const { eligibleSince: _gone, ...rest } = wakes[id]; wakes[id] = rest }
+  for (const id of affected) wakes[id] = withoutEpisode(wakes[id])
   return { ...doc, wakes }
 }
 
@@ -181,7 +190,7 @@ export function expireRoutines(doc, stateOf, { now, held = new Set() }) {
     // awaiting_review keep their status (and a block its reason) and get the notice only. An expired
     // routine wakes nothing more (wake.js isEligible) until it is renewed or cleared.
     if (task.status === STATUS.inProgress) {
-      next = withTasks(next, next.tasks.with(next.tasks.indexOf(task), revisedTask(task, { status: STATUS.blocked }, now)), { at: now, blockedReason: BLOCKED_REASON.routineExpired })
+      next = withStatus(next, task, STATUS.blocked, now, BLOCKED_REASON.routineExpired)
     }
     const after = next.tasks.find((item) => item.id === taskId).status
     const moved = after === task.status ? after : task.status + TEXT.arrow + after

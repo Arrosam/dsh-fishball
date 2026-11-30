@@ -5,8 +5,8 @@
  */
 import { randomUUID } from 'node:crypto'
 import { ACTIVITY, CLOSE, CLOSED_STATUSES, CODE, END_REASON, HOST, NAMESPACE, ROUTE, SCHEDULE, SESSION_OUTCOME, TEXT } from './constants.js'
-import { addTasks, changeMemo, isRecord, refusal, updateTask } from './board.js'
-import { isTimeZone, localDay, normalizeRoutine, usedOn } from './routine.js'
+import { addTasks, changeMemo, checkVersion, extraKey, invalid, isRecord, refusal, updateTask } from './board.js'
+import { isTimeZone, localDay, normalizeRoutine, ROUTINE_ARGS, ROUTINE_FIELDS, usedOn } from './routine.js'
 import { activeBindings, attach, closeBindings, newEpisode, sessionsOf, withActivity, withTasks, zoneOf } from './tasks.js'
 import { OWNER_CLOSE, instructionOf, ownedTask, ownerArgs, reopenCommit } from './owner.js'
 import { closeCommit, closePlan, closeRecord, isClosed, worthTelling } from './close.js'
@@ -14,16 +14,13 @@ import { CLOSE_TEXT } from './wake.js'
 import { boardView } from './view.js'
 
 export const newId = (prefix) => prefix + randomUUID()
-const invalid = (field) => { throw refusal(CODE.invalidInput, field) }
 const taskIn = (doc, taskId) => {
   if (typeof taskId !== 'string') invalid('taskId')
-  return doc.tasks.find((task) => task.id === taskId) ?? (() => { throw refusal(CODE.notFound, 'taskId') })()
+  const task = doc.tasks.find((item) => item.id === taskId)
+  if (!task) throw refusal(CODE.notFound, 'taskId')
+  return task
 }
-const checkVersion = (task, expected) => {
-  if (expected !== undefined && expected !== task.version) throw refusal(CODE.stale, 'expectedVersion')
-}
-const ROUTINE_ARGS = Object.freeze(['taskId', 'expectedVersion', 'clear', 'maxWakesPerDay', 'minIntervalSeconds', 'durationSeconds', 'unlimited', 'renew'])
-const ROUTINE_FIELDS = Object.freeze(['maxWakesPerDay', 'minIntervalSeconds', 'durationSeconds', 'unlimited', 'renew'])
+const closeNotice = (closed) => (worthTelling(closed) ? CLOSE_TEXT.notice(closed) : undefined)
 
 /**
  * @param deps.store, deps.sessions (sessions.js), deps.stateOf(binding) (the observed state),
@@ -95,7 +92,7 @@ export function createService({ store, sessions, stateOf, scheduler, instance, m
 
   function setRoutine(args) {
     if (!isRecord(args)) invalid()
-    const extra = Object.keys(args).find((key) => !ROUTINE_ARGS.includes(key))
+    const extra = extraKey(args, ROUTINE_ARGS)
     if (extra !== undefined) invalid(extra)
     return write((doc, at) => {
       const task = taskIn(doc, args.taskId)
@@ -196,19 +193,20 @@ export function createService({ store, sessions, stateOf, scheduler, instance, m
    * handling stands (told to Fishball). Any other change is one ordinary write.
    */
   async function updateTaskTool(args) {
-    const apply = (doc, at) => withTasks(doc, updateTask(doc, args, at, sessionsFor(doc)).doc.tasks, { at })
     const taskOut = (doc) => doc.tasks.find((item) => item.id === args?.id)
+    const apply = (doc, at) => withTasks(doc, updateTask(doc, args, at, sessionsFor(doc)).doc.tasks, { at })
+    const applyWithResult = (doc, at) => { const next = apply(doc, at); return { doc: next, task: taskOut(next) } }
     const closing = isRecord(args) && CLOSED_STATUSES.includes(args.status) && typeof args.id === 'string'
       && store.read().tasks.some((task) => task.id === args.id && task.status !== args.status)
-    if (!closing) return write((doc, at) => { const next = apply(doc, at); return { doc: next, task: taskOut(next) } })
+    if (!closing) return write(applyWithResult)
     let refused
     const done = await closeTask({
       taskId: args.id, reason: CLOSE.reason.fishball, endReason: END_REASON.closed, noticePrefix: SCHEDULE.notice.close,
       check: (doc) => { apply(doc, now()) },
       change: (doc, at) => {
-        try { const next = apply(doc, at); return { doc: next, task: taskOut(next) } } catch (error) { refused = error; return undefined }
+        try { return applyWithResult(doc, at) } catch (error) { refused = error; return undefined }
       },
-      notice: (closed) => (worthTelling(closed) ? CLOSE_TEXT.notice(closed) : undefined),
+      notice: closeNotice,
     })
     // Refused in the commit (the task changed meanwhile): the sessions' handling stands and the notice names it.
     if (refused) throw refused
@@ -252,7 +250,7 @@ export function createService({ store, sessions, stateOf, scheduler, instance, m
     taskId, reason: CLOSE.reason.sweep, endReason: END_REASON.closed, noticePrefix: SCHEDULE.notice.close,
     check: (doc) => { if (!closedTask(doc, taskId)) throw refusal(CODE.notFound, 'taskId') },
     change: (doc) => (closedTask(doc, taskId) ? { doc } : undefined),
-    notice: (closed) => (worthTelling(closed) ? CLOSE_TEXT.notice(closed) : undefined),
+    notice: closeNotice,
   })
   async function sweepClosed() {
     const connected = new Set(sessions.targets().filter((target) => target.state === HOST.targetConnected).map((target) => TEXT.epochKey(target.targetId, target.endpointEpoch)))

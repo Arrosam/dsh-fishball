@@ -5,14 +5,13 @@
  * its tools. Pure: the caller passes the clock and ids; Drop and Approve run through the shared close
  * (close.js, service.js closeTask), which stops, detaches and releases the sessions.
  */
-import { ACTIVITY, APPROVE, CODE, END_REASON, LIMITS, OWNER, STATUS, TRANSITION_CODE } from './constants.js'
-import { codePoints, isRecord, refusal, revisedTask, transitionError } from './board.js'
-import { closeBindings, sessionsOf, withActivity, withTasks } from './tasks.js'
+import { ACTIVITY, APPROVE, CODE, END_REASON, OWNER, STATUS, TRANSITION_CODE } from './constants.js'
+import { codePoints, invalid, isRecord, refusal, transitionError } from './board.js'
+import { closeBindings, sessionsOf, withActivity, withStatus } from './tasks.js'
 import { isClosed } from './close.js'
-import { usedOn } from './routine.js'
+import { dailyUsage, recordWake } from './routine.js'
 import { OWNER_TEXT, wakeEntry } from './wake.js'
 
-const invalid = (field) => { throw refusal(CODE.invalidInput, field) }
 const ALLOWED = Object.freeze({ drop: Object.freeze([STATUS.dropped]), approve: Object.freeze([STATUS.done]), reopen: Object.freeze([STATUS.todo]) })
 
 /** The owner's request `{taskId, expectedVersion, ...}` checked as a record with these two fields. */
@@ -49,9 +48,6 @@ export function ownedTask(doc, { taskId, expectedVersion }) {
 const notAllowed = (task, to, hint, code = TRANSITION_CODE.notAllowed) => transitionError({
   ok: false, code, taskId: task.id, from: task.status, to: to[0], allowed: [], hint,
 })
-
-/** The task's status set to `status` on `doc` (whose attachments the shared close already closed). */
-const withStatus = (doc, task, status, at) => withTasks(doc, doc.tasks.with(doc.tasks.indexOf(task), revisedTask(task, { status }, at)), { at })
 
 /**
  * The owner's two closes (the user, 2026-11-30: a task that becomes done or dropped by any path has
@@ -125,15 +121,13 @@ export function reopenCommit(doc, { task, instruction, at, noticeId, stateOf, ti
   // detached here, so the reopened task starts with no session (its sweep stops and releases those).
   const cleared = closeBindings(doc, (binding) => binding.taskId === task.id, END_REASON.closed, at)
   const sessions = sessionsOf(cleared, task.id, stateOf)
-  const index = cleared.tasks.indexOf(task)
-  const reopened = revisedTask(task, { status: STATUS.todo }, at)
-  let next = withTasks(cleared, cleared.tasks.with(index, reopened), { at })
+  let next = withStatus(cleared, task, STATUS.todo, at)
+  const reopened = next.tasks[cleared.tasks.indexOf(task)]
   next = withActivity(next, task.id, ACTIVITY.owner, OWNER_TEXT.reopenActivity(instruction), at)
   next = withActivity(next, task.id, ACTIVITY.wake, noticeId, at)
   const wake = next.wakes[task.id] ?? { issued: [] }
-  const issued = [...wake.issued, at].slice(-LIMITS.issued)
-  const routine = next.routines[task.id]
-  const usage = routine?.maxWakesPerDay ? { used: usedOn(issued, at, timeZone), limit: routine.maxWakesPerDay } : undefined
+  const issued = recordWake(wake.issued, at)
+  const usage = dailyUsage(next.routines[task.id], issued, at, timeZone)
   const text = OWNER_TEXT.reopenNotice(wakeEntry({ task: reopened, sessions, usage }), instruction)
   // `owner`: kept until delivered while the task is open, even if it stops being eligible (the
   // scheduler's flush): the owner's instruction is not lost to an expired routine or a running session.

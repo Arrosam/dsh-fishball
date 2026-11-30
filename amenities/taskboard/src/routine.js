@@ -8,8 +8,8 @@
  * - Both gates must pass when both are set. Usage is the list of issued instants, never a counter,
  *   so editing, clearing, re-adding, renewing or changing the zone never refunds a wake.
  */
-import { CODE, WAKE_REASON } from './constants.js'
-import { refusal } from './board.js'
+import { LIMITS, WAKE_REASON } from './constants.js'
+import { extraKey, invalid, isRecord } from './board.js'
 
 const TIME = Object.freeze({
   msPerSecond: 1000,
@@ -21,14 +21,14 @@ const TIME = Object.freeze({
   dateParts: Object.freeze({ year: 'numeric', month: '2-digit', day: '2-digit' }),
   timeParts: Object.freeze({ hourCycle: 'h23', hour: '2-digit', minute: '2-digit', second: '2-digit' }),
 })
-const KEYS = Object.freeze(['maxWakesPerDay', 'minIntervalSeconds', 'durationSeconds', 'unlimited', 'renew'])
+export const ROUTINE_FIELDS = Object.freeze(['maxWakesPerDay', 'minIntervalSeconds', 'durationSeconds', 'unlimited', 'renew'])
+export const ROUTINE_ARGS = Object.freeze(['taskId', 'expectedVersion', 'clear', ...ROUTINE_FIELDS])
 const formats = new Map()
 const formatOf = (timeZone, parts) => {
   const key = timeZone + JSON.stringify(parts)
   if (!formats.has(key)) formats.set(key, new Intl.DateTimeFormat(TIME.dateLocale, { timeZone, ...parts }))
   return formats.get(key)
 }
-const invalid = (field) => { throw refusal(CODE.invalidInput, field) }
 const positive = (value) => Number.isSafeInteger(value) && value > 0
 const optionalPositive = (input, name) => {
   if (input[name] === undefined || input[name] === null) return null
@@ -67,6 +67,14 @@ export function usedOn(issued, instant, timeZone) {
   return issued.filter((at) => localDay(at, timeZone) === day).length
 }
 
+export const recordWake = (issued, at) => [...issued, at].slice(-LIMITS.issued)
+export const issuedThisEpisode = (wake) => wake.issued.some((at) => at >= wake.eligibleSince)
+export const dailyUsage = (routine, issued, at, timeZone) => (routine?.maxWakesPerDay
+  ? { used: usedOn(issued, at, timeZone), limit: routine.maxWakesPerDay } : undefined)
+
+const intervalOpensAt = (routine, issued) => (routine.minIntervalSeconds === null || issued.length === 0
+  ? undefined : Math.max(...issued) + routine.minIntervalSeconds * TIME.msPerSecond)
+
 export const isExpired = (routine, now) => routine.expiresAt !== null && now >= routine.expiresAt
 
 /**
@@ -74,8 +82,8 @@ export const isExpired = (routine, now) => routine.expiresAt !== null && now >= 
  * that local date, and at least the minimum interval after the last issued wake.
  */
 export function gateOpensAt(routine, issued, now, timeZone) {
-  const last = issued.length > 0 ? Math.max(...issued) : undefined
-  let at = routine.minIntervalSeconds !== null && last !== undefined ? Math.max(now, last + routine.minIntervalSeconds * TIME.msPerSecond) : now
+  const interval = intervalOpensAt(routine, issued)
+  let at = interval === undefined ? now : Math.max(now, interval)
   if (routine.maxWakesPerDay === null) return at
   // Each step moves to a later local date, and only issued instants can fill one, so this ends.
   while (usedOn(issued, at, timeZone) >= routine.maxWakesPerDay) at = startOfNextDay(at, timeZone)
@@ -99,12 +107,11 @@ export function repeatOpensAt(routine, issued, now, timeZone) {
  * @returns {{at: number, reason?: string}} `reason` names the gate that holds it, when one does.
  */
 export function routineOpensAt(routine, wake, now, timeZone) {
-  const issuedSince = wake.issued.some((at) => at >= wake.eligibleSince)
-  const at = issuedSince ? repeatOpensAt(routine, wake.issued, now, timeZone) : gateOpensAt(routine, wake.issued, now, timeZone)
+  const opensAt = issuedThisEpisode(wake) ? repeatOpensAt : gateOpensAt
+  const at = opensAt(routine, wake.issued, now, timeZone)
   if (at <= now) return { at }
-  const last = wake.issued.length > 0 ? Math.max(...wake.issued) : undefined
-  const intervalHolds = routine.minIntervalSeconds !== null && last !== undefined && at <= last + routine.minIntervalSeconds * TIME.msPerSecond
-  if (intervalHolds) return { at, reason: WAKE_REASON.minInterval }
+  const interval = intervalOpensAt(routine, wake.issued)
+  if (interval !== undefined && at <= interval) return { at, reason: WAKE_REASON.minInterval }
   // Waiting for the next local day with slots left (a daily-only repeat) is not a spent allowance.
   const spent = routine.maxWakesPerDay !== null && usedOn(wake.issued, now, timeZone) >= routine.maxWakesPerDay
   return { at, reason: spent ? WAKE_REASON.dailyLimit : WAKE_REASON.nextDay }
@@ -120,8 +127,8 @@ export function routineOpensAt(routine, wake, now, timeZone) {
  * @throws a refusal `{code: 'invalid-input', field}`
  */
 export function normalizeRoutine(input, { now, previous, lastPeriod = 0, expiredPeriod }) {
-  if (input === null || typeof input !== 'object' || Array.isArray(input)) invalid('routine')
-  const extra = Object.keys(input).find((key) => !KEYS.includes(key))
+  if (!isRecord(input)) invalid('routine')
+  const extra = extraKey(input, ROUTINE_FIELDS)
   if (extra !== undefined) invalid(extra)
   const maxWakesPerDay = optionalPositive(input, 'maxWakesPerDay')
   const minIntervalSeconds = optionalPositive(input, 'minIntervalSeconds')
