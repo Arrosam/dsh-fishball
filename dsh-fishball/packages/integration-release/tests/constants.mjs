@@ -226,7 +226,8 @@ export const INSTALL_DOC = Object.freeze({
   fence: /^\s*```/,
   addLine: /\bdsh plugin --profile web add\s/,
   tarballArg: /[\w.-]+\.tgz/g,
-  onlineSpec: /([\w.-]+)@1\.0\.0-alpha\.1/g,
+  // Derived from VERSION so a release bump cannot leave the online-add parser on the old version.
+  onlineSpec: new RegExp('([\\w.-]+)@' + VERSION.replaceAll('.', '\\.'), 'g'),
   offlineFlag: '--offline',
   shell: '/bin/bash', shellArgs: Object.freeze(['-e', '-c']),
   binDir: 'bin', cliName: 'dsh', laterDir: 'later', runs: 2,
