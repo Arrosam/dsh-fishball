@@ -7,31 +7,32 @@
  * child: nothing here needs the instance, its `nativeRuntime` or any wire channel.
  *
  * Composition, in order:
- * 1. the durable tables (identity records, acceptance ledger, ask cards, target records and tool
- *    bindings), each closed with the row;
+ * 1. the durable tables (identity records, acceptance ledger, question cards, target records and
+ *    tool bindings), each closed with the row;
  * 2. the one manager session (src/manager/), before anything that reads its model;
- * 3. the interception service (F-INTERCEPT) and the ask cards (F-ASKCARD), once for every target;
+ * 3. the interception service (F-INTERCEPT) and Fishball's own question cards, once for every target;
  * 4. the target collection (src/targets/, MULTI-1): one link with its credentials, Connect, pairing,
  *    façade and poll pipeline per target epoch (PLAN-MULTI D01), the web callback (Q-A3 B) shared
  *    by state; and status (F-STATUS) over it;
- * 5. the manager-scope contributions: every target's façade tools and `ask_user` (namespaced,
- *    PLAN-MULTI §4.4), the reminder tools, `message_user` and the private Skills, registered through X2 so they reach
- *    only the manager;
- * 6. the routes (the target routes, the web callback, the ask cards); the session route is its own row.
+ * 5. the manager-scope contributions: every target's façade tools (namespaced, PLAN-MULTI §4.4), the
+ *    reminder tools, `message_user`, the question tools, the private Skills and the turn-end reminder
+ *    of undecided managed-session requests (manager/pending-requests.js), registered through X2 so
+ *    they reach only the manager;
+ * 6. the routes (the target routes, the web callback, the question cards); the session route is its own row.
  *
  * Start order (K3 events.d.ts, F-ASKCARD): each link starts at once; `events.recover()` runs once at
  * app ready, when the plugins of this DSH have registered, and polled pages wait for it before any
- * intake; each target's ask cards reconcile once per start, at its link's first `connected`
- * (targets/runtime.js). A change of the client metadata URL or `identity.id` reconnects every link;
+ * intake. A change of the client metadata URL or `identity.id` reconnects every link;
  * a change of `identity.name` asks every pairing to send it (R-NAME-03); a change of the instance's
  * target reconnects the parent; a change of `model` is applied to the live manager.
  */
 import { defineDomain, domainTable } from '@deepseek-ai/dsh-storage-domain'
 import { SEAM_PAGE_STREAM, SEAM_TARGETS, UI_SEAM } from 'fishball-shared/ui-seam'
-import { createAsks, openAskCards, registerAskRoutes } from '../asks/index.js'
 import { QUESTION_CARD } from '../asks/constants.js'
-import { cardFeed, createQuestionCards, openQuestionCards } from '../asks/questions.js'
+import { createQuestionCards, openQuestionCards } from '../asks/questions.js'
 import { createAskNotices } from '../asks/notices.js'
+import { registerAskRoutes } from '../asks/routes.js'
+import { HIGH_RISK, createHighRiskGate } from '../asks/high-risk.js'
 import { LOG as BRIDGE_LOG } from '../bridge/constants.js'
 // The Fishball branch's content of one event, the same for every target's.
 import { presentEvent as presentOf } from '../bridge/index.js'
@@ -44,6 +45,7 @@ import { registerMessageTools } from '../manager/message-user.js'
 import { createReminders } from '../manager/reminders.js'
 import { createManagerService } from '../manager/service.js'
 import { createManagerSession } from '../manager/session.js'
+import { watchPendingRequests } from '../manager/pending-requests.js'
 import { attachPrivateSkills } from '../manager/skills.js'
 import { createPageStream } from '../page/stream.js'
 import { STATUS_MODEL, createStatus } from '../status/index.js'
@@ -93,8 +95,8 @@ export async function apply(ctx, config) {
   // 1. tables, and the generated id (identity.js)
   let targets, questions
   const own = ownedHandles(ctx, () => Promise.all([targets?.close(), questions?.close()]))
-  const [{ table: records }, { table: ledger }, { table: cards }, { table: questionTable }, targetTables, generated] = await Promise.all([
-    own(openRecords), own(openLedger), own(openAskCards), own(openQuestionCards), own(openTargets), own(openGeneratedId),
+  const [{ table: records }, { table: ledger }, { table: questionTable }, targetTables, generated] = await Promise.all([
+    own(openRecords), own(openLedger), own(openQuestionCards), own(openTargets), own(openGeneratedId),
   ])
   const clientId = idInForce(() => setting('id'), generated.id, logger)
 
@@ -108,7 +110,7 @@ export async function apply(ctx, config) {
   await session.start()
   ctx.effect(() => () => { service.close(); session.close() })
 
-  // 3–4. interception and ask cards (once), over the target collection's ports (bound below).
+  // 3–4. interception and the question cards (once), over the target collection's ports (bound below).
   // Intake waits for the ledger's recovery (K3 events.d.ts: recover() before intake), which runs at
   // app ready; polls that arrive earlier queue behind it, unacked.
   const recovery = Promise.withResolvers()
@@ -127,26 +129,26 @@ export async function apply(ctx, config) {
       const info = await ctx.llm.resolveModelInfo(selection.provider, selection.model).catch(() => undefined)
       return info?.inputModalities === undefined || info.inputModalities.includes(MAIN.imageModality)
     },
+    // Fishball's high-risk approval gate on every target's approval_answer (asks/high-risk.js).
+    guard: createHighRiskGate({
+      enabled: () => setting('highRiskNeedsUser') ?? HIGH_RISK.default,
+      useApproval: (ref, request, give) => questions.useApproval(ref, request, give),
+    }),
   })
-  // A page's or a turn end's new rows get one Fishball notice (asks/notices.js). The notices watch
-  // the panel's feed, built just below once both card sources exist and before any page is taken.
-  let notices
-  const asks = createAsks({ targets: ports, table: cards, logger, batch: (task, sources) => notices.batch(task, sources) })
-  ctx.effect(() => () => asks.close())
   questions = createQuestionCards({
     table: questionTable, ownsSession: session.ownsSession,
     resolveAgent: (id) => session.resolveAgent(id, () => undefined),
     flush: (log) => ctx.get(QUESTION_CARD.services.sessions).flush(log),
     watchSession: (fn) => ctx.on(QUESTION_CARD.event.session, fn), logger,
   })
-  const deck = cardFeed(asks.service, questions)
-  // `targets` is bound below; a notice before then has no target to go to.
-  notices = createAskNotices({ feed: deck, targets: { list: () => targets?.service.list(), callTool: ports.callTool }, logger })
+  // New question rows get one Fishball notice (asks/notices.js). `targets` is bound below; a notice
+  // before then has no target to go to.
+  const notices = createAskNotices({ feed: questions, targets: { list: () => targets?.service.list(), callTool: ports.callTool }, logger })
   ctx.effect(() => () => notices.close())
   const events = createEvents({
     table: ledger,
     link: ports,
-    fishball: { activate: () => session.activate(), present: (event) => presentOf(event), onTurnEnd: asks.escalatePending },
+    fishball: { activate: () => session.activate(), present: (event) => presentOf(event) },
     logger: ctx.logger(EVENTS_LOG.name),
     // Read at each event (volatile fields), so a save applies to the next one (WAKE).
     batching: () => Object.fromEntries(Object.entries(MAIN.setting.wake).map(([key, path]) => [key, valueAt(config, path)])),
@@ -157,7 +159,7 @@ export async function apply(ctx, config) {
   const page = createPageStream(ctx, logger)
   ctx.effect(() => () => page.dispose())
   targets = createTargets(ctx, {
-    tables: targetTables, identityRecords: records, asks, events, recovered: recovery.promise, bridgeOptions, watch: page,
+    tables: targetTables, identityRecords: records, events, recovered: recovery.promise, bridgeOptions, watch: page,
     settings: { clientId, clientMetadataUrl: () => setting('metadataUrl'), name: () => setting('name') },
     logger: ctx.logger(TARGET_LOG.name),
   })
@@ -173,7 +175,7 @@ export async function apply(ctx, config) {
   ctx.effect(() => () => reminders.close())
   // A tool registered through the agent's own `tools` goes with the X2 fiber (dsh-tools traces the
   // caller); every target's façade re-registers on its `tools/list`, so the mount's disposer is an
-  // effect of that fiber. Each target's `ask_user` comes with its façade (targets/runtime.js).
+  // effect of that fiber.
   ctx.effect(() => service.manager.registerSetup(MAIN.setupId.bridge, (agentCtx) => { agentCtx.effect(() => targets.mount(agentCtx.tools)) }))
   ctx.effect(() => service.manager.registerSetup(MAIN.setupId.reminders, (agentCtx) => { reminders.registerTools(agentCtx.tools) }))
   // message_user: the manager's one way to speak to the user on the Fishball page (manager/message-user.js).
@@ -183,19 +185,23 @@ export async function apply(ctx, config) {
     agentCtx.tools.register(questions.withdrawToolFor(live.id))
   }))
   ctx.effect(() => attachPrivateSkills(ctx, service.manager))
+  // Undecided managed-session requests at a turn end: one reminder to Fishball, never the user.
+  ctx.effect(() => service.manager.registerSetup(MAIN.setupId.pendingRequests, (agentCtx, live) => {
+    watchPendingRequests({ agentCtx, agent: live, targets: { list: () => targets?.service.list(), callTool: ports.callTool }, notify: service.manager.notify, logger })
+  }))
 
   // 6. routes. Without DSH's web listener there is no web callback; Connect then uses the loopback one.
   const webServer = ctx.get(MAIN.webServer)
   const webCallback = webServer === undefined ? undefined : createWebCallback({ webServer })
   if (webCallback !== undefined) ctx.effect(() => () => webCallback.dispose())
   ctx.effect(() => registerTargetRoutes(ctx, targets, { callbackFor: (request) => webCallback?.callbackFor(request) }))
-  const frame = () => ({ managerSessionId: session.sessionId() ?? null, cards: deck.list() })
+  const frame = () => ({ managerSessionId: session.sessionId() ?? null, cards: questions.list() })
   const onChange = (fn) => {
-    const offCards = deck.onChange(fn)
+    const offCards = questions.onChange(fn)
     const offManager = session.onChange(() => fn())
     return () => { offCards(); offManager() }
   }
-  ctx.effect(() => registerAskRoutes(ctx, { service: deck, frame, onChange }))
+  ctx.effect(() => registerAskRoutes(ctx, { service: questions, frame, onChange }))
   ctx.effect(() => page.register(SEAM_PAGE_STREAM.topic.asks, { frame, onChange }))
 
   // The two services (K3 index.d.ts, MULTI-0 apiVersion 2; F-STATUS).
@@ -210,7 +216,6 @@ export async function apply(ctx, config) {
     [UI_SEAM.member]: Object.freeze({
       managerSessionId: () => session.sessionId(),
       [SEAM_TARGETS.member]: targets.service,
-      asks: asks.service,
     }),
   }))
   ctx.provide(STATUS_MODEL.serviceName, status)

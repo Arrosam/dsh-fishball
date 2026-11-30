@@ -4,9 +4,16 @@ import { QUESTION_CARD } from './constants.js'
 const string = { type: 'string' }
 const arrayOf = (items, bounds = {}) => ({ type: 'array', items, ...bounds })
 const objectOf = (properties, required) => ({ type: 'object', properties, required, additionalProperties: false })
-const option = objectOf({ label: string, description: string }, ['label'])
+/**
+ * `approve`: marks the option that approves a permission request (the user, 2026-11-30: a high-risk
+ * allow needs the user's answer). Language-free, so core can tell it apart whatever the label says
+ * (src/asks/high-risk.js). At most one per question, and only on a single-choice question.
+ */
+const option = objectOf({ label: string, description: string, [QUESTION_CARD.approveFlag]: { type: 'boolean' } }, ['label'])
+/** The request an approve option authorises (QUESTION_CARD.requestField). */
+const request = objectOf({ [QUESTION_CARD.requestFields.sessionId]: string, [QUESTION_CARD.requestFields.requestId]: string }, Object.values(QUESTION_CARD.requestFields))
 const question = objectOf({
-  id: string, header: string, question: string, options: arrayOf(option), multi_select: { type: 'boolean' },
+  id: string, header: string, question: string, options: arrayOf(option), multi_select: { type: 'boolean' }, [QUESTION_CARD.requestField]: request,
 }, ['id', 'question'])
 
 export const QUESTION_PARAMETERS = objectOf({ questions: arrayOf(question, { minItems: 1 }) }, ['questions'])
@@ -40,10 +47,28 @@ function optionProblems(path, options) {
     return [
       ...(nonBlank(item.label) ? [] : [at(`${here}.label`, RULE.text)]),
       ...(optional(item.description, isString) ? [] : [at(`${here}.description`, RULE.optionalText)]),
+      ...(optional(item[QUESTION_CARD.approveFlag], isBoolean) ? [] : [at(`${here}.${QUESTION_CARD.approveFlag}`, RULE.flag)]),
     ]
   })
   const labels = options.map((item) => (isRecord(item) && nonBlank(item.label) ? item.label : undefined))
   return [...problems, ...repeats(labels).map(([index, first]) => at(`${path}[${index}].label`, RULE.distinctLabel(first)))]
+}
+
+/** Whether `value` is a well-formed `{sessionId, requestId}`. */
+const isRequest = (value) => isRecord(value) && Object.values(QUESTION_CARD.requestFields).every((field) => nonBlank(value[field]))
+
+/**
+ * An approve-marked option must be the one approving choice of a single-choice question, and such
+ * a question must name the one request it approves (and only such a question names one).
+ */
+function approveProblems(path, { options, multi_select, [QUESTION_CARD.requestField]: approves }) {
+  const field = `${path}.${QUESTION_CARD.requestField}`
+  const marked = Array.isArray(options) ? options.filter((item) => isRecord(item) && item[QUESTION_CARD.approveFlag] === true).length : 0
+  if (marked > 1) return [at(`${path}.options`, RULE.oneApprove)]
+  if (approves !== undefined && !isRequest(approves)) return [at(field, RULE.request)]
+  if (marked === 0) return approves === undefined ? [] : [at(`${path}.options`, RULE.approveNeeded)]
+  if (multi_select === true) return [at(`${path}.multi_select`, RULE.approveSingle)]
+  return approves === undefined ? [at(field, RULE.requestNeeded)] : []
 }
 
 /**
@@ -62,6 +87,7 @@ export function questionProblems(questions, path = QUESTION_CARD.invalid.field) 
       ...(optional(item.header, isString) ? [] : [at(`${here}.header`, RULE.optionalText)]),
       ...(item.options === undefined ? [] : optionProblems(`${here}.options`, item.options)),
       ...(optional(item.multi_select, isBoolean) ? [] : [at(`${here}.multi_select`, RULE.flag)]),
+      ...approveProblems(here, item),
     ]
   })
   const ids = questions.map((item) => (isRecord(item) && nonBlank(item.id) ? item.id : undefined))
@@ -70,11 +96,12 @@ export function questionProblems(questions, path = QUESTION_CARD.invalid.field) 
 
 export function questionsOf(questions) {
   if (questionProblems(questions).length > 0) return undefined
-  return questions.map(({ id, header, question, options, multi_select }) => ({
+  return questions.map(({ id, header, question, options, multi_select, [QUESTION_CARD.requestField]: approves }) => ({
     id, question,
     ...(header === undefined ? {} : { header }),
-    ...(options === undefined ? {} : { options: options.map(({ label, description }) => ({ label, ...(description === undefined ? {} : { description }) })) }),
+    ...(options === undefined ? {} : { options: options.map(({ label, description, [QUESTION_CARD.approveFlag]: approve }) => ({ label, ...(description === undefined ? {} : { description }), ...(approve === true ? { [QUESTION_CARD.approveFlag]: true } : {}) })) }),
     ...(multi_select === undefined ? {} : { multi_select }),
+    ...(approves === undefined ? {} : { [QUESTION_CARD.requestField]: Object.fromEntries(Object.values(QUESTION_CARD.requestFields).map((field) => [field, approves[field]])) }),
   }))
 }
 
@@ -118,7 +145,8 @@ export const questionSchema = Object.freeze({
     if (!isRecord(value) || !nonBlank(value.cardId) || !nonBlank(value.sessionId)) throw new TypeError(QUESTION_CARD.malformed)
     // A settled stub keeps only the id lists ask_user_withdraw reports from (absent on older stubs).
     if (value.settled === true && value.reply === undefined && value.outbox === undefined) {
-      if (![value.answeredIds, value.skippedIds, value.withdrawnIds].every(idList)) throw new TypeError(QUESTION_CARD.malformed)
+      if (![value.answeredIds, value.skippedIds, value.withdrawnIds, value.approvedIds, value.usedApprovalIds].every(idList)
+        || !optional(value.approvedRequests, (requests) => isRecord(requests) && Object.values(requests).every(isRequest))) throw new TypeError(QUESTION_CARD.malformed)
       return value
     }
     if (!Number.isSafeInteger(value.askedAt) || questionsOf(value.questions) === undefined) throw new TypeError(QUESTION_CARD.malformed)
@@ -128,14 +156,14 @@ export const questionSchema = Object.freeze({
       const { reply, settled, ...record } = value
       return { ...record, outbox: [reply], answeredIds: settled ? reply.answers.map(({ id }) => id) : [] }
     }
-    const { questions, answeredIds = [], outbox = [], skippedIds = [], withdrawnIds = [], returnedAnswers = [] } = value
+    const { questions, answeredIds = [], outbox = [], skippedIds = [], withdrawnIds = [], returnedAnswers = [], approvedIds = [], usedApprovalIds = [] } = value
     const ids = new Set(questions.map(({ id }) => id))
     const within = (list) => idList(list) && list.every((id) => ids.has(id))
     // Answers DSH did not deliver, kept to be sent again (questions.js `release`): valid answers, stamped.
     const validReturned = Array.isArray(returnedAnswers) && returnedAnswers.every(isRecord)
       && returnedAnswers.every(({ returnedAt }) => Number.isSafeInteger(returnedAt))
       && (returnedAnswers.length === 0 || answersOf(questions, returnedAnswers.map(({ returnedAt, ...answer }) => answer)) !== undefined)
-    if (!validReturned || !within(answeredIds) || !within(skippedIds) || !within(withdrawnIds)
+    if (!validReturned || !within(answeredIds) || !within(skippedIds) || !within(withdrawnIds) || !within(approvedIds) || !within(usedApprovalIds)
       || !Array.isArray(outbox) || !outbox.every((reply) => validReply(questions, reply, value.cardId))
       || !unique(outbox.map(({ messageId }) => messageId))) throw new TypeError(QUESTION_CARD.malformed)
     const queuedIds = outbox.flatMap(({ answers }) => answers.map(({ id }) => id))

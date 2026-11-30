@@ -161,7 +161,7 @@ export const MESSAGE_AGENT = Object.freeze({
 /** What a session's agent reads when its call is rejected (DSH's outcome carries no text). */
 export const WORDING = Object.freeze({
   rejected: (reason) => `The managing agent rejected this call: ${reason}`,
-  incomplete: 'The connector rejected this call because its arguments were incomplete. Resend with complete arguments and a short justification. For shell commands, split the work into shorter commands, each well under about 2,000 characters.',
+  incomplete: 'The connector rejected this call because its arguments were incomplete. Split the work into shorter calls and resend each with complete arguments and a short justification. Keep each shell command well under about 2,000 characters.',
   keySeparator: '|',
   incompleteContext: (tool, callId) => `Permission request for ${JSON.stringify(tool)}${callId === undefined ? '' : ` (call ${JSON.stringify(callId)})`}.`,
   incompleteNote: Object.freeze({
@@ -213,7 +213,6 @@ export const LOG = Object.freeze({
   incompleteFeedbackFailed: 'domain: could not deliver incomplete permission feedback',
   autoRejectedIncomplete: 'domain: automatically rejected a managed permission request with incomplete arguments (%s)',
   offerFailed: 'domain: a request could not be offered; it goes to the user',
-  handoffFailed: 'domain: a permission handoff notice could not be committed',
   settleFailed: 'domain: a settlement could not be committed',
   withdrawFailed: 'domain: a withdrawn offer could not be retired',
   grantWriteFailed: 'domain: a grant could not be written',

@@ -94,7 +94,7 @@ EP equivalence partitions, BVA boundary values, DT decision tables, ST state tra
 | TBW-UC-01 | UC | 2 | edges while idle: notices with one entry per task and the fixed texts (todo; in_progress with no attachment); two tasks at one stop share one notice | C §5 |
 | TBW-ST-01 | ST | 2 | uncapped: a wake at each of two owner turns; notice-run turns wake once per distinct stop, no key twice | C §5; P "No frequency", "Deduplicate a stop" |
 | TBW-ST-02 | ST | 2 | owner Stop latches paused, nothing delivered; the owner's next message clears it; Resume clears it | C §5, §4 |
-| TBW-EP-01 | EP | 1 | an open question card: no wake at a stop | C §5 |
+| TBW-EP-01 | EP | 2 | (updated, R6 2026-11-30: core has no ui.asks) no ui.asks, and an older core's ui.asks listing an open card: a stop wakes the task once either way | C §5; R6 |
 | TBW-EP-02 | EP | 2 | unknown never wakes or switches; running never wakes | C §5 |
 | TBW-EP-03 | EP | 4 | (updated, ST30 A rev.: blocked via attach → blocked by hand) blocked, awaiting_review, done, dropped never wake | C §5 |
 | TBW-EP-05 | EP | 4 | an attached in_progress task at a Fishball stop: running false × runningSubagents 1 and true × 1 → no wake; false × 0 and false × missing → one wake with the in_progress text (attached) | RUN (R4 c and contrast); C §2, §5 |
@@ -343,7 +343,7 @@ the JSON-quoted instruction and neither the task id nor the todo instruction.
 | TBO-ST-11 | ST | 1 | todo → dropped (owner) → todo (owner): version +2, both owner lines, one reopen wake | Q E, F |
 | TBO-EP-14 | EP | 1 | (updated, ST31) a done task whose idle session was attached before its close: reopen → todo with no binding | the lead's Q2; ST31 (C §3.1 Reopen) |
 | TBO-DT-12 | DT | 2 | (updated, ST30 A rev.: done via todo → dropped → done) a routine holding ordinary wakes (1/day used, 1 h interval): the reopen still wakes once; today.used +1 | Q F |
-| TBO-ST-12 | ST | 2 | paused by the owner's Stop → no wake, Resume → one; a question card open → no wake, closed → one | Q F (existing delivery rules) |
+| TBO-ST-12 | ST | 3 | paused by the owner's Stop → no wake, Resume → one; (updated, R6 2026-11-30) idle and not paused, with no ui.asks or an older core's open card → one wake at once | Q F (existing delivery rules); R6 |
 | TBO-ST-13 | ST | 1 | one wake per episode: no second wake or notice naming the task | Q F |
 | TBO-EP-21 | EP | 3 | (updated, ST30 A rev.) POST board (a legal todo → dropped) and POST routine (a valid routine) answer non-2xx and change nothing; GET board ?tz unchanged | Q A 2 |
 | TBO-EP-31 | EP | 2 | the manager's system prompt section "fishball-taskboard" names taskboard_read, quote, id, title, drop, reopen; another session has none | Q G |

@@ -6,7 +6,7 @@
  * module owns that list: the durable records (`store.js`), one runtime per current target epoch
  * (`runtime.js`, the existing link, credentials, pairing and façade composed for it), the display
  * names, and the target-addressed actions. Everything global stays once in core's main row: the
- * manager, the ledger and interception, the ask cards, reminders, guards and the settings.
+ * manager, the ledger and interception, the question cards, reminders, guards and the settings.
  *
  * Rules:
  * - standalone starts empty; a hosted child (DSH lists the instance's child settings namespace,
@@ -19,7 +19,7 @@
  *   included; `target-insecure`) and a canonical MCP URL already in the list (`target-duplicate`,
  *   Q04; the parent's included). No count cap (Q12);
  * - `remove` and an endpoint-changing `setUrl` need `{confirmed: true}` (Q07). Both dispose the old
- *   epoch's runtime, void its open ask cards, delete its token material and keep its history
+ *   epoch's runtime, delete its token material and keep its history
  *   (ledger records, cards) read-only; nothing is sent remotely. `setUrl` starts a new epoch, with
  *   no name until it is discovered (Q01). A URL that canonicalises to the current endpoint changes
  *   nothing;
@@ -82,7 +82,6 @@ function instanceOf(ctx) {
  * @param {object} deps
  * @param {{targets: object, bindings: object}} deps.tables the target records and tool bindings (`openTargets`)
  * @param {object} deps.identityRecords the identity records KvTable
- * @param {object} deps.asks the ask cards (asks/index.js)
  * @param {object} deps.events the interception service's intake (events/index.js)
  * @param {Promise<void>} deps.recovered settles once the ledger's recovery ran
  * @param {object} deps.settings `{clientId, clientMetadataUrl, name}` live reads of core's settings
@@ -91,7 +90,7 @@ function instanceOf(ctx) {
  *   Fishball page watches (core's page stream): each target's running sessions poll only then
  * @param {{warn: Function}} [deps.logger]
  */
-export function createTargets(ctx, { tables, identityRecords, asks, events, recovered, settings, bridgeOptions, watch, logger }) {
+export function createTargets(ctx, { tables, identityRecords, events, recovered, settings, bridgeOptions, watch, logger }) {
   const listeners = new Set()
   const runtimes = new Map()
   const mounts = new Set()
@@ -164,7 +163,7 @@ export function createTargets(ctx, { tables, identityRecords, asks, events, reco
     // A durable write already in flight may finish after shutdown began.
     if (closed) return
     const runtime = createTargetRuntime(ctx, {
-      record, logger, asks, events, bindings, recovered, bridgeOptions, identityRecords, watch,
+      record, logger, events, bindings, recovered, bridgeOptions, identityRecords, watch,
       names: () => namesOf(records.get(record.id) ?? record),
       url: () => urlOf(record),
       isClosing: () => closed,
@@ -194,14 +193,13 @@ export function createTargets(ctx, { tables, identityRecords, asks, events, reco
    * Retires one epoch `old = {targetId, endpointEpoch}` (removal or endpoint change), after the
    * record change is durable (`save` / delete first, review M2): stops its runtime if it is the one
    * running (its late completions are fenced by their own disposal), drops its events waiting for
-   * Fishball and voids its open cards (read-only history), and deletes its token material; nothing
+   * Fishball and deletes its token material; nothing
    * remote. Also for an epoch with no runtime (a parent epoch the instance moved while core was
    * down: a cold restart must not adopt its material, MULTI-0 security amendment).
    */
   async function retire(old, { preserveParentMaterial = false } = {}) {
     if (runtimes.get(old.targetId)?.endpointEpoch === old.endpointEpoch) await stopRuntime(old.targetId)
     events.retire(isEpoch(old))
-    await asks.voidWhere(isEpoch(old)).catch(warn(TARGET_LOG.void))
     await forgetCredentials(ctx.credentials, credentialNames(old), { preserveParentMaterial }).catch(warn(TARGET_LOG.forget))
   }
 
@@ -264,11 +262,9 @@ export function createTargets(ctx, { tables, identityRecords, asks, events, reco
       const url = parentUrl(instance.url)
       const stored = records.get(TARGETS.parentId)
       if (!instance.hosted) {
-        // No longer hosted: the parent leaves the list; its record stays (its name allocation), and
-        // its open cards are voided, since nothing can answer them now (review nit 14).
+        // No longer hosted: the parent leaves the list; its record stays (its name allocation).
         if (!runtimes.has(TARGETS.parentId)) return
         await stopRuntime(TARGETS.parentId)
-        await asks.voidWhere(isEpoch({ targetId: stored.id, endpointEpoch: stored.endpointEpoch })).catch(warn(TARGET_LOG.void))
         refresh()
         return
       }
@@ -467,21 +463,10 @@ export function createTargets(ctx, { tables, identityRecords, asks, events, reco
   }
 
   // Start: the records of this profile, then the parent if hosted (its epoch reconciled with the
-  // instance's value before any of its credentials is read), then the sweep of retired epochs.
+  // instance's value before any of its credentials is read).
   for (const record of [...records.values()].sort((a, b) => a.order - b.order)) if (record.kind === KIND.remote) startRuntime(record)
   refresh()
-  const startup = syncParent().then(sweep)
-
-  /**
-   * Voids every open card of an epoch that is no current record's (review M2): a retirement whose
-   * voiding failed, or ended by a crash, is completed at the next start. Its events are never
-   * delivered anyway (delivery's `live` check). Sends nothing.
-   */
-  function sweep() {
-    if (closed) return undefined
-    const current = (source) => records.get(source?.targetId)?.endpointEpoch === source.endpointEpoch
-    return asks.voidWhere((source) => !current(source)).catch(warn(TARGET_LOG.void))
-  }
+  const startup = syncParent()
 
   return Object.freeze({
     service,

@@ -12,6 +12,8 @@ export const CHROME = Object.freeze({
   flags: Object.freeze(['--use-mock-keychain', '--password-store=basic', '--no-first-run', '--no-default-browser-check', '--disable-gpu', '--no-sandbox',
     '--remote-allow-origins=*', '--remote-debugging-address=127.0.0.1', '--remote-debugging-port=0']),
   height: 900,
+  /** Harness only: how many times a measured row is scrolled back into view while the page settles. */
+  revealTries: 5,
   startMs: 20000,
   stopMs: 3000,
   loadMs: 45000,
@@ -73,11 +75,8 @@ export const SETTINGS = Object.freeze({
   setting: 'data-dsh-connector-setting',
   /** The row's label holds the title and wrapped control; hint and errors are its siblings. */
   limitPath: 'maxQueuedInputs',
-  requestSwitchPaths: Object.freeze([
-    'requests.allowHighRisk',
-    'requests.autoEscalatePermissions',
-    'requests.autoRejectIncompleteArguments',
-  ]),
+  /** NO-DIRECT-TO-USER part 2, H1, H2 (2026-11-30): every request switch is removed; no row carries any of them. */
+  removedSwitchPaths: Object.freeze(['requests.autoEscalatePermissions', 'requests.allowHighRisk', 'requests.autoRejectIncompleteArguments']),
   minRows: 7,
   /** Side by side needs ≥ 240 px for the words and for the input, plus the gap. */
   columnPx: 240,

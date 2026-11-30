@@ -116,8 +116,7 @@ it files the card, so PTC programs do not wait for user input.
 ### Model tools
 
 Every tool of a target is offered to the manager as `mcp__<target>__<tool>_<id>` (at most 64
-characters), so two DSHs' `sessions_list` never collide. Each target has its own namespaced
-`ask_user({offer_id})` for permission offers. A tool's description names its target. A renamed
+characters), so two DSHs' `sessions_list` never collide. A tool's description names its target. A renamed
 target's tools are renamed together; an old name is never reused for another target. Fishball's own
 `ask_user`, `ask_user_withdraw`, `message_user`, reminder and private Skill tools are unprefixed and exist once.
 
@@ -125,9 +124,9 @@ target's tools are renamed together; an old name is never reused for another tar
 
 For its own clarifications, Fishball calls
 `ask_user({questions: [{id, question, header?, options?: [{label, description?}], multi_select?}]})`.
-The tool persists one local card for the batch and returns `{cardId}` without waiting. The card
-uses the same ask-card layer and page stream as permission cards. Only the Fishball owner can
-see and answer it. The bounded Waiting for you pile scrolls between permission rows and question rows.
+The tool persists one local card for the batch and returns `{cardId}` without waiting. These
+cards are the only rows of the Waiting for you pile (core's `asks` page-stream topic). Only the
+Fishball owner can see and answer them. The bounded pile scrolls between its question rows.
 Confirm or Skip only marks the answer (the row shows it; it can be changed, or removed with Undo)
 and opens the next unmarked question in the pile, whichever card it belongs to; nothing is sent
 while any question waits. Once every question in the pile is marked, all of Fishball's own cards
@@ -142,18 +141,37 @@ then the envelope `{cards: [{cardId, answers}]}` with each answer's `id`, `selec
 `custom`. The send is an ordinary user message: it starts a turn when Fishball is idle and is read at the
 running turn's next step when it is busy. If DSH does not deliver it, the questions come back to
 the pile with the user's answers still marked, and a Fishball notice says so.
-Nothing is sent to a connector. Forwarded managed-session questions and plan reviews still use
-their own session cards and the existing answer flow.
+Nothing is sent to a connector.
 
-### Automatic permission cards
+### Managed sessions' questions, plan reviews and permission requests
 
-When a current connector enables automatic permission cards, Fishball files the existing
-**Allow once / Reject** card on escalation. Every new row of the "Waiting for you" panel
-(permissions, managed questions and plan reviews, Fishball's own questions) sends one Fishball
-notice per arrival batch through Connector UI if available. If the model leaves an opted-in permission undecided in the turn that received
-it, Fishball escalates it automatically. The first answer wins, including from the requesting
-session's approval prompt. The target’s namespaced `ask_user({offer_id})` remains a manual
-fallback for older or opted-out targets.
+They stay with Fishball (the user, 2026-11-30: only Fishball asks the user). Nothing of them is
+shown to the user here: no panel row, no Allow once / Reject card, no notice, and no hand-off at
+turn end. The connector events that carry them (and every other connector event) reach Fishball's
+context only; fishball-page hides their rows from the chat. Fishball answers a question with
+`question_answer` and a permission request with `approval_answer` (`allow`, `grant` or
+`reject`; there is no `escalate`) when the user's own words cover it; otherwise it asks the user
+with its own `ask_user` card, in the user's language and its own words, and answers from the
+reply. A request stays open until someone answers. The session's own card or prompt in the main
+DSH is DSH's own UI: a question's card opens there as DSH always does, and the first answer wins;
+a permission prompt shows there only when the session leaves management or the connector stops.
+
+**High-risk approvals.** Core's setting `approvals.highRiskNeedsUser` (on by default; "High-risk
+approvals need your answer" on core's settings page) refuses Fishball's `approval_answer` with
+`allow` and risk `high` unless it cites, as `userApproval: {cardId, questionId}`, a question of
+Fishball's own `ask_user` card that the user answered by picking the option marked `approve: true`,
+on a question naming that very request (`request: {sessionId, requestId}`). One such answer
+approves that one request, once; the card shows the approving option with a shield and a hint. Off: Fishball decides high-risk requests itself. The
+connector has no high-risk switch of its own; grants stay low risk only. Requests with incomplete
+or truncated arguments never reach Fishball: the connector always rejects them.
+
+**Reminder.** When a Fishball turn that did work ends while a managed session still has an
+undecided question, plan review or permission request, core reads the live requests from every
+connected target (`sessions_list`, `approvals_list`) and sends Fishball one reminder listing them
+(target, session, kind, request id) as its own turn (`manager.notify`, plugin
+`fishball-core-pending-requests`). A turn woken only by plugin notices (this reminder, a heartbeat,
+the task board) sends none, so an idle period gets at most one reminder; a turn the owner stopped
+sends none either. The user never sees it.
 
 While a Fishball page holds the page stream, core re-reads each connected target's running managed
 sessions every 15 s for the sidebar (DESIGN §35); with no page open it sends no such call.

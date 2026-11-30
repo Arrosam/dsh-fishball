@@ -7,6 +7,40 @@ export const CONN_TOOLS = Object.freeze({
   answer: 'question_answer',
   events: Object.freeze(['question', 'plan-review']),
   settlement: 'settlement',
+  /**
+   * NO-DIRECT-TO-USER (the user, 2026-11-30): question_answer's removed arguments, and argument sets
+   * naming them (alone, together, beside each valid answer part) that its input schema must refuse.
+   */
+  noDirect: Object.freeze({
+    removed: Object.freeze(['toUser', 'note']),
+    invalid: (answers) => [
+      { toUser: true }, { toUser: false }, { note: 'User decision needed' }, { toUser: true, note: 'User decision needed' },
+      { answers, toUser: true }, { approve: true, note: 'User decision needed' }, { approve: false, feedback: 'Revise the plan', toUser: true },
+    ],
+  }),
+})
+
+/**
+ * NO-DIRECT-TO-USER amendment, part 2 (the user, 2026-11-30, final: "Do not allow cards to go
+ * directly to the user. Managed sessions' questions can only go to Fishball. Only Fishball may ask
+ * the user."): approval_answer's decisions, the permission descriptor and the notice codes. The
+ * removed words are written here because K1 no longer has them.
+ */
+export const NO_DIRECT_PERMISSION = Object.freeze({
+  tool: 'approval_answer',
+  accepted: Object.freeze(['allow', 'grant', 'reject']),
+  refused: Object.freeze(['escalate', 'ask']),
+  removedDescriptorField: 'autoEscalatePermissions',
+  removedNoticeCode: 'permission-escalated',
+  noticeCodes: Object.freeze({ questionCallEnded: 'question-call-ended' }),
+  permissionEvent: 'permission',
+  risk: 'low',
+  reason: 'NODIRECT-CONTRACT reason',
+  grant: Object.freeze({ kind: 'exact', expiresAt: 4102444800000 }),
+  descriptor: Object.freeze({
+    approvalId: 'apr_' + '0'.repeat(32), offerId: 'apr_' + '0'.repeat(32) + '.r1', kind: 'approval', prompt: 'Run a command?', choices: Object.freeze(['allow', 'grant', 'reject']),
+    title: 'NODIRECT', at: 0, toolName: 'bash', callId: null, reason: '', quotes: Object.freeze([]),
+  }),
 })
 
 /** Contract fixtures: ordinary questions, a plan review, and generic settlement answer batches. */

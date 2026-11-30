@@ -69,23 +69,21 @@ tool (R-EXT-12).
 - **Payloads are V2's** (contract 1.2 §4; bounds `PAYLOAD_LIMITS`), timer-free, with these V3 changes: no
   `notifyWhenFinished` / `watchId` / `watchError`; `question_answer` names the `offerId` it answers,
   like `approval_answer` (S3: authority is the live offer id and the pair, design §3.4).
-- **Incomplete permission arguments.** With `requests.autoRejectIncompleteArguments` enabled
-  (the default), a new managed request with `truncated` or `unavailable` arguments that is not
-  already covered by a standing grant is rejected before an offer is created. No mailbox event is
-  emitted for the rejection itself. Turning it off restores manual review, where `allow` and
-  `grant` still refuse such arguments with `arguments-incomplete`.
-- **Automatic permission handoff.** A permission offer may carry `autoEscalatePermissions: true`
-  when the target enables automatic cards. If a manager completes its deciding turn without a
-  final answer, Fishball can escalate using the same offer id. On successful escalation the
-  connector emits a `notice` with code `permission-escalated` and the current offer id as its
-  correlation id. This does not settle the request. Fishball files the existing permission card
-  and sends its action notice; do not call `ask_user` or send a duplicate notice. Question and
-  plan-review handoff is unchanged.
+- **Incomplete permission arguments.** A new managed request with `truncated` or `unavailable`
+  arguments that is not already covered by a standing grant is always rejected before an offer is
+  created, and the session is told to split the work into shorter calls (no setting since
+  2026-11-30). No mailbox event is emitted for the rejection itself. `prompt_answer` still refuses
+  an `allow` of such arguments with `arguments-incomplete`: a prompt shown while its session was
+  unmanaged keeps showing after a Hand over.
+- **No handoff to the user.** A manager decides a permission offer itself with `allow`, `grant`
+  or `reject`, and answers a question or plan review with `question_answer` (NO-DIRECT-TO-USER
+  amendment, parts 1 and 2). When it needs the user's view it asks the user in its own words first.
+  An unanswered offer stays open, with no timer.
 - **An `ask` event** (`ask_agent`) is answered with `approval_answer` on its `offer.offerId`, as
   V2's asked request was. *Withdrawn by C-WIRE-2:* there is no `ask_agent` (the user, 2026-11-17:
   "不给ask_agent工具"), so nothing produces an `ask`; the type and the `ask` decision stay frozen
   words. A permission offer refuses `approval_answer` with `ask` as `invalid-decision` (the user's
-  answer, 2026-11-17: "Refuse it"), and its `choices` are `allow`, `grant`, `reject`, `escalate`.
+  answer, 2026-11-17: "Refuse it"), and its `choices` are `allow`, `grant`, `reject`.
 
 ### Result envelope (R-CON-02, decided per spec)
 
@@ -105,8 +103,9 @@ K2's shared words (`limit-exceeded`, `forbidden`, `unknown-session`, `expired`, 
 `unavailable`, `unsupported-operation`, `operation-failed`, `invalid-arguments`, `queue-full`,
 `rate-limited`); V2's operation codes, unchanged (`not-referenced`, `too-large`,
 `images-unsupported`, `not-managed`, `feature-off`, `session-not-live`, `invalid-decision`,
-`risk-required`, `reason-required`, `allow-needs-low-risk`, `arguments-incomplete`,
-`grant-needs-low-risk` (new, HIGH-RISK-APPROVAL),
+`risk-required`, `reason-required`, `arguments-incomplete`,
+`grant-needs-low-risk` (new, HIGH-RISK-APPROVAL; `allow-needs-low-risk` removed by its 2026-11-30
+amendment),
 `question-required`, `mode-user`, `bad-answer`, `already-settled`, `grant-invalid`,
 `prefix-not-shell-tool`, `prefix-empty`, `prefix-not-in-call`, `expires-at-required`,
 `expires-at-invalid`, `expires-at-past`, `unknown`, `ended`); new: `already-paired`, `id-taken`,
@@ -168,14 +167,14 @@ endpoint an invalid id is `invalid_client` (R-ID-02).
   request or a listen stream within the current connector life") is superseded and needs the
   design session's amendment.
 - **Settlement (`SETTLEMENT_OUTCOME`, `SETTLED_BY`, PROPOSED):** `allow` / `grant` → `allowed`,
-  `reject` → `rejected`, an answered question or plan review → `answered`; `ask` and `escalate`
-  settle nothing (the user's later answer does). `by` is `user`, `principal` or `delegate` (a
+  `reject` → `rejected`, an answered question or plan review → `answered`; `ask` settles nothing.
+  `by` is `user`, `principal` or `delegate` (a
   main-DSH plugin registered through `dshConnectorSessions.delegates` decided it before any offer;
-  the settlement then carries `delegate: {name, toolName, reason}`; the user, 2026-11-20). An escalated offer
-  (or a question sent `toUser`) stays open and listed (the managed-request lifecycle fix, 2026-11-21:
-  "Fishball can always answer while the request is open"): the first answer wins, the user's in the
-  session (its settlement goes to the same pair) or the principal's own. If its session leaves the
-  pair's management first, it ends with no event.
+  the settlement then carries `delegate: {name, toolName, reason}`; the user, 2026-11-20). A
+  question also shows its own card in the session; its offer stays open and listed meanwhile (the
+  managed-request lifecycle fix, 2026-11-21: "Fishball can always answer while the request is
+  open"): the first answer wins, the user's on that card (its settlement goes to the same pair) or
+  the principal's own. If its session leaves the pair's management first, it ends with no event.
 
 ### High-risk approvals (HIGH-RISK-APPROVAL; the user, 2026-11-21)
 
@@ -187,20 +186,20 @@ serves `approval_answer` and `prompt_answer`:
 | --- | --- | --- |
 | `allow` / `grant` without `risk` | a risk is named | `risk-required` |
 | `allow` / `grant` / `reject` with an empty or blank `reason` | a reason is given; for a high-risk allow it is the record of why | `reason-required` |
-| `grant` with `risk: high` | a standing grant stays low risk, whatever the setting: it covers later calls nobody has seen, and a prefix grant covers longer commands too | `grant-needs-low-risk` (new) |
-| `allow` with `risk: high` while the owner's `requests.allowHighRisk` is off | the earlier strict rule | `allow-needs-low-risk` |
-| `allow` with `risk: high`, a reason and complete arguments, setting on (default) | accepted: one call | — |
+| `grant` with `risk: high` | a standing grant stays low risk: it covers later calls nobody has seen, and a prefix grant covers longer commands too | `grant-needs-low-risk` (new) |
+| `allow` with `risk: high`, a reason and complete arguments | accepted: one call | — |
 
-- **Setting:** `requests.allowHighRisk`, a boolean, default `true`, volatile (read at each answer,
-  no remount), on the connector's settings page as **Agents may allow high-risk requests**.
+- **No connector setting** (amendment 2026-11-30 below): `requests.allowHighRisk` and its
+  `allow-needs-low-risk` refusal are removed. A managing agent may apply its own policy (Fishball
+  asks the user first by default).
 - **Record:** a principal's settlement (`allow`, `grant`, `reject`) carries the `risk` it named and
   its trimmed `reason` (optional schema fields; `by: principal` settlements are still not sent to the
   principal itself, WAKE-REDUCE A3). A decided high-risk allow also writes one `info` line to DSH's
   log (`LOG.highRiskAllowed`: session, tool, request or prompt id, principal key, reason with secret
   shapes masked by `dsh-connector-shared/redact`). That line is the one place a reason reaches the
   log. V3 keeps no audit store (q6), so the log line is the durable record.
-- **Unchanged:** delegates (`by: delegate`, a one-call allow or reject with a reason), escalate and
-  `toUser` leaving the request open, the first answer winning, a refused answer leaving the offer live.
+- **Unchanged:** delegates (`by: delegate`, a one-call allow or reject with a reason), the first
+  answer winning, a refused answer leaving the offer live.
 
 ### Managed state (`ManagedState`, `MANAGED_REFUSAL`; task K1c)
 
@@ -518,7 +517,7 @@ quotes the K1 text it replaces.
 | `shapes.js` `approvalAnswer`: `decision` any APPROVAL_DECISION, optional `question` | `decision` is ANSWER_DECISIONS (no `ask`), no `question` field: an `ask` is `invalid-arguments` at the schema (X-SEC X-02) | q1 "Refuse it" |
 | `REFUSAL.empty` (new) | `message_agent`'s empty message, the one DSH-side tool's refusal code (V2's `empty`) | no `ask_agent`; R-CON-08 |
 | `QUEUE` comment: "an `ask` waits for an answer like an offer" | `ask` keeps its frozen place in the list, with no producer | no `ask_agent` |
-| `prompts_list` (README §Tools, design §4.3): V2 listed "the prompts already showing in other sessions" | only sessions the caller manages, without its own escalations; answering never takes over management | "Agent不能回答不归自己管的会话，只能操作自己管的会话"; q7 |
+| `prompts_list` (README §Tools, design §4.3): V2 listed "the prompts already showing in other sessions" | only sessions the caller manages, without its own escalations (superseded 2026-11-30: there are no escalations); answering never takes over management | "Agent不能回答不归自己管的会话，只能操作自己管的会话"; q7 |
 | V2 `maxPendingApprovals` (DESIGN §16: "Extra requests go straight to you") | no cap: a managed session's request always becomes an offer and waits | "No cap on pending approvals … never refused for being too many" |
 | V2 `list_user_messages` (DESIGN §7a.2) | deleted | "list_user_messages is deleted" |
 | `grants_list` `paused` (V2: paused while the instance is off) | always `false`: a grant covers while its agent is disconnected | q3 "Still covers" |
@@ -545,7 +544,7 @@ the rows below are behaviour and internal-port contracts the frozen texts left o
 | approval page: a code is minted after the bind's await | only while the entry still stands at the generation the token matched; otherwise the form shows again (`CodeRecord` unchanged) | F06 |
 | MCP endpoint: one bearer check before the body | a `subscriptions/listen` is verified again, synchronously with its reservation; a revoked one is 401 `invalid_token` | F07 |
 | `approval_answer` reject: needed `risk` (`risk-required`) | needs a non-empty reason only, as §7a.3 and the contract say; one rule shared with `prompt_answer` | F08 |
-| `approval_answer` / `prompt_answer` allow with `risk: high` → `allow-needs-low-risk` | accepted with a reason while `requests.allowHighRisk` is on (default); a high-risk `grant` → `grant-needs-low-risk`; settlements carry `risk` and `reason` | HIGH-RISK-APPROVAL (the user, 2026-11-21) |
+| `approval_answer` / `prompt_answer` allow with `risk: high` → `allow-needs-low-risk` | accepted with a reason (until 2026-11-30 only while `requests.allowHighRisk` was on; the connector's switch is removed, and a managing agent applies its own policy); a high-risk `grant` → `grant-needs-low-risk`; settlements carry `risk` and `reason` | HIGH-RISK-APPROVAL (the user, 2026-11-21; amended 2026-11-30) |
 
 ## CONN-TOOLS amendment (2026-11-18): remove connector-owned questions
 
@@ -556,6 +555,57 @@ question/answer validators and generic `settlement.answers` remain. The historic
 amendment adds no Fishball arbitrary-question facility ([DESIGN §26](<../../../../dsh-fishball/DESIGN.md#26-v3-conn-tools-and-ask-native-2026-11-18>)).
 Authorization precedence is unchanged (R-OA-04/R-ID-06): removed-tool calls with pair-only tokens
 receive HTTP 403 `insufficient_scope` without effects; full-scope tokens receive unknown-tool -32602.
+
+## NO-DIRECT-TO-USER amendment (2026-11-30): `question_answer` has no `toUser`
+
+The user: a managed session's question or plan review never reaches the user from the managing
+agent's side. The agent re-asks the user in its own words and answers with `question_answer`; the
+session's own card in this DSH stays the user's direct way, and the first answer wins. So
+`question_answer` loses `toUser` and its companion `note` (and `PAYLOAD_LIMITS.noteChars`);
+a call naming either is refused `invalid-arguments` (undeclared argument). Every accepted
+`question_answer` now settles its request.
+
+## NO-DIRECT-TO-USER amendment, part 2 (2026-11-30): no `escalate`
+
+The user (final): a managed session's questions and permission requests go only to the managing
+agent, and only that agent asks the user. `approval_answer`'s `escalate` handed a permission to
+the user (DSH's stock prompt in this DSH and, with `requests.autoEscalatePermissions`, a
+`permission-escalated` notice for an Allow once / Reject card on the agent's side), so it is
+removed, with everything that existed only for it:
+
+- `APPROVAL_DECISION.escalate` and its place in `ANSWER_DECISIONS`: `approval_answer` refuses it
+  `invalid-arguments` at the schema, and a permission offer's `choices` are `allow`, `grant`,
+  `reject`. `ask` stays frozen and refused `invalid-decision`, as before.
+- The descriptor's `autoEscalatePermissions`, `NOTICE.codes.permissionEscalated` and the
+  `requests.autoEscalatePermissions` setting (a stored value is ignored).
+- Every accepted `approval_answer` settles its request, and needs its non-empty `reason`.
+- `prompts_list` lists every stock prompt showing in a session the caller manages: no prompt is
+  an escalation any more (the C-WIRE-2 row "without its own escalations" is superseded).
+
+No "leave it open" decision replaces `escalate`: not answering already leaves the request open,
+with no timer. The manager decides with `allow`, `grant` or `reject` after asking the user in
+its own words. A session leaving management (release, Take back, revocation), a failed offer and
+the connector closing still hand a waiting call to the stock prompt: the session is then no longer
+managed.
+
+## HIGH-RISK-APPROVAL amendment (2026-11-30): no owner switch
+
+The user (final): the connector's owner switch for high-risk allows "doesn't block anything", so
+it is removed from the connector. The connector never refuses a high-risk allow (`risk: "high"`,
+with a non-empty reason, recorded in DSH's log as before). The switch moves to the managing agent's
+side: an agent may apply its own policy, and Fishball has its own setting, on by default, that
+requires the user's answer to a question card before a high-risk allow. The connector neither reads
+nor enforces that policy. Removed: `requests.allowHighRisk` (a stored value is ignored), its settings-page
+switch, and `REFUSAL.allowNeedsLowRisk` (`allow-needs-low-risk`), which nothing produces any more.
+Kept: a grant stays low risk only (`grant-needs-low-risk`): it covers later calls nobody has
+seen, so the switch's removal does not widen it.
+
+In the same decision, a managed request whose arguments are `truncated` or `unavailable` is always
+rejected before any offer (the session is told to split the work into shorter calls), and
+`requests.autoRejectIncompleteArguments` is removed (a stored value is ignored). The connector's
+config has no `requests` section any more. `arguments-incomplete` stays: `approval_answer` can no
+longer meet it, but `prompt_answer` can, on a prompt shown while its session was unmanaged that
+keeps showing after a Hand over.
 
 ## MULTI-0 amendment (2026-11-18): server identity
 

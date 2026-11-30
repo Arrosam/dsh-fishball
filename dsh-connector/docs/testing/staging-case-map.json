@@ -27,5 +27,41 @@
   "CONN-TOOLS-EP-01 row public names exactly the 22 core tools (the retained 20 plus DISCOVERY-TOOLS' two) are exported and withdrawn definitions are unavailable": "CONN-TOOLS-EP-01 row public names exactly the 23 core tools (the retained 20, DISCOVERY-TOOLS' two and SESSION-PRESETS' presets_list) are exported and withdrawn definitions are unavailable",
   "DISCOVERY-EP-01 row names TOOL names both tools; TOOL_NAMES / TOOLS are exactly the 22 core tools in tools/list order, the new two right after sessions_list": "DISCOVERY-EP-01 row names TOOL names both tools; TOOL_NAMES / TOOLS are exactly the 23 core tools in tools/list order, the new two right after sessions_list",
   "CONN-TOOLS-EP-03 tools/list two independently authenticated clients each see exactly the 22 core tools (the retained 20 plus DISCOVERY-TOOLS' two), in order": "CONN-TOOLS-EP-03 tools/list two independently authenticated clients each see exactly the 23 core tools (the retained 20, DISCOVERY-TOOLS' two and SESSION-PRESETS' presets_list), in order",
-  "DISCOVERY-EP tools/list (full) a full caller lists workspaces_list and models_list right after sessions_list, each with the closed empty input": "DISCOVERY-EP tools/list (full) a full caller lists workspaces_list and models_list right after sessions_list, then presets_list (SESSION-PRESETS), each with the closed empty input"
+  "DISCOVERY-EP tools/list (full) a full caller lists workspaces_list and models_list right after sessions_list, each with the closed empty input": "DISCOVERY-EP tools/list (full) a full caller lists workspaces_list and models_list right after sessions_list, then presets_list (SESSION-PRESETS), each with the closed empty input",
+  "CONN-TOOLS-DT-01 row question_answer ordinary answers, plan approval/feedback, and toUser remain valid typed inputs": "CONN-TOOLS-DT-01 row question_answer ordinary answers and plan approval/feedback remain valid typed inputs; toUser and note are not declared and fail the schema",
+  "FLW-12 ST (toUser with a note) {accepted: true}; the question stays listed with the same offerId (R1) and stays in its card; the user's answer → settlement {by user, answers}; a later answer is refused": {
+    "withdrawn": "NO-DIRECT-TO-USER (the user, 2026-11-30): question_answer has no toUser or note; FLW-12 DT rows cover their invalid-arguments refusal"
+  },
+  "FLW-12 DT (toUser with answers) → bad-answer; still open": {
+    "withdrawn": "NO-DIRECT-TO-USER (the user, 2026-11-30): toUser is undeclared, so the call is invalid-arguments, not bad-answer; FLW-12 DT (toUser beside answers)"
+  },
+  "PLN-09 DT (a note alone) → bad-answer; the review stays open; a good approve then works": "PLN-09 DT (a note alone) → invalid-arguments; the review stays open; a good approve then works",
+  "VAL-06 BVA (noteChars (with toUser) = limit: 500) accepted": {
+    "withdrawn": "NO-DIRECT-TO-USER (the user, 2026-11-30): PAYLOAD_LIMITS.noteChars and the note argument are removed"
+  },
+  "VAL-06 BVA (noteChars (with toUser) + 1 limit: 501) → limit-exceeded; the question stays open": {
+    "withdrawn": "NO-DIRECT-TO-USER (the user, 2026-11-30): PAYLOAD_LIMITS.noteChars and the note argument are removed"
+  },
+  "LIF-R1 ST (question: Open → toUser → toUser again → the principal answers → answers again) {accepted: true}; still listed under the same offerId; the card stays open; a second toUser → expired; the later answer is accepted and is the call's result; the card closes; a further answer → already-settled": {
+    "withdrawn": "NO-DIRECT-TO-USER (the user, 2026-11-30): a question cannot be handed to the user; FLW-12"
+  },
+  "LIF-R1 ST (plan review: Open → toUser → the principal approves) {accepted: true}; still listed under the same offerId; the card stays open; the later approve is accepted: plan approved, plan mode off": {
+    "withdrawn": "NO-DIRECT-TO-USER (the user, 2026-11-30): a plan review cannot be handed to the user; FLW-12 ST (plan review: toUser refused → approve → approve again)"
+  },
+  "LIF-R3 ST (question: Open → toUser → the user answers in the card) settlement {answered, by user, answers}; the result is the user's batch; the principal's later answer → expired or already-settled": {
+    "withdrawn": "NO-DIRECT-TO-USER (the user, 2026-11-30): a question cannot be handed to the user; the user answering first is FLW-05"
+  },
+  "LIF-R7 ST (question: handed to the user → silence) past a quiet period it is still listed under the same offerId, undecided, and the principal's answer then decides it": {
+    "withdrawn": "NO-DIRECT-TO-USER (the user, 2026-11-30): a question cannot be handed to the user; silence is FLW-07"
+  },
+  "LIF-R6 ST (question: handed to the user → session_release) one retirement {released}; the user's own card decides the call": {
+    "withdrawn": "NO-DIRECT-TO-USER (the user, 2026-11-30): a question cannot be handed to the user"
+  },
+  "LIF-R6 ST (question: handed to the user → Take back) one retirement {released}; the user's own card decides the call": {
+    "withdrawn": "NO-DIRECT-TO-USER (the user, 2026-11-30): a question cannot be handed to the user"
+  },
+  "LIF-R6 ST (question: handed to the user → the principal's entry disabled) one retirement {revoked}; the user's own card decides the call": {
+    "withdrawn": "NO-DIRECT-TO-USER (the user, 2026-11-30): a question cannot be handed to the user"
+  },
+  "Permission handoff other card kinds question and plan handoffs retain their original cards and emit neither permission signal": "Permission handoff other card kinds question and plan reviews carry no auto-escalation opt-in; a toUser handoff is refused invalid-arguments, their original cards stay open, the principal's answers decide them, and neither permission signal is emitted"
 }

@@ -36,7 +36,7 @@ import { listener } from '../mcp-http/cases.mjs'
 import { httpWorld } from '../mcp-http/subject.mjs'
 import {
   CONNECTED, CONTRIBUTED, DECISION_KIND_OF, EVENT_TYPE, FALLBACK, FIXTURE, HANDOVER, LATER, MAILBOX, MANAGED_REFUSAL, OFFER_ID, OFFER_TYPES,
-  PATHS, QUEUE, REFUSAL, RELAYED, REQUEST_GATE, RETIREMENT_REASON, REVOCATION, TOOL_NAMES, WAIT, formatOfferId, handoverCodes,
+  PATHS, QUEUE, REFUSAL, RELAYED, REQUEST_GATE, RETIREMENT_REASON, REVOCATION, SUBJECT, TOOL_NAMES, WAIT, formatOfferId, handoverCodes,
 } from './constants.mjs'
 import { MUTATION, RETIRE_OUTCOME, SETTLED_BY, SETTLEMENT_OUTCOME, SETTLE_FIXTURE, TURN_FACTS } from './constants.mjs'
 import { gatedMailboxPort, lateAckPort } from './fakes.mjs'
@@ -1303,33 +1303,22 @@ function settleTransitions(sdk) {
   })
   withdrawnRow(sdk, 'ROUTE-ST-03', '8', 'Queued ask (its commit in flight) → settle → true after the commit; the waiting ask_agent resolves', RELAYED.noAsk)
 
-  // ROUTE-ST-05 — escalate (C-WIRE-2, RELAYED.escalate): Live → Escalated (with the user) → Settled by the user.
-  // Rows 1 and 3 re-baselined by the managed-request lifecycle fix (R2 / R6, relayed by the lead 2026-11-21):
-  // an escalate does not settle the offer, so it stays live under the same offerId (was: it left the
-  // live offers), and an end of management retires it like any live offer (was: dropped with no retirement).
-  worldRow(sdk, 'ROUTE-ST-05', '1', 'Live → escalate → true; nothing committed; the offer stays live under the same offerId (R2); a second escalate → false', async (w) => {
+  // ROUTE-ST-05 — escalate (C-WIRE-2) is removed by the NO-DIRECT-TO-USER amendment, part 2 (the user,
+  // 2026-11-30: "Do not allow cards to go directly to the user"; RELAYED.escalate). Rows 1–4 drove
+  // routing.escalate; they are withdrawn and row 5 pins its absence. A live offer still settles to its
+  // own pair, and an end of management still retires it (ROUTE-ST-03, ROUTE-ST-06).
+  for (const [part, title] of [
+    ['1', 'Live → escalate → true; nothing committed; the offer stays live under the same offerId (R2); a second escalate → false'],
+    ['2', 'Escalated → the user answers (settle by user) → one settlement to the same pair'],
+    ['3', `Escalated → release → one retirement (${RETIREMENT_REASON.released}) of the escalated offer to P, nothing else (R6); a later settle → false`],
+    ['4', 'no such offer → escalate → false; nothing committed'],
+  ]) withdrawnRow(sdk, 'ROUTE-ST-05', part, title, RELAYED.escalate)
+  worldRow(sdk, 'ROUTE-ST-05', '5', 'openRouting\'s result has no escalate member; a live offer stays live (nothing hands it on) until its manager settles it', async (w) => {
+    for (const member of SUBJECT.removed) assert.equal(w.routing[member], undefined, `routing still has ${member}`)
     const o = await liveOffer(w)
-    const { value } = await expectNone(w, () => w.routing.escalate(o.offerId))
-    assert.equal(value, true)
-    assert.equal(w.routing.liveOffers(S.s1).filter((x) => x.descriptor.offerId === o.offerId).length, 1, 'the escalated offer is no longer live')
-    assert.equal(await w.routing.escalate(o.offerId), false)
-  })
-  worldRow(sdk, 'ROUTE-ST-05', '2', 'Escalated → the user answers (settle by user) → one settlement to the same pair', async (w) => {
-    const o = await liveOffer(w)
-    assert.equal(await w.routing.escalate(o.offerId), true)
-    const s = settlementOf(o.approvalId, SETTLEMENT_OUTCOME.allowed, SETTLED_BY.user)
-    await settledTo(w, () => w.routing.settle(o.offerId, s), o.p, o.offerId, s)
-  })
-  worldRow(sdk, 'ROUTE-ST-05', '3', `Escalated → release → one retirement (${RETIREMENT_REASON.released}) of the escalated offer to P, nothing else (R6); a later settle → false`, async (w) => {
-    const o = await liveOffer(w)
-    assert.equal(await w.routing.escalate(o.offerId), true)
-    await expectRetirement(w, () => w.managed.release(S.s1, o.p), o.p, o.event)
-    await settleRefused(w, o.offerId, settlementOf(o.approvalId, SETTLEMENT_OUTCOME.allowed, SETTLED_BY.user))
-  })
-  worldRow(sdk, 'ROUTE-ST-05', '4', 'no such offer → escalate → false; nothing committed', async (w) => {
-    await managedByP(w)
-    const { value } = await expectNone(w, () => w.routing.escalate(UNKNOWN_OFFER))
-    assert.equal(value, false)
+    assert.equal(w.routing.liveOffers(S.s1).filter((x) => x.descriptor.offerId === o.offerId).length, 1)
+    // The manager's own answer settles it (CONN-REPORT A3: no settlement event for it).
+    await principalSettled(w, o.offerId, principalSettlementOf(o.approvalId))
   })
   // ROUTE-ST-06 — onLeft (C-WIRE-2, RELAYED.onLeft): the offers an end of management retired go to the user.
   for (const [part, end] of [

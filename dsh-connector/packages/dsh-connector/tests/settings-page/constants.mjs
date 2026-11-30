@@ -132,8 +132,7 @@ export const POLISH = Object.freeze({
     en: Object.freeze(['Tokens', 'Approval page', 'Safety limits']),
     zh: Object.freeze(['Token', '授权页面', '安全限制']),
   }),
-  /** HIGH-RISK-APPROVAL: the switch row's id and config path. */
-  highRisk: Object.freeze({ id: 'UIPD-SET-HIGH-RISK', path: Object.freeze(['requests', 'allowHighRisk']) }),
+
   buttons: Object.freeze({
     en: Object.freeze({ up: 'Move up', down: 'Move down', remove: 'Delete' }),
     zh: Object.freeze({ up: '上移', down: '下移', remove: '删除' }),
@@ -146,8 +145,25 @@ export const POLISH = Object.freeze({
   stateDot: 'StateDot',
   input: 'Input',
   switch: 'Switch',
-  autoHandoffPath: Object.freeze(['requests', 'autoEscalatePermissions']),
-  autoRejectPath: Object.freeze(['requests', 'autoRejectIncompleteArguments']),
+  /**
+   * NO-DIRECT-TO-USER part 2 and H1 / H2 (the user, 2026-11-30, final): every `requests` switch is removed
+   * (automatic permission cards, "Agents may allow high-risk requests", the automatic rejection of incomplete
+   * arguments). Their paths (a stored config may still hold them) and their old words (en, zh), which the page
+   * must no longer show.
+   */
+  noDirect: Object.freeze({
+    id: 'UIPD-SET-NODIRECT',
+    removedPaths: Object.freeze([
+      Object.freeze(['requests', 'autoEscalatePermissions']),
+      Object.freeze(['requests', 'allowHighRisk']),
+      Object.freeze(['requests', 'autoRejectIncompleteArguments']),
+    ]),
+    removedWords: Object.freeze({
+      en: Object.freeze(['Automatic permission cards in Fishball', 'Agents may allow high-risk requests', 'Reject incomplete permission requests automatically',
+        'Off: it can only reject such a request.', 'Reject requests from managed sessions when their arguments are truncated or unavailable']),
+      zh: Object.freeze(['在 Fishball 中自动显示权限卡片', 'Agent 可批准高风险请求', '自动拒绝参数不完整的权限请求', '关闭：此类请求只能拒绝。']),
+    }),
+  }),
   iconPrefix: 'Icon',
   /** The icon names' words the requirements give (a plus on New token; Copy swaps to a check). */
   icon: Object.freeze({ plus: /Plus/, copy: /Copy/, check: /Check/, warning: /Warning/ }),

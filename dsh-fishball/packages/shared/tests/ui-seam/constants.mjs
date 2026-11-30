@@ -101,7 +101,7 @@ export const SEAM_TARGETS = Object.freeze({
     }),
     http: Object.freeze({ ok: 200, badRequest: 400, notFound: 404, conflict: 409, unavailable: 503 }),
     unavailableCode: 'TARGETS_UNAVAILABLE',
-    ask: Object.freeze({ handleField: 'handle', voided: 'voided' }),
+    // NO-DIRECT-TO-USER part 2 (the user, 2026-11-30, R2): `ask` (the permission card's handle and voided state) is removed.
     refusal: Object.freeze({ unknownTarget: 'unknown-target', targetDuplicate: 'target-duplicate', targetReserved: 'target-reserved', confirmationRequired: 'confirmation-required' }),
   }),
   routeBase: TARGETS_ROUTE,

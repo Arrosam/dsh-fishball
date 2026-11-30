@@ -26,7 +26,9 @@ const json = (v) => JSON.stringify(v)
 export async function askDocument(t, variant, lang) {
   const p = await uiPage(t, { lang })
   await p.mountAll(DOCK.key, DOCK.slot, { sessionId: FIXTURE.managerSession })
-  await p.deliver(PAGE_STREAM.topic.asks, askFrame([askCard(CARD_VARIANT[variant])], FIXTURE.managerSession))
+  const card = askCard({ sessionId: FIXTURE.managerSession })
+  card.questions = card.questions.map((q) => ({ ...q, ...CARD_VARIANT[variant] }))
+  await p.deliver(PAGE_STREAM.topic.asks, askFrame([card], FIXTURE.managerSession))
   return { tree: p.world.shim.tree(), sheets: p.world.page.styleTexts() }
 }
 
@@ -96,7 +98,7 @@ const ownsText = (node, text) => (node.children ?? []).some((child) => typeof ch
 export async function pileDocument(t, { cards = 1, open = false } = {}) {
   const p = await uiPage(t, { lang: 'en' })
   await p.mountAll(DOCK.key, DOCK.slot, { sessionId: FIXTURE.managerSession })
-  await p.deliver(PAGE_STREAM.topic.asks, askFrame(Array.from({ length: cards }, () => askCard()), FIXTURE.managerSession))
+  await p.deliver(PAGE_STREAM.topic.asks, askFrame(Array.from({ length: cards }, () => askCard({ sessionId: FIXTURE.managerSession })), FIXTURE.managerSession))
   const toggleOf = () => byAttr(p.world.shim.tree(), PILE.toggle)[0]
   assert.ok(toggleOf(), 'precondition: the dock draws the pile toggle')
   if (open && String(toggleOf().props['aria-expanded']) !== 'true') {

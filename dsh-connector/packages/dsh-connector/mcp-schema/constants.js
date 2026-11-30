@@ -377,7 +377,7 @@ export const FAILURE_LIMIT = Object.freeze({
  * - IMAGE_TYPES: 0.2.2's image media types; any other media type travels as a file.
  */
 export const DELIVERY = Object.freeze({ delivered: 'delivered', unconfirmed: 'unconfirmed' })
-export const APPROVAL_DECISION = Object.freeze({ allow: 'allow', grant: 'grant', reject: 'reject', ask: 'ask', escalate: 'escalate' })
+export const APPROVAL_DECISION = Object.freeze({ allow: 'allow', grant: 'grant', reject: 'reject', ask: 'ask' })
 export const RISK = Object.freeze({ low: 'low', high: 'high' })
 export const GRANT_KIND = Object.freeze({ exact: 'exact', prefix: 'prefix' })
 export const PROMPT_DECISIONS = Object.freeze([APPROVAL_DECISION.allow, APPROVAL_DECISION.reject])
@@ -385,15 +385,17 @@ export const PROMPT_DECISIONS = Object.freeze([APPROVAL_DECISION.allow, APPROVAL
 export const ANSWER_DECISIONS = Object.freeze(Object.values(APPROVAL_DECISION).filter((decision) => decision !== APPROVAL_DECISION.ask))
 /**
  * What a connected agent reads about answering a permission request (HIGH-RISK-APPROVAL, the user,
- * 2026-11-21: a manager may allow a high-risk request; when that is right is the manager's call).
+ * 2026-11-21: a manager may allow a high-risk request; when that is right is the manager's call). Since
+ * 2026-11-30 the connector has no owner switch for it: the switch moved to the managing agent's side
+ * (Fishball's own setting, on by default, asks the user first; HIGH-RISK-APPROVAL amendment, README).
  * Model-facing: the tool descriptions and the `risk` / `reason` annotations.
  */
 export const APPROVAL_TOOL_TEXT = Object.freeze({
-  approvalAnswer: 'Answer a permission request by its current offer id. allow, grant and reject need a non-empty reason; allow and grant also need risk and the call\'s complete arguments. You may allow a high-risk request (risk "high") when you judge it right: the reason is recorded in DSH\'s log, and the owner can switch high-risk allows off (allow-needs-low-risk). A grant must be low risk (grant-needs-low-risk). escalate hands the request to the user and leaves it open; the first answer wins. When automatic permission cards are enabled, escalate puts an Allow once / Reject card and an action notice in Fishball automatically; do not also call ask_user or send a duplicate notice.',
-  promptAnswer: 'Allow or reject a permission prompt the user is being shown, with a reason. allow also needs risk; a high-risk allow follows approval_answer\'s rules (recorded with its reason; refused with allow-needs-low-risk when the owner switched it off).',
+  approvalAnswer: 'Answer a permission request by its current offer id. allow, grant and reject need a non-empty reason; allow and grant also need risk. A call with incomplete arguments never reaches you: the connector rejects it and tells the session to split the work into shorter calls. You may allow a high-risk request (risk "high") when you judge it right and your own policy permits it: the connector never refuses it, and the reason is recorded in DSH\'s log. A grant must be low risk (grant-needs-low-risk). You decide every request yourself with allow, grant or reject: it is never handed to the user, so when you need the user\'s view, ask the user in your own words first. Not answering leaves the request open.',
+  promptAnswer: 'Allow or reject a permission prompt the user is being shown, with a reason. allow also needs risk and the call\'s complete arguments (arguments-incomplete); a high-risk allow follows approval_answer\'s rules (your own policy decides; the connector logs it with its reason).',
 })
 export const APPROVAL_FIELD_TEXT = Object.freeze({
-  risk: 'Your assessment of the call: low or high. Required for allow and grant. high is accepted for allow (not grant) unless the owner switched it off.',
+  risk: 'Your assessment of the call: low or high. Required for allow and grant. high is accepted for allow (the connector does not refuse it; your own policy may), not for grant.',
   reason: 'Why you decided this; required for allow, grant and reject. For a high-risk allow it is the record of why.',
 })
 export const APPROVAL_KIND = Object.freeze({ approval: 'approval', question: 'question' })
@@ -421,7 +423,6 @@ export const PAYLOAD_LIMITS = Object.freeze({
   chunkBytes: 512 * KIB,
   hostRefTtlMs: 10 * MINUTE_MS,
   reasonChars: 500,
-  noteChars: 500,
   feedbackChars: 500,
   customChars: 500,
   labelChars: 200,
@@ -774,9 +775,10 @@ export const RESYNC_REASON = Object.freeze({ staleCursor: 'stale-cursor' })
  * A `settlement`'s outcome and who settled it (R-CON-06). PROPOSED: V2's `approval.settled`
  * carried the raw DECISION with `by: user | fishball`; over MCP a settlement reports what happened
  * to the request, not the answer verb: `allow` and `grant` → `allowed`; `reject` → `rejected`;
- * a question or plan review answered → `answered`. `ask` (the thread continues) and `escalate`
- * (the request moves to the user, S3 §5.1) settle nothing, so they produce no settlement; the
- * user's later answer does. `by: principal` replaces V2's `fishball`, since any principal may answer.
+ * a question or plan review answered → `answered`. `ask` (the thread continues) settles nothing,
+ * so it produces no settlement. (`escalate`, which handed a permission to the user and settled
+ * nothing, was removed: NO-DIRECT-TO-USER amendment, part 2, README.) `by: principal` replaces
+ * V2's `fishball`, since any principal may answer.
  * `by: delegate` (dshConnectorSessions delegates; the user, 2026-11-20: "yes send settlements"): a
  * main-DSH plugin decided the request before any offer was made, so the manager never saw the offer;
  * the settlement then carries `delegate` `{name, toolName, reason}` to say what was decided.
@@ -900,7 +902,6 @@ export const REFUSAL = Object.freeze({
   invalidDecision: 'invalid-decision',
   riskRequired: 'risk-required',
   reasonRequired: 'reason-required',
-  allowNeedsLowRisk: 'allow-needs-low-risk',
   // HIGH-RISK-APPROVAL (the user, 2026-11-21): a standing grant stays low risk only; a high-risk call is allowed one at a time.
   grantNeedsLowRisk: 'grant-needs-low-risk',
   argumentsIncomplete: 'arguments-incomplete',
@@ -968,7 +969,6 @@ export const NOTICE = Object.freeze({
     // a message (the user, 2026-11-21: "Keep it open, send the answer later"). Correlation id: the
     // question's current offer id.
     questionCallEnded: 'question-call-ended',
-    permissionEscalated: 'permission-escalated',
   }),
 })
 

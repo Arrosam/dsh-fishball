@@ -19,6 +19,9 @@
  * normalizes an unknown stored word the same way, so an old or hand-written value cannot change the
  * art outside the two offered choices.
  *
+ * HIGH-RISK (the user, 2026-11-30): `approvals.highRiskNeedsUser`, on by default: a high-risk allow
+ * needs the user's answer on Fishball's own question card (asks/high-risk.js). Read at each call.
+ *
  * WAKE: `wake.quietWindowSeconds`, `wake.maxBatch` and `wake.classes` (event type → `wake` |
  * `silent`), the batching of events to Fishball, written by core's settings page. Read at each
  * event, so a save applies to the next event without a restart.
@@ -27,6 +30,7 @@ import Schema from '@deepseek-ai/schemastery'
 import { SEAM_BRAND } from 'fishball-shared/ui-seam'
 import { WAKE } from '../../contracts/constants.js'
 import { MANAGER_PTC } from '../manager/ptc.js'
+import { HIGH_RISK } from '../asks/high-risk.js'
 
 const text = () => Schema.string().volatile()
 /** A whole number of at least `min`; an absent or invalid stored value reads as `fallback` (`loose`). */
@@ -39,6 +43,11 @@ export const Config = Schema.object({
   model: Schema.object({ provider: Schema.string(), model: Schema.string(), reasoningEffort: Schema.string() }).volatile(),
   // An invalid stored value is presentation, not a reason to abort core's startup.
   [SEAM_BRAND.setting]: Schema.string().loose().volatile(),
+  // HIGH-RISK: a malformed stored value reads as the default (on, `loose`): a safety switch fails
+  // closed, and a bad value never stops core's startup.
+  [HIGH_RISK.setting[0]]: Schema.object({
+    [HIGH_RISK.setting[1]]: Schema.boolean().default(HIGH_RISK.default).loose().volatile(),
+  }),
   // WAKE: the batching of events to Fishball (events/delivery.js). One field per listed event type,
   // so a word that is no class reads as that type's own default (`loose`) and the others keep
   // theirs; the delivery list checks the values again at its own boundary (events/wake.js).

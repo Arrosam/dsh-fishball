@@ -93,15 +93,7 @@ window.__ModuleLoader__.load({
     const SETTING_PATH = Object.freeze({
       approvalPort: Object.freeze(['approval', 'port']),
       dshName: Object.freeze(['approval', 'dshName']),
-      allowHighRisk: Object.freeze(['requests', 'allowHighRisk']),
-      autoEscalatePermissions: Object.freeze(['requests', 'autoEscalatePermissions']),
-      autoRejectIncompleteArguments: Object.freeze(['requests', 'autoRejectIncompleteArguments']),
     })
-    const REQUEST_SWITCHES = Object.freeze([
-      Object.freeze({ key: 'allowHighRisk', hint: 'allowHighRiskHint', defaultValue: true }),
-      Object.freeze({ key: 'autoEscalatePermissions', hint: 'autoEscalatePermissionsHint', defaultValue: true }),
-      Object.freeze({ key: 'autoRejectIncompleteArguments', hint: 'autoRejectIncompleteArgumentsHint', defaultValue: true }),
-    ])
     /** The `approval.port` bounds (src/settings/constants.js PORT_RANGE). */
     const PORT_RANGE = Object.freeze({ min: 0, max: 65535 })
     /** The approval listener's healthy status (mcp/oauth-web LISTENER_STATUS.ok); any other is shown as its code. */
@@ -312,12 +304,6 @@ window.__ModuleLoader__.load({
       approvalStatus: 'Approval page: {status}',
       approvalOk: 'listening on port {port}',
       'approval.approval-port-in-use': 'the port is in use; it is tried again every 30 seconds. Choose another port or free this one.',
-      autoEscalatePermissions: 'Automatic permission cards in Fishball',
-      autoEscalatePermissionsHint: 'Show a card and an action notice when a managed permission request needs your decision.',
-      autoRejectIncompleteArguments: 'Reject incomplete permission requests automatically',
-      autoRejectIncompleteArgumentsHint: 'Reject requests from managed sessions when their arguments are truncated or unavailable, without asking anyone.',
-      allowHighRisk: 'Agents may allow high-risk requests',
-      allowHighRiskHint: 'On: a managing agent may allow a high-risk permission request, one call at a time and with a reason, which DSH\'s log records. Off: it can only escalate such a request to you. Standing grants are always low risk only.',
       limits: 'Safety limits',
       invalid: 'Enter a whole number.',
       'field.maxQueuedInputs': 'Events queued for an agent and not yet taken',
@@ -376,12 +362,6 @@ window.__ModuleLoader__.load({
       approvalStatus: '授权页面：{status}',
       approvalOk: '正在监听端口 {port}',
       'approval.approval-port-in-use': '端口被占用；每 30 秒重试一次。请换一个端口或释放此端口。',
-      autoEscalatePermissions: '在 Fishball 中自动显示权限卡片',
-      autoEscalatePermissionsHint: '受管会话的权限请求需要您决定时，显示卡片和待处理通知。',
-      autoRejectIncompleteArguments: '自动拒绝参数不完整的权限请求',
-      autoRejectIncompleteArgumentsHint: '受管会话的权限请求参数被截断或无法读取时，直接拒绝，不询问用户或管理代理。',
-      allowHighRisk: 'Agent 可批准高风险请求',
-      allowHighRiskHint: '开启：管理 agent 可批准高风险权限请求，每次只批准一个调用并须给出理由，理由记录在 DSH 日志中。关闭：此类请求只能升级给你。长期授权始终只限低风险。',
       limits: '安全限制',
       invalid: '请输入整数。',
       'field.maxQueuedInputs': '为 agent 排队、尚未取走的事件',
@@ -814,21 +794,6 @@ window.__ModuleLoader__.load({
         h(NumberSetting, { t, form, snapshot, path: SETTING_PATH.approvalPort, label: t('approvalPort'), hint, min: PORT_RANGE.min, max: PORT_RANGE.max, disabled, data: SETTING_PATH.approvalPort.join('.') }))
     }
 
-    function RequestSwitch({ t, form, snapshot, disabled, field }) {
-      const path = SETTING_PATH[field.key]
-      const { busy, problem, save } = useFieldSave(form, snapshot)
-      const label = t(field.key)
-      return h(SettingRow, {
-        data: path.join('.'), title: label,
-        hint: h('p', { style: STYLE.hint }, t(field.hint)),
-        control: h(Switch, {
-          label, checked: valueAt(snapshot.value, path) ?? field.defaultValue, disabled: disabled || busy,
-          onChange: (value) => void save([{ op: OP_SET, path, value }]),
-        }),
-        errors: problem === null ? [] : [h('span', { key: 'failed', role: 'alert' }, t(problem.key, problem.values))],
-      })
-    }
-
     /**
      * The connector's limits (LIMIT_FIELDS; moved here from dsh-connector-ui, decided item 55), each
      * with its page label; the Host's schema still decides validity.
@@ -988,7 +953,6 @@ window.__ModuleLoader__.load({
             card([
               h(Approval, { key: 'port', t, form, snapshot, approval: state?.approval, disabled }),
               h(DshName, { key: 'name', t, form, snapshot, disabled }),
-              ...REQUEST_SWITCHES.map((field) => h(RequestSwitch, { key: field.key, t, form, snapshot, disabled, field })),
             ])),
           h(Limits, { t, form, snapshot, disabled }),
           revealed === null ? null : h(Reveal, { t, value: revealed, onClose: () => setRevealed(null) }))

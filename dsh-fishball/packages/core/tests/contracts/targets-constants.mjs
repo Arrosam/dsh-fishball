@@ -29,7 +29,8 @@ export const STORE = Object.freeze({ domain: 'fishball_core_targets', table: 'ta
 
 /** README "Local keys": kinds and the plain-token form; the manager message id prefix is K3's `MESSAGE.idPrefix`. */
 export const KEYS = Object.freeze({
-  kind: Object.freeze({ event: 'event', approval: 'approval', session: 'session' }),
+  // NO-DIRECT-TO-USER part 2 (the user, 2026-11-30): the permission cards' `approval` kind is removed.
+  kind: Object.freeze({ event: 'event', session: 'session' }),
   encoding: 'base64url',
   /** The plain-token alphabet of base64url. */
   token: /^[A-Za-z0-9_-]+$/,
@@ -77,7 +78,8 @@ export const TOOL_NAME = Object.freeze({
   normalForm: 'NFKD',
   maxChars: 64,
   allowed: '^[A-Za-z0-9_-]{1,64}$',
-  origin: Object.freeze({ remote: 'remote', local: 'local' }),
+  // NO-DIRECT-TO-USER part 2: the per-target `ask_user` (origin `local`) is removed.
+  origin: Object.freeze({ remote: 'remote' }),
 })
 /**
  * README persona example (PROPOSED wording): `TARGETS.text.toolSource(JSON.stringify(name))` starts
@@ -227,7 +229,7 @@ export const SEAM = Object.freeze({
     }),
     http: Object.freeze({ ok: 200, badRequest: 400, notFound: 404, conflict: 409, unavailable: 503 }),
     unavailableCode: 'TARGETS_UNAVAILABLE',
-    ask: Object.freeze({ handleField: 'handle', voided: 'voided' }),
+    // NO-DIRECT-TO-USER part 2 (R2): SEAM_TARGETS.ask (the permission card's handle and `voided`) is removed.
     refusal: Object.freeze({
       unknownTarget: 'unknown-target', targetDuplicate: 'target-duplicate', targetReserved: 'target-reserved', confirmationRequired: 'confirmation-required',
     }),
@@ -235,13 +237,15 @@ export const SEAM = Object.freeze({
   routeBase: ROUTE_BASE,
   /** The http words that restate K1's `HTTP_STATUS` (conflict has no K1 counterpart): seam key → K1 key. */
   k1Status: Object.freeze({ ok: 'ok', badRequest: 'badRequest', notFound: 'notFound', unavailable: 'serviceUnavailable' }),
-  /** What the seam comment states for the ask answer route (unknown handle; voided card). */
+  /**
+   * NO-DIRECT-TO-USER part 2 (R2): the seam no longer names the ask answer route's handle or a `voided`
+   * card. `removedKey`: SEAM_TARGETS has no `ask` member; `removedWords`: the seam comment states neither.
+   */
   askAnswers: Object.freeze({
     file: UI_SEAM_FILE,
-    words: Object.freeze([/adds 404 `unknown-target` for an\s+(?:\*\s+)?unknown handle/, /a `voided` card answers K1 `expired` \(409\)/]),
+    removedKey: 'ask',
+    removedWords: Object.freeze([/unknown handle/, /a `voided` card/]),
   }),
-  /** K1's code a voided ask answers (REFUSAL key). */
-  voidedRefusal: 'expired',
   actionPrefix: ROUTE_BASE + '/',
   /** The route keys that are not paths. */
   routeMeta: Object.freeze(['read', 'method', 'targetIdField', 'fields', 'list']),
@@ -259,7 +263,6 @@ export const SEAM_UNIONS = Object.freeze([
 export const SEAM_DECL = Object.freeze({
   snapshot: 'TargetsSnapshot', version: 'version',
   view: 'TargetView', control: 'control',
-  askCard: 'AskCard', state: 'state',
   targets: 'FishballTargets', ui: 'FishballUi', targetsType: 'FishballTargets',
   add: 'add', setUrl: 'setUrl', choose: 'choose', remove: 'remove',
   source: 'TargetSource',
@@ -271,7 +274,8 @@ export const README_ROWS = Object.freeze({
   rows: Object.freeze([
     Object.freeze({ row: 'Status snapshot', exactCell: "`StatusSnapshot`: `{fishball: 'on', targets, set, brand: {style: 'fishball' \\| 'deepseek'}}` or exactly `{fishball: 'fishball-off'}` (no `targets`, no `brand`)" }),
     Object.freeze({ row: 'Hosted signal', words: Object.freeze([/namespace `dsh-instance-child`/, /URL-independent/, /parent epoch generated, renewed on every canonical `targetUrl` change/, /`fishball-core\/connect-parent-<epoch>`/, /`target\.url` and its fallback withdrawn/]) }),
-    Object.freeze({ row: 'HTTP', words: Object.freeze([/\b200\b/, /400 malformed/, /404 `unknown-target`/, /409 other refusals/, /503 `TARGETS_UNAVAILABLE`/, /voided ask → 409 `expired`/]) }),
+    // NO-DIRECT-TO-USER part 2 (R2): the voided ask is gone, so its "voided ask → 409 expired" clause is not required.
+    Object.freeze({ row: 'HTTP', words: Object.freeze([/\b200\b/, /400 malformed/, /404 `unknown-target`/, /409 other refusals/, /503 `TARGETS_UNAVAILABLE`/]) }),
   ]),
   cell: '|',
 })

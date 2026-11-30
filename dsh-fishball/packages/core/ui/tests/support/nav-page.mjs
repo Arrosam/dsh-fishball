@@ -145,6 +145,8 @@ function realShortcuts(page) {
  * - `session(method)` (UX-POLISH R3) answers the page's `/api/fishball/session` requests (GET, POST):
  *   a Response or a promise of one (a pending promise holds the lookup); the default answers the manager.
  *
+ * R4 (2026-11-30): each `log.conversationDefinitions` entry also holds the registered `definition`.
+ *
  * UX-POLISH R2: `ctx.uiConversation.userText.register(rule)` (DSH's UserText registry, dsh-client-ui-conversation
  * contract/user-text.ts) records each rule in `log.userTextRules` as `{rule, disposed}`; its disposer marks it.
  *
@@ -287,7 +289,8 @@ export async function navPage(t, { lang = NAV_PAGE.langs[0], openFails = 0, hold
     uiConversation: {
       events: {
         register(definition) {
-          const entry = { kind: definition?.kind, target: definition?.target, disposed: false }
+          // `definition`: the registered object itself, so a row can drive its public match / start / buildViewNode.
+          const entry = { kind: definition?.kind, target: definition?.target, definition, disposed: false }
           log.conversationDefinitions.push(entry)
           return () => { entry.disposed = true }
         },

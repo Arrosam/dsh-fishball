@@ -12,7 +12,7 @@ import * as K1 from 'fishball-test-helpers/connector-contract/mcp-schema'
 import { FAKE_DSH, approvalBrowser as connectBrowser, startConnectFake as startFakeConnector } from 'fishball-test-helpers/fake-connector'
 import { until } from 'fishball-test-helpers/wait'
 import {
-  APPROVAL, CONNECT, ID_PATTERN, readableOf, LINK, MCP, PARENT_NAMES, SEAM_TARGETS, TARGETS, allocateSuffix, askHandle, askToolNameOf, connectorTools, credentialNamesOf, eventMessageId, resolvedName, toolNameOf,
+  APPROVAL, CONNECT, ID_PATTERN, readableOf, LINK, MCP, PARENT_NAMES, SEAM_TARGETS, TARGETS, allocateSuffix, askToolNameOf, connectorTools, credentialNamesOf, eventMessageId, resolvedName, toolNameOf,
 } from '../support/targets-oracle.mjs'
 import { C, FAKE_HOST, MULTI } from './constants.mjs'
 import { multiWorld } from './world.mjs'
@@ -327,7 +327,8 @@ export function registerMultiCases() {
   })
 
   // ============================================================== MULTI-TOOL: namespaces
-  row('MULTI-TOOL-EP-01', 'every exposed tool namespaced', 'the manager sees, per target, exactly mcp__<readable>__<facade>_<12hex> for every exposed K1 tool and the local ask_user; never inbox_poll, inbox_ack, pair, set_name or a bare remote name; reminders unprefixed, once; every name ≤ 64 of [A-Za-z0-9_-]; each description starts with the framed source text', async () => {
+  // Re-baselined by NO-DIRECT-TO-USER part 2 (the user, 2026-11-30, R2): no target-namespaced ask_user for any target.
+  row('MULTI-TOOL-EP-01', 'every exposed tool namespaced', 'the manager sees, per target, exactly mcp__<readable>__<facade>_<12hex> for every exposed K1 tool and no local ask_user of any target; never inbox_poll, inbox_ack, pair, set_name or a bare remote name; reminders unprefixed, once; every name ≤ 64 of [A-Za-z0-9_-]; each description starts with the framed source text', async () => {
     const w = await standalone()
     const fa = await w.fake({ name: MULTI.name.office })
     const fb = await w.fake({ name: MULTI.name.office })
@@ -337,8 +338,10 @@ export function registerMultiCases() {
     const names = tools.map((t) => t.name)
     for (const v of [a.view, b.view]) {
       for (const tool of exposed()) assert.ok(names.includes(toolNameOf(sourceOf(v), tool.name)), `${toolNameOf(sourceOf(v), tool.name)} missing for ${v.name}`)
-      assert.ok(names.includes(askToolNameOf(sourceOf(v), MULTI.ask)), 'ask_user of ' + v.name)
+      assert.equal(names.includes(askToolNameOf(sourceOf(v), MULTI.ask)), false, 'a target ask_user of ' + v.name)
     }
+    // Every name is a target façade tool, or one of Fishball's own unprefixed tools: none names ask_user under a target prefix.
+    assert.deepEqual(names.filter((n) => n.startsWith(TARGETS.toolName.prefix) && n.includes(MULTI.ask)), [], 'a target-namespaced ask_user')
     for (const n of names) assert.match(n, ID_PATTERN.toolName)
     for (const raw of K1.TOOLS.map((t) => t.name)) assert.equal(names.includes(raw), false, 'bare remote/withheld name ' + raw)
     // CONN-TOOLS: the removed names are never offered in any form.
@@ -522,14 +525,16 @@ export function registerMultiCases() {
     await until(() => fa.acked.length > 0 && fb.acked.length > 0, MULTI.budget.connectMs, MULTI.budget.pollMs)
     assert.deepEqual(fa.acked.map((r) => r.eventId), [event.eventId]); assert.deepEqual(fb.acked.map((r) => r.eventId), [event.eventId])
   })
-  row('MULTI-ASK-SYS-01', 'answer route and unknown', 'POST /api/fishball/asks/answer {handle of an unknown card} → 404 unknown-target, nothing sent; POST target routes with an unknown targetId → 404 unknown-target; a body without targetId → 400 or 404 (never 200)', async () => {
+  // Re-baselined by NO-DIRECT-TO-USER part 2 (the user, 2026-11-30, R2): the answer route takes {cardId, answers}
+  // only, so the removed {handle, choice} body is 400 invalid-arguments, whatever handle it names; nothing is sent.
+  row('MULTI-ASK-SYS-01', 'answer route and unknown', 'POST /api/fishball/asks/answer {handle, choice} (the removed body, a target-qualified handle) → 400 invalid-arguments, nothing sent; POST target routes with an unknown targetId → 404 unknown-target; a body without targetId → 400 or 404 (never 200)', async () => {
     const w = await standalone()
     const fa = await w.fake({ name: MULTI.name.office })
     const a = await w.connect(fa)
-    const bogus = Buffer.from(JSON.stringify([TARGETS.key.kind.approval, a.targetId, a.view.endpointEpoch, MULTI.event.id]), 'utf8').toString(TARGETS.key.encoding)
-    const r = await w.route(MULTI.askAnswerRoute, { [SEAM_TARGETS.ask.handleField]: bogus, choice: APPROVAL.decision.reject })
-    assert.equal(r.status, SEAM_TARGETS.http.notFound, r.text)
-    assert.equal(r.json?.code, R.unknownTarget)
+    const bogus = Buffer.from(JSON.stringify([MULTI.removedApprovalKind, a.targetId, a.view.endpointEpoch, MULTI.event.id]), 'utf8').toString(TARGETS.key.encoding)
+    const r = await w.route(MULTI.askAnswerRoute, { handle: bogus, choice: APPROVAL.decision.reject })
+    assert.equal(r.status, SEAM_TARGETS.http.badRequest, r.text)
+    assert.equal(r.json?.code, K1.REFUSAL.invalidArguments)
     assert.equal(fa.callsOf(K1.TOOL.approvalAnswer).length, 0)
     for (const route of [SEAM_TARGETS.route.connect, SEAM_TARGETS.route.cancel, SEAM_TARGETS.route.retry, SEAM_TARGETS.route.pairing, SEAM_TARGETS.route.remove, SEAM_TARGETS.route.url]) {
       const got = await w.route(route, { [SEAM_TARGETS.route.targetIdField]: unknownId(), [SEAM_TARGETS.route.fields.confirmed]: true, [SEAM_TARGETS.route.fields.url]: MULTI.url.remote, [SEAM_TARGETS.route.fields.choice]: MULTI.choice })
@@ -546,7 +551,9 @@ export function registerMultiCases() {
     assert.equal(unconfirmed.status, SEAM_TARGETS.http.conflict); assert.equal(unconfirmed.json?.code, R.confirmationRequired)
   })
 
-  row('MULTI-ASK-SYS-02', 'two targets, equal approvalId, then removal', 'A and B offer the same approvalId; each target\'s own mcp__…__ask_user files it → two cards (handles = base64url ["approval", id, epoch, approvalId], source each its own); answering A\'s sends approval_answer on A only; removing B voids B\'s card; answering it is refused expired and sends nothing', async () => {
+  // Re-baselined by NO-DIRECT-TO-USER part 2 (R2): a polled permission offer is never a card on any target; the
+  // manager has no target ask_user to file it; the offer still reaches Fishball's conversation; nothing is sent.
+  row('MULTI-ASK-SYS-02', 'two targets, equal approvalId, no card', 'A and B offer the same approvalId → the asks events frame has no card; no target ask_user is offered; no approval_answer and no notice is sent on either target; each target\'s offer reaches Fishball\'s conversation', async () => {
     const w = await standalone()
     const fa = await w.fake({ name: MULTI.name.office })
     const fb = await w.fake({ name: MULTI.name.lab })
@@ -555,27 +562,23 @@ export function registerMultiCases() {
     await w.h.call('ensure')
     const event = permissionEvent()
     fa.enqueue(structuredClone(event)); fb.enqueue(structuredClone(event))
+    await until(() => fa.acked.length > 0 && fb.acked.length > 0, MULTI.budget.connectMs, MULTI.budget.pollMs)
     await quiet()
-    for (const t of [a, b]) {
-      const filed = await w.h.call('managerCall', { tool: askToolNameOf(sourceOf(await w.view(t.targetId)), MULTI.ask), args: { [MULTI.askArg]: event.offer.offerId } })
-      assert.equal(filed.result?.isError, false, 'ask_user failed on ' + t.targetId + ': ' + JSON.stringify(filed.result))
+    const names = (await w.tools()).map((t) => t.name)
+    for (const t of [a, b]) assert.equal(names.includes(askToolNameOf(sourceOf(await w.view(t.targetId)), MULTI.ask)), false, 'a target ask_user is offered')
+    const { status, frame } = await w.firstFrame(MULTI.askEventsRoute)
+    assert.equal(status, SEAM_TARGETS.http.ok)
+    assert.deepEqual(frame.cards, [], 'a card for a permission offer')
+    for (const fake of [fa, fb]) {
+      assert.equal(fake.callsOf(K1.TOOL.approvalAnswer).length, 0, 'an approval_answer was sent')
+      assert.equal(fake.callsOf(MULTI.notify).length, 0, 'a notice was sent for a permission')
     }
-    const cards = await w.h.call('askCards')
-    assert.equal(cards.length, 2, JSON.stringify(cards))
-    for (const t of [a, b]) {
-      const v = await w.view(t.targetId)
-      const card = cards.find((c) => c.handle === askHandle(v, event.payload.approvalId))
-      assert.ok(card, 'no card with ' + t.targetId + '\'s handle')
-      assert.deepEqual(card.source, sourceOf(v))
-    }
-    ok(await w.h.call('askAnswer', { handle: askHandle(await w.view(a.targetId), event.payload.approvalId), answer: { choice: APPROVAL.decision.reject } }))
-    assert.equal(fa.callsOf(K1.TOOL.approvalAnswer).length, 1); assert.equal(fb.callsOf(K1.TOOL.approvalAnswer).length, 0)
-    const bHandle = askHandle(await w.view(b.targetId), event.payload.approvalId)
-    ok(await w.act('remove', b.targetId, { confirmed: true }))
-    await quiet()
-    assert.equal((await w.h.call('askCards')).find((c) => c.handle === bHandle)?.state, SEAM_TARGETS.ask.voided)
-    refused(await w.h.call('askAnswer', { handle: bHandle, answer: { choice: APPROVAL.decision.allow } }), MULTI.expired)
-    assert.equal(fb.callsOf(K1.TOOL.approvalAnswer).length, 0, 'a voided card was answered remotely')
+    let carried = []
+    await until(async () => {
+      carried = (await w.h.call('managerEventBatches')).flatMap((x) => x.records ?? []).filter((r) => r.eventId === event.eventId)
+      return carried.length >= 2
+    }, MULTI.budget.connectMs, MULTI.budget.pollMs)
+    assert.deepEqual(carried.map((r) => r.targetId).sort(), [a.targetId, b.targetId].sort(), 'the offer did not reach Fishball from both targets')
   })
 
   // ============================================================== MULTI-SVC: target-bound seams, status

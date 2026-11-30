@@ -31,6 +31,7 @@ export const DISPATCH = Object.freeze({ interceptor: 'interceptor', fishball: 'f
  */
 export const HOST = Object.freeze({
   userMessage: 'user/message',
+  turnStart: 'turn/start',
   turnEnd: 'turn/end',
   /** A turn took a pending message, `{agent, message, turn}`. */
   inboxClaimed: 'agent/inbox/claimed',
@@ -90,7 +91,6 @@ export const LOG = Object.freeze({
   pruneFailed: 'acceptance ledger retention failed (%s)',
   presentFailed: 'event %s (%s) could not be presented to Fishball; retrying (%s)',
   presentGivenUp: 'event %s (%s) given up (%s): it could not be presented to Fishball (%s)',
-  handoffFailed: 'automatic permission handoff failed (%s)',
   recoverFailed: 'event recovery failed (%s); intake continues',
   commitFenceFailed: 'event %s: the commit fence could not be written (%s); nothing was sent',
   fallbackFailed: 'event %s could not fall back to Fishball (%s); recovery settles it at the next start',

@@ -23,7 +23,7 @@ import test from 'node:test'
 import { validatorFor } from '../contract/k1-mcp-schema/schema-module.mjs'
 import { caseName } from 'dsh-connector-test-helpers/cases'
 import {
-  CONTRIBUTED_TYPE_PREFIX, DECISION_KIND_OF, EVENT_TYPE, FIXTURE, LATER, MAILBOX, MAILBOX_EVENT_SCHEMA, MAILBOX_SUMMARY_SCHEMA,
+  CONTRIBUTED_TYPE_PREFIX, DECISION_KIND_OF, EVENT_TYPE, FIXTURE, LATER, MAILBOX, MAILBOX_EVENT_SCHEMA, MAILBOX_ND, MAILBOX_SUMMARY_SCHEMA, NOTICE,
   OFFER_ID, QUEUE, REFUSAL, RESOURCE, RESYNC_REASON, RETIRE_OUTCOME, RETIREMENT_REASON, SETTLED_BY, SETTLEMENT_OUTCOME, WAIT, WIRE, formatOfferId,
   payloadSchemaOf,
 } from './constants.mjs'
@@ -429,6 +429,19 @@ export function registerMailboxCases(sdk) {
     assert.equal((await w.mailbox.summary(P)).pending, MAX)
     assert.ok(ids(await pollAll(w.mailbox, P)).includes(e.eventId))
   })
+
+  // NO-DIRECT-TO-USER amendment, part 2 (the user, 2026-11-30): the queue-full exemption of the
+  // (removed) permission-escalated notice is gone, so a notice of that code is refused like any notice.
+  for (const code of [MAILBOX_ND.removedNoticeCode, NOTICE.codes.questionCallEnded]) {
+    row(sdk, ID.bva02, `notice ${code}`, `max (${MAX}) queued, then a notice {code: ${code}}: queue-full, nothing queued (no notice code is exempt)`, async (t) => {
+      const w = await worldFor(t, sdk)
+      await commitMany(w.mailbox, P, MAX)
+      const before = await snapshot(w.mailbox)
+      const marker = FIXTURE.marker + ++counter
+      const notice = { type: EVENT_TYPE.notice, sourceSessionId: FIXTURE.s1, correlationId: null, payload: { code, text: marker } }
+      await assertRefused(w.mailbox, await w.mailbox.commit(P, notice), REFUSAL.queueFull, before, [Q])
+    })
+  }
 
   // ---------------------------------------------------------------- EVT-ST-01 (State Transition)
   /** Commits `type` to P and returns it as polled (Pending). */

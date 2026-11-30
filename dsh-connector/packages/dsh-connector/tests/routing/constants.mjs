@@ -48,9 +48,11 @@ export const SUBJECT = Object.freeze({
   open: 'openRouting',
   /**
    * Members of the opened routing object the cases drive (subject.mjs). C-WIRE-2 (the user: "不给ask_agent工具";
-   * q5 "Remove agentToken entirely"): no askAgent, askDropped or liveAsksOf; escalate and onLeft are new.
+   * q5 "Remove agentToken entirely"): no askAgent, askDropped or liveAsksOf; onLeft is new. `escalate`
+   * (C-WIRE-2) is removed by the NO-DIRECT-TO-USER amendment, part 2 (the user, 2026-11-30): `removed`.
    */
-  members: Object.freeze(['router', 'managed', 'handover', 'provide', 'messageAgent', 'offer', 'settle', 'withdraw', 'escalate', 'onLeft', 'liveOffers', 'endPrincipal']),
+  members: Object.freeze(['router', 'managed', 'handover', 'provide', 'messageAgent', 'offer', 'settle', 'withdraw', 'onLeft', 'liveOffers', 'endPrincipal']),
+  removed: Object.freeze(['escalate']),
   /** C-MAILBOX's entry and its two composition functions (as packages/dsh-connector/tests/mailbox/subject.mjs binds them). */
   mailboxEntry: process.env.FBTEST_C_MAILBOX_ENTRY ?? path.join(REPO, 'packages', 'dsh-connector', 'src', 'mailbox', 'index.js'),
   mailboxOpen: 'openMailboxTables',
@@ -114,7 +116,7 @@ export const RELAYED = Object.freeze({
   noAsk: 'withdrawn by C-WIRE-2: the user "不给ask_agent工具" — no ask_agent, so no ask offer',
   unmanagedMessage: 'C-WIRE-2 (the user, q5): a message_agent of a session nobody manages is not-managed, nothing held',
   movedToWire2: 'moved by C-WIRE-2 to packages/dsh-connector/tests/interactions (the main-session tools and the approval hook on a real DSH)',
-  escalate: 'C-WIRE-2 (relayed 2026-11-17): escalate(offerId) sends an offer to the user; it leaves the live offers; the user\'s answer settles it to the same pair; dropped with no retirement if its session leaves management first',
+  escalate: 'withdrawn by the NO-DIRECT-TO-USER amendment, part 2 (the user, 2026-11-30: "Do not allow cards to go directly to the user"): routing has no escalate; an offer leaves only by settle, withdraw or an end of management',
   onLeft: 'C-WIRE-2 (relayed 2026-11-17): onLeft(fn(offers)) fires once after an end of management that retired offers, [{offerId, sessionId, type}]',
   sessionSource: 'Fishball 2026-11-14 #7: C-ROUTE takes an injected session source; binding it to DSH is C-WIRE\'s',
 })
@@ -315,7 +317,13 @@ export const REVIEW_X = Object.freeze({
   /** The session domain's live limits (only the argument excerpt is read on this path). */
   readLimits: Object.freeze({ argumentExcerptBytes: 8192, maxMessageBytes: 65536, readSessionMessages: 12, readSessionBytes: 12288 }),
   /** Resolved request settings at the domain boundary; the config reader applies defaults upstream. */
-  requestSettings: Object.freeze({ autoEscalatePermissions: true, autoRejectIncompleteArguments: true, allowHighRisk: true }),
+  // H1 / H2 / NO-DIRECT part 2 (the user, 2026-11-30): the connector reads no request switch any more. Rows hand the
+  // domain the removed ones anyway (either value) to show they change nothing.
+  requestSettings: Object.freeze({}),
+  removedRequestSettings: Object.freeze({
+    off: Object.freeze({ autoEscalatePermissions: false, autoRejectIncompleteArguments: false, allowHighRisk: false }),
+    on: Object.freeze({ autoEscalatePermissions: true, autoRejectIncompleteArguments: true, allowHighRisk: true }),
+  }),
   /** Fixture data. */
   ids: Object.freeze({ a: 'agent-a', b: 'agent-b' }),
   sessions: Object.freeze({ s: 'fbtest-rx-s', t: 'fbtest-rx-t' }),

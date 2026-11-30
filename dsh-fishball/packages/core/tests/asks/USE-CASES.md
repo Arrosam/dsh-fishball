@@ -1,4 +1,62 @@
-# F-ASKCARD: Use Cases and derived cases
+# Asks: Use Cases and derived cases
+
+## NO-DIRECT-TO-USER part 2 (the user, 2026-11-30, final)
+
+"Do not allow cards to go directly to the user. Managed sessions' questions can only go to Fishball. Only
+Fishball may ask the user. Delete ALL code for managed sessions asking the user directly." Requirement R2:
+the Waiting-for-you feed (page stream topic `asks`, GET /api/fishball/asks/events frames
+`{managerSessionId, cards}`) lists only Fishball's own question cards (kind `question`), oldest first; a
+polled permission offer or a `permission-escalated` notice never adds a card or row; POST
+/api/fishball/asks/answer takes `{cardId, answers}` only (200 ok, 404 unknown-target, 400 invalid-arguments
+or an unreadable body, 409 other refusals), so the removed `{handle, choice, text}` is 400; no
+target-namespaced `ask_user`; no escalation at a turn end; notices only for new Fishball question rows.
+
+### ASKQ-UC-01: Fishball's own questions in the feed
+- **Main**: Fishball's `ask_user` files a card; the feed lists it (kind question, cardId as handle, the
+  manager session, its pending questions, open); `onChange` follows each filing and withdrawal.
+- **A1**: `ask_user_withdraw` removes questions; a card with none left leaves the feed; a restart keeps it.
+
+### ASKQ-UC-02: The page follows and answers the cards (routes)
+- **Main**: GET events streams `{managerSessionId, cards}` at once and per change; POST answer passes
+  `(cardId, answers)` to the question service and maps its answer to a status.
+- **E1**: a body without a string cardId (the removed `{handle, choice, text}` too) or an unreadable body → 400
+  `invalid-arguments`; an unknown card → 404 `unknown-target`; other refusals → 409.
+
+| Id | Technique | Rows |
+| --- | --- | --- |
+| ASKQ-EP-01 | EP | the store files are gone; a feed card's fields (no permission field) |
+| ASKQ-BVA-01 ×3 | BVA | 0 / 1 / 3 cards → that many, all kind question, oldest first |
+| ASKQ-UC-01 | UC | onChange after ask / ask / withdraw; disposer stops it |
+| ASKQ-ST-01 | ST | ask (2 questions) → withdraw one → restart → withdraw rest → gone |
+| ASKQ-UC-02 ×2 | UC | registration and disposal (the open stream ends); event frames |
+| ASKQ-EP-02 ×11 | EP | removed `{handle, choice, text}`, `{handle, choice}`, `{choice}`, `{answers}`, `{cardId: 7}`, `{}`, null, an array, unreadable JSON → 400; unknown cardId → 404; extra fields are not passed on |
+| ASKQ-DT-01 ×6 | DT | the service's ok / unknown-target / invalid-arguments / expired / already-settled / operation-failed → 200 / 404 / 400 / 409 / 409 / 409 |
+| NOTICE-* | EP, DT, BVA, ST | as notices.mjs's header; the permission and managed-offer rows are gone with the permission cards |
+
+## H3 and B1: high-risk approvals need the user's answer on Fishball's own card (the user, 2026-11-30 / 12-01)
+
+| Id | Technique | Rows |
+| --- | --- | --- |
+| HR-SHAPE-EP-01 | EP | approve true kept / false dropped; two approve options → "at most one option may have approve: true"; approve on multi_select → multi_select problem; approve not a boolean refused |
+| HR-BIND-EP-01 ×10 | EP | request missing → "questions[i].request: required on a question with an approve option"; a string / null / missing, empty, blank or non-string id → "must be {sessionId, requestId}, both non-empty strings"; a request without an approve option → "questions[i].options: needs exactly one option with approve: true"; extra request fields dropped |
+| HR-APPROVE-DT-01 ×6 | DT | Approve picked and admitted → approved; not admitted yet / other option / skip / custom text only / given back undelivered → user-approval-not-given |
+| HR-APPROVE-BVA-01 ×2 | BVA | only the question whose Approve was picked; unknown card → user-approval-unknown |
+| HR-GATE-EP-01 | EP | ON, per tool: no userApproval → required (message); 6 malformed shapes → invalid; unknown card → unknown; declined → not-given; nothing sent |
+| HR-GATE-ST-01 | ST | valid → sent once without userApproval, then used; connector refusal / refused or failed before sending → given back; "may have reached the connector" → kept spent |
+| HR-GATE-EP-02 | EP | the check itself fails → "The approval could not be checked; nothing was sent. Try again." |
+| HR-GATE-DT-01 | DT | ON: allow low, reject (with / without risk), grant low / high never gated (userApproval stripped); OFF: allow high sent unchecked (stripped); ON → OFF → ON live |
+| HR-GATE-EP-03 | EP | HIGH_RISK frozen, setting approvals.highRiskNeedsUser default on; gate tools exactly approval_answer, prompt_answer; argument userApproval |
+| HR-BIND-DT-01 | DT | an approval cited for another request id / another session / the other tool's request → user-approval-other-request (message), nothing sent, still usable for its own request |
+| HR-BIND-EP-02 | EP | useApproval gets {sessionId, requestId: approvalId} / {sessionId, requestId: promptId}; a give-back repeats ref and request |
+| HR-BIND-ST-01 ×2 | ST | a settled card keeps its unused approval (once); given back after a refusal → sent again, then used |
+| HR-BRIDGE-EP-01 | EP | real bridge: both façade schemas expose optional userApproval {cardId, questionId}; a plugin's scoped client is gated (nothing reaches the link) and stripped when off |
+
+Withdrawn with the permission card store (each drove `createAsks`, `ask_user({offer_id})`, handles, voiding,
+reconciliation or escalation): ASK-UC-01…08, ASK-EP-01…07, ASK-BVA-01…03, ASK-DT-01…04, ASK-ST-01…03,
+PLAT-UC-07, MULTI-ASK-EP/DT/ST/ROUTE, RFIX-F12-DT/ST, NODIRECT-EP-01…03, NODIRECT-DT-01, NODIRECT-LEGACY-*.
+
+## History (before part 2)
+
 
 Written from the requirements alone (R-FB-11, R-UI-12, R-CON-05, R-CON-06, R-CON-08; K3
 `packages/core/contracts/ask-card.d.ts` and `ui.d.ts` `asks`; the user's decision Q3 = A; test design
@@ -110,3 +168,21 @@ F-FIX" is skipped (fresh install, no old-format reader: PLAN-MULTI §3.3, D09).
 Ambiguities: (1) a handle of an ask polled on a live target but never filed: `unknown-target` or K1
 `expired` (both accepted); (2) `voidWhere(pred)`'s argument shape is not frozen (a source, or a card
 carrying `source`, are both accepted).
+
+## NO-DIRECT-TO-USER (the user, 2026-11-30; managed.mjs, notices.mjs)
+
+A managed session's question or plan review never reaches the user from Fishball's side. Fishball asks the
+user itself with its own `ask_user` card and answers with `question_answer`; the session's own card stays
+the user's direct way. The phase-2 MANAGED-* rows (2026-11-28: managed rows in the pile, `handedToUser`,
+turn-end `toUser`, collected row answers, plan-review answers) are withdrawn.
+
+| Id | Technique | Rows |
+| --- | --- | --- |
+| NODIRECT-EP-01 | EP, offer type | a polled `question` / `plan-review` → no card, no onChange, no tool call; `ask_user({offer_id})` → `unknown-offer` (also after a restart); beside a permission only the permission files |
+| NODIRECT-DT-01 | Decision table, turn end | question / plan review × flag true / absent → nothing sent (also after `retryHandoffs`); one turn end over question, plan review, permission true / false / absent → one `approval_answer` escalate for the opted-in permission; a disconnected escalation is retried, never a question |
+| NODIRECT-EP-02 | EP, answer shapes | `{answers}`, `{approve}`, `{approve:false, feedback}`, `{feedback}` on a permission card → service `invalid-arguments` / route 400, nothing sent; route `{choice}` beside those fields → only the choice is the answer |
+| NODIRECT-EP-03 | EP, createAsks() surface | no `handedToUser`; `answered` with question_answer args changes nothing; with approval_answer args still ends an unfiled permission |
+| NODIRECT-LEGACY-EP-01 | EP, a stored record with `kind` | managed-question / plan-review × filed / unfiled → the table opens, not listed, `{choice}` → `unknown-target`, `{answers}` → `invalid-arguments`, `ask_user` → `unknown-offer`, nothing sent; beside a permission card the card still lists and answers; a turn end and `retryHandoffs` never hand it off |
+| NODIRECT-LEGACY-DT-01 | Decision table, reconcile | legacy records only (this epoch / several epochs) → deleted, nothing sent; beside an ended unfiled permission and a card → the only call is `approvals_list` for the permission's session; legacy and ended deleted; the card stays |
+| NODIRECT-LEGACY-ST-01 | State transitions | stored → opened (unlisted) → reconciled (deleted) → restarted (still gone, `unknown-target`), nothing ever sent |
+| NOTICE-EP-01 / -DT-01 / -DT-02 (re-baselined) | EP, DT | a polled managed question / plan review (every title partition) → no notice; the target-row destination is shown with a permission; a turn end over managed offers → no notice, no row, no question_answer; beside an opted-in permission → one notice, the permission's |

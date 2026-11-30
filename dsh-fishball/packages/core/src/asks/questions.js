@@ -1,4 +1,8 @@
-/** Local Fishball questions share the card layer, not a connector's offer lifecycle. */
+/**
+ * Fishball's own question cards, the only cards of the "Waiting for you" panel (the user, 2026-11-30:
+ * only Fishball asks the user; a managed session's request is never a card). Local to Fishball: no
+ * connector offer lifecycle.
+ */
 import { randomUUID } from 'node:crypto'
 import { createUserMessage, freezeMessage } from '@deepseek-ai/dsh-llm'
 import { SEAM_TARGETS } from 'fishball-shared/ui-seam'
@@ -7,6 +11,7 @@ import { codeOf } from '../events/diagnostics.js'
 import { createHandover } from '../events/handover.js'
 import { emitIsolated, subscribe } from '../link/listeners.js'
 import { renderJson } from '../tool-output.js'
+import { HIGH_RISK } from './high-risk.js'
 import { ASK_LOG, ASK_TOOL, ASK_TOOL_DEFINITION, CARD_STATE, QUESTION_CARD as Q } from './constants.js'
 import { answersOf, isRecord, isSkip, questionProblems, questionsOf, questionSchema, QUESTION_PARAMETERS, WITHDRAW_PARAMETERS, withdrawalOf } from './question-shape.js'
 
@@ -106,11 +111,25 @@ export function createQuestionCards({ table, resolveAgent, ownsSession, flush, w
    * Stubs settled by builds before ask_user_withdraw kept no ids: their questions report `unknown`.
    */
   const settledOr = (record, next) => {
-    const { cardId, sessionId, questions, withdrawnIds = [] } = next
+    const { cardId, sessionId, questions, withdrawnIds = [], approvedIds = [], usedApprovalIds = [] } = next
     const answeredIds = next.answeredIds ?? []
     if (next.outbox?.length || answeredIds.length + withdrawnIds.length !== questions.length) return next
-    return { cardId, sessionId, settled: true, answeredIds, skippedIds: skippedIds(record), withdrawnIds }
+    // The requests the approved questions name, so an approval still in hand stays bound after the card settles.
+    const approvedRequests = Object.fromEntries(approvedIds.flatMap((id) => {
+      const approves = questions.find((question) => question.id === id)?.[Q.requestField]
+      return approves === undefined ? [] : [[id, approves]]
+    }))
+    return { cardId, sessionId, settled: true, answeredIds, skippedIds: skippedIds(record), withdrawnIds, approvedIds, usedApprovalIds, approvedRequests }
   }
+
+  /**
+   * The questions a delivered reply approved (high-risk.js): the user picked the option the card
+   * marked `approve`. Only an admitted reply counts (`complete`), so an answer DSH never delivered
+   * to Fishball approves nothing; a skip or free text never does.
+   */
+  const approvedBy = (record, { answers }) => answers.filter(({ id, selected }) => selected.length === 1
+    && record.questions.find((question) => question.id === id)?.options?.some((option) => option.label === selected[0] && option[Q.approveFlag] === true))
+    .map(({ id }) => id)
 
   /** Records every share of an admitted reply as answered; each card keeps its later replies queued. */
   async function complete(messageId) {
@@ -118,7 +137,8 @@ export function createQuestionCards({ table, resolveAgent, ownsSession, flush, w
     for (const { record, reply } of partsOf(messageId)) {
       const { answeredIds = [], outbox } = record
       const completed = confirmedIds(record, reply)
-      await table.put(record.cardId, settledOr(record, { ...record, skippedIds: skippedIds(record), answeredIds: completed, outbox: outbox.filter((item) => item !== reply) }))
+      const approvedIds = [...new Set([...(record.approvedIds ?? []), ...approvedBy(record, reply)])]
+      await table.put(record.cardId, settledOr(record, { ...record, skippedIds: skippedIds(record), answeredIds: completed, approvedIds, outbox: outbox.filter((item) => item !== reply) }))
       if (completed.length !== answeredIds.length) changed = true
     }
     outstanding.delete(messageId)
@@ -276,10 +296,37 @@ export function createQuestionCards({ table, resolveAgent, ownsSession, flush, w
   }
 
   /**
+   * One user approval for a high-risk allow (high-risk.js; the user, 2026-11-30): `{cardId,
+   * questionId}` of a card of the manager's whose delivered answer approved that question
+   * (`approvedIds`), and whose question names exactly `request` (`{sessionId, requestId}`): an
+   * approval authorises only the request it was asked about. It is used up here, so one answer
+   * approves one request once; `give` returns it after a call that surely did not land.
+   * Serialized with every other card write.
+   * @returns {Promise<{ok: true} | {ok: false, code: string}>}
+   */
+  function useApproval({ cardId, questionId }, request, give = false) {
+    return run(async () => {
+      const record = table.get(cardId)
+      if (record === undefined || !ownsSession(record.sessionId)) return refusal(HIGH_RISK.refusal.unknownCard)
+      const used = record.usedApprovalIds ?? []
+      if (give) {
+        if (used.includes(questionId)) await table.put(cardId, { ...record, usedApprovalIds: used.filter((id) => id !== questionId) })
+        return ok
+      }
+      if (!(record.approvedIds ?? []).includes(questionId)) return refusal(HIGH_RISK.refusal.notApproved)
+      if (used.includes(questionId)) return refusal(HIGH_RISK.refusal.used)
+      // A settled stub keeps no questions: it remembers the request in `approvedRequests`.
+      const approves = record.approvedRequests?.[questionId] ?? record.questions?.find(({ id }) => id === questionId)?.[Q.requestField]
+      if (!Object.values(Q.requestFields).every((field) => approves?.[field] === request?.[field])) return refusal(HIGH_RISK.refusal.otherRequest)
+      await table.put(cardId, { ...record, usedApprovalIds: [...used, questionId] })
+      return ok
+    })
+  }
+
+  /**
    * ask_user_withdraw: removes still-pending questions of `sessionId`'s own card. Answered,
    * queued and skipped questions stand (they are reported, not refused); repeats are idempotent.
-   * Only cards this module files are reachable, so permission cards and managed sessions'
-   * questions can never be withdrawn here.
+   * Only cards this module files are reachable.
    */
   function withdraw(sessionId, { cardId, questionIds }) {
     return run(async () => {
@@ -307,7 +354,8 @@ export function createQuestionCards({ table, resolveAgent, ownsSession, flush, w
   }
 
   return Object.freeze({
-    list: () => records().flatMap((record) => {
+    /** The panel's cards, oldest first: every card of the manager with a pending question. */
+    list: () => Object.freeze(records().flatMap((record) => {
       const { sessionId, settled, cardId, questions, askedAt, answeredIds = [], withdrawnIds = [] } = record
       if (settled || !ownsSession(sessionId)) return []
       // A question held for delivery (in an outbox) has left the pile; a released one comes back.
@@ -319,9 +367,10 @@ export function createQuestionCards({ table, resolveAgent, ownsSession, flush, w
         kind: Q.kind, handle: cardId, cardId, sessionId, questions: pending, askedAt, state: CARD_STATE.open,
         ...(returned.length > 0 ? { returnedAnswers: returned } : {}),
       }]
-    }),
+    }).sort((a, b) => a.askedAt - b.askedAt)),
     onChange: (fn) => subscribe(listeners, fn),
     answer,
+    useApproval,
     toolFor: (sessionId) => ({
       name: ASK_TOOL.fileCard,
       description: Q.description,
@@ -391,21 +440,5 @@ export function createQuestionCards({ table, resolveAgent, ownsSession, flush, w
       listeners.clear()
       return tail
     },
-  })
-}
-
-/** One presentation feed; keep local and connector answer semantics in their respective owners. */
-export function cardFeed(permissions, questions) {
-  const list = () => Object.freeze([...permissions.list(), ...questions.list()].sort((a, b) => a.askedAt - b.askedAt))
-  return Object.freeze({
-    list,
-    onChange(fn) {
-      const push = () => fn(list())
-      const offPermissions = permissions.onChange(push)
-      const offQuestions = questions.onChange(push)
-      return () => { offPermissions(); offQuestions() }
-    },
-    answer: permissions.answer,
-    answerQuestion: questions.answer,
   })
 }

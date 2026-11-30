@@ -78,6 +78,20 @@ export function multiWorld({ child, liveChild = false, coreConfig = NATIVE_MANAG
         return last
       },
       route: (route, body) => h.request(route, body === undefined ? {} : { method: C.method.post, body }),
+      /** The first frame of an owner SSE route (e.g. the asks events), then the stream is cancelled. */
+      async firstFrame(route) {
+        const response = await fetch(h.origin + route, { headers: { cookie: h.cookie, origin: h.origin } })
+        const reader = response.body.getReader()
+        let text = ''
+        try {
+          while (!text.includes(MULTI.frameEnd)) {
+            const { value, done } = await reader.read()
+            if (done) break
+            text += new TextDecoder().decode(value)
+          }
+        } finally { await reader.cancel().catch(() => {}) }
+        return { status: response.status, frame: JSON.parse(text.slice(text.indexOf(MULTI.framePrefix) + MULTI.framePrefix.length, text.indexOf(MULTI.frameEnd))) }
+      },
       /** A DSH restart: DSH's own graceful shutdown, then the process stop (dsh-world stop does both). */
       stop: () => h.stop(),
       /** The manager's model-facing tools of one turn. */

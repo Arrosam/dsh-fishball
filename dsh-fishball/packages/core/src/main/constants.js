@@ -7,6 +7,8 @@ import { SEAM_BRAND, UI_INSTANCE } from 'fishball-shared/ui-seam'
 import { FISHBALL_MODEL, WAKE } from '../../contracts/constants.js'
 import { SETTINGS } from '../settings/constants.js'
 import { MANAGER_PTC } from '../manager/ptc.js'
+import { PENDING_REQUESTS } from '../manager/pending-requests.js'
+import { HIGH_RISK } from '../asks/high-risk.js'
 
 export const MAIN = Object.freeze({
   /** The row id and Cordis plugin name: also its settings namespace (SETTINGS.namespace, FISHBALL_MODEL). */
@@ -42,13 +44,18 @@ export const MAIN = Object.freeze({
     ptc: Object.freeze([MANAGER_PTC.setting]),
     /** LOGO-BUTTON: the sidebar logo's theme (`SEAM_BRAND.setting`, a top-level scalar field). */
     brandStyle: Object.freeze([SEAM_BRAND.setting]),
+    /** The high-risk approval gate (asks/high-risk.js); absent reads its default (on). */
+    highRiskNeedsUser: HIGH_RISK.setting,
     /** WAKE: the batching settings, as nested paths (`WAKE.setting`'s dotted names). */
     wake: Object.freeze(Object.fromEntries(Object.entries(WAKE.setting).map(([key, dotted]) => [key, Object.freeze(dotted.split('.'))]))),
   }),
   /** DSH events: a volatile config change of a row (cordis-plugin-loader) and a settings document change (dsh-settings). */
   event: Object.freeze({ volatileUpdate: 'loader/volatile-update', settingsUpdated: 'settings/document-updated' }),
   /** The plugin id core's own manager-scope contributions register under (X2). */
-  setupId: Object.freeze({ reminders: 'fishball-core-reminders', bridge: 'fishball-core-bridge', message: 'fishball-core-message-user', questions: 'fishball-core-questions' }),
+  setupId: Object.freeze({
+    reminders: 'fishball-core-reminders', bridge: 'fishball-core-bridge', message: 'fishball-core-message-user', questions: 'fishball-core-questions',
+    pendingRequests: PENDING_REQUESTS.pluginId,
+  }),
   /** The image input modality of a model (dsh-llm `inputModalities`, 0.2.2; absent = unknown, allowed, as the V2 image gate judged it). */
   imageModality: 'image',
   logger: 'fishball-core',

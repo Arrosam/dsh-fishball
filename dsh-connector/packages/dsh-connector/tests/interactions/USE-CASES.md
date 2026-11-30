@@ -53,20 +53,23 @@ payload is the K1 descriptor. 3. The stock prompt is not shown. 4. P reads `appr
 5. P answers `approval_answer` allow + low + reason → `{accepted: true}`; the call runs once; one
 `settlement {allowed, by principal}`. A1 grant (IX-UC-04). A2 reject + risk + reason → the call is
 rejected, A reads "The managing agent rejected this call: <reason>"; `settlement {rejected, principal}`.
-A3 escalate → the stock prompt shows; U's Allow once / Reject decides; `settlement {by user}`.
-E1 each refusal leaves the offer listed and answerable. E2 unknown ids → `expired`; answered →
+A3 (withdrawn by NO-DIRECT-TO-USER part 2, 2026-11-30) `escalate` → `invalid-arguments` at the schema; the
+request stays P's alone: listed, undecided, no stock prompt, no `permission-escalated` notice (there is
+none). E1 each refusal leaves the offer listed and answerable. E2 unknown ids → `expired`; answered →
 `already-settled`; Q → `forbidden`; `ask` → `invalid-decision` (q1). E3 the call is cancelled →
 `retirement {withdrawn}`. E4 released / taken back → `retirement {released}`, the stock prompt shows;
-P's entry disabled → `retirement {revoked}`, the stock prompt shows. Post: no timer ever settles an
-offer; there is no cap on pending offers; an unmanaged session's request goes to the stock prompt only;
+P's entry disabled → `retirement {revoked}`, the stock prompt shows. Post: a managed session's
+request never shows the stock prompt because of its manager (only after release / Take back /
+revocation, a failed offer or the connector closing); no timer ever settles an offer; there is no cap on pending offers; an unmanaged session's request goes to the stock prompt only;
 policy `never` rejects with no event.
 
 ### IX-UC-03 A managed session's question or plan review is answered by its principal
 Pre: P manages S (a preset with `ask_user_question`, or plan mode on). Main: 1. A asks. 2. P gets one
 `question` (or `plan-review`) event; S's own card also opens (q2). 3. P answers `question_answer` with
 a batch → `{accepted: true}`; A's result is that batch; the card closes; `settlement {answered,
-principal, answers}`. A1 plan review approve / feedback / keep planning. A2 `toUser` → the question
-leaves P and stays in its card; U's later answer → `settlement {by user, answers}`. A3 U answers first
+principal, answers}`. A1 plan review approve / feedback / keep planning. A2 (NO-DIRECT-TO-USER, the user
+2026-11-30) `toUser` or `note` → `invalid-arguments` ("<field>: not a declared argument"); the question stays
+open and P's later answer settles it (a second → `already-settled`). A3 U answers first
 → P's answer is refused and `settlement {by user, answers}` follows. E1 a bad batch → `bad-answer`
 (the question stays open); a bound one over → `limit-exceeded`. E2 the turn is stopped, `session_stop`
 or `session_redirect` → the card closes, `retirement {withdrawn}`, a late answer is refused. Post: a
@@ -86,7 +89,8 @@ Pre: U's stock prompt shows in S (e.g. it showed before S was handed over to P).
 managed}`). 2. P answers `prompt_answer` allow (low risk, reason, complete arguments) or reject (reason)
 → `{promptId, decision, managed: true}`; the prompt closes. E1 refusals; E2 unmanaged → `not-managed`,
 Q → `forbidden`; closed / answered / U clicked → `expired`. Post: answering never changes management;
-a prompt P escalated is U's and not listed (q7).
+every prompt showing in a session P manages is listed (q7's escalated-prompt exclusion is superseded by
+NO-DIRECT-TO-USER part 2: nothing is escalated).
 
 ### IX-UC-08 A delegate decides a managed session's permission request (`dshConnectorSessions`)
 Pre: P manages S; a main-DSH plugin D registered a delegate that claims S (the user, 2026-11-20: a
@@ -141,21 +145,32 @@ the code, the offer still listed, the call still waiting.
 | APR-04 | DT | allow + low + reason + complete | accepted, allowed once, no settlement event (A3) |
 | APR-05 | DT, BVA | high without a reason or with a blank reason; no risk; reason missing, '', whitespace; 500; 501; truncated arguments | each refusal code (`reason-required` for the missing/blank high-risk rows); then a valid answer is accepted |
 | APR-HR-01 | DT | allow + high + reason, default setting | accepted, allowed once, the tool's own output, no stock prompt, no settlement event (A3) |
-| APR-HR-02 | ST | `requests.allowHighRisk` off → allow + high → on | `allow-needs-low-risk`, still listed and waiting / then accepted live |
-| Permission handoff | ST | escalate with high-risk allows off → allow + high → on | one `permission-escalated` notice; refused while off without closing the offer or prompt; accepted live after enabling; prompt closes |
-| Auto-reject incomplete arguments | DT | auto-reject off; allow + low/high on a truncated offer | `arguments-incomplete` for both risk values; offer remains listed and call does not run |
+| APR-HR-02 ×2 | EP | (H1, 2026-11-30) a stored removed `requests.allowHighRisk` false / true | loads; allow + high + reason accepted, the call runs; no stock prompt |
+| APR-HR-03 | EP | (H1) grant + high | `grant-needs-low-risk`, still listed and waiting; allow + high then decides it |
+| APRP-HR-02 | DT | (H1) prompt_answer allow + high + reason with a stored removed `requests.allowHighRisk` false | accepted; the call runs; the prompt closes |
+| NODIRECT-PERM-EP-01 | EP | a managed permission offer | choices exactly allow, grant, reject; no `autoEscalatePermissions`; no stock prompt; no `permission-escalated` notice |
+| NODIRECT-PERM-EP-02 ×3 | EP | escalate alone / with risk and reason / with an empty reason | `invalid-arguments`; still listed, undecided, no stock prompt, no notice; allow then decides it |
+| NODIRECT-PERM-DT-01 ×6 | DT | allow / grant / reject × reason '' / a reason | `reason-required`, nothing decided / accepted and settled (unlisted, second answer `already-settled`) |
+| NODIRECT-PERM-ST-01 | ST | Offered → silence → allow | still the manager's alone (listed, undecided, no stock prompt, no notice); the allow decides it |
+| NODIRECT-PERM-EP-03 ×2 | EP | stored `requests.autoEscalatePermissions` true / false | loads; no opt-in on the offer; no stock prompt; the manager decides |
+| NODIRECT-PERM-EP-04 | EP | question and plan review | no opt-in; toUser refused; principal's answers decide; no notice |
+| FRZ-NODIRECT-01 | EP | a managed request; escalate | no stock prompt and not in prompts_list; escalate `invalid-arguments` |
+| FRZ-NODIRECT-02 | ST | managed request → release → stock prompt → Hand over again | listed by prompts_list; prompt_answer allow decides it |
+| LIF-R2 ×2 | ST | Offered → escalate refused → blank high-risk allow → allow; Offered → reject | `invalid-arguments`, still listed, no stock prompt, `reason-required`, allowed / rejected with the wording, no stock prompt |
+| LIF-R6 ×3 / LIF-R7 / LIF-R8 | ST, DT | unanswered → release / Take back / revoked; silence; delegate pass | retirement, then the stock prompt decides / still listed, no stock prompt, principal decides / offered, principal decides |
+| Auto-reject incomplete arguments ×11 | DT, BVA, EP | (H2, 2026-11-30) default oversized; each removed request switch stored false / true; truncated at L − 1 / L − 8; unavailable (no call id / unknown call id) | always rejected before any offer and the delegate; no stock prompt, card, listed approval, event or wake; one info log; the session reads "split the work into shorter calls" with the ~2,000-character target and a short justification; unmanaged oversized still goes to the user |
 | APR-05r ×5 | DT | reject + risk + reason; reject + reason, no risk; reject with '' reason; reject with no reason; reject with whitespace reason | accepted with the rejection wording / accepted with the rejection wording / `reason-required` ×3 |
 | APR-05q | EP | `ask` (q1) | `invalid-decision`, offer stays |
 | APR-06 ×4 | EP | unknown approvalId, unknown offerId, already answered, Q | expired, expired, already-settled, forbidden |
-| APR-07 ×2 | ST | Offered → escalate → stock prompt → Allow once / Reject | stock shows, unlisted, late answer already-settled, settlement by user allowed / rejected |
+| APR-07 ×2 | — | withdrawn (NO-DIRECT-TO-USER part 2) | escalate is refused (NODIRECT-PERM-EP-02) |
 | APR-08 | ST | silence | still listed and waiting; no stock prompt |
-| APR-10 / APR-11 / APR-12 / STP-02b | ST | cancel before the read, after it, while escalated; session_stop | one retirement withdrawn, unlisted, a late answer refused |
+| APR-10 / APR-11 / APR-12 / STP-02b | ST | cancel before the read, after it; session_stop ("while escalated" withdrawn) | one retirement withdrawn, unlisted, a late answer refused |
 | APR-15r ×3 | ST | session_release / Take back / entry disabled while waiting | retirement released / released / revoked; the stock prompt shows |
-| APR-13 ×4 | BVA | argumentExcerptBytes L, L+1, L−1, L−8 (2-byte pad) | complete whole / complete / truncated prefix, no broken character |
-| APR-14 ×3 | EP | no call id; call id not in the log; call to another tool | unavailable; callId null only for the first; allow → arguments-incomplete |
+| APR-13 ×2 | BVA | argumentExcerptBytes L, L+1 | complete whole (L − 1 / L − 8 withdrawn by H2: rejected before any offer, auto-reject rows) |
+| APR-14 ×3 | — | withdrawn (H2) | unavailable arguments are rejected before any offer (auto-reject rows) |
 | APR-17 | EP | a subagent's request | sourceSessionId = the root |
 | APR-19 | EP | policy never | rejected; no event, no stock prompt |
-| APR-20 | EP | escalate, the stock prompt throws | outcome unavailable |
+| APR-20 | EP | session_release hands the call to the stock prompt, which throws (was: escalate) | outcome unavailable |
 | RTE-02 (no cap) | BVA | ten pending requests (V2's cap was 8) | all offered; none at the stock prompt |
 | RTE-04 | EP | mailbox at maxQueuedInputs | the request is still offered (offers always commit) |
 | PTA-01 | EP | run_code inner call | callId `<outer>:ptc:<n>`, inner arguments; allow → allowed |
@@ -167,17 +182,17 @@ the code, the offer still listed, the call still waiting.
 | FLW-05 / FLW-06 | ST | user first / principal first | refused + settlement by user / card closed, user cannot answer |
 | FLW-07 | ST | silence | still listed, card open |
 | FLW-11 / STP-03 / RDR-02 | ST | Stop / session_stop / session_redirect | card closed, retirement withdrawn, late answer refused |
-| FLW-12 ×2 | ST, DT | toUser + note; toUser + answers | accepted, unlisted, card open, user's answer → settlement by user / bad-answer |
+| FLW-12 ×7 | DT, ST | toUser alone / false / note alone / toUser + note / toUser + answers / note + answers; plan review toUser | `invalid-arguments` naming each removed field (not a declared argument); still listed, card open, call waiting; then the good answer is accepted and settles it (second → `already-settled`) |
 | FLW-13 | EP | two sessions | per-session lists; one answered, the other answerable |
 | HLD-01 ×2 | ST | timed question past its own timeout | still waiting; principal's / user's answer is the result |
 | PLN-01 | UC | plan review | one plan-review event, one question with intent {plan-review, approve, callId} |
 | PLN-02 / 03 / 04 | DT | approve true / feedback / approve false | approved, plan mode off / feedback reaches A, plan mode on / keep planning |
 | PLN-12 ×2 | BVA | feedbackChars 500 / 501 | accepted / limit-exceeded, stays open |
 | PLN-07 | ST | user approves first | late answer refused |
-| PLN-09 ×6 | DT | answers on plan; approve on question; approve+feedback; note alone; empty; unknown id | bad-answer ×4, invalid-arguments (empty: C-TOOLS payload rule), expired; stays open |
+| PLN-09 ×6 | DT | answers on plan; approve on question; approve+feedback; note alone; empty; unknown id | bad-answer ×3, invalid-arguments (note: undeclared since 2026-11-30; empty: C-TOOLS payload rule), expired; stays open |
 | VAL-02 ×5 | DT | unoffered label; two labels single; unknown id; empty batch; id twice | bad-answer ×3 / limit-exceeded / invalid-arguments (C-TOOLS payload rules first); then a good batch |
 | VAL-03 / VAL-04 ×10 | BVA | single: 1 label, label+custom, custom, none, 2 labels; multi: 0, 1, all, all+custom, label twice | accepted / bad-answer |
-| VAL-06 ×6 | BVA | customChars, labelChars, noteChars at and one over | accepted / limit-exceeded |
+| VAL-06 ×4 | BVA | customChars, labelChars at and one over (noteChars removed 2026-11-30) | accepted / limit-exceeded |
 | VAL-07 ×4 | BVA | questionsPerRequest 32 / 33; selectedLabelsPerAnswer 32 / 33 | accepted / limit-exceeded |
 | VAL-08 ×2 | EP | another session's id; Q | refused; stays open |
 | CHD-01 | EP | subagent's question | refused by DSH; no event, no card |
@@ -199,7 +214,7 @@ the code, the offer still listed, the call still waiting.
 | APRP-05 ×8 | DT, BVA | no reason; ''; whitespace; no risk; high with whitespace reason; 501; truncated; Q | invalid-arguments / reason-required ×2 / risk-required / reason-required / limit-exceeded / arguments-incomplete / forbidden |
 | APRP-HR-01 / 02 | DT | prompt_answer allow + high + reason, setting on / off | `{promptId, decision: allow, managed: true}`, allowed / `allow-needs-low-risk`, still showing |
 | APRP-06 / 07 / FRZ-05 | ST | answered twice; user clicked first; turn stopped | expired; unlisted |
-| FRZ-q7 | EP | P escalated its offer | not in prompts_list |
+| FRZ-q7 | — | withdrawn (NO-DIRECT-TO-USER part 2) | FRZ-NODIRECT-01 / -02 |
 | RST / DUR-06 / END-08 | ST | connector restart | managed tools again, offers again; old question id expired, not re-offered; grant keeps uses and covers |
 
 Withdrawn here (the brief, citing the user's decisions): every `ask_agent` row (ASK-*, DIR-03/04,
@@ -218,8 +233,26 @@ Re-baselined by HIGH-RISK-APPROVAL (the user, 2026-11-21: "a manager must be abl
 high-risk requests too"): allow + `risk: high` + a reason is accepted while `requests.allowHighRisk`
 is on (the default), and refused `allow-needs-low-risk` when the owner switched it off; a grant with
 `risk: high` is `grant-needs-low-risk` either way. A high-risk allow with no reason stays
-`reason-required`. The domain-level rows (settlement `risk`/`reason`, the log record, escalate then
-high-risk allow, grants) are HR-01…08 in tests/routing/review-x-cases.mjs.
+`reason-required`. The domain-level rows (settlement `risk`/`reason`, the log record, an unanswered request
+then a high-risk allow (HR-05, was: escalate), grants) are HR-01…08 in tests/routing/review-x-cases.mjs.
+
+Re-baselined by the NO-DIRECT-TO-USER amendment, part 2 (the user, 2026-11-30, final: "Do not allow
+cards to go directly to the user. Managed sessions' questions can only go to Fishball. Only Fishball
+may ask the user. Delete ALL code for managed sessions asking the user directly."): `escalate`, the
+descriptor's `autoEscalatePermissions`, the `permission-escalated` notice and the
+`requests.autoEscalatePermissions` setting are removed. The automatic permission handoff rows
+(auto-permission-handoff-cases.mjs) became NODIRECT-PERM-*; APR-07, REG-01, FRZ-q7, LIF-R2's
+escalate rows and "cancelled while escalated" are withdrawn; IX-SET-01/02 list two permission
+switches and check the removed one is absent.
+
+Re-baselined by H1 and H2 (the user, 2026-11-30, final): the connector has no `requests` settings at all.
+H1: no owner switch for high-risk allows (`requests.allowHighRisk` and `allow-needs-low-risk` removed): a
+manager's allow + high + reason is always accepted, prompt_answer likewise; grant + high is still
+`grant-needs-low-risk`. H2: incomplete arguments are always rejected automatically before any offer
+(`requests.autoRejectIncompleteArguments` removed); the session is told to split the work into shorter calls.
+A stored value of any removed switch loads and changes nothing. APR-05 "allow on truncated arguments",
+APR-13 L − 1 / L − 8, APR-14 and GRT-10 "allow on truncated arguments" are withdrawn (no offer exists);
+IX-SET-01/02 check there is no `requests` section.
 
 ## R-FIX-CUI (cui-cases.mjs)
 

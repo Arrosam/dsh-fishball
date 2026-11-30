@@ -1,15 +1,15 @@
 /**
  * The pass-through to the user's stock prompt (spike S33; design §7a.1), shared by the permission
- * broker's three ways to the user: an unmanaged session's call, an escalated offer, and a released
- * or revoked one. DSH's service already captured the asker's signal and both askers pass fresh
+ * broker's two ways to the user: an unmanaged session's call, and a managed one handed back because
+ * its session left management (release, Take back, revocation), its offer failed or the connector
+ * closed. DSH's service already captured the asker's signal and both askers pass fresh
  * request objects, so replacing `req.signal` with `AbortSignal.any([original, own])` leaks nothing
  * back. Aborting `own` makes DSH's gateway withdraw the prompt in every browser. If DSH ever
  * freezes the request, S33's fallback re-dispatches the waterfall with a marked copy that owns the
  * signal (the broker's listener passes a marked copy straight on).
  *
  * Each prompt waiting this way is remembered while it shows: `prompts_list` lists those of the
- * caller's sessions that are not its own escalations (the user's answer q7, 2026-11-17: "an
- * escalated prompt is the user's"), and `prompt_answer` answers one. The first settle wins: the
+ * caller's sessions, and `prompt_answer` answers one. The first settle wins: the
  * user's click (the next answerer's outcome), the agent's `prompt_answer`, or the asker's abort.
  */
 import { APPROVAL, REQUEST_ID } from './constants.js'
@@ -51,9 +51,7 @@ export function createPromptGate(ctx, now) {
     /**
      * Shows the stock prompt and resolves with its outcome (a DSH approval outcome).
      * @param via - `{target, req, next}` of the waterfall step
-     * @param prompt - `{sessionId, toolName, callId, args, escalated, approvalId?}`: what `prompts_list`
-     *   shows; `escalated` hides it from the agent that escalated it, and `approvalId` names the
-     *   escalated request, whose manager answers it through `approval_answer` (permissions.js)
+     * @param prompt - `{sessionId, toolName, callId, args}`: what `prompts_list` shows
      */
     show({ target, req, next }, prompt) {
       const asker = req.signal

@@ -108,15 +108,11 @@ function grantSpec(grant, now) {
   if (grant.prefix.trim().length === 0) fail(REFUSAL.prefixEmpty)
 }
 
-/** The decisions whose reason is required when given; `escalate` may carry an empty one. */
-const REASONED = Object.freeze([APPROVAL_DECISION.allow, APPROVAL_DECISION.grant, APPROVAL_DECISION.reject])
-
 function approvalAnswer({ sessionId, approvalId, offerId, answer }, now) {
   nonEmpty(sessionId, FIELD.sessionId); nonEmpty(approvalId, FIELD.approvalId); nonEmpty(offerId, FIELD.offerId)
-  if (has(answer, 'reason')) {
-    if (REASONED.includes(answer.decision)) requiredReason(answer.reason)
-    else chars(answer.reason, PAYLOAD_LIMITS.reasonChars)
-  }
+  // Every decision needs a non-empty reason. A given one is checked here; an absent one is the
+  // domain's `reason-required`, after its `risk-required` (permissions.js decisionRuleBroken).
+  if (has(answer, 'reason')) requiredReason(answer.reason)
   if (answer.decision === APPROVAL_DECISION.grant && !has(answer, 'grant')) fail(REFUSAL.grantInvalid)
   if (has(answer, 'grant')) {
     if (answer.decision !== APPROVAL_DECISION.grant) fail(REFUSAL.grantInvalid)
@@ -124,7 +120,7 @@ function approvalAnswer({ sessionId, approvalId, offerId, answer }, now) {
   }
 }
 
-const ANSWER_PARTS = Object.freeze(['answers', 'approve', 'feedback', 'toUser', 'note'])
+const ANSWER_PARTS = Object.freeze(['answers', 'approve', 'feedback'])
 function questionAnswer(args) {
   nonEmpty(args.sessionId, FIELD.sessionId); nonEmpty(args.questionId, FIELD.questionId); nonEmpty(args.offerId, FIELD.offerId)
   if (!ANSWER_PARTS.some((key) => has(args, key))) invalid(RULE_TEXT.oneAnswerPart(ANSWER_PARTS))
@@ -133,7 +129,6 @@ function questionAnswer(args) {
     if (has(args, FIELD.approve) || has(args, FIELD.feedback)) invalid(RULE_TEXT.exclusive(FIELD.answers, [FIELD.approve, FIELD.feedback]))
   }
   if (has(args, 'feedback')) chars(args.feedback, PAYLOAD_LIMITS.feedbackChars)
-  if (has(args, 'note')) chars(args.note, PAYLOAD_LIMITS.noteChars)
 }
 
 /** attachment_put's lower bounds: one byte, one chunk. */

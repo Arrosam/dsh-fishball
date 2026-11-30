@@ -19,7 +19,8 @@
  *   hold → kept in flight until coreSessionOpsRelease, then ok.
  *   An accepted stop makes the listed session idle; an accepted release removes it from the listing
  *   (it is no longer managed), as the connector's own operations do;
- * - ui.targets.list()/onChange, ui.asks.list()/onChange, ui.managerSessionId(), page.register.
+ * - ui.targets.list()/onChange, ui.managerSessionId(), page.register; no ui.asks, as the real core since the
+ *   user's 2026-11-30 decision, unless a case offers one (coreCards with `offered: true`).
  * Its state is one global object ext.mjs reads and sets.
  */
 import { importRuntime } from 'fishball-test-helpers/runtime'
@@ -31,7 +32,7 @@ export const state = (globalThis[FAKE_CORE.stateKey] ??= {
   manager: process.env[FAKE_CORE.managerEnv] || undefined,
   setups: [], applied: new WeakMap(), notices: [], keys: new Set(), turnBudget: 0,
   observers: new Set(), intercepts: [], dispatched: [], currentWork: true, bridgeCalls: [],
-  targets: [], sessions: {}, sessionOps: {}, heldOps: [], targetListeners: new Set(), cards: [], cardListeners: new Set(), topics: new Map(),
+  targets: [], sessions: {}, sessionOps: {}, heldOps: [], targetListeners: new Set(), cards: [], asksOffered: false, cardListeners: new Set(), topics: new Map(),
 })
 export const name = FAKE_CORE.row
 
@@ -140,6 +141,7 @@ export function apply(ctx) {
       },
     })
   }
+  const asksFace = Object.freeze({ list: () => state.cards, onChange(fn) { state.cardListeners.add(fn); return () => state.cardListeners.delete(fn) } })
   ctx.provide(FAKE_CORE.service, Object.freeze({
     apiVersion: FAKE_CORE.apiVersion,
     manager, events, bridge,
@@ -149,7 +151,9 @@ export function apply(ctx) {
     ui: Object.freeze({
       managerSessionId: () => state.manager,
       targets: Object.freeze({ list: targetsSnapshot, onChange(fn) { state.targetListeners.add(fn); return () => state.targetListeners.delete(fn) } }),
-      asks: Object.freeze({ list: () => state.cards, onChange(fn) { state.cardListeners.add(fn); return () => state.cardListeners.delete(fn) } }),
+      // R6 (the user, 2026-11-30): the real core has no ui.asks any more. A case may still offer one (an older core
+      // with an open card, `coreCards`) to show that delivery does not depend on it.
+      get asks() { return state.asksOffered ? asksFace : undefined },
     }),
   }))
 }

@@ -63,8 +63,8 @@ window.__ModuleLoader__.load({
      * MULTI-0 `SEAM_TARGETS.http` (restated: a chunk imports no module): how core's target and
      * answer routes answer. A press reads `{status, body}` (`kit.press`) and shows `refusalText`:
      * 200 is success unless the body says `ok: false`; 400 a malformed request or refused URL;
-     * 404 an unknown target or ask handle; 409 any other refusal (a voided or closed card's
-     * `expired` included); 503 core absent (`TARGETS_UNAVAILABLE`); anything else, or no answer, a
+     * 404 an unknown target or question card; 409 any other refusal (a settled or withdrawn
+     * question's `expired` included); 503 core absent (`TARGETS_UNAVAILABLE`); anything else, or no answer, a
      * failed request. The code itself is never shown raw in the sentence, only after it.
      */
     const HTTP = Object.freeze({ ok: 200, badRequest: 400, notFound: 404, conflict: 409, unavailable: 503 })
@@ -74,7 +74,7 @@ window.__ModuleLoader__.load({
      * (review P2-5), so it is read as a refusal here, with its configuration code after the sentence.
      */
     const NEEDS_CONFIGURATION = 'needs-configuration'
-    /** K1's `expired`: the request was settled or withdrawn elsewhere (a voided card answers it too). */
+    /** K1's `expired`: the request was settled or withdrawn elsewhere. */
     const EXPIRED = 'expired'
     const refusalWords = Object.freeze({
       en: {
@@ -459,4 +459,4 @@ window.__ModuleLoader__.load({
     return { name: UI.name, apply }
   },
 })
-/* Side-chunk stamp (DSH revisions client.*.js by client.js alone; scripts/client-stamps.mjs): 41bf85c261cec0a7 */
+/* Side-chunk stamp (DSH revisions client.*.js by client.js alone; scripts/client-stamps.mjs): 04f3d0d4c2b5e877 */

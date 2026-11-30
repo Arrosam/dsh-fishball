@@ -10,3 +10,9 @@ export const TOOL = Object.freeze({
   update: 'schedule_update',
   delete: 'schedule_delete',
 })
+
+/**
+ * The source kind of a delivered reminder message (reminders.js DELIVERY.source; the chat shows
+ * `schedule` as "Reminder"). Here, with no import, so manager/pending-requests.js reads it too.
+ */
+export const REMINDER_SOURCE = 'schedule'

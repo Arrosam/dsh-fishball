@@ -63,10 +63,10 @@ Entry: [`../model-dialog.test.mjs`](<../model-dialog.test.mjs>). Ported from `te
 | TGT-SB-DT-03 pairing answer | DT | A refused pairing choice → role=alert `[data-fishball-pairing-failed]` with the code |
 | TGT-SB-ST-06 stale / closed; Reconnect | ST | The stream notice, every action disabled, the pairing warning still readable, Reconnect only when closed; one Reconnect reopens one page connection |
 | TGT-DOCK-EP-01 no strip / no pairing card | EP (requirement D) | No dock entry `fishball-strip`; no `[data-fishball-pairing]`, no pairing stream |
-| TGT-ASK-EP-01 source × en/zh; null | EP | `data-fishball-ask` = handle; "DSH:" prefix and the name as text: a markup-looking name is literal in `[data-fishball-ask-source]` and no element is made from it (the redesign's own `<b>` title and option labels are allowed, the user, 2026-11-29); null → "Name unavailable" |
-| TGT-ASK-EP-02 / -EP-03 | EP | POST `/api/fishball/asks/answer` with exactly `{handle, choice, text}`; equal approvalIds → each card its own handle |
-| TGT-ASK-ST-01 voided × en/zh | ST | A voided (finished) card is not drawn in the composer dock (f24f814a) |
-| TGT-ASK-DT-01 answer × status | DT | 404, 409 `expired`, network → one role=alert in the card with the code |
+| TGT-ASK-EP-01 no source × en/zh | EP | (re-baselined, R5 2026-11-30) a target permission card (with a markup-looking source name) draws no card and no `[data-fishball-ask-source]` "DSH:" line; an own question card beside it is drawn without one |
+| TGT-ASK-EP-02 / -EP-03 | EP | (re-baselined, R5) a permission card offers no Allow once / Reject and nothing is POSTed; two with equal approvalIds → neither drawn |
+| TGT-ASK-ST-01 open / voided | ST | (re-baselined, R5) a target permission card is not drawn in either state |
+| TGT-ASK-DT-01 | — | withdrawn (R5): an own card's refusals are ASK-BATCH-ST-05 / ASK-WITHDRAW-UI-02 |
 | SES-VIEW-BVA-01 0 / 1 / 3 | BVA | `sessions` = core's `runningSessions` `[{sessionId, title}]`, in order |
 | SES-VIEW-EP-01 null / absent / not an array | EP | `sessions` [] |
 | SES-VIEW-EP-02 connecting / failed / not-set / unknown | EP | `sessions` [] even with a list |

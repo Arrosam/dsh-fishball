@@ -363,16 +363,6 @@ export async function openRouting(ctx, storageDomain, { mailbox, pairs, tokens, 
     holds: (offerId, principalKey) => principalKey !== undefined && heldBy(offerId, principalKey),
 
     /**
-     * A principal's `escalate` (C-WIRE-2): the offer is shown to the user too and settles nothing
-     * yet (K1); its later `settle` (the user's answer or the principal's) or `withdraw` still goes
-     * to the same pair, and the principal still holds it (offers.js).
-     * On the managed chain, as `settle` is, so it never lands between a release and its retirements.
-     * @param options.principalKey - the escalating principal: the offer must still be its (review F02)
-     * @returns whether the offer was live, held by `principalKey`, and not escalated yet
-     */
-    escalate: (offerId, { principalKey } = {}) => managed.withState(async () => heldBy(offerId, principalKey) && ledger.escalate(offerId)),
-
-    /**
      * The session's call ended before an answer: the offer is retired `withdrawn` from its pair.
      * Runs on the managed chain, as the offer's own commit does: a withdraw that arrives while its
      * offer is still queued there runs after it, and so finds it.

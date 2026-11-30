@@ -68,8 +68,9 @@ export const FAKE_HOST = Object.freeze({ first: '127.0.0.1', other: 'localhost' 
 export const MULTI = Object.freeze({
   apiVersion: 2,
   /** `ui` members since MULTI-0 (ui.d.ts): the scalar link / connect / pairing are withdrawn. */
-  uiMembers: Object.freeze(['managerSessionId', 'targets', 'asks']),
-  withdrawnUiMembers: Object.freeze(['link', 'connect', 'pairing', 'guards']),
+  uiMembers: Object.freeze(['managerSessionId', 'targets']),
+  /** NO-DIRECT-TO-USER part 2 (the user, 2026-11-30): `asks` (the permission cards) is withdrawn too. */
+  withdrawnUiMembers: Object.freeze(['link', 'connect', 'pairing', 'guards', 'asks']),
   targetsMembers: Object.freeze(['list', 'onChange', 'add', 'remove', 'setUrl', 'begin', 'cancel', 'retry', 'choose']),
   statusMembers: Object.freeze(['fishball', 'set', 'targets', 'brand']),
   withdrawnStatusMembers: Object.freeze(['link', 'connect', 'line', 'control', 'contributedTools', 'guards']),
@@ -101,6 +102,15 @@ export const MULTI = Object.freeze({
   /** `connect.clientMetadataUrl` → its settings path. */
   pathDot: '.',
   askAnswerRoute: '/api/fishball/asks/answer',
+  askEventsRoute: '/api/fishball/asks/events',
+  framePrefix: 'data: ',
+  frameEnd: '\n\n',
+  /**
+   * NO-DIRECT-TO-USER part 2 (the user, 2026-11-30): the removed permission card's key kind, written here
+   * because TARGETS.key.kind no longer has it, and embed-UI's notify (no notice for a permission).
+   */
+  removedApprovalKind: 'approval',
+  notify: 'embed-ui.notify',
   bridgePlugin: 'fbtest-multi-x12',
   /** The arguments of a case's own sessions_list call (core's running-sessions read uses limit 100). */
   callArgs: Object.freeze({ limit: 1 }),

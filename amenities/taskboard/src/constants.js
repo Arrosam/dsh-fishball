@@ -235,7 +235,7 @@ export const ROUTE = Object.freeze({
 export const HOST = Object.freeze({
   /** Fishball core: looked up, never injected (R-FB-06); its page stream member and topic. */
   service: 'fishballInstance', apiVersion: 2, serviceEvent: 'internal/service', appReady: 'appReady',
-  pageMember: 'page', pageTopic: NAMESPACE, openCard: 'open',
+  pageMember: 'page', pageTopic: NAMESPACE,
   llm: 'llm', sessionQuery: 'sessionQuery', profileContext: 'profileContext',
   sessionEvent: 'session/event', agentStatus: 'agent/status',
   turnEnd: 'turn/end', userMessage: 'user/message', compactionEnd: 'compaction/end',

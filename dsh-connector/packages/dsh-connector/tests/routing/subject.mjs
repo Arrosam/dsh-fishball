@@ -54,11 +54,7 @@
  *                                 (routing/index.js JSDoc; on the managed chain, merge review fix 1)
  *     withdraw(offerId) → Promise<boolean>
  *                                 the session's call ended: the offer is retired `withdrawn`
- *     escalate(offerId) → Promise<boolean>
- *                                 C-WIRE-2: the offer goes to the user's stock prompt; it leaves
- *                                 the live offers, the user's later answer (settle) settles it to
- *                                 the same pair; if its session leaves management first it is
- *                                 dropped with no retirement
+ *     (no escalate: removed by the NO-DIRECT-TO-USER amendment, part 2, 2026-11-30; ROUTE-ST-05)
  *     onLeft(fn(offers)) → dispose
  *                                 C-WIRE-2: fires once after each end of management (release,
  *                                 Take back, revocation) that retired at least one offer, with

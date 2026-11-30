@@ -7,7 +7,8 @@
  *   manages → the user's stock prompt, unchanged DSH ("An unmanaged session's tools go to the user
  *   as normal DSH", the user, 2026-11-17);
  * - a standing grant covers the call → `allowed-once`, no offer (grants.js);
- * - when enabled, incomplete arguments → rejected by the connector before any offer or event;
+ * - incomplete arguments → always rejected by the connector before any offer or event, the session
+ *   told to split the work into shorter calls (the user, 2026-11-30, final; no switch any more);
  * - a delegate claims the session (delegates/, `dshConnectorSessions`) and answers allow or reject
  *   → that one call is decided, no offer; the manager gets `settlement {by: delegate}`. A pass, or
  *   any failure of the delegate, goes on to the next step, whose offer carries `delegate {name,
@@ -21,17 +22,16 @@
  * - allow (low or high risk, a reason, complete arguments) / grant (the same, low risk only, with a
  *   spec that fits the call) → the call runs; `settlement {allowed, principal, risk, reason}`. A
  *   high-risk allow is the manager's call to make (the user, 2026-11-21: "a manager must be able to
- *   approve high-risk requests too"), unless the owner switched it off (`requests.allowHighRisk`);
- *   each one is logged with its reason (`auditHighRisk`);
+ *   approve high-risk requests too"; the connector's owner switch for it was removed on 2026-11-30,
+ *   "it doesn't block anything"; a managing agent applies its own policy, Fishball's asks the user
+ *   first by default); each one is logged with its reason (`auditHighRisk`);
  * - reject (a reason) → the call is rejected and the session's agent reads the reason (the one
  *   post-execute rewrite, wording.js); `settlement {rejected, principal, risk?, reason}`;
- * - escalate → the offer settles nothing yet (K1 SETTLEMENT_OUTCOME: escalate settles nothing):
- *   routing marks it escalated and the stock prompt shows. The first answer wins: the user's click
- *   there (`settlement {by: user}` to the same pair), or the manager's own later `approval_answer`,
- *   which closes the prompt (the user, 2026-11-21: "Fishball can always answer while the request is
- *   open"; "Yes, Fishball can answer it too");
  * - ask → `invalid-decision`: there is no `ask_agent` to carry the question back (the user's answer,
  *   2026-11-17: "Refuse it").
+ * There is no way to hand a managed request to the user (the user, 2026-11-30, final: a managed
+ * session's permission requests go only to its manager, and only the manager asks the user): the
+ * manager decides, and an unanswered offer simply stays open.
  * A refused answer leaves the offer live and answerable. The call's own abort (Stop, the turn
  * ended) withdraws the offer (`retirement {withdrawn}`). The session leaving management (release,
  * Take back, revocation) retires the offer with its own reason (routing) and hands the call to the
@@ -40,15 +40,15 @@
  * restart (V2 contract §5.1, design §10). Closing the connector (unload, remount) hands every
  * waiting call to the user's stock prompt, as V2's broker did on unload (`close`).
  */
-import { ANSWER_DECISIONS, APPROVAL_DECISION, ARGUMENTS_STATUS, APPROVAL_KIND, EVENT_TYPE, NOTICE, OFFER_ID, REFUSAL, RISK, SETTLED_BY, SETTLEMENT_OUTCOME, formatOfferId } from '../../mcp-schema/index.js'
+import { ANSWER_DECISIONS, APPROVAL_DECISION, ARGUMENTS_STATUS, APPROVAL_KIND, EVENT_TYPE, OFFER_ID, REFUSAL, RISK, SETTLED_BY, SETTLEMENT_OUTCOME, formatOfferId } from '../../mcp-schema/index.js'
 import { redact } from 'dsh-connector-shared/redact'
-import { RefusalError, diagnosticOf } from '../errors.js'
+import { diagnosticOf } from '../errors.js'
 import { rootSessionOf } from '../session-info.js'
 import { argumentsOf } from './call-log.js'
 import { checkGrant } from './grants.js'
 import { VERDICT } from '../delegates/index.js'
 import { APPROVAL, LOG, REQUEST_ID, SUMMARY } from './constants.js'
-import { mintId, refused, settleOrWithdraw, trimmed } from './support.js'
+import { mintId, refused, trimmed } from './support.js'
 
 /** The settlement each final decision commits, and the call's DSH outcome. */
 const FINAL = Object.freeze({
@@ -56,8 +56,6 @@ const FINAL = Object.freeze({
   [APPROVAL_DECISION.grant]: Object.freeze({ outcome: SETTLEMENT_OUTCOME.allowed, call: APPROVAL.outcome.allowedOnce }),
   [APPROVAL_DECISION.reject]: Object.freeze({ outcome: SETTLEMENT_OUTCOME.rejected, call: APPROVAL.outcome.rejected }),
 })
-/** The user's DSH outcome on the stock prompt as a settlement (only a real answer has one). */
-const USER_OUTCOME = Object.freeze({ [APPROVAL.outcome.allowedOnce]: SETTLEMENT_OUTCOME.allowed, [APPROVAL.outcome.rejected]: SETTLEMENT_OUTCOME.rejected })
 
 const argumentsIncomplete = (status) => status !== ARGUMENTS_STATUS.complete
 
@@ -66,21 +64,23 @@ const argumentsIncomplete = (status) => status !== ARGUMENTS_STATUS.complete
  * and `prompt_answer` (allow, reject), so the two paths cannot drift (review F08):
  * - reject: a non-empty reason only; `risk` is not asked for;
  * - allow and grant: a risk (`risk-required`), a non-empty reason (`reason-required`: for a
- *   high-risk allow it is the record of why), complete arguments;
- * - high risk (HIGH-RISK-APPROVAL, the user, 2026-11-21): an allow is accepted while the owner's
- *   `requests.allowHighRisk` is on (else `allow-needs-low-risk`, the earlier strict rule). A grant
- *   never is (`grant-needs-low-risk`): it covers later calls nobody has seen, and a prefix grant
- *   even a longer command (grants.js), so a high-risk call is allowed one call at a time, each
- *   with its own reason.
- * @param highRiskAllowed - the owner's `requests.allowHighRisk` now
+ *   high-risk allow it is the record of why), complete arguments (`arguments-incomplete`). A
+ *   managed offer always has them (`route` rejects an incomplete call before offering it), but a
+ *   stock prompt shown while its session was unmanaged keeps showing after a Hand over, and its
+ *   new manager may answer it with `prompt_answer`;
+ * - high risk (HIGH-RISK-APPROVAL, the user, 2026-11-21): an allow is accepted, always: the
+ *   connector's owner switch was removed on 2026-11-30 ("it doesn't block anything"), and any further
+ *   policy is the managing agent's own (Fishball asks the user first by default). A grant never is
+ *   (`grant-needs-low-risk`): it covers later calls nobody has seen, and a prefix grant even a
+ *   longer command (grants.js), so a high-risk call is allowed one call at a time, each with its
+ *   own reason.
  * @returns the broken rule's code, or undefined.
  */
-export function decisionRuleBroken(decision, risk, reason, argumentsStatus, highRiskAllowed) {
+export function decisionRuleBroken(decision, risk, reason, argumentsStatus) {
   if (decision !== APPROVAL_DECISION.reject && risk === undefined) return REFUSAL.riskRequired
   if (trimmed(reason).length === 0) return REFUSAL.reasonRequired
   if (decision === APPROVAL_DECISION.reject) return undefined
   if (risk !== RISK.low && decision === APPROVAL_DECISION.grant) return REFUSAL.grantNeedsLowRisk
-  if (risk !== RISK.low && !highRiskAllowed) return REFUSAL.allowNeedsLowRisk
   if (argumentsIncomplete(argumentsStatus)) return REFUSAL.argumentsIncomplete
   return undefined
 }
@@ -98,7 +98,7 @@ export function auditHighRisk(logger, { sessionId, toolName, requestId, principa
 
 /**
  * @param ctx - the row's context (`on`, `sessions` through rootSessionOf)
- * @param deps.routing - `offer`, `settle`, `escalate`, `withdraw`, `holds`, `report`
+ * @param deps.routing - `offer`, `settle`, `withdraw`, `report`
  * @param deps.managerOf - K1c `ManagedState.managerOf`
  * @param deps.grants - grants.js
  * @param deps.delegates - delegates/index.js (`decide`)
@@ -106,11 +106,10 @@ export function auditHighRisk(logger, { sessionId, toolName, requestId, principa
  * @param deps.wording - wording.js
  * @param deps.titleOf - `(sessionId) => Promise<string>`: the descriptor's `title`
  * @param deps.readLimits - the connector's live limits (`argumentExcerptBytes`)
- * @param deps.readSettings - the connector's live request settings
  * @param {() => number} deps.now - epoch ms
  * @param deps.logger - `{info, warn}`
  */
-export function createPermissions(ctx, { routing, managerOf, grants, delegates, gate, wording, titleOf, readLimits, readSettings, now, logger }) {
+export function createPermissions(ctx, { routing, managerOf, grants, delegates, gate, wording, titleOf, readLimits, now, logger }) {
   const warn = (line) => (error) => logger.warn(LOG.format, line, diagnosticOf(error))
   /** approvalId → the live request: its call and how to end it. Memory only (module comment). */
   const live = new Map()
@@ -125,7 +124,6 @@ export function createPermissions(ctx, { routing, managerOf, grants, delegates, 
     choices: [...ANSWER_DECISIONS], title, at: request.at, toolName: request.toolName, callId: request.callId ?? null,
     reason: request.reason, quotes: [], arguments: request.args.text, argumentsStatus: request.args.status,
     ...(request.delegated === undefined ? {} : { delegate: request.delegated }),
-    ...(request.autoEscalatePermissions ? { autoEscalatePermissions: true } : {}),
   })
 
   /**
@@ -179,9 +177,9 @@ export function createPermissions(ctx, { routing, managerOf, grants, delegates, 
     const sessionId = rootSessionOf(ctx, req.agent.id)
     const args = argumentsOf(req.agent.session, req.callId, req.toolName, readLimits().argumentExcerptBytes)
     const call = { sessionId, toolName: req.toolName, callId: req.callId, args }
-    if (managerOf(sessionId) === undefined) return gate.show(via, { ...call, escalated: false })
+    if (managerOf(sessionId) === undefined) return gate.show(via, call)
     if (grants.cover(sessionId, req.toolName, args.value) !== undefined) return APPROVAL.outcome.allowedOnce
-    if (argumentsIncomplete(args.status) && readSettings().autoRejectIncompleteArguments) {
+    if (argumentsIncomplete(args.status)) {
       if (req.signal?.aborted) return APPROVAL.outcome.cancelled
       // Decide before delegating or publishing an offer, so neither a manager nor the user races it.
       wording.rejectIncomplete(req.agent, call)
@@ -191,12 +189,9 @@ export function createPermissions(ctx, { routing, managerOf, grants, delegates, 
     const id = mintId(REQUEST_ID.permission)
     let resolve
     const answered = new Promise((settle) => { resolve = settle })
-    // escalated: its manager escalated it and the stock prompt shows; principalAnswered: the
-    // manager's own answer closed that prompt (answerEscalated).
-    const request = { ...call, id, offerId: formatOfferId(id, OFFER_ID.firstRevision), at: now(), reason: typeof req.reason === 'string' ? req.reason : '', resolve, escalated: false, principalAnswered: false }
+    const request = { ...call, id, offerId: formatOfferId(id, OFFER_ID.firstRevision), at: now(), reason: typeof req.reason === 'string' ? req.reason : '', resolve }
     const delegated = await delegate(request, req.signal)
     if (delegated !== undefined) return delegated
-    request.autoEscalatePermissions = readSettings().autoEscalatePermissions
     live.set(id, request)
     const onAbort = () => {
       if (end(id, { cancelled: true })) void routing.withdraw(request.offerId).catch(warn(LOG.withdrawFailed))
@@ -219,19 +214,9 @@ export function createPermissions(ctx, { routing, managerOf, grants, delegates, 
     req.signal?.removeEventListener('abort', onAbort)
     if (result.cancelled) return APPROVAL.outcome.cancelled
     if (result.call !== undefined) return result.call
-    // Escalated, released or revoked: the user's stock prompt answers the call. An escalated request
-    // stays live meanwhile, so its manager can still answer it (`answerEscalated`).
-    const outcome = await gate.show(via, { ...call, escalated: result.escalated === true, approvalId: id })
-    live.delete(id)
-    // The manager's answer closed the prompt: its own settlement is the request's.
-    if (result.escalated && !request.principalAnswered) {
-      // The user's click settles the escalated offer for its pair; a cancelled prompt withdraws it.
-      const settled = USER_OUTCOME[outcome] === undefined
-        ? routing.withdraw(request.offerId)
-        : settleOrWithdraw(routing, request.offerId, { approvalId: id, outcome: USER_OUTCOME[outcome], by: SETTLED_BY.user }, warn(LOG.withdrawFailed))
-      void settled.catch(warn(LOG.settleFailed))
-    }
-    return outcome
+    // Released, revoked, a failed offer or the connector closing (`toUser`): the session is no
+    // longer managed, so the user's stock prompt answers the call. Its offer already left the ledger.
+    return gate.show(via, call)
   }
 
   /**
@@ -255,29 +240,6 @@ export function createPermissions(ctx, { routing, managerOf, grants, delegates, 
     return true
   }
 
-  /**
-   * The manager's answer to an escalated request, whose call waits on the user's stock prompt: the
-   * prompt is closed with the decision first (the first answer wins there, so a click a moment ago
-   * makes this `false`), then the settlement is committed. The holder is checked in the same step
-   * as the prompt's answer (review F02). The call already has its outcome, so a settlement that
-   * cannot be stored is logged and the offer withdrawn (`settleOrWithdraw`), as for a question.
-   * `route` reads `principalAnswered` only after the prompt's promise resolves, a microtask later.
-   * @returns whether this answer decided the call
-   * @throws RefusalError(operation-failed) when the prompt is not showing (yet: the escalate's own
-   *   step has not reached `gate.show`), so the request is still live and a retry can decide it
-   */
-  async function answerEscalated(request, decision, risk, reason, principalKey) {
-    if (!routing.holds(request.offerId, principalKey)) return false
-    const prompt = gate.list().find((entry) => entry.approvalId === request.id)
-    if (prompt === undefined) throw new RefusalError(REFUSAL.operationFailed)
-    if (!prompt.answer(FINAL[decision].call)) return false
-    request.principalAnswered = true
-    // Marked before the call's result exists: DSH runs the tool only after the prompt resolves.
-    if (decision === APPROVAL_DECISION.reject) wording.reject(request.sessionId, request.callId, request.toolName, reason)
-    await settleOrWithdraw(routing, request.offerId, principalSettlement(request, decision, risk, reason), warn(LOG.withdrawFailed)).catch(warn(LOG.settleFailed))
-    return true
-  }
-
   const dispose = ctx.on(APPROVAL.waterfall, function (req, next) { return route(this, req, next) }, { prepend: true })
 
   return Object.freeze({
@@ -292,19 +254,7 @@ export function createPermissions(ctx, { routing, managerOf, grants, delegates, 
       if (request === undefined) return refused(REFUSAL.expired)
       const { decision, risk, reason } = answer
       if (decision === APPROVAL_DECISION.ask) return refused(REFUSAL.invalidDecision)
-      if (decision === APPROVAL_DECISION.escalate) {
-        // Escalate settles nothing (K1); the user's answer on the stock prompt does.
-        if (!(await routing.escalate(request.offerId, { principalKey }))) return refused(REFUSAL.expired)
-        // Resolved, not ended: the request stays live while the prompt shows (route).
-        request.escalated = true
-        request.resolve({ escalated: true })
-        if (request.autoEscalatePermissions) {
-          // The stock prompt remains the arbiter. A failed handoff notice never undoes escalation.
-          await routing.notice(request.sessionId, request.offerId, NOTICE.codes.permissionEscalated, trimmed(reason)).catch(warn(LOG.handoffFailed))
-        }
-        return Object.freeze({ ok: true })
-      }
-      const broken = decisionRuleBroken(decision, risk, reason, request.args.status, readSettings().allowHighRisk)
+      const broken = decisionRuleBroken(decision, risk, reason, request.args.status)
       if (broken !== undefined) return refused(broken)
       let grant
       if (decision === APPROVAL_DECISION.grant) {
@@ -321,10 +271,9 @@ export function createPermissions(ctx, { routing, managerOf, grants, delegates, 
       const discard = () => (grant === undefined ? undefined : grants.discard(grant.grantId))
       let committed
       try {
-        committed = await (request.escalated ? answerEscalated : settle)(request, decision, risk, trimmed(reason), principalKey)
+        committed = await settle(request, decision, risk, trimmed(reason), principalKey)
       } catch (error) {
         await discard()
-        if (error instanceof RefusalError) return refused(error.code)
         throw error
       }
       if (!committed) {

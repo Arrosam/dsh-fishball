@@ -466,10 +466,6 @@ export function registerK3aCases() {
       assert.deepEqual([first?.name, first?.type.trim(), first?.optional], [UI.targetIdParam.name, UI.targetIdParam.type, false])
     })
   }
-  caseTest('K3a-UI', UI.answer.group, `ui.${UI.answer.group}.${UI.answer.method}'s first parameter is ${UI.answer.first}: ${UI.answer.firstType} (the card's opaque handle, MULTI-0)`, () => {
-    const [first] = member(membersOf(core(), member(ui(), UI.answer.group, { method: false }).type), UI.answer.method).params
-    assert.deepEqual([first?.name, first?.type.trim()], [UI.answer.first, UI.answer.firstType])
-  })
   caseTest('K3a-UI', 'no secret', 'no member, parameter or field reachable from fishballInstance.ui is named like a token or secret', () => {
     assert.deepEqual(secretHits(reachableNames(core(), TYPES.fishballUi)).map((n) => n.where), [])
   })

@@ -25,8 +25,7 @@ import { pageModule } from './subject.mjs'
 
 const T = { timeout: WAIT.testMs }
 const ID = POLISH.id
-const APPROVAL_SWITCHES = Object.freeze([POLISH.highRisk.path, POLISH.autoHandoffPath, POLISH.autoRejectPath])
-const SWITCH_SETTINGS = APPROVAL_SWITCHES.map((path) => path.join('.'))
+// NO-DIRECT-TO-USER part 2 and H1 / H2 (2026-11-30): no permission switch is left on the page.
 const row = (sdk, id, part, title, fn) => test(caseName(sdk, id, part, title), T, fn)
 
 /** The rendered nodes below `nodes` (each element once). */
@@ -84,33 +83,37 @@ export const stateWith = (entries, approval = { status: 'ok', port: POLISH.appro
 /** A state route row of entry `item` (C-WIRE state shape). */
 export const entryRow = (item, over) => ({ key: item.key, label: item.label, enabled: item.enabled, paired: false, id: null, name: null, connected: false, lastSeenAt: null, ...over })
 
-/** The high-risk switch (HIGH-RISK-APPROVAL): the Switch inside the requests.allowHighRisk row. */
-const highRiskSetting = POLISH.highRisk.path.join('.')
-const switchIn = (view, setting) => findAll([view.one(POLISH.attr.setting, setting)], (n) => isPrimitive(n, POLISH.switch))[0]
-
 export function registerPolishSettingsCases(sdk) {
-  // ---------------------------------------------------------------- HIGH-RISK-APPROVAL: the owner's switch
-  const [group, field] = POLISH.highRisk.path
-  for (const [label, settings, shown] of [['unset (the default)', undefined, true], ['saved off', false, false], ['saved on', true, true]]) {
-    row(sdk, POLISH.highRisk.id, `EP (${label})`, `the switch shows ${shown ? 'on' : 'off'}`, async (t) => {
-      const { view } = await openPolished(t, sdk, settings === undefined ? {} : { settings: { [group]: { [field]: settings } } })
-      assert.equal(switchIn(view, highRiskSetting).props.checked, shown)
+  // ---------------------------------------------------------------- NO-DIRECT-TO-USER part 2, H1, H2: no request switch
+  const ND = POLISH.noDirect
+  const removedSettings = ND.removedPaths.map((path) => path.join('.'))
+  for (const lang of POLISH.langs) {
+    row(sdk, ND.id, `EP removed switches (${lang})`, `no row for ${removedSettings.join(', ')}, no Switch on the page, and none of their words`, async (t) => {
+      const { view } = await openPolished(t, sdk, { lang })
+      for (const name of removedSettings) assert.deepEqual(view.find(POLISH.attr.setting, name), [], name)
+      assert.deepEqual(findAll(view.tree(), (n) => isPrimitive(n, POLISH.switch)), [], 'a Switch is drawn')
+      // The hints are the rows' siblings, not inside their <label>, so the page's whole text is read.
+      const page = view.text()
+      for (const word of ND.removedWords[lang]) assert.equal(page.includes(word), false, word)
     })
   }
-  row(sdk, POLISH.highRisk.id, 'ST (on → off → on)', 'each toggle saves exactly set requests.allowHighRisk to the new value, at the live revision; the switch follows', async (t) => {
-    const { page, view } = await openPolished(t, sdk)
-    for (const next of [false, true]) {
-      const revision = page.revision()
-      switchIn(view, highRiskSetting).props.onChange(next)
-      assert.ok(await page.until(() => page.value()[group]?.[field] === next), 'the switch value was not saved')
-      assert.equal(switchIn(view, highRiskSetting).props.checked, next)
-      assert.deepEqual(page.mutations.at(-1), { ops: [{ op: CLIENT.setOp, path: POLISH.highRisk.path, value: next }], expected: revision, liveRevision: revision })
-    }
-  })
+  for (const stored of [true, false]) {
+    row(sdk, ND.id, `ST stored removed settings (${stored})`, `a stored ${removedSettings.join(', ')} all ${stored} open the page with no row for any of them; editing a limit saves only that limit`, async (t) => {
+      const requests = Object.fromEntries(ND.removedPaths.map(([, field]) => [field, stored]))
+      const { page, view } = await openPolished(t, sdk, { settings: { [ND.removedPaths[0][0]]: requests } })
+      for (const name of removedSettings) assert.deepEqual(view.find(POLISH.attr.setting, name), [], name)
+      assert.deepEqual(findAll(view.tree(), (n) => isPrimitive(n, POLISH.switch)), [], 'a Switch is drawn')
+      const field = 'maxQueuedInputs'
+      const label = view.one(POLISH.attr.setting, field)
+      input(findAll([label], (n) => isPrimitive(n, POLISH.input))[0], '7')
+      await page.settle()
+      for (const op of page.mutations.flatMap((m) => m.ops)) assert.equal(String(op.path?.[0]) === ND.removedPaths[0][0], false, 'a removed setting was written: ' + JSON.stringify(op))
+    })
+  }
 
   // ---------------------------------------------------------------- sections (EP over the language)
   for (const lang of POLISH.langs) {
-    row(sdk, ID.sections, lang, `three h3 sections in order: ${POLISH.headings[lang].join(', ')}; tokens in the first, the port, DSH name and all three permission switches in the second, the limits in the third`, async (t) => {
+    row(sdk, ID.sections, lang, `three h3 sections in order: ${POLISH.headings[lang].join(', ')}; tokens in the first, the port and DSH name (no permission switch) in the second, the limits in the third`, async (t) => {
       const { view } = await openPolished(t, sdk, { labels: [FIXTURE.labelA], lang })
       const tree = view.tree()
       assert.deepEqual(headingsOf(tree).map(text), [...POLISH.headings[lang]])
@@ -118,7 +121,7 @@ export function registerPolishSettingsCases(sdk) {
       assert.ok(tokens && approval && limits, 'a heading outside a section')
       for (const node of [view.one(CLIENT.attr.newLabel), view.one(CLIENT.attr.newToken), ...rowsOf(view)]) assert.equal(sectionOf(tree, node), tokens, 'a token part outside the Tokens section')
       const settings = findAll(tree, (n) => n.props[POLISH.attr.setting] !== undefined)
-      assert.deepEqual(settings.filter((n) => sectionOf(tree, n) === approval).map((n) => n.props[POLISH.attr.setting]), ['approval.port', 'approval.dshName', ...SWITCH_SETTINGS])
+      assert.deepEqual(settings.filter((n) => sectionOf(tree, n) === approval).map((n) => n.props[POLISH.attr.setting]), ['approval.port', 'approval.dshName'])
       assert.equal(settings.filter((n) => sectionOf(tree, n) === limits).length, 5, 'limit rows')
       assert.ok(limits.props['data-dsh-connector-limits'] !== undefined, 'the limits hook is not on the Safety limits section')
     })
@@ -245,29 +248,12 @@ export function registerPolishSettingsCases(sdk) {
     for (const setting of findAll(view.tree(), (n) => n.props[POLISH.attr.setting] !== undefined)) {
       assert.equal(setting.tag, 'label', 'a setting row is not a <label>')
       const name = setting.props[POLISH.attr.setting]
-      const primitive = SWITCH_SETTINGS.includes(name) ? POLISH.switch : POLISH.input
+      const primitive = POLISH.input
       assert.equal(findAll([setting], (n) => isPrimitive(n, primitive)).length, 1, name + ': ' + primitive)
     }
     assert.match(view.one(CLIENT.attr.newToken).props.icon?.type?.displayName ?? '', POLISH.icon.plus)
   })
-  for (const path of APPROVAL_SWITCHES) {
-    const name = path.join('.')
-    row(sdk, ID.primitives, name, 'the switch defaults on; its opt-out saves only its own setting and reopening leaves the other switches on', async (t) => {
-      // Exercise the Plugins page's own ConfigFormController, without an owner form prop.
-      const mount = { ownerForm: false }
-      const { page, view } = await openPolished(t, sdk, mount)
-      assert.equal(switchIn(view, name).props.checked, true)
-      const revision = page.revision()
-      switchIn(view, name).props.onChange(false)
-      const [group, field] = path
-      assert.ok(await page.until(() => page.value()[group]?.[field] === false), 'the opt-out was not saved')
-      assert.deepEqual(page.mutations, [{ ops: [{ op: CLIENT.setOp, path, value: false }], expected: revision, liveRevision: revision }])
-      view.close()
-      const reopened = await page.open(CLIENT.view.page, mount)
-      assert.equal(switchIn(reopened, name).props.checked, false)
-      for (const other of SWITCH_SETTINGS.filter((setting) => setting !== name)) assert.equal(switchIn(reopened, other).props.checked, true, other)
-    })
-  }
+  // UIPD-SET-PRIMITIVES per switch withdrawn: no permission switch is left (UIPD-SET-NODIRECT).
   row(sdk, ID.primitives, 'copy', 'Reveal: Copy keeps the word "Copy" and its copy icon; after a copy its icon is a check and the status says "Copied"', async (t) => {
     const { page, view } = await openPolished(t, sdk)
     input(view.one(CLIENT.attr.newLabel), FIXTURE.labelA)

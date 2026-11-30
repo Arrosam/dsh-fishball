@@ -685,6 +685,57 @@ window.__ModuleLoader__.load({
       }
     }
 
+    /**
+     * Connector event messages kept out of the user-visible chat (the user, 2026-11-30: managed
+     * sessions' questions, permission requests and reports reach the user only through Fishball's
+     * own words). The events stay in Fishball's context; only DSH's row for them goes. DSH's chat
+     * Definition `input-message` draws every `user/message` whose source is not the user as a
+     * collapsed context row, or as an expandable "Request" header when it woke the turn
+     * (dsh-client-ui-chat). A message is hidden when its `data.source` carries every field of one
+     * `sources` pattern; this classic module imports nothing of core, so they restate core's values:
+     * - `fishball-event`: core's contracts/constants.js MESSAGE.sourceKind, the event batch
+     *   messages src/events/delivery.js builds;
+     * - `fishball-notice` from `fishball-core-pending-requests`: core's turn-end reminder of
+     *   undecided managed-session requests, sent through manager.notify, whose source is
+     *   `{kind: 'fishball-notice', form: 'plugin', pluginId}` (src/manager/service.js noticeSource).
+     * Nothing else is hidden: the user's own messages, question-card answers, schedule reminders and
+     * other plugins' notices keep DSH's rows.
+     */
+    const HIDDEN_INPUT = Object.freeze({
+      kind: 'fishball-hidden-input', event: 'user/message',
+      sources: Object.freeze([
+        Object.freeze({ kind: 'fishball-event' }),
+        Object.freeze({ kind: 'fishball-notice', pluginId: 'fishball-core-pending-requests' }),
+      ]),
+      // The Definition keeps no data: it exists only to claim the message.
+      state: Object.freeze({}),
+    })
+
+    const isHiddenSource = (source) => HIDDEN_INPUT.sources.some((pattern) => Object.entries(pattern).every(([key, value]) => source?.[key] === value))
+
+    /**
+     * Claims each hidden message on the chat target (`exclusive`, ui-conversation
+     * ConversationMatchResult): DSH's `input-message` then never receives it and the chat fallback
+     * does not run, so no row is drawn. It builds no Node at all, from the start: DSH throws when a
+     * Definition withdraws a Node it once built. On a DSH without `exclusive` support the rows still
+     * show (no failure). The message's turn keeps its process row and its message_user bubbles.
+     * Two Definitions claiming one event on one target make DSH throw: no other plugin may claim
+     * these sources on `chat` (DSH's own user-question-reply claim is a different source kind).
+     */
+    function hiddenInputDefinition() {
+      return {
+        kind: HIDDEN_INPUT.kind,
+        target: MESSAGE.target,
+        match: {
+          [HIDDEN_INPUT.event]: (event) => isHiddenSource(event.data?.source)
+            ? { id: String(event.data.id), role: MESSAGE.role.start, exclusive: true }
+            : null,
+        },
+        start: () => HIDDEN_INPUT.state,
+        buildViewNode: () => null,
+      }
+    }
+
     /** One message Node: Fishball's bubble around DSH's own Markdown, with the chat's labels. */
     function MessageNodeView({ node, t }) {
       const labels = React.useMemo(() => {
@@ -1241,6 +1292,7 @@ window.__ModuleLoader__.load({
         // required inject (cordis starts the page only once DSH's conversation service exists, both
         // SDKs), so the messages can always be drawn when replies are folded.
         own(ctx.uiConversation.events.register(messageDefinition()))
+        own(ctx.uiConversation.events.register(hiddenInputDefinition()))
         own(ctx.slots.inject(MESSAGE.slot, () => ctx.slots.register({ name: MESSAGE.slot, key: MESSAGE.kind, locale: MESSAGE.locale }, MessageNodeView)))
         own(mountReplyFold())
         own(ctx.uiConversation.userText.register(answerEnvelopeRule))

@@ -9,9 +9,9 @@
  */
 import assert from 'node:assert/strict'
 import { APPROVAL_DECISION, DECISION_TEXT, FIXTURE, GRANT_KIND, IX, PAYLOAD_LIMITS, REFUSAL, RELAYED, RISK, SURFACE, TOOL, WORLD } from 'dsh-connector-test-helpers/connector-world/interactions-constants'
-import { row } from 'dsh-connector-test-helpers/connector-world/rows'
+import { row, withdrawn } from 'dsh-connector-test-helpers/connector-world/rows'
 import {
-  A, answer, asked, assertCovered, assertOffered, call, decided, exactGrant, free, handOver, isListed, legacyIncompleteWorld, managed, okCall, prefixGrant,
+  A, answer, asked, assertCovered, assertOffered, call, decided, exactGrant, free, handOver, isListed, managed, okCall, prefixGrant,
   principal, refusedCall, setLimit, sleep, takeBack, tok, world,
 } from 'dsh-connector-test-helpers/connector-world/interactions'
 
@@ -151,15 +151,8 @@ export function registerGrantCases(sdk) {
       await free(w, sid)
     })
   }
-  row(sdk, 'GRT-10', 'DT (allow on truncated arguments)', `a grant on a truncated call → ${REFUSAL.argumentsIncomplete}`, async (t) => {
-    const { w, p, sid } = await start(t, legacyIncompleteWorld(sdk))
-    await setLimit(t, w, RELAYED.setting.argumentExcerptBytes, FIXTURE.shortExcerpt)
-    const base = tok('g10t')
-    const r = await asked(w, p, sid, { tool: SHELL, text: base, extra: { pad: FIXTURE.padUnit.repeat(FIXTURE.wideBytesPad) } })
-    const reply = await answer(p, r, valid(base))
-    assert.deepEqual([reply.ok, reply.code], [false, REFUSAL.argumentsIncomplete])
-    await free(w, sid)
-  })
+  // H2 (the user, 2026-11-30, final): a truncated call is rejected before any offer, so there is nothing to grant.
+  withdrawn(sdk, 'GRT-10', 'DT (allow on truncated arguments)', `a grant on a truncated call → ${REFUSAL.argumentsIncomplete}`, 'H2 (2026-11-30): incomplete arguments are rejected before any offer (auto-reject-incomplete-arguments-cases.mjs)')
   for (const [label, n, ok, field] of [
     [`prefix ${PAYLOAD_LIMITS.grantPrefixChars}`, PAYLOAD_LIMITS.grantPrefixChars, true, 'prefix'],
     [`prefix ${PAYLOAD_LIMITS.grantPrefixChars + 1}`, PAYLOAD_LIMITS.grantPrefixChars + 1, false, 'prefix'],

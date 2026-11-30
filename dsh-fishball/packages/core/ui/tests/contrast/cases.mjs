@@ -4,8 +4,9 @@
  * real headless Chromium on what fishball-ui draws, with DSH's own theme and page styles (page.mjs).
  *
  * Techniques:
- * - Decision table UIFF-ASK-DT-01: card variant (permission, ask) × language × theme → the reason
- *   textarea shows the language's placeholder, painted at least WCAG.text against its own fill;
+ * - Decision table UIFF-ASK-DT-01: card variant (free question, choice question; the permission and ask
+ *   variants went with the permission card, R5 2026-11-30) × language × theme → the answer textarea shows
+ *   the language's placeholder, painted at least WCAG.text against its own fill;
  * - Decision table RESHOOT-ASKBADGE-DT-01: card variant × language × theme, state open → the badge
  *   shows the shared open-request count, text at least WCAG.text against its own fill;
  * - EP UIFF-TOKENS-EP-01: every declaration of Fishball's own sheets that applies to a measured
@@ -56,7 +57,7 @@ export function registerContrastCases() {
   after(stopBrowser)
   // ======================================================== UIFF-ASK-DT-01: the reason placeholder
   for (const variant of VARIANTS) for (const lang of LANGS) for (const theme of THEME.all()) {
-    browserRow('UIFF-ASK-DT-01', `${variant} ${lang} ${theme.id}`, `(${lang}, ${theme.id}) an open ${variant} card's reason textarea shows ${json(PLACEHOLDER[lang])}; its placeholder has at least ${WCAG.text}:1 against the textarea's own fill`, async (t) => {
+    browserRow('UIFF-ASK-DT-01', `${variant} ${lang} ${theme.id}`, `(${lang}, ${theme.id}) an open ${variant} row's answer textarea shows ${json(PLACEHOLDER[lang])}; its placeholder has at least ${WCAG.text}:1 against the textarea's own fill`, async (t) => {
       const drawn = await askDocument(t, variant, lang)
       const result = await probed(drawn, theme, { target: ASK_TARGET, root: HOOK.askCard })
       assert.equal(result.placeholderAttr, PLACEHOLDER[lang], 'placeholder text')

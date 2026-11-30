@@ -50,13 +50,12 @@ const START_INPUT = TOOLS.find((definition) => definition.name === TOOL.sessionS
  * @param ctx - the connector row's context
  * @param deps.storageDomain - `{defineDomain, domainTable}` of the running SDK
  * @param deps.readLimits - the connector's live limits (src/config.js)
- * @param deps.readSettings - the connector's live settings
  * @param deps.routing - the routing composition
  * @param deps.stoppedByManager - the session source's mark for a stop the port makes for the manager
  * @param deps.logger - the row's logger
  * @returns `{sessions, interactions, attachments, models, workspaces, presets, provide(ctx), close}`: `provide` serves `dshConnectorSessions`
  */
-export async function createSessionDomain(ctx, { storageDomain, readLimits, readSettings, routing, stoppedByManager, logger }) {
+export async function createSessionDomain(ctx, { storageDomain, readLimits, routing, stoppedByManager, logger }) {
   const now = Date.now
   const warn = (error) => logger.warn(LOG.format, LOG.grantWriteFailed, diagnosticOf(error))
   const managerOf = (sessionId) => routing.managed.managerOf(sessionId)
@@ -87,13 +86,13 @@ export async function createSessionDomain(ctx, { storageDomain, readLimits, read
     const gate = createPromptGate(ctx, now)
     const delegates = createDelegates({ logger })
     closers.push(() => delegates.close())
-    const permissions = createPermissions(ctx, { routing, managerOf, grants, delegates, gate, wording, titleOf: titleOfSession, readLimits, readSettings, now, logger })
+    const permissions = createPermissions(ctx, { routing, managerOf, grants, delegates, gate, wording, titleOf: titleOfSession, readLimits, now, logger })
     closers.push(() => permissions.close())
     // An ended question's late answer reaches its session as the connector's own message (questions.js).
     const deliver = (sessionId, message) => port.message({ sessionId, message })
     const questions = createQuestions(ctx, { routing, managerOf, deliver, titleOf: titleOfSession, now, logger })
     closers.push(() => questions.close())
-    const prompts = createPrompts({ gate, wording, titleOf: titleOfSession, highRiskAllowed: () => readSettings().allowHighRisk, logger })
+    const prompts = createPrompts({ gate, wording, titleOf: titleOfSession, logger })
     const tools = createSessionTools(ctx, { routing, managed: routing.managed, readLimits, logger })
     closers.push(() => tools.close())
 

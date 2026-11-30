@@ -108,11 +108,10 @@ Source: [PLAN-MULTI](<../../../docs/planning/v3-multi-dsh.md>) §3–§7 (D01–
 | Per-target strip | `TargetView.line {kind, code}` = core's `stripLine(...).line` for that target (amendment from MULTI-3), with `control` and `contributedTools` |
 | Public state | `connected`, `connecting`, `failed`, `not-set` (rule in `SEAM_TARGETS`' comment); `name: null` shows the placeholder, never a URL (Q01) |
 | Routes | `SEAM_TARGETS.route`: GET `/api/fishball/targets` → 200 `TargetsSnapshot` (= `ui.targets.list()`; amendment from MULTI-1, so core's settings page needs no fishball-ui); POST `/api/fishball/targets/{connect,cancel,retry,pairing,add,remove,url}` with `{targetId, …}`; unknown id → 404 `unknown-target`; refusals `target-duplicate` (Q04), `target-reserved`, `confirmation-required` (Q07) |
-| Provenance | `TargetSource {targetId, endpointEpoch, serverName, name}` on every `InterceptedEvent` (`source`) and target-bound permission `AskCard` (`source`); only id/epoch are trusted. Fishball’s own question cards have no target. |
-| Local keys | `JSON.stringify([kind, targetId, endpointEpoch, remoteId])`, kinds `event` / `approval` / `session`; plain-token form base64url of that JSON; manager message id `fbe_` + handle (two targets' `event-1` never dedupe) |
-| Ask handle | `AskCard.handle` (kind `approval`); `ui.asks.answer(handle, …)` and the answer route body `{handle, choice, text?}`; state `voided` for a removed/retired target |
+| Provenance | `TargetSource {targetId, endpointEpoch, serverName, name}` on every `InterceptedEvent` (`source`); only id/epoch are trusted. Fishball’s own question cards have no target. |
+| Local keys | `JSON.stringify([kind, targetId, endpointEpoch, remoteId])`, kinds `event` / `session` (`approval` removed with the permission cards, 2026-11-30); plain-token form base64url of that JSON; manager message id `fbe_` + handle (two targets' `event-1` never dedupe) |
 | Duplicate names | ` (n)`, n from 2, lowest free complete name (literal collisions count), persisted, never renumbers (D07, Q03) |
-| Tool names | `mcp__<readable≤16>__<facade>_<digest12>`, ≤ 64, `[A-Za-z0-9_-]`; digest SHA-256 of `JSON.stringify([1, targetId, endpointEpoch, name, origin, rawName])`; every exposed remote tool and each target’s permission `ask_user`; Fishball’s own question `ask_user`, reminder and skill tools unprefixed; withheld tools not exposed; a name bound (or retired) for another tuple fails closed. Supersedes V3 §6.3's ban on model-facing `mcp__…` names. Examples below |
+| Tool names | `mcp__<readable≤16>__<facade>_<digest12>`, ≤ 64, `[A-Za-z0-9_-]`; digest SHA-256 of `JSON.stringify([1, targetId, endpointEpoch, name, origin, rawName])`; every exposed remote tool (each target’s permission `ask_user` is removed, 2026-11-30); Fishball’s own question `ask_user`, reminder and skill tools unprefixed; withheld tools not exposed; a name bound (or retired) for another tuple fails closed. Supersedes V3 §6.3's ban on model-facing `mcp__…` names. Examples below |
 | Target-bound seams | `fishballInstance.bridge(pluginId, ops, TargetSelector)`, `attention.signal(pluginId, input, TargetSelector)`; `{targetId, endpointEpoch?}`, source-derived callers MUST pass the source epoch (security amendment below); `apiVersion` 2 |
 | Hosted reservation | hosted child: first target `parent`/`parent`, URL = `dsh-instance-child.targetUrl`, read-only, not removable; it alone owns `DSH_AGENT_TOKEN`, `fishball-core/hosted-agent` and core's internal pending-origin record `fishball-core/pending-token-origin` (`src/link/constants.js` `LINK_SAVE.pendingOrigin`; core-only, so not a contract value) |
 | Added credentials | reference `FISHBALL_TARGET_TOKEN_<id>__<epoch>` (`-` → `_`); records `fishball-core/token-<id>-<epoch>`, `fishball-core/connect-<id>-<epoch>` |
@@ -243,23 +242,29 @@ same in standalone and hosted mode, and no plugin injects a section into it.
 ## Fishball’s own question cards
 
 The manager-only `ask_user({questions: [{id, question, header?, options?: [{label, description?}], multi_select?}]})`
-returns `{cardId}` after local persistence, not after an answer. Owner-only cards use the existing
-ask-card layer and `asks` page-stream topic. The wire card groups the remaining questions under the
-original ID; the UI renders each as a separate row in the shared permission accordion. The existing
+returns `{cardId}` after local persistence, not after an answer. Owner-only cards use the
+`asks` page-stream topic. The wire card groups the remaining questions under the
+original ID; the UI renders each as a separate row of the Waiting for you pile. The existing
 answer route accepts one send `{cards: [{cardId, answers}]}`: for each card any non-empty set of
 its still-pending questions, all or nothing (a question already answered, queued or withdrawn
 refuses the whole send). The older `{cardId, answers}` body is a send of one card. Each accepted
 send queues ONE ordinary user-role message for all its cards (the user, 2026-11-30), whose envelope
 is `{cards: [{cardId, answers: [{id, selected, custom?}]}]}`, cards in send order and answers in question order. A skip has no selection or custom text. Unanswered rows remain pending. The send is steered to the manager as an ordinary user message;
-one DSH does not deliver returns its questions with the answers (`returnedAnswers` on the card). There is no connector RPC, remote offer, or target epoch for this flow. Target-bound
-permission cards and forwarded managed-session questions and plan reviews keep their existing paths.
+one DSH does not deliver returns its questions with the answers (`returnedAnswers` on the card). There is no connector RPC, remote offer, or target epoch for this flow.
+An option may carry `approve: true` (at most one, single-choice questions only; the question then
+needs `request: {sessionId, requestId}`, the one request it approves): a delivered answer
+picking it records the question in the card's `approvedIds` (`approvedRequests` on a settled stub); core's high-risk gate spends it once
+(`usedApprovalIds`, kept on settled stubs too) when an allow with risk `high` cites it as
+`userApproval: {cardId, questionId}` (DESIGN, high-risk row).
 See [DESIGN](<../../../DESIGN.md#fishball-question-cards>).
 
-## Managed questions and plan reviews (phase 2, 2026-11-28)
+## Managed questions, plan reviews and permissions (removed 2026-11-30)
 
-A managed session's question or plan review that Fishball hands to the user is a `ManagedAskCard`
-(`ask-card.d.ts`): an `AskCard` with `kind` (`managed-question` / `plan-review`) and its pending
-`questions`. `ui.asks` lists it beside permission cards and answers it with a `ManagedAskAnswer`
-(`{answers}` or `{approve, feedback?}`). The user approved widening K3 for it the same day;
-`AskCard` and `AskCardAnswer` are unchanged, so permission-card readers keep working. See
-[DESIGN](<../../../DESIGN.md#managed-session-questions-and-plan-reviews-in-the-pile-phase-2-2026-11-28>).
+The phase-2 `ManagedAskCard` / `ManagedAskAnswer` widening of K3 (2026-11-28) is removed: a
+managed session's question or plan review is never an ask card (the user, 2026-11-30: it never
+reaches the user from Fishball's side). The same day the user extended it to permission requests:
+the target-bound permission `AskCard`, `AskCardAnswer`, `ui.asks`, the answer route's
+`{handle, choice, text?}` body, `SEAM_TARGETS.ask`, the `approval` key kind, `APPROVAL.risk`,
+`APPROVAL.argumentsStatus`, `APPROVAL.refusal` and `APPROVAL.decision.escalate` are removed; the
+answer route takes `{cardId, answers}` only. See
+[DESIGN](<../../../DESIGN.md#managed-session-questions-and-plan-reviews-stay-with-fishball-2026-11-30>).

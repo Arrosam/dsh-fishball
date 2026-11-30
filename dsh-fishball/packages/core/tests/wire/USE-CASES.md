@@ -60,7 +60,7 @@ fake DSH MCP servers (fake-dsh.mjs). Expected values: targets-oracle.mjs (the fr
 | MULTI-TOOL-ST-01 | ST (rename) | old names withdrawn, new offered; a call reaches only its own target; a withdrawn name never reaches another target |
 | MULTI-TOOL-ST-02 | ST (URL edit during an in-flight call) | the call completes on the original endpoint only |
 | MULTI-EVT-SYS-01 | EP (same eventId on A and B) | two manager messages `fbe_<handle>`; acks per target |
-| MULTI-ASK-SYS-01 | EP (routes × unknown ids) | unknown handle 404; every target POST route with an unknown id 404 `unknown-target`; missing id 400/404; duplicate add 409; insecure add 400; unconfirmed remove 409 |
+| MULTI-ASK-SYS-01 | EP (routes × unknown ids) | (re-baselined, NO-DIRECT-TO-USER part 2, 2026-11-30) the removed `{handle, choice}` answer body → 400 `invalid-arguments`, nothing sent; every target POST route with an unknown id 404 `unknown-target`; missing id 400/404; duplicate add 409; insecure add 400; unconfirmed remove 409 |
 | MULTI-SVC-DT-01 | DT (bridge/attention × live / epoch mismatch / removed) | only the named target; mismatch and removed fail closed with `unknown-target`, nothing sent |
 | MULTI-SVC-EP-01 | EP (status shape) | `{fishball, guards, set, targets, brand: {style}}`; no scalar members; targets = list(); contributedTools 0 counted; absent stored logo theme → fishball |
 | MULTI-SVC-ST-01 | ST (two targets) | one manager session; reminder tools once |
@@ -88,7 +88,10 @@ the status snapshot" (the `target.url` setting is withdrawn).
 
 - Not black-box testable: "a name bound to another tuple (including a retired one) is never
   registered" needs a 12-hex digest collision between two tuples; no fixture can construct one.
-| MULTI-ASK-SYS-02 | EP (equal approvalId on A and B) + ST (open → voided) | each target's namespaced ask_user files its own card (frozen handle, own source); answer A → only A's link; remove B → B's card voided, answer refused `expired`, nothing sent |
+| MULTI-ASK-SYS-02 | EP (equal approvalId on A and B) | (re-baselined, R2 2026-11-30) no card in the asks frame, no target ask_user offered, no approval_answer and no notice on either target; the offer reaches Fishball from both targets |
+| PERMISSION-NODIRECT-EP-01 ×3 | EP (removed flag true / false / absent) | a polled permission and two manager turn ends → no card, no notice, no approval_answer at all (no escalate); the offer reaches the manager turn; no target ask_user |
+| PERMISSION-NODIRECT-EP-02 | EP (removed notice code) | a `permission-escalated` notice for a live permission → no card, no notice on either target; Fishball's own approval_answer reaches its target unchanged |
+| PERMISSION-NODIRECT-DT-01 | DT (every kind × turn end) | permissions (flag true / false / absent), a question and a plan review, two turn ends → nothing sent to the target, no card |
 
 ## MULTI-1 lifecycle regressions (lifecycle.mjs; the lead's four requirements, 2026-11-18)
 Harness additions: the hosted stand-in row may live in the profile's own patch (`liveChild`),

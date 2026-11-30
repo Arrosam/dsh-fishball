@@ -33,8 +33,11 @@ export const RELAYED = Object.freeze({
   messageCode: Object.freeze({ empty: 'empty', tooLarge: 'too-large', notManaged: 'not-managed', queueFull: 'queue-full' }),
   /** A principal's reject as the session agent reads it (a blocked tool result). */
   rejected: (reason) => 'The managing agent rejected this call: ' + reason,
-  /** The descriptor's `choices` of a permission request. */
-  approvalChoices: Object.freeze(['allow', 'grant', 'reject', 'escalate']),
+  /**
+   * The descriptor's `choices` of a permission request. NO-DIRECT-TO-USER amendment, part 2 (the user,
+   * 2026-11-30): `escalate` is removed.
+   */
+  approvalChoices: Object.freeze(['allow', 'grant', 'reject']),
   /** A permission request's approval id: apr_ + 32 lowercase hex. */
   approvalId: /^apr_[0-9a-f]{32}$/,
   /** A question's or plan review's request id (its approvalId): qst_ + 32 lowercase hex, kept from V2 (relayed 2026-11-17). */
@@ -66,6 +69,7 @@ export const DECISION_TEXT = Object.freeze({
   q3: 'q3: a grant "Still covers" while the agent is disconnected',
   q5: 'q5: "Remove agentToken entirely"',
   q6: 'q6: no approval or decision audit',
+  /** Superseded by NO-DIRECT-TO-USER part 2 (2026-11-30): nothing is escalated, so every showing prompt is listed. */
   q7: 'q7: "an escalated prompt is the user\'s"',
   own: 'Agent不能回答不归自己管的会话，只能操作自己管的会话',
   v1: '第三版其实就是第一版',
@@ -220,12 +224,16 @@ export const FIXTURE = Object.freeze({
 
 /**
  * The managed-request lifecycle fix (lifecycle-cases.mjs; requirements R1…R9 relayed by the lead,
- * 2026-11-21): a toUser / escalate hands the request to the user without settling it; an asking call
+ * 2026-11-21): a permission's escalate hands the request to the user without settling it (a question's
+ * toUser did too until NO-DIRECT-TO-USER removed it, 2026-11-30: NO_DIRECT below); an asking call
  * ended by its own run_code program (its deadline, or the program ending with the ask unawaited)
  * keeps the question open and the principal's answer is delivered into the session as a message;
  * the user's own Stop or dismissal still withdraws it.
  */
 export const LIFECYCLE = Object.freeze({
+  // R2 (escalate) and the "handed to the user" halves of R6 / R7 / R8 were re-baselined by
+  // NO-DIRECT-TO-USER part 2 (the user, 2026-11-30): nothing is handed to the user; an unanswered
+  // offer stays the manager's.
   /** K1 NOTICE.codes.questionCallEnded, and the notice's text naming the question as still open. */
   noticeCode: K1.NOTICE.codes.questionCallEnded,
   noticeOpen: /open/i,
@@ -239,9 +247,42 @@ export const LIFECYCLE = Object.freeze({
   delegatePass: 'pass',
   noRunCode: 'run_code is not offered on this SDK (harness: DSH 0.2.2 ignores DSH_TOOLS_MODE)',
   id: Object.freeze({
-    toUser: 'LIF-R1', userAfterToUser: 'LIF-R3', escalate: 'LIF-R2', silence: 'LIF-R7', ended: 'LIF-R6',
+    escalate: 'LIF-R2', silence: 'LIF-R7', ended: 'LIF-R6',
     callEnded: 'LIF-R4', userEnds: 'LIF-R5', delegate: 'LIF-R8',
   }),
+})
+
+/**
+ * NO-DIRECT-TO-USER (the user, 2026-11-30): a managed session's question or plan review never reaches
+ * the user from the principal's side. `question_answer` lost `toUser` and `note` (and
+ * PAYLOAD_LIMITS.noteChars); a call naming either is the generic undeclared-argument refusal
+ * (`invalid-arguments`, its message "<field>: not a declared argument", R-ARGS). Every accepted
+ * question_answer settles its request. `calls`: the refused argument sets (EP: each removed name alone,
+ * both, and each beside a real answer batch), as functions of that batch.
+ */
+const NO_DIRECT_NOTE = 'fbtest: the user decides this'
+export const NO_DIRECT = Object.freeze({
+  removed: Object.freeze(['toUser', 'note']),
+  /**
+   * Part 2 (the user, 2026-11-30, final: "Do not allow cards to go directly to the user. Managed
+   * sessions' questions can only go to Fishball. Only Fishball may ask the user."): the removed
+   * permission words, written here because K1 no longer has them. `approval_answer` refuses
+   * `escalate` at its schema; no offer carries `autoEscalatePermissions`; no `permission-escalated`
+   * notice is ever produced; a stored `requests.autoEscalatePermissions` loads and changes nothing.
+   */
+  escalate: 'escalate',
+  permissionEscalated: 'permission-escalated',
+  autoEscalatePermissions: 'autoEscalatePermissions',
+  quote: 'Do not allow cards to go directly to the user. Managed sessions\' questions can only go to Fishball. Only Fishball may ask the user.',
+  undeclared: (field) => field + ': not a declared argument',
+  calls: Object.freeze([
+    ['toUser alone', () => ({ toUser: true })],
+    ['toUser false', () => ({ toUser: false })],
+    ['note alone', () => ({ note: NO_DIRECT_NOTE })],
+    ['toUser with a note', () => ({ toUser: true, note: NO_DIRECT_NOTE })],
+    ['toUser beside answers', (answers) => ({ toUser: true, answers })],
+    ['note beside answers', (answers) => ({ answers, note: NO_DIRECT_NOTE })],
+  ]),
 })
 
 /** Harness timing only. */

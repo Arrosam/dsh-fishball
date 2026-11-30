@@ -13,18 +13,21 @@ import assert from 'node:assert/strict'
 import { until } from '../wait.mjs'
 import { call, connect, createToken, fresh, managedOf, okCall, refusedCall, saveTokens, tokensOf } from './steps.mjs'
 import { scenario } from './world.mjs'
-import { BUDGET, EVENT_TYPE, FIXTURE, IX, K1, RELAYED, SURFACE, TOOL, WORLD } from './interactions-constants.mjs'
+import { BUDGET, EVENT_TYPE, FIXTURE, IX, K1, NO_DIRECT, RELAYED, SURFACE, TOOL, WORLD } from './interactions-constants.mjs'
 
 export { call, connect, fresh, managedOf, okCall, refusedCall, saveTokens, tokensOf }
 
 /** One booted DSH with the extension; `env` adds worker environment (e.g. PTC mode). */
 export const world = (sdk, label = WORLD.scenario.main, env = {}, rowConfig) => scenario(sdk, label, { env: { [WORLD.envKey]: WORLD.extension, ...env }, rowConfig })
 
-/** Isolate rows that need DSH to relay incomplete arguments for a manager decision. */
-export function permissionOptionOff(sdk, field) {
-  return world(sdk, 'ix-' + field + '-off', {}, () => ({ approval: { port: 0 }, [SURFACE.settings.requests]: { [field]: false } }))
+/**
+ * A world whose stored config still holds a removed `requests` switch, `field: value` (its own scenario per
+ * field and value). Every `requests` switch is removed (NO-DIRECT-TO-USER part 2, H1, H2; the user, 2026-11-30):
+ * such a world must behave exactly as one without it.
+ */
+export function permissionOption(sdk, field, value) {
+  return world(sdk, 'ix-' + field + '-' + String(value), {}, () => ({ approval: { port: 0 }, [SURFACE.settings.requests]: { [field]: value } }))
 }
-export const legacyIncompleteWorld = (sdk) => permissionOptionOff(sdk, SURFACE.settings.autoRejectIncompleteArguments)
 
 export const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms))
 export const quiet = () => sleep(BUDGET.quietMs)
@@ -191,9 +194,9 @@ export const isListed = async (p, r) => (await listed(p, r.sid)).some((x) => x.a
 /** Answer shapes. */
 export const A = Object.freeze({
   allow: (reason = FIXTURE.reason) => ({ decision: K1.APPROVAL_DECISION.allow, risk: K1.RISK.low, reason }),
-  // Every decision but escalate names its risk (V2's rule, relayed for C-WIRE-2).
   reject: (reason = FIXTURE.otherReason) => ({ decision: K1.APPROVAL_DECISION.reject, risk: K1.RISK.high, reason }),
-  escalate: () => ({ decision: K1.APPROVAL_DECISION.escalate }),
+  // The removed decision (NO-DIRECT-TO-USER part 2), for its refusal rows only.
+  escalate: (rest = {}) => ({ decision: NO_DIRECT.escalate, ...rest }),
   grant: (grant, reason = FIXTURE.reason) => ({ decision: K1.APPROVAL_DECISION.grant, risk: K1.RISK.low, reason, grant }),
 })
 export const prefixGrant = (prefix, ms = FIXTURE.hourMs) => ({ kind: K1.GRANT_KIND.prefix, prefix, expiresAt: Date.now() + ms })
@@ -268,26 +271,6 @@ export async function setLimit(t, w, field, value) {
   t.after(() => w.call('settingsUpdate', { patch: { [field]: was } }))
   const r = await w.call('settingsUpdate', { patch: { [field]: value } })
   assert.equal(r.ok, true, `${field} = ${value}: ${JSON.stringify(r)}`)
-}
-/** Rows that already registered their `requests.allowHighRisk` restore (setHighRisk). */
-const highRiskRestored = new WeakSet()
-/**
- * The owner's `requests.allowHighRisk` (HIGH-RISK-APPROVAL) set to `on` through DSH's settings
- * service. The value from before the row's first call is put back after the row, once and checked:
- * the interactions world is shared, so a value left behind would leak into later rows.
- */
-export async function setHighRisk(t, w, on) {
-  const { requests, allowHighRisk } = S
-  const set = async (value) => {
-    const receipt = await w.call('settingsMutate', { ops: [{ op: 'set', path: [requests, allowHighRisk], value }] })
-    assert.equal(receipt.ok, true, `${requests}.${allowHighRisk} = ${value}: ${JSON.stringify(receipt)}`)
-  }
-  if (!highRiskRestored.has(t)) {
-    highRiskRestored.add(t)
-    const was = (await settingsValue(w))[requests]?.[allowHighRisk] ?? true
-    t.after(() => set(was))
-  }
-  await set(on)
 }
 /** The user switches `p`'s entry off (or on) in the tokens list. */
 export async function setEnabled(w, p, enabled) {

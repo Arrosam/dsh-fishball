@@ -15,9 +15,10 @@
  * (its batch is the call's result, and the card closes in every browser through our own signal),
  * or `next()` resolving (the user answered in the card: `settlement {by: user, answers}`). `next()`
  * rejecting while the asker's call goes on (the user dismissed the card, plan mode's Discuss)
- * withdraws the offer: the user decided. `toUser` (routing `escalate`) points the user at the card
- * and changes nothing else: the question stays the manager's to answer too, and the first answer
- * wins (the user, 2026-11-21: "Fishball can always answer while the request is open").
+ * withdraws the offer: the user decided. The manager cannot hand a question to the user (the user,
+ * 2026-11-30: a managed session's question never reaches the user from the manager's side; the
+ * manager asks the user itself, in its own words, and answers); the session's own card stays the
+ * user's direct way, and the first answer wins.
  *
  * The asker's call ending first while its turn goes on (a `run_code` deadline cut the program that
  * asked: DSH ends a run after at most ten minutes, and the connector cannot hold that deadline) does
@@ -33,7 +34,7 @@
  *
  * A timed question's foreground wait is held for as long as its manager holds the question
  * (S36-attachWait): one `attachWait` claim, taken before `next()`, stops DSH's own timer, and the
- * card is passed on untimed, so the tool's timeout cannot end the wait, `toUser` included. The
+ * card is passed on untimed, so the tool's timeout cannot end the wait. The
  * claim ends with the question, and when the session leaves management (release, Take back,
  * revocation): DSH's timer then ends the wait at once if its deadline passed, as for any user's
  * question. A live child's question DSH refuses before the waterfall (S36 Q5).
@@ -112,7 +113,6 @@ function planDecision(question, approve, feedback) {
 function batchFor(entry, { answers, approve, feedback }) {
   if (entry.plan) {
     if (answers !== undefined) return { rule: ANSWER_RULE.planOnly }
-    // A note alone decides nothing: it goes nowhere in V3 except beside toUser.
     if (approve === undefined && feedback === undefined) return { rule: ANSWER_RULE.nothing }
     if (approve === true && feedback !== undefined) return { rule: ANSWER_RULE.planBoth }
     if (feedback !== undefined && trimmed(feedback) === '') return { rule: ANSWER_RULE.feedback }
@@ -126,7 +126,7 @@ function batchFor(entry, { answers, approve, feedback }) {
 
 /**
  * @param ctx - the row's context (`on`, `get`, `sessions`)
- * @param deps.routing - `offer`, `settle`, `escalate`, `withdraw`, `holds`, `notice`
+ * @param deps.routing - `offer`, `settle`, `withdraw`, `holds`, `notice`
  * @param deps.managerOf - K1c `ManagedState.managerOf`
  * @param {(sessionId: string, text: string) => Promise<unknown>} deps.deliver - one message into the
  *   session from the connector (session-port `message`): an ended question's late answer
@@ -321,20 +321,12 @@ export function createQuestions(ctx, { routing, managerOf, deliver, titleOf, now
      * The domain half of `question_answer` (the core tools already checked the offer's holder and
      * id, and the payload rules). A refusal leaves the question open.
      */
-    async answer({ questionId, answers, approve, feedback, toUser: leave, principalKey }) {
+    async answer({ questionId, answers, approve, feedback, principalKey }) {
       const entry = live.get(questionId)
       if (entry === undefined) return refused(REFUSAL.expired)
       // The offer desk checked the holder before an await; a succession or Take back since then
       // moved it (review F02). Read synchronously, in the same step as the in-memory settle below.
       if (!routing.holds(entry.offerId, principalKey)) return refused(REFUSAL.expired)
-      const answering = answers !== undefined || approve !== undefined || feedback !== undefined
-      if (leave === true) {
-        if (answering) return refused(REFUSAL.badAnswer)
-        // Nothing else changes: the user answers on the session's card (an ended call has none, so
-        // its manager asks the user itself), and the manager may still answer it (module comment).
-        if (!(await routing.escalate(entry.offerId, { principalKey })) || !live.has(questionId)) return refused(REFUSAL.expired)
-        return ACCEPTED
-      }
       const built = batchFor(entry, { answers, approve, feedback })
       if (built.rule !== undefined) return refused(REFUSAL.badAnswer)
       if (entry.ended) return answerEnded(entry, built.batch)

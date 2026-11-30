@@ -7,7 +7,7 @@
  */
 import assert from 'node:assert/strict'
 import { caseTest, declarationText } from './cases.mjs'
-import { CONN_FIXTURE as F, CONN_TOOLS as C } from './conn-tools-constants.mjs'
+import { CONN_FIXTURE as F, CONN_TOOLS as C, NO_DIRECT_PERMISSION as ND } from './conn-tools-constants.mjs'
 import { validatorFor } from './schema-module.mjs'
 
 const sorted = (items) => [...items].sort()
@@ -27,13 +27,19 @@ export function registerConnToolsContractCases(sdk) {
     for (const name of C.removed) assert.equal(declaration.includes(JSON.stringify(name)), false, name)
     assert.ok(declaration.includes(JSON.stringify(C.answer)))
   })
-  caseTest(sdk, 'CONN-TOOLS-DT-01', 'question_answer', 'ordinary answers, plan approval/feedback, and toUser remain valid typed inputs', async (mod) => {
+  // Re-baselined by NO-DIRECT-TO-USER (the user, 2026-11-30): toUser and note are no longer declared, so the
+  // closed input schema refuses them, alone or beside a valid answer part; the three answer parts stay valid.
+  caseTest(sdk, 'CONN-TOOLS-DT-01', 'question_answer', 'ordinary answers and plan approval/feedback remain valid typed inputs; toUser and note are not declared and fail the schema', async (mod) => {
     const compile = await validatorFor(sdk)
     const tool = mod.toolDefinition(C.answer)
     assert.ok(tool, 'question_answer was removed with the unsupported tools')
     const validate = compile(tool.inputSchema)
-    for (const rest of [{ answers: F.answers }, { approve: true }, { approve: false, feedback: 'Revise the plan' }, { toUser: true, note: 'User decision needed' }]) {
+    for (const rest of [{ answers: F.answers }, { approve: true }, { approve: false, feedback: 'Revise the plan' }]) {
       assert.equal(validate(answerArgs(rest)), true, JSON.stringify(rest))
+    }
+    assert.deepEqual(C.noDirect.removed.filter((name) => Object.hasOwn(tool.inputSchema.properties ?? {}, name)), [], 'a removed argument is still declared')
+    for (const rest of C.noDirect.invalid(F.answers)) {
+      assert.equal(validate(answerArgs(rest)), false, JSON.stringify(rest))
     }
     const output = compile(tool.outputSchema)
     assert.equal(output({ ok: true, accepted: true }), true)
@@ -52,6 +58,29 @@ export function registerConnToolsContractCases(sdk) {
       assert.equal(settlement({ ...F.settlement, answers }), false, JSON.stringify(answers))
     }
     assert.equal(settlement(F.settlement), true, 'generic settlements need not carry answers')
+  })
+  // ---------------------------------------------------------------- NO-DIRECT-TO-USER part 2 (2026-11-30)
+  const approvalArgs = (answer) => ({ sessionId: F.sessionId, approvalId: ND.descriptor.approvalId, offerId: ND.descriptor.offerId, answer })
+  const decisionAnswer = (decision) => ({
+    decision, risk: ND.risk, reason: ND.reason, ...(decision === ND.accepted[1] ? { grant: ND.grant } : {}),
+  })
+  caseTest(sdk, 'NODIRECT-K1-EP-01', 'approval_answer decisions', `approval_answer's input schema admits ${ND.accepted.join(', ')} and refuses ${ND.refused.join(', ')}; ANSWER_DECISIONS and APPROVAL_DECISION name no escalate`, async (mod) => {
+    const compile = await validatorFor(sdk)
+    const validate = compile(mod.toolDefinition(ND.tool).inputSchema)
+    for (const decision of ND.accepted) assert.equal(validate(approvalArgs(decisionAnswer(decision))), true, decision)
+    for (const decision of ND.refused) assert.equal(validate(approvalArgs(decisionAnswer(decision))), false, decision)
+    assert.deepEqual(sorted(mod.ANSWER_DECISIONS), sorted(ND.accepted))
+    assert.equal(Object.values(mod.APPROVAL_DECISION).includes(ND.refused[0]), false, 'APPROVAL_DECISION still names escalate')
+    const [, text] = declarationText()
+    assert.equal(/ANSWER_DECISIONS[^\n]*"escalate"/.test(text), false, 'index.d.ts still declares escalate in ANSWER_DECISIONS')
+  })
+  caseTest(sdk, 'NODIRECT-K1-EP-02', 'descriptor and notices', `a permission descriptor with choices [${ND.accepted.join(', ')}] is valid; the descriptor schema declares no ${ND.removedDescriptorField}; NOTICE.codes is exactly {questionCallEnded}`, async (mod) => {
+    const compile = await validatorFor(sdk)
+    const schema = mod.payloadSchemaOf(ND.permissionEvent)
+    assert.equal(compile(schema)(ND.descriptor), true)
+    assert.equal(Object.hasOwn(schema.properties ?? {}, ND.removedDescriptorField), false, 'the descriptor still declares ' + ND.removedDescriptorField)
+    assert.deepEqual({ ...mod.NOTICE.codes }, ND.noticeCodes)
+    assert.equal(Object.values(mod.NOTICE.codes).includes(ND.removedNoticeCode), false)
   })
   caseTest(sdk, 'CONN-TOOLS-DT-02', 'shared question shapes', 'question and plan-review event descriptors keep the shared question validator', async (mod) => {
     const compile = await validatorFor(sdk)

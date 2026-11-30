@@ -48,8 +48,7 @@
  *   core (it reads no log) and so delivered once more (EVT-ST-02 row 11e).
  */
 import { freezeMessage } from '@deepseek-ai/dsh-llm'
-import { MCP, MESSAGE, PRESENT_RETRY, REASON, STATE, TEXT, WAKE } from '../../contracts/constants.js'
-import { handsOffAtTurnEnd } from '../asks/constants.js'
+import { MESSAGE, PRESENT_RETRY, REASON, STATE, TEXT, WAKE } from '../../contracts/constants.js'
 import { HOST, LOG } from './constants.js'
 import { codeOf } from './diagnostics.js'
 import { createHandover } from './handover.js'
@@ -382,33 +381,11 @@ export function createDelivery({ ledger, fishball, logger, delay = realDelay, li
    * the header). DSH's checkpoint before a model request (`session/flush`) waits for the admission
    * writes.
    */
-  // Only offers admitted to this manager turn get a fallback, not queued or intercepted offers:
-  // opted-in permissions, and managed questions and plan reviews (asks/constants.js handsOffAtTurnEnd).
-  const handoffRefs = new WeakMap()
+  // No offer is ever handed to the user at turn end (the user, 2026-11-30: only Fishball asks the
+  // user); an undecided one is listed to Fishball by manager/pending-requests.js instead.
   const handover = createHandover({
     isMine: (messageId) => keysOf(messageId) !== undefined,
-    admitted(messageId, agent) {
-      if (fishball.onTurnEnd !== undefined) {
-        const refs = handoffRefs.get(agent) ?? []
-        for (const key of (keysOf(messageId) ?? []).filter(isTracked)) {
-          const { event } = ledger.get(key)
-          if (handsOffAtTurnEnd(event) && !givenUp.has(key)) {
-            refs.push({ source: event.source, eventId: event.eventId })
-          }
-        }
-        if (refs.length > 0) handoffRefs.set(agent, refs)
-      }
-      return settle(messageId, STATE.admitted, (key) => (givenUp.delete(key) ? REASON.presentGivenUp : REASON.handled))
-    },
-    turnEnded(agent, disposed) {
-      const refs = handoffRefs.get(agent)
-      handoffRefs.delete(agent)
-      if (refs !== undefined && !disposed) {
-        // Don't block session publication on a remote call.
-        void Promise.resolve().then(() => closed ? undefined : fishball.onTurnEnd(refs))
-          .catch((error) => logger?.warn(LOG.handoffFailed, codeOf(error)))
-      }
-    },
+    admitted: (messageId) => settle(messageId, STATE.admitted, (key) => (givenUp.delete(key) ? REASON.presentGivenUp : REASON.handled)),
     dropped: (messageId, reason) => settle(messageId, STATE.discarded, (key) => { givenUp.delete(key); return reason }),
     redeliver,
     idle: () => { void drain() },

@@ -43,8 +43,6 @@ export const handleOf = (kind, source, remoteId) => Buffer.from(keyOf(kind, sour
 export const tupleOfHandle = (handle) => JSON.parse(Buffer.from(handle, TARGETS.key.encoding).toString('utf8'))
 /** An event's manager message id: `fbe_` + handle of its event tuple (two targets' `event-1` never meet). */
 export const eventMessageId = (source, eventId) => MESSAGE.idPrefix + handleOf(KIND.event, source, eventId)
-/** An ask card's handle (`AskCard.handle`, kind `approval`). */
-export const askHandle = (source, approvalId) => handleOf(KIND.approval, source, approvalId)
 
 /** Per-target credential names (README "Added credentials"; `TARGETS.credentials`). */
 export function credentialNamesOf({ targetId, endpointEpoch }) {
@@ -104,8 +102,13 @@ export function toolNameOf(source, rawName, origin = TARGETS.toolName.origin.rem
   const room = t.maxChars - head.length - tail.length
   return head + facadeOf(rawName).slice(0, room) + tail
 }
-/** The local `ask_user` helper's name for one target (origin `local`). */
-export const askToolNameOf = (source, askTool) => toolNameOf(source, askTool, TARGETS.toolName.origin.local)
+/**
+ * The name the removed per-target `ask_user` (origin `local`) had: NO-DIRECT-TO-USER part 2 (the user,
+ * 2026-11-30) removed it, so rows check this name is never offered. `local` is written here because
+ * TARGETS.toolName.origin no longer has it.
+ */
+export const REMOVED_LOCAL_ORIGIN = 'local'
+export const askToolNameOf = (source, askTool) => toolNameOf(source, askTool, REMOVED_LOCAL_ORIGIN)
 
 /** Two fixed, grammar-valid sources for unit worlds (test data, not product ids). */
 const fixedId = (prefix, letter) => prefix + letter.repeat(TARGETS.id.randomChars)
