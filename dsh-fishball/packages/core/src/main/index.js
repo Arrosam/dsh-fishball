@@ -132,7 +132,7 @@ export async function apply(ctx, config) {
     // Fishball's high-risk approval gate on every target's approval_answer (asks/high-risk.js).
     guard: createHighRiskGate({
       enabled: () => setting('highRiskNeedsUser') ?? HIGH_RISK.default,
-      useApproval: (ref, give) => questions.useApproval(ref, give),
+      useApproval: (ref, request, give) => questions.useApproval(ref, request, give),
     }),
   })
   questions = createQuestionCards({

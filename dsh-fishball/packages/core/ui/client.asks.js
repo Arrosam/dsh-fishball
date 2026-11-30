@@ -112,6 +112,8 @@ window.__ModuleLoader__.load({
       // (page-relative), and CARD_STATE. The cards arrive on the page stream's `asks` topic.
       answer: 'api/fishball/asks/answer',
       openState: 'open',
+      // Core's QUESTION_CARD.approveFlag (restated): the option that approves one high-risk request.
+      approveFlag: 'approve',
       // A card's `kind` (core's QUESTION_CARD.kind): Fishball's own question card, the only kind drawn.
       questionKind: 'question',
       // DSH Button variants: the main action, a quiet action (Skip, Undo), a bordered secondary (the footer).
@@ -123,7 +125,7 @@ window.__ModuleLoader__.load({
         card: 'fb-ask-card', meta: 'fb-ask-meta', glyph: 'fb-ask-glyph', request: 'fb-ask-request', given: 'fb-ask-given',
         body: 'fb-ask-body', from: 'fb-ask-from', kind: 'fb-ask-kind', time: 'fb-ask-time',
         lead: 'fb-ask-lead', question: 'fb-ask-question', detail: 'fb-ask-detail',
-        fields: 'fb-ask-fields', options: 'fb-ask-options', option: 'fb-ask-option',
+        fields: 'fb-ask-fields', options: 'fb-ask-options', option: 'fb-ask-option', approves: 'fb-ask-approves',
         text: 'fb-ask-text', reason: 'fb-ask-reason', thumb: 'fb-ask-thumb',
         actions: 'fb-ask-actions', error: 'fb-ask-error', send: 'fb-ask-send', pips: 'fb-ask-pips',
       }),
@@ -147,6 +149,7 @@ window.__ModuleLoader__.load({
       waiting: 'Waiting for you',
       'header.question': 'Question',
       'question.custom': 'Your own answer (optional)',
+      'question.approves': 'Choosing this approves one high-risk request',
       'question.skip': 'Skip',
       'question.submit': 'Confirm',
       'question.undo': 'Undo',
@@ -161,6 +164,7 @@ window.__ModuleLoader__.load({
       waiting: '等你处理',
       'header.question': '问题',
       'question.custom': '你自己的回答（可选）',
+      'question.approves': '选择此项即批准一个高风险请求',
       'question.skip': '跳过',
       'question.submit': '确认',
       'question.undo': '撤销',
@@ -182,9 +186,11 @@ window.__ModuleLoader__.load({
       answered: [['circle', { cx: 8, cy: 8, r: 5.75, fill: 'currentColor', fillOpacity: 0.16 }], ['path', { d: 'm5.6 8.1 1.7 1.7 3.2-3.5' }]],
       skipped: [['circle', { cx: 8, cy: 8, r: 5.75 }], ['path', { d: 'M4 12 12 4' }]],
       chevron: [['path', { d: 'M4.5 6.25 8 9.75l3.5-3.5' }]],
+      // The approving option's marker: a shield (the removed permission rows' glyph, restored here).
+      approves: [['path', { d: 'M8 1.9 12.9 3.7v3.7c0 3-2 5.3-4.9 6.7-2.9-1.4-4.9-3.7-4.9-6.7V3.7z' }], ['path', { d: 'M8 5.4v3' }], ['circle', { cx: 8, cy: 10.4, r: 0.4, fill: 'currentColor' }]],
     })
     // The glyph names chosen by state (a marked row uses its markState word).
-    const GLYPH_NAME = Object.freeze({ waiting: 'waiting', open: 'open', chevron: 'chevron' })
+    const GLYPH_NAME = Object.freeze({ waiting: 'waiting', open: 'open', chevron: 'chevron', approves: 'approves' })
     const SVG = Object.freeze({ viewBox: '0 0 16 16', fill: 'none', stroke: 'currentColor', strokeWidth: 1.4, strokeLinecap: 'round', strokeLinejoin: 'round', 'aria-hidden': true })
     const Icon = ({ name, className }) => h('svg', { ...SVG, className }, GLYPH[name].map(([tag, props], index) => h(tag, { key: index, ...props })))
 
@@ -259,6 +265,9 @@ window.__ModuleLoader__.load({
       `.${C.option}:has(input:focus-visible){outline:var(--dsw-focus-ring-width) solid var(${L.pick});outline-offset:2px}`,
       `.${C.option} b{font:var(--dsw-font-xs-13);color:var(--dsw-alias-label-primary)}`,
       `.${C.option} span{font:var(--dsw-font-xxs-12);color:var(--dsw-alias-label-tertiary)}`,
+      // The approving option's marker: one quiet line in the warning ink, its shield inline.
+      `.${C.option} .${C.approves}{display:inline-flex;align-items:center;gap:4px;color:var(--dsw-alias-state-warn-label)}`,
+      `.${C.approves} svg{flex:none;width:12px;height:12px}`,
       `.${C.option}[data-selected]{background:color-mix(in srgb,var(${L.pick}) ${L.pickWash},transparent);box-shadow:inset 0 0 0 1px var(${L.pick})}`,
       `.${C.option}[data-selected] b{font-weight:500}`,
       `.${C.option}[data-selected] span{color:var(--dsw-alias-label-secondary)}`,
@@ -394,7 +403,7 @@ window.__ModuleLoader__.load({
       return h('fieldset', { className: C.fields, disabled: locked },
         h(Lead, { question: question.question, detail }),
         options.length === 0 ? null : h('div', { className: C.options, role: multi ? 'group' : 'radiogroup', 'aria-label': pick },
-          options.map(({ label, description }, index) => {
+          options.map(({ label, description, [ASKS_UI.approveFlag]: approves }, index) => {
             const descriptionId = description ? group + '-description-' + index : undefined
             const picked = draft.selected.includes(label)
             const choose = (event) => {
@@ -408,7 +417,9 @@ window.__ModuleLoader__.load({
                 'aria-label': label, 'aria-describedby': descriptionId, onChange: choose,
               }),
               h('b', null, label),
-              descriptionId && h('span', { id: descriptionId }, description))
+              descriptionId && h('span', { id: descriptionId }, description),
+              // The user must see that this choice authorises a high-risk request (the user, 2026-11-30).
+              approves === true && h('span', { className: C.approves, 'data-fishball-ask-approves': true }, h(Icon, { name: GLYPH_NAME.approves }), t('question.approves')))
           })),
         // Like DSH's question tool, typing replaces a radio answer but can accompany checked options.
         h(AnswerText, {

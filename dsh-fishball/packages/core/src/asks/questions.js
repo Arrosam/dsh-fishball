@@ -114,7 +114,12 @@ export function createQuestionCards({ table, resolveAgent, ownsSession, flush, w
     const { cardId, sessionId, questions, withdrawnIds = [], approvedIds = [], usedApprovalIds = [] } = next
     const answeredIds = next.answeredIds ?? []
     if (next.outbox?.length || answeredIds.length + withdrawnIds.length !== questions.length) return next
-    return { cardId, sessionId, settled: true, answeredIds, skippedIds: skippedIds(record), withdrawnIds, approvedIds, usedApprovalIds }
+    // The requests the approved questions name, so an approval still in hand stays bound after the card settles.
+    const approvedRequests = Object.fromEntries(approvedIds.flatMap((id) => {
+      const approves = questions.find((question) => question.id === id)?.[Q.requestField]
+      return approves === undefined ? [] : [[id, approves]]
+    }))
+    return { cardId, sessionId, settled: true, answeredIds, skippedIds: skippedIds(record), withdrawnIds, approvedIds, usedApprovalIds, approvedRequests }
   }
 
   /**
@@ -293,11 +298,13 @@ export function createQuestionCards({ table, resolveAgent, ownsSession, flush, w
   /**
    * One user approval for a high-risk allow (high-risk.js; the user, 2026-11-30): `{cardId,
    * questionId}` of a card of the manager's whose delivered answer approved that question
-   * (`approvedIds`). It is used up here, so one answer approves one request; `give` returns it after
-   * the connector refused the request. Serialized with every other card write.
+   * (`approvedIds`), and whose question names exactly `request` (`{sessionId, requestId}`): an
+   * approval authorises only the request it was asked about. It is used up here, so one answer
+   * approves one request once; `give` returns it after a call that surely did not land.
+   * Serialized with every other card write.
    * @returns {Promise<{ok: true} | {ok: false, code: string}>}
    */
-  function useApproval({ cardId, questionId }, give = false) {
+  function useApproval({ cardId, questionId }, request, give = false) {
     return run(async () => {
       const record = table.get(cardId)
       if (record === undefined || !ownsSession(record.sessionId)) return refusal(HIGH_RISK.refusal.unknownCard)
@@ -308,6 +315,9 @@ export function createQuestionCards({ table, resolveAgent, ownsSession, flush, w
       }
       if (!(record.approvedIds ?? []).includes(questionId)) return refusal(HIGH_RISK.refusal.notApproved)
       if (used.includes(questionId)) return refusal(HIGH_RISK.refusal.used)
+      // A settled stub keeps no questions: it remembers the request in `approvedRequests`.
+      const approves = record.approvedRequests?.[questionId] ?? record.questions?.find(({ id }) => id === questionId)?.[Q.requestField]
+      if (!Object.values(Q.requestFields).every((field) => approves?.[field] === request?.[field])) return refusal(HIGH_RISK.refusal.otherRequest)
       await table.put(cardId, { ...record, usedApprovalIds: [...used, questionId] })
       return ok
     })

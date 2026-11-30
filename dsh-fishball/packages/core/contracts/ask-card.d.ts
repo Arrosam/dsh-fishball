@@ -16,6 +16,8 @@ export interface FishballQuestion {
   /** `approve: true` marks the one option that approves a high-risk permission request (src/asks/high-risk.js). */
   readonly options?: readonly { readonly label: string; readonly description?: string; readonly approve?: true }[]
   readonly multi_select?: boolean
+  /** Required with an `approve` option: the one request it approves (approvalId, or a prompt's promptId). */
+  readonly request?: { readonly sessionId: string; readonly requestId: string }
 }
 
 /** Pending questions from one manager-local batch; keeps the original card ID and common handle. */

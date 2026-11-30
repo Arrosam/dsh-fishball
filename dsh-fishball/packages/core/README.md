@@ -159,8 +159,9 @@ a permission prompt shows there only when the session leaves management or the c
 **High-risk approvals.** Core's setting `approvals.highRiskNeedsUser` (on by default; "High-risk
 approvals need your answer" on core's settings page) refuses Fishball's `approval_answer` with
 `allow` and risk `high` unless it cites, as `userApproval: {cardId, questionId}`, a question of
-Fishball's own `ask_user` card that the user answered by picking the option marked `approve: true`.
-One such answer approves one request. Off: Fishball decides high-risk requests itself. The
+Fishball's own `ask_user` card that the user answered by picking the option marked `approve: true`,
+on a question naming that very request (`request: {sessionId, requestId}`). One such answer
+approves that one request, once; the card shows the approving option with a shield and a hint. Off: Fishball decides high-risk requests itself. The
 connector has no high-risk switch of its own; grants stay low risk only. Requests with incomplete
 or truncated arguments never reach Fishball: the connector always rejects them.
 

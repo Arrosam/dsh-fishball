@@ -7,7 +7,9 @@
  * On: an allow with risk `high` (`approval_answer`, or `prompt_answer` on a managed session's
  * showing prompt) must carry `userApproval: {cardId, questionId}` naming one of Fishball's own
  * question cards whose answer the user gave, delivered, picking the option the card marked
- * `approve: true` (questions.js `approvedBy`). A skip, free text or another option approves
+ * `approve: true` (questions.js `approvedBy`), on a question that names this very request
+ * (`request: {sessionId, requestId}`: the approvalId, or the prompt's promptId; the user,
+ * 2026-11-30: one answered question approves exactly one request, once). A skip, free text or another option approves
  * nothing. Each approval is used up by one allow (one card answer approves one request); it is
  * given back only when the call is known not to have been accepted (a refusal, or a failure before
  * sending): a call that may have reached the connector keeps it spent. Off: Fishball allows on its
@@ -27,8 +29,8 @@ export const HIGH_RISK = Object.freeze({
   default: true,
   /** The tools an allow goes through, and where each keeps its decision and risk. */
   tools: Object.freeze({
-    [MCP.tools.approvalAnswer]: Object.freeze((args) => ({ decision: args?.answer?.decision, risk: args?.answer?.risk })),
-    [MCP.tools.promptAnswer]: Object.freeze((args) => ({ decision: args?.decision, risk: args?.risk })),
+    [MCP.tools.approvalAnswer]: Object.freeze((args) => ({ decision: args?.answer?.decision, risk: args?.answer?.risk, request: { sessionId: args?.sessionId, requestId: args?.approvalId } })),
+    [MCP.tools.promptAnswer]: Object.freeze((args) => ({ decision: args?.decision, risk: args?.risk, request: { sessionId: args?.sessionId, requestId: args?.promptId } })),
   }),
   /** The extra argument this gate reads and strips. */
   argument: 'userApproval',
@@ -39,6 +41,7 @@ export const HIGH_RISK = Object.freeze({
     unknownCard: 'user-approval-unknown',
     notApproved: 'user-approval-not-given',
     used: 'user-approval-used',
+    otherRequest: 'user-approval-other-request',
   }),
   /** Model-facing reasons (PROPOSED wording). The tool names are base names; the model sees each target's own. */
   text: Object.freeze({
@@ -46,7 +49,8 @@ export const HIGH_RISK = Object.freeze({
     'user-approval-invalid': 'userApproval must be {cardId, questionId}, both strings.',
     'user-approval-unknown': 'userApproval names no question card of yours.',
     'user-approval-not-given': 'The user has not approved on that question (no answer yet, skipped, or another option). Do not allow.',
-    'user-approval-used': 'That approval was already used for another request; ask the user again.',
+    'user-approval-used': 'That approval was already used; ask the user again.',
+    'user-approval-other-request': 'That question approves another request: its request {sessionId, requestId} must name this session and this approvalId (or promptId). Ask the user about this request.',
     unchecked: 'The approval could not be checked; nothing was sent. Try again.',
   }),
   /** The JSON schema of the argument, added to the gated tools' own (façade tool definitions). */
@@ -67,7 +71,7 @@ const notAccepted = (result) => result?.ok !== true && result?.message !== FACAD
 /**
  * @param {object} options
  * @param {() => boolean} options.enabled the setting, read at each call
- * @param {(ref: {cardId: string, questionId: string}, give?: boolean) => Promise<{ok: boolean, code?: string}>} options.useApproval
+ * @param {(ref: {cardId: string, questionId: string}, request: {sessionId: string, requestId: string}, give?: boolean) => Promise<{ok: boolean, code?: string}>} options.useApproval
  *   the question cards' one-shot approval (questions.js)
  * @returns the bridge's `guard` option
  */
@@ -79,16 +83,16 @@ export function createHighRiskGate({ enabled, useApproval }) {
     argument: HIGH_RISK.argument,
     schema: HIGH_RISK.schema,
     async guard(name, args, send) {
-      const { decision, risk } = HIGH_RISK.tools[name](args)
+      const { decision, risk, request } = HIGH_RISK.tools[name](args)
       if (!enabled() || decision !== APPROVAL.decision.allow || risk !== APPROVAL.risk.high) return send(withoutRef(args))
       const ref = args[HIGH_RISK.argument]
       if (ref === undefined) return refusal(HIGH_RISK.refusal.needed, HIGH_RISK.text[HIGH_RISK.refusal.needed])
       if (!isText(ref?.cardId) || !isText(ref?.questionId)) return refusal(HIGH_RISK.refusal.invalid, HIGH_RISK.text[HIGH_RISK.refusal.invalid])
-      const used = await useApproval(ref)
+      const used = await useApproval(ref, request)
       if (used.ok !== true) return refusal(used.code, HIGH_RISK.text[used.code] ?? HIGH_RISK.text.unchecked)
       const result = await send(withoutRef(args))
       // Spent unless the call surely did not land: a maybe-sent call could have used it already.
-      if (notAccepted(result)) await useApproval(ref, true)
+      if (notAccepted(result)) await useApproval(ref, request, true)
       return result
     },
   })

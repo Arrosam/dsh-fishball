@@ -10,8 +10,10 @@ const objectOf = (properties, required) => ({ type: 'object', properties, requir
  * (src/asks/high-risk.js). At most one per question, and only on a single-choice question.
  */
 const option = objectOf({ label: string, description: string, [QUESTION_CARD.approveFlag]: { type: 'boolean' } }, ['label'])
+/** The request an approve option authorises (QUESTION_CARD.requestField). */
+const request = objectOf({ [QUESTION_CARD.requestFields.sessionId]: string, [QUESTION_CARD.requestFields.requestId]: string }, Object.values(QUESTION_CARD.requestFields))
 const question = objectOf({
-  id: string, header: string, question: string, options: arrayOf(option), multi_select: { type: 'boolean' },
+  id: string, header: string, question: string, options: arrayOf(option), multi_select: { type: 'boolean' }, [QUESTION_CARD.requestField]: request,
 }, ['id', 'question'])
 
 export const QUESTION_PARAMETERS = objectOf({ questions: arrayOf(question, { minItems: 1 }) }, ['questions'])
@@ -52,11 +54,21 @@ function optionProblems(path, options) {
   return [...problems, ...repeats(labels).map(([index, first]) => at(`${path}[${index}].label`, RULE.distinctLabel(first)))]
 }
 
-/** An approve-marked option must be the one approving choice of a single-choice question. */
-function approveProblems(path, { options, multi_select }) {
+/** Whether `value` is a well-formed `{sessionId, requestId}`. */
+const isRequest = (value) => isRecord(value) && Object.values(QUESTION_CARD.requestFields).every((field) => nonBlank(value[field]))
+
+/**
+ * An approve-marked option must be the one approving choice of a single-choice question, and such
+ * a question must name the one request it approves (and only such a question names one).
+ */
+function approveProblems(path, { options, multi_select, [QUESTION_CARD.requestField]: approves }) {
+  const field = `${path}.${QUESTION_CARD.requestField}`
   const marked = Array.isArray(options) ? options.filter((item) => isRecord(item) && item[QUESTION_CARD.approveFlag] === true).length : 0
   if (marked > 1) return [at(`${path}.options`, RULE.oneApprove)]
-  return marked === 1 && multi_select === true ? [at(`${path}.multi_select`, RULE.approveSingle)] : []
+  if (approves !== undefined && !isRequest(approves)) return [at(field, RULE.request)]
+  if (marked === 0) return approves === undefined ? [] : [at(`${path}.options`, RULE.approveNeeded)]
+  if (multi_select === true) return [at(`${path}.multi_select`, RULE.approveSingle)]
+  return approves === undefined ? [at(field, RULE.requestNeeded)] : []
 }
 
 /**
@@ -84,11 +96,12 @@ export function questionProblems(questions, path = QUESTION_CARD.invalid.field) 
 
 export function questionsOf(questions) {
   if (questionProblems(questions).length > 0) return undefined
-  return questions.map(({ id, header, question, options, multi_select }) => ({
+  return questions.map(({ id, header, question, options, multi_select, [QUESTION_CARD.requestField]: approves }) => ({
     id, question,
     ...(header === undefined ? {} : { header }),
     ...(options === undefined ? {} : { options: options.map(({ label, description, [QUESTION_CARD.approveFlag]: approve }) => ({ label, ...(description === undefined ? {} : { description }), ...(approve === true ? { [QUESTION_CARD.approveFlag]: true } : {}) })) }),
     ...(multi_select === undefined ? {} : { multi_select }),
+    ...(approves === undefined ? {} : { [QUESTION_CARD.requestField]: Object.fromEntries(Object.values(QUESTION_CARD.requestFields).map((field) => [field, approves[field]])) }),
   }))
 }
 
@@ -132,7 +145,8 @@ export const questionSchema = Object.freeze({
     if (!isRecord(value) || !nonBlank(value.cardId) || !nonBlank(value.sessionId)) throw new TypeError(QUESTION_CARD.malformed)
     // A settled stub keeps only the id lists ask_user_withdraw reports from (absent on older stubs).
     if (value.settled === true && value.reply === undefined && value.outbox === undefined) {
-      if (![value.answeredIds, value.skippedIds, value.withdrawnIds, value.approvedIds, value.usedApprovalIds].every(idList)) throw new TypeError(QUESTION_CARD.malformed)
+      if (![value.answeredIds, value.skippedIds, value.withdrawnIds, value.approvedIds, value.usedApprovalIds].every(idList)
+        || !optional(value.approvedRequests, (requests) => isRecord(requests) && Object.values(requests).every(isRequest))) throw new TypeError(QUESTION_CARD.malformed)
       return value
     }
     if (!Number.isSafeInteger(value.askedAt) || questionsOf(value.questions) === undefined) throw new TypeError(QUESTION_CARD.malformed)

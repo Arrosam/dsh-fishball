@@ -29,8 +29,15 @@ export const QUESTION_CARD = Object.freeze({
   services: Object.freeze({ sessions: 'sessions', agents: 'agents' }),
   /** The option field that marks a question's approving choice (src/asks/high-risk.js). */
   approveFlag: 'approve',
+  /**
+   * The question field naming the one request its approve option authorises (the user, 2026-11-30:
+   * an approval is bound to that exact request): `{sessionId, requestId}`, the request id being the
+   * permission's approvalId (approval_answer) or the prompt's promptId (prompt_answer).
+   */
+  requestField: 'request',
+  requestFields: Object.freeze({ sessionId: 'sessionId', requestId: 'requestId' }),
   description: 'Show one row per question in Fishball and return a shared cardId immediately. Do not wait or poll. Answers arrive later as ONE user message that covers every card answered in that send: '
-    + 'its envelope {cards: [{cardId, answers}]} groups the answers by cardId, each answer naming its question id; usually every open question is in it. If the user sends some first, each later message carries only the newly answered or skipped ones. An empty selection without text means skipped. To ask the user to approve a high-risk permission request, use one single-choice question whose approving option has approve: true; then cite that cardId and question id as userApproval in the allow.',
+    + 'its envelope {cards: [{cardId, answers}]} groups the answers by cardId, each answer naming its question id; usually every open question is in it. If the user sends some first, each later message carries only the newly answered or skipped ones. An empty selection without text means skipped. To ask the user to approve a high-risk permission request, use one single-choice question with request {sessionId, requestId} (the request\'s approvalId, or a prompt\'s promptId) whose approving option has approve: true; then cite that cardId and question id as userApproval in the allow of that very request.',
   answerPrefix: 'Fishball question card answer: ',
   /** The readable lines above the envelope (questions.js replyText): "Answered: 测试 1 → 能看到". */
   answerSummary: Object.freeze({
@@ -59,7 +66,7 @@ export const QUESTION_CARD = Object.freeze({
     exampleCall: Object.freeze({ questions: [{ id: 'q1', question: 'Which colour should the button be?', header: 'Colour', options: [{ label: 'Red', description: 'Warm accent' }, { label: 'Blue' }] }] }),
     rule: Object.freeze({
       questions: 'required, a non-empty array of question objects',
-      question: 'must be an object {id, question, header?, options?, multi_select?}',
+      question: 'must be an object {id, question, header?, options?, multi_select?, request?}',
       text: 'required, a non-empty string',
       distinctId: (index) => `must be distinct; already used by questions[${index}].id`,
       optionalText: 'must be a string when given',
@@ -70,6 +77,9 @@ export const QUESTION_CARD = Object.freeze({
       flag: 'must be true or false when given',
       oneApprove: 'at most one option may have approve: true',
       approveSingle: 'must not be true on a question with an approve option',
+      request: 'must be {sessionId, requestId}, both non-empty strings',
+      requestNeeded: 'required on a question with an approve option: {sessionId, requestId} of the request it approves',
+      approveNeeded: 'needs exactly one option with approve: true',
     }),
   }),
   fileUnavailable: 'Fishball question card could not be saved',
