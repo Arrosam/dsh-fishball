@@ -478,20 +478,36 @@ window.__ModuleLoader__.load({
       }
       /** What, in an update status, changes the child's list: a job ending or staged updates being applied. */
       const listSignature = (value) => JSON.stringify([value?.job?.running, value?.job?.items?.map((item) => item.state), value?.staged?.length])
+      // Answers are kept in the order their requests were sent: a read sent before a click can
+      // arrive after the click's answer, and its older idle status would end the poll while the
+      // Host still works, leaving the line on that stale status.
+      let sent = 0
+      let kept = 0
+      /** Send one update request; resolves to its answer, or null when a later request's status was already kept. */
+      const inOrder = async (path, payload) => {
+        const order = ++sent
+        const answer = await call(path, payload)
+        // A refusal or failed read carries no status: it neither replaces a status nor is dropped for one.
+        if (!answer.ok) return answer
+        if (order < kept) return null
+        kept = order
+        return answer
+      }
       /** Keep an update status (a read or an action's answer); a changed signature re-reads the list. */
       const takeUpdates = (answer) => {
+        if (answer === null) return
         const previous = updates.get().value
         if (!answer.ok) { updates.set({ ...updates.get(), refused: answer.code }); return }
         updates.set({ value: answer, refused: null })
         if (previous !== null && listSignature(previous) !== listSignature(answer)) void readChild()
       }
       const readUpdates = async () => {
-        const answer = await call(FISHBALL_API.updates)
+        const answer = await inOrder(FISHBALL_API.updates)
         // A failed read keeps what was shown; only an action's refusal is reported.
-        if (answer.ok) takeUpdates(answer)
+        if (answer?.ok) takeUpdates(answer)
       }
       /** Start a check or an update job; the Host answers its status at once. */
-      const startUpdates = async (path, payload) => takeUpdates(await call(path, payload))
+      const startUpdates = async (path, payload) => takeUpdates(await inOrder(path, payload))
       const readMain = async () => {
         try {
           const pm = typeof remote?.getPluginManager === 'function' ? remote.getPluginManager() : remote?.pluginManager
@@ -808,8 +824,8 @@ window.__ModuleLoader__.load({
 
       /**
        * Check for updates and Update all beside the list heading, and the update line below it.
-       * The first open in a page session checks once by itself; while a check or job runs, or
-       * updates wait for a restart, the status is read again every UPDATES.pollMs.
+       * The first open in a page session checks once by itself; while a check or job runs, the
+       * status is read again every UPDATES.pollMs.
        */
       function UpdateTools() {
         const { value } = useUpdates()
@@ -822,9 +838,12 @@ window.__ModuleLoader__.load({
           }
         }, [value?.available, value?.checkedAt, moving, operating])
         // Read again only while the Host works (a check or a job); staged updates wait without polling.
+        // Not paused while the document is hidden (unlike the instance status poll): this poll ends
+        // itself once a read reports the work done, and a skipped read left "Checking for updates…"
+        // on a background tab until the page was left. The browser throttles hidden timers anyway.
         React.useEffect(() => {
           if (!moving) return undefined
-          const timer = setInterval(() => { if (!document.hidden) void inventory.readUpdates() }, UPDATES.pollMs)
+          const timer = setInterval(() => void inventory.readUpdates(), UPDATES.pollMs)
           return () => clearInterval(timer)
         }, [moving])
         const eligible = Object.entries(value?.rows ?? {}).filter(([, check]) => check.status === UPDATES.check.update).map(([name]) => name)
