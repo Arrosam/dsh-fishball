@@ -8,8 +8,8 @@
  * - Both gates must pass when both are set. Usage is the list of issued instants, never a counter,
  *   so editing, clearing, re-adding, renewing or changing the zone never refunds a wake.
  */
-import { CODE, LIMITS, WAKE_REASON } from './constants.js'
-import { refusal } from './board.js'
+import { LIMITS, WAKE_REASON } from './constants.js'
+import { extraKey, invalid, isRecord } from './board.js'
 
 const TIME = Object.freeze({
   msPerSecond: 1000,
@@ -22,13 +22,13 @@ const TIME = Object.freeze({
   timeParts: Object.freeze({ hourCycle: 'h23', hour: '2-digit', minute: '2-digit', second: '2-digit' }),
 })
 export const ROUTINE_FIELDS = Object.freeze(['maxWakesPerDay', 'minIntervalSeconds', 'durationSeconds', 'unlimited', 'renew'])
+export const ROUTINE_ARGS = Object.freeze(['taskId', 'expectedVersion', 'clear', ...ROUTINE_FIELDS])
 const formats = new Map()
 const formatOf = (timeZone, parts) => {
   const key = timeZone + JSON.stringify(parts)
   if (!formats.has(key)) formats.set(key, new Intl.DateTimeFormat(TIME.dateLocale, { timeZone, ...parts }))
   return formats.get(key)
 }
-const invalid = (field) => { throw refusal(CODE.invalidInput, field) }
 const positive = (value) => Number.isSafeInteger(value) && value > 0
 const optionalPositive = (input, name) => {
   if (input[name] === undefined || input[name] === null) return null
@@ -127,8 +127,8 @@ export function routineOpensAt(routine, wake, now, timeZone) {
  * @throws a refusal `{code: 'invalid-input', field}`
  */
 export function normalizeRoutine(input, { now, previous, lastPeriod = 0, expiredPeriod }) {
-  if (input === null || typeof input !== 'object' || Array.isArray(input)) invalid('routine')
-  const extra = Object.keys(input).find((key) => !ROUTINE_FIELDS.includes(key))
+  if (!isRecord(input)) invalid('routine')
+  const extra = extraKey(input, ROUTINE_FIELDS)
   if (extra !== undefined) invalid(extra)
   const maxWakesPerDay = optionalPositive(input, 'maxWakesPerDay')
   const minIntervalSeconds = optionalPositive(input, 'minIntervalSeconds')

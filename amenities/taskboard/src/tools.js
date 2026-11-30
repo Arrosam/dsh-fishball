@@ -7,6 +7,7 @@
 import { defineTool } from '@deepseek-ai/dsh-tools'
 import { LIMITS, MANUAL_TABLE_TEXT, STATUS, STATUSES, TOOL } from './constants.js'
 import { isRecord, refusalValue } from './board.js'
+import { ROUTINE_ARGS } from './routine.js'
 
 const open = STATUSES.filter((status) => status !== STATUS.inProgress).join(' | ')
 const TEXT = Object.freeze({
@@ -52,12 +53,12 @@ const render = (_args, value) => [{ type: 'text', text: JSON.stringify(value) }]
  * model agnes-2.5-flash, 2026-11-29: `tasks: "[…]"`, `progress: "50"`). A string is decoded only
  * when it encodes a value of the kind the field takes; text fields stay text.
  */
+const isBoolean = (value) => typeof value === 'boolean'
 const DECODES = Object.freeze({
   tasks: Array.isArray, subtasks: Array.isArray, taskIds: Array.isArray,
   progress: Number.isInteger, expectedVersion: Number.isInteger, maxWakesPerDay: Number.isInteger,
   minIntervalSeconds: Number.isInteger, durationSeconds: Number.isInteger,
-  delete: (value) => typeof value === 'boolean', clear: (value) => typeof value === 'boolean',
-  unlimited: (value) => typeof value === 'boolean', renew: (value) => typeof value === 'boolean',
+  delete: isBoolean, clear: isBoolean, unlimited: isBoolean, renew: isBoolean,
 })
 function decoded(name, value) {
   const wanted = DECODES[name]
@@ -89,6 +90,6 @@ export function createTools({ service, isManager, notManager }) {
     tool(TOOL.memo, TEXT.memo, { id: FIELD(TEXT.memoId), text: FIELD(TEXT.memoText), delete: FIELD(TEXT.memoDelete) }, service.memo),
     tool(TOOL.attach, TEXT.attach, fields(['taskId', 'sessionId', 'target', 'expectedVersion']), service.attach),
     tool(TOOL.detach, TEXT.detach, fields(['taskId', 'bindingId']), service.detach),
-    tool(TOOL.setRoutine, TEXT.setRoutine, fields(['taskId', 'expectedVersion', 'clear', 'maxWakesPerDay', 'minIntervalSeconds', 'durationSeconds', 'unlimited', 'renew']), service.setRoutine),
+    tool(TOOL.setRoutine, TEXT.setRoutine, fields(ROUTINE_ARGS), service.setRoutine),
   ]
 }

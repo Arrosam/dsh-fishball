@@ -19,7 +19,7 @@ import { readFile } from 'node:fs/promises'
 import path from 'node:path'
 import { ACTIVITY, CUTOVER, GENERAL, HOST, IMPORT_SOURCE, LEGACY, LIMITS, LOG, NAMESPACE, STATUSES, TEXT } from './constants.js'
 import { GENERAL_SPEC, LEGACY_SPEC, isAbsentGlobal, readOld } from './store.js'
-import { isRecord, revisedTask } from './board.js'
+import { isProgress, isRecord, revisedTask } from './board.js'
 import { withActivity } from './tasks.js'
 
 const WHY_NOT = Object.freeze({
@@ -64,7 +64,7 @@ function suggestedFields(review) {
   const progress = suggestion.progress
   return {
     ...(STATUSES.includes(suggestion.status) ? { status: suggestion.status } : {}),
-    ...(Number.isInteger(progress) && progress >= LIMITS.progress.min && progress <= LIMITS.progress.max ? { progress } : {}),
+    ...(isProgress(progress) ? { progress } : {}),
   }
 }
 

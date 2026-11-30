@@ -66,6 +66,12 @@ export function withTasks(doc, next, { at, blockedReason }) {
   return { ...result, tasks }
 }
 
+/** Apply one task status and its activity in a single document change. */
+export function withStatus(doc, task, status, at, blockedReason) {
+  const changed = revisedTask(task, { status }, at)
+  return withTasks(doc, doc.tasks.with(doc.tasks.indexOf(task), changed), { at, blockedReason })
+}
+
 /** Keep the closed-binding history bounded (oldest closed first out); active ones are never dropped. */
 function pruned(bindings) {
   const closed = bindings.filter((binding) => !isActive(binding))
@@ -88,7 +94,7 @@ export function attach(doc, { taskId, targetId, endpointEpoch, sessionId, title 
   if (existing && task.status !== STATUS.todo) return { doc, binding: existing, from: task.status, to: task.status }
   const binding = existing ?? { bindingId: newId(ID.binding), taskId, targetId, endpointEpoch, sessionId, title, attachedAt: at, endedAt: null, endReason: null }
   let next = withActivity(existing ? doc : { ...doc, bindings: pruned([...doc.bindings, binding]) }, taskId, ACTIVITY.attach, sessionId, at)
-  if (task.status === STATUS.todo) next = withTasks(next, next.tasks.with(index, revisedTask(task, { status: STATUS.inProgress }, at)), { at })
+  if (task.status === STATUS.todo) next = withStatus(next, task, STATUS.inProgress, at)
   return { doc: next, binding, from: task.status, to: next.tasks[index].status }
 }
 
@@ -184,7 +190,7 @@ export function expireRoutines(doc, stateOf, { now, held = new Set() }) {
     // awaiting_review keep their status (and a block its reason) and get the notice only. An expired
     // routine wakes nothing more (wake.js isEligible) until it is renewed or cleared.
     if (task.status === STATUS.inProgress) {
-      next = withTasks(next, next.tasks.with(next.tasks.indexOf(task), revisedTask(task, { status: STATUS.blocked }, now)), { at: now, blockedReason: BLOCKED_REASON.routineExpired })
+      next = withStatus(next, task, STATUS.blocked, now, BLOCKED_REASON.routineExpired)
     }
     const after = next.tasks.find((item) => item.id === taskId).status
     const moved = after === task.status ? after : task.status + TEXT.arrow + after

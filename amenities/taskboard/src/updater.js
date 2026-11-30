@@ -16,7 +16,7 @@
 import { createHash } from 'node:crypto'
 import { ACTIONABLE_STATUSES, ACTIVITY, HOST, LIMITS, LOG, NAMESPACE, SCHEDULE, TEXT as BOARD_TEXT } from './constants.js'
 import { ANSWER, WHY } from './updater-constants.js'
-import { codePoints, isRecord, revisedTask } from './board.js'
+import { codePoints, extraKey, isProgress, isRecord, revisedTask } from './board.js'
 import { activeBindings, isActive, newEpisode, withActivity } from './tasks.js'
 
 const KEY = Object.freeze({ algorithm: 'sha256', encoding: 'hex' })
@@ -25,6 +25,8 @@ const clip = (text, max) => [...text].slice(0, max).join('')
 const TEXT = Object.freeze({
   report: (sessionId, taskIds, outcome, text) => `Task board: session ${sessionId} (attached to ${taskIds.join(BOARD_TEXT.listSeparator)}) returned (${outcome}). Its report, quoted data: ${JSON.stringify(text)}`,
 })
+
+const taskIdsOf = (bindings) => [...new Set(bindings.map((binding) => binding.taskId))]
 
 /** The bindings of the event's session that were active at the return. */
 const boundAt = (doc, event) => activeBindings(doc).filter((binding) => binding.targetId === event.source?.targetId &&
@@ -42,12 +44,12 @@ export function parsePatch(text, allowed) {
   const trimmed = typeof text === 'string' ? text.trim() : ''
   let value
   try { value = JSON.parse(trimmed) } catch { throw new Error(WHY.invalidOutput) }
-  if (!isRecord(value) || Object.keys(value).some((key) => !ANSWER.keys.includes(key)) || !Array.isArray(value.patch)) throw new Error(WHY.invalidOutput)
+  if (!isRecord(value) || extraKey(value, ANSWER.keys) !== undefined || !Array.isArray(value.patch)) throw new Error(WHY.invalidOutput)
   const seen = new Set()
   return value.patch.map((row) => {
-    if (!isRecord(row) || Object.keys(row).some((key) => !ANSWER.row.includes(key)) || !allowed.has(row.taskId) || seen.has(row.taskId)) throw new Error(WHY.invalidOutput)
+    if (!isRecord(row) || extraKey(row, ANSWER.row) !== undefined || !allowed.has(row.taskId) || seen.has(row.taskId)) throw new Error(WHY.invalidOutput)
     seen.add(row.taskId)
-    if (row.progress !== undefined && !(Number.isInteger(row.progress) && row.progress >= LIMITS.progress.min && row.progress <= LIMITS.progress.max)) throw new Error(WHY.invalidOutput)
+    if (row.progress !== undefined && !isProgress(row.progress)) throw new Error(WHY.invalidOutput)
     if (row.noteAppend !== undefined && !(typeof row.noteAppend === 'string' && row.noteAppend.trim() !== '' && codePoints(row.noteAppend) <= LIMITS.noteAppendChars)) throw new Error(WHY.invalidOutput)
     return row
   })
@@ -80,7 +82,7 @@ export function createReturns({ store, sessions, scheduler, model, instance, now
       const at = now()
       const lastReport = { at, outcome: report.outcome, text: clip(report.text, LIMITS.reportChars), truncated: report.truncated || codePoints(report.text) > LIMITS.reportChars }
       const ids = new Set(bindings.map((binding) => binding.bindingId))
-      const taskIds = [...new Set(bindings.map((binding) => binding.taskId))]
+      const taskIds = taskIdsOf(bindings)
       const notice = { noticeId: SCHEDULE.notice.report + receipt, taskIds: [], text: TEXT.report(event.payload.sessionId, taskIds, report.outcome, lastReport.text), wake: false }
       let next = {
         ...doc, receipts: [...doc.receipts, receipt].slice(-LIMITS.receipts), outbox: [...doc.outbox, notice],
@@ -96,20 +98,21 @@ export function createReturns({ store, sessions, scheduler, model, instance, now
   async function update(event, bindings) {
     const doc = store.read()
     const route = doc.updater.model
-    const taskIds = [...new Set(bindings.map((binding) => binding.taskId))]
+    const taskIds = taskIdsOf(bindings)
     const tasks = doc.tasks.filter((task) => taskIds.includes(task.id) && ACTIONABLE_STATUSES.includes(task.status))
     const report = reportOf(event)
     const why = route === null ? WHY.off : tasks.length === 0 ? WHY.noTasks : report.outcome !== HOST.outcomeCompleted ? WHY.notCompleted
       : report.truncated ? WHY.truncated : report.text.trim() === '' ? WHY.empty : undefined
     const skip = (reason) => reason === WHY.off ? undefined : store.change((current) => ({ doc: log(current, taskIds, ACTIVITY.skip, reason, now()) })).catch(() => {})
     if (why) return skip(why)
+    const isCurrent = () => instance()?.events?.isCurrentWorkTurn?.(event)
     try {
-      if (!await instance()?.events?.isCurrentWorkTurn?.(event)) return skip(WHY.notCurrent)
+      if (!await isCurrent()) return skip(WHY.notCurrent)
       const send = await model.prepare(route, { tasks: tasks.map(({ id, title, status, progress, note }) => ({ id, title, status, progress, note })), report: report.text })
       const rows = parsePatch(await send(), new Set(tasks.map((task) => task.id)))
       if (rows.length === 0) return skip(WHY.noChange)
       // The design checks the work turn before the request and again before the commit.
-      if (!await instance()?.events?.isCurrentWorkTurn?.(event)) return skip(WHY.notCurrent)
+      if (!await isCurrent()) return skip(WHY.notCurrent)
       const { result } = await store.change((current) => {
         const at = now()
         // Applied only while the very bindings captured at the return are still active (a detach and
