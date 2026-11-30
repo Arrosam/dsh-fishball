@@ -33,7 +33,7 @@ const ORIGIN = TARGETS.toolName.origin
  * @param {object} options.events the interception (`intake`)
  * @param {{admit(name: string, tuple: string): boolean}} options.bindings the tool bindings
  * @param {Promise<void>} options.recovered settles once the ledger's recovery ran
- * @param {object} options.bridgeOptions the façade's shared options (logger, attachments, imagesSupported)
+ * @param {object} options.bridgeOptions the façade's shared options (logger, attachments, imagesSupported, guard)
  * @param {(serverName: string) => void} options.onServerName the link discovered a (new) server name
  * @param {object} [options.watch] whether a Fishball page watches (targets/index.js `deps.watch`)
  */

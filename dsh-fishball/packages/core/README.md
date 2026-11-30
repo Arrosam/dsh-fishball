@@ -156,6 +156,14 @@ reply. A request stays open until someone answers. The session's own card or pro
 DSH is DSH's own UI: a question's card opens there as DSH always does, and the first answer wins;
 a permission prompt shows there only when the session leaves management or the connector stops.
 
+**High-risk approvals.** Core's setting `approvals.highRiskNeedsUser` (on by default; "High-risk
+approvals need your answer" on core's settings page) refuses Fishball's `approval_answer` with
+`allow` and risk `high` unless it cites, as `userApproval: {cardId, questionId}`, a question of
+Fishball's own `ask_user` card that the user answered by picking the option marked `approve: true`.
+One such answer approves one request. Off: Fishball decides high-risk requests itself. The
+connector has no high-risk switch of its own; grants stay low risk only. Requests with incomplete
+or truncated arguments never reach Fishball: the connector always rejects them.
+
 **Reminder.** When a Fishball turn that did work ends while a managed session still has an
 undecided question, plan review or permission request, core reads the live requests from every
 connected target (`sessions_list`, `approvals_list`) and sends Fishball one reminder listing them

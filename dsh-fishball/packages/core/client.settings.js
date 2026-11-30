@@ -16,7 +16,8 @@
  * reference; the targets go through core's target routes (`SEAM_TARGETS.route`); the model is a field
  * of the same namespace (`FISHBALL_MODEL.path`),
  * written at once when picked, from the catalog DSH's own model picker reads
- * (`remote.session.modelCatalog`, both SDKs). WAKE: the batching of events to Fishball (the quiet
+ * (`remote.session.modelCatalog`, both SDKs). HIGH-RISK: the switch requiring the user's answer
+ * before a high-risk allow (`approvals.highRiskNeedsUser`). WAKE: the batching of events to Fishball (the quiet
  * window, the largest batch and each event type's class), fields of the same namespace under `wake`.
  *
  * The two entries on the Fishball page ("Fishball settings", which opens this page, and "DSH
@@ -41,7 +42,7 @@ window.__ModuleLoader__.load({
   chunk: 'client.settings.js',
   factory(require) {
     const React = require('react')
-    const { Button, Input, Modal, SettingsForm, SettingsFormModel, SettingsSecretField, SettingsValueField, StateDot, IconRightUpOutlineRegular, settingsTextField } = require('@deepseek-ai/dsh-client-ui-primitives')
+    const { Button, Input, Modal, SettingsForm, SettingsFormModel, SettingsSecretField, SettingsValueField, StateDot, Switch, IconRightUpOutlineRegular, settingsTextField } = require('@deepseek-ai/dsh-client-ui-primitives')
     const h = React.createElement
 
     /**
@@ -106,6 +107,11 @@ window.__ModuleLoader__.load({
           }),
         }),
       }),
+      /**
+       * The high-risk approval gate (src/asks/high-risk.js `HIGH_RISK.setting` / `default`; restated,
+       * keep in step): a nested path, on when absent.
+       */
+      highRisk: Object.freeze({ path: Object.freeze(['approvals', 'highRiskNeedsUser']), default: true }),
       /** `SEAM_BRAND.setting`'s value, the sidebar logo's theme (LOGO-BUTTON; restated, keep in step). */
       brand: Object.freeze({
         field: 'brandStyle',
@@ -143,7 +149,7 @@ window.__ModuleLoader__.load({
       credentialChanged: 'credentials/reference-updated',
       css: Object.freeze({
         id: 'fishball-core-settings-style', root: 'fb-core-settings', row: 'fb-core-settings-row', hint: 'fb-core-settings-hint', error: 'fb-core-settings-error',
-        card: 'fb-core-settings-card', head: 'fb-core-settings-head', title: 'fb-core-settings-title', status: 'fb-core-settings-status',
+        card: 'fb-core-settings-card', head: 'fb-core-settings-head', end: 'fb-core-settings-end', title: 'fb-core-settings-title', status: 'fb-core-settings-status',
         select: 'fb-core-settings-select', link: 'fb-core-settings-link',
         list: 'fb-core-settings-targets', add: 'fb-core-settings-add', group: 'fb-core-settings-group', name: 'fb-core-settings-name', url: 'fb-core-settings-url', actions: 'fb-core-settings-actions',
       }),
@@ -235,6 +241,9 @@ window.__ModuleLoader__.load({
       brandFishball: 'Fishball',
       brandDeepseek: 'DeepSeek',
       brandSaveFailed: 'The logo choice was not saved.',
+      highRiskTitle: 'High-risk approvals need your answer',
+      highRiskHint: 'On: before Fishball allows a high-risk permission request from a managed session, it asks you on its own question card, and core refuses the allow without your approving answer. Off: Fishball decides high-risk requests on its own judgment. Requests always come to Fishball, never straight to you.',
+      highRiskSaveFailed: 'The change was not saved.',
       wakeTitle: 'Waking Fishball',
       wakeHint: 'Events are collected and given to Fishball together, so it is woken less often. A message you send is never delayed.',
       'wake.quietWindowSeconds': 'Quiet window (seconds)',
@@ -329,6 +338,9 @@ window.__ModuleLoader__.load({
       brandFishball: 'Fishball',
       brandDeepseek: 'DeepSeek',
       brandSaveFailed: '标志选择没有保存。',
+      highRiskTitle: '高风险批准需要你的回答',
+      highRiskHint: '开启：Fishball 批准受管会话的高风险权限请求前，会用它自己的问题卡片询问你；没有你的批准回答，核心会拒绝这次批准。关闭：Fishball 按自己的判断处理高风险请求。请求总是先到 Fishball，不会直接发给你。',
+      highRiskSaveFailed: '更改没有保存。',
       wakeTitle: '唤醒 Fishball',
       wakeHint: '事件会先汇集，再一起交给 Fishball，减少唤醒次数。你发送的消息从不延迟。',
       'wake.quietWindowSeconds': '静默时长（秒）',
@@ -362,7 +374,7 @@ window.__ModuleLoader__.load({
       `.${PAGE.css.head}{display:flex;align-items:center;gap:8px;min-height:28px}`,
       `.${PAGE.css.title}{margin:0;font:var(--dsw-font-xs-strong-13);color:var(--dsw-alias-label-primary)}`,
       `.${PAGE.css.status}{display:inline-flex;align-items:center;gap:6px;min-width:0;color:var(--dsw-alias-label-secondary);font:var(--dsw-font-xs-13)}`,
-      `.${PAGE.css.head} > button,.${PAGE.css.head} > [role=status]{margin-left:auto}`,
+      `.${PAGE.css.head} > button,.${PAGE.css.head} > [role=status],.${PAGE.css.head} > .${PAGE.css.end}{margin-left:auto}`,
       `.${PAGE.css.select}{box-sizing:border-box;width:100%;height:34px;padding:0 12px;border:.5px solid var(--dsw-alias-border-l4);border-radius:var(--dsw-radius-md);background:var(--dsw-alias-bg-layer-3);font:var(--dsw-font-xs-13);color:var(--dsw-alias-label-primary)}`,
       `.${PAGE.css.select}:focus-visible{outline:var(--dsw-focus-ring-width) solid var(--dsw-focus-ring-color, var(--dsw-alias-state-business-primary));outline-offset:-1px}`,
       `.${PAGE.css.select}:disabled{color:var(--dsw-alias-label-tertiary)}`,
@@ -851,6 +863,31 @@ window.__ModuleLoader__.load({
     }
 
     /**
+     * The high-risk approval gate (the user, 2026-11-30: the switch lives in Fishball): DSH's own
+     * Switch, written at once through DSH's form like the brand control. A nested path, so it is
+     * written with `mutate`; absent reads on.
+     */
+    function HighRiskControl({ form, t }) {
+      const snapshot = React.useSyncExternalStore((listener) => form.subscribe(listener), () => form.getSnapshot())
+      const [saveFailed, setSaveFailed] = React.useState(false)
+      const { path } = SHARED.highRisk
+      const stored = path.reduce((node, key) => (isObject(node) ? node[key] : undefined), snapshot.value)
+      const checked = typeof stored === 'boolean' ? stored : SHARED.highRisk.default
+      const write = async (value) => {
+        let ok = false
+        try { ok = await form.mutate([{ op: 'set', path: [...path], value }]) } catch { ok = false }
+        setSaveFailed(!ok)
+      }
+      return h('section', { className: PAGE.css.card, 'data-fishball-high-risk': true, 'aria-label': t('highRiskTitle') },
+        h('div', { className: PAGE.css.head },
+          h('h3', { className: PAGE.css.title }, t('highRiskTitle')),
+          // Right-aligned in the card head, as a card's action button is.
+          h('span', { className: PAGE.css.end }, h(Switch, { checked, label: t('highRiskTitle'), disabled: !snapshot.writable, onChange: (on) => void write(on) }))),
+        h('p', { className: PAGE.css.hint }, t('highRiskHint')),
+        saveFailed ? h('p', { className: PAGE.css.error, role: 'alert' }, t('highRiskSaveFailed')) : null)
+    }
+
+    /**
      * WAKE: the batching settings, written at once through DSH's own form like the brand control,
      * never through the shared Save. Each value is a nested path under `wake`, so it is written with
      * `mutate` (a dotted `set` field would be one top-level key). A number commits on each change
@@ -945,6 +982,7 @@ window.__ModuleLoader__.load({
           }, ...SHARED.settings.fields.map(fieldOf)),
           h(ModelControl, { ctx, form: ctx.configForms.get(SHARED.settings.namespace), t }),
           h(BrandControl, { form: ctx.configForms.get(SHARED.settings.namespace), t }),
+          h(HighRiskControl, { form: ctx.configForms.get(SHARED.settings.namespace), t }),
           h(WakeControl, { form: ctx.configForms.get(SHARED.settings.namespace), t }))
       }
     }

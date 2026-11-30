@@ -112,6 +112,9 @@ function raced(promise, signal) {
   })
 }
 
+/** `schema` with a guard's own optional argument added (the connector never sees it: the guard strips it). */
+const withArgument = (schema, guard) => ({ ...schema, properties: { ...schema?.properties, [guard.argument]: guard.schema } })
+
 /** A façade of one link with no namespace (a single-link caller): the façade names, all admitted, no label. */
 const BARE_NAMING = Object.freeze({ finalName: undefined, admit: () => true, label: () => undefined })
 
@@ -167,12 +170,15 @@ export function presentEvent(event) {
  *   looked up per call (it may load later); without one an image is shown as unavailable
  * @param {{info: Function, warn: Function}} [options.logger] the background log
  * @param {object} [options.naming] the target epoch's naming (see the header); default none
+ * @param {{tool: string, argument: string, schema: object, guard(args: object, send: Function): Promise<object>}} [options.guard]
+ *   one core policy wrapped around one tool's call (asks/high-risk.js): it may refuse before
+ *   sending, or send changed arguments; its own argument is added to that tool's schema
  * @param {(name: string, args: object, result: object) => void} [options.called] told of every
  *   call that reached the connector and answered, with the tool's raw name, its arguments and the
  *   answer (the target collection refreshes its running sessions after Fishball's own calls). A
  *   listener's failure is logged and never changes the answer.
  */
-export function createBridge({ link, ctx, gate = OPEN_GATE, imagesSupported = async () => true, attachments = () => undefined, logger, naming = BARE_NAMING, called }) {
+export function createBridge({ link, ctx, gate = OPEN_GATE, imagesSupported = async () => true, attachments = () => undefined, logger, naming = BARE_NAMING, guard, called }) {
   if (!isPortLink(link)) throw new TypeError(MISUSE.link)
   // Checked here so a wrong port fails at wiring time, not as a refused call at the model's turn.
   if (typeof gate?.send !== 'function') throw new TypeError(MISUSE.gate)
@@ -234,9 +240,9 @@ export function createBridge({ link, ctx, gate = OPEN_GATE, imagesSupported = as
     const definition = {
       name: modelName,
       description: describe(label, tool.description ?? TEXT.noDescription),
-      parameters: tool.inputSchema,
+      parameters: guard?.tool === name ? withArgument(tool.inputSchema, guard) : tool.inputSchema,
       output: { schema: TOOL_OUTPUT.schema, render },
-      execute: (args, exec) => call(name, args, exec),
+      execute: (args, exec) => (guard?.tool === name ? guard.guard(args, (sent) => call(name, sent, exec)) : call(name, args, exec)),
     }
     return FACADE.imageTools.includes(name) ? withImageProjection(definition) : definition
   }

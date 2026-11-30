@@ -32,6 +32,7 @@ import { QUESTION_CARD } from '../asks/constants.js'
 import { createQuestionCards, openQuestionCards } from '../asks/questions.js'
 import { createAskNotices } from '../asks/notices.js'
 import { registerAskRoutes } from '../asks/routes.js'
+import { HIGH_RISK, createHighRiskGate } from '../asks/high-risk.js'
 import { LOG as BRIDGE_LOG } from '../bridge/constants.js'
 // The Fishball branch's content of one event, the same for every target's.
 import { presentEvent as presentOf } from '../bridge/index.js'
@@ -128,6 +129,11 @@ export async function apply(ctx, config) {
       const info = await ctx.llm.resolveModelInfo(selection.provider, selection.model).catch(() => undefined)
       return info?.inputModalities === undefined || info.inputModalities.includes(MAIN.imageModality)
     },
+    // Fishball's high-risk approval gate on every target's approval_answer (asks/high-risk.js).
+    guard: createHighRiskGate({
+      enabled: () => setting('highRiskNeedsUser') ?? HIGH_RISK.default,
+      useApproval: (ref, give) => questions.useApproval(ref, give),
+    }),
   })
   questions = createQuestionCards({
     table: questionTable, ownsSession: session.ownsSession,

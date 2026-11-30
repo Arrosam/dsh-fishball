@@ -110,11 +110,20 @@ export function createQuestionCards({ table, resolveAgent, ownsSession, flush, w
    * Stubs settled by builds before ask_user_withdraw kept no ids: their questions report `unknown`.
    */
   const settledOr = (record, next) => {
-    const { cardId, sessionId, questions, withdrawnIds = [] } = next
+    const { cardId, sessionId, questions, withdrawnIds = [], approvedIds = [], usedApprovalIds = [] } = next
     const answeredIds = next.answeredIds ?? []
     if (next.outbox?.length || answeredIds.length + withdrawnIds.length !== questions.length) return next
-    return { cardId, sessionId, settled: true, answeredIds, skippedIds: skippedIds(record), withdrawnIds }
+    return { cardId, sessionId, settled: true, answeredIds, skippedIds: skippedIds(record), withdrawnIds, approvedIds, usedApprovalIds }
   }
+
+  /**
+   * The questions a delivered reply approved (high-risk.js): the user picked the option the card
+   * marked `approve`. Only an admitted reply counts (`complete`), so an answer DSH never delivered
+   * to Fishball approves nothing; a skip or free text never does.
+   */
+  const approvedBy = (record, { answers }) => answers.filter(({ id, selected }) => selected.length === 1
+    && record.questions.find((question) => question.id === id)?.options?.some((option) => option.label === selected[0] && option[Q.approveFlag] === true))
+    .map(({ id }) => id)
 
   /** Records every share of an admitted reply as answered; each card keeps its later replies queued. */
   async function complete(messageId) {
@@ -122,7 +131,8 @@ export function createQuestionCards({ table, resolveAgent, ownsSession, flush, w
     for (const { record, reply } of partsOf(messageId)) {
       const { answeredIds = [], outbox } = record
       const completed = confirmedIds(record, reply)
-      await table.put(record.cardId, settledOr(record, { ...record, skippedIds: skippedIds(record), answeredIds: completed, outbox: outbox.filter((item) => item !== reply) }))
+      const approvedIds = [...new Set([...(record.approvedIds ?? []), ...approvedBy(record, reply)])]
+      await table.put(record.cardId, settledOr(record, { ...record, skippedIds: skippedIds(record), answeredIds: completed, approvedIds, outbox: outbox.filter((item) => item !== reply) }))
       if (completed.length !== answeredIds.length) changed = true
     }
     outstanding.delete(messageId)
@@ -280,6 +290,29 @@ export function createQuestionCards({ table, resolveAgent, ownsSession, flush, w
   }
 
   /**
+   * One user approval for a high-risk allow (high-risk.js; the user, 2026-11-30): `{cardId,
+   * questionId}` of a card of the manager's whose delivered answer approved that question
+   * (`approvedIds`). It is used up here, so one answer approves one request; `give` returns it after
+   * the connector refused the request. Serialized with every other card write.
+   * @returns {Promise<{ok: true} | {ok: false, code: string}>}
+   */
+  function useApproval({ cardId, questionId }, give = false) {
+    return run(async () => {
+      const record = table.get(cardId)
+      if (record === undefined || !ownsSession(record.sessionId)) return refusal(Q.approval.unknownCard)
+      const used = record.usedApprovalIds ?? []
+      if (give) {
+        if (used.includes(questionId)) await table.put(cardId, { ...record, usedApprovalIds: used.filter((id) => id !== questionId) })
+        return ok
+      }
+      if (!(record.approvedIds ?? []).includes(questionId)) return refusal(Q.approval.notApproved)
+      if (used.includes(questionId)) return refusal(Q.approval.used)
+      await table.put(cardId, { ...record, usedApprovalIds: [...used, questionId] })
+      return ok
+    })
+  }
+
+  /**
    * ask_user_withdraw: removes still-pending questions of `sessionId`'s own card. Answered,
    * queued and skipped questions stand (they are reported, not refused); repeats are idempotent.
    * Only cards this module files are reachable.
@@ -326,6 +359,7 @@ export function createQuestionCards({ table, resolveAgent, ownsSession, flush, w
     }).sort((a, b) => a.askedAt - b.askedAt)),
     onChange: (fn) => subscribe(listeners, fn),
     answer,
+    useApproval,
     toolFor: (sessionId) => ({
       name: ASK_TOOL.fileCard,
       description: Q.description,
