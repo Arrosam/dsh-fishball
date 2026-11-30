@@ -20,7 +20,8 @@ export const SYS = Object.freeze({
   unknownTarget: 't-fbtestunknownaaaa',
   coreMissingLine: 'fishball-core-missing',
   members: Object.freeze(['manager', 'events', 'ui', 'bridge', 'attention', 'page']),
-  uiMembers: Object.freeze(['managerSessionId', 'targets', 'asks']),
+  /** contracts/ui.d.ts FishballUi; `asks` was removed in fe73df66 (only Fishball asks the user). */
+  uiMembers: Object.freeze(['managerSessionId', 'targets']),
   /** Core's own direct manager tools (reminders, message_user, ask_user, ask_user_withdraw) and its private Skills prefix. */
   coreTools: Object.freeze(['schedule_create', 'schedule_list', 'schedule_update', 'schedule_delete', 'message_user', 'ask_user', 'ask_user_withdraw']),
   privateSkill: /^private_skill_/,
@@ -32,7 +33,9 @@ export const SYS = Object.freeze({
   /** DESIGN §35: TARGET_SESSIONS.watchIntervalMs 15 s; "at once" is well inside one interval (harness margins). */
   watch: Object.freeze({
     intervalMs: 15000, marginMs: 5000, atOnceMs: 5000,
-    session: Object.freeze({ sessionId: 'fbtest-self-start', title: 'Started by itself', workspaceId: null, running: true, pendingInteraction: false }),
+    // A complete sessions_list summary (connector contract sessionSummary: runningSubagents is a
+    // required field since d358401e; an incomplete summary is not a valid tool result).
+    session: Object.freeze({ sessionId: 'fbtest-self-start', title: 'Started by itself', workspaceId: null, running: true, runningSubagents: 0, pendingInteraction: false }),
   }),
   // Harness waits only.
   callMs: 60000, connectMs: 60000, frameMs: 10000, pollMs: 100, caseMs: 900000,
