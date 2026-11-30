@@ -144,7 +144,12 @@ function openPage(t) {
         return noop
       },
     },
-    uiConversation: { events: { register: (definition) => { definitions.add(definition); return () => definitions.delete(definition) } } },
+    // `userText` is DSH's UserText registry (2142aa06: the page hides a card answer's envelope);
+    // these cases draw no card answers, so the rule is accepted and ignored.
+    uiConversation: {
+      events: { register: (definition) => { definitions.add(definition); return () => definitions.delete(definition) } },
+      userText: { register: () => noop },
+    },
     uiSession: { adapter: { current: { subscribe, getSnapshot: () => ({ key: HOST.session }) } } },
     sessions: { list: { subscribe, getSnapshot: () => ({ byId: { [HOST.session]: {} } }) } },
     shortcuts: { catalog: { subscribe, getSnapshot: () => [] }, config: { getSnapshot: () => ({ status: 'ready' }) } },

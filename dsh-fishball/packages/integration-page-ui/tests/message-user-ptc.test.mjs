@@ -14,6 +14,8 @@ const UI = Object.freeze({
   encoding: 'utf8',
   bubbleSlot: 'conversation.chat.node',
   tool: 'message_user',
+  // The message Definition's kind: since fe73df66 the page also registers a hidden-input Definition.
+  kind: 'fishball-message',
   direct: 'tool/call',
   nested: 'tool/ptc-dispatch-start',
   settled: 'tool/ptc-dispatch',
@@ -74,7 +76,8 @@ async function openPage(t) {
       inject: (_slot, register) => register(),
       register: ({ name }, view) => { if (name === UI.bubbleSlot) Bubble = view; return noop },
     },
-    uiConversation: { events: { register: (entry) => { definition = entry; return noop } } },
+    // `userText`: DSH's UserText registry, required since 2142aa06 (card answer envelope rule).
+    uiConversation: { events: { register: (entry) => { if (entry.kind === UI.kind) definition = entry; return noop } }, userText: { register: () => noop } },
     uiSession: { adapter: { current: { subscribe } } },
     sessions: { list: { subscribe } },
     shortcuts: { catalog: { subscribe } },
