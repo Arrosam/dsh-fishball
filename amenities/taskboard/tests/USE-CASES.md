@@ -341,6 +341,51 @@ the JSON-quoted instruction and neither the task id nor the todo instruction.
 | TBO-EP-21 | EP | 3 | (updated, ST30 A rev.) POST board (a legal todo → dropped) and POST routine (a valid routine) answer non-2xx and change nothing; GET board ?tz unchanged | Q A 2 |
 | TBO-EP-31 | EP | 2 | the manager's system prompt section "fishball-taskboard" names taskboard_read, quote, id, title, drop, reopen; another session has none | Q G |
 
+## The owner's Approve (owner-approve.test.mjs, view/approve-cases.mjs)
+
+Source: **AP** = C §3.1 "Approve" and §4 Approve with its routes row (2026-11-30, status-first), the approved design
+docs/proposals/taskboard-approve/ (README.md, board.html; taskboard-approve-design @5227ccf1) and the lead's
+requirements of 2026-11-30 (the notice and guide texts, the board's lines and their copy). Oracle values:
+system/constants.mjs `APPROVE`, view/constants.mjs `AP`. Test readings: as in view/approve-cases.mjs's header
+("immediately left of Drop", focus, the composer). The lock codes (SESSIONS_WAITING_FOR_OWNER / SESSIONS_STILL_RUNNING)
+answer only in the window before rules 0 / 1 move the task; no row aims at it (the lead). **Merged** (taskboard-approve
+into taskboard-done-ignores-wait, the lead's requirements of 2026-11-30): Approve is the shared close of C §3.1 to done
+(each attached session stopped, detached, released; shared with another open task: detached only; a failed stop /
+release still approves), the answer {ok, revision, task, sessions} as Drop's, the owner line "approved by the owner"
+then "; session <id> on <target>: <outcome text>" per session and the notice's first line then "\n  · " per session
+line (system/constants.mjs `OWNER.outcomeText`, `OWNER.sessionLine`, `APPROVE.ownerLine` / `fullNotice`; the lead's
+texts). Setups (ST30 A rev.): an awaiting_review task without a session is add → attach an idle session (in_progress)
+→ awaiting_review → detach (system/owner.mjs `reviewTask`).
+
+| Id | Technique | Cases | Rows | Source |
+|---|---|---|---|---|
+| TBA-EP-01 | EP | 5 | approve of todo / in_progress / blocked / done / dropped → 409 STATUS_TRANSITION_NOT_ALLOWED {taskId, from, to done, allowed [], hint}; no revision, no notice | AP |
+| TBA-EP-02 | EP | 1 | approve of awaiting_review: 200 {ok, revision, task = the board's TaskView}; done at version + 1, "awaiting_review → done" and owner line "approved by the owner"; unfinished − 1; one notice | AP |
+| TBA-EP-03 | EP, BVA | 10 | body null / array / string; taskId missing / a number; expectedVersion missing / 1.5 / "1" / MAX_SAFE_INTEGER+1 / null → 400 invalid-input (field), nothing changes, no notice | AP; C §4 errors |
+| TBA-EP-04 | EP | 1 | unknown task → 404 not-found field taskId | AP |
+| TBA-BVA-01 | BVA | 3 | expectedVersion v − 1 / v + 1 → 409 stale field expectedVersion, nothing, no notice; v → approved | AP |
+| TBA-UC-01 | UC | 1 | a hostile title: exactly one notice, wake false, no manager turn (budget 1), text verbatim with the JSON-quoted title; a second approve refused, still one notice | AP |
+| TBA-ST-02 | ST | 1 | after approve a manager stop wakes nothing for the done task; still one notice | AP; C §5 |
+| TBA-ST-01 | ST | 1 | awaiting_review → done (Approve) → todo (Reopen): version + 2, both lines, one reopen wake; Approve of the todo task refused | AP; Q F |
+| TBA-EP-05 | EP | 1 | the manager's fishball-taskboard section holds the Approve line verbatim | AP (the lead's guide line) |
+| TBA-DT-01 | DT | 2 | one attached session running (task forced in_progress) / waiting (forced blocked) → 409 STATUS_TRANSITION_NOT_ALLOWED from in_progress / blocked, allowed [], non-empty hint; nothing changes, no session_stop / release, no notice (refusals checked before any session is touched) | AP; C §3.1 rules 0, 1, Approve |
+| TBA-DT-02 | DT | 6 | one unshared session: idle, both ok → stop then release (its target, non-empty reason) → released; target unreachable (unknown) → failed, no release; stop refused / throws → only session_stop, failed; release refused / throws → stop then release, stopped; each: 200 {ok, revision, task, sessions} with bindingId and targetId, done at a higher version, no session left, the status line, the exact owner line and the exact one wake:false notice naming the session's outcome text | AP; C §3.1 the shared close, Approve |
+| TBA-DT-03 | DT | 3 | the session also serves an open in_progress / blocked / awaiting_review task → detached, no stop / release; the other task keeps its binding, status and version; owner line and notice say detached | AP; C §3.1 |
+| TBA-DT-04 | DT | 1 | four sessions (ok, shared with an open task, stop refused, release refused) → released / detached / failed / stopped in one answer, all closed, one owner line and one notice with a line each in the answer's order | AP; C §3.1 |
+| TBS-EP-07 | EP | +1 | without core POST approve → 503 board-unavailable (inert.test.mjs) | AP; C §4 errors |
+| TBA-V-EP-01 | EP | 1 | Approve only on full awaiting_review cards (root and subtask); none on todo / in_progress / blocked / waiting-for-owner / closed parent / condensed done / dropped | AP |
+| TBA-V-EP-02 | EP | 1 | Approve and Drop adjacent in one span.fb-tb-owners, Approve first (with and without a session) | AP |
+| TBA-V-EP-03 | EP | 1 | zh label 批准 (en: "Approve", aria "Approve <title>", variant outline, native button outside the quote button in EP-01) | AP |
+| TBA-V-EP-04 | EP | 1 | no "Approve all", no Undo, before and after | AP |
+| TBA-V-UC-01 | UC | 1 | one click: one POST {taskId, expectedVersion: task.version}, no confirmation, no note field, no insertQuote | AP |
+| TBA-V-UC-02 | UC | 1 | a click bubbling from Approve through the card: no quote, one request | AP (card click guard) |
+| TBA-V-ST-01 | ST | 1 | in flight: Approve disabled, one request; the success line after the answer | AP |
+| TBA-V-ST-02 | ST | 2 | en / zh success: the .fb-tb-notice status line "Approved: <title>." / "已批准：<title>。", no alert, focus on the board's h2; (en) the new board: in Completed, no Approve | AP |
+| TBA-V-ST-03 | ST | 4 | stale / STATUS_TRANSITION_NOT_ALLOWED / SESSIONS_WAITING_FOR_OWNER / network: the exact alert line, no success line, no quote | AP |
+| TBA-V-ST-04 | ST | 2 | Drop on an awaiting_review card still confirms and POSTs one drop; Reopen on the approved (done) row, an instruction typed (required, ST30 B), POSTs one reopen {taskId, expectedVersion, instruction} | AP; Q E, F; ST30 B |
+| TBA-V-ST-05 | EP, DT | 4 | an approve answer listing a failed session: the alert line "Approved: <title>. These sessions could not be stopped and were only detached: <S-ids>. Fishball has been told." (en) / "已批准：<title>。以下会话无法停止，仅已解除关联：<S-ids>。已告知 Fishball。" (zh), only the failed sessions' short ids joined ", " in the answer's order (one failed; failed among all four outcomes), never "Task dropped"; released / stopped / detached only → the plain success line, no alert | AP; C §4 Approve (the lead's copy and separator) |
+| TBA-V-BVA-01 | BVA | 2 | rendered 360 / 320 px: Approve left of Drop on one line in one .fb-tb-owners, both sized; evidence PNGs at 360 | AP |
+
 ## Not covered here
 
 The page-stream frame's server side, and DSH's own serialization of a quote into the sent message (a Markdown

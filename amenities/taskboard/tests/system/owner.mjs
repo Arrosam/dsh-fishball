@@ -68,13 +68,36 @@ export async function closedTask(tb, label, status, { progress } = {}) {
  * An open task of `status`: todo needs no session; the others get an idle attached session (attach → in_progress),
  * then blocked / awaiting_review by hand from in_progress (no manual todo → blocked since the 2026-11-30 table).
  */
-export async function openTask(tb, label, status) {
-  const id = await tb.addOne(FIXTURE.title(label))
+export async function openTask(tb, label, status, { title = FIXTURE.title(label) } = {}) {
+  const id = await tb.addOne(title)
   if (status === STATUS.todo) return id
   await tb.attach(id, await worker(tb), TARGET.a.targetId)
   if (status !== STATUS.inProgress) await tb.ok(TOOL.update, { id, status })
   return id
 }
+/**
+ * A (the user's table, 2026-11-30): an awaiting_review task without a session, by legal moves only: add → attach an
+ * idle session (in_progress) → awaiting_review by hand → detach that binding (losing the last attachment never rewinds
+ * a status, C §3.1 rule 6). `title` as openTask. Answers its id.
+ */
+export async function reviewTask(tb, label, options) {
+  const id = await openTask(tb, label, STATUS.awaitingReview, options)
+  for (const { bindingId } of (await tb.task(id)).sessions) await tb.ok(TOOL.detach, { taskId: id, bindingId })
+  const t = await tb.task(id)
+  assert.deepEqual([t.status, t.sessions], [STATUS.awaitingReview, []], 'precondition: awaiting_review without a session: ' + json(t))
+  return id
+}
+/**
+ * C §3.1 (E 2, confirmed by the user, 2026-11-30): the fake core's stop / release failures of one session as
+ * [label, coreSessionOps answers, the close's outcome, the bridge calls made]: session_stop not ok → failed (release
+ * not attempted); stop ok but session_release not ok → stopped.
+ */
+export const OP_FAILURES = Object.freeze([
+  ['stop refused', { [FAKE_CORE.sessionStop]: FAKE_CORE.opAnswer.refuse }, OWNER.outcome.failed, [FAKE_CORE.sessionStop]],
+  ['stop throws', { [FAKE_CORE.sessionStop]: FAKE_CORE.opAnswer.throw }, OWNER.outcome.failed, [FAKE_CORE.sessionStop]],
+  ['release refused', { [FAKE_CORE.sessionRelease]: FAKE_CORE.opAnswer.refuse }, OWNER.outcome.stopped, FAKE_CORE.sessionOps],
+  ['release throws', { [FAKE_CORE.sessionRelease]: FAKE_CORE.opAnswer.throw }, OWNER.outcome.stopped, FAKE_CORE.sessionOps],
+])
 
 /** The session_stop / session_release calls from bridge-call index `from`, optionally of one session. */
 export async function sessionOps(tb, from, sessionId) {
@@ -101,15 +124,37 @@ export async function assertDropNotice(tb, { id, title }, mark, sessionIds) {
   assert.ok(String(named[0].text).includes(title), 'the notice names the title: ' + named[0].text)
   for (const s of sessionIds) assert.ok(String(named[0].text).includes(s), 'the notice names session ' + s + ': ' + named[0].text)
 }
-/** E 3: a 200 drop answer {ok, revision, task, sessions:[{bindingId, sessionId, targetId, outcome}]}; answers sessions by id. */
-export function dropAnswer(r, id) {
-  assert.equal(r.status, ROUTE.status.ok, 'drop: ' + r.text)
-  assert.equal(r.json?.ok, true, r.text)
-  assert.equal(typeof r.json.revision, 'number', 'revision: ' + r.text)
-  assert.deepEqual([r.json.task?.id, r.json.task?.status], [id, STATUS.dropped], 'task: ' + r.text)
-  assert.ok(Array.isArray(r.json.sessions), 'sessions: ' + r.text)
-  for (const s of r.json.sessions) for (const key of OWNER.sessionKeys) assert.ok(Object.hasOwn(s, key), 'session entry has ' + key + ': ' + json(s))
-  return new Map(r.json.sessions.map((s) => [s.sessionId, s]))
+/**
+ * E 3, C §3.1 Approve: an owner close route's 200 answer {ok, revision, task of `status`, sessions:[{bindingId,
+ * sessionId, targetId, outcome}]} (Drop's and Approve's are the same shape); answers the sessions by id.
+ */
+export function closeRouteAnswer(r, id, status) {
+  assert.equal(r.status, ROUTE.status.ok, 'close route: ' + r.text)
+  return closeAnswer(r.json, id, status)
 }
+/** E 3: a 200 drop answer (closeRouteAnswer to dropped). */
+export const dropAnswer = (r, id) => closeRouteAnswer(r, id, STATUS.dropped)
 /** Whether the task's activity has an entry of kind `kind` (or any kind) whose text includes `text`. */
 export const activityHas = (task, text, kind) => (task?.activity ?? []).some((a) => (kind === undefined || a.kind === kind) && String(a.text ?? '').includes(text))
+// ================================================================= AP: the owner's Approve (owner-approve.test.mjs)
+// Appended (merge hygiene with taskboard-done-ignores-wait, the lead 2026-11-30); owner.test.mjs keeps its own
+// BAD_DROP_BODIES, which this list restates row for row, so both may share it once the branches meet.
+/** AP: the owner's Approve. */
+export const approve = (tb, body) => tb.post(APPROVE.route, body)
+/**
+ * Q E 1, F, AP: the request bodies an owner write refuses 400 invalid-input — not a record, taskId missing or not a
+ * string, expectedVersion not a safe integer — as [label, make(valid body), the field named when the answer names one].
+ */
+export const BAD_BODIES = Object.freeze([
+  ['body null', () => null, undefined],
+  ['body an array', () => [], undefined],
+  ['body a string', () => 'fbtest', undefined],
+  ['taskId missing', (b) => ({ expectedVersion: b.expectedVersion }), OWNER.field.taskId],
+  ['taskId a number', (b) => ({ ...b, taskId: 42 }), OWNER.field.taskId],
+  ['expectedVersion missing', (b) => ({ taskId: b.taskId }), OWNER.field.expectedVersion],
+  ['expectedVersion 1.5', (b) => ({ ...b, expectedVersion: 1.5 }), OWNER.field.expectedVersion],
+  ['expectedVersion "1"', (b) => ({ ...b, expectedVersion: String(b.expectedVersion) }), OWNER.field.expectedVersion],
+  ['expectedVersion MAX_SAFE_INTEGER + 1', (b) => ({ ...b, expectedVersion: Number.MAX_SAFE_INTEGER + 1 }), OWNER.field.expectedVersion],
+  ['expectedVersion null', (b) => ({ ...b, expectedVersion: null }), OWNER.field.expectedVersion],
+])
+import { APPROVE } from './constants.mjs'

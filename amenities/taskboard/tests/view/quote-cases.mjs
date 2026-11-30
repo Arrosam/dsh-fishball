@@ -48,6 +48,8 @@ function ownText(row) {
 const ownBy = (row, name, value) => own(row).filter((n) => n.props?.[name] !== undefined && n.props[name] !== false && (value === undefined || String(n.props[name]) === String(value)))
 const quoteOf = (tab, n) => tab.byAttr(H.quote, id(n))[0]
 const actionIn = (row, name) => ownBy(row, HOOK.action, name)
+/** The Reopen line's one-line input of row `n`, while open. */
+const inputOf = (tab, n) => ownBy(rowOf(tab, n), H.reopenInput)[0]
 /** The "Completed (n)" toggle, or undefined. */
 const completedToggle = (tab) => tab.buttons().find((b) => Q.copy.completed.test(norm(textOf(b))))
 const completedCount = (tab) => { const b = completedToggle(tab); return b ? Number(norm(textOf(b)).match(Q.copy.completed)[1]) : 0 }
@@ -444,7 +446,6 @@ export function registerQuoteCases() {
   // ================================================================ F: Reopen (UI)
   const reopenRoute = (tab, answer) => { const bodies = []; tab.answer(Q.route.reopen, (call) => { bodies.push(call); return answer(call) }); return bodies }
   const reopenOf = (tab, n) => actionIn(rowOf(tab, n), Q.action.reopen)
-  const inputOf = (tab, n) => ownBy(rowOf(tab, n), H.reopenInput)[0]
   const reopened = (t) => () => ({ status: 200, json: { ok: true, revision: 3, task: { ...t, status: 'todo', version: t.version + 1 } } })
   caseTest('TBQ-EP-14', 'reopen buttons', 'each closed row in Completed has one [data-fishball-action=reopen] "Reopen task"; open cards have none', async (c) => {
     const tab = await onBoard(c, [P(1, 'done', 0), P(2, 'dropped', 0), P(3, 'todo', 0), P(4, 'blocked', 0)])
@@ -555,3 +556,5 @@ export function registerQuoteCases() {
     }
   }
 }
+/** The readers the Approve rows (view/approve-cases.mjs) share with these rows. */
+export { actionIn, completedCount, inputOf, norm, onBoard, openCompleted, quoteOf, rowOf, tr }

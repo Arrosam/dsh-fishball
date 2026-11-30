@@ -7,12 +7,12 @@
 import assert from 'node:assert/strict'
 import { BLOCKED_REASON, CLOSING, CODE, FAKE_CORE, FIXTURE, OPEN_STATUSES, OWNER, ROUTE, SESSION_STATE, STATUS, TARGET, TOOL, WAITING, WAKE_TEXT } from './system/constants.mjs'
 import { refused, row, sessionOf, setWorker, worker } from './system/cases.mjs'
-import { assertDropNotice, assertStopThenRelease, bodyOf, drop, dropAnswer, refusedRoute, reopen, reopenBodyOf, sessionOps, unchanged } from './system/owner.mjs'
+import { OP_FAILURES, assertDropNotice, assertStopThenRelease, bodyOf, drop, dropAnswer, refusedRoute, reopen, reopenBodyOf, sessionOps, unchanged } from './system/owner.mjs'
 import { ask, blockedByWait, stateIs, taskAt, waitingFrom, whenBlocked } from './system/waiting.mjs'
 import { connected, failed, json, sharedWorld } from './system/world.mjs'
 
 const world = sharedWorld('tb-owner-waiting')
-const { released, stopped, detached, failed: couldNotStop } = OWNER.outcome
+const { released, detached, failed: couldNotStop } = OWNER.outcome
 const wakesNaming = async (tb, id, from) => (await tb.noticesOf(id, from)).filter((n) => n.wake === true)
 
 /**
@@ -83,12 +83,7 @@ for (const status of OPEN_STATUSES) {
 // ================================================================= R2: the usual outcomes when core refuses (DT)
 // The fake core's refused stop / release leaves the session listed and waiting; its binding is closed by the drop,
 // so the waiting session no longer holds the dropped task (republished afterwards to prove it).
-for (const [label, answers, outcome, ops] of [
-  ['stop refused', { [FAKE_CORE.sessionStop]: FAKE_CORE.opAnswer.refuse }, couldNotStop, [FAKE_CORE.sessionStop]],
-  ['stop throws', { [FAKE_CORE.sessionStop]: FAKE_CORE.opAnswer.throw }, couldNotStop, [FAKE_CORE.sessionStop]],
-  ['release refused', { [FAKE_CORE.sessionRelease]: FAKE_CORE.opAnswer.refuse }, stopped, FAKE_CORE.sessionOps],
-  ['release throws', { [FAKE_CORE.sessionRelease]: FAKE_CORE.opAnswer.throw }, stopped, FAKE_CORE.sessionOps],
-]) {
+for (const [label, answers, outcome, ops] of OP_FAILURES) {
   row(world, 'TBOW-DT-01', label, 'R2: a waiting-blocked task, session_' + label + ': calls ' + ops.join(' then ') + ', outcome ' + outcome + ', the drop still commits for good (the session still waits, now unattached); one wake:false notice', async (tb) => {
     const t = await waitingTask(tb, STATUS.inProgress, 'drop waiting ' + label)
     await tb.call('coreSessionOps', { sessionId: t.s, answers })

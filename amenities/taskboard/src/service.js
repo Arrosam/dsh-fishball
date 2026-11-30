@@ -4,13 +4,13 @@
  * the observed session states, then asks the scheduler to evaluate the affected edge.
  */
 import { randomUUID } from 'node:crypto'
-import { ACTIVITY, CLOSE, CLOSED_STATUSES, CODE, END_REASON, HOST, NAMESPACE, OWNER, ROUTE, SCHEDULE, SESSION_OUTCOME, TEXT } from './constants.js'
+import { ACTIVITY, CLOSE, CLOSED_STATUSES, CODE, END_REASON, HOST, NAMESPACE, ROUTE, SCHEDULE, SESSION_OUTCOME, TEXT } from './constants.js'
 import { addTasks, changeMemo, isRecord, refusal, updateTask } from './board.js'
 import { isTimeZone, localDay, normalizeRoutine, usedOn } from './routine.js'
 import { activeBindings, attach, closeBindings, newEpisode, sessionsOf, withActivity, withTasks, zoneOf } from './tasks.js'
-import { assertDroppable, dropChange, dropNotice, instructionOf, overtakenRefusal, ownedTask, ownerArgs, reopenCommit } from './owner.js'
+import { OWNER_CLOSE, instructionOf, ownedTask, ownerArgs, reopenCommit } from './owner.js'
 import { closeCommit, closePlan, closeRecord, isClosed, worthTelling } from './close.js'
-import { CLOSE_TEXT, OWNER_TEXT } from './wake.js'
+import { CLOSE_TEXT } from './wake.js'
 import { boardView } from './view.js'
 
 export const newId = (prefix) => prefix + randomUUID()
@@ -215,23 +215,30 @@ export function createService({ store, sessions, stateOf, scheduler, instance, m
     return { ok: true, revision: done.revision, task: taskOut(store.read()), sessions: sessionsOut(done.results) }
   }
 
-  /** The owner's Drop (the user, 2026-11-30): the shared close (closeTask) to dropped, with its one notice. */
-  async function drop(body) {
+  /**
+   * The owner's Drop and Approve (the user, 2026-11-30; owner.js OWNER_CLOSE): the shared close
+   * (closeTask) to dropped or done, with the owner's activity line and one notice to Fishball. The
+   * answer names what was done to each session.
+   */
+  async function ownerClose(close, body) {
     const args = ownerArgs(body)
     const done = await closeTask({
-      taskId: args.taskId, reason: OWNER.reason, endReason: END_REASON.dropped, noticePrefix: SCHEDULE.notice.owner,
-      check: (doc) => assertDroppable(ownedTask(doc, args)),
-      change: (doc, at) => { const next = dropChange(doc, args.taskId, at); return next && { doc: next } },
-      record: (doc, { results, overtaken, at }) => (overtaken ? doc : withActivity(doc, args.taskId, ACTIVITY.owner, OWNER_TEXT.dropActivity(results), at)),
-      notice: dropNotice,
+      taskId: args.taskId, reason: close.reason, endReason: close.endReason, noticePrefix: SCHEDULE.notice.owner,
+      check: (doc) => close.check(doc, args),
+      change: (doc, at) => { const next = close.change(doc, args.taskId, at); return next && { doc: next } },
+      record: (doc, outcome) => close.record(doc, args.taskId, outcome),
+      notice: (closed) => close.notice(closed),
     })
     const sessions = sessionsOut(done.results)
     const task = view({ taskIds: [args.taskId] }).tasks[0]
-    // Fishball closed the task while its sessions were stopped: what was done to them is recorded and
+    // Fishball changed the task while its sessions were stopped: what was done to them is recorded and
     // told, and the owner hears that the task kept its own status.
-    if (done.overtaken) throw overtakenRefusal(task, sessions)
+    if (done.overtaken) throw close.refusal(task, sessions)
     return { ok: true, revision: done.revision, task, sessions }
   }
+  const drop = (body) => ownerClose(OWNER_CLOSE.drop, body)
+  /** The owner's Approve of a task awaiting review (docs/proposals/taskboard-approve/). */
+  const approve = (body) => ownerClose(OWNER_CLOSE.approve, body)
 
   /**
    * The host's sweep: a done or dropped task that still has attachments (a board saved before the
@@ -303,8 +310,7 @@ export function createService({ store, sessions, stateOf, scheduler, instance, m
     add: (args) => write((doc, at) => { const { doc: next, created } = addTasks(doc, args, at, newId); return { doc: next, created } }),
     update: updateTaskTool,
     memo: (args) => write((doc, at) => { const { doc: next, ...rest } = changeMemo(doc, args, at, newId); return { doc: next, ...rest } }),
-    attach: attachSession, detach: detachSession, setRoutine, settings, drop, reopen,
-    /** The shared close (closeTask) for other closers, such as the owner's Approve (branch taskboard-approve). */
+    attach: attachSession, detach: detachSession, setRoutine, settings, drop, approve, reopen,
     closeTask, sweepClosed,
   })
 }

@@ -272,9 +272,46 @@ export const OWNER = Object.freeze({
   lineBreaks: Object.freeze([['\n', 'a line feed'], ['\r', 'a carriage return']]),
   /** Test data: whitespace only (blank after trimming). */
   blank: '   ',
+  /**
+   * C §3.1 (the lead, 2026-11-30): the host's fixed text per close outcome, the same for every close (Drop, Approve,
+   * Fishball's close), and the per-session line "session <sessionId> on <targetId>: <text>" the owner line and the
+   * notice carry.
+   */
+  outcomeText: Object.freeze({
+    released: 'stopped and released to the user',
+    stopped: 'stopped, but it could not be released (it is no longer attached; it is still yours to manage)',
+    detached: 'detached only (it still serves another open task, or was attached while the task closed)',
+    failed: 'could not be stopped or released, so it may still be running; detached',
+  }),
+  sessionLine: (sessionId, targetId, outcome) => 'session ' + sessionId + ' on ' + targetId + ': ' + OWNER.outcomeText[outcome],
 })
 /** Code points of a string (an emoji counts once). */
 export const codePoints = (s) => [...s].length
 
 /** Harness timing only; never an oracle. */
 export const WAIT = Object.freeze({ pollMs: 100, quietMs: 1500, untilMs: 20000, testMs: 240000, expiryMarginMs: 1500 })
+/**
+ * AP: the owner's Approve (C §3.1 "Approve", §4 Approve and its routes row; the approved design
+ * docs/proposals/taskboard-approve/ on taskboard-approve-design @5227ccf1; the lead's requirements of 2026-11-30):
+ * - its route (C §4 routes table);
+ * - a refusal's fixed `to` (the target status of an approve);
+ * - the task's owner activity line, verbatim;
+ * - Fishball's one notice, verbatim, the title JSON-quoted;
+ * - the line Fishball's guide (system prompt section fishball-taskboard) gains, verbatim (the lead's wording of
+ *   2026-11-30, second revision).
+ */
+export const APPROVE = Object.freeze({
+  route: '/api/fishball-taskboard/approve',
+  to: 'done',
+  ownerText: 'approved by the owner',
+  notice: (title, id) => 'Task board: Owner approved ' + JSON.stringify(title) + ' (task ' + id + '). Task is done. This is information only; no further work is requested.',
+  /**
+   * C §3.1 Approve (the lead, 2026-11-30): with sessions, the owner line is "approved by the owner" then "; " and each
+   * OWNER.sessionLine joined by "; "; the notice is its first line then "\n  · " and each line (none without a session).
+   */
+  ownerLine: (lines) => [APPROVE.ownerText, ...lines].join('; '),
+  fullNotice: (title, id, lines) => [APPROVE.notice(title, id), ...lines].join('\n  · '),
+  guideLine: '- Besides drop and reopen (below), the user can approve a task that is awaiting_review from the board: it becomes done and you are told once. That notice is information only; do not start more work on the task because of it.',
+  /** Test data: a title JSON must escape (quotes, a backslash, markup). */
+  hostileTitle: () => 'fbtest "approve" \\ <b>me</b> ' + unique(),
+})

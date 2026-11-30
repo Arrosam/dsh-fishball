@@ -48,7 +48,7 @@ starts from the previous commit; a write with an unknown outcome stops all later
 Task    = { id: 't_<uuid>', parentId, title, note, status, progress, version, createdAt, updatedAt,
             blockedReason?: 'routine_expired' | 'waiting_for_owner', hold?: true }   // hold: imported, not yet enabled
 Binding = { bindingId, taskId, targetId, endpointEpoch, sessionId, title, attachedAt,
-            endedAt: null | number, endReason: null | 'detached'|'released'|'retired'|'deleted'|'dropped',
+            endedAt: null | number, endReason: null | 'detached'|'released'|'retired'|'deleted'|'dropped'|'closed',
             lastReport?: { at, outcome, text, truncated } }
 Routine = { maxWakesPerDay: int ≥ 1 | null, minIntervalSeconds: int ≥ 1 | null,
             durationSeconds: int ≥ 1 | null (null = unlimited), startAt, expiresAt | null, period }
@@ -146,7 +146,7 @@ the same close; Reopen of such a task sweeps it first.
 | `todo` | `dropped` | Drop → `dropped` | → `in_progress` (attach, or a running session); → `blocked` (a waiting session) |
 | `in_progress` | `blocked`, `awaiting_review` (rule 4); `done`, `dropped` (always: closing) | Drop → `dropped` | → `blocked` (a waiting session, or routine expiry) |
 | `blocked` | `awaiting_review`, `done`, `dropped` | Drop → `dropped` | → `in_progress` (a running session, or the end of a wait); a waiting session sets reason `waiting_for_owner` |
-| `awaiting_review` | `done`, `dropped` | Drop → `dropped` | → `in_progress` (a running session: rework); → `blocked` (a waiting session) |
+| `awaiting_review` | `done`, `dropped` | Approve → `done`; Drop → `dropped` | → `in_progress` (a running session: rework); → `blocked` (a waiting session) |
 | `done` | `dropped` | Reopen → `todo` (instruction required) | none |
 | `dropped` | `done` | Reopen → `todo` (instruction required) | none |
 
@@ -196,7 +196,8 @@ An allowed change applies in the same commit, whoever makes it: Fishball's `done
 and files nothing; `awaiting_review` only records the status (no snapshot, no review record); the
 owner answers in chat and Fishball changes it like any other status.
 
-**The owner's Drop and Reopen** (the user, 2026-11-30) are the owner's only task writes (§4):
+**The owner's Drop, Approve and Reopen** (the user, 2026-11-30; Approve: the approved design
+[docs/proposals/taskboard-approve/](<../proposals/taskboard-approve/README.md>)) are the owner's only task writes (§4):
 - **Drop** (an open task, `POST …/drop {taskId, expectedVersion}`): the shared close of §3.1: the host
   stops every session attached to the task through core's per-target bridge (`session_stop`, which
   stops the session's turn, subagents and background jobs), detaches it, then gives it back
@@ -224,6 +225,23 @@ owner answers in chat and Fishball changes it like any other status.
   Fishball's next stop) and is retired unsent only if the task is closed again first. `instruction`: required (the user, 2026-11-30: a reopen says why and how to go on), one line, 1 to 500
   code points after trimming; missing, blank, multi-line or longer is `invalid-input` field `instruction`. An open task is refused
   `STATUS_TRANSITION_NOT_ALLOWED`.
+- **Approve** (an `awaiting_review` task, `POST …/approve {taskId, expectedVersion}`): the shared close
+  of §3.1 to `done`, exactly as Drop's to `dropped`: every attached session is stopped, detached and
+  released (fixed reason), a session that also serves another **open** task is only detached, and one
+  that cannot be stopped or released is still detached and named in the answer, the owner's line and
+  Fishball's notice. A running or waiting session does not refuse it (closing is allowed under every
+  lock; the close stops that session first). Then one commit: every attachment closed (`closed`),
+  status `done`, an `owner` activity line (`approved by the owner`, then each session's outcome), and
+  one notice to Fishball (`wake: false`) whose first line is exactly: `Task board: Owner approved
+  "<title>" (task <id>). Task is done. This is information only; no further work is requested.` (the
+  title JSON-quoted), followed by one line per session naming what happened to it (none when no
+  session was attached). It never wakes Fishball or asks for work. No confirmation, no note, no undo
+  (Reopen covers it), no bulk approve. Refusals, checked before any session is stopped:
+  `invalid-input`, `not-found`, `stale`, and `STATUS_TRANSITION_NOT_ALLOWED` when the task is not
+  `awaiting_review` (rules 0/1 move an awaiting-review task with a running or waiting session at once,
+  so that is the usual answer then). If Fishball changed the task while its sessions were being
+  stopped, the task keeps its status, its attachments still close, Fishball is told what was done to
+  them, and the owner gets `STATUS_TRANSITION_NOT_ALLOWED` carrying `sessions` (as Drop's).
 - There is no hard delete: an abandoned task is dropped and keeps its history.
 
 ## 4. The UI (Fishball page only)
@@ -262,6 +280,13 @@ change to the summary.
   icon button that becomes **Cancel** in the very same slot while its short confirmation (Drop) or
   its one-line "Why reopen / how to continue (required)" field (Reopen, disabled while it is blank; Enter confirms, Escape
   cancels) is open (§3.1).
+- **Approve** (awaiting-review cards only): a labeled outline button immediately left of Drop. One
+  click approves (§3.1); it is a native button outside the title's quote button, so it never quotes
+  and leaves the composer draft untouched. Success shows "Approved: <title>." at the top of the board
+  and the task moves to Completed; focus moves to the board heading. When a session could not be
+  stopped, the line says so for the approval: "Approved: <title>. These sessions could not be stopped
+  and were only detached: <ids>. Fishball has been told." (Drop's says "Task dropped. …"). A refusal
+  shows the board's error line (stale: "the board changed meanwhile"; otherwise the code and hint).
 - **Settings** (unchanged): an icon-only gear in the board header's top-right corner opens the
   auto-update model picker (with its privacy note), the paused-by-Stop state with Resume, and the
   import notice with **Enable imported tasks**; its way back, an icon-only close "Back to task board",
@@ -273,6 +298,7 @@ change to the summary.
 | Route | Body → answer |
 |---|---|
 | `GET /api/fishball-taskboard/board?tz=<IANA>` | the board view (the same value as `taskboard_read` of the whole board); a valid `tz` is stored as the owner's zone |
+| `POST /api/fishball-taskboard/approve` | `{taskId, expectedVersion}` → `{ok, revision, task, sessions}` as Drop's (§3.1) |
 | `POST /api/fishball-taskboard/drop` | `{taskId, expectedVersion}` → `{ok, revision, task, sessions:[{bindingId, sessionId, targetId, outcome}]}` with outcome `released`, `stopped`, `detached` or `failed` (§3.1) |
 | `POST /api/fishball-taskboard/reopen` | `{taskId, expectedVersion, instruction}` → `{ok, revision, task}` (§3.1) |
 | `POST /api/fishball-taskboard/settings` | exactly one of `{updaterModel: null|{provider, model}}`, `{resume: true}`, `{enableImported: true}` |

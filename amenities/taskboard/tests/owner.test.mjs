@@ -5,7 +5,7 @@ import assert from 'node:assert/strict'
 import { sleep, until } from 'fishball-test-helpers/wait'
 import { CODE, FAKE_CORE, FIXTURE, OWNER, ROUTE, ROUTINE, SESSION_STATE, STATUS, TARGET, TOOL, WAIT, WAKE_TEXT, codePoints } from './system/constants.mjs'
 import { row, sessionOf, setWorker, worker } from './system/cases.mjs'
-import { activityHas, assertDropNotice, assertStopThenRelease, bodyOf, closeAnswer, closedTask, drop, dropAnswer, openTask, refusedRoute, reopen, reopenBodyOf, sessionOps, unchanged } from './system/owner.mjs'
+import { OP_FAILURES, activityHas, assertDropNotice, assertStopThenRelease, bodyOf, closeAnswer, closedTask, drop, dropAnswer, openTask, refusedRoute, reopen, reopenBodyOf, sessionOps, unchanged } from './system/owner.mjs'
 import { failed, json, sharedWorld } from './system/world.mjs'
 
 const world = sharedWorld('tb-owner')
@@ -113,12 +113,7 @@ for (const running of [false, true]) {
 }
 // E 2 (confirmed by the user, 2026-11-30; refined by the lead's review the same day): session_stop not ok → failed
 // (release not attempted); stop ok but session_release not ok → stopped. Either way the drop proceeds and detaches.
-for (const [label, answers, outcome, ops] of [
-  ['stop refused', { [FAKE_CORE.sessionStop]: FAKE_CORE.opAnswer.refuse }, couldNotStop, [FAKE_CORE.sessionStop]],
-  ['stop throws', { [FAKE_CORE.sessionStop]: FAKE_CORE.opAnswer.throw }, couldNotStop, [FAKE_CORE.sessionStop]],
-  ['release refused', { [FAKE_CORE.sessionRelease]: FAKE_CORE.opAnswer.refuse }, stopped, FAKE_CORE.sessionOps],
-  ['release throws', { [FAKE_CORE.sessionRelease]: FAKE_CORE.opAnswer.throw }, stopped, FAKE_CORE.sessionOps],
-]) {
+for (const [label, answers, outcome, ops] of OP_FAILURES) {
   row(world, 'TBO-DT-01', label, 'session_' + label + ': calls ' + ops.join(' then ') + ', outcome ' + outcome + ', the drop still commits (dropped, the binding closed), one notice wake false naming the session', async (tb) => {
     const t = await withSession(tb, 'drop ' + label)
     await tb.call('coreSessionOps', { sessionId: t.s, answers })

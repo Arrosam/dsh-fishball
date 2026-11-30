@@ -11,9 +11,10 @@
  * one stacked bar of the open tasks per status, their average progress, and each task's activation
  * limit, running sessions and wake. A task's card quotes it into Fishball's composer through DSH's own
  * quote action (`inputActions.insertQuote`, the one DSH's "Quote" selection pill calls), so the owner
- * tells Fishball what to do in chat. The owner's only writes are Drop (an open task) and Reopen (a done
- * or dropped one, with a required line for Fishball). The server is authoritative for every rule and
- * its refusal is shown as it comes.
+ * tells Fishball what to do in chat. The owner's only writes are Drop (an open task), Approve (one
+ * awaiting review, docs/proposals/taskboard-approve/: one click, done) and Reopen (a done or dropped
+ * one, with a required line for Fishball). The server is authoritative for every rule and its refusal
+ * is shown as it comes.
  */
 window.__ModuleLoader__.load({
   id: 'fishball-taskboard',
@@ -36,7 +37,7 @@ window.__ModuleLoader__.load({
       route: Object.freeze({
         board: 'api/fishball-taskboard/board', events: 'api/fishball-taskboard/events',
         settings: 'api/fishball-taskboard/settings', models: 'api/fishball-taskboard/models',
-        drop: 'api/fishball-taskboard/drop', reopen: 'api/fishball-taskboard/reopen',
+        drop: 'api/fishball-taskboard/drop', approve: 'api/fishball-taskboard/approve', reopen: 'api/fishball-taskboard/reopen',
       }),
       /** The reads name the owner's IANA zone; the server keeps the last valid one as the board's day (§6). */
       zoneQuery: '?tz=',
@@ -70,7 +71,7 @@ window.__ModuleLoader__.load({
       classSeparator: ' ',
       textSeparator: ' · ',
       listSeparator: ', ',
-      /** A Drop's outcome for a session it could not stop or release (the host's OWNER.outcome.failed). */
+      /** A close's outcome for a session it could not stop or release (the host's SESSION_OUTCOME.failed). */
       failedOutcome: 'failed',
       routeSeparator: ' / ',
       /** A session's short id: this prefix and the first characters of its id (the mock's `S-…`). */
@@ -93,7 +94,7 @@ window.__ModuleLoader__.load({
       guide: Object.freeze({ id: 'board', order: 60 }),
       tooltip: Object.freeze({ side: 'bottom', align: 'end', portal: true }),
       button: Object.freeze({ type: 'button', size: 'sm', variant: 'ghost' }),
-      variant: Object.freeze({ primary: 'primary' }),
+      variant: Object.freeze({ primary: 'primary', outline: 'outline' }),
       /** The view's own controls are native elements of these types. */
       native: Object.freeze({ button: 'button', text: 'text' }),
       icon: 16,
@@ -140,7 +141,7 @@ window.__ModuleLoader__.load({
       }),
       /** View-only disclosure keys (never saved, reset when the tab remounts); each names a state flipped from its default. */
       flip: Object.freeze({ subtasks: 'subtasks:', details: 'details:', note: 'note:', completed: 'completed' }),
-      mix: Object.freeze({ chip: '14%', summary: '4%', memo: '5%', glowBorder: '55%', glowRing: '14%', doneFill: '6%', error: '8%', reviewBorder: '45%', reviewFill: '5%', badge: '45%', hover: '6%' }),
+      mix: Object.freeze({ chip: '14%', summary: '4%', memo: '5%', glowBorder: '55%', glowRing: '14%', doneFill: '6%', error: '8%', reviewBorder: '45%', reviewFill: '5%', badge: '45%', hover: '6%', approveText: '60%', approveHover: '8%' }),
       /** Locale key prefixes of the server's vocabularies; a value without copy is shown as given (or not at all, `wake.`). */
       vocab: Object.freeze({ status: 'status.', session: 'session.', wake: 'wake.', reason: 'reason.' }),
       /** The public hooks of the tab's markup (what tests and other parts may read). */
@@ -161,20 +162,27 @@ window.__ModuleLoader__.load({
       /** The buttons that tests address (their hook values). */
       action: Object.freeze({
         resume: 'resume', enable: 'enable-imported', settings: 'settings', back: 'back',
-        drop: 'drop', confirmDrop: 'confirm-drop', reopen: 'reopen', confirmReopen: 'confirm-reopen', cancel: 'cancel',
+        drop: 'drop', confirmDrop: 'confirm-drop', approve: 'approve', reopen: 'reopen', confirmReopen: 'confirm-reopen', cancel: 'cancel',
       }),
-      /** The two owner actions: the route each posts to and its success copy. */
+      /**
+       * The owner actions: the route each posts to, its success copy (given the task's `title`) and,
+       * for the two that close a task (and so stop its sessions), the copy naming sessions that could
+       * not be stopped.
+       */
       owner: Object.freeze({
-        drop: Object.freeze({ name: 'drop', route: 'drop', done: 'dropped' }),
+        drop: Object.freeze({ name: 'drop', route: 'drop', done: 'dropped', unstopped: 'droppedUnstopped' }),
+        approve: Object.freeze({ name: 'approve', route: 'approve', done: 'approved', unstopped: 'approvedUnstopped' }),
         reopen: Object.freeze({ name: 'reopen', route: 'reopen', done: 'reopened' }),
       }),
+      /** A settings write's success copy (in the owner actions' shape). */
+      settingCopy: Object.freeze({ done: 'settingSaved' }),
       css: Object.freeze({
         root: 'fb-tb', bar: 'fb-tb-bar', heading: 'fb-tb-heading', list: 'fb-tb-list', head: 'fb-tb-head', subtasks: 'fb-tb-subtasks',
         card: 'fb-tb-card', title: 'fb-tb-title', memoText: 'fb-tb-memo-text', meta: 'fb-tb-meta', note: 'fb-tb-note', noteBox: 'fb-tb-note-box',
         clamp: 'fb-tb-clamp', link: 'fb-tb-link', meter: 'fb-tb-meter', fill: 'fb-tb-fill', percent: 'fb-tb-percent',
         chip: 'fb-tb-chip', summary: 'fb-tb-summary', counts: 'fb-tb-counts', count: 'fb-tb-count', overall: 'fb-tb-overall',
         stack: 'fb-tb-stack', segment: 'fb-tb-segment', clean: 'fb-tb-clean', fish: 'fb-tb-fish',
-        quote: 'fb-tb-quote', quoteMark: 'fb-tb-quote-mark', limit: 'fb-tb-limit', running: 'fb-tb-running', slot: 'fb-tb-slot', confirm: 'fb-tb-confirm', input: 'fb-tb-input',
+        quote: 'fb-tb-quote', quoteMark: 'fb-tb-quote-mark', limit: 'fb-tb-limit', running: 'fb-tb-running', owners: 'fb-tb-owners', approve: 'fb-tb-approve', slot: 'fb-tb-slot', confirm: 'fb-tb-confirm', input: 'fb-tb-input',
         toggle: 'fb-tb-toggle', chevron: 'fb-tb-chevron', condensed: 'fb-tb-condensed', line: 'fb-tb-line', mark: 'fb-tb-mark', details: 'fb-tb-details',
         group: 'fb-tb-group', groupToggle: 'fb-tb-group-toggle', memo: 'fb-tb-memo', section: 'fb-tb-section', subheading: 'fb-tb-subheading',
         notice: 'fb-tb-notice', error: 'fb-tb-error', empty: 'fb-tb-empty', select: 'fb-tb-select',
@@ -222,13 +230,15 @@ window.__ModuleLoader__.load({
       'reason.daily-limit': 'Daily maximum reached', 'reason.min-interval': 'Minimum interval not yet passed', 'reason.next-day': 'Next local day',
       deliveryUnconfirmed: 'Delivery to Fishball unconfirmed', importBlocked: 'Old board not imported',
       importBlockedText: 'The previous task board could not be imported yet ({why}). Nothing was changed; it is tried again at each start.',
-      // The owner's Drop and Reopen.
+      // The owner's Drop, Approve and Reopen.
       cancel: 'Cancel',
       dropTask: 'Drop task', dropConfirm: 'Drop this task? Its sessions are stopped and handed back to you (one another open task uses is only detached). It keeps its history.', confirmDrop: 'Drop',
       dropped: 'Task dropped.',
       droppedUnstopped: 'Task dropped. These sessions could not be stopped and were only detached: {sessions}. Fishball has been told.',
       reopenTask: 'Reopen task', reopenPlaceholder: 'Why reopen / how to continue (required)', confirmReopen: 'Reopen',
       reopened: 'Task reopened.',
+      approve: 'Approve', approveTask: 'Approve {title}', approved: 'Approved: {title}.',
+      approvedUnstopped: 'Approved: {title}. These sessions could not be stopped and were only detached: {sessions}. Fishball has been told.',
       // Settings.
       updaterModel: 'Auto-update model', updaterOff: 'Off (no automatic updates)',
       updaterPrivacy: 'When on, each time a session attached to a task returns, its final report and the attached tasks’ titles, notes, status and progress are sent to this model. It only records progress and notes; it never changes a status. Off: no request is made; Fishball is still woken.',
@@ -280,6 +290,8 @@ window.__ModuleLoader__.load({
       droppedUnstopped: '任务已放弃。以下会话无法停止，仅已解除关联：{sessions}。已告知 Fishball。',
       reopenTask: '重新打开任务', reopenPlaceholder: '为什么重新打开 / 如何继续（必填）', confirmReopen: '重新打开',
       reopened: '任务已重新打开。',
+      approve: '批准', approveTask: '批准 {title}', approved: '已批准：{title}。',
+      approvedUnstopped: '已批准：{title}。以下会话无法停止，仅已解除关联：{sessions}。已告知 Fishball。',
       updaterModel: '自动更新模型', updaterOff: '关闭（不自动更新）',
       updaterPrivacy: '开启后，每当关联到任务的会话返回，它的最终回报以及所关联任务的标题、备注、状态和进度会发送给此模型。它只记录进度和备注，从不更改状态。关闭时不发出任何请求，Fishball 仍会被唤醒。',
       modelsFailed: '无法载入模型列表，请稍后重试。',
@@ -364,6 +376,12 @@ window.__ModuleLoader__.load({
       `.${S.limit}{flex-shrink:0;display:inline-flex;align-items:center;gap:4px;height:20px;padding:0 7px;border:1px solid var(--dsw-alias-border-l3);border-radius:var(--dsw-radius-xl);font:var(--dsw-font-xxs-12);color:var(--dsw-alias-label-secondary);white-space:nowrap}`,
       `.${S.meta}{display:flex;align-items:center;gap:8px;min-width:0;flex-wrap:wrap;font:var(--dsw-font-xxs-12);color:var(--dsw-alias-label-secondary)}`,
       `.${S.slot}{margin-inline-start:auto;flex:none;display:inline-flex}`,
+      // An awaiting-review card's Approve sits immediately left of Drop (the approved design); the pair
+      // takes the trailing place, so Drop keeps its usual slot.
+      `.${S.owners}{margin-inline-start:auto;flex:none;display:inline-flex;align-items:center;gap:4px}`,
+      `.${S.owners}>.${S.slot}{margin-inline-start:0}`,
+      `.${S.owners} .${S.approve}{height:${BOARD.slotPx}px;padding:0 10px;border-color:${mix(reviewVar, BOARD.mix.reviewBorder)};background:${layer};color:${mix(reviewVar, BOARD.mix.approveText, 'var(--dsw-alias-label-primary)')};font:var(--dsw-font-xxs-strong-12)}`,
+      `.${S.owners} .${S.approve}:hover{background:${mix(reviewVar, BOARD.mix.approveHover, layer)}}`,
       `.${S.slot} button{box-sizing:border-box;width:${BOARD.slotPx}px;height:${BOARD.slotPx}px;min-width:${BOARD.slotPx}px;padding:0;display:inline-flex;align-items:center;justify-content:center}`,
       `.${S.slot} svg{flex:none}`,
       `.${S.running}{font:var(--dsw-font-xxs-strong-12);color:var(--dsw-alias-label-primary)}`,
@@ -510,13 +528,16 @@ window.__ModuleLoader__.load({
       return (at) => (Number.isFinite(at) ? (day.format(at) === today ? time : dated).format(at) : undefined)
     }
 
-    /** A Drop's sessions that could not be stopped or released (the owner's line names them). */
+    /** A close's (Drop's, Approve's) sessions that could not be stopped or released (the owner's line names them). */
     const failedOf = (body) => list(body?.sessions).filter((session) => session.outcome === BOARD.failedOutcome).map((session) => shortIdOf(session.sessionId))
-    /** The outcome line of any write, from the route's answer: `done` names its success copy. */
-    function outcomeOf(t, { status, body }, done) {
+    /**
+     * The outcome line of any write, from the route's answer: `copy.done` names its success copy,
+     * `copy.unstopped` (a close's) the one naming sessions it could not stop.
+     */
+    function outcomeOf(t, { status, body }, copy, vars) {
       if (status === BOARD.http.ok && body?.ok === true) {
         const failed = failedOf(body)
-        return failed.length > 0 ? { text: t('droppedUnstopped', { sessions: failed.join(BOARD.listSeparator) }), done: true, error: true } : { text: t(done), done: true }
+        return failed.length > 0 && copy.unstopped ? { text: t(copy.unstopped, { ...vars, sessions: failed.join(BOARD.listSeparator) }), done: true, error: true } : { text: t(copy.done, vars), done: true }
       }
       const code = body?.code
       if (code === BOARD.code.stale) return { text: t('changed'), error: true }
@@ -532,10 +553,10 @@ window.__ModuleLoader__.load({
     function useWrite(t) {
       const [busy, setBusy] = React.useState(false)
       const [outcome, setOutcome] = React.useState(undefined)
-      const send = async (path, payload, done) => {
+      const send = async (path, payload, copy, vars) => {
         setBusy(true)
         setOutcome(undefined)
-        const result = outcomeOf(t, await request(path, payload), done)
+        const result = outcomeOf(t, await request(path, payload), copy, vars)
         setBusy(false)
         setOutcome(result)
         return result
@@ -614,8 +635,10 @@ window.__ModuleLoader__.load({
      * button the settings screen puts in that same corner) and its outcome and connection lines. The
      * header never wraps the corner: it stays at the top right on every screen.
      */
-    function Screen({ title, back, corner, focus, lines, extra, children }) {
-      const heading = React.useRef(null)
+    function Screen({ title, back, corner, focus, headingRef, lines, extra, children }) {
+      const own = React.useRef(null)
+      // The board passes its own ref, so an action that removes the focused control can move focus here.
+      const heading = headingRef ?? own
       React.useEffect(() => { if (focus) heading.current?.focus() }, [])
       return h('section', { className: S.screen, 'aria-label': title, ...extra },
         h('div', { className: S.top },
@@ -759,6 +782,20 @@ window.__ModuleLoader__.load({
     }
     const isPending = (view, task, kind) => view.pending?.taskId === task.id && view.pending.kind === kind.name
 
+    /**
+     * Approve (the approved design, docs/proposals/taskboard-approve/): a labeled native button,
+     * outside the title's quote button, so the card's click guard (BOARD.interactive) never quotes on
+     * it and the composer draft is untouched. One click, no confirmation, no note.
+     */
+    const ApproveButton = ({ task, view }) => button(view.t('approve'), () => view.approve(task), {
+      variant: BOARD.variant.outline, className: S.approve, 'aria-label': view.t('approveTask', { title: task.title }),
+      disabled: view.busy, [HOOK.action]: BOARD.action.approve,
+    })
+    /** The owner's controls of an open card: Approve immediately left of Drop on a task awaiting review; else Drop alone. */
+    const OwnerActions = ({ task, kind, view }) => (task.status === BOARD.awaitingReview
+      ? h('span', { className: S.owners }, h(ApproveButton, { task, view }), h(OwnerSlot, { task, kind, view }))
+      : h(OwnerSlot, { task, kind, view }))
+
     /** A task as the view draws it: condensed when its whole subtree is closed, else a full card. */
     const TaskNode = ({ task, view }) => h(view.shape.allClosed(task) ? CondensedRow : FullRow, { task, view })
 
@@ -786,7 +823,7 @@ window.__ModuleLoader__.load({
             open ? h(Meter, { value: task.progress, max: BOARD.progress.max, label: t('progress') }) : null,
             open ? h('span', { className: S.percent }, percentText(task.progress)) : null,
             h(LimitChip, { t, routine: task.routine }),
-            h(OwnerSlot, { task, kind, view })),
+            h(OwnerActions, { task, kind, view })),
           isPending(view, task, BOARD.owner.drop) ? h(DropConfirm, { task, view }) : null,
           isPending(view, task, BOARD.owner.reopen) ? h(ReopenConfirm, { task, view }) : null,
           open ? h(WakeMeta, { t, task, clock: view.clock }) : null,
@@ -895,7 +932,7 @@ window.__ModuleLoader__.load({
       const choices = new Map(list(models?.list).map((model) => [modelKey(model), model]))
       const current = board.updater?.model ?? null
       const key = modelKey(current)
-      const setting = (payload) => void write.send(BOARD.route.settings, payload, 'settingSaved')
+      const setting = (payload) => void write.send(BOARD.route.settings, payload, BOARD.settingCopy)
       const pick = (event) => {
         const model = choices.get(event.target.value)
         setting({ updaterModel: model ? { provider: model.provider, model: model.model } : null })
@@ -944,6 +981,7 @@ window.__ModuleLoader__.load({
       const [flips, setFlips] = React.useState(() => new Set())
       const [pending, setPending] = React.useState(undefined)
       const write = useWrite(t)
+      const heading = React.useRef(null)
       const clock = React.useMemo(() => clockOf(board, language), [board.timeZone, board.now, language])
       const go = (name) => { setScreen(name); setMoved(true); setPending(undefined); write.clear() }
       const lines = [lost ? { text: closed ? t('closed') : t('lost') } : null, write.outcome ? { text: write.outcome.text, error: write.outcome.error } : null]
@@ -961,19 +999,25 @@ window.__ModuleLoader__.load({
         try { accepted = inputActions?.insertQuote?.(text, { label: t('quoteLabel'), title: task.title, detail: task.id, body: text }) === true } catch { accepted = false }
         write.say(accepted ? { text: t('quoted', { title: task.title }) } : { text: t('quoteRefused'), error: true })
       }
+      /** One owner write; its outcome line names the task. Answers whether it was done. */
       const act = async (kind, task, instruction) => {
         const payload = { taskId: task.id, expectedVersion: task.version, ...(instruction === undefined ? {} : { instruction }) }
-        if ((await write.send(BOARD.route[kind.route], payload, kind.done)).done) setPending(undefined)
+        const { done } = await write.send(BOARD.route[kind.route], payload, kind, { title: task.title })
+        if (done) setPending(undefined)
+        return done
       }
+      // An approved task leaves the open list, taking the focused Approve with it: focus goes to the
+      // board's heading, never to another task's action (the approved design).
+      const approve = async (task) => { if (await act(BOARD.owner.approve, task)) heading.current?.focus() }
       const view = {
-        t, clock, shape: shapeOf(board.tasks), pending, busy: write.busy, quote, act,
+        t, clock, shape: shapeOf(board.tasks), pending, busy: write.busy, quote, act, approve,
         setPending: (next) => { setPending(next); write.clear() },
         flipped: (key) => flips.has(key),
         flip: (key) => setFlips((current) => { const next = new Set(current); if (!next.delete(key)) next.add(key); return next }),
       }
       const corner = h(Corner, { label: t('boardSettings'), Icon: IconSettingsOutlineRegular, onClick: () => go(BOARD.screen.settings), action: BOARD.action.settings })
       const unassigned = list(board.unassigned)
-      return framed(h(Screen, { key: screen, title: joinText(t('tasks'), t('unfinished', { n: board.tasks.filter(isOpen).length })), corner, focus: moved, lines },
+      return framed(h(Screen, { key: screen, title: joinText(t('tasks'), t('unfinished', { n: board.tasks.filter(isOpen).length })), corner, focus: moved, headingRef: heading, lines },
         h(Summary, { tasks: board.tasks, t }),
         // No hint line between the summary and the list (the user's U1, 2026-11-29): the quote mark and
         // each card's label ("Quote … in Fishball chat") say what a click does.

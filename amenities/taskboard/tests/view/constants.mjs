@@ -161,3 +161,37 @@ export const HARNESS = Object.freeze({
   evidence: Object.freeze({ board: 'taskboard-board-light-360.png', settings: 'taskboard-settings-light-360.png' }),
   png: 'png',
 })
+/**
+ * AP: the owner's Approve (C §4 Approve; the approved design docs/proposals/taskboard-approve/ on
+ * taskboard-approve-design @5227ccf1, board.html; the lead's requirements of 2026-11-30): the public markup, DSH's
+ * Button variant, the route and the English / Chinese copy, verbatim; the opt-in evidence PNG names (harness).
+ */
+export const AP = Object.freeze({
+  action: 'approve',
+  /** The design's owner-controls container (board.html `span.owners`, as the client names it). */
+  owners: 'fb-tb-owners',
+  notice: 'fb-tb-notice',
+  variant: 'outline',
+  route: '/api/fishball-taskboard/approve',
+  label: Object.freeze({ en: 'Approve', zh: '批准' }),
+  aria: (title) => 'Approve ' + title,
+  approved: Object.freeze({ en: (title) => 'Approved: ' + title + '.', zh: (title) => '已批准：' + title + '。' }),
+  /**
+   * C §4 Approve (the lead, 2026-11-30): the outcome line (role alert) when the answer lists a session with outcome
+   * failed; `ids` are the failed sessions' short ids (Q.copy.shortId), in the answer's order, joined by ", " (test
+   * reading). Drop's own line starts "Task dropped." instead (`droppedPrefix`).
+   */
+  approvedUnstopped: Object.freeze({
+    en: (title, ids) => 'Approved: ' + title + '. These sessions could not be stopped and were only detached: ' + ids.join(', ') + '. Fishball has been told.',
+    zh: (title, ids) => '已批准：' + title + '。以下会话无法停止，仅已解除关联：' + ids.join(', ') + '。已告知 Fishball。',
+  }),
+  droppedPrefix: 'Task dropped',
+  /** C §3.1: the close outcomes an answer's session entry carries. */
+  outcome: Object.freeze({ released: 'released', stopped: 'stopped', detached: 'detached', failed: 'failed' }),
+  stale: 'Not done: the board changed meanwhile. The current board is shown; check and try again.',
+  refused: (code, hint) => 'Refused (' + code + '). ' + hint,
+  network: 'Not done: the board could not be written. Try again.',
+  /** Controls the design rules out. */
+  forbidden: /approve all|undo/i,
+  evidence: Object.freeze({ before: 'approve-before.png', after: 'approve-after.png' }),
+})

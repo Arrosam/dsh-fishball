@@ -15,12 +15,12 @@ import { scenario } from 'fishball-test-helpers/dsh-world'
 import { sleep, until } from 'fishball-test-helpers/wait'
 import { CLOSE_END, CLOSING, CODE, DSH, FAKE_CORE, FIXTURE, OWNER, ROUTE, SESSION_STATE, STATUS, STORE, TARGET, TOOL, WAIT } from './system/constants.mjs'
 import { refused, row, sessionOf, setWorker, worker } from './system/cases.mjs'
-import { activityHas, assertStopThenRelease, bodyOf, closeAnswer, drop, sessionOps } from './system/owner.mjs'
+import { OP_FAILURES, activityHas, assertStopThenRelease, bodyOf, closeAnswer, drop, sessionOps } from './system/owner.mjs'
 import { ask, blockedByWait, stateIs, taskAt, whenBlocked } from './system/waiting.mjs'
 import { Taskboard, connected, failed, json, sharedWorld, worldOptions } from './system/world.mjs'
 
 const world = sharedWorld('tb-close')
-const { released, stopped, detached, failed: couldNotStop } = OWNER.outcome
+const { released, detached, failed: couldNotStop } = OWNER.outcome
 
 // ---------------------------------------------------------------- shared steps and checks
 /** The stored board (C §2, DSH's JSON storage unit), or null while not written. */
@@ -135,12 +135,7 @@ for (const to of CLOSING) {
 }
 
 // ================================================================= TBC-DT-02: stop / release outcomes and sharing (DT)
-for (const [label, answers, outcome, ops] of [
-  ['stop refused', { [FAKE_CORE.sessionStop]: FAKE_CORE.opAnswer.refuse }, couldNotStop, [FAKE_CORE.sessionStop]],
-  ['stop throws', { [FAKE_CORE.sessionStop]: FAKE_CORE.opAnswer.throw }, couldNotStop, [FAKE_CORE.sessionStop]],
-  ['release refused', { [FAKE_CORE.sessionRelease]: FAKE_CORE.opAnswer.refuse }, stopped, FAKE_CORE.sessionOps],
-  ['release throws', { [FAKE_CORE.sessionRelease]: FAKE_CORE.opAnswer.throw }, stopped, FAKE_CORE.sessionOps],
-]) {
+for (const [label, answers, outcome, ops] of OP_FAILURES) {
   row(world, 'TBC-DT-02', label, 'Fishball\'s → done with session_' + label + ': calls ' + ops.join(' then ') + ', outcome ' + outcome + ', the task still closes (done, version + 1, the binding ended closed) and one wake:false notice names the session', async (tb) => {
     const t = await attached(tb, 'close ' + label)
     await tb.call('coreSessionOps', { sessionId: t.s, answers })

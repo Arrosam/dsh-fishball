@@ -1,0 +1,26 @@
+/* Light host tokens and presentation frame. Board layout comes from board.css. */
+:root{--sans:system-ui,sans-serif;--dsw-font-xs-13:13px/1.45 var(--sans);--dsw-font-xs-strong-13:600 13px/1.45 var(--sans);--dsw-font-s-strong-14:600 14px/1.4 var(--sans);--dsw-font-xxs-12:12px/1.4 var(--sans);--dsw-font-xxs-strong-12:600 12px/1.4 var(--sans);--dsw-alias-bg-layer-1:white;--dsw-alias-border-l2:#dedee3;--dsw-alias-border-l3:#d3d3d9;--dsw-alias-label-primary:#25242a;--dsw-alias-label-secondary:#605e67;--dsw-alias-label-tertiary:#74717d;--dsw-alias-state-success-primary:#29845a;--dsw-alias-state-done-primary:#8263c9;--dsw-alias-state-warn-primary:#af7928;--dsw-alias-state-business-primary:#7558ba;--dsw-focus-ring-width:2px;--dsw-radius-md:8px;--dsw-radius-sm:6px;--dsw-radius-xs:4px;--dsw-radius-xl:20px;color:var(--dsw-alias-label-primary);font:14px/1.5 var(--sans)}
+
+*{box-sizing:border-box}
+body{margin:0;background:#f7f7f9}
+main{max-width:1080px;margin:0 auto;padding:14px clamp(14px,3vw,40px)}
+header{border-bottom:1px solid #d8d7dd;padding-bottom:10px}
+small,figcaption{font:600 11px/1.5 var(--sans);letter-spacing:.09em;text-transform:uppercase;color:#635e6b}
+small{display:flex;align-items:center;gap:8px}
+small svg{background:#27262a;border-radius:6px;padding:3px}
+h1{font:600 clamp(24px,3vw,36px)/1.2 var(--sans);letter-spacing:-.04em;margin:5px 0 3px}
+header p{margin:0;color:#625f68}
+.states{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:24px}
+figure{margin:10px 0 0}
+figcaption{margin:0 0 8px}
+.panel{background:white;border:1px solid #d8d7dd;border-radius:10px;overflow:hidden}
+.panel button{cursor:pointer}
+.ghost{display:inline-grid;place-items:center;border:0;border-radius:6px;width:28px;height:28px;background:transparent}
+.ghost:hover{background:#ededf0}
+.owners{margin-inline-start:auto;display:inline-flex;align-items:center;gap:4px}
+.approve{border:1px solid #b5a2d6;border-radius:6px;background:white;color:#554075;font:var(--dsw-font-xxs-strong-12);height:28px;padding:0 10px}
+.approve:hover{background:#f1ecf9}
+button:focus-visible{outline:2px solid #7558ba;outline-offset:1px}
+@media(max-width:780px){.states{grid-template-columns:minmax(0,1fr);gap:0}
+main{max-width:520px}
+}
