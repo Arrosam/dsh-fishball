@@ -397,22 +397,27 @@ caseTest(id, '', 'singleton submissions reach the manager in order of submission
   })
 }))
 
-caseTest(id, '', 'a failed singleton enqueue leaves that question visible when a sibling is answered', options, (t) => withWorld(t, async ({ boot }) => {
+// Updated for the final delivery rule (the user, 2026-11-30, R4): the answer is steered like the composer; a steer
+// DSH refuses refuses the POST (409 operation-failed) and leaves the question pending, so a sibling still answers.
+caseTest(id, '', 'a refused steer leaves that question pending (409 operation-failed) when a sibling is answered', options, (t) => withWorld(t, async ({ boot }) => {
   await boot(async ({ manager, answer, snapshot }) => {
     const cardId = cardIdOf(await call(manager, FORM.ask, { questions: batch }))
     const [first, second] = batchAnswers
-    const enqueue = t.mock.method(manager, 'followup', async () => { throw new Error('Fixture refused enqueue') })
+    const steer = t.mock.method(manager, 'steer', () => { throw new Error('Fixture refused steer') })
     try {
-      assert.equal((await answer(cardId, [first])).ok, false, 'the failed enqueue must not report success')
-      assert.equal(enqueue.mock.callCount(), 1, 'the valid answer must have reached the host queue seam')
-    } finally { enqueue.mock.restore() }
+      const refused = await answer(cardId, [first])
+      assert.equal(refused.ok, false, 'the refused steer must not report success')
+      assert.equal(refused.status, 409)
+      assert.deepEqual(await refused.json(), { ok: false, code: 'operation-failed' })
+      assert.ok(steer.mock.callCount() >= 1, 'the valid answer must have reached the steer')
+    } finally { steer.mock.restore() }
     expectPending(await snapshot(), manager.id, [{ cardId, questions: batch }])
-    assert.deepEqual(userMessages(manager), [], 'the failed enqueue did not admit a message')
+    assert.deepEqual(userMessages(manager), [], 'the refused steer did not admit a message')
 
     const answers = [second]
     const response = await answer(cardId, answers)
-    assert.ok(response.ok, 'sibling should still enqueue: HTTP ' + response.status + ' ' + await response.text())
-    await manager.whenIdle()
+    assert.ok(response.ok, 'sibling should still be sent: HTTP ' + response.status + ' ' + await response.text())
+    await answersArrived(manager, 1)
     expectPending(await snapshot(), manager.id, [{ cardId, questions: [FORM.first] }])
     assert.equal(userMessages(manager).length, 1, 'only the accepted sibling delivers a message')
     expectUserAnswer(userMessages(manager)[0], { cardId, answers }, batch)
@@ -420,71 +425,50 @@ caseTest(id, '', 'a failed singleton enqueue leaves that question visible when a
     // R2 retry: the refused answer, sent again, delivers the summary text for that one question.
     const retried = [first]
     assert.ok((await answer(cardId, retried)).ok, 'the refused answer must be accepted on retry')
-    await manager.whenIdle()
+    await answersArrived(manager, 2)
     assert.equal(userMessages(manager).length, 2)
     expectUserAnswer(userMessages(manager)[1], { cardId, answers: retried }, batch)
   })
 }))
 
+// Updated for the final delivery rule (the user, 2026-11-30, R3(c)): DSH empties its queue on restart, so answers
+// accepted during a live turn and never admitted come back after a clean restart as returnedAnswers on their card
+// (beside the unanswered siblings); nothing is delivered on its own, and re-sending them delivers each once.
 const RESTART = [
-  {
-    title: 'an answer accepted during a live turn wakes the same session exactly once after a clean restart without opening the page',
-    questions: freeBatch, submissions: [freeAnswers], remaining: [],
-  },
-  {
-    title: 'a queued singleton answer and its unanswered sibling survive a clean restart',
-    questions: batch, submissions: [batchAnswers.slice(1)], remaining: batch.slice(0, 1),
-  },
-  {
-    title: 'two queued singleton answers recover exactly once in submission order after a clean restart',
-    questions: [...batch, LONG.notes], submissions: [[batchAnswers[1]], [batchAnswers[0]]], remaining: [LONG.notes],
-  },
+  { title: 'an answer accepted during a live turn and never admitted comes back after a clean restart as returnedAnswers; its re-send arrives once', questions: freeBatch, submissions: [freeAnswers] },
+  { title: 'a queued singleton answer comes back after a clean restart beside its unanswered sibling', questions: batch, submissions: [batchAnswers.slice(1)] },
+  { title: 'two queued singleton answers both come back after a clean restart; one re-send delivers both once', questions: [...batch, LONG.notes], submissions: [[batchAnswers[1]], [batchAnswers[0]]] },
 ]
-for (const { title, questions, submissions, remaining } of RESTART) {
+for (const { title, questions, submissions } of RESTART) {
   caseTest(id, '', title, options, (t) => withWorld(t, async ({ boot, sdk }) => {
-    const { createUserMessage } = await sdk.host('dsh-llm')
-    const activePrompt = 'Keep this fixture turn active until DSH shuts down.'
-    const holdTurn = async ({ signal }) => {
-      // Only a clean host shutdown releases the in-flight turn, so the submitted answer cannot be
-      // admitted before disposal. The fake provider is the only stalled dependency.
-      if (!signal.aborted) await new Promise((resolve) => signal.addEventListener('abort', resolve, { once: true }))
-    }
-    const pending = (cardId) => remaining.length ? [{ cardId, questions: remaining }] : []
-    const { sessionId, payloads, cardId } = await boot(async ({ manager, requests, answer, snapshot }) => {
+    const { sessionId, cardId } = await boot(async ({ manager, requests, answer, snapshot }) => {
       const cardId = cardIdOf(await call(manager, FORM.ask, { questions }))
-      manager.steer(createUserMessage({ source: { kind: HOST.user }, content: [{ type: 'text', text: activePrompt }] }))
-      assert.ok(await until(() => requests.length > 0, HOST.callBudget), 'manager did not reach the held model request')
-      assert.equal(manager.status, 'running')
-      const payloads = []
+      await busy(sdk, manager, requests)
       for (const answers of submissions) {
         const response = await answer(cardId, answers)
         assert.ok(response.ok, 'live turn should accept the answer: HTTP ' + response.status + ' ' + await response.text())
-        payloads.push({ cardId, answers })
       }
-      expectPending(await snapshot(), manager.id, pending(cardId))
-      assert.deepEqual(userMessages(manager).map(textOf), [activePrompt], 'answers must still be unadmitted when shutdown begins')
-      return { sessionId: manager.id, payloads, cardId }
-    }, { modelHook: holdTurn })
+      assert.deepEqual(answerTexts(manager), [], 'answers must still be unadmitted when shutdown begins')
+      void snapshot
+      return { sessionId: manager.id, cardId }
+    }, { modelHook: holdUntilAbort })
 
-    await boot(async ({ ctx, requests, snapshot }) => {
-      // Neither ensureSession nor page SSE is touched until recovery: accepting the answer already
-      // gave Fishball responsibility for getting it to the manager without another user interaction.
-      const request = await until(() => requests.find((item) => item.sessionId === sessionId), HOST.callBudget)
-      assert.ok(request, 'a queued accepted answer must wake the original manager session after restart')
-      const manager = ctx.agents.get(sessionId)
-      assert.ok(manager)
-      assert.ok(await until(() => userMessages(manager).length > payloads.length, HOST.callBudget),
-        'all queued replies must reach the manager after restart')
+    await boot(async ({ manager, requests, snapshot, answer }) => {
+      assert.equal(manager.id, sessionId)
+      const returned = submissions.flat()
+      const frame = await untilReturned(snapshot, [cardId])
+      expectReturned(frame, cardId, questions, returned)
+      await sleep(HELD.settleMs)
       await manager.whenIdle()
-      if (payloads.length === 1) assert.equal(requests.length, 1, 'one recovered answer should drive only one turn')
-      const admitted = userMessages(manager).slice(1)
-      const modeled = userInputs(requests.at(-1)).slice(1)
-      for (const actual of [admitted, modeled]) {
-        assert.equal(actual.length, payloads.length, 'every answer must appear exactly once')
-        payloads.forEach((expected, index) => expectUserAnswer(actual[index], expected, questions))
-      }
-      expectPending(await snapshot(), sessionId, pending(cardId))
-    }, { autoOpen: false })
+      assert.deepEqual(answerTexts(manager), [], 'nothing is delivered after the restart on its own')
+      assert.equal(answerPrompts(requests).length, 0)
+      assert.ok((await answer(cardId, returned)).ok, 'the returned answers can be sent again')
+      await answersArrived(manager, 1)
+      assert.equal(answerMessages(manager).length, 1)
+      expectUserAnswer(answerMessages(manager)[0], { cardId, answers: returned }, questions)
+      const rest = questions.filter(({ id: qid }) => !returned.some((item) => item.id === qid))
+      expectPending(await snapshot(), sessionId, rest.length ? [{ cardId, questions: rest }] : [])
+    })
   }))
 }
 
@@ -829,6 +813,11 @@ async function delivered(manager, count) {
   await sleep(HELD_QUIET_MS)
   await manager.whenIdle()
 }
+/** Hold only the first model request, until its turn is aborted; later turns run normally. */
+function holdFirstUntilAbort() {
+  let first = true
+  return async (request) => { if (!first) return; first = false; await holdUntilAbort(request) }
+}
 const holdUntilAbort = async ({ signal }) => { if (!signal.aborted) await new Promise((resolve) => signal.addEventListener('abort', resolve, { once: true })) }
 /** A model hook holding only the first request until `release()`; the manager is busy meanwhile. */
 function firstHeld() {
@@ -997,27 +986,6 @@ caseTest(MERGED.id, 'ST-02 withdraw a queued batch', 'manager busy: {cards: [A Q
   }, { modelHook: held.hook })
 }))
 
-caseTest(MERGED.id, 'ST-03 restart recovery', 'a {cards: [A, B, C]} batch accepted during a live turn and unadmitted at shutdown is re-delivered ONCE after a clean restart (one message carrying all three cards, not one per card), and every card is complete', options, (t) => withWorld(t, async ({ boot, sdk }) => {
-  const { sessionId, entries } = await boot(async ({ manager, requests, answerCards, snapshot }) => {
-    const entries = await fileCards(manager)
-    await busy(sdk, manager, requests)
-    assert.ok((await answerCards(cardsOf(entries))).ok)
-    expectPending(await snapshot(), manager.id, [])
-    assert.equal(userMessages(manager).length, 1, 'the answer must still be unadmitted when shutdown begins')
-    return { sessionId: manager.id, entries }
-  }, { modelHook: holdUntilAbort })
-  await boot(async ({ ctx, requests, snapshot }) => {
-    assert.ok(await until(() => requests.find((item) => item.sessionId === sessionId), HOST.callBudget), 'the queued batch must wake the manager after restart')
-    const manager = ctx.agents.get(sessionId)
-    assert.ok(await until(() => userMessages(manager).length > 1, HOST.callBudget), 'the batch must reach the manager after restart')
-    await manager.whenIdle()
-    const admitted = userMessages(manager).slice(1)
-    assert.equal(admitted.length, 1, 'recovered once, not once per card: ' + JSON.stringify(admitted.map(textOf)))
-    expectCombinedAnswer(admitted[0], entries)
-    expectPending(await snapshot(), sessionId, [])
-  }, { autoOpen: false })
-}))
-
 caseTest(MERGED.id, 'EP-02 description and persona', 'the ask_user description and Fishball\'s own guidance say ONE combined message per send covers every answered card, grouped by cardId with question ids; neither says one message per cardId', options, (t) => withWorld(t, async ({ boot, inspect }) => {
   await boot(async ({ manager }) => {
     const { tools, sections } = await inspect(manager)
@@ -1033,21 +1001,31 @@ caseTest(MERGED.id, 'EP-02 description and persona', 'the ask_user description a
 }))
 
 
-// ===================================================== held replies (the lead's relay, 2026-11-30: delivery to a busy manager)
+// ===================================================== delivery as steered user input (the user, 2026-11-30, final: R1–R4)
 /**
- * Black-box rows from the relayed requirement alone: an accepted send is held by core while the manager runs a
- * turn and handed over only when it is idle, as its own turn; its questions are off the pile meanwhile. If the
- * user stops the turn that claimed the reply before it reached the model, the reply is dropped and its questions
- * come back to the pile (answerable again); another failure (owner teardown) hands it over once more, and a
- * second failure gives the questions back too. Techniques: ST (pending -> held -> delivered; held -> claimed ->
- * stopped -> pending again), DT (how the claiming turn ends: user Stop / teardown once / teardown twice).
+ * Black-box rows from the user's final delivery rules alone. R1: an accepted send is ONE ordinary user message,
+ * steered like the composer: an idle manager starts a turn with it; a busy one admits it at the running turn's
+ * next step (core holds nothing); several sends while busy each arrive as their own message, in send order. R2: a
+ * user Stop or a model error while the message waits leaves it queued in DSH (it arrives with the next wake-up) and
+ * its questions off the pile; nothing is given back. R3: the message is GIVEN BACK (its questions return to the
+ * pile, the card carries returnedAnswers [{id, selected, custom?, returnedAt}] with the user's answers) when it is
+ * removed from DSH's queue, when the turn that claimed it ends before admitting it, or after a clean restart before
+ * it was admitted; a re-send of them is accepted and the returnedAnswers disappear. R4: DSH refusing the steer
+ * itself refuses the POST (409 operation-failed); nothing is queued; the questions stay pending, not returned.
+ * Techniques: ST (pending -> sent -> admitted; sent -> queued -> stopped -> admitted on the next wake; sent ->
+ * claimed / removed / restarted -> returned -> re-sent), DT (how the wait ends × what follows).
  */
 const HELD = Object.freeze({
   preStep: 'agent/pre-step',
   cause: Object.freeze({ user: Object.freeze({ kind: 'user' }), disposed: Object.freeze({ kind: 'disposed' }) }),
+  /** DSH's Stop button cancels with the inbox kept (the lead, 2026-11-30: ApiSessionController.cancel, spike S34). */
+  stop: Object.freeze({ keepInbox: true }),
   settleMs: 1_500,
   /** Within the case's own timeout, so a missing step fails with its message. */
   waitMs: 10_000,
+  refused: Object.freeze({ status: 409, code: 'operation-failed' }),
+  modelFault: 'fbtest: the model call failed',
+  steerFault: 'fbtest: DSH refused the steer',
 })
 /** Cancel, with `cause`, the first `times` turns whose model input carries a Fishball answer envelope. */
 function cancelClaims(manager, cause, times) {
@@ -1061,8 +1039,46 @@ function cancelClaims(manager, cause, times) {
   return seen
 }
 const answerPrompts = (requests) => requests.filter((request) => userInputs(request).some((m) => textOf(m).includes(HOST.answerPrefix)))
+const answerTexts = (manager) => userMessages(manager).map(textOf).filter((text) => text.includes(HOST.answerPrefix))
+const answerMessages = (manager) => userMessages(manager).filter((m) => textOf(m).includes(HOST.answerPrefix))
+/** Wait until `count` answer messages were admitted and the manager is quiet. */
+async function answersArrived(manager, count) {
+  assert.ok(await until(async () => { await manager.whenIdle(); return answerTexts(manager).length >= count }, HELD.waitMs * 2),
+    'expected ' + count + ' answer message(s), got ' + JSON.stringify(answerTexts(manager)))
+  await manager.whenIdle()
+  await sleep(HELD_QUIET_MS)
+  await manager.whenIdle()
+}
+const byQuestionId = (items) => [...items].sort((x, y) => x.id.localeCompare(y.id))
+const withoutStamp = ({ returnedAt, ...answer }) => answer
+const openCardOf = (frame, cardId) => frame.cards.find((item) => item.cardId === cardId && item.state === FORM.open)
+/**
+ * R3: `cardId` is open again, lists `questions` (its pending and returned ones, in question order) and carries exactly
+ * `returned` as returnedAnswers (the answers as sent, keyed by id), each stamped with a finite returnedAt.
+ */
+function expectReturned(frame, cardId, questions, returned) {
+  const listed = openCardOf(frame, cardId)
+  assert.ok(listed, 'the card is not back on the pile: ' + cardId + ' ' + JSON.stringify(frame.cards))
+  assert.deepEqual(listed.questions, questions, 'the returned questions are listed again')
+  const got = listed.returnedAnswers ?? []
+  for (const item of got) assert.ok(Number.isFinite(item.returnedAt), 'returnedAt must be a time: ' + JSON.stringify(item))
+  assert.deepEqual(byQuestionId(got.map(withoutStamp)), byQuestionId(returned), 'returnedAnswers carry the user\'s earlier answers')
+}
+const nothingReturned = (frame) => frame.cards.every((item) => !(item.returnedAnswers?.length > 0))
+/** Poll the pile until every `cardIds` card is back with returnedAnswers. */
+async function untilReturned(snapshot, cardIds) {
+  let frame
+  const back = await until(async () => {
+    frame = await snapshot()
+    return cardIds.every((cardId) => openCardOf(frame, cardId)?.returnedAnswers?.length > 0)
+  }, HELD.waitMs)
+  assert.ok(back, 'not given back: ' + JSON.stringify(frame?.cards))
+  return frame
+}
+/** The re-send of what came back: one {cards} body built from each card's returnedAnswers. */
+const resendOf = (frame, cardIds) => cardIds.map((cardId) => ({ cardId, answers: openCardOf(frame, cardId).returnedAnswers.map(withoutStamp) }))
 
-caseTest(MERGED.id, 'ST-04 held while busy', 'manager busy: two sends (A, then B and C) are accepted and held: no new user message, their questions off the pile; after the turn each arrives as its own turn, one message per send, in send order', options, (t) => withWorld(t, async ({ boot, sdk }) => {
+caseTest(MERGED.id, 'ST-04 busy: admitted at the next step', 'R1: manager busy: two sends (A, then B and C) are accepted, off the pile and not yet admitted; when the running turn takes its next step both are admitted at that step (the first model request after it carries both, in send order), each as its own message', options, (t) => withWorld(t, async ({ boot, sdk }) => {
   const held = firstHeld()
   await boot(async ({ manager, requests, snapshot, answerCards }) => {
     const [a, b, c] = await fileCards(manager)
@@ -1070,154 +1086,213 @@ caseTest(MERGED.id, 'ST-04 held while busy', 'manager busy: two sends (A, then B
     assert.ok((await answerCards(cardsOf([a]))).ok)
     assert.ok((await answerCards(cardsOf([b, c]))).ok)
     expectPending(await snapshot(), manager.id, [])
-    await sleep(HELD.settleMs)
-    assert.equal(userMessages(manager).length, 1, 'nothing reaches the busy manager while its turn runs')
+    assert.deepEqual(answerTexts(manager), [], 'nothing is admitted before the next step')
+    const heldRequests = requests.length
     held.release()
-    assert.ok(await until(async () => { await manager.whenIdle(); return userMessages(manager).length >= 3 }, HOST.timeout), 'the held sends were not delivered')
-    await manager.whenIdle()
-    const arrived = userMessages(manager).slice(1)
+    await answersArrived(manager, 2)
+    const arrived = answerMessages(manager)
     assert.equal(arrived.length, 2, 'one message per send')
     expectCombinedAnswer(arrived[0], [a])
     expectCombinedAnswer(arrived[1], [b, c])
-    const turns = answerPrompts(requests)
-    assert.ok(turns.length >= 2, 'each held send is its own turn')
-    assert.equal(userInputs(turns[0]).filter((m) => textOf(m).includes(HOST.answerPrefix)).length, 1, 'the first answer turn carries one send only')
+    const next = requests[heldRequests]
+    assert.ok(next, 'no model request after the held one')
+    const seen = userInputs(next).filter((m) => textOf(m).includes(HOST.answerPrefix))
+    assert.equal(seen.length, 2, 'both sends are admitted at the next step, not held for turns of their own')
+    expectCombinedAnswer(seen[0], [a])
+    expectCombinedAnswer(seen[1], [b, c])
   }, { modelHook: held.hook })
 }))
 
-for (const [how, cause, times, givenBack] of [
-  ['user Stop', HELD.cause.user, 1, true],
-  ['owner teardown once', HELD.cause.disposed, 1, false],
-  ['owner teardown twice', HELD.cause.disposed, 2, true],
-]) {
-  caseTest(MERGED.id, 'DT-02 claim ends by ' + how, 'the turn claiming a {cards: [A, C]} reply ends by ' + how + ' before the model sees it -> ' + (givenBack ? 'the reply is dropped: A and C are back on the pile and answer again as one message' : 'handed over once more: one delivered message, the pile stays empty'), options, (t) => withWorld(t, async ({ boot }) => {
+for (const how of ['user Stop', 'model error']) {
+  caseTest(MERGED.id, 'DT-05 waiting message, ' + how, 'R2: a send queued while the manager is busy, then the running turn ends by ' + how + (how === 'user Stop' ? ' (DSH\'s Stop: cancel keeping the inbox)' : '') + ' -> the message stays queued: its questions stay off the pile and nothing is given back; the next send wakes the manager and both arrive, each once, in send order', options, (t) => withWorld(t, async ({ boot, sdk }) => {
+    const gate = Promise.withResolvers()
+    let first = true
+    const hook = async ({ signal }) => {
+      if (!first) return
+      first = false
+      if (how === 'user Stop') { if (!signal.aborted) await new Promise((resolve) => signal.addEventListener('abort', resolve, { once: true })); return }
+      await gate.promise
+      throw new Error(HELD.modelFault)
+    }
+    await boot(async ({ manager, requests, snapshot, answerCards }) => {
+      const [a, b] = await fileCards(manager, MERGED.specs.slice(0, 2))
+      await busy(sdk, manager, requests)
+      assert.ok((await answerCards(cardsOf([a]))).ok)
+      if (how === 'user Stop') manager.cancel(HELD.cause.user, HELD.stop)
+      else gate.resolve()
+      await manager.whenIdle()
+      await sleep(HELD.settleMs)
+      await manager.whenIdle()
+      const frame = await snapshot()
+      assert.equal(openCardOf(frame, a.cardId), undefined, 'the waiting send\'s questions stay off the pile')
+      assert.ok(nothingReturned(frame), 'nothing is given back: ' + JSON.stringify(frame.cards))
+      assert.ok((await answerCards(cardsOf([b]))).ok, 'the next send')
+      await answersArrived(manager, 2)
+      const arrived = answerMessages(manager)
+      assert.equal(arrived.length, 2, 'each send exactly once: ' + JSON.stringify(arrived.map(textOf)))
+      expectCombinedAnswer(arrived[0], [a])
+      expectCombinedAnswer(arrived[1], [b])
+      expectPending(await snapshot(), manager.id, [])
+    }, { modelHook: hook })
+  }))
+}
+
+for (const [how, cause] of [['user Stop', HELD.cause.user], ['owner teardown', HELD.cause.disposed]]) {
+  caseTest(MERGED.id, 'DT-02 claim ends by ' + how, 'R3(b): the turn that claimed a {cards: [A, C]} reply ends by ' + how + ' before admitting it -> given back: A and C are on the pile again with returnedAnswers (the sent answers, a returnedAt each); nothing was admitted; one re-send of them is accepted, arrives once, and the returnedAnswers are gone', options, (t) => withWorld(t, async ({ boot }) => {
     await boot(async ({ manager, requests, snapshot, answerCards }) => {
       const [a, c] = await fileCards(manager, [MERGED.specs[0], MERGED.specs[2]])
-      const seen = cancelClaims(manager, cause, times)
+      const seen = cancelClaims(manager, cause, 1)
       assert.ok((await answerCards(cardsOf([a, c]))).ok)
-      assert.ok(await until(() => seen.claims >= times, HELD.waitMs), 'harness: no turn claimed the reply ' + times + ' time(s), claims: ' + seen.claims)
+      assert.ok(await until(() => seen.claims >= 1, HELD.waitMs), 'harness: no turn claimed the reply')
+      const frame = await untilReturned(snapshot, [a.cardId, c.cardId])
+      expectReturned(frame, a.cardId, a.questions, a.answers)
+      expectReturned(frame, c.cardId, c.questions, c.answers)
       await manager.whenIdle()
-      await sleep(HELD.settleMs)
-      await manager.whenIdle()
-      if (givenBack) {
-        assert.ok(await until(async () => (await snapshot()).cards.filter(({ state }) => state === FORM.open).length === 2, HELD.waitMs), 'the questions did not come back to the pile')
-        expectPending(await snapshot(), manager.id, pendingOf([a, c]))
-        const again = await answerCards(cardsOf([a, c]))
-        assert.ok(again.ok, 'answerable again: HTTP ' + again.status + ' ' + await again.text())
-        assert.ok(await until(async () => { await manager.whenIdle(); return answerPrompts(requests).length > 0 }, HELD.waitMs), 'the new answer did not reach the model')
-        await manager.whenIdle()
-      } else {
-        expectPending(await snapshot(), manager.id, [])
-      }
-      const modeled = answerPrompts(requests)
-      assert.equal(modeled.length, 1, 'the model saw the answer exactly once')
-      expectCombinedAnswer(userInputs(modeled[0]).findLast((m) => textOf(m).includes(HOST.answerPrefix)), [a, c])
-      expectPending(await snapshot(), manager.id, [])
+      assert.deepEqual(answerTexts(manager), [], 'the claimed reply was not admitted')
+      assert.ok((await answerCards(resendOf(frame, [a.cardId, c.cardId]))).ok, 'the returned answers can be sent again')
+      await answersArrived(manager, 1)
+      const arrived = answerMessages(manager)
+      assert.equal(arrived.length, 1, 'the re-send arrives once')
+      expectCombinedAnswer(arrived[0], [a, c])
+      assert.equal(answerPrompts(requests).length, 1, 'the model saw the answer exactly once')
+      const after = await snapshot()
+      expectPending(after, manager.id, [])
+      assert.ok(nothingReturned(after), 'returnedAnswers disappear after the re-send')
     })
   }))
 }
 
-
-// ===================================================== lost hand-over and restart order (the lead's relay, 2026-11-30)
-/**
- * DT-03: the reply is handed to the manager, but its pending entry vanishes without any event while the agent is
- * idle (simulated by swallowing that one hand-over call, `followup`: the agent never sees the message and no
- * discard event is emitted; disposing the manager agent itself always goes through DSH's agent registry and emits
- * its events, so that variant is not faked here). DT over what comes next: another accepted send / an ordinary user
- * turn (an idle edge) -> the lost reply still arrives exactly once, the later send as its own message, nothing stuck.
- * ST-05: three sends held while busy, in an order that differs from their cardIds' lexical order, survive a clean
- * restart and arrive one per turn in send order.
- */
-const LOST = Object.freeze({ seam: 'followup', userText: 'FBTEST ordinary user turn after a lost hand-over.' })
-/** Swallow the manager's next hand-over call (no message reaches it, no event); returns how many were swallowed. */
-function loseNextHandOver(t, manager) {
-  const lost = { count: 0 }
-  const real = manager[LOST.seam].bind(manager)
-  const mock = t.mock.method(manager, LOST.seam, async (...args) => {
-    if (lost.count > 0) return real(...args)
-    lost.count += 1
-    return undefined
-  })
-  lost.restore = () => mock.mock.restore()
-  return lost
-}
-const answerTexts = (manager) => userMessages(manager).map(textOf).filter((text) => text.includes(HOST.answerPrefix))
-
-for (const next of ['another send', 'an idle edge']) {
-  caseTest(MERGED.id, 'DT-03 lost hand-over, then ' + next, 'a reply handed to the idle manager whose entry vanishes without an event; then ' + next + ' -> the lost reply arrives exactly once' + (next === 'another send' ? ', the later send as its own message after it' : '') + '; nothing is stuck and the pile is empty', options, (t) => withWorld(t, async ({ boot, sdk }) => {
-    await boot(async ({ manager, snapshot, answerCards }) => {
-      const [a, b] = await fileCards(manager, MERGED.specs.slice(0, 2))
-      const lost = loseNextHandOver(t, manager)
-      assert.ok((await answerCards(cardsOf([a]))).ok, 'the first send is accepted')
-      assert.ok(await until(() => lost.count === 1, HELD.waitMs), 'harness: the hand-over was never attempted')
-      await sleep(HELD.settleMs)
-      assert.deepEqual(answerTexts(manager), [], 'harness: the lost reply did not reach the manager')
-      if (next === 'another send') {
-        assert.ok((await answerCards(cardsOf([b]))).ok, 'the later send is accepted')
-      } else {
-        const { createUserMessage } = await sdk.host('dsh-llm')
-        manager.steer(createUserMessage({ source: { kind: HOST.user }, content: [{ type: 'text', text: LOST.userText }] }))
-      }
-      const expected = next === 'another send' ? [[a], [b]] : [[a]]
-      assert.ok(await until(async () => { await manager.whenIdle(); return answerTexts(manager).length >= expected.length }, HELD.waitMs * 2),
-        'the lost reply is stuck: ' + JSON.stringify(answerTexts(manager)))
-      await manager.whenIdle()
-      await sleep(HELD.settleMs)
-      await manager.whenIdle()
-      const arrived = userMessages(manager).filter((m) => textOf(m).includes(HOST.answerPrefix))
-      assert.equal(arrived.length, expected.length, 'each reply exactly once: ' + JSON.stringify(arrived.map(textOf)))
-      expected.forEach((entries, index) => expectCombinedAnswer(arrived[index], entries))
-      expectPending(await snapshot(), manager.id, next === 'another send' ? [] : [pendingOf([b])[0]])
-    })
-  }))
-}
-
-caseTest(MERGED.id, 'ST-05 restart keeps send order', 'three sends held while busy, sent in an order unlike their cardIds\' lexical order, then a clean restart before delivery -> after the restart they arrive one per turn, in send order, each exactly once', options, (t) => withWorld(t, async ({ boot, sdk }) => {
-  const { sessionId, order } = await boot(async ({ manager, requests, answerCards, snapshot }) => {
-    const filed = await fileCards(manager)
-    // Send in reverse lexical order of the cardIds (a sort-by-id would deliver them the other way round).
-    const order = [...filed].sort((x, y) => y.cardId.localeCompare(x.cardId))
-    assert.notDeepEqual(order.map(({ cardId }) => cardId), [...order].map(({ cardId }) => cardId).sort(), 'harness: send order equals lexical order')
+caseTest(MERGED.id, 'DT-03 cancel that clears the queue', 'R3(a): manager busy; a {cards: [A, B]} send is queued and the turn is cancelled WITHOUT keeping the inbox (DSH empties its queue) -> given back: A and B on the pile with returnedAnswers; nothing is admitted; one re-send arrives once', options, (t) => withWorld(t, async ({ boot, sdk }) => {
+  await boot(async ({ manager, requests, snapshot, answerCards }) => {
+    const entries = await fileCards(manager, MERGED.specs.slice(0, 2))
     await busy(sdk, manager, requests)
-    for (const entry of order) assert.ok((await answerCards(cardsOf([entry]))).ok)
-    expectPending(await snapshot(), manager.id, [])
-    assert.deepEqual(answerTexts(manager), [], 'the sends must still be held when shutdown begins')
-    return { sessionId: manager.id, order }
-  }, { modelHook: holdUntilAbort })
-  await boot(async ({ ctx, requests, snapshot }) => {
-    assert.ok(await until(() => requests.some((item) => item.sessionId === sessionId), HOST.callBudget), 'the held sends must wake the manager after restart')
-    const manager = ctx.agents.get(sessionId)
-    assert.ok(await until(async () => { await manager.whenIdle(); return answerTexts(manager).length >= order.length }, HOST.timeout), 'not every held send arrived: ' + answerTexts(manager).length)
+    assert.ok((await answerCards(cardsOf(entries))).ok)
+    manager.cancel(HELD.cause.user)
+    const ids = entries.map(({ cardId }) => cardId)
+    const frame = await untilReturned(snapshot, ids)
+    for (const entry of entries) expectReturned(frame, entry.cardId, entry.questions, entry.answers)
     await manager.whenIdle()
-    await sleep(HELD.settleMs)
-    const arrived = userMessages(manager).filter((m) => textOf(m).includes(HOST.answerPrefix))
-    assert.equal(arrived.length, order.length, 'each send exactly once')
-    order.forEach((entry, index) => expectCombinedAnswer(arrived[index], [entry]))
-    const turns = answerPrompts(requests)
-    assert.equal(turns.length, order.length, 'one turn per send')
-    turns.forEach((request, index) => {
-      const answers = userInputs(request).filter((m) => textOf(m).includes(HOST.answerPrefix))
-      expectCombinedAnswer(answers.at(-1), [order[index]])
-    })
-    expectPending(await snapshot(), sessionId, [])
-  }, { autoOpen: false })
+    assert.deepEqual(answerTexts(manager), [], 'the cleared message is not admitted')
+    assert.ok((await answerCards(resendOf(frame, ids))).ok)
+    await answersArrived(manager, 1)
+    expectCombinedAnswer(answerMessages(manager)[0], entries)
+    assert.ok(nothingReturned(await snapshot()), 'returnedAnswers disappear after the re-send')
+  }, { modelHook: holdFirstUntilAbort() })
 }))
 
+caseTest(MERGED.id, 'DT-03 removed from the queue', 'R3(a): manager busy; a {cards: [A]} send waits in DSH\'s queue and is removed from it -> given back with returnedAnswers; when the turn goes on nothing of it is admitted; one re-send arrives once and clears the returnedAnswers', options, (t) => withWorld(t, async ({ boot, sdk }) => {
+  const held = firstHeld()
+  await boot(async ({ manager, requests, snapshot, answerCards }) => {
+    const [a] = await fileCards(manager, [MERGED.specs[0]])
+    await busy(sdk, manager, requests)
+    assert.ok((await answerCards(cardsOf([a]))).ok)
+    const queued = () => [...manager.inbox.nextTurn, ...manager.inbox.nextStep].find((m) => JSON.stringify(m.content).includes(HOST.answerPrefix))
+    assert.ok(await until(() => queued() !== undefined, HELD.waitMs), 'harness: the send is not waiting in DSH\'s queue')
+    manager.inbox.remove(queued().id)
+    const frame = await untilReturned(snapshot, [a.cardId])
+    expectReturned(frame, a.cardId, a.questions, a.answers)
+    held.release()
+    await manager.whenIdle()
+    await sleep(HELD.settleMs)
+    await manager.whenIdle()
+    assert.deepEqual(answerTexts(manager), [], 'the removed message is not admitted')
+    assert.ok((await answerCards(resendOf(frame, [a.cardId]))).ok)
+    await answersArrived(manager, 1)
+    expectCombinedAnswer(answerMessages(manager)[0], [a])
+    assert.ok(nothingReturned(await snapshot()), 'returnedAnswers disappear after the re-send')
+  }, { modelHook: held.hook })
+}))
+
+/** R3(c): sends accepted while a turn runs until DSH shuts down are never admitted; after a clean restart they are back. */
+async function sendThenRestart(boot, sdk, sends) {
+  return boot(async ({ manager, requests, answerCards, snapshot }) => {
+    const entries = await fileCards(manager)
+    await busy(sdk, manager, requests)
+    const sent = new Set()
+    for (const pick of sends) {
+      const chosen = pick(entries)
+      assert.ok((await answerCards(cardsOf(chosen))).ok)
+      for (const { cardId } of chosen) sent.add(cardId)
+    }
+    expectPending(await snapshot(), manager.id, pendingOf(entries.filter(({ cardId }) => !sent.has(cardId))))
+    assert.deepEqual(answerTexts(manager), [], 'harness: the sends must still be unadmitted when shutdown begins')
+    return { sessionId: manager.id, entries }
+  }, { modelHook: holdUntilAbort })
+}
+
+caseTest(MERGED.id, 'ST-03 restart gives back', 'R3(c): a {cards: [A, B, C]} batch accepted during a live turn and never admitted -> after a clean restart all three are back with returnedAnswers and nothing is delivered on its own; one re-send of them is ONE message and clears every returnedAnswers', options, (t) => withWorld(t, async ({ boot, sdk }) => {
+  const { sessionId, entries } = await sendThenRestart(boot, sdk, [(all) => all])
+  await boot(async ({ manager, requests, snapshot, answerCards }) => {
+    assert.equal(manager.id, sessionId)
+    const ids = entries.map(({ cardId }) => cardId)
+    const frame = await untilReturned(snapshot, ids)
+    for (const entry of entries) expectReturned(frame, entry.cardId, entry.questions, entry.answers)
+    await sleep(HELD.settleMs)
+    await manager.whenIdle()
+    assert.deepEqual(answerTexts(manager), [], 'nothing is delivered after the restart on its own')
+    assert.equal(answerPrompts(requests).length, 0)
+    assert.ok((await answerCards(resendOf(frame, ids))).ok)
+    await answersArrived(manager, 1)
+    const arrived = answerMessages(manager)
+    assert.equal(arrived.length, 1, 'one re-send, one message')
+    expectCombinedAnswer(arrived[0], entries)
+    const after = await snapshot()
+    expectPending(after, manager.id, [])
+    assert.ok(nothingReturned(after))
+  })
+}))
+
+caseTest(MERGED.id, 'ST-05 restart gives back every send', 'R3(c): three separate sends (C, A, B) accepted during a live turn and never admitted -> after a clean restart each card is back with its own returnedAnswers; re-sending only B clears B\'s and leaves A\'s and C\'s; B arrives as one message', options, (t) => withWorld(t, async ({ boot, sdk }) => {
+  const { entries } = await sendThenRestart(boot, sdk, [([, , c]) => [c], ([a]) => [a], ([, b]) => [b]])
+  const [a, b, c] = entries
+  await boot(async ({ manager, snapshot, answerCards }) => {
+    const frame = await untilReturned(snapshot, entries.map(({ cardId }) => cardId))
+    for (const entry of entries) expectReturned(frame, entry.cardId, entry.questions, entry.answers)
+    assert.ok((await answerCards(resendOf(frame, [b.cardId]))).ok)
+    await answersArrived(manager, 1)
+    assert.equal(answerMessages(manager).length, 1)
+    expectCombinedAnswer(answerMessages(manager)[0], [b])
+    const after = await snapshot()
+    assert.equal(openCardOf(after, b.cardId), undefined, 'B is answered')
+    for (const entry of [a, c]) expectReturned(after, entry.cardId, entry.questions, entry.answers)
+  })
+}))
+
+caseTest(MERGED.id, 'DT-06 steer refused', 'R4: DSH refuses the steer itself -> a {cards: [A, B]} POST is refused 409 operation-failed; nothing is queued or admitted; both cards stay pending with no returnedAnswers; once DSH accepts again the same send arrives once', options, (t) => withWorld(t, async ({ boot }) => {
+  await boot(async ({ manager, snapshot, answerCards }) => {
+    const entries = await fileCards(manager, MERGED.specs.slice(0, 2))
+    const steer = t.mock.method(manager, 'steer', () => { throw new Error(HELD.steerFault) })
+    try {
+      await expectRefused(await answerCards(cardsOf(entries)), HELD.refused.status, HELD.refused.code, 'a refused steer')
+      assert.ok(steer.mock.callCount() >= 1, 'harness: the send never reached the steer')
+    } finally { steer.mock.restore() }
+    await sleep(HELD.settleMs)
+    await manager.whenIdle()
+    const frame = await snapshot()
+    expectPending(frame, manager.id, pendingOf(entries))
+    assert.ok(nothingReturned(frame), 'a refused steer is not a give-back')
+    assert.deepEqual(answerTexts(manager), [], 'nothing was queued')
+    assert.ok((await answerCards(cardsOf(entries))).ok, 'the same send is accepted once DSH takes it')
+    await answersArrived(manager, 1)
+    assert.equal(answerMessages(manager).length, 1)
+    expectCombinedAnswer(answerMessages(manager)[0], entries)
+  })
+}))
 
 /**
- * DT-04 (the lead's relay, 2026-11-30): a reply held for one manager session must not block a later manager. The
+ * DT-04 (the lead's relay, 2026-11-30): a send never admitted by one manager session must not block a later manager. The
  * replacement is real, not faked: core names its manager in one durable record under the profile home
  * (`<home>/fishball/chat.json`, the design's "chat.json"); a clean restart without it starts a NEW manager session.
- * Where the old held reply goes is not specified, so only the new manager's own send is checked.
+ * Where the old send goes is not specified for a replaced manager, so only the new manager's own send is checked.
  */
 const REPLACED = Object.freeze({ record: Object.freeze(['fishball', 'chat.json']) })
-caseTest(MERGED.id, 'DT-04 a held reply of an earlier manager does not block', 'a send is held for a busy manager; after a clean restart with that manager no longer the recorded one, a NEW manager session starts; a card it files and that is answered reaches the new manager as its own single message', options, (t) => withWorld(t, async ({ boot, home, sdk }) => {
+caseTest(MERGED.id, 'DT-04 a send of an earlier manager does not block', 'a send is accepted while the manager is busy and never admitted; after a clean restart with that manager no longer the recorded one, a NEW manager session starts; a card it files and that is answered reaches the new manager as its own single message', options, (t) => withWorld(t, async ({ boot, home, sdk }) => {
   const oldId = await boot(async ({ manager, requests, answerCards, snapshot }) => {
     const [held] = await fileCards(manager, [MERGED.specs[0]])
     await busy(sdk, manager, requests)
-    assert.ok((await answerCards(cardsOf([held]))).ok, 'the send is accepted and held')
+    assert.ok((await answerCards(cardsOf([held]))).ok, 'the send is accepted')
     expectPending(await snapshot(), manager.id, [])
-    assert.deepEqual(answerTexts(manager), [], 'harness: the reply must still be held at shutdown')
+    assert.deepEqual(answerTexts(manager), [], 'harness: the reply must still be unadmitted at shutdown')
     return manager.id
   }, { modelHook: holdUntilAbort })
   const record = join(home, ...REPLACED.record)
@@ -1236,5 +1311,114 @@ caseTest(MERGED.id, 'DT-04 a held reply of an earlier manager does not block', '
     assert.equal(own.length, 1, 'the new card\'s answer arrives exactly once')
     expectCombinedAnswer(own[0], [fresh])
     expectPending(await snapshot(), manager.id, [])
+  })
+}))
+
+
+// ===================================================== queue edits, recovery races, flush faults (the lead's relay, 2026-11-30)
+/**
+ * DT-07: an answer message waiting in DSH's queue is edited in place (DSH's inbox.replace with the same id) -> not
+ * given back; admitted once. DT-08: after a clean restart that gives back an unadmitted send, a NEW send made in the new
+ * process is delivered normally and never given back. DT-09: DSH's session flush fails once for the answer's send after
+ * DSH accepted the steer -> the POST still answers ok, nothing is given back, the message is admitted once. DT-10: a
+ * re-send of returned answers that DSH refuses (steer throws) -> 409 and the card keeps its returnedAnswers unchanged.
+ */
+const EDGE = Object.freeze({ sessions: 'sessions', flushFault: 'fbtest: the session flush failed' })
+const queuedAnswer = (manager) => [...manager.inbox.nextTurn, ...manager.inbox.nextStep].find((m) => JSON.stringify(m.content).includes(HOST.answerPrefix))
+
+caseTest(MERGED.id, 'DT-07 queued answer edited in DSH\'s queue', 'manager busy: an answer message waits in DSH\'s queue and is replaced in place with the same id (inbox.replace) -> it is NOT given back (no returnedAnswers, the card stays off the pile) and the edited message is admitted once after the turn', options, (t) => withWorld(t, async ({ boot, sdk }) => {
+  const held = firstHeld()
+  await boot(async ({ manager, requests, snapshot, answerCards }) => {
+    const [a] = await fileCards(manager, [MERGED.specs[0]])
+    await busy(sdk, manager, requests)
+    assert.ok((await answerCards(cardsOf([a]))).ok)
+    assert.ok(await until(() => queuedAnswer(manager) !== undefined, HELD.waitMs), 'harness: the send is not waiting in DSH\'s queue')
+    const original = queuedAnswer(manager)
+    assert.equal(typeof manager.inbox.replace, 'function', 'harness: DSH\'s inbox offers no replace')
+    const edited = structuredClone(original)
+    assert.equal(manager.inbox.replace(original.id, edited), true, 'harness: the queued message was not replaced')
+    await sleep(HELD.settleMs)
+    const frame = await snapshot()
+    assert.equal(openCardOf(frame, a.cardId), undefined, 'an edited message is not given back')
+    assert.ok(nothingReturned(frame), 'no returnedAnswers after an edit')
+    held.release()
+    await answersArrived(manager, 1)
+    const arrived = answerMessages(manager)
+    assert.equal(arrived.length, 1, 'admitted once')
+    assert.equal(arrived[0].id, original.id, 'the edited message (same id) is the one admitted')
+    expectCombinedAnswer(arrived[0], [a])
+    assert.ok(nothingReturned(await snapshot()))
+  }, { modelHook: held.hook })
+}))
+
+caseTest(MERGED.id, 'DT-08 a send made while recovery runs', 'a clean restart with an unadmitted stored send (A comes back as returnedAnswers) while a NEW send (B) is made in the new process as early as possible: B is delivered once and is never given back or removed; A is back with returnedAnswers', options, (t) => withWorld(t, async ({ boot, sdk }) => {
+  const { entries } = await sendThenRestart(boot, sdk, [([a]) => [a]])
+  const [a, b] = entries
+  await boot(async ({ manager, snapshot, answerCards }) => {
+    // As early as the new process allows: the first thing this boot does.
+    const response = await answerCards(cardsOf([b]))
+    assert.ok(response.ok, 'the new send is accepted: HTTP ' + response.status + ' ' + await response.text())
+    const frame = await untilReturned(snapshot, [a.cardId])
+    expectReturned(frame, a.cardId, a.questions, a.answers)
+    await answersArrived(manager, 1)
+    await sleep(HELD.settleMs)
+    await manager.whenIdle()
+    const arrived = answerMessages(manager)
+    assert.equal(arrived.length, 1, 'the new send arrives once: ' + JSON.stringify(arrived.map(textOf)))
+    expectCombinedAnswer(arrived[0], [b])
+    const after = await snapshot()
+    assert.equal(openCardOf(after, b.cardId), undefined, 'the new send is never given back')
+    expectReturned(after, a.cardId, a.questions, a.answers)
+  })
+}))
+
+caseTest(MERGED.id, 'DT-09 flush fails after DSH accepted the steer', 'DSH\'s session flush rejects once for the answer\'s send (after the steer): the POST still answers 200 ok, the card stays off the pile with no returnedAnswers, and the message is admitted once', options, (t) => withWorld(t, async ({ boot }) => {
+  await boot(async ({ ctx, manager, snapshot, answerCards }) => {
+    const [a] = await fileCards(manager, [MERGED.specs[0]])
+    const sessions = ctx.get(EDGE.sessions)
+    const real = sessions.flush.bind(sessions)
+    let steered = false
+    let failed = 0
+    const steer = manager.steer.bind(manager)
+    t.mock.method(manager, 'steer', (...args) => { steered = true; return steer(...args) })
+    // Only the first flush after the steer fails; every other flush is DSH's own.
+    sessions.flush = async (...args) => {
+      if (steered && failed === 0) { failed += 1; throw new Error(EDGE.flushFault) }
+      return real(...args)
+    }
+    t.after(() => { sessions.flush = real })
+    const response = await answerCards(cardsOf([a]))
+    assert.equal(response.status, 200, 'the POST answers ok: ' + await response.clone().text())
+    assert.deepEqual(await response.json(), { ok: true })
+    assert.equal(failed, 1, 'harness: the flush after the steer was never called')
+    await answersArrived(manager, 1)
+    assert.equal(answerMessages(manager).length, 1, 'admitted once')
+    expectCombinedAnswer(answerMessages(manager)[0], [a])
+    const frame = await snapshot()
+    assert.equal(openCardOf(frame, a.cardId), undefined, 'the card stays off the pile')
+    assert.ok(nothingReturned(frame), 'nothing is given back')
+  })
+}))
+
+caseTest(MERGED.id, 'DT-10 refused re-send keeps returned answers', 'a card back with returnedAnswers (after a clean restart); re-sending them while DSH refuses the steer -> 409 operation-failed; the card is still on the pile WITH the same returnedAnswers (returnedAt unchanged); a later re-send is accepted and clears them', options, (t) => withWorld(t, async ({ boot, sdk }) => {
+  const { entries } = await sendThenRestart(boot, sdk, [([a]) => [a]])
+  const [a] = entries
+  await boot(async ({ manager, snapshot, answerCards }) => {
+    const before = await untilReturned(snapshot, [a.cardId])
+    const returned = openCardOf(before, a.cardId).returnedAnswers
+    const steer = t.mock.method(manager, 'steer', () => { throw new Error(HELD.steerFault) })
+    try {
+      await expectRefused(await answerCards(resendOf(before, [a.cardId])), HELD.refused.status, HELD.refused.code, 'a refused re-send')
+    } finally { steer.mock.restore() }
+    await sleep(HELD.settleMs)
+    const after = await snapshot()
+    const card = openCardOf(after, a.cardId)
+    assert.ok(card, 'the card is still on the pile')
+    assert.deepEqual(byQuestionId(card.returnedAnswers ?? []), byQuestionId(returned), 'returnedAnswers unchanged, returnedAt included')
+    assert.deepEqual(answerTexts(manager), [], 'nothing was queued')
+    assert.ok((await answerCards(resendOf(after, [a.cardId]))).ok, 'a later re-send is accepted')
+    await answersArrived(manager, 1)
+    expectCombinedAnswer(answerMessages(manager)[0], [a])
+    assert.ok(nothingReturned(await snapshot()), 'returnedAnswers disappear after the accepted re-send')
   })
 }))

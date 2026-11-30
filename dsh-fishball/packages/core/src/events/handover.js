@@ -1,12 +1,13 @@
 /**
  * The hand-over rules core uses whenever it gives the Fishball agent a message of its own as one
  * turn (design §6.4; spike V3-S2 `a499141` "hold, don't queue"): the delivery list of events
- * (delivery.js), the reminders (manager/reminders.js, R-FIX F08) and the question-card replies
- * (asks/questions.js, 2026-11-30). Each hands a message over only
+ * (delivery.js) and the reminders (manager/reminders.js, R-FIX F08). Both hand a message over only
  * inside `runMaintenance` (true idle), remove a copy an earlier process left pending first, follow
  * the agent's live events, and decide an unadmitted claim by how its turn ended. Shared here
- * (`createHandover`) so they cannot drift apart; each owner keeps only its own record of what
- * it handed over and what an outcome means for it.
+ * (`createHandover`) so the two cannot drift apart; each owner keeps only its own record of what
+ * it handed over and what an outcome means for it. The question-card replies (asks/questions.js)
+ * use only the live half (`watch`, `removeCopy`): they are user messages, steered as the
+ * composer steers one, not core's own turns.
  */
 import { REASON } from '../../contracts/constants.js'
 import { HOST } from './constants.js'
@@ -48,7 +49,8 @@ function whenTrulyIdle(agent, job, retry) {
  * SDKs), never its log, and tells the owner what became of each of its messages:
  * - `agent/inbox/claimed`: a turn took the message (it is admitted, or its turn ends next);
  * - `agent/inbox/discarded`: removed from the inbox before admission. Any removal but core's own
- *   stale-copy removal (`handOver`) counts as the user's (events B1, 2026-11-14; R-FIX F11);
+ *   stale-copy removal (`handOver`) counts as the user's (events B1, 2026-11-14; R-FIX F11), though
+ *   DSH's shutdown, archive and queue edits report the same event (docs/reviews/dsh-queue-probe.md);
  * - `session/event`: the admission (`user/message` with the message id), and the end of a turn that
  *   claimed it without admitting it, decided by `claimVerdict`;
  * - `agent/status` idle: the owner's next hand-over.
@@ -127,9 +129,7 @@ export function createHandover({ isMine, admitted, dropped, redeliver, idle, clo
       watch(agent)
       return whenTrulyIdle(agent, async () => {
         for (const id of stale) removeCopy(agent, id)
-        // Awaited in case an agent's followup is async (a façade or a test double): its refusal then
-        // rejects this hand-over for the owner's catch, as a synchronous throw already does.
-        await agent.followup(message)
+        agent.followup(message)
       }, () => { if (!closed()) idle() })
     },
     /**

@@ -61,6 +61,11 @@ window.__ModuleLoader__.load({
       pileOpenValue: '1',
       /** The marked, unsent answers (markStore), kept in sessionStorage like the fold. */
       markedKey: 'fishball-asks:marked',
+      /**
+       * The returned answers already turned into marks (`markStore.adopt`), as [cardKey, questionId,
+       * returnedAt] keys in sessionStorage: a return is marked once, so an Undo of it stays undone.
+       */
+      adoptedKey: 'fishball-asks:returned',
       // `data-fishball-ask-marked` of a row and its label's key suffix.
       markState: Object.freeze({ answered: 'answered', skipped: 'skipped' }),
       /**
@@ -69,6 +74,13 @@ window.__ModuleLoader__.load({
        * JSON-array keys and from a permission row's handle.
        */
       ownSendKey: 'fishball-asks:own-send',
+      /**
+       * The answer "Send answered questions" gives each unanswered question of a managed card it
+       * sends (the user, 2026-11-30, decision 2 option B): the session's ask_user_question call
+       * ends only with an answer for every question, so the answered ones reach the session now and
+       * these tell its model to ask again. Model-facing, so one language, the user's wording.
+       */
+      notAnsweredYet: 'not answered yet — ask again later',
       // Core's one-request body for Fishball's own cards (ASK_ROUTE.cardsField): `{cards: [{cardId, answers}]}`.
       cardsField: 'cards',
       /**
@@ -184,6 +196,7 @@ window.__ModuleLoader__.load({
       'question.pick.any': 'Pick any',
       'question.skipped': 'Skipped',
       'question.sendAnswered': 'Send answered questions',
+      'question.sendRefused': 'Nothing was sent: Fishball refused these answers as a whole. Your answers are kept; check the rows and send again.',
       'question.progress': 'Questions answered',
     }
     const zh = {
@@ -212,6 +225,7 @@ window.__ModuleLoader__.load({
       'question.pick.any': '多选',
       'question.skipped': '已跳过',
       'question.sendAnswered': '发送已回答的问题',
+      'question.sendRefused': '没有发送任何回答：Fishball 整体拒绝了这些回答。你的回答已保留，请检查后重新发送。',
       'question.progress': '已回答的问题',
     }
 
@@ -457,6 +471,9 @@ window.__ModuleLoader__.load({
     }
 
     const emptyDraft = Object.freeze({ selected: Object.freeze([]), custom: '' })
+    // A mark as a row's draft, and a key comparing drafts as a mark stores them (custom trimmed).
+    const draftOf = (item) => ({ selected: item.selected, custom: item.custom ?? emptyDraft.custom })
+    const draftKeyOf = (item) => { const { selected, custom } = draftOf(item); return JSON.stringify([selected, custom.trim()]) }
 
     function QuestionFields({ question, draft, locked, update, t, maxLength }) {
       const group = React.useId()
@@ -494,7 +511,13 @@ window.__ModuleLoader__.load({
 
     function QuestionBody({ card, question, expanded, locked, answer, unmark, mark, t }) {
       // A marked answer (a reload included) is the draft the row reopens with, so it can be changed.
-      const [draft, setDraft] = React.useState(() => (mark ? { selected: mark.selected, custom: mark.custom ?? emptyDraft.custom } : emptyDraft))
+      const [draft, setDraft] = React.useState(() => (mark ? draftOf(mark) : emptyDraft))
+      // A mark that arrives while the row is mounted (an answer DSH did not deliver, given back
+      // marked: markStore.adopt) becomes the draft too. Undo (no mark) keeps the draft as it is.
+      // Only a mark that differs from the draft re-renders: a Confirm or Skip from this row already
+      // matches it, and an extra render here would rebuild the row after the jump moved focus.
+      const markKey = mark ? draftKeyOf(mark) : undefined
+      React.useEffect(() => { if (mark && draftKeyOf(draft) !== markKey) setDraft(draftOf(mark)) }, [markKey])
       const { selected, custom } = draft
       const answerText = custom.trim()
       const canSend = selected.length > 0 || answerText !== ''
@@ -597,6 +620,14 @@ window.__ModuleLoader__.load({
     const readPileOpen = () => readSession(ASKS_UI.pileOpenKey) === ASKS_UI.pileOpenValue
     const writePileOpen = (open) => writeSession(ASKS_UI.pileOpenKey, open ? ASKS_UI.pileOpenValue : null)
 
+    /** The adopted return keys (`ASKS_UI.adoptedKey`), strings only. */
+    function readAdopted() {
+      try {
+        const stored = JSON.parse(readSession(ASKS_UI.adoptedKey) ?? '[]')
+        return Array.isArray(stored) ? stored.filter((key) => typeof key === 'string') : []
+      } catch { return [] }
+    }
+
     /** The stored marks `{[cardKey]: {[questionId]: item}}`, keeping only well-formed items. */
     function readMarks() {
       let stored
@@ -643,10 +674,28 @@ window.__ModuleLoader__.load({
           const items = Object.entries(marks[cardKeyOf(card)] ?? {}).filter(([question]) => question !== id)
           set({ ...without(cardKeyOf(card)), ...(items.length ? { [cardKeyOf(card)]: Object.fromEntries(items) } : {}) })
         },
-        /** Flags a card's marks of `ids` as sent (after the answer was accepted). */
-        sent(card, ids) {
-          const items = Object.entries(marks[cardKeyOf(card)] ?? {}).map(([id, item]) => [id, ids.includes(id) ? { ...item, sent: true } : item])
+        /** Flags a card's marks of `ids` as sent (after the answer was accepted), adding `extra` items (the footer's fillers) in the same write. */
+        sent(card, ids, extra = []) {
+          const current = { ...marks[cardKeyOf(card)], ...Object.fromEntries(extra.map((item) => [item.id, item])) }
+          const items = Object.entries(current).map(([id, item]) => [id, ids.includes(id) ? { ...item, sent: true } : item])
           set({ ...without(cardKeyOf(card)), [cardKeyOf(card)]: Object.fromEntries(items) })
+        },
+        /**
+         * Marks the answers DSH did not deliver (`card.returnedAnswers`, the user, 2026-11-30: they
+         * come back pre-filled and marked, so one press of the footer sends them again). Each return
+         * once (its `returnedAt`); it replaces that question's mark, which was flagged sent.
+         */
+        adopt(cards) {
+          const adopted = new Set(readAdopted())
+          const current = cards.flatMap((card) => (card.returnedAnswers ?? []).map((item) => ({ card, item, key: JSON.stringify([cardKeyOf(card), item.id, item.returnedAt]) })))
+          const fresh = current.filter(({ key }) => !adopted.has(key))
+          // Only the returns the frame still lists are remembered, so the stored list never grows past them.
+          const kept = current.map(({ key }) => key)
+          if (kept.length !== adopted.size || fresh.length > 0) writeSession(ASKS_UI.adoptedKey, kept.length ? JSON.stringify(kept) : null)
+          if (fresh.length === 0) return
+          let next = marks
+          for (const { card, item: { returnedAt, ...answer } } of fresh) next = { ...next, [cardKeyOf(card)]: { ...next[cardKeyOf(card)], [answer.id]: answer } }
+          set(next)
         },
         /** Keeps the marks of the batched `cards`' pending questions only. */
         keep(cards) {
@@ -702,22 +751,37 @@ window.__ModuleLoader__.load({
        * Sends the batched `cards`' unsent marks: every own card in ONE request (core delivers it to
        * Fishball as one message, all or nothing), and each managed card in its own request (to its
        * session). Accepted marks are flagged sent (markStore); a refused send keeps its marks.
+       * `fillOf(card, items)` adds answers for a managed card's unmarked questions (the footer's
+       * `notAnsweredYet`); once accepted they are recorded as sent marks too, so those rows stay
+       * locked until the frame drops the answered card.
        */
-      function sendMarks(cards, lang) {
+      function sendMarks(cards, lang, fillOf = () => []) {
         const pending = cards.map((card) => ({ card, items: marks.unsent(card) })).filter(({ items }) => items.length > 0)
         // One request under `pressKey` for the `parts` it answers; flags them sent once accepted.
         const send = (pressKey, body, parts) => void post(pressKey, body, lang).then((sent) => {
-          if (sent) for (const { card, items } of parts) marks.sent(card, items.map(({ id }) => id))
+          if (!sent) return
+          for (const { card, items, filled = [] } of parts) marks.sent(card, [...items, ...filled].map(({ id }) => id), filled)
         })
         const own = pending.filter(({ card }) => isQuestion(card))
         if (own.length > 0) send(ASKS_UI.ownSendKey, { [ASKS_UI.cardsField]: own.map(({ card, items }) => ({ cardId: card.cardId, answers: items })) }, own)
-        for (const part of pending.filter(({ card }) => !isQuestion(card))) send(cardPressKeyOf(part.card), { ...answerTarget(part.card), answers: part.items }, [part])
+        for (const { card, items } of pending.filter(({ card: other }) => !isQuestion(other))) {
+          const filled = fillOf(card, items)
+          send(cardPressKeyOf(card), { ...answerTarget(card), answers: [...items, ...filled] }, [{ card, items, filled }])
+        }
       }
 
-      // A send's refusal for one press key, beside the bottom button, whichever press sent it.
-      function SendRefusal({ pressKey }) {
+      // A managed card's unmarked questions, answered "not answered yet" (the footer, decision 2 B).
+      const notAnsweredOf = (card) => card.questions
+        .filter(({ id }) => !marks.of(card).some((mark) => mark.id === id))
+        .map(({ id }) => ({ id, selected: [], custom: ASKS_UI.notAnsweredYet }))
+
+      // A send's refusal for one press key, beside the bottom button. The one send of every own card
+      // is all or nothing (the user, 2026-11-30, decision 3), so it says first that nothing went.
+      function SendRefusal({ pressKey, t, lang }) {
         const { refused } = kit.usePress(presses, pressKey)
-        return refused !== null ? h('p', { className: C.error, role: 'alert' }, refused) : null
+        if (refused === null) return null
+        const text = pressKey === ASKS_UI.ownSendKey ? kit.joinSentences(lang, t('question.sendRefused'), refused) : refused
+        return h('p', { className: C.error, role: 'alert' }, text)
       }
 
       /** What a marked row shows on its right: the given answer, or "Skipped". */
@@ -839,8 +903,9 @@ window.__ModuleLoader__.load({
           setAccordion({ multiple, expanded: next.key })
           setJump(({ count }) => ({ key: next.key, count: count + 1 }))
         }
-        // The pile's bottom button: what is marked so far, whatever is still unmarked.
-        const sendMarked = () => { if (!stale) sendMarks(batched, lang) }
+        // The pile's bottom button (the user, 2026-11-30, decision 2): what is marked so far; a managed
+        // card it sends answers its unmarked questions "not answered yet", since its call needs all.
+        const sendMarked = () => { if (!stale) sendMarks(batched, lang, notAnsweredOf) }
         // One bottom press at a time: it stays disabled while any send is in flight.
         const anySending = React.useSyncExternalStore(presses.subscribe, () => sendKeys.some((pressKey) => presses.get(pressKey).sending))
         // Folded, the heading names what waits: the row titles as one quiet line.
@@ -877,7 +942,7 @@ window.__ModuleLoader__.load({
             batched.length === 0 ? null : h('div', { className: C.send },
               // Only a send whose marks are still unsent shows its refusal: the shared own-card key
               // would otherwise keep an old card's refusal beside cards filed later.
-              [...new Set(markedCards.map(sendKeyOf))].map((pressKey) => h(SendRefusal, { key: pressKey, pressKey })),
+              [...new Set(markedCards.map(sendKeyOf))].map((pressKey) => h(SendRefusal, { key: pressKey, pressKey, t, lang })),
               h(Progress, { cards: batched, all: allMarks, t }),
               h(AskAction, {
                 variant: ASKS_UI.button.other, 'data-fishball-asks-send': true, onClick: sendMarked,
@@ -901,7 +966,10 @@ window.__ModuleLoader__.load({
         // judged by a live frame that names the manager only: a stale one, none yet, or one sent
         // while core's manager is not ready (it lists no own card then) may omit a card still open.
         React.useEffect(() => {
-          if (health === kit.HEALTH.live && frame !== NO_FRAME && managerSessionId != null) marks.keep(cards.filter((card) => card.state === ASKS_UI.openState && isBatched(card)))
+          if (health !== kit.HEALTH.live || frame === NO_FRAME || managerSessionId == null) return
+          const open = cards.filter((card) => card.state === ASKS_UI.openState && isBatched(card))
+          marks.keep(open)
+          marks.adopt(open)
         }, [cards, health, frame, managerSessionId])
         return rows.length ? h(OpenAsks, { key: sessionId, rows, t, lang, health, pileOpen, togglePile, arrived }) : null
       }

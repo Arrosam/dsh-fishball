@@ -31,6 +31,9 @@
  * - ST NOTICE-ST-01..04: pending at start → not announced; announced → never again (answers,
  *   withdrawals, other cards); removed → a different new row → announced; replays never re-announce;
  *   close() → silent;
+ * - ST NOTICE-ST-05 (R3, 2026-11-30): announced → sent → given back (the steered message discarded from DSH's
+ *   queue) → announced AGAIN, once; a re-send is no arrival. The live agent is a stand-in with only the public
+ *   surface the lead named (steer, inbox, session, ctx.on); its events are fired by the case;
  * - EP NOTICE-EP-03: a rejecting notify call is only logged;
  * - EP NOTICE-EP-04: ASK_NOTICE and the persona line.
  */
@@ -56,8 +59,10 @@ const N = Object.freeze({
   id: Object.freeze({
     ep01: 'NOTICE-EP-01', ep02: 'NOTICE-EP-02', ep03: 'NOTICE-EP-03', ep04: 'NOTICE-EP-04',
     dt01: 'NOTICE-DT-01', dt02: 'NOTICE-DT-02', bva01: 'NOTICE-BVA-01', bva02: 'NOTICE-BVA-02',
-    st01: 'NOTICE-ST-01', st02: 'NOTICE-ST-02', st03: 'NOTICE-ST-03', st04: 'NOTICE-ST-04',
+    st01: 'NOTICE-ST-01', st02: 'NOTICE-ST-02', st03: 'NOTICE-ST-03', st04: 'NOTICE-ST-04', st05: 'NOTICE-ST-05',
   }),
+  /** The live agent events a give-back listens to (the lead's public interface, 2026-11-30). */
+  discarded: 'agent/inbox/discarded',
   /** The requirements: the connector tool, its model-facing name, the two message forms, the clip. */
   tool: 'embed-ui.notify',
   modelTool: 'embed-ui__notify',
@@ -134,13 +139,13 @@ const subject = async () => (modules ??= {
  * core's main row wires it), createQuestionCards over its own table, cardFeed over both, and
  * createAskNotices over the feed. `start: false` leaves the notices to `start()` (a later core start).
  */
-async function noticeWorld(t, { sources = [SOURCE.a], views = sources.map((s) => view(s)), start: startNow = true } = {}) {
+async function noticeWorld(t, { sources = [SOURCE.a], views = sources.map((s) => view(s)), start: startNow = true, agent } = {}) {
   let notices
   const w = await worldFor(t, { sources, batch: (task) => (notices === undefined ? task() : notices.batch(task)) })
   const mod = await subject()
   const opened = await mod.questions.openQuestionCards(w.ctx, await importDsh(DSH.storageDomain))
   const questions = mod.questions.createQuestionCards({
-    table: opened.table, ownsSession: (id) => id === N.manager, resolveAgent: async () => undefined,
+    table: opened.table, ownsSession: (id) => id === N.manager, resolveAgent: async (id) => (id === N.manager ? agent : undefined),
     flush: async () => true, watchSession: () => () => {}, logger: w.ctx.logger(N.loggerName),
   })
   const feed = mod.questions.cardFeed(w.service, questions)
@@ -199,6 +204,27 @@ async function handOver(world, event, source = SOURCE.a) {
   await turns()
 }
 const isListed = (world, event, source = SOURCE.a) => world.feed.list().some((c) => c.handle === handleOf(event, source))
+
+/**
+ * A live manager agent with only the surface the lead named (2026-11-30): id, steer(message) parks the message in
+ * inbox.nextStep (a busy turn), session.snapshotEvents() (nothing admitted), inbox.remove, status, whenIdle, and
+ * ctx.on(name, fn) whose listeners the case fires with `emit` (DSH's own events, here driven by the case).
+ */
+function fakeManager() {
+  const listeners = new Map()
+  const agent = {
+    id: N.manager, status: 'running',
+    inbox: { nextStep: [], nextTurn: [], remove(messageId) { agent.inbox.nextStep = agent.inbox.nextStep.filter((m) => m.id !== messageId) } },
+    session: { snapshotEvents: () => [] },
+    steer(message) { agent.inbox.nextStep.push(message) },
+    whenIdle: async () => {},
+    ctx: {
+      on(name, fn) { if (!listeners.has(name)) listeners.set(name, new Set()); listeners.get(name).add(fn); return () => listeners.get(name)?.delete(fn) },
+    },
+    emit(name, ...args) { for (const fn of [...(listeners.get(name) ?? [])]) fn(...args) },
+  }
+  return agent
+}
 
 // ------------------------------------------------------------------------------------------------
 
@@ -466,6 +492,32 @@ export function registerAskNoticeCases() {
     assert.equal((await world.w.file(second))?.ok, true)
     await world.settle(2)
     assertSent(world, [first, second].map((e) => call(SOURCE.a, N.single(targetTitle(e, e.payload.prompt)))), 'both announced')
+  })
+
+  // ============================================================== ST-05: given back rows are announced again (R3, 2026-11-30)
+  row(N.id.st05, 'given back after a send', "R3: Fishball's 2-question card announced once, answered (one combined message steered to the busy manager), then that message is discarded from DSH's queue -> the rows are back with returnedAnswers and ONE new notice announces them again; a re-send sends no further notice", async (t) => {
+    const agent = fakeManager()
+    const world = await noticeWorld(t, { agent })
+    const cardId = await world.ask(OWN.headed, OWN.bare)
+    await world.settle(1)
+    assertSent(world, [call(SOURCE.a, N.several(2))], 'the first arrival')
+    const answers = [{ id: OWN.headed.id, selected: [OWN.headed.options[0].label] }, { id: OWN.bare.id, selected: [], custom: N.custom }]
+    assert.deepEqual(await world.feed.answerQuestion([{ cardId, answers }]), { ok: true }, 'the combined send is accepted')
+    await world.settle()
+    assert.equal(agent.inbox.nextStep.length, 1, 'harness: the send was not steered to the manager')
+    assert.ok(!world.feed.list().some((c) => c.cardId === cardId), 'precondition: the sent rows are off the pile')
+    const [message] = agent.inbox.nextStep
+    agent.inbox.nextStep = []
+    agent.emit(N.discarded, { agent, message: { id: message.id } })
+    await world.settle(2)
+    const back = world.feed.list().find((c) => c.cardId === cardId)
+    assert.ok(back, 'the card is not back on the pile: ' + json(world.feed.list()))
+    assert.deepEqual((back.returnedAnswers ?? []).map(({ returnedAt, ...rest }) => rest).sort((x, y) => x.id.localeCompare(y.id)),
+      [...answers].sort((x, y) => x.id.localeCompare(y.id)), 'the card carries the returned answers')
+    assertSent(world, [call(SOURCE.a, N.several(2)), call(SOURCE.a, N.several(2))], 'the given-back rows are announced again')
+    assert.deepEqual(await world.feed.answerQuestion([{ cardId, answers }]), { ok: true }, 'the re-send is accepted')
+    await world.settle()
+    assert.equal(world.sent().length, 2, 'a re-send is not an arrival: ' + json(world.sent()))
   })
 
   // ============================================================== ST-04: replays and close

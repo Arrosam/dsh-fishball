@@ -128,10 +128,14 @@ export const questionSchema = Object.freeze({
       const { reply, settled, ...record } = value
       return { ...record, outbox: [reply], answeredIds: settled ? reply.answers.map(({ id }) => id) : [] }
     }
-    const { questions, answeredIds = [], outbox = [], skippedIds = [], withdrawnIds = [] } = value
+    const { questions, answeredIds = [], outbox = [], skippedIds = [], withdrawnIds = [], returnedAnswers = [] } = value
     const ids = new Set(questions.map(({ id }) => id))
     const within = (list) => idList(list) && list.every((id) => ids.has(id))
-    if (!within(answeredIds) || !within(skippedIds) || !within(withdrawnIds)
+    // Answers DSH did not deliver, kept to be sent again (questions.js `release`): valid answers, stamped.
+    const validReturned = Array.isArray(returnedAnswers) && returnedAnswers.every(isRecord)
+      && returnedAnswers.every(({ returnedAt }) => Number.isSafeInteger(returnedAt))
+      && (returnedAnswers.length === 0 || answersOf(questions, returnedAnswers.map(({ returnedAt, ...answer }) => answer)) !== undefined)
+    if (!validReturned || !within(answeredIds) || !within(skippedIds) || !within(withdrawnIds)
       || !Array.isArray(outbox) || !outbox.every((reply) => validReply(questions, reply, value.cardId))
       || !unique(outbox.map(({ messageId }) => messageId))) throw new TypeError(QUESTION_CARD.malformed)
     const queuedIds = outbox.flatMap(({ answers }) => answers.map(({ id }) => id))

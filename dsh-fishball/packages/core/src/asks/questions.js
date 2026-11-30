@@ -2,9 +2,8 @@
 import { randomUUID } from 'node:crypto'
 import { createUserMessage, freezeMessage } from '@deepseek-ai/dsh-llm'
 import { SEAM_TARGETS } from 'fishball-shared/ui-seam'
-import { MCP, REASON } from '../../contracts/constants.js'
+import { MCP } from '../../contracts/constants.js'
 import { codeOf } from '../events/diagnostics.js'
-import { HOST } from '../events/constants.js'
 import { createHandover } from '../events/handover.js'
 import { emitIsolated, subscribe } from '../link/listeners.js'
 import { renderJson } from '../tool-output.js'
@@ -79,9 +78,12 @@ export function createQuestionCards({ table, resolveAgent, ownsSession, flush, w
    * replies queued by builds that sent one message per card: that card alone). messageId → cardIds.
    */
   const cardsOfReply = (cardId, reply) => reply.cards ?? [cardId]
-  // In send order (`queuedAt`; replies of older builds first), so a restart re-delivers them in order.
+  // In send order (`queuedAt`; replies of older builds first).
   const outstanding = new Map(records().flatMap(({ cardId, outbox = [] }) => outbox.map((reply) => [reply, cardsOfReply(cardId, reply)]))
     .sort(([left], [right]) => (left.queuedAt ?? 0) - (right.queuedAt ?? 0)).map(([reply, cards]) => [reply.messageId, cards]))
+  // The replies an earlier process left (recover's alone): a send made in this process is never
+  // taken for one a restart lost, whatever state its message is in when recover runs.
+  const fromStore = new Set(outstanding.keys())
   /** A reply's shares that are still queued, `[{record, reply}]` in the send's order. */
   const partsOf = (messageId) => (outstanding.get(messageId) ?? []).flatMap((cardId) => {
     const record = table.get(cardId)
@@ -90,6 +92,7 @@ export function createQuestionCards({ table, resolveAgent, ownsSession, flush, w
   })
   const textOf = (parts) => replyText(parts.map(({ record, reply }) => ({ record, answers: reply.answers })))
   const admitted = (live, id) => live.session.snapshotEvents().some((event) => event.type === Q.event.admitted && event.data.id === id)
+  const pendingIn = (live, id) => [live.inbox.nextStep, live.inbox.nextTurn].some((list) => list.some((message) => message.id === id))
   const messageOf = (messageId) => freezeMessage({ id: messageId, role: 'user', source: Q.replySource, content: [textBlock(textOf(partsOf(messageId)))] })
 
   const confirmedIds = ({ answeredIds = [] }, { answers }) => [...new Set([...answeredIds, ...answers.map(({ id }) => id)])]
@@ -119,7 +122,6 @@ export function createQuestionCards({ table, resolveAgent, ownsSession, flush, w
       if (completed.length !== answeredIds.length) changed = true
     }
     outstanding.delete(messageId)
-    retried.delete(messageId)
     if (changed) publish()
   }
 
@@ -133,102 +135,67 @@ export function createQuestionCards({ table, resolveAgent, ownsSession, flush, w
   })
 
   /**
-   * Delivery (the 2026-11-30 rework; the user's reports that answers never reached Fishball): a
-   * reply is handed to the manager only when it is truly idle, through the hand-over the events
-   * and reminders use (events/handover.js), never queued behind a running turn. A followup queued
-   * on a busy agent is lost when that turn is stopped or fails, and nothing wakes it again until
-   * the next start (events/delivery.js, S2 rows 12-13); that stranded every answer sent while
-   * Fishball was working. Until it is admitted a reply stays in its cards' outboxes (durable, its
-   * questions off the pile). One reply is handed over at a time, oldest first; the agent's next idle
-   * edge hands over the next. A reply that did not reach the model: after the user's Stop of its
-   * turn (or the user removing it from the queue) its questions go straight back to the pile
-   * (`release`), so they can be answered again and nothing restarts a turn the user just stopped;
-   * after any other end (an error, owner teardown) it is handed over once more, and a second such
-   * end gives them back too, so a failure is visible instead of a silent loss or an endless retry.
+   * Delivery (the user, 2026-11-30): a send is an ordinary user message to the manager, steered as
+   * the composer steers one. Idle, it starts a turn; busy, DSH admits it at the running turn's next
+   * step. No holding of core's own: DSH's queue keeps a steered message through a Stop or a model
+   * error (it waits in the inbox and goes in with whatever next wakes the session; probe
+   * docs/reviews/dsh-queue-probe.md). Until admitted, the reply stays in its cards' outboxes. A reply
+   * DSH did not deliver gives its questions back to the pile WITH the user's answers, still marked,
+   * and a Fishball notice (the user's decisions 1 and 5): when it is removed from the queue
+   * (by the user, or by DSH's shutdown), when the turn that took it ended before admitting it, or,
+   * at the next start, when the log never admitted it. A message only parked by a Stop or an
+   * error is neither: DSH still holds it, so it stays sent (it arrives with the next message).
    */
-  // messageId → the agent it was handed to, until the hand-over tells what became of it.
-  const handed = new Map()
-  const retried = new Set()
-  const giveBack = (messageId) => { handed.delete(messageId); void run(() => release(messageId)).finally(drive) }
-  const again = (messageId) => {
-    if (retried.has(messageId)) return giveBack(messageId)
-    handed.delete(messageId)
-    retried.add(messageId)
-    drive()
+  // messageId → the manager it was steered into, so a give-back can check that agent's queue.
+  const steeredInto = new Map()
+  /**
+   * Gives a reply back unless DSH still holds it: a message replaced in the queue (edited) is
+   * reported discarded, then pending again with the same id, and must not be both delivered and
+   * given back. Checked inside the serialized task, after the event's own splice has settled.
+   */
+  const giveBack = (messageId) => {
+    if (closed) return
+    void run(async () => {
+      const live = steeredInto.get(messageId)
+      if (live !== undefined && (pendingIn(live, messageId) || admitted(live, messageId))) return
+      steeredInto.delete(messageId)
+      await release(messageId, { returned: true })
+    })
   }
   const handover = createHandover({
-    isMine: (messageId) => handed.has(messageId),
-    // Completion is recorded by the session watcher above (it also covers recovery); here the
-    // next reply may go.
-    admitted: (messageId) => { handed.delete(messageId); drive() },
-    dropped: (messageId, reason) => (reason === REASON.userStopped ? giveBack(messageId) : again(messageId)),
-    redeliver: again,
-    idle: () => drive(),
+    isMine: (messageId) => outstanding.has(messageId),
+    // Completion is recorded by the session watcher above, after its flush.
+    admitted: (messageId) => { steeredInto.delete(messageId) },
+    dropped: giveBack,
+    redeliver: giveBack,
+    idle: () => {},
     closed: () => closed,
   })
 
-  /** Hands the oldest waiting reply to the manager when it is truly idle; a busy agent's idle edge calls again. */
-  function drive() {
-    if (!closed) void run(handOverNext)
-  }
-  // Never throws (runs inside `run`). A hand-over the agent refuses (its followup throws) gives the
-  // reply's questions straight back (`release`), so they are never left claimed: a later send that
-  // differs would otherwise be refused already-settled for good. Any other failure is logged and
-  // retried at the next idle edge or start.
-  async function handOverNext() {
-    try { await tryHandOver() } catch (error) { warnFailed(error) }
-  }
-  async function tryHandOver() {
-    if (handed.size > 0 && !await abandoned()) return
-    // The oldest reply of the manager core owns now: a reply held for an earlier manager session
-    // (replaced since) must not stand in front of every later send.
-    const messageId = [...outstanding.keys()].find((id) => { const parts = partsOf(id); return parts.length > 0 && ownsSession(parts[0].record.sessionId) })
-    if (messageId === undefined) return
-    const { sessionId } = partsOf(messageId)[0].record
-    const live = await resolveAgent(sessionId)
-    if (live?.id !== sessionId) return
-    // Already admitted (by an earlier process whose completion write did not land, or just now,
-    // before the session watcher's task ran): record it, after the log is durable, as the watcher does.
-    if (admitted(live, messageId)) {
-      if (!await flush(live.session)) throw new Error(Q.answerUnavailable)
-      await complete(messageId)
-      drive()
-      return
-    }
-    const job = handover.handOver(live, messageOf(messageId))
-    if (job === undefined) return
-    handed.set(messageId, live)
-    // Awaited, so an answer POST to an idle manager resolves once its turn holds the reply.
-    try { await job } catch (error) {
-      warnFailed(error)
-      handed.delete(messageId)
-      await release(messageId)
-    }
-  }
-
   /**
-   * Whether the reply handed over is lost without any event telling so (review W1): its agent was
-   * replaced, or it sits idle with the reply neither pending in its inbox nor admitted. It is then
-   * handed over again (not counted as a failure: it never reached a turn).
+   * A reply's questions back on the pile: its share leaves every card's outbox. `returned`: the
+   * answers it carried are kept on the card (`returnedAnswers`, stamped), so the panel shows them
+   * marked again and the notices announce the rows again; a send that was refused outright needs
+   * neither (the browser still holds those marks and shows the refusal).
    */
-  async function abandoned() {
-    const [[messageId, agent]] = handed
-    const live = await resolveAgent(agent.id)
-    const pending = (list) => list.some((message) => message.id === messageId)
-    const lost = live !== agent || (agent.status === HOST.idle && !pending(agent.inbox.nextTurn) && !pending(agent.inbox.nextStep) && !admitted(agent, messageId))
-    if (lost) handed.delete(messageId)
-    return lost
-  }
-
-  /** Gives a reply's questions back to the pile: its share leaves every card's outbox. */
-  async function release(messageId) {
+  async function release(messageId, { returned = false, restore = [] } = {}) {
     const parts = partsOf(messageId)
+    const at = Date.now()
     for (const { record, reply } of parts) {
-      await table.put(record.cardId, { ...record, outbox: record.outbox.filter((item) => item !== reply), skippedIds: (record.skippedIds ?? []).filter((id) => !reply.answers.some((answer) => answer.id === id)) })
+      const ids = new Set(reply.answers.map(({ id }) => id))
+      const kept = (record.returnedAnswers ?? []).filter(({ id }) => !ids.has(id))
+      // A refused re-send puts back the returned answers it had cleared (`restore`: the checked cards).
+      const before = restore.find(({ record: earlier }) => earlier.cardId === record.cardId)?.record.returnedAnswers ?? []
+      const returnedAnswers = returned ? [...kept, ...reply.answers.map((answer) => ({ ...answer, returnedAt: at }))] : [...kept, ...before.filter(({ id }) => ids.has(id))]
+      await table.put(record.cardId, {
+        ...record,
+        outbox: record.outbox.filter((item) => item !== reply),
+        skippedIds: (record.skippedIds ?? []).filter((id) => !ids.has(id)),
+        returnedAnswers,
+      })
     }
     outstanding.delete(messageId)
-    retried.delete(messageId)
-    if (parts.length > 0) { logger?.warn(Q.answerReturned, parts.length); publish() }
+    if (parts.length > 0) { if (returned) logger?.warn(Q.answerReturned, parts.length); publish() }
   }
 
   /** The queued reply an exact repeat of `checked` (same cards in order, same answers) belongs to, if any. */
@@ -244,7 +211,8 @@ export function createQuestionCards({ table, resolveAgent, ownsSession, flush, w
    * One send from the pile: `cards` is `[{cardId, answers}]`, each any non-empty set of that card's
    * still-pending questions (the user, 2026-11-30: everything answered in one send reaches Fishball
    * as ONE message, grouped by cardId). All or nothing: the first refusal of any card refuses the
-   * whole send and claims nothing. An exact repeat of a queued send re-delivers it, nothing new.
+   * whole send and claims nothing. An exact repeat of a send still in the outboxes is accepted and
+   * sends nothing new.
    */
   function answer(cards) {
     const requested = requestedCards(cards)
@@ -272,26 +240,38 @@ export function createQuestionCards({ table, resolveAgent, ownsSession, flush, w
       const { sessionId } = checked[0].record
       const live = await resolveAgent(sessionId)
       if (live?.id !== sessionId) return refusal(REFUSAL.expired)
-      // An exact repeat is already held for delivery: accepted, nothing new.
-      if (retry !== undefined) { await handOverNext(); return ok }
+      // An exact repeat of a send DSH already holds (or admitted): accepted, nothing new.
+      if (retry !== undefined) return ok
       // Persist the reply's identity and claim its question IDs on every card before delivery.
       // The writes are per card (the table has no multi-key transaction): a crash between them
       // leaves the later cards unclaimed, so their questions are simply still pending.
-      // Only the id is taken here; the text is built from the stored shares when handed over (messageOf).
+      // Only the id is taken here; the text is built from the stored shares (messageOf).
       const { id: messageId } = createUserMessage({ source: Q.replySource, content: [] })
       const cardIds = checked.map(({ record }) => record.cardId)
       const queuedAt = Date.now()
       outstanding.set(messageId, cardIds)
       for (const { record, answers } of checked) {
         const reply = { messageId, answers, cards: cardIds, queuedAt }
-        await table.put(record.cardId, { ...record, answeredIds: record.answeredIds ?? [], outbox: [...(record.outbox ?? []), reply], skippedIds: skippedIds({ ...record, outbox: [reply] }) })
+        const answered = new Set(answers.map(({ id }) => id))
+        // A re-send of returned answers clears them; those not re-sent stay returned.
+        const returnedAnswers = (record.returnedAnswers ?? []).filter(({ id }) => !answered.has(id))
+        await table.put(record.cardId, { ...record, answeredIds: record.answeredIds ?? [], outbox: [...(record.outbox ?? []), reply], skippedIds: skippedIds({ ...record, outbox: [reply] }), returnedAnswers })
       }
       publish()
-      // Handed over now when the manager is idle (inside this serialized task); otherwise held
-      // until its next idle edge, and accepted. Refused only when the idle manager refused it: its
-      // questions are pending again, so the browser keeps the marks and shows the refusal.
-      await handOverNext()
-      return outstanding.has(messageId) ? ok : refusal(REFUSAL.operationFailed)
+      handover.watch(live)
+      steeredInto.set(messageId, live)
+      try { await live.steer(messageOf(messageId)) } catch (error) {
+        // DSH refused the message: nothing was queued, so the questions are pending again (with
+        // any answers they came back with), and the browser keeps the marks and shows the refusal.
+        warnFailed(error)
+        steeredInto.delete(messageId)
+        await release(messageId, { restore: checked })
+        return refusal(REFUSAL.operationFailed)
+      }
+      // Accepted by DSH: its admission completes it, or a give-back returns it. A failed flush here
+      // only delays durability; refusing would show "nothing was sent" for a queued message.
+      if (!await flush(live.session).catch(() => false)) logger?.warn(ASK_LOG.commitFailed, Q.kind, Q.answerUnavailable)
+      return ok
     })
   }
 
@@ -333,7 +313,12 @@ export function createQuestionCards({ table, resolveAgent, ownsSession, flush, w
       // A question held for delivery (in an outbox) has left the pile; a released one comes back.
       const claimed = new Set([...answeredIds, ...withdrawnIds, ...queuedIds(record)])
       const pending = questions.filter(({ id }) => !claimed.has(id))
-      return pending.length === 0 ? [] : [{ kind: Q.kind, handle: cardId, cardId, sessionId, questions: pending, askedAt, state: CARD_STATE.open }]
+      // Answers DSH did not deliver, given back to be sent again (`release`): the panel marks them.
+      const returned = (record.returnedAnswers ?? []).filter(({ id }) => pending.some((question) => question.id === id))
+      return pending.length === 0 ? [] : [{
+        kind: Q.kind, handle: cardId, cardId, sessionId, questions: pending, askedAt, state: CARD_STATE.open,
+        ...(returned.length > 0 ? { returnedAnswers: returned } : {}),
+      }]
     }),
     onChange: (fn) => subscribe(listeners, fn),
     answer,
@@ -371,16 +356,34 @@ export function createQuestionCards({ table, resolveAgent, ownsSession, flush, w
       },
     }),
     /**
-     * At app ready: replies held when the last process ended are handed over again, one message
-     * per send however many cards it answers (a copy left pending in DSH's inbox is removed first,
-     * events/handover.js). A row reload may join an agent between its inbox claim and its
-     * user/message append, so that activity finishes before a delivery counts as missing.
+     * At app ready: each reply still in an outbox was either admitted (recorded now) or lost with
+     * DSH's inbox, which a restart discards (its questions go back to the pile, marked). A row
+     * reload may join an agent between its inbox claim and its user/message append, so that
+     * activity finishes before a delivery counts as missing.
      */
     async recover(liveAgent) {
       const pending = records().filter(({ sessionId, outbox }) => outbox?.length && ownsSession(sessionId))
       if (pending.length === 0) return
-      await liveAgent(pending[0].sessionId)?.whenIdle()
-      drive()
+      const { sessionId } = pending[0]
+      await liveAgent(sessionId)?.whenIdle()
+      for (const messageId of [...fromStore]) await run(async () => {
+        const parts = partsOf(messageId)
+        if (parts.length === 0 || parts[0].record.sessionId !== sessionId || !ownsSession(sessionId)) return
+        const live = await resolveAgent(sessionId)
+        if (live?.id !== sessionId) return
+        if (admitted(live, messageId)) {
+          // Admitted before the last process recorded it: record it now, once the log is durable.
+          if (!await flush(live.session)) throw new Error(Q.answerUnavailable)
+          await complete(messageId)
+          return
+        }
+        // DSH's inbox does not survive a restart (dsh-queue-probe case 6), so it never arrived; a
+        // copy an older DSH restored would never wake by itself either, and is removed so it cannot
+        // be delivered twice. The answers go back to the pile, marked.
+        handover.watch(live)
+        if (pendingIn(live, messageId)) handover.removeCopy(live, messageId)
+        await release(messageId, { returned: true })
+      })
     },
     close() {
       closed = true

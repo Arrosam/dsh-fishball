@@ -51,15 +51,20 @@ One scenario per SDK, two boots of one home under the repo's TEST_HOMES (os.tmpd
 | MGR-MERGED-REG-B3 ×4 | regression (2, 3 cards × idle / busy) | every card answered in one POST | exactly ONE admitted message carrying every card |
 | MGR-MERGED-REG-B2 | regression (partial) | only the confirmed answers of three cards | one message with exactly those; the rest pending, later one more message |
 | MGR-MERGED-EP-01 | EP (body shape) | legacy {cardId, answers}; {cards:[one]}; neither | one-card batch, {cards} envelope; 400 invalid-arguments |
-| MGR-MERGED-DT-01 (10 rows in one case) | DT (one bad card beside a good one) | unknown / withdrawn / settled / empty / duplicate / empty answers / no cardId / unknown question / malformed / not an array | 404 unknown-target / 409 expired / 409 already-settled / 400 ×7; nothing claimed or sent |
+| MGR-MERGED-DT-01 (10 rows in one case) | DT (one bad card beside a good one) | unknown / withdrawn / settled / empty / duplicate / empty answers / no cardId / unknown question / malformed / not an array | 404 / 409 expired / 409 already-settled / 400 ×7; nothing claimed or sent |
 | MGR-MERGED-ST-01 | ST (queued → retry → delivered → replay) | manager busy | retry accepted, nothing new; a part already-settled; one message; replay already-settled |
 | MGR-MERGED-ST-02 | ST (queued → withdrawn) | ask_user_withdraw on a queued batch's cards | answered / skipped reported; the one message still arrives once |
-| MGR-MERGED-ST-03 | ST (restart) | a held 3-card batch at shutdown | recovered ONCE, all cards complete |
-| MGR-MERGED-ST-04 | ST (held while busy) | two sends during a turn | off the pile, nothing admitted; then one turn each, in send order |
-| MGR-MERGED-DT-02 ×3 | DT (how the claiming turn ends) | user Stop / teardown once / teardown twice | dropped, back on the pile / handed over again / given back |
-| MGR-MERGED-DT-03 ×2 | DT (after a lost hand-over: another send / an idle edge) | the reply's hand-over to the idle manager vanishes without an event (its `followup` swallowed once) | the lost reply arrives exactly once; the later send as its own message; nothing stuck |
-| MGR-MERGED-ST-05 | ST (held → restart → delivered) | three sends held while busy, sent against their cardIds' lexical order; clean restart | one turn per send, in send order, each once |
-| MGR-MERGED-DT-04 | DT (held reply of a replaced manager) | reply held while busy; restart without `fishball/chat.json` → new manager; it files and gets an answer | the new manager's answer arrives once, not blocked |
+| MGR-MERGED-ST-04 | R1 (busy) | two sends during a turn | off the pile; admitted at the next step of the same turn, one message each, in send order |
+| MGR-MERGED-DT-05 ×2 | R2 (Stop keeping the inbox / model error) | send queued while busy, then the turn ends | stays queued, off the pile, nothing given back; arrives with the next send |
+| MGR-MERGED-DT-03 ×2 | R3(a) (cancel clearing the queue / message removed from the queue) | send queued while busy | back with returnedAnswers; not admitted; one re-send arrives once and clears them |
+| MGR-MERGED-DT-02 ×2 | R3(b) (claiming turn ends: user Stop / teardown) | cancel in pre-step of the turn that holds the envelope | back with returnedAnswers; the model never saw it; one re-send arrives once |
+| MGR-MERGED-ST-03 / ST-05 | R3(c) (restart) | one batch / three separate sends never admitted; clean restart | back with returnedAnswers; nothing delivered alone; a re-send (of all / of one) arrives once and clears only its own |
+| MGR-MERGED-DT-06 | R4 (steer refused) | DSH's steer throws | 409 operation-failed; nothing queued; pending without returnedAnswers; later send arrives once |
+| MGR-MERGED-DT-04 | DT (replaced manager) | send never admitted; restart without `fishball/chat.json` → new manager; it files and gets an answer | the new manager's answer arrives once |
+| MGR-MERGED-DT-07 | DT (queue edit) | busy; the queued answer replaced in place (inbox.replace, same id) | not given back; admitted once |
+| MGR-MERGED-DT-08 | DT (send during recovery) | restart gives back A; B sent first thing in the new process | B delivered once, never given back; A back with returnedAnswers |
+| MGR-MERGED-DT-09 | DT (flush fault) | sessions.flush rejects once after the steer | 200 ok; off the pile, no returnedAnswers; admitted once |
+| MGR-MERGED-DT-10 | DT (refused re-send) | re-send of returned answers while the steer throws | 409 operation-failed; returnedAnswers unchanged; a later re-send clears them |
 | MGR-MERGED-EP-02 | EP (prose) | ask_user description and persona | one combined message, every card, grouped by cardId, question ids; never one message per cardId |
 
 ## Todo rows (owners)

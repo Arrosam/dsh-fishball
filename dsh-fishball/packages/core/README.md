@@ -139,8 +139,9 @@ skipped or unknown, and nothing is ever delivered for a withdrawn question.
 
 Each send queues one user-role follow-up for every card it answers: a readable line per question,
 then the envelope `{cards: [{cardId, answers}]}` with each answer's `id`, `selected` and optional
-`custom`. Core holds the send and hands it to Fishball as its own turn once Fishball is idle; if the user
-stops that turn before Fishball saw it, the questions come back to the pile.
+`custom`. The send is an ordinary user message: it starts a turn when Fishball is idle and is read at the
+running turn's next step when it is busy. If DSH does not deliver it, the questions come back to
+the pile with the user's answers still marked, and a Fishball notice says so.
 Nothing is sent to a connector. Forwarded managed-session questions and plan reviews still use
 their own session cards and the existing answer flow.
 

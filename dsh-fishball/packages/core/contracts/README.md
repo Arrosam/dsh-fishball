@@ -250,8 +250,8 @@ answer route accepts one send `{cards: [{cardId, answers}]}`: for each card any 
 its still-pending questions, all or nothing (a question already answered, queued or withdrawn
 refuses the whole send). The older `{cardId, answers}` body is a send of one card. Each accepted
 send queues ONE ordinary user-role message for all its cards (the user, 2026-11-30), whose envelope
-is `{cards: [{cardId, answers: [{id, selected, custom?}]}]}`, cards in send order and answers in question order. A skip has no selection or custom text. Unanswered rows remain pending. Core holds the send and hands it to the manager only when it is
-idle, as its own turn (never queued behind a running one). There is no connector RPC, remote offer, or target epoch for this flow. Target-bound
+is `{cards: [{cardId, answers: [{id, selected, custom?}]}]}`, cards in send order and answers in question order. A skip has no selection or custom text. Unanswered rows remain pending. The send is steered to the manager as an ordinary user message;
+one DSH does not deliver returns its questions with the answers (`returnedAnswers` on the card). There is no connector RPC, remote offer, or target epoch for this flow. Target-bound
 permission cards and forwarded managed-session questions and plan reviews keep their existing paths.
 See [DESIGN](<../../../DESIGN.md#fishball-question-cards>).
 

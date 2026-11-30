@@ -115,6 +115,12 @@ export interface FishballQuestionCard {
   readonly questions: readonly FishballQuestion[]
   readonly askedAt: number
   readonly state: 'open'
+  /**
+   * Answers a send carried that DSH did not deliver (the user, 2026-11-30): their questions are
+   * pending again and the panel marks them with these answers. `returnedAt` (epoch ms) names the
+   * return, so the panel marks it and the notices announce it once.
+   */
+  readonly returnedAnswers?: readonly { readonly id: string; readonly selected: readonly string[]; readonly custom?: string; readonly returnedAt: number }[]
 }
 
 /**

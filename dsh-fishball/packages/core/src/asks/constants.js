@@ -46,7 +46,7 @@ export const QUESTION_CARD = Object.freeze({
     envelopeSeparator: '\n\n',
   }),
   answerUnavailable: 'Fishball question answer could not be durably queued',
-  /** Log line (printf) when a held reply did not reach Fishball and its questions went back to the pile (questions.js `release`). */
+  /** Log line (printf) when DSH did not deliver a reply and its questions went back to the pile (questions.js `release`). */
   answerReturned: 'question answer did not reach Fishball; %d card(s) back in the pile',
   /**
    * ask_user's refusal of malformed arguments (the user, 2026-11-28: name the exact field and the
