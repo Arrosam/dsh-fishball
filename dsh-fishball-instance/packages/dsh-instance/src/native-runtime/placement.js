@@ -324,15 +324,9 @@ async function bundledLibraries(member) {
   }))
 }
 
-/** The library the instance's own placed lifecycle code imports by name (PLACEMENT.shared), resolved through the instance's dependency graph. */
-async function librarySources() {
-  return []
-}
-
 /**
  * One source per library name, the first found: a library two bundles both bundle (each at the
- * version it pins) is placed once. The two sides' libraries have different names (R-ARCH-08), so
- * no bundle's library can take the slot of the instance's own.
+ * version it pins) is placed once.
  */
 function distinctLibraries(libraries) {
   const byName = new Map()
@@ -353,18 +347,10 @@ async function readRecord(file) {
   return new Set(record.placed)
 }
 
-/**
- * The packages placeBundles copies: in a checkout every set member and its libraries; in a packed
- * instance only the instance's own library, after installPackedSet put the set in (each tarball
- * carries its own libraries in its node_modules).
- */
-async function copiedSources(paths, boot, installation, signal, set) {
-  if (set) {
-    await installPackedSet(paths, boot, installation, set, signal)
-    return librarySources()
-  }
+/** A checkout copy contains each set member and the libraries it bundles. */
+async function copiedSources() {
   const members = await Promise.all(PLACEMENT.bundles.map(memberSource))
-  const libraries = [...(await Promise.all(members.map(bundledLibraries))).flat(), ...await librarySources()]
+  const libraries = (await Promise.all(members.map(bundledLibraries))).flat()
   return [...members, ...distinctLibraries(libraries)]
 }
 
@@ -470,7 +456,7 @@ async function retireLiveLinks(profile, previous, next) {
 
 /**
  * Place the set and its libraries into the child profile, before it
- * loads (design §8.1). Every start installs or refreshes the set (copiedSources), then writes
+ * loads (design §8.1). Every start installs or refreshes the set, then writes
  * `dsh.profile.bundles`:
  * - a bundle is switched on at its first placement only: a name the record holds, or one the
  *   profile already declared as a dependency before this start (a V2 profile's hand-installed
@@ -504,7 +490,9 @@ export async function placeBundles(paths, boot, installation, signal, fishballLi
     for (const name of previous.keys()) delete dependencies[name]
     await writeProfileBundles(boot, paths.profile, { ...before, dependencies }, before.dsh?.profile?.bundles ?? [])
   }
-  const sources = linked ? live : await copiedSources(paths, boot, installation, signal, set)
+  // Packed archives already carry their libraries; only checkout copies need separate slots.
+  if (set) await installPackedSet(paths, boot, installation, set, signal)
+  const sources = linked ? live : set ? [] : await copiedSources()
   if (!linked) {
     for (const source of sources) {
       for (const parent of copyParents) {
