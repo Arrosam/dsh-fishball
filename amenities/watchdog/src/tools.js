@@ -16,11 +16,12 @@ const brief = { purpose: string(TEXT.purpose), scope: string(TEXT.scope) }
 const CODES = Object.freeze(Object.values(CODE))
 const START_CODES = Object.freeze([...CODES, ...Object.values(START_CODE)])
 
+const sessionOnly = () => closed(session, ['sessionId'])
 const ROWS = Object.freeze([
-  [TOOL.brief, TEXT.brief, closed({ ...session, ...brief }, ['sessionId', 'purpose']), false, CODES],
-  [TOOL.refine, TEXT.refine, closed({ ...session, ...brief }, ['sessionId']), true, CODES],
-  [TOOL.pause, TEXT.pause, closed(session, ['sessionId']), true, CODES],
-  [TOOL.resume, TEXT.resume, closed(session, ['sessionId']), true, CODES],
+  [TOOL.brief, TEXT.brief, closed({ ...session, ...brief }, ['sessionId', 'purpose']), false],
+  [TOOL.refine, TEXT.refine, closed({ ...session, ...brief }, ['sessionId']), true],
+  [TOOL.pause, TEXT.pause, sessionOnly(), true],
+  [TOOL.resume, TEXT.resume, sessionOnly(), true],
 ])
 
 /** session_start's input schema with the brief's fields added (purpose required, as for watchdog_brief). */
@@ -35,7 +36,7 @@ const startRow = (startInput) => [
  */
 export function watchdogTools(call, startInput) {
   const rows = startInput === undefined ? ROWS : [...ROWS, startRow(startInput)]
-  return rows.map(([name, description, inputSchema, idempotentHint, codes]) => ({
+  return rows.map(([name, description, inputSchema, idempotentHint, codes = CODES]) => ({
     name, description, inputSchema, codes,
     annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint, openWorldHint: false },
     execute: (args, { principal }) => call(name, args, principal.key),

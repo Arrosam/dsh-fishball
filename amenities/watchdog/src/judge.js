@@ -61,16 +61,18 @@ export function createJudge(ctx, { home, store, model, logger }) {
     })
   }
 
+  const checkAborted = (signal) => { if (signal?.aborted) throw signal.reason }
+
   async function once(brief, prompt, signal) {
-    if (signal?.aborted) throw signal.reason
+    checkAborted(signal)
     // Validate the configured model before touching the side session so an unavailable model
     // never silently falls back to DSH's default model.
     await validateModelSelection(ctx, model, logger)
-    if (signal?.aborted) throw signal.reason
+    checkAborted(signal)
     const agent = await sideAgent(store.get(brief.sessionId) ?? brief)
-    if (signal?.aborted) throw signal.reason
+    checkAborted(signal)
     await applyAgentModel(agent, model)
-    if (signal?.aborted) throw signal.reason
+    checkAborted(signal)
     const sessionId = agent.session.id
     const before = agent.session.snapshotEvents().length
     const ended = turnEnded(sessionId, signal)
