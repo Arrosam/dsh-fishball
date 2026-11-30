@@ -6,6 +6,8 @@
  * - EP / BVA UXP-ANSWER-EP-01: user texts with a valid trailing question-card envelope -> shown without the
  *   blank line and envelope; texts that only contain the prefix, an invalid / non-trailing / incomplete
  *   envelope, or a user's own words -> shown unchanged (the lead's clarification: the rule sees only text);
+ *   the merged send (the user, 2026-11-30, H) adds the {cards: [{cardId, answers}]} envelope (hidden, one or two
+ *   cards) and its malformed forms (shown unchanged); the old {cardId, answers} rows stay for old history;
  * - ST UXP-ANSWER-ST-01: the rule is registered while the page runs and removed when it is disposed;
  * - EP UXP-ANSWER-SDK-01: the page registers its rule into DSH's real UserTextRegistry (the current DSH's
  *   dsh-client-ui-conversation bundle, with DSH's own session / collapse / trim rules) and the user bubble's
@@ -35,6 +37,11 @@ const ANSWER = Object.freeze({
   blank: '\n\n',
   summary: 'Answered: 测试 1 → 能看到',
   envelope: Object.freeze({ cardId: 'question-fbtest-1', answers: Object.freeze([Object.freeze({ id: 'q1', selected: Object.freeze(['能看到']) })]) }),
+  /** H (the user, 2026-11-30): the merged send's envelope {cards: [{cardId, answers}]}; the old shape stays hidden for history. */
+  merged: Object.freeze({ cards: Object.freeze([
+    Object.freeze({ cardId: 'question-fbtest-1', answers: Object.freeze([Object.freeze({ id: 'q1', selected: Object.freeze(['能看到']) })]) }),
+    Object.freeze({ cardId: 'question-fbtest-2', answers: Object.freeze([Object.freeze({ id: 'q1', selected: Object.freeze([]), custom: 'ok' })]) }),
+  ]) }),
   textId: 'text',
 })
 const envelopeLine = (value = ANSWER.envelope) => ANSWER.prefix + (typeof value === 'string' ? value : JSON.stringify(value))
@@ -76,6 +83,8 @@ const HIDDEN = [
   ['several summary lines', 'Answered: A? → x, y\nSkipped: B?' + ANSWER.blank + envelopeLine(), 'Answered: A? → x, y\nSkipped: B?'],
   ['BVA empty answers array', ANSWER.summary + ANSWER.blank + envelopeLine({ cardId: 'c', answers: [] }), ANSWER.summary],
   ['extra envelope members', ANSWER.summary + ANSWER.blank + envelopeLine({ ...ANSWER.envelope, extra: 1 }), ANSWER.summary],
+  ['merged {cards} envelope, two cards', 'Answered: 测试 1 → 能看到\nAnswered: 测试 2 → ok' + ANSWER.blank + envelopeLine(ANSWER.merged), 'Answered: 测试 1 → 能看到\nAnswered: 测试 2 → ok'],
+  ['merged {cards} envelope, one card', ANSWER.summary + ANSWER.blank + envelopeLine({ cards: [ANSWER.merged.cards[0]] }), ANSWER.summary],
   ['an earlier envelope-like line stays, only the trailing one goes', 'A' + ANSWER.blank + envelopeLine() + ANSWER.blank + 'B' + ANSWER.blank + envelopeLine(),
     'A' + ANSWER.blank + envelopeLine() + ANSWER.blank + 'B'],
 ]
@@ -95,6 +104,11 @@ const UNCHANGED = [
   ['BVA one newline before the prefix', ANSWER.summary + '\n' + envelopeLine()],
   ['BVA no newline before the prefix', ANSWER.summary + ' ' + envelopeLine()],
   ['the prefix with nothing after it', ANSWER.summary + ANSWER.blank + ANSWER.prefix],
+  ['merged: cards not an array', ANSWER.summary + ANSWER.blank + envelopeLine({ cards: 'x' })],
+  ['merged: a card whose cardId is not a string', ANSWER.summary + ANSWER.blank + envelopeLine({ cards: [{ cardId: 7, answers: [] }] })],
+  ['merged: a card without answers', ANSWER.summary + ANSWER.blank + envelopeLine({ cards: [{ cardId: 'c' }] })],
+  ['merged: a card that is not an object', ANSWER.summary + ANSWER.blank + envelopeLine({ cards: ['c'] })],
+  ['merged envelope not at the end', ANSWER.summary + ANSWER.blank + envelopeLine(ANSWER.merged) + ' thanks'],
 ]
 
 // ----------------------------------------------------------------------------------- R3 starting
@@ -269,6 +283,10 @@ export function registerUxPolishCases() {
       assert.equal(sdk.display(text, facts), ANSWER.summary)
     })
   }
+  caseTest('UXP-ANSWER-SDK-01', 'merged envelope', 'DSH\'s user-bubble evaluator displays "summary\\n\\nFishball question card answer: {cards: […]}" as the summary (H, 2026-11-30)', async (t) => {
+    const { sdk } = await sdkPage(t)
+    assert.equal(sdk.display(ANSWER.summary + ANSWER.blank + envelopeLine(ANSWER.merged), FACTS.on), ANSWER.summary)
+  })
   caseTest('UXP-ANSWER-SDK-01', 'control', 'control: the same message in DSH without the page\'s rule shows the envelope (so the row above measures the page)', async () => {
     const sdk = realUserText()
     const text = ANSWER.summary + ANSWER.blank + envelopeLine()

@@ -14,6 +14,8 @@
  * - No re-notify: rows pending when the notices start, or already announced, are never announced
  *   again while their card stays open, even if a row leaves and comes back (a refused managed
  *   batch brings its answered rows back). A row of a card that closed and is offered again is new.
+ *   Exception (the user, 2026-11-30): a Fishball question whose answer DSH did not deliver comes back
+ *   with that answer (`returnedAnswers`, stamped `returnedAt`) and is announced again, once per return.
  * - Where: a target's row goes to its own DSH, as the permission notice did. Fishball's own
  *   questions have no source (the user, 2026-11-29): the hosted parent's DSH, or every connected
  *   target when there is no parent (standalone). One notice per destination DSH and batch.
@@ -31,7 +33,11 @@ const epochOf = (source) => (source === undefined ? undefined : JSON.stringify([
 function rowsOf(cards) {
   return openCards(cards).flatMap((card) => {
     const questions = Array.isArray(card.questions) ? card.questions : [undefined]
-    return questions.map((question) => ({ card, key: JSON.stringify([cardIdOf(card), question?.id ?? null]), title: titleOf(card, question) }))
+    return questions.map((question) => {
+      const returnedAt = card.returnedAnswers?.find(({ id }) => id === question?.id)?.returnedAt
+      const key = JSON.stringify([cardIdOf(card), question?.id ?? null, ...(returnedAt === undefined ? [] : [returnedAt])])
+      return { card, key, title: titleOf(card, question) }
+    })
   })
 }
 

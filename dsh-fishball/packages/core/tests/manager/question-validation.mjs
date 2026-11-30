@@ -213,7 +213,8 @@ export function registerQuestionValidationCases() {
       assert.ok((await answer(cardId, answers)).ok)
       await manager.whenIdle()
       const [message] = userMessages(manager)
-      assert.equal(textOf(message), 'Answered: 测试 1 → 能看到\n\nFishball question card answer: ' + JSON.stringify({ cardId, answers }))
+      // Merged send (the user, 2026-11-30, G): the envelope is {cards: [{cardId, answers}]}, a one-card request included.
+      assert.equal(textOf(message), 'Answered: 测试 1 → 能看到\n\nFishball question card answer: ' + JSON.stringify({ cards: [{ cardId, answers }] }))
     })
   }))
 
@@ -232,7 +233,7 @@ export function registerQuestionValidationCases() {
       await manager.whenIdle()
       assert.equal(userMessages(manager).length, before + 1)
       const text = textOf(userMessages(manager).at(-1))
-      assert.equal(text, line + '\n\nFishball question card answer: ' + JSON.stringify({ cardId, answers: [reply] }))
+      assert.equal(text, line + '\n\nFishball question card answer: ' + JSON.stringify({ cards: [{ cardId, answers: [reply] }] }))
     }, 'MGR-QSUM')
 
   caseTest('MGR-QSUM', 'DT-01 trimmed custom', 'custom text with surrounding spaces is shown trimmed in the summary; the envelope stays the last line', options, (t) => withWorld(t, async ({ boot }) => {
@@ -244,7 +245,7 @@ export function registerQuestionValidationCases() {
       const [summary, envelope] = text.split('\n\n')
       assert.equal(summary, 'Answered: Anything else? → Ship it')
       assert.ok(envelope.startsWith('Fishball question card answer: '), text)
-      assert.equal(JSON.parse(envelope.slice('Fishball question card answer: '.length)).cardId, cardId)
+      assert.equal(JSON.parse(envelope.slice('Fishball question card answer: '.length)).cards[0].cardId, cardId)
     })
   }))
 

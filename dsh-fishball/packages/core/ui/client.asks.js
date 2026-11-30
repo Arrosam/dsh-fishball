@@ -16,13 +16,14 @@
  * questions answer by cardId. Settled cards leave the dock.
  *
  * Batched answers (the user, 2026-11-29: one answer message saves Fishball turns and tokens; and
- * 2026-11-30: panel-wide): when the panel holds one pending question, its Confirm or Skip sends at
- * once. With several, they only mark the answer and move to the panel's first unmarked question,
- * whichever card it belongs to, including one that arrived meanwhile; once every question in the
- * panel is marked, every card's marks are sent together, one request per card. The pile's bottom
- * "Send answered questions" sends what is marked so far, one request per card. Managed-session
- * question rows follow the same rule (core collects their partial sends until the connector's
- * batch is complete).
+ * 2026-11-30: panel-wide, and ONE message for all cards): Confirm or Skip only marks the answer
+ * (shown on the row, editable, and Undo removes it) and moves to the panel's first unmarked
+ * question, whichever card it belongs to, including one that arrived meanwhile. Once every question
+ * in the panel is marked (so at once when the panel holds just one), the marks are sent: all of
+ * Fishball's own cards in ONE request, which core delivers as ONE Fishball message grouped by cardId,
+ * and each managed session's card in its own request (its answer goes to that session, not to
+ * Fishball; core collects partial sends until the connector's batch is complete). The pile's bottom
+ * "Send answered questions" sends what is marked so far the same way; the rest stay pending.
  *
  * Permission actions keep the approval wording of the earlier Fishball page (en and zh).
  */
@@ -60,10 +61,28 @@ window.__ModuleLoader__.load({
       pileOpenValue: '1',
       /** The marked, unsent answers (markStore), kept in sessionStorage like the fold. */
       markedKey: 'fishball-asks:marked',
+      /**
+       * The returned answers already turned into marks (`markStore.adopt`), as [cardKey, questionId,
+       * returnedAt] keys in sessionStorage: a return is marked once, so an Undo of it stays undone.
+       */
+      adoptedKey: 'fishball-asks:returned',
       // `data-fishball-ask-marked` of a row and its label's key suffix.
       markState: Object.freeze({ answered: 'answered', skipped: 'skipped' }),
-      // A panel with this many pending question rows sends a row's answer at once (as before batching).
-      singleQuestion: 1,
+      /**
+       * The press key of the one request that sends every own card's marks (`sendMarks`): every own
+       * row locks, and its refusal shows, under this one key. Distinct from cardPressKeyOf's
+       * JSON-array keys and from a permission row's handle.
+       */
+      ownSendKey: 'fishball-asks:own-send',
+      /**
+       * The answer "Send answered questions" gives each unanswered question of a managed card it
+       * sends (the user, 2026-11-30, decision 2 option B): the session's ask_user_question call
+       * ends only with an answer for every question, so the answered ones reach the session now and
+       * these tell its model to ask again. Model-facing, so one language, the user's wording.
+       */
+      notAnsweredYet: 'not answered yet — ask again later',
+      // Core's one-request body for Fishball's own cards (ASK_ROUTE.cardsField): `{cards: [{cardId, answers}]}`.
+      cardsField: 'cards',
       /**
        * The visual refresh (the user approved docs/proposals/asks-visual-refresh, revision 2,
        * 2026-11-29): the panel reads as part of DSH's composer stack. Attention is the amber frame
@@ -172,10 +191,12 @@ window.__ModuleLoader__.load({
       'question.custom': 'Your own answer (optional)',
       'question.skip': 'Skip',
       'question.submit': 'Confirm',
+      'question.undo': 'Undo',
       'question.pick.one': 'Pick one',
       'question.pick.any': 'Pick any',
       'question.skipped': 'Skipped',
       'question.sendAnswered': 'Send answered questions',
+      'question.sendRefused': 'Nothing was sent: Fishball refused these answers as a whole. Your answers are kept; check the rows and send again.',
       'question.progress': 'Questions answered',
     }
     const zh = {
@@ -199,10 +220,12 @@ window.__ModuleLoader__.load({
       'question.custom': '你自己的回答（可选）',
       'question.skip': '跳过',
       'question.submit': '确认',
+      'question.undo': '撤销',
       'question.pick.one': '单选',
       'question.pick.any': '多选',
       'question.skipped': '已跳过',
       'question.sendAnswered': '发送已回答的问题',
+      'question.sendRefused': '没有发送任何回答：Fishball 整体拒绝了这些回答。你的回答已保留，请检查后重新发送。',
       'question.progress': '已回答的问题',
     }
 
@@ -408,8 +431,10 @@ window.__ModuleLoader__.load({
         h('span', { ref: thumb, className: C.thumb, 'aria-hidden': true }))
     }
 
-    function AskAction({ children, ...props }) {
-      return h(Button, { type: 'button', size: 'sm', variant: ASKS_UI.button.other, ...props }, children)
+    // `buttonRef` is passed on as the ref of DSH's Button, which forwards it to its <button>
+    // (ui-primitives `forwardRef`); a plain prop, since a function component never receives `ref`.
+    function AskAction({ children, buttonRef, ...props }) {
+      return h(Button, { ref: buttonRef, type: 'button', size: 'sm', variant: ASKS_UI.button.other, ...props }, children)
     }
 
     /**
@@ -446,6 +471,9 @@ window.__ModuleLoader__.load({
     }
 
     const emptyDraft = Object.freeze({ selected: Object.freeze([]), custom: '' })
+    // A mark as a row's draft, and a key comparing drafts as a mark stores them (custom trimmed).
+    const draftOf = (item) => ({ selected: item.selected, custom: item.custom ?? emptyDraft.custom })
+    const draftKeyOf = (item) => { const { selected, custom } = draftOf(item); return JSON.stringify([selected, custom.trim()]) }
 
     function QuestionFields({ question, draft, locked, update, t, maxLength }) {
       const group = React.useId()
@@ -481,22 +509,42 @@ window.__ModuleLoader__.load({
         }))
     }
 
-    function QuestionBody({ card, question, expanded, locked, answer, mark, t }) {
+    function QuestionBody({ card, question, expanded, locked, answer, unmark, mark, t }) {
       // A marked answer (a reload included) is the draft the row reopens with, so it can be changed.
-      const [draft, setDraft] = React.useState(() => (mark ? { selected: mark.selected, custom: mark.custom ?? emptyDraft.custom } : emptyDraft))
-      if (!expanded) return null
+      const [draft, setDraft] = React.useState(() => (mark ? draftOf(mark) : emptyDraft))
+      // A mark that arrives while the row is mounted (an answer DSH did not deliver, given back
+      // marked: markStore.adopt) becomes the draft too. Undo (no mark) keeps the draft as it is.
+      // Only a mark that differs from the draft re-renders: a Confirm or Skip from this row already
+      // matches it, and an extra render here would rebuild the row after the jump moved focus.
+      const markKey = mark ? draftKeyOf(mark) : undefined
+      React.useEffect(() => { if (mark && draftKeyOf(draft) !== markKey) setDraft(draftOf(mark)) }, [markKey])
       const { selected, custom } = draft
       const answerText = custom.trim()
       const canSend = selected.length > 0 || answerText !== ''
+      // Undo removes its own button, so focus is moved once the row has re-rendered without the
+      // mark: to Confirm, or to Skip when the kept draft is empty (an undone Skip) and Confirm is
+      // disabled. `undone` counts presses so each one moves it; decided from the draft, not the DOM.
+      const confirmRef = React.useRef(null)
+      const skipRef = React.useRef(null)
+      const [undone, setUndone] = React.useState(0)
+      React.useEffect(() => {
+        if (undone > 0) (canSend ? confirmRef : skipRef).current?.focus()
+      }, [undone])
+      if (!expanded) return null
       const post = (item) => answer({ id: question.id, ...item })
       return h(React.Fragment, null,
         h(QuestionFields, { question, draft, locked, update: setDraft, t, maxLength: isQuestion(card) ? undefined : ASKS_UI.managedTextMaxChars }),
         // Skip is the skip wire shape (no selection and no text), whatever the draft holds. Both
-        // buttons send at once on the panel's only pending question and only mark the answer
-        // otherwise (OpenAsks `answerRow`).
+        // buttons mark the answer; the panel sends once every question is marked (OpenAsks
+        // `answerRow`). Undo, on a marked answer not sent yet, makes the question pending again.
         h('div', { className: C.actions },
-          h(AskAction, { variant: ASKS_UI.button.quiet, disabled: locked, onClick: () => post({ selected: [...emptyDraft.selected] }) }, t('question.skip')),
-          h(AskAction, { variant: ASKS_UI.button.main, disabled: locked || !canSend, onClick: () => post({ selected, ...(answerText ? { custom: answerText } : {}) }) }, t('question.submit'))))
+          // Undo keeps the typed draft to edit (the user may only want to change it).
+          mark && !locked ? h(AskAction, {
+            variant: ASKS_UI.button.quiet, 'data-fishball-ask-undo': true,
+            onClick: () => { unmark(); setUndone((count) => count + 1) },
+          }, t('question.undo')) : null,
+          h(AskAction, { buttonRef: skipRef, variant: ASKS_UI.button.quiet, disabled: locked, onClick: () => post({ selected: [...emptyDraft.selected] }) }, t('question.skip')),
+          h(AskAction, { buttonRef: confirmRef, variant: ASKS_UI.button.main, disabled: locked || !canSend, onClick: () => post({ selected, ...(answerText ? { custom: answerText } : {}) }) }, t('question.submit'))))
     }
 
     /**
@@ -541,6 +589,8 @@ window.__ModuleLoader__.load({
     const isBatched = (card) => Array.isArray(card.questions) && !isPlanReview(card)
     // A batched card's sends are one press per card, so every row of it locks while one is in flight.
     const cardPressKeyOf = (card) => JSON.stringify([cardKeyOf(card)])
+    // The press a batched card's rows send under: one shared by every own card (they go in one request).
+    const sendKeyOf = (card) => (isQuestion(card) ? ASKS_UI.ownSendKey : cardPressKeyOf(card))
     /**
      * A row's title: its header, else the question text (always so for a permission), since a generic
      * "Question" / "Permission" title would leave collapsed rows indistinguishable.
@@ -569,6 +619,14 @@ window.__ModuleLoader__.load({
     }
     const readPileOpen = () => readSession(ASKS_UI.pileOpenKey) === ASKS_UI.pileOpenValue
     const writePileOpen = (open) => writeSession(ASKS_UI.pileOpenKey, open ? ASKS_UI.pileOpenValue : null)
+
+    /** The adopted return keys (`ASKS_UI.adoptedKey`), strings only. */
+    function readAdopted() {
+      try {
+        const stored = JSON.parse(readSession(ASKS_UI.adoptedKey) ?? '[]')
+        return Array.isArray(stored) ? stored.filter((key) => typeof key === 'string') : []
+      } catch { return [] }
+    }
 
     /** The stored marks `{[cardKey]: {[questionId]: item}}`, keeping only well-formed items. */
     function readMarks() {
@@ -611,10 +669,33 @@ window.__ModuleLoader__.load({
         /** The marks of `of` not sent yet, as wire answers. */
         unsent: (card, all = marks) => of(card, all).filter((item) => !item.sent).map(wireOf),
         mark(card, item) { set({ ...marks, [cardKeyOf(card)]: { ...marks[cardKeyOf(card)], [item.id]: item } }) },
-        /** Flags a card's marks of `ids` as sent (after the answer was accepted). */
-        sent(card, ids) {
-          const items = Object.entries(marks[cardKeyOf(card)] ?? {}).map(([id, item]) => [id, ids.includes(id) ? { ...item, sent: true } : item])
+        /** Removes a card's mark of question `id` (Undo). */
+        unmark(card, id) {
+          const items = Object.entries(marks[cardKeyOf(card)] ?? {}).filter(([question]) => question !== id)
+          set({ ...without(cardKeyOf(card)), ...(items.length ? { [cardKeyOf(card)]: Object.fromEntries(items) } : {}) })
+        },
+        /** Flags a card's marks of `ids` as sent (after the answer was accepted), adding `extra` items (the footer's fillers) in the same write. */
+        sent(card, ids, extra = []) {
+          const current = { ...marks[cardKeyOf(card)], ...Object.fromEntries(extra.map((item) => [item.id, item])) }
+          const items = Object.entries(current).map(([id, item]) => [id, ids.includes(id) ? { ...item, sent: true } : item])
           set({ ...without(cardKeyOf(card)), [cardKeyOf(card)]: Object.fromEntries(items) })
+        },
+        /**
+         * Marks the answers DSH did not deliver (`card.returnedAnswers`, the user, 2026-11-30: they
+         * come back pre-filled and marked, so one press of the footer sends them again). Each return
+         * once (its `returnedAt`); it replaces that question's mark, which was flagged sent.
+         */
+        adopt(cards) {
+          const adopted = new Set(readAdopted())
+          const current = cards.flatMap((card) => (card.returnedAnswers ?? []).map((item) => ({ card, item, key: JSON.stringify([cardKeyOf(card), item.id, item.returnedAt]) })))
+          const fresh = current.filter(({ key }) => !adopted.has(key))
+          // Only the returns the frame still lists are remembered, so the stored list never grows past them.
+          const kept = current.map(({ key }) => key)
+          if (kept.length !== adopted.size || fresh.length > 0) writeSession(ASKS_UI.adoptedKey, kept.length ? JSON.stringify(kept) : null)
+          if (fresh.length === 0) return
+          let next = marks
+          for (const { card, item: { returnedAt, ...answer } } of fresh) next = { ...next, [cardKeyOf(card)]: { ...next[cardKeyOf(card)], [answer.id]: answer } }
+          set(next)
         },
         /** Keeps the marks of the batched `cards`' pending questions only. */
         keep(cards) {
@@ -656,27 +737,51 @@ window.__ModuleLoader__.load({
 
     function makeDock(ctx, stream, kit, presses, marks) {
       /**
-       * One answer POST under press `key`; `fromBottom` records that the pile's bottom button sent
-       * it, so its refusal is shown there too. A stale frame may still show a settled card, so the
+       * One answer POST under press `key`. A stale frame may still show a settled card, so the
        * callers post nothing until the stream is live. Resolves to whether the answer was accepted.
        */
-      async function post(key, body, lang, fromBottom = false) {
+      async function post(key, body, lang) {
         if (presses.get(key).sending) return false
         const { answer, stale } = await presses.run(key, () => kit.press(ASKS_UI.answer, body),
-          (reply) => ({ refused: kit.refusalText(reply, lang), fromBottom }))
+          (reply) => ({ refused: kit.refusalText(reply, lang) }))
         return !stale && kit.refusalText(answer, lang) === null
       }
 
-      /** Sends a batched card's `items` as one answer; accepted ones are flagged sent (markStore). */
-      async function sendCard(card, items, lang, fromBottom) {
-        const sent = await post(cardPressKeyOf(card), { ...answerTarget(card), answers: items }, lang, fromBottom)
-        if (sent) marks.sent(card, items.map(({ id }) => id))
+      /**
+       * Sends the batched `cards`' unsent marks: every own card in ONE request (core delivers it to
+       * Fishball as one message, all or nothing), and each managed card in its own request (to its
+       * session). Accepted marks are flagged sent (markStore); a refused send keeps its marks.
+       * `fillOf(card, items)` adds answers for a managed card's unmarked questions (the footer's
+       * `notAnsweredYet`); once accepted they are recorded as sent marks too, so those rows stay
+       * locked until the frame drops the answered card.
+       */
+      function sendMarks(cards, lang, fillOf = () => []) {
+        const pending = cards.map((card) => ({ card, items: marks.unsent(card) })).filter(({ items }) => items.length > 0)
+        // One request under `pressKey` for the `parts` it answers; flags them sent once accepted.
+        const send = (pressKey, body, parts) => void post(pressKey, body, lang).then((sent) => {
+          if (!sent) return
+          for (const { card, items, filled = [] } of parts) marks.sent(card, [...items, ...filled].map(({ id }) => id), filled)
+        })
+        const own = pending.filter(({ card }) => isQuestion(card))
+        if (own.length > 0) send(ASKS_UI.ownSendKey, { [ASKS_UI.cardsField]: own.map(({ card, items }) => ({ cardId: card.cardId, answers: items })) }, own)
+        for (const { card, items } of pending.filter(({ card: other }) => !isQuestion(other))) {
+          const filled = fillOf(card, items)
+          send(cardPressKeyOf(card), { ...answerTarget(card), answers: [...items, ...filled] }, [{ card, items, filled }])
+        }
       }
 
-      // A bottom send's refusal for one card, beside the bottom button.
-      function CardRefusal({ card }) {
-        const { refused, fromBottom } = kit.usePress(presses, cardPressKeyOf(card))
-        return fromBottom && refused !== null ? h('p', { className: C.error, role: 'alert' }, refused) : null
+      // A managed card's unmarked questions, answered "not answered yet" (the footer, decision 2 B).
+      const notAnsweredOf = (card) => card.questions
+        .filter(({ id }) => !marks.of(card).some((mark) => mark.id === id))
+        .map(({ id }) => ({ id, selected: [], custom: ASKS_UI.notAnsweredYet }))
+
+      // A send's refusal for one press key, beside the bottom button. The one send of every own card
+      // is all or nothing (the user, 2026-11-30, decision 3), so it says first that nothing went.
+      function SendRefusal({ pressKey, t, lang }) {
+        const { refused } = kit.usePress(presses, pressKey)
+        if (refused === null) return null
+        const text = pressKey === ASKS_UI.ownSendKey ? kit.joinSentences(lang, t('question.sendRefused'), refused) : refused
+        return h('p', { className: C.error, role: 'alert' }, text)
       }
 
       /** What a marked row shows on its right: the given answer, or "Skipped". */
@@ -686,11 +791,14 @@ window.__ModuleLoader__.load({
         const panelId = React.useId()
         const toggleRef = React.useRef(null)
         // Press state outlives the dock: remounts cannot unlock an in-flight answer. A batched card's
-        // rows share their card's press, since one request answers several of them.
-        const pressKey = isBatched(card) ? cardPressKeyOf(card) : key
-        // A bottom send's refusal is shown once, beside the bottom button (CardRefusal), not here too.
-        const { sending, refused: lastRefusal, fromBottom } = kit.usePress(presses, pressKey)
-        const refused = fromBottom ? null : lastRefusal
+        // rows share their send's press (every own card's one, or the managed card's), since one
+        // request answers several of them.
+        const pressKey = isBatched(card) ? sendKeyOf(card) : key
+        // A batched row's send is panel-wide (it may answer cards whose rows are folded), so its
+        // refusal is shown once, beside the footer (SendRefusal), never only in whichever row is
+        // open; a permission or plan review row shows its own refusal here.
+        const { sending, refused: lastRefusal } = kit.usePress(presses, pressKey)
+        const refused = isBatched(card) ? null : lastRefusal
         const marked = React.useSyncExternalStore(marks.subscribe, () => (question ? marks.of(card).find(({ id }) => id === question.id) : undefined))
         const markState = marked ? markStateOf(marked) : undefined
         // A sent answer waits for the frame that drops its row; it cannot be changed meanwhile.
@@ -741,7 +849,7 @@ window.__ModuleLoader__.load({
             dot, h('span', null, session),
             h('time', { className: C.time }, new Date(card.askedAt).toLocaleString(ASKS_UI.timeLocale[lang]))),
           // Keep the draft owner mounted while removing collapsed controls from the tab order.
-          h(bodyOf(card, question), { card, question, expanded, locked, send, t, mark: marked, answer: (item) => answerRow(card, item) }),
+          h(bodyOf(card, question), { card, question, expanded, locked, send, t, mark: marked, answer: (item) => answerRow(card, item), unmark: () => marks.unmark(card, question.id) }),
           expanded && refused !== null ? h('p', { className: C.error, role: 'alert' }, refused) : null))
       }
 
@@ -771,31 +879,35 @@ window.__ModuleLoader__.load({
         const allMarks = React.useSyncExternalStore(marks.subscribe, marks.get)
         const batched = [...new Map(rows.filter(({ card }) => isBatched(card)).map(({ card }) => [cardKeyOf(card), card])).values()]
         const markedCards = batched.filter((card) => marks.unsent(card, allMarks).length > 0)
+        // The distinct sends of the batched cards (one for every own card, one per managed card).
+        const sendKeys = [...new Set(batched.map(sendKeyOf))]
         // The pile's question rows (of batched cards) with no mark yet, top to bottom.
         const unmarkedRows = () => rows.filter(({ card, question }) => isBatched(card) && !marks.of(card).some(({ id }) => id === question.id))
-        // Every card's marked answers so far, one request per card, sent together.
-        const sendAll = (fromBottom) => { for (const card of batched) { const items = marks.unsent(card); if (items.length > 0) void sendCard(card, items, lang, fromBottom) } }
         /**
-         * A question row's Confirm or Skip (the user, 2026-11-29; panel-wide since 2026-11-30: a
-         * question that arrives mid-answer must be answered before anything is sent). The panel's
-         * only pending question sends at once. Otherwise the answer is marked; once every question
-         * row in the panel is marked, every card's marks are sent together (one request per card:
-         * the answer route and Fishball's reply message each name one cardId or handle), else the
-         * first unmarked question in the panel opens, whichever card it belongs to.
+         * A question row's Confirm or Skip (the user, 2026-11-29; reworked 2026-11-30: "send only
+         * after ALL waiting questions are answered or skipped", as ONE message). The answer is only
+         * marked. Fishball's own cards are sent together (one message) once every own question in
+         * the panel is marked, a question that arrives mid-answer included; a managed-session
+         * question row does not hold that message back, since its answer goes to its own session.
+         * Managed rows keep staging's rule: they are sent once every question row in the panel is
+         * marked. Then, or otherwise, the panel's first unmarked question opens, whichever card.
          */
         const answerRow = (card, item) => {
           if (stale) return
-          if (rows.filter(({ card: other }) => isBatched(other)).length === ASKS_UI.singleQuestion) { void sendCard(card, [item], lang, false); return }
           marks.mark(card, item)
-          const next = unmarkedRows()[0]
-          if (next === undefined) { sendAll(false); return }
+          const unmarked = unmarkedRows()
+          if (unmarked.length === 0) sendMarks(batched, lang)
+          else if (isQuestion(card) && !unmarked.some((row) => isQuestion(row.card))) sendMarks(batched.filter(isQuestion), lang)
+          const next = unmarked[0]
+          if (next === undefined) return
           setAccordion({ multiple, expanded: next.key })
           setJump(({ count }) => ({ key: next.key, count: count + 1 }))
         }
-        // The pile's bottom button: what is marked so far, whatever is still unmarked.
-        const sendMarked = () => { if (!stale) sendAll(true) }
-        // One bottom press at a time: it stays disabled while any card's answer is in flight.
-        const anySending = React.useSyncExternalStore(presses.subscribe, () => batched.some((card) => presses.get(cardPressKeyOf(card)).sending))
+        // The pile's bottom button (the user, 2026-11-30, decision 2): what is marked so far; a managed
+        // card it sends answers its unmarked questions "not answered yet", since its call needs all.
+        const sendMarked = () => { if (!stale) sendMarks(batched, lang, notAnsweredOf) }
+        // One bottom press at a time: it stays disabled while any send is in flight.
+        const anySending = React.useSyncExternalStore(presses.subscribe, () => sendKeys.some((pressKey) => presses.get(pressKey).sending))
         // Folded, the heading names what waits: the row titles as one quiet line.
         const peek = rows.map(titleOf).join(ASKS_UI.summarySeparator)
         return h('section', {
@@ -828,7 +940,9 @@ window.__ModuleLoader__.load({
               }))),
             // The footer only where answers batch: the progress pips and the send of what is marked.
             batched.length === 0 ? null : h('div', { className: C.send },
-              markedCards.map((card) => h(CardRefusal, { key: cardKeyOf(card), card })),
+              // Only a send whose marks are still unsent shows its refusal: the shared own-card key
+              // would otherwise keep an old card's refusal beside cards filed later.
+              [...new Set(markedCards.map(sendKeyOf))].map((pressKey) => h(SendRefusal, { key: pressKey, pressKey, t, lang })),
               h(Progress, { cards: batched, all: allMarks, t }),
               h(AskAction, {
                 variant: ASKS_UI.button.other, 'data-fishball-asks-send': true, onClick: sendMarked,
@@ -849,10 +963,14 @@ window.__ModuleLoader__.load({
         const togglePile = () => { const next = !pileOpen; setPileOpen(next); writePileOpen(next) }
         const arrived = useArrival(own ? sessionId : null, rows, health === kit.HEALTH.live, pileOpen)
         // Marks of questions no longer pending (answered elsewhere, withdrawn, settled) are dropped,
-        // judged by a live frame only: a stale one, or none yet, may not list a card still open.
+        // judged by a live frame that names the manager only: a stale one, none yet, or one sent
+        // while core's manager is not ready (it lists no own card then) may omit a card still open.
         React.useEffect(() => {
-          if (health === kit.HEALTH.live && frame !== NO_FRAME) marks.keep(cards.filter((card) => card.state === ASKS_UI.openState && isBatched(card)))
-        }, [cards, health, frame])
+          if (health !== kit.HEALTH.live || frame === NO_FRAME || managerSessionId == null) return
+          const open = cards.filter((card) => card.state === ASKS_UI.openState && isBatched(card))
+          marks.keep(open)
+          marks.adopt(open)
+        }, [cards, health, frame, managerSessionId])
         return rows.length ? h(OpenAsks, { key: sessionId, rows, t, lang, health, pileOpen, togglePile, arrived }) : null
       }
     }

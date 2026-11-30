@@ -107,7 +107,11 @@ export function answersOf(questions, answers) {
 }
 
 const idList = (value) => value === undefined || (Array.isArray(value) && value.every(nonBlank) && unique(value))
-const validReply = (questions, reply) => isRecord(reply) && nonBlank(reply.messageId) && answersOf(questions, reply.answers) !== undefined
+// `cards`: the cardIds of the one message this reply is a share of, its own card among them (absent on
+// one-card replies of older builds); `queuedAt`: when it was sent, in ms (absent on older builds).
+const validReply = (questions, reply, cardId) => isRecord(reply) && nonBlank(reply.messageId) && answersOf(questions, reply.answers) !== undefined
+  && (reply.cards === undefined || (Array.isArray(reply.cards) && reply.cards.every(nonBlank) && unique(reply.cards) && reply.cards.includes(cardId)))
+  && optional(reply.queuedAt, Number.isSafeInteger)
 
 export const questionSchema = Object.freeze({
   parse(value) {
@@ -120,15 +124,19 @@ export const questionSchema = Object.freeze({
     if (!Number.isSafeInteger(value.askedAt) || questionsOf(value.questions) === undefined) throw new TypeError(QUESTION_CARD.malformed)
     if (value.reply !== undefined) {
       // Older builds kept one full-batch reply. Normalize on read so an upgrade can recover it.
-      if (!validReply(value.questions, value.reply) || value.reply.answers.length !== value.questions.length) throw new TypeError(QUESTION_CARD.malformed)
+      if (!validReply(value.questions, value.reply, value.cardId) || value.reply.answers.length !== value.questions.length) throw new TypeError(QUESTION_CARD.malformed)
       const { reply, settled, ...record } = value
       return { ...record, outbox: [reply], answeredIds: settled ? reply.answers.map(({ id }) => id) : [] }
     }
-    const { questions, answeredIds = [], outbox = [], skippedIds = [], withdrawnIds = [] } = value
+    const { questions, answeredIds = [], outbox = [], skippedIds = [], withdrawnIds = [], returnedAnswers = [] } = value
     const ids = new Set(questions.map(({ id }) => id))
     const within = (list) => idList(list) && list.every((id) => ids.has(id))
-    if (!within(answeredIds) || !within(skippedIds) || !within(withdrawnIds)
-      || !Array.isArray(outbox) || !outbox.every((reply) => validReply(questions, reply))
+    // Answers DSH did not deliver, kept to be sent again (questions.js `release`): valid answers, stamped.
+    const validReturned = Array.isArray(returnedAnswers) && returnedAnswers.every(isRecord)
+      && returnedAnswers.every(({ returnedAt }) => Number.isSafeInteger(returnedAt))
+      && (returnedAnswers.length === 0 || answersOf(questions, returnedAnswers.map(({ returnedAt, ...answer }) => answer)) !== undefined)
+    if (!validReturned || !within(answeredIds) || !within(skippedIds) || !within(withdrawnIds)
+      || !Array.isArray(outbox) || !outbox.every((reply) => validReply(questions, reply, value.cardId))
       || !unique(outbox.map(({ messageId }) => messageId))) throw new TypeError(QUESTION_CARD.malformed)
     const queuedIds = outbox.flatMap(({ answers }) => answers.map(({ id }) => id))
     // A withdrawn question was never answered, and a skipped one was.

@@ -5,7 +5,9 @@
  * inside `runMaintenance` (true idle), remove a copy an earlier process left pending first, follow
  * the agent's live events, and decide an unadmitted claim by how its turn ended. Shared here
  * (`createHandover`) so the two cannot drift apart; each owner keeps only its own record of what
- * it handed over and what an outcome means for it.
+ * it handed over and what an outcome means for it. The question-card replies (asks/questions.js)
+ * use only the live half (`watch`, `removeCopy`): they are user messages, steered as the
+ * composer steers one, not core's own turns.
  */
 import { REASON } from '../../contracts/constants.js'
 import { HOST } from './constants.js'
@@ -42,12 +44,13 @@ function whenTrulyIdle(agent, job, retry) {
 }
 
 /**
- * The live half of a hand-over, for one owner (the event delivery, the reminders): it follows each
+ * The live half of a hand-over, for one owner (the event delivery, the reminders, the question replies): it follows each
  * agent the owner hands messages to, all through the agent's public live events (dsh-agent, both
  * SDKs), never its log, and tells the owner what became of each of its messages:
  * - `agent/inbox/claimed`: a turn took the message (it is admitted, or its turn ends next);
  * - `agent/inbox/discarded`: removed from the inbox before admission. Any removal but core's own
- *   stale-copy removal (`handOver`) counts as the user's (events B1, 2026-11-14; R-FIX F11);
+ *   stale-copy removal (`handOver`) counts as the user's (events B1, 2026-11-14; R-FIX F11), though
+ *   DSH's shutdown, archive and queue edits report the same event (docs/reviews/dsh-queue-probe.md);
  * - `session/event`: the admission (`user/message` with the message id), and the end of a turn that
  *   claimed it without admitting it, decided by `claimVerdict`;
  * - `agent/status` idle: the owner's next hand-over.

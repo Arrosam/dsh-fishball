@@ -246,11 +246,12 @@ The manager-only `ask_user({questions: [{id, question, header?, options?: [{labe
 returns `{cardId}` after local persistence, not after an answer. Owner-only cards use the existing
 ask-card layer and `asks` page-stream topic. The wire card groups the remaining questions under the
 original ID; the UI renders each as a separate row in the shared permission accordion. The existing
-answer route accepts the answers of any non-empty set of still-pending questions in one request
-(the card sends them together; a question already answered or queued is refused). Each accepted
-submission queues one ordinary user-role message in the existing
-`{cardId, answers: [{id, selected, custom?}]}` format, in question order. A skip has no selection or custom text. Unanswered rows remain pending. It wakes an idle manager or waits for its current
-turn to finish. There is no connector RPC, remote offer, or target epoch for this flow. Target-bound
+answer route accepts one send `{cards: [{cardId, answers}]}`: for each card any non-empty set of
+its still-pending questions, all or nothing (a question already answered, queued or withdrawn
+refuses the whole send). The older `{cardId, answers}` body is a send of one card. Each accepted
+send queues ONE ordinary user-role message for all its cards (the user, 2026-11-30), whose envelope
+is `{cards: [{cardId, answers: [{id, selected, custom?}]}]}`, cards in send order and answers in question order. A skip has no selection or custom text. Unanswered rows remain pending. The send is steered to the manager as an ordinary user message;
+one DSH does not deliver returns its questions with the answers (`returnedAnswers` on the card). There is no connector RPC, remote offer, or target epoch for this flow. Target-bound
 permission cards and forwarded managed-session questions and plan reviews keep their existing paths.
 See [DESIGN](<../../../DESIGN.md#fishball-question-cards>).
 

@@ -190,7 +190,7 @@ window.__ModuleLoader__.load({
     /**
      * The machine envelope at the end of a question-card answer (fishball-core src/asks/questions.js
      * replyText; the user, 2026-11-28: the chat must show the readable summary, Fishball still gets
-     * {cardId, answers}). This classic module imports nothing of core, so `separator` and `prefix`
+     * {cards: [{cardId, answers}]}, or {cardId, answers} from older builds). This classic module imports nothing of core, so `separator` and `prefix`
      * restate core's QUESTION_CARD.answerSummary.envelopeSeparator and answerPrefix; change them
      * together. A DSH user-text rule (ui-conversation `userText`, both SDKs) gives the blank line
      * and the envelope an empty display, so the bubble shows only the summary while the message, its
@@ -754,11 +754,17 @@ window.__ModuleLoader__.load({
       }
     }
 
-    /** Whether `json` is a card answer's envelope body: an object with a string cardId and an answers array. */
+    // One card's part of an envelope: a string cardId and an answers array.
+    const isCardAnswers = (value) => typeof value?.cardId === 'string' && Array.isArray(value.answers)
+    /**
+     * Whether `json` is a card answer's envelope body: `{cards: [{cardId, answers}]}` (one send, every
+     * card answered in it; core since 2026-11-30), or the one-card `{cardId, answers}` of earlier
+     * builds, still in older conversations' history.
+     */
     function isAnswerEnvelope(json) {
       try {
         const value = JSON.parse(json)
-        return typeof value?.cardId === 'string' && Array.isArray(value.answers)
+        return isCardAnswers(value) || (Array.isArray(value?.cards) && value.cards.length > 0 && value.cards.every(isCardAnswers))
       } catch { return false }
     }
 

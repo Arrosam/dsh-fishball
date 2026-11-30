@@ -115,15 +115,30 @@ export interface FishballQuestionCard {
   readonly questions: readonly FishballQuestion[]
   readonly askedAt: number
   readonly state: 'open'
+  /**
+   * Answers a send carried that DSH did not deliver (the user, 2026-11-30): their questions are
+   * pending again and the panel marks them with these answers. `returnedAt` (epoch ms) names the
+   * return, so the panel marks it and the notices announce it once.
+   */
+  readonly returnedAnswers?: readonly { readonly id: string; readonly selected: readonly string[]; readonly custom?: string; readonly returnedAt: number }[]
 }
 
 /**
- * POST the answers given so far: any non-empty set of the card's still-pending questions (the full
- * batch included), delivered to Fishball as one message. A skip is an empty selection without custom text.
+ * One card's part of a send: any non-empty set of the card's still-pending questions (the full
+ * batch included). A skip is an empty selection without custom text.
  */
 export interface FishballQuestionReply {
   readonly cardId: string
   readonly answers: readonly { readonly id: string; readonly selected: readonly string[]; readonly custom?: string }[]
+}
+
+/**
+ * POST one send of the pile (the user, 2026-11-30): every own card answered in it, distinct cardIds,
+ * all or nothing, delivered to Fishball as ONE message. A bare `FishballQuestionReply` body is
+ * still accepted as a send of that one card.
+ */
+export interface FishballQuestionSend {
+  readonly cards: readonly FishballQuestionReply[]
 }
 
 /** Snapshot on the asks-only SSE route and the shared page stream's asks topic. */
