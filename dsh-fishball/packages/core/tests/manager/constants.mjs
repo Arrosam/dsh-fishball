@@ -139,6 +139,18 @@ export const PERSONA_WATCHDOG = Object.freeze({
 
 export const PRESET = Object.freeze({ fishball: 'fishball' })
 
+/**
+ * PRESETS-PERSONA rows (the user, 2026-11-30): the connector's new tool name, and the words of the
+ * persona's preset line ("pass session_start's preset only as an id from presets_list; omit it for
+ * DSH's default"). The patterns only find those meanings in prose.
+ */
+export const PERSONA_PRESETS = Object.freeze({
+  tool: 'presets_list',
+  preset: /\bpreset\b/i,
+  idOnly: /\bonly\b[^.\n]*\bids?\b|\bids?\b[^.\n]*\bonly\b/i,
+  omitForDefault: /\b(?:omit\w*|leave\w* (?:it )?out|without)\b[^.\n]*\bdefault\b|\bdefault\b[^.\n]*\b(?:omit\w*|leave\w* (?:it )?out)\b/i,
+})
+
 /** Markdown markers for the Watchdog line's style check. */
 export const PERSONA_BOLD = Object.freeze({
   lineBreak: '\n', carriageReturn: '\r', marker: '**',

@@ -1,6 +1,6 @@
 /**
  * C-TOOLS black-box cases (v3-tasks.md row C-TOOLS, wave W3; .runtime/reports/v3-w3-briefs.md
- * "C-TOOLS test brief"): the 22 core MCP tools, their result envelope, closed inputs, no watch
+ * "C-TOOLS test brief"): the 23 core MCP tools, their result envelope, closed inputs, no watch
  * tools, and "a session another principal manages" refusals.
  *
  * Cases (docs/test-design/v3/): PLAT-UC-02, PLAT-EP-02 rows 1–6 and 4a, PLAT-ST-01

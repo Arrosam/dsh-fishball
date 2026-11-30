@@ -219,6 +219,73 @@ export const LATER = Object.freeze({
 })
 
 /**
+ * SESSION-PRESETS domain rows (presets-cases.mjs): fixture rosters as DSH's agentPresets would answer
+ * them (dsh-agent-preset-registry's list(), defaultId, compositionInventory()), and the mapped lists the
+ * requirement (the user, 2026-11-30) derives from them. Fixture data only; the refusal words are the
+ * requirement's.
+ */
+const presetRow = (moduleName, enabled, extra = {}) => Object.freeze({ entryId: 'fbtest-' + moduleName + '-' + String(enabled), moduleName, enabled, ...extra })
+const PRESET_ROSTER = Object.freeze({
+  defaultId: 'fbtest-main',
+  list: Object.freeze([
+    Object.freeze({ id: 'fbtest-main', name: 'Fbtest Main', description: 'The default.', order: 1 }),
+    Object.freeze({ id: 'fbtest-bare', order: 2 }),
+    Object.freeze({ id: 'fbtest-broken', name: 'Fbtest Broken', broken: 'fbtest-presets-secret-diagnostic' }),
+    Object.freeze({ id: 'fbtest-described', description: 'Only a description.' }),
+  ]),
+  inventory: Object.freeze([
+    Object.freeze({ id: 'fbtest-main', name: 'Fbtest Main', isDefault: true, rows: Object.freeze([
+      presetRow('@fbtest/persona', true), presetRow('fbtest-off', false), presetRow('fbtest-maybe', 'conditional', { condition: 'env.X' }),
+      presetRow('@fbtest/persona', true), presetRow('fbtest-tools', true), presetRow('fbtest-maybe', true),
+    ]) }),
+    Object.freeze({ id: 'fbtest-bare', isDefault: false, rows: Object.freeze([]) }),
+    Object.freeze({ id: 'fbtest-broken', name: 'Fbtest Broken', isDefault: false, broken: 'fbtest-presets-secret-diagnostic', rows: Object.freeze([]) }),
+    Object.freeze({ id: 'fbtest-described', isDefault: false, rows: Object.freeze([presetRow('fbtest-off', false), presetRow('fbtest-only', true)]) }),
+  ]),
+})
+const MAPPED = Object.freeze([
+  Object.freeze({ id: 'fbtest-main', name: 'Fbtest Main', description: 'The default.', default: true, usable: true, plugins: Object.freeze(['@fbtest/persona', 'fbtest-maybe', 'fbtest-tools']) }),
+  Object.freeze({ id: 'fbtest-bare', default: false, usable: true, plugins: Object.freeze([]) }),
+  Object.freeze({ id: 'fbtest-broken', name: 'Fbtest Broken', default: false, usable: false, plugins: Object.freeze([]) }),
+  Object.freeze({ id: 'fbtest-described', description: 'Only a description.', default: false, usable: true, plugins: Object.freeze(['fbtest-only']) }),
+])
+const ONE = Object.freeze({ defaultId: 'fbtest-bare', list: Object.freeze([PRESET_ROSTER.list[1]]), inventory: Object.freeze([{ ...PRESET_ROSTER.inventory[1], isDefault: true }]) })
+export const PRESETS_DOMAIN = Object.freeze({
+  service: 'agentPresets',
+  roster: PRESET_ROSTER,
+  /** [label, roster, mapped list] rows of the BVA. */
+  mappings: Object.freeze([
+    ['empty roster', Object.freeze({ defaultId: 'fbtest-none', list: Object.freeze([]), inventory: Object.freeze([]) }), Object.freeze([])],
+    ['one bare preset, the default, no rows', ONE, Object.freeze([{ id: 'fbtest-bare', default: true, usable: true, plugins: [] }])],
+    ['several: true/false/conditional rows, a duplicate module, a broken one, optional fields each way', PRESET_ROSTER, MAPPED],
+    ['the default id names no listed preset: none is default', Object.freeze({ ...ONE, defaultId: 'fbtest-elsewhere' }), Object.freeze([{ id: 'fbtest-bare', default: false, usable: true, plugins: [] }])],
+    ['list order kept (not inventory order)', Object.freeze({ ...PRESET_ROSTER, inventory: Object.freeze([...PRESET_ROSTER.inventory].reverse()) }), MAPPED],
+  ]),
+  allBroken: Object.freeze({ defaultId: 'fbtest-broken', list: Object.freeze([PRESET_ROSTER.list[2]]), inventory: Object.freeze([PRESET_ROSTER.inventory[2]]) }),
+  usable: Object.freeze(['fbtest-main', 'fbtest-bare', 'fbtest-described']),
+  /** A code a harness create rejects with, to stop a start right after create was called. */
+  createStop: 'fbtest-create-stopped',
+  /**
+   * DSH's create refusals for a preset that vanished or broke after the check (the lead, 2026-11-30:
+   * 'agent-preset/not-found' / 'agent-preset/invalid' → the same invalid-arguments, ids usable then).
+   */
+  vanish: Object.freeze([
+    ['agent-preset/not-found', Object.freeze({ label: 'was removed', usable: Object.freeze(['fbtest-bare', 'fbtest-described']),
+      roster: Object.freeze({ ...PRESET_ROSTER, list: Object.freeze(PRESET_ROSTER.list.filter((p) => p.id !== 'fbtest-main')), inventory: Object.freeze(PRESET_ROSTER.inventory.filter((p) => p.id !== 'fbtest-main')) }) })],
+    ['agent-preset/invalid', Object.freeze({ label: 'broke', usable: Object.freeze(['fbtest-bare', 'fbtest-described']),
+      roster: Object.freeze({ ...PRESET_ROSTER, list: Object.freeze(PRESET_ROSTER.list.map((p) => (p.id === 'fbtest-main' ? { ...p, broken: 'fbtest-presets-secret-diagnostic' } : p))) }) })],
+  ]),
+  brokenId: 'fbtest-broken',
+  unknown: 'fbtest-no-such-preset',
+  /** The broken diagnostic and a thrown text: neither may reach an answer. */
+  secret: 'fbtest-presets-secret-diagnostic',
+  /** The requirement's words, after the "Invalid arguments: " prefix the tool layer may add. */
+  refusalPart: (usable) => 'preset: expected one of ' + JSON.stringify(usable),
+  title: 'fbtest presets title',
+  message: 'fbtest presets message',
+})
+
+/**
  * R-FIX-CONNECTOR review rows (review-x-cases.mjs, findings F01, F04, F05, F08, F09 of
  * .runtime/reports/review-x-dsh-connector.md). Product words are K1's (imported where used) or DSH's
  * own, restated here as the installed SDKs spell them; the rest is fixture data.

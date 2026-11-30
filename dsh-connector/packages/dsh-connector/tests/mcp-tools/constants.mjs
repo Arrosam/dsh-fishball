@@ -120,13 +120,37 @@ export const DISCOVERY = Object.freeze({
     Object.freeze({ workspaceId: 'fbtest-ws-1', title: 'fbtest same title', path: '/fbtest/ws-one', available: true }),
     Object.freeze({ workspaceId: 'fbtest-ws-2', title: 'fbtest same title', path: '/fbtest/ws-two', available: false }),
   ]),
+  /**
+   * SESSION-PRESETS: the mapped answers of the fake port's `presets.list()` ({id, name?, description?, default,
+   * usable, plugins}): a named default with plugins, a bare one (no name, no description, no plugins), an unusable one.
+   */
+  presets: Object.freeze([
+    Object.freeze({ id: 'fbtest-preset-main', name: 'Fbtest Main', description: 'The fbtest default preset.', default: true, usable: true, plugins: Object.freeze(['@fbtest/persona', 'fbtest-tools']) }),
+    Object.freeze({ id: 'fbtest-preset-bare', default: false, usable: true, plugins: Object.freeze([]) }),
+    Object.freeze({ id: 'fbtest-preset-broken', name: 'Fbtest Broken', default: false, usable: false, plugins: Object.freeze([]) }),
+  ]),
   /** Undeclared arguments, one per partition: foreign word, another tool's argument, a would-be filter, falsy values. */
   extraArguments: Object.freeze([
     Object.freeze({ fbtestExtra: true }), Object.freeze({ limit: 1 }), Object.freeze({ workspaceId: 'fbtest-ws-1' }),
     Object.freeze({ model: 'fbtest-provider/fbtest-plain-model' }), Object.freeze({ provider: null }), Object.freeze({ '': '' }),
+    Object.freeze({ preset: 'fbtest-preset-main' }),
   ]),
   /** Error text a failing port carries; it must never reach the caller. */
   secret: 'fbtest-discovery-secret-failure-text',
+})
+
+/**
+ * SESSION-PRESETS tool-layer rows (presets-cases.mjs): session_start's optional preset. The two message
+ * parts are the requirement's words ("same style as model/reasoningEffort"); the rest is fixture data.
+ */
+export const PRESETS = Object.freeze({
+  emptyMessage: 'preset: expected a non-empty string',
+  typeMessage: 'preset: expected string',
+  wrongTypes: Object.freeze([5, null, true, Object.freeze(['fbtest-preset-main'])]),
+  id: 'fbtest-preset-main',
+  shortest: 'x',
+  model: 'fbtest-provider/fbtest-effort-model',
+  effort: 'high',
 })
 
 /** Text that must never appear in a tool result (README common oracle: no stack, no path). */

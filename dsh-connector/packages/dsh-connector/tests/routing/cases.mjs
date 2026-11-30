@@ -43,6 +43,7 @@ import { gatedMailboxPort, lateAckPort } from './fakes.mjs'
 import { cordisContext, routeWorld } from './subject.mjs'
 import { registerReviewXCases } from './review-x-cases.mjs'
 import { registerCuiCases } from './cui-cases.mjs'
+import { registerPresetsDomainCases } from './presets-cases.mjs'
 
 const T = { timeout: WAIT.testMs }
 const { ids: ID, sessions: S, names: NAME } = FIXTURE
@@ -1658,4 +1659,5 @@ export function registerRouteCases(sdk) {
   retireOutcomeTables(sdk)
   registerReviewXCases(sdk)
   registerCuiCases(sdk)
+  registerPresetsDomainCases(sdk)
 }
