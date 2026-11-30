@@ -129,6 +129,10 @@ export const Q = Object.freeze({
     quoteRefused: "Can't add a quote to this composer right now.",
     taskLabel: Object.freeze({ en: 'Task', zh: '任务' }),
     dropLabel: 'Drop task', reopenLabel: 'Reopen task',
+    /** B (the user, 2026-11-30; C §4): the Reopen line's placeholder; its confirm is disabled while the line is blank. */
+    reopenPlaceholder: 'Why reopen / how to continue (required)',
+    blank: Object.freeze([['empty', ''], ['blank', '   ']]),
+    instruction: 'fbtest keep going',
     completed: /^Completed \((\d+)\)$/,
     running: (n) => (n === 1 ? '1 session running' : n + ' sessions running'),
     wake: Object.freeze({ due: 'Wakes Fishball', waiting: 'Next wake', unknown: 'State unknown' }),

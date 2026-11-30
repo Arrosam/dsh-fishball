@@ -4,7 +4,7 @@
 // closed partitions, interception of attached returns, and routine expiry. See system/USE-CASES.md (TBW-*).
 import assert from 'node:assert/strict'
 import { sleep } from 'fishball-test-helpers/wait'
-import { BLOCKED_REASON, FAKE_CORE, FIXTURE, MS_PER_SECOND, PLUGIN_ID, ROUTE, SESSION_STATE, STATUS, TARGET, TOOL, WAIT, WAKE_TEXT } from './system/constants.mjs'
+import { EXPIRY, FAKE_CORE, FIXTURE, MS_PER_SECOND, PLUGIN_ID, ROUTE, SESSION_STATE, STATUS, TARGET, TOOL, WAIT, WAITING, WAKE_TEXT } from './system/constants.mjs'
 import { row, setWorker, worker } from './system/cases.mjs'
 import { failed, json, sharedWorld } from './system/world.mjs'
 
@@ -139,12 +139,12 @@ for (const [label, running, runningSubagents, wakes] of [
     if (wakes) assert.ok(found[0].text.includes(WAKE_TEXT.inProgress) && !found[0].text.includes(WAKE_TEXT.inProgress + WAKE_TEXT.noAttachment), 'the in_progress text with an attachment: ' + found[0].text)
   })
 }
-row(world, 'TBW-ST-04', 'subagents end', 'a todo task (attached, blocked → todo) whose session runs by subagents only is not woken at a stop; once runningSubagents is 0 the next stop wakes it', async (tb) => {
+// Updated, ST31: a todo task never holds a binding (attaching starts it; a reopened task has none), so the row uses
+// an attached in_progress task whose session runs by subagents only.
+row(world, 'TBW-ST-04', 'subagents end', '(updated, ST31) an attached in_progress task whose session runs by subagents only is not woken at a stop; once runningSubagents is 0 the next stop wakes it', async (tb) => {
   const id = await tb.addOne(FIXTURE.title('subagents wake'))
-  await tb.ok(TOOL.update, { id, status: STATUS.blocked })
   const s = await worker(tb)
   await tb.attach(id, s, TARGET.a.targetId)
-  await tb.ok(TOOL.update, { id, status: STATUS.todo })
   await setWorker(tb, s, { running: false, runningSubagents: 1 })
   await tb.taskWhen(id, (t) => t.sessions.find((x) => x.sessionId === s)?.state === SESSION_STATE.running, 'running by subagents')
   await tb.quiet()
@@ -161,7 +161,8 @@ row(world, 'TBW-ST-04', 'subagents end', 'a todo task (attached, blocked → tod
 for (const status of [STATUS.blocked, STATUS.awaitingReview, STATUS.done, STATUS.dropped]) {
   row(world, 'TBW-EP-03', status, 'a ' + status + ' task never wakes at a manager stop', async (tb) => {
     const id = await tb.addOne(FIXTURE.title(status))
-    if (status === STATUS.blocked || status === STATUS.dropped) await tb.ok(TOOL.update, { id, status })
+    // No manual todo → blocked (the user's table of 2026-11-30, later revision): blocked comes from in_progress.
+    if (status === STATUS.dropped) await tb.ok(TOOL.update, { id, status })
     else {
       await tb.attach(id, await worker(tb), TARGET.a.targetId)
       await tb.ok(TOOL.update, { id, status })
@@ -188,19 +189,24 @@ row(world, 'TBW-EP-04', 'intercept', 'an attached session\'s turn-finished is in
   await tb.quiet()
   assert.ok((await tb.notices(mark)).some((n) => n.wake === false && String(n.text).includes(report)), 'a held notice carries the report as data')
 })
-row(world, 'TBW-ST-03', 'expiry', 'a routine that expires blocks the todo task (routine_expired), sends exactly one expiry notice, and the task no longer wakes', async (tb) => {
+// D (the user, 2026-11-30): changed from "blocks the todo task": an expired todo task stays todo, gets one notice
+// "stays todo (routine expired; it no longer wakes you)" and no further wakes.
+row(world, 'TBW-ST-03', 'expiry', 'a routine that expires leaves the todo task todo (wake expired), sends exactly one expiry notice ("stays todo …"), and the task no longer wakes', async (tb) => {
   const id = await tb.addOne(FIXTURE.title('expiry'))
   await tb.quiet()
   const mark = await tb.noticeMark()
   await tb.ok(TOOL.routine, { taskId: id, minIntervalSeconds: FIXTURE.routineSeconds, durationSeconds: FIXTURE.routineSeconds })
-  const t = await tb.taskWhen(id, (x) => x.status === STATUS.blocked, 'expired → blocked')
-  assert.equal(t.blockedReason, BLOCKED_REASON.routineExpired)
+  const t = await tb.taskWhen(id, (x) => x.wake?.state === WAITING.expiredState, 'expired')
+  assert.equal(t.status, STATUS.todo, 'todo stays todo')
   await sleep(FIXTURE.routineSeconds * MS_PER_SECOND + WAIT.expiryMarginMs)
   const blockedMark = await tb.noticeMark()
   await tb.ownerTurn()
   await tb.ownerTurn()
   const naming = await tb.noticesOf(id, mark)
   const isWake = (n) => String(n.text).includes(WAKE_TEXT.todo) || String(n.text).includes(WAKE_TEXT.inProgress)
-  assert.equal(naming.filter((n) => !isWake(n)).length, 1, 'exactly one expiry notice: ' + json(naming.map((n) => n.text)))
+  const expiry = naming.filter((n) => !isWake(n))
+  assert.equal(expiry.length, 1, 'exactly one expiry notice: ' + json(naming.map((n) => n.text)))
+  assert.ok(String(expiry[0].text).includes(EXPIRY.stays(STATUS.todo)), 'the notice line: ' + expiry[0].text)
   await wakesOf(tb, id, blockedMark, 0)
+  assert.equal((await tb.task(id)).status, STATUS.todo)
 })

@@ -27,18 +27,28 @@ export const CODE = Object.freeze({
 })
 
 /**
- * C §3.1 rules 4-6: the manual targets of each status when no attached session runs and none blocks
- * the change (in_progress itself is never a manual target, rule 2).
+ * The user's status table (2026-11-30, C §3.1): exactly the manual targets of each status (Fishball's
+ * taskboard_update) when no lock applies; in_progress is never a manual target (rule 2). Updated by the user's
+ * table of 2026-11-30 (later revision): todo leaves by hand only to dropped (no manual todo → blocked).
  */
-const OTHERS = (from) => Object.freeze(STATUSES.filter((s) => s !== from && s !== STATUS.inProgress))
 export const TABLE = Object.freeze({
-  [STATUS.todo]: Object.freeze([STATUS.blocked, STATUS.dropped]),
+  [STATUS.todo]: Object.freeze([STATUS.dropped]),
   [STATUS.inProgress]: Object.freeze([STATUS.blocked, STATUS.awaitingReview, STATUS.done, STATUS.dropped]),
-  [STATUS.blocked]: OTHERS(STATUS.blocked),
-  [STATUS.awaitingReview]: OTHERS(STATUS.awaitingReview),
-  [STATUS.done]: OTHERS(STATUS.done),
-  [STATUS.dropped]: OTHERS(STATUS.dropped),
+  [STATUS.blocked]: Object.freeze([STATUS.awaitingReview, STATUS.done, STATUS.dropped]),
+  [STATUS.awaitingReview]: Object.freeze([STATUS.done, STATUS.dropped]),
+  [STATUS.done]: Object.freeze([STATUS.dropped]),
+  [STATUS.dropped]: Object.freeze([STATUS.done]),
 })
+/** The user's table (2026-11-30, later revision): the start of the START_VIA_ATTACH refusal's hint. */
+export const HINT = Object.freeze({ startViaAttach: 'From todo you may only set dropped.' })
+/** C §3.1 (2026-11-30): open statuses carry the session locks; closed ones (done, dropped) have none. */
+export const OPEN = Object.freeze([STATUS.todo, STATUS.inProgress, STATUS.blocked, STATUS.awaitingReview])
+/**
+ * ST31 (the user, 2026-11-30: "As soon as a task enters done or dropped, automatically detach ALL its sessions, even
+ * if they are still running"; C §3.1 rule 4, precedence): the closing targets. A manual move to one the table lists is
+ * never locked by a waiting, running or unknown session; under a lock `allowed` lists only these targets of the row.
+ */
+export const CLOSING = Object.freeze([STATUS.done, STATUS.dropped])
 
 /** The decision table's session-state columns (C §2: none, idle, running, unknown, and mixes of them). */
 const S = SESSION_STATE

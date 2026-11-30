@@ -106,7 +106,8 @@ export async function apply(ctx) {
     const poll = setInterval(() => { if (epochs().length > 0) void refresh() }, SCHEDULE.pollMs)
     poll.unref?.()
     disposers.push(() => clearInterval(poll))
-    disposers.push(instance.ui?.targets?.onChange?.(() => { void refresh().then(() => scheduler.evaluate()) }) ?? (() => {}))
+    // A target that connects can now be reached: a closed task's leftover sessions there are swept.
+    disposers.push(instance.ui?.targets?.onChange?.(() => { void refresh().then(() => service.sweepClosed()).then(() => scheduler.evaluate()) }) ?? (() => {}))
     disposers.push(instance.ui?.asks?.onChange?.(() => { void scheduler.evaluate() }) ?? (() => {}))
 
     // Returns: attached sessions' turn-finished belong to the board (no competing core wake).
@@ -168,7 +169,9 @@ export async function apply(ctx) {
       onChange: (fn) => { changed.add(fn); return () => changed.delete(fn) },
     })
     if (topic) disposers.push(topic)
-    void refresh().then(() => scheduler.evaluate())
+    // The first read tells which sessions can be reached; then any closed task that still has
+    // attachments is closed by the shared rule (close.js), before the first evaluation.
+    void refresh().then(() => service.sweepClosed()).then(() => scheduler.evaluate())
     return () => { for (const dispose of disposers.splice(0).reverse()) { try { dispose?.() } catch { /* each disposer runs */ } } }
   })
   reportCoreMissing(ctx, HOST, binding, () => logger.warn(LOG.coreMissing))

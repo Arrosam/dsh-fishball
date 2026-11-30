@@ -4,9 +4,10 @@
 // expectedVersion, the read view's wake reason and today. See
 // system/USE-CASES.md (TBR-*).
 import assert from 'node:assert/strict'
-import { sleep } from 'fishball-test-helpers/wait'
-import { BLOCKED_REASON, FAKE_CORE, FIXTURE, MS_PER_SECOND, ROUTINE, SESSION_STATE, STATUS, TARGET, TOOL, WAIT, WAKE_REASON, WAKE_TEXT } from './system/constants.mjs'
+import { sleep, until } from 'fishball-test-helpers/wait'
+import { BLOCKED_REASON, FAKE_CORE, FIXTURE, MS_PER_SECOND, ROUTINE, SESSION_STATE, STATUS, TARGET, TOOL, WAIT, WAITING, WAKE_REASON, WAKE_TEXT } from './system/constants.mjs'
 import { row, sessionOf, setWorker, worker } from './system/cases.mjs'
+import { backToTodo } from './system/owner.mjs'
 import { json, sharedWorld } from './system/world.mjs'
 
 const world = sharedWorld('tb-findings')
@@ -35,18 +36,24 @@ row(world, 'TBR-ST-01', 'expiry while running', 'expiry while an attached sessio
   await tb.quiet()
   assert.equal(expiryNotices(await tb.noticesOf(id, mark)).length, 1, json((await tb.noticesOf(id, mark)).map((n) => n.text)))
 })
-row(world, 'TBR-ST-02', 'new period', 'clear and re-add a routine: a new (higher) period; when it expires the task is blocked again and notified again', async (tb) => {
+// D (the user, 2026-11-30): the todo task stays todo at expiry (changed from "blocked again"); one notice per period.
+const expiryCount = async (tb, id, mark) => expiryNotices(await tb.noticesOf(id, mark)).length
+async function expiryNoticesReach(tb, id, mark, n, label) {
+  assert.ok(await until(async () => (await expiryCount(tb, id, mark)) >= n, WAIT.untilMs, WAIT.pollMs), label + ': ' + json((await tb.noticesOf(id, mark)).map((x) => x.text)))
+}
+row(world, 'TBR-ST-02', 'new period', 'clear and re-add a routine: a new (higher) period; when it expires the todo task (still todo) is notified again', async (tb) => {
   const id = await tb.addOne(FIXTURE.title('period'))
   const mark = await tb.noticeMark()
   const first = await tb.ok(TOOL.routine, { taskId: id, minIntervalSeconds: FIXTURE.routineSeconds, durationSeconds: FIXTURE.routineSeconds })
-  await tb.taskWhen(id, (x) => x.status === STATUS.blocked, 'first expiry')
+  await expiryNoticesReach(tb, id, mark, 1, 'first expiry')
   await tb.ok(TOOL.routine, { taskId: id, clear: true })
-  await tb.ok(TOOL.update, { id, status: STATUS.todo })
   const second = await tb.ok(TOOL.routine, { taskId: id, minIntervalSeconds: FIXTURE.routineSeconds, durationSeconds: FIXTURE.routineSeconds })
   assert.ok(second.routine.period > first.routine.period, 'periods only rise: ' + json([first.routine, second.routine]))
-  await tb.taskWhen(id, (x) => x.status === STATUS.blocked && x.blockedReason === BLOCKED_REASON.routineExpired, 'second expiry')
+  await expiryNoticesReach(tb, id, mark, 2, 'second expiry')
   await tb.quiet()
-  assert.equal(expiryNotices(await tb.noticesOf(id, mark)).length, 2, 'one expiry notice per period')
+  const t = await tb.task(id)
+  assert.deepEqual([t.status, t.wake?.state], [STATUS.todo, WAITING.expiredState], 'stays todo, expired: ' + json(t))
+  assert.equal(await expiryCount(tb, id, mark), 2, 'one expiry notice per period')
 })
 for (const [label, act] of [
   ['an attached session\'s return', async (tb, id, s) => { await finish(tb, s) }],
@@ -74,14 +81,19 @@ row(world, 'TBR-ST-04', 'reservation', 'while core refuses a reserved wake, a ma
   assert.equal(new Set(tried.map((n) => n.dedupeKey)).size, 1, 'one reservation, retried with its key: ' + json(tried.map((n) => n.dedupeKey)))
   await tb.call('coreRefuse', { value: false })
 })
-row(world, 'TBR-ST-05', 're-attach', 'a task moved back to todo with its binding kept: re-attaching the same session moves it to in_progress with the same binding', async (tb) => {
+// Updated, ST31: closing detaches every session, so a reopened todo task has no binding. The session's release is
+// refused (outcome stopped) so it stays managed; re-attaching it is a new attachment (the old pair is not active:
+// C §3 "an already-active pair is a no-op"), and it starts the task again.
+row(world, 'TBR-ST-05', 're-attach', '(updated, ST31) done (the session stopped, its release refused) → the owner\'s Reopen (todo, no binding) → re-attaching the same session moves it to in_progress with a new binding, one active attachment', async (tb) => {
   const id = await tb.addOne(FIXTURE.title('reattach'))
   const s = await worker(tb)
   const first = await tb.attach(id, s, TARGET.a.targetId)
-  await tb.ok(TOOL.update, { id, status: STATUS.blocked })
-  await tb.ok(TOOL.update, { id, status: STATUS.todo })
+  await tb.call('coreSessionOps', { sessionId: s, answers: { [FAKE_CORE.sessionRelease]: FAKE_CORE.opAnswer.refuse } })
+  await backToTodo(tb, id)
+  assert.deepEqual((await tb.task(id)).sessions, [], 'precondition: the reopened task has no binding')
   const again = await tb.attach(id, s, TARGET.a.targetId)
-  assert.deepEqual([again.bindingId, again.from, again.to], [first.bindingId, STATUS.todo, STATUS.inProgress])
+  assert.deepEqual([again.from, again.to], [STATUS.todo, STATUS.inProgress], json(again))
+  assert.notEqual(again.bindingId, first.bindingId, 'a new attachment')
   const t = await tb.task(id)
   assert.deepEqual([t.status, t.sessions.filter((x) => x.sessionId === s).length], [STATUS.inProgress, 1])
 })

@@ -4,36 +4,43 @@
  * the observed state of each of its ACTIVE attached sessions; nothing here reads storage, a clock or a
  * model.
  *
- * - A waiting attached session (it waits on the owner) forces blocked with reason waiting_for_owner,
- *   from any status (forcedBlocked); waiting beats running, as DSH's warning dot beats its spinner.
+ * - done and dropped are closed: no attached session's state moves them (the user, 2026-11-30); only
+ *   a manual change (Fishball's done ↔ dropped, or the owner's Reopen to todo) leaves them.
+ * - A waiting attached session (it waits on the owner) forces an open task (todo, in_progress,
+ *   blocked, awaiting_review) to blocked with reason waiting_for_owner (forcedBlocked); waiting beats
+ *   running, as DSH's warning dot beats its spinner.
  * - When no attached session waits and none is unknown, a task blocked for waiting returns to
  *   in_progress (waitEnded); the usual rules then apply. An unknown session moves nothing.
- * - Otherwise a running attached session forces in_progress (forcedInProgress); nobody sets it by hand.
- * - todo leaves only by attach (to in_progress) or by hand to blocked / dropped.
- * - in_progress leaves by hand only when no attached session runs or is unknown, never back to todo.
- * - While any attached session waits or runs, no manual change is allowed from any status: the host
- *   is about to force (or already holds) blocked or in_progress, so a change would be undone at once.
- * - blocked / awaiting_review / done / dropped may go to any other status except in_progress.
- * The same rules serve every manual change (Fishball's tools; the owner's Reopen checks the running
- * lock too); an allowed change applies at once (no change waits for a confirmation; the user, 2026-11-29).
+ * - Otherwise a running attached session forces an open task to in_progress (forcedInProgress): a
+ *   hand-set or expired block and awaiting_review (rework) included. Nobody sets in_progress by hand.
+ * - A manual change follows MANUAL_TARGETS (constants.js) and nothing else.
+ * - While any attached session of an open task waits or runs, no manual change to another open
+ *   status is allowed: the host is about to force (or already holds) blocked or in_progress, so it
+ *   would be undone at once. Closing (done, dropped) is always allowed: it stops and detaches every
+ *   attached session first (close.js), so a closed task never has one.
+ * - in_progress leaves by hand to an open status only when no attached session is unknown either.
+ * The same rules serve every manual change (Fishball's tools); an allowed change applies at once (no change waits for a confirmation; the user, 2026-11-29).
  */
 import {
-  BLOCKED_REASON, IN_PROGRESS_MANUAL_TARGETS, SESSION_STATE, STATUS, STATUSES, TODO_MANUAL_TARGETS, TRANSITION_CODE, TRANSITION_HINT,
+  BLOCKED_REASON, CLOSED_STATUSES, MANUAL_TARGETS, SESSION_STATE, STATUS, TRANSITION_CODE, TRANSITION_HINT,
 } from './constants.js'
 import { anyIn } from './tasks.js'
 
 const inState = (sessions, state) => sessions.filter((session) => session.state === state)
-const blockedForWaiting = (task) => task.status === STATUS.blocked && task.blockedReason === BLOCKED_REASON.waitingForOwner
+/** Whether attached sessions may move this task's status: not done or dropped (the user, 2026-11-30). */
+const isOpen = (task) => !CLOSED_STATUSES.includes(task.status)
+/** Whether the host holds this task blocked for a wait (its end returns it to in_progress). */
+export const blockedForWaiting = (task) => task.status === STATUS.blocked && task.blockedReason === BLOCKED_REASON.waitingForOwner
 
-/** Whether a waiting attached session must block this task now, or give its block the waiting reason. */
-export const forcedBlocked = (task, sessions) => !blockedForWaiting(task) && anyIn(sessions, SESSION_STATE.waiting)
+/** Whether a waiting attached session must block this open task now, or give its block the waiting reason. */
+export const forcedBlocked = (task, sessions) => isOpen(task) && !blockedForWaiting(task) && anyIn(sessions, SESSION_STATE.waiting)
 
 /** Whether this task's waiting block ends now: no attached session waits, and none is unknown. */
 export const waitEnded = (task, sessions) => blockedForWaiting(task)
   && !anyIn(sessions, SESSION_STATE.waiting) && !anyIn(sessions, SESSION_STATE.unknown)
 
-/** Whether an attached session's running state must move this task to in_progress now (rule 1); a wait overrides it. */
-export const forcedInProgress = (task, sessions) => task.status !== STATUS.inProgress
+/** Whether an attached session's running state must move this open task to in_progress now (rule 1); a wait overrides it. */
+export const forcedInProgress = (task, sessions) => isOpen(task) && task.status !== STATUS.inProgress
   && anyIn(sessions, SESSION_STATE.running) && !anyIn(sessions, SESSION_STATE.waiting)
 
 /** The lock of each host-forcing session state, strongest first (waiting beats running). */
@@ -44,10 +51,11 @@ const FORCING_LOCKS = Object.freeze([
 
 /**
  * Why the status cannot be changed by hand now, or undefined: a waiting or running session locks
- * any status (the host holds blocked or in_progress); an unknown one locks only in_progress (unknown
- * never moves a task).
+ * an open task (the host holds blocked or in_progress); an unknown one locks only in_progress
+ * (unknown never moves a task). A closed task is never locked: the host does not move it.
  */
 function lockOf(task, sessions) {
+  if (!isOpen(task)) return undefined
   for (const { state, code } of FORCING_LOCKS) {
     const holding = inState(sessions, state)
     if (holding.length > 0) return { code, sessions: holding }
@@ -62,12 +70,14 @@ export function lockView(task, sessions) {
   return lock && { code: lock.code, hint: TRANSITION_HINT[lock.code] }
 }
 
-/** The statuses a manual change may pick now, the current one excluded; never in_progress (rule 2). */
+/**
+ * The statuses a manual change may pick now (MANUAL_TARGETS), the current one excluded; never
+ * in_progress (rule 2). A session lock leaves only the closing targets: closing a task stops and
+ * detaches its sessions (close.js; the user, 2026-11-30), so nothing would undo it.
+ */
 export function allowedTargets(task, sessions) {
-  if (lockOf(task, sessions)) return []
-  if (task.status === STATUS.todo) return [...TODO_MANUAL_TARGETS]
-  if (task.status === STATUS.inProgress) return [...IN_PROGRESS_MANUAL_TARGETS]
-  return STATUSES.filter((status) => status !== task.status && status !== STATUS.inProgress)
+  const targets = MANUAL_TARGETS[task.status]
+  return lockOf(task, sessions) ? targets.filter((status) => CLOSED_STATUSES.includes(status)) : [...targets]
 }
 
 /** The refusal code of a manual change that allowedTargets does not offer, and the sessions behind it. */

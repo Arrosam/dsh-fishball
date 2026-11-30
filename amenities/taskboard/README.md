@@ -17,11 +17,15 @@ The published `1.0.0-alpha.1` predates this board; it arrives with the next rele
 - **Host-enforced statuses**: attaching a session to a `todo` task starts it; a running attached
   session forces and holds `in_progress`; an attached session waiting for the owner (a question,
   plan review or permission) holds the task `blocked` ("Waiting for you") until the wait ends, then
-  it returns to `in_progress`; nobody sets `in_progress` by hand; refusals carry a code, the allowed
+  it returns to `in_progress`; a `done` or `dropped` task is moved by neither; manual moves follow one table (any → `dropped`, any
+  but `todo` → `done`, `in_progress`/`blocked` → `awaiting_review`, `in_progress` → `blocked`, `todo` → `dropped` only;
+  the owner's Reopen takes `done`/`dropped` back to `todo` with a required instruction); closing a task
+  (`done`/`dropped`, by anyone) stops, releases and detaches all its sessions first; nobody sets `in_progress` by hand; refusals carry a code, the allowed
   statuses and a hint.
 - **Per-task wakes**: a `todo`/`in_progress` task with no attached session running or waiting wakes Fishball,
   again after each of its ordinary turns, or as its **routine** allows (daily maximum in the owner's
-  local day, minimum interval, duration; expiry blocks the task and sends one notice).
+  local day, minimum interval, duration; expiry blocks an `in_progress` task, keeps any other status,
+  stops its wakes and sends one notice).
 - **Returns**: an attached session's `turn-finished` is the board's (no competing core wake); with an
   owner-picked model, a scoped auto-update records progress and notes, never a status.
 - **Task board tab** (`client.js`) on the Fishball page, read-only: one stacked bar of the open tasks,

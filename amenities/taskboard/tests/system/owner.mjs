@@ -13,6 +13,31 @@ export const reopen = (tb, body) => tb.post(ROUTE.reopen, body)
 /** The body of a Drop / Reopen of the task's current version (`extra` adds or overrides members). */
 export async function bodyOf(tb, id, extra = {}) { return { taskId: id, expectedVersion: (await tb.task(id)).version, ...extra } }
 
+/** B (the user, 2026-11-30): a Reopen body of the task's current version with a required, valid instruction. */
+export const reopenBodyOf = (tb, id, extra = {}) => bodyOf(tb, id, { instruction: OWNER.instruction('reopen'), ...extra })
+/**
+ * A task back to todo: done by hand if open, then the owner's Reopen (the only way to todo after the 2026-11-30
+ * table). Updated, ST31: closing detaches every session, so the reopened task has no binding (C §3.1 Reopen).
+ * Answers the reopen answer.
+ */
+export async function backToTodo(tb, id) {
+  if (![STATUS.done, STATUS.dropped].includes((await tb.task(id)).status)) await tb.ok(TOOL.update, { id, status: STATUS.done })
+  const r = await reopen(tb, await reopenBodyOf(tb, id))
+  assert.equal(r.status, ROUTE.status.ok, 'precondition: the owner reopens the task: ' + r.text)
+  return r
+}
+/**
+ * ST31 (C §3.1, the user 2026-11-30): Fishball's close answer {ok, revision, task, sessions:[{bindingId, sessionId,
+ * targetId, outcome}]}; answers the sessions by id.
+ */
+export function closeAnswer(out, id, status) {
+  assert.equal(out?.ok, true, 'the close is allowed: ' + json(out))
+  assert.equal(typeof out.revision, 'number', 'revision: ' + json(out))
+  assert.deepEqual([out.task?.id, out.task?.status], [id, status], 'task: ' + json(out))
+  assert.ok(Array.isArray(out.sessions), 'sessions: ' + json(out))
+  for (const s of out.sessions) for (const key of OWNER.sessionKeys) assert.ok(Object.hasOwn(s, key), 'session entry has ' + key + ': ' + json(s))
+  return new Map(out.sessions.map((s) => [s.sessionId, s]))
+}
 /** A refused route: `status` and {ok: false, code}; `field`, when the answer names one, is the expected one. */
 export function refusedRoute(r, status, code, field) {
   assert.deepEqual([r.status, r.json?.ok, r.json?.code], [status, false, code], 'refusal: ' + r.status + ' ' + r.text)
@@ -28,21 +53,26 @@ export async function unchanged(tb, before, id) {
   }
 }
 
-/** A task taken to a closed status without sessions: todo → blocked → done | dropped (C §3.1 rules 5, 6). */
+/**
+ * A task taken to a closed status without sessions by legal manual moves: todo → dropped (→ done) (C §3.1 rules 5, 6;
+ * updated for the user's table of 2026-11-30, later revision: todo leaves by hand only to dropped).
+ */
 export async function closedTask(tb, label, status, { progress } = {}) {
   const id = await tb.addOne(FIXTURE.title(label))
   if (progress !== undefined) await tb.ok(TOOL.update, { id, progress })
-  await tb.ok(TOOL.update, { id, status: STATUS.blocked })
-  await tb.ok(TOOL.update, { id, status })
+  await tb.ok(TOOL.update, { id, status: STATUS.dropped })
+  if (status !== STATUS.dropped) await tb.ok(TOOL.update, { id, status })
   return id
 }
-/** An open task of `status` (todo / blocked / awaiting_review need no session; in_progress gets an idle one). */
+/**
+ * An open task of `status`: todo needs no session; the others get an idle attached session (attach → in_progress),
+ * then blocked / awaiting_review by hand from in_progress (no manual todo → blocked since the 2026-11-30 table).
+ */
 export async function openTask(tb, label, status) {
   const id = await tb.addOne(FIXTURE.title(label))
   if (status === STATUS.todo) return id
-  if (status === STATUS.blocked) { await tb.ok(TOOL.update, { id, status }); return id }
   await tb.attach(id, await worker(tb), TARGET.a.targetId)
-  if (status === STATUS.awaitingReview) await tb.ok(TOOL.update, { id, status })
+  if (status !== STATUS.inProgress) await tb.ok(TOOL.update, { id, status })
   return id
 }
 

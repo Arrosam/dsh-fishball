@@ -3,9 +3,10 @@
  * "One opportunity, one notification"). One evaluation at a time; each runs under the store's
  * writer, so the check, the debit (issued instant) and the reserved notice commit together:
  *
- * 1. expire routines (one expiry notice per task and period, not a wake);
- * 2. the host-derived statuses: waiting attached sessions force blocked, a wait's end returns
- *    in_progress, running attached sessions force in_progress (rule 1);
+ * 1. the host-derived statuses: waiting attached sessions force blocked, a wait's end returns
+ *    in_progress, running attached sessions force in_progress (rule 1); first, so a task whose wait
+ *    just ended is in_progress when its expired routine blocks it;
+ * 2. expire routines (one expiry notice per task and period, not a wake);
  * 3. per task: an eligible task without a routine wakes when it first became eligible in this
  *    episode (an edge) and again at every distinct ordinary Fishball stop; with a routine it wakes
  *    when its gates open (an edge uses gateOpensAt, a continued episode repeatOpensAt), and a timer
@@ -32,18 +33,19 @@ export function plan(doc, { now, stopKey: given, deliverable, stateOf, timeZone,
   // A stop that arrived while delivery was held (an open card, a busy Fishball) still counts once
   // delivery is possible again: it is kept as `heldStop` and used by the next deliverable evaluation.
   const stopKey = given ?? (deliverable ? doc.heldStop ?? undefined : undefined)
-  // Expiry first: it wins a tie with a wake at the same instant (proposal "Expiry wins ties").
-  const expired = expireRoutines(doc, stateOf, { now })
+  // Expiry before any wake: it wins a tie with a wake at the same instant (proposal "Expiry wins ties").
+  // `held` tasks are being closed (service.js closeTask): their sessions' stops must not move them meanwhile.
+  const expired = expireRoutines(forceHostStatuses(doc, stateOf, { at: now, held }).doc, stateOf, { now, held })
   const expiries = expired.notices
-  let next = forceHostStatuses(expired.doc, stateOf, { at: now }).doc
+  let next = expired.doc
   const entries = []
   const members = []
   let nextAt
   const wakes = { ...next.wakes }
   // A task with an unresolved reserved wake gets no second one: the first is delivered (or
   // reconciled) before another is debited (proposal "a pending reservation blocks all competing attempts").
-  // `held`: tasks an owner's Drop is closing (createScheduler `hold`): while their sessions are stopped
-  // and released, losing those sessions is no edge that wakes Fishball for them.
+  // `held`: tasks being closed (createScheduler `hold`): while their sessions are stopped and
+  // released, losing those sessions is no edge that wakes Fishball for them.
   const reserved = new Set([...next.outbox.flatMap((item) => item.taskIds ?? []), ...held])
   for (const task of next.tasks) {
     const sessions = sessionsOf(next, task.id, stateOf)
@@ -164,9 +166,10 @@ export function createScheduler({ store, stateOf, deliverable, notify, timeZone,
   return Object.freeze({
     evaluate,
     /**
-     * Keep `taskId` from waking Fishball until the returned release is called (the owner's Drop: its
-     * stop and release unlist the session, which would otherwise read as "no session left" and wake
-     * Fishball for the task being dropped). A reserved wake of it is not sent meanwhile either.
+     * Keep `taskId` from waking Fishball, and from any host-forced status or expiry, until the
+     * returned release is called (a close, service.js closeTask: its stops end a wait or a run, which
+     * would otherwise move the task or wake Fishball for the task being closed). A reserved wake of it
+     * is not sent meanwhile either.
      */
     hold(taskId) {
       holds.set(taskId, (holds.get(taskId) ?? 0) + 1)

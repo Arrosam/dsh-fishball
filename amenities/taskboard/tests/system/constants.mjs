@@ -38,7 +38,17 @@ export const CODE = Object.freeze({
   /** WAIT W5 (2026-11-30). */
   waitingForOwner: 'SESSIONS_WAITING_FOR_OWNER',
   notFound: 'not-found',
+  /** ST31 (the user, 2026-11-30; C §3.1): taskboard_attach to a done or dropped task. */
+  taskClosed: 'TASK_CLOSED',
 })
+/**
+ * ST31 (the user, 2026-11-30: "As soon as a task enters done or dropped, automatically detach ALL its sessions, even if
+ * they are still running. Stop the ones that can be stopped before detaching. Detaching also releases them"; C §3.1;
+ * the lead's update of the same day): the closing targets, and the endReason of a binding a close ended (Fishball's
+ * update and the start-up sweep: closed; the owner's Drop: dropped).
+ */
+export const CLOSING = Object.freeze(['done', 'dropped'])
+export const CLOSE_END = Object.freeze({ closed: 'closed', dropped: 'dropped' })
 /** C §2 Binding.endReason, Task.blockedReason. */
 export const END_REASON = Object.freeze({ detached: 'detached', released: 'released' })
 export const BLOCKED_REASON = Object.freeze({ routineExpired: 'routine_expired', waitingForOwner: 'waiting_for_owner' })
@@ -50,6 +60,31 @@ export const WAITING = Object.freeze({
   code: 'SESSIONS_WAITING_FOR_OWNER',
   wakeState: 'waiting-for-owner', expiredState: 'expired',
   transition: (from, to) => from + ' → ' + to,
+})
+/**
+ * The user's status table of 2026-11-30 (C §3.1): Fishball's manual targets per status when no lock applies, the
+ * open statuses (which carry the session locks and the host's moves) and the closed ones (never moved by sessions).
+ * Updated by the user's table of 2026-11-30 (later revision): todo leaves by hand only to dropped (no todo → blocked);
+ * the host's moves (a waiting session blocks a todo task, attach / running start it) are unchanged.
+ */
+export const TABLE = Object.freeze({
+  todo: Object.freeze(['dropped']),
+  in_progress: Object.freeze(['blocked', 'awaiting_review', 'done', 'dropped']),
+  blocked: Object.freeze(['awaiting_review', 'done', 'dropped']),
+  awaiting_review: Object.freeze(['done', 'dropped']),
+  done: Object.freeze(['dropped']),
+  dropped: Object.freeze(['done']),
+})
+/** The user's table (2026-11-30, later revision): the START_VIA_ATTACH hint's start. */
+export const HINT = Object.freeze({ startViaAttach: 'From todo you may only set dropped.' })
+export const OPEN_STATUSES = Object.freeze(['todo', 'in_progress', 'blocked', 'awaiting_review'])
+export const CLOSED_STATUSES = Object.freeze(['done', 'dropped'])
+/** C §6 (the user, 2026-11-30): the expiry notice's line for a status change, and for a status kept. */
+const EXPIRED_SUFFIX = ' (routine expired; it no longer wakes you)'
+export const EXPIRY = Object.freeze({
+  suffix: EXPIRED_SUFFIX,
+  changed: (from, to) => from + ' → ' + to + EXPIRED_SUFFIX,
+  stays: (status) => 'stays ' + status + EXPIRED_SUFFIX,
 })
 /** C §5: the fixed per-entry instructions, verbatim. */
 export const WAKE_TEXT = Object.freeze({
@@ -215,8 +250,12 @@ export const OWNER = Object.freeze({
   statusLine: (from, to) => from + ' → ' + to,
   sessionKeys: Object.freeze(['bindingId', 'outcome', 'sessionId', 'targetId']),
   instructionMax: 500,
+  /** B (the user, 2026-11-30): the reopen's activity line carries the instruction. */
+  reopenedLine: (instruction) => 'reopened by the owner: ' + instruction,
   field: Object.freeze({ taskId: 'taskId', expectedVersion: 'expectedVersion', instruction: 'instruction' }),
   wakeProgress: (progress) => '(todo, ' + progress + '%)',
+  /** The user's table (2026-11-30, later revision): the reopen wake's todo text ends so (was "blocked or dropped"). */
+  reopenWakeEnd: 'You may also mark it dropped.', oldReopenWakeEnd: 'blocked or dropped',
   guideSection: 'fishball-taskboard',
   guide: Object.freeze([
     ['names taskboard_read', /taskboard_read/],
@@ -231,6 +270,8 @@ export const OWNER = Object.freeze({
   instruction: (label) => 'fbtest continue ' + label + ' ' + unique(),
   hostileInstruction: 'fbtest say "hi" to <b>them</b> \\ now',
   lineBreaks: Object.freeze([['\n', 'a line feed'], ['\r', 'a carriage return']]),
+  /** Test data: whitespace only (blank after trimming). */
+  blank: '   ',
 })
 /** Code points of a string (an emoji counts once). */
 export const codePoints = (s) => [...s].length

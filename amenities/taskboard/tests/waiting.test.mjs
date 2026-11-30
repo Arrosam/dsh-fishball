@@ -6,13 +6,12 @@
 // waits. One booted DSH with the fake core; see USE-CASES.md (TBW8-*).
 import assert from 'node:assert/strict'
 import { sleep, until } from 'fishball-test-helpers/wait'
-import { BLOCKED_REASON, CODE, FIXTURE, MS_PER_SECOND, ROUTE, ROUTINE, SESSION_STATE, STATUS, TARGET, TOOL, WAIT, WAITING, WAKE_TEXT } from './system/constants.mjs'
+import { BLOCKED_REASON, CLOSING, CODE, FIXTURE, MS_PER_SECOND, OPEN_STATUSES, ROUTE, ROUTINE, SESSION_STATE, STATUS, TARGET, TOOL, WAIT, WAITING, WAKE_TEXT } from './system/constants.mjs'
 import { refused, row, sessionOf, setWorker, worker } from './system/cases.mjs'
-import { answered, ask, blockedByWait, stateIs, taskAt, whenBlocked } from './system/waiting.mjs'
+import { answered, ask, blockedByWait, stateIs, taskAt, waitingFrom, whenBlocked } from './system/waiting.mjs'
 import { connected, failed, json, sharedWorld } from './system/world.mjs'
 
 const world = sharedWorld('tb-waiting')
-const ALL = Object.freeze([STATUS.todo, STATUS.inProgress, STATUS.blocked, STATUS.awaitingReview, STATUS.done, STATUS.dropped])
 const isWake = (n) => n.wake === true && (String(n.text).includes(WAKE_TEXT.todo) || String(n.text).includes(WAKE_TEXT.inProgress))
 const wakesOf = async (tb, id, from) => (await tb.noticesOf(id, from)).filter(isWake)
 const entryCount = (text, taskId) => String(text).split(taskId).length - 1
@@ -20,17 +19,19 @@ const entryCount = (text, taskId) => String(text).split(taskId).length - 1
 const logged = (t, from, to) => json(t?.activity ?? []).includes(WAITING.transition(from, to))
 const transitions = (t, from, to) => (t?.activity ?? []).filter((a) => json(a).includes(WAITING.transition(from, to))).length
 
-// ---------------------------------------------------------------- W1: waiting forces blocked from any status
-for (const status of ALL) {
-  row(world, 'TBW8-DT-01', status, 'W1/W9: an attached session that waits forces a ' + status + ' task to blocked with blockedReason waiting_for_owner; the session reads waiting' + (status === STATUS.blocked ? '' : '; activity "' + status + ' → blocked", version rises'), async (tb) => {
-    const { id, s } = await taskAt(tb, status)
-    const before = await tb.task(id)
-    await ask(tb, s)
+// ---------------------------------------------------------------- W1: waiting forces blocked from any OPEN status
+// (C, the user 2026-11-30: done / dropped are never moved by a wait; their rows are TBW9-DT-01.)
+for (const status of OPEN_STATUSES) {
+  row(world, 'TBW8-DT-01', status, (status === STATUS.todo ? '(updated, ST31: an already-waiting session attached to the todo task) ' : '') + 'W1/W9: an attached session that waits forces a ' + status + ' task to blocked with blockedReason waiting_for_owner; the session reads waiting' + (status === STATUS.blocked ? '' : '; activity "' + status + ' → blocked", version rises'), async (tb) => {
+    // Updated, ST31: from todo = attaching an already-waiting session (a todo task holds no binding any more).
+    const { id, s, before } = await waitingFrom(tb, status)
     const t = await whenBlocked(tb, id, s)
     assert.notEqual(sessionOf(t, s)?.state, SESSION_STATE.running, 'a waiting session is never running at the same time')
     if (status !== STATUS.blocked) {
       assert.ok(t.version > before.version, 'the host-made change raises the version: ' + json([before.version, t.version]))
-      assert.ok(logged(t, status, STATUS.blocked), 'activity logs ' + WAITING.transition(status, STATUS.blocked) + ': ' + json(t.activity))
+      // From todo the attach starts the task first (rule 3), so the line may read in_progress → blocked.
+      const from = status === STATUS.todo ? [STATUS.todo, STATUS.inProgress] : [status]
+      assert.ok(from.some((f) => logged(t, f, STATUS.blocked)), 'activity logs ' + WAITING.transition(status, STATUS.blocked) + ': ' + json(t.activity))
     }
   })
 }
@@ -110,20 +111,30 @@ row(world, 'TBW8-ST-03', 'two waiting', 'W2: two sessions wait; one answered →
   await answered(tb, s2)
   await tb.taskWhen(id, (t) => t.status === STATUS.inProgress, 'in_progress once none waits')
 })
-for (const [label, setup] of [
-  ['blocked by hand', async (tb, id) => { await tb.ok(TOOL.update, { id, status: STATUS.blocked }) }],
-  ['done by hand', async (tb, id) => { await tb.ok(TOOL.update, { id, status: STATUS.done }) }],
-]) {
-  row(world, 'TBW8-ST-04', label, 'W2 ("don\'t track who set blocked"): a task ' + label + ' that then had a waiting session returns to in_progress when the wait ends', async (tb) => {
-    const { id, s } = await taskAt(tb, STATUS.inProgress, label)
-    await setup(tb, id)
-    await ask(tb, s)
-    await whenBlocked(tb, id, s)
-    await answered(tb, s)
-    const t = await tb.taskWhen(id, (x) => x.status === STATUS.inProgress, 'in_progress after the wait')
-    assert.ok(!t.blockedReason, json(t))
-  })
-}
+row(world, 'TBW8-ST-04', 'blocked by hand', 'W2 ("don\'t track who set blocked"): a task blocked by hand that then had a waiting session gets reason waiting_for_owner and returns to in_progress when the wait ends', async (tb) => {
+  const { id, s } = await taskAt(tb, STATUS.inProgress, 'blocked by hand')
+  await tb.ok(TOOL.update, { id, status: STATUS.blocked })
+  await ask(tb, s)
+  await whenBlocked(tb, id, s)
+  await answered(tb, s)
+  const t = await tb.taskWhen(id, (x) => x.status === STATUS.inProgress, 'in_progress after the wait')
+  assert.ok(!t.blockedReason, json(t))
+})
+// C (the user, 2026-11-30): changed from "done by hand → in_progress at the wait's end": done is never moved by a wait.
+// Updated, ST31: done by hand detaches the session; its listing republished waiting, then answered, moves nothing.
+row(world, 'TBW8-ST-04', 'done by hand', '(updated, ST31) C: a task done by hand (its session detached) whose former session is then listed waiting and answered stays done throughout (same version, no blocked, no session)', async (tb) => {
+  const { id, s } = await taskAt(tb, STATUS.inProgress, 'done by hand')
+  await tb.ok(TOOL.update, { id, status: STATUS.done })
+  const done = await tb.task(id)
+  assert.deepEqual(done.sessions, [], 'ST31: detached by the close')
+  await ask(tb, s)
+  await tb.quiet()
+  assert.ok(!blockedByWait(await tb.task(id)), 'not blocked by the wait')
+  await answered(tb, s)
+  await tb.quiet()
+  const t = await tb.task(id)
+  assert.deepEqual([t.status, t.version], [STATUS.done, done.version], 'done stays done: ' + json(t))
+})
 
 // ---------------------------------------------------------------- W3: unknown holds the block
 row(world, 'TBW8-ST-05', 'unknown after the wait', 'W3: blocked by a wait, then the target disconnects (unknown) → stays blocked waiting_for_owner; known again and idle → in_progress', async (tb) => {
@@ -179,15 +190,16 @@ row(world, 'TBW8-EP-02', 'attach a waiting session', 'W4: attaching an already-w
 })
 
 // ---------------------------------------------------------------- W5: manual changes refused while waiting
-/** W5: the refusal shape: code, allowed [], a hint, sessions [{bindingId, sessionId}] of the waiting ones. */
+/** W5: the refusal shape: code, allowed (updated, ST31: the row's closing targets, here [done, dropped]), a hint, sessions [{bindingId, sessionId}] of the waiting ones. */
 function refusedWaiting(out, { taskId, from, to, waiting }) {
   refused(out, CODE.waitingForOwner, { taskId, from, to })
-  assert.deepEqual(out.allowed, [], 'allowed []: ' + json(out))
+  assert.deepEqual([...out.allowed].sort(), [...CLOSING].sort(), 'allowed = the closing targets: ' + json(out))
   assert.ok(out.hint.trim().length > 0, 'a hint')
   assert.deepEqual((out.sessions ?? []).map((x) => [x.bindingId, x.sessionId]).sort(), waiting.map((w) => [w.bindingId, w.sessionId]).sort(), 'sessions: ' + json(out.sessions))
 }
-for (const to of [STATUS.todo, STATUS.awaitingReview, STATUS.done, STATUS.dropped]) {
-  row(world, 'TBW8-DT-03', 'update → ' + to, 'W5: while a session waits, taskboard_update blocked → ' + to + ' is refused SESSIONS_WAITING_FOR_OWNER (allowed [], hint, the waiting session); nothing changes', async (tb) => {
+// Updated, ST31: blocked → done / dropped (closing) is no longer refused while a session waits: TBC-DT-01 covers it.
+for (const to of [STATUS.todo, STATUS.awaitingReview]) {
+  row(world, 'TBW8-DT-03', 'update → ' + to, '(updated, ST31) W5: while a session waits, taskboard_update blocked → ' + to + ' is refused SESSIONS_WAITING_FOR_OWNER (allowed [done, dropped], hint, the waiting session); nothing changes', async (tb) => {
     const { id, s, bindingId } = await taskAt(tb, STATUS.inProgress, 'refuse ' + to)
     await ask(tb, s)
     const before = await whenBlocked(tb, id, s)
@@ -208,14 +220,14 @@ for (const [label, from] of [['todo', STATUS.todo], ['blocked', STATUS.blocked]]
     refused(await tb.tool(TOOL.update, { id: todo, status: STATUS.inProgress }), CODE.startViaAttach, { taskId: todo, from: STATUS.todo })
   })
 }
-row(world, 'TBW8-DT-03', 'precedence over running', 'W5: one session waiting and another running → SESSIONS_WAITING_FOR_OWNER (not SESSIONS_STILL_RUNNING); sessions lists only the waiting one', async (tb) => {
+row(world, 'TBW8-DT-03', 'precedence over running', '(updated, ST31: the change is → awaiting_review) W5: one session waiting and another running → SESSIONS_WAITING_FOR_OWNER (not SESSIONS_STILL_RUNNING); sessions lists only the waiting one', async (tb) => {
   const { id, s, bindingId } = await taskAt(tb, STATUS.inProgress, 'precedence')
   const r = await worker(tb, { pendingInteraction: false })
   await tb.attach(id, r, TARGET.a.targetId)
   await setWorker(tb, r, { running: true, pendingInteraction: false })
   await ask(tb, s)
   await whenBlocked(tb, id, s)
-  refusedWaiting(await tb.tool(TOOL.update, { id, status: STATUS.done }), { taskId: id, from: STATUS.blocked, to: STATUS.done, waiting: [{ bindingId, sessionId: s }] })
+  refusedWaiting(await tb.tool(TOOL.update, { id, status: STATUS.awaitingReview }), { taskId: id, from: STATUS.blocked, to: STATUS.awaitingReview, waiting: [{ bindingId, sessionId: s }] })
 })
 row(world, 'TBW8-DT-03', 'title only', 'W5 contrast: an update of the title only (no status) while waiting is not a status change and succeeds', async (tb) => {
   const { id, s } = await taskAt(tb, STATUS.inProgress, 'title only')
@@ -224,12 +236,12 @@ row(world, 'TBW8-DT-03', 'title only', 'W5 contrast: an update of the title only
   const title = FIXTURE.title('renamed while waiting')
   assert.equal((await tb.ok(TOOL.update, { id, title })).task.title, title)
 })
-row(world, 'TBW8-EP-03', 'board lock', 'W5: while a session waits the board view\'s task.allowed is [] and task.lock is {code: SESSIONS_WAITING_FOR_OWNER, hint}; once answered the lock is gone', async (tb) => {
+row(world, 'TBW8-EP-03', 'board lock', '(updated, ST31) W5: while a session waits the board view\'s task.allowed is [done, dropped] and task.lock is {code: SESSIONS_WAITING_FOR_OWNER, hint}; once answered the lock is gone', async (tb) => {
   const { id, s } = await taskAt(tb, STATUS.inProgress, 'lock')
   await ask(tb, s)
   await whenBlocked(tb, id, s)
   const t = (await tb.board()).tasks.find((x) => x.id === id)
-  assert.deepEqual(t.allowed, [], 'allowed: ' + json(t.allowed))
+  assert.deepEqual([...t.allowed].sort(), [...CLOSING].sort(), 'allowed: ' + json(t.allowed))
   assert.equal(t.lock?.code, CODE.waitingForOwner, 'lock: ' + json(t.lock))
   assert.equal(typeof t.lock?.hint, 'string')
   assert.ok(t.lock.hint.trim().length > 0)
@@ -274,11 +286,12 @@ row(world, 'TBW8-EP-04', 'unassigned', 'W7: an unassigned managed session that w
   const found = await until(async () => { entry = ((await tb.board()).unassigned ?? []).find((x) => x.sessionId === s); return entry?.state === SESSION_STATE.waiting }, WAIT.untilMs, WAIT.pollMs)
   assert.ok(found, 'unassigned waiting entry: ' + json(entry))
 })
-row(world, 'TBW8-EP-05', 'expired contrast', 'W7: a todo task blocked by routine expiry (no session) shows wake.state expired, not waiting-for-owner', async (tb) => {
+// D (the user, 2026-11-30): an expired todo task stays todo; its wake state reads expired.
+row(world, 'TBW8-EP-05', 'expired contrast', 'W7 with D: a todo task whose routine expired (no session) stays todo and shows wake.state expired, not waiting-for-owner', async (tb) => {
   const id = await tb.addOne(FIXTURE.title('expired view'))
   await tb.ok(TOOL.routine, { taskId: id, minIntervalSeconds: FIXTURE.routineSeconds, durationSeconds: FIXTURE.routineSeconds })
-  const t = await tb.taskWhen(id, (x) => x.status === STATUS.blocked && x.blockedReason === BLOCKED_REASON.routineExpired, 'expired')
-  assert.equal(t.wake?.state, WAITING.expiredState, json(t.wake))
+  const t = await tb.taskWhen(id, (x) => x.wake?.state === WAITING.expiredState, 'expired')
+  assert.equal(t.status, STATUS.todo, 'D: todo stays todo: ' + json(t))
 })
 row(world, 'TBW8-EP-05', 'waiting is not expired', 'W7: blockedReason waiting_for_owner alone is not expiry: the task with a routine that has not expired reads waiting-for-owner; once answered its wake state is not expired', async (tb) => {
   const { id, s } = await taskAt(tb, STATUS.inProgress, 'not expired')

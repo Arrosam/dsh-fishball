@@ -4,11 +4,13 @@
  * the observed session states, then asks the scheduler to evaluate the affected edge.
  */
 import { randomUUID } from 'node:crypto'
-import { ACTIVITY, CODE, END_REASON, HOST, NAMESPACE, OWNER, ROUTE, SCHEDULE } from './constants.js'
+import { ACTIVITY, CLOSE, CLOSED_STATUSES, CODE, END_REASON, HOST, NAMESPACE, OWNER, ROUTE, SCHEDULE, SESSION_OUTCOME, TEXT } from './constants.js'
 import { addTasks, changeMemo, isRecord, refusal, updateTask } from './board.js'
 import { isTimeZone, localDay, normalizeRoutine, usedOn } from './routine.js'
-import { attach, closeBindings, newEpisode, sessionsOf, withActivity, withTasks, zoneOf } from './tasks.js'
-import { assertDroppable, dropCommit, dropPlan, instructionOf, overtakenRefusal, ownedTask, ownerArgs, reopenCommit } from './owner.js'
+import { activeBindings, attach, closeBindings, newEpisode, sessionsOf, withActivity, withTasks, zoneOf } from './tasks.js'
+import { assertDroppable, dropChange, dropNotice, instructionOf, overtakenRefusal, ownedTask, ownerArgs, reopenCommit } from './owner.js'
+import { closeCommit, closePlan, closeRecord, isClosed, worthTelling } from './close.js'
+import { CLOSE_TEXT, OWNER_TEXT } from './wake.js'
 import { boardView } from './view.js'
 
 export const newId = (prefix) => prefix + randomUUID()
@@ -71,6 +73,8 @@ export function createService({ store, sessions, stateOf, scheduler, instance, m
     return write((doc, at) => {
       const task = taskIn(doc, args.taskId)
       checkVersion(task, args.expectedVersion)
+      // A closed task never has sessions (close.js); reopening it is the owner's.
+      if (isClosed(task)) throw refusal(CODE.taskClosed, 'taskId')
       const done = attach(doc, { taskId: task.id, targetId: target.targetId, endpointEpoch: target.endpointEpoch, sessionId: args.sessionId, title }, { at, newId })
       return {
         doc: done.doc, bindingId: done.binding.bindingId, from: done.from, to: done.to,
@@ -86,14 +90,6 @@ export function createService({ store, sessions, stateOf, scheduler, instance, m
       taskIn(doc, args.taskId)
       const next = closeBindings(doc, (binding) => binding.bindingId === args.bindingId && binding.taskId === args.taskId, END_REASON.detached, at)
       return { doc: next, closed: next !== doc }
-    })
-  }
-
-  function updateTaskTool(args) {
-    return write((doc, at) => {
-      const { doc: changed, task } = updateTask(doc, args, at, sessionsFor(doc))
-      const next = withTasks(doc, changed.tasks, { at })
-      return { doc: next, task: next.tasks.find((item) => item.id === task.id) }
     })
   }
 
@@ -133,49 +129,103 @@ export function createService({ store, sessions, stateOf, scheduler, instance, m
   }
 
   /**
-   * One attached session's part of the owner's Drop, through core's bridge on that target epoch (the
-   * same public X12 path the session reads use; the connector's own tree stop and release): stopped
-   * (its turn, subagents and background jobs) and then given back to the owner. A stop that worked
-   * is reported even when the release did not (`stopped`): Fishball must not think it still runs.
-   * Never throws.
+   * The bridge calls of a close, on the session's target epoch (core's per-target bridge, the same
+   * public X12 path the session reads use; the connector's own tree stop and release). Never throws:
+   * a call that fails or cannot be made answers false.
    */
-  async function stopAndRelease(binding) {
-    const client = (() => { try { return instance()?.bridge(NAMESPACE, [HOST.sessionStop, HOST.sessionRelease], { targetId: binding.targetId, endpointEpoch: binding.endpointEpoch }) } catch { return undefined } })()
-    const call = async (name) => { try { return (await client?.call(name, { sessionId: binding.sessionId, reason: OWNER.reason }))?.ok === true } catch { return false } }
-    if (!await call(HOST.sessionStop)) return OWNER.outcome.failed
-    return await call(HOST.sessionRelease) ? OWNER.outcome.released : OWNER.outcome.stopped
+  async function sessionCall(binding, name, reason) {
+    try {
+      const client = instance()?.bridge(NAMESPACE, [HOST.sessionStop, HOST.sessionRelease], { targetId: binding.targetId, endpointEpoch: binding.endpointEpoch })
+      return (await client?.call(name, { sessionId: binding.sessionId, reason }))?.ok === true
+    } catch { return false }
   }
 
   /**
-   * The owner's Drop (the user, 2026-11-30): the sessions are stopped first, so the rule "no status
-   * leaves in_progress while an attached session runs" holds by construction; then one commit closes
-   * the attachments, sets dropped and holds Fishball's notice. A session that could not be stopped is
-   * still detached, and named in the notice and in the owner's outcome line (the user's decision,
-   * 2026-11-30: drop anyway and tell Fishball).
-   * Drops run one at a time (`dropTail`): each plans from what the previous one committed, so two
-   * drops of tasks that share a session never both leave it running as "shared with an open task".
-   * Nothing is stopped while the board cannot be written, so a stop is never left unrecorded.
+   * The one close of a task to done or dropped (close.js; the user, 2026-11-30), for every closer:
+   * Fishball's update, the owner's Drop and Approve, the host's sweep. In the user's order:
+   * 1. `check(doc)` throws a refusal before anything is touched;
+   * 2. each attached session is stopped (its turn, subagents and background jobs; one shared with
+   *    another open task is left running);
+   * 3. one commit detaches every attachment and applies `change` (the status);
+   * 4. each stopped session is released to the owner (only after its detach, so the release's
+   *    unlisting never closes the binding under another reason);
+   * 5. one commit records what was done to each (`record`) and the `notice` to Fishball.
+   * Outcomes: released; stopped (release failed); failed (stop failed: it may still run, detached
+   * anyway); detached (shared, or attached while the close ran). The task is held meanwhile
+   * (scheduler.hold: no wake, no host-forced status, no expiry), so the stops cannot move it under the
+   * closer. Closes run one at a time (`closeTail`), each planning from what the previous committed;
+   * nothing is stopped while the board cannot be written.
+   * @param close - `{taskId, check(doc), reason, endReason, noticePrefix, change(doc, at), record(doc, {results, overtaken, at}), notice(args)}`
+   * @returns {Promise<{ok, revision, results, overtaken, ...extra}>} `extra`: what `change` returned beside its doc
    */
-  let dropTail = Promise.resolve()
-  function drop(body) {
-    const run = dropTail.then(() => dropNow(body))
-    dropTail = run.catch(() => {})
+  let closeTail = Promise.resolve()
+  function closeTask(close) {
+    const run = closeTail.then(() => closeNow(close))
+    closeTail = run.catch(() => {})
     return run
   }
-  async function dropNow(body) {
-    const args = ownerArgs(body)
+  async function closeNow({ taskId, check, reason, endReason, noticePrefix, change, record = (doc) => doc, notice }) {
     if (!store.canWrite()) throw refusal(CODE.unavailable)
-    const doc = store.read()
-    assertDroppable(ownedTask(doc, args))
-    const results = []
-    // Held from waking until the commit: the stops below make the task look abandoned for a moment.
-    const unhold = scheduler.hold(args.taskId)
-    let done
+    check(store.read())
+    const unhold = scheduler.hold(taskId)
     try {
-      for (const { binding, release } of dropPlan(doc, args.taskId)) results.push({ binding, outcome: release ? await stopAndRelease(binding) : OWNER.outcome.detached })
-      done = await write((current, at) => dropCommit(current, { taskId: args.taskId, results, at, noticeId: newId(SCHEDULE.notice.owner) }))
+      const plan = closePlan(store.read(), taskId)
+      const stopped = new Map()
+      for (const { binding, release } of plan) if (release) stopped.set(binding.bindingId, await sessionCall(binding, HOST.sessionStop, reason))
+      let closed
+      await store.change((doc) => { closed = closeCommit(doc, { taskId, endReason, at: now(), change }); return { doc: closed.doc } })
+      const results = []
+      for (const binding of closed.detached) {
+        const outcome = !stopped.has(binding.bindingId) ? SESSION_OUTCOME.detached
+          : !stopped.get(binding.bindingId) ? SESSION_OUTCOME.failed
+            : await sessionCall(binding, HOST.sessionRelease, reason) ? SESSION_OUTCOME.released : SESSION_OUTCOME.stopped
+        results.push({ binding, outcome })
+      }
+      const { overtaken, before, extra } = closed
+      const done = await write((doc, at) => ({ doc: closeRecord(doc, { taskId, before, results, overtaken, at, record, notice, noticeId: newId(noticePrefix) }) }))
+      return { ...extra, ok: true, revision: done.revision, results, overtaken }
     } finally { unhold() }
-    const sessions = done.results.map(({ binding, outcome }) => ({ bindingId: binding.bindingId, sessionId: binding.sessionId, targetId: binding.targetId, outcome }))
+  }
+  const sessionsOut = (results) => results.map(({ binding, outcome }) => ({ bindingId: binding.bindingId, sessionId: binding.sessionId, targetId: binding.targetId, outcome }))
+
+  /**
+   * Fishball's taskboard_update. A change to done or dropped is a close (closeTask): its sessions are
+   * stopped, detached and released, even while they run or wait. The update is checked before any
+   * stop and applied again in the detach commit; the task is held meanwhile, so only a change by
+   * someone else (a Drop, another tool call) can refuse it there, and then only the sessions'
+   * handling stands (told to Fishball). Any other change is one ordinary write.
+   */
+  async function updateTaskTool(args) {
+    const apply = (doc, at) => withTasks(doc, updateTask(doc, args, at, sessionsFor(doc)).doc.tasks, { at })
+    const taskOut = (doc) => doc.tasks.find((item) => item.id === args?.id)
+    const closing = isRecord(args) && CLOSED_STATUSES.includes(args.status) && typeof args.id === 'string'
+      && store.read().tasks.some((task) => task.id === args.id && task.status !== args.status)
+    if (!closing) return write((doc, at) => { const next = apply(doc, at); return { doc: next, task: taskOut(next) } })
+    let refused
+    const done = await closeTask({
+      taskId: args.id, reason: CLOSE.reason.fishball, endReason: END_REASON.closed, noticePrefix: SCHEDULE.notice.close,
+      check: (doc) => { apply(doc, now()) },
+      change: (doc, at) => {
+        try { const next = apply(doc, at); return { doc: next, task: taskOut(next) } } catch (error) { refused = error; return undefined }
+      },
+      notice: (closed) => (worthTelling(closed) ? CLOSE_TEXT.notice(closed) : undefined),
+    })
+    // Refused in the commit (the task changed meanwhile): the sessions' handling stands and the notice names it.
+    if (refused) throw refused
+    return { ok: true, revision: done.revision, task: taskOut(store.read()), sessions: sessionsOut(done.results) }
+  }
+
+  /** The owner's Drop (the user, 2026-11-30): the shared close (closeTask) to dropped, with its one notice. */
+  async function drop(body) {
+    const args = ownerArgs(body)
+    const done = await closeTask({
+      taskId: args.taskId, reason: OWNER.reason, endReason: END_REASON.dropped, noticePrefix: SCHEDULE.notice.owner,
+      check: (doc) => assertDroppable(ownedTask(doc, args)),
+      change: (doc, at) => { const next = dropChange(doc, args.taskId, at); return next && { doc: next } },
+      record: (doc, { results, overtaken, at }) => (overtaken ? doc : withActivity(doc, args.taskId, ACTIVITY.owner, OWNER_TEXT.dropActivity(results), at)),
+      notice: dropNotice,
+    })
+    const sessions = sessionsOut(done.results)
     const task = view({ taskIds: [args.taskId] }).tasks[0]
     // Fishball closed the task while its sessions were stopped: what was done to them is recorded and
     // told, and the owner hears that the task kept its own status.
@@ -183,10 +233,35 @@ export function createService({ store, sessions, stateOf, scheduler, instance, m
     return { ok: true, revision: done.revision, task, sessions }
   }
 
-  /** The owner's Reopen of a done or dropped task, with an optional one-line instruction for Fishball. */
+  /**
+   * The host's sweep: a done or dropped task that still has attachments (a board saved before the
+   * close rule) is closed the same way, silently unless a session could not be stopped or released.
+   * Run when a target connects (and once at start), so the stops can reach it; a task reopened
+   * meanwhile is left alone (its check refuses).
+   */
+  const closedTask = (doc, taskId) => doc.tasks.find((item) => item.id === taskId && isClosed(item))
+  /** One closed task's leftover attachments closed by the shared rule; refused when it is open again. */
+  const sweepTask = (taskId) => closeTask({
+    taskId, reason: CLOSE.reason.sweep, endReason: END_REASON.closed, noticePrefix: SCHEDULE.notice.close,
+    check: (doc) => { if (!closedTask(doc, taskId)) throw refusal(CODE.notFound, 'taskId') },
+    change: (doc) => (closedTask(doc, taskId) ? { doc } : undefined),
+    notice: (closed) => (worthTelling(closed) ? CLOSE_TEXT.notice(closed) : undefined),
+  })
+  async function sweepClosed() {
+    const connected = new Set(sessions.targets().filter((target) => target.state === HOST.targetConnected).map((target) => TEXT.epochKey(target.targetId, target.endpointEpoch)))
+    const doc = store.read()
+    const due = doc.tasks.filter((task) => isClosed(task) && activeBindings(doc, task.id).some((binding) => connected.has(TEXT.epochKey(binding.targetId, binding.endpointEpoch))))
+    // Reopened meanwhile, or the board cannot be written: the next sweep looks again.
+    for (const task of due) await sweepTask(task.id).catch(() => {})
+  }
+
+  /** The owner's Reopen of a done or dropped task, with its required one-line instruction for Fishball. */
   async function reopen(body) {
     const args = ownerArgs(body)
     const instruction = instructionOf(args.instruction)
+    // Leftover attachments of an old board are stopped and released first (the sweep's close), so a
+    // reopened task starts with no session and none is left running unmanaged.
+    if (closedTask(store.read(), args.taskId) && activeBindings(store.read(), args.taskId).length > 0) await sweepTask(args.taskId).catch(() => {})
     const done = await write((doc, at) => ({
       doc: reopenCommit(doc, { task: ownedTask(doc, args), instruction, at, noticeId: newId(SCHEDULE.notice.wake), stateOf, timeZone: timeZone(doc) }),
     }))
@@ -229,5 +304,7 @@ export function createService({ store, sessions, stateOf, scheduler, instance, m
     update: updateTaskTool,
     memo: (args) => write((doc, at) => { const { doc: next, ...rest } = changeMemo(doc, args, at, newId); return { doc: next, ...rest } }),
     attach: attachSession, detach: detachSession, setRoutine, settings, drop, reopen,
+    /** The shared close (closeTask) for other closers, such as the owner's Approve (branch taskboard-approve). */
+    closeTask, sweepClosed,
   })
 }
