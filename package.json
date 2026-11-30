@@ -102,8 +102,7 @@
     "amenities/connector-amenities",
     "amenities/watchdog",
     "dsh-fishball-instance/packages/*",
-    "dsh-fishball-instance/integration/*",
-    "oauth-mcp-proxy"
+    "dsh-fishball-instance/integration/*"
   ],
   "scripts": {
     "test": "node scripts/test.mjs",

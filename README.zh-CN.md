@@ -227,7 +227,6 @@ dsh plugin --profile fishball add fishball-amenities@1.0.0-alpha.1
 | [`dsh-connector/`](https://github.com/Arrosam/dsh-fishball/tree/main/dsh-connector) | DSH 侧连接器、适配器与共享包 |
 | [`dsh-fishball-instance/`](https://github.com/Arrosam/dsh-fishball/tree/main/dsh-fishball-instance) | 嵌入式 Fishball 子运行时 |
 | [`amenities/`](https://github.com/Arrosam/dsh-fishball/tree/main/amenities) | 主 profile 和子 profile 的附加组件 |
-| [`oauth-mcp-proxy/`](https://github.com/Arrosam/dsh-fishball/tree/main/oauth-mcp-proxy) | 通用的本地 OAuth MCP 代理（钥匙串保存、工具白名单）；首个配置：Gmail MCP self 模式，不能发信 |
 
 开发和打包方式见[工作区和发布指南](https://github.com/Arrosam/dsh-fishball/blob/main/docs/layout.md)。
 
