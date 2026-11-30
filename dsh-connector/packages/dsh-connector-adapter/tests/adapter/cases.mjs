@@ -11,6 +11,7 @@
 import assert from 'node:assert/strict'
 import fs from 'node:fs'
 import http from 'node:http'
+import path from 'node:path'
 import { ADAPTER, APPROVAL_MESSAGE, DSH, END, FIXTURE, HOP, K, K1, OAUTH, REASON, RESULT, ROWS, RPC, START_ERROR, STATE, WAIT, WEB } from './constants.mjs'
 import { browser, eventually, portAccepts, staysFalse } from './fakes.mjs'
 import { leakHits, logText, modeOf, sweepableHome } from '../oauth-client/subject.mjs'
@@ -810,6 +811,11 @@ export function registerAdapterCases(sdk) {
     const bearer = w.n.proxyOf(M).bearer
     const planted = new Set([...w.c.planted, bearer])
     const childConfig = { ...w.n.child(M).config, headers: undefined }
+    // DSH's credential store writes atomically (dsh-atomic-write: <file>.<hex>.tmp, then rename onto
+    // the file). A sweep during a write in flight reads that temp copy of the allowed store as a leak,
+    // so the sweep starts once no temp copy of the store is left; any other file is still swept.
+    const storeTemp = (name) => name.startsWith(path.basename(w.n.host.credentialsFile) + '.') && name.endsWith(DSH.atomicTempSuffix)
+    assert.ok(await eventually(() => !fs.readdirSync(path.dirname(w.n.host.credentialsFile)).some(storeTemp)), 'the credential store write did not settle')
     const hits = leakHits(planted, {
       places: {
         'row 1 config': JSON.stringify(w.n.fiber.config) + JSON.stringify(childConfig),
