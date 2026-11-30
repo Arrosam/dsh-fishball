@@ -15,7 +15,6 @@ import { NPM_PATH, PACKAGES, VERSIONS_DIR, walk } from './repo.mjs'
 
 const run = promisify(execFile)
 const posix = (p) => p.split(path.sep).join('/')
-const inside = (parent, child) => child === parent || child.startsWith(parent + path.sep)
 
 // ------------------------------------------------------------------------- throwaway folders
 

@@ -3,6 +3,4 @@
 import { forEachVersion } from 'dsh-connector-test-helpers/cases'
 import { registerPackageIconCases } from './cases.mjs'
 
-forEachVersion((version) => {
-  registerPackageIconCases(version)
-})
+forEachVersion(registerPackageIconCases)

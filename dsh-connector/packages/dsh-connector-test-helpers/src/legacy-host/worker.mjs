@@ -8,6 +8,7 @@
 import fs from 'node:fs'
 import path from 'node:path'
 import { pathToFileURL } from 'node:url'
+import { errorInfo, serveWorker } from '../worker-ipc.mjs'
 import { BOOT_LOG, CONNECTOR, FAKE, FAKE_LLM_MODULE, FIXTURE_BUNDLE, INSTANCE, INSTALL_EVENTS, LIBRARIES, MANAGER_BUNDLES, ONLY_BUNDLES, OUTCOME, PACKAGE_NAME, PRESET, PROFILE, REPO, REVIEW_BUNDLES, RUNTIME, SENTINEL_PRESET, SPOOF_MODULE, SPOOF_ROWS } from './constants.mjs'
 import { linkContractForSourceRun } from './contract-link.mjs'
 import { fixtureTool, plainConfig, registerFixtures, store } from './fixture-tools.mjs'
@@ -179,7 +180,6 @@ const tagOf = (agent) => { if (!tags.has(agent)) tags.set(agent, 'agent-' + ++ta
 const globalDisposers = new Map()
 const serviceDisposers = new Map()
 const scopedDisposers = new Map()
-const errorInfo = (e) => ({ name: e?.name ?? null, ctor: e?.constructor?.name ?? null, code: e?.code ?? null, message: String(e?.message ?? e).slice(0, 400) })
 
 function liveAgent(sessionId) {
   const agent = ctx.agents.get(sessionId)
@@ -395,18 +395,4 @@ const ops = {
   },
 }
 
-process.on('message', async (msg) => {
-  if (!msg || msg.type !== 'call') return
-  const op = ops[msg.op]
-  try {
-    if (!op) throw new Error('unknown worker op ' + msg.op)
-    const value = await op(msg.args ?? {})
-    process.send({ type: 'reply', id: msg.id, ok: true, value: value === undefined ? null : JSON.parse(JSON.stringify(value)) })
-    if (msg.op === 'shutdown') setTimeout(() => process.exit(0), 50)
-  } catch (error) {
-    process.send({ type: 'reply', id: msg.id, ok: false, error: errorInfo(error) })
-  }
-})
-// A crashed or finished test runner must not leave a DSH process behind.
-process.on('disconnect', () => process.exit(1))
-process.send({ type: 'ready', pid: process.pid })
+serveWorker(ops)
