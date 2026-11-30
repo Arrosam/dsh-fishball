@@ -66,7 +66,7 @@ export function withTasks(doc, next, { at, blockedReason }) {
   return { ...result, tasks }
 }
 
-/** Apply one task status and its activity in a single document change. */
+/** Apply a status change and log it; `task` must be the object from `doc.tasks`. */
 export function withStatus(doc, task, status, at, blockedReason) {
   const changed = revisedTask(task, { status }, at)
   return withTasks(doc, doc.tasks.with(doc.tasks.indexOf(task), changed), { at, blockedReason })
