@@ -3,11 +3,18 @@ import { C, LIMIT, LOG, PROMPT, STOP, SUBAGENT, TEXT_BLOCK, TOOL, refuse } from 
 
 const record = (v) => v !== null && typeof v === 'object' && !Array.isArray(v)
 const text = (v, cap) => typeof v === 'string' && v.trim() !== '' && v.isWellFormed() && Buffer.byteLength(v, 'utf8') <= cap
-const optionalText = (v, cap) => v === undefined || text(v, cap)
+const INPUT_CHECKS = Object.freeze([
+  ['question', LIMIT.questionBytes, true],
+  ['subject', LIMIT.subjectBytes, false],
+  ['evidence', LIMIT.evidenceBytes, false],
+])
 const trimmed = (v) => typeof v === 'string' ? v.trim() : ''
 
 export const askInput = (v) => record(v) && Object.keys(v).every((key) => TOOL.fields.includes(key))
-  && text(v.question, LIMIT.questionBytes) && optionalText(v.subject, LIMIT.subjectBytes) && optionalText(v.evidence, LIMIT.evidenceBytes)
+  && INPUT_CHECKS.every(([field, cap, required]) => {
+    const value = v[field]
+    return (value === undefined && !required) || text(value, cap)
+  })
 
 /** The saved route as child Agent options, or undefined while the setting is incomplete or malformed. */
 export function modelOf(value) {

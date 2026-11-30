@@ -15,7 +15,7 @@ window.__ModuleLoader__.load({
     const FIELD = 'model'
     const SUMMARY = 'summary'
     const UNSET = ''
-    const BLANK = ''
+    const ROUTE_SEPARATOR = ' / '
     const FORM_UNAVAILABLE = 'unavailable'
     const REMOTE_SESSION = 'remote.session'
     const CATALOG = Object.freeze({ loading: 'loading', ready: 'ready', failed: 'failed' })
@@ -56,7 +56,8 @@ window.__ModuleLoader__.load({
       howText: '顾问是 Fishball 自身会话的子代理，只收到 Fishball 发来的问题和依据。它没有任何工具，不能读写文件、执行命令或调用 Fishball 的工具。它的回答仅供参考。',
     })
 
-    const hasText = (value) => typeof value === 'string' && value.trim() !== BLANK
+    const hasText = (value) => typeof value === 'string' && value.trim() !== UNSET
+    const routeLabel = (provider, model) => provider + ROUTE_SEPARATOR + model
     const routeOf = (value) => hasText(value?.provider) && hasText(value?.model) ? value : undefined
     const modelValue = (selection) => selection === undefined ? UNSET : JSON.stringify([selection.provider, selection.model])
 
@@ -64,7 +65,7 @@ window.__ModuleLoader__.load({
     function modelChoices(catalog) {
       return (catalog?.groups ?? []).flatMap((group) => (group.models ?? []).map((model) => {
         const selection = { provider: group.id, model: model.id }
-        return { value: modelValue(selection), label: group.name + ' / ' + model.name, selection, efforts: model.reasoning?.efforts ?? [], defaultEffort: model.reasoning?.defaultEffort }
+        return { value: modelValue(selection), label: routeLabel(group.name, model.name), selection, efforts: model.reasoning?.efforts ?? [], defaultEffort: model.reasoning?.defaultEffort }
       }))
     }
 
@@ -105,7 +106,8 @@ window.__ModuleLoader__.load({
       const current = modelValue(stored)
       const selected = choices.find((choice) => choice.value === current)
       const efforts = selected?.efforts ?? []
-      const effortSupported = efforts.some((effort) => effort.id === stored?.reasoningEffort)
+      const supportsEffort = (id) => efforts.some((effort) => effort.id === id)
+      const effortSupported = supportsEffort(stored?.reasoningEffort)
       const off = !snapshot.writable || saving
       const save = async (selection) => {
         if (saving) return
@@ -121,7 +123,7 @@ window.__ModuleLoader__.load({
         else if (value === UNSET) void save(undefined)
       }
       const pickEffort = (reasoningEffort) => {
-        if (efforts.some((effort) => effort.id === reasoningEffort)) void save({ ...selected.selection, reasoningEffort })
+        if (supportsEffort(reasoningEffort)) void save({ ...selected.selection, reasoningEffort })
       }
       const note = catalog.status === CATALOG.loading ? t('loading') : catalog.status === CATALOG.failed ? t('failed') : choices.length === 0 ? t('none') : null
       return h('div', { style: STYLE.page, 'data-fishball-consultant': true },
@@ -130,7 +132,7 @@ window.__ModuleLoader__.load({
           h(Select, { id: modelId, value: current, disabled: off, onChange: pickModel },
             h('option', { key: UNSET, value: UNSET }, t('unset')),
             // Keep a saved route missing from the catalog visible without offering it as a new choice.
-            stored && !selected ? h('option', { key: current, value: current, disabled: true }, t('stored', { route: stored.provider + ' / ' + stored.model })) : null,
+            stored && !selected ? h('option', { key: current, value: current, disabled: true }, t('stored', { route: routeLabel(stored.provider, stored.model) })) : null,
             ...choices.map((choice) => h('option', { key: choice.value, value: choice.value }, choice.label))),
           efforts.length === 0 ? null : h(React.Fragment, null,
             h('label', { style: STYLE.label, htmlFor: effortId }, t('effort')),
