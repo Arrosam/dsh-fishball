@@ -1,6 +1,6 @@
 /**
- * Values the cases check. Guard vocabulary: core's frozen K3 contract (contracts/guards.d.ts of the
- * sibling checkout, read back as text by guards.mjs); launch overlay: the instance README ("How it
+ * Values the cases check. Guard policy: core's contract README "Guards" (the guard rows are read from
+ * core's patch by guards.mjs, since bafdd900 removed them from contracts/guards.d.ts); launch overlay: the instance README ("How it
  * starts": HMR off, the two instance rows, the isolation; "No guard row and no token") and design
  * §6.2 (R-HOST-04); placement: README "Placement" (amenities then core; fishball-ui retired
  * as a standalone bundle, the amenity members supplied by amenities).
@@ -14,8 +14,22 @@ export const OVERLAY = Object.freeze({
   presetRow: /^preset-/,
 })
 
-/** DSH's own policy rows the guards set, and the values (core's IntendedPolicy, guards.d.ts). */
+/** DSH's own policy rows the guards set. */
 export const DSH_ROW = Object.freeze({ sandbox: 'sandbox-policy', approval: 'approval', permission: 'permission', agentPresetRegistry: 'agent-preset-registry' })
+/**
+ * The policy core's patch sets (core contracts/README.md "Guards": sandbox read-only, approval ask,
+ * permission presets [read-only] with default read-only; "Offered preset": fishball, the default).
+ * It was guards.d.ts's IntendedPolicy until bafdd900 removed it with the override report.
+ */
+export const POLICY = Object.freeze({
+  sandbox: 'read-only',
+  approval: 'ask',
+  permissionPresets: Object.freeze(['read-only']),
+  defaultPermissionPreset: 'read-only',
+  defaultAgentPreset: 'fishball',
+})
+/** The DSH-shipped agent presets core's patch switches off, not deleted (core contracts/README.md "Guards"). */
+export const SHIPPED_PRESETS = Object.freeze(['preset-standard', 'preset-ptc', 'preset-cordis', 'preset-minimal'])
 /** A stored owner preference wider than read-only (SET-EP-12 input; DSH's own mode name). */
 export const WIDER = 'workspace-write'
 

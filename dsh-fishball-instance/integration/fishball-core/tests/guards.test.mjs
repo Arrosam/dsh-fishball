@@ -21,9 +21,9 @@ import { guards } from './support/guards.mjs'
 const skip = missingSibling('fishball')
 const one = (rows, id) => findRows(rows, id)[0]
 
-/** The guard rule for a hosted child (design §5a.2 as amended at 32fca3c5; core's IntendedPolicy). */
-function assertGuarded(rows) {
-  const g = guards()
+/** The guard rule for a hosted child (design §5a.2 as amended at 32fca3c5; core's patch and documented policy). */
+async function assertGuarded(sdk, rows) {
+  const g = await guards(sdk)
   assert.equal(one(rows, DSH_ROW.sandbox)?.config?.mode, g.policy.sandbox, 'sandbox-policy')
   assert.equal(one(rows, DSH_ROW.approval)?.config?.policy, g.policy.approval, 'approval')
   assert.deepEqual(Object.keys(one(rows, DSH_ROW.permission)?.config?.presets ?? {}), [...g.policy.permissionPresets], 'permission presets')
@@ -41,19 +41,19 @@ function assertGuarded(rows) {
 eachSdk((sdk) => {
   caseTest(sdk, 'LITE-UC-03', 'hosted', "effective read-only in a hosted child's composed profile (core's patch last + the launch overlay), shipped presets off", async (t) => {
     const c = await composeChild(sdk, cleanups(t))
-    assertGuarded(await effective(sdk, c))
+    await assertGuarded(sdk, await effective(sdk, c))
   }, { skip })
 
   caseTest(sdk, 'LITE-EP-13', 'hosted', 'no ordinary child creation: every guarded row the composition has is disabled, every shipped preset off, /permission read-only only', async (t) => {
     const rows = await effective(sdk, await composeChild(sdk, cleanups(t)))
-    assertGuarded(rows)
-    assert.deepEqual(Object.keys(one(rows, DSH_ROW.permission).config.presets), [guards().policy.sandbox])
+    await assertGuarded(sdk, rows)
+    assert.deepEqual(Object.keys(one(rows, DSH_ROW.permission).config.presets), [...(await guards(sdk)).policy.permissionPresets])
   }, { skip })
 
   caseTest(sdk, 'SET-EP-12', 'hosted', "the overlay patches no sandbox-policy; the effective sandbox is core's read-only", async (t) => {
     const c = await composeChild(sdk, cleanups(t))
     assert.deepEqual(c.overlay.filter((op) => op?.id === DSH_ROW.sandbox), [], 'the launch overlay patches sandbox-policy (R-HOST-04)')
-    assert.equal(one(await effective(sdk, c), DSH_ROW.sandbox)?.config?.mode, guards().policy.sandbox)
+    assert.equal(one(await effective(sdk, c), DSH_ROW.sandbox)?.config?.mode, (await guards(sdk)).policy.sandbox)
   }, { skip })
 
   caseTest(sdk, 'SET-EP-12', 'hosted', "a stored wider sandbox in the owner's profile layer wins (Q20 'can override')", async (t) => {
@@ -67,13 +67,14 @@ eachSdk((sdk) => {
   // HOST-UC-06 postcondition (R-HOST-04, Q-5): core's patch is what disables; the overlay switches only hmr off.
   caseTest(sdk, 'HOST-UC-06', 'post', 'with the real core: the launch overlay disables nothing but hmr (no guarded row, no shipped preset, no dsh-instance) and inserts only the two required instance rows', async (t) => {
     const c = await composeChild(sdk, cleanups(t))
+    const g = await guards(sdk)
     assert.deepEqual(c.overlay.filter((op) => op?.disabled === true).map((op) => op.id), [OVERLAY.hmr])
-    const presetOps = c.overlay.filter((op) => guards().shippedPresets.includes(op?.id))
+    const presetOps = c.overlay.filter((op) => g.shippedPresets.includes(op?.id))
     assert.deepEqual(presetOps.filter((op) => Object.hasOwn(op, 'disabled')).map((op) => op.id), [], 'an overlay op sets disabled on a shipped preset')
     const inserted = c.overlay.flatMap((op) => op?.insert ?? [])
     assert.deepEqual(inserted.map((r) => r.id).sort(), [...OVERLAY.runtimeRows].sort())
     for (const row of inserted) assert.equal(row.required, true, row.id)
-    assert.deepEqual(c.overlay.filter((op) => guards().rows.includes(op?.id)).map((op) => op.id), [], 'guard rows in the overlay')
+    assert.deepEqual(c.overlay.filter((op) => g.rows.includes(op?.id)).map((op) => op.id), [], 'guard rows in the overlay')
   }, { skip })
 
   caseTest(sdk, 'LITE-UC-03', 'hosted', 'the private Skills exception and a live child agent refused child creation and write', () => {}, { skip: 'E2E-UI: needs a live child agent turn driven in a browser (W6 flows); no browser in this package' })

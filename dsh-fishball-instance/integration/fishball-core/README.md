@@ -12,7 +12,8 @@ without launching anything: layout, placement of fishball-amenities and fishball
   `SET-EP-12` check effective read-only, guarded rows and shipped presets off, and `/permission`
   read-only only. The overlay sets no sandbox, and an owner's stored wider sandbox wins.
   `HOST-UC-06 post` checks that the overlay disables nothing but hmr and inserts only the two
-  instance rows. The guard vocabulary is read from core's `contracts/guards.d.ts`.
+  instance rows. The guarded rows and shipped presets are read from core's own patch (`cordis.patch.yml`, as each
+  SDK parses it); the policy is core's contract README "Guards" (`tests/support/constants.mjs` `POLICY`).
 - `tests/core-patch.test.mjs` (`HOST-EP-03 row 7`): core's patch rows as each SDK parses them (the
   guards path row, the unified UI rows into their own `ui/` packages, no slim rows, the
   `fishball-core/main` row). A placed child enables fishball-amenities before fishball-core;
