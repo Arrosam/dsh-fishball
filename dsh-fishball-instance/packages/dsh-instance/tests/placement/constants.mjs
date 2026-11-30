@@ -18,7 +18,7 @@
 import path from 'node:path'
 
 /** Placement's refusal codes (constants.js PLACEMENT.code, README "Placement"). */
-export const CODE = Object.freeze({ unavailable: 'PLACEMENT_SOURCE_UNAVAILABLE', unsafe: 'UNSAFE_PLACEMENT_SOURCE', incompatible: 'PROFILE_INCOMPATIBLE' })
+export const CODE = Object.freeze({ unavailable: 'PLACEMENT_SOURCE_UNAVAILABLE', unsafe: 'UNSAFE_PLACEMENT_SOURCE', incompatible: 'PROFILE_INCOMPATIBLE', unsafeDirectory: 'UNSAFE_DIRECTORY' })
 
 export const MANIFEST = 'package.json'
 
@@ -127,6 +127,23 @@ export const BUNDLES = Object.freeze([SET.amenities, SET.core])
  * (now absent) or as a vendored copy; the next start drops the declaration and places nothing of it.
  */
 export const RETIRED_BOARD = Object.freeze({ name: 'fishball-board', liveFolder: Object.freeze(['amenities', 'board']) })
+/**
+ * PLACE-RETIRED-02..05: what a copy start deletes of the retired board. It owns the real folder
+ * <name> and the interrupted swap leftovers <name>.placing-<anything> and <name>.previous-<anything>
+ * in vendor/ and node_modules/ when the folder is this user's and its package.json names the board
+ * (as placement writes it), and nothing else: a near-miss name, a folder without that manifest and a
+ * symlink in its slot stay (a link is never followed); a missing or linked vendor/ does not fail a start.
+ */
+export const RETIRED_COPIES = Object.freeze({
+  swapMarks: Object.freeze(['.placing-', '.previous-']),
+  /** One leftover of each swap kind, with an arbitrary suffix. */
+  leftovers: Object.freeze(['fishball-board.placing-4242-a1', 'fishball-board.previous-0']),
+  /** Names that start like the board but are another package (or not a swap leftover). */
+  nearMisses: Object.freeze(['fishball-boardx', 'fishball-board-extra', 'fishball-board.backup']),
+  outside: 'outside board',
+  outsideVendor: 'outside vendor',
+  content: 'index.js',
+})
 export const AMENITY_PACKAGES = Object.freeze(['fishball-heartbeat', 'fishball-taskboard'])
 
 /** The fake dsh-fishball checkout FISHBALL_REPO points at: packages/<folder> per package. */
