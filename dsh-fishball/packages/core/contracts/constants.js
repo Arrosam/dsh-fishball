@@ -279,9 +279,10 @@ export const MCP = Object.freeze({
   scope: Object.freeze({ full: 'agent', pair: 'agent:pair' }),
   tools: Object.freeze({
     sessionsList: 'sessions_list',
-    // The connector's two listing tools for session_start's `folder` (a workspaceId) and `model`.
+    // The connector's listing tools for session_start's `folder` (a workspaceId), `model` and `preset`.
     workspacesList: 'workspaces_list',
     modelsList: 'models_list',
+    presetsList: 'presets_list',
     sessionStart: 'session_start',
     sessionMessage: 'session_message',
     sessionRedirect: 'session_redirect',

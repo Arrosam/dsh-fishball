@@ -43,7 +43,7 @@ domain's operation codes, payload vocabularies and payload bounds are this modul
 
 ## Tools (`TOOLS`, in `tools/list` order)
 
-`sessions_list`, `workspaces_list`, `models_list`, `session_start`, `session_message`,
+`sessions_list`, `workspaces_list`, `models_list`, `presets_list`, `session_start`, `session_message`,
 `session_redirect`, `session_stop`, `session_read`, `session_release`, `approvals_list`, `approval_answer`, `question_answer`,
 `prompts_list`, `prompt_answer`, `grants_list`, `grant_revoke`, `attachment_put`, `attachment_read`,
 `inbox_poll`, `inbox_ack`, `pair`, `set_name`.
@@ -641,6 +641,33 @@ pending approval, plan review or question shows its warning dot instead; backgro
   session's direct subagents are running now (agent status `running`). Additive: `running` keeps
   its meaning (the root's own turn), which `session_stop` and the delivery results rely on. A reader
   that predates the field sees none and keeps reading `running` alone.
+
+## SESSION-PRESETS amendment (2026-11-30): presets_list and session_start's preset
+
+Additive (the user's request, 2026-11-30: let a managing agent start a session with a DSH preset).
+
+- **`presets_list`**, a full-scope core tool after `models_list`, closed empty input →
+  `{presets: [{id, name?, description?, default, usable, plugins}]}`: every declaration of DSH's
+  optional `agentPresets` registry (dsh-agent-preset-registry), in its roster order. `default` is the
+  registry's `defaultId`; `usable` is false while DSH cannot compose the preset (its diagnostic is
+  not passed on); `plugins` names the module of every composition row not disabled (a `!!js`
+  condition counts), in order, once each. A DSH preset composes plugins (persona, tools, prompt
+  sections, skills) and names no model, so this is its summary. No registry: `presets: []`. A
+  roster DSH cannot read now is `feature-off`, as for `models_list`.
+- **`session_start`** gains optional `preset` (also `dshConnectorSessions.start`'s `args`, hence
+  Watchdog's `watchdog_session_start`). An empty string is `invalid-arguments` (`preset: expected a
+  non-empty string`). After the message size and model checks, and before attachments are consumed
+  or anything is created, it must be a usable id of the live roster, else `invalid-arguments` with
+  `message` `Invalid arguments: preset: expected one of [<usable ids as JSON>]`. DSH's
+  `sessionController.create` then gets it as `agentPreset`; omitted, create gets none and DSH uses its
+  default, as before. An explicit `model`/`reasoningEffort` is validated and applied after creation
+  unchanged: no preset sets a model, so the explicit choice always wins. A roster DSH cannot read at
+  the check is `feature-off`. A preset that DSH refuses at create (`agent-preset/not-found` or
+  `/invalid`: removed or broken after the check) gets the same `invalid-arguments` refusal, with the
+  ids usable then, and no session is created; the `attachments` are already consumed by then. The
+  message is cut to K2's 500 characters, as every refusal message is. `dshConnectorSessions.start`
+  answers the same refusal with the same `message`; a contributed tool cannot answer
+  `invalid-arguments` (K2), so Watchdog reports it as `session_start refused: invalid-arguments (…)`.
 
 ## Left to a task (not frozen here)
 

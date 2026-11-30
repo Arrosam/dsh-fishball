@@ -26,6 +26,9 @@ export function settleOrWithdraw(routing, offerId, settlement, onWithdrawFailed)
   })
 }
 
+/** `fields` without the keys whose value is undefined (optional output fields stay absent). */
+export const defined = (fields) => Object.fromEntries(Object.entries(fields).filter(([, value]) => value !== undefined))
+
 /** A text trimmed, or '' for anything that is not a string. */
 export const trimmed = (text) => (typeof text === 'string' ? text.trim() : '')
 

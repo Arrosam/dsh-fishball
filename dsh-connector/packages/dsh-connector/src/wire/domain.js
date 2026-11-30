@@ -27,7 +27,7 @@ import { createWording } from '../domain/wording.js'
 import { rootSessionOf, storedRootOf, titleOf } from '../session-info.js'
 import { DOMAIN } from './constants.js'
 import { LOG } from '../domain/constants.js'
-import { RefusalError, diagnosticOf } from '../errors.js'
+import { RefusalError, diagnosticOf, refusalDetail } from '../errors.js'
 import { argumentsRefusal } from '../schema-value/refusal.js'
 import { payloadRefusal } from '../mcp/tools/payload-rules.js'
 import { startManaged } from '../mcp/tools/start.js'
@@ -54,7 +54,7 @@ const START_INPUT = TOOLS.find((definition) => definition.name === TOOL.sessionS
  * @param deps.routing - the routing composition
  * @param deps.stoppedByManager - the session source's mark for a stop the port makes for the manager
  * @param deps.logger - the row's logger
- * @returns `{sessions, interactions, attachments, models, workspaces, provide(ctx), close}`: `provide` serves `dshConnectorSessions`
+ * @returns `{sessions, interactions, attachments, models, workspaces, presets, provide(ctx), close}`: `provide` serves `dshConnectorSessions`
  */
 export async function createSessionDomain(ctx, { storageDomain, readLimits, readSettings, routing, stoppedByManager, logger }) {
   const now = Date.now
@@ -134,6 +134,7 @@ export async function createSessionDomain(ctx, { storageDomain, readLimits, read
           target, title: args.title, message: args.message, attachments: args.attachments,
           ...(args.model === undefined ? {} : { model: args.model }),
           ...(args.reasoningEffort === undefined ? {} : { reasoningEffort: args.reasoningEffort }),
+          ...(args.preset === undefined ? {} : { preset: args.preset }),
           onCreated,
         })
       },
@@ -181,7 +182,7 @@ export async function createSessionDomain(ctx, { storageDomain, readLimits, read
       try {
         return Object.freeze(await startManaged({ sessions, managed: routing.managed, logger }, args, principalKey, afterManaged))
       } catch (error) {
-        if (error instanceof RefusalError) return refused(error.code)
+        if (error instanceof RefusalError) return refused(error.code, refusalDetail(error))
         logger.warn(LOG.format, LOG.pluginStartFailed, diagnosticOf(error))
         return refused(REFUSAL.operationFailed)
       }
@@ -198,7 +199,7 @@ export async function createSessionDomain(ctx, { storageDomain, readLimits, read
     })
     const provide = (target) => target.effect(() => target.provide(SESSIONS_SERVICE.name, service), SESSIONS_SERVICE.label)
 
-    const { models, workspaces } = createDiscovery(ctx)
-    return Object.freeze({ sessions, interactions, attachments, models, workspaces, provide, close })
+    const { models, workspaces, presets } = createDiscovery(ctx)
+    return Object.freeze({ sessions, interactions, attachments, models, workspaces, presets, provide, close })
   }
 }

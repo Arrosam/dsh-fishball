@@ -5,7 +5,7 @@ A helper of the agent that manages a session (such as Fishball): it supervises t
 Design: [watchdog-project-notes.md](../../dsh-connector/docs/watchdog-project-notes.md). It needs `dsh-agent-connector` in the same DSH. Without it, the row loads and stays idle.
 
 - **Tools for the managing agent** (over the connector's MCP, namespaced `dsh-connector-watchdog.*`):
-  - `watchdog_session_start({folder, title, message, attachments, model?, reasoningEffort?, purpose, scope?})` starts a session exactly as the connector's `session_start` does, and briefs Watchdog on it before its first message is sent. Watchdog then supervises the session from its very first request. The answer is `session_start`'s plus `supervised`. It is listed only when the connector offers `dshConnectorSessions.start`.
+  - `watchdog_session_start({folder, title, message, attachments, model?, reasoningEffort?, preset?, purpose, scope?})` starts a session exactly as the connector's `session_start` does, and briefs Watchdog on it before its first message is sent. Watchdog then supervises the session from its very first request. The answer is `session_start`'s plus `supervised`. It is listed only when the connector offers `dshConnectorSessions.start`.
   - `watchdog_brief({sessionId, purpose, scope?})` assigns Watchdog to a session the caller manages. `purpose` is required; `scope` describes the permission requests Watchdog may approve.
   - `watchdog_refine` changes the purpose and/or scope. It does not move the patrol timer.
   - `watchdog_pause` stops the session's turn and pauses supervision; `watchdog_resume` restarts it.

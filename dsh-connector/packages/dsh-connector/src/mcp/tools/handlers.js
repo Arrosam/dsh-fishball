@@ -13,13 +13,12 @@ import { inboxAckTool, inboxPollTool } from '../../mailbox/index.js'
 import { AUTHORITY, SESSION_ACCESS } from './constants.js'
 import { RefusalError } from '../../errors.js'
 import { startManaged } from './start.js'
+import { defined } from '../../domain/support.js'
 
 const refused = (code) => ({ ok: false, code })
 /** `grant_revoke` of a held grant whose session is not the caller's (sessions.js table, rows 1 and 3). */
 const GRANT_REFUSAL = Object.freeze({ [AUTHORITY.other]: REFUSAL.forbidden, [AUTHORITY.none]: REFUSAL.notManaged })
 const ok = (fields) => ({ ok: true, ...fields })
-/** `fields` with the optional keys whose value is undefined left out. */
-const defined = (fields) => Object.fromEntries(Object.entries(fields).filter(([, value]) => value !== undefined))
 /** A port answer `{ok, code?, …}` passed on: a refusal keeps its code only. */
 const passed = (result, fields) => (result?.ok === true ? ok(fields(result)) : refused(result?.code ?? REFUSAL.operationFailed))
 /** A K1 CallToolResult (C-MAILBOX's tools) back to `{ok, …}`, so every body has one shape. */
@@ -32,7 +31,7 @@ const unwrapped = (result) => result.structuredContent
  * @returns {Readonly<Record<string, (args: object, call: {caller: object}) => Promise<object>>>}
  */
 export function createHandlers({ pairs, mailbox, managed, manageWork, checkCurrentTurn, domain, now, logger }, access, offers) {
-  const { sessions, interactions, attachments, models, workspaces } = domain
+  const { sessions, interactions, attachments, models, workspaces, presets } = domain
 
   /**
    * Runs `body(args, caller, root, admit)` once the session table (sessions.js) allows it. `admit()`
@@ -88,6 +87,7 @@ export function createHandlers({ pairs, mailbox, managed, manageWork, checkCurre
     // DISCOVERY-TOOLS: this DSH's choices for session_start, not a session's data, so no session table.
     [TOOL.workspacesList]: async () => ok({ workspaces: await workspaces.list() }),
     [TOOL.modelsList]: async () => ok(await models.list()),
+    [TOOL.presetsList]: async () => ok({ presets: await presets.list() }),
     // The start and its manage are start.js's, shared with dshConnectorSessions.start.
     [TOOL.sessionStart]: (args, { caller }) => startManaged(
       { sessions, managed, logger, manage: manageWork === undefined ? undefined : (sessionId) => manageWork(sessionId, caller) },

@@ -296,7 +296,7 @@ Notes for maintainers (DESIGN.md §28, decided 2026-11-20):
 
 | Group | Tools |
 | --- | --- |
-| Sessions | `sessions_list`, `workspaces_list`, `models_list`, `session_start`, `session_message`, `session_redirect`, `session_stop`, `session_read`, `session_release` |
+| Sessions | `sessions_list`, `workspaces_list`, `models_list`, `presets_list`, `session_start`, `session_message`, `session_redirect`, `session_stop`, `session_read`, `session_release` |
 | Requests | `approvals_list`, `approval_answer`, `question_answer`, `prompts_list`, `prompt_answer` |
 | Grants | `grants_list`, `grant_revoke` |
 | Attachments | `attachment_put`, `attachment_read` |
@@ -316,6 +316,13 @@ now), so an agent can pass a valid `folder` to `session_start` and name a sessio
 `models_list` returns the models DSH's live catalog offers now, each with the exact
 `provider/model` string `session_start`'s `model` takes and the `reasoningEffort` values it
 accepts, plus the default model and any provider whose catalog could not be read.
+`presets_list` returns DSH's agent presets: each `id` (what `session_start`'s optional `preset`
+takes), its name and description when it has them, whether it is the default and usable now, and the
+plugins it composes. A preset sets a session's persona, tools, prompt sections and skills, not its
+model, so an explicit `model` and `reasoningEffort` still apply. An unknown or unusable `preset` is
+`invalid-arguments`, its message listing the usable ids, and no session is created. Without DSH's
+preset roster the list is empty and any `preset` is refused. If DSH cannot read its roster at that
+moment, `presets_list` and a `session_start` that names a `preset` both answer `feature-off`.
 
 Other plugins in the same DSH can add tools and events through the contribution service. Their
 names are `<namespace>.<tool>`, and they are listed after the connector's own tools.
