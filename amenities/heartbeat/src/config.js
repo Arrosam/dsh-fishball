@@ -27,18 +27,20 @@ const SETTINGS = Object.freeze({
   compactThresholdTokens: Object.freeze({
     // 256K in DSH's own reading of K: its model settings parse "256K" as 256 × 1000
     // (dsh-client-ui-settings-models CAPACITY_SCALE), and model windows are quoted the same way.
-    default: 256_000,
+    defaultValue: 256_000,
     description: 'When heartbeats stop and the cache is left to cool, Fishball\'s context is compacted once first if it is longer than this many tokens.',
   }),
 })
 
-export const Config = Schema.object({
-  intervalSeconds: Schema.natural().min(SETTINGS.intervalSeconds.min).max(SETTINGS.intervalSeconds.max)
-    .description(SETTINGS.intervalSeconds.description).volatile(),
-  maxConsecutive: Schema.natural().min(SETTINGS.maxConsecutive.min).description(SETTINGS.maxConsecutive.description).volatile(),
-  compactThresholdTokens: Schema.natural().default(SETTINGS.compactThresholdTokens.default)
-    .description(SETTINGS.compactThresholdTokens.description).volatile(),
-})
+function settingSchema({ min, max, defaultValue, description }) {
+  let schema = Schema.natural()
+  if (min !== undefined) schema = schema.min(min)
+  if (max !== undefined) schema = schema.max(max)
+  if (defaultValue !== undefined) schema = schema.default(defaultValue)
+  return schema.description(description).volatile()
+}
+
+export const Config = Schema.object(Object.fromEntries(Object.entries(SETTINGS).map(([field, setting]) => [field, settingSchema(setting)])))
 
 /** Both timer settings present (the schema has already bounded them); the threshold never decides this. */
 export const enabled = config => Number.isSafeInteger(config?.intervalSeconds) && Number.isSafeInteger(config?.maxConsecutive)

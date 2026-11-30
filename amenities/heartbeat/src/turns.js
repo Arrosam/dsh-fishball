@@ -46,7 +46,7 @@ export const initialTurns = () => ({ open: false, stepped: false, heartbeat: fal
 
 const isHeartbeatNotice = source => source?.kind === SESSION.noticeSource && source.pluginId === NAMESPACE
 const isWork = source => SESSION.workSources.includes(source?.kind) || source?.kind === SESSION.noticeSource
-const opened = state => ({ ...state, open: true, stepped: false, heartbeat: false, work: false })
+const resetTurn = (state, open) => ({ ...state, open, stepped: false, heartbeat: false, work: false })
 const injectedIds = data => data?.target !== SESSION.inboxNextStep ? []
   : (data.inserted ?? []).filter(message => message.source?.kind !== SESSION.userSource).map(message => message.id)
 
@@ -60,7 +60,7 @@ export function foldTurn(state, event) {
 function foldEvent(state, event) {
   switch (event.type) {
     case SESSION.turnStart:
-      return opened(state)
+      return resetTurn(state, true)
     case SESSION.stepStart:
       return state.open ? { ...state, stepped: true } : state
     case SESSION.userMessage: {
@@ -73,7 +73,7 @@ function foldEvent(state, event) {
       return state
     }
     case SESSION.turnEnd: {
-      const closed = { ...opened(state), open: false }
+      const closed = resetTurn(state, false)
       if (!state.stepped) return closed
       // The count rises when a heartbeat turn ENDS, not when one is sent: only the log's record
       // is rebuilt at restart, and a send that never became a turn warmed nothing.

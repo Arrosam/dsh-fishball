@@ -84,8 +84,10 @@ export function startHeartbeat({ agentCtx, agent, config, notify, readFocus, log
     timer = undefined
   }
 
+  const dueAt = (end) => end.time + intervalMs
+
   async function fire(gap, end) {
-    const late = now() - (end.time + intervalMs)
+    const late = now() - dueAt(end)
     if (late > TIME.lateToleranceMs) {
       logger.warn(LOG.lateDropped, late)
       return cool()
@@ -111,7 +113,7 @@ export function startHeartbeat({ agentCtx, agent, config, notify, readFocus, log
     if (state.consecutive >= config.maxConsecutive) return cool()
     // Capped at the interval: a wall clock set back would otherwise ask for more than setTimeout's
     // limit, which Node replaces with 1 ms.
-    const delay = Math.min(end.time + intervalMs - now(), intervalMs)
+    const delay = Math.min(dueAt(end) - now(), intervalMs)
     if (delay <= 0) return cool()
     const gap = generation
     timer = setTimeout(() => {

@@ -37,7 +37,11 @@ const ok = (data) => Object.freeze({ ok: true, data })
 const refused = (code) => Object.freeze({ ok: false, code })
 const trimmed = (value) => (typeof value === 'string' ? value.trim() : '')
 const PASS = Object.freeze({ verdict: VERDICT.pass })
-const clip = (text, chars) => ([...text].length <= chars ? text : [...text].slice(0, chars - 1).join('') + '…')
+const ELLIPSIS = '…'
+const clip = (text, chars) => {
+  const points = [...text]
+  return points.length <= chars ? text : points.slice(0, chars - 1).join('') + ELLIPSIS
+}
 /** The verdicts each judgement may answer, and those that need a reason (JUDGE's rules). */
 const PERMISSION_VERDICTS = Object.freeze([VERDICT.allow, VERDICT.reject, VERDICT.pass, VERDICT.drifted])
 const PATROL_VERDICTS = Object.freeze([VERDICT.ok, VERDICT.drifted])
@@ -78,6 +82,9 @@ export function createWatchdog({ store, services, judge, config, timers = global
     const cut = read.truncated && fresh.length === read.messages.length && fresh.length > 0
     return { count: fresh.length, watermark, section: JUDGE.messages(text) + (cut ? '\n' + JUDGE.truncated : '') }
   }
+
+  // A returned answer advances the watermark even if its verdict is unreadable.
+  const saveWatermark = (sessionId, { watermark }) => store.update(sessionId, { watermark })
 
   /**
    * One judgement under `checkTimeoutSeconds`, joined with the caller's signal. Rejects with the
@@ -124,7 +131,7 @@ export function createWatchdog({ store, services, judge, config, timers = global
     try {
       const fresh = await newMessages(brief)
       const answer = await judged(brief, JUDGE.permissionRules, fresh.section, JUDGE.permission(request.descriptor), signal)
-      await store.update(brief.sessionId, { watermark: fresh.watermark })
+      await saveWatermark(brief.sessionId, fresh)
       const { verdict, reason } = readable(answer, PERMISSION_VERDICTS)
       if (verdict === VERDICT.drifted) {
         // Stopped only once this request is answered: Stop aborts the request's own signal, and an
@@ -165,7 +172,7 @@ export function createWatchdog({ store, services, judge, config, timers = global
       // Nothing new happened: nothing to judge, no tokens spent.
       if (fresh.count === 0) return
       const answer = await judged(brief, JUDGE.patrolRules, fresh.section, undefined, undefined)
-      await store.update(sessionId, { watermark: fresh.watermark })
+      await saveWatermark(sessionId, fresh)
       const { verdict, reason } = readable(answer, PATROL_VERDICTS)
       if (verdict === VERDICT.drifted) await drifted(brief, DURING.patrol, reason)
     } catch (error) {

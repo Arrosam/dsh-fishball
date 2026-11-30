@@ -170,7 +170,7 @@ window.__ModuleLoader__.load({
     const isModelField = (node) => node.type === SCHEMA.object
       && node.dict?.[MODEL.providerField]?.type === SCHEMA.string
       && node.dict?.[MODEL.modelField]?.type === SCHEMA.string
-    const storeHook = (source) => [(listener) => source.subscribe(listener), () => source.getSnapshot()]
+    const useSnapshot = (source) => React.useSyncExternalStore((listener) => source.subscribe(listener), () => source.getSnapshot())
     const storedModel = (value) => {
       if (value === null || typeof value !== 'object') return undefined
       const provider = typeof value[MODEL.providerField] === 'string' ? value[MODEL.providerField].trim() : ''
@@ -253,7 +253,7 @@ window.__ModuleLoader__.load({
      * writes `{provider, model, reasoningEffort?}` immediately; choosing the empty option unsets it.
      */
     function ModelField({ ctx, t, scope, field, node, disabled }) {
-      const snapshot = React.useSyncExternalStore(...storeHook(scope))
+      const snapshot = useSnapshot(scope)
       const [catalog, setCatalog] = React.useState({ status: MODEL.catalog.loading })
       const [busy, setBusy] = React.useState(false)
       const [failed, setFailed] = React.useState(false)
@@ -314,7 +314,7 @@ window.__ModuleLoader__.load({
      * the list is valid under its schema and its own rules (LIST_RULES); a refused save keeps the draft.
      */
     function ListField({ ctx, t, scope, field, node, disabled }) {
-      const snapshot = React.useSyncExternalStore(...storeHook(scope))
+      const snapshot = useSnapshot(scope)
       const [draft, setDraft] = React.useState(null)
       const [busy, setBusy] = React.useState(false)
       const [failed, setFailed] = React.useState(false)
@@ -339,21 +339,24 @@ window.__ModuleLoader__.load({
       }
       const off = disabled || busy
       const hint = hintOf(node)
+      const listButton = (variant, disabled, onClick, word) => h(Button, { type: 'button', size: 'sm', variant, disabled, onClick }, t(word))
       return h('section', { style: STYLE.list, 'data-amenities-list': field },
         h('h4', { style: STYLE.title }, labelOf(t, [field])),
         hint === undefined ? null : h('p', { style: STYLE.caption }, hint),
         ...items.map((item, index) => h('div', { key: index, style: STYLE.item, 'data-amenities-list-item': index },
-          ...itemFields.map(([name, inner]) => h('span', { key: name, style: STYLE.itemField },
-            h(Input, {
-              id: baseId + index + name, 'aria-label': labelOf(t, [field, name]), placeholder: labelOf(t, [field, name]), title: hintOf(inner),
+          ...itemFields.map(([name, inner]) => {
+            const label = labelOf(t, [field, name])
+            return h('span', { key: name, style: STYLE.itemField }, h(Input, {
+              id: baseId + index + name, 'aria-label': label, placeholder: label, title: hintOf(inner),
               value: typeof item?.[name] === 'string' ? item[name] : '', disabled: off, 'aria-invalid': problems[index]?.[name] !== undefined,
               onChange: (event) => stage((next) => { next[index] = { ...next[index], [name]: event.target.value }; return next }),
-            }))),
-          h(Button, { type: 'button', size: 'sm', variant: 'outline', disabled: off, onClick: () => stage((next) => { next.splice(index, 1); return next }) }, t('remove')))),
+            }))
+          }),
+          listButton('outline', off, () => stage((next) => { next.splice(index, 1); return next }), 'remove'))),
         h('div', { style: STYLE.actions },
-          h(Button, { type: 'button', size: 'sm', variant: 'outline', disabled: off, onClick: () => stage((next) => [...next, Object.fromEntries(itemFields.map(([name]) => [name, '']))]) }, t('add')),
-          draft === null ? null : h(Button, { type: 'button', size: 'sm', variant: 'ghost', disabled: busy, onClick: () => { setDraft(null); setFailed(false) } }, t('discard')),
-          draft === null ? null : h(Button, { type: 'button', size: 'sm', variant: 'primary', disabled: off || invalid, onClick: () => void save() }, busy ? t('saving') : t('save'))),
+          listButton('outline', off, () => stage((next) => [...next, Object.fromEntries(itemFields.map(([name]) => [name, '']))]), 'add'),
+          draft === null ? null : listButton('ghost', busy, () => { setDraft(null); setFailed(false) }, 'discard'),
+          draft === null ? null : listButton('primary', off || invalid, () => void save(), busy ? 'saving' : 'save')),
         invalid ? h('p', { style: STYLE.error, role: 'alert' }, broken.length > 0 ? broken.map((word) => t(word)).join(' ') : t('invalid')) : null,
         failed ? h('p', { style: STYLE.error, role: 'alert' }, t('saveFailed')) : null)
     }
@@ -375,8 +378,8 @@ window.__ModuleLoader__.load({
         return current
       }
       function Page(props) {
-        React.useSyncExternalStore((listener) => ctx.locale.subscribe(listener), () => ctx.locale.getSnapshot())
-        const mirrored = React.useSyncExternalStore(...storeHook(describe))
+        useSnapshot(ctx.locale)
+        const mirrored = useSnapshot(describe)
         const baseId = React.useId()
         if (props.view === UMBRELLA.summaryView) return t(SUMMARY_PREFIX + rowId)
         const served = mirrored.view?.namespaces.find((view) => view.ns === rowId)
@@ -388,7 +391,7 @@ window.__ModuleLoader__.load({
     }
 
     function RowForm({ ctx, t, form, baseId }) {
-      const state = React.useSyncExternalStore(...storeHook(form.store))
+      const state = useSnapshot(form.store)
       const disabled = !state.writable || state.saving
       const labels = Object.fromEntries(FORM_WORDS.map((word) => [word, t(word)]))
       const available = state.available && form.scope.getSnapshot().status !== UNAVAILABLE
