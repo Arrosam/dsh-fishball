@@ -1,0 +1,42 @@
+/* Default DSH theme tokens used by this board, scoped so both appearances coexist. */
+:root {
+  --dsw-font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Helvetica Neue', Helvetica, Arial, sans-serif;
+  --dsw-font-s-strong-14: 500 14px/22px var(--dsw-font-family);
+  --dsw-font-xs-13: 13px/20px var(--dsw-font-family);
+  --dsw-font-xs-strong-13: 500 13px/20px var(--dsw-font-family);
+  --dsw-font-xxs-12: 12px/18px var(--dsw-font-family);
+  --dsw-font-xxs-strong-12: 500 12px/18px var(--dsw-font-family);
+  --dsw-radius-xs: 4px;
+  --dsw-radius-sm: 8px;
+  --dsw-radius-md: 12px;
+  --dsw-radius-xl: 20px;
+  --dsw-focus-ring-width: 2px;
+}
+.light {
+  --dsw-alias-label-primary: rgb(15, 17, 21);
+  --dsw-alias-state-business-primary: rgb(65, 118, 230);
+  --dsw-alias-label-secondary: rgb(97, 102, 107);
+  --dsw-alias-state-warn-primary: rgb(245, 158, 11);
+  --dsw-alias-state-done-primary: rgb(124, 58, 237);
+  --dsw-alias-state-success-primary: rgb(34, 197, 94);
+  --dsw-alias-label-tertiary: rgb(129, 133, 140);
+  --dsw-alias-border-l2: rgba(0, 0, 0, 0.1);
+  --dsw-alias-bg-layer-1: rgb(255, 255, 255);
+  --dsw-alias-border-l3: rgba(0, 0, 0, 0.12);
+  --dsw-alias-interactive-bg-hover: rgba(38, 49, 72, 0.06);
+  --dsw-alias-state-error-primary: rgb(236, 19, 19);
+}
+.dark {
+  --dsw-alias-label-primary: rgb(249, 250, 251);
+  --dsw-alias-state-business-primary: rgb(122, 170, 255);
+  --dsw-alias-label-secondary: rgb(207, 211, 214);
+  --dsw-alias-state-warn-primary: rgb(245, 158, 11);
+  --dsw-alias-state-done-primary: rgb(167, 139, 250);
+  --dsw-alias-state-success-primary: rgb(34, 197, 94);
+  --dsw-alias-label-tertiary: rgb(173, 178, 184);
+  --dsw-alias-border-l2: rgba(255, 255, 255, 0.12);
+  --dsw-alias-bg-layer-1: rgb(35, 35, 36);
+  --dsw-alias-border-l3: rgba(255, 255, 255, 0.16);
+  --dsw-alias-interactive-bg-hover: rgba(255, 255, 255, 0.08);
+  --dsw-alias-state-error-primary: rgb(242, 90, 90);
+}

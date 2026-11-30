@@ -21,7 +21,7 @@ window.__ModuleLoader__.load({
   factory(require) {
     const React = require('react')
     const {
-      Button, Tooltip, IconChecklistOutlineRegular, IconArchiveOutlineRegular, IconUnarchiveOutlineRegular,
+      Button, Tooltip, IconChecklistOutlineRegular, IconArchiveOutlineRegular, IconRefreshOutlineRegular,
       IconChevronDownOutlineRegular, IconCheckCircleFillRegular, IconCloseCircleFillRegular, IconSettingsOutlineRegular, IconCloseOutlineRegular,
       IconClockOutlineRegular,
     } = require('@deepseek-ai/dsh-client-ui-primitives')
@@ -183,7 +183,7 @@ window.__ModuleLoader__.load({
         chip: 'fb-tb-chip', summary: 'fb-tb-summary', counts: 'fb-tb-counts', count: 'fb-tb-count', overall: 'fb-tb-overall',
         stack: 'fb-tb-stack', segment: 'fb-tb-segment', clean: 'fb-tb-clean', fish: 'fb-tb-fish',
         quote: 'fb-tb-quote', quoteMark: 'fb-tb-quote-mark', limit: 'fb-tb-limit', running: 'fb-tb-running', owners: 'fb-tb-owners', approve: 'fb-tb-approve', slot: 'fb-tb-slot', confirm: 'fb-tb-confirm', input: 'fb-tb-input',
-        toggle: 'fb-tb-toggle', chevron: 'fb-tb-chevron', condensed: 'fb-tb-condensed', line: 'fb-tb-line', mark: 'fb-tb-mark', details: 'fb-tb-details',
+        toggle: 'fb-tb-toggle', chevron: 'fb-tb-chevron', mirror: 'fb-tb-mirror', condensed: 'fb-tb-condensed', line: 'fb-tb-line', mark: 'fb-tb-mark', details: 'fb-tb-details',
         group: 'fb-tb-group', groupToggle: 'fb-tb-group-toggle', memo: 'fb-tb-memo', section: 'fb-tb-section', subheading: 'fb-tb-subheading',
         notice: 'fb-tb-notice', error: 'fb-tb-error', empty: 'fb-tb-empty', select: 'fb-tb-select',
         sessions: 'fb-tb-sessions', session: 'fb-tb-session', shortId: 'fb-tb-short-id', badge: 'fb-tb-badge',
@@ -384,6 +384,7 @@ window.__ModuleLoader__.load({
       `.${S.owners} .${S.approve}:hover{background:${mix(reviewVar, BOARD.mix.approveHover, layer)}}`,
       `.${S.slot} button{box-sizing:border-box;width:${BOARD.slotPx}px;height:${BOARD.slotPx}px;min-width:${BOARD.slotPx}px;padding:0;display:inline-flex;align-items:center;justify-content:center}`,
       `.${S.slot} svg{flex:none}`,
+      `.${S.mirror}{display:inline-flex;transform:scaleX(-1)}`,
       `.${S.running}{font:var(--dsw-font-xxs-strong-12);color:var(--dsw-alias-label-primary)}`,
       `.${S.running}::before{content:"";display:inline-block;width:6px;height:6px;margin-inline-end:6px;border-radius:50%;background:${accentVar}}`,
       `.${S.meter}{flex:1;min-width:24px;height:4px;border-radius:var(--dsw-radius-xs);background:var(--dsw-alias-border-l2);overflow:hidden}`,
@@ -742,10 +743,17 @@ window.__ModuleLoader__.load({
     }, h('span', { className: S.title }, task.title), h(QuoteGlyph))
     const cardClick = (task, view) => (event) => { if (quotesOnClick(event)) view.quote(task) }
 
+    /**
+     * Reopen's glyph, the approved "Reverse loop" (amenities/taskboard/docs/proposals/reopen-icon/, B,
+     * the user's choice of 2026-11-30): DSH's own regular Refresh artwork mirrored, so it turns back
+     * (counter-clockwise) and no longer shares Drop's tray silhouette. Mirroring the DSH icon rather than
+     * copying its path keeps its size and 1-unit stroke DSH's.
+     */
+    const ReopenGlyph = ({ size }) => h('span', { className: S.mirror, 'aria-hidden': true }, h(IconRefreshOutlineRegular, { size }))
     const isPending = (view, task, kind) => view.pending?.taskId === task.id && view.pending.kind === kind.name
     const OWNER_CONTROLS = Object.freeze({
       [BOARD.owner.drop.name]: Object.freeze({ label: 'dropTask', Icon: IconArchiveOutlineRegular, action: BOARD.action.drop }),
-      [BOARD.owner.reopen.name]: Object.freeze({ label: 'reopenTask', Icon: IconUnarchiveOutlineRegular, action: BOARD.action.reopen }),
+      [BOARD.owner.reopen.name]: Object.freeze({ label: 'reopenTask', Icon: ReopenGlyph, action: BOARD.action.reopen }),
       cancel: Object.freeze({ label: 'cancel', Icon: IconCloseOutlineRegular, action: BOARD.action.cancel }),
     })
 

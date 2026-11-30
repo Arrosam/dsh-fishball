@@ -22,6 +22,9 @@ lock `allowed` lists only the row's closing targets; Fishball's result {ok, revi
 only on failed / stopped (or a refusal at commit after sessions were handled); endReason closed (Drop: dropped); the
 task's version rises once; attach to a closed task TASK_CLOSED; a closed task has no sessions, so a reopened task has
 none and Reopen never answers SESSIONS_STILL_RUNNING. Consequence for setups: a todo task can no longer hold a binding.
+**RI** = the user's Reopen glyph choice of 2026-11-30 (design "B · Reverse loop", docs/proposals/reopen-icon/): DSH's
+regular Refresh glyph mirrored horizontally at the 16 px icon size replaces the Unarchive tray on Reopen; Drop keeps the
+Archive tray; view/constants.mjs `GLYPH`.
 EP equivalence partitions, BVA boundary values, DT decision tables, ST state transitions, UC use cases.
 
 ## Unit: rules.js (rules.test.mjs)
@@ -243,6 +246,10 @@ is the aria-label, text or tooltip; "outcome line" is a role status line contain
 | TBQ-BVA-04 | BVA | 4 | 360 / 320 px (rendered): the Drop / Reopen confirmation's Cancel has the button's box ±1 px | Q E, F |
 | TBQ-DT-03 | DT | 3 | a blocked card with wake.state waiting-for-owner × other sessions none / 1 running / idle: "Waiting for you", "1 session running" only beside the running one, one "Drop task" button | DW R5; C §4 card |
 | TBQ-ST-06 | ST | 1 | the "Waiting for you" card: Drop → Confirm, one POST {taskId, expectedVersion}, a released answer → "Task dropped", no alert | DW R5, R2 |
+| TBRI-EP-01 | EP | 3 | Reopen on a done row / a dropped row / a closed parent's full card with an open child: name and hover tooltip "Reopen task", only IconRefreshOutlineRegular inside an aria-hidden wrapper; no IconUnarchiveOutlineRegular on the board | RI |
+| TBRI-EP-02 | EP | 2 | Drop on an open (in_progress) / awaiting_review card keeps IconArchiveOutlineRegular, no Refresh glyph outside Reopen | RI |
+| TBRI-ST-01 | ST | 1 | Reopen → Cancel draws IconCloseOutlineRegular, no Refresh glyph in the row → Cancel → Reopen with the Refresh glyph again | RI; Q F |
+| TBRI-BVA-01 | BVA | 1 | rendered 360 px: the Reopen glyph 16 × 16 px ±1, mirrored horizontally (the product of its horizontal transform / scale signs up to the button is negative) | RI |
 
 ## Drop while a session waits (owner-waiting.test.mjs, view/quote-cases.mjs)
 

@@ -151,6 +151,21 @@ export const Q = Object.freeze({
   widthSumTolerance: 0.1,
 })
 
+/**
+ * The Reopen glyph (the user's choice of 2026-11-30, design "B · Reverse loop", docs/proposals/reopen-icon/): Reopen
+ * draws DSH's regular Refresh glyph mirrored horizontally at DSH's 16 px icon size, inside an aria-hidden wrapper,
+ * instead of the retired Unarchive tray; Drop keeps the Archive tray; Reopen's Cancel keeps the Close glyph. The names
+ * are DSH's Icon* exports, as the stand-ins write them (fishball-test-helpers/dsh-primitives STAND_IN.primitive).
+ */
+export const GLYPH = Object.freeze({
+  prefix: 'Icon',
+  reopen: 'IconRefreshOutlineRegular',
+  retired: 'IconUnarchiveOutlineRegular',
+  drop: 'IconArchiveOutlineRegular',
+  cancel: 'IconCloseOutlineRegular',
+  px: 16,
+})
+
 /** Harness only, never an oracle. */
 export const HARNESS = Object.freeze({
   viewportHeight: 900,

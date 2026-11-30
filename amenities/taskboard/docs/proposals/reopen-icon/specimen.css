@@ -1,0 +1,37 @@
+/* The specimen frame is separate from the board rules. */
+* { box-sizing: border-box }
+body { margin: 0; background: #f3f2ef; color: #201f22; font: 14px/1.45 var(--dsw-font-family) }
+main { max-width: 1512px; margin: auto; padding: 28px clamp(16px,2.5vw,42px) }
+.mast, .intro, .panel-heading, .legend, .fig-label, footer { display: flex; align-items: center; gap: 10px }
+.mast, footer { justify-content: space-between }
+.mast { padding-bottom: 12px; border-bottom: 1px solid #cecdc7 }
+.micro { font: 600 10px/1.5 ui-monospace, Menlo, monospace; text-transform: uppercase; letter-spacing: .12em }
+.brand { display: inline-flex; align-items: center; gap: 8px }
+.brand svg { width: 22px; height: 22px; padding: 3px; color: white; background: #27262a; border-radius: 6px }
+.intro { justify-content: space-between; padding: 23px 0; flex-wrap: wrap }
+h1 { margin: 0; font: 550 clamp(30px,3.3vw,48px)/1.05 var(--dsw-font-family); letter-spacing: -.055em }
+.intro p { margin: 8px 0 0; color: #55535a }
+.baseline { border-left: 1px solid #c8c6c1; padding: 2px 0 2px 18px }
+.legend { margin-top: 5px; font-size: 13px; gap: 7px }
+.legend .sep { color: #888; margin: 0 5px }
+.panel { margin: 0 0 12px; padding: 15px 18px 17px; background: var(--dsw-alias-bg-layer-1); color: var(--dsw-alias-label-primary); border: 1px solid var(--dsw-alias-border-l2); border-radius: 14px }
+.panel-heading { justify-content: space-between; border-bottom: 1px solid var(--dsw-alias-border-l2); padding-bottom: 9px }
+.panel-heading h2 { font-size: 16px; margin: 0; font-weight: 600 }
+.panel-heading .micro, figcaption small { color: var(--dsw-alias-label-secondary) }
+.grid { display: grid; grid-template-columns: repeat(4,minmax(0,1fr)); gap: 14px; padding-top: 13px }
+figure { margin: 0; min-width: 0 }
+figcaption { margin-bottom: 9px }
+.fig-label { font-size: 15px; font-weight: 600; gap: 7px }
+.fig-label b { font: 600 11px/20px ui-monospace, Menlo, monospace; text-align: center; min-width: 22px; color: var(--dsw-alias-label-secondary); border: 1px solid var(--dsw-alias-border-l3); border-radius: 5px }
+figcaption small { font-size: 12px; display: block; margin-top: 3px }
+.specimen.fb-tb { height: auto; overflow: visible; padding: 0 }
+button { cursor: pointer }
+.ghost { background: transparent; border: 0; border-radius: var(--dsw-radius-sm) }
+.ghost:hover { background: var(--dsw-alias-interactive-bg-hover) }
+.outline { border: 1px solid; border-radius: var(--dsw-radius-sm) }
+button:focus-visible { outline: 2px solid var(--dsw-alias-state-business-primary); outline-offset: 1px }
+.verdict { display: flex; align-items: center; gap: 14px; padding: 10px 0 4px }
+.verdict .swatch { display: grid; place-items: center; background: #28262a; color: #fff; border-radius: 11px; width: 42px; height: 42px; flex: none }
+.verdict p { margin: 3px 0 0; color: #49464d }
+@media (max-width: 1130px) { .grid { grid-template-columns: repeat(2,minmax(0,1fr)) } }
+@media (max-width: 620px) { .grid { grid-template-columns: 1fr } .baseline { padding: 0; border: 0 } .panel-heading .micro { display: none } }

@@ -12,7 +12,8 @@ import assert from 'node:assert/strict'
 import { BROWSER, chromeBinary } from 'fishball-test-helpers/browser'
 import { caseTest } from 'fishball-test-helpers/cases'
 import { contains, findAll, textOf } from 'fishball-test-helpers/react-shim'
-import { BOUND, FIXTURE, HOOK, Q, THEME } from './constants.mjs'
+import { STAND_IN } from 'fishball-test-helpers/dsh-primitives'
+import { BOUND, FIXTURE, GLYPH, HOOK, Q, THEME } from './constants.mjs'
 import { board, boardTab, inChromium, quoteSpy, session, task } from './page.mjs'
 
 const show = (v) => JSON.stringify(v)
@@ -521,6 +522,94 @@ export function registerQuoteCases() {
       assert.ok(!tab.lines(Q.role.status).some((l) => l.includes('Task reopened')), 'no success line')
     })
   }
+
+  // ================================================================ R: the Reopen glyph (EP over the rows, ST, BVA)
+  // GLYPH (the user, 2026-11-30, design B): Reopen draws the mirrored Refresh glyph inside an aria-hidden wrapper;
+  // Drop keeps the Archive tray; Cancel keeps Close; the Unarchive tray is gone. Test reading: "mirrored" = the product
+  // of the horizontal scales (transform, scale) from the glyph up to its button is negative, rendered.
+  const glyphsIn = (nodes) => findAll(nodes, (n) => n.tag === HOOK.svg && String(n.props[STAND_IN.primitive] ?? '').startsWith(GLYPH.prefix))
+  const glyphNames = (node) => glyphsIn([node]).map((n) => n.props[STAND_IN.primitive])
+  /** Board-wide: no Unarchive glyph, and every Refresh glyph sits in a reopen button (never in Drop, Approve, Cancel…). */
+  function assertBoardGlyphs(tab) {
+    const all = glyphsIn(tab.tree())
+    const name = (n) => n.props[STAND_IN.primitive]
+    assert.deepEqual(all.filter((n) => name(n) === GLYPH.retired).length, 0, 'no ' + GLYPH.retired + ' on the board')
+    const reopens = tab.action(Q.action.reopen)
+    const stray = all.filter((n) => name(n) === GLYPH.reopen && !reopens.some((b) => contains(b, n)))
+    assert.deepEqual(stray.length, 0, GLYPH.reopen + ' outside a reopen button')
+  }
+  /** Row `n`'s reopen button: one, aria-label and hover tooltip "Reopen task", exactly the Refresh glyph, inside an aria-hidden wrapper. */
+  async function assertReopenGlyph(tab, n) {
+    const [b, more] = reopenOf(tab, n)
+    assert.ok(b && !more && b.tag === HOOK.button, 'one reopen button on ' + n)
+    assert.equal(b.props[HOOK.ariaLabel], Q.copy.reopenLabel, 'accessible name')
+    assert.deepEqual(glyphNames(b), [GLYPH.reopen], 'its glyph')
+    const parents = new Map(tab.walk().map(({ node, parent }) => [node, parent]))
+    let hidden = false
+    for (let at = parents.get(glyphsIn([b])[0]); at && at !== b; at = parents.get(at)) hidden ||= truthy(at.props['aria-hidden'])
+    assert.ok(hidden, 'the glyph sits inside an aria-hidden wrapper within the button')
+    await tab.hover(b)
+    const tips = tab.all().filter((x) => x.props.role === HOOK.tooltipRole).map((x) => norm(textOf(x)))
+    assert.ok(tips.includes(Q.copy.reopenLabel), 'tooltip on hover: ' + show(tips))
+  }
+  /** [label, tasks, whether task 1 sits in Completed] — task 1 is closed and offers Reopen. */
+  const REOPEN_GLYPH_ROWS = [
+    ['done row', [P(1, 'done', 100), P(2, 'todo', 0)], true],
+    ['dropped row', [P(1, 'dropped', 0), P(2, 'in_progress', 10)], true],
+    ['closed parent with an open child', [P(1, 'done', 100), P(2, 'todo', 0, { parent: 1 })], false],
+  ]
+  for (const [label, tasks, grouped] of REOPEN_GLYPH_ROWS) {
+    caseTest('TBRI-EP-01', label, 'the ' + label + '\'s Reopen ("' + Q.copy.reopenLabel + '", name and tooltip) draws only ' + GLYPH.reopen + ', inside an aria-hidden wrapper; no ' + GLYPH.retired + ' anywhere on the board', async (c) => {
+      const tab = await onBoard(c, tasks)
+      if (grouped) await openCompleted(tab)
+      await assertReopenGlyph(tab, 1)
+      assertBoardGlyphs(tab)
+    })
+  }
+  for (const [label, status] of [['open card', 'in_progress'], ['awaiting-review card', 'awaiting_review']]) {
+    caseTest('TBRI-EP-02', label, 'the ' + label + '\'s Drop ("' + Q.copy.dropLabel + '") keeps ' + GLYPH.drop + ' and no ' + GLYPH.reopen + '; no Refresh or Unarchive glyph elsewhere on the card', async (c) => {
+      const tab = await onBoard(c, [P(1, status, 50)])
+      const [b] = dropOf(tab, 1)
+      assert.ok(b && labelled(b, Q.copy.dropLabel), 'the drop button')
+      assert.deepEqual(glyphNames(b), [GLYPH.drop], 'its glyph')
+      assertBoardGlyphs(tab)
+    })
+  }
+  caseTest('TBRI-ST-01', 'reopen → cancel → reopen', 'pressing Reopen turns the slot into Cancel drawing ' + GLYPH.cancel + ' (no Refresh glyph left in the row); Cancel brings back Reopen with ' + GLYPH.reopen, async (c) => {
+    const tab = await onBoard(c, [P(1, 'done', 100)])
+    await openCompleted(tab)
+    await tab.press(reopenOf(tab, 1)[0], 'reopen')
+    const [cancel] = actionIn(rowOf(tab, 1), Q.action.cancel)
+    assert.ok(cancel, 'cancel in the slot')
+    assert.deepEqual(glyphNames(cancel), [GLYPH.cancel], 'cancel glyph')
+    assert.deepEqual(glyphsIn([rowOf(tab, 1)]).filter((n) => n.props[STAND_IN.primitive] === GLYPH.reopen).length, 0, 'no Refresh glyph while open')
+    await tab.press(cancel, 'cancel')
+    assert.deepEqual(glyphNames(reopenOf(tab, 1)[0]), [GLYPH.reopen], 'Reopen is back with its glyph')
+    assertBoardGlyphs(tab)
+  })
+  /** Page-side probe (plain source): the glyph's box in row `task`'s reopen button and the sign of its horizontal scale. */
+  const glyphProbe = (arg) => {
+    const b = document.querySelector('[data-fishball-task="' + arg.task + '"] [data-fishball-action="' + arg.action + '"]')
+    const svg = b?.querySelector(arg.svg)
+    if (!svg) return null
+    let sign = 1
+    for (let el = svg; el && el !== b.parentElement; el = el.parentElement) {
+      const s = getComputedStyle(el)
+      if (s.transform && s.transform !== 'none') sign *= Math.sign(new DOMMatrixReadOnly(s.transform).a)
+      if (s.scale && s.scale !== 'none') sign *= Math.sign(parseFloat(s.scale))
+    }
+    const r = svg.getBoundingClientRect()
+    return { width: r.width, height: r.height, mirrored: sign < 0 }
+  }
+  tr('TBRI-BVA-01', BOUND.tabPx + ' px', 'rendered (light, ' + BOUND.tabPx + ' px): the done row\'s Reopen glyph is ' + GLYPH.px + ' × ' + GLYPH.px + ' px (±' + BOUND.samePx + ') and mirrored horizontally', async (c) => {
+    const tab = await onBoard(c, [P(1, 'done', 100)])
+    await openCompleted(tab)
+    const svg = HOOK.svg + '[' + STAND_IN.primitive + '="' + GLYPH.reopen + '"]'
+    const drawn = await inChromium(tab, { theme: THEME.light, width: BOUND.tabPx }, (page) => page.evaluate(glyphProbe, { task: id(1), action: Q.action.reopen, svg }))
+    assert.ok(drawn, 'the Refresh glyph is drawn in the reopen button')
+    assert.ok(Math.abs(drawn.width - GLYPH.px) <= BOUND.samePx && Math.abs(drawn.height - GLYPH.px) <= BOUND.samePx, 'size: ' + show(drawn))
+    assert.ok(drawn.mirrored, 'mirrored horizontally: ' + show(drawn))
+  })
 
   // ================================================================ A 4: settings keeps its content
   caseTest('TBQ-EP-16', 'settings', 'settings keeps the model picker, Resume (paused) and Enable imported tasks (the board view\'s imported.held > 0, as the host computes it)', async (c) => {
