@@ -25,6 +25,14 @@ none and Reopen never answers SESSIONS_STILL_RUNNING. Consequence for setups: a 
 **RI** = the user's Reopen glyph choice of 2026-11-30 (design "B · Reverse loop", docs/proposals/reopen-icon/): DSH's
 regular Refresh glyph mirrored horizontally at the 16 px icon size replaces the Unarchive tray on Reopen; Drop keeps the
 Archive tray; view/constants.mjs `GLYPH`.
+**NTW** = the user's rule of 2026-12-02 ("todo tasks should not wake Fishball"), with the lead's requirements of the same
+day: a todo task never wakes Fishball, with or without a routine (edges, Fishball stops, routine timers); its view
+wake.state is not-actionable unless held / expired / waiting-for-owner take precedence; only an in_progress task with no
+running / waiting / unknown attached session wakes (unchanged); the owner's Reopen sends exactly one wake (the todo entry
+and the instruction) past the routine's gates, debited like any wake, and none follows for that todo task; retired
+unsent only if the task closes again before delivery; the todo entry text, the guide and taskboard_set_routine's
+description reworded. Rows that used a todo task as "an eligible task" now use an in_progress task with no attachment
+(attach, then detach; system/cases.mjs `inProgressUnattached`).
 EP equivalence partitions, BVA boundary values, DT decision tables, ST state transitions, UC use cases.
 
 ## Unit: rules.js (rules.test.mjs)
@@ -56,12 +64,14 @@ EP equivalence partitions, BVA boundary values, DT decision tables, ST state tra
 
 | Id | Technique | Cases | Rows | Source |
 |---|---|---|---|---|
-| WK-DT-01 | DT | 42 | isEligible per status (6) × session mix (7): only todo/in_progress with no running and no unknown | C §5 |
-| WK-EP-01 | EP | 2 | an imported task with hold | C §5, §8 |
-| WK-EP-02 | EP | 6 | no routine / unlimited / not yet expired | C §5 |
-| WK-BVA-01 | BVA | 4 | at expiresAt and 1 ms after: not eligible | C §6 |
-| WK-EP-03 | EP | 1 | blockedReason routine_expired | API |
-| WK-EP-04 | EP | 3 | wakeEntry: id, title quoted as a JSON string (a hostile title), the exact todo text; the in_progress text with an attachment; with none plus " Attach a session first if continuing." | C §5 |
+| WK-DT-01 | DT | 42 | (updated, NTW) isEligible per status (6) × session mix (7): only in_progress with no running and no unknown (todo never) | C §5; NTW |
+| WK-EP-01 | EP | 1 | (updated, NTW: in_progress only) an imported task with hold | C §5, §8 |
+| WK-EP-02 | EP | 3 | (updated, NTW: in_progress only) no routine / unlimited / not yet expired | C §5 |
+| WK-BVA-01 | BVA | 2 | (updated, NTW: in_progress only) at expiresAt and 1 ms after: not eligible | C §6 |
+| WK-EP-03 | EP | 1 | (updated, NTW: on in_progress) blockedReason routine_expired | API |
+| WK-EP-04 | EP | 3 | wakeEntry: id, title quoted as a JSON string (a hostile title), the exact todo text (updated, NTW: "… to start it; … A todo task does not wake you again. You may also mark it dropped."); the in_progress text with an attachment; with none plus " Attach a session first if continuing." | C §5; NTW |
+| WK-EP-05 | EP, BVA | 12 | NTW: a todo task × routine none / unlimited / expiring × sessions none / idle × now before / at the expiry: never eligible; contrast in_progress in the same cell eligible unless expired | NTW |
+| WK-EP-06 | EP | 1 | NTW: wake.js's exported WAKE_TEXT[todo] is the required text verbatim (and [in_progress] unchanged) | NTW |
 
 ## System: the board (board.test.mjs)
 
@@ -91,16 +101,20 @@ EP equivalence partitions, BVA boundary values, DT decision tables, ST state tra
 
 | Id | Technique | Cases | Rows | Source |
 |---|---|---|---|---|
-| TBW-UC-01 | UC | 2 | edges while idle: notices with one entry per task and the fixed texts (todo; in_progress with no attachment); two tasks at one stop share one notice | C §5 |
-| TBW-ST-01 | ST | 2 | uncapped: a wake at each of two owner turns; notice-run turns wake once per distinct stop, no key twice | C §5; P "No frequency", "Deduplicate a stop" |
-| TBW-ST-02 | ST | 2 | owner Stop latches paused, nothing delivered; the owner's next message clears it; Resume clears it | C §5, §4 |
-| TBW-EP-01 | EP | 2 | (updated, R6 2026-11-30: core has no ui.asks) no ui.asks, and an older core's ui.asks listing an open card: a stop wakes the task once either way | C §5; R6 |
+| TBW-UC-01 | UC | 2 | (updated, NTW) edges while idle: the in_progress task with no attachment woken with one entry and its fixed text, no wake naming the todo task created beside it; two in_progress tasks at one stop share one notice | C §5; NTW |
+| TBW-ST-01 | ST | 2 | (updated, NTW: an in_progress task with no attachment) uncapped: a wake at each of two owner turns; notice-run turns wake once per distinct stop, no key twice | C §5; P "No frequency", "Deduplicate a stop" |
+| TBW-ST-02 | ST | 2 | (updated, NTW: owner stop on an in_progress task) owner Stop latches paused, nothing delivered; the owner's next message clears it; Resume clears it | C §5, §4 |
+| TBW-EP-01 | EP | 2 | (updated, NTW: an in_progress task with no attachment) (updated, R6 2026-11-30: core has no ui.asks) no ui.asks, and an older core's ui.asks listing an open card: a stop wakes the task once either way | C §5; R6 |
 | TBW-EP-02 | EP | 2 | unknown never wakes or switches; running never wakes | C §5 |
 | TBW-EP-03 | EP | 4 | (updated, ST30 A rev.: blocked via attach → blocked by hand) blocked, awaiting_review, done, dropped never wake | C §5 |
 | TBW-EP-05 | EP | 4 | an attached in_progress task at a Fishball stop: running false × runningSubagents 1 and true × 1 → no wake; false × 0 and false × missing → one wake with the in_progress text (attached) | RUN (R4 c and contrast); C §2, §5 |
 | TBW-ST-04 | ST | 1 | (updated, ST31: an attached in_progress task; a todo task holds no binding) a task whose session runs by subagents only is not woken at a stop; runningSubagents 0 → idle → the next stop wakes it | RUN (R4 c); C §5; ST30 A |
 | TBW-EP-04 | EP | 1 | attached turn-finished intercepted (not delivered to Fishball), lastReport, a held notice; an unattached one keeps core's handling | C §5 |
 | TBW-ST-03 | ST | 1 | (updated, ST30 D) a 1 s routine on a todo task expires: it stays todo (wake expired), exactly one expiry notice with "stays todo (routine expired; it no longer wakes you)", no wake afterwards | C §6; ST30 D |
+| TBW-NT-01 | EP, ST | 1 | NTW: a todo task with no routine: no wake at its creation (edge), at 3 later manager stops or after a title edit; wake.state not-actionable in read and board | NTW |
+| TBW-NT-02 | DT | 4 | NTW: a todo task × routine large daily (gates open) / 1 s interval (timer passes) / 1/day / 1 h interval: no wake at the routine set, past the timer or at 3 stops; not-actionable; today.used 0; contrast: an in_progress task with no attachment and the same routine woken ≥ 1 (open gates) or not after the routine is set (gate closed by its creation wake) | NTW; C §6 |
+| TBW-NT-03 | ST | 1 | NTW: todo (not woken at a stop) → attach (in_progress) → detach → the next stop wakes it with the in_progress text only | NTW; C §3.1 rules 3, 7 |
+| TBW-NT-04 | ST | 1 | NTW: a todo task added while paused (owner Stop): no wake at Resume or a later stop | NTW; C §5 |
 
 ## System: auto-update (auto-update.test.mjs)
 
@@ -139,10 +153,10 @@ Source: the lead's message of 2026-11-29 (items 1-8) and the contract parts it c
 | TBR-ST-01 | ST | 1 | expiry while running: in_progress, no notice; stopped: blocked routine_expired, exactly one notice | C §6; item 1 |
 | TBR-ST-02 | ST | 1 | (updated, ST30 D) clear + re-add on a todo task: a higher period; it expires and notifies again (two notices in total), the task still todo, wake expired | C §6; item 2; ST30 D |
 | TBR-ST-03 | ST | 3 | a return, a closed binding, a routine change each wake an eligible uncapped task again at once | C §5; item 3 |
-| TBR-ST-04 | ST | 1 | core refusing: a stop does not debit a second reservation; retries keep one dedupe key | C §2; item 4 |
+| TBR-ST-04 | ST | 1 | (updated, NTW: an in_progress task with no attachment) core refusing: a stop does not debit a second reservation; retries keep one dedupe key | C §2; item 4 |
 | TBR-ST-05 | ST | 1 | (updated, ST31) done (the session stopped, its release refused so it stays managed) → Reopen (todo, no binding) → re-attaching the same session: in_progress, a new binding, one attachment | item 5; P "taskboard_attach"; ST30 A, B; ST31 |
 | ~~TBR-EP-01~~ | | | withdrawn with the routine route (Q A 2); see TBO-EP-21 | |
-| TBR-EP-02 | EP | 3 | set_routine today {date, used, limit} and nextAt; wake.reason daily-limit / min-interval / = state | C §3; item 7; C §6 (usage never refunded) |
+| TBR-EP-02 | EP | 3 | (updated, NTW: the woken tasks are in_progress with no attachment) set_routine today {date, used, limit} and nextAt; wake.reason daily-limit / min-interval / = state | C §3; item 7; C §6 (usage never refunded) |
 
 TBR-EP-03 (the read view's reviews) and TBR-EP-04 (a reject's `to`) were withdrawn with the review queue (NR); see TBS-ST-06 / TBS-ST-08.
 
@@ -193,7 +207,7 @@ while waiting. The fake core lists waiting sessions with state `waiting` (system
 |---|---|---|---|---|
 | RW-DT-01 | DT | 180 | (updated, ST31: closing targets of the row allowed while waiting; allowed under the lock = the row's closing targets) transitionRefusal from (6) × to (6) × mixes with a waiting session (waiting, idle+waiting, running+waiting, unknown+waiting, waiting+waiting): in_progress keeps START_VIA_ATTACH / IN_PROGRESS_VIA_RUNNING_SESSION; on an open task every other change SESSIONS_WAITING_FOR_OWNER with allowed [], a hint, sessions = the waiting ones; on done / dropped no lock (the table: done → dropped, dropped → done allowed, the rest NOT_ALLOWED with allowed = the row); a no-op allowed | W5; ST30 A |
 | RW-DT-02 / -03 | DT | 30 + 30 | (updated, ST31) allowedTargets = the row's closing targets on an open task while one waits (a closed task keeps its row); forcedInProgress false while one waits | W5, W6; ST30 A |
-| RW-EP-01 / -02 | EP | 10 + 2 | todo / in_progress with a waiting session not eligible; contrast idle eligible | W4 |
+| RW-EP-01 / -02 | EP | 10 + 2 | todo / in_progress with a waiting session not eligible; contrast idle: in_progress eligible, (updated, NTW) todo not eligible either | W4; NTW |
 | RW-ST-01 | ST | 1 | (updated, ST31: the locked change is → awaiting_review; → done / dropped allowed while waiting or running) waiting → refused (also over running) → idle → the table again; running → SESSIONS_STILL_RUNNING | W5 |
 | RL-EP-01 | EP | (amended) | BLOCKED_REASON {routineExpired, waitingForOwner}; SESSION_STATE.waiting; TRANSITION_CODE gains waitingForOwner | WAIT |
 | TBW8-DT-01 | DT | 5 | (updated, ST31: from todo = an already-waiting session attached to a todo task; its line may read in_progress → blocked after the attach) (updated, ST30 C) each of the 4 open statuses → blocked waiting_for_owner, session waiting, version up and "<from> → blocked" logged; a summary also running with subagents is still waiting; done / dropped moved to TBT-DT-02 | W1, W9; ST30 C |
@@ -342,11 +356,16 @@ the JSON-quoted instruction and neither the task id nor the todo instruction.
 | TBO-BVA-14 | BVA | 4 | instruction absent, null, "", "   " → 400 invalid-input field instruction, nothing changes, no wake | ST30 B; C §3.1 Reopen |
 | TBO-ST-11 | ST | 1 | todo → dropped (owner) → todo (owner): version +2, both owner lines, one reopen wake | Q E, F |
 | TBO-EP-14 | EP | 1 | (updated, ST31) a done task whose idle session was attached before its close: reopen → todo with no binding | the lead's Q2; ST31 (C §3.1 Reopen) |
-| TBO-DT-12 | DT | 2 | (updated, ST30 A rev.: done via todo → dropped → done) a routine holding ordinary wakes (1/day used, 1 h interval): the reopen still wakes once; today.used +1 | Q F |
+| TBO-DT-12 | DT | 2 | (updated, NTW: the gate is spent while the task is in_progress with no attachment, then Fishball sets done) a routine holding ordinary wakes (1/day used, 1 h interval): the reopen still wakes once; today.used +1 | Q F; NTW |
 | TBO-ST-12 | ST | 3 | paused by the owner's Stop → no wake, Resume → one; (updated, R6 2026-11-30) idle and not paused, with no ui.asks or an older core's open card → one wake at once | Q F (existing delivery rules); R6 |
 | TBO-ST-13 | ST | 1 | one wake per episode: no second wake or notice naming the task | Q F |
 | TBO-EP-21 | EP | 3 | (updated, ST30 A rev.) POST board (a legal todo → dropped) and POST routine (a valid routine) answer non-2xx and change nothing; GET board ?tz unchanged | Q A 2 |
 | TBO-EP-31 | EP | 2 | the manager's system prompt section "fishball-taskboard" names taskboard_read, quote, id, title, drop, reopen; another session has none | Q G |
+| TBO-NT-01 | ST, DT | 3 | NTW: a done task with no routine / an open-gated routine / a 1 s interval routine (set while todo) reopened: exactly one wake (todo entry, instruction) at the reopen, none at 3 later stops or past the timer; todo, wake.state not-actionable | NTW |
+| TBO-NT-02 | ST | 1 | NTW: the reopen wake raises today.used by exactly 1; later stops raise it no more | NTW |
+| TBO-NT-03 | ST | 1 | NTW: reopened while paused, dropped by the owner before Resume: the reopen wake retired unsent; nothing at Resume or a later stop | NTW |
+| TBO-NT-04 | ST | 1 | NTW contrast: reopened while paused and still todo at Resume: one wake with the instruction, none at 3 later stops | NTW |
+| TBO-EP-32 | EP | 2 | NTW: the guide says "The board wakes you for an in_progress task whose attached sessions are all stopped. A todo task never wakes you, with or without a routine" and "you are woken once with the user's instruction", not "for a todo or in_progress task"; taskboard_set_routine's description says "Only an in_progress task wakes you" and "A todo task never wakes you, with or without a routine." (ext.mjs toolDescription) | NTW |
 
 ## The owner's Approve (owner-approve.test.mjs, view/approve-cases.mjs)
 

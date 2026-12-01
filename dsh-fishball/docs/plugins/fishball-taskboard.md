@@ -16,8 +16,9 @@ with the user's decision on `in_progress` of the same day (§3.1). It **replaces
   session is identified by `(targetId, endpointEpoch, sessionId)`: core's local target id and epoch
   and the remote root session id. It may serve several tasks; it is shown under each.
 - **Host-enforced statuses** (§3.1). No model approves or infers a transition.
-- **Per-task wakes** (§5): a task that is `todo` or `in_progress` and has no attached session
-  confirmed running (or waiting for the owner) wakes Fishball. No fleet-wide "all sessions stopped" rule.
+- **Per-task wakes** (§5): a task that is `in_progress` and has no attached session
+  confirmed running (or waiting for the owner) wakes Fishball. A `todo` task never wakes it (the user,
+  2026-12-02), with or without a routine; the owner's Reopen sends its own one-time wake. No fleet-wide "all sessions stopped" rule.
 - **Routines** (§6): per-task frequency, duration, expiry.
 - **Auto-update** (§7): when an attached session returns, one tool-less request, with a model the owner
   picked from Fishball's own DSH, records progress and notes on that session's tasks only. Never a status.
@@ -219,10 +220,10 @@ owner answers in chat and Fishball changes it like any other status.
   for a done or dropped task (also when Fishball closed it while the sessions were being stopped).
 - **Reopen** (a `done` or `dropped` task, `POST …/reopen {taskId, expectedVersion, instruction}`):
   status `todo` with no session attached (a closed task has none, §3.1), an `owner` activity line, and
-  the owner's wake reserved in the same commit: the usual `todo` wake entry, then the owner's
-  instruction JSON-quoted on its own line. It is debited like any wake (today's count, the next
-  interval) but not held by the routine's gates, starts the task's new episode (no second wake before
-  Fishball's next stop) and is retired unsent only if the task is closed again first. `instruction`: required (the user, 2026-11-30: a reopen says why and how to go on), one line, 1 to 500
+  the owner's one-time wake reserved in the same commit: the `todo` wake entry, then the owner's
+  instruction JSON-quoted on its own line. Since a `todo` task never wakes Fishball (§5), this is the
+  only wake the reopened task sends until a session is attached. It is debited like any wake (today's count, the next
+  interval) but not held by the routine's gates, and is retired unsent only if the task is closed again first. `instruction`: required (the user, 2026-11-30: a reopen says why and how to go on), one line, 1 to 500
   code points after trimming; missing, blank, multi-line or longer is `invalid-input` field `instruction`. An open task is refused
   `STATUS_TRANSITION_NOT_ALLOWED`.
 - **Approve** (an `awaiting_review` task, `POST …/approve {taskId, expectedVersion}`): the shared close
@@ -311,12 +312,14 @@ Errors: 400 `invalid-input`/`limit-reached` with `field`; 409 `stale` and the tr
 
 ## 5. Waking Fishball
 
-**Eligible task** = status `todo` or `in_progress`, no import `hold`, routine not expired, no attached
+**Eligible task** = status `in_progress`, no import `hold`, routine not expired, no attached
 session `running` or `waiting`, and no attached session `unknown` (unknown never wakes, and never
 auto-switches). A task blocked because a session waits never wakes Fishball: the question reaches it
 through its normal channel; when the wait ends the task returns to `in_progress` (an edge) and wakes
 by the rules below if nothing runs.
-Zero attachments counts as zero running. `blocked`, `awaiting_review`, `done`, `dropped` never wake.
+Zero attachments counts as zero running. `todo` (the user, 2026-12-02: whatever its routine), `blocked`,
+`awaiting_review`, `done`, `dropped` never wake. The owner's Reopen (§4) is the one exception: one wake
+for that reopen only, carrying the instruction.
 
 **When:** Fishball must be idle (its manager agent not running), not paused by the owner, and with no
 open question card. Triggers:
@@ -328,7 +331,7 @@ open question card. Triggers:
 - **Routine timers** (§6).
 Simultaneous tasks share **one** notice (`manager.notify`, `wake: true`) with one entry per task; each
 entry's fixed text comes from the task's status at issue:
-- `todo`: "Attach a managed session to this task (taskboard_attach) to move it to in_progress. The host makes that change on attach; you cannot set in_progress yourself."
+- `todo` (only in the owner's Reopen wake): "Attach a managed session to this task (taskboard_attach) to start it; the host moves it to in_progress on attach, and you cannot set in_progress yourself. A todo task does not wake you again. You may also mark it dropped."
 - `in_progress`: "No attached session is running. Mark this task blocked, awaiting_review, done or dropped, or prompt its attached session(s) to continue (a running session keeps the task in_progress)." With no attachment: "…Attach a session first if continuing."
 
 Titles, notes and reports are quoted data. **Owner Stop**: a manager `turn/end` aborted by the user
@@ -360,7 +363,7 @@ While an attached session runs or waits, or the task is still `blocked` for a wa
 unknown), the expiry waits: when the wait ends the task returns to `in_progress` (rule 0) and is then
 blocked for the expiry in the same evaluation, so an expired task is never left in progress without
 work. The same holds later in a handled period: a task that is `in_progress` again (a session ran
-on it, or a wait ended) is blocked for the expiry again once its sessions stop, without a second notice. Its schedule closes: no further work wakes (an expired `todo` task included) until the owner
+on it, or a wait ended) is blocked for the expiry again once its sessions stop, without a second notice. Its schedule closes: no further work wakes until the owner
 renews or removes the routine. Fishball gets **one** notice per task and period (not counted as a
 wake). *Provisional (open with the user):* the `todo` case (status kept, one notice, no more wakes).
 `done`/`dropped` tasks expire silently. A routine change raises the task's `version`. Periods only rise: clearing and re-adding a routine starts a

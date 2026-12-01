@@ -184,7 +184,9 @@ export function expireRoutines(doc, stateOf, { now, held = new Set() }) {
     if (handled && task.status !== STATUS.inProgress) continue
     const sessions = sessionsOf(next, taskId, stateOf)
     if (anyIn(sessions, SESSION_STATE.running) || anyIn(sessions, SESSION_STATE.waiting) || blockedForWaiting(task)) continue
-    if (!handled) next = { ...next, wakes: { ...next.wakes, [taskId]: { ...(next.wakes[taskId] ?? {}), expiredPeriod: routine.period } } }
+    // `issued: []` first: a task never woken yet (now every todo task) still gets a whole wake record,
+    // which the view, the scheduler and the owner's Reopen read.
+    if (!handled) next = { ...next, wakes: { ...next.wakes, [taskId]: { issued: [], ...(next.wakes[taskId] ?? {}), expiredPeriod: routine.period } } }
     if (CLOSED_STATUSES.includes(task.status)) continue
     // Only in_progress has an expiry move (the status table, the user 2026-11-30); todo, blocked and
     // awaiting_review keep their status (and a block its reason) and get the notice only. An expired

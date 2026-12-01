@@ -132,6 +132,8 @@ export const ops = ({ ctx, model, world }) => {
         return { value: await definition.execute(args, { callId, rootCallId: callId, name, arguments: args, agent, signal: new AbortController().signal }) }
       } catch (error) { return { threw: world.errorInfo(error) } }
     },
+    /** NTW: a tool's description as registered in the agent's scope (null when not visible). */
+    async toolDescription({ sessionId, name }) { const d = ctx.tools.get(name, await world.agentOf(sessionId)); return d ? String(d.description ?? '') : null },
     async visibleTools({ sessionId, names }) { const agent = await world.agentOf(sessionId); return Object.fromEntries(names.map((n) => [n, ctx.tools.get(n, agent) !== undefined])) },
 
     // ---- the manager session

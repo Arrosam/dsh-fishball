@@ -30,13 +30,14 @@ import { BOUND, FIXTURE, HARNESS, HOOK, PAGE_STREAM, RIGHT_SIDEBAR, TASKBOARD } 
 /**
  * One TaskView (C §3; test data): no session, routine or activity unless given. `parent` is the n of
  * the parent task; `routine` the routine's gates (a full Routine view is filled in); `wake` the host's
- * wake view (default the state "due" for a waking status, else the status itself).
+ * wake view (default the state "due" for a waking status, else the status itself). Updated, NTW (the user,
+ * 2026-12-02): only in_progress wakes; a todo task's default wake view is "not-actionable".
  */
 export function task(n, { title = FIXTURE.title(n), status = 'todo', progress = 0, version = 1, parent = null, sessions = [], routine, wake } = {}) {
-  const waking = status === 'todo' || status === 'in_progress'
+  const idle = status === 'in_progress' ? FIXTURE.wakeDue : status === 'todo' ? FIXTURE.notActionable : status
   return {
     id: FIXTURE.id(n), parentId: parent === null ? null : FIXTURE.id(parent), title, note: '', status, progress, version, createdAt: n, updatedAt: n,
-    sessions, wake: wake ?? (waking ? { state: FIXTURE.wakeDue, reason: FIXTURE.wakeDue } : { state: status, reason: status }), activity: [],
+    sessions, wake: wake ?? { state: idle, reason: idle }, activity: [],
     ...(routine === undefined ? {} : { routine: { maxWakesPerDay: null, minIntervalSeconds: null, durationSeconds: null, startAt: 1, expiresAt: null, period: 1, today: { date: FIXTURE.today, used: 0, limit: routine.maxWakesPerDay ?? null }, ...routine } }),
   }
 }

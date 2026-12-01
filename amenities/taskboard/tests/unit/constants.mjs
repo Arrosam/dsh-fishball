@@ -66,14 +66,20 @@ export const sessionsOf = (states) => states.map((state, i) => ({ bindingId: 'b_
 export const TASK_ID = 't_00000000-0000-4000-8000-000000000001'
 export const taskOf = (status, extra = {}) => ({ id: TASK_ID, parentId: null, title: 'fbtest task', note: '', status, progress: 0, version: 1, createdAt: 0, updatedAt: 0, ...extra })
 
-/** C §5 / API wake.js: the fixed per-entry instructions, verbatim. */
+/**
+ * C §5 / API wake.js: the fixed per-entry instructions, verbatim. NTW (the user, 2026-12-02: "todo tasks should not
+ * wake Fishball"): the todo entry, now carried only by the owner's Reopen wake, reads as below.
+ */
 export const WAKE_TEXT = Object.freeze({
-  todo: 'Attach a managed session to this task (taskboard_attach) to move it to in_progress. The host makes that change on attach; you cannot set in_progress yourself.',
+  todo: 'Attach a managed session to this task (taskboard_attach) to start it; the host moves it to in_progress on attach, and you cannot set in_progress yourself. A todo task does not wake you again. You may also mark it dropped.',
   inProgress: 'No attached session is running. Mark this task blocked, awaiting_review, done or dropped, or prompt its attached session(s) to continue (a running session keeps the task in_progress).',
   noAttachment: ' Attach a session first if continuing.',
 })
-/** C §5: the statuses that may wake; the others never do. */
-export const WAKING = Object.freeze([STATUS.todo, STATUS.inProgress])
+/**
+ * C §5, NTW (the user, 2026-12-02): the only status that may wake; a todo task never wakes, whatever its routine, and
+ * the others never do either.
+ */
+export const WAKING = Object.freeze([STATUS.inProgress])
 
 /** API routine.js: the refusal. */
 export const INVALID = Object.freeze({ code: 'invalid-input' })

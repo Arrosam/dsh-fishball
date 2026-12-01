@@ -19,8 +19,14 @@ export const STATUS = Object.freeze({
   dropped: 'dropped',
 })
 export const STATUSES = Object.freeze(Object.values(STATUS))
-/** What wakes Fishball when no attached session runs (proposal §When a task wakes Fishball). */
+/** The open work statuses the auto-update covers (updater.js); a todo task is actionable but never wakes (WAKING_STATUSES). */
 export const ACTIONABLE_STATUSES = Object.freeze([STATUS.todo, STATUS.inProgress])
+/**
+ * What wakes Fishball when no attached session runs (proposal §When a task wakes Fishball). Only
+ * in_progress (the user, 2026-12-02: "todo tasks should not wake Fishball", whatever their routine);
+ * the owner's Reopen to todo reaches Fishball through its own one-time wake (owner.js reopenCommit).
+ */
+export const WAKING_STATUSES = Object.freeze([STATUS.inProgress])
 /**
  * The manual status table (the user, 2026-11-30): where Fishball may move a task by hand; nothing
  * else is allowed. Any status may become dropped; any but todo may become done; only in_progress and

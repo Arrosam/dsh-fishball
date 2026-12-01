@@ -55,7 +55,7 @@ The shipped guide ([guide.js](../../../amenities/taskboard/src/guide.js) `GUIDE_
 - Break a large goal into tasks and subtasks with taskboard_add. New tasks are todo.
 - Start a task by attaching the managed session that works on it with taskboard_attach (one session serves one piece of work, which may be recorded on more than one linked task). The host moves a todo task to in_progress; you never set in_progress yourself. While an attached session runs, its tasks stay in_progress.
 - When a task's sessions are stopped, decide: mark it done, awaiting_review (it waits for the user, who changes it when they choose), blocked or dropped, or prompt its session(s) to continue. Every status you set applies at once; nothing waits for a confirmation. Record what you learn in its note and progress.
-- The board wakes you for a todo or in_progress task whose attached sessions are all stopped. A routine (taskboard_set_routine) limits how often a task wakes you; without one it wakes you after each of your turns until you act on it.
+- The board wakes you for an in_progress task whose attached sessions are all stopped. A todo task never wakes you, with or without a routine: start it by attaching a session when you plan to work on it. A routine (taskboard_set_routine) limits how often an in_progress task wakes you; without one it wakes you after each of your turns until you act on it.
 - A refused status change says why and which statuses are allowed; follow its hint instead of retrying.
 ```
 

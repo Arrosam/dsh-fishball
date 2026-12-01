@@ -33,7 +33,7 @@ const TEXT = Object.freeze({
   taskId: 'The task id (t_…).',
   detach: 'Detach one session from one task (bindingId from taskboard_read). It never stops, releases or restarts the session, and never changes the task status.',
   bindingId: 'The binding id (b_…) from taskboard_read.',
-  setRoutine: 'Set or clear a task\'s routine: how often it may wake you. maxWakesPerDay (per the owner\'s local day, resetting at local midnight) and/or minIntervalSeconds (since the last wake); both must hold when both are set. durationSeconds, or unlimited: true. When the routine expires an in_progress task becomes blocked (any other status is kept) and you get one notice; an expired task no longer wakes you. clear: true removes it; renew: true restarts the duration. Without a routine, a todo or in_progress task with no running or waiting session wakes you after each of your turns.',
+  setRoutine: 'Set or clear a task\'s routine: how often it may wake you. maxWakesPerDay (per the owner\'s local day, resetting at local midnight) and/or minIntervalSeconds (since the last wake); both must hold when both are set. durationSeconds, or unlimited: true. When the routine expires an in_progress task becomes blocked (any other status is kept) and you get one notice; an expired task no longer wakes you. clear: true removes it; renew: true restarts the duration. Only an in_progress task wakes you: without a routine, an in_progress task with no running or waiting session wakes you after each of your turns. A todo task never wakes you, with or without a routine.',
   clear: 'true: remove the routine.',
   maxWakesPerDay: 'Optional: a whole number ≥ 1.',
   minIntervalSeconds: 'Optional: a whole number of seconds ≥ 1.',

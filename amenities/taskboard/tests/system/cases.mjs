@@ -5,7 +5,7 @@
  */
 import assert from 'node:assert/strict'
 import { caseTest } from 'fishball-test-helpers/cases'
-import { CODE, FIXTURE, SUMMARY, TARGET, WAIT } from './constants.mjs'
+import { CODE, FIXTURE, SUMMARY, TARGET, TOOL, WAIT } from './constants.mjs'
 import { json } from './world.mjs'
 
 /** One system case on the file's shared world; the board is retired afterwards. */
@@ -56,6 +56,16 @@ export async function setWorker(tb, sessionId, { running, runningSubagents, pend
   const listed = (tb.listed.get(target.targetId) ?? []).filter((s) => !(gone && s.sessionId === sessionId)).map((s) => (s.sessionId === sessionId ? summaryOf(s, running, runningSubagents, pendingInteraction) : s))
   tb.listed.set(target.targetId, listed)
   await tb.sessions(target, listed)
+}
+/**
+ * NTW: an in_progress task with no attachment (the only kind that wakes with no session): add, attach an idle session
+ * (attach starts it, C §3.1 rule 3), detach it (status kept, rule 7). Answers its id.
+ */
+export async function inProgressUnattached(tb, label) {
+  const id = await tb.addOne(FIXTURE.title(label))
+  const { bindingId } = await tb.attach(id, await worker(tb), TARGET.a.targetId)
+  await tb.ok(TOOL.detach, { taskId: id, bindingId })
+  return id
 }
 /** The task's active session entry for `sessionId`, or undefined. */
 export const sessionOf = (task, sessionId) => (task?.sessions ?? []).find((s) => s.sessionId === sessionId)

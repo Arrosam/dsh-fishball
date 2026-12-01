@@ -2,7 +2,7 @@
  * The board as Fishball's read tool, the owner's routes and the page-stream topic show it (contract
  * §3 TaskView, §4). Pure: the caller passes the clock, the observed session states and the zone.
  */
-import { ACTIONABLE_STATUSES, BLOCKED_REASON, DELIVERY, SESSION_STATE } from './constants.js'
+import { BLOCKED_REASON, DELIVERY, SESSION_STATE, WAKING_STATUSES } from './constants.js'
 import { unfinishedCount } from './board.js'
 import { allowedTargets, lockView } from './rules.js'
 import { isEligible } from './wake.js'
@@ -30,7 +30,7 @@ function wakeOf(doc, task, sessions, routine, { now, timeZone }) {
   if (task.hold) return at(WAKE_STATE.held)
   if (anyIn(sessions, SESSION_STATE.waiting)) return at(WAKE_STATE.waitingForOwner)
   if (routine && isExpired(routine, now) || task.blockedReason === BLOCKED_REASON.routineExpired) return at(WAKE_STATE.expired)
-  if (!ACTIONABLE_STATUSES.includes(task.status)) return at(WAKE_STATE.notActionable)
+  if (!WAKING_STATUSES.includes(task.status)) return at(WAKE_STATE.notActionable)
   if (anyIn(sessions, SESSION_STATE.running)) return at(WAKE_STATE.running)
   if (anyIn(sessions, SESSION_STATE.unknown)) return at(WAKE_STATE.unknown)
   if (doc.paused) return at(WAKE_STATE.paused)

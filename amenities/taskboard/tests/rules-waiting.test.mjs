@@ -41,8 +41,11 @@ for (const status of [STATUS.todo, STATUS.inProgress]) {
       assert.equal(wake.isEligible({ task: taskOf(status), sessions: sessionsOf(states), now: 0 }), false)
     })
   }
-  caseTest('RW-EP-02', status + ' blockedReason', 'contrast: a ' + status + ' task with only idle sessions is eligible (a stale blockedReason waiting_for_owner on a non-blocked task is no expiry)', () => {
-    assert.equal(wake.isEligible({ task: taskOf(status), sessions: sessionsOf([S.idle]), now: 0 }), true)
+  // Updated, NTW (the user, 2026-12-02: "todo tasks should not wake Fishball"): the idle contrast holds for in_progress
+  // only; a todo task is not eligible with idle sessions either.
+  const eligible = status === STATUS.inProgress
+  caseTest('RW-EP-02', status + ' blockedReason', (eligible ? 'contrast: a ' + status + ' task with only idle sessions is eligible' : '(updated, NTW) a todo task with only idle sessions is not eligible either'), () => {
+    assert.equal(wake.isEligible({ task: taskOf(status), sessions: sessionsOf([S.idle]), now: 0 }), eligible)
   })
 }
 // W5 contrast: once no session waits, the ordinary table applies again (the same oracle as RL-DT-01).

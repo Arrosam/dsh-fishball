@@ -6,7 +6,7 @@
 import assert from 'node:assert/strict'
 import { sleep, until } from 'fishball-test-helpers/wait'
 import { BLOCKED_REASON, FAKE_CORE, FIXTURE, MS_PER_SECOND, ROUTINE, SESSION_STATE, STATUS, TARGET, TOOL, WAIT, WAITING, WAKE_REASON, WAKE_TEXT } from './system/constants.mjs'
-import { row, sessionOf, setWorker, worker } from './system/cases.mjs'
+import { inProgressUnattached, row, sessionOf, setWorker, worker } from './system/cases.mjs'
 import { backToTodo } from './system/owner.mjs'
 import { json, sharedWorld } from './system/world.mjs'
 
@@ -71,9 +71,10 @@ for (const [label, act] of [
     assert.ok((await wakes(tb, id, mark)).length >= 1, 'woken again: ' + json(await tb.notices(mark)))
   })
 }
-row(world, 'TBR-ST-04', 'reservation', 'while core refuses a reserved wake, a manager stop does not debit a second one for that task; the retry keeps its dedupe key', async (tb) => {
+// Updated, NTW (the user, 2026-12-02: a todo task never wakes): the woken task is in_progress with no attachment.
+row(world, 'TBR-ST-04', 'reservation', '(updated, NTW: an in_progress task with no attachment) while core refuses a reserved wake, a manager stop does not debit a second one for that task; the retry keeps its dedupe key', async (tb) => {
   await tb.call('coreRefuse', { value: true })
-  const id = await tb.addOne(FIXTURE.title('reserved'))
+  const id = await inProgressUnattached(tb, 'reserved')
   await tb.quiet()
   await tb.ownerTurn()
   const tried = await wakes(tb, id, 0)
@@ -99,8 +100,8 @@ row(world, 'TBR-ST-05', 're-attach', '(updated, ST31) done (the session stopped,
 })
 // TBR-EP-01 (POST routine's expectedVersion) was withdrawn with the routine route (the lead's requirements of
 // 2026-11-30, A 2); the route now changes nothing: owner.test.mjs TBO-EP-21.
-row(world, 'TBR-EP-02', 'wake reason', 'a woken task under 1/day: set_routine answers today {date, used, limit} and nextAt; the read view\'s wake.reason is daily-limit', async (tb) => {
-  const id = await tb.addOne(FIXTURE.title('daily'))
+row(world, 'TBR-EP-02', 'wake reason', '(updated, NTW: an in_progress task with no attachment) a woken task under 1/day: set_routine answers today {date, used, limit} and nextAt; the read view\'s wake.reason is daily-limit', async (tb) => {
+  const id = await inProgressUnattached(tb, 'daily')
   await tb.quiet()
   const set = await tb.ok(TOOL.routine, { taskId: id, maxWakesPerDay: ROUTINE.oneADay, unlimited: true })
   assert.equal(typeof set.today?.date, 'string', json(set))
@@ -111,8 +112,8 @@ row(world, 'TBR-EP-02', 'wake reason', 'a woken task under 1/day: set_routine an
   assert.equal(t.wake?.reason, WAKE_REASON.dailyLimit, json(t.wake))
   assert.deepEqual(t.routine?.today?.limit, ROUTINE.oneADay)
 })
-row(world, 'TBR-EP-02', 'interval reason', 'a woken task under a 1 h interval: wake.reason min-interval', async (tb) => {
-  const id = await tb.addOne(FIXTURE.title('interval'))
+row(world, 'TBR-EP-02', 'interval reason', '(updated, NTW: an in_progress task with no attachment) a woken task under a 1 h interval: wake.reason min-interval', async (tb) => {
+  const id = await inProgressUnattached(tb, 'interval')
   await tb.quiet()
   await tb.ok(TOOL.routine, { taskId: id, minIntervalSeconds: ROUTINE.hourSeconds, unlimited: true })
   assert.equal((await tb.task(id)).wake?.reason, WAKE_REASON.minInterval)

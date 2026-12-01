@@ -21,7 +21,8 @@ This board is first published in `1.1.0-alpha.1` ([recovered releases](<../../do
   the owner's Reopen takes `done`/`dropped` back to `todo` with a required instruction); closing a task
   (`done`/`dropped`, by anyone) stops, releases and detaches all its sessions first; nobody sets `in_progress` by hand; refusals carry a code, the allowed
   statuses and a hint.
-- **Per-task wakes**: a `todo`/`in_progress` task with no attached session running or waiting wakes Fishball,
+- **Per-task wakes**: an `in_progress` task with no attached session running or waiting wakes Fishball
+  (a `todo` task never does, with or without a routine; the owner's Reopen sends one wake of its own),
   again after each of its ordinary turns, or as its **routine** allows (daily maximum in the owner's
   local day, minimum interval, duration; expiry blocks an `in_progress` task, keeps any other status,
   stops its wakes and sends one notice).

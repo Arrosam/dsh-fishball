@@ -106,11 +106,11 @@ export const OWNER_CLOSE = Object.freeze({ drop: new OwnerClose('drop'), approve
 
 /**
  * The Reopen's one commit: the done or dropped task back to todo (no session is attached), the
- * owner's line in its activity, and the owner's wake reserved at once. The wake is the owner's, not
- * the routine's: it is issued past the routine's gates but debited like any wake (today's count, the
- * next interval), and it starts the task's new episode, so the scheduler adds no second wake before
- * Fishball's next stop. A closed task has no attachments (close.js), so a reopened one starts with
- * no session, and no session can force it at once.
+ * owner's line in its activity, and the owner's one-time wake reserved at once. A todo task never
+ * wakes Fishball on its own (wake.js), so this wake is the only way the owner's instruction reaches
+ * it: issued past the routine's gates but debited like any wake (today's count, the next interval).
+ * A closed task has no attachments (close.js), so a reopened one starts with no session, and no
+ * session can force it at once.
  * Accepted: an older multi-task wake still waiting in the outbox that names this task (kept because
  * another of its tasks is eligible) is still sent; its entry for this task is then stale beside the
  * owner's wake. Rewriting a reserved notice would break its dedupe key's one-text promise.
@@ -132,10 +132,10 @@ export function reopenCommit(doc, { task, instruction, at, noticeId, stateOf, ti
   // `owner`: kept until delivered while the task is open, even if it stops being eligible (the
   // scheduler's flush): the owner's instruction is not lost to an expired routine or a running session.
   const notice = { noticeId, taskIds: [task.id], text, wake: true, owner: true }
-  // The last stop already seen (or held) is this wake's stop, so it does not wake the task a second time.
-  const stopKey = next.heldStop ?? next.stops ?? wake.stopKey
+  // No episode starts here (a todo task is never eligible): attaching a session later moves the task
+  // to in_progress, whose own wakes then follow the scheduler's rules.
   return {
-    ...next, wakes: { ...next.wakes, [task.id]: { ...wake, issued, eligibleSince: at, ...(stopKey ? { stopKey } : {}) } },
+    ...next, wakes: { ...next.wakes, [task.id]: { ...wake, issued } },
     outbox: [...next.outbox, notice],
   }
 }

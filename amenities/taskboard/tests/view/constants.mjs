@@ -96,7 +96,7 @@ export const FIXTURE = Object.freeze({
   timeZone: 'Pacific/Auckland',
   models: Object.freeze([Object.freeze({ provider: 'fbtest-provider', model: 'fbtest-model', providerName: 'Fbtest Provider', name: 'Fbtest Model' })]),
   /** Q rows: a wake state that wakes now, the board's local day, the target of attached sessions. */
-  wakeDue: 'due', today: '2026-11-30', targetId: 't-fbtestviewaaaaaaaa', epoch: 'e-fbtestviewaaaaaaaa',
+  wakeDue: 'due', notActionable: 'not-actionable', today: '2026-11-30', targetId: 't-fbtestviewaaaaaaaa', epoch: 'e-fbtestviewaaaaaaaa',
   sessionTitle: (sessionId) => 'fbtest worker ' + sessionId,
   sessionId: (n) => 'sess' + n + 'abcdef-fbtest-view-' + n,
   otherSession: 'session-fbtest-not-the-manager',

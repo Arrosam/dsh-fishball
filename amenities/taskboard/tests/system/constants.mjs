@@ -86,11 +86,31 @@ export const EXPIRY = Object.freeze({
   changed: (from, to) => from + ' → ' + to + EXPIRED_SUFFIX,
   stays: (status) => 'stays ' + status + EXPIRED_SUFFIX,
 })
-/** C §5: the fixed per-entry instructions, verbatim. */
+/**
+ * C §5: the fixed per-entry instructions, verbatim. NTW (the user, 2026-12-02: "todo tasks should not wake Fishball"):
+ * the todo entry, carried only by the owner's Reopen wake.
+ */
 export const WAKE_TEXT = Object.freeze({
-  todo: 'Attach a managed session to this task (taskboard_attach) to move it to in_progress. The host makes that change on attach; you cannot set in_progress yourself.',
+  todo: 'Attach a managed session to this task (taskboard_attach) to start it; the host moves it to in_progress on attach, and you cannot set in_progress yourself. A todo task does not wake you again. You may also mark it dropped.',
   inProgress: 'No attached session is running. Mark this task blocked, awaiting_review, done or dropped, or prompt its attached session(s) to continue (a running session keeps the task in_progress).',
   noAttachment: ' Attach a session first if continuing.',
+})
+/**
+ * NTW (the user, 2026-12-02: "todo tasks should not wake Fishball"): a todo task never wakes Fishball, whatever its
+ * routine; its view wake.state is not-actionable (held / expired / waiting-for-owner still take precedence); only an
+ * in_progress task with no running / waiting / unknown session wakes (its view due when nothing gates it). The owner's
+ * Reopen sends exactly one wake of its own. Fishball's guide and taskboard_set_routine's description say so (the
+ * lead's texts of the same day, quoted verbatim in part).
+ */
+export const NTW = Object.freeze({
+  wakeState: Object.freeze({ notActionable: 'not-actionable', due: 'due' }),
+  guide: Object.freeze({
+    wakes: 'The board wakes you for an in_progress task whose attached sessions are all stopped. A todo task never wakes you, with or without a routine',
+    reopen: 'you are woken once with the user\'s instruction',
+    /** The old wording, now gone. */
+    oldWakes: 'for a todo or in_progress task',
+  }),
+  setRoutine: Object.freeze({ only: 'Only an in_progress task wakes you', todo: 'A todo task never wakes you, with or without a routine.' }),
 })
 /** C §4 routes and HTTP answers (C §3.1 P: transition refusals and stale are 409). */
 export const ROUTE = Object.freeze({
