@@ -412,7 +412,14 @@ class NativeRuntime {
   async stopOwned(record) {
     const child = this.child
     if (!this.owns(record, this.childIdentity?.pid)) fail('CHILD_UNREACHABLE')
-    if (child.exitCode === null && child.signalCode === null) child.kill(LIFETIME.gracefulSignal)
+    // A closed lifetime pipe (parentExit, every shutdown) has already asked the child for DSH's
+    // graceful appExit (parent-watch.js). DSH treats a SIGTERM that arrives during that exit as an
+    // interrupt and exits at once (dsh profile-boot createProcessShutdown, 0.2.1-rc.5 to 0.2.2-rc.5),
+    // which can cut a credential write between its lock file's creation and its PID record. The
+    // empty .credentials.yaml.lock it leaves is never reclaimed, so every later start of the child
+    // failed on it (2026-12-01). The child is then only waited for; the force signal stays the
+    // escalation, and only a child whose graceful exit overruns it can still leave such a lock.
+    if (!this.parentPipe?.destroyed && child.exitCode === null && child.signalCode === null) child.kill(LIFETIME.gracefulSignal)
     try { await this.waitDead(record) } catch {
       this.forceOwned()
       await this.waitDead(record)

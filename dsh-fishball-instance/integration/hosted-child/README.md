@@ -48,7 +48,7 @@ A full run takes minutes.
 
 These deadlines are the one exception to the "no time limits" rule in
 [writing-tests.md](<../../docs/testing/writing-tests.md>). A hosted child can hang on the DSH SDK's
-credential writer lock (see below), and each restart can spend 30 s on it; without a bound one stuck
+credential writer lock (see below, now fixed), and each restart could spend 30 s on it; without a bound one stuck
 case stalled the whole release run (`support/deadline.mjs`, 9ab17207).
 
 ## Fixtures
@@ -64,20 +64,20 @@ minimal bundles that register nothing.
 - Hosted-entry restart and Reconnect regressions are tracked as BUG-2, BUG-3 and BUG-4
   ([docs/testing/bugs.md](<../../docs/testing/bugs.md>)); their dedicated cases are active.
 
-## Open DSH SDK defect: ownerless credential lock
+## Ownerless credential lock (found and fixed 2026-12-01)
 
-`CP-R8 failed` requires the child to come back ready after the test restores its base service.
-In an isolated baseline on `0.2.1-rc.5`, both restart requests with the service disabled returned
-only after separate ~31 s writer-lock failures. Restoring the service let the next generation boot
-and listen, but it also exited on the same credential writer-lock timeout. The SDK had left a
-zero-byte `.credentials.yaml.lock` (no holder PID); an incomplete lock cannot be reclaimed via
-the normal dead-PID rule. The test now reports a settled `failed` recovery instead of polling
-forever. It does not delete the lock, retry the recovery, or relax the requirement. The process
-that left the empty lock was not identified.
+`CP-R8 failed` and `CP-R8 queued` used to end `failed` / `NATIVE_CHILD_EXITED`, with a zero-byte
+`.credentials.yaml.lock` in the child's home and a writer-lock timeout in `child-stderr.log`.
+Traces of the child (2026-12-01, `0.2.2-rc.3`) showed the cause was in the instance: every child stop
+closed the lifetime pipe first, which starts DSH's graceful `appExit` in the child, and then sent
+SIGTERM. DSH's launcher treats a SIGTERM during a pending shutdown as an interrupt and calls
+`process.exit` at once. When that landed between the credential writer's exclusive create of the
+lock and its PID record, which happens right after a child became ready, the lock was left empty.
+DSH reclaims only a lock whose recorded PID is gone, so every later start waited 30 s and exited.
+`0.2.1-rc.5` to `0.2.2-rc.5` behave the same; the defect was timing-dependent, not SDK-specific.
 
-The bounded rerun passed both restart cases on `0.2.1-rc.5`, but reproduced the same lock
-failure in `CP-R8 queued` on `0.2.2-rc.1`: both restart requests returned, then the child
-settled at `failed` / `NATIVE_CHILD_EXITED` with a zero-byte lock and a writer timeout.
-The case reached its deadline, and only that case’s dependent shared-world rows were skipped.
-The SDK must address how to recover an incomplete lock without taking it from a live writer;
-the fixture deliberately does not make that decision.
+`stopOwned` (`src/native-runtime/index.js`) no longer sends SIGTERM once the pipe is closed; the
+force signal remains the escalation. A child whose graceful exit overruns it can still leave an empty
+lock, and DSH still cannot reclaim one. That needs an SDK change, which the fixture leaves to DSH.
+The fixture still reports a settled `failed` recovery instead of polling forever, and never deletes
+the lock.
