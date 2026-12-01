@@ -45,7 +45,7 @@ eachSdk((sdk) => {
     const start = async () => {
       if (!registry) { registry = await hangingRegistry(); env.npm_config_registry = registry.url }
       const s = await w.start(sdk)
-      if (!tarball) tarball = packInto(FIXTURE.tarball.dir, w.home)
+      if (!tarball) tarball = await packInto(FIXTURE.tarball.dir, w.home)
       return s
     }
     const r = (id, part, title, fn) => row(id, part, title, async () => { await start(); await fn() })
@@ -165,7 +165,7 @@ eachSdk((sdk) => {
     })
     r('CP-R6', 'remove fails', 'pnpm remove fails (child manifest made unresolvable) → remove-failed; bundle list unchanged', async () => {
       await w.readyAgain([])
-      const second = packInto(FIXTURE.second.dir, w.home)
+      const second = await packInto(FIXTURE.second.dir, w.home)
       const before = child().launchDirs()
       const installed = await post(ROUTE.install, { spec: second, requestId: requestId('r6') })
       assert.equal(installed.json?.ok, true, 'precondition install: ' + show(installed.json))

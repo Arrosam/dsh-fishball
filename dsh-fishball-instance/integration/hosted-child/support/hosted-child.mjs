@@ -6,7 +6,7 @@
  * Nothing here imports a product module: the cases observe the instance only through its routes,
  * the files it writes under the home, and the installed SDK's own public readers.
  */
-import { spawnSync } from 'node:child_process'
+import { execFile, spawnSync } from 'node:child_process'
 import { after, describe } from 'node:test'
 import { caseName, caseTest } from '@dsh-instance/test-helpers/cases'
 import fs from 'node:fs'
@@ -60,6 +60,8 @@ export const CHILD = Object.freeze({
   lockfile: 'pnpm-lock.yaml',
   patch: 'cordis.patch.yml',
   credentials: '.credentials.yaml',
+  /** dsh-atomic-write's in-flight copy of a store: `<file>.<random hex>.tmp`, renamed onto the file. */
+  atomicTempSuffix: '.tmp',
   nodeModules: 'node_modules',
   copyDirs: Object.freeze(['vendor', 'node_modules']),
   /** fishball-placement.json in the child profile, mode 0600, {format: 1, placed: [names]}. */
@@ -398,12 +400,19 @@ export function longPost(host, pathname, body, signal) {
   })
 }
 
-/** npm pack (offline) a fixture folder into `dir`; answers the tarball path. */
+/**
+ * npm pack (offline) a fixture folder into `dir`; answers the tarball path. Asynchronous and bound
+ * by the case deadline: under a full release run npm alone took over 30 s, and a spawnSync that long
+ * blocked this process, so its idle keep-alive connections to the host went stale and the next
+ * cases failed with ECONNRESET (release run 2026-12-01T01-16).
+ */
 export function packInto(source, dir) {
-  const pack = spawnSync('npm', ['pack', source, '--offline', '--silent', '--pack-destination', dir], { encoding: 'utf8', timeout: LIMIT.commandMs, killSignal: 'SIGKILL' })
-  if (pack.error) throw pack.error
-  if (pack.status !== 0) throw new Error('npm pack failed: ' + pack.stderr)
-  return path.join(dir, pack.stdout.trim().split('\n').at(-1))
+  return stage('npm pack ' + path.basename(source), () => new Promise((resolve, reject) => {
+    execFile('npm', ['pack', source, '--offline', '--silent', '--pack-destination', dir], { encoding: 'utf8', signal: caseSignal(), killSignal: 'SIGKILL' }, (error, stdout, stderr) => {
+      if (error) reject(error.code === 'ABORT_ERR' ? error : new Error('npm pack failed: ' + (stderr || error.message), { cause: error }))
+      else resolve(path.join(dir, stdout.trim().split('\n').at(-1)))
+    })
+  }))
 }
 
 /** A registry that accepts connections and never answers (a held install). */

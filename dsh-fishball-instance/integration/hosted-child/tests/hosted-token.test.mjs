@@ -221,8 +221,14 @@ eachSdk((sdk) => {
       const value = memo.value
       assert.ok(value, 'precondition: HOST-UC-01 wire read no token value from core\'s saved copy')
       const allowed = [path.join(child.dshHome, CHILD.credentials), path.join(w.home, CHILD.credentials)]
-      const places = { output: w.host.output, overlay: show(child.overlays()), status: show(await w.status()) }
-      const hits = leakHits([value], { places, dirs: [w.home, process.env.TMPDIR].filter(Boolean), allowed })
+      // DSH writes a credential store atomically (dsh-atomic-write: <dir>/<file>.<hex>.tmp, then a
+      // rename onto the file), and the running child rewrites its store at any time. That in-flight
+      // copy is the allowed store itself, not another place, so the sweep counts it as the store
+      // (2026-12-01: a write in flight was reported as a leak); every other file is still swept.
+      const isStoreCopy = (file) => allowed.some((store) => path.dirname(file) === path.dirname(store) && path.basename(file).startsWith(path.basename(store) + '.') && file.endsWith(CHILD.atomicTempSuffix))
+      const swept = [w.home, process.env.TMPDIR].filter(Boolean).flatMap(filesUnder).filter(([file]) => !allowed.includes(file) && !isStoreCopy(file))
+      const places = { output: w.host.output, overlay: show(child.overlays()), status: show(await w.status()), ...Object.fromEntries(swept.map(([file, text]) => ['file ' + file, text])) }
+      const hits = leakHits([value], { places })
       assert.deepEqual(hits, [])
       // Row 4 (argv and environment) is read through the files above: the overlay and the launch
       // records are the child's arguments; /proc-style environment reads are not available on macOS.
@@ -335,8 +341,9 @@ eachSdk((sdk) => {
     row('HOST-UC-06', 'main', 'the child starts only after the host app ready; when the host exits, the child stops', async () => {
       await ready()
       // The host logs READY once it has seen the child's ready answer (right after the status turns ready).
-      const codes = await untilValue(() => { const c = lifecycleCodes(w.home); return c.at(-1) === LOG.ready && c })
-      assert.ok(codes.lastIndexOf(LOG.start) < codes.lastIndexOf(LOG.ready), show(codes))
+      // The child logs its own CHILD_READY without waiting, so that line may follow READY: READY is
+      // looked for after the last START, not as the last line.
+      await untilValue(() => { const c = lifecycleCodes(w.home); return c.lastIndexOf(LOG.ready) > c.lastIndexOf(LOG.start) })
       const pids = w.child.pids()
       assert.ok(pids.length === 1 && alive(pids[0]), 'precondition: one live child ' + show(pids))
       await w.host.stop()
