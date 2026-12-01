@@ -1,0 +1,102 @@
+# Releasing to npm
+
+Releases are published by GitHub Actions ([publish.yml](../.github/workflows/publish.yml)) with
+npm **trusted publishing**: npm trusts that one workflow through GitHub's OIDC identity, so no npm
+login or token is used on your machine or stored in GitHub. Each publish also gets a signed
+provenance statement linking it to this public repository and its commit.
+
+Packages, in publish order: `dsh-connector-shared`, `fishball-shared`, `dsh-agent-connector`,
+`dsh-connector-adapter`, `dsh-connector-watchdog`, `dsh-connector-amenities`, `fishball-core`,
+`fishball-heartbeat`, `fishball-taskboard`, `fishball-consultant`, `fishball-amenities`,
+`dsh-instance`, `dsh-fishball-bundle`.
+
+## One-time setup
+
+### 1. GitHub environment `npm-publish`
+
+On GitHub: **Arrosam/dsh-fishball → Settings → Environments → New environment**, name
+`npm-publish` (exact spelling).
+
+- **Required reviewers**: tick it and add yourself. Every release then waits for your one-click approval.
+- Optional: **Deployment branches and tags → Selected branches and tags**, add the tag rule `v*`
+  (and `staging` if you want manual runs from it).
+- Add no secrets: the workflow needs none.
+
+### 2. A trusted publisher on every package
+
+A package must already exist on npm before it can get a trusted publisher. All 13 do once
+`fishball-consultant` is published (it is, from the 1.1.0-alpha.1 release).
+
+A new trusted publisher must complete a successful publish **within 2 days**, or it expires and must
+be deleted and recreated. So add them shortly before the first release that uses this workflow.
+
+On npmjs.com, for each package: **package page → Settings → Trusted publishing → GitHub Actions**:
+
+| Field | Value |
+| --- | --- |
+| Organization or user | `Arrosam` |
+| Repository | `dsh-fishball` |
+| Workflow filename | `publish.yml` (the filename only) |
+| Environment name | `npm-publish` |
+| Allowed actions | tick **Allow npm publish** (`npm stage publish` is always allowed) |
+
+Every field is case-sensitive and npm does not check it when you save. A saved entry cannot be
+edited; delete it and add a new one.
+
+Instead of 13 forms you can use the npm CLI (npm 11.15.0 or newer, account 2FA on, logged in with
+`npm login`). The first command asks for 2FA; on the npm web page choose to skip 2FA for the next
+5 minutes and the rest go through:
+
+```bash
+for p in dsh-connector-shared fishball-shared dsh-agent-connector dsh-connector-adapter \
+  dsh-connector-watchdog dsh-connector-amenities fishball-core fishball-heartbeat \
+  fishball-taskboard fishball-consultant fishball-amenities dsh-instance dsh-fishball-bundle; do
+  npm trust github "$p" --repo Arrosam/dsh-fishball --file publish.yml --env npm-publish --allow-publish --yes
+  sleep 2
+done
+npm trust list fishball-core   # check one
+```
+
+### 3. Optional, after the first workflow release succeeds: disallow tokens
+
+For each package: **Settings → Publishing access → "Require two-factor authentication and disallow
+tokens" → Update Package Settings**. Trusted publishing keeps working; tokens (and with them any
+leaked token) can no longer publish. Publishing from your terminal then needs your login and 2FA.
+
+## A release
+
+1. Set the release version in every package (as for 1.1.0-alpha.1: all 13 manifests, their exact
+   cross-pins, and `VERSION` in `dsh-fishball/scripts/release/constants.mjs` and
+   `dsh-fishball-instance/scripts/release/constants.mjs`), commit, and get it onto the commit you release.
+2. Tag that commit `v<version>` and push the tag:
+
+   ```bash
+   git tag v1.2.0-alpha.1
+   git push origin v1.2.0-alpha.1
+   ```
+
+3. **Actions → Publish to npm**: the `pack` job packs the 13 tarballs with the repository's packers
+   (each `--check`ed) and refuses to continue unless every tarball's version equals the tag (without
+   the `v`) and names this repository.
+4. The `publish` job waits for you: **Review deployments → npm-publish → Approve and deploy**.
+5. It publishes in the order above under a dist-tag taken from the version: `X.Y.Z` → `latest`,
+   `X.Y.Z-alpha.N` → `alpha`, any other prerelease (`beta`, `rc`, …) → `next`. A package waits,
+   reading the registry directly, until the release packages it depends on are live.
+
+Re-running the workflow (or a manual **Run workflow**, which publishes the root `package.json`
+version) is safe: a version already on npm with the same bytes is skipped; one with different bytes
+stops the run. A pack is not byte-reproducible over time (bundled third-party code is resolved at
+pack time), so finish a partly published release by re-running the **publish** job of the same run
+(**Re-run failed jobs**), which reuses that run's tarballs.
+
+If npm holds a version as *staged* instead of publishing it, the run ends as pending: approve it on
+npmjs.com (**Account → Staged Packages**) or with `npm stage approve`, then re-run the publish job.
+
+`scripts/publish-release.mjs verify --dir <folder> --version <v>` checks a folder of tarballs offline.
+
+## Sources
+
+- npm, [Trusted publishing for npm packages](https://docs.npmjs.com/trusted-publishers)
+- npm, [npm trust](https://docs.npmjs.com/cli/v11/commands/npm-trust)
+- npm, [Generating provenance statements](https://docs.npmjs.com/generating-provenance-statements)
+- GitHub, [Managing environments for deployment](https://docs.github.com/en/actions/how-tos/deploy/configure-and-manage-deployments/manage-environments)

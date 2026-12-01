@@ -1,0 +1,110 @@
+# Publish every Fishball npm package from a version tag with npm trusted publishing (OIDC).
+# No npm token exists anywhere: the publish job's GitHub OIDC identity is exchanged by npm itself.
+# The user's setup and release steps: docs/RELEASING.md.
+#
+# The npmjs.com trusted publisher of each package names this file (publish.yml) and the
+# environment npm-publish; both must match exactly. A workflow_dispatch run is validated against
+# this same file, so it needs no extra configuration.
+name: Publish to npm
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+
+# Nothing by default; each job asks for only what it needs.
+permissions: {}
+
+concurrency:
+  group: npm-publish
+  cancel-in-progress: false
+
+env:
+  # npm 11: trusted publishing needs >= 11.5.1. The packers read npm 11's `npm pack --json`
+  # shape, which npm 12 changed, so npm 12 is not used until they are ported.
+  NPM_VERSION: '11'
+  PNPM_VERSION: '10'
+
+jobs:
+  pack:
+    name: Pack the 13 tarballs
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '24'
+          package-manager-cache: false # never use caching in release builds
+      - name: Install npm ${{ env.NPM_VERSION }} and pnpm ${{ env.PNPM_VERSION }}
+        run: |
+          npm install -g "npm@${NPM_VERSION}" "pnpm@${PNPM_VERSION}"
+          npm --version
+          pnpm --version
+      - name: Release version (the tag without its v, or the root manifest's on a manual run)
+        id: version
+        env:
+          REF_TYPE: ${{ github.ref_type }}
+          REF_NAME: ${{ github.ref_name }}
+        run: |
+          if [ "$REF_TYPE" = tag ]; then version="${REF_NAME#v}"; else version="$(node -p 'require("./package.json").version')"; fi
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "Release version: $version"
+      - name: Pack with the repository's release packers
+        env:
+          OUT: ${{ runner.temp }}/release
+        run: |
+          node dsh-connector/scripts/pack.mjs --out "$OUT/connector"
+          node dsh-fishball/scripts/pack-v3.mjs --out "$OUT/fishball"
+          node dsh-fishball-instance/scripts/pack.mjs --out "$OUT/instance" --fishball-release "$OUT/fishball"
+          node dsh-connector/scripts/pack.mjs --check --out "$OUT/connector"
+          node dsh-fishball/scripts/pack-v3.mjs --check --out "$OUT/fishball"
+          node dsh-fishball-instance/scripts/pack.mjs --check --out "$OUT/instance"
+          mkdir -p "$OUT/bundle"
+          # The root is the dsh-fishball-bundle package; npm reads only its `files`.
+          npm pack --ignore-scripts --userconfig /dev/null --pack-destination "$OUT/bundle"
+          mkdir -p "$OUT/tarballs"
+          cp "$OUT"/connector/*.tgz "$OUT"/fishball/*.tgz "$OUT"/instance/*.tgz "$OUT"/bundle/*.tgz "$OUT/tarballs/"
+      - name: Verify every tarball carries the tag's version and this repository
+        run: node scripts/publish-release.mjs verify --dir "${{ runner.temp }}/release/tarballs" --version "${{ steps.version.outputs.version }}"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: npm-tarballs
+          path: ${{ runner.temp }}/release/tarballs/*.tgz
+          if-no-files-found: error
+          retention-days: 30
+
+  publish:
+    name: Publish to npm
+    needs: pack
+    runs-on: ubuntu-latest
+    # Required reviewers on this environment make each release wait for one approval.
+    environment: npm-publish
+    permissions:
+      contents: read
+      id-token: write # npm trusted publishing (OIDC); also signs the provenance statements
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v6
+        with:
+          # No registry-url: it writes an .npmrc for a token, and this job has none.
+          node-version: '24'
+          package-manager-cache: false
+      - name: Install npm ${{ env.NPM_VERSION }}
+        run: |
+          npm install -g "npm@${NPM_VERSION}"
+          npm --version
+      - uses: actions/download-artifact@v8
+        with:
+          name: npm-tarballs
+          path: ${{ runner.temp }}/tarballs
+      - name: Publish in dependency order
+        run: node scripts/publish-release.mjs publish --dir "${{ runner.temp }}/tarballs" --version "${{ needs.pack.outputs.version }}"
