@@ -43,6 +43,8 @@ export const RUNTIME = Object.freeze({
   // launch no longer blocks every later start (files.js removeInterruptedLaunch, 2026-11-23).
   writerPid: 'writerPid',
   log: 'lifecycle.log',
+  // The share of RUNTIME_LIMITS.maxLogBytes a lifecycle.log trim keeps (files.js lifecycleLog).
+  logKeptShare: 0.5,
   // The only shape a log line's `reason` may have: an error code identifier (files.js lifecycleLog).
   logReason: /^[A-Z][A-Z0-9_]{0,63}$/,
   // A start failure that carried no code of its own (index.js startInternal).

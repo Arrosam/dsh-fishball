@@ -58,11 +58,12 @@ async function ensureParentDirectory(parent, parentInfo) {
   else await tightenPrivateDirectory(parent, parentInfo)
   return parent
 }
+const failUnsafeMetadata = () => fail('UNSAFE_METADATA', 'Invalid private lifecycle metadata.')
 export async function readPrivate(file, limit = RUNTIME_LIMITS.maxMetadataBytes) {
   const handle = await open(file, constants.O_RDONLY | constants.O_NOFOLLOW)
   try {
     const info = await handle.stat()
-    if (!info.isFile() || info.uid !== process.getuid() || (info.mode & RUNTIME.groupOtherMask) || info.size > limit) fail('UNSAFE_METADATA', 'Invalid private lifecycle metadata.')
+    if (!info.isFile() || info.uid !== process.getuid() || (info.mode & RUNTIME.groupOtherMask) || info.size > limit) failUnsafeMetadata()
     return await handle.readFile('utf8')
   } finally { await handle.close() }
 }
@@ -234,11 +235,39 @@ export async function lifecycleLog(paths, code, limit, reason) {
   const allowed = new Set(['START', 'READY', 'REATTACH', 'DETACH', 'STOP', 'RECOVER', 'FAILED', 'CHILD_BOOT', 'CHILD_LISTEN', 'CHILD_READY', 'CHILD_FAILED'])
   if (!allowed.has(code)) return
   const file = path.join(paths.root, RUNTIME.log)
-  let previous = ''
-  if (await exists(file)) previous = await readPrivate(file, limit)
   const kept = typeof reason === 'string' && RUNTIME.logReason.test(reason) ? { reason } : {}
   const line = JSON.stringify({ time: new Date().toISOString(), code, ...kept }) + '\n'
-  const lines = (previous + line).split('\n')
-  while (Buffer.byteLength(lines.join('\n')) > limit && lines.length > 1) lines.shift()
-  await writePrivate(file, lines.join('\n'))
+  // The host and its child both log here, the child's CHILD_READY unawaited. A read-modify-rename
+  // lost whichever line the other process wrote in between (the host's READY, 2026-12-01), so a
+  // line is one O_APPEND write; only a file over the cap is rewritten, keeping its newest lines.
+  // O_RDWR: a final line without its newline (a cut write) is read back so this line never joins it.
+  const handle = await open(file, constants.O_RDWR | constants.O_CREAT | constants.O_APPEND | constants.O_NOFOLLOW, RUNTIME.privateFileMode)
+    .catch((error) => { if (error.code === 'EISDIR') failUnsafeMetadata(); throw error })
+  let size
+  try {
+    const info = await handle.stat()
+    if (!info.isFile() || info.uid !== process.getuid() || (info.mode & RUNTIME.groupOtherMask)) failUnsafeMetadata()
+    const last = Buffer.alloc(1)
+    if (info.size > 0) await handle.read(last, 0, 1, info.size - 1)
+    await handle.write(info.size > 0 && last.toString() !== '\n' ? '\n' + line : line)
+    // Read after the write, so the size includes lines the other process appended meanwhile.
+    size = (await handle.stat()).size
+  } finally { await handle.close() }
+  if (size <= limit) return
+  // A trim is still a read-modify-rename, so it keeps only part of a cap (RUNTIME.logKeptShare):
+  // the following appends then stay plain appends instead of trimming on every line once the file
+  // is full. Only the file's tail is read, so a file of any size is brought back under the cap.
+  const keep = Math.floor(limit * RUNTIME.logKeptShare)
+  const reader = await open(file, constants.O_RDONLY | constants.O_NOFOLLOW)
+  let tail
+  try {
+    const info = await reader.stat()
+    // One byte before the kept part as well: it tells whether the kept part starts a line.
+    const start = Math.max(0, info.size - keep - 1)
+    tail = Buffer.alloc(info.size - start)
+    await reader.read(tail, 0, tail.length, start)
+    // Keep whole lines only: drop everything up to the first newline unless the tail starts the file.
+    if (start > 0) tail = tail.subarray(tail.indexOf('\n') + 1)
+  } finally { await reader.close() }
+  await writePrivate(file, tail)
 }
