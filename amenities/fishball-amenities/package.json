@@ -35,7 +35,7 @@
   ],
   "engines": {
     "node": ">=22.14",
-    "dsh": ">=0.2.2-rc.3"
+    "dsh": ">=0.2.2-rc.3 <0.2.3-0"
   },
   "//dependencies": "The amenities, each its own package and DSH bundle (independently installable). DSH makes only a profile's direct dependencies bundles, so this umbrella inserts its members' rows in its own patch (as DSH's dsh-cua-bundle does); they resolve through these dependencies. fishball-shared is the members' bundled library, carried beside them so the bundled members resolve it.",
   "dependencies": {

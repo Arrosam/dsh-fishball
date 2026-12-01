@@ -6,7 +6,7 @@ DSH into Fishball: one long-lived manager session that reaches each DSH it manag
 the connector's public MCP surface is its own (`contracts/constants.js`, `MCP` and `LINK`), checked
 against the connector's published contract by its contract tests.
 
-Version `1.0.0-alpha.1`. Requires DSH `>=0.2.2-rc.3`. In hosted mode `dsh-instance` (the
+Version `1.0.0-alpha.1`. Requires DSH `>=0.2.2-rc.3 <0.2.3-0`. In hosted mode `dsh-instance` (the
 [hosted instance component](../../../dsh-fishball-instance/README.md)) places it in Fishball's child, last, so its guard patch reaches every
 row; in a standalone DSH you install it yourself, last (see the [Fishball installation guide](<../../README.md>)).
 [fishball-ui](<ui/README.md>) is its own package in `./ui/`, shipped inside this package's tarball.

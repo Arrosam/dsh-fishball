@@ -31,7 +31,7 @@
   ],
   "engines": {
     "node": ">=22.14",
-    "dsh": ">=0.2.2-rc.3"
+    "dsh": ">=0.2.2-rc.3 <0.2.3-0"
   },
   "//dependencies": "fishball-shared carries instance-follower, the one binding to fishballInstance that every Fishball amenity uses (it was board/src/instance.js inside fishball-amenities before the split). It is bundled, as fishball-core bundles it, so the tarball installs with no registry fetch for it.",
   "dependencies": {

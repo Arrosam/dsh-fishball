@@ -104,11 +104,12 @@ eachSdk((sdk) => {
     assert.notEqual(m.private, true)
     for (const [name, range] of Object.entries(m.peerDependencies ?? {})) if (name.startsWith(SDK.scope)) assert.equal(range, '*', name)
   }, { skip })
-  caseTest(sdk, 'REL-DT-01', 'plugin ' + INSTANCE.name, `engines.dsh admits DSH ${SDK.versions.join(' and ')} and refuses 0.2.2-rc.2 (BVA)`, () => {
+  caseTest(sdk, 'REL-DT-01', 'plugin ' + INSTANCE.name, `engines.dsh admits DSH ${SDK.versions.join(' and ')} and 0.2.2-rc.5; refuses 0.2.2-rc.2 and every 0.2.3 build (BVA)`, () => {
     const range = manifest().engines?.dsh
     const semver = semverOf(sdk)
     for (const v of SDK.versions) assert.ok(semver.satisfies(v, range, { includePrerelease: true }), v + ' outside ' + range)
-    assert.equal(semver.satisfies('0.2.2-rc.2', range, { includePrerelease: true }), false)
+    assert.ok(semver.satisfies('0.2.2-rc.5', range, { includePrerelease: true }), '0.2.2-rc.5 outside ' + range)
+    for (const v of ['0.2.2-rc.2', '0.2.3-alpha.1', '0.2.3-alpha.3', '0.2.3']) assert.equal(semver.satisfies(v, range, { includePrerelease: true }), false, v + ' inside ' + range)
   }, { skip })
 
   // ---------------------------------------------------------------- REL-EP-05..08: contents

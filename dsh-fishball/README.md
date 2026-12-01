@@ -67,7 +67,7 @@ plugin. See [docs/package-layout.md](<docs/package-layout.md>).
 
 ## Supported DSH versions
 
-- DSH **0.2.2-rc.3** or later, either the DSH Web build or the one bundled with DSH-X.
+- DSH **0.2.2-rc.3** up to the end of the 0.2.2 line (`>=0.2.2-rc.3 <0.2.3-0`), either the DSH Web build or the one bundled with DSH-X.
   Before a release the tests also run on the DSH this machine's launcher runs (`npm run test:release -- --component=dsh-fishball`
   from the monorepo root; the list is `SUPPORTED` in `packages/test-helpers/dsh.mjs`).
 - Node: whichever one runs your DSH. The instance starts its child with DSH's own executable and

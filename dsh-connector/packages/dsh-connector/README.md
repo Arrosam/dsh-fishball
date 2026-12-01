@@ -14,7 +14,7 @@ shows one entry, named after the agent, for each connected agent whose window th
 
 ## Requirements
 
-- DSH **0.2.2-rc.3** or later.
+- DSH **0.2.2-rc.3** up to the end of the 0.2.2 line (`engines.dsh >=0.2.2-rc.3 <0.2.3-0`).
 - Node 22.14 or later. DSH itself needs Node 24.9 or later.
 - **DSH's web app** (`@deepseek-ai/dsh-web-app`) in the same profile. The connector serves its
   routes on DSH's web server and uses the web app's session services. Without the web app, the

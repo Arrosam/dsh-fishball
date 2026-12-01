@@ -108,7 +108,7 @@ export const JUNK = Object.freeze({
 
 /** The manifest fields REL-PACK sets in every package (REL-PACK item 1; the user's 2026-11-17 list). */
 export const MANIFEST = Object.freeze({
-  engines: Object.freeze({ node: '>=22.14', dsh: '>=0.2.2-rc.3' }),
+  engines: Object.freeze({ node: '>=22.14', dsh: '>=0.2.2-rc.3 <0.2.3-0' }),
   repository: Object.freeze({ type: 'git', url: 'git+https://github.com/Arrosam/dsh-fishball.git' }),
   license: 'MIT',
   bundled: 'bundleDependencies',

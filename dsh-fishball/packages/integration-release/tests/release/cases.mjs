@@ -216,12 +216,13 @@ function registerManifests() {
       })
       continue
     }
-    relCase(CASE.engines, 'plugin ' + name, `${name} engines.dsh is ${MANIFEST.enginesDsh}: the current DSH satisfies it, ${MANIFEST.dshBelowBound} does not (BVA)`, async () => {
+    relCase(CASE.engines, 'plugin ' + name, `${name} engines.dsh is ${MANIFEST.enginesDsh}: the current DSH and ${MANIFEST.dshInside.join(', ')} satisfy it; ${[MANIFEST.dshBelowBound, ...MANIFEST.dshAboveCap].join(', ')} do not (BVA)`, async () => {
       const range = tarball(name).manifest?.engines?.[MANIFEST.dshEngine]
       assert.equal(range, MANIFEST.enginesDsh)
       const semver = dshModule(MANIFEST.semver)
       assert.ok(semver.satisfies(DSH_VERSION, range, MANIFEST.dshSemverOptions), `${DSH_VERSION} does not satisfy ${range}`)
-      assert.equal(semver.satisfies(MANIFEST.dshBelowBound, range, MANIFEST.dshSemverOptions), false)
+      for (const v of MANIFEST.dshInside) assert.ok(semver.satisfies(v, range, MANIFEST.dshSemverOptions), `${v} does not satisfy ${range}`)
+      for (const v of [MANIFEST.dshBelowBound, ...MANIFEST.dshAboveCap]) assert.equal(semver.satisfies(v, range, MANIFEST.dshSemverOptions), false, `${v} satisfies ${range}`)
     })
   }
 }

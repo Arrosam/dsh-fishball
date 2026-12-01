@@ -52,7 +52,7 @@ export const JUNK = Object.freeze({
 })
 
 export const MANIFEST = Object.freeze({
-  engines: Object.freeze({ node: '>=22.14', dsh: '>=0.2.2-rc.3' }),
+  engines: Object.freeze({ node: '>=22.14', dsh: '>=0.2.2-rc.3 <0.2.3-0' }),
   repository: Object.freeze({ type: 'git', url: 'git+https://github.com/Arrosam/dsh-fishball.git', directory: 'dsh-fishball-instance/packages/dsh-instance' }),
   license: 'MIT',
   bundled: 'bundleDependencies',

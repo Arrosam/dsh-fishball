@@ -46,7 +46,7 @@ const RUNNER = Object.freeze({
   marker: 'ran.txt',
 });
 const DSH = Object.freeze({
-  // Supported DSH (>=0.2.2-rc.3; the user, 2026-12-01) and the newer release checked with it.
+  // Supported DSH (>=0.2.2-rc.3 <0.2.3-0; the user, 2026-12-01) and the newer release checked with it.
   versions: Object.freeze(['0.2.2-rc.3', '0.2.2-rc.5']),
   // The repository runner replaces HOME, so the installed DSH is found from the account's real home.
   versionsDir: 'Library/Application Support/DSH/data/versions',
