@@ -812,10 +812,14 @@ export function registerAdapterCases(sdk) {
     const planted = new Set([...w.c.planted, bearer])
     const childConfig = { ...w.n.child(M).config, headers: undefined }
     // DSH's credential store writes atomically (dsh-atomic-write: <file>.<hex>.tmp, then rename onto
-    // the file). A sweep during a write in flight reads that temp copy of the allowed store as a leak,
-    // so the sweep starts once no temp copy of the store is left; any other file is still swept.
+    // the file). The refresh above is counted when its request arrives, so the new grant may still be
+    // on its way to disk: a sweep then reads the temp copy of the allowed store as a leak, or row 6
+    // reads the old file. The sweep starts once no temp copy is left and the file holds the stored
+    // grant; any other file is still swept.
     const storeTemp = (name) => name.startsWith(path.basename(w.n.host.credentialsFile) + '.') && name.endsWith(DSH.atomicTempSuffix)
-    assert.ok(await eventually(() => !fs.readdirSync(path.dirname(w.n.host.credentialsFile)).some(storeTemp)), 'the credential store write did not settle')
+    const settled = async () => !fs.readdirSync(path.dirname(w.n.host.credentialsFile)).some(storeTemp)
+      && fs.readFileSync(w.n.host.credentialsFile, 'utf8').includes(await storedToken(w.n))
+    assert.ok(await eventually(settled), 'the credential store write did not settle')
     const hits = leakHits(planted, {
       places: {
         'row 1 config': JSON.stringify(w.n.fiber.config) + JSON.stringify(childConfig),
