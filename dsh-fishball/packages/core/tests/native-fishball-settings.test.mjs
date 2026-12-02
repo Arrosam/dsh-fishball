@@ -7,12 +7,13 @@ import { CATALOG, CORE, DSH, FIELDS, FIXTURE, MARK } from './settings/constants.
 import { coreWorld, loadCorePage } from './settings/page.mjs'
 
 const SECTION = 'settings.section'
+const CORE_EDITOR = 'fishball.settings.editor'
 const LABEL = 'Fishball'
 const MANAGER_SERVICE = 'remote.pluginManager'
 const BUNDLE_INVENTORY = [{ name: CORE.bundle, installed: true, availability: 'available' }]
 const DETAILS = 'Plugin details'
 const HOST = Object.freeze({
-  slot: 'fishball.settings.core-preferences',
+  slots: Object.freeze({ settings: 'fishball.settings.core-preferences', configure: 'fishball.plugins.core-preferences' }),
   id: 'fishball-taskboard',
   label: 'Task board host address',
   copy: /task\s*board host (?:address|url)/i,
@@ -50,6 +51,20 @@ async function openSettings(t, { navigation = true, taskboard = false } = {}) {
       return key === 'pluginManager' ? undefined : Reflect.get(target, key, receiver)
     },
   })
+  // rc.3 reserves child slot names at registration, across all parents, not at render time.
+  const { slots } = world.services
+  const childNames = new Set()
+  const register = slots.register.bind(slots)
+  slots.register = (options, Component) => {
+    const names = Object.keys(options.children ?? {})
+    for (const name of names) assert.ok(!childNames.has(name), 'duplicate child slot declaration: ' + name)
+    const dispose = register(options, Component)
+    for (const name of names) childNames.add(name)
+    return () => {
+      for (const name of names) childNames.delete(name)
+      dispose()
+    }
+  }
   // Supply the renderer's public child outlet at the existing scripted-page boundary.
   const renderEntry = world.renderEntry
   world.renderEntry = (entry, props) => {
@@ -57,7 +72,7 @@ async function openSettings(t, { navigation = true, taskboard = false } = {}) {
     if (!children) return renderEntry(entry, props)
     return renderEntry(entry, {
       renderSlot(name, owner, { only, entryKey, fallback = null } = {}) {
-        assert.ok(Object.hasOwn(children, name), 'native renderer requires a declared child slot')
+        assert.ok(Object.hasOwn(children, name), 'renderer requires a declared child slot')
         const entries = world.entries(name)
           .filter(({ options }) => (only === undefined || options.id === only) && (entryKey === undefined || options.key === entryKey))
           .sort((a, b) => (a.options.order ?? 0) - (b.options.order ?? 0))
@@ -68,10 +83,11 @@ async function openSettings(t, { navigation = true, taskboard = false } = {}) {
   }
   if (taskboard) {
     // Core tests consume only the slot contract. Taskboard's real contribution is tested in its package.
-    const { slots } = world.services
-    const dispose = slots.register({ name: HOST.slot, id: HOST.id }, () =>
-      world.React.createElement('input', { type: 'url', 'aria-label': HOST.label }))
-    t.after(dispose)
+    for (const name of Object.values(HOST.slots)) {
+      const dispose = slots.register({ name, id: HOST.id }, () =>
+        world.React.createElement('input', { type: 'url', 'aria-label': HOST.label }))
+      t.after(dispose)
+    }
   }
   const page = await loadCorePage(t, world)
   assert.deepEqual(world.errors, [])
@@ -123,11 +139,14 @@ test('Settings → Fishball opens the existing core controls, not a fallback pag
 test('both settings surfaces place the optional Task Board outlet immediately after Sidebar logo', async (t) => {
   const { page, tree } = await openSettings(t, { taskboard: true })
   await page.open()
-  const outlets = [...page.entries(), ...page.world.entries('fishball.settings.editor')]
-  assert.equal(outlets.length, 2)
-  for (const { options } of outlets) assert.deepEqual({ ...options.children?.[HOST.slot] }, HOST.outlet)
-
-  for (const [surface, nodes] of [[SECTION, tree()], [DSH_PAGE.slot.bundleConfig, page.tree()]]) {
+  for (const [surface, entries, slot, nodes] of [
+    [SECTION, page.world.entries(CORE_EDITOR), HOST.slots.settings, tree()],
+    [DSH_PAGE.slot.bundleConfig, page.entries(), HOST.slots.configure, page.tree()],
+  ]) {
+    assert.equal(entries.length, 1, surface + ': one core editor')
+    const { children } = entries[0].options
+    assert.deepEqual(Object.keys(children ?? {}), [slot], surface + ': declares its own outlet')
+    assert.deepEqual({ ...children[slot] }, HOST.outlet)
     const [logo, ...extraLogos] = page.byAttr('aria-label', HOST.brandLabel, nodes)
     const [host, ...extraHosts] = page.byAttr('aria-label', HOST.label, nodes)
     assert.ok(logo && host && !extraLogos.length && !extraHosts.length, surface + ': exactly one logo control and host field')

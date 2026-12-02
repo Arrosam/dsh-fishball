@@ -7,12 +7,12 @@ import { TASKBOARD } from './view/constants.mjs'
 import { taskboardWorld } from './view/world.mjs'
 
 const HOST = Object.freeze({
-  slot: 'fishball.settings.core-preferences',
+  settings: 'fishball.settings.core-preferences',
+  configure: 'fishball.plugins.core-preferences',
   label: 'Task board host address',
   automatic: 'https://automatic.example.test',
   typed: 'https://BOARD.example.test/team',
   canonical: 'https://board.example.test/team',
-  surfaces: Object.freeze(['native-settings', 'plugins-configure']),
 })
 
 function fieldIn(page, surface) {
@@ -39,13 +39,16 @@ test('Task Board host edits round-trip through the owner API and refresh both se
   const page = await loadPage(t, world)
   assert.deepEqual(world.errors.map(String), [])
   assert.deepEqual(world.failedFibers, [])
-  const entries = world.entries(HOST.slot)
-  assert.deepEqual(entries.map(({ options }) => options.id), [TASKBOARD.moduleId])
-  // Core's real hosts are tested separately against this same slot contract.
-  for (const surface of HOST.surfaces) await page.mount(surface, () => world.renderEntry(entries[0]))
+  const surfaces = [HOST.settings, HOST.configure]
+  // Core's real hosts are tested separately against these two distinct slot contracts.
+  for (const surface of surfaces) {
+    const entries = world.entries(surface)
+    assert.deepEqual(entries.map(({ options }) => options.id), [TASKBOARD.moduleId], surface)
+    await page.mount(surface, () => world.renderEntry(entries[0]))
+  }
   assert.ok(world.fetches.some(({ method, path }) => method === SCRIPTED.get && path === ROUTE.board), 'mount reads the owner board')
   const assertBoth = (value, effective) => {
-    for (const surface of HOST.surfaces) {
+    for (const surface of surfaces) {
       const { input, save } = fieldIn(page, surface)
       assert.equal(input.props.value, value, surface)
       assert.equal(save.props.disabled, true, surface + ': no unsaved edit')
@@ -55,8 +58,8 @@ test('Task Board host edits round-trip through the owner API and refresh both se
 
   assertBoth('', HOST.automatic)
   for (const [surface, draft, payload, value, effective] of [
-    [HOST.surfaces[0], HOST.typed, HOST.typed, HOST.canonical, HOST.canonical],
-    [HOST.surfaces[1], '', null, '', HOST.automatic],
+    [HOST.settings, HOST.typed, HOST.typed, HOST.canonical, HOST.canonical],
+    [HOST.configure, '', null, '', HOST.automatic],
   ]) {
     const before = world.fetches.length
     await page.edit(fieldIn(page, surface).input, draft)
