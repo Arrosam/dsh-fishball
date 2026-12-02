@@ -106,7 +106,12 @@ export async function openInstancePage(t, { sdk, lang = 'en', respond, mainBundl
   const table = moduleTable({ page, platform, graph, loadChunk: (_owner, file) => { const load = Promise.resolve().then(() => run(file)); loads.add(load); load.finally(() => loads.delete(load)).catch(() => {}); return load } })
   const services = pageServices(shim, lang)
   const form = configForm({ enabled: true })
+  const directory = {
+    status: 'ready', view: { namespaces: served ? [{ ns: PAGE_UI.id }] : [], writable: true, hasDocument: true }, error: null,
+  }
+  const settingsMirror = { getSnapshot: () => directory, subscribe: () => () => {}, ensure: async () => {} }
   const configForms = {
+    describe: () => settingsMirror,
     get: () => form,
     whileServed(namespaces, register) {
       if (!served) return () => {}

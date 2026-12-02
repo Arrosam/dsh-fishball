@@ -7,7 +7,7 @@
  * | Case | Technique | Input | Expected |
  * |---|---|---|---|
  * | HOST-EP-01 row 4 shipped | EP | the manifest | dsh.client web, ./client → client.js, client.js and its chunks exist and ship in files |
- * | HOST-EP-01 row 4 slots | EP | the page applied | registers the settings page at plugins.bundle.config keyed dsh-instance, and otherwise only the Fishball feature's slots the README lists (tab, Add menu, detail action, shell overlay) |
+ * | HOST-EP-01 row 4 slots | EP | the page applied | registers Plugins Configure, the native Fishball section and Instance editor, and only the existing Fishball Plugins extension slots (tab, Add menu, detail action, shell overlay) |
  * | HOST-EP-01 row 4 not served | EP | the Host serves no dsh-instance namespace | no settings entry |
  * | HOST-EP-01 row 4 summary | EP over the view | view summary | the one-liner, no form |
  * | HOST-EP-01 row 4 no token | EP | every action pressed | no password field; no request or text names a token or the credential reference |
@@ -55,18 +55,20 @@ eachSdk((sdk) => {
     }
   })
 
-  caseTest(sdk, 'HOST-EP-01', '4 slots', 'the settings page registers at plugins.bundle.config keyed dsh-instance; the only other slots are the Fishball feature\'s (tab, Add menu, detail action, overlay)', async (t) => {
+  caseTest(sdk, 'HOST-EP-01', '4 slots', 'registers the legacy settings page, native Fishball section and Instance editor without adding unrelated slots', async (t) => {
     const page = await openInstancePage(t, { sdk, respond: scriptedInstance().respond })
     assert.deepEqual(page.errors, [])
-    assert.deepEqual(page.slotNames(), [SLOT.addActions, SLOT.detailActions, SLOT.bundleConfig, SLOT.tab, SLOT.overlay].sort())
+    assert.deepEqual(page.slotNames(), [SLOT.addActions, SLOT.detailActions, SLOT.bundleConfig, SLOT.tab, SLOT.overlay, SLOT.settingsSection, SLOT.fishballEditor].sort())
     assert.deepEqual(page.entriesOf(SLOT.bundleConfig).map((e) => e.options.key), [PAGE_UI.id])
+    assert.deepEqual(page.entriesOf(SLOT.settingsSection).map((e) => e.options.id), [PAGE_UI.settingsSectionId])
+    assert.deepEqual(page.entriesOf(SLOT.fishballEditor).map((e) => e.options.id), [PAGE_UI.id])
     assert.deepEqual(page.entriesOf(SLOT.rowConfig), [], 'a row configuration page')
     for (const name of [SLOT.tab, SLOT.addActions, SLOT.detailActions, SLOT.overlay]) assert.equal(page.entriesOf(name).length, 1, name)
   })
 
   caseTest(sdk, 'HOST-EP-01', '4 not served', 'while the Host serves no dsh-instance namespace the page registers no settings entry', async (t) => {
     const page = await openInstancePage(t, { sdk, respond: scriptedInstance().respond, served: false })
-    assert.deepEqual(page.entriesOf(SLOT.bundleConfig), [])
+    for (const name of [SLOT.bundleConfig, SLOT.settingsSection, SLOT.fishballEditor]) assert.deepEqual(page.entriesOf(name), [], name)
   })
 
   caseTest(sdk, 'HOST-EP-01', '4 summary', "view summary renders the page's one-line summary, not the form", async (t) => {
