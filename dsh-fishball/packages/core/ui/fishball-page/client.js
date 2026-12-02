@@ -241,7 +241,7 @@ window.__ModuleLoader__.load({
     const HISTORY_PREVIEW = REPLY_FOLD.preview
     const FOLD_RELEVANT = `[${REPLY_FOLD.flowKind}],${REPLY_FOLD.control},${REPLY_FOLD.railMark},${HISTORY_PREVIEW},${REPLY_FOLD.tailActions}`
     /** The attributes whose change can change the fold: the control's state, a seat's turn and part, and `hidden`. */
-    const FOLD_WATCHED = Object.freeze([REPLY_FOLD.open, REPLY_FOLD.disabled, REPLY_FOLD.expandable, REPLY_FOLD.turnOf, REPLY_FOLD.groupPart, REPLY_FOLD.hidden, REPLY_FOLD.railDescription, PAGE.ready, MESSAGE.final])
+    const FOLD_WATCHED = Object.freeze([REPLY_FOLD.open, REPLY_FOLD.disabled, REPLY_FOLD.expandable, REPLY_FOLD.turnOf, REPLY_FOLD.groupPart, REPLY_FOLD.hidden, REPLY_FOLD.nodeKey, REPLY_FOLD.railDescription, PAGE.ready, MESSAGE.final])
     /**
      * The reply's avatar follows the sidebar logo's theme (core's `brandStyle`, LOGO-BUTTON; the user,
      * 2026-11-21): the Fishball theme draws Fishball's fish, V1's FISH_MARK (tag v0.1.0
@@ -805,13 +805,42 @@ window.__ModuleLoader__.load({
 
     /**
      * Apply the per-Turn reply fold (REPLY_FOLD). Synchronous in the observer, before the next paint, so
-     * a new reply never flashes. The observer watches the body, not the conversation element, because
+     * a new reply never flashes. The observer watches the document, not the conversation element, because
      * DSH replaces that element when the main view changes; only changes to seats and Turn controls
      * (FOLD_RELEVANT, FOLD_WATCHED) run it. Its own writes are a no-op the second time: a seat that
      * is already folded with the plain value is not written again, so marking cannot loop.
      */
-    function mountReplyFold(cutover) {
+    function mountReplyFold(ctx, cutover) {
       const marked = new Set()
+      const anchorAliases = new Map()
+      function reconcileAnchors(scope, mode, next) {
+        const aliases = new Map()
+        const finals = scope?.querySelectorAll(`[${MESSAGE.final}]`)
+        if (finals?.length && mode !== null && ctx.sessions.binding?.(mode.sessionId)) {
+          const chat = ctx.uiConversation.binding?.(mode.sessionId)?.target?.(MESSAGE.target)?.getSnapshot()
+          const anchors = new Map(chat?.navigation?.items().map(({ turn, anchorKey }) => [String(turn), anchorKey]))
+          const hidden = new Set([...next].map(node => node.getAttribute(REPLY_FOLD.nodeKey)))
+          for (const final of finals) {
+            const seat = final.closest(MESSAGE_ROW)
+            const key = anchors.get(seat?.getAttribute(REPLY_FOLD.turnOf))
+            if (seat && key !== undefined && hidden.has(key)) aliases.set(seat, key)
+          }
+        }
+        // A partial history window can anchor its rail mark to a hidden draft. Give that
+        // lookup the visible final seat, without changing the seat's exact reading/scroll key.
+        for (const [seat, { original, alias }] of anchorAliases) {
+          if (aliases.has(seat)) continue
+          if (seat.getAttribute(REPLY_FOLD.nodeKey) === alias) seat.setAttribute(REPLY_FOLD.nodeKey, original)
+          anchorAliases.delete(seat)
+        }
+        for (const [seat, alias] of aliases) {
+          const key = seat.getAttribute(REPLY_FOLD.nodeKey)
+          if (key === null || key === alias) continue
+          const prior = anchorAliases.get(seat)
+          anchorAliases.set(seat, { original: key === prior?.alias ? prior.original : key, alias })
+          seat.setAttribute(REPLY_FOLD.nodeKey, alias)
+        }
+      }
       const disclosed = new Set()
       const descriptions = new WeakMap()
       let boundary = cutover.get()
@@ -862,6 +891,7 @@ window.__ModuleLoader__.load({
             }
           }
         }
+        reconcileAnchors(scope, cutover.get(), next)
         for (const seat of marked) if (!next.has(seat)) unfold(seat)
         // Every folded seat, not only new ones: DSH's fold can lift `hidden` from a reply still folded.
         for (const seat of next) fold(seat)
@@ -893,6 +923,7 @@ window.__ModuleLoader__.load({
             mark.setAttribute(REPLY_FOLD.railDescription, id)
           }
         }
+        reconcileAnchors(null, null, new Set())
         for (const seat of marked) unfold(seat)
       }
     }
@@ -1426,7 +1457,7 @@ window.__ModuleLoader__.load({
         }
         own(ctx.slots.inject(MESSAGE.slot, () => ctx.slots.register({ name: MESSAGE.slot, key: MESSAGE.kind,
           locale: MESSAGE.locale, inject: viewedSessionId => ({ viewedSessionId }) }, ManagerMessage)))
-        own(mountReplyFold(cutover))
+        own(mountReplyFold(ctx, cutover))
         own(ctx.uiConversation.userText.register(answerEnvelopeRule))
         document.documentElement.setAttribute(PAGE.root, '')
         own(() => document.documentElement.removeAttribute(PAGE.root))
