@@ -30,11 +30,7 @@
 import assert from 'node:assert/strict'
 import { caseTest } from 'dsh-connector-test-helpers/cases'
 import { fields, forms, isRequired, masked, pageText } from './browser.mjs'
-import {
-  APPROVAL_LISTENER, CIMD_LIMITS, CLIENT_AUTH, CONNECTOR_STATUS, DOC, FAILURE_LIMIT, FIXTURE, GATE_SURFACE, GRANT,
-  HOSTS, HTTP_HEADER, HTTP_METHOD, HTTP_STATUS, ID_REFUSAL, LATER, LIFETIME, NAME_RULES, OAUTH_ERROR, PAGE_TEXT, PARAM, PATHS, PLAIN_METHOD,
-  REFRESH_RECORD_MEMBERS, REFUSAL, RELAYED, REQUEST_GATE, SCOPE, STUB, SUBJECT, TIME_UNIT, XSEC, oauthUrls,
-} from './constants.mjs'
+import { APPROVAL_LISTENER, CIMD_LIMITS, CLIENT_AUTH, CONNECTOR_STATUS, DOC, FAILURE_LIMIT, FIXTURE, GATE_SURFACE, GRANT, HOSTS, HTTP_HEADER, HTTP_METHOD, HTTP_STATUS, ID_REFUSAL, LIFETIME, NAME_RULES, OAUTH_ERROR, PAGE_TEXT, PARAM, PATHS, PLAIN_METHOD, REFRESH_RECORD_MEMBERS, REFUSAL, RELAYED, REQUEST_GATE, SCOPE, STUB, SUBJECT, TIME_UNIT, XSEC, oauthUrls } from './constants.mjs'
 import {
   approvalListener, authorizeParams, cimdFetcher, defaultApprovalSocket, digest, documentOf, freePort, holdPort, pkce, probe, read,
   served, stalled, stubTransport, waitFor, webModule, webWorld,

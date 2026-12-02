@@ -16,10 +16,7 @@ import { REPO } from 'dsh-connector-test-helpers/legacy'
 import { caseTest } from './cases.mjs'
 import { declarations, declaredConstType, readme, section, unquote } from './k1c-cases.mjs'
 import { DECLARED_EXPORT } from './k1c-constants.mjs'
-import {
-  EVENTS_RESOURCE, IDENTITY_RESOURCE, MULTI_EXPORTS as X, MULTI_LATER, MULTI_README, NO_TARGET_ARGUMENT, RESOURCE_KEYS, SDK_ORACLE,
-  SERVER_IDENTITY_TYPE, SERVER_IDENTITY_VALUES, TOOL_NAMES_UNCHANGED,
-} from './multi-constants.mjs'
+import { EVENTS_RESOURCE, IDENTITY_RESOURCE, MULTI_EXPORTS as X, MULTI_README, NO_TARGET_ARGUMENT, RESOURCE_KEYS, SDK_ORACLE, SERVER_IDENTITY_TYPE, SERVER_IDENTITY_VALUES, TOOL_NAMES_UNCHANGED } from './multi-constants.mjs'
 import { mcpClient, mcpCore, rootPropertyNames } from './schema-module.mjs'
 
 const sorted = (list) => [...list].sort()

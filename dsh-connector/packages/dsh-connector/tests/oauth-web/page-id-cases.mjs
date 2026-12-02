@@ -21,10 +21,7 @@ import {
   approve, assertCode, assertGrantError, assertGrantOk, assertNoLeak, assertOnPage, assertPageShown, assertRedirectedError, chain, open,
   redeem, redirectOf, refresh, row, snapshot,
 } from './cases.mjs'
-import {
-  FIXTURE, HOSTS, ID_GRAMMAR, ID_REFUSAL, LATER, NAME_RULES, OAUTH_ERROR, PAGE_TEXT, PARAM, PATHS, REFUSAL, SCOPE, SMUGGLED_ID_FIELDS,
-  oauthUrls,
-} from './constants.mjs'
+import { FIXTURE, HOSTS, ID_GRAMMAR, ID_REFUSAL, NAME_RULES, OAUTH_ERROR, PAGE_TEXT, PARAM, PATHS, REFUSAL, SCOPE, SMUGGLED_ID_FIELDS, oauthUrls } from './constants.mjs'
 import { authorizeParams, derivedId, digest, documentOf, pkce } from './subject.mjs'
 
 const ID = FIXTURE.id

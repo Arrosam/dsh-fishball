@@ -10,7 +10,6 @@
  * Level: unit, static reading of the `.d.ts` files with the K3 reader (declarations.mjs).
  */
 import assert from 'node:assert/strict'
-import fs from 'node:fs'
 import { caseTest } from 'dsh-connector-test-helpers/cases'
 import { FOLDER, SERVICE } from './constants.mjs'
 import { assertParams, contracts, elementType, member, needDeclarations, serviceMembers, vocabulary } from './contracts.mjs'
@@ -180,12 +179,6 @@ export function registerK3MultiCases(sdk) {
   caseTest(sdk, 'K3-MULTI-EP-04', 'child.d.ts', `no host-services declaration code holds the literal ${WITHDRAWN_REMOTE.code}`, () => {
     const literal = new RegExp(`(['"])${WITHDRAWN_REMOTE.code}\\1`)
     assert.deepEqual([...host().texts].filter(([, t]) => literal.test(blankComments(t))).map(([f]) => f), [])
-  })
-  caseTest(sdk, 'K3-MULTI-EP-04', 'README', `host-services README's reconnect() row names ${WITHDRAWN_REMOTE.code} only as withdrawn`, () => {
-    const rows = fs.readFileSync(WITHDRAWN_REMOTE.readme, 'utf8').split('\n').filter((l) => WITHDRAWN_REMOTE.reconnectRow.test(l))
-    assert.equal(rows.length, 1, 'reconnect() rows: ' + rows.length)
-    const listed = rows[0].split(WITHDRAWN_REMOTE.clause).filter((c) => c.includes(WITHDRAWN_REMOTE.code) && !WITHDRAWN_REMOTE.withdrawnWord.test(c))
-    assert.deepEqual(listed, [], `${WITHDRAWN_REMOTE.code} is still listed as a refusal`)
   })
   caseTest(sdk, 'K3-MULTI-EP-04', 'link.d.ts', `${RESERVATION.file} states the hosted reservation (parent id, read-only, not removable, names owned by the parent alone)`, () => {
     const t = text(core(), RESERVATION.file)

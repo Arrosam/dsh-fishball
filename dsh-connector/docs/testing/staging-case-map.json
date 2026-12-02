@@ -1155,5 +1155,628 @@
   },
   "R-EMBED e2e the moved UI in a browser on both SDKs": {
     "withdrawn": "Retired TODO inventory entry; this registration had no executable assertions."
+  },
+  "K1-AMEND-8 row APPROVAL_LISTENER.decisionBodyBytes (README) README \"Lifetimes and limits\" lists APPROVAL_LISTENER.decisionBodyBytes": {
+    "withdrawn": "The exported limits and their declarations remain checked; live HTTP/OAuth tests own limit behavior. README formatting and source-text counting are not black-box contracts."
+  },
+  "K1-AMEND-8 row APPROVAL_LISTENER.decisionBodyBytes (one definition) the module's code defines decisionBodyBytes once": {
+    "withdrawn": "The exported limits and their declarations remain checked; live HTTP/OAuth tests own limit behavior. README formatting and source-text counting are not black-box contracts."
+  },
+  "K1-AMEND-8 row TOKEN_ENDPOINT_LIMITS.formBodyBytes (README) README \"Lifetimes and limits\" lists TOKEN_ENDPOINT_LIMITS.formBodyBytes": {
+    "withdrawn": "The exported limits and their declarations remain checked; live HTTP/OAuth tests own limit behavior. README formatting and source-text counting are not black-box contracts."
+  },
+  "K1-AMEND-8 row TOKEN_ENDPOINT_LIMITS.formBodyBytes (one definition) the module's code defines formBodyBytes once": {
+    "withdrawn": "The exported limits and their declarations remain checked; live HTTP/OAuth tests own limit behavior. README formatting and source-text counting are not black-box contracts."
+  },
+  "K1-AMEND-8 row APPROVAL_LISTENER.pendingRequestsMax (README) README \"Lifetimes and limits\" lists APPROVAL_LISTENER.pendingRequestsMax": {
+    "withdrawn": "The exported limits and their declarations remain checked; live HTTP/OAuth tests own limit behavior. README formatting and source-text counting are not black-box contracts."
+  },
+  "K1-AMEND-8 row APPROVAL_LISTENER.pendingRequestsMax (one definition) the module's code defines pendingRequestsMax once": {
+    "withdrawn": "The exported limits and their declarations remain checked; live HTTP/OAuth tests own limit behavior. README formatting and source-text counting are not black-box contracts."
+  },
+  "K1-AMEND-8 row CIMD_LIMITS.cacheEntriesMax (README) README \"Lifetimes and limits\" lists CIMD_LIMITS.cacheEntriesMax": {
+    "withdrawn": "The exported limits and their declarations remain checked; live HTTP/OAuth tests own limit behavior. README formatting and source-text counting are not black-box contracts."
+  },
+  "K1-AMEND-8 row CIMD_LIMITS.cacheEntriesMax (one definition) the module's code defines cacheEntriesMax once": {
+    "withdrawn": "The exported limits and their declarations remain checked; live HTTP/OAuth tests own limit behavior. README formatting and source-text counting are not black-box contracts."
+  },
+  "K1-AMEND-8 row RATE_LIMITS.tokenRequestsPerAddressPerWindow (README) README \"Lifetimes and limits\" lists RATE_LIMITS.tokenRequestsPerAddressPerWindow": {
+    "withdrawn": "The exported limits and their declarations remain checked; live HTTP/OAuth tests own limit behavior. README formatting and source-text counting are not black-box contracts."
+  },
+  "K1-AMEND-8 row RATE_LIMITS.tokenRequestsPerAddressPerWindow (one definition) the module's code defines tokenRequestsPerAddressPerWindow once": {
+    "withdrawn": "The exported limits and their declarations remain checked; live HTTP/OAuth tests own limit behavior. README formatting and source-text counting are not black-box contracts."
+  },
+  "K1-AMEND-8 row listen-stream Retry-After K1 documents that the listen-stream cap's 429 reuses REQUEST_GATE.inFlightRetryAfterMs": {
+    "withdrawn": "The exported limits and their declarations remain checked; live HTTP/OAuth tests own limit behavior. README formatting and source-text counting are not black-box contracts."
+  },
+  "K1-AMEND-8 row no local copy no file under packages/dsh-connector/src defines FORM_LIMITS, STATE_CAPS, ADDRESS_RATE_LIMIT, TOKEN_FORM.maxBodyBytes": {
+    "withdrawn": "The exported limits and their declarations remain checked; live HTTP/OAuth tests own limit behavior. README formatting and source-text counting are not black-box contracts."
+  },
+  "DISCOVERY-BVA-02 row models_list admits (empty lists) the output schema admits the success shape": "DISCOVERY-BVA-02 row models_list output matrix the published output schema accepts valid results and rejects malformed results",
+  "DISCOVERY-BVA-02 row models_list admits (models with and without efforts / default effort) the output schema admits the success shape": "DISCOVERY-BVA-02 row models_list output matrix the published output schema accepts valid results and rejects malformed results",
+  "DISCOVERY-BVA-02 row models_list admits (default with reasoningEffort) the output schema admits the success shape": "DISCOVERY-BVA-02 row models_list output matrix the published output schema accepts valid results and rejects malformed results",
+  "DISCOVERY-BVA-02 row models_list admits (an unavailable provider) the output schema admits the success shape": "DISCOVERY-BVA-02 row models_list output matrix the published output schema accepts valid results and rejects malformed results",
+  "DISCOVERY-BVA-03 row models_list refuses (an extra root field) the output schema refuses a result outside the success and refusal shapes": "DISCOVERY-BVA-02 row models_list output matrix the published output schema accepts valid results and rejects malformed results",
+  "DISCOVERY-BVA-03 row models_list refuses (models missing) the output schema refuses a result outside the success and refusal shapes": "DISCOVERY-BVA-02 row models_list output matrix the published output schema accepts valid results and rejects malformed results",
+  "DISCOVERY-BVA-03 row models_list refuses (defaultModel missing) the output schema refuses a result outside the success and refusal shapes": "DISCOVERY-BVA-02 row models_list output matrix the published output schema accepts valid results and rejects malformed results",
+  "DISCOVERY-BVA-03 row models_list refuses (unavailableProviders missing) the output schema refuses a result outside the success and refusal shapes": "DISCOVERY-BVA-02 row models_list output matrix the published output schema accepts valid results and rejects malformed results",
+  "DISCOVERY-BVA-03 row models_list refuses (an extra model field) the output schema refuses a result outside the success and refusal shapes": "DISCOVERY-BVA-02 row models_list output matrix the published output schema accepts valid results and rejects malformed results",
+  "DISCOVERY-BVA-03 row models_list refuses (a model without reasoningEfforts) the output schema refuses a result outside the success and refusal shapes": "DISCOVERY-BVA-02 row models_list output matrix the published output schema accepts valid results and rejects malformed results",
+  "DISCOVERY-BVA-03 row models_list refuses (a non-string effort) the output schema refuses a result outside the success and refusal shapes": "DISCOVERY-BVA-02 row models_list output matrix the published output schema accepts valid results and rejects malformed results",
+  "DISCOVERY-BVA-03 row models_list refuses (an extra defaultModel field) the output schema refuses a result outside the success and refusal shapes": "DISCOVERY-BVA-02 row models_list output matrix the published output schema accepts valid results and rejects malformed results",
+  "DISCOVERY-BVA-03 row models_list refuses (a failure message on an unavailable provider) the output schema refuses a result outside the success and refusal shapes": "DISCOVERY-BVA-02 row models_list output matrix the published output schema accepts valid results and rejects malformed results",
+  "DISCOVERY-BVA-03 row models_list refuses (ok false without code) the output schema refuses a result outside the success and refusal shapes": "DISCOVERY-BVA-02 row models_list output matrix the published output schema accepts valid results and rejects malformed results",
+  "DISCOVERY-BVA-02 row workspaces_list admits (empty registry) the output schema admits the success shape": "DISCOVERY-BVA-02 row workspaces_list output matrix the published output schema accepts valid results and rejects malformed results",
+  "DISCOVERY-BVA-02 row workspaces_list admits (duplicate titles, one unavailable) the output schema admits the success shape": "DISCOVERY-BVA-02 row workspaces_list output matrix the published output schema accepts valid results and rejects malformed results",
+  "DISCOVERY-BVA-03 row workspaces_list refuses (an extra root field) the output schema refuses a result outside the success and refusal shapes": "DISCOVERY-BVA-02 row workspaces_list output matrix the published output schema accepts valid results and rejects malformed results",
+  "DISCOVERY-BVA-03 row workspaces_list refuses (workspaces missing) the output schema refuses a result outside the success and refusal shapes": "DISCOVERY-BVA-02 row workspaces_list output matrix the published output schema accepts valid results and rejects malformed results",
+  "DISCOVERY-BVA-03 row workspaces_list refuses (an extra workspace field) the output schema refuses a result outside the success and refusal shapes": "DISCOVERY-BVA-02 row workspaces_list output matrix the published output schema accepts valid results and rejects malformed results",
+  "DISCOVERY-BVA-03 row workspaces_list refuses (available missing) the output schema refuses a result outside the success and refusal shapes": "DISCOVERY-BVA-02 row workspaces_list output matrix the published output schema accepts valid results and rejects malformed results",
+  "DISCOVERY-BVA-03 row workspaces_list refuses (available not boolean) the output schema refuses a result outside the success and refusal shapes": "DISCOVERY-BVA-02 row workspaces_list output matrix the published output schema accepts valid results and rejects malformed results",
+  "DISCOVERY-BVA-03 row workspaces_list refuses (ok false without code) the output schema refuses a result outside the success and refusal shapes": "DISCOVERY-BVA-02 row workspaces_list output matrix the published output schema accepts valid results and rejects malformed results",
+  "CONN-REPORT-EP-02 row B admits (completed, no assistant text) the turn-finished payload schema admits it": "DISCOVERY-BVA-02 row models_list output matrix the published output schema accepts valid results and rejects malformed results",
+  "CONN-REPORT-EP-02 row B admits (completed with finalMessage) the turn-finished payload schema admits it": "DISCOVERY-BVA-02 row models_list output matrix the published output schema accepts valid results and rejects malformed results",
+  "CONN-REPORT-EP-02 row B admits (completed with an empty, truncated finalMessage) the turn-finished payload schema admits it": "DISCOVERY-BVA-02 row models_list output matrix the published output schema accepts valid results and rejects malformed results",
+  "CONN-REPORT-EP-02 row B admits (stopped with stop) the turn-finished payload schema admits it": "DISCOVERY-BVA-02 row models_list output matrix the published output schema accepts valid results and rejects malformed results",
+  "CONN-REPORT-EP-02 row B admits (stopped aborted with stop) the turn-finished payload schema admits it": "DISCOVERY-BVA-02 row models_list output matrix the published output schema accepts valid results and rejects malformed results",
+  "CONN-REPORT-EP-02 row B admits (stopped, no stop) the turn-finished payload schema admits it": "DISCOVERY-BVA-02 row models_list output matrix the published output schema accepts valid results and rejects malformed results",
+  "CONN-REPORT-EP-02 row B refuses (the old {running, queued} shape) the turn-finished payload schema refuses it": "DISCOVERY-BVA-02 row models_list output matrix the published output schema accepts valid results and rejects malformed results",
+  "CONN-REPORT-EP-02 row B refuses (the old fields beside outcome) the turn-finished payload schema refuses it": "DISCOVERY-BVA-02 row models_list output matrix the published output schema accepts valid results and rejects malformed results",
+  "CONN-REPORT-EP-02 row B refuses (outcome missing) the turn-finished payload schema refuses it": "DISCOVERY-BVA-02 row models_list output matrix the published output schema accepts valid results and rejects malformed results",
+  "CONN-REPORT-EP-02 row B refuses (sessionId missing) the turn-finished payload schema refuses it": "DISCOVERY-BVA-02 row models_list output matrix the published output schema accepts valid results and rejects malformed results",
+  "CONN-REPORT-EP-02 row B refuses (outcome not in the vocabulary) the turn-finished payload schema refuses it": "DISCOVERY-BVA-02 row models_list output matrix the published output schema accepts valid results and rejects malformed results",
+  "CONN-REPORT-EP-02 row B refuses (finalMessage without truncated) the turn-finished payload schema refuses it": "DISCOVERY-BVA-02 row models_list output matrix the published output schema accepts valid results and rejects malformed results",
+  "CONN-REPORT-EP-02 row B refuses (finalMessage without text) the turn-finished payload schema refuses it": "DISCOVERY-BVA-02 row models_list output matrix the published output schema accepts valid results and rejects malformed results",
+  "CONN-REPORT-EP-02 row B refuses (finalMessage text not a string) the turn-finished payload schema refuses it": "DISCOVERY-BVA-02 row models_list output matrix the published output schema accepts valid results and rejects malformed results",
+  "CONN-REPORT-EP-02 row B refuses (finalMessage with an extra member) the turn-finished payload schema refuses it": "DISCOVERY-BVA-02 row models_list output matrix the published output schema accepts valid results and rejects malformed results",
+  "CONN-REPORT-EP-02 row B refuses (stop without message) the turn-finished payload schema refuses it": "DISCOVERY-BVA-02 row models_list output matrix the published output schema accepts valid results and rejects malformed results",
+  "CONN-REPORT-EP-02 row B refuses (stop without kind) the turn-finished payload schema refuses it": "DISCOVERY-BVA-02 row models_list output matrix the published output schema accepts valid results and rejects malformed results",
+  "CONN-REPORT-EP-02 row B refuses (stop with an extra member) the turn-finished payload schema refuses it": "DISCOVERY-BVA-02 row models_list output matrix the published output schema accepts valid results and rejects malformed results",
+  "CONN-REPORT-EP-02 row B refuses (an extra root member) the turn-finished payload schema refuses it": "DISCOVERY-BVA-02 row models_list output matrix the published output schema accepts valid results and rejects malformed results",
+  "DELEGATE-OUTCOME-BVA-01 row admits (no delegate (no delegate claimed it)) the permission payload schema admits it": "DISCOVERY-BVA-02 row models_list output matrix the published output schema accepts valid results and rejects malformed results",
+  "DELEGATE-OUTCOME-BVA-01 row admits (passed, no reason) the permission payload schema admits it": "DISCOVERY-BVA-02 row models_list output matrix the published output schema accepts valid results and rejects malformed results",
+  "DELEGATE-OUTCOME-BVA-01 row admits (passed with a reason) the permission payload schema admits it": "DISCOVERY-BVA-02 row models_list output matrix the published output schema accepts valid results and rejects malformed results",
+  "DELEGATE-OUTCOME-BVA-01 row admits (failed with a code reason) the permission payload schema admits it": "DISCOVERY-BVA-02 row models_list output matrix the published output schema accepts valid results and rejects malformed results",
+  "DELEGATE-OUTCOME-BVA-01 row admits (failed, no reason) the permission payload schema admits it": "DISCOVERY-BVA-02 row models_list output matrix the published output schema accepts valid results and rejects malformed results",
+  "DELEGATE-OUTCOME-BVA-01 row admits (failed with an empty reason string) the permission payload schema admits it": "DISCOVERY-BVA-02 row models_list output matrix the published output schema accepts valid results and rejects malformed results",
+  "DELEGATE-OUTCOME-BVA-01 row refuses (an outcome outside the vocabulary (allowed)) the permission payload schema refuses it": "DISCOVERY-BVA-02 row models_list output matrix the published output schema accepts valid results and rejects malformed results",
+  "DELEGATE-OUTCOME-BVA-01 row refuses (the verdict word pass as an outcome) the permission payload schema refuses it": "DISCOVERY-BVA-02 row models_list output matrix the published output schema accepts valid results and rejects malformed results",
+  "DELEGATE-OUTCOME-BVA-01 row refuses (outcome missing) the permission payload schema refuses it": "DISCOVERY-BVA-02 row models_list output matrix the published output schema accepts valid results and rejects malformed results",
+  "DELEGATE-OUTCOME-BVA-01 row refuses (name missing) the permission payload schema refuses it": "DISCOVERY-BVA-02 row models_list output matrix the published output schema accepts valid results and rejects malformed results",
+  "DELEGATE-OUTCOME-BVA-01 row refuses (a non-string reason) the permission payload schema refuses it": "DISCOVERY-BVA-02 row models_list output matrix the published output schema accepts valid results and rejects malformed results",
+  "DELEGATE-OUTCOME-BVA-01 row refuses (a non-string name) the permission payload schema refuses it": "DISCOVERY-BVA-02 row models_list output matrix the published output schema accepts valid results and rejects malformed results",
+  "DELEGATE-OUTCOME-BVA-01 row refuses (an extra member (closed object)) the permission payload schema refuses it": "DISCOVERY-BVA-02 row models_list output matrix the published output schema accepts valid results and rejects malformed results",
+  "DELEGATE-OUTCOME-BVA-01 row refuses (delegate not an object) the permission payload schema refuses it": "DISCOVERY-BVA-02 row models_list output matrix the published output schema accepts valid results and rejects malformed results",
+  "DELEGATE-OUTCOME-BVA-01 row refuses (delegate null) the permission payload schema refuses it": "DISCOVERY-BVA-02 row models_list output matrix the published output schema accepts valid results and rejects malformed results",
+  "K1d-README row 1.1 the K1 README records: SETTINGS_REFUSAL token-duplicate replaces ref-duplicate and value-duplicate": {
+    "withdrawn": "Historical README and declaration prose checks retired; public declarations, runtime mailbox retire and transfer, OAuth lifetimes and secret handling remain tested."
+  },
+  "K1d-README row 1.2 the K1 README records: token-duplicate also covers an item with no record (R5, decided item 9)": {
+    "withdrawn": "Historical README and declaration prose checks retired; public declarations, runtime mailbox retire and transfer, OAuth lifetimes and secret handling remain tested."
+  },
+  "K1d-README row 1.3 the K1 README records: ENTRY_STATUS is ok only (token-too-short, token-unconfigured withdrawn)": {
+    "withdrawn": "Historical README and declaration prose checks retired; public declarations, runtime mailbox retire and transfer, OAuth lifetimes and secret handling remain tested."
+  },
+  "K1d-README row 1.4 the K1 README records: RevocationKind disabled | deleted (value-changed withdrawn)": {
+    "withdrawn": "Historical README and declaration prose checks retired; public declarations, runtime mailbox retire and transfer, OAuth lifetimes and secret handling remain tested."
+  },
+  "K1d-README row 1.5 the K1 README records: TOKEN_VALUE.minChars and isTokenLongEnough withdrawn": {
+    "withdrawn": "Historical README and declaration prose checks retired; public declarations, runtime mailbox retire and transfer, OAuth lifetimes and secret handling remain tested."
+  },
+  "K1d-README row 1.6 the K1 README records: TOKEN_VALUE digest only, SHA-256": {
+    "withdrawn": "Historical README and declaration prose checks retired; public declarations, runtime mailbox retire and transfer, OAuth lifetimes and secret handling remain tested."
+  },
+  "K1d-README row 1.7 the K1 README records: TokenEntry: hosted replaces ref and generated": {
+    "withdrawn": "Historical README and declaration prose checks retired; public declarations, runtime mailbox retire and transfer, OAuth lifetimes and secret handling remain tested."
+  },
+  "K1d-README row 1.8 the K1 README records: no chain cap: refreshChainMaxMs withdrawn (R-OA-23)": {
+    "withdrawn": "Historical README and declaration prose checks retired; public declarations, runtime mailbox retire and transfer, OAuth lifetimes and secret handling remain tested."
+  },
+  "K1d-README row 1.9 the K1 README records: DECIDED #18 reversed": {
+    "withdrawn": "Historical README and declaration prose checks retired; public declarations, runtime mailbox retire and transfer, OAuth lifetimes and secret handling remain tested."
+  },
+  "K1d-README row 1.10 the K1 README records: chainsOf and renewFromPage withdrawn; reconnectFromPage": {
+    "withdrawn": "Historical README and declaration prose checks retired; public declarations, runtime mailbox retire and transfer, OAuth lifetimes and secret handling remain tested."
+  },
+  "K1d-README row 1.11 the K1 README records: the page binds with agent_id or the cid- derived id": {
+    "withdrawn": "Historical README and declaration prose checks retired; public declarations, runtime mailbox retire and transfer, OAuth lifetimes and secret handling remain tested."
+  },
+  "K1d-README row 1.12 the K1 README records: K1d-6: a reconnect revokes the entry's older chains (revokeEntryChains)": {
+    "withdrawn": "Historical README and declaration prose checks retired; public declarations, runtime mailbox retire and transfer, OAuth lifetimes and secret handling remain tested."
+  },
+  "K1d-README row 1.13 the K1 README records: K1d-7: per chain only the newest spent refresh record is kept, beside the live one": {
+    "withdrawn": "Historical README and declaration prose checks retired; public declarations, runtime mailbox retire and transfer, OAuth lifetimes and secret handling remain tested."
+  },
+  "K1d-README row 1.14 the K1 README records: Mailbox.transfer": {
+    "withdrawn": "Historical README and declaration prose checks retired; public declarations, runtime mailbox retire and transfer, OAuth lifetimes and secret handling remain tested."
+  },
+  "K1d-README row 1.15 the K1 README records: Mailbox.retire misuse is a synchronous TypeError (decided item 45)": {
+    "withdrawn": "Historical README and declaration prose checks retired; public declarations, runtime mailbox retire and transfer, OAuth lifetimes and secret handling remain tested."
+  },
+  "K1d-README row 1.16 the K1 README records: SettingsWriter and SessionNotes ports": {
+    "withdrawn": "Historical README and declaration prose checks retired; public declarations, runtime mailbox retire and transfer, OAuth lifetimes and secret handling remain tested."
+  },
+  "K1d-README row 1.17 the K1 README records: the neutral names of §1.0c": {
+    "withdrawn": "Historical README and declaration prose checks retired; public declarations, runtime mailbox retire and transfer, OAuth lifetimes and secret handling remain tested."
+  },
+  "K1d-README row 2.1 the host-services README records: createHosted answers {entryKey, label, value}": {
+    "withdrawn": "Historical README and declaration prose checks retired; public declarations, runtime mailbox retire and transfer, OAuth lifetimes and secret handling remain tested."
+  },
+  "K1d-README row 2.2 the host-services README records: credentials-unwritable moved to the instance": {
+    "withdrawn": "Historical README and declaration prose checks retired; public declarations, runtime mailbox retire and transfer, OAuth lifetimes and secret handling remain tested."
+  },
+  "K1d-README row 2.3 the host-services README records: entryState disabled is switched off only": {
+    "withdrawn": "Historical README and declaration prose checks retired; public declarations, runtime mailbox retire and transfer, OAuth lifetimes and secret handling remain tested."
+  },
+  "K1d-README row 2.4 the host-services README records: retry() creates no token (R-HOST-10, R6 = B)": {
+    "withdrawn": "Historical README and declaration prose checks retired; public declarations, runtime mailbox retire and transfer, OAuth lifetimes and secret handling remain tested."
+  },
+  "K3 types data-only detector self-check: JSDoc and line comments that mention function, class, import and => → passes": {
+    "withdrawn": "Representative detector inputs remain; packaging boundary still verifies actual host and core declarations."
+  },
+  "K3 types data-only detector self-check: a string literal holding \"=>\", \"function\" and \"import(\" → passes": {
+    "withdrawn": "Representative detector inputs remain; packaging boundary still verifies actual host and core declarations."
+  },
+  "K3 types data-only detector self-check: an `import type` and an `export type … from` → passes": {
+    "withdrawn": "Representative detector inputs remain; packaging boundary still verifies actual host and core declarations."
+  },
+  "K3 types data-only detector self-check: an empty `export {}` stub → passes": {
+    "withdrawn": "Representative detector inputs remain; packaging boundary still verifies actual host and core declarations."
+  },
+  "K3 types data-only detector self-check: a `function` → fails": {
+    "withdrawn": "Representative detector inputs remain; packaging boundary still verifies actual host and core declarations."
+  },
+  "K3 types data-only detector self-check: a `class` → fails": {
+    "withdrawn": "Representative detector inputs remain; packaging boundary still verifies actual host and core declarations."
+  },
+  "K3 types data-only detector self-check: a method shorthand → fails": {
+    "withdrawn": "Representative detector inputs remain; packaging boundary still verifies actual host and core declarations."
+  },
+  "K3 types data-only detector self-check: a value `import { X } from` → fails": {
+    "withdrawn": "Representative detector inputs remain; packaging boundary still verifies actual host and core declarations."
+  },
+  "K3 types data-only detector self-check: a default value import named `type` → fails": {
+    "withdrawn": "Representative detector inputs remain; packaging boundary still verifies actual host and core declarations."
+  },
+  "K3 types data-only detector self-check: a dynamic `import(` → fails": {
+    "withdrawn": "Representative detector inputs remain; packaging boundary still verifies actual host and core declarations."
+  },
+  "K3 types data-only detector self-check: a value re-export `export { X } from` → fails": {
+    "withdrawn": "Representative detector inputs remain; packaging boundary still verifies actual host and core declarations."
+  },
+  "K3 types data-only detector self-check: a value re-export `export * from` → fails": {
+    "withdrawn": "Representative detector inputs remain; packaging boundary still verifies actual host and core declarations."
+  },
+  "K3 types data-only detector self-check: a property key named `class` (strict token reading, decided 2026-11-14) → fails": {
+    "withdrawn": "Representative detector inputs remain; packaging boundary still verifies actual host and core declarations."
+  },
+  "K3 types data-only detector self-check: formatters with no parameter, one bare parameter and a dotted access → passes": {
+    "withdrawn": "Representative detector inputs remain; packaging boundary still verifies actual host and core declarations."
+  },
+  "K3 types data-only detector self-check: a formatter calling a function in an interpolation `(x) => `${f(x)}`` → fails": {
+    "withdrawn": "Representative detector inputs remain; packaging boundary still verifies actual host and core declarations."
+  },
+  "K3 types data-only detector self-check: a formatter with an operator in an interpolation → fails": {
+    "withdrawn": "Representative detector inputs remain; packaging boundary still verifies actual host and core declarations."
+  },
+  "K3 types data-only detector self-check: a formatter with a nested template in an interpolation → fails": {
+    "withdrawn": "Representative detector inputs remain; packaging boundary still verifies actual host and core declarations."
+  },
+  "K3 types data-only detector self-check: an arrow with an expression body `(x) => x + 1` → fails": {
+    "withdrawn": "Representative detector inputs remain; packaging boundary still verifies actual host and core declarations."
+  },
+  "K3 types data-only detector self-check: an arrow with a block body `(x) => { return `a` }` → fails": {
+    "withdrawn": "Representative detector inputs remain; packaging boundary still verifies actual host and core declarations."
+  },
+  "K3 types data-only detector self-check: a template body continued by an operator → fails": {
+    "withdrawn": "Representative detector inputs remain; packaging boundary still verifies actual host and core declarations."
+  },
+  "K3 types data-only detector self-check: a tagged template body → fails": {
+    "withdrawn": "Representative detector inputs remain; packaging boundary still verifies actual host and core declarations."
+  },
+  "K3 types data-only detector self-check: a destructured parameter → fails": {
+    "withdrawn": "Representative detector inputs remain; packaging boundary still verifies actual host and core declarations."
+  },
+  "K3 types data-only detector self-check: a default parameter value → fails": {
+    "withdrawn": "Representative detector inputs remain; packaging boundary still verifies actual host and core declarations."
+  },
+  "K3 types data-only detector self-check: an async template arrow → fails": {
+    "withdrawn": "Representative detector inputs remain; packaging boundary still verifies actual host and core declarations."
+  },
+  "K3 types data-only detector self-check: `Object.freeze({a: 1})` → passes": {
+    "withdrawn": "Representative detector inputs remain; packaging boundary still verifies actual host and core declarations."
+  },
+  "K3 types data-only detector self-check: number arithmetic, `0o600` and a `const` reused by a later value → passes": {
+    "withdrawn": "Representative detector inputs remain; packaging boundary still verifies actual host and core declarations."
+  },
+  "K3 types data-only detector self-check: `Object.values(X).filter(f)` → fails": {
+    "withdrawn": "Representative detector inputs remain; packaging boundary still verifies actual host and core declarations."
+  },
+  "K3 types data-only detector self-check: `Symbol.for('x')` → fails": {
+    "withdrawn": "Representative detector inputs remain; packaging boundary still verifies actual host and core declarations."
+  },
+  "K3 types data-only detector self-check: `JSON.stringify(x)` → fails": {
+    "withdrawn": "Representative detector inputs remain; packaging boundary still verifies actual host and core declarations."
+  },
+  "K3 types data-only detector self-check: a bare call `foo()` → fails": {
+    "withdrawn": "Representative detector inputs remain; packaging boundary still verifies actual host and core declarations."
+  },
+  "K3 types data-only detector self-check: `Object.freeze` reached through another object `a.Object.freeze(…)` → fails": {
+    "withdrawn": "Representative detector inputs remain; packaging boundary still verifies actual host and core declarations."
+  },
+  "K3 types data-only detector self-check: a call on a frozen result `Object.freeze([1]).map(f)` → fails": {
+    "withdrawn": "Representative detector inputs remain; packaging boundary still verifies actual host and core declarations."
+  },
+  "K3 types data-only detector self-check: an optional call `f?.(x)` → fails": {
+    "withdrawn": "Representative detector inputs remain; packaging boundary still verifies actual host and core declarations."
+  },
+  "K3 types data-only detector self-check: a `new` expression → fails": {
+    "withdrawn": "Representative detector inputs remain; packaging boundary still verifies actual host and core declarations."
+  },
+  "K3-MULTI-EP-04 README host-services README's reconnect() row names target-remote only as withdrawn": {
+    "withdrawn": "Documentation-prose assertion retired; target declarations and runtime admission tests remain."
+  },
+  "UDRAW-EP-04 handOver unknown-session the backend refuses handOver with unknown-session → an alert with that code; the session stays unmanaged (HAND-DT-01, R-UI-10, DESIGN.md §28)": {
+    "withdrawn": "Browser shim keeps a typed hand-over refusal and a thrown back-end refusal; the backend/HTTP matrix owns code-specific refusal mapping. The remaining marks controls exercise zero/one/many and Take back."
+  },
+  "UDRAW-EP-04 handOver conflict the backend refuses handOver with conflict → an alert with that code; the session stays unmanaged (HAND-DT-01, R-UI-10, DESIGN.md §28)": {
+    "withdrawn": "Browser shim keeps a typed hand-over refusal and a thrown back-end refusal; the backend/HTTP matrix owns code-specific refusal mapping. The remaining marks controls exercise zero/one/many and Take back."
+  },
+  "UDRAW-EP-04 handOver no-agent the backend refuses handOver with no-agent → an alert with that code; the session stays unmanaged (HAND-DT-01, R-UI-10, DESIGN.md §28)": {
+    "withdrawn": "Browser shim keeps a typed hand-over refusal and a thrown back-end refusal; the backend/HTTP matrix owns code-specific refusal mapping. The remaining marks controls exercise zero/one/many and Take back."
+  },
+  "UDRAW-EP-04 takeBack unknown-session the backend refuses takeBack with unknown-session → an alert with that code (HAND-DT-02, DESIGN.md §28)": {
+    "withdrawn": "Browser shim keeps a typed hand-over refusal and a thrown back-end refusal; the backend/HTTP matrix owns code-specific refusal mapping. The remaining marks controls exercise zero/one/many and Take back."
+  },
+  "UDRAW-EP-04 takeBack not-managed the backend refuses takeBack with not-managed → an alert with that code (HAND-DT-02, DESIGN.md §28)": {
+    "withdrawn": "Browser shim keeps a typed hand-over refusal and a thrown back-end refusal; the backend/HTTP matrix owns code-specific refusal mapping. The remaining marks controls exercise zero/one/many and Take back."
+  },
+  "UDRAW-EP-04 takeBack operation-failed the backend refuses takeBack with operation-failed → an alert with that code (HAND-DT-02, DESIGN.md §28)": {
+    "withdrawn": "Browser shim keeps a typed hand-over refusal and a thrown back-end refusal; the backend/HTTP matrix owns code-specific refusal mapping. The remaining marks controls exercise zero/one/many and Take back."
+  },
+  "UDRAW-DT-03 rule 1 managed false, 0 target(s) → header {\"single\":0,\"many\":0,\"takeBack\":0}, row menu [] (R-UI-10, R-UI-05, HAND-EP-02, DESIGN.md §28)": {
+    "withdrawn": "Browser shim keeps a typed hand-over refusal and a thrown back-end refusal; the backend/HTTP matrix owns code-specific refusal mapping. The remaining marks controls exercise zero/one/many and Take back."
+  },
+  "UDRAW-DT-03 rule 2 managed false, 1 target(s) → header {\"single\":1,\"many\":0,\"takeBack\":0}, row menu [\"Hand over to Navigator\"] (R-UI-10, R-UI-05, HAND-EP-02, DESIGN.md §28)": {
+    "withdrawn": "Browser shim keeps a typed hand-over refusal and a thrown back-end refusal; the backend/HTTP matrix owns code-specific refusal mapping. The remaining marks controls exercise zero/one/many and Take back."
+  },
+  "UDRAW-DT-03 rule 3 managed false, 2 target(s) → header {\"single\":0,\"many\":1,\"takeBack\":0}, row menu [\"Hand over to Navigator\",\"Hand over to ID: agent-x\"] (R-UI-10, R-UI-05, HAND-EP-02, DESIGN.md §28)": {
+    "withdrawn": "Browser shim keeps a typed hand-over refusal and a thrown back-end refusal; the backend/HTTP matrix owns code-specific refusal mapping. The remaining marks controls exercise zero/one/many and Take back."
+  },
+  "DISCOVERY-DT workspaces_list × RefusalError(non-K1 code) → operation-failed; no thrown text, code or path in the result": {
+    "withdrawn": "models_list retains non-K1 and non-Error refusal; all ports retain feature-off, secret-bearing thrown Error and malformed outputs."
+  },
+  "DISCOVERY-DT workspaces_list × rejected non-Error → operation-failed; no thrown text, code or path in the result": {
+    "withdrawn": "models_list retains non-K1 and non-Error refusal; all ports retain feature-off, secret-bearing thrown Error and malformed outputs."
+  },
+  "total: object schema refuses cyclic array without throwing": {
+    "withdrawn": "Unconstrained runtime schema retains all non-JSON partitions; representative traversal and union paths retain hostile handling."
+  },
+  "total: object schema refuses undefined field without throwing": {
+    "withdrawn": "Unconstrained runtime schema retains all non-JSON partitions; representative traversal and union paths retain hostile handling."
+  },
+  "total: object schema refuses function without throwing": {
+    "withdrawn": "Unconstrained runtime schema retains all non-JSON partitions; representative traversal and union paths retain hostile handling."
+  },
+  "total: object schema refuses class instance without throwing": {
+    "withdrawn": "Unconstrained runtime schema retains all non-JSON partitions; representative traversal and union paths retain hostile handling."
+  },
+  "total: object schema refuses NaN without throwing": {
+    "withdrawn": "Unconstrained runtime schema retains all non-JSON partitions; representative traversal and union paths retain hostile handling."
+  },
+  "total: object schema refuses -0 without throwing": {
+    "withdrawn": "Unconstrained runtime schema retains all non-JSON partitions; representative traversal and union paths retain hostile handling."
+  },
+  "total: object schema refuses revoked Proxy without throwing": {
+    "withdrawn": "Unconstrained runtime schema retains all non-JSON partitions; representative traversal and union paths retain hostile handling."
+  },
+  "total: object schema refuses symbol without throwing": {
+    "withdrawn": "Unconstrained runtime schema retains all non-JSON partitions; representative traversal and union paths retain hostile handling."
+  },
+  "total: object schema refuses bigint without throwing": {
+    "withdrawn": "Unconstrained runtime schema retains all non-JSON partitions; representative traversal and union paths retain hostile handling."
+  },
+  "total: object schema refuses undefined without throwing": {
+    "withdrawn": "Unconstrained runtime schema retains all non-JSON partitions; representative traversal and union paths retain hostile handling."
+  },
+  "total: object schema refuses object with a symbol key without throwing": {
+    "withdrawn": "Unconstrained runtime schema retains all non-JSON partitions; representative traversal and union paths retain hostile handling."
+  },
+  "total: object schema refuses array with a throwing getter item without throwing": {
+    "withdrawn": "Unconstrained runtime schema retains all non-JSON partitions; representative traversal and union paths retain hostile handling."
+  },
+  "total: array schema refuses cyclic object without throwing": {
+    "withdrawn": "Unconstrained runtime schema retains all non-JSON partitions; representative traversal and union paths retain hostile handling."
+  },
+  "total: array schema refuses undefined field without throwing": {
+    "withdrawn": "Unconstrained runtime schema retains all non-JSON partitions; representative traversal and union paths retain hostile handling."
+  },
+  "total: array schema refuses function without throwing": {
+    "withdrawn": "Unconstrained runtime schema retains all non-JSON partitions; representative traversal and union paths retain hostile handling."
+  },
+  "total: array schema refuses class instance without throwing": {
+    "withdrawn": "Unconstrained runtime schema retains all non-JSON partitions; representative traversal and union paths retain hostile handling."
+  },
+  "total: array schema refuses NaN without throwing": {
+    "withdrawn": "Unconstrained runtime schema retains all non-JSON partitions; representative traversal and union paths retain hostile handling."
+  },
+  "total: array schema refuses -0 without throwing": {
+    "withdrawn": "Unconstrained runtime schema retains all non-JSON partitions; representative traversal and union paths retain hostile handling."
+  },
+  "total: array schema refuses throwing getter without throwing": {
+    "withdrawn": "Unconstrained runtime schema retains all non-JSON partitions; representative traversal and union paths retain hostile handling."
+  },
+  "total: array schema refuses throwing Proxy without throwing": {
+    "withdrawn": "Unconstrained runtime schema retains all non-JSON partitions; representative traversal and union paths retain hostile handling."
+  },
+  "total: array schema refuses revoked Proxy without throwing": {
+    "withdrawn": "Unconstrained runtime schema retains all non-JSON partitions; representative traversal and union paths retain hostile handling."
+  },
+  "total: array schema refuses symbol without throwing": {
+    "withdrawn": "Unconstrained runtime schema retains all non-JSON partitions; representative traversal and union paths retain hostile handling."
+  },
+  "total: array schema refuses bigint without throwing": {
+    "withdrawn": "Unconstrained runtime schema retains all non-JSON partitions; representative traversal and union paths retain hostile handling."
+  },
+  "total: array schema refuses undefined without throwing": {
+    "withdrawn": "Unconstrained runtime schema retains all non-JSON partitions; representative traversal and union paths retain hostile handling."
+  },
+  "total: array schema refuses object with a symbol key without throwing": {
+    "withdrawn": "Unconstrained runtime schema retains all non-JSON partitions; representative traversal and union paths retain hostile handling."
+  },
+  "total: string schema refuses cyclic object without throwing": {
+    "withdrawn": "Unconstrained runtime schema retains all non-JSON partitions; representative traversal and union paths retain hostile handling."
+  },
+  "total: string schema refuses cyclic array without throwing": {
+    "withdrawn": "Unconstrained runtime schema retains all non-JSON partitions; representative traversal and union paths retain hostile handling."
+  },
+  "total: string schema refuses undefined field without throwing": {
+    "withdrawn": "Unconstrained runtime schema retains all non-JSON partitions; representative traversal and union paths retain hostile handling."
+  },
+  "total: string schema refuses function without throwing": {
+    "withdrawn": "Unconstrained runtime schema retains all non-JSON partitions; representative traversal and union paths retain hostile handling."
+  },
+  "total: string schema refuses class instance without throwing": {
+    "withdrawn": "Unconstrained runtime schema retains all non-JSON partitions; representative traversal and union paths retain hostile handling."
+  },
+  "total: string schema refuses NaN without throwing": {
+    "withdrawn": "Unconstrained runtime schema retains all non-JSON partitions; representative traversal and union paths retain hostile handling."
+  },
+  "total: string schema refuses -0 without throwing": {
+    "withdrawn": "Unconstrained runtime schema retains all non-JSON partitions; representative traversal and union paths retain hostile handling."
+  },
+  "total: string schema refuses throwing getter without throwing": {
+    "withdrawn": "Unconstrained runtime schema retains all non-JSON partitions; representative traversal and union paths retain hostile handling."
+  },
+  "total: string schema refuses throwing Proxy without throwing": {
+    "withdrawn": "Unconstrained runtime schema retains all non-JSON partitions; representative traversal and union paths retain hostile handling."
+  },
+  "total: string schema refuses revoked Proxy without throwing": {
+    "withdrawn": "Unconstrained runtime schema retains all non-JSON partitions; representative traversal and union paths retain hostile handling."
+  },
+  "total: string schema refuses symbol without throwing": {
+    "withdrawn": "Unconstrained runtime schema retains all non-JSON partitions; representative traversal and union paths retain hostile handling."
+  },
+  "total: string schema refuses bigint without throwing": {
+    "withdrawn": "Unconstrained runtime schema retains all non-JSON partitions; representative traversal and union paths retain hostile handling."
+  },
+  "total: string schema refuses undefined without throwing": {
+    "withdrawn": "Unconstrained runtime schema retains all non-JSON partitions; representative traversal and union paths retain hostile handling."
+  },
+  "total: string schema refuses object with a symbol key without throwing": {
+    "withdrawn": "Unconstrained runtime schema retains all non-JSON partitions; representative traversal and union paths retain hostile handling."
+  },
+  "total: string schema refuses array with a throwing getter item without throwing": {
+    "withdrawn": "Unconstrained runtime schema retains all non-JSON partitions; representative traversal and union paths retain hostile handling."
+  },
+  "total: integer schema refuses cyclic object without throwing": {
+    "withdrawn": "Unconstrained runtime schema retains all non-JSON partitions; representative traversal and union paths retain hostile handling."
+  },
+  "total: integer schema refuses cyclic array without throwing": {
+    "withdrawn": "Unconstrained runtime schema retains all non-JSON partitions; representative traversal and union paths retain hostile handling."
+  },
+  "total: integer schema refuses undefined field without throwing": {
+    "withdrawn": "Unconstrained runtime schema retains all non-JSON partitions; representative traversal and union paths retain hostile handling."
+  },
+  "total: integer schema refuses function without throwing": {
+    "withdrawn": "Unconstrained runtime schema retains all non-JSON partitions; representative traversal and union paths retain hostile handling."
+  },
+  "total: integer schema refuses class instance without throwing": {
+    "withdrawn": "Unconstrained runtime schema retains all non-JSON partitions; representative traversal and union paths retain hostile handling."
+  },
+  "total: integer schema refuses NaN without throwing": {
+    "withdrawn": "Unconstrained runtime schema retains all non-JSON partitions; representative traversal and union paths retain hostile handling."
+  },
+  "total: integer schema refuses -0 without throwing": {
+    "withdrawn": "Unconstrained runtime schema retains all non-JSON partitions; representative traversal and union paths retain hostile handling."
+  },
+  "total: integer schema refuses throwing getter without throwing": {
+    "withdrawn": "Unconstrained runtime schema retains all non-JSON partitions; representative traversal and union paths retain hostile handling."
+  },
+  "total: integer schema refuses throwing Proxy without throwing": {
+    "withdrawn": "Unconstrained runtime schema retains all non-JSON partitions; representative traversal and union paths retain hostile handling."
+  },
+  "total: integer schema refuses revoked Proxy without throwing": {
+    "withdrawn": "Unconstrained runtime schema retains all non-JSON partitions; representative traversal and union paths retain hostile handling."
+  },
+  "total: integer schema refuses symbol without throwing": {
+    "withdrawn": "Unconstrained runtime schema retains all non-JSON partitions; representative traversal and union paths retain hostile handling."
+  },
+  "total: integer schema refuses bigint without throwing": {
+    "withdrawn": "Unconstrained runtime schema retains all non-JSON partitions; representative traversal and union paths retain hostile handling."
+  },
+  "total: integer schema refuses undefined without throwing": {
+    "withdrawn": "Unconstrained runtime schema retains all non-JSON partitions; representative traversal and union paths retain hostile handling."
+  },
+  "total: integer schema refuses object with a symbol key without throwing": {
+    "withdrawn": "Unconstrained runtime schema retains all non-JSON partitions; representative traversal and union paths retain hostile handling."
+  },
+  "total: integer schema refuses array with a throwing getter item without throwing": {
+    "withdrawn": "Unconstrained runtime schema retains all non-JSON partitions; representative traversal and union paths retain hostile handling."
+  },
+  "total: oneOf schema refuses cyclic object without throwing": {
+    "withdrawn": "Unconstrained runtime schema retains all non-JSON partitions; representative traversal and union paths retain hostile handling."
+  },
+  "total: oneOf schema refuses cyclic array without throwing": {
+    "withdrawn": "Unconstrained runtime schema retains all non-JSON partitions; representative traversal and union paths retain hostile handling."
+  },
+  "total: oneOf schema refuses undefined field without throwing": {
+    "withdrawn": "Unconstrained runtime schema retains all non-JSON partitions; representative traversal and union paths retain hostile handling."
+  },
+  "total: oneOf schema refuses function without throwing": {
+    "withdrawn": "Unconstrained runtime schema retains all non-JSON partitions; representative traversal and union paths retain hostile handling."
+  },
+  "total: oneOf schema refuses class instance without throwing": {
+    "withdrawn": "Unconstrained runtime schema retains all non-JSON partitions; representative traversal and union paths retain hostile handling."
+  },
+  "total: oneOf schema refuses NaN without throwing": {
+    "withdrawn": "Unconstrained runtime schema retains all non-JSON partitions; representative traversal and union paths retain hostile handling."
+  },
+  "total: oneOf schema refuses -0 without throwing": {
+    "withdrawn": "Unconstrained runtime schema retains all non-JSON partitions; representative traversal and union paths retain hostile handling."
+  },
+  "total: oneOf schema refuses throwing getter without throwing": {
+    "withdrawn": "Unconstrained runtime schema retains all non-JSON partitions; representative traversal and union paths retain hostile handling."
+  },
+  "total: oneOf schema refuses throwing Proxy without throwing": {
+    "withdrawn": "Unconstrained runtime schema retains all non-JSON partitions; representative traversal and union paths retain hostile handling."
+  },
+  "total: oneOf schema refuses symbol without throwing": {
+    "withdrawn": "Unconstrained runtime schema retains all non-JSON partitions; representative traversal and union paths retain hostile handling."
+  },
+  "total: oneOf schema refuses bigint without throwing": {
+    "withdrawn": "Unconstrained runtime schema retains all non-JSON partitions; representative traversal and union paths retain hostile handling."
+  },
+  "total: oneOf schema refuses undefined without throwing": {
+    "withdrawn": "Unconstrained runtime schema retains all non-JSON partitions; representative traversal and union paths retain hostile handling."
+  },
+  "total: oneOf schema refuses object with a symbol key without throwing": {
+    "withdrawn": "Unconstrained runtime schema retains all non-JSON partitions; representative traversal and union paths retain hostile handling."
+  },
+  "total: oneOf schema refuses array with a throwing getter item without throwing": {
+    "withdrawn": "Unconstrained runtime schema retains all non-JSON partitions; representative traversal and union paths retain hostile handling."
+  },
+  "RFC-UI03 DT (DSH name: same field changed, blur) draft \"Local draft\"; another editor saves \"Other editor\" → blur sends nothing; the draft stays; a role=alert says it was changed elsewhere": {
+    "withdrawn": "A text and numeric editor retain independent conflict, retry, Escape and revision checks; Enter and blur both survive without an all-field Cartesian product."
+  },
+  "RFC-UI03 DT (DSH name: same field changed, Enter) draft \"Local draft\"; another editor saves \"Other editor\" → Enter sends nothing; the draft stays; a role=alert says it was changed elsewhere": {
+    "withdrawn": "A text and numeric editor retain independent conflict, retry, Escape and revision checks; Enter and blur both survive without an all-field Cartesian product."
+  },
+  "RFC-UI03 DT (approval port: same field changed, blur) draft \"47620\"; another editor saves 47700 → blur sends nothing; the draft stays; a role=alert says it was changed elsewhere": {
+    "withdrawn": "A text and numeric editor retain independent conflict, retry, Escape and revision checks; Enter and blur both survive without an all-field Cartesian product."
+  },
+  "RFC-UI03 DT (approval port: same field changed, Enter) draft \"47620\"; another editor saves 47700 → Enter sends nothing; the draft stays; a role=alert says it was changed elsewhere": {
+    "withdrawn": "A text and numeric editor retain independent conflict, retry, Escape and revision checks; Enter and blur both survive without an all-field Cartesian product."
+  },
+  "RFC-UI03 ST (approval port: conflict → Enter again → saved) after the conflict alert, a second Enter sends one set of approval.port = 47620 with the live revision; it is saved; the alert goes": {
+    "withdrawn": "A text and numeric editor retain independent conflict, retry, Escape and revision checks; Enter and blur both survive without an all-field Cartesian product."
+  },
+  "RFC-UI03 DT (limit: same field changed, blur) draft \"300\"; another editor saves 400 → blur sends nothing; the draft stays; a role=alert says it was changed elsewhere": {
+    "withdrawn": "A text and numeric editor retain independent conflict, retry, Escape and revision checks; Enter and blur both survive without an all-field Cartesian product."
+  },
+  "RFC-UI03 DT (limit: same field changed, Enter) draft \"300\"; another editor saves 400 → Enter sends nothing; the draft stays; a role=alert says it was changed elsewhere": {
+    "withdrawn": "A text and numeric editor retain independent conflict, retry, Escape and revision checks; Enter and blur both survive without an all-field Cartesian product."
+  },
+  "RFC-UI03 ST (limit: conflict → Enter again → saved) after the conflict alert, a second Enter sends one set of maxQueuedInputs = 300 with the live revision; it is saved; the alert goes": {
+    "withdrawn": "A text and numeric editor retain independent conflict, retry, Escape and revision checks; Enter and blur both survive without an all-field Cartesian product."
+  },
+  "MULTI-2 settings EP/BVA one character name editor preserves a nonblank configured base verbatim and treats markup as text": {
+    "withdrawn": "The editor retains verbatim whitespace/padding, markup as text and long names; upstream name metadata contract retains separate round-trip tests."
+  },
+  "MULTI-2 settings EP/BVA already suffixed name editor preserves a nonblank configured base verbatim and treats markup as text": {
+    "withdrawn": "The editor retains verbatim whitespace/padding, markup as text and long names; upstream name metadata contract retains separate round-trip tests."
+  },
+  "MULTI-2 settings EP/BVA unicode name editor preserves a nonblank configured base verbatim and treats markup as text": {
+    "withdrawn": "The editor retains verbatim whitespace/padding, markup as text and long names; upstream name metadata contract retains separate round-trip tests."
+  },
+  "MULTI-2 settings EP/BVA length 63 name editor preserves a nonblank configured base verbatim and treats markup as text": {
+    "withdrawn": "The editor retains verbatim whitespace/padding, markup as text and long names; upstream name metadata contract retains separate round-trip tests."
+  },
+  "MULTI-2 settings EP/BVA length 64 name editor preserves a nonblank configured base verbatim and treats markup as text": {
+    "withdrawn": "The editor retains verbatim whitespace/padding, markup as text and long names; upstream name metadata contract retains separate round-trip tests."
+  },
+  "MULTI-2 settings EP/BVA length 128 name editor preserves a nonblank configured base verbatim and treats markup as text": {
+    "withdrawn": "The editor retains verbatim whitespace/padding, markup as text and long names; upstream name metadata contract retains separate round-trip tests."
+  },
+  "MULTI-2 settings EP/BVA length 129 name editor preserves a nonblank configured base verbatim and treats markup as text": {
+    "withdrawn": "The editor retains verbatim whitespace/padding, markup as text and long names; upstream name metadata contract retains separate round-trip tests."
+  },
+  "MULTI-2 settings EP/BVA length 4096 name editor preserves a nonblank configured base verbatim and treats markup as text": {
+    "withdrawn": "The editor retains verbatim whitespace/padding, markup as text and long names; upstream name metadata contract retains separate round-trip tests."
+  },
+  "C-WIRE-R2 limit maxQueuedInputs refused -1 maxQueuedInputs = -1 is refused and the value stays": {
+    "withdrawn": "Native settings retain min boundary for every limit and representative negative, fractional and string type partitions."
+  },
+  "C-WIRE-R2 limit maxQueuedInputs refused 0.5 maxQueuedInputs = 0.5 is refused and the value stays": {
+    "withdrawn": "Native settings retain min boundary for every limit and representative negative, fractional and string type partitions."
+  },
+  "C-WIRE-R2 limit maxQueuedInputs refused \"5\" maxQueuedInputs = \"5\" is refused and the value stays": {
+    "withdrawn": "Native settings retain min boundary for every limit and representative negative, fractional and string type partitions."
+  },
+  "C-WIRE-R2 limit argumentExcerptBytes refused -1 argumentExcerptBytes = -1 is refused and the value stays": {
+    "withdrawn": "Native settings retain min boundary for every limit and representative negative, fractional and string type partitions."
+  },
+  "C-WIRE-R2 limit argumentExcerptBytes refused 0.5 argumentExcerptBytes = 0.5 is refused and the value stays": {
+    "withdrawn": "Native settings retain min boundary for every limit and representative negative, fractional and string type partitions."
+  },
+  "C-WIRE-R2 limit argumentExcerptBytes refused \"5\" argumentExcerptBytes = \"5\" is refused and the value stays": {
+    "withdrawn": "Native settings retain min boundary for every limit and representative negative, fractional and string type partitions."
+  },
+  "C-WIRE-R2 limit readSessionMessages refused -1 readSessionMessages = -1 is refused and the value stays": {
+    "withdrawn": "Native settings retain min boundary for every limit and representative negative, fractional and string type partitions."
+  },
+  "C-WIRE-R2 limit readSessionMessages refused 0.5 readSessionMessages = 0.5 is refused and the value stays": {
+    "withdrawn": "Native settings retain min boundary for every limit and representative negative, fractional and string type partitions."
+  },
+  "C-WIRE-R2 limit readSessionMessages refused \"5\" readSessionMessages = \"5\" is refused and the value stays": {
+    "withdrawn": "Native settings retain min boundary for every limit and representative negative, fractional and string type partitions."
+  },
+  "C-WIRE-R2 limit readSessionBytes refused -1 readSessionBytes = -1 is refused and the value stays": {
+    "withdrawn": "Native settings retain min boundary for every limit and representative negative, fractional and string type partitions."
+  },
+  "C-WIRE-R2 limit readSessionBytes refused 0.5 readSessionBytes = 0.5 is refused and the value stays": {
+    "withdrawn": "Native settings retain min boundary for every limit and representative negative, fractional and string type partitions."
+  },
+  "C-WIRE-R2 limit readSessionBytes refused \"5\" readSessionBytes = \"5\" is refused and the value stays": {
+    "withdrawn": "Native settings retain min boundary for every limit and representative negative, fractional and string type partitions."
+  },
+  "MULTI-2 EP/BVA name empty modern metadata preserves base verbatim and appends literal -DSH": {
+    "withdrawn": "Real discovery and identity resource retain unset/whitespace fallback, padded and already-suffixed names, markup, Unicode and unbounded length representative; tunneled identity still checked."
+  },
+  "MULTI-2 EP/BVA name space modern metadata preserves base verbatim and appends literal -DSH": {
+    "withdrawn": "Real discovery and identity resource retain unset/whitespace fallback, padded and already-suffixed names, markup, Unicode and unbounded length representative; tunneled identity still checked."
+  },
+  "MULTI-2 EP/BVA name one character modern metadata preserves base verbatim and appends literal -DSH": {
+    "withdrawn": "Real discovery and identity resource retain unset/whitespace fallback, padded and already-suffixed names, markup, Unicode and unbounded length representative; tunneled identity still checked."
+  },
+  "MULTI-2 EP/BVA name length 63 modern metadata preserves base verbatim and appends literal -DSH": {
+    "withdrawn": "Real discovery and identity resource retain unset/whitespace fallback, padded and already-suffixed names, markup, Unicode and unbounded length representative; tunneled identity still checked."
+  },
+  "MULTI-2 EP/BVA name length 64 modern metadata preserves base verbatim and appends literal -DSH": {
+    "withdrawn": "Real discovery and identity resource retain unset/whitespace fallback, padded and already-suffixed names, markup, Unicode and unbounded length representative; tunneled identity still checked."
+  },
+  "MULTI-2 EP/BVA name length 128 modern metadata preserves base verbatim and appends literal -DSH": {
+    "withdrawn": "Real discovery and identity resource retain unset/whitespace fallback, padded and already-suffixed names, markup, Unicode and unbounded length representative; tunneled identity still checked."
+  },
+  "MULTI-2 EP/BVA name length 129 modern metadata preserves base verbatim and appends literal -DSH": {
+    "withdrawn": "Real discovery and identity resource retain unset/whitespace fallback, padded and already-suffixed names, markup, Unicode and unbounded length representative; tunneled identity still checked."
+  },
+  "MULTI-2 EP/BVA name length 4096 modern metadata preserves base verbatim and appends literal -DSH": {
+    "withdrawn": "Real discovery and identity resource retain unset/whitespace fallback, padded and already-suffixed names, markup, Unicode and unbounded length representative; tunneled identity still checked."
+  },
+  "UIPD-DRAW-NOTREADY stopped (zh) child stopped → lead \"Fishball 尚未就绪（已停止）。\" above \"状态 stopped\"; the state tag holds a StateDot before \"已停止\"": {
+    "withdrawn": "All not-ready states stay tested in English; code-bearing state tests the translated renderer."
+  },
+  "UIPD-DRAW-NOTREADY starting (zh) child starting → lead \"Fishball 尚未就绪（启动中）。\" above \"状态 starting\"; the state tag holds a StateDot before \"启动中\"": {
+    "withdrawn": "All not-ready states stay tested in English; code-bearing state tests the translated renderer."
+  },
+  "UIPD-DRAW-NOTREADY waiting (zh) child waiting → lead \"Fishball 尚未就绪（等待中）。\" above \"状态 waiting\"; the state tag holds a StateDot before \"等待中\"": {
+    "withdrawn": "All not-ready states stay tested in English; code-bearing state tests the translated renderer."
+  },
+  "UIPD-DRAW-NOTREADY stopping (zh) child stopping → lead \"Fishball 尚未就绪（停止中）。\" above \"状态 stopping\"; the state tag holds a StateDot before \"停止中\"": {
+    "withdrawn": "All not-ready states stay tested in English; code-bearing state tests the translated renderer."
+  },
+  "UIPD-DRAW-NOTREADY disabled (zh) child disabled → lead \"Fishball 尚未就绪（已禁用）。\" above \"状态 disabled\" and \"代码 NATIVE_DISABLED\"; the state tag holds a StateDot before \"已禁用\"": {
+    "withdrawn": "All not-ready states stay tested in English; code-bearing state tests the translated renderer."
   }
 }

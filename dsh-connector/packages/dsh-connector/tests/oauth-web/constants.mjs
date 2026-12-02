@@ -66,14 +66,6 @@ export const RELAYED = Object.freeze({
 })
 
 /** The task that owns each flow C-OAUTH-WEB cannot run alone (v3-tasks.md). */
-export const LATER = Object.freeze({
-  metadata: 'C-OAUTH (W2): protected-resource and AS metadata documents, the token endpoint over HTTP',
-  verifier: 'C-OAUTH (W2): BearerVerifier answers 401 for a revoked or foreign-audience access token',
-  mcp: 'C-HTTP (W2): MCP calls at full power with the code-grant access token',
-  wire: 'C-WIRE (W4b): stock SDK clients (both SDKs) and the Python client end to end, metadata authorization_endpoint following the approval port, native settings',
-  docs: 'DOCS (W5): the README tunnel note (only DSH\'s listener forwarded)',
-  marks: 'U-MARKS (W4): principal shown as ID: <id> wherever it appears',
-})
 
 /** R-OA-11/12/15: the page wording the requirements quote. Matched case-insensitively. */
 export const PAGE_TEXT = Object.freeze({

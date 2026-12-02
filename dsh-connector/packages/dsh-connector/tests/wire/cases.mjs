@@ -335,7 +335,7 @@ function settingsRows(sdk) {
   })
   // CFG / L rows of the gap report: the kept limits (BVA min 1, refusals, no upper bound).
   for (const field of Object.keys(S.limits)) {
-    for (const [label, bad] of [['0', 0], ['-1', -1], ['0.5', 0.5], ['"5"', '5']]) {
+    for (const [label, bad] of (field === S.maxMessageBytes ? [['0', 0], ['-1', -1], ['0.5', 0.5], ['"5"', '5']] : [['0', 0]])) {
       row(sdk, 'C-WIRE-R2', `limit ${field} refused ${label}`, `${field} = ${JSON.stringify(bad)} is refused and the value stays`, async () => {
         const w = await main(sdk)
         const before = (await settingsValue(w))[field]

@@ -336,15 +336,3 @@ export const MOVED_LIMITS = Object.freeze({
 })
 
 /** Owners of the rows K1 cannot check (v3-tasks.md W2–W4). */
-export const LATER = Object.freeze({
-  http: 'C-HTTP (MCP route, check order, limits)',
-  oauth: 'C-OAUTH (token endpoint, access tokens, 401s)',
-  pair: 'C-PAIR (pair store, pair / set_name, names)',
-  mailbox: 'C-MAILBOX (ledger, inbox_poll / inbox_ack)',
-  route: 'C-ROUTE (recipients, watching is managing)',
-  tools: 'C-TOOLS (core tools over MCP)',
-  status: 'F-STATUS (core status, plugin-set completeness)',
-  board: 'FEAT-PEERS (board retention)',
-  intercept: 'K3 (fishballInstance.events.intercept freeze) and F-INTERCEPT',
-  adapter: 'C-MCP-ADAPTER (provisional on spike V3-S7c)',
-})

@@ -9,6 +9,7 @@
  */
 import assert from 'node:assert/strict'
 import { caseTest, declarationText } from './cases.mjs'
+import { assertSchemaMatrix } from './schema-matrix.mjs'
 import { DISCOVERY_FIXTURE as F, DISCOVERY_TOOLS as D } from './discovery-constants.mjs'
 import { validatorFor } from './schema-module.mjs'
 
@@ -55,15 +56,9 @@ export function registerDiscoveryContractCases(sdk) {
       assert.equal(compile(out)({ ok: false, code: mod.REFUSAL.operationFailed, message: 'text' }), true, 'refusal with message')
       assert.equal(compile(mod.refusalSchema())({ ok: false, code: mod.REFUSAL.featureOff }), true)
     })
-    for (const [label, value] of fixtures.accepted) {
-      caseTest(sdk, 'DISCOVERY-BVA-02', `${name} admits (${label})`, 'the output schema admits the success shape', async (mod) => {
-        assert.equal((await validatorFor(sdk))(mod.toolDefinition(name).outputSchema)(value), true, JSON.stringify(value))
-      })
-    }
-    for (const [label, value] of fixtures.refused) {
-      caseTest(sdk, 'DISCOVERY-BVA-03', `${name} refuses (${label})`, 'the output schema refuses a result outside the success and refusal shapes', async (mod) => {
-        assert.equal((await validatorFor(sdk))(mod.toolDefinition(name).outputSchema)(value), false, JSON.stringify(value))
-      })
-    }
+    caseTest(sdk, "DISCOVERY-BVA-02", `${name} output matrix`, "the published output schema accepts valid results and rejects malformed results", async (mod) => {
+      const validate = (await validatorFor(sdk))(mod.toolDefinition(name).outputSchema)
+      assertSchemaMatrix(validate, fixtures)
+    })
   }
 }

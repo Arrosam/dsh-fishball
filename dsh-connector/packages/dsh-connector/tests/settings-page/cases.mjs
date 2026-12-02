@@ -16,7 +16,7 @@ import test from 'node:test'
 import { caseName } from 'dsh-connector-test-helpers/cases'
 import { textOf } from 'dsh-connector-test-helpers/page/react-shim'
 import { eventually, leaksOf, worldFor } from '../tokens/world.mjs'
-import { CLIENT, FIXTURE, HTTP, LATER, ROUTE, SETTINGS_REFUSAL, SUBJECT, VALUE_ANYWHERE, VALUE_PATTERN, WAIT } from './constants.mjs'
+import { CLIENT, FIXTURE, HTTP, ROUTE, SETTINGS_REFUSAL, SUBJECT, VALUE_ANYWHERE, VALUE_PATTERN, WAIT } from './constants.mjs'
 import { click, input, openTokensPage, treeText } from './page.mjs'
 import { clientSource, pageModule, routesOf, send } from './subject.mjs'
 

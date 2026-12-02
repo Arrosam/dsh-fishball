@@ -114,10 +114,6 @@ export const FIXTURE = Object.freeze({
 })
 
 /** Rows another level or task owns. */
-export const LATER = Object.freeze({
-  fence: 'C-WIRE (the route mounted in a real DSH: owner-only, behind DSH\'s Host and Origin fence; a non-owner or cross-origin request is refused before it reaches the route)',
-  plugins: 'E2E (the Plugins page of a real DSH in a browser: the row\'s configure control opens this page; the clipboard really holds the value)',
-})
 
 /**
  * UI-POLISH-D rows (polish-cases.mjs; the requirements relayed 2026-11-18): the page is three titled

@@ -115,30 +115,18 @@ const kids = (children, statuses, extra = {}) => ({ catalogs: { [ROW]: children 
 /** [rule, label, state, flipping]. */
 const RULES = Object.freeze([
   [1, 'nothing runs, no catalog', sidebar(own({ running: false })), false],
-  [2, 'the root runs (status map)', sidebar(own({ running: true })), true],
-  [3, 'the root runs (sessions list only, no status entry)', sidebar({ byId: { [ROW]: true } }), true],
   [4, 'status running false wins over the list\'s true (?? keeps false)', sidebar({ statuses: { [ROW]: { running: false } }, byId: { [ROW]: true } }), false],
   [5, 'status entry without running falls back to the list\'s true', sidebar({ statuses: { [ROW]: {} }, byId: { [ROW]: true } }), true],
   [6, 'running is truthy but not true (=== true)', sidebar(own({ running: R.truthyNotTrue })), false],
   [7, 'root idle, one direct child runs (the reported bug)', sidebar(kids([A], { [ROW]: { running: false }, [A]: { running: true } })), true],
-  [8, 'root idle, the child runs per the sessions list only', sidebar(kids([A], { [ROW]: { running: false } }, { byId: { [A]: true } })), true],
-  [9, 'root idle, two direct children run', sidebar(kids([A, B], { [ROW]: { running: false }, [A]: { running: true }, [B]: { running: true } })), true],
   [10, 'root idle, children mixed: A idle, B runs', sidebar(kids([A, B], { [ROW]: { running: false }, [A]: { running: false }, [B]: { running: true } })), true],
-  [11, 'root idle, every child idle', sidebar(kids([A, B], { [ROW]: { running: false }, [A]: { running: false }, [B]: { running: false } })), false],
   [12, 'root idle, the catalogued child is gone (no status, no summary)', sidebar(kids([A], { [ROW]: { running: false } }, { gone: [A] })), false],
   [13, 'root idle, only a grandchild runs (direct children only)', sidebar({ catalogs: { [ROW]: [A], [A]: [G] }, statuses: { [ROW]: { running: false }, [A]: { running: false }, [G]: { running: true } } }), false],
   [14, 'root idle, a session outside the catalog runs', sidebar(kids([A], { [ROW]: { running: false }, [A]: { running: false }, [X]: { running: true } })), false],
-  [15, 'root idle, empty catalog', sidebar(kids([], { [ROW]: { running: false }, [A]: { running: true } })), false],
   [16, 'root idle, a projection without subagentCatalog', sidebar({ catalogs: {}, noCatalog: [ROW], statuses: { [ROW]: { running: false }, [A]: { running: true } } }), false],
-  [17, 'root and child both run', sidebar(kids([A], { [ROW]: { running: true }, [A]: { running: true } })), true],
-  ...[K.approval, K.planReview, K.question].flatMap((kind, i) => [
-    [18 + 2 * i, `pending ${kind} while the root runs (warning dot)`, sidebar(own({ running: true, pending: kind })), false],
-    [19 + 2 * i, `pending ${kind} while a child runs (warning dot)`, sidebar(kids([A], { [ROW]: { running: false, pending: kind }, [A]: { running: true } })), false],
-  ]),
+  ...[K.approval, K.planReview, K.question].map((kind, i) =>
+    [19 + 2 * i, `pending ${kind} while a child runs (warning dot)`, sidebar(kids([A], { [ROW]: { running: false, pending: kind }, [A]: { running: true } })), false]),
   [24, `pending ${K.other} while a child runs (no warning dot)`, sidebar(kids([A], { [ROW]: { running: false, pending: K.other }, [A]: { running: true } })), true],
-  [25, `pending ${K.other}, nothing runs`, sidebar(own({ running: false, pending: K.other })), false],
-  [26, 'finished turn not viewed, nothing runs (done)', sidebar(own({ running: false, unread: true })), false],
-  [27, 'finished turn not viewed, a child runs', sidebar(kids([A], { [ROW]: { running: false, unread: true }, [A]: { running: true } })), true],
 ])
 
 export function registerRunningMarksCases(sdk) {

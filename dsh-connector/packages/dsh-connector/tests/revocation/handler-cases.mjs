@@ -76,10 +76,7 @@ import {
   NO_ASK, assertDroppedEmpty, assertNotLive, assertRetiredBeforeDrop, assertRetiredIn, journalOf, listed,
   retirementsNaming, row, withdrawnRow,
 } from './cases.mjs'
-import {
-  CASE, EVENT_TYPE, FIXTURE, HANDLER_FIXTURE, HANDLER_WAIT, LATER, LOGGED_LEVELS, MAILBOX, NOTE_RULE, OP, PHASE, PORT, REFUSAL, RELAYED_TIMING,
-  REVOCATION, TIMER, WAIT,
-} from './constants.mjs'
+import { CASE, EVENT_TYPE, FIXTURE, HANDLER_FIXTURE, HANDLER_WAIT, LOGGED_LEVELS, MAILBOX, NOTE_RULE, OP, PHASE, PORT, REFUSAL, RELAYED_TIMING, REVOCATION, TIMER, WAIT } from './constants.mjs'
 
 /** C-WIRE-2 (the user's q5, "Remove agentToken entirely"): no designated agent, so no designated role to keep or clear. */
 const NO_DESIGNATED = 'withdrawn by C-WIRE-2: the user (q5) "Remove agentToken entirely" — no designated role, no setDesignated, no no-recipient queue (第三版其实就是第一版)'

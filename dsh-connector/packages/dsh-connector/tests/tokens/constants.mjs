@@ -121,13 +121,3 @@ export const WAIT = Object.freeze({
   quietMs: 300,
   testMs: 30000,
 })
-
-/** Rows that need a later task or another level: each names the owner. */
-export const LATER = Object.freeze({
-  surfaces: 'C-WIRE (the wired connector: settings read-back, every browser response and DSH UI grepped for the value)',
-  tokenEndpoint: 'C-WIRE (C-OAUTH\'s token endpoint over this registry: invalid_client for a disabled, deleted, duplicated or record-less entry)',
-  accessTokens: 'C-WIRE (C-OAUTH\'s access tokens invalidated through onRevoked and the entry generation)',
-  hostedChild: 'I-HOST (the hosted value stored in the child\'s credential store only, and left there dead after a delete; no hosted child is launched here)',
-  formStatus: 'C-WIRE (the read-only pair columns of each entry on the connector\'s page; R-ID-12)',
-  timing: 'code review (constant-time compare is not observable black-box without a flaky timing test)',
-})

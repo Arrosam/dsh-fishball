@@ -12,6 +12,7 @@ import assert from 'node:assert/strict'
 import fs from 'node:fs'
 import path from 'node:path'
 import { caseTest, declarationText } from './cases.mjs'
+import { assertSchemaMatrix } from './schema-matrix.mjs'
 import { PRESETS_FIXTURE as F, SESSION_PRESETS as P } from './presets-constants.mjs'
 import { validatorFor } from './schema-module.mjs'
 import { FOLDER as K3_FOLDER } from '../k3-host-services/constants.mjs'
@@ -45,16 +46,10 @@ export function registerPresetsContractCases(sdk) {
     assert.equal(validate({ ok: false, code: mod.REFUSAL.featureOff }), true, 'feature-off refusal')
     assert.equal(validate({ ok: false, code: mod.REFUSAL.operationFailed, message: 'text' }), true, 'refusal with message')
   })
-  for (const [label, value] of F.accepted) {
-    caseTest(sdk, 'PRESETS-BVA-02', `admits (${label})`, 'the output schema admits the success shape', async (mod) => {
-      assert.equal((await validatorFor(sdk))(mod.toolDefinition(P.name).outputSchema)(value), true, JSON.stringify(value))
-    })
-  }
-  for (const [label, value] of F.refused) {
-    caseTest(sdk, 'PRESETS-BVA-03', `refuses (${label})`, 'the output schema refuses a result outside the success and refusal shapes (closed)', async (mod) => {
-      assert.equal((await validatorFor(sdk))(mod.toolDefinition(P.name).outputSchema)(value), false, JSON.stringify(value))
-    })
-  }
+  caseTest(sdk, "PRESETS-BVA-02", 'output matrix', "the closed output admits roster results and rejects malformed results", async (mod) => {
+    const validate = (await validatorFor(sdk))(mod.toolDefinition(P.name).outputSchema)
+    assertSchemaMatrix(validate, F)
+  })
 
   // ------------------------------------------------------------------ session_start's preset
   caseTest(sdk, 'PRESETS-EP-02', 'session_start input', 'session_start declares an optional string preset; its required arguments are unchanged; model and reasoningEffort stay optional', async (mod) => {

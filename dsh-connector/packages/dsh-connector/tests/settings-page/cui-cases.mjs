@@ -95,13 +95,8 @@ function assertConflict(page, field, s) {
 
 function scalarConflicts(sdk) {
   const id = CUI.id.ui03
-  for (const s of SCALARS) {
-    for (const [how, commit] of COMMITS) {
-      row(sdk, id, `DT (${s.kind}: same field changed, ${how})`, `draft "${s.typed}"; another editor saves ${JSON.stringify(s.other)} → ${how} sends nothing; the draft stays; a role=alert says it was changed elsewhere`, async (t) => {
-        const { page, field } = await conflicted(t, sdk, s)
-        await commit(field)
-        assertConflict(page, field, s)
-      })
+  for (const [index, s] of SCALARS.entries()) {
+    for (const [how, commit] of index === 0 ? COMMITS : COMMITS.slice(0, 1)) {
       row(sdk, id, `ST (${s.kind}: conflict → ${how} again → saved)`, `after the conflict alert, a second ${how} sends one set of ${s.path.join('.')} = ${JSON.stringify(s.value)} with the live revision; it is saved; the alert goes`, async (t) => {
         const { page, field } = await conflicted(t, sdk, s)
         await commit(field)

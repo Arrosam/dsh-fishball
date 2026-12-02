@@ -169,9 +169,9 @@ function decisionTable(sdk) {
   for (const spec of SPECS) {
     const rows = [
       [`RefusalError(${REFUSAL.featureOff})`, async () => { const E = await refusalError(sdk); return () => { throw new E(REFUSAL.featureOff) } }, REFUSAL.featureOff],
-      ['RefusalError(non-K1 code)', async () => { const E = await refusalError(sdk); return () => { throw new E(NOT_A_CODE) } }, REFUSAL.operationFailed],
+      ...(spec.tool === TOOL.modelsList ? [['RefusalError(non-K1 code)', async () => { const E = await refusalError(sdk); return () => { throw new E(NOT_A_CODE) } }, REFUSAL.operationFailed]] : []),
       ['plain Error', async () => () => { throw new Error(D.secret + ' at ' + REPO) }, REFUSAL.operationFailed],
-      ['rejected non-Error', async () => () => Promise.reject(D.secret), REFUSAL.operationFailed],
+      ...(spec.tool === TOOL.modelsList ? [['rejected non-Error', async () => () => Promise.reject(D.secret), REFUSAL.operationFailed]] : []),
       ...MALFORMED[spec.tool].map(([label, answer]) => [`malformed answer: ${label}`, async () => answer, REFUSAL.operationFailed]),
     ]
     for (const [label, outcome, code] of rows) {

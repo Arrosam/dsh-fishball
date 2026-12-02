@@ -7,6 +7,7 @@
  */
 import assert from 'node:assert/strict'
 import { caseTest } from './cases.mjs'
+import { assertSchemaMatrix } from './schema-matrix.mjs'
 import { RUNNING_SUBAGENTS as R, RUNNING_SUBAGENTS_RESULTS as F } from './running-subagents-constants.mjs'
 import { validatorFor } from './schema-module.mjs'
 
@@ -25,16 +26,10 @@ export function registerRunningSubagentsContractCases(sdk) {
     for (const key of [...R.kept, R.field]) assert.ok(s.required?.includes(key), key + ' is not required')
     assert.equal(s.additionalProperties, false, 'the summary is no longer closed')
   })
-  for (const [label, value] of F.accepted) {
-    caseTest(sdk, R.id.bva, `admits (${label})`, 'the sessions_list output schema admits the success', async (mod) => {
-      assert.equal((await validatorFor(sdk))(mod.toolDefinition(R.tool).outputSchema)(value), true, JSON.stringify(value))
-    })
-  }
-  for (const [label, value] of F.refused) {
-    caseTest(sdk, R.id.bva, `refuses (${label})`, 'the sessions_list output schema refuses the result', async (mod) => {
-      assert.equal((await validatorFor(sdk))(mod.toolDefinition(R.tool).outputSchema)(value), false, JSON.stringify(value))
-    })
-  }
+  caseTest(sdk, R.id.bva, 'session summary matrix', "the closed sessions_list schema admits valid counts and rejects malformed summaries", async (mod) => {
+    const validate = (await validatorFor(sdk))(mod.toolDefinition(R.tool).outputSchema)
+    assertSchemaMatrix(validate, F)
+  })
   caseTest(sdk, R.id.dt, 'refusal', 'the refusal envelope needs no session summary', async (mod) => {
     assert.equal((await validatorFor(sdk))(mod.toolDefinition(R.tool).outputSchema)({ ok: false, code: mod.REFUSAL.featureOff }), true)
   })

@@ -27,10 +27,7 @@
 import assert from 'node:assert/strict'
 import { caseTest } from 'dsh-connector-test-helpers/cases'
 import { validatorFor } from '../contract/k1-mcp-schema/schema-module.mjs'
-import {
-  DECISION, EVENT_TYPE, FIXTURE, LATER, LEAK, MAILBOX, MCP_RESULT, PAIR_ADVICE, PAIR_ONLY, REFUSAL, REMOVED, RISK, XSEC,
-  SESSION_CONTROL, TOOL, TOOL_NAMES, formatOfferId, toolDefinition,
-} from './constants.mjs'
+import { DECISION, EVENT_TYPE, FIXTURE, LEAK, MAILBOX, MCP_RESULT, PAIR_ADVICE, PAIR_ONLY, REFUSAL, REMOVED, RISK, XSEC, SESSION_CONTROL, TOOL, TOOL_NAMES, formatOfferId, toolDefinition } from './constants.mjs'
 import { protocolCodes, toolsWorld } from './subject.mjs'
 import { registerReviewXToolsCases } from './review-x-cases.mjs'
 import { assertGeneratedName } from '../pairs/cases.mjs'

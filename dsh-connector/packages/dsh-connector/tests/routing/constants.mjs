@@ -214,11 +214,6 @@ export const WAIT = Object.freeze({
 })
 
 /** Owners of rows C-ROUTE cannot check alone (v3-tasks.md W3–W4; the brief's "Not yours"). */
-export const LATER = Object.freeze({
-  wire: 'C-WIRE (binding the session source to a real DSH session controller on both SDKs; Fishball 2026-11-14 #7)',
-  wireRoutes: 'C-WIRE (the connector row: nothing but its listed routes is served; the service is a Cordis service of this process only)',
-  wireToUser: 'C-WIRE (DSH approval binding: a retired or unmanaged offer is answered by the user in the session)',
-})
 
 /**
  * SESSION-PRESETS domain rows (presets-cases.mjs): fixture rosters as DSH's agentPresets would answer

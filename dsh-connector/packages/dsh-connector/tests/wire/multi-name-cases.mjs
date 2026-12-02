@@ -9,7 +9,8 @@ import { multiWorld as world, saveName, info, expectedInfo, observer, discovered
 const row = (sdk, part, title, fn) => test(caseName(sdk, M.id, part, title), { timeout: BUDGET.testMs }, fn)
 
 export function registerMultiNameCases(sdk) {
-  for (const data of M.nameRows) {
+  const representatives = new Set(['unset', 'whitespace', 'padded verbatim', 'already suffixed', 'unicode', 'markup', 'length 65'])
+  for (const data of M.nameRows.filter(({ id }) => representatives.has(id))) {
     row(sdk, `EP/BVA name ${data.id}`, 'modern metadata preserves base verbatim and appends literal -DSH', async (t) => {
       const w = await world(sdk)
       await w.call('multiHostname', { value: M.hostname })

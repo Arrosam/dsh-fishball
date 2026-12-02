@@ -4,8 +4,8 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { caseName } from 'dsh-connector-test-helpers/cases'
-import { ATTR, BACKEND, EMBED, EXPECT, FIXTURE, HTTP, MATRIX, ROUTE, SLOT, TAG, TEXT, TOOL, WAIT, WINDOW, WIRE } from './constants.mjs'
-import { hostWorld, openPage, byTag, withAttr, textIn, press, row, sessionProps } from './subject.mjs'
+import { ATTR, BACKEND, EMBED, EXPECT, FIXTURE, HTTP, MATRIX, ROUTE, SLOT, TAG, TOOL, WAIT, WINDOW, WIRE } from './constants.mjs'
+import { hostWorld, openPage, byTag, textIn } from './subject.mjs'
 const wire = (sdk, id, part, title, fn) => test(caseName(sdk, id, part, title), { timeout: WAIT.testMs }, fn)
 const relativeRoutes = () => Object.fromEntries(Object.entries(BACKEND.routes).map(([key, route]) => [key, route[1].slice(ROUTE.absolutePrefix.length)]))
 export function registerUWireCases(sdk) {

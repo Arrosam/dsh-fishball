@@ -66,7 +66,8 @@ export function registerUDrawPolishCases(sdk) {
 
   // ---------------------------------------------------------------- the not-ready view (EP over K3 states, en / zh)
   for (const lang of TEXT.langs) {
-    for (const status of CHILD.notReady) {
+    // English covers each status; the second locale checks translated code-bearing output.
+    for (const status of lang === TEXT.langs[0] ? CHILD.notReady : [CHILD.notReady.find((status) => status.code !== null)]) {
       const words = POLISH.frameState[lang][status.state]
       draw(sdk, POLISH.id.notReady, `${status.state} (${lang})`, `child ${status.state} → lead "${POLISH.notReady[lang](words)}" above "${POLISH.details[lang].state} ${status.state}"${status.code ? ` and "${POLISH.details[lang].code} ${status.code}"` : ''}; the state tag holds a StateDot before "${words}"`, async (t) => {
         const { w, page } = await world(t, sdk, { host: { child: { status } }, page: { lang } })

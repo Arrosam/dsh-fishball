@@ -163,14 +163,6 @@ export const LEAK = Object.freeze({
 export const WAIT = Object.freeze({ ackMs: 10000 })
 
 /** Owners of the rows C-TOOLS cannot run alone (Fishball's answer to Q2, 2026-11-14). */
-export const LATER = Object.freeze({
-  // C-WIRE-2: these rows need a real DSH domain, which this suite's tripwire domain deliberately is not; they
-  // run on a real DSH in packages/dsh-connector/tests/interactions (suite dsh-connector.interactions) and wire/.
-  firstCommit: 'covered by C-WIRE-2 on a real DSH: dsh-connector.interactions APR-01/04/06/07/08/10 (approvals), FLW-02/03/05 (questions); this suite keeps a tripwire domain (unit level)',
-  domain: 'covered by C-WIRE-2 / C-WIRE on a real DSH: dsh-connector.wire PLAT-EP-02 4a, RDR-07 / PLAT-EP-02 5, dsh-connector.interactions MSG-09; this suite keeps a tripwire domain (unit level)',
-  attention: 'U-ATTN (embed-ui.attention.* contributed through C-EXT when embed-UI is present)',
-  settings: 'C-WIRE (the connector settings schema: no setting stops delegated items)',
-})
 
 /** X-SEC X-02 (C-WIRE-2): approval_answer admits K1 ANSWER_DECISIONS only, and no `question`. */
 export const XSEC = Object.freeze({ id: 'X-SEC X-02', decisions: ANSWER_DECISIONS, ask: DECISION.ask, questionMember: 'question' })

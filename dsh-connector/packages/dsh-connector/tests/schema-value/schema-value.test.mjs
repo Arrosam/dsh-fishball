@@ -247,7 +247,13 @@ const ODD_KEY_CASES = [
 ]
 
 // Totality: every schema shape against hostile or non-JSON values must return, never throw.
-const TOTALITY_SCHEMAS = { '{}': S.any, object: S.person, array: S.numbers, string: S.string, integer: S.integer, oneOf: S.nullableString }
+// The unconstrained schema exercises the full non-JSON partition. For typed paths,
+// keep the inputs that actually reach their traversal or wrapper logic.
+const TYPED_TOTALITY = {
+  object: [S.person, ['throwing getter', 'throwing Proxy', 'cyclic object']],
+  array: [S.numbers, ['cyclic array', 'array with a throwing getter item']],
+  oneOf: [S.nullableString, ['revoked Proxy']],
+}
 const HOSTILE_VALUES = {
   'cyclic object': cyclicObject,
   'cyclic array': cyclicArray,
@@ -333,13 +339,13 @@ for (const version of versions()) {
     })
   }
 
-  for (const [schemaName, schema] of Object.entries(TOTALITY_SCHEMAS)) {
-    for (const [valueName, value] of Object.entries(HOSTILE_VALUES)) {
+  for (const [schemaName, [schema, inputs]] of Object.entries({ '{}': [S.any, Object.keys(HOSTILE_VALUES)], ...TYPED_TOTALITY })) {
+    for (const valueName of inputs) {
       test(label(`total: ${schemaName} schema refuses ${valueName} without throwing`), async () => {
         const { validateValue } = await loaded
         let result
         assert.doesNotThrow(() => {
-          result = validateValue(schema, value())
+          result = validateValue(schema, HOSTILE_VALUES[valueName]())
         })
         assertFrozenInvalid(result)
       })

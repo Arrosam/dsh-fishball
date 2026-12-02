@@ -147,11 +147,3 @@ export const WAIT = Object.freeze({
 })
 
 /** Owners of the rows this task cannot check (v3-tasks.md W3–W5). */
-export const LATER = Object.freeze({
-  http: 'C-HTTP (the endpoint\'s 401 before any MCP processing)',
-  tools: 'C-TOOLS (tools/list composition: core tools first, pair-only tokens see none)',
-  facade: 'F-FACADE (core\'s façade and the X9 path in the Fishball DSH)',
-  attention: 'U-ATTN (embed-UI\'s attention latch and its contributed tools)',
-  wire: 'C-WIRE (the connector settings schema: no per-contributor rows, no quarantine control)',
-  matrix: 'X-MATRIX (a real dsh-hmr hot reload on a real DSH)',
-})

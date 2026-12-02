@@ -34,10 +34,7 @@ import { describeRef, has, ownFiles, tokensOf, unitOf } from 'dsh-connector-test
 import { caseTest, dshInspect, integrationCase as gatedCase } from 'dsh-connector-test-helpers/cases'
 import { DSH_FIELD, JS_FILE, NPM, SDK, V3 } from 'dsh-connector-test-helpers/static/constants'
 import { npmTempRoot, observe, readManifest } from 'dsh-connector-test-helpers/static/packages'
-import {
-  BASE, CARD_SLOTS, CHILD_COPY, CONNECTOR_CLIENT, GIT, CLIENT_LOADER_ERROR, EMBED, EMBED_WORDS, EXPECTED_MARKS, EXPECTED_UI, FIELD, FISHBALL_PREFIX, HOST_SLOTS,
-  INTEGRATION, LATER, WINDOW_UI, matchesExpected,
-} from './constants.mjs'
+import { BASE, CARD_SLOTS, CHILD_COPY, CONNECTOR_CLIENT, CLIENT_LOADER_ERROR, EMBED, EMBED_WORDS, EXPECTED_MARKS, EXPECTED_UI, FIELD, FISHBALL_PREFIX, HOST_SLOTS, INTEGRATION, WINDOW_UI, matchesExpected } from './constants.mjs'
 import { hostGraph, openMainPage } from './page.mjs'
 
 const run = promisify(execFile)

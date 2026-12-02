@@ -4,9 +4,7 @@
  * second implementation of them:
  * - create/message/redirect/stop/read/describe use sessionController.create, resolveAgent,
  *   cancel, state, projections and the history page, sessions.flush, agents.get,
- *   workspaceRegistry and the optional sessionTitle service. The cold reads use the remote APIs
- *   present in 0.2.2-rc.1 (the legacy inspect entry does not exist there), so the port works on
- *   both the 0.2.1 and the 0.2.2 main host;
+ *   workspaceRegistry and the optional sessionTitle service. Cold reads use the supported host’s passive APIs;
  * - who manages a session is K1c `ManagedState`'s alone (the caller's `onCreated`); this port keeps
  *   no managed, watch or audit state.
  *
@@ -253,19 +251,14 @@ export function createSessionPort(ctx, options) {
   }
 
   /**
-   * Running and pending-input for one Session. 0.2.2 owns a passive state read; 0.2.1 has none,
-   * so its live agent's status is the running flag and its waiting requests are not exposed on
-   * this API (pendingInteraction stays false there).
+   * Running and pending-input for one session, without resuming it.
    */
   async function activityOf(sessionId) {
-    if (typeof ctx.sessionController.state === 'function') {
-      const passive = await ctx.sessionController.state({ sessionId }, NEVER_ABORTED)
-      return {
-        running: passive.running === true,
-        pendingInteraction: Array.isArray(passive.pendingInput) && passive.pendingInput.some((kind) => WAITING_INPUT.includes(kind)),
-      }
+    const passive = await ctx.sessionController.state({ sessionId }, NEVER_ABORTED)
+    return {
+      running: passive.running === true,
+      pendingInteraction: Array.isArray(passive.pendingInput) && passive.pendingInput.some((kind) => WAITING_INPUT.includes(kind)),
     }
-    return { running: ctx.agents.get(sessionId)?.status === RUNNING_AGENT, pendingInteraction: false }
   }
 
   /**
@@ -283,20 +276,16 @@ export function createSessionPort(ctx, options) {
 
   /**
    * The events a bounded read scans: the whole log, so empty-text messages and the caps are
-   * counted by read() alone. 0.2.2 reads one page up to the passive cursor with a budget of every
-   * event (a page counts messages, and the log has no more messages than events); 0.2.1 has no
-   * passive state read but its inspection returns the whole log.
+   * counted by read() alone. Use one page up to the passive cursor with a budget of every event:
+   * a page counts messages, and the log has no more messages than events.
    */
   async function readEventsOf(sessionId) {
-    if (typeof ctx.sessionController.state === 'function') {
-      const { cursor } = await ctx.sessionController.state({ sessionId }, NEVER_ABORTED)
-      const page = await pageOf(sessionId, cursor, Math.max(MIN_PAGE_MESSAGES, cursor + 1))
-      return (page.records ?? []).map((record) => record.event ?? record)
-    }
-    return (await ctx.sessionController.inspect(sessionId, NEVER_ABORTED)).events
+    const { cursor } = await ctx.sessionController.state({ sessionId }, NEVER_ABORTED)
+    const page = await pageOf(sessionId, cursor, Math.max(MIN_PAGE_MESSAGES, cursor + 1))
+    return (page.records ?? []).map((record) => record.event ?? record)
   }
 
-  /** Live-only ordering: use the public row baseline shared by both supported DSH versions. */
+  /** Live-only ordering: use the public session-list baseline. */
   async function emitDeliveryActivity(sessionId) {
     const { items } = await ctx.sessionController.list({}, NEVER_ABORTED)
     const row = items.find((item) => item.sessionId === sessionId)

@@ -139,6 +139,3 @@ export const MISUSE = Object.freeze({
 export const LOGGED_LEVELS = Object.freeze(['warn', 'error'])
 
 /** Owners of rows C-REVOKE cannot check with its own module. */
-export const LATER = Object.freeze({
-  wire401: 'C-WIRE (C-OAUTH\'s verifier behind C-HTTP\'s route in one connector: C-REVOKE never touches access tokens; the verifier half runs in packages/dsh-connector/tests/oauth AUTH-UC-06 main step 2)',
-})

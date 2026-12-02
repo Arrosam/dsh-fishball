@@ -24,10 +24,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 import test from 'node:test'
 import { caseName } from 'dsh-connector-test-helpers/cases'
-import {
-  ENTRY_STATUS, FIXTURE, HOSTED_LABEL, LATER, NO_SUCH_MEMBER, REQUIREMENT, REVOCATION_KIND, SECRET_FIELDS, SETTINGS_REFUSAL, STORE, SUBJECT,
-  TOKEN_VALUE, VALUE_ANYWHERE, VALUE_PATTERN, WAIT,
-} from './constants.mjs'
+import { ENTRY_STATUS, FIXTURE, HOSTED_LABEL, NO_SUCH_MEMBER, REQUIREMENT, REVOCATION_KIND, SECRET_FIELDS, SETTINGS_REFUSAL, STORE, SUBJECT, TOKEN_VALUE, VALUE_ANYWHERE, VALUE_PATTERN, WAIT } from './constants.mjs'
 import { tokensModule } from './subject.mjs'
 import { answersOf, digestOf, eventually, leaksOf, staysFalse, worldFor } from './world.mjs'
 

@@ -234,13 +234,3 @@ export const ASK_CARD = Object.freeze({
 export const RESOLVE_DEPTH = 8
 
 /** Owners of the rows K3 cannot check (v3-tasks.md W2–W6 at `b1295de`). */
-export const LATER = Object.freeze({
-  route: 'C-ROUTE (hand-over service behaviour: managed state, handOver / takeBack, principals, onChange)',
-  intercept: 'F-INTERCEPT (interception service: dispatch, priority, ties, warnings, fallback, ledger)',
-  host: 'I-HOST (dshInstanceChild locator: lifecycle codes, Retry, admission, hostname rules)',
-  shell: 'U-SHELL (embed-UI service detection, instance-missing, the sidebar entry)',
-  marks: 'U-MARKS (Hand over control labels and order)',
-  records: 'U-RECORDS (inline records)',
-  tools: 'C-TOOLS / K1 (session_release over MCP)',
-  e2e: 'E2E-UI / E2E-CORE (W6 browser flows; no browser in this suite)',
-})

@@ -82,11 +82,3 @@ export const MULTI_README = Object.freeze({
 })
 
 /** Behaviour behind the values: MULTI-2 builds it (PLAN-MULTI §8 MULTI-2 suites). */
-export const MULTI_LATER = Object.freeze({
-  connector: 'MULTI-2 (dsh-connector.mcp-http / .wire: live serverInfo name, identity resource read, resources/updated push)',
-  rows: Object.freeze([
-    'serverInfo.name is approval.dshName verbatim (non-blank) or os.hostname(), plus -DSH once, no title',
-    'resources/read dsh-agent://identity returns one JSON text content equal to the discovered {name, version}',
-    'a changed effective name sends notifications/resources/updated {uri: identity} to subscribed authenticated listen streams only; an unchanged one sends nothing',
-  ]),
-})

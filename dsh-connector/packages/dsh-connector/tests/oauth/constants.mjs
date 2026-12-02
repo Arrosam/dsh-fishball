@@ -150,10 +150,3 @@ export const ID_LENGTHS = Object.freeze([['1', 0, false], ['2', 1, true], ['3', 
 export const ID_MAX = 64
 
 /** The tasks that own the flows C-OAUTH cannot run alone (v3-tasks.md). */
-export const LATER = Object.freeze({
-  http: 'C-HTTP (W2): the MCP endpoint (401 / 403, query tokens, the id header, which requests count toward the failure limit)',
-  web: 'C-OAUTH-WEB (W2): the refresh_token GrantHandler answers invalid_grant for any value not issued to a browser client',
-  tools: 'C-TOOLS (W3): server/discover, tools/list, a tool call and subscriptions/listen with the access token',
-  wire: 'C-WIRE (W4b): the connector settings (no directAccess switch) and the wired endpoint',
-  tokens: 'C-TOKENS (W2): TokenRegistry.match is the constant-time comparator (R-TOK-06)',
-})

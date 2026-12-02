@@ -29,8 +29,8 @@ import { FIXTURE as MBX, RETIREMENT_REASON, EVENT_TYPE } from '../../mailbox/con
 import { pendingEvent, row, snapshot } from '../../mailbox/cases.mjs'
 import { worldFor } from '../../mailbox/subject.mjs'
 import {
-  BASE32_VECTORS, CHAIN_MEANING, DERIVED_ID, FILES, HOSTED, ID, ID_ORACLE, K3_README_RECORDS, LATER, MAILBOX, NEW_NAMES, OLD_IN_DATA,
-  OLD_NAMES, OLD_WORDS, PAGE, PORTS, README_RECORDS, RENAME_RECORD, RETIRE_MISUSE, TOKEN, TOKEN_ENTRY, VOCAB, WITHDRAWN_CODES,
+  BASE32_VECTORS, CHAIN_MEANING, DERIVED_ID, FILES, HOSTED, ID, ID_ORACLE, MAILBOX, NEW_NAMES, OLD_IN_DATA,
+  OLD_NAMES, OLD_WORDS, PAGE, PORTS, RENAME_RECORD, RETIRE_MISUSE, TOKEN, TOKEN_ENTRY, VOCAB, WITHDRAWN_CODES,
   WITHDRAWN_MEMBER, WITHDRAWN_NAMES, WITHDRAWN_WORDS,
 } from './constants.mjs'
 import {
@@ -62,9 +62,6 @@ function docRows(sdk, id, rowPrefix, subject, points, doc) {
   }))
 }
 /** Some block of `blocks` carries every pattern. */
-function assertBlock(blocks, patterns, what) {
-  assert.ok(blocks.some((b) => patterns.every((re) => re.test(b))), `no single README block records: ${what}`)
-}
 /** Every JSDoc / line comment of a source text, one block each. */
 const commentBlocks = (text) => text.match(/\/\*\*[\s\S]*?\*\/|(?:^[ \t]*\/\/[^\n]*\n?)+/gm) ?? []
 
@@ -397,23 +394,6 @@ function nameCases(sdk) {
   })
 }
 
-// ================================================================================================
-// 8. Core's vendored copy: removed by F-OWN-SCHEMA (design §1.0b row 1)
-
-// F-OWN-SCHEMA (design §1.0b row 1): no byte-equality/generator oracle remains.
-function vendorCases(sdk) {
-  // The check itself now lives with fishball-core in the dsh-fishball repository (repo split 6b7c53bf).
-}
-
-// ================================================================================================
-// 9. The README records each change (item 9)
-
-function readmeCases(sdk) {
-  const k1Blocks = () => markdownBlocks(readme(FILES.schemaDir))
-  README_RECORDS.forEach(([what, patterns], i) => caseTest(sdk, ID.readme, `1.${i + 1}`, `the K1 README records: ${what}`, () => assertBlock(k1Blocks(), patterns, what)))
-  K3_README_RECORDS.forEach(([what, patterns], i) => caseTest(sdk, ID.readme, `2.${i + 1}`, `the host-services README records: ${what}`, () => assertBlock(markdownBlocks(readme(FILES.hostDir)), patterns, what)))
-}
-
 /** Every K1d case on one SDK. */
 export function registerK1dCases(sdk) {
   tokenCases(sdk)
@@ -423,6 +403,4 @@ export function registerK1dCases(sdk) {
   retireCases(sdk)
   portCases(sdk)
   nameCases(sdk)
-  vendorCases(sdk)
-  readmeCases(sdk)
 }

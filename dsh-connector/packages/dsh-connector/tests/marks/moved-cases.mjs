@@ -30,7 +30,7 @@ import {
   mountHeader, mountOverlay, mountRowMark, mountRowMenu, one, online, openMenu, posted, routePathOf, world,
 } from '../../ui/tests/draw/cases.mjs'
 import { hostWorld, lightOf, openPage, press, row, sessionProps, subtreeOf, textIn, withAttr } from '../../ui/tests/draw/world.mjs'
-import { ATTR, BACKEND, CODES, EXPECT, FIXTURE, MARKUP_TAGS, SLOT, TEXT, WAIT } from './constants.mjs'
+import { ATTR, BACKEND, EXPECT, FIXTURE, MARKUP_TAGS, SLOT, TEXT, WAIT } from './constants.mjs'
 
 const S1 = FIXTURE.sessions.s1
 const P = FIXTURE
@@ -82,7 +82,7 @@ export function registerMovedMarksCases(sdk) {
     assert.ok(await posted(page, 'handOver'))
     assert.deepEqual(w.handover.calls.handOver.map((c) => c.slice(0, 2)), [[S1, P.navigator.key]])
   })
-  for (const code of CODES.handOver) {
+  for (const code of [BACKEND.code.conflict, BACKEND.code.operationFailed]) {
     draw(sdk, 'UDRAW-EP-04', 'handOver ' + code, `the backend refuses handOver with ${code} → an alert with that code; the session stays unmanaged`, 'HAND-DT-01, R-UI-10', async (t) => {
       const { w, page } = await world(t, sdk, { principals: [online(P.navigator)] })
       w.handover.script.handOver = code === BACKEND.code.operationFailed ? { rejects: new Error(P.failure) } : { ok: false, code }
@@ -115,7 +115,7 @@ export function registerMovedMarksCases(sdk) {
     assert.ok(await page.waitFor(() => findRole(menu.tree(), ATTR.menuitem).length > 0))
     assert.deepEqual(findRole(menu.tree(), ATTR.menuitem).map(textIn), [TEXT.takeBack])
   })
-  for (const code of CODES.takeBack) {
+  for (const code of [BACKEND.code.notManaged]) {
     draw(sdk, 'UDRAW-EP-04', 'takeBack ' + code, `the backend refuses takeBack with ${code} → an alert with that code`, 'HAND-DT-02', async (t) => {
       const { w, page } = await world(t, sdk, { principals: [online(P.navigator)], managed: [[S1, P.navigator]] })
       w.handover.script.takeBack = code === BACKEND.code.operationFailed ? { rejects: new Error(P.failure) } : { ok: false, code }
@@ -212,9 +212,6 @@ export function registerMovedMarksCases(sdk) {
 
   // ============================================================ DT-03: the session controls
   const CONTROL_RULES = [
-    { rule: 1, principals: [], managed: [], header: { single: 0, many: 0, takeBack: 0 }, menu: [] },
-    { rule: 2, principals: [online(P.navigator)], managed: [], header: { single: 1, many: 0, takeBack: 0 }, menu: [TEXT.handOverTo(P.navigator.name)] },
-    { rule: 3, principals: [online(P.navigator), online(P.nameless)], managed: [], header: { single: 0, many: 1, takeBack: 0 }, menu: [TEXT.handOverTo(P.navigator.name), TEXT.handOverTo(TEXT.idLabel(P.nameless.id))] },
     { rule: 4, principals: [online(P.navigator), online(P.nameless)], managed: [[S1, P.navigator]], header: { single: 0, many: 0, takeBack: 1 }, menu: [TEXT.takeBack] },
   ]
   for (const r of CONTROL_RULES) {

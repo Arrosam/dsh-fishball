@@ -154,10 +154,3 @@ export const EXTERNAL_NAME_AMEND = Object.freeze({
 })
 
 /** Owners of the rows K2 cannot check (v3-tasks.md W2–W5). */
-export const LATER = Object.freeze({
-  registry: 'C-EXT (contribution service registry: register path, namespace, list and call)',
-  emit: 'C-EXT (emit validation, limits, dedupe and fate through K1 interfaces)',
-  calls: 'C-EXT (pre/post call checks and containment over MCP)',
-  quarantine: 'C-EXT (quarantine on the contributor activation)',
-  settings: 'C-EXT (connector settings have no per-contributor rows; X-MATRIX checks the form on a real DSH)',
-})

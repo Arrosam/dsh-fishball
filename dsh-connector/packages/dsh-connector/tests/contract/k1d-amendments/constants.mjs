@@ -267,38 +267,8 @@ export const NEW_NAMES = Object.freeze({
  * Item 9: the README records each change. Each entry: [what, words that one README block (a
  * paragraph, list item or table row) must all carry].
  */
-export const README_RECORDS = Object.freeze([
-  ['SETTINGS_REFUSAL token-duplicate replaces ref-duplicate and value-duplicate', [/token-duplicate/, /ref-duplicate/, /value-duplicate/]],
-  ['token-duplicate also covers an item with no record (R5, decided item 9)', [/token-duplicate/, /no\s+record/i]],
-  ['ENTRY_STATUS is ok only (token-too-short, token-unconfigured withdrawn)', [/ENTRY_STATUS/, /token-too-short/, /token-unconfigured/]],
-  ['RevocationKind disabled | deleted (value-changed withdrawn)', [/REVOCATION_KIND|RevocationKind/, /value-changed/]],
-  ['TOKEN_VALUE.minChars and isTokenLongEnough withdrawn', [/minChars/, /isTokenLongEnough/]],
-  ['TOKEN_VALUE digest only, SHA-256', [/digestAlgorithm/, /SHA-256/i]],
-  ['TokenEntry: hosted replaces ref and generated', [/TokenEntry/, /hosted/]],
-  ['no chain cap: refreshChainMaxMs withdrawn (R-OA-23)', [/refreshChainMaxMs/, /R-OA-23/]],
-  ['DECIDED #18 reversed', [/^\|\s*18\s*\|/, /revers/i]],
-  ['chainsOf and renewFromPage withdrawn; reconnectFromPage', [/chainsOf/, /renewFromPage/, /reconnectFromPage/]],
-  ['the page binds with agent_id or the cid- derived id', [/agent_id/, /cid-/]],
-  ['K1d-6: a reconnect revokes the entry\'s older chains (revokeEntryChains)', [/K1d-6/, /revokeEntryChains/]],
-  ['K1d-7: per chain only the newest spent refresh record is kept, beside the live one', [/K1d-7/, /spent/i]],
-  ['Mailbox.transfer', [/transfer/, /TypeError/]],
-  ['Mailbox.retire misuse is a synchronous TypeError (decided item 45)', [/retire/, /synchronous/i, /TypeError/]],
-  ['SettingsWriter and SessionNotes ports', [/SettingsWriter/, /SessionNotes/]],
-  ['the neutral names of §1.0c', [/§1\.0c/]],
-])
 /** The K3 README rows the token amendment changes (design §5.9 row "K3 host-services/tokens.d.ts"). */
-export const K3_README_RECORDS = Object.freeze([
-  ['createHosted answers {entryKey, label, value}', [/createHosted/, /value/, /entryKey/]],
-  ['credentials-unwritable moved to the instance', [/credentials-unwritable/, /instance/i]],
-  ['entryState disabled is switched off only', [/entryState/, /switched off/i]],
-  ['retry() creates no token (R-HOST-10, R6 = B)', [/retry\(\)/, /creates\s+\*{0,2}no\*{0,2}\s+token/i]],
-])
 /** Block starts in a Markdown file: a table row, a list item, a heading (or a blank line before). */
 export const MD_BLOCK_START = /^\s*(?:\||[-*]\s|#)/
 
 /** Owners of the rows this gate cannot run (v3 W4 briefs). */
-export const LATER = Object.freeze({
-  wire: 'C-WIRE (binds SettingsWriter and SessionNotes, W4b)',
-  reveal: 'C-TOKENS-REVEAL (create / createHosted generate dsht_ values, digest-only records, token-duplicate)',
-  childRetry: 'K3b / I-HOST (child.d.ts retry() still says a deleted entry is replaced; host-services README names its owner)',
-})

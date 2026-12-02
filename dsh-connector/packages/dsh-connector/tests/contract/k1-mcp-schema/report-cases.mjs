@@ -7,6 +7,7 @@
  */
 import assert from 'node:assert/strict'
 import { caseTest } from './cases.mjs'
+import { assertSchemaMatrix } from './schema-matrix.mjs'
 import { REPORT as R, REPORT_PAYLOADS as P, RUNNING_RESULTS } from './report-constants.mjs'
 import { validatorFor } from './schema-module.mjs'
 
@@ -22,16 +23,10 @@ export function registerReportContractCases(sdk) {
   caseTest(sdk, R.id.ep01, 'B outcomes', `the turn-finished outcome enum is exactly ${R.outcomes.join(', ')}`, (mod) => {
     assert.deepEqual([...mod.payloadSchemaOf(R.turnFinishedType).properties.outcome.enum].sort(), [...R.outcomes].sort())
   })
-  for (const [label, payload] of P.accepted) {
-    caseTest(sdk, R.id.ep02, `B admits (${label})`, 'the turn-finished payload schema admits it', async (mod) => {
-      assert.equal((await validatorFor(sdk))(mod.payloadSchemaOf(R.turnFinishedType))(payload), true, JSON.stringify(payload))
-    })
-  }
-  for (const [label, payload] of P.refused) {
-    caseTest(sdk, R.id.ep02, `B refuses (${label})`, 'the turn-finished payload schema refuses it', async (mod) => {
-      assert.equal((await validatorFor(sdk))(mod.payloadSchemaOf(R.turnFinishedType))(payload), false, JSON.stringify(payload))
-    })
-  }
+  caseTest(sdk, R.id.ep02, 'B payload matrix', "the turn-finished payload admits valid outcomes and rejects malformed results", async (mod) => {
+    const validate = (await validatorFor(sdk))(mod.payloadSchemaOf(R.turnFinishedType))
+    assertSchemaMatrix(validate, P)
+  })
   for (const tool of R.runningTools) {
     const base = RUNNING_RESULTS[tool]
     for (const [label, value, admitted] of [

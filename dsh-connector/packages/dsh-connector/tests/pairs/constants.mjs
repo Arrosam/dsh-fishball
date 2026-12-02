@@ -190,18 +190,3 @@ export const UNIQUENESS = Object.freeze([
   ['9', 'Bob', 'bob', HOLDER.disabled, true],
   ['10', 'Bob', 'bob', HOLDER.deleted, false],
 ])
-
-/**
- * The task that owns each flow C-PAIR cannot run alone (v3-tasks.md). A row needing one of them is
- * a `todo` naming it; the store-level part of the same row runs here.
- */
-export const LATER = Object.freeze({
-  mcpEndpoint: 'C-HTTP (W2): 401 / 403 insufficient_scope at the MCP endpoint, before any tool runs',
-  seenCallSite: 'C-HTTP (W2): which requests call PairStore.seen (a 401 never does)',
-  mailbox: 'C-MAILBOX (W2): one durable mailbox per pair',
-  contributor: 'C-EXT (W2): call.principal handed to contributors',
-  routeNotes: 'C-ROUTE (W3): connector notes in sessions ("managed by …")',
-  marks: 'U-MARKS (W4): managed marks and the Hand over control',
-  wire: 'C-WIRE (W4b): the tools over MCP end to end, and the native settings status rows',
-  coreIdentity: 'F-PAIR (W3): fishball-core\'s identity.id setting',
-})

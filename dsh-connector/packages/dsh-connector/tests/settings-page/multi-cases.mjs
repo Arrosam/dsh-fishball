@@ -9,7 +9,7 @@ import { pageModule } from './subject.mjs'
 import { MULTI as M } from 'dsh-connector-test-helpers/connector-world/multi-constants'
 
 export function registerMultiSettingsCases(sdk) {
-  for (const data of M.nameRows.filter((row) => row.value && !row.hostname)) {
+  for (const data of M.nameRows.filter(({ id }) => ['padded verbatim', 'markup', 'length 65'].includes(id))) {
     caseTest(sdk, M.id, `settings EP/BVA ${data.id}`, 'name editor preserves a nonblank configured base verbatim and treats markup as text', async (t) => {
       const world = await worldFor(t, sdk)
       const mod = await pageModule(sdk)

@@ -234,11 +234,3 @@ export const INTEGRATION = Object.freeze({
 export const BUDGET = Object.freeze({ readyMs: 60000, pollMs: 250, quietMs: 3000, sweepFileBytes: 4 * 1024 * 1024, maxRedirects: 5 })
 
 /** Owners of the rows U-SHELL cannot check (v3-tasks.md W4–W6, brief "Seam"). */
-export const LATER = Object.freeze({
-  // U-DRAW now owns these rows (packages/dsh-connector/ui/tests/draw, requirements 1.34).
-  marks: 'MARKS (DESIGN.md §28: managed marks, Hand over / Take back are dsh-agent-connector\'s part; packages/dsh-connector/tests/marks)',
-  attn: 'U-DRAW (the fish light and the contributed tools; packages/dsh-connector/ui/tests/draw)',
-  child: "X-MATRIX / E2E-UI (a real child: the page loads, cookie redemption, ticket replay; I-HOST's real locator)",
-  e2e: 'E2E-UI (W6 browser flows: frame reload, the model-sync control on the Plugins page)',
-  relay: 'X-MATRIX (row 7: no traffic over the lifecycle wire other than lifecycle)',
-})

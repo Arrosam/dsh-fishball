@@ -6,6 +6,7 @@
  */
 import assert from 'node:assert/strict'
 import { caseTest } from './cases.mjs'
+import { assertSchemaMatrix } from './schema-matrix.mjs'
 import { DELEGATE_OUTCOME_CASES as D, DELEGATE_PAYLOADS as P } from './delegate-outcome-constants.mjs'
 import { validatorFor } from './schema-module.mjs'
 
@@ -20,14 +21,8 @@ export function registerDelegateOutcomeContractCases(sdk) {
     assert.ok(!(schema.required ?? []).includes('delegate'), 'delegate is required')
     assert.deepEqual([...schema.properties.delegate.properties.outcome.enum].sort(), Object.values(D.outcomes).sort())
   })
-  for (const [label, payload] of P.accepted) {
-    caseTest(sdk, D.id.bva, `admits (${label})`, 'the permission payload schema admits it', async (mod) => {
-      assert.equal((await validatorFor(sdk))(mod.payloadSchemaOf(D.permissionType))(payload), true, JSON.stringify(payload))
-    })
-  }
-  for (const [label, payload] of P.refused) {
-    caseTest(sdk, D.id.bva, `refuses (${label})`, 'the permission payload schema refuses it', async (mod) => {
-      assert.equal((await validatorFor(sdk))(mod.payloadSchemaOf(D.permissionType))(payload), false, JSON.stringify(payload))
-    })
-  }
+  caseTest(sdk, D.id.bva, 'delegate payload matrix', "the permission payload admits valid delegate outcomes and rejects malformed results", async (mod) => {
+    const validate = (await validatorFor(sdk))(mod.payloadSchemaOf(D.permissionType))
+    assertSchemaMatrix(validate, P)
+  })
 }

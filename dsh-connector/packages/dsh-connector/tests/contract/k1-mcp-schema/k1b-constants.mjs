@@ -164,6 +164,3 @@ export const K1_OWNED = Object.freeze({
 export const CODE_FILE = /\.(?:c|m)?js$/
 
 /** Owners of the behaviour rows (v3-tasks.md W2). */
-export const K1B_LATER = Object.freeze({
-  http: 'C-HTTP (RequestGate implementation on the MCP route)',
-})

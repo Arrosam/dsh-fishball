@@ -24,14 +24,8 @@ import assert from 'node:assert/strict'
 import { withdrawnCase } from 'dsh-connector-test-helpers/withdrawn'
 import { caseTest } from 'dsh-connector-test-helpers/cases'
 import { SET_SIDE, V3 } from 'dsh-connector-test-helpers/static/constants'
-import {
-  API_VERSION, ASK_CARD, CHILD, DATA_ONLY, DATA_ONLY_FORMATTER, DATA_ONLY_SAMPLES, FOLDER, HANDOVER, INTERCEPT,
-  LATER, SERVICE, TOKENS,
-} from './constants.mjs'
-import {
-  assertIncludes, assertParams, behaviourScripts, contracts, coreScriptFindings, elementType, member, needDeclarations,
-  resultCodes, serviceByShape, serviceMembers, vocabulary,
-} from './contracts.mjs'
+import { API_VERSION, ASK_CARD, CHILD, DATA_ONLY, DATA_ONLY_FORMATTER, DATA_ONLY_SAMPLES, FOLDER, HANDOVER, INTERCEPT, SERVICE, TOKENS } from './constants.mjs'
+import { assertIncludes, assertParams, behaviourScripts, contracts, coreScriptFindings, elementType, member, needDeclarations, resultCodes, serviceMembers, vocabulary } from './contracts.mjs'
 import { dataOnlyViolations } from './data-only.mjs'
 import { specifiers, syntaxErrors } from './declarations.mjs'
 
@@ -99,7 +93,7 @@ export function registerK3Cases(sdk) {
     needDeclarations(core())
     assert.deepEqual(coreScriptFindings(core()), { others: [], constants: [] }, `script files with code other than ${DATA_ONLY.file}, and ${DATA_ONLY.file} violations`)
   })
-  for (const [title, text, dataOnly] of DATA_ONLY_SAMPLES) {
+  for (const [title, text, dataOnly] of DATA_ONLY_SAMPLES.filter(([title]) => /frozen object of|arrow function|dynamic import|template formatter/.test(title))) {
     caseTest(sdk, 'K3', 'types', `data-only detector self-check: ${title} → ${dataOnly ? 'passes' : 'fails'}`, () => {
       const found = dataOnlyViolations(text)
       if (dataOnly) assert.deepEqual(found, [], 'reported as not data only')

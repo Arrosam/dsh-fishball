@@ -23,10 +23,7 @@
  */
 import assert from 'node:assert/strict'
 import { caseTest } from 'dsh-connector-test-helpers/cases'
-import {
-  FIXTURE, GENERATED, HOLDER, ID_CLASSES, ID_REFUSAL, INSUFFICIENT_SCOPE_REASON, LATER, NAME_CLASSES, NAME_RULES, NON_STRING_NAME, PAIR_ADVICE,
-  PAIR_TIMING, REFUSAL, SCOPE, SUBJECT, TIME_UNIT, UNIQUENESS, checkName, nameKey, pairStoreMembers, principalLabel,
-} from './constants.mjs'
+import { FIXTURE, GENERATED, HOLDER, ID_CLASSES, ID_REFUSAL, INSUFFICIENT_SCOPE_REASON, NAME_CLASSES, NAME_RULES, NON_STRING_NAME, PAIR_ADVICE, PAIR_TIMING, REFUSAL, SCOPE, SUBJECT, TIME_UNIT, UNIQUENESS, checkName, nameKey, pairStoreMembers, principalLabel } from './constants.mjs'
 import { pairWorld } from './subject.mjs'
 
 const ID = FIXTURE.id
