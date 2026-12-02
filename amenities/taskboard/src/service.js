@@ -4,13 +4,14 @@
  * the observed session states, then asks the scheduler to evaluate the affected edge.
  */
 import { randomUUID } from 'node:crypto'
-import { ACTIVITY, CLOSE, CLOSED_STATUSES, CODE, END_REASON, HOST, NAMESPACE, ROUTE, SCHEDULE, SESSION_OUTCOME, TEXT } from './constants.js'
+import { ACTIVITY, CLOSE, CLOSED_STATUSES, CODE, END_REASON, HOST, NAMESPACE, ROUTE, SCHEDULE, SESSION_OUTCOME, SESSION_STATE, STATUS, TEXT } from './constants.js'
 import { addTasks, changeMemo, checkVersion, extraKey, invalid, isRecord, refusal, updateTask } from './board.js'
 import { isTimeZone, localDay, normalizeRoutine, ROUTINE_ARGS, ROUTINE_FIELDS, usedOn } from './routine.js'
-import { activeBindings, attach, closeBindings, newEpisode, sessionsOf, withActivity, withTasks, zoneOf } from './tasks.js'
+import { activeBindings, attach, closeBindings, newEpisode, sameSession, sessionKey, sessionsOf, withActivity, withStatus, withTasks, zoneOf } from './tasks.js'
 import { OWNER_CLOSE, instructionOf, ownedTask, ownerArgs, reopenCommit } from './owner.js'
 import { closeCommit, closePlan, closeRecord, isClosed, worthTelling } from './close.js'
 import { CLOSE_TEXT } from './wake.js'
+import { CAUSE, HOOK, PAYLOAD_LIMIT, checkedText, withCause } from './hooks.js'
 import { boardView } from './view.js'
 
 export const newId = (prefix) => prefix + randomUUID()
@@ -27,6 +28,8 @@ const closeNotice = (closed) => (worthTelling(closed) ? CLOSE_TEXT.notice(closed
  *   deps.scheduler, deps.instance() (the bound core), deps.model (model.js), deps.now.
  */
 export function createService({ store, sessions, stateOf, scheduler, instance, model, now }) {
+  const closingRoots = new Set()
+  const closingTasks = new Set()
   const timeZone = (doc = store.read()) => zoneOf(doc)
   const sessionsFor = (doc) => (taskId) => sessionsOf(doc, taskId, stateOf)
 
@@ -72,6 +75,10 @@ export function createService({ store, sessions, stateOf, scheduler, instance, m
       checkVersion(task, args.expectedVersion)
       // A closed task never has sessions (close.js); reopening it is the owner's.
       if (isClosed(task)) throw refusal(CODE.taskClosed, 'taskId')
+      const identity = { targetId: target.targetId, endpointEpoch: target.endpointEpoch, sessionId: args.sessionId }
+      if (closingTasks.has(task.id) || closingRoots.has(sessionKey(identity))) throw refusal(CODE.alreadyBound, 'sessionId')
+      if (activeBindings(doc).some((binding) => sameSession(binding, identity) && binding.taskId !== task.id)) throw refusal(CODE.alreadyBound, 'sessionId')
+      if (task.status === STATUS.awaitingReview && !activeBindings(doc, task.id).some((binding) => sameSession(binding, identity))) throw refusal(CODE.reviewStale, 'taskId')
       const done = attach(doc, { taskId: task.id, targetId: target.targetId, endpointEpoch: target.endpointEpoch, sessionId: args.sessionId, title }, { at, newId })
       return {
         doc: done.doc, bindingId: done.binding.bindingId, from: done.from, to: done.to,
@@ -84,7 +91,8 @@ export function createService({ store, sessions, stateOf, scheduler, instance, m
     if (!isRecord(args)) invalid()
     if (typeof args.bindingId !== 'string') invalid('bindingId')
     return write((doc, at) => {
-      taskIn(doc, args.taskId)
+      const task = taskIn(doc, args.taskId)
+      if (closingTasks.has(task.id)) throw refusal(CODE.stale)
       const next = closeBindings(doc, (binding) => binding.bindingId === args.bindingId && binding.taskId === args.taskId, END_REASON.detached, at)
       return { doc: next, closed: next !== doc }
     })
@@ -164,9 +172,11 @@ export function createService({ store, sessions, stateOf, scheduler, instance, m
   async function closeNow({ taskId, check, reason, endReason, noticePrefix, change, record = (doc) => doc, notice, ownerApproval }) {
     if (!store.canWrite()) throw refusal(CODE.unavailable)
     check(store.read())
+    const plan = closePlan(store.read(), taskId)
+    closingTasks.add(taskId)
+    for (const { binding } of plan) closingRoots.add(sessionKey(binding))
     const unhold = scheduler.hold(taskId)
     try {
-      const plan = closePlan(store.read(), taskId)
       const stopped = new Map()
       for (const { binding, release } of plan) if (release) stopped.set(binding.bindingId, await sessionCall(binding, HOST.sessionStop, reason))
       let closed
@@ -186,7 +196,12 @@ export function createService({ store, sessions, stateOf, scheduler, instance, m
       const { overtaken, before, extra } = closed
       const done = await write((doc, at) => ({ doc: closeRecord(doc, { taskId, before, results, overtaken, at, record, notice, noticeId: newId(noticePrefix) }) }))
       return { ...extra, ok: true, revision: done.revision, results, overtaken }
-    } finally { unhold() }
+    } finally {
+      closingTasks.delete(taskId)
+      for (const { binding } of plan) closingRoots.delete(sessionKey(binding))
+      unhold()
+      void scheduler.evaluate()
+    }
   }
   const sessionsOut = (results) => results.map(({ binding, outcome }) => ({ bindingId: binding.bindingId, sessionId: binding.sessionId, targetId: binding.targetId, outcome }))
 
@@ -199,11 +214,14 @@ export function createService({ store, sessions, stateOf, scheduler, instance, m
    */
   async function updateTaskTool(args) {
     const taskOut = (doc) => doc.tasks.find((item) => item.id === args?.id)
-    const apply = (doc, at) => withTasks(doc, updateTask(doc, args, at, sessionsFor(doc)).doc.tasks, { at })
+    const apply = (doc, at) => withTasks(doc, updateTask(doc, args, at, sessionsFor(doc), { newId, validateWatch }).doc.tasks, { at })
     const applyWithResult = (doc, at) => { const next = apply(doc, at); return { doc: next, task: taskOut(next) } }
     const closing = isRecord(args) && CLOSED_STATUSES.includes(args.status) && typeof args.id === 'string'
       && store.read().tasks.some((task) => task.id === args.id && task.status !== args.status)
-    if (!closing) return write(applyWithResult)
+    if (!closing) return write((doc, at) => {
+      if (closingTasks.has(args?.id)) throw refusal(CODE.stale)
+      return applyWithResult(doc, at)
+    })
     let refused
     const done = await closeTask({
       taskId: args.id, reason: CLOSE.reason.fishball, endReason: END_REASON.closed, noticePrefix: SCHEDULE.notice.close,
@@ -223,13 +241,17 @@ export function createService({ store, sessions, stateOf, scheduler, instance, m
    * (closeTask) to dropped or done, with the owner's activity line and one notice to Fishball. The
    * answer names what was done to each session.
    */
-  async function ownerClose(close, body) {
+  async function ownerClose(close, body, decision) {
     const args = ownerArgs(body)
     const done = await closeTask({
       taskId: args.taskId, reason: close.reason, endReason: close.endReason, noticePrefix: SCHEDULE.notice.owner,
       ownerApproval: close === OWNER_CLOSE.approve,
-      check: (doc) => close.check(doc, args),
-      change: (doc, at) => { const next = close.change(doc, args.taskId, at); return next && { doc: next } },
+      check: (doc) => { if (decision) reviewTask(doc, args); close.check(doc, args) },
+      change: (doc, at) => {
+        if (decision) reviewTask(doc, args)
+        const next = close.change(doc, args.taskId, at)
+        return next && { doc: decision ? withCause(next, args.taskId, decision.kind, args.reviewId, decision.feedback) : next }
+      },
       record: (doc, outcome) => close.record(doc, args.taskId, outcome),
       notice: (closed) => close.notice(closed),
     })
@@ -242,7 +264,53 @@ export function createService({ store, sessions, stateOf, scheduler, instance, m
   }
   const drop = (body) => ownerClose(OWNER_CLOSE.drop, body)
   /** The owner's Approve of a task awaiting review (docs/proposals/taskboard-approve/). */
-  const approve = (body) => ownerClose(OWNER_CLOSE.approve, body)
+  function reviewTask(doc, args) {
+    if (typeof args.reviewId !== 'string') invalid('reviewId')
+    const task = taskIn(doc, args.taskId)
+    if (task.status !== STATUS.awaitingReview || task.review?.id !== args.reviewId || task.version !== args.expectedVersion) throw refusal(CODE.reviewStale)
+    return task
+  }
+  async function checkReview(body, approving) {
+    const args = ownerArgs(body)
+    const task = reviewTask(store.read(), args)
+    if (approving && task.review.approvalBlocked) throw refusal(CODE.reviewUnavailable)
+    for (const binding of activeBindings(store.read(), task.id)) {
+      if (!await sessions.refresh(binding.targetId, binding.endpointEpoch) || stateOf(binding) === SESSION_STATE.unknown) throw refusal(CODE.reviewUnavailable)
+      if (stateOf(binding) !== SESSION_STATE.idle) throw refusal(CODE.reviewStale)
+      // A snapshot cannot fence the worker's independently started turns before stopping it.
+      if (approving) throw refusal(CODE.reviewUnavailable)
+    }
+    return args
+  }
+  async function approve(body) {
+    const args = await checkReview(body, true)
+    const feedback = args.feedback === undefined ? undefined : checkedText(args.feedback, PAYLOAD_LIMIT.feedback, 'feedback')
+    return ownerClose(OWNER_CLOSE.approve, args, { feedback, kind: CAUSE.approve })
+  }
+  async function sendBack(body) {
+    const args = await checkReview(body, false)
+    const feedback = checkedText(args.feedback, PAYLOAD_LIMIT.feedback, 'feedback')
+    const done = await write((doc, at) => {
+      const task = reviewTask(doc, args)
+      if (closingTasks.has(task.id) || activeBindings(doc, task.id).some((binding) => stateOf(binding) !== SESSION_STATE.idle)) throw refusal(CODE.reviewStale)
+      const next = withStatus(doc, task, STATUS.todo, at)
+      return { doc: withCause(withActivity(next, task.id, ACTIVITY.review, CAUSE.sendBack + ': ' + feedback, at), task.id, CAUSE.sendBack, task.review.id, feedback) }
+    })
+    return { ...done, task: view({ taskIds: [args.taskId] }).tasks[0] }
+  }
+  async function feedback(body) {
+    const args = ownerArgs(body)
+    const text = checkedText(args.feedback, PAYLOAD_LIMIT.feedback, 'feedback')
+    const done = await write((doc, at) => {
+      const task = ownedTask(doc, args)
+      const hook = task.block?.hook
+      if (closingTasks.has(task.id) || hook?.kind !== HOOK.feedback || hook.native || hook.requestId !== args.requestId) throw refusal(CODE.hookStale)
+      const next = withStatus(doc, task, STATUS.todo, at)
+      return { doc: withCause(withActivity(next, task.id, ACTIVITY.owner, CAUSE.unblock + ': ' + text, at), task.id, CAUSE.unblock, task.block.id, text) }
+    })
+    return { ...done, task: view({ taskIds: [args.taskId] }).tasks[0] }
+  }
+  function validateWatch() { throw refusal(CODE.watchUnavailable) }
 
   /**
    * The host's sweep: a done or dropped task that still has attachments (a board saved before the
@@ -314,7 +382,7 @@ export function createService({ store, sessions, stateOf, scheduler, instance, m
     add: (args) => write((doc, at) => { const { doc: next, created } = addTasks(doc, args, at, newId); return { doc: next, created } }),
     update: updateTaskTool,
     memo: (args) => write((doc, at) => { const { doc: next, ...rest } = changeMemo(doc, args, at, newId); return { doc: next, ...rest } }),
-    attach: attachSession, detach: detachSession, setRoutine, settings, drop, approve, reopen,
+    attach: attachSession, detach: detachSession, setRoutine, settings, drop, approve, sendBack, feedback, reopen,
     closeTask, sweepClosed,
   })
 }

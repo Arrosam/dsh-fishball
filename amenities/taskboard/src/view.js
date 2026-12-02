@@ -69,7 +69,7 @@ export function boardView(doc, { stateOf, now, timeZone, targets, listed, manage
   const held = doc.tasks.filter((task) => task.hold).length
   return {
     ok: true, revision: doc.revision, managerSessionId: managerSessionId ?? null, timeZone, now, paused: doc.paused,
-    updater: doc.updater,
+    updater: doc.updater, migrationConflicts: doc.migrationConflicts,
     imported: doc.imported && { ...doc.imported, held },
     // The old board could not be imported yet (no ownership proof): shown to the owner, retried at each start.
     cutoverBlocked: doc.cutoverBlocked ?? null,

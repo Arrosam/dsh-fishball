@@ -8,6 +8,7 @@
  * task's active attached sessions) come from the caller.
  */
 import { CLOSED_STATUSES, CODE, ID, LIMITS, STATUS, STATUSES, TASK_DEFAULTS, TRANSITION_CODE, TRANSITION_HINT } from './constants.js'
+import { normalizeBlock, normalizeReview } from './hooks.js'
 import { transitionRefusal } from './rules.js'
 
 const FIELD = Object.freeze({
@@ -15,7 +16,7 @@ const FIELD = Object.freeze({
   addItem: Object.freeze(['title', 'note', 'status', 'progress', 'subtasks']),
   addArgs: Object.freeze(['tasks', 'parentId']),
   update: Object.freeze(['title', 'note', 'status', 'progress']),
-  updateArgs: Object.freeze(['id', 'title', 'note', 'status', 'progress', 'expectedVersion']),
+  updateArgs: Object.freeze(['id', 'title', 'note', 'status', 'progress', 'expectedVersion', 'block', 'review', 'watch']),
   memoArgs: Object.freeze(['id', 'text', 'delete']),
 })
 
@@ -142,7 +143,7 @@ export function addTasks(doc, args, at, newId) {
 }
 
 /** taskboard_update: one task's title / note / status / progress under the status rules. */
-export function updateTask(doc, args, at, sessionsOf) {
+export function updateTask(doc, args, at, sessionsOf, { newId, validateWatch } = {}) {
   checkFields(args, FIELD.updateArgs)
   if (typeof args.id !== 'string') refuse(CODE.invalidInput, 'id')
   const names = FIELD.update.filter((name) => Object.hasOwn(args, name))
@@ -154,8 +155,14 @@ export function updateTask(doc, args, at, sessionsOf) {
   checkVersion(previous, args.expectedVersion)
   if (changes.status !== undefined) {
     const refused = transitionRefusal({ task: previous, to: changes.status, sessions: sessionsOf(previous.id) })
-    if (refused) throw transitionError(refused)
+    if (refused && !(changes.status === STATUS.watching && refused.code === TRANSITION_CODE.stillRunning && validateWatch)) throw transitionError(refused)
   }
+  if (changes.status === STATUS.blocked) changes.block = normalizeBlock(doc, previous, args.block, at, newId)
+  else if (args.block !== undefined) invalid('block')
+  if (changes.status === STATUS.awaitingReview) changes.review = normalizeReview(args.review, at, newId)
+  else if (args.review !== undefined) invalid('review')
+  if (changes.status === STATUS.watching) validateWatch?.(previous, args.watch)
+  else if (args.watch !== undefined) invalid('watch')
   const task = revisedTask(previous, changes, at)
   return task === previous ? { doc, task } : { doc: { ...doc, tasks: doc.tasks.with(index, task) }, task }
 }

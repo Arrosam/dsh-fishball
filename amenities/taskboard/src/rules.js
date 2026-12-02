@@ -30,7 +30,7 @@ const inState = (sessions, state) => sessions.filter((session) => session.state 
 /** Whether attached sessions may move this task's status: not done or dropped (the user, 2026-11-30). */
 const isOpen = (task) => !CLOSED_STATUSES.includes(task.status)
 /** Whether the host holds this task blocked for a wait (its end returns it to in_progress). */
-export const blockedForWaiting = (task) => task.status === STATUS.blocked && task.blockedReason === BLOCKED_REASON.waitingForOwner
+export const blockedForWaiting = (task) => task.status === STATUS.blocked && task.block?.hook.native === true
 
 /** Whether a waiting attached session must block this open task now, or give its block the waiting reason. */
 export const forcedBlocked = (task, sessions) => isOpen(task) && !blockedForWaiting(task) && anyIn(sessions, SESSION_STATE.waiting)
@@ -40,7 +40,7 @@ export const waitEnded = (task, sessions) => blockedForWaiting(task)
   && !anyIn(sessions, SESSION_STATE.waiting) && !anyIn(sessions, SESSION_STATE.unknown)
 
 /** Whether an attached session's running state must move this open task to in_progress now (rule 1); a wait overrides it. */
-export const forcedInProgress = (task, sessions) => isOpen(task) && task.status !== STATUS.inProgress
+export const forcedInProgress = (task, sessions) => isOpen(task) && task.status !== STATUS.inProgress && task.status !== STATUS.watching
   && anyIn(sessions, SESSION_STATE.running) && !anyIn(sessions, SESSION_STATE.waiting)
 
 /** The lock of each host-forcing session state, strongest first (waiting beats running). */

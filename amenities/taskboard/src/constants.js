@@ -10,6 +10,7 @@ export const STATUS = Object.freeze({
   todo: 'todo',
   inProgress: 'in_progress',
   blocked: 'blocked',
+  watching: 'watching',
   /**
    * An ordinary status meaning "waiting for the owner": no review record or confirmation queue goes
    * with it (the user, 2026-11-29); Fishball changes it like any other status once the owner replies.
@@ -26,7 +27,7 @@ export const ACTIONABLE_STATUSES = Object.freeze([STATUS.todo, STATUS.inProgress
  * in_progress (the user, 2026-12-02: "todo tasks should not wake Fishball", whatever their routine);
  * the owner's Reopen to todo reaches Fishball through its own one-time wake (owner.js reopenCommit).
  */
-export const WAKING_STATUSES = Object.freeze([STATUS.inProgress])
+export const WAKING_STATUSES = Object.freeze([STATUS.todo, STATUS.inProgress])
 /**
  * The manual status table (the user, 2026-11-30): where Fishball may move a task by hand; nothing
  * else is allowed. Any status may become dropped; any but todo may become done; only in_progress and
@@ -37,9 +38,10 @@ export const WAKING_STATUSES = Object.freeze([STATUS.inProgress])
  */
 export const MANUAL_TARGETS = Object.freeze({
   [STATUS.todo]: Object.freeze([STATUS.dropped]),
-  [STATUS.inProgress]: Object.freeze([STATUS.blocked, STATUS.awaitingReview, STATUS.done, STATUS.dropped]),
-  [STATUS.blocked]: Object.freeze([STATUS.awaitingReview, STATUS.done, STATUS.dropped]),
-  [STATUS.awaitingReview]: Object.freeze([STATUS.done, STATUS.dropped]),
+  [STATUS.inProgress]: Object.freeze([STATUS.blocked, STATUS.watching, STATUS.awaitingReview, STATUS.done, STATUS.dropped]),
+  [STATUS.blocked]: Object.freeze([STATUS.blocked, STATUS.awaitingReview, STATUS.done, STATUS.dropped]),
+  [STATUS.watching]: Object.freeze([STATUS.watching, STATUS.blocked, STATUS.awaitingReview, STATUS.done, STATUS.dropped]),
+  [STATUS.awaitingReview]: Object.freeze([STATUS.dropped]),
   [STATUS.done]: Object.freeze([STATUS.dropped]),
   [STATUS.dropped]: Object.freeze([STATUS.done]),
 })
@@ -114,6 +116,12 @@ export const CODE = Object.freeze({
   targetAmbiguous: 'TARGET_AMBIGUOUS',
   /** An attach to a done or dropped task: a closed task never has sessions (the user, 2026-11-30). */
   taskClosed: 'TASK_CLOSED',
+  alreadyBound: 'SESSION_ALREADY_BOUND',
+  dependencyCycle: 'DEPENDENCY_CYCLE',
+  reviewStale: 'REVIEW_STALE',
+  reviewUnavailable: 'REVIEW_UNAVAILABLE',
+  hookStale: 'HOOK_STALE',
+  watchUnavailable: 'WATCH_UNAVAILABLE',
   ...TRANSITION_CODE,
 })
 
@@ -222,6 +230,9 @@ export const ROUTE = Object.freeze({
    */
   drop: '/api/fishball-taskboard/drop',
   approve: '/api/fishball-taskboard/approve',
+  sendBack: '/api/fishball-taskboard/send-back',
+  feedback: '/api/fishball-taskboard/feedback',
+  reminder: '/api/fishball-taskboard/reminder',
   reopen: '/api/fishball-taskboard/reopen',
   models: '/api/fishball-taskboard/models',
   zoneParam: 'tz',
