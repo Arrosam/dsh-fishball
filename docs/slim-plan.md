@@ -1044,3 +1044,32 @@ New/reworded TAP names (10):
 - PG-BVA-01 intervalSeconds [DSH 0.2.2-rc.3] intervalSeconds: invalid drafts block writes; the legal boundaries save a number
 - PG-BVA-01 maxConsecutive [DSH 0.2.2-rc.3] maxConsecutive: invalid drafts block writes; the legal boundaries save a number
 - PG-BVA-01 compactThresholdTokens [DSH 0.2.2-rc.3] compactThresholdTokens: invalid drafts block writes; the legal boundaries save a number
+
+### fishball-shared
+
+## UI seam
+UI-UC-07 UI_SEAM/UI_GUARDS and SEAM-EP-02 UI_STATUS → UI-UC-07 services: one exact object-of-exports equality, with service/member/missing words unchanged.
+SEAM-EP-01 documented/frozen/immutable → SEAM-EP-01 frozen (public export presence, recursive freezing; writes to frozen data necessarily refused in strict mode). Per-export freeze assertions removed.
+SEAM-EP-02 SEAM_PAIRING/SEAM_BRAND → unchanged IDs; group-distinct and default membership follow from exact, independently sourced values.
+SEAM-EP-03 action routes / list route / no ask / withdrawn / words → SEAM-EP-03 values: full object equality pins GET list, unique one-segment POST actions, absence of obsolete routes/ask and exact distinct words/status codes.
+SEAM-BVA-01 1–3 and SEAM-EP-04 route/fields/member → SEAM-EP-04 values pins perPage exactly 1, sole page stream route and exact disjoint words; UI-UC-07 services and SEAM-EP-03 values pin the other instance members.
+
+
+## Session summary
+SR-UC-01 immutable → SESSION_RUNNING (frozen contract; strict writes cannot succeed). SW-UC-01 export → SR-UC-01 exports (adds type of sessionWaiting); no argument → SR-EP-03 no argument (both false). SW-UC-01 question/warning beats spinning → SW-ST-01 walk (wait suppresses spinning for idle and root-active summaries).
+SR-DT-01 2,3 → 1 (root alone suffices; non-waiting subagent-only cases and SW-ST-01 answered cover simultaneous root/child); 5,6 → SR-BVA-01 2,3 (0 idle, 1 active); 7,8 → SW-EP-02 empty object and SR-DT-01 4 (idle with missing fields; absent running false also observable in SW-EP-02 empty object). Retain 9 (child-only without root flag).
+SR-BVA-01 2,3 remain canonical 0/1; 7–12 → SR-EP-01 root runs (fraction with root active) and SR-DT-01 1 (missing count with root active), SW-ST-01 answered (root and child active). Root-active count edges are not re-crossed.
+SR-EP-01 5 → SR-BVA-01 6 (positive fraction); 9 → 1 (string does not count, including numeric strings); field only → SR-DT-01 9 and SR-EP-01 1–4,6–8 (missing running flag with positive integer; malformed counts rejected without a running root). Root runs uses one malformed representative instead of all malformed counts. SR-EP-02 keeps each type but drops the second no-child variant (missing child covered separately).
+SR-EP-03 1 → no argument; 2–7 and empty object → SW-EP-02 (both predicates; representative boolean true for false, while symbol moved there). SR-EP-04 jobs retains count=0; missing count is already idle in SR-DT-01 4 and jobs+subagent independently retained.
+SW-DT-01 1,3 → SW-ST-01 walk (root-active and idle wait); 2 → SW-ST-01 walk and SW-DT-01 4 (waiting overrides either activity source), 5/7 → SW-ST-01 walk (root-only and idle under flag false), 6 → walk (root+child after answer), 9/11 → SW-EP-01 missing (legacy flag absent with running/idle), 10 → 12 and SW-ST-01 (legacy child run and combined activity under explicit false). Row 8 remains with child-waiting rationale from SW-EP-03 subagents. SW-BVA-01 pending=true/0 → SW-ST-01 idle wait, pending=true/1 and MAX_SAFE_INTEGER → SW-DT-01 4 (positive count suppressed), pending=true/-1 → SW-ST-01 idle wait (idle-count waiting); pending=false/0 → walk idle; pending=false/1,MAX_SAFE_INTEGER,-1 → SR-BVA-01 3,5,1 (normal running threshold). SW-EP-01 row 5 → SW-ST-01 and SW-DT-01 8 (explicit false); other non-true types check one canonical active input each. Malformed counts drops repeats but retains a fractional count while waiting. SW-EP-02 1 → SR-EP-03 no argument (undefined); 6 → SW-EP-02 7 (even enriched array is refused). SW-EP-03 independent → SW-DT-01 4,8,12 and SW-ST-01 walk (wait flag independent of root/child/idle and of prior calls).
+
+## Instance follower
+FOLLOW-EP-01 1 → FOLLOW-EP-02 2 (no contribution before arrival); 2 → FOLLOW-ST-01 walk (same instance attaches exactly once at load); 3 → FOLLOW-ST-02 2 (older provider ignored at load). Keep EP-01 4/5 and EP-02 2–5 (initial versus event-path refusal for newer/missing; dynamic mismatch). FOLLOW-BVA-01 4–6 → FOLLOW-ST-02 2, FOLLOW-ST-01 walk, FOLLOW-EP-01 4 respectively (v2 compares lower/equal/higher). Keep BVA 1–3 so v1 is accepted only at exact equality. FOLLOW-ST-02 3 → FOLLOW-EP-02 3 and FOLLOW-ST-01 walk (incompatible arrival never attaches; after removal a compatible one attaches); reversal at replacement still covered by ST-02 1/2.
+CORE-MISSING-DT-01 1 → 4 (immediate absent warning then late arrival without rewarning); 5 → 13 (deferred exactly-once warning plus repeated core events); 7 → 6 (compatible at ready) and 8 (compatible at load, no warning yet); 9 → 3 (older is missing) and 13 (deferred path). Keep 2/3/4/6/8/10/11/12/13: no ready hook, late core, withdrawal, already fired, unsubscribe when disposed, no repeat. The older-before-ready exact permutation is represented by incompatible-at-load and deferred warning tests rather than another Cordis fixture.
+
+## Measurements
+- Executable cases 154 → 79 (−48.7%, 51.3% retained); entries 3 → 3; test/support LOC 1044 → 855 (−189).
+- UI seam 25 → 10; follower 35 → 24; session summary 94 → 45.
+- Wall seconds 0.37/0.35/0.35 → 0.34/0.30/0.31; median 0.35 → 0.31 s.
+
+Node 24.22.2; sequential unmodified/edited runs using the same package runner and normal concurrency. Lab SDK only, pinned 0.2.2-rc.3, no matrix/browser/release integrations. Each run had unique HOME/XDG/DSH/npm/tmp settings. See bench.sh and before-/after-* directories for raw TAP and wall samples. LOC counts tracked tests/**/*.mjs including support, excluding Markdown. Baseline SHA 7e59210e5759913644898e3f47cb647c590fb557. All six runs per package passed without skips, TODOs or failures.

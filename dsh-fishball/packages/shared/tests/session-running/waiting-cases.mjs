@@ -11,9 +11,8 @@
  *   pendingInteraction: false} is running;
  * - non-object summaries (null, undefined, a string, an array, even one carrying the fields) are
  *   neither running nor waiting.
- * Techniques: UC (SW-UC-01), DT (SW-DT-01: pendingInteraction × running × runningSubagents), EP
- * (SW-EP-01 not-exactly-true flags, SW-EP-02 non-objects, SW-EP-03 waiting subagents), BVA (SW-BVA-01
- * runningSubagents 0 / 1 under pendingInteraction true and false), ST (SW-ST-01 one session over reads).
+ * The decision rows isolate child-only activity; the state walk checks root and idle waiting
+ * and that later reads recover from waiting. The running threshold is covered in cases.mjs.
  * Every summary handed in is frozen.
  */
 import assert from 'node:assert/strict'
@@ -21,7 +20,6 @@ import { caseTest } from 'fishball-test-helpers/cases'
 import * as subject from 'fishball-shared/session-running'
 import { ABSENT, SUMMARY_BASE } from './constants.mjs'
 
-const FUNCTION = 'function'
 /** W-A: the summary's waiting field (K1 sessions_list summary). */
 const WAITING_FIELD = 'pendingInteraction'
 const show = (v) => (v === ABSENT ? 'absent' : JSON.stringify(v) ?? String(v))
@@ -36,100 +34,58 @@ function summary(pendingInteraction, running, runningSubagents) {
 }
 /** Both answers are exactly the expected booleans. */
 function assertBoth(input, { running, waiting }, what) {
-  assert.equal(typeof subject.sessionWaiting, FUNCTION, 'sessionWaiting is a function')
   assert.equal(subject.sessionRunning(input), running, 'sessionRunning: ' + what)
   assert.equal(subject.sessionWaiting(input), waiting, 'sessionWaiting: ' + what)
 }
 
-/** SW-DT-01: pendingInteraction (true / false / absent) × running (true / false) × runningSubagents (0 / 2). */
-const DECISION = Object.freeze([true, false, ABSENT].flatMap((pending) => [true, false].flatMap((running) => [0, 2].map((count) => Object.freeze({
-  pending, running, count,
-  waiting: pending === true,
-  // W-A: waiting beats running; otherwise the old rule.
-  runs: pending !== true && (running === true || count > 0),
-})))))
+/** SW-DT-01: waiting overrides independent sources of activity; absence is legacy-compatible. */
+const DECISION = Object.freeze([
+  { row: 4, pending: true, running: false, count: 2, waiting: true, runs: false },
+  { row: 8, pending: false, running: false, count: 2, waiting: false, runs: true },
+  { row: 12, pending: ABSENT, running: false, count: 2, waiting: false, runs: true },
+])
 
 /** SW-EP-01: pendingInteraction values that are not exactly true (W-A). */
-const NOT_TRUE = Object.freeze([['the string "true"', 'true'], ['the number 1', 1], ['null', null], ['an object', Object.freeze({})], ['false', false]])
+const NOT_TRUE = Object.freeze([['the string "true"', 'true'], ['the number 1', 1], ['null', null], ['an object', Object.freeze({})]])
 
 /** SW-EP-02: non-object summaries; the array carries the fields, so only its kind refuses it. */
 const NOT_OBJECTS = Object.freeze([
-  ['undefined', undefined], ['null', null], ['a string', 'pendingInteraction'], ['the number 1', 1], ['true', true],
-  ['an empty array', Object.freeze([])],
-  ['an array carrying running and pendingInteraction', Object.freeze(Object.assign([], { running: true, runningSubagents: 2, [WAITING_FIELD]: true }))],
+  [2, 'null', null], [3, 'a string', 'pendingInteraction'], [4, 'the number 1', 1], [5, 'true', true],
+  ['symbol', 'a symbol', Symbol('summary')],
+  [7, 'an array carrying running and pendingInteraction', Object.freeze(Object.assign([], { running: true, runningSubagents: 2, [WAITING_FIELD]: true }))],
 ])
 
 export function registerSessionWaitingCases() {
-  // ================================================================ SW-UC-01: the export
-  caseTest('SW-UC-01', 'export', 'session-running exports sessionWaiting, a function answering a boolean', () => {
-    assert.equal(typeof subject.sessionWaiting, FUNCTION)
-    assert.equal(subject.sessionWaiting(summary(true, false, 0)), true)
-    assert.equal(subject.sessionWaiting(summary(false, false, 0)), false)
-  })
-  caseTest('SW-UC-01', 'question', 'a session asking the owner (running false, no subagents, pendingInteraction true): waiting, not running', () => {
-    assertBoth(summary(true, false, 0), { running: false, waiting: true }, 'asking')
-  })
-  caseTest('SW-UC-01', 'warning beats spinning', 'a session whose root turn runs and that waits on a permission prompt: waiting, not running', () => {
-    assertBoth(summary(true, true, ABSENT), { running: false, waiting: true }, 'running and waiting')
-  })
-  caseTest('SW-UC-01', 'no argument', 'sessionWaiting() with no argument is false', () => {
-    assert.equal(subject.sessionWaiting(), false)
-  })
-
   // ================================================================ SW-DT-01
-  DECISION.forEach((d, i) => {
-    caseTest('SW-DT-01', i + 1, `pendingInteraction ${show(d.pending)} × running ${d.running} × runningSubagents ${d.count} → ${d.waiting ? 'waiting' : 'not waiting'}, ${d.runs ? 'running' : 'not running'}`, () => {
+  // A waiting subagent still contributes to a non-waiting root (row 8).
+  DECISION.forEach((d) => {
+    caseTest('SW-DT-01', d.row, `pendingInteraction ${show(d.pending)} × running ${d.running} × runningSubagents ${d.count} → ${d.waiting ? 'waiting' : 'not waiting'}, ${d.runs ? 'running' : 'not running'}`, () => {
       assertBoth(summary(d.pending, d.running, d.count), { running: d.runs, waiting: d.waiting }, show(d))
     })
   })
-
-  // ================================================================ SW-BVA-01: the "> 0" edge under both flags
-  for (const pending of [true, false]) {
-    for (const [label, count, counts] of [['0', 0, false], ['1', 1, true], ['MAX_SAFE_INTEGER', Number.MAX_SAFE_INTEGER, true], ['-1', -1, false]]) {
-      const runs = pending !== true && counts
-      caseTest('SW-BVA-01', `pending ${pending} × ${label}`, `running false × runningSubagents ${label} × pendingInteraction ${pending} → ${runs ? 'running' : 'not running'}, ${pending ? 'waiting' : 'not waiting'}`, () => {
-        assertBoth(summary(pending, false, count), { running: runs, waiting: pending }, label)
-      })
-    }
-  }
 
   // ================================================================ SW-EP-01: not exactly true
   NOT_TRUE.forEach(([label, value], i) => {
     caseTest('SW-EP-01', i + 1, `pendingInteraction ${label} is not waiting; the running rule applies as before`, () => {
       assertBoth(summary(value, true, 0), { running: true, waiting: false }, label + ', running true')
-      assertBoth(summary(value, false, 1), { running: true, waiting: false }, label + ', subagents 1')
-      assertBoth(summary(value, false, 0), { running: false, waiting: false }, label + ', idle')
     })
   })
   caseTest('SW-EP-01', 'missing', 'a summary without pendingInteraction (an older connector) is never waiting', () => {
     assertBoth(summary(ABSENT, true, 0), { running: true, waiting: false }, 'running')
     assertBoth(summary(ABSENT, false, 0), { running: false, waiting: false }, 'idle')
   })
-  caseTest('SW-EP-01', 'malformed counts', 'pendingInteraction true with a malformed runningSubagents (missing, "1", NaN, null): waiting, not running', () => {
-    for (const count of [ABSENT, '1', Number.NaN, null, 0.5]) assertBoth(summary(true, false, count), { running: false, waiting: true }, show(count))
+  caseTest('SW-EP-01', 'malformed counts', 'a malformed fractional child count does not suppress waiting', () => {
+    assertBoth(summary(true, false, 0.5), { running: false, waiting: true }, 'fractional child count')
   })
 
   // ================================================================ SW-EP-02: not an object
-  NOT_OBJECTS.forEach(([label, value], i) => {
-    caseTest('SW-EP-02', i + 1, `a summary that is ${label}: neither running nor waiting, no throw`, () => {
+  NOT_OBJECTS.forEach(([row, label, value]) => {
+    caseTest('SW-EP-02', row, `a summary that is ${label}: neither running nor waiting, no throw`, () => {
       assertBoth(value, { running: false, waiting: false }, label)
     })
   })
   caseTest('SW-EP-02', 'empty object', 'an empty summary {} is neither running nor waiting', () => {
     assertBoth(Object.freeze({}), { running: false, waiting: false }, '{}')
-  })
-
-  // ================================================================ SW-EP-03: waiting subagents still count
-  caseTest('SW-EP-03', 'subagents', '{running: false, runningSubagents: 2, pendingInteraction: false} is running (a child waiting on a permission still runs)', () => {
-    assertBoth(summary(false, false, 2), { running: true, waiting: false }, 'two subagents')
-  })
-  caseTest('SW-EP-03', 'independent', 'sessionWaiting depends on pendingInteraction alone: every running / runningSubagents mix gives the same answer', () => {
-    for (const running of [true, false, ABSENT]) {
-      for (const count of [0, 1, 5, ABSENT, -1]) {
-        assert.equal(subject.sessionWaiting(summary(true, running, count)), true, show([running, count]))
-        assert.equal(subject.sessionWaiting(summary(false, running, count)), false, show([running, count]))
-      }
-    }
   })
 
   // ================================================================ SW-ST-01: one session over reads

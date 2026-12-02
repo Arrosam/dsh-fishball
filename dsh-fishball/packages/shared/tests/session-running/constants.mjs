@@ -34,16 +34,12 @@ export const SESSION_RUNNING = Object.freeze({ runningField: 'running', subagent
 /** A field the summary does not carry (an older connector, or no root flag). */
 export const ABSENT = Symbol('field absent')
 
-/** The `running` flag's classes (R1: only `true` counts). */
-const RUN = Object.freeze({ yes: Object.freeze(['true', true]), no: Object.freeze(['false', false]), absent: Object.freeze(['absent', ABSENT]) })
-
-/**
- * SR-DT-01: running (true / false / absent) × runningSubagents (absent / 0 / 1). Running iff
- * running is true or the count is 1.
- */
-export const DECISION = Object.freeze([RUN.yes, RUN.no, RUN.absent].flatMap(([runLabel, running]) => [['absent', ABSENT], ['0', 0], ['1', 1]].map(([countLabel, runningSubagents]) => Object.freeze({
-  runLabel, running, countLabel, runningSubagents, expected: running === true || runningSubagents === 1,
-}))))
+/** SR-DT-01: legacy summaries can omit either field. Row IDs match the original table. */
+export const DECISION = Object.freeze([
+  { row: 1, runLabel: 'true', running: true, countLabel: 'absent', runningSubagents: ABSENT, expected: true },
+  { row: 4, runLabel: 'false', running: false, countLabel: 'absent', runningSubagents: ABSENT, expected: false },
+  { row: 9, runLabel: 'absent', running: ABSENT, countLabel: '1', runningSubagents: 1, expected: true },
+])
 
 /** SR-BVA-01: the "> 0" edge and the integer edge (R1 / the task's BVA list). `counts`: true iff a positive integer. */
 export const BOUNDS = Object.freeze([
@@ -57,16 +53,14 @@ export const BOUNDS = Object.freeze([
 
 /** SR-EP-01: malformed runningSubagents kinds (R1: a non-integer value does not count). */
 export const MALFORMED_COUNTS = Object.freeze([
-  ['numeric string "1"', '1'],
-  ['NaN', Number.NaN],
-  ['boolean true', true],
-  ['null', null],
-  ['1.5', 1.5],
-  ['Infinity', Number.POSITIVE_INFINITY],
-  ['an object', Object.freeze({ count: 1 })],
-  ['an array [1]', Object.freeze([1])],
-  ['empty string', ''],
-].map(([label, value]) => Object.freeze({ label, value })))
+  [1, 'numeric string "1"', '1'],
+  [2, 'NaN', Number.NaN],
+  [3, 'boolean true', true],
+  [4, 'null', null],
+  [6, 'Infinity', Number.POSITIVE_INFINITY],
+  [7, 'an object', Object.freeze({ count: 1 })],
+  [8, 'an array [1]', Object.freeze([1])],
+].map(([row, label, value]) => Object.freeze({ row, label, value })))
 
 /** SR-EP-02: `running` values other than true (R1: `running === true`), with no subagents. */
 export const NOT_TRUE_RUNNING = Object.freeze([
@@ -74,17 +68,6 @@ export const NOT_TRUE_RUNNING = Object.freeze([
   ['the string "true"', 'true'],
   ['null', null],
   ['an object', Object.freeze({})],
-].map(([label, value]) => Object.freeze({ label, value })))
-
-/** SR-EP-03: summaries that are not objects (R2: tolerated, false). `noArgument` is the call with no argument. */
-export const NOT_OBJECTS = Object.freeze([
-  ['undefined', undefined],
-  ['null', null],
-  ['a string', 'running'],
-  ['the number 1', 1],
-  ['true', true],
-  ['false', false],
-  ['a symbol', Symbol('summary')],
 ].map(([label, value]) => Object.freeze({ label, value })))
 
 /**

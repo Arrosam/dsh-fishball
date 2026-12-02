@@ -6,9 +6,8 @@
  * `attach` is handed, the disposes it returns being called, and `warn`'s calls. Oracles and their
  * sources: constants.mjs. The id index is ../README.md.
  *
- * - FOLLOW-EP-01 / FOLLOW-EP-02: the instance met at load / arriving after load (none, compatible,
- *   older, newer, no apiVersion);
- * - FOLLOW-BVA-01: apiVersion v − 1, v, v + 1 for each version the amenities bind (1 and 2);
+ * - FOLLOW-EP-01 / FOLLOW-EP-02: newer or unversioned at load; compatible, older, newer or unversioned on arrival;
+ * - FOLLOW-BVA-01: apiVersion v − 1, v, v + 1 for a consumer requesting v1;
  * - FOLLOW-ST-01: the walk present → replaced → removed → present, then FOLLOW-ST-02 one row per
  *   transition (incompatible replacements, unrelated services, a provider still loading, the row's
  *   own disposal);
@@ -35,14 +34,13 @@ function assertDisposedOnce(w, what) {
 export function registerInstanceFollowerCases() {
   // ================================================================ FOLLOW-EP-01 / -02: the partitions
   for (const p of PARTITIONS) {
-    caseTest('FOLLOW-EP-01', p.row, `at load, ${p.label}: ${p.attached ? 'attached, attach handed that instance once' : 'nothing attached'}`, async (t) => {
+    if (p.atLoad) caseTest('FOLLOW-EP-01', p.row, `at load, ${p.label}: nothing attached`, async (t) => {
       const w = await worldFor(t, { apiVersion: API.current })
-      const instance = p.instance === null ? null : await w.provideCore(p.instance)
+      await w.provideCore(p.instance)
       await w.loadRow()
-      assertBound(w, p.attached ? instance : null, p.label)
-      assert.equal(w.attaches.length, p.attached ? 1 : 0, 'attach calls')
+      assertBound(w, null, p.label)
+      assert.equal(w.attaches.length, 0, 'attach calls')
     })
-    if (p.instance === null) continue
     caseTest('FOLLOW-EP-02', p.row, `arriving after load, ${p.label}: ${p.attached ? 'followed through internal/service and attached' : 'still nothing attached'}`, async (t) => {
       const w = await worldFor(t, { apiVersion: API.current })
       await w.loadRow()
@@ -86,41 +84,33 @@ export function registerInstanceFollowerCases() {
 
   // ================================================================ FOLLOW-ST-02: one row per transition
   const TRANSITIONS = [
-    ['compatible → older', 'the contribution leaves the old instance; the older one gets nothing', async (w) => {
+    [1, 'compatible → older', 'the contribution leaves the old instance; the older one gets nothing', async (w) => {
       await w.provideCore(API.current); await w.loadRow()
       await w.replaceCore(API.older)
       assertBound(w, null, 'older')
       assert.equal(w.attaches[0].disposed, 1)
     }],
-    ['older → compatible', 'nothing until the compatible instance arrives, then attached', async (w) => {
+    [2, 'older → compatible', 'nothing until the compatible instance arrives, then attached', async (w) => {
       await w.provideCore(API.older); await w.loadRow()
       assertBound(w, null, 'older')
       const next = await w.replaceCore(API.current)
       assertBound(w, next, 'compatible')
     }],
-    ['absent → older → removed → compatible', 'only the compatible instance is ever attached (HB-EP-02 row 5)', async (w) => {
-      await w.loadRow()
-      await w.provideCore(API.older)
-      await w.removeCore()
-      const next = await w.provideCore(API.current)
-      assertBound(w, next, 'compatible')
-      assert.equal(w.attaches.length, 1)
-    }],
-    ['present, another service changes', 'an internal/service event for another name changes nothing', async (w) => {
+    [4, 'present, another service changes', 'an internal/service event for another name changes nothing', async (w) => {
       const core = await w.provideCore(API.current); await w.loadRow()
       await w.provideOther()
       assertBound(w, core, 'unchanged')
       assert.equal(w.attaches.length, 1, 'no second attach')
       assert.equal(w.attaches[0].disposed, 0, 'not detached')
     }],
-    ['loading → active', 'a provider still loading reads as absent; it is attached when it becomes active', async (w) => {
+    [5, 'loading → active', 'a provider still loading reads as absent; it is attached when it becomes active', async (w) => {
       await w.loadRow()
       const loading = await w.provideLoadingCore(API.current)
       assertBound(w, null, 'loading')
       await loading.finish()
       assertBound(w, loading.instance, 'active')
     }],
-    ['row disposed while bound', 'disposing the row disposes the contribution once; a later core change reaches nothing', async (w) => {
+    [6, 'row disposed while bound', 'disposing the row disposes the contribution once; a later core change reaches nothing', async (w) => {
       await w.provideCore(API.current); await w.loadRow()
       await w.disposeRow()
       assert.equal(w.attaches[0].disposed, 1, 'disposed with the row')
@@ -130,13 +120,13 @@ export function registerInstanceFollowerCases() {
       assert.equal(w.attaches[0].disposed, 1, 'not disposed twice')
     }],
   ]
-  TRANSITIONS.forEach(([from, title, walk], index) => {
-    caseTest('FOLLOW-ST-02', index + 1, `${from}: ${title}`, async (t) => {
+  for (const [row, from, title, walk] of TRANSITIONS) {
+    caseTest('FOLLOW-ST-02', row, `${from}: ${title}`, async (t) => {
       const w = await worldFor(t, { apiVersion: API.current })
       await walk(w)
       assertDisposedOnce(w, from)
     })
-  })
+  }
 
   // ================================================================ CORE-MISSING-DT-01: the one warning
   /**
@@ -154,15 +144,11 @@ export function registerInstanceFollowerCases() {
     dispose: (w) => w.disposeRow(),
   })
   const RULES = [
-    [1, 'no appReady, no core', READY.none, NONE, 1, [], 1],
     [2, 'no appReady, compatible core', READY.none, API.current, 0, [], 0],
     [3, 'no appReady, older core', READY.none, API.older, 1, [], 1],
     [4, 'no appReady, no core, a core arrives later: the line stands, the core is still attached', READY.none, NONE, 1, ['core'], 1],
-    [5, 'appReady, no core: nothing at load, one line at ready', READY.live, NONE, 0, ['ready'], 1],
     [6, 'appReady, a core arriving before ready: no line', READY.live, NONE, 0, ['core', 'ready'], 0],
-    [7, 'appReady, compatible core at load: no line at ready', READY.live, API.current, 0, ['ready'], 0],
     [8, 'appReady, core removed before ready: one line at ready', READY.live, API.current, 0, ['remove', 'ready'], 1],
-    [9, 'appReady, an older core: one line at ready', READY.live, API.older, 0, ['ready'], 1],
     [10, 'appReady already fired (a row enabled after boot), no core: one line at once', READY.fired, NONE, 1, [], 1],
     [11, 'appReady already fired, compatible core: no line', READY.fired, API.current, 0, [], 0],
     [12, 'appReady, row disposed before ready: no line at ready', READY.live, NONE, 0, ['dispose', 'ready'], 0],

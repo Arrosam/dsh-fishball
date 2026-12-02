@@ -76,62 +76,46 @@ export const SEAM_BRAND = Object.freeze({
 
 const TARGETS_ROUTE = '/api/fishball/targets'
 export const SEAM_TARGETS = Object.freeze({
-  values: Object.freeze({
-    snapshotVersion: 1,
-    member: 'targets',
-    state: Object.freeze({ connected: 'connected', connecting: 'connecting', failed: 'failed', notSet: 'not-set' }),
-    kind: Object.freeze({ parent: 'parent', remote: 'remote' }),
-    identity: Object.freeze({ pending: 'pending', live: 'live', unsupported: 'unsupported', stale: 'stale' }),
-    placeholder: Object.freeze({ unnamed: 'name-unavailable', unset: 'not-set' }),
-    /** W-B (the lead's relay, 2026-11-30): a listed managed session's state, running or waiting. */
-    sessionState: Object.freeze({ running: 'running', waiting: 'waiting' }),
-    route: Object.freeze({
-      list: TARGETS_ROUTE,
-      read: 'GET',
-      connect: TARGETS_ROUTE + '/connect',
-      cancel: TARGETS_ROUTE + '/cancel',
-      retry: TARGETS_ROUTE + '/retry',
-      pairing: TARGETS_ROUTE + '/pairing',
-      add: TARGETS_ROUTE + '/add',
-      remove: TARGETS_ROUTE + '/remove',
-      url: TARGETS_ROUTE + '/url',
-      method: 'POST',
-      targetIdField: 'targetId',
-      fields: Object.freeze({ url: 'url', choice: 'choice', confirmed: 'confirmed' }),
-    }),
-    http: Object.freeze({ ok: 200, badRequest: 400, notFound: 404, conflict: 409, unavailable: 503 }),
-    unavailableCode: 'TARGETS_UNAVAILABLE',
-    // NO-DIRECT-TO-USER part 2 (the user, 2026-11-30, R2): `ask` (the permission card's handle and voided state) is removed.
-    refusal: Object.freeze({ unknownTarget: 'unknown-target', targetDuplicate: 'target-duplicate', targetReserved: 'target-reserved', confirmationRequired: 'confirmation-required' }),
+  snapshotVersion: 1,
+  member: 'targets',
+  state: Object.freeze({ connected: 'connected', connecting: 'connecting', failed: 'failed', notSet: 'not-set' }),
+  kind: Object.freeze({ parent: 'parent', remote: 'remote' }),
+  identity: Object.freeze({ pending: 'pending', live: 'live', unsupported: 'unsupported', stale: 'stale' }),
+  placeholder: Object.freeze({ unnamed: 'name-unavailable', unset: 'not-set' }),
+  /** W-B (the lead's relay, 2026-11-30): a listed managed session's state, running or waiting. */
+  sessionState: Object.freeze({ running: 'running', waiting: 'waiting' }),
+  route: Object.freeze({
+    list: TARGETS_ROUTE,
+    read: 'GET',
+    connect: TARGETS_ROUTE + '/connect',
+    cancel: TARGETS_ROUTE + '/cancel',
+    retry: TARGETS_ROUTE + '/retry',
+    pairing: TARGETS_ROUTE + '/pairing',
+    add: TARGETS_ROUTE + '/add',
+    remove: TARGETS_ROUTE + '/remove',
+    url: TARGETS_ROUTE + '/url',
+    method: 'POST',
+    targetIdField: 'targetId',
+    fields: Object.freeze({ url: 'url', choice: 'choice', confirmed: 'confirmed' }),
   }),
-  routeBase: TARGETS_ROUTE,
-  actionPrefix: TARGETS_ROUTE + '/',
-  /** The POST action routes (README "Routes"). */
-  actions: Object.freeze(['connect', 'cancel', 'retry', 'pairing', 'add', 'remove', 'url']),
-  /** The route keys that are not action paths. */
-  routeMeta: Object.freeze(['list', 'read', 'method', 'targetIdField', 'fields']),
-  /** Word groups whose words must differ within the group. */
-  wordGroups: Object.freeze(['state', 'kind', 'identity', 'placeholder', 'refusal', 'sessionState']),
-  /** The MULTI-0 withdrawn K3a routes (review S6): no seam route names them. */
-  withdrawn: Object.freeze(['/api/fishball/connect', '/api/fishball/connect/cancel']),
+  http: Object.freeze({ ok: 200, badRequest: 400, notFound: 404, conflict: 409, unavailable: 503 }),
+  unavailableCode: 'TARGETS_UNAVAILABLE',
+  // NO-DIRECT-TO-USER part 2 (the user, 2026-11-30, R2): `ask` (the permission card's handle and voided state) is removed.
+  refusal: Object.freeze({ unknownTarget: 'unknown-target', targetDuplicate: 'target-duplicate', targetReserved: 'target-reserved', confirmationRequired: 'confirmation-required' }),
+
 })
 
 export const SEAM_PAGE_STREAM = Object.freeze({
-  values: Object.freeze({
-    perPage: 1,
-    route: '/api/fishball/page/events',
-    apiVersion: 2,
-    langParameter: 'lang',
-    zoneParameter: 'tz',
-    field: Object.freeze({ topic: 'topic', frame: 'frame' }),
-    member: 'page',
-    topic: Object.freeze({ asks: 'asks', strip: 'strip' }),
-    client: 'fishballPageStream',
-  }),
-  /** BVA around §34's count: "one Fishball connection" per page, whatever it draws. */
-  perPageBounds: Object.freeze([Object.freeze({ row: 1, value: 0, ok: false }), Object.freeze({ row: 2, value: 1, ok: true }), Object.freeze({ row: 3, value: 2, ok: false })]),
-  /** §34: the older per-view routes stay for other readers; the page stream is none of them. */
-  olderRoutes: Object.freeze(['/api/fishball/strip', '/api/fishball/asks/events']),
+  perPage: 1,
+  route: '/api/fishball/page/events',
+  apiVersion: 2,
+  langParameter: 'lang',
+  zoneParameter: 'tz',
+  field: Object.freeze({ topic: 'topic', frame: 'frame' }),
+  member: 'page',
+  topic: Object.freeze({ asks: 'asks', strip: 'strip' }),
+  client: 'fishballPageStream',
+
 })
 
 /**
