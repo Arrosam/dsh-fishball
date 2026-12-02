@@ -76,6 +76,16 @@ globalThis.__ModuleLoader__?.load({
       itemField: Object.freeze({ flex: '1 1 160px', minWidth: 0, display: 'grid' }),
       actions: Object.freeze({ display: 'flex', justifyContent: 'flex-end', gap: '8px' }),
     })
+    // Match the enclosing cards and wrapping inputs used by the Connector editor.
+    const CARD = Object.freeze({
+      frame: Object.freeze({ display: 'grid', minWidth: 0, gap: '12px', padding: '16px', border: '.5px solid var(--dsw-alias-border-l3)', borderRadius: 'var(--dsw-radius-md)', background: 'var(--dsw-alias-bg-layer-1)' }),
+      heading: Object.freeze({ margin: 0, fontSize: '14px', lineHeight: '20px', fontWeight: 500 }),
+      body: Object.freeze({ display: 'grid', gap: '12px', minWidth: 0 }),
+      fields: Object.freeze({ display: 'grid', gap: '12px', gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 180px), 1fr))' }),
+      listItem: Object.freeze({ display: 'grid', gap: '8px', minWidth: 0, padding: '12px', borderRadius: 'var(--dsw-radius-sm)', background: 'var(--dsw-alias-bg-layer-2)' }),
+      itemField: Object.freeze({ minWidth: 0, display: 'grid', gap: '4px' }),
+      addActions: Object.freeze({ display: 'flex', flexWrap: 'wrap', justifyContent: 'space-between', gap: '8px' }),
+    })
     const FORM_WORDS = Object.freeze(['unavailable', 'readOnly', 'saveFailed', 'save', 'saving'])
     /**
      * A list's rules its schema cannot state, checked before Save so the page does not save a list
@@ -344,34 +354,70 @@ globalThis.__ModuleLoader__?.load({
       const off = disabled || busy
       const hint = showHints ? hintOf(node) : undefined
       const listButton = (variant, disabled, onClick, word) => h(Button, { type: 'button', size: 'sm', variant, disabled, onClick }, t(word))
+      const add = listButton('outline', off, () => stage((next) => [...next, Object.fromEntries(itemFields.map(([name]) => [name, '']))]), 'add')
+      const discard = draft === null ? null : listButton('ghost', busy, () => { setDraft(null); setFailed(false) }, 'discard')
+      const submit = draft === null ? null : listButton('primary', off || invalid, () => void save(), busy ? 'saving' : 'save')
       return h('section', { style: STYLE.list, 'data-amenities-list': field },
-        h('h4', { style: STYLE.title }, labelOf(t, [field])),
+        h(showHints ? 'h4' : 'h3', { style: STYLE.title }, labelOf(t, [field])),
         hint === undefined ? null : h('p', { style: STYLE.caption }, hint),
-        ...items.map((item, index) => h('div', { key: index, style: STYLE.item, 'data-amenities-list-item': index },
-          ...itemFields.map(([name, inner]) => {
+        ...items.map((item, index) => {
+          const fields = itemFields.map(([name, inner]) => {
             const label = labelOf(t, [field, name])
-            return h('span', { key: name, style: STYLE.itemField }, h(Input, {
-              id: baseId + index + name, 'aria-label': label, placeholder: label, title: showHints ? hintOf(inner) : undefined,
+            const input = h(Input, {
+              id: baseId + index + name, 'aria-label': label, placeholder: showHints ? label : undefined,
+              title: showHints ? hintOf(inner) : undefined,
               value: typeof item?.[name] === 'string' ? item[name] : '', disabled: off, 'aria-invalid': problems[index]?.[name] !== undefined,
               onChange: (event) => stage((next) => { next[index] = { ...next[index], [name]: event.target.value }; return next }),
-            }))
-          }),
-          listButton('outline', off, () => stage((next) => { next.splice(index, 1); return next }), 'remove'))),
-        h('div', { style: STYLE.actions },
-          listButton('outline', off, () => stage((next) => [...next, Object.fromEntries(itemFields.map(([name]) => [name, '']))]), 'add'),
-          draft === null ? null : listButton('ghost', busy, () => { setDraft(null); setFailed(false) }, 'discard'),
-          draft === null ? null : listButton('primary', off || invalid, () => void save(), busy ? 'saving' : 'save')),
+            })
+            return showHints ? h('span', { key: name, style: STYLE.itemField }, input)
+              : h('label', { key: name, style: CARD.itemField }, label, input)
+          })
+          const remove = listButton('outline', off, () => stage((next) => { next.splice(index, 1); return next }), 'remove')
+          return h('div', { key: index, style: showHints ? STYLE.item : CARD.listItem, 'data-amenities-list-item': index },
+            ...(showHints ? [...fields, remove] : [h('div', { style: CARD.fields }, ...fields), h('div', { style: STYLE.actions }, remove)]))
+        }),
+        showHints ? h('div', { style: STYLE.actions }, add, discard, submit)
+          : h('div', { style: CARD.addActions }, add, h('div', { style: STYLE.actions }, discard, submit)),
         invalid ? h('p', { style: STYLE.error, role: 'alert' }, broken.length > 0 ? broken.map((word) => t(word)).join(' ') : t('invalid')) : null,
         failed ? h('p', { style: STYLE.error, role: 'alert' }, t('saveFailed')) : null)
     }
 
-    function MemberEditor({ ctx, t, rowId, showHints }) {
+    function stableSchema({ uid, refs, ...rest }) {
+      if (!refs) return rest
+      // DSH rebuilds its Schemastery projection on every describe(). Follow the public
+      // envelope's edges and number them by traversal, so a new transport uid is not a
+      // schema change. Do not rewrite numbers in rule metadata (e.g. defaults or limits).
+      const ids = new Map()
+      const nodes = []
+      const visit = (id) => {
+        if (ids.has(id)) return ids.get(id)
+        const index = nodes.length
+        ids.set(id, index)
+        nodes.push(null)
+        const { dict, list, inner, sKey, ...node } = refs[id]
+        nodes[index] = {
+          ...node,
+          dict: dict && Object.fromEntries(Object.entries(dict).map(([field, child]) => [field, visit(child)])),
+          list: list?.map(visit),
+          inner: inner === undefined ? undefined : visit(inner),
+          sKey: sKey === undefined ? undefined : visit(sKey),
+        }
+        return index
+      }
+      const root = visit(uid)
+      return { uid: root, refs: Object.fromEntries(nodes.entries()) }
+    }
+
+    function MemberEditor({ ctx, t, rowId, heading, showHints }) {
       useSnapshot(ctx.locale)
       const mirrored = useSnapshot(ctx.configForms.describe())
+      const titleId = React.useId()
       const served = mirrored.view?.namespaces.find((view) => view.ns === rowId)
-      if (served === undefined) return h('p', { style: STYLE.caption, role: 'status' }, t('unavailable'))
-      const schemaKey = JSON.stringify(served.schema)
-      return h(MountedForm, { key: schemaKey, ctx, t, rowId, schemaKey, showHints })
+      const schemaKey = served === undefined ? undefined : JSON.stringify(stableSchema(served.schema))
+      const body = schemaKey === undefined ? h('p', { style: STYLE.caption, role: 'status' }, t('unavailable'))
+        : h(MountedForm, { key: schemaKey, ctx, t, rowId, schemaKey, showHints })
+      return showHints ? body : h('section', { style: CARD.frame, 'aria-labelledby': titleId },
+        h('h2', { id: titleId, style: CARD.heading }, t(heading)), body)
     }
 
     function MountedForm({ ctx, t, rowId, schemaKey, showHints }) {
@@ -397,19 +443,20 @@ globalThis.__ModuleLoader__?.load({
       const disabled = !state.writable || state.saving
       const labels = Object.fromEntries(FORM_WORDS.map((word) => [word, t(word)]))
       const available = state.available && form.scope.getSnapshot().status !== UNAVAILABLE
-      return h('div', { style: STYLE.page, 'data-amenities-settings': true },
+      const fields = form.values.map(([field, node]) => h('div', { key: field, 'data-amenities-setting': field },
+        h(SettingsValueField, {
+          id: baseId + field, label: labelOf(t, [field]), hint: showHints ? hintOf(node) : undefined, numeric: node.type === SCHEMA.number,
+          ...state.fields[field], overriddenLabel: t('overridden'), resetLabel: t('reset'), invalidLabel: t('invalid'), disabled,
+          onEdit: (text) => form.actions.edit(field, text), onReset: () => form.actions.resetField(field),
+        })))
+      return h('div', { style: showHints ? STYLE.page : CARD.body, 'data-amenities-settings': true },
         // Model fields sit above the form so Watchdog's enable/model choice is the first control;
         // DSH's form shows the unavailable line itself when the namespace is unavailable.
         available
           ? form.models.map(([field, node]) => h(ModelField, { key: field, ctx, t, scope: form.scope, field, node, disabled: !state.writable, showHints }))
           : null,
         h(SettingsForm, { labels, state, onSave: form.actions.save, onDiscard: form.actions.discard },
-          ...form.values.map(([field, node]) => h('div', { key: field, 'data-amenities-setting': field },
-            h(SettingsValueField, {
-              id: baseId + field, label: labelOf(t, [field]), hint: showHints ? hintOf(node) : undefined, numeric: node.type === SCHEMA.number,
-              ...state.fields[field], overriddenLabel: t('overridden'), resetLabel: t('reset'), invalidLabel: t('invalid'), disabled,
-              onEdit: (text) => form.actions.edit(field, text), onReset: () => form.actions.resetField(field),
-            })))),
+          ...(showHints ? fields : [h('div', { style: CARD.fields }, ...fields)])),
         available
           ? form.lists.map(([field, node]) => h(ListField, { key: field, ctx, t, scope: form.scope, field, node, disabled: !state.writable, showHints }))
           : null)
@@ -432,7 +479,7 @@ globalThis.__ModuleLoader__?.load({
           for (const { id: rowId, order, heading } of PART.rows) {
             // Only the owning namespace gates an editor; either row can be installed on its own.
             ctx.effect(() => ctx.configForms.whileServed([rowId], () => {
-              const editor = (showHints) => h(MemberEditor, { ctx, t, rowId, showHints })
+              const editor = (showHints) => h(MemberEditor, { ctx, t, rowId, heading, showHints })
               const rowOff = ctx.slots.inject(PART.slot.row, () => ctx.slots.register({
                 name: PART.slot.row,
                 key: bundleId + PART.rowKeySeparator + rowId,

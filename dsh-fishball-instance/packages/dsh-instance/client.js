@@ -26,7 +26,9 @@ window.__ModuleLoader__.load({
       section: './client.fishball-settings.js',
       sectionOptions: Object.freeze({
         namespace: 'dsh-instance',
-        bundles: Object.freeze(['dsh-fishball-bundle', 'dsh-instance']),
+        // The all-in-one bundle's higher-priority registration owns that composition.
+        priority: 10,
+        bundles: Object.freeze(['dsh-instance']),
         editors: Object.freeze(['dsh-instance', 'dsh-connector', 'dsh-connector-adapter', 'dsh-connector-watchdog']),
       }),
       fishball: './client.fishball.js',
@@ -66,4 +68,4 @@ window.__ModuleLoader__.load({
     return { name: PAGE.name, apply }
   },
 })
-/* Side-chunk stamp (DSH revisions client.*.js by client.js alone; scripts/client-stamps.mjs): 260584f039a11f81 */
+/* Side-chunk stamp (DSH revisions client.*.js by client.js alone; scripts/client-stamps.mjs): 4108e85a223e5e72 */

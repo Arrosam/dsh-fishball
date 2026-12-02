@@ -22,4 +22,4 @@ window.__ModuleLoader__.load({
     return { name: AMENITIES.id, apply }
   },
 })
-/* Side-chunk stamp (DSH revisions client.*.js by client.js alone; scripts/client-stamps.mjs): 6df281d73b0ae225 */
+/* Side-chunk stamp (DSH revisions client.*.js by client.js alone; scripts/client-stamps.mjs): 5da65a169bd07fab */

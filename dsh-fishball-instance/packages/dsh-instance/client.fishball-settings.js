@@ -19,7 +19,7 @@ window.__ModuleLoader__.load({
     })
     const words = { en: { title: 'Fishball', details: 'Plugin details' }, zh: { title: 'Fishball', details: '插件详情' } }
 
-    function sectionPlugin({ namespace, editors, bundles }) {
+    function sectionPlugin({ namespace, editors, bundles, extraEditors = [], hostedNamespace, priority }) {
       return {
         name: PAGE.locale,
         inject: ['slots', 'locale', 'configForms'],
@@ -27,7 +27,12 @@ window.__ModuleLoader__.load({
           const t = ctx.locale.bind(PAGE.locale)
           ctx.effect(() => ctx.locale.register(PAGE.locale, words), PAGE.locale)
 
+          const directory = ctx.configForms.describe()
+          const subscribe = (listener) => directory.subscribe(listener)
+          const snapshot = () => directory.getSnapshot()
           function Settings({ close, renderSlot }) {
+            const hosted = React.useSyncExternalStore(subscribe, snapshot).view?.namespaces.some(({ ns }) => ns === hostedNamespace)
+            const visibleEditors = hosted ? editors : [...editors, ...extraEditors]
             const [bundle, setBundle] = React.useState(undefined)
             React.useSyncExternalStore((listener) => ctx.locale.subscribe(listener), () => ctx.locale.getSnapshot())
             React.useEffect(() => {
@@ -65,14 +70,14 @@ window.__ModuleLoader__.load({
               h('header', { style: PAGE.headStyle },
                 h('h2', { style: PAGE.titleStyle }, t('title')),
                 bundle ? h(Button, { ...PAGE.link, onClick: open }, h(IconRightUpOutlineRegular, { size: PAGE.iconSize }), t('details')) : null),
-              ...editors.map((id) => h(React.Fragment, { key: id }, renderSlot(PAGE.editors, { close }, { only: id }))))
+              ...visibleEditors.map((id) => h(React.Fragment, { key: id }, renderSlot(PAGE.editors, { close }, { only: id }))))
           }
 
-          ctx.effect(() => ctx.configForms.whileServed([namespace], () =>
-            ctx.slots.inject(PAGE.section, () => ctx.slots.register({
-              name: PAGE.section, id: PAGE.id, order: PAGE.order, label: () => t('title'), locale: PAGE.locale,
-              children: { [PAGE.editors]: { kind: PAGE.kind, scope: PAGE.scope } },
-            }, Settings))), PAGE.locale)
+          const register = () => ctx.slots.inject(PAGE.section, () => ctx.slots.register({
+            name: PAGE.section, id: PAGE.id, order: PAGE.order, priority, label: () => t('title'), locale: PAGE.locale,
+            children: { [PAGE.editors]: { kind: PAGE.kind, scope: PAGE.scope } },
+          }, Settings))
+          ctx.effect(() => namespace ? ctx.configForms.whileServed([namespace], register) : register(), PAGE.locale)
         },
       }
     }

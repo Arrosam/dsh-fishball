@@ -23,6 +23,8 @@ window.__ModuleLoader__.load({
         namespace: 'fishball-core',
         bundles: Object.freeze(['fishball-core']),
         editors: Object.freeze(['fishball-core', 'fishball-heartbeat', 'fishball-consultant']),
+        hostedNamespace: 'dsh-instance-child',
+        extraEditors: Object.freeze(['dsh-connector', 'dsh-connector-adapter', 'dsh-connector-watchdog']),
       }),
       effect: 'fishball-core: settings page',
       unavailable: 'fishball core: settings page unavailable',
@@ -48,4 +50,4 @@ window.__ModuleLoader__.load({
     return { name: CORE.name, apply }
   },
 })
-/* Side-chunk stamp (DSH revisions client.*.js by client.js alone; scripts/client-stamps.mjs): 906a29c620f5e605 */
+/* Side-chunk stamp (DSH revisions client.*.js by client.js alone; scripts/client-stamps.mjs): 08e4437b1eccfa8d */

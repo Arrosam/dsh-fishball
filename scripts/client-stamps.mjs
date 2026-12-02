@@ -43,6 +43,8 @@ const SETTINGS_CHUNK = 'client.fishball-settings.js'
 const CLIENT_COPIES = Object.freeze([
   Object.freeze({ from: 'dsh-fishball-instance/packages/dsh-instance/' + SETTINGS_CHUNK,
     to: 'dsh-fishball/packages/core/' + SETTINGS_CHUNK, fromId: 'dsh-instance', toId: 'fishball-core' }),
+  Object.freeze({ from: 'dsh-fishball-instance/packages/dsh-instance/' + SETTINGS_CHUNK,
+    to: SETTINGS_CHUNK, fromId: 'dsh-instance', toId: 'dsh-fishball-bundle' }),
   Object.freeze({ from: 'amenities/connector-amenities/client.settings.js', to: 'client.amenities.js',
     fromId: 'dsh-connector-amenities', toId: 'dsh-fishball-bundle' }),
 ])
@@ -51,7 +53,9 @@ function pendingCopies(root) {
   return CLIENT_COPIES.flatMap(({ from, to, fromId, toId }) => {
     const source = path.join(ROOT, from)
     const client = path.join(ROOT, to)
-    if (client !== root && !client.startsWith(root + path.sep)) return []
+    if (![source, client].some((file) => file.startsWith(root + path.sep))) return []
+    // The CLI also stamps isolated fixture trees that carry neither package.
+    if (!fs.existsSync(source) && !fs.existsSync(client)) return []
     const text = fs.readFileSync(source, 'utf8')
     const header = (id, file) => "  id: '" + id + "',\n  chunk: '" + path.basename(file) + "',"
     const oldHeader = header(fromId, from)

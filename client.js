@@ -21,6 +21,12 @@ window.__ModuleLoader__.load({
       pageView: 'page',
       summaryView: 'summary',
       amenitiesChunk: './client.amenities.js',
+      sectionChunk: './client.fishball-settings.js',
+      sectionOptions: Object.freeze({
+        priority: 0,
+        bundles: Object.freeze(['dsh-fishball-bundle']),
+        editors: Object.freeze(['dsh-instance', 'dsh-connector', 'dsh-connector-adapter', 'dsh-connector-watchdog']),
+      }),
       tabs: Object.freeze([
         Object.freeze({ id: 'instance', slotKey: 'dsh-instance' }),
         Object.freeze({ id: 'connector', slotKey: 'dsh-agent-connector' }),
@@ -150,6 +156,9 @@ window.__ModuleLoader__.load({
     function apply(ctx) {
       ctx.effect(() => {
         let live = true
+        require.async(BUNDLE.sectionChunk)
+          .then(({ sectionPlugin }) => { if (live) ctx.plugin(sectionPlugin(BUNDLE.sectionOptions)) })
+          .catch((error) => { ctx.logger?.warn?.(BUNDLE.effect.unavailable, BUNDLE.sectionChunk, error) })
         require.async(BUNDLE.amenitiesChunk)
           .then((module) => { if (live) ctx.plugin(module.amenitiesPart(BUNDLE.id)) })
           .catch((error) => { ctx.logger?.warn?.(BUNDLE.effect.unavailable, BUNDLE.amenitiesChunk, error) })
@@ -168,4 +177,4 @@ window.__ModuleLoader__.load({
     return { name: BUNDLE.id, inject: ['slots', 'locale'], apply }
   },
 })
-/* Side-chunk stamp (DSH revisions client.*.js by client.js alone; scripts/client-stamps.mjs): 1c8825f9675966c5 */
+/* Side-chunk stamp (DSH revisions client.*.js by client.js alone; scripts/client-stamps.mjs): 098f9146790bc644 */

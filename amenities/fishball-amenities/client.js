@@ -217,12 +217,40 @@ window.__ModuleLoader__.load({
         failed ? h('p', { style: STYLE.error, role: 'alert' }, t('saveFailed')) : null)
     }
 
+    /** Canonicalize the transport's reference IDs, not defaults, bounds or field order. */
+    function stableSchema(schema) {
+      const { uid, refs } = schema
+      if (refs === undefined) return schema
+      // DSH projects a fresh Schemastery object on each describe. Drafts must survive refreshes
+      // that leave the schema unchanged, including a commit from another editor placement.
+      const ids = new Map()
+      const nodes = []
+      const visit = (ref) => {
+        if (ids.has(ref)) return ids.get(ref)
+        const id = nodes.length
+        ids.set(ref, id)
+        nodes.push(null)
+        const { dict, list, inner, sKey, ...node } = refs[ref]
+        nodes[id] = {
+          ...node,
+          dict: dict && Object.fromEntries(Object.entries(dict).map(([field, child]) => [field, visit(child)])),
+          list: list?.map(visit),
+          inner: inner === undefined ? undefined : visit(inner),
+          sKey: sKey === undefined ? undefined : visit(sKey),
+        }
+        return id
+      }
+      const root = visit(uid)
+      return { uid: root, refs: Object.fromEntries(nodes.entries()) }
+    }
+
     function RowEditor({ ctx, t, rowId, settings }) {
       useSnapshot(ctx.locale)
       const mirrored = useSnapshot(ctx.configForms.describe())
       const served = mirrored.view?.namespaces.find((view) => view.ns === rowId)
       if (served === undefined) return h('p', { style: STYLE.caption, role: 'status' }, t('unavailable'))
-      const formBody = h(MountedRowForm, { ctx, t, rowId, schemaJson: JSON.stringify(served.schema), settings })
+      const schemaJson = JSON.stringify(stableSchema(served.schema))
+      const formBody = h(MountedRowForm, { key: schemaJson, ctx, t, rowId, schemaJson, settings })
       return settings
         ? h('section', { style: STYLE.card }, h('h2', { style: STYLE.title }, t(TITLE_PREFIX + rowId)), formBody)
         : formBody
@@ -234,10 +262,10 @@ window.__ModuleLoader__.load({
       const [form, setForm] = React.useState(null)
       React.useEffect(() => {
         const next = buildForm(ctx, rowId, ctx.settingsSchema.rehydrate(JSON.parse(schemaJson)))
-        setForm({ value: next, schemaJson })
+        setForm(next)
         return () => next.model.dispose()
       }, [ctx, rowId, schemaJson])
-      return form?.schemaJson === schemaJson ? h(RowForm, { ctx, t, form: form.value, settings }) : null
+      return form === null ? null : h(RowForm, { ctx, t, form, settings })
     }
 
     function RowForm({ ctx, t, form, settings }) {
