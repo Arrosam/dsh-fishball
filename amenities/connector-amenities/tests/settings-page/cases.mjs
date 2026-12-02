@@ -308,16 +308,23 @@ export function registerUmbrellaPageCases(sdk) {
       assert.equal(m.expected, PAGE.firstRevision)
       assert.deepEqual(p.host(list.row).user[L], [...list.start, list.added])
     })
-    row(sdk, 'PG-LS-UC-02', L, 'editing a remaining server and removing one writes the surviving item; removing the last writes []', async (t) => {
+    row(sdk, 'PG-LS-UC-02', L, 'edit-only Save updates the existing server; remove-only Save preserves the survivor, then writes [] on last removal', async (t) => {
       const { p, v } = await opened(t, sdk, list.row, start())
-      await edit(p, itemInputs(p, v, 1).url, list.added[urlField])
-      await press(p, v.button(p.text(PAGE.key.remove), v.items(L)[0])[0])
+      const removeFirst = () => press(p, v.button(p.text(PAGE.key.remove), v.items(L)[0])[0])
+      async function saveList(value) {
+        const before = p.host(list.row).mutations.length
+        await press(p, listSave(p, v))
+        assert.equal(p.host(list.row).mutations.length, before + 1, 'one write for this Save')
+        assert.deepEqual(lastMutation(p, list.row).ops, [{ op: PAGE.op.set, path: [L], value }])
+      }
+      const survivor = { ...list.start[1], [urlField]: list.added[urlField] }
+      await edit(p, itemInputs(p, v, 1).url, survivor[urlField])
+      await saveList([list.start[0], survivor])
+      await removeFirst()
       assert.equal(v.items(L).length, list.start.length - 1)
-      await press(p, listSave(p, v))
-      assert.deepEqual(lastMutation(p, list.row)?.ops, [{ op: PAGE.op.set, path: [L], value: [{ ...list.start[1], [urlField]: list.added[urlField] }] }])
-      while (v.items(L).length > 0) await press(p, v.button(p.text(PAGE.key.remove), v.items(L)[0])[0])
-      await press(p, listSave(p, v))
-      assert.deepEqual(lastMutation(p, list.row)?.ops, [{ op: PAGE.op.set, path: [L], value: [] }])
+      await saveList([survivor])
+      await removeFirst()
+      await saveList([])
     })
     for (const rule of list.refused) {
       row(sdk, 'PG-LS-DT-01', rule.label, `${L}: a new item ${show(rule.entry)} (${rule.why}) blocks the list Save${rule.invalid ? '; its ' + rule.invalid + ' input is aria-invalid' : ''}`, async (t) => {

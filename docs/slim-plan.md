@@ -2390,3 +2390,7 @@ Baseline TAP case numbers/titles below. Renames/folds appear with their replacem
 - OAC-FIX-F3 mixed 2 refresh(A, late 401) and refresh(B, stored) overlap, B then A: A declines; B refreshes once to C; RB presented once; the grant is kept
 - OAC-FIX-F3 timer 1 timer (not due) then refresh(B) overlap: the 401 caller gets a fresh token; RB presented once
 - OAC-FIX-F3 timer 3 timer (due) then refresh(B) overlap: the 401 caller gets a fresh token; RB presented once
+
+### Connector amenities review correction
+
+The retained `PG-LS-UC-02` trajectory now asserts three independent mutations: edit only with membership unchanged, remove only with the prior edit retained, then final removal writing an empty list. Each save verifies exactly one write of the entire expected list. The isolated rc.3 rerun passed all 51 cases in 1.48 s.
