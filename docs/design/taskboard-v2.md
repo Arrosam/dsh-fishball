@@ -1,6 +1,6 @@
 | Connector sidebar / Fishball web | Hosted and external Fishball use the same address advertisement and scoped embed admission below. The connector lists connected, board-capable peers and offers **Task board** in the selected peer’s in-page header. Open the Fishball-served board inside that connector page. Keep any existing chat and composer mounted; the board link never grants chat or full DSH access. |
 
-**Design and mockup only.** Samuel approved the [wireframe](#6-wireframe-and-board-behavior) and the [decisions below](#9-decisions-and-implementation-gate). The next deliverable is a static DSH-style screenshot mockup for review; no runtime implementation is approved by this document.
+**Approved for implementation.** Samuel replaced the mockup’s visual treatment with the existing Completed-group pattern; see [Board presentation](#6-board-presentation-revised-by-samuel). The backend and admission design are unchanged.
 
 ## 1. Starting point and scope
 
@@ -85,39 +85,11 @@ Default nudges are **event-driven, not scheduled**. No elapsed thresholds, backo
 3. **Owner admission.** Clicking the entry starts at a connector-owner-authenticated route. Fishball grants the paired connector an explicit, revocable board-embed permission for its exact verified UI origin and profile (pairing by itself grants no board access). Use the existing authenticated connection to request a short-lived, single-use admission for that pairing generation, address/audience, exact parent origin, view and frame nonce. Negotiate delivery back to the connector through that connection; do not reuse the MCP bearer as a browser token. After loading the fixed Fishball frame, send the one-time admission to the frame by exact-origin messaging (never URL, logs, referrer or wildcard); check both frame source and origin, and redeem against the same audience and generation. The Fishball frame grants **board-only** read and approved owner actions; no general DSH owner cookie, composer/tool authority, or connector access to task payloads. Keep the embedded session credential in frame memory, not connector JS or persistent browser storage; re-admit on reload. Serve framing policy for the verified parent origin, and let only the frame call its own Fishball origin. A new tab-ready handshake is bound to this frame/admission. On disconnect, revocation, address change or replaced generation, invalidate the grant, stop streaming and tear down the view.
 4. **Cross-site fit.** DSH’s native owner cookie and cross-site API restrictions cannot authenticate an arbitrary external iframe. Keep them unchanged. Design an isolated Fishball-served embed entry using scoped authorization and a same-origin frame-to-Fishball board API/stream; reuse the board UI, service and event topic rather than serving upstream scripts at the connector origin or exposing a connector-side task API. An authenticated fetch stream can carry frame credentials without third-party cookies; only one board subscription per embedded board, no duplicate stream inside it. Preserve and reuse the mounted connector chat container if present, but do not require a native DSH owner chat session to open the board for external Fishball. Prove admission, revocation and streaming on 0.2.2-rc.3 with third-party cookies blocked before writing the feature. If that boundary is unavailable, show **Task board unavailable**; do not weaken it to make the embed work.
 
-## 6. Wireframe and board behavior
+## 6. Board presentation (revised by Samuel)
 
-The [BrowserSkill mockup screenshots](taskboard-v2-mockup/README.md) show the connector, board, expanded Send back form and all three blocker types. The original wireframe below shows the Review and Blocked sections expanded. Bracketed labels are controls; proportions in this text specimen are illustrative.
+Keep the current board and card styling. Use the existing **Completed** header, count, chevron, and disclosure pattern for each status, with Done and Dropped collapsed initially. Keep the compact current status summary; let its segments toggle the corresponding sections without enlarging it. Show each task once, with its parent reference where relevant.
 
-~~~text
-Connector sidebar          Fishball (embedded, connected)    [Task board] [Refresh]
-  Workspaces               ┌─ Existing Fishball chat ─┬─ Task board ─────── [⚙] ─┐
-  Fishball  ● selected      │                          │ 10 tasks · 7 unfinished │
-  Plugins                   │                          │ ██|██|█|█|█|██|█       │
-                            │                          │ [Review 2] [Doing 2]    │
-                            │                          │ [Blocked 1] [Watch 1]   │
-                            │                          │ [Todo 1] [Done 2] [Drop 1]
-                            │                          │ ▾ Awaiting review · 2  │
-                            │                          │   Reconcile invoices  │
-                            │                          │   REVIEW: Check totals │
-                            │                          │   RESULT: 2 exceptions │
-                            │                          │   [Approve] [Send back]│
-                            │                          │ ▸ In progress · 2      │
-                            │                          │ ▾ Blocked · 1          │
-                            │                          │   Send monthly recap   │
-                            │                          │   Waiting on sign-off  │
-                            │                          │   Blocked by: Audit ↗  │
-                            │                          │   Active: daily · next …
-                            │                          │   Passive: due · [Edit]│
-                            │                          │ ▸ Watching · 1         │
-                            │                          │ ▸ Todo · 1              │
-                            │                          │ ▸ Done · 2  ▸ Dropped · 1
-                            └──────────────────────────┴─────────────────────────┘
-~~~
-
-- One row per task in its own status section; a subtask shows a parent breadcrumb/link rather than duplicating itself under its parent’s status. Keep current ordering within each section, memos and unassigned sessions below, and reuse DSH controls, status tokens and native Quote. Review cards show the target, summary and optional evidence. Send back expands a labeled feedback field and submits explicitly; show inline pending, stale and failure states. Blocked always explains why and what resolves it. Watching shows the event/binding it’s waiting on. Reminders show type and next/due status, with owner controls only for passive. On narrow screens the board uses the existing sidebar/docked presentation and the legend wraps.
-- The proposed bar counts **every task once** across all statuses; the exact denominators and labels are available without relying on color. Every nonempty segment is a button controlling the corresponding section through `aria-expanded` / `aria-controls`. Legend buttons use the same disclosure state and remain usable for tiny segments. Clicking toggles expansion without scrolling to that section. Default: open statuses expanded, Done/Dropped collapsed; optionally use the existing clean state for zero tasks without displaying a fictitious 100% Done. Collapse/focus state is local to the mounted board and survives incoming frames.
-- For Approve/Drop and all live moves, capture a stable visible task/header and its offset in the board scrollport before the update; restore that offset before paint (use next surviving visible row, then nearest section header, then clamped scroll offset if the anchor disappears). Do not scroll the document or reset the pane. Leave focus on the same control if it survives, otherwise focus the source section header with no scroll and announce the outcome once. Keep drafts keyed by task/review; never submit an unseen replacement. Animate changed cards and segment widths only: cross-section movement with measured positions when both sections are open, exit/entry when one is collapsed, no animation on initial load/replay/reconnect with identical content. Reduced motion omits nonessential movement; animations never control status or scroll restoration.
+Add only inline review content and Approve/Send back controls, blocker reason and hook text, and small reminder labels/actions in the existing cards. Preserve board scroll and focus when cards move or disappear; prefer minimal movement and honor reduced motion. Keep the existing connector shell and add only a **Task board** entry; the shared address and scoped admission are unchanged. The [earlier mockup](taskboard-v2-mockup/README.md) is historical, not the visual target.
 
 ## 7. Migration and cutover
 
@@ -142,7 +114,7 @@ Before cutover verify the v2 document satisfies exclusivity and payload invarian
 | Migration | Pristine v1, older verified import, corrupt/unproven source, repeated/mid-failure cutover, conflict where roots share across two or more tasks, all legacy block/review/routine cases, existing owner Reopen, no mutation of legacy values and no stop/release/wake during transformation. |
 | Board and connector | 0/1/many tasks, count/sizing/collapse consistency, tiny segments and keyboard, parent breadcrumbs, live insert/move and Approve/Drop near scroll boundaries, least-jarring fallback and reduced motion, retry with drafts intact; hosted and external address/default/override, admitted frame readiness with third-party cookies blocked, connect/disconnect/reconnect, revocation, replay, old/disabled peer, wrong origin/frame, and no board data in connector. Verify EN/ZH and narrow docked pane. |
 
-1. **Design and mockup:** approved wireframe, decision update, then static DSH-style screenshots. Commit the design and mockup separately. Stop for mockup review; no runtime code or settings changes.
+1. **Design and mockup:** completed; the later UI scope revision supersedes the mockup styling.
 2. **After approval:** confirm host event/assignment and embed navigation contracts against 0.2.2-rc.3; add only missing generic core/connector seams and contract tests. Keep backward capability checks; do not turn on half a cutover. Local commit.
 3. **Board backend:** writer invariants, migration, reducer, outbox/reminders, owner/coordinator routes and guide. Exercise rollback and restart on isolated fixtures. Keep v2 behind the activation gate. Local commit.
 4. **Approved UI and connector entry:** status projections, review/reminder controls, scroll/focus/motion and authenticated navigation. Enable the complete cutover only when Approve/Send back and recovery are usable. Verify end to end in the isolated slot and update authoritative plugin/design docs. Local commit.
@@ -154,5 +126,5 @@ For implementation, a separate subagent derives tests from these acceptance crit
 - **Reminders:** event-driven default coordinator nudges on each eligible stop per the scenario table; owner-set passive reminders are board badges only.
 - **Rework:** Send back and a satisfied manual block go to Todo with one coordinator wake as soon as a stop cycle is available; a verified worker run restores In progress. Preserve the native wait resume rule.
 - **Migration:** ambiguous shared sessions remain unassigned; a dropped dependency remains unresolved; a legacy review without evidence must be resubmitted before approval.
-- **UI:** wireframe approved; capture static screenshots with DSH styling and only headings, controls, labels and sample data. Stop for review before implementation.
+- **UI:** reuse the current Completed disclosure styling for every status. Keep inline controls and capture the real board after implementation.
 - **Access and watching:** hosted and external connections use the same address-based embed path. Watching v1 covers managed worker roots and their descendants only.
