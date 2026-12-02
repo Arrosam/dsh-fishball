@@ -1463,7 +1463,7 @@ window.__ModuleLoader__.load({
     }
 
     function makeReviewRow(ctx, t) {
-      return function TaskReview({ row, stale, expanded, notify }) {
+      return function TaskReview({ row, stale, expanded, notify, refresh }) {
         useLanguage(ctx)
         const write = useWrite(t)
         const [editor, setEditor] = React.useState(undefined)
@@ -1479,7 +1479,10 @@ window.__ModuleLoader__.load({
           async act(kind, task, fields, scope) {
             if (stale || decided) return false
             const result = await writeTask(write, kind, task, fields, scope)
-            if (!result.done) return false
+            if (!result.done) {
+              if (result.stale) refresh?.()
+              return false
+            }
             setDecided(true)
             notify?.(result.error ? BOARD.level.error : BOARD.level.info, result.text)
             return true

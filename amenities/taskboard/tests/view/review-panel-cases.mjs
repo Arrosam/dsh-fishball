@@ -13,18 +13,27 @@ const DECISION = Object.freeze({ approve: '/api/fishball-taskboard/approve', rej
 const BODY = Object.freeze({ taskId: ROW.taskId, reviewId: REVIEW.id, expectedVersion: ROW.version })
 const FEEDBACK = 'The totals differ.\nCheck the second transfer.'
 
-async function row(t, route, reply) {
+async function row(t, route, reply, { refreshedRow } = {}) {
   const calls = []
+  let current = ROW
+  let refreshes = 0
   const world = taskboardWorld({ pageStream: { subscribe: () => () => {} } })
   world.route(route, (call) => { calls.push(call.json()); return reply }, { method: 'POST' })
   const page = await loadPage(t, world)
   const entry = world.entries(SLOT).find(({ options }) => options.id === ROW.source)
   assert.ok(entry, 'Task Board contributes its actions to the Waiting for you slot')
-  await page.mount(ROW.id, () => world.renderEntry(entry, { row: ROW, stale: false, expanded: true }))
+  const refresh = () => {
+    refreshes += 1
+    current = refreshedRow
+    world.shim.rerender()
+  }
+  await page.mount(ROW.id, () => world.renderEntry(entry, {
+    row: current, stale: false, expanded: true, ...(refreshedRow ? { refresh } : {}),
+  }))
   const tree = () => world.shim.treeOf(ROW.id)
   const first = (tag) => findAll(tree(), (node) => node.tag === tag)[0]
   return {
-    calls, first, press: page.press, text: () => tree().map(textOf).join(' '),
+    calls, first, refreshes: () => refreshes, press: page.press, text: () => tree().map(textOf).join(' '),
     button: (label) => findAll(tree(), (node) => node.tag === 'button' && textOf(node).trim() === label)[0],
     async type(value) { const field = first('textarea'); assert.ok(field, 'Reject opens free text'); edit(field, value); await page.settled() },
     async submit() { const form = first('form'); assert.ok(form?.props.onSubmit, 'Reject opens a form'); form.props.onSubmit({ preventDefault() {}, stopPropagation() {} }); await page.settled() },
@@ -40,8 +49,10 @@ export function registerReviewPanelCases() {
     assert.deepEqual(panel.calls, [BODY])
   })
 
-  test('Waiting review panel Reject opens required free text and preserves it on a stale decision', async (t) => {
-    const panel = await row(t, DECISION.reject, { status: 409, json: { ok: false, code: DECISION.stale } })
+  test('Waiting review panel Reject refreshes a stale review without clearing the required feedback draft', async (t) => {
+    const resultSummary = 'A second reconciliation is complete'
+    const refreshedRow = { ...ROW, version: ROW.version + 1, review: { ...REVIEW, resultSummary } }
+    const panel = await row(t, DECISION.reject, { status: 409, json: { ok: false, code: DECISION.stale } }, { refreshedRow })
     await panel.press(panel.button(UI.reject))
     assert.ok(panel.first('textarea'), 'Reject opens the send-back editor')
     assert.deepEqual(panel.calls, [], 'opening the editor is not a decision')
@@ -51,9 +62,12 @@ export function registerReviewPanelCases() {
       await panel.submit()
       assert.deepEqual(panel.calls, [])
     }
+    assert.equal(panel.refreshes(), 0, 'opening or editing the form does not refresh the asks feed')
     await panel.type(FEEDBACK)
     await panel.submit()
-    assert.deepEqual(panel.calls, [{ ...BODY, feedback: FEEDBACK }])
-    assert.equal(panel.first('textarea')?.props.value, FEEDBACK)
+    assert.deepEqual(panel.calls, [{ ...BODY, feedback: FEEDBACK }], 'the stale request is not replayed automatically')
+    assert.equal(panel.refreshes(), 1, 'a stale review refusal requests one asks feed refresh')
+    assert.ok(panel.text().includes(resultSummary), 'the slot displays the refreshed review')
+    assert.equal(panel.first('textarea')?.props.value, FEEDBACK, 'the refreshed row keeps the owner feedback draft')
   })
 }

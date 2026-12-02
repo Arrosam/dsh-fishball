@@ -789,7 +789,7 @@ window.__ModuleLoader__.load({
                 const props = { key: row.key, row, expanded: open, toggle: () => setAccordion({ multiple, expanded: open ? null : row.key }) }
                 return row.contributed
                   ? h(WaitingRow, { ...props, glyph: GLYPH_NAME.review, attributes: { 'data-fishball-waiting-source': row.contributed.source } },
-                    renderSlot?.(ASKS_UI.rowSlot, { row: row.contributed, stale, expanded: open && pileOpen }, { only: row.contributed.source }))
+                    renderSlot?.(ASKS_UI.rowSlot, { row: row.contributed, stale, expanded: open && pileOpen, refresh: stream.refresh }, { only: row.contributed.source }))
                   : h(AskRow, { ...props, t, stale, lang, answerRow, jump: jump.key === row.key ? jump.count : 0 })
               })),
             // The footer: the progress pips and the send of what is marked.

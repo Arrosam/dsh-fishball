@@ -5,6 +5,7 @@ work on them, and is woken per task when no attached session is running. See
 [the contract](<../../dsh-fishball/docs/plugins/fishball-taskboard.md>) and the approved
 [task-scope proposal](<../../dsh-fishball/docs/proposals/task-scopes/README.md>).
 Version `1.1.0-alpha.1`, DSH `>=0.2.2-rc.3 <0.2.3-0`; needs `fishball-core` (apiVersion 2) in the same DSH, else inert.
+For chat review decisions, use the matching core and enable Fishball UI. An older core or a disabled Fishball UI leaves Awaiting review visible on the board but provides no decision controls.
 This board is first published in `1.1.0-alpha.1` ([recovered releases](<../../docs/recovered-releases.md>)).
 
 ## What it does
@@ -30,8 +31,8 @@ This board is first published in `1.1.0-alpha.1` ([recovered releases](<../../do
   owner-picked model, a scoped auto-update records progress and notes, never a status.
 - **Task board tab** (`client.js`) on the Fishball page, read-only: one stacked bar of the open tasks,
   their average progress, each task's activation limit, running sessions and wake; a card quotes its task
-  into Fishball's composer (DSH's native quote action); the owner's Drop, Approve and Reopen; settings (the
-  auto-update model, Resume, imported tasks). **Compaction reminder**: memos after a compaction.
+  into Fishball's composer (DSH's native quote action); the owner's Drop and Reopen; settings (the
+  auto-update model, Resume, imported tasks). Approve and Reject are in Fishball chat’s **Waiting for you** panel. **Compaction reminder**: memos after a compaction.
 - **Cutover**: the general board's verified manager row (or the original Fishball board) is imported
   once; imported tasks wait until the owner enables them. The native /goal is no longer taken over.
 
