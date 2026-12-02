@@ -7,7 +7,7 @@ window.__ModuleLoader__.load({
     const h = React.createElement
     const ROW = 'fishball-mail-triage'
     const SLOT = 'plugins.row.config'
-    const URL = 'api/fishball/mail-triage/settings'
+    const SETTINGS_PATH = 'api/fishball/mail-triage/settings'
     const MODE = Object.freeze({ off: 'off', shadow: 'shadow', live: 'live' })
     const POLL = Object.freeze({ min: 15, max: 600 })
     const TIME = /^(?:[01][0-9]|2[0-3]):[0-5][0-9]$/
@@ -182,7 +182,7 @@ window.__ModuleLoader__.load({
     }
 
     async function exchange(options) {
-      const response = await fetch(new URL(URL, document.baseURI), { ...REQUEST, ...options })
+      const response = await fetch(new URL(SETTINGS_PATH, document.baseURI), { ...REQUEST, ...options })
       const result = await response.json()
       if (!response.ok || !result.ok) throw new Error(ERRORS[result.code] ?? 'unavailable')
       return result
