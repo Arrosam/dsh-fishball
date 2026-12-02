@@ -89,7 +89,7 @@ Default nudges are **event-driven, not scheduled**. No elapsed thresholds, backo
 
 Keep the current board and card styling. Use the existing **Completed** header, count, chevron, and disclosure pattern for each status, with Done and Dropped collapsed initially. Keep the compact current status summary; let its segments toggle the corresponding sections without enlarging it. Show each task once, with its parent reference where relevant.
 
-Add only inline review content and Approve/Send back controls, blocker reason and hook text, and small reminder labels/actions in the existing cards. Preserve board scroll and focus when cards move or disappear; prefer minimal movement and honor reduced motion. Keep the existing connector shell and add only a **Task board** entry; the shared address and scoped admission are unchanged. The [earlier mockup](taskboard-v2-mockup/README.md) is historical, not the visual target.
+Reuse the existing permission/elevation request card component for inline task review, with the same styling except for a different colour. Keep Approve/Send back in that card, and add only blocker reason/hook text and small reminder labels/actions to existing task cards. Preserve board scroll and focus when cards move or disappear; prefer minimal movement and honor reduced motion. Keep the existing connector shell and add only a **Task board** entry; the shared address and scoped admission are unchanged. The [earlier mockup](taskboard-v2-mockup/README.md) is historical, not the visual target.
 
 ## 7. Migration and cutover
 
