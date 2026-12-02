@@ -94,7 +94,8 @@ function lockedOf(task, to, sessions) {
  *   waiting or running ones behind SESSIONS_WAITING_FOR_OWNER / SESSIONS_STILL_RUNNING
  */
 export function transitionRefusal({ task, to, sessions }) {
-  if (to === task.status) return undefined
+  if (to === task.status && ![STATUS.blocked, STATUS.awaitingReview, STATUS.watching].includes(to)) return undefined
+  if (to === task.status && !lockOf(task, sessions)) return undefined
   const allowed = allowedTargets(task, sessions)
   if (allowed.includes(to)) return undefined
   const { code, sessions: holding } = lockedOf(task, to, sessions)

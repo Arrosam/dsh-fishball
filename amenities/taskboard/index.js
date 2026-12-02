@@ -26,7 +26,7 @@ import { createReturns } from './src/updater.js'
 import { registerRoutes } from './src/routes.js'
 import { registerGuide } from './src/guide.js'
 import { registerReminder } from './src/reminder.js'
-import { activeBindings, closeBindings, zoneOf } from './src/tasks.js'
+import { activeBindings, closeBindings } from './src/tasks.js'
 
 export const name = NAMESPACE
 // `storage` + `storageDomain` for the board, `connection` for the routes; `fishballInstance` and
@@ -68,7 +68,7 @@ export async function apply(ctx) {
     disposers.push(watchStatusNotices({ store, instance: current, logger }))
     // Fishball may be told only while it is idle and not stopped by its owner. Core has no permission
     // cards any more (the user, 2026-11-30: only Fishball asks the user), so no card holds a wake.
-    const deliverable = (doc) => doc.paused === null && live !== undefined && live.status !== HOST.running
+    const deliverable = (doc) => doc.paused === null && live?.status === HOST.idle
     const sessions = createSessions({
       instance: current, logger,
       onChange: () => { notifyChanged(); void scheduler.evaluate() },
@@ -82,7 +82,6 @@ export async function apply(ctx) {
       timing: instance.reminderTiming,
       store, stateOf, deliverable, now, newId, logger,
       notify: (input) => instance.manager.notify(input),
-      timeZone: zoneOf,
     })
     disposers.push(() => scheduler.dispose())
     if (instance.manager.registerNoticeGuard) disposers.push(instance.manager.registerNoticeGuard(NAMESPACE, scheduler.guard))

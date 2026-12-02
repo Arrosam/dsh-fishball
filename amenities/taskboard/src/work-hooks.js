@@ -56,7 +56,7 @@ export function foldWork(doc, event, at, stateOf) {
   if (WORK.starts.includes(payload.kind) && stateOf(binding) !== 'waiting') next = withStatus(next, task, STATUS.inProgress, at)
   if (WORK.selectors.includes(payload.kind)) {
     const matched = next.watches.filter((watch) => watch.bindingId === binding.bindingId && watch.eventSelector === payload.kind &&
-      (payload.kind === WORK.selectors[0] || watch.runId === payload.run?.id && watch.runSessionId === payload.run?.sessionId))
+      (watch.runId === payload.run?.id && watch.runSessionId === payload.run?.sessionId))
     if (matched.length) {
       next = { ...next, watches: next.watches.filter((watch) => !matched.includes(watch)) }
       for (const watch of matched) next = withCause(next, task.id, CAUSE.watch, watch.id, payload.outcome)

@@ -23,13 +23,11 @@ function resolveBlocks(doc, now, held) {
 
 function memoFor(doc, stateOf, held) {
   const entries = new Map()
-  const eligible = new Set()
   for (const task of doc.tasks) {
     if (held.has(task.id) || task.hold) continue
     const sessions = sessionsOf(doc, task.id, stateOf)
     if (isEligible({ task, sessions })) {
       entries.set(task.id, wakeEntry({ task, sessions }))
-      eligible.add(task.id)
     }
   }
   const causeIds = []
@@ -42,10 +40,10 @@ function memoFor(doc, stateOf, held) {
     entries.set(task.id, entry + '\n  · ' + label)
     causeIds.push(cause.id)
   }
-  return { taskIds: [...entries.keys()], causeIds, text: wakeNotice([...entries.values()]), eligible }
+  return { taskIds: [...entries.keys()], causeIds, text: wakeNotice([...entries.values()]) }
 }
 
-export function plan(doc, { now, stopKey, deliverable, stateOf, timing, held = new Set() }) {
+export function plan(doc, { now, stopKey, deliverable, stateOf, timing, newId, held = new Set() }) {
   const blocked = resolveBlocks(forceHostStatuses(doc, stateOf, { at: now, held }).doc, now, held)
   const reminders = advanceReminders(blocked.doc, now, timing)
   const earliest = Math.min(blocked.nextAt ?? Infinity, reminders.nextAt ?? Infinity)
@@ -54,13 +52,12 @@ export function plan(doc, { now, stopKey, deliverable, stateOf, timing, held = n
   if (!deliverable || !stopKey || next.stops === stopKey || next.outbox.some((item) => item.cycle)) return { doc: next, nextAt }
   const batch = memoFor(next, stateOf, held)
   if (batch.taskIds.length === 0) return { doc: next, nextAt }
-  const noticeId = SCHEDULE.notice.wake + stopKey
+  const noticeId = newId(SCHEDULE.notice.wake)
   for (const taskId of batch.taskIds) next = withActivity(next, taskId, ACTIVITY.wake, noticeId, now)
-  const { eligible: _eligible, ...message } = batch
-  return { doc: { ...next, outbox: [...next.outbox, { noticeId, cycle: stopKey, wake: true, ...message }] }, nextAt }
+  return { doc: { ...next, outbox: [...next.outbox, { noticeId, cycle: stopKey, wake: true, ...batch }] }, nextAt }
 }
 
-export function createScheduler({ store, stateOf, deliverable, notify, timing, now, logger }) {
+export function createScheduler({ store, stateOf, deliverable, notify, timing, now, logger, newId }) {
   let timer, currentCycle
   let tail = Promise.resolve()
   let disposed = false
@@ -76,7 +73,7 @@ export function createScheduler({ store, stateOf, deliverable, notify, timing, n
     return store.change(async (doc) => {
       const item = doc.outbox.find((entry) => keyOf(entry.noticeId) === dedupeKey)
       if (!item) return { verdict: 'retire' }
-      if (!deliverable(doc)) return { verdict: 'hold' }
+      if (!currentCycle || !deliverable(doc)) return { verdict: 'hold' }
       if (item.cycle) {
         if (item.cycle !== currentCycle) return { verdict: 'retire' }
         const fresh = memoFor(doc, stateOf, held())
@@ -98,7 +95,7 @@ export function createScheduler({ store, stateOf, deliverable, notify, timing, n
         if (item.wake) {
           const verdict = await guard(keyOf(item.noticeId))
           if (verdict === 'hold') continue
-          if (verdict === 'retire' && !item.cycle) status = 'retired'
+          if (verdict === 'retire') status = 'retired'
         }
         if (!status) status = (await notify({ pluginId: NAMESPACE, dedupeKey: keyOf(item.noticeId), text: item.text, wake: item.wake, ...(item.wake ? { guarded: true } : {}) }))?.status
         if (status === 'held-for-guard') continue
@@ -115,7 +112,7 @@ export function createScheduler({ store, stateOf, deliverable, notify, timing, n
       if (disposed || !store.canWrite()) return
       if (stopKey !== undefined) currentCycle = stopKey
       for (let attempt = 0; attempt < 2; attempt++) {
-        const { result } = await store.change((doc) => plan(doc, { now: now(), stopKey: currentCycle, deliverable: deliverable(doc), stateOf, timing, held: held() }))
+        const { result } = await store.change((doc) => plan(doc, { now: now(), stopKey: currentCycle, deliverable: deliverable(doc), stateOf, timing, newId, held: held() }))
         arm(result.nextAt)
         await flush()
       }
