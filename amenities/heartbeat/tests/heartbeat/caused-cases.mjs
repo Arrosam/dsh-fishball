@@ -178,20 +178,7 @@ export function registerHeartbeatCausedCases() {
   // HB-CAU-DT: how the message became pending × what else the admitting turn admits.
 
   const decisions = [
-    { part: 1, label: 'caused reminder + the heartbeat notice', pending: 'caused', admits: 'heartbeat', outcome: OUTCOME.heartbeat },
-    { part: 2, label: 'caused reminder + the heartbeat notice between runtime- and time-context', pending: 'caused', admits: 'heartbeatAndContexts', outcome: OUTCOME.heartbeat },
-    { part: 3, label: 'caused reminder alone (a step with no other message)', pending: 'caused', admits: 'nothingElse', outcome: OUTCOME.real },
-    { part: 4, label: 'caused reminder + runtime- and time-context only', pending: 'caused', admits: 'contextsOnly', outcome: OUTCOME.real },
-    { part: 5, label: 'caused reminder + a meow-memory dream message (the incident turn)', pending: 'caused', admits: 'meowDream', outcome: OUTCOME.real },
-    { part: 6, label: 'R4: caused reminder + the heartbeat notice + the user\'s message', pending: 'caused', admits: 'heartbeatAndUser', outcome: OUTCOME.real },
-    { part: 7, label: 'R4: caused reminder + the heartbeat notice + a fishball-event batch', pending: 'caused', admits: 'heartbeatAndEvent', outcome: OUTCOME.real },
     { part: 8, label: 'a user-sourced message injected right after an idle compaction + the heartbeat notice', pending: 'userSourced', admits: 'heartbeat', outcome: OUTCOME.real },
-    { part: 9, label: 'a reminder injected after an intervening event + the heartbeat notice', pending: 'afterEvent', admits: 'heartbeat', outcome: OUTCOME.real },
-    { part: 10, label: 'a reminder spliced into next-turn after an idle compaction + the heartbeat notice', pending: 'nextTurn', admits: 'heartbeat', outcome: OUTCOME.real },
-    { part: 11, label: 'a reminder injected after /compact (sourceCommandId) + the heartbeat notice', pending: 'command', admits: 'heartbeat', outcome: OUTCOME.real },
-    { part: 12, label: 'a reminder injected with no compaction + the heartbeat notice', pending: 'noCompaction', admits: 'heartbeat', outcome: OUTCOME.real },
-    { part: 13, label: 'control: a meow-memory dream message alone, nothing pending', pending: 'none', admits: 'meowDream', outcome: OUTCOME.real },
-    { part: 14, label: 'control: the heartbeat notice alone after an idle compaction with nothing injected', pending: 'compactionOnly', admits: 'heartbeat', outcome: OUTCOME.heartbeat },
   ]
   for (const d of decisions) {
     row(ID.dt, d.part, `${d.label} → ${d.outcome} turn`, async (t) => {
@@ -226,16 +213,6 @@ export function registerHeartbeatCausedCases() {
       await assertOutcome(lab, w, p.outcome, p.label)
     })
   }
-  row(ID.bva, 2, 'a caused splice, then an intervening event, then another splice: the second is work → real turn', async (t) => {
-    const { lab, w } = await loaded(t, config(ONE))
-    await w.turn(TURN.real)
-    await lab.tick(HALF_MS)
-    await PENDING.caused(w)
-    await w.pendingRecord(FIXTURE.pendingRecord)
-    await w.inject([SOURCE.otherPlugin])
-    await w.turn(TURN.heartbeat)
-    await assertOutcome(lab, w, OUTCOME.real, 'the later splice is not caused')
-  })
   row(ID.bva, 3, 'one intervening event (zero → one) is enough to make the splice not caused → real turn', async (t) => {
     const { lab, w } = await loaded(t, config(ONE))
     await w.turn(TURN.real)
@@ -295,7 +272,6 @@ export function registerHeartbeatCausedCases() {
   })
   for (const p of [
     { part: 5, label: '/compact (sourceCommandId)', pending: 'command' },
-    { part: 6, label: 'an intervening event', pending: 'afterEvent' },
   ]) {
     row(ID.st, p.part, `restart before the admitting turn, reminder after ${p.label}: still work → real turn`, async (t) => {
       const lab = await labFor(t)

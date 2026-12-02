@@ -48,15 +48,14 @@ export function registerLiveSettingsCases() {
     assert.ok(Object.isFrozen(snap))
     assert.equal(Object.isFrozen(plain), false, 'the input is not frozen in place')
   })
-  for (const [part, input] of [[4, undefined], [5, null]]) {
-    caseTest('LS-EP-01', part, `config ${String(input)} → an empty frozen object`, async () => {
-      const { settingsSnapshot } = await subject()
-      const snap = settingsSnapshot(input)
-      assert.deepEqual({ ...snap }, {})
-      assert.equal(Object.keys(snap).length, 0)
-      assert.ok(Object.isFrozen(snap))
-    })
-  }
+  caseTest('LS-EP-01', 'nullish', 'an absent config produces an empty frozen snapshot', async () => {
+    const { settingsSnapshot } = await subject()
+    for (const input of [undefined, null]) {
+      const snapshot = settingsSnapshot(input)
+      assert.deepEqual(snapshot, {})
+      assert.ok(Object.isFrozen(snapshot))
+    }
+  })
   caseTest('LS-EP-01', 6, 'a snapshot is taken once: a later commit into the reference does not change it', async (t) => {
     const w = await liveWorld(t)
     const row = await w.mount(plainConfig(ROW.initial))
@@ -93,13 +92,6 @@ export function registerLiveSettingsCases() {
     release()
     await row.result
     assert.equal(settled, true)
-  })
-  caseTest('LS-UC-01', 3, 'a first run that throws: runWithSettings rejects with that very error', async (t) => {
-    const w = await liveWorld(t)
-    const failure = new Error('fbtest first run')
-    const row = await w.mount(plainConfig(ROW.initial), { body: () => { throw failure }, wait: false })
-    const error = await row.result.then(() => undefined, (e) => e)
-    assert.equal(error, failure)
   })
   caseTest('LS-UC-01', 4, 'a first run that rejects asynchronously: runWithSettings rejects with that error', async (t) => {
     const w = await liveWorld(t)
@@ -141,14 +133,6 @@ export function registerLiveSettingsCases() {
     assert.equal(row.applies, 1)
     assert.ok(row.active())
   })
-  caseTest('LS-ST-01', 4, 'unsetting a volatile field re-runs with it undefined', async (t) => {
-    const w = await liveWorld(t)
-    const row = await w.mount({ ...plainConfig(ROW.initial), label: ROW.label })
-    await w.update(row, plainConfig(ROW.initial))
-    assert.equal(row.runs.length, 2)
-    assert.equal(row.runs[1].settings.label, undefined)
-    assert.equal(row.applies, 1)
-  })
   caseTest('LS-ST-01', 5, 'disposing the row disposes the live child; no run follows', async (t) => {
     const w = await liveWorld(t)
     const row = await w.mount(plainConfig(ROW.initial))
@@ -158,53 +142,7 @@ export function registerLiveSettingsCases() {
     assert.equal(row.runs.length, 2)
   })
 
-  // ============================================================================================
-  // BVA: the schema's bounds decide whether a change is applied
 
-  for (const [part, value, applied] of [
-    [1, ROW.min - 1, false], [2, ROW.min, true], [3, ROW.max, true], [4, ROW.max + 1, false],
-  ]) {
-    caseTest('LS-BVA-01', part, `count ${value} (min ${ROW.min}, max ${ROW.max}): ${applied ? 're-run with it' : 'refused by the Loader: no re-run, old values stay'}`, async (t) => {
-      const w = await liveWorld(t)
-      const start = ROW.initial
-      const row = await w.mount(plainConfig(start))
-      await w.update(row, plainConfig(value))
-      if (applied) {
-        assert.equal(row.runs.length, 2)
-        assert.equal(row.runs[1].settings.count, value)
-      } else {
-        assert.equal(row.runs.length, 1, 'no re-run: ' + show(row.runs.map(valuesOf)))
-        assert.equal(row.log.filter((l) => l.startsWith('dispose')).length, 0, 'the running child was not disposed')
-        await w.update(row, { ...plainConfig(start), label: ROW.label })
-        assert.equal(row.runs.at(-1).settings.count, start, 'the old value stands for the next run')
-      }
-      assert.equal(row.applies, 1)
-      assert.ok(row.active())
-    })
-  }
-  caseTest('LS-BVA-01', 5, 'a non-integer count (natural) is refused: no re-run', async (t) => {
-    const w = await liveWorld(t)
-    const row = await w.mount(plainConfig(ROW.initial))
-    await w.update(row, plainConfig(ROW.initial + 0.5))
-    assert.equal(row.runs.length, 1)
-  })
-
-  // ============================================================================================
-  // DT: change kind × body outcome
-
-  caseTest('LS-DT-01', 1, 'a re-run whose body throws: the row is restarted (apply runs again) and comes up with the new value', async (t) => {
-    const w = await liveWorld(t)
-    let thrown = false
-    const body = (scope, settings) => {
-      if (settings.count === ROW.failMarker && !thrown) { thrown = true; throw new Error('fbtest re-run failure') }
-    }
-    const row = await w.mount(plainConfig(ROW.initial), { body })
-    await w.update(row, plainConfig(ROW.failMarker))
-    assert.ok(thrown, 'the re-run ran')
-    assert.equal(row.applies, 2, 'the row was restarted: its apply ran again')
-    assert.equal(row.runs.at(-1).settings.count, ROW.failMarker, 'the restarted row runs with the new value')
-    assert.ok(row.active(), 'the restarted row is active')
-  })
   caseTest('LS-DT-01', 2, 'a re-run whose async body rejects: the row is restarted too', async (t) => {
     const w = await liveWorld(t)
     let thrown = false

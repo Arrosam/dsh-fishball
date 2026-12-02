@@ -189,26 +189,12 @@ export function registerHeartbeatCompactCases() {
       await assertCompactions(lab, w, 0, 'off')
     })
   }
-  row(ID.ep, 5, 'over the threshold at the limit: one compactNow on the preset engine with the manager agent and an unaborted signal', async (t) => {
-    const { lab, w } = await cooled(t, 'limit', seamOptions(OVER))
-    await assertCompactions(lab, w, ONE, 'cooling')
-    assertCall(w, w.compactions[0])
-  })
   row(ID.ep, 6, 'while heartbeats keep the cache warm (limit not reached) nothing is compacted, however long the context', async (t) => {
     const { lab, w } = await loaded(t, cfg(ROOMY), seamOptions(HUGE, { autoTurn: true }))
     await w.turn(TURN.real)
     for (let n = 1; n <= TIME.silenceIntervals; n++) await lab.tick(INTERVAL_MS)
     assert.equal(w.notices.length, TIME.silenceIntervals, 'one heartbeat per interval')
     await assertCompactions(lab, w, 0, 'warming')
-  })
-  row(ID.ep, 7, 'a restart inside the interval below the limit is no cooling: nothing is compacted at setup', async (t) => {
-    const lab = await labFor(t)
-    const earlier = await earlierWith(lab, cfg(ROOMY), [TURN.real])
-    const w = await restarted(lab, earlier, HALF_MS, cfg(ROOMY), seamOptions(HUGE))
-    await assertCompactions(lab, w, 0, 'no cooling')
-    await lab.tick(HALF_MS)
-    assert.equal(w.notices.length, ONE, 'the gap\'s heartbeat is still sent')
-    await assertCompactions(lab, w, 0, 'still warming')
   })
   row(ID.ep, 8, 'Fishball cannot set the threshold: heartbeat_focus has no such parameter and refuses it as invalid-input', async (t) => {
     const { lab, w } = await loaded(t, cfg(ONE), seamOptions(OVER, { autoTurn: true }))
@@ -238,13 +224,10 @@ export function registerHeartbeatCompactCases() {
   // HB-CMP-BVA: the threshold's edges (strictly greater compacts), its default and invalid values.
 
   for (const p of [
-    { part: 1, label: 'threshold - 1', tokens: THRESHOLD - EDGE_MS, n: 0 },
     { part: 2, label: 'exactly the threshold', tokens: THRESHOLD, n: 0 },
     { part: 3, label: 'threshold + 1', tokens: THRESHOLD + EDGE_MS, n: ONE },
-    { part: 4, label: 'default 256000 - 1 (unset)', tokens: COMPACT.defaultThreshold - EDGE_MS, n: 0, threshold: UNSET },
     { part: 5, label: 'exactly the default 256000 (unset)', tokens: COMPACT.defaultThreshold, n: 0, threshold: UNSET },
     { part: 6, label: 'default 256000 + 1 (unset)', tokens: COMPACT.defaultThreshold + EDGE_MS, n: ONE, threshold: UNSET },
-    { part: 7, label: 'an empty context (0 tokens)', tokens: 0, n: 0 },
   ]) {
     row(ID.bva, p.part, `context of ${p.label} at cooling: ${p.n ? 'compacted once' : 'not compacted'}`, async (t) => {
       const config = 'threshold' in p ? cfg(ONE, p.threshold) : cfg(ONE)
@@ -271,70 +254,48 @@ export function registerHeartbeatCompactCases() {
   // ============================================================================================
   // HB-CMP-DT: cooling reason × size vs threshold (preset engine).
 
-  for (const [index, reason] of Object.keys(COOLING).entries()) {
-    for (const [offset, size] of [{ label: 'over', tokens: OVER, n: ONE }, { label: 'at', tokens: THRESHOLD, n: 0 }].entries()) {
-      row(ID.dt, 1 + 2 * index + offset, `cooling by ${reason}, context ${size.label} the threshold → ${size.n ? 'one compaction' : 'none'}`, async (t) => {
-        const { lab, w } = await cooled(t, reason, seamOptions(size.tokens))
-        await assertCompactions(lab, w, size.n, reason)
-        if (size.n) assertCall(w, w.compactions[0])
-        await lab.tick(SILENCE_MS)
-        await assertCompactions(lab, w, size.n, reason + ', no more later')
-      })
-    }
+  for (const [part, reason] of [[3, 'notifyFailed'], [5, 'lateDropped'], [7, 'restartOverdue'], [9, 'restartAtLimit']]) {
+    row(ID.dt, part, `cooling by ${reason}, context over the threshold → one compaction`, async (t) => {
+      const { lab, w } = await cooled(t, reason, seamOptions(OVER))
+      await assertCompactions(lab, w, ONE, reason)
+      assertCall(w, w.compactions[0])
+      await lab.tick(SILENCE_MS)
+      await assertCompactions(lab, w, ONE, reason + ', no more later')
+    })
   }
-  const DT_ENGINE_FROM = 1 + 2 * Object.keys(COOLING).length
   // Engines (cooling by the limit, context over the threshold).
-  for (const [index, p] of [
-    { label: 'preset engine only', compaction: ENGINE.preset, provider: COMPACT.provider.preset },
-    { label: 'host-plane engine only (the preset has none)', compaction: ENGINE.hostOnly, provider: COMPACT.provider.host },
-    { label: 'host-plane engine only, no preset registry', compaction: ENGINE.hostNoRegistry, provider: COMPACT.provider.host },
-    { label: 'both: the preset engine is the one used', compaction: ENGINE.both, provider: COMPACT.provider.preset },
-  ].entries()) {
-    row(ID.dt, DT_ENGINE_FROM + index, `${p.label} → compactNow on the ${p.provider} engine, once`, async (t) => {
+  for (const p of [
+    { part: 13, label: 'host-plane engine only, no preset registry', compaction: ENGINE.hostNoRegistry, provider: COMPACT.provider.host },
+    { part: 14, label: 'both: the preset engine is the one used', compaction: ENGINE.both, provider: COMPACT.provider.preset },
+  ]) {
+    row(ID.dt, p.part, p.label, async (t) => {
       const { lab, w } = await cooled(t, 'limit', seamOptions(OVER, { compaction: p.compaction }))
       await assertCompactions(lab, w, ONE, p.label)
       assertCall(w, w.compactions[0], p.provider)
     })
   }
-  const DT_ABSENT_FROM = DT_ENGINE_FROM + 4
-  for (const [index, p] of [
-    { label: 'no compaction service (registry answers none, no host engine)', options: { compaction: ENGINE.none } },
-    { label: 'no compaction service and no preset registry', options: { compaction: ENGINE.noneNoRegistry } },
-    { label: 'no token meter', options: { meter: { mode: COMPACT.meter.absent } } },
-    { label: 'a token meter that throws', options: { meter: { mode: COMPACT.meter.throws } } },
-  ].entries()) {
-    row(ID.dt, DT_ABSENT_FROM + index, `${p.label}, context over the threshold → a warning, no compaction, heartbeats unaffected`, async (t) => {
+  for (const p of [
+    { part: 15, label: 'no compaction service', options: { compaction: ENGINE.none } },
+    { part: 17, label: 'no token meter', options: { meter: { mode: COMPACT.meter.absent } } },
+    { part: 18, label: 'token meter throws', options: { meter: { mode: COMPACT.meter.throws } } },
+  ]) {
+    row(ID.dt, p.part, p.label + ': warn without stopping heartbeats', async (t) => {
       const { lab, w } = await cooled(t, 'limit', seamOptions(OVER, p.options))
       await assertCompactions(lab, w, 0, p.label)
       assert.ok(w.warnings().length > 0, 'a warning was logged: ' + show(w.logs.slice(-5)))
       assert.deepEqual(w.linesWith(HEARTBEAT.coreMissing), [], 'not the core-missing line')
       const warnings = w.warnings().length
       await assertStillBeats(lab, w, p.label)
-      // A second cooling (the heartbeat turn at the limit) logs nothing new: the absence is reported once.
       await lab.tick(INTERVAL_MS)
       await assertCompactions(lab, w, 0, p.label + ', second cooling')
-      if (p.options.compaction) assert.equal(w.warnings().length, warnings, 'the missing service is not re-logged at every cooling: ' + show(w.warnings()))
+      if (p.options.compaction) assert.equal(w.warnings().length, warnings, 'the missing service is reported once')
     })
   }
-  const DT_FAIL_FROM = DT_ABSENT_FROM + 4
-  for (const [index, p] of [
-    { label: 'compactNow rejects', result: COMPACT.result.reject, failed: true },
-    { label: 'compactNow throws synchronously', result: COMPACT.result.throws, failed: true },
-    { label: 'compactNow finds nothing to compact (null)', result: COMPACT.result.nothing, failed: false },
-  ].entries()) {
-    row(ID.dt, DT_FAIL_FROM + index, `${p.label} → ${p.failed ? 'logged as a failure, ' : ''}not retried, the row stays up and keeps beating`, async (t) => {
-      const { lab, w } = await cooled(t, 'limit', seamOptions(OVER, { compaction: { ...ENGINE.preset, result: p.result } }))
-      await assertCompactions(lab, w, ONE, p.label)
-      if (p.failed) assert.ok(w.problems().length > 0, 'the failure was logged: ' + show(w.logs.slice(-5)))
-      await lab.tick(SILENCE_MS)
-      await assertCompactions(lab, w, ONE, p.label + ', no retry loop')
-      await assertStillBeats(lab, w, p.label)
-    })
-  }
-  row(ID.dt, DT_FAIL_FROM + 3, 'no compaction service and a context at or below the threshold → nothing is compacted', async (t) => {
-    const { lab, w } = await cooled(t, 'limit', seamOptions(THRESHOLD, { compaction: ENGINE.none }))
-    await assertCompactions(lab, w, 0, 'under')
-    assert.ok(w.active(), 'the row stays up')
+  row(ID.dt, 21, 'compactNow returns null: no retry within the cooling, heartbeats unaffected', async (t) => {
+    const { lab, w } = await cooled(t, 'limit', seamOptions(OVER, { compaction: { ...ENGINE.preset, result: COMPACT.result.nothing } }))
+    await lab.tick(SILENCE_MS)
+    await assertCompactions(lab, w, ONE, 'no retry loop')
+    await assertStillBeats(lab, w, 'nothing to compact')
   })
 
   // ============================================================================================
@@ -349,16 +310,6 @@ export function registerHeartbeatCompactCases() {
     await w.turn(TURN.empty)
     await lab.tick(SILENCE_MS)
     await assertCompactions(lab, w, ONE, 'still the same cooling')
-  })
-  row(ID.st, 2, 'a real turn starts a new cooling: its limit compacts again (two coolings, two compactions)', async (t) => {
-    const { lab, w } = await cooled(t, 'limit', seamOptions(OVER))
-    await assertCompactions(lab, w, ONE, 'first cooling')
-    await w.turn(TURN.real)
-    await lab.tick(INTERVAL_MS)
-    assert.equal(w.notices.length, 2, 'the real turn re-armed the heartbeat')
-    await lab.tick(INTERVAL_MS)
-    await assertCompactions(lab, w, 2, 'second cooling')
-    assertCall(w, w.compactions[1])
   })
   row(ID.st, 3, 'a failed compaction is not retried in its cooling, and the next cooling (after a real turn) tries again', async (t) => {
     const { lab, w } = await cooled(t, 'limit', seamOptions(OVER, { compaction: { ...ENGINE.preset, result: COMPACT.result.reject } }))

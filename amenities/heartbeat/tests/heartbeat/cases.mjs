@@ -178,36 +178,12 @@ export function registerHeartbeatCases() {
   // ============================================================================================
   // HB-EP-01: config partitions. Enabled only when the user set both fields.
 
-  const partitions = [
-    { part: 1, label: 'neither set', cfg: {} },
-    { part: 2, label: 'only intervalSeconds set', cfg: { [CFG.interval]: TIME.intervalSeconds } },
-    { part: 3, label: 'only maxConsecutive set', cfg: { [CFG.max]: ROOMY } },
-  ]
-  for (const p of partitions) {
-    row(ID.ep01, p.part, `${p.label}: the row is up but registers no tool, sets no timer and sends nothing`, async (t) => {
-      const { lab, w } = await loaded(t, p.cfg)
-      assert.ok(w.active(), 'the row is active')
-      assert.deepEqual(w.linesWith(HEARTBEAT.coreMissing), [], 'core is present: no core-missing line')
-      await assertInert(lab, w, p.label)
-    })
-  }
   row(ID.ep01, 4, 'both set: the tool is in the manager scope only, and a real turn arms one heartbeat', async (t) => {
     const { lab, w } = await loaded(t, config(ROOMY))
     assert.ok(w.active(), 'the row is active')
     assert.ok(w.manager.setups.includes(HEARTBEAT.name), 'registered its X2 setup under fishball-heartbeat')
     assertNoticeShape(await assertEnabled(lab, w, INTERVAL_MS, 'both set'))
     assert.deepEqual([...w.global.tools.keys()], [], 'never registered globally')
-  })
-  row(ID.ep01, 5, 'config changes re-apply: unset → set enables, set → unset disables (tool removed, armed timer cleared)', async (t) => {
-    const { lab, w } = await loaded(t, {})
-    assert.equal(w.tool(), undefined, 'disabled at first')
-    await w.configure(config(ROOMY))
-    assert.ok(w.tool(), 'enabled by the user setting both')
-    await w.turn(TURN.real)
-    await lab.tick(HALF_MS)
-    await w.configure({ [CFG.max]: ROOMY })
-    assert.equal(w.tool(), undefined, 'the tool is removed when intervalSeconds is unset')
-    await assertSilent(lab, w, 'the armed timer died with the old config')
   })
   row(ID.ep01, 6, 'a changed intervalSeconds applies from the last turn end (60 s → 120 s at +30 s fires at +120 s)', async (t) => {
     const { lab, w } = await loaded(t, config(ROOMY))
@@ -220,18 +196,6 @@ export function registerHeartbeatCases() {
   // ============================================================================================
   // HB-BVA-01: intervalSeconds 0 / 1 / max / max + 1 (and a non-integer).
 
-  for (const p of [
-    { part: 1, label: 'intervalSeconds 0 (below min)', value: LIMIT.intervalMin - 1 },
-    { part: 4, label: 'intervalSeconds max + 1 (2147484)', value: LIMIT.intervalMax + 1 },
-    { part: 5, label: 'intervalSeconds 1.5 (not an integer)', value: LIMIT.intervalMin + 0.5 },
-  ]) {
-    row(ID.bva01, p.part, `${p.label} is refused: no tool, no heartbeat`, async (t) => {
-      const { lab, w } = await loaded(t, config(ROOMY, p.value))
-      assert.equal(w.tool(), undefined, 'no tool')
-      await w.turn(TURN.real)
-      await assertSilent(lab, w, p.label, Math.ceil(p.value * TIME.secondMs) + SILENCE_MS)
-    })
-  }
   row(ID.bva01, 2, 'intervalSeconds 1 (min): fires 1000 ms after the turn end, not at 999 ms', async (t) => {
     const { lab, w } = await loaded(t, config(ROOMY, LIMIT.intervalMin))
     await assertEnabled(lab, w, LIMIT.intervalMin * TIME.secondMs, 'min interval')
@@ -248,15 +212,6 @@ export function registerHeartbeatCases() {
     const { lab, w } = await loaded(t, config(LIMIT.maxMin - 1))
     await assertInert(lab, w, 'max 0')
   })
-  for (const max of [LIMIT.maxMin, LIMIT.maxMin + 1]) {
-    row(ID.bva02, max + 1, `maxConsecutive ${max}: exactly ${max} heartbeat(s) after a real turn, then none`, async (t) => {
-      const { lab, w } = await loaded(t, config(max), { autoTurn: true })
-      await w.turn(TURN.real)
-      for (let n = 1; n <= max; n++) await assertFiresAfter(lab, w, INTERVAL_MS, `heartbeat ${n} of ${max}`)
-      await assertSilent(lab, w, 'the limit is reached: the cache cools')
-    })
-  }
-
   // ============================================================================================
   // HB-BVA-05: the firing edge, and the timer's reset by every turn.
 
@@ -264,13 +219,6 @@ export function registerHeartbeatCases() {
     const { lab, w } = await loaded(t, config(ROOMY))
     await assertEnabled(lab, w, INTERVAL_MS, 'edge')
     await assertSilent(lab, w, 'one notify per idle gap: no retry while no turn follows')
-  })
-  row(ID.bva05, 2, 'a turn ending inside the interval resets the timer to interval after that turn', async (t) => {
-    const { lab, w } = await loaded(t, config(ROOMY))
-    await w.turn(TURN.real)
-    await lab.tick(HALF_MS)
-    await w.turn(TURN.real)
-    await assertFiresAfter(lab, w, INTERVAL_MS, 'reset by the second turn')
   })
   row(ID.bva05, 3, 'no heartbeat while a turn is open: the timer is cleared at turn/start and re-armed at its turn/end', async (t) => {
     const { lab, w } = await loaded(t, config(ROOMY))
@@ -320,9 +268,7 @@ export function registerHeartbeatCases() {
   // exactly one interval after arming (not later, and not at the far-future due time).
 
   for (const p of [
-    { part: 1, label: '1 ms', backMs: EDGE_MS },
     { part: 2, label: 'half an interval', backMs: HALF_MS },
-    { part: 3, label: 'ten intervals', backMs: SILENCE_MS },
   ]) {
     row(ID.bva07, p.part, `restart with the clock set back ${p.label} behind the last turn end: fires exactly one interval after arming`, async (t) => {
       const lab = await labFor(t)
@@ -344,17 +290,10 @@ export function registerHeartbeatCases() {
   const decisions = [
     { part: 1, label: 'heartbeat notice, no user message', sources: TURN.heartbeat, outcome: OUTCOME.heartbeat },
     { part: 2, label: 'heartbeat notice and the user\'s message', sources: TURN.mixed, outcome: OUTCOME.real },
-    { part: 3, label: 'the user\'s message only', sources: TURN.real, outcome: OUTCOME.real },
     { part: 4, label: 'a step with neither message', sources: TURN.stepOnly, outcome: OUTCOME.real },
-    { part: 5, label: 'another plugin\'s fishball-notice only', sources: TURN.otherPlugin, outcome: OUTCOME.real },
-    { part: 6, label: 'a runtime-context message only (no heartbeat notice)', sources: TURN.runtimeContext, outcome: OUTCOME.real },
     { part: 7, label: 'heartbeat notice plus another plugin\'s notice, no user message', sources: TURN.heartbeatAndOther, outcome: OUTCOME.real },
     { part: 8, label: 'no step entered (empty turn)', sources: TURN.empty, outcome: OUTCOME.neutral },
-    { part: 9, label: 'the user\'s message, turn aborted', sources: TURN.real, reason: DSH.endReason.aborted, outcome: OUTCOME.real },
-    { part: 10, label: 'heartbeat notice, turn ended in error', sources: TURN.heartbeat, reason: DSH.endReason.error, outcome: OUTCOME.heartbeat },
     { part: 11, label: 'heartbeat notice, turn aborted', sources: TURN.heartbeat, reason: DSH.endReason.aborted, outcome: OUTCOME.heartbeat },
-    { part: 14, label: 'a fishball-event batch only', sources: TURN.fishballEvent, outcome: OUTCOME.real },
-    { part: 15, label: 'a schedule reminder only', sources: TURN.schedule, outcome: OUTCOME.real },
     { part: 16, label: 'heartbeat notice plus a fishball-event batch', sources: TURN.heartbeatAndEvent, outcome: OUTCOME.real },
     { part: 17, label: 'heartbeat notice plus a schedule reminder', sources: TURN.heartbeatAndSchedule, outcome: OUTCOME.real },
     { part: 18, label: 'heartbeat notice between runtime-context and time-context messages', sources: TURN.heartbeatAndContexts, outcome: OUTCOME.heartbeat },
@@ -370,13 +309,6 @@ export function registerHeartbeatCases() {
       else await assertSilent(lab, w, 'a heartbeat turn counts: limit 1 reached')
     })
   }
-  row(ID.dt01, 12, 'an empty turn does not reset the count: at the limit it keeps the cache cool', async (t) => {
-    const { lab, w } = await loaded(t, config(LIMIT.maxMin), { autoTurn: true })
-    await w.turn(TURN.real)
-    await assertFiresAfter(lab, w, INTERVAL_MS, 'heartbeat 1 of 1')
-    await w.turn(TURN.empty)
-    await assertSilent(lab, w, 'still at the limit')
-  })
   row(ID.dt01, 13, 'an empty turn after the anchor is overdue re-arms nothing', async (t) => {
     const { lab, w } = await loaded(t, config(ROOMY))
     await w.turn(TURN.real)
@@ -414,14 +346,6 @@ export function registerHeartbeatCases() {
   // fishball-event message: work, so it resets the timer and the count as a user turn does.
   // Events core holds but has not delivered leave a non-turn record at most: nothing changes.
 
-  row(ID.ep05, 1, 'a fishball-event batch turn resets the count at the limit: heartbeats resume', async (t) => {
-    const { lab, w } = await loaded(t, config(LIMIT.maxMin), { autoTurn: true })
-    await w.turn(TURN.real)
-    await assertFiresAfter(lab, w, INTERVAL_MS, 'heartbeat 1 of 1')
-    await assertSilent(lab, w, 'at the limit')
-    await w.turn(TURN.fishballEvent)
-    await assertFiresAfter(lab, w, INTERVAL_MS, 'the batch turn reset the count')
-  })
   row(ID.ep05, 2, 'a fishball-event batch turn inside the interval moves the anchor to its own end', async (t) => {
     const { lab, w } = await loaded(t, config(ROOMY))
     await w.turn(TURN.real)
@@ -480,10 +404,8 @@ export function registerHeartbeatCases() {
   // HB-BVA-04 / HB-ST-02: restart reconstruction from live.session.snapshotEvents().
 
   for (const p of [
-    { part: 1, label: 'interval/2', elapsed: HALF_MS, firesAfter: HALF_MS },
     { part: 2, label: 'interval - 1 ms', elapsed: INTERVAL_MS - EDGE_MS, firesAfter: EDGE_MS },
     { part: 3, label: 'exactly interval (remaining 0: overdue)', elapsed: INTERVAL_MS },
-    { part: 4, label: 'interval + 1 ms', elapsed: INTERVAL_MS + EDGE_MS },
   ]) {
     row(ID.bva04, p.part, `restart ${p.label} after the last turn end: ${p.firesAfter ? 'fires for the remaining time' : 'nothing until the next turn ends'}`, async (t) => {
       const lab = await labFor(t)
@@ -502,11 +424,7 @@ export function registerHeartbeatCases() {
   const histories = [
     { part: 1, label: 'real, heartbeat (max 2)', turns: [TURN.real, TURN.heartbeat], fires: true },
     { part: 2, label: 'real, heartbeat, heartbeat (max 2)', turns: [TURN.real, TURN.heartbeat, TURN.heartbeat], fires: false },
-    { part: 3, label: 'heartbeat, heartbeat, real (max 2)', turns: [TURN.heartbeat, TURN.heartbeat, TURN.real], fires: true },
     { part: 4, label: 'real, heartbeat, heartbeat, empty (max 2)', turns: [TURN.real, TURN.heartbeat, TURN.heartbeat, TURN.empty], fires: false },
-    { part: 5, label: 'real, heartbeat, the user\'s message with a heartbeat notice (max 2)', turns: [TURN.real, TURN.heartbeat, TURN.mixed], fires: true },
-    { part: 9, label: 'heartbeat, heartbeat, fishball-event batch (max 2)', turns: [TURN.heartbeat, TURN.heartbeat, TURN.fishballEvent], fires: true },
-    { part: 10, label: 'real, heartbeat, heartbeat with another plugin\'s notice (max 2)', turns: [TURN.real, TURN.heartbeat, TURN.heartbeatAndOther], fires: true },
   ]
   for (const h of histories) {
     row(ID.st02, h.part, `restart inside the interval after ${h.label}: ${h.fires ? 'one more heartbeat' : 'no heartbeat (count at the limit)'}`, async (t) => {
@@ -650,40 +568,30 @@ export function registerHeartbeatCases() {
     const text = await nextText(lab, w)
     assert.ok(text.includes(FIXTURE.focus) && !text.includes(FIXTURE.otherFocus), 'the focus is the manager\'s: ' + show(text))
   })
-  for (const [index, shape] of FIXTURE.invalidArgs.entries()) {
-    row(ID.ep03, 3 + index, `arguments with ${shape.label} → invalid-input; the focus and the timer are unchanged`, async (t) => {
-      const { lab, w } = await loaded(t, config(ROOMY))
-      await setFocus(w, FIXTURE.focus)
-      const result = await w.call(shape.args)
-      assert.deepEqual(result, { ok: false, code: CODE.invalidInput }, show(result))
-      const text = await nextText(lab, w)
-      assert.ok(text.includes(FIXTURE.focus), 'the earlier focus stands: ' + show(text))
-    })
-  }
-  for (const [index, shape] of FIXTURE.nonObjectArgs.entries()) {
-    row(ID.ep03, 20 + index, `${shape.label} are refused (defineTool's ToolArgsError or invalid-input); the focus is unchanged`, async (t) => {
-      const { lab, w } = await loaded(t, config(ROOMY))
-      await setFocus(w, FIXTURE.focus)
-      assert.deepEqual(await nonObjectRefused(w, shape.args), { ok: false, code: CODE.invalidInput })
-      assert.ok((await nextText(lab, w)).includes(FIXTURE.focus), 'the earlier focus stands')
-    })
-  }
-  const after = 3 + FIXTURE.invalidArgs.length
-  row(ID.ep03, after, 'focus is trimmed; a heartbeat with no focus set still names the tool', async (t) => {
+  row(ID.ep03, 'invalid-args', 'malformed and non-object arguments cannot change focus or the armed timer', async (t) => {
+    const { lab, w } = await loaded(t, config(ROOMY))
+    await setFocus(w, FIXTURE.focus)
+    await w.turn(TURN.real)
+    await lab.tick(HALF_MS)
+    for (const { args, label } of FIXTURE.invalidArgs) {
+      assert.deepEqual(await w.call(args), { ok: false, code: CODE.invalidInput }, label)
+    }
+    for (const { args, label } of FIXTURE.nonObjectArgs) {
+      assert.deepEqual(await nonObjectRefused(w, args), { ok: false, code: CODE.invalidInput }, label)
+    }
+    const notice = await assertFiresAfter(lab, w, INTERVAL_MS - HALF_MS, 'the original timer remains armed')
+    assert.ok(notice.text.includes(FIXTURE.focus), 'the earlier focus stands')
+  })
+  row(ID.ep03, 'focus-lifecycle', 'the notice names the tool with no focus, carries trimmed focus, and drops it when cleared', async (t) => {
     const { lab, w } = await loaded(t, config(ROOMY))
     assert.ok((await nextText(lab, w)).includes(HEARTBEAT.tool), 'no focus yet: the instruction is there')
     await setFocus(w, FIXTURE.padded, FIXTURE.padded.trim())
     assert.ok((await nextText(lab, w)).includes(FIXTURE.padded.trim()), 'the trimmed focus is carried verbatim')
-  })
-  row(ID.ep03, after + 1, 'a blank focus clears it: the next heartbeat no longer carries the old focus', async (t) => {
-    const { lab, w } = await loaded(t, config(ROOMY))
-    await setFocus(w, FIXTURE.focus)
     await setFocus(w, FIXTURE.blank, '')
     const text = await nextText(lab, w)
-    assert.ok(!text.includes(FIXTURE.focus), 'cleared: ' + show(text))
-    assert.ok(text.includes(HEARTBEAT.tool), 'still names the tool')
+    assert.ok(text.includes(HEARTBEAT.tool) && !text.includes(FIXTURE.padded.trim()), 'cleared: ' + show(text))
   })
-  row(ID.ep03, after + 2, 'a storage failure returns focus-unavailable and never throws', async (t) => {
+  row(ID.ep03, 12, 'a storage failure returns focus-unavailable and never throws', async (t) => {
     const lab = await labFor(t)
     // A regular file where the row's folder would be: every write under it fails.
     fs.writeFileSync(path.join(lab.home, HEARTBEAT.storeDir), FIXTURE.ascii)
@@ -693,12 +601,8 @@ export function registerHeartbeatCases() {
     assert.deepEqual(result, { ok: false, code: CODE.focusUnavailable }, show(result))
   })
   for (const p of [
-    { part: 1, label: '2000 ASCII code points', focus: FIXTURE.ascii.repeat(LIMIT.focusCodePoints), ok: true },
-    { part: 2, label: '2001 ASCII code points', focus: FIXTURE.ascii.repeat(LIMIT.focusCodePoints + 1), ok: false },
-    { part: 3, label: '2000 astral code points (4000 UTF-16 units)', focus: FIXTURE.astral.repeat(LIMIT.focusCodePoints), ok: true },
+    { part: 3, label: '2000 astral code points after trimming', focus: FIXTURE.padded.replace(FIXTURE.padded.trim(), FIXTURE.astral.repeat(LIMIT.focusCodePoints)), ok: true },
     { part: 4, label: '2001 astral code points', focus: FIXTURE.astral.repeat(LIMIT.focusCodePoints + 1), ok: false },
-    { part: 5, label: '2000 code points padded with whitespace (measured after trim)', focus: FIXTURE.padded.replace(FIXTURE.padded.trim(), FIXTURE.ascii.repeat(LIMIT.focusCodePoints)), ok: true },
-    { part: 6, label: '1 code point', focus: FIXTURE.ascii, ok: true },
   ]) {
     row(ID.bva03, p.part, `focus of ${p.label}: ${p.ok ? 'accepted' : 'invalid-input'}`, async (t) => {
       const { lab, w } = await loaded(t, config(ROOMY))
@@ -753,13 +657,5 @@ export function registerHeartbeatCases() {
     await assertSilent(lab, w, 'setup disposed')
     await w.turn(TURN.real)
     await assertSilent(lab, w, 'no listener survives the setup')
-  })
-  row(ID.int, 5, 'the tool takes no interval or limit: a call with them is refused and changes neither', async (t) => {
-    const { lab, w } = await loaded(t, config(LIMIT.maxMin), { autoTurn: true })
-    const result = await w.call({ [HEARTBEAT.argument]: FIXTURE.focus, [CFG.interval]: LIMIT.intervalMin, [CFG.max]: ROOMY })
-    assert.deepEqual(result, { ok: false, code: CODE.invalidInput }, show(result))
-    await w.turn(TURN.real)
-    await assertFiresAfter(lab, w, INTERVAL_MS, 'the user\'s interval')
-    await assertSilent(lab, w, 'the user\'s limit')
   })
 }

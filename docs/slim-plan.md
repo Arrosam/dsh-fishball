@@ -1164,3 +1164,144 @@ Each line maps an old row to the surviving contract/representative. A target wit
 - Retention is intentionally above half: keep all adversarial budgets, all continuation fixture shapes, escaped-container endings, run terminators, and sync/async loader failure branches.
 
 Node 24.22.2; sequential unmodified/edited runs using the same package runner and normal concurrency. Lab SDK only, pinned 0.2.2-rc.3, no matrix/browser/release integrations. Each run had unique HOME/XDG/DSH/npm/tmp settings. See bench.sh and before-/after-* directories for raw TAP and wall samples. LOC counts tracked tests/**/*.mjs including support, excluding Markdown. Baseline SHA 7e59210e5759913644898e3f47cb647c590fb557. All six runs per package passed without skips, TODOs or failures.
+
+### fishball-heartbeat
+
+Before → after: executable 224 → 128; TAP 224 → 128; skipped 0 → 0; failed 0 → 0; entries 2 → 2; test/support LOC 2960 → 2689; production/tool LOC 675 unchanged.
+Wall: 151.89s → 96.93s, single observations (not a median, some overlap).
+Node 24.22.2, isolated lab SDK 0.2.2-rc.3, browser disabled, package runner only, no release integration.
+
+HB-EP-01 1–3 → HB-CMP-EP 1–4 (each missing-timer partition inert even for a large context); 5 → HB-LC-ST-01 1,4 (same mounted row enables, arms and disables). 6 retained as the mid-gap anchor edge.
+HB-BVA-01 1,4,5 → schema published by HB-LC-SC-01, live upper-overflow refusal HB-LC-BVA-01 4; drop repeated cold invalid boots. Keep actual min/max enrolment and exact timer deadlines.
+HB-BVA-02 2,3 → HB-DT-01 1 and HB-CMP-INT 1 / HB-LC-ST-01 6 (max-one and max-two behaviour).
+HB-BVA-05 2 → 3, HB-EP-05 2 (reset at turn end, also when old deadline not reached). HB-BVA-07 1,3 → 2 (same clock-back clamp). HB-BVA-04 1,4 → 2,3 (the restart decision's adjacent positive/zero edges).
+HB-DT-01 3,5,6,9,10,14,15 → HB-UC-01, HB-CAU-INT 4, and HB-DT-01 2,4,7,11,16,17,18 (real turn without heartbeat, and the stronger competing-notice/work examples; aborted stepped heartbeat still counts). 12 → HB-ST-02 4 and HB-CMP-ST 1 (empty turn does not clear a cooled gap).
+HB-EP-05 1 → HB-CAU-INT 4 (real event-batch work after cooling resumes a full run). HB-ST-02 3,5,9,10 → HB-ST-02 1,2 plus HB-UC-01 and HB-DT-01 2,7,16 (restart restores count, classification tested separately; less replay cross-product).
+HB-EP-03 3–9,20–22 → HB-EP-03 invalid-args (all distinct malformed values tested once on one loaded tool; one unchanged-state check at the original armed deadline). HB-EP-03 10,11 → HB-EP-03 focus-lifecycle (unset → trimmed → cleared on one mounted row). HB-BVA-03 1,2,5,6 → 3,4 with padded inclusive astral input (trim + inclusive and exclusive code-point edges; not duplicated for ASCII). HB-INT 5 → HB-EP-03 invalid-args and row 1.
+HB-LC-SC-01 order, index and per-field rows → HB-LC-SC-01 entry (same ordered field/metadata assertions on the actual entry export). HB-LC-ST-01 2,3 → HB-EP-01 6 (more discriminating anchor); live no-remount remains covered by HB-LC-ST-01 1,4,5,6. HB-LC-BVA-01 1–3 → HB-LC-BVA-01 4, HB-BVA-01 2,3 (schema refusal keeps old timer; runtime inclusive ends). HB-LC-DT-01 1–4 → HB-LC-ST-01 1,4,5 and HB-CMP-EP 1–4 (same on/off partitions, stronger live/timer oracles).
+HB-CMP-EP 5 → HB-CMP-BVA 3, HB-CMP-DT 14 (limit, right agent/signal, preset precedence); 7 → HB-CMP-EP 6 plus HB-ST-02 1 (no compaction while warming, another heartbeat after restart below max).
+HB-CMP-BVA 1,4,7 → 2,5 (exact configured/default edge, same below-or-equal decision). HB-CMP-DT 1,2,4,6,8,10 → HB-CMP-BVA 2,3 (threshold gate is shared; five cooling paths no longer crossed with both sides). HB-CMP-DT 11 → HB-CMP-BVA 3 and HB-CMP-DT 14 (preset compacts, including when both exist); 12 → 13 (same host fallback); 16 → 15 (one warning for missing engine, independent of optional registry); 19 & 20 → HB-CMP-ST 3 (reject with no retry then next cooling retries); 22 → HB-CMP-BVA 2 (threshold gate); HB-CMP-ST 2 → HB-CMP-INT 1 (two compactions across real work).
+HB-CAU-DT 1,2,3,4,5,6,7,9,10,11,12,13,14 → HB-CAU-ST 2,3,5, HB-DT-01 4,17,18 and HB-CAU-INT 1,2,3,4,7 plus HB-CAU-BVA 3 (caused/still counts, real without HB, ambient context, actual admitted work, command/intervening separation and next-turn; lose redundant combinations and synthetic controls). HB-CAU-BVA 2 → 1,3 (each independent window-closing rule). HB-CAU-ST 6 → HB-CAU-BVA 3 and HB-CAU-ST 5 (one intervening event; restart negative control uses command).
+LS-EP-01 4,5 → LS-EP-01 nullish (one shared frozen-result oracle). LS-UC-01 3 → 4 (asynchronous rejection returns original error; no sync/async cross product). LS-ST-01 4 → HB-LC-ST-01 4/5 (a live unset disables). LS-BVA-01 1–5 → HB-LC-BVA-01 4 and HB-BVA-01 2,3 (actual heartbeat settings rather than testing fixture schema). LS-DT-01 1 → 2 (failed rerun remount), ordinary and equal-value branches retained.
+
+Exact baseline TAP names removed or renamed (107):
+- HB-EP-01 row 1 [DSH 0.2.2-rc.3] neither set: the row is up but registers no tool, sets no timer and sends nothing
+- HB-EP-01 row 2 [DSH 0.2.2-rc.3] only intervalSeconds set: the row is up but registers no tool, sets no timer and sends nothing
+- HB-EP-01 row 3 [DSH 0.2.2-rc.3] only maxConsecutive set: the row is up but registers no tool, sets no timer and sends nothing
+- HB-EP-01 row 5 [DSH 0.2.2-rc.3] config changes re-apply: unset → set enables, set → unset disables (tool removed, armed timer cleared)
+- HB-BVA-01 row 1 [DSH 0.2.2-rc.3] intervalSeconds 0 (below min) is refused: no tool, no heartbeat
+- HB-BVA-01 row 4 [DSH 0.2.2-rc.3] intervalSeconds max + 1 (2147484) is refused: no tool, no heartbeat
+- HB-BVA-01 row 5 [DSH 0.2.2-rc.3] intervalSeconds 1.5 (not an integer) is refused: no tool, no heartbeat
+- HB-BVA-02 row 2 [DSH 0.2.2-rc.3] maxConsecutive 1: exactly 1 heartbeat(s) after a real turn, then none
+- HB-BVA-02 row 3 [DSH 0.2.2-rc.3] maxConsecutive 2: exactly 2 heartbeat(s) after a real turn, then none
+- HB-BVA-05 row 2 [DSH 0.2.2-rc.3] a turn ending inside the interval resets the timer to interval after that turn
+- HB-BVA-07 row 1 [DSH 0.2.2-rc.3] restart with the clock set back 1 ms behind the last turn end: fires exactly one interval after arming
+- HB-BVA-07 row 3 [DSH 0.2.2-rc.3] restart with the clock set back ten intervals behind the last turn end: fires exactly one interval after arming
+- HB-DT-01 row 3 [DSH 0.2.2-rc.3] the user's message only → real turn
+- HB-DT-01 row 5 [DSH 0.2.2-rc.3] another plugin's fishball-notice only → real turn
+- HB-DT-01 row 6 [DSH 0.2.2-rc.3] a runtime-context message only (no heartbeat notice) → real turn
+- HB-DT-01 row 9 [DSH 0.2.2-rc.3] the user's message, turn aborted → real turn
+- HB-DT-01 row 10 [DSH 0.2.2-rc.3] heartbeat notice, turn ended in error → heartbeat turn
+- HB-DT-01 row 14 [DSH 0.2.2-rc.3] a fishball-event batch only → real turn
+- HB-DT-01 row 15 [DSH 0.2.2-rc.3] a schedule reminder only → real turn
+- HB-DT-01 row 12 [DSH 0.2.2-rc.3] an empty turn does not reset the count: at the limit it keeps the cache cool
+- HB-EP-05 row 1 [DSH 0.2.2-rc.3] a fishball-event batch turn resets the count at the limit: heartbeats resume
+- HB-BVA-04 row 1 [DSH 0.2.2-rc.3] restart interval/2 after the last turn end: fires for the remaining time
+- HB-BVA-04 row 4 [DSH 0.2.2-rc.3] restart interval + 1 ms after the last turn end: nothing until the next turn ends
+- HB-ST-02 row 3 [DSH 0.2.2-rc.3] restart inside the interval after heartbeat, heartbeat, real (max 2): one more heartbeat
+- HB-ST-02 row 5 [DSH 0.2.2-rc.3] restart inside the interval after real, heartbeat, the user's message with a heartbeat notice (max 2): one more heartbeat
+- HB-ST-02 row 9 [DSH 0.2.2-rc.3] restart inside the interval after heartbeat, heartbeat, fishball-event batch (max 2): one more heartbeat
+- HB-ST-02 row 10 [DSH 0.2.2-rc.3] restart inside the interval after real, heartbeat, heartbeat with another plugin's notice (max 2): one more heartbeat
+- HB-EP-03 row 3 [DSH 0.2.2-rc.3] arguments with no focus → invalid-input; the focus and the timer are unchanged
+- HB-EP-03 row 4 [DSH 0.2.2-rc.3] arguments with numeric focus → invalid-input; the focus and the timer are unchanged
+- HB-EP-03 row 5 [DSH 0.2.2-rc.3] arguments with null focus → invalid-input; the focus and the timer are unchanged
+- HB-EP-03 row 6 [DSH 0.2.2-rc.3] arguments with array focus → invalid-input; the focus and the timer are unchanged
+- HB-EP-03 row 7 [DSH 0.2.2-rc.3] arguments with extra intervalSeconds → invalid-input; the focus and the timer are unchanged
+- HB-EP-03 row 8 [DSH 0.2.2-rc.3] arguments with extra maxConsecutive → invalid-input; the focus and the timer are unchanged
+- HB-EP-03 row 9 [DSH 0.2.2-rc.3] arguments with extra unknown key → invalid-input; the focus and the timer are unchanged
+- HB-EP-03 row 20 [DSH 0.2.2-rc.3] null arguments are refused (defineTool's ToolArgsError or invalid-input); the focus is unchanged
+- HB-EP-03 row 21 [DSH 0.2.2-rc.3] array arguments are refused (defineTool's ToolArgsError or invalid-input); the focus is unchanged
+- HB-EP-03 row 22 [DSH 0.2.2-rc.3] string arguments are refused (defineTool's ToolArgsError or invalid-input); the focus is unchanged
+- HB-EP-03 row 10 [DSH 0.2.2-rc.3] focus is trimmed; a heartbeat with no focus set still names the tool
+- HB-EP-03 row 11 [DSH 0.2.2-rc.3] a blank focus clears it: the next heartbeat no longer carries the old focus
+- HB-BVA-03 row 1 [DSH 0.2.2-rc.3] focus of 2000 ASCII code points: accepted
+- HB-BVA-03 row 2 [DSH 0.2.2-rc.3] focus of 2001 ASCII code points: invalid-input
+- HB-BVA-03 row 3 [DSH 0.2.2-rc.3] focus of 2000 astral code points (4000 UTF-16 units): accepted
+- HB-BVA-03 row 5 [DSH 0.2.2-rc.3] focus of 2000 code points padded with whitespace (measured after trim): accepted
+- HB-BVA-03 row 6 [DSH 0.2.2-rc.3] focus of 1 code point: accepted
+- HB-INT row 5 [DSH 0.2.2-rc.3] the tool takes no interval or limit: a call with them is refused and changes neither
+- HB-LC-SC-01 order [DSH 0.2.2-rc.3] Config holds intervalSeconds and maxConsecutive, in that order (another branch may add compactThresholdTokens)
+- HB-LC-SC-01 intervalSeconds [DSH 0.2.2-rc.3] intervalSeconds: a volatile natural, min 1, max 2147483, no default, description kept
+- HB-LC-SC-01 maxConsecutive [DSH 0.2.2-rc.3] maxConsecutive: a volatile natural, min 1, no max, no default, description kept
+- HB-LC-SC-01 index [DSH 0.2.2-rc.3] index.js exports the same Config (volatile fields) as its row's schema
+- HB-LC-ST-01 row 2 [DSH 0.2.2-rc.3] intervalSeconds changed live (60 → 120 s right after a turn end): the next heartbeat comes at 120 s, not 60 s
+- HB-LC-ST-01 row 3 [DSH 0.2.2-rc.3] intervalSeconds shortened live (60 → 30 s right after a turn end): the next heartbeat comes at 30 s
+- HB-LC-BVA-01 row 1 [DSH 0.2.2-rc.3] intervalSeconds 0 set live: refused, the old 60 s stays
+- HB-LC-BVA-01 row 2 [DSH 0.2.2-rc.3] intervalSeconds 1 set live: applied
+- HB-LC-BVA-01 row 3 [DSH 0.2.2-rc.3] intervalSeconds 2147483 set live: applied
+- HB-LC-DT-01 row 1 [DSH 0.2.2-rc.3] from {"intervalSeconds":60,"maxConsecutive":1000} live to {}: off
+- HB-LC-DT-01 row 2 [DSH 0.2.2-rc.3] from {"intervalSeconds":60,"maxConsecutive":1000} live to {"intervalSeconds":60}: off
+- HB-LC-DT-01 row 3 [DSH 0.2.2-rc.3] from {"intervalSeconds":60,"maxConsecutive":1000} live to {"maxConsecutive":1000}: off
+- HB-LC-DT-01 row 4 [DSH 0.2.2-rc.3] from {"intervalSeconds":60,"maxConsecutive":1000} live to {"intervalSeconds":60,"maxConsecutive":1000}: on
+- HB-CMP-EP row 5 [DSH 0.2.2-rc.3] over the threshold at the limit: one compactNow on the preset engine with the manager agent and an unaborted signal
+- HB-CMP-EP row 7 [DSH 0.2.2-rc.3] a restart inside the interval below the limit is no cooling: nothing is compacted at setup
+- HB-CMP-BVA row 1 [DSH 0.2.2-rc.3] context of threshold - 1 at cooling: not compacted
+- HB-CMP-BVA row 4 [DSH 0.2.2-rc.3] context of default 256000 - 1 (unset) at cooling: not compacted
+- HB-CMP-BVA row 7 [DSH 0.2.2-rc.3] context of an empty context (0 tokens) at cooling: not compacted
+- HB-CMP-DT row 1 [DSH 0.2.2-rc.3] cooling by limit, context over the threshold → one compaction
+- HB-CMP-DT row 2 [DSH 0.2.2-rc.3] cooling by limit, context at the threshold → none
+- HB-CMP-DT row 4 [DSH 0.2.2-rc.3] cooling by notifyFailed, context at the threshold → none
+- HB-CMP-DT row 6 [DSH 0.2.2-rc.3] cooling by lateDropped, context at the threshold → none
+- HB-CMP-DT row 8 [DSH 0.2.2-rc.3] cooling by restartOverdue, context at the threshold → none
+- HB-CMP-DT row 10 [DSH 0.2.2-rc.3] cooling by restartAtLimit, context at the threshold → none
+- HB-CMP-DT row 11 [DSH 0.2.2-rc.3] preset engine only → compactNow on the preset engine, once
+- HB-CMP-DT row 12 [DSH 0.2.2-rc.3] host-plane engine only (the preset has none) → compactNow on the host engine, once
+- HB-CMP-DT row 13 [DSH 0.2.2-rc.3] host-plane engine only, no preset registry → compactNow on the host engine, once
+- HB-CMP-DT row 14 [DSH 0.2.2-rc.3] both: the preset engine is the one used → compactNow on the preset engine, once
+- HB-CMP-DT row 15 [DSH 0.2.2-rc.3] no compaction service (registry answers none, no host engine), context over the threshold → a warning, no compaction, heartbeats unaffected
+- HB-CMP-DT row 16 [DSH 0.2.2-rc.3] no compaction service and no preset registry, context over the threshold → a warning, no compaction, heartbeats unaffected
+- HB-CMP-DT row 17 [DSH 0.2.2-rc.3] no token meter, context over the threshold → a warning, no compaction, heartbeats unaffected
+- HB-CMP-DT row 18 [DSH 0.2.2-rc.3] a token meter that throws, context over the threshold → a warning, no compaction, heartbeats unaffected
+- HB-CMP-DT row 19 [DSH 0.2.2-rc.3] compactNow rejects → logged as a failure, not retried, the row stays up and keeps beating
+- HB-CMP-DT row 20 [DSH 0.2.2-rc.3] compactNow throws synchronously → logged as a failure, not retried, the row stays up and keeps beating
+- HB-CMP-DT row 21 [DSH 0.2.2-rc.3] compactNow finds nothing to compact (null) → not retried, the row stays up and keeps beating
+- HB-CMP-DT row 22 [DSH 0.2.2-rc.3] no compaction service and a context at or below the threshold → nothing is compacted
+- HB-CMP-ST row 2 [DSH 0.2.2-rc.3] a real turn starts a new cooling: its limit compacts again (two coolings, two compactions)
+- HB-CAU-DT row 1 [DSH 0.2.2-rc.3] caused reminder + the heartbeat notice → heartbeat turn
+- HB-CAU-DT row 2 [DSH 0.2.2-rc.3] caused reminder + the heartbeat notice between runtime- and time-context → heartbeat turn
+- HB-CAU-DT row 3 [DSH 0.2.2-rc.3] caused reminder alone (a step with no other message) → real turn
+- HB-CAU-DT row 4 [DSH 0.2.2-rc.3] caused reminder + runtime- and time-context only → real turn
+- HB-CAU-DT row 5 [DSH 0.2.2-rc.3] caused reminder + a meow-memory dream message (the incident turn) → real turn
+- HB-CAU-DT row 6 [DSH 0.2.2-rc.3] R4: caused reminder + the heartbeat notice + the user's message → real turn
+- HB-CAU-DT row 7 [DSH 0.2.2-rc.3] R4: caused reminder + the heartbeat notice + a fishball-event batch → real turn
+- HB-CAU-DT row 9 [DSH 0.2.2-rc.3] a reminder injected after an intervening event + the heartbeat notice → real turn
+- HB-CAU-DT row 10 [DSH 0.2.2-rc.3] a reminder spliced into next-turn after an idle compaction + the heartbeat notice → real turn
+- HB-CAU-DT row 11 [DSH 0.2.2-rc.3] a reminder injected after /compact (sourceCommandId) + the heartbeat notice → real turn
+- HB-CAU-DT row 12 [DSH 0.2.2-rc.3] a reminder injected with no compaction + the heartbeat notice → real turn
+- HB-CAU-DT row 13 [DSH 0.2.2-rc.3] control: a meow-memory dream message alone, nothing pending → real turn
+- HB-CAU-DT row 14 [DSH 0.2.2-rc.3] control: the heartbeat notice alone after an idle compaction with nothing injected → heartbeat turn
+- HB-CAU-BVA row 2 [DSH 0.2.2-rc.3] a caused splice, then an intervening event, then another splice: the second is work → real turn
+- HB-CAU-ST row 6 [DSH 0.2.2-rc.3] restart before the admitting turn, reminder after an intervening event: still work → real turn
+- LS-EP-01 row 4 [DSH 0.2.2-rc.3] config undefined → an empty frozen object
+- LS-EP-01 row 5 [DSH 0.2.2-rc.3] config null → an empty frozen object
+- LS-UC-01 row 3 [DSH 0.2.2-rc.3] a first run that throws: runWithSettings rejects with that very error
+- LS-ST-01 row 4 [DSH 0.2.2-rc.3] unsetting a volatile field re-runs with it undefined
+- LS-BVA-01 row 1 [DSH 0.2.2-rc.3] count 0 (min 1, max 10): refused by the Loader: no re-run, old values stay
+- LS-BVA-01 row 2 [DSH 0.2.2-rc.3] count 1 (min 1, max 10): re-run with it
+- LS-BVA-01 row 3 [DSH 0.2.2-rc.3] count 10 (min 1, max 10): re-run with it
+- LS-BVA-01 row 4 [DSH 0.2.2-rc.3] count 11 (min 1, max 10): refused by the Loader: no re-run, old values stay
+- LS-BVA-01 row 5 [DSH 0.2.2-rc.3] a non-integer count (natural) is refused: no re-run
+- LS-DT-01 row 1 [DSH 0.2.2-rc.3] a re-run whose body throws: the row is restarted (apply runs again) and comes up with the new value
+
+New/reworded TAP names (11):
+- HB-EP-03 invalid-args [DSH 0.2.2-rc.3] malformed and non-object arguments cannot change focus or the armed timer
+- HB-EP-03 focus-lifecycle [DSH 0.2.2-rc.3] the notice names the tool with no focus, carries trimmed focus, and drops it when cleared
+- HB-BVA-03 row 3 [DSH 0.2.2-rc.3] focus of 2000 astral code points after trimming: accepted
+- HB-LC-SC-01 entry [DSH 0.2.2-rc.3] the row exports both ordered, volatile timer fields with their bounds and no defaults
+- HB-CMP-DT row 13 [DSH 0.2.2-rc.3] host-plane engine only, no preset registry
+- HB-CMP-DT row 14 [DSH 0.2.2-rc.3] both: the preset engine is the one used
+- HB-CMP-DT row 15 [DSH 0.2.2-rc.3] no compaction service: warn without stopping heartbeats
+- HB-CMP-DT row 17 [DSH 0.2.2-rc.3] no token meter: warn without stopping heartbeats
+- HB-CMP-DT row 18 [DSH 0.2.2-rc.3] token meter throws: warn without stopping heartbeats
+- HB-CMP-DT row 21 [DSH 0.2.2-rc.3] compactNow returns null: no retry within the cooling, heartbeats unaffected
+- LS-EP-01 nullish [DSH 0.2.2-rc.3] an absent config produces an empty frozen snapshot
