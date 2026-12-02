@@ -508,6 +508,7 @@ caseTest('ASK-PILE-EP-02', 'only own questions are actionable', 'foreign and unt
   for (const word of [ASK.removed.allowOnce, ASK.removed.reject]) assert.equal(visibleButton(tree, word), undefined, word)
   assert.deepEqual(byAttr(tree, ASK.choice), [])
   assert.deepEqual(byAttr(tree, ASK.source), [])
+  assert.ok(!tree.map(visibleText).join('').includes(ASK.removed.permission), 'no visible Permission label')
   await opened(page, FORM.free)
   assert.equal(findAll(rowFor(page, FORM.free).children, (node) => node.tag === 'textarea').length, 1)
   assert.deepEqual(page.answers(), [])

@@ -2394,3 +2394,7 @@ Baseline TAP case numbers/titles below. Renames/folds appear with their replacem
 ### Connector amenities review correction
 
 The retained `PG-LS-UC-02` trajectory now asserts three independent mutations: edit only with membership unchanged, remove only with the prior edit retained, then final removal writing an empty list. Each save verifies exactly one write of the entire expected list. The isolated rc.3 rerun passed all 51 cases in 1.48 s.
+
+### Fishball UI review correction
+
+Retained `ASK-PILE-EP-02` explicitly forbids a visible Permission label; retained `TGT-VIEW-EP-04` checks exact unknown-reason text with no code as well as the coded variants. Three isolated reruns passed (431 executable, 129 browser skips).

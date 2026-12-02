@@ -143,9 +143,14 @@ export function registerTargetsCases() {
   })
   t('TGT-VIEW-EP-04', 'unknown reason and code', 'an unknown reason is shown verbatim and a supplied code accompanies either known or unknown copy', async () => {
     const { targetsView } = await viewModule()
-    const kinds = [SEAM_STATUS.link.unreachable, FIXTURE.unknownLine]
-    const snapshot = snapshotOf(kinds.map((kind, i) => targetView(i, { line: { kind, code: FIXTURE.code } })))
-    const [known, unknown] = targetsView(snapshot, EN, zone).targets.map((v) => lineOf(v, 'why')[0]?.text)
+    const reasons = [
+      { kind: SEAM_STATUS.link.unreachable, code: FIXTURE.code },
+      { kind: FIXTURE.unknownLine, code: FIXTURE.code },
+      { kind: FIXTURE.unknownLine, code: null },
+    ]
+    const snapshot = snapshotOf(reasons.map((line, i) => targetView(i, { line })))
+    const [known, unknown, uncoded] = targetsView(snapshot, EN, zone).targets.map((v) => lineOf(v, 'why')[0]?.text)
+    assert.equal(uncoded, FIXTURE.unknownLine, 'an uncoded unknown reason is shown verbatim')
     assert.ok(known.includes(FIXTURE.code))
     assert.ok(unknown.includes(FIXTURE.unknownLine) && unknown.includes(FIXTURE.code))
   })
