@@ -13,6 +13,7 @@
  * Texts are model-facing or background-log English, like session-tools.js `TEXT`; the façade adds
  * no UI wording, so it proposes no zh text. PROPOSED marks wording the user reviews at the W3 merge.
  */
+import { NOTIFY_TOOL } from 'fishball-shared/notify-transport'
 import { SEAM_TARGETS } from 'fishball-shared/ui-seam'
 import { LINK, MCP } from '../../contracts/constants.js'
 
@@ -39,7 +40,7 @@ const EMBED_UI_NAMESPACE = NAMESPACE.aliases['dsh-connector-ui']
  * `UI_TOOL`): the attention tool X8 calls (§13.6) and the notify tool the persona tells Fishball
  * to use when it is offered (DESIGN §32). Embed-UI registers them under its namespace.
  */
-const EMBED_UI_TOOL = Object.freeze({ attention: 'attention.signal', notify: 'notify' })
+const EMBED_UI_TOOL = Object.freeze({ attention: 'attention.signal' })
 
 export const FACADE = Object.freeze({
   /** The link's public members the façade uses (O4: nothing else of `src/link/`). */
@@ -48,8 +49,8 @@ export const FACADE = Object.freeze({
    * Core tools of the link itself, never offered to the model (PROPOSED, Fishball's answer
    * pending). `inbox_poll` / `inbox_ack` belong to the link and core's acceptance ledger: a model
    * ack would remove an event the ledger never accepted (R-INT-08). `pair` / `set_name` belong to
-   * the pairing module (F-PAIR). Every other core tool and every contributed tool is offered
-   * unfiltered (R-EXT-14, Q17).
+   * the pairing module (F-PAIR). The model offer separately excludes light-only attention; these
+   * names are withheld from both the model and the operation-scoped bridge.
    */
   withheld: Object.freeze([TOOL.inboxPoll, TOOL.inboxAck, TOOL.pair, TOOL.setName]),
   /**
@@ -66,7 +67,7 @@ export const FACADE = Object.freeze({
   /** embed-UI's contributed attention tool (design §13.6), as the link lists it. */
   attentionTool: EMBED_UI_NAMESPACE + NAMESPACE.separator + EMBED_UI_TOOL.attention,
   /** embed-UI's contributed notify tool (DESIGN §32), as the link lists it; the façade offers it as any contributed tool. */
-  notifyTool: EMBED_UI_NAMESPACE + NAMESPACE.separator + EMBED_UI_TOOL.notify,
+  notifyTool: NOTIFY_TOOL,
   /** X8's one input key (§3.1: exactly `{important: boolean}`). */
   attentionKeys: Object.freeze(['important']),
 

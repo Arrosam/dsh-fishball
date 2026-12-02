@@ -43,7 +43,7 @@ import { freezeMessage } from '@deepseek-ai/dsh-llm'
 import { defineTool } from '@deepseek-ai/dsh-tools'
 import { createHandover } from '../events/handover.js'
 import { renderJson } from '../tool-output.js'
-import { REMINDER_SOURCE, TOOL } from './reminder-tools.js'
+import { REMINDER_OCCURRENCE, TOOL } from './reminder-tools.js'
 import {
   advance,
   decodeRecord,
@@ -135,7 +135,6 @@ const TIMER = Object.freeze({ maxDelayMs: 2_147_483_647, retryMs: 5_000 })
 
 /** The model-facing frame the schedule service uses; the chat shows `schedule` as "Reminder". */
 const DELIVERY = Object.freeze({
-  source: REMINDER_SOURCE,
   mode: 'host',
   heading: '[SCHEDULE REMINDER]',
   origin: 'This is a scheduled message from the user',
@@ -144,7 +143,6 @@ const DELIVERY = Object.freeze({
   promptField: 'reminder_prompt_json',
   /** The delivered message: a user-role message with core's own id, stored with its occurrence. */
   role: 'user',
-  messageIdPrefix: 'fbr_',
   blockType: 'text',
 })
 
@@ -566,7 +564,7 @@ export function createReminders(ctx, options = {}) {
   async function markPending(task, now) {
     const occurrence = advance(task.record, now)
     const pending = Object.freeze({
-      messageId: DELIVERY.messageIdPrefix + randomUUID(),
+      messageId: REMINDER_OCCURRENCE.messageIdPrefix + randomUUID(),
       occurrenceAt: occurrence.occurrenceAt,
       ...(occurrence.nextScheduledAt === undefined ? {} : { nextScheduledAt: occurrence.nextScheduledAt }),
     })
@@ -583,7 +581,7 @@ export function createReminders(ctx, options = {}) {
       id: task.pending.messageId,
       role: DELIVERY.role,
       content: [{ type: DELIVERY.blockType, text: renderFraming(task.record, task.pending.occurrenceAt) }],
-      source: { kind: DELIVERY.source },
+      source: REMINDER_OCCURRENCE.source(task.pending.messageId),
     })
   }
 

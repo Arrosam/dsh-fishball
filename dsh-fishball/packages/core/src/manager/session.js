@@ -22,6 +22,7 @@ import { setApprovalPolicy } from '@deepseek-ai/dsh-user-approval'
 import { setSandboxMode } from '@deepseek-ai/dsh-sandbox-policy'
 import { QUESTION_CARD } from '../asks/constants.js'
 import { applyPersona } from './persona.js'
+import { installDirectReplies } from './direct-reply.js'
 import { installManagerPtc, MANAGER_PTC } from './ptc.js'
 import { installManagerMailGuard } from './mail-guard.js'
 import { emitIsolated, subscribe } from '../link/listeners.js'
@@ -81,6 +82,7 @@ const MANAGER_SESSION = Object.freeze({
     storedElsewhere: 'Fishball session %s is stored under another folder (moved home); it stays outside the current folder\'s workspace',
     workspaceFailed: 'Fishball session %s could not join its workspace (%s: %s)',
     modelFailed: 'Fishball session %s could not apply its model (%s: %s)',
+    restartRequired: 'Fishball session %s needs a quiescent restart before changing its presentation',
   }),
   message: Object.freeze({
     prefix: 'fishball manager session: ',
@@ -159,21 +161,24 @@ function failureDetail(error) {
 // The replacement row rebinds its contributions, but must not register a second executor.
 const agentPresentations = new WeakMap()
 
-function composePresentation(agentCtx, live, ptc) {
+function composePresentation(agentCtx, live, ptc, logger, options) {
   let presentation = agentPresentations.get(live)
   if (presentation === undefined) {
-    presentation = (async () => {
+    presentation = { ready: (async () => {
+      const direct = await installDirectReplies(agentCtx, live, logger, options)
       // The preset stays unchanged for other sessions. Both executors read this inherited-tool mask.
       const tools = agentCtx.get(MANAGER_PTC.tools)
       const nativeAsk = QUESTION_CARD.nativeTool
       if (tools?.get?.(nativeAsk, live) !== undefined) tools.restrict({ deny: [nativeAsk] })
       const programmatic = await installManagerPtc(agentCtx, ptc())
-      applyPersona(agentCtx.systemPrompt, programmatic)
+      applyPersona(agentCtx.systemPrompt, programmatic, direct.welcome)
       installManagerMailGuard(agentCtx, live)
-    })()
+      return direct.cutover
+    })() }
     agentPresentations.set(live, presentation)
+    void presentation.ready.then((cutover) => { presentation.cutover = cutover }, () => {})
   }
-  return presentation
+  return presentation.ready
 }
 
 /**
@@ -240,7 +245,7 @@ export function createManagerSession(ctx, options) {
    * against X1 refuse during a turn queued while the attach is failing.
    */
   function managerId() {
-    return agent !== undefined && attached === agent ? agent.id : undefined
+    return agent !== undefined && attached === agent && liveAgent() === agent ? agent.id : undefined
   }
 
   /** Every assignment of `agent` or `attached` ends here: listeners hear a changed managerId() once. */
@@ -387,10 +392,10 @@ export function createManagerSession(ctx, options) {
    * another owner, such as DSH's controller, has already composed.
    */
   const compositions = new WeakMap()
-  function composeOwn(agentCtx, live) {
+  function composeOwn(agentCtx, live, options) {
     let composition = compositions.get(live)
     if (composition === undefined) {
-      composition = composePresentation(agentCtx, live, ptc).then(() => setup(agentCtx, live))
+      composition = composePresentation(agentCtx, live, ptc, logger, options).then(() => setup(agentCtx, live))
       compositions.set(live, composition)
     }
     return composition
@@ -596,8 +601,16 @@ export function createManagerSession(ctx, options) {
     const existing = sessionId === undefined ? undefined : agents.get(sessionId)
     const live = existing ?? await (sessionId === undefined ? createSession(agents, chosen) : resumeSession(agents, sessionId, chosen))
     if (closed) unavailable()
-    // A competing DSH resume can also win after the registry lookup above. Its presentation
-    // is installed by the creation hook, but core still owns the contribution setup.
+    // A live Agent missed by this generation's creation hook may carry old presentation. Only
+    // adopt an idle restore with an already-durable cutoff and no turns since that live restore.
+    if (!agentPresentations.has(live)) {
+      try {
+        await live.runMaintenance(() => composeOwn(live.ctx, live, { existingOnly: true }))
+      } catch {
+        logger?.warn(MANAGER_SESSION.log.restartRequired, live.id)
+        sessionFailed()
+      }
+    }
     await composeOwn(live.ctx, live)
     if (closed) unavailable()
     // A read of the setting made while the Session opened (`applyModel`) is newer: the latest is
@@ -707,13 +720,16 @@ export function createManagerSession(ctx, options) {
     if (started) return
     await readRecord()
     if (closed || started) return
-    // An external resume can drive a turn before core adopts the manager. Select its presentation
-    // before DSH releases queued work, but leave contribution setup and recovery to activation:
-    // setting up the manager service here would put it in an unpublished state with no owner to finish it.
+    // DSH releases queued work after this hook, so mount every Fishball contribution here, not
+    // just the persona. Recovery can wake the agent and must stay outside factory maintenance.
     stopWatchingAgents = ctx.on?.(MANAGER_SESSION.agentCreated, async ({ agent: live }) => {
       if (closed || live.id !== sessionId) return
+      // Reconcile restored mail before DSH can admit queued work, including native opens.
       await prepareMailWake?.(live)
-      await composePresentation(live.ctx, live, ptc)
+      if (compositions.has(live)) return
+      await composeOwn(live.ctx, live)
+      void live.whenIdle().then(() => { if (!closed && ctx.get(services.agents)?.get(live.id) === live) return prepare() })
+        .catch((error) => logger?.warn(MANAGER_SESSION.log.resumeFailed, live.id, String(error?.code ?? error?.name ?? error)))
     })
     started = true
   }
@@ -732,6 +748,7 @@ export function createManagerSession(ctx, options) {
     activateAttached,
     sessionId: managerId,
     recordedId: () => sessionId,
+    directReply: () => managerId() === undefined ? undefined : agentPresentations.get(agent)?.cutover,
     ownsSession: (id) => !closed && id !== undefined && id === sessionId,
     /** Calls `fn(sessionId)` after each change of sessionId(). Returns its disposer. A throwing listener affects no other. */
     onChange: (fn) => subscribe(listeners, fn),

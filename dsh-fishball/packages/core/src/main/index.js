@@ -15,7 +15,7 @@
  *    façade and poll pipeline per target epoch (PLAN-MULTI D01), the web callback (Q-A3 B) shared
  *    by state; and status (F-STATUS) over it;
  * 5. the manager-scope contributions: every target's façade tools (namespaced, PLAN-MULTI §4.4), the
- *    reminder tools, `message_user`, the question tools, the private Skills and the turn-end reminder
+ *    reminder tools, the question tools, the private Skills and the turn-end reminder
  *    of undecided managed-session requests (manager/pending-requests.js), registered through X2 so
  *    they reach only the manager;
  * 6. the routes (the target routes, the web callback, the question cards); the session route is its own row.
@@ -42,7 +42,6 @@ import { createEvents, openLedger } from '../events/index.js'
 import { acceptId, openRecords } from '../identity/index.js'
 import { createWebCallback } from '../link/web-callback.js'
 import { hasManagerMailGuard } from '../manager/mail-guard.js'
-import { registerMessageTools } from '../manager/message-user.js'
 import { createReminders } from '../manager/reminders.js'
 import { createManagerService } from '../manager/service.js'
 import { createManagerSession } from '../manager/session.js'
@@ -108,7 +107,6 @@ export async function apply(ctx, config) {
   })
   service.bind(session)
   await service.start()
-  await session.start()
   ctx.effect(() => () => { service.close(); session.close() })
 
   // 3–4. interception and the question cards (once), over the target collection's ports (bound below).
@@ -144,7 +142,13 @@ export async function apply(ctx, config) {
   })
   // New question rows get one Fishball notice (asks/notices.js). `targets` is bound below; a notice
   // before then has no target to go to.
-  const notices = createAskNotices({ feed: questions, targets: { list: () => targets?.service.list(), callTool: ports.callTool }, logger })
+  const notices = createAskNotices({
+    feed: questions, logger,
+    targets: {
+      list: () => targets?.service.list(),
+      callTool: (source, operation, args) => targets.targetBound.bridge(MAIN.setupId.questions, [operation], source).call(operation, args),
+    },
+  })
   ctx.effect(() => () => notices.close())
   const events = createEvents({
     table: ledger,
@@ -179,8 +183,6 @@ export async function apply(ctx, config) {
   // effect of that fiber.
   ctx.effect(() => service.manager.registerSetup(MAIN.setupId.bridge, (agentCtx) => { agentCtx.effect(() => targets.mount(agentCtx.tools)) }))
   ctx.effect(() => service.manager.registerSetup(MAIN.setupId.reminders, (agentCtx) => { reminders.registerTools(agentCtx.tools) }))
-  // message_user: the manager's one way to speak to the user on the Fishball page (manager/message-user.js).
-  ctx.effect(() => service.manager.registerSetup(MAIN.setupId.message, (agentCtx) => { registerMessageTools(agentCtx.tools) }))
   ctx.effect(() => service.manager.registerSetup(MAIN.setupId.questions, (agentCtx, live) => {
     agentCtx.tools.register(questions.toolFor(live.id))
     agentCtx.tools.register(questions.withdrawToolFor(live.id))
@@ -190,6 +192,9 @@ export async function apply(ctx, config) {
   ctx.effect(() => service.manager.registerSetup(MAIN.setupId.pendingRequests, (agentCtx, live) => {
     watchPendingRequests({ agentCtx, agent: live, targets: { list: () => targets?.service.list(), callTool: ports.callTool }, notify: service.manager.notify, logger })
   }))
+
+  // The native resume hook may compose a manager immediately, so install its contributions first.
+  await session.start()
 
   // 6. routes. Without DSH's web listener there is no web callback; Connect then uses the loopback one.
   const webServer = ctx.get(MAIN.webServer)

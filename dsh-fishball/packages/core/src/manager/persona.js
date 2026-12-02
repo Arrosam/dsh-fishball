@@ -9,7 +9,7 @@
  * the same setup runs on create and resume, so a resumed session receives the current text.
  */
 import { PERSONA_PREFIX_SECTION, PERSONA_SUFFIX_SECTION } from '@deepseek-ai/dsh-system-prompt'
-import { HIDDEN_PROMPT_ENTRIES, PERSONA_ROW, PTC_GUIDE } from '../persona.js'
+import { FIRST_OWNER_CONTEXT, HIDDEN_PROMPT_ENTRIES, PERSONA_ROW, PTC_GUIDE } from '../persona.js'
 
 /** The text a hidden entry is shadowed with: empty, so it contributes nothing. */
 const HIDDEN_TEXT = ''
@@ -19,6 +19,7 @@ const SECTION_ORDER = Object.freeze({
   prefix: 'DEPLOYMENT_PERSONA_PREFIX',
   suffix: 'DEPLOYMENT_PERSONA_SUFFIX',
 })
+const WELCOME = Object.freeze({ name: 'fishball:first-owner', order: 'WEB_SURFACE' })
 
 /**
  * Register Fishball's persona prefix and suffix in one prompt scope, and shadow the global prompt
@@ -27,8 +28,9 @@ const SECTION_ORDER = Object.freeze({
  * (dsh-system-prompt, both SDKs).
  * @param systemPrompt - the agent-scoped systemPrompt service.
  * @param programmatic - whether Fishball mounted DSH's PTC executor.
+ * @param welcome - whether the current step is part of the first owner conversation.
  */
-export function applyPersona(systemPrompt, programmatic) {
+export function applyPersona(systemPrompt, programmatic, welcome) {
   const { prefix, suffix, includeRuntimeContext } = PERSONA_ROW.config
   systemPrompt.section({
     name: PERSONA_PREFIX_SECTION,
@@ -39,6 +41,11 @@ export function applyPersona(systemPrompt, programmatic) {
     name: PERSONA_SUFFIX_SECTION,
     order: systemPrompt.getSectionOrder(SECTION_ORDER.suffix),
     text: suffix,
+  })
+  systemPrompt.context({
+    name: WELCOME.name,
+    order: systemPrompt.getContextOrder(WELCOME.order),
+    text: () => welcome() ? FIRST_OWNER_CONTEXT : HIDDEN_TEXT,
   })
   if (!includeRuntimeContext) systemPrompt.suppressRuntimeContext()
   for (const entry of HIDDEN_PROMPT_ENTRIES) {

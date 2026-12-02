@@ -476,7 +476,8 @@ export function createManagerService(ctx, { hasMailGuard = () => false, isOwnerM
     registrations.clear()
     current = undefined
   }
-  const manager = Object.freeze({ sessionId: () => session?.sessionId(), ensureSession, registerSetup, notify, userTexts,
+  const manager = Object.freeze({
+    sessionId: () => session?.sessionId(), directReply: () => session?.directReply?.(), ensureSession, registerSetup, notify, userTexts,
     registerMailWakePolicy: mail.register, refreshMailWakePolicy: mail.refresh, mailWakeStatus, resumeMailWakeAfterOwnerStop: mail.resumeAfterStop,
   })
   return {

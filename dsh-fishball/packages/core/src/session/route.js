@@ -41,30 +41,18 @@ function manager(ctx, member) {
   return instance.manager
 }
 
-/**
- * Read-only lookup; never creates a manager. undefined X1 means null.
- * @returns {{sessionId: string|null}}
- */
-function read(ctx) {
-  const sessionId = manager(ctx, SESSION_ROUTE.readMember).sessionId()
-  if (sessionId !== undefined && !isSessionId(sessionId)) throw new Error()
-  return { sessionId: sessionId ?? null }
+/** The boundary is additive, private to the native authenticated Fishball page route. */
+async function sessionView(ctx, ensure) {
+  const owner = manager(ctx, ensure ? SESSION_ROUTE.ensureMember : SESSION_ROUTE.readMember)
+  const sessionId = ensure ? await owner.ensureSession() : owner.sessionId()
+  if ((ensure || sessionId !== undefined) && !isSessionId(sessionId)) throw new Error()
+  const directReply = sessionId === undefined ? undefined : owner.directReply?.()
+  return { sessionId: sessionId ?? null, directReply: directReply && directReply.sessionId === sessionId ? directReply : null }
 }
 
 /**
- * Create-or-resume through X0-C's single activation (user decision 7.A, 2026-11-09).
- * No turn or model call; idempotent because ensureSession joins the one activation owner.
- * @returns {Promise<{sessionId: string}>}
- */
-async function ensure(ctx) {
-  const sessionId = await manager(ctx, SESSION_ROUTE.ensureMember).ensureSession()
-  if (!isSessionId(sessionId)) throw new Error()
-  return { sessionId }
-}
-
-/**
- * GET /api/fishball/session -> 200 {sessionId: string|null}; read-only, undefined X1 means null.
- * POST /api/fishball/session -> 200 {sessionId: string}; ensures (creates or resumes) THE manager
+ * GET /api/fishball/session -> 200 {sessionId: string|null, directReply: Cutover|null}, read-only.
+ * POST /api/fishball/session -> 200 {sessionId: string, directReply: Cutover|null}; ensures THE manager
  *   session via manager.ensureSession(), without starting a turn. Idempotent; the request body
  *   is ignored. Concurrent callers (page, notices, handover) share X0-C's one activation.
  * Either method: missing/incompatible/throwing/invalid X1 or ensureSession -> 503
@@ -88,7 +76,7 @@ export function registerSessionRoute(ctx) {
     requestBody: SESSION_ROUTE.requestBody,
     async fetch(request) {
       try {
-        return json(SESSION_ROUTE.ok, request.method === SESSION_ROUTE.ensure ? await ensure(ctx) : read(ctx))
+        return json(SESSION_ROUTE.ok, await sessionView(ctx, request.method === SESSION_ROUTE.ensure))
       } catch {
         // Never serialize SDK exceptions, service objects or private native admission values.
         return json(SESSION_ROUTE.unavailable, { code: SESSION_ROUTE.unavailableCode })

@@ -11,8 +11,15 @@ export const TOOL = Object.freeze({
   delete: 'schedule_delete',
 })
 
-/**
- * The source kind of a delivered reminder message (reminders.js DELIVERY.source; the chat shows
- * `schedule` as "Reminder"). Here, with no import, so manager/pending-requests.js reads it too.
- */
+/** Preserve DSH's native Reminder presentation; bare schedule also covers change context. */
 export const REMINDER_SOURCE = 'schedule'
+const OCCURRENCE = Object.freeze({ field: 'fishballOccurrence', messageIdPrefix: 'fbr_' })
+
+/** Only our scheduler stamps the occurrence's existing message identity at delivery. */
+export const REMINDER_OCCURRENCE = Object.freeze({
+  messageIdPrefix: OCCURRENCE.messageIdPrefix,
+  source: (messageId) => ({ kind: REMINDER_SOURCE, [OCCURRENCE.field]: messageId }),
+  matches: (message) => message?.source?.kind === REMINDER_SOURCE
+    && typeof message.id === 'string' && message.id.startsWith(OCCURRENCE.messageIdPrefix)
+    && message.source[OCCURRENCE.field] === message.id,
+})

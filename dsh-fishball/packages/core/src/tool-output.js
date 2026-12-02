@@ -1,8 +1,7 @@
 /**
  * How core's own model tools render a JSON result for the model: one text block with the value as
  * indented JSON. Shared by the question tools (asks/questions.js), the reminder tools (manager/
- * reminders.js), the private Skills tools (manager/skills.js) and message_user (manager/
- * message-user.js), which all return a JSON value. No import, so any of them loads it.
+ * reminders.js) and the private Skills tools (manager/skills.js), which all return a JSON value.
  */
 const JSON_TEXT = Object.freeze({ blockType: 'text', indent: 2 })
 
