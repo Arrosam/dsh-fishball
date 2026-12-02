@@ -3,9 +3,11 @@ import { existsSync } from 'node:fs'
 import { readFile } from 'node:fs/promises'
 import { createRequire } from 'node:module'
 import { join } from 'node:path'
+import { setImmediate as settle } from 'node:timers/promises'
 import { caseTest } from 'fishball-test-helpers/cases'
 import { runInNewContext } from 'node:vm'
 import { dshPackageDir } from 'fishball-test-helpers/dsh'
+import { createReactShim, findAll, textOf } from 'fishball-test-helpers/react-shim'
 import { PAGE_CLIENT } from './support/page-files.mjs'
 
 const id = 'MSG-PTC'
@@ -26,8 +28,8 @@ const UI = Object.freeze({
   nestedText: 'PTC **message**',
   blank: '  \t  ',
   origin: 'https://fishball.test/',
-  noSession: 503,
-  bubbleAttr: 'data-fishball-message',
+  session: 'legacy-manager', sessionRoute: '/api/fishball/session', legacyEndSeq: 12,
+  bubbleAttr: 'data-fishball-message', markdownAttr: 'data-fixture-markdown',
 })
 
 const HOST = Object.freeze({
@@ -49,16 +51,18 @@ const subscribe = () => noop
 
 /** Mount the classic page module on inert browser ports, capturing only its conversation plug-in. */
 async function openPage(t) {
-  let plugin, definition, Bubble
+  let plugin, definition, bubbleSlot
+  const directReply = { version: 1, sessionId: UI.session, afterSeq: UI.legacyEndSeq, lastLegacyTurn: HOST.turn }
   const element = { setAttribute: noop, removeAttribute: noop, toggleAttribute: noop }
   const document = {
     documentElement: element, baseURI: UI.origin, body: {}, adoptedStyleSheets: [],
     addEventListener: noop, removeEventListener: noop, querySelector: () => null, querySelectorAll: () => [],
   }
-  const react = { createElement: (type, props, ...children) => ({ type, props, children }), useMemo: (build) => build() }
-  const MarkdownText = () => {}
+  const shim = createReactShim()
+  const { React } = shim
+  const MarkdownText = ({ text }) => React.createElement('span', { [UI.markdownAttr]: true }, text)
   const primitives = { MarkdownText, FISH_LOGO_PATH: '', FISH_LOGO_VIEWBOX: { width: 1, height: 1 } }
-  const modules = { react, '@deepseek-ai/dsh-client-ui-primitives': primitives }
+  const modules = { react: React, '@deepseek-ai/dsh-client-ui-primitives': primitives }
   const window = {
     location: new URL(UI.origin),
     __ModuleLoader__: { load: ({ factory }) => { plugin = factory((name) => modules[name]) } },
@@ -68,46 +72,58 @@ async function openPage(t) {
   class MutationObserver { observe() {} disconnect() {} }
   runInNewContext(await readFile(UI.source, UI.encoding), {
     window, document, URL, AbortController, CSSStyleSheet, MutationObserver,
-    CSS: { supports: () => false }, fetch: async () => ({ ok: false, status: UI.noSession }),
+    CSS: { supports: () => false },
+    fetch: async (input) => new URL(input?.url ?? input, UI.origin).pathname === UI.sessionRoute
+      ? Response.json({ sessionId: UI.session, directReply }) : new Response(null, { status: 404 }),
   })
   plugin.apply({
     effect: (mount) => t.after(mount()),
     slots: {
       inject: (_slot, register) => register(),
-      register: ({ name }, view) => { if (name === UI.bubbleSlot) Bubble = view; return noop },
+      register: ({ name, inject }, view) => {
+        if (name === UI.bubbleSlot) bubbleSlot = { inject, view }
+        return noop
+      },
     },
     // `userText`: DSH's UserText registry, required since 2142aa06 (card answer envelope rule).
-    uiConversation: { events: { register: (entry) => { if (entry.kind === UI.kind) definition = entry; return noop } }, userText: { register: () => noop } },
-    uiSession: { adapter: { current: { subscribe } } },
-    sessions: { list: { subscribe } },
-    shortcuts: { catalog: { subscribe } },
+    uiConversation: { events: { register: (entry) => { if (entry.kind === UI.kind && typeof entry.match?.[UI.direct] === 'function') definition = entry; return noop } }, userText: { register: () => noop } },
+    uiSession: { adapter: { current: { subscribe, getSnapshot: () => ({ key: UI.session }) } } },
+    sessions: { list: { subscribe, getSnapshot: () => ({ byId: { [UI.session]: {} } }) } },
+    shortcuts: { catalog: { subscribe, getSnapshot: () => [] }, config: { getSnapshot: () => ({ status: 'ready' }) } },
+    layout: { selectPanel: noop },
     locale: { bind: () => (key) => key, subscribe },
   })
-  assert.ok(definition && Bubble, 'Fishball page must register the message projection and renderer')
-  return { definition, Bubble, MarkdownText }
+  await settle()
+  assert.ok(definition && bubbleSlot, 'Fishball page must register the legacy message projection and renderer')
+  return {
+    definition,
+    renderBubble(node) {
+      const { inject, view } = bubbleSlot
+      shim.mount(node.key, () => React.createElement(view, { ...inject?.(UI.session), node, t: (key) => key }))
+      try {
+        const [bubble] = findAll(shim.tree(), ({ props }) => Object.hasOwn(props, UI.bubbleAttr))
+        assert.ok(bubble, 'the chat slot must render a Fishball message bubble')
+        const [markdown] = findAll([bubble], ({ props }) => Object.hasOwn(props, UI.markdownAttr))
+        assert.ok(markdown, 'the reply must delegate to the Markdown renderer')
+        return textOf(markdown)
+      } finally { shim.unmountRoot(node.key) }
+    },
+  }
 }
 
 /** This fixture drives the host's start-match contract, not the page's private event parser. */
 function bubbleOf(page, event) {
-  const { definition, Bubble, MarkdownText } = page
+  const { definition } = page
   const match = definition.match[event.type]?.(event)
   if (match?.role !== 'start') return null
-  const start = { event, location: {} }
+  const start = { event, role: match.role, location: { kind: 'step', turn: { turn: HOST.turn }, step: { step: HOST.step } } }
   const state = definition.start({}, { ...match, ...start })
-  const node = definition.buildViewNode({ state, start, current: new Map(), id: match.id })
-  if (node === null) return null
-  return { id: node.id, text: renderBubble({ Bubble, MarkdownText }, node) }
+  const node = definition.buildViewNode({ key: match.id, state, start, matches: [start], current: new Map(), id: match.id })
+  if (!node || node.visibility === 'hidden') return null
+  return { id: node.id, text: page.renderBubble(node) }
 }
 
-function renderBubble({ Bubble, MarkdownText }, node) {
-  const bubble = Bubble({ node, t: (key) => key })
-  assert.ok(Object.hasOwn(bubble.props, UI.bubbleAttr), 'the chat slot must render a Fishball message bubble')
-  const [markdown] = bubble.children
-  assert.equal(markdown.type, MarkdownText)
-  return markdown.props.text
-}
-
-function event(type, data) { return { type, seq: 1, data: { name: UI.tool, ...data } } }
+function event(type, data) { return { type, seq: 1, data: { turn: HOST.turn, step: HOST.step, name: UI.tool, ...data } } }
 
 function direct(id, message) {
   return event(UI.direct, { callId: id, arguments: JSON.stringify({ message }) })
@@ -145,8 +161,8 @@ async function openConversation(t) {
   const events = new sdk.ConversationEventRegistry({ effect: (mount) => mount() })
   t.after(events.register(page.definition))
   const target = page.definition.target
+  const nodes = new Map()
   const nodeSnapshot = () => {
-    const nodes = new Map()
     const collect = (items) => {
       for (const node of items) nodes.set(node.key, node)
       return [...nodes.values()]
@@ -162,14 +178,15 @@ async function openConversation(t) {
   return {
     replay: (entries) => { assembler.replaceWindow(entries, false); assembler.flush() },
     append: (entry) => { assembler.append(entry); assembler.flush() },
-    bubbles: () => Array.from(assembler.snapshot(target)).filter(node => node.visibility !== 'hidden')
-      .map(node => ({ id: node.id, text: renderBubble(page, node) })),
+    bubbles: () => [...nodes.values()].filter(node => node.visibility !== 'hidden')
+      .map(node => ({ id: node.id, text: page.renderBubble(node) })),
   }
 }
 
 function sessionWindow() {
   let seq = 0
   const entry = (type, data, surface = {}) => ({ type: 'event', event: { type, seq: seq++, time: seq, data, ...surface } })
+  const start = () => entry('turn/start', { turn: HOST.turn })
   const call = (name, callId, args, step = HOST.step) => entry(UI.direct, {
     turn: HOST.turn, step, name, callId, arguments: JSON.stringify(args),
   })
@@ -191,13 +208,14 @@ function sessionWindow() {
     })
     return [started, ...dispatches, result(started, '')]
   }
-  return { call, result, program }
+  return { call, result, program, start }
 }
 
 function rejectedThenRetried() {
-  const { call, result, program } = sessionWindow()
+  const { call, result, program, start } = sessionWindow()
+  const first = start()
   const rejected = call(UI.tool, HOST.rejectedId, { message: UI.nestedText })
-  return [rejected, result(rejected, HOST.rejectionText, HOST.rejection), ...program([UI.nestedId], UI.nestedText, HOST.retryStep)]
+  return [first, rejected, result(rejected, HOST.rejectionText, HOST.rejection), ...program([UI.nestedId], UI.nestedText, HOST.retryStep)]
 }
 
 for (const [mode, deliver] of [
@@ -229,7 +247,8 @@ const settledCases = [
 for (const [scenario, transcript, expected] of settledCases) {
   caseTest(id, scenario, 'renders the right number of message bubbles for ' + scenario, sdkTest, async (t) => {
     const page = await openConversation(t)
-    const entries = transcript(sessionWindow())
+    const window = sessionWindow()
+    const entries = [window.start(), ...transcript(window)]
     for (const entry of entries) page.append(entry)
     assert.deepEqual(page.bubbles(), expected, 'live transcript')
     page.replay(entries)

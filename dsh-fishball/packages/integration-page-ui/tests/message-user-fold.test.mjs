@@ -11,6 +11,7 @@ const HOST = {
   origin: 'https://fishball.test/', lang: 'en', page: 'fishball-page', session: 'manager',
   main: 'main.conversation', slot: 'conversation.chat.node', primitives: '@deepseek-ai/dsh-client-ui-primitives',
   turn: 8, nextTurn: 9, toolCall: 'tool/call', send: 'message_user', callSeq: 12, firstStep: 1,
+  legacyEndSeq: 20,
   attr: {
     slot: 'data-slot', kind: 'data-chat-flow-kind', part: 'data-chat-group-part', turn: 'data-chat-turn',
     process: 'data-turn-process', open: 'data-open', expanded: 'aria-expanded', hidden: 'hidden',
@@ -120,9 +121,10 @@ function transcriptDom(browser) {
 
 // DSH owns event replay, group-tree placement, native seats and Markdown. Feed the published
 // event and slot surfaces; this fixture doesn't boot a Host or run real Markdown parsing.
-function openPage(t) {
+async function openPage(t) {
+  const directReply = { version: 1, sessionId: HOST.session, afterSeq: HOST.legacyEndSeq, lastLegacyTurn: HOST.turn }
   const browser = createBrowserSandbox({ lang: HOST.lang, baseURI: HOST.origin,
-    fetch: async () => ({ ok: true, json: async () => ({ sessionId: HOST.session }) }) })
+    fetch: async () => Response.json({ sessionId: HOST.session, directReply }) })
   const { main, element } = transcriptDom(browser)
   const shim = createReactShim({ stale: noop })
   const { React } = shim
@@ -139,8 +141,8 @@ function openPage(t) {
     locale: { bind: () => tKey, subscribe },
     slots: {
       inject: (_slot, register) => register(),
-      register: ({ name, key }, component) => {
-        if (name === HOST.slot) { slots.set(key, component); return () => slots.delete(key) }
+      register: ({ name, key, inject }, component) => {
+        if (name === HOST.slot) { slots.set(key, { component, inject }); return () => slots.delete(key) }
         return noop
       },
     },
@@ -160,6 +162,7 @@ function openPage(t) {
   const registration = browser.registrations.find(({ id }) => id === HOST.page)
   assert.ok(registration, 'Fishball page did not register')
   registration.factory(name => modules[name]).apply(ctx)
+  await settle()
 
   function seat(kind, turn = HOST.turn, attrs = {}, text) {
     return element('div', { [attr.kind]: kind, [attr.turn]: String(turn), ...attrs }, text)
@@ -172,18 +175,18 @@ function openPage(t) {
   }
   function deliver(call, processBody) {
     const location = { kind: 'step', turn: { turn: HOST.turn }, step: { step: HOST.firstStep } }
-    const start = { event: call, location }
     for (const definition of definitions) {
       const matcher = definition.match
       const hit = typeof matcher === 'function' ? matcher(call) : matcher[call.type]?.(call)
-      if (!hit) continue
+      if (hit?.role !== 'start') continue
+      const start = { event: call, role: hit.role, location }
       const state = definition.start({}, { ...start, ...hit })
-      const node = definition.buildViewNode({ ...hit, key: call.data.callId, start, state, current: new Map() })
+      const node = definition.buildViewNode({ ...hit, key: call.data.callId, start, state, matches: [start], current: new Map() })
       if (node === null || node === undefined || node.visibility === 'hidden') continue
-      const Component = slots.get(node.kind)
-      assert.ok(Component, 'Dispatched chat node did not register a renderer')
+      const slot = slots.get(node.kind)
+      assert.ok(slot, 'Dispatched chat node did not register a renderer')
       const row = seat(node.kind, node.location.turn.turn)
-      shim.mount(node.key, () => React.createElement(Component, { node, t: tKey }))
+      shim.mount(node.key, () => React.createElement(slot.component, { ...slot.inject?.(HOST.session), node, t: tKey }))
       const rendered = shim.tree()
       assert.ok(findAll(rendered, node => node.tag === 'p').length, 'Reply did not delegate to Markdown presentation')
       row.append(...rendered.map(fragment))
@@ -196,7 +199,7 @@ function openPage(t) {
 }
 
 const call = (message, seq = HOST.callSeq) => ({ type: HOST.toolCall, seq,
-  data: { name: HOST.send, callId: 'call-' + seq, arguments: JSON.stringify({ message }) } })
+  data: { turn: HOST.turn, step: HOST.firstStep, name: HOST.send, callId: 'call-' + seq, arguments: JSON.stringify({ message }) } })
 const shown = (node) => node !== null && !node.hasAttribute(attr.hidden) && (node.parentElement === null || shown(node.parentElement))
 
 function turn(page, message = COPY.markdown) {
@@ -244,7 +247,7 @@ function assertVisibleReply(page, { work, answer }, phase, { final = true } = {}
 for (const [placement, interleaved] of [['queued', false], ['steered', true]]) {
   for (const phase of ['model', 'tool']) {
     caseTest(id, placement + ' during ' + phase, 'message_user is the only visible reply with a ' + placement + ' follow-up during ' + phase, async (t) => {
-      const page = openPage(t)
+      const page = await openPage(t)
       const fixture = turn(page)
       fixture.start()
       // During tool work the call is already dispatched; during model streaming it arrives later.
@@ -271,7 +274,7 @@ for (const [placement, interleaved] of [['queued', false], ['steered', true]]) {
     })
   }
   caseTest(id, placement + ' replay', 'message_user is the only visible reply when history reloads after a ' + placement + ' follow-up', async (t) => {
-    const page = openPage(t)
+    const page = await openPage(t)
     const fixture = turn(page)
     fixture.start()
     fixture.dispatch()
@@ -284,7 +287,7 @@ for (const [placement, interleaved] of [['queued', false], ['steered', true]]) {
 }
 
 caseTest(id, '', 'explicitly expanding and collapsing the native process reveals and refolds assistant Markdown', async (t) => {
-  const page = openPage(t)
+  const page = await openPage(t)
   const fixture = turn(page)
   fixture.start(); fixture.dispatch(); fixture.finish()
   await settle()
@@ -299,7 +302,7 @@ caseTest(id, '', 'explicitly expanding and collapsing the native process reveals
 })
 
 caseTest(id, '', 'updates reply visibility when the existing native control changes only aria-expanded', async (t) => {
-  const page = openPage(t)
+  const page = await openPage(t)
   const fixture = turn(page)
   fixture.start(); fixture.dispatch(); fixture.steer(); fixture.finish({ interleaved: true })
   await settle()
@@ -317,7 +320,7 @@ caseTest(id, '', 'updates reply visibility when the existing native control chan
 
 for (const [description, message] of [['no message_user call', null], ['only blank message_user', COPY.blank]]) {
   caseTest(id, description, 'keeps the native text fallback after steering with ' + description, async (t) => {
-    const page = openPage(t)
+    const page = await openPage(t)
     const fixture = turn(page, message)
     fixture.start(); fixture.dispatch(); fixture.steer(); fixture.finish({ interleaved: true })
     await settle()
@@ -327,7 +330,7 @@ for (const [description, message] of [['no message_user call', null], ['only bla
 }
 
 caseTest(id, '', 'preserves the native reveal on an ordinary stopped turn', async (t) => {
-  const page = openPage(t)
+  const page = await openPage(t)
   const fixture = turn(page)
   fixture.start(); fixture.dispatch(); fixture.finish({ open: true, disabled: true })
   await settle()
