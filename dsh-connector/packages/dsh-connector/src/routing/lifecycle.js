@@ -29,16 +29,19 @@ export function createWorkLifecycle({ sessions, managed, mailbox, authorityEpoch
       payload: { sessionId, assignment, watermark, ...fields } })
   }
 
+  function continuityLost(stream, generation) {
+    // A single break per failed generation. Old facts already in flight keep their old stamp.
+    if (stream.watermark.generation !== generation || streams.get(stream.sessionId) !== stream) return
+    stream.watermark = nextGeneration()
+    stream.overflowed = true
+    stream.grant = undefined
+    try { void commit(stream, EVENT_TYPE.workLifecycle, { kind: kind.historyLost }).catch(onError) } catch (error) { onError(error) }
+    changed()
+  }
+
   function publish(stream, fields) {
     const generation = stream.watermark.generation
-    const lost = () => {
-      // A single break per failed generation. Old facts already in flight keep their old stamp.
-      if (stream.watermark.generation !== generation || streams.get(stream.sessionId) !== stream) return
-      stream.watermark = nextGeneration()
-      stream.grant = undefined
-      changed()
-      void Promise.resolve().then(() => commit(stream, EVENT_TYPE.workLifecycle, { kind: kind.historyLost })).catch(onError)
-    }
+    const lost = () => continuityLost(stream, generation)
     try {
       void commit(stream, EVENT_TYPE.workLifecycle, fields).then((result) => { if (!result.ok) lost() }, (error) => { onError(error); lost() })
     } catch (error) { onError(error); lost() }
@@ -46,7 +49,7 @@ export function createWorkLifecycle({ sessions, managed, mailbox, authorityEpoch
 
   function observed(sessionId, assignment, fields) {
     const stream = streams.get(sessionId)
-    if (stream?.assignment.id === assignment.id && matches(stream)) publish(stream, fields)
+    if (stream?.assignment.id === assignment.id && !stream.overflowed && matches(stream)) publish(stream, fields)
   }
 
   const newStream = (sessionId, assignment, principalKey) => ({ sessionId, assignment, principalKey, watermark: nextGeneration() })
@@ -98,6 +101,9 @@ export function createWorkLifecycle({ sessions, managed, mailbox, authorityEpoch
           return refusal(REFUSAL.staleAssignment)
         }
         if (!enabled && stream !== undefined) { retire(stream); stream = undefined }
+        // Only a fresh producer snapshot can bridge the loss. While overflowed there is one
+        // pending loss record, not an unbounded series of bypasses of the mailbox capacity.
+        if (stream !== undefined) stream.overflowed = false
         return { ok: true, assignment, watermark: stream?.watermark ?? nextGeneration(), ...sessions.workSnapshot(sessionId) }
       })
     },
@@ -110,6 +116,7 @@ export function createWorkLifecycle({ sessions, managed, mailbox, authorityEpoch
       if (!identity(taskId) || !identity(bindingId) || !Array.isArray(selectors) || selectors.length === 0 ||
           selectors.length > SELECTORS.size || new Set(selectors).size !== selectors.length || !selectors.every((value) => SELECTORS.has(value))) return refusal(REFUSAL.invalidArguments)
       const stream = streams.get(sessionId)
+      if (stream?.overflowed) return unavailable()
       if (stream === undefined || current(sessionId, caller)?.id !== assignmentId || stream.assignment.id !== assignmentId) {
         return refusal(REFUSAL.staleAssignment)
       }
@@ -149,6 +156,7 @@ export function createWorkLifecycle({ sessions, managed, mailbox, authorityEpoch
       if (prior !== undefined) return prior
       if (grant.arms.size >= WORK_LIFECYCLE.cleanupReceipts) return refusal(REFUSAL.queueFull)
       const armId = randomUUID()
+      const generation = stream.watermark.generation
       const request = commit(stream, EVENT_TYPE.workArmRequest, { kind: WORK_LIFECYCLE.armKind,
         armId, grantId, taskId: grant.taskId, bindingId: grant.bindingId, selector: selected, run, actorSessionId })
         .then((result) => result.ok ? { ok: true, armId } : result)
@@ -160,7 +168,10 @@ export function createWorkLifecycle({ sessions, managed, mailbox, authorityEpoch
         return result
       } finally {
         // A registration not stored by the mailbox has no effect. Retry is possible if still live.
-        if (!stored) grant.arms.delete(key)
+        if (!stored) {
+          grant.arms.delete(key)
+          continuityLost(stream, generation)
+        }
       }
     },
     close() { off?.(); offChanges(); streams.clear() },

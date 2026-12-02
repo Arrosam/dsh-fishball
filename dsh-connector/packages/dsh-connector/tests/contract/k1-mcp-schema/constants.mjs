@@ -108,6 +108,7 @@ export const EVENT_TYPES = Object.freeze([
  */
 export const CORE_TOOLS = Object.freeze([
   'sessions_list', 'workspaces_list', 'models_list', 'presets_list', 'session_start', 'session_message', 'session_redirect', 'session_stop', 'session_read', 'session_release',
+  'session_lifecycle', 'session_watch_grant', 'session_watch_revoke', 'session_cleanup',
   'approvals_list', 'approval_answer', 'question_answer', 'prompts_list', 'prompt_answer', 'grants_list', 'grant_revoke',
   'attachment_put', 'attachment_read', 'inbox_poll', 'inbox_ack', 'pair', 'set_name',
 ])

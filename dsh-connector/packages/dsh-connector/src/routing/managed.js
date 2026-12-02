@@ -136,6 +136,7 @@ export function createManagedState({ table, logger, leave, authorityEpochOf }) {
     const manager = managers.get(sessionId)
     if (manager === undefined) return NOT_MANAGED
     if (by !== undefined && by !== manager) return OTHER_MANAGER
+    const scoped = subscriptions.has(sessionId)
     await table.delete(managedKeyOf(sessionId))
     managers.delete(sessionId)
     lifecycleAssignments.delete(sessionId)
@@ -146,7 +147,7 @@ export function createManagedState({ table, logger, leave, authorityEpochOf }) {
     // changes: the session is unmanaged now, so its offers must not stay with the old pair (K1c-2).
     let left
     try {
-      await followUp(then, manager)
+      await followUp(then, manager, { scoped })
     } finally {
       left = await leave(sessionId, manager, reason, leaveOptions)
     }

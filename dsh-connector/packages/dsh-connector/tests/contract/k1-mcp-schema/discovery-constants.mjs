@@ -11,8 +11,8 @@ export const DISCOVERY_TOOLS = Object.freeze({
   /** They follow sessions_list in tools/list order. */
   after: 'sessions_list',
   all: CORE_TOOLS,
-  /** 22 with DISCOVERY-TOOLS; SESSION-PRESETS (2026-11-30) adds presets_list (23). */
-  count: 23,
+  /** The previous 23 plus four scoped lifecycle operations. */
+  count: 27,
   /** The closed, empty input schema (verbatim). */
   emptyInput: Object.freeze({ type: 'object', properties: Object.freeze({}), additionalProperties: false }),
   /** sessions_list is unchanged (the existing pin in tests/wire/review/constants.mjs). */
