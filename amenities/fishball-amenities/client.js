@@ -18,7 +18,8 @@ window.__ModuleLoader__.load({
       /** The member rows with settings, by row id (cordis.patch.yml); fishball-taskboard has none, so it serves none. */
       rows: Object.freeze(["fishball-heartbeat"]),
       rowKeySeparator: '#',
-      slot: Object.freeze({ bundle: 'plugins.bundle.config', row: 'plugins.row.config' }),
+      slot: Object.freeze({ bundle: 'plugins.bundle.config', row: 'plugins.row.config', editor: 'fishball.settings.editor' }),
+      editorOrder: 20,
       summaryView: 'summary',
       effect: Object.freeze({ locale: 'fishball-amenities: locale', hint: 'fishball-amenities: hint', page: 'fishball-amenities: settings page ' }),
     })
@@ -38,9 +39,12 @@ window.__ModuleLoader__.load({
     const LABEL_PREFIX = 'field.'
     const PATH_SEPARATOR = '.'
     const SUMMARY_PREFIX = 'summary.'
+    const TITLE_PREFIX = 'title.'
     /** DSH's theme tokens and its settings-field type steps (12/18 captions), as dsh-agent-connector's page uses them. */
     const STYLE = Object.freeze({
-      page: Object.freeze({ display: 'grid', gap: '24px' }),
+      page: Object.freeze({ display: 'grid', gap: '24px', minWidth: 0 }),
+      card: Object.freeze({ display: 'grid', gap: '12px', minWidth: 0, padding: '14px 16px', borderRadius: 'var(--dsw-radius-xl)', background: 'var(--dsw-alias-settings-card-fill)', boxShadow: 'inset 0 0 0 .5px var(--dsw-alias-settings-card-stroke)' }),
+      fields: Object.freeze({ display: 'grid', gap: '8px 12px', gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 190px), 1fr))' }),
       hintLine: Object.freeze({ margin: 0, fontSize: '13px', opacity: 0.78 }),
       list: Object.freeze({ display: 'grid', gap: '8px' }),
       title: Object.freeze({ margin: 0, fontSize: '13px', fontWeight: 500 }),
@@ -62,6 +66,7 @@ window.__ModuleLoader__.load({
 
     const en = {
       hint: 'This installs the Fishball amenities, fishball-heartbeat, fishball-taskboard and fishball-consultant (each also installable on its own). Open a component below to configure it.',
+      'title.fishball-heartbeat': 'Heartbeat',
       'summary.fishball-heartbeat': 'Keeps Fishball\'s prompt cache warm while it is idle.',
       'field.intervalSeconds': 'Heartbeat interval (seconds)',
       'field.maxConsecutive': 'Heartbeats in a row',
@@ -83,6 +88,7 @@ window.__ModuleLoader__.load({
     }
     const zh = {
       hint: '此插件一并安装 Fishball 的附加组件 fishball-heartbeat、fishball-taskboard 与 fishball-consultant（也可分别单独安装）。点开下方的组件即可配置它。',
+      'title.fishball-heartbeat': '心跳',
       'summary.fishball-heartbeat': '在 Fishball 空闲时保持其提示缓存温热。',
       'field.intervalSeconds': '心跳间隔（秒）',
       'field.maxConsecutive': '连续心跳次数',
@@ -163,7 +169,7 @@ window.__ModuleLoader__.load({
      * changed elsewhere meanwhile refuses the save instead of being overwritten. Save waits until
      * the list is valid under its schema and its own rules (LIST_RULES); a refused save keeps the draft.
      */
-    function ListField({ ctx, t, scope, field, node, disabled }) {
+    function ListField({ ctx, t, scope, field, node, disabled, settings }) {
       const snapshot = useSnapshot(scope)
       const [draft, setDraft] = React.useState(null)
       const [busy, setBusy] = React.useState(false)
@@ -188,7 +194,7 @@ window.__ModuleLoader__.load({
         setFailed(!accepted)
       }
       const off = disabled || busy
-      const hint = hintOf(node)
+      const hint = settings ? undefined : hintOf(node)
       const listButton = (variant, disabled, onClick, word) => h(Button, { type: 'button', size: 'sm', variant, disabled, onClick }, t(word))
       return h('section', { style: STYLE.list, 'data-amenities-list': field },
         h('h4', { style: STYLE.title }, labelOf(t, [field])),
@@ -197,7 +203,7 @@ window.__ModuleLoader__.load({
           ...itemFields.map(([name, inner]) => {
             const label = labelOf(t, [field, name])
             return h('span', { key: name, style: STYLE.itemField }, h(Input, {
-              id: baseId + index + name, 'aria-label': label, placeholder: label, title: hintOf(inner),
+              id: baseId + index + name, 'aria-label': label, placeholder: label, title: settings ? undefined : hintOf(inner),
               value: typeof item?.[name] === 'string' ? item[name] : '', disabled: off, 'aria-invalid': problems[index]?.[name] !== undefined,
               onChange: (event) => stage((next) => { next[index] = { ...next[index], [name]: event.target.value }; return next }),
             }))
@@ -211,50 +217,46 @@ window.__ModuleLoader__.load({
         failed ? h('p', { style: STYLE.error, role: 'alert' }, t('saveFailed')) : null)
     }
 
-    /**
-     * One member row's page. Its form is rebuilt only when the served schema changes (a member
-     * added a field), and disposed with the page's registration.
-     * @returns `{Page, dispose}`
-     */
-    function rowPage(ctx, t, rowId) {
-      let current
-      const describe = ctx.configForms.describe()
-      const formFor = (json) => {
-        const key = JSON.stringify(json)
-        if (current?.key !== key) {
-          current?.model.dispose()
-          current = { key, ...buildForm(ctx, rowId, ctx.settingsSchema.rehydrate(json)) }
-        }
-        return current
-      }
-      function Page(props) {
-        useSnapshot(ctx.locale)
-        const mirrored = useSnapshot(describe)
-        const baseId = React.useId()
-        if (props.view === UMBRELLA.summaryView) return t(SUMMARY_PREFIX + rowId)
-        const served = mirrored.view?.namespaces.find((view) => view.ns === rowId)
-        if (served === undefined) return h('p', { style: STYLE.caption, role: 'status' }, t('unavailable'))
-        const form = formFor(served.schema)
-        return h(RowForm, { ctx, t, form, baseId })
-      }
-      return { Page, dispose: () => current?.model.dispose() }
+    function RowEditor({ ctx, t, rowId, settings }) {
+      useSnapshot(ctx.locale)
+      const mirrored = useSnapshot(ctx.configForms.describe())
+      const served = mirrored.view?.namespaces.find((view) => view.ns === rowId)
+      if (served === undefined) return h('p', { style: STYLE.caption, role: 'status' }, t('unavailable'))
+      const formBody = h(MountedRowForm, { ctx, t, rowId, schemaJson: JSON.stringify(served.schema), settings })
+      return settings
+        ? h('section', { style: STYLE.card }, h('h2', { style: STYLE.title }, t(TITLE_PREFIX + rowId)), formBody)
+        : formBody
     }
 
-    function RowForm({ ctx, t, form, baseId }) {
+    // The namespace controller is shared, but a SettingsFormModel owns the drafts for one mount.
+    // Rebuild after a schema change and dispose on close, not just on plugin removal.
+    function MountedRowForm({ ctx, t, rowId, schemaJson, settings }) {
+      const [form, setForm] = React.useState(null)
+      React.useEffect(() => {
+        const next = buildForm(ctx, rowId, ctx.settingsSchema.rehydrate(JSON.parse(schemaJson)))
+        setForm({ value: next, schemaJson })
+        return () => next.model.dispose()
+      }, [ctx, rowId, schemaJson])
+      return form?.schemaJson === schemaJson ? h(RowForm, { ctx, t, form: form.value, settings }) : null
+    }
+
+    function RowForm({ ctx, t, form, settings }) {
       const state = useSnapshot(form.store)
+      const baseId = React.useId()
       const disabled = !state.writable || state.saving
       const labels = Object.fromEntries(FORM_WORDS.map((word) => [word, t(word)]))
+      const fields = form.values.map(([field, node]) => h('div', { key: field, 'data-amenities-setting': field },
+        h(SettingsValueField, {
+          id: baseId + field, label: labelOf(t, [field]), hint: settings ? undefined : hintOf(node), numeric: node.type === SCHEMA.number,
+          ...state.fields[field], overriddenLabel: t('overridden'), resetLabel: t('reset'), invalidLabel: t('invalid'), disabled,
+          onEdit: (text) => form.actions.edit(field, text), onReset: () => form.actions.resetField(field),
+        })))
       return h('div', { style: STYLE.page, 'data-amenities-settings': true },
         h(SettingsForm, { labels, state, onSave: form.actions.save, onDiscard: form.actions.discard },
-          ...form.values.map(([field, node]) => h('div', { key: field, 'data-amenities-setting': field },
-            h(SettingsValueField, {
-              id: baseId + field, label: labelOf(t, [field]), hint: hintOf(node), numeric: node.type === SCHEMA.number,
-              ...state.fields[field], overriddenLabel: t('overridden'), resetLabel: t('reset'), invalidLabel: t('invalid'), disabled,
-              onEdit: (text) => form.actions.edit(field, text), onReset: () => form.actions.resetField(field),
-            })))),
+          settings ? h('div', { style: STYLE.fields }, fields) : fields),
         // DSH's form shows the unavailable line itself; a list has no controls then either.
         state.available && form.scope.getSnapshot().status !== UNAVAILABLE
-          ? form.lists.map(([field, node]) => h(ListField, { key: field, ctx, t, scope: form.scope, field, node, disabled: !state.writable }))
+          ? form.lists.map(([field, node]) => h(ListField, { key: field, ctx, t, scope: form.scope, field, node, disabled: !state.writable, settings }))
           : null)
     }
 
@@ -270,13 +272,16 @@ window.__ModuleLoader__.load({
       // settings pages and dsh-agent-connector's page are: a row that is not running has no page.
       for (const rowId of UMBRELLA.rows) {
         ctx.effect(() => ctx.configForms.whileServed([rowId], () => {
-          const page = rowPage(ctx, t, rowId)
-          const off = ctx.slots.inject(UMBRELLA.slot.row, () => ctx.slots.register({
+          const row = ctx.slots.inject(UMBRELLA.slot.row, () => ctx.slots.register({
             name: UMBRELLA.slot.row,
             key: UMBRELLA.id + UMBRELLA.rowKeySeparator + rowId,
             locale: UMBRELLA.locale,
-          }, page.Page))
-          return () => { off(); page.dispose() }
+          }, ({ view }) => view === UMBRELLA.summaryView ? t(SUMMARY_PREFIX + rowId) : h(RowEditor, { ctx, t, rowId })))
+          const editor = ctx.slots.inject(UMBRELLA.slot.editor, () => ctx.slots.register({
+            name: UMBRELLA.slot.editor, id: rowId, order: UMBRELLA.editorOrder,
+            label: () => t(TITLE_PREFIX + rowId), locale: UMBRELLA.locale,
+          }, () => h(RowEditor, { ctx, t, rowId, settings: true })))
+          return () => { editor(); row() }
         }), UMBRELLA.effect.page + rowId)
       }
     }

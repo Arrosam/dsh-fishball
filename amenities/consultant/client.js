@@ -10,7 +10,8 @@ window.__ModuleLoader__.load({
     // self-contained ModuleLoader factory that cannot import another package's browser code, so the small
     // catalog helpers are restated here, as connector-amenities' ModelField restates them.
     const ROW = 'fishball-consultant'
-    const SLOT = 'plugins.row.config'
+    const SLOT = Object.freeze({ row: 'plugins.row.config', editor: 'fishball.settings.editor' })
+    const EDITOR_ORDER = 30
     const ROW_KEYS = Object.freeze(['fishball-consultant#fishball-consultant', 'fishball-amenities#fishball-consultant'])
     const FIELD = 'model'
     const SUMMARY = 'summary'
@@ -22,6 +23,9 @@ window.__ModuleLoader__.load({
     const STYLE = Object.freeze({
       page: { display: 'grid', gap: '16px', minWidth: 0 },
       card: { display: 'grid', gap: '8px', minWidth: 0, border: '1px solid var(--dsw-alias-border-weak)', borderRadius: '8px', padding: '12px' },
+      editorCard: { display: 'grid', gap: '12px', minWidth: 0, padding: '14px 16px', borderRadius: 'var(--dsw-radius-xl)', background: 'var(--dsw-alias-settings-card-fill)', boxShadow: 'inset 0 0 0 .5px var(--dsw-alias-settings-card-stroke)' },
+      fields: { display: 'grid', gap: '8px 12px', gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 190px), 1fr))' },
+      field: { display: 'grid', gap: '4px', minWidth: 0 },
       label: { fontSize: '13px', fontWeight: 500 },
       title: { margin: 0, fontSize: '13px', fontWeight: 500 },
       select: { width: '100%', minWidth: 0, padding: '6px', border: '1px solid var(--dsw-alias-border-weak)', borderRadius: '6px', background: 'var(--dsw-alias-surface-primary)', color: 'var(--dsw-alias-label-primary)', font: 'inherit' },
@@ -30,6 +34,7 @@ window.__ModuleLoader__.load({
     })
 
     const en = Object.freeze({
+      title: 'Consultant', readOnly: 'This deployment stores settings read-only.',
       summary: 'Advisory-only second opinions for Fishball. Fishball decides and acts.',
       model: 'Consultant model', unset: 'Not set (consultant off)', effort: 'Reasoning effort', effortUnset: 'Not set',
       effortNote: 'Offered by the selected model.',
@@ -43,6 +48,7 @@ window.__ModuleLoader__.load({
       howText: 'The consultant is a subagent of Fishball\'s own session. It receives only the question and evidence Fishball sends. It has no tools, so it cannot read or write files, run commands or use Fishball\'s tools. Its answer is advice only.',
     })
     const zh = Object.freeze({
+      title: '顾问', readOnly: '本部署的设置为只读。',
       summary: '为 Fishball 提供只供参考的第二意见。由 Fishball 决定并执行。',
       model: '顾问模型', unset: '未设置（顾问关闭）', effort: '推理强度', effortUnset: '未设置',
       effortNote: '由所选模型提供。',
@@ -93,7 +99,7 @@ window.__ModuleLoader__.load({
       return h('select', { id, style: STYLE.select, value, disabled, onChange: (event) => onChange(event.target.value) }, children)
     }
 
-    function ConsultantPage({ ctx, t, form }) {
+    function ConsultantPage({ ctx, t, form, settings }) {
       const snapshot = React.useSyncExternalStore((listener) => form.subscribe(listener), () => form.getSnapshot())
       const catalog = useCatalog(ctx)
       const [saving, setSaving] = React.useState(false)
@@ -126,42 +132,55 @@ window.__ModuleLoader__.load({
         if (supportsEffort(reasoningEffort)) void save({ ...selected.selection, reasoningEffort })
       }
       const note = catalog.status === CATALOG.loading ? t('loading') : catalog.status === CATALOG.failed ? t('failed') : choices.length === 0 ? t('none') : null
-      return h('div', { style: STYLE.page, 'data-fishball-consultant': true },
-        h('section', { style: STYLE.card },
+      const fields = h('div', { style: settings ? STYLE.fields : STYLE.page },
+        h('div', { style: STYLE.field },
           h('label', { style: STYLE.label, htmlFor: modelId }, t('model')),
           h(Select, { id: modelId, value: current, disabled: off, onChange: pickModel },
             h('option', { key: UNSET, value: UNSET }, t('unset')),
             // Keep a saved route missing from the catalog visible without offering it as a new choice.
             stored && !selected ? h('option', { key: current, value: current, disabled: true }, t('stored', { route: routeLabel(stored.provider, stored.model) })) : null,
-            ...choices.map((choice) => h('option', { key: choice.value, value: choice.value }, choice.label))),
-          efforts.length === 0 ? null : h(React.Fragment, null,
-            h('label', { style: STYLE.label, htmlFor: effortId }, t('effort')),
-            h(Select, { id: effortId, value: effortSupported ? stored.reasoningEffort : UNSET, disabled: off, onChange: pickEffort },
-              effortSupported ? null : h('option', { key: UNSET, value: UNSET, hidden: true, disabled: true }, t('effortUnset')),
-              ...efforts.map((effort) => h('option', { key: effort.id, value: effort.id }, effort.name)))),
+            ...choices.map((choice) => h('option', { key: choice.value, value: choice.value }, choice.label)))),
+        efforts.length === 0 ? null : h('div', { style: STYLE.field },
+          h('label', { style: STYLE.label, htmlFor: effortId }, t('effort')),
+          h(Select, { id: effortId, value: effortSupported ? stored.reasoningEffort : UNSET, disabled: off, onChange: pickEffort },
+            effortSupported ? null : h('option', { key: UNSET, value: UNSET, hidden: true, disabled: true }, t('effortUnset')),
+            ...efforts.map((effort) => h('option', { key: effort.id, value: effort.id }, effort.name)))))
+      return h('div', { style: STYLE.page, 'data-fishball-consultant': true },
+        h('section', { style: settings ? STYLE.editorCard : STYLE.card },
+          settings ? h('h2', { style: STYLE.title }, t('title')) : null,
+          fields,
           selected && hasText(stored?.reasoningEffort) && !effortSupported ? h('p', { style: STYLE.caption }, t('effortUnavailable', { effort: stored.reasoningEffort })) : null,
-          efforts.length === 0 ? null : h('p', { style: STYLE.caption }, t('effortNote')),
-          h('p', { style: STYLE.caption }, t('modelNote')),
+          !settings && efforts.length > 0 ? h('p', { style: STYLE.caption }, t('effortNote')) : null,
+          settings ? null : h('p', { style: STYLE.caption }, t('modelNote')),
           note ? h('p', { style: STYLE.caption, role: 'status' }, note) : null,
-          h('p', { style: STYLE.caption, role: 'status' }, t(stored ? 'ready' : 'off')),
+          settings ? (!snapshot.writable ? h('p', { style: STYLE.caption, role: 'status' }, t('readOnly')) : null)
+            : h('p', { style: STYLE.caption, role: 'status' }, t(stored ? 'ready' : 'off')),
           failed ? h('p', { style: STYLE.error, role: 'alert' }, t('saveFailed')) : null),
-        h('section', { style: STYLE.card }, h('h3', { style: STYLE.title }, t('how')), h('p', { style: STYLE.caption }, t('howText'))))
+        settings ? null : h('section', { style: STYLE.card }, h('h3', { style: STYLE.title }, t('how')), h('p', { style: STYLE.caption }, t('howText'))))
     }
 
     /** ModuleLoader named export, usable by either row registration. */
-    function ConsultantConfig({ ctx, view }) {
+    function ConsultantConfig({ ctx, view, settings }) {
       React.useSyncExternalStore((listener) => ctx.locale.subscribe(listener), () => ctx.locale.getSnapshot())
       const t = ctx.locale.bind(ROW)
       if (view === SUMMARY) return t('summary')
-      return h(ConsultantPage, { ctx, t, form: ctx.configForms.get(ROW) })
+      return h(ConsultantPage, { ctx, t, form: ctx.configForms.get(ROW), settings })
     }
 
     function apply(ctx) {
       ctx.effect(() => ctx.locale.register(ROW, { en, zh }), ROW + ': locale')
-      ctx.effect(() => ctx.configForms.whileServed([ROW], () => ctx.slots.inject(SLOT, () => {
-        const disposers = ROW_KEYS.map((key) => ctx.slots.register({ name: SLOT, key, locale: ROW }, (props) => h(ConsultantConfig, { ...props, ctx })))
-        return () => { for (const dispose of disposers) dispose() }
-      })), ROW + ': settings pages')
+      ctx.effect(() => ctx.configForms.whileServed([ROW], () => {
+        const row = ctx.slots.inject(SLOT.row, () => {
+          const disposers = ROW_KEYS.map((key) => ctx.slots.register({ name: SLOT.row, key, locale: ROW }, (props) => h(ConsultantConfig, { ...props, ctx })))
+          return () => { for (const dispose of disposers) dispose() }
+        })
+        // The package owns both Configure keys but contributes only one namespace editor.
+        const t = ctx.locale.bind(ROW)
+        const editor = ctx.slots.inject(SLOT.editor, () => ctx.slots.register({
+          name: SLOT.editor, id: ROW, order: EDITOR_ORDER, label: () => t('title'), locale: ROW,
+        }, () => h(ConsultantConfig, { ctx, settings: true })))
+        return () => { editor(); row() }
+      }), ROW + ': settings pages')
     }
 
     return { ConsultantConfig, default: { name: ROW, inject: ['slots', 'locale', 'configForms'], apply } }

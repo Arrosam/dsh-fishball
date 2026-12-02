@@ -11,7 +11,8 @@ window.__ModuleLoader__.load({
       id: 'fishball', section: 'settings.section', editors: 'fishball.settings.editor',
       locale: 'fishball-settings', order: 25, scope: 'root', kind: 'list',
       bundleChanged: 'plugin-manager/changed', reset: 'connection/reset',
-      navigation: 'pluginNavigation', remoteManager: 'remote.pluginManager',
+      navigation: 'pluginNavigation', remoteManager: 'remote.pluginManager', remote: 'remote',
+      missing: 'missing',
       link: Object.freeze({ type: 'button', size: 'sm', variant: 'outline' }), iconSize: 14,
       pageStyle: Object.freeze({ display: 'grid', gap: '16px', minWidth: 0 }),
       headStyle: Object.freeze({ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '12px', flexWrap: 'wrap' }),
@@ -32,14 +33,14 @@ window.__ModuleLoader__.load({
             React.useSyncExternalStore((listener) => ctx.locale.subscribe(listener), () => ctx.locale.getSnapshot())
             React.useEffect(() => {
               let mounted = true
-              const activation = ctx.inject([PAGE.navigation, PAGE.remoteManager, 'remote'], (scope) => scope.effect(() => {
+              const activation = ctx.inject([PAGE.navigation, PAGE.remoteManager, PAGE.remote], (scope) => scope.effect(() => {
                 let generation = 0
                 const refresh = async () => {
                   const requested = ++generation
                   let bundle
                   try {
                     const result = await scope.remote.pluginManager.listBundles()
-                    if (result.ok) bundle = bundles.find((name) => result.value.some((item) => item.name === name && item.installed && item.availability !== 'missing'))
+                    if (result.ok) bundle = bundles.find((name) => result.value.some((item) => item.name === name && item.installed && item.availability !== PAGE.missing))
                   } catch { /* Details is optional when the inventory is inaccessible. */ }
                   if (mounted && requested === generation) setBundle(bundle)
                 }

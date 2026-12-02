@@ -5,9 +5,9 @@
  * (`client.js` loads it and starts `settingsPlugin`), because DSH's client modules serve only
  * `client.<name>.js` files beside `client.js` (CLIENT_CHUNK, both SDKs).
  *
- * One sub-plugin, the page, with only the services it needs: core's configuration on DSH's Plugins
- * page, in the `plugins.bundle.config` slot keyed by core's bundle name, so
- * `pluginNavigation.openBundle` lands on it directly. The same page in standalone and hosted mode
+ * One shared editor for core's configuration. DSH's Plugins page mounts it via the bundle slot
+ * (so `pluginNavigation.openBundle` still lands on it); Fishball's native Settings section mounts
+ * it via the Fishball editor slot. The same configuration in standalone and hosted mode
  * (Q-B2: "子实例内的界面和独立版本一样"). It holds the target list (MULTI-1, below), each target with its
  * own write-only token field (Q-B2) and Connect control (design §6.3a step 1),
  * `connect.clientMetadataUrl` (R12 = B), the identity, and Fishball's model (F-WIRE; the user: "同步只是
@@ -24,9 +24,6 @@
  * settings") and the `view=settings` continuation are UI changes inside Fishball, so they are
  * fishball-ui's since F-UI (R-FB-14; fishball-ui `client.entries.js`). This page is what DSH requires
  * of core as a plugin, and it stays core's (design §1.0: "its own settings page").
- *
- * The V2 settings panel and its settings-section extension point (`fishballSettingsSections`)
- * are gone with R-HOST-11 (1.34): no section is injected from anywhere.
  *
  * MULTI-1 (PLAN-MULTI §3.1, §6.1, Q01, Q04–Q07, Q12; MULTI-0 `SEAM_TARGETS`): the single `target.url`
  * field, the single token field and the single Connect control are replaced by the target list
@@ -123,7 +120,8 @@ window.__ModuleLoader__.load({
     const CONNECT_UNAVAILABLE = 'unavailable'
     const PAGE = Object.freeze({
       locale: 'fishball-core-settings',
-      slot: 'plugins.bundle.config',
+      slot: Object.freeze({ bundle: 'plugins.bundle.config', editor: 'fishball.settings.editor' }),
+      editorOrder: 10,
       /**
        * `plugins.bundle.config` renders only `view: 'page'` today (slot-contract.d.ts); the summary
        * view is kept because the page's props contract (`PluginConfigViewProps`) names both views.
@@ -151,6 +149,7 @@ window.__ModuleLoader__.load({
       credentialChanged: 'credentials/reference-updated',
       css: Object.freeze({
         id: 'fishball-core-settings-style', root: 'fb-core-settings', row: 'fb-core-settings-row', hint: 'fb-core-settings-hint', error: 'fb-core-settings-error',
+        editor: 'fb-core-settings-editor', fields: 'fb-core-settings-fields', fold: 'fb-core-settings-fold',
         card: 'fb-core-settings-card', head: 'fb-core-settings-head', end: 'fb-core-settings-end', title: 'fb-core-settings-title', status: 'fb-core-settings-status',
         select: 'fb-core-settings-select', link: 'fb-core-settings-link',
         list: 'fb-core-settings-targets', add: 'fb-core-settings-add', group: 'fb-core-settings-group', name: 'fb-core-settings-name', url: 'fb-core-settings-url', actions: 'fb-core-settings-actions',
@@ -172,6 +171,7 @@ window.__ModuleLoader__.load({
     })
     const en = {
       summary: 'Fishball\'s targets, connections and identity.',
+      coreTitle: 'Core', connectionsTitle: 'Connections', approvalsTitle: 'Approvals & Wake',
       'field.connect.clientMetadataUrl': 'Client metadata URL',
       'hint.connect.clientMetadataUrl': 'The https URL of the OAuth client metadata document you host for Connect. Connect needs it.',
       'field.identity.id': 'Fishball id',
@@ -255,6 +255,11 @@ window.__ModuleLoader__.load({
       'invalid.wake.quietWindowSeconds': 'Enter a whole number, 0 or more.',
       'invalid.wake.maxBatch': 'Enter a whole number, 1 or more.',
       wakeClassesTitle: 'Per event type',
+      'wake.event.permission': 'Permission', 'wake.event.question': 'Question', 'wake.event.plan-review': 'Plan review',
+      'wake.event.turn-finished': 'Turn finished', 'wake.event.handover': 'Handover', 'wake.event.takeback': 'Takeback',
+      'wake.event.message': 'Message', 'wake.event.notice': 'Notice', 'wake.event.ask': 'Ask',
+      'wake.event.contributed:dsh-connector-watchdog.drift': 'Watchdog drift',
+      'wake.event.state': 'State', 'wake.event.settlement': 'Settlement', 'wake.event.retirement': 'Retirement',
       'wake.class.wake': 'Wakes Fishball',
       'wake.class.silent': 'Recorded quietly',
       wakeSaveFailed: 'The change was not saved.',
@@ -269,6 +274,7 @@ window.__ModuleLoader__.load({
     }
     const zh = {
       summary: 'Fishball 的目标、连接与身份。',
+      coreTitle: '核心', connectionsTitle: '连接', approvalsTitle: '批准与唤醒',
       'field.connect.clientMetadataUrl': '客户端元数据地址',
       'hint.connect.clientMetadataUrl': '你为 Connect 托管的 OAuth 客户端元数据文档的 https 地址。Connect 需要它。',
       'field.identity.id': 'Fishball id',
@@ -352,6 +358,11 @@ window.__ModuleLoader__.load({
       'invalid.wake.quietWindowSeconds': '请输入 0 或更大的整数。',
       'invalid.wake.maxBatch': '请输入 1 或更大的整数。',
       wakeClassesTitle: '按事件类型',
+      'wake.event.permission': '权限', 'wake.event.question': '问题', 'wake.event.plan-review': '计划审查',
+      'wake.event.turn-finished': '轮次结束', 'wake.event.handover': '交接', 'wake.event.takeback': '收回',
+      'wake.event.message': '消息', 'wake.event.notice': '通知', 'wake.event.ask': '请求',
+      'wake.event.contributed:dsh-connector-watchdog.drift': 'Watchdog 偏离',
+      'wake.event.state': '状态', 'wake.event.settlement': '结算', 'wake.event.retirement': '退役',
       'wake.class.wake': '唤醒 Fishball',
       'wake.class.silent': '仅记录',
       wakeSaveFailed: '更改没有保存。',
@@ -368,7 +379,15 @@ window.__ModuleLoader__.load({
     // settings card material (the Models settings page's cards), and the select takes the look of
     // DSH's settings inputs (SettingsValueField, both SDKs). Tokens only.
     const css = [
-      `.${PAGE.css.root}{display:grid;gap:16px}`,
+      `.${PAGE.css.root}{display:grid;gap:16px;min-width:0}`,
+      `.${PAGE.css.fields}{display:grid;min-width:0;gap:8px 12px;grid-template-columns:repeat(auto-fit,minmax(min(100%,190px),1fr))}`,
+      `.${PAGE.css.fields} > *{min-width:0}`,
+      `.${PAGE.css.editor} [data-fishball-target]{background:var(--dsw-alias-bg-layer-3);box-shadow:none}`,
+      `.${PAGE.css.editor} .${PAGE.css.add}{padding:0;border:0}`,
+      `.${PAGE.css.editor} .${PAGE.css.actions}{justify-content:flex-end}`,
+      `.${PAGE.css.fold}{margin-top:4px;padding-top:8px;border-top:1px solid var(--dsw-alias-settings-card-stroke)}`,
+      `.${PAGE.css.fold} > summary{cursor:pointer;font:var(--dsw-font-xs-strong-13)}`,
+      `.${PAGE.css.fold}[open] > summary{margin-bottom:8px}`,
       `.${PAGE.css.row}{display:flex;align-items:center;flex-wrap:wrap;gap:8px}`,
       `.${PAGE.css.hint}{margin:0;color:var(--dsw-alias-label-tertiary);font:var(--dsw-font-xxs-12)}`,
       `.${PAGE.css.error}{margin:0;font:var(--dsw-font-xxs-12);color:var(--dsw-alias-state-error-primary)}`,
@@ -610,7 +629,7 @@ window.__ModuleLoader__.load({
      * card and no approval page opens; of several Connect presses only the latest opens its page
      * and shows its notice.
      */
-    function TargetCard({ t, target, token, refresh, invalidate, disabled }) {
+    function TargetCard({ t, target, token, refresh, invalidate, disabled, settings }) {
       const mounted = React.useRef(true)
       const pressed = React.useRef(0)
       React.useEffect(() => { mounted.current = true; return () => { mounted.current = false } }, [])
@@ -672,13 +691,16 @@ window.__ModuleLoader__.load({
         h('div', { className: PAGE.css.head },
           h('h3', { id: titleId, className: PAGE.css.title + ' ' + PAGE.css.name, title: name }, name),
           h('span', { className: PAGE.css.status, role: 'status' }, h(StateDot, { state: PAGE.targetDot[target.state] ?? PAGE.targetDot[SHARED.targets.state.failed] }), t('state.' + target.state))),
-        parent ? h('p', { className: PAGE.css.hint }, t('parent')) : null,
-        parent ? h('p', { className: PAGE.css.url }, target.url)
-          : h('div', { className: PAGE.css.row },
-            h(Input, { 'aria-label': t('urlLabel'), value: draft, disabled, onChange: (event) => setDraft(event.target.value), 'data-fishball-target-url': true }),
-            h(Button, { type: 'button', size: 'sm', variant: PAGE.button.outline, disabled: disabled || draft === target.url, onClick: () => void asking(SHARED.targets.url, { [SHARED.targets.fields.url]: draft }) }, t('saveUrl'))),
+        parent && !settings ? h('p', { className: PAGE.css.hint }, t('parent')) : null,
+        parent && !settings ? h('p', { className: PAGE.css.url }, target.url)
+          : h('div', { className: PAGE.css.group },
+            settings ? h('label', { className: PAGE.css.title, htmlFor: titleId + '-url' }, t('urlLabel')) : null,
+            h('div', { className: PAGE.css.row },
+              h(Input, { id: titleId + '-url', 'aria-label': t('urlLabel'), value: parent ? target.url : draft, readOnly: parent, disabled: !parent && disabled,
+                onChange: parent ? undefined : (event) => setDraft(event.target.value), 'data-fishball-target-url': parent ? undefined : true }),
+              parent ? null : h(Button, { type: 'button', size: 'sm', variant: PAGE.button.outline, disabled: disabled || draft === target.url, onClick: () => void asking(SHARED.targets.url, { [SHARED.targets.fields.url]: draft }) }, t('saveUrl')))),
         h(SettingsSecretField, {
-          id: `${titleId}-token`, label: t('field.token'), hint: t('hint.token'), text: secret,
+          id: `${titleId}-token`, label: t('field.token'), hint: settings ? undefined : t('hint.token'), text: secret,
           configured: credential.configured, stateLabel: t(credential.configured ? 'token.waiting' : 'token.none'),
           disabled: disabled || !credential.writable, onEdit: setSecret,
         }),
@@ -705,7 +727,10 @@ window.__ModuleLoader__.load({
     }
 
     /** The target list (PLAN-MULTI §3.1): every target's card, in order, and Add. No count cap (Q12). */
-    function TargetsSection({ t, token, disabled }) {
+    function TargetsSection({ ctx, t, disabled, settings }) {
+      const [token] = React.useState(() => tokenStore(ctx.remote.credentials))
+      // Imports, Reconnect, or consumption of a saved token can change its redacted badge.
+      React.useEffect(() => ctx.remote.$on(PAGE.credentialChanged, (ref) => { if (token.knows(ref)) void token.read() }), [ctx, token])
       const [snapshot, refresh, invalidate] = useTargets()
       const [draft, setDraft] = React.useState('')
       const [alert, setAlert] = React.useState(null)
@@ -720,26 +745,28 @@ window.__ModuleLoader__.load({
         if (result?.ok === true) setDraft('')
         await refresh()
       }
+      const note = snapshot === null ? t('targetsUnavailable')
+        : targets.length === 0 && snapshot !== undefined ? t('targetsEmpty') : settings ? null : t('targetsHint')
       return h('section', { className: PAGE.css.list, 'data-fishball-targets': true, 'aria-labelledby': titleId },
         h('div', { className: PAGE.css.head }, h('h3', { id: titleId, className: PAGE.css.title }, t('targetsTitle'))),
-        h('p', { className: PAGE.css.hint }, snapshot === null ? t('targetsUnavailable') : targets.length === 0 && snapshot !== undefined ? t('targetsEmpty') : t('targetsHint')),
-        targets.map((target) => h(TargetCard, { key: target.targetId + target.endpointEpoch, t, target, token, refresh, invalidate, disabled })),
-        h(AddTarget, { t, draft, setDraft, disabled, alert, add }))
+        note === null ? null : h('p', { className: PAGE.css.hint, role: settings ? 'status' : undefined }, note),
+        targets.map((target) => h(TargetCard, { key: target.targetId + target.endpointEpoch, t, target, token, refresh, invalidate, disabled, settings })),
+        h(AddTarget, { t, draft, setDraft, disabled, alert, add, settings }))
     }
 
     /**
      * Adding a target: a labelled block of its own, below the cards, that says what to paste and
      * what follows (the new card's token and Connect). A form, so Enter adds as the button does.
      */
-    function AddTarget({ t, draft, setDraft, disabled, alert, add }) {
+    function AddTarget({ t, draft, setDraft, disabled, alert, add, settings }) {
       const id = React.useId()
       const empty = draft.trim() === ''
       const submit = (event) => { event?.preventDefault(); if (!disabled && !empty) void add() }
       return h('form', { className: PAGE.css.add, onSubmit: submit, 'data-fishball-target-add-form': true },
         h('label', { className: PAGE.css.title, htmlFor: id }, t('addLabel')),
-        h('p', { className: PAGE.css.hint, id: id + '-hint' }, t('addHint')),
+        settings ? null : h('p', { className: PAGE.css.hint, id: id + '-hint' }, t('addHint')),
         h('div', { className: PAGE.css.row },
-          h(Input, { id, 'aria-describedby': id + '-hint', placeholder: t('addPlaceholder'), value: draft, disabled, onChange: (event) => setDraft(event.target.value), 'data-fishball-target-add-url': true }),
+          h(Input, { id, 'aria-describedby': settings ? undefined : id + '-hint', placeholder: t('addPlaceholder'), value: draft, disabled, onChange: (event) => setDraft(event.target.value), 'data-fishball-target-add-url': true }),
           h(Button, { type: 'submit', size: 'sm', variant: PAGE.button.primary, disabled: disabled || empty, onClick: submit, 'data-fishball-target-add': true }, t('add'))),
         alert === null ? null : h('p', { className: PAGE.css.error, role: 'alert' }, alert))
     }
@@ -766,7 +793,7 @@ window.__ModuleLoader__.load({
      * Fishball's model (F-WIRE): both native selects write the same model field through DSH's
      * configForms, or clear it for DSH's default. The live form snapshot is the source of truth.
      */
-    function ModelControl({ ctx, form, t }) {
+    function ModelControl({ ctx, form, t, settings }) {
       const snapshot = React.useSyncExternalStore((listener) => form.subscribe(listener), () => form.getSnapshot())
       const [catalog, setCatalog] = React.useState({ status: PAGE.model.catalog.loading })
       const [saveFailed, setSaveFailed] = React.useState(false)
@@ -806,14 +833,16 @@ window.__ModuleLoader__.load({
         else if (value === PAGE.model.unset) void pick(undefined)
       }
       const note = catalog.status === PAGE.model.catalog.loading ? t('modelLoading') : catalog.status === PAGE.model.catalog.failed ? t('modelFailed') : choices.length === 0 ? t('modelNone') : null
-      return h('section', { className: PAGE.css.card, 'data-fishball-model': true, 'aria-label': t('modelTitle') },
-        h('div', { className: PAGE.css.head }, h('label', { className: PAGE.css.title, htmlFor: id }, t('modelTitle'))),
-        h('div', { className: PAGE.css.row },
+      return h('section', { className: settings ? PAGE.css.group : PAGE.css.card, 'data-fishball-model': true, 'aria-label': t('modelTitle') },
+        h('div', { className: settings ? PAGE.css.fields : PAGE.css.group },
+          h('div', { className: PAGE.css.group },
+            h('div', { className: settings ? undefined : PAGE.css.head }, h('label', { className: PAGE.css.title, htmlFor: id }, t('modelTitle'))),
+            h('div', { className: PAGE.css.row },
           h('select', { id, className: PAGE.css.select, value: current, disabled: !snapshot.writable, 'aria-disabled': saving, onChange: (event) => pickModel(event.target.value), 'data-fishball-model-select': true },
             h('option', { value: PAGE.model.unset }, t('modelDefault')),
             // Keep an unlisted saved choice visible without offering it as a new choice.
             current !== PAGE.model.unset && !selected ? h('option', { value: current, disabled: true }, JSON.stringify([stored.provider, stored.model, stored.reasoningEffort ?? null])) : null,
-            choices.map((entry) => h('option', { key: entry.value, value: entry.value }, entry.label)))),
+            choices.map((entry) => h('option', { key: entry.value, value: entry.value }, entry.label))))),
         efforts.length === 0 ? null : h('div', { className: PAGE.css.group },
           h('label', { className: PAGE.css.title, htmlFor: effortId }, t('modelEffort')),
           h('select', {
@@ -827,9 +856,9 @@ window.__ModuleLoader__.load({
           // A missing or stale stored effort is not a supported choice. Do not silently present a
           // fallback as saved; fallback applies when the user changes models.
           effortSupported ? null : h('option', { value: PAGE.model.unset, hidden: true, disabled: true }, t('modelEffortUnset')),
-          efforts.map((effort) => h('option', { key: effort.id, value: effort.id }, effort.name)))),
+          efforts.map((effort) => h('option', { key: effort.id, value: effort.id }, effort.name))))),
         selected && currentEffort && !effortSupported ? h('p', { className: PAGE.css.hint }, t('modelEffortUnavailable', { effort: currentEffort })) : null,
-        h('p', { className: PAGE.css.hint }, note ?? t('modelHint')),
+        note || !settings ? h('p', { className: PAGE.css.hint, role: settings ? 'status' : undefined }, note ?? t('modelHint')) : null,
         saveFailed ? h('p', { className: PAGE.css.error, role: 'alert' }, t('modelSaveFailed')) : null)
     }
 
@@ -840,7 +869,7 @@ window.__ModuleLoader__.load({
      * one of its two options and a first save is a real choice. The strip stream carries the normalized
      * value to the logo, so the art changes without a reload.
      */
-    function BrandControl({ form, t }) {
+    function BrandControl({ form, t, settings }) {
       const snapshot = React.useSyncExternalStore((listener) => form.subscribe(listener), () => form.getSnapshot())
       const [saveFailed, setSaveFailed] = React.useState(false)
       const id = React.useId()
@@ -851,8 +880,8 @@ window.__ModuleLoader__.load({
         try { ok = await form.set(SHARED.brand.field, value) } catch { ok = false }
         setSaveFailed(!ok)
       }
-      return h('section', { className: PAGE.css.card, 'data-fishball-brand': true, 'aria-label': t('brandTitle') },
-        h('div', { className: PAGE.css.head }, h('label', { className: PAGE.css.title, htmlFor: id }, t('brandTitle'))),
+      return h('section', { className: settings ? PAGE.css.group : PAGE.css.card, 'data-fishball-brand': true, 'aria-label': t('brandTitle') },
+        h('div', { className: settings ? undefined : PAGE.css.head }, h('label', { className: PAGE.css.title, htmlFor: id }, t('brandTitle'))),
         h('div', { className: PAGE.css.row },
           h('select', {
             id, className: PAGE.css.select, value: current, disabled: !snapshot.writable,
@@ -860,7 +889,7 @@ window.__ModuleLoader__.load({
           },
           h('option', { value: SHARED.brand.style.fishball }, t('brandFishball')),
           h('option', { value: SHARED.brand.style.deepseek }, t('brandDeepseek')))),
-        h('p', { className: PAGE.css.hint }, t('brandHint')),
+        settings ? null : h('p', { className: PAGE.css.hint }, t('brandHint')),
         saveFailed ? h('p', { className: PAGE.css.error, role: 'alert' }, t('brandSaveFailed')) : null)
     }
 
@@ -884,17 +913,17 @@ window.__ModuleLoader__.load({
      * Switch, written at once through DSH's form like the brand control. A nested path, so it is
      * written with `mutate`; absent reads on.
      */
-    function HighRiskControl({ form, t }) {
+    function HighRiskControl({ form, t, settings }) {
       const { snapshot, saveFailed, write } = useNestedWrite(form)
       const { path } = SHARED.highRisk
       const stored = path.reduce((node, key) => (isObject(node) ? node[key] : undefined), snapshot.value)
       const checked = typeof stored === 'boolean' ? stored : SHARED.highRisk.default
-      return h('section', { className: PAGE.css.card, 'data-fishball-high-risk': true, 'aria-label': t('highRiskTitle') },
+      return h('section', { className: settings ? PAGE.css.group : PAGE.css.card, 'data-fishball-high-risk': true, 'aria-label': t('highRiskTitle') },
         h('div', { className: PAGE.css.head },
-          h('h3', { className: PAGE.css.title }, t('highRiskTitle')),
+          h(settings ? 'span' : 'h3', { className: PAGE.css.title }, t('highRiskTitle')),
           // Right-aligned in the card head, as a card's action button is.
           h('span', { className: PAGE.css.end }, h(Switch, { checked, label: t('highRiskTitle'), disabled: !snapshot.writable, onChange: (on) => void write(path, on) }))),
-        h('p', { className: PAGE.css.hint }, t('highRiskHint')),
+        settings ? null : h('p', { className: PAGE.css.hint }, t('highRiskHint')),
         saveFailed ? h('p', { className: PAGE.css.error, role: 'alert' }, t('highRiskSaveFailed')) : null)
     }
 
@@ -905,7 +934,7 @@ window.__ModuleLoader__.load({
      * once it is a whole number within its bound; otherwise an inline error shows and nothing is
      * written. Each class select writes its type's class at once.
      */
-    function WakeControl({ form, t }) {
+    function WakeControl({ form, t, settings }) {
       const W = SHARED.wake
       const { snapshot, saveFailed, write: writeAt } = useNestedWrite(form)
       const [drafts, setDrafts] = React.useState({})
@@ -934,81 +963,116 @@ window.__ModuleLoader__.load({
             id, type: 'number', min: W.bounds[key], step: 1, className: PAGE.css.select, value: text, disabled,
             'aria-invalid': invalid, 'data-fishball-wake-setting': key, onChange: (event) => edit(key, event.target.value),
           }),
-          h('p', { className: PAGE.css.hint }, t('hint.wake.' + key)),
+          settings ? null : h('p', { className: PAGE.css.hint }, t('hint.wake.' + key)),
           invalid ? h('p', { className: PAGE.css.error, role: 'alert' }, t('invalid.wake.' + key)) : null)
       }
       const classes = isObject(stored[W.classes]) ? stored[W.classes] : {}
       const classOf = (type) => (Object.values(W.class).includes(classes[type]) ? classes[type] : W.defaults.classes[type])
-      return h('section', { className: PAGE.css.card, 'data-fishball-wake': true, 'aria-label': t('wakeTitle') },
+      const classFields = Object.keys(W.defaults.classes).map((type) => {
+        const id = baseId + '-class-' + type
+        return h('div', { key: type, className: settings ? PAGE.css.group : PAGE.css.row },
+          h('label', { htmlFor: id }, settings ? t('wake.event.' + type) : type),
+          h('select', {
+            id, className: PAGE.css.select, value: classOf(type), disabled, 'data-fishball-wake-class': type,
+            onChange: (event) => void write([W.classes, type], event.target.value),
+          },
+          Object.values(W.class).map((word) => h('option', { key: word, value: word }, t('wake.class.' + word)))))
+      })
+      const numbers = [numberField(W.window), numberField(W.maxBatch)]
+      return h('section', { className: settings ? PAGE.css.list : PAGE.css.card, 'data-fishball-wake': true, 'aria-label': t('wakeTitle') },
         h('div', { className: PAGE.css.head }, h('h3', { className: PAGE.css.title }, t('wakeTitle'))),
-        h('p', { className: PAGE.css.hint }, t('wakeHint')),
-        numberField(W.window),
-        numberField(W.maxBatch),
-        h('h3', { className: PAGE.css.title }, t('wakeClassesTitle')),
-        Object.keys(W.defaults.classes).map((type) => {
-          const id = baseId + '-class-' + type
-          return h('div', { key: type, className: PAGE.css.row },
-            h('label', { htmlFor: id }, type),
-            h('select', {
-              id, className: PAGE.css.select, value: classOf(type), disabled, 'data-fishball-wake-class': type,
-              onChange: (event) => void write([W.classes, type], event.target.value),
-            },
-            Object.values(W.class).map((word) => h('option', { key: word, value: word }, t('wake.class.' + word)))))
-        }),
+        settings ? null : h('p', { className: PAGE.css.hint }, t('wakeHint')),
+        settings ? h('div', { className: PAGE.css.fields }, numbers) : numbers,
+        settings
+          ? h('details', { className: PAGE.css.fold },
+            h('summary', null, t('wakeClassesTitle')),
+            h('div', { className: PAGE.css.fields }, classFields))
+          : h(React.Fragment, null, h('h3', { className: PAGE.css.title }, t('wakeClassesTitle')), classFields),
         saveFailed ? h('p', { className: PAGE.css.error, role: 'alert' }, t('wakeSaveFailed')) : null)
     }
 
-    function makePage(ctx, t, section, token) {
-      const subscribe = section.store.subscribe.bind(section.store)
-      const getSnapshot = () => section.store.getSnapshot()
-      return function FishballCoreSettings(props) {
-        const state = React.useSyncExternalStore(subscribe, getSnapshot)
-        const baseId = React.useId()
-        useLocale(ctx)
-        if (props.view === PAGE.summary) return t('summary')
-        const disabled = !state.writable || state.saving
-        const fieldOf = (field) => {
-          const value = state.fields[field]
-          return h('div', { key: field, 'data-fishball-setting': field },
-            h(SettingsValueField, {
-              id: `${baseId}-${field}`, label: t('field.' + field), hint: t('hint.' + field), text: value.text,
-              overridden: value.overridden, invalid: value.invalid, overriddenLabel: t('overridden'), resetLabel: t('reset'),
-              invalidLabel: t('invalid'), disabled, onEdit: (text) => section.actions.edit(field, text), onReset: () => section.actions.resetField(field),
-            }))
-        }
-        return h('div', { className: PAGE.css.root, 'data-fishball-core-settings': true },
-          h(TargetsSection, { t, token, disabled: !state.writable }),
-          // The form's fields hold for every target; a heading keeps them from reading as part of the last card.
-          h('div', { className: PAGE.css.group },
-            h('h3', { className: PAGE.css.title }, t('sharedTitle')),
-            h('p', { className: PAGE.css.hint }, t('sharedHint'))),
-          h(SettingsForm, {
-            labels: { unavailable: t('unavailable'), readOnly: t('readOnly'), saveFailed: t('saveFailed'), save: t('save'), saving: t('saving') },
-            state, onSave: section.actions.save, onDiscard: section.actions.discard,
-          }, ...SHARED.settings.fields.map(fieldOf)),
-          h(ModelControl, { ctx, form: ctx.configForms.get(SHARED.settings.namespace), t }),
-          h(BrandControl, { form: ctx.configForms.get(SHARED.settings.namespace), t }),
-          h(HighRiskControl, { form: ctx.configForms.get(SHARED.settings.namespace), t }),
-          h(WakeControl, { form: ctx.configForms.get(SHARED.settings.namespace), t }))
-      }
+    function EditorCard({ settings, title, children }) {
+      const titleId = React.useId()
+      return settings
+        ? h('section', { className: PAGE.css.card, 'aria-labelledby': titleId },
+          h('h2', { id: titleId, className: PAGE.css.title }, title), children)
+        : h(React.Fragment, null, children)
     }
 
-    /** Registered while the Host serves core's namespace: a DSH without core's row shows no page. */
+    function CorePreferences({ ctx, form, t, settings }) {
+      return h(EditorCard, { settings, title: t('coreTitle') },
+        h(ModelControl, { ctx, form, t, settings }),
+        // Taskboard v2's host field belongs immediately after brand in this shared body.
+        h(BrandControl, { form, t, settings }))
+    }
+
+    function ConnectionsForm({ section, state, t, settings }) {
+      const baseId = React.useId()
+      const disabled = !state.writable || state.saving
+      const fields = SHARED.settings.fields.map((field) => {
+        const value = state.fields[field]
+        return h('div', { key: field, 'data-fishball-setting': field },
+          h(SettingsValueField, {
+            id: baseId + '-' + field, label: t('field.' + field), hint: settings ? undefined : t('hint.' + field), text: value.text,
+            overridden: value.overridden, invalid: value.invalid, overriddenLabel: t('overridden'), resetLabel: t('reset'),
+            invalidLabel: t('invalid'), disabled, onEdit: (text) => section.actions.edit(field, text), onReset: () => section.actions.resetField(field),
+          }))
+      })
+      // The form's fields hold for every target; they do not belong to the last target card.
+      return h(React.Fragment, null,
+        h('div', { className: PAGE.css.group },
+          h('h3', { className: PAGE.css.title }, t('sharedTitle')),
+          settings ? null : h('p', { className: PAGE.css.hint }, t('sharedHint'))),
+        h(SettingsForm, {
+          labels: { unavailable: t('unavailable'), readOnly: t('readOnly'), saveFailed: t('saveFailed'), save: t('save'), saving: t('saving') },
+          state, onSave: section.actions.save, onDiscard: section.actions.discard,
+        }, settings ? h('div', { className: PAGE.css.fields }, fields) : fields))
+    }
+
+    function CoreEditorBody({ ctx, form, section, t, settings }) {
+      const state = React.useSyncExternalStore((listener) => section.store.subscribe(listener), () => section.store.getSnapshot())
+      const preferences = h(CorePreferences, { ctx, form, t, settings })
+      return h('div', { className: settings ? PAGE.css.root + ' ' + PAGE.css.editor : PAGE.css.root, 'data-fishball-core-settings': true },
+        settings ? preferences : null,
+        h(EditorCard, { settings, title: t('connectionsTitle') },
+          h(TargetsSection, { ctx, t, disabled: !state.writable, settings }),
+          h(ConnectionsForm, { section, state, t, settings })),
+        settings ? null : preferences,
+        h(EditorCard, { settings, title: t('approvalsTitle') },
+          h(HighRiskControl, { form, t, settings }),
+          h(WakeControl, { form, t, settings })))
+    }
+
+    function FishballCoreEditor({ ctx, t, view, settings = false }) {
+      useLocale(ctx)
+      const form = ctx.configForms.get(SHARED.settings.namespace)
+      // Share committed config with Configure, not the staged connection fields or target drafts.
+      const [section, setSection] = React.useState(null)
+      React.useEffect(() => {
+        if (view === PAGE.summary) return
+        const model = pageForm(form)
+        setSection(model)
+        return model.dispose
+      }, [form, view])
+      if (view === PAGE.summary) return t('summary')
+      return section === null ? null : h(CoreEditorBody, { ctx, form, section, t, settings })
+    }
+
+    /** Registered while the Host serves core's namespace: a DSH without core's row shows no editor. */
     const pagePlugin = (t) => Object.freeze({
       name: 'fishball-core-settings-page',
       inject: ['slots', 'locale', 'configForms', 'remote', 'remote.credentials'],
       apply(ctx) {
-        ctx.effect(() => {
-          const token = tokenStore(ctx.remote.credentials)
-          const section = pageForm(ctx.configForms.get(SHARED.settings.namespace))
-          const Page = makePage(ctx, t, section, token)
-          // DSH announces a change of a reference's stored value (core's unset after it saved its
-          // copy, the instance's import or Reconnect), as DSH's own credential pages listen to it.
-          const stopListening = ctx.remote.$on(PAGE.credentialChanged, (ref) => { if (token.knows(ref)) void token.read() })
-          const stopServing = ctx.configForms.whileServed([SHARED.settings.namespace], () =>
-            ctx.slots.inject(PAGE.slot, () => ctx.slots.register({ name: PAGE.slot, key: SHARED.bundle, locale: PAGE.locale }, Page)))
-          return () => { stopServing(); stopListening(); section.dispose() }
-        }, 'fishball core settings: page')
+        ctx.effect(() => ctx.configForms.whileServed([SHARED.settings.namespace], () => {
+          const bundle = ctx.slots.inject(PAGE.slot.bundle, () => ctx.slots.register({
+            name: PAGE.slot.bundle, key: SHARED.bundle, locale: PAGE.locale,
+          }, ({ view }) => h(FishballCoreEditor, { ctx, t, view })))
+          const editor = ctx.slots.inject(PAGE.slot.editor, () => ctx.slots.register({
+            name: PAGE.slot.editor, id: SHARED.settings.namespace, order: PAGE.editorOrder,
+            label: () => t('coreTitle'), locale: PAGE.locale,
+          }, () => h(FishballCoreEditor, { ctx, t, settings: true })))
+          return () => { editor(); bundle() }
+        }), 'fishball core settings: page')
       },
     })
 
