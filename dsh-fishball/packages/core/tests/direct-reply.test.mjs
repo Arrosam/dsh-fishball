@@ -11,9 +11,9 @@ const F = {
   route: '/api/fishball/session', version: 1,
   marker: 'plugin:fishball/direct-reply', start: 'turn/start', end: 'turn/end', assistant: 'assistant/message',
   retiredTool: 'message_user', cardTool: 'ask_user', listTool: 'schedule_list',
-  welcome: /\b(?:decorate|customi[sz]e|personali[sz]e)\b/i,
+  welcome: /\b(?:greet|introduce)\w*\b[^.\n]*\b(?:owner|Fishball)\b/i,
   final: /\bfinal\b[^.\n]*\bMarkdown\b|\bMarkdown\b[^.\n]*\bfinal\b/i,
-  retry: { kind: 'retry', rpcId: 'owner-continue' },
+  retryId: 'owner-continue', retryableError: 'EMPTY_RESPONSE', failureResponses: 8,
   connector: { kind: 'fishball-event', events: [{ key: 'worker-finished', eventId: 'worker-finished', type: 'turn-finished', targetId: 'fixture-target' }] },
   routine: { kind: 'fishball-notice', form: 'plugin', pluginId: 'fishball-heartbeat' },
   scheduleChange: { kind: 'schedule' },
@@ -26,6 +26,7 @@ const F = {
 const OPTIONS = { timeout: 120_000 }
 const step = (...texts) => texts.map((text) => ({ text }))
 const eventsOf = (journal, type) => journal.filter((event) => event.type === type)
+const hasWelcome = ({ system, last }) => [system, ...last.map(({ text }) => text)].some((text) => F.welcome.test(text))
 
 async function manager(t) {
   const h = await bootCore(undefined, { profileConfig: NATIVE_MANAGER })
@@ -69,7 +70,7 @@ test('direct reply: preparing a manager is silent and only a completed owner rep
   assert.equal(directReply.sessionId, sessionId)
   assert.equal(directReply.lastLegacyTurn, 0)
   const [event] = await admit(world, F.connector, F.worker, [step(F.worker)])
-  assert.doesNotMatch(event.system, F.welcome, 'an event can report its outcome, not introduce Fishball')
+  assert.equal(hasWelcome(event), false, 'an event can report its outcome, not introduce Fishball')
 
   await h.call('startTurn', { sessionId, text: F.input, holdAt: 1 })
   assert.ok(await until(() => h.call('held', { sessionId }), F.cancelBudgetMs, F.pollMs), 'first owner turn never reached the model')
@@ -79,11 +80,11 @@ test('direct reply: preparing a manager is silent and only a completed owner rep
   const [first] = await send(world, [step(F.intro)])
   assert.doesNotMatch(first.system, new RegExp(F.retiredTool))
   assert.match(first.system, F.final)
-  assert.match(first.system, F.welcome, 'Stop did not consume the welcome')
+  assert.ok(hasWelcome(first), 'Stop did not consume the welcome')
   assert.ok(first.tools.includes(F.cardTool), 'questions still use cards')
   assert.ok(!first.tools.includes(F.retiredTool), 'history is not a callable tool')
   const [next] = await send(world, [step(F.finalA)])
-  assert.doesNotMatch(next.system, F.welcome, 'a completed visible owner reply consumes the welcome')
+  assert.equal(hasWelcome(next), false, 'a completed visible owner reply consumes the welcome')
   const expected = [[F.worker], [F.intro], [F.finalA]]
   assert.deepEqual(selectedReplies(await journalOf(world)), expected)
 
@@ -96,7 +97,7 @@ test('direct reply: preparing a manager is silent and only a completed owner rep
   const replay = { h: restarted, sessionId }
   assert.deepEqual(selectedReplies(await journalOf(replay)), expected)
   const [afterRestart] = await send(replay, [step(F.finalB)])
-  assert.doesNotMatch(afterRestart.system, F.welcome, 'the persisted conversation has already been introduced')
+  assert.equal(hasWelcome(afterRestart), false, 'the persisted conversation has already been introduced')
 })
 
 test('direct reply: admitted origin and terminal step select chat without altering native history', OPTIONS, async (t) => {
@@ -105,7 +106,6 @@ test('direct reply: admitted origin and terminal step select chat without alteri
   const draftWithTool = [...step(F.draft), { tool: F.listTool, args: {} }]
   assert.equal((await send(world, [draftWithTool, step(F.finalA, F.finalB)])).length, 2)
   assert.equal((await send(world, [draftWithTool, step(F.blank)])).length, 2, 'blank terminal step followed a real draft')
-  await send(world, [[{ text: F.draft, finish: 'max-tokens' }]])
   const [stale, recovered] = await send(world, [[{ tool: F.retiredTool, args: { message: F.staleSend } }], step(F.finalB)])
   assert.equal(stale.tools.includes(F.retiredTool), false)
   assert.ok(recovered.last.some(({ role, isError }) => role === 'tool' && isError), 'a stale call must not execute')
@@ -113,11 +113,17 @@ test('direct reply: admitted origin and terminal step select chat without alteri
   // Identical user-role prose is not proof of who admitted it.
   await admit(world, F.routine, F.input, [step(F.quiet)])
   await admit(world, F.scheduleChange, F.input, [step(F.quiet)])
+  await send(world, [[{ text: F.draft, finish: 'max-tokens' }]])
+  await send(world, Array.from({ length: F.failureResponses }, () => [{ fail: F.retryableError }]))
   const beforeRetry = await journalOf(world)
   assert.deepEqual(selectedReplies(beforeRetry), [[F.finalA, F.finalB], [F.finalB]], 'only the two successful owner finals qualify so far')
   const before = beforeRetry.at(-1).seq
-  await admit(world, F.retry, '', [step(F.finalA)])
-  assert.deepEqual(selectedReplies((await journalOf(world)).filter((event) => event.seq > before)), [[F.finalA]])
+  await h.call('resetScript', { sessionId, scripts: [step(F.finalA)] })
+  assert.equal((await h.call('continueAsOwner', { sessionId, requestId: F.retryId })).accepted, true)
+  await h.call('idle', { sessionId })
+  const continuation = (await journalOf(world)).filter((event) => event.seq > before)
+  assert.ok(eventsOf(continuation, CORE_WORLD.userMessage).some(({ data }) => data.source?.kind === 'retry' && data.source.rpcId === F.retryId), 'DSH must admit the native owner continuation')
+  assert.deepEqual(selectedReplies(continuation), [[F.finalA]])
 
   const persisted = await journalOf(world)
   assert.ok(eventsOf(persisted, F.assistant).some(({ data }) => data.message.content.some(({ text }) => text === F.draft)), 'process text is not erased from native history')

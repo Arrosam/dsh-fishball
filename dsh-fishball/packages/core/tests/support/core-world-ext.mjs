@@ -77,6 +77,11 @@ export function ops({ ctx, model, world }) {
       const agent = await world.agentOf(sessionId)
       agent.steer(createUserMessage({ source, content: [{ type: 'text', text }] }))
     },
+    resetScript({ sessionId, scripts }) {
+      model.queues.delete(sessionId)
+      model.queue(sessionId, ...scripts)
+    },
+    continueAsOwner: ({ sessionId, requestId }) => ctx.sessionController.prompt({ sessionId, requestId, mode: 'queue', content: [] }, new AbortController().signal),
     logEvents: ({ sessionId }) => world.logEvents(sessionId),
     shape: () => ({ apiVersion: instance()?.apiVersion, shape: shape(instance()) }),
     /** ensureSession twice: the id after each, and every live session id. */
