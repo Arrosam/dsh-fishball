@@ -115,20 +115,15 @@ export function registerQuoteCases() {
     ['a single open task', [P(1, 'todo', 0), P(2, 'dropped', 0)], { todo: 1 }],
   ]
   for (const [label, tasks, counts] of SEGMENT_ROWS) {
-    caseTest('TBQ-BVA-01', label, 'the status bar: one segment per occupied status, in the fixed order, data-count = n, width n/total as a percentage, widths summing to 100%; the legend shows each nonzero count with its label', async (c) => {
+    caseTest('TBQ-BVA-01', label, 'the status bar: one segment per occupied open status, in the fixed order, data-count = n, width n/open total as a percentage, widths summing to 100%; the legend shows each nonzero open count with its label', async (c) => {
       const tab = await onBoard(c, tasks)
       assert.equal(tab.byAttr(H.statusBar).length, 1, 'one status bar: ' + tab.text().slice(0, 300))
-      const allCounts = { ...counts }
-      for (const status of Q.closed) {
-        const n = tasks.filter((task) => task.status === status).length
-        if (n) allCounts[status] = n
-      }
-      const total = tasks.length
-      const expected = ['awaiting_review', 'in_progress', 'blocked', 'watching', 'todo', ...Q.closed].filter((s) => allCounts[s] > 0)
+      const total = Object.values(counts).reduce((sum, n) => sum + n, 0)
+      const expected = ['awaiting_review', 'in_progress', 'blocked', 'watching', 'todo'].filter((s) => counts[s] > 0)
       const segs = segments(tab)
       assert.deepEqual(segs.map((s) => s.props[H.segment]), expected, 'segments in the fixed order, only nonzero')
       for (const s of segs) {
-        const n = allCounts[s.props[H.segment]]
+        const n = counts[s.props[H.segment]]
         assert.equal(String(s.props[H.count]), String(n), s.props[H.segment] + ' data-count')
         assert.ok(Math.abs(percentOf(s) - (100 * n) / total) <= Q.widthSumTolerance, s.props[H.segment] + ' width ' + percentOf(s) + ' vs ' + (100 * n) / total)
         assert.ok(contains(tab.byAttr(H.statusBar)[0], s), 'the segment is inside the bar')

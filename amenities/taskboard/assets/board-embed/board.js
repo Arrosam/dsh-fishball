@@ -25,7 +25,7 @@ const LIMIT = Object.freeze({ instructionChars: 500, feedbackChars: 500, progres
 const COPY = Object.freeze({
   title: 'Task board', waiting: 'Waiting for Task board access…', loading: 'Loading tasks…',
   unavailable: 'Task board unavailable.', expired: 'Task board access expired. Open the board again.',
-  offline: 'Could not refresh the board. Trying again…', empty: 'No tasks.', summary: 'Tasks by status',
+  offline: 'Could not refresh the board. Trying again…', empty: 'No tasks.', summary: 'Open tasks by status',
   counts: (total, open) => total + ' total · ' + open + ' unfinished',
   group: (status, count) => status + ' (' + count + ')', average: 'Average progress', progress: 'Progress',
   details: 'Task details', parent: 'Parent task:', reason: 'Reason:', blockedBy: 'Blocked by:', unresolved: '(dropped; still unresolved)',
@@ -388,7 +388,7 @@ function createView(root, send) {
       const { details, toggle, rows: target } = sections.get(status)
       const label = COPY.group(STATUS[status], rows.length)
       if (details.firstChild.textContent !== label) details.firstChild.textContent = label
-      if (rows.length) {
+      if (rows.length && !isClosed({ status })) {
         toggle.textContent = label
         toggle.style.flexGrow = String(rows.length)
         visibleSegments.push(toggle)

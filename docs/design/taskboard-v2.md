@@ -93,7 +93,7 @@ Default nudges are **event-driven, not scheduled**. No elapsed thresholds, backo
 
 ## 6. Board presentation (revised by Samuel)
 
-Keep the current board and card styling. Use the existing **Completed** header, count, chevron, and disclosure pattern for each status, with Done and Dropped collapsed initially. Keep the compact current status summary; let its segments toggle the corresponding sections without enlarging it. Show each task once, with its parent reference where relevant.
+Keep the current board and card styling. Use the existing **Completed** header, count, chevron, and disclosure pattern for each status, with Done and Dropped collapsed initially. The compact stacked status summary counts only open tasks; Done and Dropped remain accessible in their own sections. Let each segment toggle its corresponding section without enlarging the summary. Show each task once, with its parent reference where relevant.
 
 Task reviews appear in the Fishball chat’s **Waiting for you** panel, using the same disclosure row as a question but with a distinct task-review icon and a stronger violet background. The expanded row shows what to review, the result summary, and Reject / Approve. Reject opens required feedback and uses the existing Send back decision. Both Board views retain only the compact status, and a native board task still quotes into chat. Preserve board scroll and focus when cards move or disappear; prefer minimal movement and honor reduced motion. Keep the existing connector shell and add only a **Task board** entry; the shared address and scoped admission are unchanged. The [earlier mockup](taskboard-v2-mockup/README.md) is historical, not the visual target.
 

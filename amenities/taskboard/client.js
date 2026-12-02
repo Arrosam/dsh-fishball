@@ -214,7 +214,7 @@ window.__ModuleLoader__.load({
       refused: 'Refused ({code}). {hint}',
       failed: 'Not done: the board could not be written. Try again.',
       // The summary.
-      openByStatus: 'All tasks by status', average: 'Average progress of open tasks', clean: 'Well done, board clean',
+      openByStatus: 'Open tasks by status', average: 'Average progress of open tasks', clean: 'Well done, board clean',
       // A card.
       progress: 'Progress',
       quoteTask: 'Quote {title} in Fishball chat', quoteLabel: 'Task', quoted: 'Quoted task: {title}',
@@ -293,7 +293,7 @@ window.__ModuleLoader__.load({
       changed: '未完成：任务板期间已被修改。已显示当前任务板，请核对后重试。',
       refused: '被拒绝（{code}）。{hint}',
       failed: '未完成：无法写入任务板，请重试。',
-      openByStatus: '按状态统计的全部任务', average: '未结束任务的平均进度', clean: '干得好，任务板清空了',
+      openByStatus: '按状态统计的未结束任务', average: '未结束任务的平均进度', clean: '干得好，任务板清空了',
       progress: '进度',
       quoteTask: '在 Fishball 对话中引用 {title}', quoteLabel: '任务', quoted: '已引用任务：{title}',
       quoteRefused: '现在无法向此输入框添加引用。',
@@ -1070,19 +1070,19 @@ window.__ModuleLoader__.load({
     function Summary({ tasks, view }) {
       const { t } = view
       const open = tasks.filter(isOpen)
-      if (tasks.length === 0) {
+      if (open.length === 0) {
         return h('div', { className: S.summary, [HOOK.summary]: true },
           h('div', { className: S.clean, [HOOK.clean]: true }, h(Fish), h('span', null, t('clean'))))
       }
-      const counts = [...view.shape.byStatus].map(([status, rows]) => [status, rows.length]).filter(([, n]) => n > 0)
-      const average = open.length > 0 ? Math.round(open.reduce((sum, task) => sum + task.progress, 0) / open.length) : undefined
+      const counts = [...view.shape.byStatus].map(([status, rows]) => [status, rows.length]).filter(([status, n]) => n > 0 && isOpen({ status }))
+      const average = Math.round(open.reduce((sum, task) => sum + task.progress, 0) / open.length)
       return h('div', { className: S.summary, [HOOK.summary]: true },
         h('div', { className: S.stack, role: 'group', 'aria-label': t('openByStatus'), [HOOK.bar]: true },
           counts.map(([status, n]) => disclosure({ ...sectionControls(view, status), key: status, label: countText(t, status, n),
-            className: S.segment, [HOOK.segment]: status, [HOOK.segmentCount]: n, style: { width: percentText(percentOf(n, tasks.length)) } }))),
+            className: S.segment, [HOOK.segment]: status, [HOOK.segmentCount]: n, style: { width: percentText(percentOf(n, open.length)) } }))),
         h('div', { className: S.counts }, counts.map(([status, n]) =>
           disclosure({ ...sectionControls(view, status), key: status, label: countText(t, status, n), className: S.count, [HOOK.count]: status }, h('strong', null, n), statusText(t, status)))),
-        average === undefined ? null : h('div', {
+        h('div', {
           className: S.overall, role: 'meter', 'aria-label': t('average'), 'aria-valuemin': BOARD.progress.min,
           'aria-valuemax': BOARD.progress.max, 'aria-valuenow': average, [HOOK.average]: true,
         }, h('span', null, t('average')), h(Meter, { value: average, max: BOARD.progress.max, role: null }), h('span', { className: S.percent }, percentText(average))))
