@@ -1201,6 +1201,14 @@ window.__ModuleLoader__.load({
     class BoardPane extends React.Component {
       root = React.createRef()
       animations = []
+      writeFocus = null
+
+      rememberWriteFocus(task) {
+        const root = this.root.current
+        const active = root.ownerDocument.activeElement
+        const row = active?.closest(marked(HOOK.task))
+        if (row && root.contains(row) && attr(row, HOOK.task) === task.id) this.writeFocus = { id: task.id, status: task.status }
+      }
 
       getSnapshotBeforeUpdate(previous) {
         const root = this.root.current
@@ -1264,7 +1272,13 @@ window.__ModuleLoader__.load({
         const anchor = visible.find(stable) ?? nearest.find(stable)
         const target = anchor ? root.scrollTop + now(anchor).getBoundingClientRect().top - anchor.rect.top : offset
         root.scrollTop = Math.max(0, Math.min(target, root.scrollHeight - root.clientHeight))
-        if (active && (!root.contains(active) || active.getClientRects().length === 0) && (!root.contains(document.activeElement) || document.activeElement === active)) {
+        const focused = root.ownerDocument.activeElement
+        // Native approval disables its button while waiting, so it may blur before the live move.
+        const movedWriteFocus = this.writeFocus && snapshot.changed.has(this.writeFocus.id) ? this.writeFocus : null
+        if (movedWriteFocus) this.writeFocus = null
+        if (!active && movedWriteFocus && focused === root.ownerDocument.body) {
+          markedBy(root, HOOK.sectionToggle, movedWriteFocus.status)?.focus({ preventScroll: true })
+        } else if (active && (!root.contains(active) || active.getClientRects().length === 0) && (focused === root.ownerDocument.body || focused === active)) {
           const quote = attr(active, HOOK.quote)
           const sameControl = quote ? markedBy(root, HOOK.quote, quote) : undefined
           const fallback = sameControl || (status && markedBy(root, HOOK.sectionToggle, status)) || this.props.heading.current
@@ -1340,6 +1354,7 @@ window.__ModuleLoader__.load({
       const [reveal, setReveal] = React.useState(undefined)
       const write = useWrite(t)
       const heading = React.useRef(null)
+      const pane = React.useRef(null)
       const id = React.useId()
       const shape = React.useMemo(() => shapeOf(board.tasks), [board.tasks])
       const clock = React.useMemo(() => clockOf(board, language), [board.timeZone, board.now, language])
@@ -1367,7 +1382,7 @@ window.__ModuleLoader__.load({
           : kind === BOARD.owner.feedback.name ? affected.block?.hook?.requestId === subjectId
             : reminderEditable(affected) || (flips.has(BOARD.flip.details + taskId) && list(affected.reminders).some(({ id }) => id === subjectId)))
       if (outcome && (!outcome.error || !inline || outcome.done)) lines.push({ text: outcome.text, error: outcome.error })
-      const framed = (content) => h(BoardPane, { board, active, reveal, heading }, content)
+      const framed = (content) => h(BoardPane, { ref: pane, board, active, reveal, heading }, content)
       if (!active) return framed(h(Settings, { key: screen, t, board, write, back: { label: t('backToBoard'), onClick: () => go(BOARD.screen.board) }, lines }))
       // Quote goes through DSH's own composer action; it never sends a message or mutates the task.
       const quote = (task) => {
@@ -1377,11 +1392,15 @@ window.__ModuleLoader__.load({
         write.say(accepted ? { text: t('quoted', { title: task.title }) } : { text: t('quoteRefused'), error: true })
       }
       const act = async (kind, task, fields, scope) => {
+        pane.current?.rememberWriteFocus(task)
         const result = await write.send(BOARD.route[kind.route], { taskId: task.id, expectedVersion: task.version, ...fields }, kind, { title: task.title }, scope)
         if (result.done) {
           setPending(undefined)
           if (scope) { setEditor((current) => current === scope ? undefined : current); setDraft(scope, undefined) }
-        } else if (result.stale) void refresh()
+        } else {
+          if (pane.current?.writeFocus?.id === task.id) pane.current.writeFocus = null
+          if (result.stale) void refresh()
+        }
         return result.done
       }
       const view = {
