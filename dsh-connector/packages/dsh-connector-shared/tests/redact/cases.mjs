@@ -40,8 +40,8 @@ function thread(redactContinued, pieces) {
 }
 const show = (v) => JSON.stringify(v)
 
-/** The row's three assertions; shared with the split-shared library row, which checks the same rule. */
-export function assertRedactRow(redact, { input, expected, secrets }) {
+/** The row's three assertions; exact output, secret absence and idempotence. */
+function assertRedactRow(redact, { input, expected, secrets }) {
   const got = redact(input)
   assert.equal(got, expected, show(input))
   for (const secret of secrets) assert.equal(got.includes(secret), false, `${show(secret)} survives in ${show(got)}`)
@@ -77,21 +77,15 @@ export function registerRedactCases(sdk) {
  */
 function registerContinuedCases(sdk) {
   for (const r of CONTINUED.texts) {
-    caseTest(sdk, r.id, 'one piece', `F03 ${r.title}: with carry null the output equals redact(text); carry is ${r.openAtEnd ? 'open' : 'null'} at the end`, async () => {
-      const [redact, redactContinued] = [await subject(), await continuedSubject()]
-      assert.equal(redact(r.text), r.expected, 'redact(text) is the requirement value')
-      const got = redactContinued(r.text, null)
-      assert.equal(got.text, redact(r.text))
-      assert.equal(got.carry === null, !r.openAtEnd, 'carry ' + show(got.carry))
-      const omitted = redactContinued(r.text)
-      assert.equal(omitted.text, got.text, 'carry omitted behaves as null')
-    })
     caseTest(sdk, r.id, 'every split', `F03 ${r.title}: every split at line boundaries concatenates to redact(whole); no secret in any piece`, async () => {
       const [redact, redactContinued] = [await subject(), await continuedSubject()]
-      const whole = redact(r.text)
+      assert.equal(redact(r.text), r.expected, 'redact(text) matches the requirement oracle')
+      if (r.openAtEnd) {
+        assert.deepEqual(redactContinued(r.text), redactContinued(r.text, null), 'omitted carry acts as null')
+      }
       for (const pieces of splits(linesOf(r.text))) {
         const { outputs, carry } = thread(redactContinued, pieces)
-        assert.equal(outputs.join(''), whole, 'split ' + show(pieces))
+        assert.equal(outputs.join(''), r.expected, 'split ' + show(pieces))
         for (const out of outputs) for (const secret of r.secrets) assert.equal(out.includes(secret), false, `${show(secret)} in ${show(out)} (split ${show(pieces)})`)
         assert.equal(carry === null, !r.openAtEnd, `final carry ${show(carry)} (split ${show(pieces)})`)
       }

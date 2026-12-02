@@ -1073,3 +1073,94 @@ CORE-MISSING-DT-01 1 → 4 (immediate absent warning then late arrival without r
 - Wall seconds 0.37/0.35/0.35 → 0.34/0.30/0.31; median 0.35 → 0.31 s.
 
 Node 24.22.2; sequential unmodified/edited runs using the same package runner and normal concurrency. Lab SDK only, pinned 0.2.2-rc.3, no matrix/browser/release integrations. Each run had unique HOME/XDG/DSH/npm/tmp settings. See bench.sh and before-/after-* directories for raw TAP and wall samples. LOC counts tracked tests/**/*.mjs including support, excluding Markdown. Baseline SHA 7e59210e5759913644898e3f47cb647c590fb557. All six runs per package passed without skips, TODOs or failures.
+
+### dsh-connector-shared
+
+## Live settings (real rc.3 loader and Cordis)
+LS-EP-01 2 → LS-UC-01 1 (default plain value) and LS-ST-01 lifecycle (unset label becomes undefined); the remaining null/undefined cases exercise both nullish inputs without duplicate empty-size assertion. LS-EP-01 6 → LS-ST-01 lifecycle: old snapshot stays fixed after commits.
+LS-ST-01 1–5 → LS-ST-01 lifecycle: child effects disposed before rerun, all registered effects disposed, settings retained for past run, second update picks latest and unsets label, no remount, disable disposes current child and stops runs. A single fixture observes the chronological sequence.
+LS-BVA-01 1/4/5 → LS-BVA-01 refused: below minimum, above maximum and fractional all preserve the old run; a subsequent valid label change witnesses the preserved count. LS-BVA-01 2/3 → LS-BVA-01 accepted: exact min and max accepted in sequence without remount. Both refusal and acceptance are still through real loader updates.
+LS-DT-01 4 → LS-EP-02 1: an equal update does not re-run the target; a subsequent unequal update only re-runs the target. Still separate: sync/async first-run rejection identity, pending async completion, ordinary remount, sync/async rerun restart.
+
+## Redaction (exact output as oracle)
+Each line maps an old row to the surviving contract/representative. A target without a prefix is from the same family.
+- RED-EP-03 dotted quoted name → RED-EP-01 config.apiKey + RED-EP-03 double-quoted name with a space (dotted component split and double-quoted names).
+- RED-EP-03 quoted plain name → sensitive word only in the value (non-sensitive quoted key is unchanged).
+- RED-BVA-01 colon, one space → tabs both sides + RED-DT-01 c Digest (colon and horizontal whitespace).
+- RED-BVA-01 equals, spaces both sides → two spaces both sides.
+- RED-BVA-01 arrow, Map entry → arrow, Map of two.
+- RED-BVA-01 arrow, bare name → arrow, crash source line (same bare sensitive name, unchanged source text).
+- RED-BVA-01 equals after a bare name → RED-EP-01 apiKey (bare equals masks).
+- RED-BVA-01 arrow, plain name pw → arrow, Map of two + RED-EP-02 monkey (nonsensitive stays).
+- RED-BVA-01 arrow, plain name a → arrow, crash source line + RED-EP-02 monkey.
+- RED-DT-01 a double-quoted words → a unterminated, then a line (space within value) + RED-EP-03 double-quoted name with a space (terminated).
+- RED-DT-01 a leading space → RED-EP-03 double-quoted name with a space (space in value); leading-space-specific example retired.
+- RED-DT-01 a single-quoted → a single-quoted escaped quote.
+- RED-DT-01 a empty single → a empty double / a empty backtick (empty quote behavior); single quote parsing kept in a single-quoted escaped quote.
+- RED-DT-01 a JSON → a quoted Authorization (double-quoted JSON member).
+- RED-DT-01 a single-quoted object → RED-EP-03 single-quoted name.
+- RED-DT-01 a escaped JSON → a escaped JSON, escaped-escaped quote.
+- RED-DT-01 a unterminated single → a unterminated, then a line + a single-quoted escaped quote.
+- RED-DT-01 a backtick words → a backtick.
+- RED-DT-01 b array → RED-BVA-01 arrow, Map container (array masked whole).
+- RED-DT-01 b object, text after → b nested, brackets in strings.
+- RED-DT-01 b pretty-printed → RFI-F03-json every split (literal expected, also checks redact against it).
+- RED-DT-01 b single-quoted ] in an array → b escaped single quote + b backtick string in an array.
+- RED-DT-01 b single-quoted } in an object → RFI-F03-inspect every split (literal expected, also checks redact against it).
+- RED-DT-01 b lone double quote, } on its line → b string to a line end, more text (lone double quote is ordinary) + b lone quote, ] on its line.
+- RED-DT-01 b apostrophe in prose → b apostrophe in an inspected error.
+- RED-DT-01 b escaped container → b escaped container, escaped-escaped quote (escaped container with strings and neighboring data).
+- RED-DT-01 c Basic → c Basic 72-char base64.
+- RED-DT-01 c Authorization → c AUTHORIZATION + c Bearer, next line kept.
+- RED-DT-01 c authorization → c AUTHORIZATION + c Digest (case/component).
+- RED-DT-01 c Proxy-Authorization → c Digest (case-insensitive component, lowercased prefix).
+- RED-DT-01 c proxy-authorization → c Digest.
+- RED-DT-01 c header block → c Bearer, next line kept + RED-EP-06 several lines.
+- RED-DT-01 d short → d one character (no minimum length).
+- RED-DT-01 d dotted → d query string.
+- RED-DT-01 d env name → RED-EP-01 API_KEY and tokens (uppercase underscore component and token word).
+- RED-DT-01 d space after separator → RED-BVA-01 two spaces both sides.
+- RED-DT-01 d ended by ampersand → d query string.
+- RED-DT-01 d Basic + run → d BASIC, one run only.
+- RED-DT-01 d Bearer + run → d tabs around the scheme.
+- RED-DT-01 d bearer lower case → d BASIC, one run only + d tabs around the scheme (case-insensitive scheme word and Bearer branch).
+- RED-DT-01 b escaped quote \' in one container → RED-PERF-01 many containers, \' (same exact mask/close behavior; inter-container text remains).
+- RED-DT-01 b escaped quote \` in one container → RED-PERF-01 many containers, \` (same exact mask/close behavior; inter-container text remains).
+- RED-DT-01 b escaped quote \" in one container → RED-PERF-01 many containers, \" (same exact mask/close behavior; inter-container text remains).
+- RED-EP-04 lower case → upper case (case-insensitive scheme, keeps original spelling); lowercase newline refusal remains.
+- RED-BVA-02 inside text → a path segment (preserve surrounding text).
+- RED-BVA-02 a file path → RED-EP-06 stack trace.
+- RED-EP-05 spaced value that is an opaque run → quoted run (coincident regions keep delimiters and one mask).
+- RED-EP-05 name inside an opaque run → value that is an opaque run (partly overlapping spans merge).
+- RED-EP-05 Bearer credential that is a run → quoted run (coincident masks), RED-EP-04 in prose (kept scheme).
+- RED-EP-06 error line → stack trace (keeps error line and the trace).
+- RED-EP-06 plain text → RED-ST-01 and RFI-F03-plain carry (ordinary text unchanged).
+- RED-EP-06 sensitive word without separator → RED-BVA-01 no separator.
+- RED-EP-06 plain name with a colon → RED-EP-03 sensitive word only in the value (non-sensitive name with colon).
+- RED-EP-01 api_key → API_KEY.
+- RED-EP-01 access_token → d query string.
+- RED-EP-01 accessToken → DSHAgentToken.
+- RED-EP-01 refreshToken → DSHAgentToken.
+- RED-EP-01 clientSecret → secrets / apiKey.
+- RED-EP-01 DSH_AGENT_TOKEN → API_KEY / tokens.
+- RED-EP-01 myAPIKey → APIKeys.
+- RED-EP-01 password → Passwords / d punctuation.
+- RED-EP-01 X-Api-Key → x-api-key.
+- RED-EP-01 cacheKey → apiKey.
+- RED-EP-01 key → keyId.
+- RED-EP-02 keyboard → monkey / keyboardLayout.
+- RED-EP-02 tokenizer → passwordless.
+- RED-EP-02 secretary → monkey.
+- RED-EP-02 url → RED-EP-03 sensitive word only in the value / RED-EP-06 several on one line.
+- RED-EP-02 user → several on one line.
+- RED-EP-02 name → sensitive word only in the value.
+- RED-EP-02 apikey → APIKEY.
+- RFI-F03-{probe,nested,inspect,json,two,unbalanced} one piece → identical ID every split (includes whole-text explicit null, omitted default verified once on the open-ended case, and checks the explicit source oracle, not redactor-to-redactor alone). The per-piece null→open→null and zero-output-inside probe are retained. All seven adversarial budgets are retained.
+
+## Measurements
+- Executable cases 219 → 132 (−39.7%, 60.3% retained); entries 2 → 2; test/support LOC 796 → 689 (−107).
+- Live settings 25 → 15; redaction including continuation 194 → 117.
+- Wall seconds 1.33/1.32/1.34 → 0.98/0.99/0.96; median 1.33 → 0.98 s.
+- Retention is intentionally above half: keep all adversarial budgets, all continuation fixture shapes, escaped-container endings, run terminators, and sync/async loader failure branches.
+
+Node 24.22.2; sequential unmodified/edited runs using the same package runner and normal concurrency. Lab SDK only, pinned 0.2.2-rc.3, no matrix/browser/release integrations. Each run had unique HOME/XDG/DSH/npm/tmp settings. See bench.sh and before-/after-* directories for raw TAP and wall samples. LOC counts tracked tests/**/*.mjs including support, excluding Markdown. Baseline SHA 7e59210e5759913644898e3f47cb647c590fb557. All six runs per package passed without skips, TODOs or failures.

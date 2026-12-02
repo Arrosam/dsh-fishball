@@ -33,13 +33,6 @@ export function registerLiveSettingsCases(sdk) {
     assert.deepEqual({ ...snap }, { count: ROW.initial, label: ROW.label, mode: ROW.ordinary })
     assert.ok(Object.isFrozen(snap), 'the snapshot is frozen')
   })
-  caseTest(sdk, 'LS-EP-01', 2, 'an unset volatile field reads as undefined, a defaulted plain field as its default', async () => {
-    const { settingsSnapshot } = await subject()
-    const snap = settingsSnapshot((await schemaOf(sdk))({}))
-    assert.equal(snap.count, undefined)
-    assert.equal(snap.label, undefined)
-    assert.equal(snap.mode, ROW.ordinaryDefault)
-  })
   caseTest(sdk, 'LS-EP-01', 3, 'a plain object of values (no references) passes through unchanged and frozen', async () => {
     const { settingsSnapshot } = await subject()
     const plain = { count: ROW.next, label: ROW.label, nested: { a: 1 }, list: [1, 2] }
@@ -53,19 +46,9 @@ export function registerLiveSettingsCases(sdk) {
       const { settingsSnapshot } = await subject()
       const snap = settingsSnapshot(input)
       assert.deepEqual({ ...snap }, {})
-      assert.equal(Object.keys(snap).length, 0)
       assert.ok(Object.isFrozen(snap))
     })
   }
-  caseTest(sdk, 'LS-EP-01', 6, 'a snapshot is taken once: a later commit into the reference does not change it', async (t) => {
-    const w = await liveWorld(t, sdk)
-    const row = await w.mount(plainConfig(ROW.initial))
-    const first = row.runs[0].settings
-    await w.update(row, plainConfig(ROW.next))
-    assert.equal(first.count, ROW.initial, 'the first snapshot keeps the value of its run')
-    assert.equal(row.runs.at(-1).settings.count, ROW.next)
-  })
-
   // ============================================================================================
   // runWithSettings: first run
 
@@ -111,82 +94,57 @@ export function registerLiveSettingsCases(sdk) {
   // ============================================================================================
   // runWithSettings: live changes
 
-  caseTest(sdk, 'LS-ST-01', 1, 'a volatile-only change: the old child is disposed, then body runs again with the new values; the row is not remounted', async (t) => {
-    const w = await liveWorld(t, sdk)
-    const row = await w.mount(plainConfig(ROW.initial))
-    const fiber = row.fiber()
-    await w.update(row, { ...plainConfig(ROW.next), label: ROW.label })
-    assert.equal(row.runs.length, 2, show(row.runs.map(valuesOf)))
-    assert.deepEqual(valuesOf(row.runs[1]), { count: ROW.next, label: ROW.label, mode: ROW.ordinaryDefault })
-    assert.deepEqual(row.log, ['run ' + ROW.initial, 'dispose ' + ROW.initial, 'run ' + ROW.next], 'the old effects are disposed before the new run')
-    assert.equal(row.applies, 1, 'apply did not run again (no remount)')
-    assert.equal(row.fiber(), fiber, 'same row fiber')
-    assert.ok(row.active(), 'the row fiber stayed active')
-    assert.notEqual(row.runs[1].scope.fiber, row.fiber(), 'the re-run is a child of the row too')
-  })
-  caseTest(sdk, 'LS-ST-01', 2, 'every effect of the old run is disposed, not just one', async (t) => {
+  caseTest(sdk, 'LS-ST-01', 'lifecycle', 'volatile updates dispose all old effects before rerunning, keep snapshots, and dispose the current child with the row', async (t) => {
     const w = await liveWorld(t, sdk)
     const disposed = []
-    const body = (scope, settings) => { for (const k of [1, 2, 3]) scope.effect(() => () => disposed.push(settings.count + ':' + k)) }
+    const effectKeys = ['a', 'b', 'c']
+    const body = (scope, settings) => {
+      for (const key of effectKeys) scope.effect(() => () => disposed.push(settings.count + ':' + key))
+    }
     const row = await w.mount(plainConfig(ROW.initial), { body })
-    await w.update(row, plainConfig(ROW.next))
-    assert.deepEqual([...disposed].sort(), [1, 2, 3].map((k) => ROW.initial + ':' + k))
+    const fiber = row.fiber()
+    const first = row.runs[0].settings
+    await w.update(row, { ...plainConfig(ROW.next), label: ROW.label })
+    await w.update(row, plainConfig(ROW.min))
+    assert.deepEqual(row.runs.map(valuesOf), [
+      { count: ROW.initial, label: undefined, mode: ROW.ordinaryDefault },
+      { count: ROW.next, label: ROW.label, mode: ROW.ordinaryDefault },
+      { count: ROW.min, label: undefined, mode: ROW.ordinaryDefault },
+    ])
+    assert.equal(first.count, ROW.initial, 'the first snapshot did not follow the commits')
+    const expectLog = ['run ' + ROW.initial, 'dispose ' + ROW.initial, 'run ' + ROW.next, 'dispose ' + ROW.next, 'run ' + ROW.min]
+    const disposedKeys = (...counts) => counts.flatMap((count) => effectKeys.map((key) => count + ':' + key)).sort()
+    assert.deepEqual([...disposed].sort(), disposedKeys(ROW.initial, ROW.next), 'only the superseded children were disposed')
+    assert.equal(row.applies, 1, 'no remount')
+    assert.equal(row.fiber(), fiber, 'same row fiber')
+    assert.ok(row.active())
+    assert.notEqual(row.runs.at(-1).scope.fiber, fiber, 'the re-run has its own child scope')
+
+    await w.disable(row)
+    assert.deepEqual(row.log, [...expectLog, 'dispose ' + ROW.min], 'old effects were disposed before each run; disable only disposes')
+    assert.deepEqual([...disposed].sort(), disposedKeys(ROW.initial, ROW.next, ROW.min))
   })
-  caseTest(sdk, 'LS-ST-01', 3, 'successive changes: each re-run gets the latest values and disposes only its predecessor', async (t) => {
+
+  caseTest(sdk, 'LS-BVA-01', 'accepted', 'inclusive lower and upper live count bounds re-run the child', async (t) => {
     const w = await liveWorld(t, sdk)
-    const row = await w.mount(plainConfig(ROW.min))
-    for (let v = ROW.min + 1; v <= ROW.min + 3; v++) await w.update(row, plainConfig(v))
-    assert.deepEqual(row.runs.map((r) => r.settings.count), [1, 2, 3, 4])
-    assert.deepEqual(row.log.filter((l) => l.startsWith('dispose')), ['dispose 1', 'dispose 2', 'dispose 3'])
+    const row = await w.mount(plainConfig(ROW.initial))
+    for (const value of [ROW.min, ROW.max]) await w.update(row, plainConfig(value))
+    assert.deepEqual(row.runs.map((run) => run.settings.count), [ROW.initial, ROW.min, ROW.max])
     assert.equal(row.applies, 1)
     assert.ok(row.active())
   })
-  caseTest(sdk, 'LS-ST-01', 4, 'unsetting a volatile field re-runs with it undefined', async (t) => {
+  caseTest(sdk, 'LS-BVA-01', 'refused', 'below-minimum, above-maximum and fractional counts leave the previous child and count in place', async (t) => {
     const w = await liveWorld(t, sdk)
-    const row = await w.mount({ ...plainConfig(ROW.initial), label: ROW.label })
-    await w.update(row, plainConfig(ROW.initial))
-    assert.equal(row.runs.length, 2)
-    assert.equal(row.runs[1].settings.label, undefined)
+    const row = await w.mount(plainConfig(ROW.initial))
+    for (const value of [ROW.min - 1, ROW.max + 1, ROW.initial + 0.5]) await w.update(row, plainConfig(value))
+    assert.deepEqual(row.log, ['run ' + ROW.initial], 'no re-run or disposal after any refusal')
+    await w.update(row, { ...plainConfig(ROW.initial), label: ROW.label })
+    assert.deepEqual(row.runs.map(valuesOf), [
+      { count: ROW.initial, label: undefined, mode: ROW.ordinaryDefault },
+      { count: ROW.initial, label: ROW.label, mode: ROW.ordinaryDefault },
+    ])
     assert.equal(row.applies, 1)
-  })
-  caseTest(sdk, 'LS-ST-01', 5, 'disposing the row disposes the live child; no run follows', async (t) => {
-    const w = await liveWorld(t, sdk)
-    const row = await w.mount(plainConfig(ROW.initial))
-    await w.update(row, plainConfig(ROW.next))
-    await w.disable(row)
-    assert.equal(row.log.at(-1), 'dispose ' + ROW.next)
-    assert.equal(row.runs.length, 2)
-  })
-
-  // ============================================================================================
-  // BVA: the schema's bounds decide whether a change is applied
-
-  for (const [part, value, applied] of [
-    [1, ROW.min - 1, false], [2, ROW.min, true], [3, ROW.max, true], [4, ROW.max + 1, false],
-  ]) {
-    caseTest(sdk, 'LS-BVA-01', part, `count ${value} (min ${ROW.min}, max ${ROW.max}): ${applied ? 're-run with it' : 'refused by the Loader: no re-run, old values stay'}`, async (t) => {
-      const w = await liveWorld(t, sdk)
-      const start = ROW.initial
-      const row = await w.mount(plainConfig(start))
-      await w.update(row, plainConfig(value))
-      if (applied) {
-        assert.equal(row.runs.length, 2)
-        assert.equal(row.runs[1].settings.count, value)
-      } else {
-        assert.equal(row.runs.length, 1, 'no re-run: ' + show(row.runs.map(valuesOf)))
-        assert.equal(row.log.filter((l) => l.startsWith('dispose')).length, 0, 'the running child was not disposed')
-        await w.update(row, { ...plainConfig(start), label: ROW.label })
-        assert.equal(row.runs.at(-1).settings.count, start, 'the old value stands for the next run')
-      }
-      assert.equal(row.applies, 1)
-      assert.ok(row.active())
-    })
-  }
-  caseTest(sdk, 'LS-BVA-01', 5, 'a non-integer count (natural) is refused: no re-run', async (t) => {
-    const w = await liveWorld(t, sdk)
-    const row = await w.mount(plainConfig(ROW.initial))
-    await w.update(row, plainConfig(ROW.initial + 0.5))
-    assert.equal(row.runs.length, 1)
+    assert.ok(row.active())
   })
 
   // ============================================================================================
@@ -225,20 +183,15 @@ export function registerLiveSettingsCases(sdk) {
     assert.deepEqual(valuesOf(row.runs.at(-1)), { count: ROW.next, label: undefined, mode: ROW.ordinary })
     assert.ok(row.log.includes('dispose ' + ROW.initial), 'the old run was disposed with the old row')
   })
-  caseTest(sdk, 'LS-DT-01', 4, 'a change that leaves every value equal: no re-run', async (t) => {
-    const w = await liveWorld(t, sdk)
-    const row = await w.mount(plainConfig(ROW.initial))
-    await w.update(row, plainConfig(ROW.initial))
-    assert.equal(row.runs.length, 1)
-  })
-
   // ============================================================================================
   // EP: whose change it is
 
-  caseTest(sdk, 'LS-EP-02', 1, 'a live change of one row re-runs only that row, not another row using runWithSettings', async (t) => {
+  caseTest(sdk, 'LS-EP-02', 1, 'equal settings do not re-run; a live change re-runs only the updated row', async (t) => {
     const w = await liveWorld(t, sdk)
     const a = await w.mount(plainConfig(ROW.initial))
     const b = await w.mount(plainConfig(ROW.initial), { name: ROW.other })
+    await w.update(a, plainConfig(ROW.initial))
+    assert.equal(a.runs.length, 1, 'no re-run when values are equal')
     await w.update(a, plainConfig(ROW.next))
     assert.equal(a.runs.length, 2)
     assert.equal(b.runs.length, 1, 'the other row was not re-run')

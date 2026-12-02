@@ -1,8 +1,7 @@
 # Live settings: `dsh-connector-shared/live-settings`
 
 Black-box cases for requirement R1 (relayed by the lead, 2026-11-22). `packages/dsh-connector-shared/live-settings.js` was not read; the
-cases import it as a module. Each test name is `<case id> <row> [SDK x] <title>`; it runs on DSH
-0.2.1-rc.5, 0.2.2-rc.1 and 0.2.2-rc.3.
+cases import it as a module. Each test name is `<case id> <row> [SDK x] <title>`; it runs on the configured SDK row(s), currently DSH 0.2.2-rc.3.
 
 ## World
 
@@ -26,9 +25,9 @@ restart runs it again, a live re-run does not).
 
 | Id | Technique | Row(s) | What it proves |
 | --- | --- | --- | --- |
-| LS-EP-01 | EP | 1–6 | settingsSnapshot: volatile references → values, plain values pass through, undefined/null → empty frozen object, a snapshot does not follow a later commit |
+| LS-EP-01 | EP | 1, 3–5 | settingsSnapshot: volatile references → values, plain values pass through without freezing the input, undefined/null → empty frozen object |
 | LS-UC-01 | UC | 1–4 | first run: values, frozen, child scope; resolves after an async first run; rejects with a sync or async first-run error |
-| LS-ST-01 | ST | 1–5 | re-run after a volatile-only change: dispose before run, every effect disposed, no remount, latest values, unset field, row disposal |
-| LS-BVA-01 | BVA | 1–5 | count 0 / 1 / 10 / 11 / 3.5: in-range re-runs, out-of-range and non-integer are refused (no re-run, old value stays) |
-| LS-DT-01 | DT | 1–4 | change kind × outcome: re-run throws (sync/async) → row restarted with the new value; ordinary change → remount; equal values → no re-run |
-| LS-EP-02 | EP | 1 | a change of one row does not re-run another row |
+| LS-ST-01 | ST | lifecycle | successive volatile changes: dispose before run, all effects disposed, no remount, earlier snapshots stay fixed, latest values (including an unset field), row disposal |
+| LS-BVA-01 | BVA | accepted / refused | both inclusive boundaries re-run; below minimum, above maximum, and fractional counts are refused without disposing the current child or changing its value |
+| LS-DT-01 | DT | 1–3 | re-run throws (sync/async) → row restarted; ordinary change → remount |
+| LS-EP-02 | EP | 1 | equal values do not re-run; a changed value re-runs only its own row |
