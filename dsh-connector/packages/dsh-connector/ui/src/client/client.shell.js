@@ -10,7 +10,8 @@
  *    (1.34; the user, U-WIRE: the window adds none of its own).
  * 3. The window (U-DRAW; requirements 1.38 Q-U2, 1.41 Q-G3; R-UI-02): DSH's main area, the
  *    `main` slot where a session's conversation shows, one per entry, opened by its row and titled
- *    with the row's label. It opens only the hosted child's page, through the instance's admission.
+ *    with the row's label. Hosted chat uses the instance's admission; Task board uses the same
+ *    board-only handshake for hosted and external Fishball.
  *    A child that is not ready shows its state and a Retry link to the instance's own settings page
  *    (decided #77). An agent with no window here has no entry (the user, 2026-11-21, replacing
  *    Q-G3's hint entry); a window whose instance goes while it is open shows the hint.
@@ -123,6 +124,12 @@ window.__ModuleLoader__.load({
       lang: Object.freeze({ byLocale: Object.freeze({ en: 'en', zh: 'zh' }) }),
       /** The instance's package, whose own settings page the window's Retry link opens (decided #77). */
       instancePackage: 'dsh-instance',
+    })
+    const BOARD_FRAME = Object.freeze({
+      page: 'board', pagePath: '/api/fishball-board-embed/page',
+      nonceBytes: 16, hexRadix: 16, hexByteWidth: 2, sandbox: 'allow-scripts allow-same-origin',
+      ready: 'fishball-board:ready', admit: 'fishball-board:admit', admitted: 'fishball-board:admitted',
+      failed: 'fishball-board:failed', expired: 'fishball-board:expired',
     })
     /**
      * The V3 frame (U-SHELL; design §4.1, §4.2; R-UI-02, R-UI-03): the instance locator
@@ -266,6 +273,7 @@ window.__ModuleLoader__.load({
       wag: Object.freeze([[0, 0], [55, 0], [62, -14], [70, 12], [78, -9], [86, 5], [100, 0]]),
     })
     const STYLE_ID = 'fishball-style'
+    const WINDOW_PANE_CLASS = 'fb-window-pane'
     const CLS = Object.freeze({ code: 'fb-code', mark: 'fb-mark', markBox: 'fb-mark-box', wag: 'fb-wag', muted: 'fb-muted', managedRowDot: 'fb-managed-row-dot', embed: 'fb-embed', embedBar: 'fb-embed-bar', embedTitle: 'fb-embed-title', embedName: 'fb-embed-name', embedState: 'fb-embed-state', embedStateWords: 'fb-embed-state-words', embedCode: 'fb-embed-code', embedActions: 'fb-embed-actions', embedFrame: 'fb-embed-frame', embedError: 'fb-embed-error', embedGlyph: 'fb-embed-glyph', embedDetails: 'fb-embed-details', embedLead: 'fb-embed-lead', link: 'fb-link', notice: 'fb-notice', noticeText: 'fb-notice-text', noticeCount: 'fb-notice-count' })
     /**
      * The fish's prompt bubble (R-FN-01: "a bubble beside the sidebar fish"): it sits `gapPx` to
@@ -302,6 +310,9 @@ window.__ModuleLoader__.load({
       ...PROPOSED_WORDING.en,
       ...DRAW_WORDING.en,
       embedTitle: 'Fishball chat', embedRefresh: 'Refresh',
+      boardTitle: 'Task board', boardWaiting: 'Opening the Task board…',
+      boardFailed: 'Task board unavailable', boardRetry: 'Retry', boardBack: 'Back to chat',
+      boardConfirm: 'Open the Task board at this address?', boardContinue: 'Continue',
       embedState: 'State', embedCode: 'Code',
       frameWaiting: 'Waiting for Fishball to load…',
       frameNotLoaded: "Fishball didn't load", frameWaitReason: "This frame hasn't confirmed that Fishball loaded.", frameOpenAgain: 'Open Fishball again',
@@ -315,6 +326,9 @@ window.__ModuleLoader__.load({
       ...PROPOSED_WORDING.zh,
       ...DRAW_WORDING.zh,
       embedTitle: 'Fishball 聊天', embedRefresh: '刷新',
+      boardTitle: '任务看板', boardWaiting: '正在打开任务看板…',
+      boardFailed: '任务看板不可用', boardRetry: '重试', boardBack: '返回聊天',
+      boardConfirm: '在此地址打开任务看板？', boardContinue: '继续',
       embedState: '状态', embedCode: '代码',
       'frameState.loading': '检查中', 'frameState.unknown': '状态未知',
       statusUnreadable: '无法检查 Fishball 的状态。',
@@ -336,7 +350,8 @@ window.__ModuleLoader__.load({
       // The Fishball view (§7) fills DSH's main area as a session does: DSH's conversation root,
       // its header (border, padding, the leading clearance a hidden macOS sidebar leaves) and its
       // name style; the frame takes the rest.
-      `.${CLS.embed}{display:flex;flex-direction:column;flex:1;width:100%;height:100%;min-width:0;min-height:0;background:var(--dsw-alias-bg-base)}`,
+      `.${CLS.embed},.${WINDOW_PANE_CLASS}{display:flex;flex-direction:column;flex:1;width:100%;height:100%;min-width:0;min-height:0;background:var(--dsw-alias-bg-base)}`,
+      `.${WINDOW_PANE_CLASS}[hidden]{display:none}`,
       `.${CLS.embedBar}{box-sizing:border-box;flex:none;display:flex;align-items:center;gap:${DSH_SESSION_HEADER.gap};min-height:${DSH_SESSION_HEADER.minHeight};padding:${DSH_SESSION_HEADER.padding};padding-inline-start:max(${DSH_SESSION_HEADER.startPadding}, var(--dsh-frame-leading-clearance,0px));border-bottom:.5px solid var(--dsw-alias-border-l3)}`,
       // The fish and the name read as one title, as a session's crumb does.
       // The title, the tag and Refresh keep their size; only the code gives way on a narrow header.
@@ -575,6 +590,11 @@ window.__ModuleLoader__.load({
         Object.entries(FRAME_READY).every(([key, value]) => Object.hasOwn(data, key) && data[key] === value)
     }
 
+    const frameSender = (event, frame, origin) => {
+      const source = frame.current?.contentWindow
+      return source && event.source === source && event.origin === origin ? source : undefined
+    }
+
     /** Mounted once per admission. A timeout changes the explanation, not the listener or frame. */
     function AdmittedFrame({ t, src, onRetry }) {
       const frame = React.useRef(null)
@@ -592,8 +612,7 @@ window.__ModuleLoader__.load({
         }
         const timer = setTimeout(() => { expired = true; showRecovery() }, FRAME_WAIT.timeoutMs)
         function onMessage(event) {
-          const source = frame.current?.contentWindow
-          if (!source || event.source !== source || event.origin !== expectedOrigin || !isPageReady(event.data)) return
+          if (!frameSender(event, frame, expectedOrigin) || !isPageReady(event.data)) return
           clearTimeout(timer)
           setPhase(FRAME_WAIT.shown)
         }
@@ -612,6 +631,88 @@ window.__ModuleLoader__.load({
           h('p', null, t('frameWaitReason')),
           h(Button, { type: 'button', size: 'sm', variant: 'ghost', onClick: onRetry }, t('frameOpenAgain'))) : null)
     }
+    const boardNonce = () => Array.from(crypto.getRandomValues(new Uint8Array(BOARD_FRAME.nonceBytes)),
+      (byte) => byte.toString(BOARD_FRAME.hexRadix).padStart(BOARD_FRAME.hexByteWidth, '0')).join('')
+
+    function boardRecovery(t, onRetry) {
+      return emptyState(warningGlyph(), h('p', { className: CLS.embedLead, role: 'alert' }, t('boardFailed')),
+        onRetry ? panelAction(t('boardRetry'), onRetry) : null)
+    }
+
+    /** The ticket is sent once, to the exact origin and WindowProxy of this nonce-bound frame. */
+    function BoardFrame({ t, admission, onRetry }) {
+      const { url, origin, nonce, ticket } = admission
+      const frame = React.useRef(null)
+      const [phase, setPhase] = React.useState(FRAME_WAIT.waiting)
+      React.useLayoutEffect(() => {
+        let pendingTicket = ticket
+        let admitted = false
+        function stop() {
+          pendingTicket = undefined
+          window.removeEventListener(FRAME_WAIT.event, onMessage)
+          clearTimeout(timer)
+        }
+        function fail() {
+          stop()
+          setPhase(FRAME_WAIT.recovery)
+        }
+        function onMessage(event) {
+          const source = frameSender(event, frame, origin)
+          const data = event.data
+          if (!source || data?.nonce !== nonce) return
+          if (data.type === BOARD_FRAME.ready && pendingTicket !== undefined) {
+            const value = pendingTicket
+            pendingTicket = undefined
+            source.postMessage({ type: BOARD_FRAME.admit, nonce, ticket: value }, origin)
+          } else if (data.type === BOARD_FRAME.admitted && pendingTicket === undefined && !admitted) {
+            admitted = true
+            clearTimeout(timer)
+            setPhase(FRAME_WAIT.shown)
+          } else if (data.type === BOARD_FRAME.failed || data.type === BOARD_FRAME.expired ||
+            (admitted && data.type === BOARD_FRAME.ready)) {
+            // A new document (manual iframe reload) cannot reuse the ticket from the old one.
+            fail()
+          }
+        }
+        const timer = setTimeout(fail, FRAME_WAIT.timeoutMs)
+        window.addEventListener(FRAME_WAIT.event, onMessage)
+        return stop
+      }, [url, origin, nonce, ticket])
+      if (phase === FRAME_WAIT.recovery) return boardRecovery(t, onRetry)
+      return h(React.Fragment, null,
+        h('iframe', { ref: frame, hidden: phase !== FRAME_WAIT.shown, className: CLS.embedFrame, src: url, title: t('boardTitle'), sandbox: BOARD_FRAME.sandbox, credentialless: '', referrerPolicy: EMBED_UI.iframeReferrerPolicy }),
+        phase === FRAME_WAIT.waiting ? loadingState(t, t('boardWaiting')) : null)
+    }
+
+    function boardDestination(admission) {
+      if (admission?.ok !== true || typeof admission.url !== 'string' || typeof admission.ticket !== 'string') return undefined
+      let url
+      try { url = new URL(admission.url) } catch { return undefined }
+      if (url.origin !== admission.origin || !url.pathname.endsWith(BOARD_FRAME.pagePath)) return undefined
+      return url.origin + url.pathname.slice(0, -BOARD_FRAME.pagePath.length)
+    }
+
+    function BoardAttempt({ t, path, agentKey, confirmed, onRetry }) {
+      const [answer, setAnswer] = React.useState(undefined)
+      React.useEffect(() => {
+        const nonce = boardNonce()
+        return frameRequest((signal) => send(path, { key: agentKey, nonce }, signal), (result) => {
+          const admission = result?.answer
+          const destination = result?.ok ? boardDestination(admission) : undefined
+          // An unseen address does not get an iframe. Discard its ticket; after explicit
+          // confirmation a fresh admission must still match a confirmed destination.
+          setAnswer(!destination ? null : confirmed.has(destination) ? { admission: { ...admission, nonce } } : { destination })
+        })
+      }, [path, agentKey, confirmed])
+      if (answer === undefined) return loadingState(t, t('boardWaiting'))
+      if (answer === null) return boardRecovery(t, onRetry)
+      if (answer.destination) return emptyState(
+        h('p', { className: CLS.embedLead }, t('boardConfirm')),
+        h('code', { className: CLS.code, dir: 'ltr' }, answer.destination),
+        panelAction(t('boardContinue'), () => { confirmed.add(answer.destination); onRetry() }))
+      return h(BoardFrame, { t, admission: answer.admission, onRetry })
+    }
+
     /** The glyph that opens every not-framed state, in its round well; decorative, as the words say it. */
     const glyphWell = (glyph) => h('span', { className: CLS.embedGlyph, 'aria-hidden': true }, glyph)
     /** The view's "checking" state, before its first answer: DSH's spinner over the words. */
@@ -658,15 +759,16 @@ window.__ModuleLoader__.load({
      * Optional parts:
      * - `state` (and `code`): the state tag; the hint has none, as there is no child to describe;
      * - `onRefresh`: Refresh, enabled by `canRefresh`.
+     * - `action`: navigation between hosted chat and the Task board.
      */
-    function FrameChrome({ t, title, page, state, code, canRefresh, onRefresh, statusWarning, body }) {
+    function FrameChrome({ t, title, page, state, code, canRefresh, onRefresh, statusWarning, action, body }) {
       return h('section', { className: CLS.embed, 'aria-label': title, 'data-fishball-embed': true, 'data-fishball-embed-page': page },
         h('header', { className: CLS.embedBar, 'data-window-drag': true },
           h('span', { className: CLS.embedTitle },
             h(FishballIcon, { size: HEADER_MARK_PX, unread: false, decorative: true }),
             h('span', { className: CLS.embedName }, title)),
           state === undefined ? null : h(FrameState, { state, code, t }),
-          h('div', { className: CLS.embedActions },
+          h('div', { className: CLS.embedActions }, action,
             onRefresh === undefined ? null : h(Button, { type: 'button', size: 'sm', variant: 'ghost', icon: h(IconRefreshOutlineRegular, { size: EMBED_UI.refreshIconPx }), disabled: !canRefresh, onClick: onRefresh }, t('embedRefresh')))),
         statusWarning ? h('p', { role: 'alert' }, t('statusUnreadable')) : null,
         body)
@@ -718,9 +820,9 @@ window.__ModuleLoader__.load({
      * any name but a loopback one gets `hostname-refused` and shows R-UI-02's text instead of a
      * frame. Only an admitted page's fixed document-ready marker can reveal that frame.
      */
-    function makeChildView(ctx, t, route, useTitle) {
+    function makeChildView(ctx, t, route) {
       const frameLang = frameLangStore(ctx.locale)
-      function FishballChildFrame({ title }) {
+      function FishballChildFrame({ title, action }) {
         const page = FRAME_UI.page.chat
         const lang = React.useSyncExternalStore(frameLang.subscribe, frameLang.get)
         const [generation, setGeneration] = React.useState(0)
@@ -740,7 +842,7 @@ window.__ModuleLoader__.load({
         // A hostname refusal stays until the page is opened under another name; any other refusal
         // can be asked again with Refresh, as a framed page can be reloaded.
         const hostnameRefused = admission?.refused === CHILD_UI.hostnameRefused
-        if (!check?.unreadable && status?.code === CHILD_UI.instanceMissing) return hintChrome(t, title)
+        if (!check?.unreadable && status?.code === CHILD_UI.instanceMissing) return hintChrome(t, title, action)
         const body = check?.unreadable && !ready ? null : status === undefined
           ? loadingState(t)
           : !ready
@@ -753,40 +855,54 @@ window.__ModuleLoader__.load({
                   : h('p', { role: 'alert', 'data-fishball-admit-refused': admission.refused ?? '' }, t('admitFailed')))
                 : h(AdmittedFrame, { key: generation, t, src: admission.url, onRetry: reopen })
         return h(FrameChrome, {
-          t, title, page, state, code, statusWarning: check?.unreadable,
+          t, title, page, state, code, action, statusWarning: check?.unreadable,
           canRefresh: !hostnameRefused && (check?.unreadable || (status !== undefined && (!ready || admission !== undefined))),
           onRefresh: refresh,
           body,
         })
       }
-      return function FishballChildView() {
-        const title = useTitle()
-        useWindowOpened()
+      return function FishballChildView({ title, action }) {
         const Gate = seats.use(SEAT.portalGate)
-        const renderFrame = () => h(FishballChildFrame, { title })
+        const renderFrame = () => h(FishballChildFrame, { title, action })
         return Gate === undefined ? renderFrame() : h(Gate, { title, renderFrame })
       }
     }
 
-    /**
-     * The window with no usable instance (Q-G3: "当不存在子实例，包括只连接外部实例时提示用户当前没有子实例运行，
-     * 需要转去外部实例的页面"; R-UI-08 amended by 1.41): the hint, and no frame, state or Retry. An
-     * external agent connected to this connector has its own page, which embed-UI cannot know.
-     */
-    function makeHintView(t, useTitle) {
-      return function FishballHintView() {
-        useWindowOpened()
-        return hintChrome(t, useTitle())
-      }
-    }
-    /** The hint inside the window's chrome: no frame, no state, no Retry. */
-    const hintChrome = (t, title) => h(FrameChrome, {
-      t, title, page: FRAME_UI.page.chat,
+    /** The hint for a hosted chat without a usable instance: no frame, state or Retry. */
+    const hintChrome = (t, title, action) => h(FrameChrome, {
+      t, title, page: FRAME_UI.page.chat, action,
       body: emptyState(
         glyphWell(h(FishballIcon, { size: EMBED_UI.warningIconPx, unread: false, decorative: true })),
         h('p', { className: CLS.embedLead }, t('noInstanceTitle')),
         h('p', { 'data-fishball-no-instance': true }, t('noInstance'))),
     })
+
+    const panelAction = (label, onClick) => h(Button, { type: 'button', size: 'sm', variant: 'ghost', onClick }, label)
+
+    function BoardView({ t, title, path, agentKey, boardRevision, confirmed, action }) {
+      const [generation, setGeneration] = React.useState(0)
+      const retry = () => setGeneration((value) => value + 1)
+      return h(FrameChrome, { t, title, page: BOARD_FRAME.page, action,
+        body: path ? h(BoardAttempt, { key: JSON.stringify([boardRevision, generation]), t, path, agentKey, confirmed, onRetry: retry }) : boardRecovery(t) })
+    }
+
+    function makeWindowView(ctx, t, { page, routes }) {
+      const Chat = page ? makeChildView(ctx, t, routes) : ({ title, action }) => hintChrome(t, title, action)
+      return (useEntry) => function FishballWindow() {
+        const { label: title, key: agentKey, hosted, board, boardRevision } = useEntry()
+        const [showBoard, setShowBoard] = React.useState(false)
+        const [confirmed] = React.useState(() => new Set())
+        useWindowOpened()
+        const path = routes.boardAdmit
+        const chatAction = board && path ? panelAction(t('boardTitle'), () => setShowBoard(true)) : null
+        const boardAction = hosted ? panelAction(t('boardBack'), () => setShowBoard(false)) : null
+        // Keep an existing hosted chat iframe and composer alive while the board is shown.
+        // External windows never mount chat. A withdrawn board does not navigate back to chat.
+        return h(React.Fragment, null,
+          hosted ? h('div', { className: WINDOW_PANE_CLASS, hidden: showBoard }, h(Chat, { title, action: chatAction })) : null,
+          showBoard || !hosted ? h(BoardView, { t, title, path: board ? path : undefined, agentKey, boardRevision, confirmed, action: boardAction }) : null)
+      }
+    }
 
     /**
      * An agent's entry label (the user, 2026-11-21): its name with the first letter capitalised
@@ -814,12 +930,12 @@ window.__ModuleLoader__.load({
      * window survives a rename or a reorder, and goes when the agent goes (DSH then closes it).
      * A snapshot without `windows` is the store's unknown state (a hidden tab or a dropped stream,
      * dsh-agent-connector's eventStore), so the entries stay as they were until a real frame.
-     * @param View - `(useTitle) => Component`, the window for one entry.
+     * @param View - `(useEntry) => Component`, the window for one entry.
      * @param portalHolds - ref-counted hold controller that retains registered entries across transient drops.
      * @returns the disposer of every entry and the subscription.
      */
     function followWindows(ctx, t, store, { View, FirstMark, Plain }, portalHolds) {
-      /** id → {row: {order, label, Icon}, disposeRow, disposeView, title: valueStore} */
+      /** id → { values: valueStore, disposeRow, disposeView } */
       const entries = new Map()
       const sameRow = (a, b) => a.order === b.order && a.label === b.label && a.Icon === b.Icon
       const registerRow = (id, row) => ctx.slots.register({ name: SLOT.panelList, id, order: row.order, locale: NS, label: () => row.label }, row.Icon)
@@ -827,6 +943,7 @@ window.__ModuleLoader__.load({
         const windows = store.get()?.windows
         if (!Array.isArray(windows)) return
         const wanted = new Map(windows.map((agent, index) => [EMBED_UI.panelIdPrefix + agent.key, {
+          key: agent.key, hosted: agent.hosted !== false, board: agent.board === true, boardRevision: agent.boardRevision,
           order: EMBED_UI.panelOrder + index * EMBED_UI.panelOrderStep,
           label: windowLabel(t, agent),
           Icon: index === 0 ? FirstMark : Plain,
@@ -840,15 +957,18 @@ window.__ModuleLoader__.load({
         for (const [id, row] of wanted) {
           const entry = entries.get(id)
           if (entry === undefined) {
-            const title = valueStore(row.label)
-            const useTitle = () => React.useSyncExternalStore(title.subscribe, title.get)
-            const disposeView = ctx.slots.register({ name: SLOT.main, key: id, locale: NS }, View(useTitle))
-            entries.set(id, { row, title, disposeView, disposeRow: registerRow(id, row) })
-          } else if (!sameRow(entry.row, row)) {
-            entry.disposeRow()
-            entry.row = row
-            entry.title.set(row.label)
-            entry.disposeRow = registerRow(id, row)
+            const values = valueStore(row)
+            const useEntry = () => React.useSyncExternalStore(values.subscribe, values.get)
+            const disposeView = ctx.slots.register({ name: SLOT.main, key: id, locale: NS }, View(useEntry))
+            entries.set(id, { values, disposeView, disposeRow: registerRow(id, row) })
+          } else {
+            const before = entry.values.get()
+            const same = sameRow(before, row)
+            if (!same) {
+              entry.disposeRow()
+              entry.disposeRow = registerRow(id, row)
+            }
+            if (!same || before.hosted !== row.hosted || before.board !== row.board || before.boardRevision !== row.boardRevision) entry.values.set(row)
           }
         }
       }
@@ -903,10 +1023,9 @@ window.__ModuleLoader__.load({
         holdPortal: () => portalHolds.hold(),
       }))
       // One Fishball view in DSH's main area and one sidebar row per agent with a window here
-      // (followWindows), as Plugins and Tasks register theirs (§7). The window by availability
-      // (UIM-EP-01): the hosted child's window, or the hint if this page loaded without a locator.
-      // client.js starts the shell only with the connector's backend (Q-U1).
-      const View = (useTitle) => (available.page ? makeChildView(ctx, t, available.routes, useTitle) : makeHintView(t, useTitle))
+      // (followWindows), as Plugins and Tasks register theirs (§7). The connector's live
+      // capabilities decide which actions are available inside each window.
+      const View = makeWindowView(ctx, t, available)
       const parts = { View, FirstMark: makeMark(PlainMark), Plain: PlainMark }
       const store = snapshotStore(available.ui)
       // Both slots must be declared before an entry registers, so the follower runs inside both.

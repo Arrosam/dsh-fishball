@@ -12,8 +12,8 @@
  *   service; their handlers and state are the connector's (R-EXT-13 amended by 1.34).
  * - Offers the connector's UI backend the hosted child's agent as the one whose window this DSH
  *   can open (src/host/services.js `offerWindows`), which decides the sidebar entries.
- * - Registers its own owner-only Fetch routes for availability, the child's status and admission
- *   (src/host/routes.js), which re-serve the locator to embed-UI's web client.
+ * - Registers owner-only routes for availability, hosted chat status/admission and separate
+ *   Task board admission (src/host/routes.js).
  * It holds no state and stores nothing (R-UI-06).
  *
  * `connection` is the only inject: the Fetch registry is read as a property, which Cordis refuses

@@ -54,11 +54,22 @@ export const ADMIT = Object.freeze({
   bodyKeys: Object.freeze(['view', 'lang']),
 })
 
+/** Board admission is separate from hosted chat and never carries an owner cookie to Fishball. */
+export const BOARD_ADMIT = Object.freeze({
+  bodyKeys: Object.freeze(['key', 'nonce']),
+  nonce: /^[A-Za-z0-9_-]{16,64}$/,
+  schemes: Object.freeze(['http:', 'https:']),
+  pagePath: '/api/fishball-board-embed/page',
+  query: Object.freeze({ parent: 'parent', nonce: 'nonce' }),
+  headers: Object.freeze({ origin: 'origin', host: 'host' }),
+})
+
 /**
  * The host half's own authenticated DSH Fetch routes (design §4.2: "its own routes for status,
  * Retry, admission and model sync, re-serving the locator's results to its own web client").
  * DSH's `connection.fetch` registry is exact-path and owner-only, and applies DSH's Host/Origin
- * fence before a handler runs (dsh-client-connection), so a handler checks only its body.
+ * fence before a handler runs (dsh-client-connection). Board admission also requires an explicit
+ * browser Origin, since it uses that origin as the exact parent of a cross-origin frame.
  * `services` answers which services are usable now, so the client registers by availability, and
  * the other routes' page-relative paths (`ROUTE_PREFIX` dropped), so the web client keeps no copy.
  * There is no Retry or model-sync route: both are on the instance's own settings page, which the
@@ -70,12 +81,13 @@ export const ROUTE = Object.freeze({
   services: '/api/dsh-connector-ui/services',
   status: '/api/dsh-connector-ui/child/status',
   admit: '/api/dsh-connector-ui/child/admit',
+  boardAdmit: '/api/dsh-connector-ui/board/admit',
 })
 
 /** The Fetch registration's fixed parts (connection.fetch: methods, requestBody). */
 export const FETCH = Object.freeze({ get: 'GET', post: 'POST', body: 'buffered' })
 
-/** HTTP answers. Every body is JSON; nothing here carries a token, a ticket or a URL but admit's own. */
+/** HTTP answers. Admission responses contain credentials and must not be cached. */
 export const HTTP = Object.freeze({
   ok: 200,
   badRequest: 400,
@@ -100,6 +112,7 @@ export const HTTP = Object.freeze({
 export const REFUSAL = Object.freeze({
   connectorMissing: 'connector-missing',
   unavailable: 'instance-missing',
+  boardUnavailable: 'board-unavailable',
   invalid: 'invalid-request',
   failed: 'operation-failed',
 })
