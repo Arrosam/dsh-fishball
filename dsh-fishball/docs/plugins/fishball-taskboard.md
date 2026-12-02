@@ -149,7 +149,7 @@ the same close; Reopen of such a task sweeps it first.
 | `todo` | `dropped` | Drop → `dropped` | → `in_progress` (attach, or a running session); → `blocked` (a waiting session) |
 | `in_progress` | `blocked`, `awaiting_review` (rule 4); `done`, `dropped` (always: closing) | Drop → `dropped` | → `blocked` (a waiting session, or routine expiry) |
 | `blocked` | `awaiting_review`, `done`, `dropped` | Drop → `dropped` | → `in_progress` (a running session, or the end of a wait); a waiting session sets reason `waiting_for_owner` |
-| `awaiting_review` | `done`, `dropped` | Approve → `done`; Drop → `dropped` | → `in_progress` (a running session: rework); → `blocked` (a waiting session) |
+| `awaiting_review` | `done`, `dropped` | Approve → `done`; Send back → `todo` (feedback required); Drop → `dropped` | → `in_progress` (a running session: rework); → `blocked` (a waiting session) |
 | `done` | `dropped` | Reopen → `todo` (instruction required) | none |
 | `dropped` | `done` | Reopen → `todo` (instruction required) | none |
 
@@ -283,13 +283,11 @@ change to the summary.
   icon button that becomes **Cancel** in the very same slot while its short confirmation (Drop) or
   its one-line "Why reopen / how to continue (required)" field (Reopen, disabled while it is blank; Enter confirms, Escape
   cancels) is open (§3.1).
-- **Approve** (awaiting-review cards only): a labeled outline button immediately left of Drop. One
-  click approves (§3.1); it is a native button outside the title's quote button, so it never quotes
-  and leaves the composer draft untouched. Success shows "Approved: <title>." at the top of the board
-  and the task moves to Completed; focus moves to the board heading. When a session could not be
-  stopped, the line says so for the approval: "Approved: <title>. These sessions could not be stopped
-  and were only detached: <ids>. Fishball has been told." (Drop's says "Task dropped. …"). A refusal
-  shows the board's error line (stale: "the board changed meanwhile"; otherwise the code and hint).
+- **Task reviews** appear in the chat's **Waiting for you** panel. Approve moves the task to Done;
+  Reject opens the required feedback field, and Send back moves the task to Todo and wakes Fishball
+  once with that feedback. Neither successful decision adds a notice above the composer or changes
+  its draft. Refusals stay on the review row; an approval still warns if sessions could only be
+  detached. See the [Task Board v2 design](../../../docs/design/taskboard-v2.md#6-board-presentation-revised-by-samuel).
 - **Settings** (unchanged): an icon-only gear in the board header's top-right corner opens the
   auto-update model picker (with its privacy note), the paused-by-Stop state with Resume, and the
   import notice with **Enable imported tasks**; its way back, an icon-only close "Back to task board",
@@ -320,8 +318,8 @@ auto-switches). A task blocked because a session waits never wakes Fishball: the
 through its normal channel; when the wait ends the task returns to `in_progress` (an edge) and wakes
 by the rules below if nothing runs.
 Zero attachments counts as zero running. `todo` (the user, 2026-12-02: whatever its routine), `blocked`,
-`awaiting_review`, `done`, `dropped` never wake. The owner's Reopen (§4) is the one exception: one wake
-for that reopen only, carrying the instruction.
+`awaiting_review`, `done`, and `dropped` do not wake Fishball just because of their status. The owner's
+Reopen and Send back (§4) each queue one wake carrying the instruction or feedback, respectively.
 
 **When:** Fishball must be idle (its manager agent not running), not paused by the owner, and with no
 open question card. Triggers:

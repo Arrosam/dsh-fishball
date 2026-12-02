@@ -2,7 +2,7 @@ import { exportPath } from 'fishball-test-helpers/packages'
 import { createWorld } from 'fishball-test-helpers/scripted-page'
 import { PAGE_STREAM, RIGHT_SIDEBAR, TASKBOARD } from './constants.mjs'
 
-export function taskboardWorld({ pageStream, ...options } = {}) {
+export function taskboardWorld({ pageStream, services, ...options } = {}) {
   const world = createWorld({
     ...options,
     clients: [{ id: TASKBOARD.moduleId, file: exportPath(TASKBOARD.package, TASKBOARD.clientExport) }],
@@ -10,6 +10,7 @@ export function taskboardWorld({ pageStream, ...options } = {}) {
       [RIGHT_SIDEBAR.controller]: { openTab() {}, openResource() {} },
       [RIGHT_SIDEBAR.tabs]: { register: () => () => {} },
       [PAGE_STREAM.client]: pageStream,
+      ...services,
     },
   })
   // The shared scripted renderer handles functions only. Adapt class rendering for markup and

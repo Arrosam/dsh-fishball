@@ -40,7 +40,7 @@ window.__ModuleLoader__.load({
       waitingSlot: 'fishball.waiting.row',
       waitingSource: 'data-fishball-waiting-source',
       reviewWash: '18%',
-      level: Object.freeze({ info: 'info', error: 'error' }),
+      errorLevel: 'error',
       blockHook: Object.freeze({ time: 'time', dependency: 'dependency', feedback: 'userFeedback' }),
       reminder: Object.freeze({
         active: 'active', passive: 'passive', due: 'due', suspended: 'suspended',
@@ -164,15 +164,14 @@ window.__ModuleLoader__.load({
         acknowledgeReminder: 'acknowledge-reminder', saveReminder: 'save-reminder',
       }),
       /**
-       * The owner actions: the route each posts to, its success copy (given the task's `title`) and,
-       * for the two that close a task (and so stop its sessions), the copy naming sessions that could
-       * not be stopped.
+       * The owner actions: the route each posts to, optional success copy, and (for task closes)
+       * the warning naming sessions that could not be stopped.
        */
       owner: Object.freeze({
         drop: Object.freeze({ name: 'drop', route: 'drop', done: 'dropped', unstopped: 'droppedUnstopped' }),
-        approve: Object.freeze({ name: 'approve', route: 'approve', done: 'approved', unstopped: 'approvedUnstopped' }),
+        approve: Object.freeze({ name: 'approve', route: 'approve', unstopped: 'approvedUnstopped' }),
         reopen: Object.freeze({ name: 'reopen', route: 'reopen', done: 'reopened' }),
-        sendBack: Object.freeze({ name: 'sendBack', route: 'sendBack', done: 'sentBack' }),
+        sendBack: Object.freeze({ name: 'sendBack', route: 'sendBack' }),
         feedback: Object.freeze({ name: 'feedback', route: 'feedback', done: 'feedbackSent' }),
         reminder: Object.freeze({ name: 'reminder', route: 'reminder', done: 'reminderSaved' }),
       }),
@@ -238,8 +237,8 @@ window.__ModuleLoader__.load({
       droppedUnstopped: 'Task dropped. These sessions could not be stopped and were only detached: {sessions}. Fishball has been told.',
       reopenTask: 'Reopen task', reopenPlaceholder: 'Why reopen / how to continue (required)', confirmReopen: 'Reopen',
       reopened: 'Task reopened.',
-      approve: 'Approve', approveTask: 'Approve {title}', approved: 'Approved: {title}.',
-      reject: 'Reject', sendBack: 'Send back', sentBack: 'Sent back: {title}.', feedbackLabel: 'Feedback', saving: 'Saving…',
+      approve: 'Approve',
+      reject: 'Reject', sendBack: 'Send back', feedbackLabel: 'Feedback', saving: 'Saving…',
       whatToReview: 'What to review', resultSummary: 'Result summary', legacyReview: 'Legacy review',
       approvalBlocked: 'Fishball must submit a fresh review before this task can be approved.',
       reviewStale: 'This review changed or became stale. Check the current card before trying again.',
@@ -259,7 +258,7 @@ window.__ModuleLoader__.load({
       reminderDaily: 'Daily at {time} ({zone})', reminderEvery: 'Every {span}',
       reminderAt: 'ISO date and time with an explicit offset or Z', reminderInterval: 'Interval in seconds (minimum {n})',
       reminderTime: 'Local time', reminderZone: 'IANA time zone', save: 'Save',
-      approvedUnstopped: 'Approved: {title}. These sessions could not be stopped and were only detached: {sessions}.',
+      approvedUnstopped: 'These sessions for {title} could not be stopped and were only detached: {sessions}.',
       // Settings.
       boardHost: 'Task board host address', boardHostAutomatic: 'Automatic',
       boardHostEffective: 'Current address: {address}', boardHostUnavailable: 'No address is available automatically.',
@@ -315,8 +314,8 @@ window.__ModuleLoader__.load({
       droppedUnstopped: '任务已放弃。以下会话无法停止，仅已解除关联：{sessions}。已告知 Fishball。',
       reopenTask: '重新打开任务', reopenPlaceholder: '为什么重新打开 / 如何继续（必填）', confirmReopen: '重新打开',
       reopened: '任务已重新打开。',
-      approve: '批准', approveTask: '批准 {title}', approved: '已批准：{title}。',
-      reject: '拒绝', sendBack: '退回', sentBack: '已退回：{title}。', feedbackLabel: '反馈', saving: '正在保存…',
+      approve: '批准',
+      reject: '拒绝', sendBack: '退回', feedbackLabel: '反馈', saving: '正在保存…',
       whatToReview: '复核内容', resultSummary: '结果摘要', legacyReview: '旧版复核',
       approvalBlocked: 'Fishball 需要提交新的复核，才能批准此任务。',
       reviewStale: '这项复核已更改或失效。请检查当前卡片后重试。',
@@ -336,7 +335,7 @@ window.__ModuleLoader__.load({
       reminderDaily: '每天 {time}（{zone}）', reminderEvery: '每 {span}',
       reminderAt: 'ISO 日期和时间，含明确时区偏移或 Z', reminderInterval: '间隔秒数（最少 {n} 秒）',
       reminderTime: '当地时间', reminderZone: 'IANA 时区', save: '保存',
-      approvedUnstopped: '已批准：{title}。以下会话无法停止，仅已解除关联：{sessions}。',
+      approvedUnstopped: '任务「{title}」的以下会话无法停止，仅已解除关联：{sessions}。',
       boardHost: '任务板主机地址', boardHostAutomatic: '自动',
       boardHostEffective: '当前地址：{address}', boardHostUnavailable: '没有可自动使用的地址。',
       boardHostHint: '请输入 HTTPS 地址，或在本机使用 HTTP。留空则自动选择。',
@@ -589,13 +588,13 @@ window.__ModuleLoader__.load({
     /** A close's (Drop's, Approve's) sessions that could not be stopped or released (the owner's line names them). */
     const failedOf = (body) => list(body?.sessions).filter((session) => session.outcome === BOARD.failedOutcome).map((session) => shortIdOf(session.sessionId))
     /**
-     * The outcome line of any write, from the route's answer: `copy.done` names its success copy,
+     * The outcome of a write, from the route's answer: `copy.done` names optional success copy,
      * `copy.unstopped` (a close's) the one naming sessions it could not stop.
      */
     function outcomeOf(t, { status, body }, copy, vars) {
       if (status === BOARD.http.ok && body?.ok === true) {
         const failed = failedOf(body)
-        return failed.length > 0 && copy.unstopped ? { text: t(copy.unstopped, { ...vars, sessions: failed.join(BOARD.listSeparator) }), done: true, error: true } : { text: t(copy.done, vars), done: true }
+        return failed.length > 0 && copy.unstopped ? { text: t(copy.unstopped, { ...vars, sessions: failed.join(BOARD.listSeparator) }), done: true, error: true } : { text: copy.done ? t(copy.done, vars) : undefined, done: true }
       }
       const code = body?.code
       if (code === BOARD.code.reviewStale) return { text: t('reviewStale'), error: true, stale: true }
@@ -1393,7 +1392,7 @@ window.__ModuleLoader__.load({
       const inline = active && affected && sectionOpen(affected.status) && (
         kind === BOARD.owner.feedback.name ? affected.block?.hook?.requestId === subjectId
           : reminderEditable(affected) || (flips.has(BOARD.flip.details + taskId) && list(affected.reminders).some(({ id }) => id === subjectId)))
-      if (outcome && (!outcome.error || !inline || outcome.done)) lines.push({ text: outcome.text, error: outcome.error })
+      if (outcome?.text && (!outcome.error || !inline || outcome.done)) lines.push({ text: outcome.text, error: outcome.error })
       const framed = (content) => h(BoardPane, { ref: pane, board, active, reveal, heading }, content)
       if (!active) return framed(h(Settings, { key: screen, t, board, write, back: { label: t('backToBoard'), onClick: () => go(BOARD.screen.board) }, lines }))
       // Quote goes through DSH's own composer action; it never sends a message or mutates the task.
@@ -1484,7 +1483,8 @@ window.__ModuleLoader__.load({
               return false
             }
             setDecided(true)
-            notify?.(result.error ? BOARD.level.error : BOARD.level.info, result.text)
+            // Successful decisions leave the waiting feed; keep a cleanup warning visible after the row goes away.
+            if (result.error) notify?.(BOARD.errorLevel, result.text)
             return true
           },
         }

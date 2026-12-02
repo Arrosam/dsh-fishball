@@ -490,7 +490,7 @@ session as part of this change.
 
 ## Fishball question cards
 
-**Task Board v2:** pending task reviews share the same **Waiting for you** list in Fishball chat. The Task Board shows their status only. The row is derived from the committed review, uses the existing owner decisions, and gets the existing per-batch panel notice instead of a second task-status notice. Managed worker requests still go to Fishball, not directly to the panel. See [Task Board v2](../docs/design/taskboard-v2.md#6-board-presentation-revised-by-samuel).
+**Task Board v2:** pending task reviews share the same **Waiting for you** list in Fishball chat. The Task Board shows their status only. The row is derived from the committed review, uses the existing owner decisions, and gets the existing per-batch panel notice instead of a second task-status notice. Successful Approve and Send back remove the decided row without echoing the decision above the composer; failures and worker cleanup warnings are still shown. Send back still moves the task to Todo and wakes Fishball once with the owner’s feedback. Managed worker requests still go to Fishball, not directly to the panel. See [Task Board v2](../docs/design/taskboard-v2.md#6-board-presentation-revised-by-samuel).
 
 | Point | Decision |
 |---|---|
