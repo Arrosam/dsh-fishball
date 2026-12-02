@@ -25,6 +25,15 @@ async function openSettings(t, { navigation = true } = {}) {
       async listBundles() { return { ok: true, value: BUNDLE_INVENTORY } },
     } },
   })
+  // This fixture keeps composition fixed; rc.3 describes its namespaces as a list of rows.
+  const configForms = world.services.configForms
+  const directory = {
+    status: DSH.status.ready,
+    view: { namespaces: [...world.namespaces].map(([ns, state]) => ({ ns, ...state })), writable: true, hasDocument: true },
+    error: null,
+  }
+  const describe = { ...configForms.describe(), getSnapshot: () => directory }
+  configForms.describe = () => describe
   // The harness's generic proxy supplies a refusal for unknown Remote namespaces. Let Cordis
   // resolve this real namespace service instead, as it does for the scripted remote.session.
   const remote = world.services.remote
