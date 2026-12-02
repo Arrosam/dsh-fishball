@@ -121,6 +121,8 @@ export const MODEL_NAME = Object.freeze({
   /** Design §6.3: no tool the model is offered carries DSH's MCP-client prefix. */
   rawPrefix: 'mcp__',
   withheld: Object.freeze([TOOL.inboxPoll, TOOL.inboxAck, TOOL.pair, TOOL.setName]),
+  /** Task Board worker lifecycle operations are available only through a scoped plugin bridge. */
+  pluginOnly: Object.freeze([TOOL.sessionLifecycle, TOOL.sessionWatchGrant, TOOL.sessionWatchRevoke, TOOL.sessionCleanup]),
 })
 /** The model-facing name of a public tool name (Fishball 2026-11-15; K2 EXTERNAL_NAME since DECIDED #W3-2). */
 export function modelName(publicName) {

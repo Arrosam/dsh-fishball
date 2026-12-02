@@ -19,7 +19,9 @@
  * public name becomes `__` (`embed-ui.attention.signal` → `embed-ui__attention__signal`); a mapped
  * name over 64 characters, starting with `mcp__`, without a namespace or clashing is not offered and
  * is logged once; core tools keep their names, and `inbox_poll`, `inbox_ack`, `pair`, `set_name`
- * are withheld from the model and from X12. The link is always called with the public name.
+ * are withheld from the model and from X12. The worker lifecycle tools are available to scoped X12
+ * callers, not the model. The light-only attention signal is also absent from the model offer.
+ * The link is always called with the public name.
  * The call order, `present(event)` for every event, and X12 are Fishball's answers 2–4 of the same day.
  */
 import assert from 'node:assert/strict'
@@ -41,10 +43,10 @@ const names = (tools) => tools.map((t) => t.name).sort()
 const isContributed = (tool) => tool.name.includes(MODEL_NAME.to)
 /** What the target connector lists: K1's core tools, then the contributed ones (EXT-UC-01 step 3). */
 const listed = (...contributed) => [...TOOLS, ...contributed.flat()]
-/** The core tools Fishball's model is offered: K1's, minus the four withheld ones (Fishball 2026-11-15). */
-const CORE_OFFERED = TOOLS.filter((t) => !MODEL_NAME.withheld.includes(t.name))
-/** The listed tools the model is expected to see: the withheld core tools left out. */
-const offerable = (tools) => tools.filter((t) => !MODEL_NAME.withheld.includes(t.name))
+/** The model sees neither link-owned tools, plugin-only lifecycle tools, nor the attention signal. */
+const NEVER_MODEL = new Set([...MODEL_NAME.withheld, ...MODEL_NAME.pluginOnly, ATTENTION.signal])
+const offerable = (tools) => tools.filter(({ name }) => !NEVER_MODEL.has(name))
+const CORE_OFFERED = offerable(TOOLS)
 /** The offered tool for a public name, found by its model-facing name. */
 const offeredNamed = (offered, publicName) => offered.find((t) => t.name === modelName(publicName))
 const modelNames = (tools) => tools.map((t) => modelName(t.name)).sort()
@@ -207,13 +209,13 @@ export function registerFacadeCases() {
 
   // ------------------------------------------------------------------ EXT-DT-03 (decision table, Fishball side)
 
-  caseTest('EXT-DT-03', 'E8', 'standalone F → C: Fishball\'s model is offered core and contributed tools except the raw attention signal', async (t) => {
+  caseTest('EXT-DT-03', 'E8', 'standalone F → C: Fishball\'s model is offered the public model tools, including contributed tools other than the attention signal', async (t) => {
     const contributed = [...FIXTURE.x, ...FIXTURE.attention]
-    const w = await worldFor(t, { tools: listed(contributed) })
+    const tools = listed(contributed)
+    const w = await worldFor(t, { tools })
     const offered = await w.offered()
-    const visible = contributed.filter(({ name }) => name !== ATTENTION.signal)
-    assertOffersEvery(offered, listed(visible))
-    assert.deepEqual(offeredContributed(offered), modelNames(visible), 'only the attention signal is withheld')
+    assertOffersEvery(offered, tools)
+    assert.deepEqual(offeredContributed(offered), modelNames(offerable(contributed)), 'only the attention signal is withheld among contributed tools')
     assertNoRawMcp(offered)
   })
 
@@ -232,7 +234,7 @@ export function registerFacadeCases() {
 
   // ------------------------------------------------------------------ EP: what the target lists
 
-  caseTest('F-FACADE EP', 'core only (E1 seen by F)', 'C lists no contributed tool: every core tool is offered and no contributed one', async (t) => {
+  caseTest('F-FACADE EP', 'core only (E1 seen by F)', 'C lists no contributed tool: every model-visible core tool is offered and no contributed one', async (t) => {
     const w = await worldFor(t, { tools: listed() })
     const offered = await w.offered()
     assertOffersEvery(offered, CORE_OFFERED)
@@ -262,6 +264,25 @@ export function registerFacadeCases() {
     for (const name of MODEL_NAME.withheld) assert.equal(offered.find((o) => o.name === name), undefined, `${name} is offered to the model`)
     const x12 = w.bridge.bridge(FIXTURE.pluginX12, MODEL_NAME.withheld)
     for (const name of MODEL_NAME.withheld) assert.equal(x12.supports(name), false, `X12 supports ${name}`)
+  })
+
+  caseTest('F-FACADE EP', 'plugin-only worker lifecycle tools', 'listed worker lifecycle tools stay off the model and are available to a plugin with the matching X12 scope', async (t) => {
+    const tools = listed()
+    const w = await worldFor(t, { tools })
+    const offered = await w.offered()
+    const scoped = w.bridge.bridge(FIXTURE.pluginX12, MODEL_NAME.pluginOnly)
+    const unscoped = w.bridge.bridge(FIXTURE.pluginX12, [])
+    for (const name of MODEL_NAME.pluginOnly) {
+      assert.ok(tools.some((tool) => tool.name === name), `fixture must list ${name}`)
+      assert.equal(offeredNamed(offered, name), undefined, `${name} is offered to the model`)
+      assert.equal(scoped.supports(name), true, `scoped X12 does not support ${name}`)
+      assert.equal(unscoped.supports(name), false, `unscoped X12 supports ${name}`)
+    }
+    const args = { sessionId: FIXTURE.sessionId }
+    assert.equal((await unscoped.call(TOOL.sessionLifecycle, args)).code, K1.forbidden)
+    assert.deepEqual(w.link.sent(), [])
+    assert.equal((await scoped.call(TOOL.sessionLifecycle, args)).ok, true)
+    assert.deepEqual(w.link.sent(), [{ name: TOOL.sessionLifecycle, args, sent: true }])
   })
 
   // Names the mapping refuses: not offered, logged once (Fishball 2026-11-15). BVA on the 64-character
@@ -417,7 +438,7 @@ export function registerFacadeCases() {
     assertOffersEvery(offered, listed([kept]))
   })
 
-  caseTest('F-FACADE ST', 'list_changed (all contributed gone)', 'C withdraws every contributed tool: only core tools are offered', async (t) => {
+  caseTest('F-FACADE ST', 'list_changed (all contributed gone)', 'C withdraws every contributed tool: only model-visible core tools are offered', async (t) => {
     const w = await worldFor(t, { tools: listed(FIXTURE.x, FIXTURE.attention) })
     w.link.listChanged(listed())
     const offered = await w.offered()
@@ -428,7 +449,7 @@ export function registerFacadeCases() {
   // ------------------------------------------------------------------ BVA: the contributed-tool count
 
   for (const [label, contributed] of [['0', []], ['1', FIXTURE.remote], ['n', [...FIXTURE.x, ...FIXTURE.attention]]]) {
-    const modelVisibleCount = contributed.filter(({ name }) => name !== ATTENTION.signal).length
+    const modelVisibleCount = offerable(contributed).length
     caseTest('F-FACADE BVA', `count ${label}`, `the model-visible contributed-tool count is ${modelVisibleCount} of ${contributed.length} listed`, async (t) => {
       const w = await worldFor(t, { tools: listed(contributed) })
       assert.equal(w.bridge.contributedCount(), modelVisibleCount)
