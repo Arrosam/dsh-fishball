@@ -2022,3 +2022,26 @@ HLP-WCAG-EP-01 parseColour("rgb(0 255 0 / 25%)")  →  HLP-WCAG-EP-01
 HLP-WCAG-EP-01 parseColour("color(srgb 1 0.5 0 / 0.4)")  →  HLP-WCAG-EP-01
 HLP-WCAG-EP-01 parseColour("\#f00")  →  HLP-WCAG-EP-01
 HLP-WCAG-EP-01 parseColour("\#00ff0080")  →  HLP-WCAG-EP-01
+
+### dsh-connector-test-helpers
+
+dsh-connector-test-helpers — chore/slim removal map
+
+Before: 2 files, 19 passed (11 helper + 8 independence), 0 skipped. After: 2 files, 9 passed (8 helper + 1 independence), 0 skipped or failed. 47.4% retained (9/19). Node 24.22.2; lab SDK 0.2.2-rc.3. Historical baseline /tmp/dsh-slim-baseline/dsh-connector-test-helpers.tap; isolated log /tmp/dsh-slim-helpers.ETPKzc/dsh-connector-test-helpers.log. Existing historical inventory reporter was not edited: DSH_TEST_NAMES produced nine valid pass JSONL records at /tmp/dsh-slim-helpers.ETPKzc/connector.names.jsonl.
+
+One discovery tree proves positive suites, shipped UI, non-suites and ignored directories; synthetic workspace ownership and real connector UI mapping remain individually tested. Independence still checks each discovered workspace, preserving every reported offending path; no release integrations ran. Version selection tests use isolated explicit current and a synthetic missing matrix entry; no release integration command was run.
+
+Exact original names no longer registered (including retitled survivors), to surviving case IDs:
+HLP-EP-01 discovery: only *.test.mjs files inside a tests/ folder are suites  →  HLP-EP-01 (same discovery rules consolidated in one tree)
+HLP-EP-08 a nested component that is not a workspace (shipped inside its parent) is tested with its parent  →  HLP-EP-01 (same discovery rules consolidated in one tree)
+HLP-EP-03 discovery: node_modules and dot folders are never searched  →  HLP-EP-01 (same discovery rules consolidated in one tree)
+HLP-EP-04 day to day a run covers the current DSH only  →  HLP-EP-04 (current override with throwaway HOME and no matrix)
+HLP-EP-07 regression: the current DSH is found under the runner's throwaway HOME, and DSH_TEST_CURRENT names it  →  HLP-EP-04 (current override with throwaway HOME and no matrix)
+INDEP-EP-01 dsh-connector-test-helpers: its tests import no other package's files by path and nothing of the old root test/ folder  →  INDEP-EP-01 (all workspace paths scanned, exact file/specifier reported on failure)
+INDEP-EP-01 dsh-connector-adapter: its tests import no other package's files by path and nothing of the old root test/ folder  →  INDEP-EP-01 (all workspace paths scanned, exact file/specifier reported on failure)
+INDEP-EP-01 dsh-connector-integration-watchdog: its tests import no other package's files by path and nothing of the old root test/ folder  →  INDEP-EP-01 (all workspace paths scanned, exact file/specifier reported on failure)
+INDEP-EP-01 dsh-connector-shared: its tests import no other package's files by path and nothing of the old root test/ folder  →  INDEP-EP-01 (all workspace paths scanned, exact file/specifier reported on failure)
+INDEP-EP-01 dsh-connector-integration-package-icons: its tests import no other package's files by path and nothing of the old root test/ folder  →  INDEP-EP-01 (all workspace paths scanned, exact file/specifier reported on failure)
+INDEP-EP-01 dsh-agent-connector: its tests import no other package's files by path and nothing of the old root test/ folder  →  INDEP-EP-01 (all workspace paths scanned, exact file/specifier reported on failure)
+INDEP-EP-01 dsh-connector-amenities: its tests import no other package's files by path and nothing of the old root test/ folder  →  INDEP-EP-01 (all workspace paths scanned, exact file/specifier reported on failure)
+INDEP-EP-01 dsh-connector-watchdog: its tests import no other package's files by path and nothing of the old root test/ folder  →  INDEP-EP-01 (all workspace paths scanned, exact file/specifier reported on failure)

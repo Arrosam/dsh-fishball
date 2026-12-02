@@ -2,8 +2,8 @@
  * The repository's test-independence rule, checked on every package: a package's tests reach other
  * packages only by package name (their public exports) or through dsh-connector-test-helpers; they
  * never import another package's tests or source files by relative path, and nothing imports the old
- * root test/ folder. Technique: EP over every import specifier of every test file (one case per
- * package).
+ * root test/ folder. Technique: EP over every import specifier of every test file (one contract across
+ * all workspaces).
  */
 import assert from 'node:assert/strict'
 import fs from 'node:fs'
@@ -33,10 +33,9 @@ function testFiles(dir) {
   return found
 }
 
-for (const dir of workspaces) {
-  const name = JSON.parse(fs.readFileSync(path.join(dir, 'package.json'), 'utf8')).name
-  test(`INDEP-EP-01 ${name}: its tests import no other package's files by path and nothing of the old root test/ folder`, () => {
-    const offending = []
+test('INDEP-EP-01 workspace tests do not reach other packages or the old root test folder by relative import', () => {
+  const offending = []
+  for (const dir of workspaces) {
     for (const file of testFiles(dir)) {
       for (const m of fs.readFileSync(file, 'utf8').matchAll(SPECIFIER)) {
         const target = path.resolve(path.dirname(file), m[2])
@@ -44,6 +43,6 @@ for (const dir of workspaces) {
         if (owner !== dir || !target.startsWith(MONOREPO + path.sep)) offending.push(`${path.relative(MONOREPO, file)} → ${m[2]}`)
       }
     }
-    assert.deepEqual(offending, [])
-  })
-}
+  }
+  assert.deepEqual(offending, [])
+})
