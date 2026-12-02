@@ -234,18 +234,17 @@ export const eventually = (predicate, timeoutMs = INPROC.wait.settleMs) => until
 
 const CRON_CLOCK = Object.freeze({ minuteMs: 60_000, leadMs: 2_000, api: 'Date' })
 
-/** Keep real SDK timers; freeze the calendar while the test prepares the recurring occurrence. */
-export async function recurringClock(t, world) {
+/** Freeze calendar time during setup, leaving real reminder and SDK timers running. */
+export async function reminderClock(t, world, leadMs, startAt = (now) => now) {
   await world.activate()
-  const due = Math.ceil((Date.now() + CRON_CLOCK.leadMs) / CRON_CLOCK.minuteMs) * CRON_CLOCK.minuteMs
-  t.mock.timers.enable({ apis: [CRON_CLOCK.api], now: due - CRON_CLOCK.leadMs })
+  t.mock.timers.enable({ apis: [CRON_CLOCK.api], now: startAt(Date.now()) })
   // Close the reminder before restoring Date so its next queued turn cannot jump clocks.
   world.defer(async () => {
     try { await world.close() } finally { t.mock.timers.reset() }
   })
   return {
-    // Jump just to the first occurrence, leaving the next cron boundary in the future.
-    makeDue: () => t.mock.timers.tick(CRON_CLOCK.leadMs),
+    // Advance calendar time only; the dispatcher is still woken by its real timer.
+    makeDue: () => t.mock.timers.tick(leadMs),
     async eventually(predicate, timeoutMs = INPROC.wait.settleMs) {
       const deadline = performance.now() + timeoutMs
       for (;;) {
@@ -255,4 +254,12 @@ export async function recurringClock(t, world) {
       }
     },
   }
+}
+
+/** Place the first cron occurrence one lead interval away, not the next minute by chance. */
+export function recurringClock(t, world) {
+  return reminderClock(t, world, CRON_CLOCK.leadMs, (now) => {
+    const due = Math.ceil((now + CRON_CLOCK.leadMs) / CRON_CLOCK.minuteMs) * CRON_CLOCK.minuteMs
+    return due - CRON_CLOCK.leadMs
+  })
 }

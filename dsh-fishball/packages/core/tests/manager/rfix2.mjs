@@ -22,7 +22,7 @@ import assert from 'node:assert/strict'
 import fs from 'node:fs'
 import test from 'node:test'
 import { setTimeout as sleep } from 'node:timers/promises'
-import { INPROC, eventually, openInproc, recurringClock } from './inproc.mjs'
+import { INPROC, eventually, openInproc, recurringClock, reminderClock } from './inproc.mjs'
 import { CREATE_BOUND_BYTES, RFIX, T, busyOn, codeOf, listOf, listedTitles, name, oneShot, storeText, userTurn } from './rfix.mjs'
 
 const MAX = INPROC.store.maxBytes
@@ -37,8 +37,8 @@ const RFIX2 = Object.freeze({
   fillChar: 'x',
   growChar: 'y',
   seedPromptBytes: 1,
-  /** A due one-shot comes due after the store was filled (filling takes well under this). */
-  dueSeconds: 10,
+  /** Use the shortest whole-second delay; calendar time stays frozen until sizing completes. */
+  dueSeconds: 1,
   dueTitle: (row) => 'fbtest-rfix2-due-' + row,
   /** The growth rows start here, below every target. */
   updateStartPercent: 88,
@@ -178,6 +178,20 @@ function registerUpdate() {
   }
 }
 
+async function oneShotClock(t, w) {
+  return reminderClock(t, w, RFIX2.dueSeconds * RFIX2.msPerSecond)
+}
+
+/** Advance only after verifying the real store and manager are still in their pre-due state. */
+async function makeOneShotDue(clock, w, title, marker) {
+  const item = listOf(await w.tool(RFIX.tool.list, {})).find((entry) => entry.title === title)
+  assert.ok(Date.parse(item?.scheduledAt) > Date.now(), 'harness: the one-shot is not still in the future')
+  assert.equal((await w.admissions(marker)).length, 0, 'the one-shot was admitted before its deadline')
+  assert.equal(storeText(w).includes(RFIX2.pending), false, 'the one-shot was recorded pending before its deadline')
+  assert.equal(fileBytes(w), CREATE_BOUND_BYTES, 'harness: the store is not exactly at the 90% boundary')
+  clock.makeDue()
+}
+
 // ================================================================== delivery in a store filled to 90%
 function registerDelivery() {
   /** Fills the store with creates to exactly the 90% boundary; the due reminder exists already. */
@@ -189,14 +203,15 @@ function registerDelivery() {
   }
   test(name('RFIX2-DELIVER-ST-01', 'one-shot', `a one-shot comes due in a store creates filled to exactly ${CREATE_BOUND_BYTES} bytes → handed to the manager once, then removed`), T, async (t) => {
     const w = await openInproc(t, { reminders: true })
+    const clock = await oneShotClock(t, w)
     const title = RFIX2.dueTitle('oneshot')
     const marker = await oneShot(w, title, RFIX2.dueSeconds)
     await fillToBound(w)
-    assert.equal((await w.admissions(marker)).length, 0, 'harness: the reminder came due before the store was filled')
-    assert.ok(await eventually(async () => (await w.admissions(marker)).length === 1), 'the due reminder was not delivered in a store at 90%')
+    await makeOneShotDue(clock, w, title, marker)
+    assert.ok(await clock.eventually(async () => (await w.admissions(marker)).length === 1), 'the due reminder was not delivered in a store at 90%')
     await sleep(INPROC.wait.quietMs * 2)
     assert.equal((await w.admissions(marker)).length, 1, 'admissions')
-    assert.ok(await eventually(async () => !(await listedTitles(w)).includes(title)), 'the delivered one-shot was not removed')
+    assert.ok(await clock.eventually(async () => !(await listedTitles(w)).includes(title)), 'the delivered one-shot was not removed')
     assert.equal(storeText(w).includes(marker), false, 'the delivered one-shot is still in the store file')
   })
   test(name('RFIX2-DELIVER-ST-01', 'recurring', `a recurring reminder (cron every minute) comes due in a store creates filled to exactly ${CREATE_BOUND_BYTES} bytes → delivered, lastDelivery recorded, moved on (the store passes 90%)`), RFIX2.cronTimeout, async (t) => {
@@ -227,6 +242,7 @@ function registerAboveBound() {
   async function aboveBound(t, row) {
     const busy = busyOn(INPROC.busyText)
     const w = await openInproc(t, { reminders: true, onRequest: busy.onRequest })
+    const clock = await oneShotClock(t, w)
     w.defer(() => busy.release())
     const agent = await w.activate()
     userTurn(w, agent, INPROC.busyText)
@@ -236,11 +252,10 @@ function registerAboveBound() {
     const size = await sizer(w)
     const fill = await size.createTo(CREATE_BOUND_BYTES)
     accepted(fill.r, 'harness: the create to the 90% boundary')
-    assert.equal(fileBytes(w), CREATE_BOUND_BYTES, 'harness: the store is not exactly at the 90% boundary')
-    assert.equal(storeText(w).includes(RFIX2.pending), false, 'harness: the occurrence came due before the store was filled')
-    assert.ok(await eventually(() => storeText(w).includes(RFIX2.pending)), 'the due occurrence was not recorded pending in a store at 90%')
+    await makeOneShotDue(clock, w, dueTitle, marker)
+    assert.ok(await clock.eventually(() => storeText(w).includes(RFIX2.pending)), 'the due occurrence was not recorded pending in a store at 90%')
     assert.ok(fileBytes(w) > CREATE_BOUND_BYTES, 'harness: the pending record did not take the store above 90%')
-    return { w, busy, size, fill, dueTitle, marker }
+    return { w, busy, size, fill, dueTitle, marker, clock }
   }
   const promptOf = async (w, id) => listOf(await w.tool(RFIX.tool.list, {})).find((e) => e.id === id)
   const ROWS = [
@@ -282,10 +297,10 @@ function registerAboveBound() {
   test(name('RFIX2-ABOVE-ST-01', 'pending → delivered', 'the occurrence pending in a store above 90% is delivered once when the busy turn ends, then removed'), T, async (t) => {
     const s = await aboveBound(t, 'release')
     s.busy.release()
-    assert.ok(await eventually(async () => (await s.w.admissions(s.marker)).length === 1), 'the pending occurrence was not delivered')
+    assert.ok(await s.clock.eventually(async () => (await s.w.admissions(s.marker)).length === 1), 'the pending occurrence was not delivered')
     await sleep(INPROC.wait.quietMs * 2)
     assert.equal((await s.w.admissions(s.marker)).length, 1, 'admissions')
-    assert.ok(await eventually(async () => !(await listedTitles(s.w)).includes(s.dueTitle)), 'the delivered one-shot was not removed')
+    assert.ok(await s.clock.eventually(async () => !(await listedTitles(s.w)).includes(s.dueTitle)), 'the delivered one-shot was not removed')
   })
 }
 
