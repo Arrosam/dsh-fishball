@@ -7,6 +7,7 @@ import { sharedWorld } from './system/world.mjs'
 
 const world = sharedWorld('tb-owner-approve')
 const decide = (tb, body) => tb.post(APPROVE.route, body)
+const APPROVED_OUTCOME = '· Approved'
 async function review(tb, label, options) {
   const id = await openTask(tb, label, STATUS.todo)
   const s = await worker(tb)
@@ -29,6 +30,7 @@ for (const [label, answers, outcome] of [
     const before = await tb.task(other)
     await tb.call('coreSessionOps', { sessionId: s, answers })
     const mark = await tb.call('coreBridgeCount')
+    const noticeMark = await tb.noticeMark()
     const response = await decide(tb, body)
     const sessions = closeRouteAnswer(response, id, STATUS.done)
     assert.deepEqual([...sessions.values()].map((item) => [item.bindingId, item.sessionId, item.outcome]), [[bindingId, s, outcome]])
@@ -43,6 +45,15 @@ for (const [label, answers, outcome] of [
     assert.ok(call.args.operationId)
     assert.equal((await decide(tb, body)).status, ROUTE.status.conflict)
     assert.equal((await sessionOps(tb, mark)).length, 1, 'a retried decision does not repeat cleanup')
+
+    // The next idle batch still reports the decision internally, alongside other eligible work.
+    await tb.ownerTurn()
+    const notices = await tb.noticesOf(id, noticeMark)
+    assert.deepEqual(notices.map(({ wake }) => wake), [true], 'one merged nudge and no standalone approval notice')
+    assert.ok(notices[0].text.includes(APPROVED_OUTCOME), 'the nudge reports approval, not just the task status')
+    assert.ok(notices[0].text.includes(other), 'the approval is batched with unrelated work')
+    await tb.ownerTurn()
+    assert.equal((await tb.noticesOf(id, noticeMark)).length, 1, 'Done does not repeat the approval on later stops')
   })
 }
 
