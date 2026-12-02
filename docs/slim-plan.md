@@ -1047,7 +1047,7 @@ New/reworded TAP names (10):
 
 ### fishball-shared
 
-## UI seam
+#### UI seam
 UI-UC-07 UI_SEAM/UI_GUARDS and SEAM-EP-02 UI_STATUS → UI-UC-07 services: one exact object-of-exports equality, with service/member/missing words unchanged.
 SEAM-EP-01 documented/frozen/immutable → SEAM-EP-01 frozen (public export presence, recursive freezing; writes to frozen data necessarily refused in strict mode). Per-export freeze assertions removed.
 SEAM-EP-02 SEAM_PAIRING/SEAM_BRAND → unchanged IDs; group-distinct and default membership follow from exact, independently sourced values.
@@ -1055,7 +1055,7 @@ SEAM-EP-03 action routes / list route / no ask / withdrawn / words → SEAM-EP-0
 SEAM-BVA-01 1–3 and SEAM-EP-04 route/fields/member → SEAM-EP-04 values pins perPage exactly 1, sole page stream route and exact disjoint words; UI-UC-07 services and SEAM-EP-03 values pin the other instance members.
 
 
-## Session summary
+#### Session summary
 SR-UC-01 immutable → SESSION_RUNNING (frozen contract; strict writes cannot succeed). SW-UC-01 export → SR-UC-01 exports (adds type of sessionWaiting); no argument → SR-EP-03 no argument (both false). SW-UC-01 question/warning beats spinning → SW-ST-01 walk (wait suppresses spinning for idle and root-active summaries).
 SR-DT-01 2,3 → 1 (root alone suffices; non-waiting subagent-only cases and SW-ST-01 answered cover simultaneous root/child); 5,6 → SR-BVA-01 2,3 (0 idle, 1 active); 7,8 → SW-EP-02 empty object and SR-DT-01 4 (idle with missing fields; absent running false also observable in SW-EP-02 empty object). Retain 9 (child-only without root flag).
 SR-BVA-01 2,3 remain canonical 0/1; 7–12 → SR-EP-01 root runs (fraction with root active) and SR-DT-01 1 (missing count with root active), SW-ST-01 answered (root and child active). Root-active count edges are not re-crossed.
@@ -1063,11 +1063,11 @@ SR-EP-01 5 → SR-BVA-01 6 (positive fraction); 9 → 1 (string does not count, 
 SR-EP-03 1 → no argument; 2–7 and empty object → SW-EP-02 (both predicates; representative boolean true for false, while symbol moved there). SR-EP-04 jobs retains count=0; missing count is already idle in SR-DT-01 4 and jobs+subagent independently retained.
 SW-DT-01 1,3 → SW-ST-01 walk (root-active and idle wait); 2 → SW-ST-01 walk and SW-DT-01 4 (waiting overrides either activity source), 5/7 → SW-ST-01 walk (root-only and idle under flag false), 6 → walk (root+child after answer), 9/11 → SW-EP-01 missing (legacy flag absent with running/idle), 10 → 12 and SW-ST-01 (legacy child run and combined activity under explicit false). Row 8 remains with child-waiting rationale from SW-EP-03 subagents. SW-BVA-01 pending=true/0 → SW-ST-01 idle wait, pending=true/1 and MAX_SAFE_INTEGER → SW-DT-01 4 (positive count suppressed), pending=true/-1 → SW-ST-01 idle wait (idle-count waiting); pending=false/0 → walk idle; pending=false/1,MAX_SAFE_INTEGER,-1 → SR-BVA-01 3,5,1 (normal running threshold). SW-EP-01 row 5 → SW-ST-01 and SW-DT-01 8 (explicit false); other non-true types check one canonical active input each. Malformed counts drops repeats but retains a fractional count while waiting. SW-EP-02 1 → SR-EP-03 no argument (undefined); 6 → SW-EP-02 7 (even enriched array is refused). SW-EP-03 independent → SW-DT-01 4,8,12 and SW-ST-01 walk (wait flag independent of root/child/idle and of prior calls).
 
-## Instance follower
+#### Instance follower
 FOLLOW-EP-01 1 → FOLLOW-EP-02 2 (no contribution before arrival); 2 → FOLLOW-ST-01 walk (same instance attaches exactly once at load); 3 → FOLLOW-ST-02 2 (older provider ignored at load). Keep EP-01 4/5 and EP-02 2–5 (initial versus event-path refusal for newer/missing; dynamic mismatch). FOLLOW-BVA-01 4–6 → FOLLOW-ST-02 2, FOLLOW-ST-01 walk, FOLLOW-EP-01 4 respectively (v2 compares lower/equal/higher). Keep BVA 1–3 so v1 is accepted only at exact equality. FOLLOW-ST-02 3 → FOLLOW-EP-02 3 and FOLLOW-ST-01 walk (incompatible arrival never attaches; after removal a compatible one attaches); reversal at replacement still covered by ST-02 1/2.
 CORE-MISSING-DT-01 1 → 4 (immediate absent warning then late arrival without rewarning); 5 → 13 (deferred exactly-once warning plus repeated core events); 7 → 6 (compatible at ready) and 8 (compatible at load, no warning yet); 9 → 3 (older is missing) and 13 (deferred path). Keep 2/3/4/6/8/10/11/12/13: no ready hook, late core, withdrawal, already fired, unsubscribe when disposed, no repeat. The older-before-ready exact permutation is represented by incompatible-at-load and deferred warning tests rather than another Cordis fixture.
 
-## Measurements
+#### Measurements
 - Executable cases 154 → 79 (−48.7%, 51.3% retained); entries 3 → 3; test/support LOC 1044 → 855 (−189).
 - UI seam 25 → 10; follower 35 → 24; session summary 94 → 45.
 - Wall seconds 0.37/0.35/0.35 → 0.34/0.30/0.31; median 0.35 → 0.31 s.
@@ -1076,13 +1076,13 @@ Node 24.22.2; sequential unmodified/edited runs using the same package runner an
 
 ### dsh-connector-shared
 
-## Live settings (real rc.3 loader and Cordis)
+#### Live settings (real rc.3 loader and Cordis)
 LS-EP-01 2 → LS-UC-01 1 (default plain value) and LS-ST-01 lifecycle (unset label becomes undefined); the remaining null/undefined cases exercise both nullish inputs without duplicate empty-size assertion. LS-EP-01 6 → LS-ST-01 lifecycle: old snapshot stays fixed after commits.
 LS-ST-01 1–5 → LS-ST-01 lifecycle: child effects disposed before rerun, all registered effects disposed, settings retained for past run, second update picks latest and unsets label, no remount, disable disposes current child and stops runs. A single fixture observes the chronological sequence.
 LS-BVA-01 1/4/5 → LS-BVA-01 refused: below minimum, above maximum and fractional all preserve the old run; a subsequent valid label change witnesses the preserved count. LS-BVA-01 2/3 → LS-BVA-01 accepted: exact min and max accepted in sequence without remount. Both refusal and acceptance are still through real loader updates.
 LS-DT-01 4 → LS-EP-02 1: an equal update does not re-run the target; a subsequent unequal update only re-runs the target. Still separate: sync/async first-run rejection identity, pending async completion, ordinary remount, sync/async rerun restart.
 
-## Redaction (exact output as oracle)
+#### Redaction (exact output as oracle)
 Each line maps an old row to the surviving contract/representative. A target without a prefix is from the same family.
 - RED-EP-03 dotted quoted name → RED-EP-01 config.apiKey + RED-EP-03 double-quoted name with a space (dotted component split and double-quoted names).
 - RED-EP-03 quoted plain name → sensitive word only in the value (non-sensitive quoted key is unchanged).
@@ -1157,7 +1157,7 @@ Each line maps an old row to the surviving contract/representative. A target wit
 - RED-EP-02 apikey → APIKEY.
 - RFI-F03-{probe,nested,inspect,json,two,unbalanced} one piece → identical ID every split (includes whole-text explicit null, omitted default verified once on the open-ended case, and checks the explicit source oracle, not redactor-to-redactor alone). The per-piece null→open→null and zero-output-inside probe are retained. All seven adversarial budgets are retained.
 
-## Measurements
+#### Measurements
 - Executable cases 219 → 132 (−39.7%, 60.3% retained); entries 2 → 2; test/support LOC 796 → 689 (−107).
 - Live settings 25 → 15; redaction including continuation 194 → 117.
 - Wall seconds 1.33/1.32/1.34 → 0.98/0.99/0.96; median 1.33 → 0.98 s.
@@ -1329,7 +1329,7 @@ SDK evidence: lab @deepseek-ai/dsh 0.2.2-rc.3; @deepseek-ai/dsh-agent-loop/lib/i
 
 Other surviving core contracts: permission before/after brief, permission fail-closed/cancellation/timeout/drift, patrol idle/watermark/rearm/failure/drift, active-manager authority boundaries, no-services, pause/restart/persistence, empty purpose, unmanaged/wrong manager, and corrupt-store handling. No release integration was run; cross-process permission timing is not newly claimed.
 
-## Exact before titles removed or renamed
+#### Exact before titles removed or renamed
 
 - EP: JUDGE_FAILURE is exactly {timeout: judge-timeout, noAnswer: judge-no-answer, unreadable: judge-unreadable, failed: judge-failed}
 - EP: TOOL.sessionStart is watchdog_session_start; watchdog_brief's description points to it
@@ -1369,7 +1369,7 @@ Other surviving core contracts: permission before/after brief, permission fail-c
 - EP: applyAgentModel uses agent.model.select directly on DSH 0.2.2+
 - ST: applyAgentModel on DSH 0.2.1 installs prepended hook once, avoids duplicate events on resume, and switches on live model changes
 
-## Exact new or renamed titles
+#### Exact new or renamed titles
 
 - DT: session_start refusals preserve the code and optional connector message; nothing is briefed
 - WD-LC-SC-01 schema [SDK 0.2.2-rc.3] Config exposes ordered volatile model and numeric fields with defaults and input boundaries
@@ -1397,7 +1397,7 @@ Other surviving core contracts: permission before/after brief, permission fail-c
 
 Unchanged contracts: bundle hint and client registration, both summaries, both base-control orders and locale labels/descriptions, read-only/unavailable UI, list validation incl. unique identity, URL policy and length boundaries, draft survival on refusal and stale revision, and public packaging manifests. No production amenities edits.
 
-## Exact before titles removed or renamed
+#### Exact before titles removed or renamed
 
 - PG-DT-01 all [SDK 0.2.2-rc.3] served ["dsh-connector-adapter","dsh-connector-watchdog"] → plugins.row.config entries exactly for those rows
 - PG-DT-01 none [SDK 0.2.2-rc.3] served [] → plugins.row.config entries exactly for those rows
@@ -1448,7 +1448,7 @@ Unchanged contracts: bundle hint and client registration, both summaries, both b
 - PG-MD-UC-02 pick-effort [SDK 0.2.2-rc.3] picking a reasoning-effort model writes {provider, model, reasoningEffort} immediately
 - PG-MD-UC-03 clear [SDK 0.2.2-rc.3] picking the disabled option unsets model immediately
 
-## Exact new or renamed titles
+#### Exact new or renamed titles
 
 - PG-ST-01 served lifecycle [SDK 0.2.2-rc.3] Configure entries track served member rows independently, ignoring other namespaces
 - PG-BVA-01 minCheckIntervalSeconds 59 [SDK 0.2.2-rc.3] out-of-range, fractional or nonnumeric draft blocks Save
@@ -2405,4 +2405,4 @@ The retained digest case checks adding to a nonempty set, reversed creation orde
 
 ### Instance review correction
 
-The retained `CPU-ST-POLL running → staged` now checks 2–5 reads in 3,500 fake ms while the job is active, before its existing progress, staged and no-further-read checks. Both active cadence cases pass in isolation. The earlier full package passed 1,122 tests; the full rerun stalled and was interrupted. Also removed unreferenced internal `safeSyncProfile`; active `unsafeProfileReason` is unchanged.
+The retained `CPU-ST-POLL running → staged` now checks 2–5 reads in 3,500 fake ms while the job is active, before its existing progress, staged and no-further-read checks. Both active cadence cases pass in isolation. The earlier normal-concurrency package run passed 1,122 tests (34.91 s). One amended rerun stalled; a fresh bounded serial run of the exact amended package passed all 1,122 tests (258.03 s TAP duration, not comparable to the normal-concurrency baseline). Also removed unreferenced internal `safeSyncProfile`; active `unsafeProfileReason` is unchanged.
