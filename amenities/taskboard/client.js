@@ -260,6 +260,9 @@ window.__ModuleLoader__.load({
       boardHost: 'Task board host address', boardHostAutomatic: 'Automatic',
       boardHostEffective: 'Current address: {address}', boardHostUnavailable: 'No address is available automatically.',
       boardHostHint: 'Use an HTTPS address, or HTTP on loopback. Leave blank for Automatic.',
+      boardOrigins: 'Allowed connector origins', boardOriginsHosted: 'Hosted connector only',
+      boardOriginsHint: 'Enter exact connector web origins, one per line. Empty disables all connector access.',
+      boardOriginsReset: 'Use hosted default',
       updaterModel: 'Auto-update model', updaterOff: 'Off (no automatic updates)',
       updaterPrivacy: 'When on, each time a session attached to a task returns, its final report and the attached tasks’ titles, notes, status and progress are sent to this model. It only records progress and notes; it never changes a status. Off: no request is made; Fishball is still woken.',
       modelsFailed: 'Could not load the models. Try again later.',
@@ -333,6 +336,9 @@ window.__ModuleLoader__.load({
       boardHost: '任务板主机地址', boardHostAutomatic: '自动',
       boardHostEffective: '当前地址：{address}', boardHostUnavailable: '没有可自动使用的地址。',
       boardHostHint: '请输入 HTTPS 地址，或在本机使用 HTTP。留空则自动选择。',
+      boardOrigins: '允许的连接器来源', boardOriginsHosted: '仅托管连接器',
+      boardOriginsHint: '每行填写一个完整的连接器来源。留空并保存会禁用连接器访问。',
+      boardOriginsReset: '恢复托管默认设置',
       updaterModel: '自动更新模型', updaterOff: '关闭（不自动更新）',
       updaterPrivacy: '开启后，每当关联到任务的会话返回，它的最终回报以及所关联任务的标题、备注、状态和进度会发送给此模型。它只记录进度和备注，从不更改状态。关闭时不发出任何请求，Fishball 仍会被唤醒。',
       modelsFailed: '无法载入模型列表，请稍后重试。',
@@ -1142,6 +1148,22 @@ window.__ModuleLoader__.load({
           actionRow(button(t('save'), undefined, { type: 'submit', variant: BOARD.variant.primary, disabled: write.busy || value.trim() === configured }))))
     }
 
+    function BoardOriginsSetting({ t, origins, write }) {
+      const [draft, setDraft] = React.useState(undefined)
+      const current = Array.isArray(origins) ? origins.join('\n') : ''
+      const save = async (value) => {
+        const result = await write.send(BOARD.route.settings, { boardOrigins: value }, BOARD.settingCopy)
+        if (result.done) setDraft(undefined)
+      }
+      return h(Section, { title: t('boardOrigins') },
+        h('form', { className: S.editor, onSubmit: (event) => { event.preventDefault(); void save((draft ?? current).split('\n').map((row) => row.trim()).filter(Boolean)) } },
+          h('textarea', { className: S.input, 'aria-label': t('boardOrigins'), value: draft ?? current, readOnly: write.busy,
+            placeholder: origins === null ? t('boardOriginsHosted') : undefined, onChange: (event) => setDraft(event.target.value) }),
+          h('p', { className: S.note }, t('boardOriginsHint')),
+          actionRow(button(t('boardOriginsReset'), () => void save(null), { disabled: write.busy || origins === null }),
+            button(t('save'), undefined, { type: 'submit', variant: BOARD.variant.primary, disabled: write.busy || draft === undefined }))))
+    }
+
     /** The settings screen: the auto-update model with its privacy note, the Stop pause and the imported tasks. */
     function Settings({ t, board, write, back, lines }) {
       const models = useModels()
@@ -1159,6 +1181,7 @@ window.__ModuleLoader__.load({
       const held = board.imported?.held ?? 0
       return h(Screen, { title: t('settings'), back, focus: true, lines, extra: { [HOOK.settings]: true } },
         board.boardHost ? h(BoardHostSetting, { t, host: board.boardHost, write }) : null,
+        board.boardHost ? h(BoardOriginsSetting, { t, origins: board.boardOrigins ?? null, write }) : null,
         // The section's heading names the picker; the label only ties it to the select (no second heading).
         h(Section, { title: t('updaterModel') },
           h('label', { htmlFor: id, className: S.srOnly }, t('updaterModel')),

@@ -31,13 +31,18 @@ export interface UiTarget {
 
 /**
  * One agent with a window here (the user, 2026-11-21: by capability, not identity): an enabled,
- * paired and online principal whose token entry an offered `WindowSource` names, in
- * `principals()` order. dsh-connector-ui draws one sidebar entry per row.
+ * paired and online principal with a Board offer or whose token entry an offered `WindowSource`
+ * names, in `principals()` order. dsh-connector-ui draws one sidebar entry per row.
  */
 export interface UiWindow {
   readonly key: string
   readonly name: string | null
   readonly id: string
+  /** Added only when an authenticated live Board offer exists. */
+  readonly hosted?: boolean
+  readonly board?: boolean
+  /** Non-secret marker for replacement/re-registration of an available Board offer. */
+  readonly boardRevision?: number
 }
 
 /**
@@ -111,4 +116,9 @@ export interface DshConnectorUi {
    * Throws TypeError for a value that is not a `WindowSource`, and Error after the backend closed.
    */
   offerWindows(source: WindowSource): Dispose
+  /** Connector-owner routes only. Use the verified request origin, never an origin from the body.
+   * The ticket is short-lived and single-use; return it only through the owner response and do not store it. */
+  boardAdmission(input: { key: string; parentOrigin: string; nonce: string }):
+    | { ok: true; url: string; origin: string; ticket: string }
+    | { ok: false; code: string; reason: string }
 }

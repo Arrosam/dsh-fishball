@@ -17,8 +17,9 @@
  * C-EXT; core tools first, R-EXT-12). A pair-only caller gets `pair` only (PAIR_ONLY, R-OA-04).
  *
  * `tools/call`, one refusal at the first failing step, each a K1 envelope:
- * 1. a name the caller's list does not hold (a removed watch tool, a quarantined contributed
- *    tool, any tool but `pair` for a pair-only caller) → JSON-RPC -32602, a protocol fault;
+ * 1. the three unlisted Board calls use a separate full-scope runtime port; otherwise a name
+ *    the caller's list does not hold (a removed watch tool, a quarantined contributed tool,
+ *    any tool but `pair` for a pair-only caller) → JSON-RPC -32602, a protocol fault;
  * 2. a contributed name → C-EXT's own pipeline (`contributions.call`), unchanged; a throw from it
  *    (C-EXT is built never to) is `operation-failed`, so no thrown message reaches the client;
  * 3. the arguments against K1's closed `inputSchema` → `invalid-arguments` (an undeclared
@@ -64,6 +65,13 @@ const declaredExtras = (definition) => Object.keys(refusalBranch(definition).pro
 const CORE = new Map(TOOLS.map((definition) => [definition.name, Object.freeze({ definition, extras: declaredExtras(definition) })]))
 const PAIR_ONLY_TOOLS = TOOLS.filter((definition) => PAIR_ONLY.tools.includes(definition.name))
 
+// Reserved names are deliberately absent from the public schemas and tools/list.
+const BOARD_METHOD = new Map([
+  ['board_embed_offer', 'offer'],
+  ['board_embed_redeem', 'redeem'],
+  ['board_embed_valid', 'valid'],
+])
+
 const fullPower = (caller) => caller.scope === SCOPE.full
 
 /** session_start's folder advice for arguments whose `folder` is missing, not a string, or empty. */
@@ -78,11 +86,12 @@ const refusalCode = (error) => (error instanceof RefusalError && REFUSAL_CODES.h
  * @param {object} deps
  * @param {Readonly<Record<string, Function>>} deps.handlers handlers.js
  * @param {{list(): readonly object[], call(name: string, args: unknown, context: object): Promise<object | undefined>}} [deps.contributions] C-EXT
+ * @param {ReturnType<import('../../ui/board-admission.js').createBoardAdmission>} [deps.board]
  * @param {Pick<import('../../../mcp-schema/index.js').PairStore, 'byPrincipal'>} deps.pairs
  * @param {() => number} deps.now
  * @param {{warn(...args: unknown[]): void}} deps.logger
  */
-export function createDispatch({ handlers, contributions, pairs, now, logger }) {
+export function createDispatch({ handlers, contributions, board, pairs, now, logger }) {
   const failed = (line, diagnostic) => {
     logger.warn(LOG.format, line, diagnostic)
     return refusalResult(REFUSAL.operationFailed)
@@ -124,6 +133,17 @@ export function createDispatch({ handlers, contributions, pairs, now, logger }) 
     }
   }
 
+  /** No failures here echo input or log errors from a secret-bearing operation. */
+  function callBoard(method, args, caller) {
+    try {
+      if (exceedsToolInputLimit(args)) return refusalResult(REFUSAL.limitExceeded)
+      const answer = board[method](args, caller)
+      return answer.ok ? okResult(answer) : refusalResult(answer.code, { reason: answer.reason })
+    } catch {
+      return refusalResult(REFUSAL.operationFailed)
+    }
+  }
+
   /** Registers both handlers on `server` (an McpServer) for `caller`. */
   return function populate(server, caller) {
     server.server.setRequestHandler(TOOLS_METHOD.list, () => ({
@@ -131,6 +151,11 @@ export function createDispatch({ handlers, contributions, pairs, now, logger }) 
     }))
     server.server.setRequestHandler(TOOLS_METHOD.call, async (request, ctx) => {
       const { name, arguments: args = {} } = request.params
+      const operation = BOARD_METHOD.get(name)
+      if (operation !== undefined) {
+        if (!board || !fullPower(caller)) throw unknownTool()
+        return callBoard(operation, args, caller)
+      }
       const core = CORE.get(name)
       if (core !== undefined && (fullPower(caller) || PAIR_ONLY.tools.includes(name))) return callCore(core, args, caller)
       if (core === undefined && fullPower(caller)) {

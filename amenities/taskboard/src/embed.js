@@ -43,6 +43,14 @@ export function canonicalBoardHost(value, { connectorOrigin } = {}) {
   return url.origin + path
 }
 
+/** An exact browser origin, not a URL containing a route, credentials or wildcard. */
+export function connectorOrigin(value) {
+  if (typeof value !== 'string') return undefined
+  const base = canonicalBoardHost(value)
+  const parsed = URL.parse(value)
+  return base && parsed && (value === parsed.origin || value === parsed.origin + '/') ? parsed.origin : undefined
+}
+
 function readAddress(service, method) {
   try { return service?.[method]?.() } catch { return undefined } // DSH throws before the listener starts.
 }

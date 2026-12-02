@@ -214,6 +214,7 @@ export async function apply(ctx, config) {
     apiVersion: MAIN.apiVersion,
     manager: service.manager,
     reminderTiming: Object.freeze({ advance, recordFor }),
+    boardEmbed: targets.boardEmbed,
     events: events.service,
     bridge: targets.targetBound.bridge,
     attention: targets.targetBound.attention,

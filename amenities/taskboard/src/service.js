@@ -4,10 +4,10 @@
  * the observed session states, then asks the scheduler to evaluate the affected edge.
  */
 import { randomUUID } from 'node:crypto'
-import { ACTIVITY, CLOSE, CLOSED_STATUSES, CODE, END_REASON, HOST, NAMESPACE, ROUTE, SCHEDULE, SESSION_OUTCOME, SESSION_STATE, STATUS, TEXT } from './constants.js'
+import { ACTIVITY, CLOSE, CLOSED_STATUSES, CODE, END_REASON, HOST, LIMITS, NAMESPACE, ROUTE, SCHEDULE, SESSION_OUTCOME, SESSION_STATE, STATUS, TEXT } from './constants.js'
 import { addTasks, changeMemo, checkVersion, extraKey, invalid, isRecord, refusal, updateTask } from './board.js'
 import { isTimeZone } from './routine.js'
-import { canonicalBoardHost } from './embed.js'
+import { canonicalBoardHost, connectorOrigin } from './embed.js'
 import { activeBindings, attach, closeBindings, newEpisode, sameSession, sessionsOf, withActivity, withStatus, withTasks, zoneOf } from './tasks.js'
 import { OWNER_CLOSE, instructionOf, ownedTask, ownerArgs, reopenCommit } from './owner.js'
 import { closeCommit, closeRecord, isClosed, worthTelling } from './close.js'
@@ -50,6 +50,7 @@ export function createService({ store, sessions, stateOf, scheduler, instance, m
       stateOf, now: now(), timeZone: timeZone(doc), targets: sessions.targets(), listed: sessions.listed(),
       managerSessionId: instance()?.manager?.sessionId?.(), taskIds,
       boardHost: boardHostSettings?.(doc.boardHost) ?? { configured: doc.boardHost, effective: doc.boardHost },
+      boardOrigins: doc.boardOrigins ?? null,
     })
   }
 
@@ -403,6 +404,11 @@ export function createService({ store, sessions, stateOf, scheduler, instance, m
     if (keys.length !== 1) invalid()
     const [key] = keys
     const value = body[key]
+    if (key === 'boardOrigins') {
+      if (value !== null && (!Array.isArray(value) || value.length > LIMITS.embedOrigins || value.some((origin) => !connectorOrigin(origin)))) invalid(key)
+      const boardOrigins = value === null ? null : [...new Set(value.map(connectorOrigin))]
+      return write((doc) => ({ doc: { ...doc, boardOrigins } }))
+    }
     if (key === 'boardHost') {
       const boardHost = value === null ? null : canonicalBoardHost(value)
       if (boardHost === undefined) invalid(key)

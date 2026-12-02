@@ -291,6 +291,17 @@ export class McpLink {
     } catch { return refused }
   }
 
+  /** Host-only negotiated operation; unsupported peers do not disturb ordinary MCP delivery. */
+  async boardEmbedCall(name, args) {
+    const client = this.#connected
+    const generation = this.#generation
+    if (!client) return { ok: false }
+    try {
+      const result = await callStructured(client, name, args, AbortSignal.timeout(5000))
+      return this.#current(generation) && this.#connected === client ? result : { ok: false }
+    } catch { return { ok: false } }
+  }
+
   #setStatus(next) {
     // A classified status ends the attempt (connected, held, refused or failed alike).
     this.#setDetail({ connecting: false })

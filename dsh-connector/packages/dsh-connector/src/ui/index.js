@@ -18,11 +18,13 @@
  * `ctx.get` and calls `contribute` with its own `dshConnectorTools.register`; that is the C-EXT
  * mechanism, so the tools carry embed-UI's namespace and leave with it (Q-N3 = A).
  *
- * `createUiBackend({handover, pairs, maxNoteBytes, logger})` → `{service, provide(ctx), snapshot(), close()}`
+ * `createUiBackend({handover, pairs, tokens, presence, maxNoteBytes, logger})` →
+ * `{service, board, provide(ctx), snapshot(), close()}`
  * (`maxNoteBytes()`: the Hand over / Take back note bound, the connector's live `maxMessageBytes`):
  * - `service` (frozen; what embed-UI may use): `apiVersion`, `routes` (UI_ROUTE),
  *   `offerWindows(source) → dispose` (windows.js: the token entries whose agent has a window this
- *   DSH can open, which the snapshot's `windows` lists) and `contribute(register) → dispose`.
+ *   DSH can open, which the snapshot's `windows` lists), `contribute(register) → dispose`,
+ *   and owner-only `boardAdmission(input)`.
  *   `register` is the caller's bound
  *   `dshConnectorTools.register`; it is called once per tool. A throw part-way disposes the
  *   registrations made and rethrows. The dispose is idempotent and resets the latch and the notice,
@@ -44,6 +46,7 @@ import { createStreams, registerUiRoute, uiRoutes } from './routes.js'
 import { createUiState } from './state.js'
 import { uiTools } from './tools.js'
 import { createWindowOffers } from './windows.js'
+import { BOARD_UNAVAILABLE, createBoardAdmission } from './board-admission.js'
 
 export { NOTIFY, UI_CODE, UI_ROUTE, UI_SERVICE, UI_TOOL } from './constants.js'
 
@@ -64,15 +67,19 @@ function disposeAll(disposers) {
  * @param deps.handover - K3 `DshConnectorHandover` (the routing module's `handover`)
  * @param deps.pairs - K1 `PairStore`: `byPrincipal`, the token entry behind a principal key; without
  *   it no window is listed (state.js)
+ * @param deps.tokens - the live token registry; used with presence for Board admission
+ * @param deps.presence - live paired presence, including offline edges
  * @param deps.maxNoteBytes - `() => number`, the live note bound in UTF-8 bytes; by default the
  *   connector's `maxMessageBytes` default (config.js LIMITS), so a backend built without the
  *   setting bounds a note as the row's default does. C-WIRE always passes the live setting.
  * @param deps.logger - `{warn}`
  */
-export function createUiBackend({ handover, pairs, maxNoteBytes = defaultNoteBytes, logger }) {
+export function createUiBackend({ handover, pairs, tokens, presence, maxNoteBytes = defaultNoteBytes, logger }) {
   const streams = createStreams(() => state.snapshot(), logger)
-  const windows = createWindowOffers({ changed: () => streams.publish() })
-  const state = createUiState({ handover, pairs, windows, changed: () => streams.publish() })
+  const changed = () => streams.publish()
+  const windows = createWindowOffers({ changed })
+  const board = pairs && tokens && presence ? createBoardAdmission({ pairs, tokens, presence, changed }) : undefined
+  const state = createUiState({ handover, pairs, windows, board, changed })
   const contributions = new Set()
   let unfollow
   let provided = false
@@ -103,7 +110,10 @@ export function createUiBackend({ handover, pairs, maxNoteBytes = defaultNoteByt
     return end
   }
 
-  const service = Object.freeze({ apiVersion: UI_SERVICE.apiVersion, routes: UI_ROUTE, contribute, offerWindows: windows.offer })
+  const service = Object.freeze({
+    apiVersion: UI_SERVICE.apiVersion, routes: UI_ROUTE, contribute, offerWindows: windows.offer,
+    boardAdmission: board?.admit ?? (() => BOARD_UNAVAILABLE),
+  })
 
   function close() {
     if (closed) return
@@ -113,12 +123,14 @@ export function createUiBackend({ handover, pairs, maxNoteBytes = defaultNoteByt
       // Its registrations are disposed either way; the failure is only reported.
       try { end() } catch (error) { logger.warn(LOG.format, LOG.endFailed, diagnosticOf(error)) }
     }
+    board?.close()
     windows.close()
     streams.close()
   }
 
   return Object.freeze({
     service,
+    board,
     snapshot: () => state.snapshot(),
     close,
     /**

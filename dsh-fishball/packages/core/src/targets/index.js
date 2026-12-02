@@ -418,6 +418,11 @@ export function createTargets(ctx, { tables, identityRecords, events, recovered,
       return current !== undefined && current.endpointEpoch === epoch ? current : undefined
     }
   }
+  const boardOperations = new Set(['board_embed_offer', 'board_embed_redeem', 'board_embed_valid'])
+  const boardEmbed = Object.freeze({ call(target, operation, args) {
+    if (!boardOperations.has(operation)) return Promise.resolve({ ok: false })
+    return bound(target)()?.link.boardEmbedCall(operation, args) ?? Promise.resolve({ ok: false })
+  } })
   const targetBound = Object.freeze({
     bridge(pluginId, operations, target) {
       const current = bound(target)
@@ -472,6 +477,7 @@ export function createTargets(ctx, { tables, identityRecords, events, recovered,
     service,
     beginVia,
     targetBound,
+    boardEmbed,
     mount,
     settingsChanged,
     live: (source) => runtimeOf(source) !== undefined,

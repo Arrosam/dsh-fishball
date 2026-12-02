@@ -131,6 +131,7 @@ export const LIMITS = Object.freeze({
   noteChars: Object.freeze({ min: 0, max: 2000 }),
   memoChars: Object.freeze({ min: 1, max: 4000 }),
   tasks: 500,
+  embedOrigins: 16,
   memos: 200,
   depth: 5,
   progress: Object.freeze({ min: 0, max: 100 }),
@@ -175,10 +176,10 @@ export const END_REASON = Object.freeze({ detached: 'detached', released: 'relea
 export const SESSION_OUTCOME = Object.freeze({ released: 'released', stopped: 'stopped', detached: 'detached', failed: 'failed' })
 /** Why the connector is told a session is stopped and given back when a task closes other than by the owner's Drop. */
 export const CLOSE = Object.freeze({
-  reason: Object.freeze({
   recovered: 'Recovered close: ',
   // Core returns operation-failed when an MCP response may have been lost.
   retryCodes: Object.freeze(['disconnected', 'operation-failed']),
+  reason: Object.freeze({
     fishball: 'Fishball closed the task this session worked on.',
     sweep: 'The task this session worked on is closed.',
   }),

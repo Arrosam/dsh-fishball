@@ -15,6 +15,8 @@ import { END_REASON, HOST, LOG, NAMESPACE, PAUSE_REASON, SCHEDULE, CODE, TEXT } 
 import { openStore } from './src/store.js'
 import { cutover } from './src/migration.js'
 import { boardHostSettings } from './src/embed.js'
+import { createEmbedAdmission } from './src/embed-admission.js'
+import { createBoardEmbed } from './src/embed-routes.js'
 import { createModelPort } from './src/model.js'
 import { createSessions } from './src/sessions.js'
 import { createScheduler } from './src/scheduler.js'
@@ -59,6 +61,19 @@ export async function apply(ctx) {
   const binding = followInstance(ctx, HOST, (instance) => {
     const current = () => (ctx.get(HOST.service) === instance ? instance : undefined)
     const disposers = []
+    const web = ctx.get('webServer')
+    if (web && instance.boardEmbed) {
+      const admission = createEmbedAdmission({ instance: current, settings: () => store.read().boardOrigins,
+        base: () => boardHostSettings(ctx, store.read().boardHost).effective })
+      const frame = createBoardEmbed({ service: () => bound, admission, now })
+      disposers.push(admission.close, frame.close)
+      for (const route of frame.routes) disposers.push(web.register(route))
+      disposers.push(instance.ui.targets.onChange(admission.sync))
+      disposers.push(store.onChange((after, before) => {
+        if (after.boardHost !== before.boardHost || after.boardOrigins !== before.boardOrigins) void admission.sync()
+      }))
+      void admission.sync()
+    }
     let disposed = false
     let live
     let pendingStop
