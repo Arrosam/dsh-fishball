@@ -273,17 +273,13 @@ export function registerK1Cases(sdk) {
     assert.ok(re, 'no frozen id pattern')
     assert.deepEqual(IDS.refused.filter((id) => re.test(id)), [])
   })
-  for (const [row, length, accepted] of [[1, 0, false], [2, 1, true], [3, 2, true], [4, IDS.maxChars - 1, true], [5, IDS.maxChars, true], [6, IDS.maxChars + 1, false]]) {
-    caseTest(sdk, 'AUTH-BVA-02', row, `id length ${length} → ${accepted ? 'accepted' : 'refused'}`, (mod) => {
-      const re = idPattern(mod)
-      assert.ok(re, 'no frozen id pattern')
-      assert.equal(re.test(IDS.pad.repeat(length)), accepted)
-    })
-  }
-  caseTest(sdk, 'AUTH-BVA-02', 7, 'id of 64 characters including one dot → refused (dot, not length)', (mod) => {
+  caseTest(sdk, 'AUTH-BVA-02', 'rows 1–7', 'id length boundaries and a maximum-length id containing a dot', (mod) => {
     const re = idPattern(mod)
     assert.ok(re, 'no frozen id pattern')
-    assert.equal(re.test(IDS.pad.repeat(IDS.maxChars - 1) + IDS.dot), false)
+    for (const [length, accepted] of [[0, false], [1, true], [2, true], [IDS.maxChars - 1, true], [IDS.maxChars, true], [IDS.maxChars + 1, false]]) {
+      assert.equal(re.test(IDS.pad.repeat(length)), accepted, 'id length ' + length)
+    }
+    assert.equal(re.test(IDS.pad.repeat(IDS.maxChars - 1) + IDS.dot), false, 'maximum length with a dot')
   })
 
   // AUTH-BVA-03 rows 1–7 (the user-set token length) are withdrawn by design §5.9 (requirements

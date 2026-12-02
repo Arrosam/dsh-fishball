@@ -104,25 +104,19 @@ async function assertStopped(page, what) {
 function followFish(sdk) {
   const id = CUI.id.ui07
   for (const [how, measure] of MEASURES) {
-    draw(sdk, id, `ST (mark → corner, ${how})`, `a bubble beside the fish; the fish is hidden, no new notification → after ${how} the bubble is at the corner (left = bottom = ${POLISH.edgePx})`, async (t) => {
+    draw(sdk, id, `ST (mark → corner → mark → moved, ${how})`, `after ${how}, a visible notice follows the fish as it hides, returns and moves, without another notification`, async (t) => {
       const { page, fish } = await shownBeside(t, sdk)
-      fish.rect = POLISH.hiddenRect
-      assert.ok(await follows(page, measure, CORNER), 'the bubble stayed at its old place: ' + JSON.stringify(placeOf(page)))
-    })
-    draw(sdk, id, `ST (mark → moved, ${how})`, `the fish moves (no new notification) → after ${how} the bubble is beside it again (left = right + ${POLISH.gapPx}, top = top)`, async (t) => {
-      const { page, fish } = await shownBeside(t, sdk)
-      fish.rect = CUI.movedRect
-      assert.ok(await follows(page, measure, MARK(CUI.movedRect)), 'the bubble did not follow the fish: ' + JSON.stringify(placeOf(page)))
+      const steps = [
+        { rect: POLISH.hiddenRect, place: CORNER, state: 'hidden' },
+        { rect: POLISH.fishRect, place: MARK(POLISH.fishRect), state: 'shown again' },
+        { rect: CUI.movedRect, place: MARK(CUI.movedRect), state: 'moved' },
+      ]
+      for (const { rect, place, state } of steps) {
+        fish.rect = rect
+        assert.ok(await follows(page, measure, place), `after ${state}: ${JSON.stringify(placeOf(page))}`)
+      }
     })
   }
-  draw(sdk, id, 'ST (mark → corner → mark)', 'hidden → corner; shown again (no new notification) → beside the fish again', async (t) => {
-    const { page, fish } = await shownBeside(t, sdk)
-    const [, frame] = MEASURES[0]
-    fish.rect = POLISH.hiddenRect
-    assert.ok(await follows(page, frame, CORNER))
-    fish.rect = POLISH.fishRect
-    assert.ok(await follows(page, frame, MARK(POLISH.fishRect)), 'the bubble did not come back beside the fish')
-  })
   draw(sdk, id, 'EP (while shown)', 'while a bubble shows, the page listens for window resize and keeps an animation frame queued', async (t) => {
     const { page } = await shownBeside(t, sdk)
     assert.ok(page.frames.listening(CUI.resize) > EXPECT.none, 'no resize listener while the bubble shows')

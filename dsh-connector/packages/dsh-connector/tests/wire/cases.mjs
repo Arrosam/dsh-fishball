@@ -21,6 +21,8 @@ import { BUDGET, FILES, FIXTURE, HTTP, K1, K2, LATER, MAX_ARGUMENT_ENTRIES, PACK
 import { pluginEntry, resolveConfig, revocationNoteText, settingsPageRoutes, uiRoutes } from './subject.mjs'
 import { freePort, holdPort, scenario, sdkClient } from 'dsh-connector-test-helpers/connector-world/world'
 import { until } from 'dsh-connector-test-helpers/wait'
+import { UI_AVAILABILITY } from './review/added-constants.mjs'
+import { V3_SERVICES } from 'dsh-connector-test-helpers/connector-world/steps-constants'
 import { okCall as wireSuccess, refusedCall as wireRefusal } from 'dsh-connector-test-helpers/connector-world/steps'
 
 const T = { timeout: BUDGET.testMs }
@@ -225,42 +227,47 @@ function staticRows(sdk) {
     for (const [k, d] of Object.entries(S.limits)) assert.equal(value[k], d, 'default of ' + k)
     assert.deepEqual(Object.keys(value).sort(), [S.tokens, S.approval, ...Object.keys(S.limits)].sort())
   })
-  // H1 / H2 / NO-DIRECT part 2: a stored config still holding any removed switch (either value, or a malformed one) loads.
-  for (const field of [S.removedAutoEscalatePermissions, S.removedAllowHighRisk, S.removedAutoRejectIncompleteArguments]) {
-    for (const stored of [true, false, 'off', 0]) {
-      row(sdk, 'C-WIRE-R2', `stored removed setting ${field} (${JSON.stringify(stored)})`, `a stored requests {${field}: ${JSON.stringify(stored)}} resolves without error; the kept settings resolve as from {}`, async () => {
-        const value = await resolveConfig(sdk, { [S.requests]: { [field]: stored } })
-        const plain = await resolveConfig(sdk, {})
-        for (const key of [S.tokens, S.approval, ...Object.keys(S.limits)]) assert.deepEqual(value[key], plain[key], key)
-      })
+  // H1 / H2 / NO-DIRECT part 2: removed switches do not change the kept settings, even when malformed.
+  row(sdk, 'C-WIRE-R2', 'removed switch matrix', 'stored requests switches do not change the kept settings', async () => {
+    const plain = await resolveConfig(sdk, {})
+    for (const field of [S.removedAutoEscalatePermissions, S.removedAllowHighRisk, S.removedAutoRejectIncompleteArguments]) {
+      for (const stored of [true, false, 'off', 0]) {
+        const label = field + '=' + JSON.stringify(stored)
+        const value = await resolveConfig(sdk, { [S.requests]: { [field]: stored } }).catch((cause) => {
+          throw new Error(label + ': stored setting did not resolve', { cause })
+        })
+        for (const key of [S.tokens, S.approval, ...Object.keys(S.limits)]) assert.deepEqual(value[key], plain[key], label + ': ' + key)
+      }
     }
-  }
-  for (const [label, name, ok] of [['a name', FIXTURE.name.a, true], ['\'\'', '', true], ['a number', 1, false]]) {
-    row(sdk, 'C-WIRE-R2', `dshName EP (${label})`, `approval.dshName ${JSON.stringify(name)} is ${ok ? 'accepted' : 'refused'} by the schema (decision list item 8)`, async () => {
+  })
+  row(sdk, 'C-WIRE-R2', 'dshName EP', 'approval.dshName accepts strings and refuses numbers', async () => {
+    for (const [name, ok] of [[FIXTURE.name.a, true], ['', true], [1, false]]) {
       const input = { [S.approval]: { [S.port]: APPROVAL_LISTENER.defaultPort, [S.dshName]: name } }
-      if (ok) assert.equal((await resolveConfig(sdk, input))[S.approval][S.dshName], name)
-      else await assert.rejects(resolveConfig(sdk, input))
-    })
-  }
-  // BVA on approval.port: 0..65535 (R2).
-  for (const [label, port, ok] of [['min 0', S.portMin, true], ['1', 1, true], ['max 65535', S.portMax, true], ['-1', -1, false], ['65536', S.portMax + 1, false], ['1.5', 1.5, false], ['"80"', '80', false]]) {
-    row(sdk, 'C-WIRE-R2', `port BVA (${label})`, `approval.port ${JSON.stringify(port)} is ${ok ? 'accepted' : 'refused'} by the schema`, async () => {
-      if (ok) assert.equal((await resolveConfig(sdk, { [S.approval]: { [S.port]: port } }))[S.approval][S.port], port)
-      else await assert.rejects(resolveConfig(sdk, { [S.approval]: { [S.port]: port } }))
-    })
-  }
-  // EP on a token item: {label: string, enabled: boolean, key: string}.
-  for (const [label, item, ok] of [
-    ['valid', { label: FIXTURE.label.a, enabled: true, key: 'k1' }, true],
-    ['enabled not boolean', { label: FIXTURE.label.a, enabled: 'yes', key: 'k1' }, false],
-    ['label not string', { label: 1, enabled: true, key: 'k1' }, false],
-    ['key not string', { label: FIXTURE.label.a, enabled: true, key: 1 }, false],
-  ]) {
-    row(sdk, 'C-WIRE-R2', `tokens item EP (${label})`, `a tokens item ${ok ? 'is accepted' : 'is refused'} by the schema`, async () => {
-      if (ok) assert.deepEqual((await resolveConfig(sdk, { [S.tokens]: [item] }))[S.tokens], [item])
-      else await assert.rejects(resolveConfig(sdk, { [S.tokens]: [item] }))
-    })
-  }
+      const label = 'approval.dshName = ' + JSON.stringify(name)
+      if (ok) assert.equal((await resolveConfig(sdk, input))[S.approval][S.dshName], name, label)
+      else await assert.rejects(resolveConfig(sdk, input), undefined, label)
+    }
+  })
+  row(sdk, 'C-WIRE-R2', 'port BVA', 'approval.port accepts only integers in the supported range', async () => {
+    for (const [port, ok] of [[S.portMin, true], [1, true], [S.portMax, true], [-1, false], [S.portMax + 1, false], [1.5, false], ['80', false]]) {
+      const config = resolveConfig(sdk, { [S.approval]: { [S.port]: port } })
+      const label = 'approval.port = ' + JSON.stringify(port)
+      if (ok) assert.equal((await config)[S.approval][S.port], port, label)
+      else await assert.rejects(config, undefined, label)
+    }
+  })
+  row(sdk, 'C-WIRE-R2', 'tokens item EP', 'token items require a string label and key and a boolean enabled', async () => {
+    for (const [label, item, ok] of [
+      ['valid', { label: FIXTURE.label.a, enabled: true, key: 'k1' }, true],
+      ['enabled not boolean', { label: FIXTURE.label.a, enabled: 'yes', key: 'k1' }, false],
+      ['label not string', { label: 1, enabled: true, key: 'k1' }, false],
+      ['key not string', { label: FIXTURE.label.a, enabled: true, key: 1 }, false],
+    ]) {
+      const config = resolveConfig(sdk, { [S.tokens]: [item] })
+      if (ok) assert.deepEqual((await config)[S.tokens], [item], label)
+      else await assert.rejects(config, undefined, label)
+    }
+  })
   row(sdk, 'C-WIRE-R12', 'routes (static)', 'UI_ROUTE lists the UI backend\'s routes under /api/dsh-connector/ui/', async () => {
     const routes = await uiRoutes()
     assert.ok(Object.values(routes).length > 0)
@@ -903,14 +910,6 @@ function sessionRows(sdk) {
       assert.equal((await w.call('sessionIds')).length, before)
     })
   }
-  row(sdk, 'SSM-02', 'session_start model', 'session_start with model → every model request of the session uses that model', async (t) => {
-    const w = await main(sdk)
-    const p = await pairedPrincipal(t, w)
-    const s = await startSession(w, p.client, { model: FIXTURE.otherRoute })
-    const requests = await w.call('requests', { sessionId: s.sessionId })
-    assert.ok(requests.length >= 1)
-    assert.deepEqual([...new Set(requests.map((r) => r.model))], [FIXTURE.otherModel])
-  })
   row(sdk, 'SSM-10', 'session_start bad model', 'an unknown model → refused before creation', async (t) => {
     const w = await main(sdk)
     const p = await pairedPrincipal(t, w)
@@ -1285,13 +1284,22 @@ function revocationRows(sdk) {
 // ============================================================ R16: the connector half (the embed-UI half is U-WIRE's)
 function embedUiRows(sdk) {
   row(sdk, 'C-WIRE-R16', 'timing (connector half)', 'at app ready the row already provides dshConnectorUi, dshConnectorHandover, dshConnectorTools and dshConnectorTokens, and its owner routes answer', async () => {
-    for (const w of [await main(sdk), await withUi(sdk)]) {
+    const ui = await withUi(sdk)
+    for (const w of [await main(sdk), ui]) {
       const at = w.dsh.atReady
       // C-WIRE-2 (decision list item 9): the V2 services the probe also samples are gone, so they must be absent.
       const v2 = [SURFACE.service.v2, SURFACE.service.v2SessionState]
       for (const [name, s] of Object.entries(at.services)) assert.equal(s.present, !v2.includes(name), name + (v2.includes(name) ? ' (V2) was present' : ' was missing') + ' at app ready')
+      for (const name of V3_SERVICES) assert.equal(at.services[name]?.apiVersion, SURFACE.apiVersion, name + ' at app ready')
       assert.equal(at.createStatus, HTTP.ok, 'the notice route answered ' + at.createStatus + ' at app ready')
     }
+    // Both observations belong to the same connector + embed-UI boot; neither mutates its composition.
+    assert.equal((await ui.call('services', { names: ['dshInstanceChild'] })).dshInstanceChild.present, false, 'an instance is installed')
+    const availability = await ui.owner(K1.HTTP_METHOD.get, UI_AVAILABILITY.route)
+    assert.equal(availability.status, HTTP.ok, availability.text)
+    assert.equal(availability.json?.[UI_AVAILABILITY.connectorField], true, availability.text)
+    const missing = (await ui.call('logs')).filter((line) => line.text.includes(UI_AVAILABILITY.missing))
+    assert.deepEqual(missing, [], 'embed-UI logged connector-missing with the V3 connector loaded')
   })
 }
 

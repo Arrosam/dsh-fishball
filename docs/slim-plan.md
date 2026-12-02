@@ -3534,3 +3534,128 @@ Timings are observations under different contention, not a controlled speed comp
 ### Timing method
 
 Compare frozen Git worktrees at `1bd1d599` (pre-slim) and `7143945a` (first-pass final tree). Run each package's baseline and candidate consecutively, one package run at a time, with the standard runner and its normal worker concurrency (no `--serial`). Use Node 24.22.2, the same lab SDK `0.2.2-rc.3`, matching dependency links, fresh temporary HOME/XDG/cache/test homes, TAP output, and browser overrides pointing at nonexistent files. Time the whole runner with a monotonic wall clock and record `time -p` user/system seconds and system load at both ends. Other sessions were not stopped: this controls our overlap and settings, not all machine activity. Browser and release-only coverage is outside these measurements. Treat one pair as one observation, not a statistical estimate.
+
+### Connector second-pass case mapping
+
+#### Connector backend deeper pass
+
+
+#### Runtime reductions (static; not measured)
+- B1: the retained native remount now asserts the exact token response, route/log cleanliness, successful pair/public principal and tools/list, and duplicate write-back in the same lifetime. B2 stays isolated because it starts with a pre-remount credential. This removes one DSH worker boot and one remount per SDK.
+- R16: connector-only and connector + embed-UI configurations are still distinct. The existing linked boot also proves four API versions, no instance, availability and no connector-missing log; those read-only checks no longer need another boot. Saves one DSH worker per SDK.
+- SSM-02: the same non-default fake-provider route/model is proven through public discovery → start → model requests; only one duplicate session start was removed. SSM-10 (unknown model) remains distinct.
+- K1 descriptions: one pair and listTools response for two independent text oracles. Report running result: compile each schema once rather than per vector.
+
+#### Historical baseline
+The repository inventory map carries these exact historical mappings.
+
+ - 2 → C-WIRE-R16 timing (connector half) at app ready the row already provides dshConnectorUi, dshConnectorHandover, dshConnectorTools and dshConnectorTokens, and its owner routes answer
+ - 1 → B1 Use Case / State Transition: real bundle remount restores services/routes, a new token and duplicate write-back
+ - 7 → AUTH-BVA-02 row rows 1–7 id length boundaries and a maximum-length id containing a dot
+ - 3 → K1b-DT-04 row routes matrix each surface exposes exactly its frozen paths and methods
+ - 3 → K1b-DT-03 row origin matrix each surface maps to its frozen origin rule
+ - 5 → K1c-EP-04 row signatures every ManagedState method has its frozen signature
+ - 2 → K3-MULTI-EP-02 nullable members discovery-dependent fields may be null
+ - 4 → EXT-BVA-01 row local name boundaries local names at and outside the grammar bounds
+ - 5 → K3-MULTI-EP-02 member sets each target type has its exact declared members
+ - 4 → K1b-EP-13 row id partitions both limit errors validate without id and refuse null id
+ - 1 → DISCOVERY-SYS models_list → session_start (EP) each listed fake model starts a session whose requests use it; any listed effort is accepted; an unlisted effort → invalid-decision, nothing created
+ - 3 → C-WIRE-R2 dshName EP approval.dshName accepts strings and refuses numbers
+ - 7 → C-WIRE-R2 port BVA approval.port accepts only integers in the supported range
+ - 4 → C-WIRE-R2 tokens item EP token items require a string label and key and a boolean enabled
+ - 19 → CONN-REPORT-EP-02 row B payload matrix the turn-finished payload admits valid outcomes and rejects malformed results
+ - 15 → DELEGATE-OUTCOME-BVA-01 row delegate payload matrix the permission payload admits valid delegate outcomes and rejects malformed results
+ - 18 → CONN-REPORT-DT-01 row A2 result matrix each running-result schema requires a boolean only on success
+ - 2 → K1-DESCRIPTION EP: session_read and sessions_list expose the exact frozen manage-only text
+
+#### Previously misdirected first-pass cohorts
+ - PRESETS-BVA-02 → PRESETS-BVA-02 row output matrix the closed output admits roster results and rejects malformed results
+ - CONN-REPORT-EP-02 → CONN-REPORT-EP-02 row B payload matrix the turn-finished payload admits valid outcomes and rejects malformed results
+ - RUNSUB-BVA-01 → RUNSUB-BVA-01 row session summary matrix the closed sessions_list schema admits valid counts and rejects malformed summaries
+ - DELEGATE-OUTCOME-BVA-01 → DELEGATE-OUTCOME-BVA-01 row delegate payload matrix the permission payload admits valid delegate outcomes and rejects malformed results
+
+PRESETS and RUNSUB are not in the historical baseline. Their precise surviving vector labels are:
+- PRESETS-BVA-02 row output matrix the closed output admits roster results and rejects malformed results
+  - empty roster
+  - one preset without name or description, no plugins
+  - one preset with name and description (the default)
+  - several, one unusable, in roster order
+  - a preset with only a description
+  - an extra root field
+  - presets missing
+  - presets not a list
+  - an extra preset field (a broken diagnostic)
+  - id missing
+  - default missing
+  - usable missing
+  - plugins missing
+  - default not a boolean
+  - usable not a boolean
+  - a plugin not a string
+  - name not a string
+  - ok false without code
+- RUNSUB-BVA-01 row session summary matrix the closed sessions_list schema admits valid counts and rejects malformed summaries
+  - no session
+  - 0 running subagents
+  - 1 running subagent, root idle (the reported bug)
+  - several running subagents, root running
+  - two sessions with different counts
+  - runningSubagents missing (the old shape)
+  - runningSubagents a fraction
+  - runningSubagents a numeric string
+  - runningSubagents a boolean
+  - runningSubagents null
+  - running missing beside runningSubagents
+  - an extra summary member (still closed)
+
+#### Current-only registrations
+- Twelve stored removed requests switch compatibility vectors (3 independent switches × true, false, off, 0) → C-WIRE-R2 removed switch matrix stored requests switches do not change the kept settings. They do not appear in the historical baseline.
+
+#### Connector phase 2: p2-extra old → new ledger
+
+Paths are relative to the connector package `tests/`. Old lines are the pre-edit slim worktree; new lines are post-edit. Matrix child labels are the same case parts, even where titles are shortened.
+
+| Old file and lines | New file and start line | Exact case mapping | Fresh worlds avoided |
+| --- | --- | --- | ---: |
+| tokens/cases.mjs:288–301 | tokens/cases.mjs:260 | AUTH-UC-01 E1 blank and non-string rows → AUTH-UC-01 E1 / unchanged child labels; all inputs hit one empty registry. | 8 |
+| contrib/cases.mjs:438–452 | contrib/cases.mjs:406 | EXT-UC-02 A1 and identical E1 → A1 / E1 child; A2 → A2 child; one designated:null world, two distinct emits. | 2 |
+| contrib/cases.mjs:361–382 | contrib/cases.mjs:335 | EXT-UC-01 E1 generic + fields missing key/wrong type → E1 / the two original field labels with the stricter oracle. Required array retains its separate tool. | 2 |
+| contrib/cases.mjs:764–775 | contrib/cases.mjs:727 | EXT-EP-04 #1/#2/#3/#5/#6 → 1 / 2 / 3 / 5 / 6: all five ran the identical full surface allowlist and call shape check. | 4 |
+| revocation/cases.mjs:321–339 | revocation/cases.mjs:327 | REV-EP-04 all principalKey/eventId/reason misuse and data rows → misuse / data matrix / same individual parts. Synchronous TypeError vs async {retired:false} preserved. Held pending unchanged. | 13 |
+| revocation/cases.mjs:296–302 | revocation/cases.mjs:299 | REV-EP-02 all options misuse labels → options misuse / same child parts. | 5 |
+| revocation/cases.mjs:259–267 | revocation/cases.mjs:259 | REV-EP-01 all entryKey misuse labels → entryKey misuse / same child parts, independent offer per row within one managed world. | 4 |
+| routing/presets-cases.mjs:132–137 | routing/presets-cases.mjs:132 | PRESETS-DOM-EP start unknown id / start broken id → start unknown or broken id / same child labels, one roster. | 1 |
+| delegates/delegates.test.mjs:117–135 | delegates/delegates.test.mjs:116 | Delegates withdrawal DT unchanged label → one registry, allow/pass/throw explicitly synchronized on decide entry; re-registration proves name reuse. | 0 |
+| tokens/cases.mjs:162–220 | tokens/cases.mjs:162 | AUTH-UC-01 main 3–4, main 3 (record first), main 4 (once), post (digest only/no leak/entry key/match) → compound AUTH-UC-01 create/restart row; AUTH-EP-04 #1 also maps here. assertNoLeak includes registry-answer scanning. | 6 |
+| tokens/cases.mjs:309–321 | tokens/cases.mjs:162 and tokens/cases.mjs:243 | AUTH-EP-04 #1 page-made → AUTH-UC-01 compound creation; #1 (hosted) → AUTH-UC-01 hosted with strengthened digest-owning entry key assertion. #1 (generator) remains. | 2 |
+| tokens/cases.mjs:282–282 | tokens/cases.mjs:243 | AUTH-EP-04 #1 (hosted) digest entry ownership → AUTH-UC-01 hosted. | 0 |
+| contrib/cases.mjs:239–304 | contrib/cases.mjs:239 | EXT-UC-01 main 1/2/3/3 (order)/4/5/6/7 → main 1–7 (including main 3 order), one live runtime registration/call/list flow; principal-name change and sorting still probed. | 7 |
+| routing/review-x-cases.mjs:542–559 | routing/review-x-cases.mjs:542 | RX-F08 six invalid managed approval variants → DT (approval refusal matrix) / unchanged child labels; distinct refusal codes, live offer, unsettled call. Unmanaged prompt_answer stays separate. | 5 |
+
+Total: 59 fewer fresh fixture worlds and one fewer token restart, statically counted from setup sites and matrix cardinality; delegates also avoid two in-memory registries. These are not measured timings. No test execution, staging, real DSH, or commit.
+
+#### P2 Connector shipped UI tests
+
+
+#### Exact per-SDK draw registration ledger (-19 tests / worlds)
+
+| Deleted/replaced registration(s) | Count before → after | Retained boundary / location |
+| --- | ---: | --- |
+| UDRAW-UC-01 A2 and UDRAW-EP-03 rows 1–6 | 7 → 0 additional | UIPD-DRAW-NOTREADY English: stopped, failed/NATIVE_CHILD_EXITED, starting, waiting, stopping, disabled/NATIVE_DISABLED. The very same assertNotReady checks state/code hooks, absence of iframe/hint/frame-retry, one Retry link opening instance settings, and no child restart. The existing code-bearing Chinese case stays. |
+| UDRAW-DT-02 rules 1–4 | 4 → 0 additional | UIPD-DRAW-HINT English retains assertHint after the open instance vanishes; UIPD-DRAW-NOTREADY retains rule 2; UDRAW-UC-01 main retains ready frame exactly matching admit URL and no Retry link plus transferred no-hint assertion; UDRAW-UC-01 A1 retains non-loopback refusal hook, explanatory copy, no iframe and no minted ticket. localhost representative untouched. |
+| UDRAW-EP-07 row 4 | 1 → 0 additional | Transferred assertNoFrameRetry(page) to UDRAW-UC-01 main with ready frame present. Retry route withdrawal (UDRAW-UC-01 post) untouched. |
+| UDRAW-UC-04 A3, A4 and UDRAW-BVA-02 | 3 → 0 additional | UDRAW-ST-03 retains None → 1 → 2 → dismiss → None → 1 → opened → None and adds the exact existing text replacement check and dismiss POST check. Ordinary/important and markup-as-text remain independent. |
+| UIPD-DRAW-PLACE mark → corner → mark driven by new notify calls; RFC-UI07 mark→corner × frame/resize, mark→moved × frame/resize, and mark→corner→mark via frame | 6 → 2 | RFC-UI07 one scenario per trigger (animation frame, resize): initial mark position, hidden corner, returned mark, moved mark; exact style at each step and no new notification. UIPD-DRAW-PLACE retains initially absent fish → corner, button/role=status/aria-label/count. Listener/queued frame and dismissed/unmounted cleanup rows untouched. |
+
+#### Exact per-SDK layout ledger
+
+- UIFD-HEADER Managed by 540 and 541 content-box widths: 2 standalone browser/host worlds → 1 world with 2 named subtests. Keeps both adjacent thresholds, tab width calibration, DSH preset toggle agreement and non-overlap oracles. Main 320/390/768/1440 header variants, real clicks, and invalid-input layout remain unchanged.
+- UIFD-SETTINGS setting and token geometry: 4 worlds (settings or tokens × light/dark) → 2 (one per theme); 16 width/surface samples → 12 named subtests. Exact cross-product cuts: dark setting rows at 320 and 768, dark token rows at 320 and 768. Their generic geometry checks still run at those widths in light. Both themes retain 390 stacked and 1440 wide. Settings and token geometry oracles stay separate named subtests on the shared non-mutating tab. Browser run pending coordination.
+- Layout totals: 3 fewer top-level registrations/worlds; 4 fewer settings leaves plus 2 formerly top-level boundaries are now nested (net -5 registrations counting nested). Withdrawn rows unchanged except informational link to new failed-draw representative.
+
+Other UI draw, wire, portal gate, shell, embed contract and policy coverage not altered. Scope total: 22 fewer top-level fixture registrations per SDK, or 24 fewer test registrations counting layout nested cases. These are code-derived counts, not runner output.
+
+#### Mailbox and hosted
+
+- EVT-BVA-02 rows 1–4 and both notice-code rows → one default-capacity trajectory. It fills to 199 then 200, checks immutable refusal for message and both notices, acknowledges/refills, and checks exempt handover last. Saves five boots and 1,000 durable fixture commits per SDK.
+- HOST-UC-03 post → WATCH-EP-01 row 6 (identical later routing); WATCH-ST-01 row 6 → HAND-ST-01 row 7 (one succession proves both the handover note and later routing). Pair listeners check notices on awaited completion, not after fixed sleeps.

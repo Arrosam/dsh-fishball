@@ -129,12 +129,13 @@ export function registerPresetsDomainCases(sdk) {
   }
 
   // ---------------------------------------------------------------- EP / DT: start's preset rule (before create)
-  for (const [label, preset] of [['unknown id', PD.unknown], ['broken id', PD.brokenId]]) {
-    row(sdk, ID.ep, 'start ' + label, `sessions.start with a ${label} → ${REFUSAL.invalidArguments} naming "${PD.refusalPart(PD.usable)}"; create is never called`, async (t) => {
-      const x = await domainWorld(t, sdk, fakeRegistry(PD.roster))
-      await assertPresetRefused(x, preset, PD.usable)
-    })
-  }
+  row(sdk, ID.ep, 'start unknown or broken id', 'refused before create with the list of usable presets', async (t) => {
+    const x = await domainWorld(t, sdk, fakeRegistry(PD.roster))
+    for (const [label, preset] of [['unknown id', PD.unknown], ['broken id', PD.brokenId]]) {
+      await t.test(caseName(sdk, ID.ep, 'start ' + label, `→ ${REFUSAL.invalidArguments}; create is never called`),
+        () => assertPresetRefused(x, preset, PD.usable))
+    }
+  })
   row(sdk, ID.ep, 'start no service', `no agentPresets service: any preset (even one that would be an id elsewhere) → ${REFUSAL.invalidArguments} naming "${PD.refusalPart([])}"; create is never called`, async (t) => {
     const x = await domainWorld(t, sdk, undefined)
     await assertPresetRefused(x, PD.usable[0], [])

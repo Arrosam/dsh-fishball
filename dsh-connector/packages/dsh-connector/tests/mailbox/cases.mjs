@@ -381,55 +381,38 @@ export function registerMailboxCases(sdk) {
   })
 
   // ---------------------------------------------------------------- EVT-BVA-02 (Boundary Value Analysis)
-  // max = QUEUE.maxQueuedInputs, the setting's default (the mailbox is opened without one).
-  row(sdk, ID.bva02, 1, `max − 1 (${MAX - 1}) queued automated events, then a message: queued`, async (t) => {
+  // Fill the real store to its default bound once. Refusals must leave it full; only then
+  // ack and refill, and try the handover last because it takes the queue above the bound.
+  row(sdk, ID.bva02, '1–4 and notices', `at the default bound (${MAX}): fill, refuse message and notices, ack and refill, then allow handover`, async (t) => {
     const w = await worldFor(t, sdk)
-    await commitMany(w.mailbox, P, MAX - 1)
-    const e = await commitOk(w.mailbox, P, EVENT_TYPE.message)
-    assert.equal((await w.mailbox.summary(P)).pending, MAX)
-    assert.ok(ids(await pollAll(w.mailbox, P)).includes(e.eventId))
-  })
+    const { mailbox } = w
+    const commitAtBoundary = async (type, pending) => {
+      const e = await commitOk(mailbox, P, type)
+      assert.equal((await mailbox.summary(P)).pending, pending)
+      assert.ok(ids(await pollAll(mailbox, P)).includes(e.eventId), `the accepted ${type} was not pending`)
+    }
 
-  row(sdk, ID.bva02, 2, `max (${MAX}) queued, then a message: queue-full to the caller, nothing queued, no hint`, async (t) => {
-    const w = await worldFor(t, sdk)
-    await commitMany(w.mailbox, P, MAX)
+    await commitMany(mailbox, P, MAX - 1)
+    await commitAtBoundary(EVENT_TYPE.message, MAX)
+
     const hints = hintsOf(w, P)
-    const before = await snapshot(w.mailbox)
+    const before = await snapshot(mailbox)
     const refused = draft(EVENT_TYPE.message)
-    await assertRefused(w.mailbox, await w.mailbox.commit(P, refused.draft), REFUSAL.queueFull, before, [Q, refused.marker])
-    assert.equal(hintsOf(w, P), hints, 'a refused commit sent a hint')
-  })
+    await assertRefused(mailbox, await mailbox.commit(P, refused.draft), REFUSAL.queueFull, before, [Q, refused.marker])
+    assert.equal(hintsOf(w, P), hints, 'a refused message sent a hint')
 
-  row(sdk, ID.bva02, 3, `max queued, then a handover with the user's note: queued anyway (D§3.4)`, async (t) => {
-    const w = await worldFor(t, sdk)
-    await commitMany(w.mailbox, P, MAX)
-    const e = await commitOk(w.mailbox, P, EVENT_TYPE.handover)
-    assert.equal((await w.mailbox.summary(P)).pending, MAX + 1)
-    assert.ok(ids(await pollAll(w.mailbox, P)).includes(e.eventId))
-  })
-
-  row(sdk, ID.bva02, 4, 'max queued, one acked, then a message: queued', async (t) => {
-    const w = await worldFor(t, sdk)
-    await commitMany(w.mailbox, P, MAX)
-    const [oldest] = (await page(w.mailbox, P, undefined, 1)).events
-    assert.deepEqual(await w.mailbox.ack(P, [receiptOf(oldest)]), { ok: true, acked: 1 })
-    const e = await commitOk(w.mailbox, P, EVENT_TYPE.message)
-    assert.equal((await w.mailbox.summary(P)).pending, MAX)
-    assert.ok(ids(await pollAll(w.mailbox, P)).includes(e.eventId))
-  })
-
-  // NO-DIRECT-TO-USER amendment, part 2 (the user, 2026-11-30): the queue-full exemption of the
-  // (removed) permission-escalated notice is gone, so a notice of that code is refused like any notice.
-  for (const code of [MAILBOX_ND.removedNoticeCode, NOTICE.codes.questionCallEnded]) {
-    row(sdk, ID.bva02, `notice ${code}`, `max (${MAX}) queued, then a notice {code: ${code}}: queue-full, nothing queued (no notice code is exempt)`, async (t) => {
-      const w = await worldFor(t, sdk)
-      await commitMany(w.mailbox, P, MAX)
-      const before = await snapshot(w.mailbox)
+    // NO-DIRECT-TO-USER part 2: the removed permission-escalated code no longer has an exemption.
+    for (const code of [MAILBOX_ND.removedNoticeCode, NOTICE.codes.questionCallEnded]) {
       const marker = FIXTURE.marker + ++counter
       const notice = { type: EVENT_TYPE.notice, sourceSessionId: FIXTURE.s1, correlationId: null, payload: { code, text: marker } }
-      await assertRefused(w.mailbox, await w.mailbox.commit(P, notice), REFUSAL.queueFull, before, [Q])
-    })
-  }
+      await assertRefused(mailbox, await mailbox.commit(P, notice), REFUSAL.queueFull, before, [Q])
+    }
+
+    const [oldest] = (await page(mailbox, P, undefined, 1)).events
+    assert.deepEqual(await mailbox.ack(P, [receiptOf(oldest)]), { ok: true, acked: 1 })
+    await commitAtBoundary(EVENT_TYPE.message, MAX)
+    await commitAtBoundary(EVENT_TYPE.handover, MAX + 1)
+  })
 
   // ---------------------------------------------------------------- EVT-ST-01 (State Transition)
   /** Commits `type` to P and returns it as polled (Pending). */

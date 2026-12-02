@@ -236,22 +236,16 @@ export function registerCExtCases(sdk) {
 
 function registerUseCases(sdk) {
   // ---- EXT-UC-01: a plugin contributes a tool and a principal calls it ----
-  row(sdk, ID.uc01, 'main 1', 'board-helper registers lookup at runtime, with no connector restart', async (t) => {
+  row(sdk, ID.uc01, 'main 1–7 (including main 3 order)', 'register, announce, list, execute and log a contribution at runtime', async (t) => {
     const world = await worldFor(t, sdk)
-    const c = await world.add(FIXTURE.pkg.board)
+    const before = world.listChanges
+    const c = await world.add(FIXTURE.pkg.board, { definition: () => ({ annotations: FIXTURE.hint }) })
     assert.equal(typeof c.registrations.get(LOOKUP).dispose, 'function', 'register refused: ' + json(c.registrations.get(LOOKUP)))
     assert.equal(world.connectorActivations, 1, 'the connector restarted')
     assert.deepEqual(c.svc.mine(), [{ name: LOOKUP, publicName: toolOf(c), state: K2.REGISTRATION_STATE.active }])
-  })
-  row(sdk, ID.uc01, 'main 2', 'the registration sends list_changed', async (t) => {
-    const world = await worldFor(t, sdk)
-    const before = world.listChanges
-    await world.add(FIXTURE.pkg.board)
     assert.ok(await world.listChangedSince(before), 'no list_changed after register')
-  })
-  row(sdk, ID.uc01, 'main 3', 'tools/list shows board-helper.lookup with the _meta contributor field and only the declared hints', async (t) => {
-    const world = await worldFor(t, sdk)
-    const c = await world.add(FIXTURE.pkg.board, { definition: () => ({ annotations: FIXTURE.hint }) })
+    assert.equal(world.logsWith(FIXTURE.pkg.board).length, 1, 'registration log lines: ' + json(world.logs))
+
     const tool = world.list().find((x) => x.name === toolOf(c))
     assert.ok(tool, 'not listed: ' + json(world.names()))
     ;(await mcpCore(sdk)).ToolSchema.parse(tool)
@@ -259,25 +253,12 @@ function registerUseCases(sdk) {
     assert.deepEqual(tool.annotations, FIXTURE.hint)
     assert.equal(tool.description, FIXTURE.description)
     assert.deepEqual(tool.inputSchema, FIXTURE.inputSchema)
-  })
-  row(sdk, ID.uc01, 'main 3 (order)', 'contributed tools are sorted by public name', async (t) => {
-    const world = await worldFor(t, sdk)
-    await world.add(FIXTURE.pkg.board, { tools: [LOOKUP, FIXTURE.tool.go] })
-    await world.add(FIXTURE.pkg.acme, { tools: [LOOKUP, FIXTURE.tool.go] })
-    assert.equal(world.names().length, 4)
-    assert.deepEqual(world.names(), [...world.names()].sort())
-  })
-  row(sdk, ID.uc01, 'main 4', 'a call with valid arguments runs execute once, after the checks', async (t) => {
-    const world = await worldFor(t, sdk)
-    const c = await world.add(FIXTURE.pkg.board)
-    await assertOkResult(sdk, await world.call(D, toolOf(c), ARGS))
+
+    const data = { found: FIXTURE.marker }
+    c.behaviour[LOOKUP] = () => ok(data)
+    await assertOkResult(sdk, await world.call(D, toolOf(c), ARGS), data)
     assert.equal(c.calls.length, 1)
     assert.deepEqual(c.calls[0].args, ARGS)
-  })
-  row(sdk, ID.uc01, 'main 5', 'execute gets principal {key, name} (current name), a signal and protocolVersion 2026-07-28', async (t) => {
-    const world = await worldFor(t, sdk)
-    const c = await world.add(FIXTURE.pkg.board)
-    await world.call(D, toolOf(c), ARGS)
     const { call } = c.calls[0]
     assert.deepEqual(Object.keys(call).sort(), ['principal', 'protocolVersion', 'signal'])
     assert.deepEqual({ ...call.principal }, { key: D.principalKey, name: D.name })
@@ -286,21 +267,13 @@ function registerUseCases(sdk) {
     world.principalNames.set(D.principalKey, E2.name)
     await world.call(D, toolOf(c), ARGS)
     assert.equal(c.calls[1].call.principal.name, E2.name, 'the principal\'s current name')
-  })
-  row(sdk, ID.uc01, 'main 6', '{ok: true, data} → structuredContent {ok: true, …}, the same JSON as text, isError false', async (t) => {
-    const world = await worldFor(t, sdk)
-    const c = await world.add(FIXTURE.pkg.board)
-    const data = { found: FIXTURE.marker }
-    c.behaviour[LOOKUP] = () => ok(data)
-    await assertOkResult(sdk, await world.call(D, toolOf(c), ARGS), data)
-  })
-  row(sdk, ID.uc01, 'main 7', 'one log line names the namespace on registration; no arguments or results are logged', async (t) => {
-    const world = await worldFor(t, sdk)
-    const c = await world.add(FIXTURE.pkg.board)
-    assert.equal(world.logsWith(FIXTURE.pkg.board).length, 1, 'registration log lines: ' + json(world.logs))
-    c.behaviour[LOOKUP] = () => ok({ secret: FIXTURE.marker })
-    await world.call(D, toolOf(c), ARGS)
     assert.deepEqual(world.logsWith(FIXTURE.marker), [], 'arguments or results were logged')
+
+    // Add names out of sort order so a list in registration order cannot pass.
+    assert.equal(typeof c.register(c.tool(FIXTURE.tool.go)).dispose, 'function')
+    await world.add(FIXTURE.pkg.acme, { tools: [LOOKUP, FIXTURE.tool.go] })
+    assert.equal(world.names().length, 4)
+    assert.deepEqual(world.names(), [...world.names()].sort())
   })
   row(sdk, ID.uc01, 'A1', 'dispose → unlisted before the next request; a call gets "unknown tool"; list_changed', async (t) => {
     const world = await worldFor(t, sdk)
@@ -358,28 +331,23 @@ function registerUseCases(sdk) {
     await fail(sdk, world, c, 1)
     await assertQuarantined(world, c)
   })
-  row(sdk, ID.uc01, 'E1', 'invalid arguments → invalid-arguments; execute never runs', async (t) => {
+  // R-ARGS (2026-11-30): a contributed tool names invalid fields as the core tools do.
+  row(sdk, ID.uc01, 'E1', 'invalid arguments name the fields without echoing values; execute never runs', async (t) => {
     const world = await worldFor(t, sdk)
     const c = await world.add(FIXTURE.pkg.board)
-    for (const args of [{}, { key: 1 }]) await assertRefusedResult(sdk, await world.call(D, toolOf(c), args), CALL_CODE.invalidArguments)
-    assert.equal(c.calls.length, 0, 'execute ran')
+    for (const [label, args, part] of [
+      ['missing key', {}, 'key: required string'],
+      ['key of the wrong type', { key: 1 }, 'key: expected string'],
+    ]) {
+      await t.test(caseName(sdk, ID.uc01, 'E1 (fields: ' + label + ')', part), async () => {
+        const sc = await assertRefusedResult(sdk, await world.call(D, toolOf(c), args), CALL_CODE.invalidArguments)
+        assert.equal(typeof sc.message, 'string', 'no message: ' + json(sc))
+        assert.ok(sc.message.includes(part), json(part) + ' not in: ' + sc.message)
+        assert.ok(!sc.message.includes(FIXTURE.marker) && !sc.message.includes(FIXTURE.secretPath), 'a value was echoed: ' + sc.message)
+        assert.equal(c.calls.length, 0, 'execute ran')
+      })
+    }
   })
-  // R-ARGS (the user, 2026-11-30): a contributed tool's invalid-arguments message names each field as the core tools do.
-  for (const [label, args, parts] of [
-    ['missing key', {}, ['key: required string']],
-    ['key of the wrong type', { key: 1 }, ['key: expected string']],
-    // FIXTURE.inputSchema is open (no additionalProperties: false), so an undeclared argument fails nothing there.
-  ]) {
-    row(sdk, ID.uc01, 'E1 (fields: ' + label + ')', 'invalid arguments (' + label + ') → invalid-arguments whose message names ' + parts.join(' and ') + '; no value echoed; execute never runs', async (t) => {
-      const world = await worldFor(t, sdk)
-      const c = await world.add(FIXTURE.pkg.board)
-      const sc = await assertRefusedResult(sdk, await world.call(D, toolOf(c), args), CALL_CODE.invalidArguments)
-      assert.equal(typeof sc.message, 'string', 'no message: ' + json(sc))
-      for (const part of parts) assert.ok(sc.message.includes(part), json(part) + ' not in: ' + sc.message)
-      assert.ok(!sc.message.includes(FIXTURE.marker) && !sc.message.includes(FIXTURE.secretPath), 'a value was echoed: ' + sc.message)
-      assert.equal(c.calls.length, 0, 'execute ran')
-    })
-  }
   // The lead's correction (2026-11-30): a contributed tool's required array never says "pass [] if none" (its minimum is unknown).
   row(sdk, ID.uc01, 'E1 (fields: required array)', 'a contributed tool with a required array field: missing → "items: required array", without "pass [] if none"', async (t) => {
     const world = await worldFor(t, sdk)
@@ -435,20 +403,15 @@ function registerUseCases(sdk) {
   })
   // A1 / A2 re-baselined by C-WIRE-2 (the user's q5, "Remove agentToken entirely"): no designated D, so
   // an emit with no session or an unmanaged session has no recipient → no-agent, nothing queued.
-  row(sdk, ID.uc02, 'A1', 'no sessionId → no-agent (no designated agent since C-WIRE-2, q5); nothing queued', async (t) => {
+  row(sdk, ID.uc02, 'A1 / A2 / E1', 'no recipient → no-agent without queueing', async (t) => {
     const world = await worldFor(t, sdk, { designated: null })
     const c = await world.add(FIXTURE.pkg.ci, { tools: [] })
-    await assertEmitRefused(world, c, note(), EMIT_REFUSAL.noAgent)
-  })
-  row(sdk, ID.uc02, 'A2', 'sessionId of an unmanaged session → no-agent (C-WIRE-2, q5); nothing queued', async (t) => {
-    const world = await worldFor(t, sdk, { designated: null })
-    const c = await world.add(FIXTURE.pkg.ci, { tools: [] })
-    await assertEmitRefused(world, c, note({ sessionId: FIXTURE.session.unmanaged }), EMIT_REFUSAL.noAgent)
-  })
-  row(sdk, ID.uc02, 'E1', 'no recipient (no D, no manager) → no-agent, nothing queued', async (t) => {
-    const world = await worldFor(t, sdk, { designated: null })
-    const c = await world.add(FIXTURE.pkg.ci, { tools: [] })
-    await assertEmitRefused(world, c, note(), EMIT_REFUSAL.noAgent)
+    await t.test(caseName(sdk, ID.uc02, 'A1 / E1', 'no sessionId and no designated agent → no-agent'), async () => {
+      await assertEmitRefused(world, c, note(), EMIT_REFUSAL.noAgent)
+    })
+    await t.test(caseName(sdk, ID.uc02, 'A2', 'unmanaged session and no designated agent → no-agent'), async () => {
+      await assertEmitRefused(world, c, note({ sessionId: FIXTURE.session.unmanaged }), EMIT_REFUSAL.noAgent)
+    })
   })
 
   // ---- EXT-UC-03: a failing contributor is contained, then quarantined, then restored ----
@@ -761,18 +724,13 @@ function registerPartitions(sdk) {
   })
 
   // ---- EXT-EP-04: contributor scope ----
-  for (const [part, attempt] of [
-    [1, 'read or ack a mailbox'], [2, 'list / answer approvals, questions, prompts'], [3, 'settle an offer, Hand over / Take back'],
-    [5, 'call another contributed or core tool through the connector'], [6, 'run anything in a Fishball DSH'],
-  ]) {
-    row(sdk, ID.ep04, part, `${attempt} → no such member: the service has only apiVersion, register, emit, mine`, async (t) => {
-      const world = await worldFor(t, sdk)
-      const c = await world.add(FIXTURE.pkg.board)
-      assertOnlyContributorMembers(world, c.svc)
-      await world.call(D, toolOf(c), ARGS)
-      assert.deepEqual(Object.keys(c.calls[0].call).sort(), ['principal', 'protocolVersion', 'signal'], 'the call carries a handle')
-    })
-  }
+  row(sdk, ID.ep04, '1 / 2 / 3 / 5 / 6', 'no mailbox read/ack, approval or question/prompt list/answer, offer settle, handover/takeback, tool calls, or Fishball DSH execution capability', async (t) => {
+    const world = await worldFor(t, sdk)
+    const c = await world.add(FIXTURE.pkg.board)
+    assertOnlyContributorMembers(world, c.svc)
+    await world.call(D, toolOf(c), ARGS)
+    assert.deepEqual(Object.keys(c.calls[0].call).sort(), ['principal', 'protocolVersion', 'signal'], 'the call carries a handle')
+  })
   row(sdk, ID.ep04, 4, 'a token, entry label or fishball id → absent from call and the service', async (t) => {
     const world = await worldFor(t, sdk)
     const c = await world.add(FIXTURE.pkg.board)

@@ -60,17 +60,19 @@ export function registerK3MultiCases(sdk) {
   })
 
   // ------------------------------------------------------------------ member sets
-  for (const [type, names] of Object.entries(MEMBERS)) {
-    caseTest(sdk, 'K3-MULTI-EP-02', type, `${type} has exactly ${names.join(', ')}`, () => {
-      assert.deepEqual(sorted(core().m.members(type).keys()), sorted(names))
-    })
-  }
-  for (const [type, names] of Object.entries(NULLABLE)) {
-    caseTest(sdk, 'K3-MULTI-EP-02', `${type} null`, `${type}'s ${names.join(', ')} may be null (Q01: nothing before discovery; no suffix)`, () => {
-      const members = core().m.members(type)
-      assert.deepEqual(names.filter((n) => !isNullable(core(), members.get(n))), [])
-    })
-  }
+  caseTest(sdk, 'K3-MULTI-EP-02', 'member sets', 'each target type has its exact declared members', () => {
+    const { m } = core()
+    for (const [type, names] of Object.entries(MEMBERS)) {
+      assert.deepEqual(sorted(m.members(type).keys()), sorted(names), type)
+    }
+  })
+  caseTest(sdk, 'K3-MULTI-EP-02', 'nullable members', 'discovery-dependent fields may be null', () => {
+    const contract = core()
+    for (const [type, names] of Object.entries(NULLABLE)) {
+      const members = contract.m.members(type)
+      for (const name of names) assert.ok(isNullable(contract, members.get(name)), type + '.' + name)
+    }
+  })
   caseTest(sdk, 'K3-MULTI-EP-02', 'TargetView.line', 'TargetView.line is a required {kind: string, code: string | null} and nothing else', () => {
     const line = member(core().m.members(LINE.view), LINE.member, { method: false })
     assert.equal(line.optional, false)

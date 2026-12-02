@@ -99,11 +99,11 @@ contributed tools through C-EXT); *embed-UI* (`dsh-connector-ui`, host half and 
 | --- | --- |
 | UDRAW-EP-01 availability (host) | 1 ui+tools+child v1; 2 ui+tools, no child; 3 ui+tools, child apiVersion 2; 4 ui+tools, child row disabled; 5 nothing; 6 child only; 7 tools + child, no ui; 8 ui apiVersion 2 + tools + child; 9 ui + child, no tools; 10 V2 `dshConnector` + child (legacy). Each row: services `{connector, page, legacy}`, the error / warn lines, the tools |
 | UDRAW-EP-02 availability (browser) | 1 full → fish, main, overlay, marks seats; 2 no instance → the same seats, the main view is the hint; 3 no connector → nothing registered; 4 child only → nothing; 5 services read fails → nothing; 6 legacy → no marks seats (tested as UDRAW-UC-07 A1) |
-| UDRAW-EP-03 child not ready | stopped, failed + `NATIVE_CHILD_EXITED`, starting, waiting, stopping, disabled + `NATIVE_DISABLED` → state tag (+ code tag), Retry link, no iframe, no hint |
+| UDRAW-EP-03 child not ready | stopped, failed + `NATIVE_CHILD_EXITED`, starting, waiting, stopping, disabled + `NATIVE_DISABLED` → state tag (+ code tag), Retry link, no iframe, no hint (run as UIPD-DRAW-NOTREADY) |
 | UDRAW-EP-04 refusal codes | handOver: `unknown-session`, `conflict`, `no-agent`, `operation-failed`; takeBack: `unknown-session`, `not-managed`, `operation-failed` → alert with that code |
 | UDRAW-EP-05 principal labels (HAND-EP-02 rows 2, 2a, 3, 3a, 6, 8, 9) | 1 named online → "Hand over to Navigator", green, "online"; 2 named offline → red, "offline"; 3 nameless → "Hand over to ID: agent-x", `ID:` in `<strong>`; 4 named "ID: agent-y" → plain, no `<strong>`; 5 markup name → literal text, no element; 6 no principal named Fishball → no "Hand over to Fishball"; 7 a principal named Fishball → "Hand over to Fishball"; marks: "Managed by <name>" / "Managed by ID: <id>" |
 | UDRAW-EP-06 page host | 1 `localhost` → frame; 2 tunnel name → refused text, no admit url |
-| UDRAW-EP-07 withdrawn surfaces | 1 no `client.records.js`; 2 no `tool.call.toolview` / `conversation.chat.node` registration; 3 no Retry route (tested as UDRAW-UC-01 post); 4 no `[data-fishball-frame-retry]`; 5 locale namespace `fishball` in en and zh |
+| UDRAW-EP-07 withdrawn surfaces | 1 no `client.records.js`; 2 no `tool.call.toolview` / `conversation.chat.node` registration; 3 no Retry route (tested as UDRAW-UC-01 post); 4 no `[data-fishball-frame-retry]` (run as UDRAW-UC-01 main); 5 locale namespace `fishball` in en and zh |
 
 ## Boundary values
 
@@ -127,7 +127,7 @@ contributed tools through C-EXT); *embed-UI* (`dsh-connector-ui`, host half and 
 | 4 | notify | true | false | on | absent |
 | 5 | notify(important) | true | true | on | true |
 
-**UDRAW-DT-02 the main view** (page, child, page host → drawn)
+**UDRAW-DT-02 the main view** (page, child, page host → drawn). Covered in UIPD-DRAW-HINT, UIPD-DRAW-NOTREADY, and UDRAW-UC-01 main / A1, respectively.
 
 | Rule | page | child | host | drawn |
 | --- | --- | --- | --- | --- |
@@ -155,7 +155,7 @@ back; #2 Managed(P) –Take back→ Unmanaged: Hand over back; #3 Unmanaged –a
 #2 offline –listens→ green; #3 online –disconnects→ red, row stays; #4 listed –disabled→ removed;
 #5 listed –renamed→ new label; all without a reload.
 
-**UDRAW-ST-03 the prompt** — #1 None –notify→ Shown(1); #2 Shown(1) –notify→ Shown(2), new text;
+**UDRAW-ST-03 the prompt** (also covers UDRAW-UC-04 A2–A4 and UDRAW-BVA-02) — #1 None –notify→ Shown(1); #2 Shown(1) –notify→ Shown(2), new text;
 #3 Shown –click→ None (POST dismiss); #4 None –notify→ Shown(1); #5 Shown –window opened→ None.
 
 **UDRAW-ST-04 the contribution** (#1–#3 are tested as UDRAW-UC-06 main and A1) — #1 loaded → three tools; #2 embed-UI disabled → none, latch and
@@ -174,9 +174,9 @@ with the fish's top). One test per row; ids `UIPD-DRAW-*`.
 | Id | Technique | Rows |
 |---|---|---|
 | UIPD-DRAW-HINT | EP (language) | en / zh: no instance → lead `noInstanceTitle` ("Fishball isn't running here" / "Fishball 不在这里运行") above the unchanged hint `[data-fishball-no-instance]`; a decorative fish glyph; no `data-fishball-mark` in the window; not the warning icon |
-| UIPD-DRAW-NOTREADY | EP (K3 not-ready state × language) | disabled, waiting, starting, stopping, stopped, failed × en / zh → lead "Fishball isn't ready (<state words>)." / "Fishball 尚未就绪（<state words>）。" above "State <code>state</code>" (and "Code <code>code</code>" when there is one); the state tag holds a StateDot before its words |
+| UIPD-DRAW-NOTREADY | EP (K3 not-ready state × language) | each not-ready state in en, plus failed with code in zh → lead "Fishball isn't ready (<state words>)." / "Fishball 尚未就绪（<state words>）。" above "State <code>state</code>" (and "Code <code>code</code>" when there is one); the state tag holds a StateDot before its words |
 | UIPD-DRAW-CHROME | UC | the ready window's header: a decorative fish before "Fishball"; the ready tag's StateDot; Refresh keeps its word and has a refresh icon |
-| UIPD-DRAW-PLACE | ST / EP | fish visible → `data-fishball-notice-place=mark`, left = fish right + 8, top = fish top; fish hidden (width 0) → `corner`, left = bottom = 16; visible again → `mark`. No fish on the page → `corner`; the bubble stays a button in a `role=status` region with its hooks and aria-label |
+| UIPD-DRAW-PLACE | ST / EP | No fish on the page → `corner`, left = bottom = 16; the bubble stays a button in a `role=status` region with its hooks and aria-label. Live positioning now runs under RFC-UI07. |
 
 ## UDRAW-VIS — host snapshot EventSource lifecycle (visibility-cases.mjs)
 

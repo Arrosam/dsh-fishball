@@ -184,19 +184,15 @@ export function registerK2Cases(sdk) {
   })
 
   // ---- EXT-BVA-01: tool name lengths ----
-  caseTest(sdk, 'EXT-BVA-01', 3, 'local name length 1 (`ns.a`) → accepted; the public name meets MCP\'s rule', (mod) => {
-    assert.ok(accepts(mod, definition({ name: name(1) })))
-    assert.match(publicName(mod, name(1)), MCP_TOOL_NAME)
-  })
-  caseTest(sdk, 'EXT-BVA-01', 4, 'local name length 0 → tool-invalid', (mod) => {
-    assert.ok(isInvalid(mod, definition({ name: '' })))
-  })
-  caseTest(sdk, 'EXT-BVA-01', 5, 'local name 48 (grammar max) → accepted; `ns.` + 48 meets MCP\'s rule', (mod) => {
-    assert.ok(accepts(mod, definition({ name: name(GRAMMAR.nameMax) })))
-    assert.match(publicName(mod, name(GRAMMAR.nameMax)), MCP_TOOL_NAME)
-  })
-  caseTest(sdk, 'EXT-BVA-01', 6, 'local name 49 → tool-invalid', (mod) => {
-    assert.ok(isInvalid(mod, definition({ name: name(GRAMMAR.nameMax + 1) })))
+  caseTest(sdk, 'EXT-BVA-01', 'local name boundaries', 'local names at and outside the grammar bounds', (mod) => {
+    for (const length of [1, GRAMMAR.nameMax]) {
+      const local = name(length)
+      assert.ok(accepts(mod, definition({ name: local })), 'accepted length ' + length)
+      assert.match(publicName(mod, local), MCP_TOOL_NAME, 'public name at local length ' + length)
+    }
+    for (const length of [0, GRAMMAR.nameMax + 1]) {
+      assert.ok(isInvalid(mod, definition({ name: name(length) })), 'refused length ' + length)
+    }
   })
 
   // ---- EXT-BVA-02: event payload and summary (frozen values; emit behaviour is C-EXT's) ----

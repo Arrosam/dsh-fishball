@@ -40,6 +40,5 @@ export const EXIT = Object.freeze({
 
 /** Fixture data only. */
 export const ADDED = Object.freeze({
-  scenario: Object.freeze({ b1: 'review-b1-remount-log', ui: 'review-uim-dt-01', exitOk: 'review-exit-ok', exitFail: 'review-exit-fail' }),
-  label: 'Review remount token',
+  scenario: Object.freeze({ exitOk: 'review-exit-ok', exitFail: 'review-exit-fail' }),
 })

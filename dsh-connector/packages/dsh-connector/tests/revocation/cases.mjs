@@ -256,15 +256,18 @@ async function boxState(w, key, { held = false } = {}) {
 
 function equivalencePartitions(sdk) {
   // REV-EP-01 — entryKey.
-  for (const [name, entryKey] of Object.entries(MISUSE.entryKeys)) {
-    worldRow(sdk, CASE.ep01, `misuse ${name}`, `entryKey ${name} → TypeError at the call; management, offers and mailboxes unchanged`, async (w) => {
-      const { p } = await managedByP(w)
-      const offer = await offerTo(w, S.s1, ET.permission, p)
-      await misuseChangesNothing(w, () => w.routing.endPrincipal(entryKey, { freshRetirements: true }))
-      assert.equal(w.managed.managerOf(S.s1), p)
-      assert.equal(await w.routing.withdraw(offer.offer.offerId), true, 'the offer is not live after a refused endPrincipal')
-    })
-  }
+  row(sdk, CASE.ep01, 'entryKey misuse', 'invalid entry keys cannot end management or an offer', async (t) => {
+    const w = await revocationWorld(t, sdk)
+    const { p } = await managedByP(w)
+    for (const [name, entryKey] of Object.entries(MISUSE.entryKeys)) {
+      await t.test(caseName(sdk, CASE.ep01, `misuse ${name}`, 'TypeError at the call; management, offers and mailboxes unchanged'), async () => {
+        const offer = await offerTo(w, S.s1, ET.permission, p)
+        await misuseChangesNothing(w, () => w.routing.endPrincipal(entryKey, { freshRetirements: true }))
+        assert.equal(w.managed.managerOf(S.s1), p)
+        assert.equal(await w.routing.withdraw(offer.offer.offerId), true, 'the offer is not live after a refused endPrincipal')
+      })
+    }
+  })
   worldRow(sdk, CASE.ep01, 'unknown entry', 'an entry key no token entry has → {principalKey: undefined, sessions: [], offers: []}; P keeps managing', async (w) => {
     const { p } = await managedByP(w)
     const { value } = await expectNone(w, () => w.routing.endPrincipal(MISUSE.unknownEntry, { freshRetirements: true }))
@@ -293,13 +296,16 @@ function equivalencePartitions(sdk) {
   })
 
   // REV-EP-02 — the options argument.
-  for (const [name, args] of Object.entries(MISUSE.options)) {
-    worldRow(sdk, CASE.ep02, `misuse ${name}`, `${name} → TypeError at the call; nothing changed`, async (w) => {
-      const { p } = await managedByP(w)
-      await misuseChangesNothing(w, () => w.routing.endPrincipal(FIXTURE.entry(ID.p), ...args))
-      assert.equal(w.managed.managerOf(S.s1), p)
-    })
-  }
+  row(sdk, CASE.ep02, 'options misuse', 'invalid endPrincipal options change nothing', async (t) => {
+    const w = await revocationWorld(t, sdk)
+    const { p } = await managedByP(w)
+    for (const [name, args] of Object.entries(MISUSE.options)) {
+      await t.test(caseName(sdk, CASE.ep02, `misuse ${name}`, 'TypeError at the call; nothing changed'), async () => {
+        await misuseChangesNothing(w, () => w.routing.endPrincipal(FIXTURE.entry(ID.p), ...args))
+        assert.equal(w.managed.managerOf(S.s1), p)
+      })
+    }
+  })
 
   // REV-EP-03 — offer types: each non-ask offer type is listed and retired `revoked`; an ask is neither.
   for (const type of OFFER_TYPES) {
@@ -318,25 +324,30 @@ function equivalencePartitions(sdk) {
   // REV-EP-04 — Mailbox.retire's arguments: misuse (throws at the call) vs data (resolves false).
   /** P with one pending permission in its real mailbox (committed through routing). */
   const pendingOfP = async (w) => { const { p } = await managedByP(w); return { p, offer: await offerTo(w, S.s1, ET.permission, p) } }
-  const retireMisuse = (name, args) => worldRow(sdk, CASE.ep04, `misuse ${name}`, `Mailbox.retire with ${name} → TypeError synchronously; nothing committed, P's mailbox and hints unchanged`, async (w) => {
+  row(sdk, CASE.ep04, 'misuse / data matrix', 'Mailbox.retire refuses invalid fields or unknown ids without changing a live mailbox', async (t) => {
+    const w = await revocationWorld(t, sdk)
     const { p, offer } = await pendingOfP(w)
+    const id = offer.eventId
+    const cases = [
+      ...Object.entries(MISUSE.principalKeys).map(([name, key]) => [`principalKey ${name}`, [key, id, REVOKED]]),
+      ...Object.entries(MISUSE.eventIds).map(([name, eventId]) => [`eventId ${name}`, [p, eventId, REVOKED]]),
+      ...Object.entries(MISUSE.reasons).map(([name, reason]) => [`reason ${name}`, [p, id, reason]]),
+    ]
     const before = await boxState(w, p)
-    const [key, eventId, reason] = args(p, offer.eventId)
-    refusedAtCall(() => w.realMailbox.retire(key, eventId, reason))
-    await quiet()
-    assert.deepEqual(await boxState(w, p), before, 'a misused retire changed the mailbox')
+    for (const [name, args] of cases) {
+      await t.test(caseName(sdk, CASE.ep04, `misuse ${name}`, 'TypeError synchronously; no mailbox or hints change'), async () => {
+        refusedAtCall(() => w.realMailbox.retire(...args))
+        await quiet()
+        assert.deepEqual(await boxState(w, p), before, 'a misused retire changed the mailbox')
+      })
+    }
+    for (const [name, eventId] of Object.entries(MISUSE.dataEventIds)) {
+      await t.test(caseName(sdk, CASE.ep04, `data ${name}`, 'returns {retired: false}; no mailbox or hints change'), async () => {
+        assert.deepEqual(await w.realMailbox.retire(p, eventId, REVOKED), RETIRE_OUTCOME.nothing)
+        assert.deepEqual(await boxState(w, p), before)
+      })
+    }
   })
-  for (const [name, key] of Object.entries(MISUSE.principalKeys)) retireMisuse(`principalKey ${name}`, (p, id) => [key, id, REVOKED])
-  for (const [name, eventId] of Object.entries(MISUSE.eventIds)) retireMisuse(`eventId ${name}`, (p) => [p, eventId, REVOKED])
-  for (const [name, reason] of Object.entries(MISUSE.reasons)) retireMisuse(`reason ${name}`, (p, id) => [p, id, reason])
-  for (const [name, eventId] of Object.entries(MISUSE.dataEventIds)) {
-    worldRow(sdk, CASE.ep04, `data ${name}`, `Mailbox.retire(P, ${JSON.stringify(eventId)}, revoked) → {retired: false}; nothing committed or changed`, async (w) => {
-      const { p } = await pendingOfP(w)
-      const before = await boxState(w, p)
-      assert.deepEqual(await w.realMailbox.retire(p, eventId, REVOKED), RETIRE_OUTCOME.nothing)
-      assert.deepEqual(await boxState(w, p), before)
-    })
-  }
   worldRow(sdk, CASE.ep04, 'held pending', 'Mailbox.retire of a pending event of a HELD mailbox → {retired: true}; after release P polls the retirement, not the event', async (w) => {
     const { p, offer } = await pendingOfP(w)
     await hold(w, p)

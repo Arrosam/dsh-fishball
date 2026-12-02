@@ -6,6 +6,7 @@
 import assert from 'node:assert/strict'
 import test, { describe } from 'node:test'
 import { freePort, nonWebScenario, scenario } from 'dsh-connector-test-helpers/connector-world/world'
+import { CREATE_FIELDS, REMOUNT_ERRORS } from './added-constants.mjs'
 import * as IXS from 'dsh-connector-test-helpers/connector-world/interactions'
 import { BUDGET, DATA, DECISION, DELIVERY, DESCRIPTION, EXPECT, FIXTURE, FUTURE, K1, OP, RISK, SCHEMA_TEXT, SURFACE, V3_SERVICES } from 'dsh-connector-test-helpers/connector-world/steps-constants'
 import {
@@ -30,16 +31,28 @@ export function registerReviewCases(sdk) {
   describe(`C-WIRE review Use Cases FIRST [SDK ${sdk}]`, SERIAL, () => {
     test('B1 Use Case / State Transition: real bundle remount restores services/routes, a new token and duplicate write-back', T, async (t) => {
       const w = await scenario(sdk, DATA.scenario.b1)
+      const offset = (await w.call(OP.logs)).length
       await remount(w)
       await assertMetadata(w)
       await stateOf(w)
       await ownerJson(w, K1.HTTP_METHOD.get, SURFACE.route.uiState)
-      const principal = await paired(t, w)
-      const listed = (await principal.client.listTools({}, { timeout: BUDGET.rpcMs })).tools.map((tool) => tool.name)
+      const labelForToken = fresh(DATA.label)
+      const made = await createToken(w, labelForToken)
+      assert.deepEqual(Object.keys(made).sort(), [...CREATE_FIELDS])
+      assert.equal(made.label, labelForToken)
+      for (const field of ['entryKey', 'value']) assert.equal(typeof made[field], 'string', field)
+      const errors = (await w.call(OP.logs)).slice(offset).filter((line) => REMOUNT_ERRORS.some((re) => re.test(line.text)))
+      assert.deepEqual(errors, [], 'the remount logged an already-open or duplicate-route line')
+      const id = fresh()
+      const client = await connect(t, w, { id, value: made.value })
+      assert.equal((await okCall(client, K1.TOOL.pair)).id, id)
+      const principals = await w.service(SURFACE.service.handover, 'principals')
+      assert.ok(principals.value.some((entry) => entry.id === id), 'pair must already appear in the public handover service')
+      const listed = (await client.listTools({}, { timeout: BUDGET.rpcMs })).tools.map((tool) => tool.name)
       assert.deepEqual(listed.slice(0, K1.TOOL_NAMES.length), [...K1.TOOL_NAMES], 'new post-remount token cannot use the core endpoint')
       const before = await tokensOf(w)
       const label = fresh(DATA.copyLabel)
-      await saveTokens(w, duplicateOf(before, principal.made.entryKey, label))
+      await saveTokens(w, duplicateOf(before, made.entryKey, label))
       await assertDuplicateRefused(w, before, label)
     })
 
@@ -104,15 +117,15 @@ export function registerReviewCases(sdk) {
       for (const name of [SURFACE.service.v2, ...V3_SERVICES]) assert.equal(services[name].present, false, `a connector service is provided without dsh-web-app: ${name}`)
     })
 
-    for (const [tool, description] of Object.entries(DESCRIPTION)) {
-      test(`K1-DESCRIPTION EP: ${tool} has the exact frozen manage-only text`, T, async (t) => {
-        assert.equal(K1.toolDefinition(tool).description, description, 'published K1 text drifted')
-        const w = await accessWorld(sdk)
-        const principal = await paired(t, w)
-        const tools = (await principal.client.listTools({}, { timeout: BUDGET.rpcMs })).tools
-        assert.equal(tools.find((entry) => entry.name === tool)?.description, description, 'wire text differs from the user-approved K1 requirement')
-      })
-    }
+    test('K1-DESCRIPTION EP: session_read and sessions_list expose the exact frozen manage-only text', T, async (t) => {
+      const w = await accessWorld(sdk)
+      const principal = await paired(t, w)
+      const tools = (await principal.client.listTools({}, { timeout: BUDGET.rpcMs })).tools
+      for (const [tool, description] of Object.entries(DESCRIPTION)) {
+        assert.equal(K1.toolDefinition(tool).description, description, tool + ': published K1 text drifted')
+        assert.equal(tools.find((entry) => entry.name === tool)?.description, description, tool + ': wire text differs from K1')
+      }
+    })
 
     for (const managedByOther of [false, true]) {
       test(`ACCESS EP: ${managedByOther ? 'another principal manages' : 'nobody manages'} the session — read forbidden and list omits it`, T, async (t) => {

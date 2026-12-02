@@ -181,7 +181,9 @@ export function registerUDrawCases(sdk) {
     assert.equal(withAttr(view.tree(), ATTR.embedState, CHILD.ready.state).length, EXPECT.once, 'no ready state tag')
     assert.ok(await posted(page, 'opened'), 'opened was not POSTed')
     assert.equal(page.posts(routePathOf('opened')).length, EXPECT.once, 'opened POSTs per mount')
+    assert.deepEqual(withAttr(view.tree(), ATTR.noInstance), [], 'a no-instance hint beside a ready child')
     assert.deepEqual(withAttr(view.tree(), ATTR.retryLink), [], 'a Retry link beside a ready child')
+    assertNoFrameRetry(page)
   })
   draw(sdk, 'UDRAW-UC-01', 'A1', 'a non-loopback page host: "Open DSH at 127.0.0.1 to use Fishball", no frame, no ticket', 'UIM-UC-01 E4, UIM-EP-02 row 4, R-UI-02', async (t) => {
     const { w, page } = await world(t, sdk, { page: { host: PAGE_HOST.tunnel } })
@@ -190,11 +192,6 @@ export function registerUDrawCases(sdk) {
     assert.ok(textIn(view.tree()).includes(TEXT.refused), 'refusal text: ' + textIn(view.tree()))
     assertNoFrame(view)
     assert.deepEqual(w.child.admissions, [], 'a ticket was minted for a non-loopback host')
-  })
-  draw(sdk, 'UDRAW-UC-01', 'A2', 'a failed child: its state and code, a Retry link to the instance settings page, no frame, no Retry button', 'UIM-UC-01 E1 amended by #77, R-UI-03', async (t) => {
-    const failed = CHILD.notReady.find((c) => c.code !== null)
-    const { w, page } = await world(t, sdk, { host: { child: { status: failed } } })
-    await assertNotReady(page, await mountMain(page), w, failed)
   })
   draw(sdk, 'UDRAW-UC-01', 'post', 'there is no Retry route: child/retry is not registered', '#77, R-UI-03 amended', async (t) => {
     const { w } = await world(t, sdk)
@@ -225,23 +222,6 @@ export function registerUDrawCases(sdk) {
     await w.call(TOOL.notify, { message: P.message, important: true })
     assert.ok(await page.waitFor(() => withAttr(page.tree(), ATTR.noticeImportant, ATTR.yes).length > 0), 'no important bubble')
     assert.equal(attrOf(fishNode(fish), ATTR.fishImportant), ATTR.yes)
-  })
-  draw(sdk, 'UDRAW-UC-04', 'A3', 'clicking the bubble POSTs dismiss and it goes', 'R-FN-01', async (t) => {
-    const { w, page } = await world(t, sdk)
-    await mountOverlay(page)
-    await w.call(TOOL.notify, { message: P.message })
-    assert.ok(await page.waitFor(() => noticeNode(page)))
-    await press(page, noticeNode(page))
-    assert.ok(await posted(page, 'dismiss'))
-    assert.ok(await page.waitFor(() => !noticeNode(page)), 'the bubble stayed after the click')
-  })
-  draw(sdk, 'UDRAW-UC-04', 'A4', 'opening the window clears the bubble', 'R-FN-01, §13.6', async (t) => {
-    const { w, page } = await world(t, sdk)
-    await mountOverlay(page)
-    await w.call(TOOL.notify, { message: P.message })
-    assert.ok(await page.waitFor(() => noticeNode(page)))
-    await mountMain(page)
-    assert.ok(await page.waitFor(() => !noticeNode(page)), 'the bubble stayed after the window opened')
   })
   draw(sdk, 'UDRAW-EP-05', 'message markup', 'a notice with markup is shown as text, never interpreted', 'R-FN-01 (plain text)', async (t) => {
     const { w, page } = await world(t, sdk)
@@ -376,13 +356,7 @@ export function registerUDrawCases(sdk) {
     })
   }
 
-  // ============================================================ EP-03: a child that is not ready
-  for (const status of CHILD.notReady) {
-    draw(sdk, 'UDRAW-EP-03', status.row, `child ${status.state}${status.code ? ' (' + status.code + ')' : ''} → state${status.code ? ' and code' : ''} tag, Retry link, no frame, no hint`, '#77, R-UI-03 amended, Q-G3', async (t) => {
-      const { w, page } = await world(t, sdk, { host: { child: { status } } })
-      await assertNotReady(page, await mountMain(page), w, status)
-    })
-  }
+  // UDRAW-EP-03 and UDRAW-UC-01 A2 share the lifecycle rows in polish-cases.mjs.
 
   // UDRAW-EP-05 (labels, marks) and UDRAW-BVA-01 (target count) moved to packages/dsh-connector/tests/marks (DESIGN.md §28).
 
@@ -404,11 +378,6 @@ export function registerUDrawCases(sdk) {
     const { page } = await world(t, sdk, { principals: [online(P.navigator)], managed: [[S1, P.navigator]] })
     assert.deepEqual(page.live().filter((r) => SLOT.withdrawn.includes(r.slot)).map((r) => r.slot), [])
   })
-  draw(sdk, 'UDRAW-EP-07', 4, 'no [data-fishball-frame-retry] in the ready window', '#77', async (t) => {
-    const { w, page } = await world(t, sdk)
-    await assertFramed(page, await mountMain(page), w)
-    assertNoFrameRetry(page)
-  })
   draw(sdk, 'UDRAW-EP-07', 5, "the 'fishball' locale namespace has English and Chinese, and English holds every relayed label", 'R-UI-10 (labels from locale files), HAND-EP-02 row 7', async (t) => {
     const { page } = await world(t, sdk)
     const dicts = page.dictionaries.filter((d) => d.ns === TEXT.namespace).map((d) => d.dicts)
@@ -419,20 +388,6 @@ export function registerUDrawCases(sdk) {
   })
 
   // ============================================================ BVA
-  draw(sdk, 'UDRAW-BVA-02', '1 / 2 / click / 1', 'notice count: 1 after the first, 2 after the second (newer text), none after the click, 1 after the next', 'R-FN-01, UIB-BVA-04', async (t) => {
-    const { w, page } = await world(t, sdk)
-    await mountOverlay(page)
-    const count = () => textIn(withAttr(page.tree(), ATTR.noticeCount)[0] ?? '')
-    await w.call(TOOL.notify, { message: P.message })
-    assert.ok(await page.waitFor(() => count() === EXPECT.firstNotice), 'count ' + count())
-    await w.call(TOOL.notify, { message: P.message2 })
-    assert.ok(await page.waitFor(() => count() === EXPECT.secondNotice), 'count ' + count())
-    assert.ok(textIn(noticeNode(page)).includes(P.message2) && !textIn(noticeNode(page)).includes(P.message), 'the newer notice did not replace the text')
-    await press(page, noticeNode(page))
-    assert.ok(await page.waitFor(() => !noticeNode(page)))
-    await w.call(TOOL.notify, { message: P.message })
-    assert.ok(await page.waitFor(() => count() === EXPECT.firstNotice), 'count after the click ' + count())
-  })
   draw(sdk, 'UDRAW-BVA-03', 'appReady', 'diagnostics wait for appReady: 0 lines before it fires, exactly 1 after', 'Q-U1, R-UI-01 (relayed: once the app is ready)', async (t) => {
     const missing = await hostWorld(t, sdk, { ui: false, tools: false, appReady: 'pending' })
     const noInstance = await hostWorld(t, sdk, { child: null, appReady: 'pending' })
@@ -488,21 +443,8 @@ export function registerUDrawCases(sdk) {
     })
   }
 
-  // ============================================================ DT-02: the main view
-  // Rule 1 re-baselined by entries by window (2026-11-21): without an instance there is no window to
-  // open; the open window shows the hint when the locator vanishes while it is open.
-  const VIEW_RULES = [
-    { rule: 1, label: 'the window open, then the instance goes → hint', host: {}, check: async (page, view, w) => { await view.unmount(); assertHint(await openThenLoseInstance(page, w)) } },
-    { rule: 2, label: 'instance, child not ready → state tag and Retry link', host: { child: { status: CHILD.notReady[0] } }, check: (page, view, w) => assertNotReady(page, view, w, CHILD.notReady[0]) },
-    { rule: 3, label: 'instance, child ready, loopback → iframe', host: {}, check: async (page, view, w) => { await assertFramed(page, view, w); assert.deepEqual(withAttr(view.tree(), ATTR.noInstance), []); assert.deepEqual(withAttr(view.tree(), ATTR.retryLink), []) } },
-    { rule: 4, label: 'instance, child ready, not loopback → refused', host: {}, page: { host: PAGE_HOST.tunnel }, check: async (page, view) => { assert.ok(await page.waitFor(() => withAttr(view.tree(), ATTR.hostnameRefused).length > 0)); assertNoFrame(view) } },
-  ]
-  for (const r of VIEW_RULES) {
-    draw(sdk, 'UDRAW-DT-02', 'rule ' + r.rule, r.label, 'Q-G3, #77, R-UI-02', async (t) => {
-      const { w, page } = await world(t, sdk, { host: r.host, page: r.page })
-      await r.check(page, await mountMain(page), w)
-    })
-  }
+  // UDRAW-DT-02: hint / not-ready / ready / refused are covered by UIPD-DRAW-HINT,
+  // UIPD-DRAW-NOTREADY and UDRAW-UC-01 main / A1 without remounting each branch.
 
   // UDRAW-DT-03, UDRAW-ST-01 #3/#4 and UDRAW-ST-02 moved to packages/dsh-connector/tests/marks (DESIGN.md §28).
 
@@ -516,8 +458,10 @@ export function registerUDrawCases(sdk) {
     assert.ok(await page.waitFor(() => count() === EXPECT.firstNotice), '#1')
     await w.call(TOOL.notify, { message: P.message2 })
     assert.ok(await page.waitFor(() => count() === EXPECT.secondNotice), '#2')
+    assert.ok(textIn(noticeNode(page)).includes(P.message2) && !textIn(noticeNode(page)).includes(P.message), 'the newer notice did not replace the text')
     await press(page, noticeNode(page))
-    assert.ok(await page.waitFor(() => !noticeNode(page)), '#3')
+    assert.ok(await posted(page, 'dismiss'), 'dismiss was not POSTed')
+    assert.ok(await page.waitFor(() => !noticeNode(page)), '#3: the bubble stayed after the click')
     await w.call(TOOL.notify, { message: P.message })
     assert.ok(await page.waitFor(() => count() === EXPECT.firstNotice), '#4')
     await mountMain(page)

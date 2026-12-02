@@ -159,7 +159,7 @@ function recordKeyOf(table, made) {
 export function registerTokenCases(sdk) {
   // ---- AUTH-UC-01 (rewritten): create a token and reveal it once (Use Case) ----
 
-  row(sdk, ID.uc01, 'main 3–4', 'create(label) resolves {entryKey, label, value} once: a dsht_ value of 32 random bytes; the entry is listed, enabled, ok, not hosted', async (t) => {
+  row(sdk, ID.uc01, 'main 3–4 / main 3 (record first) / main 4 (once) / post (digest only, no leak, entry key, match) / AUTH-EP-04 #1', 'create and reveal once; store only the digest; authenticate without leaking before and after restart', async (t) => {
     const world = await worldFor(t, sdk)
     const made = await created(world, FIXTURE.labelA)
     assert.equal(made.label, FIXTURE.labelA)
@@ -169,54 +169,26 @@ export function registerTokenCases(sdk) {
     assert.equal(entry.enabled, true)
     assert.equal(entry.hosted, false)
     assert.deepEqual(world.registry.list().map((e) => e.entryKey), [made.entryKey])
-  })
-  row(sdk, ID.uc01, 'main 3 (record first)', 'the digest record is written before the settings item, and addToken gets exactly {label, enabled: true, key}', async (t) => {
-    const world = await worldFor(t, sdk)
-    const made = await created(world, FIXTURE.labelA)
     const adds = world.settingsCalls.filter((c) => c.op === 'addToken')
     assert.equal(adds.length, 1, 'addToken calls: ' + adds.length)
     assert.deepEqual(adds[0].item, { label: FIXTURE.labelA, enabled: true, key: made.entryKey })
     assert.ok(world.recordAtAdd[0], 'no record existed when addToken was called (design §5.2 step 2)')
     assert.equal(world.recordAtAdd[0][1]?.[STORE.digestField], digestOf(made.value))
     assert.deepEqual(world.doc.tokens, [{ label: FIXTURE.labelA, enabled: true, key: made.entryKey }])
-  })
-  row(sdk, ID.uc01, 'main 4 (once)', 'no registry member returns the value again: get, list, match and notice hold no value; the registry has no reveal, regenerate, replace or value member', async (t) => {
-    const world = await worldFor(t, sdk)
-    const made = await created(world, FIXTURE.labelA)
-    world.registry.match(made.value)
-    assert.ok(!answersOf(world).includes(made.value), 'a registry answer returns the value')
     const names = new Set()
     for (let o = world.registry; o && o !== Object.prototype; o = Object.getPrototypeOf(o)) for (const n of Object.getOwnPropertyNames(o)) if (typeof world.registry[n] === 'function') names.add(n)
     assert.deepEqual([...names].filter((n) => n !== 'constructor' && NO_SUCH_MEMBER.test(n)), [], 'a member that could show or change a value')
-  })
-  row(sdk, ID.uc01, 'post (digest only)', 'the stored record holds the hex SHA-256 digest of the value and never the value', async (t) => {
-    const world = await worldFor(t, sdk)
-    const made = await created(world, FIXTURE.labelA)
     const record = world.recordOfValue(made.value)
     assert.ok(record, 'no record holds the value\'s SHA-256 digest')
     assert.equal(record[1].entryKey, made.entryKey)
     assert.ok(!JSON.stringify(world.records()).includes(made.value), 'a record holds the value')
-  })
-  row(sdk, ID.uc01, 'post (no leak)', 'the value is in no log, no file under the DSH root, no registry answer, settings document or SettingsWriter call; the host credential store is never written (R-TOK-04, R1)', async (t) => {
-    const world = await worldFor(t, sdk)
-    const made = await created(world, FIXTURE.labelA)
+    for (const part of [made.value, made.value.slice(TOKEN_VALUE.generatedPrefix.length), FIXTURE.labelA, digestOf(made.value)]) assert.ok(!made.entryKey.includes(part), 'the entry key carries ' + part)
     assertMatches(world, made)
     assertNoLeak(world, made.value)
     const next = await world.restart()
-    assertMatches(next, made)
-    assertNoLeak(next, made.value)
-  })
-  row(sdk, ID.uc01, 'post (entry key)', 'the entry key is opaque: it carries neither the value nor the label', async (t) => {
-    const world = await worldFor(t, sdk)
-    const made = await created(world, FIXTURE.labelA)
-    for (const part of [made.value, made.value.slice(TOKEN_VALUE.generatedPrefix.length), FIXTURE.labelA, digestOf(made.value)]) assert.ok(!made.entryKey.includes(part), 'the entry key carries ' + part)
-  })
-  row(sdk, ID.uc01, 'post (match)', 'match(value) finds the entry; it still does after a connector restart', async (t) => {
-    const { world, made: [made] } = await withEntries(t, sdk, [FIXTURE.labelA])
-    assertMatches(world, made)
-    const next = await world.restart()
     assert.deepEqual(next.startResult, { ok: true })
     assertMatches(next, made)
+    assertNoLeak(next, made.value)
   })
   row(sdk, ID.uc01, 'A1', 'a label with surrounding spaces is trimmed in the answer, the entry and the settings item', async (t) => {
     const world = await worldFor(t, sdk)
@@ -268,7 +240,7 @@ export function registerTokenCases(sdk) {
     assertNoMatch(world, lost.value, 'the deleted entry\'s value authenticates')
     assertMatches(world, next)
   })
-  row(sdk, ID.uc01, 'hosted', `createHosted() resolves {entryKey, label: ${HOSTED_LABEL}, value} once; the entry is hosted; only the digest is stored on the host`, async (t) => {
+  row(sdk, ID.uc01, 'hosted / AUTH-EP-04 #1 (hosted)', `createHosted() resolves {entryKey, label: ${HOSTED_LABEL}, value} once; the entry is hosted; only the digest is stored on the host`, async (t) => {
     const world = await worldFor(t, sdk)
     const made = await world.registry.createHosted()
     assertValueShape(made.value)
@@ -279,26 +251,26 @@ export function registerTokenCases(sdk) {
     assert.equal(entry.enabled, true)
     assert.deepEqual(world.settingsCalls.filter((c) => c.op === 'addToken').map((c) => c.item), [{ label: HOSTED_LABEL, enabled: true, key: made.entryKey }])
     assertMatches(world, made)
-    assert.ok(world.recordOfValue(made.value), 'no digest record for the hosted value')
+    assert.equal(world.recordOfValue(made.value)?.[1]?.entryKey, made.entryKey, 'no digest record for the hosted entry')
     assertNoLeak(world, made.value)
   })
 
   // ---- AUTH-UC-01 E1: the label of New token, by its boundaries (BVA within the use case; no new case id) ----
 
-  for (const blank of FIXTURE.blanks) {
-    row(sdk, ID.uc01, `E1 (blank ${JSON.stringify(blank)})`, 'a blank label is refused with a TypeError; nothing is created', async (t) => {
-      const world = await worldFor(t, sdk)
-      await assert.rejects(Promise.resolve().then(() => world.registry.create(blank)), TypeError)
-      assert.deepEqual([world.settingsCalls, world.liveRecords(), world.registry.list()], [[], [], []])
-    })
-  }
-  for (const bad of FIXTURE.nonStrings) {
-    row(sdk, ID.uc01, `E1 (non-string ${JSON.stringify(bad) ?? String(bad)})`, 'a non-string label is refused with a TypeError; nothing is created', async (t) => {
-      const world = await worldFor(t, sdk)
-      await assert.rejects(Promise.resolve().then(() => world.registry.create(bad)), TypeError)
-      assert.deepEqual([world.settingsCalls, world.liveRecords(), world.registry.list()], [[], [], []])
-    })
-  }
+  row(sdk, ID.uc01, 'E1', 'invalid labels are refused without creating a token', async (t) => {
+    const world = await worldFor(t, sdk)
+    const invalid = [
+      ...FIXTURE.blanks.map((value) => ['blank', value]),
+      ...FIXTURE.nonStrings.map((value) => ['non-string', value]),
+    ]
+    for (const [kind, value] of invalid) {
+      await t.test(caseName(sdk, ID.uc01, `E1 (${kind} ${JSON.stringify(value) ?? String(value)})`,
+        `a ${kind} label is refused with a TypeError; nothing is created`), async () => {
+        await assert.rejects(Promise.resolve().then(() => world.registry.create(value)), TypeError)
+        assert.deepEqual([world.settingsCalls, world.liveRecords(), world.registry.list()], [[], [], []])
+      })
+    }
+  })
   row(sdk, ID.uc01, 'A1 (one character)', 'a one-character label is accepted', async (t) => {
     const world = await worldFor(t, sdk)
     assert.equal((await created(world, FIXTURE.shortest)).label, FIXTURE.shortest)
@@ -306,19 +278,7 @@ export function registerTokenCases(sdk) {
 
   // ---- AUTH-EP-04: token value classes (Equivalence Partitioning; rows 1 and 8 reworded) ----
 
-  row(sdk, ID.ep04, 1, 'New token: generated dsht_ + 32 random bytes; only the hex SHA-256 digest is stored; no host credential write', async (t) => {
-    const world = await worldFor(t, sdk)
-    const made = await created(world, FIXTURE.labelA)
-    assert.equal(world.recordOfValue(made.value)?.[1]?.entryKey, made.entryKey)
-    assertNoLeak(world, made.value)
-  })
-  row(sdk, ID.ep04, '1 (hosted)', 'the hosted create: the same value class and the same digest-only storage', async (t) => {
-    const world = await worldFor(t, sdk)
-    const made = await world.registry.createHosted()
-    assertValueShape(made.value)
-    assert.equal(world.recordOfValue(made.value)?.[1]?.entryKey, made.entryKey)
-    assertNoLeak(world, made.value)
-  })
+
   row(sdk, ID.ep04, '1 (generator)', 'generateTokenValue() gives fresh values of the same class', async () => {
     const mod = await tokensModule(sdk)
     const a = mod[SUBJECT.generate]()

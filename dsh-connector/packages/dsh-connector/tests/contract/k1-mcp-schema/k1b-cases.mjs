@@ -237,13 +237,15 @@ export function registerK1bCases(sdk) {
     assert.ok(gate(mod).admitSurfaces.every((s) => surfaces.includes(s)), 'admitSurfaces holds a value outside ' + K1B_EXPORTS.surface)
     assert.deepEqual([...gate(mod).admitSurfaces], ADMIT_SURFACES)
   })
-  for (const [surface, ruleKey] of Object.entries(ORIGIN_RULES.bySurface)) {
-    caseTest(sdk, 'K1b-DT-03', `origin ${surface}`, `surface → origin rule: ${surface} → ${K1B_EXPORTS.originRule}.${ruleKey}`, (mod) => {
-      assert.deepEqual(sorted(Object.keys(k1b(mod, 'originRule'))), sorted(ORIGIN_RULES.keys))
-      assert.deepEqual(sorted(Object.keys(gate(mod).originRule)), sorted(Object.values(SURFACES)))
-      assert.equal(gate(mod).originRule[surface], k1b(mod, 'originRule')[ruleKey])
-    })
-  }
+  caseTest(sdk, 'K1b-DT-03', 'origin matrix', 'each surface maps to its frozen origin rule', (mod) => {
+    const rules = k1b(mod, 'originRule')
+    const bySurface = gate(mod).originRule
+    assert.deepEqual(sorted(Object.keys(rules)), sorted(ORIGIN_RULES.keys))
+    assert.deepEqual(sorted(Object.keys(bySurface)), sorted(Object.values(SURFACES)))
+    for (const [surface, ruleKey] of Object.entries(ORIGIN_RULES.bySurface)) {
+      assert.equal(bySurface[surface], rules[ruleKey], surface + ' → ' + ruleKey)
+    }
+  })
 
   // ======================================================================================
   // The order constants
@@ -265,14 +267,14 @@ export function registerK1bCases(sdk) {
   // ======================================================================================
   // Routes, methods and headers
   // ======================================================================================
-  for (const [surface, routes] of Object.entries(ROUTES)) {
-    caseTest(sdk, 'K1b-DT-04', surface, `routes of ${surface}: ${routes.map(([keys, methods]) => `${methods} PATHS.${keys.join('+PATHS.')}`).join('; ')}; nothing else`, (mod) => {
-      const paths = exported(mod, 'PATHS')
+  caseTest(sdk, 'K1b-DT-04', 'routes matrix', 'each surface exposes exactly its frozen paths and methods', (mod) => {
+    const paths = exported(mod, 'PATHS')
+    for (const [surface, routes] of Object.entries(ROUTES)) {
       const expected = Object.fromEntries(routes.map(([keys, methods]) => [keys.map((k) => paths[k]).join(''), methods]))
       const actual = Object.fromEntries(Object.entries(gate(mod).routes?.[surface] ?? {}).map(([p, m]) => [p, [...m]]))
-      assert.deepEqual(actual, expected)
-    })
-  }
+      assert.deepEqual(actual, expected, surface)
+    }
+  })
   caseTest(sdk, 'K1b-EP-10', 1, `${K1B_EXPORTS.gate}.routes is keyed by exactly the ${K1B_EXPORTS.surface} values`, (mod) => {
     assert.deepEqual(sorted(Object.keys(gate(mod).routes)), sorted(Object.values(k1b(mod, 'surface'))))
   })
@@ -290,20 +292,16 @@ export function registerK1bCases(sdk) {
     assert.equal(gate(mod).inFlightRetryAfterMs, IN_FLIGHT_RETRY_AFTER_S * msPerSecond)
     assert.ok(Number.isSafeInteger(gate(mod).inFlightRetryAfterMs / msPerSecond), 'not a whole number of seconds (Retry-After is whole seconds)')
   })
-  for (const [refusal, status] of [['tooLarge', STATUS_KEY.body], ['rateLimited', STATUS_KEY.rate]]) {
-    caseTest(sdk, 'K1b-EP-13', `${status} without id`, `ENDPOINT_LIMITS.jsonRpcVersion with jsonRpcCode and HTTP_REFUSAL.${refusal}: this SDK's client accepts the body as a JSON-RPC error`, async (mod) => {
-      const schema = await jsonRpcErrorSchema(sdk)
-      assert.ok(schema.safeParse(limitBody(mod, refusal, {})).success, JSON.stringify(limitBody(mod, refusal, {})))
-    })
-    // Negative row: the MCP 2026-07-28 JSON-RPC schema, as @modelcontextprotocol/core 2.2.0 ships
-    // it on both SDKs (JSONRPCErrorResponseSchema, `id: RequestIdSchema.optional()`), refuses
-    // `id: null`; that is why the limit refusal's body omits `id` instead of writing it null.
-    caseTest(sdk, 'K1b-EP-13', `${status} id null`, `the body with id null: this SDK's client refuses it as a JSON-RPC error`, async (mod) => {
-      const schema = await jsonRpcErrorSchema(sdk)
-      const body = limitBody(mod, refusal, { [LIMIT_BODY.id]: null })
-      assert.ok(!schema.safeParse(body).success, `this SDK (MCP 2026-07-28 schema) accepts ${JSON.stringify(body)}`)
-    })
-  }
+  // The SDK's optional RequestId is not nullable; neither limit refusal writes a null id.
+  caseTest(sdk, 'K1b-EP-13', 'id partitions', 'both limit errors validate without id and refuse null id', async (mod) => {
+    const schema = await jsonRpcErrorSchema(sdk)
+    for (const refusal of ['tooLarge', 'rateLimited']) {
+      const withoutId = limitBody(mod, refusal, {})
+      const nullId = limitBody(mod, refusal, { [LIMIT_BODY.id]: null })
+      assert.equal(schema.safeParse(withoutId).success, true, refusal + ' without id: ' + JSON.stringify(withoutId))
+      assert.equal(schema.safeParse(nullId).success, false, refusal + ' with null id: ' + JSON.stringify(nullId))
+    }
+  })
 
   // ======================================================================================
   // Grant dispatch

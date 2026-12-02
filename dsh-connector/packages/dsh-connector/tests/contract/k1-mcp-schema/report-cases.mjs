@@ -27,21 +27,24 @@ export function registerReportContractCases(sdk) {
     const validate = (await validatorFor(sdk))(mod.payloadSchemaOf(R.turnFinishedType))
     assertSchemaMatrix(validate, P)
   })
-  for (const tool of R.runningTools) {
-    const base = RUNNING_RESULTS[tool]
-    for (const [label, value, admitted] of [
-      ['running true', { ...base, [R.runningField]: true }, true],
-      ['running false', { ...base, [R.runningField]: false }, true],
-      ['running missing', base, false],
-      ['running a string', { ...base, [R.runningField]: 'true' }, false],
-      ['running null', { ...base, [R.runningField]: null }, false],
-    ]) {
-      caseTest(sdk, R.id.dt01, `A2 ${tool} (${label})`, `the output schema ${admitted ? 'admits' : 'refuses'} the success with ${label}`, async (mod) => {
-        assert.equal((await validatorFor(sdk))(mod.toolDefinition(tool).outputSchema)(value), admitted, JSON.stringify(value))
+  caseTest(sdk, R.id.dt01, 'A2 result matrix', 'each running-result schema requires a boolean only on success', async (mod) => {
+    const compile = await validatorFor(sdk)
+    for (const tool of R.runningTools) {
+      const base = RUNNING_RESULTS[tool]
+      const validate = compile(mod.toolDefinition(tool).outputSchema)
+      const labelRows = (rows) => rows.map(([label, value]) => [tool + ': ' + label, value])
+      assertSchemaMatrix(validate, {
+        accepted: labelRows([
+          ['running true', { ...base, [R.runningField]: true }],
+          ['running false', { ...base, [R.runningField]: false }],
+          ['refusal', { ok: false, code: mod.REFUSAL.notManaged }],
+        ]),
+        refused: labelRows([
+          ['running missing', base],
+          ['running a string', { ...base, [R.runningField]: 'true' }],
+          ['running null', { ...base, [R.runningField]: null }],
+        ]),
       })
     }
-    caseTest(sdk, R.id.dt01, `A2 ${tool} (refusal)`, 'the refusal envelope needs no running', async (mod) => {
-      assert.equal((await validatorFor(sdk))(mod.toolDefinition(tool).outputSchema)({ ok: false, code: mod.REFUSAL.notManaged }), true)
-    })
-  }
+  })
 }

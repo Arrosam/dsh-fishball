@@ -88,6 +88,9 @@ export const SETTINGS = Object.freeze({
   invalidValue: 'abc',
   longLabel: 'Claude Code (MacBook Pro)',
   pairedPrefix: 'Paired as',
+  // The theme does not select a layout mode. Cover every specified width in light,
+  // and both named layout modes in dark without repeating the intermediate widths.
+  widthsByTheme: Object.freeze({ light: WIDTH.all, dark: Object.freeze([WIDTH.narrow, WIDTH.wide]) }),
   themes: Object.freeze(['light', 'dark']),
 })
 

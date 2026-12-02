@@ -114,25 +114,26 @@ test('DT: the first claimant is the only one asked; a throwing claims() is skipp
 })
 
 test('DT: a delegate withdrawn while deciding no longer decides (allow, pass or throw → undefined); its name is free again', async () => {
-  const d = createDelegates({ logger: quietLogger() })
-  let release
-  const dispose = d.register(delegate('watchdog', () => new Promise((resolve) => { release = resolve })))
-  const pending = d.decide(SID, describe)
-  await new Promise((r) => setImmediate(r))
-  dispose()
-  release({ verdict: VERDICT.allow, reason: 'late' })
-  assert.equal(await pending, undefined)
-  for (const settle of [(res) => res({ verdict: VERDICT.pass, reason: 'late' }), (_res, rej) => rej(Object.assign(new Error('late'), { code: 'judge-failed' }))]) {
-    const e = createDelegates({ logger: quietLogger() })
-    let go
-    const off = e.register(delegate('watchdog', () => new Promise((res, rej) => { go = () => settle(res, rej) })))
-    const late = e.decide(SID, describe)
-    await new Promise((r) => setImmediate(r))
-    off()
-    go()
-    assert.equal(await late, undefined)
+  const registry = createDelegates({ logger: quietLogger() })
+  const reason = 'late'
+  for (const [label, settle] of [
+    ['allow', ({ resolve }) => resolve({ verdict: VERDICT.allow, reason })],
+    ['pass', ({ resolve }) => resolve({ verdict: VERDICT.pass, reason })],
+    ['throw', ({ reject }) => reject(Object.assign(new Error(reason), { code: 'judge-failed' }))],
+  ]) {
+    const reached = Promise.withResolvers()
+    const decision = Promise.withResolvers()
+    const dispose = registry.register(delegate('watchdog', () => {
+      reached.resolve()
+      return decision.promise
+    }))
+    const pending = registry.decide(SID, describe)
+    await reached.promise
+    dispose()
+    settle(decision)
+    assert.equal(await pending, undefined, label)
   }
-  assert.doesNotThrow(() => d.register(delegate('watchdog', async () => ({ verdict: VERDICT.pass }))))
+  assert.doesNotThrow(() => registry.register(delegate('watchdog', async () => ({ verdict: VERDICT.pass }))))
 })
 
 test('BVA: names [a-z][a-z0-9-]{0,47}; a taken name and a closed registry throw', () => {

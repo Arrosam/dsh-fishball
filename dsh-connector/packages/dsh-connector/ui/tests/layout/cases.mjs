@@ -159,15 +159,17 @@ function headerRows(sdk) {
     }
   })
 
-  for (const [part, target] of [['540 (hidden)', HEADER.titleRowPx], ['541 (shown)', HEADER.titleRowPx + 1]]) {
-    row(sdk, ID.header, `managed-by title row ${part} (BVA)`, `title row content box ${target}px → Managed by ${target > HEADER.titleRowPx ? 'shown' : 'display:none'}, switching with DSH's own agent-preset label; its title is "Managed by <principal>"; it overlaps none of DSH's header buttons`, async (t) => {
-      const { w, principals: [p] } = await oneTarget(sdk)
-      const { tab } = await openSession(t, w, await sessionIn(w, p.key), `[${HEADER.takeBack}]`)
-      const state = await titleRowAt(tab, target)
-      assertManagedBy(state, p.name)
-      assertBeside(state, state.takeBack, 'Take back')
-    })
-  }
+  row(sdk, ID.header, 'managed-by title row (BVA)', 'Managed by switches with DSH’s own agent-preset label on either side of the title row boundary', async (t) => {
+    const { w, principals: [p] } = await oneTarget(sdk)
+    const { tab } = await openSession(t, w, await sessionIn(w, p.key), `[${HEADER.takeBack}]`)
+    for (const target of [HEADER.titleRowPx, HEADER.titleRowPx + 1]) {
+      await t.test(target + 'px', async () => {
+        const state = await titleRowAt(tab, target)
+        assertManagedBy(state, p.name)
+        assertBeside(state, state.takeBack, 'Take back')
+      })
+    }
+  })
 
   for (const width of WIDTH.clickable) {
     row(sdk, ID.header, `take back click ${width} (ST)`, `${width}px: a real click on Take back → the session is unmanaged (the connector's managed() drops it) and Hand over comes back in header.utilities`, async (t) => {
@@ -315,69 +317,66 @@ const TOKEN_ROWS = `(() => ({
   newToken: U.box(document.querySelector('[${SETTINGS.newToken}]')),
 }))()`
 
+async function checkSettingRows(tab, width) {
+  const rows = await measure(tab, SETTING_ROWS)
+  assert.ok(rows.length >= SETTINGS.minRows, 'setting rows: ' + rows.length)
+  for (const path of SETTINGS.removedSwitchPaths) assert.equal(rows.some((r) => r.path === path), false, path + ': a removed setting row is drawn')
+  for (const r of rows) {
+    assert.equal(r.tag, 'LABEL', r.path + ': the setting hook is not on a <label>')
+    assertSettingRow(r, width)
+    if (width === WIDTH.wide) assertSideBySide(r)
+    if (width === WIDTH.narrow) assertStacked(r)
+  }
+}
+
+async function checkTokenRows(tab, width) {
+  // DSH 0.2.2-rc.3 shows the package README above the settings, so the token row can start
+  // below the viewport, where it has no painted box. Scroll it into view as a user would.
+  const reveal = `[...document.querySelectorAll('[${SETTINGS.row}]')].find((row) => [...row.querySelectorAll('input')].some((i) => i.value === ${JSON.stringify(SETTINGS.longLabel)}))?.scrollIntoView({ block: 'center' })`
+  // The page keeps laying itself out after a resize (DSH's README above the settings loads late), so a
+  // row revealed once can end up below the fold again: reveal it until its pair line is painted
+  // (harness wait, at most CHROME.revealTries times; the oracle below still judges the result).
+  const pairPainted = `(() => { const row = [...document.querySelectorAll('[${SETTINGS.row}]')].find((r) => [...r.querySelectorAll('input')].some((i) => i.value === ${JSON.stringify(SETTINGS.longLabel)})); return Boolean(row && U.painted(row.querySelector('[${SETTINGS.pair}]'))) })()`
+  for (let i = 0; i < CHROME.revealTries; i += 1) {
+    await tab.evaluate(reveal)
+    await at(tab, width)
+    if (await measure(tab, pairPainted)) break
+  }
+  const { rows, newLabel, newToken } = await measure(tab, TOKEN_ROWS)
+  assert.ok(!overlaps(newLabel, newToken), `the new-label field ${show(newLabel)} overlaps New token ${show(newToken)}`)
+  const r = rows.find((x) => x.value === SETTINGS.longLabel)
+  assert.ok(r, 'no token row labelled ' + SETTINGS.longLabel + ': ' + JSON.stringify(rows.map((x) => x.value)))
+  assert.ok(r.pairText.startsWith(SETTINGS.pairedPrefix), 'pair line: ' + r.pairText)
+  for (const c of r.controls) {
+    assert.ok(apart(r.pair, c.box), `the pair line ${show(r.pair)} touches "${c.name}" ${show(c.box)} (gap ${gap(r.pair, c.box)})`)
+    assert.ok(!overlaps(r.field, c.box), `the label input overlaps "${c.name}"`)
+  }
+  const controlsTop = Math.min(...r.controls.map((c) => c.box.top))
+  const controlsRight = Math.max(...r.controls.map((c) => c.box.right))
+  if (width === WIDTH.narrow) {
+    assert.ok(r.scrollWidth <= r.clientWidth, `the label is cut: scrollWidth ${r.scrollWidth} > clientWidth ${r.clientWidth}`)
+    assert.ok(r.field.width >= r.row.width - PX.edge, `the label input is ${Math.round(r.field.width)}px of a ${Math.round(r.row.width)}px row`)
+    assert.ok(controlsTop >= Math.max(r.field.bottom, r.pair.bottom) - PX.epsilon, 'the switch and buttons are not on their own line under the label and pair')
+    assert.ok(near(controlsRight, r.row.right, PX.edge), `the controls end at ${Math.round(controlsRight)}, the row at ${Math.round(r.row.right)} (not end-aligned)`)
+  }
+  if (width === WIDTH.wide) {
+    for (const c of r.controls) {
+      assert.ok(sameLine(c.box, r.field), `"${c.name}" is not on the label's line`)
+      assert.ok(c.box.left >= Math.max(r.field.right, r.pair.right) - PX.epsilon, `"${c.name}" is not right of the label and pair`)
+    }
+  }
+}
+
 function settingsRows(sdk) {
   for (const theme of SETTINGS.themes) {
-    row(sdk, ID.settings, `setting rows (${theme}; DT, BVA width)`, `${theme}: every setting row at ${WIDTH.all.join(' / ')} px — no title/hint text over the input, the title never in a column narrower than the input, the input named by its title; ${WIDTH.wide}px side by side (input ≈ ${SETTINGS.columnPx}px at the right, hint under the title), ${WIDTH.narrow}px stacked (title, full-width input, hint, error)`, async (t) => {
+    const widths = SETTINGS.widthsByTheme[theme]
+    row(sdk, ID.settings, `setting and token rows (${theme}; DT, BVA width)`, `${theme}: setting and token rows at ${widths.join(' / ')} px; narrow rows stack without overlap, wide rows stay side by side`, async (t) => {
       const { w } = await oneTarget(sdk)
       const { tab } = await openConnectorPage(t, w, theme)
-      for (const width of WIDTH.all) {
-        await t.test(width + 'px', async () => {
-          await at(tab, width)
-          const rows = await measure(tab, SETTING_ROWS)
-          assert.ok(rows.length >= SETTINGS.minRows, 'setting rows: ' + rows.length)
-          for (const path of SETTINGS.removedSwitchPaths) assert.equal(rows.some((r) => r.path === path), false, path + ': a removed setting row is drawn')
-          for (const r of rows) {
-            assert.equal(r.tag, 'LABEL', r.path + ': the setting hook is not on a <label>')
-            assertSettingRow(r, width)
-            if (width === WIDTH.wide) assertSideBySide(r)
-            if (width === WIDTH.narrow) assertStacked(r)
-          }
-        })
-      }
-    })
-
-    row(sdk, ID.settings, `token rows (${theme}; BVA width)`, `${theme}: the token row labelled "${SETTINGS.longLabel}" — ${WIDTH.narrow}px: the label input spans the row and shows the whole label, the pair line touches neither the switch nor the buttons, which sit on their own line, end-aligned; ${WIDTH.wide}px: one line (label + pair left, switch and buttons right); the new-label field and New token never overlap`, async (t) => {
-      const { w } = await oneTarget(sdk)
-      const { tab } = await openConnectorPage(t, w, theme)
-      for (const width of WIDTH.all) {
-        await t.test(width + 'px', async () => {
-          await at(tab, width)
-          // DSH 0.2.2-rc.3 shows the package README above the settings, so the token row can start
-          // below the viewport, where it has no painted box. Scroll it into view as a user would.
-          const reveal = `[...document.querySelectorAll('[${SETTINGS.row}]')].find((row) => [...row.querySelectorAll('input')].some((i) => i.value === ${JSON.stringify(SETTINGS.longLabel)}))?.scrollIntoView({ block: 'center' })`
-          // The page keeps laying itself out after a resize (DSH's README above the settings loads late), so a
-          // row revealed once can end up below the fold again: reveal it until its pair line is painted
-          // (harness wait, at most CHROME.revealTries times; the oracle below still judges the result).
-          const pairPainted = `(() => { const row = [...document.querySelectorAll('[${SETTINGS.row}]')].find((r) => [...r.querySelectorAll('input')].some((i) => i.value === ${JSON.stringify(SETTINGS.longLabel)})); return Boolean(row && U.painted(row.querySelector('[${SETTINGS.pair}]'))) })()`
-          for (let i = 0; i < CHROME.revealTries; i += 1) {
-            await tab.evaluate(reveal)
-            await at(tab, width)
-            if (await measure(tab, pairPainted)) break
-          }
-          const { rows, newLabel, newToken } = await measure(tab, TOKEN_ROWS)
-          assert.ok(!overlaps(newLabel, newToken), `the new-label field ${show(newLabel)} overlaps New token ${show(newToken)}`)
-          const r = rows.find((x) => x.value === SETTINGS.longLabel)
-          assert.ok(r, 'no token row labelled ' + SETTINGS.longLabel + ': ' + JSON.stringify(rows.map((x) => x.value)))
-          assert.ok(r.pairText.startsWith(SETTINGS.pairedPrefix), 'pair line: ' + r.pairText)
-          for (const c of r.controls) {
-            assert.ok(apart(r.pair, c.box), `the pair line ${show(r.pair)} touches "${c.name}" ${show(c.box)} (gap ${gap(r.pair, c.box)})`)
-            assert.ok(!overlaps(r.field, c.box), `the label input overlaps "${c.name}"`)
-          }
-          const controlsTop = Math.min(...r.controls.map((c) => c.box.top))
-          const controlsRight = Math.max(...r.controls.map((c) => c.box.right))
-          if (width === WIDTH.narrow) {
-            assert.ok(r.scrollWidth <= r.clientWidth, `the label is cut: scrollWidth ${r.scrollWidth} > clientWidth ${r.clientWidth}`)
-            assert.ok(r.field.width >= r.row.width - PX.edge, `the label input is ${Math.round(r.field.width)}px of a ${Math.round(r.row.width)}px row`)
-            assert.ok(controlsTop >= Math.max(r.field.bottom, r.pair.bottom) - PX.epsilon, 'the switch and buttons are not on their own line under the label and pair')
-            assert.ok(near(controlsRight, r.row.right, PX.edge), `the controls end at ${Math.round(controlsRight)}, the row at ${Math.round(r.row.right)} (not end-aligned)`)
-          }
-          if (width === WIDTH.wide) {
-            for (const c of r.controls) {
-              assert.ok(sameLine(c.box, r.field), `"${c.name}" is not on the label's line`)
-              assert.ok(c.box.left >= Math.max(r.field.right, r.pair.right) - PX.epsilon, `"${c.name}" is not right of the label and pair`)
-            }
-          }
-        })
+      for (const width of widths) {
+        await at(tab, width)
+        await t.test(width + 'px: setting rows', () => checkSettingRows(tab, width))
+        await t.test(width + 'px: token rows', () => checkTokenRows(tab, width))
       }
     })
   }
@@ -407,7 +406,7 @@ function settingsRows(sdk) {
 
 
 /** Why the failed-child window row is not run here: its host DSH must run the dsh-instance package (another repository). */
-const WINDOW_WITHDRAWN = 'moved out: needs the dsh-instance package (dsh-fishball-instance repository) as the host that reports failed / INVALID_MAIN_HOME; the window header drawing of a failed child runs in-process in the draw suite (WIN-DRAW, UDRAW-UC-01 A2)'
+const WINDOW_WITHDRAWN = 'moved out: needs the dsh-instance package (dsh-fishball-instance repository) as the host that reports failed / INVALID_MAIN_HOME; the window header drawing of a failed child runs in-process in the draw suite (WIN-DRAW, UIPD-DRAW-NOTREADY (failed))'
 
 function windowRows(sdk) {
   withdrawnRow(sdk, ID.window, 'failed child code (BVA width)', `child failed / ${WINDOW.code}, at ${WIDTH.all.join(' / ')} px: the header's code is one line, its title the full code, never over Refresh or "Fishball"; ${WIDTH.narrow}px may end in an ellipsis; ${WIDTH.wide}px shows it whole; the body still reads "${WINDOW.stateLine}" and "${WINDOW.codeLine}"`, WINDOW_WITHDRAWN)

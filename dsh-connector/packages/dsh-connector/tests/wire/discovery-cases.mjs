@@ -78,7 +78,7 @@ export function registerDiscoveryWireCases(sdk) {
         await w.call('waitIdle', { sessionId: s.sessionId })
         const requests = await w.call('requests', { sessionId: s.sessionId })
         assert.ok(requests.length > 0, 'the first message started no turn')
-        assert.deepEqual([...new Set(requests.map((r) => r.model))], [id], model)
+        assert.deepEqual([...new Set(requests.map((r) => r.model))], [id], `${model}, effort ${effort ?? 'omitted'}`)
       }
       assert.equal(m.reasoningEfforts.includes(D.unlistedEffort), false, 'harness: the fixture effort is listed')
       const folder = await w.call('folder', { name: fresh(D.folder) })

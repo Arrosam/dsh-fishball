@@ -3,13 +3,11 @@
  * POLISH). The restyle keeps every hook, role and route; these rows pin what it added:
  * - UIPD-DRAW-HINT (EP over the language): the no-instance view leads with `noInstanceTitle`
  *   above the unchanged hint, under a decorative fish glyph (no `data-fishball-mark`);
- * - UIPD-DRAW-NOTREADY (EP over the K3 not-ready states disabled, waiting, starting, stopping,
- *   stopped, failed; en and zh): the lead line "Fishball isn't ready (<state words>)." above the
+ * - UIPD-DRAW-NOTREADY (EP over the K3 not-ready states in en; code-bearing failed case also in zh): the lead line "Fishball isn't ready (<state words>)." above the
  *   unchanged "State <code>" (and "Code <code>") lines; the state tag holds a StateDot;
  * - UIPD-DRAW-CHROME: the header's decorative fish before "Fishball", Refresh with its icon;
- * - UIPD-DRAW-PLACE (state transition): the bubble's `data-fishball-notice-place` is `mark` beside
- *   a visible sidebar fish (left = fish right + 8, top = fish top) and `corner` (left = bottom = 16)
- *   once the fish is hidden, and back; role=status and the notice hooks unchanged.
+ * - UIPD-DRAW-PLACE (EP): with no sidebar fish, the notice starts in the corner (left = bottom = 16)
+ *   and keeps its role=status region and notice hooks. RFC-UI07 covers live position changes.
  *
  * Level: integration, the world of cases.mjs (world.mjs). The page's document answers where the
  * sidebar fish is (a scripted bounding box): the scripted page has no layout of its own.
@@ -111,22 +109,7 @@ export function registerUDrawPolishCases(sdk) {
   })
 
   // ---------------------------------------------------------------- the bubble's place (state transition)
-  draw(sdk, POLISH.id.place, 'mark → corner → mark', `the fish visible → notify → place mark (left = fish right + ${POLISH.gapPx}, top = fish top); the fish hidden → the next render is place corner (left = bottom = ${POLISH.edgePx}); visible again → mark`, async (t) => {
-    const { w, page } = await world(t, sdk)
-    let rect = POLISH.fishRect
-    scriptFish(page, () => rect)
-    await mountOverlay(page)
-    await w.call(TOOL.notify, { message: FIXTURE.message })
-    assert.ok(await page.waitFor(() => noticeNode(page)), 'no bubble')
-    assert.deepEqual(placeOf(page), { place: POLISH.place.mark, style: { left: POLISH.fishRect.right + POLISH.gapPx, top: POLISH.fishRect.top } })
-    rect = POLISH.hiddenRect
-    await w.call(TOOL.notify, { message: FIXTURE.message2 })
-    assert.ok(await page.waitFor(() => placeOf(page).place === POLISH.place.corner), 'the bubble did not move to the corner: ' + JSON.stringify(placeOf(page)))
-    assert.deepEqual(placeOf(page).style, { left: POLISH.edgePx, bottom: POLISH.edgePx })
-    rect = POLISH.fishRect
-    await w.call(TOOL.notify, { message: FIXTURE.message })
-    assert.ok(await page.waitFor(() => placeOf(page).place === POLISH.place.mark), 'the bubble did not come back beside the fish')
-  })
+  // The stronger no-new-notification transition runs in RFC-UI07 (cui-cases.mjs).
   draw(sdk, POLISH.id.place, 'no fish', 'no sidebar fish on the page → place corner (left = bottom = 16); the bubble is still a button in a role=status region with its hooks and aria-label', async (t) => {
     const { w, page } = await world(t, sdk)
     scriptFish(page, () => null)

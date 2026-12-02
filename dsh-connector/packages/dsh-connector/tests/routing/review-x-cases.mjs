@@ -539,24 +539,26 @@ function f08(sdk) {
     assert.deepEqual((await pendingOf(x.w, x.A)).filter((e) => e.type === EVENT_TYPE.settlement), [])
     assert.equal(offerFor(x, S.s, r.command), undefined)
   })
-  for (const [label, a, code] of [
-    ['reject, no reason, no risk', { decision: APPROVAL_DECISION.reject }, REFUSAL.reasonRequired],
-    ['reject, blank reason, no risk', { decision: APPROVAL_DECISION.reject, reason: ' \t ' }, REFUSAL.reasonRequired],
-    ['allow, no risk', { decision: APPROVAL_DECISION.allow, reason: RX.allowReason }, REFUSAL.riskRequired],
-    ['grant, no risk', (() => { const { risk, ...g } = exactGrant(); void risk; return g })(), REFUSAL.riskRequired],
-    // Re-baselined by HIGH-RISK-APPROVAL (the user, 2026-11-21): a high-risk allow is accepted (rows HR-*); a high-risk grant never is.
-    ['grant, risk high', { ...exactGrant(), risk: RISK.high }, REFUSAL.grantNeedsLowRisk],
-    ['allow, blank reason', { ...allow(), reason: '   ' }, REFUSAL.reasonRequired],
-  ]) {
-    row(sdk, 'RX-F08', `DT (${label})`, `→ ${code}; the offer stays live and the call waits`, async (t) => {
-      const x = await domainWorld(t, sdk)
-      await manage(x, S.s, x.A)
-      const r = await asked(x, S.s, RX.command(1))
-      assert.deepEqual(await answer(x, r, a), { ok: false, code })
-      assert.ok(offerFor(x, S.s, r.command), 'a refused answer ended the offer')
-      assert.equal(r.settled(), false)
-    })
-  }
+  row(sdk, 'RX-F08', 'DT (approval refusal matrix)', 'invalid answers do not resolve a managed offer', async (t) => {
+    const x = await domainWorld(t, sdk)
+    await manage(x, S.s, x.A)
+    const r = await asked(x, S.s, RX.command(1))
+    for (const [label, a, code] of [
+      ['reject, no reason, no risk', { decision: APPROVAL_DECISION.reject }, REFUSAL.reasonRequired],
+      ['reject, blank reason, no risk', { decision: APPROVAL_DECISION.reject, reason: ' \t ' }, REFUSAL.reasonRequired],
+      ['allow, no risk', { decision: APPROVAL_DECISION.allow, reason: RX.allowReason }, REFUSAL.riskRequired],
+      ['grant, no risk', (() => { const { risk, ...g } = exactGrant(); void risk; return g })(), REFUSAL.riskRequired],
+      // Re-baselined by HIGH-RISK-APPROVAL (the user, 2026-11-21): a high-risk allow is accepted (rows HR-*); a high-risk grant never is.
+      ['grant, risk high', { ...exactGrant(), risk: RISK.high }, REFUSAL.grantNeedsLowRisk],
+      ['allow, blank reason', { ...allow(), reason: '   ' }, REFUSAL.reasonRequired],
+    ]) {
+      await t.test(caseName(sdk, 'RX-F08', `DT (${label})`, `→ ${code}; the offer stays live and the call waits`), async () => {
+        assert.deepEqual(await answer(x, r, a), { ok: false, code })
+        assert.ok(offerFor(x, S.s, r.command), 'a refused answer ended the offer')
+        assert.equal(r.settled(), false)
+      })
+    }
+  })
   // prompt_answer keeps its rules: a prompt shows for a session nobody manages (the user's stock prompt).
   for (const [label, a, want] of [
     ['allow, no risk', { decision: APPROVAL_DECISION.allow, reason: RX.allowReason }, { code: REFUSAL.riskRequired }],

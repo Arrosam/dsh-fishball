@@ -616,7 +616,7 @@ function useCases(sdk) {
     assert.deepEqual(await w.service.retire(eo, en), refused(CODE.notHosted))
     assert.deepEqual(await stateOf(w), before)
   })
-  uc('post (later events)', 'after the step, S1\'s and S2\'s later turns and offers go to En only; nothing to the old principal', async (w) => {
+  uc(`post (later events) / ${CASE.watchEp01} row 6`, 'after the step, S1\'s and S2\'s later turns and offers go to En only; nothing to the old principal', async (w) => {
     const u = await navigatorWorld(w)
     assert.deepEqual(await w.service.retire(u.eo, u.en), OK)
     await assertLaterEventsTo(w, u)
@@ -716,7 +716,7 @@ function partitions(sdk) {
 
   // SUCC-EP-01 row 6 — K3 amendment I-SUCCEED, the user's Q1 = C, 2026-11-17: `onChange(fn) → dispose`,
   // `fn()` after each change of the pair store (K1 PairStore.onChange: "Listeners run once after a change").
-  // States: subscribed → (pair change) → fn() once → dispose → (pair change) → no call; dispose twice is harmless (K3 Dispose).
+  // PairStore notifies after the durable write and before the pair change resolves.
   worldRow(sdk, CASE.service, '6 (pair)', 'onChange(fn): a successor\'s pair → fn called once, with no argument; it returns a dispose function', async (w) => {
     await oldEntry(w)
     const en = await w.hostedEntry()
@@ -724,9 +724,8 @@ function partitions(sdk) {
     const dispose = w.service.onChange((...args) => { seen.push(args) })
     assert.equal(typeof dispose, 'function', 'onChange returned no disposer')
     await w.pair(en, ID.new, NAME.successorOwn)
-    await until(() => seen.length > 0, 'onChange after the pair')
-    await quiet()
     assert.deepEqual(seen, [[]], 'one call with no argument per pair change')
+    dispose()
   })
   worldRow(sdk, CASE.service, '6 (dispose)', 'after dispose, a pair change calls fn no more; a second dispose does nothing; another listener still hears it', async (w) => {
     const [first, second] = [await w.hostedEntry(), await w.hostedEntry()]
@@ -737,10 +736,9 @@ function partitions(sdk) {
     dispose()
     dispose()
     await w.pair(first, ID.old, NAME.navigator)
-    await until(() => kept > 0, 'the kept listener after the pair')
+    assert.equal(kept, 1, 'the kept listener did not hear exactly one change after the first pair')
     await w.pair(second, ID.new, NAME.successorOwn)
-    await until(() => kept > 1, 'the kept listener after the second pair')
-    await quiet()
+    assert.equal(kept, 2, 'the kept listener did not hear exactly one more change after the second pair')
     assert.equal(disposed, 0, 'a disposed listener was called')
     keep()
   })
@@ -757,7 +755,7 @@ function partitions(sdk) {
     let calls = 0
     const dispose = w.service.onChange(() => { calls += 1 })
     assert.deepEqual(await w.service.retire(eo, en), OK)
-    await until(() => calls > 0, 'onChange after the succession')
+    assert.ok(calls > 0, 'no onChange after the succession')
     dispose()
   })
 
@@ -871,14 +869,6 @@ function partitions(sdk) {
     assert.equal(read().prompt, prompt, 'changing the offered object changed the ledger')
     assert.deepEqual(await w.service.retire(u.eo, u.en), OK)
     check(formatOfferId(offered.approvalId, OFFER_ID.firstRevision + 1))
-  })
-
-  // WATCH-EP-01 row 6.
-  // CONN-REPORT A1 (user-approved 2026-11-21): state is no longer produced, so only turn-finished is followed.
-  worldRow(sdk, CASE.watchEp01, '6', 'after Q24 succession P → P\': turn-finished of S1 goes to P\' only', async (w) => {
-    const u = await navigatorWorld(w)
-    assert.deepEqual(await w.service.retire(u.eo, u.en), OK)
-    await assertLaterEventsTo(w, u)
   })
 }
 
@@ -1241,7 +1231,7 @@ function transitions(sdk) {
   })
 
   // HAND-ST-01 row 7, WATCH-ST-01 row 6, PLAT-ST-01 row 7.
-  worldRow(sdk, CASE.handSt01, '7', 'Managed(P) → Q24 succession P → P\' → Managed(P\'); one system note; later events to P\'; no handover / takeback / retirement of the sessions', async (w) => {
+  worldRow(sdk, CASE.handSt01, `7 / ${CASE.watchSt01} row 6`, 'Managed(P) → Q24 succession P → P\' → Managed(P\'); one system note; later events to P\'; no handover / takeback / retirement of the sessions', async (w) => {
     const u = await navigatorWorld(w, { offers: [] })
     const seen = { n: 0 }
     const off = w.handover.onChange(() => { seen.n += 1 })
@@ -1252,11 +1242,6 @@ function transitions(sdk) {
     const mine = await pendingOf(w, u.succ)
     assert.deepEqual(mine.filter((e) => [ET.handover, ET.takeback, ET.retirement].includes(e.type)), [], 'the move produced hand-over events')
     assertNotes(w, u, NAME.navigator)
-    await assertLaterEventsTo(w, u)
-  })
-  worldRow(sdk, CASE.watchSt01, '6', 'Watched(P) → succession P → P\' → Watched(P\'); later events to P\' only, none sent twice (pending ones moved with their eventIds)', async (w) => {
-    const u = await navigatorWorld(w, { offers: [] })
-    assert.deepEqual(await w.service.retire(u.eo, u.en), OK)
     const ids = (await allPending(w)).map((x) => x.e.eventId)
     assert.equal(new Set(ids).size, ids.length, 'an event is pending twice')
     await assertLaterEventsTo(w, u)

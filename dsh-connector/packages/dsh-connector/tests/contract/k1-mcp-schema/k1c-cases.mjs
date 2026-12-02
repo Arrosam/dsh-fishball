@@ -147,16 +147,17 @@ export function registerK1cCases(sdk) {
     const { m } = declarations()
     assert.deepEqual(sorted(m.members(MANAGED_STATE.name).keys()), sorted(Object.keys(MANAGED_STATE.members)))
   })
-  for (const [name, { params, returns }] of Object.entries(MANAGED_STATE.members)) {
-    caseTest(sdk, 'K1c-EP-04', name, `${MANAGED_STATE.name}.${name}(${params.join(', ')}): ${returns}`, () => {
-      const { m } = declarations()
-      const found = m.members(MANAGED_STATE.name).get(name)
-      assert.ok(found?.method, `${MANAGED_STATE.name}.${name} is not a method`)
-      assert.ok(!found.optional, `${MANAGED_STATE.name}.${name} is optional`)
-      assert.deepEqual(found.params.map((p) => squash(`${p.name}${p.optional ? '?' : ''}: ${p.type}`)), params)
-      assert.equal(squash(found.returns), returns)
-    })
-  }
+  caseTest(sdk, 'K1c-EP-04', 'signatures', 'every ManagedState method has its frozen signature', () => {
+    const members = declarations().m.members(MANAGED_STATE.name)
+    for (const [name, { params, returns }] of Object.entries(MANAGED_STATE.members)) {
+      const found = members.get(name)
+      const label = MANAGED_STATE.name + '.' + name
+      assert.ok(found?.method, label + ' is not a method')
+      assert.ok(!found.optional, label + ' is optional')
+      assert.deepEqual(found.params.map((p) => squash(`${p.name}${p.optional ? '?' : ''}: ${p.type}`)), params, label + ' parameters')
+      assert.equal(squash(found.returns), returns, label + ' return')
+    }
+  })
   caseTest(sdk, 'K1c-EP-05', 1, `${MANAGED_RECORD.name} is exactly {readonly ${Object.entries(MANAGED_RECORD.members).map(([k, t]) => `${k}: ${t}`).join('; readonly ')}}`, () => {
     const { text, m } = declarations()
     const members = m.members(MANAGED_RECORD.name)
