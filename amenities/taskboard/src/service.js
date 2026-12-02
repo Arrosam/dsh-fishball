@@ -34,6 +34,8 @@ export function createService({ store, sessions, stateOf, scheduler, instance, m
   const closingTasks = new Set()
   const timeZone = (doc = store.read()) => zoneOf(doc)
   const sessionsFor = (doc) => (taskId) => sessionsOf(doc, taskId, stateOf)
+  const workSnapshot = (binding) => workCall(instance, binding, WORK.read)
+  const targetState = (binding) => sessions.targetOf(binding.targetId)
 
   /** One write: `fn(doc, at)` returns `{doc?, ...result}`; then an edge evaluation. */
   async function write(fn) {
@@ -83,8 +85,11 @@ export function createService({ store, sessions, stateOf, scheduler, instance, m
       if (activeBindings(doc).some((binding) => sameSession(binding, identity) && binding.taskId !== task.id)) throw refusal(CODE.alreadyBound, 'sessionId')
       if (task.status === STATUS.awaitingReview && !activeBindings(doc, task.id).some((binding) => sameSession(binding, identity))) throw refusal(CODE.reviewStale, 'taskId')
       const done = attach(doc, { taskId: task.id, targetId: target.targetId, endpointEpoch: target.endpointEpoch, sessionId: args.sessionId, title }, { at, newId })
-      const proof = workProof(await workCall(instance, identity, WORK.read))
-      const next = proof ? { ...done.doc, bindings: done.doc.bindings.map((item) => item === done.binding ? { ...item, work: item.work?.watermark.generation === proof.watermark.generation ? item.work : proof } : item) } : done.doc
+      const proof = workProof(await workSnapshot(identity))
+      // An idempotent attach must never change an existing binding's assignment.
+      const next = proof && !activeBindings(doc, task.id).includes(done.binding)
+        ? { ...done.doc, bindings: done.doc.bindings.map((item) => item === done.binding ? { ...item, work: proof } : item) }
+        : done.doc
       return {
         doc: next, bindingId: done.binding.bindingId, from: done.from, to: done.to,
         sessionState: sessions.stateOf(target.targetId, target.endpointEpoch, args.sessionId),
@@ -115,39 +120,46 @@ export function createService({ store, sessions, stateOf, scheduler, instance, m
     return run
   }
   async function cleanup(intent) {
-    const results = []
-    for (const binding of intent.bindings) {
+    return Promise.all(intent.bindings.map(async (binding) => {
       const proof = binding.work
-      const answer = proof && await workCall(instance, binding, WORK.cleanup, {
-        assignmentId: proof.assignmentId, operationId: intent.id + ':' + binding.bindingId,
-      })
+      const target = targetState(binding)
+      const currentEndpoint = target?.endpointEpoch === binding.endpointEpoch
+      const answer = proof && currentEndpoint && target.state === HOST.targetConnected
+        ? await workCall(instance, binding, WORK.cleanup, { assignmentId: proof.assignmentId, operationId: intent.id + ':' + binding.bindingId })
+        : undefined
       const outcome = answer?.released ? SESSION_OUTCOME.released : answer?.stopped ? SESSION_OUTCOME.stopped : SESSION_OUTCOME.failed
-      results.push({ binding, outcome })
-    }
-    return results
+      // On a lost reply, retry the same operation, never acquire a new assignment. A known
+      // different endpoint cannot settle the old intent and must never receive its cleanup.
+      const pending = Boolean(proof && (!target || currentEndpoint) && (answer == null || CLOSE.retryCodes.includes(answer.code)))
+      return { binding, outcome, pending }
+    }))
   }
-  function clearIntent(doc, id) {
-    return { ...doc, closeIntents: (doc.closeIntents ?? []).filter((intent) => intent.id !== id) }
+  function settleIntent(doc, intent, results) {
+    const bindings = results.filter(({ pending }) => pending).map(({ binding }) => binding)
+    const rest = (doc.closeIntents ?? []).filter(({ id }) => id !== intent.id)
+    return { ...doc, closeIntents: bindings.length ? [...rest, { ...intent, bindings }] : rest }
   }
-  async function closeNow({ taskId, check, endReason, noticePrefix, change, record = (doc) => doc, notice, ownerApproval }) {
+  async function closeNow({ taskId, check, endReason, noticePrefix, change, record = (doc) => doc, notice, metadata }) {
     if (closingTasks.has(taskId)) throw refusal(CODE.stale)
     closingTasks.add(taskId)
     const unhold = scheduler.hold(taskId)
     try {
       const id = newId(noticePrefix)
-      const { result: { closed, intent } } = await store.change((doc) => {
-        check(doc)
+      const { result: { closed, intent } } = await store.change(async (doc) => {
+        await check(doc)
         const at = now()
         const closed = closeCommit(doc, { taskId, endReason, at, change })
         if (closed.overtaken) return { closed }
-        const intent = { id, taskId, bindings: closed.detached }
-        const next = retireWatches(closed.doc, closed.detached, at)
-        return { closed, intent, ownerApprovedTaskId: ownerApproval ? taskId : undefined, doc: { ...next, closeIntents: [...(next.closeIntents ?? []), intent] } }
+        const intent = { id, taskId, bindings: closed.plan.filter(({ release }) => release).map(({ binding }) => binding) }
+        const next = retireWatches(closed.doc, closed.plan.map(({ binding }) => binding), at)
+        return { closed, intent, metadata, doc: { ...next, closeIntents: [...(next.closeIntents ?? []), intent] } }
       })
       if (!intent) return { ...closed.extra, ok: true, revision: store.read().revision, results: [], overtaken: true }
-      const results = await cleanup(intent)
+      const handled = await cleanup(intent)
+      const exclusive = new Map(handled.map((result) => [result.binding.bindingId, result]))
+      const results = closed.plan.map(({ binding }) => exclusive.get(binding.bindingId) ?? { binding, outcome: SESSION_OUTCOME.detached })
       const { overtaken, before, extra } = closed
-      const done = await write((doc, at) => ({ doc: clearIntent(closeRecord(doc, { taskId, before, results, overtaken, at, record, notice, noticeId: intent.id }), intent.id) }))
+      const done = await write((doc, at) => ({ doc: settleIntent(closeRecord(doc, { taskId, before, results, overtaken, at, record, notice, noticeId: intent.id }), intent, handled) }))
       return { ...extra, ok: true, revision: done.revision, results, overtaken }
     } finally {
       closingTasks.delete(taskId)
@@ -158,10 +170,12 @@ export function createService({ store, sessions, stateOf, scheduler, instance, m
   function recoverCloses() {
     const work = closeTail.then(async () => {
       for (const intent of store.read().closeIntents ?? []) {
-        // Leave an offline target fenced until a later connection change; never fall back to raw stop.
-        if (intent.bindings.some((binding) => sessions.targetOf(binding.targetId)?.state !== HOST.targetConnected)) continue
         const results = await cleanup(intent)
-        await write((doc, at) => ({ doc: clearIntent(withActivity(doc, intent.taskId, ACTIVITY.owner, 'Recovered close: ' + results.map(({ binding, outcome }) => binding.sessionId + ' ' + outcome).join(', '), at), intent.id) }))
+        const settled = results.filter(({ pending }) => !pending)
+        if (!settled.length && results.length) continue
+        await write((doc, at) => ({ doc: settleIntent(settled.length
+          ? withActivity(doc, intent.taskId, ACTIVITY.owner, CLOSE.recovered + settled.map(({ binding, outcome }) => binding.sessionId + ' ' + outcome).join(', '), at)
+          : doc, intent, results) }))
       }
     })
     closeTail = work.catch(() => {})
@@ -171,10 +185,8 @@ export function createService({ store, sessions, stateOf, scheduler, instance, m
 
   /**
    * Fishball's taskboard_update. A change to done or dropped is a close (closeTask): its sessions are
-   * stopped, detached and released, even while they run or wait. The update is checked before any
-   * stop and applied again in the detach commit; the task is held meanwhile, so only a change by
-   * someone else (a Drop, another tool call) can refuse it there, and then only the sessions'
-   * handling stands (told to Fishball). Any other change is one ordinary write.
+   * detached in the close commit and stopped and released only under their assignment. Any other
+   * change is one ordinary write; review submission captures the worker runs being reviewed.
    */
   async function updateTaskTool(args) {
     const taskOut = (doc) => doc.tasks.find((item) => item.id === args?.id)
@@ -182,9 +194,20 @@ export function createService({ store, sessions, stateOf, scheduler, instance, m
     const applyWithResult = (doc, at) => { const next = apply(doc, at); return { doc: next, task: taskOut(next) } }
     const closing = isRecord(args) && CLOSED_STATUSES.includes(args.status) && typeof args.id === 'string'
       && store.read().tasks.some((task) => task.id === args.id && task.status !== args.status)
-    if (!closing) return write((doc, at) => {
+    if (!closing) return write(async (doc, at) => {
       if (closingTasks.has(args?.id)) throw refusal(CODE.stale)
-      return applyWithResult(doc, at)
+      const next = apply(doc, at)
+      if (args.status !== STATUS.awaitingReview) return { doc: next, task: taskOut(next) }
+      const task = taskOut(next)
+      const work = await Promise.all(activeBindings(doc, task.id).map(async (binding) => {
+        const answer = await workSnapshot(binding)
+        const proof = workProof(answer)
+        if (proof && (answer.running === true || (binding.work && proof.assignmentId !== binding.work.assignmentId))) throw refusal(CODE.reviewStale)
+        const verified = proof && proof.assignmentId === binding.work?.assignmentId && answer.running === false
+        return { bindingId: binding.bindingId, ...(verified ? proof : undefined) }
+      }))
+      const reviewed = { ...task, review: { ...task.review, work } }
+      return { doc: { ...next, tasks: next.tasks.map((item) => item === task ? reviewed : item) }, task }
     })
     let refused
     const done = await closeTask({
@@ -209,10 +232,9 @@ export function createService({ store, sessions, stateOf, scheduler, instance, m
     const args = ownerArgs(body)
     const done = await closeTask({
       taskId: args.taskId, reason: close.reason, endReason: close.endReason, noticePrefix: SCHEDULE.notice.owner,
-      ownerApproval: close === OWNER_CLOSE.approve,
-      check: (doc) => { if (decision) reviewTask(doc, args); close.check(doc, args) },
+      metadata: decision && { ownerApprovedTaskId: args.taskId },
+      check: async (doc) => { if (decision) await checkApproval(doc, args); close.check(doc, args) },
       change: (doc, at) => {
-        if (decision) reviewTask(doc, args)
         const next = close.change(doc, args.taskId, at)
         return next && { doc: decision ? withCause(next, args.taskId, decision.kind, args.reviewId, decision.feedback) : next }
       },
@@ -221,8 +243,7 @@ export function createService({ store, sessions, stateOf, scheduler, instance, m
     })
     const sessions = sessionsOut(done.results)
     const task = view({ taskIds: [args.taskId] }).tasks[0]
-    // Fishball changed the task while its sessions were stopped: what was done to them is recorded and
-    // told, and the owner hears that the task kept its own status.
+    // An overtaken close commits neither a status change nor a cleanup intent.
     if (done.overtaken) throw close.refusal(task, sessions)
     return { ok: true, revision: done.revision, task, sessions }
   }
@@ -234,25 +255,49 @@ export function createService({ store, sessions, stateOf, scheduler, instance, m
     if (task.status !== STATUS.awaitingReview || task.review?.id !== args.reviewId || task.version !== args.expectedVersion) throw refusal(CODE.reviewStale)
     return task
   }
-  async function checkReview(body, approving) {
-    const args = ownerArgs(body)
-    const task = reviewTask(store.read(), args)
-    if (approving && task.review.approvalBlocked) throw refusal(CODE.reviewUnavailable)
-    for (const binding of activeBindings(store.read(), task.id)) {
-      if (!await sessions.refresh(binding.targetId, binding.endpointEpoch) || stateOf(binding) === SESSION_STATE.unknown) throw refusal(CODE.reviewUnavailable)
-      if (stateOf(binding) !== SESSION_STATE.idle) throw refusal(CODE.reviewStale)
-      // A snapshot cannot fence the worker's independently started turns before stopping it.
-      if (approving) throw refusal(CODE.reviewUnavailable)
+  async function requireIdle(bindings) {
+    await Promise.all(bindings.map(async (binding) => {
+      if (!await sessions.refresh(binding.targetId, binding.endpointEpoch)) throw refusal(CODE.reviewUnavailable)
+    }))
+    for (const binding of bindings) {
+      const state = stateOf(binding)
+      if (state === SESSION_STATE.unknown) throw refusal(CODE.reviewUnavailable)
+      if (state !== SESSION_STATE.idle) throw refusal(CODE.reviewStale)
     }
-    return args
+  }
+  async function checkApproval(doc, args) {
+    const { id, review } = reviewTask(doc, args)
+    if (review.approvalBlocked) throw refusal(CODE.reviewUnavailable)
+    const bindings = activeBindings(doc, id)
+    if (review.work && review.work.length !== bindings.length) throw refusal(CODE.reviewStale)
+    await requireIdle(bindings)
+    await Promise.all(bindings.map(async (binding) => {
+      const reviewed = review.work?.find(({ bindingId }) => bindingId === binding.bindingId)
+      if (review.work && !reviewed) throw refusal(CODE.reviewStale)
+      if (!reviewed?.assignmentId || !binding.work) throw refusal(CODE.reviewUnavailable)
+      const answer = await workSnapshot(binding)
+      const current = workProof(answer)
+      if (!current || typeof answer.running !== 'boolean') throw refusal(CODE.reviewUnavailable)
+      if (current.assignmentId !== reviewed.assignmentId || binding.work.assignmentId !== reviewed.assignmentId || answer.running) throw refusal(CODE.reviewStale)
+      if (current.watermark.generation !== reviewed.watermark.generation) throw refusal(CODE.reviewUnavailable)
+      if (!sameRun(current.watermark, reviewed.watermark)) throw refusal(CODE.reviewStale)
+    }))
+    // Recheck the locally observed state after the round trips. This is review admission, not a
+    // reservation against native DSH starts: after Done commits, cleanup owns the same assignment
+    // even if it reruns, but never a replacement obtained by Take back followed by Hand over.
+    for (const binding of bindings) {
+      if (stateOf(binding) !== SESSION_STATE.idle) throw refusal(CODE.reviewStale)
+    }
   }
   async function approve(body) {
-    const args = await checkReview(body, true)
+    const args = ownerArgs(body)
     const feedback = args.feedback === undefined ? undefined : checkedText(args.feedback, PAYLOAD_LIMIT.feedback, 'feedback')
     return ownerClose(OWNER_CLOSE.approve, args, { feedback, kind: CAUSE.approve })
   }
   async function sendBack(body) {
-    const args = await checkReview(body, false)
+    const args = ownerArgs(body)
+    const task = reviewTask(store.read(), args)
+    await requireIdle(activeBindings(store.read(), task.id))
     const feedback = checkedText(args.feedback, PAYLOAD_LIMIT.feedback, 'feedback')
     const done = await write((doc, at) => {
       const task = reviewTask(doc, args)
@@ -300,8 +345,14 @@ export function createService({ store, sessions, stateOf, scheduler, instance, m
       if (!proof) continue
       await store.change((doc) => {
         const current = activeBindings(doc).find(({ bindingId }) => bindingId === binding.bindingId)
-        if (!current || current.work?.watermark.generation === proof.watermark.generation) return {}
-        return { doc: retireWatches({ ...doc, bindings: doc.bindings.map((item) => item === current ? { ...item, work: proof } : item) }, [current], now()) }
+        if (!current?.work) return {}
+        const at = now()
+        if (current.work.assignmentId !== proof.assignmentId) {
+          const next = closeBindings(doc, (item) => item === current, END_REASON.retired, at)
+          return { doc: retireWatches(next, [current], at) }
+        }
+        if (current.work.watermark.generation === proof.watermark.generation) return {}
+        return { doc: retireWatches({ ...doc, bindings: doc.bindings.map((item) => item === current ? { ...item, work: proof } : item) }, [current], at) }
       })
     }
   }

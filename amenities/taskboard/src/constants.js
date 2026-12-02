@@ -176,6 +176,9 @@ export const SESSION_OUTCOME = Object.freeze({ released: 'released', stopped: 's
 /** Why the connector is told a session is stopped and given back when a task closes other than by the owner's Drop. */
 export const CLOSE = Object.freeze({
   reason: Object.freeze({
+  recovered: 'Recovered close: ',
+  // Core returns operation-failed when an MCP response may have been lost.
+  retryCodes: Object.freeze(['disconnected', 'operation-failed']),
     fishball: 'Fishball closed the task this session worked on.',
     sweep: 'The task this session worked on is closed.',
   }),

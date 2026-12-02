@@ -4,9 +4,9 @@
  * that can be stopped before detaching. Detaching also releases them from Fishball at the same time."
  * Every closer goes through here: Fishball's taskboard_update, the owner's Drop (and Approve), and the
  * host's sweep of a closed task that still has attachments (a board saved before this rule). Pure:
- * service.js closeTask stops the sessions, commits `closeCommit` (detach and status in one write),
- * releases them, then commits `closeRecord` (what was done to each, and Fishball's notice). So a
- * closed task never keeps an attachment, whatever a stop or release did.
+ * service.js commits the status, detachments and cleanup intent together before asking the
+ * connector to stop and release each exclusive assignment. A closed task never keeps an
+ * attachment, whatever cleanup did.
  */
 import { CLOSED_STATUSES, SESSION_OUTCOME } from './constants.js'
 import { activeBindings, closeBindings, sameSession } from './tasks.js'
@@ -29,21 +29,20 @@ export const worthTelling = ({ results, overtaken }) => (overtaken && results.le
   || results.some(({ outcome }) => outcome === SESSION_OUTCOME.failed || outcome === SESSION_OUTCOME.stopped)
 
 /**
- * The close's first commit, after the stops: every active attachment of the task closed
- * (`endReason`), then the closer's own status change on that document. Never refuses: the stops
- * already happened, so the attachments close even when the closer's change no longer applies.
+ * The close's first commit: plan assignment cleanup, then make the status change on the document
+ * with the attachments detached. If the change does not apply, commit nothing and do not clean up.
  * @param close.change(doc, at) - `{doc, ...extra}`, or undefined when it no longer applies (`overtaken`:
  *   someone else closed or changed the task meanwhile; its status is kept)
- * @returns {{doc, before, detached: binding[], overtaken: boolean, extra: object}}
+ * @returns {{doc, before, plan, overtaken: boolean, extra: object}}
  */
 export function closeCommit(doc, { taskId, endReason, at, change }) {
   const before = doc.tasks.find((item) => item.id === taskId)
-  const detached = activeBindings(doc, taskId)
+  const plan = closePlan(doc, taskId)
   const next = closeBindings(doc, (binding) => binding.taskId === taskId, endReason, at)
   const changed = before === undefined ? undefined : change(next, at)
-  if (changed === undefined) return { doc: next, before, detached, overtaken: true, extra: {} }
+  if (changed === undefined) return { doc, before, plan: [], overtaken: true, extra: {} }
   const { doc: closed, ...extra } = changed
-  return { doc: closed, before, detached, overtaken: false, extra }
+  return { doc: closed, before, plan, overtaken: false, extra }
 }
 
 /**
