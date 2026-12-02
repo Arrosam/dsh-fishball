@@ -120,23 +120,19 @@ test('EP: judged verdicts → allow, reject (a one-character reason is enough), 
   assert.deepEqual(w.state.stops, [])
 })
 
-test('EP: JUDGE_FAILURE is exactly {timeout: judge-timeout, noAnswer: judge-no-answer, unreadable: judge-unreadable, failed: judge-failed}', () => {
-  assert.deepEqual({ ...JUDGE_FAILURE }, { timeout: 'judge-timeout', noAnswer: 'judge-no-answer', unreadable: 'judge-unreadable', failed: 'judge-failed' })
-})
-
 // DT over the judge port's answer → decide's rejection code (each a failure: logged, no stop, no event).
 const FAILURES = Object.freeze([
-  ['the port resolves undefined (not a verdict)', UNREADABLE, JUDGE_FAILURE.unreadable],
-  ['an unknown verdict', { verdict: 'maybe', reason: 'x' }, JUDGE_FAILURE.unreadable],
-  ['the patrol-only verdict ok', { verdict: VERDICT.ok, reason: 'fine' }, JUDGE_FAILURE.unreadable],
-  ['allow with an empty reason', { verdict: VERDICT.allow, reason: '' }, JUDGE_FAILURE.unreadable],
-  ['reject with no reason', { verdict: VERDICT.reject }, JUDGE_FAILURE.unreadable],
-  ['drifted with an empty reason', { verdict: VERDICT.drifted, reason: '' }, JUDGE_FAILURE.unreadable],
-  ['a plain Error', new Error('judge down'), JUDGE_FAILURE.failed],
-  ['an Error with a foreign code', coded('ENOENT'), JUDGE_FAILURE.failed],
-  ['an Error with code judge-no-answer (kept)', coded(JUDGE_FAILURE.noAnswer), JUDGE_FAILURE.noAnswer],
-  ['an Error with code judge-timeout (kept)', coded(JUDGE_FAILURE.timeout), JUDGE_FAILURE.timeout],
-  ['an Error with code judge-unreadable (kept)', coded(JUDGE_FAILURE.unreadable), JUDGE_FAILURE.unreadable],
+  ['the port resolves undefined (not a verdict)', UNREADABLE, 'judge-unreadable'],
+  ['an unknown verdict', { verdict: 'maybe', reason: 'x' }, 'judge-unreadable'],
+  ['the patrol-only verdict ok', { verdict: VERDICT.ok, reason: 'fine' }, 'judge-unreadable'],
+  ['allow with an empty reason', { verdict: VERDICT.allow, reason: '' }, 'judge-unreadable'],
+  ['reject with no reason', { verdict: VERDICT.reject }, 'judge-unreadable'],
+  ['drifted with an empty reason', { verdict: VERDICT.drifted, reason: '' }, 'judge-unreadable'],
+  ['a plain Error', new Error('judge down'), 'judge-failed'],
+  ['an Error with a foreign code', coded('ENOENT'), 'judge-failed'],
+  ['an Error with code judge-no-answer (kept)', coded(JUDGE_FAILURE.noAnswer), 'judge-no-answer'],
+  ['an Error with code judge-timeout (kept)', coded(JUDGE_FAILURE.timeout), 'judge-timeout'],
+  ['an Error with code judge-unreadable (kept)', coded(JUDGE_FAILURE.unreadable), 'judge-unreadable'],
 ])
 test('DT: a failed judgement rejects with its JUDGE_FAILURE code, is logged, and neither stops the session nor emits drift', async (t) => {
   const w = await world(t, { verdicts: FAILURES.map(([, answer]) => answer) })
@@ -375,15 +371,10 @@ const startsWith = ({ managed = true, manager = (k) => k, answer = {} } = {}) =>
 /** A scripted start that refuses with `code` before anything is created (afterManaged is never called). */
 const refusesWith = (code, message) => async (input, w) => { w.state.starts.push({ principalKey: input.principalKey, args: { ...input.args } }); return { ok: false, code, ...(message === undefined ? {} : { message }) } }
 
-test('EP: TOOL.sessionStart is watchdog_session_start; watchdog_brief\'s description points to it', () => {
-  assert.equal(TOOL.sessionStart, 'watchdog_session_start')
-  assert.ok(TEXT.brief.includes('watchdog_session_start'), 'TEXT.brief does not mention watchdog_session_start')
-})
-
 test('UC: watchdog_session_start → start(principalKey, args without purpose and scope); briefed inside afterManaged (brief stored, patrol armed, delegate claims) → {ok, data: start\'s fields + supervised: true}', async (t) => {
   const w = await world(t, { manager: undefined, start: startsWith(), verdicts: [{ verdict: VERDICT.allow, reason: 'in scope' }] })
-  const r = await startCall(w, { scope: 'running the test suite', model: 'fake/fbtest', reasoningEffort: 'high' })
-  assert.deepEqual(w.state.starts, [{ principalKey: P, args: { ...START_ARGS, model: 'fake/fbtest', reasoningEffort: 'high' }, afterManaged: 'function' }])
+  const r = await startCall(w, { scope: 'running the test suite', preset: PRESET, model: 'fake/fbtest', reasoningEffort: 'high' })
+  assert.deepEqual(w.state.starts, [{ principalKey: P, args: { ...START_ARGS, preset: PRESET, model: 'fake/fbtest', reasoningEffort: 'high' }, afterManaged: 'function' }])
   assert.deepEqual(r, { ok: true, data: { sessionId: ROOT, managed: true, running: true, supervised: true } })
   // Inside afterManaged (before the first message): the brief already holds.
   assert.equal(w.state.duringStart.claims, true, 'the delegate did not claim the session inside afterManaged')
@@ -392,6 +383,11 @@ test('UC: watchdog_session_start → start(principalKey, args without purpose an
   // The very first request is judged against that brief.
   assert.deepEqual(await permission(w), { verdict: VERDICT.allow, reason: 'in scope' })
   assert.ok(w.state.prompts[0].includes('running the test suite'))
+  assert.deepEqual(await brief(w), { ok: false, code: CODE.conflict })
+  assert.equal((await w.wd.call(TOOL.pause, { sessionId: ROOT }, P)).data.paused, true)
+  assert.equal(w.wd.delegate.claims(ROOT), false)
+  assert.equal((await w.wd.call(TOOL.resume, { sessionId: ROOT }, P)).data.paused, false)
+  assert.equal(w.wd.delegate.claims(ROOT), true)
 })
 
 test('EP: the start\'s optional fields pass through (titleError, workspaceError); no scope → the brief\'s scope is ""; purpose is trimmed as watchdog_brief trims it', async (t) => {
@@ -400,17 +396,6 @@ test('EP: the start\'s optional fields pass through (titleError, workspaceError)
   assert.deepEqual(r, { ok: true, data: { sessionId: ROOT, managed: true, running: true, titleError: 'title-failed', workspaceError: 'workspace-failed', supervised: true } })
   assert.deepEqual(w.state.starts[0].args, START_ARGS, 'purpose or scope reached session_start')
   assert.deepEqual([w.store.get(ROOT).purpose, w.store.get(ROOT).scope], ['Fix the login bug', ''])
-})
-
-test('ST: a session started by watchdog_session_start is briefed exactly as by watchdog_brief — a second brief → conflict; refine, pause, resume work for the same principal', async (t) => {
-  const w = await world(t, { manager: undefined, start: startsWith() })
-  assert.equal((await startCall(w, { scope: 'tests' })).data.supervised, true)
-  assert.deepEqual(await brief(w), { ok: false, code: CODE.conflict })
-  assert.equal((await w.wd.call(TOOL.refine, { sessionId: ROOT, scope: 'read-only' }, P)).data.scope, 'read-only')
-  assert.equal((await w.wd.call(TOOL.pause, { sessionId: ROOT }, P)).data.paused, true)
-  assert.equal(w.wd.delegate.claims(ROOT), false)
-  assert.equal((await w.wd.call(TOOL.resume, { sessionId: ROOT }, P)).data.paused, false)
-  assert.equal(w.wd.delegate.claims(ROOT), true)
 })
 
 // DT over purpose × connector services → refused before session_start is called.
@@ -449,13 +434,17 @@ test('DT: managed but by another principal when afterManaged runs → the brief 
 })
 
 // DT over session_start's refusal code → watchdog_session_start's refusal (the code kept, its message names it).
-const START_REFUSALS = Object.freeze(['invalid-arguments', 'limit-exceeded', 'unknown-session', 'forbidden', 'invalid-decision', 'operation-failed'])
-test('DT: session_start refuses → {ok: false, code: start\'s code, message: "session_start refused: <code>"}; nothing briefed', async (t) => {
-  for (const code of START_REFUSALS) {
-    const w = await world(t, { manager: undefined, start: refusesWith(code) })
+const START_REFUSALS = Object.freeze([
+  ['limit-exceeded'],
+  ['invalid-arguments', 'Invalid arguments: attachments: required array (pass [] if none)'],
+  ['forbidden', 'fbtest relative folder'],
+])
+test('DT: session_start refusals preserve the code and optional connector message; nothing is briefed', async (t) => {
+  for (const [code, message] of START_REFUSALS) {
+    const w = await world(t, { manager: undefined, start: refusesWith(code, message) })
     const r = await startCall(w, { scope: 'tests' })
-    assert.deepEqual(r, { ok: false, code, message: 'session_start refused: ' + code }, code)
-    assert.equal(r.message, TEXT.startRefused(code), code)
+    const suffix = message === undefined ? '' : ' (' + message + ')'
+    assert.deepEqual(r, { ok: false, code, message: 'session_start refused: ' + code + suffix }, code)
     assert.equal(w.state.starts.length, 1, code + ': start was not called once')
     assert.equal(w.store.get(ROOT), undefined, code + ': briefed after a refusal')
     assert.equal(w.timers.pending.size, 0, code)
@@ -484,32 +473,15 @@ const startDefinition = () => watchdogTools(() => { throw new Error('harness: ca
 test('EP (SESSION-PRESETS): watchdog_session_start\'s input has session_start\'s properties (preset included, as a string) plus purpose and scope; required = session_start\'s + purpose; preset optional', () => {
   const def = startDefinition()
   assert.ok(def, 'no watchdog_session_start definition')
+  assert.match(def.description, /\bpreset\b/)
+  assert.ok(watchdogTools(() => {}, START_INPUT).find((d) => d.name === TOOL.brief).description.includes(def.name))
+  assert.equal(def.name, 'watchdog_session_start')
   const schema = def.inputSchema
   for (const [key, node] of Object.entries(START_INPUT.properties)) assert.deepEqual(schema.properties?.[key], node, key)
   for (const key of ['purpose', 'scope']) assert.equal(schema.properties?.[key]?.type, 'string', key)
   assert.deepEqual([...schema.required].sort(), [...START_INPUT.required, 'purpose'].sort())
   assert.equal(schema.required.includes('preset'), false, 'preset became required')
 })
-
-test('EP (SESSION-PRESETS): watchdog_session_start\'s description names preset among session_start\'s arguments', () => {
-  assert.match(TEXT.sessionStart, /\bpreset\b/)
-  assert.match(startDefinition().description, /\bpreset\b/)
-})
-
-// DT over preset × model → what dshConnectorSessions.start receives (purpose and scope never reach it).
-for (const [label, extra] of [
-  ['no preset, no model', {}],
-  ['preset only', { preset: PRESET }],
-  ['preset with model and reasoningEffort', { preset: PRESET, model: 'fake/fbtest', reasoningEffort: 'high' }],
-]) {
-  test('DT (SESSION-PRESETS): ' + label + ' → start receives session_start\'s arguments unchanged, preset only when given; the session is supervised', async (t) => {
-    const w = await world(t, { manager: undefined, start: startsWith() })
-    const r = await startCall(w, { scope: 'tests', ...extra })
-    assert.deepEqual(w.state.starts, [{ principalKey: P, args: { ...START_ARGS, ...extra }, afterManaged: 'function' }])
-    assert.equal(Object.hasOwn(w.state.starts[0].args, 'preset'), Object.hasOwn(extra, 'preset'))
-    assert.equal(r.data?.supervised, true, JSON.stringify(r))
-  })
-}
 
 test('DT (SESSION-PRESETS): an unknown preset → the connector refuses invalid-arguments → {ok: false, code: invalid-arguments, message: "session_start refused: invalid-arguments (<the preset refusal>)"}; nothing briefed, no patrol', async (t) => {
   const w = await world(t, { manager: undefined, start: refusesWith('invalid-arguments', PRESET_REFUSAL) })
@@ -520,15 +492,3 @@ test('DT (SESSION-PRESETS): an unknown preset → the connector refuses invalid-
   assert.equal(w.wd.delegate.claims(ROOT), false)
   assert.equal(w.timers.pending.size, 0)
 })
-
-// R-ARGS (the lead, 2026-11-30): the connector's refusal message is appended: 'session_start refused: <code> (<connector message>)'.
-test('DT: session_start refuses with a message → watchdog_session_start\'s message is "session_start refused: <code> (<connector message>)"; nothing briefed', async (t) => {
-  for (const [code, message] of [['invalid-arguments', 'Invalid arguments: attachments: required array (pass [] if none)'], ['forbidden', 'fbtest relative folder']]) {
-    const w = await world(t, { manager: undefined, start: refusesWith(code, message) })
-    const r = await startCall(w, { scope: 'tests' })
-    assert.deepEqual(r, { ok: false, code, message: 'session_start refused: ' + code + ' (' + message + ')' }, code)
-    assert.equal(w.store.get(ROOT), undefined, code + ': briefed after a refusal')
-    assert.equal(w.timers.pending.size, 0, code)
-  }
-})
-

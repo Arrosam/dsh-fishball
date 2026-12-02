@@ -1,12 +1,12 @@
-/**
- * Unit cases for Watchdog's dedicated model selection (src/model.js): parsing, routability checks
- * (never silently falling back to DSH's default model), and applying a model to both DSH 0.2.2+
- * (`agent.model.select`) and DSH 0.2.1 (`installModelSelection` with `prepend: true`).
- */
 import assert from 'node:assert/strict'
+import { mkdtemp, rm } from 'node:fs/promises'
+import os from 'node:os'
+import path from 'node:path'
 import test from 'node:test'
-import { JUDGE_FAILURE, SIDE } from '../src/constants.js'
-import { applyAgentModel, readModelSelection, sameModelSelection, validateModelSelection } from '../src/model.js'
+import { AgentModel, modelSelectionProjectionDefinition } from '@deepseek-ai/dsh-agent'
+import { createJudge } from '../src/judge.js'
+import { JUDGE_FAILURE } from '../src/constants.js'
+import { readModelSelection, validateModelSelection } from '../src/model.js'
 
 function fakeLogger() {
   const warnings = []
@@ -46,14 +46,6 @@ test('EP: readModelSelection normalizes complete choices and treats unset/incomp
   })
 })
 
-test('EP: sameModelSelection compares provider, model and optional reasoningEffort', () => {
-  assert.equal(sameModelSelection({ provider: 'a', model: 'm' }, { provider: 'a', model: 'm' }), true)
-  assert.equal(sameModelSelection({ provider: 'a', model: 'm', reasoningEffort: 'low' }, { provider: 'a', model: 'm', reasoningEffort: 'low' }), true)
-  assert.equal(sameModelSelection({ provider: 'a', model: 'm', reasoningEffort: 'low' }, { provider: 'a', model: 'm' }), false)
-  assert.equal(sameModelSelection({ provider: 'a', model: 'm' }, { provider: 'a', model: 'm2' }), false)
-  assert.equal(sameModelSelection(undefined, { provider: 'a', model: 'm' }), false)
-})
-
 test('DT: validateModelSelection accepts routable models and rejects any unroutable or silently-substituted model with JUDGE_FAILURE.failed', async () => {
   const logger = fakeLogger()
   await validateModelSelection(fakeCtx(fakeLlm()), { provider: 'cheap', model: 'mini' }, logger)
@@ -79,64 +71,81 @@ test('DT: validateModelSelection accepts routable models and rejects any unrouta
   }
 })
 
-test('EP: applyAgentModel uses agent.model.select directly on DSH 0.2.2+', async () => {
-  const selected = []
-  const agent = { model: { select: (s) => selected.push(s) } }
-  const target = { provider: 'cheap', model: 'mini', reasoningEffort: 'low' }
-  await applyAgentModel(agent, target)
-  assert.deepEqual(selected, [target])
+const PLAIN = Object.freeze({ provider: 'cheap', model: 'mini' })
+const REASONING = Object.freeze({ ...PLAIN, model: 'mini-reason', reasoningEffort: 'low' })
+const DEFAULT = Object.freeze({ provider: 'other', model: 'profile-default' })
+const BRIEF = Object.freeze({ sessionId: 'supervised', sideSessionId: 'side' })
+const VERDICT = Object.freeze({ verdict: 'allow', reason: 'in scope' })
+
+// Use rc.3's real selection API and fold, with an in-memory session and no inference/network.
+function judgeWorld(home) {
+  const events = []
+  const routed = []
+  const session = {
+    id: BRIEF.sideSessionId,
+    append: (type, data) => events.push({ type, data }),
+    snapshotEvents: () => [...events],
+  }
+  const projection = modelSelectionProjectionDefinition
+  const profile = { ...DEFAULT }
+  let onEvent
+  let agent
+  function reopen() {
+    agent = {
+      session,
+      model: new AgentModel(() => events.reduce(projection.apply, projection.init()), session, profile),
+      steer() {
+        const config = this.model.current()
+        routed.push(config)
+        session.append('request/header', { header: { config } })
+        session.append('assistant/message', { message: { content: [{ type: 'text', text: JSON.stringify(VERDICT) }] } })
+        onEvent(session, { type: 'turn/end' })
+      },
+    }
+  }
+  const ctx = {
+    ...fakeCtx(fakeLlm()),
+    on: (_name, listener) => { onEvent = listener; return () => { onEvent = undefined } },
+    sessionController: {
+      async resolveAgent(id) { assert.equal(id, session.id); return { agent } },
+      create: () => assert.fail('must reuse the saved side session'),
+    },
+  }
+  reopen()
+  return {
+    reopen, routed, profile,
+    selections: () => events.filter((event) => event.type === 'model/selection').map((event) => event.data),
+    judge: (model) => createJudge(ctx, { home, store: { get: () => BRIEF }, model }).judge(BRIEF, 'Judge this request'),
+  }
+}
+
+test('ST: judge selects its dedicated model, resumes without a duplicate selection, switches live and clears effort', async (t) => {
+  const w = judgeWorld(await judgeHome(t))
+  assert.deepEqual(await w.judge(PLAIN), VERDICT)
+  w.reopen()
+  await w.judge(PLAIN)
+  await w.judge(REASONING)
+  const cleared = { provider: REASONING.provider, model: REASONING.model }
+  await w.judge(cleared)
+  assert.deepEqual(w.selections(), [PLAIN, REASONING, cleared])
+  assert.deepEqual(w.routed, [PLAIN, PLAIN, REASONING, cleared])
+  assert.deepEqual(w.profile, DEFAULT)
 })
 
-test('ST: applyAgentModel on DSH 0.2.1 installs prepended hook once, avoids duplicate events on resume, and switches on live model changes', async () => {
-  const events = []
-  const hooks = []
-  let installedRef
-  const agent = {
-    ctx: { on: (name, listener, options) => { hooks.push({ name, options }); return () => {} } },
-    session: {
-      snapshotEvents: () => [...events],
-      append: (type, data) => events.push({ type, data }),
-    },
+async function judgeHome(t) {
+  const home = await mkdtemp(path.join(os.tmpdir(), 'wd-model-'))
+  t.after(() => rm(home, { recursive: true, force: true }))
+  return home
+}
+
+test('DT: unroutable watchdog selection refuses before resolving or creating a side agent', async (t) => {
+  const home = await judgeHome(t)
+  const ctx = {
+    ...fakeCtx(fakeLlm({ resolve: async () => DEFAULT })),
+    get sessionController() { assert.fail('must not touch the side session on model refusal') },
   }
-  const install = async (ctxLike, ref) => {
-    installedRef = ref
-    ctxLike.on('agent/request', () => {}, {})
-  }
-
-  // Brand-new side session: appends model/selection and installs prepended hook once.
-  const first = { provider: 'cheap', model: 'mini' }
-  await applyAgentModel(agent, first, { install })
-  assert.equal(hooks.length, 1)
-  assert.equal(hooks[0].options.prepend, true)
-  assert.deepEqual(installedRef.current, first)
-  assert.deepEqual(events, [{ type: SIDE.modelSelectionEvent, data: first }])
-
-  // Same selection again on live agent: no duplicate event or second hook.
-  await applyAgentModel(agent, first, { install })
-  assert.equal(hooks.length, 1)
-  assert.equal(events.length, 1)
-
-  // Live switch to another model (with reasoningEffort): appends once and updates ref.
-  const second = { provider: 'cheap', model: 'mini-reason', reasoningEffort: 'low' }
-  await applyAgentModel(agent, second, { install })
-  assert.equal(hooks.length, 1)
-  assert.deepEqual(installedRef.current, second)
-  assert.deepEqual(events.at(-1), { type: SIDE.modelSelectionEvent, data: second })
-
-  // Switch back to omitting reasoningEffort: appends and clears effort.
-  await applyAgentModel(agent, first, { install })
-  assert.deepEqual(installedRef.current, first)
-  assert.deepEqual(events.at(-1), { type: SIDE.modelSelectionEvent, data: first })
-
-  // Resumed agent (new instance) whose log already ends on `first`: no extra event appended, ref seeded.
-  let resumedRef
-  const resumedAgent = {
-    ctx: { on: () => () => {} },
-    session: {
-      snapshotEvents: () => [{ type: SIDE.requestHeaderEvent, data: { header: { config: first } } }],
-      append: () => { throw new Error('must not append unchanged selection') },
-    },
-  }
-  await applyAgentModel(resumedAgent, first, { install: async (_ctx, ref) => { resumedRef = ref } })
-  assert.deepEqual(resumedRef.current, first)
+  const logger = fakeLogger()
+  const judge = createJudge(ctx, { home, model: PLAIN, logger, store: { get: () => BRIEF } })
+  await assert.rejects(judge.judge(BRIEF, 'Judge this request'), { code: 'judge-failed' })
+  assert.equal(logger.warnings.length, 1)
 })

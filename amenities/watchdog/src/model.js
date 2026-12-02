@@ -1,10 +1,9 @@
 /**
  * Watchdog's dedicated model selection: parsing the `model` setting, verifying it is still
  * routable in this DSH (never falling back to DSH's default model), and applying it to a side
- * session's Agent on both DSH 0.2.1 (`installModelSelection`) and 0.2.2+ (`agent.model.select`)
- * without ever writing DSH's profile default model.
+ * session's Agent without ever writing DSH's profile default model.
  */
-import { JUDGE_FAILURE, LOG, SIDE, WATCHDOG } from './constants.js'
+import { JUDGE_FAILURE, LOG, WATCHDOG } from './constants.js'
 import { judgeFailure } from './verdict.js'
 
 const MODEL_REASON = Object.freeze({
@@ -31,10 +30,6 @@ export function readModelSelection(value) {
   if (provider === '' || model === '') return undefined
   const reasoningEffort = trimmed(value.reasoningEffort)
   return Object.freeze({ provider, model, ...(reasoningEffort === '' ? {} : { reasoningEffort }) })
-}
-
-export function sameModelSelection(a, b) {
-  return a?.provider === b?.provider && a?.model === b?.model && a?.reasoningEffort === b?.reasoningEffort
 }
 
 function effortsOf(info) {
@@ -81,53 +76,5 @@ export async function validateModelSelection(ctx, selection, logger) {
   } catch (error) {
     if (error?.code === JUDGE_FAILURE.failed) throw error
     failModel(logger, MODEL_REASON.resolveFailed, error)
-  }
-}
-
-/** Per-Agent selection port for DSH 0.2.1 (which lacks `agent.model`). */
-const legacyPorts = new WeakMap()
-
-function recordedSelection(agent) {
-  let selection
-  for (const event of agent.session.snapshotEvents()) {
-    if (event.type === SIDE.modelSelectionEvent) selection = readModelSelection(event.data)
-    else if (event.type === SIDE.requestHeaderEvent) selection = readModelSelection(event.data?.header?.config) ?? selection
-  }
-  return selection
-}
-
-async function defaultInstallModelSelection(agentCtx, selection) {
-  const { installModelSelection } = await import('@deepseek-ai/dsh-agent')
-  return installModelSelection(agentCtx, selection)
-}
-
-/**
- * Applies `selection` to `agent` without touching DSH's global default model (`agentDefaultModel`).
- * On DSH 0.2.2+ uses `agent.model.select`; on DSH 0.2.1 installs a prepended `installModelSelection`
- * hook on `agent.ctx` so it overrides `sessionController`'s default selector.
- */
-export async function applyAgentModel(agent, selection, { install = defaultInstallModelSelection } = {}) {
-  if (typeof agent.model?.select === 'function') {
-    agent.model.select(selection)
-    return
-  }
-  let port = legacyPorts.get(agent)
-  if (port === undefined) {
-    const ref = { current: recordedSelection(agent), assembled: undefined }
-    // Wrap sessionController's selector outermost so prompt variables and routing use Watchdog's model.
-    await install({
-      on: (name, listener, options) => agent.ctx.on(name, listener, { ...options, prepend: true }),
-    }, ref)
-    port = {
-      current: () => ref.current,
-      select(next) {
-        agent.session.append(SIDE.modelSelectionEvent, next)
-        ref.current = next
-      },
-    }
-    legacyPorts.set(agent, port)
-  }
-  if (!sameModelSelection(readModelSelection(port.current()), selection)) {
-    port.select(selection)
   }
 }

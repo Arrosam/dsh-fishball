@@ -1305,3 +1305,76 @@ New/reworded TAP names (11):
 - HB-CMP-DT row 18 [DSH 0.2.2-rc.3] token meter throws: warn without stopping heartbeats
 - HB-CMP-DT row 21 [DSH 0.2.2-rc.3] compactNow returns null: no retry within the cooling, heartbeats unaffected
 - LS-EP-01 nullish [DSH 0.2.2-rc.3] an absent config produces an empty frozen snapshot
+
+### dsh-connector-watchdog
+
+- Executable TAP cases: 71 → 41 (57.7% retained), all pass, zero skips. Core 35 → 28; live-config 31 → 9; model 5 → 4. Entry files 3 → 3. Physical JS/MJS LOC: production 930 → 876 (-54; the shared inventory baseline counts one more line); test/support 1079 → 1010 (-69).
+- Local wall: 0.77 s → 0.45 s (single /usr/bin/time observations, not a benchmark). See dsh-connector-watchdog-{before,after}.tap in this directory.
+- Isolated runs: Node 24.22.2, normal package dispatch via node scripts/test.mjs dsh-connector-watchdog -- --test-reporter=tap, rc.3 from the lab SDK via a private versions symlink, HOME/XDG/npm cache/TMPDIR and version/config overrides private, browser overrides nonexistent; no online inference, browser, real DSH or release integration execution.
+
+| Baseline case(s) removed/renamed | Surviving observable contract or intentional narrowing |
+|---|---|
+| Core: EP JUDGE_FAILURE exact literal object | Permission refusal DT checks all four literal wire codes, warning, no stop or drift, and retained brief. |
+| Core: EP TOOL.sessionStart name and brief description; EP SESSION-PRESETS description | Public tool schema case checks actual registered name/description and brief's reference. |
+| Core: ST session_start-created brief, duplicate/refine/pause/resume | First-permission session_start UC now checks duplicate refusal and pause/resume delegate states; ordinary brief ST covers refine and its timer. |
+| Core: DT SESSION-PRESETS no preset/no model; preset only; preset with model/effort | Optional-result case checks absent model and preset forwarded as absent; first-permission UC checks preset AND model/effort forwarded together unchanged; public schema checks optional preset; unknown-preset refusal survives. Preset-only standalone runtime combination removed. |
+| Core: generic refusals with/without message | Merged into three representative permission/argument/limit refusal rows with literal public messages, no brief/patrol; unknown preset also retained. Other connector codes exercise the same passthrough and are no longer enumerated. |
+| WD-LC-SC-01 order/model/each of 4 numeric fields; WD-LC-BVA-01 each of 4 fields | One public schema contract still observes order, volatility/type/default/description, model field shape and every numeric field's min/max, adjacent invalids, and fraction. WD-LC-SC-02 continues to assert serving/user overlay. |
+| WD-LC-ST-01 1/2/3/4; WD-LC-EP-01 row 1 | One live trajectory verifies same fiber, replaced/repeating longer timer and applied read caps, extant brief and usable pause; shorter live interval is exercised at minimum in WD-LC-BVA-02 live and after paused resume in WD-LC-DT-01 row 2. Tool set survives WD-LC-MODEL-02. Default live behavior stays separately covered. |
+| WD-LC-BVA-02 rows 1–5 | One active minimum acceptance + adjacent rejection trajectory checks that refusal does not reset the already-running deadline. Max/above-max/fraction remain at public schema, no longer re-run through live timer. |
+| WD-LC-MODEL-01 empty config, empty object, missing model, missing provider, whitespace | One mounted incomplete example (missing provider) observes active row and no tools/delegate/patrol; absent/set/switch/clear state covered by WD-LC-MODEL-02, and model parsing still exercises malformed/whitespace partitions. |
+| Model: parser compare helper, mocked direct apply, and old hook install/replay | Delete unused compare helper and old WeakMap/installModelSelection/prepend contracts. Judge ST uses real rc.3 AgentModel and its projection, in-memory replay and synthetic turns: opts differ from profile default, first selection is used, reopening keeps same side ID and avoids duplicate selection, live route changes, clearing effort on same route, profile unchanged. Model validator still tests unavailability and route/effort substitutions, plus new judge boundary refusal before side session resolution/creation. |
+
+SDK evidence: lab @deepseek-ai/dsh 0.2.2-rc.3; @deepseek-ai/dsh-agent-loop/lib/index.js constructs AgentModel for Agents (line 554) and reads current choice prior to routing (line 684). @deepseek-ai/dsh-agent/lib/types/model-selection.js projection restores model/selection and request/header (omits adapter-defaulted effort); select compares the recorded pending/last-used choice, appends only on change, and omits an absent effort. Watchdog's engines.dsh already starts at rc.3. No change to persisted brief/event format. New functional coverage uses the SDK selector/projection, not a full running DSH agent loop or provider request.
+
+Other surviving core contracts: permission before/after brief, permission fail-closed/cancellation/timeout/drift, patrol idle/watermark/rearm/failure/drift, active-manager authority boundaries, no-services, pause/restart/persistence, empty purpose, unmanaged/wrong manager, and corrupt-store handling. No release integration was run; cross-process permission timing is not newly claimed.
+
+## Exact before titles removed or renamed
+
+- EP: JUDGE_FAILURE is exactly {timeout: judge-timeout, noAnswer: judge-no-answer, unreadable: judge-unreadable, failed: judge-failed}
+- EP: TOOL.sessionStart is watchdog_session_start; watchdog_brief's description points to it
+- ST: a session started by watchdog_session_start is briefed exactly as by watchdog_brief — a second brief → conflict; refine, pause, resume work for the same principal
+- DT: session_start refuses → {ok: false, code: start's code, message: "session_start refused: <code>"}; nothing briefed
+- EP (SESSION-PRESETS): watchdog_session_start's description names preset among session_start's arguments
+- DT (SESSION-PRESETS): no preset, no model → start receives session_start's arguments unchanged, preset only when given; the session is supervised
+- DT (SESSION-PRESETS): preset only → start receives session_start's arguments unchanged, preset only when given; the session is supervised
+- DT (SESSION-PRESETS): preset with model and reasoningEffort → start receives session_start's arguments unchanged, preset only when given; the session is supervised
+- DT: session_start refuses with a message → watchdog_session_start's message is "session_start refused: <code> (<connector message>)"; nothing briefed
+- WD-LC-SC-01 order [SDK 0.2.2-rc.3] Config has model followed by the four numeric settings, in order
+- WD-LC-SC-01 model [SDK 0.2.2-rc.3] model: volatile object with provider, model and reasoningEffort, description kept
+- WD-LC-SC-01 minCheckIntervalSeconds [SDK 0.2.2-rc.3] minCheckIntervalSeconds: volatile natural, default 1740, 60..86400, description kept
+- WD-LC-BVA-01 minCheckIntervalSeconds [SDK 0.2.2-rc.3] minCheckIntervalSeconds: 60 and 86400 accepted; 59, 86401 and a fraction refused
+- WD-LC-SC-01 readMaxMessages [SDK 0.2.2-rc.3] readMaxMessages: volatile natural, default 8, 1..100, description kept
+- WD-LC-BVA-01 readMaxMessages [SDK 0.2.2-rc.3] readMaxMessages: 1 and 100 accepted; 0, 101 and a fraction refused
+- WD-LC-SC-01 readMaxBytes [SDK 0.2.2-rc.3] readMaxBytes: volatile natural, default 8192, 1024..1048576, description kept
+- WD-LC-BVA-01 readMaxBytes [SDK 0.2.2-rc.3] readMaxBytes: 1024 and 1048576 accepted; 1023, 1048577 and a fraction refused
+- WD-LC-SC-01 checkTimeoutSeconds [SDK 0.2.2-rc.3] checkTimeoutSeconds: volatile natural, default 120, 30..900, description kept
+- WD-LC-BVA-01 checkTimeoutSeconds [SDK 0.2.2-rc.3] checkTimeoutSeconds: 30 and 900 accepted; 29, 901 and a fraction refused
+- WD-LC-ST-01 row 1 [SDK 0.2.2-rc.3] armed at 600 s; a live change to 900 s at +100 s re-arms: no patrol at the old 600 s, one 900 s after the change; same fiber, tools kept
+- WD-LC-ST-01 row 2 [SDK 0.2.2-rc.3] after the change, the patrol keeps the new interval: fired → re-armed at 900 s again
+- WD-LC-ST-01 row 3 [SDK 0.2.2-rc.3] a shorter interval applies at once too (600 s → 120 s at +10 s: one patrol 120 s after the change)
+- WD-LC-ST-01 row 4 [SDK 0.2.2-rc.3] the brief survives the re-apply: it is still the manager's (a second brief is refused, pause works)
+- WD-LC-EP-01 row 1 [SDK 0.2.2-rc.3] readMaxMessages and readMaxBytes changed live: the next patrol reads with the new numbers
+- WD-LC-BVA-02 row 1 [SDK 0.2.2-rc.3] a live change to 60 s (the minimum) is applied: the patrol fires 60 s after it
+- WD-LC-BVA-02 row 2 [SDK 0.2.2-rc.3] a live change to 86400 s (the maximum) is applied: the patrol fires 86400 s after it
+- WD-LC-BVA-02 row 3 [SDK 0.2.2-rc.3] a live change to 59 s is refused: the patrol keeps the old 600 s, the row stays
+- WD-LC-BVA-02 row 4 [SDK 0.2.2-rc.3] a live change to 86401 s is refused: the patrol keeps the old 600 s, the row stays
+- WD-LC-BVA-02 row 5 [SDK 0.2.2-rc.3] a live change to 600.5 s is refused: the patrol keeps the old 600 s, the row stays
+- WD-LC-MODEL-01 empty config [SDK 0.2.2-rc.3] empty config: Watchdog stays disabled (row active, no tools, no delegate, no patrol even with stored brief)
+- WD-LC-MODEL-01 empty model object [SDK 0.2.2-rc.3] empty model object: Watchdog stays disabled (row active, no tools, no delegate, no patrol even with stored brief)
+- WD-LC-MODEL-01 missing model id [SDK 0.2.2-rc.3] missing model id: Watchdog stays disabled (row active, no tools, no delegate, no patrol even with stored brief)
+- WD-LC-MODEL-01 missing provider [SDK 0.2.2-rc.3] missing provider: Watchdog stays disabled (row active, no tools, no delegate, no patrol even with stored brief)
+- WD-LC-MODEL-01 whitespace model [SDK 0.2.2-rc.3] whitespace model: Watchdog stays disabled (row active, no tools, no delegate, no patrol even with stored brief)
+- EP: sameModelSelection compares provider, model and optional reasoningEffort
+- EP: applyAgentModel uses agent.model.select directly on DSH 0.2.2+
+- ST: applyAgentModel on DSH 0.2.1 installs prepended hook once, avoids duplicate events on resume, and switches on live model changes
+
+## Exact new or renamed titles
+
+- DT: session_start refusals preserve the code and optional connector message; nothing is briefed
+- WD-LC-SC-01 schema [SDK 0.2.2-rc.3] Config exposes ordered volatile model and numeric fields with defaults and input boundaries
+- WD-LC-ST-01 live [SDK 0.2.2-rc.3] live changes retain the active row and brief, replace the old timer, recur, and apply new read limits
+- WD-LC-BVA-02 live [SDK 0.2.2-rc.3] valid minimum changes the live timer; a below-minimum edit leaves the row and its running timer intact
+- WD-LC-MODEL-01 incomplete [SDK 0.2.2-rc.3] incomplete model leaves the row configurable but registers no tools, delegate or patrol
+- ST: judge selects its dedicated model, resumes without a duplicate selection, switches live and clears effort
+- DT: unroutable watchdog selection refuses before resolving or creating a side agent

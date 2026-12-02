@@ -38,8 +38,6 @@ export const SIDE = Object.freeze({
   assistantEvent: 'assistant/message',
   sessionEvent: 'session/event',
   turnEnd: 'turn/end',
-  modelSelectionEvent: 'model/selection',
-  requestHeaderEvent: 'request/header',
 })
 
 /** What the judge may answer. A permission judgement: allow | reject | pass | drifted; a patrol: ok | drifted. */

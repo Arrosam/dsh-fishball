@@ -15,7 +15,7 @@ import { mkdir } from 'node:fs/promises'
 import path from 'node:path'
 import { createUserMessage } from '@deepseek-ai/dsh-llm'
 import { JUDGE_FAILURE, SIDE, STORE, WATCHDOG } from './constants.js'
-import { applyAgentModel, validateModelSelection } from './model.js'
+import { validateModelSelection } from './model.js'
 import { judgeFailure, parseVerdict } from './verdict.js'
 
 const textOf = (event) => (event.data?.message?.content ?? []).filter((block) => block?.type === SIDE.textBlock).map((block) => block.text).join('')
@@ -71,7 +71,8 @@ export function createJudge(ctx, { home, store, model, logger }) {
     checkAborted(signal)
     const agent = await sideAgent(store.get(brief.sessionId) ?? brief)
     checkAborted(signal)
-    await applyAgentModel(agent, model)
+    // DSH owns the persisted selection and skips unchanged choices when a side session resumes.
+    agent.model.select(model)
     checkAborted(signal)
     const sessionId = agent.session.id
     const before = agent.session.snapshotEvents().length

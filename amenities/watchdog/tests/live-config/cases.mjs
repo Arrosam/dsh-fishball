@@ -49,26 +49,22 @@ export function registerWatchdogLiveConfigCases(sdk) {
   // ============================================================================================
   // R2: the schema
 
-  caseTest(sdk, 'WD-LC-SC-01', 'order', 'Config has model followed by the four numeric settings, in order', async () => {
-    assert.deepEqual(Object.keys(fieldsOf((await rowModule(sdk)).Config)), ALL_FIELDS)
-  })
-  caseTest(sdk, 'WD-LC-SC-01', MODEL_FIELD.name, 'model: volatile object with provider, model and reasoningEffort, description kept', async () => {
-    const node = fieldsOf((await rowModule(sdk)).Config)[MODEL_FIELD.name]
+  caseTest(sdk, 'WD-LC-SC-01', 'schema', 'Config exposes ordered volatile model and numeric fields with defaults and input boundaries', async () => {
+    const { Config } = await rowModule(sdk)
+    const fields = fieldsOf(Config)
+    assert.deepEqual(Object.keys(fields), ALL_FIELDS)
+    const node = fields[MODEL_FIELD.name]
     assertField(node, { ...MODEL_FIELD, volatile: true }, MODEL_FIELD.name)
     assert.deepEqual(Object.keys(node.dict), MODEL_FIELD.subfields)
     for (const sub of MODEL_FIELD.subfields) assert.equal(node.dict[sub].type, 'string', sub)
+    for (const field of FIELDS) {
+      assertField(fields[field.name], { ...field, volatile: true }, field.name)
+      for (const edge of [field.min, field.max]) assert.equal(Config({ [field.name]: edge })[field.name].get(), edge, field.name)
+      for (const invalid of [field.min - 1, field.max + 1, field.min + 0.5]) {
+        assert.throws(() => Config({ [field.name]: invalid }), undefined, field.name + ' rejects ' + invalid)
+      }
+    }
   })
-  for (const field of FIELDS) {
-    caseTest(sdk, 'WD-LC-SC-01', field.name, `${field.name}: volatile natural, default ${field.default}, ${field.min}..${field.max}, description kept`, async () => {
-      assertField(fieldsOf((await rowModule(sdk)).Config)[field.name], { ...field, volatile: true }, field.name)
-    })
-    caseTest(sdk, 'WD-LC-BVA-01', field.name, `${field.name}: ${field.min} and ${field.max} accepted; ${field.min - 1}, ${field.max + 1} and a fraction refused`, async () => {
-      const { Config } = await rowModule(sdk)
-      for (const ok of [field.min, field.max]) assert.equal(Config({ [field.name]: ok })[field.name].get(), ok, field.name + ' ' + ok)
-      for (const bad of [field.min - 1, field.max + 1, field.min + 0.5]) assert.throws(() => Config({ [field.name]: bad }), undefined, field.name + ' ' + bad + ' is refused')
-      assert.equal(Config({})[field.name].get(), field.default, 'unset → the default')
-    })
-  }
   caseTest(sdk, 'WD-LC-SC-02', 1, 'DSH\'s settings service serves the dsh-connector-watchdog namespace with model and all four limit fields', async () => {
     const { Config } = await rowModule(sdk)
     const raw = { minCheckIntervalSeconds: FIXTURE.interval.first }
@@ -83,42 +79,20 @@ export function registerWatchdogLiveConfigCases(sdk) {
   // ============================================================================================
   // R3: a live change re-applies the row
 
-  caseTest(sdk, 'WD-LC-ST-01', 1, 'armed at 600 s; a live change to 900 s at +100 s re-arms: no patrol at the old 600 s, one 900 s after the change; same fiber, tools kept', async (t) => {
+  caseTest(sdk, 'WD-LC-ST-01', 'live', 'live changes retain the active row and brief, replace the old timer, recur, and apply new read limits', async (t) => {
     const w = await briefed(t, sdk, interval(FIXTURE.interval.first))
     const fiber = w.fiber()
     await w.tick(100 * S)
-    await w.configure(interval(FIXTURE.interval.second))
-    assert.equal(w.fiber(), fiber, 'the row fiber is the same')
-    assert.ok(w.active(), 'the row stayed active')
-    assert.deepEqual([...w.tools.keys()].sort(), Object.values(WATCHDOG.tool).sort(), 'the four tools are registered after the re-apply')
-    await assertPatrolAfter(w, FIXTURE.session, FIXTURE.interval.second * S, 'the new interval from the change')
-  })
-  caseTest(sdk, 'WD-LC-ST-01', 2, 'after the change, the patrol keeps the new interval: fired → re-armed at 900 s again', async (t) => {
-    const w = await briefed(t, sdk, interval(FIXTURE.interval.first))
-    await w.configure(interval(FIXTURE.interval.second))
-    await assertPatrolAfter(w, FIXTURE.session, FIXTURE.interval.second * S, 'first patrol')
-    await assertPatrolAfter(w, FIXTURE.session, FIXTURE.interval.second * S, 'second patrol')
-  })
-  caseTest(sdk, 'WD-LC-ST-01', 3, 'a shorter interval applies at once too (600 s → 120 s at +10 s: one patrol 120 s after the change)', async (t) => {
-    const w = await briefed(t, sdk, interval(FIXTURE.interval.first))
-    await w.tick(10 * S)
-    await w.configure(interval(FIXTURE.interval.short))
-    await assertPatrolAfter(w, FIXTURE.session, FIXTURE.interval.short * S, 'the short interval')
-  })
-  caseTest(sdk, 'WD-LC-ST-01', 4, 'the brief survives the re-apply: it is still the manager\'s (a second brief is refused, pause works)', async (t) => {
-    const w = await briefed(t, sdk, interval(FIXTURE.interval.first))
-    await w.configure(interval(FIXTURE.interval.second))
-    const again = await w.call(WATCHDOG.tool.brief, { sessionId: FIXTURE.session, purpose: FIXTURE.purpose })
-    assert.equal(again.ok, false, 'a second brief is refused: the first one stands: ' + show(again))
-    const paused = await w.call(WATCHDOG.tool.pause, { sessionId: FIXTURE.session })
-    assert.equal(paused.ok, true, show(paused))
-  })
-  caseTest(sdk, 'WD-LC-EP-01', 1, 'readMaxMessages and readMaxBytes changed live: the next patrol reads with the new numbers', async (t) => {
-    const w = await briefed(t, sdk, interval(FIXTURE.interval.first))
-    await w.configure({ ...interval(FIXTURE.interval.first), readMaxMessages: FIXTURE.reads.messages, readMaxBytes: FIXTURE.reads.bytes })
-    const read = await assertPatrolAfter(w, FIXTURE.session, FIXTURE.interval.first * S, 'patrol after the read change')
+    await w.configure({ ...interval(FIXTURE.interval.second), readMaxMessages: FIXTURE.reads.messages, readMaxBytes: FIXTURE.reads.bytes })
+    assert.equal(w.fiber(), fiber)
+    assert.ok(w.active())
+    const read = await assertPatrolAfter(w, FIXTURE.session, FIXTURE.interval.second * S, 'longer interval replaces the old timer')
     assert.equal(read.maxMessages, FIXTURE.reads.messages)
     assert.equal(read.maxBytes, FIXTURE.reads.bytes)
+    await assertPatrolAfter(w, FIXTURE.session, FIXTURE.interval.second * S, 'recurring patrol uses the new interval')
+    const again = await w.call(WATCHDOG.tool.brief, { sessionId: FIXTURE.session, purpose: FIXTURE.purpose })
+    assert.equal(again.ok, false, 'the existing brief stands')
+    assert.equal((await w.call(WATCHDOG.tool.pause, { sessionId: FIXTURE.session })).ok, true)
   })
   caseTest(sdk, 'WD-LC-EP-01', 2, 'defaults: with a model set and numeric fields unset, patrols at 1740 s and reads 8 messages / 8192 bytes', async (t) => {
     const w = await briefed(t, sdk, enabled())
@@ -128,23 +102,19 @@ export function registerWatchdogLiveConfigCases(sdk) {
   })
 
   // ---- BVA on the live interval ----
-  for (const [part, seconds] of [[1, 60], [2, 86_400]]) {
-    caseTest(sdk, 'WD-LC-BVA-02', part, `a live change to ${seconds} s (the ${part === 1 ? 'minimum' : 'maximum'}) is applied: the patrol fires ${seconds} s after it`, async (t) => {
-      const w = await briefed(t, sdk, interval(FIXTURE.interval.first))
-      await w.configure(interval(seconds))
-      await assertPatrolAfter(w, FIXTURE.session, seconds * S, seconds + ' s')
-    })
-  }
-  for (const [part, seconds] of [[3, 59], [4, 86_401], [5, 600.5]]) {
-    caseTest(sdk, 'WD-LC-BVA-02', part, `a live change to ${seconds} s is refused: the patrol keeps the old 600 s, the row stays`, async (t) => {
-      const w = await briefed(t, sdk, interval(FIXTURE.interval.first))
-      const fiber = w.fiber()
-      await w.configure(interval(seconds))
-      assert.equal(w.fiber(), fiber)
-      assert.ok(w.active())
-      await assertPatrolAfter(w, FIXTURE.session, FIXTURE.interval.first * S, 'the old interval stands')
-    })
-  }
+  caseTest(sdk, 'WD-LC-BVA-02', 'live', 'valid minimum changes the live timer; a below-minimum edit leaves the row and its running timer intact', async (t) => {
+    const w = await briefed(t, sdk, interval(FIXTURE.interval.first))
+    const fiber = w.fiber()
+    const { min } = FIELDS[0]
+    await w.tick(10 * S)
+    await w.configure(interval(min))
+    await assertPatrolAfter(w, FIXTURE.session, min * S, 'shorter interval starts at change')
+    await w.tick(10 * S)
+    await w.configure(interval(min - 1))
+    assert.equal(w.fiber(), fiber)
+    assert.ok(w.active())
+    await assertPatrolAfter(w, FIXTURE.session, (min - 10) * S, 'refused edit does not reset the existing timer')
+  })
 
   // ---- DT: which briefs are re-armed ----
   caseTest(sdk, 'WD-LC-DT-01', 1, 'stored briefs at start: the unpaused one is re-armed with the new interval after a live change, the paused one is not armed', async (t) => {
@@ -173,21 +143,13 @@ export function registerWatchdogLiveConfigCases(sdk) {
   // ============================================================================================
   // Dedicated model & disabled-by-default gating
 
-  for (const [label, config] of [
-    ['empty config', {}],
-    ['empty model object', { model: {} }],
-    ['missing model id', { model: { provider: 'fbtest-cheap' } }],
-    ['missing provider', { model: { model: 'mini' } }],
-    ['whitespace model', { model: { provider: '  ', model: 'mini' } }],
-  ]) {
-    caseTest(sdk, 'WD-LC-MODEL-01', label, `${label}: Watchdog stays disabled (row active, no tools, no delegate, no patrol even with stored brief)`, async (t) => {
-      const w = await watchdogWorld(t, sdk, { config, briefs: [storedBrief(FIXTURE.session)] })
-      assert.ok(w.active(), 'the row stays active so its settings page remains open')
-      assert.deepEqual([...w.tools.keys()], [], 'no tools registered while disabled')
-      assert.equal(w.delegates.size, 0, 'no delegate registered while disabled')
-      await assertNoPatrol(w, FIXTURE.session, FIELDS[0].default * S * 2, 'no patrol while disabled')
-    })
-  }
+  caseTest(sdk, 'WD-LC-MODEL-01', 'incomplete', 'incomplete model leaves the row configurable but registers no tools, delegate or patrol', async (t) => {
+    const w = await watchdogWorld(t, sdk, { config: { model: { model: FIXTURE.model.first.model } }, briefs: [storedBrief(FIXTURE.session)] })
+    assert.ok(w.active())
+    assert.equal(w.tools.size, 0)
+    assert.equal(w.delegates.size, 0)
+    await assertNoPatrol(w, FIXTURE.session, FIELDS[0].default * S * 2, 'no patrol while disabled')
+  })
 
   caseTest(sdk, 'WD-LC-MODEL-02', 'toggle', 'live enable/disable via model: unset → set enables (tools, delegate, stored brief armed); set → unset disables cleanly on same fiber', async (t) => {
     const w = await watchdogWorld(t, sdk, { config: { minCheckIntervalSeconds: FIXTURE.interval.short }, briefs: [storedBrief(FIXTURE.session)] })
