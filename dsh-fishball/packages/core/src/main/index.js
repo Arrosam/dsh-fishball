@@ -41,6 +41,7 @@ import { LOG as EVENTS_LOG } from '../events/constants.js'
 import { createEvents, openLedger } from '../events/index.js'
 import { acceptId, openRecords } from '../identity/index.js'
 import { createWebCallback } from '../link/web-callback.js'
+import { hasManagerMailGuard } from '../manager/mail-guard.js'
 import { registerMessageTools } from '../manager/message-user.js'
 import { createReminders } from '../manager/reminders.js'
 import { createManagerService } from '../manager/service.js'
@@ -101,9 +102,9 @@ export async function apply(ctx, config) {
   const clientId = idInForce(() => setting('id'), generated.id, logger)
 
   // 2. The manager service and its one session (before the façades: their image gate reads the model).
-  const service = createManagerService(ctx)
+  const service = createManagerService(ctx, { hasMailGuard: hasManagerMailGuard })
   const session = createManagerSession(ctx, {
-    setup: service.setup, published: service.published, model: () => setting('model'), ptc: () => setting('ptc'),
+    setup: service.setup, published: service.published, prepareMailWake: service.prepareMailWake, model: () => setting('model'), ptc: () => setting('ptc'),
   })
   service.bind(session)
   await service.start()

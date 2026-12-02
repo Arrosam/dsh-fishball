@@ -36,7 +36,7 @@ export const C = Object.freeze({
     mention: /fishball-board|(?<![a-z])board(?![a-z])/i,
   }),
   members: ['manager', 'events', 'ui', 'bridge', 'attention'],
-  managerMembers: ['sessionId', 'ensureSession', 'registerSetup', 'notify', 'userTexts'],
+  managerMembers: ['sessionId', 'ensureSession', 'registerSetup', 'registerMailWakePolicy', 'refreshMailWakePolicy', 'mailWakeStatus', 'resumeMailWakeAfterOwnerStop', 'notify', 'userTexts'],
   modelSeam: { settingsNamespace: 'fishball-core', path: ['model'] },
   routes: { callback: '/api/fishball/connect/callback' },
   status: { ok: 200, missing: 404 },

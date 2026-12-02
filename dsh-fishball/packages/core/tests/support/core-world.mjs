@@ -48,8 +48,8 @@ export const coreEnv = ({ homePatch, profileConfig, handoff, env = {} } = {}) =>
 })
 
 /** One DSH process with core on `home` (a newHome when omitted). */
-export function bootCore(home, { packages = [], overlay = [], homePatch, profileConfig, handoff, env } = {}) {
-  return bootWorld(home ?? newHome(CORE_WORLD.core), { packages: corePackages(packages), overlay, extension: CORE_EXTENSION, env: coreEnv({ homePatch, profileConfig, handoff, env }) })
+export function bootCore(home, { packages = [], overlay = [], homePatch, profileConfig, handoff, env, extension = CORE_EXTENSION } = {}) {
+  return bootWorld(home ?? newHome(CORE_WORLD.core), { packages: corePackages(packages), overlay, extension, env: coreEnv({ homePatch, profileConfig, handoff, env }) })
 }
 
 /** One request over the listener's socket with an explicit Host. */

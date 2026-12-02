@@ -117,9 +117,11 @@ export async function openShadowStore(directory, binding) {
   catch (cause) { release.resolve(); await lease; throw cause }
   let closed = false, uncertain = false
   const privacy = new AbortController()
+  const settingsListeners = new Set()
   let tail = Promise.resolve()
   return Object.freeze({
     signal: privacy.signal,
+    onSettingsChange(fn) { settingsListeners.add(fn); return () => settingsListeners.delete(fn) },
     read() {
       if (uncertain) throw error('store-reconcile-required')
       return structuredClone(state)
@@ -146,7 +148,13 @@ export async function openShadowStore(directory, binding) {
             privacy.abort()
             throw error('store-reconcile-required')
           }
+          const settingsChanged = state.ownerSettings?.revision !== draft.ownerSettings?.revision
           state = draft
+          // A revoked snapshot and its invalidation publish in the same synchronous
+          // section; an awaiting DSH turn cannot admit against the old policy.
+          if (settingsChanged) for (const listener of settingsListeners) {
+            try { listener() } catch { /* A notification cannot uncommit a durable Save. */ }
+          }
         } finally { await unlink(temp).catch(() => {}) }
         return result
       })

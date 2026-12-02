@@ -23,6 +23,7 @@ import { setSandboxMode } from '@deepseek-ai/dsh-sandbox-policy'
 import { QUESTION_CARD } from '../asks/constants.js'
 import { applyPersona } from './persona.js'
 import { installManagerPtc, MANAGER_PTC } from './ptc.js'
+import { installManagerMailGuard } from './mail-guard.js'
 import { emitIsolated, subscribe } from '../link/listeners.js'
 
 const MANAGER_SESSION = Object.freeze({
@@ -168,6 +169,7 @@ function composePresentation(agentCtx, live, ptc) {
       if (tools?.get?.(nativeAsk, live) !== undefined) tools.restrict({ deny: [nativeAsk] })
       const programmatic = await installManagerPtc(agentCtx, ptc())
       applyPersona(agentCtx.systemPrompt, programmatic)
+      installManagerMailGuard(agentCtx, live)
     })()
     agentPresentations.set(live, presentation)
   }
@@ -197,7 +199,7 @@ function composePresentation(agentCtx, live, ptc) {
  */
 export function createManagerSession(ctx, options) {
   if (!ctx || typeof ctx.get !== 'function') throw usage(MANAGER_SESSION.message.context)
-  const { setup, published, model, ptc = () => MANAGER_PTC.default } = options ?? {}
+  const { setup, published, prepareMailWake, model, ptc = () => MANAGER_PTC.default } = options ?? {}
   if (typeof setup !== 'function' || typeof published !== 'function' || typeof model !== 'function') {
     throw usage(MANAGER_SESSION.message.options)
   }
@@ -709,7 +711,9 @@ export function createManagerSession(ctx, options) {
     // before DSH releases queued work, but leave contribution setup and recovery to activation:
     // setting up the manager service here would put it in an unpublished state with no owner to finish it.
     stopWatchingAgents = ctx.on?.(MANAGER_SESSION.agentCreated, async ({ agent: live }) => {
-      if (!closed && live.id === sessionId) await composePresentation(live.ctx, live, ptc)
+      if (closed || live.id !== sessionId) return
+      await prepareMailWake?.(live)
+      await composePresentation(live.ctx, live, ptc)
     })
     started = true
   }
@@ -727,6 +731,7 @@ export function createManagerSession(ctx, options) {
     activate,
     activateAttached,
     sessionId: managerId,
+    recordedId: () => sessionId,
     ownsSession: (id) => !closed && id !== undefined && id === sessionId,
     /** Calls `fn(sessionId)` after each change of sessionId(). Returns its disposer. A throwing listener affects no other. */
     onChange: (fn) => subscribe(listeners, fn),

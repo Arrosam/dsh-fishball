@@ -5,9 +5,11 @@
  * authentication and routing.
  */
 import path from 'node:path'
+import { createHash } from 'node:crypto'
 import { open, readFile, rename, writeFile } from 'node:fs/promises'
 import { createUserMessage } from '@deepseek-ai/dsh-llm'
 import { appendPluginRecord } from '@deepseek-ai/dsh-session'
+import { createMailWake, MAIL_WAKE, trustedOwnerMessage } from './mail-wake.js'
 
 const MANAGER_SERVICE = Object.freeze({
   /** Accepted notification keys kept for dedupe before the oldest are compacted away. */
@@ -71,10 +73,11 @@ function observeAcceptance(index, event) {
  *   setup and published are the manager session's options of the same names; bind takes that
  *   session (src/manager/session.js) before anything activates it.
  */
-export function createManagerService(ctx) {
+export function createManagerService(ctx, { hasMailGuard = () => false, isOwnerMessage = trustedOwnerMessage } = {}) {
   const { state: STATE, receipt: RECEIPT, code: CODE, member: MEMBER } = MANAGER_SERVICE
   const filename = path.join(ctx.get(MANAGER_SERVICE.services.profileContext).home, MANAGER_SERVICE.file)
   const logger = ctx.logger?.(MANAGER_SERVICE.logger)
+  const isMail = (entry) => entry?.pluginId === MAIL_WAKE.pluginId
   const registrations = new Set()
   const warned = new Set()
   const notices = new Map()
@@ -99,6 +102,7 @@ export function createManagerService(ctx) {
     notices.set(entry.dedupeKey, entry)
     evictable.delete(entry.dedupeKey)
     held.delete(entry.dedupeKey)
+    if (isMail(entry)) return
     if (entry.holding) held.add(entry.dedupeKey)
     if (entry.state === STATE.accepted && !entry.holding) evictable.add(entry.dedupeKey)
   }
@@ -119,6 +123,12 @@ export function createManagerService(ctx) {
   let dirty = false
   let linked = false
   let closed = false
+  let ready = false
+  let stopRecord
+  const mail = createMailWake({ ctx, flush, hasMailGuard, isOwnerMessage, closed: () => closed,
+    mayRun: () => ready, warn: (code) => logger?.warn('%s', code),
+    persistStop: (record) => exclusive(() => append(record)),
+  })
 
   function exclusive(fn) {
     const result = serial.then(fn)
@@ -137,14 +147,14 @@ export function createManagerService(ctx) {
   }
   async function compact() {
     const temp = filename + MANAGER_SERVICE.tempSuffix
-    await writeFile(temp, [...notices.values()].map((entry) => JSON.stringify(entry) + '\n').join(''), { mode: MANAGER_SERVICE.fileMode })
+    await writeFile(temp, [stopRecord, ...notices.values()].filter(Boolean).map((entry) => JSON.stringify(entry) + '\n').join(''), { mode: MANAGER_SERVICE.fileMode })
     await syncFile(temp)
     await rename(temp, filename)
     await syncFile(path.dirname(filename))
     linked = true
     dirty = false
   }
-  async function save(entry) {
+  async function append(entry) {
     // A failed write never becomes success in memory. Reconcile the whole snapshot
     // before another append if an earlier write/rename had an uncertain outcome.
     if (dirty) await compact()
@@ -160,8 +170,12 @@ export function createManagerService(ctx) {
       await syncFile(path.dirname(filename))
       linked = true
     }
-    remember(entry)
+    if (entry.kind === MAIL_WAKE.journalKind) stopRecord = entry
+    else remember(entry)
     dirty = false
+  }
+  async function save(entry) {
+    await append(entry)
     if (evictable.size > MANAGER_SERVICE.notifyKeys) {
       while (evictable.size > MANAGER_SERVICE.notifyKeys) {
         const key = evictable.values().next().value
@@ -182,12 +196,18 @@ export function createManagerService(ctx) {
     for (const line of lines) {
       if (!line) continue
       const entry = JSON.parse(line)
+      if (entry.kind === MAIL_WAKE.journalKind) {
+        if (typeof entry.locked !== 'boolean' || typeof entry.sessionId !== 'string' || !Number.isSafeInteger(entry.seq)) throw new ExtensionError(CODE.queueUnavailable, MEMBER.notify)
+        stopRecord = entry
+        continue
+      }
       const retired = MANAGER_SERVICE.retiredStatusNotices
       // Skip retired notices without rewriting the queue during a live reload. Messages already
       // delivered remain in session history; normal compaction can drop the skipped rows later.
       if (entry.pluginId === retired.pluginId && retired.key.test(entry.dedupeKey)) continue
       remember(entry)
     }
+    mail.hydrateStop(stopRecord)
     if (dirty) await compact()
   }
   function warn(pluginId) {
@@ -283,9 +303,64 @@ export function createManagerService(ctx) {
     await save({ ...entry, state: STATE.accepted, holding: !entry.wake })
     return { status: entry.wake ? RECEIPT.queued : RECEIPT.held }
   }
+  const mailKey = (key) => typeof key === 'string' && key.startsWith(MAIL_WAKE.prefix) && key.slice(MAIL_WAKE.prefix.length).trim() !== ''
+  const invalidMail = () => new ExtensionError(MAIL_WAKE.invalid, MEMBER.notify)
+  const textHash = (text) => createHash(MAIL_WAKE.hash).update(text).digest(MAIL_WAKE.hashEncoding)
+  const terminalMail = (delivery) => delivery === MAIL_WAKE.delivery.admitted || delivery === MAIL_WAKE.delivery.dismissed
+  async function reconcileMail(entry) {
+    if (entry.delivery) return entry.delivery
+    const delivery = await mail.outcome(entry)
+    if (terminalMail(delivery)) {
+      // Preserve stable identity beyond the ordinary dedupe window, without retaining headers twice.
+      const { dedupeKey, message, pluginId, text } = entry
+      await save({ dedupeKey, pluginId, message: { id: message.id }, textHash: textHash(text), state: STATE.accepted, delivery })
+    }
+    return delivery
+  }
+  async function mailWakeStatus(key) {
+    if (!mailKey(key)) throw invalidMail()
+    return exclusive(async () => {
+      const entry = notices.get(key)
+      if (isMail(entry)) return reconcileMail(entry)
+    })
+  }
+  async function notifyMail(input) {
+    const { dedupeKey, text, wake, record } = input
+    if (!mailKey(dedupeKey) || wake !== true || typeof text !== 'string' || !text.trim() || record !== undefined) throw invalidMail()
+    const { pending } = MAIL_WAKE.delivery
+    const check = async () => {
+      const entry = notices.get(dedupeKey)
+      if (entry && (!isMail(entry) || (entry.textHash ? entry.textHash !== textHash(text) : entry.text !== text))) throw invalidMail()
+      const delivery = entry ? await reconcileMail(entry) : pending
+      if (delivery !== pending) return { status: terminalMail(delivery) ? RECEIPT.duplicate : RECEIPT.held, delivery }
+      if (!mail.allows(dedupeKey, MAIL_WAKE.phase.handoff)) return { status: RECEIPT.held, delivery }
+    }
+    const held = await exclusive(check)
+    if (held) return held
+    // Activation can join setup/recovery, so do not hold the journal writer across it.
+    const live = await session.activate()
+    await mail.prepare(live)
+    return exclusive(async () => {
+      if (dirty) await compact()
+      const held = await check()
+      if (held) return held
+      requireQueue(live)
+      let entry = notices.get(dedupeKey)
+      if (!entry) {
+        entry = { pluginId: MAIL_WAKE.pluginId, dedupeKey, text, wake, sessionId: live.id, sessionCreatedAt: live.session.header?.createdAt ?? null, message: noticeMessage(input), state: STATE.pending }
+        await save(entry)
+      }
+      return { status: await mail.handoff(live, entry) ? RECEIPT.queued : RECEIPT.held, delivery: pending }
+    })
+  }
+  function noticeMessage(input) {
+    return createUserMessage({ content: [{ type: MANAGER_SERVICE.textBlock, text: input.text }], source: { ...MANAGER_SERVICE.noticeSource, pluginId: input.pluginId } })
+  }
   async function notify(input) {
     requirePublished()
     input = JSON.parse(JSON.stringify(input))
+    if (isMail(input)) return notifyMail(input)
+    if (typeof input.dedupeKey === 'string' && input.dedupeKey.startsWith(MAIL_WAKE.prefix)) throw invalidMail()
     const live = await session.activate()
     return exclusive(async () => {
       requireQueue(live)
@@ -293,7 +368,7 @@ export function createManagerService(ctx) {
       if (dirty) await compact()
       if (entry?.state === STATE.accepted) return { status: RECEIPT.duplicate }
       if (!entry) {
-        const message = createUserMessage({ content: [{ type: MANAGER_SERVICE.textBlock, text: input.text }], source: { ...MANAGER_SERVICE.noticeSource, pluginId: input.pluginId } })
+        const message = noticeMessage(input)
         // Snapshot caller-owned data before the first disk await.
         entry = JSON.parse(JSON.stringify({ ...input, message, state: STATE.pending }))
         await save(entry)
@@ -342,14 +417,14 @@ export function createManagerService(ctx) {
   async function recover(live) {
     return exclusive(async () => {
       for (const entry of [...notices.values()]) {
-        if (entry.state !== STATE.pending) continue
+        if (entry.state !== STATE.pending || isMail(entry)) continue
         try { await accept(live, entry) }
         catch (error) { logger?.warn('notification recovery remains pending (%s)', error?.code ?? error?.name) }
       }
       // Accepted means durable queue acceptance, not completed model work. Detect
       // the restart cut even when the accepted marker itself survived.
       for (const entry of notices.values()) {
-        if (entry.wake && entry.state === STATE.accepted && live.status !== MANAGER_SERVICE.running && live.inbox && pendingMessage(live, entry.message.id)) {
+        if (!isMail(entry) && entry.wake && entry.state === STATE.accepted && live.status !== MANAGER_SERVICE.running && live.inbox && pendingMessage(live, entry.message.id)) {
           logger?.warn('notification recovery requires host wake-existing support (%s)', CODE.wakeUnsupported)
         }
       }
@@ -393,6 +468,7 @@ export function createManagerService(ctx) {
     for (const release of releases) release(new ExtensionError(CODE.closed, MEMBER.ensure))
     releases.clear()
     offTurn()
+    mail.close()
     for (const registration of registrations) {
       registration.disposed = true
       for (const fiber of registration.fibers) fiber.dispose()
@@ -400,17 +476,21 @@ export function createManagerService(ctx) {
     registrations.clear()
     current = undefined
   }
-  const manager = Object.freeze({ sessionId: () => session?.sessionId(), ensureSession, registerSetup, notify, userTexts })
+  const manager = Object.freeze({ sessionId: () => session?.sessionId(), ensureSession, registerSetup, notify, userTexts,
+    registerMailWakePolicy: mail.register, refreshMailWakePolicy: mail.refresh, mailWakeStatus, resumeMailWakeAfterOwnerStop: mail.resumeAfterStop,
+  })
   return {
-    manager, start, setup, close,
+    manager, start, setup, close, prepareMailWake: mail.prepare,
     async published(live) {
+      await mail.prepare(live)
       if (current?.live === live) current.published = true
       await recover(live)
     },
     /** Wire to this generation's appReady.onReady only; inert once closed (or repeated). */
-    markReady() { if (!closed) readiness.resolve() },
+    markReady() { if (!closed) { ready = true; readiness.resolve() } },
     async resumePending() {
-      if ([...notices.values()].some((entry) => entry.state === STATE.pending || entry.wake)) await session.activate()
+      if ([...notices.values()].some((entry) => !isMail(entry) && (entry.state === STATE.pending || entry.wake))) await session.activate()
+      else if (session.recordedId?.() && [...notices.values()].some((entry) => isMail(entry) && !entry.delivery)) await session.activate()
     },
     bind(port) { session = port },
   }

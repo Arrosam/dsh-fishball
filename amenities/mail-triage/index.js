@@ -58,6 +58,8 @@ export function applyWith(ctx, value, overrides) {
     let unregister
     let unmountSettings
     let unmountPolicy
+    let offSettings
+    let offStoreAbort
     let timeout
     const closePorts = () => closing ??= (async () => {
       try { await (shadow ? shadow.close() : mail?.close()) }
@@ -113,7 +115,14 @@ export function applyWith(ctx, value, overrides) {
         unmountSettings = mountSettings(ctx, { config, store, effectiveMode: () => shadow.status().mode,
           resumeWake: wake && typeof manager.resumeMailWakeAfterOwnerStop === 'function'
             ? async () => { await manager.resumeMailWakeAfterOwnerStop(); if (!stopped) void tick() } : undefined,
-          onChange() { if (!stopped) { shadow.settingsChanged(); ports.clearTimeout(timeout); void tick() } } })
+          onChange() { if (!stopped) { if (!offSettings) refreshPolicy(); ports.clearTimeout(timeout); void tick() } } })
+        function refreshPolicy() {
+          manager.refreshMailWakePolicy?.()
+          if (!store.signal?.aborted) shadow.settingsChanged()
+        }
+        offSettings = store.onSettingsChange?.(refreshPolicy)
+        store.signal?.addEventListener('abort', refreshPolicy, { once: true })
+        offStoreAbort = () => store.signal?.removeEventListener('abort', refreshPolicy)
         const activeManager = { sessionId: () => stopped ? undefined : manager.sessionId() }
         unregister = manager.registerSetup(name, (agentCtx, live) => {
           if (!stopped) mountRules(agentCtx, live, activeManager, shadow)
@@ -134,6 +143,8 @@ export function applyWith(ctx, value, overrides) {
       ports.clearTimeout(timeout)
       unregister?.()
       unmountSettings?.()
+      offSettings?.()
+      offStoreAbort?.()
       unmountPolicy?.()
       // If a tick is running, close it now; if we were opening the store, wait to
       // release the acquired lease. A new compatible instance waits on this promise.
