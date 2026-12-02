@@ -188,6 +188,8 @@ function createView(root, send) {
   const cards = new Map()
   let editor
   let busy = false
+  let current = false
+  let rebaseDraft = false
   let summaryKey
 
   function notify(text, error = false) {
@@ -203,6 +205,7 @@ function createView(root, send) {
     if (!editor) return
     const { form, task, key } = editor
     editor = undefined
+    rebaseDraft = false
     form.remove()
     const card = cards.get(task.id)
     card?.buttons.get(key)?.setAttribute('aria-expanded', 'false')
@@ -235,7 +238,7 @@ function createView(root, send) {
     notify('')
   }
   async function act(task, method, fields) {
-    if (busy) return
+    if (busy || !current) return
     busy = true
     board.setAttribute('aria-busy', 'true')
     notify(COPY.saving)
@@ -246,10 +249,13 @@ function createView(root, send) {
         notify(result.sessions?.some(({ outcome: value }) => value === 'failed') ? COPY.partialClose : COPY.saved)
       } else if (result) {
         // Keep the typed draft on conflict, but retry only against a fresh version of that same action.
-        if (refreshed && editor && result.status === FRAME.conflict) editor.task = cards.get(editor.task.id).task
+        if (result.status === FRAME.conflict && editor) {
+          if (refreshed) editor.task = cards.get(editor.task.id).task
+          else rebaseDraft = true
+        }
         notify(copyFor(COPY.refuses, result.code) ?? (result.status === FRAME.conflict ? COPY.stale : COPY.unconfirmed), true)
       }
-      if (result && !refreshed) connection.textContent = COPY.refreshAfterWrite
+      if (result && !refreshed) status(COPY.refreshAfterWrite)
     } finally {
       busy = false
       board.removeAttribute('aria-busy')
@@ -384,6 +390,10 @@ function createView(root, send) {
         slot.append(editor.form)
         card.buttons.get(editor.key).setAttribute('aria-expanded', 'true')
       }
+      if (editor && rebaseDraft) {
+        editor.task = card.task
+        rebaseDraft = false
+      }
     }
     const visibleSegments = []
     for (const [status, rows] of buckets) {
@@ -409,18 +419,23 @@ function createView(root, send) {
     }
     empty.hidden = cards.size > 0
     board.hidden = false
-    connection.textContent = ''
+    status('')
     if (previous && document.activeElement !== active) {
       const next = cards.get(previous.task.id)
       if (active.isConnected) active.focus({ preventScroll: true })
       else if (next) focusCard(next, focusKey)
       else sections.get(previous.status).details.firstChild.focus({ preventScroll: true })
-    } else if (active?.parentNode === null && !active.isConnected) heading.focus({ preventScroll: true })
+    } else if (active && !active.isConnected) heading.focus({ preventScroll: true })
   }
 
+  function status(text) {
+    current = !text
+    connection.textContent = text
+    board.classList.toggle('outdated', !current)
+  }
   return {
     show,
-    status: (text) => { connection.textContent = text },
+    status,
     clear(text) {
       closeEditor(false)
       cards.clear()
@@ -428,7 +443,7 @@ function createView(root, send) {
       board.replaceChildren()
       board.hidden = true
       notify('')
-      connection.textContent = text
+      status(text)
     },
   }
 }
@@ -464,7 +479,12 @@ function start(root, parentOrigin, nonce) {
     if (type) postParent(type)
   }
   window.addEventListener('pagehide', () => stop(''), { once: true })
-  window.addEventListener('pageshow', (event) => { if (event.persisted) stop(COPY.expired) || postParent(FRAME.expired) })
+  // A restored document must not resume the grant that was dropped on pagehide.
+  window.addEventListener('pageshow', (event) => {
+    if (!event.persisted) return
+    view.status(COPY.expired)
+    postParent(FRAME.expired)
+  })
 
   async function post(route, body, bearer) {
     const headers = { ...FRAME.marker }
@@ -515,7 +535,8 @@ function start(root, parentOrigin, nonce) {
       if (!token) return {}
       try { result = await access(method, body) }
       catch { result = { ok: false } } // Never replay a write whose result is unknown.
-      return token ? { result, refreshed: await refresh() } : {}
+      const refreshed = await refresh()
+      return token ? { result, refreshed } : {}
     } finally {
       writing = false
       schedule()
