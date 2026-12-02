@@ -1,6 +1,6 @@
 import path from 'node:path'
 import { followInstance, reportCoreMissing } from 'fishball-shared/instance-follower'
-import { TIME, normalizeConfig } from './src/config-values.js'
+import { MODE, TIME, normalizeConfig } from './src/config-values.js'
 import { createImap } from './src/imap.js'
 import { createModel } from './src/model.js'
 import { mountRules } from './src/rules.js'
@@ -34,7 +34,8 @@ export function apply(ctx, value) {
 export function applyWith(ctx, value, overrides) {
   const config = normalizeConfig(value)
   const { host, port, user, mailbox, credentialRef, pollIntervalSeconds } = config
-  if (!user || !credentialRef) return
+  const bound = Boolean(user && credentialRef)
+  const identity = bound ? { host, port, user, mailbox } : 'unbound-settings'
 
   const logger = ctx.logger(name)
   const ports = { ...PORTS, ...overrides }
@@ -98,13 +99,16 @@ export function applyWith(ctx, value, overrides) {
         const child = ctx.get(HOST.child)
         if (!child?.hostId || !child?.instanceId) return
         const home = ctx.get(HOST.profile)?.home
-        if (typeof home !== 'string' || !path.isAbsolute(home) || typeof ctx.get(HOST.credentials)?.resolve !== 'function' ||
-            typeof manager?.registerSetup !== 'function' || typeof manager?.sessionId !== 'function') {
+        if (typeof home !== 'string' || !path.isAbsolute(home) || (bound &&
+            (typeof ctx.get(HOST.credentials)?.resolve !== 'function' || typeof manager?.registerSetup !== 'function' ||
+            typeof manager?.sessionId !== 'function'))) {
           logger.warn(LOG.startFailed)
           return
         }
-        store = await ports.openShadowStore(path.join(home, name), { host, port, user, mailbox })
+        store = await ports.openShadowStore(path.join(home, name), identity)
         if (stopped || disposed) return
+        // Do not carry a pre-binding route grant to a newly configured mailbox.
+        if (!bound) { unmountSettings = mountSettings(ctx, { config, store, now, allowLive: false }); return }
         mail = ports.createImap({ config, resolvePassword: async () => (await ctx.get(HOST.credentials)?.resolve(credentialRef))?.value })
         const model = ports.createModel({ ctx, config, ownerSelection: () => stopped ? null : store.read().ownerSettings })
         const wake = typeof manager.notify === 'function' && typeof manager.registerMailWakePolicy === 'function'
@@ -112,7 +116,7 @@ export function applyWith(ctx, value, overrides) {
             status: manager.mailWakeStatus } : undefined
         shadow = ports.createShadow({ config, store, mail, model, now, wake })
         if (wake) unmountPolicy = manager.registerMailWakePolicy(request => !stopped && shadow.allowWake(request))
-        unmountSettings = mountSettings(ctx, { config, store, effectiveMode: () => shadow.status().mode,
+        unmountSettings = mountSettings(ctx, { config, store, now, allowLive: Boolean(wake) && config.mode !== MODE.off, effectiveMode: () => shadow.status().mode,
           resumeWake: wake && typeof manager.resumeMailWakeAfterOwnerStop === 'function'
             ? async () => { await manager.resumeMailWakeAfterOwnerStop(); if (!stopped) void tick() } : undefined,
           onChange() { if (!stopped) { if (!offSettings) refreshPolicy(); ports.clearTimeout(timeout); void tick() } } })

@@ -51,7 +51,9 @@ function digestOccurrence(config, at, forward, floor = null) {
   }
   return null
 }
-export const nextDigestAt = (state, config, at) => digestOccurrence(config, at, true, state.lastDigest?.date)?.at ?? null
+export const lastDigestAt = (config, at) => digestOccurrence(config, at, false)?.at ?? null
+export const nextDigestAt = (state, config, at) => config.digestEnabled === false ? null :
+  digestOccurrence(config, at, true, state.lastDigest?.date)?.at ?? null
 export function syncDigestSchedule(state, config, at) {
   if (state.digestSchedule?.zone !== config.timeZone || state.digestSchedule?.time !== config.digestTime) {
     state.digestSchedule = { zone: config.timeZone, time: config.digestTime, since: at }
@@ -94,7 +96,9 @@ export function plan(state, config, at) {
   const live = config.mode === MODE.live
   if (live) state.livePlan ??= emptyClock()
   const clock = planClock(state, live)
-  syncDigestSchedule(clock, config, at)
+  // Clear the schedule while disabled so re-enabling does not catch up the disabled window.
+  if (config.digestEnabled === false) clock.digestSchedule = null
+  else syncDigestSchedule(clock, config, at)
   const importantAt = importantDueAt(state, live, clock)
   if (importantAt !== null && importantAt <= at) {
     const eligible = entriesOf(state, STATE.eligible, live), held = entriesOf(state, STATE.held, live)
@@ -103,7 +107,7 @@ export function plan(state, config, at) {
     const primary = eligible.splice(0, LIMITS.batch - first.length)
     if (record(state, KIND.important, [...first, ...primary, ...held].slice(0, LIMITS.batch), at, null, live)) clock.lastImportantAt = at
   }
-  const due = digestOccurrence(config, at, false, clock.lastDigest?.date)
+  const due = clock.digestSchedule ? digestOccurrence(config, at, false, clock.lastDigest?.date) : null
   const digestOutstanding = live && state.batches.some(batch => batch.kind === KIND.digest && unsettled(batch) && batch.delivery !== DELIVERY.unresolved)
   if (!digestOutstanding && due !== null && due.at >= clock.digestSchedule.since) {
     const held = entriesOf(state, STATE.held, live).slice(0, LIMITS.batch)

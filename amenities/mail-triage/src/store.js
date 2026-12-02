@@ -4,6 +4,7 @@ import { createHash, randomUUID } from 'node:crypto'
 import path from 'node:path'
 import { withFileLock } from '@deepseek-ai/dsh-atomic-write'
 import { LIMITS, MODE, normalizeConfig } from './config-values.js'
+import { EXTRA_FIELDS, validSettingsFields } from './settings-fields.js'
 
 const VERSION = 1
 export const DELIVERY = Object.freeze({ sealed: 'sealed', accepted: 'accepted', admitted: 'admitted', dismissed: 'dismissed', unresolved: 'unresolved' })
@@ -51,8 +52,10 @@ function validOwnerSettings(saved) {
       !Object.values(MODE).includes(saved.mode) || (saved.route !== null && !record(saved.route)) ||
       (saved.route === null && saved.excerptConsent)) return false
   try {
-    const config = normalizeConfig({ ...saved, timeZone: saved.timeZone ?? undefined, route: saved.route ?? undefined })
-    return saved.pollIntervalSeconds === config.pollIntervalSeconds && saved.digestTime === config.digestTime
+    const config = normalizeConfig({ ...saved, mode: saved.timeZone === null && saved.mode === MODE.shadow ? MODE.off : saved.mode,
+      timeZone: saved.timeZone ?? undefined, route: saved.route ?? undefined })
+    return saved.pollIntervalSeconds === config.pollIntervalSeconds && saved.digestTime === config.digestTime &&
+      (!EXTRA_FIELDS.some(key => Object.hasOwn(saved, key)) || validSettingsFields(saved))
   } catch { return false }
 }
 function validState(value) {

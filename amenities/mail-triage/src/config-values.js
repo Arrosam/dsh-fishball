@@ -4,7 +4,7 @@ export const TIME = Object.freeze({ secondMs: 1_000, minuteMs: 60_000, dayMs: 86
 export const LIMITS = Object.freeze({ scope: 200, epochResetUids: 500, workPerTick: 10, dailyCalls: 1_000, batch: 10, rows: 10_000, evidence: 200, senderBytes: 254, subjectChars: 160, bodyBytes: 4_096, verdictBytes: 1_024, ruleBytes: 1_024, payloadBytes: 8_192, storeBytes: 16 * 1_048_576, uid: 0xffff_ffff })
 export const SETTINGS = Object.freeze({ mode: 'shadow', host: 'imap.gmail.com', port: 993, mailbox: 'INBOX', pollIntervalSeconds: 30, minPollSeconds: 15, maxPollSeconds: 600, digestTime: '09:00' })
 export const MODE = Object.freeze({ off: 'off', shadow: 'shadow', live: 'live' })
-const validTime = /^(?:[01][0-9]|2[0-3]):[0-5][0-9]$/
+export const validTime = /^(?:[01][0-9]|2[0-3]):[0-5][0-9]$/
 const zoneName = /^(?:UTC|[A-Za-z_]+(?:\/[A-Za-z0-9_+\-]+)+)$/
 const routePart = (value) => typeof value === 'string' && value.length > 0 && value.length <= LIMITS.senderBytes && value.trim() === value && !/[\p{Cc}\p{Cf}]/u.test(value)
 const bad = (field) => { throw Object.assign(new TypeError('Invalid mail triage configuration: ' + field), { code: 'invalid-config', field }) }

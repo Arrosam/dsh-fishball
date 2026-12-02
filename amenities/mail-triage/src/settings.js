@@ -1,6 +1,8 @@
 import { Buffer } from 'node:buffer'
 import { LIMITS, MODE, SETTINGS, TIME, normalizeConfig } from './config-values.js'
 import { prepareModelRoute } from './model.js'
+import { EXTRA_FIELDS, recordWith, settingsFields, validSettingsFields } from './settings-fields.js'
+import { settingsStatus } from './settings-status.js'
 
 export const SETTINGS_ROUTE = '/api/fishball/mail-triage/settings'
 export const RESUME_ROUTE = '/api/fishball/mail-triage/resume'
@@ -23,8 +25,8 @@ const CATALOG = Object.freeze({
 const INITIAL_REVISION = 0
 const ROUTE_KEYS = Object.freeze(['provider', 'model'])
 const SAVE_KEYS = Object.freeze(['revision', 'mode', 'route', 'excerptConsent', 'wakeConsent', 'pollIntervalSeconds', 'digestTime', 'timeZone'])
-const recordWith = (value, keys) => value !== null && typeof value === 'object' && !Array.isArray(value) &&
-  Object.keys(value).length === keys.length && keys.every(key => Object.hasOwn(value, key))
+const FORM_KEYS = [...SAVE_KEYS, ...EXTRA_FIELDS]
+const hasBinding = config => Boolean(config?.user && config?.credentialRef)
 const routePart = value => typeof value === 'string' && value.length > 0 && value.length <= LIMITS.senderBytes &&
   value === value.trim() && !/[\p{Cc}\p{Cf}]/u.test(value)
 const sameRoute = (a, b) => a?.provider === b?.provider && a?.model === b?.model
@@ -33,12 +35,14 @@ const refusal = (status, code) => json(status, { ok: false, code })
 
 /** One authoritative saved snapshot. Config may supply defaults but never a route or consent. */
 export function readOwnerSettings(config, state) {
-  return state?.ownerSettings ?? {
+  const saved = state?.ownerSettings
+  const base = saved ?? {
     revision: INITIAL_REVISION, mode: config?.mode === MODE.off ? MODE.off : MODE.shadow,
     route: null, excerptConsent: false, wakeConsent: false,
     pollIntervalSeconds: config?.pollIntervalSeconds ?? SETTINGS.pollIntervalSeconds,
     digestTime: config?.digestTime ?? SETTINGS.digestTime, timeZone: config?.timeZone ?? null,
   }
+  return { ...Object.fromEntries(SAVE_KEYS.map(key => [key, base[key]])), ...settingsFields(saved, config) }
 }
 
 function sameOrigin(connection, request) {
@@ -71,17 +75,22 @@ async function readJson(request) {
   finally { reader.releaseLock() }
 }
 
-async function parseSave(request) {
+async function parseSave(request, config, current) {
   const save = await readJson(request)
-  if (!recordWith(save, SAVE_KEYS)) return
+  const hasFields = recordWith(save, FORM_KEYS)
+  if (!hasFields && !recordWith(save, SAVE_KEYS)) return
   try {
     const { revision, mode, route, excerptConsent, wakeConsent, pollIntervalSeconds, digestTime, timeZone } = save
     if (!Number.isSafeInteger(revision) || revision < INITIAL_REVISION || revision === Number.MAX_SAFE_INTEGER ||
         typeof excerptConsent !== 'boolean' || typeof wakeConsent !== 'boolean' ||
         (route === null ? excerptConsent : !recordWith(route, ROUTE_KEYS) || !ROUTE_KEYS.every(key => routePart(route[key]))) ||
-        (timeZone === null ? mode !== MODE.off : typeof timeZone !== 'string' || !routePart(timeZone))) return
-    normalizeConfig({ mode, pollIntervalSeconds, digestTime, timeZone: timeZone ?? undefined })
-    return save
+        !Object.values(MODE).includes(mode) ||
+        (timeZone === null ? mode === MODE.live || hasBinding(config) && mode === MODE.shadow : !routePart(timeZone))) return
+    normalizeConfig({ mode: timeZone === null ? MODE.off : mode, pollIntervalSeconds, digestTime, timeZone: timeZone ?? undefined })
+    const result = { ...settingsFields(current, config), ...save }
+    if (!validSettingsFields(result)) return
+    result.alwaysWakeSenders = [...new Set(result.alwaysWakeSenders)]
+    return result
   } catch { /* Only expose an invalid-settings refusal, not submitted text or validation details. */ }
 }
 
@@ -154,7 +163,7 @@ async function routeIsAvailable(llm, route, signal, listing = listedModels(llm, 
 }
 
 /** Mount only on the hosted child. DSH's exact Fetch registry rejects non-owner peers before invoking this handler. */
-export function mountSettings(ctx, { config, store, onChange, effectiveMode, resumeWake } = {}) {
+export function mountSettings(ctx, { config, store, onChange, effectiveMode, resumeWake, allowLive = true, now = Date.now } = {}) {
   const connection = ctx.connection
   if (typeof connection?.fetch?.register !== 'function' || typeof connection.requestRejection !== 'function') return
   const lifetime = new AbortController()
@@ -162,7 +171,8 @@ export function mountSettings(ctx, { config, store, onChange, effectiveMode, res
   const snapshot = () => readOwnerSettings(config, store?.read())
 
   async function get(signal) {
-    const settings = snapshot()
+    const state = store?.read()
+    const settings = readOwnerSettings(config, state)
     const service = llm()
     const listings = new Map()
     const modelsFor = provider => {
@@ -173,21 +183,22 @@ export function mountSettings(ctx, { config, store, onChange, effectiveMode, res
       readCatalog(service, modelsFor, signal),
       settings.route ? routeIsAvailable(service, settings.route, signal, modelsFor(settings.route.provider)) : false,
     ])
-    const mode = effectiveMode?.(settings, routeAvailable) ?? (!store ? MODE.off :
-      (settings.mode === MODE.live && !(settings.excerptConsent && settings.wakeConsent && routeAvailable) ? MODE.shadow : settings.mode))
-    return json(FETCH.ok, { ok: true, settings, effectiveMode: mode, routeAvailable, catalog })
+    const mode = effectiveMode?.(settings) ?? (!store || !hasBinding(config) ? MODE.off : settings.mode)
+    return json(FETCH.ok, { ok: true, settings, effectiveMode: mode, routeAvailable, catalog, allowLive,
+      status: settingsStatus(config, settings, state, now()) })
   }
 
   async function post(request, signal) {
     if (!store) return refusal(FETCH.unavailable, CODE.unavailable)
-    const save = await parseSave(request)
-    if (!save) return refusal(FETCH.invalid, CODE.invalid)
     const current = snapshot()
+    const save = await parseSave(request, config, current)
+    if (!save) return refusal(FETCH.invalid, CODE.invalid)
     if (current.revision !== save.revision) return refusal(FETCH.conflict, CODE.conflict)
     const changedRoute = !sameRoute(save.route, current.route)
     const enablingLive = save.mode === MODE.live && current.mode !== MODE.live
     const restoringWake = save.mode === MODE.live && save.wakeConsent && !current.wakeConsent
     if (enablingLive && !save.wakeConsent) return refusal(FETCH.invalid, CODE.wake)
+    if (enablingLive && !allowLive) return refusal(FETCH.conflict, CODE.unavailable)
     if ((save.route && changedRoute || enablingLive || restoringWake) && !save.excerptConsent) return refusal(FETCH.invalid, CODE.excerpt)
     // A stale/missing route never blocks privacy revocation. Only a new grant or activation must probe.
     if ((save.excerptConsent && (changedRoute || !current.excerptConsent || enablingLive || restoringWake)) &&
