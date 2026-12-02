@@ -83,7 +83,7 @@ window.__ModuleLoader__.load({
       }),
       header: Object.freeze({ slot: 'conversation.session.header.actions', id: 'fishball-taskboard', order: 92 }),
       tabSlot: 'sidebar.right.pane.tab',
-      settingsSlot: 'fishball.settings.core-preferences',
+      settingsSlots: Object.freeze(['fishball.settings.core-preferences', 'fishball.plugins.core-preferences']),
       guide: Object.freeze({ id: 'board', order: 60 }),
       tooltip: Object.freeze({ side: 'bottom', align: 'end', portal: true }),
       button: Object.freeze({ type: 'button', size: 'sm', variant: 'ghost' }),
@@ -256,7 +256,7 @@ window.__ModuleLoader__.load({
       reminderDaily: 'Daily at {time} ({zone})', reminderEvery: 'Every {span}',
       reminderAt: 'ISO date and time with an explicit offset or Z', reminderInterval: 'Interval in seconds (minimum {n})',
       reminderTime: 'Local time', reminderZone: 'IANA time zone', save: 'Save',
-      approvedUnstopped: 'Approved: {title}. These sessions could not be stopped and were only detached: {sessions}. Fishball has been told.',
+      approvedUnstopped: 'Approved: {title}. These sessions could not be stopped and were only detached: {sessions}.',
       // Settings.
       boardHost: 'Task board host address', boardHostAutomatic: 'Automatic',
       boardHostEffective: 'Current address: {address}', boardHostUnavailable: 'No address is available automatically.',
@@ -333,7 +333,7 @@ window.__ModuleLoader__.load({
       reminderDaily: '每天 {time}（{zone}）', reminderEvery: '每 {span}',
       reminderAt: 'ISO 日期和时间，含明确时区偏移或 Z', reminderInterval: '间隔秒数（最少 {n} 秒）',
       reminderTime: '当地时间', reminderZone: 'IANA 时区', save: '保存',
-      approvedUnstopped: '已批准：{title}。以下会话无法停止，仅已解除关联：{sessions}。已告知 Fishball。',
+      approvedUnstopped: '已批准：{title}。以下会话无法停止，仅已解除关联：{sessions}。',
       boardHost: '任务板主机地址', boardHostAutomatic: '自动',
       boardHostEffective: '当前地址：{address}', boardHostUnavailable: '没有可自动使用的地址。',
       boardHostHint: '请输入 HTTPS 地址，或在本机使用 HTTP。留空则自动选择。',
@@ -1507,9 +1507,12 @@ window.__ModuleLoader__.load({
       const t = ctx.locale.bind(BOARD.locale)
       const feed = createFeed(ctx)
       ctx.effect(() => ctx.locale.register(BOARD.locale, { en, zh }), BOARD.name + ': dictionaries')
-      ctx.effect(() => ctx.slots.inject(BOARD.settingsSlot, () => ctx.slots.register({
-        name: BOARD.settingsSlot, id: BOARD.name, locale: BOARD.locale,
-      }, makeBoardHostEditor(ctx, feed, t))), BOARD.name + ': host address setting')
+      const HostEditor = makeBoardHostEditor(ctx, feed, t)
+      for (const name of BOARD.settingsSlots) {
+        ctx.effect(() => ctx.slots.inject(name, () => ctx.slots.register({
+          name, id: BOARD.name, locale: BOARD.locale,
+        }, HostEditor)), BOARD.name + ': host address setting: ' + name)
+      }
       ctx.effect(() => {
         const style = document.createElement('style')
         style.id = BOARD.styleId

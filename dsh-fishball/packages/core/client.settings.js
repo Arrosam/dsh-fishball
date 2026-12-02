@@ -120,8 +120,12 @@ window.__ModuleLoader__.load({
     const CONNECT_UNAVAILABLE = 'unavailable'
     const PAGE = Object.freeze({
       locale: 'fishball-core-settings',
-      slot: Object.freeze({ bundle: 'plugins.bundle.config', editor: 'fishball.settings.editor', preferences: 'fishball.settings.core-preferences' }),
-      preferenceChildren: Object.freeze({ 'fishball.settings.core-preferences': { kind: 'list', scope: 'root' } }),
+      slot: Object.freeze({
+        bundle: 'plugins.bundle.config', editor: 'fishball.settings.editor',
+        settingsPreferences: 'fishball.settings.core-preferences', configurePreferences: 'fishball.plugins.core-preferences',
+      }),
+      // DSH child slots are globally named even when their parents are in different surfaces.
+      preferenceSlot: Object.freeze({ kind: 'list', scope: 'root' }),
       editorOrder: 10,
       /**
        * `plugins.bundle.config` renders only `view: 'page'` today (slot-contract.d.ts); the summary
@@ -1004,7 +1008,7 @@ window.__ModuleLoader__.load({
       return h(EditorCard, { settings, title: t('coreTitle') },
         h(ModelControl, { ctx, form, t, settings }),
         h(BrandControl, { form, t, settings }),
-        renderSlot?.(PAGE.slot.preferences, {}))
+        renderSlot?.(settings ? PAGE.slot.settingsPreferences : PAGE.slot.configurePreferences, {}))
     }
 
     function ConnectionsForm({ section, state, t, settings }) {
@@ -1066,11 +1070,13 @@ window.__ModuleLoader__.load({
       apply(ctx) {
         ctx.effect(() => ctx.configForms.whileServed([SHARED.settings.namespace], () => {
           const bundle = ctx.slots.inject(PAGE.slot.bundle, () => ctx.slots.register({
-            name: PAGE.slot.bundle, key: SHARED.bundle, locale: PAGE.locale, children: PAGE.preferenceChildren,
+            name: PAGE.slot.bundle, key: SHARED.bundle, locale: PAGE.locale,
+            children: { [PAGE.slot.configurePreferences]: PAGE.preferenceSlot },
           }, ({ view, renderSlot }) => h(FishballCoreEditor, { ctx, t, view, renderSlot })))
           const editor = ctx.slots.inject(PAGE.slot.editor, () => ctx.slots.register({
             name: PAGE.slot.editor, id: SHARED.settings.namespace, order: PAGE.editorOrder,
-            label: () => t('coreTitle'), locale: PAGE.locale, children: PAGE.preferenceChildren,
+            label: () => t('coreTitle'), locale: PAGE.locale,
+            children: { [PAGE.slot.settingsPreferences]: PAGE.preferenceSlot },
           }, ({ renderSlot }) => h(FishballCoreEditor, { ctx, t, settings: true, renderSlot })))
           return () => { editor(); bundle() }
         }), 'fishball core settings: page')
