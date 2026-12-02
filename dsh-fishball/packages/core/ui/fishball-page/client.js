@@ -226,7 +226,7 @@ window.__ModuleLoader__.load({
     const REPLY_FOLD = Object.freeze({
       flowKind: 'data-chat-flow-kind', groupPart: 'data-chat-group-part',
       assistant: 'assistant-step', response: 'response', reasoning: 'reasoning', tool: 'tool-call', tail: 'turn-tail',
-      nodeKey: 'data-chat-node-key',
+      nodeKey: 'data-chat-node-key', tailActions: '[data-turn-tail] > [data-clock="end"]',
       railMark: 'nav button[data-index][aria-describedby]', railDescription: 'aria-describedby',
       preview: 'nav:has(button[data-index]) > [role="tooltip"]', click: 'click',
       turnOf: 'data-chat-turn',
@@ -239,7 +239,7 @@ window.__ModuleLoader__.load({
     const nativeSeat = kind => `[${REPLY_FOLD.flowKind}="${kind}"]`
     const PROCESS_SEAT = [REPLY_FOLD.assistant, REPLY_FOLD.tool].map(nativeSeat).join(',')
     const HISTORY_PREVIEW = REPLY_FOLD.preview
-    const FOLD_RELEVANT = `[${REPLY_FOLD.flowKind}],${REPLY_FOLD.control},${REPLY_FOLD.railMark},${HISTORY_PREVIEW}`
+    const FOLD_RELEVANT = `[${REPLY_FOLD.flowKind}],${REPLY_FOLD.control},${REPLY_FOLD.railMark},${HISTORY_PREVIEW},${REPLY_FOLD.tailActions}`
     /** The attributes whose change can change the fold: the control's state, a seat's turn and part, and `hidden`. */
     const FOLD_WATCHED = Object.freeze([REPLY_FOLD.open, REPLY_FOLD.disabled, REPLY_FOLD.expandable, REPLY_FOLD.turnOf, REPLY_FOLD.groupPart, REPLY_FOLD.hidden, REPLY_FOLD.railDescription, PAGE.ready, MESSAGE.final])
     /**
@@ -856,7 +856,10 @@ window.__ModuleLoader__.load({
           // released final (then it is also DSH's last nonempty response).
           for (const tail of scope.querySelectorAll(nativeSeat(REPLY_FOLD.tail))) {
             const turn = turnOf(tail)
-            if (phase(turn) !== MESSAGE.phase.legacy && !finals.has(turn)) next.add(tail)
+            if (phase(turn) !== MESSAGE.phase.legacy && !finals.has(turn)) {
+              // Leave the extension slot mounted for native action cards and deliverables.
+              for (const actions of tail.querySelectorAll(REPLY_FOLD.tailActions)) next.add(actions)
+            }
           }
         }
         for (const seat of marked) if (!next.has(seat)) unfold(seat)
