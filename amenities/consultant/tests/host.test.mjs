@@ -8,7 +8,6 @@ import { fakeAgentCtx, fakeExec } from './support/fakes.mjs'
 const { mountTools } = await import('../src/host.js')
 
 const TOOL_NAME = 'consultant_ask'
-const RETIRED_TOOL = 'consultant_close'
 const FIELDS = Object.freeze(['subject', 'question', 'evidence'])
 const REQUIRED = Object.freeze(['question'])
 const STRING = 'string'
@@ -36,14 +35,10 @@ function mounted(options) {
 
 const textOf = async (section) => (typeof section.text === 'function' ? section.text({}) : section.text)
 
-test('EP: exactly one tool, consultant_ask, is registered; consultant_close is not', () => {
+test('EP: only consultant_ask is registered, with a closed parameter schema', () => {
   const { tools } = mounted({ order: ORDER })
   assert.deepEqual(tools.map((t) => t.name), [TOOL_NAME])
-  assert.ok(!tools.some((t) => t.name === RETIRED_TOOL))
-})
-
-test('EP: the parameters schema is a closed object with string subject/question/evidence and question required', () => {
-  const [tool] = mounted({ order: ORDER }).tools
+  const [tool] = tools
   const schema = tool.parameters
   assert.equal(schema.type, OBJECT)
   assert.equal(schema.additionalProperties, false)

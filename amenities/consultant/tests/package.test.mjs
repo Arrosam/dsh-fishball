@@ -9,7 +9,6 @@ import { importDsh } from './support/sdk.mjs'
 const PACKAGE_DIR = path.resolve(import.meta.dirname, '..')
 const MANIFEST = JSON.parse(fs.readFileSync(path.join(PACKAGE_DIR, 'package.json'), 'utf8'))
 const EXPORTS = Object.freeze({ '.': './index.js', './client': './client.js', './package.json': './package.json', './advisor': './src/advisor.js' })
-const RETIRED_FILE = 'CONTRACT.md'
 const PEERS = Object.freeze(['@deepseek-ai/schemastery'])
 const PATCH_LOADER = 'dsh-app-boot'
 const PATCH_LABEL = 'fbtest-consultant'
@@ -31,28 +30,15 @@ test('EP: exports include ./advisor -> ./src/advisor.js, ., ./client and ./packa
   for (const [key, target] of Object.entries(EXPORTS)) assert.equal(MANIFEST.exports[key], target, key)
 })
 
-test('EP: CONTRACT.md is retired: not in files and not on disk', () => {
-  assert.ok(!MANIFEST.files.includes(RETIRED_FILE))
-  assert.equal(fs.existsSync(path.join(PACKAGE_DIR, RETIRED_FILE)), false)
-})
-
 test('EP: the only peer dependency is schemastery', () => {
   assert.deepEqual(Object.keys(MANIFEST.peerDependencies ?? {}), PEERS)
 })
 
-test('EP: the patch inserts the consultant row with an empty config', patchCase, () => {
-  assert.deepEqual(rows.filter((row) => row.id === ROW.id), [ROW])
-})
-
-test('EP: the patch inserts the consultant preset, whose only plugin is the advisor', patchCase, () => {
-  const presets = rows.filter((row) => row.id === PRESET.id)
-  assert.equal(presets.length, 1)
-  const [preset] = presets
+test('EP: the standalone patch mounts only the consultant and its advisor-only preset', patchCase, () => {
+  assert.deepEqual(rows.map((row) => row.id).sort(), [ROW.id, PRESET.id].sort())
+  assert.deepEqual(rows.find((row) => row.id === ROW.id), ROW)
+  const preset = rows.find((row) => row.id === PRESET.id)
   assert.equal(preset.name, PRESET.name)
   assert.equal(preset.config.id, PRESET.presetId)
   assert.deepEqual(preset.config.plugins, [ADVISOR_ROW])
-})
-
-test('EP: the patch inserts exactly these two rows', patchCase, () => {
-  assert.deepEqual(rows.map((row) => row.id).sort(), [ROW.id, PRESET.id].sort())
 })

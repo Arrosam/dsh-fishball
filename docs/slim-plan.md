@@ -879,3 +879,71 @@ All mapped surviving cases use SDK 0.2.2-rc.3. For replacements shown as case ID
 | Runner wall seconds (discovery; one sample each) | 0.07 | 0.07 |
 
 No test case removed or renamed. Removed unused private-workspace exports `cancelOnSignal` and `sweepableHome`, and their redundant documentation/signal list. Repository search found no callers of these instance helper exports; similarly named functions owned by other packages were not changed. The active runner, scratch cleanup and secret scanning helpers are retained; legacy placement replay still uses the runner. The helper runner exits successfully with “no test files” before and after; `dsh-instance` exercised it as a consumer (1122 passing). No release-only consumers ran. Logs: before-@dsh-instance_test-helpers.tap and final-@dsh-instance_test-helpers.tap in this private directory.
+
+### fishball-consultant
+
+Before → after: executable 74 → 39; TAP 74 → 39; skipped 0 → 0; failed 0 → 0; entries 8 → 7; test/support LOC 1041 → 789; production/tool LOC 374 unchanged.
+Wall: 0.29s → 0.30s, single observations (not a median, some overlap).
+Node 24.22.2, isolated lab SDK 0.2.2-rc.3, browser disabled, package runner only, no release integration.
+
+advisor.test: all three original rows → published-advisor restricts-all-once case (real package export; identity, tools-only injection and restriction in one mount; no source-module identity snapshot).
+ask.test: frozen-service-object → retired (not an external behavioural promise). Invalid input with model → DT 1 before 2 (same malformed samples with/without configured route, zero activation). Subject/trimmed route → EP 4 spawn case (default and explicit labels; includes provider/model/effort normalization and distinct prompt shapes). Old empty/no-text, blank, and gated-dispose rows → EP 5 empty (no-block and mixed blank/ignored blocks both await disposal, once; exact refusal). Single non-space completed row → completed advice aggregation (representative valid trimmed advice; single-character partial output still observed in failure). Rejecting dispose without logger → DT 6 logged rejection; optional logger cross-product not retained. Late abort after completion → ST 7 in-flight/activation race and ST 6 lifecycle keep exactly-once disposal; listener cleanup after completion no longer independently asserted.
+config.test: saved route and volatile-field rows → served model setting (preserves route and optional effort; volatile getter). Legacy extra fields row → retired extra keys not an observable requirement; legacy provider/model string still resolves unset.
+constants.test (whole entry): identity/host/tool/spec/codes → index mounted row, host closed schema and ask EP 4 + refusal cases. Data byte limits → executable multibyte edges for each input in inputs.test. Model setting metadata → config served model; incidental description snapshot retired. PROMPT.instruction data snapshot → actual spawn text with advisory instruction followed by question then evidence. refuse() shape/literals → ask decision outcomes, with exact CONFIGURE_MODEL and EMPTY_ADVICE; obsolete helper-only extra handling not separately tested.
+host.test: sole consultant_ask and closed parameters → combined closed schema row, same contract. No extra consultant_close assertion needed once exact list is checked.
+index.test: identity, absence of old injects and mounted apiVersion 2 → one compatible-instance wiring case; incompatible/absent still no setup.
+inputs.test: valid combinations → ask EP 4 default label with evidence, explicit subject without evidence and successful question-only calls; explicit undefined option cross-product retired. Nonobjects, missing question, extra key → representative ask-level INVALID_INPUT/no activation + host closed schema. ASCII exact/over, 3-/4-byte BVA → astral exact/over on each field (256/4096/8192), stronger bytes-vs-units oracle. Wrong-type/blank/malformed UTF-16 matrices still cover distinct partitions; redundant exemplar values removed. Valid model and both prompt-order cases → actual activation spec; model refusal partitions → incomplete/legacy model, no start; empty/blank/non-string effort and untested extra pure-helper partition examples intentionally no longer independently asserted.
+package.test: retired CONTRACT.md historical check removed. Three patch rows → one exact standalone patch including correct empty config, two row IDs and preset containing only the advisor.
+
+Exact baseline TAP names removed or renamed (42):
+- EP: the advisor plugin is named fishball-consultant-advisor and injects only tools
+- ST: apply restricts the inherited tools to none, exactly once
+- EP: the package export ./advisor is the same module as src/advisor.js
+- ST: createConsultant returns a frozen object with ask
+- DT 1: invalid input refuses INVALID_INPUT and starts no subagent
+- EP 4: the label is the subject when given; the route is trimmed and keeps reasoningEffort
+- EP 5 empty: completed with no output, no text blocks or only non-text blocks refuses EMPTY_ADVICE (exactly ok/code/message)
+- BVA 5 empty: completed whose text is empty or whitespace only (spaces, newlines, tabs) refuses EMPTY_ADVICE
+- BVA 5 non-empty: a single non-space character, even padded with whitespace, is advice
+- ST 6 empty: an empty completed answer waits for dispose before resolving
+- DT 6: without a logger a rejecting dispose still does not throw
+- ST 7: after ask returns, aborting the signal triggers nothing further
+- EP: a saved route is kept, with or without reasoningEffort
+- EP legacy: the old design keys do not make parsing throw
+- EP: the model field is volatile (the parsed value is a live reference with get)
+- EP: the identity, host contract, subagent spec, tool and refusal codes are the required data
+- BVA data: the UTF-8 byte limits are 256 / 4096 / 8192
+- EP: the model setting names its field, its three keys and a description
+- EP: PROMPT.instruction is a fixed non-empty advisory instruction
+- DT: refuse(code) is { ok: false, code, message } for every code; refuse(code, extra) adds extra
+- EP: the CONFIGURE_MODEL refusal carries the exact required message
+- EP: the EMPTY_ADVICE refusal is exactly { ok: false, code, message } with the required message
+- EP: exactly one tool, consultant_ask, is registered; consultant_close is not
+- EP: the parameters schema is a closed object with string subject/question/evidence and question required
+- EP: the entry exports name fishball-consultant, Config and apply
+- EP: inject is absent or names none of storage, storageDomain, connection
+- ST: with an apiVersion 2 instance, apply registers one setup that mounts consultant_ask
+- EP valid: question alone, with subject, with evidence, with both; explicit undefined is absent
+- EP invalid: non-objects, arrays and null
+- EP invalid: missing question, explicit undefined question, unknown key
+- BVA: each field accepts exactly its byte limit and rejects limit + 1 (ASCII)
+- BVA: limits count UTF-8 bytes, not characters (3-byte and 4-byte characters)
+- EP: modelOf trims provider and model and keeps a non-empty trimmed reasoningEffort
+- BVA: modelOf omits an empty or whitespace-only reasoningEffort (no key at all)
+- EP invalid: modelOf is undefined for unset, incomplete, blank or non-string routes
+- EP invalid: modelOf is undefined for a non-string reasoningEffort
+- EP: promptOf holds the instruction, then the question, then the evidence
+- EP: promptOf without evidence holds the instruction then the question and no evidence
+- EP: CONTRACT.md is retired: not in files and not on disk
+- EP: the patch inserts the consultant row with an empty config
+- EP: the patch inserts the consultant preset, whose only plugin is the advisor
+- EP: the patch inserts exactly these two rows
+
+New/reworded TAP names (7):
+- ST: the published advisor hides all inherited tools, exactly once
+- EP 5 empty: blank or non-text output refuses EMPTY_ADVICE after exactly one disposal
+- EP: the served model setting is volatile and retains the selected route and effort
+- EP: only consultant_ask is registered, with a closed parameter schema
+- ST: a compatible instance mounts only consultant_ask without retired services
+- BVA: limits count UTF-8 bytes, not characters (astral text)
+- EP: the standalone patch mounts only the consultant and its advisor-only preset

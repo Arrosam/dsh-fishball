@@ -37,18 +37,11 @@ const instanceOf = (setups, apiVersion = API_VERSION) => ({
 
 const asArray = (inject) => (Array.isArray(inject) ? inject : Object.keys(inject ?? {}))
 
-test('EP: the entry exports name fishball-consultant, Config and apply', () => {
+test('ST: a compatible instance mounts only consultant_ask without retired services', async () => {
   assert.equal(entry.name, NAME)
   assert.ok(entry.Config)
-  assert.equal(typeof entry.apply, 'function')
-})
-
-test('EP: inject is absent or names none of storage, storageDomain, connection', () => {
   const injected = asArray(entry.inject)
   for (const name of RETIRED_INJECTS) assert.ok(!injected.includes(name), name)
-})
-
-test('ST: with an apiVersion 2 instance, apply registers one setup that mounts consultant_ask', async () => {
   const setups = []
   const { ctx } = fakeRowCtx({ [SERVICE]: instanceOf(setups) })
   await entry.apply(ctx, { model: MODEL })

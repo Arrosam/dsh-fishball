@@ -6,12 +6,12 @@ import test from 'node:test'
 import './support/sdk.mjs'
 import { fakeExec, fakeLogger, fakeSubagents, settle, track } from './support/fakes.mjs'
 
-const { createConsultant, promptOf } = await import('../src/consultant.js')
+const { createConsultant } = await import('../src/consultant.js')
 
 const CODE = Object.freeze({ model: 'CONFIGURE_MODEL', unavailable: 'UNAVAILABLE', failed: 'CONSULTATION_FAILED', input: 'INVALID_INPUT', empty: 'EMPTY_ADVICE' })
 const CONFIGURE_MESSAGE = 'Configure the consultant model in Plugins \u2192 fishball-consultant.'
 const EMPTY_REFUSAL = Object.freeze({ ok: false, code: 'EMPTY_ADVICE', message: 'The consultant gave no advice; you can ask again.' })
-const BLANK_TEXTS = Object.freeze(['', ' ', '\n', '\t', ' \n\t \r\n '])
+const BLANK_TEXT = ' \n\t '
 const ONE_CHAR = 'x'
 const SPEC = Object.freeze({ provider: 'spawn', agentPreset: 'fishball-consultant', delivery: 'caller', defaultLabel: 'Consultant' })
 const ABSENT_SPEC_KEYS = Object.freeze(['name', 'outputSchema', 'childId'])
@@ -75,22 +75,14 @@ function assertRefusal(value, code) {
   assert.equal(typeof value.message, 'string')
 }
 
-test('ST: createConsultant returns a frozen object with ask', () => {
-  const { consultant } = world()
-  assert.ok(Object.isFrozen(consultant))
-  assert.equal(typeof consultant.ask, 'function')
-})
-
-test('DT 1: invalid input refuses INVALID_INPUT and starts no subagent', async () => {
-  const w = world()
-  for (const input of [undefined, {}, { question: PAD }, { question: QUESTION, [UNKNOWN_KEY]: SUBJECT }]) {
-    assertRefusal(await ask(w, input, fakeExec(AGENT).exec), CODE.input)
-  }
-  assert.equal(w.subagents.calls.length, 0)
-})
-
 test('DT 1 before 2: invalid input with no model refuses INVALID_INPUT', async () => {
-  assertRefusal(await ask(world({ route: undefined }), {}, fakeExec(AGENT).exec), CODE.input)
+  for (const route of [undefined, ROUTE]) {
+    const w = world({ route })
+    for (const input of [undefined, {}, { question: PAD }, { question: QUESTION, [UNKNOWN_KEY]: SUBJECT }]) {
+      assertRefusal(await ask(w, input, fakeExec(AGENT).exec), CODE.input)
+    }
+    assert.equal(w.subagents.calls.length, 0)
+  }
 })
 
 test('DT 2: an incomplete model refuses CONFIGURE_MODEL with the exact message and starts nothing', async () => {
@@ -128,24 +120,27 @@ test('EP 4: startActivation gets the spawn spec once, with the default label, pa
   assert.equal(spec.agentPreset, SPEC.agentPreset)
   assert.equal(spec.delivery, SPEC.delivery)
   assert.equal(spec.label, SPEC.defaultLabel)
-  assert.deepEqual(spec.prompt, [text(promptOf({ question: QUESTION, evidence: EVIDENCE }))])
+  assert.equal(spec.prompt.length, 1)
+  const [block] = spec.prompt
+  assert.equal(block.type, 'text')
+  const questionAt = block.text.indexOf(QUESTION)
+  assert.match(block.text.slice(0, questionAt), /advi[cs]/i)
+  assert.ok(questionAt > 0 && block.text.indexOf(EVIDENCE) > questionAt, 'question precedes evidence')
   assert.equal(spec.parent, AGENT)
   assert.deepEqual(spec.agentOptions, ROUTE)
   assert.equal(spec.signal, s.exec.signal)
   for (const key of ABSENT_SPEC_KEYS) assert.equal(spec[key], undefined, key + ' is not passed')
   s.run.result.resolve(completed(ADVICE))
   await s.pending
-})
 
-test('EP 4: the label is the subject when given; the route is trimmed and keeps reasoningEffort', async () => {
-  const w = world({ route: PADDED_ROUTE })
-  const s = await started(w, { subject: SUBJECT, question: QUESTION })
-  const spec = w.subagents.calls[0]
-  assert.equal(spec.label, SUBJECT)
-  assert.deepEqual(spec.prompt, [text(promptOf({ question: QUESTION }))])
-  assert.deepEqual(spec.agentOptions, ROUTE_EFFORT)
-  s.run.result.resolve(completed(ADVICE))
-  await s.pending
+  const labelled = world({ route: PADDED_ROUTE })
+  const next = await started(labelled, { subject: SUBJECT, question: QUESTION })
+  const labelledSpec = labelled.subagents.calls[0]
+  assert.equal(labelledSpec.label, SUBJECT)
+  assert.deepEqual(labelledSpec.agentOptions, ROUTE_EFFORT)
+  assert.ok(labelledSpec.prompt[0].text.includes(QUESTION) && !labelledSpec.prompt[0].text.includes(EVIDENCE))
+  next.run.result.resolve(completed(ADVICE))
+  await next.pending
 })
 
 test('DT 4: a rejected start refuses UNAVAILABLE; only a string code becomes reason; nothing is disposed', async () => {
@@ -167,52 +162,25 @@ test('EP 5: completed returns { ok: true, advice } from the trimmed text blocks 
   assert.equal(s.run.disposals, 1)
 })
 
-/** Completes one ask with output and returns its value; the subagent must be disposed exactly once. */
-async function completedWith(output) {
-  const w = world()
-  const s = await started(w)
-  s.run.result.resolve({ output, stopReason: STOP.completed })
-  const value = await s.pending
-  assert.equal(s.run.disposals, 1, 'disposed once before ask resolved')
-  return value
-}
-
-test('EP 5 empty: completed with no output, no text blocks or only non-text blocks refuses EMPTY_ADVICE (exactly ok/code/message)', async () => {
-  for (const output of [[], [IMAGE_BLOCK], [IMAGE_BLOCK, TOOL_BLOCK]]) {
-    assert.deepEqual(await completedWith(output), EMPTY_REFUSAL, JSON.stringify(output))
+test('EP 5 empty: blank or non-text output refuses EMPTY_ADVICE after exactly one disposal', async () => {
+  for (const output of [[], [text(BLANK_TEXT), IMAGE_BLOCK, TOOL_BLOCK]]) {
+    const w = world({ subagents: fakeSubagents({ gateDispose: true }) })
+    const s = await started(w)
+    s.run.result.resolve({ output, stopReason: STOP.completed })
+    await settle()
+    assert.equal(s.run.disposals, 1)
+    assert.equal(s.state.settled, false, 'still awaiting dispose')
+    s.run.disposeGate.resolve()
+    assert.deepEqual(await s.pending, EMPTY_REFUSAL)
+    assert.equal(s.run.disposals, 1)
   }
-})
-
-test('BVA 5 empty: completed whose text is empty or whitespace only (spaces, newlines, tabs) refuses EMPTY_ADVICE', async () => {
-  for (const blank of BLANK_TEXTS) {
-    assert.deepEqual(await completedWith([text(blank)]), EMPTY_REFUSAL, JSON.stringify(blank))
-    assert.deepEqual(await completedWith([text(blank), IMAGE_BLOCK, text(blank)]), EMPTY_REFUSAL, 'several blank blocks ' + JSON.stringify(blank))
-  }
-})
-
-test('BVA 5 non-empty: a single non-space character, even padded with whitespace, is advice', async () => {
-  assert.deepEqual(await completedWith([text(ONE_CHAR)]), { ok: true, advice: ONE_CHAR })
-  for (const blank of BLANK_TEXTS) {
-    assert.deepEqual(await completedWith([text(blank), text(ONE_CHAR), IMAGE_BLOCK, text(blank)]), { ok: true, advice: ONE_CHAR }, JSON.stringify(blank))
-  }
-})
-
-test('ST 6 empty: an empty completed answer waits for dispose before resolving', async () => {
-  const w = world({ subagents: fakeSubagents({ gateDispose: true }) })
-  const s = await started(w)
-  s.run.result.resolve({ output: [], stopReason: STOP.completed })
-  await settle()
-  assert.equal(s.run.disposals, 1)
-  assert.equal(s.state.settled, false, 'still awaiting dispose')
-  s.run.disposeGate.resolve()
-  assert.deepEqual(await s.pending, EMPTY_REFUSAL)
 })
 
 test('DT 5: another stopReason refuses CONSULTATION_FAILED with stopReason, advice only when non-empty, diagnostic when present', async () => {
   const rows = [
     { output: [text(PARTIAL)], diagnostic: DIAGNOSTIC, advice: PARTIAL },
     { output: [text(PAD)], diagnostic: undefined, advice: undefined },
-    { output: [text(BLANK_TEXTS.at(-1))], diagnostic: DIAGNOSTIC, advice: undefined },
+    { output: [text(BLANK_TEXT)], diagnostic: DIAGNOSTIC, advice: undefined },
     { output: [text(ONE_CHAR)], diagnostic: undefined, advice: ONE_CHAR },
     { output: [], diagnostic: DIAGNOSTIC, advice: undefined },
   ]
@@ -273,13 +241,6 @@ test('DT 6: a rejecting dispose changes no outcome, never throws, and is logged 
   }
 })
 
-test('DT 6: without a logger a rejecting dispose still does not throw', async () => {
-  const w = world({ subagents: fakeSubagents({ disposeError: codeError(DISPOSE_CODE) }) })
-  const s = await started(w)
-  s.run.result.resolve(completed(ADVICE))
-  assert.deepEqual(await s.pending, { ok: true, advice: ADVICE })
-})
-
 test('ST 7: aborting while waiting disposes at once, before the result settles; still one dispose in total', async () => {
   const w = world()
   const s = await started(w)
@@ -306,17 +267,6 @@ test('ST 7: a signal already aborted when startActivation resolves disposes at o
   run.result.reject(codeError(RESULT_CODE))
   assertRefusal(await pending, CODE.failed)
   assert.equal(run.disposals, 1)
-})
-
-test('ST 7: after ask returns, aborting the signal triggers nothing further', async () => {
-  const w = world()
-  const s = await started(w)
-  s.run.result.resolve(completed(ADVICE))
-  await s.pending
-  s.controller.abort()
-  await settle()
-  assert.equal(s.run.disposals, 1)
-  assert.equal(w.subagents.calls.length, 1)
 })
 
 test('ST 8: two asks are independent: two starts, two disposes, each with its own result', async () => {
