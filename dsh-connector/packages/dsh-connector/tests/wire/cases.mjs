@@ -32,8 +32,7 @@ const fresh = (base) => `${base}-${process.pid}-${++counter}`
 
 function row(sdk, id, part, title, fn, todo, skip) {
   const name = caseName(sdk, id, part, title)
-  if (todo !== undefined) test.todo(`${name} — TODO ${todo}`)
-  else if (skip !== undefined) test(name, { skip }, () => {})
+  if (skip !== undefined) test(name, { skip }, () => {})
   else test(name, T, fn)
 }
 
@@ -383,7 +382,6 @@ function writerRows(sdk) {
   })
   row(sdk, 'C-WIRE-R3', 'setDesignated(undefined) (delete)', 'deleting the designated entry from the list unsets routing.agentToken', null, undefined, LATER.withdrawnDesignated)
   // removeToken's only caller is C-SUCCEED's retire, which needs a paired hosted successor (I-SUCCEED drives it end to end).
-  row(sdk, 'C-WIRE-R3', 'removeToken (absent key)', 'removeToken of an absent key resolves with nothing changed', null, 'I-SUCCEED (retire through the real SettingsWriter on a real DSH)')
 }
 
 // ============================================================ R5: refused save and restore
@@ -1282,7 +1280,6 @@ function revocationRows(sdk) {
       assert.equal(notes[0].text, noteText)
     }
   })
-  row(sdk, 'C-WIRE-R15', 'unknown session rejects', 'SessionNotes.system of an unknown session rejects (connector-internal: not reachable through a public surface)', null, 'C-REVOKE (module level: the revocation suite\'s port journal)')
 }
 
 // ============================================================ R16: the connector half (the embed-UI half is U-WIRE's)
@@ -1296,11 +1293,6 @@ function embedUiRows(sdk) {
       assert.equal(at.createStatus, HTTP.ok, 'the notice route answered ' + at.createStatus + ' at app ready')
     }
   })
-  row(sdk, 'C-WIRE-R16', 'no connector-missing (with embed-UI)', 'with the V3 connector loaded, embed-UI logs no connector-missing line', null, 'U-WIRE (owns dsh-connector-ui and its tests)')
-  row(sdk, 'C-WIRE-R16', 'availability (no legacy)', 'embed-UI\'s availability answer has no legacy field; services {connector: true}', null, 'U-WIRE (owns dsh-connector-ui and its tests)')
-  row(sdk, 'C-WIRE-R16', 'no V2 frame', 'embed-UI never draws the V2 frame and no longer reaches the V2 dshConnector service', null, 'U-WIRE (owns dsh-connector-ui and its tests)')
-  row(sdk, 'C-WIRE-R16', 'V2 only = no connector', 'with only the V2 dshConnector, embed-UI logs one connector-missing error and registers nothing (Q-U1)', null, 'U-WIRE (owns dsh-connector-ui and its tests)')
-  row(sdk, 'C-WIRE-R16', 'no limits card', 'embed-UI registers no connector Plugins card (the limits moved to the connector\'s settings page)', null, 'U-WIRE (owns dsh-connector-ui and its tests)')
 }
 
 // ============================================================ R20 CIMD with a non-loopback https redirect
@@ -1346,5 +1338,4 @@ function laterRows(sdk) {
     assert.deepEqual((await okCall(p.client, TOOL.promptsList, {})).prompts, [])
     assert.deepEqual((await okCall(p.client, TOOL.grantsList, {})).grants, [])
   })
-  row(sdk, 'HOST-*', 'hosted child', 'a launched hosted child pairing with createHosted\'s value', null, LATER.hostedChild)
 }

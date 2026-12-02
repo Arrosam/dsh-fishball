@@ -116,11 +116,9 @@ const refused = (code) => ({ ok: false, code })
 
 function row(sdk, id, part, title, fn, todo, timeout = T) {
   const name = caseName(sdk, id, part, title)
-  if (todo !== undefined) test.todo(`${name} — TODO ${todo}`)
-  else test(name, timeout, fn)
+  test(name, timeout, fn)
 }
 const worldRow = (sdk, id, part, title, fn) => row(sdk, id, part, title, async (t) => fn(await succeedWorld(t, sdk), t))
-const todoRow = (sdk, id, part, title, owner) => row(sdk, id, part, title, null, owner)
 /** A row a later decision withdrew: still listed, skipped with the decision (C-WIRE-2). */
 const withdrawnRow = (sdk, id, part, title, reason) => test(caseName(sdk, id, part, title), { skip: reason }, () => {})
 
@@ -719,7 +717,6 @@ function partitions(sdk) {
     const mod = await hostedModule(sdk)
     assert.equal(mod.HOSTED_TIMING.retryMs, SUCCEED_TIMING.retrySeconds * TIME_UNIT.msPerSecond)
   })
-  todoRow(sdk, CASE.service, '4', `the service is provided on the connector's context as ${K3.service} (not by this module)`, LATER.wire)
 
   // SUCC-EP-01 row 6 — K3 amendment I-SUCCEED, the user's Q1 = C, 2026-11-17: `onChange(fn) → dispose`,
   // `fn()` after each change of the pair store (K1 PairStore.onChange: "Listeners run once after a change").
@@ -960,8 +957,6 @@ function decisionTables(sdk) {
     assert.deepEqual(await w.service.retire(eo, en), refused(CODE.notHosted))
     assert.deepEqual(await stateOf(w), before)
   })
-  todoRow(sdk, CASE.dt02, '4', 'user delete + Retry: the instance creates a new entry and calls no retire', LATER.instance)
-  todoRow(sdk, CASE.dt02, '5', 'restart: no new pairing, no retire', LATER.instance)
 
   // SUCC-DT-01 — createHosted: registry × hosted record write.
   worldRow(sdk, CASE.createDt, '1', 'registry ok, record ok → resolves the entry (see SUCC-EP-02 row 2)', async (w) => {
@@ -1113,7 +1108,6 @@ function decisionTables(sdk) {
       })
     }
   }, undefined, { timeout: WAIT.sweepMs })
-
 
   // Post-commit decision rows, each with its own observable consequence.
   worldRow(sdk, CASE.stepDt, 'P1', 'removeToken(Eo) fails → {ok: true}; logged; retried every HOSTED_TIMING.retryMs until Eo is gone', async (w) => {
@@ -1303,7 +1297,6 @@ function transitions(sdk) {
     await assertSucceeded(w, u)
   })
   // C-REVOKE's handler of that deleted revocation (it ends nothing, drops nothing) runs in packages/dsh-connector/tests/revocation REV-EP-06.
-  todoRow(sdk, CASE.post, '4', 'the note starts no turn in a real DSH session (K1d SessionNotes, W4 Q2 = A)', LATER.wire)
   worldRow(sdk, CASE.post, '5', 'close() during a pending post-commit retry cancels its timer', async (w) => {
     const u = await navigatorWorld(w)
     assert.deepEqual(await retireFailing(w, u, afterCommit(DOMAIN.pairs, callStep(PORT.writer, CALL.removeToken))), OK)
@@ -1321,7 +1314,6 @@ function transitions(sdk) {
     assert.deepEqual(w.seam.since(from), [], 'resume() wrote or called something')
   })
 }
-
 
 // ================================================================================================
 // K1d Mailbox.transfer (C-SUCCEED's slice of C-MAILBOX)

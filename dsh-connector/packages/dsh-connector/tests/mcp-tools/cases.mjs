@@ -114,7 +114,6 @@ const startArgs = (extra = {}) => ({ folder: FIXTURE.folder, title: FIXTURE.titl
 
 /** One case on a fresh world. */
 const world = (sdk, id, part, title, fn, todo) => caseTest(sdk, id, part, title, fn === null ? null : async (t) => fn(t), todo)
-const todo = (sdk, id, part, title, owner) => caseTest(sdk, id, part, title, null, owner)
 
 /** WATCH-UC-03 E1 / WATCH-ST-01 row 7: every removed watch tool is the MCP unknown-tool error, nothing changes. */
 async function assertWatchToolsUnknown(sdk, w, client) {
@@ -136,12 +135,6 @@ async function assertWatchToolsUnknown(sdk, w, client) {
 function useCases(sdk) {
   // PLAT-UC-02 — A principal answers a delegated approval; the user races it. Every flow needs a live
   // offer raised by a real session through the real V2 approvals domain (Fishball Q2): todo.
-  todo(sdk, CASE.platUc02, 'main', 'S1 (managed by P) asks permission → offer O1 in P\'s mailbox; approval_answer(O1, allow) is accepted; P gets one settlement (allowed, by principal)', LATER.firstCommit)
-  todo(sdk, CASE.platUc02, 'A1', 'a question and a plan review: question_answer on the live offer settles them the same way (settlement answered)', LATER.firstCommit)
-  todo(sdk, CASE.platUc02, 'A2', 'the user answers in S1 first → P\'s approval_answer is refused already-settled or expired (Q4: either), isError: true, nothing changes', LATER.firstCommit)
-  todo(sdk, CASE.platUc02, 'E1', 'nobody answers for 48 h on the fake clock → O1 still waits: approvals_list still lists it, no settlement, no timer', LATER.firstCommit)
-  todo(sdk, CASE.platUc02, 'E2', 'P answers twice → the second is refused already-settled; exactly one settlement', LATER.firstCommit)
-  todo(sdk, CASE.platUc02, 'post', 'exactly one committed outcome per offer; no connector setting stops external principals receiving delegated items (R-CON-07)', LATER.settings)
 
   // WATCH-UC-01 E1 — notifyWhenFinished is an undeclared argument: invalid-arguments, nothing started.
   world(sdk, CASE.watchUc01, 'E1', `session_start with ${REMOVED.notifyArgument}: true → isError, ${REFUSAL.invalidArguments}; nothing started, nobody manages anything`, async (t) => {
@@ -231,7 +224,6 @@ function partitions(sdk) {
     const got = names(await listed(await w.connect((await w.full(FIXTURE.idP, FIXTURE.nameP)).token)))
     assert.deepEqual(got.filter((n) => REMOVED.attentionWord.test(n)), [])
   })
-  todo(sdk, CASE.platEp02, 4, 'with embed-UI present only embed-ui.attention.* (contributed) appear, after every core tool; runs without embed-UI only here (brief)', LATER.attention)
   world(sdk, CASE.platEp02, '4a', `session_read of a session another principal manages → ${REFUSAL.forbidden} (1.23), before any session lookup; Q still manages it`, async (t) => {
     const { w, pc, q } = await twoPrincipals(t, sdk, { qManages: true })
     const before = snapshot(w)
@@ -239,7 +231,6 @@ function partitions(sdk) {
     assertUnchanged(w, before)
     assert.equal(w.managed.managerOf(FIXTURE.s1), q.principalKey)
   })
-  todo(sdk, CASE.platEp02, '4a', 'sessions_list omits a session another principal manages and lists the caller\'s own (1.23)', LATER.domain)
 
   // Row 5 — any refusal: one test per refusal class the real modules can produce here.
   world(sdk, CASE.platEp02, 5, `refusal ${REFUSAL.invalidArguments} (an undeclared argument on session_message of a session P manages): envelope, same JSON as text`, async (t) => {
@@ -331,7 +322,6 @@ function partitions(sdk) {
     assertUnchanged(w, before)
     assert.equal(w.pairs.pairOf(FIXTURE.entry(FIXTURE.invalidId)), undefined)
   })
-  todo(sdk, CASE.platEp02, 5, `refusals ${REFUSAL.expired} (a hostRef) and ${REFUSAL.queueFull} through the session tools`, LATER.domain)
 
   // Row 6 — any success.
   // set_name(null) answers a generated name since the user's decision of 2026-11-21 (no pair is left nameless).
@@ -393,14 +383,8 @@ function boundaries(sdk) {
 
 function transitions(sdk) {
   // PLAT-ST-01 — One offer (approval / question / plan review). Needs a live offer (Fishball Q2).
-  todo(sdk, CASE.platSt01, 1, '(none) --managed session asks--> Live(P): one offer event in P\'s mailbox, offerId <requestId>.r1', LATER.firstCommit)
-  todo(sdk, CASE.platSt01, 2, 'Live(P) --P answers--> Settled; settlement (by principal) to P', LATER.firstCommit)
-  todo(sdk, CASE.platSt01, 3, 'Live(P) --user answers--> Settled; settlement (by user) to P', LATER.firstCommit)
-  todo(sdk, CASE.platSt01, 4, 'Settled --any answer--> Settled: already-settled / expired, nothing changes', LATER.firstCommit)
-  todo(sdk, CASE.platSt01, 5, 'Live(P) --time passes (fake clock), silence--> Live(P): no timer settles it', LATER.firstCommit)
   // Row 6 (P revoked → the card goes to the user) runs in packages/dsh-connector/tests/revocation.
   // Row 7 (succession → Live(P'), revision + 1, the old id expired) runs in packages/dsh-connector/tests/hosted (C-SUCCEED).
-  todo(sdk, CASE.platSt01, 9, 'Live(P) --session ends / offer withdrawn--> Retired; retirement to P; a later answer is refused', LATER.firstCommit)
 
   // WATCH-ST-01 rows 7 and 8 (moved from C-ROUTE, O8).
   world(sdk, CASE.watchSt01, 7, 'Watched(P) --another principal calls a watch tool--> Watched(P): unknown tool; P still manages S1', async (t) => {
@@ -415,7 +399,6 @@ function transitions(sdk) {
     assertUnchanged(w, before)
     assert.deepEqual(w.managed.managed(), [{ sessionId: FIXTURE.s1, principalKey: p.principalKey }])
   })
-  todo(sdk, CASE.watchSt01, 8, 'Watched(P): S1 is absent from the other principal\'s sessions_list (1.23)', LATER.domain)
 }
 
 /** Registers every C-TOOLS case for `sdk`. */

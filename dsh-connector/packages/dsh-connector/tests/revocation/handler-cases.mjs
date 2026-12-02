@@ -102,7 +102,6 @@ const moduleRow = (sdk, id, part, title, fn, opts) => row(sdk, id, part, title, 
   await fn(w, t)
   assertLogsClean(w)
 })
-const todoRow = (sdk, id, part, title, owner) => row(sdk, id, part, title, null, owner)
 
 // ------------------------------------------------------------------------------------------------
 // Driving the module
@@ -363,7 +362,6 @@ function useCases(sdk) {
     assert.deepEqual(events.filter((e) => e.type === ET.settlement && e.correlationId === x.permission.offer.offerId).map((e) => e.payload), [answer])
     assert.deepEqual(retirementsNaming(events, x.permission.eventId), [], 'the answered offer was retired')
   })
-  todoRow(sdk, CASE.authUc06, 'main step 2 (MCP)', 'the next MCP request with any access token of E1 gets 401 on the real endpoint', LATER.wire401)
   row(sdk, CASE.authUc06, 'main step 3 (real stream)', 'the module\'s closeEntry, bound to the real C-HTTP route, closes P\'s open listen stream; Q\'s stays open', async (t) => {
     const http = await httpWorld(t, sdk)
     // C-WIRE binds closeEntry to C-HTTP's route; the http world exposes it through its own fake

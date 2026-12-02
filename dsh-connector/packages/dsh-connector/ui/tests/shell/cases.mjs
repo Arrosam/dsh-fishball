@@ -186,7 +186,6 @@ export function registerUShellCases(sdk) {
     assert.ok(after.length >= 1, 'no new admission after the language change')
     assert.equal(after.at(-1).lang, CHILD.langs.zh)
   })
-  caseTest(sdk, 'UIM-UC-01', 'A2', 'the frame reloads → a new ticket is used; the old one is rejected by the child', null, LATER.child)
   // #77, R-UI-03 amended: the Retry link opens the instance's settings page (pluginNavigation.openBundle); embed-UI never retries the child itself.
   integrationCase(sdk, 'UIM-UC-01', 'E1', 'the child is down → the status shows its code; the Retry link opens the instance settings page; embed-UI does not retry', async (t) => {
     const setup = await hostFor(sdk, SCENARIO.down)
@@ -201,14 +200,12 @@ export function registerUShellCases(sdk) {
     assert.deepEqual(page.navigations, [{ openBundle: RETRY.bundle }], 'the Retry link did not open the instance settings page')
     assert.deepEqual(recordsOf(setup, FAKE.kind.retry), [], 'embed-UI retried the child itself')
   })
-  caseTest(sdk, 'UIM-UC-01', 'E2', 'replaying a used admission URL is rejected by the child', null, LATER.child)
   integrationCase(sdk, 'UIM-UC-01', 'E3', 'the host DSH opened as localhost → the frame is under localhost with the child\'s port', async (t) => {
     await assertFramedUnder(t, sdk, PAGE_NAME.localhost)
   })
   integrationCase(sdk, 'UIM-UC-01', 'E4', 'the host DSH reached under a non-loopback name → no frame; "Open DSH at 127.0.0.1 to use Fishball"', async (t) => {
     await assertRefusedUnder(t, sdk, PAGE_NAME.tunnel)
   })
-  caseTest(sdk, 'UIM-UC-01', 'E5', 'a ticket minted for localhost is redeemed at 127.0.0.1 → refused by the child', null, LATER.child)
   integrationCase(sdk, 'UIM-UC-01', 'post', 'no credential in the frame URL: neither the host\'s launch token nor its session cookie, and no token parameter', async (t) => {
     const { setup, page, target } = await assertFramedUnder(t, sdk, PAGE_NAME.ipv4)
     const cookieValues = page.cookie.split('; ').map((c) => c.slice(c.indexOf('=') + 1)).filter(Boolean)
@@ -227,7 +224,6 @@ export function registerUShellCases(sdk) {
     assert.deepEqual(page.storage.writes.filter((w) => w.area === 'cookie'), [], 'embed-UI set a cookie from the page')
     assert.deepEqual(homeFilesHolding(setup.home, asked.map((a) => a.ticket).filter(Boolean)), [], 'home files holding a ticket')
   })
-  caseTest(sdk, 'UIM-UC-01', 'post', 'the child turns the ticket into its own login cookie; the page, its network responses and the child never see the launch token', null, LATER.child)
 
   // ============================================================ UIM-UC-04 (U-SHELL's parts): the one Fishball entry, no answer control
   integrationCase(sdk, 'UIM-UC-04', 'main 1', "C + I + U: the sidebar shows exactly one Fishball entry; DSH's brand mark and name are untouched (no sidebar.brand.* slot)", async (t) => {
@@ -287,8 +283,6 @@ export function registerUShellCases(sdk) {
     assertDiagnostics(setup, 1)
   })
   // Requirements 1.34: marks, Hand over, the fish light and the tools are covered by U-DRAW against the real UI backend.
-  caseTest(sdk, 'UIM-EP-01', 3, 'connector services, no dshInstanceChild → marks and Hand over', null, LATER.marks)
-  caseTest(sdk, 'UIM-EP-01', 3, 'connector services, no dshInstanceChild → fish light and the contributed tools', null, LATER.attn)
   // #77: the ready window has no Retry button; Retry is on the instance's settings page.
   integrationCase(sdk, 'UIM-EP-01', 4, 'all services → the child frame, no Plugins card (V2 never deployed (U-WIRE)); no Retry button; no diagnostic', async (t) => {
     const { setup, page, regs } = await shellOf(t, sdk, SCENARIO.all)
@@ -300,7 +294,6 @@ export function registerUShellCases(sdk) {
     assertDiagnostics(setup, 0)
     assertConnectorMissing(setup, 0)
   })
-  caseTest(sdk, 'UIM-EP-01', 4, 'all services → marks, Hand over, fish light and the contributed tools too', null, LATER.marks)
   // Re-baselined by entries by window (2026-11-21): an older locator is "no instance": no entry, no page.
   integrationCase(sdk, 'UIM-EP-01', 5, 'an older locator (apiVersion 2) is treated as absent: no entry, no Fishball page, exactly one instance-missing line (K)', async (t) => {
     const { setup, page } = await shellOf(t, sdk, SCENARIO.older)
@@ -314,7 +307,6 @@ export function registerUShellCases(sdk) {
     await assertNoWindowEntries(page)
     assertDiagnostics(setup, 1)
   })
-  caseTest(sdk, 'UIM-EP-01', 6, 'the instance disabled → marks, Hand over, fish light and the tools, as #3', null, LATER.marks)
   // Q-U1: the once-per-activation diagnostic is now connector-missing.
   integrationCase(sdk, 'UIM-EP-01', '1 (BVA)', 'opening the page twice in one process adds no second connector-missing line', async (t) => {
     const setup = await hostFor(sdk, SCENARIO.none)
@@ -334,8 +326,6 @@ export function registerUShellCases(sdk) {
       await assertRefusedUnder(t, sdk, name)
     })
   }
-  caseTest(sdk, 'UIM-EP-02', '1–3, 5', 'the framed child page loads under each loopback name (a real child and its cookie redemption)', null, LATER.child)
-  caseTest(sdk, 'UIM-EP-02', 6, 'a ticket replayed under another loopback name is refused (bound to its hostname)', null, LATER.child)
 
   // ============================================================ UIM-DT-01 rows 3, 7, 7b
   // Q-U1: U alone has no local connector: one connector-missing error replaces instance-missing.
@@ -350,7 +340,6 @@ export function registerUShellCases(sdk) {
     assertNothingDrawn(setup, regs)
     assertConnectorMissing(setup, 1)
   })
-  caseTest(sdk, 'UIM-DT-01', 7, 'I + U: no relay over the lifecycle wire', null, LATER.relay)
   // Q-U1: a blank target means no local connector either, so embed-UI draws nothing; the target status is the instance's settings page's (R-UI-03 amended).
   integrationCase(sdk, 'UIM-DT-01', '7b', 'I + U, target blank (no local connector): nothing drawn; connector-missing once (Q-U1)', async (t) => {
     const { setup, regs } = await shellOf(t, sdk, SCENARIO.blank)

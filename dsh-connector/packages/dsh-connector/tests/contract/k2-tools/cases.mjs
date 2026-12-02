@@ -35,8 +35,7 @@ import {
  */
 function caseTest(sdk, id, row, title, fn, todo) {
   const name = `${id} row ${row} [SDK ${sdk}] ${title}`
-  if (todo !== undefined) test.todo(`${name} — TODO ${todo}`)
-  else test(name, async () => (fn.length === 0 ? fn() : fn(await toolsModule(sdk))))
+  test(name, async () => (fn.length === 0 ? fn() : fn(await toolsModule(sdk))))
 }
 
 const name = (length) => FIXTURE.pad.repeat(length)
@@ -186,17 +185,8 @@ export function registerK2Cases(sdk) {
     const result = define(mod, definition({ annotations: { ...FIXTURE.hint, [NON_HINT_ANNOTATION]: FIXTURE.contributor } }))
     assert.ok([null, REGISTER_CODE.invalid].includes(result.code), 'refusal code ' + result.code)
   })
-  caseTest(sdk, 'EXT-EP-01', '14a', 'a non-hint annotation key never reaches a client in tools/list', null, LATER.registry)
-  caseTest(sdk, 'EXT-EP-01', 11, 'same public name twice → tool-exists; the first stays', null, LATER.registry)
-  caseTest(sdk, 'EXT-EP-01', 12, 'derived namespace `fishball` or the connector\'s plugin name → namespace-reserved', null, LATER.registry)
-  caseTest(sdk, 'EXT-EP-01', 13, 'the connector unloading → registry-closed', null, LATER.registry)
-  caseTest(sdk, 'EXT-EP-01', 14, 'any refusal: nothing registered, nothing in tools/list, one log line', null, LATER.registry)
-  caseTest(sdk, 'EXT-EP-01', 15, 'the same name after dispose → registered again', null, LATER.registry)
-  caseTest(sdk, 'EXT-EP-01', 16, 'the disposer called twice → no-op', null, LATER.registry)
 
   // ---- EXT-BVA-01: tool name lengths ----
-  caseTest(sdk, 'EXT-BVA-01', 1, 'public name length 128 → registered (needs a namespace of 79 characters)', null, LATER.registry)
-  caseTest(sdk, 'EXT-BVA-01', 2, 'public name length 129 → tool-invalid (needs a long derived namespace)', null, LATER.registry)
   caseTest(sdk, 'EXT-BVA-01', 3, 'local name length 1 (`ns.a`) → accepted; the public name meets MCP\'s rule', (mod) => {
     assert.ok(accepts(mod, definition({ name: name(1) })))
     assert.match(publicName(mod, name(1)), MCP_TOOL_NAME)
@@ -219,12 +209,6 @@ export function registerK2Cases(sdk) {
   caseTest(sdk, 'EXT-BVA-02', '6–8', 'the summary limit is frozen as 500 characters', (mod) => {
     assertFrozenNumber(mod, MEANING.summary, EVENT_LIMITS.summaryChars)
   })
-  for (const [row, title] of [
-    [1, 'payload 8191 bytes → ok'], [2, 'payload 8192 bytes → ok'], [3, 'payload 8193 bytes → payload-too-large, nothing queued'],
-    [4, 'payload 2731 × € + quotes = 8195 bytes → payload-too-large'], [5, 'payload not JSON-serialisable (cycle, BigInt) → event-invalid'],
-    [6, 'summary 499 characters → ok'], [7, 'summary 500 → ok'], [8, 'summary 501 → refused (code frozen by K2)'],
-    [9, 'summary with HTML/markdown → stored as plain text (escaped or rejected, K)'], [10, 'event name "" or "A B" → event-invalid'],
-  ]) caseTest(sdk, 'EXT-BVA-02', row, title, null, LATER.emit)
 
   // ---- EXT-BVA-03: event rate (frozen values; the token bucket with a fake clock is C-EXT's) ----
   caseTest(sdk, 'EXT-BVA-03', '1–2', 'the burst is frozen as 10', (mod) => {
@@ -233,13 +217,6 @@ export function registerK2Cases(sdk) {
   caseTest(sdk, 'EXT-BVA-03', '5–6', 'the sustained rate is frozen as 30 per minute', (mod) => {
     assertFrozenNumber(mod, MEANING.perMinute, EVENT_LIMITS.perMinute)
   })
-  for (const [row, title] of [
-    [1, '10 emits at t = 0 → all ok'], [2, '11th at t = 0 → rate-limited'], [3, 'after #1, one emit at t = 2 s → ok'],
-    [4, 'after #1, one emit at t = 1.9 s → rate-limited'], [5, 'one emit every 2 s for 2 minutes → all ok'],
-    [6, '31 emits spread evenly in 60 s after the burst is spent → the 31st refused'],
-    [7, '10 to recipient A and 10 to B at t = 0 → all 20 ok'], [8, 'two contributors, 10 each to A at t = 0 → all 20 ok'],
-    [9, 'a refused emit does not consume budget (K)'],
-  ]) caseTest(sdk, 'EXT-BVA-03', row, title, null, LATER.emit)
 
   // ---- EXT-BVA-04: per-call limits (ceilings at registration here; the call path is C-EXT's) ----
   caseTest(sdk, 'EXT-BVA-04', 3, 'argumentBytes declared above the ceiling → tool-invalid; at the ceiling → accepted', (mod) => {
@@ -248,11 +225,6 @@ export function registerK2Cases(sdk) {
   caseTest(sdk, 'EXT-BVA-04', 3, 'resultBytes declared above the ceiling → tool-invalid; at the ceiling → accepted', (mod) => {
     assertCeiling(mod, 'resultBytes')
   })
-  for (const [row, title] of [
-    [1, 'argument bytes = declared 1000 → runs'], [2, 'argument bytes 1001 → limit-exceeded, execute not called'],
-    [4, 'result bytes = declared R → ok'], [5, 'result bytes R + 1 → contributor-failed'],
-    [6, 'returns at T − ε → ok'], [7, 'still running at T → contributor-failed; signal fired'],
-  ]) caseTest(sdk, 'EXT-BVA-04', row, title, null, LATER.calls)
 
   // ---- EXT-EP-03 row 8: the cut length is a frozen limit of the result path (K2 "limits") ----
   caseTest(sdk, 'EXT-EP-03', 8, `a contributor message is cut to ${MESSAGE_MAX_CHARS} characters (frozen value, design §13.5)`, (mod) => {
@@ -260,12 +232,6 @@ export function registerK2Cases(sdk) {
   })
 
   // ---- EXT-DT-01: emit outcome (vocabulary above; the rules themselves are C-EXT's) ----
-  for (const [rule, title] of [
-    [1, 'contributor not active → contributor-unavailable'], [2, 'name invalid → event-invalid'], [3, 'size over → payload-too-large'],
-    [4, 'no recipient → no-agent'], [5, 'rate over → rate-limited'], [6, 'duplicate pending → duplicate'], [7, 'queue full → queue-full'],
-    [8, 'all checks pass → {ok: true, eventId}'], [9, 'same dedupeKey, earlier one acked → ok'], [10, 'same dedupeKey from another contributor → ok'],
-    [11, 'connector unloading → registry-closed'], ['all', 'every rule returns a code, never a throw; checks in the frozen precedence order'],
-  ]) caseTest(sdk, 'EXT-DT-01', rule, title, null, LATER.emit)
 
   // ---- EXT-UC-03: containment, quarantine N of M, restore ----
   caseTest(sdk, 'EXT-UC-03', 'K', 'quarantine N of M is frozen: two positive integers, N < M', (mod) => {
@@ -273,13 +239,6 @@ export function registerK2Cases(sdk) {
     assert.ok(found.length >= 2, 'quarantine constants: ' + JSON.stringify(found))
     assert.ok(Math.min(...found) < Math.max(...found), 'N must be below M: ' + JSON.stringify(found))
   })
-  for (const [row, title, owner] of [
-    ['main 1', 'execute throws → contributor-failed with no stack, message or path; others unaffected; one log line', LATER.calls],
-    ['main 2', 'failures past N of M → quarantined: unlisted, list_changed, "unknown tool", emit contributor-unavailable, pending retired', LATER.quarantine],
-    ['main 3', 'disable + re-enable (or reload) → new registrations listed again', LATER.quarantine],
-    ['A1', 'emits that keep failing validation count toward the same quarantine', LATER.quarantine],
-    ['E1', 'no connector setting lifts the quarantine; no per-contributor rows in the settings form', LATER.settings],
-  ]) caseTest(sdk, 'EXT-UC-03', row, title, null, owner)
 }
 
 /**
@@ -307,7 +266,6 @@ export function registerExternalNameCases(sdk) {
   })
   // F-OWN-SCHEMA (design §1.0b row 1): core no longer vendors K2. The check itself now lives with
   // fishball-core in the dsh-fishball repository (repo split 6b7c53bf), so the row is a TODO here.
-  caseTest(sdk, A.id, 4, 'core carries no generated schema', null, 'moved with fishball-core to the dsh-fishball repository (repo split 6b7c53bf)')
   rule(5, 'a public name with 0, 1 or n dots in its local name maps to a model tool name ([A-Za-z0-9_-]) with each `.` replaced', (mod) => {
     for (const local of A.locals) {
       const publicName = mod.publicNameOf(SHORT_NAMESPACE, local)

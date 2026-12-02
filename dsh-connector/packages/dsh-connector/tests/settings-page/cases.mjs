@@ -25,8 +25,7 @@ const ID = Object.freeze({ uc01: 'AUTH-UC-01', uc15: 'AUTH-UC-15', st08: 'AUTH-S
 
 function row(sdk, id, part, title, fn, todo) {
   const name = caseName(sdk, id, part, title)
-  if (todo !== undefined) test.todo(`${name} — TODO ${todo}`)
-  else test(name, T, fn)
+  test(name, T, fn)
 }
 
 const url = (pathname) => new URL(pathname, FIXTURE.baseURI).href
@@ -151,7 +150,6 @@ export function registerSettingsPageCases(sdk) {
     assert.deepEqual(answer.json, { ok: true, notice: { code: SETTINGS_REFUSAL.tokenDuplicate, labels: [[FIXTURE.handLabel]] } })
     assert.ok(!answer.text.includes(FIXTURE.handKey), 'the notice carries the entry key')
   })
-  row(sdk, ID.uc01, 'main 2 (fence)', 'the route is owner-only behind DSH\'s Host and Origin fence', null, LATER.fence)
 
   // ---- PLAT-EP-03 row 1 and HAND-EP-01 row 3 (reworded): the routes and their registration ----
 
@@ -390,7 +388,6 @@ export function registerSettingsPageCases(sdk) {
     assert.ok(!notice.includes(FIXTURE.handKey), 'the notice shows the entry key')
     assert.ok(!treeText(view.tree()).includes(made.value), 'the page shows a value')
   })
-  row(sdk, ID.uc15, 'E2E', 'the real Plugins page opens this page from the connector row, and the clipboard holds the value after Copy', null, LATER.plugins)
 }
 
 /** Types `label` into the label field of the row of `key` (the row's text input, not its switch). */

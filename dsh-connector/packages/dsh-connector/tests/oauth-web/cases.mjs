@@ -207,7 +207,6 @@ export async function chain(w, { redirectUri } = {}) {
 export function row(sdk, id, part, title, fn, todo, options) {
   caseTest(sdk, id, part, title, todo === undefined ? async (t) => fn(await webWorld(t, sdk, options?.(t)), t) : null, todo)
 }
-const todo = (sdk, id, part, title, owner) => row(sdk, id, part, title, null, owner)
 /** A case on the module alone (no world). */
 export const plain = (sdk, id, part, title, fn) => caseTest(sdk, id, part, title, async (t) => fn(await webModule(sdk), t))
 
@@ -218,7 +217,6 @@ export const plain = (sdk, id, part, title, fn) => caseTest(sdk, id, part, title
 function useCases(sdk) {
   const uc = (part, title, fn, owner) => row(sdk, CASE.uc10, part, title, fn, owner)
 
-  todo(sdk, CASE.uc10, 'main step 1', 'the client\'s 401, both metadata documents with client_id_metadata_document_supported, S256 and authorization_endpoint on the approval listener', LATER.metadata)
   uc('main step 2', 'the connector fetches the client\'s CIMD for /authorize and shows the page', async (w) => {
     const flow = await open(w)
     assert.deepEqual(w.cimd.calls, [FIXTURE.clientId])
@@ -249,7 +247,6 @@ function useCases(sdk) {
     assert.deepEqual({ id: pair.id, name: pair.name, pairedAt: pair.pairedAt, clientIdUrl: pair.clientIdUrl, redirectUri: pair.redirectUri },
       { id: ID.agentW, name: null, pairedAt: at(seconds(1)), clientIdUrl: FIXTURE.clientId, redirectUri: FIXTURE.redirect })
   })
-  todo(sdk, CASE.uc10, 'main step 5 (display)', 'E5\'s principal reads ID: agent-w-1 wherever it is shown (R-NAME-08)', LATER.marks)
   uc('main step 6', 'the code with verifier, redirect, client_id and resource → scope fishball, 3600 s, a refresh token; the AT is the bound id\'s, audience-bound; no pair call', async (w) => {
     const c = await chain(w)
     const access = w.store.getAccess(digest(c.first.access_token))
@@ -261,7 +258,6 @@ function useCases(sdk) {
       { entryKey: E(5), clientId: FIXTURE.clientId, audience: w.urls.resource })
     assert.equal(w.pairs.calls.filter(([n]) => n === 'pair').length, 0, 'no pair call')
   })
-  todo(sdk, CASE.uc10, 'main step 6 (MCP)', 'MCP calls succeed at full power with that access token', LATER.mcp)
   uc('main step 7', 'an hour later the refresh token gives a new AT and a new RT; concurrent refreshes within 10 s all get the identical successor', async (w) => {
     const c = await chain(w)
     w.clock.set(at(LIFETIME.accessTokenMs))
@@ -402,8 +398,6 @@ function useCases(sdk) {
     for (const b of w.browsers) for (const r of b.responses) if (r.headers[HTTP_HEADER.location] === undefined) assertPageHeaders(r)
     assertNoLeak(w, V(5))
   })
-  todo(sdk, CASE.uc10, 'post (settings)', 'native settings show E5 paired with its client-id URL; disable, re-enable and delete work', LATER.wire)
-  todo(sdk, CASE.uc10, 'end to end', 'the DSH SDK client on both SDKs and the Python MCP client authorize and cancel against the wired connector', LATER.wire)
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -517,21 +511,18 @@ function equivalencePartitions(sdk) {
     const body = assertGrantOk(await redeem(w, flow, { [PARAM.resource]: tunnelUrls.resource }, { origin: tunnel }))
     assert.equal(w.store.getAccess(digest(body.access_token)).audience, tunnelUrls.resource)
   }, trusted)
-  todo(sdk, CASE.ep10, '1 (DSH listener)', 'PRM, AS metadata and the token endpoint under https://fb.example, authorization_endpoint on the tunnel', LATER.metadata)
   ep10('2', 'a tunnel host not in --trusted-host → refused before authentication on the approval listener', async (w) => {
     w.tokens.add(5, V(5))
     const flow = await open(w, { browser: tunnelBrowser(w) })
     assert.equal(flow.page.status, HTTP_STATUS.forbidden)
     assert.deepEqual(w.cimd.calls, [], 'nothing processed')
   })
-  todo(sdk, CASE.ep10, '2 (DSH listener)', 'the same refusal on DSH\'s listener', LATER.metadata)
   ep10('3', 'an AT issued under https://fb.example has that audience, not http://127.0.0.1', async (w) => {
     w.tokens.add(5, V(5))
     const flow = await approve(w, {}, { browser: tunnelBrowser(w), overrides: { [PARAM.resource]: tunnelUrls.resource } })
     const body = assertGrantOk(await redeem(w, flow, { [PARAM.resource]: tunnelUrls.resource }, { origin: tunnel }))
     assert.notEqual(w.store.getAccess(digest(body.access_token)).audience, w.urls.resource)
   }, trusted)
-  todo(sdk, CASE.ep10, '3 (MCP)', 'that AT used under http://127.0.0.1 → 401 (other canonical URI)', LATER.verifier)
   ep10('4', 'X-Forwarded-Proto: http from the tunnel is ignored: iss stays https', async (w) => {
     w.tokens.add(5, V(5))
     const b = tunnelBrowser(w)
@@ -541,11 +532,9 @@ function equivalencePartitions(sdk) {
     const res = await b.authorize({ token: V(5) }, { headers: { [HTTP_HEADER.forwardedProto]: HOSTS.loopbackScheme.replace(':', '') } })
     assert.equal(redirectOf(res)?.params[PARAM.iss], tunnelUrls.issuer)
   }, trusted)
-  todo(sdk, CASE.ep10, '5', 'only DSH\'s listener forwarded: machine exchange works, the page is unreachable (documented in the README)', LATER.docs)
   plain(sdk, CASE.ep10, '6', 'the module offers no tunnel, relay or exposure option', (mod) => {
     assert.deepEqual(Object.keys(mod).filter((name) => /tunnel|relay|expos/i.test(name)), [])
   })
-  todo(sdk, CASE.ep10, '6 (settings)', 'the connector\'s settings hold no tunnel, relay or exposure setting', LATER.wire)
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -873,7 +862,6 @@ function decisionTables(sdk) {
     assert.equal(a.logger.lines.filter((l) => l.level === 'warn' || l.level === 'error').length, 1, 'one diagnostic')
     assert.equal((await probe(port)).body, STUB.holderMarker)
   })
-  todo(sdk, CASE.dt09, '3 (metadata)', 'the metadata keeps authorization_endpoint on the default port; MCP and machine exchange work; stock clients accept it', LATER.metadata)
   dt09('4', 'a clash, then the other process frees the port → bound again on the next retry (APPROVAL_LISTENER.retryMs), status ok', async (w, t) => {
     const port = await freePort()
     const holder = await holdPort(t, port)
@@ -897,7 +885,6 @@ function decisionTables(sdk) {
     assert.equal(read(a.l.port), port)
     assert.ok(await served_(w, port))
   })
-  todo(sdk, CASE.dt09, '5 (metadata)', 'authorization_endpoint follows the new port', LATER.metadata)
   dt09('6', 'P equal to DSH\'s own web port → not open, approval-port-in-use; DSH\'s listener keeps answering', async (w, t) => {
     const dshPort = await freePort()
     await holdPort(t, dshPort)
@@ -1116,7 +1103,6 @@ function stateTransitions(sdk) {
     assert.equal(sawCall(w, 'revokeChain'), false, 'an unknown token revoked the chain')
     assertGrantOk(await refresh(w, bodies[1].refresh_token))
   })
-  todo(sdk, CASE.st05, '3 (MCP)', 'the revoked chain\'s access tokens get 401 at the MCP endpoint', LATER.verifier)
   st05('3a', 'Chain(RT2, RT1 spent < 10 s ago) → RT1 again, same client and resource → the identical response; nothing revoked', async (w) => {
     const c = await chain(w)
     const issued = await refresh(w, c.rt)
@@ -1154,7 +1140,6 @@ function stateTransitions(sdk) {
       assertGrantError(await refresh(w, c.rt), OAUTH_ERROR.invalidGrant)
     })
   }
-  todo(sdk, CASE.st05, '6 (MCP)', 'the entry\'s access tokens get 401 after disable or delete', LATER.verifier)
   // Row 7's "re-entering is already-paired" is superseded by R-OA-22 (1.33 Q-A2 A; relayed reading,
   // PAGE-ID-USE-CASES.md): the same id reconnects; the revoked chain stays revoked.
   st05('7', 'Revoked (entry disabled) → re-enabled → Revoked: no refresh token revived; re-entering the token with the bound id reconnects (a new chain, the same principal)', async (w) => {

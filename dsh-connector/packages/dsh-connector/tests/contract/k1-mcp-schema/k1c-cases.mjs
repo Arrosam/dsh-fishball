@@ -246,5 +246,4 @@ export function registerK1cCases(sdk) {
   // ======================================================================================
   // F-OWN-SCHEMA (design §1.0b row 1) withdraws both vendored-export rows.
   // The check itself now lives with fishball-core in the dsh-fishball repository (repo split 6b7c53bf).
-  caseTest(sdk, 'K1c-EP-10', 1, 'core carries no generated schema', null, 'moved with fishball-core to the dsh-fishball repository (repo split 6b7c53bf)')
 }

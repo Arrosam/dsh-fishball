@@ -18,7 +18,7 @@ import path from 'node:path'
 import { blankComments, model, splitTop, unwrapPromise } from '../k3-host-services/declarations.mjs'
 import { RESOLVE_DEPTH } from '../k3-host-services/constants.mjs'
 import { SKILL_SDK } from 'dsh-connector-test-helpers/sdk'
-import { caseTest, declarationText, todos } from './cases.mjs'
+import { caseTest, declarationText } from './cases.mjs'
 import { MCP } from './constants.mjs'
 import { folderTexts, leaves } from './schema-module.mjs'
 import {
@@ -355,19 +355,6 @@ export function registerK1bCases(sdk) {
   // ======================================================================================
   // Behaviour (W2): the gate's and the registry's implementations
   // ======================================================================================
-  todos(sdk, 'K1b-UC-01', K1B_LATER.http, [
-    ['PLAT-EP-01 1–6', 'one MCP request through check → bearer → admit: 405, 403, 401 (beats 413), 413, 400 -32022, dispatched'],
-    ['PLAT-UC-01 E3', 'GET and DELETE on the MCP endpoint: 405 with no body and Allow: POST'],
-  ])
-  todos(sdk, 'K1b-DT-05', K1B_LATER.http, [
-    ['1–4', 'check per surface: foreign Host (AUTH-EP-09 row 5) → 403; present Origin → 403 on mcp/token, own origin passes on approval; non-loopback http listener → 503 {error: insecure-listener}; an unlisted path skips only 405'],
-  ])
-  todos(sdk, 'K1b-BVA-02', K1B_LATER.http, [
-    ['PLAT-BVA-02 1–4', 'admit on mcp: bodyBytes = limit − 1 and limit pass, limit + 1 → 413; in-flight = max then one more → 429 Retry-After 1; counted per entryKey, a pair-only caller included'],
-  ])
-  todos(sdk, 'K1b-ST-02', K1B_LATER.http, [
-    ['1–3', 'an in-flight slot: taken by a pass, freed by done(); a listen stream frees it once open; a refusal takes none'],
-  ])
   // K1b-UC-02 (the token endpoint over the gate, the grant dispatch) and K1b-DT-06 (GrantRegistry)
   // run against C-OAUTH's implementation in packages/dsh-connector/tests/oauth/cases.mjs, under the same case ids.
   // K1b-DT-07 (the approval listener over the gate) runs in packages/dsh-connector/tests/oauth-web (C-OAUTH-WEB's suite).

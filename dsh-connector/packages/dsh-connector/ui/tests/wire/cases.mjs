@@ -48,5 +48,4 @@ export function registerUWireCases(sdk) {
     assert.equal(Object.hasOwn(answer.json, WIRE.legacyKey), false)
   })
   // HAND-UC-02 main 3 (Take back through the real route) moved to packages/dsh-connector/tests/marks (DESIGN.md §28).
-  test.todo(caseName(sdk, 'UIM-DT-01', 'C-WIRE', 'full real connector row supplies dshConnectorUi (C-WIRE; stand-in used above)'))
 }

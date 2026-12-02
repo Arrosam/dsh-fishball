@@ -125,5 +125,4 @@ export function registerK1MultiCases(sdk) {
     assert.deepEqual(MULTI_README.words.filter((w) => !w.test(body)).map(String), [])
   })
 
-  for (const title of MULTI_LATER.rows) caseTest(sdk, 'K1-MULTI-EP-06', 'behaviour', title, null, MULTI_LATER.connector)
 }

@@ -40,11 +40,9 @@ import {
  */
 export function caseTest(sdk, id, row, title, fn, todo) {
   const name = `${id} row ${row} [SDK ${sdk}] ${title}`
-  if (todo !== undefined) test.todo(`${name} — TODO ${todo}`)
-  else test(name, async () => (fn.length === 0 ? fn() : fn(await schemaModule(sdk))))
+  test(name, async () => (fn.length === 0 ? fn() : fn(await schemaModule(sdk))))
 }
 /** A list of rows that only a later task can run. */
-export const todos = (sdk, id, owner, rows) => { for (const [row, title] of rows) caseTest(sdk, id, row, title, null, owner) }
 
 const assertExported = (mod, values, what, strings = exportedStrings(mod)) => {
   assert.deepEqual(values.filter((v) => !strings.has(v)), [], `${what}: not exported as data by ${SCHEMA_MODULE.specifier}`)
@@ -175,14 +173,6 @@ export function registerK1Cases(sdk) {
       assert.equal(validate(schema)({ [NO_NOTIFY.argument]: true }), false, n + ' accepts ' + NO_NOTIFY.argument)
     }
   })
-  todos(sdk, 'PLAT-EP-02', LATER.tools, [
-    ['4a', 'session_read / sessions_list of a session another principal manages → forbidden / omitted'],
-    ['5', 'any refusal over MCP: isError true, structuredContent and the same JSON as a text block'],
-    ['6', 'any success over MCP: isError false, structuredContent plus the same JSON as text'],
-  ])
-  todos(sdk, 'WATCH-UC-03', LATER.tools, [['E1', 'a tools/call to each removed watch tool → the MCP "unknown tool" error']])
-  todos(sdk, 'WATCH-UC-01', LATER.route, [['E1', 'session_start with notifyWhenFinished over MCP → isError, invalid-arguments, nothing started']])
-  todos(sdk, 'WATCH-ST-01', LATER.route, [['1–8', 'watch follows management (start, hand over, release, take back, revoke, succession)']])
 
   // ======================================================================================
   // AUTH-UC-02 (P:S7, K) and NAME-DT-01: the pair result shapes
@@ -230,10 +220,6 @@ export function registerK1Cases(sdk) {
   caseTest(sdk, 'AUTH-UC-02', 'E3', 'the 403 error_description hints not-paired and id-mismatch are frozen (R-ID-06)', (mod) => {
     assertExported(mod, Object.values(SCOPE_HINT), 'insufficient_scope hints')
   })
-  todos(sdk, 'AUTH-UC-02', LATER.pair, [
-    ['1–6', 'first authentication and pair over HTTP and MCP (401 challenge, metadata, pair-only token, pair, full power)'],
-    ['E1–E3', 'no id → invalid_client; pair race → one binds; session_start before pair → 403 not-paired'],
-  ])
 
   // ======================================================================================
   // OAuth metadata and error mapping (K1 row; AUTH-UC-08, AUTH-EP-01 rows 5–6, AUTH-EP-02 row 11)
@@ -278,9 +264,6 @@ export function registerK1Cases(sdk) {
     for (const [code, status] of Object.entries(ERROR_STATUS)) assert.ok(statusesFor(mod, code).includes(status), `${code} → ${status}; found ${statusesFor(mod, code)}`)
   })
   for (const [id, row, what] of RECORDED.filter(([id]) => id === 'AUTH-EP-01' || id === 'AUTH-EP-02')) caseTest(sdk, id, row, `K recorded: ${what}`, () => assertRecorded(id, row))
-  todos(sdk, 'AUTH-EP-01', LATER.oauth, [['1–11', 'token endpoint request classes over HTTP (basic, post, grants, resource, query secret, no auth)']])
-  todos(sdk, 'AUTH-EP-02', LATER.http, [['1–14', 'bearer value classes at the MCP endpoint (401s byte-identical, query tokens refused)']])
-  todos(sdk, 'AUTH-UC-08', LATER.oauth, [['main, A1, A2, E1', 'the stock ClientCredentialsProvider end to end; issuer pinning; per-host issuer; audience']])
 
   // ======================================================================================
   // AUTH-EP-03 (unit rows) and AUTH-BVA-02: the fishball id validator (R-ID-02)
@@ -307,7 +290,6 @@ export function registerK1Cases(sdk) {
     assert.ok(re, 'no frozen id pattern')
     assert.equal(re.test(IDS.pad.repeat(IDS.maxChars - 1) + IDS.dot), false)
   })
-  todos(sdk, 'AUTH-EP-03', LATER.oauth, [['1–9', 'id classes at the token endpoint (invalid_client), case sensitivity, id-taken, one principal']])
 
   // AUTH-BVA-03 rows 1–7 (the user-set token length) are withdrawn by design §5.9 (requirements
   // 1.27: every value is generated; no length rule). The generated value's form is k1d-amendments' row.
@@ -343,9 +325,7 @@ export function registerK1Cases(sdk) {
   caseTest(sdk, 'AUTH-BVA-05', '1–3', `the lastSeenAt write bound is frozen as ${DURATION_S.lastSeen} s (D§5.8, K)`, (mod) => {
     assertDuration(mod, MEANING.lastSeen, DURATION_S.lastSeen, 'lastSeenAt bound')
   })
-  todos(sdk, 'AUTH-BVA-01', LATER.oauth, [['1–8', 'requests at t0 … t0 + 3601 with a fake clock; re-authentication at expiry; no extension by use']])
   // AUTH-BVA-07, AUTH-BVA-08, AUTH-ST-05, AUTH-DT-09 rows 1–7, AUTH-EP-08, AUTH-ST-04 and AUTH-DT-08 run in packages/dsh-connector/tests/oauth-web.
-  todos(sdk, 'AUTH-BVA-05', LATER.pair, [['1–5', 'lastSeenAt at 0 / 59 / 60 s after the last write, after pairing, on a 401']])
   // AUTH-DT-04 and AUTH-UC-06 (revocation effects) run in packages/dsh-connector/tests/revocation (C-REVOKE).
 
   // ======================================================================================
@@ -356,7 +336,6 @@ export function registerK1Cases(sdk) {
     assert.ok(limits.some((v) => v >= STOCK_TOKEN_REQUESTS_PER_FAILED_CALL), 'every frozen limit trips the stock client: ' + limits)
     assert.ok(secondsAt(mod, MEANING.rateWindow).some((l) => l.seconds > 0), 'no rate window frozen with a unit in its name')
   })
-  todos(sdk, 'AUTH-BVA-06', LATER.oauth, [['1–5, 7', '1, 2, LIMIT, LIMIT + 1 requests per window; the next window; authorization_code counted alike']])
   caseTest(sdk, 'AUTH-DT-09', 1, 'a fixed default approval port is frozen, a valid TCP port (R-OA-20, Q-OA-7 A, K)', (mod) => {
     const ports = frozenPositive(mod, MEANING.approvalPort, 'approval port')
     assert.ok(ports.every((p) => p >= PORT_RANGE.min && p <= PORT_RANGE.max), 'not a TCP port: ' + ports)
@@ -372,7 +351,6 @@ export function registerK1Cases(sdk) {
     assert.ok(secondsAt(mod, MEANING.cimdTime).some((l) => l.seconds > 0), 'no CIMD time bound frozen with a unit in its name')
   })
   // AUTH-EP-04 rows 1 and 8 run in packages/dsh-connector/tests/tokens (rows 2–7a withdrawn, design §5.9).
-  todos(sdk, 'AUTH-EP-05', LATER.oauth, [['1–6', 'uniform invalid_client on failures; 100 failures; constant-time comparator']])
 
   // ======================================================================================
   // K1a (R-OA-17): one failure limit shared by the token endpoint and the approval page
@@ -408,17 +386,6 @@ export function registerK1Cases(sdk) {
   // ======================================================================================
   // Provisional on spike V3-S7c (P:S7c)
   // ======================================================================================
-  todos(sdk, 'AUTH-UC-12', LATER.adapter, [
-    ['main 1–5', 'a dsh-mcp-client row authorizes through the adapter and refreshes single-flight across lifetimes'],
-    ['A1–A2', 'connector restart and DSH N restart: refresh with the persisted refresh token, no browser step'],
-    ['E1–E3', 'entry disabled → invalid_grant reported once; cancel; adapter disabled'],
-    ['post', 'only standard OAuth at M; no token or verifier in N\'s row config, logs or pages; no host patch'],
-  ])
-  todos(sdk, 'AUTH-ST-06', LATER.adapter, [
-    ['1–4', 'Unauthorized → Authorizing → Connected; wrong iss or state; access_denied'],
-    ['5–9', 'Connected → Refreshing (single-flight) → Connected / NeedsAuthorization; 401 after a connector restart'],
-    ['10', 'adapter disabled → Stopped; nothing written to the row config'],
-  ])
 
   // ======================================================================================
   // NAME-EP-01 rows 11–12, NAME-BVA-01 (K: code points after NFC)
@@ -427,9 +394,6 @@ export function registerK1Cases(sdk) {
     assertNumber(mod, MEANING.nameMax, NAME_MAX_CHARS, 'name maximum')
   })
   for (const [id, row, what] of RECORDED.filter(([id]) => id.startsWith('NAME-'))) caseTest(sdk, id, row, `K recorded: ${what}`, () => assertRecorded(id, row))
-  todos(sdk, 'NAME-BVA-01', LATER.pair, [['1–10', 'name lengths 0, 1, 2, 63, 64, 65 and the normalisation edges (trim, inner runs, NFD → NFC)']])
-  todos(sdk, 'NAME-EP-01', LATER.pair, [['1–12', 'name normalisation and validity classes through set_name / pair']])
-  todos(sdk, 'NAME-DT-01', LATER.pair, [['1–5', 'pair({name?}) outcomes over MCP']])
 
   // ======================================================================================
   // EVT: event types (R-EVS-02), mailbox shapes, page limit (EVT-BVA-01, K), capacity (EVT-BVA-02, K)
@@ -471,12 +435,6 @@ export function registerK1Cases(sdk) {
     assertNumber(mod, MEANING.queued, MAX_QUEUED_DEFAULT, 'maxQueuedInputs')
   })
   for (const [id, row, what] of RECORDED.filter(([id]) => id.startsWith('EVT-'))) caseTest(sdk, id, row, `K recorded: ${what}`, () => assertRecorded(id, row))
-  todos(sdk, 'EVT-BVA-01', LATER.mailbox, [['1–7', 'poll pages of 0, 1, LIMIT, LIMIT + 1 events; limit 0 and LIMIT + 1; order']])
-  todos(sdk, 'EVT-BVA-02', LATER.mailbox, [['1–4', 'max − 1, max, a handover at max, max then one acked']])
-  todos(sdk, 'EVT-EP-02', LATER.mailbox, [['1–8', 'mailbox access by pair; foreign ack; wrong digest; summary only; no answer authority from an ack']])
-  todos(sdk, 'EVT-ST-01', LATER.mailbox, [['1–9', 'one mailbox event: commit, poll, ack, retire, hold 30 days, drop, re-enable']])
-  todos(sdk, 'EVT-EP-01', LATER.route, [['1–16', 'event types and their one recipient']])
-  todos(sdk, 'EVT-DT-02', LATER.intercept, [['7', 'a negative interception priority (K)']])
 
   // ======================================================================================
   // R-HOST-09: the offer-id format `<request>.r<n>` (K1 freezes it)
@@ -496,12 +454,7 @@ export function registerK1Cases(sdk) {
     frozenPositive(mod, MEANING.inFlight, 'in-flight limit')
   })
   for (const [id, row, what] of RECORDED.filter(([id]) => id.startsWith('PLAT-'))) caseTest(sdk, id, row, `K recorded: ${what}`, () => assertRecorded(id, row))
-  todos(sdk, 'PLAT-UC-01', LATER.http, [['main, E1–E6', '2026-07-28 client flow; initialize, old version, GET/DELETE, resources/subscribe, Mcp-Session-Id, header mismatch']])
-  todos(sdk, 'PLAT-BVA-02', LATER.http, [['1–4', 'body limit − 1, limit, limit + 1 (413 structured); in-flight max + 1 (429 structured)']])
   // C-WIRE-2 (the user: "不给ask_agent工具"; q5 no designated agent): message_agent routing only; it runs
   // in packages/dsh-connector/tests/routing (PLAT-UC-03) and on a real DSH in dsh-connector.interactions (MSG-*).
-  todos(sdk, 'PLAT-UC-03', LATER.route, [['main, A1, E1, E2', 'message_agent routing: a managed session\'s message to its manager; not-managed otherwise']])
   // PLAT-UC-07 (the ask card) is F-ASKCARD's: test/v3/fishball-core/asks/cases.mjs.
-  todos(sdk, 'PLAT-BVA-01', LATER.board, [['1–3', 'board done-item visibility at 29 d 23:59:59, 30 d, 30 d + 1 s (fake clock)']])
-  todos(sdk, 'PLAT-DT-02', LATER.status, [['1–4', 'standalone set completeness']])
 }

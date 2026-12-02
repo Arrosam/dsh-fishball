@@ -124,7 +124,6 @@ export const setName = (w, n, name) => w.store.setName(w.store.pairOf(E(n)).prin
 export function row(sdk, id, part, title, fn, todo) {
   caseTest(sdk, id, part, title, todo === undefined ? async (t) => fn(await pairWorld(t, sdk), t) : null, todo)
 }
-const todo = (sdk, id, part, title, owner) => row(sdk, id, part, title, null, owner)
 
 // ---------------------------------------------------------------------------------------------
 // Use Cases
@@ -132,12 +131,10 @@ const todo = (sdk, id, part, title, owner) => row(sdk, id, part, title, null, ow
 
 function useCases(sdk) {
   const uc02 = (part, title, fn, owner) => row(sdk, CASE.uc02, part, title, fn, owner)
-  todo(sdk, CASE.uc02, 'main step 1', 'no token: 401 with the bearer challenge and no error=', LATER.mcpEndpoint)
   uc02('main step 3 (store)', 'an access token of agent-a on the unbound E1 has pair-only power (not-paired)', (w) => {
     assert.equal(w.store.pairOf(E(1)), undefined, 'E1 starts unbound')
     assert.deepEqual(w.power(E(1), ID.agentA), NOT_PAIRED)
   })
-  todo(sdk, CASE.uc02, 'main step 4', 'server/discover and tools/list with the pair-only token list pair only', LATER.mcpEndpoint)
   uc02('main step 5', 'pair({}) binds E1 to agent-a with a generated name (2026-11-21), not shown as ID: agent-a', async (w) => {
     const name = assertPairedGenerated(await w.store.pair(E(1), ID.agentA, undefined, at()), ID.agentA)
     assert.deepEqual(labelOf(w.store.pairOf(E(1))), { name }, 'shown by its generated name')
@@ -146,7 +143,6 @@ function useCases(sdk) {
     await bind(w, 1, ID.agentA)
     assert.deepEqual(w.power(E(1), ID.agentA), FULL)
   })
-  todo(sdk, CASE.uc02, 'main step 6 (endpoint)', 'inbox_poll, subscriptions/listen and tools/list succeed with the same token; a new token request returns scope fishball', LATER.mcpEndpoint)
   uc02('A1', 'pair({name: "Agent A"}) with a free name: named, nameAssigned true', async (w) => {
     assert.deepEqual(await w.store.pair(E(1), ID.agentA, NAME.agentA, at()), assigned(ID.agentA, NAME.agentA))
     assert.equal(w.store.pairOf(E(1)).name, NAME.agentA)
@@ -163,7 +159,6 @@ function useCases(sdk) {
     assert.deepEqual(w.power(E(1), ID.agentA), NOT_PAIRED)
     assert.deepEqual(w.snapshot(), [])
   })
-  todo(sdk, CASE.uc02, 'E3', 'session_start before pair: HTTP 403 insufficient_scope, scope="agent", not-paired; nothing started', LATER.mcpEndpoint)
   uc02('post', 'the binding is durable across a connector restart, with pairedAt set and the id the client chose', async (w) => {
     await bind(w, 1, ID.agentA, undefined, at(FIXTURE.t1Offset))
     const before = w.store.pairOf(E(1))
@@ -173,7 +168,6 @@ function useCases(sdk) {
     assert.equal(w.store.pairOf(E(1)).id, ID.agentA, 'the connector never generated or changed the id (R-ID-08)')
     assert.deepEqual(w.power(E(1), ID.agentA), FULL)
   })
-  todo(sdk, CASE.uc02, 'post (settings)', 'native settings show E1 paired, bound id, name, lastSeenAt, connected', LATER.wire)
 
   // AUTH-UC-04: E1 bound to 123, named "Fishball", pairedAt T1, lastSeenAt T2.
   const uc04 = (part, title, fn, owner) => row(sdk, CASE.uc04, part, title, fn, owner)
@@ -209,7 +203,6 @@ function useCases(sdk) {
     assert.deepEqual(w.power(E(1), ID.n999), ID_MISMATCH)
     await assertRefused(w, () => w.store.pair(E(1), ID.n999, undefined, at(FIXTURE.t2Offset)), alreadyPaired(false, bound))
   })
-  todo(sdk, CASE.uc04, 'A1 (endpoint)', 'id 999: token scope agent:pair; any other call 403 insufficient_scope (id-mismatch)', LATER.mcpEndpoint)
   uc04('A2', 'B switches to an unbound E2 and a new id: pairs normally', async (w) => {
     await boundE1(w)
     assertPairedGenerated(await w.store.pair(E(2), ID.n999, undefined, at()), ID.n999)
@@ -228,7 +221,6 @@ function useCases(sdk) {
     assert.deepEqual(w.store.pairOf(E(1)), bound)
     assert.deepEqual(w.store.byPrincipal(bound.principalKey), bound, 'the same principal key names the same pair')
   })
-  todo(sdk, CASE.uc04, 'post (mailbox)', 'agent B with E1 + 123 sees the original principal\'s mailbox (R-ID-11)', LATER.mailbox)
 
   // NAME-UC-01: C has principals named "Fishball" and "Ops".
   const nameUc01 = (part, title, fn) => row(sdk, CASE.nameUc01, part, title, async (w) => { await holders(w, [NAME.fishball, NAME.ops]); await fn(w) })
@@ -267,7 +259,6 @@ function useCases(sdk) {
     assert.deepEqual(await setName(w, 2, NAME.indexer), { ok: true, name: NAME.indexer })
     assert.equal(w.store.pairOf(E(2)).name, NAME.indexer)
   })
-  todo(sdk, CASE.nameUc03, 'main (endpoint)', 'set_name with a pair-only token: HTTP 403 insufficient_scope', LATER.mcpEndpoint)
   nameUc03('A1', 'set_name its own name "Fishball-2": ok, nothing else changes', async (w) => {
     const before = w.snapshot()
     assert.deepEqual(await setName(w, 2, NAME.fishball2), { ok: true, name: NAME.fishball2 })
@@ -301,8 +292,6 @@ function equivalencePartitions(sdk) {
       }
     })
   }
-  todo(sdk, CASE.ep03, '2c', 'core setting identity.id = "fb.1" is refused id-invalid', LATER.coreIdentity)
-  todo(sdk, CASE.ep03, '2d', 'generated identity.id is fb- + 16 lowercase base32', LATER.coreIdentity)
   row(sdk, CASE.ep03, '7', 'case-sensitive: E1 bound to abc; ABC is pair-only (id-mismatch), and ABC is another id for a second entry', async (w) => {
     const bound = await bind(w, 1, ID.abc)
     assert.deepEqual(w.power(E(1), ID.ABC), ID_MISMATCH)
@@ -321,12 +310,9 @@ function equivalencePartitions(sdk) {
     assert.deepEqual(w.store.byPrincipal(pair.principalKey), pair)
     assert.equal(w.store.list().length, 1)
   })
-  todo(sdk, CASE.ep03, '9 (mailbox)', 'both clients see the same mailbox', LATER.mailbox)
 
   // AUTH-EP-06: columns "unbound entry" (E1) and "entry bound to another id" (E2 bound to b).
   const columns = async (w) => { await bind(w, 2, ID.b); return { unbound: w.power(E(1), ID.a), other: w.power(E(2), ID.a) } }
-  todo(sdk, CASE.ep06, '1', 'server/discover with a pair-only token: ok', LATER.mcpEndpoint)
-  todo(sdk, CASE.ep06, '2', 'tools/list with a pair-only token lists pair only', LATER.mcpEndpoint)
   row(sdk, CASE.ep06, '3', 'pair: an unbound entry pairs; an entry bound to another id answers already-paired, idMatches false', async (w) => {
     const other = await bind(w, 2, ID.b)
     assertPairedGenerated(await w.store.pair(E(1), ID.a, undefined, at()), ID.a)
@@ -336,7 +322,6 @@ function equivalencePartitions(sdk) {
     row(sdk, CASE.ep06, `${n} (store)`, `${call}: the live power is pair-only, not-paired (unbound) / id-mismatch (bound to another id)`, async (w) => {
       assert.deepEqual(await columns(w), { unbound: NOT_PAIRED, other: ID_MISMATCH })
     })
-    todo(sdk, CASE.ep06, n, `${call} with a pair-only token: 403 insufficient_scope, scope="agent", with that description`, LATER.mcpEndpoint)
   }
 
   // NAME-EP-01: the class through set_name on a principal named "Watcher" (unchanged on a refusal).
@@ -366,7 +351,6 @@ function equivalencePartitions(sdk) {
     await bind(w, 2, ID.b)
     assert.deepEqual(await setName(w, 2, NAME.watcher), { ok: true, name: NAME.watcher }, 'the cleared name is free')
   })
-  todo(sdk, CASE.nameEp01, '12 (schema)', 'set_name with a non-string, non-null name over MCP: invalid-arguments', LATER.wire)
 
   // NAME-EP-02: A (entry 1) holds `holds`; B (entry 2) calls set_name with `sets`.
   for (const [n, holds, sets, holder, taken] of UNIQUENESS) {
@@ -397,8 +381,6 @@ function equivalencePartitions(sdk) {
     assert.deepEqual(w.power(E(1), ID.a), FULL)
     assert.deepEqual(await setName(w, 1, NAME.bob), { ok: true, name: NAME.bob })
   })
-  todo(sdk, CASE.nameEp03, '2', 'pair-only, unbound: HTTP 403 insufficient_scope (not-paired)', LATER.mcpEndpoint)
-  todo(sdk, CASE.nameEp03, '3', 'pair-only, bound to another id: HTTP 403 insufficient_scope (id-mismatch)', LATER.mcpEndpoint)
   row(sdk, CASE.nameEp03, '5', 'a nameless browser principal: set_name works and its name replaces ID: <id>', async (w) => {
     const bound = await w.store.bindFromPage(E(5), ID.agentW, undefined, FIXTURE.client, at())
     assert.equal(bound.ok, true, JSON.stringify(bound))
@@ -406,15 +388,8 @@ function equivalencePartitions(sdk) {
     assert.deepEqual(await setName(w, 5, NAME.watcher), { ok: true, name: NAME.watcher })
     assert.deepEqual(labelOf(w.store.pairOf(E(5))), { name: NAME.watcher })
   })
-  todo(sdk, CASE.nameEp03, '4', 'no or invalid access token: 401', LATER.mcpEndpoint)
 
   // NAME-EP-04: where a nameless principal is shown.
-  todo(sdk, CASE.nameEp04, '1', 'managed-session mark: **ID:** agent-x', LATER.marks)
-  todo(sdk, CASE.nameEp04, '2', 'Hand over button / dropdown row: "Hand over to ID: agent-x"', LATER.marks)
-  todo(sdk, CASE.nameEp04, '3', 'token entry status in native settings: ID: agent-x', LATER.wire)
-  todo(sdk, CASE.nameEp04, '4', 'designated-Fishball setting: ID: agent-x', LATER.wire)
-  todo(sdk, CASE.nameEp04, '5', 'connector notes: "managed by ID: agent-x"', LATER.routeNotes)
-  todo(sdk, CASE.nameEp04, '6', 'call.principal.name given to contributors is null', LATER.contributor)
   row(sdk, CASE.nameEp04, '7', 'two nameless principals never clash with each other (two page binds with no name)', async (w) => {
     await bindNameless(w, 1, ID.x)
     await bindNameless(w, 2, ID.other)
@@ -459,7 +434,6 @@ function boundaryValues(sdk) {
   row(sdk, CASE.bva05, '4', 'the first request after pairing: lastSeenAt equals its time', async (w) => {
     assert.equal((await lastWrite(w)).written, at(FIXTURE.firstRequestOffset))
   })
-  todo(sdk, CASE.bva05, '5', 'a failed request (401) leaves lastSeenAt unchanged', LATER.seenCallSite)
 
   // NAME-BVA-01: length in code points after normalisation, through set_name on a named principal.
   const a = (n) => FIXTURE.fill.repeat(n)
@@ -524,7 +498,6 @@ function boundaryValues(sdk) {
 function decisionTables(sdk) {
   // AUTH-DT-02: E1 is the token's entry; "another id" is b, the caller's id is a.
   const dt02 = (n, title, fn) => row(sdk, CASE.dt02, n, title, fn)
-  todo(sdk, CASE.dt02, '1', 'missing / expired / revoked / foreign-audience token: 401 + WWW-Authenticate', LATER.mcpEndpoint)
   dt02('2', 'pair-only, unbound, pair: pairs; the same token is full on the next request', async (w) => {
     assert.deepEqual(w.power(E(1), ID.a), NOT_PAIRED)
     assertPairedGenerated(await w.store.pair(E(1), ID.a, undefined, at()), ID.a)
@@ -565,7 +538,6 @@ function decisionTables(sdk) {
     assert.equal(w.store.pairOf(E(1)), undefined)
     assert.deepEqual(w.power(E(1), ID.a), NOT_PAIRED)
   })
-  for (const n of ['3', '5', '7']) todo(sdk, CASE.dt02, `${n} (endpoint)`, 'the HTTP outcome of that power at the MCP endpoint', LATER.mcpEndpoint)
 
   // NAME-DT-01: pair({name?}); "held by another" = a principal holds "Fishball".
   // Rules 1, 3, 4 since the user's decision of 2026-11-21: the pair is named by the generator.

@@ -78,8 +78,7 @@ const NO_ASK = 'withdrawn by C-WIRE-2: the user "不给ask_agent工具" — no a
 
 export function row(sdk, id, part, title, fn, todo) {
   const name = caseName(sdk, id, part, title)
-  if (todo !== undefined) test.todo(`${name} — TODO ${todo}`)
-  else test(name, T, fn)
+  test(name, T, fn)
 }
 /** A row a later decision withdrew: still listed, skipped with the decision. */
 export const withdrawnRow = (sdk, id, part, title, reason) => test(caseName(sdk, id, part, title), { skip: reason }, () => {})

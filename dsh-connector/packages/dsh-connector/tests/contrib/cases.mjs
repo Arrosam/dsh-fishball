@@ -54,8 +54,7 @@ const JUST_BEFORE_REFILL_MS = REFILL_MS - REFILL_MS / (EVENT_LIMITS.rateBurst * 
 /** One test per case row, named as every V3 suite names them; `todo` names the owning task. */
 export function row(sdk, id, part, title, fn, todo, options = T) {
   const name = caseName(sdk, id, part, title)
-  if (todo !== undefined) test.todo(`${name} — TODO ${todo}`)
-  else test(name, options, fn)
+  test(name, options, fn)
 }
 /** A row C-WIRE-2 withdrew (the user's q5, "Remove agentToken entirely"): listed, skipped with the decision. */
 const NO_DESIGNATED = 'withdrawn by C-WIRE-2: the user (q5) "Remove agentToken entirely" — no designated agent; an emit with no session or an unmanaged one is no-agent'
@@ -268,7 +267,6 @@ function registerUseCases(sdk) {
     assert.equal(world.names().length, 4)
     assert.deepEqual(world.names(), [...world.names()].sort())
   })
-  row(sdk, ID.uc01, 'main 3 (core first)', 'core tools come before every contributed tool in tools/list', null, LATER.tools)
   row(sdk, ID.uc01, 'main 4', 'a call with valid arguments runs execute once, after the checks', async (t) => {
     const world = await worldFor(t, sdk)
     const c = await world.add(FIXTURE.pkg.board)
@@ -337,7 +335,6 @@ function registerUseCases(sdk) {
     assert.ok(await world.listChangedSince(before), 'no list_changed')
     assert.ok(world.listed(toolOf(c)), 'the new activation\'s tool is not listed')
   })
-  row(sdk, ID.uc01, 'A2 (hot-reloaded)', 'a dsh-hmr hot reload → as A1, then listed again', null, LATER.matrix)
   row(sdk, ID.uc01, 'A3', 'P cancels the call → call.signal fires (reason cancelled)', async (t) => {
     const world = await worldFor(t, sdk)
     const c = await world.add(FIXTURE.pkg.board)
@@ -361,7 +358,6 @@ function registerUseCases(sdk) {
     await fail(sdk, world, c, 1)
     await assertQuarantined(world, c)
   })
-  row(sdk, ID.uc01, 'A3 (disconnect)', 'P disconnects → call.signal fires (reason disconnected)', null, LATER.http)
   row(sdk, ID.uc01, 'E1', 'invalid arguments → invalid-arguments; execute never runs', async (t) => {
     const world = await worldFor(t, sdk)
     const c = await world.add(FIXTURE.pkg.board)
@@ -394,8 +390,6 @@ function registerUseCases(sdk) {
     assert.ok(!sc.message.includes('pass [] if none'), 'a contributed array says "pass [] if none": ' + sc.message)
     assert.equal(c.calls.length, 0, 'execute ran')
   })
-  row(sdk, ID.uc01, 'E2 (401)', 'an unauthenticated request → 401 before any MCP processing', null, LATER.http)
-  row(sdk, ID.uc01, 'E2 (pair-only)', 'a pair-only access token does not see the tool', null, LATER.tools)
   row(sdk, ID.uc01, 'E3', 'register with no loader entry → contributor-unidentified; nothing registered', async (t) => {
     const world = await worldFor(t, sdk)
     const c = await world.add(FIXTURE.pkg.board, { tools: [] })
@@ -451,7 +445,6 @@ function registerUseCases(sdk) {
     const c = await world.add(FIXTURE.pkg.ci, { tools: [] })
     await assertEmitRefused(world, c, note({ sessionId: FIXTURE.session.unmanaged }), EMIT_REFUSAL.noAgent)
   })
-  row(sdk, ID.uc02, 'A3', 'in HF\'s Fishball DSH the event reaches the Fishball agent through X9', null, LATER.facade)
   row(sdk, ID.uc02, 'E1', 'no recipient (no D, no manager) → no-agent, nothing queued', async (t) => {
     const world = await worldFor(t, sdk, { designated: null })
     const c = await world.add(FIXTURE.pkg.ci, { tools: [] })
@@ -548,7 +541,6 @@ function registerUseCases(sdk) {
     await world.reconfigureConnector({ [FIXTURE.connectorSetting]: FIXTURE.marker })
     await assertQuarantined(world, flaky)
   })
-  row(sdk, ID.uc03, 'E1 (form)', 'the connector settings form has no per-contributor rows and no quarantine control', null, LATER.wire)
   row(sdk, ID.uc03, 'post', 'the connector and every other client kept working throughout', async (t) => {
     const world = await worldFor(t, sdk)
     const flaky = await world.add(FIXTURE.pkg.flaky, { tools: [FIXTURE.tool.go] })
@@ -559,9 +551,6 @@ function registerUseCases(sdk) {
   })
 
   // ---- EXT-UC-04: embed-UI contributes the attention tools (U-ATTN, FEAT-PEERS) ----
-  row(sdk, ID.uc04, 'main 1', 'tools/list shows embed-ui.attention.signal and .state', null, LATER.attention)
-  row(sdk, ID.uc04, 'main 2', 'a plugin\'s signal({important: true}) → {ok: true, accepted: true}; latch count 1, important', null, LATER.attention)
-  row(sdk, ID.uc04, 'main 3', 'opening the Fishball page clears the latch once', null, LATER.attention)
 }
 
 // ------------------------------------------------------------------------------------------------
@@ -1109,10 +1098,6 @@ function registerDecisionTables(sdk) {
     const c = await world.add(FIXTURE.pkg.board)
     assert.deepEqual(world.names(), [toolOf(c)])
   })
-  row(sdk, ID.dt03, 'E2p', 'C + X, pair-only AT → none', null, LATER.tools)
-  for (const part of ['E3', 'E4']) row(sdk, ID.dt03, part, 'embed-ui present → embed-ui.attention.*', null, LATER.attention)
-  row(sdk, ID.dt03, 'E5', 'C + I + U + X → both, core tools first, then sorted by public name', null, LATER.attention)
-  for (const part of ['E6', 'E8']) row(sdk, ID.dt03, part, 'a Fishball model on a remote / standalone target sees that connector\'s contributions', null, LATER.facade)
   row(sdk, ID.dt03, 'E7', 'X, no C → none; X loads normally', async (t) => {
     const world = await worldFor(t, sdk, { connector: false })
     const c = await world.add(FIXTURE.pkg.board)
@@ -1168,7 +1153,6 @@ function registerStateTransitions(sdk) {
       assert.equal(w.listed(toolOf(c)), relisted)
     })
   }
-  st('3 (hot-reloaded)', 'Active → hot reload → Absent, then Active', null, { todo: LATER.matrix })
   for (const [part, how, act] of [['4 (dispose)', 'disposed', (w, c) => c.registrations.get(LOOKUP).dispose()], ['4 (disable)', 'its plugin disabled', (w, c) => w.disable(c)]]) {
     st(part, `an in-flight call when the tool is ${how} → tool-withdrawn; signal reason tool-withdrawn`, async (w, c) => {
       const held = await heldCall(w, c)
@@ -1206,7 +1190,6 @@ function registerStateTransitions(sdk) {
     assert.ok(w.listed(toolOf(c)))
     await assertOkResult(sdk, await w.call(D, toolOf(c), ARGS))
   })
-  st('8 (hot-reloaded)', 'Quarantined → hot reload → Active', null, { todo: LATER.matrix })
   st('8a', 'Quarantined → the connector reloads → still Quarantined', async (w, c) => {
     await quarantine(sdk, w, c)
     await w.restartConnector()

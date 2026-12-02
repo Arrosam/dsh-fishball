@@ -304,11 +304,5 @@ export function registerEmbedCases(sdk) {
   })
 
   // ================================================================ later tasks
-  caseTest(sdk, 'PLAT-EP-03', 1, 'loading the connector serves no HTML route in the host (the approval page lives on its own listener)', null, LATER.matrix)
-  caseTest(sdk, 'PLAT-EP-03', 2, 'the instance has no browser client and no session service injected', null, LATER.matrix)
-  caseTest(sdk, 'PLAT-EP-03', 4, 'fishball-ui ships inside core with no separate plugin entry', null, LATER.matrix)
-  caseTest(sdk, 'PLAT-EP-03', 5, "each package installs, enables, disables and lists on DSH's own Plugins page", null, LATER.matrix)
-  caseTest(sdk, 'PLAT-EP-03', 6, 'no file writes outside their own folders or profile rows; no host patch', null, LATER.matrix)
-  caseTest(sdk, 'R-EMBED', 'e2e', 'the moved UI in a browser on both SDKs', null, LATER.e2e)
 }
 

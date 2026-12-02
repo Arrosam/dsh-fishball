@@ -134,7 +134,6 @@ export const codeRequest = (w, extra = []) => tokenRequest(w, { auth: CLIENT_AUT
 export function row(sdk, id, part, title, fn, todo) {
   caseTest(sdk, id, part, title, todo === undefined ? async (t) => fn(await oauthWorld(t, sdk), t) : null, todo)
 }
-const todo = (sdk, id, part, title, owner) => row(sdk, id, part, title, null, owner)
 /** A store-only row (OAuthTokenStore over its own DSH storage). */
 export const storeRow = (sdk, id, part, title, fn) => caseTest(sdk, id, part, title, async (t) => fn(await storeWorld(t, sdk)))
 /** A limiter-only row (a fresh FailureLimiter). */
@@ -235,7 +234,6 @@ function useCases(sdk) {
     assertError(await tokenRequest(w, { clientId: ID.a, secret: e.value }), OAUTH_ERROR.invalidClient)
   })
   // AUTH-UC-06 A3 (a value change) is withdrawn by design §5.9: a value never changes (requirements 1.27).
-  todo(sdk, CASE.uc06, 'E1', 'a request already past the token check when the revocation lands completes; the next is refused', LATER.http)
 
   // AUTH-UC-04 E1 (C-PAIR's row): E1 bound to 123.
   row(sdk, CASE.uc04, 'E1', 'an invalid token with id 123: invalid_client, identical to an unknown id\'s, no already-paired and no field of the bound pair', async (w) => {
@@ -254,8 +252,6 @@ function useCases(sdk) {
   uc07('main step 2', 'Bearer <v(E1)>: invalid_token (the token is never a bearer credential)', (w, e) => {
     assert.deepEqual(verify(w, e.value), INVALID)
   })
-  todo(sdk, CASE.uc07, 'main step 2 (id header)', 'v(E1) with Fishball-Agent-Id: agent-a at the MCP endpoint: the same 401', LATER.http)
-  todo(sdk, CASE.uc07, 'main step 3', 'the connector settings have no directAccess switch', LATER.wire)
   uc07('A1', 'an access token from the token endpoint with agent-a + v(E1) is accepted: full power', async (w, e) => {
     const token = await issue(w, e, ID.agentA, SCOPE.full)
     assert.deepEqual(callerOf(verify(w, token)), expectedCaller(w, e, ID.agentA))
@@ -266,7 +262,6 @@ function useCases(sdk) {
     assert.equal(res.text, '')
     assert.equal(w.tokens.matchCalls, 0, 'a token was checked before the gate passed (R-TOK-00)')
   })
-  todo(sdk, CASE.uc07, 'E1', 'the static header from a disallowed Origin at the MCP endpoint: 403 before any token check', LATER.http)
   uc07('post', 'neither the token value nor an access token is ever logged', async (w, e) => {
     const token = await issue(w, e, ID.agentA, SCOPE.full)
     verify(w, e.value)
@@ -274,7 +269,6 @@ function useCases(sdk) {
     await tokenRequest(w, { clientId: ID.agentA, secret: e.value.slice(0, -1) })
     assert.deepEqual(w.logger.lines.filter((l) => l.includes(e.value) || l.includes(token)), [])
   })
-  todo(sdk, CASE.uc07, 'post (limit)', 'a static-header request counts toward the per-client failure limit like any invalid bearer', LATER.http)
 
   // AUTH-UC-08: E1 enabled; the stock ClientCredentialsProvider of this SDK's @modelcontextprotocol/client.
   const uc08 = (part, title, fn) => row(sdk, CASE.uc08, part, title, fn)
@@ -296,7 +290,6 @@ function useCases(sdk) {
     assert.ok(sent.some((r) => r.url === oauthUrls(w.origin()).authorizationServerMetadata), 'no authorization server metadata read')
     assert.deepEqual(callerOf(verify(w, token)), expectedCaller(w, e, ID.agentA))
   })
-  todo(sdk, CASE.uc08, 'main (MCP)', 'server/discover → tools/list → a tool call → subscriptions/listen with that token', LATER.tools)
   uc08('A1', 'the expected issuer differs from the metadata: the client refuses to send the secret (no token request reaches the endpoint)', async (w) => {
     const e = w.tokens.add()
     await assert.rejects(stockAuth(w, e, oauthUrls(w.origin(FIXTURE.host.localhost)).issuer))
@@ -429,7 +422,6 @@ function equivalencePartitions(sdk) {
     assertError(await tokenRequest(w, { clientId: ID.agentA, secret: e.value, grant: GRANT.refreshToken, extra: [[FORM.refreshToken, FIXTURE.fakeRefresh]] }), OAUTH_ERROR.invalidGrant)
     assert.equal(refresh.calls.length, 1)
   })
-  todo(sdk, CASE.ep01, '3 (grant)', 'the refresh_token grant answers invalid_grant for any refresh token not issued to a browser client', LATER.web)
   ep01('4', 'other grant (password) → unsupported_grant_type, no access token', async (w, e) => {
     assertError(await tokenRequest(w, { clientId: ID.agentA, secret: e.value, grant: FIXTURE.unsupportedGrant }), OAUTH_ERROR.unsupportedGrantType)
   })
@@ -496,7 +488,6 @@ function equivalencePartitions(sdk) {
   ep02('8b', 'v(E1) as the bearer of its bound id\'s client (the verifier reads the Authorization value only) → invalid_token', (w, e) => {
     assert.deepEqual(verify(w, e.value), INVALID)
   })
-  todo(sdk, CASE.ep02, '8b (header)', 'v(E1) with Fishball-Agent-Id of its bound id at the MCP endpoint: 401 invalid_token', LATER.http)
   ep02('8a', 'an access token issued under another allowed host (other canonical URI) → invalid_token', async (w, e) => {
     const token = await issue(w, e, ID.agentA, SCOPE.full, { host: FIXTURE.host.localhost })
     assert.deepEqual(verify(w, token, w.clock.now(), FIXTURE.host.loopback), INVALID)
@@ -510,7 +501,6 @@ function equivalencePartitions(sdk) {
     const token = await issue(w, e, ID.agentA, SCOPE.full)
     assert.deepEqual(callerOf(verify(w, token)), expectedCaller(w, e, ID.agentA))
   })
-  todo(sdk, CASE.ep02, '1–2, 11–14', 'no header, a non-Bearer scheme, query tokens and unauthenticated discover / listen at the MCP endpoint; every 401 byte-identical', LATER.http)
 
   // AUTH-EP-03 rows 1–6 (C-PAIR's rows): the id at the token endpoint with a valid enabled token.
   for (const [n, cls, ids, valid] of ID_CLASSES) {
@@ -557,7 +547,6 @@ function equivalencePartitions(sdk) {
     await tokenRequest(w, { clientId: ID.agentA, secret: e.value })
     assert.equal(w.tokens.matchCalls, 2)
   })
-  todo(sdk, CASE.ep05, '6', 'the comparator itself is constant-time', LATER.tokens)
 
   // AUTH-EP-06 row 9 (C-PAIR's row).
   row(sdk, CASE.ep06, '9', 'a token request with scope=fishball while unpaired: 200, narrowed to agent:pair (not invalid_scope), for an unbound entry and one bound to another id', async (w) => {
@@ -568,7 +557,6 @@ function equivalencePartitions(sdk) {
   })
 
   // AUTH-EP-07: principal identity sources.
-  todo(sdk, CASE.ep07, '1', 'the same access token with different clientInfo in _meta acts as the same principal', LATER.tools)
   row(sdk, CASE.ep07, '2', 'two different full access tokens of the same pair: the same principal', async (w) => {
     const e = boundEntry(w, ID.x)
     const [a, b] = [await issue(w, e, ID.x, SCOPE.full), await issue(w, e, ID.x, SCOPE.full)]
@@ -580,7 +568,6 @@ function equivalencePartitions(sdk) {
     const [e1, e2] = [boundEntry(w, ID.x), boundEntry(w, ID.y)]
     assert.notEqual(verify(w, await issue(w, e1, ID.x, SCOPE.full)).principalKey, verify(w, await issue(w, e2, ID.y, SCOPE.full)).principalKey)
   })
-  todo(sdk, CASE.ep07, '4', 'a request field naming another principal is ignored; the call acts as the token\'s pair', LATER.tools)
 
   // AUTH-EP-09: the Host of the request (rows 1–4, 6, 7 on DSH's listener; the approval listener is C-OAUTH-WEB's).
   const ep09 = (n, title, fn) => row(sdk, CASE.ep09, n, title, fn)
@@ -602,7 +589,6 @@ function equivalencePartitions(sdk) {
     }
     assert.equal(w.tokens.matchCalls, 0, 'a token was checked under a refused host')
   })
-  todo(sdk, CASE.ep09, '5 (approval)', 'any other host on the approval listener: refused before authentication', LATER.web)
   ep09('6', 'an access token issued under host 1 and used under host 2: invalid_token (different canonical URI)', async (w) => {
     const token = await issue(w, w.tokens.add(), ID.agentA, SCOPE.pair, { host: FIXTURE.host.loopback })
     assert.deepEqual(verify(w, token, w.clock.now(), FIXTURE.host.localhost), INVALID)

@@ -39,8 +39,7 @@ const ID = Object.freeze({
 /** One test per case row, named as every V3 suite names them; `todo` names the owning task. */
 function row(sdk, id, part, title, fn, todo) {
   const name = caseName(sdk, id, part, title)
-  if (todo !== undefined) test.todo(`${name} — TODO ${todo}`)
-  else test(name, T, fn)
+  test(name, T, fn)
 }
 
 // ------------------------------------------------------------------------------------------------
@@ -286,9 +285,6 @@ export function registerTokenCases(sdk) {
     assert.ok(world.recordOfValue(made.value), 'no digest record for the hosted value')
     assertNoLeak(world, made.value)
   })
-  row(sdk, ID.uc01, 'hosted (child)', 'the hosted value is stored in the child\'s own credential store only', null, LATER.hostedChild)
-  row(sdk, ID.uc01, 'post (surfaces)', 'the settings read-back, every browser response and DSH UI of the wired connector hold no value', null, LATER.surfaces)
-  row(sdk, ID.uc01, 'post (form)', 'the page shows the entry read-only as unpaired (R-ID-12)', null, LATER.formStatus)
 
   // ---- AUTH-UC-01 E1: the label of New token, by its boundaries (BVA within the use case; no new case id) ----
 
@@ -349,7 +345,6 @@ export function registerTokenCases(sdk) {
     const body = m.value.slice(TOKEN_VALUE.generatedPrefix.length)
     for (const v of [strangerValue(), m.value + 'x', m.value.slice(0, -1), body, '', digestOf(m.value), m.entryKey, m.value.toUpperCase()]) assertNoMatch(world, v, 'matched: ' + (v === m.entryKey ? 'the entry key' : 'a non-value'))
   })
-  row(sdk, ID.ep04, '9 (timing)', 'the comparison is constant-time over every entry (R-TOK-06)', null, LATER.timing)
 
   // ---- AUTH-DT-05: what delete and disable do to the stored digest (Decision Table; rows 1–2, 5) ----
 
@@ -375,7 +370,6 @@ export function registerTokenCases(sdk) {
       assert.equal(world.registry.get(m.entryKey)?.enabled, false)
     })
   }
-  row(sdk, ID.dt05, '1 (hosted child)', 'a deleted hosted entry\'s value stays dead in the child\'s store until replaced', null, LATER.hostedChild)
   row(sdk, ID.dt05, 5, 'disabled, then enabled: the same entry and value authenticate again; no further revocation; the generation does not go back', async (t) => {
     const { world, made: [m] } = await withEntries(t, sdk, [FIXTURE.labelA])
     const before = world.registry.get(m.entryKey).generation
@@ -590,7 +584,6 @@ export function registerTokenCases(sdk) {
       assert.deepEqual(groups(mod[SUBJECT.findDuplicates](list)), groups(expected))
     })
   }
-  row(sdk, ID.dt13, '5–7 (endpoint)', 'an entry in a problem gets invalid_client at the token endpoint, and its approval page refuses it', null, LATER.tokenEndpoint)
 
   // ---- AUTH-ST-01: token entry lifecycle (State Transition; no Unconfigured state) ----
 
@@ -609,7 +602,6 @@ export function registerTokenCases(sdk) {
     assert.equal(world.registry.get(m.entryKey).generation, revoked.generation)
     assertNoMatch(world, m.value, 'a disabled entry authenticates')
   })
-  row(sdk, ID.st01, '5 (tokens)', '401 for its access tokens and invalid_client at the token endpoint', null, LATER.accessTokens)
   row(sdk, ID.st01, '6/8', 'Off → enable → Ready: the same entry authenticates again; no revocation', async (t) => {
     const { world, made: [m] } = await withEntries(t, sdk, [FIXTURE.labelA])
     await assertAccepted(world.save(edited(world, m.entryKey, { enabled: false })))
@@ -653,7 +645,6 @@ export function registerTokenCases(sdk) {
     assertDuplicate(await world.save([...world.doc.tokens, old]), [[FIXTURE.labelA]], world)
     assertNoMatch(world, m.value, 'a re-added deleted entry authenticates')
   })
-  row(sdk, ID.st01, '12 (endpoint)', 'invalid_client at the token endpoint and 401 at the MCP endpoint', null, LATER.accessTokens)
   row(sdk, ID.st01, 'r1', 'Ready and Off → connector restart → Ready and Off: the value still matches, the disabled one is still refused, generations kept', async (t) => {
     const { world, made: [a, b] } = await withEntries(t, sdk, [FIXTURE.labelA, FIXTURE.labelB])
     await assertAccepted(world.save(edited(world, b.entryKey, { enabled: false })))

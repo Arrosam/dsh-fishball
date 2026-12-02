@@ -95,7 +95,6 @@ function useCases(sdk) {
     assert.equal(flow.redirect?.params[PARAM.iss], tunnel.issuer)
     assert.equal(w.pairs.pairOf(E(5)).id, ID.agentW)
   }, undefined, () => ({ trustedHosts: [FIXTURE.tunnelHost] }))
-  row(sdk, CASE.uc10, 'end to end (agent_id)', 'a stock SDK and the Python authorization-code client pass agent_id through the wired connector and get full power with no pair call', null, LATER.wire)
 
   uc(CASE.uc15, 'main', 'no agent_id → E5 bound to cid- + 16 base32 of SHA-256(client id URL), full rights at once', async (w) => {
     withE5(w)

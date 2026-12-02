@@ -21,7 +21,7 @@
 import assert from 'node:assert/strict'
 import { randomBytes } from 'node:crypto'
 import path from 'node:path'
-import { caseTest, todos } from '../k1-mcp-schema/cases.mjs'
+import { caseTest } from '../k1-mcp-schema/cases.mjs'
 import { exportedStringsAndKeys, secondsAt } from '../k1-mcp-schema/schema-module.mjs'
 import { assertParams, member, serviceMembers, vocabulary } from '../k3-host-services/contracts.mjs'
 import { blankComments } from '../k3-host-services/declarations.mjs'
@@ -141,12 +141,6 @@ function tokenCases(sdk) {
     const offenders = markdownBlocks(readme(FILES.schemaDir)).filter((b) => WITHDRAWN_CODES.some((c) => b.includes(c)) && !WITHDRAWN_WORDS.test(b))
     assert.deepEqual(offenders, [], 'a README block still states a withdrawn code as current')
   })
-  todos(sdk, ID.token, LATER.reveal, [
-    ['B1', 'create(label) and createHosted each generate a dsht_ value of 32 random bytes, returned once; only its SHA-256 digest is stored'],
-    ['B2', 'a save with two items of one key, or two entries of one digest, is refused token-duplicate and the previous list restored'],
-    ['B3', 'a save that adds an item with no record is refused token-duplicate (R5, decided item 9)'],
-    ['B4', 'onRevoked fires only disabled or deleted; nothing can produce value-changed, token-too-short or token-unconfigured'],
-  ])
 }
 
 // ================================================================================================
@@ -196,7 +190,6 @@ function hostedCases(sdk) {
     assert.equal(codes.open, false)
     sameSet([...codes.literals], HOSTED.retireCodes, 'RetireRefusalCode')
   })
-  caseTest(sdk, ID.hosted, 8, 'child.d.ts retry() says Retry creates no token after a delete (R-HOST-10)', null, LATER.childRetry)
   // B1 (createHosted behaviour) and B2 (entryState of an unknown or not-hosted key) run in packages/dsh-connector/tests/hosted (C-SUCCEED).
 }
 
@@ -367,10 +360,6 @@ function portCases(sdk) {
       assert.match(docOf(k1().text, 'interface', name), PORTS.internal)
     })
   }
-  todos(sdk, ID.ports, LATER.wire, [
-    ['B1', 'addToken / removeToken resolve only after the save and the token registry\'s sync; a refused save rejects and the previous list stays'],
-    ['B2', 'SessionNotes.system appends a system entry that starts no turn (Q2 = A)'],
-  ])
 }
 
 // ================================================================================================
@@ -414,7 +403,6 @@ function nameCases(sdk) {
 // F-OWN-SCHEMA (design §1.0b row 1): no byte-equality/generator oracle remains.
 function vendorCases(sdk) {
   // The check itself now lives with fishball-core in the dsh-fishball repository (repo split 6b7c53bf).
-  caseTest(sdk, ID.vendor, 1, 'core carries no generated schema or generator', null, 'moved with fishball-core to the dsh-fishball repository (repo split 6b7c53bf)')
 }
 
 // ================================================================================================

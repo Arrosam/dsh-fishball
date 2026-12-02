@@ -40,8 +40,7 @@ const CONTRIBUTED = CONTRIBUTED_TYPE_PREFIX + FIXTURE.namespace + '.' + FIXTURE.
 /** One test per case row, named as every V3 suite names them; `todo` names the owning task. */
 export function row(sdk, id, part, title, fn, todo) {
   const name = caseName(sdk, id, part, title)
-  if (todo !== undefined) test.todo(`${name} — TODO ${todo}`)
-  else test(name, T, fn)
+  test(name, T, fn)
 }
 
 // ------------------------------------------------------------------------------------------------
@@ -150,7 +149,6 @@ export function registerMailboxCases(sdk) {
   const assertSchema = async (schema, value, what) => assert.ok((await validator)(schema)(value), `${what} does not match its K1 schema: ${JSON.stringify(value)}`)
 
   // ---------------------------------------------------------------- EVT-UC-01 (Use Case) — first
-  row(sdk, ID.uc01, 'main 1', 'P opens subscriptions/listen on dsh-agent://events and gets the acknowledgement', null, LATER.http)
 
   row(sdk, ID.uc01, 'main 2', 'S1 asks a permission: the hint to P is sent by the time the commit resolves, and carries no event body', async (t) => {
     const w = await worldFor(t, sdk)
@@ -233,7 +231,6 @@ export function registerMailboxCases(sdk) {
     assert.deepEqual(await w.mailbox.poll(P, stale, LIMIT), { ok: true, resync: { reason: RESYNC_REASON.staleCursor, headSequence: now.headSequence } })
     assert.deepEqual(ids(await pollAll(w.mailbox, P)), [fresh.eventId], 'polling from the start after the resync')
   })
-  row(sdk, ID.uc01, 'E3', 'resources/read or subscribe on any other event URI: not found; no per-kind stream', null, LATER.httpUri)
 
   row(sdk, ID.uc01, 'post', 'P received all its events in order, each typed, unchanged (no interception for an external agent)', async (t) => {
     const w = await worldFor(t, sdk)
@@ -269,8 +266,6 @@ export function registerMailboxCases(sdk) {
     for (const a of aEvents) assert.ok(!text.includes(a.eventId) && !text.includes(a.marker), 'B sees A\'s event')
   })
 
-  row(sdk, ID.ep02, 3, 'a pair-only access token: HTTP 403 insufficient_scope', null, LATER.http)
-
   row(sdk, ID.ep02, 4, 'an ack naming another pair\'s eventId is unknown-event and acks nothing, not even the own receipt beside it', async (t) => {
     const w = await worldFor(t, sdk)
     await commitOk(w.mailbox, P, EVENT_TYPE.message)
@@ -303,9 +298,6 @@ export function registerMailboxCases(sdk) {
     const text = JSON.stringify(summary)
     for (const c of committed) assert.ok(!text.includes(c.marker) && !text.includes(c.eventId), 'the summary carries an event')
   })
-
-  row(sdk, ID.ep02, 7, 'answering an offer of another pair: forbidden', null, LATER.tools)
-  row(sdk, ID.ep02, 8, 'an ack confers no answer authority: answering after the offer\'s revocation is refused', null, LATER.tools)
 
   // ---------------------------------------------------------------- EVT-EP-04 rows 1, 2, 5, 6 (Equivalence Partitioning)
   // Rows 3 (ids that differ only in case) and 4 (a disabled entry closes only its streams) are C-HTTP's.

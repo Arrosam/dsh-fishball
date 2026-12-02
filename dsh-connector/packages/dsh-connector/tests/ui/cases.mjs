@@ -48,8 +48,7 @@ const withdrawnRow = (sdk, id, part, title) => test(caseName(sdk, id, part, titl
 /** One test per case row; `todo` carries the open question. */
 function row(sdk, id, part, title, fn, todo, options = T) {
   const name = caseName(sdk, id, part, title)
-  if (todo !== undefined) test.todo(`${name} — TODO ${todo}`)
-  else test(name, options, fn)
+  test(name, options, fn)
 }
 
 /** Waits for `predicate` (a harness wait, not an oracle) and fails naming `what`. */

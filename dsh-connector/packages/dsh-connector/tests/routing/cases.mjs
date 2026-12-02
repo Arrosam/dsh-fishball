@@ -55,12 +55,10 @@ const ET = EVENT_TYPE
 /** One test per case row, named as every V3 suite names them; `todo` names the owning task. */
 function row(sdk, id, part, title, fn, todo) {
   const name = caseName(sdk, id, part, title)
-  if (todo !== undefined) test.todo(`${name} — TODO ${todo}`)
-  else test(name, T, fn)
+  test(name, T, fn)
 }
 /** A row on a fresh C-ROUTE world. */
 const worldRow = (sdk, id, part, title, fn) => row(sdk, id, part, title, async (t) => fn(await routeWorld(t, sdk), t))
-const todoRow = (sdk, id, part, title, owner) => row(sdk, id, part, title, null, owner)
 /** A row a later decision withdrew: still listed, skipped with the decision (C-WIRE-2; RELAYED). */
 const withdrawnRow = (sdk, id, part, title, reason) => test(caseName(sdk, id, part, title), { skip: reason }, () => {})
 
@@ -310,7 +308,6 @@ function useCases(sdk) {
     const { event } = await expectOne(w, async () => { await manage(w, S.s1, p); w.sessions.finishTurn(S.s1) }, p, ET.turnFinished)
     assert.equal(event.payload.sessionId, S.s1)
   })
-  todoRow(sdk, 'WATCH-UC-01', 'A1 (DSH)', 'session_message on an idle S1 whose turn ends at once: the watermark is read before the message on a real DSH session', LATER.wire)
   // Re-baselined by CONN-REPORT B2/B5 (user-approved 2026-11-21): "queued" left the payload (the source holds back a turn end
   // while input is queued); a stopped turn's report {outcome stopped, stop {kind, message}} reaches P unchanged.
   worldRow(sdk, 'WATCH-UC-01', 'A2', 'a turn that ended unexpectedly → turn-finished {outcome stopped, stop {kind, message}}, no finalMessage', async (w) => {
@@ -576,12 +573,10 @@ function equivalencePartitions(sdk) {
   row(sdk, 'HAND-EP-01', '2', 'an MCP client: no core tool exposes hand-over (no handover / takeback / handOver tool name in K1 TOOL_NAMES)', () => {
     assert.deepEqual(TOOL_NAMES.filter((n) => FIXTURE.handoverToolName.test(n)), [])
   })
-  todoRow(sdk, 'HAND-EP-01', '2 live', 'a tools/call of a handover tool name on the live endpoint → the MCP unknown-tool error', 'C-TOOLS (tools/list and tools/call on the MCP endpoint)')
   row(sdk, 'HAND-EP-01', '3', 'a browser fetch: no connector route serves hand-over (no hand-over path in K1 PATHS or REQUEST_GATE routes)', () => {
     const paths = [...Object.values(PATHS), ...Object.values(REQUEST_GATE.routes).flatMap((r) => Object.keys(r))]
     assert.deepEqual(paths.filter((x) => FIXTURE.handoverToolName.test(x)), [])
   })
-  todoRow(sdk, 'HAND-EP-01', '3 live', 'a browser fetch to any path of the loaded connector: no hand-over route, nothing served', LATER.wireRoutes)
   worldRow(sdk, 'HAND-EP-01', '4', 'a plugin in another DSH (another Cordis root) does not reach the service', async (w, t) => {
     const here = await cordisContext(t, sdk)
     const elsewhere = await cordisContext(t, sdk)

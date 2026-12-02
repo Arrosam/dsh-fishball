@@ -156,26 +156,12 @@ export function registerK3Cases(sdk) {
     const name = resultMembers(host(), member(handover(), 'principals')).get('name')
     assert.ok(/\bnull\b/.test(name.type) || name.optional, 'principals().name is typed ' + name.type)
   })
-  for (const [row, title, owner] of [
-    [1, 'a plugin in the same DSH injecting the service can call handOver / takeBack / managed / principals', LATER.route],
-    [2, 'no MCP tool or route exposes hand-over; a `handover` tool name is an unknown tool', LATER.route],
-    [3, 'no browser-reachable hand-over route', LATER.route],
-    [4, 'a plugin in another DSH cannot reach it', LATER.route],
-  ]) caseTest(sdk, 'HAND-EP-01', row, title, null, owner)
 
   caseTest(sdk, 'HAND-EP-02', 5, 'the freeze states the stable order of principals() (R-UI-10, K)', () => {
     const found = member(handover(), 'principals')
     const docs = [found.doc, ...(host().m.decls.get(elementType(found.returns) ?? '') ?? []).map((d) => d.doc)].join(' ')
     assert.match(docs, HANDOVER.orderWords, 'principals() documents no order')
   })
-  for (const [row, title] of [
-    [1, 'none enabled and paired → no Hand over control'], [2, 'one named online → "Hand over to Navigator", green'],
-    ['2a', 'one named offline → the same button, red'], [3, 'one nameless → "Hand over to **ID:** agent-x"'],
-    ['3a', 'named "ID: agent-x" by hand → plain text'], [4, 'two → "Handover to…" dropdown with lights'],
-    ['4a', 'paired but disabled → not listed'], ['4b', 'enabled but unpaired → not listed'],
-    [5, 'three named → dropdown in the frozen stable order'], [6, 'no "Hand over to Fishball" unless so named'],
-    [7, 'labels from embed-UI locale files'], [8, 'markup in a name shown as text'], [9, 'every light has a text alternative'],
-  ]) caseTest(sdk, 'HAND-EP-02', row, title, null, LATER.marks)
 
   caseTest(sdk, 'HAND-DT-01', '1, 2, 6, 7, 7a', 'handOver refusal codes are a frozen vocabulary holding no-agent, conflict, unknown-session', () => {
     assertIncludes(resultCodes(host(), member(handover(), 'handOver')), HANDOVER.handOverCodes, 'handOver codes')
@@ -189,19 +175,6 @@ export function registerK3Cases(sdk) {
     assertIncludes(codes, HANDOVER.takeBackCodes, 'takeBack codes')
     assert.ok([...codes].some((code) => !HANDOVER.takeBackCodes.includes(code)), 'no code for "session not managed": ' + JSON.stringify([...codes]))
   })
-  for (const [rule, title] of [
-    [1, 'session unknown → unknown-session, no event'], [2, 'no enabled, paired principal → no-agent'],
-    [3, 'enabled, paired, online → ok; one handover'], [4, 'the designated Fishball → ok, no special case'],
-    [5, 'offline → ok; handover waits in its mailbox'], [6, 'disabled or deleted at call time → no-agent; onChange'],
-    [7, 'already managed → conflict; manager unchanged'], ['7a', 'enabled but unpaired → no-agent'],
-    [8, 'unknown principal key → refused with the frozen code'],
-  ]) caseTest(sdk, 'HAND-DT-01', rule, title, null, LATER.route)
-  for (const [rule, title] of [
-    [1, 'managed by P after a Hand over → ok; takeback to P'], [2, 'managed by P2 that started it → ok; takeback to P2'],
-    [3, 'unmanaged → refused with the frozen code; no event'], [4, 'unknown session → unknown-session'],
-  ]) caseTest(sdk, 'HAND-DT-02', rule, title, null, LATER.route)
-  caseTest(sdk, 'HAND-ST-01', 5, 'P calls session_release → Unmanaged; whether it emits an event (K)', null, LATER.tools)
-  caseTest(sdk, 'HAND-ST-01', 9, 'Q calls session_release on P\'s session → refused forbidden (K)', null, LATER.tools)
 
   // ================================================================ HOST: dshConnectorTokens (D§5.4, K)
   caseTest(sdk, 'HOST-UC-03', 'K', `the service ${SERVICE.tokens} is declared with ${TOKENS.members.join(', ')}`, () => {
@@ -252,7 +225,6 @@ export function registerK3Cases(sdk) {
     assert.ok(state, 'targetStatus() has no state')
     assertIncludes(vocabulary(host(), state.type).literals, CHILD.targetStates, 'targetStatus().state')
   })
-  caseTest(sdk, 'HOST-UC-05', 'A1', 'a reference with no value reports the frozen state (token-refused or target-unset)', null, LATER.host)
   caseTest(sdk, 'UIM-EP-02', '1–3', 'origin(hostname) and admit({view, lang, hostname}) take the loopback hostname', () => {
     assertParams(member(child(), 'origin'), CHILD.origin)
     const [request] = assertParams(member(child(), 'admit'), CHILD.admit)
@@ -277,17 +249,6 @@ export function registerK3Cases(sdk) {
     assert.match(retry.returns, INTERCEPT.promise, 'retry is asynchronous')
     assertDisposer(host(), member(child(), 'onChange'))
   })
-  for (const [row, title] of [
-    [1, 'Stopped → host app ready → Starting'], [2, 'Starting → ready → Running, origin set'],
-    [3, 'incompatible member → Failed, PROFILE_INCOMPATIBLE naming it'], [4, 'Running → crash → Failed, crash code'],
-    [5, 'Failed → Retry → Starting'], [6, 'Running → restart → Starting, origin null until ready'],
-    [7, 'Running → host exits → Stopped'], [8, 'core disabled → Running (no fishball-off, R-FB-10 amended by 1.39)'],
-    [9, 'Stopped → Retry before host ready → Stopped (K)'], [10, 'Running → uninstall → Removed, export offered first'],
-  ]) caseTest(sdk, 'HOST-ST-01', row, title, null, LATER.host)
-  caseTest(sdk, 'UIM-EP-02', 5, 'LOCALHOST (case variant) → localhost:<child>, page loads (K: case-normalised)', null, LATER.host)
-  caseTest(sdk, 'UIM-EP-02', 6, 'a ticket replayed under another loopback hostname → refused', null, LATER.host)
-  caseTest(sdk, 'UIM-UC-02', 'A1', 'the fish with no page to open: click opens nothing (K: no-op or a hint)', null, LATER.shell)
-  caseTest(sdk, 'UIM-DT-02', 9, 'a principal renamed later: new records use the new name, earlier ones keep theirs (K)', null, LATER.records)
 
   // ================================================================ EVT-UC-03: fishballInstance.events.intercept (R-INT-01, D§6.4)
   caseTest(sdk, 'EVT-UC-03', 'main', 'intercept(registration, onEvent) is declared on fishballInstance.events and returns dispose', () => {
@@ -343,13 +304,6 @@ export function registerK3Cases(sdk) {
   caseTest(sdk, 'EVT-DT-02', 7, 'a negative priority is a valid number (K: allowed; R1 receives the event)', () => {
     assert.equal(intercept().registration.get('priority').type.trim(), 'number')
   })
-  for (const [row, title] of [
-    ['main', 'dispose() → notice events go to Fishball again'],
-    ['A1', 'a second plugin with the same types and priority 0 → accepted; one warning naming both; the first still wins'],
-    ['E1', 'disposed while an event is in flight to it → the event goes to Fishball'],
-    ['post', 'priority defaults to 0 in dispatch'],
-  ]) caseTest(sdk, 'EVT-UC-03', row, title, null, LATER.intercept)
-  caseTest(sdk, 'EVT-DT-02', 7, 'R1 with priority −1 and no other match receives the event', null, LATER.intercept)
 
   // ================================================================ HOST-UC-08 / HOST-EP-03 row 3: the settings-section extension point (R-HOST-11)
   // Withdrawn with the point itself (requirements 1.34 item 4, R-HOST-11 withdrawn; F-SETTINGS

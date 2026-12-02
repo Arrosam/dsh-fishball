@@ -214,7 +214,6 @@ export function world(sdk, id, part, title, fn, facts) {
 export function unit(sdk, id, part, title, fn, facts) {
   caseTest(sdk, id, part, title, async () => fn(await gateUnit(sdk, facts)))
 }
-const todo = (sdk, id, part, title, owner) => caseTest(sdk, id, part, title, null, owner)
 
 // Listener facts of the exposure classes (REM-EP-02, design §3.1).
 const LISTENER = Object.freeze({
@@ -239,8 +238,6 @@ function useCases(sdk) {
     const extension = discovered.capabilities?.extensions?.[PROTOCOL.clientCredentialsExtension]
     assert.ok(extension !== null && typeof extension === 'object', `no ${PROTOCOL.clientCredentialsExtension} in ${JSON.stringify(discovered.capabilities)}`)
   })
-  todo(sdk, CASE.platUc01, 'main step 2', 'tools/list with a full AT lists the core tools', LATER.tools)
-  todo(sdk, CASE.platUc01, 'main step 3', 'tools/call sessions_list returns its structured result', LATER.tools)
   world(sdk, CASE.platUc01, 'main step 4', `subscriptions/listen on ${RESOURCE.events.uri}: acknowledged with that filter`, async (w) => {
     const { subscription } = await listener(w, FIXTURE.idP)
     assert.deepEqual(subscription.honoredFilter.resourceSubscriptions, [RESOURCE.events.uri])
@@ -286,8 +283,6 @@ function useCases(sdk) {
   world(sdk, CASE.remUc03, 'main', `DSH's listener on loopback: ${PATHS.mcp} answers on DSH's own port over plain http`, async (w, wire) => {
     assertDiscovered(await post(w, wire, modernRpc(wire, RPC.discover), { token: w.principal(FIXTURE.idP).token }))
   }, LISTENER.loopback)
-  todo(sdk, CASE.remUc03, 'main (metadata, token endpoint)', 'the OAuth metadata and the token endpoint answer on DSH\'s own port', LATER.oauth)
-  todo(sdk, CASE.remUc03, 'main (no setting)', 'no separate port or TLS setting exists for the MCP route, the metadata or the token endpoint', LATER.wire)
   world(sdk, CASE.remUc03, 'A1', 'DSH\'s listener exposed over https: the route is reachable under the bind address', async (w, wire) => {
     assertDiscovered(await post(w, wire, modernRpc(wire, RPC.discover), { token: w.principal(FIXTURE.idP).token, headers: { host: hostAs(w, FIXTURE.lanHost) } }))
   }, LISTENER.remoteHttps)
@@ -296,24 +291,18 @@ function useCases(sdk) {
     for (const host of [hostAs(w, FIXTURE.lanHost), w.host]) assertInsecure(await post(w, wire, modernRpc(wire, RPC.discover), { token, headers: { host } }))
     assert.equal(diagnostics(w.logger).length, 1, JSON.stringify(w.logger.lines))
   }, LISTENER.remoteHttp)
-  todo(sdk, CASE.remUc03, 'E1 (token endpoint)', 'the token endpoint is not served on an insecure listener either', LATER.oauth)
   world(sdk, CASE.remUc03, 'E2', 'a present Origin outside the allowlist: 403 on the MCP endpoint, before authentication', async (w, wire) => {
     assertBare(await post(w, wire, modernRpc(wire, RPC.discover), { token: w.principal(FIXTURE.idP).token, headers: { origin: FIXTURE.foreignOrigin } }), HTTP_STATUS.forbidden)
     assertNoLookup(w)
   })
-  todo(sdk, CASE.remUc03, 'E2 (token endpoint)', 'a foreign Origin: 403 on the token endpoint', LATER.oauth)
-  todo(sdk, CASE.remUc03, 'E2 (approval listener)', 'a foreign Origin: 403 on the approval listener', LATER.web)
   world(sdk, CASE.remUc03, 'E3', 'a Host that is no loopback name, bind address or --trusted-host: 403 before authentication', async (w, wire) => {
     assertBare(await post(w, wire, modernRpc(wire, RPC.discover), { token: w.principal(FIXTURE.idP).token, headers: { host: hostAs(w, FIXTURE.foreignHost) } }), HTTP_STATUS.forbidden)
     assertNoLookup(w)
   })
-  todo(sdk, CASE.remUc03, 'E4', 'the approval listener: same exposure rule, its configured port, only the authorize page and the decision form', LATER.web)
   world(sdk, CASE.remUc03, 'E5', 'on loopback the route is plain http and this SDK\'s MCP client accepts it', async (w) => {
     const client = await w.connect(w.principal(FIXTURE.idP).token, PROTOCOL.version)
     assert.ok(client.getDiscoverResult()?.supportedVersions.includes(PROTOCOL.version))
   })
-  todo(sdk, CASE.remUc03, 'E5 (metadata, token endpoint, page)', 'the SDK client accepts the plain-http loopback metadata, token endpoint and page', LATER.oauth)
-  todo(sdk, CASE.remUc03, 'post', 'apart from the approval listener nothing listens on any other port', LATER.wire)
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -360,7 +349,6 @@ function equivalencePartitions(sdk) {
   ep02('2', 'non-loopback https', LISTENER.remoteHttps, FIXTURE.lanHost, true)
   ep02('3', 'non-loopback http', LISTENER.remoteHttp, FIXTURE.lanHost, false)
   ep02('4', 'a tunnel to loopback (its name a --trusted-host)', LISTENER.tunnel, FIXTURE.tunnelHost, true)
-  todo(sdk, CASE.remEp02, '1–4 (metadata, token endpoint)', 'the same four classes for the OAuth metadata and the token endpoint', LATER.oauth)
 
   // REM-EP-03 — Origin header classes (MCP endpoint; token endpoint: C-OAUTH).
   world(sdk, CASE.remEp03, '1', 'Origin absent: continues to the token check (no token: 401)', async (w, wire) => {
@@ -381,7 +369,6 @@ function equivalencePartitions(sdk) {
   refusedOrigin('3', 'not in the allowlist', () => FIXTURE.foreignOrigin)
   refusedOrigin('4', `Origin ${FIXTURE.nullOrigin}`, () => FIXTURE.nullOrigin)
   refusedOrigin('5', 'DSH\'s own web origin, allowlist empty', (w) => w.origin)
-  todo(sdk, CASE.remEp03, '1–5 (token endpoint)', 'the same five Origin classes at the token endpoint', LATER.oauth)
 
   // AUTH-EP-02 — Bearer value classes at the MCP endpoint (rows 1, 2, 11–14; the rest: C-OAUTH).
   const ep02a = (row, title, fn) => world(sdk, CASE.authEp02, row, title, fn)
