@@ -64,13 +64,12 @@ export function registerUmbrellaPageCases(sdk) {
   // ============================================================================================
   // PG-EP-01: the client plugin
 
-  row(sdk, 'PG-EP-01', 1, `client.js registers one module ${UMBRELLA.id} whose plugin injects ${UMBRELLA.inject.join(', ')}`, async (t) => {
+  row(sdk, 'PG-EP-01', 1, `client.js registers one module ${UMBRELLA.id} whose settings plugin injects ${UMBRELLA.inject.join(', ')}`, async (t) => {
     const p = await openUmbrellaPage(t, { sdk })
     assert.equal(p.definition.id, UMBRELLA.id)
     const plugin = p.plugin.default ?? p.plugin
     assert.equal(typeof plugin.apply, 'function')
-    const inject = Array.isArray(plugin.inject) ? plugin.inject : Object.keys(plugin.inject ?? {})
-    for (const name of UMBRELLA.inject) assert.ok(inject.includes(name), 'inject has ' + name + ': ' + show(inject))
+    for (const name of UMBRELLA.inject) assert.ok(p.injected.includes(name), 'inject has ' + name + ': ' + show(p.injected))
     assert.deepEqual([...new Set(p.required)].sort(), [PAGE.require.primitives, PAGE.require.react].sort(), 'only React and DSH\'s primitives are required')
     assert.deepEqual(p.errors, [], 'no page error')
   })

@@ -1,7 +1,7 @@
 /**
  * A scripted Plugins page for an umbrella's settings pages (R4). No browser, no React: the repo's
  * harness parts are reused, as the connector's own settings-page suite does:
- * - support/browser-sandbox.mjs runs the classic client.js (`window.__ModuleLoader__.load`);
+ * - the browser sandbox runs the classic client and any package-local chunks it requests;
  * - dsh-connector-test-helpers/page/react-shim is the React shim (hooks, effects, re-render) and tree queries;
  * - fishball-core/package/page.mjs `pageServices` gives the `slots` and `locale` page services;
  * - primitives.mjs gives DSH's own SettingsForm, SettingsValueField, settingsNumberField,
@@ -23,7 +23,8 @@ import { pathToFileURL } from 'node:url'
 import { createBrowserSandbox } from 'dsh-connector-test-helpers/page/browser-sandbox'
 import { byAttr, createReactShim, findAll, textOf } from 'dsh-connector-test-helpers/page/react-shim'
 import { servedNamespace } from 'dsh-connector-test-helpers/dsh/settings-schema'
-import { pageServices } from 'dsh-connector-test-helpers/page/services'
+import { BOOT } from 'dsh-connector-test-helpers/page/boot'
+import { FIBER, pageServices } from 'dsh-connector-test-helpers/page/services'
 import { importInstance } from 'dsh-connector-test-helpers/sdk'
 import { INSTANCE } from 'dsh-connector-test-helpers/legacy'
 import { primitivesModule } from './primitives.mjs'
@@ -186,6 +187,19 @@ export async function openUmbrellaPage(t, {
     if (!(spec in modules)) throw new Error('client.js required ' + JSON.stringify(spec))
     return modules[spec]
   }
+  const chunks = new Map()
+  require.async = (spec) => {
+    if (!chunks.has(spec)) chunks.set(spec, Promise.resolve().then(() => {
+      const local = spec.startsWith('./') && spec.slice(2)
+      assert.ok(local && BOOT.clientFile.test(local), 'expected a package-local client chunk: ' + spec)
+      const file = path.join(path.dirname(UMBRELLA.client), local)
+      sandbox.run(fs.readFileSync(file, 'utf8'), file)
+      const chunk = sandbox.registrations.find((entry) => entry.id === definition.id && entry.chunk === local)
+      assert.ok(chunk, 'client did not register its chunk: ' + local)
+      return chunk.factory(require)
+    }))
+    return chunks.get(spec)
+  }
   const plugin = definition.factory(require)
   const services = pageServices(shim, lang)
   const registrations = []
@@ -206,8 +220,16 @@ export async function openUmbrellaPage(t, {
   root.provide('configForms', configForms)
   root.provide('settingsSchema', settingsSchema)
   if (remoteSession) root.provide('remote.session', remoteSession)
+  const activeFibers = new Set()
+  root.on('internal/status', (fiber) => {
+    if (fiber.state === FIBER.active) activeFibers.add(fiber)
+    if (fiber.state === FIBER.failed) errors.push('client fiber failed: ' + fiber.name)
+  })
   const fiber = root.plugin(plugin.default ?? plugin)
   await settle()
+  await Promise.all(chunks.values())
+  // A split client declares the editor's service dependencies on its child fiber, not its loader.
+  const injected = [...activeFibers].flatMap(({ inject }) => Object.keys(inject))
 
   let mounted = 0
   t.after(async () => {
@@ -218,7 +240,7 @@ export async function openUmbrellaPage(t, {
   const live = () => registrations.filter((r) => !r.disposed)
   const dict = () => dictionaries.get(UMBRELLA.id)
   const page = {
-    definition, plugin, required, registrations, errors, watches, fiber, hosts, settle,
+    definition, plugin, injected, required, registrations, errors, watches, fiber, hosts, settle,
     host: (id) => hosts.get(id),
     dictionary: dict,
     /** The text the umbrella's dictionary gives `key` in `language` (undefined when absent). */
