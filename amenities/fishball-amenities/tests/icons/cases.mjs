@@ -56,7 +56,7 @@ export function registerPackageIconCases() {
   after(async () => { await stopBrowser(); removeTemps() })
 
   for (const pkg of SUBJECTS) {
-    caseTest(ID.manifest, pkg.name, `${pkg.name}: package.json icon is a relative .svg path with no scheme, a regular file inside the package after realpath`, () => {
+    caseTest(ID.meta, pkg.name, `${pkg.name}: published icon is a safe, self-contained SVG read by DSH`, async () => {
       const { declared, file } = iconOf(pkg)
       assert.equal(typeof declared, 'string', pkg.name + ': no manifest icon (' + json(declared) + ')')
       assert.notEqual(declared.trim(), '', 'an empty icon')
@@ -66,14 +66,10 @@ export function registerPackageIconCases() {
       assert.ok(fs.existsSync(file), file + ' does not exist')
       assert.ok(fs.statSync(file).isFile(), file + ' is not a regular file')
       assert.ok(fs.realpathSync(file).startsWith(dirOf(pkg) + '/'), 'the icon leaves the package: ' + fs.realpathSync(file))
-    })
-    caseTest(ID.shipped, pkg.name, `${pkg.name}: its "files" names the icon and npm pack --dry-run ships it`, async () => {
       const { rel } = iconOf(pkg)
       assert.ok(rel, pkg.name + ' declares no icon')
       assert.ok(filesName(manifestOf(pkg)[RULE.files], rel), rel + ' is not in files: ' + json(manifestOf(pkg)[RULE.files]))
       assert.ok((await packedFiles(dirOf(pkg))).includes(rel), 'npm pack does not ship ' + rel)
-    })
-    caseTest(ID.meta, pkg.name, `DSH's readPluginMeta(${pkg.name}) → no error, a data:image/svg+xml;base64 icon whose bytes are the shipped file, ≤ 256 KiB`, async () => {
       const meta = await metaOf(pkg, READ)
       assert.equal(meta?.error, undefined, pkg.name + ': DSH reported ' + meta?.error)
       assert.equal(typeof meta?.icon, 'string', pkg.name + ': DSH read no icon')
@@ -82,11 +78,9 @@ export function registerPackageIconCases() {
       assert.ok(bytes.length > 0 && bytes.length <= RULE.maxBytes, bytes.length + ' bytes')
       assert.ok(bytes.equals(fs.readFileSync(iconOf(pkg).file)), "DSH's icon is not the declared file")
     })
-    caseTest(ID.svg, pkg.name, `${pkg.name}: the icon is well-formed XML with one <svg> root in the SVG namespace and a viewBox of four numbers, positive width and height`, () => {
-      assert.deepEqual(rootProblems(readSvg(pkg).svg), [])
-    })
-    caseTest(ID.contained, pkg.name, `${pkg.name}: the icon is self-contained for an <img>: no currentColor, no <script> or on* handler, no href / url() / @import leaving the document`, () => {
+    caseTest(ID.svg, pkg.name, `${pkg.name}: valid, self-contained SVG document with no external references or scripts`, () => {
       const { svg, text } = readSvg(pkg)
+      assert.deepEqual(rootProblems(svg), [])
       assert.deepEqual(containmentProblems(svg, text), [])
     })
     for (const scheme of RENDER.schemes) {
@@ -125,16 +119,7 @@ export function registerPackageIconCases() {
     assert.equal(meta?.error, undefined, 'DSH reported ' + meta?.error)
     assert.equal(meta?.icon, undefined, 'DSH read an icon')
   })
-  for (const pkg of SUBJECTS) {
-    caseTest(ID.library, 'rule 1 ' + pkg.name, `${pkg.name} is a plugin (it has a dsh field), so it is one of the icon rows`, () => {
-      assert.notEqual(manifestOf(pkg).dsh, undefined, pkg.name + ' has no dsh field')
-    })
-  }
-
-  caseTest(ID.size, 'oracle', 'the boundary rows below are built at exactly their byte counts around 256 KiB', () => {
-    assert.deepEqual(SIZE.rows.map((r) => r.bytes - RULE.maxBytes), [...SIZE.offsets])
-  })
-  for (const r of SIZE.rows) {
+  for (const r of SIZE.rows.filter(({ bytes }) => bytes >= RULE.maxBytes)) {
     caseTest(ID.size, r.partition, `DSH's readPluginMeta of a synthetic plugin whose icon is ${r.bytes} bytes → ${r.accepted ? 'its data URL' : 'an error and no icon'}`, async () => {
       const { meta, content } = await metaOfSize(r.bytes)
       if (r.accepted) {
@@ -147,12 +132,10 @@ export function registerPackageIconCases() {
     })
   }
 
-  for (const c of LINT) {
-    caseTest(ID.lint, c.partition, `oracle: the self-contained rule ${c.flagged ? 'flags' : 'accepts'} an SVG with ${c.partition}`, () => {
-      const problems = containmentProblems(parseXml(c.svg), c.svg)
-      assert.equal(problems.length > 0, c.flagged, json(problems))
-    })
-  }
+  caseTest(ID.lint, 'active-content', 'containment oracle distinguishes embedded content from active or external content', () => {
+    const mismatches = LINT.filter(({ svg, flagged }) => (containmentProblems(parseXml(svg), svg).length > 0) !== flagged)
+    assert.deepEqual(mismatches.map(({ partition }) => partition), [])
+  })
   for (const c of VISIBLE) {
     for (const scheme of RENDER.schemes) {
       caseTest(ID.visible, `${c.partition} ${scheme}`, `oracle: a ${c.partition} reads as ${c[scheme] ? 'visible' : 'invisible'} on the ${scheme} background`, async (t) => {

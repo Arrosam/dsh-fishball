@@ -947,3 +947,100 @@ New/reworded TAP names (7):
 - ST: a compatible instance mounts only consultant_ask without retired services
 - BVA: limits count UTF-8 bytes, not characters (astral text)
 - EP: the standalone patch mounts only the consultant and its advisor-only preset
+
+### fishball-amenities
+
+Before → after: executable 126 → 63; TAP 138 → 75; skipped 12 → 12; failed 0 → 0; entries 3 → 3; test/support LOC 1779 → 1679; production/tool LOC 288 unchanged.
+Wall: 1.4s → 1.42s, single observations (not a median, some overlap).
+Node 24.22.2, isolated lab SDK 0.2.2-rc.3, browser disabled, package runner only, no release integration.
+
+PI-EP-01/02 for umbrella, Heartbeat and Taskboard → each same package's PI-EP-03 (path form, stat/realpath containment, manifest files, actual npm pack and DSH byte-exact data URL). PI-EP-04/05 for those packages → PI-EP-04 (XML root/viewBox + self-containment on one parsed SVG). PI-DT-01 rule 1 for all three → AM-EP-01 inspect for the same packages (independently accepted bundles). PI-BVA-01 oracle and max−1 → exact and max+1 (actual measured SDK cap, fixture constructed by byte count). PI-DT-02 all 16 original partitions → PI-DT-02 active-content (same distinct fixtures, one mismatch list; not repeated identical package assertions). All 12 pre-existing browser-dependent rows retained/skipped.
+AM-EP-01 standalone manifest name and bundle patch, AM-BVA-01 batch version for Heartbeat/Taskboard/umbrella → each AM-EP-01 inspect (DSH accepts same exact package name/version; AM-EP-02 and AM-EP-03 exact parsed patch). AM-EP-03 no path/unique IDs → AM-EP-03 rows (exact IDs/names, no extras/duplicates/path variants). AM-COLLECTION row and preset → AM-COLLECTION all rows (exact matching patch rows including full configs) and Consultant package's explicit advisor-only standalone preset assertions. AM-EP-06 files → AM-EP-06 packed (actual archive file list surrogate, excludes duplicate own member modules).
+PG-DT-01 all/only/none/whileServed → PG-DT-01 excluded, PG-ST-01 served/withdrawn/re-served and plugin disposal (observable registrations, no internal watch-array assertion; all and only had identical heartbeat inputs). PG-EP-04 appended → PG-EP-06 (one extended-schema mount asserts control order and fallback label). Each field's PG-UC-01 and all PG-BVA-01 numeric rows → one PG-BVA-01 per field: process low/overflow/noninteger/nonnumeric invalids where applicable, zero persistence, then each inclusive legal edge saved with exact set patch, initial revision and number in real host. PG-MF-02 Heartbeat → AM-EP-05 Heartbeat (exact dependency pin and bundling). Existing multi-save, unset/reset, unavailable and read-only contracts retained. No new browser or release coverage was run; this scope did not add new list/discard requirements absent from the package baseline.
+
+Exact baseline TAP names removed or renamed (73):
+- PI-EP-01 fishball-amenities [DSH 0.2.2-rc.3] fishball-amenities: package.json icon is a relative .svg path with no scheme, a regular file inside the package after realpath
+- PI-EP-02 fishball-amenities [DSH 0.2.2-rc.3] fishball-amenities: its "files" names the icon and npm pack --dry-run ships it
+- PI-EP-03 fishball-amenities [DSH 0.2.2-rc.3] DSH's readPluginMeta(fishball-amenities) → no error, a data:image/svg+xml;base64 icon whose bytes are the shipped file, ≤ 256 KiB
+- PI-EP-04 fishball-amenities [DSH 0.2.2-rc.3] fishball-amenities: the icon is well-formed XML with one <svg> root in the SVG namespace and a viewBox of four numbers, positive width and height
+- PI-EP-05 fishball-amenities [DSH 0.2.2-rc.3] fishball-amenities: the icon is self-contained for an <img>: no currentColor, no <script> or on* handler, no href / url() / @import leaving the document
+- PI-EP-01 fishball-heartbeat [DSH 0.2.2-rc.3] fishball-heartbeat: package.json icon is a relative .svg path with no scheme, a regular file inside the package after realpath
+- PI-EP-02 fishball-heartbeat [DSH 0.2.2-rc.3] fishball-heartbeat: its "files" names the icon and npm pack --dry-run ships it
+- PI-EP-03 fishball-heartbeat [DSH 0.2.2-rc.3] DSH's readPluginMeta(fishball-heartbeat) → no error, a data:image/svg+xml;base64 icon whose bytes are the shipped file, ≤ 256 KiB
+- PI-EP-04 fishball-heartbeat [DSH 0.2.2-rc.3] fishball-heartbeat: the icon is well-formed XML with one <svg> root in the SVG namespace and a viewBox of four numbers, positive width and height
+- PI-EP-05 fishball-heartbeat [DSH 0.2.2-rc.3] fishball-heartbeat: the icon is self-contained for an <img>: no currentColor, no <script> or on* handler, no href / url() / @import leaving the document
+- PI-EP-01 fishball-taskboard [DSH 0.2.2-rc.3] fishball-taskboard: package.json icon is a relative .svg path with no scheme, a regular file inside the package after realpath
+- PI-EP-02 fishball-taskboard [DSH 0.2.2-rc.3] fishball-taskboard: its "files" names the icon and npm pack --dry-run ships it
+- PI-EP-03 fishball-taskboard [DSH 0.2.2-rc.3] DSH's readPluginMeta(fishball-taskboard) → no error, a data:image/svg+xml;base64 icon whose bytes are the shipped file, ≤ 256 KiB
+- PI-EP-04 fishball-taskboard [DSH 0.2.2-rc.3] fishball-taskboard: the icon is well-formed XML with one <svg> root in the SVG namespace and a viewBox of four numbers, positive width and height
+- PI-EP-05 fishball-taskboard [DSH 0.2.2-rc.3] fishball-taskboard: the icon is self-contained for an <img>: no currentColor, no <script> or on* handler, no href / url() / @import leaving the document
+- PI-DT-01 rule 1 fishball-amenities [DSH 0.2.2-rc.3] fishball-amenities is a plugin (it has a dsh field), so it is one of the icon rows
+- PI-DT-01 rule 1 fishball-heartbeat [DSH 0.2.2-rc.3] fishball-heartbeat is a plugin (it has a dsh field), so it is one of the icon rows
+- PI-DT-01 rule 1 fishball-taskboard [DSH 0.2.2-rc.3] fishball-taskboard is a plugin (it has a dsh field), so it is one of the icon rows
+- PI-BVA-01 oracle [DSH 0.2.2-rc.3] the boundary rows below are built at exactly their byte counts around 256 KiB
+- PI-BVA-01 max - 1 byte [DSH 0.2.2-rc.3] DSH's readPluginMeta of a synthetic plugin whose icon is 262143 bytes → its data URL
+- PI-DT-02 fixed hex fills [DSH 0.2.2-rc.3] oracle: the self-contained rule accepts an SVG with fixed hex fills
+- PI-DT-02 a currentColor comment only [DSH 0.2.2-rc.3] oracle: the self-contained rule accepts an SVG with a currentColor comment only
+- PI-DT-02 fill="currentColor" [DSH 0.2.2-rc.3] oracle: the self-contained rule flags an SVG with fill="currentColor"
+- PI-DT-02 style with currentcolor [DSH 0.2.2-rc.3] oracle: the self-contained rule flags an SVG with style with currentcolor
+- PI-DT-02 <style> sheet with currentColor [DSH 0.2.2-rc.3] oracle: the self-contained rule flags an SVG with <style> sheet with currentColor
+- PI-DT-02 <script> [DSH 0.2.2-rc.3] oracle: the self-contained rule flags an SVG with <script>
+- PI-DT-02 event handler attribute [DSH 0.2.2-rc.3] oracle: the self-contained rule flags an SVG with event handler attribute
+- PI-DT-02 href to http [DSH 0.2.2-rc.3] oracle: the self-contained rule flags an SVG with href to http
+- PI-DT-02 xlink:href to file [DSH 0.2.2-rc.3] oracle: the self-contained rule flags an SVG with xlink:href to file
+- PI-DT-02 href to a relative file [DSH 0.2.2-rc.3] oracle: the self-contained rule flags an SVG with href to a relative file
+- PI-DT-02 href to a fragment [DSH 0.2.2-rc.3] oracle: the self-contained rule accepts an SVG with href to a fragment
+- PI-DT-02 href to embedded data [DSH 0.2.2-rc.3] oracle: the self-contained rule accepts an SVG with href to embedded data
+- PI-DT-02 fill url(\#gradient) [DSH 0.2.2-rc.3] oracle: the self-contained rule accepts an SVG with fill url(\#gradient)
+- PI-DT-02 fill url(http…) [DSH 0.2.2-rc.3] oracle: the self-contained rule flags an SVG with fill url(http…)
+- PI-DT-02 <style> @import [DSH 0.2.2-rc.3] oracle: the self-contained rule flags an SVG with <style> @import
+- PI-DT-02 xml-stylesheet instruction [DSH 0.2.2-rc.3] oracle: the self-contained rule flags an SVG with xml-stylesheet instruction
+- AM-EP-01 fishball-heartbeat [DSH 0.2.2-rc.3] member fishball-heartbeat has its own package.json named fishball-heartbeat
+- AM-BVA-01 fishball-heartbeat [DSH 0.2.2-rc.3] member fishball-heartbeat's version is exactly 1.1.0-alpha.1
+- AM-EP-01 fishball-heartbeat bundle [DSH 0.2.2-rc.3] member fishball-heartbeat declares dsh.bundle.patch naming an existing patch file
+- AM-EP-01 fishball-taskboard [DSH 0.2.2-rc.3] member fishball-taskboard has its own package.json named fishball-taskboard
+- AM-BVA-01 fishball-taskboard [DSH 0.2.2-rc.3] member fishball-taskboard's version is exactly 1.1.0-alpha.1
+- AM-EP-01 fishball-taskboard bundle [DSH 0.2.2-rc.3] member fishball-taskboard declares dsh.bundle.patch naming an existing patch file
+- AM-EP-01 fishball-amenities [DSH 0.2.2-rc.3] the umbrella fishball-amenities has its own package.json named fishball-amenities
+- AM-BVA-01 fishball-amenities [DSH 0.2.2-rc.3] the umbrella fishball-amenities's version is exactly 1.1.0-alpha.1
+- AM-EP-01 fishball-amenities bundle [DSH 0.2.2-rc.3] the umbrella fishball-amenities declares dsh.bundle.patch naming an existing patch file
+- AM-EP-03 no path row [DSH 0.2.2-rc.3] the umbrella's patch names no row by a ./, ../, / or file: path
+- AM-EP-03 unique ids [DSH 0.2.2-rc.3] no row id appears twice in the umbrella's patch
+- AM-COLLECTION row [DSH 0.2.2-rc.3] the standalone and collection patches insert the same single consultant row
+- AM-COLLECTION preset [DSH 0.2.2-rc.3] the standalone and collection patches each insert the same single consultant preset row, whose only plugin is the advisor
+- AM-EP-06 files [DSH 0.2.2-rc.3] the umbrella's files list no member folder (fishball-heartbeat, heartbeat, fishball-taskboard, taskboard)
+- PG-DT-01 all [DSH 0.2.2-rc.3] served ["fishball-heartbeat"] → plugins.row.config entries exactly for those rows
+- PG-DT-01 none [DSH 0.2.2-rc.3] served [] → plugins.row.config entries exactly for those rows
+- PG-DT-01 only fishball-heartbeat [DSH 0.2.2-rc.3] served ["fishball-heartbeat"] → plugins.row.config entries exactly for those rows
+- PG-DT-01 whileServed [DSH 0.2.2-rc.3] each row registers through configForms.whileServed([rowId], …), one watch per configurable row
+- PG-EP-04 fishball-heartbeat appended [DSH 0.2.2-rc.3] fishball-heartbeat: a scalar field appended to the served schema renders after the other scalar fields and before any list field
+- PG-UC-01 intervalSeconds [DSH 0.2.2-rc.3] intervalSeconds: typed 1 and saved → mutate([{op: 'set', path: ['intervalSeconds'], value: 1}]) with a Number, at the revision read
+- PG-BVA-01 intervalSeconds 1 [DSH 0.2.2-rc.3] intervalSeconds = 1 (inside 1..2147483): Save writes it
+- PG-BVA-01 intervalSeconds 2147483 [DSH 0.2.2-rc.3] intervalSeconds = 2147483 (inside 1..2147483): Save writes it
+- PG-BVA-01 intervalSeconds 0 [DSH 0.2.2-rc.3] intervalSeconds = 0 (refused by its schema): Save is blocked, nothing is written
+- PG-BVA-01 intervalSeconds 2147484 [DSH 0.2.2-rc.3] intervalSeconds = 2147484 (refused by its schema): Save is blocked, nothing is written
+- PG-BVA-01 intervalSeconds 1.5 [DSH 0.2.2-rc.3] intervalSeconds = 1.5 (refused by its schema): Save is blocked, nothing is written
+- PG-BVA-01 intervalSeconds fbtest [DSH 0.2.2-rc.3] intervalSeconds = "fbtest" (refused by its schema): Save is blocked, nothing is written
+- PG-UC-01 maxConsecutive [DSH 0.2.2-rc.3] maxConsecutive: typed 1 and saved → mutate([{op: 'set', path: ['maxConsecutive'], value: 1}]) with a Number, at the revision read
+- PG-BVA-01 maxConsecutive 1 [DSH 0.2.2-rc.3] maxConsecutive = 1 (inside 1..∞): Save writes it
+- PG-BVA-01 maxConsecutive 0 [DSH 0.2.2-rc.3] maxConsecutive = 0 (refused by its schema): Save is blocked, nothing is written
+- PG-BVA-01 maxConsecutive 1.5 [DSH 0.2.2-rc.3] maxConsecutive = 1.5 (refused by its schema): Save is blocked, nothing is written
+- PG-BVA-01 maxConsecutive fbtest [DSH 0.2.2-rc.3] maxConsecutive = "fbtest" (refused by its schema): Save is blocked, nothing is written
+- PG-UC-01 compactThresholdTokens [DSH 0.2.2-rc.3] compactThresholdTokens: typed 0 and saved → mutate([{op: 'set', path: ['compactThresholdTokens'], value: 0}]) with a Number, at the revision read
+- PG-BVA-01 compactThresholdTokens 0 [DSH 0.2.2-rc.3] compactThresholdTokens = 0 (inside 0..∞): Save writes it
+- PG-BVA-01 compactThresholdTokens -1 [DSH 0.2.2-rc.3] compactThresholdTokens = -1 (refused by its schema): Save is blocked, nothing is written
+- PG-BVA-01 compactThresholdTokens 0.5 [DSH 0.2.2-rc.3] compactThresholdTokens = 0.5 (refused by its schema): Save is blocked, nothing is written
+- PG-BVA-01 compactThresholdTokens fbtest [DSH 0.2.2-rc.3] compactThresholdTokens = "fbtest" (refused by its schema): Save is blocked, nothing is written
+- PG-MF-02 fishball-heartbeat [DSH 0.2.2-rc.3] fishball-heartbeat depends on ["fishball-shared"] and bundles ["fishball-shared"]
+
+New/reworded TAP names (10):
+- PI-EP-03 fishball-amenities [DSH 0.2.2-rc.3] fishball-amenities: published icon is a safe, self-contained SVG read by DSH
+- PI-EP-04 fishball-amenities [DSH 0.2.2-rc.3] fishball-amenities: valid, self-contained SVG document with no external references or scripts
+- PI-EP-03 fishball-heartbeat [DSH 0.2.2-rc.3] fishball-heartbeat: published icon is a safe, self-contained SVG read by DSH
+- PI-EP-04 fishball-heartbeat [DSH 0.2.2-rc.3] fishball-heartbeat: valid, self-contained SVG document with no external references or scripts
+- PI-EP-03 fishball-taskboard [DSH 0.2.2-rc.3] fishball-taskboard: published icon is a safe, self-contained SVG read by DSH
+- PI-EP-04 fishball-taskboard [DSH 0.2.2-rc.3] fishball-taskboard: valid, self-contained SVG document with no external references or scripts
+- PI-DT-02 active-content [DSH 0.2.2-rc.3] containment oracle distinguishes embedded content from active or external content
+- PG-BVA-01 intervalSeconds [DSH 0.2.2-rc.3] intervalSeconds: invalid drafts block writes; the legal boundaries save a number
+- PG-BVA-01 maxConsecutive [DSH 0.2.2-rc.3] maxConsecutive: invalid drafts block writes; the legal boundaries save a number
+- PG-BVA-01 compactThresholdTokens [DSH 0.2.2-rc.3] compactThresholdTokens: invalid drafts block writes; the legal boundaries save a number

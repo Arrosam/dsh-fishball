@@ -11,7 +11,7 @@
 import assert from 'node:assert/strict'
 import { caseTest } from 'fishball-test-helpers/cases'
 import { manifestOf, UMBRELLA as UMBRELLA_PKG } from '../support/packages.mjs'
-import { FORMS, MANIFESTS, PAGE, UMBRELLA } from './constants.mjs'
+import { FORMS, PAGE, UMBRELLA } from './constants.mjs'
 import { click, openUmbrellaPage, servedFields, textOf, type } from './page.mjs'
 
 const row = (id, part, title, fn) => caseTest(id, part, title, { timeout: PAGE.testMs }, fn)
@@ -80,13 +80,6 @@ export function registerUmbrellaPageCases() {
   })
 
   // ---- PG-DT-01: served namespaces × configure entries
-  const subsets = [['all', ROW_IDS], ['none', []], ...ROW_IDS.map((id) => ['only ' + id, [id]])]
-  for (const [label, served] of subsets) {
-    row('PG-DT-01', label, `served ${show(served)} → plugins.row.config entries exactly for those rows`, async (t) => {
-      const p = await openUmbrellaPage(t, { served })
-      assert.deepEqual(p.entries(PAGE.slot.row).map((e) => e.options.key).sort(), served.map(PAGE.rowKey).sort())
-    })
-  }
   row('PG-DT-01', 'excluded', `served ${show(UMBRELLA.excluded)} too: still no entry for them`, async (t) => {
     const p = await openUmbrellaPage(t)
     for (const id of UMBRELLA.excluded) await p.serve(id)
@@ -94,11 +87,6 @@ export function registerUmbrellaPageCases() {
     for (const id of UMBRELLA.excluded) assert.ok(!keys.includes(PAGE.rowKey(id)), id + ': ' + show(keys))
     assert.deepEqual(keys.sort(), ROW_IDS.map(PAGE.rowKey).sort())
   })
-  row('PG-DT-01', 'whileServed', 'each row registers through configForms.whileServed([rowId], …), one watch per configurable row', async (t) => {
-    const p = await openUmbrellaPage(t, { served: [] })
-    assert.deepEqual(p.watches.map((w) => [...w]).sort(), ROW_IDS.map((id) => [id]).sort())
-  })
-
   // ---- PG-ST-01: served → withdrawn → served
   for (const id of ROW_IDS) {
     row('PG-ST-01', id, `${id}: the entry appears when DSH serves it, is withdrawn when it stops, and comes back`, async (t) => {
@@ -161,9 +149,6 @@ export function registerUmbrellaPageCases() {
       const control = v.setting(PAGE.unlabelledField)
       assert.ok(control, 'rendered: ' + show(v.controls()))
       assert.equal(findLabel(control), PAGE.unlabelledField)
-    })
-    row('PG-EP-04', form.row + ' appended', `${form.row}: a scalar field appended to the served schema renders after the other scalar fields and before any list field`, async (t) => {
-      const { p, v } = await opened(t, form.row, { extend: withUnlabelled(form.row) })
       const fields = servedFields(p.host(form.row).view.schema)
       assert.equal(fields.at(-1).name, PAGE.unlabelledField, 'fixture: appended last')
       assert.deepEqual(v.controls(), expectedControls(fields))
@@ -172,39 +157,26 @@ export function registerUmbrellaPageCases() {
 
   // ---- PG-UC / PG-BVA: scalar fields
   for (const f of numberFields) {
-    row('PG-UC-01', f.name, `${f.name}: typed ${f.min} and saved → mutate([{op: 'set', path: ['${f.name}'], value: ${f.min}}]) with a Number, at the revision read`, async (t) => {
+    const invalid = [f.min - 1, ...(f.max === undefined ? [] : [f.max + 1]), f.min + PAGE.fraction, PAGE.text]
+    row('PG-BVA-01', f.name, f.name + ': invalid drafts block writes; the legal boundaries save a number', async (t) => {
       const { p, v } = await opened(t, f.row)
-      await edit(p, inputOf(v, f.name), String(f.min))
-      const save = formSave(p, v)
-      assert.equal(save?.props.disabled, false, 'Save is enabled')
-      await press(p, save)
-      const m = lastMutation(p, f.row)
-      assert.ok(m, 'one write')
-      assert.deepEqual(m.ops, [{ op: PAGE.op.set, path: [f.name], value: f.min }])
-      assert.equal(typeof m.ops[0].value, 'number')
-      assert.equal(m.expected, PAGE.firstRevision, 'the revision read when editing began')
-      assert.equal(p.host(f.row).user[f.name], f.min, 'the Host stored it')
-    })
-    const ok = [f.min, ...(f.max === undefined ? [] : [f.max])]
-    const bad = [f.min - 1, ...(f.max === undefined ? [] : [f.max + 1]), f.min + PAGE.fraction, PAGE.text]
-    for (const value of ok) {
-      row('PG-BVA-01', f.name + ' ' + value, `${f.name} = ${value} (inside ${f.min}..${f.max ?? '∞'}): Save writes it`, async (t) => {
-        const { p, v } = await opened(t, f.row)
+      for (const value of invalid) {
         await edit(p, inputOf(v, f.name), String(value))
+        assert.equal(formSave(p, v)?.props.disabled, true, 'Save is disabled for ' + show(value))
         await press(p, formSave(p, v))
-        assert.deepEqual(lastMutation(p, f.row)?.ops, [{ op: PAGE.op.set, path: [f.name], value }])
-      })
-    }
-    for (const value of bad) {
-      row('PG-BVA-01', f.name + ' ' + value, `${f.name} = ${show(value)} (refused by its schema): Save is blocked, nothing is written`, async (t) => {
-        const { p, v } = await opened(t, f.row)
+      }
+      assert.equal(p.host(f.row).mutations.length, 0, 'no invalid values were written')
+      for (const value of [f.min, ...(f.max === undefined ? [] : [f.max])]) {
         await edit(p, inputOf(v, f.name), String(value))
         const save = formSave(p, v)
-        assert.equal(save?.props.disabled, true, 'Save is disabled')
+        assert.equal(save?.props.disabled, false, 'Save is enabled for ' + value)
         await press(p, save)
-        assert.equal(p.host(f.row).mutations.length, 0, 'no write: ' + show(p.host(f.row).mutations))
-      })
-    }
+        const mutation = lastMutation(p, f.row)
+        assert.deepEqual(mutation?.ops, [{ op: PAGE.op.set, path: [f.name], value }])
+        if (value === f.min) assert.equal(mutation.expected, PAGE.firstRevision, 'the initial revision is sent')
+        assert.equal(p.host(f.row).user[f.name], value, 'the host stored a number')
+      }
+    })
   }
   for (const form of FORMS.filter((x) => x.settings.filter((s) => s.kind === 'number').length >= 2)) {
     const [a, b] = form.settings.filter((s) => s.kind === 'number')
@@ -253,12 +225,4 @@ export function registerUmbrellaPageCases() {
     const manifest = manifestOf(UMBRELLA_PKG)
     assert.ok(manifest.dsh?.client?.inject?.includes(UMBRELLA.clientInject), show(manifest.dsh?.client))
   })
-  for (const m of MANIFESTS) {
-    row('PG-MF-02', m.pkg, `${m.pkg} depends on ${show(m.depends)} and bundles ${show(m.bundles)}`, () => {
-      const manifest = manifestOf({ name: m.pkg })
-      for (const name of m.depends) assert.ok(manifest.dependencies?.[name], name + ' in dependencies: ' + show(manifest.dependencies))
-      const bundled = [...(manifest.bundleDependencies ?? []), ...(manifest.bundledDependencies ?? [])]
-      for (const name of m.bundles) assert.ok(bundled.includes(name), name + ' bundled: ' + show(bundled))
-    })
-  }
 }

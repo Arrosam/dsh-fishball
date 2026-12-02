@@ -23,13 +23,13 @@ import { importDsh } from 'fishball-test-helpers/dsh'
 import { CONSULTANT, LIBRARY, MEMBERS, PACKAGES, UMBRELLA, VERSION, dirOf, fileOf, manifestOf } from '../support/packages.mjs'
 import { packedFiles } from '../support/pack.mjs'
 import { removeTemps } from '../support/temp.mjs'
-import { CONSULTANT_PRESET, DSH, LIBRARY_EXPORTS, MANIFEST, OLD_FOLDER, PATH_ROW, SOURCE } from './constants.mjs'
+import { CONSULTANT_PRESET, DSH, LIBRARY_EXPORTS, MANIFEST, OLD_FOLDER, SOURCE } from './constants.mjs'
 import { bareName, bundledOf, dependencyOf, describeRef, dshInspect, inside, json, memberRefs, patchRows } from './observe.mjs'
 
 const ID = Object.freeze({
   ep01: 'AM-EP-01', ep02: 'AM-EP-02', ep03: 'AM-EP-03', ep04: 'AM-EP-04', ep05: 'AM-EP-05', ep06: 'AM-EP-06', ep08: 'AM-EP-08', ep09: 'AM-EP-09',
   collection: 'AM-COLLECTION',
-  dt01: 'AM-DT-01', dt02: 'AM-DT-02', bva01: 'AM-BVA-01', sc01: 'AM-SC-01', sc02: 'AM-SC-02', sc03: 'AM-SC-03',
+  dt01: 'AM-DT-01', dt02: 'AM-DT-02', sc01: 'AM-SC-01', sc02: 'AM-SC-02', sc03: 'AM-SC-03',
 })
 /**
  * The task-scope cutover (docs/plugins/fishball-taskboard.md §1 last bullet; cutover.md "Remove both
@@ -49,15 +49,6 @@ export function registerAmenityPackageCases() {
   after(removeTemps)
   for (const pkg of PACKAGES) {
     // ---- AM-EP-01 / AM-BVA-01: its own package, name and version, a DSH bundle ----
-    caseTest(ID.ep01, pkg.name, `${role(pkg)} has its own package.json named ${pkg.name}`, () => {
-      assert.equal(manifestOf(pkg).name, pkg.name)
-    })
-    caseTest(ID.bva01, pkg.name, `${role(pkg)}'s version is exactly ${VERSION}`, () => {
-      assert.equal(manifestOf(pkg).version, VERSION)
-    })
-    caseTest(ID.ep01, pkg.name + ' bundle', `${role(pkg)} declares dsh.bundle.patch naming an existing patch file`, async () => {
-      assert.ok((await patchRows(pkg)).length > 0, pkg.name + "'s patch inserts no row")
-    })
     caseTest(ID.ep01, pkg.name + ' inspect', `DSH's own bundle inspection accepts ${role(pkg)} on its own as bundle ${pkg.name}@${VERSION}`, async () => {
       const answer = await dshInspect(dirOf(pkg))
       assert.notEqual(answer.status, 'refused', json(answer))
@@ -103,15 +94,6 @@ export function registerAmenityPackageCases() {
     const rows = (await patchRows(UMBRELLA)).map(idName)
     assert.deepEqual(byId(rows), byId(collectionRows))
   })
-  caseTest(ID.ep03, 'no path row', "the umbrella's patch names no row by a ./, ../, / or file: path", async () => {
-    const rows = await patchRows(UMBRELLA)
-    assert.deepEqual(rows.filter((r) => typeof r?.name !== 'string' || PATH_ROW.test(r.name)).map((r) => r?.id + ': ' + json(r?.name)), [])
-  })
-  caseTest(ID.ep03, 'unique ids', "no row id appears twice in the umbrella's patch", async () => {
-    const ids = (await patchRows(UMBRELLA)).map((r) => r?.id)
-    assert.deepEqual(ids.filter((id, i) => ids.indexOf(id) !== i), [])
-  })
-
   // ---- AM-DT-02: through the umbrella, each member gets the same row its own patch would insert ----
   for (const m of MEMBERS) {
     caseTest(ID.dt02, m.name, `the umbrella's ${m.name} row equals the row ${m.name}'s own patch inserts`, async () => {
@@ -150,37 +132,11 @@ export function registerAmenityPackageCases() {
     assert.equal(own.dependencies?.[LIBRARY.name], VERSION)
     assert.ok(own.bundleDependencies?.includes(LIBRARY.name))
   })
-  caseTest(ID.collection, 'row', 'the standalone and collection patches insert the same single consultant row', async () => {
-    const expected = { id: CONSULTANT.name, name: CONSULTANT.name, config: {} }
-    const plainRow = async (pkg) => (await patchRows(pkg)).filter((row) => row.id === CONSULTANT.name || row.name === CONSULTANT.name)
-    const carried = await plainRow(UMBRELLA)
-    assert.deepEqual(carried, [expected])
-    assert.deepEqual(await plainRow(CONSULTANT), carried)
-  })
   caseTest(ID.collection, 'all rows', "the standalone consultant patch inserts only its row and its preset rows, and the collection carries each of them identically", async () => {
     const own = await patchRows(CONSULTANT)
     assert.deepEqual(byId(own.map(idName)), byId([{ id: CONSULTANT.name, name: CONSULTANT.name }, ...presetRows]))
     const ownIds = new Set(own.map((row) => row.id))
     assert.deepEqual(byId((await patchRows(UMBRELLA)).filter((row) => ownIds.has(row?.id))), byId(own))
-  })
-  caseTest(ID.collection, 'preset', 'the standalone and collection patches each insert the same single consultant preset row, whose only plugin is the advisor', async () => {
-    const presetsOf = async (pkg) => (await patchRows(pkg)).filter((row) => row?.id === CONSULTANT_PRESET.id)
-    const own = await presetsOf(CONSULTANT)
-    const carried = await presetsOf(UMBRELLA)
-    for (const [label, presets] of [[CONSULTANT.name, own], [UMBRELLA.name, carried]]) {
-      assert.equal(presets.length, 1, label + ' inserts the preset row ' + presets.length + ' times')
-      const [preset] = presets
-      assert.equal(preset.name, CONSULTANT_PRESET.name, label)
-      assert.equal(preset.config?.id, CONSULTANT_PRESET.presetId, label)
-      assert.deepEqual(preset.config?.plugins, CONSULTANT_PRESET.plugins, label)
-    }
-    assert.deepEqual(carried, own)
-  })
-
-  // ---- AM-EP-06: the umbrella ships no member folder of its own ----
-  caseTest(ID.ep06, 'files', `the umbrella's files list no member folder (${MEMBER_FOLDERS.join(', ')})`, () => {
-    const files = manifestOf(UMBRELLA)[MANIFEST.files] ?? []
-    assert.deepEqual(files.filter((f) => MEMBER_FOLDERS.includes(topFolder(f))), [])
   })
   caseTest(ID.ep06, 'packed', "the umbrella's own packed files hold no member module (only a bundled node_modules copy may)", async () => {
     const own = (await packedFiles(dirOf(UMBRELLA))).filter((f) => !f.split('/').some((part) => SOURCE.skip.includes(part)))
