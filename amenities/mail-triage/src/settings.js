@@ -206,6 +206,11 @@ export function mountSettings(ctx, { config, store, onChange, effectiveMode, res
     const settings = await store.change(draft => {
       signal.throwIfAborted()
       if (readOwnerSettings(config, draft).revision !== save.revision) return undefined
+      // Both clocks are reset even when the watcher is paused or running the other mode.
+      if (save.digestEnabled !== current.digestEnabled) {
+        draft.digestSchedule = null
+        if (draft.livePlan) draft.livePlan.digestSchedule = null
+      }
       // Route and checkbox share one revision, so no dispatch can combine a new route with old consent.
       draft.ownerSettings = { ...save, revision: save.revision + 1 }
       return draft.ownerSettings

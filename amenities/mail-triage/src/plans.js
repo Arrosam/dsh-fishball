@@ -4,7 +4,7 @@ import { LIMITS, MODE, TIME } from './config-values.js'
 import { DELIVERY, unsettled } from './store.js'
 
 export const STATE = Object.freeze({ pending: 'pending', held: 'held', eligible: 'eligible', routine: 'routine', recorded: 'recorded' })
-const KIND = Object.freeze({ digest: 'digest', important: 'important' })
+export const KIND = Object.freeze({ digest: 'digest', important: 'important' })
 const REASONS = Object.freeze({ important: 'Clearly important', rule_match: 'Matches your standing instruction', both: 'Important and matches your instruction',
   insufficient_evidence: 'Held — insufficient evidence', ambiguous: 'Held — ambiguous', 'invalid-output': 'Held — invalid classifier verdict',
   'body-unavailable': 'Held — mail content unavailable', 'epoch-changed': 'Held — mailbox identity changed', 'model-unavailable': 'Not triaged — model unavailable',

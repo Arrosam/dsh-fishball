@@ -12,6 +12,7 @@ window.__ModuleLoader__.load({
     const POLL = Object.freeze({ min: 15, max: 600 })
     const TIME = /^(?:[01][0-9]|2[0-3]):[0-5][0-9]$/
     const HOUR_MS = 3_600_000
+    const STATUS_REFRESH_MS = 30_000
     const EMPTY = ''
     const DASH = '—'
     const ROUTE_SEP = ' / '
@@ -200,6 +201,23 @@ window.__ModuleLoader__.load({
         }, () => { if (!controller.signal.aborted) setError('unavailable') })
         return () => controller.abort()
       }, [reload])
+      const refresh = React.useCallback(async signal => {
+        try {
+          const value = await exchange({ signal })
+          // Status refreshes must never rebase a draft onto another owner's revision.
+          if (!signal?.aborted) setData(current => value.settings.revision === current?.settings.revision ? value : current)
+        } catch { /* Keep the last confirmed state. */ }
+      }, [])
+      React.useEffect(() => {
+        let timer, active = true
+        const controller = new AbortController()
+        async function update() {
+          if (!document.hidden) await refresh(controller.signal)
+          if (active) timer = setTimeout(update, STATUS_REFRESH_MS)
+        }
+        timer = setTimeout(update, STATUS_REFRESH_MS)
+        return () => { active = false; clearTimeout(timer); controller.abort() }
+      }, [refresh])
       if (!data || !draft) return part('div', 'mail-triage-ui', card(t('status'), note(t(error || 'loading')),
         error && action(t('retry'), () => { setError(null); setReload(value => value + 1) })))
       const dirty = JSON.stringify(draft) !== JSON.stringify(formValue(data.settings))
@@ -212,8 +230,6 @@ window.__ModuleLoader__.load({
       const invalidLive = enabling && (!draft.wakeConsent ? 'wakeRequired' : !draft.route ? 'modelRequired' : null)
       const replace = delta => { setError(null); setDraft(current => ({ ...current, ...delta })) }
       const zone = h(ZoneField, { label: t('zone'), value: draft.timeZone, change: timeZone => replace({ timeZone }), disabled: busy, invalid: zoneMissing })
-      // Refresh health without rebasing an in-progress settings transaction onto another owner's revision.
-      const refresh = () => exchange().then(value => setData(current => value.settings.revision === current.settings.revision ? value : current), () => {})
       const discard = () => {
         setDraft(formValue(data.settings))
         if (error === 'conflict') setReload(value => value + 1)
@@ -246,7 +262,7 @@ window.__ModuleLoader__.load({
           part('p', 'caption', t('wakeCopy')))),
         card(t('digest'), fields(input(t('time'), draft.digestTime, digestTime => replace({ digestTime }),
           { inputMode: 'numeric', disabled: busy, 'aria-invalid': !TIME.test(draft.digestTime) }),
-        (draft.digestEnabled || zoneMissing) ? zone : null, h('div')), toggle(t('digest'), draft.digestEnabled, digestEnabled => replace({ digestEnabled }), busy)),
+        zone, h('div')), toggle(t('digest'), draft.digestEnabled, digestEnabled => replace({ digestEnabled }), busy)),
         h(Advanced, { t, draft }),
         h(Review, { data, t, refresh }),
         part('div', 'actions', note(t(feedback), error || invalidLive || blocked || dirty && invalid ? 'alert' : 'status'),

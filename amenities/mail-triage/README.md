@@ -4,7 +4,7 @@ This private workspace is not installed by the Fishball bundle. Enable its stand
 
 ## Config and recovery
 
-**Advanced** is read-only in this pilot. Phase 2 does not enforce quiet hours at wake admission or verify sender identities for always-wake overrides; the owner API rejects attempts to activate either. The mailbox binding is managed outside this form.
+**Advanced** is read-only in this pilot. Phase 2 does not enforce quiet hours at wake admission or verify sender identities for always-wake overrides; the owner API rejects attempts to activate either. The mailbox binding is managed outside this form. Disabling the daily digest stops new occurrences and parks any undelivered digest until re-enabled; important mail remains eligible.
 
 The configured child plugin row defaults to Shadow; `off` stops background work. Supply a read-only TLS binding (`host`, `port`, `user`, named `credentialRef`) and the owner’s explicit IANA `timeZone`. Only `INBOX` is supported. `pollIntervalSeconds` defaults to 30 (15–600); `digestTime` defaults to `09:00` local time. First successful attachment starts above the existing high-water mark; restart resumes the stored UID frontier. Authentication/certificate failures require fixing the binding and reattaching it. Do not put credentials in the row, logs or command arguments.
 

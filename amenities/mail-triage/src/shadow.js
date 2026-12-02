@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto'
 import { localDate } from 'fishball-shared/wall-clock'
 import { LIMITS, MODE, TIME } from './config-values.js'
 import { DELIVERY, outstanding, unsettled } from './store.js'
-import { STATE, bodyOf, importantDueAt, localDay, nextDigestAt, plan, planClock, readVerdict, senderOf, subjectOf } from './plans.js'
+import { KIND, STATE, bodyOf, importantDueAt, localDay, nextDigestAt, plan, planClock, readVerdict, senderOf, subjectOf } from './plans.js'
 
 const CODE = Object.freeze({ rate: 'rate-limited', epoch: 'epoch-changed', auth: 'auth', tls: 'tls', busy: 'storage-pressure',
   model: 'model-unavailable', privacy: 'privacy-denied', unverified: 'route-unverified', invalid: 'invalid-output', missing: 'body-unavailable', budget: 'budget-exhausted' })
@@ -27,7 +27,9 @@ const uidRows = (rows, from, to) => {
 
 const WAKE = Object.freeze({ pluginId: 'fishball-mail-triage', queued: 'queued', duplicate: 'duplicate', held: 'held' })
 const keyOf = batch => WAKE.pluginId + ':' + batch.id
-const headOf = state => state.batches.find(outstanding)
+// Park sealed digests while disabled without dropping their mail or blocking important batches.
+const headOf = state => state.batches.find(batch => outstanding(batch) &&
+  (batch.kind !== KIND.digest || state.ownerSettings?.digestEnabled !== false))
 const dispatchAt = state => state.livePlan?.lastDispatchAt == null ? null : state.livePlan.lastDispatchAt + TIME.minuteMs
 
 /** UID discovery, classification, reservation and handoff are independently durable steps. */
