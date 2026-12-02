@@ -21,6 +21,7 @@ import { createScheduler } from './src/scheduler.js'
 import { createService, newId } from './src/service.js'
 import { watchStatusNotices } from './src/notices.js'
 import { createTools } from './src/tools.js'
+import { WORK, foldWork } from './src/work-hooks.js'
 import { createReturns } from './src/updater.js'
 import { registerRoutes } from './src/routes.js'
 import { registerGuide } from './src/guide.js'
@@ -115,13 +116,22 @@ export async function apply(ctx) {
     poll.unref?.()
     disposers.push(() => clearInterval(poll))
     // At startup and on target changes, sweep closed tasks after refreshing reachable sessions.
-    const refreshAndSweep = () => { void refresh().then(service.sweepClosed).then(() => scheduler.evaluate()) }
+    const refreshAndSweep = () => { void refresh().then(service.refreshWork).then(service.recoverCloses).then(service.sweepClosed).then(() => scheduler.evaluate()).catch((error) => logger.warn(LOG.inventoryFailed, NAMESPACE, error?.name)) }
     disposers.push(instance.ui?.targets?.onChange?.(refreshAndSweep) ?? (() => {}))
 
     // Returns: attached sessions' turn-finished belong to the board (no competing core wake).
     const returns = createReturns({ store, sessions, scheduler, model, instance: current, now, logger })
     disposers.push(instance.events.intercept(returns.registration, (event, ctl) => returns.intercept(event, ctl)))
     disposers.push(instance.events.observeTurnFinished((event) => returns.observe(event)))
+    disposers.push(instance.events.intercept({ pluginId: NAMESPACE, types: WORK.events }, async (event, ctl) => {
+      if (!await ctl.accept()) return
+      const { result } = await store.change((doc) => foldWork(doc, event, now(), stateOf))
+      if (result.binding && result.kind === WORK.selectors[0]) {
+        const { targetId, endpointEpoch, sessionId } = result.binding
+        sessions.stopped(targetId, endpointEpoch, sessionId)
+      }
+      void scheduler.evaluate()
+    }))
 
     /** An ordinary Fishball stop, evaluated once the manager reads idle (DSH ends the turn first). */
     async function stopped(stopKey) {

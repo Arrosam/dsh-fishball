@@ -8,11 +8,12 @@ import { ACTIVITY, CLOSE, CLOSED_STATUSES, CODE, END_REASON, HOST, NAMESPACE, RO
 import { addTasks, changeMemo, checkVersion, extraKey, invalid, isRecord, refusal, updateTask } from './board.js'
 import { isTimeZone } from './routine.js'
 import { canonicalBoardHost } from './embed.js'
-import { activeBindings, attach, closeBindings, newEpisode, sameSession, sessionKey, sessionsOf, withActivity, withStatus, withTasks, zoneOf } from './tasks.js'
+import { activeBindings, attach, closeBindings, newEpisode, sameSession, sessionsOf, withActivity, withStatus, withTasks, zoneOf } from './tasks.js'
 import { OWNER_CLOSE, instructionOf, ownedTask, ownerArgs, reopenCommit } from './owner.js'
-import { closeCommit, closePlan, closeRecord, isClosed, worthTelling } from './close.js'
+import { closeCommit, closeRecord, isClosed, worthTelling } from './close.js'
 import { CLOSE_TEXT } from './wake.js'
 import { CAUSE, HOOK, PAYLOAD_LIMIT, checkedText, withCause } from './hooks.js'
+import { WORK, requireArm, retireWatches, sameRun, workCall, workProof } from './work-hooks.js'
 import { REMINDER_KIND, changeReminder } from './task-reminders.js'
 import { boardView } from './view.js'
 
@@ -30,7 +31,6 @@ const closeNotice = (closed) => (worthTelling(closed) ? CLOSE_TEXT.notice(closed
  *   deps.scheduler, deps.instance() (the bound core), deps.model (model.js), deps.now.
  */
 export function createService({ store, sessions, stateOf, scheduler, instance, model, boardHostSettings, now }) {
-  const closingRoots = new Set()
   const closingTasks = new Set()
   const timeZone = (doc = store.read()) => zoneOf(doc)
   const sessionsFor = (doc) => (taskId) => sessionsOf(doc, taskId, stateOf)
@@ -73,103 +73,99 @@ export function createService({ store, sessions, stateOf, scheduler, instance, m
     const title = sessions.titleOf(target.targetId, target.endpointEpoch, args.sessionId)
     // Absent from a complete list proves it is not managed here; absent from a full page proves nothing.
     if (title === undefined) throw refusal(sessions.complete(target.targetId, target.endpointEpoch) ? CODE.sessionNotManaged : CODE.targetUnavailable, 'sessionId')
-    return write((doc, at) => {
+    return write(async (doc, at) => {
       const task = taskIn(doc, args.taskId)
       checkVersion(task, args.expectedVersion)
       // A closed task never has sessions (close.js); reopening it is the owner's.
       if (isClosed(task)) throw refusal(CODE.taskClosed, 'taskId')
       const identity = { targetId: target.targetId, endpointEpoch: target.endpointEpoch, sessionId: args.sessionId }
-      if (closingTasks.has(task.id) || closingRoots.has(sessionKey(identity))) throw refusal(CODE.alreadyBound, 'sessionId')
+      if (closingTasks.has(task.id) || (doc.closeIntents ?? []).some((intent) => intent.bindings.some((binding) => sameSession(binding, identity)))) throw refusal(CODE.alreadyBound, 'sessionId')
       if (activeBindings(doc).some((binding) => sameSession(binding, identity) && binding.taskId !== task.id)) throw refusal(CODE.alreadyBound, 'sessionId')
       if (task.status === STATUS.awaitingReview && !activeBindings(doc, task.id).some((binding) => sameSession(binding, identity))) throw refusal(CODE.reviewStale, 'taskId')
       const done = attach(doc, { taskId: task.id, targetId: target.targetId, endpointEpoch: target.endpointEpoch, sessionId: args.sessionId, title }, { at, newId })
+      const proof = workProof(await workCall(instance, identity, WORK.read))
+      const next = proof ? { ...done.doc, bindings: done.doc.bindings.map((item) => item === done.binding ? { ...item, work: item.work?.watermark.generation === proof.watermark.generation ? item.work : proof } : item) } : done.doc
       return {
-        doc: done.doc, bindingId: done.binding.bindingId, from: done.from, to: done.to,
+        doc: next, bindingId: done.binding.bindingId, from: done.from, to: done.to,
         sessionState: sessions.stateOf(target.targetId, target.endpointEpoch, args.sessionId),
       }
     })
   }
 
-  function detachSession(args) {
+  async function detachSession(args) {
     if (!isRecord(args)) invalid()
     if (typeof args.bindingId !== 'string') invalid('bindingId')
-    return write((doc, at) => {
+    return write(async (doc, at) => {
       const task = taskIn(doc, args.taskId)
       if (closingTasks.has(task.id)) throw refusal(CODE.stale)
-      const next = closeBindings(doc, (binding) => binding.bindingId === args.bindingId && binding.taskId === args.taskId, END_REASON.detached, at)
-      return { doc: next, closed: next !== doc }
+      const binding = activeBindings(doc, task.id).find((item) => item.bindingId === args.bindingId)
+      if (!binding) return { closed: false }
+      if (binding.work) await workCall(instance, binding, WORK.read, { enabled: false })
+      const next = closeBindings(doc, (item) => item === binding, END_REASON.detached, at)
+      return { doc: retireWatches(next, [binding], at), closed: true }
     })
   }
 
-  /**
-   * The bridge calls of a close, on the session's target epoch (core's per-target bridge, the same
-   * public X12 path the session reads use; the connector's own tree stop and release). Never throws:
-   * a call that fails or cannot be made answers false.
-   */
-  async function sessionCall(binding, name, reason) {
-    try {
-      const client = instance()?.bridge(NAMESPACE, [HOST.sessionStop, HOST.sessionRelease], { targetId: binding.targetId, endpointEpoch: binding.endpointEpoch })
-      return (await client?.call(name, { sessionId: binding.sessionId, reason }))?.ok === true
-    } catch { return false }
-  }
-
-  /**
-   * The one close of a task to done or dropped (close.js; the user, 2026-11-30), for every closer:
-   * Fishball's update, the owner's Drop and Approve, the host's sweep. In the user's order:
-   * 1. `check(doc)` throws a refusal before anything is touched;
-   * 2. each attached session is stopped (its turn, subagents and background jobs; one shared with
-   *    another open task is left running);
-   * 3. one commit detaches every attachment and applies `change` (the status);
-   * 4. each stopped session is released to the owner (only after its detach, so the release's
-   *    unlisting never closes the binding under another reason);
-   * 5. one commit records what was done to each (`record`) and the `notice` to Fishball.
-   * Outcomes: released; stopped (release failed); failed (stop failed: it may still run, detached
-   * anyway); detached (shared, or attached while the close ran). The task is held meanwhile
-   * (scheduler.hold: no wake, no host-forced status, no expiry), so the stops cannot move it under the
-   * closer. Closes run one at a time (`closeTail`), each planning from what the previous committed;
-   * nothing is stopped while the board cannot be written.
-   * @param close - `{taskId, check(doc), reason, endReason, noticePrefix, change(doc, at), record(doc, {results, overtaken, at}), notice(args), ownerApproval?}`
-   * @returns {Promise<{ok, revision, results, overtaken, ...extra}>} `extra`: what `change` returned beside its doc
-   */
+  // Persist the detachment and its conditional cleanup intent together. A released root
+  // cannot be claimed by another task until the same operation has settled or been reported.
   let closeTail = Promise.resolve()
   function closeTask(close) {
     const run = closeTail.then(() => closeNow(close))
     closeTail = run.catch(() => {})
     return run
   }
-  async function closeNow({ taskId, check, reason, endReason, noticePrefix, change, record = (doc) => doc, notice, ownerApproval }) {
-    if (!store.canWrite()) throw refusal(CODE.unavailable)
-    check(store.read())
-    const plan = closePlan(store.read(), taskId)
+  async function cleanup(intent) {
+    const results = []
+    for (const binding of intent.bindings) {
+      const proof = binding.work
+      const answer = proof && await workCall(instance, binding, WORK.cleanup, {
+        assignmentId: proof.assignmentId, operationId: intent.id + ':' + binding.bindingId,
+      })
+      const outcome = answer?.released ? SESSION_OUTCOME.released : answer?.stopped ? SESSION_OUTCOME.stopped : SESSION_OUTCOME.failed
+      results.push({ binding, outcome })
+    }
+    return results
+  }
+  function clearIntent(doc, id) {
+    return { ...doc, closeIntents: (doc.closeIntents ?? []).filter((intent) => intent.id !== id) }
+  }
+  async function closeNow({ taskId, check, endReason, noticePrefix, change, record = (doc) => doc, notice, ownerApproval }) {
+    if (closingTasks.has(taskId)) throw refusal(CODE.stale)
     closingTasks.add(taskId)
-    for (const { binding } of plan) closingRoots.add(sessionKey(binding))
     const unhold = scheduler.hold(taskId)
     try {
-      const stopped = new Map()
-      for (const { binding, release } of plan) if (release) stopped.set(binding.bindingId, await sessionCall(binding, HOST.sessionStop, reason))
-      let closed
-      await store.change((doc) => {
-        closed = closeCommit(doc, { taskId, endReason, at: now(), change })
-        // Only this owner's successful Approve commit suppresses its sidebar edge. While the
-        // sessions are stopping, a different write can still move the task and must be observed.
-        return { doc: closed.doc, ownerApprovedTaskId: ownerApproval && !closed.overtaken ? taskId : undefined }
+      const id = newId(noticePrefix)
+      const { result: { closed, intent } } = await store.change((doc) => {
+        check(doc)
+        const at = now()
+        const closed = closeCommit(doc, { taskId, endReason, at, change })
+        if (closed.overtaken) return { closed }
+        const intent = { id, taskId, bindings: closed.detached }
+        const next = retireWatches(closed.doc, closed.detached, at)
+        return { closed, intent, ownerApprovedTaskId: ownerApproval ? taskId : undefined, doc: { ...next, closeIntents: [...(next.closeIntents ?? []), intent] } }
       })
-      const results = []
-      for (const binding of closed.detached) {
-        const outcome = !stopped.has(binding.bindingId) ? SESSION_OUTCOME.detached
-          : !stopped.get(binding.bindingId) ? SESSION_OUTCOME.failed
-            : await sessionCall(binding, HOST.sessionRelease, reason) ? SESSION_OUTCOME.released : SESSION_OUTCOME.stopped
-        results.push({ binding, outcome })
-      }
+      if (!intent) return { ...closed.extra, ok: true, revision: store.read().revision, results: [], overtaken: true }
+      const results = await cleanup(intent)
       const { overtaken, before, extra } = closed
-      const done = await write((doc, at) => ({ doc: closeRecord(doc, { taskId, before, results, overtaken, at, record, notice, noticeId: newId(noticePrefix) }) }))
+      const done = await write((doc, at) => ({ doc: clearIntent(closeRecord(doc, { taskId, before, results, overtaken, at, record, notice, noticeId: intent.id }), intent.id) }))
       return { ...extra, ok: true, revision: done.revision, results, overtaken }
     } finally {
       closingTasks.delete(taskId)
-      for (const { binding } of plan) closingRoots.delete(sessionKey(binding))
       unhold()
       void scheduler.evaluate()
     }
+  }
+  function recoverCloses() {
+    const work = closeTail.then(async () => {
+      for (const intent of store.read().closeIntents ?? []) {
+        // Leave an offline target fenced until a later connection change; never fall back to raw stop.
+        if (intent.bindings.some((binding) => sessions.targetOf(binding.targetId)?.state !== HOST.targetConnected)) continue
+        const results = await cleanup(intent)
+        await write((doc, at) => ({ doc: clearIntent(withActivity(doc, intent.taskId, ACTIVITY.owner, 'Recovered close: ' + results.map(({ binding, outcome }) => binding.sessionId + ' ' + outcome).join(', '), at), intent.id) }))
+      }
+    })
+    closeTail = work.catch(() => {})
+    return work
   }
   const sessionsOut = (results) => results.map(({ binding, outcome }) => ({ bindingId: binding.bindingId, sessionId: binding.sessionId, targetId: binding.targetId, outcome }))
 
@@ -278,7 +274,37 @@ export function createService({ store, sessions, stateOf, scheduler, instance, m
     })
     return { ...done, task: view({ taskIds: [args.taskId] }).tasks[0] }
   }
-  function validateWatch() { throw refusal(CODE.watchUnavailable) }
+  function validateWatch(task, id) { requireArm(store.read(), task, id, stateOf) }
+  const watchGrant = (args) => write(async (doc) => {
+    const task = taskIn(doc, args?.taskId)
+    const binding = activeBindings(doc, task.id).find((item) => item.bindingId === args.bindingId)
+    if (!binding?.work || isClosed(task) || task.status === STATUS.awaitingReview || closingTasks.has(task.id)) throw refusal(CODE.watchUnavailable)
+    const selectors = args.selectors ?? WORK.selectors
+    if (!Array.isArray(selectors) || !selectors.length || selectors.some((item) => !WORK.selectors.includes(item)) || new Set(selectors).size !== selectors.length) invalid('selectors')
+    const reply = await workCall(instance, binding, WORK.grant, { assignmentId: binding.work.assignmentId, taskId: task.id, bindingId: binding.bindingId, selectors })
+    if (!reply?.ok) throw refusal(CODE.watchUnavailable)
+    return { doc: { ...doc, bindings: doc.bindings.map((item) => item === binding ? { ...item, work: { ...item.work, grantId: reply.grantId } } : item) }, grantId: reply.grantId, bindingId: binding.bindingId, selectors }
+  })
+  const cancelWatch = (args) => write((doc, at) => {
+    const task = taskIn(doc, args?.taskId)
+    const watch = doc.watches.find(({ id, taskId }) => taskId === task.id && id === args.watch)
+    if (!watch) throw refusal(CODE.watchUnavailable)
+    let next = { ...doc, watches: doc.watches.filter((item) => item !== watch) }
+    if (task.status === STATUS.watching && !next.watches.some(({ taskId }) => taskId === task.id)) next = withStatus(next, task, STATUS.todo, at)
+    return { doc: next }
+  })
+  async function refreshWork() {
+    for (const binding of activeBindings(store.read())) {
+      if (closingTasks.has(binding.taskId) || sessions.targetOf(binding.targetId)?.state !== HOST.targetConnected) continue
+      const proof = workProof(await workCall(instance, binding, WORK.read))
+      if (!proof) continue
+      await store.change((doc) => {
+        const current = activeBindings(doc).find(({ bindingId }) => bindingId === binding.bindingId)
+        if (!current || current.work?.watermark.generation === proof.watermark.generation) return {}
+        return { doc: retireWatches({ ...doc, bindings: doc.bindings.map((item) => item === current ? { ...item, work: proof } : item) }, [current], now()) }
+      })
+    }
+  }
 
   /**
    * The host's sweep: a done or dropped task that still has attachments (a board saved before the
@@ -363,6 +389,6 @@ export function createService({ store, sessions, stateOf, scheduler, instance, m
     attach: attachSession, detach: detachSession, settings, drop, approve, sendBack, feedback, reopen,
     reminder: (args) => { ownerArgs(args); return reminder(args, REMINDER_KIND.passive) },
     activeReminder: (args) => reminder(args, REMINDER_KIND.active),
-    closeTask, sweepClosed,
+    closeTask, sweepClosed, recoverCloses, watchGrant, cancelWatch, refreshWork,
   })
 }

@@ -19,6 +19,7 @@ const TEXT = Object.freeze({
   block: 'For blocked: {reason,hook:{kind:"time",at}|{kind:"dependency",taskId}|{kind:"userFeedback"}}. Use a qualified ISO timestamp or epoch milliseconds for at.',
   review: 'For awaiting_review: {whatToReview,resultSummary}, both required.',
   watch: 'For watching: an armed hook ID.',
+  selectors: 'Optional list: tree-settled or descendant-settled.',
   id: 'The task id (t_…).',
   title: `1–${LIMITS.titleChars.max} characters.`,
   note: `Up to ${LIMITS.noteChars.max} characters; replaces the note.`,
@@ -88,6 +89,8 @@ export function createTools({ service, isManager, notManager }) {
     tool(TOOL.memo, TEXT.memo, { id: FIELD(TEXT.memoId), text: FIELD(TEXT.memoText), delete: FIELD(TEXT.memoDelete) }, service.memo),
     tool(TOOL.attach, TEXT.attach, fields(['taskId', 'sessionId', 'target', 'expectedVersion']), service.attach),
     tool(TOOL.detach, TEXT.detach, fields(['taskId', 'bindingId']), service.detach),
+    tool(TOOL.watchGrant, 'Delegate an arm grant. Pass grantId to the bound worker for fishball_watch_arm, then park the task with the returned arm ID.', fields(['taskId', 'bindingId', 'selectors']), service.watchGrant),
+    tool(TOOL.watchCancel, 'Cancel one armed hook on the named task.', fields(['taskId', 'watch']), service.cancelWatch),
     tool(TOOL.reminder, TEXT.reminder, fields(['taskId', 'expectedVersion', 'id', 'action', 'label', 'timing']), service.activeReminder),
   ]
 }

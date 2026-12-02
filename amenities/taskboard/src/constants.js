@@ -213,6 +213,8 @@ export const TOOL = Object.freeze({
   attach: 'taskboard_attach',
   detach: 'taskboard_detach',
   reminder: 'taskboard_reminder',
+  watchGrant: 'taskboard_watch_grant',
+  watchCancel: 'taskboard_watch_cancel',
 })
 
 /** The guide's prompt section, right after the persona prefix (past core's private-skills section). */
