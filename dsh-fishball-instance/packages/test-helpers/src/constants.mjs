@@ -43,7 +43,6 @@ export const RUN = Object.freeze({
   suffix: '.test.mjs',
   fileConcurrency: 3,
   prefix: 'dshi-run-',
-  signals: Object.freeze(['SIGINT', 'SIGTERM']),
   cancelExit: 130,
   dirs: Object.freeze({ home: 'home', tmp: 'tmp', cache: 'cache', config: 'config', data: 'data', state: 'state', homes: path.join('.runtime', 'test-homes') }),
   noUserConfig: '/dev/null',

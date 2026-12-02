@@ -63,17 +63,6 @@ export function filesUnder(dir) {
 }
 
 /**
- * The temp HOME to sweep as well (R-SEC-02: no secret in any home file), only when it is a dedicated
- * directory below the canonical temp dir, never the temp dir itself, so a shared TMPDIR's unrelated
- * trees are not swept.
- */
-export function sweepableHome() {
-  const home = process.env.HOME
-  const base = canonicalTmp()
-  return home !== undefined && home.startsWith(base + path.sep) ? [home] : []
-}
-
-/**
  * R-TOK-04 / R-SEC-02 / AUTH-EP-13: where any planted value appears. `places` maps a place name to
  * text; `dirs` are swept file by file except the `allowed` files (the credential store).
  */

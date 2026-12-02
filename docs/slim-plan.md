@@ -869,3 +869,13 @@ All mapped surviving cases use SDK 0.2.2-rc.3. For replacements shown as case ID
   → IREADY-EP-04 https; IREADY-EP-01 empty
 - IREADY-EP-04 port-above-range [SDK 0.2.2-rc.3] ready health with invalid origin is UNSAFE_CHILD_ORIGIN
   → IREADY-EP-04 https; IREADY-EP-01 port-above-range
+
+### Instance test helpers
+
+| Metric | Before | After |
+|---|---:|---:|
+| Tracked test-support LOC | 1819 | 1794 |
+| Runner-discovered entries / executable cases | 0 | 0 |
+| Runner wall seconds (discovery; one sample each) | 0.07 | 0.07 |
+
+No test case removed or renamed. Removed unused private-workspace exports `cancelOnSignal` and `sweepableHome`, and their redundant documentation/signal list. Repository search found no callers of these instance helper exports; similarly named functions owned by other packages were not changed. The active runner, scratch cleanup and secret scanning helpers are retained; legacy placement replay still uses the runner. The helper runner exits successfully with “no test files” before and after; `dsh-instance` exercised it as a consumer (1122 passing). No release-only consumers ran. Logs: before-@dsh-instance_test-helpers.tap and final-@dsh-instance_test-helpers.tap in this private directory.

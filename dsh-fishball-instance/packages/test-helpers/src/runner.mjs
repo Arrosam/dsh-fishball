@@ -97,16 +97,3 @@ export async function runPackage(dir, args = [], { stdio = 'inherit', children =
     if (path.dirname(base) === parent && path.basename(base).startsWith(RUN.prefix)) fs.rmSync(base, { recursive: true, force: true })
   }
 }
-
-/** Stop every running worker's process group on Ctrl-C; returns the cleanup that removes the handlers. */
-export function cancelOnSignal(children, onCancel) {
-  const cancel = (signal) => {
-    onCancel()
-    for (const child of children) {
-      if (child.pid === undefined) continue
-      try { process.kill(process.platform === 'win32' ? child.pid : -child.pid, signal) } catch (error) { if (error.code !== 'ESRCH') console.error(error) }
-    }
-  }
-  for (const signal of RUN.signals) process.on(signal, cancel)
-  return () => { for (const signal of RUN.signals) process.off(signal, cancel) }
-}
