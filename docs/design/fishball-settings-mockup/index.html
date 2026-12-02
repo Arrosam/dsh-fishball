@@ -1,0 +1,204 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Fishball — Settings mockup</title>
+<!-- Static screenshot mockup of the DSH rc.3 Settings shell with plugin-settings cards. -->
+<style>
+:root {
+  color-scheme: light;
+  --ink: #0f1115;
+  --muted: #61666b;
+  --paper: #fff;
+  --backdrop: #e2e4e8;
+  --active: #ebeef2;
+  --inset: #f5f6f7;
+  --stroke: rgba(0, 0, 0, .16);
+  --line: rgba(0, 0, 0, .09);
+  --ok: #22c55e;
+  --r-sm: 8px;
+  --r-md: 12px;
+  --r-xl: 20px;
+  --gap: 12px;
+  --panel: 800px;
+  --rail: 188px;
+  font: 13px/20px -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+  color: var(--ink);
+  background: var(--backdrop);
+}
+* { box-sizing: border-box; }
+body { margin: 0; padding: 32px 24px; }
+/* Auto-height for these full-page captures; runtime Settings keeps its own inner scroll. */
+.shell {
+  max-width: var(--panel); margin: auto; display: grid;
+  grid-template: 'title chrome' 54px 'nav content' auto / var(--rail) minmax(0, 1fr);
+  border-radius: var(--r-xl); background: var(--paper); overflow: hidden;
+  box-shadow: 0 16px 64px rgba(15, 17, 21, .16), 0 2px 6px rgba(15, 17, 21, .08);
+}
+.shell-title { grid-area: title; padding: 22px 12px 8px 24px; font-size: 16px; line-height: 24px; font-weight: 500; }
+.chrome { grid-area: chrome; justify-self: end; padding: 20px 14px 6px; }
+.nav { grid-area: nav; padding: 10px 12px; display: flex; flex-direction: column; gap: 4px; }
+.nav-row { display: flex; align-items: center; gap: 8px; height: 40px; padding: 9px 12px; border-radius: var(--r-md); font-size: 14px; white-space: nowrap; }
+.nav-row[aria-current] { background: var(--active); }
+.nav-row svg { flex: none; }
+.content { grid-area: content; min-width: 0; padding: 0 24px 28px; display: grid; gap: 16px; }
+.heading { min-height: 42px; }
+h1, h2, h3 { margin: 0; font-weight: 550; }
+h1 { font-size: 20px; line-height: 28px; }
+h2 { font-size: 14px; line-height: 22px; }
+h3 { font-size: 13px; line-height: 20px; }
+.card { display: grid; gap: var(--gap); min-width: 0; padding: 14px 16px; border-radius: var(--r-xl); background: var(--paper); border: .5px solid var(--stroke); }
+.row, .head, .actions { display: flex; align-items: center; gap: 8px; }
+.row, .head { justify-content: space-between; }
+.row, .actions { flex-wrap: wrap; }
+.actions.end { justify-content: end; }
+.block { display: grid; gap: var(--gap); min-width: 0; }
+.block + .block { border-top: 1px solid var(--line); padding-top: var(--gap); }
+.fields { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); column-gap: var(--gap); row-gap: 10px; }
+.field { display: grid; gap: 5px; min-width: 0; font-weight: 500; }
+.field.full { grid-column: 1 / -1; }
+.control, .button { font: inherit; color: inherit; background: var(--paper); }
+.control { width: 100%; min-width: 0; height: 34px; padding: 0 10px; border: .5px solid var(--stroke); border-radius: var(--r-md); font-weight: 400; }
+select.control { appearance: none; padding-right: 26px; background-repeat: no-repeat; background-position: right 10px center; background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='10' height='10' viewBox='0 0 10 10'%3E%3Cpath d='m2 4 3 3 3-3' fill='none' stroke='%2361666b' stroke-width='1.25' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E"); }
+.control[readonly] { background: var(--inset); color: var(--muted); }
+.button { min-height: 28px; display: inline-flex; align-items: center; justify-content: center; gap: 4px; padding: 0 10px; border: .5px solid var(--line); border-radius: var(--r-sm); font-size: 12px; white-space: nowrap; }
+.button.icon { width: 28px; padding: 0; }
+.button.primary { background: var(--ink); color: var(--paper); border-color: var(--ink); }
+.button.quiet { border-color: transparent; }
+.button:disabled { opacity: .42; }
+.switch { flex: none; width: 36px; height: 20px; padding: 2px; border: 0; border-radius: 999px; background: var(--ink); }
+.switch::after { content: ''; display: block; width: 16px; height: 16px; margin-left: auto; border-radius: 50%; background: var(--paper); }
+.state { display: inline-flex; align-items: center; gap: 6px; white-space: nowrap; font-size: 12px; color: var(--muted); }
+.state::before { content: ''; width: 6px; height: 6px; border-radius: 50%; background: var(--ok); }
+.inset { display: grid; gap: 10px; padding: 10px 12px; background: var(--inset); border-radius: var(--r-md); }
+.grow { flex: 1 1 160px; }
+.inline-field { display: flex; gap: 8px; align-items: end; }
+.inline-field .field { flex: 1 1 185px; }
+.inline-field .button { height: 34px; }
+summary { display: flex; align-items: center; gap: 6px; list-style: none; font-weight: 500; }
+summary::-webkit-details-marker { display: none; }
+details[open] summary { margin-bottom: 10px; }
+details[open] summary svg { transform: rotate(90deg); }
+@media (max-width: 767px) {
+  body { padding: 0; }
+  .shell { grid-template: 'title chrome' 54px 'nav nav' auto 'content content' auto / minmax(0, 1fr) auto; border-radius: 0; }
+  .shell-title { padding-left: 16px; }
+  .nav { padding: 12px 16px 14px; flex-direction: row; overflow: auto; }
+  .content { padding-inline: 16px; }
+}
+@media (max-width: 460px) {
+  .fields { grid-template-columns: 1fr; }
+  .inline-field { flex-wrap: wrap; }
+}
+</style>
+</head>
+<body>
+<section class="shell" aria-label="Settings">
+  <div class="shell-title">Settings</div>
+  <div class="chrome"></div>
+  <nav class="nav" aria-label="Settings sections"></nav>
+  <main class="content" aria-labelledby="title"></main>
+</section>
+<script>
+// Screenshot fixture only: no Host calls, writes, or app navigation.
+const icons = {
+  account: '<circle cx="8" cy="5" r="2.3"/><path d="M3 13v-.5a5 5 0 0 1 10 0v.5"/>',
+  general: '<circle cx="8" cy="8" r="5.5"/><path d="M6 8h4m-2-2v4"/>',
+  models: '<ellipse cx="8" cy="4" rx="5" ry="2"/><path d="M3 4v8c0 2.7 10 2.7 10 0V4M3 8c0 2.7 10 2.7 10 0"/>',
+  plugins: '<path d="M2.5 3h4v4h-4zm7 0h4v4h-4zm-7 7h4v4h-4zm7 0h4v4h-4z"/>',
+  presets: '<rect x="2.5" y="3.5" width="11" height="9" rx="2"/><path d="M5 7h.5m5 0h.5M6 10h4"/>',
+  fishball: '<path d="M4.8 8c1.7-2.7 4.5-4.2 7-3.4l2.5 3.4-2.5 3.4c-2.5.8-5.3-.7-7-3.4L2 5.6v4.8zm6.4-.2h.1"/>',
+  archived: '<rect x="2.5" y="3" width="11" height="3" rx=".8"/><path d="M3.5 6v6.5h9V6m-6 2h3"/>',
+  close: '<path d="m4 4 8 8m0-8-8 8"/>',
+  forward: '<path d="M5 11l6-6M5 5h6v6"/>',
+  right: '<path d="m6 4 4 4-4 4"/>',
+  up: '<path d="m4 10 4-4 4 4"/>',
+  down: '<path d="m4 6 4 4 4-4"/>',
+}
+const sections = [
+  ['account', 'Account'], ['general', 'General'], ['models', 'Models'],
+  ['plugins', 'Built-in plugins'], ['presets', 'Agent presets'], ['fishball', 'Fishball'], ['archived', 'Archived sessions'],
+]
+const samples = {
+  catalog: 'DeepSeek / DeepSeek V4 Flash', effort: 'High',
+  metadata: 'https://fishball.example/oauth-client.json',
+  mainMcp: 'https://dsh.example/api/agent/mcp', board: 'https://board.example',
+}
+const wakeEvents = [
+  ['Permission', 'Wakes Fishball'], ['Question', 'Wakes Fishball'], ['Plan review', 'Wakes Fishball'],
+  ['Turn finished', 'Wakes Fishball'], ['Handover', 'Wakes Fishball'], ['Takeback', 'Wakes Fishball'],
+  ['Message', 'Wakes Fishball'], ['Notice', 'Wakes Fishball'], ['Ask', 'Wakes Fishball'],
+  ['Watchdog drift', 'Wakes Fishball'], ['State', 'Recorded quietly'], ['Settlement', 'Recorded quietly'],
+  ['Retirement', 'Recorded quietly'],
+]
+const svg = (key, size=16) => '<svg aria-hidden="true" width="'+size+'" height="'+size+'" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.2" stroke-linecap="round" stroke-linejoin="round">'+icons[key]+'</svg>'
+const button = (label, {tone='', icon, iconOnly=false, disabled=false}={}) =>
+  '<button type="button" class="button '+tone+(iconOnly?' icon':'')+'"'+(iconOnly?' aria-label="'+label+'"':'')+(disabled?' disabled':'')+'>'+(icon?svg(icon, 14):'')+(iconOnly?'':label)+'</button>'
+const toggle = label => '<button type="button" class="switch" role="switch" aria-checked="true" aria-label="'+label+'"></button>'
+const field = (label, value, {full=false, kind='text', readonly=false, placeholder=''}={}) => {
+  const control = kind==='select' ? '<select class="control"><option>'+value+'</option></select>'
+    : '<input class="control" type="'+kind+'" value="'+value+'"'+(readonly?' readonly':'')+(placeholder?' placeholder="'+placeholder+'"':'')+'>'
+  return '<label class="field'+(full?' full':'')+'"><span>'+label+'</span>'+control+'</label>'
+}
+const choice = (label, value, full=false) => field(label, value, {kind:'select', full})
+const count = (label, value) => field(label, value, {kind:'number'})
+const status = value => '<span class="state">'+value+'</span>'
+const row = (left, right) => '<div class="row">'+left+right+'</div>'
+const actions = (body, end=false) => '<div class="actions'+(end?' end':'')+'">'+body+'</div>'
+const staged = () => actions(button('Discard', {disabled:true})+button('Save', {tone:'primary', disabled:true}), true)
+const fields = (...items) => '<div class="fields">'+items.join('')+'</div>'
+const inset = body => '<div class="inset">'+body+'</div>'
+const block = body => '<div class="block">'+body+'</div>'
+const fold = (title, body) => '<details open><summary>'+svg('right',14)+title+'</summary>'+body+'</details>'
+const details = bundle => '<span data-bundle="'+bundle+'">'+button('Plugin details', {icon:'forward'})+'</span>'
+const card = (title, body, action='') => '<section class="card"><header class="head"><h2>'+title+'</h2>'+action+'</header>'+body+'</section>'
+const mainBundle = 'dsh-fishball-bundle'
+
+const mainPage = () => [
+  card('Instance',
+    block(actions(button('Open Fishball', {tone:'primary', icon:'forward'})+button('Restart')+button('Reconnect'))) +
+    block(row('<h3>Model for Fishball</h3>', button('Check for new models'))) +
+    block(row('<span>Enabled</span>', toggle('Enabled'))+staged()), status('Ready')),
+  card('Connector',
+    block('<h3>Tokens</h3>' + inset(
+      row(status('Paired as Fishball · Connected'), toggle('Token on')) +
+      field('Label', 'Fishball instance') +
+      actions(button('Move up', {icon:'up', iconOnly:true, disabled:true})+button('Move down', {icon:'down', iconOnly:true, disabled:true})+button('Delete'),true)
+    ) + '<div class="inline-field">'+field('Label for the new token', '')+button('New token',{disabled:true})+'</div>' + staged()) +
+    block(row('<h3>Approval page</h3>', status('Listening on port 47615')) + fields(field('DSH name', 'Studio DSH'),count('Approval page port', '47615'))) +
+    block(fold('Safety limits', fields(count('Queued events', '200'),count('Request call excerpt (bytes)', '8192'),count('Message size (bytes)', '65536'),count('Session read (messages)', '12'),count('Session read (bytes)', '12288'))))),
+  card('Adapter',
+    field('Client metadata URL', samples.metadata) +
+    block('<h3>Connectors to sign in to</h3>' + inset(fields(field('Server name', 'Workshop DSH'),field('MCP URL', 'https://lab.example/api/agent/mcp'))+actions(button('Remove'),true))+
+      row(button('Add'),actions(button('Save',{tone:'primary',disabled:true}))))),
+  card('Watchdog',
+    choice('Watchdog model', samples.catalog+' · '+samples.effort) +
+    fields(count('Patrol interval (seconds)', '1740'),count('Judgement time limit (seconds)', '120'),count('Messages read per judgement','8'),count('Bytes read per judgement','8192'))+staged()),
+].join('')
+
+const childPage = () => [
+  card('Core', fields(choice('Fishball’s model',samples.catalog),choice('Reasoning effort',samples.effort),choice('Sidebar logo','Fishball',true),field('Task board host address',samples.board,{full:true})), details('fishball-core')),
+  card('Connections',
+    block('<h3>DSH targets</h3>' + inset(row('<strong>Studio DSH</strong>',status('Connected'))+
+      field('MCP URL',samples.mainMcp,{readonly:true})+
+      field('Token for connecting this DSH','',{kind:'password',placeholder:'No token waiting'}) +
+      actions(button('Connect')+button('Retry'),true)) +
+      '<div class="inline-field">'+field('Add a DSH','',{placeholder:'https://host.example/api/agent/mcp'})+button('Add',{disabled:true})+'</div>') +
+    block('<h3>Connection and identity</h3>'+fields(field('Client metadata URL',samples.metadata,{full:true}),field('Fishball id','fishball-studio'),field('Name','Fishball'))+staged())),
+  card('Approvals & Wake',
+    block(row('<span>High-risk approvals need your answer</span>',toggle('High-risk approvals need your answer'))) +
+    block('<h3>Waking Fishball</h3>'+fields(count('Quiet window (seconds)','10'),count('Largest batch (events)','20'))) +
+    block(fold('Per event type',fields(...wakeEvents.map(([label,value])=>choice(label,value)))))),
+  card('Heartbeat', fields(count('Heartbeat interval (seconds)','600'),count('Heartbeats in a row','3'),count('Compact above (tokens)','256000'))+staged()),
+  card('Consultant', fields(choice('Consultant model',samples.catalog),choice('Reasoning effort',samples.effort)), details('fishball-amenities')),
+].join('')
+
+const profile = new URLSearchParams(location.search).get('profile') === 'child' ? 'child' : 'main'
+document.querySelector('.nav').innerHTML = sections.map(([icon,label]) =>
+  '<div class="nav-row"'+(icon==='fishball'?' aria-current="page"':'')+'>'+svg(icon)+label+'</div>').join('')
+document.querySelector('.chrome').innerHTML = button('Close', {icon:'close',iconOnly:true,tone:'quiet'})
+document.querySelector('.content').innerHTML = '<header class="head heading"><h1 id="title">Fishball</h1>'+(profile==='main'?details(mainBundle):'')+'</header>'+(profile==='main'?mainPage():childPage())
+</script>
+</body>
+</html>
