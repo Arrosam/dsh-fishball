@@ -2,6 +2,7 @@
 import { appendPluginRecord, isAppendSurfaceEvent, pluginRecordOf } from '@deepseek-ai/dsh-session'
 import { MESSAGE } from '../../contracts/constants.js'
 import { HOST } from '../events/constants.js'
+import { isMailNoticeMessage } from './mail-wake.js'
 import { REMINDER_OCCURRENCE } from './reminder-tools.js'
 
 const DIRECT = Object.freeze({
@@ -30,7 +31,7 @@ function ownerRetry(message) {
 function eligible(message) {
   const source = message?.source
   return ownerMessage(message) || ownerRetry(message) || source?.kind === MESSAGE.sourceKind
-    || REMINDER_OCCURRENCE.matches(message)
+    || REMINDER_OCCURRENCE.matches(message) || isMailNoticeMessage(message)
 }
 
 function hasReply(event) {

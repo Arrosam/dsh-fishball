@@ -1,11 +1,8 @@
+import { HOST } from '../events/constants.js'
+import { isMailNoticeMessage } from './mail-wake.js'
 import { MANAGER_PTC } from './ptc.js'
 
-export const MAIL_NOTICE_PLUGIN_ID = 'fishball-mail-triage'
-
 const MAIL_GUARD = Object.freeze({
-  message: 'user/message',
-  noticeKind: 'fishball-notice',
-  noticeForm: 'plugin',
   // The rule write has its own exact owner confirmation at execution; all other
   // actions fail closed, including new tools mounted after a notice was admitted.
   permittedTools: Object.freeze(['mail_triage_get_rules', 'mail_triage_set_rules']),
@@ -22,8 +19,7 @@ const guarded = new WeakSet()
 export function hasManagerMailGuard(live) { return guarded.has(live) }
 
 function isMailNotice(event) {
-  const source = event.type === MAIL_GUARD.message ? event.data?.source : undefined
-  return source?.kind === MAIL_GUARD.noticeKind && source.form === MAIL_GUARD.noticeForm && source.pluginId === MAIL_NOTICE_PLUGIN_ID
+  return event.type === HOST.userMessage && isMailNoticeMessage(event.data)
 }
 
 /** The Agent owns this guard, not the amenity: an older admitted notice can be replayed after either restarts. */

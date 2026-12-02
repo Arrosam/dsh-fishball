@@ -732,8 +732,8 @@ window.__ModuleLoader__.load({
      * - `fishball-notice` from `fishball-core-pending-requests`: core's turn-end reminder of
      *   undecided managed-session requests, sent through manager.notify, whose source is
      *   `{kind: 'fishball-notice', form: 'plugin', pluginId}` (src/manager/service.js noticeSource).
-     * Heartbeat and taskboard wakes are also internal. The user's own messages, question-card answers,
-     * scheduled reminders and other plugin notices keep DSH's rows.
+     * Heartbeat and taskboard wakes are internal; Mail triage appears only as Fishball's final report.
+     * The user's own messages, card answers, reminders and other plugin notices keep DSH's rows.
      */
     const HIDDEN_INPUT = Object.freeze({
       kind: 'fishball-hidden-input', event: 'user/message',
@@ -741,6 +741,7 @@ window.__ModuleLoader__.load({
         Object.freeze({ kind: 'fishball-event' }),
         ...['fishball-core-pending-requests', 'fishball-heartbeat', 'fishball-taskboard']
           .map(pluginId => Object.freeze({ kind: 'fishball-notice', pluginId })),
+        Object.freeze({ kind: 'fishball-notice', form: 'plugin', pluginId: 'fishball-mail-triage' }),
       ]),
       // The Definition keeps no data: it exists only to claim the message.
       state: Object.freeze({}),

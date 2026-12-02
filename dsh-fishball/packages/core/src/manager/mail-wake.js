@@ -17,7 +17,7 @@ const { delivery: DELIVERY, event: EVENT, target: TARGET, phase: PHASE } = MAIL_
 const PARKED = Symbol('parked')
 const CLAIMED = Symbol('claimed')
 const INTERRUPTED = Symbol('interrupted')
-const trustedMail = (message) => message?.source?.kind === MAIL_WAKE.source.kind && message.source.form === MAIL_WAKE.source.form && message.source.pluginId === MAIL_WAKE.pluginId
+export const isMailNoticeMessage = (message) => message?.source?.kind === MAIL_WAKE.source.kind && message.source.form === MAIL_WAKE.source.form && message.source.pluginId === MAIL_WAKE.pluginId
 export const trustedOwnerMessage = (message) => message?.source?.kind === HOST.userSource && message.source.principal?.kind === MAIL_WAKE.owner
 const canceledBy = (end, kind) => end?.kind === HOST.aborted && end.reason?.kind === kind
 
@@ -25,7 +25,7 @@ const canceledBy = (end, kind) => end?.kind === HOST.aborted && end.reason?.kind
 function observe(state, event) {
   const data = event.data
   if (event.type === EVENT.splice) {
-    const inserted = (data.inserted ?? []).map((message) => ({ id: message.id, mail: trustedMail(message) }))
+    const inserted = (data.inserted ?? []).map((message) => ({ id: message.id, mail: isMailNoticeMessage(message) }))
     const removed = state.inbox[data.target]?.splice(data.start, data.removedCount ?? 0, ...inserted) ?? []
     for (const { id, mail } of removed) {
       if (!mail || state.evidence.get(id) === DELIVERY.admitted) continue
@@ -41,7 +41,7 @@ function observe(state, event) {
     const id = data.notificationId
     if (state.evidence.get(id) === PARKED) state.unarmed.add(id)
     else if (state.claims.delete(id)) state.evidence.set(id, DELIVERY.pending)
-  } else if (event.type === HOST.userMessage && trustedMail(data)) {
+  } else if (event.type === HOST.userMessage && isMailNoticeMessage(data)) {
     state.evidence.set(data.id, DELIVERY.admitted)
     state.claims.delete(data.id)
   } else if (event.type === HOST.turnEnd) {
@@ -150,7 +150,7 @@ export function createMailWake({ ctx, flush, persistStop, mayRun, hasMailGuard, 
     state = current
     // This runs during agent/created, before DSH can release restored work, including native opens.
     let stripped = false
-    for (const message of [...(live.inbox?.nextTurn ?? []), ...(live.inbox?.nextStep ?? [])]) if (trustedMail(message)) {
+    for (const message of [...(live.inbox?.nextTurn ?? []), ...(live.inbox?.nextStep ?? [])]) if (isMailNoticeMessage(message)) {
       unarm(live, message.id)
       stripped = true
     }
@@ -164,7 +164,7 @@ export function createMailWake({ ctx, flush, persistStop, mayRun, hasMailGuard, 
     nextStop(current, event)
     if (stop !== durableStop) void saveStop().catch(() => warn(MAIL_WAKE.unavailable))
     const attempt = current.attempt
-    if (event.type === HOST.userMessage && trustedMail(event.data)) {
+    if (event.type === HOST.userMessage && isMailNoticeMessage(event.data)) {
       current.awaitingFlush.add(event.data.id)
       if (attempt?.id === event.data.id) attempt.admitted = true
     }
@@ -189,7 +189,7 @@ export function createMailWake({ ctx, flush, persistStop, mayRun, hasMailGuard, 
     const attempt = current.attempt
     const isOwnTurn = attempt && !attempt.revoked && messages.length === 1 && messages[0]?.id === attempt.id && current.claims.has(attempt.id) && (attempt.turn ?? turn) === turn
     const filtered = decision.messages.filter((message) => {
-      if (!trustedMail(message)) return true
+      if (!isMailNoticeMessage(message)) return true
       if (isOwnTurn && message.id === attempt.id && hasMailGuard(agent) && allows(attempt.key, PHASE.admission, attempt.binding)) {
         attempt.turn = turn
         return true
