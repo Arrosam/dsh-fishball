@@ -3659,3 +3659,19 @@ Other UI draw, wire, portal gate, shell, embed contract and policy coverage not 
 
 - EVT-BVA-02 rows 1–4 and both notice-code rows → one default-capacity trajectory. It fills to 199 then 200, checks immutable refusal for message and both notices, acknowledges/refills, and checks exempt handover last. Saves five boots and 1,000 durable fixture commits per SDK.
 - HOST-UC-03 post → WATCH-EP-01 row 6 (identical later routing); WATCH-ST-01 row 6 → HAND-ST-01 row 7 (one succession proves both the handover note and later routing). Pair listeners check notices on awaited completion, not after fixed sleeps.
+
+
+### Normal-concurrency results
+
+| Package | Pre-slim | First-pass exact tree | Second pass, rebased |
+|---|---:|---:|---:|
+| Bundle | 23.80 s / 115 pass | 16.82 s / 61 pass | Same package source and tests; not rerun |
+| Instance | 33.00 s / 1,271 pass | 29.39 s / 1,122 pass | Same package source and tests; not rerun |
+| Core | 518.68 s / 2,001 pass, 1 fail, 1 skip | 418.67 s / 1,360 pass, 1 skip | 357.73 s / 1,372 pass, 1 skip |
+| Connector | 454.97 s / 3,921 pass | 471.45 s / 3,590 pass | 458.70 s / 3,482 pass |
+
+The Bundle and Instance pairs ran back-to-back without our other tests. They do not reproduce the earlier increases; Instance's 258 s observation used serial mode, not the default three workers. The Core baseline finished the suite but failed the existing MULTI-ASK-SYS-01 answer-route case. Core's paired runs used the same settings; a focused verification overlapped the first-pass Core run, so this row is not an uncontended comparison. The seven RFIX2 one-shot cases are separately measurable: their elapsed time fell from 74.04 s to 10.40 s. Test-local calendar control lets fixtures fill the real store to the boundary before making the reminder due; native timers still deliver it. No production change.
+
+Connector ran baseline, first pass, and rebased second pass consecutively with no other runs from this agent. The old ~1,015 s result was not reproduced. First-pass CPU user+system was 331.02 s vs 326.35 s pre-slim; the small wall increase is not enough to establish a repeatable regression. Second-pass CPU fell to 306.71 s, with wall 12.75 s lower than first pass and 3.73 s higher than baseline. Other machine load varied. Connector executable count is down 108 in this pass and 439 (11.2%) overall, still short of half. The final run had zero failures or TODOs and 222 skips; skipped browser layout changes were not visually verified.
+
+Rebased the local branch onto `128ada02`. The only conflict was the Core recovery test: kept upstream's predicate that waits for the expected answer IDs, not just a count. Both changed packages passed in full after the rebase with the lab SDK. No merge, push, publishing, or real DSH profile use.
