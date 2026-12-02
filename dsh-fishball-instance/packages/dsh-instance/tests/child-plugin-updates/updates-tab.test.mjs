@@ -25,7 +25,7 @@ import { byAttr, findAll, textOf } from '@dsh-instance/test-helpers/react-shim'
 import { requestsTo, scriptedInstance } from '../pages/fakes.mjs'
 import { openTab } from '../pages/open.mjs'
 import { openInstancePage } from '../pages/page.mjs'
-import { FIX, HOOK, ROUTES, SDKS, STOCK, WORDS } from './constants.mjs'
+import { FIX, HOOK, ROUTES, SDKS, STOCK, TAB_POLL, WORDS } from './constants.mjs'
 
 const ICON = 'data:' + FIX.iconType + ';base64,' + Buffer.from(FIX.icon).toString('base64')
 const [A, B, C, L] = ['fbtest-t-a', 'fbtest-t-b', 'fbtest-t-c', 'fbtest-t-local']
@@ -49,6 +49,7 @@ const DETAIL_BUNDLES = Object.freeze([
 const IDLE = Object.freeze({ ok: true, available: true, checking: false, checkedAt: 1, applies: 'restart', rows: ROWS, job: null, staged: [], recovery: null })
 const job = (items, running = true) => ({ id: 'fbtest-job', running, items })
 const STAGED = Object.freeze([{ name: A, from: '1.0.0', to: '1.1.0' }])
+const ACTIVE_POLL = Object.freeze({ minReads: 2, maxReads: 5 })
 
 function world(updates, { onCheck, onUpdate } = {}) {
   const w = scriptedInstance({ handlers: {
@@ -72,6 +73,14 @@ const lineWords = (tree) => { const lines = byAttr(tree(), HOOK.line); assert.eq
 const updateButtons = (tree) => byAttr(tree(), HOOK.update)
 const posts = (page, path) => requestsTo(page, 'POST', path).map((r) => JSON.parse(r.body))
 const switchOf = (tree, name) => byAttr(byAttr(tree(), HOOK.toggleWrap, name), HOOK.primitive, STOCK.switch)[0]?.props
+
+async function assertActivePollCadence(page) {
+  const before = requestsTo(page, 'GET', ROUTES.updates).length
+  await page.tick(TAB_POLL.quietMs)
+  const reads = requestsTo(page, 'GET', ROUTES.updates).length - before
+  const { minReads, maxReads } = ACTIVE_POLL
+  assert.ok(reads >= minReads && reads <= maxReads, 'reads in ' + TAB_POLL.quietMs + ' ms: ' + reads)
+}
 
 for (const sdk of SDKS.updates) {
   caseTest(sdk, 'CPU-UI-ICON', 'three partitions', "a card shows the plugin's own icon, else DSH's default artwork; a failed image falls back", async (t) => {
@@ -175,16 +184,14 @@ for (const sdk of SDKS.updates) {
 
   caseTest(sdk, 'CPU-ST-POLL', 'checking', 'polls after mounting while a check is already running', async (t) => {
     const { page } = await open(t, sdk, { ...IDLE, checking: true })
-    const before = requestsTo(page, 'GET', ROUTES.updates).length
-    await page.tick(3500)
-    const reads = requestsTo(page, 'GET', ROUTES.updates).length - before
-    assert.ok(reads >= 2 && reads <= 5, 'reads in 3.5 s: ' + reads)
+    await assertActivePollCadence(page)
   })
 
   caseTest(sdk, 'CPU-ST-POLL', 'running → staged', 'the tab follows the job and stops reading once it no longer runs', async (t) => {
     const items = [{ name: A, from: '1.0.0', to: '1.1.0', state: 'running', phase: 'installing' }, { name: B, from: '1.0.0', to: '2.0.0', state: 'queued' }]
     const { page, tree, w } = await open(t, sdk, { ...IDLE, job: job(items) })
     assert.equal(lineWords(tree).includes(WORDS.progress({ i: 1, n: 2, name: A, from: '1.0.0', to: '1.1.0' })), true, lineWords(tree))
+    await assertActivePollCadence(page)
     w.updates = { ...IDLE, job: job([{ ...items[0], state: 'staged', phase: undefined }, { ...items[1], state: 'running', phase: 'installing' }]), staged: STAGED }
     await page.tick(1100)
     assert.ok(lineWords(tree).includes(WORDS.progress({ i: 2, n: 2, name: B, from: '1.0.0', to: '2.0.0' })), lineWords(tree))

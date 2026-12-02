@@ -71,8 +71,6 @@ export function unsafeProfileReason(profile, declared) {
   }
   return !declared || (text(profile.api) && text(profile.baseURL) && profile.models?.length > 0) ? undefined : R.unsupported
 }
-/** Conservative transferable subset; reject unknown behavior instead of silently dropping it. */
-export function safeSyncProfile(profile, declared) { return unsafeProfileReason(profile, declared) === undefined }
 const validateInventory = (inventory) => {
   if (!plain(inventory) || !identity(inventory.identity) || !Array.isArray(inventory.providers)
     || !Array.isArray(inventory.namespaces) || !plain(inventory.revision) || !plain(inventory.schemas) || !plain(inventory.owners)
