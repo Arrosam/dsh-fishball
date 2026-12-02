@@ -16,7 +16,7 @@ import path from 'node:path'
 import {
   CONTRIBUTED_TYPE_PREFIX, EVENT_TYPE, LINK_REFUSAL, REFUSAL, TARGET_CODE, TARGET_STATE, TOOL, TOOLS as K1_TOOLS,
 } from 'fishball-test-helpers/connector-contract/mcp-schema'
-import { connectorTools } from '../support/targets-oracle.mjs'
+import { CORE_TOOL_VISIBILITY, connectorTools } from '../support/targets-oracle.mjs'
 
 /** The connector's core tools as core knows them (CONN-TOOLS: question_ask / question_answer_own removed). */
 const TOOLS = Object.freeze(connectorTools(K1_TOOLS))
@@ -120,9 +120,8 @@ export const MODEL_NAME = Object.freeze({
   maxChars: 64,
   /** Design §6.3: no tool the model is offered carries DSH's MCP-client prefix. */
   rawPrefix: 'mcp__',
-  withheld: Object.freeze([TOOL.inboxPoll, TOOL.inboxAck, TOOL.pair, TOOL.setName]),
-  /** Task Board worker lifecycle operations are available only through a scoped plugin bridge. */
-  pluginOnly: Object.freeze([TOOL.sessionLifecycle, TOOL.sessionWatchGrant, TOOL.sessionWatchRevoke, TOOL.sessionCleanup]),
+  withheld: CORE_TOOL_VISIBILITY.linkOwned,
+  pluginOnly: CORE_TOOL_VISIBILITY.pluginOnly,
 })
 /** The model-facing name of a public tool name (Fishball 2026-11-15; K2 EXTERNAL_NAME since DECIDED #W3-2). */
 export function modelName(publicName) {

@@ -12,7 +12,7 @@ import * as K1 from 'fishball-test-helpers/connector-contract/mcp-schema'
 import { FAKE_DSH, approvalBrowser as connectBrowser, startConnectFake as startFakeConnector } from 'fishball-test-helpers/fake-connector'
 import { until } from 'fishball-test-helpers/wait'
 import {
-  APPROVAL, CONNECT, ID_PATTERN, readableOf, LINK, MCP, PARENT_NAMES, SEAM_TARGETS, TARGETS, allocateSuffix, askToolNameOf, connectorTools, credentialNamesOf, eventMessageId, resolvedName, toolNameOf,
+  APPROVAL, CONNECT, CORE_TOOL_VISIBILITY, ID_PATTERN, readableOf, LINK, MCP, PARENT_NAMES, SEAM_TARGETS, TARGETS, allocateSuffix, askToolNameOf, connectorTools, credentialNamesOf, eventMessageId, resolvedName, toolNameOf,
 } from '../support/targets-oracle.mjs'
 import { C, FAKE_HOST, MULTI } from './constants.mjs'
 import { multiWorld } from './world.mjs'
@@ -24,7 +24,8 @@ const refused = (r, code) => assert.deepEqual(r, { ok: false, code })
 const R = SEAM_TARGETS.refusal
 const S = SEAM_TARGETS.state
 const VIEW_FIELDS = Object.freeze(['targetId', 'endpointEpoch', 'serverName', 'name', 'kind', 'url', 'order', 'duplicateSuffix', 'state', 'connecting', 'link', 'connect', 'line', 'control', 'pairing', 'identity', 'contributedTools', 'removable', 'urlEditable', 'runningSessions'])
-const exposed = () => connectorTools(K1.TOOLS).filter((t) => ![K1.TOOL.inboxPoll, K1.TOOL.inboxAck, K1.TOOL.pair, K1.TOOL.setName].includes(t.name))
+const WITHHELD_CORE = new Set([...CORE_TOOL_VISIBILITY.linkOwned, ...CORE_TOOL_VISIBILITY.pluginOnly])
+const EXPOSED_CORE = connectorTools(K1.TOOLS).filter(({ name }) => !WITHHELD_CORE.has(name))
 const sourceOf = (v) => ({ targetId: v.targetId, endpointEpoch: v.endpointEpoch, serverName: v.serverName, name: v.name })
 const quiet = () => sleep(MULTI.budget.quietMs)
 /**
@@ -328,7 +329,7 @@ export function registerMultiCases() {
 
   // ============================================================== MULTI-TOOL: namespaces
   // Re-baselined by NO-DIRECT-TO-USER part 2 (the user, 2026-11-30, R2): no target-namespaced ask_user for any target.
-  row('MULTI-TOOL-EP-01', 'every exposed tool namespaced', 'the manager sees, per target, exactly mcp__<readable>__<facade>_<12hex> for every exposed K1 tool and no local ask_user of any target; never inbox_poll, inbox_ack, pair, set_name or a bare remote name; reminders unprefixed, once; every name ≤ 64 of [A-Za-z0-9_-]; each description starts with the framed source text', async () => {
+  row('MULTI-TOOL-EP-01', 'every exposed tool namespaced', 'the manager sees, per target, exactly mcp__<readable>__<facade>_<12hex> for every model-visible K1 tool and no local ask_user of any target; no link-owned, plugin-only worker lifecycle, or bare remote tool names; reminders unprefixed, once; every name ≤ 64 of [A-Za-z0-9_-]; each description starts with the framed source text', async () => {
     const w = await standalone()
     const fa = await w.fake({ name: MULTI.name.office })
     const fb = await w.fake({ name: MULTI.name.office })
@@ -336,10 +337,8 @@ export function registerMultiCases() {
     const b = await w.connect(fb)
     const tools = await w.tools()
     const names = tools.map((t) => t.name)
-    for (const v of [a.view, b.view]) {
-      for (const tool of exposed()) assert.ok(names.includes(toolNameOf(sourceOf(v), tool.name)), `${toolNameOf(sourceOf(v), tool.name)} missing for ${v.name}`)
-      assert.equal(names.includes(askToolNameOf(sourceOf(v), MULTI.ask)), false, 'a target ask_user of ' + v.name)
-    }
+    const expected = [a.view, b.view].flatMap((v) => EXPOSED_CORE.map(({ name }) => toolNameOf(sourceOf(v), name)))
+    assert.deepEqual(names.filter((name) => name.startsWith(TARGETS.toolName.prefix)).sort(), expected.sort(), 'target tool offer differs from the model-visible K1 set')
     // Every name is a target façade tool, or one of Fishball's own unprefixed tools: none names ask_user under a target prefix.
     assert.deepEqual(names.filter((n) => n.startsWith(TARGETS.toolName.prefix) && n.includes(MULTI.ask)), [], 'a target-namespaced ask_user')
     for (const n of names) assert.match(n, ID_PATTERN.toolName)
