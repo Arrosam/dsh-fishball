@@ -1164,6 +1164,9 @@ window.__ModuleLoader__.load({
       const source = ctx.uiSession.adapter.current
       let disposed = false
       let lookup = null
+      let eventSource
+      let offEventSource
+      let historyGeneration = 0
       // The manager the one intended selection was made for; Retry clears it to select again.
       let selectedFor = null
       // Two owners: a successful lookup clears a lookup failure; a failed selection is cleared
@@ -1203,8 +1206,25 @@ window.__ModuleLoader__.load({
         const target = manager.get()
         if (target !== null && target !== selectedFor) select()
       }
+      function watchHistory(target) {
+        const next = target === null ? undefined : ctx.sessions.binding?.(target)?.eventSource
+        if (next === eventSource) return
+        if (eventSource !== undefined) invalidateHistory()
+        offEventSource?.()
+        eventSource = next
+        offEventSource = next?.subscribe(() => {
+          if (next.getSnapshot().change.kind === 'replace') invalidateHistory()
+        })
+      }
+      function invalidateHistory() {
+        historyGeneration += 1
+        cutover.set(null)
+        // A response issued for an older event window must not classify a replacement log.
+        void (lookup ?? Promise.resolve()).then(() => refresh())
+      }
       function markReady() {
         const target = manager.get()
+        watchHistory(target)
         const shown = target !== null && shows(target)
         if (shown) selectFailed.set(false)
         document.documentElement.toggleAttribute(PAGE.ready, shown && gate.get() === GATE.protected)
@@ -1223,11 +1243,12 @@ window.__ModuleLoader__.load({
       function refresh(ensure = false) {
         if (disposed) return Promise.resolve()
         if (lookup) return ensure ? lookup.then(() => refresh(true)) : lookup
+        const generation = historyGeneration
         lookup = requestSession(PAGE.read, abort.signal).then(value => {
           if (value.id !== null || !ensure || disposed) return value
           return requestSession(PAGE.ensure, abort.signal)
         }).then(value => {
-          if (disposed) return
+          if (disposed || generation !== historyGeneration) return
           lookupFailed.set(false)
           // A successful answer from the child's own route proves this document is the
           // child's origin; only then may the child's shortcut preferences be written.
@@ -1237,7 +1258,7 @@ window.__ModuleLoader__.load({
           answered.set(true)
           mark()
         }, () => {
-          if (!disposed) { lookupFailed.set(true); cutover.set(null); manager.set(null); answered.set(true); mark() }
+          if (!disposed && generation === historyGeneration) { lookupFailed.set(true); cutover.set(null); manager.set(null); answered.set(true); mark() }
         }).finally(() => { lookup = null })
         return lookup
       }
@@ -1264,6 +1285,7 @@ window.__ModuleLoader__.load({
           disposed = true
           abort.abort()
           unsubscribers.forEach(dispose => dispose())
+          offEventSource?.()
           window.removeEventListener(PAGE.reread, reread)
           lookupFailed.clear()
           selectFailed.clear()
