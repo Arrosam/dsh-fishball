@@ -492,6 +492,8 @@ function start(root, parentOrigin, nonce) {
     const signal = AbortSignal.any([lifetime.signal, AbortSignal.timeout(FRAME.requestMs)])
     const response = await fetch(endpoint[route], {
       method: 'POST', credentials: 'omit', mode: 'same-origin', redirect: 'error', cache: 'no-store',
+    // Without an explicit policy, the frame's no-referrer policy makes POST Origin opaque.
+    referrerPolicy: 'same-origin',
       headers, body: JSON.stringify(body), signal,
     })
     if (response.status === FRAME.unauthorized) {
