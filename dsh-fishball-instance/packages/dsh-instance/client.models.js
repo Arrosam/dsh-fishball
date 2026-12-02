@@ -36,6 +36,7 @@ window.__ModuleLoader__.load({
     const PLUGIN = Object.freeze({
       id: 'dsh-instance',
       slot: 'plugins.bundle.config',
+      settings: Object.freeze({ slot: 'fishball.settings.editor', order: 10 }),
     })
     /** The form's two views; `summary` is the row's one-liner, `page` the form and its Save. */
     const VIEW = Object.freeze({ summary: 'summary', page: 'page' })
@@ -93,14 +94,14 @@ window.__ModuleLoader__.load({
      * layout tokens come from the status-line module (`layout.classes`, `layout.style`), which
      * defines those rules once for both pages; the model block reuses them.
      */
-    const OWN_CLS = Object.freeze({ page: 'fb-instance-page', section: 'fb-instance-section', sectionTitle: 'fb-instance-section-title', actions: 'fb-instance-actions', feature: 'fb-instance-feature', toggleRow: 'fb-instance-toggle-row', toggleText: 'fb-instance-toggle-text', sync: 'fb-instance-sync', syncTitle: 'fb-instance-sync-title', syncList: 'fb-instance-sync-list', syncRow: 'fb-instance-sync-row', syncModels: 'fb-instance-sync-models', error: 'fb-instance-error' })
+    const OWN_CLS = Object.freeze({ page: 'fb-instance-page', section: 'fb-instance-section', sectionTitle: 'fb-instance-section-title', actions: 'fb-instance-actions', feature: 'fb-instance-feature', toggleRow: 'fb-instance-toggle-row', toggleText: 'fb-instance-toggle-text', sync: 'fb-instance-sync', syncTitle: 'fb-instance-sync-title', syncList: 'fb-instance-sync-list', syncRow: 'fb-instance-sync-row', syncModels: 'fb-instance-sync-models', error: 'fb-instance-error', compact: 'fb-instance-compact', syncHead: 'fb-instance-sync-head', compactHead: 'fb-instance-compact-head' })
     /** DSH's small-button glyph size. */
     const ICON_PX = 14
     /**
      * The card's own rules, over the status line's layout tokens: DSH's Plugins page rhythm (a titled
      * section per part, its rows in a layer-1 card) and its settings rows (words left, control right).
      */
-    const cardCss = (STYLE) => [
+    const cardCss = (STYLE, STATUS_CLS) => [
       // One grid for the page's sections: DSH's Plugins page spaces only its own slot entries, so the
       // page's parts sit in one wrapper and take DSH's section gap from it.
       `.${OWN_CLS.page}{display:grid;gap:${STYLE.sectionGap};min-width:0}`,
@@ -117,11 +118,21 @@ window.__ModuleLoader__.load({
       `.${OWN_CLS.syncRow}+.${OWN_CLS.syncRow}{border-top:.5px solid var(--dsw-alias-border-l2)}`,
       `.${OWN_CLS.syncModels}{flex-basis:100%;margin:0;color:var(--dsw-alias-label-tertiary);font-size:${STYLE.hintSize};overflow-wrap:anywhere}`,
       `.${OWN_CLS.error}{margin:0;color:var(--dsw-alias-state-error-primary);font-size:${STYLE.hintSize};line-height:${STYLE.lineHeight}}`,
+      `.${OWN_CLS.compactHead}{display:flex;flex-wrap:wrap;align-items:baseline;justify-content:space-between;gap:${STYLE.stackGap}}`,
+      // The Fishball page has one enclosing card, not a separate card per Instance control.
+      `.${OWN_CLS.compact}{gap:${STYLE.blockGap};padding:${STYLE.rowPadding};overflow:visible}`,
+      `.${OWN_CLS.compact} .${STATUS_CLS.card}{border:0;background:none;overflow:visible}`,
+      `.${OWN_CLS.compact} .${STATUS_CLS.card}>*{padding:0}`,
+      `.${OWN_CLS.compact} .${STATUS_CLS.statusHead}{flex-wrap:wrap}`,
+      `.${OWN_CLS.compact} .${STATUS_CLS.statusTitle}{display:none}`,
+      `.${OWN_CLS.compact} .${OWN_CLS.section}{border-top:.5px solid var(--dsw-alias-border-l2);padding-top:${STYLE.blockGap}}`,
+      `.${OWN_CLS.syncHead}{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:${STYLE.stackGap}}`,
     ].join('')
 
     // Locale dictionaries are flat key→text maps (the service looks a key up verbatim), so the
     // per-field labels are spelled `field.<name>`.
     const en = {
+      title: 'Instance',
       summary: 'Fishball\'s private instance: how DSH starts it.',
       'field.enabled': 'Enabled',
       launch: 'Launch',
@@ -191,6 +202,7 @@ window.__ModuleLoader__.load({
       'syncReason.provider-exists': 'Fishball got this provider meanwhile; it is kept.',
     }
     const zh = {
+      title: '实例',
       summary: 'Fishball 的私有实例：DSH 如何启动它。',
       'field.enabled': '启用',
       launch: '启动',
@@ -327,7 +339,7 @@ window.__ModuleLoader__.load({
      * Reconnect and Open Fishball (R11; Q-G3, Q7 = A). Reconnect is always shown (Q-B2). Open asks
      * for one admission under this page's own hostname and opens it in a new tab.
      */
-    function Actions({ t, state, CLS, lang }) {
+    function Actions({ t, state, CLS, lang, compact }) {
       const [view, setView] = React.useState({ busy: false })
       const ready = state === ACTION.ready
       const reconnect = async () => {
@@ -351,7 +363,7 @@ window.__ModuleLoader__.load({
             h(Button, { type: 'button', size: 'sm', variant: 'primary', icon: h(IconRightUpOutlineRegular, { size: ICON_PX }), disabled: !ready, 'data-dsh-instance-open': true, onClick: () => void open() }, t('open')),
             h(Button, { type: 'button', size: 'sm', variant: 'outline', disabled: view.busy, 'aria-busy': view.busy, 'data-dsh-instance-reconnect': true, onClick: () => void reconnect() },
               view.busy ? t('reconnecting') : t('reconnect'))),
-          h('p', { className: CLS.hint }, t('reconnectHint')),
+          compact ? null : h('p', { className: CLS.hint }, t('reconnectHint')),
           view.message ? h('p', { className: view.error ? CLS.error : CLS.hint, role: view.error ? 'alert' : 'status' }, view.message) : null))
     }
 
@@ -372,7 +384,7 @@ window.__ModuleLoader__.load({
      * @param neutralTone - the status line's Tag tone for an outcome with no tone of its own.
      * @param paths - `{check, add}`: the model-sync routes this card calls (MODEL_SYNC_UI).
      */
-    function ModelSync({ t, state, CLS, neutralTone, paths }) {
+    function ModelSync({ t, state, CLS, neutralTone, paths, compact }) {
       const P = MODEL_SYNC_UI.phase
       const [view, setView] = React.useState({ phase: P.idle })
       const ready = state === ACTION.ready
@@ -406,15 +418,15 @@ window.__ModuleLoader__.load({
       const busy = view.phase === P.checking || view.phase === P.adding
       const nameOf = (id) => view.check?.missing.find((entry) => entry.id === id)?.name ?? id
       const counts = view.items ? Object.values(MODEL_SYNC_UI.outcome).map((outcome) => [outcome, view.items.filter((item) => item.outcome === outcome).length]).filter(([, count]) => count > 0) : []
-      // A titled section with one card row: Check, the state lines and the list under it.
+      const title = h('h3', { className: CLS.syncTitle }, t('sync.title'))
+      const checkButton = h(Button, { type: 'button', size: 'sm', variant: 'outline', disabled: !ready || busy, 'aria-busy': view.phase === P.checking, 'data-fishball-model-check': true, onClick: () => void check() },
+        view.phase === P.checking ? t('sync.checking') : view.phase === P.result ? t('sync.checkAgain') : t('sync.check'))
       return h('section', { className: CLS.section },
-        h('h3', { className: CLS.syncTitle }, t('sync.title')),
+        compact ? null : title,
         h('div', { className: CLS.card },
         h('div', { className: [CLS.feature, CLS.sync].join(' '), 'data-fishball-model-sync': view.phase },
-        h('div', { className: CLS.statusRow },
-          h(Button, { type: 'button', size: 'sm', variant: 'outline', disabled: !ready || busy, 'aria-busy': view.phase === P.checking, 'data-fishball-model-check': true, onClick: () => void check() },
-            view.phase === P.checking ? t('sync.checking') : view.phase === P.result ? t('sync.checkAgain') : t('sync.check'))),
-        ready ? null : h('p', { className: CLS.hint, role: 'status' }, t('sync.notRunning')),
+        compact ? h('div', { className: CLS.syncHead }, title, checkButton) : h('div', { className: CLS.statusRow }, checkButton),
+        compact || ready ? null : h('p', { className: CLS.hint, role: 'status' }, t('sync.notRunning')),
         view.error ? h('p', { className: CLS.error, role: 'alert' }, t('sync.refused', { code: view.error })) : null,
         view.notice ? h('p', { className: CLS.hint, role: 'status' }, t(view.notice)) : null,
         listed && view.check.missing.length === 0 ? h('p', { className: CLS.hint, role: 'status' }, t('sync.nothing')) : null,
@@ -438,58 +450,53 @@ window.__ModuleLoader__.load({
           h('summary', { className: CLS.hint }, t('sync.notOffered', { count: view.check.notOffered.length })),
           h('ul', { className: CLS.syncList }, view.check.notOffered.map((entry) => h('li', { key: entry.id, className: CLS.hint },
             h('strong', null, entry.name), ' — ', reason(entry.reason))))) : null,
-        h('p', { className: CLS.hint }, t('sync.help')))))
+        compact ? null : h('p', { className: CLS.hint }, t('sync.help')))))
     }
 
-    /**
-     * The page: the status line, the actions, the model block, then the `enabled` switch.
-     * The switch stages a boolean; the actual parent cannot be overridden.
-     * @param section - the staged form from {@link launchSection}.
-     * @param t - this card's locale reader.
-     * @param shared - the status-line module (client.status.js).
-     * @param CLS - every class the card draws (its own and the status line's).
-     * @param neutralTone - the status line's neutral Tag tone, for the model block.
-     * @param paths - the model block's routes (see {@link ModelSync}).
-     * @param activeLang - `() => string`, the page's active language for Open.
-     * @returns the row page component.
-     */
-    function makeCard(section, t, shared, CLS, neutralTone, paths, activeLang) {
-      const { InstanceStatus, useInstanceStatus } = shared
-      const subscribe = section.store.subscribe.bind(section.store)
-      const getSnapshot = () => section.store.getSnapshot()
-      return function FishballInstanceCard(props) {
-        const state = React.useSyncExternalStore(subscribe, getSnapshot)
-        // One status poll for the status line and the model block (hooks before the early return).
-        const [status, setStatus] = useInstanceStatus()
-        if (props.view !== VIEW.page) return t('summary')
-        const disabled = !state.writable || state.saving
-        // DSH's section rhythm: the status card, Fishball's actions, the model sync, then the launch
-        // settings in DSH's own form frame (its Save row under the card).
-        return h('div', { className: CLS.page },
-          h(InstanceStatus, { t, status, setStatus }),
-          h('section', { className: CLS.section },
-            h('h3', { className: CLS.sectionTitle }, t('actions')),
-            h(Actions, { t, state: status?.state, CLS, lang: activeLang() })),
-          h(ModelSync, { t, state: status?.state, CLS, neutralTone, paths }),
-          h('section', { className: CLS.section },
-          h('h3', { className: CLS.sectionTitle }, t('launch')),
-          h(SettingsForm, {
-          labels: formLabels(t),
-          state,
-          onSave: section.actions.save,
-          onDiscard: section.actions.discard,
-        },
-          h('div', { key: FIELD.enabled, className: CLS.card },
+    /** The launch draft belongs to the mounted editor, not the shared Config form. */
+    function InstanceLaunch({ scope, t, CLS, compact }) {
+      const [section, setSection] = React.useState(null)
+      React.useEffect(() => {
+        const current = launchSection(scope)
+        setSection(current)
+        return current.dispose
+      }, [scope])
+      return h('section', { className: CLS.section },
+        compact ? null : h('h3', { className: CLS.sectionTitle }, t('launch')),
+        section === null ? null : h(LaunchForm, { section, t, CLS, compact }))
+    }
+
+    function LaunchForm({ section, t, CLS, compact }) {
+      const { store, actions } = section
+      const subscribe = React.useCallback((listener) => store.subscribe(listener), [store])
+      const getSnapshot = React.useCallback(() => store.getSnapshot(), [store])
+      const state = React.useSyncExternalStore(subscribe, getSnapshot)
+      return h(SettingsForm, { labels: formLabels(t), state, onSave: actions.save, onDiscard: actions.discard },
+        h('div', { key: FIELD.enabled, className: CLS.card },
           h('div', { className: CLS.feature },
             h('label', { className: CLS.toggleRow },
               h('span', { className: CLS.toggleText }, t('field.enabled')),
               h(Switch, {
                 checked: state.fields[FIELD.enabled].text === FLAG.on,
                 label: t('field.enabled'),
-                disabled,
-                onChange: (on) => section.actions.edit(FIELD.enabled, on ? FLAG.on : FLAG.off),
+                disabled: !state.writable || state.saving,
+                onChange: (on) => actions.edit(FIELD.enabled, on ? FLAG.on : FLAG.off),
               })),
-            h('p', { className: CLS.hint }, t('enabledHint')))))))
+            compact ? null : h('p', { className: CLS.hint }, t('enabledHint')))))
+    }
+
+    /** Both placements share one editor and one status poll per mounted editor. */
+    function makeCard(scope, t, shared, CLS, neutralTone, activeLang) {
+      const { InstanceStatus, useInstanceStatus } = shared
+      return function FishballInstanceCard({ compact }) {
+        const [status, setStatus] = useInstanceStatus()
+        const statusLine = h(InstanceStatus, { t, status, setStatus })
+        const actions = h(Actions, { t, state: status?.state, CLS, lang: activeLang(), compact })
+        return h(compact ? 'section' : 'div', { className: compact ? [CLS.page, CLS.card, CLS.compact].join(' ') : CLS.page },
+          compact ? h('div', { className: CLS.compactHead }, h('h2', { className: CLS.sectionTitle }, t('title')), statusLine) : statusLine,
+          compact ? actions : h('section', { className: CLS.section }, h('h3', { className: CLS.sectionTitle }, t('actions')), actions),
+          h(ModelSync, { t, state: status?.state, CLS, neutralTone, paths: MODEL_SYNC_UI, compact }),
+          h(InstanceLaunch, { scope, t, CLS, compact }))
       }
     }
 
@@ -507,20 +514,28 @@ window.__ModuleLoader__.load({
         const words = shared.dictionaries
         ctx.effect(() => ctx.locale.register(shared.locale, { en: { ...words.en, ...en }, zh: { ...words.zh, ...zh } }), PLUGIN.id + ': dictionaries')
         // One sheet: the status line's rules and the page's own, under the line's sheet id.
-        ctx.effect(() => shared.mountStyle(layout.style.id, layout.css + cardCss(layout.style)), PLUGIN.id + ': styles')
+        ctx.effect(() => shared.mountStyle(layout.style.id, layout.css + cardCss(layout.style, layout.classes)), PLUGIN.id + ': styles')
         const CLS = Object.freeze({ ...layout.classes, ...OWN_CLS })
         // Registered while the Host serves this row's settings namespace, so the row's Configure
         // control appears only where a configuration exists (the Plugins page asks slot keys for it).
         ctx.effect(() => {
-          const section = launchSection(ctx.configForms.get(PLUGIN.id))
-          const Card = makeCard(section, t, shared, CLS, layout.neutralTone, MODEL_SYNC_UI, () => ctx.locale.getLocale().active)
-          const stopServing = ctx.configForms.whileServed([PLUGIN.id], () =>
-            ctx.slots.inject(PLUGIN.slot, () => ctx.slots.register({
+          const scope = ctx.configForms.get(PLUGIN.id)
+          const Card = makeCard(scope, t, shared, CLS, layout.neutralTone, () => ctx.locale.getLocale().active)
+          return ctx.configForms.whileServed([PLUGIN.id], () => {
+            const legacy = ctx.slots.inject(PLUGIN.slot, () => ctx.slots.register({
               name: PLUGIN.slot,
               key: PLUGIN.id,
               locale: shared.locale,
-            }, Card)))
-          return () => { stopServing(); section.dispose() }
+            }, ({ view }) => view === VIEW.page ? h(Card) : t('summary')))
+            const settings = ctx.slots.inject(PLUGIN.settings.slot, () => ctx.slots.register({
+              name: PLUGIN.settings.slot,
+              id: PLUGIN.id,
+              order: PLUGIN.settings.order,
+              label: () => t('title'),
+              locale: shared.locale,
+            }, () => h(Card, { compact: true })))
+            return () => { settings(); legacy() }
+          })
         }, PLUGIN.id + ': settings page')
       },
     })

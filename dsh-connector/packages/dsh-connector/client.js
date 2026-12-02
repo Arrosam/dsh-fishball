@@ -60,6 +60,7 @@ window.__ModuleLoader__.load({
       id: 'dsh-connector',
       packageName: PACKAGE_NAME,
       slot: 'plugins.bundle.config',
+      settings: Object.freeze({ slot: 'fishball.settings.editor', order: 20 }),
       locale: 'dsh-connector-tokens',
       tokensField: 'tokens',
       pageView: 'page',
@@ -241,6 +242,22 @@ window.__ModuleLoader__.load({
       revealBody: Object.freeze({ display: 'grid', gap: GAP.section }),
       value: Object.freeze({ margin: 0, padding: '12px 14px', border: TOKEN.frame, borderRadius: TOKEN.radiusSmall, background: TOKEN.code, fontFamily: TOKEN.codeFont, ...TYPE.body, overflowWrap: 'anywhere', whiteSpace: 'pre-wrap', userSelect: 'all' }),
     })
+    // The Fishball placement has one enclosing card. Auto-fit keeps paired fields side by
+    // side where there is room, and drops to one column without a viewport breakpoint.
+    const COMPACT = Object.freeze({
+      page: Object.freeze({ ...STYLE.card, ...STYLE.section, padding: GAP.row, overflow: 'visible' }),
+      rule: Object.freeze({ ...STYLE.cardRule, paddingTop: GAP.row }),
+      fields: Object.freeze({ display: 'grid', gap: GAP.row, gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 180px), 1fr))' }),
+      field: Object.freeze({ display: 'grid', gap: GAP.tight, minWidth: 0 }),
+      statusHead: Object.freeze({ ...STYLE.head, flexWrap: 'wrap', justifyContent: 'space-between' }),
+      list: Object.freeze({ ...STYLE.list, gap: GAP.item }),
+      token: Object.freeze({ ...STYLE.section, padding: GAP.row, background: 'var(--dsw-alias-bg-layer-2)', borderRadius: TOKEN.radiusSmall }),
+      tokenHead: Object.freeze({ ...STYLE.head, alignItems: 'center', justifyContent: 'space-between' }),
+      addRow: Object.freeze({ ...STYLE.addRow, alignItems: 'flex-end' }),
+      addLabel: Object.freeze({ ...STYLE.addLabel, gap: GAP.tight }),
+      disclosure: Object.freeze({ ...TYPE.heading, cursor: 'pointer' }),
+      disclosedFields: Object.freeze({ marginTop: GAP.row }),
+    })
     /** DSH's StateDot states the pair line and the listener line use (dsh-client-ui-primitives StateDot). */
     const DOT = Object.freeze({ on: 'done', off: 'idle', problem: 'error' })
     /** What the page is doing: one action at a time, each with its own button text. */
@@ -255,6 +272,7 @@ window.__ModuleLoader__.load({
     const MARKS = Object.freeze({ chunk: './client.marks.js', effect: 'dsh-connector: marks part', unavailable: 'dsh-connector: part unavailable' })
 
     const en = {
+      title: 'Connector',
       summary: 'Tokens for agents that connect to this DSH.',
       tokens: 'Tokens',
       approvalSection: 'Approval page',
@@ -311,8 +329,19 @@ window.__ModuleLoader__.load({
       'field.maxMessageBytes': 'Bytes in one message',
       'field.readSessionMessages': 'Messages session_read returns',
       'field.readSessionBytes': 'Bytes session_read returns',
+      'compactField.maxQueuedInputs': 'Queued events',
+      'compactField.argumentExcerptBytes': 'Request call excerpt (bytes)',
+      'compactField.maxMessageBytes': 'Message size (bytes)',
+      'compactField.readSessionMessages': 'Session read (messages)',
+      'compactField.readSessionBytes': 'Session read (bytes)',
     }
     const zh = {
+      'compactField.maxQueuedInputs': '排队事件数',
+      'compactField.argumentExcerptBytes': '请求调用摘要（字节）',
+      'compactField.maxMessageBytes': '消息大小（字节）',
+      'compactField.readSessionMessages': '读取会话（消息条数）',
+      'compactField.readSessionBytes': '读取会话（字节）',
+      title: '连接器',
       summary: '连接到此 DSH 的 agent 所用的 token。',
       tokens: 'Token',
       approvalSection: '授权页面',
@@ -605,16 +634,22 @@ window.__ModuleLoader__.load({
      * One list row: the label and its pair state, then the switch, reorder and delete, all staged
      * until Save; the pair state is read only.
      */
-    function TokenRow({ t, item, index, count, disabled, edit, pair, known }) {
-      return h('li', { style: { ...cardRowStyle(index), ...STYLE.tokenRow }, [DATA.row]: item.key },
-        h('div', { style: STYLE.tokenMain },
-          h(Input, { type: 'text', 'aria-label': t('label'), value: item.label, disabled, onChange: (event) => edit.label(index, event.target.value) }),
-          h(PairState, { t, row: pair, known })),
-        h('div', { style: STYLE.tokenTools },
-          h('span', { style: STYLE.switchGap }, h(Switch, { checked: item.enabled, label: t('enabled'), title: t('enabled'), disabled, onChange: (on) => edit.enabled(index, on) })),
-          iconButton(IconChevronUpOutlineRegular, t('up'), { disabled: disabled || index === 0, onClick: () => edit.move(index, MOVE.up) }),
-          iconButton(IconChevronDownOutlineRegular, t('down'), { disabled: disabled || index === count - 1, onClick: () => edit.move(index, MOVE.down) }),
-          iconButton(IconTrashOutlineRegular, t('remove'), { disabled, onClick: () => edit.remove(index) })))
+    function TokenRow({ t, item, index, count, disabled, edit, pair, known, compact }) {
+      const input = h(Input, { type: 'text', 'aria-label': t('label'), value: item.label, disabled, onChange: (event) => edit.label(index, event.target.value) })
+      const pairState = h(PairState, { t, row: pair, known })
+      const enabled = h(Switch, { checked: item.enabled, label: t('enabled'), title: t('enabled'), disabled, onChange: (on) => edit.enabled(index, on) })
+      const removeProps = { disabled, onClick: () => edit.remove(index) }
+      const tools = h('div', { style: STYLE.tokenTools },
+        compact ? null : h('span', { style: STYLE.switchGap }, enabled),
+        iconButton(IconChevronUpOutlineRegular, t('up'), { disabled: disabled || index === 0, onClick: () => edit.move(index, MOVE.up) }),
+        iconButton(IconChevronDownOutlineRegular, t('down'), { disabled: disabled || index === count - 1, onClick: () => edit.move(index, MOVE.down) }),
+        compact ? h(Button, { type: 'button', size: 'sm', variant: 'outline', ...removeProps }, t('remove'))
+          : iconButton(IconTrashOutlineRegular, t('remove'), removeProps))
+      return h('li', { style: compact ? COMPACT.token : { ...cardRowStyle(index), ...STYLE.tokenRow }, [DATA.row]: item.key },
+        compact ? h(React.Fragment, null,
+          h('div', { style: COMPACT.tokenHead }, pairState, h('span', { style: WRAP.endTools }, enabled)),
+          h('label', { style: COMPACT.field }, t('label'), input)) : h('div', { style: STYLE.tokenMain }, input, pairState),
+        tools)
     }
 
     /** A titled section of the page (DSH's Plugins page section: a heading, an optional count, then its parts). */
@@ -632,15 +667,15 @@ window.__ModuleLoader__.load({
      * AUTH, limits). Both lines wrap as WRAP says (STYLE.setting).
      * @param control - the input element.
      */
-    function SettingRow({ data, title, hint, control, errors }) {
-      return h('div', { style: STYLE.setting },
-        h('label', { style: STYLE.settingLabel, [DATA.setting]: data },
-          h('span', { style: STYLE.settingTitle }, title),
+    function SettingRow({ data, title, hint, control, errors, compact }) {
+      return h('div', { style: compact ? COMPACT.field : STYLE.setting },
+        h('label', { style: compact ? COMPACT.field : STYLE.settingLabel, [DATA.setting]: data },
+          h('span', { style: compact ? undefined : STYLE.settingTitle }, title),
           h('span', { style: STYLE.settingControl }, control)),
         hint === null ? null : h('div', { style: STYLE.settingHint }, hint),
         // Always laid out, empty without an error, so on a wide row the hint keeps to the title's
         // column instead of running on under the input.
-        h('span', { style: STYLE.settingError }, ...errors))
+        compact && !errors.some(Boolean) ? null : h('span', { style: STYLE.settingError }, ...errors))
     }
 
     /**
@@ -738,7 +773,7 @@ window.__ModuleLoader__.load({
      * no sanitising); only an entirely blank field unsets it, as the connector's own resolver
      * counts a whitespace-only setting as unset.
      */
-    function DshName({ t, form, snapshot, disabled }) {
+    function DshName({ t, form, snapshot, disabled, compact }) {
       const saved = valueAt(snapshot.value, SETTING_PATH.dshName) ?? ''
       const draft = useScalarDraft(form, snapshot, saved)
       const commit = () => {
@@ -749,7 +784,8 @@ window.__ModuleLoader__.load({
       return h(SettingRow, {
         data: SETTING_PATH.dshName.join('.'),
         title: t('dshName'),
-        hint: h('p', { style: STYLE.hint }, t('dshNameHint')),
+        compact,
+        hint: compact ? null : h('p', { style: STYLE.hint }, t('dshNameHint')),
         control: h(Input, { type: 'text', value: draft.text ?? saved, disabled: disabled || draft.busy, ...scalarInput(draft, commit) }),
         errors: scalarErrors(t, draft),
       })
@@ -759,7 +795,7 @@ window.__ModuleLoader__.load({
      * One whole-number field saved on blur or Enter; a value outside `min`–`max` is refused here.
      * `hint` is the row's left-hand detail under its title (or null).
      */
-    function NumberSetting({ t, form, snapshot, path, label, hint = null, min, max, disabled, data }) {
+    function NumberSetting({ t, form, snapshot, path, label, hint = null, min, max, disabled, data, compact }) {
       const saved = valueAt(snapshot.value, path)
       const draft = useScalarDraft(form, snapshot, saved)
       const shown = draft.text ?? (saved === undefined ? '' : String(saved))
@@ -772,35 +808,43 @@ window.__ModuleLoader__.load({
         data,
         title: label,
         hint,
+        compact,
         control: h(Input, { type: 'text', inputMode: 'numeric', value: shown, disabled: disabled || draft.busy, 'aria-invalid': invalid, ...scalarInput(draft, commit) }),
         errors: [invalid ? h('span', { key: 'invalid', role: 'alert' }, t('invalid')) : null, ...scalarErrors(t, draft)],
       })
     }
 
-    /**
-     * The approval page's port (R-OA-20, Q-OA-7 A) with the listener's status from the state route
-     * under its hint: DSH's StateDot (green listening, red otherwise) and the status words.
-     */
-    function Approval({ t, form, snapshot, approval, disabled }) {
-      const ok = approval?.status === LISTENER_OK
-      const status = approval === undefined ? null
-        : ok ? t('approvalOk', { port: approval.port }) : t(APPROVAL_STATUS_KEY + approval.status)
-      const hint = h(React.Fragment, null,
-        h('p', { style: STYLE.hint }, t('approvalHint')),
-        status === null ? null : h('p', { style: { ...STYLE.status, color: ok ? TOKEN.secondary : TOKEN.error }, role: 'status' },
-          h(StateDot, { state: ok ? DOT.on : DOT.problem, size: SIZE.dot }),
-          h('span', null, t('approvalStatus', { status }))))
-      return h('div', { [DATA.approval]: approval?.status ?? '' },
-        h(NumberSetting, { t, form, snapshot, path: SETTING_PATH.approvalPort, label: t('approvalPort'), hint, min: PORT_RANGE.min, max: PORT_RANGE.max, disabled, data: SETTING_PATH.approvalPort.join('.') }))
+    /** Listener status is operational feedback in either placement. */
+    function ApprovalStatus({ t, approval, compact }) {
+      if (approval === undefined) return null
+      const ok = approval.status === LISTENER_OK
+      const status = ok ? t('approvalOk', { port: approval.port }) : t(APPROVAL_STATUS_KEY + approval.status)
+      return h('p', { style: { ...STYLE.status, color: ok ? TOKEN.secondary : TOKEN.error }, role: 'status' },
+        h(StateDot, { state: ok ? DOT.on : DOT.problem, size: SIZE.dot }),
+        h('span', null, compact ? status : t('approvalStatus', { status })))
     }
 
-    /**
-     * The connector's limits (LIMIT_FIELDS; moved here from dsh-connector-ui, decided item 55), each
-     * with its page label; the Host's schema still decides validity.
-     */
-    function Limits({ t, form, snapshot, disabled }) {
-      return section(t('limits'), undefined, { [DATA.limits]: true },
-        card(LIMIT_FIELDS.map((field) => h(NumberSetting, { key: field, t, form, snapshot, path: [field], label: t('field.' + field), min: LIMIT_MIN, disabled, data: field }))))
+    function Approval({ t, form, snapshot, approval, disabled, compact }) {
+      const status = h(ApprovalStatus, { t, approval, compact })
+      const hint = compact ? null : h(React.Fragment, null, h('p', { style: STYLE.hint }, t('approvalHint')), status)
+      const port = h(NumberSetting, { key: 'port', t, form, snapshot, path: SETTING_PATH.approvalPort, label: t('approvalPort'), hint, min: PORT_RANGE.min, max: PORT_RANGE.max, disabled, data: SETTING_PATH.approvalPort.join('.'), compact })
+      const name = h(DshName, { key: 'name', t, form, snapshot, disabled, compact })
+      const title = t('approvalSection')
+      const portRow = h('div', { key: port.key, [DATA.approval]: approval?.status ?? '' }, port)
+      return compact ? h('section', { style: { ...STYLE.section, ...COMPACT.rule } },
+        h('div', { style: COMPACT.statusHead }, h('h3', { style: STYLE.heading }, title), status),
+        h('div', { style: COMPACT.fields }, name, portRow))
+        : section(title, undefined, {}, card([portRow, name]))
+    }
+
+    /** The same numeric fields are kept mounted while the Fishball disclosure is closed. */
+    function Limits({ t, form, snapshot, disabled, compact }) {
+      const fields = LIMIT_FIELDS.map((field) => h(NumberSetting, { key: field, t, form, snapshot, path: [field], label: t((compact ? 'compactField.' : 'field.') + field), min: LIMIT_MIN, disabled, data: field, compact }))
+      const title = t('limits')
+      return compact ? h('details', { style: COMPACT.rule, [DATA.limits]: true },
+        h('summary', { style: COMPACT.disclosure }, title),
+        h('div', { style: { ...COMPACT.fields, ...COMPACT.disclosedFields } }, fields))
+        : section(title, undefined, { [DATA.limits]: true }, card(fields))
     }
 
     /**
@@ -861,6 +905,7 @@ window.__ModuleLoader__.load({
       const getSnapshot = configForm ? () => configForm.getSnapshot() : NOOP_SNAPSHOT
       const mutate = configForm ? (ops, revision) => configForm.mutate(ops, revision) : undefined
       return function DshConnectorSettings(props) {
+        const { compact } = props
         const liveSnapshot = React.useSyncExternalStore(subscribe, getSnapshot)
         const form = props.form ?? (configForm ? { state: liveSnapshot, mutate } : undefined)
         const snapshot = form?.state
@@ -875,7 +920,7 @@ window.__ModuleLoader__.load({
         const [newLabel, setNewLabel] = React.useState('')
         // The value of the token just created: only here, only until Close (R-TOK-11).
         const [revealed, setRevealed] = React.useState(null)
-        const onPage = props.view === PAGE.pageView && snapshot !== undefined && snapshot.status !== PAGE.unavailable
+        const onPage = (compact || props.view === PAGE.pageView) && snapshot !== undefined && snapshot.status !== PAGE.unavailable
         // The read-only state (pair rows, the approval listener): polled, and read again with the notice.
         const runtime = useRuntimeState(onPage)
         const readState = runtime.read
@@ -885,9 +930,13 @@ window.__ModuleLoader__.load({
         }, [readState])
         React.useEffect(() => { if (onPage) void refreshNotice() }, [refreshNotice, onPage, snapshot?.revision])
         const state = runtime.state.status === STATE_READ.ok ? runtime.state.value : undefined
-        if (props.view !== PAGE.pageView) return t('summary')
-        if (!onPage) return h('p', { style: STYLE.hint }, t('unavailable'))
-        if (snapshot.status === PAGE.loading) return h('p', { style: STYLE.hint, role: 'status' }, t('loading'))
+        if (!compact && props.view !== PAGE.pageView) return t('summary')
+        const title = compact ? h('h2', { style: STYLE.heading }, t('title')) : null
+        const renderPage = (...children) => h(compact ? 'section' : 'div', { style: compact ? COMPACT.page : STYLE.page, [DATA.root]: true }, title, ...children)
+        if (!onPage || snapshot.status === PAGE.loading) {
+          const feedback = h('p', { style: STYLE.hint, role: 'status' }, t(onPage ? 'loading' : 'unavailable'))
+          return compact ? renderPage(feedback) : feedback
+        }
         // A draft equal to the saved list is no edit: the saved list is shown, so nothing hides
         // an item added meanwhile.
         const dirty = draft !== null && !sameList(draft.items, saved)
@@ -923,38 +972,33 @@ window.__ModuleLoader__.load({
           setNewLabel('')
           setRevealed(answer.value)
         }
-        // No page heading: the Plugins page draws the row's title above its configuration. The page
-        // is DSH's section rhythm: Tokens (the list and New token in one card, Save under it), the
-        // approval page (its port and DSH name, plus permission switches), and the limits.
         const newLabelEmpty = newLabel.trim() === ''
-        return h('div', { style: STYLE.page, [DATA.root]: true },
+        const newLabelInput = h(Input, { type: 'text', 'aria-label': t('newLabel'), placeholder: compact ? undefined : t('newLabel'), value: newLabel, disabled: disabled || dirty, [DATA.newLabel]: true, onChange: (event) => setNewLabel(event.target.value) })
+        const controls = { t, form, snapshot, disabled, compact }
+        return renderPage(
           h(StateFailure, { t, state: runtime.state, retry: readState }),
-          section(t('tokens'), list.length === 0 ? undefined : String(list.length), {},
-            h('p', { style: STYLE.lead }, t('hint')),
+          section(t('tokens'), compact || list.length === 0 ? undefined : String(list.length), {},
+            compact ? null : h('p', { style: STYLE.lead }, t('hint')),
             snapshot.writable ? null : h('p', { style: STYLE.hint }, t('readOnly')),
             h(Notice, { t, notice }),
-            h('div', { style: STYLE.card },
-              list.length === 0 ? h('p', { style: STYLE.empty }, t('empty')) : h('ul', { style: STYLE.list },
+            h('div', { style: compact ? STYLE.section : STYLE.card },
+              list.length === 0 ? h('p', { style: STYLE.empty }, t('empty')) : h('ul', { style: compact ? COMPACT.list : STYLE.list },
                 // Keyed by the entry key, so a reorder moves a row (and its focus) instead of remounting
                 // it; a key two items share is a duplicate (design §5.9), whose second row is keyed apart.
                 list.map((item, index) => h(TokenRow, {
                   key: list.findIndex((other) => other.key === item.key) === index ? item.key : item.key + DUPLICATE_ROW + index,
-                  t, item, index, count: list.length, disabled, edit, known: state !== undefined, pair: state?.entries?.find((row) => row.key === item.key),
+                  t, item, index, count: list.length, disabled, edit, known: state !== undefined, pair: state?.entries?.find((row) => row.key === item.key), compact,
                 }))),
-              h('div', { style: { ...RULED_ROW, ...STYLE.addRow } },
-                h('div', { style: STYLE.addLabel },
-                  h(Input, { type: 'text', 'aria-label': t('newLabel'), placeholder: t('newLabel'), value: newLabel, disabled: disabled || dirty, [DATA.newLabel]: true, onChange: (event) => setNewLabel(event.target.value) })),
+              h('div', { style: compact ? COMPACT.addRow : { ...RULED_ROW, ...STYLE.addRow } },
+                compact ? h('label', { style: COMPACT.addLabel }, t('newLabel'), newLabelInput)
+                  : h('div', { style: STYLE.addLabel }, newLabelInput),
                 h(Button, { type: 'button', size: 'sm', variant: 'outline', style: STYLE.addButton, icon: h(IconPlusOutlineRegular, { size: SIZE.icon }), disabled: disabled || dirty || newLabelEmpty, [DATA.newToken]: true, onClick: () => void create() }, busy === BUSY.creating ? t('creating') : t('newToken')))),
-            dirty ? h('div', { style: STYLE.actions },
-              h(Button, { type: 'button', size: 'sm', variant: 'ghost', disabled: busy !== BUSY.none, onClick: () => { setDraft(null); setProblem(null) } }, t('discard')),
-              h(Button, { type: 'button', size: 'sm', variant: 'primary', disabled, onClick: () => void save() }, busy === BUSY.saving ? t('saving') : t('save'))) : null,
+            compact || dirty ? h('div', { style: STYLE.actions },
+              h(Button, { type: 'button', size: 'sm', variant: 'ghost', disabled: !dirty || busy !== BUSY.none, onClick: () => { setDraft(null); setProblem(null) } }, t('discard')),
+              h(Button, { type: 'button', size: 'sm', variant: 'primary', disabled: !dirty || disabled, onClick: () => void save() }, busy === BUSY.saving ? t('saving') : t('save'))) : null,
             problem === null ? null : h('p', { style: STYLE.error, role: 'alert' }, problem)),
-          section(t('approvalSection'), undefined, {},
-            card([
-              h(Approval, { key: 'port', t, form, snapshot, approval: state?.approval, disabled }),
-              h(DshName, { key: 'name', t, form, snapshot, disabled }),
-            ])),
-          h(Limits, { t, form, snapshot, disabled }),
+          h(Approval, { ...controls, approval: state?.approval }),
+          h(Limits, controls),
           revealed === null ? null : h(Reveal, { t, value: revealed, onClose: () => setRevealed(null) }))
       }
     }
@@ -981,12 +1025,22 @@ window.__ModuleLoader__.load({
       // no trace of the page (the Plugins page asks slot keys for a configure control).
       ctx.effect(() => {
         const configForm = ctx.configForms.get(PAGE.id)
-        return ctx.configForms.whileServed([PAGE.id], () =>
-          ctx.slots.inject(PAGE.slot, () => ctx.slots.register({
+        const Editor = makePage(t, configForm)
+        return ctx.configForms.whileServed([PAGE.id], () => {
+          const legacy = ctx.slots.inject(PAGE.slot, () => ctx.slots.register({
             name: PAGE.slot,
             key: PAGE.packageName,
             locale: PAGE.locale,
-          }, makePage(t, configForm))))
+          }, Editor))
+          const settings = ctx.slots.inject(PAGE.settings.slot, () => ctx.slots.register({
+            name: PAGE.settings.slot,
+            id: PAGE.id,
+            order: PAGE.settings.order,
+            label: () => t('title'),
+            locale: PAGE.locale,
+          }, () => h(Editor, { compact: true })))
+          return () => { settings(); legacy() }
+        })
       }, PAGE.effect.page)
     }
 
