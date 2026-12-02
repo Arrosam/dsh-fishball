@@ -1,7 +1,8 @@
 // Package-level coverage: real core client and DSH form logic, scripted shell and settings Host.
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { textOf } from 'fishball-test-helpers/react-shim'
+import { textOf, walk } from 'fishball-test-helpers/react-shim'
+import { DSH_PAGE } from 'fishball-test-helpers/scripted-page'
 import { CATALOG, CORE, DSH, FIELDS, FIXTURE, MARK } from './settings/constants.mjs'
 import { coreWorld, loadCorePage } from './settings/page.mjs'
 
@@ -10,13 +11,20 @@ const LABEL = 'Fishball'
 const MANAGER_SERVICE = 'remote.pluginManager'
 const BUNDLE_INVENTORY = [{ name: CORE.bundle, installed: true, availability: 'available' }]
 const DETAILS = 'Plugin details'
-const TASKBOARD_HOST = /task\s*board host (?:address|url)/i
+const HOST = Object.freeze({
+  slot: 'fishball.settings.core-preferences',
+  id: 'fishball-taskboard',
+  label: 'Task board host address',
+  copy: /task\s*board host (?:address|url)/i,
+  brandLabel: 'Sidebar logo',
+  outlet: Object.freeze({ kind: 'list', scope: 'root' }),
+})
 const PLUGINS_FALLBACK = /\b(?:open|go to|use) (?:the )?Plugins\b|\b(?:edit|configure)\b[^.!?]*\bin Plugins\b/i
 const FIELD = FIELDS.metadata
 const STORED = { connect: { clientMetadataUrl: FIXTURE.storedMetadataUrl } }
 const LEGACY_EDIT = 'https://owner.test/edited-in-plugins/client.json'
 
-async function openSettings(t, { navigation = true } = {}) {
+async function openSettings(t, { navigation = true, taskboard = false } = {}) {
   const world = coreWorld({
     core: STORED,
     navigation,
@@ -58,6 +66,13 @@ async function openSettings(t, { navigation = true } = {}) {
       ...props,
     })
   }
+  if (taskboard) {
+    // Core tests consume only the slot contract. Taskboard's real contribution is tested in its package.
+    const { slots } = world.services
+    const dispose = slots.register({ name: HOST.slot, id: HOST.id }, () =>
+      world.React.createElement('input', { type: 'url', 'aria-label': HOST.label }))
+    t.after(dispose)
+  }
   const page = await loadCorePage(t, world)
   assert.deepEqual(world.errors, [])
   assert.deepEqual(world.failedFibers, [])
@@ -95,9 +110,31 @@ function pluginDetails(page, tree) {
 test('Settings → Fishball opens the existing core controls, not a fallback page or Taskboard editor', async (t) => {
   const { page, tree } = await openSettings(t)
   assert.equal(metadataInput(page, tree()).props.value, FIXTURE.storedMetadataUrl)
-  assert.doesNotMatch(page.text(tree()), TASKBOARD_HOST)
   assert.doesNotMatch(page.text(tree()), PLUGINS_FALLBACK)
+  await page.open()
+  for (const nodes of [tree(), page.tree()]) {
+    assert.equal(page.byAttr('aria-label', HOST.brandLabel, nodes).length, 1)
+    assert.doesNotMatch(page.text(nodes), HOST.copy)
+    assert.equal(page.byAttr('aria-label', HOST.label, nodes).length, 0)
+  }
   assert.deepEqual(page.world.mutations, [], 'opening Settings does not write configuration')
+})
+
+test('both settings surfaces place the optional Task Board outlet immediately after Sidebar logo', async (t) => {
+  const { page, tree } = await openSettings(t, { taskboard: true })
+  await page.open()
+  const outlets = [...page.entries(), ...page.world.entries('fishball.settings.editor')]
+  assert.equal(outlets.length, 2)
+  for (const { options } of outlets) assert.deepEqual({ ...options.children?.[HOST.slot] }, HOST.outlet)
+
+  for (const [surface, nodes] of [[SECTION, tree()], [DSH_PAGE.slot.bundleConfig, page.tree()]]) {
+    const [logo, ...extraLogos] = page.byAttr('aria-label', HOST.brandLabel, nodes)
+    const [host, ...extraHosts] = page.byAttr('aria-label', HOST.label, nodes)
+    assert.ok(logo && host && !extraLogos.length && !extraHosts.length, surface + ': exactly one logo control and host field')
+    const { parent } = [...walk(nodes)].find(({ node }) => node === logo)
+    const siblings = parent?.children ?? nodes
+    assert.equal(siblings[siblings.indexOf(logo) + 1], host, surface + ': host follows logo in Core preferences')
+  }
 })
 
 test('committed changes round-trip between Settings → Fishball and Plugins without a new settings namespace', async (t) => {

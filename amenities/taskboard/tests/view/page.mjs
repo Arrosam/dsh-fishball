@@ -20,10 +20,10 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { BROWSER, documentOf, sharedBrowser } from 'fishball-test-helpers/browser'
 import { STAND_IN, frontendAssets } from 'fishball-test-helpers/dsh-primitives'
-import { exportPath } from 'fishball-test-helpers/packages'
 import { findAll, textOf, walk } from 'fishball-test-helpers/react-shim'
-import { createWorld, loadPage } from 'fishball-test-helpers/scripted-page'
-import { BOUND, FIXTURE, HARNESS, HOOK, PAGE_STREAM, RIGHT_SIDEBAR, TASKBOARD } from './constants.mjs'
+import { loadPage } from 'fishball-test-helpers/scripted-page'
+import { BOUND, FIXTURE, HARNESS, HOOK, TASKBOARD } from './constants.mjs'
+import { taskboardWorld } from './world.mjs'
 
 // ------------------------------------------------------------------------------- board data (C §3, §4)
 
@@ -88,31 +88,11 @@ export function quoteSpy(answer = true) {
  */
 export async function boardTab(t, { sessionId = FIXTURE.manager, quotes = quoteSpy(), lang = 'en', hostRefs = false } = {}) {
   // hostRefs: a ref'd host element (the heading the Approve row watches) gets a page DOM element with focus().
-  const w = createWorld({ lang, hostRefs, clients: [{ id: TASKBOARD.moduleId, file: exportPath(TASKBOARD.package, TASKBOARD.clientExport) }] })
-  // The shared scripted renderer handles functions only. Adapt class rendering for markup and
-  // action assertions; real layout, focus and animation need the browser regression environment.
-  const create = w.React.createElement
-  class Component { constructor(props) { this.props = props } }
-  const adapters = new WeakMap()
-  Object.assign(w.React, {
-    Component, createRef: () => ({ current: null }),
-    createElement(type, props, ...children) {
-      if (type?.prototype instanceof Component) {
-        const Class = type
-        if (!adapters.has(Class)) adapters.set(Class, (props) => new Class(props).render())
-        type = adapters.get(type)
-      }
-      return create(type, props, ...children)
-    },
-  })
-  const answers = new Map([[TASKBOARD.models, () => ({ status: HARNESS.ok, json: { ok: true, models: FIXTURE.models } })]])
   const subscribers = []
-  Object.assign(w.services, {
-    [RIGHT_SIDEBAR.controller]: { openTab() {}, openResource() {} },
-    [RIGHT_SIDEBAR.tabs]: { register() { return () => {} } },
-    [PAGE_STREAM.client]: { subscribe(topic, sink) { const s = { topic, sink }; subscribers.push(s); return () => { s.gone = true } } },
-  })
-  w.provided.push(RIGHT_SIDEBAR.controller, RIGHT_SIDEBAR.tabs, PAGE_STREAM.client)
+  const w = taskboardWorld({ lang, hostRefs, pageStream: {
+    subscribe(topic, sink) { const s = { topic, sink }; subscribers.push(s); return () => { s.gone = true } },
+  } })
+  const answers = new Map([[TASKBOARD.models, () => ({ status: HARNESS.ok, json: { ok: true, models: FIXTURE.models } })]])
   w.fetchOther = (call) => (answers.get(call.path) ?? (() => ({ status: HARNESS.notFound, text: '' })))(call)
   const page = await loadPage(t, w)
   const body = w.entries(TASKBOARD.bodySlot).find((e) => e.options.key === TASKBOARD.moduleId)
