@@ -34,14 +34,14 @@ export const expectedAllowed = (from, states) => (lockCode(from, states) ? closi
  * list (todo → done) keeps the usual precedence (the lock, then STATUS_TRANSITION_NOT_ALLOWED).
  */
 export function expectedCode(from, to, states) {
-  if (to === from) return undefined
+  if (to === from && !([STATUS.blocked, STATUS.watching, STATUS.awaitingReview].includes(to) && lockCode(from, states))) return undefined
   if (to === STATUS.inProgress) return from === STATUS.todo ? CODE.startViaAttach : CODE.inProgressViaRunning
   if (closingOf(from).includes(to)) return undefined
   return lockCode(from, states) ?? (TABLE[from].includes(to) ? undefined : CODE.notAllowed)
 }
 
 /** C §3.1 rules 0, 1: running forces an open task that is not in_progress, unless one waits; closed never. */
-export const expectedForced = (from, states) => OPEN.includes(from) && from !== STATUS.inProgress && has(states, SESSION_STATE.running) && !has(states, SESSION_STATE.waiting)
+export const expectedForced = (from, states) => OPEN.includes(from) && from !== STATUS.inProgress && from !== STATUS.watching && has(states, SESSION_STATE.running) && !has(states, SESSION_STATE.waiting)
 
 /**
  * One decision-table cell: rules.transitionRefusal for a `from` task, target `to` and the sessions of

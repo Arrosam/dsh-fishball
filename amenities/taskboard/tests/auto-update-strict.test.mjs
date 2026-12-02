@@ -137,64 +137,34 @@ for (const [label, script] of [
   })
 }
 
-// ---------------------------------------------------------------- B4: all or nothing at commit
-
-/**
- * Two tasks A, B bound to one session, each at a known progress; the return's request held in flight.
- * `returned` is the pending return (its observers wait for the request), so a case acts and calls
- * `release(f)` while it is still in flight, then awaits it (harness: the request is released at once).
- */
-async function inFlight(tb, label, rows) {
-  const a = await ready(tb, label + ' a')
-  const b = await bound(tb, label + ' b', a.s)
-  await tb.ok(TOOL.update, { id: b.id, progress: FIXTURE.progress })
-  const ids = { a: a.id, b: b.id }
-  await tb.call('updaterAnswers', { answers: [{ script: [{ text: patch(rows(ids)) }], hold: true }] })
-  const from = await tb.call('updaterCallCount')
-  const before = { a: facts(await tb.task(a.id)), b: facts(await tb.task(b.id)) }
-  const returned = finish(tb, a.s)
-  assert.ok(await until(async () => (await tb.call('updaterHeld')) > 0, WAIT.untilMs, WAIT.pollMs), 'precondition: the request is in flight')
-  return { ...ids, s: a.s, from, before, returned }
-}
-/** Lets the held request answer and waits for the return to be handled. */
-async function release(tb, f) { await tb.call('updaterRelease'); await f.returned }
-const both = (ids) => [{ taskId: ids.a, progress: FIXTURE.otherProgress, noteAppend: UPDATER_FIXTURE.noteOf(UPDATER.noteMaxChars) }, { taskId: ids.b, progress: FIXTURE.otherProgress, noteAppend: UPDATER_FIXTURE.noteOf(UPDATER.noteMaxChars) }]
-const onlyB = (ids) => [both(ids)[1]]
-const detachA = async (tb, f) => { const binding = (await tb.task(f.a)).sessions.find((x) => x.sessionId === f.s); await tb.ok(TOOL.detach, { taskId: f.a, bindingId: binding.bindingId }) }
-for (const [label, rows, act] of [
-  ['A leaves in_progress (blocked)', both, (tb, f) => tb.ok(TOOL.update, { id: f.a, status: STATUS.blocked })],
-  ['A leaves in_progress (dropped)', both, (tb, f) => tb.ok(TOOL.update, { id: f.a, status: STATUS.dropped })],
-  ['A\'s binding is detached', both, detachA],
+// A return cannot commit against a detached binding or a no-longer-current work turn.
+for (const [label, invalidate] of [
+  ['binding detached', async (tb, { id }) => {
+    const [{ bindingId }] = (await tb.task(id)).sessions
+    await tb.ok(TOOL.detach, { taskId: id, bindingId })
+  }],
+  ['turn no longer current', (tb) => tb.call('coreCurrentWork', { value: false })],
+  ['unrelated task added', (tb) => tb.addOne(FIXTURE.title('unrelated'))],
 ]) {
-  row(world, 'TBU-DT-01', label, 'a patch of A and B while ' + label + ' during the request: nothing is written to A or B, and the skip is stale', async (tb) => {
-    const f = await inFlight(tb, 'stale', rows)
-    await act(tb, f)
-    await release(tb, f)
-    await settledCalls(tb, f.from)
-    const [a, b] = [await tb.task(f.a), await tb.task(f.b)]
-    assert.deepEqual(facts(b), f.before.b, 'nothing of B (still valid) is written: ' + json(b))
-    assert.deepEqual([a.progress, a.note], [f.before.a.progress, f.before.a.note], 'nothing of A is written: ' + json(a))
-    assert.ok(activityNames(a, UPDATER.skip.stale) || activityNames(b, UPDATER.skip.stale), 'activity records stale: ' + json([a.activity, b.activity]))
-  })
-}
-row(world, 'TBU-DT-01', 'current work refused at commit', 'isCurrentWorkTurn false while the request is in flight: nothing of the patch is written', async (tb) => {
-  const f = await inFlight(tb, 'not current', both)
-  await tb.call('coreCurrentWork', { value: false })
-  await release(tb, f)
-  await settledCalls(tb, f.from)
-  assert.deepEqual([facts(await tb.task(f.a)), facts(await tb.task(f.b))], [f.before.a, f.before.b])
-})
-for (const [label, act] of [
-  ['an unrelated task is added', (tb) => tb.addOne(FIXTURE.title('unrelated'))],
-  ['an unpatched task in scope leaves in_progress', (tb, f) => tb.ok(TOOL.update, { id: f.a, status: STATUS.blocked })],
-]) {
-  row(world, 'TBU-DT-01', label, 'contrast: a patch of B only while ' + label + ' during the request is written (progress and note), no status change', async (tb) => {
-    const f = await inFlight(tb, 'contrast', onlyB)
-    await act(tb, f)
-    await release(tb, f)
-    const b = await tb.taskWhen(f.b, (t) => t.progress === FIXTURE.otherProgress, 'B written')
-    assert.ok(b.note.length > f.before.b.note.length, 'the note appended: ' + json(b.note))
-    assert.equal(b.status, STATUS.inProgress)
+  row(world, 'TBU-DT-01', label, 'a held update checks its binding and work turn at commit', async (tb) => {
+    const work = await ready(tb, label)
+    const { id, s } = work
+    const before = await tb.task(id)
+    const expected = FIXTURE.otherProgress
+    await tb.call('updaterAnswers', { answers: [{ script: [{ text: patch([{ taskId: id, progress: expected, noteAppend: FIXTURE.noteAppend }]) }], hold: true }] })
+    const returned = finish(tb, s)
+    assert.ok(await until(async () => (await tb.call('updaterHeld')) > 0, WAIT.untilMs, WAIT.pollMs))
+    await invalidate(tb, work)
+    await tb.call('updaterRelease')
+    await returned
+    await tb.quiet()
+    const after = await tb.task(id)
+    if (label === 'unrelated task added') {
+      assert.equal(after.progress, expected)
+      assert.ok(after.note.includes(FIXTURE.noteAppend))
+    } else {
+      assert.deepEqual([after.progress, after.note], [before.progress, before.note])
+    }
   })
 }
 

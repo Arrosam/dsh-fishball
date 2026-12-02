@@ -6,14 +6,14 @@
  */
 import assert from 'node:assert/strict'
 import { BLOCKED_REASON, FIXTURE, SESSION_STATE, STATUS, TARGET, TOOL } from './constants.mjs'
-import { sessionOf, setWorker, worker } from './cases.mjs'
+import { sessionOf, setWorker, updateAt, worker } from './cases.mjs'
 import { backToTodo } from './owner.mjs'
 import { json } from './world.mjs'
 
 /** Whether the task's active session `sessionId` reads `state`. */
 export const stateIs = (sessionId, state) => (t) => sessionOf(t, sessionId)?.state === state
 /** C §3.1 rule 0: blocked by a waiting session. */
-export const blockedByWait = (t) => t.status === STATUS.blocked && t.blockedReason === BLOCKED_REASON.waitingForOwner
+export const blockedByWait = (t) => t.status === STATUS.blocked && t.block?.hook.kind === 'userFeedback' && t.block.hook.native === true
 
 /** The session asks the owner (a question, plan review or permission): pendingInteraction true, its turn not running. */
 export const ask = (tb, s, extra = {}) => setWorker(tb, s, { running: false, pendingInteraction: true, ...extra })
@@ -32,7 +32,7 @@ export async function taskAt(tb, status, label = status) {
   const { bindingId } = await tb.attach(id, s, TARGET.a.targetId)
   if (status === STATUS.todo) await backToTodo(tb, id)
   // Blocked by hand from in_progress (no manual todo → blocked since the 2026-11-30 table, later revision).
-  if ([STATUS.blocked, STATUS.awaitingReview, STATUS.done, STATUS.dropped].includes(status)) await tb.ok(TOOL.update, { id, status })
+  if ([STATUS.blocked, STATUS.awaitingReview, STATUS.done, STATUS.dropped].includes(status)) await tb.ok(TOOL.update, updateAt(id, status))
   const t = await tb.task(id)
   assert.equal(t.status, status, 'precondition: the task is ' + status + ': ' + json(t))
   return { id, s, bindingId }

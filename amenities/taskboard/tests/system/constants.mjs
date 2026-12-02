@@ -23,10 +23,11 @@ export const SUBJECT = Object.freeze({ dir: PACKAGE_DIR, name: 'fishball-taskboa
 /** C §3 (and OLD's taskboard_read/_add/_update/_memo for the cutover's first boot). */
 export const TOOL = Object.freeze({
   read: 'taskboard_read', add: 'taskboard_add', update: 'taskboard_update', memo: 'taskboard_memo',
-  attach: 'taskboard_attach', detach: 'taskboard_detach', routine: 'taskboard_set_routine',
+  attach: 'taskboard_attach', detach: 'taskboard_detach', reminder: 'taskboard_reminder',
+  watchGrant: 'taskboard_watch_grant', watchCancel: 'taskboard_watch_cancel',
 })
 export const TOOLS = Object.freeze(Object.values(TOOL))
-export const STATUS = Object.freeze({ todo: 'todo', inProgress: 'in_progress', blocked: 'blocked', awaitingReview: 'awaiting_review', done: 'done', dropped: 'dropped' })
+export const STATUS = Object.freeze({ todo: 'todo', inProgress: 'in_progress', blocked: 'blocked', watching: 'watching', awaitingReview: 'awaiting_review', done: 'done', dropped: 'dropped' })
 /** C §2; WAIT (2026-11-30): 'waiting' (pendingInteraction true), never running at the same time. */
 export const SESSION_STATE = Object.freeze({ running: 'running', waiting: 'waiting', idle: 'idle', unknown: 'unknown' })
 /** C §3, §3.1, §4. */
@@ -69,9 +70,10 @@ export const WAITING = Object.freeze({
  */
 export const TABLE = Object.freeze({
   todo: Object.freeze(['dropped']),
-  in_progress: Object.freeze(['blocked', 'awaiting_review', 'done', 'dropped']),
-  blocked: Object.freeze(['awaiting_review', 'done', 'dropped']),
-  awaiting_review: Object.freeze(['done', 'dropped']),
+  in_progress: Object.freeze(['blocked', 'watching', 'awaiting_review', 'done', 'dropped']),
+  blocked: Object.freeze(['blocked', 'awaiting_review', 'done', 'dropped']),
+  watching: Object.freeze(['watching', 'blocked', 'awaiting_review', 'done', 'dropped']),
+  awaiting_review: Object.freeze(['dropped']),
   done: Object.freeze(['dropped']),
   dropped: Object.freeze(['done']),
 })
@@ -334,4 +336,10 @@ export const APPROVE = Object.freeze({
   guideLine: '- Besides drop and reopen (below), the user can approve a task that is awaiting_review from the board: it becomes done and you are told once. That notice is information only; do not start more work on the task because of it.',
   /** Test data: a title JSON must escape (quotes, a backslash, markup). */
   hostileTitle: () => 'fbtest "approve" \\ <b>me</b> ' + unique(),
+})
+export const V2 = Object.freeze({
+  lifecycle: 'session_lifecycle', cleanup: 'session_cleanup', generation: 'fbtest-generation',
+  staleReview: 'REVIEW_STALE',
+  block: Object.freeze({ reason: 'Waiting for more information', hook: Object.freeze({ kind: 'userFeedback' }) }),
+  review: Object.freeze({ whatToReview: 'Check the totals', resultSummary: 'Reconciliation is complete' }),
 })

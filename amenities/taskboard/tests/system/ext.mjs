@@ -59,7 +59,8 @@ export const ops = ({ ctx, model, world }) => {
     coreRefuse({ value }) { core().refuse = value; return true },
     /** session_stop / session_release answers for one session: `{session_stop?, session_release?}` of FAKE_CORE.opAnswer. */
     coreSessionOps({ sessionId, answers }) { core().sessionOps[sessionId] = { ...answers }; return true },
-    coreSessionOpsReset() { core().sessionOps = {}; for (const release of core().heldOps.splice(0)) release(); return true },
+    coreLifecycle({ sessionId, proof }) { core().lifecycle[sessionId] = proof; return true },
+    coreSessionOpsReset() { core().sessionOps = {}; core().lifecycle = {}; for (const release of core().heldOps.splice(0)) release(); return true },
     /** session ops kept in flight by a `hold` answer, and their release (all of them). */
     coreSessionOpsHeld: () => core().heldOps.length,
     coreSessionOpsRelease() { for (const release of core().heldOps.splice(0)) release(); return true },

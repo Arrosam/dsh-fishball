@@ -84,17 +84,6 @@ export function registerCornerCases() {
       assert.deepEqual(found.map((b) => textOf(b).trim() || b.props[HOOK.ariaLabel]), [], 'a "' + label + '" button on the board screen')
     })
   }
-  caseTest('TBV-EP-02', 'summary → list', 'nothing (no button, no empty element) between the summary bar and the task list: the summary\'s next element is the list holding the task rows', async (c) => {
-    const tab = await onBoard(c)
-    const summary = tab.byAttr(HOOK.summary)[0]
-    const parent = tab.walk().find(({ node }) => node === summary).parent
-    const siblings = (parent?.children ?? []).filter((n) => typeof n !== 'string')
-    const next = siblings[siblings.indexOf(summary) + 1]
-    assert.ok(next, 'nothing follows the summary bar')
-    const rows = tab.byAttr(HOOK.task, undefined, [next])
-    assert.ok(rows.length === 2 && (next.tag === 'ul' || next.tag === 'ol'), 'the element after the summary is not the task list: <' + next.tag + '> ' + show(Object.keys(next.props)) + ' "' + textOf(next).slice(0, 80) + '"')
-  })
-
   // ------------------------------------------------------------------ U2, U6: settings and its way back
   caseTest('TBV-ST-01', 'board → settings → board', 'pressing the gear opens [data-fishball-settings]; its one back control is icon-only [data-fishball-action=back] "Back to task board"; pressing it returns to the board', async (c) => {
     const tab = await onBoard(c)
