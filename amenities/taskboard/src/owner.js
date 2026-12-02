@@ -64,12 +64,11 @@ const OWNER_CLOSE_KIND = Object.freeze({
     reason: OWNER.reason, endReason: END_REASON.dropped, from: (task) => !isClosed(task), to: ALLOWED.drop, hint: OWNER.hint.closed,
     activity: OWNER_TEXT.dropActivity, notice: OWNER_TEXT.dropNotice, overtaken: OWNER_TEXT.dropOvertaken,
   }),
-  // Approve (the approved design, docs/proposals/taskboard-approve/): only an awaiting_review task, to
-  // done, Fishball told once that it is information only. Not refused while a session runs or waits:
-  // closing is allowed under every lock (C §3.1), and the close stops that session first.
+  // The approving owner already sees the outcome. The review decision can join the merged
+  // coordinator wake, but closing it must not enqueue a second, standalone notice.
   approve: Object.freeze({
     reason: APPROVE.reason, endReason: END_REASON.closed, from: (task) => task.status === STATUS.awaitingReview, to: ALLOWED.approve, hint: APPROVE.hint.notAwaiting,
-    activity: OWNER_TEXT.approveActivity, notice: OWNER_TEXT.approveNotice, overtaken: OWNER_TEXT.approveOvertaken,
+    activity: OWNER_TEXT.approveActivity,
   }),
 })
 
@@ -99,7 +98,7 @@ class OwnerClose {
   }
   /** Fishball's one notice, or what was done to the sessions of an overtaken close (none when it had none). */
   notice({ before, results, overtaken }) {
-    return (overtaken ? results.length > 0 && this.kind.overtaken(before, results) : this.kind.notice(before, results)) || undefined
+    return (overtaken ? results.length > 0 && this.kind.overtaken?.(before, results) : this.kind.notice?.(before, results)) || undefined
   }
 }
 export const OWNER_CLOSE = Object.freeze({ drop: new OwnerClose('drop'), approve: new OwnerClose('approve') })
