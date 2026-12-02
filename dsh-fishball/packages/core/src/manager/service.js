@@ -19,7 +19,7 @@ const MANAGER_SERVICE = Object.freeze({
   services: Object.freeze({ profileContext: 'profileContext', persistence: 'sessionPersistence' }),
   /** A notice's durable states, and the receipts notify() resolves to. */
   state: Object.freeze({ pending: 'pending', accepted: 'accepted' }),
-  receipt: Object.freeze({ queued: 'queued', held: 'held', duplicate: 'duplicate' }),
+  receipt: Object.freeze({ queued: 'queued', held: 'held', duplicate: 'duplicate', guarded: 'held-for-guard', retired: 'retired' }),
   /** DSH session events this service folds; `running` is the agent status of a turn in flight. */
   event: Object.freeze({ userMessage: 'user/message', inboxSplice: 'agent/inbox/spliced', turnStart: 'turn/start', sessionEvent: 'session/event' }),
   running: 'running',
@@ -79,6 +79,7 @@ export function createManagerService(ctx, { hasMailGuard = () => false, isOwnerM
   const logger = ctx.logger?.(MANAGER_SERVICE.logger)
   const isMail = (entry) => entry?.pluginId === MAIL_WAKE.pluginId
   const registrations = new Set()
+  const noticeGuards = new Map()
   const warned = new Set()
   const notices = new Map()
   const evictable = new Set()
@@ -283,7 +284,27 @@ export function createManagerService(ctx, { hasMailGuard = () => false, isOwnerM
       throw new ExtensionError(CODE.queueUnavailable, MEMBER.notify)
     }
   }
+  function registerNoticeGuard(pluginId, guard) {
+    if (noticeGuards.has(pluginId) || typeof guard !== 'function') throw new TypeError('Invalid or duplicate notification guard')
+    noticeGuards.set(pluginId, guard)
+    return () => { if (noticeGuards.get(pluginId) === guard) noticeGuards.delete(pluginId) }
+  }
   async function accept(live, entry) {
+    if (!entry.guarded || indexFor(live).ids.has(entry.message.id)) return acceptNotice(live, entry)
+    const guard = noticeGuards.get(entry.pluginId)
+    if (!guard) return { status: RECEIPT.guarded }
+    let result
+    const verdict = await guard(entry.dedupeKey, async (text) => {
+      const admitted = text === undefined ? entry : { ...entry, text, message: { ...entry.message, content: [{ type: MANAGER_SERVICE.textBlock, text }] } }
+      result = await acceptNotice(live, admitted)
+    })
+    if (verdict === 'retire') {
+      await save({ ...entry, state: STATE.accepted, holding: false, retired: true })
+      return { status: RECEIPT.retired }
+    }
+    return result ?? { status: RECEIPT.guarded }
+  }
+  async function acceptNotice(live, entry) {
     requireQueue(live)
     if (entry.wake) {
       if (!indexFor(live).ids.has(entry.message.id)) await live.followup(entry.message)
@@ -366,7 +387,7 @@ export function createManagerService(ctx, { hasMailGuard = () => false, isOwnerM
       requireQueue(live)
       let entry = notices.get(input.dedupeKey)
       if (dirty) await compact()
-      if (entry?.state === STATE.accepted) return { status: RECEIPT.duplicate }
+      if (entry?.state === STATE.accepted) return { status: entry.retired ? RECEIPT.retired : RECEIPT.duplicate }
       if (!entry) {
         const message = noticeMessage(input)
         // Snapshot caller-owned data before the first disk await.
@@ -474,10 +495,11 @@ export function createManagerService(ctx, { hasMailGuard = () => false, isOwnerM
       for (const fiber of registration.fibers) fiber.dispose()
     }
     registrations.clear()
+    noticeGuards.clear()
     current = undefined
   }
   const manager = Object.freeze({
-    sessionId: () => session?.sessionId(), directReply: () => session?.directReply?.(), ensureSession, registerSetup, notify, userTexts,
+    sessionId: () => session?.sessionId(), directReply: () => session?.directReply?.(), ensureSession, registerSetup, registerNoticeGuard, notify, userTexts,
     registerMailWakePolicy: mail.register, refreshMailWakePolicy: mail.refresh, mailWakeStatus, resumeMailWakeAfterOwnerStop: mail.resumeAfterStop,
   })
   return {

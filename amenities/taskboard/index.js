@@ -82,6 +82,7 @@ export async function apply(ctx) {
       timeZone: zoneOf,
     })
     disposers.push(() => scheduler.dispose())
+    if (instance.manager.registerNoticeGuard) disposers.push(instance.manager.registerNoticeGuard(NAMESPACE, scheduler.guard))
     const service = createService({ store, sessions, stateOf, scheduler, instance: current, model, now })
     bound = service
     disposers.push(() => { if (bound === service) bound = undefined })
@@ -161,7 +162,9 @@ export async function apply(ctx) {
         void (key === undefined ? scheduler.evaluate() : stopped(key))
       })
       agentCtx.effect(() => () => { if (live === agent) live = undefined })
-      void refresh().then(() => scheduler.evaluate())
+      const lastStop = agent.session.snapshotEvents?.().findLast((event) => event.type === HOST.turnEnd)
+      const bootstrap = agent.session.id + TEXT.keySeparator + (lastStop?.seq ?? 'initial')
+      void refresh().then(() => scheduler.evaluate(bootstrap))
     }))
 
     // The board on core's one page stream; the page tells the owner's zone in its query.

@@ -7,10 +7,10 @@
  */
 import { ACTIVITY, APPROVE, CODE, END_REASON, OWNER, STATUS, TRANSITION_CODE } from './constants.js'
 import { codePoints, invalid, isRecord, refusal, transitionError } from './board.js'
-import { closeBindings, sessionsOf, withActivity, withStatus } from './tasks.js'
+import { closeBindings, withActivity, withStatus } from './tasks.js'
 import { isClosed } from './close.js'
-import { dailyUsage, recordWake } from './routine.js'
-import { OWNER_TEXT, wakeEntry } from './wake.js'
+import { CAUSE, withCause } from './hooks.js'
+import { OWNER_TEXT } from './wake.js'
 
 const ALLOWED = Object.freeze({ drop: Object.freeze([STATUS.dropped]), approve: Object.freeze([STATUS.done]), reopen: Object.freeze([STATUS.todo]) })
 
@@ -104,38 +104,11 @@ class OwnerClose {
 }
 export const OWNER_CLOSE = Object.freeze({ drop: new OwnerClose('drop'), approve: new OwnerClose('approve') })
 
-/**
- * The Reopen's one commit: the done or dropped task back to todo (no session is attached), the
- * owner's line in its activity, and the owner's one-time wake reserved at once. A todo task never
- * wakes Fishball on its own (wake.js), so this wake is the only way the owner's instruction reaches
- * it: issued past the routine's gates but debited like any wake (today's count, the next interval).
- * A closed task has no attachments (close.js), so a reopened one starts with no session, and no
- * session can force it at once.
- * Accepted: an older multi-task wake still waiting in the outbox that names this task (kept because
- * another of its tasks is eligible) is still sent; its entry for this task is then stale beside the
- * owner's wake. Rewriting a reserved notice would break its dedupe key's one-text promise.
- */
-export function reopenCommit(doc, { task, instruction, at, noticeId, stateOf, timeZone }) {
+/** Reopen and its instruction share one transaction with the stop-cycle cause. */
+export function reopenCommit(doc, { task, instruction, at, noticeId }) {
   if (!isClosed(task)) throw notAllowed(task, ALLOWED.reopen, OWNER.hint.open)
-  // A closed task has no attachments (close.js); one left on a board saved before that rule is
-  // detached here, so the reopened task starts with no session (its sweep stops and releases those).
   const cleared = closeBindings(doc, (binding) => binding.taskId === task.id, END_REASON.closed, at)
-  const sessions = sessionsOf(cleared, task.id, stateOf)
-  let next = withStatus(cleared, task, STATUS.todo, at)
-  const reopened = next.tasks[cleared.tasks.indexOf(task)]
-  next = withActivity(next, task.id, ACTIVITY.owner, OWNER_TEXT.reopenActivity(instruction), at)
-  next = withActivity(next, task.id, ACTIVITY.wake, noticeId, at)
-  const wake = next.wakes[task.id] ?? { issued: [] }
-  const issued = recordWake(wake.issued, at)
-  const usage = dailyUsage(next.routines[task.id], issued, at, timeZone)
-  const text = OWNER_TEXT.reopenNotice(wakeEntry({ task: reopened, sessions, usage }), instruction)
-  // `owner`: kept until delivered while the task is open, even if it stops being eligible (the
-  // scheduler's flush): the owner's instruction is not lost to an expired routine or a running session.
-  const notice = { noticeId, taskIds: [task.id], text, wake: true, owner: true }
-  // No episode starts here (a todo task is never eligible): attaching a session later moves the task
-  // to in_progress, whose own wakes then follow the scheduler's rules.
-  return {
-    ...next, wakes: { ...next.wakes, [task.id]: { ...wake, issued } },
-    outbox: [...next.outbox, notice],
-  }
+  const reopened = withStatus(cleared, task, STATUS.todo, at)
+  const next = withActivity(reopened, task.id, ACTIVITY.owner, OWNER_TEXT.reopenActivity(instruction), at)
+  return withCause(next, task.id, CAUSE.reopen, noticeId, instruction)
 }
