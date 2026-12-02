@@ -2045,3 +2045,348 @@ INDEP-EP-01 dsh-connector-integration-package-icons: its tests import no other p
 INDEP-EP-01 dsh-agent-connector: its tests import no other package's files by path and nothing of the old root test/ folder  →  INDEP-EP-01 (all workspace paths scanned, exact file/specifier reported on failure)
 INDEP-EP-01 dsh-connector-amenities: its tests import no other package's files by path and nothing of the old root test/ folder  →  INDEP-EP-01 (all workspace paths scanned, exact file/specifier reported on failure)
 INDEP-EP-01 dsh-connector-watchdog: its tests import no other package's files by path and nothing of the old root test/ folder  →  INDEP-EP-01 (all workspace paths scanned, exact file/specifier reported on failure)
+
+### Connector Adapter
+
+Only six adapter test files changed; no production edits or commit.
+
+| Metric | Before | After |
+| --- | ---: | ---: |
+| Executable cases | 295 | 174 |
+| Node test files | 3 | 3 |
+| Passed | 295 | 174 |
+| Fail/skip/cancel | 0 | 0 |
+| Tracked test-tree lines incl. scenarios (wc -l) | 4,855 | 4,244 |
+| Executable/test-support .mjs lines | 4,212 | 3,601 |
+| Wall (baseline plan + same isolated runner) | 145.72 s | 91.99 s |
+| TAP duration | 145.543 s | 90.975 s |
+
+121 fewer cases (41.0% removed, 59.0% retained); -611 lines. Final isolated run: Node 24.22.2, lab-only SDK 0.2.2-rc.3, browser disabled, no release integration, no real DSH profile. Test scope: `node scripts/test.mjs dsh-connector-adapter -- --test-reporter=tap`. git diff --check and node --check on all changed files pass. Baseline TAP: /tmp/dsh-slim-baseline/dsh-connector-adapter.tap. Final TAP: /tmp/dsh-slim-adapter.ICYUAa/integration-evidence.tap.
+
+#### Deadline evidence
+
+Before:
+- ADP-FIX-F4 timeout the scheduled refresh fails (timeout): the next attempt is 30 s later, none before; credentials kept; authorized — 62.373 s
+- OAC-REV-S2 row 2 discovery: a PRM that never answers fails (failed) at the 30 s deadline, not before — 30.002 s
+- OAC-REV-S2 row 3 refresh: a token endpoint that never answers fails at the 30 s deadline; the stored tokens stay — 30.034 s
+- OAC-REV-S2 row 4 code exchange: a token endpoint that never answers ends the attempt failed at the 30 s deadline — 30.031 s
+
+After:
+- ADP-FIX-F4 timeout a stalled scheduled refresh expires at 30 s; retry waits another 30 s and can recover — 1.826 s
+- OAC-REV-S2 row 2 discovery: a short real deadline aborts a stalled PRM request and reports failed — 0.705 s
+- OAC-REV-S2 row 3 refresh: a stalled token request fails at 30 s; the stored tokens stay — 0.303 s
+- OAC-REV-S2 row 4 code exchange: a stalled token request ends the attempt failed at 30 s; no grant — 0.211 s
+
+The fake replaces only the internal delay source, with real loopback fetch and AbortSignals. Tests prove still pending at 29,999 ms and abort at 30 s (refresh rejects and leaves tokens intact; exchange fails and leaves no record; scheduled refresh stays authorized and rotates via one retry 30 s after the abort). Standing 500 backoff checks independent expected intervals 30/60/120/240/300/300 s; 429, invalid_grant, reset, disposal and overlapping 401s still run. Discovery retains a short real fetch cancellation (700 ms).
+
+#### Exact removed or replaced registrations
+
+Baseline TAP case numbers/titles below. Renames/folds appear with their replacements. 130 original titles changed or removed; 9 replacement titles.
+
+- **3 — AUTH-UC-12 main 4–5 the owner approves: state and iss checked, one exchange (verifier, redirect_uri, client_id, resource; no secret), grant committed**. OAC-ST-01 row 2 checks the one exchange, PKCE verifier, resource, no client auth, and committed grant; adapter mount/key contracts remain in AUTH-UC-12 main 6 and ADP-EP-01 row 3.
+- **5 — AUTH-UC-12 main 7 a tool call and a subscriptions/listen stream go through the proxy with Authorization: Bearer <access token> upstream**. AUTH-EP-14 row 9 now checks bearer substitution on tool and SSE requests; rows 2–5 cover rejected credentials and no forwarding.
+- **7 — AUTH-UC-12 main 9 a later sign-in returns authorized and changes nothing**. AUTH-UC-12 main 6 now checks authorized sign-in returns no URL and makes no new requests.
+- **10 — AUTH-UC-12 A3 C drops the access token early: the call that hits the 401 succeeds after one refresh and one retry**. AUTH-UC-12 A1 checks a successful 401 recovery (two tool requests and one refresh); A4 retains the dropped-token premise under concurrency.
+- **13 — AUTH-UC-12 E1 the entry is disabled: the next refresh gets invalid_grant; needs-authorization, one warning, tokens dropped, child gone, no further refresh**. AUTH-UC-12 E1 adds re-sign-in after invalid_grant; retains record/token distinction, child removal, warning, and no timed loop.
+- **14 — AUTH-UC-12 E2 Cancel: access_denied with iss; END; no child row**. AUTH-ST-07 4 + 7 retains cancellation and replay; OAC-ST-01 row 4 checks denied outcome.
+- **22 — AUTH-EP-12 row 1 absent: needs-configuration (missing); sign-in needs-configuration; no request**. AUTH-UC-13 main 1–2 retains missing config, no child/URL/network; OAC-EP-01 rows 1 and 4 cover absent and empty inputs.
+- **23 — AUTH-EP-12 row 2 empty: as row 1 (missing)**. AUTH-UC-13 main 1–2 retains missing config, no child/URL/network; OAC-EP-01 rows 1 and 4 cover absent and empty inputs.
+- **24 — AUTH-EP-12 row 3 not a URL (fb-adapter): needs-configuration (invalid); no request**. AUTH-EP-12 8b covers invalid config with stored grant and restoration without reapproval; OAC-EP-01 rows 5–7 cover malformed/HTTP/root. No independent boot with both invalid setting and stored grant.
+- **25 — AUTH-EP-12 row 4 http: with a path (http://agent.example/fb-adapter.json): needs-configuration (invalid); no request**. AUTH-EP-12 8b covers invalid config with stored grant and restoration without reapproval; OAC-EP-01 rows 5–7 cover malformed/HTTP/root. No independent boot with both invalid setting and stored grant.
+- **26 — AUTH-EP-12 row 5 https: with the root path (https://agent.example/): needs-configuration (invalid); no request**. AUTH-EP-12 8b covers invalid config with stored grant and restoration without reapproval; OAC-EP-01 rows 5–7 cover malformed/HTTP/root. No independent boot with both invalid setting and stored grant.
+- **27 — AUTH-EP-12 row 6 https: with no path (https://agent.example): needs-configuration (invalid); no request**. AUTH-EP-12 8b covers invalid config with stored grant and restoration without reapproval; OAC-EP-01 rows 5–7 cover malformed/HTTP/root. No independent boot with both invalid setting and stored grant.
+- **28 — AUTH-EP-12 row 7 https with a non-root path: needs-authorization; approval-url whose client_id is exactly the value**. AUTH-UC-12 main 2–3 checks exact CIMD ID, pending state, discovery order, and approval URL without browser action.
+- **29 — AUTH-EP-12 row 8 valid, then removed, with no grant: needs-configuration again (= AUTH-UC-13 E1)**. ADP-LC-EP-01 row 1 covers live unset and restore, same fiber; valid-to-other-valid not independently run.
+- **30 — AUTH-UC-13 A1/E1 an invalid value saved after a valid one, no grant: needs-configuration (invalid)**. AUTH-EP-12 8b covers invalid config with stored grant and restoration without reapproval; OAC-EP-01 rows 5–7 cover malformed/HTTP/root. No independent boot with both invalid setting and stored grant.
+- **33 — AUTH-UC-14 E1 a second call: the same result; still no authorization, registration or token request**. AUTH-UC-14 main checks external OAuth server refusal, with no credentials or child; no repeated sign-in after refusal.
+- **34 — AUTH-DT-11 rule 1 a DSH connector: approval-url; nothing after the metadata reads until the browser acts**. AUTH-UC-12 main 2–3 checks exact CIMD ID, pending state, discovery order, and approval URL without browser action.
+- **39 — AUTH-DT-11 rule 6 scopes_supported absent: refused, needs-configuration (not-a-dsh-connector); no request after the reads**. AUTH-DT-11 rule 5 represents missing required scope; no absent-scope syntax permutation.
+- **42 — AUTH-DT-11 rule 9a unreachable (a closed port): failed (discovery-failed); no sign-in; no request after the reads**. AUTH-DT-11 rule 9b retains failed discovery status; OAC-EP-02 retains malformed PRM. Closed-port variant not independently exercised.
+- **44 — AUTH-DT-11 rule 9c the PRM is not JSON: failed (discovery-failed); no sign-in; no request after the reads**. AUTH-DT-11 rule 9b retains failed discovery status; OAC-EP-02 retains malformed PRM. Closed-port variant not independently exercised.
+- **45 — AUTH-DT-12 rule 1 setting missing: needs-configuration (client-id setting missing); no request**. AUTH-UC-13 main 1–2 retains missing config, no child/URL/network; OAC-EP-01 rows 1 and 4 cover absent and empty inputs.
+- **46 — AUTH-DT-12 rule 2 not a DSH connector: needs-configuration (not-a-dsh-connector); no authorization/registration/token request**. AUTH-UC-14 main checks external OAuth server refusal, with no credentials or child; no repeated sign-in after refusal.
+- **47 — AUTH-DT-12 rule 3 live tokens: authorized; no request; no new attempt**. AUTH-UC-12 main 6 now checks authorized sign-in returns no URL and makes no new requests.
+- **48 — AUTH-DT-12 rule 4 no tokens, nothing pending: approval-url with a new URL; authorizing**. AUTH-UC-12 main 2–3 checks exact CIMD ID, pending state, discovery order, and approval URL without browser action.
+- **50 — AUTH-DT-12 rule 6a the last attempt was cancelled: a new URL (new state); the old one stays dead**. Fresh retry after denial and expiry covered by AUTH-ST-07 row 8; restart and old callback refusal in row 6.
+- **51 — AUTH-DT-12 rule 6b tokens dropped by invalid_grant: a new URL**. AUTH-UC-12 E1 adds re-sign-in after invalid_grant; retains record/token distinction, child removal, warning, and no timed loop.
+- **52 — AUTH-DT-12 rule 7 the result returns before any approval (no browser action at all)**. AUTH-UC-12 main 2–3 checks exact CIMD ID, pending state, discovery order, and approval URL without browser action.
+- **54 — AUTH-ST-06 row 1 (start), setting missing → needs-configuration; no child; no request**. AUTH-UC-13 main 1–2 retains missing config, no child/URL/network; OAC-EP-01 rows 1 and 4 cover absent and empty inputs.
+- **55 — AUTH-ST-06 row 1b (start), setting invalid, a stored grant → needs-configuration; no child; no request (K)**. AUTH-EP-12 8b covers invalid config with stored grant and restoration without reapproval; OAC-EP-01 rows 5–7 cover malformed/HTTP/root. No independent boot with both invalid setting and stored grant.
+- **56 — AUTH-ST-06 row 2 needs-configuration + a valid setting saved → needs-authorization; no request yet**. AUTH-UC-13 main 3 checks saving valid CIMD with no network until sign-in.
+- **57 — AUTH-ST-06 row 3 (start), valid, no grant → needs-authorization; no child; no discovery at start**. AUTH-UC-12 main 1 retains pre-sign-in state and empty child/tool/network.
+- **58 — AUTH-ST-06 row 4 (start), valid, a stored grant → authorized; child mounted; no browser and no token request at start**. AUTH-UC-12 A2 retains restart from durable grant and no discovery/auth/token network.
+- **59 — AUTH-ST-06 row 5 needs-authorization + the check fails at sign-in → needs-configuration; no auth/registration/token request**. AUTH-UC-14 main checks external OAuth server refusal, with no credentials or child; no repeated sign-in after refusal.
+- **60 — AUTH-ST-06 row 6 needs-authorization + sign-in, check passes → authorizing; approval-url**. AUTH-UC-12 main 2–3 checks exact CIMD ID, pending state, discovery order, and approval URL without browser action.
+- **61 — AUTH-ST-06 row 7 authorizing + sign-in → authorizing; the same URL**. AUTH-DT-12 rule 5 keeps byte-identical pending URL and one listener.
+- **62 — AUTH-ST-06 row 8 authorizing + a valid callback → authorized; code exchanged; grant committed; child mounted**. AUTH-ST-07 3 + 7 checks successful callback and replay refusal; AUTH-UC-12 main 6 checks mount; ADP-EP-01 row 3 checks grant.
+- **63 — AUTH-ST-06 row 9 authorizing + a wrong state → END (K: Ended(rejected)); no exchange; no grant**. AUTH-UC-12 E3 state and AUTH-ST-07 3a retain wrong-state rejection and replay refusal.
+- **64 — AUTH-ST-06 row 10 authorizing + access_denied → END; no child**. AUTH-ST-07 4 + 7 retains cancellation and replay; OAC-ST-01 row 4 checks denied outcome.
+- **65 — AUTH-ST-06 row 11 authorizing + TIMEOUT → END; the URL is dead (its callback no longer accepts)**. AUTH-ST-07 5 + 7 now checks pending at timeout−1 ms, exact boundary, closed listener, rejected replay and no code/grant; row 8 covers new state/challenge. Library-specific expired code no longer independently asserted.
+- **68 — AUTH-ST-06 row 13 authorized + LEAD before expiry → authorized; one refresh; no row restart**. AUTH-UC-12 main 8 retains recurring scheduled refresh with no child restart.
+- **69 — AUTH-ST-06 row 14 authorized + 401 after a connector restart, refresh succeeds → authorized; the call succeeds**. AUTH-UC-12 A1 covers actual 401 sequence after C restart.
+- **70 — AUTH-ST-06 row 15 authorized + invalid_grant on refresh → needs-authorization; tokens dropped; one warning; no loop**. AUTH-UC-12 E1 retains invalid_grant cleanup and stopping the loop.
+- **71 — AUTH-ST-06 row 16 authorized + 401 again after the retry → needs-authorization; no third request**. AUTH-UC-12 E4 retains second 401 failure, one refresh/two tool requests, and reauthorization state.
+- **72 — AUTH-ST-06 row 17 authorized + the grant record is removed → needs-authorization; child row disposed of**. ADP-FIX-F7 removal covers removed grant invalidating the child, including racing scheduled refresh.
+- **73 — AUTH-ST-06 row 18 authorized + sign-in → authorized; nothing changes**. AUTH-UC-12 main 6 now checks authorized sign-in returns no URL and makes no new requests.
+- **74 — AUTH-ST-06 row 19 any + adapter disabled → stopped: no refresh, no child row, nothing written but the credentials file**. AUTH-UC-12 E5 covers disable disposal; AUTH-EP-13 covers persistent file allowlist and secrets.
+- **75 — AUTH-ST-07 row 1 (none) + sign-in → Pending(u1); the callback listens on a fresh OS port**. AUTH-UC-12 main 2–3 retains loopback redirect; wrong/valid callback paths establish a listening port, without a standalone port-allocation check.
+- **76 — AUTH-ST-07 row 2 Pending(u1) + sign-in → u1 byte-identical; no second attempt, no second listener**. AUTH-DT-12 rule 5 keeps byte-identical pending URL and one listener.
+- **80 — AUTH-ST-07 row 5 + 7 Pending + TIMEOUT → Ended(expired); a later redirect for u1 is not accepted**. AUTH-ST-07 5 + 7 now checks pending at timeout−1 ms, exact boundary, closed listener, rejected replay and no code/grant; row 8 covers new state/challenge. Library-specific expired code no longer independently asserted.
+- **83 — AUTH-ST-07 row 9 Ended(authorized) + sign-in → authorized; no URL**. AUTH-UC-12 main 6 now checks authorized sign-in returns no URL and makes no new requests.
+- **85 — AUTH-BVA-09 row 4 one 401: one refresh, one retry; the call succeeds**. AUTH-UC-12 A1 checks a successful 401 recovery (two tool requests and one refresh); A4 retains the dropped-token premise under concurrency.
+- **86 — AUTH-BVA-09 row 5 two 401s: the call fails; needs-authorization; two upstream requests and one refresh**. AUTH-UC-12 E4 retains second 401 failure, one refresh/two tool requests, and reauthorization state.
+- **87 — AUTH-BVA-09 row 6 pending at TIMEOUT − 1 ms: a sign-in returns the same URL**. AUTH-ST-07 5 + 7 now checks pending at timeout−1 ms, exact boundary, closed listener, rejected replay and no code/grant; row 8 covers new state/challenge. Library-specific expired code no longer independently asserted.
+- **88 — AUTH-BVA-09 row 7 pending at TIMEOUT: ended (END); a sign-in returns a new URL**. AUTH-ST-07 5 + 7 now checks pending at timeout−1 ms, exact boundary, closed listener, rejected replay and no code/grant; row 8 covers new state/challenge. Library-specific expired code no longer independently asserted.
+- **89 — AUTH-BVA-09 row 8 the frozen TIMEOUT ≤ the connector's 600 s pending lifetime**. Static test comparing fixture constants only; actual callback boundary exercised in AUTH-ST-07 5 + 7.
+- **91 — AUTH-BVA-09 row 10 (K) start with a stored grant before E − LEAD: no request at start**. AUTH-UC-12 A2 retains restart from durable grant and no discovery/auth/token network.
+- **93 — AUTH-EP-14 row 1 the correct local bearer: forwarded with the real access token; the response comes back**. AUTH-EP-14 row 9 now checks bearer substitution on tool and SSE requests; rows 2–5 cover rejected credentials and no forwarding.
+- **98 — AUTH-EP-14 row 6 the caller's own Authorization is never forwarded (no token passthrough)**. AUTH-EP-14 row 9 now checks bearer substitution on tool and SSE requests; rows 2–5 cover rejected credentials and no forwarding.
+- **104 — ADP-EP-01 row 1 servers omitted: status().servers is []**. ADP-LC-BVA-01 and ADP-LC-SC-02 cover empty defaults; ADP-LC-ST-01 row 2 covers empty status through a live update.
+- **108 — ADP-EP-01 row 5 the relayed exports: name and inject**. Static export shape dropped; suite starts stock Cordis plugin and checks served settings and sign-in registry.
+- **109 — ADP-BVA-01 row 1 a serverName of 32 characters: accepted; key server-<64 hex>**. ADP-LC-BVA-01 tests 32/33 boundary; ADP-EP-01 row 3 tests durable key naming; longest key hash length not independently asserted.
+- **110 — ADP-BVA-01 row 2 a serverName of 33 characters: refused at start**. ADP-LC-BVA-01 tests 32/33 boundary; ADP-EP-01 row 3 tests durable key naming; longest key hash length not independently asserted.
+- **111 — ADP-REV-B1 row 1 pending + `GET //` on the callback: 404, no crash; a later valid callback completes the attempt**. OAC-REV-B1 sends malformed raw callback, expects 404 with subsequent approval still working.
+- **113 — ADP-REV-B2 row 2 a stored grant whose v missing does not count: needs-authorization, no child, no timer, no request; record untouched until the next sign-in overwrites it**. ADP-REV-B2 rows 1 and 3 retain wrong upstream/version at restart; OAC-REV-B2 row 5 retains exact URL matching. Missing-version partition no longer independent.
+- **115 — ADP-REV-S1 row 1 expires_in 299 s: no refresh timer; refreshed only on a 401 (one refresh, one retry)**. ADP-REV-S1 rows 2/3 retain exact 300 s / 301 s lifetime boundary with no timer + 401 recovery vs timer at +1 s. 299 s interior variant removed.
+- **122 — ADP-REV-S8 EP ok http 127.0.0.1 servers[].url http 127.0.0.1: the adapter starts**. Normal adapterWorld cases start on IPv4 loopback; alternate localhost/IPv6 and HTTPS startup checks remain.
+- **136 — ADP-FIX-F0 guard LIMIT.refreshRetry* and PROXY.status.badGateway hold the requirement's values; the retry schedule is 30, 60, 120, 240, 300, 300 s**. ADP-FIX-F4 schedule now uses independent expected interval sequence; F2 redirect and F5 outage tests cover proxy outcomes.
+- **137 — ADP-FIX-F1 rule 1 another process writes a same-key grant (another upstream, not yet due) while a request gets 401: no foreign token reaches C; the record stays byte-identical; needs-authorization**. ADP-FIX-F1 rows 2/3 retain foreign endpoint (due) and wrong version; only the non-due foreign endpoint permutation removed.
+- **146 — ADP-FIX-F2 row 308 same-origin upstream answers 308 to a loopback target: the proxy answers 502 with no Location; a default-follow client never reaches the target**. ADP-FIX-F2 307 same-origin and 308 cross-origin cover both origin and permanent redirect; no cross-product.
+- **154 — ADP-FIX-F4 row 429 the scheduled refresh fails (429): the next attempt is 30 s later, none before; credentials kept; authorized**. Same ADP-FIX-F4 429 contract, renamed/simplified.
+- **155 — ADP-FIX-F4 row 503 the scheduled refresh fails (503): the next attempt is 30 s later, none before; credentials kept; authorized**. ADP-FIX-F4 standing 500, 429, and deadline expiry cover retryable outcomes; network failure no longer has a scheduled-retry row.
+- **156 — ADP-FIX-F4 network error the scheduled refresh fails (network error): the next attempt is 30 s later, none before; credentials kept; authorized**. ADP-FIX-F4 standing 500, 429, and deadline expiry cover retryable outcomes; network failure no longer has a scheduled-retry row.
+- **157 — ADP-FIX-F4 timeout the scheduled refresh fails (timeout): the next attempt is 30 s later, none before; credentials kept; authorized**. ADP-FIX-F4 timeout virtualizes abort at 30 s and retry at +30 s with observed rotation, preserving grant pre-retry.
+- **165 — ADP-FIX-F5 row 503 a proxied upstream answer: 503; then the timer rotates the token → the child row is disposed and a fresh one mounted**. ADP-FIX-F5 keeps 501/502 and 504/505 edges, 519/520 and 530/531 edges, broken-body remount, successful-request clearing, failed-recovery remount, and client disconnect; dropped interior status/source combinations.
+- **169 — ADP-FIX-F5 broken body, then a successful request a proxied upstream answer: broken body, then a successful request; then the timer rotates the token → the same child row stays**. ADP-FIX-F5 keeps 501/502 and 504/505 edges, 519/520 and 530/531 edges, broken-body remount, successful-request clearing, failed-recovery remount, and client disconnect; dropped interior status/source combinations.
+- **170 — ADP-FIX-F5 row 400 (not a gateway status) a proxied upstream answer: 400 (not a gateway status); then the timer rotates the token → the same child row stays**. ADP-FIX-F5 keeps 501/502 and 504/505 edges, 519/520 and 530/531 edges, broken-body remount, successful-request clearing, failed-recovery remount, and client disconnect; dropped interior status/source combinations.
+- **171 — ADP-FIX-F5 row 500 (boundary: not in 502–504) a proxied upstream answer: 500 (boundary: not in 502–504); then the timer rotates the token → the same child row stays**. ADP-FIX-F5 keeps 501/502 and 504/505 edges, 519/520 and 530/531 edges, broken-body remount, successful-request clearing, failed-recovery remount, and client disconnect; dropped interior status/source combinations.
+- **173 — ADP-FIX-F5 row 525 (origin error, inside 520–530) a proxied upstream answer: 525 (origin error, inside 520–530); then the timer rotates the token → the child row is disposed and a fresh one mounted**. ADP-FIX-F5 keeps 501/502 and 504/505 edges, 519/520 and 530/531 edges, broken-body remount, successful-request clearing, failed-recovery remount, and client disconnect; dropped interior status/source combinations.
+- **179 — ADP-FIX-F5 row 404 (outside the unreachable set) a proxied upstream answer: 404 (outside the unreachable set); then the timer rotates the token → the same child row stays**. ADP-FIX-F5 keeps 501/502 and 504/505 edges, 519/520 and 530/531 edges, broken-body remount, successful-request clearing, failed-recovery remount, and client disconnect; dropped interior status/source combinations.
+- **182 — ADP-FIX-F5 row 401, refresh network error a proxied 401 whose refresh fails (401, refresh network error): the child gets 502; then the timer rotates the token → the child row is mounted again**. ADP-FIX-F5 keeps 501/502 and 504/505 edges, 519/520 and 530/531 edges, broken-body remount, successful-request clearing, failed-recovery remount, and client disconnect; dropped interior status/source combinations.
+- **190 — ADP-FIX-F8 one name upstream Connection: "x-fbtest-hop-a": the named response headers are not forwarded; the others are**. ADP-FIX-F8 combined mixed-case/whitespace two-name case plus standard token case retains parsing, stripping, and end-to-end preservation.
+- **191 — ADP-FIX-F8 upper case upstream Connection: "X-FBTEST-HOP-A": the named response headers are not forwarded; the others are**. ADP-FIX-F8 combined mixed-case/whitespace two-name case plus standard token case retains parsing, stripping, and end-to-end preservation.
+- **194 — ADP-LC-SC-01 order Config has clientMetadataUrl then servers**. ADP-LC-SC-01 fields folds all schema checks into one.
+- **195 — ADP-LC-SC-01 clientMetadataUrl clientMetadataUrl: a volatile string with no default, description kept**. ADP-LC-SC-01 fields folds all schema checks into one.
+- **196 — ADP-LC-SC-01 servers servers: a volatile array of {serverName (pattern, required), url (required)}, default [], descriptions kept**. ADP-LC-SC-01 fields folds all schema checks into one.
+- **199 — ADP-LC-ST-01 row 1 [m] → [m, n2] live: status() lists both, each needs-authorization; no remount; the sign-in tool stays**. ADP-LC-ST-01 row 2 uses one actual [m] → [m,n2] → [n2] → [n2,o3] → [] transition; sign-in registration and no remount retained.
+- **200 — ADP-LC-ST-01 row 2 [m, n2] → [n2] → [n2, o3] → []: each change is listed at once, without a remount**. ADP-LC-ST-01 row 2 uses one actual [m] → [m,n2] → [n2] → [n2,o3] → [] transition; sign-in registration and no remount retained.
+- **203 — ADP-LC-EP-01 row 2 a changed clientMetadataUrl alone re-runs without a remount; the servers stay listed**. ADP-LC-EP-01 row 1 covers live unset and restore, same fiber; valid-to-other-valid not independently run.
+- **207 — OAC-EP-01 row 2 clientMetadataUrlProblem(null) is missing**. OAC-EP-01 absent/empty missing partitions retained; non-string variants removed.
+- **208 — OAC-EP-01 row 3 clientMetadataUrlProblem(a non-string) is missing**. OAC-EP-01 absent/empty missing partitions retained; non-string variants removed.
+- **213 — OAC-EP-01 row 8 clientMetadataUrlProblem(https: with no path) is invalid**. OAC-EP-01 retains malformed, root, alternate scheme and HTTP rejects; OAC-BVA-01 row 1 accepts the shortest non-root HTTPS path. These normalization, whitespace and positive CIMD sample variants no longer run independently.
+- **214 — OAC-EP-01 row 9 clientMetadataUrlProblem(https: root path with a query) is invalid**. OAC-EP-01 retains malformed, root, alternate scheme and HTTP rejects; OAC-BVA-01 row 1 accepts the shortest non-root HTTPS path. These normalization, whitespace and positive CIMD sample variants no longer run independently.
+- **216 — OAC-EP-01 row 11 clientMetadataUrlProblem(one space (not empty)) is invalid**. OAC-EP-01 retains malformed, root, alternate scheme and HTTP rejects; OAC-BVA-01 row 1 accepts the shortest non-root HTTPS path. These normalization, whitespace and positive CIMD sample variants no longer run independently.
+- **218 — OAC-BVA-01 row 2 clientMetadataUrlProblem(the CIMD URL) is undefined**. OAC-EP-01 retains malformed, root, alternate scheme and HTTP rejects; OAC-BVA-01 row 1 accepts the shortest non-root HTTPS path. These normalization, whitespace and positive CIMD sample variants no longer run independently.
+- **219 — OAC-EP-02 row 1 a DSH connector: PRM then AS metadata, both through fetchFn**. AUTH-UC-12 main 2–3 verifies discovery order through the adapter; OAuth non-DSH ability and failure modes are still exercised through the injected fetch.
+- **224 — OAC-EP-02 row 5 unreachable (a closed port): OAuthAttemptError code failed**. OAC-EP-02 retains representative HTTP, parse, and AS failures; no closed-port row.
+- **225 — OAC-ST-01 row 1 authorize → Pending: notice with the message and an authorization URL; the callback listens**. AUTH-UC-12 main 2–3 covers notice and loopback URL for real adapter; OAC-ST-01 row 2 exercises actual listener and code exchange.
+- **233 — OAC-ST-01 row 6 Pending + the token endpoint answers server_error at the exchange → Ended(failed); no record**. AUTH-ST-06 12a keeps explicit exchange error → failure with no grant.
+- **234 — OAC-ST-01 row 6b (X-05) Pending + the token endpoint answers 307 at the exchange → Ended(failed); the code is posted once, the redirect is not followed; no record**. X-SEC X-05 retains real refusal of token endpoint redirect with no repost/no grant.
+- **235 — OAC-ST-01 row 7 Pending at TIMEOUT − 1 ms → still Pending; the callback still listens**. AUTH-ST-07 5 + 7 now checks pending at timeout−1 ms, exact boundary, closed listener, rejected replay and no code/grant; row 8 covers new state/challenge. Library-specific expired code no longer independently asserted.
+- **236 — OAC-ST-01 row 8 Pending at TIMEOUT → Ended(expired); no record; listener closed**. AUTH-ST-07 5 + 7 now checks pending at timeout−1 ms, exact boundary, closed listener, rejected replay and no code/grant; row 8 covers new state/challenge. Library-specific expired code no longer independently asserted.
+- **238 — OAC-ST-01 row 10 Ended + a redirect for the old state → not accepted (no code exchange)**. AUTH-ST-07 4 + 7 retains cancellation and replay; OAC-ST-01 row 4 checks denied outcome.
+- **239 — OAC-ST-01 row 11 a second attempt after an ended one: a new state, a new challenge, a fresh callback**. Fresh retry after denial and expiry covered by AUTH-ST-07 row 8; restart and old callback refusal in row 6.
+- **242 — OAC-DT-01 rule 3 no failed token, within the lead → refreshed**. OAC-BVA-02 rows 1/2 exercise the no-failed-token path either side of lead.
+- **243 — OAC-DT-01 rule 4 no failed token, not within the lead → declined**. OAC-BVA-02 rows 1/2 exercise the no-failed-token path either side of lead.
+- **247 — OAC-DT-01 SF-1 five concurrent refreshes in one process share one refresh grant and one result**. AUTH-UC-12 A4 covers concurrent forwards with single refresh; OAC-DT-01 SF-2 and OAC-FIX-F3 mixed/timer interleavings remain.
+- **251 — OAC-BVA-02 row 3 E − LEAD + 1 ms: refreshDueInMs is ≤ 0**. OAC-BVA-02 row 2 checks exact due and AUTH-BVA-09 1–3 checks no duplicate one tick after.
+- **252 — OAC-BVA-02 row 4 a grant without tokens: refreshDueInMs is undefined**. Removed shallow helper shape checks; OAC-EP-03 2–4 covers empty tokens; OAC-ST-01 rejection rows exercise .code and absence of a committed grant.
+- **255 — OAC-EP-03 row 5 OAuthAttemptError is a class whose instances carry .code**. Removed shallow helper shape checks; OAC-EP-03 2–4 covers empty tokens; OAC-ST-01 rejection rows exercise .code and absence of a committed grant.
+- **256 — OAC-EP-03 row 6 read() before any commit is undefined**. Removed shallow helper shape checks; OAC-EP-03 2–4 covers empty tokens; OAC-ST-01 rejection rows exercise .code and absence of a committed grant.
+- **260 — OAC-REV-B2 row 2 isGrantFor(the same grant, another configured url) is false**. ADP-REV-B2 rows 1 and 3 retain wrong upstream/version at restart; OAC-REV-B2 row 5 retains exact URL matching. Missing-version partition no longer independent.
+- **261 — OAC-REV-B2 row 3 isGrantFor(v missing) is false**. ADP-REV-B2 rows 1 and 3 retain wrong upstream/version at restart; OAC-REV-B2 row 5 retains exact URL matching. Missing-version partition no longer independent.
+- **262 — OAC-REV-B2 row 4 isGrantFor(v = 2) is false**. ADP-REV-B2 rows 1 and 3 retain wrong upstream/version at restart; OAC-REV-B2 row 5 retains exact URL matching. Missing-version partition no longer independent.
+- **265 — OAC-REV-S1 row 1 expires_in 299 s: refreshDueInMs at issue is undefined (lifetime ≤ LEAD)**. ADP-REV-S1 rows 2/3 retain exact 300 s / 301 s lifetime boundary with no timer + 401 recovery vs timer at +1 s. 299 s interior variant removed.
+- **266 — OAC-REV-S1 row 2 expires_in 300 s: refreshDueInMs at issue is undefined (lifetime ≤ LEAD)**. ADP-REV-S1 rows 2/3 retain exact 300 s / 301 s lifetime boundary with no timer + 401 recovery vs timer at +1 s. 299 s interior variant removed.
+- **267 — OAC-REV-S1 row 3 expires_in 301 s: refreshDueInMs at issue is 1000 ms**. ADP-REV-S1 rows 2/3 retain exact 300 s / 301 s lifetime boundary with no timer + 401 recovery vs timer at +1 s. 299 s interior variant removed.
+- **268 — OAC-REV-S1 row 4 no refresh token: refreshDueInMs is undefined**. OAC-DT-01 rule 6 and X-SEC X-07 retain no refresh capability; ADP-REV-S1 rows 2/3 exercise timer eligibility.
+- **271 — OAC-REV-S1 row 7 a lifetime far beyond the timer bound: refreshDueInMs is the plain difference (the clamp is the timer owner's)**. ADP-REV-S1 row 4 retains actual adapter cap; unclamped OAuth numeric result not independently asserted.
+- **272 — OAC-REV-S2 row 1 OAUTH_CLIENT.requestTimeoutMs is 30000**. OAC-EP-03 row 1 keeps the exported timeout constant.
+- **273 — OAC-REV-S2 row 2 discovery: a PRM that never answers fails (failed) at the 30 s deadline, not before**. OAC-REV-S2 row 2 runs one short real request deadline and expects failed without completing discovery.
+- **274 — OAC-REV-S2 row 3 refresh: a token endpoint that never answers fails at the 30 s deadline; the stored tokens stay**. OAC-REV-S2 rows 3/4 virtualize the default request deadline, keeping unchanged refresh tokens and failed exchange with no grant respectively.
+- **275 — OAC-REV-S2 row 4 code exchange: a token endpoint that never answers ends the attempt failed at the 30 s deadline**. OAC-REV-S2 rows 3/4 virtualize the default request deadline, keeping unchanged refresh tokens and failed exchange with no grant respectively.
+- **276 — OAC-REV-S4 row 1 dropTokens({failedAccessToken}) with the stored token drops the tokens**. Conditional drop exercised through AUTH-UC-12 E4; unconditional drop through OAC-EP-03 2–4.
+- **277 — OAC-REV-S4 row 2 dropTokens({failedAccessToken}) with another token leaves the record and returns the stored grant**. OAC-REV-S4 row 3 checks the meaningful stale caller against a rotated record.
+- **280 — OAC-FIX-F1 rule 2 refresh: another upstream, upstream set, failed = stored (not due) → no-refresh-token; no token request; the record is unchanged**. OAC-FIX-F1 rows 3/5 retain timer-form foreign/version refresh refusal; ADP-FIX-F1 rows 2/3 retain end-to-end refusal on 401.
+- **282 — OAC-FIX-F1 rule 4 refresh: v = 2, upstream set, failed = stored (not due) → no-refresh-token; no token request; the record is unchanged**. OAC-FIX-F1 rows 3/5 retain timer-form foreign/version refresh refusal; ADP-FIX-F1 rows 2/3 retain end-to-end refusal on 401.
+- **286 — OAC-FIX-F1 drop 2 dropTokens with upstream set: another upstream, failed = stored → the record is unchanged**. OAC-FIX-F1 drop 3 retains foreign-grant no-op without a failed token; drop 4 retains version rejection with a failed token. The foreign-grant + failed-token combination is no longer separately exercised.
+- **291 — OAC-FIX-F3 same 1 two overlapping refresh(B) share one token request and one result**. AUTH-UC-12 A4 covers concurrent forwards with single refresh; OAC-DT-01 SF-2 and OAC-FIX-F3 mixed/timer interleavings remain.
+- **293 — OAC-FIX-F3 timer 2 refresh(B) then timer (not due) overlap: the 401 caller gets a fresh token; RB presented once**. OAC-FIX-F3 keeps the timer-first orders, not due and due; ADP-FIX-F3 timer + 401 covers the due-timer overlap through proxy.
+- **295 — OAC-FIX-F3 timer 4 refresh(B) then timer (due) overlap: the 401 caller gets a fresh token; RB presented once**. OAC-FIX-F3 keeps the timer-first orders, not due and due; ADP-FIX-F3 timer + 401 covers the due-timer overlap through proxy.
+
+#### Final surviving titles
+
+- AUTH-UC-12 main 1 before sign-in: needs-authorization, no child row, no mcp__m__ tool, no request
+- AUTH-UC-12 main 2–3 sign-in reads PRM then AS metadata and returns approval-url at once with the standard parameters; authorizing; no registration
+- AUTH-UC-12 main 6 authorized: a stock child row (streamable-http, serverName m) on the loopback proxy; mcp__m__pair and mcp__m__whoami; whoami is dsh-n
+- AUTH-UC-12 main 8 across three lifetimes: one refresh per lifetime at E − LEAD; the child row is never restarted and keeps working
+- AUTH-UC-12 A1 C restarts: the next call gets 401, one refresh, one retry; the call succeeds; no browser step
+- AUTH-UC-12 A2 N restarts: authorized from the stored grant, no request at start, child row mounted again
+- AUTH-UC-12 A4 eight calls on a dead access token: all succeed with exactly one refresh grant; no reuse at C
+- AUTH-UC-12 A5 two N on one credential store both reach E − LEAD: one refresh grant in total; both use the new token
+- AUTH-UC-12 E1 a disabled entry drops its tokens and child after invalid_grant; no further refresh; sign-in can start again
+- AUTH-UC-12 E3 (state) a callback with a wrong state: no code exchange, no grant; the attempt ends (END)
+- AUTH-UC-12 E3 (iss) a callback with a wrong iss: no code exchange, no grant; the attempt ends (END)
+- AUTH-UC-12 E4 the 401 persists after the refresh and retry: the call fails; needs-authorization; no third request
+- AUTH-UC-12 E5 the adapter is disabled: the child row and its tools are gone and no refresh follows
+- AUTH-UC-12 post C saw only standard OAuth requests: no secret, no registration, no non-standard header or grant
+- AUTH-UC-13 main 1–2 no clientMetadataUrl: needs-configuration (missing); sign-in returns it with no URL; no request
+- AUTH-UC-13 main 3 the owner saves a valid setting: needs-authorization; the next sign-in proceeds with the CIMD client id
+- AUTH-EP-12 row 8b a stored grant, then an invalid setting: needs-configuration, no child, no refresh, no request, record untouched; valid again → authorized with no browser
+- AUTH-UC-14 main a stock OAuth MCP server: needs-configuration (not-a-dsh-connector); no URL, no request, no grant, no child
+- AUTH-DT-11 rule 2 PRM resource is another URL: refused, needs-configuration (not-a-dsh-connector); no request after the reads
+- AUTH-DT-11 rule 3 authorization_servers[0] on another origin: refused, needs-configuration (not-a-dsh-connector); no request after the reads
+- AUTH-DT-11 rule 4 authorization_servers[0] on another path: refused, needs-configuration (not-a-dsh-connector); no request after the reads
+- AUTH-DT-11 rule 5 scopes_supported lacks agent: refused, needs-configuration (not-a-dsh-connector); no request after the reads
+- AUTH-DT-11 rule 8 only the second authorization server is the connector's: refused, needs-configuration (not-a-dsh-connector); no request after the reads
+- AUTH-DT-11 rule 7 the configured path is /mcp: refused, needs-configuration; no request after the reads
+- AUTH-DT-11 rule 9b the PRM answers 500: failed (discovery-failed); no sign-in; no request after the reads
+- AUTH-DT-12 rule 5 pending: the same URL, byte-identical; no second attempt or listener
+- AUTH-DT-12 rule 8 an unknown server: {status: unknown-server, server}; nothing changes; no request
+- AUTH-ST-06 row 12a authorizing + server_error at the code exchange → failed (authorization-failed)
+- AUTH-ST-06 row 12b authorizing + server_error on the callback → failed (authorization-failed)
+- AUTH-ST-07 row 3 + 7 Pending + valid callback → Ended(authorized); replaying the redirect is not accepted
+- AUTH-ST-07 row 3a Pending + wrong state → Ended(rejected) (K); no exchange; a correct replay is not accepted
+- AUTH-ST-07 row 4 + 7 Pending + access_denied → Ended(denied); a later redirect for u1 is not accepted
+- AUTH-ST-07 row 5 + 7 pending through TIMEOUT − 1 ms; at TIMEOUT the listener closes and replay is refused
+- AUTH-ST-07 row 6 Pending + N restarts → Ended: the callback refuses; a new sign-in gives u2 ≠ u1
+- AUTH-ST-07 row 8 Ended(denied / expired) + sign-in → u2 with a new state and a new code_challenge
+- AUTH-BVA-09 row 1–3 E − LEAD − 1 ms: no refresh; E − LEAD: exactly one; E − LEAD + 1 ms: no second
+- AUTH-BVA-09 row 9 (K) start with a stored grant already within LEAD: no refresh at +999 ms, one at +1000 ms (minimum delay)
+- AUTH-EP-13 row 1–8 no planted value in config, logs, results, transcript, files, status or upstream URLs; .credentials.yaml 0600 holds the grant only
+- AUTH-EP-14 row 2 no Authorization header: refused at the proxy; nothing forwarded
+- AUTH-EP-14 row 3 a wrong bearer of the same length: refused at the proxy; nothing forwarded
+- AUTH-EP-14 row 4 a wrong bearer of another length: refused at the proxy; nothing forwarded
+- AUTH-EP-14 row 5 a bearer from before an N restart: refused (per start, never on disk)
+- AUTH-EP-14 row 7 the listed hop-by-hop headers (connection, keep-alive, transfer-encoding, upgrade, te, trailer, proxy-authorization): not forwarded; a chunked body arrives whole
+- AUTH-EP-14 row 7b a header the Connection header names (hop-by-hop by RFC 9110 §7.6.1): not forwarded; a chunked body arrives whole
+- AUTH-EP-14 row 8 the proxy listens on 127.0.0.1 only
+- AUTH-EP-14 row 9 a subscriptions/listen stream stays open and streams events
+- AUTH-EP-14 row 10 a body at the 8 MiB cap is forwarded; one byte over is refused and nothing forwarded
+- ADP-EP-01 row 2 a duplicate serverName: the plugin refuses to start (code duplicate-server)
+- ADP-EP-01 row 3 the grant of m: key dsh-connector-adapter/server-6d, kind grant, payload v1 with every field; expiresAt = t0 + 3600 s
+- ADP-EP-01 row 4 the sign-in tool is global, named dsh_connector_sign_in, with server required
+- ADP-REV-B2 row 1 a stored grant whose the url changed (same serverName) does not count: needs-authorization, no child, no timer, no request; record untouched until the next sign-in overwrites it
+- ADP-REV-B2 row 3 a stored grant whose v = 2 does not count: needs-authorization, no child, no timer, no request; record untouched until the next sign-in overwrites it
+- ADP-REV-S1 row 2 expires_in 300 s: no refresh timer; refreshed only on a 401 (one refresh, one retry)
+- ADP-REV-S1 row 3 expires_in 301 s: a refresh timer due 1 s after issue
+- ADP-REV-S1 row 4 expires_in far beyond 24.8 days: the timer is clamped to 2^31 − 1 ms; no refresh, no tight loop
+- ADP-REV-S3 row 1 the attempt ends before its URL is known (cancelled at once): needs-authorization
+- ADP-REV-S4 row 1 another N just refreshed to a new token: a second 401 seen with the old token keeps the new tokens
+- ADP-REV-S8 EP ok https servers[].url https: the adapter starts
+- ADP-REV-S8 EP ok http localhost servers[].url http localhost: the adapter starts
+- ADP-REV-S8 EP ok http [::1] servers[].url http [::1]: the adapter starts
+- ADP-REV-S8 EP refused http on a public host servers[].url http on a public host: apply rejects with code insecure-server-url
+- ADP-REV-S8 EP refused ftp servers[].url ftp: apply rejects with code insecure-server-url
+- ADP-REV-S8 EP refused not a URL servers[].url not a URL: apply rejects with code insecure-server-url
+- X-SEC X-05 token 307 the token endpoint answers 307 at the code exchange → the attempt fails; the code is posted once and nowhere else; no grant
+- X-SEC X-06 rule 1 authorization_endpoint on plain http, not loopback: needs-configuration (not-a-dsh-connector); no authorization, registration or token request
+- X-SEC X-06 rule 2 token_endpoint on plain http, not loopback: needs-configuration (not-a-dsh-connector); no authorization, registration or token request
+- X-SEC X-06 rule 3 token_endpoint on another (https) origin: needs-configuration (not-a-dsh-connector); no authorization, registration or token request
+- X-SEC X-06 rule 4 token_endpoint on a *.localhost name: needs-configuration (not-a-dsh-connector); no authorization, registration or token request
+- X-SEC X-07 no refresh token a grant with no refresh token; the access token is refused → needs-authorization; sign-in no longer answers authorized
+- X-SEC X-13 absent code_challenge_methods_supported absent → the attempt fails before any authorization request; no grant
+- X-SEC X-13 without S256 code_challenge_methods_supported without S256 → the attempt fails before any authorization request; no grant
+- ADP-FIX-F1 rule 2 another process writes a same-key grant (another upstream, due (expiresAt = now + LEAD)) while a request gets 401: no foreign token reaches C; the record stays byte-identical; needs-authorization
+- ADP-FIX-F1 rule 3 another process writes a same-key grant (v = 2, not yet due) while a request gets 401: no foreign token reaches C; the record stays byte-identical; needs-authorization
+- ADP-FIX-F2 row 301 cross-origin upstream answers 301 to a loopback target: the proxy answers 502 with no Location; a default-follow client never reaches the target
+- ADP-FIX-F2 row 302 cross-origin upstream answers 302 to a loopback target: the proxy answers 502 with no Location; a default-follow client never reaches the target
+- ADP-FIX-F2 row 303 cross-origin upstream answers 303 to a loopback target: the proxy answers 502 with no Location; a default-follow client never reaches the target
+- ADP-FIX-F2 row 307 cross-origin upstream answers 307 to a loopback target: the proxy answers 502 with no Location; a default-follow client never reaches the target
+- ADP-FIX-F2 row 308 cross-origin upstream answers 308 to a loopback target: the proxy answers 502 with no Location; a default-follow client never reaches the target
+- ADP-FIX-F2 row 307 same-origin upstream answers 307 to a loopback target: the proxy answers 502 with no Location; a default-follow client never reaches the target
+- ADP-FIX-F2 row 307 to plain http off loopback upstream answers 307 to an http:// non-loopback URL: 502 with no Location (read with redirect manual; nothing is contacted)
+- ADP-FIX-F2 row 300 (below the set) upstream answers 300: relayed as 300
+- ADP-FIX-F2 row 304 (inside 3xx, not followed) upstream answers 304: relayed as 304
+- ADP-FIX-F3 mixed 1 a late 401 for A and a 401 for the stored B arrive together (A then B): the B request is retried with a new C and succeeds; one refresh; authorized
+- ADP-FIX-F3 mixed 2 a late 401 for A and a 401 for the stored B arrive together (B then A): the B request is retried with a new C and succeeds; one refresh; authorized
+- ADP-FIX-F3 timer + 401 the timer fires at E − LEAD while a 401 for the stored token arrives: the call is retried with a fresh token; one refresh token presented once
+- ADP-FIX-F4 schedule a standing server_error (500): retries at +30, +60, +120, +240, +300, +300 s, none 1 ms before each; credentials kept; authorized
+- ADP-FIX-F4 row 429 a rate-limited scheduled refresh is retried after 30 s without changing the grant
+- ADP-FIX-F4 timeout a stalled scheduled refresh expires at 30 s; retry waits another 30 s and can recover
+- ADP-FIX-F4 recovery two failures then success: the new token is stored, the next refresh is at the new E − LEAD, and a later failure retries after 30 s again (backoff reset)
+- ADP-FIX-F4 invalid_grant a transient failure, then invalid_grant on the retry: needs-authorization, tokens dropped, no further refresh
+- ADP-FIX-F4 dispose the adapter is disposed during the backoff: no further refresh request
+- ADP-FIX-F4 overlap 401 fails in flight retries 1 (+30 s) and 2 (+60 s) fail; during retry 2's flight a proxied 401's recovery fails too → no earlier timer attempt; retry 3 comes 120 s after retry 2
+- ADP-FIX-F4 overlap 401 fails in wait retry 1 fails (next at +60 s); 10 s into the wait a proxied 401's recovery fails → retry 2 still exactly 60 s after retry 1 (none 1 ms before); retry 3 exactly 120 s after retry 2
+- ADP-FIX-F4 overlap 401 succeeds retry 1 fails; 10 s into the wait a proxied 401 is recovered with new tokens → the backoff ends: no attempt at the old retry time; the next timer refresh is at the new E − LEAD, none 1 ms before
+- ADP-FIX-F5 row 502 a proxied upstream answer: 502; then the timer rotates the token → the child row is disposed and a fresh one mounted
+- ADP-FIX-F5 row 504 a proxied upstream answer: 504; then the timer rotates the token → the child row is disposed and a fresh one mounted
+- ADP-FIX-F5 broken body a proxied upstream answer: broken body; then the timer rotates the token → the child row is disposed and a fresh one mounted
+- ADP-FIX-F5 row 502, then a successful request a proxied upstream answer: 502, then a successful request; then the timer rotates the token → the same child row stays
+- ADP-FIX-F5 row 520 (origin error, inside 520–530) a proxied upstream answer: 520 (origin error, inside 520–530); then the timer rotates the token → the child row is disposed and a fresh one mounted
+- ADP-FIX-F5 row 530 (origin error, inside 520–530) a proxied upstream answer: 530 (origin error, inside 520–530); then the timer rotates the token → the child row is disposed and a fresh one mounted
+- ADP-FIX-F5 row 519 (outside the unreachable set) a proxied upstream answer: 519 (outside the unreachable set); then the timer rotates the token → the same child row stays
+- ADP-FIX-F5 row 531 (outside the unreachable set) a proxied upstream answer: 531 (outside the unreachable set); then the timer rotates the token → the same child row stays
+- ADP-FIX-F5 row 501 (outside the unreachable set) a proxied upstream answer: 501 (outside the unreachable set); then the timer rotates the token → the same child row stays
+- ADP-FIX-F5 row 505 (outside the unreachable set) a proxied upstream answer: 505 (outside the unreachable set); then the timer rotates the token → the same child row stays
+- ADP-FIX-F5 row 401 (refresh path) a proxied 401 (once) is recovered by a refresh: not an outage; the same child row stays
+- ADP-FIX-F5 row 401, refresh 500 a proxied 401 whose refresh fails (401, refresh 500): the child gets 502; then the timer rotates the token → the child row is mounted again
+- ADP-FIX-F5 row 401, refresh 500, then a successful request a proxied 401 whose refresh fails (401, refresh 500, then a successful request): the child gets 502; then the timer rotates the token → the same child row stays
+- ADP-FIX-F5 client disconnect the client itself disconnects mid-stream (not an upstream failure); then a rotation: the same child row stays
+- ADP-FIX-F6 stall + resume a paused client and a fast 32 MiB upstream: under a quarter is pulled while paused; on resume the whole body arrives in order
+- ADP-FIX-F6 disconnect while blocked the paused client disconnects: the upstream body is cancelled; the proxy keeps serving
+- ADP-FIX-F6 SSE an SSE response: each frame reaches the client before the upstream writes the next or ends
+- ADP-FIX-F7 rotation another process rotates A → B (same expiry, still due) just before N's scheduled refresh, which fails: N's proxy sends B on the next request, with no further file change
+- ADP-FIX-F7 removal another process removes the record just before N's scheduled refresh: needs-authorization; the child row is disposed of
+- ADP-FIX-F8 two names, mixed case and whitespace upstream Connection: "  x-fbtest-hop-a ,X-FBTEST-HOP-B  ": the named response headers are not forwarded; the others are
+- ADP-FIX-F8 with a standard token upstream Connection: "keep-alive, x-fbtest-hop-b": the named response headers are not forwarded; the others are
+- ADP-LC-SC-01 fields the ordered settings schema exposes volatile clientMetadataUrl and servers with the required server fields
+- ADP-LC-BVA-01 row 1 serverName of 32 characters is accepted, 33 and a space are refused; a missing url is refused
+- ADP-LC-SC-02 row 1 DSH's settings service serves the dsh-connector-adapter namespace with both fields
+- ADP-LC-ST-01 row 2 [m] → [m, n2] → [n2] → [n2, o3] → []: live updates keep the row and sign-in tool
+- ADP-LC-ST-01 row 3 a changed url of the same server is what status() reports
+- ADP-LC-EP-01 row 1 clientMetadataUrl unset live: every server needs-configuration; set again: needs-authorization
+- ADP-LC-DT-01 row 1 a schema-invalid live list (serverName of 33 characters) is refused by the Loader: the old list stays, the row stays
+- ADP-LC-DT-01 row 2 a schema-valid list the adapter refuses (a duplicate serverName) fails the row itself, as at start
+- OAC-EP-01 row 1 clientMetadataUrlProblem(absent) is missing
+- OAC-EP-01 row 4 clientMetadataUrlProblem(empty) is missing
+- OAC-EP-01 row 5 clientMetadataUrlProblem(not a URL) is invalid
+- OAC-EP-01 row 6 clientMetadataUrlProblem(http: with a path) is invalid
+- OAC-EP-01 row 7 clientMetadataUrlProblem(https: with the root path) is invalid
+- OAC-EP-01 row 10 clientMetadataUrlProblem(another scheme) is invalid
+- OAC-BVA-01 row 1 clientMetadataUrlProblem(https: with the shortest non-root path) is undefined
+- OAC-EP-02 row 2 a non-DSH OAuth server: discovered as is (the library makes no DSH-connector check)
+- OAC-EP-02 row 3 the PRM answers 404: OAuthAttemptError code failed
+- OAC-EP-02 row 4 the PRM is not JSON: OAuthAttemptError code failed
+- OAC-EP-02 row 6 the AS metadata answers 500: OAuthAttemptError code failed
+- OAC-ST-01 row 2 Pending → Ended(authorized): one code exchange, the v1 grant committed, the listener closed
+- OAC-ST-01 row 3 Pending + callback with a wrong state → Ended(rejected): no code exchange, no record, listener closed
+- OAC-ST-01 row 3b Pending + callback with a wrong iss → Ended(rejected): no code exchange, no record, listener closed
+- OAC-ST-01 row 3c Pending + callback with no iss (the AS advertises it) → Ended(rejected): no code exchange, no record, listener closed
+- OAC-ST-01 row 5 Pending + callback with an OAuth error other than access_denied → Ended(failed): no code exchange, no record, listener closed
+- OAC-ST-01 row 4 Pending + access_denied with the right iss → Ended(denied); no record
+- OAC-ST-01 row 4b Pending + access_denied with a wrong iss → Ended(rejected) (iss checked on errors too)
+- OAC-ST-01 row 9 Pending + session.signal aborts → Ended; begin is cancelled; no record; listener closed
+- OAC-DT-01 rule 1 failed = stored, not within the lead → refreshed (rotated, resource sent, no secret)
+- OAC-DT-01 rule 2 failed ≠ stored, not within the lead → declined; no request; record unchanged
+- OAC-DT-01 rule 5 failed ≠ stored, within the lead → refreshed
+- OAC-DT-01 rule 6 no refresh token in the grant → no-refresh-token; no request
+- OAC-DT-01 rule 7 invalid_grant (entry disabled) → invalid-grant; the record stays without tokens
+- OAC-DT-01 SF-2 two stores on one file (two processes) both report the token failed → one refresh grant in total
+- OAC-BVA-02 row 1 E − LEAD − 1 ms: refreshDueInMs is 1 and refresh() declines
+- OAC-BVA-02 row 2 E − LEAD: refreshDueInMs is 0 and refresh() refreshes
+- OAC-EP-03 row 1 OAUTH_CLIENT is frozen and holds the relayed constants
+- OAC-EP-03 row 2–4 accessTokenOf with and without tokens; dropTokens keeps the record without tokens
+- OAC-LEAK-01 main no planted value outside .credentials.yaml (0600); the connector token never in it
+- OAC-REV-B1 row 1 Pending + `GET //` on the callback → 404; no crash; a later valid callback still completes the attempt
+- OAC-REV-B2 row 1 isGrantFor(the grant for this url) is true
+- OAC-REV-B2 row 5 isGrantFor(upstream differs only by a trailing slash (exact match)) is false
+- OAC-REV-B2 row 6 isGrantFor(no grant) is false
+- OAC-REV-S1 row 5 no expiry: refreshDueInMs is undefined
+- OAC-REV-S1 row 6 the grant tokens carry issuedAt = now at the exchange; a refresh sets it again
+- OAC-REV-S2 row 2 discovery: a short real deadline aborts a stalled PRM request and reports failed
+- OAC-REV-S2 row 3 refresh: a stalled token request fails at 30 s; the stored tokens stay
+- OAC-REV-S2 row 4 code exchange: a stalled token request ends the attempt failed at 30 s; no grant
+- OAC-REV-S4 row 3 after another store refreshed, dropping with the old token keeps the new tokens
+- OAC-FIX-F1 rule 1 refresh: own grant, upstream set, failed = stored → refreshed
+- OAC-FIX-F1 rule 3 refresh: another upstream, upstream set, timer form within the lead (due) → no-refresh-token; no token request; the record is unchanged
+- OAC-FIX-F1 rule 5 refresh: v = 2, upstream set, timer form within the lead (due) → no-refresh-token; no token request; the record is unchanged
+- OAC-FIX-F1 rule 6 refresh: another upstream, upstream omitted, failed = stored (as before: no binding check) → refreshed
+- OAC-FIX-F1 drop 1 dropTokens with upstream set: own grant, failed = stored (control) → the tokens are dropped
+- OAC-FIX-F1 drop 3 dropTokens with upstream set: another upstream, no failed token → the record is unchanged
+- OAC-FIX-F1 drop 4 dropTokens with upstream set: v = 2, failed = stored → the record is unchanged
+- OAC-FIX-F3 mixed 1 refresh(A, late 401) and refresh(B, stored) overlap, A then B: A declines; B refreshes once to C; RB presented once; the grant is kept
+- OAC-FIX-F3 mixed 2 refresh(A, late 401) and refresh(B, stored) overlap, B then A: A declines; B refreshes once to C; RB presented once; the grant is kept
+- OAC-FIX-F3 timer 1 timer (not due) then refresh(B) overlap: the 401 caller gets a fresh token; RB presented once
+- OAC-FIX-F3 timer 3 timer (due) then refresh(B) overlap: the 401 caller gets a fresh token; RB presented once

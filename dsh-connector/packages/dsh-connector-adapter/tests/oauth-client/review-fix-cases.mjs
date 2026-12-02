@@ -76,9 +76,7 @@ export function registerOAuthClientReviewFixCases(sdk) {
   const notDue = async () => {}
   const refreshRows = [
     ['rule 1', 'own grant, upstream set, failed = stored', own, true, notDue, failedStored, OUTCOME.refreshed],
-    ['rule 2', 'another upstream, upstream set, failed = stored (not due)', foreign, true, notDue, failedStored, OUTCOME.noRefreshToken],
     ['rule 3', 'another upstream, upstream set, timer form within the lead (due)', foreign, true, due, timerForm, OUTCOME.noRefreshToken],
-    ['rule 4', 'v = 2, upstream set, failed = stored (not due)', otherVersion, true, notDue, failedStored, OUTCOME.noRefreshToken],
     ['rule 5', 'v = 2, upstream set, timer form within the lead (due)', otherVersion, true, due, timerForm, OUTCOME.noRefreshToken],
     ['rule 6', 'another upstream, upstream omitted, failed = stored (as before: no binding check)', foreign, false, notDue, failedStored, OUTCOME.refreshed],
   ]
@@ -101,7 +99,6 @@ export function registerOAuthClientReviewFixCases(sdk) {
   }
   const dropRows = [
     ['drop 1', 'own grant, failed = stored (control)', own, failedStored, true],
-    ['drop 2', 'another upstream, failed = stored', foreign, failedStored, false],
     ['drop 3', 'another upstream, no failed token', foreign, timerForm, false],
     ['drop 4', 'v = 2, failed = stored', otherVersion, failedStored, false],
   ]
@@ -145,18 +142,9 @@ export function registerOAuthClientReviewFixCases(sdk) {
       if (order[0] === 'A') assert.equal(seen, g.B, 'A ran first and saw B stored')
     })
   }
-  caseTest(sdk, ID('F3'), 'same 1', 'two overlapping refresh(B) share one token request and one result', async (t) => {
-    const g = await rotatedWorld(t, sdk)
-    const results = await together(g.w, [{ failedAccessToken: g.B }, { failedAccessToken: g.B }])
-    for (const r of results) assert.equal(r.outcome, OUTCOME.refreshed)
-    const C = await expectFreshFromOneRefresh(g, results[0])
-    assert.equal(g.w.lib.accessTokenOf(results[1].grant), C)
-  })
   for (const [row, label, inLead, order] of [
     ['timer 1', 'timer (not due) then refresh(B)', false, ['timer', 'B']],
-    ['timer 2', 'refresh(B) then timer (not due)', false, ['B', 'timer']],
     ['timer 3', 'timer (due) then refresh(B)', true, ['timer', 'B']],
-    ['timer 4', 'refresh(B) then timer (due)', true, ['B', 'timer']],
   ]) {
     caseTest(sdk, ID('F3'), row, `${label} overlap: the 401 caller gets a fresh token; RB presented once`, async (t) => {
       const g = await rotatedWorld(t, sdk)

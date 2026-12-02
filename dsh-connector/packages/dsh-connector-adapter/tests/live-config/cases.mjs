@@ -31,14 +31,11 @@ export function registerAdapterLiveConfigCases(sdk) {
   // ============================================================================================
   // R2: the schema
 
-  caseTest(sdk, 'ADP-LC-SC-01', 'order', 'Config has clientMetadataUrl then servers', async () => {
-    assert.deepEqual(Object.keys(fieldsOf((await adapterModule(sdk)).Config)), [...FIELDS.order])
-  })
-  caseTest(sdk, 'ADP-LC-SC-01', 'clientMetadataUrl', 'clientMetadataUrl: a volatile string with no default, description kept', async () => {
-    assertField(fieldsOf((await adapterModule(sdk)).Config).clientMetadataUrl, { ...FIELDS.clientMetadataUrl, volatile: true }, 'clientMetadataUrl')
-  })
-  caseTest(sdk, 'ADP-LC-SC-01', 'servers', 'servers: a volatile array of {serverName (pattern, required), url (required)}, default [], descriptions kept', async () => {
-    const servers = fieldsOf((await adapterModule(sdk)).Config).servers
+  caseTest(sdk, 'ADP-LC-SC-01', 'fields', 'the ordered settings schema exposes volatile clientMetadataUrl and servers with the required server fields', async () => {
+    const fields = fieldsOf((await adapterModule(sdk)).Config)
+    assert.deepEqual(Object.keys(fields), [...FIELDS.order])
+    assertField(fields.clientMetadataUrl, { ...FIELDS.clientMetadataUrl, volatile: true }, 'clientMetadataUrl')
+    const { servers } = fields
     assertField(servers, { ...FIELDS.servers, volatile: true }, 'servers')
     assert.equal(servers.inner?.type, 'object', 'servers holds objects')
     assert.deepEqual(Object.keys(servers.inner.dict), ['serverName', 'url'])
@@ -66,27 +63,15 @@ export function registerAdapterLiveConfigCases(sdk) {
   // ============================================================================================
   // R3: a live change of servers re-runs apply
 
-  caseTest(sdk, 'ADP-LC-ST-01', 1, '[m] → [m, n2] live: status() lists both, each needs-authorization; no remount; the sign-in tool stays', async (t) => {
+  caseTest(sdk, 'ADP-LC-ST-01', 2, '[m] → [m, n2] → [n2] → [n2, o3] → []: live updates keep the row and sign-in tool', async (t) => {
     const w = await adapterRowWorld(t, sdk, configOf([M]))
-    assert.deepEqual(w.names(), [M], 'started with m: ' + show(w.status()))
     const fiber = w.fiber()
-    await w.configure(configOf([M, N2]))
-    assert.deepEqual(w.names(), [M, N2], show(w.status()))
-    for (const s of w.status().servers) {
-      assert.equal(s.state, ADAPTER_ROW.needsAuthorization, s.serverName)
-      assert.equal(s.url, SERVERS.url(s.serverName), s.serverName + ' url')
-    }
-    assertNotRemounted(w, fiber, '[m, n2]')
-    assert.ok(w.signInTool(), 'the sign-in tool is registered after the re-run')
-  })
-  caseTest(sdk, 'ADP-LC-ST-01', 2, '[m, n2] → [n2] → [n2, o3] → []: each change is listed at once, without a remount', async (t) => {
-    const w = await adapterRowWorld(t, sdk, configOf([M, N2]))
-    const fiber = w.fiber()
-    for (const names of [[N2], [N2, O3], []]) {
+    for (const names of [[M, N2], [N2], [N2, O3], []]) {
       await w.configure(configOf(names))
       assert.deepEqual(w.names(), names, show(names) + ': ' + show(w.status()))
     }
     assertNotRemounted(w, fiber, 'the sequence')
+    assert.ok(w.signInTool(), 'the sign-in tool is registered after the updates')
   })
   caseTest(sdk, 'ADP-LC-ST-01', 3, 'a changed url of the same server is what status() reports', async (t) => {
     const w = await adapterRowWorld(t, sdk, configOf([M]))
@@ -104,13 +89,6 @@ export function registerAdapterLiveConfigCases(sdk) {
     await w.configure(configOf([M]))
     assert.equal(w.status().servers[0].state, ADAPTER_ROW.needsAuthorization, show(w.status()))
     assertNotRemounted(w, fiber, 'clientMetadataUrl')
-  })
-  caseTest(sdk, 'ADP-LC-EP-01', 2, 'a changed clientMetadataUrl alone re-runs without a remount; the servers stay listed', async (t) => {
-    const w = await adapterRowWorld(t, sdk, configOf([M]))
-    const fiber = w.fiber()
-    await w.configure(configOf([M], { clientMetadataUrl: SERVERS.otherCimd }))
-    assert.deepEqual(w.names(), [M])
-    assertNotRemounted(w, fiber, 'other CIMD')
   })
 
   // ============================================================================================

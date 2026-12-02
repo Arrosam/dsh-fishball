@@ -16,6 +16,7 @@
  * - `fakeClock()`: `now()` plus Node-shaped `setTimeout` / `clearTimeout` driven by `advance(ms)`.
  * - `browser`: the owner's scripted browser (open the URL, post the form, follow the 303 by hand).
  */
+import assert from 'node:assert/strict'
 import { createHash, randomBytes } from 'node:crypto'
 import http from 'node:http'
 import net from 'node:net'
@@ -415,6 +416,24 @@ export function fakeClock(start = FIXTURE.t0) {
     /** Moves to an absolute time (never backwards). */
     async to(at) { if (at > now) await this.advance(at - now) },
   }
+}
+
+/** Node’s AbortSignal.timeout uses internal timers. Replace only that scheduler, not fetch or its abort handling. */
+export function useRequestClock(t, clock) {
+  t.mock.method(AbortSignal, 'timeout', (delay) => {
+    const controller = new AbortController()
+    clock.timers.setTimeout(() => controller.abort(new DOMException('OAuth request deadline elapsed', 'TimeoutError')), delay)
+    return controller.signal
+  })
+}
+
+/** Wait for the unanswered request before advancing; a missing deadline must fail, not hang. */
+export async function reachRequestDeadline(clock, requested, settled, { timeoutMs, tickMs }) {
+  assert.ok(await eventually(requested), 'the stalled request never reached the connector')
+  await clock.advance(timeoutMs - tickMs)
+  assert.equal(settled(), false, 'the request ended before the deadline')
+  await clock.advance(tickMs)
+  assert.ok(await eventually(settled), 'the request did not end at the deadline')
 }
 
 /** Whether something accepts TCP connections on 127.0.0.1:`port` now. */

@@ -12,10 +12,9 @@ import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
 import fs from 'node:fs'
 import net from 'node:net'
-import { setTimeout as realDelay } from 'node:timers/promises'
 import test from 'node:test'
 import { DSH, FIXTURE, K, K1, LIBRARY, OAUTH, WAIT, WEB } from './constants.mjs'
-import { browser, eventually, fakeClock, otherServer, portAccepts, recordingFetch, staysFalse, startFakeConnector } from './fakes.mjs'
+import { browser, eventually, fakeClock, otherServer, portAccepts, recordingFetch, reachRequestDeadline, startFakeConnector, useRequestClock } from './fakes.mjs'
 import { cleanups, leakHits, sweepableHome, libraryModule, logText, mcpSdk, modeOf, openHost, tempRoot } from './subject.mjs'
 
 /** `[SDK <v>] <id> <row> <title>` (the brief's title rule). */
@@ -25,17 +24,8 @@ export const caseTest = (sdk, id, row, title, fn) => test(caseName(sdk, id, row,
 const s256 = (verifier) => createHash('sha256').update(verifier).digest('base64url')
 const formOf = (request) => new URLSearchParams(request.body)
 
-/** A loopback port nobody listens on (bound, then released). */
-export async function closedPort() {
-  const server = net.createServer()
-  await new Promise((resolve) => server.listen(0, FIXTURE.loopback, resolve))
-  const { port } = server.address()
-  await new Promise((resolve) => server.close(resolve))
-  return port
-}
-
 /** Sends `text` raw to 127.0.0.1:`port` and resolves with whatever comes back (or '' on error). */
-export function rawRequest(port, text) {
+function rawRequest(port, text) {
   return new Promise((resolve) => {
     const chunks = []
     const socket = net.connect({ host: FIXTURE.loopback, port }, () => socket.write(text))
@@ -47,11 +37,6 @@ export function rawRequest(port, text) {
 }
 
 /** S2: the call ended no earlier than the deadline (less slack) and not long after it. */
-function assertDeadline(started) {
-  const took = Date.now() - started
-  assert.ok(took >= K.requestTimeoutMs - WAIT.deadlineSlackMs, `ended after ${took} ms, before the ${K.requestTimeoutMs} ms deadline`)
-  assert.ok(took <= K.requestTimeoutMs + WAIT.deadlineCeilingMs, `ended after ${took} ms, long after the deadline`)
-}
 
 /**
  * One library world: a fake connector, a host over a temp root, the library bound to `sdk`, a fake
@@ -128,18 +113,12 @@ export function registerOAuthClientCases(sdk) {
   // ------------------------------------------------------------------ OAC-EP-01 / OAC-BVA-01
   const urlRows = [
     ['OAC-EP-01', 1, 'absent', undefined, LIBRARY.problem.missing],
-    ['OAC-EP-01', 2, 'null', null, LIBRARY.problem.missing],
-    ['OAC-EP-01', 3, 'a non-string', 42, LIBRARY.problem.missing],
     ['OAC-EP-01', 4, 'empty', '', LIBRARY.problem.missing],
     ['OAC-EP-01', 5, 'not a URL', 'fb-adapter', LIBRARY.problem.invalid],
     ['OAC-EP-01', 6, 'http: with a path', 'http://agent.example/fb-adapter.json', LIBRARY.problem.invalid],
     ['OAC-EP-01', 7, 'https: with the root path', 'https://agent.example/', LIBRARY.problem.invalid],
-    ['OAC-EP-01', 8, 'https: with no path', 'https://agent.example', LIBRARY.problem.invalid],
-    ['OAC-EP-01', 9, 'https: root path with a query', 'https://agent.example/?q=1', LIBRARY.problem.invalid],
     ['OAC-EP-01', 10, 'another scheme', 'ftp://agent.example/x', LIBRARY.problem.invalid],
-    ['OAC-EP-01', 11, 'one space (not empty)', ' ', LIBRARY.problem.invalid],
     ['OAC-BVA-01', 1, 'https: with the shortest non-root path', 'https://agent.example/a', undefined],
-    ['OAC-BVA-01', 2, 'the CIMD URL', FIXTURE.cimd, undefined],
   ]
   for (const [id, row, label, value, expected] of urlRows) {
     caseTest(sdk, id, row, `clientMetadataUrlProblem(${label}) is ${String(expected)}`, async () => {
@@ -149,23 +128,6 @@ export function registerOAuthClientCases(sdk) {
   }
 
   // ------------------------------------------------------------------ OAC-EP-02 discoverServer
-  caseTest(sdk, 'OAC-EP-02', 1, 'a DSH connector: PRM then AS metadata, both through fetchFn', async (t) => {
-    const scope = cleanups(t)
-    const c = await startFakeConnector()
-    scope.defer(() => c.stop())
-    const lib = await libraryModule(sdk)
-    const recorder = recordingFetch()
-    const d = await lib.discoverServer({ sdk: await mcpSdk(sdk), serverUrl: c.url, fetchFn: recorder.fetch })
-    assert.equal(d.resourceMetadata.resource, c.url)
-    assert.equal(String(d.authorizationServerUrl), d.resourceMetadata.authorization_servers[0])
-    assert.equal(String(d.authorizationServerUrl), c.urls.issuer)
-    assert.equal(d.authorizationServerMetadata.issuer, c.urls.issuer)
-    const fetched = recorder.calls.map((x) => new URL(x.url).pathname)
-    assert.ok(fetched.includes(K1.PATHS.protectedResourcePrefix + K1.PATHS.mcp), 'PRM not read through fetchFn: ' + fetched)
-    assert.ok(fetched.includes(K1.PATHS.authorizationServerPrefix + K1.PATHS.issuer), 'AS metadata not read through fetchFn: ' + fetched)
-    assert.equal(c.discoveryRequests().length, recorder.calls.length, 'a discovery request bypassed fetchFn')
-    assert.deepEqual(c.forbiddenRequests(), [])
-  })
   caseTest(sdk, 'OAC-EP-02', 2, 'a non-DSH OAuth server: discovered as is (the library makes no DSH-connector check)', async () => {
     const lib = await libraryModule(sdk)
     const other = otherServer()
@@ -191,35 +153,8 @@ export function registerOAuthClientCases(sdk) {
       assert.equal(error.code, LIBRARY.attemptEnd.failed)
     })
   }
-  caseTest(sdk, 'OAC-EP-02', 5, 'unreachable (a closed port): OAuthAttemptError code failed', async () => {
-    const lib = await libraryModule(sdk)
-    const url = `http://${FIXTURE.loopback}:${await closedPort()}${K1.PATHS.mcp}`
-    const error = await lib.discoverServer({ sdk: await mcpSdk(sdk), serverUrl: url, fetchFn: recordingFetch().fetch }).then(() => undefined, (e) => e)
-    assert.ok(error instanceof lib.OAuthAttemptError, 'not an OAuthAttemptError: ' + error)
-    assert.equal(error.code, LIBRARY.attemptEnd.failed)
-  })
 
   // ------------------------------------------------------------------ OAC-ST-01 one attempt
-  caseTest(sdk, 'OAC-ST-01', 1, 'authorize → Pending: notice with the message and an authorization URL; the callback listens', async (t) => {
-    const w = await libWorld(t, sdk)
-    const a = await w.begin()
-    assert.equal(a.notice.message, FIXTURE.message)
-    assert.equal(a.url.origin + a.url.pathname, w.c.approvalOrigin + K1.PATHS.authorize)
-    assert.equal(a.params.get(OAUTH.responseType), K1.RESPONSE_TYPE.code)
-    assert.equal(a.params.get(OAUTH.clientId), FIXTURE.cimd)
-    assert.equal(a.params.get(OAUTH.codeChallengeMethod), K1.PKCE.method)
-    assert.ok(a.params.get(OAUTH.codeChallenge), 'no code_challenge')
-    assert.ok(a.params.get(OAUTH.state), 'no state')
-    assert.equal(a.params.get(OAUTH.scope), K1.SCOPE.full)
-    assert.equal(a.params.get(OAUTH.resource), w.c.url)
-    assert.equal(a.redirect.protocol + '//' + a.redirect.hostname, 'http://' + LIBRARY.constants.loopbackHost)
-    assert.equal(a.redirect.pathname, LIBRARY.constants.callbackPath)
-    assert.ok(a.port > 0, 'no OS port in the redirect URI')
-    assert.deepEqual([...a.params.keys()].filter((k) => !OAUTH.urlParams.includes(k)), [], 'extra URL parameters')
-    assert.equal(await portAccepts(a.port), true, 'nothing listens on the callback port')
-    assert.equal(a.settled(), false)
-    assert.deepEqual(w.c.forbiddenRequests(), [], 'a request before the owner acted')
-  })
   caseTest(sdk, 'OAC-ST-01', 2, 'Pending → Ended(authorized): one code exchange, the v1 grant committed, the listener closed', async (t) => {
     const w = await libWorld(t, sdk)
     const a = await w.begin()
@@ -282,40 +217,7 @@ export function registerOAuthClientCases(sdk) {
     assert.equal(endCode(await a.done), LIBRARY.attemptEnd.rejected)
     assert.equal(await w.record(), undefined)
   })
-  caseTest(sdk, 'OAC-ST-01', 6, 'Pending + the token endpoint answers server_error at the exchange → Ended(failed); no record', async (t) => {
-    const w = await libWorld(t, sdk)
-    w.c.script.tokenError = { grant: K1.GRANT.authorizationCode, error: K1.OAUTH_ERROR.serverError, status: WEB.serverError }
-    const a = await w.begin()
-    await browser.approve(w.c, a.url.href)
-    assert.equal(endCode(await a.done), LIBRARY.attemptEnd.failed)
-    assert.equal(await w.record(), undefined)
-  })
   // X-SEC X-05 (C-WIRE-2): every OAuth fetch uses redirect 'error', so a 307 ends the exchange with nothing re-posted.
-  caseTest(sdk, 'OAC-ST-01', '6b (X-05)', 'Pending + the token endpoint answers 307 at the exchange → Ended(failed); the code is posted once, the redirect is not followed; no record', async (t) => {
-    const w = await libWorld(t, sdk)
-    w.c.script.tokenRedirect = w.c.origin + FIXTURE.redirectedTokenPath
-    const a = await w.begin()
-    await browser.approve(w.c, a.url.href)
-    assert.equal(endCode(await a.done), LIBRARY.attemptEnd.failed)
-    assert.equal(w.c.codeRequests().length, 1)
-    assert.deepEqual(w.recorder.calls.filter((c) => new URL(c.url).pathname === FIXTURE.redirectedTokenPath), [], 'the redirect was followed')
-    assert.equal(await w.record(), undefined)
-  })
-  caseTest(sdk, 'OAC-ST-01', 7, 'Pending at TIMEOUT − 1 ms → still Pending; the callback still listens', async (t) => {
-    const w = await libWorld(t, sdk)
-    const a = await w.begin()
-    await w.clock.advance(K.timeoutMs - K.tickMs)
-    assert.equal(await staysFalse(() => a.settled()), true, 'the attempt ended before TIMEOUT')
-    assert.equal(await portAccepts(a.port), true)
-  })
-  caseTest(sdk, 'OAC-ST-01', 8, 'Pending at TIMEOUT → Ended(expired); no record; listener closed', async (t) => {
-    const w = await libWorld(t, sdk)
-    const a = await w.begin()
-    await w.clock.advance(K.timeoutMs)
-    assert.equal(endCode(await a.done), LIBRARY.attemptEnd.expired)
-    assert.equal(await w.record(), undefined)
-    assert.ok(await eventually(async () => !(await portAccepts(a.port))), 'the callback listener stayed open')
-  })
   caseTest(sdk, 'OAC-ST-01', 9, 'Pending + session.signal aborts → Ended; begin is cancelled; no record; listener closed', async (t) => {
     const w = await libWorld(t, sdk)
     const abort = new AbortController()
@@ -326,29 +228,6 @@ export function registerOAuthClientCases(sdk) {
     await browser.approve(w.c, a.url.href)
     assert.equal(w.c.codeRequests().length, 0, 'a code was exchanged after the abort')
     assert.equal(await w.record(), undefined)
-  })
-  caseTest(sdk, 'OAC-ST-01', 10, 'Ended + a redirect for the old state → not accepted (no code exchange)', async (t) => {
-    const w = await libWorld(t, sdk)
-    const a = await w.begin()
-    let callback
-    await browser.approve(w.c, a.url.href, { decision: OAUTH.decision.cancel, mutate: (l) => { callback = new URL(l) } })
-    await a.done
-    // A good code for the same state, replayed to the ended attempt's callback.
-    callback.searchParams.delete(OAUTH.error)
-    callback.searchParams.set(OAUTH.code, 'fbtest-late-code')
-    await browser.follow(callback)
-    assert.equal(w.c.codeRequests().length, 0)
-    assert.equal(await w.record(), undefined)
-  })
-  caseTest(sdk, 'OAC-ST-01', 11, 'a second attempt after an ended one: a new state, a new challenge, a fresh callback', async (t) => {
-    const w = await libWorld(t, sdk)
-    const a1 = await w.begin()
-    await browser.approve(w.c, a1.url.href, { decision: OAUTH.decision.cancel })
-    await a1.done
-    const a2 = await w.begin()
-    assert.notEqual(a2.params.get(OAUTH.state), a1.params.get(OAUTH.state))
-    assert.notEqual(a2.params.get(OAUTH.codeChallenge), a1.params.get(OAUTH.codeChallenge))
-    assert.equal(await portAccepts(a2.port), true)
   })
 
   // ------------------------------------------------------------------ OAC-DT-01 refresh
@@ -381,15 +260,6 @@ export function registerOAuthClientCases(sdk) {
     const { w, grant } = await granted(t)
     await expectDeclined(w, await w.manager.refresh({ failedAccessToken: 'fbtest-another-token' }), grant)
   })
-  caseTest(sdk, 'OAC-DT-01', 'rule 3', 'no failed token, within the lead → refreshed', async (t) => {
-    const { w, grant, expiry } = await granted(t)
-    await w.clock.to(expiry - K.leadMs)
-    await expectRefreshed(w, await w.manager.refresh(), grant, 0)
-  })
-  caseTest(sdk, 'OAC-DT-01', 'rule 4', 'no failed token, not within the lead → declined', async (t) => {
-    const { w, grant } = await granted(t)
-    await expectDeclined(w, await w.manager.refresh(), grant)
-  })
   caseTest(sdk, 'OAC-DT-01', 'rule 5', 'failed ≠ stored, within the lead → refreshed', async (t) => {
     const { w, grant, expiry } = await granted(t)
     await w.clock.to(expiry - K.leadMs)
@@ -413,14 +283,6 @@ export function registerOAuthClientCases(sdk) {
     assert.equal(record.payload.tokens, undefined, 'the tokens were kept')
     const { tokens, ...rest } = grant
     assert.deepEqual(record.payload, rest)
-  })
-  caseTest(sdk, 'OAC-DT-01', 'SF-1', 'five concurrent refreshes in one process share one refresh grant and one result', async (t) => {
-    const { w, at } = await granted(t)
-    const results = await Promise.all(Array.from({ length: 5 }, () => w.manager.refresh({ failedAccessToken: at })))
-    assert.equal(w.c.refreshRequests().length, 1)
-    assert.equal(w.c.stats.reuse, 0)
-    for (const r of results) assert.equal(r.outcome, LIBRARY.refreshOutcome.refreshed)
-    assert.equal(new Set(results.map((r) => w.lib.accessTokenOf(r.grant))).size, 1)
   })
   caseTest(sdk, 'OAC-DT-01', 'SF-2', 'two stores on one file (two processes) both report the token failed → one refresh grant in total', async (t) => {
     const { w, at } = await granted(t)
@@ -449,15 +311,6 @@ export function registerOAuthClientCases(sdk) {
     assert.equal(w.manager.refreshDueInMs(grant), 0)
     await expectRefreshed(w, await w.manager.refresh(), grant, 0)
   })
-  caseTest(sdk, 'OAC-BVA-02', 3, 'E − LEAD + 1 ms: refreshDueInMs is ≤ 0', async (t) => {
-    const { w, grant, expiry } = await granted(t)
-    await w.clock.to(expiry - K.leadMs + K.tickMs)
-    assert.ok(w.manager.refreshDueInMs(grant) <= 0)
-  })
-  caseTest(sdk, 'OAC-BVA-02', 4, 'a grant without tokens: refreshDueInMs is undefined', async (t) => {
-    const { w } = await granted(t)
-    assert.equal(w.manager.refreshDueInMs(await w.manager.dropTokens()), undefined)
-  })
 
   // ------------------------------------------------------------------ OAC-EP-03 exports
   caseTest(sdk, 'OAC-EP-03', 1, 'OAUTH_CLIENT is frozen and holds the relayed constants', async () => {
@@ -476,15 +329,6 @@ export function registerOAuthClientCases(sdk) {
     const record = await w.record()
     assert.ok(record, 'dropTokens deleted the record')
     assert.deepEqual(record.payload, dropped)
-  })
-  caseTest(sdk, 'OAC-EP-03', 5, 'OAuthAttemptError is a class whose instances carry .code', async () => {
-    const lib = await libraryModule(sdk)
-    assert.equal(typeof lib.OAuthAttemptError, 'function')
-    assert.ok(lib.OAuthAttemptError.prototype instanceof Error || lib.OAuthAttemptError === Error)
-  })
-  caseTest(sdk, 'OAC-EP-03', 6, 'read() before any commit is undefined', async (t) => {
-    const w = await libWorld(t, sdk)
-    assert.equal(await w.manager.read(), undefined)
   })
 
   // ------------------------------------------------------------------ OAC-LEAK-01
@@ -519,9 +363,6 @@ export function registerOAuthClientCases(sdk) {
   // B2: isGrantFor(grant, serverUrl).
   const grantRows = [
     [1, 'the grant for this url', (g) => g, (c) => c.url, true],
-    [2, 'the same grant, another configured url', (g) => g, (c) => c.origin + FIXTURE.wrong.resourcePath, false],
-    [3, 'v missing', ({ v, ...g }) => g, (c) => c.url, false],
-    [4, 'v = 2', (g) => ({ ...g, v: FIXTURE.otherGrantVersion }), (c) => c.url, false],
     [5, 'upstream differs only by a trailing slash (exact match)', (g) => ({ ...g, upstream: g.upstream + '/' }), (c) => c.url, false],
     [6, 'no grant', () => undefined, (c) => c.url, false],
   ]
@@ -533,23 +374,7 @@ export function registerOAuthClientCases(sdk) {
     })
   }
 
-  // S1: refreshDueInMs against the token lifetime (BVA on expires_in around LEAD), and issuedAt.
-  const lifetimeRows = [
-    [1, FIXTURE.expiresInS.belowLead, undefined],
-    [2, FIXTURE.expiresInS.atLead, undefined],
-    [3, FIXTURE.expiresInS.aboveLead, (FIXTURE.expiresInS.aboveLead * K.msPerSecond) - K.leadMs],
-  ]
-  for (const [row, expiresIn, due] of lifetimeRows) {
-    caseTest(sdk, 'OAC-REV-S1', row, `expires_in ${expiresIn} s: refreshDueInMs at issue is ${due === undefined ? 'undefined (lifetime ≤ LEAD)' : due + ' ms'}`, async (t) => {
-      const { w, grant } = await granted(t, { expiresInS: expiresIn })
-      assert.equal(grant.tokens.expiresAt, FIXTURE.t0 + expiresIn * K.msPerSecond)
-      assert.equal(w.manager.refreshDueInMs(grant), due)
-    })
-  }
-  caseTest(sdk, 'OAC-REV-S1', 4, 'no refresh token: refreshDueInMs is undefined', async (t) => {
-    const { w, grant } = await granted(t, { issueRefresh: false })
-    assert.equal(w.manager.refreshDueInMs(grant), undefined)
-  })
+  // S1: tokens without an expiry and the time of issue.
   caseTest(sdk, 'OAC-REV-S1', 5, 'no expiry: refreshDueInMs is undefined', async (t) => {
     const { w, grant } = await granted(t)
     const { expiresAt, ...tokens } = grant.tokens
@@ -562,61 +387,44 @@ export function registerOAuthClientCases(sdk) {
     const { grant: next } = await w.manager.refresh()
     assert.equal(next.tokens.issuedAt, expiry - K.leadMs)
   })
-  caseTest(sdk, 'OAC-REV-S1', 7, 'a lifetime far beyond the timer bound: refreshDueInMs is the plain difference (the clamp is the timer owner\'s)', async (t) => {
-    const { w, grant } = await granted(t, { expiresInS: FIXTURE.expiresInS.huge })
-    assert.equal(w.manager.refreshDueInMs(grant), FIXTURE.expiresInS.huge * K.msPerSecond - K.leadMs)
-  })
 
-  // S2: every outbound OAuth request has a 30 s deadline (real time: the functions take no timers).
-  caseTest(sdk, 'OAC-REV-S2', 1, 'OAUTH_CLIENT.requestTimeoutMs is 30000', async () => {
-    assert.equal((await libraryModule(sdk)).OAUTH_CLIENT.requestTimeoutMs, K.requestTimeoutMs)
-  })
-  caseTest(sdk, 'OAC-REV-S2', 2, 'discovery: a PRM that never answers fails (failed) at the 30 s deadline, not before', async (t) => {
+  // S2: discovery uses real cancellation; refresh and exchange exercise the default 30 s boundary.
+  caseTest(sdk, 'OAC-REV-S2', 2, 'discovery: a short real deadline aborts a stalled PRM request and reports failed', async (t) => {
     const scope = cleanups(t)
     const c = await startFakeConnector()
     scope.defer(() => c.stop())
     c.script.prmDelayMs = Infinity
     const lib = await libraryModule(sdk)
-    const started = Date.now()
-    const error = await lib.discoverServer({ sdk: await mcpSdk(sdk), serverUrl: c.url, fetchFn: recordingFetch().fetch }).then(() => undefined, (e) => e)
-    assertDeadline(started)
-    assert.equal(error?.code, LIBRARY.attemptEnd.failed)
+    const recorder = recordingFetch()
+    await assert.rejects(lib.discoverServer({
+      sdk: await mcpSdk(sdk), serverUrl: c.url, fetchFn: recorder.fetch, requestTimeoutMs: WAIT.quietMs,
+    }), { code: LIBRARY.attemptEnd.failed })
+    assert.equal(c.discoveryRequests().length, 1, 'PRM was not requested or discovery continued after timeout')
   })
-  caseTest(sdk, 'OAC-REV-S2', 3, 'refresh: a token endpoint that never answers fails at the 30 s deadline; the stored tokens stay', async (t) => {
+  caseTest(sdk, 'OAC-REV-S2', 3, 'refresh: a stalled token request fails at 30 s; the stored tokens stay', async (t) => {
     const { w, grant, at } = await granted(t)
+    useRequestClock(t, w.clock)
     w.c.script.tokenStall = true
-    const started = Date.now()
-    const outcome = await w.manager.refresh({ failedAccessToken: at }).then((r) => r.outcome, (e) => e)
-    assertDeadline(started)
-    assert.notEqual(outcome, LIBRARY.refreshOutcome.refreshed)
+    let settled = false
+    const outcome = w.manager.refresh({ failedAccessToken: at })
+      .then(() => ({ refreshed: true }), (error) => ({ error })).finally(() => { settled = true })
+    await reachRequestDeadline(w.clock, () => w.c.refreshRequests().length === 1, () => settled, { timeoutMs: K.requestTimeoutMs, tickMs: K.tickMs })
+    assert.equal((await outcome).error?.name, 'TimeoutError')
     assert.deepEqual((await w.record()).payload.tokens, grant.tokens)
   })
-  caseTest(sdk, 'OAC-REV-S2', 4, 'code exchange: a token endpoint that never answers ends the attempt failed at the 30 s deadline', async (t) => {
+  caseTest(sdk, 'OAC-REV-S2', 4, 'code exchange: a stalled token request ends the attempt failed at 30 s; no grant', async (t) => {
     const w = await libWorld(t, sdk)
+    useRequestClock(t, w.clock)
     w.c.script.tokenStall = true
     const a = await w.begin()
-    const started = Date.now()
-    browser.approve(w.c, a.url.href).catch(() => {})
-    const end = await Promise.race([a.done, realDelay(K.requestTimeoutMs + WAIT.deadlineCeilingMs).then(() => ({ timedOut: true }))])
-    assert.equal(end.timedOut, undefined, 'the attempt did not end within the deadline')
-    assertDeadline(started)
-    assert.equal(endCode(end), LIBRARY.attemptEnd.failed)
+    const approval = browser.approve(w.c, a.url.href)
+    approval.catch(() => {})
+    await reachRequestDeadline(w.clock, () => w.c.codeRequests().length === 1, a.settled, { timeoutMs: K.requestTimeoutMs, tickMs: K.tickMs })
+    assert.equal(endCode(await a.done), LIBRARY.attemptEnd.failed)
     assert.equal(await w.record(), undefined)
+    await approval
   })
-
   // S4: compare-and-drop.
-  caseTest(sdk, 'OAC-REV-S4', 1, 'dropTokens({failedAccessToken}) with the stored token drops the tokens', async (t) => {
-    const { w, at } = await granted(t)
-    const dropped = await w.manager.dropTokens({ failedAccessToken: at })
-    assert.equal(dropped.tokens, undefined)
-    assert.equal((await w.record()).payload.tokens, undefined)
-  })
-  caseTest(sdk, 'OAC-REV-S4', 2, 'dropTokens({failedAccessToken}) with another token leaves the record and returns the stored grant', async (t) => {
-    const { w, grant } = await granted(t)
-    const kept = await w.manager.dropTokens({ failedAccessToken: 'fbtest-an-older-token' })
-    assert.deepEqual(kept, grant)
-    assert.deepEqual((await w.record()).payload, grant)
-  })
   caseTest(sdk, 'OAC-REV-S4', 3, 'after another store refreshed, dropping with the old token keeps the new tokens', async (t) => {
     const { w, at } = await granted(t)
     const other = await openHost(sdk, w.root)
