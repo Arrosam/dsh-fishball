@@ -9,6 +9,7 @@ const MAIL_GUARD = Object.freeze({
   // The rule write has its own exact owner confirmation at execution; all other
   // actions fail closed, including new tools mounted after a notice was admitted.
   permittedTools: Object.freeze(['mail_triage_get_rules', 'mail_triage_set_rules']),
+  incompatible: 'Cannot resume this Fishball conversation with mail history: the DSH tool guard is unavailable.',
   denial: 'Sensitive tools are disabled in this manager conversation because it contains untrusted mail notices.',
   section: 'fishball:mail-notice-policy',
   order: 'DEPLOYMENT_PERSONA_SUFFIX',
@@ -30,7 +31,13 @@ export function installManagerMailGuard(agentCtx, live) {
   if (hasManagerMailGuard(live)) return
   const registry = agentCtx.get(MANAGER_PTC.tools)
   const { session } = live
-  if (typeof registry?.guard !== 'function' || typeof session?.snapshotEvents !== 'function') return
+  if (typeof session?.snapshotEvents !== 'function') return
+  if (typeof registry?.guard !== 'function') {
+    // Do not expose previously admitted mail through a resumed agent that
+    // cannot enforce the execution boundary (for example after a downgrade).
+    if (session.snapshotEvents().some(isMailNotice)) throw new Error(MAIL_GUARD.incompatible)
+    return
+  }
 
   const prompt = agentCtx.systemPrompt
   prompt.section({ name: MAIL_GUARD.section, order: prompt.getSectionOrder(MAIL_GUARD.order), text: MAIL_GUARD.guidance })

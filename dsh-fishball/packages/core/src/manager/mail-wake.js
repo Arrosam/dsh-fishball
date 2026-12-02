@@ -68,7 +68,10 @@ export function createMailWake({ ctx, flush, persistStop, mayRun, hasMailGuard, 
     if (sameSession && stop.seq >= event.seq) return
     // A new manager log cannot clear a stored Stop using pre-existing history.
     if (current.loading && stop?.locked && !stopped && !sameSession) return
-    stop = { kind: MAIL_WAKE.journalKind, sessionId: current.live.id, createdAt: current.createdAt, seq: event.seq, locked: stopped }
+    recordStop(current, event.seq, stopped)
+  }
+  function recordStop(current, seq, locked) {
+    stop = { kind: MAIL_WAKE.journalKind, sessionId: current.live.id, createdAt: current.createdAt, seq, locked }
   }
   function saveStop() {
     if (stop === durableStop) return Promise.resolve()
@@ -100,13 +103,21 @@ export function createMailWake({ ctx, flush, persistStop, mayRun, hasMailGuard, 
     if (!binding || binding !== policy || closed() || !mayRun() || stop?.locked || stop !== durableStop) return false
     try { return binding.canWake({ dedupeKey, phase }) === true } catch { return false }
   }
-  function revoke(current) {
+  function revoke(current, dismiss = false) {
     const attempt = current?.attempt
     if (!attempt || attempt.revoked || attempt.admitted) return
     attempt.revoked = true
     // Only cancel the turn whose first and sole claimed user input is our own. A pending
     // or mixed claim is filtered at pre-step; canceling that turn could lose owner input.
     if (attempt.turn !== undefined) current.live.cancel(MAIL_WAKE.revoked, { keepInbox: true })
+    else queueMicrotask(() => {
+      // An invalidation may run in a synchronous inbox observer; appends cannot reenter
+      // that publication. The revoked flag already fences any intervening claim.
+      if (state !== current || current.attempt !== attempt) return
+      try {
+        if (removeParked(current.live, attempt.id, dismiss)) void flush().catch(() => warn(MAIL_WAKE.unavailable))
+      } catch { warn(MAIL_WAKE.unavailable) }
+    })
   }
   function refresh() {
     const current = state
@@ -117,6 +128,12 @@ export function createMailWake({ ctx, flush, persistStop, mayRun, hasMailGuard, 
     // Record proof that our removal is housekeeping, not an explicit dismissal.
     appendPluginRecord(live.session, EVENT.restored, { notificationId: id })
     live.inbox.remove(id)
+  }
+  function removeParked(live, id, dismiss = false) {
+    if (![...live.inbox.nextTurn, ...live.inbox.nextStep].some((message) => message.id === id)) return false
+    if (dismiss) live.inbox.remove(id)
+    else unarm(live, id)
+    return true
   }
   function prepare(live) {
     if (state?.live === live) return saveStop()
@@ -158,11 +175,10 @@ export function createMailWake({ ctx, flush, persistStop, mayRun, hasMailGuard, 
         if (closed() || state !== current) return
         const { live } = current
         const id = attempt.id
-        if ([...(live.inbox?.nextTurn ?? []), ...(live.inbox?.nextStep ?? [])].some((message) => message.id === id)) {
-          if (canceledBy(event.data.reason, HOST.causeUser)) live.inbox.remove(id)
-          else unarm(live, id)
-        }
-        void flush().then(() => current.awaitingFlush.delete(id), () => warn(MAIL_WAKE.unavailable))
+        try {
+          removeParked(live, id, canceledBy(event.data.reason, HOST.causeUser))
+          void flush().then(() => current.awaitingFlush.delete(id), () => warn(MAIL_WAKE.unavailable))
+        } catch { warn(MAIL_WAKE.unavailable) }
       })
     }
   }
@@ -222,8 +238,20 @@ export function createMailWake({ ctx, flush, persistStop, mayRun, hasMailGuard, 
     if (current?.live !== live || !hasMailGuard(live) || typeof live.runMaintenance !== 'function' || typeof live.cancel !== 'function' || typeof live.inbox?.remove !== 'function') return false
     const binding = policy
     let task
+    let releaseSignal
     try {
       task = live.runMaintenance(async (signal) => {
+        const onStop = () => {
+          if (signal.reason?.kind !== HOST.causeUser || closed() || state !== current) return
+          // A maintenance Stop emits no turn/end. Fence all history through the last
+          // appended event; only a newer trusted input or explicit owner resume clears it.
+          recordStop(current, live.session.seq - 1, true)
+          void saveStop().catch(() => warn(MAIL_WAKE.unavailable))
+          revoke(current, true)
+        }
+        signal.addEventListener('abort', onStop, { once: true })
+        releaseSignal = () => signal.removeEventListener('abort', onStop)
+        if (signal.aborted) onStop()
         if (signal.aborted || current.attempt || !allows(entry.dedupeKey, PHASE.handoff, binding)) return false
         // A queued human/event turn must not consume the mail. Never hand off behind it.
         if (live.inbox.nextTurn.length || live.inbox.nextStep.length) return false
@@ -233,19 +261,19 @@ export function createMailWake({ ctx, flush, persistStop, mayRun, hasMailGuard, 
           live.followup(entry.message)
           // Synchronous inbox listeners can revoke consent before maintenance releases the wake.
           if (signal.aborted || attempt.revoked || !allows(entry.dedupeKey, PHASE.admission, binding)) {
-            unarm(live, attempt.id)
+            removeParked(live, attempt.id, signal.reason?.kind === HOST.causeUser)
             current.attempt = undefined
             return false
           }
           return true
         } catch (error) {
           current.attempt = undefined
-          if (live.inbox.nextTurn.some((message) => message.id === attempt.id)) unarm(live, attempt.id)
+          removeParked(live, attempt.id)
           throw error
         }
       })
     } catch { return false } // Another turn or another plugin's maintenance owns true idle.
-    return task
+    try { return await task } finally { releaseSignal?.() }
   }
 
   return Object.freeze({ hydrateStop, prepare, register, allows, outcome, handoff, resumeAfterStop, refresh, close() {
