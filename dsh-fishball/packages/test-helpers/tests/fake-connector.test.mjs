@@ -178,24 +178,24 @@ const PAIR_ROWS = Object.freeze([
   { row: 8, why: 'a bound entry wins over a held id (precedence)', given: [[T.entry, T.otherId], [T.other, T.id]], call: [T.entry, T.id], expect: { ok: false, code: K1.REFUSAL.alreadyPaired } },
 ])
 
-for (const r of PAIR_ROWS) {
-  test(`HLP-FC-DT-01 row ${r.row} FakePairs.pair: ${r.why}`, async () => {
+test('HLP-FC-DT-01 FakePairs.pair distinguishes naming outcomes, binding conflicts, and precedence', async () => {
+  for (const r of PAIR_ROWS) {
     const pairs = new FakePairs()
     for (const [entry, id, name] of r.given) await pairs.pair(entry, id, name, T.now)
     const [entry, id, name] = r.call
     const out = await pairs.pair(entry, id, name, T.now)
-    assert.equal(out.ok, r.expect.ok)
+    assert.equal(out.ok, r.expect.ok, r.why)
     if (r.expect.code) assert.equal(out.code, r.expect.code)
     if (r.expect.idMatches !== undefined) assert.equal(out.bound.idMatches, r.expect.idMatches)
     if (r.expect.advice) assert.equal(out.advice, r.expect.advice)
-    if (!r.expect.ok) return
+    if (!r.expect.ok) continue
     assert.equal(out.name, r.expect.name)
     if (r.expect.noNameOutcome) assert.equal(Object.hasOwn(out, 'nameAssigned'), false, 'no name, no nameAssigned')
     else assert.equal(out.nameAssigned, r.expect.nameAssigned)
     assert.equal(out.nameRefused, r.expect.nameRefused)
     assert.equal(pairs.pairOf(entry).id, id)
-  })
-}
+  }
+})
 
 test('HLP-FC-DT-02 FakePairs.setName: held or invalid is refused and changes nothing; valid sets, null clears', async () => {
   const pairs = new FakePairs()

@@ -39,15 +39,7 @@ const facts = scenario(T.label, [
   },
 ], { packages: [{ dir: T.bundle }], extension: T.extension })
 
-test('HLP-WORLD-UC-01 the current DSH boots on a test home with no Fishball package and answers waitReady', async () => {
-  const f = await facts()
-  assert.ifError(f.error)
-  assert.equal(f.ready, true)
-  assert.equal(f.info.firstStart, true)
-  assert.ok(f.info.home.startsWith(f.home))
-})
-
-test('HLP-WORLD-UC-02 one session turn reaches the scripted model; a queued script answers first, then plain text', async () => {
+test('HLP-WORLD-UC-02 isolated first boot, configured model and credentials, scripted then plain turns, clean shutdown', async () => {
   const f = await facts()
   assert.ifError(f.error)
   assert.equal(f.scripted.length, 1, 'one model request for a text answer')
@@ -56,39 +48,27 @@ test('HLP-WORLD-UC-02 one session turn reaches the scripted model; a queued scri
   assert.ok(f.plain[0].last.some((m) => m.role === 'assistant' && m.text === T.text), 'the second request carries the scripted answer')
   assert.ok(f.third[0].last.some((m) => m.role === 'assistant' && m.text === FAKE_LLM.plainText), 'the third carries the plain answer of the second')
   assert.equal(f.idle, true)
-})
-
-test('HLP-WORLD-EP-01 DSH\'s settings show the scripted model as the default; credentials go through DSH\'s service', async () => {
-  const f = await facts()
-  assert.ifError(f.error)
+  assert.equal(f.ready, true)
+  assert.equal(f.info.firstStart, true)
+  assert.ok(f.info.home.startsWith(f.home))
   assert.deepEqual({ provider: f.defaultModel?.value?.provider, model: f.defaultModel?.value?.model }, { provider: FAKE.provider, model: FAKE.model })
   assert.equal(f.cred.configured, true)
   assert.ok(!JSON.stringify(f.cred).includes(T.value))
+  assert.equal(f.shutdown, true)
+  assert.equal(f.exited.code, 0)
 })
 
-test('HLP-WORLD-EP-03 a given package folder is installed as a selected bundle, and its row runs', async () => {
+test('HLP-WORLD-EP-03 selected bundle exposes its row and service; extension ops see the context, model and base helpers', async () => {
   const f = await facts()
   assert.ifError(f.error)
   const bundle = f.bundles.find((b) => b.name === T.bundleName)
   assert.equal(bundle?.enabled, true, JSON.stringify(f.bundles.map((b) => b.name)))
   assert.deepEqual(f.rows, [{ id: T.row, present: true, disabled: false, name: T.bundleName }])
   assert.deepEqual(f.services, { [T.service]: true })
-})
-
-test('HLP-WORLD-EP-04 an extension module adds ops that see DSH\'s context, the scripted model and the base helpers', async () => {
-  const f = await facts()
-  assert.ifError(f.error)
   assert.equal(f.ping.answer, EXTENSION.answer)
   assert.ok(f.ping.requests >= 3)
   assert.equal(f.ping.baseOps, 'function')
   assert.equal(f.ping.cwd, path.join(f.info.home, 'work'))
-})
-
-test('HLP-WORLD-ST-01 shutdown ends the DSH process cleanly', async () => {
-  const f = await facts()
-  assert.ifError(f.error)
-  assert.equal(f.shutdown, true)
-  assert.equal(f.exited.code, 0)
 })
 
 test('HLP-WORLD-EP-02 a home outside the test homes is refused before DSH boots', async (t) => {

@@ -31,37 +31,37 @@
  },
  {
   "row": 6,
-  "spec": "import x from '../../../../dsh-fishball/packages/core/src/main/index.js'",
+  "spec": "import x from '../../../foreign/probe.js'",
   "ok": false,
   "why": "another package's internals"
  },
  {
   "row": 7,
-  "spec": "import x from 'fishball-core/main'",
+  "spec": "import x from 'fishball-ui'",
   "ok": false,
   "why": "a package it does not depend on"
  },
  {
   "row": 8,
-  "spec": "const p = path.join(REPO, 'packages', 'core')",
+  "spec": "const p = path.join(REPO, 'packages', 'shared')",
   "ok": false,
   "why": "a path built into packages/"
  },
  {
   "row": 9,
-  "spec": "const p = 'packages/core/src/main/index.js'",
+  "spec": "const p = 'packages/shared/src/index.js'",
   "ok": false,
   "why": "a literal naming another package's folder"
  },
  {
   "row": 10,
-  "spec": "const p = 'amenities/taskboard/client.js'",
+  "spec": "const p = 'packages/core/client.js'",
   "ok": true,
   "why": "its own folder named"
  },
  {
   "row": 11,
-  "spec": "// import x from '../../../../dsh-fishball/packages/core/src/main/index.js'",
+  "spec": "// import x from '../../../foreign/probe.js'",
   "ok": true,
   "why": "a comment"
  },
@@ -69,8 +69,7 @@
   "row": 12,
   "spec": "import x from '../../ui/client.js'",
   "ok": false,
-  "why": "a nested package's files",
-  "pkg": "fishball-core"
+  "why": "a nested package's files"
  },
  {
   "row": 13,
@@ -86,7 +85,7 @@
  },
  {
   "row": 15,
-  "spec": "export { x } from '../../../../dsh-fishball/packages/core/src/main/index.js'",
+  "spec": "export { x } from '../../../foreign/probe.js'",
   "ok": false,
   "why": "a re-export from another package's internals"
  }

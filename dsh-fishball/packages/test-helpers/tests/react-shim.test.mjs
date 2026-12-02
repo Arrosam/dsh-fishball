@@ -66,8 +66,8 @@ const DEPS_ROWS = Object.freeze([
   { row: 3, deps: (n) => [n % 1], reruns: false, why: 'unchanged value' },
   { row: 4, deps: (n) => [n], reruns: true, why: 'changed value' },
 ])
-for (const r of DEPS_ROWS) {
-  test(`HLP-SHIM-DT-01 row ${r.row} effect deps: ${r.why} → ${r.reruns ? 're-runs' : 'stays'} on re-render`, async () => {
+test('HLP-SHIM-DT-01 unspecified, empty, stable and changing dependencies decide whether an effect reruns', async () => {
+  for (const r of DEPS_ROWS) {
     const shim = createReactShim()
     const { React } = shim
     let runs = 0
@@ -77,9 +77,9 @@ for (const r of DEPS_ROWS) {
     n = 1
     shim.rerender()
     await settle()
-    assert.equal(runs, r.reruns ? 2 : 1)
-  })
-}
+    assert.equal(runs, r.reruns ? 2 : 1, r.why)
+  }
+})
 
 test('HLP-SHIM-EP-01 hooks: reducer, memo, callback, ref, id, context, external store', async () => {
   const shim = createReactShim()

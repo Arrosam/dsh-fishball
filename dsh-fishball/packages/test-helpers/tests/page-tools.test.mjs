@@ -30,16 +30,14 @@ const SELECTOR_ROWS = Object.freeze([
   ['[aria-label]', true], ['[aria-label="New"]', true], ['[aria-label="Old"]', false],
   ['button.primary[aria-label="New"]', true], ['div, .primary', true], ['section button', false],
 ])
-for (const [selector, hit] of SELECTOR_ROWS) {
-  test(`HLP-DOM-EP-01 selector ${JSON.stringify(selector)} → ${hit ? 'matches' : 'no match'}`, () => {
-    const dom = createDom()
-    const button = dom.createElement('button')
-    button.id = 'go'
-    button.className = 'primary wide'
-    button.setAttribute('aria-label', 'New')
-    assert.equal(matchesSelector(button, selector), hit)
-  })
-}
+test('HLP-DOM-EP-01 selectors support tag, id, class, attributes, compound and list forms but not descendants', () => {
+  const dom = createDom()
+  const button = dom.createElement('button')
+  button.id = 'go'
+  button.className = 'primary wide'
+  button.setAttribute('aria-label', 'New')
+  for (const [selector, hit] of SELECTOR_ROWS) assert.equal(matchesSelector(button, selector), hit, selector)
+})
 
 test('HLP-DOM-EP-02 tree, dataset and closest; events run capture down, target, bubble up; stopPropagation ends the path', () => {
   const dom = createDom()
@@ -76,8 +74,8 @@ const OBSERVER_ROWS = Object.freeze([
   { row: 5, options: { attributes: true }, change: 'child', records: 0, why: 'child change without subtree' },
   { row: 6, options: { attributes: true, subtree: true }, change: 'child', records: 1, why: 'child change with subtree' },
 ])
-for (const r of OBSERVER_ROWS) {
-  test(`HLP-DOM-DT-01 row ${r.row} MutationObserver ${r.why} → ${r.records} record(s)`, async () => {
+test('HLP-DOM-DT-01 MutationObserver honors attribute filters and subtree options, batches writes, and stops on disconnect', async () => {
+  for (const r of OBSERVER_ROWS) {
     const dom = createDom()
     const child = dom.createElement('span')
     dom.html.append(child)
@@ -95,8 +93,8 @@ for (const r of OBSERVER_ROWS) {
     target.removeAttribute(FIXTURE.attr)
     await settle(2)
     assert.equal(seen.length, r.records * 2, 'nothing after disconnect')
-  })
-}
+  }
+})
 
 test('HLP-DOM-EP-03 hostRef gives a ref\'d host element an element with its attributes, parented on the render path', () => {
   const dom = createDom()
@@ -227,8 +225,8 @@ const SPEC_ROWS = Object.freeze([
   { row: 3, kind: 'graph entry by <id>/client', spec: 'b/client', expect: (m) => assert.equal(m.value, 'b') },
   { row: 4, kind: 'missing module', spec: 'nowhere', expect: null },
 ])
-for (const r of SPEC_ROWS) {
-  test(`HLP-GRAPH-EP-01 row ${r.row} require(${r.kind}) → ${r.expect ? 'the module' : 'a table miss'}`, () => {
+test('HLP-GRAPH-EP-01 require resolves platform modules and client aliases but not unknown specifiers', () => {
+  for (const r of SPEC_ROWS) {
     const page = createBrowserSandbox({ lang: 'en', baseURI: FIXTURE.base })
     page.run(`
       __ModuleLoader__.load({ id: 'a', factory: (require) => ({ get: (s) => require(s), asset: require.asset('img.svg') }) })
@@ -241,16 +239,16 @@ for (const r of SPEC_ROWS) {
     if (r.expect) r.expect(a.get(r.spec), platform)
     else assert.throws(() => a.get(r.spec), /missed the module table/)
     assert.equal(table.materialize('a'), a, 'a factory runs once')
-  })
-}
+  }
+})
 
 const chunked = Object.freeze({ id: 'fbtest-chunked', file: path.join(FIXTURE.clients, 'chunked', 'client.js'), other: path.join(FIXTURE.clients, 'chunked', 'other.part.js') })
 const CHUNK_ROWS = Object.freeze([
   { row: 1, why: "the client's own folder", chunkFiles: {}, word: 'own part' },
   { row: 2, why: 'a <id>/<file> replacement', chunkFiles: { [chunked.id + '/client.part.js']: chunked.other }, word: 'replacement part' },
 ])
-for (const r of CHUNK_ROWS) {
-  test(`HLP-GRAPH-EP-02 row ${r.row} require.async('./client.part.js') loads the chunk from ${r.why}, once, on first use`, async () => {
+test('HLP-GRAPH-EP-02 require.async loads local or replacement chunks once on first use', async () => {
+  for (const r of CHUNK_ROWS) {
     const page = createBrowserSandbox({ lang: 'en', baseURI: FIXTURE.base })
     const { React } = createReactShim()
     const { table, settleChunks } = loadClients(page, [chunked], { platform: { react: React }, chunkFiles: r.chunkFiles })
@@ -263,8 +261,8 @@ for (const r of CHUNK_ROWS) {
     assert.equal(second, first, 'one module instance')
     if (r.row === 1) assert.equal(page.window.partFactories, 1, 'the factory ran once')
     assert.ok(table.required.includes('react'))
-  })
-}
+  }
+})
 
 test('HLP-GRAPH-EP-03 applyPlugins applies each plugin entry to the Cordis root; a throwing factory is recorded and skipped', async () => {
   const page = createBrowserSandbox({ lang: 'en', baseURI: FIXTURE.base })

@@ -1925,3 +1925,100 @@ Baseline references use top-level TAP case numbers in /tmp/dsh-slim-baseline/dsh
 Baseline 115 passed, 0 failed/skipped (Node TAP 41.853s; baseline launcher 42.16s). After 61 passed, 0 failed/skipped (Node TAP 37.952s; npm shell wall 46.058s under concurrent work, not directly comparable to baseline launcher). No runtime improvement claimed.
 
 Command: `npm test -- dsh-fishball-bundle -- --test-reporter=tap`; Node v24.22.2, isolated HOME/TMP/XDG, FBTEST_DSH_VERSION and DSH_TEST_CURRENT set to 0.2.2-rc.3, versions path symlinked to the lab shared SDK, FBTEST_CHROME and DSH_TEST_CHROME set to a nonexistent path. No release integration or real DSH runtime. TAP: /tmp/dsh-slim-bundle.hFLgj0/after.tap. Shell timing: /tmp/dsh-slim-bundle.hFLgj0/after.wall. Scoped git diff --check passed; no staging or commit.
+
+### fishball-test-helpers
+
+fishball-test-helpers — chore/slim removal map
+
+Before: 11 files, 154 top-level cases; TAP 155 total including the nested tempRoot cleanup subtest (153 passed, 2 browser skips). After: 11 files, 84 top-level cases; TAP 85 total (83 passed, 2 browser skips, 0 failed). Executed/pass count: 54.2% retained (83/153). Node 24.22.2; lab SDK 0.2.2-rc.3. Historical baseline /tmp/dsh-slim-baseline/fishball-test-helpers.tap; isolated log /tmp/dsh-slim-helpers.ETPKzc/fishball-test-helpers.log. Wall clock durations are not compared; concurrent worktree activity may affect them.
+
+Consolidation preserved distinct decision rows while removing separately registered callbacks. DOM selectors share a fixture; scripted page fetch rows share a page; the independence probe uses one scratch package with a synthetic nested boundary, not writes into a consumer workspace. Locale trims the mirror en→zh rerender (zh→en, fallback and missing-key contract retained). WCAG symmetry is sampled once at a text boundary, not reasserted for every pair. Settings failed-save tests retain one revision refusal and one transport rejection; success is asserted in the open/edit/save use case. Existing browser tests remain registered and skipped on this run. Unchanged files: dsh-host, fake-llm, settings, temp-path.
+
+Exact original names no longer registered (including retitled survivors), to surviving case IDs:
+HLP-WORLD-UC-01 the current DSH boots on a test home with no Fishball package and answers waitReady  →  HLP-WORLD-UC-02 (shared boot-to-shutdown contract)
+HLP-WORLD-UC-02 one session turn reaches the scripted model; a queued script answers first, then plain text  →  HLP-WORLD-UC-02
+HLP-WORLD-EP-01 DSH's settings show the scripted model as the default; credentials go through DSH's service  →  HLP-WORLD-UC-02 (shared boot-to-shutdown contract)
+HLP-WORLD-EP-03 a given package folder is installed as a selected bundle, and its row runs  →  HLP-WORLD-EP-03
+HLP-WORLD-EP-04 an extension module adds ops that see DSH's context, the scripted model and the base helpers  →  HLP-WORLD-EP-03 (bundle/extension composition)
+HLP-WORLD-ST-01 shutdown ends the DSH process cleanly  →  HLP-WORLD-UC-02 (shared boot-to-shutdown contract)
+HLP-FC-DT-01 row 1 FakePairs.pair: fresh entry, no name  →  HLP-FC-DT-01
+HLP-FC-DT-01 row 2 FakePairs.pair: fresh entry, valid name  →  HLP-FC-DT-01
+HLP-FC-DT-01 row 3 FakePairs.pair: fresh entry, invalid name: paired without it  →  HLP-FC-DT-01
+HLP-FC-DT-01 row 4 FakePairs.pair: fresh entry, name held by another (case-insensitive)  →  HLP-FC-DT-01
+HLP-FC-DT-01 row 5 FakePairs.pair: entry bound to the same id  →  HLP-FC-DT-01
+HLP-FC-DT-01 row 6 FakePairs.pair: entry bound to another id  →  HLP-FC-DT-01
+HLP-FC-DT-01 row 7 FakePairs.pair: id held by another entry  →  HLP-FC-DT-01
+HLP-FC-DT-01 row 8 FakePairs.pair: a bound entry wins over a held id (precedence)  →  HLP-FC-DT-01
+HLP-PKG-EP-01 the catalogue knows every plugin package, fishball-ui nested in fishball-core, and itself  →  HLP-PKG-EP-01
+HLP-BND-DT-01 row 1 node: module → allowed  →  HLP-BND-DT-01
+HLP-BND-DT-01 row 2 the helpers package → allowed  →  HLP-BND-DT-01
+HLP-BND-DT-01 row 3 a dependency, by name → allowed  →  HLP-BND-DT-01
+HLP-BND-DT-01 row 4 a peer, by name → allowed  →  HLP-BND-DT-01
+HLP-BND-DT-01 row 5 its own code → allowed  →  HLP-BND-DT-01
+HLP-BND-DT-01 row 6 another package's internals → refused  →  HLP-BND-DT-01
+HLP-BND-DT-01 row 7 a package it does not depend on → refused  →  HLP-BND-DT-01
+HLP-BND-DT-01 row 8 a path built into packages/ → refused  →  HLP-BND-DT-01
+HLP-BND-DT-01 row 9 a literal naming another package's folder → refused  →  HLP-BND-DT-01
+HLP-BND-DT-01 row 10 its own folder named → allowed  →  HLP-BND-DT-01
+HLP-BND-DT-01 row 11 a comment → allowed  →  HLP-BND-DT-01
+HLP-BND-DT-01 row 12 a nested package's files → refused  →  HLP-BND-DT-01
+HLP-BND-DT-01 row 13 an import-shaped regex literal → allowed  →  HLP-BND-DT-01
+HLP-BND-DT-01 row 14 an import-shaped string → allowed  →  HLP-BND-DT-01
+HLP-BND-DT-01 row 15 a re-export from another package's internals → refused  →  HLP-BND-DT-01
+HLP-DOM-EP-01 selector "button" → matches  →  HLP-DOM-EP-01
+HLP-DOM-EP-01 selector "div" → no match  →  HLP-DOM-EP-01
+HLP-DOM-EP-01 selector "\#go" → matches  →  HLP-DOM-EP-01
+HLP-DOM-EP-01 selector ".primary" → matches  →  HLP-DOM-EP-01
+HLP-DOM-EP-01 selector ".missing" → no match  →  HLP-DOM-EP-01
+HLP-DOM-EP-01 selector "[aria-label]" → matches  →  HLP-DOM-EP-01
+HLP-DOM-EP-01 selector "[aria-label=\\"New\\"]" → matches  →  HLP-DOM-EP-01
+HLP-DOM-EP-01 selector "[aria-label=\\"Old\\"]" → no match  →  HLP-DOM-EP-01
+HLP-DOM-EP-01 selector "button.primary[aria-label=\\"New\\"]" → matches  →  HLP-DOM-EP-01
+HLP-DOM-EP-01 selector "div, .primary" → matches  →  HLP-DOM-EP-01
+HLP-DOM-EP-01 selector "section button" → no match  →  HLP-DOM-EP-01
+HLP-DOM-DT-01 row 1 MutationObserver attributes, own change → 1 record(s)  →  HLP-DOM-DT-01
+HLP-DOM-DT-01 row 2 MutationObserver filter alone implies attributes → 1 record(s)  →  HLP-DOM-DT-01
+HLP-DOM-DT-01 row 3 MutationObserver filtered out → 0 record(s)  →  HLP-DOM-DT-01
+HLP-DOM-DT-01 row 4 MutationObserver no attributes asked → 0 record(s)  →  HLP-DOM-DT-01
+HLP-DOM-DT-01 row 5 MutationObserver child change without subtree → 0 record(s)  →  HLP-DOM-DT-01
+HLP-DOM-DT-01 row 6 MutationObserver child change with subtree → 1 record(s)  →  HLP-DOM-DT-01
+HLP-GRAPH-EP-01 row 1 require(platform module) → the module  →  HLP-GRAPH-EP-01
+HLP-GRAPH-EP-01 row 2 require(graph entry by id) → the module  →  HLP-GRAPH-EP-01
+HLP-GRAPH-EP-01 row 3 require(graph entry by <id>/client) → the module  →  HLP-GRAPH-EP-01
+HLP-GRAPH-EP-01 row 4 require(missing module) → a table miss  →  HLP-GRAPH-EP-01
+HLP-GRAPH-EP-02 row 1 require.async('./client.part.js') loads the chunk from the client's own folder, once, on first use  →  HLP-GRAPH-EP-02
+HLP-GRAPH-EP-02 row 2 require.async('./client.part.js') loads the chunk from a <id>/<file> replacement, once, on first use  →  HLP-GRAPH-EP-02
+HLP-SHIM-DT-01 row 1 effect deps: no deps: every render → re-runs on re-render  →  HLP-SHIM-DT-01
+HLP-SHIM-DT-01 row 2 effect deps: empty deps: mount only → stays on re-render  →  HLP-SHIM-DT-01
+HLP-SHIM-DT-01 row 3 effect deps: unchanged value → stays on re-render  →  HLP-SHIM-DT-01
+HLP-SHIM-DT-01 row 4 effect deps: changed value → re-runs on re-render  →  HLP-SHIM-DT-01
+HLP-PAGE-DT-01 row 1 [DSH 0.2.2-rc.3] mutate applied → value changed, failed line absent  →  HLP-PAGE-UC-01 (successful save; no failure indicator)
+HLP-PAGE-EP-01 row 1 [DSH 0.2.2-rc.3] locale en: interpolated, en fallback for a missing word, the key for a missing key; setLang re-renders  →  HLP-PAGE-EP-01
+HLP-PAGE-EP-01 row 2 [DSH 0.2.2-rc.3] locale zh: interpolated, en fallback for a missing word, the key for a missing key; setLang re-renders  →  HLP-PAGE-EP-01
+HLP-PAGE-DT-02 row 1 [DSH 0.2.2-rc.3] page fetch: a route, any method  →  HLP-PAGE-DT-02 row 5 within consolidated case (query-bearing variant exercises the same route)
+HLP-PAGE-DT-02 row 2 [DSH 0.2.2-rc.3] page fetch: a method-bound route, its method  →  HLP-PAGE-DT-02
+HLP-PAGE-DT-02 row 3 [DSH 0.2.2-rc.3] page fetch: a method-bound route, another method → fetchOther  →  HLP-PAGE-DT-02
+HLP-PAGE-DT-02 row 4 [DSH 0.2.2-rc.3] page fetch: same path, another origin → fetchOther  →  HLP-PAGE-DT-02
+HLP-PAGE-DT-02 row 5 [DSH 0.2.2-rc.3] page fetch: a query does not change the route  →  HLP-PAGE-DT-02
+HLP-PAGE-DT-02 row 6 [DSH 0.2.2-rc.3] page fetch: a route answering 'reject' → a network failure  →  HLP-PAGE-DT-02
+HLP-PAGE-EP-03 row 1 [DSH 0.2.2-rc.3] the chunk the apply asks for loads from the client's folder before loadPage resolves  →  HLP-PAGE-EP-03
+HLP-PAGE-EP-03 row 2 [DSH 0.2.2-rc.3] the chunk the apply asks for loads a chunkFiles replacement before loadPage resolves  →  HLP-PAGE-EP-03
+HLP-PAGE-DT-03 row 1 [DSH 0.2.2-rc.3] provided services: pluginNavigation on, layout on; extra services join  →  HLP-PAGE-DT-03
+HLP-PAGE-DT-03 row 2 [DSH 0.2.2-rc.3] provided services: pluginNavigation off, layout on; extra services join  →  HLP-PAGE-DT-03
+HLP-PAGE-DT-03 row 3 [DSH 0.2.2-rc.3] provided services: pluginNavigation on, layout off; extra services join  →  HLP-PAGE-DT-03
+HLP-PRIM-BVA-01 row 1 [DSH 0.2.2-rc.3] DSH's settingsTextField parses "" → clear  →  HLP-PRIM-BVA-01
+HLP-PRIM-BVA-01 row 2 [DSH 0.2.2-rc.3] DSH's settingsTextField parses "   " → clear  →  HLP-PRIM-BVA-01
+HLP-PRIM-BVA-01 row 3 [DSH 0.2.2-rc.3] DSH's settingsTextField parses " x" → set  →  HLP-PRIM-BVA-01
+HLP-PRIM-BVA-01 row 4 [DSH 0.2.2-rc.3] DSH's settingsTextField parses "a b" → set  →  HLP-PRIM-BVA-01
+HLP-WCAG-BVA-01 row 1 \#ffffff on \#ffffff: same colour: the minimum 1 → 1.00:1, text fails 4.5, shape fails 3  →  HLP-WCAG-BVA-01
+HLP-WCAG-BVA-01 row 2 \#000000 on \#ffffff: black on white: the maximum 21 → 21.00:1, text meets 4.5, shape meets 3  →  HLP-WCAG-BVA-01
+HLP-WCAG-BVA-01 row 3 \#767676 on \#ffffff: just above 4.5 → 4.54:1, text meets 4.5, shape meets 3  →  HLP-WCAG-BVA-01
+HLP-WCAG-BVA-01 row 4 \#777777 on \#ffffff: just below 4.5 → 4.48:1, text fails 4.5, shape meets 3  →  HLP-WCAG-BVA-01
+HLP-WCAG-BVA-01 row 5 \#949494 on \#ffffff: just above 3 → 3.03:1, text fails 4.5, shape meets 3  →  HLP-WCAG-BVA-01
+HLP-WCAG-BVA-01 row 6 \#959595 on \#ffffff: just below 3 (shown 3.00) → 3.00:1, text fails 4.5, shape fails 3  →  HLP-WCAG-BVA-01
+HLP-WCAG-EP-01 parseColour("rgb(255, 0, 0)")  →  HLP-WCAG-EP-01
+HLP-WCAG-EP-01 parseColour("rgba(0, 0, 255, 0.5)")  →  HLP-WCAG-EP-01
+HLP-WCAG-EP-01 parseColour("rgb(0 255 0 / 25%)")  →  HLP-WCAG-EP-01
+HLP-WCAG-EP-01 parseColour("color(srgb 1 0.5 0 / 0.4)")  →  HLP-WCAG-EP-01
+HLP-WCAG-EP-01 parseColour("\#f00")  →  HLP-WCAG-EP-01
+HLP-WCAG-EP-01 parseColour("\#00ff0080")  →  HLP-WCAG-EP-01

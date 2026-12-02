@@ -51,12 +51,12 @@ test(`HLP-PAGE-UC-01 [DSH ${DSH_VERSION}] the settings page: open with its store
   assert.deepEqual(world.mutations, [{ ns: PROBE.ns, ops: [{ op: DSH_PAGE.op.set, path: [PROBE.field], value: 'new' }], expectedRevision: SCRIPTED.revision }])
   assert.equal(world.valueOf(PROBE.ns)[PROBE.field], 'new')
   assert.equal(fieldInput(page).props.value, 'new')
+  assert.equal(page.byAttr(STAND_IN.saveFailed).length, 0)
   assert.equal(page.saveButton().props.disabled, true, 'saved: nothing staged')
   assert.deepEqual(world.formGets, [PROBE.ns])
 })
 
 const WRITE_ROWS = Object.freeze([
-  { row: 1, answer: true, applied: true, failed: false, why: 'applied' },
   { row: 2, answer: false, applied: false, failed: true, why: 'refused (revision conflict)' },
   { row: 3, answer: SCRIPTED.answer.reject, applied: false, failed: true, why: 'transport failure' },
 ])
@@ -70,7 +70,6 @@ for (const r of WRITE_ROWS) {
     assert.equal(world.mutations.length, 1)
     assert.equal(world.valueOf(PROBE.ns)[PROBE.field], r.applied ? 'changed' : 'stored')
     assert.equal(page.byAttr(STAND_IN.saveFailed).length > 0, r.failed)
-    assert.equal(page.text().includes(PROBE.saveFailed), r.failed)
   })
 }
 
@@ -112,51 +111,46 @@ test(`HLP-PAGE-ST-02 [DSH ${DSH_VERSION}] a served namespace withdrawn while the
   assert.ok(page.text().includes('Read only'), 'not writable: the read-only line')
 })
 
-const LOCALE_ROWS = Object.freeze([
-  { row: 1, lang: 'en', hello: 'Hello Ada', only: 'English only' },
-  { row: 2, lang: 'zh', hello: '你好 Ada', only: 'English only' },
-])
-for (const r of LOCALE_ROWS) {
-  test(`HLP-PAGE-EP-01 row ${r.row} [DSH ${DSH_VERSION}] locale ${r.lang}: interpolated, en fallback for a missing word, the key for a missing key; setLang re-renders`, async (t) => {
-    const { world, page } = await probePage(t, { lang: r.lang })
-    await page.openConfig(PROBE.bundle)
-    assert.equal(textOf(page.byAttr(PROBE.hello)[0]), r.hello)
-    assert.equal(textOf(page.byAttr(PROBE.only)[0]), r.only)
-    assert.equal(textOf(page.byAttr(PROBE.missing)[0]), 'missing.key')
-    const other = r.lang === 'en' ? 'zh' : 'en'
-    world.setLang(other)
-    await settle()
-    assert.equal(textOf(page.byAttr(PROBE.hello)[0]), LOCALE_ROWS.find((x) => x.lang === other).hello)
-    assert.equal(world.html.lang, other)
-    assert.deepEqual(world.services.locale.getLocale().locales.map((l) => l.id), [...DSH_PAGE.locales])
-  })
-}
+const LOCALE = Object.freeze({ lang: 'zh', hello: '你好 Ada', only: 'English only', fallbackLang: 'en', fallbackHello: 'Hello Ada' })
+test(`HLP-PAGE-EP-01 [DSH ${DSH_VERSION}] locale interpolation and fallbacks update when the language changes`, async (t) => {
+  const { world, page } = await probePage(t, { lang: LOCALE.lang })
+  await page.openConfig(PROBE.bundle)
+  assert.equal(textOf(page.byAttr(PROBE.hello)[0]), LOCALE.hello)
+  assert.equal(textOf(page.byAttr(PROBE.only)[0]), LOCALE.only)
+  assert.equal(textOf(page.byAttr(PROBE.missing)[0]), 'missing.key')
+  const other = LOCALE.fallbackLang
+  world.setLang(other)
+  await settle()
+  assert.equal(textOf(page.byAttr(PROBE.hello)[0]), LOCALE.fallbackHello)
+  assert.equal(world.html.lang, other)
+  assert.deepEqual(world.services.locale.getLocale().locales.map((l) => l.id), [...DSH_PAGE.locales])
+})
 
 const FETCH_ROWS = Object.freeze([
-  { row: 1, request: ['api/thing'], status: 200, body: '{"ok":true}', why: 'a route, any method' },
   { row: 2, request: ['api/post-only', { method: 'POST', body: '{"a":1}' }], status: 201, body: 'made', why: 'a method-bound route, its method' },
   { row: 3, request: ['api/post-only'], status: 418, body: 'other', why: 'a method-bound route, another method → fetchOther' },
   { row: 4, request: ['http://elsewhere.test/api/thing'], status: 418, body: 'other', why: 'same path, another origin → fetchOther' },
   { row: 5, request: ['api/thing?x=1'], status: 200, body: '{"ok":true}', why: 'a query does not change the route' },
   { row: 6, request: ['api/down'], reject: true, why: "a route answering 'reject' → a network failure" },
 ])
-for (const r of FETCH_ROWS) {
-  test(`HLP-PAGE-DT-02 row ${r.row} [DSH ${DSH_VERSION}] page fetch: ${r.why}`, async (t) => {
-    const world = createWorld({ base: 'http://scripted.test/sub/page/' })
-    world.route('api/thing', () => ({ status: 200, json: { ok: true } }))
-    world.route('api/post-only', (call) => ({ status: 201, text: call.json().a === 1 ? 'made' : 'bad' }), { method: 'POST' })
-    world.route('api/down', () => SCRIPTED.answer.reject)
-    world.fetchOther = () => ({ status: 418, text: 'other' })
-    await loadPage(t, world)
+test(`HLP-PAGE-DT-02 [DSH ${DSH_VERSION}] fetch matches the pathname, method and origin and propagates rejection`, async (t) => {
+  const world = createWorld({ base: 'http://scripted.test/sub/page/' })
+  world.route('api/thing', () => ({ status: 200, json: { ok: true } }))
+  world.route('api/post-only', (call) => ({ status: 201, text: call.json().a === 1 ? 'made' : 'bad' }), { method: 'POST' })
+  world.route('api/down', () => SCRIPTED.answer.reject)
+  world.fetchOther = () => ({ status: 418, text: 'other' })
+  await loadPage(t, world)
+  for (const r of FETCH_ROWS) {
+    const seen = world.fetches.length
     const run = world.page.sandbox.fetch(...r.request)
-    if (r.reject) { await assert.rejects(run, TypeError); return }
+    if (r.reject) { await assert.rejects(run, TypeError); continue }
     const response = await run
-    assert.equal(response.status, r.status)
+    assert.equal(response.status, r.status, r.why)
     assert.equal(await response.text(), r.body)
-    assert.equal(world.fetches.length, 1)
-    assert.equal(world.fetches[0].url, new URL(r.request[0], world.base).href, 'document-relative to the base')
-  })
-}
+    assert.equal(world.fetches.length, seen + 1)
+    assert.equal(world.fetches.at(-1).url, new URL(r.request[0], world.base).href, 'document-relative to the base')
+  }
+})
 
 test(`HLP-PAGE-EP-02 [DSH ${DSH_VERSION}] no route and no fetchOther → 404; a removed route no longer answers`, async (t) => {
   const world = createWorld()
@@ -171,12 +165,12 @@ const CHUNK_ROWS = Object.freeze([
   { row: 1, chunkFiles: {}, word: 'own part', why: "from the client's folder" },
   { row: 2, chunkFiles: { 'client.part.js': PROBE.replacement }, word: 'replacement part', why: 'a chunkFiles replacement' },
 ])
-for (const r of CHUNK_ROWS) {
-  test(`HLP-PAGE-EP-03 row ${r.row} [DSH ${DSH_VERSION}] the chunk the apply asks for loads ${r.why} before loadPage resolves`, async (t) => {
+test(`HLP-PAGE-EP-03 [DSH ${DSH_VERSION}] loadPage waits for the client chunk from disk or its configured replacement`, async (t) => {
+  for (const r of CHUNK_ROWS) {
     const { world } = await probePage(t, { chunkFiles: r.chunkFiles })
     assert.deepEqual(mainEntries(world, 'part').map((e) => e.options.word), [r.word])
-  })
-}
+  }
+})
 
 test(`HLP-PAGE-EP-04 [DSH ${DSH_VERSION}] a throwing factory is a module error; a throwing apply is a failed fiber; the other clients still apply`, async (t) => {
   const { world } = await probePage(t, { clients: [broken, failing, PROBE.client] })
@@ -211,14 +205,14 @@ const SERVICE_ROWS = Object.freeze([
   { row: 2, options: { navigation: false }, navigation: false, layout: true },
   { row: 3, options: { omit: ['layout'] }, navigation: true, layout: false },
 ])
-for (const r of SERVICE_ROWS) {
-  test(`HLP-PAGE-DT-03 row ${r.row} [DSH ${DSH_VERSION}] provided services: pluginNavigation ${r.navigation ? 'on' : 'off'}, layout ${r.layout ? 'on' : 'off'}; extra services join`, () => {
+test(`HLP-PAGE-DT-03 [DSH ${DSH_VERSION}] page services are on by default, can be disabled or omitted, and accept extras`, async (t) => {
+  for (const r of SERVICE_ROWS) {
     const world = createWorld({ ...r.options, services: { sessions: {} } })
     assert.equal(world.provided.includes(DSH_PAGE.navigation), r.navigation)
     assert.equal(world.provided.includes('layout'), r.layout)
     assert.ok(world.provided.includes('sessions'))
-  })
-}
+  }
+})
 
 test(`HLP-PAGE-EP-06 [DSH ${DSH_VERSION}] remoteSession: Cordis's rule holds — without remote.session in inject ctx.remote.session throws, with it the face; ctx.get answers the face`, async (t) => {
   const face = { modelCatalog: async () => ({ ok: true, value: { groups: [] } }) }
@@ -261,13 +255,13 @@ const PARSE_ROWS = Object.freeze([
   { row: 3, text: ' x', parsed: { kind: 'set', value: 'x' } },
   { row: 4, text: 'a b', parsed: { kind: 'set', value: 'a b' } },
 ])
-for (const r of PARSE_ROWS) {
-  test(`HLP-PRIM-BVA-01 row ${r.row} [DSH ${DSH_VERSION}] DSH's settingsTextField parses ${JSON.stringify(r.text)} → ${r.parsed.kind}`, () => {
+test(`HLP-PRIM-BVA-01 [DSH ${DSH_VERSION}] settingsTextField clears blank input, trims edges, and preserves interior spaces`, () => {
+  for (const r of PARSE_ROWS) {
     const { settingsTextField } = realFormLogic()
     assert.deepEqual(settingsTextField('f').parse(r.text), r.parsed)
     assert.equal(settingsTextField('f').format(undefined), '')
-  })
-}
+  }
+})
 
 test(`HLP-PRIM-EP-01 [DSH ${DSH_VERSION}] DSH's SettingsFormModel over a store: stage, plan, reset to base (unset), a save DSH accepts calls mutate once at the baseline revision and clears the staging`, async () => {
   const { SettingsFormModel, settingsTextField } = realFormLogic()

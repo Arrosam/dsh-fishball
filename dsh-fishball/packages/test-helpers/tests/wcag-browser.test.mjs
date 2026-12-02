@@ -25,15 +25,15 @@ const RATIO_ROWS = Object.freeze([
   // 2.998: reported as 3.00, still below 3 — the minimum is compared unrounded, as WCAG compares it.
   { row: 6, a: C.shapeFail, b: C.white, shown: '3.00', text: false, shape: false, why: 'just below 3 (shown 3.00)' },
 ])
-for (const r of RATIO_ROWS) {
-  test(`HLP-WCAG-BVA-01 row ${r.row} ${r.a} on ${r.b}: ${r.why} → ${r.shown}:1, text ${r.text ? 'meets' : 'fails'} ${WCAG.text}, shape ${r.shape ? 'meets' : 'fails'} ${WCAG.shape}`, () => {
+test('HLP-WCAG-BVA-01 contrast spans 1–21 and compares both AA thresholds before rounding', () => {
+  for (const r of RATIO_ROWS) {
     const ratio = contrast(r.a, r.b)
-    assert.equal(shown(ratio), r.shown)
+    assert.equal(shown(ratio), r.shown, r.why)
     assert.equal(meets(ratio, WCAG.text), r.text)
     assert.equal(meets(ratio, WCAG.shape), r.shape)
-    assert.equal(contrast(r.b, r.a), ratio, 'symmetric')
-  })
-}
+  }
+  assert.equal(contrast(C.white, C.aaFail), contrast(C.aaFail, C.white), 'symmetric')
+})
 
 const SYNTAX_ROWS = Object.freeze([
   ['rgb(255, 0, 0)', { r: 1, g: 0, b: 0, a: 1 }],
@@ -43,9 +43,9 @@ const SYNTAX_ROWS = Object.freeze([
   ['#f00', { r: 1, g: 0, b: 0, a: 1 }],
   ['#00ff0080', { r: 0, g: 1, b: 0, a: 128 / 255 }],
 ])
-for (const [text, colour] of SYNTAX_ROWS) {
-  test(`HLP-WCAG-EP-01 parseColour(${JSON.stringify(text)})`, () => assert.deepEqual(parseColour(text), colour))
-}
+test('HLP-WCAG-EP-01 parses CSS rgb/rgba, srgb and hex including alpha', () => {
+  for (const [text, colour] of SYNTAX_ROWS) assert.deepEqual(parseColour(text), colour, text)
+})
 test('HLP-WCAG-EP-02 any other colour syntax is refused, not guessed', () => {
   for (const text of ['red', 'hsl(0 100% 50%)', 'transparent', '']) assert.throws(() => parseColour(text), /not a colour/)
 })
