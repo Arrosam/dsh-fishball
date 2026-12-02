@@ -168,13 +168,6 @@ export async function apply(ctx, config) {
     settings: { clientId, clientMetadataUrl: () => setting('metadataUrl'), name: () => setting('name') },
     logger: ctx.logger(TARGET_LOG.name),
   })
-  // The parent's epoch follows the instance's setting before this row finishes applying (review
-  // M3): DSH's boot awaits every row before app ready, and the instance probes the child's
-  // credential only after app ready (dsh-instance child.js `attach` needs `childReadiness`), so the
-  // probe never sees a parent record core is about to retire.
-  await targets.settled()
-  const status = createStatus(ctx, { targets: targets.service, brand: () => setting('brandStyle') })
-
   // 5. Contributions. Each is one X2 registration: only the manager's scope receives it.
   const reminders = createReminders(ctx, { resolveAgent: (id, next) => session.resolveAgent(id, next) })
   ctx.effect(() => () => reminders.close())
@@ -193,8 +186,13 @@ export async function apply(ctx, config) {
     watchPendingRequests({ agentCtx, agent: live, targets: { list: () => targets?.service.list(), callTool: ports.callTool }, notify: service.manager.notify, logger })
   }))
 
-  // The native resume hook may compose a manager immediately, so install its contributions first.
+  // Install the native resume hook as soon as its contributions are registered. Waiting for
+  // target convergence first could allow a native resume to run without the mail guard.
   await session.start()
+  // Before app ready, converge the parent's epoch so the hosted attach cannot probe a record
+  // core is about to retire (the instance waits for childReadiness).
+  await targets.settled()
+  const status = createStatus(ctx, { targets: targets.service, brand: () => setting('brandStyle') })
 
   // 6. routes. Without DSH's web listener there is no web callback; Connect then uses the loopback one.
   const webServer = ctx.get(MAIN.webServer)
