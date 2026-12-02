@@ -31,6 +31,7 @@
     "assets/fishball-core-icon.svg",
     "client.js",
     "client.settings.js",
+    "client.fishball-settings.js",
     "contracts/constants.js",
     "src/",
     "cordis.patch.yml",

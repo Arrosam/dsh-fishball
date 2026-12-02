@@ -37,6 +37,26 @@ export const STAMP = Object.freeze({
 })
 
 const ROOT = path.resolve(import.meta.dirname, '..')
+const SETTINGS_CHUNK = 'client.fishball-settings.js'
+// DSH serves only package-local chunks. These shipped copies are checked byte-for-byte, with
+// only ModuleLoader's package/chunk identity replaced. There is no runtime cross-package import.
+const CLIENT_COPIES = Object.freeze([
+  Object.freeze({ from: 'dsh-fishball-instance/packages/dsh-instance/' + SETTINGS_CHUNK,
+    to: 'dsh-fishball/packages/core/' + SETTINGS_CHUNK, fromId: 'dsh-instance', toId: 'fishball-core' }),
+])
+
+function pendingCopies(root) {
+  return CLIENT_COPIES.flatMap(({ from, to, fromId, toId }) => {
+    const source = path.join(ROOT, from)
+    const client = path.join(ROOT, to)
+    if (client !== root && !client.startsWith(root + path.sep)) return []
+    const text = fs.readFileSync(source, 'utf8')
+    const header = "  id: '" + fromId + "',"
+    if (!text.includes(header)) throw new Error('Missing ModuleLoader header: ' + from)
+    const next = '// Generated from ' + from + '; run ' + STAMP.command + '.\n' + text.replace(header, "  id: '" + toId + "',")
+    return fs.existsSync(client) && fs.readFileSync(client, 'utf8') === next ? [] : [{ client, next }]
+  })
+}
 
 /** The client file a manifest serves to DSH (`dsh.client` plus `exports["./client"]`), if any. */
 function clientOf(manifestPath) {
@@ -97,11 +117,13 @@ function pending(dir, skip) {
 }
 
 /** The client files under `dir` whose stamp is stale or missing. */
-export const staleStamps = (dir, skip) => pending(dir, skip).map(({ client }) => client)
+export const staleStamps = (dir, skip = []) => [...pendingCopies(dir), ...pending(dir, skip)]
+  .map(({ client }) => client).filter((client) => !skip.some((folder) => client.startsWith(folder + path.sep)))
 
 /** Refresh every stale stamp under `dir`; returns the files written. */
 export function writeStamps(dir, skip) {
-  return pending(dir, skip).map(({ client, next }) => { fs.writeFileSync(client, next); return client })
+  const copies = pendingCopies(dir).map(({ client, next }) => { fs.writeFileSync(client, next); return client })
+  return [...copies, ...pending(dir, skip).map(({ client, next }) => { fs.writeFileSync(client, next); return client })]
 }
 
 /** Why the runner refuses a package with stale stamps, and the command that fixes it. */

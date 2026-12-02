@@ -23,6 +23,12 @@ window.__ModuleLoader__.load({
       name: 'dsh-instance',
       status: './client.status.js',
       page: './client.models.js',
+      section: './client.fishball-settings.js',
+      sectionOptions: Object.freeze({
+        namespace: 'dsh-instance',
+        bundles: Object.freeze(['dsh-fishball-bundle', 'dsh-instance']),
+        editors: Object.freeze(['dsh-instance', 'dsh-connector', 'dsh-connector-adapter', 'dsh-connector-watchdog']),
+      }),
       fishball: './client.fishball.js',
       onboarding: './client.onboarding.js',
       unavailable: 'dsh-instance: settings page unavailable',
@@ -38,6 +44,9 @@ window.__ModuleLoader__.load({
           ctx.logger?.warn?.(PAGE.onboardingUnavailable, error)
           return undefined
         })
+        require.async(PAGE.section)
+          .then(({ sectionPlugin }) => { if (live) ctx.plugin(sectionPlugin(PAGE.sectionOptions)) })
+          .catch((error) => { ctx.logger?.warn?.(PAGE.unavailable, error) })
         Promise.all([require.async(PAGE.page), require.async(PAGE.status), require.async(PAGE.fishball)])
           .then(([page, { shared, layout }, fishball]) => {
             if (!live) return
@@ -57,4 +66,4 @@ window.__ModuleLoader__.load({
     return { name: PAGE.name, apply }
   },
 })
-/* Side-chunk stamp (DSH revisions client.*.js by client.js alone; scripts/client-stamps.mjs): 4ae2d399ad7369e5 */
+/* Side-chunk stamp (DSH revisions client.*.js by client.js alone; scripts/client-stamps.mjs): d2f87aec30e5cd12 */

@@ -18,6 +18,12 @@ window.__ModuleLoader__.load({
     const CORE = Object.freeze({
       name: 'fishball-core',
       settings: './client.settings.js',
+      section: './client.fishball-settings.js',
+      sectionOptions: Object.freeze({
+        namespace: 'fishball-core',
+        bundles: Object.freeze(['fishball-core']),
+        editors: Object.freeze(['fishball-core', 'fishball-heartbeat', 'fishball-consultant']),
+      }),
       effect: 'fishball-core: settings page',
       unavailable: 'fishball core: settings page unavailable',
     })
@@ -29,6 +35,9 @@ window.__ModuleLoader__.load({
     function apply(ctx) {
       ctx.effect(() => {
         let live = true
+        require.async(CORE.section)
+          .then(({ sectionPlugin }) => { if (live) ctx.plugin(sectionPlugin(CORE.sectionOptions)) })
+          .catch((error) => { ctx.logger?.warn?.(CORE.unavailable, error) })
         require.async(CORE.settings).then(({ settingsPlugin }) => { if (live) ctx.plugin(settingsPlugin) })
           .catch((error) => { ctx.logger?.warn?.(CORE.unavailable, error) })
         return () => { live = false }
@@ -39,4 +48,4 @@ window.__ModuleLoader__.load({
     return { name: CORE.name, apply }
   },
 })
-/* Side-chunk stamp (DSH revisions client.*.js by client.js alone; scripts/client-stamps.mjs): 638ddbf9bc60a701 */
+/* Side-chunk stamp (DSH revisions client.*.js by client.js alone; scripts/client-stamps.mjs): 2dc5065bcdeeeffb */

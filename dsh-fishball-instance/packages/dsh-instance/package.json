@@ -33,6 +33,7 @@
     "client.js",
     "client.status.js",
     "client.models.js",
+    "client.fishball-settings.js",
     "client.fishball.js",
     "client.onboarding.js",
     "child-row.js",
