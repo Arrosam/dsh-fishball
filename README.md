@@ -58,7 +58,7 @@ Fishball is a highly extensible personal agent that **stays on your machine**. Y
 | **Hand over / Take back** | Hand any DSH session to Fishball from the session menu, and take it back whenever you want. |
 | **Approvals and questions** | Permission requests, questions and plan reviews go from the session to Fishball, and on to you only when they need you. |
 | **Watchdog** | `dsh-connector-watchdog` checks a managed session against its goal with its own model, and approves permission requests that fall within the allowed scope. |
-| **Progress updates** | Fishball reports back in one place through `message_user`, instead of you polling every session. |
+| **Progress updates** | Fishball’s final replies and useful worker updates appear directly in chat. The sidebar calls attention to key task changes and new Fishball cards. |
 | **Task board and memo pad** | `fishball-taskboard` keeps Fishball's tasks, subtasks and progress in a sidebar tab you can edit. |
 | **Second opinions** | `fishball-consultant` gives Fishball advice only (no actions) when a decision needs a second look. |
 | **Always warm** | `fishball-heartbeat` keeps Fishball's prompt cache warm with useful turns while it is idle. |

@@ -159,25 +159,18 @@ window.__ModuleLoader__.load({
       failed: Object.freeze({ kind: 'failed', dot: 'error', retry: true }),
       pending: Object.freeze({ kind: 'pending', dot: 'ongoing', retry: true }),
     })
-    /**
-     * Fishball's messages to the user (the user, 2026-11-21): on this page only what Fishball sends
-     * with core's `message_user` tool is in view; its other output is folded (REPLY_FOLD).
-     * - Each send starts from the recorded call, never a half-streamed argument, and becomes a chat Node of its
-     *   own `kind`, drawn by this page's `conversation.chat.node` renderer as Fishball's bubble. The
-     *   Node stands at the Turn's `groupTree` position `turn` (dsh-client-ui-chat group-tree.d.ts,
-     *   both SDKs: "stays in its Turn outside the Turn's process disclosure"), so DSH's own fold never
-     *   hides it, while the call's ordinary tool row stays in the fold with the rest of the process.
-     * - `tool` and `argument` restate core's tool (fishball-core src/manager/message-tools.js,
-     *   message-user.js): this classic module imports nothing of core. A blank message is not drawn,
-     *   the same rule core reports to the model as not shown.
-     * - `labels`: the chat namespace keys DSH's own assistant row passes to MarkdownText for its code
-     *   and footnote chrome (ui-chat `markdownLabels`, private there, the same keys on both SDKs).
-     */
+    /** DSH's turn group keeps Fishball's settled Markdown bubble outside the process disclosure.
+     * Legacy history uses the same renderer, but the retired tool is never a live delivery path. */
     const MESSAGE = Object.freeze({
       tool: 'message_user', argument: 'message',
       kind: 'fishball-message', target: 'chat', groupTree: 'turn',
       visibility: Object.freeze({ visible: 'visible', hidden: 'hidden' }),
-      event: Object.freeze({ direct: 'tool/call', program: 'tool/ptc-dispatch-start', result: 'tool/result' }),
+      event: Object.freeze({ direct: 'tool/call', program: 'tool/ptc-dispatch-start', result: 'tool/result',
+        assistant: 'assistant/message', reply: 'plugin:fishball/direct-reply' }),
+      directKey: seq => `reply:${seq}`, final: 'data-fishball-final-step', cutoverVersion: 1,
+      // DSH ui-conversation's conversationContextKey(kind, id) and assistant-step's turn:step ID.
+      nativeStepKey: (kind, turn, step) => `${kind.length}:${kind}${turn}:${step}`,
+      textBlock: 'text', phase: Object.freeze({ legacy: 'legacy', direct: 'direct', unknown: 'unknown' }),
       role: Object.freeze({ start: 'start', update: 'update' }),
       unknownTool: 'UNKNOWN_TOOL', slot: 'conversation.chat.node', locale: 'chat',
       bubble: 'data-fishball-message', textInteractionSource: 'data-text-interaction-source',
@@ -232,7 +225,10 @@ window.__ModuleLoader__.load({
      */
     const REPLY_FOLD = Object.freeze({
       flowKind: 'data-chat-flow-kind', groupPart: 'data-chat-group-part',
-      assistant: 'assistant-step', response: 'response',
+      assistant: 'assistant-step', response: 'response', reasoning: 'reasoning', tool: 'tool-call', tail: 'turn-tail',
+      nodeKey: 'data-chat-node-key',
+      railMark: 'nav button[data-index][aria-describedby]', railDescription: 'aria-describedby',
+      preview: 'nav:has(button[data-index]) > [role="tooltip"]', click: 'click',
       turnOf: 'data-chat-turn',
       control: 'button[data-turn-process]', controlTurn: 'data-turn-process', open: 'data-open', disabled: 'disabled', expandable: 'aria-expanded',
       hidden: 'hidden', hiddenValue: '', dshHidden: 'data-turn-process-hidden', dshHiddenValue: 'until-found',
@@ -240,9 +236,12 @@ window.__ModuleLoader__.load({
     })
     /** A reply seat, and any chat seat: the rows whose arrival or change can change the fold. */
     const REPLY_SEAT = `[${REPLY_FOLD.flowKind}="${REPLY_FOLD.assistant}"][${REPLY_FOLD.groupPart}="${REPLY_FOLD.response}"]`
-    const FOLD_RELEVANT = `[${REPLY_FOLD.flowKind}],${REPLY_FOLD.control}`
+    const nativeSeat = kind => `[${REPLY_FOLD.flowKind}="${kind}"]`
+    const PROCESS_SEAT = [REPLY_FOLD.assistant, REPLY_FOLD.tool].map(nativeSeat).join(',')
+    const HISTORY_PREVIEW = REPLY_FOLD.preview
+    const FOLD_RELEVANT = `[${REPLY_FOLD.flowKind}],${REPLY_FOLD.control},${REPLY_FOLD.railMark},${HISTORY_PREVIEW}`
     /** The attributes whose change can change the fold: the control's state, a seat's turn and part, and `hidden`. */
-    const FOLD_WATCHED = Object.freeze([REPLY_FOLD.open, REPLY_FOLD.disabled, REPLY_FOLD.expandable, REPLY_FOLD.turnOf, REPLY_FOLD.groupPart, REPLY_FOLD.hidden])
+    const FOLD_WATCHED = Object.freeze([REPLY_FOLD.open, REPLY_FOLD.disabled, REPLY_FOLD.expandable, REPLY_FOLD.turnOf, REPLY_FOLD.groupPart, REPLY_FOLD.hidden, REPLY_FOLD.railDescription, PAGE.ready, MESSAGE.final])
     /**
      * The reply's avatar follows the sidebar logo's theme (core's `brandStyle`, LOGO-BUTTON; the user,
      * 2026-11-21): the Fishball theme draws Fishball's fish, V1's FISH_MARK (tag v0.1.0
@@ -387,6 +386,9 @@ window.__ModuleLoader__.load({
         `${root} [${PAGE.hidden}]{display:none!important}`,
         `${root} [data-conversation-header-leading],${root} [data-slot="conversation.session.header.lineage"],${root} [data-slot="conversation.hero.workspace"]{display:none!important}`,
         `${root}:not([${PAGE.ready}]) ${PAGE.main}{visibility:hidden!important;pointer-events:none!important}`,
+        // DSH's turn outline carries raw previews outside the chat node projection. Keep the
+        // rail and its accessible turn-number navigation, not its unfiltered tooltip.
+        ...(CSS.supports(PAGE.hasSupport) ? [`${root}[${PAGE.ready}] ${PAGE.main} ${HISTORY_PREVIEW}{display:none!important}`] : []),
         // Square icon buttons: DSH's sm Button is 28px high; in the rail and the bar 36px, as DSH's
         // own rail rows. Restated, not shared, with fishball-ui's `fb-ui-icon-button` (client.js):
         // this page is its own package and loads no chunk of fishball-ui's client.
@@ -644,8 +646,26 @@ window.__ModuleLoader__.load({
       return typeof text === 'string' && text.trim() !== '' ? text : null
     }
 
+    function phaseOf(cutover, turn) {
+      if (cutover === null || !Number.isSafeInteger(turn) || turn < 1) return MESSAGE.phase.unknown
+      return turn <= cutover.lastLegacyTurn ? MESSAGE.phase.legacy : MESSAGE.phase.direct
+    }
+
+    function messageNode(context, { text, visibility, turn, phase, seq, step }) {
+      if (text === null || context.start === undefined) return null
+      const location = context.start.location
+      const current = context.current.get(MESSAGE.target)
+      if (current?.data.text === text && current.location === location && current.visibility === visibility) return current
+      return {
+        key: context.key, kind: MESSAGE.kind, id: context.id, target: MESSAGE.target,
+        anchorSeq: phase === MESSAGE.phase.legacy ? seq + MESSAGE.anchorOffset : seq,
+        location, visibility, groupTree: MESSAGE.groupTree,
+        data: Object.freeze({ text, turn, phase, seq, step }),
+      }
+    }
+
     /**
-     * The Conversation Definition that turns each `message_user` call into a message Node (MESSAGE).
+     * The read-only Definition for historical `message_user` calls.
      * Keep start-based bubbles for interrupted sends. DSH also records direct attempts it rejects
      * before dispatch, so retract those on the correlated UNKNOWN_TOOL result, not on generic errors.
      * This matches beside DSH's own tool Definition (no exclusive claim).
@@ -664,23 +684,37 @@ window.__ModuleLoader__.load({
             && data.error?.code === MESSAGE.unknownTool && typeof data.message.toolCallId === 'string'
             ? { id: data.message.toolCallId, role: MESSAGE.role.update }
             : null,
+          [MESSAGE.event.assistant]: ({ seq }) => ({ id: MESSAGE.directKey(seq), role: MESSAGE.role.start }),
+          [MESSAGE.event.reply]: ({ data }) => Number.isSafeInteger(data?.assistantSeq)
+            ? { id: MESSAGE.directKey(data.assistantSeq), role: MESSAGE.role.update }
+            : null,
         },
-        start: (_context, match) => ({ text: messageOf(match.event.data.arguments), visibility: MESSAGE.visibility.visible }),
-        update: (context, match) => match.event.type === MESSAGE.event.result
-          ? { ...context.state, visibility: MESSAGE.visibility.hidden }
-          : context.state,
+        // Pair the host's durable decision with the original assistant event. The marker has no
+        // prose; a history window containing only one half cannot produce a reply. Suppress publish
+        // until a marker arrives, not when intermediate assistant messages settle.
+        start: (_context, match) => {
+          const { event, location } = match
+          if (event.type === MESSAGE.event.assistant) return { phase: MESSAGE.phase.direct, ready: false,
+            seq: event.seq, turn: event.data.turn, step: event.data.step }
+          return { phase: MESSAGE.phase.legacy, ready: true, text: messageOf(event.data.arguments),
+            seq: event.seq, turn: event.data.turn ?? location?.turn?.turn, visibility: MESSAGE.visibility.visible }
+        },
+        update: (context, { event }) => {
+          const { state } = context
+          if (state.phase === MESSAGE.phase.direct) return event.type === MESSAGE.event.reply && state.turn === event.data.turn
+            ? { ...state, ready: true } : state
+          return event.type === MESSAGE.event.result ? { ...state, visibility: MESSAGE.visibility.hidden } : state
+        },
+        publication: ({ event }) => event.type === MESSAGE.event.assistant ? 'none' : 'immediate',
         buildViewNode(context) {
-          const { text, visibility } = context.state ?? {}
-          if (text === null || text === undefined || context.start === undefined) return null
-          const location = context.start.location
-          const current = context.current.get(MESSAGE.target)
-          // DSH requires an existing node to keep its key and switch to hidden, not be withdrawn.
-          if (current?.data.text === text && current.location === location && current.visibility === visibility) return current
-          return {
-            key: context.key, kind: MESSAGE.kind, id: context.id, target: MESSAGE.target,
-            anchorSeq: context.start.event.seq + MESSAGE.anchorOffset, location, visibility, groupTree: MESSAGE.groupTree,
-            data: Object.freeze({ text }),
-          }
+          const { state } = context
+          if (!state?.ready) return null
+          if (state.phase === MESSAGE.phase.legacy) return messageNode(context, state)
+          const blocks = context.start?.event.data.message?.content
+          if (!Array.isArray(blocks)) return null
+          const text = blocks.filter(block => block.type === MESSAGE.textBlock && typeof block.text === 'string')
+            .map(block => block.text).join('\n\n')
+          return text.trim() === '' ? null : messageNode(context, { ...state, text, visibility: MESSAGE.visibility.visible })
         },
       }
     }
@@ -698,14 +732,15 @@ window.__ModuleLoader__.load({
      * - `fishball-notice` from `fishball-core-pending-requests`: core's turn-end reminder of
      *   undecided managed-session requests, sent through manager.notify, whose source is
      *   `{kind: 'fishball-notice', form: 'plugin', pluginId}` (src/manager/service.js noticeSource).
-     * Nothing else is hidden: the user's own messages, question-card answers, schedule reminders and
-     * other plugins' notices keep DSH's rows.
+     * Heartbeat and taskboard wakes are also internal. The user's own messages, question-card answers,
+     * scheduled reminders and other plugin notices keep DSH's rows.
      */
     const HIDDEN_INPUT = Object.freeze({
       kind: 'fishball-hidden-input', event: 'user/message',
       sources: Object.freeze([
         Object.freeze({ kind: 'fishball-event' }),
-        Object.freeze({ kind: 'fishball-notice', pluginId: 'fishball-core-pending-requests' }),
+        ...['fishball-core-pending-requests', 'fishball-heartbeat', 'fishball-taskboard']
+          .map(pluginId => Object.freeze({ kind: 'fishball-notice', pluginId })),
       ]),
       // The Definition keeps no data: it exists only to claim the message.
       state: Object.freeze({}),
@@ -737,14 +772,15 @@ window.__ModuleLoader__.load({
     }
 
     /** One message Node: Fishball's bubble around DSH's own Markdown, with the chat's labels. */
-    function MessageNodeView({ node, t }) {
+    function MessageNodeView({ node, t, fileMentions }) {
       const labels = React.useMemo(() => {
         const L = MESSAGE.labels
         return { code: { copyLabel: t(L.copy), copiedLabel: t(L.copied), toolbarLabels: { codeLabel: t(L.code), wrapLabel: t(L.wrap), unwrapLabel: t(L.unwrap) } }, footnotes: t(L.footnotes) }
       }, [t])
       // Opt this custom bubble into DSH's text interactions. DSH owns the quote pill,
       // composer insertion and Markdown serialization, just as for its native bubbles.
-      return h('div', { [MESSAGE.bubble]: '', [MESSAGE.textInteractionSource]: '' }, h(MarkdownText, { text: node.data.text, labels }))
+      return h('div', { [MESSAGE.bubble]: '', [MESSAGE.textInteractionSource]: '',
+        ...(node.data.phase === MESSAGE.phase.direct ? { [MESSAGE.final]: MESSAGE.nativeStepKey(REPLY_FOLD.assistant, node.data.turn, node.data.step) } : {}) }, h(MarkdownText, { text: node.data.text, labels, fileMentions }))
     }
 
     /** Fold one reply seat (REPLY_FOLD): DSH's own `hidden`, with the page's mark saying it set it. */
@@ -762,7 +798,8 @@ window.__ModuleLoader__.load({
     const holdsFoldRow = (node) => node.nodeType === Node.ELEMENT_NODE && (node.matches(FOLD_RELEVANT) || node.querySelector(FOLD_RELEVANT) !== null)
     /** Whether one observed change can change the fold; every other change in the page is ignored. */
     function foldRecord(record) {
-      if (record.type === 'attributes') return record.target.matches(FOLD_RELEVANT)
+      if (record.type === 'attributes') return record.attributeName === PAGE.ready || record.attributeName === MESSAGE.final
+        || record.target.matches(FOLD_RELEVANT)
       return [...record.addedNodes].some(holdsFoldRow) || [...record.removedNodes].some(holdsFoldRow)
     }
 
@@ -773,21 +810,53 @@ window.__ModuleLoader__.load({
      * (FOLD_RELEVANT, FOLD_WATCHED) run it. Its own writes are a no-op the second time: a seat that
      * is already folded with the plain value is not written again, so marking cannot loop.
      */
-    function mountReplyFold() {
+    function mountReplyFold(cutover) {
       const marked = new Set()
+      const disclosed = new Set()
+      const descriptions = new WeakMap()
+      let boundary = cutover.get()
       function reconcile() {
-        const scope = document.querySelector(PAGE.main)
+        const scope = document.documentElement.hasAttribute(PAGE.ready) ? document.querySelector(PAGE.main) : null
         const shown = new Set()
         const next = new Set()
         if (scope !== null) {
-          const messaged = new Set([...scope.querySelectorAll(MESSAGE_ROW)].map(seat => seat.getAttribute(REPLY_FOLD.turnOf)))
+          const mode = cutover.get()
+          if (boundary?.sessionId !== mode?.sessionId || boundary?.afterSeq !== mode?.afterSeq) disclosed.clear()
+          boundary = mode
+          const phase = turn => phaseOf(mode, Number(turn))
+          // Hidden tooltips can still supply accessible descriptions via IDREF. Drop only the
+          // rail mark's reference to its raw outline preview, leaving keyboard navigation intact.
+          for (const mark of scope.querySelectorAll(REPLY_FOLD.railMark)) {
+            const id = mark.getAttribute(REPLY_FOLD.railDescription)
+            const tooltip = document.getElementById(id)
+            if (tooltip?.matches(HISTORY_PREVIEW)) {
+              descriptions.set(mark, id)
+              mark.removeAttribute(REPLY_FOLD.railDescription)
+            }
+          }
+          const turnOf = seat => seat?.getAttribute(REPLY_FOLD.turnOf)
+          const messaged = new Set([...scope.querySelectorAll(MESSAGE_ROW)].map(turnOf))
+          const finals = new Map([...scope.querySelectorAll(`[${MESSAGE.final}]`)]
+            .map(node => [turnOf(node.closest(MESSAGE_ROW)), node.getAttribute(MESSAGE.final)]))
           for (const control of scope.querySelectorAll(REPLY_FOLD.control)) {
             const turn = control.getAttribute(REPLY_FOLD.controlTurn)
-            if (control.disabled && !control.hasAttribute(REPLY_FOLD.expandable) && messaged.has(turn)) continue
-            if (control.hasAttribute(REPLY_FOLD.open) || control.disabled) shown.add(turn)
+            if (phase(turn) === MESSAGE.phase.legacy) {
+              if (control.disabled && !control.hasAttribute(REPLY_FOLD.expandable) && messaged.has(turn)) continue
+              if (control.hasAttribute(REPLY_FOLD.open) || control.disabled) shown.add(turn)
+            } else if (phase(turn) === MESSAGE.phase.direct && !control.disabled && control.hasAttribute(REPLY_FOLD.open)
+              && disclosed.has(turn)) shown.add(turn)
           }
-          for (const reply of scope.querySelectorAll(REPLY_SEAT)) {
-            if (!shown.has(reply.getAttribute(REPLY_FOLD.turnOf))) next.add(reply)
+          for (const seat of scope.querySelectorAll(PROCESS_SEAT)) {
+            const turn = turnOf(seat)
+            if (phase(turn) === MESSAGE.phase.legacy && !seat.matches(REPLY_SEAT)) continue
+            if (!shown.has(turn) || (finals.has(turn) && seat.getAttribute(REPLY_FOLD.groupPart) !== REPLY_FOLD.reasoning
+              && seat.getAttribute(REPLY_FOLD.nodeKey) === finals.get(turn))) next.add(seat)
+          }
+          // DSH's footer falls back to older nonempty prose. Actions are valid only for the
+          // released final (then it is also DSH's last nonempty response).
+          for (const tail of scope.querySelectorAll(nativeSeat(REPLY_FOLD.tail))) {
+            const turn = turnOf(tail)
+            if (phase(turn) !== MESSAGE.phase.legacy && !finals.has(turn)) next.add(tail)
           }
         }
         for (const seat of marked) if (!next.has(seat)) unfold(seat)
@@ -796,11 +865,31 @@ window.__ModuleLoader__.load({
         marked.clear()
         for (const seat of next) marked.add(seat)
       }
+      // DSH can open a process automatically (for example, collapse on next input). Only an
+      // explicit activation of its enabled control gives permission to reveal diagnostic rows.
+      function disclose(event) {
+        const control = event.target?.closest?.(REPLY_FOLD.control)
+        if (!control || control.disabled || !control.closest(PAGE.main)) return
+        const turn = control.getAttribute(REPLY_FOLD.controlTurn)
+        if (phaseOf(cutover.get(), Number(turn)) !== MESSAGE.phase.direct) return
+        if (control.hasAttribute(REPLY_FOLD.open)) disclosed.delete(turn)
+        else disclosed.add(turn)
+      }
+      document.addEventListener(REPLY_FOLD.click, disclose, true)
       const observer = new MutationObserver((records) => { if (records.some(foldRecord)) reconcile() })
-      observer.observe(document.body, { subtree: true, childList: true, attributes: true, attributeFilter: FOLD_WATCHED })
+      observer.observe(document.documentElement, { subtree: true, childList: true, attributes: true, attributeFilter: FOLD_WATCHED })
+      const off = cutover.subscribe(reconcile)
       reconcile()
       return () => {
+        off()
         observer.disconnect()
+        document.removeEventListener(REPLY_FOLD.click, disclose, true)
+        for (const mark of document.querySelectorAll(`${PAGE.main} nav button[data-index]`)) {
+          const id = descriptions.get(mark)
+          if (id !== undefined && document.getElementById(id) && !mark.hasAttribute(REPLY_FOLD.railDescription)) {
+            mark.setAttribute(REPLY_FOLD.railDescription, id)
+          }
+        }
         for (const seat of marked) unfold(seat)
       }
     }
@@ -878,9 +967,12 @@ window.__ModuleLoader__.load({
       })
       if (!response.ok) throw new Error(PAGE.requestFailed)
       const body = await response.json()
-      if (method === PAGE.read && body?.sessionId === null) return null
-      if (typeof body?.sessionId !== 'string' || !body.sessionId.trim()) throw new Error(PAGE.invalidSession)
-      return body.sessionId
+      const id = body?.sessionId
+      if (!(method === PAGE.read && id === null) && (typeof id !== 'string' || !id.trim())) throw new Error(PAGE.invalidSession)
+      const boundary = body?.directReply
+      const valid = typeof id === 'string' && boundary?.version === MESSAGE.cutoverVersion && boundary.sessionId === id
+        && Number.isSafeInteger(boundary.afterSeq) && Number.isSafeInteger(boundary.lastLegacyTurn) && boundary.lastLegacyTurn >= 0
+      return { id, boundary: valid ? boundary : null }
     }
 
     /** One observable value with change listeners; React reads it through useSyncExternalStore. */
@@ -1064,7 +1156,7 @@ window.__ModuleLoader__.load({
      * main view shows is left alone; the conversation surface is simply not marked ready.
      * adapter.current is the public renderer-facing binding source in both versions; key is the ID.
      */
-    function mountSession(ctx, manager, gate, shortcuts) {
+    function mountSession(ctx, manager, gate, shortcuts, cutover) {
       const abort = new AbortController()
       const source = ctx.uiSession.adapter.current
       let disposed = false
@@ -1129,7 +1221,7 @@ window.__ModuleLoader__.load({
         if (disposed) return Promise.resolve()
         if (lookup) return ensure ? lookup.then(() => refresh(true)) : lookup
         lookup = requestSession(PAGE.read, abort.signal).then(value => {
-          if (value !== null || !ensure || disposed) return value
+          if (value.id !== null || !ensure || disposed) return value
           return requestSession(PAGE.ensure, abort.signal)
         }).then(value => {
           if (disposed) return
@@ -1137,11 +1229,12 @@ window.__ModuleLoader__.load({
           // A successful answer from the child's own route proves this document is the
           // child's origin; only then may the child's shortcut preferences be written.
           shortcuts.start()
-          manager.set(value)
+          cutover.set(value.boundary)
+          manager.set(value.id)
           answered.set(true)
           mark()
         }, () => {
-          if (!disposed) { lookupFailed.set(true); manager.set(null); answered.set(true); mark() }
+          if (!disposed) { lookupFailed.set(true); cutover.set(null); manager.set(null); answered.set(true); mark() }
         }).finally(() => { lookup = null })
         return lookup
       }
@@ -1291,10 +1384,24 @@ window.__ModuleLoader__.load({
         // Fishball's messages and the folded replies (MESSAGE, REPLY_FOLD). `uiConversation` is a
         // required inject (cordis starts the page only once DSH's conversation service exists, both
         // SDKs), so the messages can always be drawn when replies are folded.
+        const cutover = createCell(null)
+        own(cutover.clear)
         own(ctx.uiConversation.events.register(messageDefinition()))
         own(ctx.uiConversation.events.register(hiddenInputDefinition()))
-        own(ctx.slots.inject(MESSAGE.slot, () => ctx.slots.register({ name: MESSAGE.slot, key: MESSAGE.kind, locale: MESSAGE.locale }, MessageNodeView)))
-        own(mountReplyFold())
+        function ManagerMessage(props) {
+          const boundary = useCell(cutover)
+          if (!boundary || (props.viewedSessionId !== undefined && props.viewedSessionId !== boundary.sessionId)) return null
+          const { turn, phase, seq } = props.node.data
+          if (phase === MESSAGE.phase.legacy ? seq > boundary.afterSeq
+            : phaseOf(boundary, turn) !== MESSAGE.phase.direct || seq <= boundary.afterSeq) return null
+          const location = props.node.location?.turn
+          const fileMentions = phase !== MESSAGE.phase.direct || location === undefined || typeof props.openFile !== 'function'
+            ? undefined : ctx.get?.('chatFileMentions')?.forClosing({ turn: location, seq, openFile: props.openFile }, boundary.sessionId)
+          return h(MessageNodeView, { ...props, fileMentions })
+        }
+        own(ctx.slots.inject(MESSAGE.slot, () => ctx.slots.register({ name: MESSAGE.slot, key: MESSAGE.kind,
+          locale: MESSAGE.locale, inject: viewedSessionId => ({ viewedSessionId }) }, ManagerMessage)))
+        own(mountReplyFold(cutover))
         own(ctx.uiConversation.userText.register(answerEnvelopeRule))
         document.documentElement.setAttribute(PAGE.root, '')
         own(() => document.documentElement.removeAttribute(PAGE.root))
@@ -1303,7 +1410,7 @@ window.__ModuleLoader__.load({
         own(() => { manager.clear(); gate.clear() })
         const shortcuts = mountShortcuts(ctx, gate)
         own(shortcuts.dispose)
-        const session = mountSession(ctx, manager, gate, shortcuts)
+        const session = mountSession(ctx, manager, gate, shortcuts, cutover)
         own(session.dispose)
         own(mountRemovals(ctx))
         own(mountFrameGuard())

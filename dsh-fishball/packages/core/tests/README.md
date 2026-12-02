@@ -30,7 +30,7 @@ Counts are the pre-merge baseline for entries present before the staging port. S
 | `link.test.mjs` | [link/](<link/README.md>) | the MCP link: target URL classes, status, drop and return, where the secret may go, client-import failures | REM-UC-02, REM-EP-01, REM-DT-01, F-LINK, LNK-FIX3-*, RFIX-F02/F03/F04-* | 71 |
 | `mail-wake.test.mjs` | — | guarded manager mail handoff, stable keys, Stop/Resume, five durable crash cuts, non-mail regression | MAIL-* | 12 |
 | `manager.test.mjs` | [manager/](<manager/README.md>) | the manager session: reminders, singleton, generated identity, model, review fixes, Watchdog persona | MGR-REM/SET/ID/MOD-*, RFIX-F05…F18, RFIX2-*, WD-PERSONA-* | 116 |
-| `message-user.test.mjs` | [message-user/](<message-user/README.md>) | `message_user`: its table, scope, guard entry, result; the persona's rules | MSG-TOOL-*, MSG-PERSONA-* | 21 |
+| [direct-reply.test.mjs](direct-reply.test.mjs) | — | Manager chat cutover, first-run prompt and eligible final replies | — | — |
 | `package.test.mjs` | [package/](<package/README.md>) | core's manifest, bundle patch and shipped source (static) | HOST-EP-03 and the package rows | 8 |
 | `persona.test.mjs` | [persona/](<persona/README.md>) | the bold-punctuation rule against DSH's own chat markdown parser | PBR-01…06 | 30 |
 | `settings.test.mjs` | [settings/](<settings/README.md>) | core's settings page in a scripted DSH page: form, per-target cards, Connect races, model select, logo, wake settings | SET3-*, MULTI-SET-*, CONNECT-*, EFIX3-SET-*, BRAND-SET/STATUS-*, WAKE-SET-* | 134 |

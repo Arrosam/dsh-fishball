@@ -426,6 +426,8 @@ The user's request: Fishball gets tools to create tasks, break goals into subtas
 
 ## 32. Fishball speaks only through `message_user` (2026-11-21)
 
+**Historical.** [Direct replies](../docs/design/direct-reply.md) replace the live tool and speaking rule. The tool-call projection below remains only for pre-cutover history.
+
 **Why.** The user decided that Fishball's assistant output is collapsed by default and that only messages explicitly sent to the user are shown, through a dedicated tool. The prompt tells Fishball that the user sees only what it surfaces, that anything needing the user's attention or action must be sent proactively, that routine events are never sent, and that what it sends is batched.
 
 | Point | Decision |
@@ -481,7 +483,7 @@ Fishball uses DSH 0.2.2's built-in PTC executor by default, not the shipped codi
 mounts the executor on the Agent identified by its manager record, keeping the preset, permissions,
 and other sessions unchanged. The child profile's `fishball-core.config.ptc` can select native
 execution at the next process start; placement does not own that setting. On the Fishball page,
-`message_user` keeps its visible message bubble for both native calls and nested PTC dispatches.
+Pre-cutover `message_user` bubbles remain visible for both native calls and nested PTC dispatches. New turns use [direct replies](../docs/design/direct-reply.md).
 On resume DSH restores the same journal and compaction surface, and assembles the current executor’s
 tool list for new work. Fishball does not rewrite tool-call history, force compaction, or fork the
 session as part of this change.
