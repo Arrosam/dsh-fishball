@@ -13,6 +13,7 @@ import { BROWSER, chromeBinary } from 'fishball-test-helpers/browser'
 import { caseTest } from 'fishball-test-helpers/cases'
 import { contains, findAll, textOf } from 'fishball-test-helpers/react-shim'
 import { STAND_IN } from 'fishball-test-helpers/dsh-primitives'
+import { createDom } from 'fishball-test-helpers/fake-dom'
 import { BOUND, FIXTURE, GLYPH, HOOK, Q, THEME } from './constants.mjs'
 import { board, boardTab, inChromium, quoteSpy, session, task } from './page.mjs'
 
@@ -72,6 +73,31 @@ const percentOf = (node) => {
 const legendOf = (tab, status) => tab.byAttr(H.legend, status)[0]
 const meter = (tab) => tab.byAttr(H.average)[0]
 const parentOf = (tab, node) => tab.walk().find((e) => e.node === node)?.parent
+
+// A title click starts on its text and bubbles through the button to the card. Calling only
+// onClick on the button would miss both duplicate quotes and failures on the card's plain parts.
+async function clickRendered(tab, target) {
+  const dom = createDom()
+  const paths = new Map()
+  for (const [index, { node, parent }] of tab.walk().entries()) {
+    const path = (paths.get(parent) ?? 'board') + '/' + index
+    paths.set(node, path)
+    const { ref, onClick, onClickCapture, ...attributes } = node.props
+    dom.hostRef(path, node.tag, attributes)
+    const element = dom.elementAt(path, node.tag)
+    if (onClickCapture) element.addEventListener('click', onClickCapture, true)
+    if (onClick) element.addEventListener('click', onClick)
+  }
+  assert.ok(paths.has(target), 'click target is rendered')
+  dom.elementAt(paths.get(target), target.tag).click()
+  await tab.settle()
+}
+
+const CLICK = Object.freeze({
+  chip: 'data-fishball-status',
+  statuses: Object.freeze([...Q.open, 'watching', ...Q.closed]),
+  review: Object.freeze({ id: 'review-quote', whatToReview: 'Check the quote interaction', resultSummary: 'Review ready' }),
+})
 
 // ------------------------------------------------------------------------------- data
 const P = (n, status, progress, more = {}) => task(n, { status, progress, ...more })
@@ -237,6 +263,33 @@ export function registerQuoteCases() {
     assert.deepEqual(tab.quotes.calls.map((x) => JSON.parse(x.text).id), [id(1), id(1), id(2)], 'one call per press, in click order')
     assert.equal(tab.fetches().length, fetches, 'still no request')
   })
+  for (const [index, status] of CLICK.statuses.entries()) {
+    caseTest('TBQ-ST-02', status + ' card clicks', 'title text and plain status chip each add one native quote without a write', async (c) => {
+      const n = index + 1
+      const fixture = task(n, { status, review: status === 'awaiting_review' ? CLICK.review : undefined })
+      const { id: taskId, title } = fixture
+      const tab = await onBoard(c, [fixture])
+      await openCompleted(tab)
+      const fetches = tab.fetches().length
+      const text = JSON.stringify({ id: taskId, title })
+      const expected = { text, summary: { label: Q.copy.taskLabel.en, title, detail: taskId, body: text } }
+      const targets = {
+        title: () => findAll(quoteOf(tab, n).children, (node) => node.children.includes(title))[0],
+        chip: () => ownBy(rowOf(tab, n), CLICK.chip, status)[0],
+      }
+      assert.deepEqual(tab.quotes.calls, [], 'loading the card does not quote')
+      for (const [label, locate] of Object.entries(targets)) {
+        const target = locate()
+        assert.ok(target, label + ' click target')
+        const before = tab.quotes.calls.length
+        await clickRendered(tab, target)
+        assert.deepEqual(tab.quotes.calls.slice(before), [expected], label + ' inserts exactly one native quote')
+        assert.deepEqual(tab.fetches().slice(fetches), [], label + ' does not request a write')
+        assert.deepEqual(tab.world.remoteOther, [], label + ' does not call a host action')
+        assert.equal(rowOf(tab, n)?.props[H.status], status, label + ' leaves the card status unchanged')
+      }
+    })
+  }
   caseTest('TBQ-ST-02', 'closed task', 'a closed task in Completed is quotable too', async (c) => {
     const tab = await onBoard(c, [P(1, 'dropped', 0)])
     await openCompleted(tab)

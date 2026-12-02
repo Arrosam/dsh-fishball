@@ -904,7 +904,7 @@ window.__ModuleLoader__.load({
           t('resultSummary') + ': ' + review.resultSummary].filter(Boolean).join(BOARD.note.lineBreak),
         canAnswer: () => !view.busy && !expanded, onAllow: approve, onReject: expand,
       }, { fallback })
-      return h('div', { [HOOK.review]: review.id, [HOOK.confirm]: BOARD.owner.approve.name },
+      return h('div', { [HOOK.review]: review.id },
         native || fallback,
         expanded ? h(FeedbackForm, { view, scope, action: BOARD.action.confirmSendBack, label: 'sendBack', submit: (feedback) => send(BOARD.owner.sendBack, { feedback }) }) : null,
         isBusyAt(view, scope) && !expanded ? h(Notice, { text: t('saving') }) : null,
