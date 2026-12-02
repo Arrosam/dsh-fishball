@@ -4,6 +4,8 @@ This private workspace is not installed by the Fishball bundle. Enable its stand
 
 ## Config and recovery
 
+**Advanced** is read-only in this pilot. Phase 2 does not enforce quiet hours at wake admission or verify sender identities for always-wake overrides; the owner API rejects attempts to activate either. The mailbox binding is managed outside this form.
+
 The configured child plugin row defaults to Shadow; `off` stops background work. Supply a read-only TLS binding (`host`, `port`, `user`, named `credentialRef`) and the owner’s explicit IANA `timeZone`. Only `INBOX` is supported. `pollIntervalSeconds` defaults to 30 (15–600); `digestTime` defaults to `09:00` local time. First successful attachment starts above the existing high-water mark; restart resumes the stored UID frontier. Authentication/certificate failures require fixing the binding and reattaching it. Do not put credentials in the row, logs or command arguments.
 
 The child owner-only `GET /api/fishball/mail-triage/settings` lists supported text models from the child DSH catalog and returns the saved settings and their revision. Submit a full settings object at that revision with `POST`; the owner-only route validates same origin. A new exact `route: {provider, model}` requires `excerptConsent: true` before Save. All stock rc.3 routes are treated as external/unverified: the approved route receives sender, subject, bounded text and classification criteria. **DSH cannot attest or enforce the physical endpoint at dispatch**; consent does not prove where a provider or relay sends data. No fallback and no config-file opt-in.
