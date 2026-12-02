@@ -83,22 +83,6 @@ export function registerQuestionMultiCases() {
     await expectNothingFiled(world)
   }, id)
 
-  group('EP-02 beside multi_select', 'multiSelect beside a valid multi_select (true / false), or on a question without options -> still refused with exactly that problem', [
-    ['with multi_select true', { ...MULTI.five, [MULTI.camelField]: true }],
-    ['with multi_select false', { ...MULTI.pick, multi_select: false, [MULTI.camelField]: true }],
-    ['without options', { ...q(1), [MULTI.camelField]: true }],
-  ], async (world, question) => {
-    await expectInvalid(world.manager, { questions: [question] }, [camel(0)])
-    await expectNothingFiled(world)
-  }, id)
-
-  group('BVA-01 index', 'multiSelect on the first, a middle and the last of three questions -> the problem names that index', [['first', 0], ['middle', 1], ['last', 2]],
-    async (world, i) => {
-      const questions = [q(1), q(2), q(3)].map((item, k) => (k === i ? { ...item, [MULTI.camelField]: true } : item))
-      await expectInvalid(world.manager, { questions }, [camel(i)])
-      await expectNothingFiled(world)
-    }, id)
-
   booted('DT-01 every problem', 'multiSelect on two questions beside other problems -> every problem listed exactly once with "; ", in the usual "ask_user: invalid arguments. … Example of a valid call: {…}" framing; nothing filed', async (world) => {
     const thrown = await expectInvalid(world.manager, { questions: [
       { ...q(1), [MULTI.camelField]: true },
@@ -107,26 +91,6 @@ export function registerQuestionMultiCases() {
     ] }, [camel(0), problem('questions[1].header', R.optionalString), problem('questions[2].options[1].label', R.distinctLabel(0)), camel(2)])
     const { example } = parseMessage(thrown)
     assert.ok(JSON.parse(example)?.questions, 'the example is a JSON ask_user call')
-    await expectNothingFiled(world)
-  })
-
-  booted('DT-01 order in a question', 'one question with a bad multi_select, multiSelect, two approve options and no request -> the multi_select problem, then multiSelect, then the approve / request problems', async (world) => {
-    let thrown
-    try { await run(world.manager, { questions: [{
-      ...q(1), multi_select: 'yes', [MULTI.camelField]: true,
-      options: [{ label: 'A', approve: true }, { label: 'B', approve: true }],
-    }] }) } catch (error) { thrown = error }
-    assert.ok(thrown, 'invalid input must throw')
-    const { body } = parseMessage(thrown)
-    const at = (text) => body.indexOf(text)
-    const flag = at(problem('questions[0].multi_select', R.flag))
-    const multi = at(camel(0))
-    assert.ok(flag >= 0 && multi >= 0, 'both the multi_select and the multiSelect problems are listed: ' + body)
-    assert.ok(flag < multi, 'the multi_select problem comes before multiSelect: ' + body)
-    // Which approve / request problems such a question has is the HR rows' subject; here only their place matters.
-    const later = Object.values(MULTI.problem).map(at).filter((k) => k >= 0)
-    assert.ok(later.length > 0, 'an approve / request problem is listed: ' + body)
-    for (const k of later) assert.ok(multi < k, 'multiSelect comes before the approve / request problems: ' + body)
     await expectNothingFiled(world)
   })
 

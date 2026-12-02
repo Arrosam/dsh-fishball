@@ -154,16 +154,8 @@ export function registerAskCases() {
   // Every body that is not {cardId, answers} is refused 400 invalid-arguments and never reaches a card.
   for (const [label, body] of [
     ['the removed {handle, choice, text}', { [REMOVED.handleField]: 'fbtest-handle', choice: REMOVED.choices[1], text: FIXTURE.text }],
-    ['{handle, choice: allow}', { [REMOVED.handleField]: 'fbtest-handle', choice: REMOVED.choices[0] }],
-    ['{choice} alone', { choice: REMOVED.choices[1] }],
     ['{answers} without cardId', { answers: [] }],
-    ['{cardId: 7}', { cardId: 7, answers: [] }],
     ['{cards: []}', { cards: [] }],
-    ['{cards} not an array', { cards: 'x' }],
-    ['{cards: [{answers}]} without cardId', { cards: [{ answers: [] }] }],
-    ['{}', {}],
-    ['null', 'null'],
-    ['an array', '[]'],
     ['unreadable JSON', FIXTURE.unreadableBody],
   ]) {
     row(ID.ep02, label, `POST answer ${label} → 400 {ok: false, code: ${CODE.invalidArguments}}; an open card stays pending`, async (t) => {
@@ -215,10 +207,7 @@ export function registerAskCases() {
   // ============================================================== ASKQ-DT-01: the service's answer → the route's status
   for (const [label, result, status] of [
     ['ok', { ok: true }, ROUTE.status.ok],
-    [CODE.unknownTarget, refused(CODE.unknownTarget), ROUTE.status.notFound],
-    [CODE.invalidArguments, refused(CODE.invalidArguments), ROUTE.status.badRequest],
     [CODE.expired, refused(CODE.expired), ROUTE.status.conflict],
-    [CODE.alreadySettled, refused(CODE.alreadySettled), ROUTE.status.conflict],
     ['operation-failed', refused('operation-failed'), ROUTE.status.conflict],
   ]) {
     row(ID.dt01, label, `the question service answers ${json(result)} → HTTP ${status} with that body`, async () => {

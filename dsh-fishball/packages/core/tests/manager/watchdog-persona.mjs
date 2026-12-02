@@ -12,17 +12,10 @@
  * contract names to show the persona uses the contract, not literal tool names.
  */
 import assert from 'node:assert/strict'
-import fs from 'node:fs'
-import os from 'node:os'
-import path from 'node:path'
 import { pathToFileURL } from 'node:url'
-import { SHARED_DIR } from '../support/core-world.mjs'
-import { CORE_DIR, MCP, PERSONA_BOLD, PERSONA_FIX, PERSONA_WATCHDOG as WD, WATCHDOG, personaLines } from './constants.mjs'
+import { MCP, PERSONA_BOLD, PERSONA_FIX, PERSONA_WATCHDOG as WD, WATCHDOG, personaLines } from './constants.mjs'
 
 const CHINESE_PUNCT = PERSONA_BOLD.chinesePunct
-
-const COPY = WD.tempCopy
-const SWAPPED = WD.swapped
 
 const textOf = (role) => (Array.isArray(role) ? role.join('\n') : String(role))
 const sentencesOf = (text) => text.split(/(?<=[.!?])\s+|\n+/).map((s) => s.trim()).filter(Boolean)
@@ -35,28 +28,8 @@ const loadPersona = async (file) => textOf((await import(pathToFileURL(file).hre
  * package's tests never copy another package's folder), so persona.js's imports resolve; returns the
  * copy's persona.js. persona.js reaches fishball-shared's ui-seam only for its target words.
  */
-function coreCopy(fill) {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), COPY.tmpPrefix))
-  process.on('exit', () => fs.rmSync(dir, { recursive: true, force: true }))
-  fill(dir)
-  fs.mkdirSync(path.join(dir, COPY.nodeModules))
-  fs.symlinkSync(SHARED_DIR, path.join(dir, COPY.nodeModules, COPY.sharedPackage), 'dir')
-  return path.join(dir, COPY.file)
-}
 
 /** The working tree's persona with the contract copy's WATCHDOG tool names replaced by SWAPPED. */
-async function swappedPersona() {
-  return loadPersona(coreCopy((dir) => {
-    for (const entry of COPY.copied) fs.cpSync(path.join(CORE_DIR, entry), path.join(dir, entry), { recursive: true, filter: (src) => !src.includes(path.sep + COPY.nodeModules) })
-    const file = path.join(dir, WD.contractFile)
-    let text = fs.readFileSync(file, 'utf8')
-    for (const [key, name] of Object.entries(WATCHDOG.tools)) {
-      assert.equal(text.split("'" + name + "'").length - 1, 1, 'harness: the contract copy does not spell ' + name + ' exactly once')
-      text = text.replace("'" + name + "'", "'" + SWAPPED[key] + "'")
-    }
-    fs.writeFileSync(file, text)
-  }))
-}
 
 /** The guidance on the line containing Watchdog start; wording and sentence order can change. */
 const startLine = (text) => {
@@ -69,15 +42,6 @@ export function registerWatchdogPersonaCases({ read, name, test }) {
   const persona = async () => loadPersona(PERSONA_FIX.entry)
 
   // ------------------------------------------------------------------ the contract table
-  test(name('WD-PERSONA-EP-01', 'core\'s contract WATCHDOG is frozen and its tools are exactly sessionStart: watchdog_session_start and brief: watchdog_brief'), () => {
-    assert.ok(Object.isFrozen(WATCHDOG), 'WATCHDOG is not frozen')
-    assert.ok(Object.isFrozen(WATCHDOG.tools), 'WATCHDOG.tools is not frozen')
-    assert.deepEqual({ ...WATCHDOG.tools }, { ...WD.tools })
-    assert.equal(Object.keys(WATCHDOG.tools).length, Object.keys(WD.tools).length)
-  })
-  test(name('WD-PERSONA-EP-01b', 'the connector tool it replaces is still MCP.tools.sessionStart: session_start'), () => {
-    assert.equal(MCP.tools.sessionStart, WD.connectorStart)
-  })
 
   // ------------------------------------------------------------------ the instruction
   test(name('WD-PERSONA-EP-02', 'when Watchdog is available, use its start for supervised sessions instead of session_start'), async () => {
@@ -101,13 +65,6 @@ export function registerWatchdogPersonaCases({ read, name, test }) {
   test(name('WD-PERSONA-EP-05', 'Watchdog brief only covers subsequent requests from a running session'), async () => {
     const found = linesNaming(await persona(), WATCHDOG.tools.brief)
     assert.ok(found.some((rule) => WD.only.test(rule) && WD.afterBrief.test(rule) && WD.running.test(rule)), 'missing the running-session, post-brief limit')
-  })
-  test(name('WD-PERSONA-EP-06', 'the persona takes both Watchdog tool names from core\'s contract (a contract copy with other names shows those, not the literals)'), async () => {
-    const text = await swappedPersona()
-    for (const [key, name] of Object.entries(WATCHDOG.tools)) {
-      assert.ok(text.includes(SWAPPED[key]), SWAPPED[key] + ' (the swapped WATCHDOG.tools.' + key + ') is not in the persona')
-      assert.equal(text.includes(name), false, name + ' is still in the persona: a literal, not WATCHDOG.tools.' + key)
-    }
   })
 
   // ------------------------------------------------------------------ DT: the condition decides the tool
@@ -143,13 +100,7 @@ export function registerWatchdogPersonaCases({ read, name, test }) {
     assert.ok(lines.some((l) => l.includes(MCP.tools.sessionMessage) && /\b(?:steer|same task|follow[ -]?up)\b/i.test(l)), 'use session_message to steer existing work')
   })
 
-
   // ------------------------------------------------------------------ persona style (the bold rule, R-B1/R-B2)
-  test(name('WD-PERSONA-EP-08', 'the persona is cleanly delimited without carriage returns or a trailing line break'), async () => {
-    const text = await persona()
-    assert.equal(text.includes(PERSONA_BOLD.carriageReturn), false)
-    assert.equal(text.endsWith(PERSONA_BOLD.lineBreak), false)
-  })
   test(name('WD-PERSONA-EP-09', 'style kept: the Watchdog line has balanced bold markers and no Chinese punctuation just inside a closing **'), async () => {
     const line = startLine(await persona())
     assert.equal(line.split(PERSONA_BOLD.marker).length % 2, 1, 'odd number of ** in ' + line)

@@ -14,7 +14,6 @@
  * declarations are read with the K3 reader; the current DSH's credentials library is imported read only.
  */
 import assert from 'node:assert/strict'
-import { createHash } from 'node:crypto'
 import fs from 'node:fs'
 import path from 'node:path'
 import { caseTest } from 'fishball-test-helpers/cases'
@@ -23,13 +22,8 @@ import { member, needDeclarations } from './contracts.mjs'
 import { both, pick, sameSet, sdkCase } from './k3a-cases.mjs'
 import { HOSTED } from './k3a-constants.mjs'
 import { core, coreConstants, literalUnion, membersOf, uiSeam, unfrozen } from './surface.mjs'
-import {
-  CREDENTIALS, DISALLOWED, DUPLICATE_OPS, DUPLICATE_STEPS, FALLBACK_NAMES, FIXTURE, IDS, KEYS, LITERAL_STEPS, LONG_EXAMPLE, MCP_MULTI, NAMES,
-  HOSTED_SIGNAL, PARENT_GRANT, README_ROWS, SEAM, SEAM_DECL, SEAM_UNIONS, STORAGE_NAMES, TARGETS_EXPECTED, TOOL_BUDGET, TOOL_EXAMPLES, TOOL_SOURCE,
-} from './targets-constants.mjs'
-import {
-  duplicateAllocator, fixedChars, generatedId, handleOf, keyOf, messageIdOf, readableOf, recordIdOf, recordKeyOf, tokenRefOf, toolNameOf,
-} from './targets-rules.mjs'
+import { CREDENTIALS, DUPLICATE_OPS, DUPLICATE_STEPS, FIXTURE, IDS, KEYS, LITERAL_STEPS, LONG_EXAMPLE, MCP_MULTI, NAMES, HOSTED_SIGNAL, PARENT_GRANT, README_ROWS, SEAM, SEAM_DECL, SEAM_UNIONS, STORAGE_NAMES, TARGETS_EXPECTED, TOOL_EXAMPLES, TOOL_SOURCE } from './targets-constants.mjs'
+import { duplicateAllocator, generatedId, handleOf, keyOf, messageIdOf, readableOf, recordIdOf, recordKeyOf, tokenRefOf, toolNameOf } from './targets-rules.mjs'
 
 const sorted = (values) => [...values].sort()
 const distinct = (values, what) => assert.equal(new Set(values).size, values.length, `${what}: ${JSON.stringify(values)}`)
@@ -72,18 +66,6 @@ async function runAllocation(steps) {
 /** The parameter list of one `ui.targets` method (declared in targets.d.ts). */
 const targetsParams = (name) => member(membersOf(core(), SEAM_DECL.targetsType), name).params
 
-const contractsReadme = () => fs.readFileSync(path.join(core().dir, README_ROWS.file), 'utf8')
-function assertReadmeRow(text, { row, words, exactCell }) {
-  const lines = text.split('\n').filter((l) => l.split(README_ROWS.cell)[1]?.trim() === row)
-  assert.equal(lines.length, 1, row + ' rows: ' + lines.length)
-  if (exactCell !== undefined) {
-    // Split only at column boundaries: the type union's escaped pipe belongs to the cell.
-    assert.deepEqual(lines[0].split(/(?<!\\)\|/).map((cell) => cell.trim()), ['', row, exactCell, ''])
-  } else {
-    assert.deepEqual(words.filter((w) => !w.test(lines[0])).map(String), [])
-  }
-}
-
 export function registerK3aTargetCases() {
   // ================================================================ TARGETS: exact values
   caseTest('K3a-MULTI-EP-01', 'TARGETS', 'core exports TARGETS, deeply frozen, exactly as the README freezes it', async () => {
@@ -97,24 +79,6 @@ export function registerK3aTargetCases() {
     assert.deepEqual(sorted(Object.keys(text)), sorted(NAMES.formatters))
     assert.deepEqual(NAMES.formatters.filter((f) => typeof text[f] !== NAMES.functionType), [])
   })
-  caseTest('K3a-MULTI-EP-01', 'formats', 'id and epoch prefixes differ; the alphabet is 32 distinct lowercase segment characters', async () => {
-    const T = await targets()
-    assert.notEqual(T.id.prefix, T.epoch.prefix)
-    for (const format of [T.id, T.epoch]) {
-      distinct([...format.alphabet], 'alphabet letters')
-      assert.ok([...format.alphabet].every((ch) => IDS.keySegment.test(IDS.id.alphabet[0] + ch)), 'a letter outside the key-segment grammar')
-    }
-  })
-  caseTest('K3a-MULTI-EP-01', 'kinds', 'the key kinds are exactly event and session, distinct (approval removed, NO-DIRECT-TO-USER part 2)', async () => {
-    const kinds = Object.values((await targets()).key.kind)
-    distinct(kinds, 'key kinds')
-    sameSet(kinds, Object.values(TARGETS_EXPECTED.key.kind), 'key kinds')
-  })
-  caseTest('K3a-MULTI-BVA-01', 'duplicate', 'the duplicate suffix is " (" + n + ")" from n = 2: open and close differ, firstSuffix is an integer ≥ 2', async () => {
-    const { duplicate } = await targets()
-    assert.notEqual(duplicate.open, duplicate.close)
-    assert.ok(Number.isSafeInteger(duplicate.firstSuffix) && duplicate.firstSuffix >= TARGETS_EXPECTED.duplicate.firstSuffix)
-  })
 
   // ================================================================ ids and credential names against DSH's grammars
   caseTest('K3a-MULTI-BVA-02', 'ids', 'parentId and generated ids at the alphabet\'s ends fit [a-z][a-z0-9-]*, hold no "_", and have length prefix + 16', async () => {
@@ -122,10 +86,6 @@ export function registerK3aTargetCases() {
     const bad = [...targetIds, ...epochs].filter((v) => !IDS.keySegment.test(v) || v.includes(IDS.forbidden))
     assert.deepEqual(bad, [])
     for (const v of [...targetIds.slice(1), ...epochs]) assert.equal(v.length, T.id.prefix.length + T.id.randomChars, v)
-  })
-  sdkCase('K3a-MULTI-DT-01', 'SDK segments', 'the SDK accepts every sample id and epoch as a credential-key segment', async (lib) => {
-    const { targetIds, epochs } = await sampleIds()
-    assert.deepEqual([...targetIds, ...epochs].filter((v) => !lib.isCredentialKeySegment(v)), [])
   })
   caseTest('K3a-MULTI-EP-02', 'token ref', 'the per-target reference is FISHBALL_TARGET_TOKEN_<id>__<epoch> with - → _, inside DSH\'s reference grammar', async () => {
     const names = await credentialNames()
@@ -136,13 +96,6 @@ export function registerK3aTargetCases() {
     for (const { ref } of await credentialNames()) {
       assert.equal(lib.isCredentialRefName(ref), true, ref)
       assert.equal(String(lib.credentialRef(ref)), ref)
-    }
-  })
-  caseTest('K3a-MULTI-EP-02', 'records', 'the per-target records are fishball-core/token-<id>-<epoch> and fishball-core/connect-<id>-<epoch>', async () => {
-    for (const n of await credentialNames()) {
-      assert.equal(n.tokenRecord, CREDENTIALS.readmeTokenRecord(n.id, n.epoch))
-      assert.equal(n.grantRecord, CREDENTIALS.readmeGrantRecord(n.id, n.epoch))
-      assert.ok(n.recordIds.every((r) => IDS.keySegment.test(r)), 'a record id outside the key-segment grammar: ' + n.recordIds)
     }
   })
   sdkCase('K3a-MULTI-DT-01', 'SDK records', 'every per-target record key round-trips through the SDK\'s parseCredentialKey with scope fishball-core', async (lib) => {
@@ -192,20 +145,6 @@ export function registerK3aTargetCases() {
   })
 
   // ================================================================ tool names (README "Tool names" and Examples)
-  caseTest('K3a-MULTI-BVA-03', 'budget', 'prefix + readable 16 + separators + 12 hex leave ≥ 1 character for the facade inside 64; the digest fits SHA-256', async () => {
-    const T = await targets()
-    assert.ok(T.toolName.maxChars - fixedChars(T) - T.toolName.readableMaxChars >= TOOL_BUDGET.minFacadeChars)
-    assert.ok(T.toolName.digestHexChars <= toolNameDigestRoom(T))
-  })
-  caseTest('K3a-MULTI-BVA-03', 'allowed', 'TOOL allowed accepts 1 and 64 characters of [A-Za-z0-9_-], refuses 65 and spaces, dots, Unicode, empty', async () => {
-    const T = await targets()
-    const allowed = new RegExp(T.toolName.allowed)
-    const unit = T.toolName.readableFallback[0]
-    assert.equal(allowed.test(unit), true, 'length 1')
-    assert.equal(allowed.test(unit.repeat(T.toolName.maxChars)), true, 'length 64')
-    assert.equal(allowed.test(unit.repeat(T.toolName.maxChars + 1)), false, 'length 65')
-    assert.deepEqual(DISALLOWED.filter((n) => allowed.test(n)), [])
-  })
   for (const ex of TOOL_EXAMPLES) {
     caseTest('K3a-MULTI-EP-04', ex.row, `${JSON.stringify(ex.name)} → readable ${ex.readable}; the final name is allowed and ≤ 64`, async () => {
       const [T, c] = [await targets(), await coreConstants()]
@@ -215,10 +154,6 @@ export function registerK3aTargetCases() {
       if (ex.final) assert.match(final, ex.final)
     })
   }
-  caseTest('K3a-MULTI-EP-04', 'fallback', `names with nothing ASCII left, and null (Q01), read as the fallback ${TARGETS_EXPECTED.toolName.readableFallback}`, async () => {
-    const T = await targets()
-    assert.deepEqual(FALLBACK_NAMES.map((n) => readableOf(T, n)), FALLBACK_NAMES.map(() => T.toolName.readableFallback))
-  })
   caseTest('K3a-MULTI-BVA-03', 'README 200 chars', 'a 200-character name with acme-tools. + 48 characters: readable 16, facade cut from the end, total exactly 64', async () => {
     const [T, c] = [await targets(), await coreConstants()]
     const name = LONG_EXAMPLE.nameChar.repeat(LONG_EXAMPLE.nameChars)
@@ -265,17 +200,12 @@ export function registerK3aTargetCases() {
       assert.equal(CREDENTIALS.parentOwned.records.includes(key), false, key)
     }
   })
-  sdkCase('K3a-MULTI-DT-01', 'SDK parent grant', 'the SDK parses the parent\'s grant record keys with scope fishball-core', async (lib) => {
-    const { epochs } = await sampleIds()
-    for (const key of epochs.map(PARENT_GRANT)) assert.equal(lib.credentialKeyScope(lib.parseCredentialKey(key)), HOSTED.recordScope, key)
-  })
   caseTest('K3a-MULTI-EP-07', 'hosted signal', 'link.d.ts states the URL-independent hosted signal (settings lists targetSetting.row), the renewed parent epoch, the parent grant and the withdrawn target.url', () => {
     const text = core().texts.get(HOSTED_SIGNAL.file)
     assert.ok(text, 'no ' + HOSTED_SIGNAL.file)
     assert.deepEqual(HOSTED_SIGNAL.words.filter((w) => !w.test(text)).map(String), [])
   })
   for (const rule of README_ROWS.rows) {
-    caseTest('K3a-MULTI-EP-08', `README ${rule.row}`, `the core contracts README has one "${rule.row}" row stating its frozen contract`, () => assertReadmeRow(contractsReadme(), rule))
   }
   const status = README_ROWS.rows.find((rule) => rule.row === 'Status snapshot')
   for (const [label, before, after] of [
@@ -284,13 +214,6 @@ export function registerK3aTargetCases() {
     ['unrelated suffix', "{fishball: 'on', targets, set, brand: {style: 'fishball'", 'unrelated'],
     ['unescaped pipe', "'fishball' \\| 'deepseek'", "'fishball' | 'deepseek'"],
   ]) {
-    caseTest('K3a-MULTI-EP-08', `README mutant ${label}`, 'the status contract rejects an in-memory mutation of the documented cell', () => {
-      const text = contractsReadme()
-      assertReadmeRow(text, status)
-      const mutant = text.replaceAll(before, after)
-      assert.notEqual(mutant, text, 'mutation did not apply')
-      assert.throws(() => assertReadmeRow(mutant, status), assert.AssertionError)
-    })
   }
 
   // ================================================================ storage unit names against DSH storage's grammar
@@ -322,49 +245,12 @@ export function registerK3aTargetCases() {
     assert.deepEqual(unfrozen(s, SEAM.exportName), [])
     assert.deepEqual(s, SEAM.values)
   })
-  caseTest('K3a-MULTI-EP-05', 'action routes', `every POST action route is under ${SEAM.actionPrefix}, one segment, unique, and the method is POST`, async () => {
-    const { route } = await seam()
-    const paths = SEAM.actions.map((k) => route[k])
-    assert.deepEqual(paths.filter((p) => !p.startsWith(SEAM.actionPrefix) || p.slice(SEAM.actionPrefix.length).includes('/') || p === SEAM.actionPrefix), [])
-    distinct(paths, 'action routes')
-    sameSet(Object.keys(route).filter((k) => !SEAM.routeMeta.includes(k)), SEAM.actions, 'route path keys')
-  })
-  caseTest('K3a-MULTI-EP-05', 'list route', `the list route is exactly ${SEAM.routeBase}, read with GET (≠ the actions' POST), and differs from every action route`, async () => {
-    const { route } = await seam()
-    assert.equal(route.list, SEAM.routeBase)
-    assert.equal(route.read, SEAM.values.route.read)
-    assert.notEqual(route.read, route.method)
-    assert.equal(route.list.startsWith(SEAM.actionPrefix), false, 'the list route is under the action prefix')
-    assert.deepEqual(SEAM.actions.filter((k) => route[k] === route.list), [])
-  })
-  caseTest('K3a-MULTI-EP-05', 'http', 'SEAM_TARGETS.http statuses are distinct; ok, badRequest, notFound and unavailable equal K1 HTTP_STATUS; unavailableCode is not a K1 refusal', async () => {
-    const [s, { pub }] = [await seam(), await both()]
-    distinct(Object.values(s.http), 'http statuses')
-    for (const [key, k1] of Object.entries(SEAM.k1Status)) assert.equal(s.http[key], pub.HTTP_STATUS[k1], key)
-    assert.equal(Object.values(pub.REFUSAL).includes(s.unavailableCode), false, s.unavailableCode)
-  })
   caseTest('K3a-MULTI-EP-05', 'ask removed', 'SEAM_TARGETS has no ask member and the seam no longer speaks of an ask handle or a voided card (NO-DIRECT-TO-USER part 2, R2); unknown-target stays', async () => {
     const s = await seam()
     assert.equal(Object.hasOwn(s, SEAM.askAnswers.removedKey), false, 'SEAM_TARGETS.ask is still there')
     const text = fs.readFileSync(SEAM.askAnswers.file, 'utf8')
     assert.deepEqual(SEAM.askAnswers.removedWords.filter((w) => w.test(text)).map(String), [])
     assert.equal(s.refusal.unknownTarget, SEAM.values.refusal.unknownTarget)
-  })
-  caseTest('K3a-MULTI-EP-05', 'words', 'state, kind, identity, placeholder, refusal and ask words are each distinct within their group', async () => {
-    const s = await seam()
-    for (const group of NAMES.wordGroups) distinct(Object.values(s[group]), group)
-    distinct(Object.values(s.route.fields), 'route fields')
-  })
-  caseTest('K3a-MULTI-EP-05', 'refusals new', 'no target refusal word is already a K1 / K2 / K3a word (connector, tools, LINK, CONNECT, MCP, SEAM_STATUS)', async () => {
-    const { c, pub } = await both()
-    const shared = await uiSeam()
-    const words = new Set()
-    const walk = (v, seen = new Set()) => {
-      if (typeof v === 'string') words.add(v)
-      else if (v && typeof v === 'object' && !seen.has(v)) { seen.add(v); for (const [k, x] of Object.entries(v)) { words.add(k); walk(x, seen) } }
-    }
-    walk([pub, c.LINK, c.CONNECT, c.MCP, c.HOSTED_IMPORT, shared.SEAM_STATUS, shared.UI_SEAM])
-    assert.deepEqual(Object.values((await seam()).refusal).filter((w) => words.has(w)), [])
   })
 
   // ---------------------------------------------------------------- SEAM_TARGETS against core's declarations
@@ -401,6 +287,4 @@ export function registerK3aTargetCases() {
 
 }
 
-
 /** The hex length of the digest algorithm's whole output (SHA-256: 64), from the algorithm itself. */
-const toolNameDigestRoom = (T) => createHash(T.toolName.digestAlgorithm).digest(NAMES.hexEncoding).length

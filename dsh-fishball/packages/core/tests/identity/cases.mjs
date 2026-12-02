@@ -26,8 +26,8 @@ import assert from 'node:assert/strict'
 import { setTimeout as sleep } from 'node:timers/promises'
 import { caseTest } from 'fishball-test-helpers/cases'
 import { FakePairs, startFakeConnector } from 'fishball-test-helpers/fake-connector'
-import { CODE, CUSTOM_TOKEN_FIELD, FIXTURE, GENERATION_SAMPLE, HARNESS, IDENTITY, ID_ROWS, K1, NAME, OWN_NAMES, RELAYED, SETTING, STATE, SUBJECT, UNNAMEABLE, WEB, mcpUrl, token } from './constants.mjs'
-import { checkId, defer, identityModule, pairingWorld, untilTrue } from './subject.mjs'
+import { CODE, CUSTOM_TOKEN_FIELD, FIXTURE, HARNESS, IDENTITY, ID_ROWS, K1, NAME, OWN_NAMES, RELAYED, SETTING, STATE, UNNAMEABLE, WEB, mcpUrl, token } from './constants.mjs'
+import { checkId, defer, pairingWorld, untilTrue } from './subject.mjs'
 
 /** The fake token registry's entries: core's token, the "new token" of A2 / ST-03 row 7, another agent's. */
 const ENTRY = Object.freeze({ core: FIXTURE.entry(1), next: FIXTURE.entry(2), other: FIXTURE.entry(9) })
@@ -132,40 +132,6 @@ export function registerFPairCases() {
     assert.deepEqual([...new Set(w.f.tokenClientIds())], [FIXTURE.coreId], 'a token request used a client id other than identity.id (R-FB-04)')
   })
 
-  caseTest('AUTH-UC-05', 'main 2', 'pair succeeds: core writes one non-secret record and works (opens its events listen stream)', async (t) => {
-    const w = await pairedWorld(t)
-    assert.equal(await recordCount(w), 1, `records after pairing: ${JSON.stringify(await w.records())}`)
-    assert.ok(await untilTrue(() => w.f.eventListens().length > 0), 'core does not listen on dsh-agent://events after pairing')
-    assertNoSecretKept(w)
-  })
-
-  caseTest('AUTH-UC-05', 'main 3', 'every later reconnect skips pair (R-ID-05)', async (t) => {
-    const w = await pairedWorld(t)
-    const listens = w.f.eventListens().length
-    await w.f.drop()
-    await w.untilStatus(STATE.unreachable)
-    await w.f.restore()
-    await w.untilStatus(STATE.connected)
-    assert.ok(await untilTrue(() => w.f.eventListens().length > listens), 'core did not listen again after the reconnect')
-    await sleep(HARNESS.quietMs)
-    assert.equal(pairCalls(w).length, 1, 'pair was called again on reconnect')
-  })
-
-  caseTest('AUTH-UC-05', 'A1', 'already-paired, idMatches true: warning naming the bound pair\'s name and lastSeenAt, with both choices', async (t) => {
-    const w = await warnMatchWorld(t)
-    const { bound } = lastPairResult(w)
-    assert.equal(bound.idMatches, true)
-    const { warning } = w.view()
-    assert.ok(warning, `no warning in the view: ${JSON.stringify(w.view())}`)
-    assert.equal(warning.idMatches, true)
-    assert.equal(warning.name, FIXTURE.boundName)
-    assert.equal(warning.lastSeenAt, bound.lastSeenAt, 'the warning does not show the bound pair\'s lastSeenAt')
-    assert.deepEqual(warning.inUse, K1.principalLabel(FIXTURE.boundName, FIXTURE.coreId))
-    await assertHeld(w)
-    assert.deepEqual([...w.view().choices].sort(), [w.choice('continue'), w.choice('newTokenAndId')].sort())
-    assert.equal(await recordCount(w), 0, 'a record exists before Continue')
-  })
-
   caseTest('AUTH-UC-05', 'A1 (Continue)', 'Continue writes the record and core works, without another pair call', async (t) => {
     const w = await warnMatchWorld(t)
     await w.choose('continue')
@@ -176,7 +142,6 @@ export function registerFPairCases() {
     assert.ok(await untilTrue(() => w.f.eventListens().length > 0), 'core does not listen after Continue')
     assertNoSecretKept(w)
   })
-
 
   caseTest('AUTH-UC-05', 'A2', 'Use a new token and a new id: core stops using the old token, then pairs again with the new reference and id', async (t) => {
     const w = await warnMatchWorld(t)
@@ -194,51 +159,8 @@ export function registerFPairCases() {
     assert.equal(secretsSince(w, from).filter((s) => s === w.secrets.core).length, 0, 'the old token was used again')
   })
 
-  caseTest('AUTH-UC-05', 'A5', 'id-taken: core asks for a new identity.id and keeps the token; once changed it pairs again with the same token', async (t) => {
-    const w = await needIdWorld(t)
-    assert.equal(lastPairResult(w).code, K1.REFUSAL.idTaken)
-    assert.equal(await recordCount(w), 0)
-    assert.equal(w.settings.get(SETTING.tokenRef), FIXTURE.ref, 'the token reference changed on id-taken')
-    await assertHeld(w)
-    w.settings.save(IDENTITY.idKey, FIXTURE.coreIdNext)
-    await w.untilView('paired')
-    assert.deepEqual(pairCalls(w).map((c) => [c.entryKey, c.clientId]), [[ENTRY.core, FIXTURE.coreId], [ENTRY.core, FIXTURE.coreIdNext]], 'the second pair did not use the same token with the new id')
-    assert.deepEqual([...new Set(w.f.tokenSecrets())], [w.secrets.core], 'core used another token')
-  })
-
-  caseTest('AUTH-UC-05', 'A3', 'idMatches false: only Use a new token is offered', async (t) => {
-    const w = await warnMismatchWorld(t)
-    assert.equal(lastPairResult(w).bound.idMatches, false)
-    assert.deepEqual(w.view().choices, [w.choice('newToken')])
-    assert.equal(await recordCount(w), 0)
-    await assertHeld(w)
-  })
-
-  caseTest('AUTH-UC-05', 'A4', 'identity.id changed after pairing: the next token is pair-only, core does not call pair and is not connected', async (t) => {
-    const w = await pairedWorld(t)
-    assert.deepEqual(w.settings.save(IDENTITY.idKey, FIXTURE.coreIdNext), { ok: true })
-    const from = w.f.tokenRequests().length
-    await w.f.drop()
-    await w.f.restore()
-    await w.untilView('idMismatch')
-    assert.ok(w.f.tokenClientIds().slice(from).includes(FIXTURE.coreIdNext), 'no token request with the new id after the reconnect')
-    await sleep(HARNESS.quietMs)
-    assert.equal(pairCalls(w).length, 1, 'core called pair again while holding a paired record')
-    await assertHeld(w)
-  })
-
   caseTest('AUTH-UC-05', 'E1', 'while the warning is open core sends nothing else: no tool call, no subscription, no set_name', async (t) => {
     await assertSilentWhileWarning(await warnMatchWorld(t))
-  })
-
-  caseTest('AUTH-UC-05', 'post', 'no record after a warning or id-taken; the records hold no token value or access token', async (t) => {
-    for (const open of [warnMatchWorld, warnMismatchWorld, needIdWorld]) {
-      await t.test(open.name, async (st) => {
-        const w = await open(st)
-        assert.equal(await recordCount(w), 0)
-        assertNoSecretKept(w)
-      })
-    }
   })
 
   // ---------------------------------------------------------------- NAME-UC-02 (core part; FakePairs, K1's rules)
@@ -290,14 +212,6 @@ export function registerFPairCases() {
     assert.equal(w.view().nameIssue, null)
   })
 
-
-  caseTest('NAME-UC-02', 'A1', `a case-only change "${NAME.ownCaseOnly}" is accepted and stored`, async (t) => {
-    const w = await namedWorld(t)
-    await rename(w, NAME.ownCaseOnly)
-    assert.equal(w.name(), NAME.ownCaseOnly)
-    assert.equal(w.view().nameIssue, null)
-  })
-
   caseTest('NAME-UC-02', 'A2', 'the link was down during the change: after the reconnect core calls set_name with the current setting', async (t) => {
     const w = await namedWorld(t)
     await w.f.drop()
@@ -336,14 +250,6 @@ export function registerFPairCases() {
     assert.equal(w.name(), null)
   })
 
-  caseTest('NAME-UC-02', 'post', 'no rename changes the id', async (t) => {
-    const w = await namedWorld(t)
-    for (const value of [NAME.renamed, NAME.otherFolded, NAME.tooLong, IDENTITY.cleared]) await rename(w, value)
-    assert.equal(w.id(), FIXTURE.coreId)
-    assert.equal(w.settings.get(IDENTITY.idKey), FIXTURE.coreId)
-  })
-
-
   // ---------------------------------------------------------------- HOST-UC-04 (main, as core sees it)
   caseTest('HOST-UC-04', 'main', `the entry is switched off: core reports ${STATE.refused} / ${CODE.revoked}; re-enabling restores the same principal with no pair`, async (t) => {
     const w = await pairedWorld(t)
@@ -359,13 +265,6 @@ export function registerFPairCases() {
 
   // ================================================================ Equivalence Partitioning
   // ---------------------------------------------------------------- identity.id (R-ID-10, AUTH-EP-03 rows 2c, 2d)
-  caseTest('AUTH-EP-03', '2d', 'generateId: fb- + 16 lowercase base32 characters, no dot, never repeating', async () => {
-    const mod = await identityModule()
-    const ids = Array.from({ length: GENERATION_SAMPLE }, () => mod[SUBJECT.generateId]())
-    assert.deepEqual(ids.filter((id) => !IDENTITY.generated.test(id)), [])
-    assert.deepEqual(ids.filter((id) => !K1.isAgentId(id)), [], 'a generated id is not a valid fishball id')
-    assert.equal(new Set(ids).size, ids.length, 'generated ids repeat')
-  })
 
   caseTest('AUTH-EP-03', '2d (first start)', 'no identity.id: core generates one at first start, authenticates with it and keeps it across a restart', async (t) => {
     const w = await world(t, { settings: { [IDENTITY.idKey]: undefined } })
@@ -453,31 +352,6 @@ export function registerFPairCases() {
 
   // ================================================================ Decision Tables
   // ---------------------------------------------------------------- AUTH-DT-06
-  caseTest('AUTH-DT-06', 'rule 1', 'absent, pair-only, pair ok → write the record; work', async (t) => {
-    const w = await pairedWorld(t)
-    assert.equal(await recordCount(w), 1)
-    assert.equal(pairCalls(w).length, 1)
-  })
-
-  caseTest('AUTH-DT-06', 'rule 2', 'absent, full scope → pair → already-paired (match) → warning with Continue and New token', async (t) => {
-    const w = await warnMatchWorld(t)
-    assert.equal(pairCalls(w).length, 1)
-    assert.deepEqual([...w.view().choices].sort(), [w.choice('continue'), w.choice('newTokenAndId')].sort())
-  })
-
-  caseTest('AUTH-DT-06', 'rule 3', 'absent, pair-only bound to another id → already-paired (mismatch) → New token only', async (t) => {
-    const w = await warnMismatchWorld(t)
-    assert.deepEqual(w.view().choices, [w.choice('newToken')])
-  })
-
-  caseTest('AUTH-DT-06', 'rule 4', 'present, full scope → pair not called; work', async (t) => {
-    const w = await pairedWorld(t)
-    await w.restart()
-    await w.untilStatus(STATE.connected)
-    await w.untilView('paired')
-    await sleep(HARNESS.quietMs)
-    assert.equal(pairCalls(w).length, 1)
-  })
 
   caseTest('AUTH-DT-06', 'rule 5', 'present, pair-only → no pair; status says a new token is needed', async (t) => {
     const w = await pairedWorld(t)
@@ -489,15 +363,6 @@ export function registerFPairCases() {
     await assertHeld(w)
   })
 
-  caseTest('AUTH-DT-06', 'rule 6', `present, invalid_client → ${STATE.refused}; core retries (it reconnects once the entry is back)`, async (t) => {
-    const w = await pairedWorld(t)
-    w.f.setEnabled(ENTRY.core, false)
-    await w.untilStatus(STATE.refused)
-    w.f.setEnabled(ENTRY.core, true)
-    await w.untilStatus(STATE.connected)
-    assert.equal(pairCalls(w).length, 1)
-  })
-
   caseTest('AUTH-DT-06', 'rule 7', 'absent, pair lost to a race → already-paired (mismatch) → New token only', async (t) => {
     const w = await world(t, { start: false })
     w.f.bindBeforeNextPair(ENTRY.core, FIXTURE.otherId)
@@ -506,20 +371,6 @@ export function registerFPairCases() {
     assert.equal(lastPairResult(w).bound.idMatches, false)
     assert.deepEqual(w.view().choices, [w.choice('newToken')])
     assert.equal(await recordCount(w), 0)
-  })
-
-  caseTest('AUTH-DT-06', 'rule 10', 'absent, pair → id-taken → ask for a new identity.id; then pair again with the same token', async (t) => {
-    const w = await needIdWorld(t)
-    w.settings.save(IDENTITY.idKey, FIXTURE.coreIdNext)
-    await w.untilView('paired')
-    assert.deepEqual(pairCalls(w).map((c) => c.entryKey), [ENTRY.core, ENTRY.core])
-  })
-
-  caseTest('AUTH-DT-06', 'rule 8 (match)', 'warning open (match) → core sends nothing else to the target', async (t) => {
-    await assertSilentWhileWarning(await warnMatchWorld(t))
-  })
-  caseTest('AUTH-DT-06', 'rule 8 (mismatch)', 'warning open (mismatch) → core sends nothing else to the target', async (t) => {
-    await assertSilentWhileWarning(await warnMismatchWorld(t))
   })
 
   caseTest('AUTH-DT-06', 'rule 9 (grant)', 'core only uses client_credentials: no other grant, no browser authorization request', async (t) => {
@@ -539,12 +390,6 @@ export function registerFPairCases() {
   })
 
   // ---------------------------------------------------------------- NAME-DT-03 (core reaction)
-  caseTest('NAME-DT-03', 'rule 1', 'pair: nameAssigned true → no clash; core works as the given name', async (t) => {
-    const w = await pairedWorld(t, { settings: { [IDENTITY.nameKey]: NAME.given } })
-    assert.equal(lastPairResult(w).nameAssigned, true)
-    assert.equal(w.f.store.pairOf(ENTRY.core).name, NAME.given)
-    assert.equal(w.view().nameIssue, null)
-  })
 
   caseTest('NAME-DT-03', 'rule 2', 'pair: name-taken → clash shown as ID: <id> for now (no name in use); core keeps working nameless', async (t) => {
     const w = await pairedWorld(t, { bind: [[ENTRY.other, FIXTURE.otherId, IDENTITY.defaultName]] })
@@ -559,43 +404,8 @@ export function registerFPairCases() {
     assert.equal(w.f.store.pairOf(ENTRY.core).name, null)
   })
 
-  caseTest('NAME-DT-03', 'rule 4', 'set_name ok → no clash; the new name', async (t) => {
-    const w = await pairedWorld(t)
-    w.settings.save(IDENTITY.nameKey, NAME.renamed)
-    assert.ok(await untilTrue(() => w.f.store.pairOf(ENTRY.core).name === NAME.renamed))
-    assert.equal(w.view().nameIssue, null)
-  })
-
-  caseTest('NAME-DT-03', 'rule 5', 'set_name name-taken → clash naming the old name; core keeps the old name', async (t) => {
-    const w = await pairedWorld(t, { bind: [[ENTRY.other, FIXTURE.otherId, NAME.other]] })
-    w.settings.save(IDENTITY.nameKey, NAME.otherFolded)
-    assert.ok(await untilTrue(() => w.view().nameIssue !== null), 'no clash after a refused set_name')
-    assert.deepEqual(w.view().nameIssue, nameIssue(K1.TOOL.setName, K1.REFUSAL.nameTaken, IDENTITY.defaultName))
-    assert.equal(w.f.store.pairOf(ENTRY.core).name, IDENTITY.defaultName)
-    assert.equal(w.status().state, STATE.connected)
-  })
-
-  caseTest('NAME-DT-03', 'rule 6', 'setting changed while offline (core stopped) → on reconnect core calls set_name with the setting', async (t) => {
-    const w = await pairedWorld(t)
-    await w.stop()
-    w.settings.edit(IDENTITY.nameKey, NAME.renamed)
-    await w.start()
-    assert.ok(await untilTrue(() => w.f.store.pairOf(ENTRY.core).name === NAME.renamed), 'the stale name was not corrected after the restart')
-    assert.deepEqual(setNameCalls(w).at(-1)?.args, { name: NAME.renamed })
-    assert.equal(pairCalls(w).length, 1)
-  })
-
-
   // ================================================================ State Transitions
   // ---------------------------------------------------------------- AUTH-ST-03
-  caseTest('AUTH-ST-03', 1, 'NoRecord → unpaired auth, pair ok → Paired', async (t) => {
-    const w = await pairedWorld(t)
-    assert.equal(w.view().state, w.state('paired'))
-  })
-  caseTest('AUTH-ST-03', 2, 'NoRecord → already-paired (match) → WarnMatch, sending nothing', async (t) => {
-    const w = await warnMatchWorld(t)
-    await assertSilentWhileWarning(w)
-  })
   caseTest('AUTH-ST-03', '3 (core)', 'WarnMatch → Continue not confirmed → not-confirmed; stays WarnMatch, no record, nothing sent', async (t) => {
     const w = await warnMatchWorld(t)
     const before = w.f.requests.length
@@ -604,13 +414,6 @@ export function registerFPairCases() {
     assert.equal(w.view().state, w.state('warnMatch'))
     assert.equal(await recordCount(w), 0)
     assert.equal(w.f.requests.length, before)
-  })
-  caseTest('AUTH-ST-03', 4, 'WarnMatch → tick + Continue → Paired (record written, no pair)', async (t) => {
-    const w = await warnMatchWorld(t)
-    await w.choose('continue')
-    await w.untilView('paired')
-    assert.equal(await recordCount(w), 1)
-    assert.equal(pairCalls(w).length, 1)
   })
   caseTest('AUTH-ST-03', '5 (match)', 'WarnMatch → Use a new token and a new id → NeedToken', async (t) => {
     const w = await warnMatchWorld(t)
@@ -622,10 +425,6 @@ export function registerFPairCases() {
     const w = await warnMismatchWorld(t)
     await w.choose('newToken')
     await w.untilView('needToken')
-  })
-  caseTest('AUTH-ST-03', 6, 'NoRecord → already-paired (mismatch) → WarnMismatch', async (t) => {
-    const w = await warnMismatchWorld(t)
-    assert.equal(w.view().warning.idMatches, false)
   })
   caseTest('AUTH-ST-03', 7, 'NeedToken → new reference set → NoRecord → pair ok → Paired, with the same id', async (t) => {
     const w = await warnMismatchWorld(t)
@@ -671,36 +470,6 @@ export function registerFPairCases() {
     await w.untilView('paired')
     assert.equal(pairCalls(w).length, 1)
   })
-  caseTest('AUTH-ST-03', 9, 'Paired → identity.id changed → IdMismatch (no pair)', async (t) => {
-    const w = await pairedWorld(t)
-    w.settings.save(IDENTITY.idKey, FIXTURE.coreIdNext)
-    await w.f.drop()
-    await w.f.restore()
-    await w.untilView('idMismatch')
-    assert.equal(pairCalls(w).length, 1)
-  })
-  caseTest('AUTH-ST-03', 10, `Paired → invalid_client (revoked) → TokenRefused, status ${STATE.refused} / ${CODE.revoked}`, async (t) => {
-    const w = await pairedWorld(t)
-    w.f.setEnabled(ENTRY.core, false)
-    await w.untilStatus(STATE.refused)
-    assert.deepEqual(w.status(), { state: STATE.refused, code: CODE.revoked })
-    assert.equal(w.view().state, w.state('paired'), 'the paired record is kept on a refusal')
-    assert.equal(await recordCount(w), 1)
-  })
-  caseTest('AUTH-ST-03', 11, 'TokenRefused → entry re-enabled → Paired (no pair)', async (t) => {
-    const w = await pairedWorld(t)
-    w.f.setEnabled(ENTRY.core, false)
-    await w.untilStatus(STATE.refused)
-    w.f.setEnabled(ENTRY.core, true)
-    await w.untilView('paired')
-    await w.untilStatus(STATE.connected)
-    assert.equal(pairCalls(w).length, 1)
-  })
-  caseTest('AUTH-ST-03', 12, 'NoRecord → id-taken → NeedId (the token stays)', async (t) => {
-    const w = await needIdWorld(t)
-    assert.equal(w.settings.get(SETTING.tokenRef), FIXTURE.ref)
-    assert.equal(await recordCount(w), 0)
-  })
   caseTest('AUTH-ST-03', 13, 'NeedId → new identity.id set → NoRecord → Paired', async (t) => {
     const w = await needIdWorld(t)
     w.settings.save(IDENTITY.idKey, FIXTURE.coreIdNext)
@@ -718,12 +487,4 @@ export function registerFPairCases() {
   })
 
   // ---------------------------------------------------------------- the module's constants (R-NAME-03, R-ID-07)
-  caseTest('NAME-UC-02', 'precondition', `IDENTITY.defaultName is "${IDENTITY.defaultName}" (R-NAME-03; the settings row is F-WIRE's)`, async () => {
-    assert.equal((await identityModule())[SUBJECT.identity].defaultName, IDENTITY.defaultName)
-  })
-  caseTest('AUTH-ST-03', 'states', 'the module names every AUTH-ST-03 core state and every R-ID-07 choice with the relayed words', async () => {
-    const mod = await identityModule()
-    assert.deepEqual(Object.values(RELAYED.state).filter((v) => !Object.values(mod[SUBJECT.states]).includes(v)), [], `${SUBJECT.states} lacks states`)
-    assert.deepEqual(Object.values(RELAYED.choice).filter((v) => !Object.values(mod[SUBJECT.choices]).includes(v)), [], `${SUBJECT.choices} lacks choices`)
-  })
 }

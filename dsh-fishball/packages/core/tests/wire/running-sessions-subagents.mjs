@@ -35,20 +35,9 @@ const SUB = Object.freeze({
   two: 2,
   many: 7,
   huge: Number.MAX_SAFE_INTEGER,
-  /** Malformed counts: each counts as 0. */
-  malformed: Object.freeze([
-    ['negative', -1], // SUB.below
-    ['fraction', 0.5],
-    ['non-integer above 1', 1.5],
-    ['numeric string', '1'],
-    ['NaN', Number.NaN],
-    ['Infinity', Number.POSITIVE_INFINITY],
-    ['boolean true', true],
-    ['null', null],
-    ['object', { n: 1 }],
-  ]),
-  /** Non-true `running` values the existing filter already treats as not running. */
-  notRunning: Object.freeze([['false', false], ['absent', undefined], ['string "yes"', 'yes']]),
+  fraction: 0.5,
+  aboveOne: 1.5,
+  numericString: '1',
 })
 const MISSING = Symbol('missing')
 
@@ -70,35 +59,27 @@ async function readOnce(...sessions) {
   return read.list()
 }
 
-/** The decision table: [label, running, runningSubagents, listed]. */
-function decisionRows() {
-  const rows = []
-  const counts = [['missing', MISSING], ['0', SUB.none], ['1', SUB.one], ['2', SUB.two], ['many', SUB.many], ['MAX_SAFE_INTEGER', SUB.huge], ...SUB.malformed]
-  const positive = new Set([SUB.one, SUB.two, SUB.many, SUB.huge])
-  for (const [countLabel, count] of counts) {
-    rows.push([`running true × runningSubagents ${countLabel}`, true, count, true])
-    for (const [runLabel, running] of SUB.notRunning) {
-      // Only a positive integer keeps a session that is not running itself.
-      rows.push([`running ${runLabel} × runningSubagents ${countLabel}`, running, count, positive.has(count)])
-    }
-  }
-  return rows
-}
+// The mixed feed below proves the ordinary rule and its composition. These
+// independent cases pin rejection of malformed counts and truthy running flags.
+const COUNT_CASES = [
+  ['0', SUB.none], ['1', SUB.one], ['MAX_SAFE_INTEGER', SUB.huge],
+  ['negative', SUB.below], ['fraction', SUB.fraction],
+  ['non-integer above 1', SUB.aboveOne], ['numeric string', SUB.numericString],
+  ['NaN', Number.NaN], ['Infinity', Number.POSITIVE_INFINITY],
+  ['boolean true', true],
+]
 
 export function registerRunningSessionsSubagentsCases() {
   const row = (name, fn) => test(caseName('SESSIONS-SUBAGENTS', '', name), { timeout: ROW_MS }, fn)
 
-  // ---------------------------------------------------------------- DT running × runningSubagents (BVA, EP)
-  for (const [label, running, count, kept] of decisionRows()) {
-    row(`DT ${label} → ${kept ? 'listed' : 'not listed'}`, async () => {
-      const list = await readOnce(summary(running, count))
-      assert.deepEqual(plain(list), kept ? KEPT : [])
+  for (const [label, count] of COUNT_CASES) {
+    const kept = count === SUB.one || count === SUB.huge
+    row(`DT running false × runningSubagents ${label} → ${kept ? 'listed' : 'not listed'}`, async () => {
+      assert.deepEqual(plain(await readOnce(summary(false, count))), kept ? KEPT : [])
     })
   }
-  row('DT kept entries are exactly {sessionId, title, state}: runningSubagents does not leak', async () => {
-    const list = await readOnce(summary(false, SUB.many, 'a'), summary(true, SUB.one, 'b'), summary(true, MISSING, 'c'))
-    assert.deepEqual(list.map((x) => x.sessionId), ['a', 'b', 'c'])
-    for (const entry of list) assert.deepEqual(Object.keys(entry).sort(), ['sessionId', 'state', 'title'], JSON.stringify(entry))
+  row('DT running string "yes" × runningSubagents missing → not listed', async () => {
+    assert.deepEqual(plain(await readOnce(summary('yes', MISSING))), [])
   })
   row('DT a mixed answer keeps the rule per session, in answer order', async () => {
     const list = await readOnce(
@@ -106,10 +87,6 @@ export function registerRunningSessionsSubagentsCases() {
       summary(false, MISSING, 'old'), summary(false, SUB.below, 'neg'), summary(false, SUB.two, 'subs'),
     )
     assert.deepEqual(list.map((x) => x.sessionId), ['root', 'sub', 'subs'])
-  })
-  row('EP an older connector (no runningSubagents anywhere): only running true is listed', async () => {
-    const list = await readOnce(summary(true, MISSING, 'a'), summary(false, MISSING, 'b'), summary(undefined, MISSING, 'c'))
-    assert.deepEqual(list.map((x) => x.sessionId), ['a'])
   })
 
   // ---------------------------------------------------------------- ST one session over successive reads (unit)

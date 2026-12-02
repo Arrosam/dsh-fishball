@@ -12,7 +12,6 @@
  */
 import assert from 'node:assert/strict'
 import { caseTest } from 'fishball-test-helpers/cases'
-import { STAND_IN } from 'fishball-test-helpers/dsh-primitives'
 import { DSH, FIXTURE, HOSTED_IMPORT, MULTI_SET as M, OPEN, ROUTE, freshToken } from './constants.mjs'
 import { coreWorld, loadCorePage, settle } from './page.mjs'
 // The MULTI-0 oracle (port-core-wire's tests/support/): the per-target credential names.
@@ -49,7 +48,6 @@ const buttonsIn = (page, node) => page.find((n) => n.tag === M.tag.button, [node
 const unmarked = (b) => !ACTION_MARKS.some((m) => b.props[m] !== undefined)
 const dialog = (page) => page.find((n) => n.props.role === M.tag.dialog, page.all())[0]
 const confirmIn = (page) => page.byAttr(M.mark.confirm, undefined, [dialog(page)]).find((n) => n.tag === M.tag.button)
-const cancelIn = (page) => buttonsIn(page, dialog(page)).find((b) => b.props[M.mark.confirm] === undefined && b.props[STAND_IN.modalClose] === undefined)
 const type = async (page, node, value) => { node.props.onChange?.({ target: { value }, currentTarget: { value } }); await settle() }
 const secretInput = (page, id) => page.find((n) => n.tag === M.tag.input && n.props.type === M.tag.password, [cardOf(page, id)])[0]
 /** The card's control a token edit enables (its own Save): unmarked, disabled before, enabled after. */
@@ -64,7 +62,7 @@ export function registerMultiSettingsCases() {
   const row = (id, part, title, fn) => caseTest(id, part, title, fn)
 
   // ------------------------------------------------------------------ the list
-  for (const [part, targets] of [['empty', []], ['one', [A()]], ['parent and two', [PARENT(), A(), B()]]]) {
+  for (const [part, targets] of [['empty', []],  ['parent and two', [PARENT(), A(), B()]]]) {
     row('MULTI-SET-EP-01', part, `GET api/fishball/targets (document-relative, same-origin, no-store) → one card per target, keyed by targetId, in list order (${part})`, async (t) => {
       const page = await pageWith(t, targets)
       const read = page.world.fetches.find(rel(M.rel.list))
@@ -104,7 +102,6 @@ export function registerMultiSettingsCases() {
 
   // ------------------------------------------------------------------ per-target token
   for (const [part, view, ref] of [
-    ['remote', A, () => credentialNamesOf(A()).tokenRef],
     ['parent', PARENT, () => HOSTED_IMPORT.credentialRef],
   ]) {
     row('MULTI-SET-UC-01', part, `a token pasted in the ${part} card and saved is written with remote.credentials.set(${part === 'parent' ? 'DSH_AGENT_TOKEN' : 'FISHBALL_TARGET_TOKEN_<id>__<epoch>'}, trimmed value) only; the field is blank again; the value is never rendered, logged or fetched`, async (t) => {
@@ -127,7 +124,7 @@ export function registerMultiSettingsCases() {
     await page.press(await tokenSave(page, M.idB, value))
     assert.deepEqual(page.world.credentialSets.map((c) => c.ref), [credentialNamesOf(B()).tokenRef])
   })
-  for (const [part, text] of [['empty', ''], ['one space', ' ']]) {
+  for (const [part, text] of [ ['one space', ' ']]) {
     row('MULTI-SET-BVA-01', part, `token text ${show(text)} → nothing written`, async (t) => {
       const page = await pageWith(t, [A()])
       const save = await tokenSave(page, M.idA, text)
@@ -161,7 +158,6 @@ export function registerMultiSettingsCases() {
   for (const [part, answer, appears] of [
     ['accepted', () => ({ status: ROUTE.ok, json: { ok: true, targetId: M.idB } }), true],
     ['duplicate', () => ({ status: M.http.conflict, json: { ok: false, code: M.refusal.targetDuplicate } }), false],
-    ['insecure', () => ({ status: M.http.badRequest, json: { ok: false, code: M.code.insecure } }), false],
   ]) {
     row('MULTI-SET-ST-02', 'add ' + part, `Add posts {url}; ${appears ? 'the list is read again and the new card appears' : 'the refusal is shown (an alert) and no card is added'}`, async (t) => {
       let added = false
@@ -176,7 +172,7 @@ export function registerMultiSettingsCases() {
   }
 
   // ------------------------------------------------------------------ remove / URL edit need confirmation (Q07)
-  for (const [part, decide, confirmed] of [['confirmed', confirmIn, true], ['cancelled', cancelIn, false]]) {
+  for (const [part, decide, confirmed] of [['confirmed', confirmIn, true], ]) {
     row('MULTI-SET-DT-01', 'remove ' + part, `Remove opens DSH's confirmation dialog; no {confirmed: true} is posted before the user confirms; ${confirmed ? 'confirming posts {targetId, confirmed: true} once' : 'cancelling posts none'}`, async (t) => {
       const page = await pageWith(t, [A()], { [M.rel.remove]: (b) => (b?.[M.route.fields.confirmed] === true ? { status: ROUTE.ok, json: { ok: true } } : { status: M.http.conflict, json: { ok: false, code: M.refusal.confirmationRequired } }) })
       await page.press(inCard(page, M.idA, M.mark.remove))

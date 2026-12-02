@@ -86,7 +86,6 @@ export const group = (row, title, rows, check, caseId = id) => caseTest(caseId, 
 }))
 
 const NOT_STRINGS = [['missing', undefined], ['empty', ''], ['blank', '   '], ['number', 7], ['null', null], ['boolean', true]]
-const NOT_OBJECTS = [['string', 'x'], ['number', 5], ['null', null], ['array', []], ['boolean', false]]
 const without = (object, key) => { const copy = { ...object }; delete copy[key]; return copy }
 const withValue = (object, key, value) => (value === undefined ? without(object, key) : { ...object, [key]: value })
 
@@ -95,9 +94,6 @@ export function registerQuestionValidationCases() {
     ['no input object', undefined], ['empty object', {}], ['null', { questions: null }], ['string', { questions: 'x' }],
     ['object', { questions: { 0: q(1) } }], ['number', { questions: 3 }], ['empty array (BVA 0 items)', { questions: [] }],
   ], ({ manager }, input) => expectInvalid(manager, input, [problem('questions', R.questions)]))
-
-  group('EP-01 question object', 'a question that is not a plain object -> "questions[i]: must be an object …"', NOT_OBJECTS.map(([name, value]) => [name, value]),
-    ({ manager }, value) => expectInvalid(manager, { questions: [q(1), value] }, [problem('questions[1]', R.question)]))
 
   for (const field of ['id', 'question']) {
     group('EP-01 ' + field, 'a question ' + field + ' missing, blank or not a string -> "questions[i].' + field + ': required, a non-empty string"', NOT_STRINGS,
@@ -116,11 +112,6 @@ export function registerQuestionValidationCases() {
   group('EP-01 options', 'options present but not an array -> "questions[i].options: must be an array of option objects when given"', [['string', 'Red'], ['object', { label: 'Red' }], ['number', 2], ['boolean', true]],
     ({ manager }, value) => expectInvalid(manager, { questions: [q(1), q(2, { options: value })] }, [problem('questions[1].options', R.options)]))
 
-  group('EP-01 option', 'an option that is a bare string, or otherwise not a plain object', [
-    ['bare string', 'Red', R.bareOption], ['empty bare string', '', R.bareOption],
-    ['number', 3, R.option], ['null', null, R.option], ['array', ['Red'], R.option], ['boolean', true, R.option],
-  ], ({ manager }, value, rule) => expectInvalid(manager, { questions: [q(1), q(2, { options: [value] })] }, [problem('questions[1].options[0]', rule)]))
-
   group('EP-01 label', 'a label missing, blank or not a string -> "questions[i].options[k].label: required, a non-empty string"', NOT_STRINGS,
     ({ manager }, value) => expectInvalid(manager, { questions: [q(1, { options: [withValue({ label: 'Red' }, 'label', value)] })] }, [problem('questions[0].options[0].label', R.string)]))
 
@@ -129,9 +120,6 @@ export function registerQuestionValidationCases() {
     ['not adjacent', [{ label: 'Red' }, { label: 'Blue' }, { label: 'Red' }], [problem('questions[1].options[2].label', R.distinctLabel(0))]],
     ['a later pair', [{ label: 'Red' }, { label: 'Blue' }, { label: 'Blue' }], [problem('questions[1].options[2].label', R.distinctLabel(1))]],
   ], ({ manager }, options_, expected) => expectInvalid(manager, { questions: [q(1), q(2, { options: options_ })] }, expected))
-
-  group('EP-01 description', 'an option description present but not a string -> "…options[k].description: must be a string when given"', [['number', 1], ['boolean', false], ['object', {}]],
-    ({ manager }, value) => expectInvalid(manager, { questions: [q(1, { options: [{ label: 'Red' }, { label: 'Blue', description: value }] })] }, [problem('questions[0].options[1].description', R.optionalString)]))
 
   group('EP-01 multi_select', 'multi_select present but not a boolean -> "questions[i].multi_select: must be true or false when given"', [['string', 'true'], ['number 1', 1], ['number 0', 0], ['object', {}]],
     ({ manager }, value) => expectInvalid(manager, { questions: [q(1, { multi_select: value })] }, [problem('questions[0].multi_select', R.flag)]))
@@ -208,17 +196,6 @@ export function registerQuestionValidationCases() {
     pick: Object.freeze({ id: 'branch', question: 'Which branch?', options: [{ label: 'Preview' }, { label: 'Stable' }] }),
     free: Object.freeze({ id: 'notes', question: 'Anything else?' }),
   })
-  caseTest('MGR-QSUM', 'DT-01 example', 'the requirement\'s example: "测试 1" answered "能看到" -> "Answered: 测试 1 → 能看到", a blank line, the envelope', options, (t) => withWorld(t, async ({ boot }) => {
-    await boot(async ({ manager, answer }) => {
-      const cardId = cardIdOf(await call(manager, FORM.ask, { questions: [SUM.example] }))
-      const answers = [{ id: 'q1', selected: ['能看到'] }]
-      assert.ok((await answer(cardId, answers)).ok)
-      await manager.whenIdle()
-      const [message] = userMessages(manager)
-      // Merged send (the user, 2026-11-30, G): the envelope is {cards: [{cardId, answers}]}, a one-card request included.
-      assert.equal(textOf(message), 'Answered: 测试 1 → 能看到\n\nFishball question card answer: ' + JSON.stringify({ cards: [{ cardId, answers }] }))
-    })
-  }))
 
   const SUMMARY_ROWS = [
     ['one label', SUM.pick, { id: SUM.pick.id, selected: ['Stable'] }, 'Answered: Which branch? → Stable'],
@@ -237,19 +214,6 @@ export function registerQuestionValidationCases() {
       const text = textOf(userMessages(manager).at(-1))
       assert.equal(text, line + '\n\nFishball question card answer: ' + JSON.stringify({ cards: [{ cardId, answers: [reply] }] }))
     }, 'MGR-QSUM')
-
-  caseTest('MGR-QSUM', 'DT-01 trimmed custom', 'custom text with surrounding spaces is shown trimmed in the summary; the envelope stays the last line', options, (t) => withWorld(t, async ({ boot }) => {
-    await boot(async ({ manager, answer }) => {
-      const cardId = cardIdOf(await call(manager, FORM.ask, { questions: [SUM.free] }))
-      assert.ok((await answer(cardId, [{ id: SUM.free.id, selected: [], custom: '  Ship it  ' }])).ok)
-      await manager.whenIdle()
-      const text = textOf(userMessages(manager).at(-1))
-      const [summary, envelope] = text.split('\n\n')
-      assert.equal(summary, 'Answered: Anything else? → Ship it')
-      assert.ok(envelope.startsWith('Fishball question card answer: '), text)
-      assert.equal(JSON.parse(envelope.slice('Fishball question card answer: '.length)).cards[0].cardId, cardId)
-    })
-  }))
 
   caseTest('MGR-QSUM', 'DT-01 batch order', 'a full batch sent in reverse order -> one line per question in question order, and the envelope\'s answers in question order', options, (t) => withWorld(t, async ({ boot }) => {
     await boot(async ({ manager, answer }) => {

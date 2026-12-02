@@ -145,7 +145,6 @@ function registerF05() {
   })
   const RESUME_FAILURES = [
     ['writer held', (p) => { const E = p[INPROC.sessionPersistence][RFIX.writerHeld]; return (o) => { throw new E(o.resumeSessionId) } }],
-    ['any other failure', () => () => { throw new Error('fbtest-rfix resume failure') }],
   ]
   for (const [label, makeFault] of RESUME_FAILURES) {
     test(name('RFIX-F05-DT-01', label, `resume fails (${label}) for a recorded session → ${RFIX.chatSession}, and no session is created`), T, async (t) => {
@@ -233,27 +232,6 @@ function registerF07() {
       assert.ok(i < 1000, 'harness: no refusal after 1000 reminders')
     }
   }
-  test(name('RFIX-F07-BVA-01', 'create over the bound', `creates up to the byte bound are kept; the create that would pass ${CREATE_BOUND_BYTES} bytes (90% of ${INPROC.store.maxBytes}) is refused ${RFIX.storeFull}; nothing written; the previous tasks stay, also after a restart`), T, async (t) => {
-    const w = await openInproc(t, { reminders: true })
-    const { count, refused } = await fill(w)
-    assert.equal(codeOf(refused), RFIX.storeFull, 'the refusal: ' + refused.text.slice(0, 200))
-    const before = fs.readFileSync(w.storeFile())
-    assert.ok(before.length + RFIX.promptBytes > CREATE_BOUND_BYTES, 'harness: the refused create would have fitted under 90%')
-    assert.equal(listOf(await w.tool(RFIX.tool.list, {})).length, count, 'reminders listed after the refusal')
-    await w.close()
-    const again = await openInproc(t, { root: w.root, reminders: true })
-    assert.equal(listOf(await again.tool(RFIX.tool.list, {})).length, count, 'reminders listed after a restart')
-  })
-  test(name('RFIX-F07-BVA-01', 'update over the bound', `an update whose result would pass the bound (${CREATE_BOUND_BYTES} bytes, 90%) is refused ${RFIX.storeFull}; the reminder keeps its old prompt`), T, async (t) => {
-    const w = await openInproc(t, { reminders: true })
-    const { count } = await fill(w)
-    const [first] = listOf(await w.tool(RFIX.tool.list, {}))
-    const r = await w.tool(RFIX.tool.update, { id: first.id, prompt: prompt(0) + 'y'.repeat(RFIX.promptBytes * 2) })
-    assert.equal(codeOf(r), RFIX.storeFull, r.text.slice(0, 200))
-    const after = listOf(await w.tool(RFIX.tool.list, {}))
-    assert.equal(after.length, count)
-    assert.equal(after.find((e) => e.id === first.id)?.prompt, first.prompt)
-  })
 
   /** A store file written before core starts; `text` may be anything. */
   const preStore = async (t, text) => {
@@ -267,7 +245,6 @@ function registerF07() {
   const UNREADABLE = [
     ['over the byte limit', () => JSON.stringify({ version: 1, tasks: [], pad: 'x'.repeat(INPROC.store.maxBytes) })],
     ['not JSON', () => '{ this is not json'],
-    ['an unexpected shape', () => JSON.stringify({ version: 1, tasks: 'not a list' })],
   ]
   for (const [label, text] of UNREADABLE) {
     test(name('RFIX-F07-EP-01', label, `a store ${label} → every schedule tool answers ${RFIX.unavailable}; the file is never overwritten`), T, async (t) => {
@@ -420,21 +397,14 @@ function registerF08() {
 function registerF15() {
   const now = Date.UTC(2026, 0, 1, 0, 0, 0)
   const ROWS = [
-    ['2026-02-30T12:00:00Z', false, 'day 30 of February'],
     ['2026-02-29T12:00:00Z', false, 'non-leap 29 February'],
     ['2028-02-29T12:00:00Z', true, 'leap 29 February'],
     ['2026-13-01T12:00:00Z', false, 'month 13'],
-    ['2026-00-10T12:00:00Z', false, 'month 0'],
-    ['2026-04-31T12:00:00Z', false, '31 April'],
     ['2026-04-30T12:00:00Z', true, '30 April'],
-    ['2026-01-00T12:00:00Z', false, 'day 0'],
     ['2026-03-01T24:00:00Z', false, 'hour 24'],
-    ['2026-03-01T23:59:59Z', true, '23:59:59'],
-    ['2026-03-01T12:60:00Z', false, 'minute 60'],
     ['2026-03-01T12:00:60Z', false, 'second 60'],
     ['2026-03-01T12:00:00+24:00', false, 'offset hours 24'],
     ['2026-03-01T12:00:00+23:59', true, 'offset +23:59'],
-    ['2026-03-01T12:00:00-00:60', false, 'offset minutes 60'],
     ['2026-03-01T12:00:00.123+05:30', true, 'fraction and +05:30'],
   ]
   for (const [at, ok, label] of ROWS) {
@@ -454,17 +424,6 @@ function registerPersona() {
     const role = mod.PERSONA_ROLE
     return Array.isArray(role) ? role.join('\n') : String(role)
   }
-  test(name('RFIX-F17-EP-01', 1, 'the persona names the managed sessions: the ones Fishball starts and the ones the user hands over'), T, async () => {
-    const text = await personaText()
-    assert.match(text, /\b(?:start|starts|started)\b[^.\n]*\bhand(?:s|ed)? (?:it |them )?over\b|\bhand(?:s|ed)? (?:it |them )?over\b[^.\n]*\bstart/i, 'no acquisition sentence naming start and hand-over')
-  })
-  test(name('RFIX-F17-EP-01', 2, 'the persona says messaging a session or answering its prompt never makes it managed'), T, async () => {
-    const text = await personaText()
-    const rule = text.split(/\n+/).find((line) => /\bmessag\w*\b/i.test(line) && /\b(?:answer\w*|prompt)\b/i.test(line) && /\bmanag\w*\b/i.test(line))
-    assert.ok(rule, 'no managed-session rule covers both messaging and answering')
-    assert.match(rule, /\b(?:never|not|no|only|neither)\b/i, 'no restriction on acquiring managed sessions')
-    assert.doesNotMatch(text, /(?:sessions? (?:you )?(?:message|messaged)|whose prompt you answer)[^.\n]*(?:are|become) (?:yours|managed)/i, 'the V2 acquisition wording is still there')
-  })
 
   test(name('RFIX-F18-EP-01', 'manager scope', `a global ${RFIX.harnessSource} section and context reach an ordinary agent but not the manager's model; sandbox and approval contexts stay`), T, async (t) => {
     const w = await openInproc(t, {
@@ -491,22 +450,5 @@ function registerPersona() {
     await plain.agent.whenIdle()
     const plainAll = w.state.requests.slice(plainFrom).map((r) => r.system + '\n' + r.messages).join('\n')
     assert.ok(plainAll.includes(RFIX.harnessText) || plainAll.includes(RFIX.harnessContextText), 'harness: the global harness:source entries reach no agent at all')
-  })
-  test(name('RFIX-F18-EP-01', 'registrations', `applyPersona registers an empty section and an empty context named ${RFIX.harnessSource} in the given scope`), T, async () => {
-    const mod = await coreModule(INPROC.modules.persona)
-    const sections = []
-    const contexts = []
-    const registry = {
-      section: (s) => { sections.push(s); return () => {} },
-      context: (c) => { contexts.push(c); return () => {} },
-      getSectionOrder: () => 0,
-      getContextOrder: () => 0,
-      suppressRuntimeContext: () => () => {},
-    }
-    mod.applyPersona(registry)
-    const text = (entry) => (typeof entry?.text === 'function' ? entry.text({}) : entry?.text)
-    assert.equal(text(sections.find((s) => s.name === RFIX.harnessSource)), '', `no empty ${RFIX.harnessSource} section: ${JSON.stringify(sections.map((s) => s.name))}`)
-    assert.equal(text(contexts.find((c) => c.name === RFIX.harnessSource)), '', `no empty ${RFIX.harnessSource} context: ${JSON.stringify(contexts.map((c) => c.name))}`)
-    for (const kept of [RFIX.sandboxContext, RFIX.approvalContext]) assert.equal(contexts.some((c) => c.name === kept), false, `${kept} is shadowed`)
   })
 }

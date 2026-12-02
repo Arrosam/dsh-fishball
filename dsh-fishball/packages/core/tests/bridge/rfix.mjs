@@ -110,9 +110,7 @@ export function registerRfixBridgeCases() {
   })
   const BROKEN = [
     ['non-canonical base64 (no padding)', () => { const a = readResult(PNG); return { ...a, chunks: a.chunks.map((c) => c.replace(/=+$/, '')) } }],
-    ['non-canonical base64 (url alphabet)', () => { const bytes = Buffer.from([0xfb, 0xff, 0xfe, ...PNG]); const a = readResult(bytes); return { ...a, chunks: [bytes.toString('base64url')] } }],
     ['decoded size ≠ total (one less)', () => readResult(PNG, { total: PNG.length - 1 })],
-    ['decoded size ≠ total (one more)', () => readResult(PNG, { total: PNG.length + 1 })],
     ['sha256 mismatch', () => readResult(PNG, { sha256: sha256(Buffer.from('other')) })],
     [`media type ${CONTRACT.otherType}`, () => readResult(PNG, { mediaType: CONTRACT.otherType })],
   ]

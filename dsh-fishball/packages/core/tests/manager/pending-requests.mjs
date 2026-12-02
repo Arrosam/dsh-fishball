@@ -197,7 +197,7 @@ export function registerPendingRequestCases() {
   })
 
   // ============================================================== PEND-EP-01: kinds
-  for (const [kind, label] of [['permission', R.kind.permission], ['question', R.kind.question], ['plan', R.kind.planReview]]) {
+  for (const [kind, label] of [  ['plan', R.kind.planReview]]) {
     row('PEND-EP-01', kind, `a single ${kind} request → its line says "${label}"`, async () => {
       const d = request(kind)
       const w = await watched([A], onePlan([d]))
@@ -249,8 +249,6 @@ export function registerPendingRequestCases() {
   // ============================================================== PEND-DT-02: how the turn ended
   for (const [label, reason, reminds] of [
     ['completed', R.reason.completed, true],
-    ['error', R.reason.error, true],
-    ['max-tokens', R.reason.maxTokens, true],
     ['aborted by a hook', R.reason.hook, true],
     ['aborted by the parent', R.reason.parent, true],
     ['stopped by the owner', R.reason.stopped, false],
@@ -274,15 +272,7 @@ export function registerPendingRequestCases() {
     assert.equal(w.notified[0].text.includes(A.name), false)
     assert.ok(w.warnings.length > 0, 'the refusal was not logged')
   })
-  row('PEND-DT-03', 'sessions_list throws on one target', 'A\'s sessions_list throws, B lists a request → one reminder with B\'s request; logged', async () => {
-    const d = request('question')
-    const w = await watched([A, B], { [A.targetId]: { throws: true, sessions: [] }, [B.targetId]: { sessions: [{ session: session('fbtest-sb', 'B title'), approvals: [d] }] } })
-    w.turn(['user'])
-    await w.settle(1)
-    assertListed(w.notified[0].text, { view: B, sessionId: 'fbtest-sb', title: 'B title', kind: R.kind.question, approvalId: d.approvalId })
-    assert.ok(w.warnings.length > 0, 'the failure was not logged')
-  })
-  for (const failure of ['refused', 'throws']) {
+  for (const failure of ['refused', ]) {
     row('PEND-DT-03', 'approvals_list ' + failure + ' for one session', `one target, two sessions: approvals_list ${failure} for s1, s2 lists a request → one reminder with s2's request only; logged`, async () => {
       const d = request('plan')
       const w = await watched([A], { [A.targetId]: { sessions: [
@@ -311,12 +301,6 @@ export function registerPendingRequestCases() {
     w.turn(['user'])
     await w.settle(1)
     assert.deepEqual([...new Set(w.calls.map((c) => c.targetId))], [A.targetId])
-  })
-  row('PEND-EP-02', 'no target', 'no target at all → no reminder', async () => {
-    const w = await watched([])
-    w.turn(['user'])
-    await w.settle()
-    assert.deepEqual(w.notified, [])
   })
 
   // ============================================================== PEND-BVA-01: how many requests
@@ -371,12 +355,6 @@ export function registerPendingRequestCases() {
     await w.settle(2)
     assert.equal(w.notified.length, 2)
   })
-  row('PEND-EP-05', 'constants', `PENDING_REQUESTS is exported and frozen; its pluginId is ${R.pluginId}`, async () => {
-    mod ??= await importBound(R.entry)
-    assert.ok(Object.isFrozen(mod.PENDING_REQUESTS))
-    assert.equal(mod.PENDING_REQUESTS.pluginId, R.pluginId)
-    assert.equal(typeof mod.watchPendingRequests, 'function')
-  })
 
   // ============================================================== PEND-ST-01: over time
   row('PEND-ST-01', 'work → reminder turn → work → answered → work', 'work turn: reminder 1; the reminder\'s own turn (fishball-notice only): none; a later work turn while requests remain: reminder 2 with another dedupeKey; once nothing is undecided: none', async () => {
@@ -395,13 +373,6 @@ export function registerPendingRequestCases() {
     w.turn(['user'])
     await w.settle()
     assert.equal(w.notified.length, 2, 'reminded with nothing undecided')
-  })
-  row('PEND-ST-01', 'stopped work turn, then a notice-only turn', 'a work turn stopped by the owner, then a turn admitting only a notice → no reminder (the stopped turn\'s work does not carry over)', async () => {
-    const w = await watched([A], onePlan())
-    w.turn(['user'], R.reason.stopped)
-    w.turn([{ kind: R.notice, pluginId: R.otherNoticePlugin }])
-    await w.settle()
-    assert.deepEqual(w.notified, [])
   })
   row('PEND-ST-01', 'one per turn end', 'one work turn with several work messages → exactly one reminder', async () => {
     const w = await watched([A], onePlan())

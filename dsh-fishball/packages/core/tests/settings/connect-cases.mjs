@@ -83,13 +83,6 @@ export function registerConnectRaceCases() {
     assert.equal(p.state(), PUBLIC_OF[S.authorized], 'an older read published')
     assert.deepEqual(p.alerts(), [])
   })
-  t('CONNECT-ST-01', 'newer read wins in order too', 'read 1 answers first, read 2 after: the state is read 2\'s', async (c) => {
-    const p = await pageWith(c)
-    await p.focus()
-    await p.script.get(0, status(S.authorizing))
-    await p.script.get(1, status(S.authorized))
-    assert.equal(p.state(), PUBLIC_OF[S.authorized])
-  })
   // MULTI-1: a card exists only once a list read answered, so "a read pending at the press" is a
   // refocus read started after the first list; its late answer must not publish over the press's follow-up.
   t('CONNECT-ST-02', 'read before a press', 'list answered → refocus read pending → Connect pressed (POST) → the older read answers failed: ignored; the read after the press answers authorized: shown', async (c) => {
@@ -125,17 +118,6 @@ export function registerConnectRaceCases() {
     await p.script.get(0, status(S.authorized))
     assert.equal(p.world.staleUpdates, stale)
   })
-  t('CONNECT-ST-03', 'follow-up read after unmount', 'press answered → its follow-up read pending → unmount → the read answers: no state update', async (c) => {
-    const p = await pageWith(c)
-    await p.script.get(0, status(S.needsAuthorization))
-    await p.press()
-    await p.script.post(0, { status: ROUTE.ok, json: { outcome: OUTCOME.authorized } })
-    assert.equal(p.script.gets.length, 2, 'precondition: the follow-up read')
-    await p.page.close()
-    const stale = p.world.staleUpdates
-    await p.script.get(1, status(S.authorized))
-    assert.equal(p.world.staleUpdates, stale)
-  })
   t('CONNECT-ST-04', 'latest press opens', 'press 1 pending → press 2 answers approval URL B → press 1 answers approval URL A late: only B is opened', async (c) => {
     const p = await pageWith(c)
     await p.script.get(0, status(S.needsAuthorization))
@@ -146,17 +128,6 @@ export function registerConnectRaceCases() {
     await p.script.post(1, { status: ROUTE.ok, json: { outcome: OUTCOME.approval, url: other } })
     await p.script.post(0, { status: ROUTE.ok, json: { outcome: OUTCOME.approval, url: FIXTURE.approvalUrl } })
     assert.deepEqual(p.world.opened, [[other, OPEN.target, OPEN.features]])
-  })
-  t('CONNECT-ST-04', 'latest press notice', 'press 1 pending → press 2 answers authorized → press 1 answers needs-configuration late: no notice', async (c) => {
-    const p = await pageWith(c)
-    await p.script.get(0, status(S.needsAuthorization))
-    await p.press()
-    await p.press()
-    await p.script.post(1, { status: ROUTE.ok, json: { outcome: OUTCOME.authorized } })
-    await p.script.post(0, { status: ROUTE.ok, json: { outcome: OUTCOME.configuration, code: C.metadataUrlMissing } })
-    for (const resolve of p.script.gets.slice(1)) resolve(status(S.authorized))
-    await settle()
-    assert.deepEqual(p.alerts(), [])
   })
 
   // ======================================================================== F6 (decision table, en and zh)

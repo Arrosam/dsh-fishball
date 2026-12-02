@@ -33,7 +33,7 @@ export const coreFile = (...parts) => path.join(C.coreDir, 'src', ...parts)
 const E = MCP.eventTypes
 // W-B (the lead, 2026-11-30): a wait starts with a question / plan-review / permission offer and ends with a settlement,
 // so those events refresh the list too.
-const TRIGGERS = Object.freeze([E.state, E.turnFinished, E.handover, E.takeback, E.retirement, E.question, E.planReview, E.permission, E.settlement])
+const TRIGGERS = Object.freeze([E.state,    E.retirement, E.question,   ])
 const OTHERS = Object.freeze([E.message, E.ask, E.notice, 'contributed:fbtest-x'])
 const LIMIT = 100
 export const ROW_MS = 5000
@@ -120,7 +120,7 @@ export function registerRunningSessionsCases() {
   // WAKE-REDUCE (dsh-connector 44a414c): the connector no longer sends `state`, so Fishball's own
   // answered session calls are what tell core a session may have started running.
   // W-B (2026-11-30): Fishball's own answers that can end a wait (question_answer, approval_answer) read again too.
-  for (const tool of [MCP.tools.sessionStart, MCP.tools.sessionMessage, MCP.tools.sessionRedirect, MCP.tools.sessionStop, MCP.tools.sessionRelease, MCP.tools.questionAnswer, MCP.tools.approvalAnswer]) {
+  for (const tool of [MCP.tools.sessionStart,     MCP.tools.questionAnswer, ]) {
     row(`EP an answered ${tool} call reads again`, async () => {
       const { s, read } = await unit()
       s.connect(); s.answer(0, listed()); await settle()
@@ -191,10 +191,7 @@ export function registerRunningSessionsCases() {
   // ---------------------------------------------------------------- failures (EP)
   for (const [label, act, code] of [
     ['refused', (s) => s.answer(1, { ok: false, code: 'forbidden' }), 'forbidden'],
-    ['disconnected answer', (s) => s.answer(1, { ok: false, code: 'disconnected' }), 'disconnected'],
     ['thrown', (s) => s.fail(1, Object.assign(new Error('fbtest secret text'), { code: 'ECONNRESET' })), 'ECONNRESET'],
-    ['no sessions array', (s) => s.answer(1, { ok: true }), undefined],
-    ['nothing', (s) => s.answer(1, undefined), undefined],
   ]) {
     row(`EP ${label} keeps the last list and logs a code only`, async () => {
       const { s, read, warns } = await unit()

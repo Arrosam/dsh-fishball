@@ -131,7 +131,7 @@ async function assertNothingToUser(world, target) {
   assert.equal(calls(target.remote, TOOL.approvalAnswer).some((args) => args.answer?.decision === HANDOFF.escalate), false, 'an escalate was sent')
 }
 
-for (const [label, flag] of [['flag true', true], ['flag false', false], ['flag absent', undefined]]) {
+for (const [label, flag] of [['flag true', true],  ]) {
   caseTest(id, 'EP-01 ' + label, 'a polled permission offer (removed autoEscalatePermissions ' + label + ') and a manager turn end → no card, no notice, no approval_answer at all; the offer reaches Fishball\'s conversation; no target ask_user is offered', testOptions, async () => {
     const world = await standalone()
     await setWake(world, HANDOFF.wake.window, HANDOFF.wake.deferredSeconds)

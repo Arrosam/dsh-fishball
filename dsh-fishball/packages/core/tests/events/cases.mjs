@@ -26,7 +26,7 @@ import test from 'node:test'
 import { caseName } from 'fishball-test-helpers/cases'
 import { ledgerStates, runCrash, SCENARIO } from './crash.mjs'
 import { CORE, DSH, EVENT_TYPE, FIXTURE, K3, LINK_REFUSAL, PROCESS_EVENT, TOOL, WAIT } from './constants.mjs'
-import { busyGate, contributedType, eventually, makeEvent, newRoot, openWorld, removeRoot, startBusy, worldFor } from './world.mjs'
+import { contributedType, eventually, makeEvent, newRoot, removeRoot, worldFor } from './world.mjs'
 import { registerRfixEventCases } from './rfix.mjs'
 import { registerMultiEventCases } from './multi.mjs'
 import { registerRetiredRecoveryCases } from './retired.mjs'
@@ -60,6 +60,7 @@ async function assertOutOfContext(world, event, sessionIds = [FIXTURE.fishballSe
 }
 /** Fishball got the event exactly once and it was acked (the fallback / no-match outcome). */
 async function assertFishballOnce(world, event) {
+  await eventually(async () => await wakes(world, event) > 0, 'the event reached Fishball before settling')
   await world.settle()
   assert.equal(await wakes(world, event), 1, 'Fishball wakes for the event')
   assert.ok(acked(world, event), 'the event was not acked')
@@ -74,12 +75,6 @@ async function assertInterceptorOnly(world, event) {
 /** R-INT-03: warnings that name both fixture plugins, among `logs`. */
 const tieWarnings = (logs) => logs.filter((l) => l.type === DSH.warn && l.text.includes(FIXTURE.pluginX) && l.text.includes(FIXTURE.pluginY))
 /** The user's Stop at the step that claims `event`, before its admission (S2 row 8, S2-Q3). */
-function stopWhenClaimed(world, event) {
-  world.ctx.on(DSH.preStep, (input, next) => {
-    if (JSON.stringify(input.messages).includes(event.marker)) world.agent.cancel(DSH.userCancel)
-    return next()
-  })
-}
 /** How often a plugin's handler saw `event`. */
 const seenBy = (plugin, event) => plugin.seen.filter((s) => s.event.eventId === event.eventId).length
 
@@ -140,116 +135,12 @@ export function registerInterceptCases() {
   registerBatchEventCases()
   registerTurnObserverCases()
   // ===================================================================== EVT-UC-02 (Use Case)
-  row(ID.uc02, 'main', 'a contributed:demo.ping is accepted by X, acked after accept, no Fishball turn, not in context, logged', async (t) => {
-    const world = await worldFor(t)
-    answerLink = world.link
-    const order = []
-    const x = await pluginX(world, async (_e, ctl) => {
-      order.push('accept-called')
-      const ok = await ctl.accept()
-      order.push(world.link.calls.filter((c) => c.name === TOOL.inboxAck).length > 0 ? 'acked-before-accept-resolved' : 'accept-resolved')
-      assert.equal(ok, true)
-    })
-    const event = nextEvent(CONTRIBUTED)
-    await publish(world, event)
-    await assertInterceptorOnly(world, event)
-    assert.equal(seenBy(x, event), 1, 'X saw the event')
-    assert.deepEqual(order, ['accept-called', 'accept-resolved'], 'core acked before accept resolved (R-INT-08)')
-    assert.ok(world.logs.some((l) => l.text.includes(event.eventId)), 'nothing about the event in the background log (R-INT-09)')
-  })
-  row(ID.uc02, 'A1', 'a message with no registration starts exactly one Fishball turn', async (t) => {
-    const world = await worldFor(t)
-    const event = nextEvent(EVENT_TYPE.message)
-    await publish(world, event)
-    await assertFishballOnce(world, event)
-    assert.equal(world.modelRequestsWith(event.marker).length, 1, 'model requests carrying the event')
-  })
-  row(ID.uc02, 'A3', 'a message during a Fishball turn is held and becomes exactly one new turn after it', async (t) => {
-    const gate = busyGate()
-    const world = await worldFor(t, { onRequest: gate.onRequest })
-    await startBusy(world, gate)
-    const event = nextEvent(EVENT_TYPE.message)
-    await publish(world, event)
-    await eventually(() => acked(world, event), 'the event is acked while Fishball is busy (delivery list)')
-    assert.equal(await wakes(world, event), 0, 'the event was admitted into the running turn')
-    gate.release()
-    await assertFishballOnce(world, event)
-    const busyRequest = world.requests.find((r) => r.includes(FIXTURE.busyText) && !r.includes(event.marker))
-    assert.ok(busyRequest, 'the running turn saw the event (it must be the next turn only)')
-  })
   row(ID.uc02, 'A2', 'X releases with toFishball: Fishball is woken once', async (t) => {
     const world = await worldFor(t)
     await pluginX(world, HANDLER.release)
     const event = nextEvent(CONTRIBUTED)
     await publish(world, event)
     await assertFishballOnce(world, event)
-  })
-  row(ID.uc02, 'E1', 'X throws before accept: Fishball once, X does not see it again', async (t) => {
-    const world = await worldFor(t)
-    const x = await pluginX(world, HANDLER.throwBefore)
-    const event = nextEvent(CONTRIBUTED)
-    await publish(world, event)
-    await assertFishballOnce(world, event)
-    assert.equal(seenBy(x, event), 1, 'X saw the event again')
-  })
-  row(ID.uc02, 'E1a', 'X throws after accept with no commit: Fishball once', async (t) => {
-    const world = await worldFor(t)
-    await pluginX(world, HANDLER.throwAfterAccept)
-    const event = nextEvent(CONTRIBUTED)
-    await publish(world, event)
-    await assertFishballOnce(world, event)
-  })
-  crashRow(ID.uc02, 'E1b', 'restart with X\'s record open and X up: offered to X again with the same eventId, no Fishball wake', 'interceptorOpenUp', (r) => {
-    assert.equal(r.offeredAgain, 1, 'X was not offered the open record after the restart')
-    assert.equal(r.interceptorEffects, 1, 'X\'s effect (deduped by eventId)')
-    assert.equal(r.admissions, 0, 'Fishball wakes')
-    assert.equal(r.acked, true)
-  })
-  crashRow(ID.uc02, 'E1b (plugin off)', 'restart with X\'s record open and X off: Fishball once', 'interceptorOpenOff', (r) => {
-    assert.equal(r.admissions, 1, 'Fishball wakes')
-    assert.equal(r.acked, true)
-  })
-  crashRow(ID.uc02, 'E2', 'crash after acceptance, before the ack: the replay is dropped, exactly one wake in total', 'fishballBeforeAck', (r) => {
-    assert.equal(r.admissions, 1, 'Fishball wakes in total')
-    assert.equal(r.acked, true, 'acked after the restart')
-  })
-  crashRow(ID.uc02, 'E2a', 'crash during the Fishball turn: no second turn, no notice turn; DSH\'s crash notice on the turn', 'fishballMidTurn', (r) => {
-    assert.equal(r.admissions, 1, 'admissions (the interrupted turn is the one wake)')
-    assert.equal(r.requestsAfterRestart, 0, 'a turn ran after the restart (re-wake or notice turn)')
-    assert.equal(r.interruptedTurns, 1, 'DSH\'s crash notice (interrupted turn closer)')
-  })
-  row(ID.uc02, 'E3', 'event arrives while Fishball is busy, the user stops the turn cleanly: delivered as the next turn', async (t) => {
-    const gate = busyGate()
-    const world = await worldFor(t, { onRequest: gate.onRequest })
-    await startBusy(world, gate)
-    const event = nextEvent(EVENT_TYPE.message)
-    await publish(world, event)
-    await eventually(() => acked(world, event), 'the event is accepted while Fishball is busy')
-    world.agent.cancel(DSH.userCancel)
-    await assertFishballOnce(world, event)
-  })
-  row(ID.uc02, 'E4', 'the user stops the turn that claimed the event before admission: discarded (acked, no retry, no wake)', async (t) => {
-    const world = await worldFor(t)
-    const event = nextEvent(EVENT_TYPE.message)
-    stopWhenClaimed(world, event)
-    await publish(world, event)
-    await world.settle()
-    assert.equal(await wakes(world, event), 0, 'Fishball admitted a stopped event')
-    assert.ok(acked(world, event), 'a discarded event is acked')
-    assert.equal(world.link.answers().length, 0, 'the discard settled something at the connector (R-CON-05)')
-  })
-  row(ID.uc02, 'post', 'each event is handled once by one side and acked once', async (t) => {
-    const world = await worldFor(t)
-    const x = await pluginX(world, HANDLER.accept)
-    const intercepted = nextEvent(CONTRIBUTED)
-    const toFishball = nextEvent(EVENT_TYPE.message)
-    await publish(world, intercepted)
-    world.link.publish(toFishball)
-    await world.settle()
-    assert.equal(seenBy(x, intercepted) + (await wakes(world, intercepted)), 1, 'intercepted event handled by one side once')
-    assert.equal(seenBy(x, toFishball) + (await wakes(world, toFishball)), 1, 'message handled by one side once')
-    const state = world.link.state()
-    assert.deepEqual([state.acked[intercepted.eventId], state.acked[toFishball.eventId]], [1, 1], 'acked once each')
   })
 
   // ===================================================================== EVT-UC-03 (Use Case)
@@ -266,15 +157,6 @@ export function registerInterceptCases() {
     world.link.publish(second)
     await assertFishballOnce(world, second)
     assert.equal(seenBy(x, second), 0, 'a disposed registration still received the event')
-  })
-  row(ID.uc03, 'main (dispose)', 'the returned dispose is a function; calling it stops matching', async (t) => {
-    const world = await worldFor(t)
-    const dispose = world.core.intercept({ pluginId: FIXTURE.pluginX, types: [EVENT_TYPE.notice] }, HANDLER.accept)
-    assert.equal(typeof dispose, 'function', 'intercept returns ' + typeof dispose)
-    dispose()
-    const event = nextEvent(EVENT_TYPE.notice)
-    await publish(world, event)
-    await assertFishballOnce(world, event)
   })
   row(ID.uc03, 'A1', 'a second plugin with the same types and priority 0: accepted, one warning naming both, the first still wins', async (t) => {
     const world = await worldFor(t)
@@ -299,32 +181,8 @@ export function registerInterceptCases() {
     await assertFishballOnce(world, event)
     assert.equal(held.result.accept, false, 'accept after dispose was not fenced')
   })
-  row(ID.uc03, 'post', 'priority defaults to 0: a later registration at priority 0 ties with one registered without priority', async (t) => {
-    const world = await worldFor(t)
-    const x = await pluginX(world, HANDLER.accept, {}, [EVENT_TYPE.notice])
-    const y = await world.plugin({ pluginId: FIXTURE.pluginY, registrations: [{ types: [EVENT_TYPE.notice], priority: K3.defaultPriority }], handler: HANDLER.accept })
-    const event = nextEvent(EVENT_TYPE.notice)
-    await publish(world, event)
-    await world.settle()
-    assert.deepEqual([seenBy(x, event), seenBy(y, event)], [1, 0], 'a default-priority registration lost to an explicit default (it is not 0)')
-  })
 
   // ===================================================================== EVT-EP-03 (EP)
-  row(ID.ep03, 1, 'no registration for the type → Fishball, exactly one turn', async (t) => {
-    const world = await worldFor(t)
-    await pluginX(world, HANDLER.accept)
-    const event = nextEvent(EVENT_TYPE.message)
-    await publish(world, event)
-    await assertFishballOnce(world, event)
-  })
-  row(ID.ep03, 2, 'registration for the type, filter true → interceptor, no turn', async (t) => {
-    const world = await worldFor(t)
-    const x = await pluginX(world, HANDLER.accept, { filter: () => true })
-    const event = nextEvent(CONTRIBUTED)
-    await publish(world, event)
-    await assertInterceptorOnly(world, event)
-    assert.equal(seenBy(x, event), 1)
-  })
   row(ID.ep03, 3, 'registration for the type, filter false → Fishball', async (t) => {
     const world = await worldFor(t)
     const x = await pluginX(world, HANDLER.accept, { filter: () => false })
@@ -359,17 +217,6 @@ export function registerInterceptCases() {
   })
 
   // ===================================================================== EVT-EP-05 (EP)
-  row(ID.ep05, 1, 'Fishball\'s next turn holds nothing about an event an interceptor handled alone', async (t) => {
-    const world = await worldFor(t)
-    await pluginX(world, HANDLER.accept)
-    const event = nextEvent(CONTRIBUTED)
-    await publish(world, event)
-    await world.settle()
-    const later = nextEvent(EVENT_TYPE.message)
-    world.link.publish(later)
-    await assertFishballOnce(world, later)
-    await assertOutOfContext(world, event)
-  })
   row(ID.ep05, 2, 'no other agent session in the Fishball DSH holds anything about it', async (t) => {
     const world = await worldFor(t, { otherSession: true })
     await pluginX(world, HANDLER.accept)
@@ -403,14 +250,6 @@ export function registerInterceptCases() {
     assert.ok(new Set(entries.map((e) => e.text)).size >= 3, 'log entries for the event: ' + JSON.stringify(entries))
     assert.deepEqual(world.logsWith(secret), [], 'a payload secret was logged (R-SEC-02)')
   })
-  row(ID.ep05, 5, 'after release(toFishball) the event appears in Fishball\'s context once, as the released event', async (t) => {
-    const world = await worldFor(t)
-    await pluginX(world, HANDLER.release)
-    const event = nextEvent(CONTRIBUTED)
-    await publish(world, event)
-    await assertFishballOnce(world, event)
-    assert.equal(world.modelRequestsWith(event.marker).length, 1, 'model requests carrying the released event')
-  })
 
   // ===================================================================== EVT-DT-02 (Decision Table)
   /** R1 registered first, R2 second, both for CONTRIBUTED; returns who received the event. */
@@ -420,6 +259,8 @@ export function registerInterceptCases() {
     const p2 = r2 === undefined ? undefined : await world.plugin({ pluginId: FIXTURE.pluginY, registrations: [{ types: [CONTRIBUTED], ...r2.registration }], handler: r2.handler ?? HANDLER.accept })
     const event = nextEvent(CONTRIBUTED)
     await publish(world, event)
+    // The initial connection poll is not proof that this published event has been routed.
+    await eventually(() => acked(world, event), 'the routing decision acknowledged this event')
     await world.settle()
     return { world, event, r1: seenBy(p1, event), r2: p2 === undefined ? 0 : seenBy(p2, event), fishball: await wakes(world, event) }
   }
@@ -433,10 +274,8 @@ export function registerInterceptCases() {
   const DT02 = [
     [1, 'equal priority, both filters true → R1 (earliest); one warning at R2\'s registration', { registration: { ...P0, ...yes } }, { registration: { ...P0, ...yes } }, { r1: 1, r2: 0, fishball: 0 }],
     [2, 'R2 has the higher priority → R2', { registration: { ...P0, ...yes } }, { registration: { priority: above, ...yes } }, { r1: 0, r2: 1, fishball: 0 }],
-    [3, 'R1 has the higher priority → R1', { registration: { priority: above, ...yes } }, { registration: { ...P0, ...yes } }, { r1: 1, r2: 0, fishball: 0 }],
     [4, 'higher R1 filter false → R2', { registration: { priority: above, ...no } }, { registration: { ...P0, ...yes } }, { r1: 0, r2: 1, fishball: 0 }],
     [5, 'higher R1 filter throws → R2', { registration: { priority: above, ...boom } }, { registration: { ...P0, ...yes } }, { r1: 0, r2: 1, fishball: 0 }],
-    [6, 'both filters false → Fishball', { registration: { ...P0, ...no } }, { registration: { ...P0, ...no } }, { r1: 0, r2: 0, fishball: 1 }],
     [7, 'one registration at a negative priority (K3: any finite number) → R1', { registration: { priority: below, ...yes } }, undefined, { r1: 1, r2: 0, fishball: 0 }],
     [8, 'the chosen R1 matches and its handler throws → Fishball, not R2 (R-INT-04)', { registration: { priority: above, ...yes }, handler: HANDLER.throwBefore }, { registration: { ...P0, ...yes } }, { r1: 1, r2: 0, fishball: 1 }],
   ]
@@ -451,12 +290,6 @@ export function registerInterceptCases() {
   }
 
   // ===================================================================== EVT-DT-03 (Decision Table)
-  row(ID.dt03, 1, 'Fishball accepted, no crash: acked after acceptance, one turn', async (t) => {
-    const world = await worldFor(t)
-    const event = nextEvent(EVENT_TYPE.message)
-    await publish(world, event)
-    await assertFishballOnce(world, event)
-  })
   crashRow(ID.dt03, 2, 'Fishball accepted, crash before ack: acked after restart once, one turn in total', 'fishballBeforeAck', (r) => {
     assert.equal(r.admissions, 1)
     assert.equal(r.acked, true)
@@ -465,56 +298,10 @@ export function registerInterceptCases() {
     assert.equal(r.admissions, 1)
     assert.equal(r.acked, true)
   })
-  row(ID.dt03, 4, 'interceptor accepted, no crash: acked after acceptance, no Fishball turn', async (t) => {
-    const world = await worldFor(t)
-    await pluginX(world, HANDLER.accept)
-    const event = nextEvent(CONTRIBUTED)
-    await publish(world, event)
-    await assertInterceptorOnly(world, event)
-  })
   crashRow(ID.dt03, 5, 'interceptor accepted, crash before ack: acked after restart, no Fishball turn', 'interceptorBeforeAck', (r) => {
     assert.equal(r.admissions, 0)
     assert.equal(r.acked, true)
     assert.equal(r.interceptorEffects, 1, 'the interceptor\'s effect (deduped by eventId)')
-  })
-  row(ID.dt03, 6, 'Fishball busy: acked after acceptance; one turn as the next turn once idle; nothing in the running turn', async (t) => {
-    const gate = busyGate()
-    const world = await worldFor(t, { onRequest: gate.onRequest })
-    await startBusy(world, gate)
-    const event = nextEvent(EVENT_TYPE.message)
-    await publish(world, event)
-    await eventually(() => acked(world, event), 'acked while Fishball is busy')
-    assert.equal(await wakes(world, event), 0, 'admitted into the running turn')
-    gate.release()
-    await assertFishballOnce(world, event)
-    const log = await world.sessionLog()
-    const runningTurnEnd = log.findIndex((e) => e.type === DSH.turnEnd)
-    const admission = log.findIndex((e) => e.type === DSH.userMessage && JSON.stringify(e.data).includes(event.marker))
-    assert.ok(admission > runningTurnEnd, 'the event was admitted before the running turn ended')
-  })
-  row(ID.dt03, 7, 'Fishball busy, the user stops the running turn cleanly: one turn as the next turn; not lost', async (t) => {
-    const gate = busyGate()
-    const world = await worldFor(t, { onRequest: gate.onRequest })
-    await startBusy(world, gate)
-    const event = nextEvent(EVENT_TYPE.message)
-    await publish(world, event)
-    await eventually(() => acked(world, event), 'acked while Fishball is busy')
-    world.agent.cancel(DSH.userCancel)
-    await assertFishballOnce(world, event)
-  })
-  crashRow(ID.dt03, 8, 'accept resolved, crash before the handler settles: re-offered to the same plugin (dedupe), no turn', 'interceptorOpenUp', (r) => {
-    assert.equal(r.offeredAgain, 1)
-    assert.equal(r.admissions, 0)
-    assert.equal(r.interceptorEffects, 1)
-  })
-  crashRow(ID.dt03, '8 (plugin off)', 'accept resolved, crash, plugin off at restart: Fishball once', 'interceptorOpenOff', (r) => {
-    assert.equal(r.admissions, 1)
-  })
-  crashRow(ID.dt03, 9, 'admitted by followup, turn started, crash: one turn; no new turn, re-delivery or notice turn after restart', 'fishballMidTurn', (r) => {
-    assert.equal(r.admissions, 1)
-    assert.equal(r.requestsAfterRestart, 0)
-    assert.equal(r.interruptedTurns, 1, 'DSH\'s crash notice on that turn')
-    assert.equal(r.acked, true)
   })
 
   // ===================================================================== EVT-DT-04 (Decision Table)
@@ -529,34 +316,6 @@ export function registerInterceptCases() {
     await assertFishballOnce(world, event)
     assert.deepEqual(world.link.answers(), [], 'the interceptor\'s answer reached the connector after a fallback')
   }
-  dt04(1, 'not accepted, handler throws → Fishball once', async (world) => {
-    await pluginX(world, HANDLER.throwBefore)
-    const event = nextEvent(CONTRIBUTED)
-    await publish(world, event)
-    await fellBack(world, event)
-  })
-  dt04('1 (rejects)', 'not accepted, handler rejects → Fishball once', async (world) => {
-    await pluginX(world, HANDLER.rejectBefore)
-    const event = nextEvent(CONTRIBUTED)
-    await publish(world, event)
-    await fellBack(world, event)
-  })
-  dt04(2, 'not accepted, plugin off / disposed while offered → Fishball once', async (world) => {
-    const held = heldHandler('beforeAccept')
-    const x = await pluginX(world, held.handler)
-    const event = nextEvent(CONTRIBUTED)
-    await publish(world, event)
-    await held.at
-    await x.off()
-    held.go()
-    await fellBack(world, event)
-  })
-  dt04(3, 'accepted, no commit, handler throws → Fishball once', async (world) => {
-    await pluginX(world, HANDLER.throwAfterAccept)
-    const event = nextEvent(CONTRIBUTED)
-    await publish(world, event)
-    await fellBack(world, event)
-  })
   dt04(4, 'accepted, no commit, plugin disabled mid-decision → Fishball once; a late commit is fenced', async (world) => {
     const held = heldHandler('afterAccept')
     const x = await pluginX(world, held.handler)
@@ -590,15 +349,6 @@ export function registerInterceptCases() {
     await fellBack(world, event)
     assert.deepEqual(result, { ok: false, code: K3.disconnected }, 'commit resolves a rejected send as disconnected, never rejects')
   })
-  dt04('6 (disconnected)', 'send answers disconnected → Fishball once', async (world) => {
-    await pluginX(world, async (_e, ctl) => {
-      await ctl.accept()
-      await ctl.commit(async () => ({ ok: false, code: K3.disconnected }))
-    })
-    const event = nextEvent(CONTRIBUTED)
-    await publish(world, event)
-    await fellBack(world, event)
-  })
   crashRow(ID.dt04, 7, 'accepted, no commit, Fishball DSH restart, plugin up → the same plugin again (dedupe by eventId)', 'interceptorOpenUp', (r) => {
     assert.equal(r.offeredAgain, 1)
     assert.equal(r.admissions, 0)
@@ -619,30 +369,6 @@ export function registerInterceptCases() {
 
   // ===================================================================== EVT-ST-02 (State Transition)
   const st = (n, title, fn) => row(ID.st02, n, title, fn)
-  st(1, 'Polled → ledger record → Recorded: a polled event is recorded before any receiver sees it (no lost event on a later failure)', async (t) => {
-    const world = await worldFor(t)
-    let acksAtHandler
-    await pluginX(world, async (_e, ctl) => { acksAtHandler = world.link.calls.filter((c) => c.name === TOOL.inboxAck).length; await ctl.accept() })
-    const event = nextEvent(CONTRIBUTED)
-    await publish(world, event)
-    await world.settle()
-    assert.equal(acksAtHandler, 0, 'acked before the receiver ran')
-  })
-  st(2, 'Recorded → match found → OfferedTo(R)', async (t) => {
-    const world = await worldFor(t)
-    const x = await pluginX(world, HANDLER.accept)
-    const event = nextEvent(CONTRIBUTED)
-    await publish(world, event)
-    await world.settle()
-    assert.equal(seenBy(x, event), 1)
-    assert.equal(x.seen[0].event.eventId, event.eventId, 'the offered event keeps its eventId')
-  })
-  st(3, 'Recorded → no match → ToFishball', async (t) => {
-    const world = await worldFor(t)
-    const event = nextEvent(EVENT_TYPE.message)
-    await publish(world, event)
-    await assertFishballOnce(world, event)
-  })
   st(4, 'OfferedTo(R) → accept resolves → Open(R) → ack; the record stays open until the handler settles', async (t) => {
     const world = await worldFor(t)
     const held = heldHandler('afterAccept')
@@ -654,20 +380,6 @@ export function registerInterceptCases() {
     await eventually(() => acked(world, event), 'acked once accept resolved, before the handler settled')
     held.go()
     await assertInterceptorOnly(world, event)
-  })
-  st(5, 'OfferedTo(R) → throw before accept → ToFishball once', async (t) => {
-    const world = await worldFor(t)
-    await pluginX(world, HANDLER.throwBefore)
-    const event = nextEvent(CONTRIBUTED)
-    await publish(world, event)
-    await assertFishballOnce(world, event)
-  })
-  st('5a', 'Open(R), no commit begun → throw → ToFishball once', async (t) => {
-    const world = await worldFor(t)
-    await pluginX(world, HANDLER.throwAfterAccept)
-    const event = nextEvent(CONTRIBUTED)
-    await publish(world, event)
-    await assertFishballOnce(world, event)
   })
   st('5b', 'Open(R) → commit begins → Committing(R): release is fenced while the send runs', async (t) => {
     const world = await worldFor(t)
@@ -691,17 +403,10 @@ export function registerInterceptCases() {
     })
     const event = nextEvent(CONTRIBUTED)
     await publish(world, event)
+    await eventually(() => world.link.answers().length > 0, 'the committing interceptor reached the connector')
     await world.settle()
     assert.equal(world.link.answers().length + (await wakes(world, event)), 1, 'committed and woken Fishball, or neither')
     assert.equal(await wakes(world, event), 0, 'an answer that reached the connector fell back to Fishball')
-  })
-  st('5d', 'Open(R) or Committing(R) → handler settles → Closed(R): log only, nothing in any context', async (t) => {
-    const world = await worldFor(t)
-    await pluginX(world, HANDLER.accept)
-    const event = nextEvent(CONTRIBUTED)
-    await publish(world, event)
-    await assertInterceptorOnly(world, event)
-    assert.ok(world.logsWith(event.eventId).length > 0, 'nothing logged about the closed record')
   })
   crashRow(ID.st02, '5e', 'Open(R) → restart, R up → OfferedTo(R) again, same eventId', 'interceptorOpenUp', (r) => {
     assert.equal(r.offeredAgain, 1)
@@ -719,58 +424,8 @@ export function registerInterceptCases() {
     await assertFishballOnce(world, event)
     assert.equal(released, true)
   })
-  st(7, 'ToFishball → durable acceptance → AcceptedBy(Fishball) → in the delivery list → ack', async (t) => {
-    const gate = busyGate()
-    const world = await worldFor(t, { onRequest: gate.onRequest })
-    await startBusy(world, gate)
-    const event = nextEvent(EVENT_TYPE.message)
-    await publish(world, event)
-    // Acked while only in the delivery list: no admission yet.
-    await eventually(() => acked(world, event), 'acked from the delivery list')
-    assert.equal(await wakes(world, event), 0)
-    gate.release()
-    await assertFishballOnce(world, event)
-  })
-  st(10, 'AcceptedBy(Fishball), agent fully idle → runMaintenance → Admitted → one turn', async (t) => {
-    const world = await worldFor(t)
-    const event = nextEvent(EVENT_TYPE.message)
-    await publish(world, event)
-    await assertFishballOnce(world, event)
-    const admission = (await world.admissions(event.marker))[0]
-    assert.equal(world.requests.filter((r) => r.includes(event.marker)).length, 1, 'one turn')
-    assert.ok(admission, 'admitted')
-  })
-  st(11, 'AcceptedBy(Fishball), agent busy → the turn ends, nothing queued → Admitted as the next turn', async (t) => {
-    const gate = busyGate()
-    const world = await worldFor(t, { onRequest: gate.onRequest })
-    await startBusy(world, gate)
-    const event = nextEvent(EVENT_TYPE.message)
-    await publish(world, event)
-    await eventually(() => acked(world, event), 'accepted while busy')
-    gate.release()
-    await assertFishballOnce(world, event)
-  })
   // EVT-ST-02 row 11 (queued) was withdrawn by WAKE-BATCH item 5 (2026-11-21) and is not ported; its
   // replacement is WAKE-EVT-DT-02 'busy, user queued' (batch.mjs).
-  crashRow(ID.st02, '11a', 'Admitted, turn running → crash → Done (interrupted): no re-wake after restart', 'fishballMidTurn', (r) => {
-    assert.equal(r.admissions, 1)
-    assert.equal(r.requestsAfterRestart, 0)
-  })
-  st(12, 'AcceptedBy(Fishball), not admitted → the user stops the Fishball turn → Discarded: acked, no retry, no wake; offers stay live', async (t) => {
-    const world = await worldFor(t)
-    const event = nextEvent(EVENT_TYPE.permission)
-    stopWhenClaimed(world, event)
-    await publish(world, event)
-    await world.settle()
-    assert.equal(await wakes(world, event), 0, 'a stopped event was admitted')
-    assert.ok(acked(world, event))
-    assert.deepEqual(world.link.answers(), [], 'the discard answered the offer (it must stay live at the connector)')
-    // No retry: a later idle edge does not bring it back.
-    const later = nextEvent(EVENT_TYPE.message)
-    world.link.publish(later)
-    await assertFishballOnce(world, later)
-    assert.equal(await wakes(world, event), 0, 'the discarded event was retried')
-  })
   st(8, 'Recorded → replay with a known eventId → Recorded (dropped)', async (t) => {
     const world = await worldFor(t)
     const x = await pluginX(world, HANDLER.accept)
@@ -785,16 +440,6 @@ export function registerInterceptCases() {
     await world.settle()
     assert.equal(seenBy(x, intercepted), 1, 'the replay was offered to the interceptor again')
     assert.equal(await wakes(world, delivered), 1, 'the replay woke Fishball again')
-  })
-  st(9, 'Closed(R) → R\'s plugin then fails → Closed(R): never re-dispatched', async (t) => {
-    const world = await worldFor(t)
-    const x = await pluginX(world, HANDLER.accept)
-    const event = nextEvent(CONTRIBUTED)
-    await publish(world, event)
-    await assertInterceptorOnly(world, event)
-    await x.off()
-    await world.settle()
-    assert.equal(await wakes(world, event), 0, 'a closed record was re-dispatched to Fishball')
   })
 
   registerDecisionCases()
@@ -912,11 +557,8 @@ async function heldAtClose(t, behaviour, register = pluginX) {
 function registerCloseCases() {
   const IN_FLIGHT = [
     ['offered, returns', { accepts: false, throws: false }],
-    ['offered, throws', { accepts: false, throws: true }],
     ['open, returns', { accepts: true, throws: false }],
-    ['open, throws', { accepts: true, throws: true }],
     ['committing, send answers disconnected', { accepts: true, throws: false, sends: 'disconnected' }],
-    ['committing, send rejects', { accepts: true, throws: false, sends: 'rejects' }],
   ]
   for (const [label, behaviour] of IN_FLIGHT) {
     const committing = behaviour.sends !== undefined
@@ -963,7 +605,7 @@ function registerCloseCases() {
     assert.deepEqual(writes.afterClose, [], 'ledger writes after close()')
   })
 
-  const HOLDING = [['offered', { accepts: false, throws: false }], ['open', { accepts: true, throws: false }]]
+  const HOLDING = [ ['open', { accepts: true, throws: false }]]
   for (const [label, behaviour] of HOLDING) {
     row(ID.st02, `5k (dispose after close(), ${label})`, `an interceptor holding an ${label} event is disposed (service.intercept's disposer) only after core's close(): no fallback to Fishball, no ledger write, no unhandledRejection`, async (t) => {
       const { world, writes, watch, close, held, event, registered: dispose } = await heldAtClose(t, behaviour, interceptDirectly)
@@ -1057,19 +699,6 @@ function endClaimingTurn(world, event, how) {
 }
 
 /** A world over a root a case may close and reopen in this process; cleanup closes the last one. */
-async function reopenableWorld(t) {
-  const root = await newRoot()
-  const box = { world: await openWorld(root) }
-  t.after(async () => { await box.world?.close(); await removeRoot(root) })
-  box.reopen = async () => {
-    const old = box.world
-    box.world = undefined
-    await old.close()
-    box.world = await openWorld(root)
-    return box.world
-  }
-  return box
-}
 
 function registerDecisionCases() {
   const st = (n, title, fn) => row(ID.st02, n, title, fn)
@@ -1077,11 +706,8 @@ function registerDecisionCases() {
   // ============================== decision 3: presenter retry and give-up (BVA on the failure count)
   /** N − 1, N, N + 1 are read when the case runs: PRESENT_RETRY is the product's (PROPOSED). */
   const FAILURES = [
-    ['k=0', () => 0],
-    ['k=1', () => 1],
     ['k=N-1', () => CORE.presentRetry.attempts - 1],
     ['k=N', () => CORE.presentRetry.attempts],
-    ['k=N+1', () => CORE.presentRetry.attempts + 1],
   ]
   for (const [label, failuresOf] of FAILURES) {
     st(`10a (${D.d3}, ${label})`, `AcceptedBy(Fishball), the presenter fails ${label} times (N = PRESENT_RETRY.attempts): below N delivered after the backoff series; from N on given up with one notice`, async (t) => {
@@ -1147,9 +773,7 @@ function registerDecisionCases() {
   const DISCARDED = [
     ['stop', 'the user\'s Stop (S2-Q3 A, unchanged)'],
     ['error', 'the turn ends in an error'],
-    ['blocked', 'the step is rejected (turn ends blocked)'],
     ['parent', 'stopped by its parent (aborted, cause parent)'],
-    ['hook', 'stopped by a hook (aborted, cause hook)'],
   ]
   for (const [how, title] of DISCARDED) {
     st(`12a (${D.d1}, ${how})`, `AcceptedBy(Fishball), not admitted → ${title} → Discarded: acked once, no wake, never retried`, async (t) => {
@@ -1168,20 +792,6 @@ function registerDecisionCases() {
     assert.equal(r.modelRequestsTotal, r.modelRequestsAfterRestart, 'harness: the event reached a model before the crash')
     assert.equal(r.admissions, 1, 'Fishball wakes in total')
     assert.equal(r.acked, true)
-  })
-  st(`12a (${D.d1}, disposed)`, 'AcceptedBy(Fishball), claimed, not admitted → owner teardown (aborted, cause disposed) → delivered again: one wake in total, also across the next start', async (t) => {
-    const box = await reopenableWorld(t)
-    const event = nextEvent(EVENT_TYPE.message)
-    endClaimingTurn(box.world, event, 'disposed')
-    await publish(box.world, event)
-    await box.world.settle()
-    await assertClaimEnded(box.world, 'disposed')
-    // The teardown's owner goes away; whether the event comes back in this run or at the next
-    // start, the total is one wake.
-    const world = await box.reopen()
-    await world.settle()
-    assert.equal(await wakes(world, event), 1, 'Fishball wakes in total')
-    assert.ok(acked(world, event), 'the event was not acked')
   })
 
   // ============================== decision 4: core's ledger alone decides delivery

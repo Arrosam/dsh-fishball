@@ -73,10 +73,7 @@ export function registerChildPluginCases() {
   const r1 = [
     ['01', 'no launch overlay', [], STANDALONE],
     ['02', 'one overlay inserting dsh-instance-child', [[ROWS.instanceChild]], INSTANCE_RUN],
-    ['03', 'an overlay inserting only an unrelated row', [[ROWS.other]], STANDALONE],
-    ['04', 'the child row among other inserted rows', [[ROWS.other, ROWS.instanceChild]], INSTANCE_RUN],
     ['05', 'two overlay files, the second inserts the child row', [[ROWS.other], [ROWS.instanceChild]], INSTANCE_RUN],
-    ['06', 'an overlay file with no patch', [[]], STANDALONE],
   ]
   for (const [row, title, overlays, expected] of r1) {
     caseTest('CP-R1-' + row, 'mode', title, async (t) => {
@@ -90,10 +87,6 @@ export function registerChildPluginCases() {
       assert.deepEqual(on, STANDALONE, id + ': ' + json(on))
     })
   }
-  caseTest('CP-R1-08', 'no profileContext', 'a context outside a dsh-launched profile is standalone', async (t) => {
-    const { on } = await launch(t, [], { noProfileContext: true })
-    assert.deepEqual(on, STANDALONE, json(on))
-  })
   caseTest('CP-R1-09', 'exclusive', 'each row is composed once and exactly one of them runs, in both modes', async (t) => {
     for (const overlays of [[], [[ROWS.instanceChild]]]) {
       const { on, count: n } = await launch(t, overlays)

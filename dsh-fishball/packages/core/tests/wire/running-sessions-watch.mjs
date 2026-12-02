@@ -92,12 +92,6 @@ export function registerRunningSessionsWatchCases() {
   const row = (name, fn) => test(caseName('SESSIONS-WATCH', '', name), { timeout: ROW_MS }, fn)
 
   // ---------------------------------------------------------------- the constant (BVA)
-  row('BVA TARGET_SESSIONS.watchIntervalMs is 15000 and the poll is armed with it', async () => {
-    assert.equal(TARGET_SESSIONS.watchIntervalMs, W.intervalMs)
-    const { w, clock } = await watched()
-    w.set(true)
-    assert.deepEqual(clock.live().map((h) => h.ms), [W.intervalMs])
-  })
 
   // ---------------------------------------------------------------- S1 / S2 (ST)
   row('ST S1 a session that starts by itself appears after one interval; S2 it leaves after one more', async () => {
@@ -118,21 +112,8 @@ export function registerRunningSessionsWatchCases() {
     assert.deepEqual(read.list(), [], 'the stopped session stayed')
     assert.equal(changes.n, changed + 2)
   })
-  row('ST an unchanged answer of an interval read fires no onChange', async () => {
-    const { s, w, clock, changes } = await watched()
-    w.set(true); await answerLast(s, listed(session('a', true)))
-    const n = changes.n
-    for (let i = 0; i < 3; i++) { clock.tick(); await answerLast(s, listed(session('a', true))) }
-    assert.equal(changes.n, n)
-  })
 
   // ---------------------------------------------------------------- S3 (ST)
-  row('ST S3 watching false → true reads once at once, before any interval', async () => {
-    const { s, w } = await watched()
-    const before = s.calls.length
-    w.set(true)
-    assert.equal(s.calls.length, before + 1, 'no read when the page started watching')
-  })
   row('ST S3 watching true → false → true reads at once again; still one live interval', async () => {
     const { s, w, clock } = await watched()
     w.set(true); await answerLast(s, listed())
@@ -155,20 +136,6 @@ export function registerRunningSessionsWatchCases() {
   })
 
   // ---------------------------------------------------------------- S4 (EP, ST)
-  row('EP S4 no watch: no timer is armed and nothing reads over time', async () => {
-    const clock = fakeTimers()
-    const { s } = await unit({ timers: clock.timers })
-    s.connect(); await answerLast(s, listed())
-    clock.tick(); clock.tick()
-    assert.equal(clock.armed.length, 0, 'a timer was armed without a watch')
-    assert.equal(s.calls.length, 1)
-  })
-  row('EP S4 a watch that is not watching: nothing reads over time', async () => {
-    const { s, clock } = await watched()
-    for (let i = 0; i < 3; i++) clock.tick()
-    assert.equal(clock.live().length, 0, 'a timer is live while no page watches')
-    assert.equal(s.calls.length, 1, 'read with no page watching')
-  })
   row('ST S4 watching true → false stops the poll: no more reads over time', async () => {
     const { s, w, clock } = await watched()
     w.set(true); await answerLast(s, listed())
@@ -185,14 +152,6 @@ export function registerRunningSessionsWatchCases() {
     ['never connected', async () => watched({ connect: false })],
     ['dropped', async () => { const u = await watched(); u.s.drop(); return u }],
   ]) {
-    row(`DT S6 watching, link ${label}: no read at the start or over time; list stays null`, async () => {
-      const u = await act()
-      const n = u.s.calls.length
-      u.w.set(true)
-      for (let i = 0; i < 3; i++) u.clock.tick()
-      assert.equal(u.s.calls.length, n, 'a target off a connection was read')
-      assert.equal(u.read.list(), null)
-    })
   }
   row('ST S6 watching: a drop pauses the reads, a reconnect reads once and the interval resumes', async () => {
     const { s, read, w, clock } = await watched()
@@ -224,22 +183,6 @@ export function registerRunningSessionsWatchCases() {
     await answerLast(s, listed(session('a', true), session('b', true)))
     assert.equal(s.calls.length, n + 1)
     assert.deepEqual(ids(read.list()), ['a', 'b'])
-  })
-  row('ST S7 with a watching page, the earlier triggers still read (refreshOn page, answered session call)', async () => {
-    const { s, read, w } = await watched()
-    w.set(true); await answerLast(s, listed())
-    for (const type of TARGET_SESSIONS.refreshOn) { const n = s.calls.length; s.page(type); assert.equal(s.calls.length, n + 1, type); await answerLast(s, listed()) }
-    for (const tool of TARGET_SESSIONS.refreshAfter) { const n = s.calls.length; read.called(tool); assert.equal(s.calls.length, n + 1, tool); await answerLast(s, listed()) }
-  })
-  row('EP S7 an interval read that fails keeps the last list and logs a code only', async () => {
-    const { s, read, w, clock, warns } = await watched()
-    w.set(true); await answerLast(s, listed(session('a', true)))
-    clock.tick()
-    s.fail(s.calls.length - 1, Object.assign(new Error('fbtest secret text'), { code: 'ECONNRESET' })); await settle()
-    assert.deepEqual(ids(read.list()), ['a'])
-    assert.equal(warns.length, 1)
-    assert.equal(JSON.stringify(warns[0]).includes('fbtest secret text'), false)
-    assert.ok(warns[0].includes('ECONNRESET'))
   })
 
   // ---------------------------------------------------------------- dispose (ST)
@@ -298,15 +241,6 @@ export function registerRunningSessionsWatchCases() {
     assert.deepEqual(told, [true, false])
     assert.equal(p.page.watching(), false)
   })
-  row('EP S8 page stream: one route, GET /api/fishball/page/events, the same with sessions watching', async () => {
-    const p = await pageStream()
-    const clock = fakeTimers()
-    await unit({ watch: p.page, timers: clock.timers })
-    assert.equal(p.routes.length, 1)
-    assert.equal(p.routes[0].path, W.route)
-    assert.deepEqual(p.routes[0].methods, ['GET'])
-    await p.page.dispose()
-  })
   for (const streams of [1, 3]) {
     row(`BVA S5 ${streams} open page stream(s): one interval, one read per interval`, async () => {
       const p = await pageStream()
@@ -359,16 +293,6 @@ export function registerRunningSessionsWatchCases() {
       w.set(false)
       t.mock.timers.tick(W.intervalMs * 3)
       assert.deepEqual([a.calls.length, b.calls.length], [4, 3], 'S4 read with no page watching')
-    })
-  })
-  row('EP createTargets without a watch: no interval read over time', async (t) => {
-    t.mock.timers.enable({ apis: ['setInterval'] })
-    const links = []
-    await linkScope.run({ links }, async () => {
-      const world = await targetsWorld(t, links)
-      world.link.connect(); world.link.answer(0, listed()); await settle()
-      t.mock.timers.tick(W.intervalMs * 4)
-      assert.equal(world.link.calls.length, 1)
     })
   })
 

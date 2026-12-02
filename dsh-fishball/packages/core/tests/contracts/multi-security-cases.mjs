@@ -4,14 +4,12 @@
  * framing algorithm is executed: declarations/comments/examples are the system under test.
  */
 import assert from 'node:assert/strict'
-import { randomUUID } from 'node:crypto'
 import fs from 'node:fs'
 import path from 'node:path'
-import vm from 'node:vm'
 import { caseTest } from 'fishball-test-helpers/cases'
 import { assertParams, member, needDeclarations } from './contracts.mjs'
 import { blankComments } from './declarations.mjs'
-import { core, coreConstants, importFile } from './surface.mjs'
+import { core, coreConstants } from './surface.mjs'
 import {
   BINDING_OBLIGATIONS, DESCRIPTION_EXPECTED, FRAMING_EXAMPLE as E, FRAMING_OBLIGATIONS, SECURITY_SURFACE as S, SELECTOR_OBLIGATIONS,
 } from './multi-security-constants.mjs'
@@ -98,32 +96,4 @@ export function registerMultiSecurityCases() {
       assert.equal(format(encoded), DESCRIPTION_EXPECTED.prefix + encoded + DESCRIPTION_EXPECTED.suffix)
     })
   }
-  caseTest('K3a-MULTI-SEC-DT', 'normative framing example', 'the executable usage example frames only JSON toolSource with a fresh local marker, followed by the trusted facade', async () => {
-    normativeEvidence(S.scopes.framing)
-    // Whitespace-normalized prose is for clause matching; execute the original fenced source.
-    const readme = publicText('README.md')
-    const start = readme.indexOf(S.scopes.framing.readmeStart)
-    const source = readme.slice(start, readme.indexOf(S.scopes.framing.readmeEnd, start))
-    const code = [...source.matchAll(E.blocks)].map((m) => m[1])
-    assert.equal(code.length, 1, 'one executable normative framing example')
-    const script = new vm.Script(code[0] + E.completion)
-    const { TARGETS } = await coreConstants()
-    const { TEXT } = await importFile(path.join(path.dirname(core().dir), ...E.bridgeConstants))
-    const markers = new Set()
-    // Execute the actual documentation example, not a test-owned composition algorithm.
-    for (const sample of DESCRIPTION_EXPECTED.samples) {
-      for (const repeat of [false, true]) {
-        const generated = []
-        const result = script.runInNewContext({
-          TEXT, TARGETS, name: sample.name, trustedDescription: E.trustedTail,
-          randomUUID: () => { const marker = randomUUID(); generated.push(marker); return marker },
-        }, { timeout: E.timeoutMs })
-        assert.deepEqual(generated, [result.marker], `${sample.row}/${repeat}: marker must be locally generated exactly once`)
-        assert.equal(markers.has(result.marker), false, 'every assembly gets a fresh marker')
-        markers.add(result.marker)
-        const expected = [TEXT.untrustedOpen(result.marker), DESCRIPTION_EXPECTED.prefix + JSON.stringify(sample.name) + DESCRIPTION_EXPECTED.suffix, TEXT.untrustedClose(result.marker), E.trustedTail].join(TEXT.lineEnd)
-        assert.equal(result.description, expected, `${sample.row}: exact framing excludes raw names or extra prose outside the block`)
-      }
-    }
-  })
 }

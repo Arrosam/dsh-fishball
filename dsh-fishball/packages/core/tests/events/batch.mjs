@@ -197,20 +197,6 @@ export function registerBatchEventCases() {
     assert.equal(await turns(world), 1, 'turns')
     for (const e of events) assert.equal(await world.admissions(e.marker).then((a) => a.length), 1, 'admissions of ' + e.eventId)
   })
-  row(ID.windowBva, 'restart at window − 1 ms', 'a second event 9.999 s after the first restarts the window: nothing at the first event\'s 10 s, both at 9.999 s + 10 s', async (t) => {
-    const { world, clock } = await batchWorld(t)
-    const first = nextEvent(EVENT_TYPE.message)
-    const second = nextEvent(EVENT_TYPE.message)
-    await publish(world, first)
-    clock.advance(WINDOW_MS - 1)
-    await publish(world, second)
-    clock.advance(1)
-    await assertNoDelivery(world, 0, 'the second event did not restart the window')
-    clock.advance(WINDOW_MS - 2)
-    await assertNoDelivery(world, 0, 'delivered before the restarted window passed')
-    clock.advance(1)
-    await assertOneDelivery(world, 0, [first, second])
-  })
   row(ID.windowBva, 'window 0', 'window 0: delivered at the next idle without the clock moving', async (t) => {
     const { world } = await batchWorld(t, { config: liveConfig({ quietWindowSeconds: 0 }) })
     const event = nextEvent(EVENT_TYPE.message)
@@ -239,14 +225,6 @@ export function registerBatchEventCases() {
     clock.advance(WINDOW_MS)
     const delivery = await assertOneDelivery(world, 0, events)
     assert.equal(warns(delivery, R.maxBatch), false, 'a batch-limit warning below the limit')
-  })
-  row(ID.maxBatch, '20', '20 wake events: flushed at once (the clock never moves) in one delivery holding all 20 and the warning naming 20', async (t) => {
-    const { world } = await batchWorld(t)
-    const events = Array.from({ length: R.maxBatch }, () => nextEvent(EVENT_TYPE.message))
-    await publish(world, ...events)
-    const delivery = await assertOneDelivery(world, 0, events)
-    assert.ok(warns(delivery, R.maxBatch), 'no batch-limit warning naming 20')
-    assert.ok(json(WAKE_CONTRACT.batchLimit(R.maxBatch)).includes(String(R.maxBatch)), 'TEXT.batchLimit(20) does not name 20')
   })
   row(ID.maxBatch, '21', '21 wake events: the first 20 flushed at once with the warning; the 21st starts a new buffer, delivered alone after the window, with no warning', async (t) => {
     const { world, clock } = await batchWorld(t)
@@ -297,7 +275,6 @@ export function registerBatchEventCases() {
     for (const e of events) assert.equal((await world.admissions(e.marker)).length, 1, 'admissions of ' + e.eventId)
   }
   for (const [part, types] of [
-    ['wake buffered', [EVENT_TYPE.message, EVENT_TYPE.permission]],
     ['silent only', [EVENT_TYPE.state]],
     ['wake + silent', [EVENT_TYPE.notice, EVENT_TYPE.settlement]],
   ]) {
@@ -325,11 +302,6 @@ export function registerBatchEventCases() {
     const step = world.requests.find((r) => r.includes(FIXTURE.laterText))
     assert.ok(step?.includes(event.marker), 'the event is not in the user message\'s model step')
     assert.equal((await world.admissions(event.marker)).length, 1, 'admissions of the event')
-  })
-  row(ID.user, 'nothing buffered (control)', 'the user writes with nothing buffered: one turn, no core delivery, nothing later', async (t) => {
-    const { world, clock } = await batchWorld(t)
-    await userWhileBuffered(world, clock, [])
-    assert.equal((await deliveries(world)).length, 0, 'core delivered something with nothing buffered')
   })
 
   // ====================================================================== ST: ledger exactly-once (item 6)

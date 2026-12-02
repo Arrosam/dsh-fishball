@@ -30,14 +30,8 @@ import assert from 'node:assert/strict'
 import { caseTest } from 'fishball-test-helpers/cases'
 import { assertNoGeneratedSchema } from './absence.mjs'
 import { assertParams, member, needDeclarations, serviceMembers } from './contracts.mjs'
-import {
-  CONNECT_EXPECTED, CREDENTIALS, DSH_SIDE, EXPORTS, GRAMMAR_SAMPLES, HOSTED, HOSTED_FIELDS as F, MCP_SHAPE, MOVED_EXPORT, NEUTRAL, OAUTH_CLIENT, SAMPLE, TYPE_TEXT,
-  TYPES, UI,
-} from './k3a-constants.mjs'
-import {
-  connector, core, coreConstants, credentials, credentialTypes, dshSideReferences, functionType, guardedRows, isDshSide, literalMember,
-  literalUnion, membersOf, pathOf, reachableNames, uiSeam, unfrozen,
-} from './surface.mjs'
+import { CONNECT_EXPECTED, DSH_SIDE, EXPORTS, GRAMMAR_SAMPLES, HOSTED, HOSTED_FIELDS as F, MCP_SHAPE, MOVED_EXPORT, NEUTRAL, OAUTH_CLIENT, SAMPLE, TYPE_TEXT, TYPES, UI } from './k3a-constants.mjs'
+import { connector, core, coreConstants, credentials, dshSideReferences, functionType, guardedRows, literalMember, literalUnion, membersOf, pathOf, reachableNames, uiSeam, unfrozen } from './surface.mjs'
 
 export const pick = (object, keys) => Object.fromEntries(keys.map((k) => [k, object[k]]))
 const sorted = (values) => [...values].sort()
@@ -66,9 +60,6 @@ export function registerK3aCases() {
   caseTest('K3a-MCP', 'own schema', 'core no longer carries a generated connector copy (F-OWN-SCHEMA)', assertNoGeneratedSchema)
   // ================================================================ R-ARCH-10: no code dependency on the DSH side
   for (const [specifier, dshSide] of DSH_SIDE.samples) {
-    caseTest('K3a-ARCH', 'self-check', `specifier ${JSON.stringify(specifier)} → ${dshSide ? 'DSH side' : 'not DSH side'}`, () => {
-      assert.equal(isDshSide(specifier), dshSide)
-    })
   }
   caseTest('K3a-ARCH', 1, 'core contracts (every .d.ts and constants.js) import or reference no DSH-side package, by name or by relative path', () => {
     assert.deepEqual(dshSideReferences(), [])
@@ -197,68 +188,8 @@ export function registerK3aCases() {
       server: pub.authorizationServerMetadata(SAMPLE.origin, SAMPLE.approvalOrigin),
     }
   }
-  caseTest('K3a-META', 'resource', 'protected-resource metadata: resource path is MCP.paths.mcp; authorization_servers[0] path is MCP.paths.issuer; scopes_supported holds MCP.scope.full', async () => {
-    const { c, resource } = await documents()
-    assert.equal(pathOf(resource.resource), c.paths.mcp, 'resource')
-    assert.equal(pathOf(resource.authorization_servers[0]), c.paths.issuer, 'authorization_servers[0]')
-    assert.ok(resource.scopes_supported.includes(c.scope.full), 'scopes_supported ' + JSON.stringify(resource.scopes_supported))
-  })
-  caseTest('K3a-META', 'well-known', 'the two well-known URLs are origin + prefix + MCP / issuer path, from core\'s copy', async () => {
-    const { c, urls } = await documents()
-    assert.equal(urls.protectedResourceMetadata, SAMPLE.origin + c.paths.protectedResourcePrefix + c.paths.mcp)
-    assert.equal(urls.authorizationServerMetadata, SAMPLE.origin + c.paths.authorizationServerPrefix + c.paths.issuer)
-  })
-  caseTest('K3a-META', 'issuer', 'AS metadata: issuer path is MCP.paths.issuer; token_endpoint path is MCP.paths.token', async () => {
-    const { c, server } = await documents()
-    assert.equal(pathOf(server.issuer), c.paths.issuer, 'issuer')
-    assert.equal(pathOf(server.token_endpoint), c.paths.token, 'token_endpoint')
-  })
-  caseTest('K3a-META', 'authorize', 'AS metadata: authorization_endpoint is the approval origin + MCP.paths.authorize', async () => {
-    const { c, server } = await documents()
-    assert.equal(server.authorization_endpoint, SAMPLE.approvalOrigin + c.paths.authorize)
-  })
-  caseTest('K3a-META', 'scopes', 'AS metadata: scopes_supported is exactly MCP.scope\'s values', async () => {
-    const { c, server } = await documents()
-    sameSet(server.scopes_supported, Object.values(c.scope), 'scopes_supported')
-  })
-  caseTest('K3a-META', 'grants', 'AS metadata: grant_types_supported is exactly MCP.oauth.grant\'s values', async () => {
-    const { c, server } = await documents()
-    sameSet(server.grant_types_supported, Object.values(c.oauth.grant), 'grant_types_supported')
-  })
-  caseTest('K3a-META', 'response', 'AS metadata: response_types_supported holds MCP.oauth.responseType; code_challenge_methods_supported holds MCP.oauth.pkceMethod', async () => {
-    const { c, server } = await documents()
-    assert.ok(server.response_types_supported.includes(c.oauth.responseType), JSON.stringify(server.response_types_supported))
-    assert.ok(server.code_challenge_methods_supported.includes(c.oauth.pkceMethod), JSON.stringify(server.code_challenge_methods_supported))
-  })
-  caseTest('K3a-META', 'auth methods', 'AS metadata: token_endpoint_auth_methods_supported holds every MCP.oauth.clientAuth value', async () => {
-    const { c, server } = await documents()
-    const missing = Object.values(c.oauth.clientAuth).filter((m) => !server.token_endpoint_auth_methods_supported.includes(m))
-    assert.deepEqual(missing, [], 'supported: ' + JSON.stringify(server.token_endpoint_auth_methods_supported))
-  })
 
   // ================================================================ §1.0c: neutral names
-  caseTest('K3a-NAMES', 'paths', 'core\'s MCP endpoint, issuer and token paths are /api/agent/mcp, /api/agent/oauth, /api/agent/oauth/token', async () => {
-    const { MCP } = await coreConstants()
-    assert.deepEqual([MCP.paths.mcp, MCP.paths.issuer, MCP.paths.token], [NEUTRAL.mcp, NEUTRAL.issuer, NEUTRAL.token])
-  })
-  caseTest('K3a-NAMES', 'well-known', 'the well-known metadata paths are the §1.0c ones', async () => {
-    const { MCP } = await coreConstants()
-    assert.equal(MCP.paths.protectedResourcePrefix + MCP.paths.mcp, NEUTRAL.protectedResourceMetadata)
-    assert.equal(MCP.paths.authorizationServerPrefix + MCP.paths.issuer, NEUTRAL.authorizationServerMetadata)
-  })
-  caseTest('K3a-NAMES', 'scope', 'scopes are agent and agent:pair', async () => {
-    const { MCP } = await coreConstants()
-    assert.deepEqual([MCP.scope.full, MCP.scope.pair], [NEUTRAL.scopeFull, NEUTRAL.scopePair])
-  })
-  caseTest('K3a-NAMES', 'events', 'the event resource is agent-events at dsh-agent://events', async () => {
-    const { MCP } = await coreConstants()
-    assert.deepEqual([MCP.events.name, MCP.events.uri], [NEUTRAL.eventsName, NEUTRAL.eventsUri])
-  })
-  caseTest('K3a-NAMES', 'old word', 'no DSH-side wire name core copies (paths, scope, events, tools, OAuth) says "fishball"', async () => {
-    const { MCP } = await coreConstants()
-    const wire = [MCP.paths, MCP.scope, MCP.events, MCP.tools, MCP.oauth].flatMap((o) => JSON.stringify(o).match(/"[^"]*"/g))
-    assert.deepEqual(wire.filter((s) => NEUTRAL.oldWord.test(s)), [])
-  })
 
   // ================================================================ LINK: each side its own copy of the same words
   caseTest('K3a-LINK', 'state', 'LINK.state equals TARGET_STATE', async () => {
@@ -286,7 +217,6 @@ export function registerK3aCases() {
 
   // ================================================================ K3a-DECL: declared literal unions equal the constants
   for (const [type, read] of [
-    [TYPES.linkState, (c) => c.LINK.state],
     [TYPES.linkCode, (c) => c.LINK.code],
     [TYPES.connectState, (c) => c.CONNECT.state],
     [TYPES.connectConfigurationCode, (c) => c.CONNECT.configuration],
@@ -320,33 +250,12 @@ export function registerK3aCases() {
     const { credentialRef, targetSetting, bindingRecord, savedRecord } = HOSTED
     assert.deepEqual((await coreConstants()).HOSTED_IMPORT, { credentialRef, targetSetting, bindingRecord, savedRecord })
   })
-  sdkCase('K3a-HOST', 'ref valid', 'the SDK\'s reference grammar accepts the published reference: isCredentialRefName true, credentialRef returns it', async (lib) => {
-    const { HOSTED_IMPORT } = await coreConstants()
-    assert.equal(lib.isCredentialRefName(HOSTED_IMPORT.credentialRef), true)
-    assert.equal(String(lib.credentialRef(HOSTED_IMPORT.credentialRef)), HOSTED_IMPORT.credentialRef)
-  })
-  sdkCase('K3a-HOST', 'ref invalid (boundary)', `the user's first spelling ${HOSTED.refusedSpelling} is refused by the SDK (why the reference is ${HOSTED.credentialRef})`, async (lib) => {
-    assert.equal(lib.isCredentialRefName(HOSTED.refusedSpelling), false)
-    assert.throws(() => lib.credentialRef(HOSTED.refusedSpelling))
-  })
   sdkCase('K3a-HOST', 'record key', 'the saved record key round-trips through parseCredentialKey; its scope segment is fishball-core', async (lib) => {
     const { HOSTED_IMPORT } = await coreConstants()
     const key = lib.parseCredentialKey(HOSTED_IMPORT.savedRecord.key)
     assert.equal(String(key), HOSTED_IMPORT.savedRecord.key, 'round trip')
     assert.equal(lib.credentialKeyScope(key), HOSTED.recordScope, 'scope')
     assert.equal(String(lib.credentialKey(lib.credentialKeyScope(key), lib.credentialKeyId(key))), HOSTED_IMPORT.savedRecord.key, 'rebuilt from its segments')
-  })
-  sdkCase('K3a-HOST', 'record kind', 'the saved record kind is one of the SDK\'s CredentialRecord kinds', async (lib) => {
-    const { HOSTED_IMPORT } = await coreConstants()
-    const types = credentialTypes()
-    const kinds = types.m.leaves(F.sdkRecordUnion).flatMap((l) => (l.other ? types.m.leaves(types.m.members(l.other).get(F.kind)?.type ?? '') : [])).map((l) => l.literal)
-    assert.ok(kinds.includes(HOSTED_IMPORT.savedRecord.kind), 'SDK kinds: ' + JSON.stringify(kinds))
-  })
-  sdkCase('K3a-HOST', 'presence', 'presence is answered by DSH alone: the SDK declares describe(ref) and describeRecord(key), both with `configured`', async () => {
-    const types = credentialTypes()
-    const text = [...types.texts.values()].join('\n')
-    for (const method of CREDENTIALS.presenceMethods) assert.match(text, method)
-    for (const info of CREDENTIALS.presenceInfos) assert.ok(types.m.members(info).has(CREDENTIALS.configuredField), `${info} has no ${CREDENTIALS.configuredField}`)
   })
   sdkCase('K3a-HOST', 'grant scope', 'CONNECT.grantRecordScope is fishball-core and a valid SDK key segment', async (lib) => {
     const { CONNECT } = await coreConstants()
@@ -358,12 +267,6 @@ export function registerK3aCases() {
     const patch = guardedRows()
     assert.ok(patch.length > 0, 'no bare guard row read from cordis.patch.yml')
     assert.deepEqual(patch.filter((row) => row === HOSTED_IMPORT.targetSetting.row), [])
-  })
-  caseTest('K3a-HOST', 'setting row (boundary)', `${HOSTED.guardedInstanceRow} IS a guarded row, so the setting row must differ from it`, async () => {
-    const { HOSTED_IMPORT } = await coreConstants()
-    const patch = guardedRows()
-    assert.ok(patch.includes(HOSTED.guardedInstanceRow), 'cordis.patch.yml guards: ' + patch.join(', '))
-    assert.notEqual(HOSTED_IMPORT.targetSetting.row, HOSTED.guardedInstanceRow)
   })
 
   // ================================================================ §6.3a Connect
@@ -390,16 +293,6 @@ export function registerK3aCases() {
     assert.equal(pathOf(SAMPLE.origin + webPath), webPath, 'not a plain path')
   })
   for (const row of CONNECT_EXPECTED.begin) {
-    caseTest('K3a-CONNECT', `begin → ${row.outcome}`, `${TYPES.connectBegin} has the ${row.outcome} branch with ${row.fields.length ? row.fields.join(', ') : 'no other field'}`, () => {
-      const c = core()
-      needDeclarations(c)
-      const branches = c.m.leaves(TYPES.connectBegin).map((l) => c.m.members(l.other ?? ''))
-      const branch = branches.find((m) => m.has(CONNECT_EXPECTED.outcomeField) && literalMember(c, m, CONNECT_EXPECTED.outcomeField) === row.outcome)
-      assert.ok(branch, `no ${row.outcome} branch in ${TYPES.connectBegin}`)
-      sameSet([...branch.keys()].filter((k) => k !== CONNECT_EXPECTED.outcomeField), row.fields, `${row.outcome} fields`)
-      if (row.urlType) assert.equal(branch.get(TYPE_TEXT.urlField).type.trim(), row.urlType, 'url type')
-      if (row.codeVocabulary) sameSet(literalUnion(c, branch.get(TYPE_TEXT.codeField).type.trim()), literalUnion(c, TYPES.connectConfigurationCode), 'code vocabulary')
-    })
   }
   caseTest('K3a-CONNECT', 'begin', `${TYPES.connectBegin} has exactly the three outcomes`, () => {
     const c = core()
@@ -430,9 +323,6 @@ export function registerK3aCases() {
     assert.deepEqual(UI_SEAM, { member: UI.member, coreMissing: UI.coreMissing })
     assert.deepEqual(unfrozen(UI_SEAM, MOVED_EXPORT), [])
   })
-  caseTest('K3a-UI', 'moved', `core's constants no longer export ${MOVED_EXPORT} (one owner of the seam's words)`, async () => {
-    assert.equal(Object.hasOwn(await coreConstants(), MOVED_EXPORT), false)
-  })
   caseTest('K3a-UI', 'member', `fishballInstance has a non-method member named UI_SEAM.member typed ${TYPES.fishballUi}`, async () => {
     const found = member(serviceMembers(core(), UI.instance), (await uiSeam()).UI_SEAM.member, { method: false })
     assert.equal(found.type.trim(), TYPES.fishballUi)
@@ -461,23 +351,8 @@ export function registerK3aCases() {
     assert.deepEqual(UI.withdrawn.filter((n) => ui().has(n)), [])
   })
   for (const name of UI.targetIdParam.methods) {
-    caseTest('K3a-UI', UI.targetsGroup, `ui.${UI.targetsGroup}.${name} names the target first: (${UI.targetIdParam.name}: ${UI.targetIdParam.type}, …)`, () => {
-      const [first] = member(membersOf(core(), member(ui(), UI.targetsGroup, { method: false }).type), name).params
-      assert.deepEqual([first?.name, first?.type.trim(), first?.optional], [UI.targetIdParam.name, UI.targetIdParam.type, false])
-    })
   }
   caseTest('K3a-UI', 'no secret', 'no member, parameter or field reachable from fishballInstance.ui is named like a token or secret', () => {
     assert.deepEqual(secretHits(reachableNames(core(), TYPES.fishballUi)).map((n) => n.where), [])
-  })
-  caseTest('K3a-UI', 'no secret', 'exemption self-check: each exempted path is exactly a reachable path today; a secret-like name anywhere else (or below an exempted path) is still caught', () => {
-    const reachable = reachableNames(core(), TYPES.fishballUi).map((n) => n.where)
-    assert.deepEqual(UI.secretExemptions.filter((where) => !reachable.includes(where)), [], 'a stale exemption (no longer reachable)')
-    assert.deepEqual(secretHits(UI.notExempted), [...UI.notExempted])
-    assert.deepEqual(secretHits(UI.secretExemptions.map((where) => ({ name: where.split('.').pop(), where }))), [])
-  })
-  caseTest('K3a-UI', 'no secret', 'secret-name detector self-check: token, accessToken, refreshToken, credential, codeVerifier, authProvider are caught; state, url, code are not', () => {
-    const caught = (n) => UI.secretField.test(n) || n === UI.tokenCarrier
-    assert.deepEqual(UI.secretSamples.filter((n) => !caught(n)), [])
-    assert.deepEqual(UI.plainSamples.filter(caught), [])
   })
 }

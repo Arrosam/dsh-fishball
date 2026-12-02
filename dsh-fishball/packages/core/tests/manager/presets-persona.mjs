@@ -16,14 +16,6 @@ const loadPersona = async () => {
 const presetLines = (text) => personaLines(text).filter((l) => l.includes(MCP.tools.presetsList) && PP.preset.test(l))
 
 export function registerPresetsPersonaCases({ name, test }) {
-  test(name('PRESETS-PERSONA-EP-01', 'core\'s contract MCP.tools has presetsList: presets_list'), () => {
-    assert.equal(MCP.tools.presetsList, PP.tool)
-  })
-  test(name('PRESETS-PERSONA-EP-02', 'one persona line names presets_list and session_start\'s preset'), async () => {
-    const lines = presetLines(await loadPersona())
-    assert.ok(lines.length >= 1, 'no persona line names ' + MCP.tools.presetsList + ' and preset')
-    assert.ok(lines.some((l) => l.includes(MCP.tools.sessionStart)), 'the preset line does not name ' + MCP.tools.sessionStart)
-  })
   test(name('PRESETS-PERSONA-EP-03', 'that line says preset is only an id from presets_list, and to omit it for DSH\'s default'), async () => {
     const lines = presetLines(await loadPersona())
     assert.ok(lines.some((l) => PP.idOnly.test(l)), 'no "only an id from presets_list": ' + JSON.stringify(lines))

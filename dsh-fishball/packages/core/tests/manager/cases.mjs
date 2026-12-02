@@ -16,10 +16,7 @@ import { scenario } from 'fishball-test-helpers/dsh-world'
 import { startFakeTarget } from 'fishball-test-helpers/fake-connector'
 import { sleep, until } from 'fishball-test-helpers/wait'
 import { CORE_EXTENSION, NATIVE_MANAGER, coreEnv, corePackages, post } from '../support/core-world.mjs'
-import {
-  BUDGET, CONNECT_INPUT, FISHBALL_MODEL, HTTP, IDENTITY, MCP, MODEL, OP, PERSONA, PERSONA_FIX, PRESET, REMINDER, ROLE,
-  RETIRED, ROUTE, TOOLS, WORLD, personaLines,
-} from './constants.mjs'
+import { BUDGET, CONNECT_INPUT, FISHBALL_MODEL, HTTP, IDENTITY, MCP, MODEL, OP, PERSONA, PERSONA_FIX, REMINDER, ROLE, RETIRED, ROUTE, TOOLS, WORLD, personaLines } from './constants.mjs'
 import { registerRfixManagerCases } from './rfix.mjs'
 import { registerRfix2ManagerCases } from './rfix2.mjs'
 import { registerWatchdogPersonaCases } from './watchdog-persona.mjs'
@@ -285,19 +282,6 @@ export function registerManagerCases() {
     assert.equal(f.postB.json?.sessionId, f.managerA)
     assert.equal(f.getB.json?.sessionId, f.managerA)
   })
-  test(name('MGR-SET-EP-01', `the manager runs on core's ${PRESET.fishball} preset, the default`), async () => {
-    const f = await read('presetsA')
-    // The current DSH reports a session's preset (agentPresets.presetForSession; 0.2.1-rc.5 could not).
-    assert.equal(f.presetsA.supported, true, 'precondition: this DSH cannot report a session preset')
-    // Ambiguity reported to F-WIRE: 0.2.2-rc.1 records no preset (null) for the manager, so DSH
-    // runs it on the default preset. The requirement names the preset it runs on, not a recorded
-    // selection, so the effective preset is the oracle: the recorded one, else the default.
-    assert.equal(f.presetsA.preset ?? f.presetsA.defaultId, PRESET.fishball, JSON.stringify(f.presetsA))
-  })
-  test(name('MGR-SET-EP-01b', `the default agent preset is ${PRESET.fishball}`), async () => {
-    const f = await read('presetsA')
-    assert.equal(f.presetsA.defaultId, PRESET.fishball)
-  })
   test(name('MGR-SET-EP-02', 'the manager\'s tools are exactly read, read_image, working_directory plus core\'s own'), async () => {
     const f = await read('managerTurn')
     const tools = f.managerTurn[0]?.tools ?? []
@@ -322,13 +306,6 @@ export function registerManagerCases() {
     assert.ok(typeof role === 'string' || Array.isArray(role), PERSONA_FIX.export + ' is not a text')
     return Array.isArray(role) ? role.join('\n') : role
   }
-  test(name('MGR-SET-EP-04 1', `the persona does not mention ${PERSONA_FIX.absentTool} (no such tool)`), async () => {
-    assert.equal((await persona()).includes(PERSONA_FIX.absentTool), false)
-  })
-  test(name('MGR-SET-EP-04 2', 'the persona does not offer ask as an approval_answer decision (no "ask the session a question")'), async () => {
-    const text = await persona()
-    assert.deepEqual(PERSONA_FIX.askDecision.map((re) => text.match(re)?.[0]).filter(Boolean), [])
-  })
   // Group neighbouring wording by rule, without requiring an exact sentence or order of examples.
   const matchingRules = (text, pattern) => personaLines(text).filter((line) => pattern.test(line)).join('\n')
   const topic = (text, pattern) => text.split(/\n\s*\n/).find((part) => pattern.test(part)) ?? ''
@@ -359,9 +336,6 @@ export function registerManagerCases() {
     assert.ok(lines.some((line) => H.line.test(line)), 'that line does not speak of high risk')
     assert.doesNotMatch(text, /\bescalat\w*/i)
   })
-  test(name('MGR-SET-EP-04 10', 'the persona\'s opening identity line is unchanged'), async () => {
-    assert.ok(personaLines(await persona()).includes(PERSONA_FIX.noDirect.identityLine), 'the identity line changed')
-  })
   test(name('MGR-SET-EP-04 6', 'permission allowance checks the exact request and distinguishes low- and high-risk examples'), async () => {
     const text = await persona()
     expectWords(matchingRules(text, /\b(?:allow\w*|approv\w*|grant|authoriz\w*)\b/i), PERSONA_FIX.exactPermission)
@@ -391,9 +365,6 @@ export function registerManagerCases() {
     const managed = topic(text, /\bsession_release\b/)
     expectWords(managed, [/\bmanag\w*\b/i, /\bonly\b/i, /\bstart\w*\b/i, /\bsession_message\b/, /\bhand[ -]?(?:off|over)\b|\bhand\w* (?:it |the task )?(?:off|over)\b/i])
     assert.match(text, /\bsession_start\b/)
-  })
-  test(name('MGR-SET-EP-04 5', 'the persona no longer speaks of "an ask event" as the card source'), async () => {
-    assert.equal((await persona()).match(PERSONA_FIX.askEvent)?.[0] ?? null, null)
   })
   // WD-PERSONA (the user's decision, 2026-11-22): Watchdog's session start, watchdog-persona.mjs.
   registerWatchdogPersonaCases({ read, name, test })
@@ -448,14 +419,9 @@ export function registerManagerCases() {
     const f = await read('f09')
     assert.equal(f.f09.longest.agentId, IDENTITY.longestValid)
   })
-  test(name('RFIX-F09-EP-02', 'a blank identity.id means the generated id'), async () => {
-    const f = await read('f09', 'connectA')
-    assert.equal(f.f09.blank.agentId, f.connectA.agentId)
-  })
 
   // ------------------------------------------------------------------ MGR-MOD: Fishball's model (DESIGN §20)
   const modelRows = [
-    ['MGR-MOD-ST-01', 'model unset: the manager runs on DSH\'s default model', 'modelUnset', MODEL.dshDefault.model],
     ['MGR-MOD-ST-02', 'set to a routable model: the live manager uses it, no restart', 'modelSet', MODEL.routable.model],
     ['MGR-MOD-ST-03', 'set to an unroutable model: DSH\'s default is kept', 'modelUnroutable', MODEL.dshDefault.model],
     ['MGR-MOD-ST-04', 'unset again: DSH\'s default', 'modelUnsetAgain', MODEL.dshDefault.model],

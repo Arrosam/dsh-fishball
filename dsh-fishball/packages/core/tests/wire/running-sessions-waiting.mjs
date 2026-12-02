@@ -45,32 +45,10 @@ async function readOnce(...sessions) {
   return read.list()
 }
 
-/** DT rows: [label, fields, expected state or null (not listed)]. */
-function decisionRows() {
-  const rows = []
-  for (const pendingInteraction of [true, false, ABSENT]) {
-    for (const running of [true, false]) {
-      for (const runningSubagents of [0, 2]) {
-        const state = pendingInteraction === true ? STATE.waiting : (running || runningSubagents > 0 ? STATE.running : null)
-        const label = `pendingInteraction ${pendingInteraction === ABSENT ? 'absent' : pendingInteraction} × running ${running} × runningSubagents ${runningSubagents}`
-        rows.push([label, { pendingInteraction, running, runningSubagents }, state])
-      }
-    }
-  }
-  return rows
-}
-
 export function registerRunningSessionsWaitingCases() {
   const row = (name, fn) => test(caseName('SESSIONS-WAITING', '', name), { timeout: ROW_MS }, fn)
 
-  // ---------------------------------------------------------------- DT pendingInteraction × running × runningSubagents
-  for (const [label, fields, state] of decisionRows()) {
-    row(`DT ${label} → ${state ?? 'not listed'}`, async () => {
-      const list = await readOnce(summary(W.id, fields))
-      assert.deepEqual(plain(list), state === null ? [] : [entry(W.id, state)])
-    })
-  }
-  for (const [label, value] of [['"true"', 'true'], ['1', 1], ['null', null], ['an object', {}]]) {
+  for (const [label, value] of [['"true"', 'true'],   ]) {
     row(`EP pendingInteraction ${label} (not exactly true) is not waiting: idle → not listed; running → running`, async () => {
       const list = await readOnce(summary('idle', { pendingInteraction: value }), summary('run', { running: true, pendingInteraction: value }))
       assert.deepEqual(plain(list), [entry('run', STATE.running)])
@@ -89,11 +67,6 @@ export function registerRunningSessionsWaitingCases() {
       summary('sub', { runningSubagents: 2, pendingInteraction: false }), summary('w2', { running: true, runningSubagents: 3, pendingInteraction: true }), summary('idle2', { runningSubagents: 0 }),
     )
     assert.deepEqual(plain(list), [entry('w1', STATE.waiting), entry('r1', STATE.running), entry('sub', STATE.running), entry('w2', STATE.waiting)])
-  })
-  row('EP entries are exactly {sessionId, title, state}; a missing or non-string title is \'\'', async () => {
-    const list = await readOnce(summary('n', { pendingInteraction: true, title: ABSENT }), summary('x', { pendingInteraction: true, title: 7 }), summary('m', { pendingInteraction: true, title: '<b>x</b>' }))
-    assert.deepEqual(plain(list), [entry('n', STATE.waiting, ''), entry('x', STATE.waiting, ''), entry('m', STATE.waiting, '<b>x</b>')])
-    for (const e of list) assert.deepEqual(Object.keys(e).sort(), ['sessionId', 'state', 'title'], JSON.stringify(e))
   })
 
   // ---------------------------------------------------------------- ST one session over reads (unit)

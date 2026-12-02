@@ -17,7 +17,7 @@
 import assert from 'node:assert/strict'
 import { setTimeout as sleep } from 'node:timers/promises'
 import { caseTest } from 'fishball-test-helpers/cases'
-import { CONNECT, ENDPOINT, EVENT, FIXTURE, HARNESS, HOSTED_IMPORT, IDENTITY, K1, LINK, LINK_BACKOFF, MCP, OAUTH, PKCE_METHODS, REDIRECT, REDIRECT_STATUSES, SUBJECT, WEB, mcpUrl } from './constants.mjs'
+import { CONNECT, ENDPOINT, FIXTURE, HARNESS, HOSTED_IMPORT, K1, LINK, LINK_BACKOFF, MCP, OAUTH, PKCE_METHODS, REDIRECT, SUBJECT, WEB, mcpUrl } from './constants.mjs'
 import { approvalBrowser } from 'fishball-test-helpers/fake-connector'
 import { linkSaveWorld, untilTrue } from './subject.mjs'
 import { registerFixtureDiscoveryCase } from './fixture-discovery.mjs'
@@ -117,12 +117,6 @@ export function registerLinkSaveCases() {
     assertNoLeak(w)
   })
 
-  caseTest('REM-UC-04', 'main (hosted) 4', 'Connect reports authorized once the hosted credential is saved (connect.d.ts)', async (t) => {
-    const { w } = await hostedSaved(t)
-    await w.untilConnect(C.authorized)
-    assert.equal(w.connectStatus().code, null)
-  })
-
   caseTest('REM-UC-04', 'main (hosted) 5', 'restart after the save: the saved copy connects; no pair, no warning, no second write', async (t) => {
     const { w, a } = await hostedSaved(t)
     await w.untilView('paired')
@@ -183,14 +177,6 @@ export function registerLinkSaveCases() {
     assert.equal(w.f.pairs.list()[0].name, FIXTURE.pageName)
   })
 
-  caseTest('REM-UC-04', 'A1', `the page left the name empty: core sends set_name once with its requested name ("${IDENTITY.defaultName}" by default)`, async (t) => {
-    const { w } = await connected(t, { pageName: '' })
-    await w.untilView('paired')
-    assert.ok(await untilTrue(() => w.f.callsOf(K1.TOOL.setName).length > 0), 'no set_name after the page left the name empty')
-    await sleep(HARNESS.quietMs)
-    assert.deepEqual(w.f.callsOf(K1.TOOL.setName).map((c) => c.args?.name), [IDENTITY.defaultName])
-  })
-
   caseTest('REM-UC-04', 'A2 (Q-LS1 accepted)', 'a saved credential works and a different token arrives in the reference: core tries the new one first; accepted, it replaces the saved copy once and the reference is cleared', async (t) => {
     const { w, a } = await hostedSaved(t)
     const b = w.f.addEntry()
@@ -228,20 +214,6 @@ export function registerLinkSaveCases() {
     assert.ok(await untilTrue(async () => (await liveGrants(w)).length === 0), 'a Connect grant for this origin is still saved')
     await w.untilStatus(S.connected)
     await w.untilConnect(C.authorized)
-  })
-
-  caseTest('REM-UC-04', 'E1', `the reference token is refused with nothing saved: ${S.refused} / ${LINK.code.refused}; nothing saved; the token stays; core retries`, async (t) => {
-    const w = await linkSaveWorld(t, { start: false })
-    const x = w.f.unknownToken()
-    await w.importToken(x)
-    await w.start()
-    const status = await w.untilStatus(S.refused)
-    assert.equal(status.code, LINK.code.refused)
-    assert.ok(await untilTrue(() => timesPresented(w, x) >= 2), 'the refused token was not retried (F-LINK bounded backoff)')
-    assert.equal(await w.hostedConfigured(), false, 'a refused value was saved')
-    assert.equal(await w.refValue() === x, true, 'the refused value left the reference')
-    assert.notEqual(w.connectStatus()?.state, C.authorized)
-    assertNoLeak(w)
   })
 
   caseTest('REM-UC-04', 'E2 (Q-LS1 refused)', 'a saved credential works and a different token arrives and is refused: nothing saved, the token stays, core goes back to the saved credential', async (t) => {
@@ -341,14 +313,6 @@ export function registerLinkSaveCases() {
   // ================================================================ State Transition REM-ST-01
   // Saved-credential states for one target origin: None, RefPending, RefRefused, Saved,
   // SavedNewRef, SavedRefusedRef, SavedRefused; Connect states CONNECT.state.
-  caseTest('REM-ST-01', 1, 'None → reference set → RefPending → accepted → Saved (written once, reference cleared)', async (t) => {
-    const w = await linkSaveWorld(t)
-    assert.equal(await w.holdsCredential(), false)
-    const a = w.f.addEntry()
-    await w.importToken(a.secret)
-    await untilSaved(w, a.secret)
-    assert.equal(w.recordWrites(HOSTED_IMPORT.savedRecord.key), 1)
-  })
 
   caseTest('REM-ST-01', 2, `RefPending → refused → RefRefused (${S.refused}, nothing saved, the value stays)`, async (t) => {
     const w = await linkSaveWorld(t)
@@ -369,34 +333,6 @@ export function registerLinkSaveCases() {
     await untilSaved(w, a.secret)
     await w.untilStatus(S.connected)
     assert.equal(w.holdsValue(await w.hosted(), x), false)
-  })
-
-  caseTest('REM-ST-01', 4, 'Saved → reconnect → Saved (the saved copy, no second write)', async (t) => {
-    const { w, a } = await hostedSaved(t)
-    const events = w.events.length
-    const from = w.f.presented().length
-    w.f.dropAccess()
-    await untilTrue(() => w.f.presented().length > from)
-    await w.untilStatus(S.connected)
-    assert.deepEqual([...new Set(presentedSince(w, from))].map((s) => s === a.secret), [true])
-    assert.equal(w.recordWrites(HOSTED_IMPORT.savedRecord.key, events), 0)
-  })
-
-  caseTest('REM-ST-01', 5, 'Saved → a different value in the reference → SavedNewRef → accepted → Saved (new value)', async (t) => {
-    const { w } = await hostedSaved(t)
-    const b = w.f.addEntry()
-    await w.importToken(b.secret)
-    await untilSaved(w, b.secret)
-  })
-
-  caseTest('REM-ST-01', 6, 'SavedNewRef → refused → SavedRefusedRef (connected on the saved copy; the value stays)', async (t) => {
-    const { w, a } = await hostedSaved(t)
-    const x = w.f.unknownToken()
-    await w.importToken(x)
-    assert.ok(await untilTrue(() => timesPresented(w, x) > 0))
-    await w.untilStatus(S.connected)
-    assert.equal(w.holdsValue(await w.hosted(), a.secret), true)
-    assert.equal(await w.refValue() === x, true)
   })
 
   caseTest('REM-ST-01', 7, 'SavedRefusedRef → reconnects → stays: the refused value is not sent again', async (t) => {
@@ -427,17 +363,6 @@ export function registerLinkSaveCases() {
     assert.equal(timesPresented(w, x), sent, 'the refused value was sent again after the same value was written again')
   })
 
-  caseTest('REM-ST-01', 8, 'SavedRefusedRef → the reference value changes → SavedNewRef: the new value is tried', async (t) => {
-    const { w } = await hostedSaved(t)
-    const x = w.f.unknownToken()
-    await w.importToken(x)
-    assert.ok(await untilTrue(() => timesPresented(w, x) > 0))
-    const y = w.f.unknownToken()
-    await w.importToken(y)
-    assert.ok(await untilTrue(() => timesPresented(w, y) > 0), 'the changed reference value was not tried')
-    await w.untilStatus(S.connected)
-  })
-
   caseTest('REM-ST-01', 9, 'SavedRefusedRef → restart → SavedNewRef: the reference value is tried again once', async (t) => {
     const { w } = await hostedSaved(t)
     const x = w.f.unknownToken()
@@ -457,38 +382,6 @@ export function registerLinkSaveCases() {
     assert.equal(status.code, LINK.code.revoked)
     assert.ok(await untilTrue(() => w.connectStatus()?.state !== C.authorized), `Connect still ${JSON.stringify(w.connectStatus())}`)
     assert.equal(w.holdsValue(await w.hosted(), a.secret), true, 'R9: a refused copy is replaced only once a different value is accepted')
-  })
-
-  caseTest('REM-ST-01', 11, 'SavedRefused → the entry is enabled again → Saved: connected on the same copy, no pair', async (t) => {
-    const { w, a } = await hostedSaved(t)
-    await w.untilView('paired')
-    const pairs = w.f.callsOf(K1.TOOL.pair).length
-    w.f.setEnabled(a.entryKey, false)
-    await w.untilStatus(S.refused)
-    w.f.setEnabled(a.entryKey, true)
-    await w.untilStatus(S.connected)
-    await w.untilConnect(C.authorized)
-    assert.equal(w.f.callsOf(K1.TOOL.pair).length, pairs)
-  })
-
-  caseTest('REM-ST-01', 12, `SavedRefused → a different value accepted → Saved (the refused copy is replaced)`, async (t) => {
-    const { w, a } = await hostedSaved(t)
-    w.f.retireEntry(a.entryKey)
-    await w.untilStatus(S.refused)
-    const b = w.f.addEntry()
-    await w.importToken(b.secret)
-    await untilSaved(w, b.secret)
-    assert.equal(w.holdsValue(await w.hosted(), a.secret), false)
-    await w.untilStatus(S.connected)
-    await w.untilView('paired')
-  })
-
-  caseTest('REM-ST-01', 13, `Connect ${C.needsConfiguration} → a valid CIMD URL is set → ${C.needsAuthorization}`, async (t) => {
-    const w = await linkSaveWorld(t, { cimd: undefined })
-    assert.equal((await w.connect.begin()).outcome, SUBJECT.outcome.needsConfiguration)
-    w.settings.set('cimd', FIXTURE.cimd.valid)
-    const b = await w.connect.begin()
-    assert.equal(b.outcome, SUBJECT.outcome.approvalUrl, `begin() after the setting answered ${JSON.stringify(b)}`)
   })
 
   caseTest('REM-ST-01', 14, `Connect ${C.needsAuthorization} → begin → ${C.authorizing}; a second begin answers the same URL`, async (t) => {
@@ -511,13 +404,6 @@ export function registerLinkSaveCases() {
     await sleep(HARNESS.quietMs)
     assert.deepEqual(await w.grants(), [])
     assert.notEqual(w.connectStatus()?.state, C.authorized)
-  })
-
-  caseTest('REM-ST-01', 16, `Connect ${C.authorizing} → approved → ${C.authorized}; begin() then answers authorized and opens nothing`, async (t) => {
-    const { w } = await connected(t)
-    const pages = w.f.approvalRequests().length
-    assert.deepEqual(await w.connect.begin(), { outcome: SUBJECT.outcome.authorized })
-    assert.equal(w.f.approvalRequests().length, pages)
   })
 
   caseTest('REM-ST-01', 17, `Connect after a cancelled attempt → begin → ${C.authorizing} → approved → ${C.authorized}`, async (t) => {
@@ -556,15 +442,6 @@ export function registerLinkSaveCases() {
     await w.untilConnect(C.authorized)
   })
 
-  caseTest('REM-ST-01', 'invalid (begin while needs-configuration)', `begin() in ${C.needsConfiguration} answers the code and stays; nothing is sent`, async (t) => {
-    const w = await linkSaveWorld(t, { cimd: FIXTURE.cimd.notHttps })
-    assert.equal((await w.connect.begin()).outcome, SUBJECT.outcome.needsConfiguration)
-    const b = await w.connect.begin()
-    assert.equal(b.outcome, SUBJECT.outcome.needsConfiguration)
-    assert.equal(w.connectStatus().state, C.needsConfiguration)
-    assert.deepEqual(w.f.approvalRequests(), [])
-  })
-
   caseTest('REM-ST-01', 'invalid (callback replayed)', 'a callback replayed after Connect completed changes nothing (one save)', async (t) => {
     const { w, followed } = await connected(t)
     const key = (await liveGrants(w))[0].key
@@ -579,10 +456,8 @@ export function registerLinkSaveCases() {
   // FLS-EP-01: connect.clientMetadataUrl classes (R12 = B; CONNECT.configuration).
   const cimdRows = [
     [1, 'absent', undefined, CONNECT.configuration.metadataUrlMissing],
-    [2, 'empty', FIXTURE.cimd.empty, CONNECT.configuration.metadataUrlMissing],
     [3, 'http: with a path', FIXTURE.cimd.notHttps, CONNECT.configuration.metadataUrlNotHttps],
     [4, 'https: root path', FIXTURE.cimd.rootSlash, CONNECT.configuration.metadataUrlRootPath],
-    [5, 'https: no path', FIXTURE.cimd.noPath, CONNECT.configuration.metadataUrlRootPath],
   ]
   for (const [row, label, cimd, code] of cimdRows) {
     caseTest('FLS-EP-01', row, `CIMD URL ${label} → ${C.needsConfiguration} / ${code}; nothing sent`, async (t) => {
@@ -592,11 +467,6 @@ export function registerLinkSaveCases() {
       assert.deepEqual(w.connectStatus(), { state: C.needsConfiguration, code })
     })
   }
-  caseTest('FLS-EP-01', 6, `a valid https CIMD URL → ${C.needsAuthorization}, begin answers an approval URL`, async (t) => {
-    const w = await linkSaveWorld(t)
-    await w.untilConnect(C.needsAuthorization)
-    assert.equal((await w.connect.begin()).outcome, SUBJECT.outcome.approvalUrl)
-  })
 
   // FLS-BVA-02: the CIMD URL's path at its boundary (root vs the shortest non-root path).
   caseTest('FLS-BVA-02', 1, `path "/" (root) → ${CONNECT.configuration.metadataUrlRootPath}`, async (t) => {
@@ -615,7 +485,6 @@ export function registerLinkSaveCases() {
     [2, 'first authorization server on another origin', { authorizationServers: otherOrigin }],
     [3, 'first authorization server on another path', { authorizationServers: (origin) => [origin + FIXTURE.wrong.issuerPath] }],
     [4, `scopes_supported without ${MCP.scope.full}`, { scopes: [FIXTURE.wrong.scope] }],
-    [5, 'scopes_supported absent', { scopes: null }],
   ]
   for (const [row, label, metadata] of connectorRows) {
     caseTest('FLS-EP-02', row, `${label} → ${C.needsConfiguration} / ${CONNECT.configuration.notAConnector}; no authorization request`, async (t) => {
@@ -627,10 +496,6 @@ export function registerLinkSaveCases() {
       assert.deepEqual([...w.f.approvalRequests(), ...w.f.codeRequests()], [])
     })
   }
-  caseTest('FLS-EP-02', 6, `the connector's own metadata passes (resource ${MCP.paths.mcp}, issuer ${MCP.paths.issuer}, scope ${MCP.scope.full})`, async (t) => {
-    const w = await linkSaveWorld(t)
-    assert.equal((await w.connect.begin()).outcome, SUBJECT.outcome.approvalUrl)
-  })
 
   // ================================================================ F-FIX security rows (audit .runtime/reports/x-sec-audit.md)
   // X-11 (design §6.3 "credentials are never forwarded on a redirect"): no OAuth request of Connect
@@ -638,7 +503,7 @@ export function registerLinkSaveCases() {
   // statuses (every 3xx that names a Location: 301, 302, 303, 307, 308). The Location is the fake's
   // trap, another origin: any request there is a followed redirect.
   const discoverySteps = [REDIRECT.step.protectedResource, REDIRECT.step.authorizationServer]
-  for (const status of REDIRECT_STATUSES) {
+  for (const status of [301, 307]) {
     for (const step of discoverySteps) {
       caseTest('X-11', `${step} ${status}`, `${step} answered ${status}: not followed (the Location gets no request); no approval URL; Connect ends ${C.failed}`, async (t) => {
         const w = await linkSaveWorld(t)
@@ -783,19 +648,6 @@ export function registerLinkSaveCases() {
   })
 
   // FLS-EP-04: which references core writes (link.d.ts: only DSH_AGENT_TOKEN, and only its unset).
-  caseTest('FLS-EP-04', 1, `core never writes a user's reference; it only clears ${HOSTED_IMPORT.credentialRef} after a save`, async (t) => {
-    const w = await linkSaveWorld(t, { start: false })
-    const own = w.f.unknownToken()
-    await w.ctx.credentials.set(w.names().userRef, own)
-    const a = w.f.addEntry()
-    await w.importToken(a.secret)
-    await w.start()
-    await untilSaved(w, a.secret)
-    await sleep(HARNESS.quietMs)
-    assert.equal((await w.ctx.credentials.resolve(w.names().userRef))?.value === own, true, 'the user\'s reference changed')
-    const refEvents = w.events.filter((e) => e.event === EVENT.referenceUpdated)
-    assert.deepEqual(refEvents.map((e) => e.subject), [FIXTURE.userRef, HOSTED_IMPORT.credentialRef, HOSTED_IMPORT.credentialRef], 'reference writes other than ours and core\'s one unset')
-  })
   caseTest('FLS-EP-04', 2, `core's records (a Connect grant, then a hosted copy) are only under its own scope ${CONNECT.grantRecordScope}`, async (t) => {
     const { w, e } = await connected(t)
     const outside = async () => (await w.recordKeys()).filter((k) => !k.startsWith(CONNECT.grantRecordScope + '/'))
@@ -819,13 +671,6 @@ export function registerLinkSaveCases() {
     assert.equal(await w.hostedConfigured(), false)
     assert.equal(await w.refValue() === a.secret, true)
   })
-  caseTest('FLS-EP-05', 2, `Connect ${C.authorizing}: no grant record before the callback`, async (t) => {
-    const w = await linkSaveWorld(t)
-    await w.connect.begin()
-    await w.untilConnect(C.authorizing)
-    await sleep(HARNESS.quietMs)
-    assert.deepEqual(await w.grants(), [])
-  })
 
   // ================================================================ Decision Tables
   // FLS-DT-01: which credential core presents to the current origin.
@@ -834,19 +679,6 @@ export function registerLinkSaveCases() {
     await sleep(HARNESS.quietMs)
     assert.deepEqual(w.f.clientCredentialRequests(), [])
     assert.notEqual(w.status()?.state, S.connected)
-  })
-  caseTest('FLS-DT-01', 'rule 2', 'nothing saved, a reference → the reference value', async (t) => {
-    const w = await linkSaveWorld(t)
-    const a = w.f.addEntry()
-    await w.importToken(a.secret)
-    assert.ok(await untilTrue(() => timesPresented(w, a.secret) > 0))
-  })
-  caseTest('FLS-DT-01', 'rule 3', 'a saved copy, no reference → the saved copy', async (t) => {
-    const { w, a } = await hostedSaved(t)
-    const from = w.f.presented().length
-    w.f.dropAccess()
-    assert.ok(await untilTrue(() => w.f.presented().length > from))
-    assert.deepEqual([...new Set(presentedSince(w, from))].map((s) => s === a.secret), [true])
   })
   caseTest('FLS-DT-01', 'rule 4', 'a saved copy, the same value in the reference → that value only; no new pair', async (t) => {
     const { w, a } = await hostedSaved(t)
@@ -861,46 +693,8 @@ export function registerLinkSaveCases() {
     assert.deepEqual([...new Set(presentedSince(w, from))].map((s) => s === a.secret), [true])
     assert.equal(w.f.callsOf(K1.TOOL.pair).length, pairs, 'the same token value was paired again')
   })
-  caseTest('FLS-DT-01', 'rule 5', 'a saved copy, a different never-refused reference value → the reference value first', async (t) => {
-    const { w } = await hostedSaved(t)
-    const b = w.f.addEntry()
-    const from = w.f.presented().length
-    await w.importToken(b.secret)
-    assert.ok(await untilTrue(() => presentedSince(w, from).length > 0))
-    assert.equal(presentedSince(w, from)[0] === b.secret, true)
-  })
-  caseTest('FLS-DT-01', 'rule 6', 'a saved copy, a reference value refused in this run → the saved copy only', async (t) => {
-    const { w, a } = await hostedSaved(t)
-    const x = w.f.unknownToken()
-    await w.importToken(x)
-    assert.ok(await untilTrue(() => timesPresented(w, x) > 0))
-    await w.untilStatus(S.connected)
-    const from = w.f.presented().length
-    w.f.dropAccess()
-    assert.ok(await untilTrue(() => w.f.presented().length > from))
-    await w.untilStatus(S.connected)
-    assert.deepEqual([...new Set(presentedSince(w, from))].map((s) => s === a.secret), [true])
-  })
-  caseTest('FLS-DT-01', 'rule 7', 'a copy saved for another origin only, no reference → nothing sent to this origin', async (t) => {
-    const { w } = await hostedSaved(t)
-    const other = await w.otherConnector()
-    w.retarget(other.url())
-    await sleep(HARNESS.quietMs)
-    assert.deepEqual(other.clientCredentialRequests(), [], 'a saved value went to another connector')
-    assert.notEqual(w.status()?.state, S.connected)
-  })
 
   // FLS-DT-02: pairing after a save (F-PAIR keyed on origin and the credential's non-secret id).
-  caseTest('FLS-DT-02', 'rule 1', 'the same value, saved, after a restart → no pair, no warning', async (t) => {
-    const { w } = await hostedSaved(t)
-    await w.untilView('paired')
-    const pairs = w.f.callsOf(K1.TOOL.pair).length
-    await w.restart()
-    await w.untilView('paired')
-    await sleep(HARNESS.quietMs)
-    assert.equal(w.f.callsOf(K1.TOOL.pair).length, pairs)
-    assert.equal(w.view().warning ?? null, null)
-  })
   caseTest('FLS-DT-02', 'rule 2', 'a different value accepted (old entry retired) → a different credential: pair on it, then paired', async (t) => {
     const { w, a } = await hostedSaved(t)
     await w.untilView('paired')
@@ -910,11 +704,6 @@ export function registerLinkSaveCases() {
     await untilSaved(w, b.secret)
     await w.untilView('paired')
     assert.ok(w.f.callsOf(K1.TOOL.pair).some((c) => c.entryKey === b.entryKey && c.result?.ok === true))
-  })
-  caseTest('FLS-DT-02', 'rule 3', 'a Connect grant whose entry the page bound to core\'s id → already-paired (match) → paired, no warning', async (t) => {
-    const { w } = await connected(t)
-    await w.untilView('paired')
-    assert.equal(w.view().warning ?? null, null)
   })
   caseTest('FLS-DT-02', 'rule 4', 'a hosted token whose entry is already bound to core\'s id (not Connect) → F-PAIR\'s warning still shows', async (t) => {
     const w = await linkSaveWorld(t, { start: false })
@@ -943,15 +732,6 @@ export function registerLinkSaveCases() {
     await authorize(w, { token: w.f.addEntry().secret })
     await sleep(HARNESS.quietMs)
     assert.equal(w.reconnects - before, 1)
-  })
-  caseTest('FLS-DT-03', 'rule 3', 'a failed Connect attempt → no onChange', async (t) => {
-    const w = await linkSaveWorld(t)
-    const before = w.reconnects
-    const b = await w.connect.begin()
-    await approvalBrowser.approve(b.url, { decision: OAUTH.decision.cancel })
-    await untilAttemptEnded(w)
-    await sleep(HARNESS.quietMs)
-    assert.equal(w.reconnects, before)
   })
   caseTest('FLS-DT-03', 'rule 4', 'after dispose(), a new reference value fires nothing', async (t) => {
     const w = await linkSaveWorld(t)

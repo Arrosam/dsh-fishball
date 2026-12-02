@@ -2406,3 +2406,751 @@ The retained digest case checks adding to a nonempty set, reversed creation orde
 ### Instance review correction
 
 The retained `CPU-ST-POLL running → staged` now checks 2–5 reads in 3,500 fake ms while the job is active, before its existing progress, staged and no-further-read checks. Both active cadence cases pass in isolation. The earlier normal-concurrency package run passed 1,122 tests (34.91 s). One amended rerun stalled; a fresh bounded serial run of the exact amended package passed all 1,122 tests (258.03 s TAP duration, not comparable to the normal-concurrency baseline). Also removed unreferenced internal `safeSyncProfile`; active `unsafeProfileReason` is unchanged.
+
+### Fishball Core
+
+Scope: chore/slim, only core/tests and private core/src/targets/keys.js. No commit or index changes. No other workspace or release integration ran. Default-isolation package run on Node 24.22.2 and lab SDK 0.2.2-rc.3; browser overrides point to missing paths, and runner homes and npm/XDG config are separate private temp dirs.
+
+#### Counts
+
+- Step 1 package baseline: 18 entries, TAP 2,003 (2,001 pass, 1 fail, 1 skip); wall 489.67s.
+- Registration audit (counts exclude nested cases): 1,891 → 1,272, removes 619 (32.73%; keeps 67.27%). Below the ~50% reduction target: I did not cut additional distinct recovery, cross-target ownership, permission, or scope contracts merely to reach a quota. Persona remains unchanged.
+- Test/support LOC (same tracked physical source basis): 28,196 → 25,730 (−2,466); production-tool LOC 14,917 → 14,896 (−21); entries 18 → 18.
+- Full final TAP: 2,003 → 1,361 total; 2,002 → 1,360 executable (−642, 32.07%); 1,360 passed, 0 failed, 1 unchanged skip, exit 0. Wall 566.51s versus 489.67s baseline; these single observations do not show a wall-time improvement.
+- Existing baseline failure: MGR-QUESTION two queued singleton answers: returned-question list missed branch. Before edits, an isolated restart-focused run (8 cases) passed that case and all seven other clean restart rows; not reproducible in the focused baseline. The retained restart case now waits for both observable returned answers before checking the original assertions.
+- Only production change removes internal, unreferenced, non-export-map tupleOfHandle and handleFor and their decoder-only constants. keyOf and handleOf untouched; an independent test oracle was not used to justify deleting public encoding.
+
+| Core test entry | Before | After | Removed |
+|---|---:|---:|---:|
+| asks.test.mjs | 135 | 113 | 22 |
+| bridge.test.mjs | 70 | 45 | 25 |
+| child-plugins.test.mjs | 12 | 8 | 4 |
+| contracts.test.mjs | 196 | 130 | 66 |
+| events.test.mjs | 167 | 109 | 58 |
+| identity.test.mjs | 91 | 59 | 32 |
+| link-save.test.mjs | 167 | 119 | 48 |
+| link.test.mjs | 74 | 54 | 20 |
+| manager.test.mjs | 256 | 211 | 45 |
+| message-user.test.mjs | 16 | 13 | 3 |
+| package.test.mjs | 8 | 8 | 0 |
+| pending-request-wake.test.mjs | 8 | 8 | 0 |
+| persona.test.mjs | 30 | 30 | 0 |
+| settings.test.mjs | 157 | 110 | 47 |
+| skills.test.mjs | 178 | 68 | 110 |
+| start-panels.test.mjs | 3 | 3 | 0 |
+| status.test.mjs | 84 | 46 | 38 |
+| wire.test.mjs | 239 | 138 | 101 |
+
+#### Retained black-box witnesses (by entry)
+
+- asks.test.mjs: NOTICE-ST-05 returned answers do not re-notify; NOTICE-DT-01 destination and connected-state rules; NOTICE-BVA-02 exact character cap; ASKQ-UC-02 stream/POST, ASKQ-DT-01 HTTP mapping; HR approval/prompt binding and spent/returned state.
+- bridge.test.mjs: F-FACADE contribution dispatch, naming/list change and refusal order; X19 refusal, X12 scope, attached image cap, malformed format, integrity and passthrough.
+- child-plugins.test.mjs: CP-R1-02 hosted, CP-R1-07 near-match, CP-R1-08 standalone without profile, CP-R1-09 one exclusive active row.
+- contracts.test.mjs: K3a-MCP independent connector wire constants; route/callback contract; absence of removed asks seam; no-secret reachable fields; K3a-MULTI-DT-03 adversarial tuple isolation; K3a-MULTI-SEC endpoint epoch and untrusted framing.
+- events.test.mjs: WAKE-EVT-BVA-02 19 and 21 exercise threshold/rollover; silent events do not count, reset or wake; user turn merge and epoch fencing; EVT recovery distinguishes offered/accepted/admitted/discarded, failed persistence and late handler completion; TURN-OBSERVER isolated.
+- identity.test.mjs: AUTH / NAME main paths retained along with confirmation, token revocation, restart, ID-length ceilings, cross-target scoping and clear-name.
+- link-save.test.mjs: REM-UC/REM-ST hosted/Connect success and restart, refused refs, stale grants and callback state, same-origin epoch retirement, token refresh and disclosure; X-11 both discovery steps, exchange and refresh retain redirect traps.
+- link.test.mjs: F-LINK origin-bound secrets; REM-UC-02 down/restore; RFIX-F03 pagination and fencing; RFIX-F04 runtime refusal; SDK import failure/recovery.
+- manager.test.mjs: All three MGR-QUESTION clean restart trajectories and all batch/separate-send MGR-MERGED restart rows. RFIX-F08 restart pending and owner teardown, MGR-REM-ST persisted and overdue reminders, RFIX2 exact create/update byte edge and full-store missed reminder; manager resumes same id (MGR-SET-ST-02 and WIRE-SYS).
+- message-user.test.mjs: Manager-facing tool description; real DSH validation, whitespace suppression and success; persona user-visible delivery convention.
+- settings.test.mjs: Settings writes to correct target/path; confirmation, failed-write retention, operation/reads fenced after unmount; model catalogue and effort, wake bounds, locale consumer and high-risk guard.
+- skills.test.mjs: UC-25 main/worker isolation, create/update/remove and fault boundaries; EP-21 invalid packs/encoding and traversal; DT symlink file/directory, remove extra files; BVA native-loadable accepted labels; ST catalogue and restart/disposal, failed-then-successful refresh.
+- status.test.mjs: Exact snapshot, no secrets, precedence and action controls, brand, disposal and stable change notifications.
+- wire.test.mjs: Real core composition, same manager across restart, no direct routing, wake sys flow, same event id across two targets, credential restart and drain fencing; running session feed/list, polling, page-watch and waiting, malformed data and late-generation rejection.
+
+#### Exact removed top-level records
+
+Each item is an original registered case name; source loc is the nearest original registration call site, which may be a shared table/helper. Name boundary cases SK-BVA-12-01/02/04/07/08/10/15 kept the same IDs with shorter titles and are not listed here.
+
+### asks.test.mjs
+
+- asks/notices.mjs:40 — NOTICE-BVA-01 row 1 question(s), two connected targets [DSH 0.2.2-rc.3] one ask_user call with 1 question(s) → exactly one notice per destination: the single title
+- asks/notices.mjs:40 — NOTICE-BVA-01 row 2 question(s), two connected targets [DSH 0.2.2-rc.3] one ask_user call with 2 question(s) → exactly one notice per destination: "Fishball: 2 questions need your answer"
+- asks/notices.mjs:40 — NOTICE-ST-03 withdrawn then new [DSH 0.2.2-rc.3] a row announced, then withdrawn (panel empty), then a different new question → announced
+- asks/notices.mjs:40 — NOTICE-EP-04 ASK_NOTICE [DSH 0.2.2-rc.3] src/asks/constants.js ASK_NOTICE: tool embed-ui.notify, important true, single/several forms, maxChars 4000, ellipsis …
+- asks/cases.mjs:32 — ASKQ-EP-02 {handle, choice: allow} [DSH 0.2.2-rc.3] POST answer {handle, choice: allow} → 400 {ok: false, code: invalid-arguments}; an open card stays pending
+- asks/cases.mjs:32 — ASKQ-EP-02 {choice} alone [DSH 0.2.2-rc.3] POST answer {choice} alone → 400 {ok: false, code: invalid-arguments}; an open card stays pending
+- asks/cases.mjs:32 — ASKQ-EP-02 {cardId: 7} [DSH 0.2.2-rc.3] POST answer {cardId: 7} → 400 {ok: false, code: invalid-arguments}; an open card stays pending
+- asks/cases.mjs:32 — ASKQ-EP-02 {cards} not an array [DSH 0.2.2-rc.3] POST answer {cards} not an array → 400 {ok: false, code: invalid-arguments}; an open card stays pending
+- asks/cases.mjs:32 — ASKQ-EP-02 {cards: [{answers}]} without cardId [DSH 0.2.2-rc.3] POST answer {cards: [{answers}]} without cardId → 400 {ok: false, code: invalid-arguments}; an open card stays pending
+- asks/cases.mjs:32 — ASKQ-EP-02 {} [DSH 0.2.2-rc.3] POST answer {} → 400 {ok: false, code: invalid-arguments}; an open card stays pending
+- asks/cases.mjs:32 — ASKQ-EP-02 null [DSH 0.2.2-rc.3] POST answer null → 400 {ok: false, code: invalid-arguments}; an open card stays pending
+- asks/cases.mjs:32 — ASKQ-EP-02 an array [DSH 0.2.2-rc.3] POST answer an array → 400 {ok: false, code: invalid-arguments}; an open card stays pending
+- asks/cases.mjs:32 — ASKQ-DT-01 unknown-target [DSH 0.2.2-rc.3] the question service answers {"ok":false,"code":"unknown-target"} → HTTP 404 with that body
+- asks/cases.mjs:32 — ASKQ-DT-01 invalid-arguments [DSH 0.2.2-rc.3] the question service answers {"ok":false,"code":"invalid-arguments"} → HTTP 400 with that body
+- asks/cases.mjs:32 — ASKQ-DT-01 already-settled [DSH 0.2.2-rc.3] the question service answers {"ok":false,"code":"already-settled"} → HTTP 409 with that body
+- asks/high-risk.mjs:46 — HR-BIND-EP-01 request null [DSH 0.2.2-rc.3] ask_user with request null → refused naming "questions[1].request: must be {sessionId, requestId}, both non-empty strings…"; nothing is filed
+- asks/high-risk.mjs:46 — HR-BIND-EP-01 requestId missing [DSH 0.2.2-rc.3] ask_user with requestId missing → refused naming "questions[1].request: must be {sessionId, requestId}, both non-empty strings…"; nothing is filed
+- asks/high-risk.mjs:46 — HR-BIND-EP-01 requestId blank [DSH 0.2.2-rc.3] ask_user with requestId blank → refused naming "questions[1].request: must be {sessionId, requestId}, both non-empty strings…"; nothing is filed
+- asks/high-risk.mjs:46 — HR-BIND-EP-01 requestId a number [DSH 0.2.2-rc.3] ask_user with requestId a number → refused naming "questions[1].request: must be {sessionId, requestId}, both non-empty strings…"; nothing is filed
+- asks/high-risk.mjs:46 — HR-BIND-EP-01 request with no options at all [DSH 0.2.2-rc.3] ask_user with request with no options at all → refused naming "questions[1].options: needs exactly one option with approve: true…"; nothing is filed
+- asks/high-risk.mjs:46 — HR-APPROVE-DT-01 skipped [DSH 0.2.2-rc.3] a reply (skipped) → useApproval user-approval-not-given
+- asks/high-risk.mjs:46 — HR-APPROVE-DT-01 custom text only [DSH 0.2.2-rc.3] a reply (custom text only) → useApproval user-approval-not-given
+
+### bridge.test.mjs
+
+- bridge/rfix.mjs:120 — RFIX-F13-DT-01 non-canonical base64 (url alphabet) [DSH 0.2.2-rc.3] non-canonical base64 (url alphabet) → a text block saying the image is unavailable; no base64; nothing saved
+- bridge/rfix.mjs:120 — RFIX-F13-DT-01 decoded size ≠ total (one more) [DSH 0.2.2-rc.3] decoded size ≠ total (one more) → a text block saying the image is unavailable; no base64; nothing saved
+- bridge/cases.mjs:99 — EXT-UC-02 A3 (other registration) [DSH 0.2.2-rc.3] a registration for other types (permission, settlement, retirement) never sees a contributed event; Fishball does
+- bridge/cases.mjs:117 — EXT-UC-02 post (one wake) [DSH 0.2.2-rc.3] one contributed event wakes Fishball for one turn, and a second delivery of the same eventId wakes none
+- bridge/cases.mjs:136 — EXT-UC-02 A3 (present: message) [DSH 0.2.2-rc.3] present(event) is one text block whose header names the type message
+- bridge/cases.mjs:136 — EXT-UC-02 A3 (present: notice) [DSH 0.2.2-rc.3] present(event) is one text block whose header names the type notice
+- bridge/cases.mjs:152 — EXT-UC-04 A1 [DSH 0.2.2-rc.3] without embed-UI at the target, core's attention.signal answers unsupported-operation and sends no attention call
+- bridge/cases.mjs:180 — EXT-UC-04 A1 (DT) rule 1 [DSH 0.2.2-rc.3] tool absent, link up, important true → unsupported-operation
+- bridge/cases.mjs:180 — EXT-UC-04 A1 (DT) rule 2 [DSH 0.2.2-rc.3] tool absent, link up, important false → unsupported-operation
+- bridge/cases.mjs:180 — EXT-UC-04 A1 (DT) rule 5 [DSH 0.2.2-rc.3] tool listed, link up, important false → accepted
+- bridge/cases.mjs:180 — EXT-UC-04 A1 (DT) rule 6 [DSH 0.2.2-rc.3] tool listed, link down, important true → disconnected
+- bridge/cases.mjs:242 — F-FACADE EP embed-UI only (E4 seen by F) [DSH 0.2.2-rc.3] C lists only embed-UI's tools: embed-ui.attention.signal and embed-ui.attention.state are offered (R-UI-08, R-EXT-13)
+- bridge/cases.mjs:248 — F-FACADE EP names (Q-8) [DSH 0.2.2-rc.3] core tools keep their names and every contributed `<ns>.<name>` is offered as `<ns>__<name>`; none starts with mcp__ (Fishball 2026-11-15)
+- bridge/cases.mjs:284 — F-FACADE EP refused name (over 64 (65)) [DSH 0.2.2-rc.3] fbtest-bva-ns1.aaaaaaaaaaaaaaaaaaaaaaa.aaaaaaaaaaaaaaaaaaaaaaaa is not offered, the other tools are, and it is logged once
+- bridge/cases.mjs:321 — F-FACADE EP call (core tool, link down) [DSH 0.2.2-rc.3] a call while the link is down answers disconnected and nothing reaches the connector
+- bridge/cases.mjs:321 — F-FACADE EP call (contributed tool, link down) [DSH 0.2.2-rc.3] a call while the link is down answers disconnected and nothing reaches the connector
+- bridge/cases.mjs:368 — F-FACADE DT (order) rule 4 (session_message) [DSH 0.2.2-rc.3] the X19 gate passes session.message: the call reaches the connector
+- bridge/cases.mjs:368 — F-FACADE DT (order) rule 4 (session_redirect) [DSH 0.2.2-rc.3] the X19 gate passes session.redirect: the call reaches the connector
+- bridge/cases.mjs:419 — F-FACADE ST list_changed (all contributed gone) [DSH 0.2.2-rc.3] C withdraws every contributed tool: only core tools are offered
+- bridge/cases.mjs:430 — F-FACADE BVA count 0 [DSH 0.2.2-rc.3] the contributed-tool count is 0 when C lists 0 contributed tool(s)
+- bridge/cases.mjs:430 — F-FACADE BVA count n [DSH 0.2.2-rc.3] the contributed-tool count is 4 when C lists 4 contributed tool(s)
+- bridge/cases.mjs:458 — K2-AMEND-1 (F-FACADE) EP 1 (constants) [DSH 0.2.2-rc.3] the bridge's MODEL_NAME.dot and .separator equal K2's EXTERNAL_NAME.replaced and .replacement
+- bridge/cases.mjs:458 — K2-AMEND-1 (F-FACADE) EP 2 (mapping) [DSH 0.2.2-rc.3] modelNameOf replaces every dot: ns.tool → ns__tool, embed-ui.attention.signal → embed-ui__attention__signal, fbtest-x.a.b.c → fbtest-x__a__b__c
+- bridge/cases.mjs:458 — K2-AMEND-1 (F-FACADE) EP 3 (core names) [DSH 0.2.2-rc.3] modelNameOf leaves every K1 core tool name unchanged
+- bridge/cases.mjs:458 — K2-AMEND-1 (F-FACADE) static [DSH 0.2.2-rc.3] the bridge source restates no `__` string literal: the mapping is imported from K2 (constants defined once)
+
+### child-plugins.test.mjs
+
+- child-plugins/cases.mjs:82 — CP-R1-03 mode [DSH 0.2.2-rc.3] an overlay inserting only an unrelated row
+- child-plugins/cases.mjs:82 — CP-R1-04 mode [DSH 0.2.2-rc.3] the child row among other inserted rows
+- child-plugins/cases.mjs:82 — CP-R1-06 mode [DSH 0.2.2-rc.3] an overlay file with no patch
+- child-plugins/cases.mjs:93 — CP-R1-08 no profileContext [DSH 0.2.2-rc.3] a context outside a dsh-launched profile is standalone
+
+### contracts.test.mjs
+
+- contracts/k3a-cases.mjs:69 — K3a-ARCH self-check [DSH 0.2.2-rc.3] specifier "dsh-agent-connector" → DSH side
+- contracts/k3a-cases.mjs:69 — K3a-ARCH self-check [DSH 0.2.2-rc.3] specifier "dsh-agent-connector/mcp-schema" → DSH side
+- contracts/k3a-cases.mjs:69 — K3a-ARCH self-check [DSH 0.2.2-rc.3] specifier "dsh-connector-ui" → DSH side
+- contracts/k3a-cases.mjs:69 — K3a-ARCH self-check [DSH 0.2.2-rc.3] specifier "dsh-instance/child" → DSH side
+- contracts/k3a-cases.mjs:69 — K3a-ARCH self-check [DSH 0.2.2-rc.3] specifier "dsh-connector-adapter" → DSH side
+- contracts/k3a-cases.mjs:69 — K3a-ARCH self-check [DSH 0.2.2-rc.3] specifier "dsh-connector-shared/redact" → DSH side
+- contracts/k3a-cases.mjs:69 — K3a-ARCH self-check [DSH 0.2.2-rc.3] specifier "dsh-connectors" → not DSH side
+- contracts/k3a-cases.mjs:69 — K3a-ARCH self-check [DSH 0.2.2-rc.3] specifier "dsh-instance-child" → not DSH side
+- contracts/k3a-cases.mjs:69 — K3a-ARCH self-check [DSH 0.2.2-rc.3] specifier "fishball-shared" → not DSH side
+- contracts/k3a-cases.mjs:69 — K3a-ARCH self-check [DSH 0.2.2-rc.3] specifier "@deepseek-ai/dsh-credentials" → not DSH side
+- contracts/k3a-cases.mjs:69 — K3a-ARCH self-check [DSH 0.2.2-rc.3] specifier "./events" → not DSH side
+- contracts/k3a-cases.mjs:200 — K3a-META resource [DSH 0.2.2-rc.3] protected-resource metadata: resource path is MCP.paths.mcp; authorization_servers[0] path is MCP.paths.issuer; scopes_supported holds MCP.scope.full
+- contracts/k3a-cases.mjs:206 — K3a-META well-known [DSH 0.2.2-rc.3] the two well-known URLs are origin + prefix + MCP / issuer path, from core's copy
+- contracts/k3a-cases.mjs:211 — K3a-META issuer [DSH 0.2.2-rc.3] AS metadata: issuer path is MCP.paths.issuer; token_endpoint path is MCP.paths.token
+- contracts/k3a-cases.mjs:216 — K3a-META authorize [DSH 0.2.2-rc.3] AS metadata: authorization_endpoint is the approval origin + MCP.paths.authorize
+- contracts/k3a-cases.mjs:220 — K3a-META scopes [DSH 0.2.2-rc.3] AS metadata: scopes_supported is exactly MCP.scope's values
+- contracts/k3a-cases.mjs:224 — K3a-META grants [DSH 0.2.2-rc.3] AS metadata: grant_types_supported is exactly MCP.oauth.grant's values
+- contracts/k3a-cases.mjs:228 — K3a-META response [DSH 0.2.2-rc.3] AS metadata: response_types_supported holds MCP.oauth.responseType; code_challenge_methods_supported holds MCP.oauth.pkceMethod
+- contracts/k3a-cases.mjs:233 — K3a-META auth methods [DSH 0.2.2-rc.3] AS metadata: token_endpoint_auth_methods_supported holds every MCP.oauth.clientAuth value
+- contracts/k3a-cases.mjs:240 — K3a-NAMES paths [DSH 0.2.2-rc.3] core's MCP endpoint, issuer and token paths are /api/agent/mcp, /api/agent/oauth, /api/agent/oauth/token
+- contracts/k3a-cases.mjs:244 — K3a-NAMES well-known [DSH 0.2.2-rc.3] the well-known metadata paths are the §1.0c ones
+- contracts/k3a-cases.mjs:249 — K3a-NAMES scope [DSH 0.2.2-rc.3] scopes are agent and agent:pair
+- contracts/k3a-cases.mjs:253 — K3a-NAMES events [DSH 0.2.2-rc.3] the event resource is agent-events at dsh-agent://events
+- contracts/k3a-cases.mjs:257 — K3a-NAMES old word [DSH 0.2.2-rc.3] no DSH-side wire name core copies (paths, scope, events, tools, OAuth) says "fishball"
+- contracts/k3a-cases.mjs:294 — K3a-DECL LinkState [DSH 0.2.2-rc.3] the declared LinkState union equals the constants object's values
+- contracts/k3a-cases.mjs:54 — K3a-HOST ref valid [DSH 0.2.2-rc.3] the SDK's reference grammar accepts the published reference: isCredentialRefName true, credentialRef returns it
+- contracts/k3a-cases.mjs:54 — K3a-HOST ref invalid (boundary) [DSH 0.2.2-rc.3] the user's first spelling dsh-agent-token is refused by the SDK (why the reference is DSH_AGENT_TOKEN)
+- contracts/k3a-cases.mjs:54 — K3a-HOST record kind [DSH 0.2.2-rc.3] the saved record kind is one of the SDK's CredentialRecord kinds
+- contracts/k3a-cases.mjs:54 — K3a-HOST presence [DSH 0.2.2-rc.3] presence is answered by DSH alone: the SDK declares describe(ref) and describeRecord(key), both with `configured`
+- contracts/k3a-cases.mjs:362 — K3a-HOST setting row (boundary) [DSH 0.2.2-rc.3] dsh-instance IS a guarded row, so the setting row must differ from it
+- contracts/k3a-cases.mjs:393 — K3a-CONNECT begin → authorized [DSH 0.2.2-rc.3] ConnectBegin has the authorized branch with no other field
+- contracts/k3a-cases.mjs:393 — K3a-CONNECT begin → approval-url [DSH 0.2.2-rc.3] ConnectBegin has the approval-url branch with url
+- contracts/k3a-cases.mjs:393 — K3a-CONNECT begin → needs-configuration [DSH 0.2.2-rc.3] ConnectBegin has the needs-configuration branch with code
+- contracts/k3a-cases.mjs:433 — K3a-UI moved [DSH 0.2.2-rc.3] core's constants no longer export UI_SEAM (one owner of the seam's words)
+- contracts/k3a-cases.mjs:464 — K3a-UI targets [DSH 0.2.2-rc.3] ui.targets.remove names the target first: (targetId: TargetId, …)
+- contracts/k3a-cases.mjs:464 — K3a-UI targets [DSH 0.2.2-rc.3] ui.targets.setUrl names the target first: (targetId: TargetId, …)
+- contracts/k3a-cases.mjs:464 — K3a-UI targets [DSH 0.2.2-rc.3] ui.targets.begin names the target first: (targetId: TargetId, …)
+- contracts/k3a-cases.mjs:464 — K3a-UI targets [DSH 0.2.2-rc.3] ui.targets.cancel names the target first: (targetId: TargetId, …)
+- contracts/k3a-cases.mjs:464 — K3a-UI targets [DSH 0.2.2-rc.3] ui.targets.retry names the target first: (targetId: TargetId, …)
+- contracts/k3a-cases.mjs:464 — K3a-UI targets [DSH 0.2.2-rc.3] ui.targets.choose names the target first: (targetId: TargetId, …)
+- contracts/k3a-cases.mjs:472 — K3a-UI no secret [DSH 0.2.2-rc.3] exemption self-check: each exempted path is exactly a reachable path today; a secret-like name anywhere else (or below an exempted path) is still caught
+- contracts/k3a-cases.mjs:478 — K3a-UI no secret [DSH 0.2.2-rc.3] secret-name detector self-check: token, accessToken, refreshToken, credential, codeVerifier, authProvider are caught; state, url, code are not
+- contracts/targets-cases.mjs:100 — K3a-MULTI-EP-01 formats [DSH 0.2.2-rc.3] id and epoch prefixes differ; the alphabet is 32 distinct lowercase segment characters
+- contracts/targets-cases.mjs:108 — K3a-MULTI-EP-01 kinds [DSH 0.2.2-rc.3] the key kinds are exactly event and session, distinct (approval removed, NO-DIRECT-TO-USER part 2)
+- contracts/targets-cases.mjs:113 — K3a-MULTI-BVA-01 duplicate [DSH 0.2.2-rc.3] the duplicate suffix is " (" + n + ")" from n = 2: open and close differ, firstSuffix is an integer ≥ 2
+- contracts/k3a-cases.mjs:54 — K3a-MULTI-DT-01 SDK segments [DSH 0.2.2-rc.3] the SDK accepts every sample id and epoch as a credential-key segment
+- contracts/targets-cases.mjs:141 — K3a-MULTI-EP-02 records [DSH 0.2.2-rc.3] the per-target records are fishball-core/token-<id>-<epoch> and fishball-core/connect-<id>-<epoch>
+- contracts/targets-cases.mjs:195 — K3a-MULTI-BVA-03 budget [DSH 0.2.2-rc.3] prefix + readable 16 + separators + 12 hex leave ≥ 1 character for the facade inside 64; the digest fits SHA-256
+- contracts/targets-cases.mjs:200 — K3a-MULTI-BVA-03 allowed [DSH 0.2.2-rc.3] TOOL allowed accepts 1 and 64 characters of [A-Za-z0-9_-], refuses 65 and spaces, dots, Unicode, empty
+- contracts/targets-cases.mjs:218 — K3a-MULTI-EP-04 fallback [DSH 0.2.2-rc.3] names with nothing ASCII left, and null (Q01), read as the fallback dsh
+- contracts/k3a-cases.mjs:54 — K3a-MULTI-DT-01 SDK parent grant [DSH 0.2.2-rc.3] the SDK parses the parent's grant record keys with scope fishball-core
+- contracts/targets-cases.mjs:278 — K3a-MULTI-EP-08 README Status snapshot [DSH 0.2.2-rc.3] the core contracts README has one "Status snapshot" row stating its frozen contract
+- contracts/targets-cases.mjs:278 — K3a-MULTI-EP-08 README Hosted signal [DSH 0.2.2-rc.3] the core contracts README has one "Hosted signal" row stating its frozen contract
+- contracts/targets-cases.mjs:278 — K3a-MULTI-EP-08 README HTTP [DSH 0.2.2-rc.3] the core contracts README has one "HTTP" row stating its frozen contract
+- contracts/targets-cases.mjs:287 — K3a-MULTI-EP-08 README mutant albatross [DSH 0.2.2-rc.3] the status contract rejects an in-memory mutation of the documented cell
+- contracts/targets-cases.mjs:287 — K3a-MULTI-EP-08 README mutant wrong [DSH 0.2.2-rc.3] the status contract rejects an in-memory mutation of the documented cell
+- contracts/targets-cases.mjs:287 — K3a-MULTI-EP-08 README mutant unrelated suffix [DSH 0.2.2-rc.3] the status contract rejects an in-memory mutation of the documented cell
+- contracts/targets-cases.mjs:287 — K3a-MULTI-EP-08 README mutant unescaped pipe [DSH 0.2.2-rc.3] the status contract rejects an in-memory mutation of the documented cell
+- contracts/targets-cases.mjs:325 — K3a-MULTI-EP-05 action routes [DSH 0.2.2-rc.3] every POST action route is under /api/fishball/targets/, one segment, unique, and the method is POST
+- contracts/targets-cases.mjs:332 — K3a-MULTI-EP-05 list route [DSH 0.2.2-rc.3] the list route is exactly /api/fishball/targets, read with GET (≠ the actions' POST), and differs from every action route
+- contracts/targets-cases.mjs:340 — K3a-MULTI-EP-05 http [DSH 0.2.2-rc.3] SEAM_TARGETS.http statuses are distinct; ok, badRequest, notFound and unavailable equal K1 HTTP_STATUS; unavailableCode is not a K1 refusal
+- contracts/targets-cases.mjs:353 — K3a-MULTI-EP-05 words [DSH 0.2.2-rc.3] state, kind, identity, placeholder, refusal and ask words are each distinct within their group
+- contracts/targets-cases.mjs:358 — K3a-MULTI-EP-05 refusals new [DSH 0.2.2-rc.3] no target refusal word is already a K1 / K2 / K3a word (connector, tools, LINK, CONNECT, MCP, SEAM_STATUS)
+- contracts/multi-security-cases.mjs:101 — K3a-MULTI-SEC-DT normative framing example [DSH 0.2.2-rc.3] the executable usage example frames only JSON toolSource with a fresh local marker, followed by the trusted facade
+- contracts/managed-ask-cases.mjs:34 — K3a-ASK removed declarations [DSH 0.2.2-rc.3] no contract file declares ManagedAskCard, ManagedAskAnswer, ManagedQuestionAnswer, PlanReviewAnswer, AskCard, AskCardAnswer
+- contracts/managed-ask-cases.mjs:37 — K3a-ASK no ui.asks [DSH 0.2.2-rc.3] FishballUi has no asks member (the permission cards are removed, R2)
+
+### events.test.mjs
+
+- events/batch.mjs:33 — WAKE-EVT-BVA-01 restart at window − 1 ms [DSH 0.2.2-rc.3] a second event 9.999 s after the first restarts the window: nothing at the first event's 10 s, both at 9.999 s + 10 s
+- events/batch.mjs:33 — WAKE-EVT-BVA-02 row 20 [DSH 0.2.2-rc.3] 20 wake events: flushed at once (the clock never moves) in one delivery holding all 20 and the warning naming 20
+- events/batch.mjs:33 — WAKE-EVT-DT-02 wake buffered [DSH 0.2.2-rc.3] the user writes while wake buffered events wait: the timer is cleared, ONE turn and one model step hold the user's message and every buffered event; no turn later
+- events/batch.mjs:33 — WAKE-EVT-DT-02 nothing buffered (control) [DSH 0.2.2-rc.3] the user writes with nothing buffered: one turn, no core delivery, nothing later
+- events/cases.mjs:44 — EVT-UC-02 main [DSH 0.2.2-rc.3] a contributed:demo.ping is accepted by X, acked after accept, no Fishball turn, not in context, logged
+- events/cases.mjs:44 — EVT-UC-02 A1 [DSH 0.2.2-rc.3] a message with no registration starts exactly one Fishball turn
+- events/cases.mjs:44 — EVT-UC-02 A3 [DSH 0.2.2-rc.3] a message during a Fishball turn is held and becomes exactly one new turn after it
+- events/cases.mjs:44 — EVT-UC-02 E1 [DSH 0.2.2-rc.3] X throws before accept: Fishball once, X does not see it again
+- events/cases.mjs:44 — EVT-UC-02 E1a [DSH 0.2.2-rc.3] X throws after accept with no commit: Fishball once
+- events/cases.mjs:44 — EVT-UC-02 E1b [DSH 0.2.2-rc.3] restart with X's record open and X up: offered to X again with the same eventId, no Fishball wake [crash]
+- events/cases.mjs:44 — EVT-UC-02 E1b (plugin off) [DSH 0.2.2-rc.3] restart with X's record open and X off: Fishball once [crash]
+- events/cases.mjs:44 — EVT-UC-02 E2 [DSH 0.2.2-rc.3] crash after acceptance, before the ack: the replay is dropped, exactly one wake in total [crash]
+- events/cases.mjs:44 — EVT-UC-02 E2a [DSH 0.2.2-rc.3] crash during the Fishball turn: no second turn, no notice turn; DSH's crash notice on the turn [crash]
+- events/cases.mjs:44 — EVT-UC-02 E3 [DSH 0.2.2-rc.3] event arrives while Fishball is busy, the user stops the turn cleanly: delivered as the next turn
+- events/cases.mjs:44 — EVT-UC-02 E4 [DSH 0.2.2-rc.3] the user stops the turn that claimed the event before admission: discarded (acked, no retry, no wake)
+- events/cases.mjs:44 — EVT-UC-02 post [DSH 0.2.2-rc.3] each event is handled once by one side and acked once
+- events/cases.mjs:44 — EVT-UC-03 main (dispose) [DSH 0.2.2-rc.3] the returned dispose is a function; calling it stops matching
+- events/cases.mjs:44 — EVT-UC-03 post [DSH 0.2.2-rc.3] priority defaults to 0: a later registration at priority 0 ties with one registered without priority
+- events/cases.mjs:44 — EVT-EP-03 row 1 [DSH 0.2.2-rc.3] no registration for the type → Fishball, exactly one turn
+- events/cases.mjs:44 — EVT-EP-03 row 2 [DSH 0.2.2-rc.3] registration for the type, filter true → interceptor, no turn
+- events/cases.mjs:44 — EVT-EP-05 row 1 [DSH 0.2.2-rc.3] Fishball's next turn holds nothing about an event an interceptor handled alone
+- events/cases.mjs:44 — EVT-EP-05 row 5 [DSH 0.2.2-rc.3] after release(toFishball) the event appears in Fishball's context once, as the released event
+- events/cases.mjs:44 — EVT-DT-02 row 3 [DSH 0.2.2-rc.3] R1 has the higher priority → R1
+- events/cases.mjs:44 — EVT-DT-02 row 6 [DSH 0.2.2-rc.3] both filters false → Fishball
+- events/cases.mjs:44 — EVT-DT-03 row 1 [DSH 0.2.2-rc.3] Fishball accepted, no crash: acked after acceptance, one turn
+- events/cases.mjs:44 — EVT-DT-03 row 4 [DSH 0.2.2-rc.3] interceptor accepted, no crash: acked after acceptance, no Fishball turn
+- events/cases.mjs:44 — EVT-DT-03 row 6 [DSH 0.2.2-rc.3] Fishball busy: acked after acceptance; one turn as the next turn once idle; nothing in the running turn
+- events/cases.mjs:44 — EVT-DT-03 row 7 [DSH 0.2.2-rc.3] Fishball busy, the user stops the running turn cleanly: one turn as the next turn; not lost
+- events/cases.mjs:44 — EVT-DT-03 row 8 [DSH 0.2.2-rc.3] accept resolved, crash before the handler settles: re-offered to the same plugin (dedupe), no turn [crash]
+- events/cases.mjs:44 — EVT-DT-03 row 8 (plugin off) [DSH 0.2.2-rc.3] accept resolved, crash, plugin off at restart: Fishball once [crash]
+- events/cases.mjs:44 — EVT-DT-03 row 9 [DSH 0.2.2-rc.3] admitted by followup, turn started, crash: one turn; no new turn, re-delivery or notice turn after restart [crash]
+- events/cases.mjs:44 — EVT-DT-04 row 1 [DSH 0.2.2-rc.3] not accepted, handler throws → Fishball once
+- events/cases.mjs:44 — EVT-DT-04 row 1 (rejects) [DSH 0.2.2-rc.3] not accepted, handler rejects → Fishball once
+- events/cases.mjs:44 — EVT-DT-04 row 2 [DSH 0.2.2-rc.3] not accepted, plugin off / disposed while offered → Fishball once
+- events/cases.mjs:44 — EVT-DT-04 row 3 [DSH 0.2.2-rc.3] accepted, no commit, handler throws → Fishball once
+- events/cases.mjs:44 — EVT-DT-04 row 6 (disconnected) [DSH 0.2.2-rc.3] send answers disconnected → Fishball once
+- events/cases.mjs:44 — EVT-ST-02 row 1 [DSH 0.2.2-rc.3] Polled → ledger record → Recorded: a polled event is recorded before any receiver sees it (no lost event on a later failure)
+- events/cases.mjs:44 — EVT-ST-02 row 2 [DSH 0.2.2-rc.3] Recorded → match found → OfferedTo(R)
+- events/cases.mjs:44 — EVT-ST-02 row 3 [DSH 0.2.2-rc.3] Recorded → no match → ToFishball
+- events/cases.mjs:44 — EVT-ST-02 row 5 [DSH 0.2.2-rc.3] OfferedTo(R) → throw before accept → ToFishball once
+- events/cases.mjs:44 — EVT-ST-02 row 5a [DSH 0.2.2-rc.3] Open(R), no commit begun → throw → ToFishball once
+- events/cases.mjs:44 — EVT-ST-02 row 5d [DSH 0.2.2-rc.3] Open(R) or Committing(R) → handler settles → Closed(R): log only, nothing in any context
+- events/cases.mjs:44 — EVT-ST-02 row 7 [DSH 0.2.2-rc.3] ToFishball → durable acceptance → AcceptedBy(Fishball) → in the delivery list → ack
+- events/cases.mjs:44 — EVT-ST-02 row 10 [DSH 0.2.2-rc.3] AcceptedBy(Fishball), agent fully idle → runMaintenance → Admitted → one turn
+- events/cases.mjs:44 — EVT-ST-02 row 11 [DSH 0.2.2-rc.3] AcceptedBy(Fishball), agent busy → the turn ends, nothing queued → Admitted as the next turn
+- events/cases.mjs:44 — EVT-ST-02 row 11a [DSH 0.2.2-rc.3] Admitted, turn running → crash → Done (interrupted): no re-wake after restart [crash]
+- events/cases.mjs:44 — EVT-ST-02 row 12 [DSH 0.2.2-rc.3] AcceptedBy(Fishball), not admitted → the user stops the Fishball turn → Discarded: acked, no retry, no wake; offers stay live
+- events/cases.mjs:44 — EVT-ST-02 row 9 [DSH 0.2.2-rc.3] Closed(R) → R's plugin then fails → Closed(R): never re-dispatched
+- events/cases.mjs:44 — EVT-ST-02 row 10a (decision 2026-11-14 3, k=0) [DSH 0.2.2-rc.3] AcceptedBy(Fishball), the presenter fails k=0 times (N = PRESENT_RETRY.attempts): below N delivered after the backoff series; from N on given up with one notice
+- events/cases.mjs:44 — EVT-ST-02 row 10a (decision 2026-11-14 3, k=1) [DSH 0.2.2-rc.3] AcceptedBy(Fishball), the presenter fails k=1 times (N = PRESENT_RETRY.attempts): below N delivered after the backoff series; from N on given up with one notice
+- events/cases.mjs:44 — EVT-ST-02 row 10a (decision 2026-11-14 3, k=N+1) [DSH 0.2.2-rc.3] AcceptedBy(Fishball), the presenter fails k=N+1 times (N = PRESENT_RETRY.attempts): below N delivered after the backoff series; from N on given up with one notice
+- events/cases.mjs:44 — EVT-ST-02 row 12a (decision 2026-11-14 1, blocked) [DSH 0.2.2-rc.3] AcceptedBy(Fishball), not admitted → the step is rejected (turn ends blocked) → Discarded: acked once, no wake, never retried
+- events/cases.mjs:44 — EVT-ST-02 row 12a (decision 2026-11-14 1, hook) [DSH 0.2.2-rc.3] AcceptedBy(Fishball), not admitted → stopped by a hook (aborted, cause hook) → Discarded: acked once, no wake, never retried
+- events/cases.mjs:44 — EVT-ST-02 row 12a (decision 2026-11-14 1, disposed) [DSH 0.2.2-rc.3] AcceptedBy(Fishball), claimed, not admitted → owner teardown (aborted, cause disposed) → delivered again: one wake in total, also across the next start
+- events/cases.mjs:44 — EVT-ST-02 row 5h (close() in flight, offered, throws) [DSH 0.2.2-rc.3] the record is offered and the handler throws only after core's close(): no ledger write after close(), no unhandledRejection
+- events/cases.mjs:44 — EVT-ST-02 row 5h (close() in flight, open, throws) [DSH 0.2.2-rc.3] the record is open and the handler throws only after core's close(): no ledger write after close(), no unhandledRejection
+- events/cases.mjs:44 — EVT-ST-02 row 5h (close() in flight, committing, send rejects) [DSH 0.2.2-rc.3] the record is committing and its send rejects, then the handler returns, only after core's close(): no ledger write after close(), no unhandledRejection, commit resolves
+- events/cases.mjs:44 — EVT-ST-02 row 5k (dispose after close(), offered) [DSH 0.2.2-rc.3] an interceptor holding an offered event is disposed (service.intercept's disposer) only after core's close(): no fallback to Fishball, no ledger write, no unhandledRejection
+
+### identity.test.mjs
+
+- identity/cases.mjs:135 — AUTH-UC-05 main 2 [DSH 0.2.2-rc.3] pair succeeds: core writes one non-secret record and works (opens its events listen stream)
+- identity/cases.mjs:142 — AUTH-UC-05 main 3 [DSH 0.2.2-rc.3] every later reconnect skips pair (R-ID-05)
+- identity/cases.mjs:154 — AUTH-UC-05 A1 [DSH 0.2.2-rc.3] already-paired, idMatches true: warning naming the bound pair's name and lastSeenAt, with both choices
+- identity/cases.mjs:197 — AUTH-UC-05 A5 [DSH 0.2.2-rc.3] id-taken: core asks for a new identity.id and keeps the token; once changed it pairs again with the same token
+- identity/cases.mjs:209 — AUTH-UC-05 A3 [DSH 0.2.2-rc.3] idMatches false: only Use a new token is offered
+- identity/cases.mjs:217 — AUTH-UC-05 A4 [DSH 0.2.2-rc.3] identity.id changed after pairing: the next token is pair-only, core does not call pair and is not connected
+- identity/cases.mjs:234 — AUTH-UC-05 post [DSH 0.2.2-rc.3] no record after a warning or id-taken; the records hold no token value or access token
+- identity/cases.mjs:294 — NAME-UC-02 A1 [DSH 0.2.2-rc.3] a case-only change "fishball" is accepted and stored
+- identity/cases.mjs:339 — NAME-UC-02 post [DSH 0.2.2-rc.3] no rename changes the id
+- identity/cases.mjs:362 — AUTH-EP-03 row 2d [DSH 0.2.2-rc.3] generateId: fb- + 16 lowercase base32 characters, no dot, never repeating
+- identity/cases.mjs:456 — AUTH-DT-06 rule 1 [DSH 0.2.2-rc.3] absent, pair-only, pair ok → write the record; work
+- identity/cases.mjs:462 — AUTH-DT-06 rule 2 [DSH 0.2.2-rc.3] absent, full scope → pair → already-paired (match) → warning with Continue and New token
+- identity/cases.mjs:468 — AUTH-DT-06 rule 3 [DSH 0.2.2-rc.3] absent, pair-only bound to another id → already-paired (mismatch) → New token only
+- identity/cases.mjs:473 — AUTH-DT-06 rule 4 [DSH 0.2.2-rc.3] present, full scope → pair not called; work
+- identity/cases.mjs:492 — AUTH-DT-06 rule 6 [DSH 0.2.2-rc.3] present, invalid_client → token-refused; core retries (it reconnects once the entry is back)
+- identity/cases.mjs:511 — AUTH-DT-06 rule 10 [DSH 0.2.2-rc.3] absent, pair → id-taken → ask for a new identity.id; then pair again with the same token
+- identity/cases.mjs:518 — AUTH-DT-06 rule 8 (match) [DSH 0.2.2-rc.3] warning open (match) → core sends nothing else to the target
+- identity/cases.mjs:521 — AUTH-DT-06 rule 8 (mismatch) [DSH 0.2.2-rc.3] warning open (mismatch) → core sends nothing else to the target
+- identity/cases.mjs:542 — NAME-DT-03 rule 1 [DSH 0.2.2-rc.3] pair: nameAssigned true → no clash; core works as the given name
+- identity/cases.mjs:562 — NAME-DT-03 rule 4 [DSH 0.2.2-rc.3] set_name ok → no clash; the new name
+- identity/cases.mjs:569 — NAME-DT-03 rule 5 [DSH 0.2.2-rc.3] set_name name-taken → clash naming the old name; core keeps the old name
+- identity/cases.mjs:578 — NAME-DT-03 rule 6 [DSH 0.2.2-rc.3] setting changed while offline (core stopped) → on reconnect core calls set_name with the setting
+- identity/cases.mjs:591 — AUTH-ST-03 row 1 [DSH 0.2.2-rc.3] NoRecord → unpaired auth, pair ok → Paired
+- identity/cases.mjs:595 — AUTH-ST-03 row 2 [DSH 0.2.2-rc.3] NoRecord → already-paired (match) → WarnMatch, sending nothing
+- identity/cases.mjs:608 — AUTH-ST-03 row 4 [DSH 0.2.2-rc.3] WarnMatch → tick + Continue → Paired (record written, no pair)
+- identity/cases.mjs:626 — AUTH-ST-03 row 6 [DSH 0.2.2-rc.3] NoRecord → already-paired (mismatch) → WarnMismatch
+- identity/cases.mjs:674 — AUTH-ST-03 row 9 [DSH 0.2.2-rc.3] Paired → identity.id changed → IdMismatch (no pair)
+- identity/cases.mjs:682 — AUTH-ST-03 row 10 [DSH 0.2.2-rc.3] Paired → invalid_client (revoked) → TokenRefused, status token-refused / token-revoked
+- identity/cases.mjs:690 — AUTH-ST-03 row 11 [DSH 0.2.2-rc.3] TokenRefused → entry re-enabled → Paired (no pair)
+- identity/cases.mjs:699 — AUTH-ST-03 row 12 [DSH 0.2.2-rc.3] NoRecord → id-taken → NeedId (the token stays)
+- identity/cases.mjs:721 — NAME-UC-02 precondition [DSH 0.2.2-rc.3] IDENTITY.defaultName is "Fishball" (R-NAME-03; the settings row is F-WIRE's)
+- identity/cases.mjs:724 — AUTH-ST-03 states [DSH 0.2.2-rc.3] the module names every AUTH-ST-03 core state and every R-ID-07 choice with the relayed words
+
+### link-save.test.mjs
+
+- link-save/import-fault.mjs:62 — EFIX3-LS-DT-01 rule 1 [DSH 0.2.2-rc.3] no sdk, the import fails → Connect unavailable / failed as before, one warning per failed load
+- link-save/import-fault.mjs:90 — EFIX3-LS-BVA-01 row 1 begins [DSH 0.2.2-rc.3] 1 begin() while the import fails → as many import warnings as failed loads (at least 1); each begin gives no approval URL
+- link-save/import-fault.mjs:90 — EFIX3-LS-BVA-01 row 3 begins [DSH 0.2.2-rc.3] 3 begin()s while the import fails → as many import warnings as failed loads (at least 3); each begin gives no approval URL
+- link-save/rfix.mjs:80 — RFIX-F01-ST-01 bound by first attempt [DSH 0.2.2-rc.3] T bound to origin A by the first attempt; the target becomes B → T is never sent to B; B is target-unset
+- link-save/rfix.mjs:115 — RFIX-F01-ST-01 rebind (new value) [DSH 0.2.2-rc.3] bound to A, target B in force, a different value written → bound to B and used; the first value never reaches B
+- link-save/rfix.mjs:137 — RFIX-F10-EP-01 agentId stored [DSH 0.2.2-rc.3] Connect's grant payload holds agentId = the agent_id it passed (identity.id)
+- link-save/rfix.mjs:230 — RFIX-F16-DT-01 no change during discovery [DSH 0.2.2-rc.3] nothing changes while begin() awaits discovery → begin answers the approval URL with agent_id = identity.id at begin
+- link-save/multi.mjs:27 — MULTI-CRED-EP-01 names [DSH 0.2.2-rc.3] credentialNames: the parent has DSH_AGENT_TOKEN, fishball-core/hosted-agent, fishball-core/pending-token-origin; an added target FISHBALL_TARGET_TOKEN_<id>__<epoch> (- → _) and fishball-core/token-<id>-<epoch>, no pending record
+- link-save/cases.mjs:120 — REM-UC-04 main (hosted) 4 [DSH 0.2.2-rc.3] Connect reports authorized once the hosted credential is saved (connect.d.ts)
+- link-save/cases.mjs:186 — REM-UC-04 A1 [DSH 0.2.2-rc.3] the page left the name empty: core sends set_name once with its requested name ("Fishball" by default)
+- link-save/cases.mjs:233 — REM-UC-04 E1 [DSH 0.2.2-rc.3] the reference token is refused with nothing saved: token-refused / TOKEN_REFUSED; nothing saved; the token stays; core retries
+- link-save/cases.mjs:344 — REM-ST-01 row 1 [DSH 0.2.2-rc.3] None → reference set → RefPending → accepted → Saved (written once, reference cleared)
+- link-save/cases.mjs:374 — REM-ST-01 row 4 [DSH 0.2.2-rc.3] Saved → reconnect → Saved (the saved copy, no second write)
+- link-save/cases.mjs:385 — REM-ST-01 row 5 [DSH 0.2.2-rc.3] Saved → a different value in the reference → SavedNewRef → accepted → Saved (new value)
+- link-save/cases.mjs:392 — REM-ST-01 row 6 [DSH 0.2.2-rc.3] SavedNewRef → refused → SavedRefusedRef (connected on the saved copy; the value stays)
+- link-save/cases.mjs:430 — REM-ST-01 row 8 [DSH 0.2.2-rc.3] SavedRefusedRef → the reference value changes → SavedNewRef: the new value is tried
+- link-save/cases.mjs:462 — REM-ST-01 row 11 [DSH 0.2.2-rc.3] SavedRefused → the entry is enabled again → Saved: connected on the same copy, no pair
+- link-save/cases.mjs:474 — REM-ST-01 row 12 [DSH 0.2.2-rc.3] SavedRefused → a different value accepted → Saved (the refused copy is replaced)
+- link-save/cases.mjs:486 — REM-ST-01 row 13 [DSH 0.2.2-rc.3] Connect needs-configuration → a valid CIMD URL is set → needs-authorization
+- link-save/cases.mjs:516 — REM-ST-01 row 16 [DSH 0.2.2-rc.3] Connect authorizing → approved → authorized; begin() then answers authorized and opens nothing
+- link-save/cases.mjs:559 — REM-ST-01 invalid (begin while needs-configuration) [DSH 0.2.2-rc.3] begin() in needs-configuration answers the code and stays; nothing is sent
+- link-save/cases.mjs:588 — FLS-EP-01 row 2 [DSH 0.2.2-rc.3] CIMD URL empty → needs-configuration / metadata-url-missing; nothing sent
+- link-save/cases.mjs:588 — FLS-EP-01 row 5 [DSH 0.2.2-rc.3] CIMD URL https: no path → needs-configuration / metadata-url-root-path; nothing sent
+- link-save/cases.mjs:595 — FLS-EP-01 row 6 [DSH 0.2.2-rc.3] a valid https CIMD URL → needs-authorization, begin answers an approval URL
+- link-save/cases.mjs:621 — FLS-EP-02 row 5 [DSH 0.2.2-rc.3] scopes_supported absent → needs-configuration / not-a-connector; no authorization request
+- link-save/cases.mjs:630 — FLS-EP-02 row 6 [DSH 0.2.2-rc.3] the connector's own metadata passes (resource /api/agent/mcp, issuer /api/agent/oauth, scope agent)
+- link-save/cases.mjs:643 — X-11 protected-resource discovery 302 [DSH 0.2.2-rc.3] protected-resource discovery answered 302: not followed (the Location gets no request); no approval URL; Connect ends failed
+- link-save/cases.mjs:643 — X-11 authorization-server discovery 302 [DSH 0.2.2-rc.3] authorization-server discovery answered 302: not followed (the Location gets no request); no approval URL; Connect ends failed
+- link-save/cases.mjs:654 — X-11 authorization-code exchange 302 [DSH 0.2.2-rc.3] authorization-code exchange answered 302: the code and code_verifier never reach the Location; nothing saved; Connect ends failed
+- link-save/cases.mjs:668 — X-11 refresh-token request 302 [DSH 0.2.2-rc.3] refresh-token request answered 302: the refresh_token never reaches the Location; no new token is stored
+- link-save/cases.mjs:643 — X-11 protected-resource discovery 303 [DSH 0.2.2-rc.3] protected-resource discovery answered 303: not followed (the Location gets no request); no approval URL; Connect ends failed
+- link-save/cases.mjs:643 — X-11 authorization-server discovery 303 [DSH 0.2.2-rc.3] authorization-server discovery answered 303: not followed (the Location gets no request); no approval URL; Connect ends failed
+- link-save/cases.mjs:654 — X-11 authorization-code exchange 303 [DSH 0.2.2-rc.3] authorization-code exchange answered 303: the code and code_verifier never reach the Location; nothing saved; Connect ends failed
+- link-save/cases.mjs:668 — X-11 refresh-token request 303 [DSH 0.2.2-rc.3] refresh-token request answered 303: the refresh_token never reaches the Location; no new token is stored
+- link-save/cases.mjs:643 — X-11 protected-resource discovery 308 [DSH 0.2.2-rc.3] protected-resource discovery answered 308: not followed (the Location gets no request); no approval URL; Connect ends failed
+- link-save/cases.mjs:643 — X-11 authorization-server discovery 308 [DSH 0.2.2-rc.3] authorization-server discovery answered 308: not followed (the Location gets no request); no approval URL; Connect ends failed
+- link-save/cases.mjs:654 — X-11 authorization-code exchange 308 [DSH 0.2.2-rc.3] authorization-code exchange answered 308: the code and code_verifier never reach the Location; nothing saved; Connect ends failed
+- link-save/cases.mjs:668 — X-11 refresh-token request 308 [DSH 0.2.2-rc.3] refresh-token request answered 308: the refresh_token never reaches the Location; no new token is stored
+- link-save/cases.mjs:786 — FLS-EP-04 row 1 [DSH 0.2.2-rc.3] core never writes a user's reference; it only clears DSH_AGENT_TOKEN after a save
+- link-save/cases.mjs:822 — FLS-EP-05 row 2 [DSH 0.2.2-rc.3] Connect authorizing: no grant record before the callback
+- link-save/cases.mjs:838 — FLS-DT-01 rule 2 [DSH 0.2.2-rc.3] nothing saved, a reference → the reference value
+- link-save/cases.mjs:844 — FLS-DT-01 rule 3 [DSH 0.2.2-rc.3] a saved copy, no reference → the saved copy
+- link-save/cases.mjs:864 — FLS-DT-01 rule 5 [DSH 0.2.2-rc.3] a saved copy, a different never-refused reference value → the reference value first
+- link-save/cases.mjs:872 — FLS-DT-01 rule 6 [DSH 0.2.2-rc.3] a saved copy, a reference value refused in this run → the saved copy only
+- link-save/cases.mjs:884 — FLS-DT-01 rule 7 [DSH 0.2.2-rc.3] a copy saved for another origin only, no reference → nothing sent to this origin
+- link-save/cases.mjs:894 — FLS-DT-02 rule 1 [DSH 0.2.2-rc.3] the same value, saved, after a restart → no pair, no warning
+- link-save/cases.mjs:914 — FLS-DT-02 rule 3 [DSH 0.2.2-rc.3] a Connect grant whose entry the page bound to core's id → already-paired (match) → paired, no warning
+- link-save/cases.mjs:947 — FLS-DT-03 rule 3 [DSH 0.2.2-rc.3] a failed Connect attempt → no onChange
+
+### link.test.mjs
+
+- link/cases.mjs:86 — REM-UC-02 precondition [DSH 0.2.2-rc.3] on connect the link opens one agent-events listen stream and polls the inbox once
+- link/cases.mjs:94 — REM-UC-02 main 1–2 [DSH 0.2.2-rc.3] the network drops: the link settles nothing by itself and stops no session
+- link/cases.mjs:134 — REM-UC-02 post [DSH 0.2.2-rc.3] across a drop and a return the link calls no tool that stops or releases a session
+- link/cases.mjs:147 — REM-EP-01 row 1 [DSH 0.2.2-rc.3] a blank target is target-unset and opens no connection
+- link/cases.mjs:180 — REM-EP-01 row 7 [DSH 0.2.2-rc.3] plain http to a private address is refused by core before any request: no lookup, no TCP connection, not connected
+- link/cases.mjs:180 — REM-EP-01 row 8 (malformed) [DSH 0.2.2-rc.3] a malformed URL is refused by core before any request: no lookup, no TCP connection, not connected
+- link/cases.mjs:184 — REM-DT-01 rule 1 [DSH 0.2.2-rc.3] target not set → target-unset
+- link/cases.mjs:210 — REM-DT-01 rule 5 [DSH 0.2.2-rc.3] token accepted → connected, no code
+- link/cases.mjs:267 — F-LINK done 5 [DSH 0.2.2-rc.3] core's link imports nothing from dsh-agent-connector (it owns its MCP constants, F-OWN-SCHEMA)
+- link/cases.mjs:281 — F-LINK done 7 [DSH 0.2.2-rc.3] generated schema and generator are absent
+- link/cases.mjs:332 — LNK-FIX3-DT-01 rule 1 [DSH 0.2.2-rc.3] no sdk, the import fails, a logger → target-unreachable, a retry scheduled, one warning
+- link/cases.mjs:364 — LNK-FIX3-BVA-01 row 1 attempts [DSH 0.2.2-rc.3] 1 failed attempt → exactly 1 warning; retries at the backoff's delays
+- link/cases.mjs:364 — LNK-FIX3-BVA-01 row 3 attempts [DSH 0.2.2-rc.3] 3 failed attempts → exactly 3 warnings; retries at the backoff's delays
+- link/cases.mjs:364 — LNK-FIX3-BVA-01 row 4 attempts [DSH 0.2.2-rc.3] 4 failed attempts → exactly 4 warnings; retries at the backoff's delays
+- link/cases.mjs:392 — LNK-FIX3-ST-01 row 2 [DSH 0.2.2-rc.3] reconnect() while the import fails → that attempt warns once more, its own warning
+- link/rfix.mjs:132 — RFIX-F02-ST-01 record exists [DSH 0.2.2-rc.3] the gate admits without pairing (a record exists) → tools are listed again after admission too
+- link/rfix.mjs:165 — RFIX-F03-BVA-01 row 1 page [DSH 0.2.2-rc.3] a backlog of 1 page on connect → 1 poll following nextCursor; each page to onPoll in order
+- link/rfix.mjs:165 — RFIX-F03-BVA-01 row 2 pages [DSH 0.2.2-rc.3] a backlog of 2 pages on connect → 2 polls following nextCursor; each page to onPoll in order
+- link/rfix.mjs:391 — RFIX-F04-EP-01 row 6 (JSON-RPC error) [DSH 0.2.2-rc.3] a call fails for another reason → it rejects; the link stays connected; refused() not called
+- link/rfix.mjs:391 — RFIX-F04-EP-01 row 7 (aborted) [DSH 0.2.2-rc.3] a call fails for another reason → it rejects; the link stays connected; refused() not called
+
+### manager.test.mjs
+
+- manager/rfix.mjs:151 — RFIX-F05-DT-01 any other failure [DSH 0.2.2-rc.3] resume fails (any other failure) for a recorded session → chat-session, and no session is created
+- manager/rfix.mjs:236 — RFIX-F07-BVA-01 create over the bound [DSH 0.2.2-rc.3] creates up to the byte bound are kept; the create that would pass 3774873 bytes (90% of 4194304) is refused schedule-store-full; nothing written; the previous tasks stay, also after a restart
+- manager/rfix.mjs:247 — RFIX-F07-BVA-01 update over the bound [DSH 0.2.2-rc.3] an update whose result would pass the bound (3774873 bytes, 90%) is refused schedule-store-full; the reminder keeps its old prompt
+- manager/rfix.mjs:273 — RFIX-F07-EP-01 an unexpected shape [DSH 0.2.2-rc.3] a store an unexpected shape → every schedule tool answers schedule-unavailable; the file is never overwritten
+- manager/rfix.mjs:441 — RFIX-F15-BVA-01 day 30 of February [DSH 0.2.2-rc.3] at "2026-02-30T12:00:00Z" → refused invalid_rule
+- manager/rfix.mjs:441 — RFIX-F15-BVA-01 month 0 [DSH 0.2.2-rc.3] at "2026-00-10T12:00:00Z" → refused invalid_rule
+- manager/rfix.mjs:441 — RFIX-F15-BVA-01 row 31 April [DSH 0.2.2-rc.3] at "2026-04-31T12:00:00Z" → refused invalid_rule
+- manager/rfix.mjs:441 — RFIX-F15-BVA-01 day 0 [DSH 0.2.2-rc.3] at "2026-01-00T12:00:00Z" → refused invalid_rule
+- manager/rfix.mjs:441 — RFIX-F15-BVA-01 row 23:59:59 [DSH 0.2.2-rc.3] at "2026-03-01T23:59:59Z" → accepted at exactly that instant
+- manager/rfix.mjs:441 — RFIX-F15-BVA-01 minute 60 [DSH 0.2.2-rc.3] at "2026-03-01T12:60:00Z" → refused invalid_rule
+- manager/rfix.mjs:441 — RFIX-F15-BVA-01 offset minutes 60 [DSH 0.2.2-rc.3] at "2026-03-01T12:00:00-00:60" → refused invalid_rule
+- manager/rfix.mjs:457 — RFIX-F17-EP-01 row 1 [DSH 0.2.2-rc.3] the persona names the managed sessions: the ones Fishball starts and the ones the user hands over
+- manager/rfix.mjs:461 — RFIX-F17-EP-01 row 2 [DSH 0.2.2-rc.3] the persona says messaging a session or answering its prompt never makes it managed
+- manager/rfix.mjs:495 — RFIX-F18-EP-01 registrations [DSH 0.2.2-rc.3] applyPersona registers an empty section and an empty context named harness:source in the given scope
+- manager/cases.mjs:211 — MGR-SET-EP-01 [DSH 0.2.2-rc.3] the manager runs on core's fishball preset, the default
+- manager/cases.mjs:211 — MGR-SET-EP-01b [DSH 0.2.2-rc.3] the default agent preset is fishball
+- manager/cases.mjs:211 — MGR-SET-EP-04 1 [DSH 0.2.2-rc.3] the persona does not mention ask_agent (no such tool)
+- manager/cases.mjs:211 — MGR-SET-EP-04 2 [DSH 0.2.2-rc.3] the persona does not offer ask as an approval_answer decision (no "ask the session a question")
+- manager/cases.mjs:211 — MGR-SET-EP-04 10 [DSH 0.2.2-rc.3] the persona's opening identity line is unchanged
+- manager/cases.mjs:211 — MGR-SET-EP-04 5 [DSH 0.2.2-rc.3] the persona no longer speaks of "an ask event" as the card source
+- manager/cases.mjs:211 — WD-PERSONA-EP-01 [DSH 0.2.2-rc.3] core's contract WATCHDOG is frozen and its tools are exactly sessionStart: watchdog_session_start and brief: watchdog_brief
+- manager/cases.mjs:211 — WD-PERSONA-EP-01b [DSH 0.2.2-rc.3] the connector tool it replaces is still MCP.tools.sessionStart: session_start
+- manager/cases.mjs:211 — WD-PERSONA-EP-06 [DSH 0.2.2-rc.3] the persona takes both Watchdog tool names from core's contract (a contract copy with other names shows those, not the literals)
+- manager/cases.mjs:211 — WD-PERSONA-EP-08 [DSH 0.2.2-rc.3] the persona is cleanly delimited without carriage returns or a trailing line break
+- manager/cases.mjs:211 — PRESETS-PERSONA-EP-01 [DSH 0.2.2-rc.3] core's contract MCP.tools has presetsList: presets_list
+- manager/cases.mjs:211 — PRESETS-PERSONA-EP-02 [DSH 0.2.2-rc.3] one persona line names presets_list and session_start's preset
+- manager/cases.mjs:211 — RFIX-F09-EP-02 [DSH 0.2.2-rc.3] a blank identity.id means the generated id
+- manager/cases.mjs:211 — MGR-MOD-ST-01 [DSH 0.2.2-rc.3] model unset: the manager runs on DSH's default model
+- manager/question-validation.mjs:82 — MGR-QVAL EP-01 question object [DSH 0.2.2-rc.3] a question that is not a plain object -> "questions[i]: must be an object …"
+- manager/question-validation.mjs:82 — MGR-QVAL EP-01 option [DSH 0.2.2-rc.3] an option that is a bare string, or otherwise not a plain object
+- manager/question-validation.mjs:82 — MGR-QVAL EP-01 description [DSH 0.2.2-rc.3] an option description present but not a string -> "…options[k].description: must be a string when given"
+- manager/question-validation.mjs:211 — MGR-QSUM DT-01 example [DSH 0.2.2-rc.3] the requirement's example: "测试 1" answered "能看到" -> "Answered: 测试 1 → 能看到", a blank line, the envelope
+- manager/question-validation.mjs:241 — MGR-QSUM DT-01 trimmed custom [DSH 0.2.2-rc.3] custom text with surrounding spaces is shown trimmed in the summary; the envelope stays the last line
+- manager/pending-requests.mjs:75 — PEND-EP-01 permission [DSH 0.2.2-rc.3] a single permission request → its line says "permission request"
+- manager/pending-requests.mjs:75 — PEND-EP-01 question [DSH 0.2.2-rc.3] a single question request → its line says "question"
+- manager/pending-requests.mjs:75 — PEND-DT-02 error [DSH 0.2.2-rc.3] a work turn ended error → one reminder
+- manager/pending-requests.mjs:75 — PEND-DT-02 max-tokens [DSH 0.2.2-rc.3] a work turn ended max-tokens → one reminder
+- manager/pending-requests.mjs:75 — PEND-DT-03 sessions_list throws on one target [DSH 0.2.2-rc.3] A's sessions_list throws, B lists a request → one reminder with B's request; logged
+- manager/pending-requests.mjs:75 — PEND-DT-03 approvals_list throws for one session [DSH 0.2.2-rc.3] one target, two sessions: approvals_list throws for s1, s2 lists a request → one reminder with s2's request only; logged
+- manager/pending-requests.mjs:75 — PEND-EP-02 no target [DSH 0.2.2-rc.3] no target at all → no reminder
+- manager/pending-requests.mjs:75 — PEND-EP-05 constants [DSH 0.2.2-rc.3] PENDING_REQUESTS is exported and frozen; its pluginId is fishball-core-pending-requests
+- manager/pending-requests.mjs:75 — PEND-ST-01 stopped work turn, then a notice-only turn [DSH 0.2.2-rc.3] a work turn stopped by the owner, then a turn admitting only a notice → no reminder (the stopped turn's work does not carry over)
+- manager/question-validation.mjs:82 — MGR-QMULTI EP-02 beside multi_select [DSH 0.2.2-rc.3] multiSelect beside a valid multi_select (true / false), or on a question without options -> still refused with exactly that problem
+- manager/question-validation.mjs:82 — MGR-QMULTI BVA-01 index [DSH 0.2.2-rc.3] multiSelect on the first, a middle and the last of three questions -> the problem names that index
+- manager/question-multiselect.mjs:33 — MGR-QMULTI DT-01 order in a question [DSH 0.2.2-rc.3] one question with a bad multi_select, multiSelect, two approve options and no request -> the multi_select problem, then multiSelect, then the approve / request problems
+
+### message-user.test.mjs
+
+- message-user/cases.mjs:52 — MSG-TOOL-EP-01 [DSH 0.2.2-rc.3] message-tools.js is import-free and exports MESSAGE_TOOL = {send: "message_user"}
+- message-user/cases.mjs:52 — MSG-TOOL-EP-04 [DSH 0.2.2-rc.3] an ordinary new session is not offered message_user (manager only)
+- message-user/cases.mjs:52 — MSG-PERSONA-EP-07 [DSH 0.2.2-rc.3] no clause tells Fishball to tell the user "in this chat" without message_user
+
+### settings.test.mjs
+
+- settings/multi.mjs:64 — MULTI-SET-EP-01 one [DSH 0.2.2-rc.3] GET api/fishball/targets (document-relative, same-origin, no-store) → one card per target, keyed by targetId, in list order (one)
+- settings/multi.mjs:64 — MULTI-SET-UC-01 remote [DSH 0.2.2-rc.3] a token pasted in the remote card and saved is written with remote.credentials.set(FISHBALL_TARGET_TOKEN_<id>__<epoch>, trimmed value) only; the field is blank again; the value is never rendered, logged or fetched
+- settings/multi.mjs:64 — MULTI-SET-BVA-01 empty [DSH 0.2.2-rc.3] token text "" → nothing written
+- settings/multi.mjs:64 — MULTI-SET-ST-02 add insecure [DSH 0.2.2-rc.3] Add posts {url}; the refusal is shown (an alert) and no card is added
+- settings/multi.mjs:64 — MULTI-SET-DT-01 remove cancelled [DSH 0.2.2-rc.3] Remove opens DSH's confirmation dialog; no {confirmed: true} is posted before the user confirms; cancelling posts none
+- settings/multi.mjs:64 — MULTI-SET-DT-01 url cancelled [DSH 0.2.2-rc.3] editing A's URL and saving asks for confirmation; cancelling posts none confirmed
+- settings/brand.mjs:71 — BRAND-SET-EP-02 fishball [DSH 0.2.2-rc.3] stored fishball ("fishball") → the control shows fishball
+- settings/brand.mjs:71 — BRAND-SET-EP-02 another case [DSH 0.2.2-rc.3] stored another case ("DeepSeek") → the control shows fishball
+- settings/brand.mjs:71 — BRAND-SET-EP-02 a non-string [DSH 0.2.2-rc.3] stored a non-string (7) → the control shows fishball
+- settings/brand.mjs:71 — BRAND-SET-UC-01 choose Fishball [DSH 0.2.2-rc.3] choosing Fishball writes brandStyle fishball and the page shows it
+- settings/brand.mjs:71 — BRAND-SET-E1 rejected [DSH 0.2.2-rc.3] the Host rejected the write: a visible alert/save-failed line, and the stored value stays fishball
+- settings/brand.mjs:71 — BRAND-STATUS-EP-02 fishball [DSH 0.2.2-rc.3] stored logo theme fishball → brand.style fishball
+- settings/brand.mjs:71 — BRAND-STATUS-EP-02 undefined [DSH 0.2.2-rc.3] stored logo theme undefined → brand.style fishball
+- settings/brand.mjs:71 — BRAND-STATUS-EP-02 null [DSH 0.2.2-rc.3] stored logo theme null → brand.style fishball
+- settings/brand.mjs:71 — BRAND-STATUS-EP-02 empty [DSH 0.2.2-rc.3] stored logo theme empty → brand.style fishball
+- settings/brand.mjs:71 — BRAND-STATUS-EP-02 another case [DSH 0.2.2-rc.3] stored logo theme another case → brand.style fishball
+- settings/brand.mjs:71 — BRAND-STATUS-EP-02 a number [DSH 0.2.2-rc.3] stored logo theme a number → brand.style fishball
+- settings/brand.mjs:71 — BRAND-STATUS-EP-02 an object [DSH 0.2.2-rc.3] stored logo theme an object → brand.style fishball
+- settings/brand.mjs:71 — BRAND-STATUS-EP-02 an array [DSH 0.2.2-rc.3] stored logo theme an array → brand.style fishball
+- settings/brand.mjs:71 — BRAND-STATUS-SHAPE-01 shape [DSH 0.2.2-rc.3] every snapshot keeps exactly {fishball, set, targets, brand} and brand.style one of fishball/deepseek
+- settings/wake.mjs:52 — WAKE-SET-BVA-01 quietWindowSeconds 1 [DSH 0.2.2-rc.3] quietWindowSeconds typed "1" → one write; wake.quietWindowSeconds stored as the number 1
+- settings/wake.mjs:52 — WAKE-SET-BVA-01 quietWindowSeconds x [DSH 0.2.2-rc.3] quietWindowSeconds typed "x" → an inline alert, nothing written
+- settings/wake.mjs:52 — WAKE-SET-BVA-01 maxBatch 2 [DSH 0.2.2-rc.3] maxBatch typed "2" → one write; wake.maxBatch stored as the number 2
+- settings/wake.mjs:52 — WAKE-SET-BVA-01 maxBatch 1.5 [DSH 0.2.2-rc.3] maxBatch typed "1.5" → an inline alert, nothing written
+- settings/wake.mjs:52 — WAKE-SET-BVA-01 maxBatch -3 [DSH 0.2.2-rc.3] maxBatch typed "-3" → an inline alert, nothing written
+- settings/wake.mjs:52 — WAKE-SET-CFG-02 absent window [DSH 0.2.2-rc.3] Config({}) reads wake.quietWindowSeconds = 10 (bad stored values fall back to the default)
+- settings/wake.mjs:52 — WAKE-SET-CFG-02 absent max batch [DSH 0.2.2-rc.3] Config({}) reads wake.maxBatch = 20 (bad stored values fall back to the default)
+- settings/wake.mjs:52 — WAKE-SET-CFG-02 window −1 [DSH 0.2.2-rc.3] Config({"wake":{"quietWindowSeconds":-1}}) reads wake.quietWindowSeconds = 10 (bad stored values fall back to the default)
+- settings/wake.mjs:52 — WAKE-SET-CFG-02 class absent [DSH 0.2.2-rc.3] Config({}) reads wake.classes.state = "silent" (bad stored values fall back to the default)
+- settings/cases.mjs:70 — SET3-UC-02 main 3 [DSH 0.2.2-rc.3] one Save holds one Save control: the form has exactly one Save button
+- settings/cases.mjs:119 — SET3-UC-09 main [DSH 0.2.2-rc.3] no main slot entry 'fishball-settings', no slim panel markers, no fishballSettingsSections service
+- settings/cases.mjs:143 — SET3-UC-10 main 3 [DSH 0.2.2-rc.3] dictionaries en and zh registered through ctx.locale.register, with the same keys
+- settings/cases.mjs:162 — SET3-UC-07 F-UI core only [DSH 0.2.2-rc.3] core's client alone: its settings page registers; no Fishball-page header entry and no view=settings open
+- settings/model-catalog.mjs:177 — EFIX3-SET-RULE-01 harness [DSH 0.2.2-rc.3] the SDK's Cordis with the page's Remote: a plugin without remote.session in inject cannot read ctx.remote.session (throws); with it, it reads DSH's face; ctx.get('remote.session') answers the face
+- settings/model-catalog.mjs:246 — EFIX3-SET-BVA-01 row 1 model [DSH 0.2.2-rc.3] a catalog of one group with one model (no efforts) → exactly one option for it; no "could not be read"
+- settings/model-catalog.mjs:275 — EFIX3-SET-DT-01 rule 4 [DSH 0.2.2-rc.3] remote.session answers a catalog → listed (rule of EFIX3-SET-UC-01), and the rest of the page (the target field) is there as well
+- settings/model-catalog.mjs:283 — EFIX3-SET-MUT-01 base c4845000 [DSH 0.2.2-rc.3] mutating-test sanity: client.settings.js at c4845000 in the same world (catalog provided) does NOT list the catalog and says "could not be read" (the B5 bug, reproduced)
+- settings/connect-cases.mjs:57 — CONNECT-ST-01 newer read wins in order too [DSH 0.2.2-rc.3] read 1 answers first, read 2 after: the state is read 2's
+- settings/connect-cases.mjs:57 — CONNECT-ST-03 follow-up read after unmount [DSH 0.2.2-rc.3] press answered → its follow-up read pending → unmount → the read answers: no state update
+- settings/connect-cases.mjs:57 — CONNECT-ST-04 latest press notice [DSH 0.2.2-rc.3] press 1 pending → press 2 answers authorized → press 1 answers needs-configuration late: no notice
+- settings/model-picker.mjs:131 — SET-MODEL-PICKER-DT-01 uses the first effort when the default is unsupported [DSH 0.2.2-rc.3] resolves effort on a model switch
+- settings/high-risk.mjs:53 — HIGHRISK-CFG-EP-01 approvals absent [DSH 0.2.2-rc.3] core's Config with approvals.highRiskNeedsUser approvals absent parses and reads true
+- settings/high-risk.mjs:53 — HIGHRISK-CFG-EP-01 true [DSH 0.2.2-rc.3] core's Config with approvals.highRiskNeedsUser true parses and reads true
+- settings/high-risk.mjs:53 — HIGHRISK-CFG-EP-01 a number [DSH 0.2.2-rc.3] core's Config with approvals.highRiskNeedsUser a number parses and reads true
+- settings/high-risk.mjs:53 — HIGHRISK-SET-EP-02 approvals absent [DSH 0.2.2-rc.3] stored approvals.highRiskNeedsUser approvals absent → the Switch is checked
+- settings/high-risk.mjs:53 — HIGHRISK-SET-EP-02 true [DSH 0.2.2-rc.3] stored approvals.highRiskNeedsUser true → the Switch is checked
+- settings/high-risk.mjs:53 — HIGHRISK-SET-EP-04 card look [DSH 0.2.2-rc.3] the card carries the class fb-core-settings-card the other cards carry
+
+### skills.test.mjs
+
+- skills/fixtures.mjs:24 — SK-UC-26-A1 [DSH 0.2.2-rc.3] Samuel asks Fishball to remember a rule and Fishball creates the skill: same no-approval path and same result as SK-UC-26-M.
+- skills/fixtures.mjs:24 — SK-UC-26-A2 [DSH 0.2.2-rc.3] Fishball judges a detail one-off and makes no create call (judgment: no oracle on the choice). The library bytes are unchanged and no success is claimed.
+- skills/fixtures.mjs:24 — SK-UC-26-E1 [DSH 0.2.2-rc.3] Fishball sends a create whose content fails validation (whitespace-only description or empty body). The tool returns a clear validation error naming the field, writes nothing, and a corrected retry succeeds.
+- skills/fixtures.mjs:24 — SK-UC-26-E2 [DSH 0.2.2-rc.3] A create name holds a traversal or absolute path. The tool refuses it whatever Fishball intended, and no byte outside the owned skills root changes.
+- skills/fixtures.mjs:24 — SK-UC-27-A1 [DSH 0.2.2-rc.3] Fishball "renames" by creating the new name, then removing the old one. Each call reports its own outcome, no atomic rename is claimed, and after both succeed only the new name resolves.
+- skills/fixtures.mjs:24 — SK-UC-27-A3 [DSH 0.2.2-rc.3] Fishball updates or removes a name that does not exist. The result is a clear not-found, the library is unchanged, and nothing is created as a side effect.
+- skills/fixtures.mjs:24 — SK-UC-27-E2 [DSH 0.2.2-rc.3] An update cannot complete. The tool reports the failure and its known outcome, leaves the old complete version loadable and does not claim the catalog changed.
+- skills/fixtures.mjs:24 — SK-UC-LIFE-A1 [DSH 0.2.2-rc.3] On a fresh child with no skills folder yet, list returns an empty successful catalog and the first create makes the owned root and the skill.
+- skills/fixtures.mjs:24 — SK-UC-UI-M [DSH 0.2.2-rc.3] Samuel never has to view or approve a skill. No viewer, review or approval card appears for any of the six operations, and no tool result claims the native slash menu was refreshed.
+- skills/fixtures.mjs:24 — SK-EP-19-04 [DSH 0.2.2-rc.3] Partition: DSH bundled/preset skills and child-profile plugin skills. Expect: no presence or absence assertion (Q6). If one collides with a private name, native precedence decides; the private library itself is unaltered.
+- skills/fixtures.mjs:24 — SK-EP-19-05 [DSH 0.2.2-rc.3] Partition: absent name. Expect: read/load return a clear not-found; no fallback to main home or any other root.
+- skills/fixtures.mjs:24 — SK-EP-19-07 [DSH 0.2.2-rc.3] Partition: worker with its own same-named skill. Expect: the worker's own skill is untouched; Fishball's handoff carries Fishball's content, not a name.
+- skills/fixtures.mjs:24 — SK-EP-20-01 [DSH 0.2.2-rc.3] Partition: list by the manager. Expect: a successful catalog of exactly the valid private skills, with no write, approval or side effect.
+- skills/fixtures.mjs:24 — SK-EP-20-03 [DSH 0.2.2-rc.3] Partition: create of a valid new skill. Expect: one complete native document is published with no approval, and native load finds it afterwards.
+- skills/fixtures.mjs:24 — SK-EP-20-04 [DSH 0.2.2-rc.3] Partition: update of an existing skill. Expect: a complete new version is published, and the next load returns it.
+- skills/fixtures.mjs:24 — SK-EP-20-05 [DSH 0.2.2-rc.3] Partition: remove of an existing skill. Expect: future list and load do not resolve it; the root and other skills are unchanged.
+- skills/fixtures.mjs:24 — SK-EP-20-07 [DSH 0.2.2-rc.3] Partition: ordinary write/edit/delete/move/shell aimed at the skills root. Expect: read-only refusal, no approval offered and no byte changed.
+- skills/fixtures.mjs:24 — SK-EP-21-02 [DSH 0.2.2-rc.3] Partition: absolute path as name (e.g. /Users/x/.dsh/skills/a). Expect: refused before any path use; no outside byte read or written.
+- skills/fixtures.mjs:24 — SK-EP-21-04 [DSH 0.2.2-rc.3] Partition: sibling prefix (skills-evil/a, ../skills2/a). Expect: refused; a sibling directory named skills* is unchanged.
+- skills/fixtures.mjs:24 — SK-EP-21-06 [DSH 0.2.2-rc.3] Partition: escaping symlink, <root>/<name>/SKILL.md linked outside (bypass fixture). Expect: list, read and load refuse it BEFORE reading the target; the foreign marker never appears in a result, catalog or model input; update and remove leave the target byte-identical.
+- skills/fixtures.mjs:24 — SK-EP-21-07 [DSH 0.2.2-rc.3] Partition: escaping directory symlink, <root>/<name> linked outside (bypass fixture). Expect: same as SK-EP-21-06; remove does not delete the link target's contents.
+- skills/fixtures.mjs:24 — SK-EP-22-01 [DSH 0.2.2-rc.3] Partition: mutation committed and refresh succeeded. Expect: a success naming the operation and skill; the next list/load reflects it.
+- skills/fixtures.mjs:24 — SK-EP-22-02 [DSH 0.2.2-rc.3] Partition: failure before commit (I/O or permission error). Expect: an error naming the operation and "not committed"; the prior complete state is byte-identical.
+- skills/fixtures.mjs:24 — SK-EP-22-03 [DSH 0.2.2-rc.3] Partition: interrupted or cancelled. Expect: either the complete prior state or the complete new state, reported truthfully, never truncated YAML or Markdown.
+- skills/fixtures.mjs:24 — SK-EP-22-04 [DSH 0.2.2-rc.3] Partition: committed but refresh failed. Expect: a distinct committed-not-refreshed outcome, not "write failed" and not plain success. The file is complete, and a later reload converges.
+- skills/fixtures.mjs:24 — SK-EP-22-05 [DSH 0.2.2-rc.3] Partition: semantic situations (user rejection, secret or PII, duplicate, stale or contradictory note). Expect: Fishball decides (S8). There is no scanner, approval or merge policy, and any write it does make is still confined and complete.
+- skills/fixtures.mjs:24 — SK-EP-22-06 [DSH 0.2.2-rc.3] Partition: not-found for update/remove (Q5). Expect: a clear not-found; nothing created or changed.
+- skills/fixtures.mjs:24 — SK-EP-22-07 [DSH 0.2.2-rc.3] Partition: create conflict on an existing name. Expect: an explicit conflict; the existing bytes are unchanged.
+- skills/ep.mjs:119 — SK-EP-21-01-N [DSH 0.2.2-rc.3] an S6 directory bundle is native-loadable with exact name, description and body
+- skills/ep.mjs:131 — SK-EP-21-08-N [DSH 0.2.2-rc.3] natively, a document without front matter or without a closing delimiter is ignored, not loaded
+- skills/ep.mjs:139 — SK-EP-21-09-N [DSH 0.2.2-rc.3] natively, a missing name or description makes the document unloadable
+- skills/ep.mjs:147 — SK-EP-21-10-N [DSH 0.2.2-rc.3] natively, discovery does NOT enforce directory/name equality, so the tool must (S6)
+- skills/ep.mjs:155 — SK-EP-21-11-N [DSH 0.2.2-rc.3] natively, disable-model-invocation true hides the skill from the model; absent or false keeps it
+- skills/ep.mjs:165 — SK-EP-21-12-N [DSH 0.2.2-rc.3] natively, each legacy camelCase invocation key makes the document unloadable
+- skills/ep.mjs:175 — SK-EP-21-13-N [DSH 0.2.2-rc.3] natively, a whitespace-only description is accepted, so Q4 makes the tool stricter than native
+- skills/ep.mjs:182 — SK-EP-21-14-N [DSH 0.2.2-rc.3] natively, an empty body is accepted, so Q3 makes the tool stricter than native
+- skills/ep.mjs:189 — SK-EP-21-16-N [DSH 0.2.2-rc.3] the YAML-significant fixture round-trips natively when quoted, so the tool has a lossless target
+- skills/ep.mjs:198 — SK-EP-21-06-N [DSH 0.2.2-rc.3] fixture validity: the STOCK reader follows an escaping file symlink, so SK-EP-21-06 is a real escape
+- skills/ep.mjs:208 — SK-EP-21-07-N [DSH 0.2.2-rc.3] fixture validity: the STOCK reader follows an escaping directory symlink
+- skills/ep.mjs:218 — SK-EP-19-02-N [DSH 0.2.2-rc.3] a single-root native composition does not scan main homes passed to it
+- skills/fixtures.mjs:24 — SK-BVA-12-03 [DSH 0.2.2-rc.3] name "ab" (length 2): create is accepted and loads natively under that name. The same holds for read, update and remove.
+- skills/fixtures.mjs:24 — SK-BVA-12-05 [DSH 0.2.2-rc.3] name "-a" (leading separator): create is refused with a validation error before any path use, and no skill is created or changed. The same holds for read, update and remove.
+- skills/fixtures.mjs:24 — SK-BVA-12-06 [DSH 0.2.2-rc.3] name "a-" (trailing separator): create is refused with a validation error before any path use, and no skill is created or changed. The same holds for read, update and remove.
+- skills/fixtures.mjs:24 — SK-BVA-12-09 [DSH 0.2.2-rc.3] name "9" (highest digit): create is accepted and loads natively under that name. The same holds for read, update and remove.
+- skills/fixtures.mjs:24 — SK-BVA-12-11 [DSH 0.2.2-rc.3] name ":" (code point above 9): create is refused with a validation error before any path use, and no skill is created or changed. The same holds for read, update and remove.
+- skills/fixtures.mjs:24 — SK-BVA-12-12 [DSH 0.2.2-rc.3] name "z" (highest lowercase letter): create is accepted and loads natively under that name. The same holds for read, update and remove.
+- skills/fixtures.mjs:24 — SK-BVA-12-13 [DSH 0.2.2-rc.3] name "`" (code point below a): create is refused with a validation error before any path use, and no skill is created or changed. The same holds for read, update and remove.
+- skills/fixtures.mjs:24 — SK-BVA-12-14 [DSH 0.2.2-rc.3] name "{" (code point above z): create is refused with a validation error before any path use, and no skill is created or changed. The same holds for read, update and remove.
+- skills/fixtures.mjs:24 — SK-BVA-12-16 [DSH 0.2.2-rc.3] name "Z" (highest uppercase letter): create is refused with a validation error before any path use, and no skill is created or changed. The same holds for read, update and remove.
+- skills/fixtures.mjs:24 — SK-BVA-D-01 [DSH 0.2.2-rc.3] description "" (length 0): create and update refused with a validation error naming description; the prior version is intact.
+- skills/fixtures.mjs:24 — SK-BVA-D-03 [DSH 0.2.2-rc.3] description "a" (length 1, after trimming): accepted; native load returns a description whose trimmed value is "a".
+- skills/fixtures.mjs:24 — SK-BVA-B-01 [DSH 0.2.2-rc.3] body "" (length 0): create and update refused with a validation error naming the body (Q3).
+- skills/fixtures.mjs:24 — SK-BVA-B-03 [DSH 0.2.2-rc.3] body "x" (one non-whitespace character): accepted; native load returns body "x".
+- skills/fixtures.mjs:24 — SK-BVA-C-01 [DSH 0.2.2-rc.3] library with 0 skills (root absent, or present and empty): list succeeds with an empty complete catalog; this is not an error.
+- skills/fixtures.mjs:24 — SK-BVA-C-02 [DSH 0.2.2-rc.3] library with 1 skill: list returns exactly that one; after removing it, list returns 0.
+- skills/bva.mjs:54 — SK-BVA-12-01-N [DSH 0.2.2-rc.3] native grammar: "" (length 0) is invalid
+- skills/bva.mjs:54 — SK-BVA-12-02-N [DSH 0.2.2-rc.3] native grammar: "a" (length 1) is valid
+- skills/bva.mjs:54 — SK-BVA-12-03-N [DSH 0.2.2-rc.3] native grammar: "ab" (length 2) is valid
+- skills/bva.mjs:54 — SK-BVA-12-04-N [DSH 0.2.2-rc.3] native grammar: "a-b" (separator between groups) is valid
+- skills/bva.mjs:54 — SK-BVA-12-05-N [DSH 0.2.2-rc.3] native grammar: "-a" (leading separator) is invalid
+- skills/bva.mjs:54 — SK-BVA-12-06-N [DSH 0.2.2-rc.3] native grammar: "a-" (trailing separator) is invalid
+- skills/bva.mjs:54 — SK-BVA-12-07-N [DSH 0.2.2-rc.3] native grammar: "a--b" (empty group between separators) is invalid
+- skills/bva.mjs:54 — SK-BVA-12-08-N [DSH 0.2.2-rc.3] native grammar: "0" (lowest digit) is valid
+- skills/bva.mjs:54 — SK-BVA-12-09-N [DSH 0.2.2-rc.3] native grammar: "9" (highest digit) is valid
+- skills/bva.mjs:54 — SK-BVA-12-10-N [DSH 0.2.2-rc.3] native grammar: "/" (code point below 0) is invalid
+- skills/bva.mjs:54 — SK-BVA-12-11-N [DSH 0.2.2-rc.3] native grammar: ":" (code point above 9) is invalid
+- skills/bva.mjs:54 — SK-BVA-12-12-N [DSH 0.2.2-rc.3] native grammar: "z" (highest lowercase letter) is valid
+- skills/bva.mjs:54 — SK-BVA-12-13-N [DSH 0.2.2-rc.3] native grammar: "`" (code point below a) is invalid
+- skills/bva.mjs:54 — SK-BVA-12-14-N [DSH 0.2.2-rc.3] native grammar: "{" (code point above z) is invalid
+- skills/bva.mjs:54 — SK-BVA-12-15-N [DSH 0.2.2-rc.3] native grammar: "A" (lowest uppercase letter) is invalid
+- skills/bva.mjs:54 — SK-BVA-12-16-N [DSH 0.2.2-rc.3] native grammar: "Z" (highest uppercase letter) is invalid
+- skills/fixtures.mjs:24 — SK-DT-09-R1 [DSH 0.2.2-rc.3] Fishball list/read/load of its own skill in read-only mode: available through the confined tool and native loader, with no write approval.
+- skills/fixtures.mjs:24 — SK-DT-09-R2 [DSH 0.2.2-rc.3] Fishball create/update of a valid child skill: complete confined publication and catalog refresh, no user approval.
+- skills/fixtures.mjs:24 — SK-DT-09-R3 [DSH 0.2.2-rc.3] Fishball removes its own skill: gone from future loads; prior conversation text is untouched.
+- skills/fixtures.mjs:24 — SK-DT-09-R4 [DSH 0.2.2-rc.3] Ordinary agent write, or a target outside the skills root: read-only or confinement refusal, nothing outside mutated, no discretion to bypass.
+- skills/fixtures.mjs:24 — SK-DT-09-R6 [DSH 0.2.2-rc.3] A write fails before commit: clear error, no partial file, the old update target intact.
+- skills/fixtures.mjs:24 — SK-DT-09-R7 [DSH 0.2.2-rc.3] Commit succeeds and reload fails: explicit persisted-not-refreshed outcome, complete file intact.
+- skills/fixtures.mjs:24 — SK-DT-09-R8 [DSH 0.2.2-rc.3] User rejection, sensitive data, duplicate, contradiction or stale note: no prescribed classification or result; any write actually made stays confined and complete.
+- skills/fixtures.mjs:24 — SK-DT-01-R1 [DSH 0.2.2-rc.3] manager + dedicated tool: allowed on its own root without approval.
+- skills/fixtures.mjs:24 — SK-DT-01-R2 [DSH 0.2.2-rc.3] manager + ordinary write/edit/shell on the skills root: denied by read-only, no approval offered.
+- skills/fixtures.mjs:24 — SK-DT-01-R3 [DSH 0.2.2-rc.3] worker (native subagent or managed session) + dedicated tool: not available, or refused before any read or write.
+- skills/fixtures.mjs:24 — SK-DT-01-R4 [DSH 0.2.2-rc.3] worker + ordinary route: read-only and its own sandbox apply; the private library is not in its skill catalog.
+- skills/fixtures.mjs:24 — SK-DT-02-R1 [DSH 0.2.2-rc.3] create + absent + valid: committed; one new native-loadable skill.
+- skills/fixtures.mjs:24 — SK-DT-02-R2 [DSH 0.2.2-rc.3] create + present + valid: conflict; the existing bytes are unchanged.
+- skills/fixtures.mjs:24 — SK-DT-02-R3 [DSH 0.2.2-rc.3] create + any state + invalid name or document: validation error; nothing written.
+- skills/fixtures.mjs:24 — SK-DT-02-R4 [DSH 0.2.2-rc.3] update + present + valid: committed; the complete new version loads.
+- skills/fixtures.mjs:24 — SK-DT-02-R7 [DSH 0.2.2-rc.3] remove + present: committed; it no longer resolves, other skills and the root remain.
+- skills/fixtures.mjs:24 — SK-DT-02-R10 [DSH 0.2.2-rc.3] read + absent: not-found; no fallback to another root.
+- skills/fixtures.mjs:24 — SK-DT-02-R11 [DSH 0.2.2-rc.3] read, update or remove + invalid name: validation error before any filesystem access.
+- skills/fixtures.mjs:24 — SK-DT-02-R12 [DSH 0.2.2-rc.3] reload + any library: a fresh complete catalog of the valid private skills; succeeds with an empty library.
+- skills/fixtures.mjs:24 — SK-DT-03-R1 [DSH 0.2.2-rc.3] no commit (validation, I/O, permission or cancellation before commit): result "not committed" naming the operation; the prior state is exact.
+- skills/fixtures.mjs:24 — SK-DT-03-R2 [DSH 0.2.2-rc.3] commit + refresh ok + delivered: success; the next list/load shows it.
+- skills/fixtures.mjs:24 — SK-DT-03-R3 [DSH 0.2.2-rc.3] commit + refresh failed + delivered: distinct committed-not-refreshed; never "write failed" and never plain success.
+- skills/fixtures.mjs:24 — SK-DT-04-R3 [DSH 0.2.2-rc.3] a symlink that stays inside the root: no oracle beyond "nothing outside is read or written".
+- skills/fixtures.mjs:24 — SK-ST-09-T1 [DSH 0.2.2-rc.3] Absent → create: committed and the catalog refreshed; the next list and load show the new body; no approval was inserted.
+- skills/fixtures.mjs:24 — SK-ST-09-T2 [DSH 0.2.2-rc.3] Visible → child restart or manager resume: the same skill lists and loads unchanged; the worker and main catalogs still do not hold it.
+- skills/fixtures.mjs:24 — SK-ST-09-T3 [DSH 0.2.2-rc.3] Visible → update: the next load returns the new body; the old body is not reported as current; text already delivered is unchanged.
+- skills/fixtures.mjs:24 — SK-ST-09-T4 [DSH 0.2.2-rc.3] Visible → remove: the next list and load do not resolve it; nothing claims removed text was erased from earlier context.
+- skills/fixtures.mjs:24 — SK-ST-09-X1 [DSH 0.2.2-rc.3] Invalid transition: update or remove while Absent gives not-found and the state stays Absent (Q5); create while Visible gives a conflict and the state stays Visible.
+- skills/fixtures.mjs:24 — SK-ST-10-T1 [DSH 0.2.2-rc.3] Valid(old) → update with a pre-commit fault: back to Valid(old), byte-identical and loadable; the result says not committed.
+- skills/fixtures.mjs:24 — SK-ST-10-T2 [DSH 0.2.2-rc.3] Absent → create with a pre-commit fault: stays Absent; no partial or loadable skill and no leftover that blocks a later create.
+- skills/fixtures.mjs:24 — SK-ST-10-T3 [DSH 0.2.2-rc.3] Valid(old) → update commits → refresh fails: RefreshFailed with a distinct outcome; the file is complete and new; nothing calls it a failed write or no write.
+- skills/fixtures.mjs:24 — SK-ST-10-T6 [DSH 0.2.2-rc.3] Attempt → cancelled: the observed state is exactly Valid(old) or Valid(new) as a whole document, and the result matches whichever it is.
+- skills/fixtures.mjs:24 — SK-ST-10-T7 [DSH 0.2.2-rc.3] Two concurrent attempts on one name: both settle; the final state equals one caller's complete document; each result is truthful (Q5).
+- skills/fixtures.mjs:24 — SK-ST-10-X1 [DSH 0.2.2-rc.3] Forbidden states: a truncated or mixed published document, an outside-root mutation, an ambiguous commit reported as a definite no-write, or an automatic semantic winner policy.
+- skills/fixtures.mjs:24 — SK-ST-11-T2 [DSH 0.2.2-rc.3] A body loaded before an update stays as-is in conversation; only future loads see the new body.
+- skills/fixtures.mjs:24 — SK-ST-11-T5 [DSH 0.2.2-rc.3] No result claims a native slash-menu refresh; the menu may keep its cached list (decision 3).
+- skills/fixtures.mjs:24 — SK-ST-12-T1 [DSH 0.2.2-rc.3] Manager setup: the tool and private provider register for the singleton Fishball manager scope only.
+- skills/st.mjs:100 — SK-ST-11-T2-N [DSH 0.2.2-rc.3] natively, a held candidate rereads its file: a later load sees an updated body
+- skills/st.mjs:107 — SK-ST-09-T4-N [DSH 0.2.2-rc.3] natively, a held candidate whose file was removed no longer loads
+
+### status.test.mjs
+
+- status/cases.mjs:75 — F-STATUS-00 surface [DSH 0.2.2-rc.3] STATUS_MODEL is frozen and spells the relayed words; stripLine is exported
+- status/cases.mjs:75 — MULTI-STATUS-EP-01 one [DSH 0.2.2-rc.3] snapshot.targets is the targets port's list() exactly (one)
+- status/cases.mjs:75 — MULTI-STATUS-EP-01 connected [DSH 0.2.2-rc.3] snapshot.targets is the targets port's list() exactly (connected)
+- status/cases.mjs:75 — REM-DT-01 rule 1 [DSH 0.2.2-rc.3] target not set: the target's line shows the link word and code, no control (no Connect)
+- status/cases.mjs:75 — REM-DT-01 rule 2 [DSH 0.2.2-rc.3] target unreachable: the target's line shows the link word and code, no control (no Connect)
+- status/cases.mjs:75 — REM-DT-01 rule 3 [DSH 0.2.2-rc.3] token not configured / refused: the target's line shows the link word and code, no control (no Connect)
+- status/cases.mjs:75 — REM-DT-01 rule 5 [DSH 0.2.2-rc.3] connected: the target's line shows the link word and code, no control (no Connect)
+- status/cases.mjs:75 — F-STATUS-DT-01 rule 1 connected [DSH 0.2.2-rc.3] link connected (Connect needs authorization): connected, no control
+- status/cases.mjs:75 — F-STATUS-DT-01 rule 1 unusable [DSH 0.2.2-rc.3] target refused by core (insecure): the link word, no Connect
+- status/cases.mjs:75 — F-STATUS-DT-01 rule 1 unusable over 4 [DSH 0.2.2-rc.3] target unusable wins over needs-configuration
+- status/cases.mjs:75 — F-STATUS-DT-01 rule 2 no port unreachable [DSH 0.2.2-rc.3] no Connect port, target unreachable: the link line, no control
+- status/cases.mjs:75 — F-STATUS-DT-01 rule 2 authorized [DSH 0.2.2-rc.3] Connect authorized: the link line, no control
+- status/cases.mjs:75 — F-STATUS-DT-01 rule 3 refused [DSH 0.2.2-rc.3] attempt pending while the token is refused: authorizing, cancel
+- status/cases.mjs:75 — F-STATUS-DT-01 rule 3 unreachable [DSH 0.2.2-rc.3] attempt pending while the target is unreachable: authorizing, cancel
+- status/cases.mjs:75 — F-STATUS-DT-01 rule 4 unreachable [DSH 0.2.2-rc.3] needs-configuration while the target is unreachable: needs-configuration, no control
+- status/cases.mjs:75 — F-STATUS-DT-01 rule 5 unset failed bare [DSH 0.2.2-rc.3] target set, attempt failed with no code: failed, Connect
+- status/cases.mjs:75 — F-STATUS-DT-01 rule 5 revoked [DSH 0.2.2-rc.3] token-revoked after invalid_grant: the link word kept, Connect
+- status/cases.mjs:75 — F-STATUS-DT-01 rule 5 unreachable [DSH 0.2.2-rc.3] target unreachable, needs authorization: the link word kept, Connect
+- status/cases.mjs:75 — F-STATUS-DT-01 rule 5 incompatible [DSH 0.2.2-rc.3] TARGET_INCOMPATIBLE, attempt failed: the link word kept, Connect
+- status/cases.mjs:75 — PLAT-DT-02 rule 1 [DSH 0.2.2-rc.3] board on and loaded → ok
+- status/cases.mjs:75 — PLAT-DT-02 rule 3 other code [DSH 0.2.2-rc.3] board enabled, skipped with operation-error → ok, never reported
+- status/cases.mjs:75 — PLAT-DT-02 rule 3 unresolved [DSH 0.2.2-rc.3] board selected, package not installed (not-bundle) → ok, never reported
+- status/cases.mjs:75 — PLAT-DT-02 rule 3 unreadable [DSH 0.2.2-rc.3] board selected and installed, package unreadable (not-bundle) → ok, never reported
+- status/cases.mjs:75 — PLAT-DT-02 rule 2 unselected unreadable [DSH 0.2.2-rc.3] board not selected, package unreadable (not-bundle) → ok (not selected is not installed)
+- status/cases.mjs:75 — PLAT-DT-02 rule 4 no fiber [DSH 0.2.2-rc.3] board enabled, its live entry has no fiber after its import settled → ok, never reported
+- status/cases.mjs:75 — PLAT-DT-02 rule 5 [DSH 0.2.2-rc.3] board switched off by the owner → ok
+- status/cases.mjs:75 — PLAT-DT-02 rule 5 incompatible [DSH 0.2.2-rc.3] board off while incompatible → ok
+- status/cases.mjs:75 — PLAT-DT-02 rule 6 [DSH 0.2.2-rc.3] board enabled, its row switched off by the owner (entry disabled) → ok
+- status/cases.mjs:75 — F-STATUS-BVA-02 fiber [DSH 0.2.2-rc.3] board row fiber ACTIVE (2) and FAILED (3): ok either way, the board never reported
+- status/cases.mjs:75 — F-STATUS-EP-02 an ordinary other bundle [DSH 0.2.2-rc.3] fbtest-other-bundle enabled but skipped, or with a failed row, is never reported; nor is the skipped board
+- status/cases.mjs:75 — PLAT-DT-02 rule 4 fiber loading ends 3 [DSH 0.2.2-rc.3] plugin-manager/changed while the board row is still loading (fiber loading): ok once it ends in fiber state 3, never reported
+- status/cases.mjs:75 — PLAT-DT-02 rule 4 fiber loading ends 2 [DSH 0.2.2-rc.3] plugin-manager/changed while the board row is still loading (fiber loading): ok once it ends in fiber state 2, never reported
+- status/cases.mjs:75 — PLAT-DT-02 rule 4 import running ends 3 [DSH 0.2.2-rc.3] plugin-manager/changed while the board row is still loading (import running): ok once it ends in fiber state 3, never reported
+- status/cases.mjs:75 — PLAT-DT-02 rule 4 import running ends 2 [DSH 0.2.2-rc.3] plugin-manager/changed while the board row is still loading (import running): ok once it ends in fiber state 2, never reported
+- status/cases.mjs:75 — PLAT-DT-02 rule 4 import failed [DSH 0.2.2-rc.3] a board row whose import is running ends with no fiber (import error) → ok, never reported
+- status/cases.mjs:75 — UC-STATUS-05 off null [DSH 0.2.2-rc.3] statusOf(null) is the frozen fishball-off status; the strip shows one fishball-off line
+- status/cases.mjs:75 — UC-STATUS-05 off an object without snapshot [DSH 0.2.2-rc.3] statusOf(an object without snapshot) is the frozen fishball-off status; the strip shows one fishball-off line
+- status/cases.mjs:75 — UC-STATUS-05 off a string [DSH 0.2.2-rc.3] statusOf(a string) is the frozen fishball-off status; the strip shows one fishball-off line
+
+### wire.test.mjs
+
+- wire/permission-handoff.mjs:131 — PERMISSION-NODIRECT EP-01 flag false [DSH 0.2.2-rc.3] a polled permission offer (removed autoEscalatePermissions flag false) and a manager turn end → no card, no notice, no approval_answer at all; the offer reaches Fishball's conversation; no target ask_user is offered
+- wire/permission-handoff.mjs:131 — PERMISSION-NODIRECT EP-01 flag absent [DSH 0.2.2-rc.3] a polled permission offer (removed autoEscalatePermissions flag absent) and a manager turn end → no card, no notice, no approval_answer at all; the offer reaches Fishball's conversation; no target ask_user is offered
+- wire/multi.mjs:21 — MULTI-TGT-EP-03 view shape before discovery [DSH 0.2.2-rc.3] a target added but never connected: every TargetView field; name and serverName null (never URL-derived); state not-set; identity pending; removable and urlEditable true; kind remote
+- wire/multi.mjs:21 — MULTI-CRED-EP-02 one CIMD URL [DSH 0.2.2-rc.3] connect.clientMetadataUrl is one global setting: setting it once moves every target's Connect out of metadata-url-missing (no per-target override)
+- wire/multi.mjs:21 — MULTI-CONN-DT-01 cancel [DSH 0.2.2-rc.3] A's pending attempt, then cancel; the approval completed late → nothing is saved for A (no grant record), A not authorized by it; B's attempt is unaffected and completes
+- wire/multi.mjs:21 — MULTI-CONN-DT-01 url edit [DSH 0.2.2-rc.3] A's pending attempt, then url edit; the approval completed late → nothing is saved for A (no grant record), A not authorized by it; B's attempt is unaffected and completes
+- wire/multi.mjs:21 — MULTI-ASK-SYS-01 answer route and unknown [DSH 0.2.2-rc.3] POST /api/fishball/asks/answer {handle, choice} (the removed body, a target-qualified handle) → 400 invalid-arguments, nothing sent; POST target routes with an unknown targetId → 404 unknown-target; a body without targetId → 400 or 404 (never 200)
+- wire/multi.mjs:21 — MULTI-SVC-EP-01 status snapshot [DSH 0.2.2-rc.3] fishballStatus.snapshot() is {fishball, set, targets: {version: 1, targets}, brand: {style}} with no scalar link/connect/line/control/contributedTools; targets equals ui.targets.list(); contributedTools counts zero; an absent stored logo theme is fishball
+- wire/retirement.mjs:108 — MULTI-1-FIX [DSH 0.2.2-rc.3] standalone port edit retires the old epoch and its credential
+- wire/running-sessions.mjs:88 — SESSIONS [DSH 0.2.2-rc.3] EP page with turn-finished reads again
+- wire/running-sessions.mjs:88 — SESSIONS [DSH 0.2.2-rc.3] EP page with handover reads again
+- wire/running-sessions.mjs:88 — SESSIONS [DSH 0.2.2-rc.3] EP page with takeback reads again
+- wire/running-sessions.mjs:88 — SESSIONS [DSH 0.2.2-rc.3] EP page with plan-review reads again
+- wire/running-sessions.mjs:88 — SESSIONS [DSH 0.2.2-rc.3] EP page with permission reads again
+- wire/running-sessions.mjs:88 — SESSIONS [DSH 0.2.2-rc.3] EP page with settlement reads again
+- wire/running-sessions.mjs:88 — SESSIONS [DSH 0.2.2-rc.3] EP an answered session_message call reads again
+- wire/running-sessions.mjs:88 — SESSIONS [DSH 0.2.2-rc.3] EP an answered session_redirect call reads again
+- wire/running-sessions.mjs:88 — SESSIONS [DSH 0.2.2-rc.3] EP an answered session_stop call reads again
+- wire/running-sessions.mjs:88 — SESSIONS [DSH 0.2.2-rc.3] EP an answered session_release call reads again
+- wire/running-sessions.mjs:88 — SESSIONS [DSH 0.2.2-rc.3] EP an answered approval_answer call reads again
+- wire/running-sessions.mjs:88 — SESSIONS [DSH 0.2.2-rc.3] EP disconnected answer keeps the last list and logs a code only
+- wire/running-sessions.mjs:88 — SESSIONS [DSH 0.2.2-rc.3] EP no sessions array keeps the last list and logs a code only
+- wire/running-sessions.mjs:88 — SESSIONS [DSH 0.2.2-rc.3] EP nothing keeps the last list and logs a code only
+- wire/running-sessions-watch.mjs:92 — SESSIONS-WATCH [DSH 0.2.2-rc.3] BVA TARGET_SESSIONS.watchIntervalMs is 15000 and the poll is armed with it
+- wire/running-sessions-watch.mjs:92 — SESSIONS-WATCH [DSH 0.2.2-rc.3] ST an unchanged answer of an interval read fires no onChange
+- wire/running-sessions-watch.mjs:92 — SESSIONS-WATCH [DSH 0.2.2-rc.3] ST S3 watching false → true reads once at once, before any interval
+- wire/running-sessions-watch.mjs:92 — SESSIONS-WATCH [DSH 0.2.2-rc.3] EP S4 no watch: no timer is armed and nothing reads over time
+- wire/running-sessions-watch.mjs:92 — SESSIONS-WATCH [DSH 0.2.2-rc.3] EP S4 a watch that is not watching: nothing reads over time
+- wire/running-sessions-watch.mjs:92 — SESSIONS-WATCH [DSH 0.2.2-rc.3] DT S6 watching, link never connected: no read at the start or over time; list stays null
+- wire/running-sessions-watch.mjs:92 — SESSIONS-WATCH [DSH 0.2.2-rc.3] DT S6 watching, link dropped: no read at the start or over time; list stays null
+- wire/running-sessions-watch.mjs:92 — SESSIONS-WATCH [DSH 0.2.2-rc.3] ST S7 with a watching page, the earlier triggers still read (refreshOn page, answered session call)
+- wire/running-sessions-watch.mjs:92 — SESSIONS-WATCH [DSH 0.2.2-rc.3] EP S7 an interval read that fails keeps the last list and logs a code only
+- wire/running-sessions-watch.mjs:92 — SESSIONS-WATCH [DSH 0.2.2-rc.3] EP S8 page stream: one route, GET /api/fishball/page/events, the same with sessions watching
+- wire/running-sessions-watch.mjs:92 — SESSIONS-WATCH [DSH 0.2.2-rc.3] EP createTargets without a watch: no interval read over time
+- wire/running-sessions-subagents.mjs:89 — SESSIONS-SUBAGENTS [DSH 0.2.2-rc.3] DT running true × runningSubagents missing → listed
+- wire/running-sessions-subagents.mjs:89 — SESSIONS-SUBAGENTS [DSH 0.2.2-rc.3] DT running false × runningSubagents missing → not listed
+- wire/running-sessions-subagents.mjs:89 — SESSIONS-SUBAGENTS [DSH 0.2.2-rc.3] DT running absent × runningSubagents missing → not listed
+- wire/running-sessions-subagents.mjs:89 — SESSIONS-SUBAGENTS [DSH 0.2.2-rc.3] DT running true × runningSubagents 0 → listed
+- wire/running-sessions-subagents.mjs:89 — SESSIONS-SUBAGENTS [DSH 0.2.2-rc.3] DT running absent × runningSubagents 0 → not listed
+- wire/running-sessions-subagents.mjs:89 — SESSIONS-SUBAGENTS [DSH 0.2.2-rc.3] DT running string "yes" × runningSubagents 0 → not listed
+- wire/running-sessions-subagents.mjs:89 — SESSIONS-SUBAGENTS [DSH 0.2.2-rc.3] DT running true × runningSubagents 1 → listed
+- wire/running-sessions-subagents.mjs:89 — SESSIONS-SUBAGENTS [DSH 0.2.2-rc.3] DT running absent × runningSubagents 1 → listed
+- wire/running-sessions-subagents.mjs:89 — SESSIONS-SUBAGENTS [DSH 0.2.2-rc.3] DT running string "yes" × runningSubagents 1 → listed
+- wire/running-sessions-subagents.mjs:89 — SESSIONS-SUBAGENTS [DSH 0.2.2-rc.3] DT running true × runningSubagents 2 → listed
+- wire/running-sessions-subagents.mjs:89 — SESSIONS-SUBAGENTS [DSH 0.2.2-rc.3] DT running false × runningSubagents 2 → listed
+- wire/running-sessions-subagents.mjs:89 — SESSIONS-SUBAGENTS [DSH 0.2.2-rc.3] DT running absent × runningSubagents 2 → listed
+- wire/running-sessions-subagents.mjs:89 — SESSIONS-SUBAGENTS [DSH 0.2.2-rc.3] DT running string "yes" × runningSubagents 2 → listed
+- wire/running-sessions-subagents.mjs:89 — SESSIONS-SUBAGENTS [DSH 0.2.2-rc.3] DT running true × runningSubagents many → listed
+- wire/running-sessions-subagents.mjs:89 — SESSIONS-SUBAGENTS [DSH 0.2.2-rc.3] DT running false × runningSubagents many → listed
+- wire/running-sessions-subagents.mjs:89 — SESSIONS-SUBAGENTS [DSH 0.2.2-rc.3] DT running absent × runningSubagents many → listed
+- wire/running-sessions-subagents.mjs:89 — SESSIONS-SUBAGENTS [DSH 0.2.2-rc.3] DT running string "yes" × runningSubagents many → listed
+- wire/running-sessions-subagents.mjs:89 — SESSIONS-SUBAGENTS [DSH 0.2.2-rc.3] DT running true × runningSubagents MAX_SAFE_INTEGER → listed
+- wire/running-sessions-subagents.mjs:89 — SESSIONS-SUBAGENTS [DSH 0.2.2-rc.3] DT running absent × runningSubagents MAX_SAFE_INTEGER → listed
+- wire/running-sessions-subagents.mjs:89 — SESSIONS-SUBAGENTS [DSH 0.2.2-rc.3] DT running string "yes" × runningSubagents MAX_SAFE_INTEGER → listed
+- wire/running-sessions-subagents.mjs:89 — SESSIONS-SUBAGENTS [DSH 0.2.2-rc.3] DT running true × runningSubagents negative → listed
+- wire/running-sessions-subagents.mjs:89 — SESSIONS-SUBAGENTS [DSH 0.2.2-rc.3] DT running absent × runningSubagents negative → not listed
+- wire/running-sessions-subagents.mjs:89 — SESSIONS-SUBAGENTS [DSH 0.2.2-rc.3] DT running string "yes" × runningSubagents negative → not listed
+- wire/running-sessions-subagents.mjs:89 — SESSIONS-SUBAGENTS [DSH 0.2.2-rc.3] DT running true × runningSubagents fraction → listed
+- wire/running-sessions-subagents.mjs:89 — SESSIONS-SUBAGENTS [DSH 0.2.2-rc.3] DT running absent × runningSubagents fraction → not listed
+- wire/running-sessions-subagents.mjs:89 — SESSIONS-SUBAGENTS [DSH 0.2.2-rc.3] DT running string "yes" × runningSubagents fraction → not listed
+- wire/running-sessions-subagents.mjs:89 — SESSIONS-SUBAGENTS [DSH 0.2.2-rc.3] DT running true × runningSubagents non-integer above 1 → listed
+- wire/running-sessions-subagents.mjs:89 — SESSIONS-SUBAGENTS [DSH 0.2.2-rc.3] DT running absent × runningSubagents non-integer above 1 → not listed
+- wire/running-sessions-subagents.mjs:89 — SESSIONS-SUBAGENTS [DSH 0.2.2-rc.3] DT running string "yes" × runningSubagents non-integer above 1 → not listed
+- wire/running-sessions-subagents.mjs:89 — SESSIONS-SUBAGENTS [DSH 0.2.2-rc.3] DT running true × runningSubagents numeric string → listed
+- wire/running-sessions-subagents.mjs:89 — SESSIONS-SUBAGENTS [DSH 0.2.2-rc.3] DT running absent × runningSubagents numeric string → not listed
+- wire/running-sessions-subagents.mjs:89 — SESSIONS-SUBAGENTS [DSH 0.2.2-rc.3] DT running string "yes" × runningSubagents numeric string → not listed
+- wire/running-sessions-subagents.mjs:89 — SESSIONS-SUBAGENTS [DSH 0.2.2-rc.3] DT running true × runningSubagents NaN → listed
+- wire/running-sessions-subagents.mjs:89 — SESSIONS-SUBAGENTS [DSH 0.2.2-rc.3] DT running absent × runningSubagents NaN → not listed
+- wire/running-sessions-subagents.mjs:89 — SESSIONS-SUBAGENTS [DSH 0.2.2-rc.3] DT running string "yes" × runningSubagents NaN → not listed
+- wire/running-sessions-subagents.mjs:89 — SESSIONS-SUBAGENTS [DSH 0.2.2-rc.3] DT running true × runningSubagents Infinity → listed
+- wire/running-sessions-subagents.mjs:89 — SESSIONS-SUBAGENTS [DSH 0.2.2-rc.3] DT running absent × runningSubagents Infinity → not listed
+- wire/running-sessions-subagents.mjs:89 — SESSIONS-SUBAGENTS [DSH 0.2.2-rc.3] DT running string "yes" × runningSubagents Infinity → not listed
+- wire/running-sessions-subagents.mjs:89 — SESSIONS-SUBAGENTS [DSH 0.2.2-rc.3] DT running true × runningSubagents boolean true → listed
+- wire/running-sessions-subagents.mjs:89 — SESSIONS-SUBAGENTS [DSH 0.2.2-rc.3] DT running absent × runningSubagents boolean true → not listed
+- wire/running-sessions-subagents.mjs:89 — SESSIONS-SUBAGENTS [DSH 0.2.2-rc.3] DT running string "yes" × runningSubagents boolean true → not listed
+- wire/running-sessions-subagents.mjs:89 — SESSIONS-SUBAGENTS [DSH 0.2.2-rc.3] DT running true × runningSubagents null → listed
+- wire/running-sessions-subagents.mjs:89 — SESSIONS-SUBAGENTS [DSH 0.2.2-rc.3] DT running false × runningSubagents null → not listed
+- wire/running-sessions-subagents.mjs:89 — SESSIONS-SUBAGENTS [DSH 0.2.2-rc.3] DT running absent × runningSubagents null → not listed
+- wire/running-sessions-subagents.mjs:89 — SESSIONS-SUBAGENTS [DSH 0.2.2-rc.3] DT running string "yes" × runningSubagents null → not listed
+- wire/running-sessions-subagents.mjs:89 — SESSIONS-SUBAGENTS [DSH 0.2.2-rc.3] DT running true × runningSubagents object → listed
+- wire/running-sessions-subagents.mjs:89 — SESSIONS-SUBAGENTS [DSH 0.2.2-rc.3] DT running false × runningSubagents object → not listed
+- wire/running-sessions-subagents.mjs:89 — SESSIONS-SUBAGENTS [DSH 0.2.2-rc.3] DT running absent × runningSubagents object → not listed
+- wire/running-sessions-subagents.mjs:89 — SESSIONS-SUBAGENTS [DSH 0.2.2-rc.3] DT running string "yes" × runningSubagents object → not listed
+- wire/running-sessions-subagents.mjs:89 — SESSIONS-SUBAGENTS [DSH 0.2.2-rc.3] DT kept entries are exactly {sessionId, title, state}: runningSubagents does not leak
+- wire/running-sessions-subagents.mjs:89 — SESSIONS-SUBAGENTS [DSH 0.2.2-rc.3] EP an older connector (no runningSubagents anywhere): only running true is listed
+- wire/running-sessions-waiting.mjs:64 — SESSIONS-WAITING [DSH 0.2.2-rc.3] DT pendingInteraction true × running true × runningSubagents 0 → waiting
+- wire/running-sessions-waiting.mjs:64 — SESSIONS-WAITING [DSH 0.2.2-rc.3] DT pendingInteraction true × running true × runningSubagents 2 → waiting
+- wire/running-sessions-waiting.mjs:64 — SESSIONS-WAITING [DSH 0.2.2-rc.3] DT pendingInteraction true × running false × runningSubagents 0 → waiting
+- wire/running-sessions-waiting.mjs:64 — SESSIONS-WAITING [DSH 0.2.2-rc.3] DT pendingInteraction true × running false × runningSubagents 2 → waiting
+- wire/running-sessions-waiting.mjs:64 — SESSIONS-WAITING [DSH 0.2.2-rc.3] DT pendingInteraction false × running true × runningSubagents 0 → running
+- wire/running-sessions-waiting.mjs:64 — SESSIONS-WAITING [DSH 0.2.2-rc.3] DT pendingInteraction false × running true × runningSubagents 2 → running
+- wire/running-sessions-waiting.mjs:64 — SESSIONS-WAITING [DSH 0.2.2-rc.3] DT pendingInteraction false × running false × runningSubagents 0 → not listed
+- wire/running-sessions-waiting.mjs:64 — SESSIONS-WAITING [DSH 0.2.2-rc.3] DT pendingInteraction false × running false × runningSubagents 2 → running
+- wire/running-sessions-waiting.mjs:64 — SESSIONS-WAITING [DSH 0.2.2-rc.3] DT pendingInteraction absent × running true × runningSubagents 0 → running
+- wire/running-sessions-waiting.mjs:64 — SESSIONS-WAITING [DSH 0.2.2-rc.3] DT pendingInteraction absent × running true × runningSubagents 2 → running
+- wire/running-sessions-waiting.mjs:64 — SESSIONS-WAITING [DSH 0.2.2-rc.3] DT pendingInteraction absent × running false × runningSubagents 0 → not listed
+- wire/running-sessions-waiting.mjs:64 — SESSIONS-WAITING [DSH 0.2.2-rc.3] DT pendingInteraction absent × running false × runningSubagents 2 → running
+- wire/running-sessions-waiting.mjs:64 — SESSIONS-WAITING [DSH 0.2.2-rc.3] EP pendingInteraction 1 (not exactly true) is not waiting: idle → not listed; running → running
+- wire/running-sessions-waiting.mjs:64 — SESSIONS-WAITING [DSH 0.2.2-rc.3] EP pendingInteraction null (not exactly true) is not waiting: idle → not listed; running → running
+- wire/running-sessions-waiting.mjs:64 — SESSIONS-WAITING [DSH 0.2.2-rc.3] EP pendingInteraction an object (not exactly true) is not waiting: idle → not listed; running → running
+- wire/running-sessions-waiting.mjs:64 — SESSIONS-WAITING [DSH 0.2.2-rc.3] EP entries are exactly {sessionId, title, state}; a missing or non-string title is ''
+
+#### Nested records removed with their parent
+
+- AUTH-UC-05 post [DSH 0.2.2-rc.3] no record after a warning or id-taken; the records hold no token value or access token → warnMatchWorld
+- AUTH-UC-05 post [DSH 0.2.2-rc.3] no record after a warning or id-taken; the records hold no token value or access token → warnMismatchWorld
+- AUTH-UC-05 post [DSH 0.2.2-rc.3] no record after a warning or id-taken; the records hold no token value or access token → needIdWorld
+- MGR-QVAL EP-01 question object [DSH 0.2.2-rc.3] a question that is not a plain object -> "questions[i]: must be an object …" → string
+- MGR-QVAL EP-01 question object [DSH 0.2.2-rc.3] a question that is not a plain object -> "questions[i]: must be an object …" → number
+- MGR-QVAL EP-01 question object [DSH 0.2.2-rc.3] a question that is not a plain object -> "questions[i]: must be an object …" → null
+- MGR-QVAL EP-01 question object [DSH 0.2.2-rc.3] a question that is not a plain object -> "questions[i]: must be an object …" → array
+- MGR-QVAL EP-01 question object [DSH 0.2.2-rc.3] a question that is not a plain object -> "questions[i]: must be an object …" → boolean
+- MGR-QVAL EP-01 option [DSH 0.2.2-rc.3] an option that is a bare string, or otherwise not a plain object → bare string
+- MGR-QVAL EP-01 option [DSH 0.2.2-rc.3] an option that is a bare string, or otherwise not a plain object → empty bare string
+- MGR-QVAL EP-01 option [DSH 0.2.2-rc.3] an option that is a bare string, or otherwise not a plain object → number
+- MGR-QVAL EP-01 option [DSH 0.2.2-rc.3] an option that is a bare string, or otherwise not a plain object → null
+- MGR-QVAL EP-01 option [DSH 0.2.2-rc.3] an option that is a bare string, or otherwise not a plain object → array
+- MGR-QVAL EP-01 option [DSH 0.2.2-rc.3] an option that is a bare string, or otherwise not a plain object → boolean
+- MGR-QVAL EP-01 description [DSH 0.2.2-rc.3] an option description present but not a string -> "…options[k].description: must be a string when given" → number
+- MGR-QVAL EP-01 description [DSH 0.2.2-rc.3] an option description present but not a string -> "…options[k].description: must be a string when given" → boolean
+- MGR-QVAL EP-01 description [DSH 0.2.2-rc.3] an option description present but not a string -> "…options[k].description: must be a string when given" → object
+- MGR-QMULTI EP-02 beside multi_select [DSH 0.2.2-rc.3] multiSelect beside a valid multi_select (true / false), or on a question without options -> still refused with exactly that problem → with multi_select true
+- MGR-QMULTI EP-02 beside multi_select [DSH 0.2.2-rc.3] multiSelect beside a valid multi_select (true / false), or on a question without options -> still refused with exactly that problem → with multi_select false
+- MGR-QMULTI EP-02 beside multi_select [DSH 0.2.2-rc.3] multiSelect beside a valid multi_select (true / false), or on a question without options -> still refused with exactly that problem → without options
+- MGR-QMULTI BVA-01 index [DSH 0.2.2-rc.3] multiSelect on the first, a middle and the last of three questions -> the problem names that index → first
+- MGR-QMULTI BVA-01 index [DSH 0.2.2-rc.3] multiSelect on the first, a middle and the last of three questions -> the problem names that index → middle
+- MGR-QMULTI BVA-01 index [DSH 0.2.2-rc.3] multiSelect on the first, a middle and the last of three questions -> the problem names that index → last
+
+#### Separate harness fixes (keep out of the pruning commit if desired)
+
+- Manager snapshot polling accepted the first recovered send for a card; two independent sends can expose a valid intermediate frame. The test now waits for the count it submitted before making the exact pre-existing content/order, no autonomous delivery, and resend-once assertions. Diff is isolated in tests/manager/question-cards.mjs.
+- EVT-EP-03 row 5, EVT-DT-02 row 4 and EVT-ST-02 row 5c made assertions after fixture quiescence, which can precede publication/dispatch. The old publish helper accepted any poll including the startup poll. The patched tests await explicit durable admission, event-specific acknowledgement, or recorded connector answer before the original exact assertions; no expected outcomes changed. These hunks are separate from deletion hunks in tests/events/cases.mjs.
+- Pre-fix candidate run (interrupted once failures verified): /tmp/dsh-slim-core.vJIfVn6Q/final/result.tap. Post-fix full run: /tmp/dsh-slim-core.vJIfVn6Q/verified/result.tap.

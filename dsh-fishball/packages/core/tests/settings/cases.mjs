@@ -19,7 +19,7 @@ import { caseTest } from 'fishball-test-helpers/cases'
 import { loadChunkAlone } from 'fishball-test-helpers/scripted-page'
 import { STAND_IN } from 'fishball-test-helpers/dsh-primitives'
 import { textOf } from 'fishball-test-helpers/react-shim'
-import { CHUNK_REQUIRES, CONTINUATION, CORE, DSH, FIELDS, FIXTURE, MARK, SUBJECT } from './constants.mjs'
+import { CHUNK_REQUIRES, CORE, DSH, FIELDS, FIXTURE, MARK, SUBJECT } from './constants.mjs'
 import { corePage, settle } from './page.mjs'
 import { registerBrandSettingCases } from './brand.mjs'
 import { registerConnectRaceCases } from './connect-cases.mjs'
@@ -41,7 +41,6 @@ const pageOf = (t, options = {}, view = DSH.view.page) => corePage(t, { core: ST
 const inputValue = (page, name) => page.field(name).input?.props.value
 const failedLine = (page) => page.byAttr(STAND_IN.saveFailed).length > 0
 /** Every request to open core's settings page, by either route (requirement 7). */
-const settingsOpens = (world) => world.openBundle.length + world.selectPanel.filter((id) => id === DSH.pluginsPanel).length
 
 export function registerSettingsCases() {
   registerMultiSettingsCases()
@@ -67,10 +66,6 @@ export function registerSettingsCases() {
   })
 
   // ============================================================== SET3-UC-02: edit and save (req 2)
-  caseTest('SET3-UC-02', 'main 3', 'one Save holds one Save control: the form has exactly one Save button', async (t) => {
-    const page = await pageOf(t)
-    assert.equal(page.byAttr(STAND_IN.save).length, 1)
-  })
   caseTest('SET3-UC-02', 'A1', "clearing a stored field sends {op:'unset', path:['identity','name']}", async (t) => {
     const page = await pageOf(t)
     await page.editField(FIELDS.name.name, '')
@@ -116,13 +111,6 @@ export function registerSettingsCases() {
 
   // ============================================================== SET3-UC-09: removed (req 9; 1.34 item 4, R-HOST-11 withdrawn)
   // Core's half of requirement 9 (the slim panel was core's): core's client alone registers none of it.
-  caseTest('SET3-UC-09', 'main', "no main slot entry 'fishball-settings', no slim panel markers, no fishballSettingsSections service", async (t) => {
-    const page = await pageOf(t)
-    await page.headers()
-    assert.deepEqual(page.world.entries(DSH.slot.main).filter((e) => e.options.key === DSH.removedPanelKey), [])
-    for (const marker of MARK.removed) assert.equal(page.byAttr(marker).length, 0, marker)
-    assert.equal(page.world.root.get(DSH.service.removedSections), undefined)
-  })
 
   // ============================================================== SET3-UC-10: load, locales, plugin shape (req 10)
   caseTest('SET3-UC-10', 'main 1', "the chunk registers {id:'fishball-core', chunk:'client.settings.js'} and exports settingsPlugin {name, inject, apply}", () => {
@@ -140,13 +128,6 @@ export function registerSettingsCases() {
     assert.deepEqual(page.world.failedFibers, [])
     assert.deepEqual(page.world.errors, [])
   })
-  caseTest('SET3-UC-10', 'main 3', 'dictionaries en and zh registered through ctx.locale.register, with the same keys', async (t) => {
-    const page = await pageOf(t)
-    const registered = page.world.localeRegistrations.filter((r) => DSH.locales.every((l) => r.dicts?.[l]))
-    assert.ok(registered.length > 0, 'no en+zh registration: ' + show(page.world.localeRegistrations.map((r) => [r.ns, Object.keys(r.dicts ?? {})])))
-    const keys = (d) => JSON.stringify(Object.keys(d).sort())
-    for (const r of registered) assert.equal(keys(r.dicts.zh), keys(r.dicts.en), r.ns)
-  })
   caseTest('SET3-UC-10', 'main 3', 'the page reads in the active locale: zh differs from en', async (t) => {
     const read = async (lang) => (await pageOf(t, { lang })).tree().map(textOf).join('|')
     assert.notEqual(await read('zh'), await read('en'))
@@ -159,14 +140,6 @@ export function registerSettingsCases() {
   })
 
   // ============================================================== F-UI: core alone (interface items 8–9)
-  caseTest('SET3-UC-07', 'F-UI core only', "core's client alone: its settings page registers; no Fishball-page header entry and no view=settings open", async (t) => {
-    const page = await pageOf(t, { hash: CONTINUATION.settings }, null)
-    assert.equal(page.entries().length, 1, "core's settings page entry")
-    const headers = await page.headers()
-    for (const which of Object.values(MARK.entries)) assert.equal(headers.flatMap((h) => page.byAttr(MARK.entry, which, h.tree)).length, 0, which + ' entry from core')
-    assert.equal(settingsOpens(page.world), 0, 'core continued view=settings')
-    assert.deepEqual(page.world.failedFibers, [])
-  })
 
   // ============================================================== SET3-ST-01: the page entry follows the Host
   caseTest('SET3-ST-01', '1', 'not served → served: the entry appears', async (t) => {

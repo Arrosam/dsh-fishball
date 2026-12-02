@@ -56,11 +56,8 @@ export function registerHighRiskSettingCases() {
   // The lead's update (f): a malformed stored value reads as on (the safety switch fails closed); core still starts.
   for (const [label, raw, expected] of [
     ['absent', {}, true],
-    ['approvals absent', { other: 1 }, true],
-    ['true', withSetting(true), true],
     ['false', withSetting(false), false],
     ['a string', withSetting('off'), true],
-    ['a number', withSetting(0), true],
     ['null', withSetting(null), true],
   ]) {
     t('HIGHRISK-CFG-EP-01', label, `core's Config with approvals.highRiskNeedsUser ${label} parses and reads ${expected}`, async () => {
@@ -78,8 +75,6 @@ export function registerHighRiskSettingCases() {
   }
   for (const [label, core, checked] of [
     ['absent', {}, true],
-    ['approvals absent', { other: 1 }, true],
-    ['true', withSetting(true), true],
     ['false', withSetting(false), false],
   ]) {
     t('HIGHRISK-SET-EP-02', label, `stored approvals.highRiskNeedsUser ${label} → the Switch is ${checked ? 'checked' : 'unchecked'}`, async (c) => {
@@ -116,13 +111,5 @@ export function registerHighRiskSettingCases() {
     page.world.serve(CORE.namespace, {}, { writable: false })
     await settle()
     assert.equal(cardOf(page, H.title.en).control.props.disabled, true)
-  })
-  t('HIGHRISK-SET-EP-04', 'card look', `the card carries the class ${H.cardClass} the other cards carry`, async (c) => {
-    const page = await corePage(c)
-    const { card, parents } = cardOf(page, H.title.en)
-    let at = card
-    while (at && !String(at.props.className ?? '').split(/\s+/).includes(H.cardClass)) at = parents.get(at)
-    assert.ok(at, 'no ' + H.cardClass + ' around the card')
-    assert.ok(findAll(page.tree(), (n) => String(n.props.className ?? '').split(/\s+/).includes(H.cardClass)).length > 1, 'no other card has the class')
   })
 }

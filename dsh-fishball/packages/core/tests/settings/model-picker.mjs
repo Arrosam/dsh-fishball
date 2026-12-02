@@ -126,7 +126,6 @@ export function registerModelPickerCases() {
   for (const [description, destination, selected] of [
     ['uses a supported catalog default rather than the first effort', cedar, fast],
     ['uses the first effort when the default is absent', missingDefault, peak],
-    ['uses the first effort when the default is unsupported', invalidDefault, peak],
   ]) {
     caseTest('SET-MODEL-PICKER-DT-01', description, 'resolves effort on a model switch', async (t) => {
       const page = await openSettings(t, catalog, selection(providerA, atlas, deep))

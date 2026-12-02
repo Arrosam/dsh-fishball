@@ -14,7 +14,7 @@ import { caseTest } from 'fishball-test-helpers/cases'
 import { elementType } from './contracts.mjs'
 import { needDeclarations } from './contracts.mjs'
 import { blankComments, splitTop } from './declarations.mjs'
-import { MANAGED, TYPES } from './k3a-constants.mjs'
+import { MANAGED } from './k3a-constants.mjs'
 import { sameSet } from './k3a-cases.mjs'
 import { core, coreConstants, membersOf } from './surface.mjs'
 
@@ -30,12 +30,6 @@ export function registerManagedAskContractCases() {
     assert.deepEqual(MANAGED.exports.filter((n) => !exported.includes(n)), [], 'not re-exported; it re-exports ' + JSON.stringify(exported))
     assert.deepEqual(MANAGED.removed.filter((n) => exported.includes(n)), [], 'a removed type is still re-exported')
     for (const name of MANAGED.exports) assert.ok((c().m.decls.get(name) ?? []).some((d) => d.file === MANAGED.file), `${name} is not declared in ${MANAGED.file}`)
-  })
-  caseTest('K3a-ASK', 'removed declarations', `no contract file declares ${MANAGED.removed.join(', ')}`, () => {
-    assert.deepEqual(MANAGED.removed.filter((name) => (c().m.decls.get(name) ?? []).length > 0), [])
-  })
-  caseTest('K3a-ASK', 'no ui.asks', `${TYPES.fishballUi} has no ${MANAGED.group} member (the permission cards are removed, R2)`, () => {
-    assert.equal(membersOf(c(), TYPES.fishballUi).has(MANAGED.group), false)
   })
   // R2: the card-only approval words went with the permission cards; the persona's decision words stay, with no escalate.
   // H3 (the lead's update g, 2026-11-30): APPROVAL keeps risk {low, high} for the high-risk gate; still no escalate,

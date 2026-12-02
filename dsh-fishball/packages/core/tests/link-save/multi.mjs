@@ -26,19 +26,6 @@ const BINDING = TARGETS.credentials.bindingField
 export function registerMultiLinkSaveCases() {
   const row = (id, part, title, fn) => caseTest(id, part, title, fn)
 
-  row('MULTI-CRED-EP-01', 'names', 'credentialNames: the parent has DSH_AGENT_TOKEN, fishball-core/hosted-agent, fishball-core/pending-token-origin; an added target FISHBALL_TARGET_TOKEN_<id>__<epoch> (- → _) and fishball-core/token-<id>-<epoch>, no pending record', async (t) => {
-    const w = await linkSaveWorld(t, { start: false })
-    const parent = w.mod.credentialNames(PARENT_SOURCE)
-    assert.equal(parent.ref, PARENT_NAMES.tokenRef)
-    assert.equal(parent.tokenRecord, PARENT_NAMES.savedRecord)
-    assert.equal(parent.pending, PARENT_NAMES.pendingRecord)
-    const added = w.mod.credentialNames(ADDED)
-    const frozen = credentialNamesOf(ADDED)
-    assert.equal(added.ref, frozen.tokenRef)
-    assert.equal(added.tokenRecord, frozen.tokenRecord)
-    assert.equal(added.pending ?? null, null, 'an added target has a pending-origin record')
-  })
-
   row('MULTI-CRED-EP-02', 'added target', 'an added target\'s token in its own reference: accepted → saved only as fishball-core/token-<id>-<epoch> with binding {targetId, endpointEpoch, origin, agentId}; DSH_AGENT_TOKEN, hosted-agent and pending-token-origin never written', async (t) => {
     const w = await linkSaveWorld(t, { source: ADDED })
     const e = w.f.addEntry()

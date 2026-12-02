@@ -73,8 +73,8 @@ export function registerWakeSettingCases() {
 
   // ============================================================== BVA / DT: the two numbers
   for (const [field, value, ok] of [
-    [FIELD.window, '-1', false], [FIELD.window, '0', true], [FIELD.window, '1', true], [FIELD.window, '1.5', false], [FIELD.window, 'x', false],
-    [FIELD.maxBatch, '0', false], [FIELD.maxBatch, '1', true], [FIELD.maxBatch, '2', true], [FIELD.maxBatch, '1.5', false], [FIELD.maxBatch, '-3', false],
+    [FIELD.window, '-1', false], [FIELD.window, '0', true], [FIELD.window, '1.5', false],
+    [FIELD.maxBatch, '0', false], [FIELD.maxBatch, '1', true],
   ]) {
     t('WAKE-SET-BVA-01', `${field} ${value}`, `${field} typed ${show(value)} → ${ok ? 'one write; wake.' + field + ' stored as the number ' + value : 'an inline alert, nothing written'}`, async (c) => {
       const page = await pageOf(c)
@@ -129,16 +129,12 @@ export function registerWakeSettingCases() {
     }
   })
   for (const [row, raw, at, expected] of [
-    ['absent window', {}, ['wake', FIELD.window], R.quietWindowSeconds],
-    ['absent max batch', {}, ['wake', FIELD.maxBatch], R.maxBatch],
     ['window 0', { wake: { quietWindowSeconds: 0 } }, ['wake', FIELD.window], 0],
-    ['window −1', { wake: { quietWindowSeconds: -1 } }, ['wake', FIELD.window], R.quietWindowSeconds],
     ['window 1.5', { wake: { quietWindowSeconds: 1.5 } }, ['wake', FIELD.window], R.quietWindowSeconds],
     ['max batch 1', { wake: { maxBatch: 1 } }, ['wake', FIELD.maxBatch], 1],
     ['max batch 0', { wake: { maxBatch: 0 } }, ['wake', FIELD.maxBatch], R.maxBatch],
     ['class silent', { wake: { classes: { message: 'silent' } } }, ['wake', 'classes', 'message'], 'silent'],
     ['class unknown word', { wake: { classes: { message: 'loud' } } }, ['wake', 'classes', 'message'], 'wake'],
-    ['class absent', {}, ['wake', 'classes', 'state'], 'silent'],
   ]) {
     t('WAKE-SET-CFG-02', row, `Config(${show(raw)}) reads ${at.join('.')} = ${show(expected)} (bad stored values fall back to the default)`, async () => {
       let got

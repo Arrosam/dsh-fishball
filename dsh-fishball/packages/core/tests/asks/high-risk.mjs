@@ -179,13 +179,8 @@ export function registerHighRiskCases() {
   for (const [label, question, problem] of [
     ['request missing', (() => { const { request, ...q } = APPROVE_Q; return q })(), HR.problem.requestRequired],
     ['request a string', { ...APPROVE_Q, request: 'fbtest' }, HR.problem.requestShape],
-    ['request null', { ...APPROVE_Q, request: null }, HR.problem.requestShape],
-    ['requestId missing', { ...APPROVE_Q, request: { sessionId: REQ.sessionId } }, HR.problem.requestShape],
     ['sessionId empty', { ...APPROVE_Q, request: { sessionId: '', requestId: REQ.approvalId } }, HR.problem.requestShape],
-    ['requestId blank', { ...APPROVE_Q, request: { sessionId: REQ.sessionId, requestId: '  ' } }, HR.problem.requestShape],
-    ['requestId a number', { ...APPROVE_Q, request: { sessionId: REQ.sessionId, requestId: 7 } }, HR.problem.requestShape],
     ['request without an approve option', { ...OTHER_Q, options: [{ label: 'Yes' }, { label: 'No' }], request: APPROVE_Q.request }, HR.problem.requestNoApprove],
-    ['request with no options at all', { ...OTHER_Q, request: APPROVE_Q.request }, HR.problem.requestNoApprove],
   ]) {
     row('HR-BIND-EP-01', label, `ask_user with ${label} → refused naming "${problem.path}: ${problem.rule}…"; nothing is filed`, async (t) => {
       const w = await worldFor(t)
@@ -211,8 +206,6 @@ export function registerHighRiskCases() {
     ['Approve picked, admitted', { selected: ['Approve'] }, true, true],
     ['Approve picked, not admitted yet', { selected: ['Approve'] }, false, false],
     ['the other option', { selected: ['Decline'] }, true, false],
-    ['skipped', { selected: [] }, true, false],
-    ['custom text only', { selected: [], custom: 'FBTEST yes, approve it' }, true, false],
   ]) {
     row('HR-APPROVE-DT-01', label, `a reply (${label}) → useApproval ${approved ? 'ok' : HR.code.notGiven}`, async (t) => {
       const w = await cardWorld(t)

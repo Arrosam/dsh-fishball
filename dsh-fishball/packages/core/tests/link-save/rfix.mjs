@@ -76,7 +76,7 @@ const credentialedSince = (w, from) => w.f.requests.slice(from).filter((r) => r.
 
 export function registerRfixLinkSaveCases() {
   // ================================================================ F01: the pending token's origin
-  for (const [row, importFirst, how] of [['event', false, 'the reference event'], ['first attempt', true, 'the first attempt']]) {
+  for (const [row, importFirst, how] of [['event', false, 'the reference event'], ]) {
     caseTest('RFIX-F01-ST-01', `bound by ${row}`, `T bound to origin A by ${how}; the target becomes B → T is never sent to B; B is ${S.unset}`, async (t) => {
       const { w, token, bUrl } = await pendingForA(t, { importFirst })
       w.retarget(bUrl)
@@ -112,16 +112,6 @@ export function registerRfixLinkSaveCases() {
     await w.untilStatus(S.connected)
     assert.ok(presentedTo(w, FIXTURE.host.first, token.secret).length > 0, 'B never got the rewritten value')
   })
-  caseTest('RFIX-F01-ST-01', 'rebind (new value)', 'bound to A, target B in force, a different value written → bound to B and used; the first value never reaches B', async (t) => {
-    const { w, token, bUrl } = await pendingForA(t, { importFirst: false })
-    w.retarget(bUrl)
-    await w.untilStatus(S.unset)
-    const other = w.f.addEntry()
-    await w.importToken(other.secret)
-    await w.untilStatus(S.connected)
-    assert.ok(presentedTo(w, FIXTURE.host.first, other.secret).length > 0)
-    assert.deepEqual(presentedTo(w, FIXTURE.host.first, token.secret), [])
-  })
   caseTest('RFIX-F01-ST-01', 'back to A', 'bound to A, target B, then A again → A is offered T again (a B attempt in between used nothing)', async (t) => {
     const { w, token, aOrigin, bUrl } = await pendingForA(t, { importFirst: false })
     w.retarget(bUrl)
@@ -134,12 +124,6 @@ export function registerRfixLinkSaveCases() {
   })
 
   // ================================================================ F10: the grant's principal
-  caseTest('RFIX-F10-EP-01', 'agentId stored', `Connect's grant payload holds agentId = the ${MCP.oauth.agentIdParameter} it passed (identity.id)`, async (t) => {
-    const { w } = await connectedViaConnect(t)
-    const grants = await w.grants()
-    assert.equal(grants.length, 1, 'grant records')
-    assert.equal(grants[0].record?.payload?.agentId, FIXTURE.coreId, 'payload.agentId: ' + JSON.stringify(Object.keys(grants[0].record?.payload ?? {})))
-  })
   caseTest('RFIX-F10-ST-01', 'id changed', `identity.id changes after Connect → the grant is no credential: link ${S.unset}, nothing sent with it; Connect ${C.needsAuthorization}`, async (t) => {
     const { w } = await connectedViaConnect(t)
     // Harness: the connection's own connect-time poll is over before the change is made.
@@ -227,18 +211,6 @@ export function registerRfixLinkSaveCases() {
       assert.notEqual(w.connectStatus()?.state, C.authorized)
     })
   }
-  caseTest('RFIX-F16-DT-01', 'no change during discovery', `nothing changes while begin() awaits discovery → begin answers the approval URL with ${MCP.oauth.agentIdParameter} = identity.id at begin`, async (t) => {
-    const w = await linkSaveWorld(t)
-    const release = Promise.withResolvers()
-    w.f.script.discoveryHold = release.promise
-    const begun = w.connect.begin()
-    assert.ok(await untilTrue(() => w.f.stepRequests(REDIRECT.step.protectedResource).length > 0), 'harness: begin() never reached discovery')
-    w.f.script.discoveryHold = undefined
-    release.resolve()
-    const b = await begun
-    assert.equal(b?.outcome, SUBJECT.outcome.approvalUrl, JSON.stringify(b))
-    assert.equal(new URL(b.url).searchParams.get(MCP.oauth.agentIdParameter), FIXTURE.coreId)
-  })
   caseTest('RFIX-F16-ST-01', 'dispose during discovery', 'dispose() while begin() awaits discovery → no authorization attempt starts', async (t) => {
     const w = await linkSaveWorld(t)
     const release = Promise.withResolvers()

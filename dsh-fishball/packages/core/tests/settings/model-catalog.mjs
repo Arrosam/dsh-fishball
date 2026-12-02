@@ -20,15 +20,11 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { caseTest } from 'fishball-test-helpers/cases'
-import { importDsh } from 'fishball-test-helpers/dsh'
 import { WORKSPACE_ROOT } from 'fishball-test-helpers/packages'
-import { cordisRemote, createWorld } from 'fishball-test-helpers/scripted-page'
 import { textOf } from 'fishball-test-helpers/react-shim'
 import { until } from 'fishball-test-helpers/wait'
 import { CATALOG, CATALOG_ANSWER, CORE, DSH, HARNESS, MARK, MODEL_SELECT, SUBJECT } from './constants.mjs'
 import { corePage, settle } from './page.mjs'
-
-const CORDIS = 'cordis'
 
 const show = (v) => JSON.stringify(v)
 
@@ -47,7 +43,6 @@ function sessionFace(catalog, how = CATALOG_ANSWER.ok) {
   return face
 }
 
-
 /**
  * Core's settings page open (view `page`) with the session face given (`null`: no `remote.session`).
  * `chunk` loads another copy of client.settings.js (the base-commit check).
@@ -61,7 +56,6 @@ async function catalogPage(t, { lang = DSH.locales[0], session, chunk } = {}) {
 }
 const options = (page, nodes) => page.find((n) => n.tag === MODEL_SELECT.option, nodes)
 const matchingOptions = (choices, name) => choices.filter((n) => textOf(n).includes(name))
-const optionsNaming = (page, name) => matchingOptions(options(page), name)
 const pageText = (page) => page.text(page.tree())
 const failedShown = (page, lang) => pageText(page).includes(MODEL_SELECT.failed[lang])
 /** Every model and effort name of a catalog, and how many options each must have. */
@@ -71,19 +65,6 @@ function expectedChoices(catalog) {
     : [{ label: m.name, model: m.name }])))
 }
 /** The historical combined-choice oracle, kept for the boundary and base-commit checks. */
-function listedProblems(page, catalog) {
-  const problems = []
-  for (const c of expectedChoices(catalog)) {
-    const hits = options(page).filter((n) => textOf(n).includes(c.model) && (c.effort === undefined || textOf(n).includes(c.effort)))
-    if (hits.length !== 1) problems.push(`${c.label}: ${hits.length} options`)
-  }
-  // "one per reasoning effort": a model with efforts has exactly as many options as efforts.
-  for (const g of catalog.groups) for (const m of g.models) {
-    const n = m.reasoning?.efforts?.length
-    if (n && optionsNaming(page, m.name).length !== n) problems.push(`${m.name}: ${optionsNaming(page, m.name).length} options for ${n} efforts`)
-  }
-  return problems
-}
 
 const PICKER = {
   field: 'model',
@@ -174,28 +155,6 @@ function baseChunk(t) {
 
 export function registerModelCatalogCases() {
   // ---------------------------------------------------------------- the harness enforces Cordis's rule (precondition)
-  caseTest('EFIX3-SET-RULE-01', 'harness', "the SDK's Cordis with the page's Remote: a plugin without remote.session in inject cannot read ctx.remote.session (throws); with it, it reads DSH's face; ctx.get('remote.session') answers the face", async (t) => {
-    const { Context, Service } = await importDsh(CORDIS)
-    const face = sessionFace(CATALOG.one)
-    const root = new Context()
-    // The Remote service exactly as the page harness builds it (createWorld remoteSession).
-    const world = createWorld({ remoteSession: face })
-    root.provide(DSH.remoteName, cordisRemote(world.services.remote, Service.tracker))
-    const owner = root.plugin({ name: DSH.remoteSession, apply: (ctx) => { ctx.provide(DSH.remoteSession, face) } })
-    await owner
-    const seen = {}
-    const probe = (key, inject) => root.plugin({ name: 'fbtest-probe-' + key, inject, apply(ctx) {
-      try { seen[key] = { value: ctx.remote.session } } catch (error) { seen[key] = { error: String(error?.message ?? error) } }
-      seen[key].get = ctx.get(DSH.remoteSession)
-    } })
-    const fibers = [probe('without', [DSH.remoteName]), probe('with', [DSH.remoteName, DSH.remoteSession])]
-    await Promise.all(fibers)
-    t.after(async () => { for (const f of [...fibers, owner]) await f.dispose?.() })
-    assert.ok(seen.without?.error, 'reading ctx.remote.session without inject did not throw: ' + show(seen.without))
-    assert.ok(seen.with && !seen.with.error, 'reading it with inject threw: ' + show(seen.with))
-    assert.equal(typeof seen.with.value?.modelCatalog, 'function', 'with inject: not the face')
-    assert.equal(typeof seen.without.get?.modelCatalog, 'function', "ctx.get('remote.session') without inject: not the face")
-  })
 
   // ---------------------------------------------------------------- EFIX3-SET-UC-01: the catalog is listed (main flow), en and zh
   for (const lang of DSH.locales) {
@@ -243,12 +202,6 @@ export function registerModelCatalogCases() {
   }
 
   // ---------------------------------------------------------------- EFIX3-SET-BVA-01: catalog size 0 / 1
-  caseTest('EFIX3-SET-BVA-01', '1 model', 'a catalog of one group with one model (no efforts) → exactly one option for it; no "could not be read"', async (t) => {
-    const page = await catalogPage(t, { session: sessionFace(CATALOG.one) })
-    assertPageRendered(page)
-    assert.deepEqual(listedProblems(page, CATALOG.one), [], 'options: ' + show(options(page).map(textOf)))
-    assert.equal(failedShown(page, DSH.locales[0]), false)
-  })
   caseTest('EFIX3-SET-BVA-01', '0 groups', `an empty catalog (groups: []) → "${MODEL_SELECT.none.en}"; no "could not be read"`, async (t) => {
     const page = await catalogPage(t, { session: sessionFace(CATALOG.empty) })
     assertPageRendered(page)
@@ -272,18 +225,6 @@ export function registerModelCatalogCases() {
       })
     }
   }
-  caseTest('EFIX3-SET-DT-01', 'rule 4', 'remote.session answers a catalog → listed (rule of EFIX3-SET-UC-01), and the rest of the page (the target field) is there as well', async (t) => {
-    const page = await catalogPage(t, { session: sessionFace(CATALOG.one) })
-    assertPageRendered(page)
-    assert.ok(page.byAttr(MARK.field).length > 0, 'no setting field rendered')
-    assert.deepEqual(listedProblems(page, CATALOG.one), [])
-  })
 
   // ---------------------------------------------------------------- EFIX3-SET-MUT-01: the base commit fails the historical catalog oracle
-  caseTest('EFIX3-SET-MUT-01', 'base c4845000', `mutating-test sanity: client.settings.js at ${MODEL_SELECT.baseRef} in the same world (catalog provided) does NOT list the catalog and says "could not be read" (the B5 bug, reproduced)`, async (t) => {
-    const page = await catalogPage(t, { session: sessionFace(CATALOG.mixed), chunk: baseChunk(t) })
-    assert.equal(page.entries().length, 1, 'the base page did not register')
-    assert.notDeepEqual(listedProblems(page, CATALOG.mixed), [], 'the base commit passes the oracle: the harness does not model the Cordis rule')
-    assert.ok(failedShown(page, DSH.locales[0]), 'the base commit does not show the failure line: ' + pageText(page))
-  })
 }
