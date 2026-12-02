@@ -7,7 +7,7 @@ window.__ModuleLoader__.load({
     const h = React.createElement
     const ROW = 'fishball-mail-triage'
     const SLOT = 'plugins.row.config'
-    const URL = '/api/fishball/mail-triage/settings'
+    const URL = 'api/fishball/mail-triage/settings'
     const MODE = Object.freeze({ off: 'off', shadow: 'shadow', live: 'live' })
     const POLL = Object.freeze({ min: 15, max: 600 })
     const TIME = /^(?:[01][0-9]|2[0-3]):[0-5][0-9]$/
@@ -35,7 +35,7 @@ window.__ModuleLoader__.load({
       disclose: 'Send sender, subject, excerpt and rules to {provider}, which may retain them', required: 'Required to save',
       wakeConsent: 'Allow Fishball to receive email headers', wakeCopy: 'Fishball’s model provider sees sender, subject and reason in chat history, never the body.',
       time: 'Time', zone: 'Time zone', quiet: 'Quiet hours', from: 'From', to: 'To', senders: 'Always-wake senders',
-      sender: 'Sender address', senderPlaceholder: 'name@example.com', remove: 'Remove', add: 'Add', open: 'Open review', close: 'Close review',
+      open: 'Open review', close: 'Close review',
       noBatches: 'No batches', batch: 'Batch', delivery: 'Delivery', entries: 'Entries', important: 'Important', sealed: 'Sealed', accepted: 'Accepted',
       admitted: 'Admitted', unresolved: 'Unconfirmed', dismissed: 'Dismissed', saved: 'Saved', unsaved: 'Unsaved changes',
       blocked: 'Unsaved changes · disclosure not confirmed', savedRoute: 'Saved: {route}', discard: 'Discard', save: 'Save', saving: 'Saving…',
@@ -51,8 +51,8 @@ window.__ModuleLoader__.load({
       routeUnavailable: '模型不可用', savedUnavailable: '已保存，不可用', catalogEmpty: '无模型', catalogError: '模型目录不可用',
       catalogPartial: '模型目录不完整', loading: '加载中…', disclose: '将发件人、主题、摘录及规则发送给 {provider}，对方可能保留这些信息',
       required: '确认后才能保存', wakeConsent: '允许 Fishball 接收邮件头', wakeCopy: 'Fishball 的模型提供商可以看到聊天记录中的发件人、主题及原因，但看不到正文。',
-      time: '时间', zone: '时区', quiet: '免打扰时段', from: '开始', to: '结束', senders: '始终唤醒的发件人', sender: '发件人地址',
-      senderPlaceholder: 'name@example.com', remove: '移除', add: '添加', open: '打开审阅', close: '关闭审阅', noBatches: '无批次',
+      time: '时间', zone: '时区', quiet: '免打扰时段', from: '开始', to: '结束', senders: '始终唤醒的发件人',
+      open: '打开审阅', close: '关闭审阅', noBatches: '无批次',
       batch: '批次', delivery: '投递', entries: '条目数', important: '重要邮件', sealed: '已封存', accepted: '已接受', admitted: '已接纳',
       unresolved: '未确认', dismissed: '已忽略', saved: '已保存', unsaved: '未保存的更改', blocked: '未保存的更改 · 尚未确认披露',
       savedRoute: '已保存：{route}', discard: '放弃', save: '保存', saving: '保存中…', invalid: '设置无效', conflict: '设置已更改',
@@ -156,35 +156,16 @@ window.__ModuleLoader__.load({
         { disabled, 'aria-invalid': invalid })
     }
 
-    function Advanced({ t, draft, replace, zone, busy }) {
+    function Advanced({ t, draft }) {
       const [open, setOpen] = React.useState(false)
-      const [address, setAddress] = React.useState(EMPTY)
-      const addInput = React.useRef(null)
       const id = React.useId()
       const quiet = draft.quietHours
-      const adjust = props => replace({ quietHours: { ...quiet, ...props } })
-      const list = draft.alwaysWakeSenders
-      const add = () => {
-        if (!address || !addInput.current?.reportValidity()) return
-        replace({ alwaysWakeSenders: [...new Set([...list, address])] })
-        setAddress(EMPTY)
-        addInput.current.focus()
-      }
       return part('section', 'card', part('div', 'head', h('button', { type: 'button', className: 'fold', 'aria-expanded': open,
         'aria-controls': id, onClick: () => setOpen(!open) }, h(IconChevronRightOutlineRegular, { size: 12 }), t('advanced'))),
       h('div', { className: 'advanced', id, hidden: !open },
-        part('div', 'head', part('span', 'label', t('quiet')), toggle(t('quiet'), quiet.enabled, enabled => adjust({ enabled }), busy)),
-        fields(input(t('from'), quiet.from, from => adjust({ from }), { disabled: busy, 'aria-invalid': !TIME.test(quiet.from) }),
-          input(t('to'), quiet.to, to => adjust({ to }), { disabled: busy, 'aria-invalid': !TIME.test(quiet.to) || quiet.enabled && quiet.from === quiet.to }),
-          zone),
-        part('div', 'divider'), part('div', 'field', part('span', 'label', t('senders')),
-          part('div', 'list', list.map(sender => h('div', { className: 'list-item', key: sender },
-            h('input', { className: 'control', 'aria-label': t('sender'), type: 'email', value: sender, readOnly: true }),
-            action(t('remove'), () => replace({ alwaysWakeSenders: list.filter(item => item !== sender) }), { disabled: busy, 'aria-label': t('remove') + ': ' + sender }))),
-          part('div', 'list-item', h('input', { ref: addInput, className: 'control', 'aria-label': t('sender'), type: 'email',
-            placeholder: t('senderPlaceholder'), value: address, disabled: busy, onChange: onValue(setAddress),
-            onKeyDown(event) { if (event.key === 'Enter') { event.preventDefault(); add() } } }),
-          action(t('add'), add, { disabled: busy || !address }))))))
+        part('div', 'head', part('span', 'label', t('quiet')), toggle(t('quiet'), false, undefined, true)),
+        fields(readOnly(t('from'), quiet.from), readOnly(t('to'), quiet.to), readOnly(t('zone'), fallback(draft.timeZone))),
+        part('div', 'divider'), readOnly(t('senders'), t('unavailable'))))
     }
 
     function Review({ data, t, refresh }) {
@@ -199,7 +180,7 @@ window.__ModuleLoader__.load({
     }
 
     async function exchange(options) {
-      const response = await fetch(URL, { ...REQUEST, ...options })
+      const response = await fetch(new URL(URL, document.baseURI), { ...REQUEST, ...options })
       const result = await response.json()
       if (!response.ok || !result.ok) throw new Error(ERRORS[result.code] ?? 'unavailable')
       return result
@@ -210,7 +191,6 @@ window.__ModuleLoader__.load({
       const [draft, setDraft] = React.useState(null)
       const [error, setError] = React.useState(null)
       const [busy, setBusy] = React.useState(false)
-      const [reset, setReset] = React.useState(0)
       const [reload, setReload] = React.useState(0)
       React.useEffect(() => {
         const controller = new AbortController()
@@ -225,16 +205,15 @@ window.__ModuleLoader__.load({
       const routeChanged = routeKey(draft.route) !== routeKey(data.settings.route)
       const enabling = draft.mode === MODE.live && data.settings.mode !== MODE.live
       const blocked = draft.route && (routeChanged || enabling) && !draft.excerptConsent
-      const zoneMissing = !draft.timeZone && (draft.digestEnabled || draft.quietHours.enabled || draft.mode !== MODE.off && data.status.configured)
-      const invalid = !numberValue(draft.pollIntervalSeconds) || !TIME.test(draft.digestTime) || zoneMissing ||
-        !TIME.test(draft.quietHours.from) || !TIME.test(draft.quietHours.to) || draft.quietHours.enabled && draft.quietHours.from === draft.quietHours.to
+      const zoneMissing = !draft.timeZone && (draft.digestEnabled || draft.mode !== MODE.off && data.status.configured)
+      const invalid = !numberValue(draft.pollIntervalSeconds) || !TIME.test(draft.digestTime) || zoneMissing
       const invalidLive = enabling && (!draft.wakeConsent ? 'wakeRequired' : !draft.route ? 'modelRequired' : null)
       const replace = delta => { setError(null); setDraft(current => ({ ...current, ...delta })) }
       const zone = h(ZoneField, { label: t('zone'), value: draft.timeZone, change: timeZone => replace({ timeZone }), disabled: busy, invalid: zoneMissing })
       // Refresh health without rebasing an in-progress settings transaction onto another owner's revision.
       const refresh = () => exchange().then(value => setData(current => value.settings.revision === current.settings.revision ? value : current), () => {})
       const discard = () => {
-        setDraft(formValue(data.settings)); setReset(value => value + 1)
+        setDraft(formValue(data.settings))
         if (error === 'conflict') setReload(value => value + 1)
         setError(null)
       }
@@ -266,7 +245,7 @@ window.__ModuleLoader__.load({
         card(t('digest'), fields(input(t('time'), draft.digestTime, digestTime => replace({ digestTime }),
           { inputMode: 'numeric', disabled: busy, 'aria-invalid': !TIME.test(draft.digestTime) }),
         (draft.digestEnabled || zoneMissing) ? zone : null, h('div')), toggle(t('digest'), draft.digestEnabled, digestEnabled => replace({ digestEnabled }), busy)),
-        h(Advanced, { key: reset, t, draft, replace, zone, busy }),
+        h(Advanced, { t, draft }),
         h(Review, { data, t, refresh }),
         part('div', 'actions', note(t(feedback), error || invalidLive || blocked || dirty && invalid ? 'alert' : 'status'),
           action(t('discard'), discard, { disabled: busy || !dirty }),
@@ -296,11 +275,11 @@ window.__ModuleLoader__.load({
     // Native controls and DSH tokens on the same card grid as the approved row mockup.
     const css = '.mail-triage-ui{display:grid;gap:16px;min-width:0}' +
       '.mail-triage-ui .card{display:grid;gap:12px;min-width:0;padding:14px 16px;border-radius:var(--dsw-radius-xl);background:var(--dsw-alias-settings-card-fill);box-shadow:inset 0 0 0 .5px var(--dsw-alias-settings-card-stroke)}' +
-      '.mail-triage-ui .head,.mail-triage-ui .actions,.mail-triage-ui .list-item{display:flex;align-items:center;gap:8px}' +
+      '.mail-triage-ui .head,.mail-triage-ui .actions{display:flex;align-items:center;gap:8px}' +
       '.mail-triage-ui .head{min-height:28px;justify-content:space-between}' +
       '.mail-triage-ui .title,.mail-triage-ui .label{margin:0;font:var(--dsw-font-xs-strong-13);color:var(--dsw-alias-label-primary)}' +
-      '.mail-triage-ui .field,.mail-triage-ui .fields,.mail-triage-ui .list,.mail-triage-ui .advanced:not([hidden]){display:grid;gap:12px;min-width:0}' +
-      '.mail-triage-ui .field{gap:6px}.mail-triage-ui .list{gap:8px}.mail-triage-ui .fields{grid-template-columns:repeat(auto-fit,minmax(min(100%, 160px),1fr))}' +
+      '.mail-triage-ui .field,.mail-triage-ui .fields,.mail-triage-ui .advanced:not([hidden]){display:grid;gap:12px;min-width:0}' +
+      '.mail-triage-ui .field{gap:6px}.mail-triage-ui .fields{grid-template-columns:repeat(auto-fit,minmax(min(100%, 160px),1fr))}' +
       '.mail-triage-ui .control{box-sizing:border-box;width:100%;min-width:0;height:34px;padding:0 12px;border:.5px solid var(--dsw-alias-border-l4);border-radius:var(--dsw-radius-md);background:var(--dsw-alias-bg-layer-3);font:var(--dsw-font-xs-13);color:var(--dsw-alias-label-primary)}' +
       '.mail-triage-ui .control[aria-invalid=true]{border-color:var(--dsw-alias-state-error-primary)}' +
       '.mail-triage-ui :is(.control,.fold):focus-visible{outline:var(--dsw-focus-ring-width) solid var(--dsw-focus-ring-color,var(--dsw-alias-state-business-primary));outline-offset:1px}' +

@@ -52,7 +52,7 @@ function validOwnerSettings(saved) {
       !Object.values(MODE).includes(saved.mode) || (saved.route !== null && !record(saved.route)) ||
       (saved.route === null && saved.excerptConsent)) return false
   try {
-    const config = normalizeConfig({ ...saved, mode: saved.timeZone === null && saved.mode === MODE.shadow ? MODE.off : saved.mode,
+    const config = normalizeConfig({ ...saved, mode: saved.timeZone === null && saved.mode === MODE.shadow ? undefined : saved.mode,
       timeZone: saved.timeZone ?? undefined, route: saved.route ?? undefined })
     return saved.pollIntervalSeconds === config.pollIntervalSeconds && saved.digestTime === config.digestTime &&
       (!EXTRA_FIELDS.some(key => Object.hasOwn(saved, key)) || validSettingsFields(saved))

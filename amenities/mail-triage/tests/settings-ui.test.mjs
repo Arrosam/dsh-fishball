@@ -115,12 +115,13 @@ test('unconfigured settings stay effectively Off and retain validated edits afte
 
   const edits = {
     pollIntervalSeconds: POLL.maxSeconds, digestEnabled: true, digestTime: DIGEST.updatedTime,
-    timeZone: ZONE.newYork, quietHours: QUIET,
+    timeZone: ZONE.newYork,
   }
   await ui.reject(defaults, { ...edits, pollIntervalSeconds: POLL.maxSeconds + 1 })
-  const saved = await ui.write(defaults, { ...edits, alwaysWakeSenders: [MAIL.sender, MAIL.sender] })
+  const saved = await ui.write(defaults, edits)
   assert.partialDeepStrictEqual(saved, edits)
-  assert.deepEqual(saved.alwaysWakeSenders, [MAIL.sender])
+  await ui.reject(saved, { quietHours: QUIET })
+  await ui.reject(saved, { alwaysWakeSenders: [MAIL.sender] })
   await ui.restart()
   const reopened = await ui.read()
   assert.deepEqual(reopened.settings, saved)

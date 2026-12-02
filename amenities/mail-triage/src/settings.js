@@ -7,7 +7,7 @@ import { settingsStatus } from './settings-status.js'
 export const SETTINGS_ROUTE = '/api/fishball/mail-triage/settings'
 export const RESUME_ROUTE = '/api/fishball/mail-triage/resume'
 const FETCH = Object.freeze({
-  get: 'GET', post: 'POST', body: 'streaming', maxBodyBytes: 4096,
+  get: 'GET', post: 'POST', buffered: 'buffered', streaming: 'streaming', maxBodyBytes: 4096,
   fetchSite: 'sec-fetch-site', sameOrigin: 'same-origin', direct: 'none', origin: 'origin', host: 'host',
   contentType: 'content-type', json: 'application/json',
   headers: Object.freeze({ 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' }),
@@ -89,7 +89,6 @@ async function parseSave(request, config, current) {
     normalizeConfig({ mode: timeZone === null ? MODE.off : mode, pollIntervalSeconds, digestTime, timeZone: timeZone ?? undefined })
     const result = { ...settingsFields(current, config), ...save }
     if (!validSettingsFields(result)) return
-    result.alwaysWakeSenders = [...new Set(result.alwaysWakeSenders)]
     return result
   } catch { /* Only expose an invalid-settings refusal, not submitted text or validation details. */ }
 }
@@ -226,8 +225,8 @@ export function mountSettings(ctx, { config, store, onChange, effectiveMode, res
   }
 
   const withdraw = []
-  const register = (path, methods, run) => connection.fetch.register({
-    path, methods, requestBody: FETCH.body,
+  const register = (path, methods, requestBody, run) => connection.fetch.register({
+    path, methods, requestBody,
     async fetch(request) {
       if (lifetime.signal.aborted) return refusal(FETCH.unavailable, CODE.unavailable)
       try {
@@ -239,11 +238,12 @@ export function mountSettings(ctx, { config, store, onChange, effectiveMode, res
     },
   })
   try {
-    withdraw.push(register(SETTINGS_ROUTE, [FETCH.get, FETCH.post], (request, signal) =>
+    // The rc.3 streaming bridge attaches a body even to GET; the Fetch constructor rejects that.
+    withdraw.push(register(SETTINGS_ROUTE, [FETCH.get, FETCH.post], FETCH.buffered, (request, signal) =>
       request.method === FETCH.get ? get(signal) : post(request, signal)))
   } catch { return undefined }
   if (typeof resumeWake === 'function') {
-    try { withdraw.push(register(RESUME_ROUTE, [FETCH.post], resume)) }
+    try { withdraw.push(register(RESUME_ROUTE, [FETCH.post], FETCH.streaming, resume)) }
     catch { /* A conflicting resume route leaves settings available and Stop intact. */ }
   }
   return () => {

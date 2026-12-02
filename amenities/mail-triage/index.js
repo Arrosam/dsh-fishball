@@ -32,7 +32,8 @@ export function apply(ctx, value) {
 
 // Code-only seams for isolated hosts; config cannot substitute any of these dependencies.
 export function applyWith(ctx, value, overrides) {
-  const config = normalizeConfig(value)
+  // DSH projects the Shadow default before apply; an unbound row can be staged without a timezone.
+  const config = normalizeConfig(value?.mode === MODE.shadow && (!value.user || !value.credentialRef) ? { ...value, mode: undefined } : value)
   const { host, port, user, mailbox, credentialRef, pollIntervalSeconds } = config
   const bound = Boolean(user && credentialRef)
   const identity = bound ? { host, port, user, mailbox } : 'unbound-settings'
