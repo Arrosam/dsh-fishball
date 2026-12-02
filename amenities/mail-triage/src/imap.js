@@ -1,0 +1,239 @@
+import { addAbortListener } from 'node:events'
+import { ImapFlow } from 'imapflow'
+import { MailParser } from 'mailparser'
+
+const INBOX = 'INBOX'
+const DEFAULT_HOST = 'imap.gmail.com'
+const DEFAULT_PORT = 993
+const LOOPBACK = new Set(['127.0.0.1', '::1', 'localhost'])
+const LIMITS = Object.freeze({
+  uid: 0xffffffff,
+  headerRange: 200,
+  bodyWireBytes: 64 * 1024,
+  bodyTextBytes: 4 * 1024,
+  responseBytes: 128 * 1024,
+  operationMs: 20_000,
+})
+const ERROR_MESSAGES = Object.freeze({
+  auth: 'IMAP authentication is unavailable',
+  tls: 'IMAP server certificate verification failed',
+  'rate-limited': 'IMAP server is rate limiting requests',
+  unavailable: 'IMAP read is unavailable',
+  'epoch-changed': 'Inbox UIDVALIDITY changed',
+})
+const TLS_ERRORS = /^(?:ERR_TLS_|CERT_|DEPTH_ZERO_|SELF_SIGNED_|UNABLE_TO_|INVALID_CA$|HOSTNAME_MISMATCH$)/
+const RATE_LIMIT = /(?:rate[ -]?limit|too many (?:simultaneous )?(?:connections|requests|logins)|throttl|bandwidth (?:limit|exceeded))/i
+// Reject malformed or ambiguous server-parsed addresses; the coordinator owns display placeholders.
+const ADDRESS = /^[^@\s\p{Cc}\p{Cf}]+@[^@\s\p{Cc}\p{Cf}]+$/u
+const HEADER_CONTROLS = /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]+/gu
+const MIME_OPTIONS = Object.freeze({
+  skipImageLinks: true,
+  skipTextToHtml: true,
+  maxHtmlLengthToParse: LIMITS.bodyWireBytes,
+})
+
+class ImapReadError extends Error {
+  constructor(code, retryAfterMs) {
+    super(ERROR_MESSAGES[code])
+    this.code = code
+    if (Number.isSafeInteger(retryAfterMs) && retryAfterMs > 0) this.retryAfterMs = retryAfterMs
+  }
+}
+
+function safeError(error) {
+  if (error instanceof ImapReadError) return error
+  // Never retain raw SDK errors or response lines in errors crossing this port.
+  if (TLS_ERRORS.test(error?.code ?? '')) return new ImapReadError('tls')
+  if (error?.code === 'ETHROTTLE' || error?.serverResponseCode === 'LIMIT' ||
+      [error?.responseText, error?.reason, error?.message].some(value => RATE_LIMIT.test(value ?? ''))) {
+    return new ImapReadError('rate-limited', error?.throttleReset)
+  }
+  return new ImapReadError(error?.authenticationFailed ? 'auth' : 'unavailable')
+}
+
+function isUid(value) {
+  return Number.isSafeInteger(value) && value > 0 && value <= LIMITS.uid
+}
+
+async function abortable(signal, work, onAbort) {
+  signal.throwIfAborted()
+  return new Promise((resolve, reject) => {
+    const listener = addAbortListener(signal, () => {
+      onAbort?.()
+      reject(signal.reason)
+    })
+    Promise.resolve().then(() => {
+      signal.throwIfAborted()
+      return work()
+    }).then(resolve, reject).finally(() => listener[Symbol.dispose]())
+  })
+}
+
+function textExcerpt(value) {
+  let text = ''
+  let bytes = 0
+  for (const char of value.trim()) {
+    bytes += Buffer.byteLength(char)
+    if (bytes > LIMITS.bodyTextBytes) return { text, truncated: true }
+    text += char
+  }
+  return { text, truncated: !text || text.includes('\uFFFD') }
+}
+
+async function decodeBody({ source, size }) {
+  if (!Buffer.isBuffer(source) || source.length > LIMITS.bodyWireBytes ||
+      !Number.isSafeInteger(size) || size < source.length) throw new ImapReadError('unavailable')
+  // MailParser decodes transfer encodings/charsets locally. Drain attachment streams without
+  // buffering or exposing them; input including any MIME overhead is already bounded on the wire.
+  const parsed = await new Promise((resolve, reject) => {
+    const parser = new MailParser(MIME_OPTIONS)
+    let body
+    parser.on('data', part => {
+      if (part.type === 'attachment') part.release()
+      if (part.type === 'text') body = part
+    })
+    parser.once('error', reject)
+    parser.once('end', () => resolve(body))
+    parser.end(source)
+  }).catch(() => null)
+  const excerpt = textExcerpt(parsed?.text ?? '')
+  return { text: excerpt.text, truncated: excerpt.truncated || source.length !== size || !!parsed?.textConversionError }
+}
+
+function header(row) {
+  const receivedAt = row.internalDate instanceof Date ? row.internalDate.getTime() : NaN
+  if (!Number.isFinite(receivedAt)) throw new ImapReadError('unavailable')
+  const from = row.envelope.from?.[0]?.address ?? ''
+  const subject = (row.envelope.subject ?? '').replace(HEADER_CONTROLS, ' ').trim()
+  return { uid: row.uid, sender: ADDRESS.test(from) ? from : '', subject, receivedAt }
+}
+
+/** Read-only Inbox transport. The optional fixture CA is only accepted for a loopback server. */
+export function createImap({ config, resolvePassword, fixture }) {
+  const { host = DEFAULT_HOST, port = DEFAULT_PORT, user, mailbox = INBOX, credentialRef } = config
+  if (mailbox !== INBOX || (fixture && !LOOPBACK.has(host))) throw new ImapReadError('unavailable')
+  const disposal = new AbortController()
+  let current
+  let pending = Promise.resolve()
+
+  function disconnect() {
+    const session = current
+    current = undefined
+    // Do not use IMAP CLOSE (which can expunge); destroy the connection instead.
+    session?.client.close()
+  }
+
+  async function connect(signal) {
+    if (current?.client.usable) return current
+    disconnect()
+    let password
+    try {
+      password = await resolvePassword(credentialRef)
+    } catch {
+      throw new ImapReadError('auth')
+    }
+    signal.throwIfAborted()
+    if (typeof password !== 'string' || !password) throw new ImapReadError('auth')
+    const client = new ImapFlow({
+      host, port, secure: true, auth: { user, pass: password },
+      tls: { rejectUnauthorized: true, ...(fixture?.ca ? { ca: fixture.ca } : {}) },
+      logger: false, disableAutoIdle: true, disableAutoEnable: true, disableCompression: true,
+      maxLiteralSize: LIMITS.bodyWireBytes, maxLineSize: LIMITS.responseBytes, maxResponseSize: LIMITS.responseBytes,
+    })
+    const session = { client }
+    current = session
+    client.on('error', error => { session.error = error })
+    // ImapFlow 2.9.1 only updates mailbox.uidValidity from EXAMINE. Its response-code
+    // dispatcher lets us also catch unsolicited UIDVALIDITY during a read, before any data escapes.
+    client.sectionHandlers.UIDVALIDITY = fields => {
+      const value = Number(fields[0]?.value)
+      if (session.expectedEpoch !== undefined && value !== session.expectedEpoch) session.epochChanged = true
+    }
+    await client.connect()
+    return session
+  }
+
+  function run(signal, task) {
+    const callerSignal = AbortSignal.any(signal ? [disposal.signal, signal] : [disposal.signal])
+    const operation = pending.then(async () => {
+      callerSignal.throwIfAborted()
+      const deadline = AbortSignal.timeout(LIMITS.operationMs)
+      const active = AbortSignal.any([callerSignal, deadline])
+      try {
+        return await abortable(active, () => task(active), disconnect)
+      } catch (error) {
+        const socketError = current?.error
+        disconnect()
+        callerSignal.throwIfAborted()
+        throw safeError(socketError ?? error)
+      }
+    })
+    pending = operation.catch(() => {})
+    // Cancellation of a queued request must not close the connection of the current read.
+    return abortable(callerSignal, () => operation)
+  }
+
+  async function examine(signal, expectedEpoch) {
+    const session = await connect(signal)
+    // Re-EXAMINE even on a reused connection. A previous selection or reconnect never proves
+    // that the UID supplied by the caller still belongs to this Inbox epoch.
+    session.expectedEpoch = undefined
+    session.epochChanged = false
+    const selected = await session.client.mailboxOpen(INBOX, { readOnly: true })
+    const uidValidity = Number(selected?.uidValidity)
+    const uidNext = selected?.uidNext
+    if (selected?.readOnly !== true || selected.path !== INBOX || !isUid(uidValidity) || !isUid(uidNext)) {
+      throw new ImapReadError('unavailable')
+    }
+    if (expectedEpoch !== undefined && uidValidity !== expectedEpoch) throw new ImapReadError('epoch-changed')
+    session.expectedEpoch = uidValidity
+    return { session, uidValidity, uidNext }
+  }
+
+  async function* fetchRows(session, range, query) {
+    for await (const row of session.client.fetch(range, query, { uid: true })) yield row
+    if (session.epochChanged) throw new ImapReadError('epoch-changed')
+  }
+
+  return {
+    snapshot(signal) {
+      return run(signal, async active => {
+        const { uidValidity, uidNext } = await examine(active)
+        return { uidValidity, uidNext }
+      })
+    },
+    headers({ from, to, uidValidity, signal }) {
+      return run(signal, async active => {
+        if (!isUid(from) || !isUid(to) || to < from || to - from >= LIMITS.headerRange || !isUid(uidValidity)) {
+          throw new ImapReadError('unavailable')
+        }
+        const { session, uidNext } = await examine(active, uidValidity)
+        if (to >= uidNext) throw new ImapReadError('unavailable')
+        const rows = new Map()
+        for await (const row of fetchRows(session, from + ':' + to, { uid: true, envelope: true, internalDate: true })) {
+          // An unsolicited flag update may also have a UID. Never treat it as a header row.
+          if (isUid(row.uid) && row.uid >= from && row.uid <= to && row.envelope) rows.set(row.uid, header(row))
+        }
+        return [...rows.values()].sort((a, b) => a.uid - b.uid)
+      })
+    },
+    body({ uid, uidValidity, signal }) {
+      return run(signal, async active => {
+        if (!isUid(uid) || !isUid(uidValidity)) throw new ImapReadError('unavailable')
+        const { session, uidNext } = await examine(active, uidValidity)
+        if (uid >= uidNext) return null
+        let match
+        for await (const row of fetchRows(session, uid, {
+          uid: true, size: true, source: { start: 0, maxLength: LIMITS.bodyWireBytes },
+        })) {
+          if (row.uid === uid && Buffer.isBuffer(row.source)) match = row
+        }
+        return match ? decodeBody(match) : null
+      })
+    },
+    close() {
+      disposal.abort(new ImapReadError('unavailable'))
+      disconnect()
+    },
+  }
+}
