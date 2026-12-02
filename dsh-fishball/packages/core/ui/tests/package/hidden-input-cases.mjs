@@ -66,26 +66,17 @@ const CLAIMED = Object.freeze([
 ])
 
 export function registerHiddenInputCases() {
-  for (const [label, source] of CLAIMED) {
-    caseTest('HIDE-EP-01', label, `a user/message with source ${show(source)} is claimed exclusively by exactly one chat Definition: {id: data.id, role: start, exclusive: true}`, async (t) => {
-      const page = await navPage(t)
-      const { claim } = exclusiveClaim(page, eventOf(source))
-      // The page runs in its own realm: compare plain copies.
-      assert.deepEqual(JSON.parse(show(claim.result)), { id: H.messageId, role: 'start', exclusive: true })
-    })
-  }
-  for (const [label, source] of CLAIMED) {
-    caseTest('HIDE-EP-04', label, `the claiming Definition builds no view node for ${label}: buildViewNode is always null`, async (t) => {
-      const page = await navPage(t)
-      const { entry } = exclusiveClaim(page, eventOf(source))
+  caseTest('HIDE-EP-01', 'sole claim and no rendered row', 'only one chat Definition claims each internal event or reminder and none of those messages yields a visible row', async (t) => {
+    const page = await navPage(t)
+    for (const [label, source] of CLAIMED) {
+      const event = eventOf(source)
+      const { claim, entry } = exclusiveClaim(page, event)
+      assert.deepEqual(JSON.parse(show(claim.result)), { id: H.messageId, role: 'start', exclusive: true }, label)
       const def = entry.definition
-      assert.equal(typeof def.buildViewNode, 'function')
-      const state = typeof def.start === 'function' ? def.start(eventOf(source)) : undefined
-      assert.equal(def.buildViewNode(state), null)
-      assert.equal(def.buildViewNode(undefined), null)
-      assert.equal(def.buildViewNode({}), null)
-    })
-  }
+      const state = def.start?.(event)
+      assert.equal(def.buildViewNode(state), null, label)
+    }
+  })
 
   // HIDE-EP-02 / HIDE-DT-01: what is never claimed (source kind × pluginId).
   const NOT_CLAIMED = Object.freeze([
@@ -96,13 +87,12 @@ export function registerHiddenInputCases() {
     ['no source', undefined],
     ['a null source', null],
   ])
-  for (const [label, source] of NOT_CLAIMED) {
-    caseTest('HIDE-DT-01', label, `a user/message with ${label} is not claimed exclusively by any chat Definition of the page`, async (t) => {
-      const page = await navPage(t)
-      const claims = claimsOf(page, eventOf(source))
-      assert.deepEqual(claims.filter((c) => c.result.exclusive === true), [], show(claims))
-    })
-  }
+  caseTest('HIDE-DT-01', 'other sources', 'normal sources and notices missing either the required kind or plugin ID are not hidden', async (t) => {
+    const page = await navPage(t)
+    for (const [label, source] of NOT_CLAIMED) {
+      assert.deepEqual(claimsOf(page, eventOf(source)), [], label)
+    }
+  })
   caseTest('HIDE-EP-02', 'question-card answer', 'the user\'s question-card answer (source user, text ending in the envelope) is not claimed', async (t) => {
     const page = await navPage(t)
     const claims = claimsOf(page, eventOf({ kind: 'user' }, { text: H.answerText }))

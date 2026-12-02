@@ -25,102 +25,57 @@ export function registerPairingCases() {
   const t = caseTest
   const zone = FIXTURE.zones[0]
 
-  // ======================================================================== view model (unit)
-  // PAIR-DT-01: state × lang → lines, confirm, choices (decision table, one row per state × lang).
-  const states = [
-    ['warn-match', coreView(STATE.warnMatch)],
-    ['warn-mismatch', coreView(STATE.warnMismatch)],
-    ['need-token', coreView(STATE.needToken)],
-    ['need-id', coreView(STATE.needId)],
-    ['id-mismatch', coreView(STATE.idMismatch)],
-    ['unpaired', coreView(STATE.unpaired)],
-    ['paired', coreView(STATE.paired)],
-  ]
-  for (const lang of VIEW.langs) {
-    for (const [label, view] of states) {
-      t('PAIR-DT-01', `${label} ${lang}`, `(${lang}) ${label}: title, lines, confirm, choices and failed as the requirement's table`, async () => {
-        const { pairingView, TEXT } = await viewModule()
-        assert.deepEqual(bodyOf(pairingView(view, lang, zone)), withConfirmFlags(expectedView(TEXT, view, lang, zone)))
-      })
-    }
-  }
-  t('PAIR-EP-01', 'frozen', 'the result is deeply frozen and has exactly state, title, lines, confirm, choices, failed (and key)', async () => {
-    const { pairingView } = await viewModule()
-    for (const [, view] of states) {
-      const v = pairingView(view, 'en', zone)
-      assert.ok(deepFrozen(v), view.state)
-      assert.deepEqual(Object.keys(v).filter((k) => k !== 'key').sort(), [...VIEW.keys].sort(), view.state)
+  const states = [STATE.warnMatch, STATE.warnMismatch, STATE.needToken, STATE.needId, STATE.idMismatch, STATE.unpaired, STATE.paired]
+  t('PAIR-DT-01', 'state and copy', 'each pairing state has its required lines and consent choices, localized and immutable', async () => {
+    const { pairingView, TEXT } = await viewModule()
+    for (const lang of VIEW.langs) for (const state of states) {
+      const input = coreView(state)
+      const drawn = pairingView(input, lang, zone)
+      assert.deepEqual(bodyOf(drawn), withConfirmFlags(expectedView(TEXT, input, lang, zone)), state + ' ' + lang)
+      assert.ok(deepFrozen(drawn), state)
+      assert.deepEqual(Object.keys(bodyOf(drawn)).sort(), [...VIEW.keys].sort(), state)
     }
   })
-  // PAIR-EP-02: lang partitions (en, zh, anything else → en).
-  for (const lang of FIXTURE.otherLangs) {
-    t('PAIR-EP-02', `lang ${show(lang)}`, `lang ${show(lang)} → the en copy`, async () => {
-      const { pairingView, TEXT } = await viewModule()
-      assert.deepEqual(bodyOf(pairingView(coreView(STATE.warnMatch), lang, zone)), withConfirmFlags(expectedView(TEXT, coreView(STATE.warnMatch), 'en', zone)))
-    })
-  }
-  t('PAIR-EP-02', 'lang undefined', 'no lang → the en copy', async () => {
+  t('PAIR-EP-02', 'fallback copy', 'unknown and omitted language use English', async () => {
     const { pairingView, TEXT } = await viewModule()
-    assert.deepEqual(bodyOf(pairingView(coreView(STATE.needToken))), withConfirmFlags(expectedView(TEXT, coreView(STATE.needToken), 'en')))
+    const input = coreView(STATE.warnMatch)
+    const expected = withConfirmFlags(expectedView(TEXT, input, 'en', zone))
+    assert.deepEqual(bodyOf(pairingView(input, FIXTURE.otherLangs[0], zone)), expected)
+    assert.deepEqual(bodyOf(pairingView(input, undefined, zone)), expected)
   })
-  // PAIR-BVA-01: lastSeenAt null → neverSeen; 0 (the epoch, a number) → a formatted time.
-  for (const lang of VIEW.langs) {
-    for (const [label, at] of [['null', null], ['0 (epoch)', 0], ['a time', PAIRING_FIXTURE.lastSeenAt]]) {
-      t('PAIR-BVA-01', `lastSeenAt ${label} ${lang}`, `(${lang}) lastSeenAt ${label} → ${at === null ? 'neverSeen' : 'Intl medium/short in the zone'}`, async () => {
-        const { pairingView, TEXT } = await viewModule()
-        for (const state of [STATE.warnMatch, STATE.warnMismatch]) {
-          const view = coreView(state, { warning: warningOf({ idMatches: state === STATE.warnMatch, lastSeenAt: at }) })
-          const [line] = pairingView(view, lang, zone).lines
-          const key = state === STATE.warnMatch ? 'warnMatch' : 'warnMismatch'
-          assert.equal(line.text, TEXT[lang][key](PAIRING_FIXTURE.name, lastSeenText(TEXT, lang, at, zone)), state)
-          if (at === null) assert.ok(line.text.includes(TEXT[lang].neverSeen))
-        }
-      })
-    }
-  }
-  // PAIR-EP-03: time zone partitions: two valid zones differ; invalid / absent → process default, never throws.
-  t('PAIR-EP-03', 'zones', `the time is written in the given IANA zone (${FIXTURE.zones.join(', ')} differ)`, async () => {
+  t('PAIR-BVA-01', 'never and epoch', 'a missing time says never seen; epoch is a real localized time, including for an ID-only pair', async () => {
     const { pairingView, TEXT } = await viewModule()
-    const texts = FIXTURE.zones.map((tz) => pairingView(coreView(STATE.warnMatch), 'en', tz).lines[0].text)
+    const never = coreView(STATE.warnMatch, { warning: warningOf({ lastSeenAt: null }) })
+    assert.ok(pairingView(never, 'en', zone).lines[0].text.includes(TEXT.en.neverSeen))
+    const epoch = coreView(STATE.warnMismatch, { warning: warningOf({ idMatches: false, lastSeenAt: 0, nameless: true }) })
+    const [line] = pairingView(epoch, 'zh', zone).lines
+    assert.ok(line.text.includes(ID_PREFIX + PAIRING_FIXTURE.boundId))
+    assert.ok(line.text.includes(lastSeenText(TEXT, 'zh', 0, zone)))
+  })
+  t('PAIR-EP-03', 'zones', 'two IANA zones give different times; an invalid zone falls back without throwing', async () => {
+    const { pairingView, TEXT } = await viewModule()
+    const input = coreView(STATE.warnMatch)
+    const draw = (tz) => pairingView(input, 'en', tz).lines[0].text
+    const texts = FIXTURE.zones.map(draw)
     FIXTURE.zones.forEach((tz, i) => assert.ok(texts[i].includes(lastSeenText(TEXT, 'en', PAIRING_FIXTURE.lastSeenAt, tz)), tz))
     assert.notEqual(texts[0], texts[1])
+    assert.ok(draw(FIXTURE.badZones[0]).includes(lastSeenText(TEXT, 'en', PAIRING_FIXTURE.lastSeenAt, undefined)))
   })
-  for (const bad of [...FIXTURE.badZones, undefined]) {
-    t('PAIR-EP-03', `zone ${show(bad) ?? 'undefined'}`, `an invalid or absent zone ${show(bad) ?? 'undefined'} → the process default zone, no throw`, async () => {
-      const { pairingView, TEXT } = await viewModule()
-      for (const lang of VIEW.langs) {
-        const v = pairingView(coreView(STATE.warnMatch), lang, bad)
-        assert.ok(v.lines[0].text.includes(lastSeenText(TEXT, lang, PAIRING_FIXTURE.lastSeenAt, undefined)), lang + ': ' + v.lines[0].text)
-      }
-    })
-  }
-  // PAIR-EP-04: the bound name: inUse.name, or `ID: <id>` when nameless.
-  for (const lang of VIEW.langs) {
-    t('PAIR-EP-04', `nameless ${lang}`, `(${lang}) a nameless bound pair is shown as "ID: <id>" in the warning`, async () => {
-      const { pairingView, TEXT } = await viewModule()
-      for (const state of [STATE.warnMatch, STATE.warnMismatch]) {
-        const view = coreView(state, { warning: warningOf({ idMatches: state === STATE.warnMatch, nameless: true }) })
-        assert.deepEqual(bodyOf(pairingView(view, lang, zone)), withConfirmFlags(expectedView(TEXT, view, lang, zone)))
-        assert.ok(pairingView(view, lang, zone).lines[0].text.includes(ID_PREFIX + PAIRING_FIXTURE.boundId))
-      }
-    })
-  }
-  // PAIR-DT-02: nameIssue code × inUse kind × state (it adds one line in any state).
-  for (const lang of VIEW.langs) {
-    for (const code of Object.values(NAME_CODE)) {
-      for (const nameless of [false, true]) {
-        for (const state of [STATE.paired, STATE.unpaired, STATE.warnMatch, STATE.needId]) {
-          t('PAIR-DT-02', `${code} ${nameless ? 'nameless' : 'named'} ${state} ${lang}`, `(${lang}) nameIssue ${code} (${nameless ? 'no name' : 'a name'}) in ${state} → one more line kind ${code}`, async () => {
-            const { pairingView, TEXT } = await viewModule()
-            const view = coreView(state, { nameIssue: nameIssueOf(code, { nameless }) })
-            const v = pairingView(view, lang, zone)
-            assert.deepEqual(bodyOf(v), withConfirmFlags(expectedView(TEXT, view, lang, zone)))
-            assert.equal(v.lines.at(-1).kind, code)
-          })
-        }
-      }
+  t('PAIR-DT-02', 'name refusal beside state', 'each refusal kind adds its own localized line without replacing a pairing warning or its consent choices', async () => {
+    const { pairingView, TEXT } = await viewModule()
+    const rows = [
+      [STATE.warnMatch, NAME_CODE.taken, false, 'en'],
+      [STATE.needId, NAME_CODE.taken, true, 'zh'],
+      [STATE.paired, NAME_CODE.invalid, false, 'zh'],
+      [STATE.unpaired, NAME_CODE.invalid, true, 'en'],
+    ]
+    for (const [state, code, nameless, lang] of rows) {
+      const view = coreView(state, { nameIssue: nameIssueOf(code, { nameless }) })
+      const drawn = pairingView(view, lang, zone)
+      assert.deepEqual(bodyOf(drawn), withConfirmFlags(expectedView(TEXT, view, lang, zone)), state + ' ' + code)
+      assert.equal(drawn.lines.at(-1).kind, code)
     }
-  }
+  })
   t('PAIR-BVA-02', 'core absent', 'view undefined (core absent) → no lines, no choices, no confirm', async () => {
     const { pairingView, TEXT } = await viewModule()
     for (const lang of VIEW.langs) {

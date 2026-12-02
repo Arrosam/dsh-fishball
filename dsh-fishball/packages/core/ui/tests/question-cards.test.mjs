@@ -495,29 +495,23 @@ const NOT_QUESTIONS = Object.freeze([
   ['a card of another kind', () => ({ ...askCard({ sessionId: FORM.sessionId }), kind: 'permission' })],
   ['a card with no kind', () => { const { kind, ...rest } = askCard({ sessionId: FORM.sessionId }); return rest }],
 ])
-for (const [label, make] of NOT_QUESTIONS) {
-  caseTest('ASK-PILE-EP-02', label, 'an open ' + label + ' beside an own question card: only the question row is drawn and counted; no Allow once, Reject, Permission word, reason box or DSH source line', async (t) => {
-    const page = await openPage(t)
-    const other = make()
-    await page.show([other, free])
-    expectPile(page, 1)
-    assert.equal(page.rows().filter((row) => String(row.props[ASK.card]) === String(other.handle)).length, 0, 'the non-question card has a row')
-    const tree = page.dock()
-    for (const word of [ASK.removed.allowOnce, ASK.removed.reject]) assert.equal(visibleButton(tree, word), undefined, 'a ' + word + ' button')
-    assert.deepEqual(byAttr(tree, ASK.choice), [], 'a permission choice hook')
-    assert.deepEqual(byAttr(tree, ASK.source), [], 'a DSH source line')
-    assert.equal(tree.map(readableText).join('').includes(ASK.removed.permission), false, 'the Permission kind word')
-    await opened(page, FORM.free)
-    assert.equal(findAll(rowFor(page, FORM.free).children, (node) => node.tag === 'textarea').length, 1, 'only the question row\'s own answer box')
-  })
-  caseTest('ASK-PILE-EP-02', label + ' alone', 'a frame with only an open ' + label + ': no pile at all and nothing to answer', async (t) => {
-    const page = await openPage(t)
-    await page.show([make()])
-    assert.deepEqual(pileHeading(page.dock()), [], 'a pile for a non-question card')
-    assert.deepEqual(page.rows(), [])
-    assert.deepEqual(page.answers(), [])
-  })
-}
+caseTest('ASK-PILE-EP-02', 'only own questions are actionable', 'foreign and untyped cards never make an actionable dock; an own card still works beside them', async (t) => {
+  const page = await openPage(t)
+  const ignored = NOT_QUESTIONS.map(([, make]) => make())
+  await page.show(ignored)
+  assert.deepEqual(pileHeading(page.dock()), [], 'no heading for foreign cards')
+  assert.deepEqual(page.rows(), [])
+  await page.show([...ignored, free])
+  const pile = expectPile(page, 1)
+  assert.equal(byAttr([pile], ASK.card)[0].props[ASK.card], free.handle)
+  const tree = page.dock()
+  for (const word of [ASK.removed.allowOnce, ASK.removed.reject]) assert.equal(visibleButton(tree, word), undefined, word)
+  assert.deepEqual(byAttr(tree, ASK.choice), [])
+  assert.deepEqual(byAttr(tree, ASK.source), [])
+  await opened(page, FORM.free)
+  assert.equal(findAll(rowFor(page, FORM.free).children, (node) => node.tag === 'textarea').length, 1)
+  assert.deepEqual(page.answers(), [])
+})
 
 // ===================================================== one-line rows (the user, 2026-11-28)
 const ROWS = Object.freeze({
@@ -615,14 +609,9 @@ caseTest('ASK-PILE-ST-02', 'fold and unfold', 'a fresh page shows the pile folde
   expectFolded(page, batch.length + 1)
   await press(page.pile().toggle)
   toggleOf(page, FORM.second, true)
-})
-
-caseTest('ASK-PILE-BVA-02', '1, 3 and 100 folded', 'the folded heading carries the total row count, capped 99+', async (t) => {
-  const page = await openPage(t, { open: false })
-  for (const count of [1, 3, UI.countLimit + 1]) {
-    await page.show(askCards(count, { sessionId: FORM.sessionId }))
-    expectFolded(page, count)
-  }
+  await press(page.pile().toggle)
+  await page.show(askCards(UI.countLimit + 1, { sessionId: FORM.sessionId }), { unfold: false })
+  expectFolded(page, UI.countLimit + 1)
 })
 
 caseTest('ASK-PILE-ST-03', 'remembered in the page', 'the fold state survives a remount of the dock in the same page session, open and folded', async (t) => {

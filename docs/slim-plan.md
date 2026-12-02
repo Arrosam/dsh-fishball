@@ -1458,3 +1458,385 @@ Unchanged contracts: bundle hint and client registration, both summaries, both b
 - PG-UC-02 dsh-connector-watchdog [SDK 0.2.2-rc.3] dsh-connector-watchdog: discard restores the value; Save batches numeric min/max at the read revision; reset unsets
 - PG-LS-UC-02 servers [SDK 0.2.2-rc.3] editing a remaining server and removing one writes the surviving item; removing the last writes []
 - PG-MD-UC-01 select switch clear [SDK 0.2.2-rc.3] selecting a plain model, switching to an effort model and disabling each write immediately
+
+### fishball-ui
+
+Scope: only 13 test/support files in fishball-ui/tests. No production or nested workspace changes, no commit. Historical inventory docs not changed per scope. All question-card undo, retries, re-adoption, answer body and focus trajectories, Recommended cases and native-browser cases remain registered.
+
+Node 24.22.2; baseline measured on chore/slim before edits; matching runner and normal concurrency for three runs on each side. Only fishball-ui; npm/DSH homes and logs under this unique directory; versions/0.2.2-rc.3 symlink uses /Volumes/SSD1/DSH-TestLab/shared/sdk; browser overrides point to nonexistent no-browser; no release integrations. Command: node scripts/test.mjs fishball-ui -- --test-reporter=tap.
+
+| Metric | Before | After |
+|---|---:|---:|
+| Test entry files | 10 | 10 |
+| Executable/pass | 741 | 431 (−310; −41.8%; 58.2% retained) |
+| Skipped | 129 | 129 |
+| TAP total | 870 | 560 |
+| Fail / cancelled / TODO | 0 / 0 / 0 | 0 / 0 / 0 |
+| Test/support physical LOC | 13,067 | 12,786 (−281) |
+| Wall seconds (3 runs) | 4.43 / 5.03 / 4.50 | 3.68 / 3.66 / 3.77 |
+| Median wall | 4.50 s | 3.68 s (single-host observation, −18.2%) |
+
+Exact TAP multiset diff: 360 superseded executable labels (includes renamed cases), 50 added/renamed, no skipped label removed. TAP retains nested rows unchanged. Each old label below links to the surviving contract; sampling notes explicitly mark where vacated combinations are not re-executed. Existing paired browser-only/layout and release checks were not run.
+
+#### Exact old executable label → replacement
+
+- AVATAR-EP-01 absent stored brandStyle absent -> <html data-fishball-page-brand="fishball"> while the page is mounted → AVATAR-EP-01 absent / deepseek / other case + no value yet (mount defaults sampled; redundant invalid variants not repeated)
+- AVATAR-EP-01 fishball stored brandStyle fishball -> <html data-fishball-page-brand="fishball"> while the page is mounted → AVATAR-ST-01 live round trip (explicit Fishball)
+- AVATAR-EP-01 deepseek stored brandStyle deepseek -> <html data-fishball-page-brand="deepseek"> while the page is mounted → AVATAR-EP-01 absent / deepseek / other case + no value yet (mount defaults sampled; redundant invalid variants not repeated)
+- AVATAR-EP-01 DeepSeek (other case) stored brandStyle DeepSeek (other case) -> <html data-fishball-page-brand="fishball"> while the page is mounted → AVATAR-EP-01 absent / deepseek / other case + no value yet (mount defaults sampled; redundant invalid variants not repeated)
+- AVATAR-EP-01 unknown stored brandStyle unknown -> <html data-fishball-page-brand="fishball"> while the page is mounted → AVATAR-EP-01 absent / deepseek / other case + no value yet (mount defaults sampled; redundant invalid variants not repeated)
+- AVATAR-EP-01 empty stored brandStyle empty -> <html data-fishball-page-brand="fishball"> while the page is mounted → AVATAR-EP-01 absent / deepseek / other case + no value yet (mount defaults sampled; redundant invalid variants not repeated)
+- AVATAR-EP-01 null stored brandStyle null -> <html data-fishball-page-brand="fishball"> while the page is mounted → AVATAR-EP-01 absent / deepseek / other case + no value yet (mount defaults sampled; redundant invalid variants not repeated)
+- AVATAR-EP-01 number stored brandStyle number -> <html data-fishball-page-brand="fishball"> while the page is mounted → AVATAR-EP-01 absent / deepseek / other case + no value yet (mount defaults sampled; redundant invalid variants not repeated)
+- AVATAR-EP-01 boolean stored brandStyle boolean -> <html data-fishball-page-brand="fishball"> while the page is mounted → AVATAR-EP-01 absent / deepseek / other case + no value yet (mount defaults sampled; redundant invalid variants not repeated)
+- AVATAR-EP-01 object stored brandStyle object -> <html data-fishball-page-brand="fishball"> while the page is mounted → AVATAR-EP-01 absent / deepseek / other case + no value yet (mount defaults sampled; redundant invalid variants not repeated)
+- AVATAR-ST-01 fishball -> deepseek a form notification fishball -> deepseek -> fishball flips <html data-fishball-page-brand> live, without reinstalling the page → AVATAR-ST-01 live round trip
+- AVATAR-ST-01 deepseek -> fishball a form notification deepseek -> fishball -> deepseek flips <html data-fishball-page-brand> live, without reinstalling the page → AVATAR-ST-01 live round trip
+- BRAND-EP-03 two drawings the two themes draw different art (Fishball's fish vs DSH's FishLogo, not one reused drawing) → BRAND-EP-02 both art rows + BRAND-ST-07 live theme
+- BRAND-DT-01 idle fishball idle (fishball): state idle, text "Connected", light done, theme fishball, description = the status text, name stays "Fishball" → BRAND-DT-01 status and description (one trajectory; theme not crossed with every state)
+- BRAND-DT-01 working fishball working (fishball): state working, text "Working", light ongoing, theme fishball, description = the status text, name stays "Fishball" → BRAND-DT-01 status and description (one trajectory; theme not crossed with every state)
+- BRAND-DT-01 attention fishball attention (fishball): state attention, text "Waiting for you (2)", light warning, theme fishball, description = the status text, name stays "Fishball" → BRAND-DT-01 status and description (one trajectory; theme not crossed with every state)
+- BRAND-DT-01 offline fishball offline (fishball): state offline, text "Offline", light error, theme fishball, description = the status text, name stays "Fishball" → BRAND-DT-01 status and description (one trajectory; theme not crossed with every state)
+- BRAND-DT-01 idle deepseek idle (deepseek): state idle, text "Connected", light done, theme deepseek, description = the status text, name stays "Fishball" → BRAND-DT-01 status and description (one trajectory; theme not crossed with every state)
+- BRAND-DT-01 working deepseek working (deepseek): state working, text "Working", light ongoing, theme deepseek, description = the status text, name stays "Fishball" → BRAND-DT-01 status and description (one trajectory; theme not crossed with every state)
+- BRAND-DT-01 attention deepseek attention (deepseek): state attention, text "Waiting for you (2)", light warning, theme deepseek, description = the status text, name stays "Fishball" → BRAND-DT-01 status and description (one trajectory; theme not crossed with every state)
+- BRAND-DT-01 offline deepseek offline (deepseek): state offline, text "Offline", light error, theme deepseek, description = the status text, name stays "Fishball" → BRAND-DT-01 status and description (one trajectory; theme not crossed with every state)
+- BRAND-EP-07 open one open card → needs attention with badge 1 → BRAND-BVA-01 row 1
+- BRAND-EP-07 answered one answered card → connected, no badge → BRAND-EP-07 only open requests count
+- BRAND-EP-07 closed one closed card → connected, no badge → BRAND-EP-07 only open requests count
+- BRAND-EP-07 voided one voided card → connected, no badge → BRAND-EP-07 only open requests count
+- BRAND-ST-02 asks closed connected → asks error with CLOSED → offline (the status light turns error-like); a frame reconnects it → BRAND-ST-10 connection closed (same carrier)
+- BRAND-DT-02 unknown while deepseek, a strip frame with brandStyle unknown reads fishball (the default) and draws the fish again → BRAND-DT-02 theme fallbacks (unknown and absent sampled)
+- BRAND-DT-02 empty while deepseek, a strip frame with brandStyle empty reads fishball (the default) and draws the fish again → BRAND-DT-02 theme fallbacks (unknown and absent sampled)
+- BRAND-DT-02 null while deepseek, a strip frame with brandStyle null reads fishball (the default) and draws the fish again → BRAND-DT-02 theme fallbacks (unknown and absent sampled)
+- BRAND-DT-02 number while deepseek, a strip frame with brandStyle number reads fishball (the default) and draws the fish again → BRAND-DT-02 theme fallbacks (unknown and absent sampled)
+- BRAND-DT-02 absent while deepseek, a strip frame with brandStyle absent reads fishball (the default) and draws the fish again → BRAND-DT-02 theme fallbacks (unknown and absent sampled)
+- CONN-DT-01 none no reader mounted (the brand shell unmounted, nothing else) → no carrier, no EventSource at all → CONN-ST-01 mount one by one, unmount one by one + CONN-BVA-01 topics join and leave (first reader, all, and teardown; isolated non-first readers not booted separately)
+- CONN-DT-01 brand alone only the brand mounted → exactly one EventSource, the carrier /api/fishball/page/events; none to /api/fishball/strip, /api/fishball/asks/events, /api/fishball-taskboard/events → CONN-ST-01 mount one by one, unmount one by one + CONN-BVA-01 topics join and leave (first reader, all, and teardown; isolated non-first readers not booted separately)
+- CONN-DT-01 sidebar alone only the sidebar mounted → exactly one EventSource, the carrier /api/fishball/page/events; none to /api/fishball/strip, /api/fishball/asks/events, /api/fishball-taskboard/events → CONN-ST-01 mount one by one, unmount one by one + CONN-BVA-01 topics join and leave (first reader, all, and teardown; isolated non-first readers not booted separately)
+- CONN-DT-01 dock alone only the dock mounted → exactly one EventSource, the carrier /api/fishball/page/events; none to /api/fishball/strip, /api/fishball/asks/events, /api/fishball-taskboard/events → CONN-ST-01 mount one by one, unmount one by one + CONN-BVA-01 topics join and leave (first reader, all, and teardown; isolated non-first readers not booted separately)
+- CONN-DT-01 every reader brand, sidebar targets and ask dock all mounted → exactly one EventSource (the carrier), made once → CONN-ST-01 mount one by one, unmount one by one + CONN-BVA-01 topics join and leave (first reader, all, and teardown; isolated non-first readers not booted separately)
+- CONN-BVA-01 row 0 topics every reader mounted plus 0 amenity topic subscriber(s) of fishballPageStream → still exactly one carrier, never reopened → CONN-BVA-01 topics join and leave (zero → many → zero)
+- CONN-BVA-01 row 1 topics every reader mounted plus 1 amenity topic subscriber(s) of fishballPageStream → still exactly one carrier, never reopened → CONN-BVA-01 topics join and leave (zero → many → zero)
+- CONN-BVA-01 row 5 topics every reader mounted plus 5 amenity topic subscriber(s) of fishballPageStream → still exactly one carrier, never reopened → CONN-BVA-01 topics join and leave (zero → many → zero)
+- CONN-BVA-01 row 20 topics every reader mounted plus 20 amenity topic subscriber(s) of fishballPageStream → still exactly one carrier, never reopened → CONN-BVA-01 topics join and leave (zero → many → zero)
+- CONN-EP-02 routing by topic two topics: a message for topic A reaches A's member only, with the frame unwrapped → CONN-EP-02 routing and fan-out
+- CONN-EP-02 every member of a topic two members of one topic each get each frame → CONN-EP-02 routing and fan-out
+- CONN-EP-03 not JSON a wire message that is not JSON gives the member nothing; its last good frame stays and the carrier stays open → CONN-EP-03 invalid frames do not replace the cache
+- CONN-EP-03 null a wire message that is null gives the member nothing; its last good frame stays and the carrier stays open → CONN-EP-03 invalid frames do not replace the cache
+- CONN-EP-03 an array a wire message that is an array gives the member nothing; its last good frame stays and the carrier stays open → CONN-EP-03 invalid frames do not replace the cache
+- CONN-EP-03 no topic a wire message that is no topic gives the member nothing; its last good frame stays and the carrier stays open → CONN-EP-03 invalid frames do not replace the cache
+- CONN-EP-03 a non-string topic a wire message that is a non-string topic gives the member nothing; its last good frame stays and the carrier stays open → CONN-EP-03 invalid frames do not replace the cache
+- CONN-EP-03 another topic a wire message that is another topic gives the member nothing; its last good frame stays and the carrier stays open → CONN-EP-03 invalid frames do not replace the cache
+- TGT-VIEW-EP-03 absent brandStyle absent → fishball → TGT-VIEW-EP-03 brand (valid, absent, malformed case and off)
+- TGT-VIEW-EP-03 fishball brandStyle fishball → fishball → TGT-VIEW-EP-03 brand (valid, absent, malformed case and off)
+- TGT-VIEW-EP-03 deepseek brandStyle deepseek → deepseek → TGT-VIEW-EP-03 brand (valid, absent, malformed case and off)
+- TGT-VIEW-EP-03 unknown brandStyle unknown → fishball → TGT-VIEW-EP-03 brand (valid, absent, malformed case and off)
+- TGT-VIEW-EP-03 another case brandStyle another case → fishball → TGT-VIEW-EP-03 brand (valid, absent, malformed case and off)
+- TGT-VIEW-EP-03 off core off with a stored deepseek theme → brandStyle fishball (off reads the default) → TGT-VIEW-EP-03 brand (valid, absent, malformed case and off)
+- TGT-VIEW-DT-01 core absent en (en) core absent → on false, notices [{kind: fishball-off}], targets [], empty null → TGT-VIEW-DT-01 off and absent + TGT-SB-EP-05 off
+- TGT-VIEW-DT-01 core absent zh (zh) core absent → on false, notices [{kind: fishball-off}], targets [], empty null → TGT-VIEW-DT-01 off and absent + TGT-SB-EP-05 off
+- TGT-VIEW-DT-01 fishball off with targets en (en) fishball off with targets → on false, notices [{kind: fishball-off}], targets [], empty null → TGT-VIEW-DT-01 off and absent + TGT-SB-EP-05 off
+- TGT-VIEW-DT-01 fishball off with targets zh (zh) fishball off with targets → on false, notices [{kind: fishball-off}], targets [], empty null → TGT-VIEW-DT-01 off and absent + TGT-SB-EP-05 off
+- TGT-VIEW-DT-01 undefined snapshot en (en) undefined snapshot → on false, notices [{kind: fishball-off}], targets [], empty null → TGT-VIEW-DT-01 off and absent + TGT-SB-EP-05 off
+- TGT-VIEW-DT-01 undefined snapshot zh (zh) undefined snapshot → on false, notices [{kind: fishball-off}], targets [], empty null → TGT-VIEW-DT-01 off and absent + TGT-SB-EP-05 off
+- TGT-VIEW-DT-02 ok set ok → notice kinds [], each with a non-empty text → TGT-VIEW-DT-02 incomplete and complete
+- TGT-VIEW-DT-02 incomplete set incomplete → notice kinds ["plugin-set-incomplete"], each with a non-empty text → TGT-VIEW-DT-02 incomplete and complete
+- TGT-VIEW-BVA-01 row 0 targets en (en) fishball on, zero targets → empty is a non-empty text starting "No DSH target yet"; targets [] → TGT-VIEW-BVA-01 empty and uncapped
+- TGT-VIEW-BVA-01 row 0 targets zh (zh) fishball on, zero targets → empty is a non-empty text (not the en one); targets [] → TGT-VIEW-BVA-01 empty and uncapped
+- TGT-VIEW-BVA-01 row 1 targets 1 target(s) → 1 views, empty null (no cap) → TGT-VIEW-EP-01 shape + TGT-VIEW-BVA-01 empty and uncapped (nonempty/no guidance checked at scale)
+- TGT-VIEW-BVA-01 row 40 targets 40 target(s) → 40 views, empty null (no cap) → TGT-VIEW-BVA-01 empty and uncapped
+- TGT-VIEW-EP-02 state "connected" TargetView.state "connected" → state connected; the badge is a non-empty word → TGT-VIEW-EP-02 state and badges (unknown state representative)
+- TGT-VIEW-EP-02 state "connecting" TargetView.state "connecting" → state connecting; the badge is a non-empty word → TGT-VIEW-EP-02 state and badges (unknown state representative)
+- TGT-VIEW-EP-02 state "failed" TargetView.state "failed" → state failed; the badge is a non-empty word → TGT-VIEW-EP-02 state and badges (unknown state representative)
+- TGT-VIEW-EP-02 state "not-set" TargetView.state "not-set" → state not-set; the badge is a non-empty word → TGT-VIEW-EP-02 state and badges (unknown state representative)
+- TGT-VIEW-EP-02 state "fbtest-unknown-state" TargetView.state "fbtest-unknown-state" → state failed; the badge is a non-empty word, the failed badge → TGT-VIEW-EP-02 state and badges (unknown state representative)
+- TGT-VIEW-EP-02 state "" TargetView.state "" → state failed; the badge is a non-empty word, the failed badge → TGT-VIEW-EP-02 state and badges (unknown state representative)
+- TGT-VIEW-EP-02 state null TargetView.state null → state failed; the badge is a non-empty word, the failed badge → TGT-VIEW-EP-02 state and badges (unknown state representative)
+- TGT-VIEW-EP-02 state undefined TargetView.state undefined → state failed; the badge is a non-empty word, the failed badge → TGT-VIEW-EP-02 state and badges (unknown state representative)
+- TGT-VIEW-EP-02 badges en (en) the four states have four different badges; en and zh differ → TGT-VIEW-EP-02 state and badges (unknown state representative)
+- TGT-VIEW-EP-02 badges zh (zh) the four states have four different badges; en and zh differ → TGT-VIEW-EP-02 state and badges (unknown state representative)
+- TGT-VIEW-DT-03 connected name null url set en (en) connected, name null, url set → name null, placeholder "Name unavailable"; nothing URL-derived → TGT-VIEW-DT-03 name and address; TGT-SB-EP-04 plain text names (state/name/address interaction sampled, no locale × name cross)
+- TGT-VIEW-DT-03 connected name null url empty en (en) connected, name null, url empty → name null, placeholder "Not set"; nothing URL-derived → TGT-VIEW-DT-03 name and address; TGT-SB-EP-04 plain text names (state/name/address interaction sampled, no locale × name cross)
+- TGT-VIEW-DT-03 connected name null url absent en (en) connected, name null, url absent → name null, placeholder "Not set"; nothing URL-derived → TGT-VIEW-DT-03 name and address; TGT-SB-EP-04 plain text names (state/name/address interaction sampled, no locale × name cross)
+- TGT-VIEW-DT-03 connecting name null url set en (en) connecting, name null, url set → name null, placeholder "Name unavailable"; nothing URL-derived → TGT-VIEW-DT-03 name and address; TGT-SB-EP-04 plain text names (state/name/address interaction sampled, no locale × name cross)
+- TGT-VIEW-DT-03 connecting name null url empty en (en) connecting, name null, url empty → name null, placeholder "Not set"; nothing URL-derived → TGT-VIEW-DT-03 name and address; TGT-SB-EP-04 plain text names (state/name/address interaction sampled, no locale × name cross)
+- TGT-VIEW-DT-03 connecting name null url absent en (en) connecting, name null, url absent → name null, placeholder "Not set"; nothing URL-derived → TGT-VIEW-DT-03 name and address; TGT-SB-EP-04 plain text names (state/name/address interaction sampled, no locale × name cross)
+- TGT-VIEW-DT-03 failed name null url set en (en) failed, name null, url set → name null, placeholder "Name unavailable"; nothing URL-derived → TGT-VIEW-DT-03 name and address; TGT-SB-EP-04 plain text names (state/name/address interaction sampled, no locale × name cross)
+- TGT-VIEW-DT-03 failed name null url empty en (en) failed, name null, url empty → name null, placeholder "Not set"; nothing URL-derived → TGT-VIEW-DT-03 name and address; TGT-SB-EP-04 plain text names (state/name/address interaction sampled, no locale × name cross)
+- TGT-VIEW-DT-03 failed name null url absent en (en) failed, name null, url absent → name null, placeholder "Not set"; nothing URL-derived → TGT-VIEW-DT-03 name and address; TGT-SB-EP-04 plain text names (state/name/address interaction sampled, no locale × name cross)
+- TGT-VIEW-DT-03 not-set name null url set en (en) not-set, name null, url set → name null, placeholder "Name unavailable"; nothing URL-derived → TGT-VIEW-DT-03 name and address; TGT-SB-EP-04 plain text names (state/name/address interaction sampled, no locale × name cross)
+- TGT-VIEW-DT-03 not-set name null url empty en (en) not-set, name null, url empty → name null, placeholder "Not set"; nothing URL-derived → TGT-VIEW-DT-03 name and address; TGT-SB-EP-04 plain text names (state/name/address interaction sampled, no locale × name cross)
+- TGT-VIEW-DT-03 not-set name null url absent en (en) not-set, name null, url absent → name null, placeholder "Not set"; nothing URL-derived → TGT-VIEW-DT-03 name and address; TGT-SB-EP-04 plain text names (state/name/address interaction sampled, no locale × name cross)
+- TGT-VIEW-DT-03 name plain en (en) name plain → name is the TargetView's name verbatim (10 chars) → TGT-VIEW-DT-03 name and address; TGT-SB-EP-04 plain text names (state/name/address interaction sampled, no locale × name cross)
+- TGT-VIEW-DT-03 name suffixed en (en) name suffixed → name is the TargetView's name verbatim (14 chars) → TGT-VIEW-DT-03 name and address; TGT-SB-EP-04 plain text names (state/name/address interaction sampled, no locale × name cross)
+- TGT-VIEW-DT-03 name unicode en (en) name unicode → name is the TargetView's name verbatim (7 chars) → TGT-VIEW-DT-03 name and address; TGT-SB-EP-04 plain text names (state/name/address interaction sampled, no locale × name cross)
+- TGT-VIEW-DT-03 name markup en (en) name markup → name is the TargetView's name verbatim (8 chars) → TGT-VIEW-DT-03 name and address; TGT-SB-EP-04 plain text names (state/name/address interaction sampled, no locale × name cross)
+- TGT-VIEW-DT-03 name long en (en) name long → name is the TargetView's name verbatim (204 chars) → TGT-VIEW-DT-03 name and address; TGT-SB-EP-04 plain text names (state/name/address interaction sampled, no locale × name cross)
+- TGT-VIEW-DT-03 connected name null url set zh (zh) connected, name null, url set → name null, placeholder "名字未知"; nothing URL-derived → TGT-VIEW-DT-03 name and address; TGT-SB-EP-04 plain text names (state/name/address interaction sampled, no locale × name cross)
+- TGT-VIEW-DT-03 connected name null url empty zh (zh) connected, name null, url empty → name null, placeholder "未设置"; nothing URL-derived → TGT-VIEW-DT-03 name and address; TGT-SB-EP-04 plain text names (state/name/address interaction sampled, no locale × name cross)
+- TGT-VIEW-DT-03 connected name null url absent zh (zh) connected, name null, url absent → name null, placeholder "未设置"; nothing URL-derived → TGT-VIEW-DT-03 name and address; TGT-SB-EP-04 plain text names (state/name/address interaction sampled, no locale × name cross)
+- TGT-VIEW-DT-03 connecting name null url set zh (zh) connecting, name null, url set → name null, placeholder "名字未知"; nothing URL-derived → TGT-VIEW-DT-03 name and address; TGT-SB-EP-04 plain text names (state/name/address interaction sampled, no locale × name cross)
+- TGT-VIEW-DT-03 connecting name null url empty zh (zh) connecting, name null, url empty → name null, placeholder "未设置"; nothing URL-derived → TGT-VIEW-DT-03 name and address; TGT-SB-EP-04 plain text names (state/name/address interaction sampled, no locale × name cross)
+- TGT-VIEW-DT-03 connecting name null url absent zh (zh) connecting, name null, url absent → name null, placeholder "未设置"; nothing URL-derived → TGT-VIEW-DT-03 name and address; TGT-SB-EP-04 plain text names (state/name/address interaction sampled, no locale × name cross)
+- TGT-VIEW-DT-03 failed name null url set zh (zh) failed, name null, url set → name null, placeholder "名字未知"; nothing URL-derived → TGT-VIEW-DT-03 name and address; TGT-SB-EP-04 plain text names (state/name/address interaction sampled, no locale × name cross)
+- TGT-VIEW-DT-03 failed name null url empty zh (zh) failed, name null, url empty → name null, placeholder "未设置"; nothing URL-derived → TGT-VIEW-DT-03 name and address; TGT-SB-EP-04 plain text names (state/name/address interaction sampled, no locale × name cross)
+- TGT-VIEW-DT-03 failed name null url absent zh (zh) failed, name null, url absent → name null, placeholder "未设置"; nothing URL-derived → TGT-VIEW-DT-03 name and address; TGT-SB-EP-04 plain text names (state/name/address interaction sampled, no locale × name cross)
+- TGT-VIEW-DT-03 not-set name null url set zh (zh) not-set, name null, url set → name null, placeholder "名字未知"; nothing URL-derived → TGT-VIEW-DT-03 name and address; TGT-SB-EP-04 plain text names (state/name/address interaction sampled, no locale × name cross)
+- TGT-VIEW-DT-03 not-set name null url empty zh (zh) not-set, name null, url empty → name null, placeholder "未设置"; nothing URL-derived → TGT-VIEW-DT-03 name and address; TGT-SB-EP-04 plain text names (state/name/address interaction sampled, no locale × name cross)
+- TGT-VIEW-DT-03 not-set name null url absent zh (zh) not-set, name null, url absent → name null, placeholder "未设置"; nothing URL-derived → TGT-VIEW-DT-03 name and address; TGT-SB-EP-04 plain text names (state/name/address interaction sampled, no locale × name cross)
+- TGT-VIEW-DT-03 name plain zh (zh) name plain → name is the TargetView's name verbatim (10 chars) → TGT-VIEW-DT-03 name and address; TGT-SB-EP-04 plain text names (state/name/address interaction sampled, no locale × name cross)
+- TGT-VIEW-DT-03 name suffixed zh (zh) name suffixed → name is the TargetView's name verbatim (14 chars) → TGT-VIEW-DT-03 name and address; TGT-SB-EP-04 plain text names (state/name/address interaction sampled, no locale × name cross)
+- TGT-VIEW-DT-03 name unicode zh (zh) name unicode → name is the TargetView's name verbatim (7 chars) → TGT-VIEW-DT-03 name and address; TGT-SB-EP-04 plain text names (state/name/address interaction sampled, no locale × name cross)
+- TGT-VIEW-DT-03 name markup zh (zh) name markup → name is the TargetView's name verbatim (8 chars) → TGT-VIEW-DT-03 name and address; TGT-SB-EP-04 plain text names (state/name/address interaction sampled, no locale × name cross)
+- TGT-VIEW-DT-03 name long zh (zh) name long → name is the TargetView's name verbatim (204 chars) → TGT-VIEW-DT-03 name and address; TGT-SB-EP-04 plain text names (state/name/address interaction sampled, no locale × name cross)
+- TGT-VIEW-DT-03 name empty string name "" (not null): the frame does not invent a URL-derived name → TGT-VIEW-DT-03 name and address; TGT-SB-EP-04 plain text names (state/name/address interaction sampled, no locale × name cross)
+- TGT-VIEW-EP-03 line order lines are why, contributed-tools, identity in that order (no url line) → TGT-VIEW-EP-03 details
+- TGT-VIEW-EP-03 url field url is the TargetView's URL; no line carries the URL → TGT-VIEW-EP-03 details
+- TGT-VIEW-EP-04 why connected en (en) why line kind connected (known) → translated: not the raw word, en ≠ zh → TGT-VIEW-EP-04 translated reasons
+- TGT-VIEW-EP-04 why target-unset en (en) why line kind target-unset (known) → translated: not the raw word, en ≠ zh → TGT-VIEW-EP-04 translated reasons
+- TGT-VIEW-EP-04 why needs-authorization en (en) why line kind needs-authorization (known) → translated: not the raw word, en ≠ zh → TGT-VIEW-EP-04 translated reasons
+- TGT-VIEW-EP-04 why authorizing en (en) why line kind authorizing (known) → translated: not the raw word, en ≠ zh → TGT-VIEW-EP-04 translated reasons
+- TGT-VIEW-EP-04 why needs-configuration en (en) why line kind needs-configuration (known) → translated: not the raw word, en ≠ zh → TGT-VIEW-EP-04 translated reasons
+- TGT-VIEW-EP-04 why target-unreachable en (en) why line kind target-unreachable (known) → translated: not the raw word, en ≠ zh → TGT-VIEW-EP-04 translated reasons
+- TGT-VIEW-EP-04 why token-refused en (en) why line kind token-refused (known) → translated: not the raw word, en ≠ zh → TGT-VIEW-EP-04 translated reasons
+- TGT-VIEW-EP-04 why failed en (en) why line kind failed (known) → translated: not the raw word, en ≠ zh → TGT-VIEW-EP-04 translated reasons
+- TGT-VIEW-EP-04 why connected zh (zh) why line kind connected (known) → translated: not the raw word, en ≠ zh → TGT-VIEW-EP-04 translated reasons
+- TGT-VIEW-EP-04 why target-unset zh (zh) why line kind target-unset (known) → translated: not the raw word, en ≠ zh → TGT-VIEW-EP-04 translated reasons
+- TGT-VIEW-EP-04 why needs-authorization zh (zh) why line kind needs-authorization (known) → translated: not the raw word, en ≠ zh → TGT-VIEW-EP-04 translated reasons
+- TGT-VIEW-EP-04 why authorizing zh (zh) why line kind authorizing (known) → translated: not the raw word, en ≠ zh → TGT-VIEW-EP-04 translated reasons
+- TGT-VIEW-EP-04 why needs-configuration zh (zh) why line kind needs-configuration (known) → translated: not the raw word, en ≠ zh → TGT-VIEW-EP-04 translated reasons
+- TGT-VIEW-EP-04 why target-unreachable zh (zh) why line kind target-unreachable (known) → translated: not the raw word, en ≠ zh → TGT-VIEW-EP-04 translated reasons
+- TGT-VIEW-EP-04 why token-refused zh (zh) why line kind token-refused (known) → translated: not the raw word, en ≠ zh → TGT-VIEW-EP-04 translated reasons
+- TGT-VIEW-EP-04 why failed zh (zh) why line kind failed (known) → translated: not the raw word, en ≠ zh → TGT-VIEW-EP-04 translated reasons
+- TGT-VIEW-EP-04 why unknown why line kind fbtest-unknown-line (unknown) → shown verbatim → TGT-VIEW-EP-04 unknown reason and code
+- TGT-VIEW-EP-04 why code target-unreachable why line target-unreachable with code fbtest-code-17 → the code is appended → TGT-VIEW-EP-04 unknown reason and code
+- TGT-VIEW-EP-04 why code fbtest-unknown-line why line fbtest-unknown-line with code fbtest-code-17 → the code is appended → TGT-VIEW-EP-04 unknown reason and code
+- TGT-VIEW-BVA-02 tools null contributedTools null → no contributed-tools line → TGT-VIEW-BVA-02 tool counts
+- TGT-VIEW-BVA-02 tools 0 contributedTools 0 → one contributed-tools line showing 0 → TGT-VIEW-BVA-02 tool counts
+- TGT-VIEW-BVA-02 tools 1 contributedTools 1 → one contributed-tools line showing 1 → TGT-VIEW-BVA-02 tool counts
+- TGT-VIEW-BVA-02 tools 7 contributedTools 7 → one contributed-tools line showing 7 → TGT-VIEW-BVA-02 tool counts
+- TGT-VIEW-BVA-02 tools 1 vs 7 en en: 1 and 7 tools read differently beside the number (singular / plural) → TGT-VIEW-BVA-02 tool counts
+- TGT-VIEW-EP-05 identity en (en) identity pending / live / unsupported / stale → one identity line each, four different texts → TGT-VIEW-EP-05 localized identities
+- TGT-VIEW-EP-05 identity zh (zh) identity pending / live / unsupported / stale → one identity line each, four different texts → TGT-VIEW-EP-05 localized identities
+- TGT-VIEW-DT-04 control connect not-set en (en) control connect in not-set → {action: connect, label "Connect"}; retry none → TGT-VIEW-DT-04 controls and retry
+- TGT-VIEW-DT-04 control cancel connecting en (en) control cancel in connecting → {action: cancel, label "Cancel"}; retry none → TGT-VIEW-DT-04 controls and retry
+- TGT-VIEW-DT-04 control null connected en (en) control null in connected → null; retry none → TGT-VIEW-DT-04 controls and retry
+- TGT-VIEW-DT-04 control connect failed en (en) control connect in failed → {action: connect, label "Connect"}; retry a label → TGT-VIEW-DT-04 controls and retry
+- TGT-VIEW-DT-04 control connect not-set zh (zh) control connect in not-set → {action: connect, label "连接"}; retry none → TGT-VIEW-DT-04 controls and retry
+- TGT-VIEW-DT-04 control cancel connecting zh (zh) control cancel in connecting → {action: cancel, label "取消"}; retry none → TGT-VIEW-DT-04 controls and retry
+- TGT-VIEW-DT-04 control null connected zh (zh) control null in connected → null; retry none → TGT-VIEW-DT-04 controls and retry
+- TGT-VIEW-DT-04 control connect failed zh (zh) control connect in failed → {action: connect, label "连接"}; retry a label → TGT-VIEW-DT-04 controls and retry
+- TGT-VIEW-DT-04 no retry connected state connected → no retry → TGT-VIEW-DT-04 controls and retry
+- TGT-VIEW-DT-04 no retry connecting state connecting → no retry → TGT-VIEW-DT-04 controls and retry
+- TGT-VIEW-DT-04 no retry not-set state not-set → no retry → TGT-VIEW-DT-04 controls and retry
+- TGT-VIEW-EP-06 pairing paired en (en) pairing paired → exactly pairingView(target.pairing, en, tz) → TGT-VIEW-EP-06 pairing projection + PAIR-DT-01 state and copy (mixed warnings/token and locale at carrier seam)
+- TGT-VIEW-EP-06 pairing paired zh (zh) pairing paired → exactly pairingView(target.pairing, zh, tz) → TGT-VIEW-EP-06 pairing projection + PAIR-DT-01 state and copy (mixed warnings/token and locale at carrier seam)
+- TGT-VIEW-EP-06 pairing warn-match en (en) pairing warn-match → exactly pairingView(target.pairing, en, tz) → TGT-VIEW-EP-06 pairing projection + PAIR-DT-01 state and copy (mixed warnings/token and locale at carrier seam)
+- TGT-VIEW-EP-06 pairing warn-match zh (zh) pairing warn-match → exactly pairingView(target.pairing, zh, tz) → TGT-VIEW-EP-06 pairing projection + PAIR-DT-01 state and copy (mixed warnings/token and locale at carrier seam)
+- TGT-VIEW-EP-06 pairing warn-mismatch en (en) pairing warn-mismatch → exactly pairingView(target.pairing, en, tz) → TGT-VIEW-EP-06 pairing projection + PAIR-DT-01 state and copy (mixed warnings/token and locale at carrier seam)
+- TGT-VIEW-EP-06 pairing warn-mismatch zh (zh) pairing warn-mismatch → exactly pairingView(target.pairing, zh, tz) → TGT-VIEW-EP-06 pairing projection + PAIR-DT-01 state and copy (mixed warnings/token and locale at carrier seam)
+- TGT-VIEW-EP-06 pairing need-token en (en) pairing need-token → exactly pairingView(target.pairing, en, tz) → TGT-VIEW-EP-06 pairing projection + PAIR-DT-01 state and copy (mixed warnings/token and locale at carrier seam)
+- TGT-VIEW-EP-06 pairing need-token zh (zh) pairing need-token → exactly pairingView(target.pairing, zh, tz) → TGT-VIEW-EP-06 pairing projection + PAIR-DT-01 state and copy (mixed warnings/token and locale at carrier seam)
+- TGT-SB-BVA-01 row 1 rows 1 target(s) → 1 row buttons with aria-expanded=false, each showing its name and badge; no URL in a closed row → TGT-SB-BVA-01 uncapped collapsed rows + TGT-SB-ST-02 inline disclosure without side effects
+- TGT-SB-BVA-01 row 3 rows 3 target(s) → 3 row buttons with aria-expanded=false, each showing its name and badge; no URL in a closed row → TGT-SB-BVA-01 uncapped collapsed rows + TGT-SB-ST-02 inline disclosure without side effects
+- TGT-SB-BVA-01 row 40 rows 40 target(s) → 40 row buttons with aria-expanded=false, each showing its name and badge; no URL in a closed row → TGT-SB-BVA-01 uncapped collapsed rows + TGT-SB-ST-02 inline disclosure without side effects
+- TGT-SB-EP-04 name markup a markup name is drawn as plain text, verbatim; no element from it → TGT-SB-EP-04 plain text names
+- TGT-SB-EP-04 name unicode a unicode name is drawn as plain text, verbatim; no element from it → TGT-SB-EP-04 plain text names
+- TGT-SB-EP-04 name long a long name is drawn as plain text, verbatim; no element from it → TGT-SB-EP-04 plain text names
+- TGT-SB-ST-02 expand/collapse row A: aria-expanded false → press → true with why, Address and the URL in [data-fishball-target-url], tools and identity inline → press → false, the URL gone → TGT-SB-ST-02 inline disclosure without side effects
+- TGT-SB-ST-02 inline, others stay an open row: no dialog role anywhere, no overlay entry; every other row still drawn → TGT-SB-ST-02 inline disclosure without side effects
+- TGT-SB-ST-03 select sends nothing opening and closing rows sends no request and writes no setting (Q09) → TGT-SB-ST-02 inline disclosure without side effects
+- TGT-SB-DT-01 connect en (en) connect in the details → POST /api/fishball/targets/connect {targetId}; never the withdrawn K3a routes → TGT-SB-DT-01 target actions + TGT-VIEW-DT-04 controls and retry
+- TGT-SB-DT-01 cancel en (en) cancel in the details → POST /api/fishball/targets/cancel {targetId}; never the withdrawn K3a routes → TGT-SB-DT-01 target actions + TGT-VIEW-DT-04 controls and retry
+- TGT-SB-DT-01 connect zh (zh) connect in the details → POST /api/fishball/targets/connect {targetId}; never the withdrawn K3a routes → TGT-SB-DT-01 target actions + TGT-VIEW-DT-04 controls and retry
+- TGT-SB-DT-01 cancel zh (zh) cancel in the details → POST /api/fishball/targets/cancel {targetId}; never the withdrawn K3a routes → TGT-SB-DT-01 target actions + TGT-VIEW-DT-04 controls and retry
+- TGT-SB-DT-01 retry failed a failed target's Retry → POST /api/fishball/targets/retry {targetId} → TGT-SB-DT-01 target actions + TGT-VIEW-DT-04 controls and retry
+- TGT-SB-DT-02 connect 200 ok Connect answered 200 ok → no refused alert → TGT-SB-DT-02 success and refusal copy (all outcomes on one mounted target)
+- TGT-SB-DT-02 connect 200 ok:false Connect answered 200 ok:false → one role=alert [data-fishball-target-refused] with a sentence and fbtest-refusal-200 → TGT-SB-DT-02 success and refusal copy (all outcomes on one mounted target)
+- TGT-SB-DT-02 connect 400 Connect answered 400 → one role=alert [data-fishball-target-refused] with a sentence and invalid-arguments → TGT-SB-DT-02 success and refusal copy (all outcomes on one mounted target)
+- TGT-SB-DT-02 connect 404 Connect answered 404 → one role=alert [data-fishball-target-refused] with a sentence and unknown-target → TGT-SB-DT-02 success and refusal copy (all outcomes on one mounted target)
+- TGT-SB-DT-02 connect 409 Connect answered 409 → one role=alert [data-fishball-target-refused] with a sentence and fbtest-conflict → TGT-SB-DT-02 success and refusal copy (all outcomes on one mounted target)
+- TGT-SB-DT-02 connect 503 Connect answered 503 → one role=alert [data-fishball-target-refused] with a sentence and TARGETS_UNAVAILABLE → TGT-SB-DT-02 success and refusal copy (all outcomes on one mounted target)
+- TGT-SB-DT-02 connect 409 no code Connect answered 409 no code → one role=alert [data-fishball-target-refused] with a sentence → TGT-SB-DT-02 success and refusal copy (all outcomes on one mounted target)
+- TGT-SB-DT-02 connect network Connect answered network → one role=alert [data-fishball-target-refused] with a sentence → TGT-SB-DT-02 success and refusal copy (all outcomes on one mounted target)
+- TGT-SB-DT-02 statuses differ the 400, 404, 409, 503 and network sentences are each different → TGT-SB-DT-02 success and refusal copy (all outcomes on one mounted target)
+- SES-VIEW-BVA-01 row 0 sessions 0 running session(s) → sessions has 0 entries {sessionId, title} in core's order → SES-VIEW-BVA-01 mixed session lists + SES-SB-ST-01 sessions end (mounted empty path)
+- SES-VIEW-BVA-01 row 1 sessions 1 running session(s) → sessions has 1 entries {sessionId, title} in core's order → SES-VIEW-BVA-01 mixed session lists + SES-SB-ST-01 sessions end (mounted empty path)
+- SES-VIEW-BVA-01 row 3 sessions 3 running session(s) → sessions has 3 entries {sessionId, title} in core's order → SES-VIEW-BVA-01 mixed session lists + SES-SB-ST-01 sessions end (mounted empty path)
+- SES-VIEW-EP-01 unknown null runningSessions null → sessions [] → SES-VIEW-BVA-01 mixed session lists + SES-SB-ST-01 sessions end (mounted empty path)
+- SES-VIEW-EP-01 unknown absent runningSessions absent → sessions [] → SES-VIEW-BVA-01 mixed session lists + SES-SB-ST-01 sessions end (mounted empty path)
+- SES-VIEW-EP-01 unknown not an array runningSessions not an array → sessions [] → SES-VIEW-BVA-01 mixed session lists + SES-SB-ST-01 sessions end (mounted empty path)
+- SES-VIEW-EP-02 state connecting a connecting target with a known list → sessions [] (never a stale claim) → SES-VIEW-BVA-01 mixed session lists + SES-SB-ST-01 sessions end (mounted empty path)
+- SES-VIEW-EP-02 state failed a failed target with a known list → sessions [] (never a stale claim) → SES-VIEW-BVA-01 mixed session lists + SES-SB-ST-01 sessions end (mounted empty path)
+- SES-VIEW-EP-02 state not-set a not-set target with a known list → sessions [] (never a stale claim) → SES-VIEW-BVA-01 mixed session lists + SES-SB-ST-01 sessions end (mounted empty path)
+- SES-VIEW-EP-02 state fbtest-unknown-state a fbtest-unknown-state target with a known list → sessions [] (never a stale claim) → SES-VIEW-BVA-01 mixed session lists + SES-SB-ST-01 sessions end (mounted empty path)
+- SES-SB-DT-01 no session no session → no sessions list → SES-VIEW-BVA-01 mixed session lists + SES-SB-ST-01 sessions end (mounted empty path)
+- SES-SB-DT-01 unknown unknown → no sessions list → SES-VIEW-BVA-01 mixed session lists + SES-SB-ST-01 sessions end (mounted empty path)
+- SES-SB-DT-01 not connected not connected → no sessions list → SES-VIEW-BVA-01 mixed session lists + SES-SB-ST-01 sessions end (mounted empty path)
+- WAIT-VIEW-EP-02 an unknown word a session whose state is an unknown word reads 'running' → WAIT-VIEW-EP-02 fallback states in one list (absent/wrong case/non-string)
+- WAIT-VIEW-EP-02 the empty string a session whose state is the empty string reads 'running' → WAIT-VIEW-EP-02 fallback states in one list (absent/wrong case/non-string)
+- WAIT-VIEW-EP-02 absent a session whose state is absent reads 'running' → WAIT-VIEW-EP-02 fallback states in one list (absent/wrong case/non-string)
+- WAIT-VIEW-EP-02 a number a session whose state is a number reads 'running' → WAIT-VIEW-EP-02 fallback states in one list (absent/wrong case/non-string)
+- WAIT-VIEW-EP-02 null a session whose state is null reads 'running' → WAIT-VIEW-EP-02 fallback states in one list (absent/wrong case/non-string)
+- WAIT-VIEW-EP-02 other case "Waiting" a session whose state is other case "Waiting" reads 'running' → WAIT-VIEW-EP-02 fallback states in one list (absent/wrong case/non-string)
+- WAIT-SB-DT-01 mixed en (en) a waiting session is drawn with the warning dot and state "waiting", a running one with the ongoing dot and state "running" → WAIT-SB-DT-01 mixed en + WAIT-VIEW-EP-03 words zh
+- WAIT-SB-DT-01 mixed zh (zh) a waiting session is drawn with the warning dot and state "waiting", a running one with the ongoing dot and state "running" → WAIT-SB-DT-01 mixed en + WAIT-VIEW-EP-03 words zh
+- UIPF-NAV-EP-01 settings hooks the Settings launcher is button.fishball-settings-launcher with aria-haspopup="dialog" → UIPF-NAV-BVA-01 settingsOpen false → true
+- UIPF-NAV-BVA-01 settingsOpen false the launcher owner prop settingsOpen false → aria-expanded "false" → UIPF-NAV-BVA-01 settingsOpen false → true (also closes again)
+- UIPF-NAV-BVA-01 settingsOpen true the launcher owner prop settingsOpen true → aria-expanded "true" → UIPF-NAV-BVA-01 settingsOpen false → true (also closes again)
+- UIPF-NAV-EP-01 no status no status: no status control and no Retry → UXP-START-DT-01 GET existing ID
+- UIPF-NAV-DT-01 unavailable en (en) unavailable: one [data-fishball-nav-status=unavailable] reading "Fishball session unavailable" (text or accessible name) with a StateDot error, then Retry → UIPF-NAV-DT-01 unavailable representative locale (role, dot and Retry kept per state)
+- UIPF-NAV-DT-01 failed en (en) failed: one [data-fishball-nav-status=failed] reading "Fishball shortcut protection unavailable" (text or accessible name) with a StateDot error, then Retry → UIPF-NAV-DT-01 failed representative locale (role, dot and Retry kept per state)
+- UIPF-NAV-DT-01 pending zh (zh) pending: one [data-fishball-nav-status=pending] reading "正在准备 Fishball 快捷键保护" (text or accessible name) with a StateDot ongoing, then Retry → UIPF-NAV-DT-01 pending representative locale (role, dot and Retry kept per state)
+- UXP-ANSWER-EP-01 hidden the requirement's example a user text ending in a blank line and a valid envelope is shown without them → UXP-ANSWER-EP-01 history and current envelopes
+- UXP-ANSWER-EP-01 hidden several summary lines a user text ending in a blank line and a valid envelope is shown without them → UXP-ANSWER-EP-01 history and current envelopes
+- UXP-ANSWER-EP-01 hidden BVA empty answers array a user text ending in a blank line and a valid envelope is shown without them → UXP-ANSWER-EP-01 history and current envelopes
+- UXP-ANSWER-EP-01 hidden extra envelope members a user text ending in a blank line and a valid envelope is shown without them → UXP-ANSWER-EP-01 history and current envelopes
+- UXP-ANSWER-EP-01 hidden merged {cards} envelope, two cards a user text ending in a blank line and a valid envelope is shown without them → UXP-ANSWER-EP-01 history and current envelopes
+- UXP-ANSWER-EP-01 hidden merged {cards} envelope, one card a user text ending in a blank line and a valid envelope is shown without them → UXP-ANSWER-EP-01 history and current envelopes
+- UXP-ANSWER-EP-01 hidden an earlier envelope-like line stays, only the trailing one goes a user text ending in a blank line and a valid envelope is shown without them → UXP-ANSWER-EP-01 history and current envelopes
+- UXP-ANSWER-EP-01 unchanged a user's own words a user text without a valid trailing envelope is shown unchanged → UXP-ANSWER-EP-01 plain text and near misses
+- UXP-ANSWER-EP-01 unchanged empty text a user text without a valid trailing envelope is shown unchanged → UXP-ANSWER-EP-01 plain text and near misses
+- UXP-ANSWER-EP-01 unchanged the prefix in the middle of a sentence a user text without a valid trailing envelope is shown unchanged → UXP-ANSWER-EP-01 plain text and near misses
+- UXP-ANSWER-EP-01 unchanged the envelope not at the end a user text without a valid trailing envelope is shown unchanged → UXP-ANSWER-EP-01 plain text and near misses
+- UXP-ANSWER-EP-01 unchanged the envelope followed by another line a user text without a valid trailing envelope is shown unchanged → UXP-ANSWER-EP-01 plain text and near misses
+- UXP-ANSWER-EP-01 unchanged not valid JSON a user text without a valid trailing envelope is shown unchanged → UXP-ANSWER-EP-01 plain text and near misses
+- UXP-ANSWER-EP-01 unchanged a JSON array a user text without a valid trailing envelope is shown unchanged → UXP-ANSWER-EP-01 plain text and near misses
+- UXP-ANSWER-EP-01 unchanged a JSON string a user text without a valid trailing envelope is shown unchanged → UXP-ANSWER-EP-01 plain text and near misses
+- UXP-ANSWER-EP-01 unchanged cardId missing a user text without a valid trailing envelope is shown unchanged → UXP-ANSWER-EP-01 plain text and near misses
+- UXP-ANSWER-EP-01 unchanged cardId not a string a user text without a valid trailing envelope is shown unchanged → UXP-ANSWER-EP-01 plain text and near misses
+- UXP-ANSWER-EP-01 unchanged answers missing a user text without a valid trailing envelope is shown unchanged → UXP-ANSWER-EP-01 plain text and near misses
+- UXP-ANSWER-EP-01 unchanged answers not an array a user text without a valid trailing envelope is shown unchanged → UXP-ANSWER-EP-01 plain text and near misses
+- UXP-ANSWER-EP-01 unchanged BVA one newline before the prefix a user text without a valid trailing envelope is shown unchanged → UXP-ANSWER-EP-01 plain text and near misses
+- UXP-ANSWER-EP-01 unchanged BVA no newline before the prefix a user text without a valid trailing envelope is shown unchanged → UXP-ANSWER-EP-01 plain text and near misses
+- UXP-ANSWER-EP-01 unchanged the prefix with nothing after it a user text without a valid trailing envelope is shown unchanged → UXP-ANSWER-EP-01 plain text and near misses
+- UXP-ANSWER-EP-01 unchanged merged: cards not an array a user text without a valid trailing envelope is shown unchanged → UXP-ANSWER-EP-01 plain text and near misses
+- UXP-ANSWER-EP-01 unchanged merged: a card whose cardId is not a string a user text without a valid trailing envelope is shown unchanged → UXP-ANSWER-EP-01 plain text and near misses
+- UXP-ANSWER-EP-01 unchanged merged: a card without answers a user text without a valid trailing envelope is shown unchanged → UXP-ANSWER-EP-01 plain text and near misses
+- UXP-ANSWER-EP-01 unchanged merged: a card that is not an object a user text without a valid trailing envelope is shown unchanged → UXP-ANSWER-EP-01 plain text and near misses
+- UXP-ANSWER-EP-01 unchanged merged envelope not at the end a user text without a valid trailing envelope is shown unchanged → UXP-ANSWER-EP-01 plain text and near misses
+- UXP-ANSWER-SDK-01 summary, whitespace facts on DSH's user-bubble evaluator (trimWhitespace + collapseWhitespace on) displays "summary\\n\\nFishball question card answer: {…}" as the summary → UXP-ANSWER-SDK-01 both envelope shapes
+- UXP-ANSWER-SDK-01 summary, whitespace facts off DSH's user-bubble evaluator (trimWhitespace + collapseWhitespace off) displays "summary\\n\\nFishball question card answer: {…}" as the summary → UXP-ANSWER-SDK-01 both envelope shapes
+- UXP-ANSWER-SDK-01 merged envelope DSH's user-bubble evaluator displays "summary\\n\\nFishball question card answer: {cards: […]}" as the summary (H, 2026-11-30) → UXP-ANSWER-SDK-01 both envelope shapes
+- UXP-ANSWER-SDK-01 unchanged a user's own words with the page's rule, DSH displays a text without a valid trailing envelope exactly as DSH alone does → UXP-ANSWER-SDK-01 unchanged in the host + UXP-ANSWER-EP-01 plain text and near misses
+- UXP-ANSWER-SDK-01 unchanged the envelope not at the end with the page's rule, DSH displays a text without a valid trailing envelope exactly as DSH alone does → UXP-ANSWER-SDK-01 unchanged in the host + UXP-ANSWER-EP-01 plain text and near misses
+- UXP-ANSWER-SDK-01 unchanged not valid JSON with the page's rule, DSH displays a text without a valid trailing envelope exactly as DSH alone does → UXP-ANSWER-SDK-01 unchanged in the host + UXP-ANSWER-EP-01 plain text and near misses
+- UXP-ANSWER-SDK-01 unchanged cardId missing with the page's rule, DSH displays a text without a valid trailing envelope exactly as DSH alone does → UXP-ANSWER-SDK-01 unchanged in the host + UXP-ANSWER-EP-01 plain text and near misses
+- UXP-ANSWER-SDK-01 unchanged answers not an array with the page's rule, DSH displays a text without a valid trailing envelope exactly as DSH alone does → UXP-ANSWER-SDK-01 unchanged in the host + UXP-ANSWER-EP-01 plain text and near misses
+- UXP-START-DT-01 GET pending en (en) the first session lookup GET pending → starting → UXP-START-DT-01 pending GET + UXP-START-ST-01 starting → ready
+- UXP-START-DT-01 GET pending zh (zh) the first session lookup GET pending → starting → UXP-START-DT-01 pending GET + UXP-START-ST-01 starting → ready
+- UXP-START-DT-01 GET null, POST pending en (en) the first session lookup GET null, POST pending → starting → UXP-START-ST-01 starting → ready
+- UXP-START-DT-01 GET null, POST pending zh (zh) the first session lookup GET null, POST pending → starting → UXP-START-ST-01 starting → ready
+- UXP-START-DT-01 GET 503 en (en) the first session lookup GET 503 → unavailable → UXP-START-DT-01 GET refused (HTTP status representative)
+- UXP-START-DT-01 GET 503 zh (zh) the first session lookup GET 503 → unavailable → UXP-START-DT-01 GET refused (HTTP status representative)
+- UXP-START-DT-01 GET 500 text en (en) the first session lookup GET 500 text → unavailable → UXP-START-DT-01 GET refused (HTTP status representative)
+- UXP-START-DT-01 GET 500 text zh (zh) the first session lookup GET 500 text → unavailable → UXP-START-DT-01 GET refused (HTTP status representative)
+- UXP-START-DT-01 GET 200 not JSON en (en) the first session lookup GET 200 not JSON → unavailable → UXP-START-DT-01 GET invalid JSON
+- UXP-START-DT-01 GET 200 not JSON zh (zh) the first session lookup GET 200 not JSON → unavailable → UXP-START-DT-01 GET invalid JSON
+- UXP-START-DT-01 GET 200 sessionId a number en (en) the first session lookup GET 200 sessionId a number → unavailable → UXP-START-DT-01 GET wrong ID type
+- UXP-START-DT-01 GET 200 sessionId a number zh (zh) the first session lookup GET 200 sessionId a number → unavailable → UXP-START-DT-01 GET wrong ID type
+- UXP-START-DT-01 GET null, POST 503 en (en) the first session lookup GET null, POST 503 → unavailable → UXP-START-ST-01 starting → unavailable → retry
+- UXP-START-DT-01 GET null, POST 503 zh (zh) the first session lookup GET null, POST 503 → unavailable → UXP-START-ST-01 starting → unavailable → retry
+- UXP-START-DT-01 GET null, POST malformed en (en) the first session lookup GET null, POST malformed → unavailable → UXP-START-DT-01 POST without an ID
+- UXP-START-DT-01 GET null, POST malformed zh (zh) the first session lookup GET null, POST malformed → unavailable → UXP-START-DT-01 POST without an ID
+- UXP-START-DT-01 GET ok en (en) the first session lookup GET ok → none → UXP-START-DT-01 GET existing ID
+- UXP-START-DT-01 GET ok zh (zh) the first session lookup GET ok → none → UXP-START-DT-01 GET existing ID
+- UXP-START-DT-01 GET null, POST ok en (en) the first session lookup GET null, POST ok → none → UXP-START-ST-01 starting → ready
+- UXP-START-DT-01 GET null, POST ok zh (zh) the first session lookup GET null, POST ok → none → UXP-START-ST-01 starting → ready
+- HIDE-EP-01 a connector event batch a user/message with source {"kind":"fishball-event"} is claimed exclusively by exactly one chat Definition: {id: data.id, role: start, exclusive: true} → HIDE-EP-01 sole claim and no rendered row (real start state, not arbitrary build inputs)
+- HIDE-EP-01 a connector event batch with its records a user/message with source {"kind":"fishball-event","events":[{"key":"k","eventId":"e-1","type":"permission","targetId":"t-a"}]} is claimed exclusively by exactly one chat Definition: {id: data.id, role: start, exclusive: true} → HIDE-EP-01 sole claim and no rendered row (real start state, not arbitrary build inputs)
+- HIDE-EP-01 the pending-requests reminder a user/message with source {"kind":"fishball-notice","form":"plugin","pluginId":"fishball-core-pending-requests"} is claimed exclusively by exactly one chat Definition: {id: data.id, role: start, exclusive: true} → HIDE-EP-01 sole claim and no rendered row (real start state, not arbitrary build inputs)
+- HIDE-EP-01 the pending-requests reminder, minimal source a user/message with source {"kind":"fishball-notice","pluginId":"fishball-core-pending-requests"} is claimed exclusively by exactly one chat Definition: {id: data.id, role: start, exclusive: true} → HIDE-EP-01 sole claim and no rendered row (real start state, not arbitrary build inputs)
+- HIDE-EP-04 a connector event batch the claiming Definition builds no view node for a connector event batch: buildViewNode is always null → HIDE-EP-01 sole claim and no rendered row (real start state, not arbitrary build inputs)
+- HIDE-EP-04 a connector event batch with its records the claiming Definition builds no view node for a connector event batch with its records: buildViewNode is always null → HIDE-EP-01 sole claim and no rendered row (real start state, not arbitrary build inputs)
+- HIDE-EP-04 the pending-requests reminder the claiming Definition builds no view node for the pending-requests reminder: buildViewNode is always null → HIDE-EP-01 sole claim and no rendered row (real start state, not arbitrary build inputs)
+- HIDE-EP-04 the pending-requests reminder, minimal source the claiming Definition builds no view node for the pending-requests reminder, minimal source: buildViewNode is always null → HIDE-EP-01 sole claim and no rendered row (real start state, not arbitrary build inputs)
+- HIDE-DT-01 source user a user/message with source user is not claimed exclusively by any chat Definition of the page → HIDE-DT-01 other sources
+- HIDE-DT-01 source schedule a user/message with source schedule is not claimed exclusively by any chat Definition of the page → HIDE-DT-01 other sources
+- HIDE-DT-01 source time-context a user/message with source time-context is not claimed exclusively by any chat Definition of the page → HIDE-DT-01 other sources
+- HIDE-DT-01 source runtime-context a user/message with source runtime-context is not claimed exclusively by any chat Definition of the page → HIDE-DT-01 other sources
+- HIDE-DT-01 a fishball-notice of fishball-heartbeat a user/message with a fishball-notice of fishball-heartbeat is not claimed exclusively by any chat Definition of the page → HIDE-DT-01 other sources
+- HIDE-DT-01 a fishball-notice of fishball-taskboard a user/message with a fishball-notice of fishball-taskboard is not claimed exclusively by any chat Definition of the page → HIDE-DT-01 other sources
+- HIDE-DT-01 a fishball-notice of fishball-core a user/message with a fishball-notice of fishball-core is not claimed exclusively by any chat Definition of the page → HIDE-DT-01 other sources
+- HIDE-DT-01 a fishball-notice with no pluginId a user/message with a fishball-notice with no pluginId is not claimed exclusively by any chat Definition of the page → HIDE-DT-01 other sources
+- HIDE-DT-01 the reminder pluginId under another kind a user/message with the reminder pluginId under another kind is not claimed exclusively by any chat Definition of the page → HIDE-DT-01 other sources
+- HIDE-DT-01 no source a user/message with no source is not claimed exclusively by any chat Definition of the page → HIDE-DT-01 other sources
+- HIDE-DT-01 a null source a user/message with a null source is not claimed exclusively by any chat Definition of the page → HIDE-DT-01 other sources
+- PAIR-DT-01 warn-match en (en) warn-match: title, lines, confirm, choices and failed as the requirement's table → PAIR-DT-01 state and copy (all states / two locales, immutable/closed shape)
+- PAIR-DT-01 warn-mismatch en (en) warn-mismatch: title, lines, confirm, choices and failed as the requirement's table → PAIR-DT-01 state and copy (all states / two locales, immutable/closed shape)
+- PAIR-DT-01 need-token en (en) need-token: title, lines, confirm, choices and failed as the requirement's table → PAIR-DT-01 state and copy (all states / two locales, immutable/closed shape)
+- PAIR-DT-01 need-id en (en) need-id: title, lines, confirm, choices and failed as the requirement's table → PAIR-DT-01 state and copy (all states / two locales, immutable/closed shape)
+- PAIR-DT-01 id-mismatch en (en) id-mismatch: title, lines, confirm, choices and failed as the requirement's table → PAIR-DT-01 state and copy (all states / two locales, immutable/closed shape)
+- PAIR-DT-01 unpaired en (en) unpaired: title, lines, confirm, choices and failed as the requirement's table → PAIR-DT-01 state and copy (all states / two locales, immutable/closed shape)
+- PAIR-DT-01 paired en (en) paired: title, lines, confirm, choices and failed as the requirement's table → PAIR-DT-01 state and copy (all states / two locales, immutable/closed shape)
+- PAIR-DT-01 warn-match zh (zh) warn-match: title, lines, confirm, choices and failed as the requirement's table → PAIR-DT-01 state and copy (all states / two locales, immutable/closed shape)
+- PAIR-DT-01 warn-mismatch zh (zh) warn-mismatch: title, lines, confirm, choices and failed as the requirement's table → PAIR-DT-01 state and copy (all states / two locales, immutable/closed shape)
+- PAIR-DT-01 need-token zh (zh) need-token: title, lines, confirm, choices and failed as the requirement's table → PAIR-DT-01 state and copy (all states / two locales, immutable/closed shape)
+- PAIR-DT-01 need-id zh (zh) need-id: title, lines, confirm, choices and failed as the requirement's table → PAIR-DT-01 state and copy (all states / two locales, immutable/closed shape)
+- PAIR-DT-01 id-mismatch zh (zh) id-mismatch: title, lines, confirm, choices and failed as the requirement's table → PAIR-DT-01 state and copy (all states / two locales, immutable/closed shape)
+- PAIR-DT-01 unpaired zh (zh) unpaired: title, lines, confirm, choices and failed as the requirement's table → PAIR-DT-01 state and copy (all states / two locales, immutable/closed shape)
+- PAIR-DT-01 paired zh (zh) paired: title, lines, confirm, choices and failed as the requirement's table → PAIR-DT-01 state and copy (all states / two locales, immutable/closed shape)
+- PAIR-EP-01 frozen the result is deeply frozen and has exactly state, title, lines, confirm, choices, failed (and key) → PAIR-DT-01 state and copy (all states / two locales, immutable/closed shape)
+- PAIR-EP-02 lang "fr" lang "fr" → the en copy → PAIR-EP-02 fallback copy (one unsupported plus omitted)
+- PAIR-EP-02 lang "zh-CN" lang "zh-CN" → the en copy → PAIR-EP-02 fallback copy (one unsupported plus omitted)
+- PAIR-EP-02 lang "EN" lang "EN" → the en copy → PAIR-EP-02 fallback copy (one unsupported plus omitted)
+- PAIR-EP-02 lang "" lang "" → the en copy → PAIR-EP-02 fallback copy (one unsupported plus omitted)
+- PAIR-EP-02 lang undefined no lang → the en copy → PAIR-EP-02 fallback copy (one unsupported plus omitted)
+- PAIR-BVA-01 lastSeenAt null en (en) lastSeenAt null → neverSeen → PAIR-BVA-01 never and epoch + PAIR-DT-01 state and copy (ordinary timestamps)
+- PAIR-BVA-01 lastSeenAt 0 (epoch) en (en) lastSeenAt 0 (epoch) → Intl medium/short in the zone → PAIR-BVA-01 never and epoch + PAIR-DT-01 state and copy (ordinary timestamps)
+- PAIR-BVA-01 lastSeenAt a time en (en) lastSeenAt a time → Intl medium/short in the zone → PAIR-BVA-01 never and epoch + PAIR-DT-01 state and copy (ordinary timestamps)
+- PAIR-BVA-01 lastSeenAt null zh (zh) lastSeenAt null → neverSeen → PAIR-BVA-01 never and epoch + PAIR-DT-01 state and copy (ordinary timestamps)
+- PAIR-BVA-01 lastSeenAt 0 (epoch) zh (zh) lastSeenAt 0 (epoch) → Intl medium/short in the zone → PAIR-BVA-01 never and epoch + PAIR-DT-01 state and copy (ordinary timestamps)
+- PAIR-BVA-01 lastSeenAt a time zh (zh) lastSeenAt a time → Intl medium/short in the zone → PAIR-BVA-01 never and epoch + PAIR-DT-01 state and copy (ordinary timestamps)
+- PAIR-EP-03 zones the time is written in the given IANA zone (Pacific/Auckland, America/Los_Angeles differ) → PAIR-EP-03 zones (two valid zones, invalid-zone fallback)
+- PAIR-EP-03 zone "Mars/Olympus" an invalid or absent zone "Mars/Olympus" → the process default zone, no throw → PAIR-EP-03 zones (two valid zones, invalid-zone fallback)
+- PAIR-EP-03 zone "" an invalid or absent zone "" → the process default zone, no throw → PAIR-EP-03 zones (two valid zones, invalid-zone fallback)
+- PAIR-EP-03 zone "not a zone" an invalid or absent zone "not a zone" → the process default zone, no throw → PAIR-EP-03 zones (two valid zones, invalid-zone fallback)
+- PAIR-EP-03 zone undefined an invalid or absent zone undefined → the process default zone, no throw → PAIR-EP-03 zones (two valid zones, invalid-zone fallback)
+- PAIR-EP-04 nameless en (en) a nameless bound pair is shown as "ID: <id>" in the warning → PAIR-BVA-01 never and epoch + PAIR-DT-01 state and copy (ordinary timestamps)
+- PAIR-EP-04 nameless zh (zh) a nameless bound pair is shown as "ID: <id>" in the warning → PAIR-BVA-01 never and epoch + PAIR-DT-01 state and copy (ordinary timestamps)
+- PAIR-DT-02 name-taken named paired en (en) nameIssue name-taken (a name) in paired → one more line kind name-taken → PAIR-DT-02 name refusal beside state (four pairwise representatives)
+- PAIR-DT-02 name-taken named unpaired en (en) nameIssue name-taken (a name) in unpaired → one more line kind name-taken → PAIR-DT-02 name refusal beside state (four pairwise representatives)
+- PAIR-DT-02 name-taken named warn-match en (en) nameIssue name-taken (a name) in warn-match → one more line kind name-taken → PAIR-DT-02 name refusal beside state (four pairwise representatives)
+- PAIR-DT-02 name-taken named need-id en (en) nameIssue name-taken (a name) in need-id → one more line kind name-taken → PAIR-DT-02 name refusal beside state (four pairwise representatives)
+- PAIR-DT-02 name-taken nameless paired en (en) nameIssue name-taken (no name) in paired → one more line kind name-taken → PAIR-DT-02 name refusal beside state (four pairwise representatives)
+- PAIR-DT-02 name-taken nameless unpaired en (en) nameIssue name-taken (no name) in unpaired → one more line kind name-taken → PAIR-DT-02 name refusal beside state (four pairwise representatives)
+- PAIR-DT-02 name-taken nameless warn-match en (en) nameIssue name-taken (no name) in warn-match → one more line kind name-taken → PAIR-DT-02 name refusal beside state (four pairwise representatives)
+- PAIR-DT-02 name-taken nameless need-id en (en) nameIssue name-taken (no name) in need-id → one more line kind name-taken → PAIR-DT-02 name refusal beside state (four pairwise representatives)
+- PAIR-DT-02 name-invalid named paired en (en) nameIssue name-invalid (a name) in paired → one more line kind name-invalid → PAIR-DT-02 name refusal beside state (four pairwise representatives)
+- PAIR-DT-02 name-invalid named unpaired en (en) nameIssue name-invalid (a name) in unpaired → one more line kind name-invalid → PAIR-DT-02 name refusal beside state (four pairwise representatives)
+- PAIR-DT-02 name-invalid named warn-match en (en) nameIssue name-invalid (a name) in warn-match → one more line kind name-invalid → PAIR-DT-02 name refusal beside state (four pairwise representatives)
+- PAIR-DT-02 name-invalid named need-id en (en) nameIssue name-invalid (a name) in need-id → one more line kind name-invalid → PAIR-DT-02 name refusal beside state (four pairwise representatives)
+- PAIR-DT-02 name-invalid nameless paired en (en) nameIssue name-invalid (no name) in paired → one more line kind name-invalid → PAIR-DT-02 name refusal beside state (four pairwise representatives)
+- PAIR-DT-02 name-invalid nameless unpaired en (en) nameIssue name-invalid (no name) in unpaired → one more line kind name-invalid → PAIR-DT-02 name refusal beside state (four pairwise representatives)
+- PAIR-DT-02 name-invalid nameless warn-match en (en) nameIssue name-invalid (no name) in warn-match → one more line kind name-invalid → PAIR-DT-02 name refusal beside state (four pairwise representatives)
+- PAIR-DT-02 name-invalid nameless need-id en (en) nameIssue name-invalid (no name) in need-id → one more line kind name-invalid → PAIR-DT-02 name refusal beside state (four pairwise representatives)
+- PAIR-DT-02 name-taken named paired zh (zh) nameIssue name-taken (a name) in paired → one more line kind name-taken → PAIR-DT-02 name refusal beside state (four pairwise representatives)
+- PAIR-DT-02 name-taken named unpaired zh (zh) nameIssue name-taken (a name) in unpaired → one more line kind name-taken → PAIR-DT-02 name refusal beside state (four pairwise representatives)
+- PAIR-DT-02 name-taken named warn-match zh (zh) nameIssue name-taken (a name) in warn-match → one more line kind name-taken → PAIR-DT-02 name refusal beside state (four pairwise representatives)
+- PAIR-DT-02 name-taken named need-id zh (zh) nameIssue name-taken (a name) in need-id → one more line kind name-taken → PAIR-DT-02 name refusal beside state (four pairwise representatives)
+- PAIR-DT-02 name-taken nameless paired zh (zh) nameIssue name-taken (no name) in paired → one more line kind name-taken → PAIR-DT-02 name refusal beside state (four pairwise representatives)
+- PAIR-DT-02 name-taken nameless unpaired zh (zh) nameIssue name-taken (no name) in unpaired → one more line kind name-taken → PAIR-DT-02 name refusal beside state (four pairwise representatives)
+- PAIR-DT-02 name-taken nameless warn-match zh (zh) nameIssue name-taken (no name) in warn-match → one more line kind name-taken → PAIR-DT-02 name refusal beside state (four pairwise representatives)
+- PAIR-DT-02 name-taken nameless need-id zh (zh) nameIssue name-taken (no name) in need-id → one more line kind name-taken → PAIR-DT-02 name refusal beside state (four pairwise representatives)
+- PAIR-DT-02 name-invalid named paired zh (zh) nameIssue name-invalid (a name) in paired → one more line kind name-invalid → PAIR-DT-02 name refusal beside state (four pairwise representatives)
+- PAIR-DT-02 name-invalid named unpaired zh (zh) nameIssue name-invalid (a name) in unpaired → one more line kind name-invalid → PAIR-DT-02 name refusal beside state (four pairwise representatives)
+- PAIR-DT-02 name-invalid named warn-match zh (zh) nameIssue name-invalid (a name) in warn-match → one more line kind name-invalid → PAIR-DT-02 name refusal beside state (four pairwise representatives)
+- PAIR-DT-02 name-invalid named need-id zh (zh) nameIssue name-invalid (a name) in need-id → one more line kind name-invalid → PAIR-DT-02 name refusal beside state (four pairwise representatives)
+- PAIR-DT-02 name-invalid nameless paired zh (zh) nameIssue name-invalid (no name) in paired → one more line kind name-invalid → PAIR-DT-02 name refusal beside state (four pairwise representatives)
+- PAIR-DT-02 name-invalid nameless unpaired zh (zh) nameIssue name-invalid (no name) in unpaired → one more line kind name-invalid → PAIR-DT-02 name refusal beside state (four pairwise representatives)
+- PAIR-DT-02 name-invalid nameless warn-match zh (zh) nameIssue name-invalid (no name) in warn-match → one more line kind name-invalid → PAIR-DT-02 name refusal beside state (four pairwise representatives)
+- PAIR-DT-02 name-invalid nameless need-id zh (zh) nameIssue name-invalid (no name) in need-id → one more line kind name-invalid → PAIR-DT-02 name refusal beside state (four pairwise representatives)
+- ASK-PILE-EP-02 the removed permission card an open the removed permission card beside an own question card: only the question row is drawn and counted; no Allow once, Reject, Permission word, reason box or DSH source line → ASK-PILE-EP-02 only own questions are actionable (foreign-only frame → same frame plus own card)
+- ASK-PILE-EP-02 the removed permission card alone a frame with only an open the removed permission card: no pile at all and nothing to answer → ASK-PILE-EP-02 only own questions are actionable (foreign-only frame → same frame plus own card)
+- ASK-PILE-EP-02 a card of another kind an open a card of another kind beside an own question card: only the question row is drawn and counted; no Allow once, Reject, Permission word, reason box or DSH source line → ASK-PILE-EP-02 only own questions are actionable (foreign-only frame → same frame plus own card)
+- ASK-PILE-EP-02 a card of another kind alone a frame with only an open a card of another kind: no pile at all and nothing to answer → ASK-PILE-EP-02 only own questions are actionable (foreign-only frame → same frame plus own card)
+- ASK-PILE-EP-02 a card with no kind an open a card with no kind beside an own question card: only the question row is drawn and counted; no Allow once, Reject, Permission word, reason box or DSH source line → ASK-PILE-EP-02 only own questions are actionable (foreign-only frame → same frame plus own card)
+- ASK-PILE-EP-02 a card with no kind alone a frame with only an open a card with no kind: no pile at all and nothing to answer → ASK-PILE-EP-02 only own questions are actionable (foreign-only frame → same frame plus own card)
+- ASK-PILE-BVA-02 row 1, 3 and 100 folded the folded heading carries the total row count, capped 99+ → ASK-PILE-ST-02 fold and unfold (ordinary and over-cap count) + ASK-PILE-BVA-01 open boundaries
+- HEALTH-EP-01 asks not JSON asks stale → a frame that is not JSON keeps the notice and the disabled controls → HEALTH-EP-01 invalid ask frames (each bad payload on same locked state)
+- HEALTH-EP-01 asks null asks stale → a frame that is null keeps the notice and the disabled controls → HEALTH-EP-01 invalid ask frames (each bad payload on same locked state)
+- HEALTH-EP-01 asks no cards array asks stale → a frame that is no cards array keeps the notice and the disabled controls → HEALTH-EP-01 invalid ask frames (each bad payload on same locked state)
+- HEALTH-EP-01 asks an array asks stale → a frame that is an array keeps the notice and the disabled controls → HEALTH-EP-01 invalid ask frames (each bad payload on same locked state)
+- HEALTH-ST-06 Reconnect reopens the asks stream asks closed → one Reconnect press closes the old EventSource and opens one new asks stream, stale until its frame → HEALTH-ST-05 asks closed → Reconnect → stale → live (includes old carrier closed)

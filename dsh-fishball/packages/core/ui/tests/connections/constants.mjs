@@ -17,11 +17,9 @@ export const CARRIER = Object.freeze({
   retired: Object.freeze(['/api/fishball/strip', '/api/fishball/asks/events', '/api/fishball-taskboard/events']),
 })
 
-/** R2: the constant count of Fishball EventSources with any reader mounted, and the topic counts tried. */
+/** R2: one carrier regardless of reader or amenity count. */
 export const COUNT = Object.freeze({
   fishball: SEAM_PAGE_STREAM.perPage,
-  /** Amenity topic counts that must all give the same count (boundary 0, 1, many, and far past the old budget). */
-  topics: Object.freeze([0, 1, 5, 20]),
   manyTopics: 20,
 })
 

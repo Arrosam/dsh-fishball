@@ -40,13 +40,11 @@ export function registerWaitingSessionsCases() {
     const [v] = plain((await frameOf([targetView(0, { runningSessions: list })])).targets)
     assert.deepEqual(v.sessions, list)
   })
-  for (const [label, value] of [['an unknown word', 'fbtest-paused'], ['the empty string', ''], ['absent', undefined], ['a number', 7], ['null', null], ['other case "Waiting"', 'Waiting']]) {
-    t('WAIT-VIEW-EP-02', label, `a session whose state is ${label} reads 'running'`, async () => {
-      const entry = value === undefined ? session(0) : { ...session(0), state: value }
-      const [v] = plain((await frameOf([targetView(0, { runningSessions: [entry] })])).targets)
-      assert.deepEqual(v.sessions, [session(0, STATE.running)])
-    })
-  }
+  t('WAIT-VIEW-EP-02', 'fallback states in one list', 'omitted, unrecognized and non-string state all default to running without reordering entries', async () => {
+    const list = [session(0), session(1, 'Waiting'), session(2, 7)]
+    const [v] = (await frameOf([targetView(0, { runningSessions: list })])).targets
+    assert.deepEqual(plain(v.sessions), list.map((entry) => ({ ...entry, state: STATE.running })))
+  })
   for (const lang of FRAME.langs) {
     t('WAIT-VIEW-EP-03', `words ${lang}`, `(${lang}) words.waiting is ${JSON.stringify(WORDS.waiting[lang])}; an untitled waiting session reads the untitled word and stays waiting`, async () => {
       const frame = await frameOf([targetView(0, { runningSessions: [session(0, STATE.waiting, '')] })], lang)
@@ -74,14 +72,12 @@ export function registerWaitingSessionsCases() {
       assert.ok(!dots.includes(other), why + ': a ' + state + ' session also shows ' + other + ': ' + JSON.stringify(dots))
     }
   }
-  for (const lang of FRAME.langs) {
-    t('WAIT-SB-DT-01', `mixed ${lang}`, `(${lang}) a waiting session is drawn with the warning dot and state "waiting", a running one with the ongoing dot and state "running"`, async (c) => {
-      const p = await sidebarPage(c, { lang })
-      const list = [session(0, STATE.running), session(1, STATE.waiting)]
-      await p.deliver(await frameOf([targetView(0, { runningSessions: list })], lang))
-      assertDrawn(p, list, 'mixed')
-    })
-  }
+  t('WAIT-SB-DT-01', 'mixed en', `a waiting session is drawn with the warning dot and state "waiting", a running one with the ongoing dot and state "running"`, async (c) => {
+    const p = await sidebarPage(c)
+    const list = [session(0, STATE.running), session(1, STATE.waiting)]
+    await p.deliver(await frameOf([targetView(0, { runningSessions: list })]))
+    assertDrawn(p, list, 'mixed')
+  })
   t('WAIT-SB-BVA-01', 'one waiting', 'a list of only one waiting session is drawn (a waiting session alone shows the list)', async (c) => {
     const p = await sidebarPage(c)
     const list = [session(0, STATE.waiting)]

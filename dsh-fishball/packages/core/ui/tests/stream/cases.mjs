@@ -105,38 +105,31 @@ export function registerStreamCases() {
     assert.equal(askControls(p).length, CONTROLS_PER_CARD)
     assert.equal(askControls(p).filter((n) => n.props.disabled !== true).length, LIVE_ENABLED_PER_CARD)
   })
-  for (const [label, raw] of BAD_FRAMES) {
-    caseTest('HEALTH-EP-01', `asks ${label}`, `asks stale → a frame that is ${label} keeps the notice and the disabled controls`, async (c) => {
-      const p = await dockPage(c)
-      await p.deliverAsks(askFrame(askCards(1)))
-      await p.fail(false)
+  caseTest('HEALTH-EP-01', 'invalid ask frames', 'malformed ask payloads preserve the stale notice and leave a cached question locked', async (c) => {
+    const p = await dockPage(c)
+    const cards = askCards(1)
+    await p.deliverAsks(askFrame(cards))
+    await p.fail(false)
+    for (const [label, raw] of BAD_FRAMES) {
       await p.deliverAsksRaw(badText(raw))
-      assert.equal(p.byHook(HEALTH_HOOK.notice, HEALTH.stale, within(p)).length, 1)
-      assert.ok(askControls(p).every((n) => n.props.disabled === true))
-    })
-  }
+      assert.equal(p.byHook(HEALTH_HOOK.notice, HEALTH.stale, within(p)).length, 1, label)
+      const controls = askControls(p)
+      assert.equal(controls.length, CONTROLS_PER_CARD, label)
+      assert.ok(controls.every((n) => n.props.disabled === true), label)
+    }
+  })
   caseTest('HEALTH-ST-05', 'asks closed → Reconnect → stale → live', 'asks closed → Reconnect: the notice is stale (not closed) until a frame arrives, then gone', async (c) => {
     const p = await dockPage(c)
     const cards = askCards(1)
     await p.deliverAsks(askFrame(cards))
+    const old = p.carriers()
     await p.fail(true)
     await p.press(p.byHook(HEALTH_HOOK.retry, undefined, within(p))[0])
+    assert.ok(old.every((source) => source.closed))
     assert.equal(p.byHook(HEALTH_HOOK.notice, HEALTH.stale, within(p)).length, 1, show(noticeOf(p).map((n) => n.props[HEALTH_HOOK.notice])))
     assert.equal(p.carriers().length, 1)
     await p.deliverAsks(askFrame(cards))
     assert.deepEqual(noticeOf(p, within(p)), [])
-  })
-  // Re-baselined (MULTI-3 requirement D): the dock's streams are the ask cards' only; the shared
-  // Reconnect across the sidebar and the asks is the sidebar's own row (TGT-SB-ST-06).
-  caseTest('HEALTH-ST-06', 'Reconnect reopens the asks stream', 'asks closed → one Reconnect press closes the old EventSource and opens one new asks stream, stale until its frame', async (c) => {
-    const p = await dockPage(c)
-    await p.deliverAsks(askFrame(askCards(1)))
-    const old = p.carriers()
-    await p.fail(true)
-    await p.press(p.byHook(HEALTH_HOOK.retry, undefined, within(p))[0])
-    assert.ok(old.every((s) => s.closed), 'an old EventSource stayed open')
-    assert.equal(p.carriers().length, 1)
-    assert.equal(p.root()?.props[HEALTH_HOOK.asksStale], HEALTH.stale)
   })
   caseTest('HEALTH-ST-07', 'remount after closed', 'a stream closed, then every card unmounted and mounted again → it reads stale (not closed) until a frame', async (c) => {
     const p = await dockPage(c)

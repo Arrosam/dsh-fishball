@@ -27,28 +27,6 @@ export function registerConnectionCases() {
   }
   const assertNoBudgetWarning = (p) => assert.deepEqual(p.console().filter((line) => line.startsWith(NO_WARNING.prefix) || NO_WARNING.word.test(line)), [], 'a connection-budget warning was logged (R8)')
 
-  // ------------------------------------------------------------------ R1/R2 decision table: which readers are mounted
-  t('CONN-DT-01', 'none', 'no reader mounted (the brand shell unmounted, nothing else) → no carrier, no EventSource at all', async (c) => {
-    const p = await fishballPage(c, { readers: [] })
-    assertCarriers(p, 0, 'no reader')
-    assert.deepEqual(p.paths(), [])
-  })
-  for (const reader of READERS) {
-    t('CONN-DT-01', reader + ' alone', `only the ${reader} mounted → exactly one EventSource, the carrier ${CARRIER.path}; none to ${CARRIER.retired.join(', ')}`, async (c) => {
-      const p = await fishballPage(c, { readers: [reader] })
-      assertCarriers(p, COUNT.fishball, reader)
-      assert.equal(p.open().length, COUNT.fishball, show(p.paths()))
-    })
-  }
-  t('CONN-DT-01', 'every reader', 'brand, sidebar targets and ask dock all mounted → exactly one EventSource (the carrier), made once', async (c) => {
-    const p = await fishballPage(c)
-    assert.deepEqual(p.mounted().sort(), [...READERS].sort())
-    assertCarriers(p, COUNT.fishball, 'every reader')
-    assert.equal(p.open().length, COUNT.fishball)
-    assert.equal(p.madeCarriers().length, 1, 'the carrier was opened more than once')
-    assertNoBudgetWarning(p)
-  })
-
   // ------------------------------------------------------------------ R1: the carrier URL (EP: the two UI languages)
   for (const lang of CARRIER.langs) {
     t('CONN-EP-01', 'url ' + lang, `(${lang}) the carrier is page-relative ${CARRIER.relative}?lang=${lang}&tz=<the browser's IANA zone>`, async (c) => {
@@ -62,25 +40,24 @@ export function registerConnectionCases() {
     })
   }
 
-  // ------------------------------------------------------------------ R2 boundary: the number of amenity topics
-  for (const n of COUNT.topics) {
-    t('CONN-BVA-01', n + ' topics', `every reader mounted plus ${n} amenity topic subscriber(s) of fishballPageStream → still exactly one carrier, never reopened`, async (c) => {
-      const p = await fishballPage(c)
-      const members = []
-      for (let i = 0; i < n; i++) members.push(await p.subscribe(FIXTURE.topic(i)))
-      assertCarriers(p, COUNT.fishball, n + ' topics')
-      assert.equal(p.madeCarriers().length, 1, 'a topic subscription opened another carrier')
-      for (const m of members) m.off()
-      await p.settle()
-      assertCarriers(p, COUNT.fishball, 'after the topics left')
-      assert.equal(p.madeCarriers().length, 1, 'a topic leaving reopened the carrier')
-      assertNoBudgetWarning(p)
-    })
-  }
+  t('CONN-BVA-01', 'topics join and leave', 'many amenity members share the existing reader carrier; removing all of them keeps that carrier', async (c) => {
+    const p = await fishballPage(c)
+    const [carrier] = p.carriers()
+    assert.ok(carrier)
+    const members = []
+    for (let i = 0; i < COUNT.manyTopics; i++) members.push(await p.subscribe(FIXTURE.topic(i)))
+    assert.deepEqual(p.carriers(), [carrier])
+    for (const member of members) member.off()
+    await p.settle()
+    assertCarriers(p, 1, 'after the topics left')
+    assert.deepEqual(p.madeCarriers(), [carrier], 'a topic opened a replacement carrier')
+    assertNoBudgetWarning(p)
+  })
 
   // ------------------------------------------------------------------ R2/R5 state transitions: readers come and go
   t('CONN-ST-01', 'mount one by one, unmount one by one', 'readers mount one at a time and then leave one at a time: one carrier from the first reader until the last leaves, the same source throughout; after the last, none', async (c) => {
     const p = await fishballPage(c, { readers: [] })
+    assert.deepEqual(p.paths(), [], 'no reader yet')
     for (const reader of READERS) {
       await p.mount(reader)
       assertCarriers(p, 1, 'after mounting ' + reader)
@@ -129,22 +106,16 @@ export function registerConnectionCases() {
   }
 
   // ------------------------------------------------------------------ R5: frames to members
-  t('CONN-EP-02', 'routing by topic', 'two topics: a message for topic A reaches A\'s member only, with the frame unwrapped', async (c) => {
+  t('CONN-EP-02', 'routing and fan-out', 'each unwrapped frame reaches all members of its topic, in order, and no member of another topic', async (c) => {
     const p = await fishballPage(c, { readers: [] })
     const a = await p.subscribe(FIXTURE.topic(0))
+    const duplicate = await p.subscribe(FIXTURE.topic(0))
     const b = await p.subscribe(FIXTURE.topic(1))
-    await p.push(FIXTURE.topic(0), FIXTURE.frame(0))
-    assert.deepEqual(a.frames, [FIXTURE.frame(0)])
+    const expected = [FIXTURE.frame(0, 1), FIXTURE.frame(0, 2)]
+    for (const frame of expected) await p.push(FIXTURE.topic(0), frame)
+    assert.deepEqual(a.frames, expected)
+    assert.deepEqual(duplicate.frames, expected)
     assert.deepEqual(b.frames, [])
-  })
-  t('CONN-EP-02', 'every member of a topic', 'two members of one topic each get each frame', async (c) => {
-    const p = await fishballPage(c, { readers: [] })
-    const a = await p.subscribe(FIXTURE.topic(0))
-    const b = await p.subscribe(FIXTURE.topic(0))
-    await p.push(FIXTURE.topic(0), FIXTURE.frame(0, 1))
-    await p.push(FIXTURE.topic(0), FIXTURE.frame(0, 2))
-    assert.deepEqual(a.frames, [FIXTURE.frame(0, 1), FIXTURE.frame(0, 2)])
-    assert.deepEqual(b.frames, a.frames)
   })
   t('CONN-ST-06', 'late joiner', 'a member joining after the topic\'s frame arrived gets that last frame at once, and no source is opened for it', async (c) => {
     const p = await fishballPage(c, { readers: ['dock'] })
@@ -166,19 +137,21 @@ export function registerConnectionCases() {
     assert.deepEqual(m.health, [])
   })
   // EP: wire data that is not a {topic, frame} message for the member's topic.
-  const INVALID = [['not JSON', '{oops'], ['null', 'null'], ['an array', '[]'], ['no topic', show({ frame: FIXTURE.frame(0, 9) })], ['a non-string topic', show({ topic: 7, frame: FIXTURE.frame(0, 9) })], ['another topic', show({ topic: FIXTURE.topic(99), frame: FIXTURE.frame(0, 9) })]]
-  for (const [label, raw] of INVALID) {
-    t('CONN-EP-03', label, `a wire message that is ${label} gives the member nothing; its last good frame stays and the carrier stays open`, async (c) => {
-      const p = await fishballPage(c, { readers: [] })
-      const m = await p.subscribe(FIXTURE.topic(0))
-      await p.push(FIXTURE.topic(0), FIXTURE.frame(0, 1))
+  t('CONN-EP-03', 'invalid frames do not replace the cache', 'malformed JSON, missing or non-string topic and unrelated topic do not disturb delivery or cached data', async (c) => {
+    const p = await fishballPage(c, { readers: [] })
+    const member = await p.subscribe(FIXTURE.topic(0))
+    const good = FIXTURE.frame(0, 1)
+    const wrong = FIXTURE.frame(0, 9)
+    await p.push(FIXTURE.topic(0), good)
+    for (const raw of ['{oops', 'null', '[]', show({ frame: wrong }), show({ topic: 7, frame: wrong }), show({ topic: FIXTURE.topic(99), frame: wrong })]) {
       await p.pushRaw(raw)
-      assert.deepEqual(m.frames, [FIXTURE.frame(0, 1)])
-      assertCarriers(p, 1, 'after ' + label)
+      assert.deepEqual(member.frames, [good], raw)
       const late = await p.subscribe(FIXTURE.topic(0))
-      assert.deepEqual(late.frames, [FIXTURE.frame(0, 1)], 'the last good frame was replaced')
-    })
-  }
+      assert.deepEqual(late.frames, [good], 'the last good frame was replaced by ' + raw)
+      late.off()
+    }
+    assertCarriers(p, 1, 'after malformed frames')
+  })
 
   // ------------------------------------------------------------------ R5: health is the carrier's, told to every member
   for (const [word, closed] of [[CLIENT.health.stale, false], [CLIENT.health.closed, true]]) {

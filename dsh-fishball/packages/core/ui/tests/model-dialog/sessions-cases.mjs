@@ -39,26 +39,13 @@ export function registerSessionsCases() {
   const t = (id, row, title, fn) => caseTest(id, row, title, fn)
 
   // ====================================================================== frame (unit)
-  for (const n of [0, 1, 3]) {
-    t('SES-VIEW-BVA-01', `${n} sessions`, `${n} running session(s) → sessions has ${n} entries {sessionId, title} in core's order`, async () => {
-      const list = running(n)
-      const [v] = plain((await frameOf([targetView(0, { runningSessions: list })])).targets)
-      assert.deepEqual(v.sessions, withState(list))
-    })
-  }
-  for (const [label, value] of [['null', null], ['absent', undefined], ['not an array', SESSION.badValue]]) {
-    t('SES-VIEW-EP-01', `unknown ${label}`, `runningSessions ${label} → sessions []`, async () => {
-      const overrides = value === undefined ? {} : { runningSessions: value }
-      const [v] = (await frameOf([targetView(0, overrides)])).targets
-      assert.deepEqual(plain(v.sessions), [])
-    })
-  }
-  for (const state of [ST.connecting, ST.failed, ST.notSet, FIXTURE.unknownState]) {
-    t('SES-VIEW-EP-02', `state ${state}`, `a ${state} target with a known list → sessions [] (never a stale claim)`, async () => {
-      const [v] = (await frameOf([targetView(0, { state, runningSessions: running(2) })])).targets
-      assert.deepEqual(plain(v.sessions), [])
-    })
-  }
+  t('SES-VIEW-BVA-01', 'mixed session lists', 'one frame keeps session order per target, defaults absent state to running, and exposes no stale or malformed lists', async () => {
+    const list = running(3)
+    const unavailable = [null, undefined, SESSION.badValue].map((runningSessions, i) => targetView(i + 1, { runningSessions }))
+    const disconnected = [ST.connecting, ST.failed, ST.notSet, FIXTURE.unknownState].map((state, i) => targetView(i + 4, { state, runningSessions: list }))
+    const { targets } = await frameOf([targetView(0, { runningSessions: list }), ...unavailable, ...disconnected])
+    assert.deepEqual(plain(targets.map((v) => v.sessions)), [withState(list), ...unavailable.concat(disconnected).map(() => [])])
+  })
   for (const lang of FRAME.langs) {
     t('SES-VIEW-EP-03', `untitled ${lang}`, `(${lang}) an empty title reads ${JSON.stringify(WORDS.untitled[lang])}; words.sessions is ${JSON.stringify(WORDS.heading[lang])}`, async () => {
       const frame = await frameOf([targetView(0, { runningSessions: [{ sessionId: SESSION.plainId, title: '' }] })], lang)
@@ -108,14 +95,6 @@ export function registerSessionsCases() {
     assert.deepEqual(p.sidebarNodes().filter((n) => n.tag === 'b'), [])
     assert.ok(!p.sidebarNodes().some((n) => n.props.dangerouslySetInnerHTML !== undefined))
   })
-  for (const [label, overrides] of [['no session', { runningSessions: [] }], ['unknown', { runningSessions: null }], ['not connected', { state: ST.failed, runningSessions: running(1) }]]) {
-    t('SES-SB-DT-01', label, `${label} → no sessions list`, async (c) => {
-      const p = await sidebarPage(c)
-      await p.deliver(await frameOf([targetView(0, overrides)]))
-      assert.deepEqual(lists(p), [])
-      assert.deepEqual(items(p), [])
-    })
-  }
   t('SES-SB-ST-01', 'sessions end', 'one running → shown; the next frame with none → the list is gone', async (c) => {
     const p = await sidebarPage(c)
     await p.deliver(await frameOf([targetView(0, { runningSessions: running(1) })]))

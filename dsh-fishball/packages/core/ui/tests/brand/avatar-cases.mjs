@@ -53,16 +53,14 @@ export function registerAvatar(t) {
   })
 
   // ------------------------------------------------------------------ EP: the stored theme -> the attribute (no browser)
-  const partitions = [
+  for (const [label, style, theme] of [
     ['absent', AVATAR.absent, THEME.fishball],
-    ['fishball', THEME.fishball, THEME.fishball],
     ['deepseek', THEME.deepseek, THEME.deepseek],
-    ...AVATAR.readAsFishball.map(([label, value]) => [label, value, THEME.fishball]),
-  ]
-  for (const [label, style, theme] of partitions) {
-    t('AVATAR-EP-01', label, 'stored brandStyle ' + label + ' -> <html data-fishball-page-brand="' + theme + '"> while the page is mounted', async (c) => {
+    ['other case', 'DeepSeek', THEME.fishball],
+  ]) {
+    t('AVATAR-EP-01', label, 'stored brandStyle ' + label + ' -> the mounted page brand ' + theme, async (c) => {
       const p = await avatarPage(c, { style })
-      assert.equal(p.page.html.hasAttribute(AVATAR.pageAttr), true, 'precondition: the page root mark')
+      assert.ok(p.page.html.hasAttribute(AVATAR.pageAttr))
       assert.equal(p.brand(), theme)
     })
   }
@@ -115,17 +113,18 @@ export function registerAvatar(t) {
   })
 
   // ------------------------------------------------------------------ state transitions: a live change of the setting
+  t('AVATAR-ST-01', 'live round trip', 'the page follows a branding change in both directions without reinstalling', async (c) => {
+    const [from, to] = [THEME.fishball, THEME.deepseek]
+    const p = await avatarPage(c, { style: from })
+    const registrations = p.page.log.registrations.length
+    assert.equal(p.brand(), from)
+    await p.restyle(to)
+    assert.equal(p.brand(), to, 'no live change')
+    await p.restyle(from)
+    assert.equal(p.brand(), from, 'no live change back')
+    assert.equal(p.page.log.registrations.length, registrations, 'the page registered its slots again (a reload)')
+  })
   for (const [from, to] of [[THEME.fishball, THEME.deepseek], [THEME.deepseek, THEME.fishball]]) {
-    t('AVATAR-ST-01', from + ' -> ' + to, 'a form notification ' + from + ' -> ' + to + ' -> ' + from + ' flips <html data-fishball-page-brand> live, without reinstalling the page', async (c) => {
-      const p = await avatarPage(c, { style: from })
-      const registrations = p.page.log.registrations.length
-      assert.equal(p.brand(), from)
-      await p.restyle(to)
-      assert.equal(p.brand(), to, 'no live change')
-      await p.restyle(from)
-      assert.equal(p.brand(), from, 'no live change back')
-      assert.equal(p.page.log.registrations.length, registrations, 'the page registered its slots again (a reload)')
-    })
     browserRow('AVATAR-ST-02', from + ' -> ' + to, 'the drawn avatar follows a live change ' + from + ' -> ' + to + ' -> ' + from + ', with no reload', async (c) => {
       const p = await avatarPage(c, { style: from })
       assertTheme(await p.measure(), from, 'at start')

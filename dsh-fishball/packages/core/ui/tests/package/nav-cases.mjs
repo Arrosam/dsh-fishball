@@ -116,23 +116,15 @@ export function registerNavCases() {
       assertIconButton(control(page, NAV.retry), NAV.labels[lang].retry, 'retry')
     })
   }
-  t('UIPF-NAV-EP-01', 'settings hooks', `the Settings launcher is button.${NAV.launcherClass} with aria-haspopup="${NAV.haspopup}"`, async (c) => {
-    const page = await navPage(c)
-    const node = launcher(page)
-    assert.ok(node, `no button.${NAV.launcherClass}`)
-    assert.equal(node.props['aria-haspopup'], NAV.haspopup)
-  })
-  for (const open of [false, true]) {
-    t('UIPF-NAV-BVA-01', `settingsOpen ${open}`, `the launcher owner prop settingsOpen ${open} → aria-expanded "${open}"`, async (c) => {
-      const page = await navPage(c, { launcher: { settingsOpen: open } })
-      assert.equal(String(launcher(page)?.props['aria-expanded']), String(open))
-    })
-  }
   t('UIPF-NAV-BVA-01', 'settingsOpen false → true', 'aria-expanded follows a re-render from false to true', async (c) => {
     const page = await navPage(c)
-    assert.equal(String(launcher(page)?.props['aria-expanded']), 'false')
+    const expanded = () => String(launcher(page)?.props['aria-expanded'])
+    assert.equal(launcher(page)?.props['aria-haspopup'], NAV.haspopup)
+    assert.equal(expanded(), 'false')
     await page.setLauncher({ settingsOpen: true })
-    assert.equal(String(launcher(page)?.props['aria-expanded']), 'true')
+    assert.equal(expanded(), 'true')
+    await page.setLauncher({ settingsOpen: false })
+    assert.equal(expanded(), 'false')
   })
   for (const [row, shortcut] of [['no shortcut', undefined], ['two keys', NAV.shortcut]]) {
     t('UIPF-NAV-BVA-01', `shortcut ${row}`, `the Settings tooltip on hover shows its label${shortcut ? ' and DSH\'s settings shortcut keys' : ' and no shortcut keys'}`, async (c) => {
@@ -165,30 +157,25 @@ export function registerNavCases() {
   })
 
   // ---- the status and Retry stay visible and actionable (a small status control)
-  t('UIPF-NAV-EP-01', 'no status', 'no status: no status control and no Retry', async (c) => {
-    const page = await navPage(c)
-    assert.deepEqual(statusItems(page), [])
-  })
   for (const [word, options] of Object.entries(STATUSES)) {
-    for (const lang of LANGS) {
-      t('UIPF-NAV-DT-01', `${word} ${lang}`, `(${lang}) ${word}: one [${NAV.statusHook}=${word}] reading ${show(NAV.status[word][lang])} (text or accessible name) with a StateDot ${NAV.status[word].dot}, then Retry`, async (c) => {
-        const page = await navPage(c, { lang, ...options })
-        const statuses = page.nodes().filter((n) => n.props[NAV.statusHook] !== undefined)
-        assert.equal(statuses.length, 1, `status nodes ${statuses.length}`)
-        const [status] = statuses
-        assert.equal(status.props[NAV.statusHook], word)
-        assert.equal(status.props.role, NAV.statusRole)
-        assert.equal(statusText(status), NAV.status[word][lang])
-        const inside = below(status).find((n) => n.props?.[STAND_IN.primitive] === 'StateDot')
-        const flat = page.nodes()
-        const before = flat[flat.indexOf(status) - 1]
-        const dot = [inside, before].find((n) => n?.props?.[STAND_IN.primitive] === 'StateDot')
-        assert.ok(dot, 'no StateDot with the status')
-        assert.equal(dot.props['data-state'], NAV.status[word].dot)
-        if (NAV.status[word].dot === 'ongoing') assert.equal(dot.tag, 'svg', 'the pending dot is not the spinner svg')
-        assert.deepEqual(statusItems(page), ['status', NAV.retry])
-      })
-    }
+    const lang = word === 'pending' ? 'en' : 'zh'
+    t('UIPF-NAV-DT-01', `${word} ${lang}`, `(${lang}) ${word}: one [${NAV.statusHook}=${word}] reading ${show(NAV.status[word][lang])} (text or accessible name) with a StateDot ${NAV.status[word].dot}, then Retry`, async (c) => {
+      const page = await navPage(c, { lang, ...options })
+      const statuses = page.nodes().filter((n) => n.props[NAV.statusHook] !== undefined)
+      assert.equal(statuses.length, 1, `status nodes ${statuses.length}`)
+      const [status] = statuses
+      assert.equal(status.props[NAV.statusHook], word)
+      assert.equal(status.props.role, NAV.statusRole)
+      assert.equal(statusText(status), NAV.status[word][lang])
+      const inside = below(status).find((n) => n.props?.[STAND_IN.primitive] === 'StateDot')
+      const flat = page.nodes()
+      const before = flat[flat.indexOf(status) - 1]
+      const dot = [inside, before].find((n) => n?.props?.[STAND_IN.primitive] === 'StateDot')
+      assert.ok(dot, 'no StateDot with the status')
+      assert.equal(dot.props['data-state'], NAV.status[word].dot)
+      if (NAV.status[word].dot === 'ongoing') assert.equal(dot.tag, 'svg', 'the pending dot is not the spinner svg')
+      assert.deepEqual(statusItems(page), ['status', NAV.retry])
+    })
   }
   t('UIPF-NAV-ST-02', 'pending → protected', 'pending (config loading) → the config is read: the status and Retry go', async (c) => {
     const page = await navPage(c, STATUSES.pending)

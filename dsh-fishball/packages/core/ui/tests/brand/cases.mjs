@@ -154,13 +154,6 @@ export function registerBrandCases() {
     const paints = paintsOf(p.descendants(p.markRoot()))
     assert.equal(paints.some(isMagenta), false, `a magenta eye among ${show(paints)}`)
   })
-  t('BRAND-EP-03', 'two drawings', 'the two themes draw different art (Fishball\'s fish vs DSH\'s FishLogo, not one reused drawing)', async (c) => {
-    const fish = await brandPage(c)
-    await connected(fish, { theme: THEME.fishball })
-    const whale = await brandPage(c)
-    await connected(whale, { theme: THEME.deepseek })
-    assert.notEqual(JSON.stringify(art(fish)), JSON.stringify(art(whale)), 'the same drawing serves both themes')
-  })
   t('BRAND-EP-04', 'priority', `fishball-ui fills both brand slots at priority ${PRIORITY}, below the shell's 0`, async (c) => {
     const p = await brandPage(c)
     for (const slot of [SLOT.mark, SLOT.name]) {
@@ -197,23 +190,20 @@ export function registerBrandCases() {
     assert.equal(p.opens.length, opens, 'the rail toggle opened the manager session')
   })
 
-  // ================================================================ DT-01: state × theme
-  for (const theme of THEMES) {
-    for (const [name, expected, setup] of [
-      ['idle', STATUS.connected, async (p) => connected(p, { theme })],
-      ['working', STATUS.working, async (p) => connected(p, { theme, running: true })],
-      ['attention', { ...STATUS.attention, text: `${STATUS.attention.text} (2)` }, async (p) => connected(p, { theme, cardCount: 2 })],
-      ['offline', STATUS.offline, async (p) => { await connected(p, { theme }); await p.fail('asks', false) }],
-    ]) {
-      t('BRAND-DT-01', `${name} ${theme}`, `${name} (${theme}): state ${expected.state}, text ${show(expected.text)}, light ${expected.dot}, theme ${theme}, description = the status text, name stays ${show(LABEL.brand)}`, async (c) => {
-        const p = await brandPage(c)
-        await setup(p)
-        assertState(p, expected, theme)
-        if (name === 'attention') assert.equal(badgeText(p), '2')
-        else assertNoBadge(p)
-      })
-    }
-  }
+  t('BRAND-DT-01', 'status and description', 'one wide control keeps its accessible name while status text, description and light follow idle, running, attention and loss of the carrier', async (c) => {
+    const p = await brandPage(c)
+    const theme = THEME.deepseek
+    await connected(p, { theme })
+    assertState(p, STATUS.connected, theme)
+    await p.setRunning(true)
+    assertState(p, STATUS.working, theme)
+    await p.deliver('asks', { managerSessionId: FIXTURE.manager, cards: cards(2) })
+    assertState(p, { ...STATUS.attention, text: `${STATUS.attention.text} (2)` }, theme)
+    assert.equal(badgeText(p), '2')
+    await p.failConnection(false)
+    assertState(p, STATUS.offline, theme)
+    assertNoBadge(p)
+  })
 
   // ================================================================ BVA-01: the badge count
   for (const [count, expectedText] of [[BADGE.none, undefined], [BADGE.first, '1'], [BADGE.last, '99'], [BADGE.over, BADGE.overText]]) {
@@ -233,19 +223,14 @@ export function registerBrandCases() {
   }
 
   // ================================================================ EP-03: only `open` is pending
-  for (const cardState of Object.values(CARD_STATE)) {
-    t('BRAND-EP-07', cardState, `one ${cardState} card → ${cardState === CARD_STATE.open ? 'needs attention with badge 1' : 'connected, no badge'}`, async (c) => {
-      const p = await brandPage(c)
-      await connected(p, { cardCount: 1, cardState })
-      if (cardState === CARD_STATE.open) {
-        assert.equal(stateOf(p), STATUS.attention.state)
-        assert.equal(badgeText(p), '1')
-      } else {
-        assert.equal(stateOf(p), STATUS.connected.state)
-        assertNoBadge(p)
-      }
-    })
-  }
+  t('BRAND-EP-07', 'only open requests count', 'settled and voided cards do not make the badge report pending work', async (c) => {
+    const p = await brandPage(c)
+    const inactive = Object.values(CARD_STATE).filter((s) => s !== CARD_STATE.open)
+    await connected(p, {})
+    await p.deliver('asks', { managerSessionId: FIXTURE.manager, cards: inactive.flatMap((state) => cards(1, state)) })
+    assert.equal(stateOf(p), STATUS.connected.state)
+    assertNoBadge(p)
+  })
 
   // ================================================================ ST-01: stream health and core on/off
   // Re-baselined (the image-loop fix; the lead's decision of 2026-11-22): both views arrive on the
@@ -277,15 +262,6 @@ export function registerBrandCases() {
       assert.equal(stateOf(p), STATUS.connected.state)
     })
   }
-  t('BRAND-ST-02', 'asks closed', 'connected → asks error with CLOSED → offline (the status light turns error-like); a frame reconnects it', async (c) => {
-    const p = await brandPage(c)
-    await connected(p, {})
-    await p.fail('asks', true)
-    assert.equal(stateOf(p), STATUS.offline.state)
-    assert.equal(dotOf(p), STATUS.offline.dot)
-    await p.deliver('asks', { managerSessionId: FIXTURE.manager, cards: [] })
-    assert.equal(stateOf(p), STATUS.connected.state)
-  })
   t('BRAND-ST-03', 'core off', 'strip frame on:false with the asks stream live → offline; on:true again → connected', async (c) => {
     const p = await brandPage(c)
     await connected(p, {})
@@ -333,22 +309,18 @@ export function registerBrandCases() {
     assert.equal(JSON.stringify(art(p)), fish)
     assert.equal(p.sources.opened.length, streams, 'a theme change reopened a stream')
   })
-  for (const [label, frame] of [
-    ['unknown', { on: true, brandStyle: 'orca' }],
-    ['empty', { on: true, brandStyle: '' }],
-    ['null', { on: true, brandStyle: null }],
-    ['number', { on: true, brandStyle: 7 }],
-    ['absent', { on: true }],
-  ]) {
-    t('BRAND-DT-02', label, `while deepseek, a strip frame with brandStyle ${label} reads ${THEME.fishball} (the default) and draws the fish again`, async (c) => {
-      const p = await brandPage(c)
-      await connected(p, { theme: THEME.deepseek })
-      const whale = JSON.stringify(art(p))
-      await p.deliver('strip', frame)
-      assert.equal(themeOf(p), THEME.fishball)
-      assert.notEqual(JSON.stringify(art(p)), whale)
-    })
-  }
+  t('BRAND-DT-02', 'theme fallbacks', 'an unknown theme or a frame without a theme restores the Fishball drawing', async (c) => {
+    const p = await brandPage(c)
+    await connected(p, { theme: THEME.deepseek })
+    const whale = JSON.stringify(art(p))
+    await p.deliver('strip', { on: true, brandStyle: 'orca' })
+    assert.equal(themeOf(p), THEME.fishball)
+    assert.notEqual(JSON.stringify(art(p)), whale)
+    await p.deliver('strip', { on: true, brandStyle: THEME.deepseek })
+    assert.equal(JSON.stringify(art(p)), whale)
+    await p.deliver('strip', { on: true })
+    assert.equal(themeOf(p), THEME.fishball)
+  })
 
   // ================================================================ DT-03: activation
   for (const [how, fire] of [

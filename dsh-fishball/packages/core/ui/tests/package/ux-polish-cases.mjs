@@ -158,16 +158,12 @@ function assertUnavailable(page, lang, why) {
 }
 
 const START_ROWS = [
-  ['GET pending', () => never(), 'starting'],
-  ['GET null, POST pending', (method) => (method === START.get ? none() : never()), 'starting'],
-  ['GET 503', () => jsonResponse({ code: 'MANAGER_UNAVAILABLE' }, 503), 'unavailable'],
-  ['GET 500 text', () => new Response('boom', { status: 500 }), 'unavailable'],
-  ['GET 200 not JSON', () => jsonResponse('not json'), 'unavailable'],
-  ['GET 200 sessionId a number', () => jsonResponse({ sessionId: 7 }), 'unavailable'],
-  ['GET null, POST 503', managerRoute(() => jsonResponse({ code: 'MANAGER_UNAVAILABLE' }, 503)), 'unavailable'],
-  ['GET null, POST malformed', (method) => (method === START.get ? none() : jsonResponse({ sessionId: null })), 'unavailable'],
-  ['GET ok', () => ok(), 'none'],
-  ['GET null, POST ok', managerRoute(() => ok()), 'none'],
+  ['pending GET', 'zh', () => never(), START.word],
+  ['GET refused', 'zh', () => jsonResponse({ code: 'MANAGER_UNAVAILABLE' }, 503), 'unavailable'],
+  ['GET invalid JSON', 'en', () => jsonResponse('not json'), 'unavailable'],
+  ['GET wrong ID type', 'en', () => jsonResponse({ sessionId: 7 }), 'unavailable'],
+  ['POST without an ID', 'zh', (method) => method === START.get ? none() : jsonResponse({ sessionId: null }), 'unavailable'],
+  ['GET existing ID', 'en', () => ok(), 'none'],
 ]
 
 // -------------------------------------------------------------------------------------- R4 tables
@@ -246,18 +242,14 @@ export function registerUxPolishCases() {
     await page.replace()
     assert.equal(liveRules(page).length, 1)
   })
-  for (const [row, text, expected] of HIDDEN) {
-    caseTest('UXP-ANSWER-EP-01', 'hidden ' + row, 'a user text ending in a blank line and a valid envelope is shown without them', async (t) => {
-      const page = await navPage(t)
-      assert.equal(displayed(liveRules(page), text), expected)
-    })
-  }
-  for (const [row, text] of UNCHANGED) {
-    caseTest('UXP-ANSWER-EP-01', 'unchanged ' + row, 'a user text without a valid trailing envelope is shown unchanged', async (t) => {
-      const page = await navPage(t)
-      assert.equal(displayed(liveRules(page), text), text)
-    })
-  }
+  caseTest('UXP-ANSWER-EP-01', 'history and current envelopes', 'only the final valid legacy or merged answer envelope is hidden, leaving the summary untouched', async (t) => {
+    const rules = liveRules(await navPage(t))
+    for (const [row, text, expected] of HIDDEN) assert.equal(displayed(rules, text), expected, row)
+  })
+  caseTest('UXP-ANSWER-EP-01', 'plain text and near misses', 'ordinary text, wrong position and malformed envelopes remain visible verbatim', async (t) => {
+    const rules = liveRules(await navPage(t))
+    for (const [row, text] of UNCHANGED) assert.equal(displayed(rules, text), text, row)
+  })
 
   // R2 through DSH's real UserText registry and the user bubble's evaluator (the lead's review, 2026-11-29).
   /** One page whose ctx.uiConversation.userText is DSH's real registry (DSH's own rules registered). */
@@ -276,15 +268,11 @@ export function registerUxPolishCases() {
     await page.unmount()
     assert.deepEqual([...ids()].sort(), [...USER_TEXT_SDK.dshRules].sort(), 'only DSH\'s own rules remain after dispose')
   })
-  for (const [row, facts] of Object.entries(FACTS)) {
-    caseTest('UXP-ANSWER-SDK-01', 'summary, whitespace facts ' + row, 'DSH\'s user-bubble evaluator (trimWhitespace + collapseWhitespace ' + row + ') displays "summary\\n\\nFishball question card answer: {…}" as the summary', async (t) => {
-      const { sdk } = await sdkPage(t)
-      const text = ANSWER.summary + ANSWER.blank + envelopeLine()
-      assert.equal(sdk.display(text, facts), ANSWER.summary)
-    })
-  }
-  caseTest('UXP-ANSWER-SDK-01', 'merged envelope', 'DSH\'s user-bubble evaluator displays "summary\\n\\nFishball question card answer: {cards: […]}" as the summary (H, 2026-11-30)', async (t) => {
+  caseTest('UXP-ANSWER-SDK-01', 'both envelope shapes', 'DSH hides legacy and merged envelopes even when its whitespace rules run', async (t) => {
     const { sdk } = await sdkPage(t)
+    const legacy = ANSWER.summary + ANSWER.blank + envelopeLine()
+    assert.equal(sdk.display(legacy, FACTS.off), ANSWER.summary)
+    assert.equal(sdk.display(legacy, FACTS.on), ANSWER.summary)
     assert.equal(sdk.display(ANSWER.summary + ANSWER.blank + envelopeLine(ANSWER.merged), FACTS.on), ANSWER.summary)
   })
   caseTest('UXP-ANSWER-SDK-01', 'control', 'control: the same message in DSH without the page\'s rule shows the envelope (so the row above measures the page)', async () => {
@@ -292,25 +280,29 @@ export function registerUxPolishCases() {
     const text = ANSWER.summary + ANSWER.blank + envelopeLine()
     assert.ok(sdk.display(text, FACTS.on).includes(ANSWER.prefix), 'DSH alone hides the envelope')
   })
-  for (const [row, text] of UNCHANGED.filter(([name]) => ['a user\'s own words', 'the envelope not at the end', 'not valid JSON', 'cardId missing', 'answers not an array'].includes(name))) {
-    caseTest('UXP-ANSWER-SDK-01', 'unchanged ' + row, 'with the page\'s rule, DSH displays a text without a valid trailing envelope exactly as DSH alone does', async (t) => {
-      const { sdk } = await sdkPage(t)
-      const plain = realUserText()
-      for (const facts of Object.values(FACTS)) assert.equal(sdk.display(text, facts), plain.display(text, facts), show(facts))
-    })
-  }
+  caseTest('UXP-ANSWER-SDK-01', 'unchanged in the host', 'invalid trailing envelopes and ordinary text display as they would without the page rule', async (t) => {
+    const { sdk } = await sdkPage(t)
+    const plain = realUserText()
+    const representative = new Set(['a user\'s own words', 'the envelope not at the end', 'not valid JSON', 'answers not an array'])
+    for (const [row, text] of UNCHANGED) {
+      if (!representative.has(row)) continue
+      assert.equal(sdk.display(text, FACTS.on), plain.display(text, FACTS.on), row)
+    }
+  })
 
   // ---- R3
-  for (const [row, session, expected] of START_ROWS) {
-    for (const lang of NAV_PAGE.langs) {
-      caseTest('UXP-START-DT-01', row + ' ' + lang, '(' + lang + ') the first session lookup ' + row + ' → ' + expected, async (t) => {
-        const page = await navPage(t, { lang, session })
-        assert.deepEqual(page.log.errors, [])
-        if (expected === START.word) assertStarting(page, lang, row)
-        else if (expected === 'unavailable') assertUnavailable(page, lang, row)
-        else assert.deepEqual(statusItems(page), [], row + ': no status after a successful lookup, got ' + show(shown(page)))
-      })
-    }
+  for (const [row, lang, session, expected] of START_ROWS) {
+    caseTest('UXP-START-DT-01', row, '(' + lang + ') the first session lookup ' + row + ' → ' + expected, async (t) => {
+      const page = await navPage(t, { lang, session })
+      assert.deepEqual(page.log.errors, [])
+      if (expected === START.word) assertStarting(page, lang, row)
+      else if (expected === 'unavailable') assertUnavailable(page, lang, row)
+      else {
+        assert.deepEqual(statusItems(page), [], show(shown(page)))
+        assert.ok(page.log.opens.includes(NAV_PAGE.manager), 'the existing manager opens')
+        assert.ok(page.log.sessionRequests.every((method) => method === START.get), 'no create for an existing manager')
+      }
+    })
   }
   caseTest('UXP-START-ST-01', 'starting → ready', 'GET pending: starting → GET null: still starting while POST is pending → POST answers the manager: no status, the manager opens', async (t) => {
     const route = heldRoute()

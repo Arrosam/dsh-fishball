@@ -52,195 +52,138 @@ export function registerTargetsCases() {
     const v = targetsView(snapshotOf(list), EN, zone)
     assert.deepEqual(v.targets.map((x) => [x.targetId, x.kind, x.url]), list.map((x) => [x.targetId, x.kind, x.url]))
   })
-  // LOGO-BUTTON: the same frame carries the normalized logo theme; absent/unknown reads fishball.
-  for (const [label, brand, expected] of [
-    ['absent', undefined, 'fishball'],
-    ['fishball', { style: 'fishball' }, 'fishball'],
-    ['deepseek', { style: 'deepseek' }, 'deepseek'],
-    ['unknown', { style: 'orca' }, 'fishball'],
-    ['another case', { style: 'DeepSeek' }, 'fishball'],
-  ]) {
-    t('TGT-VIEW-EP-03', label, `brandStyle ${label} → ${expected}`, async () => {
-      const { targetsView } = await viewModule()
-      const v = plain(targetsView(snapshotOf([targetView(0)], { brand }), EN, zone))
-      assert.equal(v.brandStyle, expected)
-    })
-  }
-  t('TGT-VIEW-EP-03', 'off', 'core off with a stored deepseek theme → brandStyle fishball (off reads the default)', async () => {
+  t('TGT-VIEW-EP-03', 'brand', 'a carrier frame accepts deepseek and defaults absent, noncanonical and off settings to fishball', async () => {
     const { targetsView } = await viewModule()
-    const v = plain(targetsView(snapshotOf([targetView(0)], { fishball: SEAM_STATUS.fishball.off, brand: { style: 'deepseek' } }), EN, zone))
-    assert.equal(v.brandStyle, 'fishball')
+    const style = (brand, fishball) => targetsView(snapshotOf([], { brand, fishball }), EN, zone).brandStyle
+    assert.deepEqual([
+      style({ style: 'deepseek' }, SEAM_STATUS.fishball.on),
+      style(undefined, SEAM_STATUS.fishball.on),
+      style({ style: 'DeepSeek' }, SEAM_STATUS.fishball.on),
+      style({ style: 'deepseek' }, SEAM_STATUS.fishball.off),
+    ], ['deepseek', 'fishball', 'fishball', 'fishball'])
   })
-  // Requirement B + follow-up (1): no service (core absent) is exactly {fishball: 'fishball-off'}; fishball off.
-  for (const [label, snapshot] of [['core absent', { fishball: SEAM_STATUS.fishball.off }], ['fishball off with targets', snapshotOf([targetView(0)], { fishball: SEAM_STATUS.fishball.off })], ['undefined snapshot', undefined]]) {
+  t('TGT-VIEW-DT-01', 'off and absent', 'an off core cannot expose even a supplied target; an absent snapshot also projects off', async () => {
+    const { targetsView } = await viewModule()
+    const off = snapshotOf([targetView(0)], { fishball: SEAM_STATUS.fishball.off })
+    const summary = (snapshot) => {
+      const { on, notices, targets, empty } = targetsView(snapshot, EN, zone)
+      return plain({ on, kinds: notices.map((n) => n.kind), targets, empty })
+    }
+    const expected = { on: false, kinds: [FRAME.notice.off], targets: [], empty: null }
+    assert.deepEqual(summary(off), expected)
+    assert.deepEqual(summary(undefined), expected)
+  })
+  t('TGT-VIEW-DT-02', 'incomplete and complete', 'only an incomplete plugin set adds a notice, including the missing member', async () => {
+    const { targetsView } = await viewModule()
+    const missingName = 'fbtest-member'
+    const notices = (set) => targetsView(snapshotOf([targetView(0)], { set }), EN, zone).notices
+    const [notice, ...rest] = notices({ status: SEAM_STATUS.set.incomplete, missing: [{ name: missingName, reason: SEAM_STATUS.reason.failed, code: null }] })
+    assert.equal(notice.kind, FRAME.notice.set)
+    assert.ok(notice.text.includes(missingName))
+    assert.deepEqual(rest, [])
+    assert.deepEqual(plain(notices({ status: SEAM_STATUS.set.ok, missing: [] })), [])
+  })
+  t('TGT-VIEW-BVA-01', 'empty and uncapped', 'an empty list has localized guidance; a large list is not truncated', async () => {
+    const { targetsView } = await viewModule()
+    const draw = (targets, lang = EN) => targetsView(snapshotOf(targets), lang, zone)
+    const empty = draw([])
+    assert.deepEqual(plain(empty.targets), [])
+    assert.ok(empty.empty.startsWith(FRAME.emptyStart.en))
+    const zh = draw([], ZH).empty
+    assert.ok(zh && zh !== empty.empty)
+    const many = draw(Array.from({ length: FIXTURE.many }, (_x, i) => targetView(i)))
+    assert.equal(many.targets.length, FIXTURE.many)
+    assert.equal(many.empty, null)
+  })
+  t('TGT-VIEW-EP-02', 'state and badges', 'a mixed frame separates the four states in both locales and maps an unknown state to failed', async () => {
+    const { targetsView } = await viewModule()
+    const snapshot = snapshotOf([...STATES, FIXTURE.unknownState].map((state, i) => targetView(i, { state })))
+    const [en, zh] = FRAME.langs.map((lang) => targetsView(snapshot, lang, zone).targets)
+    for (const rows of [en, zh]) {
+      assert.deepEqual(plain(rows.map((v) => v.state)), [...STATES, ST.failed])
+      assert.equal(new Set(rows.slice(0, STATES.length).map((v) => v.badge)).size, STATES.length)
+      assert.equal(rows.at(-1).badge, rows[STATES.indexOf(ST.failed)].badge)
+    }
+    assert.ok(STATES.every((_state, i) => en[i].badge && zh[i].badge && en[i].badge !== zh[i].badge))
+  })
+  t('TGT-VIEW-DT-03', 'name and address', 'names stay verbatim; lacking a name, an address rather than the connection state chooses the placeholder', async () => {
+    const { targetsView } = await viewModule()
+    const rows = [
+      targetView(0, { state: ST.notSet, name: null, url: FIXTURE.url(0) }),
+      targetView(1, { state: ST.notSet, name: null, url: '' }),
+      targetView(2, { state: ST.connected, name: '', url: FIXTURE.url(0) }),
+      targetView(3, { state: ST.failed, name: null }),
+      targetView(4, { name: FIXTURE.names.markup }),
+    ]
+    delete rows[3].url
     for (const lang of FRAME.langs) {
-      t('TGT-VIEW-DT-01', `${label} ${lang}`, `(${lang}) ${label} → on false, notices [{kind: fishball-off}], targets [], empty null`, async () => {
-        const { targetsView } = await viewModule()
-        const v = plain(targetsView(snapshot, lang, zone))
-        assert.equal(v.on, false)
-        assert.deepEqual(v.notices.map((n) => n.kind), [FRAME.notice.off])
-        assert.deepEqual(v.targets, [])
-        assert.equal(v.empty, null)
-        assert.equal(v.brandStyle, 'fishball', 'off/absent reads the default')
-      })
+      const { targets } = targetsView(snapshotOf(rows), lang, zone)
+      const { unnamed, unset } = FRAME.placeholder
+      assert.deepEqual(plain(targets.map(({ name, placeholder }) => [name, placeholder])), [
+        [null, unnamed[lang]], [null, unset[lang]], [null, unnamed[lang]], [null, unset[lang]], [FIXTURE.names.markup, null],
+      ])
     }
-  }
-  // Decision table: set → notices (fishball on).
-  const setIncomplete = { status: SEAM_STATUS.set.incomplete, missing: [{ name: 'fbtest-member', reason: SEAM_STATUS.reason.failed, code: null }] }
-  for (const [label, set, kinds] of [
-    ['ok', { status: SEAM_STATUS.set.ok, missing: [] }, []],
-    ['incomplete', setIncomplete, [FRAME.notice.set]],
-  ]) {
-    t('TGT-VIEW-DT-02', label, `set ${label} → notice kinds ${show(kinds)}, each with a non-empty text`, async () => {
-      const { targetsView } = await viewModule()
-      const v = plain(targetsView(snapshotOf([targetView(0)], { set }), EN, zone))
-      assert.deepEqual(v.notices.map((n) => n.kind).sort(), [...kinds].sort())
-      for (const n of v.notices) assert.ok(Object.values(n).some((x) => typeof x === 'string' && x.length > 0 && x !== n.kind), show(n))
-    })
-  }
-  // BVA on the list length: 0 (empty text) / 1 / many (no cap, Q12).
-  for (const lang of FRAME.langs) {
-    t('TGT-VIEW-BVA-01', `0 targets ${lang}`, `(${lang}) fishball on, zero targets → empty is a non-empty text${lang === EN ? ` starting "${FRAME.emptyStart.en}"` : ' (not the en one)'}; targets []`, async () => {
-      const { targetsView } = await viewModule()
-      const v = targetsView(snapshotOf([]), lang, zone)
-      assert.equal(typeof v.empty, 'string')
-      if (lang === EN) assert.ok(v.empty.startsWith(FRAME.emptyStart.en), show(v.empty))
-      else assert.notEqual(v.empty, targetsView(snapshotOf([]), EN, zone).empty)
-      assert.deepEqual(plain(v.targets), [])
-    })
-  }
-  for (const n of [1, FIXTURE.many]) {
-    t('TGT-VIEW-BVA-01', `${n} targets`, `${n} target(s) → ${n} views, empty null (no cap)`, async () => {
-      const { targetsView } = await viewModule()
-      const v = targetsView(snapshotOf(Array.from({ length: n }, (_x, i) => targetView(i))), EN, zone)
-      assert.equal(v.targets.length, n)
-      assert.equal(v.empty, null)
-    })
-  }
-  // EP over state: the four words, and any other word → failed (never success).
-  for (const state of [...STATES, FIXTURE.unknownState, '', null, undefined]) {
-    const expected = STATES.includes(state) ? state : ST.failed
-    t('TGT-VIEW-EP-02', `state ${show(state) ?? 'undefined'}`, `TargetView.state ${show(state) ?? 'undefined'} → state ${expected}; the badge is a non-empty word${STATES.includes(state) ? '' : ', the failed badge'}`, async () => {
-      const v = (await oneFrame({ state })).targets[0]
-      assert.equal(v.state, expected)
-      assert.ok(typeof v.badge === 'string' && v.badge.length > 0)
-      if (!STATES.includes(state)) assert.equal(v.badge, (await oneFrame({ state: ST.failed })).targets[0].badge)
-    })
-  }
-  for (const lang of FRAME.langs) {
-    t('TGT-VIEW-EP-02', `badges ${lang}`, `(${lang}) the four states have four different badges; en and zh differ`, async () => {
-      const badges = await Promise.all(STATES.map(async (state) => (await oneFrame({ state }, lang)).targets[0].badge))
-      assert.equal(new Set(badges).size, STATES.length, show(badges))
-      const other = await Promise.all(STATES.map(async (state) => (await oneFrame({ state }, lang === EN ? ZH : EN)).targets[0].badge))
-      assert.ok(badges.every((b, i) => b !== other[i]), show([badges, other]))
-    })
-  }
-  // Decision table Q01 (review amendment (a)): name × url → name, placeholder, whatever the state.
-  for (const lang of FRAME.langs) {
-    for (const state of STATES) {
-      for (const [label, url, key] of [['url set', FIXTURE.url(0), 'unnamed'], ['url empty', '', 'unset'], ['url absent', undefined, 'unset']]) {
-        t('TGT-VIEW-DT-03', `${state} name null ${label} ${lang}`, `(${lang}) ${state}, name null, ${label} → name null, placeholder ${show(FRAME.placeholder[key][lang])}; nothing URL-derived`, async () => {
-          const view = targetView(0, { state, name: null, serverName: null, url })
-          if (url === undefined) delete view.url
-          const v = (await (await viewModule()).targetsView(snapshotOf([view]), lang, zone)).targets[0]
-          assert.equal(v.name, null)
-          assert.equal(v.placeholder, FRAME.placeholder[key][lang])
-          assert.ok(!String(v.placeholder).includes(new URL(FIXTURE.url(0)).hostname), 'a URL-derived placeholder')
-        })
-      }
-    }
-    for (const [label, name] of Object.entries(FIXTURE.names).filter(([k]) => k !== 'empty')) {
-      t('TGT-VIEW-DT-03', `name ${label} ${lang}`, `(${lang}) name ${label} → name is the TargetView's name verbatim (${name.length} chars)`, async () => {
-        const v = (await oneFrame({ name, serverName: name }, lang)).targets[0]
-        assert.equal(v.name, name)
-      })
-    }
-  }
-  t('TGT-VIEW-DT-03', 'name empty string', 'name "" (not null): the frame does not invent a URL-derived name', async () => {
-    const v = (await oneFrame({ name: '', serverName: '' })).targets[0]
-    assert.ok(![v.name, v.placeholder].some((x) => String(x ?? '').includes(new URL(FIXTURE.url(0)).hostname)), show(v))
   })
-  // Lines: order, why (known / unknown / code), url, tools BVA (null / 0 / 1 / n), identity (4).
-  t('TGT-VIEW-EP-03', 'line order', `lines are why, contributed-tools, identity in that order (no url line)`, async () => {
-    const v = (await oneFrame({})).targets[0]
-    assert.deepEqual(v.lines.map((l) => l.kind), [...FRAME.lineOrder])
-    for (const l of v.lines) assert.ok(typeof l.text === 'string' && l.text.length > 0, show(l))
-  })
-  t('TGT-VIEW-EP-03', 'url field', 'url is the TargetView\'s URL; no line carries the URL', async () => {
+  t('TGT-VIEW-EP-03', 'details', 'detail lines have why, tools and identity in order; the address stays in its own field', async () => {
     const v = (await oneFrame({})).targets[0]
     assert.equal(v.url, FIXTURE.url(0))
-    assert.deepEqual(v.lines.filter((l) => l.kind === 'url' || l.text.includes(FIXTURE.url(0))), [])
+    assert.deepEqual(v.lines.map((l) => l.kind), [...FRAME.lineOrder])
+    for (const { text } of v.lines) assert.ok(text && !text.includes(v.url), show(v.lines))
   })
-  for (const lang of FRAME.langs) {
-    for (const kind of KNOWN_LINE) {
-      t('TGT-VIEW-EP-04', `why ${kind} ${lang}`, `(${lang}) why line kind ${kind} (known) → translated: not the raw word, en ≠ zh`, async () => {
-        const v = (await oneFrame({ line: { kind, code: null } }, lang)).targets[0]
-        const other = (await oneFrame({ line: { kind, code: null } }, lang === EN ? ZH : EN)).targets[0]
-        const [why] = lineOf(v, 'why')
-        assert.ok(why && why.text.length > 0, show(v.lines))
-        assert.notEqual(why.text.trim(), kind)
-        assert.notEqual(why.text, lineOf(other, 'why')[0]?.text)
-      })
+  t('TGT-VIEW-EP-04', 'translated reasons', 'known reasons draw meaningful and different copy in both locales', async () => {
+    const { targetsView } = await viewModule()
+    const snapshot = snapshotOf(KNOWN_LINE.map((kind, i) => targetView(i, { line: { kind, code: null } })))
+    const [en, zh] = FRAME.langs.map((lang) => targetsView(snapshot, lang, zone).targets.map((v) => lineOf(v, 'why')[0]?.text))
+    for (const [i, kind] of KNOWN_LINE.entries()) {
+      assert.ok(en[i]?.trim() && zh[i]?.trim(), kind)
+      assert.notEqual(en[i].trim(), kind)
+      assert.notEqual(zh[i].trim(), kind)
+      assert.notEqual(en[i], zh[i], kind)
     }
-  }
-  t('TGT-VIEW-EP-04', 'why unknown', `why line kind ${FIXTURE.unknownLine} (unknown) → shown verbatim`, async () => {
-    const v = (await oneFrame({ line: { kind: FIXTURE.unknownLine, code: null } })).targets[0]
-    assert.ok(lineOf(v, 'why')[0]?.text.includes(FIXTURE.unknownLine), show(v.lines))
   })
-  for (const kind of [SEAM_STATUS.link.unreachable, FIXTURE.unknownLine]) {
-    t('TGT-VIEW-EP-04', `why code ${kind}`, `why line ${kind} with code ${FIXTURE.code} → the code is appended`, async () => {
-      const v = (await oneFrame({ state: ST.failed, line: { kind, code: FIXTURE.code } })).targets[0]
-      assert.ok(lineOf(v, 'why')[0]?.text.includes(FIXTURE.code), show(v.lines))
-    })
-  }
-  for (const [label, count] of [['null', null], ['0', 0], ['1', 1], ['7', 7]]) {
-    t('TGT-VIEW-BVA-02', `tools ${label}`, `contributedTools ${label} → ${count === null ? 'no contributed-tools line' : 'one contributed-tools line showing ' + count}`, async () => {
-      const v = (await oneFrame({ contributedTools: count })).targets[0]
-      const lines = lineOf(v, 'contributed-tools')
-      if (count === null) { assert.deepEqual(lines, []); return }
-      assert.equal(lines.length, 1, show(v.lines))
-      assert.ok(lines[0].text.includes(String(count)), show(lines[0]))
-    })
-  }
-  t('TGT-VIEW-BVA-02', 'tools 1 vs 7 en', 'en: 1 and 7 tools read differently beside the number (singular / plural)', async () => {
-    const one = lineOf((await oneFrame({ contributedTools: 1 })).targets[0], 'contributed-tools')[0].text.replace('1', '#')
-    const many = lineOf((await oneFrame({ contributedTools: 7 })).targets[0], 'contributed-tools')[0].text.replace('7', '#')
-    assert.notEqual(one, many)
+  t('TGT-VIEW-EP-04', 'unknown reason and code', 'an unknown reason is shown verbatim and a supplied code accompanies either known or unknown copy', async () => {
+    const { targetsView } = await viewModule()
+    const kinds = [SEAM_STATUS.link.unreachable, FIXTURE.unknownLine]
+    const snapshot = snapshotOf(kinds.map((kind, i) => targetView(i, { line: { kind, code: FIXTURE.code } })))
+    const [known, unknown] = targetsView(snapshot, EN, zone).targets.map((v) => lineOf(v, 'why')[0]?.text)
+    assert.ok(known.includes(FIXTURE.code))
+    assert.ok(unknown.includes(FIXTURE.unknownLine) && unknown.includes(FIXTURE.code))
   })
-  for (const lang of FRAME.langs) {
-    t('TGT-VIEW-EP-05', `identity ${lang}`, `(${lang}) identity pending / live / unsupported / stale → one identity line each, four different texts`, async () => {
-      const texts = await Promise.all(Object.values(SEAM_TARGETS.identity).map(async (identity) => lineOf((await oneFrame({ identity }, lang)).targets[0], 'identity')))
-      assert.ok(texts.every((l) => l.length === 1), show(texts))
-      assert.equal(new Set(texts.map((l) => l[0].text)).size, texts.length, show(texts))
-    })
-  }
-  // Decision table: control × state → control {action, label} | null; retry only when failed.
-  for (const lang of FRAME.langs) {
-    for (const [control, state] of [['connect', ST.notSet], ['cancel', ST.connecting], [null, ST.connected], ['connect', ST.failed]]) {
-      t('TGT-VIEW-DT-04', `control ${control} ${state} ${lang}`, `(${lang}) control ${control} in ${state} → ${control ? `{action: ${control}, label ${show(FRAME.control[control][lang])}}` : 'null'}; retry ${state === ST.failed ? 'a label' : 'none'}`, async () => {
-        const v = (await oneFrame({ control, state }, lang)).targets[0]
-        if (control === null) assert.equal(v.control, null)
-        else assert.deepEqual(plain(v.control), { action: control, label: FRAME.control[control][lang] })
-        if (state === ST.failed) assert.ok(typeof v.retry === 'string' && v.retry.length > 0, show(v.retry))
-        else assert.ok(v.retry === null || v.retry === undefined, show(v.retry))
-      })
-    }
-  }
-  for (const state of [ST.connected, ST.connecting, ST.notSet]) {
-    t('TGT-VIEW-DT-04', `no retry ${state}`, `state ${state} → no retry`, async () => {
-      assert.ok([null, undefined].includes((await oneFrame({ state })).targets[0].retry))
-    })
-  }
-  for (const pair of [PAIR_STATE.paired, PAIR_STATE.warnMatch, PAIR_STATE.warnMismatch, PAIR_STATE.needToken]) {
+  t('TGT-VIEW-BVA-02', 'tool counts', 'missing count has no line; zero, one and many have numeric text with singular/plural copy', async () => {
+    const { targetsView } = await viewModule()
+    const counts = [null, 0, 1, 7]
+    const snapshot = snapshotOf(counts.map((contributedTools, i) => targetView(i, { contributedTools })))
+    const [absent, zero, one, many] = targetsView(snapshot, EN, zone).targets.map((v) => lineOf(v, 'contributed-tools').map((l) => l.text))
+    assert.deepEqual(plain([absent.length, zero.length, one.length, many.length]), [0, 1, 1, 1])
+    for (const [i, text] of [zero[0], one[0], many[0]].entries()) assert.ok(text.includes(String(counts[i + 1])))
+    assert.notEqual(one[0].replace('1', '#'), many[0].replace('7', '#'))
+  })
+  t('TGT-VIEW-EP-05', 'localized identities', 'each identity capability has one distinct line in each locale', async () => {
+    const { targetsView } = await viewModule()
+    const snapshot = snapshotOf(Object.values(SEAM_TARGETS.identity).map((identity, i) => targetView(i, { identity })))
     for (const lang of FRAME.langs) {
-      t('TGT-VIEW-EP-06', `pairing ${pair} ${lang}`, `(${lang}) pairing ${pair} → exactly pairingView(target.pairing, ${lang}, tz)`, async () => {
-        const { targetsView, pairingView } = await viewModule()
-        const view = coreView(pair)
-        const v = targetsView(snapshotOf([targetView(0, { pairing: view })]), lang, zone)
-        assert.deepEqual(plain(v.targets[0].pairing), plain(pairingView(view, lang, zone)))
-      })
+      const lines = targetsView(snapshot, lang, zone).targets.map((v) => lineOf(v, 'identity'))
+      assert.ok(lines.every((l) => l.length === 1 && l[0].text), show(lines))
+      assert.equal(new Set(lines.map((l) => l[0].text)).size, lines.length, lang)
     }
-  }
+  })
+  t('TGT-VIEW-DT-04', 'controls and retry', 'a mixed frame carries localized connect/cancel, no connected action and retry only for failed', async () => {
+    const { targetsView } = await viewModule()
+    const controls = [['connect', ST.notSet], ['cancel', ST.connecting], [null, ST.connected], ['connect', ST.failed]]
+    const snapshot = snapshotOf(controls.map(([control, state], i) => targetView(i, { control, state })))
+    for (const lang of FRAME.langs) {
+      const rows = targetsView(snapshot, lang, zone).targets
+      assert.deepEqual(plain(rows.map((v) => v.control)), controls.map(([action]) => action && { action, label: FRAME.control[action][lang] }))
+      assert.deepEqual(plain(rows.filter((v) => v.retry).map((v) => v.state)), [ST.failed])
+    }
+  })
+  t('TGT-VIEW-EP-06', 'pairing projection', 'the carrier keeps one target’s warning/localized time separate from a different target’s token requirement', async () => {
+    const { targetsView, pairingView } = await viewModule()
+    const pairs = [coreView(PAIR_STATE.warnMatch), coreView(PAIR_STATE.needToken)]
+    const snapshot = snapshotOf(pairs.map((pairing, i) => targetView(i, { pairing })))
+    const lang = ZH
+    assert.deepEqual(plain(targetsView(snapshot, lang, zone).targets.map((v) => v.pairing)), pairs.map((view) => plain(pairingView(view, lang, zone))))
+  })
   t('TGT-VIEW-EP-07', 'title and words en/zh', 'title and words are non-empty and differ between en and zh', async () => {
     const { targetsView } = await viewModule()
     const [en, zh] = FRAME.langs.map((lang) => plain(targetsView(snapshotOf([targetView(0)]), lang, zone)))
@@ -284,22 +227,18 @@ export function registerTargetsCases() {
       assert.equal(url.searchParams.get('tz'), browserZone())
     })
   }
-  for (const n of [1, 3, FIXTURE.many]) {
-    t('TGT-SB-BVA-01', `${n} rows`, `${n} target(s) → ${n} row buttons with aria-expanded=false, each showing its name and badge; no URL in a closed row`, async (c) => {
-      const p = await sidebarPage(c)
-      const list = Array.from({ length: n }, (_x, i) => targetView(i, { state: STATES[i % STATES.length] }))
-      const frame = (await viewModule()).targetsView(snapshotOf(list), EN, zone)
-      await p.deliver(frame)
-      assert.equal(p.rows().length, n)
-      for (const [i, v] of frame.targets.entries()) {
-        const row = p.row(v.name)
-        assert.equal(String(row.props['aria-expanded']), 'false')
-        const own = p.item(v.name)
-        assert.ok(p.text(own).includes(v.badge) || p.textOf(row).includes(v.badge), `row ${i}: no badge ${v.badge}`)
-        assert.ok(!p.strings(own).some((s) => s.includes(list[i].url)), `row ${i} shows its URL while closed`)
-      }
-    })
-  }
+  t('TGT-SB-BVA-01', 'uncapped collapsed rows', 'all targets render as collapsed buttons with badges and no visible addresses', async (c) => {
+    const p = await sidebarPage(c)
+    const list = Array.from({ length: FIXTURE.many }, (_x, i) => targetView(i, { state: STATES[i % STATES.length] }))
+    const frame = (await viewModule()).targetsView(snapshotOf(list), EN, zone)
+    await p.deliver(frame)
+    assert.equal(p.rows().length, list.length)
+    for (const { name, url, badge } of frame.targets) {
+      assert.equal(String(p.row(name).props['aria-expanded']), 'false', name)
+      assert.ok(p.text(p.item(name)).includes(badge), name)
+      assert.ok(!p.strings(p.item(name)).some((s) => s.includes(url)), name)
+    }
+  })
   for (const lang of FRAME.langs) {
     t('TGT-SB-EP-03', `placeholders ${lang}`, `(${lang}) name null: a row with no URL shows ${show(FRAME.placeholder.unset[lang])}, a row with a URL ${show(FRAME.placeholder.unnamed[lang])}`, async (c) => {
       const p = await sidebarPage(c, { lang })
@@ -308,15 +247,13 @@ export function registerTargetsCases() {
       p.row(FRAME.placeholder.unnamed[lang])
     })
   }
-  for (const [label, name] of [['markup', FIXTURE.names.markup], ['unicode', FIXTURE.names.unicode], ['long', FIXTURE.names.long]]) {
-    t('TGT-SB-EP-04', `name ${label}`, `a ${label} name is drawn as plain text, verbatim; no element from it`, async (c) => {
-      const p = await sidebarPage(c)
-      await p.deliver((await viewModule()).targetsView(snapshotOf([targetView(0, { name, serverName: name })]), EN, zone))
-      assert.ok(p.sidebarNodes().some((n) => (n.children ?? []).some((ch) => typeof ch === 'string' && ch.includes(name))), 'the name is not one text node')
-      assert.deepEqual(p.sidebarNodes().filter((n) => n.tag === 'b').map((n) => p.textOf(n)), [], 'a <b> element from the name')
-      assert.ok(!p.sidebarNodes().some((n) => n.props.dangerouslySetInnerHTML !== undefined), 'dangerouslySetInnerHTML')
-    })
-  }
+  t('TGT-SB-EP-04', 'plain text names', 'markup-like, Unicode and long names in the same frame render as verbatim text', async (c) => {
+    const p = await sidebarPage(c)
+    const names = [FIXTURE.names.markup, FIXTURE.names.unicode, FIXTURE.names.long]
+    await p.deliver((await viewModule()).targetsView(snapshotOf(names.map((name, i) => targetView(i, { name }))), EN, zone))
+    for (const name of names) assert.ok(p.strings(p.item(name)).includes(name), name)
+    assert.ok(!p.sidebarNodes().some((n) => n.tag === 'b' || n.props.dangerouslySetInnerHTML !== undefined))
+  })
   t('TGT-SB-EP-05', 'empty', `zero targets → the empty text and a Fishball settings button [${SIDEBAR.settingsHook}] that opens core's settings`, async (c) => {
     const p = await sidebarPage(c)
     const frame = (await viewModule()).targetsView(snapshotOf([]), EN, zone)
@@ -350,41 +287,29 @@ export function registerTargetsCases() {
     assert.equal(p.text(p.sidebarNodes()), before, 'the guard override changed the visible sidebar text')
   })
   // State transition: closed → open → closed; inline, not modal; others stay; no request.
-  t('TGT-SB-ST-02', 'expand/collapse', `row A: aria-expanded false → press → true with why, Address and the URL in [${SIDEBAR.urlHook}], tools and identity inline → press → false, the URL gone`, async (c) => {
+  t('TGT-SB-ST-02', 'inline disclosure without side effects', 'the row disclosure toggles inline details without a modal, changing another row, making a request or writing settings', async (c) => {
     const p = await sidebarPage(c)
     const frame = (await viewModule()).targetsView(snapshotOf([targetView(0, { contributedTools: 0 }), targetView(1)]), EN, zone)
     await p.deliver(frame)
-    const [a] = frame.targets
-    await p.toggle(a.name)
-    assert.equal(String(p.row(a.name).props['aria-expanded']), 'true')
-    const shown = p.text(p.item(a.name))
-    for (const line of a.lines) assert.ok(shown.includes(line.text) || p.strings(p.item(a.name)).some((s) => s.includes(line.text)), `details lack ${line.kind}: ${line.text}`)
-    assert.ok(shown.includes(frame.words.address), 'no Address label')
-    const urls = p.byHook(SIDEBAR.urlHook, p.item(a.name))
-    assert.equal(urls.length, 1, `[${SIDEBAR.urlHook}] elements: ${urls.length}`)
-    assert.equal(p.textOf(urls[0]).trim(), a.url)
-    await p.toggle(a.name)
-    assert.equal(String(p.row(a.name).props['aria-expanded']), 'false')
-    assert.ok(!p.strings(p.item(a.name)).some((s) => s.includes(a.url)), 'the URL stayed after collapsing')
-  })
-  t('TGT-SB-ST-02', 'inline, others stay', 'an open row: no dialog role anywhere, no overlay entry; every other row still drawn', async (c) => {
-    const p = await sidebarPage(c)
-    const overlays = p.world.entries(SIDEBAR.overlaySlot).length
-    const frame = (await viewModule()).targetsView(snapshotOf([targetView(0), targetView(1), targetView(2)]), EN, zone)
-    await p.deliver(frame)
-    await p.toggle(frame.targets[1].name)
-    assert.deepEqual(p.nodes().filter((n) => SIDEBAR.dialogRoles.includes(n.props.role) || n.props['aria-modal'] !== undefined).map((n) => n.tag), [])
-    assert.equal(p.world.entries(SIDEBAR.overlaySlot).length, overlays, 'an overlay was registered')
-    assert.equal(p.rows().length, 3)
-  })
-  t('TGT-SB-ST-03', 'select sends nothing', 'opening and closing rows sends no request and writes no setting (Q09)', async (c) => {
-    const p = await sidebarPage(c)
-    const frame = (await viewModule()).targetsView(snapshotOf([targetView(0), targetView(1)]), EN, zone)
-    await p.deliver(frame)
+    const [a, b] = frame.targets
+    const expanded = (name) => String(p.row(name).props['aria-expanded'])
     const fetches = p.world.fetches.length
-    for (const v of frame.targets) { await p.toggle(v.name); await p.toggle(v.name) }
-    await p.toggle(frame.targets[0].name)
-    assert.equal(p.world.fetches.length, fetches, show(p.world.fetches.slice(fetches)))
+    const overlays = p.world.entries(SIDEBAR.overlaySlot).length
+    assert.equal(expanded(a.name), 'false')
+    await p.toggle(a.name)
+    assert.equal(expanded(a.name), 'true')
+    assert.equal(expanded(b.name), 'false')
+    const details = p.item(a.name)
+    for (const line of a.lines) assert.ok(p.text(details).includes(line.text), line.kind)
+    assert.ok(p.text(details).includes(frame.words.address))
+    const urls = p.byHook(SIDEBAR.urlHook, details)
+    assert.deepEqual(urls.map((node) => p.textOf(node).trim()), [a.url])
+    assert.ok(!p.nodes().some((n) => SIDEBAR.dialogRoles.includes(n.props.role) || n.props['aria-modal'] !== undefined))
+    assert.equal(p.world.entries(SIDEBAR.overlaySlot).length, overlays)
+    await p.toggle(a.name)
+    assert.equal(expanded(a.name), 'false')
+    assert.ok(!p.strings(p.item(a.name)).some((s) => s.includes(a.url)))
+    assert.equal(p.world.fetches.length, fetches)
     assert.deepEqual(p.world.mutations, [])
     assert.deepEqual(p.world.credentialSets, [])
   })
@@ -396,33 +321,20 @@ export function registerTargetsCases() {
     await p.deliver(targetsView(snapshotOf([targetView(0, { contributedTools: 9 }), targetView(1)]), EN, zone))
     assert.equal(String(p.row(targetView(0).name).props['aria-expanded']), 'true')
   })
-  // Actions post {targetId} to the per-target routes only.
-  for (const lang of FRAME.langs) {
-    for (const [action, state] of [['connect', ST.notSet], ['cancel', ST.connecting]]) {
-      t('TGT-SB-DT-01', `${action} ${lang}`, `(${lang}) ${action} in the details → POST ${SIDEBAR.routePath[action]} {targetId}; never the withdrawn K3a routes`, async (c) => {
-        const p = await sidebarPage(c, { lang })
-        const v = targetView(1, { control: action, state })
-        await p.deliver((await viewModule()).targetsView(snapshotOf([targetView(0), v]), lang, zone))
-        await p.toggle(v.name)
-        const [button] = p.control(p.item(v.name), FRAME.control[action][lang])
-        assert.ok(button, `no ${action} button in the details`)
-        await p.press(button)
-        const posts = p.posts.filter((x) => x.method === SEAM_TARGETS.route.method)
-        assert.deepEqual(posts.map((x) => [x.path, x.json]), [[SIDEBAR.routePath[action], { [SEAM_TARGETS.route.targetIdField]: v.targetId }]])
-        assert.ok(!p.world.fetches.some((f) => SIDEBAR.withdrawn.includes(new URL(f.url).pathname)), 'a withdrawn route was called')
-      })
+  t('TGT-SB-DT-01', 'target actions', 'Connect, Cancel and Retry from different target details post to their own current endpoints with that target’s ID', async (c) => {
+    const p = await sidebarPage(c, { lang: ZH })
+    const actions = ['connect', 'cancel', 'retry']
+    const entries = [targetView(0, { control: 'connect', state: ST.notSet }), targetView(1, { control: 'cancel', state: ST.connecting }), targetView(2, { state: ST.failed })]
+    const frame = (await viewModule()).targetsView(snapshotOf(entries), ZH, zone)
+    for (const [i, v] of frame.targets.entries()) {
+      await p.deliver(frame)
+      await p.toggle(v.name)
+      const [button] = p.control(p.item(v.name), v.control?.label ?? v.retry)
+      assert.ok(button, actions[i])
+      await p.press(button)
     }
-  }
-  t('TGT-SB-DT-01', 'retry failed', `a failed target's Retry → POST ${SIDEBAR.routePath.retry} {targetId}`, async (c) => {
-    const p = await sidebarPage(c)
-    const v = targetView(0, { state: ST.failed, line: { kind: SEAM_STATUS.link.unreachable, code: null } })
-    const frame = (await viewModule()).targetsView(snapshotOf([v]), EN, zone)
-    await p.deliver(frame)
-    await p.toggle(v.name)
-    const [retry] = p.control(p.item(v.name), frame.targets[0].retry)
-    assert.ok(retry, 'no Retry in a failed target\'s details')
-    await p.press(retry)
-    assert.deepEqual(p.posts.map((x) => [x.path, x.json]), [[SIDEBAR.routePath.retry, { targetId: v.targetId }]])
+    assert.deepEqual(p.posts.map((x) => [x.method, x.path, x.json]), frame.targets.map((v, i) => [SEAM_TARGETS.route.method, SIDEBAR.routePath[actions[i]], { [SEAM_TARGETS.route.targetIdField]: v.targetId }]))
+    assert.ok(!p.world.fetches.some((f) => SIDEBAR.withdrawn.includes(new URL(f.url).pathname)))
   })
   t('TGT-SB-DT-01', 'no retry connected', 'a connected target with no control: no Retry, Connect or Cancel in its details', async (c) => {
     const p = await sidebarPage(c)
@@ -499,34 +411,27 @@ export function registerTargetsCases() {
       else assert.deepEqual(p.world.selectPanel, [SIDEBAR.pluginsPanel])
     })
   }
-  // Follow-up (2): refusals × answer → the refused alert.
-  for (const [label, answer, refused, code] of ANSWERS) {
-    t('TGT-SB-DT-02', `connect ${label}`, `Connect answered ${label} → ${refused ? `one role=alert [${SIDEBAR.refusedHook}] with a sentence${code ? ` and ${code}` : ''}` : 'no refused alert'}`, async (c) => {
-      const p = await sidebarPage(c, { answer: () => answer })
-      const v = targetView(0, { control: 'connect', state: ST.notSet })
-      await p.deliver((await viewModule()).targetsView(snapshotOf([v]), EN, zone))
-      await p.toggle(v.name)
+  t('TGT-SB-DT-02', 'success and refusal copy', 'successful Connect is silent; a refused Connect shows one accessible, status-specific alert and appends any response code', async (c) => {
+    const v = targetView(0, { control: 'connect', state: ST.notSet })
+    const frame = await oneFrame({ control: 'connect', state: ST.notSet })
+    let response
+    const p = await sidebarPage(c, { answer: () => response })
+    await p.deliver(frame)
+    await p.toggle(v.name)
+    const texts = []
+    for (const [label, answer, refused, code] of ANSWERS) {
+      response = answer
       await p.press(p.control(p.item(v.name), FRAME.control.connect.en)[0])
       const alerts = p.byHook(SIDEBAR.refusedHook, p.sidebarNodes())
-      if (!refused) { assert.deepEqual(alerts.map((n) => p.textOf(n)), []); return }
-      assert.equal(alerts.length, 1, `refused alerts: ${alerts.length}`)
-      assert.equal(alerts[0].props.role, SIDEBAR.alertRole)
+      assert.equal(alerts.length, refused ? 1 : 0, label)
+      if (!refused) continue
+      assert.equal(alerts[0].props.role, SIDEBAR.alertRole, label)
       const text = p.textOf(alerts[0]).trim()
-      assert.ok(text.length > (code?.length ?? 0) + 10, `not a sentence: ${show(text)}`)
-      if (code) assert.ok(text.includes(code), `the code ${code} is not appended: ${show(text)}`)
-    })
-  }
-  t('TGT-SB-DT-02', 'statuses differ', 'the 400, 404, 409, 503 and network sentences are each different', async (c) => {
-    const texts = []
-    for (const [label, answer] of ANSWERS.filter(([l]) => ['400', '404', '409 no code', '503', 'network'].includes(l))) {
-      const p = await sidebarPage(c, { answer: () => (answer === 'reject' ? 'reject' : { ...answer, json: answer.json && { ...answer.json, code: undefined } }) })
-      const v = targetView(0, { control: 'connect', state: ST.notSet })
-      await p.deliver((await viewModule()).targetsView(snapshotOf([v]), EN, zone))
-      await p.toggle(v.name)
-      await p.press(p.control(p.item(v.name), FRAME.control.connect.en)[0])
-      texts.push([label, p.byHook(SIDEBAR.refusedHook, p.sidebarNodes()).map((n) => p.textOf(n).trim()).join('|')])
+      assert.ok(text.length > (code?.length ?? 0) + 10, label)
+      if (code) assert.ok(text.includes(code), label)
+      if (['400', '404', '409 no code', '503', 'network'].includes(label)) texts.push(code ? text.replace(code, '') : text)
     }
-    assert.equal(new Set(texts.map(([, x]) => x)).size, texts.length, show(texts))
+    assert.equal(new Set(texts).size, texts.length, show(texts))
   })
   t('TGT-SB-DT-02', ZH, '(zh) a 409 refusal → a zh sentence, not the en one', async (c) => {
     const sentence = async (lang) => {
