@@ -192,7 +192,7 @@ caseTest(id, '', 'selection-to-quote in the Fishball conversation', { skip: unav
   })
 
   // Stock DSH excludes ordinary tool details, even when open. The Fishball bubble is the user-visible message.
-  await t.test('message_user: partial multiline excerpt becomes a native quote and reaches the manager on Send', async () => {
+  await t.test('legacy message: partial multiline excerpt becomes a native quote and reaches the manager on Send', async () => {
     await attach(tab, UI.message, TEXT.first, TEXT.second, excerpt)
     await tab.click(UI.send)
     assert.equal(await tab.requestWith(TEXT.draft), TEXT.draft + '\n\n> ' + TEXT.first + '\n> ' + TEXT.second)

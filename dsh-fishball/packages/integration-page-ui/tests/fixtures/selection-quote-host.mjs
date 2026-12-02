@@ -24,6 +24,7 @@ const host = (pkg, file = 'index.js') => import(pathToFileURL(join(process.env.F
 export const name = 'fishball-quote-fixture'
 export const inject = ['connection', 'tools']
 let managerId
+let directReply
 export async function apply(ctx) {
   const { defineTool } = await host('dsh-tools')
   ctx.effect(() => ctx.tools.register(defineTool({
@@ -34,7 +35,7 @@ export async function apply(ctx) {
     async execute() { return 'Recorded' },
   })))
   ctx.effect(() => ctx.connection.fetch.register({
-    path: FIXTURE.route, methods: ['GET', 'POST'], requestBody: 'buffered', fetch: () => Response.json({ sessionId: managerId ?? null }),
+    path: FIXTURE.route, methods: ['GET', 'POST'], requestBody: 'buffered', fetch: () => Response.json({ sessionId: managerId ?? null, directReply: directReply ?? null }),
   }))
 }
 
@@ -72,6 +73,10 @@ async function boot() {
     if (Date.now() >= deadline) throw new Error('Scripted transcript did not finish: ' + JSON.stringify(model.requests))
     await sleep(FIXTURE.pollMs)
   }
+  // The scripted send above is historical, not a tool offered by the current core.
+  const lastLegacy = agent.session.snapshotEvents().findLast(({ type }) => type === 'turn/end')
+  if (!lastLegacy) throw new Error('The legacy transcript has no completed turn')
+  directReply = { version: 1, sessionId, lastLegacyTurn: lastLegacy.data.turn, afterSeq: lastLegacy.seq }
   process.on('message', message => {
     if (message === 'requests') process.send(model.requests.filter(request => request.sessionId === sessionId))
   })
