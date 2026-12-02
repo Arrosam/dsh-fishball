@@ -27,6 +27,7 @@ const OPTIONS = { timeout: 120_000 }
 const step = (...texts) => texts.map((text) => ({ text }))
 const eventsOf = (journal, type) => journal.filter((event) => event.type === type)
 const hasWelcome = ({ system, last }) => [system, ...last.map(({ text }) => text)].some((text) => F.welcome.test(text))
+const welcomeAdmissions = (journal) => eventsOf(journal, CORE_WORLD.userMessage).filter(({ data }) => data.content.some(({ text }) => typeof text === 'string' && F.welcome.test(text))).map(({ seq }) => seq)
 
 async function manager(t) {
   const h = await bootCore(undefined, { profileConfig: NATIVE_MANAGER })
@@ -83,8 +84,9 @@ test('direct reply: preparing a manager is silent and only a completed owner rep
   assert.ok(hasWelcome(first), 'Stop did not consume the welcome')
   assert.ok(first.tools.includes(F.cardTool), 'questions still use cards')
   assert.ok(!first.tools.includes(F.retiredTool), 'history is not a callable tool')
-  const [next] = await send(world, [step(F.finalA)])
-  assert.equal(hasWelcome(next), false, 'a completed visible owner reply consumes the welcome')
+  const introductions = welcomeAdmissions(await journalOf(world))
+  await send(world, [step(F.finalA)])
+  assert.deepEqual(welcomeAdmissions(await journalOf(world)), introductions, 'do not admit fresh welcome context after a completed owner reply')
   const expected = [[F.worker], [F.intro], [F.finalA]]
   assert.deepEqual(selectedReplies(await journalOf(world)), expected)
 
@@ -96,8 +98,8 @@ test('direct reply: preparing a manager is silent and only a completed owner rep
   assert.deepEqual(resumed.json.directReply, directReply, 'boundary must survive restart')
   const replay = { h: restarted, sessionId }
   assert.deepEqual(selectedReplies(await journalOf(replay)), expected)
-  const [afterRestart] = await send(replay, [step(F.finalB)])
-  assert.equal(hasWelcome(afterRestart), false, 'the persisted conversation has already been introduced')
+  await send(replay, [step(F.finalB)])
+  assert.deepEqual(welcomeAdmissions(await journalOf(replay)), introductions, 'the persisted conversation has already been introduced')
 })
 
 test('direct reply: admitted origin and terminal step select chat without altering native history', OPTIONS, async (t) => {

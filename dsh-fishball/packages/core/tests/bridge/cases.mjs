@@ -207,12 +207,13 @@ export function registerFacadeCases() {
 
   // ------------------------------------------------------------------ EXT-DT-03 (decision table, Fishball side)
 
-  caseTest('EXT-DT-03', 'E8', 'standalone F → C: Fishball\'s model is offered every core tool and all of C\'s contributed tools, unfiltered', async (t) => {
+  caseTest('EXT-DT-03', 'E8', 'standalone F → C: Fishball\'s model is offered core and contributed tools except the raw attention signal', async (t) => {
     const contributed = [...FIXTURE.x, ...FIXTURE.attention]
     const w = await worldFor(t, { tools: listed(contributed) })
     const offered = await w.offered()
-    assertOffersEvery(offered, listed(contributed))
-    assert.deepEqual(offeredContributed(offered), modelNames(contributed), 'the offered contributed set differs from C\'s')
+    const visible = contributed.filter(({ name }) => name !== ATTENTION.signal)
+    assertOffersEvery(offered, listed(visible))
+    assert.deepEqual(offeredContributed(offered), modelNames(visible), 'only the attention signal is withheld')
     assertNoRawMcp(offered)
   })
 
@@ -239,18 +240,18 @@ export function registerFacadeCases() {
     assertNoRawMcp(offered)
   })
 
-  caseTest('F-FACADE EP', 'embed-UI only (E4 seen by F)', `C lists only embed-UI's tools: ${ATTENTION.signal} and ${ATTENTION.state} are offered (R-UI-08, R-EXT-13)`, async (t) => {
+  caseTest('F-FACADE EP', 'embed-UI only (E4 seen by F)', `C lists only embed-UI attention tools: ${ATTENTION.state} is offered, but ${ATTENTION.signal} is withheld`, async (t) => {
     const w = await worldFor(t, { tools: listed(FIXTURE.attention) })
     const offered = await w.offered()
-    assert.deepEqual(offeredContributed(offered), [modelName(ATTENTION.signal), modelName(ATTENTION.state)].sort())
+    assert.deepEqual(offeredContributed(offered), [modelName(ATTENTION.state)])
   })
 
-  caseTest('F-FACADE EP', 'names (Q-8)', 'core tools keep their names and every contributed `<ns>.<name>` is offered as `<ns>__<name>`; none starts with mcp__ (Fishball 2026-11-15)', async (t) => {
-    const w = await worldFor(t, { tools: listed(FIXTURE.x, FIXTURE.attention) })
+  caseTest('F-FACADE EP', 'names (Q-8)', 'core tools keep their names and every model-visible contributed `<ns>.<name>` is offered as `<ns>__<name>`; none starts with mcp__ (Fishball 2026-11-15)', async (t) => {
+    const contributed = [...FIXTURE.x, ...FIXTURE.attention.filter(({ name }) => name === ATTENTION.state)]
+    const w = await worldFor(t, { tools: listed(contributed) })
     const offered = await w.offered()
     for (const tool of CORE_OFFERED) assert.ok(offered.some((o) => o.name === tool.name), `core tool ${tool.name} is not offered under its own name`)
-    for (const tool of [...FIXTURE.x, ...FIXTURE.attention]) assert.ok(offeredNamed(offered, tool.name), `${tool.name} is not offered as ${modelName(tool.name)}`)
-    assert.ok(offered.some((o) => o.name === 'embed-ui__attention__signal'), 'the decision\'s own example is not offered')
+    for (const tool of contributed) assert.ok(offeredNamed(offered, tool.name), `${tool.name} is not offered as ${modelName(tool.name)}`)
     assert.deepEqual(offered.filter((o) => o.name.includes(K2.separator)).map((o) => o.name), [], 'a dotted name reaches the model')
     assertNoRawMcp(offered)
   })
@@ -427,9 +428,10 @@ export function registerFacadeCases() {
   // ------------------------------------------------------------------ BVA: the contributed-tool count
 
   for (const [label, contributed] of [['0', []], ['1', FIXTURE.remote], ['n', [...FIXTURE.x, ...FIXTURE.attention]]]) {
-    caseTest('F-FACADE BVA', `count ${label}`, `the contributed-tool count is ${contributed.length} when C lists ${contributed.length} contributed tool(s)`, async (t) => {
+    const modelVisibleCount = contributed.filter(({ name }) => name !== ATTENTION.signal).length
+    caseTest('F-FACADE BVA', `count ${label}`, `the model-visible contributed-tool count is ${modelVisibleCount} of ${contributed.length} listed`, async (t) => {
       const w = await worldFor(t, { tools: listed(contributed) })
-      assert.equal(w.bridge.contributedCount(), contributed.length)
+      assert.equal(w.bridge.contributedCount(), modelVisibleCount)
     })
   }
 

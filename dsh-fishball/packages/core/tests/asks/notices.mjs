@@ -7,7 +7,6 @@
  * Public signatures only:
  *   createAskNotices({feed, targets, logger}) → {close()}                   (src/asks/notices.js)
  *   createQuestionCards(…).toolFor(sessionId) / withdrawToolFor(sessionId)  (src/asks/questions.js)
- *   ASK_NOTICE                                                              (src/asks/constants.js)
  *   PERSONA_ROLE                                                            (src/persona.js)
  *
  * Level: integration: the real question cards over a real table (world.mjs) as the feed, and a
@@ -24,7 +23,7 @@
  *   steered message discarded from DSH's queue) → announced AGAIN, once; a re-send is no arrival. The live agent is a
  *   stand-in with only the public surface the lead named (steer, inbox, session, ctx.on); the case fires its events;
  * - EP NOTICE-EP-03: a rejecting notify call is only logged;
- * - EP NOTICE-EP-04: ASK_NOTICE and the persona line.
+ * - EP NOTICE-EP-04: persona keeps automatic card notices separate from explicit notify.
  */
 import assert from 'node:assert/strict'
 import { setTimeout as sleep } from 'node:timers/promises'
@@ -316,19 +315,12 @@ export function registerAskNoticeCases() {
     assert.deepEqual(world.sent().map((c) => c.args.message), [N.single(OWN.headed.header), N.single(OWN.bare.question)])
   })
 
-  // ============================================================== EP-04: published vocabulary and persona
-  row(N.id.ep04, 'ASK_NOTICE', 'src/asks/constants.js ASK_NOTICE: tool embed-ui.notify, important true, single/several forms, maxChars 4000, ellipsis …', async () => {
-    const { ASK_NOTICE } = await importBound(SUBJECT.constants)
-    assert.ok(ASK_NOTICE, 'no ASK_NOTICE export')
-    assert.deepEqual({
-      tool: ASK_NOTICE.tool, important: ASK_NOTICE.important, single: ASK_NOTICE.single('X'), several: ASK_NOTICE.several(3),
-      maxChars: ASK_NOTICE.maxChars, ellipsis: ASK_NOTICE.ellipsis,
-    }, { tool: N.tool, important: true, single: N.single('X'), several: N.several(3), maxChars: N.maxChars, ellipsis: N.ellipsis })
-  })
-  row(N.id.ep04, 'persona line', 'PERSONA_ROLE has a line naming the Waiting-for-you panel and the notify tool with "never" (Fishball sends no own notice for new rows)', async () => {
+  // The notice payload and clipping are covered by the bridge observations above.
+  row(N.id.ep04, 'persona line', 'the persona reserves explicit sidebar notify for when it is intended, not for normal replies or duplicating automatic card notices', async () => {
     const { PERSONA_ROLE } = await importBound(SUBJECT.persona)
     const lines = (Array.isArray(PERSONA_ROLE) ? PERSONA_ROLE : [PERSONA_ROLE]).flatMap((line) => String(line).split(/\n+/))
-    assert.ok(lines.some((line) => line.includes(N.modelTool) && /\bnever\b/i.test(line) && /waiting for you|panel/i.test(line)),
-      'no persona line naming the panel and ' + N.modelTool + ' with "never"')
+    const cardGuidance = lines.filter((line) => /\bcards?\b|ask_user/i.test(line)).join(' ')
+    assert.match(cardGuidance, /notif\w*[^.\n]*automat|automat\w*[^.\n]*notif/i, 'cards notify automatically')
+    assert.ok(lines.some((line) => line.includes(N.modelTool) && /normal reply/i.test(line) && /duplicat\w*.*automatic notice/i.test(line)), 'explicit notify is not a copy of chat or card notices')
   })
 }
