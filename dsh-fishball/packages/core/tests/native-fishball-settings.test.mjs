@@ -7,6 +7,8 @@ import { coreWorld, loadCorePage } from './settings/page.mjs'
 
 const SECTION = 'settings.section'
 const LABEL = 'Fishball'
+const MANAGER_SERVICE = 'remote.pluginManager'
+const BUNDLE_INVENTORY = [{ name: CORE.bundle, installed: true, availability: 'available' }]
 const DETAILS = 'Plugin details'
 const TASKBOARD_HOST = /task\s*board host (?:address|url)/i
 const PLUGINS_FALLBACK = /\b(?:open|go to|use) (?:the )?Plugins\b|\b(?:edit|configure)\b[^.!?]*\bin Plugins\b/i
@@ -19,6 +21,17 @@ async function openSettings(t, { navigation = true } = {}) {
     core: STORED,
     navigation,
     remoteSession: { async modelCatalog() { return { ok: true, value: CATALOG.mixed } } },
+    services: { [MANAGER_SERVICE]: {
+      async listBundles() { return { ok: true, value: BUNDLE_INVENTORY } },
+    } },
+  })
+  // The harness's generic proxy supplies a refusal for unknown Remote namespaces. Let Cordis
+  // resolve this real namespace service instead, as it does for the scripted remote.session.
+  const remote = world.services.remote
+  world.services.remote = new Proxy(remote, {
+    get(target, key, receiver) {
+      return key === 'pluginManager' ? undefined : Reflect.get(target, key, receiver)
+    },
   })
   // Supply the renderer's public child outlet at the existing scripted-page boundary.
   const renderEntry = world.renderEntry
