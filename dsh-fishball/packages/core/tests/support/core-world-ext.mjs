@@ -52,6 +52,7 @@ export function ready({ ctx }) {
 }
 
 export function ops({ ctx, model, world }) {
+  let waitingFixture
   const instance = () => ctx.get(N.services.instance)
   const managerId = () => instance()?.manager?.sessionId() ?? null
   async function ensure() { await instance().manager.ensureSession(); return managerId() }
@@ -147,6 +148,21 @@ export function ops({ ctx, model, world }) {
     },
     // ---- the target collection, asks, bridge and attention (ui.targets, ui.asks, bridge, attention)
     targets: () => instance()?.ui.targets.list() ?? null,
+    registerWaitingRows({ source, initial }) {
+      let rows = initial
+      const listeners = new Set()
+      const dispose = instance().waiting.register(source, {
+        list: () => rows,
+        onChange(fn) { listeners.add(fn); return () => listeners.delete(fn) },
+      })
+      waitingFixture = {
+        replace(next) { rows = next; for (const fn of listeners) fn() },
+        dispose,
+      }
+      return true
+    },
+    replaceWaitingRows: ({ rows }) => { waitingFixture.replace(rows); return true },
+    disposeWaitingRows: () => { waitingFixture.dispose(); return true },
     async targetAction({ op, args }) { return instance().ui.targets[op](...args) },
     async askCards() { return instance().ui.asks.list() },
     async askAnswer({ handle, answer }) { return instance().ui.asks.answer(handle, answer) },

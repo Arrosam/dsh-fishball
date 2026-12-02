@@ -80,6 +80,16 @@ export const ops = ({ ctx, model, world }) => {
       return assembly.sections.map((s) => ({ name: s.name, text: s.text }))
     },
     coreTopics: () => [...core().topics.keys()],
+    coreWaiting: ({ source }) => core().waiting.get(source)?.list() ?? null,
+    coreWatchWaiting({ source }) {
+      const provider = core().waiting.get(source)
+      if (!provider) return false
+      const frames = []
+      provider.onChange(() => frames.push(structuredClone(provider.list())))
+      core().waitingFrames = frames
+      return true
+    },
+    coreWaitingFrames: () => core().waitingFrames,
     coreFrame: ({ topic }) => core().topics.get(topic)?.frame?.(FAKE_CORE.frameUrl) ?? null,
     /**
      * One managed session's turn-finished (CORE InterceptedEvent): every observer sees it, then the live

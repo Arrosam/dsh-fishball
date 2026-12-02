@@ -9,7 +9,7 @@ const STATUS_NOTICE = Object.freeze({
   separator: '\n',
 })
 
-export function watchStatusNotices({ store, instance, logger }) {
+export function watchStatusNotices({ store, instance, logger, reviewsInPanel = false }) {
   const notify = createNotifyTransport({
     targets: {
       list: () => instance()?.ui?.targets?.list(),
@@ -22,6 +22,7 @@ export function watchStatusNotices({ store, instance, logger }) {
     const prior = new Map(before.tasks.map((task) => [task.id, task.status]))
     const changed = after.tasks.filter(({ id, status }) => (
       Object.hasOwn(STATUS_NOTICE.label, status) && prior.has(id) && prior.get(id) !== status
+      && !(reviewsInPanel && status === STATUS.awaitingReview)
       && !(id === ownerApprovedTaskId && prior.get(id) === STATUS.awaitingReview && status === STATUS.done)
     ))
     if (changed.length === 0) return

@@ -37,7 +37,10 @@ window.__ModuleLoader__.load({
       awaitingReview: 'awaiting_review',
       done: 'done',
       dropped: 'dropped',
-      approvalFactory: 'conversation.approval.card',
+      waitingSlot: 'fishball.waiting.row',
+      waitingSource: 'data-fishball-waiting-source',
+      reviewWash: '18%',
+      level: Object.freeze({ info: 'info', error: 'error' }),
       blockHook: Object.freeze({ time: 'time', dependency: 'dependency', feedback: 'userFeedback' }),
       reminder: Object.freeze({
         active: 'active', passive: 'passive', due: 'due', suspended: 'suspended',
@@ -236,7 +239,7 @@ window.__ModuleLoader__.load({
       reopenTask: 'Reopen task', reopenPlaceholder: 'Why reopen / how to continue (required)', confirmReopen: 'Reopen',
       reopened: 'Task reopened.',
       approve: 'Approve', approveTask: 'Approve {title}', approved: 'Approved: {title}.',
-      sendBack: 'Send back', sentBack: 'Sent back: {title}.', feedbackLabel: 'Feedback', saving: 'Saving…',
+      reject: 'Reject', sendBack: 'Send back', sentBack: 'Sent back: {title}.', feedbackLabel: 'Feedback', saving: 'Saving…',
       whatToReview: 'What to review', resultSummary: 'Result summary', legacyReview: 'Legacy review',
       approvalBlocked: 'Fishball must submit a fresh review before this task can be approved.',
       reviewStale: 'This review changed or became stale. Check the current card before trying again.',
@@ -313,7 +316,7 @@ window.__ModuleLoader__.load({
       reopenTask: '重新打开任务', reopenPlaceholder: '为什么重新打开 / 如何继续（必填）', confirmReopen: '重新打开',
       reopened: '任务已重新打开。',
       approve: '批准', approveTask: '批准 {title}', approved: '已批准：{title}。',
-      sendBack: '退回', sentBack: '已退回：{title}。', feedbackLabel: '反馈', saving: '正在保存…',
+      reject: '拒绝', sendBack: '退回', sentBack: '已退回：{title}。', feedbackLabel: '反馈', saving: '正在保存…',
       whatToReview: '复核内容', resultSummary: '结果摘要', legacyReview: '旧版复核',
       approvalBlocked: 'Fishball 需要提交新的复核，才能批准此任务。',
       reviewStale: '这项复核已更改或失效。请检查当前卡片后重试。',
@@ -452,8 +455,9 @@ window.__ModuleLoader__.load({
       `.${S.confirm}{display:flex;align-items:center;gap:8px;flex-wrap:wrap;cursor:auto}`,
       `.${S.details} .${S.confirm}{padding-top:6px}`,
       `.${S.input}{flex:1;min-width:120px;height:28px;box-sizing:border-box;padding:0 8px;font:var(--dsw-font-xxs-12);color:inherit;background:${layer};border:1px solid var(--dsw-alias-border-l3);border-radius:var(--dsw-radius-sm)}`,
-      `.${S.root} [${HOOK.review}]{--dsh-composer-side-clearance:0px;--dsw-alias-state-warn-primary:${reviewVar};--dsw-alias-state-warn-secondary:${mix(reviewVar, BOARD.mix.reviewBorder)};--dsw-alias-state-warn-tertiary:${mix(reviewVar, BOARD.mix.chip, layer)}}`,
-      `.${S.root} [${HOOK.review}] [data-approval-scroll] p{white-space:pre-wrap}`,
+      `[${BOARD.waitingSource}="${BOARD.name}"]{background:${mix(reviewVar, BOARD.reviewWash, 'var(--dsw-specific-input-major)')}}`,
+      `[${BOARD.waitingSource}="${BOARD.name}"] .fb-ask-glyph{color:${reviewVar}}`,
+      `[${HOOK.review}]{display:grid;gap:8px;min-width:0}`,
       `.${S.editor}{display:flex;flex-direction:column;gap:6px;cursor:auto}`,
       `.${S.field}{display:flex;flex-direction:column;gap:2px;font:var(--dsw-font-xxs-12)}`,
       `.${S.editor} .${S.input}{min-width:0;width:100%}`,
@@ -623,6 +627,10 @@ window.__ModuleLoader__.load({
       }
       return { busy: Boolean(flight), busyScope: flight?.scope, outcome, send, say: setOutcome, clear: () => setOutcome(undefined) }
     }
+
+    const writeTask = (write, kind, task, fields, scope) => write.send(BOARD.route[kind.route], {
+      taskId: task.id, expectedVersion: task.version, ...fields,
+    }, kind, { title: task.title }, scope)
 
     const isOpen = (task) => task.status !== BOARD.done && task.status !== BOARD.dropped
     function shapeOf(tasks) {
@@ -871,43 +879,22 @@ window.__ModuleLoader__.load({
       })))
     }
 
-    function ReviewCard({ task, view }) {
-      const { review } = task
-      if (task.status !== BOARD.awaitingReview || !review?.id) return null
-      return h(ReviewDecision, { key: review.id, task, view, review })
-    }
-
-    function ReviewDecision({ task, view, review }) {
+    function ReviewDecision({ task, view, review, expanded: visible }) {
       const { t } = view
       const scope = draftKey(task, BOARD.owner.sendBack.name, review.id)
-      const expanded = view.editor === scope
-      const ids = { reviewId: review.id }
-      const send = (kind, fields) => view.act(kind, task, { ...ids, ...fields }, scope)
-      const approve = async () => {
-        if (review.approvalBlocked || !await send(BOARD.owner.approve)) throw new Error()
-      }
-      const expand = async () => {
-        view.openEditor(scope)
-        // Reject opens an editor, not a decision. Keep the host card answerable until submit.
-        throw new Error()
-      }
-      const fallback = h(React.Fragment, null,
-        rowFact(t('whatToReview'), review.whatToReview), rowFact(t('resultSummary'), review.resultSummary),
+      const editing = view.editor === scope
+      const send = (kind, fields) => view.act(kind, task, { reviewId: review.id, ...fields }, scope)
+      return h('div', { [HOOK.review]: review.id },
+        rowFact(t('whatToReview') + ':', review.whatToReview), rowFact(t('resultSummary') + ':', review.resultSummary),
         review.legacy ? rowFact(t('legacyReview')) : null,
         review.approvalBlocked ? h(Notice, { text: t('approvalBlocked') }) : null,
-        actionRow(ownerButton(view, 'approve', BOARD.action.approve, () => { void approve().catch(() => {}) }, {
-          variant: BOARD.variant.outline, disabled: view.busy || Boolean(review.approvalBlocked),
-        }), ownerButton(view, 'sendBack', BOARD.action.sendBack, () => view.openEditor(scope), { 'aria-expanded': expanded })))
-      const native = !review.approvalBlocked && view.renderFactorySlot?.(BOARD.approvalFactory, {
-        requestKey: scope, title: task.title, allowLabel: t('approve'),
-        description: [review.legacy ? t('legacyReview') : null, t('whatToReview') + ': ' + review.whatToReview,
-          t('resultSummary') + ': ' + review.resultSummary].filter(Boolean).join(BOARD.note.lineBreak),
-        canAnswer: () => !view.busy && !expanded, onAllow: approve, onReject: expand,
-      }, { fallback })
-      return h('div', { [HOOK.review]: review.id },
-        native || fallback,
-        expanded ? h(FeedbackForm, { view, scope, action: BOARD.action.confirmSendBack, label: 'sendBack', submit: (feedback) => send(BOARD.owner.sendBack, { feedback }) }) : null,
-        isBusyAt(view, scope) && !expanded ? h(Notice, { text: t('saving') }) : null,
+        editing ? (visible ? h(FeedbackForm, {
+          view, scope, action: BOARD.action.confirmSendBack, label: 'sendBack', submit: (feedback) => send(BOARD.owner.sendBack, { feedback }),
+        }) : null) : actionRow(
+          ownerButton(view, 'reject', BOARD.action.sendBack, () => view.openEditor(scope)),
+          ownerButton(view, isBusyAt(view, scope) ? 'saving' : 'approve', BOARD.action.approve, () => { void send(BOARD.owner.approve) }, {
+            variant: BOARD.variant.primary, disabled: view.busy || Boolean(review.approvalBlocked),
+          })),
         h(ErrorAt, { view, scope }))
     }
 
@@ -1050,7 +1037,6 @@ window.__ModuleLoader__.load({
             h(OwnerSlot, { task, kind: BOARD.owner.drop, view })),
           isPending(view, task, BOARD.owner.drop) ? h(DropConfirm, { task, view }) : null,
           h(WakeMeta, { t, task, clock: view.clock }),
-          h(ReviewCard, { task, view }),
           h(BlockDetails, { task, view }),
           h(WatchDetails, { task, view }),
           h(Reminders, { task, view }),
@@ -1405,9 +1391,8 @@ window.__ModuleLoader__.load({
       const [taskId, kind, subjectId] = outcome?.scope ? JSON.parse(outcome.scope) : []
       const affected = shape.byId.get(taskId)
       const inline = active && affected && sectionOpen(affected.status) && (
-        kind === BOARD.owner.sendBack.name ? affected.review?.id === subjectId
-          : kind === BOARD.owner.feedback.name ? affected.block?.hook?.requestId === subjectId
-            : reminderEditable(affected) || (flips.has(BOARD.flip.details + taskId) && list(affected.reminders).some(({ id }) => id === subjectId)))
+        kind === BOARD.owner.feedback.name ? affected.block?.hook?.requestId === subjectId
+          : reminderEditable(affected) || (flips.has(BOARD.flip.details + taskId) && list(affected.reminders).some(({ id }) => id === subjectId)))
       if (outcome && (!outcome.error || !inline || outcome.done)) lines.push({ text: outcome.text, error: outcome.error })
       const framed = (content) => h(BoardPane, { ref: pane, board, active, reveal, heading }, content)
       if (!active) return framed(h(Settings, { key: screen, t, board, write, back: { label: t('backToBoard'), onClick: () => go(BOARD.screen.board) }, lines }))
@@ -1420,7 +1405,7 @@ window.__ModuleLoader__.load({
       }
       const act = async (kind, task, fields, scope) => {
         pane.current?.rememberWriteFocus(task)
-        const result = await write.send(BOARD.route[kind.route], { taskId: task.id, expectedVersion: task.version, ...fields }, kind, { title: task.title }, scope)
+        const result = await writeTask(write, kind, task, fields, scope)
         if (result.done) {
           setPending(undefined)
           if (scope) { setEditor((current) => current === scope ? undefined : current); setDraft(scope, undefined) }
@@ -1431,7 +1416,7 @@ window.__ModuleLoader__.load({
         return result.done
       }
       const view = {
-        t, clock, shape, pending, editor, drafts, setDraft, renderFactorySlot, quote, act,
+        t, clock, shape, pending, editor, drafts, setDraft, quote, act,
         busy: write.busy, busyScope: write.busyScope, outcome,
         setPending: (next) => { setPending(next); write.clear() },
         openEditor: (key) => { setEditor(key); write.clear() },
@@ -1468,12 +1453,39 @@ window.__ModuleLoader__.load({
        * The tab on one session: the board itself only on the manager's conversation, a short note on
        * any other (the board's data is never drawn there). `inputActions` is that session's composer.
        */
-      return function TaskboardTab({ sessionId, inputActions, renderFactorySlot }) {
+      return function TaskboardTab({ sessionId, inputActions }) {
         const language = useLanguage(ctx)
         const { board, lost, closed, unavailable } = useFeed(feed)
         if (board === undefined) return h(Root, { mode: BOARD.mode.view }, h(Notice, { text: unavailable ? t('unavailable') : lost ? t(closed ? 'closed' : 'lost') : t('loading') }))
         if (board.managerSessionId !== sessionId) return h(Root, { mode: BOARD.mode.view }, h(Notice, { text: t('foreign'), extra: { [HOOK.foreign]: true } }))
-        return h(ManagerBoard, { t, board, lost, closed, language, inputActions, renderFactorySlot, refresh: feed.refresh })
+        return h(ManagerBoard, { t, board, lost, closed, language, inputActions, refresh: feed.refresh })
+      }
+    }
+
+    function makeReviewRow(ctx, t) {
+      return function TaskReview({ row, stale, expanded, notify }) {
+        useLanguage(ctx)
+        const write = useWrite(t)
+        const [editor, setEditor] = React.useState(undefined)
+        const [feedback, setFeedback] = React.useState(undefined)
+        const [decided, setDecided] = React.useState(false)
+        const task = { id: row.taskId, version: row.version, title: row.title }
+        const view = {
+          ...write, t, editor,
+          busy: stale || decided || write.busy,
+          drafts: new Map([[editor, feedback]]), setDraft: (_, text) => setFeedback(text),
+          openEditor: (scope) => { setEditor(scope); write.clear() },
+          closeEditor: () => { setEditor(undefined); setFeedback(undefined); write.clear() },
+          async act(kind, task, fields, scope) {
+            if (stale || decided) return false
+            const result = await writeTask(write, kind, task, fields, scope)
+            if (!result.done) return false
+            setDecided(true)
+            notify?.(result.error ? BOARD.level.error : BOARD.level.info, result.text)
+            return true
+          },
+        }
+        return row.review?.id ? h(ReviewDecision, { task, view, review: row.review, expanded }) : null
       }
     }
 
@@ -1507,6 +1519,13 @@ window.__ModuleLoader__.load({
       const t = ctx.locale.bind(BOARD.locale)
       const feed = createFeed(ctx)
       ctx.effect(() => ctx.locale.register(BOARD.locale, { en, zh }), BOARD.name + ': dictionaries')
+      ctx.effect(() => ctx.slots.inject(BOARD.waitingSlot, () => ctx.slots.register({
+        name: BOARD.waitingSlot, id: BOARD.name, locale: BOARD.locale,
+        inject: (sessionId) => {
+          const scope = ctx.get('sessions')?.scope(sessionId)
+          return { notify: (level, text) => scope?.get('conversation')?.input?.for(scope).notify(level, text) }
+        },
+      }, makeReviewRow(ctx, t))), BOARD.name + ': chat review row')
       const HostEditor = makeBoardHostEditor(ctx, feed, t)
       for (const name of BOARD.settingsSlots) {
         ctx.effect(() => ctx.slots.inject(name, () => ctx.slots.register({

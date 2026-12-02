@@ -68,12 +68,10 @@ button:disabled { color: var(--muted); cursor: not-allowed; }
 .progress meter { flex: 1; min-inline-size: 2rem; height: .8rem; }
 .progress meter::-webkit-meter-optimum-value { background: var(--accent); }
 .fact { color: var(--muted); white-space: pre-wrap; }
-.card > .fact, .review, .block, .reminders, .editor, .reminder { margin-block-start: var(--space); }
+.card > .fact, .block, .reminders, .editor, .reminder { margin-block-start: var(--space); }
 .card details { margin-block: .15rem; color: var(--muted); }
 
-.review { padding: var(--space); border: 1px solid color-mix(in srgb, var(--review) 55%, var(--line)); border-radius: var(--radius); background: color-mix(in srgb, var(--review) 7%, var(--bg)); }
-.review h4 { color: var(--review); }
-.review .actions, .editor .actions { margin-block-start: .35rem; }
+.editor .actions { margin-block-start: .35rem; }
 .reminders h4, .reminder > strong, .reminder > .fact { display: block; }
 .reminder, .reminders > button, .block > button { margin-block-start: .25rem; }
 .reminder { padding-inline-start: .5rem; border-inline-start: 2px solid var(--line); font-size: .82rem; }

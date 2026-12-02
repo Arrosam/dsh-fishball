@@ -31,6 +31,7 @@ import { SEAM_PAGE_STREAM, SEAM_TARGETS, UI_SEAM } from 'fishball-shared/ui-seam
 import { QUESTION_CARD } from '../asks/constants.js'
 import { createQuestionCards, openQuestionCards } from '../asks/questions.js'
 import { createAskNotices } from '../asks/notices.js'
+import { createWaitingRows } from '../asks/waiting.js'
 import { registerAskRoutes } from '../asks/routes.js'
 import { HIGH_RISK, createHighRiskGate } from '../asks/high-risk.js'
 import { LOG as BRIDGE_LOG } from '../bridge/constants.js'
@@ -151,6 +152,7 @@ export async function apply(ctx, config) {
     },
   })
   ctx.effect(() => () => notices.close())
+  const waiting = createWaitingRows(notices)
   const events = createEvents({
     table: ledger,
     link: ports,
@@ -200,11 +202,15 @@ export async function apply(ctx, config) {
   const webCallback = webServer === undefined ? undefined : createWebCallback({ webServer })
   if (webCallback !== undefined) ctx.effect(() => () => webCallback.dispose())
   ctx.effect(() => registerTargetRoutes(ctx, targets, { callbackFor: (request) => webCallback?.callbackFor(request) }))
-  const frame = () => ({ managerSessionId: session.sessionId() ?? null, cards: questions.list() })
+  const frame = () => {
+    const rows = waiting.list()
+    return { managerSessionId: session.sessionId() ?? null, cards: questions.list(), ...(rows.length > 0 ? { rows } : {}) }
+  }
   const onChange = (fn) => {
     const offCards = questions.onChange(fn)
     const offManager = session.onChange(() => fn())
-    return () => { offCards(); offManager() }
+    const offWaiting = waiting.onChange(fn)
+    return () => { offCards(); offManager(); offWaiting() }
   }
   ctx.effect(() => registerAskRoutes(ctx, { service: questions, frame, onChange }))
   ctx.effect(() => page.register(SEAM_PAGE_STREAM.topic.asks, { frame, onChange }))
@@ -215,6 +221,7 @@ export async function apply(ctx, config) {
     manager: service.manager,
     reminderTiming: Object.freeze({ advance, recordFor }),
     boardEmbed: targets.boardEmbed,
+    waiting: Object.freeze({ register: waiting.register }),
     events: events.service,
     bridge: targets.targetBound.bridge,
     attention: targets.targetBound.attention,

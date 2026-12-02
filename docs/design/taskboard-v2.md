@@ -95,7 +95,7 @@ Default nudges are **event-driven, not scheduled**. No elapsed thresholds, backo
 
 Keep the current board and card styling. Use the existing **Completed** header, count, chevron, and disclosure pattern for each status, with Done and Dropped collapsed initially. Keep the compact current status summary; let its segments toggle the corresponding sections without enlarging it. Show each task once, with its parent reference where relevant.
 
-Reuse the existing permission/elevation request card component for inline task review, with the same styling except for a different colour. Keep Approve/Send back in that card, and add only blocker reason/hook text and small reminder labels/actions to existing task cards. Preserve board scroll and focus when cards move or disappear; prefer minimal movement and honor reduced motion. Keep the existing connector shell and add only a **Task board** entry; the shared address and scoped admission are unchanged. The [earlier mockup](taskboard-v2-mockup/README.md) is historical, not the visual target.
+Task reviews appear in the Fishball chat’s **Waiting for you** panel, using the same disclosure row as a question but with a distinct task-review icon and a stronger violet background. The expanded row shows what to review, the result summary, and Reject / Approve. Reject opens required feedback and uses the existing Send back decision. Both Board views retain only the compact status, and a native board task still quotes into chat. Preserve board scroll and focus when cards move or disappear; prefer minimal movement and honor reduced motion. Keep the existing connector shell and add only a **Task board** entry; the shared address and scoped admission are unchanged. The [earlier mockup](taskboard-v2-mockup/README.md) is historical, not the visual target.
 
 ## 7. Migration and cutover
 
@@ -132,5 +132,5 @@ For implementation, a separate subagent derives tests from these acceptance crit
 - **Reminders:** event-driven default coordinator nudges on each eligible stop per the scenario table; owner-set passive reminders are board badges only.
 - **Rework:** Send back and a satisfied manual block go to Todo with one coordinator wake as soon as a stop cycle is available; a verified worker run restores In progress. Preserve the native wait resume rule.
 - **Migration:** ambiguous shared sessions remain unassigned; a dropped dependency remains unresolved; a legacy review without evidence must be resubmitted before approval.
-- **UI:** reuse the current Completed disclosure styling for every status. Keep inline controls and capture the real board after implementation.
+- **UI:** reuse the current Completed disclosure styling for every status. Keep review decisions in the chat panel; the board shows only their status.
 - **Access and watching:** hosted and external connections use the same address-based embed path. Watching v1 covers managed worker roots and their descendants only.

@@ -112,6 +112,7 @@ export const ASK_NOTICE = Object.freeze({
   single: (title) => `Fishball: ${title}`,
   /** Several new rows in one batch. */
   several: (count) => `Fishball: ${count} questions need your answer`,
+  severalItems: (count) => `Fishball: ${count} items need your attention`,
 })
 
 /**

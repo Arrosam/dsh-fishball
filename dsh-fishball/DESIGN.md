@@ -490,6 +490,8 @@ session as part of this change.
 
 ## Fishball question cards
 
+**Task Board v2:** pending task reviews share the same **Waiting for you** list in Fishball chat. The Task Board shows their status only. The row is derived from the committed review, uses the existing owner decisions, and gets the existing per-batch panel notice instead of a second task-status notice. Managed worker requests still go to Fishball, not directly to the panel. See [Task Board v2](../docs/design/taskboard-v2.md#6-board-presentation-revised-by-samuel).
+
 | Point | Decision |
 |---|---|
 | Scope | Only the recorded Fishball singleton installs a `tools.restrict` deny for inherited `ask_user_question`. The tool is absent from both its native tool list and its PTC SDK. Other sessions, including ones using the `fishball` preset, keep the native tool; the preset is not the gate. |

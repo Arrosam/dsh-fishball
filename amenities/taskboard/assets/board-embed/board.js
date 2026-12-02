@@ -6,7 +6,7 @@ const FRAME = Object.freeze({
   ready: 'fishball-board:ready', admit: 'fishball-board:admit', admitted: 'fishball-board:admitted',
   failed: 'fishball-board:failed', expired: 'fishball-board:expired',
 })
-const METHOD = Object.freeze({ view: 'view', approve: 'approve', sendBack: 'sendBack', feedback: 'feedback', reminder: 'reminder', drop: 'drop', reopen: 'reopen' })
+const METHOD = Object.freeze({ view: 'view', feedback: 'feedback', reminder: 'reminder', drop: 'drop', reopen: 'reopen' })
 const STATUS = Object.freeze({
   awaiting_review: 'Awaiting review', in_progress: 'In progress', blocked: 'Blocked',
   watching: 'Watching', todo: 'To do', done: 'Done', dropped: 'Dropped',
@@ -31,9 +31,7 @@ const COPY = Object.freeze({
   details: 'Task details', parent: 'Parent task:', reason: 'Reason:', blockedBy: 'Blocked by:', unresolved: '(dropped; still unresolved)',
   unblockAt: 'Unblock at:', hookUnavailable: 'Unblock condition unavailable.', requiresFeedback: 'User feedback required.',
   nativeFeedback: 'Respond to the original prompt in the attached session.',
-  review: 'Task review', whatToReview: 'What to review:', resultSummary: 'Result summary:', legacy: 'Legacy review.',
-  approvalBlocked: 'Fishball must submit a fresh review before this task can be approved.',
-  approve: 'Approve', sendBack: 'Send back', reply: 'Reply', feedback: 'Feedback',
+  reply: 'Reply', feedback: 'Feedback',
   drop: 'Drop', dropTask: 'Drop task', dropConfirm: 'Drop this task? Its sessions are stopped and handed back to you. Its history is kept.',
   reopen: 'Reopen', reopenTask: 'Reopen task', instruction: 'Why reopen / how to continue (required)',
   cancel: 'Cancel', save: 'Save', reminders: 'Reminders', addReminder: 'Add passive reminder', editReminder: 'Edit reminder',
@@ -290,16 +288,6 @@ function createView(root, send) {
     node.firstChild.append(close[0])
     node.append(close[1])
     if (!closed) node.append(meter(COPY.progress, progress(task.progress)))
-    if (task.status === 'awaiting_review' && task.review?.id) {
-      const { id: reviewId, whatToReview, resultSummary, approvalBlocked, legacy } = task.review
-      const approval = direct(METHOD.approve, COPY.approve, { reviewId }, reviewId)
-      approval.disabled = Boolean(approvalBlocked)
-      const [sendBack, slot] = edit(METHOD.sendBack, COPY.sendBack, COPY.sendBack,
-        () => textFields(COPY.feedback, 'feedback', LIMIT.feedbackChars, true), { reviewId }, reviewId)
-      node.append(el('section', 'review', el('h4', '', COPY.review), fact(COPY.whatToReview, whatToReview), fact(COPY.resultSummary, resultSummary),
-        legacy ? el('p', 'fact', COPY.legacy) : null, approvalBlocked ? el('p', 'fact', COPY.approvalBlocked) : null,
-        el('div', 'actions', approval, sendBack), slot))
-    }
     if (task.block) {
       const { hook, reason } = task.block
       const block = el('div', 'block', fact(COPY.reason, reason))

@@ -32,7 +32,7 @@ export const state = (globalThis[FAKE_CORE.stateKey] ??= {
   manager: process.env[FAKE_CORE.managerEnv] || undefined,
   setups: [], applied: new WeakMap(), notices: [], keys: new Set(), turnBudget: 0,
   observers: new Set(), intercepts: [], dispatched: [], currentWork: true, bridgeCalls: [],
-  targets: [], sessions: {}, sessionOps: {}, lifecycle: {}, heldOps: [], targetListeners: new Set(), cards: [], asksOffered: false, cardListeners: new Set(), topics: new Map(),
+  targets: [], sessions: {}, sessionOps: {}, lifecycle: {}, heldOps: [], targetListeners: new Set(), cards: [], asksOffered: false, cardListeners: new Set(), topics: new Map(), waiting: new Map(),
 })
 export const name = FAKE_CORE.row
 
@@ -159,10 +159,16 @@ export function apply(ctx) {
       },
     })
   }
+  const waiting = Object.freeze({
+    register(source, provider) {
+      state.waiting.set(source, provider)
+      return () => { if (state.waiting.get(source) === provider) state.waiting.delete(source) }
+    },
+  })
   const asksFace = Object.freeze({ list: () => state.cards, onChange(fn) { state.cardListeners.add(fn); return () => state.cardListeners.delete(fn) } })
   ctx.provide(FAKE_CORE.service, Object.freeze({
     apiVersion: FAKE_CORE.apiVersion,
-    manager, events, bridge,
+    manager, events, bridge, waiting,
     page: Object.freeze({
       register(topic, provider) { state.topics.set(topic, provider); return () => { if (state.topics.get(topic) === provider) state.topics.delete(topic) } },
     }),

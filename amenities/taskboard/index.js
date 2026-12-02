@@ -11,7 +11,7 @@
  */
 import { defineDomain } from '@deepseek-ai/dsh-storage-domain'
 import { followInstance, reportCoreMissing } from 'fishball-shared/instance-follower'
-import { END_REASON, HOST, LOG, NAMESPACE, PAUSE_REASON, SCHEDULE, CODE, TEXT } from './src/constants.js'
+import { END_REASON, HOST, LOG, NAMESPACE, PAUSE_REASON, SCHEDULE, CODE, STATUS, TEXT } from './src/constants.js'
 import { openStore } from './src/store.js'
 import { cutover } from './src/migration.js'
 import { boardHostSettings } from './src/embed.js'
@@ -80,7 +80,17 @@ export async function apply(ctx) {
     let settleTimer
     disposers.push(() => { disposed = true; clearTimeout(settleTimer) })
     // Migration has settled, but startup reconciliation has not begun: only new commits count.
-    disposers.push(watchStatusNotices({ store, instance: current, logger }))
+    // Project the committed review, not a second card store. Never expose its worker fence.
+    const reviews = instance.waiting?.register(NAMESPACE, {
+      list: () => store.read().tasks.flatMap(({ id: taskId, status, title, version, review }) => {
+        if (status !== STATUS.awaitingReview || !review?.id) return []
+        const { id, whatToReview, resultSummary, legacy, approvalBlocked } = review
+        return [{ id, taskId, title, version, review: { id, whatToReview, resultSummary, legacy, approvalBlocked } }]
+      }),
+      onChange: (fn) => store.onChange((after, before) => { if (after.tasks !== before.tasks) fn() }),
+    })
+    if (reviews) disposers.push(reviews)
+    disposers.push(watchStatusNotices({ store, instance: current, logger, reviewsInPanel: Boolean(reviews) }))
     // Fishball may be told only while it is idle and not stopped by its owner. Core has no permission
     // cards any more (the user, 2026-11-30: only Fishball asks the user), so no card holds a wake.
     const deliverable = (doc) => doc.paused === null && live?.status === HOST.idle

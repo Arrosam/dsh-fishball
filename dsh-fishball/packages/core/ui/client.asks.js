@@ -11,8 +11,8 @@
  * the session whose id the card stream names as the manager's. Every other session draws nothing.
  *
  * The state is the server half's (src/asks/): the stream route sends `{managerSessionId, cards}`
- * and the answer route commits once. The dock holds Fishball's own question cards only, answered by
- * cardId; an open card of any other kind is not drawn. Settled cards leave the dock.
+ * and the answer route commits once. The same dock includes amenity rows, which have their own
+ * decision paths and never participate in batched question answers. Settled rows leave the dock.
  *
  * Only Fishball asks the user (the user, 2026-11-30): a managed session's question, plan review or
  * permission request is never a row. Fishball asks the user with its own card and answers the
@@ -39,6 +39,7 @@ window.__ModuleLoader__.load({
       locale: 'fishball-asks',
       slot: 'conversation.input.dock',
       id: 'fishball-asks',
+      rowSlot: 'fishball.waiting.row',
       // Before DSH's own docks in this slot (todo 0, goal 10, queue 20, both SDKs), so an open card
       // is the first thing above the composer.
       order: -10,
@@ -186,11 +187,12 @@ window.__ModuleLoader__.load({
       answered: [['circle', { cx: 8, cy: 8, r: 5.75, fill: 'currentColor', fillOpacity: 0.16 }], ['path', { d: 'm5.6 8.1 1.7 1.7 3.2-3.5' }]],
       skipped: [['circle', { cx: 8, cy: 8, r: 5.75 }], ['path', { d: 'M4 12 12 4' }]],
       chevron: [['path', { d: 'M4.5 6.25 8 9.75l3.5-3.5' }]],
+      review: [['rect', { x: 3.5, y: 2.5, width: 9, height: 11, rx: 1.5 }], ['path', { d: 'm5.5 8 1.7 1.7 3.3-3.4' }]],
       // The approving option's marker: a shield (the removed permission rows' glyph, restored here).
       approves: [['path', { d: 'M8 1.9 12.9 3.7v3.7c0 3-2 5.3-4.9 6.7-2.9-1.4-4.9-3.7-4.9-6.7V3.7z' }], ['path', { d: 'M8 5.4v3' }], ['circle', { cx: 8, cy: 10.4, r: 0.4, fill: 'currentColor' }]],
     })
     // The glyph names chosen by state (a marked row uses its markState word).
-    const GLYPH_NAME = Object.freeze({ waiting: 'waiting', open: 'open', chevron: 'chevron', approves: 'approves' })
+    const GLYPH_NAME = Object.freeze({ waiting: 'waiting', open: 'open', chevron: 'chevron', approves: 'approves', review: 'review' })
     const SVG = Object.freeze({ viewBox: '0 0 16 16', fill: 'none', stroke: 'currentColor', strokeWidth: 1.4, strokeLinecap: 'round', strokeLinejoin: 'round', 'aria-hidden': true })
     const Icon = ({ name, className }) => h('svg', { ...SVG, className }, GLYPH[name].map(([tag, props], index) => h(tag, { key: index, ...props })))
 
@@ -476,7 +478,10 @@ window.__ModuleLoader__.load({
      * A row's title: its header, else the question text, since a generic "Question" title would
      * leave collapsed rows indistinguishable.
      */
-    const titleOf = ({ question }) => question.header?.trim() || question.question
+    const titleOf = ({ question, contributed }) => contributed?.title ?? (question.header?.trim() || question.question)
+    const contributedRows = (rows) => (Array.isArray(rows) ? rows : [])
+      .filter((row) => typeof row?.id === 'string' && typeof row.source === 'string' && typeof row.title === 'string')
+      .map((contributed) => ({ contributed, key: JSON.stringify([contributed.source, contributed.id]) }))
     // A mark still fits its question when every picked label is still one of its options.
     const fits = (question, item) => item.selected.every((label) => question.options?.some((option) => option.label === label))
     const isSkipItem = ({ selected, custom }) => selected.length === 0 && !custom
@@ -655,59 +660,53 @@ window.__ModuleLoader__.load({
       /** What a marked row shows on its right: the given answer, or "Skipped". */
       const givenOf = (item, t) => (isSkipItem(item) ? t('question.skipped') : [...item.selected, ...(item.custom ? [item.custom] : [])].join(ASKS_UI.choiceSeparator))
 
-      function AskRow({ row: { card, question }, expanded, toggle, t, stale, lang, answerRow, jump }) {
+      function WaitingRow({ row, expanded, toggle, label, glyph, given, jump, attributes, children }) {
         const panelId = React.useId()
         const toggleRef = React.useRef(null)
-        // Press state outlives the dock: remounts cannot unlock an in-flight answer. Every row shares
-        // the one send's press, since one request answers all of them. That send is panel-wide (it
-        // may answer cards whose rows are folded), so its refusal is shown once, beside the footer
-        // (SendRefusal), never only in whichever row is open.
+        React.useEffect(() => {
+          if (!jump) return
+          // Scroll the panel, not the transcript, when advancing to the next question.
+          const anchor = toggleRef.current
+          const scroller = anchor?.closest('.' + C.scroll)
+          if (anchor && scroller) scroller.scrollTop += anchor.getBoundingClientRect().top - scroller.getBoundingClientRect().top
+          anchor?.focus({ preventScroll: true })
+        }, [jump])
+        const title = titleOf(row)
+        return h('div', { className: C.card, 'data-fishball-ask-expanded': expanded || undefined, ...attributes },
+          h('button', {
+            ref: toggleRef, className: C.meta, type: 'button', 'aria-expanded': expanded, 'aria-controls': panelId,
+            onClick: toggle,
+          },
+          h('span', { className: C.glyph }, h(Icon, { name: glyph })),
+          h('span', { className: C.request, title: label ? label + ASKS_UI.summarySeparator + title : title },
+            label, label && h('i', { 'aria-hidden': true }, ASKS_UI.dot), h('b', null, title)),
+          given && h('span', { className: C.given }, given),
+          h(Icon, { name: GLYPH_NAME.chevron, className: C.chevron })),
+          h('div', { className: C.body, id: panelId, hidden: !expanded }, children))
+      }
+
+      function AskRow({ row, expanded, toggle, t, stale, lang, answerRow, jump }) {
+        const { card, question } = row
         const { sending } = kit.usePress(presses, ASKS_UI.ownSendKey)
         const marked = React.useSyncExternalStore(marks.subscribe, () => marks.of(card).find(({ id }) => id === question.id))
         const markState = marked ? markStateOf(marked) : undefined
         // A sent answer waits for the frame that drops its row; it cannot be changed meanwhile.
         const locked = sending || stale || marked?.sent === true
-        // A jump to this row (`jump` counts them): show its top and put focus on its title button.
-        React.useEffect(() => {
-          if (!jump) return
-          // Only the pile's own scroller moves (scrollIntoView would also scroll the transcript and page).
-          const row = toggleRef.current
-          const scroller = row?.closest('.' + C.scroll)
-          if (row && scroller) scroller.scrollTop += row.getBoundingClientRect().top - scroller.getBoundingClientRect().top
-          row?.focus({ preventScroll: true })
-        }, [jump])
-        // The collapsed row shows only this title line; the question text appears once expanded.
-        const header = titleOf({ question })
-        // Every row is Fishball's own question, so its session is always Fishball.
         const session = ASKS_UI.ownSessionLabel
-        const request = session + ASKS_UI.summarySeparator + header
-        // A marked row shows its progress, an open row that it is open; otherwise it waits.
-        const glyph = markState ?? (expanded ? GLYPH_NAME.open : GLYPH_NAME.waiting)
-        const dot = h('span', { 'aria-hidden': true }, ASKS_UI.dot)
-        return h('div', {
-          className: C.card,
-          'data-fishball-ask': cardKeyOf(card),
-          'data-fishball-ask-question': question.id,
-          'data-fishball-ask-state': card.state, 'data-fishball-ask-kind': ASKS_UI.questionKind,
-          'data-fishball-ask-marked': markState,
-          'data-fishball-ask-expanded': expanded || undefined,
-        },
-        h('button', {
-          ref: toggleRef, className: C.meta, type: 'button', 'aria-expanded': expanded, 'aria-controls': panelId,
-          onClick: toggle,
-        },
-        h('span', { className: C.glyph }, h(Icon, { name: glyph })),
-        // No per-row count: a row holds exactly one question.
-        h('span', { className: C.request, title: request }, session, h('i', { 'aria-hidden': true }, ASKS_UI.dot), h('b', null, header)),
-        marked && h('span', { className: C.given }, givenOf(marked, t)),
-        h(Icon, { name: GLYPH_NAME.chevron, className: C.chevron })),
-        h('div', { className: C.body, id: panelId, hidden: !expanded },
-          expanded && h('div', { className: C.from },
-            h('span', { className: C.kind }, t('header.question')),
-            dot, h('span', null, session),
-            h('time', { className: C.time }, new Date(card.askedAt).toLocaleString(ASKS_UI.timeLocale[lang]))),
-          // Keep the draft owner mounted while removing collapsed controls from the tab order.
-          h(QuestionBody, { question, expanded, locked, t, mark: marked, answer: (item) => answerRow(card, item), unmark: () => marks.unmark(card, question.id) })))
+        return h(WaitingRow, {
+          row, expanded, toggle, jump, label: session, given: marked && givenOf(marked, t),
+          glyph: markState ?? (expanded ? GLYPH_NAME.open : GLYPH_NAME.waiting),
+          attributes: {
+            'data-fishball-ask': cardKeyOf(card), 'data-fishball-ask-question': question.id,
+            'data-fishball-ask-state': card.state, 'data-fishball-ask-kind': ASKS_UI.questionKind,
+            'data-fishball-ask-marked': markState,
+          },
+        }, expanded && h('div', { className: C.from },
+          h('span', { className: C.kind }, t('header.question')),
+          h('span', { 'aria-hidden': true }, ASKS_UI.dot), h('span', null, session),
+          h('time', { className: C.time }, new Date(card.askedAt).toLocaleString(ASKS_UI.timeLocale[lang]))),
+        // Keep the draft owner mounted while removing collapsed controls from the tab order.
+        h(QuestionBody, { question, expanded, locked, t, mark: marked, answer: (item) => answerRow(card, item), unmark: () => marks.unmark(card, question.id) }))
       }
 
       /** One pip per pending question of the pile's cards; marked ones are done. */
@@ -721,7 +720,7 @@ window.__ModuleLoader__.load({
           pips.map((pip) => h('i', { key: pip.key, 'data-done': pip.done || undefined })))
       }
 
-      function OpenAsks({ rows, t, lang, health, pileOpen, togglePile, arrived }) {
+      function OpenAsks({ rows, t, lang, health, pileOpen, togglePile, arrived, renderSlot }) {
         const rowsId = React.useId()
         const multiple = rows.length > 1
         const [accordion, setAccordion] = React.useState(() => ({ multiple, expanded: multiple ? null : rows[0].key }))
@@ -734,10 +733,11 @@ window.__ModuleLoader__.load({
         // The latest jump to a card's next unmarked question: its row key and a count that replays it.
         const [jump, setJump] = React.useState({ key: null, count: 0 })
         const allMarks = React.useSyncExternalStore(marks.subscribe, marks.get)
-        const cards = [...new Map(rows.map(({ card }) => [cardKeyOf(card), card])).values()]
+        const questions = rows.filter(({ question }) => question !== undefined)
+        const cards = [...new Map(questions.map(({ card }) => [cardKeyOf(card), card])).values()]
         const hasUnsent = cards.some((card) => marks.unsent(card, allMarks).length > 0)
         // The pile's question rows with no mark yet, top to bottom.
-        const unmarkedRows = () => rows.filter(({ card, question }) => !marks.of(card).some(({ id }) => id === question.id))
+        const unmarkedRows = () => questions.filter(({ card, question }) => !marks.of(card).some(({ id }) => id === question.id))
         /**
          * A question row's Confirm or Skip (the user, 2026-11-29; reworked 2026-11-30: "send only
          * after ALL waiting questions are answered or skipped", as ONE message). The answer is only
@@ -784,13 +784,16 @@ window.__ModuleLoader__.load({
           // Rows stay mounted while the pile is folded, so typed drafts survive folding it.
           h('div', { id: rowsId, className: C.fold, hidden: !pileOpen, 'data-fishball-asks-rows': true },
             h('div', { className: C.scroll },
-              rows.map((row) => h(AskRow, {
-                key: row.key, row, t, stale, lang, expanded: expanded === row.key, answerRow,
-                jump: jump.key === row.key ? jump.count : 0,
-                toggle: () => setAccordion({ multiple, expanded: expanded === row.key ? null : row.key }),
-              }))),
+              rows.map((row) => {
+                const open = expanded === row.key
+                const props = { key: row.key, row, expanded: open, toggle: () => setAccordion({ multiple, expanded: open ? null : row.key }) }
+                return row.contributed
+                  ? h(WaitingRow, { ...props, glyph: GLYPH_NAME.review, attributes: { 'data-fishball-waiting-source': row.contributed.source } },
+                    renderSlot?.(ASKS_UI.rowSlot, { row: row.contributed, stale, expanded: open && pileOpen }, { only: row.contributed.source }))
+                  : h(AskRow, { ...props, t, stale, lang, answerRow, jump: jump.key === row.key ? jump.count : 0 })
+              })),
             // The footer: the progress pips and the send of what is marked.
-            h('div', { className: C.send },
+            cards.length > 0 && h('div', { className: C.send },
               // Only while marks are still unsent: the shared key would otherwise keep an old card's
               // refusal beside cards filed later.
               hasUnsent ? h(SendRefusal, { t, lang }) : null,
@@ -802,13 +805,13 @@ window.__ModuleLoader__.load({
       }
 
       // The slot's t prop re-renders the dock when the locale changes.
-      return function FishballAsks({ sessionId, t }) {
+      return function FishballAsks({ sessionId, t, renderSlot }) {
         const lang = kit.useLang(ctx)
         const { frame, health } = React.useSyncExternalStore(stream.subscribe, stream.get)
         const { managerSessionId, cards } = frame
         // Only Fishball's own conversation shows cards. Settled cards stay in history, not the dock.
         const own = Boolean(sessionId) && sessionId === managerSessionId
-        const rows = own ? cards.filter((card) => isOpenQuestion(card) && card.sessionId === sessionId).flatMap(rowsOf) : []
+        const rows = own ? [...cards.filter((card) => isOpenQuestion(card) && card.sessionId === sessionId).flatMap(rowsOf), ...contributedRows(frame.rows)] : []
         // The pile's fold and arrival state live here, above the pile, which unmounts at zero rows.
         const [pileOpen, setPileOpen] = React.useState(readPileOpen)
         const togglePile = () => { const next = !pileOpen; setPileOpen(next); writePileOpen(next) }
@@ -822,7 +825,7 @@ window.__ModuleLoader__.load({
           marks.keep(open)
           marks.adopt(open)
         }, [cards, health, frame, managerSessionId])
-        return rows.length ? h(OpenAsks, { key: sessionId, rows, t, lang, health, pileOpen, togglePile, arrived }) : null
+        return rows.length ? h(OpenAsks, { key: sessionId, rows, t, lang, health, pileOpen, togglePile, arrived, renderSlot }) : null
       }
     }
 
@@ -835,6 +838,7 @@ window.__ModuleLoader__.load({
         ctx.effect(() => ctx.slots.inject(ASKS_UI.slot, () => ctx.slots.register({
           name: ASKS_UI.slot, id: ASKS_UI.id, order: ASKS_UI.order, locale: ASKS_UI.locale,
           inject: (sessionId) => ({ sessionId }),
+          children: { [ASKS_UI.rowSlot]: { kind: 'list', scope: 'session' } },
         }, makeDock(ctx, stream, kit, kit.pressStore(), markStore()))), 'fishball asks: card dock')
       }
       return Object.freeze({ name: ASKS_UI.name, inject: ['slots', 'locale'], apply })

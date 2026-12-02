@@ -9,11 +9,11 @@ import { sharedWorld } from './system/world.mjs'
 const world = sharedWorld('tb-sidebar-notice')
 const SIDEBAR = Object.freeze({
   operation: 'embed-ui.notify', target: { targetId: TARGET.a.targetId, endpointEpoch: TARGET.a.endpointEpoch },
-  blocked: /\bblocked\b/i, awaitingReview: /\bawaiting review\b/i, done: /\bdone\b/i,
+  blocked: /\bblocked\b/i, done: /\bdone\b/i,
 })
 const noticesSince = async (tb, from) => (await tb.call('coreBridgeCalls', { from })).filter(({ op }) => op === SIDEBAR.operation)
 
-row(world, 'TB-SIDEBAR-01', '', 'one sidebar notice per committed edge; no extra notice from scheduler, cleanup or owner Approve', async (tb) => {
+row(world, 'TB-SIDEBAR-01', '', 'blocked/done sidebar notices stay, but review arrival belongs to Waiting for you and Approve adds no notice', async (tb) => {
   const manager = await taskAt(tb, STATUS.inProgress, 'manager closes')
   const owner = await taskAt(tb, STATUS.inProgress, 'owner approves')
   const managerTitle = (await tb.task(manager.id)).title
@@ -43,13 +43,13 @@ row(world, 'TB-SIDEBAR-01', '', 'one sidebar notice per committed edge; no extra
   const expected = [
     [managerTitle, SIDEBAR.blocked, false],
     [managerTitle, SIDEBAR.done, false],
-    [ownerTitle, SIDEBAR.awaitingReview, true],
   ]
-  assert.ok(await until(async () => (await noticesSince(tb, from)).length >= expected.length, WAIT.untilMs, WAIT.pollMs), 'all three committed sidebar edges notified')
+  assert.ok(await until(async () => (await noticesSince(tb, from)).length >= expected.length, WAIT.untilMs, WAIT.pollMs), 'both committed non-review sidebar edges notified')
   // The v2 review outcome can still wake the coordinator internally. Count only sidebar calls after settling.
   await tb.ownerTurn()
   const notices = await noticesSince(tb, from)
   assert.equal(notices.length, expected.length, JSON.stringify(notices))
+  assert.ok(notices.every(({ args }) => !args.message.includes(ownerTitle)), 'review arrival and approval do not duplicate the panel notice')
   for (const [title, status, important] of expected) {
     const matching = notices.filter(({ args }) => args.message.includes(title) && status.test(args.message))
     assert.equal(matching.length, 1, JSON.stringify({ title, status: status.source, notices }))
