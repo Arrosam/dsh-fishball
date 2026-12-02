@@ -1,17 +1,7 @@
-import fs from 'node:fs'
-import path from 'node:path'
-import { fileURLToPath } from 'node:url'
+import { releaseDocuments } from '../../../dsh-connector/scripts/release/document-tools.mjs'
 import { COMMAND, DIST_TAG, INSTALL_SETS, LAYOUT, OFFLINE, PACKAGES, PROFILE, REGISTRY, SDKS, VERSION } from './constants.mjs'
 
-const fence = (lines) => ['```bash', ...lines, '```'].join('\n')
-const dsh = (...args) => ['dsh plugin --profile', PROFILE, ...args].join(' ')
-const add = (specs, ...flags) => dsh('add', ...specs, ...flags)
-const here = (name) => '"$PWD/' + name + '"'
-
-function offlineAdd(tarballs) {
-  const store = OFFLINE.storeVariable + '="$(node ' + here(LAYOUT.offlineStore) + ' ' + here(LAYOUT.store) + ' "$(' + dsh(OFFLINE.modulesQuery) + ')" "$(' + dsh(OFFLINE.storeQuery) + ')")" &&'
-  return [store, add(tarballs.map(here), COMMAND.offline, '--store-dir="$' + OFFLINE.storeVariable + '"', '--cache-dir=' + here(LAYOUT.cache), COMMAND.registry)]
-}
+const { fence, add, offlineAdd, write } = releaseDocuments({ COMMAND, LAYOUT, OFFLINE, PROFILE })
 
 function installMarkdown(packages) {
   const name = packages.instance.manifest.name
@@ -40,7 +30,5 @@ ${fence(lines)}
 }
 
 export function writeDocuments(out, packages) {
-  fs.writeFileSync(path.join(out, LAYOUT.install), installMarkdown(packages))
-  fs.writeFileSync(path.join(out, LAYOUT.publish), publishMarkdown(packages))
-  fs.copyFileSync(fileURLToPath(new URL('./offline-store.mjs', import.meta.url)), path.join(out, LAYOUT.offlineStore))
+  write(out, () => installMarkdown(packages), () => publishMarkdown(packages))
 }

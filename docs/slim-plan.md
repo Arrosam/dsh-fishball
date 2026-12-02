@@ -116,8 +116,14 @@ To repeat the baseline, from the slim worktree link SDK dependencies and workspa
 | Amenities and shared packages | Configure pages only for served rows, scalar save/discard/reset, list validation and draft preservation on refusal, model catalog outage does not disable other settings. Heartbeat off when required timers absent, resets/rearms on real turns, live changes and lateness limits; Consultant advisory-only with bounded inputs and exactly-once subagent disposal. Keep Taskboard's existing owner permissions, lifecycle, no todo wake and exactly one owner Reopen wake as-is. Test redaction and public config merge/refusal in shared libraries. |
 | Root/build/release | Deepest-package routing, rename ownership, integration exclusion and shared-impact reporting; declared/public workspace imports only; chunk-only edits publish new asset revisions; pack/install contains the right exports, files, locale, SDK range and no private tests or secrets. Preserve fake-publish dependency ordering, mismatched registry bytes refusal, pending/resume and failure distinctions. Keep release-only integration coverage for hosted child and Core/Connector compositions, first-turn supervision, icons, page streams and native UI. |
 
-## Execution and acceptance (for later approval)
+## Execution and acceptance
 
 1. Before each cut make an old-case-ID → surviving test and observable outcome map. Keep separate equivalence classes, threshold edges, decision branches and state/race outcomes; use a fast boundary test when removing repeated live setup and keep at least one end-to-end wiring case. Update inventory references with reasons; do not mask baseline failures, drop unique SDK compatibility or confuse a skipped test with a pass. Review replacements independently from requirements.
 2. Commit historical removals, per-package test coalescing and production/tooling changes separately. Preview `npm run test:changed -- --list`, then run affected package(s) in isolated homes. For savings, compare pre/post one package at a time with matching SDK, scope, browser policy, and concurrency; use three runs and report median wall, entries, executable cases and LOC. No merging, publishing or pushes as part of this step. Leave release-only suites as release gates and any real layout checks to BrowserSkill on a coordinated isolated slot.
-3. Stop after this report in Step 1. No application, test or release-script change is included in its commit.
+3. Step 1 ended at `db7a6954`. The accepted follow-up targets roughly half the executable cases outside Taskboard and mail triage, removes all 387 TODO registrations, reduces duplicated/dead code and substitutes controlled clocks for test waits where possible. The removals ledger below records what actually changed; targets are not results.
+
+## Follow-up: changes and removals ledger
+
+### Release tooling (not shipped production LOC)
+
+Reused the staging/document and packing portions of `8ec00247` and `a62eb12c`, without the WIP legacy-runner changes. Net −500 tooling LOC, no cases removed. All three CLI usage and missing-release refusal paths checked; generated install/publish documentation and standalone offline-store helper matched baseline bytes for all components. The isolated root suite passed (115 cases). No release integration, package build or publishing was performed for this tooling check.
