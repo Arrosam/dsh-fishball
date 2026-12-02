@@ -1,5 +1,7 @@
 # `fishball-taskboard`: Fishball's task board, with task-scoped sessions and wakes
 
+> **Version 1 reference.** On `feat/taskboard-v2`, see the [v2 design and implementation checkpoint](../../docs/design/taskboard-v2.md) for current behavior and rollout limits.
+
 Status: rewritten 2026-11-29 on `fishball-task-scopes` to the approved
 [task-scope proposal](<../proposals/task-scopes/README.md>) and its [cutover](<../proposals/task-scopes/cutover.md>),
 with the user's decision on `in_progress` of the same day (§3.1). It **replaces** the general version

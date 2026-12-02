@@ -43,7 +43,10 @@ export function foldWork(doc, event, at, stateOf) {
     if (payload.kind !== WORK.loss) return { doc }
     return { doc: retireWatches({ ...doc, bindings: doc.bindings.map((item) => item === binding ? { ...item, work: { assignmentId: binding.work.assignmentId, watermark: mark } } : item) }, [binding], at), binding }
   }
-  if (mark.sequence <= before.sequence) return { doc }
+  if (mark.sequence <= before.sequence) {
+    // A replay can finish recording a report if the previous write was interrupted.
+    return mark.sequence === before.sequence && payload.kind === WORK.selectors[0] ? { doc, binding, kind: payload.kind } : { doc }
+  }
   let next = { ...doc, bindings: doc.bindings.map((item) => item === binding ? { ...item, work: { ...item.work, watermark: mark } } : item) }
   if (mark.sequence !== before.sequence + 1) return { doc: retireWatches(next, [binding], at), binding }
   if (payload.kind === WORK.retired) return { doc: retireWatches(closeBindings(next, (item) => item.bindingId === binding.bindingId, WORK.retired, at), [binding], at), binding }

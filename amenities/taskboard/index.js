@@ -128,6 +128,7 @@ export async function apply(ctx) {
       if (result.binding && result.kind === WORK.selectors[0]) {
         const { targetId, endpointEpoch, sessionId } = result.binding
         sessions.stopped(targetId, endpointEpoch, sessionId)
+        if (event.payload.outcome !== undefined) await returns.observeTree(event, result.binding.bindingId)
       }
       void scheduler.evaluate()
     }))
