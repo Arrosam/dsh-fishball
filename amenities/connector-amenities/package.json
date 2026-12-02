@@ -26,6 +26,7 @@
     "assets/connector-amenities-icon.svg",
     "index.js",
     "client.js",
+    "client.settings.js",
     "cordis.patch.yml",
     "README.md",
     "LICENSE"

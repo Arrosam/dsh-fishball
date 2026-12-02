@@ -43,6 +43,8 @@ const SETTINGS_CHUNK = 'client.fishball-settings.js'
 const CLIENT_COPIES = Object.freeze([
   Object.freeze({ from: 'dsh-fishball-instance/packages/dsh-instance/' + SETTINGS_CHUNK,
     to: 'dsh-fishball/packages/core/' + SETTINGS_CHUNK, fromId: 'dsh-instance', toId: 'fishball-core' }),
+  Object.freeze({ from: 'amenities/connector-amenities/client.settings.js', to: 'client.amenities.js',
+    fromId: 'dsh-connector-amenities', toId: 'dsh-fishball-bundle' }),
 ])
 
 function pendingCopies(root) {
@@ -51,9 +53,10 @@ function pendingCopies(root) {
     const client = path.join(ROOT, to)
     if (client !== root && !client.startsWith(root + path.sep)) return []
     const text = fs.readFileSync(source, 'utf8')
-    const header = "  id: '" + fromId + "',"
-    if (!text.includes(header)) throw new Error('Missing ModuleLoader header: ' + from)
-    const next = '// Generated from ' + from + '; run ' + STAMP.command + '.\n' + text.replace(header, "  id: '" + toId + "',")
+    const header = (id, file) => "  id: '" + id + "',\n  chunk: '" + path.basename(file) + "',"
+    const oldHeader = header(fromId, from)
+    if (!text.includes(oldHeader)) throw new Error('Missing ModuleLoader header: ' + from)
+    const next = '// Generated from ' + from + '; run ' + STAMP.command + '.\n' + text.replace(oldHeader, header(toId, to))
     return fs.existsSync(client) && fs.readFileSync(client, 'utf8') === next ? [] : [{ client, next }]
   })
 }
