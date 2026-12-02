@@ -1,0 +1,28 @@
+{
+  "name": "fishball-mail-triage",
+  "private": true,
+  "version": "1.1.0-alpha.1",
+  "description": "Experimental hosted-child mail triage and offline wake simulation.",
+  "license": "MIT",
+  "type": "module",
+  "main": "./index.js",
+  "scripts": {
+    "test": "node ../../scripts/test.mjs fishball-mail-triage",
+    "status": "node ./status.js"
+  },
+  "engines": {
+    "node": ">=22.14",
+    "dsh": ">=0.2.2-rc.3 <0.2.3-0"
+  },
+  "dependencies": {
+    "fishball-shared": "1.1.0-alpha.1",
+    "imapflow": "2.9.1",
+    "mailparser": "3.12.4"
+  },
+  "peerDependencies": {
+    "@deepseek-ai/dsh-atomic-write": "*",
+    "@deepseek-ai/dsh-credentials": "*",
+    "@deepseek-ai/dsh-tools": "*",
+    "@deepseek-ai/schemastery": "*"
+  }
+}

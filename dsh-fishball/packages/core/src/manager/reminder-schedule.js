@@ -19,6 +19,8 @@
  * that kind selects) so `reminders.js` can store it as-is and `schedule_list` reports the
  * schedule tool's own fields.
  */
+import { utcTime, utcDate, shiftDate, dateKey, formatterFor, instantOfLocal, localDate } from 'fishball-shared/wall-clock'
+
 
 /** The timing discriminants; every stored record carries exactly one. */
 export const KIND = Object.freeze({
@@ -54,8 +56,6 @@ const LIMIT = Object.freeze({
   daysPerYear: 366,
   dayMs: 86_400_000,
   secondMs: 1_000,
-  offsetProbeMs: 172_800_000,
-  millisecondDigits: 3,
   // RFC 3339 §5.6 `time-numoffset`: hours 00–23, minutes 00–59.
   maxOffsetHours: 23,
   maxOffsetMinutes: 59,
@@ -116,114 +116,13 @@ export class ScheduleRuleError extends Error {
 const isRecord = (value) => typeof value === 'object' && value !== null && !Array.isArray(value)
 const fail = (code, message) => { throw new ScheduleRuleError(code, message) }
 
-/** Build a UTC instant without Date.UTC's 1900 offset for years below 100. */
-function utcTime(parts) {
-  const date = new Date(Date.UTC(2000, parts.month - 1, parts.day, parts.hour ?? 0, parts.minute ?? 0, parts.second ?? 0, parts.millisecond ?? 0))
-  date.setUTCFullYear(parts.year)
-  return date.getTime()
-}
 
-/** The plain calendar date parts of one UTC instant. */
-function utcDate(instant) {
-  const date = new Date(instant)
-  return { year: date.getUTCFullYear(), month: date.getUTCMonth() + 1, day: date.getUTCDate() }
-}
-
-/** ISO weekday, Monday 1 through Sunday 7, of one plain date. */
 function weekdayOf(date) {
   return ((new Date(utcTime(date)).getUTCDay() + 6) % 7) + 1
 }
 
-/** Shift a plain date by whole days without leaving the Gregorian calendar. */
-function shiftDate(date, days) {
-  return utcDate(utcTime({ ...date, hour: 12 }) + days * LIMIT.dayMs)
-}
 
-/** One comparable integer per plain date. */
-const dateKey = (date) => date.year * 10_000 + date.month * 100 + date.day
 
-const ZONE_FORMATTERS = new Map()
-
-/**
- * The Intl formatter of one zone. Intl owns the zone database; an unknown zone throws RangeError,
- * which is the only validation a zone name needs here.
- */
-function formatterFor(zone) {
-  let formatter = ZONE_FORMATTERS.get(zone)
-  if (formatter === undefined) {
-    try {
-      formatter = new Intl.DateTimeFormat('en-US', {
-        timeZone: zone,
-        hourCycle: 'h23',
-        year: 'numeric',
-        month: '2-digit',
-        day: '2-digit',
-        hour: '2-digit',
-        minute: '2-digit',
-        second: '2-digit',
-        fractionalSecondDigits: LIMIT.millisecondDigits,
-      })
-    } catch {
-      fail(RULE_ERROR.timeZone, MESSAGE.timeZone)
-    }
-    ZONE_FORMATTERS.set(zone, formatter)
-  }
-  return formatter
-}
-
-/** One instant's wall-clock parts in a zone. */
-function localParts(instant, zone) {
-  const parts = {}
-  for (const part of formatterFor(zone).formatToParts(instant)) {
-    if (part.type !== 'literal') parts[part.type] = part.value
-  }
-  return {
-    year: Number(parts.year),
-    month: Number(parts.month),
-    day: Number(parts.day),
-    // Some ICU builds render midnight as 24 even under h23; both name the same local instant.
-    hour: Number(parts.hour) % 24,
-    minute: Number(parts.minute),
-    second: Number(parts.second),
-    millisecond: Number(parts.fractionalSecond ?? 0),
-  }
-}
-
-/** The zone's offset from UTC at one instant, in milliseconds. */
-function zoneOffset(instant, zone) {
-  const parts = localParts(instant, zone)
-  return utcTime(parts) - instant
-}
-
-function sameLocal(instant, target, zone) {
-  const parts = localParts(instant, zone)
-  return parts.year === target.year && parts.month === target.month && parts.day === target.day
-    && parts.hour === target.hour && parts.minute === target.minute
-    && parts.second === target.second && parts.millisecond === target.millisecond
-}
-
-/**
- * The UTC instant of one local wall-clock time in a zone, or undefined when that local time does
- * not exist (a spring-forward gap). An overlap yields the earlier instant: probing both sides of
- * the transition finds every candidate the zone maps to the requested wall clock.
- */
-function instantOfLocal(target, zone) {
-  const guess = utcTime(target)
-  const offsets = new Set()
-  for (const probe of [guess - LIMIT.offsetProbeMs, guess, guess + LIMIT.offsetProbeMs]) offsets.add(zoneOffset(probe, zone))
-  const candidates = []
-  for (const offset of offsets) {
-    const candidate = guess - offset
-    if (!candidates.includes(candidate) && sameLocal(candidate, target, zone)) candidates.push(candidate)
-  }
-  return candidates.length === 0 ? undefined : Math.min(...candidates)
-}
-
-/** The plain local date of one instant. */
-const localDate = (instant, zone) => {
-  const parts = localParts(instant, zone)
-  return { year: parts.year, month: parts.month, day: parts.day }
-}
 
 const iso = (instant) => new Date(instant).toISOString()
 
@@ -275,7 +174,7 @@ function isClockTime(value) {
 /** Validate a UTC or IANA zone name; the stored spelling is kept so a view reads it back. */
 function normalizeZone(value) {
   if (typeof value !== 'string' || value === '' || value.trim() !== value) fail(RULE_ERROR.timeZone, MESSAGE.timeZone)
-  formatterFor(value)
+  try { formatterFor(value) } catch { fail(RULE_ERROR.timeZone, MESSAGE.timeZone) }
   return value
 }
 

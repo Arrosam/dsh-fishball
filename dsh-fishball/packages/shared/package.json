@@ -20,6 +20,7 @@
     "./ui-seam": "./ui-seam.js",
     "./instance-follower": "./instance-follower.js",
     "./session-running": "./session-running.js",
+    "./wall-clock": "./wall-clock.js",
     "./package.json": "./package.json"
   },
   "files": [

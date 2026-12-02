@@ -84,6 +84,7 @@
   "workspaces": [
     "dsh-fishball/packages/core",
     "amenities/heartbeat",
+    "amenities/mail-triage",
     "amenities/taskboard",
     "amenities/consultant",
     "amenities/fishball-amenities",

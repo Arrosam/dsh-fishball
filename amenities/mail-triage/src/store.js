@@ -1,0 +1,125 @@
+import { constants } from 'node:fs'
+import { mkdir, open, realpath, rename, unlink } from 'node:fs/promises'
+import { createHash, randomUUID } from 'node:crypto'
+import path from 'node:path'
+import { withFileLock } from '@deepseek-ai/dsh-atomic-write'
+import { LIMITS } from './config-values.js'
+
+const VERSION = 1
+const PRIVATE = Object.freeze({ mode: 0o600, dirMode: 0o700, waitMs: 20 })
+const active = new Set()
+const error = (code) => Object.assign(new Error(code), { code })
+const initial = () => ({ version: VERSION, cursor: null, rows: [], batches: [], lastDigest: null, digestSchedule: null,
+  rules: { instruction: '', revision: 0 }, lastRuleConfirmation: null, health: { watch: 'idle', model: 'idle', failures: 0, nextPollAt: null, nextModelAt: null,
+    lastScanAt: null, lastClassificationAt: null, epochChanged: false }, lastImportantAt: null, budget: { date: null, calls: 0 } })
+
+const record = value => value !== null && typeof value === 'object' && !Array.isArray(value)
+const integer = (value, min = 0, max = Number.MAX_SAFE_INTEGER) => Number.isSafeInteger(value) && value >= min && value <= max
+const instant = value => Number.isSafeInteger(value) && Math.abs(value) <= 8_640_000_000_000_000
+const moment = value => value === null || instant(value)
+const text = (value, max) => typeof value === 'string' && Buffer.byteLength(value) <= max
+const date = value => typeof value === 'string' && /^\d{4}-\d\d-\d\d$/.test(value)
+const id = value => typeof value === 'string' && /^[0-9a-f-]{36}$/.test(value)
+const stateNames = new Set(['pending', 'held', 'eligible', 'routine', 'recorded'])
+function validRow(row) {
+  return record(row) && id(row.email_id) && integer(row.uid, 1, LIMITS.uid) && integer(row.uidValidity, 1, LIMITS.uid) &&
+    text(row.sender, LIMITS.senderBytes) && text(row.subject, LIMITS.subjectChars * 4) && stateNames.has(row.state) &&
+    (row.reason === null || text(row.reason, 64)) && instant(row.discoveredAt) &&
+    (row.state !== 'held' || instant(row.heldAt) && moment(row.retryAt)) &&
+    (row.state !== 'eligible' || instant(row.eligibleAt)) &&
+    (['recorded', 'routine'].includes(row.state) ? instant(row.settledAt) : row.settledAt === undefined)
+}
+function validBatch(batch) {
+  return record(batch) && id(batch.id) && instant(batch.at) && text(batch.text, LIMITS.payloadBytes) &&
+    (batch.kind === 'digest' ? date(batch.occurrence) : batch.kind === 'important' && batch.occurrence === null) &&
+    Array.isArray(batch.entries) && integer(batch.entries.length, 1, LIMITS.batch) && batch.entries.every(item =>
+      record(item) && id(item.email_id) && typeof item.held === 'boolean' && text(item.sender, LIMITS.senderBytes) &&
+      text(item.subject, LIMITS.subjectChars * 4) && text(item.reason, 256))
+}
+function validState(value) {
+  if (!record(value) || value.version !== VERSION) return false
+  const { cursor, rows, batches, health, budget, rules, lastRuleConfirmation, lastImportantAt, lastDigest, digestSchedule, resetWindow, evictedBatches } = value
+  if (!(cursor === null || record(cursor) && integer(cursor.uidValidity, 1, LIMITS.uid) && integer(cursor.uid, 0, LIMITS.uid)) ||
+      (resetWindow !== undefined && resetWindow !== null && !integer(resetWindow, 1, LIMITS.uid)) ||
+      (evictedBatches !== undefined && !integer(evictedBatches)) ||
+      !Array.isArray(rows) || rows.length > LIMITS.rows || !rows.every(validRow) ||
+      !Array.isArray(batches) || batches.length > LIMITS.evidence || !batches.every(validBatch)) return false
+  return new Set(rows.map(row => row.email_id)).size === rows.length && new Set(rows.map(row => row.uidValidity + ':' + row.uid)).size === rows.length &&
+    record(rules) && text(rules.instruction, LIMITS.ruleBytes) && integer(rules.revision) && (lastRuleConfirmation === null || text(lastRuleConfirmation, 256)) &&
+    moment(lastImportantAt) && (lastDigest === null || record(lastDigest) && date(lastDigest.date) && instant(lastDigest.at) && typeof lastDigest.skipped === 'boolean') &&
+    (digestSchedule === null || record(digestSchedule) && text(digestSchedule.zone, 128) && text(digestSchedule.time, 5) && instant(digestSchedule.since)) &&
+    record(health) && text(health.watch, 64) && text(health.model, 64) && integer(health.failures) && typeof health.epochChanged === 'boolean' &&
+    ['nextPollAt', 'nextModelAt', 'lastScanAt', 'lastClassificationAt'].every(field => moment(health[field])) &&
+    record(budget) && (budget.date === null || date(budget.date)) && integer(budget.calls, 0, LIMITS.dailyCalls)
+}
+
+export function stateFilename(binding) {
+  const key = typeof binding === 'string' ? binding : JSON.stringify(Object.fromEntries(Object.entries(binding).sort()))
+  return createHash('sha256').update(key).digest('hex') + '.json'
+}
+
+export async function readShadowFile(file) {
+  let fd
+  try { fd = await open(file, constants.O_RDONLY | constants.O_NOFOLLOW) }
+  catch (cause) { if (cause.code === 'ENOENT') return null; throw error('store-unreadable') }
+  try {
+    const stat = await fd.stat()
+    if (!stat.isFile() || stat.nlink !== 1 || stat.size > LIMITS.storeBytes) throw error('store-corrupt')
+    const value = JSON.parse(await fd.readFile('utf8'))
+    if (!validState(value)) throw error('store-corrupt')
+    return value
+  } catch { throw error('store-corrupt') } finally { await fd.close() }
+}
+
+async function sync(file) {
+  const fd = await open(file, constants.O_RDONLY | constants.O_NOFOLLOW)
+  try { await fd.sync() } finally { await fd.close() }
+}
+
+/** One process-local and one cross-process lease per account. Hold it across network calls, not only writes. */
+export async function openShadowStore(directory, binding) {
+  if (!path.isAbsolute(directory)) throw error('store-path')
+  await mkdir(directory, { recursive: true, mode: PRIVATE.dirMode })
+  directory = await realpath(directory)
+  const file = path.join(directory, stateFilename(binding))
+  if (active.has(file)) throw error('store-busy')
+  active.add(file)
+  const acquired = Promise.withResolvers()
+  const release = Promise.withResolvers()
+  const lease = withFileLock(file, async () => {
+    acquired.resolve()
+    await release.promise
+  }, { waitMs: PRIVATE.waitMs }).catch(() => { acquired.reject(error('store-busy')) }).finally(() => active.delete(file))
+  let state
+  try { await acquired.promise; state = (await readShadowFile(file)) ?? initial() }
+  catch (cause) { release.resolve(); await lease; throw cause }
+  let closed = false, uncertain = false
+  let tail = Promise.resolve()
+  return Object.freeze({
+    read: () => structuredClone(state),
+    change(fn) {
+      if (closed) return Promise.reject(error('store-closed'))
+      const job = tail.then(async () => {
+        if (uncertain) throw error('store-reconcile-required')
+        const draft = structuredClone(state)
+        const result = fn(draft)
+        const text = JSON.stringify(draft)
+        if (text === JSON.stringify(state)) return result
+        if (Buffer.byteLength(text) > LIMITS.storeBytes) throw error('store-full')
+        // The temp inode is durable before rename; an uncertain directory sync fences further writes.
+        const temp = file + '.' + randomUUID() + '.tmp'
+        try {
+          const handle = await open(temp, 'wx', PRIVATE.mode)
+          try { await handle.writeFile(text); await handle.sync() } finally { await handle.close() }
+          await rename(temp, file)
+          try { await sync(directory) } catch { uncertain = true; throw error('store-reconcile-required') }
+          state = draft
+        } finally { await unlink(temp).catch(() => {}) }
+        return result
+      })
+      tail = job.catch(() => {})
+      return job
+    },
+    async close() { closed = true; await tail; release.resolve(); await lease },
+  })
+}
