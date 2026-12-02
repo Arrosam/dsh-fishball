@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto'
 import { localDate, shiftDate, instantOfLocal } from 'fishball-shared/wall-clock'
-import { LIMITS, TIME } from './config-values.js'
+import { LIMITS, MODE, TIME } from './config-values.js'
+import { DELIVERY, unsettled } from './store.js'
 
 export const STATE = Object.freeze({ pending: 'pending', held: 'held', eligible: 'eligible', routine: 'routine', recorded: 'recorded' })
 const KIND = Object.freeze({ digest: 'digest', important: 'important' })
@@ -57,19 +58,19 @@ export function syncDigestSchedule(state, config, at) {
   }
 }
 const older = (a, b) => (a.heldAt ?? a.discoveredAt) - (b.heldAt ?? b.discoveredAt) || a.uid - b.uid
-const entriesOf = (state, kind) => state.rows.filter(row => row.state === kind).sort(older)
+const entriesOf = (state, kind, live) => state.rows.filter(row => row.state === kind && (row.live === true) === live).sort(older)
 const entry = (row) => ({ email_id: row.email_id, sender: row.sender, subject: row.subject,
   reason: REASONS[row.reason] ?? REASONS['model-unavailable'], held: row.state === STATE.held })
-export function importantDueAt(state) {
-  const ready = entriesOf(state, STATE.eligible)
+export function importantDueAt(state, live = false, clock = state) {
+  const ready = entriesOf(state, STATE.eligible, live)
   if (ready.length === 0) return null
-  const slots = LIMITS.batch - Number(state.rows.some(row => row.state === STATE.held))
+  const slots = LIMITS.batch - Number(state.rows.some(row => row.state === STATE.held && (row.live === true) === live))
   const due = ready.length >= slots ? ready.at(0).eligibleAt : Math.min(Math.min(...ready.map(row => row.eligibleAt)) + TIME.maxDebounceMs, Math.max(...ready.map(row => row.eligibleAt)) + TIME.debounceMs)
-  return Math.max(due, state.lastImportantAt === null ? due : state.lastImportantAt + TIME.minuteMs)
+  return Math.max(due, clock.lastImportantAt === null ? due : clock.lastImportantAt + TIME.minuteMs)
 }
 
-function record(state, kind, proposed, at, occurrence) {
-  if (proposed.length === 0) return false
+function record(state, kind, proposed, at, occurrence, live) {
+  if (proposed.length === 0 || (live && state.batches.filter(unsettled).length >= LIMITS.evidence)) return false
   const id = randomUUID()
   const selected = [], entries = []
   const render = () => [ENTRY_TEXT.heading, kind === KIND.digest ? 'Daily held-mail digest.' : 'Important mail and any held mail attached.', ENTRY_TEXT.begin,
@@ -80,30 +81,42 @@ function record(state, kind, proposed, at, occurrence) {
     selected.push(row)
   }
   if (!selected.length) return false
-  state.batches.push({ id, kind, at, occurrence, entries, text: render() })
+  state.batches.push({ id, kind, at, occurrence, entries, text: render(), ...(live ? { delivery: DELIVERY.sealed } : {}) })
   for (const row of selected) { row.state = STATE.recorded; row.settledAt = at }
   return true
 }
 
-/** Shadow consumes only its own simulated report state. No live handoff capability is present. */
+export const planClock = (state, live) => live ? state.livePlan : state
+const emptyClock = () => ({ lastImportantAt: null, lastDispatchAt: null, lastDigest: null, digestSchedule: null })
+
+/** One atomic reservation: shadow evidence is never eligible for live delivery. */
 export function plan(state, config, at) {
-  const importantAt = importantDueAt(state)
+  const live = config.mode === MODE.live
+  if (live) state.livePlan ??= emptyClock()
+  const clock = planClock(state, live)
+  syncDigestSchedule(clock, config, at)
+  const importantAt = importantDueAt(state, live, clock)
   if (importantAt !== null && importantAt <= at) {
-    const eligible = entriesOf(state, STATE.eligible), held = entriesOf(state, STATE.held)
+    const eligible = entriesOf(state, STATE.eligible, live), held = entriesOf(state, STATE.held, live)
     // Reserve held space before accounting escaped bytes, so an important burst cannot starve this lane.
     const first = [eligible.shift(), ...held.splice(0, 1)]
     const primary = eligible.splice(0, LIMITS.batch - first.length)
-    if (record(state, KIND.important, [...first, ...primary, ...held].slice(0, LIMITS.batch), at, null)) state.lastImportantAt = at
+    if (record(state, KIND.important, [...first, ...primary, ...held].slice(0, LIMITS.batch), at, null, live)) clock.lastImportantAt = at
   }
-  const due = digestOccurrence(config, at, false, state.lastDigest?.date)
-  if (due !== null && due.at >= state.digestSchedule.since) {
-    const held = entriesOf(state, STATE.held).slice(0, LIMITS.batch)
-    state.lastDigest = { ...due, skipped: !record(state, KIND.digest, held, at, due.date) }
+  const due = digestOccurrence(config, at, false, clock.lastDigest?.date)
+  const digestOutstanding = live && state.batches.some(batch => batch.kind === KIND.digest && unsettled(batch) && batch.delivery !== DELIVERY.unresolved)
+  if (!digestOutstanding && due !== null && due.at >= clock.digestSchedule.since) {
+    const held = entriesOf(state, STATE.held, live).slice(0, LIMITS.batch)
+    if (!held.length || record(state, KIND.digest, held, at, due.date, live)) clock.lastDigest = { ...due, skipped: held.length === 0 }
   }
-  state.rows = state.rows.filter(row => row.settledAt === undefined || row.settledAt > at - TIME.retentionMs)
-  const retained = state.batches.filter(batch => batch.at > at - TIME.retentionMs)
-  state.evictedBatches = (state.evictedBatches ?? 0) + Math.max(0, retained.length - LIMITS.evidence)
-  state.batches = retained.slice(-LIMITS.evidence)
+  const pending = state.batches.filter(unsettled)
+  const reserved = new Set(pending.flatMap(batch => batch.entries.map(item => item.email_id)))
+  state.rows = state.rows.filter(row => reserved.has(row.email_id) || row.settledAt === undefined || row.settledAt > at - TIME.retentionMs)
+  const review = state.batches.filter(batch => !unsettled(batch) && batch.at > at - TIME.retentionMs)
+  const spill = Math.max(0, pending.length + review.length - LIMITS.evidence)
+  state.evictedBatches = (state.evictedBatches ?? 0) + spill
+  const recent = new Set(review.slice(spill))
+  state.batches = state.batches.filter(batch => unsettled(batch) || recent.has(batch))
 }
 
 const combos = Object.freeze({ wake: ['important', 'rule_match', 'both'], ignore: ['routine'], uncertain: ['insufficient_evidence', 'ambiguous'] })

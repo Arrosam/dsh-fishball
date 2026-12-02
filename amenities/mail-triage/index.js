@@ -1,9 +1,10 @@
 import path from 'node:path'
 import { followInstance, reportCoreMissing } from 'fishball-shared/instance-follower'
-import { MODE, TIME, normalizeConfig } from './src/config-values.js'
+import { TIME, normalizeConfig } from './src/config-values.js'
 import { createImap } from './src/imap.js'
 import { createModel } from './src/model.js'
 import { mountRules } from './src/rules.js'
+import { mountSettings } from './src/settings.js'
 import { createShadow } from './src/shadow.js'
 import { openShadowStore } from './src/store.js'
 
@@ -32,7 +33,6 @@ export function apply(ctx, value) {
 // Code-only seams for isolated hosts; config cannot substitute any of these dependencies.
 export function applyWith(ctx, value, overrides) {
   const config = normalizeConfig(value)
-  if (config.mode !== MODE.shadow) return
   const { host, port, user, mailbox, credentialRef, pollIntervalSeconds } = config
   if (!user || !credentialRef) return
 
@@ -56,6 +56,8 @@ export function applyWith(ctx, value, overrides) {
     let mail
     let shadow
     let unregister
+    let unmountSettings
+    let unmountPolicy
     let timeout
     const closePorts = () => closing ??= (async () => {
       try { await (shadow ? shadow.close() : mail?.close()) }
@@ -64,10 +66,11 @@ export function applyWith(ctx, value, overrides) {
 
     function schedule(status) {
       if (stopped || disposed) return
-      // nextTickAt includes batch and digest deadlines; nextPollAt is a separate
-      // deadline. Ignore absent times and never turn a past due/error into a hot loop.
-      const dueAt = Math.min(...[status.nextTickAt, status.nextPollAt].filter(Number.isFinite))
-      if (dueAt === Infinity) return
+      ports.clearTimeout(timeout)
+      // The watcher combines active deadlines; a paused watcher may still report its last
+      // poll deadline for status, which must not schedule a tick.
+      const dueAt = status.nextTickAt
+      if (!Number.isFinite(dueAt)) return
       timeout = ports.setTimeout(() => { void tick() }, Math.min(TIMER.maxMs, Math.max(TIMER.minMs, dueAt - now())))
       timeout?.unref?.()
     }
@@ -101,8 +104,16 @@ export function applyWith(ctx, value, overrides) {
         store = await ports.openShadowStore(path.join(home, name), { host, port, user, mailbox })
         if (stopped || disposed) return
         mail = ports.createImap({ config, resolvePassword: async () => (await ctx.get(HOST.credentials)?.resolve(credentialRef))?.value })
-        const model = ports.createModel({ ctx, config })
-        shadow = ports.createShadow({ config, store, mail, model, now })
+        const model = ports.createModel({ ctx, config, ownerSelection: () => stopped ? null : store.read().ownerSettings })
+        const wake = typeof manager.notify === 'function' && typeof manager.registerMailWakePolicy === 'function'
+          ? { submit: ({ dedupeKey, text }) => manager.notify({ pluginId: name, dedupeKey, text, wake: true }),
+            status: manager.mailWakeStatus } : undefined
+        shadow = ports.createShadow({ config, store, mail, model, now, wake })
+        if (wake) unmountPolicy = manager.registerMailWakePolicy(request => !stopped && shadow.allowWake(request))
+        unmountSettings = mountSettings(ctx, { config, store, effectiveMode: () => shadow.status().mode,
+          resumeWake: wake && typeof manager.resumeMailWakeAfterOwnerStop === 'function'
+            ? async () => { await manager.resumeMailWakeAfterOwnerStop(); if (!stopped) void tick() } : undefined,
+          onChange() { if (!stopped) { shadow.settingsChanged(); ports.clearTimeout(timeout); void tick() } } })
         const activeManager = { sessionId: () => stopped ? undefined : manager.sessionId() }
         unregister = manager.registerSetup(name, (agentCtx, live) => {
           if (!stopped) mountRules(agentCtx, live, activeManager, shadow)
@@ -122,6 +133,8 @@ export function applyWith(ctx, value, overrides) {
       cancelReady?.()
       ports.clearTimeout(timeout)
       unregister?.()
+      unmountSettings?.()
+      unmountPolicy?.()
       // If a tick is running, close it now; if we were opening the store, wait to
       // release the acquired lease. A new compatible instance waits on this promise.
       const closed = shadow ? closePorts() : Promise.resolve(starting).then(closePorts)

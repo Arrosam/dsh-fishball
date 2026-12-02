@@ -26,7 +26,7 @@ export function gate() {
   return { entered, release, async hold() { enter(); await blocked } }
 }
 
-export async function world(t, { start = INSTANT.start, config: overrides, oldUids = [] } = {}) {
+export async function world(t, { start = INSTANT.start, config: overrides, oldUids = [], wake } = {}) {
   // The test process homes are separate; every store also gets a unique absolute /tmp directory.
   const directory = await mkdtemp(join(await realpath('/tmp'), 'mail-triage-state-'))
   let current
@@ -89,7 +89,7 @@ export async function world(t, { start = INSTANT.start, config: overrides, oldUi
     config = { ...config, ...changes }
     const normalized = normalizeConfig(config)
     const store = await openShadowStore(directory, MAIL.binding)
-    try { current = { store, shadow: createShadow({ config: normalized, store, mail, model, now }) } }
+    try { current = { store, shadow: createShadow({ config: normalized, store, mail, model, now, wake }) } }
     catch (error) { await store.close(); throw error }
   }
   t.after(async () => {
@@ -100,6 +100,7 @@ export async function world(t, { start = INSTANT.start, config: overrides, oldUi
   return {
     add, calls, classifier, mailbox, now, directory, close, replaceEpoch,
     get shadow() { return current.shadow },
+    get store() { return current.store },
     tick: () => current.shadow.tick(),
     async after(ms = INTERVAL.standard) { clock += ms; return current.shadow.tick() },
     async at(iso) {

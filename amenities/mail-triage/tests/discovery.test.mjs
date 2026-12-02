@@ -16,10 +16,9 @@ const SERVER_COOLDOWN = 20 * 60_000
 const cursor = (uid, uidValidity = MAIL.epoch) => ({ uidValidity, uid })
 const bodyUids = (w) => w.calls.body.map(({ uid }) => uid)
 
-// Phase 1: OFF is inert even when usable fixture ports are installed.
-test('default mode is off; off never touches mailbox or model', async (t) => {
-  assert.equal(normalizeConfig({}).mode, 'off')
-  const w = await world(t, { config: { mode: undefined }, oldUids: [UID.old] })
+test('default mode is Shadow; explicit Off never touches mailbox or model', async (t) => {
+  assert.equal(normalizeConfig({}).mode, 'shadow')
+  const w = await world(t, { config: { mode: 'off' }, oldUids: [UID.old] })
   await w.tick()
   const s = await w.after()
   assert.equal(s.mode, 'off')

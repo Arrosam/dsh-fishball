@@ -175,6 +175,19 @@ async function readText(call, options) {
   return answer
 }
 
+/** Prepare the exact text-model route without dispatching a prompt. */
+export async function prepareModelRoute(llm, route, signal, bytes = LIMIT.inputBytes) {
+  if (typeof llm?.prepareCall !== 'function') fail(CODE.unavailable)
+  const call = await llm.prepareCall({ ...route, maxTokens: LIMIT.outputTokens }, signal, controlsFor)
+  signal?.throwIfAborted()
+  if (!call?.config || !sameRoute(call.config, route) || typeof call.stream !== 'function' || !supportsText(call)) fail(CODE.unavailable)
+  const { maxTokens } = call.config
+  const window = call.context?.contextWindow
+  if (!nonnegative(maxTokens) || !maxTokens || maxTokens > LIMIT.reasoningTokens ||
+      (window !== undefined && (!nonnegative(window) || bytes + maxTokens > window))) fail(CODE.budget)
+  return call
+}
+
 /**
  * `probe(signal)` is the same metadata check as `available`, but rejects with the typed failure.
  * `classify({mail,rules,signal})` takes decoded plain text and returns validated, unmodified verdict text.
@@ -182,7 +195,7 @@ async function readText(call, options) {
  * and attests the destination of that exact prepared handle with {provider, model, destination, local?},
  * or returns null. `local: true` requires verified on-device execution, not merely a loopback URL.
  */
-export function createModel({ ctx, config, routeTrust } = {}) {
+export function createModel({ ctx, config, routeTrust, ownerSelection } = {}) {
   function authorize(route, trust) {
     if (!sameRoute(config?.route, route)) fail(CODE.unavailable)
     if (trust.local !== true && (!sameRoute(config?.disclosure, route) ||
@@ -190,24 +203,30 @@ export function createModel({ ctx, config, routeTrust } = {}) {
   }
 
   async function prepare(bytes, signal) {
-    const { provider, model } = config?.route ?? {}
+    const saved = ownerSelection?.()
+    const stock = typeof ownerSelection === 'function'
+    const { provider, model } = (stock ? saved?.route : config?.route) ?? {}
     if (!identifier(provider) || !identifier(model)) fail(CODE.unavailable)
     const route = { provider, model }
-    // rc.3 PreparedLlmCall binds the adapter but exposes no destination. ConfigurableProvider's defaultBaseURL
-    // is not the callable endpoint (profile, environment and per-model overrides). Fail before even consulting the adapter.
-    if (typeof routeTrust !== 'function') fail(CODE.unverified)
+    // Consent binds the exact child DSH selection, not its physical endpoint: rc.3
+    // does not attest the endpoint (including same-profile edits and redirects).
+    function checkSelection() {
+      const current = ownerSelection()
+      if (current?.excerptConsent !== true || current.revision !== saved.revision || !sameRoute(current.route, route)) fail(CODE.privacy)
+    }
+    if (stock) checkSelection()
+    else if (typeof routeTrust !== 'function') fail(CODE.unverified)
     const llm = typeof ctx?.get === 'function' ? ctx.get(SDK.llm) : ctx?.[SDK.llm]
     if (typeof llm?.listModels !== 'function' || typeof llm.prepareCall !== 'function') fail(CODE.unavailable)
     const listed = await llm.listModels(provider)
     signal.throwIfAborted()
     if (!Array.isArray(listed) || !listed.some(entry => entry?.id === model && supportsText(entry))) fail(CODE.unavailable)
-    const call = await llm.prepareCall({ ...route, maxTokens: LIMIT.outputTokens }, signal, controlsFor)
-    signal.throwIfAborted()
-    if (!sameRoute(call?.config, route) || typeof call.stream !== 'function' || !supportsText(call)) fail(CODE.unavailable)
+    const call = await prepareModelRoute(llm, route, signal, bytes)
     const { maxTokens, reasoningEffort } = call.config
-    const window = call.context?.contextWindow
-    if (!nonnegative(maxTokens) || !maxTokens || maxTokens > LIMIT.reasoningTokens ||
-        (window !== undefined && (!nonnegative(window) || bytes + maxTokens > window))) fail(CODE.budget)
+    if (stock) {
+      checkSelection()
+      return { call, route, maxTokens, reasoningEffort, authorize: checkSelection }
+    }
     let attestation
     try { attestation = await routeTrust({ ...route, call, signal }) }
     catch { fail(CODE.unverified) }
@@ -215,7 +234,7 @@ export function createModel({ ctx, config, routeTrust } = {}) {
     const trust = { destination: attestation?.destination, local: attestation?.local }
     if (!sameRoute(attestation, route) || !identifier(trust.destination, LIMIT.destinationChars)) fail(CODE.unverified)
     authorize(route, trust)
-    return { call, route, trust, maxTokens, reasoningEffort }
+    return { call, route, maxTokens, reasoningEffort, authorize: () => authorize(route, trust) }
   }
 
   async function probe(signal) {
@@ -237,9 +256,9 @@ export function createModel({ ctx, config, routeTrust } = {}) {
           let prepared
           try { prepared = await prepare(request.bytes, active) }
           catch (error) { throw safeFailure(error, CODE.unavailable) }
-          const { call, route, trust, maxTokens, reasoningEffort } = prepared
+          const { call, route, maxTokens, reasoningEffort, authorize } = prepared
           active.throwIfAborted()
-          authorize(route, trust)
+          authorize()
           if (!sameRoute(call.config, route) || call.config.maxTokens !== maxTokens ||
               call.config.reasoningEffort !== reasoningEffort) fail(CODE.unverified)
           // Do not copy optional host fields into the request. These are the only controls this port proposes.
@@ -250,6 +269,7 @@ export function createModel({ ctx, config, routeTrust } = {}) {
               content: Object.freeze([Object.freeze({ type: SDK.text, text: request.text })]),
             })]),
           }))
+          authorize()
           const verdict = readVerdict(answer)
           if (!verdict || (request.incomplete && verdict.verdict === 'ignore')) fail(CODE.output)
           return answer

@@ -3,13 +3,17 @@ import { mkdir, open, realpath, rename, unlink } from 'node:fs/promises'
 import { createHash, randomUUID } from 'node:crypto'
 import path from 'node:path'
 import { withFileLock } from '@deepseek-ai/dsh-atomic-write'
-import { LIMITS } from './config-values.js'
+import { LIMITS, MODE, normalizeConfig } from './config-values.js'
 
 const VERSION = 1
+export const DELIVERY = Object.freeze({ sealed: 'sealed', accepted: 'accepted', admitted: 'admitted', dismissed: 'dismissed', unresolved: 'unresolved' })
+export const outstanding = batch => batch.delivery === DELIVERY.sealed || batch.delivery === DELIVERY.accepted
+export const unsettled = batch => outstanding(batch) || batch.delivery === DELIVERY.unresolved
 const PRIVATE = Object.freeze({ mode: 0o600, dirMode: 0o700, waitMs: 20 })
 const active = new Set()
 const error = (code) => Object.assign(new Error(code), { code })
 const initial = () => ({ version: VERSION, cursor: null, rows: [], batches: [], lastDigest: null, digestSchedule: null,
+  ownerSettings: null, livePlan: null,
   rules: { instruction: '', revision: 0 }, lastRuleConfirmation: null, health: { watch: 'idle', model: 'idle', failures: 0, nextPollAt: null, nextModelAt: null,
     lastScanAt: null, lastClassificationAt: null, epochChanged: false }, lastImportantAt: null, budget: { date: null, calls: 0 } })
 
@@ -24,6 +28,7 @@ const stateNames = new Set(['pending', 'held', 'eligible', 'routine', 'recorded'
 function validRow(row) {
   return record(row) && id(row.email_id) && integer(row.uid, 1, LIMITS.uid) && integer(row.uidValidity, 1, LIMITS.uid) &&
     text(row.sender, LIMITS.senderBytes) && text(row.subject, LIMITS.subjectChars * 4) && stateNames.has(row.state) &&
+    (row.live === undefined || typeof row.live === 'boolean') &&
     (row.reason === null || text(row.reason, 64)) && instant(row.discoveredAt) &&
     (row.state !== 'held' || instant(row.heldAt) && moment(row.retryAt)) &&
     (row.state !== 'eligible' || instant(row.eligibleAt)) &&
@@ -32,13 +37,30 @@ function validRow(row) {
 function validBatch(batch) {
   return record(batch) && id(batch.id) && instant(batch.at) && text(batch.text, LIMITS.payloadBytes) &&
     (batch.kind === 'digest' ? date(batch.occurrence) : batch.kind === 'important' && batch.occurrence === null) &&
+    (batch.delivery === undefined || Object.values(DELIVERY).includes(batch.delivery)) &&
+    (batch.attemptedAt === undefined || instant(batch.attemptedAt)) &&
     Array.isArray(batch.entries) && integer(batch.entries.length, 1, LIMITS.batch) && batch.entries.every(item =>
       record(item) && id(item.email_id) && typeof item.held === 'boolean' && text(item.sender, LIMITS.senderBytes) &&
       text(item.subject, LIMITS.subjectChars * 4) && text(item.reason, 256))
 }
+const validDigest = value => value === null || record(value) && date(value.date) && instant(value.at) && typeof value.skipped === 'boolean'
+const validSchedule = value => value === null || record(value) && text(value.zone, 128) && text(value.time, 5) && instant(value.since)
+function validOwnerSettings(saved) {
+  if (saved == null) return true // Phase 1 records have no owner settings.
+  if (!record(saved) || !integer(saved.revision, 1) || typeof saved.excerptConsent !== 'boolean' || typeof saved.wakeConsent !== 'boolean' ||
+      !Object.values(MODE).includes(saved.mode) || (saved.route !== null && !record(saved.route)) ||
+      (saved.route === null && saved.excerptConsent)) return false
+  try {
+    const config = normalizeConfig({ ...saved, timeZone: saved.timeZone ?? undefined, route: saved.route ?? undefined })
+    return saved.pollIntervalSeconds === config.pollIntervalSeconds && saved.digestTime === config.digestTime
+  } catch { return false }
+}
 function validState(value) {
   if (!record(value) || value.version !== VERSION) return false
   const { cursor, rows, batches, health, budget, rules, lastRuleConfirmation, lastImportantAt, lastDigest, digestSchedule, resetWindow, evictedBatches } = value
+  const { livePlan, ownerSettings } = value
+  if (!validOwnerSettings(ownerSettings) || (livePlan != null && (!record(livePlan) || !moment(livePlan.lastImportantAt) ||
+      !moment(livePlan.lastDispatchAt) || !validDigest(livePlan.lastDigest) || !validSchedule(livePlan.digestSchedule)))) return false
   if (!(cursor === null || record(cursor) && integer(cursor.uidValidity, 1, LIMITS.uid) && integer(cursor.uid, 0, LIMITS.uid)) ||
       (resetWindow !== undefined && resetWindow !== null && !integer(resetWindow, 1, LIMITS.uid)) ||
       (evictedBatches !== undefined && !integer(evictedBatches)) ||
@@ -94,9 +116,14 @@ export async function openShadowStore(directory, binding) {
   try { await acquired.promise; state = (await readShadowFile(file)) ?? initial() }
   catch (cause) { release.resolve(); await lease; throw cause }
   let closed = false, uncertain = false
+  const privacy = new AbortController()
   let tail = Promise.resolve()
   return Object.freeze({
-    read: () => structuredClone(state),
+    signal: privacy.signal,
+    read() {
+      if (uncertain) throw error('store-reconcile-required')
+      return structuredClone(state)
+    },
     change(fn) {
       if (closed) return Promise.reject(error('store-closed'))
       const job = tail.then(async () => {
@@ -112,7 +139,13 @@ export async function openShadowStore(directory, binding) {
           const handle = await open(temp, 'wx', PRIVATE.mode)
           try { await handle.writeFile(text); await handle.sync() } finally { await handle.close() }
           await rename(temp, file)
-          try { await sync(directory) } catch { uncertain = true; throw error('store-reconcile-required') }
+          try { await sync(directory) } catch {
+            // The disk may already contain a revocation. Never authorize off the
+            // old in-memory state or leave an in-flight classifier running.
+            uncertain = true
+            privacy.abort()
+            throw error('store-reconcile-required')
+          }
           state = draft
         } finally { await unlink(temp).catch(() => {}) }
         return result

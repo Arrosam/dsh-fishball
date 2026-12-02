@@ -1,6 +1,7 @@
 const RULES = Object.freeze({
   get: 'mail_triage_get_rules', set: 'mail_triage_set_rules',
-  start: 'turn/start', end: 'turn/end', message: 'user/message', owner: 'user', text: 'text', append: 'append',
+  start: 'turn/start', end: 'turn/end', stepEnd: 'step/end', message: 'user/message', splice: 'agent/inbox/spliced',
+  nextTurn: 'next-turn', user: 'user', owner: 'owner', text: 'text', append: 'append',
   notManager: 'not-manager', confirmationRequired: 'owner-confirmation-required',
   revisionConflict: 'revision-conflict', unavailable: 'rules-unavailable',
   prefix: revision => `Confirm mail triage rule revision ${revision}: `,
@@ -15,21 +16,45 @@ const setParameters = { ...parameters, required: ['instruction', 'expectedRevisi
   instruction: { type: 'string' }, expectedRevision: { type: 'integer', minimum: 0 },
 } }
 
+function isOwnerPrompt(source) {
+  // SessionRemote.prompt stamps rpcId and the authenticated non-owner principal;
+  // rc.3 intentionally omits the owner principal from this durable RPC envelope.
+  return source?.kind === RULES.user && typeof source.rpcId === 'string' && source.rpcId.trim() !== '' &&
+    (source.principal === undefined || source.principal?.kind === RULES.owner)
+}
+
+function matchesText(content, expected) {
+  return Array.isArray(content) && content.every(block => block?.type === RULES.text && typeof block.text === 'string') &&
+    content.map(block => block.text).join('') === expected
+}
+
 function ownerConfirmation(session, expectedText) {
   const events = session.snapshotEvents()
   const start = events.findLastIndex(event => event.type === RULES.start || event.type === RULES.end)
   if (events[start]?.type !== RULES.start) return
-  // Only the input that opened the current turn can authorize a change. Later steers,
-  // notices, assistant/tool output and reshaped history are not direct owner input.
-  const index = events.findIndex((event, index) => index > start && event.type === RULES.message)
+  // Only the opening input can authorize a change, not later steers or reshaped history.
+  const index = events.findIndex((event, i) => i > start && (event.type === RULES.message || event.type === RULES.stepEnd))
   const event = events[index]
-  if (!event || event.data?.source?.kind !== RULES.owner || event.sourceEventSeqs?.length ||
+  if (event?.type !== RULES.message || event.sourceEventSeqs?.length ||
       (event.surfaceOp !== undefined && event.surfaceOp !== RULES.append)) return
-  const { content, id } = event.data
-  if (!Array.isArray(content) || !content.every(block => block?.type === RULES.text && typeof block.text === 'string') ||
-      content.map(block => block.text).join('') !== expectedText) return
-  if (id !== undefined && events.some((earlier, i) => i < index && earlier.type === RULES.message && earlier.data?.id === id)) return
-  return event
+  const { id, source, content } = event.data ?? {}
+  if (typeof id !== 'string' || id === '' || !isOwnerPrompt(source) || !matchesText(content, expectedText)) return
+
+  // A queue edit preserves the original RPC/principal fields. Require the one original
+  // next-turn insertion with this exact text, no reinsertion, and no prior admission.
+  let original
+  for (let i = 0; i < index; i++) {
+    const earlier = events[i]
+    if (earlier.type === RULES.message && (earlier.data?.id === id || earlier.data?.source?.rpcId === source.rpcId)) return
+    if (earlier.type !== RULES.splice) continue
+    for (const message of earlier.data?.inserted ?? []) {
+      if (message.id !== id) continue
+      if (original || i >= start || earlier.data.target !== RULES.nextTurn || !isOwnerPrompt(message.source) ||
+          message.source.rpcId !== source.rpcId || !matchesText(message.content, expectedText)) return
+      original = message
+    }
+  }
+  if (original) return source.rpcId
 }
 
 /** Adds only the two rule tools to the manager's X2 scope. */
@@ -50,12 +75,11 @@ export function mountRules(agentCtx, live, manager, shadow) {
       const { instruction, expectedRevision } = args ?? {}
       if (typeof instruction !== 'string' || !Number.isSafeInteger(expectedRevision) || expectedRevision < 0) return refuse(RULES.confirmationRequired)
       try {
-        const event = ownerConfirmation(live.session, RULES.prefix(expectedRevision) + JSON.stringify(instruction))
-        if (!event) return refuse(RULES.confirmationRequired)
-        const eventId = event.data.id ?? event.seq
+        const requestId = ownerConfirmation(live.session, RULES.prefix(expectedRevision) + JSON.stringify(instruction))
+        if (!requestId) return refuse(RULES.confirmationRequired)
         // The durable write consumes the confirmation atomically with the revision change.
-        const confirmation = eventId === undefined ? {} : { confirmation: JSON.stringify([live.session.id, eventId]) }
-        return await shadow.setRules({ instruction, expectedRevision, ...confirmation })
+        const confirmation = JSON.stringify([live.session.id, requestId])
+        return await shadow.setRules({ instruction, expectedRevision, confirmation })
       } catch (error) {
         return refuse(error?.code === RULES.revisionConflict ? RULES.revisionConflict : RULES.unavailable)
       }
