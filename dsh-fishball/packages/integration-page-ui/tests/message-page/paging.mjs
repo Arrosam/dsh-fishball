@@ -13,35 +13,42 @@ async function pageOnce(tab) {
   const grown = (v) => v.messages.length > count
   let before = viewport
   let shift = 0
-  for (let i = 0; i < PAGING.wheelSteps && !grown(viewport) && !viewport.older?.disabled; i++) {
-    if (viewport.scrollTop <= 0) {
-      assert.equal(await tab.clickLoadOlder(), true, 'could not click DSH’s history control')
-      break
-    }
-    const step = await tab.wheelUp()
-    viewport = await tab.viewport()
-    if (grown(viewport)) shift = step
-    else before = viewport
-  }
-  const anchor = anchorOf(before)
-  assert.ok(anchor, 'no final reply was fully on screen before the prepend')
-  // When DSH paged inside a wheel step, discount that step’s own scroll, not the prepend.
-  const expectedY = anchor.y + shift
+  let wheelSteps = 0
   const start = Date.now()
   let arrivedAt
+  let click
   while (Date.now() - start < PAGING.arriveMs) {
     if (grown(viewport)) {
       arrivedAt ??= Date.now()
+      const anchor = anchorOf(before)
+      assert.ok(anchor, 'no final reply was fully on screen before the prepend')
+      // When DSH paged inside a wheel step, discount that step’s own scroll, not the prepend.
+      const expectedY = anchor.y + shift
       const row = viewport.messages.find((m) => m.text === anchor.text)
       assert.ok(row, 'the anchor reply disappeared: ' + anchor.text)
       assert.ok(Math.abs(row.y - expectedY) <= PAGING.anchorTolerancePx,
         'anchor ' + anchor.text + ' moved from ' + expectedY + 'px to ' + row.y + 'px')
       if (Date.now() - arrivedAt >= PAGING.settleMs) return viewport
+    } else {
+      before = viewport
+      // Only “Load earlier” is actionable, even if DSH leaves the button enabled while busy.
+      if (viewport.older?.disabled === false) {
+        if (viewport.scrollTop > 0 && wheelSteps < PAGING.wheelSteps) {
+          wheelSteps++
+          const step = await tab.wheelUp()
+          viewport = await tab.viewport()
+          if (grown(viewport)) shift = step
+          continue
+        }
+        // DSH may begin automatic work while the click is being aimed. Wait for the prepend
+        // even if the manual control vanished, instead of retrying the click.
+        if (viewport.scrollTop <= 0 && click === undefined) click = await tab.clickLoadOlder()
+      }
     }
     await sleep(PAGING.sampleMs)
     viewport = await tab.viewport()
   }
-  throw new Error('the older page did not arrive and settle')
+  throw new Error('the older page did not arrive and settle' + (typeof click === 'string' ? ': ' + click : ''))
 }
 
 function assertWindow(snap, viewport) {
@@ -60,10 +67,11 @@ export function registerPagingCases() {
     await withPage(h, async (tab) => {
       const initial = await waitForPage(tab, (s) => visibleTexts(s, PAGING.prefix).includes(finals.at(-1)), 'the newest final did not appear')
       let viewport = await tab.viewport()
-      assert.ok(viewport.messages.length < finals.length && viewport.older, 'expected a partial history window with more history available')
+      assert.ok(viewport.messages.length < finals.length, 'expected a partial history window')
       assertWindow(initial, viewport)
 
-      for (let p = 0; p < PAGING.maxPages && viewport.older; p++) {
+      // The action is also absent during automatic work, not just at the start of history.
+      for (let p = 0; p < PAGING.maxPages && viewport.messages.length < finals.length; p++) {
         viewport = await pageOnce(tab)
         assertWindow(await tab.snapshot(), viewport)
       }

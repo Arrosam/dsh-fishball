@@ -31,7 +31,8 @@ export const PAGE = Object.freeze({
     pageMark: 'data-fishball-page',
     scroller: '[data-conversation-scroll]',
     messageKind: 'fishball-message',
-    loadOlder: Object.freeze(['Load earlier', 'Loading earlier']),
+    // DSH can leave the button enabled while its label is “Loading earlier” or “Processing”.
+    loadOlder: Object.freeze(['Load earlier']),
   }),
 })
 
