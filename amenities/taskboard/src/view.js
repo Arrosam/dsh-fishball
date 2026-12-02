@@ -35,7 +35,7 @@ function wakeOf(doc, task, sessions, routine, { now, timeZone }) {
   if (anyIn(sessions, SESSION_STATE.running)) return at(WAKE_STATE.running)
   if (anyIn(sessions, SESSION_STATE.unknown)) return at(WAKE_STATE.unknown)
   if (doc.paused) return at(WAKE_STATE.paused)
-  if (!isEligible({ task, sessions, routine, now })) return at(WAKE_STATE.notActionable)
+  if (!isEligible({ task, sessions, todoVersion: wake.todoVersion })) return at(WAKE_STATE.notActionable)
   if (!routine) return at(WAKE_STATE.due)
   const opening = routineOpensAt(routine, { ...wake, eligibleSince: wake.eligibleSince ?? now }, now, timeZone)
   return opening.at <= now ? at(WAKE_STATE.due) : at(WAKE_STATE.waiting, opening)

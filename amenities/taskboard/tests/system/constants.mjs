@@ -65,11 +65,10 @@ export const WAITING = Object.freeze({
 /**
  * The user's status table of 2026-11-30 (C §3.1): Fishball's manual targets per status when no lock applies, the
  * open statuses (which carry the session locks and the host's moves) and the closed ones (never moved by sessions).
- * Updated by the user's table of 2026-11-30 (later revision): todo leaves by hand only to dropped (no todo → blocked);
- * the host's moves (a waiting session blocks a todo task, attach / running start it) are unchanged.
+ * The v2 hotfix adds blocked to the Todo row; the tool still requires a valid typed block.
  */
 export const TABLE = Object.freeze({
-  todo: Object.freeze(['dropped']),
+  todo: Object.freeze(['blocked', 'dropped']),
   in_progress: Object.freeze(['blocked', 'watching', 'awaiting_review', 'done', 'dropped']),
   blocked: Object.freeze(['blocked', 'awaiting_review', 'done', 'dropped']),
   watching: Object.freeze(['watching', 'blocked', 'awaiting_review', 'done', 'dropped']),
@@ -77,8 +76,6 @@ export const TABLE = Object.freeze({
   done: Object.freeze(['dropped']),
   dropped: Object.freeze(['done']),
 })
-/** The user's table (2026-11-30, later revision): the START_VIA_ATTACH hint's start. */
-export const HINT = Object.freeze({ startViaAttach: 'From todo you may only set dropped.' })
 export const OPEN_STATUSES = Object.freeze(['todo', 'in_progress', 'blocked', 'awaiting_review'])
 export const CLOSED_STATUSES = Object.freeze(['done', 'dropped'])
 /** C §6 (the user, 2026-11-30): the expiry notice's line for a status change, and for a status kept. */

@@ -35,7 +35,7 @@ Keep existing text and board limits where applicable; new bounded fields and rep
 
 | Current | Coordinator / owner | Trusted event |
 |---|---|---|
-| `todo` | Coordinator may drop. Owner may Drop. Fresh verified attach starts the task atomically, as today. | Confirmed running → `in_progress`; native waiting → `blocked`. Todo participates in the stop-cycle nudge in §4. |
+| `todo` | Coordinator may block with a reason and hook, or drop. Owner may Drop. Fresh verified attach starts the task atomically, as today. | Confirmed running → `in_progress`; native waiting → `blocked`. Todo participates in the stop-cycle nudge in §4. |
 | `in_progress` | Coordinator may block with a hook, submit review, explicitly park the current run in Watching with an armed hook, or close; owner may Drop. | Native waiting → `blocked`. Bound root/tree return records the outcome and wakes once when applicable; status does not fall back on idle. |
 | `watching` | Coordinator may replace the watch, block, submit review, or close; owner may Drop. Must have an armed watch when entering. | A verified **new** run after parking → `in_progress`; native waiting → `blocked`; matching event consumes the watch and wakes once. If the last watch is consumed/lost while still watching, move to `todo`, not fictitious `in_progress`. |
 | `blocked` | Coordinator may replace block, submit review, or close; owner may answer a task feedback request or Drop. | Explicit hook satisfaction → `todo` with one event wake in the merged batch, unless a verified running session makes it `in_progress` instead. A verified rerun clears an explicit block and returns the task to `in_progress` unless a native wait takes precedence. Native wait settlement retains the current resume rule: return to `in_progress` when no attached session waits or is unknown, and record the resolved hook for the next nudge. |
@@ -60,7 +60,7 @@ Default nudges are **event-driven, not scheduled**. No elapsed thresholds, backo
 
 | State / event | Default nudge condition | When it stops |
 |---|---|---|
-| **Todo** | Every Fishball stop; a task newly entering Todo can join the current idle batch. | Leaves Todo. Merely editing or quoting it does not make Todo stop nudging. |
+| **Todo** | Once per task version; a new or changed Todo can join the current idle batch. | After admission the same version stays quiet on later stops, including the stop of the turn that the nudge started. Quoting or writing identical values does not re-arm it. |
 | **In progress** | Fishball has stopped and **all** attached roots/descendants are confirmed stopped (zero attachments count as none running). A running, waiting, or unknown binding bars this condition; a new verified standstill can make it due while Fishball is idle. | Any bound tree resumes or can no longer be confirmed stopped, or the task leaves In progress. |
 | **Blocked** | None while blocked. A resolved hook records one durable unblock outcome for the next idle batch. Explicit unblock goes to Todo, which then follows the Todo rule. | The resolution is reported once; no repeat while blocked, and any later repeats are determined by the new state. |
 | **Awaiting review** | None while waiting for the owner. Approve or Send back records one durable review outcome for the next idle batch. Send back goes to Todo and then follows the Todo rule. | The decision is reported once. Approve does not make Done a recurring source. Drop or automatic card supersession is not a completed review decision. |

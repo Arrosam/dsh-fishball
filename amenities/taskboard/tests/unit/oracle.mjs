@@ -60,7 +60,7 @@ export function assertTransition(rules, from, to, states) {
   assert.ok(!out.allowed.includes(STATUS.inProgress), 'allowed never lists in_progress')
   assert.equal(typeof out.hint, 'string')
   assert.ok(out.hint.trim().length > 0, 'a recovery hint')
-  if (code === CODE.startViaAttach) assert.ok(out.hint.startsWith(HINT.startViaAttach), 'the START_VIA_ATTACH hint begins "' + HINT.startViaAttach + '": ' + json(out.hint))
+  if (code === CODE.startViaAttach) assert.ok(out.hint.includes(HINT.startViaAttach), 'the START_VIA_ATTACH hint names ' + HINT.startViaAttach)
   const locking = LOCKING_STATE[code]
   if (locking === undefined) return
   const pair = (s) => json([s.bindingId, s.sessionId])

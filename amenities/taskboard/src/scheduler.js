@@ -23,11 +23,13 @@ function resolveBlocks(doc, now, held) {
 
 function memoFor(doc, stateOf, held) {
   const entries = new Map()
+  const todoVersions = []
   for (const task of doc.tasks) {
-    if (held.has(task.id) || task.hold) continue
+    if (held.has(task.id)) continue
     const sessions = sessionsOf(doc, task.id, stateOf)
-    if (isEligible({ task, sessions })) {
+    if (isEligible({ task, sessions, todoVersion: doc.wakes[task.id]?.todoVersion })) {
       entries.set(task.id, wakeEntry({ task, sessions }))
+      if (task.status === STATUS.todo) todoVersions.push([task.id, task.version])
     }
   }
   const causeIds = []
@@ -40,7 +42,17 @@ function memoFor(doc, stateOf, held) {
     entries.set(task.id, entry + '\n  · ' + label)
     causeIds.push(cause.id)
   }
-  return { taskIds: [...entries.keys()], causeIds, text: wakeNotice([...entries.values()]) }
+  return { taskIds: [...entries.keys()], causeIds, todoVersions, text: wakeNotice([...entries.values()]) }
+}
+
+// Record the versions actually admitted, not the board state after an asynchronous send. A wake
+// updates activity but not task versions, so the turn it starts cannot re-arm an unchanged Todo.
+function recordAdmission(doc, cycle, { causeIds, todoVersions = [] }) {
+  const wakes = todoVersions.length ? { ...doc.wakes } : doc.wakes
+  for (const [id, version] of todoVersions) {
+    if ((wakes[id]?.todoVersion ?? -Infinity) < version) wakes[id] = { issued: [], ...wakes[id], todoVersion: version }
+  }
+  return { ...doc, wakes, stops: cycle, causes: doc.causes.filter(({ id }) => !causeIds.includes(id)) }
 }
 
 export function plan(doc, { now, stopKey, deliverable, stateOf, timing, newId, held = new Set() }) {
@@ -57,7 +69,7 @@ export function plan(doc, { now, stopKey, deliverable, stateOf, timing, newId, h
   return { doc: { ...next, outbox: [...next.outbox, { noticeId, cycle: stopKey, wake: true, ...batch }] }, nextAt }
 }
 
-export function createScheduler({ store, stateOf, deliverable, notify, timing, now, logger, newId }) {
+export function createScheduler({ store, stateOf, deliverable, notify, guarded, timing, now, logger, newId }) {
   let timer, currentCycle
   let tail = Promise.resolve()
   let disposed = false
@@ -77,13 +89,14 @@ export function createScheduler({ store, stateOf, deliverable, notify, timing, n
       if (item.cycle) {
         if (item.cycle !== currentCycle) return { verdict: 'retire' }
         const fresh = memoFor(doc, stateOf, held())
-        const admitted = fresh.taskIds.length > 0
-        if (!admitted) return { verdict: 'retire' }
+        // Never rewrite a notice under the same ID: core can accept it before the board
+        // records its receipt. A changed batch must be reserved again under a fresh ID.
+        if (fresh.text !== item.text || JSON.stringify(fresh.causeIds) !== JSON.stringify(item.causeIds)
+          || JSON.stringify(fresh.todoVersions) !== JSON.stringify(item.todoVersions ?? [])) return { verdict: 'retire' }
       }
       if (enqueue) {
-        const batch = item.cycle ? memoFor(doc, stateOf, held()) : undefined
-        await enqueue(batch?.text)
-        if (item.cycle) return { verdict: 'allow', doc: { ...doc, stops: item.cycle, causes: doc.causes.filter(({ id }) => !batch.causeIds.includes(id)) } }
+        await enqueue()
+        if (item.cycle) return { verdict: 'allow', doc: recordAdmission(doc, item.cycle, item) }
       }
       return { verdict: 'allow' }
     }).then(({ result }) => result.verdict)
@@ -95,13 +108,17 @@ export function createScheduler({ store, stateOf, deliverable, notify, timing, n
         if (item.wake) {
           const verdict = await guard(keyOf(item.noticeId))
           if (verdict === 'hold') continue
-          if (verdict === 'retire') status = 'retired'
+          // A real manager must resolve an already accepted ID before its guard can retire it.
+          if (verdict === 'retire' && !guarded) status = 'retired'
         }
         if (!status) status = (await notify({ pluginId: NAMESPACE, dedupeKey: keyOf(item.noticeId), text: item.text, wake: item.wake, ...(item.wake ? { guarded: true } : {}) }))?.status
         if (status === 'held-for-guard') continue
-        await store.change((doc) => ({ doc: { ...doc, outbox: doc.outbox.filter((entry) => entry.noticeId !== item.noticeId),
-          ...(item.cycle && doc.stops !== item.cycle && status !== 'retired' ? { stops: item.cycle, causes: doc.causes.filter(({ id }) => !item.causeIds.includes(id)) } : {}),
-        } }))
+        await store.change((doc) => {
+          // An already accepted notice may skip the guard on recovery. Fall back to the saved batch.
+          const next = item.cycle && doc.stops !== item.cycle && status !== 'retired'
+            ? recordAdmission(doc, item.cycle, item) : doc
+          return { doc: { ...next, outbox: next.outbox.filter((entry) => entry.noticeId !== item.noticeId) } }
+        })
       } catch (error) {
         logger.warn(LOG.notifyFailed, error?.code ?? error?.name)
       }

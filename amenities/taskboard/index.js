@@ -94,7 +94,7 @@ export async function apply(ctx) {
     })
     const stateOf = (item) => sessions.stateOf(item.targetId, item.endpointEpoch, item.sessionId)
     const scheduler = createScheduler({
-      timing: instance.reminderTiming,
+      timing: instance.reminderTiming, guarded: typeof instance.manager.registerNoticeGuard === 'function',
       store, stateOf, deliverable, now, newId, logger,
       notify: (input) => instance.manager.notify(input),
     })

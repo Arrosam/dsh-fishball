@@ -3,7 +3,7 @@
 // task in progress), detach and release, and the owner's routes. One booted DSH with the fake core;
 // see system/USE-CASES.md (TBS-*).
 import assert from 'node:assert/strict'
-import { CLOSING, CODE, FIXTURE, HINT, ROUTE, RUN_ROWS, SESSION_STATE, STATUS, TABLE, TARGET, TOOL, TOOLS, BOARD_EXTRA_KEYS, WITHDRAWN } from './system/constants.mjs'
+import { CLOSING, CODE, FIXTURE, ROUTE, RUN_ROWS, SESSION_STATE, STATUS, TABLE, TARGET, TOOL, TOOLS, BOARD_EXTRA_KEYS, WITHDRAWN } from './system/constants.mjs'
 import { refused, row, sessionOf, setWorker, updateAt, worker } from './system/cases.mjs'
 import { connected, failed, json, sharedWorld } from './system/world.mjs'
 
@@ -13,8 +13,7 @@ const NOT_TODO = Object.freeze([STATUS.inProgress, STATUS.blocked, STATUS.watchi
 const sameRevision = async (tb, before) => assert.equal((await tb.read()).revision, before, 'a refused write changes no revision')
 const stateIs = (sessionId, state) => (t) => sessionOf(t, sessionId)?.state === state
 /**
- * A blocked task reached by legal moves (the user's table of 2026-11-30, later revision: no manual todo → blocked):
- * attach an idle session (→ in_progress), then blocked by hand. Answers {id, s}.
+ * A blocked task that already has an idle worker: attach (→ in_progress), then block. Answers {id, s}.
  */
 async function blockedTask(tb, label) {
   const id = await tb.addOne(FIXTURE.title(label))
@@ -106,28 +105,24 @@ row(world, 'TBS-DT-01', 'manual start', 'a manual in_progress is refused: START_
   const { id: blocked } = await blockedTask(tb, 'manual blocked')
   refused(await tb.tool(TOOL.update, { id: blocked, status: STATUS.inProgress }), CODE.inProgressViaRunning, { taskId: blocked, from: STATUS.blocked, to: STATUS.inProgress })
 })
-// The user's table of 2026-11-30 (later revision): todo leaves by hand only to dropped; the START_VIA_ATTACH hint
-// begins "From todo you may only set dropped.".
-row(world, 'TBS-DT-01', 'start hint', 'the START_VIA_ATTACH refusal of todo → in_progress lists allowed [dropped] and its hint begins "' + HINT.startViaAttach + '"', async (tb) => {
+row(world, 'TBS-DT-01', 'start hint', 'the START_VIA_ATTACH refusal lists the Todo targets and points to the attach tool', async (tb) => {
   const id = await tb.addOne(FIXTURE.title('start hint'))
   const out = await tb.tool(TOOL.update, { id, status: STATUS.inProgress })
   refused(out, CODE.startViaAttach, { taskId: id, from: STATUS.todo, to: STATUS.inProgress })
-  assert.deepEqual(out.allowed, [STATUS.dropped], 'allowed: ' + json(out.allowed))
-  assert.ok(out.hint.startsWith(HINT.startViaAttach), 'hint: ' + json(out.hint))
+  assert.deepEqual([...out.allowed].sort(), [...TABLE[STATUS.todo]].sort(), 'allowed: ' + json(out.allowed))
+  assert.ok(out.hint.includes(TOOL.attach), 'hint: ' + json(out.hint))
 })
-for (const to of [STATUS.blocked, STATUS.done]) {
-  row(world, 'TBS-DT-01', 'todo → ' + to, '(updated) todo → ' + to + ' by hand is refused STATUS_TRANSITION_NOT_ALLOWED with allowed [dropped]; nothing changes', async (tb) => {
-    const id = await tb.addOne(FIXTURE.title('todo ' + to))
-    const before = await tb.task(id)
-    const revision = (await tb.read()).revision
-    const out = await tb.tool(TOOL.update, updateAt(id, to))
-    refused(out, CODE.notAllowed, { taskId: id, from: STATUS.todo, to })
-    assert.deepEqual(out.allowed, [STATUS.dropped], 'allowed: ' + json(out.allowed))
-    const after = await tb.task(id)
-    assert.deepEqual([after.status, after.version], [STATUS.todo, before.version], 'unchanged: ' + json(after))
-    await sameRevision(tb, revision)
-  })
-}
+row(world, 'TBS-DT-01', 'todo → done', 'manual completion from Todo is refused without changing the task', async (tb) => {
+  const id = await tb.addOne(FIXTURE.title('todo to done'))
+  const before = await tb.task(id)
+  const revision = (await tb.read()).revision
+  const out = await tb.tool(TOOL.update, updateAt(id, STATUS.done))
+  refused(out, CODE.notAllowed, { taskId: id, from: STATUS.todo, to: STATUS.done })
+  assert.deepEqual([...out.allowed].sort(), [...TABLE[STATUS.todo]].sort(), 'allowed: ' + json(out.allowed))
+  const after = await tb.task(id)
+  assert.deepEqual([after.status, after.version], [STATUS.todo, before.version], 'unchanged: ' + json(after))
+  await sameRevision(tb, revision)
+})
 row(world, 'TBS-DT-01', 'refusal is whole', 'a refused update with a title too changes nothing (no partial edit)', async (tb) => {
   const title = FIXTURE.title('whole')
   const id = await tb.addOne(title)
