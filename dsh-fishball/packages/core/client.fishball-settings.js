@@ -47,7 +47,8 @@ window.__ModuleLoader__.load({
                     const result = await scope.remote.pluginManager.listBundles()
                     if (result.ok) bundle = bundles.find((name) =>
                       (name !== bundledDetails || ctx.slots.entries(PAGE.bundleConfigSlot).some(({ options }) => options?.key === name))
-                      && result.value.some((item) => item.name === name && item.installed && item.availability !== PAGE.missing))
+                      && result.value.some((item) => item.name === name && item.installed && item.availability !== PAGE.missing
+                        && (name !== bundledDetails || item.enabled)))
                   } catch { /* Details is optional when the inventory is inaccessible. */ }
                   if (mounted && requested === generation) setBundle(bundle)
                 }
