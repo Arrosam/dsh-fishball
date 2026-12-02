@@ -21,6 +21,7 @@
     "./instance-follower": "./instance-follower.js",
     "./session-running": "./session-running.js",
     "./wall-clock": "./wall-clock.js",
+    "./notify-transport": "./notify-transport.js",
     "./package.json": "./package.json"
   },
   "files": [

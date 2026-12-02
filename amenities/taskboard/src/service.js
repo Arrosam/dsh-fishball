@@ -152,7 +152,7 @@ export function createService({ store, sessions, stateOf, scheduler, instance, m
    * (scheduler.hold: no wake, no host-forced status, no expiry), so the stops cannot move it under the
    * closer. Closes run one at a time (`closeTail`), each planning from what the previous committed;
    * nothing is stopped while the board cannot be written.
-   * @param close - `{taskId, check(doc), reason, endReason, noticePrefix, change(doc, at), record(doc, {results, overtaken, at}), notice(args)}`
+   * @param close - `{taskId, check(doc), reason, endReason, noticePrefix, change(doc, at), record(doc, {results, overtaken, at}), notice(args), ownerApproval?}`
    * @returns {Promise<{ok, revision, results, overtaken, ...extra}>} `extra`: what `change` returned beside its doc
    */
   let closeTail = Promise.resolve()
@@ -161,7 +161,7 @@ export function createService({ store, sessions, stateOf, scheduler, instance, m
     closeTail = run.catch(() => {})
     return run
   }
-  async function closeNow({ taskId, check, reason, endReason, noticePrefix, change, record = (doc) => doc, notice }) {
+  async function closeNow({ taskId, check, reason, endReason, noticePrefix, change, record = (doc) => doc, notice, ownerApproval }) {
     if (!store.canWrite()) throw refusal(CODE.unavailable)
     check(store.read())
     const unhold = scheduler.hold(taskId)
@@ -170,7 +170,12 @@ export function createService({ store, sessions, stateOf, scheduler, instance, m
       const stopped = new Map()
       for (const { binding, release } of plan) if (release) stopped.set(binding.bindingId, await sessionCall(binding, HOST.sessionStop, reason))
       let closed
-      await store.change((doc) => { closed = closeCommit(doc, { taskId, endReason, at: now(), change }); return { doc: closed.doc } })
+      await store.change((doc) => {
+        closed = closeCommit(doc, { taskId, endReason, at: now(), change })
+        // Only this owner's successful Approve commit suppresses its sidebar edge. While the
+        // sessions are stopping, a different write can still move the task and must be observed.
+        return { doc: closed.doc, ownerApprovedTaskId: ownerApproval && !closed.overtaken ? taskId : undefined }
+      })
       const results = []
       for (const binding of closed.detached) {
         const outcome = !stopped.has(binding.bindingId) ? SESSION_OUTCOME.detached
@@ -222,6 +227,7 @@ export function createService({ store, sessions, stateOf, scheduler, instance, m
     const args = ownerArgs(body)
     const done = await closeTask({
       taskId: args.taskId, reason: close.reason, endReason: close.endReason, noticePrefix: SCHEDULE.notice.owner,
+      ownerApproval: close === OWNER_CLOSE.approve,
       check: (doc) => close.check(doc, args),
       change: (doc, at) => { const next = close.change(doc, args.taskId, at); return next && { doc: next } },
       record: (doc, outcome) => close.record(doc, args.taskId, outcome),

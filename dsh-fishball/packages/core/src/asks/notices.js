@@ -15,8 +15,7 @@
  * - Where (the user, 2026-11-29): the hosted parent's DSH, or every connected target when there is
  *   no parent (standalone). One notice per destination DSH.
  */
-import { SEAM_TARGETS } from 'fishball-shared/ui-seam'
-import { codeOf } from '../events/diagnostics.js'
+import { createNotifyTransport } from 'fishball-shared/notify-transport'
 import { ASK_LOG, ASK_NOTICE, CARD_STATE } from './constants.js'
 
 const openCards = (cards) => cards.filter((card) => card.state === CARD_STATE.open)
@@ -30,13 +29,7 @@ function rowsOf(cards) {
   }))
 }
 
-/** embed-UI's notify refuses a message over its limit, so a long title is cut. */
-function clipped(text) {
-  const points = [...text]
-  return points.length <= ASK_NOTICE.maxChars ? text : points.slice(0, ASK_NOTICE.maxChars - 1).join('') + ASK_NOTICE.ellipsis
-}
-
-const messageOf = (rows) => clipped(rows.length === 1 ? ASK_NOTICE.single(rows[0].title) : ASK_NOTICE.several(rows.length))
+const messageOf = (rows) => rows.length === 1 ? ASK_NOTICE.single(rows[0].title) : ASK_NOTICE.several(rows.length)
 
 /**
  * @param {object} options
@@ -51,20 +44,7 @@ export function createAskNotices({ feed, targets, logger }) {
   let seen = new Map(rowsOf(feed.list()).map(({ key, card }) => [key, card.cardId]))
   let closed = false
 
-  /** Where the rows are announced (the header). */
-  function destinations() {
-    const views = targets.list()?.targets ?? []
-    const parent = views.find((view) => view.kind === SEAM_TARGETS.kind.parent)
-    return parent !== undefined ? [parent] : views.filter((view) => view.state === SEAM_TARGETS.state.connected)
-  }
-
-  // A refusal (`disconnected`, a target without embed-UI) resolves rather than throws; both are only logged.
-  async function send({ targetId, endpointEpoch }, rows) {
-    try {
-      const result = await targets.callTool({ targetId, endpointEpoch }, ASK_NOTICE.tool, { message: messageOf(rows), important: ASK_NOTICE.important })
-      if (result?.ok !== true) logger?.warn(ASK_LOG.noticeFailed, result?.code)
-    } catch (error) { logger?.warn(ASK_LOG.noticeFailed, codeOf(error)) }
-  }
+  const notify = createNotifyTransport({ targets, onFailure: (code) => logger?.warn(ASK_LOG.noticeFailed, code) })
 
   function changed(cards = feed.list()) {
     if (closed) return
@@ -72,7 +52,7 @@ export function createAskNotices({ feed, targets, logger }) {
     const fresh = rowsOf(cards).filter(({ key }) => !seen.has(key))
     seen = new Map([...seen].filter(([, cardId]) => open.has(cardId)))
     for (const { key, card } of fresh) seen.set(key, card.cardId)
-    if (fresh.length > 0) for (const destination of destinations()) void send(destination, fresh)
+    if (fresh.length > 0) notify({ message: messageOf(fresh), important: ASK_NOTICE.important })
   }
 
   const off = feed.onChange((cards) => changed(Array.isArray(cards) ? cards : undefined))

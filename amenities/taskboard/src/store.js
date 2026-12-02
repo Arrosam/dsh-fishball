@@ -54,13 +54,14 @@ export async function openStore(ctx, { defineDomain }) {
 
   /**
    * Run `fn(doc)` in the queue; it returns `{doc?, ...result}`. An omitted or identical `doc` writes
-   * nothing. The revision rises by one when board content changed. Listeners hear `(after, before)`.
+   * nothing. The revision rises by one when board content changed. Listeners hear `(after, before,
+   * { ownerApprovedTaskId })`. This optional ID is commit provenance only, never saved on the board.
    */
   function change(fn) {
     const result = tail.then(async () => {
       if (writesUncertain) throw refusal(CODE.unavailable)
       const before = domain.global.get()
-      const { doc: proposed = before, ...rest } = await fn(before)
+      const { doc: proposed = before, ownerApprovedTaskId, ...rest } = await fn(before)
       const content = CONTENT.some((name) => proposed[name] !== before[name])
       const after = proposed === before ? before : { ...proposed, revision: before.revision + (content ? 1 : 0) }
       if (after !== before) {
@@ -70,7 +71,7 @@ export async function openStore(ctx, { defineDomain }) {
           writesUncertain = true
           throw refusal(CODE.unavailable, undefined, error)
         }
-        for (const listener of listeners) { try { listener(after, before) } catch { /* a page listener never fails a commit */ } }
+        for (const listener of listeners) { try { listener(after, before, { ownerApprovedTaskId }) } catch { /* a listener never fails a commit */ } }
       }
       return { before, after, result: rest }
     })

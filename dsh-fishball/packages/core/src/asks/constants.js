@@ -9,7 +9,6 @@
  * `ask_user({offer_id})` filing tool and the automatic and turn-end escalations are removed.
  */
 import { SEAM_TARGETS } from 'fishball-shared/ui-seam'
-import { FACADE } from '../bridge/constants.js'
 
 /** A listed card's state (`FishballQuestionCard.state`): only pending questions are listed. */
 export const CARD_STATE = Object.freeze({ open: 'open' })
@@ -108,15 +107,11 @@ export const QUESTION_CARD = Object.freeze({
  * sent through embed-UI's `notify` with `important`, so the sidebar fish animates.
  */
 export const ASK_NOTICE = Object.freeze({
-  tool: FACADE.notifyTool,
   important: true,
   /** One new row: its title, as the row's own title line names it. */
   single: (title) => `Fishball: ${title}`,
   /** Several new rows in one batch. */
   several: (count) => `Fishball: ${count} questions need your answer`,
-  /** embed-UI notify's limit in code points (dsh-connector `NOTIFY.maxChars`, R-FN-01), restated: a longer message is refused. */
-  maxChars: 4000,
-  ellipsis: '…',
 })
 
 /**

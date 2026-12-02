@@ -18,6 +18,7 @@ import { createModelPort } from './src/model.js'
 import { createSessions } from './src/sessions.js'
 import { createScheduler } from './src/scheduler.js'
 import { createService, newId } from './src/service.js'
+import { watchStatusNotices } from './src/notices.js'
 import { createTools } from './src/tools.js'
 import { createReturns } from './src/updater.js'
 import { registerRoutes } from './src/routes.js'
@@ -60,6 +61,8 @@ export async function apply(ctx) {
     let pendingStop
     let settleTimer
     disposers.push(() => { disposed = true; clearTimeout(settleTimer) })
+    // Migration has settled, but startup reconciliation has not begun: only new commits count.
+    disposers.push(watchStatusNotices({ store, instance: current, logger }))
     // Fishball may be told only while it is idle and not stopped by its owner. Core has no permission
     // cards any more (the user, 2026-11-30: only Fishball asks the user), so no card holds a wake.
     const deliverable = (doc) => doc.paused === null && live !== undefined && live.status !== HOST.running

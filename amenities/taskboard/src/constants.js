@@ -329,6 +329,7 @@ export const SCHEDULE = Object.freeze({
 
 export const LOG = Object.freeze({
   notifyFailed: 'task board notice not delivered to Fishball (%s)',
+  statusNoticeFailed: 'task board status notice not delivered to the sidebar (%s)',
   reminderUnavailable: 'could not read the task board for the compaction reminder',
   cutover: 'task board cutover: %s (%s)',
   inventoryFailed: 'could not read the managed sessions of target %s (%s)',
