@@ -5,7 +5,7 @@
  *
  * Techniques: EP (PG-EP-*: the plugin's surface, the entries, summary, controls, labels), DT (PG-DT-01:
  * which namespaces are served × which entries exist; PG-LS-DT-01: list draft rules × Save), BVA
- * (PG-BVA-01: each number field's min/max edges; PG-LS-BVA-01: serverName 32/33), ST (PG-ST-*: served →
+ * (PG-BVA-01: representative scalar validation edges; PG-LS-DT-01: serverName 32/33), ST (PG-ST-*: served →
  * withdrawn → served, ready → unavailable, writable → read-only; PG-LS-ST-*: draft → refused → kept),
  * UC (PG-UC-*, PG-LS-UC-*: the user edits and saves), and manifest rows (PG-MF-*).
  */
@@ -91,41 +91,22 @@ export function registerUmbrellaPageCases(sdk) {
   // ============================================================================================
   // PG-DT-01: served namespaces × configure entries
 
-  const subsets = [['all', ROW_IDS], ['none', []], ...ROW_IDS.map((id) => ['only ' + id, [id]])]
-  for (const [label, served] of subsets) {
-    row(sdk, 'PG-DT-01', label, `served ${show(served)} → plugins.row.config entries exactly for those rows`, async (t) => {
-      const p = await openUmbrellaPage(t, { sdk, served })
-      assert.deepEqual(p.entries(PAGE.slot.row).map((e) => e.options.key).sort(), served.map(PAGE.rowKey).sort())
-    })
-  }
-  row(sdk, 'PG-DT-01', 'excluded', `served ${show(UMBRELLA.excluded)} too: still no entry for them`, async (t) => {
-    const p = await openUmbrellaPage(t, { sdk })
-    for (const id of UMBRELLA.excluded) await p.serve(id)
-    const keys = p.entries(PAGE.slot.row).map((e) => e.options.key)
-    for (const id of UMBRELLA.excluded) assert.ok(!keys.includes(PAGE.rowKey(id)), id + ': ' + show(keys))
-    assert.deepEqual(keys.sort(), ROW_IDS.map(PAGE.rowKey).sort())
-  })
-  row(sdk, 'PG-DT-01', 'whileServed', 'each row registers through configForms.whileServed([rowId], …), one watch per configurable row', async (t) => {
+  row(sdk, 'PG-ST-01', 'served lifecycle', 'Configure entries track served member rows independently, ignoring other namespaces', async (t) => {
     const p = await openUmbrellaPage(t, { sdk, served: [] })
-    assert.deepEqual(p.watches.map((w) => [...w]).sort(), ROW_IDS.map((id) => [id]).sort())
+    const keys = () => p.entries(PAGE.slot.row).map((e) => e.options.key).sort()
+    const [adapter, watchdog] = ROW_IDS
+    assert.deepEqual(keys(), [])
+    for (const id of UMBRELLA.excluded) await p.serve(id)
+    assert.deepEqual(keys(), [])
+    await p.serve(adapter)
+    assert.deepEqual(keys(), [PAGE.rowKey(adapter)])
+    await p.serve(watchdog)
+    assert.deepEqual(keys(), ROW_IDS.map(PAGE.rowKey).sort())
+    await p.serve(adapter, false)
+    assert.deepEqual(keys(), [PAGE.rowKey(watchdog)])
+    await p.serve(adapter)
+    assert.deepEqual(keys(), ROW_IDS.map(PAGE.rowKey).sort())
   })
-
-  // ============================================================================================
-  // PG-ST-01: served → withdrawn → served
-
-  for (const id of ROW_IDS) {
-    row(sdk, 'PG-ST-01', id, `${id}: the entry appears when DSH serves it, is withdrawn when it stops, and comes back`, async (t) => {
-      const p = await openUmbrellaPage(t, { sdk, served: [] })
-      assert.equal(p.entry(PAGE.slot.row, PAGE.rowKey(id)), undefined, 'not served → no entry')
-      await p.serve(id)
-      assert.ok(p.entry(PAGE.slot.row, PAGE.rowKey(id)), 'served → entry')
-      await p.serve(id, false)
-      assert.equal(p.entry(PAGE.slot.row, PAGE.rowKey(id)), undefined, 'withdrawn')
-      await p.serve(id)
-      assert.ok(p.entry(PAGE.slot.row, PAGE.rowKey(id)), 'served again')
-      assert.equal(p.entries(PAGE.slot.row).length, 1, 'one entry, no duplicate')
-    })
-  }
   row(sdk, 'PG-ST-01', 'dispose', 'disposing the client plugin withdraws every entry it registered', async (t) => {
     const p = await openUmbrellaPage(t, { sdk })
     await p.fiber.dispose()
@@ -173,20 +154,14 @@ export function registerUmbrellaPageCases(sdk) {
         }
       })
     }
-    row(sdk, 'PG-EP-06', form.row, `${form.row}: a served field the dictionary has no label for still renders, labelled with its name`, async (t) => {
-      const extend = { [form.row]: (Schema, Config) => Schema.object({ ...Config.dict, [PAGE.unlabelledField]: Schema.natural().min(1).volatile().description('fbtest unlabelled') }) }
-      const { p, v } = await opened(t, sdk, form.row, { extend })
-      assert.equal(p.text(PAGE.key.field(PAGE.unlabelledField)), undefined, 'fixture: no label')
-      const control = v.setting(PAGE.unlabelledField)
-      assert.ok(control, 'rendered: ' + show(v.controls()))
-      assert.equal(findLabel(control), PAGE.unlabelledField)
-    })
     row(sdk, 'PG-EP-04', form.row + ' appended', `${form.row}: a scalar field appended to the served schema renders after the other scalar fields and before any list field`, async (t) => {
       const extend = { [form.row]: (Schema, Config) => Schema.object({ ...Config.dict, [PAGE.unlabelledField]: Schema.natural().min(1).volatile().description('fbtest unlabelled') }) }
       const { p, v } = await opened(t, sdk, form.row, { extend })
       const fields = servedFields(p.host(form.row).view.schema)
       assert.equal(fields.at(-1).name, PAGE.unlabelledField, 'fixture: appended last')
       assert.deepEqual(v.controls(), expectedControls(fields))
+      assert.equal(p.text(PAGE.key.field(PAGE.unlabelledField)), undefined, 'fixture: no label')
+      assert.equal(findLabel(v.setting(PAGE.unlabelledField)), PAGE.unlabelledField)
     })
   }
   for (const extra of FORMS.flatMap((f) => (f.labelledExtra ?? []).map((name) => ({ row: f.row, name })))) {
@@ -200,54 +175,45 @@ export function registerUmbrellaPageCases(sdk) {
   // ============================================================================================
   // PG-UC / PG-BVA: scalar fields
 
-  for (const f of numberFields) {
-    row(sdk, 'PG-UC-01', f.name, `${f.name}: typed ${f.min} and saved → mutate([{op: 'set', path: ['${f.name}'], value: ${f.min}}]) with a Number, at the revision read`, async (t) => {
-      const { p, v } = await opened(t, sdk, f.row)
-      await edit(p, inputOf(v, f.name), String(f.min))
+  // Exact field bounds belong to the member schema; exercise each distinct parser/validation path once.
+  const interval = numberFields[0]
+  const invalidNumbers = [interval.min - 1, interval.max + 1, interval.min + 0.5, 'fbtest']
+  for (const value of invalidNumbers) {
+    row(sdk, 'PG-BVA-01', interval.name + ' ' + value, 'out-of-range, fractional or nonnumeric draft blocks Save', async (t) => {
+      const { p, v } = await opened(t, sdk, interval.row)
+      await edit(p, inputOf(v, interval.name), String(value))
       const save = formSave(p, v)
-      assert.equal(save?.props.disabled, false, 'Save is enabled')
+      assert.equal(save?.props.disabled, true, 'invalid draft blocks Save')
       await press(p, save)
-      const m = lastMutation(p, f.row)
-      assert.ok(m, 'one write')
-      assert.deepEqual(m.ops, [{ op: PAGE.op.set, path: [f.name], value: f.min }])
-      assert.equal(typeof m.ops[0].value, 'number')
-      assert.equal(m.expected, PAGE.firstRevision, 'the revision read when editing began')
-      assert.equal(p.host(f.row).user[f.name], f.min, 'the Host stored it')
+      assert.deepEqual(p.host(interval.row).mutations, [], 'nothing written')
     })
-    const ok = [f.min, ...(f.max === undefined ? [] : [f.max])]
-    const bad = [f.min - 1, ...(f.max === undefined ? [] : [f.max + 1]), f.min + 0.5, 'fbtest']
-    for (const value of ok) {
-      row(sdk, 'PG-BVA-01', f.name + ' ' + value, `${f.name} = ${value} (inside ${f.min}..${f.max ?? '∞'}): Save writes it`, async (t) => {
-        const { p, v } = await opened(t, sdk, f.row)
-        await edit(p, inputOf(v, f.name), String(value))
-        await press(p, formSave(p, v))
-        assert.deepEqual(lastMutation(p, f.row)?.ops, [{ op: PAGE.op.set, path: [f.name], value }])
-      })
-    }
-    for (const value of bad) {
-      row(sdk, 'PG-BVA-01', f.name + ' ' + value, `${f.name} = ${show(value)} (refused by its schema): Save is blocked, nothing is written`, async (t) => {
-        const { p, v } = await opened(t, sdk, f.row)
-        await edit(p, inputOf(v, f.name), String(value))
-        const save = formSave(p, v)
-        assert.equal(save?.props.disabled, true, 'Save is disabled')
-        await press(p, save)
-        assert.equal(p.host(f.row).mutations.length, 0, 'no write: ' + show(p.host(f.row).mutations))
-      })
-    }
   }
   for (const form of FORMS.filter((x) => x.settings.filter((s) => s.kind === 'number').length >= 2)) {
     const [a, b] = form.settings.filter((s) => s.kind === 'number')
-    row(sdk, 'PG-UC-02', form.row, `${form.row}: two fields staged are written together by one Save (one mutate, two ops)`, async (t) => {
-      const { p, v } = await opened(t, sdk, form.row)
+    row(sdk, 'PG-UC-02', form.row, `${form.row}: discard restores the value; Save batches numeric min/max at the read revision; reset unsets`, async (t) => {
+      const p = await openUmbrellaPage(t, { sdk })
+      const draft = await openRow(p, form.row)
+      const original = inputOf(draft, a.name).props.value
+      await edit(p, inputOf(draft, a.name), String(a.max))
+      draft.close()
+      const v = await openRow(p, form.row)
+      assert.equal(inputOf(v, a.name).props.value, original)
+      assert.deepEqual(p.host(form.row).mutations, [], 'discard must not write')
       await edit(p, inputOf(v, a.name), String(a.min))
-      await edit(p, inputOf(v, b.name), String(b.min))
+      await edit(p, inputOf(v, b.name), String(b.max))
       await press(p, formSave(p, v))
       assert.equal(p.host(form.row).mutations.length, 1)
-      assert.deepEqual(lastMutation(p, form.row).ops.sort((x, y) => x.path[0].localeCompare(y.path[0])), [{ op: PAGE.op.set, path: [a.name], value: a.min }, { op: PAGE.op.set, path: [b.name], value: b.min }].sort((x, y) => x.path[0].localeCompare(y.path[0])))
+      const mutation = lastMutation(p, form.row)
+      assert.deepEqual(mutation.ops, [{ op: PAGE.op.set, path: [a.name], value: a.min }, { op: PAGE.op.set, path: [b.name], value: b.max }])
+      assert.equal(mutation.expected, PAGE.firstRevision)
+      await press(p, v.button(p.text(PAGE.key.reset), v.setting(a.name))[0])
+      await press(p, formSave(p, v))
+      assert.deepEqual(lastMutation(p, form.row).ops, [{ op: PAGE.op.unset, path: [a.name] }])
+      assert.equal(Object.hasOwn(p.host(form.row).user, a.name), false)
     })
   }
-  for (const f of [...numberFields, ...textFields]) {
-    const stored = f.kind === 'number' ? f.min : f.sample
+  for (const f of [interval, ...textFields]) {
+    const stored = f.sample ?? f.min
     row(sdk, 'PG-UC-03', f.name, `${f.name} set by the user, emptied and saved → mutate([{op: 'unset', path: ['${f.name}']}])`, async (t) => {
       const { p, v } = await opened(t, sdk, f.row, { users: { [f.row]: { ...(formOf(f.row).baseUser ?? {}), [f.name]: stored } } })
       assert.equal(inputOf(v, f.name).props.value, String(stored), 'shows the stored value')
@@ -342,27 +308,13 @@ export function registerUmbrellaPageCases(sdk) {
       assert.equal(m.expected, PAGE.firstRevision)
       assert.deepEqual(p.host(list.row).user[L], [...list.start, list.added])
     })
-    row(sdk, 'PG-LS-UC-02', L, `${L}: Remove removes that item; saved → the list without it`, async (t) => {
-      const p = await openUmbrellaPage(t, { sdk, ...start() })
-      const v = await openRow(p, list.row)
-      const [remove] = v.button(p.text(PAGE.key.remove), v.items(L)[0])
-      await press(p, remove)
+    row(sdk, 'PG-LS-UC-02', L, 'editing a remaining server and removing one writes the surviving item; removing the last writes []', async (t) => {
+      const { p, v } = await opened(t, sdk, list.row, start())
+      await edit(p, itemInputs(p, v, 1).url, list.added[urlField])
+      await press(p, v.button(p.text(PAGE.key.remove), v.items(L)[0])[0])
       assert.equal(v.items(L).length, list.start.length - 1)
       await press(p, listSave(p, v))
-      assert.deepEqual(lastMutation(p, list.row)?.ops, [{ op: PAGE.op.set, path: [L], value: list.start.slice(1) }])
-    })
-    row(sdk, 'PG-LS-UC-03', L, `${L}: an edited ${urlField} of an existing item is saved with the whole list`, async (t) => {
-      const p = await openUmbrellaPage(t, { sdk, ...start() })
-      const v = await openRow(p, list.row)
-      await edit(p, itemInputs(p, v, 0).url, list.added[urlField])
-      await press(p, listSave(p, v))
-      const expected = structuredClone(list.start)
-      expected[0][urlField] = list.added[urlField]
-      assert.deepEqual(lastMutation(p, list.row)?.ops, [{ op: PAGE.op.set, path: [L], value: expected }])
-    })
-    row(sdk, 'PG-LS-UC-04', L, `${L}: removing every item and saving writes []`, async (t) => {
-      const p = await openUmbrellaPage(t, { sdk, ...start() })
-      const v = await openRow(p, list.row)
+      assert.deepEqual(lastMutation(p, list.row)?.ops, [{ op: PAGE.op.set, path: [L], value: [{ ...list.start[1], [urlField]: list.added[urlField] }] }])
       while (v.items(L).length > 0) await press(p, v.button(p.text(PAGE.key.remove), v.items(L)[0])[0])
       await press(p, listSave(p, v))
       assert.deepEqual(lastMutation(p, list.row)?.ops, [{ op: PAGE.op.set, path: [L], value: [] }])
@@ -445,28 +397,20 @@ export function registerUmbrellaPageCases(sdk) {
     }
   })
 
-  row(sdk, 'PG-MD-UC-01', 'pick-plain', 'picking a plain model writes {provider, model} immediately', async (t) => {
+  row(sdk, 'PG-MD-UC-01', 'select switch clear', 'selecting a plain model, switching to an effort model and disabling each write immediately', async (t) => {
     const { p, v } = await opened(t, sdk, WD_ROW)
-    await edit(p, v.select(MODEL_FIELD), choiceVal(CATALOG.plainSelection))
-    assert.deepEqual(lastMutation(p, WD_ROW)?.ops, [{ op: PAGE.op.set, path: [MODEL_FIELD], value: CATALOG.plainSelection }])
-    assert.deepEqual(p.host(WD_ROW).user[MODEL_FIELD], CATALOG.plainSelection)
-    assert.equal(v.select(MODEL_FIELD).props.value, choiceVal(CATALOG.plainSelection))
-  })
-
-  row(sdk, 'PG-MD-UC-02', 'pick-effort', 'picking a reasoning-effort model writes {provider, model, reasoningEffort} immediately', async (t) => {
-    const { p, v } = await opened(t, sdk, WD_ROW)
-    await edit(p, v.select(MODEL_FIELD), choiceVal(CATALOG.effortSelection))
-    assert.deepEqual(lastMutation(p, WD_ROW)?.ops, [{ op: PAGE.op.set, path: [MODEL_FIELD], value: CATALOG.effortSelection }])
-    assert.deepEqual(p.host(WD_ROW).user[MODEL_FIELD], CATALOG.effortSelection)
-  })
-
-  row(sdk, 'PG-MD-UC-03', 'clear', 'picking the disabled option unsets model immediately', async (t) => {
-    const { p, v } = await opened(t, sdk, WD_ROW, { users: { [WD_ROW]: { [MODEL_FIELD]: CATALOG.plainSelection } } })
-    assert.equal(v.select(MODEL_FIELD).props.value, choiceVal(CATALOG.plainSelection))
+    const host = p.host(WD_ROW)
+    for (const selection of [CATALOG.plainSelection, CATALOG.effortSelection]) {
+      await edit(p, v.select(MODEL_FIELD), choiceVal(selection))
+      assert.deepEqual(lastMutation(p, WD_ROW)?.ops, [{ op: PAGE.op.set, path: [MODEL_FIELD], value: selection }])
+      assert.deepEqual(host.user[MODEL_FIELD], selection)
+    }
+    assert.equal(v.select(MODEL_FIELD).props.value, choiceVal(CATALOG.effortSelection))
     await edit(p, v.select(MODEL_FIELD), '')
     assert.deepEqual(lastMutation(p, WD_ROW)?.ops, [{ op: PAGE.op.unset, path: [MODEL_FIELD] }])
-    assert.equal(Object.hasOwn(p.host(WD_ROW).user, MODEL_FIELD), false)
+    assert.equal(Object.hasOwn(host.user, MODEL_FIELD), false)
     assert.equal(v.select(MODEL_FIELD).props.value, '')
+    assert.equal(host.mutations.length, 3)
   })
 
   row(sdk, 'PG-MD-DT-01', 'stale-saved', 'a saved model missing from the catalog stays selected with a readable fallback label and can still be cleared', async (t) => {
@@ -495,6 +439,8 @@ export function registerUmbrellaPageCases(sdk) {
     p.refuseNext(WD_ROW)
     await edit(p, v.select(MODEL_FIELD), choiceVal(CATALOG.plainSelection))
     assert.ok(v.alerts().some((a) => textOf(a).includes(p.text(PAGE.key.modelSaveFailed))), 'refused save shows alert')
+    assert.equal(Object.hasOwn(p.host(WD_ROW).user, MODEL_FIELD), false, 'refused choice was not stored')
+    assert.equal(v.select(MODEL_FIELD).props.value, '', 'refused choice was not applied')
   })
 
   // ============================================================================================

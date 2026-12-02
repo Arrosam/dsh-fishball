@@ -1378,3 +1378,83 @@ Other surviving core contracts: permission before/after brief, permission fail-c
 - WD-LC-MODEL-01 incomplete [SDK 0.2.2-rc.3] incomplete model leaves the row configurable but registers no tools, delegate or patrol
 - ST: judge selects its dedicated model, resumes without a duplicate selection, switches live and clears effort
 - DT: unroutable watchdog selection refuses before resolving or creating a side agent
+
+### dsh-connector-amenities
+
+- Executable TAP cases: 91 → 51 (56.0% retained), all pass, zero skips. Entry files 1 → 1; production 443 → 443, test/support JS/MJS LOC 1079 → 1025 (-54; inventory's 1080 baseline is one line above measured Git physical LOC).
+- Local wall: 1.31 s → 0.93 s (single /usr/bin/time observations, not a benchmark). See dsh-connector-amenities-{before,after}.tap in this directory.
+- Isolated runs: Node 24.22.2, normal package dispatch via node scripts/test.mjs dsh-connector-amenities -- --test-reporter=tap, rc.3 from the lab SDK via private versions symlink, HOME/XDG/npm cache/TMPDIR and version/config overrides private, browser overrides nonexistent. JS settings fixture uses SDK primitives transcribed from installed SDK sourcemap via existing fixture, no browser, real DSH or release integration run.
+
+| Baseline case(s) removed/renamed | Surviving observable contract or intentional narrowing |
+|---|---|
+| PG-DT-01 all, none, only adapter, only watchdog, excluded, whileServed; PG-ST-01 adapter and watchdog | PG-ST-01 served lifecycle observes exact configure entries for none / exclusions / adapter only / both / watchdog only / both on re-serve; implementation-detail watch-count check is dropped. PG-ST-01 dispose still checks plugin cleanup. |
+| PG-EP-06 missing-label rows (adapter, watchdog) | PG-EP-04 appended-schema case for each row also checks unlabeled scalar fallback; normal order, localized labels and hints are retained. |
+| PG-UC-01 four numeric fields; PG-BVA-01 accepted min/max for all four | PG-UC-02 batches a numeric interval min and message limit max at the revision read, verifies the unset after Reset+Save and discard-on-page-close. Single-field text Save survives. Numeric boundary acceptance at each field's other edge and for both remaining fields is no longer repeated at UI level; all numeric min/max are covered in watchdog's public schema case. |
+| PG-BVA-01 four invalid rows each for readMaxMessages, readMaxBytes, checkTimeoutSeconds | PG-BVA-01 minCheckIntervalSeconds keeps below min, above max, fraction, nonnumeric examples; all verify blocked Save and no write. Watchdog schema exhausts numeric per-field validation boundaries. |
+| PG-UC-03 empty-to-unset on readMaxMessages, readMaxBytes and checkTimeoutSeconds | Same test retained for numeric interval and adapter text (different parsers); extra number fields not repeated. |
+| PG-LS-UC-02 remove one, PG-LS-UC-03 edit URL, PG-LS-UC-04 save empty array | One list-edit trajectory changes surviving item's URL, removes another, writes full remaining list, then removes the last and writes []; initial rendering/Add, validation decision table, ordinary refusal/retry and stale revision remain. |
+| PG-MD-UC-01 plain, PG-MD-UC-02 effort, PG-MD-UC-03 clear | One selector trajectory checks immediate writes of plain and effort choices followed by unset, rendered state, and exactly three writes. Stale selection/clear and missing, failed and empty catalog notes remain. Refusal now also checks the failed choice is not stored or applied. |
+
+Unchanged contracts: bundle hint and client registration, both summaries, both base-control orders and locale labels/descriptions, read-only/unavailable UI, list validation incl. unique identity, URL policy and length boundaries, draft survival on refusal and stale revision, and public packaging manifests. No production amenities edits.
+
+## Exact before titles removed or renamed
+
+- PG-DT-01 all [SDK 0.2.2-rc.3] served ["dsh-connector-adapter","dsh-connector-watchdog"] → plugins.row.config entries exactly for those rows
+- PG-DT-01 none [SDK 0.2.2-rc.3] served [] → plugins.row.config entries exactly for those rows
+- PG-DT-01 only dsh-connector-adapter [SDK 0.2.2-rc.3] served ["dsh-connector-adapter"] → plugins.row.config entries exactly for those rows
+- PG-DT-01 only dsh-connector-watchdog [SDK 0.2.2-rc.3] served ["dsh-connector-watchdog"] → plugins.row.config entries exactly for those rows
+- PG-DT-01 excluded [SDK 0.2.2-rc.3] served ["preset-watchdog","dsh-connector-amenities"] too: still no entry for them
+- PG-DT-01 whileServed [SDK 0.2.2-rc.3] each row registers through configForms.whileServed([rowId], …), one watch per configurable row
+- PG-ST-01 dsh-connector-adapter [SDK 0.2.2-rc.3] dsh-connector-adapter: the entry appears when DSH serves it, is withdrawn when it stops, and comes back
+- PG-ST-01 dsh-connector-watchdog [SDK 0.2.2-rc.3] dsh-connector-watchdog: the entry appears when DSH serves it, is withdrawn when it stops, and comes back
+- PG-EP-06 dsh-connector-adapter [SDK 0.2.2-rc.3] dsh-connector-adapter: a served field the dictionary has no label for still renders, labelled with its name
+- PG-EP-06 dsh-connector-watchdog [SDK 0.2.2-rc.3] dsh-connector-watchdog: a served field the dictionary has no label for still renders, labelled with its name
+- PG-UC-01 minCheckIntervalSeconds [SDK 0.2.2-rc.3] minCheckIntervalSeconds: typed 60 and saved → mutate([{op: 'set', path: ['minCheckIntervalSeconds'], value: 60}]) with a Number, at the revision read
+- PG-BVA-01 minCheckIntervalSeconds 60 [SDK 0.2.2-rc.3] minCheckIntervalSeconds = 60 (inside 60..86400): Save writes it
+- PG-BVA-01 minCheckIntervalSeconds 86400 [SDK 0.2.2-rc.3] minCheckIntervalSeconds = 86400 (inside 60..86400): Save writes it
+- PG-BVA-01 minCheckIntervalSeconds 59 [SDK 0.2.2-rc.3] minCheckIntervalSeconds = 59 (refused by its schema): Save is blocked, nothing is written
+- PG-BVA-01 minCheckIntervalSeconds 86401 [SDK 0.2.2-rc.3] minCheckIntervalSeconds = 86401 (refused by its schema): Save is blocked, nothing is written
+- PG-BVA-01 minCheckIntervalSeconds 60.5 [SDK 0.2.2-rc.3] minCheckIntervalSeconds = 60.5 (refused by its schema): Save is blocked, nothing is written
+- PG-BVA-01 minCheckIntervalSeconds fbtest [SDK 0.2.2-rc.3] minCheckIntervalSeconds = "fbtest" (refused by its schema): Save is blocked, nothing is written
+- PG-UC-01 readMaxMessages [SDK 0.2.2-rc.3] readMaxMessages: typed 1 and saved → mutate([{op: 'set', path: ['readMaxMessages'], value: 1}]) with a Number, at the revision read
+- PG-BVA-01 readMaxMessages 1 [SDK 0.2.2-rc.3] readMaxMessages = 1 (inside 1..100): Save writes it
+- PG-BVA-01 readMaxMessages 100 [SDK 0.2.2-rc.3] readMaxMessages = 100 (inside 1..100): Save writes it
+- PG-BVA-01 readMaxMessages 0 [SDK 0.2.2-rc.3] readMaxMessages = 0 (refused by its schema): Save is blocked, nothing is written
+- PG-BVA-01 readMaxMessages 101 [SDK 0.2.2-rc.3] readMaxMessages = 101 (refused by its schema): Save is blocked, nothing is written
+- PG-BVA-01 readMaxMessages 1.5 [SDK 0.2.2-rc.3] readMaxMessages = 1.5 (refused by its schema): Save is blocked, nothing is written
+- PG-BVA-01 readMaxMessages fbtest [SDK 0.2.2-rc.3] readMaxMessages = "fbtest" (refused by its schema): Save is blocked, nothing is written
+- PG-UC-01 readMaxBytes [SDK 0.2.2-rc.3] readMaxBytes: typed 1024 and saved → mutate([{op: 'set', path: ['readMaxBytes'], value: 1024}]) with a Number, at the revision read
+- PG-BVA-01 readMaxBytes 1024 [SDK 0.2.2-rc.3] readMaxBytes = 1024 (inside 1024..1048576): Save writes it
+- PG-BVA-01 readMaxBytes 1048576 [SDK 0.2.2-rc.3] readMaxBytes = 1048576 (inside 1024..1048576): Save writes it
+- PG-BVA-01 readMaxBytes 1023 [SDK 0.2.2-rc.3] readMaxBytes = 1023 (refused by its schema): Save is blocked, nothing is written
+- PG-BVA-01 readMaxBytes 1048577 [SDK 0.2.2-rc.3] readMaxBytes = 1048577 (refused by its schema): Save is blocked, nothing is written
+- PG-BVA-01 readMaxBytes 1024.5 [SDK 0.2.2-rc.3] readMaxBytes = 1024.5 (refused by its schema): Save is blocked, nothing is written
+- PG-BVA-01 readMaxBytes fbtest [SDK 0.2.2-rc.3] readMaxBytes = "fbtest" (refused by its schema): Save is blocked, nothing is written
+- PG-UC-01 checkTimeoutSeconds [SDK 0.2.2-rc.3] checkTimeoutSeconds: typed 30 and saved → mutate([{op: 'set', path: ['checkTimeoutSeconds'], value: 30}]) with a Number, at the revision read
+- PG-BVA-01 checkTimeoutSeconds 30 [SDK 0.2.2-rc.3] checkTimeoutSeconds = 30 (inside 30..900): Save writes it
+- PG-BVA-01 checkTimeoutSeconds 900 [SDK 0.2.2-rc.3] checkTimeoutSeconds = 900 (inside 30..900): Save writes it
+- PG-BVA-01 checkTimeoutSeconds 29 [SDK 0.2.2-rc.3] checkTimeoutSeconds = 29 (refused by its schema): Save is blocked, nothing is written
+- PG-BVA-01 checkTimeoutSeconds 901 [SDK 0.2.2-rc.3] checkTimeoutSeconds = 901 (refused by its schema): Save is blocked, nothing is written
+- PG-BVA-01 checkTimeoutSeconds 30.5 [SDK 0.2.2-rc.3] checkTimeoutSeconds = 30.5 (refused by its schema): Save is blocked, nothing is written
+- PG-BVA-01 checkTimeoutSeconds fbtest [SDK 0.2.2-rc.3] checkTimeoutSeconds = "fbtest" (refused by its schema): Save is blocked, nothing is written
+- PG-UC-02 dsh-connector-watchdog [SDK 0.2.2-rc.3] dsh-connector-watchdog: two fields staged are written together by one Save (one mutate, two ops)
+- PG-UC-03 readMaxMessages [SDK 0.2.2-rc.3] readMaxMessages set by the user, emptied and saved → mutate([{op: 'unset', path: ['readMaxMessages']}])
+- PG-UC-03 readMaxBytes [SDK 0.2.2-rc.3] readMaxBytes set by the user, emptied and saved → mutate([{op: 'unset', path: ['readMaxBytes']}])
+- PG-UC-03 checkTimeoutSeconds [SDK 0.2.2-rc.3] checkTimeoutSeconds set by the user, emptied and saved → mutate([{op: 'unset', path: ['checkTimeoutSeconds']}])
+- PG-LS-UC-02 servers [SDK 0.2.2-rc.3] servers: Remove removes that item; saved → the list without it
+- PG-LS-UC-03 servers [SDK 0.2.2-rc.3] servers: an edited url of an existing item is saved with the whole list
+- PG-LS-UC-04 servers [SDK 0.2.2-rc.3] servers: removing every item and saving writes []
+- PG-MD-UC-01 pick-plain [SDK 0.2.2-rc.3] picking a plain model writes {provider, model} immediately
+- PG-MD-UC-02 pick-effort [SDK 0.2.2-rc.3] picking a reasoning-effort model writes {provider, model, reasoningEffort} immediately
+- PG-MD-UC-03 clear [SDK 0.2.2-rc.3] picking the disabled option unsets model immediately
+
+## Exact new or renamed titles
+
+- PG-ST-01 served lifecycle [SDK 0.2.2-rc.3] Configure entries track served member rows independently, ignoring other namespaces
+- PG-BVA-01 minCheckIntervalSeconds 59 [SDK 0.2.2-rc.3] out-of-range, fractional or nonnumeric draft blocks Save
+- PG-BVA-01 minCheckIntervalSeconds 86401 [SDK 0.2.2-rc.3] out-of-range, fractional or nonnumeric draft blocks Save
+- PG-BVA-01 minCheckIntervalSeconds 60.5 [SDK 0.2.2-rc.3] out-of-range, fractional or nonnumeric draft blocks Save
+- PG-BVA-01 minCheckIntervalSeconds fbtest [SDK 0.2.2-rc.3] out-of-range, fractional or nonnumeric draft blocks Save
+- PG-UC-02 dsh-connector-watchdog [SDK 0.2.2-rc.3] dsh-connector-watchdog: discard restores the value; Save batches numeric min/max at the read revision; reset unsets
+- PG-LS-UC-02 servers [SDK 0.2.2-rc.3] editing a remaining server and removing one writes the surviving item; removing the last writes []
+- PG-MD-UC-01 select switch clear [SDK 0.2.2-rc.3] selecting a plain model, switching to an effort model and disabling each write immediately

@@ -45,7 +45,7 @@ export const PAGE = Object.freeze({
   }),
   /** The implementer's dictionary keys (namespace = the umbrella id). */
   key: Object.freeze({
-    hint: 'hint', summary: (rowId) => 'summary.' + rowId, unavailable: 'unavailable', readOnly: 'readOnly', save: 'save', saving: 'saving',
+    hint: 'hint', summary: (rowId) => 'summary.' + rowId, unavailable: 'unavailable', readOnly: 'readOnly', save: 'save', saving: 'saving', reset: 'reset',
     saveFailed: 'saveFailed', invalid: 'invalid', unique: 'invalid.unique', url: 'invalid.url', add: 'add', remove: 'remove', discard: 'discard',
     modelDisabled: 'modelDisabled', modelLoading: 'modelLoading', modelNone: 'modelNone', modelFailed: 'modelFailed', modelSaveFailed: 'modelSaveFailed',
     field: (name) => 'field.' + name, item: (list, name) => 'field.' + list + '.' + name,
