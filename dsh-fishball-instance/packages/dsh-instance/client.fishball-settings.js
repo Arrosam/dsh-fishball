@@ -11,7 +11,7 @@ window.__ModuleLoader__.load({
       locale: 'fishball-settings', order: 25, scope: 'root', kind: 'list',
       bundleChanged: 'plugin-manager/changed', reset: 'connection/reset',
       navigation: 'pluginNavigation', remoteManager: 'remote.pluginManager', remote: 'remote',
-      missing: 'missing',
+      missing: 'missing', bundleConfigSlot: 'plugins.bundle.config',
       link: Object.freeze({ type: 'button', size: 'sm', variant: 'outline' }), iconSize: 14,
       pageStyle: Object.freeze({ display: 'grid', gap: '16px', minWidth: 0 }),
       headStyle: Object.freeze({ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '12px', flexWrap: 'wrap' }),
@@ -19,7 +19,7 @@ window.__ModuleLoader__.load({
     })
     const words = { en: { title: 'Fishball', details: 'Plugin details' }, zh: { title: 'Fishball', details: '插件详情' } }
 
-    function sectionPlugin({ namespace, editors, bundles, extraEditors = [], hostedNamespace, priority }) {
+    function sectionPlugin({ namespace, editors, bundles, extraEditors = [], hostedNamespace, bundledDetails }) {
       return {
         name: PAGE.locale,
         inject: ['slots', 'locale', 'configForms'],
@@ -44,17 +44,21 @@ window.__ModuleLoader__.load({
                   let bundle
                   try {
                     const result = await scope.remote.pluginManager.listBundles()
-                    if (result.ok) bundle = bundles.find((name) => result.value.some((item) => item.name === name && item.installed && item.availability !== PAGE.missing))
+                    if (result.ok) bundle = bundles.find((name) =>
+                      (name !== bundledDetails || ctx.slots.entries(PAGE.bundleConfigSlot).some(({ options }) => options?.key === name))
+                      && result.value.some((item) => item.name === name && item.installed && item.availability !== PAGE.missing))
                   } catch { /* Details is optional when the inventory is inaccessible. */ }
                   if (mounted && requested === generation) setBundle(bundle)
                 }
                 const offChanged = scope.remote.$on(PAGE.bundleChanged, refresh)
                 const offReset = scope.on(PAGE.reset, refresh)
+                const offConfig = bundledDetails && ctx.slots.subscribe(PAGE.bundleConfigSlot, refresh)
                 void refresh()
                 return () => {
                   generation++
                   offChanged()
                   offReset()
+                  offConfig?.()
                   if (mounted) setBundle(undefined)
                 }
               }, PAGE.locale))
@@ -74,7 +78,7 @@ window.__ModuleLoader__.load({
           }
 
           const register = () => ctx.slots.inject(PAGE.section, () => ctx.slots.register({
-            name: PAGE.section, id: PAGE.id, order: PAGE.order, priority, label: () => t('title'), locale: PAGE.locale,
+            name: PAGE.section, id: PAGE.id, order: PAGE.order, label: () => t('title'), locale: PAGE.locale,
             children: { [PAGE.editors]: { kind: PAGE.kind, scope: PAGE.scope } },
           }, Settings))
           ctx.effect(() => namespace ? ctx.configForms.whileServed([namespace], register) : register(), PAGE.locale)
