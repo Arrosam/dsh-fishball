@@ -271,18 +271,24 @@ function assertExit(result, code) {
   assert.equal(result.status, code, result.output);
 }
 
-const USAGE = [
-  ['an unknown command', ['deploy', '--dir', '.', '--version', C.version.alpha]],
-  ['verify without --dir', ['verify', '--version', C.version.alpha]],
-  ['--dir without a value', ['verify', '--version', C.version.alpha, '--dir']],
-];
-for (const [name, args] of USAGE) {
-  test('CLI: ' + name + ' prints usage on stderr and exits 64', async () => {
-    const result = await runCli(args);
-    assertExit(result, EXIT.usage);
-    assert.ok(result.stderr.trim().length > 0, result.output);
-  });
+async function assertUsage(args) {
+  const result = await runCli(args);
+  assertExit(result, EXIT.usage);
+  assert.match(result.stderr, /^Usage:/, result.output);
 }
+
+test('CLI: an unknown command prints usage on stderr and exits 64', async () => {
+  await assertUsage(['deploy', '--dir', '.', '--version', C.version.alpha]);
+});
+
+test('CLI: verify requires both --dir and --version', async () => {
+  await assertUsage(['verify', '--version', C.version.alpha]);
+  await assertUsage(['verify', '--dir', '.']);
+});
+
+test('CLI: --dir without a value prints usage on stderr and exits 64', async () => {
+  await assertUsage(['verify', '--version', C.version.alpha, '--dir']);
+});
 
 test('CLI verify: exit 0 for a valid folder, 1 with STOP naming the problems otherwise', async (t) => {
   assertExit(await runCli(['verify', '--dir', releaseDir(t), '--version', C.version.alpha]), EXIT.ok);

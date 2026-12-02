@@ -2398,3 +2398,7 @@ The retained `PG-LS-UC-02` trajectory now asserts three independent mutations: e
 ### Fishball UI review correction
 
 Retained `ASK-PILE-EP-02` explicitly forbids a visible Permission label; retained `TGT-VIEW-EP-04` checks exact unknown-reason text with no code as well as the coded variants. Three isolated reruns passed (431 executable, 129 browser skips).
+
+### Root bundle review correction
+
+The retained digest case checks adding to a nonempty set, reversed creation order, and name/byte assignment independently. The retained required-options case independently refuses missing `--version` and missing `--dir`. The isolated amended suite passed all 61 cases.

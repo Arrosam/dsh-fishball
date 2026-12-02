@@ -115,16 +115,18 @@ test('chunksOf: boundary names are chunks; client.node.* and non-matching names 
 
 // ---- digestOf -------------------------------------------------------------------------------
 
-const DIGEST_CHANGES = [
-  { name: 'renaming a chunk', from: [[C.chunk.a, C.body.one]], to: [[C.chunk.b, C.body.one]] },
-  { name: 'swapping bytes between two chunks', from: [[C.chunk.a, C.body.one], [C.chunk.b, C.body.two]],
-    to: [[C.chunk.a, C.body.two], [C.chunk.b, C.body.one]] },
-];
-for (const { name, from, to } of DIGEST_CHANGES) {
-  test('digestOf: ' + name + ' changes the digest', (t) => {
-    assert.notEqual(digestFor(t, from), digestFor(t, to));
-  });
-}
+test('digestOf: renaming a chunk changes the digest', (t) => {
+  assert.notEqual(digestFor(t, [[C.chunk.a, C.body.one]]), digestFor(t, [[C.chunk.b, C.body.one]]));
+});
+
+test('digestOf: tracks chunk-set growth and byte assignment, not creation order', (t) => {
+  const chunks = [[C.chunk.a, C.body.one], [C.chunk.b, C.body.two]];
+  const grown = digestFor(t, chunks);
+  assert.notEqual(grown, digestFor(t, chunks.slice(0, 1)), 'adding a chunk to a nonempty set changes the digest');
+  assert.equal(grown, digestFor(t, [...chunks].reverse()), 'creating the same chunks in reverse order keeps the digest');
+  assert.notEqual(grown, digestFor(t, [[C.chunk.a, C.body.two], [C.chunk.b, C.body.one]]),
+    'moving bytes between names changes the digest');
+});
 
 test('digestOf: client.js itself and ignored files do not take part', (t) => {
   const dir = scratch(t);
