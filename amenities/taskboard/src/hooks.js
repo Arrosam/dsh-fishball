@@ -3,6 +3,7 @@ import { codePoints, extraKey, invalid, isRecord, refusal } from './board.js'
 
 export const HOOK = Object.freeze({ time: 'time', dependency: 'dependency', feedback: 'userFeedback' })
 export const CAUSE = Object.freeze({ unblock: 'Unblocked', approve: 'Approved', sendBack: 'Sent back', reopen: 'Reopened', watch: 'Watch matched', reminder: 'Reminder' })
+export const PAYLOAD_LIMIT = Object.freeze({ reason: 500, review: 2000, feedback: 500, reminder: 120 })
 const ISO = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(?::\d{2}(?:\.\d{1,3})?)?(?:Z|[+-]\d{2}:\d{2})$/
 
 export function checkedText(value, max, field) {
@@ -58,7 +59,7 @@ export function normalizeReview(value, at, newId) {
   }
 }
 
-export function withCause(doc, taskId, kind, id, text) {
+export function withCause(doc, taskId, kind, id, text, reminderId) {
   if (doc.causes.some((cause) => cause.id === id)) return doc
-  return { ...doc, causes: [...doc.causes, { taskId, kind, id, ...(text ? { text } : {}) }] }
+  return { ...doc, causes: [...doc.causes, { taskId, kind, id, ...(reminderId ? { reminderId } : {}), ...(text ? { text } : {}) }] }
 }

@@ -14,6 +14,7 @@ import { followInstance, reportCoreMissing } from 'fishball-shared/instance-foll
 import { END_REASON, HOST, LOG, NAMESPACE, PAUSE_REASON, SCHEDULE, CODE, TEXT } from './src/constants.js'
 import { openStore } from './src/store.js'
 import { cutover } from './src/migration.js'
+import { boardHostSettings } from './src/embed.js'
 import { createModelPort } from './src/model.js'
 import { createSessions } from './src/sessions.js'
 import { createScheduler } from './src/scheduler.js'
@@ -77,13 +78,14 @@ export async function apply(ctx) {
     })
     const stateOf = (item) => sessions.stateOf(item.targetId, item.endpointEpoch, item.sessionId)
     const scheduler = createScheduler({
+      timing: instance.reminderTiming,
       store, stateOf, deliverable, now, newId, logger,
       notify: (input) => instance.manager.notify(input),
       timeZone: zoneOf,
     })
     disposers.push(() => scheduler.dispose())
     if (instance.manager.registerNoticeGuard) disposers.push(instance.manager.registerNoticeGuard(NAMESPACE, scheduler.guard))
-    const service = createService({ store, sessions, stateOf, scheduler, instance: current, model, now })
+    const service = createService({ store, sessions, stateOf, scheduler, instance: current, model, boardHostSettings: (value) => boardHostSettings(ctx, value), now })
     bound = service
     disposers.push(() => { if (bound === service) bound = undefined })
 

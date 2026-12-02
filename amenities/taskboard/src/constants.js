@@ -212,7 +212,7 @@ export const TOOL = Object.freeze({
   memo: 'taskboard_memo',
   attach: 'taskboard_attach',
   detach: 'taskboard_detach',
-  setRoutine: 'taskboard_set_routine',
+  reminder: 'taskboard_reminder',
 })
 
 /** The guide's prompt section, right after the persona prefix (past core's private-skills section). */

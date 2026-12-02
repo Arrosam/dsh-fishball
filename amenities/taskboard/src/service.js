@@ -6,12 +6,14 @@
 import { randomUUID } from 'node:crypto'
 import { ACTIVITY, CLOSE, CLOSED_STATUSES, CODE, END_REASON, HOST, NAMESPACE, ROUTE, SCHEDULE, SESSION_OUTCOME, SESSION_STATE, STATUS, TEXT } from './constants.js'
 import { addTasks, changeMemo, checkVersion, extraKey, invalid, isRecord, refusal, updateTask } from './board.js'
-import { isTimeZone, localDay, normalizeRoutine, ROUTINE_ARGS, ROUTINE_FIELDS, usedOn } from './routine.js'
+import { isTimeZone } from './routine.js'
+import { canonicalBoardHost } from './embed.js'
 import { activeBindings, attach, closeBindings, newEpisode, sameSession, sessionKey, sessionsOf, withActivity, withStatus, withTasks, zoneOf } from './tasks.js'
 import { OWNER_CLOSE, instructionOf, ownedTask, ownerArgs, reopenCommit } from './owner.js'
 import { closeCommit, closePlan, closeRecord, isClosed, worthTelling } from './close.js'
 import { CLOSE_TEXT } from './wake.js'
 import { CAUSE, HOOK, PAYLOAD_LIMIT, checkedText, withCause } from './hooks.js'
+import { REMINDER_KIND, changeReminder } from './task-reminders.js'
 import { boardView } from './view.js'
 
 export const newId = (prefix) => prefix + randomUUID()
@@ -27,7 +29,7 @@ const closeNotice = (closed) => (worthTelling(closed) ? CLOSE_TEXT.notice(closed
  * @param deps.store, deps.sessions (sessions.js), deps.stateOf(binding) (the observed state),
  *   deps.scheduler, deps.instance() (the bound core), deps.model (model.js), deps.now.
  */
-export function createService({ store, sessions, stateOf, scheduler, instance, model, now }) {
+export function createService({ store, sessions, stateOf, scheduler, instance, model, boardHostSettings, now }) {
   const closingRoots = new Set()
   const closingTasks = new Set()
   const timeZone = (doc = store.read()) => zoneOf(doc)
@@ -45,6 +47,7 @@ export function createService({ store, sessions, stateOf, scheduler, instance, m
     return boardView(doc, {
       stateOf, now: now(), timeZone: timeZone(doc), targets: sessions.targets(), listed: sessions.listed(),
       managerSessionId: instance()?.manager?.sessionId?.(), taskIds,
+      boardHost: boardHostSettings?.(doc.boardHost) ?? { configured: doc.boardHost, effective: doc.boardHost },
     })
   }
 
@@ -95,41 +98,6 @@ export function createService({ store, sessions, stateOf, scheduler, instance, m
       if (closingTasks.has(task.id)) throw refusal(CODE.stale)
       const next = closeBindings(doc, (binding) => binding.bindingId === args.bindingId && binding.taskId === args.taskId, END_REASON.detached, at)
       return { doc: next, closed: next !== doc }
-    })
-  }
-
-  function setRoutine(args) {
-    if (!isRecord(args)) invalid()
-    const extra = extraKey(args, ROUTINE_ARGS)
-    if (extra !== undefined) invalid(extra)
-    return write((doc, at) => {
-      const task = taskIn(doc, args.taskId)
-      checkVersion(task, args.expectedVersion)
-      const wake = doc.wakes[task.id] ?? { issued: [] }
-      // A routine change is an edge (contract §5): the task's next eligibility is a fresh episode. It
-      // also raises the task's version, so a form or call that read an older version is refused stale.
-      const index = doc.tasks.indexOf(task)
-      const edged = newEpisode({ ...doc, tasks: doc.tasks.with(index, { ...task, version: task.version + 1, updatedAt: at }) }, [task.id])
-      if (args.clear === true) {
-        // Removing the routine removes both gates and its expiry; the issued history (usage) and the
-        // highest period used stay, so clearing and re-adding never refunds or reuses either.
-        const { [task.id]: removed, ...routines } = doc.routines
-        const lastPeriod = Math.max(wake.lastPeriod ?? 0, removed?.period ?? 0)
-        return { doc: { ...edged, routines, wakes: { ...edged.wakes, [task.id]: { ...(edged.wakes[task.id] ?? wake), lastPeriod } } }, routine: null }
-      }
-      if (args.clear !== undefined) invalid('clear')
-      const input = Object.fromEntries(ROUTINE_FIELDS.filter((key) => args[key] !== undefined).map((key) => [key, args[key]]))
-      const routine = normalizeRoutine(input, { now: at, previous: doc.routines[task.id], lastPeriod: wake.lastPeriod, expiredPeriod: wake.expiredPeriod })
-      return { doc: { ...edged, routines: { ...edged.routines, [task.id]: routine } }, routine }
-    }).then((result) => {
-      const doc = store.read()
-      const task = view({ taskIds: [args.taskId] }).tasks[0]
-      const issued = doc.wakes[args.taskId]?.issued ?? []
-      return {
-        ...result, timeZone: timeZone(doc),
-        today: { date: localDay(now(), timeZone(doc)), used: usedOn(issued, now(), timeZone(doc)), limit: result.routine?.maxWakesPerDay ?? null },
-        ...(task?.wake.nextAt === undefined ? {} : { nextAt: task.wake.nextAt }), task,
-      }
     })
   }
 
@@ -347,12 +315,22 @@ export function createService({ store, sessions, stateOf, scheduler, instance, m
     return { ...done, task: view({ taskIds: [args.taskId] }).tasks[0] }
   }
 
+  const reminder = (args, kind) => write((doc, at) => {
+    const task = taskIn(doc, args?.taskId)
+    return { doc: changeReminder(doc, task, args, kind, instance()?.reminderTiming, at, newId) }
+  })
+
   /** The owner's settings: exactly one of updaterModel, resume, enableImported. */
   async function settings(body) {
     const keys = isRecord(body) ? Object.keys(body) : []
     if (keys.length !== 1) invalid()
     const [key] = keys
     const value = body[key]
+    if (key === 'boardHost') {
+      const boardHost = value === null ? null : canonicalBoardHost(value)
+      if (boardHost === undefined) invalid(key)
+      return write((doc) => ({ doc: { ...doc, boardHost } }))
+    }
     if (key === ROUTE.settingKeys.updaterModel) {
       if (value !== null && !(isRecord(value) && Object.keys(value).length === 2 && typeof value.provider === 'string' && typeof value.model === 'string')) invalid(key)
       // Only a model this DSH can call now may be picked; none picked turns auto-update off.
@@ -382,7 +360,9 @@ export function createService({ store, sessions, stateOf, scheduler, instance, m
     add: (args) => write((doc, at) => { const { doc: next, created } = addTasks(doc, args, at, newId); return { doc: next, created } }),
     update: updateTaskTool,
     memo: (args) => write((doc, at) => { const { doc: next, ...rest } = changeMemo(doc, args, at, newId); return { doc: next, ...rest } }),
-    attach: attachSession, detach: detachSession, setRoutine, settings, drop, approve, sendBack, feedback, reopen,
+    attach: attachSession, detach: detachSession, settings, drop, approve, sendBack, feedback, reopen,
+    reminder: (args) => { ownerArgs(args); return reminder(args, REMINDER_KIND.passive) },
+    activeReminder: (args) => reminder(args, REMINDER_KIND.active),
     closeTask, sweepClosed,
   })
 }

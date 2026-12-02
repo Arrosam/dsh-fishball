@@ -9,7 +9,7 @@
 import { CODE, ROUTE } from './constants.js'
 import { isRecord, refusal, refusalValue } from './board.js'
 
-const OWNER_WRITES = Object.freeze(['drop', 'approve', 'sendBack', 'feedback', 'reopen', 'settings'])
+const OWNER_WRITES = Object.freeze(['drop', 'approve', 'sendBack', 'feedback', 'reminder', 'reopen', 'settings'])
 const STATUS_OF = Object.freeze({
   [CODE.invalidInput]: ROUTE.status.badRequest,
   [CODE.limitReached]: ROUTE.status.badRequest,

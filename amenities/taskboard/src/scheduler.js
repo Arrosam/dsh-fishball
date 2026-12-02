@@ -1,6 +1,7 @@
 /** One durable reservation per settled manager stop; timers only drive explicit hooks/reminders. */
 import { ACTIVITY, CLOSED_STATUSES, LOG, NAMESPACE, SCHEDULE, STATUS } from './constants.js'
 import { CAUSE, HOOK, withCause } from './hooks.js'
+import { advanceReminders, canRemind } from './task-reminders.js'
 import { forceHostStatuses, sessionsOf, withActivity, withStatus } from './tasks.js'
 import { isEligible, wakeEntry, wakeNotice } from './wake.js'
 
@@ -34,6 +35,7 @@ function memoFor(doc, stateOf, held) {
   const causeIds = []
   for (const cause of doc.causes) {
     const task = doc.tasks.find((item) => item.id === cause.taskId)
+    if (cause.reminderId && !canRemind(task)) continue
     if (!task || held.has(task.id) || task.hold || (!openTask(task) && !(task.status === STATUS.done && cause.kind === CAUSE.approve))) continue
     const label = cause.kind + (cause.text ? ': ' + JSON.stringify(cause.text) : '')
     const entry = entries.get(task.id) ?? '- Task ' + task.id + ' ' + JSON.stringify(task.title) + ' (' + task.status + ')'
@@ -43,9 +45,12 @@ function memoFor(doc, stateOf, held) {
   return { taskIds: [...entries.keys()], causeIds, text: wakeNotice([...entries.values()]), eligible }
 }
 
-export function plan(doc, { now, stopKey, deliverable, stateOf, held = new Set() }) {
-  const { doc: reconciled, nextAt } = resolveBlocks(forceHostStatuses(doc, stateOf, { at: now, held }).doc, now, held)
-  let next = reconciled
+export function plan(doc, { now, stopKey, deliverable, stateOf, timing, held = new Set() }) {
+  const blocked = resolveBlocks(forceHostStatuses(doc, stateOf, { at: now, held }).doc, now, held)
+  const reminders = advanceReminders(blocked.doc, now, timing)
+  const earliest = Math.min(blocked.nextAt ?? Infinity, reminders.nextAt ?? Infinity)
+  const nextAt = Number.isFinite(earliest) ? earliest : undefined
+  let next = reminders.doc
   if (!deliverable || !stopKey || next.stops === stopKey || next.outbox.some((item) => item.cycle)) return { doc: next, nextAt }
   const batch = memoFor(next, stateOf, held)
   if (batch.taskIds.length === 0) return { doc: next, nextAt }
@@ -55,7 +60,7 @@ export function plan(doc, { now, stopKey, deliverable, stateOf, held = new Set()
   return { doc: { ...next, outbox: [...next.outbox, { noticeId, cycle: stopKey, wake: true, ...message }] }, nextAt }
 }
 
-export function createScheduler({ store, stateOf, deliverable, notify, now, logger }) {
+export function createScheduler({ store, stateOf, deliverable, notify, timing, now, logger }) {
   let timer, currentCycle
   let tail = Promise.resolve()
   let disposed = false
@@ -110,7 +115,7 @@ export function createScheduler({ store, stateOf, deliverable, notify, now, logg
       if (disposed || !store.canWrite()) return
       if (stopKey !== undefined) currentCycle = stopKey
       for (let attempt = 0; attempt < 2; attempt++) {
-        const { result } = await store.change((doc) => plan(doc, { now: now(), stopKey: currentCycle, deliverable: deliverable(doc), stateOf, held: held() }))
+        const { result } = await store.change((doc) => plan(doc, { now: now(), stopKey: currentCycle, deliverable: deliverable(doc), stateOf, timing, held: held() }))
         arm(result.nextAt)
         await flush()
       }

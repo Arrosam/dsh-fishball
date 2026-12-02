@@ -43,6 +43,7 @@ import { acceptId, openRecords } from '../identity/index.js'
 import { createWebCallback } from '../link/web-callback.js'
 import { hasManagerMailGuard } from '../manager/mail-guard.js'
 import { createReminders } from '../manager/reminders.js'
+import { advance, recordFor } from '../manager/reminder-schedule.js'
 import { createManagerService } from '../manager/service.js'
 import { createManagerSession } from '../manager/session.js'
 import { watchPendingRequests } from '../manager/pending-requests.js'
@@ -212,6 +213,7 @@ export async function apply(ctx, config) {
   ctx.provide(MAIN.service, Object.freeze({
     apiVersion: MAIN.apiVersion,
     manager: service.manager,
+    reminderTiming: Object.freeze({ advance, recordFor }),
     events: events.service,
     bridge: targets.targetBound.bridge,
     attention: targets.targetBound.attention,

@@ -3,6 +3,7 @@
  * §3 TaskView, §4). Pure: the caller passes the clock, the observed session states and the zone.
  */
 import { BLOCKED_REASON, DELIVERY, SESSION_STATE, WAKING_STATUSES } from './constants.js'
+import { reminderView } from './task-reminders.js'
 import { unfinishedCount } from './board.js'
 import { allowedTargets, lockView } from './rules.js'
 import { isEligible } from './wake.js'
@@ -51,7 +52,8 @@ export function taskView(doc, task, { stateOf, now, timeZone }) {
   const routine = doc.routines[task.id]
   const lock = lockView(task, sessions)
   return {
-    ...task, sessions, allowed: allowedTargets(task, sessions),
+    ...task, sessions, reminders: (doc.reminders ?? []).filter(({ taskId }) => taskId === task.id).map((reminder) => reminderView(reminder, task)),
+    watches: (doc.watches ?? []).filter(({ taskId }) => taskId === task.id).map(({ grant, ...watch }) => watch), allowed: allowedTargets(task, sessions),
     ...(lock ? { lock } : {}),
     ...(routine ? { routine: routineView(routine, doc.wakes[task.id], { now, timeZone }) } : {}),
     wake: wakeOf(doc, task, sessions, routine, { now, timeZone }),
@@ -63,13 +65,13 @@ export function taskView(doc, task, { stateOf, now, timeZone }) {
  * The whole board. `listed`: the managed sessions the targets list now, so the ones attached to no
  * task show as unassigned (never as new tasks).
  */
-export function boardView(doc, { stateOf, now, timeZone, targets, listed, managerSessionId, taskIds }) {
+export function boardView(doc, { stateOf, now, timeZone, targets, listed, managerSessionId, taskIds, boardHost }) {
   const attached = new Set(activeBindings(doc).map(sessionKey))
   const wanted = taskIds === undefined ? doc.tasks : doc.tasks.filter((task) => taskIds.includes(task.id))
   const held = doc.tasks.filter((task) => task.hold).length
   return {
     ok: true, revision: doc.revision, managerSessionId: managerSessionId ?? null, timeZone, now, paused: doc.paused,
-    updater: doc.updater, migrationConflicts: doc.migrationConflicts,
+    boardHost, updater: doc.updater, migrationConflicts: doc.migrationConflicts,
     imported: doc.imported && { ...doc.imported, held },
     // The old board could not be imported yet (no ownership proof): shown to the owner, retried at each start.
     cutoverBlocked: doc.cutoverBlocked ?? null,
