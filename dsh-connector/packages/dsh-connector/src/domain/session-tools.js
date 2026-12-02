@@ -22,7 +22,7 @@
  */
 import { createScope, scopeOf } from '@deepseek-ai/dsh-scope'
 import { defineTool } from '@deepseek-ai/dsh-tools'
-import { REFUSAL } from '../../mcp-schema/index.js'
+import { REFUSAL, WORK_LIFECYCLE } from '../../mcp-schema/index.js'
 import { digestOf } from '../digest.js'
 import { diagnosticOf } from '../errors.js'
 import { rootSessionOf } from '../session-info.js'
@@ -75,28 +75,55 @@ export function createSessionTools(ctx, { routing, managed, readLimits, logger }
     },
   })
 
+  const watchTool = defineTool({
+    name: WORK_LIFECYCLE.workerTool,
+    description: WORK_LIFECYCLE.workerDescription,
+    parameters: {
+      grantId: { type: 'string', required: true },
+      selector: { type: 'string', required: true },
+      runId: { type: 'string' },
+    },
+    output: JSON_OUTPUT,
+    async execute(args, exec) {
+      const actor = exec.agent
+      if (actor === undefined || ctx.agents.get(actor.id) !== actor) return refused(REFUSAL.unknownSession)
+      try {
+        const result = await routing.lifecycle?.arm(rootSessionOf(ctx, actor.id), actor.id, args)
+        return result?.ok ? ok({ armId: result.armId }) : refused(result?.code ?? REFUSAL.featureOff)
+      } catch (error) {
+        warn(LOG.toolsFailed)(error)
+        return refused(REFUSAL.operationFailed)
+      }
+    },
+  })
+
   function remove(agent) {
     const undo = applied.get(agent)
     if (undo === undefined) return
     applied.delete(agent)
-    for (const step of undo) {
+    for (const step of undo.steps) {
       try { step() } catch (error) { warn(LOG.toolsRemovalFailed)(error) }
     }
   }
 
   /** Gives one agent exactly what it should have now: the tool while its own session is managed. */
   function syncAgent(agent) {
-    const wanted = active && managed.managerOf(agent.id) !== undefined
-    if (wanted === applied.has(agent)) return
-    if (!wanted) return remove(agent)
+    const root = rootSessionOf(ctx, agent.id)
+    const wanted = []
+    if (active && managed.managerOf(agent.id) !== undefined) wanted.push(tool)
+    if (active && routing.lifecycle?.canArm(root)) wanted.push(watchTool)
+    const existing = applied.get(agent)?.definitions ?? []
+    if (wanted.length === existing.length && wanted.every((definition, index) => definition === existing[index])) return
+    remove(agent)
+    if (wanted.length === 0) return
     // Recorded as each step succeeds, so a failure part-way undoes what was already applied.
     const undo = []
-    applied.set(agent, undo)
+    applied.set(agent, { steps: undo, definitions: wanted })
     try {
       const scope = createScope(ctx, scopeOf(agent.ctx))
       // Kept last, and asynchronous: the synchronous disposer before it undoes the tool at once (S34).
       undo.push(() => void Promise.resolve(scope.dispose()).catch(warn(LOG.toolsRemovalFailed)))
-      undo.unshift(scope.ctx.tools.register(tool))
+      for (const definition of wanted) undo.unshift(scope.ctx.tools.register(definition))
     } catch (error) {
       warn(LOG.toolsFailed)(error)
       remove(agent)
@@ -110,6 +137,7 @@ export function createSessionTools(ctx, { routing, managed, readLimits, logger }
     ctx.on(AGENT_EVENT.disposed, ({ agent }) => remove(agent)),
     ctx.on(LOG_EVENT.sessionEvent, (session, event) => { if (event.type === LOG_EVENT.turnEnd) taken.delete(session.id) }),
     managed.onChange(syncAll),
+    routing.lifecycle?.onChange(syncAll),
   ]
   syncAll()
 

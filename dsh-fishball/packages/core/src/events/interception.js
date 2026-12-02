@@ -33,6 +33,7 @@ const frozen = (value) => {
   return value
 }
 const snapshotOf = (event) => frozen(structuredClone(event))
+const nonWaking = (event) => event.type === MCP.eventTypes.workLifecycle || event.type === MCP.eventTypes.workArmRequest
 
 /**
  * @param options.ledger - the acceptance ledger (ledger.js `createLedger`).
@@ -47,6 +48,7 @@ const snapshotOf = (event) => frozen(structuredClone(event))
 export function createInterception({ ledger, registry, delivery, link, logger }) {
   const turnObservers = new Set()
   const trustedTurns = new WeakSet()
+  const quietDrains = new Map()
   let recovering = Promise.resolve()
   let pruning = false
   // Once close() has run, the ledger's owner may close its storage domain, and a ledger read or
@@ -74,7 +76,8 @@ export function createInterception({ ledger, registry, delivery, link, logger })
   async function ack(eventId) {
     if (closed) return
     const record = ledger.get(eventId)
-    if (record === undefined || record.acked || !ACKABLE.includes(record.state) || !link.live(record.event.source)) return
+    if (record === undefined || record.acked || !ACKABLE.includes(record.state) || !link.live(record.event.source) ||
+        (nonWaking(record.event) && record.state !== STATE.closed)) return
     try {
       const result = await link.ack([receiptOf(record)], record.event.source)
       if (result?.ok !== true) { logger?.warn(LOG.ackFailed, record.eventId, codeOf(result)); return }
@@ -220,6 +223,55 @@ export function createInterception({ ledger, registry, delivery, link, logger })
     if (!(await toFishball(key, attempt, REASON.pluginNotLive))) await close(entry, key, attempt, REASON.commitInterrupted)
   }
 
+  const sourceKey = ({ targetId, endpointEpoch }) => JSON.stringify([targetId, endpointEpoch])
+
+  /**
+   * A non-waking event is already durable at intake. It cannot release to Fishball. Keep it open
+   * until the interceptor accepts and its durable receipt write resolves, then ack the mailbox.
+   * This keeps connector backpressure bounded when the consumer is absent or unhealthy.
+   */
+  async function drainQuiet(source) {
+    for (const record of ledger.inOrder([STATE.open])) {
+      if (closed || !link.live(source)) return
+      if (!nonWaking(record.event) || sourceKey(record.event.source) !== sourceKey(source)) continue
+      const event = snapshotOf(record.event)
+      const entry = record.plugin === undefined ? registry.choose(event) : registry.chooseFor(record.plugin, event)
+      // A consumer must process lifecycle facts and arm requests in the order the producer stored them.
+      if (entry === undefined) return
+      const assigned = record.plugin === entry.pluginId || await ledger.move(record.key, (current) => current.state === STATE.open,
+        () => ({ plugin: entry.pluginId }))
+      if (!assigned) continue
+      let accepted = false
+      let active = true
+      const ctl = Object.freeze({
+        accept: async () => (accepted = active && !closed && link.live(source) && registry.isLive(entry)),
+        commit: async () => ({ ok: false, code: INTERCEPT.fenced }),
+        release: async () => false,
+      })
+      trustedTurns.add(event)
+      try { await entry.onEvent(event, ctl) } catch { accepted = false }
+      finally { active = false }
+      if (closed || !accepted || !registry.isLive(entry) || !link.live(source)) return
+      await close(entry, record.key, record.attempt, REASON.handled)
+      void ack(record.key)
+    }
+  }
+
+  function reofferQuiet(source) {
+    const key = sourceKey(source)
+    const existing = quietDrains.get(key)
+    if (existing !== undefined) { existing.requested = true; return }
+    const drain = { requested: false }
+    quietDrains.set(key, drain)
+    void Promise.resolve().then(async () => {
+      do { drain.requested = false; await drainQuiet(source) } while (!closed && drain.requested)
+    }).catch((error) => logger?.warn(LOG.recoverFailed, codeOf(error))).finally(() => quietDrains.delete(key))
+  }
+
+  function reofferOpenQuiet() {
+    for (const { event } of ledger.inOrder([STATE.open])) if (nonWaking(event) && link.live(event.source)) reofferQuiet(event.source)
+  }
+
   /**
    * One polled event (K1 `MailboxEvent`) from the target epoch `source` (MULTI-1, a trusted
    * `TargetSource` the caller assigns; a `source` member the connector sent is replaced). Resolves
@@ -236,8 +288,13 @@ export function createInterception({ ledger, registry, delivery, link, logger })
     const key = recordKeyOf(source, polled.eventId)
     if (ledger.get(key) !== undefined) return replay(key)
     const event = snapshotOf({ ...polled, source })
-    const chosen = registry.choose(event)
     const attempt = randomUUID()
+    if (nonWaking(event)) {
+      if (!(await ledger.create(key, { state: STATE.open, attempt, eventId: event.eventId, event }))) return replay(key)
+      reofferQuiet(source)
+      return DISPATCH.interceptor
+    }
+    const chosen = registry.choose(event)
     const fields = chosen === undefined
       ? { state: STATE.fishball, reason: REASON.noMatch, attempt, eventId: event.eventId, event }
       : { state: STATE.offered, plugin: chosen.pluginId, attempt, eventId: event.eventId, event }
@@ -263,7 +320,9 @@ export function createInterception({ ledger, registry, delivery, link, logger })
   /** A known event again (lost ack, reconnect): dropped; only the ack is repeated (S2, S3). */
   async function replay(key) {
     logger?.info(LOG.replay, ledger.get(key)?.eventId)
-    await ack(key)
+    const { event, state } = ledger.get(key) ?? {}
+    if (event !== undefined && nonWaking(event) && state === STATE.open) reofferQuiet(event.source)
+    else await ack(key)
     return DISPATCH.duplicate
   }
 
@@ -308,7 +367,7 @@ export function createInterception({ ledger, registry, delivery, link, logger })
     try {
       for (const record of ledger.inOrder([STATE.offered, STATE.open, STATE.committing])) {
         // A removed target's or retired epoch's record is history (PLAN-MULTI §5): never re-offered.
-        if (!link.live(record.event.source)) continue
+        if (!link.live(record.event.source) || nonWaking(record.event)) continue
         if (record.state === STATE.offered) { await toFishball(record.key, record.attempt, REASON.restartBeforeAccept); continue }
         const entry = registry.chooseFor(record.plugin, record.event)
         if (entry !== undefined) {
@@ -324,6 +383,7 @@ export function createInterception({ ledger, registry, delivery, link, logger })
       try { await delivery.recover() } finally {
         for (const record of ledger.inOrder(ACKABLE)) if (!record.acked) await ack(record.key)
         prune()
+        reofferOpenQuiet()
       }
     }
   }
@@ -358,6 +418,7 @@ export function createInterception({ ledger, registry, delivery, link, logger })
       let unbind
       const disposer = () => { dispose(entry); unbind?.() }
       try { unbind = caller?.effect(() => () => dispose(entry), HOST.disposerLabel) } catch { unbind = undefined }
+      if (!closed && (entry.types.has(MCP.eventTypes.workLifecycle) || entry.types.has(MCP.eventTypes.workArmRequest))) reofferOpenQuiet()
       return disposer
     },
   })

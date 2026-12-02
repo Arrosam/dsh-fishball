@@ -30,7 +30,7 @@ const unwrapped = (result) => result.structuredContent
  * @param {ReturnType<import('./offers.js').createOfferDesk>} offers
  * @returns {Readonly<Record<string, (args: object, call: {caller: object}) => Promise<object>>>}
  */
-export function createHandlers({ pairs, mailbox, managed, manageWork, checkCurrentTurn, domain, now, logger }, access, offers) {
+export function createHandlers({ pairs, mailbox, managed, manageWork, checkCurrentTurn, lifecycle, cleanup, domain, now, logger }, access, offers) {
   const { sessions, interactions, attachments, models, workspaces, presets } = domain
 
   /**
@@ -50,6 +50,8 @@ export function createHandlers({ pairs, mailbox, managed, manageWork, checkCurre
     return body(args, caller, checked.root, admit)
   }
   const managing = (body) => onSession(SESSION_ACCESS.manage, body)
+  const workRoot = (body) => managing((args, caller, root) => args.sessionId === root && lifecycle !== undefined
+    ? body(root, caller, args) : refused(REFUSAL.featureOff))
   const reading = (body) => onSession(SESSION_ACCESS.read, body)
   const delivery = (send) => managing(async (args, caller, root, admit) => {
     const sent = await send({ sessionId: args.sessionId, message: args.message, attachments: args.attachments, admit })
@@ -114,6 +116,10 @@ export function createHandlers({ pairs, mailbox, managed, manageWork, checkCurre
     [TOOL.sessionRelease]: managing(async (args, caller, root) => {
       return passed(await managed.release(root, caller.principalKey), () => ({ sessionId: args.sessionId, managed: false }))
     }),
+    [TOOL.sessionLifecycle]: workRoot((root, caller, args) => lifecycle.optIn(root, caller, args.enabled)),
+    [TOOL.sessionWatchGrant]: workRoot((root, caller, args) => lifecycle.grant(root, caller, args)),
+    [TOOL.sessionWatchRevoke]: workRoot((root, caller, args) => lifecycle.revoke(root, caller, args)),
+    [TOOL.sessionCleanup]: (args, { caller }) => cleanup?.(args, caller) ?? refused(REFUSAL.featureOff),
     [TOOL.approvalsList]: managing(async (args, caller, root) => ok({ approvals: await offers.heldBy(root, caller.principalKey) })),
     // `ask` never reaches the domain (X-SEC X-02; the user, 2026-11-17: refused). K1's schema already
     // refuses it; this guard keeps the rule should the schema ever widen.

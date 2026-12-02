@@ -58,11 +58,30 @@ export function createManagedState({ table, logger, leave, authorityEpochOf }) {
   // routing instance: a restored row or an arbitrary handover cannot establish its purpose.
   const workRoots = new Set()
   const workAssignments = new Map()
+  const lifecycleAssignments = new Map()
+  const subscriptions = new Map()
+  for (const [, { sessionId, lifecycle }] of table.entries()) if (lifecycle !== undefined) subscriptions.set(sessionId, lifecycle)
 
   function workAssignmentOf(sessionId) {
     const record = workAssignments.get(sessionId)
     return record !== undefined && record.authorityEpoch === authorityEpochOf(managers.get(sessionId))
       ? record.assignment : undefined
+  }
+
+  function lifecycleAssignmentOf(sessionId) {
+    const authorityEpoch = authorityEpochOf(managers.get(sessionId))
+    if (authorityEpoch === undefined) return undefined
+    const work = workAssignmentOf(sessionId)
+    if (work !== undefined) return work
+    const previous = lifecycleAssignments.get(sessionId)
+    if (previous?.authorityEpoch === authorityEpoch) return previous.assignment
+    // A restored or owner-handed-over root can participate in current lifecycle without claiming
+    // ordinary-work provenance for its model output from before (or during) that assignment.
+    const remembered = subscriptions.get(sessionId)
+    const id = remembered?.authorityEpoch === authorityEpoch ? remembered.assignmentId : randomUUID()
+    const assignment = Object.freeze({ id, purpose: TURN_PROVENANCE.workPurpose })
+    lifecycleAssignments.set(sessionId, { authorityEpoch, assignment })
+    return assignment
   }
 
   async function putManager(sessionId, principalKey, workEpoch) {
@@ -73,6 +92,8 @@ export function createManagedState({ table, logger, leave, authorityEpochOf }) {
       ? Object.freeze({ id: randomUUID(), purpose: TURN_PROVENANCE.workPurpose }) : undefined
     await table.put(managedKeyOf(sessionId), { sessionId, principalKey })
     managers.set(sessionId, principalKey)
+    lifecycleAssignments.delete(sessionId)
+    subscriptions.delete(sessionId)
     if (startsWork) workRoots.add(sessionId)
     // The previous id never comes back, even on same-principal handover or succession undo.
     if (assignment === undefined) workAssignments.delete(sessionId)
@@ -117,6 +138,8 @@ export function createManagedState({ table, logger, leave, authorityEpochOf }) {
     if (by !== undefined && by !== manager) return OTHER_MANAGER
     await table.delete(managedKeyOf(sessionId))
     managers.delete(sessionId)
+    lifecycleAssignments.delete(sessionId)
+    subscriptions.delete(sessionId)
     workAssignments.delete(sessionId)
     changes.fire()
     // `followUp` logs instead of throwing; the `finally` keeps "always retire" true if that ever
@@ -215,6 +238,15 @@ export function createManagedState({ table, logger, leave, authorityEpochOf }) {
     state,
     assign,
     workAssignmentOf,
+    lifecycleAssignmentOf,
+    subscriptions: () => [...subscriptions],
+    async saveSubscription(sessionId, principalKey, authorityEpoch, assignmentId, enabled) {
+      const lifecycle = enabled ? { assignmentId, authorityEpoch } : undefined
+      await table.put(managedKeyOf(sessionId), { sessionId, principalKey, ...(lifecycle === undefined ? {} : { lifecycle }) })
+      if (enabled) subscriptions.set(sessionId, lifecycle)
+      else subscriptions.delete(sessionId)
+    },
+    endNow,
     end,
     endAllOf,
     moveAllNow,

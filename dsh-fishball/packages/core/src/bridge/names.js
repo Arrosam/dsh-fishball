@@ -54,8 +54,8 @@ export function offerOf(tools, finalName = BARE) {
   const taken = new Set()
   for (const tool of tools) {
     const { name } = tool
-    // Light-only attention remains available to explicit bridge clients, not to the model.
-    if (typeof name !== 'string' || name === FACADE.attentionTool || FACADE.withheld.includes(name)) continue
+    // Light-only attention and internal lifecycle operations are never model tools.
+    if (typeof name !== 'string' || name === FACADE.attentionTool || FACADE.withheld.includes(name) || FACADE.pluginOnly.includes(name)) continue
     const facade = modelNameOf(name)
     const final = finalName(facade, name)
     const reason = unusable(name, facade, finalName !== BARE) ?? (final.valid ? undefined : LOG.reason.invalid) ?? (taken.has(final.name) ? LOG.reason.duplicate : undefined)

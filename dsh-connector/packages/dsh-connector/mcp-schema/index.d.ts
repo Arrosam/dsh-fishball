@@ -9,7 +9,7 @@ import type { JsonSchemaNode, JsonSchemaObject, JsonValue } from '../tools/index
 export type Scope = 'agent' | 'agent:pair'
 export type EventType =
   | 'permission' | 'question' | 'plan-review' | 'settlement' | 'retirement' | 'turn-finished' | 'state'
-  | 'message' | 'ask' | 'handover' | 'takeback' | 'notice' | `contributed:${string}.${string}`
+  | 'message' | 'ask' | 'handover' | 'takeback' | 'notice' | 'work-lifecycle' | 'work-arm-request' | `contributed:${string}.${string}`
 
 /** Milliseconds since the Unix epoch. */
 export type EpochMs = number
@@ -818,7 +818,7 @@ export declare const ENTRY_STATUS: { readonly ok: "ok" }
 export declare const TURN_OUTCOME: { readonly completed: "completed"; readonly stopped: "stopped" }
 export declare const TURN_PROVENANCE: { readonly version: 1; readonly workPurpose: 'work' }
 export declare const TURN_FINISHED: { readonly finalMessageBytes: 4096; readonly truncationMarker: "…[truncated]" }
-export declare const EVENT_TYPE: { readonly permission: "permission"; readonly question: "question"; readonly planReview: "plan-review"; readonly settlement: "settlement"; readonly retirement: "retirement"; readonly turnFinished: "turn-finished"; readonly state: "state"; readonly message: "message"; readonly ask: "ask"; readonly handover: "handover"; readonly takeback: "takeback"; readonly notice: "notice" }
+export declare const EVENT_TYPE: { readonly permission: "permission"; readonly question: "question"; readonly planReview: "plan-review"; readonly settlement: "settlement"; readonly retirement: "retirement"; readonly turnFinished: "turn-finished"; readonly workLifecycle: "work-lifecycle"; readonly workArmRequest: "work-arm-request"; readonly state: "state"; readonly message: "message"; readonly ask: "ask"; readonly handover: "handover"; readonly takeback: "takeback"; readonly notice: "notice" }
 export declare const FAILURE_LIMIT: { readonly windowMs: number; readonly keyParts: readonly ["remoteAddress", "clientId"]; readonly perKeyPerWindow: number; readonly perAddressPerWindow: number }
 export declare const GATE_SURFACE: { readonly mcp: "mcp"; readonly token: "token"; readonly approval: "approval" }
 export declare const GRANT: { readonly clientCredentials: "client_credentials"; readonly authorizationCode: "authorization_code"; readonly refreshToken: "refresh_token" }
@@ -921,7 +921,7 @@ export declare const TOKEN_ENDPOINT_LIMITS: { readonly formBodyBytes: number }
 export declare const TOKEN_RESPONSE_HEADERS: { readonly "cache-control": "no-store"; readonly pragma: "no-cache" }
 export declare const TOKEN_TYPE: "Bearer"
 export declare const TOKEN_VALUE: { readonly generatedPrefix: "dsht_"; readonly generatedBytes: 32; readonly opaqueBytes: 32; readonly digestAlgorithm: "sha256" }
-export declare const TOOL: { readonly sessionsList: "sessions_list"; readonly workspacesList: "workspaces_list"; readonly modelsList: "models_list"; readonly presetsList: "presets_list"; readonly sessionStart: "session_start"; readonly sessionMessage: "session_message"; readonly sessionRedirect: "session_redirect"; readonly sessionStop: "session_stop"; readonly sessionRead: "session_read"; readonly sessionRelease: "session_release"; readonly approvalsList: "approvals_list"; readonly approvalAnswer: "approval_answer"; readonly questionAnswer: "question_answer"; readonly promptsList: "prompts_list"; readonly promptAnswer: "prompt_answer"; readonly grantsList: "grants_list"; readonly grantRevoke: "grant_revoke"; readonly attachmentPut: "attachment_put"; readonly attachmentRead: "attachment_read"; readonly inboxPoll: "inbox_poll"; readonly inboxAck: "inbox_ack"; readonly pair: "pair"; readonly setName: "set_name" }
+export declare const TOOL: { readonly sessionsList: "sessions_list"; readonly workspacesList: "workspaces_list"; readonly modelsList: "models_list"; readonly presetsList: "presets_list"; readonly sessionStart: "session_start"; readonly sessionMessage: "session_message"; readonly sessionRedirect: "session_redirect"; readonly sessionStop: "session_stop"; readonly sessionRead: "session_read"; readonly sessionRelease: "session_release"; readonly sessionLifecycle: "session_lifecycle"; readonly sessionWatchGrant: "session_watch_grant"; readonly sessionWatchRevoke: "session_watch_revoke"; readonly sessionCleanup: "session_cleanup"; readonly approvalsList: "approvals_list"; readonly approvalAnswer: "approval_answer"; readonly questionAnswer: "question_answer"; readonly promptsList: "prompts_list"; readonly promptAnswer: "prompt_answer"; readonly grantsList: "grants_list"; readonly grantRevoke: "grant_revoke"; readonly attachmentPut: "attachment_put"; readonly attachmentRead: "attachment_read"; readonly inboxPoll: "inbox_poll"; readonly inboxAck: "inbox_ack"; readonly pair: "pair"; readonly setName: "set_name" }
 export declare const WIRE: { readonly digestHexChars: 64; readonly digestPattern: RegExp }
 
 /** A core tool's definition as `tools/list` lists it. */

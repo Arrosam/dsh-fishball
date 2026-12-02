@@ -222,6 +222,7 @@ export async function openV3(ctx, { config, storageDomain, limits, volatileEvent
     await settings.start()
     await revocation.start()
     await hosted.resume()
+    routing.lifecycle.restore()
     // Pushed before the follower, so on close the follower goes first and then the chain drains,
     // before hosted, revocation and routing (pushed earlier) close: no queued sync reaches them.
     closers.push(() => settings.drain())
@@ -232,6 +233,7 @@ export async function openV3(ctx, { config, storageDomain, limits, volatileEvent
     const domain = await createSessionDomain(ctx, { storageDomain, readLimits: limits, routing, stoppedByManager: sessions.stoppedByManager, logger })
     closers.push(() => domain.close())
     const populate = createCoreTools({
+      lifecycle: routing.lifecycle, cleanup: (args, caller) => routing.cleanup(args, caller, domain.sessions.stop),
       pairs, mailbox, managed: routing.managed, manageWork: routing.manageWork, checkCurrentTurn: routing.checkCurrentTurn,
       domain, contributions, now: Date.now, logger,
     })

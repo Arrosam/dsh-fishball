@@ -7,7 +7,7 @@
  */
 import {
   ANSWER_DECISIONS, APPROVAL_FIELD_TEXT, APPROVAL_KIND, ARGUMENTS_STATUS, DECISION_KIND, DELEGATE_OUTCOME, DELIVERY, EVENT_TYPE, GRANT_KIND, IMAGE_TYPES, PLAN_REVIEW,
-  PROMPT_DECISIONS, READ_ROLE, RETIREMENT_REASON, RISK, SETTLED_BY, SETTLEMENT_OUTCOME, TURN_PROVENANCE, TURN_OUTCOME,
+  PROMPT_DECISIONS, READ_ROLE, RETIREMENT_REASON, RISK, SETTLED_BY, SETTLEMENT_OUTCOME, TURN_PROVENANCE, TURN_OUTCOME, WORK_LIFECYCLE,
 } from './constants.js'
 import { anyValue, array, boolean, constant, integer, nullable, object, oneOfStrings, string } from './schema.js'
 
@@ -160,6 +160,16 @@ export const mailboxEvent = () => object(
  * frozen shape with no producer (folded into the session tools' `running`). A `settlement` carries
  * `answers` for an answered session question or plan review, and a principal's `risk` and `reason`.
  */
+export const workAssignment = () => object({ id: string(), purpose: constant(TURN_PROVENANCE.workPurpose) })
+export const workWatermark = () => object({ generation: string(), sequence: integer(), runSequence: integer() })
+export const workRun = () => object({ id: string(), sessionId: string() })
+const workSource = () => ({ sessionId: sessionId(), assignment: workAssignment(), watermark: workWatermark() })
+const turnReport = () => ({
+  finalMessage: object({ text: string(), truncated: boolean() }), stop: object({ kind: string(), message: string() }),
+  turnFinal: object({ version: { ...integer(), const: TURN_PROVENANCE.version }, turnId: string(), sequence: integer(), reason: string() },
+    { message: object({ text: string(), truncated: boolean() }), messageSeq: integer() }),
+})
+
 export const EVENT_PAYLOAD_SHAPES = Object.freeze({
   [EVENT_TYPE.permission]: descriptor,
   [EVENT_TYPE.question]: descriptor,
@@ -176,13 +186,16 @@ export const EVENT_PAYLOAD_SHAPES = Object.freeze({
   [EVENT_TYPE.retirement]: () => object({ retiredEventId: string(), reason: oneOfStrings(Object.values(RETIREMENT_REASON)) }),
   [EVENT_TYPE.turnFinished]: () => object(
     { sessionId: sessionId(), outcome: oneOfStrings(Object.values(TURN_OUTCOME)) },
-    {
-      finalMessage: object({ text: string(), truncated: boolean() }), stop: object({ kind: string(), message: string() }),
-      turnFinal: object({ version: { ...integer(), const: TURN_PROVENANCE.version }, turnId: string(), sequence: integer(), reason: string() },
-        { message: object({ text: string(), truncated: boolean() }), messageSeq: integer() }),
-      assignment: object({ id: string(), purpose: constant(TURN_PROVENANCE.workPurpose) }),
-    },
+    { ...turnReport(), assignment: workAssignment() },
   ),
+  [EVENT_TYPE.workLifecycle]: () => object(
+    { ...workSource(), kind: oneOfStrings(Object.values(WORK_LIFECYCLE.kind)) },
+    { ...turnReport(), run: workRun(), outcome: string(), batchId: string() },
+  ),
+  [EVENT_TYPE.workArmRequest]: () => object({
+    ...workSource(), kind: constant(WORK_LIFECYCLE.armKind), armId: string(), grantId: string(), taskId: string(), bindingId: string(),
+    selector: oneOfStrings(Object.values(WORK_LIFECYCLE.selector)), run: workRun(), actorSessionId: sessionId(),
+  }),
   [EVENT_TYPE.state]: () => object({ sessionId: sessionId(), running: boolean(), pendingInteraction: boolean() }),
   [EVENT_TYPE.message]: () => object({ text: string(), images: array(imageRef()) }),
   [EVENT_TYPE.handover]: () => object({ sessionId: sessionId(), note: string() }),

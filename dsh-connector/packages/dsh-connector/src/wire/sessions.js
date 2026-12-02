@@ -7,7 +7,7 @@
  * session controller), so no session rule is written twice.
  */
 import { createUserMessage, boundContextSummary } from '@deepseek-ai/dsh-llm'
-import { TURN_FINISHED, TURN_OUTCOME, TURN_PROVENANCE } from '../../mcp-schema/index.js'
+import { TURN_FINISHED, TURN_OUTCOME, TURN_PROVENANCE, WORK_LIFECYCLE } from '../../mcp-schema/index.js'
 import { isSessionGone, rootSessionOf, storedRootOf, textOfEvent } from '../session-info.js'
 import { RUNNING_AGENT } from '../domain/session-port.js'
 import { byteLength, cutToBytes } from '../text.js'
@@ -69,6 +69,7 @@ export function createSessionSource(ctx) {
   const starts = new Map()
   const settled = new Map()
   let assignmentOf = () => undefined
+  let lifecycleAssignmentOf = assignmentOf
   /**
    * runId → root id of each subagent run between `subagent/start` and `subagent/end`. A run counts
    * as moving until its end even while its agent reads idle: DSH queues the child's result into
@@ -79,12 +80,26 @@ export function createSessionSource(ctx) {
    * attached, and remembered, because the child may be detached by its end.
    */
   const liveRuns = new Map()
-  const runsOf = (root) => [...liveRuns.values()].filter((runRoot) => runRoot === root).length
+  const treeRuns = new Map()
+  const suppressTree = new Set()
+  const batches = new Map()
+  const lifecycle = new Set()
+  const { kind } = WORK_LIFECYCLE
+  const runsOf = (root) => [...liveRuns.values()].filter((run) => run.root === root)
+  const emit = (root, assignment, fact) => {
+    if (assignment !== undefined) for (const listener of lifecycle) listener(root, assignment, fact)
+  }
+  function startFact(root, assignment, fact) {
+    if (assignment !== undefined && treeRuns.get(root)?.assignment.id !== assignment.id) {
+      treeRuns.set(root, { assignment, run: fact.run })
+    }
+    emit(root, assignment, fact)
+  }
 
   const rootOf = (sessionId) => rootSessionOf(ctx, sessionId)
   const treeOf = (root) => ctx.agents.list().filter((agent) => agent.id === root || rootOf(agent.id) === root)
   const moving = (agent) => agent.status === RUNNING_AGENT || agent.inbox?.hasPending === true
-  const standsStill = (root) => runsOf(root) === 0 && !treeOf(root).some(moving)
+  const standsStill = (root) => runsOf(root).length === 0 && !treeOf(root).some(moving)
 
   /** The root's last assistant text, or undefined; read from the live session. */
   function finalTextOf(root) {
@@ -138,19 +153,28 @@ export function createSessionSource(ctx) {
 
   const listeners = new Set()
   /** Reports each root whose pending end now stands still; a manager's own stop is dropped there. */
-  function settle(roots = [...pending.keys()]) {
+  function settle(roots = new Set([...pending.keys(), ...treeRuns.keys()])) {
     for (const root of roots) {
+      if (!standsStill(root)) continue
       const end = pending.get(root)
-      if (end === undefined || !standsStill(root)) continue
+      const tree = treeRuns.get(root)
+      const batchId = batches.get(root)
+      const suppressed = suppressTree.delete(root)
       pending.delete(root)
-      if (end.byManager) continue
-      const facts = factsOf(root, end.reason)
-      if (end.turnFinal !== undefined) facts.turnFinal = end.turnFinal
-      if (end.assignment !== undefined && assignmentOf(root)?.id === end.assignment.id && stillLatest(root, end.sequence)) {
+      treeRuns.delete(root)
+      batches.delete(root)
+      if (suppressed || end?.byManager) continue
+      const facts = end === undefined ? {} : factsOf(root, end.reason)
+      if (end?.turnFinal !== undefined) facts.turnFinal = end.turnFinal
+      if (end?.assignment !== undefined && assignmentOf(root)?.id === end.assignment.id && stillLatest(root, end.sequence)) {
         facts.assignment = end.assignment
         settled.set(root, { sequence: end.sequence, assignmentId: end.assignment.id })
       }
-      for (const listener of [...listeners]) listener(root, facts)
+      if (tree !== undefined) {
+        const { assignment: _assignment, ...report } = facts
+        emit(root, tree.assignment, { ...report, kind: kind.treeSettled, run: tree.run, ...(batchId === undefined ? {} : { batchId }) })
+      }
+      if (end !== undefined) for (const listener of [...listeners]) listener(root, facts)
     }
   }
   // DSH publishes `turn/end` and `subagent/end` while the agent still reads `running`; its status
@@ -183,18 +207,35 @@ export function createSessionSource(ctx) {
       const held = pending.get(session.id)
       if (held !== undefined) held.assignment = undefined
       const assignment = assignmentOf(session.id)
-      if (assignment !== undefined && Number.isSafeInteger(event.seq) && Number.isSafeInteger(event.data?.turn)) {
-        starts.set(session.id, { seq: event.seq, turn: event.data.turn, assignment })
+      if (Number.isSafeInteger(event.seq) && Number.isSafeInteger(event.data?.turn)) {
+        if (assignment !== undefined) starts.set(session.id, { seq: event.seq, turn: event.data.turn, assignment })
+        else starts.delete(session.id)
+        // Check a held standstill on the idle edge; starts before it remain in the same tree run,
+        // including DSH's hand-back turn, but always advance the individual start watermark.
+        const run = { id: String(event.seq), sessionId: session.id }
+        startFact(session.id, lifecycleAssignmentOf(session.id), { kind: kind.rootStart, run })
       } else starts.delete(session.id)
     }))
     disposers.push(ctx.on(SESSION_EVENT.agentStatus, ({ agent }) => { if (agent !== undefined) later([rootOf(agent.id)]) }))
     const runRootOf = (info) => rootOf(info.parentSessionId ?? info.id)
     disposers.push(ctx.on(SESSION_EVENT.subagentStart, (info) => {
-      if (info?.runId !== undefined && info.id !== undefined) liveRuns.set(info.runId, runRootOf(info))
+      if (typeof info?.runId !== 'string' || typeof info.id !== 'string') return
+      const root = runRootOf(info)
+      const assignment = lifecycleAssignmentOf(root)
+      const run = { id: info.runId, sessionId: info.id }
+      liveRuns.set(info.runId, { root, assignment, run, local: info.local === true })
+      startFact(root, assignment, { kind: kind.descendantStart, run })
     }))
     disposers.push(ctx.on(SESSION_EVENT.subagentEnd, (info) => {
-      const root = liveRuns.get(info?.runId) ?? (info?.id === undefined ? undefined : runRootOf(info))
+      const observed = liveRuns.get(info?.runId)
+      const root = observed?.root ?? (info?.id === undefined ? undefined : runRootOf(info))
       liveRuns.delete(info?.runId)
+      if (observed !== undefined && !suppressTree.has(root)) {
+        const batchId = observed.run.id
+        batches.set(root, batchId)
+        emit(root, observed.assignment, { kind: kind.descendantSettled, run: observed.run, batchId,
+          ...(typeof info.stopReason === 'string' ? { outcome: info.stopReason } : {}) })
+      }
       later(root === undefined ? undefined : [root])
     }))
   }
@@ -204,6 +245,28 @@ export function createSessionSource(ctx) {
     setWorkAssignmentSource(source) {
       assignmentOf = source
       return () => { assignmentOf = () => undefined; starts.clear(); settled.clear() }
+    },
+    onLifecycle(listener, source) {
+      lifecycleAssignmentOf = source
+      lifecycle.add(listener)
+      return () => lifecycle.delete(listener)
+    },
+    workSnapshot(root) {
+      const assignment = lifecycleAssignmentOf(root)
+      const tree = treeRuns.get(root)
+      return { running: !standsStill(root), ...(tree !== undefined && tree.assignment.id === assignment?.id ? { run: tree.run } : {}) }
+    },
+    armRun(root, assignment, actorId, selector, runId) {
+      // A child's tool scope proves the actor, not its claimed root or another run. A root may
+      // name any live descendant in its own tree; a child may arm only its own live run.
+      if (actorId !== root && !runsOf(root).some(({ local, run, assignment: bound }) =>
+        local && run.sessionId === actorId && bound?.id === assignment.id)) return undefined
+      const tree = treeRuns.get(root)
+      if (selector === WORK_LIFECYCLE.selector.treeSettled) {
+        return tree?.assignment.id === assignment.id && (runId === undefined || runId === tree.run.id) && !standsStill(root) ? tree.run : undefined
+      }
+      return runsOf(root).find(({ run, assignment: bound }) => bound?.id === assignment.id &&
+        (actorId === root ? run.id === runId : run.sessionId === actorId && (runId === undefined || run.id === runId)))?.run
     },
     isLatestSettled(sessionId, sequence, assignmentId) {
       const proof = settled.get(sessionId)
@@ -227,6 +290,7 @@ export function createSessionSource(ctx) {
      */
     stoppedByManager(sessionId) {
       if (rootOf(sessionId) !== sessionId) return
+      if (!standsStill(sessionId)) suppressTree.add(sessionId)
       const held = pending.get(sessionId)
       if (held !== undefined) held.byManager = true
       if (ctx.agents.get(sessionId)?.status === RUNNING_AGENT) managerStops.add(sessionId)

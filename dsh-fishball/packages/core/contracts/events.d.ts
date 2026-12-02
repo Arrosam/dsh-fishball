@@ -44,6 +44,43 @@ export interface InterceptedEvent {
   readonly payloadDigest: string
 }
 
+export interface WorkWatermark {
+  readonly generation: string
+  readonly sequence: number
+  readonly runSequence: number
+}
+
+export interface WorkRun { readonly id: string; readonly sessionId: string }
+export type WorkSettlementSelector = 'tree-settled' | 'descendant-settled'
+
+/** The connector's opted-in root and assignment, independent of the shared mailbox sequence. */
+export interface WorkEventSource {
+  readonly sessionId: string
+  readonly assignment: { readonly id: string; readonly purpose: 'work' }
+  readonly watermark: WorkWatermark
+}
+
+export type WorkLifecyclePayload = WorkEventSource & {
+  readonly kind: 'root-start' | 'descendant-start' | WorkSettlementSelector | 'retired' | 'history-lost'
+  readonly run?: WorkRun
+  readonly batchId?: string
+  readonly outcome?: string
+  readonly finalMessage?: { readonly text: string; readonly truncated: boolean }
+  readonly turnFinal?: { readonly version: 1; readonly turnId: string; readonly sequence: number; readonly reason: string;
+    readonly messageSeq?: number; readonly message?: { readonly text: string; readonly truncated: boolean } }
+}
+
+export type WorkArmPayload = WorkEventSource & {
+  readonly kind: 'arm-request'
+  readonly grantId: string
+  readonly armId: string
+  readonly taskId: string
+  readonly bindingId: string
+  readonly selector: WorkSettlementSelector
+  readonly run: WorkRun
+  readonly actorSessionId: string
+}
+
 /**
  * One registration (R-INT-01).
  * - `pluginId` names the registering plugin in core's ledger (`interceptor:<pluginId>`) and log.
@@ -110,6 +147,10 @@ export interface InterceptControl {
 
 /**
  * The handler. Core keeps the record open until the returned promise settles (S2-Q1 B).
+ * Exception: work-lifecycle and work-arm-request never fall back to Fishball. Core gives them to
+ * the interceptor in per-target arrival order; accept, write a durable receipt, then resolve.
+ * A throw, disposal or missing match keeps the record open for re-offer. Neither release nor
+ * commit is supported on these types, and the connector is not acked until the receipt succeeds.
  * - Settles after `accept` and with no fallback: the record closes. Nothing about the event enters
  *   any agent's context; its acceptance, commit and outcome go only to the background log
  *   (R-INT-09).
