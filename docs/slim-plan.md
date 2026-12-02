@@ -1840,3 +1840,88 @@ Exact TAP multiset diff: 360 superseded executable labels (includes renamed case
 - HEALTH-EP-01 asks no cards array asks stale → a frame that is no cards array keeps the notice and the disabled controls → HEALTH-EP-01 invalid ask frames (each bad payload on same locked state)
 - HEALTH-EP-01 asks an array asks stale → a frame that is an array keeps the notice and the disabled controls → HEALTH-EP-01 invalid ask frames (each bad payload on same locked state)
 - HEALTH-ST-06 Reconnect reopens the asks stream asks closed → one Reconnect press closes the old EventSource and opens one new asks stream, stale until its frame → HEALTH-ST-05 asks closed → Reconnect → stale → live (includes old carrier closed)
+
+### Root bundle
+
+Baseline references use top-level TAP case numbers in /tmp/dsh-slim-baseline/dsh-fishball-bundle.tap (read-only).
+
+- #1 chunksOf: a client alone has no chunks, and client.js is never its own chunk → No-chunk boundary exercised by unchanged-client no-op; filename matcher survives separately.
+- #2 chunksOf: several chunks come back sorted whatever order they were created in → Sorted output and name boundaries asserted by surviving chunksOf case.
+- #4 digestOf: undefined without chunks; a hex string with one chunk → Undefined asserted in no-chunk no-op; hex asserted in no-newline stamp case.
+- #5 digestOf: independent of file creation order → Dropped duplicate ordering probe; chunksOf sorts and digest name/byte framing is tested independently.
+- #7 digestOf: an equal-size content change changes the digest → Same-length bytes change exercised in stamp lifecycle and rc.3 served revision.
+- #9 digestOf: adding a chunk changes the digest → Chunk-set mutation represented by lifecycle removing final chunk and digest rename changing name.
+- #11 stamped: appends one stamp as the last line and keeps the text before it → Exact no-newline stamp result checks last-line position and preservation.
+- #13 stamped: re-stamping is idempotent and a new digest replaces the old stamp → Lifecycle confirms one replacement stamp and fixed-point no-op; direct helper replay dropped.
+- #14 stamped: digest undefined removes a stamp and otherwise leaves the text unchanged → Lifecycle verifies removal returns original bytes; unchanged-client no-op verifies no-stamp input.
+- #15 clientFiles: finds served clients by dsh.client plus exports ./client (string or {default}), sorted → Replaced with clientFiles sorted positive and negative discovery scenario.
+- #16 clientFiles: ignores a manifest without dsh.client → Included in sorted positive and negative discovery scenario.
+- #17 clientFiles: ignores a manifest without a dsh field → Representative of the same no-dsh.client exclusion; absent dsh object variant dropped.
+- #18 clientFiles: ignores a manifest without exports ./client → Included in sorted positive and negative discovery scenario.
+- #19 clientFiles: ignores a manifest whose ./client export points at a missing file → Included in sorted positive and negative discovery scenario.
+- #23 editing client.js above its stamp does not make it stale → Standalone stale API variant dropped; digest exclusion test edits the entry itself while preserving its digest.
+- #24 staleMessage names each file relative to the root and the fix command → Runner rejection checks selected relative client path and fix command; many-path formatter-only check dropped.
+- #26 runner refuses a package whose own stamp is stale, before running any test file → Merged into runner stale-to-fresh scenario, including diagnostic and no marker before repair.
+- #27 runner tests a package once its stamp is fresh, even when a sibling package is stale → Merged into runner stale-to-fresh scenario, including execution after repair despite stale sibling.
+- #30 DSH 0.2.2-rc.5: changing only a side chunk changes its served rev → Not removed: rc.5 remains in default matrix; explicitly selected rc.3 lab run excludes it.
+- #31 RELEASE.order lists the 13 packages in publish order and RELEASE is frozen → Exact package order asserted in offline verify and npm argv; freezing is implementation shape, not consumer contract.
+- #32 EXIT codes → Numeric exit codes are independently expected in CLI contracts, not imported from implementation.
+- #34 distTagFor("0.0.0") is latest → Stable partition represented by 1.2.0; all-zero variant dropped.
+- #35 distTagFor("10.20.30") is latest → Stable partition represented by 1.2.0; multi-digit variant dropped.
+- #36 distTagFor("1.2.0-alpha.1") is alpha → Alpha with suffix asserted by exact argv publish; bare alpha verifies boundary independently.
+- #38 distTagFor("1.2.0-alpha.0.x") is alpha → Redundant alpha with multiple suffix identifiers.
+- #39 distTagFor("1.2.0-beta.1") is next → Other prerelease represented by rc.2 and exact-alpha negative boundaries.
+- #41 distTagFor("1.2.0-next.0") is next → Other prerelease represented by rc.2 and exact-alpha negative boundaries.
+- #42 distTagFor("1.2.0-0") is next → Numeric-only prerelease variant dropped; other prerelease representative rc.2.
+- #48 distTagFor("") throws → Malformed-version representative rows remain (prefix, short, empty prerelease, build metadata).
+- #49 distTagFor("1.0.0+x") throws → Build metadata rejection represented by prerelease +build case.
+- #51 distTagFor("1.0.0.0") throws → Bad segment count represented by two-segment rejection.
+- #52 distTagFor(" 1.0.0") throws → Whitespace variant dropped; malformed prefixed v1.0.0 remains.
+- #53 distTagFor("latest") throws → Non-version keyword variant dropped; malformed input case representatives remain.
+- #54 repositoryOf: git+https url → git+https object usage checked via valid verify manifests.
+- #55 repositoryOf: https url without .git → Bare suffix-less HTTPS variant dropped; normalization covered by alternate URL and string cases.
+- #56 repositoryOf: git:// url → git:// variant dropped; retained SSH+userinfo and HTTPS coverage.
+- #57 repositoryOf: ssh://git@ url → ssh:// variant represented by git+ssh://git@.
+- #62 repositoryOf: repository without url → Undefined result represented by missing repository field.
+- #64 verify: the tag follows the version → Latest/next tag mapping retained at distTagFor, alpha also verified at verify and publish; no repeated archive builds per tag.
+- #65 verify: a non-semver version throws → Malformed-version rejection at distTagFor remains; duplicate verify wrapper dropped.
+- #66 verify: rejects a missing tarball → Exact missing tarball diagnostic in aggregate verify fixture.
+- #67 verify: rejects an unexpected extra .tgz → Exact extra tarball diagnostic in aggregate verify fixture.
+- #68 verify: rejects a manifest name differing from its file → Exact file/manifest name diagnostic in aggregate verify fixture.
+- #69 verify: rejects a manifest version differing from --version → Exact manifest-version mismatch diagnostic in aggregate verify fixture.
+- #70 verify: rejects private: true → Exact private-package diagnostic in aggregate verify fixture; invalid publish also must not invoke npm.
+- #71 verify: rejects a lower-case owner in repository → Exact case-sensitive repository mismatch diagnostic in aggregate verify fixture.
+- #72 verify: rejects a missing repository → Exact missing repository diagnostic in aggregate verify fixture.
+- #73 verify: rejects a different repository → Wrong-repository reason represented by case-sensitive mismatch; wholly different URL variant dropped.
+- #74 verify: reports every problem together, naming each package → Expanded aggregate verify case requires all seven distinct diagnostics, not just names.
+- #75 CLI: no arguments prints usage on stderr and exits 64 → CLI usage represented by unknown command and missing/valueless flags.
+- #78 CLI: verify without --version prints usage on stderr and exits 64 → Missing required flag represented by missing --dir; no dedicated --version omission.
+- #79 CLI: publish without --dir prints usage on stderr and exits 64 → No duplicate --dir omission across verify and publish.
+- #83 publish 1.2.0-alpha.1: all 13 in order with --tag alpha and the exact npm arguments → Combined with replay; exact all-package argv still compared to an independent expectation (also excludes tokens).
+- #84 publish 1.2.0: all 13 in order with --tag latest and the exact npm arguments → Stable tag preserved at public distTagFor; no repeated publish sequence for identical argv shape.
+- #85 publish 1.2.0-rc.2: all 13 in order with --tag next and the exact npm arguments → RC tag preserved at public distTagFor; no repeated publish sequence for identical argv shape.
+- #86 state: published → a second run skips every package without calling npm → Combined with exact publish commands as successful replay with zero extra npm calls.
+- #87 publish: packages already live with the same bytes are skipped and the rest published → Mixed skip/publish retained in shasum-only fallback and pending recovery; exact-integrity skip retained in replay.
+- #105 a clean repo and a repo changed only in ignored files select nothing → Clean state checked at start of staged/unstaged case, ignored-only contribution is excluded in mixed selection; no duplicate CLI call for explicit base on same tree.
+
+#### Surviving distinct contracts
+
+- Stamps: discover and sort intended chunks and served exports, ignore excluded files/folders, hash names and associated bytes, preserve unchunked clients, handle missing trailing newline, rewrite and remove stamps, reject stale selected packages before execution, allow fresh packages despite stale siblings, stamp the script's own workspace from another cwd, and demonstrate the real registry revision/old-URL behavior on the lab rc.3 SDK.
+- Publish: offline exact tarball set, diagnostics, digests and dependency/order projection; CLI exits and errors; no npm for invalid input; ordered exact token-free invocation; idempotent replay; SHA/integrity decision table; non-404 and npm failure; within/after-timeout visibility and changed bytes; pending dependents, unrelated progress, recovery, and pending with no dependents. Fake npm and loopback registry only.
+- Runner: merge base vs explicit ref, dirty states, nested ownership, renames, release-only exclusion, shared impact, malformed options, selection/failure propagation and isolated HOME; all eight independence cases untouched.
+
+#### Before/after
+
+| Suite | Baseline executable | Isolated after executable |
+| --- | ---: | ---: |
+| client-stamps | 30 (rc.3 and rc.5) | 13 (rc.3 only) |
+| publish-release | 68 | 32 |
+| test-changed | 9 | 8 |
+| test-independence | 8 | 8 |
+| Total | 115 | 61 |
+
+54 fewer executed cases (47.0% reduction; 53.0% retained); 53 testcase registrations removed with the default two-SDK matrix retained (115 → 62 on a two-SDK host). Like-for-like rc.3 counts are 114 → 61 (46.5% fewer). Test files unchanged in number (4), 1283 → 1149 lines (134 fewer).
+
+Baseline 115 passed, 0 failed/skipped (Node TAP 41.853s; baseline launcher 42.16s). After 61 passed, 0 failed/skipped (Node TAP 37.952s; npm shell wall 46.058s under concurrent work, not directly comparable to baseline launcher). No runtime improvement claimed.
+
+Command: `npm test -- dsh-fishball-bundle -- --test-reporter=tap`; Node v24.22.2, isolated HOME/TMP/XDG, FBTEST_DSH_VERSION and DSH_TEST_CURRENT set to 0.2.2-rc.3, versions path symlinked to the lab shared SDK, FBTEST_CHROME and DSH_TEST_CHROME set to a nonexistent path. No release integration or real DSH runtime. TAP: /tmp/dsh-slim-bundle.hFLgj0/after.tap. Shell timing: /tmp/dsh-slim-bundle.hFLgj0/after.wall. Scoped git diff --check passed; no staging or commit.

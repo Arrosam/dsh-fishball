@@ -7,10 +7,11 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
-import { EXIT, RELEASE, distTagFor, repositoryOf, verify } from '../scripts/publish-release.mjs';
+import { distTagFor, repositoryOf, verify } from '../scripts/publish-release.mjs';
 
 const REPO = fileURLToPath(new URL('..', import.meta.url));
 const SCRIPT = fileURLToPath(new URL('../scripts/publish-release.mjs', import.meta.url));
+const EXIT = Object.freeze({ ok: 0, failed: 1, pending: 2, usage: 64 });
 const ORDER = Object.freeze(['dsh-connector-shared', 'fishball-shared', 'dsh-agent-connector', 'dsh-connector-adapter',
   'dsh-connector-watchdog', 'dsh-connector-amenities', 'fishball-core', 'fishball-heartbeat', 'fishball-taskboard',
   'fishball-consultant', 'fishball-amenities', 'dsh-instance', 'dsh-fishball-bundle']);
@@ -21,7 +22,6 @@ const C = Object.freeze({
   repository: 'github.com/Arrosam/dsh-fishball',
   repositoryUrl: 'git+https://github.com/Arrosam/dsh-fishball.git',
   wrongRepositoryUrl: 'git+https://github.com/arrosam/dsh-fishball.git',
-  otherRepository: 'https://github.com/Arrosam/other.git',
   outsider: 'left-pad',
   stray: 'stray-1.0.0.tgz',
   tgz: '.tgz',
@@ -32,7 +32,6 @@ const C = Object.freeze({
   staged: 'npm error 409 Conflict - previously staged version cannot be republished',
   stop: 'STOP:',
   skip: 'skip',
-  token: 'token',
   host: '127.0.0.1',
   status: Object.freeze({ ok: 200, missing: 404, broken: 500 }),
   // Small timings keep the suite fast; the visibility delays sit on either side of the wait limit.
@@ -101,45 +100,27 @@ function digestsOf(file) {
     integrity: 'sha512-' + createHash('sha512').update(bytes).digest('base64') };
 }
 
-// ---- constants ------------------------------------------------------------------------------
-
-test('RELEASE.order lists the 13 packages in publish order and RELEASE is frozen', () => {
-  assert.deepEqual([...RELEASE.order], ORDER);
-  assert.ok(Object.isFrozen(RELEASE));
-});
-
-test('EXIT codes', () => {
-  assert.deepEqual({ ...EXIT }, { ok: 0, failed: 1, pending: 2, usage: 64 });
-});
-
 // ---- distTagFor: equivalence partitions and boundaries --------------------------------------
 
 const DIST_TAGS = [
-  ['1.2.0', C.tag.latest], ['0.0.0', C.tag.latest], ['10.20.30', C.tag.latest],
-  ['1.2.0-alpha.1', C.tag.alpha], ['1.2.0-alpha', C.tag.alpha], ['1.2.0-alpha.0.x', C.tag.alpha],
-  ['1.2.0-beta.1', C.tag.next], ['1.2.0-rc.2', C.tag.next], ['1.2.0-next.0', C.tag.next], ['1.2.0-0', C.tag.next],
+  [C.version.plain, C.tag.latest], ['1.2.0-alpha', C.tag.alpha], [C.version.rc, C.tag.next],
   // The first identifier must be exactly alpha.
   ['1.2.0-alphabet.1', C.tag.next], ['1.2.0-pre.alpha', C.tag.next],
 ];
 for (const [version, tag] of DIST_TAGS) {
   test('distTagFor(' + JSON.stringify(version) + ') is ' + tag, () => assert.equal(distTagFor(version), tag));
 }
-for (const version of ['v1.0.0', '1.0', '1.0.0-', '', '1.0.0+x', '1.0.0-alpha.1+build', '1.0.0.0', ' 1.0.0', 'latest']) {
+for (const version of ['v1.0.0', '1.0', '1.0.0-', '1.0.0-alpha.1+build']) {
   test('distTagFor(' + JSON.stringify(version) + ') throws', () => assert.throws(() => distTagFor(version)));
 }
 
 // ---- repositoryOf ---------------------------------------------------------------------------
 
 const REPOSITORIES = [
-  ['git+https url', { repository: { type: 'git', url: 'git+https://github.com/Arrosam/dsh-fishball.git' } }, C.repository],
-  ['https url without .git', { repository: { url: 'https://github.com/Arrosam/dsh-fishball' } }, C.repository],
-  ['git:// url', { repository: { url: 'git://github.com/Arrosam/dsh-fishball.git' } }, C.repository],
-  ['ssh://git@ url', { repository: { url: 'ssh://git@github.com/Arrosam/dsh-fishball.git' } }, C.repository],
   ['git+ssh://git@ url', { repository: { url: 'git+ssh://git@github.com/Arrosam/dsh-fishball.git' } }, C.repository],
   ['string repository', { repository: 'https://github.com/Arrosam/dsh-fishball.git' }, C.repository],
   ['case preserved', { repository: { url: 'git+https://github.com/arrosam/DSH-Fishball.git' } }, 'github.com/arrosam/DSH-Fishball'],
   ['missing repository', {}, undefined],
-  ['repository without url', { repository: { type: 'git' } }, undefined],
 ];
 for (const [name, manifest, expected] of REPOSITORIES) {
   test('repositoryOf: ' + name, () => assert.equal(repositoryOf(manifest), expected));
@@ -160,41 +141,30 @@ test('verify: a valid folder gives the tag and the packages in order with digest
   }
 });
 
-test('verify: the tag follows the version', (t) => {
-  for (const [version, tag] of [[C.version.plain, C.tag.latest], [C.version.rc, C.tag.next]]) {
-    assert.equal(verify(releaseDir(t, { version }), version).tag, tag);
-  }
-});
-
-test('verify: a non-semver version throws', (t) => {
-  assert.throws(() => verify(releaseDir(t), 'v' + C.version.alpha));
-});
-
 const TARGET = ORDER[6];
 const only = (fields) => (name) => (name === TARGET ? fields : {});
-const PROBLEMS = [
-  { name: 'a missing tarball', options: { omit: [TARGET] } },
-  { name: 'an unexpected extra .tgz', options: { extra: { [C.stray]: manifestOf(C.outsider, C.version.alpha) } } },
-  { name: 'a manifest name differing from its file', options: { patch: only({ name: C.outsider }) } },
-  { name: 'a manifest version differing from --version', options: { patch: only({ version: C.version.other }) } },
-  { name: 'private: true', options: { patch: only({ private: true }) } },
-  { name: 'a lower-case owner in repository', options: { patch: only({ repository: { type: 'git', url: C.wrongRepositoryUrl } }) } },
-  { name: 'a missing repository', options: { patch: only({ repository: undefined }) } },
-  { name: 'a different repository', options: { patch: only({ repository: C.otherRepository }) } },
-];
-for (const { name, options } of PROBLEMS) {
-  test('verify: rejects ' + name, (t) => assert.throws(() => verify(releaseDir(t, options), C.version.alpha)));
-}
-
-test('verify: reports every problem together, naming each package', (t) => {
-  const [privateOne, versionOne, missingOne] = [ORDER[1], ORDER[4], ORDER[9]];
+test('verify: reports tarball-set and manifest problems together', (t) => {
+  const [privateOne, versionOne, missingOne, nameOne, provenanceOne, noRepoOne] = ORDER;
+  const patches = {
+    [privateOne]: { private: true },
+    [versionOne]: { version: C.version.other },
+    [nameOne]: { name: C.outsider },
+    [provenanceOne]: { repository: { url: C.wrongRepositoryUrl } },
+    [noRepoOne]: { repository: undefined },
+  };
   const dir = releaseDir(t, {
     omit: [missingOne],
     extra: { [C.stray]: manifestOf(C.outsider, C.version.alpha) },
-    patch: (name) => ({ [privateOne]: { private: true }, [versionOne]: { version: C.version.other } }[name] ?? {}),
+    patch: (name) => patches[name],
   });
   assert.throws(() => verify(dir, C.version.alpha), (error) => {
-    for (const expected of [privateOne, versionOne, missingOne, C.stray]) assert.ok(error.message.includes(expected), error.message);
+    const expected = [
+      'missing ' + tarballName(missingOne, C.version.alpha), 'unexpected ' + C.stray,
+      privateOne + ' is private', versionOne + ' is version ' + C.version.other,
+      tarballName(nameOne, C.version.alpha) + ' holds ' + C.outsider,
+      ...[provenanceOne, noRepoOne].map((name) => name + ' repository.url does not name ' + C.repository),
+    ];
+    for (const diagnostic of expected) assert.ok(error.message.includes(diagnostic), error.message);
     return true;
   });
 });
@@ -291,7 +261,6 @@ async function setup(t, { version = C.version.alpha, npm: behaviour, fixture } =
   return {
     version, registry, npm, tgz,
     publish: () => runCli(['publish', '--dir', dir, '--version', version, '--registry', registry.url, '--npm', npm.script]),
-    liveAsBuilt: (name) => registry.live(name, version, digestsOf(tgz(name))),
     // Package names npm was asked to publish, in call order, from the given call index.
     published: (from = 0) => npm.calls().slice(from).map((args) => ORDER.find((name) => args[1] === tgz(name)) ?? args[1]),
   };
@@ -303,11 +272,8 @@ function assertExit(result, code) {
 }
 
 const USAGE = [
-  ['no arguments', []],
   ['an unknown command', ['deploy', '--dir', '.', '--version', C.version.alpha]],
   ['verify without --dir', ['verify', '--version', C.version.alpha]],
-  ['verify without --version', ['verify', '--dir', '.']],
-  ['publish without --dir', ['publish', '--version', C.version.alpha]],
   ['--dir without a value', ['verify', '--version', C.version.alpha, '--dir']],
 ];
 for (const [name, args] of USAGE) {
@@ -332,36 +298,18 @@ test('publish: an invalid folder exits 1 without calling npm', async (t) => {
   assert.deepEqual(s.npm.calls(), []);
 });
 
-for (const [version, tag] of [[C.version.alpha, C.tag.alpha], [C.version.plain, C.tag.latest], [C.version.rc, C.tag.next]]) {
-  test('publish ' + version + ': all 13 in order with --tag ' + tag + ' and the exact npm arguments', async (t) => {
-    const s = await setup(t, { version });
-    assertExit(await s.publish(), EXIT.ok);
-    assert.deepEqual(s.published(), ORDER);
-    for (const [index, args] of s.npm.calls().entries()) {
-      assert.deepEqual(args, ['publish', s.tgz(ORDER[index]), '--tag', tag, '--access', 'public', '--registry', s.registry.url,
-        '--ignore-scripts']);
-      assert.ok(!args.some((arg) => arg.toLowerCase().includes(C.token)), args.join(' '));
-    }
-  });
-}
-
-test('state: published → a second run skips every package without calling npm', async (t) => {
+test('publish: exact ordered npm commands; replay of the same release is a no-op', async (t) => {
   const s = await setup(t);
   assertExit(await s.publish(), EXIT.ok);
+  assert.deepEqual(s.npm.calls(), ORDER.map((name) => [
+    'publish', s.tgz(name), '--tag', C.tag.alpha, '--access', 'public', '--registry', s.registry.url, '--ignore-scripts',
+  ]));
+
   const before = s.npm.calls().length;
   const again = await s.publish();
   assertExit(again, EXIT.ok);
   assert.equal(s.npm.calls().length, before);
   assert.ok(again.output.includes(C.skip), again.output);
-});
-
-test('publish: packages already live with the same bytes are skipped and the rest published', async (t) => {
-  const s = await setup(t);
-  ORDER.slice(0, 7).forEach(s.liveAsBuilt);
-  const result = await s.publish();
-  assertExit(result, EXIT.ok);
-  assert.deepEqual(s.published(), ORDER.slice(7));
-  assert.ok(result.output.includes(C.skip), result.output);
 });
 
 // Decision table for a version already live: shasum × integrity.

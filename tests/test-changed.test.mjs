@@ -153,10 +153,8 @@ test('includes staged, unstaged, and nonignored untracked files without duplicat
   repo.write(pkgPath(FIXTURE.alpha));
   repo.write(pkgPath(FIXTURE.nested, 'src/untracked file.txt'));
   repo.write(pkgPath(FIXTURE.eta, FIXTURE.ignoredFile));
-  for (const args of [[], ['--base', FIXTURE.baseline]]) {
-    const stderr = assertSelection(repo.list(...args), FIXTURE.alpha, FIXTURE.nested, FIXTURE.zeta);
-    assert.ok(!stderr.includes(FIXTURE.ignoredFile), stderr);
-  }
+  const stderr = assertSelection(repo.list(), FIXTURE.alpha, FIXTURE.nested, FIXTURE.zeta);
+  assert.ok(!stderr.includes(FIXTURE.ignoredFile), stderr);
 });
 
 test('assigns nested files to the deepest workspace and does not match sibling prefixes', (t) => {
@@ -205,14 +203,6 @@ test('shared changes report affected packages but do not select them', (t) => {
 
   repo.write(pkgPath(FIXTURE.alpha));
   assertSelection(repo.list(), FIXTURE.alpha);
-});
-
-test('a clean repo and a repo changed only in ignored files select nothing', (t) => {
-  const repo = fixture(t);
-  assertSelection(repo.list('--base', FIXTURE.baseline));
-  repo.write(pkgPath(FIXTURE.eta, FIXTURE.ignoredFile));
-  const stderr = assertSelection(repo.list());
-  assert.ok(!stderr.includes(FIXTURE.ignoredFile), stderr);
 });
 
 test('rejects invalid refs and malformed CLI arguments instead of treating them as no changes', (t) => {

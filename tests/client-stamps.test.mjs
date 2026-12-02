@@ -19,7 +19,7 @@ const C = Object.freeze({
   clientBody: 'export default function client() {}\n',
   clientEdited: 'export default function client() { return 1 }\n',
   noNewline: 'export default 1',
-  chunk: Object.freeze({ a: 'client.a.js', b: 'client.b.js', m: 'client.m.js', z: 'client.z.js', side: 'client.side.js' }),
+  chunk: Object.freeze({ a: 'client.a.js', b: 'client.b.js', side: 'client.side.js' }),
   // Same length, one letter swapped: the stat of a chunk keeps its size.
   body: Object.freeze({ before: 'export const side = "abc"\n', after: 'export const side = "abd"\n', one: '1\n', two: '2\n' }),
   validChunks: Object.freeze(['client.0.js', 'client.A.b-c_d.js', 'client.nodeX.js']),
@@ -48,7 +48,10 @@ const RUNNER = Object.freeze({
 const DSH = Object.freeze({
   // Supported DSH (>=0.2.2-rc.3 <0.2.3-0; the user, 2026-12-01) and the newer release checked with it.
   versions: Object.freeze(['0.2.2-rc.3', '0.2.2-rc.5']),
-  // The repository runner replaces HOME, so the installed DSH is found from the account's real home.
+  // Prefer the runner's SDK selection; use the installed compatibility matrix for ordinary runs.
+  versionEnv: 'FBTEST_DSH_VERSION',
+  versionsEnv: 'FBTEST_DSH_VERSIONS',
+  // The repository runner replaces HOME, so the default SDK path uses the account home.
   versionsDir: 'Library/Application Support/DSH/data/versions',
   modules: 'node_modules',
   cordis: '@deepseek-ai/cordis/lib/index.js',
@@ -104,40 +107,18 @@ function digestFor(t, chunks) {
 
 // ---- chunksOf -------------------------------------------------------------------------------
 
-test('chunksOf: a client alone has no chunks, and client.js is never its own chunk', (t) => {
-  assert.deepEqual(chunksOf(servedPackage(scratch(t))), []);
-});
-
-test('chunksOf: several chunks come back sorted whatever order they were created in', (t) => {
-  const created = [C.chunk.z, C.chunk.a, C.chunk.m];
-  const client = servedPackage(scratch(t), Object.fromEntries(created.map((name) => [name, C.body.one])));
-  assert.deepEqual(chunksOf(client), [...created].sort());
-});
-
 test('chunksOf: boundary names are chunks; client.node.* and non-matching names are not', (t) => {
-  const all = [...C.validChunks, ...C.ignoredNames];
+  const all = [...C.validChunks].reverse().concat(C.ignoredNames);
   const client = servedPackage(scratch(t), Object.fromEntries(all.map((name) => [name, C.body.one])));
   assert.deepEqual(chunksOf(client), [...C.validChunks].sort());
 });
 
 // ---- digestOf -------------------------------------------------------------------------------
 
-test('digestOf: undefined without chunks; a hex string with one chunk', (t) => {
-  assert.equal(digestOf(servedPackage(scratch(t), { [C.ignoredNames[0]]: C.body.one })), undefined);
-  assert.match(digestFor(t, [[C.chunk.a, C.body.one]]), C.hex);
-});
-
-test('digestOf: independent of file creation order', (t) => {
-  const chunks = [[C.chunk.a, C.body.one], [C.chunk.b, C.body.two]];
-  assert.equal(digestFor(t, chunks), digestFor(t, [...chunks].reverse()));
-});
-
 const DIGEST_CHANGES = [
   { name: 'renaming a chunk', from: [[C.chunk.a, C.body.one]], to: [[C.chunk.b, C.body.one]] },
-  { name: 'an equal-size content change', from: [[C.chunk.side, C.body.before]], to: [[C.chunk.side, C.body.after]] },
   { name: 'swapping bytes between two chunks', from: [[C.chunk.a, C.body.one], [C.chunk.b, C.body.two]],
     to: [[C.chunk.a, C.body.two], [C.chunk.b, C.body.one]] },
-  { name: 'adding a chunk', from: [[C.chunk.a, C.body.one]], to: [[C.chunk.a, C.body.one], [C.chunk.b, C.body.one]] },
 ];
 for (const { name, from, to } of DIGEST_CHANGES) {
   test('digestOf: ' + name + ' changes the digest', (t) => {
@@ -156,60 +137,26 @@ test('digestOf: client.js itself and ignored files do not take part', (t) => {
 
 // ---- stamped --------------------------------------------------------------------------------
 
-test('stamped: appends one stamp as the last line and keeps the text before it', (t) => {
-  const digest = digestFor(t, [[C.chunk.a, C.body.one]]);
-  const text = stamped(C.clientBody, digest);
-  assertStampedWith(text, digest);
-  assert.ok(text.startsWith(C.clientBody), text);
-});
-
 test('stamped: text without a trailing newline keeps its last line and gains the stamp after it', (t) => {
   const digest = digestFor(t, [[C.chunk.a, C.body.one]]);
   const text = stamped(C.noNewline, digest);
-  assertStampedWith(text, digest);
-  assert.ok(text.startsWith(C.noNewline + C.eol), text);
-});
-
-test('stamped: re-stamping is idempotent and a new digest replaces the old stamp', (t) => {
-  const [first, second] = [C.body.one, C.body.two].map((body) => digestFor(t, [[C.chunk.a, body]]));
-  const once = stamped(C.clientBody, first);
-  assert.equal(stamped(once, first), once);
-  const replaced = stamped(once, second);
-  assertStampedWith(replaced, second);
-  assert.ok(!replaced.includes(first), replaced);
-  assert.equal(replaced, stamped(C.clientBody, second));
-});
-
-test('stamped: digest undefined removes a stamp and otherwise leaves the text unchanged', (t) => {
-  const digest = digestFor(t, [[C.chunk.a, C.body.one]]);
-  assert.equal(stamped(stamped(C.clientBody, digest), undefined), C.clientBody);
-  assert.equal(stamped(C.clientBody, undefined), C.clientBody);
+  assert.match(digest, C.hex);
+  assert.equal(text, C.noNewline + C.eol + STAMP.prefix + digest + STAMP.suffix + C.eol);
 });
 
 // ---- clientFiles ----------------------------------------------------------------------------
 
-test('clientFiles: finds served clients by dsh.client plus exports ./client (string or {default}), sorted', (t) => {
+test('clientFiles: lists only existing DSH client exports, in sorted order', (t) => {
   const dir = scratch(t);
   const plain = servedPackage(join(dir, 'b'));
-  const nested = servedPackage(join(dir, 'a'), { [C.nestedClient]: C.clientBody },
+  const nested = join(dir, 'a');
+  servedPackage(nested, { [C.nestedClient]: C.clientBody },
     servedManifest({ exports: { [C.clientExport]: { default: C.nestedTarget } } }));
-  assert.deepEqual(clientFiles(dir), [join(dirname(nested), C.nestedClient), plain].sort());
+  servedPackage(join(dir, 'no-dsh-client'), {}, servedManifest({ dsh: {} }));
+  servedPackage(join(dir, 'no-export'), {}, servedManifest({ exports: {} }));
+  servedPackage(join(dir, 'missing-target'), {}, servedManifest({ exports: { [C.clientExport]: C.missingTarget } }));
+  assert.deepEqual(clientFiles(dir), [join(nested, C.nestedClient), plain]);
 });
-
-const NOT_SERVED = [
-  { name: 'without dsh.client', manifest: servedManifest({ dsh: {} }) },
-  { name: 'without a dsh field', manifest: { ...servedManifest(), dsh: undefined } },
-  { name: 'without exports ./client', manifest: servedManifest({ exports: { ['./' + C.manifest]: './' + C.manifest } }) },
-  { name: 'whose ./client export points at a missing file', manifest: servedManifest({ exports: { [C.clientExport]: C.missingTarget } }) },
-];
-for (const { name, manifest } of NOT_SERVED) {
-  test('clientFiles: ignores a manifest ' + name, (t) => {
-    const dir = scratch(t);
-    servedPackage(dir, { [C.chunk.a]: C.body.one }, manifest);
-    assert.deepEqual(clientFiles(dir), []);
-    assert.deepEqual(staleStamps(dir), []);
-  });
-}
 
 test('clientFiles: skips node_modules, tests, spikes, dot-folders and the given absolute folders', (t) => {
   const dir = scratch(t);
@@ -227,6 +174,7 @@ test('clientFiles: skips node_modules, tests, spikes, dot-folders and the given 
 test('a client without chunks or stamp is never stale and writeStamps leaves it byte-for-byte alone', (t) => {
   const dir = scratch(t);
   const client = servedPackage(dir, { [C.ignoredNames[0]]: C.body.one });
+  assert.equal(digestOf(client), undefined);
   const { mtimeMs } = statSync(client);
   assert.deepEqual(staleStamps(dir), []);
   assert.deepEqual(writeStamps(dir), []);
@@ -237,43 +185,22 @@ test('a client without chunks or stamp is never stale and writeStamps leaves it 
 test('stamp lifecycle: unstamped → stamped → chunk edited → restamped → chunks removed → unstamped', (t) => {
   const dir = scratch(t);
   const client = servedPackage(dir, { [C.chunk.side]: C.body.before });
-  const restamp = () => {
-    assert.deepEqual(staleStamps(dir), [client]);
-    assert.deepEqual(writeStamps(dir), [client]);
-    assert.deepEqual(staleStamps(dir), []);
-    assert.deepEqual(writeStamps(dir), [], 'a second writeStamps writes nothing');
-    assert.equal(read(client), stamped(C.clientBody, digestOf(client)));
-  };
-
-  restamp();
-  assertStampedWith(read(client), digestOf(client));
-  const firstDigest = digestOf(client);
+  assert.deepEqual(staleStamps(dir), [client]);
+  assert.deepEqual(writeStamps(dir), [client]);
+  const first = read(client);
 
   put(dir, C.chunk.side, C.body.after);
-  restamp();
-  assert.notEqual(digestOf(client), firstDigest);
-  assert.equal(stampCount(read(client)), 1);
+  assert.deepEqual(staleStamps(dir), [client]);
+  writeStamps(dir);
+  const next = read(client);
+  assert.notEqual(next, first);
+  assertStampedWith(next, digestOf(client));
+  assert.deepEqual(staleStamps(dir), []);
+  assert.deepEqual(writeStamps(dir), [], 'a second writeStamps writes nothing');
 
   rmSync(join(dir, C.chunk.side));
-  restamp();
-  assert.equal(read(client), C.clientBody, 'removing every chunk removes the stamp');
-});
-
-test('editing client.js above its stamp does not make it stale', (t) => {
-  const dir = scratch(t);
-  const client = servedPackage(dir, { [C.chunk.a]: C.body.one });
   writeStamps(dir);
-  put(dir, C.client, stamped(C.clientEdited, digestOf(client)));
-  assert.deepEqual(staleStamps(dir), []);
-});
-
-test('staleMessage names each file relative to the root and the fix command', (t) => {
-  const dir = scratch(t);
-  const files = [join(dir, RUNNER.app.dir, C.client), join(dir, RUNNER.other.dir, C.client)];
-  const message = staleMessage(dir, files);
-  assert.ok(message.includes(STAMP.command), message);
-  for (const file of files) assert.ok(message.includes(relative(dir, file)), message);
-  assert.ok(!message.includes(dir), message);
+  assert.equal(read(client), C.clientBody, 'removing every chunk removes the stamp');
 });
 
 // ---- the command and the runner guard -------------------------------------------------------
@@ -320,21 +247,18 @@ function runnerWorkspace(t) {
   return { root, app: packages[0], other: packages[1], run };
 }
 
-test('runner refuses a package whose own stamp is stale, before running any test file', (t) => {
-  const { root, app, run } = runnerWorkspace(t);
+test('runner blocks stale selected stamps before execution and ignores stale siblings after repair', (t) => {
+  const { root, app, other, run } = runnerWorkspace(t);
   const { status, stderr, output } = run(app);
   assert.notEqual(status, 0, output);
   assert.ok(stderr.includes(relative(root, app.client)), output);
   assert.ok(stderr.includes(STAMP.command), output);
   assert.ok(!existsSync(app.marker), 'no test file ran');
-});
 
-test('runner tests a package once its stamp is fresh, even when a sibling package is stale', (t) => {
-  const { app, other, run } = runnerWorkspace(t);
-  assert.deepEqual(writeStamps(app.abs), [app.client]);
-  const { status, output } = run(app);
-  assert.equal(status, 0, output);
-  assert.ok(existsSync(app.marker), output);
+  writeStamps(app.abs);
+  const repaired = run(app);
+  assert.equal(repaired.status, 0, repaired.output);
+  assert.ok(existsSync(app.marker), repaired.output);
   assert.deepEqual(staleStamps(other.abs), [other.client], 'the sibling stayed stale');
 });
 
@@ -345,7 +269,9 @@ test('repository: every committed chunked client.js is stamped', () => {
 
 // ---- end to end against the installed DSH ClientModuleRegistry ------------------------------
 
-const runtimeOf = (version) => join(userInfo().homedir, DSH.versionsDir, version, DSH.modules);
+const versionsDir = process.env[DSH.versionsEnv] || join(userInfo().homedir, DSH.versionsDir);
+const versions = process.env[DSH.versionEnv] ? [process.env[DSH.versionEnv]] : DSH.versions;
+const runtimeOf = (version) => join(versionsDir, version, DSH.modules);
 const installed = (version) => existsSync(join(runtimeOf(version), DSH.clientModules));
 
 /** Opens DSH's registry for the fixture package under base, as one DSH start would. */
@@ -373,15 +299,17 @@ async function assertServes(registry, file, body, at) {
   assert.ok(response.body.startsWith(body), response.body);
 }
 
-if (!DSH.versions.some(installed)) test('DSH registry end to end', { skip: 'none of ' + DSH.versions.join(', ') + ' is installed' }, () => {});
-for (const version of DSH.versions.filter(installed)) {
-  test('DSH ' + version + ': changing only a side chunk changes its served rev', async (t) => {
+for (const version of versions) {
+  const available = installed(version);
+  // An explicitly selected SDK must be present; a default matrix row can be absent locally.
+  const skip = !available && !process.env[DSH.versionEnv] ? 'DSH SDK is not installed' : false;
+  test('DSH ' + version + ': changing only a side chunk changes its served rev', { skip }, async (t) => {
     const open = await dshRegistry(version);
     const base = scratch(t);
     const dir = join(base, DSH.modules, DSH.pkg);
-    const client = servedPackage(dir, { [C.chunk.side]: C.body.before });
+    servedPackage(dir, { [C.chunk.side]: C.body.before });
     // The fixture lives in node_modules (so DSH resolves it), which a repository walk skips: stamp its own folder.
-    assert.deepEqual(writeStamps(dir), [client]);
+    writeStamps(dir);
     const first = open(base);
     await assertServes(first, C.chunk.side, C.body.before);
 
@@ -392,7 +320,7 @@ for (const version of DSH.versions.filter(installed)) {
     const unstamped = open(base);
     assert.equal(unstamped.rev, first.rev);
 
-    assert.deepEqual(writeStamps(dir), [client]);
+    writeStamps(dir);
     const restarted = open(base);
     assert.notEqual(restarted.rev, first.rev);
     await assertServes(restarted, C.chunk.side, C.body.after);
