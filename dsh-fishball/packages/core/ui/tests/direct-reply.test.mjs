@@ -31,9 +31,9 @@ function chatFor(page) {
     replace(entries, hasMore = false) { assembler.replaceWindow(entries, hasMore); assembler.flush() },
     append(entries) { for (const entry of entries) { assembler.append(entry); assembler.flush() } },
     prepend(entries) { assembler.prepend(entries, false); assembler.flush() },
-    replies() {
+    replies(sessionId = NAV_PAGE.manager) {
       return [...visible.values()].filter(({ visibility }) => visibility !== 'hidden').flatMap((node) =>
-        findAll(page.renderChatNode(node), (view) => Object.hasOwn(view.props, F.bubble)).map(textOf))
+        findAll(page.renderChatNode(node, sessionId), (view) => Object.hasOwn(view.props, F.bubble)).map(textOf))
     },
   }
 }
@@ -76,6 +76,7 @@ test('direct reply UI: legacy sends and one selected final survive live updates,
   const reply = chat.replies().at(-1)
   assert.match(reply, /\*\*Build passed\.\*\*[\s\S]*No warnings\./, 'both final blocks reach the Markdown renderer in order')
   assert.deepEqual(chat.replies(), [...old, reply], 'the final appears once')
+  assert.deepEqual(chat.replies(NAV_PAGE.other), [], 'the same event shapes cannot add Fishball bubbles in another session')
 
   const reloaded = await projection(t, F.boundary)
   reloaded.replace(settlement, true)
