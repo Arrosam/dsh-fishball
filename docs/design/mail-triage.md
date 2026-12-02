@@ -95,6 +95,8 @@ Layout order: status at top, then Monitoring, Triage model with inline privacy c
 
 ## 7. Verification and phased effort
 
+**Phase 0 findings (isolated rc.3 spike):** ImapFlow/MailParser with a synthetic loopback TLS server verified EXAMINE, bounded UID FETCH/PEEK, TLS rejection, epoch fencing, MIME and cancellation without changing mail flags. The rc.3 prepared LLM API exposes route identity but not an attested destination for its bound adapter. Phase 1 therefore permits classification in synthetic fixtures with a trusted code-side attestor and fails closed with the stock composition; a route name or config-only consent is not destination proof. No Gmail or real inference was tested.
+
 | Phase (after design approval) | Output and exit criteria | Effort |
 | --- | --- | --- |
 | 0. Isolated spike | Fixture/test account only: prove child IMAP secret access, read-only UID polling and MCP ID mapping limitations, verify a local route and (only if approved) Haiku using synthetic mail, audit SDK tracing, probe notification admission/Stop/restart on supported 0.2.2. | 1–2 engineer-days |

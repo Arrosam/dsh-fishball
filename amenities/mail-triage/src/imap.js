@@ -29,6 +29,8 @@ const HEADER_CONTROLS = /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]+/gu
 const MIME_OPTIONS = Object.freeze({
   skipImageLinks: true,
   skipTextToHtml: true,
+  ignoreEmbedded: true,
+  checksumAlgo: false,
   maxHtmlLengthToParse: LIMITS.bodyWireBytes,
 })
 
@@ -44,7 +46,8 @@ function safeError(error) {
   if (error instanceof ImapReadError) return error
   // Never retain raw SDK errors or response lines in errors crossing this port.
   if (TLS_ERRORS.test(error?.code ?? '')) return new ImapReadError('tls')
-  if (error?.code === 'ETHROTTLE' || error?.serverResponseCode === 'LIMIT' ||
+  const responseCode = error?.serverResponseCode ?? error?.response?.attributes?.[0]?.section?.[0]?.value
+  if (error?.code === 'ETHROTTLE' || String(responseCode).toUpperCase() === 'LIMIT' ||
       [error?.responseText, error?.reason, error?.message].some(value => RATE_LIMIT.test(value ?? ''))) {
     return new ImapReadError('rate-limited', error?.throttleReset)
   }
@@ -57,16 +60,21 @@ function isUid(value) {
 
 async function abortable(signal, work, onAbort) {
   signal.throwIfAborted()
-  return new Promise((resolve, reject) => {
-    const listener = addAbortListener(signal, () => {
-      onAbort?.()
-      reject(signal.reason)
+  let listener
+  try {
+    return await new Promise((resolve, reject) => {
+      listener = addAbortListener(signal, () => {
+        onAbort?.()
+        reject(signal.reason)
+      })
+      Promise.resolve().then(() => {
+        signal.throwIfAborted()
+        return work()
+      }).then(resolve, reject)
     })
-    Promise.resolve().then(() => {
-      signal.throwIfAborted()
-      return work()
-    }).then(resolve, reject).finally(() => listener[Symbol.dispose]())
-  })
+  } finally {
+    listener?.[Symbol.dispose]()
+  }
 }
 
 function textExcerpt(value) {
@@ -80,8 +88,9 @@ function textExcerpt(value) {
   return { text, truncated: !text || text.includes('\uFFFD') }
 }
 
-async function decodeBody({ source, size }) {
-  if (!Buffer.isBuffer(source) || source.length > LIMITS.bodyWireBytes ||
+async function decodeBody({ source, size, partialOrigins }) {
+  const offset = partialOrigins?.get('') ?? 0
+  if (!Buffer.isBuffer(source) || source.length > LIMITS.bodyWireBytes || offset !== 0 ||
       !Number.isSafeInteger(size) || size < source.length) throw new ImapReadError('unavailable')
   // MailParser decodes transfer encodings/charsets locally. Drain attachment streams without
   // buffering or exposing them; input including any MIME overhead is already bounded on the wire.
@@ -102,10 +111,13 @@ async function decodeBody({ source, size }) {
 
 function header(row) {
   const receivedAt = row.internalDate instanceof Date ? row.internalDate.getTime() : NaN
-  if (!Number.isFinite(receivedAt)) throw new ImapReadError('unavailable')
-  const from = row.envelope.from?.[0]?.address ?? ''
-  const subject = (row.envelope.subject ?? '').replace(HEADER_CONTROLS, ' ').trim()
-  return { uid: row.uid, sender: ADDRESS.test(from) ? from : '', subject, receivedAt }
+  const from = row.envelope?.from?.[0]?.address ?? ''
+  const subject = (row.envelope?.subject ?? '').replace(HEADER_CONTROLS, ' ').trim()
+  // A bad time hint must not hide this UID or stall the rest of the page.
+  return {
+    uid: row.uid, sender: ADDRESS.test(from) ? from : '', subject,
+    ...(Number.isFinite(receivedAt) ? { receivedAt } : {}),
+  }
 }
 
 /** Read-only Inbox transport. The optional fixture CA is only accepted for a loopback server. */
@@ -142,13 +154,18 @@ export function createImap({ config, resolvePassword, fixture }) {
     })
     const session = { client }
     current = session
-    client.on('error', error => { session.error = error })
+    client.on('error', error => { session.error = safeError(error) })
     // ImapFlow 2.9.1 only updates mailbox.uidValidity from EXAMINE. Its response-code
     // dispatcher lets us also catch unsolicited UIDVALIDITY during a read, before any data escapes.
     client.sectionHandlers.UIDVALIDITY = fields => {
       const value = Number(fields[0]?.value)
       if (session.expectedEpoch !== undefined && value !== session.expectedEpoch) session.epochChanged = true
     }
+    client.sectionHandlers.CLOSED = () => {
+      if (session.expectedEpoch !== undefined) session.epochChanged = true
+    }
+    client.sectionHandlers.UIDNOTSTICKY = () => { session.unstableUids = true }
+    client.sectionHandlers['READ-WRITE'] = () => { session.readWrite = true }
     await client.connect()
     return session
   }
@@ -168,7 +185,7 @@ export function createImap({ config, resolvePassword, fixture }) {
         throw safeError(socketError ?? error)
       }
     })
-    pending = operation.catch(() => {})
+    pending = operation.then(() => {}, () => {})
     // Cancellation of a queued request must not close the connection of the current read.
     return abortable(callerSignal, () => operation)
   }
@@ -179,20 +196,36 @@ export function createImap({ config, resolvePassword, fixture }) {
     // that the UID supplied by the caller still belongs to this Inbox epoch.
     session.expectedEpoch = undefined
     session.epochChanged = false
+    session.unstableUids = false
+    session.readWrite = false
     const selected = await session.client.mailboxOpen(INBOX, { readOnly: true })
     const uidValidity = Number(selected?.uidValidity)
     const uidNext = selected?.uidNext
-    if (selected?.readOnly !== true || selected.path !== INBOX || !isUid(uidValidity) || !isUid(uidNext)) {
+    signal.throwIfAborted()
+    if (selected?.readOnly !== true || selected.path !== INBOX || !isUid(uidValidity) ||
+        !(isUid(uidNext) || uidNext === LIMITS.uid + 1)) {
       throw new ImapReadError('unavailable')
     }
     if (expectedEpoch !== undefined && uidValidity !== expectedEpoch) throw new ImapReadError('epoch-changed')
     session.expectedEpoch = uidValidity
+    checkSelection(session)
     return { session, uidValidity, uidNext }
   }
 
-  async function* fetchRows(session, range, query) {
-    for await (const row of session.client.fetch(range, query, { uid: true })) yield row
+  function checkSelection(session) {
     if (session.epochChanged) throw new ImapReadError('epoch-changed')
+    if (session.unstableUids || session.readWrite || !session.client.usable) throw new ImapReadError('unavailable')
+  }
+
+  async function* fetchRows(session, range, query) {
+    checkSelection(session)
+    try {
+      for await (const row of session.client.fetch(range, query, { uid: true })) yield row
+    } catch (error) {
+      if (session.epochChanged) throw new ImapReadError('epoch-changed')
+      throw error
+    }
+    checkSelection(session)
   }
 
   return {
@@ -212,7 +245,9 @@ export function createImap({ config, resolvePassword, fixture }) {
         const rows = new Map()
         for await (const row of fetchRows(session, from + ':' + to, { uid: true, envelope: true, internalDate: true })) {
           // An unsolicited flag update may also have a UID. Never treat it as a header row.
-          if (isUid(row.uid) && row.uid >= from && row.uid <= to && row.envelope) rows.set(row.uid, header(row))
+          if (isUid(row.uid) && row.uid >= from && row.uid <= to && (row.envelope || row.internalDate !== undefined)) {
+            rows.set(row.uid, header(row))
+          }
         }
         return [...rows.values()].sort((a, b) => a.uid - b.uid)
       })
@@ -226,9 +261,12 @@ export function createImap({ config, resolvePassword, fixture }) {
         for await (const row of fetchRows(session, uid, {
           uid: true, size: true, source: { start: 0, maxLength: LIMITS.bodyWireBytes },
         })) {
-          if (row.uid === uid && Buffer.isBuffer(row.source)) match = row
+          if (row.uid === uid && (row.size !== undefined || row.source !== undefined)) match = row
         }
-        return match ? decodeBody(match) : null
+        if (!match) return null
+        const body = await decodeBody(match)
+        checkSelection(session)
+        return body
       })
     },
     close() {
