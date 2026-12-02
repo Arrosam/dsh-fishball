@@ -11,7 +11,7 @@
 import { CODE, LEGACY, STORE, GENERAL } from './constants.js'
 import { isRecord, refusal } from './board.js'
 
-const CONTENT = Object.freeze(['tasks', 'memos', 'bindings', 'routines'])
+const CONTENT = Object.freeze(['tasks', 'memos', 'bindings', 'reminders', 'watches', 'boardHost'])
 // A board stored with the withdrawn review list still reads; migration.js settleStoredReviews drops it.
 const LISTS = Object.freeze(['tasks', 'memos', 'bindings', 'receipts', 'outbox'])
 const MAPS = Object.freeze(['routines', 'wakes', 'activity'])
@@ -21,7 +21,7 @@ export const schemaOf = (parse) => ({ parse, safeParse: (value) => { try { retur
 
 export const emptyDoc = () => ({
   revision: STORE.emptyRevision, tasks: [], memos: [], bindings: [], routines: {}, wakes: {}, activity: {},
-  receipts: [], outbox: [], stops: null, heldStop: null, paused: null, updater: { model: null }, timeZone: null, imported: null, cutover: null, cutoverBlocked: null,
+  receipts: [], outbox: [], causes: [], reminders: [], watches: [], migrationConflicts: [], migration: null, boardHost: null, stops: null, heldStop: null, paused: null, updater: { model: null }, timeZone: null, imported: null, cutover: null, cutoverBlocked: null,
 })
 
 /**
@@ -61,9 +61,9 @@ export async function openStore(ctx, { defineDomain }) {
     const result = tail.then(async () => {
       if (writesUncertain) throw refusal(CODE.unavailable)
       const before = domain.global.get()
-      const { doc: proposed = before, ownerApprovedTaskId, ...rest } = await fn(before)
+      const { doc: proposed = before, initialRevision = before.revision, ownerApprovedTaskId, ...rest } = await fn(before)
       const content = CONTENT.some((name) => proposed[name] !== before[name])
-      const after = proposed === before ? before : { ...proposed, revision: before.revision + (content ? 1 : 0) }
+      const after = proposed === before ? before : { ...proposed, revision: initialRevision + (content ? 1 : 0) }
       if (after !== before) {
         try { await domain.global.set(assertDoc(after)) } catch (error) {
           // A JSON backend may publish a rename and then fail fsync: never write another snapshot

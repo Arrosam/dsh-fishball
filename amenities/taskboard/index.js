@@ -13,7 +13,7 @@ import { defineDomain } from '@deepseek-ai/dsh-storage-domain'
 import { followInstance, reportCoreMissing } from 'fishball-shared/instance-follower'
 import { END_REASON, HOST, LOG, NAMESPACE, PAUSE_REASON, SCHEDULE, CODE, TEXT } from './src/constants.js'
 import { openStore } from './src/store.js'
-import { cutover, settleStoredReviews } from './src/migration.js'
+import { cutover } from './src/migration.js'
 import { createModelPort } from './src/model.js'
 import { createSessions } from './src/sessions.js'
 import { createScheduler } from './src/scheduler.js'
@@ -36,8 +36,7 @@ export async function apply(ctx) {
   const logger = ctx.logger(NAMESPACE)
   const store = await openStore(ctx, { defineDomain })
   ctx.effect(() => () => store.close())
-  await cutover(ctx, store, { defineDomain, now })
-  await settleStoredReviews(store, now)
+  const migrated = await cutover(ctx, store, { defineDomain, now })
   const model = createModelPort(ctx)
   let models = { at: Number.NEGATIVE_INFINITY, list: Promise.resolve([]) }
   const modelList = () => {
@@ -52,6 +51,8 @@ export async function apply(ctx) {
   const notifyChanged = () => { for (const fn of changed) { try { fn() } catch { /* a listener never fails another */ } } }
   ctx.effect(() => store.onChange(notifyChanged))
   ctx.effect(() => registerRoutes(ctx, { service: () => bound, models: modelList, onBoard }))
+
+  if (!migrated) return
 
   const binding = followInstance(ctx, HOST, (instance) => {
     const current = () => (ctx.get(HOST.service) === instance ? instance : undefined)

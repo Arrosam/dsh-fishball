@@ -179,7 +179,7 @@ export const IMPORT_SOURCE = Object.freeze({ general: 'general-board', legacy: '
 export const CUTOVER = Object.freeze({ empty: 'empty', imported: 'imported', conflict: 'conflict', blocked: 'blocked' })
 
 /** The one board: one global value of this domain (each change is one atomic write). */
-export const STORE = Object.freeze({ domain: 'fishball_task_scopes', version: 1, emptyRevision: 0 })
+export const STORE = Object.freeze({ domain: 'fishball_task_scopes_v2', previousDomain: 'fishball_task_scopes', version: 1, emptyRevision: 0 })
 
 /** The staging general board (one row per DSH session): read once, never written (cutover.md). */
 export const GENERAL = Object.freeze({ domain: 'taskboard_sessions', version: 1, table: 'boards', importedState: 'imported' })

@@ -17,10 +17,10 @@
 import { createHash } from 'node:crypto'
 import { readFile } from 'node:fs/promises'
 import path from 'node:path'
-import { ACTIVITY, CUTOVER, GENERAL, HOST, IMPORT_SOURCE, LEGACY, LIMITS, LOG, NAMESPACE, STATUSES, TEXT } from './constants.js'
-import { GENERAL_SPEC, LEGACY_SPEC, isAbsentGlobal, readOld } from './store.js'
+import { ACTIVITY, CUTOVER, GENERAL, HOST, IMPORT_SOURCE, LEGACY, LIMITS, LOG, NAMESPACE, STATUSES, TEXT, STORE, STATUS, CLOSED_STATUSES, BLOCKED_REASON } from './constants.js'
+import { GENERAL_SPEC, LEGACY_SPEC, emptyDoc, isAbsentGlobal, readOld, schemaOf } from './store.js'
 import { isProgress, isRecord, revisedTask } from './board.js'
-import { withActivity } from './tasks.js'
+import { isActive, sessionKey, withActivity } from './tasks.js'
 
 const WHY_NOT = Object.freeze({
   noRecord: 'no manager record', badRecord: 'unreadable manager record', noLog: 'the manager session log could not be verified',
@@ -143,33 +143,87 @@ async function chooseSource(ctx, deps) {
   return { board, pending, source: IMPORT_SOURCE.legacy }
 }
 
-/**
- * Run the cutover once (`doc.cutover` set means done). Never throws: a failure leaves everything as
- * it was, and the next start tries again.
- */
-export async function cutover(ctx, store, { defineDomain, now }) {
-  const log = ctx.logger(NAMESPACE)
-  if (store.read().cutover !== null) return
-  let chosen
-  try { chosen = await chooseSource(ctx, { defineDomain }) } catch { chosen = { why: WHY_NOT.unreadable } }
-  // An unreadable or unproved source is retried at the next start rather than stamped (the owner's
-  // data may still arrive); meanwhile the owner sees why (cutover.md §1: report the blocker).
-  if (chosen.why) {
-    log.warn(LOG.cutover, CUTOVER.blocked, chosen.why)
-    await store.change((doc) => (doc.cutoverBlocked?.why === chosen.why ? {} : { doc: { ...doc, cutoverBlocked: { why: chosen.why, at: now() } } })).catch(() => {})
-    return
+const BEFORE_SCOPE = Object.freeze({
+  name: STORE.previousDomain, version: STORE.version, tables: {},
+  global: { schema: schemaOf((value) => { if (!isRecord(value)) throw new Error(WHY_NOT.unreadable); return value }), initial: {} },
+})
+const LEGACY_COPY = Object.freeze({
+  detach: 'migration-conflict', feedback: 'userFeedback', legacyResult: 'No result summary was recorded.',
+  wait: 'The attached session was waiting for the owner.', expired: 'The previous routine expired.',
+  unblock: 'This legacy task had no unblock condition. Tell Fishball how to continue.',
+})
+
+function migrate(doc, source, at) {
+  const claims = new Map()
+  const open = new Set(doc.tasks.filter((task) => !CLOSED_STATUSES.includes(task.status)).map((task) => task.id))
+  for (const binding of doc.bindings.filter(isActive)) {
+    const key = sessionKey(binding)
+    const group = claims.get(key) ?? []
+    group.push(binding)
+    claims.set(key, group)
   }
+  const conflicts = [...claims.values()].filter((group) => new Set(group.map(({ taskId }) => taskId)).size > 1)
+  const rejected = new Set(conflicts.flatMap((group) => group.map(({ bindingId }) => bindingId)))
+  const affected = new Set(conflicts.flatMap((group) => group.map(({ taskId }) => taskId)))
+  const bindings = doc.bindings.map((binding) => isActive(binding) && (rejected.has(binding.bindingId) || !open.has(binding.taskId))
+    ? { ...binding, endedAt: at, endReason: LEGACY_COPY.detach } : binding)
+  const tasks = doc.tasks.map((task) => {
+    const attached = bindings.filter((binding) => binding.taskId === task.id && isActive(binding))
+    const { blockedReason, ...base } = task
+    if (task.status === STATUS.blocked) {
+      const native = blockedReason === BLOCKED_REASON.waitingForOwner && attached.length > 0
+      const id = 'legacy-block:' + task.id
+      const reason = native ? LEGACY_COPY.wait : blockedReason === BLOCKED_REASON.routineExpired ? LEGACY_COPY.expired + ' ' + LEGACY_COPY.unblock : LEGACY_COPY.unblock
+      return revisedTask(base, { block: { id, reason, hook: { kind: LEGACY_COPY.feedback, requestId: id, ...(native ? { native, bindingIds: attached.map(({ bindingId }) => bindingId) } : {}) } } }, at)
+    }
+    if (task.status === STATUS.awaitingReview) {
+      const report = attached.map(({ lastReport }) => lastReport).filter((item) => item?.text?.trim() && !item.truncated).sort((a, b) => b.at - a.at)[0]
+      return revisedTask(base, { review: { id: 'legacy-review:' + task.id, whatToReview: task.note?.trim() || task.title, resultSummary: report?.text ?? LEGACY_COPY.legacyResult, legacy: true, approvalBlocked: !report, createdAt: task.updatedAt ?? at } }, at)
+    }
+    return task.status === STATUS.inProgress && affected.has(task.id) && attached.length === 0 ? revisedTask(base, { status: STATUS.todo }, at) : base
+  })
+  return {
+    ...doc, tasks, bindings, archivedRoutines: doc.routines, routines: {}, wakes: {}, stops: null, heldStop: null,
+    outbox: doc.outbox.filter((item) => item.owner || !item.wake),
+    migrationConflicts: conflicts.map(([binding, ...rest]) => ({ targetId: binding.targetId, endpointEpoch: binding.endpointEpoch, sessionId: binding.sessionId, taskIds: [...new Set([binding, ...rest].map(({ taskId }) => taskId))] })),
+    migration: { source, sourceRevision: doc.revision, fingerprint: createHash(FINGERPRINT.algorithm).update(JSON.stringify(doc)).digest(FINGERPRINT.encoding), at },
+  }
+}
+
+/** The v1 domain is only read. The v2 copy and its receipt are published in one write. */
+export async function cutover(ctx, store, { defineDomain, now }) {
+  if (store.read().migration !== null) return true
+  const deps = { defineDomain }
   try {
+    const old = await readOld(ctx, deps, BEFORE_SCOPE, (domain) => domain.global.get())
+    if (old.failed) throw new Error(WHY_NOT.unreadable)
+    const current = old.value
+    const absent = isAbsentGlobal(current)
+    if (!absent && (!Array.isArray(current.tasks) || !Array.isArray(current.memos) || !Array.isArray(current.bindings) || !Number.isSafeInteger(current.revision))) throw new Error(WHY_NOT.unreadable)
+    const at = now()
+    const base = emptyDoc()
+    let source = STORE.previousDomain
+    let copy
+    if (!absent && (hasContent(current) || current.cutover)) {
+      const { reviews, ...previous } = current
+      copy = { ...base, ...previous }
+      if (Array.isArray(reviews)) copy = applyPendingReviews(copy, reviews.filter((review) => review?.resolved === null), at)
+    } else {
+      const chosen = await chooseSource(ctx, deps)
+      if (chosen.why) throw new Error(chosen.why)
+      source = chosen.source ?? CUTOVER.empty
+      copy = chosen.none ? base : { ...base, ...imported(chosen.board, chosen.pending, chosen.source, chosen.board.revision, at) }
+    }
+    const snapshot = migrate(copy, source, at)
     await store.change((doc) => {
-      if (doc.cutover !== null) return {}
-      const at = now()
-      if (chosen.none) return { doc: { ...doc, cutoverBlocked: null, cutover: { state: CUTOVER.empty, at } } }
-      if (doc.tasks.length > 0 || doc.memos.length > 0) return { doc: { ...doc, cutover: { state: CUTOVER.conflict, why: WHY_NOT.notEmpty, at } } }
-      const copy = imported(chosen.board, chosen.pending, chosen.source, chosen.board.revision, at)
-      return { doc: { ...doc, cutoverBlocked: null, tasks: copy.tasks, memos: copy.memos, activity: { ...doc.activity, ...copy.activity }, imported: copy.imported, cutover: { state: CUTOVER.imported, at } } }
+      if (doc.migration !== null) return {}
+      if (hasContent(doc)) throw new Error(WHY_NOT.notEmpty)
+      return { doc: { ...snapshot, cutoverBlocked: null, cutover: { state: source === CUTOVER.empty ? CUTOVER.empty : CUTOVER.imported, at } }, initialRevision: snapshot.revision }
     })
-    const state = store.read().cutover
-    // Both placeholders always get a word: an empty argument leaves the logger's %s unformatted.
-    log.info(LOG.cutover, state?.state ?? CUTOVER.conflict, state?.why ?? store.read().imported?.source ?? state?.state ?? CUTOVER.conflict)
-  } catch { /* storage refused: the next start tries again */ }
+    return true
+  } catch (error) {
+    ctx.logger(NAMESPACE).warn(LOG.cutover, CUTOVER.blocked, error.message)
+    await store.change((doc) => ({ doc: { ...doc, cutoverBlocked: { why: error.message, at: now() } } })).catch(() => {})
+    return false
+  }
 }
