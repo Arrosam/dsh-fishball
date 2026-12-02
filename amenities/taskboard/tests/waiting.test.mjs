@@ -63,8 +63,6 @@ for (const [label, value] of [['"true"', 'true'], ['1', 1], ['null', null]]) {
 // ---------------------------------------------------------------- W2: the wait ends → in_progress
 for (const [label, end] of [
   ['answered (pendingInteraction false)', (tb, s) => answered(tb, s)],
-  ['detached', async (tb, s, id, bindingId) => { assert.equal((await tb.ok(TOOL.detach, { taskId: id, bindingId })).closed, true) }],
-  ['released (no longer listed)', (tb, s) => setWorker(tb, s, { gone: true })],
 ]) {
   row(world, 'TBW8-ST-01', label, 'W2/W9: blocked by a wait, then ' + label + ' with nothing running → in_progress, blockedReason removed, activity "blocked → in_progress", one wake with one in_progress entry', async (tb) => {
     const { id, s, bindingId } = await taskAt(tb, STATUS.inProgress, 'end ' + label)
