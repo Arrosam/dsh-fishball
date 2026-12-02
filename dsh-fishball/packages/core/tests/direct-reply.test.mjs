@@ -1,8 +1,10 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
+import { fileURLToPath } from 'node:url'
 import { FAKE, FAKE_MODELS } from 'fishball-test-helpers/fake-llm'
 import { until } from 'fishball-test-helpers/wait'
 import { FISHBALL_MODEL } from '../contracts/constants.js'
+import { MAIL_WORLD } from './manager/mail-wake-fixture.mjs'
 import { CORE_WORLD, NATIVE_MANAGER, bootCore, post } from './support/core-world.mjs'
 
 // docs/design/direct-reply.md: the model is scripted, but DSH admits the inputs, runs the
@@ -16,6 +18,13 @@ const F = {
   retryId: 'owner-continue', retryableError: 'EMPTY_RESPONSE', failureResponses: 8,
   connector: { kind: 'fishball-event', events: [{ key: 'worker-finished', eventId: 'worker-finished', type: 'turn-finished', targetId: 'fixture-target' }] },
   routine: { kind: 'fishball-notice', form: 'plugin', pluginId: 'fishball-heartbeat' },
+  mail: Object.freeze({
+    extension: fileURLToPath(new URL('./manager/mail-wake-world.mjs', import.meta.url)),
+    key: MAIL_WORLD.pluginId + ':direct-reply', raw: 'FBTEST raw mail notice: synthetic header',
+    report: '**One email needs your review.**', chatOnly: /report them to the owner in this chat only/i,
+    held: { status: 'held', delivery: 'pending' }, queued: { status: 'queued', delivery: 'pending' },
+    admitted: 'admitted',
+  }),
   scheduleChange: { kind: 'schedule' },
   input: 'What is the build status?', quiet: 'A routine check happened.', worker: 'The worker verified that the build passed.',
   intro: 'I’m Fishball. What would you like to customize? The build passed.',
@@ -29,8 +38,8 @@ const eventsOf = (journal, type) => journal.filter((event) => event.type === typ
 const hasWelcome = ({ system, last }) => [system, ...last.map(({ text }) => text)].some((text) => F.welcome.test(text))
 const welcomeAdmissions = (journal) => eventsOf(journal, CORE_WORLD.userMessage).filter(({ data }) => data.content.some(({ text }) => typeof text === 'string' && F.welcome.test(text))).map(({ seq }) => seq)
 
-async function manager(t) {
-  const h = await bootCore(undefined, { profileConfig: NATIVE_MANAGER })
+async function manager(t, extension) {
+  const h = await bootCore(undefined, { profileConfig: NATIVE_MANAGER, extension })
   t.after(() => h.stop())
   await h.call('mutate', { ns: CORE_WORLD.core, ops: [{ op: 'set', path: FISHBALL_MODEL.path, value: { provider: FAKE.provider, model: FAKE_MODELS.b } }] })
   const opened = await post(h, F.route)
@@ -133,4 +142,37 @@ test('direct reply: admitted origin and terminal step select chat without alteri
   const ordinary = await h.call('create')
   await send({ h, ...ordinary }, [step(F.finalA)])
   assert.equal(eventsOf(await journalOf({ h, ...ordinary }), F.marker).length, 0, 'the manager policy does not affect another DSH session')
+})
+
+test('direct reply: only an admitted Mail wake selects a chat report', OPTIONS, async (t) => {
+  const world = await manager(t, F.mail.extension)
+  const { h, sessionId } = world
+  const notice = { pluginId: MAIL_WORLD.pluginId, dedupeKey: F.mail.key, text: F.mail.raw, wake: true }
+  const policy = (value) => h.call('mailPolicy', { value })
+  const submit = (input = notice) => h.call('managerNotify', input)
+  const idle = () => h.call('idle', { sessionId })
+  const requests = () => h.call('requests', { sessionId })
+
+  await policy(MAIL_WORLD.modes.handoffOnly)
+  assert.deepEqual(await submit(), F.mail.held)
+  await idle()
+  assert.deepEqual(await requests(), [], 'revoked mail must not reach the model')
+  assert.deepEqual(selectedReplies(await journalOf(world)), [], 'held mail must not select output')
+
+  await policy(MAIL_WORLD.modes.allow)
+  await h.call('queue', { sessionId, scripts: [step(F.mail.report)] })
+  assert.deepEqual(await submit(), F.mail.queued)
+  await idle()
+  assert.equal(await h.call('mailDelivery', { dedupeKey: notice.dedupeKey }), F.mail.admitted)
+  const [mailRequest] = await requests()
+  assert.match(mailRequest.system, F.mail.chatOnly, 'mail keeps its chat-only guard')
+  const expected = [[F.mail.report]]
+  assert.deepEqual(selectedReplies(await journalOf(world)), expected, 'select the final report, not the raw notice')
+
+  // Identical text, even after real Mail admission, does not qualify an unrelated plugin turn.
+  await h.call('queue', { sessionId, scripts: [step(F.mail.report)] })
+  assert.equal((await submit({ ...notice, pluginId: MAIL_WORLD.legacyId, dedupeKey: MAIL_WORLD.legacyId })).status, F.mail.queued.status)
+  await idle()
+  assert.equal((await requests()).length, 2, 'the unrelated notice must actually get a model turn')
+  assert.deepEqual(selectedReplies(await journalOf(world)), expected, 'no new chat selection for the unrelated plugin')
 })
