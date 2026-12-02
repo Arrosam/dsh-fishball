@@ -3675,3 +3675,17 @@ The Bundle and Instance pairs ran back-to-back without our other tests. They do 
 Connector ran baseline, first pass, and rebased second pass consecutively with no other runs from this agent. The old ~1,015 s result was not reproduced. First-pass CPU user+system was 331.02 s vs 326.35 s pre-slim; the small wall increase is not enough to establish a repeatable regression. Second-pass CPU fell to 306.71 s, with wall 12.75 s lower than first pass and 3.73 s higher than baseline. Other machine load varied. Connector executable count is down 108 in this pass and 439 (11.2%) overall, still short of half. The final run had zero failures or TODOs and 222 skips; skipped browser layout changes were not visually verified.
 
 Rebased the local branch onto `128ada02`. The only conflict was the Core recovery test: kept upstream's predicate that waits for the expected answer IDs, not just a count. Both changed packages passed in full after the rebase with the lab SDK. No merge, push, publishing, or real DSH profile use.
+
+## Final staging rebase verification
+
+Rebased `chore/slim` onto `b39a283c`. Kept the upstream notice, bridge and multi-target test versions where they conflicted with slimming, and kept the retired `message_user` suite deleted in favor of its direct-reply replacement coverage. All 12 new upstream test files were unchanged, as was the entire Task Board package. The new assertions in upstream-modified tests were preserved.
+
+Full package runs used isolated temporary homes, the lab SDK `0.2.2-rc.3`, normal package concurrency, and no browser or release integrations.
+
+| Package | Total | Passed | Skipped | Failed | Wall |
+|---|---:|---:|---:|---:|---:|
+| Core | 1,401 | 1,400 | 1 | 0 | 368.87 s |
+| Connector | 3,710 | 3,488 | 222 | 0 | 456.06 s |
+| Task Board | 858 | 847 | 11 | 0 | 285.18 s |
+
+The first Core run hit one fresh credential-handoff failure; the unchanged test passed in both the focused wire run and the full rerun. The first Connector run exposed two missing replacement-turn reports after redirect and an obsolete discovery expectation. Commit `b9eb2407` keeps suppression of the cancelled tree fact separate from ordinary reporting for the replacement turn and checks the exact scoped watch roster without permitting legacy tools. The full Connector rerun passed. No push or merge.
