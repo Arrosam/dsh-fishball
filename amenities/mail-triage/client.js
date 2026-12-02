@@ -101,12 +101,13 @@ window.__ModuleLoader__.load({
       const mode = effectiveMode !== settings.mode ? shownMode + ' · ' + t('savedRoute', { route: t(settings.mode) }) :
         holding ? shownMode + ' · ' + t('holding') : shownMode
       const watch = status.configured ? t(HEALTH[status.watch] ?? 'unavailable') : t('notConfigured')
-      const model = settings.route ? t(routeAvailable ? (status.model === 'idle' ? 'ready' : status.model === 'ready' ? 'ready' : 'holding') : 'unavailable') +
-        ' · ' + displayRoute(settings.route, catalog.providers) : t('unset')
+      const modelState = !settings.route ? 'unset' : !routeAvailable ? 'unavailable' :
+        !settings.excerptConsent || !['idle', 'ready'].includes(status.model) ? 'holding' : 'ready'
+      const model = settings.route ? t(modelState) + ' · ' + displayRoute(settings.route, catalog.providers) : t(modelState)
       const facts = [
         ['mode', mode, holding ? DOT.warning : effectiveMode === MODE.off ? DOT.idle : DOT.ready],
         ['watch', watch, status.watch === 'ready' ? DOT.ready : status.watch === 'idle' ? DOT.idle : DOT.warning],
-        ['model', model, settings.route ? (!routeAvailable ? DOT.error : status.model === 'idle' || status.model === 'ready' ? DOT.ready : DOT.warning) : DOT.idle],
+        ['model', model, { unset: DOT.idle, unavailable: DOT.error, holding: DOT.warning, ready: DOT.ready }[modelState]],
         ...(status.nextModelAt == null ? [] : [['nextProbe', stamp(status.nextModelAt)]]),
         ...(status.nextPollAt == null || status.watch === 'ready' ? [] : [['nextCheck', stamp(status.nextPollAt)]]),
         ['lastScan', stamp(status.lastScanAt)], ['lastClassification', stamp(status.lastClassificationAt)],
@@ -204,7 +205,8 @@ window.__ModuleLoader__.load({
       const dirty = JSON.stringify(draft) !== JSON.stringify(formValue(data.settings))
       const routeChanged = routeKey(draft.route) !== routeKey(data.settings.route)
       const enabling = draft.mode === MODE.live && data.settings.mode !== MODE.live
-      const blocked = draft.route && (routeChanged || enabling) && !draft.excerptConsent
+      const restoringWake = draft.mode === MODE.live && draft.wakeConsent && !data.settings.wakeConsent
+      const blocked = draft.route && (routeChanged || enabling || restoringWake) && !draft.excerptConsent
       const zoneMissing = !draft.timeZone && (draft.digestEnabled || draft.mode !== MODE.off && data.status.configured)
       const invalid = !numberValue(draft.pollIntervalSeconds) || !TIME.test(draft.digestTime) || zoneMissing
       const invalidLive = enabling && (!draft.wakeConsent ? 'wakeRequired' : !draft.route ? 'modelRequired' : null)
