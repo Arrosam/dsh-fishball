@@ -114,8 +114,8 @@ function expectPtcPersona({ tools, sections }) {
 function expectPtc(prompt) {
   const prose = expectPtcPersona(prompt)
   const { tools, system } = prompt
-  assert.ok(!tools.includes(FIXTURE.message), 'message_user should be a PTC binding, not a direct tool')
-  assert.ok(system.includes(FIXTURE.message), 'message_user should remain available in the prompt')
+  assert.ok(!tools.includes(FIXTURE.message), 'historical send is not a direct tool')
+  assert.ok(!system.includes(FIXTURE.message), 'historical send is not a PTC binding or an active instruction')
   assert.ok(system.includes(FIXTURE.guide), 'manager contribution should still be in the prompt')
   return prose
 }
@@ -175,7 +175,7 @@ caseTest(id, '', 'new Fishball manager uses real scoped PTC without changing a n
     assert.match(prose, /(?:check|inspect|review|verify).*results?.*(?:dependent|depend|next)/i)
     assert.ok(!prose.includes(FIXTURE.legacyQuestion), 'Fishball should not teach the old blocking tool')
     assert.ok(prose.includes(FIXTURE.question), 'Fishball should tell the model how to ask the user')
-    assert.match(prose, /\bonly\b[^.\n]*\bmessage_user\b|\bmessage_user\b[^.\n]*\bonly\b/i)
+    assert.match(prose, /\bfinal\b[^.\n]*\bMarkdown\b/i, 'PTC does not replace the final Markdown reply')
   })
 }))
 
@@ -288,7 +288,7 @@ caseTest(id, '', 'persisted ptc=false opts only Fishball out, including a resume
     const agent = await managerAgent(host)
     const prompt = await world.inspect(agent)
     expectNative(prompt)
-    assert.ok(prompt.tools.includes(FIXTURE.message), 'message_user should remain available as a direct tool')
+    assert.ok(!prompt.tools.includes(FIXTURE.message), 'historical send is not a direct tool')
     return agent.id
   })
   await world.boot(async (host) => {

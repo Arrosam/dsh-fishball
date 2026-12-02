@@ -19,7 +19,7 @@ export const C = Object.freeze({
   // The scan reads core's own folder only (../support/core-static.mjs): fishball-shared's no-connector
   // rule is fishball-shared's own test; fishball-ui under ui/ is its own package.
   // The bare ask_user and its ask_user_withdraw belong to the manager; target asks still have target-qualified names.
-  coreTools: ['schedule_create', 'schedule_list', 'schedule_update', 'schedule_delete', 'message_user', 'ask_user', 'ask_user_withdraw'],
+  coreTools: ['schedule_create', 'schedule_list', 'schedule_update', 'schedule_delete', 'ask_user', 'ask_user_withdraw'],
   privateSkill: /^private_skill_/,
   baseTools: ['read', 'read_image', 'working_directory'],
   /**

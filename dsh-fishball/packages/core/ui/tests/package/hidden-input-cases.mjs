@@ -2,8 +2,8 @@
  * R4 (the user, 2026-11-30: managed sessions' requests and reports reach the user only in Fishball's own
  * words): fishball-page registers a Conversation Definition on `ctx.uiConversation.events` (target
  * 'chat') that claims, exclusively, every 'user/message' event whose data.source.kind is 'fishball-event',
- * or whose source is {kind: 'fishball-notice', pluginId: 'fishball-core-pending-requests'}, and builds no
- * view node (buildViewNode always null), so DSH draws no row for them. Other user/message sources (the
+ * or whose source is a Fishball notice from heartbeat, taskboard or the pending-requests reminder,
+ * and builds no view node (buildViewNode always null), so DSH draws no row for them. Other sources (the
  * user, other plugins' notices, schedule reminders, question-card answers) are not claimed. Disposed with
  * the page.
  *
@@ -27,7 +27,8 @@ const H = Object.freeze({
   eventKind: 'fishball-event',
   notice: 'fishball-notice',
   reminder: 'fishball-core-pending-requests',
-  otherPlugins: Object.freeze(['fishball-heartbeat', 'fishball-taskboard', 'fishball-core']),
+  internalWakes: Object.freeze(['fishball-heartbeat', 'fishball-taskboard']),
+  otherPlugin: 'fishball-core',
   /** Other DSH user/message sources (the user's own words, a question-card answer is one too; a schedule). */
   shown: Object.freeze([{ kind: 'user' }, { kind: 'schedule' }, { kind: 'time-context' }, { kind: 'runtime-context' }]),
   otherEvents: Object.freeze(['assistant/message', 'tool/call', 'tool/result', 'turn/start', 'turn/end']),
@@ -61,6 +62,7 @@ const CLAIMED = Object.freeze([
   ['a connector event batch with its records', { kind: H.eventKind, events: [{ key: 'k', eventId: 'e-1', type: 'permission', targetId: 't-a' }] }],
   ['the pending-requests reminder', { kind: H.notice, form: 'plugin', pluginId: H.reminder }],
   ['the pending-requests reminder, minimal source', { kind: H.notice, pluginId: H.reminder }],
+  ...H.internalWakes.map((pluginId) => [pluginId, { kind: H.notice, form: 'plugin', pluginId }]),
 ])
 
 export function registerHiddenInputCases() {
@@ -88,7 +90,7 @@ export function registerHiddenInputCases() {
   // HIDE-EP-02 / HIDE-DT-01: what is never claimed (source kind × pluginId).
   const NOT_CLAIMED = Object.freeze([
     ...H.shown.map((s) => ['source ' + s.kind, s]),
-    ...H.otherPlugins.map((p) => ['a fishball-notice of ' + p, { kind: H.notice, form: 'plugin', pluginId: p }]),
+    ['an unrelated plugin notice', { kind: H.notice, form: 'plugin', pluginId: H.otherPlugin }],
     ['a fishball-notice with no pluginId', { kind: H.notice }],
     ['the reminder pluginId under another kind', { kind: 'user', pluginId: H.reminder }],
     ['no source', undefined],

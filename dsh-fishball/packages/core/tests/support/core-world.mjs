@@ -13,8 +13,7 @@
  * - `requestAs(h, route, {authority, origin, body})`: an owner POST over the listener's socket with an
  *   explicit Host (fetch() cannot set Host), signed in on that authority first.
  *
- * Owned by the wire area (packages/core/tests/support/ is port-core-wire's); manager/ and
- * message-user/ use it too.
+ * Shared by the wire, manager and direct-reply cases.
  */
 import http from 'node:http'
 import { createRequire } from 'node:module'

@@ -26,7 +26,7 @@ const id = 'PERMISSION-NODIRECT'
 const HANDOFF = Object.freeze({
   /** The removed connector words (R1), which an old or foreign connector may still send. */
   noticeCode: 'permission-escalated', autoEscalate: 'autoEscalatePermissions', escalate: 'escalate',
-  notify: 'embed-ui.notify',
+  notify: 'embed-ui.notify', signal: 'embed-ui.attention.signal',
   noticeText: 'This permission needs your decision.', reason: 'Not needed for this task.',
   /** The user's notice forms (2026-11-29). */
   several: (count) => 'Fishball: ' + count + ' questions need your answer',
@@ -45,7 +45,11 @@ const notifyTool = {
     properties: { message: { type: 'string' }, important: { type: 'boolean' } },
   },
 }
-const tools = [...connectorTools(K1.TOOLS), notifyTool]
+const signalTool = {
+  name: HANDOFF.signal, description: 'Light the sidebar indicator.',
+  inputSchema: { type: 'object', properties: { important: { type: 'boolean' } } },
+}
+const tools = [...connectorTools(K1.TOOLS), notifyTool, signalTool]
 const sourceOf = ({ targetId, endpointEpoch, serverName, name }) => ({ targetId, endpointEpoch, serverName, name })
 const calls = (target, name) => target.callsOf(name).map(({ args }) => args)
 /** The cards of the Waiting-for-you frame (GET /api/fishball/asks/events, first frame). */
@@ -227,11 +231,10 @@ const OWN_NOTICE = Object.freeze({
     Object.freeze({ id: 'fbtest-own-c', header: 'FBTEST-H Name', question: 'FBTEST Which name?' }),
   ]),
 })
-caseTest(OWN_NOTICE.id, 'standalone, three questions', "Fishball's own ask_user with 3 questions, standalone with two connected targets → each target receives exactly one important notice \"Fishball: 3 questions need your answer\"; a later answer sends no further notice", testOptions, async () => {
+caseTest(OWN_NOTICE.id, 'standalone, three questions', "Two connected targets each receive one important notice for Fishball's three-question card; answering it and a normal reply do not notify or signal attention", testOptions, async () => {
   const world = await standalone()
   await setWake(world, HANDOFF.wake.window, HANDOFF.wake.deferredSeconds)
   await world.h.call('ensure')
-  const box = mailbox()
   const office = await openTarget(world, HANDOFF.office)
   const lab = await openTarget(world, HANDOFF.lab)
   const filed = await runTool(world, MULTI.ask, { questions: OWN_NOTICE.questions })
@@ -245,6 +248,15 @@ caseTest(OWN_NOTICE.id, 'standalone, three questions', "Fishball's own ask_user 
   const answer = [{ id: OWN_NOTICE.questions[1].id, selected: [], custom: 'FBTEST-C ok' }]
   const result = await world.route(MULTI.askAnswerRoute, { cardId: filed.cardId, answers: answer })
   assert.equal(result.json?.ok, true, result.text)
+  const [request] = await endTurn(world)
+  assert.ok(request, 'the normal chat turn must reach the model')
+  for (const target of [office, lab]) {
+    assert.ok(request.tools.includes(toolNameOf(target.source, HANDOFF.notify)), 'explicit notify must still be offered')
+    assert.ok(!request.tools.includes(toolNameOf(target.source, HANDOFF.signal)), 'raw attention must not be offered')
+  }
   await sleep(MULTI.budget.quietMs)
-  for (const target of [office, lab]) assert.deepEqual(calls(target.remote, HANDOFF.notify), [expected], 'an answer re-notified ' + target.source.name)
+  for (const target of [office, lab]) {
+    assert.deepEqual(calls(target.remote, HANDOFF.notify), [expected], 'answer or ordinary reply re-notified ' + target.source.name)
+    assert.deepEqual(calls(target.remote, HANDOFF.signal), [], 'chat or card notice also signalled ' + target.source.name)
+  }
 })

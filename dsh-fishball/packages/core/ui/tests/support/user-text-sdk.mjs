@@ -42,7 +42,7 @@ function inert() {
 }
 
 /**
- * @returns {{ registry, evaluate(text, facts) -> readonly nodes, display(text, facts) -> string }}
+ * Returns the SDK exports and its live UserText registry, plus evaluate and display helpers.
  *   `registry` is DSH's UserTextRegistry with DSH's own rules registered; register a page's rule on it.
  */
 export function realUserText() {
@@ -84,5 +84,5 @@ export function realUserText() {
   const registry = conversation.userText
   const evaluate = (text, facts = {}) => factory.inject().createUserTextEvaluator()({ text, facts })
   const display = (text, facts) => evaluate(text, facts).map((node) => (node.id === USER_TEXT_SDK.textId ? node.data.display ?? node.data.text : text.slice(node.start, node.end))).join('')
-  return { registry, evaluate, display, rules: () => registry.entries?.() ?? [] }
+  return { sdk: exportsOf, registry, evaluate, display, rules: () => registry.entries?.() ?? [] }
 }

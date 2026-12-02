@@ -72,6 +72,12 @@ export function ops({ ctx, model, world }) {
   }
   const setCore = (enabled) => ctx.pluginManager.setBundleEnabled(N.core, enabled)
   return {
+    async steerFrom({ sessionId, source, text }) {
+      const { createUserMessage } = await importRuntime(N.llm)
+      const agent = await world.agentOf(sessionId)
+      agent.steer(createUserMessage({ source, content: [{ type: 'text', text }] }))
+    },
+    logEvents: ({ sessionId }) => world.logEvents(sessionId),
     shape: () => ({ apiVersion: instance()?.apiVersion, shape: shape(instance()) }),
     /** ensureSession twice: the id after each, and every live session id. */
     async ensure() { const a = await ensure(); const b = await ensure(); return { a, b, id: managerId(), ids: ctx.agents.list().map((x) => x.session.id) } },

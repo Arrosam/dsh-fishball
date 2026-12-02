@@ -258,14 +258,16 @@ export async function navPage(t, { lang = NAV_PAGE.langs[0], openFails = 0, hold
   const show = (id) => { list.set(catalog(id)); current.set({ key: id }) }
   const launcherProps = { wide: false, settingsOpen: false, openSettings: () => { log.openSettings += 1 }, openOnboarding() {}, ...launcher }
   const mounted = []
+  const chatRenderers = new Map()
   const slots = {
     register(options, Component) {
       const key = options.name + ':' + (options.id ?? mounted.length)
       log.registrations.push({ name: options.name, id: options.id, key: options.key, priority: options.priority })
-      // MSG-USER: a chat node renderer (DSH's conversation.chat.node, keyed by node kind) is drawn by DSH
-      // only for an existing node of that kind, always with {node}; this page has no conversation, so
-      // it is recorded and never drawn.
-      if (options.name === NAV_PAGE.slot.chatNode) return () => {}
+      // DSH draws a chat node slot only for a matching node; tests can mount it via renderChatNode.
+      if (options.name === NAV_PAGE.slot.chatNode) {
+        chatRenderers.set(options.key, Component)
+        return () => chatRenderers.delete(options.key)
+      }
       mounted.push({ key, options })
       const props = () => (options.name === NAV_PAGE.slot.launcher ? launcherProps : {})
       shim.mount(key, () => React.createElement(Component, props()))
@@ -355,6 +357,12 @@ export async function navPage(t, { lang = NAV_PAGE.langs[0], openFails = 0, hold
   const nav = () => nodes().find((n) => n.tag === NAV_PAGE.nav.tag && n.props.className?.split(' ').includes(NAV_PAGE.nav.className) && n.props['aria-label'] === NAV_PAGE.nav.label)
   return {
     shim, log, nodes, nav, settle, composed, install, replace,
+    renderChatNode(node) {
+      const Component = chatRenderers.get(node.kind)
+      if (!Component) throw new Error('No chat renderer for ' + node.kind)
+      shim.mount(node.key, () => React.createElement(Component, { node, t: (key) => key }))
+      try { return shim.tree() } finally { shim.unmountRoot(node.key) }
+    },
     /** GENTLE-TOOLS avatar: tear the page scope down now (as DSH unmounting the page), keeping the native services. */
     unmount: async () => { dispose(nativeEffects); await settle() },
     /** MULTI-3: every style rule text the page mounted and still holds. */
