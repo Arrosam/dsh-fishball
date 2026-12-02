@@ -1,27 +1,53 @@
-/**
- * Reading one conversation snapshot (../support/page.mjs SNAPSHOT) by turn, and opening the manager's
- * Fishball page: shared by the page rows and the paging / stream rows.
- */
+import assert from 'node:assert/strict'
+import { after } from 'node:test'
+import { chromeBinary, stopBrowser } from 'fishball-test-helpers/browser'
+import { caseTest } from 'fishball-test-helpers/cases'
+import { scenario } from 'fishball-test-helpers/dsh-world'
 import { openDsh } from '../support/page.mjs'
-import { PAGE, SESSION_ROUTE } from './constants.mjs'
+import { pageWorld } from '../support/world.mjs'
+import { BUDGET, PAGE, READ_ONLY_TOOL, SESSION_ROUTE, SKIP_NO_CHROME } from './constants.mjs'
 
-export const show = (v) => JSON.stringify(v)
-/** The data-chat-turn of the row whose text holds `marker`. */
-export const turnOf = (snap, marker) => snap?.rows.find((r) => r.text.includes(marker))?.turn ?? null
-export const rowsOf = (snap, turn, kind) => (snap?.rows ?? []).filter((r) => r.turn === turn && (kind === undefined || r.kind === kind))
-export const replies = (snap, turn) => rowsOf(snap, turn, PAGE.kinds.reply).filter((r) => r.part === PAGE.response)
-export const messages = (snap, turn) => rowsOf(snap, turn, PAGE.kinds.message)
-export const controlOf = (snap, turn) => snap?.controls.find((c) => c.turn === turn) ?? null
+export const draftStep = (text) => [{ text }, READ_ONLY_TOOL]
+export const turnOf = (snap, marker) => snap.rows.find((row) => row.text === marker)?.turn
+export const markedRows = (snap, marker) => snap.rows.filter((row) => row.inConversation && row.text.startsWith(marker))
+export const visibleTexts = (snap, marker) => markedRows(snap, marker).filter((row) => row.visible).map((row) => row.text)
+export const controlOf = (snap, turn) => snap.controls.find((control) => control.turn === turn)
 
-/** The manager session through the same core route fishball-page reads. */
-export async function managerSession(h) {
+export async function waitForPage(tab, condition, message, budgetMs) {
+  const snap = await tab.until((s) => s.page && condition(s), budgetMs)
+  assert.ok(snap?.page && condition(snap), message)
+  return snap
+}
+
+/** The manager session through the same public route the Fishball page uses. */
+async function managerSession(h) {
   const id = (await h.request(SESSION_ROUTE, { method: 'POST', body: {} })).json?.sessionId
-  if (typeof id !== 'string') throw new Error('no manager session')
+  assert.equal(typeof id, 'string', 'no manager session')
   return id
 }
 
-/** A logged-in tab on the Fishball page; `opened` is the first snapshot with the page mark and `ready(snapshot)`. */
-export async function openFishballPage(h, ready = () => true) {
+export async function withPage(h, run) {
   const tab = await openDsh(h, PAGE.root, PAGE.selectors)
-  return { tab, opened: await tab.until((s) => s.page && ready(s)) }
+  try {
+    await waitForPage(tab, () => true, 'Fishball page did not open')
+    return await run(tab)
+  } finally {
+    await tab.close()
+  }
+}
+
+// One isolated world per entry point. Each case reports the first failing scenario step rather
+// than passing on absent observations. Registration does not boot a world.
+export function releaseCases(home, run) {
+  const browser = Boolean(chromeBinary())
+  after(stopBrowser)
+  const facts = scenario(home, [async (boot, f) => {
+    const h = await boot()
+    await run(h, await managerSession(h), f)
+  }], pageWorld())
+  return (id, title, check) => caseTest(id, '', title, browser ? { timeout: BUDGET.caseMs } : { skip: SKIP_NO_CHROME }, async () => {
+    const f = await facts()
+    if (f.error) throw f.error
+    await check(f)
+  })
 }

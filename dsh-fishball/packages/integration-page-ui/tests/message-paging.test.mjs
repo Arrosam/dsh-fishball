@@ -1,5 +1,4 @@
-// fishball-page's folded replies with DSH's chat paging and a long stream (MSG-PAGING, MSG-STREAM),
-// registered once on the current DSH on a home of their own; see message-page/paging.mjs.
+// Release only: DSH history paging and scroll anchoring with Fishball’s direct replies.
 import { registerPagingCases } from './message-page/paging.mjs'
 
 registerPagingCases()
