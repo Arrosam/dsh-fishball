@@ -163,14 +163,16 @@ export function createSessionSource(ctx) {
       pending.delete(root)
       treeRuns.delete(root)
       batches.delete(root)
-      if (suppressed || end?.byManager) continue
+      // A redirect can start a replacement turn before the cancelled tree reaches idle.
+      // Suppress that tree fact, not the replacement turn’s ordinary report.
+      if (end?.byManager) continue
       const facts = end === undefined ? {} : factsOf(root, end.reason)
       if (end?.turnFinal !== undefined) facts.turnFinal = end.turnFinal
       if (end?.assignment !== undefined && assignmentOf(root)?.id === end.assignment.id && stillLatest(root, end.sequence)) {
         facts.assignment = end.assignment
         settled.set(root, { sequence: end.sequence, assignmentId: end.assignment.id })
       }
-      if (tree !== undefined) {
+      if (tree !== undefined && !suppressed) {
         const { assignment: _assignment, ...report } = facts
         emit(root, tree.assignment, { ...report, kind: kind.treeSettled, run: tree.run, ...(batchId === undefined ? {} : { batchId }) })
       }

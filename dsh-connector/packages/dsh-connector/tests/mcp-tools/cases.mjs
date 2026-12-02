@@ -210,10 +210,10 @@ function partitions(sdk) {
     const got = names(await listed(await w.connect(w.pairOnly(FIXTURE.idP))))
     assert.deepEqual(got, [...PAIR_ONLY.tools])
   })
-  world(sdk, CASE.platEp02, 3, 'watch tools: absent (no listed name contains "watch"; no input declares notifyWhenFinished)', async (t) => {
+  world(sdk, CASE.platEp02, 3, 'only settlement watch grant/revoke are listed; no input declares notifyWhenFinished', async (t) => {
     const w = await toolsWorld(t, sdk)
     const tools = await listed(await w.connect((await w.full(FIXTURE.idP, FIXTURE.nameP)).token))
-    assert.deepEqual(names(tools).filter((n) => REMOVED.watchWord.test(n)), [])
+    assert.deepEqual(names(tools).filter((n) => REMOVED.watchWord.test(n)), [TOOL.sessionWatchGrant, TOOL.sessionWatchRevoke])
     for (const tool of tools) assert.ok(!Object.hasOwn(tool.inputSchema.properties ?? {}, REMOVED.notifyArgument), `${tool.name} declares ${REMOVED.notifyArgument}`)
   })
   world(sdk, CASE.platEp02, 4, 'attention signal without embed-UI: absent from core (no listed name contains "attention")', async (t) => {
