@@ -164,7 +164,8 @@ async function routeIsAvailable(llm, route, signal, listing = listedModels(llm, 
 
 /** Mount only on the hosted child. DSH's exact Fetch registry rejects non-owner peers before invoking this handler. */
 export function mountSettings(ctx, { config, store, onChange, effectiveMode, resumeWake, allowLive = true, now = Date.now } = {}) {
-  const connection = ctx.connection
+  // Fetch is optional for headless child profiles; Cordis access must be explicit.
+  const connection = ctx.get?.('connection') ?? Object.getOwnPropertyDescriptor(ctx, 'connection')?.value
   if (typeof connection?.fetch?.register !== 'function' || typeof connection.requestRejection !== 'function') return
   const lifetime = new AbortController()
   const llm = () => ctx.get(CATALOG.llm)

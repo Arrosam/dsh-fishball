@@ -1,6 +1,6 @@
 # Fishball mail triage — experimental wake pilot
 
-This private workspace is not installed by the Fishball bundle. Phase 2 provides a child backend only: no Mailboxes UI, bundled MCP server or deletion. Use synthetic mail and stub model adapters for verification; Live is opt-in.
+This private workspace is not installed by the Fishball bundle. Enable its standalone bundle in a hosted Fishball child, then open **Plugins → Mail triage → Configure**. No Mailboxes UI, bundled MCP server or deletion. Use synthetic mail and stub model adapters for verification; Live is opt-in.
 
 ## Config and recovery
 
