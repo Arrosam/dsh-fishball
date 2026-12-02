@@ -20,7 +20,7 @@ import fs from 'node:fs'
 import { caseTest, eachSdk } from '@dsh-instance/test-helpers/cases'
 import { show } from '@dsh-instance/test-helpers/json'
 import { wordsOf } from '@dsh-instance/test-helpers/page'
-import { findAll } from '@dsh-instance/test-helpers/react-shim'
+import { findAll, textOf } from '@dsh-instance/test-helpers/react-shim'
 import { packageFile } from '../support/instance.mjs'
 import { CHECK, CREDENTIAL_REF, HEADINGS, HOOK, PAGE_UI, RECONNECT_COPY, ROUTE, SLOT, STAND, STATE, WORDS } from './constants.mjs'
 import { requestsTo, scriptedInstance, statusOf } from './fakes.mjs'
@@ -29,6 +29,8 @@ import { openInstancePage } from './page.mjs'
 
 const byHook = (tree, name, value) => findAll(tree(), (n) => n.props[name] !== undefined && n.props[name] !== false && (value === undefined || String(n.props[name]) === String(value)))
 const primitive = (n) => String(n.props[STAND.primitive] ?? '')
+const DETAILS = Object.freeze({ bundle: 'dsh-fishball-bundle', label: 'Plugin details', changed: 'plugin-manager/changed', available: 'profile' })
+const bundleInfo = (name) => ({ name, installed: true, enabled: true, availability: DETAILS.available })
 /** Everything a request carried: path, query, body and headers. */
 const carried = (page) => page.requests.map((r) => [r.path, r.search, r.body ?? '', JSON.stringify(r.headers)].join(' ')).join('\n')
 
@@ -69,6 +71,45 @@ eachSdk((sdk) => {
   caseTest(sdk, 'HOST-EP-01', '4 not served', 'while the Host serves no dsh-instance namespace the page registers no settings entry', async (t) => {
     const page = await openInstancePage(t, { sdk, respond: scriptedInstance().respond, served: false })
     for (const name of [SLOT.bundleConfig, SLOT.settingsSection, SLOT.fishballEditor]) assert.deepEqual(page.entriesOf(name), [], name)
+  })
+
+  caseTest(sdk, 'HOST-SET-ST-01', 'details', 'Plugin details follows an enabled all-in-one Configure entry and falls back to the instance', async (t) => {
+    const mainBundles = [bundleInfo(PAGE_UI.id)]
+    const opened = []
+    const pluginNavigation = { openBundle: (name) => opened.push(name) }
+    const page = await openInstancePage(t, { sdk, mainBundles, pluginNavigation })
+    const [section] = page.entriesOf(SLOT.settingsSection)
+    assert.equal(page.entriesOf(SLOT.settingsSection).length, 1)
+    assert.equal(section.options.id, PAGE_UI.settingsSectionId)
+    let closed = 0
+    const tree = await page.mount(SLOT.settingsSection, section, { close: () => { closed += 1 }, renderSlot: () => null })
+    const openDetails = async (expected) => {
+      assert.deepEqual(page.entriesOf(SLOT.settingsSection), [section], 'the instance remains the sole shell provider')
+      const buttons = findAll(tree(), (node) => node.tag === 'button' && textOf(node).trim() === DETAILS.label)
+      assert.equal(buttons.length, 1, 'one Plugin details button; rendered ' + wordsOf(tree()))
+      const previous = opened.length
+      await page.press(buttons[0])
+      assert.deepEqual(opened.slice(previous), [expected])
+      assert.equal(closed, opened.length, 'Plugin details closes Settings')
+    }
+
+    await openDetails(PAGE_UI.id) // Standalone instance.
+    const bundle = bundleInfo(DETAILS.bundle)
+    mainBundles.push(bundle)
+    await page.emitRemote(DETAILS.changed)
+    await openDetails(PAGE_UI.id) // Inventory alone is not a local Configure page.
+    const withdraw = page.services.slots.register({ name: SLOT.bundleConfig, key: bundle.name }, () => null)
+    await page.settle()
+    await openDetails(bundle.name)
+    bundle.enabled = false
+    await page.emitRemote(DETAILS.changed)
+    await openDetails(PAGE_UI.id) // A still-live entry is insufficient when the bundle is disabled.
+    bundle.enabled = true
+    await page.emitRemote(DETAILS.changed)
+    await openDetails(bundle.name)
+    withdraw()
+    await page.settle()
+    await openDetails(PAGE_UI.id)
   })
 
   caseTest(sdk, 'HOST-EP-01', '4 summary', "view summary renders the page's one-line summary, not the form", async (t) => {

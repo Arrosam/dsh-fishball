@@ -24,7 +24,7 @@ import { PAGE } from '@dsh-instance/test-helpers/constants'
 import { configForm, pageServices, settle } from '@dsh-instance/test-helpers/page'
 import { primitivesFor } from '@dsh-instance/test-helpers/primitives'
 import { createReactShim, findAll } from '@dsh-instance/test-helpers/react-shim'
-import { cordisOf } from '@dsh-instance/test-helpers/sdk'
+import { importSdk } from '@dsh-instance/test-helpers/sdk'
 import { turn } from '@dsh-instance/test-helpers/wait'
 import { PACKAGE_DIR } from '../support/instance.mjs'
 import { PAGE_UI } from './constants.mjs'
@@ -71,9 +71,10 @@ export function pageClock(settleAll) {
  * @param options.lang - the page language.
  * @param options.respond - `(request) => Response | Promise<Response>` for the page's fetch.
  * @param options.mainBundles - BundleInfo[] that DSH's own listBundles answers; omit for no service.
+ * @param options.pluginNavigation - optional recording navigation service.
  * @param options.served - whether the Host serves the instance's settings namespace (default true).
  */
-export async function openInstancePage(t, { sdk, lang = 'en', respond, mainBundles, served = true }) {
+export async function openInstancePage(t, { sdk, lang = 'en', respond, mainBundles, pluginNavigation, served = true }) {
   const requests = []
   const errors = []
   const loads = new Set()
@@ -105,6 +106,22 @@ export async function openInstancePage(t, { sdk, lang = 'en', respond, mainBundl
   const graph = [{ id: PAGE_UI.id, rev: 'test' }]
   const table = moduleTable({ page, platform, graph, loadChunk: (_owner, file) => { const load = Promise.resolve().then(() => run(file)); loads.add(load); load.finally(() => loads.delete(load)).catch(() => {}); return load } })
   const services = pageServices(shim, lang)
+  // DSH notifies subscribers when a Configure entry arrives or is withdrawn.
+  const { slots } = services
+  const { register } = slots
+  const listeners = new Map()
+  const notify = (name) => { for (const fn of [...(listeners.get(name) ?? [])]) fn() }
+  slots.subscribe = (name, listener) => {
+    if (!listeners.has(name)) listeners.set(name, new Set())
+    const list = listeners.get(name)
+    list.add(listener)
+    return () => list.delete(listener)
+  }
+  slots.register = (options, Component) => {
+    const dispose = register(options, Component)
+    notify(options.name)
+    return () => { dispose(); notify(options.name) }
+  }
   const form = configForm({ enabled: true })
   const directory = {
     status: 'ready', view: { namespaces: served ? [{ ns: PAGE_UI.id }] : [], writable: true, hasDocument: true }, error: null,
@@ -119,10 +136,11 @@ export async function openInstancePage(t, { sdk, lang = 'en', respond, mainBundl
       return () => { if (typeof dispose === 'function') dispose() }
     },
   }
+  const { Context, Service } = await importSdk(sdk, '@deepseek-ai/cordis')
   const remoteListeners = new Map()
   const remote = {
-    // Model the strict proxy even when the separately injected service is available.
-    get pluginManager() { throw new Error('cannot get property "remote.pluginManager" without inject') },
+    // Let the SDK enforce injection for nested namespaces as it does for DSH's Remote.
+    [Service.tracker]: { associate: 'remote', property: 'ctx' },
     $on(name, listener) {
       const list = remoteListeners.get(name) ?? new Set()
       remoteListeners.set(name, list)
@@ -130,8 +148,8 @@ export async function openInstancePage(t, { sdk, lang = 'en', respond, mainBundl
       return () => list.delete(listener)
     },
   }
-  const Context = await cordisOf(sdk)
   const root = new Context()
+  if (pluginNavigation) root.provide('pluginNavigation', pluginNavigation)
   root.provide('slots', services.slots)
   root.provide('locale', services.locale)
   root.provide('configForms', configForms)
@@ -149,6 +167,10 @@ export async function openInstancePage(t, { sdk, lang = 'en', respond, mainBundl
   const api = {
     shim, React, requests, errors, services, clock, document: page.document,
     settle: settleAll,
+    async emitRemote(name) {
+      for (const listener of [...(remoteListeners.get(name) ?? [])]) listener()
+      await settleAll()
+    },
     /** Move the page clock by `ms`. */
     tick: (ms) => clock.tick(ms),
     /** The page becomes hidden or visible (document.hidden), as a browser tab does. */
