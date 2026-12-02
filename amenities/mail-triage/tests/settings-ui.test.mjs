@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { mkdtemp, rm } from 'node:fs/promises'
 import { test } from 'node:test'
 import { applyWith } from '../index.js'
-import { MAIL, ZONE } from './fixtures.mjs'
+import { MAIL, VERDICT, world, ZONE } from './fixtures.mjs'
 import { fakeOwnerConnection } from './phase2-http.mjs'
 import { fakeLlm, OTHER_PROVIDER, PRIMARY } from './phase2-llm.mjs'
 
@@ -159,4 +159,56 @@ test('settings do not expose credentials or accept literal passwords and unknown
   const saved = await ui.write(settings, change)
   assert.equal(saved.pollIntervalSeconds, POLL.minSeconds)
   assert.deepEqual((await ui.read()).settings, saved)
+})
+
+test('disabling the daily digest suspends sealing and delivery, not important wakes', CASE, async (t) => {
+  const clock = { start: '2026-02-10T08:00:00Z', firstDue: '2026-02-10T09:00:00Z', nextDue: '2026-02-11T09:00:00Z' }
+  const [firstUid, nextUid, importantUid] = [1, 2, 3]
+  const wakeGapMs = 60_000
+  const submitted = []
+  let delivery = 'pending'
+  const w = await world(t, {
+    start: clock.start,
+    wake: { async submit({ dedupeKey, text }) {
+      submitted.push({ dedupeKey, text })
+      return { status: 'queued', delivery }
+    } },
+  })
+  let revision = 0
+  async function enableDigest(digestEnabled) {
+    const settings = { revision: ++revision, mode: MODE.live, route: PRIMARY, excerptConsent: true,
+      wakeConsent: true, pollIntervalSeconds: POLL.minSeconds, digestTime: DIGEST.defaultTime,
+      timeZone: ZONE.utc, digestEnabled }
+    await w.store.change((draft) => { draft.ownerSettings = settings })
+    await w.shadow.settingsChanged?.()
+  }
+
+  await enableDigest(true)
+  await w.tick()
+  const firstHeld = w.add(firstUid, { answer: VERDICT.ambiguous })
+  await w.after(wakeGapMs)
+  await w.at(clock.firstDue)
+  assert.equal(submitted.length, 1, 'enabled digest submits held mail')
+  const [original] = submitted
+  assert.ok(original.text.includes(firstHeld))
+
+  await enableDigest(false)
+  w.add(nextUid, { answer: VERDICT.ambiguous })
+  await w.after(wakeGapMs)
+  const disabled = await w.at(clock.nextDue)
+  assert.equal(disabled.batches.filter(({ kind }) => kind === 'digest').length, 1, 'disabled digest does not seal again')
+  assert.deepEqual(submitted, [original], 'previously sealed digest remains parked')
+
+  delivery = 'admitted'
+  const important = w.add(importantUid, { answer: VERDICT.important })
+  await w.after(wakeGapMs)
+  await w.after(wakeGapMs)
+  assert.equal(submitted.length, 2, 'important mail still wakes without retrying the digest')
+  assert.ok(submitted[1].text.includes(important))
+  assert.notEqual(submitted[1].dedupeKey, original.dedupeKey)
+
+  await enableDigest(true)
+  await w.after(wakeGapMs)
+  assert.equal(submitted.length, 3)
+  assert.deepEqual(submitted[2], original, 'reenabling retries the original sealed digest')
 })
