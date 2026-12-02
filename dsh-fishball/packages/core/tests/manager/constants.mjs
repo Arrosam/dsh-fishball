@@ -163,7 +163,8 @@ export const PERSONA_WATCHDOG = Object.freeze({
   running: /\brunning\b/i,
   tempCopy: Object.freeze({
     file: path.join('src', 'persona.js'),
-    copied: Object.freeze(['src', 'contracts', 'package.json']),
+    // The persona also imports the recommendation catalog shipped inside the core bundle.
+    copied: Object.freeze(['src', 'contracts', 'package.json', path.join('ui', 'src', 'recommended.js')]),
     sharedPackage: 'fishball-shared',
     tmpPrefix: 'fbtest-wd-persona-',
     nodeModules: 'node_modules',
