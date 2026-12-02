@@ -6,6 +6,12 @@
   "license": "MIT",
   "type": "module",
   "main": "./index.js",
+  "dsh": {
+    "client": {
+      "platform": "web",
+      "inject": ["@deepseek-ai/dsh-client-locale", "@deepseek-ai/dsh-client-ui-plugin-manager"]
+    }
+  },
   "scripts": {
     "test": "node ../../scripts/test.mjs fishball-mail-triage",
     "status": "node ./status.js"
