@@ -178,15 +178,12 @@ const allLeftovers = (dir) => RETIRED_COPIES.leftovers.map((entry) => [dir, entr
 
 /**
  * PLACE-RETIRED-03 decision table, the board's on-disk state before a copy start: [part, copy-folder
- * entries ([folder, entry]), whether the profile declares it]. Absent and one-copy rows are R2's boundaries.
+ * entries ([folder, entry]), whether the profile declares it]. The restart checks the absent state after cleanup.
  */
 const COPY_STATES = [
-  ['absent', [], false],
   ['vendor copy only', [[VENDOR, RETIRED_BOARD.name]], true],
   ['node_modules copy only', [[MODULES, RETIRED_BOARD.name]], true],
-  ['both copies, declared', CHILD.copyDirs.map((dir) => [dir, RETIRED_BOARD.name]), true],
   ['both copies, undeclared', CHILD.copyDirs.map((dir) => [dir, RETIRED_BOARD.name]), false],
-  ['swap leftovers only', CHILD.copyDirs.flatMap(allLeftovers), false],
   ['both copies and swap leftovers', CHILD.copyDirs.flatMap((dir) => [[dir, RETIRED_BOARD.name], ...allLeftovers(dir)]), true],
 ]
 

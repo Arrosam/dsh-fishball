@@ -10,7 +10,7 @@
  * | CPU-DT-CARD | decision table over check status and job | update/current/unsure/failed/none × job | "Update to x" only for update with no job |
  * | CPU-EP-MANAGED | EP | managed rows | read-only cards: name, version, source Tag; no Switch, trash, Update |
  * | CPU-ST-AUTO | state transition | first open × checkedAt × available | one automatic check only on first open with checkedAt null and available |
- * | CPU-ST-POLL | page clock | checking / running / staged only / idle | GET updates about once a second only while a check or job runs |
+ * | CPU-ST-POLL | page clock | already checking / running → staged | GET updates about once a second while active, then stop once staged |
  * | CPU-EP-LINE | EP over the state | checking; progress; failed verified/required; staged on/off; available count; up to date | the line's words |
  * | CPU-DT-LOCK | decision table staged × instance on × recovery | tab Install, Switch, trash; Add-menu item; detail Use/Install | disabled when staged-and-on (shortcuts also for recovery) |
  * | CPU-ST-AUTO refused | state transition | Host refuses the automatic check | reopening checks again |
@@ -173,23 +173,15 @@ for (const sdk of SDKS.updates) {
     assert.equal(posts(page, ROUTES.check).length, 1, 'a second automatic check in one page session')
   })
 
-  for (const [part, updates, polls] of [
-    ['checking', { ...IDLE, checking: true }, true],
-    ['job running', { ...IDLE, job: job([{ name: A, from: '1.0.0', to: '1.1.0', state: 'running', phase: 'installing' }]) }, true],
-    ['staged only', { ...IDLE, staged: STAGED }, false],
-    ['idle', IDLE, false],
-  ]) {
-    caseTest(sdk, 'CPU-ST-POLL', part, 'GET plugins/updates about once a second only while a check or job runs: ' + polls, async (t) => {
-      const { page } = await open(t, sdk, updates)
-      const before = requestsTo(page, 'GET', ROUTES.updates).length
-      await page.tick(3500)
-      const reads = requestsTo(page, 'GET', ROUTES.updates).length - before
-      if (polls) assert.ok(reads >= 2 && reads <= 5, 'reads in 3.5 s: ' + reads)
-      else assert.equal(reads, 0, 'the idle tab kept polling')
-    })
-  }
+  caseTest(sdk, 'CPU-ST-POLL', 'checking', 'polls after mounting while a check is already running', async (t) => {
+    const { page } = await open(t, sdk, { ...IDLE, checking: true })
+    const before = requestsTo(page, 'GET', ROUTES.updates).length
+    await page.tick(3500)
+    const reads = requestsTo(page, 'GET', ROUTES.updates).length - before
+    assert.ok(reads >= 2 && reads <= 5, 'reads in 3.5 s: ' + reads)
+  })
 
-  caseTest(sdk, 'CPU-ST-POLL', 'running → staged → cleared', 'the tab follows the job and stops reading once it no longer runs', async (t) => {
+  caseTest(sdk, 'CPU-ST-POLL', 'running → staged', 'the tab follows the job and stops reading once it no longer runs', async (t) => {
     const items = [{ name: A, from: '1.0.0', to: '1.1.0', state: 'running', phase: 'installing' }, { name: B, from: '1.0.0', to: '2.0.0', state: 'queued' }]
     const { page, tree, w } = await open(t, sdk, { ...IDLE, job: job(items) })
     assert.equal(lineWords(tree).includes(WORDS.progress({ i: 1, n: 2, name: A, from: '1.0.0', to: '1.1.0' })), true, lineWords(tree))
@@ -207,7 +199,6 @@ for (const sdk of SDKS.updates) {
   for (const [part, updates, expected] of [
     ['checking', { ...IDLE, checking: true, rows: {} }, WORDS.checking],
     ['failed, verified', { ...IDLE, job: job([{ name: A, from: '1.0.0', to: '1.1.0', state: 'failed', code: 'verification-failed', recovery: 'verified', restored: '1.0.0' }, { name: B, from: '1.0.0', to: '2.0.0', state: 'not-attempted' }], false) }, new RegExp(WORDS.rolledBack('1.0.0'))],
-    ['staged, instance on', { ...IDLE, staged: STAGED }, WORDS.restartNeeded],
     ['staged, instance off', { ...IDLE, applies: 'next-start', staged: STAGED }, WORDS.nextStart],
     ['two available', IDLE, /\b2\b/],
     ['up to date', { ...IDLE, rows: { [C]: ROWS[C] } }, WORDS.upToDate],

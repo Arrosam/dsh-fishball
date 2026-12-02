@@ -521,3 +521,351 @@ UIM-EP-02 row 6 [SDK 0.2.2-rc.3] a ticket replayed under another loopback name i
 UIM-DT-01 row 7 [SDK 0.2.2-rc.3] I + U: no relay over the lifecycle wire — TODO X-MATRIX (row 7: no traffic over the lifecycle wire other than lifecycle)
 UIM-DT-01 C-WIRE [SDK 0.2.2-rc.3] full real connector row supplies dshConnectorUi (C-WIRE; stand-in used above)
 ```
+
+### Instance
+
+Same worktree and wired lab SDK for both runs: Node 24.22.2, DSH 0.2.2-rc.3 only, browser disabled, isolated HOME/XDG/temp/npm cache, normal workspace package runner, no release integrations. Logs: before-dsh-instance.tap and final-dsh-instance.tap; wall sample metadata: wall.jsonl. One clean before and one clean after: not a median or controlled benchmark; concurrent worktree agents may affect timing.
+
+| Metric | Before | After |
+|---|---:|---:|
+| Tracked production/tool LOC | 12137 | 12137 |
+| Tracked test/support LOC | 16220 | 16093 |
+| Runner-discovered test files | 47 | 47 |
+| TAP tests (all executed and passed) | 1271 | 1122 |
+| Failed/cancelled/skipped/TODO | 0 | 0 |
+| Runner wall seconds | 35.84 | 31.00 |
+
+149 fewer executable cases (11.7%, short of ~50%); 127 fewer physical test/support lines. Step 1 plan's test LOC of 16222 is not used as the before numerator; the same tracked-file procedure was applied to current HEAD and worktree. An intermediate run ('after') caught a fixture registration typo, corrected before 'final'.
+
+#### Retained observable contracts and rationale
+
+- Readiness still requires all gates; child and host each refuse an unsafe published origin, the origin boundary keeps the complete unsafe matrix, and late signals after stop remain covered. Shutdown/restart/HMR/owner succession suites unchanged.
+- Placement still covers live/copy transitions, disabled bundles, interrupted placement, exact exclusions and refused paths, owned retirement on restart, near misses, unrelated packages, and foreign slot/vendor safety.
+- Permission oracles assert actual modes, untouched symlink targets and preserved sentinel content. Hosted-record permission/redaction/notice and provider/credential suites unchanged.
+- Onboarding still tests absent channel, a failed read and a catalog sans namespace; durable choice/refusals, marker modes, reload and completion races unchanged.
+- Updates still cover opening during active work, visibility, stale responses, error retry, progress, quiet staged/idle, verification/rollback gates and staged restart; job execution/coalescing/stop on first error unchanged.
+
+DIR-EP-01/02: keep empty and relative-subpath at ensure boundary, relative-subpath at layout wiring. DIR-EP-04 ancestor → DIR-EP-03 ancestor, retaining layout alias. DIR-BVA-06 → DIR-ST-05 idempotent private reuse. DIR-BVA-07 0755 → DIR-ST-08 (private mode plus sentinel); 0744/0711 → 0750 and 0705 (group and other non-write bits); keep single read/x bit boundaries and 0555/0500 owner mode. DIR-BVA-09 0722/0770/0707/0775/0757 → 0720/0702 single write bits plus 0777 combined and 0520 no-owner-write. DIR-DT-14 → DIR-ST-20; DIR-DT-15 all → DIR-ST-19 (representative 0755 through layout), DIR-BVA-07 + DIR-ST-08 (full mask mechanism). DIR-DT-16 except 0720 → DIR-BVA-09 boundary cases; retain layout writable refusal, link and file. DIR-EP-12 0600 → DIR-EP-12 0700 and DIR-DT-18. DIR-BVA-22 → DIR-EP-21 repeat call; DIR-BVA-23 0750/0711/0775/0777 → 0755 non-write and 0720/0702 independent write bits.
+
+IREADY-DT-01: 32 Cartesian rows → all-ready (15) and one missing gate at a time (14/13/11/7/31), plus IREADY-ST-02 cold → stop → late signals. DT-02 and EP-04 use representative unsafe origin once per child/host caller; EP-01 retains all origin partitions.
+
+CPU-ST-POLL idle/staged → CPU-POLL-IDLE; mounted running → existing running-to-staged trajectory (also verifies progress); mounted checking remains. CPU-EP-LINE staged/on → same trajectory. CPU-POLL-REG → CPU-POLL-CHECK hidden empty, first read. CPU-POLL-CHECK/JOB Cartesian timing×visibility → partitioned rows, retain both time boundaries, both visibility modes, all outcomes, and both job actions crossed with each job outcome. CPU-POLL-IDLE/ERR/UNMOUNT redundant visibility copies → retained partition rows with visibility represented; stale success and all stale failures unchanged.
+
+ONBOARD-HOST-DT-02/03/04 → DT-02 cold → read rejection → namespace absent, asserts unchanged incomplete state, no marker, then preserved catalog. Completion, saved choice and race tests are unchanged.
+
+SHIP-DT-01: keep every positive kind with no exclusion, folder-before and folder-after on every kind, and one single-file exclusion per kind. Keep slashless normalization, nonexistent and sibling-prefix exclusions on folder recursion rather than multiplying these by include kind and order; keep SHIP-EP-01/02 and composition regression.
+
+PLACE-RETIRED-03: absent → second copy start after cleanup; declared-both/leftovers-only → combined declared copies + leftovers, with absent and stale-manifest boundaries still exercised by the surviving undeclared copies row and restart. Keep single-copy cases for both directories. PLACE-RETIRED-01/02 live/copy wiring and -04/-05 link and foreign directory safety stay unchanged.
+
+#### Exact baseline TAP names missing from final (includes renamed cases)
+
+All mapped surviving cases use SDK 0.2.2-rc.3. For replacements shown as case ID + partition, the descriptions above explain which oracle survives. Cases removed from Cartesian matrices are mapped to the relevant control or representatives rather than claiming the exact removed combination still executes.
+
+- CPU-POLL-REG hidden check, empty result [SDK 0.2.2-rc.3] a hidden tab leaves "Checking for updates…" within two intervals once the Host reports the check done with no rows
+  → CPU-POLL-CHECK hidden, empty result, done on read 1
+- CPU-POLL-CHECK visible, empty result, done on read 1 [SDK 0.2.2-rc.3] idle → checking → done: the outcome shows at the completing read, then polling stops
+  → CPU-POLL-CHECK hidden, empty result, done on read 1
+- CPU-POLL-CHECK visible, empty result, done on read 3 [SDK 0.2.2-rc.3] idle → checking → done: the outcome shows at the completing read, then polling stops
+  → CPU-POLL-CHECK hidden, empty result, done on read 1
+- CPU-POLL-CHECK visible, one update, done on read 1 [SDK 0.2.2-rc.3] idle → checking → done: the outcome shows at the completing read, then polling stops
+  → CPU-POLL-CHECK visible, one update, done on read 3
+- CPU-POLL-CHECK visible, up to date, done on read 1 [SDK 0.2.2-rc.3] idle → checking → done: the outcome shows at the completing read, then polling stops
+  → CPU-POLL-CHECK hidden, up to date, done on read 3
+- CPU-POLL-CHECK visible, up to date, done on read 3 [SDK 0.2.2-rc.3] idle → checking → done: the outcome shows at the completing read, then polling stops
+  → CPU-POLL-CHECK hidden, up to date, done on read 3
+- CPU-POLL-CHECK visible, failed job item, done on read 3 [SDK 0.2.2-rc.3] idle → checking → done: the outcome shows at the completing read, then polling stops
+  → CPU-POLL-CHECK visible, failed job item, done on read 1
+- CPU-POLL-JOB visible, Update to, failed, done on read 3 [SDK 0.2.2-rc.3] idle → job running → outcome: progress until the completing read, then the outcome, then polling stops
+  → CPU-POLL-JOB visible, Update to, failed, done on read 1
+- CPU-POLL-JOB visible, Update to, staged, done on read 1 [SDK 0.2.2-rc.3] idle → job running → outcome: progress until the completing read, then the outcome, then polling stops
+  → CPU-POLL-JOB hidden, Update to, staged, done on read 3
+- CPU-POLL-JOB visible, Update to, staged, done on read 3 [SDK 0.2.2-rc.3] idle → job running → outcome: progress until the completing read, then the outcome, then polling stops
+  → CPU-POLL-JOB hidden, Update to, staged, done on read 3
+- CPU-POLL-JOB visible, Update all, failed, done on read 1 [SDK 0.2.2-rc.3] idle → job running → outcome: progress until the completing read, then the outcome, then polling stops
+  → CPU-POLL-JOB hidden, Update all, failed, done on read 1
+- CPU-POLL-JOB visible, Update all, failed, done on read 3 [SDK 0.2.2-rc.3] idle → job running → outcome: progress until the completing read, then the outcome, then polling stops
+  → CPU-POLL-JOB hidden, Update all, failed, done on read 1
+- CPU-POLL-JOB visible, Update all, staged, done on read 1 [SDK 0.2.2-rc.3] idle → job running → outcome: progress until the completing read, then the outcome, then polling stops
+  → CPU-POLL-JOB visible, Update all, staged, done on read 3
+- CPU-POLL-IDLE visible, staged, restart pending [SDK 0.2.2-rc.3] nothing runs: no GET plugins/updates over several intervals
+  → CPU-POLL-IDLE hidden, staged, restart pending
+- CPU-POLL-IDLE visible, finished failed job [SDK 0.2.2-rc.3] nothing runs: no GET plugins/updates over several intervals
+  → CPU-POLL-IDLE hidden, finished failed job
+- CPU-POLL-ERR visible, network error [SDK 0.2.2-rc.3] a failed read during a check keeps "Checking…" and the poll; the next successful done read clears it
+  → CPU-POLL-ERR hidden, network error
+- CPU-POLL-UNMOUNT visible [SDK 0.2.2-rc.3] unmounting the tab while a check runs stops its reads
+  → CPU-POLL-UNMOUNT hidden
+- CPU-POLL-CHECK hidden, empty result, done on read 3 [SDK 0.2.2-rc.3] idle → checking → done: the outcome shows at the completing read, then polling stops
+  → CPU-POLL-CHECK hidden, empty result, done on read 1
+- CPU-POLL-CHECK hidden, one update, done on read 1 [SDK 0.2.2-rc.3] idle → checking → done: the outcome shows at the completing read, then polling stops
+  → CPU-POLL-CHECK visible, one update, done on read 3
+- CPU-POLL-CHECK hidden, one update, done on read 3 [SDK 0.2.2-rc.3] idle → checking → done: the outcome shows at the completing read, then polling stops
+  → CPU-POLL-CHECK visible, one update, done on read 3
+- CPU-POLL-CHECK hidden, up to date, done on read 1 [SDK 0.2.2-rc.3] idle → checking → done: the outcome shows at the completing read, then polling stops
+  → CPU-POLL-CHECK hidden, up to date, done on read 3
+- CPU-POLL-CHECK hidden, failed job item, done on read 1 [SDK 0.2.2-rc.3] idle → checking → done: the outcome shows at the completing read, then polling stops
+  → CPU-POLL-CHECK visible, failed job item, done on read 1
+- CPU-POLL-CHECK hidden, failed job item, done on read 3 [SDK 0.2.2-rc.3] idle → checking → done: the outcome shows at the completing read, then polling stops
+  → CPU-POLL-CHECK visible, failed job item, done on read 1
+- CPU-POLL-JOB hidden, Update to, failed, done on read 1 [SDK 0.2.2-rc.3] idle → job running → outcome: progress until the completing read, then the outcome, then polling stops
+  → CPU-POLL-JOB visible, Update to, failed, done on read 1
+- CPU-POLL-JOB hidden, Update to, failed, done on read 3 [SDK 0.2.2-rc.3] idle → job running → outcome: progress until the completing read, then the outcome, then polling stops
+  → CPU-POLL-JOB visible, Update to, failed, done on read 1
+- CPU-POLL-JOB hidden, Update to, staged, done on read 1 [SDK 0.2.2-rc.3] idle → job running → outcome: progress until the completing read, then the outcome, then polling stops
+  → CPU-POLL-JOB hidden, Update to, staged, done on read 3
+- CPU-POLL-JOB hidden, Update all, failed, done on read 3 [SDK 0.2.2-rc.3] idle → job running → outcome: progress until the completing read, then the outcome, then polling stops
+  → CPU-POLL-JOB hidden, Update all, failed, done on read 1
+- CPU-POLL-JOB hidden, Update all, staged, done on read 1 [SDK 0.2.2-rc.3] idle → job running → outcome: progress until the completing read, then the outcome, then polling stops
+  → CPU-POLL-JOB visible, Update all, staged, done on read 3
+- CPU-POLL-JOB hidden, Update all, staged, done on read 3 [SDK 0.2.2-rc.3] idle → job running → outcome: progress until the completing read, then the outcome, then polling stops
+  → CPU-POLL-JOB visible, Update all, staged, done on read 3
+- CPU-POLL-IDLE hidden, idle [SDK 0.2.2-rc.3] nothing runs: no GET plugins/updates over several intervals
+  → CPU-POLL-IDLE visible, idle
+- CPU-POLL-IDLE hidden, staged, next start [SDK 0.2.2-rc.3] nothing runs: no GET plugins/updates over several intervals
+  → CPU-POLL-IDLE visible, staged, next start
+- CPU-POLL-ERR hidden, HTTP 500 [SDK 0.2.2-rc.3] a failed read during a check keeps "Checking…" and the poll; the next successful done read clears it
+  → CPU-POLL-ERR visible, HTTP 500
+- CPU-POLL-ERR hidden, ok false [SDK 0.2.2-rc.3] a failed read during a check keeps "Checking…" and the poll; the next successful done read clears it
+  → CPU-POLL-ERR visible, ok false
+- CPU-ST-POLL checking [SDK 0.2.2-rc.3] GET plugins/updates about once a second only while a check or job runs: true
+  → CPU-ST-POLL checking
+- CPU-ST-POLL job running [SDK 0.2.2-rc.3] GET plugins/updates about once a second only while a check or job runs: true
+  → CPU-ST-POLL running → staged
+- CPU-ST-POLL staged only [SDK 0.2.2-rc.3] GET plugins/updates about once a second only while a check or job runs: false
+  → CPU-POLL-IDLE hidden, staged, restart pending
+- CPU-ST-POLL idle [SDK 0.2.2-rc.3] GET plugins/updates about once a second only while a check or job runs: false
+  → CPU-POLL-IDLE visible, idle
+- CPU-ST-POLL running → staged → cleared [SDK 0.2.2-rc.3] the tab follows the job and stops reading once it no longer runs
+  → CPU-ST-POLL running → staged
+- CPU-EP-LINE staged, instance on [SDK 0.2.2-rc.3] the one status line says: /Restart needed/
+  → CPU-ST-POLL running → staged
+- DIR-EP-02 empty string [SDK 0.2.2-rc.3] prepareLayout rejects non-absolute mainHome (empty string) with INVALID_MAIN_HOME
+  → DIR-EP-02 relative subpath
+- DIR-EP-01 current dot [SDK 0.2.2-rc.3] ensureFishballDirectory rejects non-absolute mainHome (current dot) with INVALID_MAIN_HOME
+  → DIR-EP-01 empty string; DIR-EP-01 relative subpath
+- DIR-EP-02 current dot [SDK 0.2.2-rc.3] prepareLayout rejects non-absolute mainHome (current dot) with INVALID_MAIN_HOME
+  → DIR-EP-02 relative subpath
+- DIR-EP-01 single relative segment [SDK 0.2.2-rc.3] ensureFishballDirectory rejects non-absolute mainHome (single relative segment) with INVALID_MAIN_HOME
+  → DIR-EP-01 empty string; DIR-EP-01 relative subpath
+- DIR-EP-02 single relative segment [SDK 0.2.2-rc.3] prepareLayout rejects non-absolute mainHome (single relative segment) with INVALID_MAIN_HOME
+  → DIR-EP-02 relative subpath
+- DIR-EP-04 ancestor [SDK 0.2.2-rc.3] prepareLayout rejects symlinked mainHome (ancestor) with INVALID_MAIN_HOME and creates nothing
+  → DIR-EP-03 alias; DIR-EP-03 ancestor
+- DIR-BVA-06 main [SDK 0.2.2-rc.3] BVA: existing 0o700 <mainHome>/fishball succeeds unchanged at 0o700
+  → DIR-ST-05 main
+- DIR-BVA-07 row 0o755 (group+other rx) [SDK 0.2.2-rc.3] BVA/EP tightenable mode 0o755 (group+other rx): succeeds and tightens to 0o700
+  → DIR-ST-08 main
+- DIR-BVA-07 row 0o711 (group+other x only) [SDK 0.2.2-rc.3] BVA/EP tightenable mode 0o711 (group+other x only): succeeds and tightens to 0o700
+  → DIR-BVA-07 row 0o750 (group rx only); DIR-BVA-07 row 0o705 (other rx only); DIR-BVA-07 row 0o740 (group r only); DIR-BVA-07 row 0o704 (other r only); DIR-BVA-07 row 0o710 (group x only); DIR-BVA-07 row 0o701 (other x only); DIR-BVA-07 row 0o555 (no owner write -> 0o500 without escalating owner w); DIR-BVA-07 row 0o500 (owner rx already private -> stays 0o500)
+- DIR-BVA-07 row 0o744 (group+other r only) [SDK 0.2.2-rc.3] BVA/EP tightenable mode 0o744 (group+other r only): succeeds and tightens to 0o700
+  → DIR-BVA-07 row 0o750 (group rx only); DIR-BVA-07 row 0o705 (other rx only); DIR-BVA-07 row 0o740 (group r only); DIR-BVA-07 row 0o704 (other r only); DIR-BVA-07 row 0o710 (group x only); DIR-BVA-07 row 0o701 (other x only); DIR-BVA-07 row 0o555 (no owner write -> 0o500 without escalating owner w); DIR-BVA-07 row 0o500 (owner rx already private -> stays 0o500)
+- DIR-BVA-09 row 0o722 (group-write + other-write only) [SDK 0.2.2-rc.3] BVA/EP refused writable mode 0o722 (group-write + other-write only): fails with UNSAFE_DIRECTORY and leaves mode unchanged
+  → DIR-BVA-09 row 0o720 (boundary: group-write bit only); DIR-BVA-09 row 0o702 (boundary: other-write bit only); DIR-BVA-09 row 0o777 (world-writable); DIR-BVA-09 row 0o520 (no owner write + group-write)
+- DIR-BVA-09 row 0o770 (group rwx) [SDK 0.2.2-rc.3] BVA/EP refused writable mode 0o770 (group rwx): fails with UNSAFE_DIRECTORY and leaves mode unchanged
+  → DIR-BVA-09 row 0o720 (boundary: group-write bit only); DIR-BVA-09 row 0o702 (boundary: other-write bit only); DIR-BVA-09 row 0o777 (world-writable); DIR-BVA-09 row 0o520 (no owner write + group-write)
+- DIR-BVA-09 row 0o707 (other rwx) [SDK 0.2.2-rc.3] BVA/EP refused writable mode 0o707 (other rwx): fails with UNSAFE_DIRECTORY and leaves mode unchanged
+  → DIR-BVA-09 row 0o720 (boundary: group-write bit only); DIR-BVA-09 row 0o702 (boundary: other-write bit only); DIR-BVA-09 row 0o777 (world-writable); DIR-BVA-09 row 0o520 (no owner write + group-write)
+- DIR-BVA-09 row 0o775 (group-writable + other rx) [SDK 0.2.2-rc.3] BVA/EP refused writable mode 0o775 (group-writable + other rx): fails with UNSAFE_DIRECTORY and leaves mode unchanged
+  → DIR-BVA-09 row 0o720 (boundary: group-write bit only); DIR-BVA-09 row 0o702 (boundary: other-write bit only); DIR-BVA-09 row 0o777 (world-writable); DIR-BVA-09 row 0o520 (no owner write + group-write)
+- DIR-BVA-09 row 0o757 (other-writable + group rx) [SDK 0.2.2-rc.3] BVA/EP refused writable mode 0o757 (other-writable + group rx): fails with UNSAFE_DIRECTORY and leaves mode unchanged
+  → DIR-BVA-09 row 0o720 (boundary: group-write bit only); DIR-BVA-09 row 0o702 (boundary: other-write bit only); DIR-BVA-09 row 0o777 (world-writable); DIR-BVA-09 row 0o520 (no owner write + group-write)
+- DIR-EP-12 main [SDK 0.2.2-rc.3] EP: <mainHome>/fishball is a regular file (0o600) -> refuses with UNSAFE_DIRECTORY and keeps file intact
+  → DIR-EP-12 main
+- DIR-DT-14 main [SDK 0.2.2-rc.3] DT: existing 0o700 <mainHome>/fishball -> prepareLayout succeeds and keeps 0o700
+  → DIR-ST-20 main
+- DIR-DT-15 row 0o755 [SDK 0.2.2-rc.3] DT: prepareLayout tightens pre-existing 0o755 <mainHome>/fishball to 0o700
+  → DIR-ST-19 main
+- DIR-DT-15 row 0o750 [SDK 0.2.2-rc.3] DT: prepareLayout tightens pre-existing 0o750 <mainHome>/fishball to 0o700
+  → DIR-ST-19 main
+- DIR-DT-15 row 0o711 [SDK 0.2.2-rc.3] DT: prepareLayout tightens pre-existing 0o711 <mainHome>/fishball to 0o700
+  → DIR-ST-19 main
+- DIR-DT-15 row 0o744 [SDK 0.2.2-rc.3] DT: prepareLayout tightens pre-existing 0o744 <mainHome>/fishball to 0o700
+  → DIR-ST-19 main
+- DIR-DT-15 row 0o705 [SDK 0.2.2-rc.3] DT: prepareLayout tightens pre-existing 0o705 <mainHome>/fishball to 0o700
+  → DIR-ST-19 main
+- DIR-DT-16 row 0o720 (boundary: group-write bit only) [SDK 0.2.2-rc.3] DT: prepareLayout refuses 0o720 (boundary: group-write bit only) <mainHome>/fishball with UNSAFE_DIRECTORY and leaves mode unchanged
+  → DIR-BVA-09 row 0o720 (boundary: group-write bit only); DIR-BVA-09 row 0o702 (boundary: other-write bit only); DIR-BVA-09 row 0o777 (world-writable); DIR-BVA-09 row 0o520 (no owner write + group-write)
+- DIR-DT-16 row 0o702 (boundary: other-write bit only) [SDK 0.2.2-rc.3] DT: prepareLayout refuses 0o702 (boundary: other-write bit only) <mainHome>/fishball with UNSAFE_DIRECTORY and leaves mode unchanged
+  → DIR-BVA-09 row 0o720 (boundary: group-write bit only); DIR-BVA-09 row 0o702 (boundary: other-write bit only); DIR-BVA-09 row 0o777 (world-writable); DIR-BVA-09 row 0o520 (no owner write + group-write)
+- DIR-DT-16 row 0o722 (group-write + other-write only) [SDK 0.2.2-rc.3] DT: prepareLayout refuses 0o722 (group-write + other-write only) <mainHome>/fishball with UNSAFE_DIRECTORY and leaves mode unchanged
+  → DIR-BVA-09 row 0o720 (boundary: group-write bit only); DIR-BVA-09 row 0o702 (boundary: other-write bit only); DIR-BVA-09 row 0o777 (world-writable); DIR-BVA-09 row 0o520 (no owner write + group-write)
+- DIR-DT-16 row 0o770 (group rwx) [SDK 0.2.2-rc.3] DT: prepareLayout refuses 0o770 (group rwx) <mainHome>/fishball with UNSAFE_DIRECTORY and leaves mode unchanged
+  → DIR-BVA-09 row 0o720 (boundary: group-write bit only); DIR-BVA-09 row 0o702 (boundary: other-write bit only); DIR-BVA-09 row 0o777 (world-writable); DIR-BVA-09 row 0o520 (no owner write + group-write)
+- DIR-DT-16 row 0o707 (other rwx) [SDK 0.2.2-rc.3] DT: prepareLayout refuses 0o707 (other rwx) <mainHome>/fishball with UNSAFE_DIRECTORY and leaves mode unchanged
+  → DIR-BVA-09 row 0o720 (boundary: group-write bit only); DIR-BVA-09 row 0o702 (boundary: other-write bit only); DIR-BVA-09 row 0o777 (world-writable); DIR-BVA-09 row 0o520 (no owner write + group-write)
+- DIR-DT-16 row 0o775 (group-writable + other rx) [SDK 0.2.2-rc.3] DT: prepareLayout refuses 0o775 (group-writable + other rx) <mainHome>/fishball with UNSAFE_DIRECTORY and leaves mode unchanged
+  → DIR-BVA-09 row 0o720 (boundary: group-write bit only); DIR-BVA-09 row 0o702 (boundary: other-write bit only); DIR-BVA-09 row 0o777 (world-writable); DIR-BVA-09 row 0o520 (no owner write + group-write)
+- DIR-DT-16 row 0o757 (other-writable + group rx) [SDK 0.2.2-rc.3] DT: prepareLayout refuses 0o757 (other-writable + group rx) <mainHome>/fishball with UNSAFE_DIRECTORY and leaves mode unchanged
+  → DIR-BVA-09 row 0o720 (boundary: group-write bit only); DIR-BVA-09 row 0o702 (boundary: other-write bit only); DIR-BVA-09 row 0o777 (world-writable); DIR-BVA-09 row 0o520 (no owner write + group-write)
+- DIR-DT-16 row 0o777 (world-writable) [SDK 0.2.2-rc.3] DT: prepareLayout refuses 0o777 (world-writable) <mainHome>/fishball with UNSAFE_DIRECTORY and leaves mode unchanged
+  → DIR-BVA-09 row 0o720 (boundary: group-write bit only); DIR-BVA-09 row 0o702 (boundary: other-write bit only); DIR-BVA-09 row 0o777 (world-writable); DIR-BVA-09 row 0o520 (no owner write + group-write)
+- DIR-DT-16 row 0o520 (no owner write + group-write) [SDK 0.2.2-rc.3] DT: prepareLayout refuses 0o520 (no owner write + group-write) <mainHome>/fishball with UNSAFE_DIRECTORY and leaves mode unchanged
+  → DIR-BVA-09 row 0o720 (boundary: group-write bit only); DIR-BVA-09 row 0o702 (boundary: other-write bit only); DIR-BVA-09 row 0o777 (world-writable); DIR-BVA-09 row 0o520 (no owner write + group-write)
+- DIR-EP-21 main [SDK 0.2.2-rc.3] creates non-existent directory with mode 0o700
+  → DIR-EP-21 main
+- DIR-BVA-22 main [SDK 0.2.2-rc.3] accepts existing 0o700 directory unchanged
+  → DIR-EP-21 main
+- DIR-BVA-23 row 0o750 [SDK 0.2.2-rc.3] refuses existing 0o750 directory with UNSAFE_DIRECTORY without loosening or tightening mode
+  → DIR-BVA-23 row 0o755; DIR-BVA-23 row 0o720; DIR-BVA-23 row 0o702
+- DIR-BVA-23 row 0o711 [SDK 0.2.2-rc.3] refuses existing 0o711 directory with UNSAFE_DIRECTORY without loosening or tightening mode
+  → DIR-BVA-23 row 0o755; DIR-BVA-23 row 0o720; DIR-BVA-23 row 0o702
+- DIR-BVA-23 row 0o775 [SDK 0.2.2-rc.3] refuses existing 0o775 directory with UNSAFE_DIRECTORY without loosening or tightening mode
+  → DIR-BVA-23 row 0o755; DIR-BVA-23 row 0o720; DIR-BVA-23 row 0o702
+- DIR-BVA-23 row 0o777 [SDK 0.2.2-rc.3] refuses existing 0o777 directory with UNSAFE_DIRECTORY without loosening or tightening mode
+  → DIR-BVA-23 row 0o755; DIR-BVA-23 row 0o720; DIR-BVA-23 row 0o702
+- ONBOARD-HOST-DT-02 main [SDK 0.2.2-rc.3] DT-2: marker absent + childModel() undefined -> completed=false, needed=null, childReady=false
+  → ONBOARD-HOST-DT-02 not ready
+- ONBOARD-HOST-DT-03 main [SDK 0.2.2-rc.3] DT-3: marker absent + childModel.read() throws -> completed=false, needed=null, childReady=false
+  → ONBOARD-HOST-DT-02 not ready
+- ONBOARD-HOST-DT-04 main [SDK 0.2.2-rc.3] DT-4: marker absent + namespacePresent=false -> completed=false, needed=null, childReady=false, catalog preserved
+  → ONBOARD-HOST-DT-02 not ready
+- PLACE-RETIRED-03 absent [SDK 0.2.2-rc.3] DT board copy state × near misses → copy start → restart: deletes every board-owned copy and leftover, keeps everything else
+  → PLACE-RETIRED-03 both copies, undeclared; PLACE-RETIRED-03 both copies and swap leftovers
+- PLACE-RETIRED-03 both copies, declared [SDK 0.2.2-rc.3] DT board copy state × near misses → copy start → restart: deletes every board-owned copy and leftover, keeps everything else
+  → PLACE-RETIRED-03 both copies, undeclared; PLACE-RETIRED-03 both copies and swap leftovers
+- PLACE-RETIRED-03 swap leftovers only [SDK 0.2.2-rc.3] DT board copy state × near misses → copy start → restart: deletes every board-owned copy and leftover, keeps everything else
+  → PLACE-RETIRED-03 both copies, undeclared; PLACE-RETIRED-03 both copies and swap leftovers
+- SHIP-DT-01 folder × folderNoSlash × before [SDK 0.2.2-rc.3] folder entry, folder without slash, exclusion before: ["!ui/tests","ui/"] ships ["ui/a.js","ui/b.css","ui/tests-helper.js","ui/testsuite/x.js","ui/sub/c.js"]
+  → SHIP-DT-01 folder × folderNoSlash × after
+- SHIP-DT-01 folder × file × before [SDK 0.2.2-rc.3] folder entry, single file, exclusion before: ["!ui/tests/a.test.js","ui/"] ships ["ui/a.js","ui/b.css","ui/tests/deep/b.test.js","ui/tests-helper.js","ui/testsuite/x.js","ui/sub/c.js"]
+  → SHIP-DT-01 folder × file × after
+- SHIP-DT-01 folder × missing × before [SDK 0.2.2-rc.3] folder entry, nonexistent path, not refused, exclusion before: ["!ui/ghost/","ui/"] ships ["ui/a.js","ui/b.css","ui/tests/a.test.js","ui/tests/deep/b.test.js","ui/tests-helper.js","ui/testsuite/x.js","ui/sub/c.js"]
+  → SHIP-DT-01 folder × missing × after
+- SHIP-DT-01 folder × prefix × before [SDK 0.2.2-rc.3] folder entry, prefix of sibling names, exclusion before: ["!ui/test","ui/"] ships ["ui/a.js","ui/b.css","ui/tests/a.test.js","ui/tests/deep/b.test.js","ui/tests-helper.js","ui/testsuite/x.js","ui/sub/c.js"]
+  → SHIP-DT-01 folder × prefix × after
+- SHIP-DT-01 file × folderNoSlash × before [SDK 0.2.2-rc.3] file entry, folder without slash, exclusion before: ["!ui/tests","ui/tests/a.test.js","ui/tests-helper.js"] ships ["ui/tests-helper.js"]
+  → SHIP-DT-01 folder × folderNoSlash × after; SHIP-DT-01 file × none
+- SHIP-DT-01 file × folderNoSlash × after [SDK 0.2.2-rc.3] file entry, folder without slash, exclusion after: ["ui/tests/a.test.js","ui/tests-helper.js","!ui/tests"] ships ["ui/tests-helper.js"]
+  → SHIP-DT-01 folder × folderNoSlash × after; SHIP-DT-01 file × none
+- SHIP-DT-01 file × file × before [SDK 0.2.2-rc.3] file entry, single file, exclusion before: ["!ui/tests/a.test.js","ui/tests/a.test.js","ui/tests-helper.js"] ships ["ui/tests-helper.js"]
+  → SHIP-DT-01 file × file × after
+- SHIP-DT-01 file × missing × before [SDK 0.2.2-rc.3] file entry, nonexistent path, not refused, exclusion before: ["!ui/ghost/","ui/tests/a.test.js","ui/tests-helper.js"] ships ["ui/tests/a.test.js","ui/tests-helper.js"]
+  → SHIP-DT-01 folder × missing × after; SHIP-DT-01 file × none
+- SHIP-DT-01 file × missing × after [SDK 0.2.2-rc.3] file entry, nonexistent path, not refused, exclusion after: ["ui/tests/a.test.js","ui/tests-helper.js","!ui/ghost/"] ships ["ui/tests/a.test.js","ui/tests-helper.js"]
+  → SHIP-DT-01 folder × missing × after; SHIP-DT-01 file × none
+- SHIP-DT-01 file × prefix × before [SDK 0.2.2-rc.3] file entry, prefix of sibling names, exclusion before: ["!ui/test","ui/tests/a.test.js","ui/tests-helper.js"] ships ["ui/tests/a.test.js","ui/tests-helper.js"]
+  → SHIP-DT-01 folder × prefix × after; SHIP-DT-01 file × none
+- SHIP-DT-01 file × prefix × after [SDK 0.2.2-rc.3] file entry, prefix of sibling names, exclusion after: ["ui/tests/a.test.js","ui/tests-helper.js","!ui/test"] ships ["ui/tests/a.test.js","ui/tests-helper.js"]
+  → SHIP-DT-01 folder × prefix × after; SHIP-DT-01 file × none
+- SHIP-DT-01 wildcard × folderNoSlash × before [SDK 0.2.2-rc.3] wildcard entry, folder without slash, exclusion before: ["!ui/tests","ui/*.js","ui/tests/*.js"] ships ["ui/a.js","ui/tests-helper.js"]
+  → SHIP-DT-01 folder × folderNoSlash × after; SHIP-DT-01 wildcard × none
+- SHIP-DT-01 wildcard × folderNoSlash × after [SDK 0.2.2-rc.3] wildcard entry, folder without slash, exclusion after: ["ui/*.js","ui/tests/*.js","!ui/tests"] ships ["ui/a.js","ui/tests-helper.js"]
+  → SHIP-DT-01 folder × folderNoSlash × after; SHIP-DT-01 wildcard × none
+- SHIP-DT-01 wildcard × file × before [SDK 0.2.2-rc.3] wildcard entry, single file, exclusion before: ["!ui/tests/a.test.js","ui/*.js","ui/tests/*.js"] ships ["ui/a.js","ui/tests-helper.js"]
+  → SHIP-DT-01 wildcard × file × after
+- SHIP-DT-01 wildcard × missing × before [SDK 0.2.2-rc.3] wildcard entry, nonexistent path, not refused, exclusion before: ["!ui/ghost/","ui/*.js","ui/tests/*.js"] ships ["ui/a.js","ui/tests-helper.js","ui/tests/a.test.js"]
+  → SHIP-DT-01 folder × missing × after; SHIP-DT-01 wildcard × none
+- SHIP-DT-01 wildcard × missing × after [SDK 0.2.2-rc.3] wildcard entry, nonexistent path, not refused, exclusion after: ["ui/*.js","ui/tests/*.js","!ui/ghost/"] ships ["ui/a.js","ui/tests-helper.js","ui/tests/a.test.js"]
+  → SHIP-DT-01 folder × missing × after; SHIP-DT-01 wildcard × none
+- SHIP-DT-01 wildcard × prefix × before [SDK 0.2.2-rc.3] wildcard entry, prefix of sibling names, exclusion before: ["!ui/test","ui/*.js","ui/tests/*.js"] ships ["ui/a.js","ui/tests-helper.js","ui/tests/a.test.js"]
+  → SHIP-DT-01 folder × prefix × after; SHIP-DT-01 wildcard × none
+- SHIP-DT-01 wildcard × prefix × after [SDK 0.2.2-rc.3] wildcard entry, prefix of sibling names, exclusion after: ["ui/*.js","ui/tests/*.js","!ui/test"] ships ["ui/a.js","ui/tests-helper.js","ui/tests/a.test.js"]
+  → SHIP-DT-01 folder × prefix × after; SHIP-DT-01 wildcard × none
+- IREADY-DT-01 row 0 [SDK 0.2.2-rc.3] services=false, appReady=false, published=false, listening=false, stopped=false
+  → IREADY-DT-01 row 15; IREADY-DT-01 row 14; IREADY-DT-01 row 13; IREADY-DT-01 row 11; IREADY-DT-01 row 7; IREADY-DT-01 row 31
+- IREADY-DT-01 row 1 [SDK 0.2.2-rc.3] services=true, appReady=false, published=false, listening=false, stopped=false
+  → IREADY-DT-01 row 15; IREADY-DT-01 row 14; IREADY-DT-01 row 13; IREADY-DT-01 row 11; IREADY-DT-01 row 7; IREADY-DT-01 row 31
+- IREADY-DT-01 row 2 [SDK 0.2.2-rc.3] services=false, appReady=true, published=false, listening=false, stopped=false
+  → IREADY-DT-01 row 15; IREADY-DT-01 row 14; IREADY-DT-01 row 13; IREADY-DT-01 row 11; IREADY-DT-01 row 7; IREADY-DT-01 row 31
+- IREADY-DT-01 row 3 [SDK 0.2.2-rc.3] services=true, appReady=true, published=false, listening=false, stopped=false
+  → IREADY-DT-01 row 15; IREADY-DT-01 row 14; IREADY-DT-01 row 13; IREADY-DT-01 row 11; IREADY-DT-01 row 7; IREADY-DT-01 row 31
+- IREADY-DT-01 row 4 [SDK 0.2.2-rc.3] services=false, appReady=false, published=true, listening=false, stopped=false
+  → IREADY-DT-01 row 15; IREADY-DT-01 row 14; IREADY-DT-01 row 13; IREADY-DT-01 row 11; IREADY-DT-01 row 7; IREADY-DT-01 row 31
+- IREADY-DT-01 row 5 [SDK 0.2.2-rc.3] services=true, appReady=false, published=true, listening=false, stopped=false
+  → IREADY-DT-01 row 15; IREADY-DT-01 row 14; IREADY-DT-01 row 13; IREADY-DT-01 row 11; IREADY-DT-01 row 7; IREADY-DT-01 row 31
+- IREADY-DT-01 row 6 [SDK 0.2.2-rc.3] services=false, appReady=true, published=true, listening=false, stopped=false
+  → IREADY-DT-01 row 15; IREADY-DT-01 row 14; IREADY-DT-01 row 13; IREADY-DT-01 row 11; IREADY-DT-01 row 7; IREADY-DT-01 row 31
+- IREADY-DT-01 row 8 [SDK 0.2.2-rc.3] services=false, appReady=false, published=false, listening=true, stopped=false
+  → IREADY-DT-01 row 15; IREADY-DT-01 row 14; IREADY-DT-01 row 13; IREADY-DT-01 row 11; IREADY-DT-01 row 7; IREADY-DT-01 row 31
+- IREADY-DT-01 row 9 [SDK 0.2.2-rc.3] services=true, appReady=false, published=false, listening=true, stopped=false
+  → IREADY-DT-01 row 15; IREADY-DT-01 row 14; IREADY-DT-01 row 13; IREADY-DT-01 row 11; IREADY-DT-01 row 7; IREADY-DT-01 row 31
+- IREADY-DT-01 row 10 [SDK 0.2.2-rc.3] services=false, appReady=true, published=false, listening=true, stopped=false
+  → IREADY-DT-01 row 15; IREADY-DT-01 row 14; IREADY-DT-01 row 13; IREADY-DT-01 row 11; IREADY-DT-01 row 7; IREADY-DT-01 row 31
+- IREADY-DT-01 row 12 [SDK 0.2.2-rc.3] services=false, appReady=false, published=true, listening=true, stopped=false
+  → IREADY-DT-01 row 15; IREADY-DT-01 row 14; IREADY-DT-01 row 13; IREADY-DT-01 row 11; IREADY-DT-01 row 7; IREADY-DT-01 row 31
+- IREADY-DT-01 row 16 [SDK 0.2.2-rc.3] services=false, appReady=false, published=false, listening=false, stopped=true
+  → IREADY-DT-01 row 15; IREADY-DT-01 row 14; IREADY-DT-01 row 13; IREADY-DT-01 row 11; IREADY-DT-01 row 7; IREADY-DT-01 row 31
+- IREADY-DT-01 row 17 [SDK 0.2.2-rc.3] services=true, appReady=false, published=false, listening=false, stopped=true
+  → IREADY-DT-01 row 15; IREADY-DT-01 row 14; IREADY-DT-01 row 13; IREADY-DT-01 row 11; IREADY-DT-01 row 7; IREADY-DT-01 row 31
+- IREADY-DT-01 row 18 [SDK 0.2.2-rc.3] services=false, appReady=true, published=false, listening=false, stopped=true
+  → IREADY-DT-01 row 15; IREADY-DT-01 row 14; IREADY-DT-01 row 13; IREADY-DT-01 row 11; IREADY-DT-01 row 7; IREADY-DT-01 row 31
+- IREADY-DT-01 row 19 [SDK 0.2.2-rc.3] services=true, appReady=true, published=false, listening=false, stopped=true
+  → IREADY-DT-01 row 15; IREADY-DT-01 row 14; IREADY-DT-01 row 13; IREADY-DT-01 row 11; IREADY-DT-01 row 7; IREADY-DT-01 row 31
+- IREADY-DT-01 row 20 [SDK 0.2.2-rc.3] services=false, appReady=false, published=true, listening=false, stopped=true
+  → IREADY-DT-01 row 15; IREADY-DT-01 row 14; IREADY-DT-01 row 13; IREADY-DT-01 row 11; IREADY-DT-01 row 7; IREADY-DT-01 row 31
+- IREADY-DT-01 row 21 [SDK 0.2.2-rc.3] services=true, appReady=false, published=true, listening=false, stopped=true
+  → IREADY-DT-01 row 15; IREADY-DT-01 row 14; IREADY-DT-01 row 13; IREADY-DT-01 row 11; IREADY-DT-01 row 7; IREADY-DT-01 row 31
+- IREADY-DT-01 row 22 [SDK 0.2.2-rc.3] services=false, appReady=true, published=true, listening=false, stopped=true
+  → IREADY-DT-01 row 15; IREADY-DT-01 row 14; IREADY-DT-01 row 13; IREADY-DT-01 row 11; IREADY-DT-01 row 7; IREADY-DT-01 row 31
+- IREADY-DT-01 row 23 [SDK 0.2.2-rc.3] services=true, appReady=true, published=true, listening=false, stopped=true
+  → IREADY-DT-01 row 15; IREADY-DT-01 row 14; IREADY-DT-01 row 13; IREADY-DT-01 row 11; IREADY-DT-01 row 7; IREADY-DT-01 row 31
+- IREADY-DT-01 row 24 [SDK 0.2.2-rc.3] services=false, appReady=false, published=false, listening=true, stopped=true
+  → IREADY-DT-01 row 15; IREADY-DT-01 row 14; IREADY-DT-01 row 13; IREADY-DT-01 row 11; IREADY-DT-01 row 7; IREADY-DT-01 row 31
+- IREADY-DT-01 row 25 [SDK 0.2.2-rc.3] services=true, appReady=false, published=false, listening=true, stopped=true
+  → IREADY-DT-01 row 15; IREADY-DT-01 row 14; IREADY-DT-01 row 13; IREADY-DT-01 row 11; IREADY-DT-01 row 7; IREADY-DT-01 row 31
+- IREADY-DT-01 row 26 [SDK 0.2.2-rc.3] services=false, appReady=true, published=false, listening=true, stopped=true
+  → IREADY-DT-01 row 15; IREADY-DT-01 row 14; IREADY-DT-01 row 13; IREADY-DT-01 row 11; IREADY-DT-01 row 7; IREADY-DT-01 row 31
+- IREADY-DT-01 row 27 [SDK 0.2.2-rc.3] services=true, appReady=true, published=false, listening=true, stopped=true
+  → IREADY-DT-01 row 15; IREADY-DT-01 row 14; IREADY-DT-01 row 13; IREADY-DT-01 row 11; IREADY-DT-01 row 7; IREADY-DT-01 row 31
+- IREADY-DT-01 row 28 [SDK 0.2.2-rc.3] services=false, appReady=false, published=true, listening=true, stopped=true
+  → IREADY-DT-01 row 15; IREADY-DT-01 row 14; IREADY-DT-01 row 13; IREADY-DT-01 row 11; IREADY-DT-01 row 7; IREADY-DT-01 row 31
+- IREADY-DT-01 row 29 [SDK 0.2.2-rc.3] services=true, appReady=false, published=true, listening=true, stopped=true
+  → IREADY-DT-01 row 15; IREADY-DT-01 row 14; IREADY-DT-01 row 13; IREADY-DT-01 row 11; IREADY-DT-01 row 7; IREADY-DT-01 row 31
+- IREADY-DT-01 row 30 [SDK 0.2.2-rc.3] services=false, appReady=true, published=true, listening=true, stopped=true
+  → IREADY-DT-01 row 15; IREADY-DT-01 row 14; IREADY-DT-01 row 13; IREADY-DT-01 row 11; IREADY-DT-01 row 7; IREADY-DT-01 row 31
+- IREADY-DT-02 remote [SDK 0.2.2-rc.3] published but unsafe origin cannot satisfy readiness
+  → IREADY-DT-02 https; IREADY-EP-01 remote
+- IREADY-DT-02 localhost [SDK 0.2.2-rc.3] published but unsafe origin cannot satisfy readiness
+  → IREADY-DT-02 https; IREADY-EP-01 localhost
+- IREADY-DT-02 ipv6 [SDK 0.2.2-rc.3] published but unsafe origin cannot satisfy readiness
+  → IREADY-DT-02 https; IREADY-EP-01 ipv6
+- IREADY-DT-02 no-port [SDK 0.2.2-rc.3] published but unsafe origin cannot satisfy readiness
+  → IREADY-DT-02 https; IREADY-EP-01 no-port
+- IREADY-DT-02 path [SDK 0.2.2-rc.3] published but unsafe origin cannot satisfy readiness
+  → IREADY-DT-02 https; IREADY-EP-01 path
+- IREADY-DT-02 username [SDK 0.2.2-rc.3] published but unsafe origin cannot satisfy readiness
+  → IREADY-DT-02 https; IREADY-EP-01 username
+- IREADY-DT-02 password [SDK 0.2.2-rc.3] published but unsafe origin cannot satisfy readiness
+  → IREADY-DT-02 https; IREADY-EP-01 password
+- IREADY-DT-02 query [SDK 0.2.2-rc.3] published but unsafe origin cannot satisfy readiness
+  → IREADY-DT-02 https; IREADY-EP-01 query
+- IREADY-DT-02 fragment [SDK 0.2.2-rc.3] published but unsafe origin cannot satisfy readiness
+  → IREADY-DT-02 https; IREADY-EP-01 fragment
+- IREADY-DT-02 number [SDK 0.2.2-rc.3] published but unsafe origin cannot satisfy readiness
+  → IREADY-DT-02 https; IREADY-EP-01 number
+- IREADY-DT-02 object [SDK 0.2.2-rc.3] published but unsafe origin cannot satisfy readiness
+  → IREADY-DT-02 https; IREADY-EP-01 object
+- IREADY-DT-02 null [SDK 0.2.2-rc.3] published but unsafe origin cannot satisfy readiness
+  → IREADY-DT-02 https; IREADY-EP-01 null
+- IREADY-DT-02 empty [SDK 0.2.2-rc.3] published but unsafe origin cannot satisfy readiness
+  → IREADY-DT-02 https; IREADY-EP-01 empty
+- IREADY-DT-02 port-above-range [SDK 0.2.2-rc.3] published but unsafe origin cannot satisfy readiness
+  → IREADY-DT-02 https; IREADY-EP-01 port-above-range
+- IREADY-EP-04 remote [SDK 0.2.2-rc.3] ready health with invalid origin is UNSAFE_CHILD_ORIGIN
+  → IREADY-EP-04 https; IREADY-EP-01 remote
+- IREADY-EP-04 localhost [SDK 0.2.2-rc.3] ready health with invalid origin is UNSAFE_CHILD_ORIGIN
+  → IREADY-EP-04 https; IREADY-EP-01 localhost
+- IREADY-EP-04 ipv6 [SDK 0.2.2-rc.3] ready health with invalid origin is UNSAFE_CHILD_ORIGIN
+  → IREADY-EP-04 https; IREADY-EP-01 ipv6
+- IREADY-EP-04 no-port [SDK 0.2.2-rc.3] ready health with invalid origin is UNSAFE_CHILD_ORIGIN
+  → IREADY-EP-04 https; IREADY-EP-01 no-port
+- IREADY-EP-04 path [SDK 0.2.2-rc.3] ready health with invalid origin is UNSAFE_CHILD_ORIGIN
+  → IREADY-EP-04 https; IREADY-EP-01 path
+- IREADY-EP-04 username [SDK 0.2.2-rc.3] ready health with invalid origin is UNSAFE_CHILD_ORIGIN
+  → IREADY-EP-04 https; IREADY-EP-01 username
+- IREADY-EP-04 password [SDK 0.2.2-rc.3] ready health with invalid origin is UNSAFE_CHILD_ORIGIN
+  → IREADY-EP-04 https; IREADY-EP-01 password
+- IREADY-EP-04 query [SDK 0.2.2-rc.3] ready health with invalid origin is UNSAFE_CHILD_ORIGIN
+  → IREADY-EP-04 https; IREADY-EP-01 query
+- IREADY-EP-04 fragment [SDK 0.2.2-rc.3] ready health with invalid origin is UNSAFE_CHILD_ORIGIN
+  → IREADY-EP-04 https; IREADY-EP-01 fragment
+- IREADY-EP-04 number [SDK 0.2.2-rc.3] ready health with invalid origin is UNSAFE_CHILD_ORIGIN
+  → IREADY-EP-04 https; IREADY-EP-01 number
+- IREADY-EP-04 object [SDK 0.2.2-rc.3] ready health with invalid origin is UNSAFE_CHILD_ORIGIN
+  → IREADY-EP-04 https; IREADY-EP-01 object
+- IREADY-EP-04 null [SDK 0.2.2-rc.3] ready health with invalid origin is UNSAFE_CHILD_ORIGIN
+  → IREADY-EP-04 https; IREADY-EP-01 null
+- IREADY-EP-04 empty [SDK 0.2.2-rc.3] ready health with invalid origin is UNSAFE_CHILD_ORIGIN
+  → IREADY-EP-04 https; IREADY-EP-01 empty
+- IREADY-EP-04 port-above-range [SDK 0.2.2-rc.3] ready health with invalid origin is UNSAFE_CHILD_ORIGIN
+  → IREADY-EP-04 https; IREADY-EP-01 port-above-range

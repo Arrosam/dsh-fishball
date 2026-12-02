@@ -4,9 +4,8 @@
  * refused") and the "files" exclusion fix fab3837: an entry starting with '!' is an exclusion as npm
  * pack reads it. Real case: fishball-core lists "ui/" and "!ui/tests/" (e07228ff).
  *
- * - Decision table SHIP-DT-01: entry kind (folder / file / wildcard) × exclusion (none / folder with
- *   slash / folder without slash / single file / nonexistent / name prefix) × order (before / after):
- *   3 × (1 + 5 × 2) = 33 rules;
+ * - Decision table SHIP-DT-01: each inclusion kind with no exclusion, folder exclusion in both
+ *   orders, and single-file exclusion; slash normalization and path boundaries on a recursive include.
  * - BVA / EP SHIP-EP-01: exclusion depth, a positive entry after the exclusion, only exclusions,
  *   several exclusions, file-name prefixes one character short and long;
  * - SHIP-EP-02: the refusals the fix keeps;
@@ -44,7 +43,9 @@ async function assertShips(t, sdk, files, expected) {
 eachSdk((sdk) => {
   for (const { kind, positive, expect } of KINDS) {
     for (const { key, entry, label } of EXCLUSIONS) {
-      for (const order of entry === null ? [null] : ORDERS) {
+      if (kind !== 'folder' && !['none', 'folderSlash', 'file'].includes(key)) continue
+      const orders = entry === null ? [null] : key === 'folderSlash' ? ORDERS : [ORDERS[1]]
+      for (const order of orders) {
         const files = entry === null ? positive : order === ORDERS[0] ? [entry, ...positive] : [...positive, entry]
         const where = order === null ? '' : ', exclusion ' + order
         caseTest(sdk, 'SHIP-DT-01', `${kind} × ${key}${order ? ' × ' + order : ''}`, `${kind} entry, ${label}${where}: ${show(files)} ships ${show(expect[key])}`, (t) => assertShips(t, sdk, files, expect[key]))

@@ -10,12 +10,11 @@
  *
  * | Case | Technique | Input | Expected |
  * |---|---|---|---|
- * | CPU-POLL-REG | regression | hidden; POST check {checking, rows {}, job null}; GET {checking false, rows {}, job null, checkedAt} | within 2 pollMs the line says updates.none, not "Checking for updates…" |
- * | CPU-POLL-CHECK | state transition idle → checking → done; decision table visibility × outcome; BVA completing read 1 / 3 | visible, hidden × empty / one update / up to date / failed job item | "Checking for updates…" until the completing read, then the outcome, then no reads |
- * | CPU-POLL-JOB | state transition idle → job running → failed / staged; decision table action × visibility × outcome; BVA completing read 1 / 3 | Update to / Update all × visible, hidden × failed / staged | progress until the completing read, then Update failed / Restart needed, then no reads |
- * | CPU-POLL-IDLE | EP over "nothing runs" × visibility | idle; staged (restart); staged (next start); finished failed job | no GET plugins/updates over several pollMs |
- * | CPU-POLL-ERR | EP over read failures × visibility | network error; HTTP 500; {ok:false} during a check | the line stays "Checking…", reads go on; the next successful done read clears it |
- * | CPU-POLL-UNMOUNT | state transition running → unmounted × visibility | checking; unmount | no reads after unmount |
+ * | CPU-POLL-CHECK | state transition idle → checking → done; representative visibility and outcomes; BVA completing read 1 / 3 | visible, hidden × empty / one update / up to date / failed job item | "Checking for updates…" until the completing read, then the outcome, then no reads |
+ * | CPU-POLL-JOB | state transition idle → job running → failed / staged; decision table action × outcome with both visibility modes; BVA completing read 1 / 3 | Update to / Update all × visible, hidden × failed / staged | progress until the completing read, then Update failed / Restart needed, then no reads |
+ * | CPU-POLL-IDLE | EP over "nothing runs" | idle; staged (restart); staged (next start); finished failed job | no GET plugins/updates over several pollMs |
+ * | CPU-POLL-ERR | EP over read failures | network error; HTTP 500; {ok:false} during a check | the line stays "Checking…", reads go on; the next successful done read clears it |
+ * | CPU-POLL-UNMOUNT | state transition running → unmounted | checking; unmount | no reads after unmount |
  * | CPU-POLL-ORDER | state transition over request order (decision table over the late answer) | opening read held past the click's checking answer, released as idle / network error / HTTP 500 / {ok:false} | line keeps "Checking…", polling goes on, the later done read is shown |
  * | CPU-POLL-REFUSED | EP over refusals | POST check / update answers {ok:false, code:busy} | the refusal words are shown, nothing polls |
  */
@@ -47,10 +46,10 @@ const progressOf = (names) => WORDS.progress({ i: 1, n: names.length, name: name
 
 /** Check outcomes: the completing read's answer and the line words it gives. */
 const CHECK_OUTCOMES = Object.freeze([
-  ['empty result', EMPTY_DONE, WORDS.none],
-  ['one update', done({ rows: { [A]: ROWS[A] } }), WORDS.availableOne],
-  ['up to date', done({ rows: { [A]: { status: STATUS.current, installed: FIX.old } } }), WORDS.upToDate],
-  ['failed job item', done({ job: job([failedItem(A)], false) }), new RegExp(WORDS.failed(A))],
+  ['empty result', EMPTY_DONE, WORDS.none, true, TAB_POLL.polls[0]],
+  ['one update', done({ rows: { [A]: ROWS[A] } }), WORDS.availableOne, false, TAB_POLL.polls[1]],
+  ['up to date', done({ rows: { [A]: { status: STATUS.current, installed: FIX.old } } }), WORDS.upToDate, true, TAB_POLL.polls[1]],
+  ['failed job item', done({ job: job([failedItem(A)], false) }), new RegExp(WORDS.failed(A)), false, TAB_POLL.polls[0]],
 ])
 const checkButton = (tree) => byAttr(tree(), HOOK.check)[0]
 /** Update actions: the button pressed and the names its job holds. */
@@ -140,45 +139,35 @@ async function followsToCompletion(page, tree, button, { inProgress, expected, p
 }
 
 for (const sdk of SDKS.updates) {
-  caseTest(sdk, 'CPU-POLL-REG', 'hidden check, empty result', 'a hidden tab leaves "Checking for updates…" within two intervals once the Host reports the check done with no rows', async (t) => {
-    const { page, tree, w } = await open(t, sdk, IDLE, { hidden: true })
-    script(w, CHECKING, { ...IDLE, checking: false, rows: {}, job: null, checkedAt: TAB_POLL.checkedAt + 1 })
-    await page.press(checkButton(tree))
-    assertShows(tree, WORDS.checkingNow, 'after the click')
-    await page.tick(TAB_POLL.pollMs * TAB_POLL.regressionPolls)
-    assert.ok(!lineWords(tree).includes(WORDS.checkingNow), 'stuck: ' + lineWords(tree))
-    assert.match(lineWords(tree), WORDS.none)
-  })
-
   for (const [vis, hidden] of VISIBILITY) {
-    for (const [part, finished, expected] of CHECK_OUTCOMES) {
-      for (const polls of TAB_POLL.polls) {
-        caseTest(sdk, 'CPU-POLL-CHECK', vis + ', ' + part + ', done on read ' + polls, 'idle → checking → done: the outcome shows at the completing read, then polling stops', async (t) => {
+    for (const [part, finished, expected, representativeHidden, polls] of CHECK_OUTCOMES) {
+      if (hidden !== representativeHidden) continue
+      caseTest(sdk, 'CPU-POLL-CHECK', vis + ', ' + part + ', done on read ' + polls, 'idle → checking → done: the outcome shows at the completing read, then polling stops', async (t) => {
+        const { page, tree, w } = await open(t, sdk, IDLE, { hidden })
+        script(w, CHECKING, finished, polls)
+        await followsToCompletion(page, tree, checkButton(tree), { inProgress: WORDS.checkingNow, expected, polls })
+      })
+    }
+
+    for (const [actionIndex, [action, buttonOf, names]] of ACTIONS.entries()) {
+      for (const [outcomeIndex, [outcome, finishedOf, expectedOf]] of JOB_OUTCOMES.entries()) {
+        if (hidden !== (actionIndex !== outcomeIndex)) continue
+        const polls = TAB_POLL.polls[outcomeIndex]
+        caseTest(sdk, 'CPU-POLL-JOB', vis + ', ' + action + ', ' + outcome + ', done on read ' + polls, 'idle → job running → outcome: progress until the completing read, then the outcome, then polling stops', async (t) => {
           const { page, tree, w } = await open(t, sdk, IDLE, { hidden })
-          script(w, CHECKING, finished, polls)
-          await followsToCompletion(page, tree, checkButton(tree), { inProgress: WORDS.checkingNow, expected, polls })
+          script(w, runningJob(names), finishedOf(names), polls)
+          await followsToCompletion(page, tree, buttonOf(tree), { inProgress: progressOf(names), expected: expectedOf(names), polls })
         })
       }
     }
 
-    for (const [action, buttonOf, names] of ACTIONS) {
-      for (const [outcome, finishedOf, expectedOf] of JOB_OUTCOMES) {
-        for (const polls of TAB_POLL.polls) {
-          caseTest(sdk, 'CPU-POLL-JOB', vis + ', ' + action + ', ' + outcome + ', done on read ' + polls, 'idle → job running → outcome: progress until the completing read, then the outcome, then polling stops', async (t) => {
-            const { page, tree, w } = await open(t, sdk, IDLE, { hidden })
-            script(w, runningJob(names), finishedOf(names), polls)
-            await followsToCompletion(page, tree, buttonOf(tree), { inProgress: progressOf(names), expected: expectedOf(names), polls })
-          })
-        }
-      }
-    }
-
-    for (const [part, status] of [
-      ['idle', IDLE],
-      ['staged, restart pending', done({ rows: {}, staged: staged([A]) })],
-      ['staged, next start', done({ rows: {}, applies: APPLIES.nextStart, staged: staged([A]) })],
-      ['finished failed job', done({ job: job([failedItem(A)], false) })],
+    for (const [part, status, representativeHidden] of [
+      ['idle', IDLE, false],
+      ['staged, restart pending', done({ rows: {}, staged: staged([A]) }), true],
+      ['staged, next start', done({ rows: {}, applies: APPLIES.nextStart, staged: staged([A]) }), false],
+      ['finished failed job', done({ job: job([failedItem(A)], false) }), true],
     ]) {
+      if (hidden !== representativeHidden) continue
       caseTest(sdk, 'CPU-POLL-IDLE', vis + ', ' + part, 'nothing runs: no GET plugins/updates over several intervals', async (t) => {
         const { page } = await open(t, sdk, status, { hidden })
         const before = reads(page)
@@ -187,7 +176,8 @@ for (const sdk of SDKS.updates) {
       })
     }
 
-    for (const [part, fail] of FAILURES) {
+    for (const [index, [part, fail]] of FAILURES.entries()) {
+      if (hidden !== (index === 0)) continue
       caseTest(sdk, 'CPU-POLL-ERR', vis + ', ' + part, 'a failed read during a check keeps "Checking…" and the poll; the next successful done read clears it', async (t) => {
         const { page, tree, w } = await open(t, sdk, IDLE, { hidden })
         script(w, CHECKING, EMPTY_DONE)
@@ -203,7 +193,7 @@ for (const sdk of SDKS.updates) {
       })
     }
 
-    caseTest(sdk, 'CPU-POLL-UNMOUNT', vis, 'unmounting the tab while a check runs stops its reads', async (t) => {
+    if (hidden) caseTest(sdk, 'CPU-POLL-UNMOUNT', vis, 'unmounting the tab while a check runs stops its reads', async (t) => {
       const { page, tree, w } = await open(t, sdk, IDLE, { hidden })
       script(w, CHECKING, CHECKING)
       await page.press(checkButton(tree))

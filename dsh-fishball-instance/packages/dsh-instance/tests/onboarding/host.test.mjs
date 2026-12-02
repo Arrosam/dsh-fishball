@@ -94,57 +94,17 @@ eachSdk((sdk) => {
         assert.equal(cm.calls.read, 0, 'must not query child when marker already exists')
       })
 
-      caseTest(sdk, 'ONBOARD-HOST-DT-02', 'main', 'DT-2: marker absent + childModel() undefined -> completed=false, needed=null, childReady=false', async (t) => {
+      caseTest(sdk, 'ONBOARD-HOST-DT-02', 'not ready', 'an unavailable or failing child leaves onboarding incomplete; an absent namespace still reports its catalog', async (t) => {
         const { createOnboarding } = await onboardingModule(sdk)
         const root = tempDir(t)
-        const onboarding = createOnboarding({ childModel: () => undefined, root: () => root, warn: () => {} })
-
-        const state = await onboarding.state()
-        assert.deepEqual(state, {
-          ok: true,
-          completed: false,
-          needed: null,
-          childReady: false,
-          model: null,
-          catalog: null,
-        })
-        assert.equal(fs.existsSync(path.join(root, ONBOARDING_CONTRACT.file)), false)
-      })
-
-      caseTest(sdk, 'ONBOARD-HOST-DT-03', 'main', 'DT-3: marker absent + childModel.read() throws -> completed=false, needed=null, childReady=false', async (t) => {
-        const { createOnboarding } = await onboardingModule(sdk)
-        const root = tempDir(t)
-        const cm = makeFakeChildModel({ failRead: true })
-        const warnings = []
-        const onboarding = createOnboarding({ childModel: () => cm, root: () => root, warn: (...a) => warnings.push(a) })
-
-        const state = await onboarding.state()
-        assert.deepEqual(state, {
-          ok: true,
-          completed: false,
-          needed: null,
-          childReady: false,
-          model: null,
-          catalog: null,
-        })
-        assert.equal(fs.existsSync(path.join(root, ONBOARDING_CONTRACT.file)), false)
-      })
-
-      caseTest(sdk, 'ONBOARD-HOST-DT-04', 'main', 'DT-4: marker absent + namespacePresent=false -> completed=false, needed=null, childReady=false, catalog preserved', async (t) => {
-        const { createOnboarding } = await onboardingModule(sdk)
-        const root = tempDir(t)
-        const cm = makeFakeChildModel({ namespacePresent: false, model: null, catalog: FIXTURE.catalog })
-        const onboarding = createOnboarding({ childModel: () => cm, root: () => root, warn: () => {} })
-
-        const state = await onboarding.state()
-        assert.deepEqual(state, {
-          ok: true,
-          completed: false,
-          needed: null,
-          childReady: false,
-          model: null,
-          catalog: FIXTURE.catalog,
-        })
+        let child
+        const onboarding = createOnboarding({ childModel: () => child, root: () => root, warn: () => {} })
+        const expected = { ok: true, completed: false, needed: null, childReady: false, model: null, catalog: null }
+        assert.deepEqual(await onboarding.state(), expected, 'no child model channel')
+        child = makeFakeChildModel({ failRead: true })
+        assert.deepEqual(await onboarding.state(), expected, 'failed child model read')
+        child = makeFakeChildModel({ namespacePresent: false, model: null, catalog: FIXTURE.catalog })
+        assert.deepEqual(await onboarding.state(), { ...expected, catalog: FIXTURE.catalog }, 'catalog without namespace')
         assert.equal(fs.existsSync(path.join(root, ONBOARDING_CONTRACT.file)), false)
       })
 

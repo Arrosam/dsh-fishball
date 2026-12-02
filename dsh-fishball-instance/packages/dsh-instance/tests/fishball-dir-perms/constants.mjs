@@ -53,14 +53,11 @@ export const MODES = Object.freeze({
   privateDir: 0o700,
   privateFile: 0o600,
   defaultDir: 0o755,
-  ownerReadExecOnly: 0o500,
+  groupWriteBoundary: 0o720,
   /** Modes with (mode & 0o022) === 0: ensureFishballDirectory tightens via (mode & 0o700). */
   tightenable: Object.freeze([
-    Object.freeze({ label: '0o755 (group+other rx)', initial: 0o755, expected: 0o700 }),
     Object.freeze({ label: '0o750 (group rx only)', initial: 0o750, expected: 0o700 }),
     Object.freeze({ label: '0o705 (other rx only)', initial: 0o705, expected: 0o700 }),
-    Object.freeze({ label: '0o711 (group+other x only)', initial: 0o711, expected: 0o700 }),
-    Object.freeze({ label: '0o744 (group+other r only)', initial: 0o744, expected: 0o700 }),
     Object.freeze({ label: '0o740 (group r only)', initial: 0o740, expected: 0o700 }),
     Object.freeze({ label: '0o704 (other r only)', initial: 0o704, expected: 0o700 }),
     Object.freeze({ label: '0o710 (group x only)', initial: 0o710, expected: 0o700 }),
@@ -68,35 +65,18 @@ export const MODES = Object.freeze({
     Object.freeze({ label: '0o555 (no owner write -> 0o500 without escalating owner w)', initial: 0o555, expected: 0o500 }),
     Object.freeze({ label: '0o500 (owner rx already private -> stays 0o500)', initial: 0o500, expected: 0o500 }),
   ]),
-  /** Owner-writable tightenable modes that prepareLayout must tighten to 0o700. */
-  prepareLayoutTightenable: Object.freeze([
-    Object.freeze({ label: '0o755', initial: 0o755, expected: 0o700 }),
-    Object.freeze({ label: '0o750', initial: 0o750, expected: 0o700 }),
-    Object.freeze({ label: '0o711', initial: 0o711, expected: 0o700 }),
-    Object.freeze({ label: '0o744', initial: 0o744, expected: 0o700 }),
-    Object.freeze({ label: '0o705', initial: 0o705, expected: 0o700 }),
-  ]),
   /** Boundary & partition modes with (mode & 0o022) !== 0: refused with UNSAFE_DIRECTORY, untouched. */
   refusedWritable: Object.freeze([
     Object.freeze({ label: '0o720 (boundary: group-write bit only)', mode: 0o720 }),
     Object.freeze({ label: '0o702 (boundary: other-write bit only)', mode: 0o702 }),
-    Object.freeze({ label: '0o722 (group-write + other-write only)', mode: 0o722 }),
-    Object.freeze({ label: '0o770 (group rwx)', mode: 0o770 }),
-    Object.freeze({ label: '0o707 (other rwx)', mode: 0o707 }),
-    Object.freeze({ label: '0o775 (group-writable + other rx)', mode: 0o775 }),
-    Object.freeze({ label: '0o757 (other-writable + group rx)', mode: 0o757 }),
     Object.freeze({ label: '0o777 (world-writable)', mode: 0o777 }),
     Object.freeze({ label: '0o520 (no owner write + group-write)', mode: 0o520 }),
   ]),
   /** Modes that privateDirectory(dir) must still strictly refuse with UNSAFE_DIRECTORY. */
   privateDirectoryRefused: Object.freeze([
     Object.freeze({ label: '0o755', mode: 0o755 }),
-    Object.freeze({ label: '0o750', mode: 0o750 }),
-    Object.freeze({ label: '0o711', mode: 0o711 }),
     Object.freeze({ label: '0o720', mode: 0o720 }),
     Object.freeze({ label: '0o702', mode: 0o702 }),
-    Object.freeze({ label: '0o775', mode: 0o775 }),
-    Object.freeze({ label: '0o777', mode: 0o777 }),
   ]),
   /** Non-private modes for hosted.json that trigger UNSAFE_METADATA. */
   unsafeRecordFiles: Object.freeze([
@@ -109,9 +89,7 @@ export const MODES = Object.freeze({
 
 export const NON_ABSOLUTE_HOMES = Object.freeze([
   Object.freeze({ label: 'empty string', value: '' }),
-  Object.freeze({ label: 'current dot', value: '.' }),
   Object.freeze({ label: 'relative subpath', value: 'relative/dsh-home' }),
-  Object.freeze({ label: 'single relative segment', value: 'fishball-home' }),
 ])
 
 export const ROUTES = Object.freeze({

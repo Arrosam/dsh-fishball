@@ -75,9 +75,9 @@ export const WORDS = Object.freeze({
  * The Fishball tab's update-status poll: while the last answer says checking or job.running the tab
  * re-reads GET plugins/updates every pollMs (1000 ms), visible or hidden. quietMs spans several
  * intervals; polls are the boundary counts of reads until the Host reports completion (first poll,
- * after several); regressionPolls is the "within one or two intervals" of the hidden-tab bug.
+ * after several).
  */
-export const TAB_POLL = Object.freeze({ pollMs: 1000, quietMs: 3500, polls: Object.freeze([1, 3]), regressionPolls: 2, checkedAt: 1764450000000 })
+export const TAB_POLL = Object.freeze({ pollMs: 1000, quietMs: 3500, polls: Object.freeze([1, 3]), checkedAt: 1764450000000 })
 
 /** The fixture registry and packages. */
 export const FIX = Object.freeze({

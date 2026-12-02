@@ -3,7 +3,7 @@
  * appReady has fired and its web server listens with the admission route registered), and the
  * child web origin rule (loopbackOrigin JSDoc: exactly `http://127.0.0.1:<port>`, root slash allowed).
  *
- * Techniques: EP over unsafe origins, BVA over the port, the full 2^5 decision table of the child's
+ * Techniques: EP over unsafe origins, BVA over the port, independent conditions in the child's
  * readiness signals, state transitions of a stopping child, EP over missing services/capabilities on
  * both sides (child gate, host health rule).
  */
@@ -30,8 +30,8 @@ eachSdk((sdk) => {
     })
   }
 
-  // ---------------------------------------------------------------- the child's readiness signals: 2^5 rules
-  for (let bits = 0; bits < 32; bits += 1) {
+  // All ready, then independently falsify each required signal (including the stop veto).
+  for (const bits of [15, 14, 13, 11, 7, 31]) {
     const services = Boolean(bits & 1), appReady = Boolean(bits & 2), published = Boolean(bits & 4), listening = Boolean(bits & 8), stopped = Boolean(bits & 16)
     caseTest(sdk, 'IREADY-DT-01', bits, `services=${services}, appReady=${appReady}, published=${published}, listening=${listening}, stopped=${stopped}`, async () => {
       const { RUNTIME } = await constantsOf(sdk)
@@ -46,7 +46,7 @@ eachSdk((sdk) => {
       } else assert.equal(got, null)
     })
   }
-  for (const [name, origin] of READY.invalidOrigins) {
+  for (const [name, origin] of READY.invalidOrigins.slice(0, 1)) {
     caseTest(sdk, 'IREADY-DT-02', name, 'published but unsafe origin cannot satisfy readiness', async () => {
       const { childReadiness } = await childOf(sdk)
       assert.equal(childReadiness({ ctx: servicesCtx(), appReady: true, web: () => origin, stopped: false }), null)
@@ -89,7 +89,7 @@ eachSdk((sdk) => {
     }
     assert.throws(() => readyHealth({ state: 'starting', capabilities, origin: READY.origin }), { code: READY.notReady })
   })
-  for (const [name, origin] of READY.invalidOrigins) {
+  for (const [name, origin] of READY.invalidOrigins.slice(0, 1)) {
     caseTest(sdk, 'IREADY-EP-04', name, 'ready health with invalid origin is UNSAFE_CHILD_ORIGIN', async () => {
       const { RUNTIME } = await constantsOf(sdk)
       const { readyHealth } = await hostOf(sdk)
