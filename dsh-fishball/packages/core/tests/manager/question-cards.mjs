@@ -457,7 +457,8 @@ for (const { title, questions, submissions } of RESTART) {
     await boot(async ({ manager, requests, snapshot, answer }) => {
       assert.equal(manager.id, sessionId)
       const returned = submissions.flat()
-      const frame = await untilReturned(snapshot, [cardId])
+      // Recovery publishes each send separately, even when both sends belong to the same card.
+      const frame = await untilReturned(snapshot, [cardId], (answers) => returned.every(({ id }) => answers.some((answer) => answer.id === id)))
       expectReturned(frame, cardId, questions, returned)
       await sleep(HELD.settleMs)
       await manager.whenIdle()
@@ -1066,12 +1067,12 @@ function expectReturned(frame, cardId, questions, returned) {
   assert.deepEqual(byQuestionId(got.map(withoutStamp)), byQuestionId(returned), 'returnedAnswers carry the user\'s earlier answers')
 }
 const nothingReturned = (frame) => frame.cards.every((item) => !(item.returnedAnswers?.length > 0))
-/** Poll the pile until every `cardIds` card is back with returnedAnswers. */
-async function untilReturned(snapshot, cardIds) {
+/** Poll until each requested card is back with the required returned answers. */
+async function untilReturned(snapshot, cardIds, ready = (answers) => answers.length > 0) {
   let frame
   const back = await until(async () => {
     frame = await snapshot()
-    return cardIds.every((cardId) => openCardOf(frame, cardId)?.returnedAnswers?.length > 0)
+    return cardIds.every((cardId) => ready(openCardOf(frame, cardId)?.returnedAnswers ?? []))
   }, HELD.waitMs)
   assert.ok(back, 'not given back: ' + JSON.stringify(frame?.cards))
   return frame
