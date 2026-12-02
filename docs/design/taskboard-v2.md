@@ -4,9 +4,9 @@
 
 ## Implementation checkpoint
 
-The native board, v2 cutover, task tools, stop-cycle nudges, and worker lifecycle use the same board service for native and embedded views. Hosted and external connector entries both use the editable board host address and a separate board-only admission. Native DSH login is not used by the embedded board.
+The native board, v2 cutover, task tools, stop-cycle nudges, and worker lifecycle use the same board service for native and embedded views. Hosted and external connector entries both use the editable board host address and a separate board-only admission. Native DSH login is not used by the embedded board. The owner edits the host address under Fishball Core Preferences, immediately after Sidebar logo, or in the board’s own settings.
 
-Approve closes and detaches the current review’s workers, with assignment-fenced stop/release and a durable retry intent when the outcome is uncertain. A known superseded card is refused; a later start under the same assignment does not give a different owner access to cleanup. Restart Fishball for the one-time migration and restart/redeploy the connector to enable the new transport and shortcut.
+Approve closes and detaches the current review’s workers, with assignment-fenced stop/release and a durable retry intent when the outcome is uncertain. A known superseded card is refused; a later start under the same assignment does not give a different owner access to cleanup. The shared transition watcher sends one sidebar notice per committed batch and excludes the owner’s own Approve. Its outcome can still join a coordinator nudge; there is no second standalone approval notice. Restart Fishball for the one-time migration and restart/redeploy the connector to enable the new transport and shortcut.
 
 ## 1. Starting point and scope
 
