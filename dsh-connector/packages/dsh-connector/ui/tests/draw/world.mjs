@@ -38,6 +38,7 @@ import { createReactShim, findAll, textOf } from 'dsh-connector-test-helpers/pag
 import { fakePrimitives } from 'dsh-connector-test-helpers/page/primitives'
 import { applyPlugins, moduleTable } from 'dsh-connector-test-helpers/page/client-graph'
 import { pageServices } from 'dsh-connector-test-helpers/page/services'
+import { CLIENT as SETTINGS_CLIENT } from '../../../tests/settings-page/constants.mjs'
 import { FakeHandover, FakePairStore, recordingLogger, row, windowSource } from '../../../tests/ui/fakes.mjs'
 import { SUBJECT as BACKEND_SUBJECT } from '../../../tests/ui/constants.mjs'
 import { ADMIT, ATTR, BACKEND, CHILD, CONNECTOR_CLIENT, DIAGNOSTIC, DSH, EMBED, FIXTURE, K2, MARKS, PAGE_HOST, ROUTE, SERVICE, SLOT, TAG, TEXT, WAIT, WINDOW } from './constants.mjs'
@@ -444,6 +445,11 @@ export async function openPage(t, world, { host = PAGE_HOST.loopback, failServic
   const registrations = []
   const slots = {
     ...services.slots,
+    inject(name, callback) {
+      // This page mounts the Connector and embed-UI clients, not the native Fishball Settings shell.
+      if (name === SETTINGS_CLIENT.fishballEditorSlot) return () => {}
+      return services.slots.inject(name, callback)
+    },
     register(options, Component) {
       const record = { slot: options.name, id: options.id, key: options.key, options, disposed: false }
       registrations.push(record)

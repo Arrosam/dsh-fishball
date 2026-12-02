@@ -63,12 +63,13 @@ export const treeText = (tree) => JSON.stringify(tree)
  * @param options.world - a tokens world (../tokens/world.mjs) whose registry the routes serve.
  * @param options.routes - the settings-page routes over that registry.
  * @param options.lang - the page language (default FIXTURE.lang).
+ * @param options.fishballSettings - the native Fishball section declares its editor slot.
  * @param options.settings - the row's other settings at the start (R-FIX-CUI: `approval`, the
  *   limits), held by the host form beside `tokens`; `set` / `unset` ops on them are applied.
  * @param options.answerState - R-FIX-CUI: `(n) => Promise<Response> | undefined` answers the n-th
  *   (1-based) GET state itself (a held, failed or changed read); undefined leaves it to the routes.
  */
-export async function openTokensPage(t, { sdk, world, routes, lang = FIXTURE.lang, settings = {}, answerState, beforeSave, dshForms = false }) {
+export async function openTokensPage(t, { sdk, world, routes, lang = FIXTURE.lang, settings = {}, answerState, beforeSave, dshForms = false, fishballSettings = false }) {
   const errors = []
   const requests = []
   const clipboard = []
@@ -130,6 +131,11 @@ export async function openTokensPage(t, { sdk, world, routes, lang = FIXTURE.lan
   const registrations = []
   const slots = {
     ...services.slots,
+    inject(name, callback) {
+      // The standalone page has no Fishball section. DSH only runs an injection while its slot is declared.
+      if (name === CLIENT.fishballEditorSlot && !fishballSettings) return () => {}
+      return services.slots.inject(name, callback)
+    },
     register(options, Component) {
       const record = { options, Component, disposed: false }
       registrations.push(record)
@@ -223,13 +229,14 @@ export async function openTokensPage(t, { sdk, world, routes, lang = FIXTURE.lan
   }
 
   let mounted = 0
+  const dispose = () => fiber.dispose()
   t.after(async () => {
     for (const key of shim.roots()) shim.unmountRoot(key)
     page.clearTimers()
-    await fiber.dispose?.()
+    await dispose()
   })
   const pageApi = {
-    definition, plugin, required, registrations, dictionaries, served, errors, requests, clipboard, created, mutations, document, external, setHidden,
+    definition, plugin, dispose, required, registrations, dictionaries, served, errors, requests, clipboard, created, mutations, document, external, setHidden,
     /** The page's window and the sandbox's own timers' cleanup (R-FIX-CUI: visibility, unmount). */
     window: page.window,
     stateReads: () => stateReads,

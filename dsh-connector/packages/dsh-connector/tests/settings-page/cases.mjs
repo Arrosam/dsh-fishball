@@ -210,12 +210,20 @@ export function registerSettingsPageCases(sdk) {
     assert.deepEqual(page.required.filter((r) => !CLIENT.requires.includes(r)), [])
     assert.deepEqual(page.errors, [])
   })
-  row(sdk, ID.plat03, '1 (slot)', `the only registration is one ${CLIENT.slot} entry keyed ${CLIENT.slotKey}, while its own namespace is served`, async (t) => {
-    const world = await worldFor(t, sdk)
-    const page = await openTokensPage(t, { sdk, world, routes: await routesOf(sdk, world) })
-    assert.deepEqual(page.registrations.map((r) => [r.options.name, r.options.key]), [[CLIENT.slot, CLIENT.slotKey]])
-    assert.deepEqual(page.served, [[CLIENT.servedNamespace]])
-  })
+  for (const fishballSettings of [false, true]) {
+    const surface = fishballSettings ? 'Plugins and Fishball Settings' : 'standalone Plugins'
+    row(sdk, ID.plat03, '1 (slot: ' + surface + ')', 'Connector contributes only its editors to ' + surface + ' and withdraws all of them on unload', async (t) => {
+      const world = await worldFor(t, sdk)
+      const page = await openTokensPage(t, { sdk, world, routes: await routesOf(sdk, world), fishballSettings })
+      const expected = [[CLIENT.slot, CLIENT.slotKey]]
+      if (fishballSettings) expected.push([CLIENT.fishballEditorSlot, CLIENT.servedNamespace])
+      const live = () => page.registrations.filter((r) => !r.disposed).map(({ options }) => [options.name, options.key ?? options.id]).sort()
+      assert.deepEqual(live(), expected.sort())
+      assert.deepEqual(page.served, [[CLIENT.servedNamespace]])
+      await page.dispose()
+      assert.deepEqual(live(), [], 'all live settings registrations are removed')
+    })
+  }
   row(sdk, ID.plat03, '1 (locale)', `its locale namespace ${CLIENT.localeNamespace} has en and zh with the same keys`, async (t) => {
     const world = await worldFor(t, sdk)
     const page = await openTokensPage(t, { sdk, world, routes: await routesOf(sdk, world) })

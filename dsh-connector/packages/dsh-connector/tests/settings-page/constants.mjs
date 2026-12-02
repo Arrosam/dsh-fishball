@@ -67,6 +67,7 @@ export const CLIENT = Object.freeze({
   slot: 'plugins.bundle.config',
   /** DSH's bundle-config key (slot-contract.d.ts): a bundle's own configuration, keyed by its package name (df9d83d). */
   slotKey: 'dsh-agent-connector',
+  fishballEditorSlot: 'fishball.settings.editor',
   servedNamespace: 'dsh-connector',
   localeNamespace: 'dsh-connector-tokens',
   locales: Object.freeze(['en', 'zh']),
