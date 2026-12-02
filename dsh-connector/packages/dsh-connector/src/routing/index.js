@@ -235,12 +235,13 @@ export async function openRouting(ctx, storageDomain, { mailbox, pairs, tokens, 
         }
         if (authorityEpochOf(caller.principalKey) !== caller.generation) return staleAssignment()
         const admit = () => {
-          if (managed.state.managerOf(sessionId) !== caller.principalKey ||
-              managed.lifecycleAssignmentOf(sessionId)?.id !== assignmentId ||
+          const current = managed.lifecycleAssignmentOf(sessionId)
+          if (current === undefined || current.id !== assignmentId ||
+              managed.state.managerOf(sessionId) !== caller.principalKey ||
               authorityEpochOf(caller.principalKey) !== caller.generation) throw new RefusalError(REFUSAL.staleAssignment)
         }
-        // A fresh watermark can prove a mismatch, but not reserve a host-initiated start.
-        // Never stop anything on the review path unless that missing host fence exists.
+        // Only the management assignment is fenced across stop/release. Keep refusing the
+        // stronger optional watermark contract: connector serialization cannot reserve DSH starts.
         if (expectedWatermark !== undefined) {
           admit()
           const stamp = lifecycle.watermark(sessionId)

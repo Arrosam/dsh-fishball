@@ -531,7 +531,10 @@ export function createSessionPort(ctx, options) {
         stoppedByManager(sessionId)
         stopTree(ctx, sessionId, logger, stoppedByManager)
       }
-      if (!running) return
+      // The passive read can report idle just as the same managed root starts again. Check its
+      // live status before cancelling rather than treating that snapshot as a reservation.
+      if (!running && !(byManager && ctx.agents.get(sessionId)?.status === RUNNING_AGENT)) return
+      admit()
       const pluginReason = byManager ? '' : trimmed(reason)
       const agent = pluginReason === '' ? undefined : ctx.agents.get(sessionId)
       // No live agent to cancel with the reason: DSH's own cancel answers (its not-found error).
