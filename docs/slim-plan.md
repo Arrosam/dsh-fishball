@@ -3498,3 +3498,33 @@ Each item is an original registered case name; source loc is the nearest origina
 - `DELEGATE-OUTCOME-BVA-01 row refuses (an extra member (closed object)) [SDK 0.2.2-rc.3] the permission payload schema refuses it` → `DISCOVERY-BVA-02 row models_list output matrix [SDK 0.2.2-rc.3] the published output schema accepts valid results and rejects malformed results`
 - `DELEGATE-OUTCOME-BVA-01 row refuses (delegate not an object) [SDK 0.2.2-rc.3] the permission payload schema refuses it` → `DISCOVERY-BVA-02 row models_list output matrix [SDK 0.2.2-rc.3] the published output schema accepts valid results and rejects malformed results`
 - `DELEGATE-OUTCOME-BVA-01 row refuses (delegate null) [SDK 0.2.2-rc.3] the permission payload schema refuses it` → `DISCOVERY-BVA-02 row models_list output matrix [SDK 0.2.2-rc.3] the published output schema accepts valid results and rejects malformed results`
+
+### Follow-up measurements
+
+Executable cases exclude skips and TODOs, and include nested cases where Node counts them. Excluding Taskboard (unchanged), the measured packages went from **9,476 to 7,363** executable cases (−22.3%, below the roughly half target), removing **5,648 test/support LOC** including the private Instance helper and **88 production LOC**. Shared release tooling separately fell by **500 LOC**. All 387 baseline TODO registrations were removed. Mail triage and release-only suites were unchanged.
+
+| Package | Executable cases | Test/support LOC | Prod/tool LOC | Observed seconds |
+|---|---:|---:|---:|---:|
+| `dsh-fishball-bundle` | 115 → 61 | 1,455 → 1,329 | 1,585 → 1,585 | 42.16 → 72.59 |
+| `fishball-core` | 2,002 → 1,360 | 28,196 → 25,730 | 14,917 → 14,896 | 489.67 → 566.51 |
+| `fishball-heartbeat` | 224 → 128 | 2,960 → 2,689 | 675 → 675 | 151.89 → 96.94 |
+| `fishball-taskboard` | 1,278 → 1,278 | 6,827 → 6,827 | 4,527 → 4,527 | 616.19 → not rerun |
+| `fishball-consultant` | 74 → 39 | 1,041 → 789 | 374 → 374 | 0.29 → 0.29 |
+| `fishball-amenities` | 126 → 63 | 1,779 → 1,682 | 288 → 288 | 1.40 → 1.41 |
+| `fishball-shared` | 154 → 79 | 1,044 → 855 | 360 → 360 | 0.34 → 0.45 |
+| `fishball-test-helpers` | 153 → 83 | 9,751 → 9,725 | 0 → 0 | 2.39 → 7.30 |
+| `fishball-ui` | 741 → 431 | 13,067 → 12,801 | 2,910 → 2,910 | 4.04 → 6.56 |
+| `dsh-agent-connector` | 3,921 → 3,590 | 50,336 → 49,376 | 23,359 → 23,348 | 537.76 → 1,015.44* |
+| `dsh-connector-adapter` | 295 → 174 | 4,214 → 3,603 | 1,274 → 1,274 | 145.72 → 102.02 |
+| `dsh-connector-shared` | 219 → 132 | 796 → 689 | 318 → 318 | 1.42 → 1.44 |
+| `dsh-connector-test-helpers` | 19 → 9 | 5,768 → 5,752 | 0 → 0 | 0.51 → 1.93 |
+| `dsh-connector-amenities` | 91 → 51 | 1,080 → 1,033 | 443 → 443 | 1.18 → 1.48 |
+| `dsh-connector-watchdog` | 71 → 41 | 1,079 → 1,010 | 931 → 877 | 0.60 → 2.14 |
+| `dsh-instance` | 1,271 → 1,122 | 16,222 → 16,102 | 12,137 → 12,135 | 55.21 → 258.03† |
+| `@dsh-instance/test-helpers` | 0 → 0 | 1,819 → 1,794 | 0 → 0 | — → not rerun |
+
+* Connector's 1,015.44 s full run passed 3,670 cases, skipped 225, and reported zero failures or TODOs. Its schema worker loaded the pre-consolidation slice; the isolated 245-case replacement run passed. Replacing that slice gives 3,590 executable cases; there is no final-tree whole-package timing.
+
+† Instance exact final tree passed all 1,122 cases serially. The previous normal-concurrency tree passed all 1,122 in 34.91 s, before the cadence amendment and dead wrapper deletion.
+
+Timings are observations under different contention, not a controlled speed comparison; several packages were slower. Adapter fake clocks eliminated real deadline waits while preserving timeout and retry outcomes. No browser rows or release-only suites were executed. See the baseline table for untouched packages with no package-local entry files or release-only suites.
