@@ -83,6 +83,7 @@ window.__ModuleLoader__.load({
       }),
       header: Object.freeze({ slot: 'conversation.session.header.actions', id: 'fishball-taskboard', order: 92 }),
       tabSlot: 'sidebar.right.pane.tab',
+      settingsSlot: 'fishball.settings.core-preferences',
       guide: Object.freeze({ id: 'board', order: 60 }),
       tooltip: Object.freeze({ side: 'bottom', align: 'end', portal: true }),
       button: Object.freeze({ type: 'button', size: 'sm', variant: 'ghost' }),
@@ -1129,7 +1130,7 @@ window.__ModuleLoader__.load({
       return models
     }
 
-    function BoardHostSetting({ t, host, write }) {
+    function BoardHostSetting({ t, host, write, refresh }) {
       const [draft, setDraft] = React.useState(undefined)
       const configured = host.configured ?? ''
       const value = draft ?? configured
@@ -1137,7 +1138,10 @@ window.__ModuleLoader__.load({
         event.preventDefault()
         if (write.busy || value.trim() === configured) return
         const result = await write.send(BOARD.route.settings, { boardHost: value.trim() || null }, BOARD.settingCopy)
-        if (result.done) setDraft(undefined)
+        if (result.done) {
+          await refresh?.()
+          setDraft(undefined)
+        }
       }
       return h(Section, { title: t('boardHost') },
         h('form', { className: S.editor, onSubmit: save },
@@ -1487,10 +1491,25 @@ window.__ModuleLoader__.load({
       }
     }
 
+    function makeBoardHostEditor(ctx, feed, t) {
+      return function BoardHostEditor() {
+        useLanguage(ctx)
+        const { board } = useFeed(feed)
+        const write = useWrite(t)
+        // The Core Preferences card only places the editor. Load and save through Taskboard's owner API.
+        return board?.boardHost ? h(React.Fragment, null,
+          h(BoardHostSetting, { t, host: board.boardHost, write, refresh: feed.refresh }),
+          write.outcome?.text ? h('p', { role: write.outcome.error ? 'alert' : 'status' }, write.outcome.text) : null) : null
+      }
+    }
+
     function apply(ctx) {
       const t = ctx.locale.bind(BOARD.locale)
       const feed = createFeed(ctx)
       ctx.effect(() => ctx.locale.register(BOARD.locale, { en, zh }), BOARD.name + ': dictionaries')
+      ctx.effect(() => ctx.slots.inject(BOARD.settingsSlot, () => ctx.slots.register({
+        name: BOARD.settingsSlot, id: BOARD.name, locale: BOARD.locale,
+      }, makeBoardHostEditor(ctx, feed, t))), BOARD.name + ': host address setting')
       ctx.effect(() => {
         const style = document.createElement('style')
         style.id = BOARD.styleId
