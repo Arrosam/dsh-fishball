@@ -516,6 +516,7 @@ export async function openPage(t, world, { host = PAGE_HOST.loopback, failServic
   const api = {
     ...page, shim, plugins, registrations,
     portal: () => root.get(PORTAL.serviceName),
+    layout: services.layout,
     activePanel: () => services.layout.panelInfo.getSnapshot().activePanelId,
     /** Live registrations other than the connector's own settings page (plugins.row.config, its card). */
     drawn: () => registrations.filter((r) => !r.disposed && !SLOT.cards.includes(r.slot)),

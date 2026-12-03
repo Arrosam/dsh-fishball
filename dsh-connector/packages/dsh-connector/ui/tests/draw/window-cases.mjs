@@ -13,8 +13,8 @@ const draw = (sdk, id, part, title, fn) => test(caseName(sdk, id, part, title), 
 const F = FIXTURE
 const A1 = WINDOW.agent(1, 'fishball2')
 const A2 = WINDOW.agent(2, 'Navigator')
-/** The label rule as the user gave it (requirement 3). */
-const labelOf = (p) => WINDOW.label(p.name === null ? TEXT.idLabel(p.id) : p.name.charAt(0).toUpperCase() + p.name.slice(1))
+/** The sidebar shows the display name; the embedded header keeps its quick-access suffix. */
+const labelOf = (p) => p.name === null ? TEXT.idLabel(p.id) : p.name.charAt(0).toUpperCase() + p.name.slice(1)
 /** An entry's label as DSH's sidebar resolves it (a string, or a function of the entry's locale). */
 const labelOfEntry = (e) => (typeof e.options.label === 'function' ? e.options.label() : e.options.label)
 const ids = (page) => fishEntries(page).map((e) => e.options.id)
@@ -93,7 +93,7 @@ export function registerWindowDrawCases(sdk) {
     const { page } = await windowsWorld(t, sdk, { agents: [[A2, { online: true }], [F.fishball, { online: true }]], publish: (i) => i === 0 })
     await expectEntries(page, [A2.key], 'only the publisher')
   })
-  draw(sdk, ID.cap, 'non-Fishball with a window', 'a connected agent that is not a Fishball (Navigator), publishing a URL → it gets an entry labelled "Navigator quick access"', async (t) => {
+  draw(sdk, ID.cap, 'non-Fishball with a window', 'a connected agent that is not a Fishball (Navigator), publishing a URL → it gets an entry labelled "Navigator"', async (t) => {
     const { page } = await windowsWorld(t, sdk, { agents: [[A2, { online: true }]] })
     await expectEntries(page, [A2.key], 'the non-Fishball entry')
     assert.deepEqual(labels(page), [labelOf(A2)])
@@ -119,32 +119,32 @@ export function registerWindowDrawCases(sdk) {
 
   // ---------------------------------------------------------------- EP: the label
   for (const [part, name, label] of WINDOW.labels) {
-    draw(sdk, ID.label, part, `name ${JSON.stringify(name)} → label ${JSON.stringify(WINDOW.label(label))} on the entry and as the window's header title`, async (t) => {
+    draw(sdk, ID.label, part, `name ${JSON.stringify(name)} → sidebar ${JSON.stringify(label)}, embedded header ${JSON.stringify(WINDOW.headerTitle(label))}`, async (t) => {
       const { w, page } = await windowsWorld(t, sdk, { agents: [[WINDOW.agent(9, name), { online: true }]] })
       await expectEntries(page, [WINDOW.agent(9, name).key], 'the entry')
-      assert.equal(labelOfEntry(fishEntries(page)[0]), WINDOW.label(label))
+      assert.equal(labelOfEntry(fishEntries(page)[0]), label)
       const view = await mountAccess(page)
       await assertAccessFrame(page, view, w)
-      assert.ok(await page.waitFor(() => headerTitle(view, WINDOW.label(label))), 'the header does not show ' + JSON.stringify(label) + ': ' + textIn(byTag(view.tree(), 'header')))
+      assert.ok(await page.waitFor(() => headerTitle(view, WINDOW.headerTitle(label))), 'the header does not show ' + JSON.stringify(label) + ': ' + textIn(byTag(view.tree(), 'header')))
     })
   }
-  draw(sdk, ID.label, 'nameless', `a nameless agent → "${TEXT.idLabel(WINDOW.namelessId)}" (not capitalised), entry and header`, async (t) => {
+  draw(sdk, ID.label, 'nameless', `a nameless agent → "${TEXT.idLabel(WINDOW.namelessId)}" (not capitalised) in the sidebar, with the usual suffix in the header`, async (t) => {
     const nameless = { ...WINDOW.agent(8, null), id: WINDOW.namelessId }
     const { w, page } = await windowsWorld(t, sdk, { agents: [[nameless, { online: true }]] })
     await expectEntries(page, [nameless.key], 'the entry')
     assert.equal(labelOfEntry(fishEntries(page)[0]), labelOf(nameless))
     const view = await mountAccess(page)
     await assertAccessFrame(page, view, w)
-    assert.ok(await page.waitFor(() => headerTitle(view, labelOf(nameless))), 'the header does not show the ID label')
+    assert.ok(await page.waitFor(() => headerTitle(view, WINDOW.headerTitle(labelOf(nameless)))), 'the header does not show the ID label')
   })
 
   // ---------------------------------------------------------------- UC: each entry opens its own window
-  draw(sdk, ID.open, 'two windows', 'two entries → two main entries keyed as the entries; each window\'s header shows its own entry\'s label', async (t) => {
+  draw(sdk, ID.open, 'two windows', 'two entries → two main entries keyed as the entries; each embedded header names its own agent', async (t) => {
     const { page } = await windowsWorld(t, sdk, { agents: [[A1, { online: true }], [A2, { online: true }]] })
     await expectEntries(page, [A1.key, A2.key], 'two entries')
     for (const [i, p] of [A1, A2].entries()) {
       const view = await mountAccess(page, i)
-      assert.ok(await page.waitFor(() => headerTitle(view, labelOf(p))), `window ${i} header: ${textIn(byTag(view.tree(), 'header'))}`)
+      assert.ok(await page.waitFor(() => headerTitle(view, WINDOW.headerTitle(labelOf(p)))), `window ${i} header: ${textIn(byTag(view.tree(), 'header'))}`)
       await view.unmount()
     }
   })
@@ -217,7 +217,7 @@ export function registerWindowDrawCases(sdk) {
     w.pairs.rename(A1.key, renamed.name)
     w.handover.patch(A1.key, { name: renamed.name })
     assert.ok(await page.waitFor(() => labels(page)[0] === labelOf(renamed)), 'the entry label: ' + labels(page))
-    assert.ok(await page.waitFor(() => headerTitle(view, labelOf(renamed))), 'the header: ' + textIn(byTag(view.tree(), 'header')))
+    assert.ok(await page.waitFor(() => headerTitle(view, WINDOW.headerTitle(labelOf(renamed)))), 'the header: ' + textIn(byTag(view.tree(), 'header')))
   })
 
   // ---------------------------------------------------------------- ST: unknown snapshot keeps the entries

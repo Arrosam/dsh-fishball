@@ -295,7 +295,7 @@ window.__ModuleLoader__.load({
     const en = {
       ...PROPOSED_WORDING.en,
       ...DRAW_WORDING.en,
-      hostedTitle: 'Fishball', quickAccessLabel: '{name} quick access',
+      hostedTitle: 'Fishball', quickAccessTitle: '{name} quick access',
       quickAccessUnsupported: 'This browser cannot open an isolated quick access frame.',
       embedTitle: 'Fishball chat', embedRefresh: 'Refresh',
       embedState: 'State', embedCode: 'Code',
@@ -310,7 +310,7 @@ window.__ModuleLoader__.load({
     const zh = {
       ...PROPOSED_WORDING.zh,
       ...DRAW_WORDING.zh,
-      hostedTitle: 'Fishball', quickAccessLabel: '{name} 快速访问',
+      hostedTitle: 'Fishball', quickAccessTitle: '{name} 快速访问',
       quickAccessUnsupported: '此浏览器无法打开隔离的快速访问页面。',
       embedTitle: 'Fishball 聊天', embedRefresh: '刷新',
       embedState: '状态', embedCode: '代码',
@@ -625,8 +625,8 @@ window.__ModuleLoader__.load({
      * The window's chrome: DSH's session header with the title, then the body. Every view draws
      * it, so the header cannot drift between them. It has no settings button: Fishball settings
      * and DSH settings are fishball-ui's entries inside the framed page (the user, U-WIRE).
-     * `title` is the label of the sidebar entry that opened it (the user, 2026-11-21: the same
-     * label), so the header names the agent whose window this is.
+     * `title` names the page or agent; quick access keeps its description in the header without
+     * lengthening DSH's sidebar label.
      * Optional parts:
      * - `state` (and `code`): the state tag; the hint has none, as there is no child to describe;
      * - `onRefresh`: Refresh, enabled by `canRefresh`.
@@ -770,18 +770,18 @@ window.__ModuleLoader__.load({
     function makeQuickAccessView(t, useRow) {
       return function QuickAccessView() {
         useWindowOpened()
-        const { label, url } = useRow()
+        const { title, url } = useRow()
         // Strip the browser's persisted credentials, even on redirects to the parent origin.
         // Fail closed on browsers without credentialless isolation.
         const isolated = typeof HTMLIFrameElement !== 'undefined' && 'credentialless' in HTMLIFrameElement.prototype
         const body = url === undefined ? null : !isolated
           ? emptyState(warningGlyph(), h('p', { role: 'alert' }, t('quickAccessUnsupported')))
           : h('iframe', {
-              key: url, className: CLS.embedFrame, src: url, title: label,
+              key: url, className: CLS.embedFrame, src: url, title,
               credentialless: '', sandbox: QUICK_ACCESS.sandbox, referrerPolicy: EMBED_UI.iframeReferrerPolicy,
               'data-connector-quick-access-frame': true,
             })
-        return h(FrameChrome, { t, title: label, page: QUICK_ACCESS.page, body })
+        return h(FrameChrome, { t, title, page: QUICK_ACCESS.page, body })
       }
     }
 
@@ -789,9 +789,10 @@ window.__ModuleLoader__.load({
     function followQuickAccess(ctx, t, store, FirstMark) {
       const entries = new Map()
       const sameRow = (a, b) => a.order === b.order && a.label === b.label && a.Icon === b.Icon
+      // DSH renders the button and single-line label; this slot supplies only its sized icon.
       const registerRow = (id, row) => ctx.slots.register({ name: SLOT.panelList, id, order: row.order, locale: NS, label: () => row.label }, row.Icon)
       function remove(id, entry) {
-        entry.value.set({ label: entry.row.label })
+        entry.value.set({ title: entry.row.title })
         entry.disposeRow()
         entry.disposeView()
         entries.delete(id)
@@ -800,12 +801,16 @@ window.__ModuleLoader__.load({
         const snapshot = store.get()
         if (!Array.isArray(snapshot?.windows) && !Array.isArray(snapshot?.quickAccess)) return // Hidden tabs pause the stream.
         const agents = snapshot.quickAccess
-        const wanted = new Map((Array.isArray(agents) ? agents : []).map((agent, index) => [QUICK_ACCESS.panelPrefix + agent.key, {
-          order: EMBED_UI.panelOrder + index * EMBED_UI.panelOrderStep,
-          label: t('quickAccessLabel', { name: windowLabel(t, agent) }),
-          Icon: index === 0 ? FirstMark : PlainMark,
-          url: agent.url,
-        }]))
+        const wanted = new Map((Array.isArray(agents) ? agents : []).map((agent, index) => {
+          const label = windowLabel(t, agent)
+          return [QUICK_ACCESS.panelPrefix + agent.key, {
+            order: EMBED_UI.panelOrder + index * EMBED_UI.panelOrderStep,
+            label,
+            title: t('quickAccessTitle', { name: label }),
+            Icon: index === 0 ? FirstMark : PlainMark,
+            url: agent.url,
+          }]
+        }))
         for (const [id, entry] of entries) if (!wanted.has(id)) remove(id, entry)
         for (const [id, row] of wanted) {
           const entry = entries.get(id)
@@ -820,7 +825,7 @@ window.__ModuleLoader__.load({
               entry.disposeRow()
               entry.disposeRow = registerRow(id, row)
             }
-            if (chromeChanged || entry.row.url !== row.url) entry.value.set(row)
+            if (chromeChanged || entry.row.title !== row.title || entry.row.url !== row.url) entry.value.set(row)
             entry.row = row
           }
         }

@@ -214,7 +214,7 @@ export const PORTAL = Object.freeze({ serviceName: 'dshConnectorUiPortal', apiVe
 export const WINDOW = Object.freeze({
   idPrefix: 'connector-quick-access:',
   id: (key) => 'connector-quick-access:' + key,
-  label: (name) => name + ' quick access',
+  headerTitle: (name) => name + ' quick access',
   url: 'https://quick-access.example.invalid/board',
   frame: 'data-connector-quick-access-frame',
   order: (i) => -10 + i * 0.01,
