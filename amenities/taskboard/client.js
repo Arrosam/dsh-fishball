@@ -244,8 +244,8 @@ window.__ModuleLoader__.load({
       reopenTask: 'Reopen task', reopenPlaceholder: 'Why reopen / how to continue (required)', confirmReopen: 'Reopen',
       reopened: 'Task reopened.',
       approve: 'Approve', approveTask: 'Approve {title}', approved: 'Approved: {title}.',
-      sendBack: 'Send back', sentBack: 'Sent back: {title}.', reviewFeedback: 'Feedback for Fishball',
-      whatToReview: 'What to review', resultSummary: 'Result summary',
+      sendBack: 'Send back', sentBack: 'Sent back: {title}.', reviewFeedback: 'Reason or question for Fishball',
+      whatToReview: 'What to accept', howToVerify: 'How to verify', resultSummary: 'Result summary',
       approvalBlocked: 'A fresh review is needed before this task can be approved here.',
       reviewUnavailable: 'The current review could not be verified. Try again once the task’s sessions are available.',
       approvedUnstopped: 'Approved: {title}. These sessions could not be stopped and were only detached: {sessions}. Fishball has been told.',
@@ -301,8 +301,8 @@ window.__ModuleLoader__.load({
       reopenTask: '重新打开任务', reopenPlaceholder: '为什么重新打开 / 如何继续（必填）', confirmReopen: '重新打开',
       reopened: '任务已重新打开。',
       approve: '批准', approveTask: '批准 {title}', approved: '已批准：{title}。',
-      sendBack: '退回', sentBack: '已退回：{title}。', reviewFeedback: '给 Fishball 的反馈',
-      whatToReview: '复核内容', resultSummary: '结果摘要',
+      sendBack: '退回', sentBack: '已退回：{title}。', reviewFeedback: '给 Fishball 的理由或问题',
+      whatToReview: '验收内容', howToVerify: '如何验证', resultSummary: '结果摘要',
       approvalBlocked: '需要提交新的复核请求才能在这里批准。',
       reviewUnavailable: '无法验证当前复核请求。请在任务会话可用后重试。',
       approvedUnstopped: '已批准：{title}。以下会话无法停止，仅已解除关联：{sessions}。已告知 Fishball。',
@@ -1129,7 +1129,8 @@ window.__ModuleLoader__.load({
         const cancel = () => { setEditing(false); setFeedback(''); write.clear() }
         const canSend = feedback.trim() !== '' && [...feedback.trim()].length <= BOARD.feedbackChars
         return h('div', { className: S.reviewBody, 'data-fishball-task-review': review.id },
-          fact('whatToReview', review.whatToReview), fact('resultSummary', review.resultSummary),
+          fact('whatToReview', review.whatToReview),
+          review.howToVerify === undefined ? fact('resultSummary', review.resultSummary) : fact('howToVerify', review.howToVerify),
           review.approvalBlocked && h(Notice, { text: t('approvalBlocked') }),
           editing && h('textarea', {
             className: S.input, autoFocus: true, value: feedback, disabled: blocked, 'aria-label': t('reviewFeedback'),
