@@ -30,6 +30,12 @@ const F = {
   intro: 'I’m Fishball. What would you like to customize? The build passed.',
   draft: 'I will check the schedule first.', finalA: '**Build passed.**', finalB: '\nNo warnings.',
   blank: ' \t ', staleSend: 'A retired send must stay private.',
+  grouping: Object.freeze({
+    short: '**Ready.**',
+    long: ['## Build report', 'The build finished successfully.', '- All checks passed', '- No changes are required'].join('\n\n'),
+    narration: 'I found the schedule. I will check it once more.',
+    call: 'tool/call', result: 'tool/result',
+  }),
   cancelBudgetMs: 10_000, pollMs: 25,
 }
 const OPTIONS = { timeout: 120_000 }
@@ -142,6 +148,23 @@ test('direct reply: admitted origin and terminal step select chat without alteri
   const ordinary = await h.call('create')
   await send({ h, ...ordinary }, [step(F.finalA)])
   assert.equal(eventsOf(await journalOf({ h, ...ordinary }), F.marker).length, 0, 'the manager policy does not affect another DSH session')
+})
+
+test('direct reply: coordinator selects short and long Markdown after tool activity, not between calls', OPTIONS, async (t) => {
+  const world = await manager(t)
+  const { short, long, narration, call, result } = F.grouping
+  const tool = { tool: F.listTool, args: {} }
+  await send(world, [[tool], step(short)])
+  await send(world, [[tool], [...step(narration), tool], step(long)])
+
+  const journal = await journalOf(world)
+  const calls = eventsOf(journal, call).filter(({ data }) => data.name === F.listTool)
+  const outputs = eventsOf(journal, result).filter(({ data }) => calls.some(({ data: toolCall }) => toolCall.callId === data.message.source.callId))
+  const between = eventsOf(journal, F.assistant).find(({ data }) => data.message.content.some(({ text }) => text === narration))
+  assert.deepEqual(calls.map(({ data }) => data.turn), [1, 2, 2], 'one real call in the first turn, two in the next')
+  assert.equal(outputs.length, calls.length, 'each coordinator call ran to a result')
+  assert.ok(outputs[1].seq < between?.seq && between.seq < calls[2].seq, 'narration is between executions, not the final reply')
+  assert.deepEqual(selectedReplies(journal), [[short], [long]], 'exactly the two completed replies qualify, in turn order')
 })
 
 test('direct reply: only an admitted Mail wake selects a chat report', OPTIONS, async (t) => {
