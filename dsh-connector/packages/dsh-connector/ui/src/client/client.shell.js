@@ -1,7 +1,7 @@
 /**
  * dsh-connector-ui, the shell part (U-SHELL, U-DRAW, U-WIRE):
- * 1. The connector's sidebar shows only the connected agents that published a quick access URL.
- *    The hosted Fishball portal is separate and opens from the instance settings, not the sidebar.
+ * 1. Agent quick access rows show only for connected agents with an effective URL.
+ *    The separate hosted Fishball portal opens from a fixed sidebar row or the instance settings.
  * 2. No settings card (R-UI-06, 1.33 Q-D2): the connector's limits are on the connector's own
  *    settings page, and Fishball's two settings entries are fishball-ui's, inside the framed page
  *    (1.34; the user, U-WIRE: the window adds none of its own).
@@ -47,12 +47,9 @@ window.__ModuleLoader__.load({
     const SERVICE = Object.freeze({ layout: 'layout' })
     /**
      * The Fishball windows (R-UI-02) and their chrome.
-     * The quick access prefix and the agent's principal key make one id shared by a `main` occupant and its
-     * `sidebar.panellist` row, as DSH's Plugins ("plugins") and Tasks ("schedules") panels share
-     * theirs; the principal key is opaque and never a token. `panelOrder` puts the first row first,
-     * before Plugins (0) and Tasks (10): Fishball is the conversation you open most, so it sits where
-     * a pinned session would; each later row is `panelOrderStep` further down, so the rows keep the
-     * snapshot's order (the connector's settings order) and stay above Plugins. `pluginsPanelId` is DSH's own Plugins panel, which the Retry link
+     * Each native sidebar row shares its id with its main panel. The hosted Fishball row comes
+     * first, where a pinned session would sit. Quick access rows keep the connector's settings
+     * order before Plugins (0) and Tasks (10). `pluginsPanelId` is DSH's own Plugins panel, which the Retry link
      * opens when DSH has no plugin navigation service. `warningIconPx` is the glyph of DSH's own empty/error state
      * (dsh-client-ui-schedule's list error, 24px). `stateTone` maps the frame's state to DSH's Tag
      * tones (the ones its plugin page uses). DSH's Tag styles `danger`, not `error`, on
@@ -60,7 +57,7 @@ window.__ModuleLoader__.load({
      * The frame's address is only ever admit's one-time URL (CHILD_UI).
      */
     const EMBED_UI = Object.freeze({
-      panelOrder: -10, panelOrderStep: 0.01, pluginsPanelId: 'plugins', warningIconPx: 24, refreshIconPx: 14,
+      hostedPanelOrder: -11, panelOrder: -10, panelOrderStep: 0.01, pluginsPanelId: 'plugins', warningIconPx: 24, refreshIconPx: 14,
       stateTone: Object.freeze({ ready: 'info', failed: 'danger' }), neutralTone: 'neutral',
       /**
        * Clipboard write only, for every origin the frame lands on: admit's one-time URL at the
@@ -785,12 +782,14 @@ window.__ModuleLoader__.load({
       }
     }
 
+    // DSH renders the button and single-line label; this slot supplies only its sized icon.
+    const registerPanelRow = (ctx, id, { order, label, Icon }) => ctx.slots.register({ name: SLOT.panelList, id, order, locale: NS, label }, Icon)
+
     /** Keep a selected main panel mounted across renames and URL replacements. */
     function followQuickAccess(ctx, t, store, FirstMark) {
       const entries = new Map()
       const sameRow = (a, b) => a.order === b.order && a.label === b.label && a.Icon === b.Icon
-      // DSH renders the button and single-line label; this slot supplies only its sized icon.
-      const registerRow = (id, row) => ctx.slots.register({ name: SLOT.panelList, id, order: row.order, locale: NS, label: () => row.label }, row.Icon)
+      const registerRow = (id, row) => registerPanelRow(ctx, id, { ...row, label: () => row.label })
       function remove(id, entry) {
         entry.value.set({ title: entry.row.title })
         entry.disposeRow()
@@ -881,11 +880,20 @@ window.__ModuleLoader__.load({
         },
       }))
       const store = snapshotStore(available.ui)
+      const hostedTitle = () => t('hostedTitle')
+      const AttentionMark = makeMark(PlainMark)
       ctx.effect(() => ctx.slots.inject(SLOT.main, () => {
         const disposePortal = available.page ? ctx.slots.register(
-          { name: SLOT.main, key: PORTAL_SERVICE.panelId, locale: NS }, makeChildView(ctx, t, available.routes, () => t('hostedTitle'))) : undefined
-        const stopFollowing = ctx.slots.inject(SLOT.panelList, () => followQuickAccess(ctx, t, store, makeMark(PlainMark)))
-        return () => { stopFollowing(); disposePortal?.() }
+          { name: SLOT.main, key: PORTAL_SERVICE.panelId, locale: NS }, makeChildView(ctx, t, available.routes, hostedTitle)) : undefined
+        const disposeRows = ctx.slots.inject(SLOT.panelList, () => {
+          // The trusted launcher follows the hosted panel, not pairing or the agent's URL.
+          const disposeHostedRow = available.page ? registerPanelRow(ctx, PORTAL_SERVICE.panelId,
+            { order: EMBED_UI.hostedPanelOrder, label: hostedTitle, Icon: AttentionMark }) : undefined
+          // The connector's shared attention indicator belongs on one row, preferably Fishball.
+          const stopFollowing = followQuickAccess(ctx, t, store, available.page ? PlainMark : AttentionMark)
+          return () => { stopFollowing(); disposeHostedRow?.() }
+        })
+        return () => { disposeRows(); disposePortal?.() }
       }), 'fishball: hosted portal and quick access')
     }
     return module.exports
