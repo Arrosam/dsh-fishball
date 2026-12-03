@@ -38,9 +38,8 @@ This board is first published in `1.1.0-alpha.1` ([recovered releases](<../../do
 ## Opening an existing v2 board after rollback
 
 On the default DSH JSON backend, if the profile has `storages/fishball_task_scopes_v2.json`,
-this version displays that
-snapshot rather than resuming the older, stale board. Task identities, nesting, notes, progress,
-statuses, memos and current attachment labels remain visible. Attachment state is unknown.
+this version displays that snapshot rather than resuming the older board. Identities, nesting, notes,
+progress, statuses, memos and current attachment labels remain visible. Attachment state is unknown.
 V2 hooks, review details, routines and reminders are not activated. Task Board tools, edits and
 automatic wakes are disabled for this profile. The snapshot is read at plugin startup, and neither
 store is changed. An unreadable v2 snapshot makes the board unavailable rather than falling back to

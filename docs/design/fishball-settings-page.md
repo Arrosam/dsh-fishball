@@ -79,3 +79,6 @@ Keep this design commit isolated. Before implementation recheck `feat/mail-triag
 - **Task board v2:** reserve an editable **Task board host address** field in the core card. The mockup shows placement only; Taskboard v2 owns the setting and its behavior. Other Taskboard and Mail triage controls stay outside this slice.
 
 **Approved for implementation.** Safety limits and per-event settings start collapsed. Taskboard v2 can add its field to `CorePreferences`, after the sidebar logo; both placements use that same component.
+
+**After the Task Board rollback:** the optional host-address editor is absent because it configured
+the retired embedded board. Both Core Preferences slots and other Fishball Settings editors remain.
