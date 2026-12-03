@@ -14,7 +14,8 @@ with the user's decision on `in_progress` of the same day (§3.1). It **replaces
   row is inert: no tools, no timers, no model calls, and its routes answer 503 `board-unavailable`.
 - **Sessions under tasks.** Fishball attaches managed sessions to tasks (`taskboard_attach`). A
   session is identified by `(targetId, endpointEpoch, sessionId)`: core's local target id and epoch
-  and the remote root session id. It may serve several tasks; it is shown under each.
+  and the remote root session id. Each session may be attached to only one active task. For dependent
+  tasks, use a dependency block rather than sharing the session.
 - **Host-enforced statuses** (§3.1). No model approves or infers a transition.
 - **Reminders** (§5): Todo is passive context; unfinished active work, changed or lifted block
   constraints and fired watches can nudge Fishball. Routines and wake limits are removed.
@@ -108,8 +109,10 @@ In the view `imported` also carries `held`, the number of tasks still held.
 `taskboard_attach` verifies with a fresh managed-sessions read that the session exists on that target
 and is managed by this Fishball (`SESSION_NOT_MANAGED`; `TARGET_UNAVAILABLE` when the target is not
 connected; `TARGET_AMBIGUOUS` when `target` is omitted and not exactly one is connected). An
-already-active pair is a no-op (same `bindingId`). Detach never stops, releases or restarts the
-session; a closed or unknown binding is a no-op (`closed: false`).
+already-active pair reuses its `bindingId`. An active binding on a different task (or a close still
+releasing the session) refuses a new attachment with `SESSION_ALREADY_BOUND`. Existing shared
+bindings remain readable; replay does not change those bindings. Detach never stops, releases or
+restarts the session; a closed or unknown binding is a no-op (`closed: false`).
 
 ### Authored blocks
 
@@ -133,8 +136,8 @@ the same time."): every way a task becomes `done` or `dropped` (Fishball's `task
 owner's Drop and Approve, the host's sweep) runs one shared close (`close.js`, `service.closeTask`):
 for each attached session, in order, `session_stop`, detach (one commit with the status change),
 `session_release`; the task is held meanwhile (no wake, no host-forced status, no expiry), so the stops
-cannot move it under the closer. A session that also
-serves another **open** task is only detached (its work goes on; kept from the owner's Drop). A
+cannot move it under the closer. A legacy shared session that still serves another **open** task
+is only detached so its work goes on. A
 stop or release that fails (the session unreachable, a refusal) still closes the task and detaches the
 session; the result names its outcome (`released`, `stopped`, `detached`, `failed`) and Fishball gets
 a notice naming it. So a closed task never has attachments, attaching to one is refused `TASK_CLOSED`,

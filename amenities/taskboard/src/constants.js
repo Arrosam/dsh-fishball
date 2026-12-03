@@ -101,6 +101,7 @@ export const CODE = Object.freeze({
   notManager: 'not-manager',
   dependencyCycle: 'DEPENDENCY_CYCLE',
   sessionNotManaged: 'SESSION_NOT_MANAGED',
+  sessionAlreadyBound: 'SESSION_ALREADY_BOUND',
   targetUnavailable: 'TARGET_UNAVAILABLE',
   targetAmbiguous: 'TARGET_AMBIGUOUS',
   /** An attach to a done or dropped task: a closed task never has sessions (the user, 2026-11-30). */

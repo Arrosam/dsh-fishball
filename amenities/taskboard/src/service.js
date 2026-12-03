@@ -7,7 +7,7 @@ import { randomUUID } from 'node:crypto'
 import { ACTIVITY, CLOSE, CLOSED_STATUSES, CODE, END_REASON, HOST, NAMESPACE, ROUTE, SCHEDULE, SESSION_OUTCOME, SESSION_STATE, STATUS, TEXT } from './constants.js'
 import { addTasks, changeMemo, checkVersion, invalid, isRecord, refusal, taskText, updateTask } from './board.js'
 import { isTimeZone } from './time-zone.js'
-import { activeBindings, attach, closeBindings, sessionsOf, withActivity, withStatus, withTasks, zoneOf } from './tasks.js'
+import { activeBindings, attach, closeBindings, sessionKey, sessionsOf, withActivity, withStatus, withTasks, zoneOf } from './tasks.js'
 import { OWNER_CLOSE, instructionOf, ownedTask, ownerArgs, reopenCommit } from './owner.js'
 import { closeCommit, closePlan, closeRecord, isClosed, worthTelling } from './close.js'
 import { CLOSE_TEXT } from './wake.js'
@@ -59,6 +59,8 @@ export function createService({ store, sessions, stateOf, scheduler, instance, m
     return found
   }
 
+  // A close still owns its worker until stop/release finishes, even after detachment.
+  const closingSessions = new Set()
   async function attachSession(args) {
     if (!isRecord(args)) invalid()
     if (typeof args.sessionId !== 'string' || !HOST.sessionIdPattern.test(args.sessionId)) invalid('sessionId')
@@ -73,7 +75,8 @@ export function createService({ store, sessions, stateOf, scheduler, instance, m
       checkVersion(task, args.expectedVersion)
       // A closed task never has sessions (close.js); reopening it is the owner's.
       if (isClosed(task)) throw refusal(CODE.taskClosed, 'taskId')
-      const done = attach(doc, { taskId: task.id, targetId: target.targetId, endpointEpoch: target.endpointEpoch, sessionId: args.sessionId, title }, { at, newId })
+      const claim = { taskId: task.id, targetId: target.targetId, endpointEpoch: target.endpointEpoch, sessionId: args.sessionId, title }
+      const done = attach(doc, claim, { at, newId, closing: closingSessions.has(sessionKey(claim)) })
       return {
         doc: done.doc, bindingId: done.binding.bindingId, from: done.from, to: done.to,
         sessionState: sessions.stateOf(target.targetId, target.endpointEpoch, args.sessionId),
@@ -135,6 +138,7 @@ export function createService({ store, sessions, stateOf, scheduler, instance, m
     const unhold = scheduler.hold(taskId)
     try {
       const plan = closePlan(store.read(), taskId)
+      for (const { binding, release } of plan) if (release) closingSessions.add(sessionKey(binding))
       const stopped = new Map()
       for (const { binding, release } of plan) if (release) stopped.set(binding.bindingId, await sessionCall(binding, HOST.sessionStop, reason))
       let closed
@@ -154,7 +158,11 @@ export function createService({ store, sessions, stateOf, scheduler, instance, m
       const { overtaken, before, extra } = closed
       const done = await write((doc, at) => ({ doc: closeRecord(doc, { taskId, before, results, overtaken, at, record, notice, noticeId: newId(noticePrefix) }) }))
       return { ...extra, ok: true, revision: done.revision, results, overtaken }
-    } finally { unhold() }
+    } finally {
+      // Closes are serialized, so nothing else can own a reservation here.
+      closingSessions.clear()
+      unhold()
+    }
   }
   const sessionsOut = (results) => results.map(({ binding, outcome }) => ({ bindingId: binding.bindingId, sessionId: binding.sessionId, targetId: binding.targetId, outcome }))
 
