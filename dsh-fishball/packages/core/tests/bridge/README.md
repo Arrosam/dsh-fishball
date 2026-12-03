@@ -2,8 +2,7 @@
 
 Core's façade over a target's link (F-FACADE, `src/bridge/`): which connector tools Fishball's model is
 offered and under which names (K2 `EXTERNAL_NAME`: `.` → `__`, 64 characters, refused names logged
-once, link-owned tools, plugin-only worker lifecycle tools, and the attention signal withheld from
-the model), the call order (link down → `disconnected`, not listed →
+once, link-owned tools and the attention signal withheld from the model), the call order (link down → `disconnected`, not listed →
 `unsupported-operation`, the X19 gate, the image gate), X12 `bridge(pluginId, ops)`, X8 attention,
 `present(event)`, the contributed-tool count, and `attachment_read` shown as a DSH image (RFIX-F13).
 Entry [../bridge.test.mjs](<../bridge.test.mjs>).

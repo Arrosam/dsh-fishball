@@ -24,8 +24,7 @@ const refused = (r, code) => assert.deepEqual(r, { ok: false, code })
 const R = SEAM_TARGETS.refusal
 const S = SEAM_TARGETS.state
 const VIEW_FIELDS = Object.freeze(['targetId', 'endpointEpoch', 'serverName', 'name', 'kind', 'url', 'order', 'duplicateSuffix', 'state', 'connecting', 'link', 'connect', 'line', 'control', 'pairing', 'identity', 'contributedTools', 'removable', 'urlEditable', 'runningSessions'])
-const WITHHELD_CORE = new Set([...CORE_TOOL_VISIBILITY.linkOwned, ...CORE_TOOL_VISIBILITY.pluginOnly])
-const EXPOSED_CORE = connectorTools(K1.TOOLS).filter(({ name }) => !WITHHELD_CORE.has(name))
+const EXPOSED_CORE = connectorTools(K1.TOOLS).filter(({ name }) => !CORE_TOOL_VISIBILITY.linkOwned.includes(name))
 const sourceOf = (v) => ({ targetId: v.targetId, endpointEpoch: v.endpointEpoch, serverName: v.serverName, name: v.name })
 const quiet = () => sleep(MULTI.budget.quietMs)
 /**
@@ -329,7 +328,7 @@ export function registerMultiCases() {
 
   // ============================================================== MULTI-TOOL: namespaces
   // Re-baselined by NO-DIRECT-TO-USER part 2 (the user, 2026-11-30, R2): no target-namespaced ask_user for any target.
-  row('MULTI-TOOL-EP-01', 'every exposed tool namespaced', 'the manager sees, per target, exactly mcp__<readable>__<facade>_<12hex> for every model-visible K1 tool and no local ask_user of any target; no link-owned, plugin-only worker lifecycle, or bare remote tool names; reminders unprefixed, once; every name ≤ 64 of [A-Za-z0-9_-]; each description starts with the framed source text', async () => {
+  row('MULTI-TOOL-EP-01', 'every exposed tool namespaced', 'the manager sees, per target, exactly mcp__<readable>__<facade>_<12hex> for every model-visible K1 tool and no local ask_user of any target; no link-owned or bare remote tool names; reminders unprefixed, once; every name ≤ 64 of [A-Za-z0-9_-]; each description starts with the framed source text', async () => {
     const w = await standalone()
     const fa = await w.fake({ name: MULTI.name.office })
     const fb = await w.fake({ name: MULTI.name.office })

@@ -2,8 +2,10 @@
  * The Fishball notice for new rows of the "Waiting for you" panel (the user, 2026-11-29: once an
  * item needs the user's answer, push a Fishball notice).
  *
- * One row per pending question, plus rows contributed by amenities. Managed session questions
- * and permissions still go to Fishball, not to this panel.
+ * It watches the panel's feed (questions.js `createQuestionCards`): Fishball's own ask_user
+ * questions, the only rows there are (the user, 2026-11-30: a managed session's question, plan
+ * review or permission request is never a row; Fishball asks the user itself). A row is what the
+ * panel draws: one per pending question.
  *
  * - One notice per feed change (a multi-question card is filed in one write).
  * - No re-notify: rows pending when the notices start, or already announced, are never announced
@@ -23,9 +25,11 @@ function rowsOf(cards) {
   return openCards(cards).flatMap((card) => card.questions.map((question) => {
     const returnedAt = card.returnedAnswers?.find(({ id }) => id === question.id)?.returnedAt
     const key = JSON.stringify([card.cardId, question.id, ...(returnedAt === undefined ? [] : [returnedAt])])
-    return { group: card.cardId, key, title: question.header?.trim() || question.question }
+    return { card, key, title: question.header?.trim() || question.question }
   }))
 }
+
+const messageOf = (rows) => rows.length === 1 ? ASK_NOTICE.single(rows[0].title) : ASK_NOTICE.several(rows.length)
 
 /**
  * @param {object} options
@@ -36,28 +40,26 @@ function rowsOf(cards) {
  * @returns {{close(): void}}
  */
 export function createAskNotices({ feed, targets, logger }) {
+  // Announced (or already pending) rows by key, with their card, kept while that card is open.
+  let seen = new Map(rowsOf(feed.list()).map(({ key, card }) => [key, card.cardId]))
   let closed = false
+
   const notify = createNotifyTransport({ targets, onFailure: (code) => logger?.warn(ASK_LOG.noticeFailed, code) })
 
-  // Seed each source from its current snapshot. Loading persisted rows is not an arrival.
-  function watchRows(initial, several = ASK_NOTICE.severalItems) {
-    let seen = new Map(initial.map(({ key, group }) => [key, group]))
-    return (rows, open = new Set(rows.map(({ group }) => group))) => {
-      if (closed) return
-      const fresh = rows.filter(({ key }) => !seen.has(key))
-      seen = new Map([...seen].filter(([, group]) => open.has(group)))
-      for (const { key, group } of fresh) seen.set(key, group)
-      if (fresh.length > 0) notify({
-        message: fresh.length === 1 ? ASK_NOTICE.single(fresh[0].title) : several(fresh.length),
-        important: ASK_NOTICE.important,
-      })
-    }
+  function changed(cards = feed.list()) {
+    if (closed) return
+    const open = new Set(openCards(cards).map((card) => card.cardId))
+    const fresh = rowsOf(cards).filter(({ key }) => !seen.has(key))
+    seen = new Map([...seen].filter(([, cardId]) => open.has(cardId)))
+    for (const { key, card } of fresh) seen.set(key, card.cardId)
+    if (fresh.length > 0) notify({ message: messageOf(fresh), important: ASK_NOTICE.important })
   }
 
-  const changed = watchRows(rowsOf(feed.list()), ASK_NOTICE.several)
-  const off = feed.onChange((value) => {
-    const cards = Array.isArray(value) ? value : feed.list()
-    changed(rowsOf(cards), new Set(openCards(cards).map(({ cardId }) => cardId)))
+  const off = feed.onChange((cards) => changed(Array.isArray(cards) ? cards : undefined))
+  return Object.freeze({
+    close() {
+      closed = true
+      off()
+    },
   })
-  return Object.freeze({ watchRows, close() { closed = true; off() } })
 }

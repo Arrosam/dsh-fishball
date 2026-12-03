@@ -31,8 +31,6 @@ export const connectorTools = (k1Tools) => k1Tools.filter((t) => Object.values(M
 /** Connector tools that must remain listed but are never offered to the model. */
 export const CORE_TOOL_VISIBILITY = Object.freeze({
   linkOwned: Object.freeze([MCP.tools.inboxPoll, MCP.tools.inboxAck, MCP.tools.pair, MCP.tools.setName]),
-  // Task Board worker lifecycle operations remain available to scoped X12 callers.
-  pluginOnly: Object.freeze([MCP.tools.sessionLifecycle, MCP.tools.sessionWatchGrant, MCP.tools.sessionWatchRevoke, MCP.tools.sessionCleanup]),
 })
 
 /** Generated id / epoch grammars (README "Ids"): prefix + 16 lowercase base32 letters. */

@@ -55,7 +55,7 @@ fake DSH MCP servers (fake-dsh.mjs). Expected values: targets-oracle.mjs (the fr
 | MULTI-NAME-ST-03 | ST (stream drop → reopen) | rediscovers after the new acknowledgement; picks up the changed name |
 | MULTI-NAME-ST-04 | ST (transient discover failure → push) | name kept, identity stale; recovers live |
 | MULTI-NAME-ST-05 | ST (auth refusal) | state failed; namespaced tools withdrawn |
-| MULTI-TOOL-EP-01 | EP (exposed / withheld / local) | per target exactly the frozen names for model-visible K1 tools; no link-owned tool, plugin-only worker lifecycle tool, per-target ask_user, or bare remote name; reminders once; ≤ 64 `[A-Za-z0-9_-]`; description = random-marker untrusted block with `toolSource(JSON name)`, then the trusted text |
+| MULTI-TOOL-EP-01 | EP (exposed / withheld / local) | per target exactly the frozen names for model-visible K1 tools; no link-owned tool, per-target ask_user, or bare remote name; reminders once; ≤ 64 `[A-Za-z0-9_-]`; description = random-marker untrusted block with `toolSource(JSON name)`, then the trusted text |
 | MULTI-TOOL-BVA-01 | BVA (README examples) | `办公室-DSH` → `dsh`; `<b>x</b>` → `b-x-b`; 200 chars → readable 16; raw name kept as display |
 | MULTI-TOOL-ST-01 | ST (rename) | old names withdrawn, new offered; a call reaches only its own target; a withdrawn name never reaches another target |
 | MULTI-TOOL-ST-02 | ST (URL edit during an in-flight call) | the call completes on the original endpoint only |

@@ -128,7 +128,8 @@ For its own clarifications, Fishball calls
 `selected` lists every ticked label. A camelCase `multiSelect` is refused with a pointer to
 `multi_select`; other unknown fields are dropped.
 The tool persists one local card for the batch and returns `{cardId}` without waiting. These
-cards appear in the owner-only Waiting for you pile (core's `asks` page-stream topic). The bounded pile also shows pending task reviews when Task Board is installed; those decisions are independent of question answers.
+cards are the only rows of the Waiting for you pile (core's `asks` page-stream topic). Only the
+Fishball owner can see and answer them. The bounded pile scrolls between its question rows.
 Confirm or Skip only marks the answer (the row shows it; it can be changed, or removed with Undo)
 and opens the next unmarked question in the pile, whichever card it belongs to; nothing is sent
 while any question waits. Once every question in the pile is marked, all of Fishball's own cards

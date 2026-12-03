@@ -53,7 +53,6 @@ export const FACADE = Object.freeze({
    * names are withheld from both the model and the operation-scoped bridge.
    */
   withheld: Object.freeze([TOOL.inboxPoll, TOOL.inboxAck, TOOL.pair, TOOL.setName]),
-  pluginOnly: Object.freeze([TOOL.sessionLifecycle, TOOL.sessionWatchGrant, TOOL.sessionWatchRevoke, TOOL.sessionCleanup]),
   /**
    * The manager→session sends the X19 send gate judges (instance-extension-points §2.5): each
    * connector tool with the operation name the gate is asked with (`X19_OPERATION`).

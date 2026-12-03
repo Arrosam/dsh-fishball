@@ -19,8 +19,8 @@
  * public name becomes `__` (`embed-ui.attention.signal` → `embed-ui__attention__signal`); a mapped
  * name over 64 characters, starting with `mcp__`, without a namespace or clashing is not offered and
  * is logged once; core tools keep their names, and `inbox_poll`, `inbox_ack`, `pair`, `set_name`
- * are withheld from the model and from X12. The worker lifecycle tools are available to scoped X12
- * callers, not the model. The light-only attention signal is also absent from the model offer.
+ * are withheld from the model and from X12. The light-only attention signal is also absent from
+ * the model offer.
  * The link is always called with the public name.
  * The call order, `present(event)` for every event, and X12 are Fishball's answers 2–4 of the same day.
  */
@@ -43,8 +43,8 @@ const names = (tools) => tools.map((t) => t.name).sort()
 const isContributed = (tool) => tool.name.includes(MODEL_NAME.to)
 /** What the target connector lists: K1's core tools, then the contributed ones (EXT-UC-01 step 3). */
 const listed = (...contributed) => [...TOOLS, ...contributed.flat()]
-/** The model sees neither link-owned tools, plugin-only lifecycle tools, nor the attention signal. */
-const NEVER_MODEL = new Set([...MODEL_NAME.withheld, ...MODEL_NAME.pluginOnly, ATTENTION.signal])
+/** The model sees neither link-owned tools nor the attention signal. */
+const NEVER_MODEL = new Set([...MODEL_NAME.withheld, ATTENTION.signal])
 const offerable = (tools) => tools.filter(({ name }) => !NEVER_MODEL.has(name))
 const CORE_OFFERED = offerable(TOOLS)
 /** The offered tool for a public name, found by its model-facing name. */
@@ -264,25 +264,6 @@ export function registerFacadeCases() {
     for (const name of MODEL_NAME.withheld) assert.equal(offered.find((o) => o.name === name), undefined, `${name} is offered to the model`)
     const x12 = w.bridge.bridge(FIXTURE.pluginX12, MODEL_NAME.withheld)
     for (const name of MODEL_NAME.withheld) assert.equal(x12.supports(name), false, `X12 supports ${name}`)
-  })
-
-  caseTest('F-FACADE EP', 'plugin-only worker lifecycle tools', 'listed worker lifecycle tools stay off the model and are available to a plugin with the matching X12 scope', async (t) => {
-    const tools = listed()
-    const w = await worldFor(t, { tools })
-    const offered = await w.offered()
-    const scoped = w.bridge.bridge(FIXTURE.pluginX12, MODEL_NAME.pluginOnly)
-    const unscoped = w.bridge.bridge(FIXTURE.pluginX12, [])
-    for (const name of MODEL_NAME.pluginOnly) {
-      assert.ok(tools.some((tool) => tool.name === name), `fixture must list ${name}`)
-      assert.equal(offeredNamed(offered, name), undefined, `${name} is offered to the model`)
-      assert.equal(scoped.supports(name), true, `scoped X12 does not support ${name}`)
-      assert.equal(unscoped.supports(name), false, `unscoped X12 supports ${name}`)
-    }
-    const args = { sessionId: FIXTURE.sessionId }
-    assert.equal((await unscoped.call(TOOL.sessionLifecycle, args)).code, K1.forbidden)
-    assert.deepEqual(w.link.sent(), [])
-    assert.equal((await scoped.call(TOOL.sessionLifecycle, args)).ok, true)
-    assert.deepEqual(w.link.sent(), [{ name: TOOL.sessionLifecycle, args, sent: true }])
   })
 
   // Names the mapping refuses: not offered, logged once (Fishball 2026-11-15). BVA on the 64-character
