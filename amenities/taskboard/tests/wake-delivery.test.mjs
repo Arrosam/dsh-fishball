@@ -52,7 +52,7 @@ row(world, 'TBW-ST-01', 'uncapped', '(updated, NTW: an in_progress task with no 
   await tb.ownerTurn()
   await wakesOf(tb, id, mark, 1)
 })
-row(world, 'TBW-ST-01', 'notice-run turns', '(updated, NTW: an in_progress task with no attachment) a woken turn that ends wakes the uncapped task once more per stop, never twice for the same stop', async (tb) => {
+row(world, 'TBW-ST-01', 'notice-run turns', 'a Task Board-only turn does not recursively nudge unchanged work; a new owner turn still does', async (tb) => {
   const id = await inProgressUnattached(tb, 'chain')
   await tb.quiet()
   const mark = await tb.noticeMark()
@@ -62,8 +62,14 @@ row(world, 'TBW-ST-01', 'notice-run turns', '(updated, NTW: an in_progress task 
   await tb.quiet()
   const stops = (await tb.call('turnEnds', { sessionId: tb.manager })).length - ends
   const wakes = wakeNotices(await tb.noticesOf(id, mark))
-  assert.equal(wakes.length, stops, 'one wake per distinct stop: ' + json({ stops, wakes: wakes.length }))
-  assert.equal(new Set(wakes.map((n) => n.dedupeKey)).size, wakes.length, 'no dedupe key twice')
+  assert.equal(stops, 2, 'the owner turn and one board-started turn both settled')
+  assert.equal(wakes.length, 1, 'the board-only turn must not start another nudge')
+  assert.equal(wakes[0].startedTurn, true)
+  await tb.call('coreBudget', { turns: 0 })
+  const nextMark = await tb.noticeMark()
+  await tb.ownerTurn()
+  const [next] = await wakesOf(tb, id, nextMark, 1)
+  assert.notEqual(next.dedupeKey, wakes[0].dedupeKey, 'a genuinely new owner stop has its own dedupe key')
 })
 row(world, 'TBW-ST-02', 'owner stop', '(updated, NTW: an in_progress task with no attachment) an owner Stop of Fishball latches pause: later stops deliver nothing until the owner\'s next message', async (tb) => {
   const id = await inProgressUnattached(tb, 'stop')

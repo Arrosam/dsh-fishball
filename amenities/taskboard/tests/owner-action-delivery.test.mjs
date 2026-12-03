@@ -51,3 +51,23 @@ row(world, 'TB-OWNER-DELIVERY-02', 'busy then idle', 'a Reopen issued during a t
   await tb.ownerTurn()
   assert.deepEqual(await wakes(tb, closed, mark), delivered)
 })
+
+row(world, 'TB-OWNER-DELIVERY-03', 'failed coordinator turn', 'Reopen still delivers after an unsuccessful turn without reviving ordinary reminders', async (tb) => {
+  const active = await inProgressUnattached(tb, 'unrelated work after failure')
+  const closed = await closedTask(tb, 'explicit instruction after failure', STATUS.done)
+  const manager = { sessionId: tb.manager }
+  const stops = (await tb.call('turnEnds', manager)).length
+  await tb.call('failNextTurn', { ...manager, code: 'fbtest-terminal' })
+  await tb.ownerTurn()
+  const ended = (await tb.call('turnEnds', manager)).slice(stops)
+  assert.deepEqual(ended.map((stop) => stop.kind), ['error'], 'precondition: the turn ended unsuccessfully')
+  const mark = await tb.noticeMark()
+  await issueReopen(tb, closed)
+  await tb.quiet()
+  const delivered = await wakes(tb, closed, mark)
+  assert.equal(delivered.length, 1)
+  assert.ok(delivered[0].text.includes(JSON.stringify(OWNER.instruction)))
+  assert.deepEqual(await wakes(tb, active, mark), [])
+  await tb.ownerTurn()
+  assert.deepEqual(await wakes(tb, closed, mark), delivered)
+})

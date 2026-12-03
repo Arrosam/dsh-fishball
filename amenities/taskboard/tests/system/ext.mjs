@@ -57,6 +57,7 @@ export const ops = ({ ctx, model, world }) => {
   return {
     fakeWatchOutput({ output }) { watchOutput = output; return true },
     fakeWatchCalls: () => watchCalls,
+    failNextTurn({ sessionId, code }) { model.queue(sessionId, [{ fail: code }]); return true },
     // ---- the fake core
     async coreStart({ sessionId }) {
       const s = core()

@@ -134,14 +134,16 @@ row(world, 'TBPICK-NUDGE-ST', 'busy → settled', 'review feedback and a depende
     const prior = await tb.task(prerequisite)
     const reopened = await tb.post(ROUTE.reopen, { taskId: prerequisite, expectedVersion: prior.version, instruction: 'Reopen the prerequisite fixture' })
     assert.equal(reopened.status, ROUTE.status.ok, reopened.text)
+    await assertBatch(tb, delivered, [prerequisite])
+    const repeated = await tb.noticeMark()
     const from = (await managerRequests(tb)).length
     await tb.ownerTurn()
-    await assertBatch(tb, delivered, [waiting, prerequisite])
+    await assertBatch(tb, repeated, [waiting])
     await assertPromptContext(tb, from, [
       ['the passive Todo created while busy', [todo]],
       ['the dependency in its current Todo state', [prerequisite, STATUS.todo]],
     ])
-    const [later] = await wakes(tb, delivered)
+    const [later] = await wakes(tb, repeated)
     assert.ok(!later.text.includes(DATA.feedback), 'do not redeliver the accepted review feedback')
     const task = await tb.task(waiting)
     assert.ok(task.status === STATUS.blocked && task.block?.unlockedAt, 'reopened dependency does not re-lock a consumed hook')

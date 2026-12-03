@@ -308,7 +308,8 @@ row(world, 'TBC-EP-13', 'drop end reason', 'the owner\'s Drop of an in_progress 
 // ================================================================= TBC-ST-14: the start-up sweep (ST, a stored board)
 /**
  * Boot 1 writes a real board: A done (idle session, released), B dropped (session whose stop will be refused), C
- * in_progress with an idle session (contrast). The stored value is then given back A's and B's bindings as active
+ * in_progress with an idle session, and D done. The stored value gives A and B their old active
+ * bindings and D a legacy active claim on C's worker
  * (endedAt null, endReason null): a board saved before ST31. Boot 2 lists the sessions, connects target a and the
  * sweep runs.
  */
@@ -322,7 +323,7 @@ const sweep = scenario('tb-close-sweep', [
     await tb.startManager(f.manager)
     f.home = tb.w.home
     f.t = {}
-    for (const [key, to] of [['a', STATUS.done], ['b', STATUS.dropped], ['c', null]]) {
+    for (const [key, to] of [['a', STATUS.done], ['b', STATUS.dropped], ['c', null], ['d', STATUS.done]]) {
       const t = await attached(tb, 'sweep ' + key)
       if (to) await tb.ok(TOOL.update, { id: t.id, status: to })
       f.t[key] = t
@@ -332,9 +333,10 @@ const sweep = scenario('tb-close-sweep', [
   },
   async (boot, f) => {
     const unit = JSON.parse(fs.readFileSync(unitFile(f.home), 'utf8'))
-    for (const key of ['a', 'b']) {
+    for (const key of ['a', 'b', 'd']) {
       const b = unit.global.bindings.find((x) => x.bindingId === f.t[key].bindingId)
       Object.assign(b, { endedAt: null, endReason: null })
+      if (key === 'd') b.sessionId = f.t.c.s
     }
     fs.writeFileSync(unitFile(f.home), JSON.stringify(unit, null, 2) + '\n')
     const tb = new Taskboard(await boot(worldOptions({ env: { [FAKE_CORE.managerEnv]: f.manager } })))
@@ -383,4 +385,14 @@ caseTest('TBC-ST-14', 'open untouched', 'contrast: the open in_progress task\'s 
   assert.deepEqual(f.ops.filter((c) => c.args?.sessionId === f.t.c.s), [])
   const c = f.board.tasks.find((t) => t.id === f.t.c.id)
   assert.deepEqual([c.status, c.sessions.map((s) => s.bindingId)], [STATUS.inProgress, [f.t.c.bindingId]], json(c))
+})
+caseTest('TBC-ST-14', 'legacy shared worker', 'sweeping a closed legacy claim detaches only that claim and preserves the live worker', T, async () => {
+  const f = await sweep(); assert.ifError(f.error)
+  assert.equal(storedOf(f, 'd').endReason, CLOSE_END.closed)
+  assert.ok(storedOf(f, 'd').endedAt)
+  const closed = f.board.tasks.find((task) => task.id === f.t.d.id)
+  const open = f.board.tasks.find((task) => task.id === f.t.c.id)
+  assert.deepEqual([closed.status, closed.sessions], [STATUS.done, []])
+  assert.deepEqual(open.sessions.map((session) => session.sessionId), [f.t.c.s])
+  assert.deepEqual(f.ops.filter((call) => call.args?.sessionId === f.t.c.s), [])
 })
