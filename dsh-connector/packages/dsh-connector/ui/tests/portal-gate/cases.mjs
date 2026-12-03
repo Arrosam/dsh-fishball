@@ -232,7 +232,7 @@ export function registerPortalGateCases(sdk) {
       assert.deepEqual(page.errors, [])
     })
 
-    test('ST: hosted onboarding stays mounted without a connected agent or a sidebar entry', async (t) => {
+    test('ST: hosted onboarding and the sidebar entry persist without a connected agent or Quick access URL', async (t) => {
       const world = await hostWorld(t, sdk, { windowAgent: false })
       const page = await openPage(t, world)
       const { portal } = await portalServiceOf(page)
@@ -240,11 +240,13 @@ export function registerPortalGateCases(sdk) {
       portal.registerGate(() => React.createElement('div', { [GATE_ATTR.marker]: GATE_STATE.holding }))
       const view = await mountMain(page)
       const registration = page.entries(SLOT.main).find((entry) => entry.options.key === PORTAL.panelId)
+      const assertHostedRow = () => assert.deepEqual(page.entries(SLOT.fish).map((entry) => entry.options.id), [PORTAL.panelId], 'only the hosted Fishball row is available without a Quick access URL')
       assert.ok(registration)
-      assert.deepEqual(page.entries(SLOT.fish), [])
+      assertHostedRow()
 
       world.child.set({ state: 'starting', code: null })
       await page.settle()
+      assertHostedRow()
       assert.equal(page.entries(SLOT.main).find((entry) => entry.options.key === PORTAL.panelId), registration)
       assert.equal(withAttr(view.tree(), GATE_ATTR.marker, GATE_STATE.holding).length, 1)
       assert.equal(page.posts(ROUTE.admit).length, 0)
