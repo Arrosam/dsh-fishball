@@ -57,6 +57,22 @@ export interface WaitingRowProvider {
   list(): readonly WaitingRow[]
   /** Notify once per committed snapshot change. */
   onChange(fn: () => void): () => void
+  /** Project a live owner decision into the standard question-card reply and recovery pipeline. */
+  readonly questions?: {
+    list(): readonly {
+      readonly cardId: string
+      readonly askedAt: number
+      readonly question: {
+        readonly id: string
+        readonly question: string
+        readonly header?: string
+        readonly options?: readonly { readonly label: string; readonly description?: string }[]
+        readonly multi_select?: boolean
+      }
+    }[]
+    /** Called after durable manager admission. Must fence by card identity and tolerate replay. */
+    onAnswer(answer: { readonly cardId: string; readonly questionId: string; readonly selected: readonly string[]; readonly custom?: string }): Promise<void>
+  }
 }
 
 export interface FishballInstance extends FishballTargetBound {

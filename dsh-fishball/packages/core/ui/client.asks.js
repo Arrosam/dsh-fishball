@@ -436,7 +436,7 @@ window.__ModuleLoader__.load({
         }))
     }
 
-    function QuestionBody({ question, expanded, locked, answer, unmark, mark, t }) {
+    function QuestionBody({ question, expanded, locked, answer, unmark, mark, t, requiresAnswer }) {
       // A marked answer (a reload included) is the draft the row reopens with, so it can be changed.
       const [draft, setDraft] = React.useState(() => (mark ? draftOf(mark) : emptyDraft))
       // A mark that arrives while the row is mounted (an answer DSH did not deliver, given back
@@ -470,7 +470,7 @@ window.__ModuleLoader__.load({
             variant: ASKS_UI.button.quiet, 'data-fishball-ask-undo': true,
             onClick: () => { unmark(); setUndone((count) => count + 1) },
           }, t('question.undo')) : null,
-          h(AskAction, { buttonRef: skipRef, variant: ASKS_UI.button.quiet, disabled: locked, onClick: () => post({ selected: [...emptyDraft.selected] }) }, t('question.skip')),
+          requiresAnswer ? null : h(AskAction, { buttonRef: skipRef, variant: ASKS_UI.button.quiet, disabled: locked, onClick: () => post({ selected: [...emptyDraft.selected] }) }, t('question.skip')),
           h(AskAction, { buttonRef: confirmRef, variant: ASKS_UI.button.main, disabled: locked || !canSend, onClick: () => post({ selected, ...(answerText ? { custom: answerText } : {}) }) }, t('question.submit'))))
     }
 
@@ -712,7 +712,7 @@ window.__ModuleLoader__.load({
           h('span', { 'aria-hidden': true }, ASKS_UI.dot), h('span', null, session),
           h('time', { className: C.time }, new Date(card.askedAt).toLocaleString(ASKS_UI.timeLocale[lang]))),
         // Keep the draft owner mounted while removing collapsed controls from the tab order.
-        h(QuestionBody, { question, expanded, locked, t, mark: marked, answer: (item) => answerRow(card, item), unmark: () => marks.unmark(card, question.id) }))
+        h(QuestionBody, { question, expanded, locked, t, requiresAnswer: card.requiresAnswer, mark: marked, answer: (item) => answerRow(card, item), unmark: () => marks.unmark(card, question.id) }))
       }
 
       /** One pip per pending question of the pile's cards; marked ones are done. */

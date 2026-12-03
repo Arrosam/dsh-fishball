@@ -23,7 +23,7 @@ const TEXT = Object.freeze({
   progress: `A whole number ${LIMITS.progress.min}–${LIMITS.progress.max} (percent).`,
   expectedVersion: 'Optional: the task version you read; a changed task is refused stale.',
   review: 'Required with status awaiting_review: {whatToReview, howToVerify}. Say what the owner is accepting and give the steps or evidence they can use to verify it.',
-  block: 'Required with status blocked: {reason, hook}. Give exactly one hook: {kind: "time", at: future timestamp (ISO with time zone or epoch milliseconds)}, {kind: "dependency", taskId: unfinished task}, or {kind: "userFeedback"}. Use the reason as the question for user feedback.',
+  block: 'Required with status blocked: {reason, hook}. Give exactly one hook: {kind: "time", at: future timestamp (ISO with time zone or epoch milliseconds)}, {kind: "dependency", taskId: unfinished task}, or {kind: "userFeedback", question: {question, header?, options?: [{label, description?}], multi_select?}}. A resolved hook unlocks the task without changing its status.',
   memo: `Your memo pad: without id, add a memo (text); with id and text, replace it; with id and delete: true, delete it. Text 1–${LIMITS.memoChars.max} characters.`,
   memoId: 'The memo id (m_…); omit to add a memo.',
   memoText: 'The memo text.',

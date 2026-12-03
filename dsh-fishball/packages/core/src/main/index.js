@@ -140,6 +140,7 @@ export async function apply(ctx, config) {
     resolveAgent: (id) => session.resolveAgent(id, () => undefined),
     flush: (log) => ctx.get(QUESTION_CARD.services.sessions).flush(log),
     watchSession: (fn) => ctx.on(QUESTION_CARD.event.session, fn), logger,
+    waiting: () => waiting, managerSessionId: session.sessionId,
   })
   // New question rows get one Fishball notice (asks/notices.js). `targets` is bound below; a notice
   // before then has no target to go to.
@@ -152,6 +153,7 @@ export async function apply(ctx, config) {
   })
   ctx.effect(() => () => notices.close())
   const waiting = createWaitingRows(notices)
+  ctx.effect(() => waiting.onChange(questions.providerChanged))
   const events = createEvents({
     table: ledger,
     link: ports,
@@ -208,8 +210,7 @@ export async function apply(ctx, config) {
   const onChange = (fn) => {
     const offCards = questions.onChange(fn)
     const offManager = session.onChange(() => fn())
-    const offWaiting = waiting.onChange(fn)
-    return () => { offCards(); offManager(); offWaiting() }
+    return () => { offCards(); offManager() }
   }
   ctx.effect(() => registerAskRoutes(ctx, { service: questions, frame, onChange }))
   ctx.effect(() => page.register(SEAM_PAGE_STREAM.topic.asks, { frame, onChange }))

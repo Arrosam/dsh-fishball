@@ -1,7 +1,6 @@
 /**
- * Fishball's own question cards, the only cards of the "Waiting for you" panel (the user, 2026-11-30:
- * only Fishball asks the user; a managed session's request is never a card). Local to Fishball: no
- * connector offer lifecycle.
+ * Fishball's own question cards in the waiting panel, including amenity questions it projects.
+ * A managed session's request is never one of these cards; there is no connector offer lifecycle.
  */
 import { randomUUID } from 'node:crypto'
 import { createUserMessage, freezeMessage } from '@deepseek-ai/dsh-llm'
@@ -60,7 +59,7 @@ const invalidText = (problems) => `${Q.invalid.lead} ${problems.join(Q.invalid.s
 
 const textBlock = (text) => ({ type: 'text', text })
 
-export function createQuestionCards({ table, resolveAgent, ownsSession, flush, watchSession, logger }) {
+export function createQuestionCards({ table, resolveAgent, ownsSession, flush, watchSession, logger, waiting, managerSessionId }) {
   const listeners = new Set()
   const warnFailed = (error) => logger?.warn(ASK_LOG.commitFailed, Q.kind, codeOf(error))
   let tail = Promise.resolve()
@@ -76,6 +75,27 @@ export function createQuestionCards({ table, resolveAgent, ownsSession, flush, w
   }
   const publish = () => emitIsolated(listeners)
   const records = () => [...table.entries()].map(([, record]) => record)
+  // The provider owns the live question; Core stores only its ordinary reply/outbox state.
+  const projected = () => {
+    const sessionId = managerSessionId?.()
+    if (!sessionId || !ownsSession(sessionId)) return []
+    return (waiting?.()?.questions() ?? []).map(({ cardId, question, askedAt, source }) => ({
+      cardId, sessionId, questions: [question], askedAt, source,
+    }))
+  }
+  function recordOf(cardId, live = projected()) {
+    const stored = table.get(cardId)
+    if (stored && !stored.source) return stored
+    const current = live.find((card) => card.cardId === cardId)
+    if (!current || (stored && stored.source !== current.source)) return undefined
+    // A retired manager's reply cannot settle or hide a question from the current manager.
+    return stored?.sessionId === current.sessionId ? stored : current
+  }
+  function pendingOf(record) {
+    if (!record || record.settled || !ownsSession(record.sessionId)) return []
+    const claimed = new Set([...(record.answeredIds ?? []), ...(record.withdrawnIds ?? []), ...queuedIds(record)])
+    return record.questions.filter(({ id }) => !claimed.has(id))
+  }
 
   /**
    * One queued reply message per send, which may answer several cards: each card's outbox keeps its
@@ -119,7 +139,7 @@ export function createQuestionCards({ table, resolveAgent, ownsSession, flush, w
       const approves = questions.find((question) => question.id === id)?.[Q.requestField]
       return approves === undefined ? [] : [[id, approves]]
     }))
-    return { cardId, sessionId, settled: true, answeredIds, skippedIds: skippedIds(record), withdrawnIds, approvedIds, usedApprovalIds, approvedRequests }
+    return { cardId, sessionId, ...(record.source ? { source: record.source } : {}), settled: true, answeredIds, skippedIds: skippedIds(record), withdrawnIds, approvedIds, usedApprovalIds, approvedRequests }
   }
 
   /**
@@ -136,12 +156,21 @@ export function createQuestionCards({ table, resolveAgent, ownsSession, flush, w
     let changed = false
     for (const { record, reply } of partsOf(messageId)) {
       const { answeredIds = [], outbox } = record
+      if (record.source) {
+        // Leave the durably admitted reply in its outbox until its provider can settle it. Recovery
+        // can replay this idempotent callback, without steering the message again.
+        const provider = waiting?.()?.questionSource(record.source)
+        if (!provider) continue
+        for (const { id, selected, custom } of reply.answers) {
+          await provider.onAnswer({ cardId: record.cardId, questionId: id, selected, custom })
+        }
+      }
       const completed = confirmedIds(record, reply)
       const approvedIds = [...new Set([...(record.approvedIds ?? []), ...approvedBy(record, reply)])]
       await table.put(record.cardId, settledOr(record, { ...record, skippedIds: skippedIds(record), answeredIds: completed, approvedIds, outbox: outbox.filter((item) => item !== reply) }))
       if (completed.length !== answeredIds.length) changed = true
     }
-    outstanding.delete(messageId)
+    if (partsOf(messageId).length === 0) outstanding.delete(messageId)
     if (changed) publish()
   }
 
@@ -240,14 +269,14 @@ export function createQuestionCards({ table, resolveAgent, ownsSession, flush, w
     return run(async () => {
       const checked = []
       for (const { cardId, answers: input } of requested) {
-        const record = table.get(cardId)
-        if (record === undefined || !ownsSession(record.sessionId)) return refusal(SEAM_TARGETS.refusal.unknownTarget)
+        const record = recordOf(cardId)
+        if (record === undefined || !ownsSession(record.sessionId)) return refusal(table.get(cardId)?.source ? REFUSAL.expired : SEAM_TARGETS.refusal.unknownTarget)
         // A late click on a row Fishball withdrew: the question is no longer open (UI: "expired"),
         // checked before `settled` because withdrawing the last pending question settles the card.
         if (Array.isArray(input) && input.some((item) => record.withdrawnIds?.includes(item?.id))) return refusal(REFUSAL.expired)
         if (record.settled) return refusal(REFUSAL.alreadySettled)
         const answers = answersOf(record.questions, input)
-        if (answers === undefined) return refusal(REFUSAL.invalidArguments)
+        if (answers === undefined || (record.source && answers.some(isSkip))) return refusal(REFUSAL.invalidArguments)
         checked.push({ record, answers })
       }
       const retry = retryOf(checked)
@@ -259,7 +288,7 @@ export function createQuestionCards({ table, resolveAgent, ownsSession, flush, w
       // ownsSession held for every card, so they all belong to the one manager session.
       const { sessionId } = checked[0].record
       const live = await resolveAgent(sessionId)
-      if (live?.id !== sessionId) return refusal(REFUSAL.expired)
+      if (live?.id !== sessionId || checked.some(({ record }) => record.source && !recordOf(record.cardId))) return refusal(REFUSAL.expired)
       // An exact repeat of a send DSH already holds (or admitted): accepted, nothing new.
       if (retry !== undefined) return ok
       // Persist the reply's identity and claim its question IDs on every card before delivery.
@@ -276,6 +305,12 @@ export function createQuestionCards({ table, resolveAgent, ownsSession, flush, w
         // A re-send of returned answers clears them; those not re-sent stay returned.
         const returnedAnswers = (record.returnedAnswers ?? []).filter(({ id }) => !answered.has(id))
         await table.put(record.cardId, { ...record, answeredIds: record.answeredIds ?? [], outbox: [...(record.outbox ?? []), reply], skippedIds: skippedIds({ ...record, outbox: [reply] }), returnedAnswers })
+      }
+      // A provider can retire a block during the table writes above. Don't steer a reply that
+      // has not left Core yet if the live decision disappeared in that window.
+      if (checked.some(({ record }) => record.source && !recordOf(record.cardId))) {
+        await release(messageId, { restore: checked })
+        return refusal(REFUSAL.expired)
       }
       publish()
       handover.watch(live)
@@ -331,7 +366,7 @@ export function createQuestionCards({ table, resolveAgent, ownsSession, flush, w
   function withdraw(sessionId, { cardId, questionIds }) {
     return run(async () => {
       const record = table.get(cardId)
-      if (record === undefined || record.sessionId !== sessionId || !ownsSession(sessionId)) return refusal(Q.withdraw.unknownCard)
+      if (record === undefined || record.source || record.sessionId !== sessionId || !ownsSession(sessionId)) return refusal(Q.withdraw.unknownCard)
       const { questions = [], answeredIds = [], withdrawnIds = [] } = record
       const skipped = new Set(skippedIds(record))
       const answered = new Set([...answeredIds, ...queuedIds(record)])
@@ -355,19 +390,33 @@ export function createQuestionCards({ table, resolveAgent, ownsSession, flush, w
 
   return Object.freeze({
     /** The panel's cards, oldest first: every card of the manager with a pending question. */
-    list: () => Object.freeze(records().flatMap((record) => {
-      const { sessionId, settled, cardId, questions, askedAt, answeredIds = [], withdrawnIds = [] } = record
-      if (settled || !ownsSession(sessionId)) return []
-      // A question held for delivery (in an outbox) has left the pile; a released one comes back.
-      const claimed = new Set([...answeredIds, ...withdrawnIds, ...queuedIds(record)])
-      const pending = questions.filter(({ id }) => !claimed.has(id))
-      // Answers DSH did not deliver, given back to be sent again (`release`): the panel marks them.
-      const returned = (record.returnedAnswers ?? []).filter(({ id }) => pending.some((question) => question.id === id))
-      return pending.length === 0 ? [] : [{
-        kind: Q.kind, handle: cardId, cardId, sessionId, questions: pending, askedAt, state: CARD_STATE.open,
-        ...(returned.length > 0 ? { returnedAnswers: returned } : {}),
-      }]
-    }).sort((a, b) => a.askedAt - b.askedAt)),
+    list: () => {
+      const live = projected()
+      const visible = [...records().filter(({ source }) => !source), ...live.map(({ cardId }) => recordOf(cardId, live)).filter((record) => record?.source)]
+      return Object.freeze(visible.flatMap((record) => {
+        const { sessionId, cardId, askedAt } = record
+        const pending = pendingOf(record)
+        // Answers DSH did not deliver come back marked; projected feedback can't be skipped.
+        const returned = (record.returnedAnswers ?? []).filter(({ id }) => pending.some((question) => question.id === id))
+        return pending.length === 0 ? [] : [{
+          kind: Q.kind, handle: cardId, cardId, sessionId, questions: pending, askedAt, state: CARD_STATE.open,
+          ...(record.source ? { requiresAnswer: true } : {}),
+          ...(returned.length > 0 ? { returnedAnswers: returned } : {}),
+        }]
+      }).sort((a, b) => a.askedAt - b.askedAt))
+    },
+    providerChanged() {
+      publish()
+      for (const messageId of outstanding.keys()) {
+        if (!partsOf(messageId).some(({ record }) => record.source && waiting?.()?.questionSource(record.source))) continue
+        void run(async () => {
+          const record = partsOf(messageId)[0]?.record
+          if (!record || !ownsSession(record.sessionId)) return
+          const live = await resolveAgent(record.sessionId)
+          if (live?.id === record.sessionId && admitted(live, messageId) && await flush(live.session)) await complete(messageId)
+        })
+      }
+    },
     onChange: (fn) => subscribe(listeners, fn),
     answer,
     useApproval,

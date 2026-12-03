@@ -1,16 +1,44 @@
 /** Authored blocks are additive task data; old waiting/routine blocks have no explicit hook. */
-import { CODE, SCHEDULE, STATUS } from './constants.js'
-import { extraKey, invalid, isRecord, refusal, taskText } from './board.js'
-import { withStatus } from './tasks.js'
+import { CODE, STATUS } from './constants.js'
+import { extraKey, invalid, isRecord, refusal, revisedTask, taskText } from './board.js'
 
 export const HOOK = Object.freeze({ time: 'time', dependency: 'dependency', feedback: 'userFeedback' })
 const BLOCK = Object.freeze({
   idPrefix: 'block:', reasonChars: Object.freeze({ min: 1, max: 500 }),
   iso: /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(?::\d{2}(?:\.\d{1,3})?)?(?:Z|[+-]\d{2}:\d{2})$/,
   fields: Object.freeze(['reason', 'hook']),
-  hookFields: Object.freeze({ time: ['kind', 'at'], dependency: ['kind', 'taskId'], userFeedback: ['kind'] }),
-  noticeText: (task) => 'Task ' + task.id + ' ' + JSON.stringify(task.title) + ' was unblocked: ' + JSON.stringify(task.block.reason),
+  hookFields: Object.freeze({ [HOOK.time]: ['kind', 'at'], [HOOK.dependency]: ['kind', 'taskId'], [HOOK.feedback]: ['kind', 'question'] }),
 })
+
+const FEEDBACK = Object.freeze({
+  fields: Object.freeze(['question', 'header', 'options', 'multi_select']),
+  optionFields: Object.freeze(['label', 'description']),
+  field: 'block.hook.question',
+})
+const nonblank = (value) => typeof value === 'string' && value.trim() !== ''
+const optional = (value, predicate) => value === undefined || predicate(value)
+
+/** Question data only: a task block cannot grant permissions or supply its own card identity. */
+function normalizeFeedbackQuestion(input) {
+  if (!isRecord(input) || extraKey(input, FEEDBACK.fields) || !nonblank(input.question) ||
+      !optional(input.header, nonblank) || !optional(input.multi_select, (value) => typeof value === 'boolean')) invalid(FEEDBACK.field)
+  const { question, header, options, multi_select } = input
+  const labels = new Set()
+  if (options !== undefined) {
+    if (!Array.isArray(options)) invalid(FEEDBACK.field + '.options')
+    for (const option of options) {
+      if (!isRecord(option) || extraKey(option, FEEDBACK.optionFields) || !nonblank(option.label) ||
+          !optional(option.description, (value) => typeof value === 'string') || labels.has(option.label.trim())) invalid(FEEDBACK.field + '.options')
+      labels.add(option.label.trim())
+    }
+  }
+  return {
+    question: question.trim(),
+    ...(header === undefined ? {} : { header: header.trim() }),
+    ...(options === undefined ? {} : { options: options.map(({ label, description }) => ({ label: label.trim(), ...(description === undefined ? {} : { description }) })) }),
+    ...(multi_select === undefined ? {} : { multi_select }),
+  }
+}
 
 function instant(value) {
   if (typeof value === 'string') {
@@ -44,22 +72,22 @@ export function normalizeBlock(doc, task, input, at, newId) {
     for (let current = dependency; current;) {
       if (seen.has(current.id)) throw refusal(CODE.dependencyCycle, 'block.hook.taskId')
       seen.add(current.id)
-      const next = current.block?.hook
+      const next = pendingHook(current)
       current = next?.kind === HOOK.dependency ? tasks.get(next.taskId) : undefined
     }
     return { id, reason, hook: { kind: hook.kind, taskId: dependency.id } }
   }
-  return { id, reason, createdAt: at, hook: { kind: HOOK.feedback, requestId: id } }
+  return { id, reason, createdAt: at, hook: { kind: HOOK.feedback, requestId: id, question: normalizeFeedbackQuestion(hook.question) } }
 }
 
-/** Move to Todo and reserve the one-off wake in the same write as the status change. */
-export function unblock(doc, task, now) {
-  const next = withStatus(doc, task, STATUS.todo, now)
-  const notice = {
-    noticeId: SCHEDULE.notice.wake + task.block.id, taskIds: [task.id], taskVersion: task.version + 1,
-    text: BLOCK.noticeText(task), wake: true, owner: true,
-  }
-  return { ...next, outbox: [...next.outbox, notice] }
+export const pendingHook = (task) => task.status === STATUS.blocked && task.block?.unlockedAt === undefined ? task.block?.hook : undefined
+
+/** Latch immutable resolution evidence without selecting the task's next status. */
+export function unlockBlock(doc, task, at, details = {}) {
+  const hook = pendingHook(task)
+  if (!hook) return doc
+  const block = { ...task.block, unlockedAt: at, resolution: { kind: hook.kind, at, ...details } }
+  return { ...doc, tasks: doc.tasks.with(doc.tasks.indexOf(task), revisedTask(task, { block }, at)) }
 }
 
 /** Resolve persisted hooks without needing a live manager or an open delivery gate. */
@@ -67,11 +95,13 @@ export function resolveBlocks(doc, { now, held = new Set() }) {
   let nextAt
   const done = new Set(doc.tasks.filter(({ status }) => status === STATUS.done).map(({ id }) => id))
   for (const task of doc.tasks) {
-    const hook = task.block?.hook
-    if (task.status !== STATUS.blocked || !hook || task.hold || held.has(task.id)) continue
-    if (hook.kind === HOOK.time && hook.at > now) nextAt = Math.min(nextAt ?? hook.at, hook.at)
-    if ((hook.kind === HOOK.time && hook.at <= now) || (hook.kind === HOOK.dependency && done.has(hook.taskId))) {
-      doc = unblock(doc, task, now)
+    const hook = pendingHook(task)
+    if (!hook || task.hold || held.has(task.id)) continue
+    if (hook.kind === HOOK.time) {
+      if (hook.at > now) nextAt = Math.min(nextAt ?? hook.at, hook.at)
+      else if (hook.at <= now) doc = unlockBlock(doc, task, now)
+    } else if (hook.kind === HOOK.dependency && done.has(hook.taskId)) {
+      doc = unlockBlock(doc, task, now, { taskId: hook.taskId })
     }
   }
   return { doc, nextAt }

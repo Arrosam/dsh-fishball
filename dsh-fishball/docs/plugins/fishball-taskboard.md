@@ -117,9 +117,9 @@ A `taskboard_update` with `status: 'blocked'` requires `block: {reason, hook}`. 
 
 - `{kind: 'time', at}`: a future epoch millisecond timestamp or an ISO 8601 time with an explicit zone offset. It resolves when that instant is reached.
 - `{kind: 'dependency', taskId}`: an existing task that is not already done. It resolves when that task becomes `done`. Self-dependencies and dependency cycles are refused.
-- `{kind: 'userFeedback'}`: requires an answer from the owner.
+- `{kind: 'userFeedback', question: {question, header?, options?: [{label, description?}], multi_select?}}`: shows an ordinary question card in the manager's waiting panel. The owner must answer; the normal question reply carries their choices and/or text to the manager. After durable admission it resolves only the matching block.
 
-Time and dependency hooks return the task to `todo` and reserve one unblock notice. The hook belongs to this block, not to an attached session; host status observation does not replace it. Leaving `blocked` clears the hook. The stored `block` is optional: legacy rows and native waiting and routine-expiry blocks retain their existing behavior and need no migration.
+Each hook unlocks the task in place: status stays `blocked`, and `block.unlockedAt` and `block.resolution` retain the time and evidence (`taskId` for dependency, `answer: {selected, custom?}` for feedback). A repeated observation or reply cannot replace that evidence. Leaving `blocked` clears that block. The stored `block` is optional: legacy rows and native waiting and routine-expiry blocks need no migration.
 
 ### 3.1 Status rules (host code; the same rules for every manual change)
 
@@ -146,7 +146,7 @@ the same close; Reopen of such a task sweeps it first.
 |---|---|---|---|
 | `todo` | `dropped` | Drop → `dropped` | → `in_progress` (attach, or a running session); → `blocked` (a waiting session) |
 | `in_progress` | `blocked`, `awaiting_review` (rule 4); `done`, `dropped` (always: closing) | Drop → `dropped` | → `blocked` (a waiting session, or routine expiry) |
-| `blocked` | `awaiting_review`, `done`, `dropped` | Drop → `dropped` | → `todo` (explicit hook resolves); without an explicit hook, → `in_progress` (running session or end of a wait), or a waiting session sets reason `waiting_for_owner` |
+| `blocked` | `awaiting_review`, `done`, `dropped` | Drop → `dropped` | explicit hook resolves in place; → `in_progress` (running session or end of a wait), or a waiting session sets reason `waiting_for_owner` |
 | `awaiting_review` | `dropped` | Approve → `done`; Send back with a reason or question → `todo`; Drop → `dropped` | → `in_progress` (a running session: rework); → `blocked` (a waiting session) |
 | `done` | `dropped` | Reopen → `todo` (instruction required) | none |
 | `dropped` | `done` | Reopen → `todo` (instruction required) | none |

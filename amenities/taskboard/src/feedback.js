@@ -1,19 +1,19 @@
-import { ACTIVITY, NAMESPACE, STATUS } from './constants.js'
-import { HOOK } from './blocks.js'
-import { withActivity, withStatus } from './tasks.js'
+import { ACTIVITY, NAMESPACE } from './constants.js'
+import { HOOK, pendingHook, unlockBlock } from './blocks.js'
+import { withActivity } from './tasks.js'
 
 export const FEEDBACK_SOURCE = NAMESPACE + ':feedback'
 const FEEDBACK = Object.freeze({ received: 'User feedback received' })
 
-const requestOf = (task) => task.status === STATUS.blocked && !task.hold
-  && task.block?.hook?.kind === HOOK.feedback && !task.block.hook.native && task.block.hook.requestId
+const requestOf = (task) => {
+  const hook = pendingHook(task)
+  return !task.hold && hook?.kind === HOOK.feedback && !hook.native ? hook.requestId : undefined
+}
 
+const questionOf = (task, id) => ({ id, header: task.title, question: task.block.reason, ...task.block.hook.question })
 const cardsOf = ({ tasks }) => tasks.flatMap((task) => {
   const cardId = requestOf(task)
-  return cardId ? [{
-    cardId, askedAt: task.block.createdAt ?? task.updatedAt,
-    question: { id: cardId, header: task.title, question: task.block.reason },
-  }] : []
+  return cardId ? [{ cardId, askedAt: task.block.createdAt ?? task.updatedAt, question: questionOf(task, cardId) }] : []
 })
 
 export function feedbackProvider(store, now) {
@@ -24,17 +24,17 @@ export function feedbackProvider(store, now) {
     }),
     questions: {
       list: () => cardsOf(store.read()),
-      async onAnswer({ cardId, questionId, custom }) {
-        if (cardId !== questionId || typeof custom !== 'string' || !custom.trim()) return
+      async onAnswer({ cardId, questionId, selected, custom }) {
+        if (cardId !== questionId || typeof cardId !== 'string' || !Array.isArray(selected) || (!selected.length && !custom?.trim())) return
         await store.change((doc) => {
-          // A closed or replaced block is not the question the user answered. No-op on replay too.
+          // A closed, replaced or already resolved block is not a current question; replay is a no-op.
           const task = doc.tasks.find((item) => requestOf(item) === cardId)
           if (!task) return {}
           const at = now()
-          const next = withActivity(withStatus(doc, task, STATUS.todo, at), task.id, ACTIVITY.owner, FEEDBACK.received, at)
-          // The same durable reply already woke or reached Fishball; do not reserve a second wake.
-          const wake = next.wakes[task.id] ?? { issued: [] }
-          return { doc: { ...next, wakes: { ...next.wakes, [task.id]: { ...wake, todoVersion: task.version + 1 } } } }
+          const answer = { selected: [...selected], ...(custom === undefined ? {} : { custom }) }
+          // Core calls only after durable admission, so this resolution never queues a second wake.
+          const next = unlockBlock(doc, task, at, { answer })
+          return { doc: withActivity(next, task.id, ACTIVITY.owner, FEEDBACK.received, at) }
         })
       },
     },

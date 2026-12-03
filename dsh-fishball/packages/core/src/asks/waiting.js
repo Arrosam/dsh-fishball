@@ -7,14 +7,18 @@ const noticeRows = (rows) => rows.map(({ id, title }) => ({ key: id, group: id, 
 
 export function createWaitingRows({ watchRows }) {
   const sources = new Map()
+  const questionSources = new Map()
   const listeners = new Set()
   const changed = () => { for (const fn of [...listeners]) fn() }
 
   return Object.freeze({
     list: () => [...sources.values()].flatMap((rows) => rows),
+    questions: () => [...questionSources].flatMap(([source, provider]) => provider.list().map((card) => ({ ...card, source }))),
+    questionSource: (source) => questionSources.get(source),
     onChange(fn) { listeners.add(fn); return () => listeners.delete(fn) },
     register(source, provider) {
-      if (!source || typeof source !== 'string' || typeof provider?.list !== 'function' || typeof provider?.onChange !== 'function') {
+      if (!source || typeof source !== 'string' || typeof provider?.list !== 'function' || typeof provider?.onChange !== 'function'
+          || (provider.questions !== undefined && (typeof provider.questions?.list !== 'function' || typeof provider.questions?.onAnswer !== 'function'))) {
         throw new TypeError(MISUSE.provider)
       }
       if (sources.has(source)) throw new Error(MISUSE.taken(source))
@@ -22,6 +26,7 @@ export function createWaitingRows({ watchRows }) {
       const initial = list()
       const notice = watchRows(noticeRows(initial))
       sources.set(source, initial)
+      if (provider.questions) questionSources.set(source, provider.questions)
       const off = provider.onChange(() => {
         const rows = list()
         sources.set(source, rows)
@@ -34,6 +39,7 @@ export function createWaitingRows({ watchRows }) {
         if (!active) return
         active = false
         sources.delete(source)
+        questionSources.delete(source)
         off()
         changed()
       }
