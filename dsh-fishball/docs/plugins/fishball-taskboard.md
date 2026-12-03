@@ -335,9 +335,10 @@ and time, a completed dependency or user feedback unlocks it. An unlocked task t
 blocked sends “constraint lifted, task still blocked” on subsequent coordinator stops until it
 leaves `blocked`. A watching hook moves its task to in-progress and supplies the wake reason.
 
-At most one reserved task-board wake is sent per settled coordinator stop, including owner
-review decisions. Retries use the same dedupe key. Owner Stop holds automatic wakes until the
-owner speaks or resumes. An attached worker return is intercepted; its report is available as
+At most one reminder batch is reserved per settled coordinator stop, including owner review
+decisions. An explicit Reopen can still deliver its one-time owner instruction after the reminder
+batch for that stop, without repeating other reminders. Retries use the same dedupe key. Owner
+Stop holds automatic wakes until the owner speaks or resumes. An attached worker return is intercepted; its report is available as
 held context and on its binding. Other workers keep core’s ordinary return handling.
 
 ## 6. Removed routine settings
