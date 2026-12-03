@@ -239,14 +239,14 @@ export const HOST = Object.freeze({
   pageMember: 'page', pageTopic: NAMESPACE,
   llm: 'llm', sessionQuery: 'sessionQuery', profileContext: 'profileContext',
   sessionEvent: 'session/event', agentStatus: 'agent/status',
-  turnEnd: 'turn/end', userMessage: 'user/message', compactionEnd: 'compaction/end',
+  turnStart: 'turn/start', turnEnd: 'turn/end', userMessage: 'user/message', compactionEnd: 'compaction/end',
   settledAttempt: Object.freeze(['assistant/message', 'assistant/attempt']),
   assistantStream: 'agent/assistant-stream', streamStart: 'start',
   running: 'running', idle: 'idle',
   /** A turn the owner stopped: `turn/end` reason aborted with the Stop button's cause. */
   aborted: 'aborted', humanCancel: 'user',
   /** The owner's own words in the manager session (dsh-llm MessageSourceMap.user). */
-  humanSource: 'user',
+  humanSource: 'user', noticeSource: 'fishball-notice',
   /** The connector's turn-finished event, its tools, and its work-turn provenance (fishball-core contracts MCP). */
   turnFinished: 'turn-finished', sessionsList: 'sessions_list', listLimit: 100, listLimitArgument: 'limit',
   /** The connector's tree stop and release (fishball-core contracts MCP.tools), which the owner's Drop calls through core's bridge. */

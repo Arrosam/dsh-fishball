@@ -2,7 +2,7 @@
 import { ACTIVITY, CLOSED_STATUSES, LOG, SCHEDULE, NAMESPACE, STATUS } from './constants.js'
 import { HOOK, resolveBlocks } from './blocks.js'
 import { resolveWatches, watchNoticeCurrent } from './watches.js'
-import { isEligible, WAKE_TEXT, wakeEntry, wakeNotice } from './wake.js'
+import { canRemind, isEligible, WAKE_TEXT, wakeEntry, wakeNotice } from './wake.js'
 import { forceHostStatuses, sessionsOf, withActivity } from './tasks.js'
 
 const noticeKey = (noticeId) => SCHEDULE.notifyKeyPrefix + noticeId
@@ -19,7 +19,7 @@ function dependencyChange(task, byId, prior) {
   return { id: block.id, status, pending: changed || (prior?.id === block.id && prior.pending === true) }
 }
 
-export function plan(doc, { now, stopKey, deliverable, stateOf, newId, held = new Set() }) {
+export function plan(doc, { now, stopKey, deliverable, stateOf, newId, repeatProgress = true, held = new Set() }) {
   const blocks = resolveBlocks(forceHostStatuses(doc, stateOf, { at: now, held }).doc, { now, held })
   const watches = resolveWatches(blocks.doc, { now, held })
   let next = watches.doc
@@ -35,16 +35,16 @@ export function plan(doc, { now, stopKey, deliverable, stateOf, newId, held = ne
   const members = new Set(actionable.flatMap((item) => item.taskIds ?? []))
   for (const task of next.tasks) {
     if (held.has(task.id)) continue
-    const prior = wakes[task.id] ?? { issued: [] }
+    const prior = wakes[task.id] ?? {}
     const dependency = dependencyChange(task, byId, prior.dependency)
     if (dependency) wakes[task.id] = { ...prior, dependency }
     if (!canReserve || task.hold || members.has(task.id)) continue
     const sessions = sessionsOf(next, task.id, stateOf)
-    const active = isEligible({ task, sessions })
-    if (!active && !dependency?.pending) continue
+    const active = isEligible({ task, sessions }) && (repeatProgress || task.status !== STATUS.inProgress || prior.version !== task.version)
+    if (!active && !(dependency?.pending && canRemind(task, sessions))) continue
     entries.push(wakeEntry({ task, sessions, instruction: active ? undefined : WAKE_TEXT.dependencyChanged }))
     members.add(task.id)
-    wakes[task.id] = { ...prior, lastAt: now, ...(dependency ? { dependency: { ...dependency, pending: false } } : {}) }
+    wakes[task.id] = { ...prior, lastAt: now, version: task.version, ...(dependency ? { dependency: { ...dependency, pending: false } } : {}) }
   }
   let outbox = next.outbox
   if (canReserve) {
@@ -105,7 +105,8 @@ export function createScheduler({ store, stateOf, deliverable, notify, now, newI
       const text = [item.otherText, ...current.map((cause) => cause.text)].filter(Boolean).join(batchSeparator)
       const ready = text ? { ...item, text, frozen: true } : undefined
       const outbox = ready ? doc.outbox.with(doc.outbox.indexOf(item), ready) : doc.outbox.filter((entry) => entry !== item)
-      return { doc: { ...doc, outbox }, ready }
+      // A batch retired before handoff never used its stop. Let other pending causes use it.
+      return { doc: { ...doc, outbox, ...(!ready && doc.stops === item.cycle ? { stops: null } : {}) }, ready }
     })
     return result.ready
   }
@@ -118,9 +119,10 @@ export function createScheduler({ store, stateOf, deliverable, notify, now, newI
    */
   async function flush() {
     for (const queued of store.read().outbox) {
+      if (disposed) return
       if (queued.wake && (!queued.cycle || !deliverable(store.read()))) continue
       const item = queued.watchCauses ? await prepareWatchNotice(queued.noticeId) : queued
-      if (!item || (item.wake && !deliverable(store.read()))) continue
+      if (disposed || !item || (item.wake && !deliverable(store.read()))) continue
       try {
         await notify({ pluginId: NAMESPACE, dedupeKey: noticeKey(item.noticeId), text: item.text, wake: item.wake })
       } catch (error) {
@@ -134,17 +136,30 @@ export function createScheduler({ store, stateOf, deliverable, notify, now, newI
   }
 
   let currentCycle
+  let repeatProgress = true
   /** Retain the last settled stop for later timers and owner writes while the coordinator is idle. */
-  function evaluate(stopKey) {
+  function evaluate(stopKey, options) {
     const run = tail.then(async () => {
       if (disposed || !store.canWrite()) return
-      if (stopKey !== undefined) currentCycle = stopKey
-      const { result } = await store.change((doc) => {
-        const planned = plan(doc, { now: now(), stopKey: currentCycle, deliverable: deliverable(doc), stateOf, newId, held: new Set(holds.keys()) })
+      if (stopKey !== undefined) {
+        currentCycle = stopKey
+        repeatProgress = options?.repeatProgress ?? true
+      }
+      const reserve = () => store.change((doc) => {
+        const planned = plan(doc, { now: now(), stopKey: currentCycle, deliverable: deliverable(doc), stateOf, newId, repeatProgress, held: new Set(holds.keys()) })
         return { doc: planned.doc, nextAt: planned.nextAt }
       })
+      const recovering = store.read().outbox.some((item) => item.cycle)
+      const { result } = await reserve()
       arm(result.nextAt)
       await flush()
+      // A recovered or retired batch can make the current stop available to newer pending work.
+      const doc = store.read()
+      if (recovering && !disposed && deliverable(doc) && doc.stops !== currentCycle && !doc.outbox.some((item) => item.cycle)) {
+        const next = await reserve()
+        arm(next.result.nextAt)
+        await flush()
+      }
     })
     tail = run.catch((error) => logger.warn(LOG.notifyFailed, error?.code ?? error?.message))
     return tail

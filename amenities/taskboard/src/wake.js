@@ -75,10 +75,12 @@ export const CLOSE_TEXT = Object.freeze({
   ].join('\n'),
 })
 
+export const canRemind = (task, sessions) => !task.hold && !HOLDING_STATES.some((state) => anyIn(sessions, state))
+
 /** Only actionable work wakes; Todo and unresolved conditions belong in passive context. */
 export function isEligible({ task, sessions }) {
-  if (task.hold || HOLDING_STATES.some((state) => anyIn(sessions, state))) return false
-  return task.status === STATUS.inProgress || (task.status === STATUS.blocked && task.block?.unlockedAt != null)
+  if (task.status === STATUS.blocked) return !task.hold && task.block?.unlockedAt != null
+  return task.status === STATUS.inProgress && canRemind(task, sessions)
 }
 
 /** One notice entry: the task as quoted data and the fixed instruction for its status. */
