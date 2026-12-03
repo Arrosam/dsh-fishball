@@ -92,7 +92,7 @@ export function registerCornerCases() {
     const next = siblings[siblings.indexOf(summary) + 1]
     assert.ok(next, 'nothing follows the summary bar')
     const rows = tab.byAttr(HOOK.task, undefined, [next])
-    assert.ok(rows.length === 2 && (next.tag === 'ul' || next.tag === 'ol'), 'the element after the summary is not the task list: <' + next.tag + '> ' + show(Object.keys(next.props)) + ' "' + textOf(next).slice(0, 80) + '"')
+    assert.ok(rows.length === 2 && next.props['data-fishball-status-section'] === 'todo', 'the element after the summary is not the task list: <' + next.tag + '> ' + show(Object.keys(next.props)) + ' "' + textOf(next).slice(0, 80) + '"')
   })
 
   // ------------------------------------------------------------------ U2, U6: settings and its way back

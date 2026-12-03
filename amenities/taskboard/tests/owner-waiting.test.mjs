@@ -6,7 +6,7 @@
 // core; see USE-CASES.md "Drop while a session waits" (TBOW-*).
 import assert from 'node:assert/strict'
 import { BLOCKED_REASON, CLOSING, CODE, FAKE_CORE, FIXTURE, OPEN_STATUSES, OWNER, ROUTE, SESSION_STATE, STATUS, TARGET, TOOL, WAITING, WAKE_TEXT } from './system/constants.mjs'
-import { refused, row, sessionOf, setWorker, worker } from './system/cases.mjs'
+import { statusChange, refused, row, sessionOf, setWorker, worker } from './system/cases.mjs'
 import { OP_FAILURES, assertDropNotice, assertStopThenRelease, bodyOf, drop, dropAnswer, refusedRoute, reopen, reopenBodyOf, sessionOps, unchanged } from './system/owner.mjs'
 import { ask, blockedByWait, stateIs, taskAt, waitingFrom, whenBlocked } from './system/waiting.mjs'
 import { connected, failed, json, sharedWorld } from './system/world.mjs'
@@ -31,7 +31,7 @@ async function waitingTask(tb, status, label) {
  * never locked, so the change is → awaiting_review (its allowed then lists only done, dropped).
  */
 async function assertFishballRefused(tb, id) {
-  const out = await tb.tool(TOOL.update, { id, status: STATUS.awaitingReview })
+  const out = await tb.tool(TOOL.update, statusChange(id, STATUS.awaitingReview))
   refused(out, CODE.waitingForOwner, { taskId: id, from: STATUS.blocked, to: STATUS.awaitingReview })
   assert.deepEqual([...out.allowed].sort(), [...CLOSING].sort(), 'allowed: ' + json(out.allowed))
 }
@@ -124,44 +124,20 @@ row(world, 'TBOW-DT-02', 'waiting + running', 'R2: one waiting and one running s
   await assertStaysDropped(tb, { ...t, title: blocked.title }, mark, [t.s, r], false)
 })
 
-// ================================================================= R3: a waiting session that serves another task (DT)
-// The other task: in_progress after the attach (open: the wait blocks it too → shared, detached only), or done by
-// hand before the wait (C 2026-11-30: closed, never moved by the wait → not an open task, so the drop stops and
-// releases the session as TBO-DT-02's "shared with a closed task only"; the done task keeps its status and version).
-for (const otherStatus of [STATUS.inProgress, STATUS.done]) {
-  const open = otherStatus === STATUS.inProgress
-  row(world, 'TBOW-DT-03', 'shared, other was ' + otherStatus, open
-    ? 'R3: the waiting session also serves another in_progress task (now blocked by the wait): the drop only detaches it (outcome detached, no session_stop / session_release); the other task keeps its binding, version and blocked waiting_for_owner, Fishball still refused there; the dropped task stays dropped'
-    : '(updated, ST31) R3 with C: the session was also attached to a task Fishball then set done (that close only detached it: shared with the open task); the done task has no session and is not moved by the wait; the drop stops then releases the session (outcome released); the done task keeps status done and its version', async (tb) => {
-    const t = await taskAt(tb, STATUS.inProgress, 'drop waiting shared')
-    const other = await tb.addOne(FIXTURE.title('drop waiting shared other'))
-    await tb.attach(other, t.s, TARGET.a.targetId)
-    if (!open) await tb.ok(TOOL.update, { id: other, status: otherStatus })
-    await ask(tb, t.s)
-    const blocked = await whenBlocked(tb, t.id, t.s)
-    const before = open ? await whenBlocked(tb, other, t.s, 'precondition: the other task is blocked by the wait too') : await tb.task(other)
-    if (open) assert.equal(sessionOf(before, t.s)?.shared, true, 'precondition: shared')
-    else assert.deepEqual(before.sessions, [], 'ST31: the done task kept no session')
-    await tb.quiet()
-    if (!open) assert.deepEqual([(await tb.task(other)).status, (await tb.task(other)).version], [STATUS.done, before.version], 'C: the wait never moves the done task')
-    const [mark, from] = [await tb.noticeMark(), await tb.call('coreBridgeCount')]
-    const outcomes = dropAnswer(await drop(tb, await bodyOf(tb, t.id)), t.id)
-    assert.equal(outcomes.get(t.s)?.outcome, open ? detached : released, json([...outcomes.values()]))
-    await assertDroppedForGood(tb, t.id, blocked.version)
-    const after = await tb.task(other)
-    if (!open) {
-      assertStopThenRelease(await sessionOps(tb, from, t.s), t.s)
-      assert.deepEqual([after.status, after.version], [STATUS.done, before.version], 'the done task is unchanged: ' + json(after))
-      return
-    }
-    assert.deepEqual(await sessionOps(tb, from, t.s), [], 'a shared session is neither stopped nor released')
-    await assertStaysDropped(tb, { ...t, title: blocked.title }, mark, [t.s], true)
-    const later = await tb.task(other)
-    assert.ok(blockedByWait(later), 'the other task stays blocked waiting_for_owner: ' + json(later))
-    assert.deepEqual([later.version, sessionOf(later, t.s)?.bindingId, sessionOf(later, t.s)?.state], [before.version, sessionOf(before, t.s).bindingId, SESSION_STATE.waiting], 'the other task keeps its binding: ' + json(later))
-    await assertFishballRefused(tb, other)
-  })
-}
+// A separate worker's native wait is not cleared by dropping this task.
+row(world, 'TBOW-DT-03', 'independent wait', 'dropping one waiting task stops only its worker and leaves the other question active', async (tb) => {
+  const t = await waitingTask(tb, STATUS.inProgress, 'first wait')
+  const other = await waitingTask(tb, STATUS.inProgress, 'second wait')
+  const before = await tb.task(other.id)
+  const from = await tb.call('coreBridgeCount')
+  const outcomes = dropAnswer(await drop(tb, await bodyOf(tb, t.id)), t.id)
+  assert.equal(outcomes.get(t.s)?.outcome, released)
+  await assertDroppedForGood(tb, t.id, t.version)
+  assertStopThenRelease(await sessionOps(tb, from, t.s), t.s)
+  assert.deepEqual(await sessionOps(tb, from, other.s), [])
+  assert.deepEqual(await tb.task(other.id), before)
+  await assertFishballRefused(tb, other.id)
+})
 
 // ================================================================= R2: the lock is lifted, the other refusals stay (BVA)
 for (const [label, at] of [['version - 1', (v) => v - 1], ['version + 1', (v) => v + 1]]) {

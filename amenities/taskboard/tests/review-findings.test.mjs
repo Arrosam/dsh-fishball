@@ -22,7 +22,7 @@ for (const [label, act] of [
   ['an attached session\'s return', async (tb, id, s) => { await finish(tb, s) }],
   ['a closed binding', async (tb, id, s) => { const b = sessionOf(await tb.task(id), s); await tb.ok(TOOL.detach, { taskId: id, bindingId: b.bindingId }) }],
 ]) {
-  row(world, 'TBR-ST-03', label, label + ' is an edge: an eligible uncapped task wakes again at once, with no ineligible observation between', async (tb) => {
+  row(world, 'TBR-ST-03', label, label + ' cannot spend an idle cycle twice, but the next stop includes the eligible task', async (tb) => {
     const id = await tb.addOne(FIXTURE.title('edge'))
     const s = await worker(tb)
     await tb.attach(id, s, TARGET.a.targetId)
@@ -30,7 +30,9 @@ for (const [label, act] of [
     const mark = await tb.noticeMark()
     await act(tb, id, s)
     await tb.quiet()
-    assert.ok((await wakes(tb, id, mark)).length >= 1, 'woken again: ' + json(await tb.notices(mark)))
+    assert.deepEqual(await wakes(tb, id, mark), [], 'the current idle cycle is already spent')
+    await tb.ownerTurn()
+    assert.equal((await wakes(tb, id, mark)).length, 1, 'eligible work joins the next stop')
   })
 }
 // Updated, NTW (the user, 2026-12-02: a todo task never wakes): the woken task is in_progress with no attachment.

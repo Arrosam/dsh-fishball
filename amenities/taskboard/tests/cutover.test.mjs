@@ -14,7 +14,7 @@ import path from 'node:path'
 import { caseTest } from 'fishball-test-helpers/cases'
 import { scenario } from 'fishball-test-helpers/dsh-world'
 import { APPLIED, DSH, FAKE_CORE, FIXTURE, OLD, ROUTE, STATUS, STORE, SUBJECT, TARGET, TOOL, WAIT, WITHDRAWN } from './system/constants.mjs'
-import { worker } from './system/cases.mjs'
+import { statusChange, worker } from './system/cases.mjs'
 import { Taskboard, json, worldOptions } from './system/world.mjs'
 
 /** OLD: this package at the general per-session board, extracted from git into a fresh temp folder. */
@@ -177,7 +177,7 @@ const storedReviews = scenario('tb-stored-reviews', [
       const id = await tb.addOne(FIXTURE.title(label))
       await tb.attach(id, await worker(tb), TARGET.a.targetId)
       await tb.ok(TOOL.update, { id, progress: FIXTURE.oldProgress })
-      await tb.ok(TOOL.update, { id, status: STATUS.awaitingReview })
+      await tb.ok(TOOL.update, statusChange(id, STATUS.awaitingReview))
       f.ids[key] = id
     }
     await tb.quiet()
@@ -188,6 +188,8 @@ const storedReviews = scenario('tb-stored-reviews', [
       const t = unit.global.tasks.find((x) => x.id === f.ids[key])
       return { reviewId: 'r_fbtest_stored_' + key, taskId: t.id, taskVersion: t.version, snapshot: { title: t.title, note: t.note, progress: t.progress }, by: 'fishball', at: FIXTURE.stamp, resolved: null, ...extra }
     }
+    // The historical queue had no per-task review cards.
+    for (const task of unit.global.tasks) delete task.review
     unit.global.reviews = [review('suggested', { suggestion: APPLIED.suggestion }), review('bare')]
     fs.writeFileSync(unitFile(f.home, STORE.domain), JSON.stringify(unit, null, 2) + '\n')
     await bootSubject(boot, f)

@@ -51,13 +51,19 @@ const quoteOf = (tab, n) => tab.byAttr(H.quote, id(n))[0]
 const actionIn = (row, name) => ownBy(row, HOOK.action, name)
 /** The Reopen line's one-line input of row `n`, while open. */
 const inputOf = (tab, n) => ownBy(rowOf(tab, n), H.reopenInput)[0]
-/** The "Completed (n)" toggle, or undefined. */
-const completedToggle = (tab) => tab.buttons().find((b) => Q.copy.completed.test(norm(textOf(b))))
-const completedCount = (tab) => { const b = completedToggle(tab); return b ? Number(norm(textOf(b)).match(Q.copy.completed)[1]) : 0 }
+const SECTION_TOGGLE = 'data-fishball-section-toggle'
+const CLOSED_SECTIONS = Object.freeze(['done', 'dropped'])
+const sectionToggle = (tab, status) => tab.byAttr(SECTION_TOGGLE, status)[0]
+const completedCount = (tab) => CLOSED_SECTIONS.reduce((n, status) => {
+  const toggle = sectionToggle(tab, status)
+  const count = toggle && norm(textOf(toggle)).match(/[（(](\d+)[）)]$/)?.[1]
+  return n + Number(count ?? 0)
+}, 0)
 async function openCompleted(tab) {
-  const toggle = completedToggle(tab)
-  assert.ok(toggle, 'no "Completed (n)" toggle: ' + tab.text().slice(0, 400))
-  if (!truthy(toggle.props[H.expanded])) await tab.press(toggle, 'Completed toggle')
+  for (const status of CLOSED_SECTIONS) {
+    const toggle = sectionToggle(tab, status)
+    if (toggle && !truthy(toggle.props[H.expanded])) await tab.press(toggle, status + ' toggle')
+  }
 }
 /** Whether a node shows a label: its aria-label, its text, or its tooltip stand-in. */
 const labelled = (node, label) => [node.props[HOOK.ariaLabel], norm(textOf(node)), node.props['data-fbtest-tooltip'], node.props.title].includes(label)
@@ -193,34 +199,10 @@ export function registerQuoteCases() {
       assert.deepEqual(inner.map((x) => x.tag + ' ' + show(x.props[HOOK.action])), [], 'no control inside the quote button of ' + n)
     }
   })
-  const LIMIT_ROWS = [
-    ['daily 3', { maxWakesPerDay: 3 }, '≤ 3 wakes/day'],
-    ['daily 2', { maxWakesPerDay: 2 }, '≤ 2 wakes/day'],
-    ['4 h', { minIntervalSeconds: 14400 }, '≥ 4h apart'],
-    ['1 h 30 m', { minIntervalSeconds: 5400 }, '≥ 1h 30m apart'],
-    ['45 m', { minIntervalSeconds: 2700 }, '≥ 45m apart'],
-    ['30 s', { minIntervalSeconds: 30 }, '≥ 30s apart'],
-    ['1 s (smallest)', { minIntervalSeconds: 1 }, '≥ 1s apart'],
-    ['60 s → 1 m', { minIntervalSeconds: 60 }, '≥ 1m apart'],
-    ['3601 s → 1 h 1 s (zero minutes left out)', { minIntervalSeconds: 3601 }, '≥ 1h 1s apart'],
-    ['1 d', { minIntervalSeconds: 86400 }, '≥ 1d apart'],
-    ['1 d 1 h 1 m 1 s', { minIntervalSeconds: 90061 }, '≥ 1d 1h 1m 1s apart'],
-    ['both', { maxWakesPerDay: 3, minIntervalSeconds: 14400 }, '≤ 3 wakes/day · ≥ 4h apart'],
-  ]
-  for (const [label, routine, expected] of LIMIT_ROWS) {
-    caseTest('TBQ-DT-01', label, 'a routine with ' + show(routine) + ' shows one [data-fishball-limit] "' + expected + '"', async (c) => {
-      const tab = await onBoard(c, [P(1, 'todo', 0, { routine })])
-      const chips = ownBy(rowOf(tab, 1), H.limit)
-      assert.equal(chips.length, 1, 'one limit chip')
-      assert.equal(norm(textOf(chips[0])), expected)
-    })
-  }
-  for (const [label, routine] of [['no routine', undefined], ['a routine with a duration only', { durationSeconds: 3600, expiresAt: 3601000 }]]) {
-    caseTest('TBQ-DT-01', label, label + ': no [data-fishball-limit] element', async (c) => {
-      const tab = await onBoard(c, [P(1, 'todo', 0, routine ? { routine } : {})])
-      assert.deepEqual(ownBy(rowOf(tab, 1), H.limit), [])
-    })
-  }
+  caseTest('TBQ-DT-01', 'legacy routine', 'old routine data no longer renders cadence or expiry chips', async (c) => {
+    const tab = await onBoard(c, [P(1, 'todo', 0, { routine: { maxWakesPerDay: 2, minIntervalSeconds: 3600 } })])
+    assert.deepEqual(ownBy(rowOf(tab, 1), H.limit), [])
+  })
   /** [label, session states, running count] — BVA 0/1/2/3; idle and unknown never count. */
   const RUNNING_ROWS = [
     ['none', ['idle', 'unknown'], 0],
@@ -263,7 +245,6 @@ export function registerQuoteCases() {
     ['unknown', { state: 'unknown', reason: 'unknown' }, [session(FIXTURE.sessionId(1), { state: 'unknown' })], Q.copy.wake.unknown],
     ['held', { state: 'held', reason: 'held' }, [], null],
     ['paused', { state: 'paused', reason: 'paused' }, [], null],
-    ['expired', { state: 'expired', reason: 'expired' }, [], null],
   ]
   for (const [label, wake, sessions, text] of WAKE_ROWS) {
     caseTest('TBQ-DT-02', label + ', nothing running', 'nothing running and the host\'s wake state ' + wake.state + ': [data-fishball-wake=' + wake.state + ']' + (text ? ' "' + text + '…"' : '') + ', no running count', async (c) => {
@@ -275,7 +256,7 @@ export function registerQuoteCases() {
       assert.deepEqual(ownBy(row, H.running), [])
     })
   }
-  for (const state of ['held', 'expired']) {
+  for (const state of ['held']) {
     caseTest('TBQ-DT-02', state + ', running', 'a running session and the wake state ' + state + ': both the running count and [data-fishball-wake=' + state + ']', async (c) => {
       const tab = await onBoard(c, [P(1, 'in_progress', 0, { sessions: [session(FIXTURE.sessionId(1), { state: 'running' })], wake: { state, reason: state } })])
       const row = rowOf(tab, 1)
@@ -289,11 +270,11 @@ export function registerQuoteCases() {
     for (const [n, p] of [[1, 37], [2, 12]]) assert.ok(norm(ownText(rowOf(tab, n))).includes(p + '%'), 'task ' + n + ' shows ' + p + '%')
     for (const [n, p] of [[3, 73], [4, 64]]) assert.ok(!norm(ownText(rowOf(tab, n))).includes(p + '%'), 'closed task ' + n + ' shows ' + p + '%')
   })
-  caseTest('TBQ-EP-08', 'Completed', 'closed-subtree roots are grouped as "Completed (n)" (n roots); a closed parent with an open (reopened) child is a full row outside it', async (c) => {
+  caseTest('TBQ-EP-08', 'Completed', 'Done and Dropped count their own roots, and an open child stays under its closed parent', async (c) => {
     const tab = await onBoard(c, [P(1, 'done', 100), P(2, 'dropped', 0), P(3, 'done', 100, { parent: 2 }), P(4, 'done', 100), P(5, 'todo', 0, { parent: 4 }), P(6, 'todo', 0)])
-    assert.equal(completedCount(tab), 2, 'roots 1 and 2: ' + show(norm(textOf(completedToggle(tab) ?? { children: [] }))))
+    assert.equal(completedCount(tab), 3, 'three closed roots across Done and Dropped')
     const parent = rowOf(tab, 4)
-    assert.ok(parent && parent.props[H.status] === 'done', 'the closed parent is a row')
+    assert.ok(parent && parent.props[H.status] === 'done', 'the closed parent is visible in its own section')
     assert.ok(rowOf(tab, 5) && actionIn(rowOf(tab, 5), Q.action.drop).length === 1, 'its open child is a full card')
   })
 

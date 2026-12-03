@@ -6,6 +6,7 @@ import { sleep, until } from 'fishball-test-helpers/wait'
 import { CODE, FAKE_CORE, FIXTURE, MS_PER_SECOND, NTW, OWNER, ROUTE, ROUTINE, SESSION_STATE, STATUS, TARGET, TOOL, WAIT, WAKE_TEXT, codePoints } from './system/constants.mjs'
 import { inProgressUnattached, row, sessionOf, setWorker, worker } from './system/cases.mjs'
 import { OP_FAILURES, activityHas, assertDropNotice, assertStopThenRelease, bodyOf, closeAnswer, closedTask, drop, dropAnswer, openTask, refusedRoute, reopen, reopenBodyOf, sessionOps, unchanged } from './system/owner.mjs'
+import { taskAt } from './system/waiting.mjs'
 import { failed, json, sharedWorld } from './system/world.mjs'
 
 const world = sharedWorld('tb-owner')
@@ -138,54 +139,30 @@ row(world, 'TBO-DT-01', 'target unreachable', 'the session\'s target is not conn
   assert.deepEqual([after.status, sessionOf(after, t.s)], [STATUS.dropped, undefined], json(after))
   await assertDropNotice(tb, t, mark, [t.s])
 })
-// E 2 "also actively attached to another task that is OPEN → only detached" (confirmed by the user, 2026-11-30).
-// Updated, ST31: a todo task can no longer hold a binding (attaching starts it, a reopened task has none), so the
-// "shared with todo" column was removed.
-for (const otherStatus of [STATUS.inProgress, STATUS.blocked, STATUS.awaitingReview]) {
-  row(world, 'TBO-DT-02', 'shared with ' + otherStatus, 'a session also attached to an open (' + otherStatus + ') task: outcome detached, no session_stop / session_release, the other task\'s binding, status and version untouched', async (tb) => {
-    const t = await withSession(tb, 'drop shared')
-    const other = await tb.addOne(FIXTURE.title('drop shared other'))
-    await tb.attach(other, t.s, TARGET.a.targetId)
-    if (otherStatus !== STATUS.inProgress) await tb.ok(TOOL.update, { id: other, status: otherStatus })
-    const before = await tb.task(other)
-    assert.deepEqual([before.status, sessionOf(before, t.s)?.shared], [otherStatus, true], 'precondition: ' + json(before))
-    const [mark, ops] = [await tb.noticeMark(), await tb.call('coreBridgeCount')]
-    const outcomes = dropAnswer(await drop(tb, await bodyOf(tb, t.id)), t.id)
-    assert.equal(outcomes.get(t.s)?.outcome, detached, json([...outcomes.values()]))
-    assert.deepEqual(await sessionOps(tb, ops, t.s), [], 'a shared session is neither stopped nor released')
-    assert.equal(sessionOf(await tb.task(t.id), t.s), undefined, 'detached from the dropped task')
+for (const status of [STATUS.inProgress, STATUS.blocked, STATUS.awaitingReview, STATUS.done]) {
+  row(world, 'TBO-DT-02', 'other task ' + status, 'closing only affects its own worker, not a different task', async (tb) => {
+    const t = await withSession(tb, 'isolated close')
+    const other = await taskAt(tb, status, 'different worker')
     await tb.quiet()
-    const after = await tb.task(other)
-    assert.deepEqual([after.status, after.version, sessionOf(after, t.s)?.bindingId], [before.status, before.version, sessionOf(before, t.s).bindingId], 'the other task stays as it was: ' + json(after))
-    await assertDropNotice(tb, t, mark, [t.s])
+    const before = await tb.task(other.id)
+    const from = await tb.call('coreBridgeCount')
+    await drop(tb, await bodyOf(tb, t.id))
+    assert.equal((await tb.task(t.id)).status, STATUS.dropped)
+    assert.deepEqual(await tb.task(other.id), before, 'other task and binding unchanged')
+    assert.deepEqual(await sessionOps(tb, from, other.s), [], 'no cleanup of the other worker')
   })
 }
-// Updated, ST31: the other task's close (done by Fishball) only detached the session (it still served the open task),
-// so the dropped task is its only attachment left: stop then release.
-row(world, 'TBO-DT-02', 'shared with a closed task only', '(updated, ST31) a session that was also attached to a task Fishball set done (that close only detached it, outcome detached) is not shared any more: the drop stops then releases it, outcome released', async (tb) => {
-  const t = await withSession(tb, 'drop closed share')
-  const other = await tb.addOne(FIXTURE.title('drop closed share other'))
-  await tb.attach(other, t.s, TARGET.a.targetId)
-  const closed = closeAnswer(await tb.ok(TOOL.update, { id: other, status: STATUS.done }), other, STATUS.done)
-  assert.equal(closed.get(t.s)?.outcome, detached, 'precondition: shared with an open task → detached: ' + json([...closed.values()]))
-  assert.deepEqual((await tb.task(other)).sessions, [], 'precondition: the done task keeps no binding')
-  const ops = await tb.call('coreBridgeCount')
-  const outcomes = dropAnswer(await drop(tb, await bodyOf(tb, t.id)), t.id)
-  assert.equal(outcomes.get(t.s)?.outcome, released, json([...outcomes.values()]))
-  assertStopThenRelease(await sessionOps(tb, ops, t.s), t.s)
-})
-row(world, 'TBO-DT-03', 'four bindings', 'one task with four sessions — unshared ok, shared with an open task, stop refused, release refused — answers released / detached / failed / stopped, closes all four, one notice naming all four', async (tb) => {
+row(world, 'TBO-DT-03', 'three bindings', 'one task with three sessions — success, stop refused, release refused — answers released / failed / stopped, closes all three, one notice naming all three', async (tb) => {
   const t = await withSession(tb, 'drop mixed')
-  const [shared, refusing, unreleased] = [await worker(tb), await worker(tb), await worker(tb)]
-  for (const s of [shared, refusing, unreleased]) await tb.attach(t.id, s, TARGET.a.targetId)
-  await tb.attach(await tb.addOne(FIXTURE.title('drop mixed other')), shared, TARGET.a.targetId)
+  const [refusing, unreleased] = [await worker(tb), await worker(tb)]
+  for (const s of [refusing, unreleased]) await tb.attach(t.id, s, TARGET.a.targetId)
   await tb.call('coreSessionOps', { sessionId: refusing, answers: { [FAKE_CORE.sessionStop]: FAKE_CORE.opAnswer.refuse } })
   await tb.call('coreSessionOps', { sessionId: unreleased, answers: { [FAKE_CORE.sessionRelease]: FAKE_CORE.opAnswer.refuse } })
   const mark = await tb.noticeMark()
   const outcomes = dropAnswer(await drop(tb, await bodyOf(tb, t.id)), t.id)
-  assert.deepEqual([t.s, shared, refusing, unreleased].map((s) => outcomes.get(s)?.outcome), [released, detached, couldNotStop, stopped], json([...outcomes.values()]))
+  assert.deepEqual([t.s, refusing, unreleased].map((s) => outcomes.get(s)?.outcome), [released, couldNotStop, stopped], json([...outcomes.values()]))
   assert.equal((await tb.task(t.id)).sessions.length, 0, 'every active binding closed')
-  await assertDropNotice(tb, t, mark, [t.s, shared, refusing, unreleased])
+  await assertDropNotice(tb, t, mark, [t.s, refusing, unreleased])
 })
 
 // ================================================================= E: Drop — concurrency (the lead's review, 2026-11-30)
@@ -200,16 +177,16 @@ async function heldDrop(tb, id, sessionId) {
   assert.ok(await until(async () => (await tb.call('coreSessionOpsHeld')) > 0, WAIT.untilMs, WAIT.pollMs), 'precondition: the drop\'s session_stop is in flight')
   return { pending }
 }
-row(world, 'TBO-ST-02', 'serialized drops', 'two concurrent drops of tasks A and B sharing session S: S gets exactly one session_stop and one session_release, both tasks end dropped, one answer says detached and the other released', async (tb) => {
+row(world, 'TBO-ST-02', 'serialized drops', 'two concurrent drops of the same version clean up the worker exactly once', async (tb) => {
   const a = await withSession(tb, 'drop race a')
-  const b = await tb.addOne(FIXTURE.title('drop race b'))
-  await tb.attach(b, a.s, TARGET.a.targetId)
   const from = await tb.call('coreBridgeCount')
-  const [ra, rb] = await Promise.all([drop(tb, await bodyOf(tb, a.id)), drop(tb, await bodyOf(tb, b))])
-  const outcomes = [dropAnswer(ra, a.id).get(a.s)?.outcome, dropAnswer(rb, b).get(a.s)?.outcome]
-  assert.deepEqual([...outcomes].sort(), [detached, released].sort(), 'one detach and one release: ' + json([ra.json, rb.json]))
+  const body = await bodyOf(tb, a.id)
+  const results = await Promise.all([drop(tb, body), drop(tb, body)])
+  const [success, conflict] = results.sort((a, b) => a.status - b.status)
+  assert.equal(dropAnswer(success, a.id).get(a.s)?.outcome, released)
+  assert.equal(conflict.status, ROUTE.status.conflict)
   assertStopThenRelease(await sessionOps(tb, from, a.s), a.s)
-  assert.deepEqual([(await tb.task(a.id)).status, (await tb.task(b)).status], [STATUS.dropped, STATUS.dropped])
+  assert.equal((await tb.task(a.id)).status, STATUS.dropped)
 })
 // The lead's review (d) and (e), 2026-11-30: a change of the task while the drop's stops run. The host may queue
 // that change behind the drop (its one write queue), so the case starts it without waiting, lets the held stop

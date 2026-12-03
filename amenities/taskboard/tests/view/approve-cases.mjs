@@ -159,7 +159,7 @@ export function registerApproveCases() {
     assert.deepEqual(notices(tab), [AP.approved.en(FIXTURE.title(1))], 'the success line after the answer')
   })
   for (const lang of ['en', 'zh']) {
-    caseTest('TBA-V-ST-02', 'success ' + lang, 'a 200 answer: the board line (role status, .' + AP.notice + ') reads "' + AP.approved[lang]('<title>') + '", no alert, focus moves to the board\'s h2; (en) the new board shows the task in Completed without Approve', async (c) => {
+    caseTest('TBA-V-ST-02', 'success ' + lang, 'a 200 answer: the board line (role status, .' + AP.notice + ') reads "' + AP.approved[lang]('<title>') + '", no alert, focus does not jump to the board\'s h2; (en) the new board shows the task in Done without Approve', async (c) => {
       const t1 = P(1, 'awaiting_review', 100, { version: 4 })
       const tab = await onBoard(c, [t1, P(2, 'in_progress', 50)], { lang, hostRefs: true })
       approveRoute(tab, approvedAnswer(t1))
@@ -168,9 +168,7 @@ export function registerApproveCases() {
       assert.deepEqual(alerts(tab), [], 'no error line')
       const h2 = headingElement(tab)
       assert.ok(h2, 'the board\'s h2 has a page element (a ref) to take focus')
-      assert.equal(h2.focused, true, 'focus moved to the board heading')
-      // The Completed rows use English copy (Q.copy.completed); the zh row stops at the line and the focus.
-      if (lang !== 'en') return
+      assert.equal(h2.focused, false, 'success does not jump focus to the heading')
       await tab.deliver(board([{ ...t1, status: 'done', version: 5 }, P(2, 'in_progress', 50)]))
       assert.ok(completedCount(tab) >= 1, 'in Completed')
       await openCompleted(tab)
@@ -208,7 +206,7 @@ export function registerApproveCases() {
     assert.ok(tab.lines(Q.role.status).some((l) => l.includes('Task dropped')), show(tab.lines(Q.role.status)))
   })
   // B (the user, 2026-11-30): the instruction is required (confirm disabled while blank), so the row types one first.
-  caseTest('TBA-V-ST-04', 'Reopen after Approve', 'after an approve the done row in Completed offers Reopen; Reopen, an instruction typed, Confirm POSTs one reopen {taskId, expectedVersion, instruction}', async (c) => {
+  caseTest('TBA-V-ST-04', 'Reopen after Approve', 'after an approve the done row in Done offers Reopen; Reopen, an instruction typed, Confirm POSTs one reopen {taskId, expectedVersion, instruction}', async (c) => {
     const t1 = P(1, 'awaiting_review', 100, { version: 2 })
     const tab = await onBoard(c, [t1])
     approveRoute(tab, approvedAnswer(t1))

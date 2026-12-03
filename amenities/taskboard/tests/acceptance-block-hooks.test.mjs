@@ -80,7 +80,7 @@ row(world, 'TBPICK-BLOCK-ST', 'timer', 'a future time hook unlocks in place at i
   assert.equal((await wakes(tb, id, delivered)).length, 1, 'unlocked work remains active on the next stop')
 })
 
-row(world, 'TBPICK-FEEDBACK-ST', 'replace → answer → replay', 'creates one question per current block, a stale admitted reply does nothing, current answer unlocks in place and reaches coordinator', async (tb) => {
+row(world, 'TBPICK-FEEDBACK-ST', 'replace → answer → replay', 'creates one question per current block; only the matching admitted reply unlocks, without originating a second wake', async (tb) => {
   const id = await inProgressUnattached(tb, 'feedback block')
   const make = async (reason) => {
     const blocked = await change(tb, id, reason, feedback)
@@ -107,14 +107,16 @@ row(world, 'TBPICK-FEEDBACK-ST', 'replace → answer → replay', 'creates one q
   assert.deepEqual(after.block.resolution.answer, reply)
   assert.deepEqual(await questions(tb), [], 'the answered question leaves the feed')
   await tb.quiet()
-  const admitted = await wakes(tb, id, mark)
-  assert.equal(admitted.length, 1, 'one coordinator wake for the resolved block')
+  // The fake seam starts after Core's ordinary question reply has already been admitted.
+  assert.deepEqual(await wakes(tb, id, mark), [], 'settling that reply does not enqueue a separate board wake')
   assert.equal(after.block.resolution.kind, K.feedback, 'store the accepted answer for the Core question reply handoff')
   const replay = await tb.noticeMark()
   await answer(tb, current, { ...reply, custom: 'Unexpected replay payload' })
   await tb.quiet()
   assert.deepEqual(await wakes(tb, id, replay), [], 'answer replay does not trigger another immediate wake')
   assert.deepEqual((await tb.task(id)).block.resolution, after.block.resolution, 'replayed reply cannot overwrite the answer')
+  await tb.ownerTurn()
+  assert.equal((await wakes(tb, id, replay)).length, 1, 'the unlocked block participates in the next settled stop')
 })
 
 test('TBPICK-BLOCK-EP: status-only legacy block remains readable without inventing an unblock', { timeout: WAIT.testMs }, async (t) => {

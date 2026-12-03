@@ -13,14 +13,14 @@ import path from 'node:path'
 import { caseTest } from 'fishball-test-helpers/cases'
 import { scenario } from 'fishball-test-helpers/dsh-world'
 import { sleep, until } from 'fishball-test-helpers/wait'
-import { CLOSE_END, CLOSING, CODE, DSH, FAKE_CORE, FIXTURE, OWNER, ROUTE, SESSION_STATE, STATUS, STORE, TARGET, TOOL, WAIT } from './system/constants.mjs'
-import { refused, row, sessionOf, setWorker, worker } from './system/cases.mjs'
+import { CLOSE_END, CLOSING, CODE, DSH, FAKE_CORE, FIXTURE, OWNER, ROUTE, SESSION_STATE, STATUS, STORE, TABLE, TARGET, TOOL, WAIT } from './system/constants.mjs'
+import { statusChange, refused, row, sessionOf, setWorker, worker } from './system/cases.mjs'
 import { OP_FAILURES, activityHas, assertStopThenRelease, bodyOf, closeAnswer, drop, sessionOps } from './system/owner.mjs'
 import { ask, blockedByWait, stateIs, taskAt, whenBlocked } from './system/waiting.mjs'
 import { Taskboard, connected, failed, json, sharedWorld, worldOptions } from './system/world.mjs'
 
 const world = sharedWorld('tb-close')
-const { released, detached, failed: couldNotStop } = OWNER.outcome
+const { released, stopped, failed: couldNotStop } = OWNER.outcome
 
 // ---------------------------------------------------------------- shared steps and checks
 /** The stored board (C §2, DSH's JSON storage unit), or null while not written. */
@@ -150,56 +150,33 @@ for (const [label, answers, outcome, ops] of OP_FAILURES) {
     await assertCloseNotice(tb, t.id, mark, [t.s])
   })
 }
-for (const otherStatus of [STATUS.inProgress, STATUS.blocked, STATUS.awaitingReview]) {
-  row(world, 'TBC-DT-02', 'shared with ' + otherStatus, 'the running session also serves an open (' + otherStatus + ') task: Fishball\'s → dropped only detaches it (outcome detached, no session_stop / session_release, no notice); the other task keeps its binding, status and version', async (tb) => {
-    const t = await attached(tb, 'close shared')
-    const other = await tb.addOne(FIXTURE.title('close shared other'))
-    await tb.attach(other, t.s, TARGET.a.targetId)
-    if (otherStatus !== STATUS.inProgress) await tb.ok(TOOL.update, { id: other, status: otherStatus })
-    if (otherStatus === STATUS.inProgress) {
-      await setWorker(tb, t.s, { running: true, pendingInteraction: false })
-      await tb.taskWhen(t.id, stateIs(t.s, SESSION_STATE.running), 'precondition: runs')
-    }
+for (const status of [STATUS.inProgress, STATUS.blocked, STATUS.awaitingReview, STATUS.done]) {
+  row(world, 'TBC-DT-02', 'other task ' + status, 'closing only affects its own worker, not a different task', async (tb) => {
+    const t = await attached(tb, 'isolated close')
+    const other = await taskAt(tb, status, 'different worker')
     await tb.quiet()
-    const [before, otherBefore] = [await tb.task(t.id), await tb.task(other)]
-    assert.equal(sessionOf(otherBefore, t.s)?.shared, true, 'precondition: shared')
-    const [mark, from] = [await tb.noticeMark(), await tb.call('coreBridgeCount')]
-    const outcomes = closeAnswer(await tb.tool(TOOL.update, { id: t.id, status: STATUS.dropped }), t.id, STATUS.dropped)
-    assert.equal(outcomes.get(t.s)?.outcome, detached, json([...outcomes.values()]))
-    assert.deepEqual(await sessionOps(tb, from, t.s), [], 'a shared session is neither stopped nor released')
-    await assertClosed(tb, t.id, before, STATUS.dropped)
-    await assertNoCloseNotice(tb, t.id, mark)
-    const otherAfter = await tb.task(other)
-    assert.deepEqual([otherAfter.status, otherAfter.version, sessionOf(otherAfter, t.s)?.bindingId], [otherBefore.status, otherBefore.version, sessionOf(otherBefore, t.s).bindingId], 'the other task is untouched: ' + json(otherAfter))
+    const before = await tb.task(other.id)
+    const from = await tb.call('coreBridgeCount')
+    await tb.ok(TOOL.update, { id: t.id, status: STATUS.done })
+    assert.equal((await tb.task(t.id)).status, STATUS.done)
+    assert.deepEqual(await tb.task(other.id), before, 'other task and binding unchanged')
+    assert.deepEqual(await sessionOps(tb, from, other.s), [], 'no cleanup of the other worker')
   })
 }
-row(world, 'TBC-DT-02', 'shared with a closed task', 'the session served A and B; B closed first (detached: A is open); then A → done: the session is A\'s alone, so it is stopped then released (outcome released), no notice', async (tb) => {
-  const t = await attached(tb, 'close then close a')
-  const b = await tb.addOne(FIXTURE.title('close then close b'))
-  await tb.attach(b, t.s, TARGET.a.targetId)
-  const first = closeAnswer(await tb.tool(TOOL.update, { id: b, status: STATUS.done }), b, STATUS.done)
-  assert.equal(first.get(t.s)?.outcome, detached, 'B: shared with the open A: ' + json([...first.values()]))
-  await tb.quiet()
-  const [mark, from] = [await tb.noticeMark(), await tb.call('coreBridgeCount')]
-  const second = closeAnswer(await tb.tool(TOOL.update, { id: t.id, status: STATUS.done }), t.id, STATUS.done)
-  assert.equal(second.get(t.s)?.outcome, released, 'A: shared only with a closed task: ' + json([...second.values()]))
-  assertStopThenRelease(await sessionOps(tb, from, t.s), t.s)
-  await assertNoCloseNotice(tb, t.id, mark)
-})
-row(world, 'TBC-DT-02', 'mixed', 'one task with released, detached (shared with an open task) and failed (stop refused) sessions closed by Fishball: each outcome in one answer, every binding ended, one wake:false notice naming the failed session', async (tb) => {
+row(world, 'TBC-DT-02', 'mixed', 'one task with released, stopped (release refused) and failed (stop refused) sessions closed by Fishball: each outcome in one answer, every binding ended, one wake:false notice naming the failed session', async (tb) => {
   const t = await attached(tb, 'close mixed')
-  const [shared, refusing] = [await worker(tb), await worker(tb)]
-  for (const s of [shared, refusing]) await tb.attach(t.id, s, TARGET.a.targetId)
-  await tb.attach(await tb.addOne(FIXTURE.title('close mixed other')), shared, TARGET.a.targetId)
+  const [unreleased, refusing] = [await worker(tb), await worker(tb)]
+  for (const s of [unreleased, refusing]) await tb.attach(t.id, s, TARGET.a.targetId)
+  await tb.call('coreSessionOps', { sessionId: unreleased, answers: { [FAKE_CORE.sessionRelease]: FAKE_CORE.opAnswer.refuse } })
   await tb.call('coreSessionOps', { sessionId: refusing, answers: { [FAKE_CORE.sessionStop]: FAKE_CORE.opAnswer.refuse } })
   await tb.quiet()
   const before = await tb.task(t.id)
   const mark = await tb.noticeMark()
   const outcomes = closeAnswer(await tb.tool(TOOL.update, { id: t.id, status: STATUS.done }), t.id, STATUS.done)
-  assert.deepEqual([t.s, shared, refusing].map((s) => outcomes.get(s)?.outcome), [released, detached, couldNotStop], json([...outcomes.values()]))
+  assert.deepEqual([t.s, unreleased, refusing].map((s) => outcomes.get(s)?.outcome), [released, stopped, couldNotStop], json([...outcomes.values()]))
   const after = await assertClosed(tb, t.id, before, STATUS.done)
   assertDetachLines(after, [...outcomes.values()])
-  await assertCloseNotice(tb, t.id, mark, [refusing])
+  await assertCloseNotice(tb, t.id, mark, [refusing, unreleased])
 })
 
 // ================================================================= TBC-EP-11: closing targets under each lock; others still locked (EP)
@@ -212,7 +189,7 @@ row(world, 'TBC-EP-11', 'locks keep the rest', 'with a running session in_progre
   }
   await setWorker(tb, run.s, { running: false, pendingInteraction: false })
   const unk = await SETUP.unknown(tb, 'locks unknown')
-  const out = await tb.tool(TOOL.update, { id: unk.id, status: STATUS.blocked })
+  const out = await tb.tool(TOOL.update, statusChange(unk.id, STATUS.blocked))
   refused(out, CODE.stateUnknown, { taskId: unk.id, from: STATUS.inProgress, to: STATUS.blocked })
   assert.deepEqual([...out.allowed].sort(), [...CLOSING].sort(), json(out.allowed))
   assert.equal((await tb.task(unk.id)).status, STATUS.inProgress)
@@ -221,7 +198,7 @@ row(world, 'TBC-EP-11', 'todo has no done', 'todo → done stays STATUS_TRANSITI
   const id = await tb.addOne(FIXTURE.title('todo done'))
   const out = await tb.tool(TOOL.update, { id, status: STATUS.done })
   refused(out, CODE.notAllowed, { taskId: id, from: STATUS.todo, to: STATUS.done })
-  assert.deepEqual(out.allowed, [STATUS.dropped])
+  assert.deepEqual(out.allowed, TABLE[STATUS.todo])
 })
 row(world, 'TBC-EP-11', 'todo → dropped', 'todo → dropped (no session) answers {ok, revision, task, sessions: []}, version + 1, no bridge call, no notice', async (tb) => {
   const id = await tb.addOne(FIXTURE.title('todo dropped'))
@@ -239,7 +216,7 @@ for (const status of CLOSING) {
   row(world, 'TBC-EP-12', status, 'taskboard_attach of a managed idle session to a ' + status + ' task is refused TASK_CLOSED (field taskId when named): no binding, same status, version and revision', async (tb) => {
     const id = await tb.addOne(FIXTURE.title('attach closed'))
     await tb.ok(TOOL.update, { id, status: STATUS.dropped })
-    if (status === STATUS.done) await tb.ok(TOOL.update, { id, status })
+    if (status === STATUS.done) await tb.ok(TOOL.update, statusChange(id, status))
     const s = await worker(tb)
     const [before, revision] = [await tb.task(id), (await tb.read()).revision]
     const out = await tb.tool(TOOL.attach, { taskId: id, sessionId: s, target: TARGET.a.targetId })
@@ -269,7 +246,7 @@ row(world, 'TBC-ST-11', 'done ⇄ dropped', 'in_progress (idle session) → done
 /** Starts Fishball's close of `id` with its session `s`'s stop held in flight; answers {pending} (wrapped, see owner.test.mjs heldDrop). */
 async function heldClose(tb, id, s, to) {
   await tb.call('coreSessionOps', { sessionId: s, answers: { [FAKE_CORE.sessionStop]: FAKE_CORE.opAnswer.hold } })
-  const pending = tb.tool(TOOL.update, { id, status: to })
+  const pending = tb.tool(TOOL.update, statusChange(id, to))
   assert.ok(await until(async () => (await tb.call('coreSessionOpsHeld')) > 0, WAIT.untilMs, WAIT.pollMs), 'precondition: the close\'s session_stop is in flight')
   return { pending }
 }

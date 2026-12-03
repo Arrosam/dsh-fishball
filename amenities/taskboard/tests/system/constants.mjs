@@ -110,7 +110,7 @@ export const WAKE_TEXT = Object.freeze({
 export const NTW = Object.freeze({
   wakeState: Object.freeze({ notActionable: 'not-actionable', due: 'due' }),
   guide: Object.freeze({
-    wakes: 'The board wakes you for an in_progress task whose attached sessions are all stopped. A todo task never wakes you, with or without a routine',
+    wakes: 'todo is passive: it is listed in your context and never starts a turn by itself.',
     reopen: 'you are woken once with the user\'s instruction',
     /** The old wording, now gone. */
     oldWakes: 'for a todo or in_progress task',
@@ -335,7 +335,7 @@ export const APPROVE = Object.freeze({
    * OWNER.sessionLine joined by "; "; the notice is its first line then "\n  · " and each line (none without a session).
    */
   ownerLine: (lines) => [APPROVE.ownerText, ...lines].join('; '),
-  fullNotice: (title, id, lines) => [APPROVE.notice(title, id), ...lines].join('\n  · '),
+  decisionNotice: (title, id) => 'Task board: Review approved ' + JSON.stringify(title) + ' (task ' + id + '). Task is done. This is information only; no further work is requested.',
   guideLine: '- Besides drop and reopen (below), the user can approve a task that is awaiting_review from the board: it becomes done and you are told once. That notice is information only; do not start more work on the task because of it.',
   /** Test data: a title JSON must escape (quotes, a backslash, markup). */
   hostileTitle: () => 'fbtest "approve" \\ <b>me</b> ' + unique(),

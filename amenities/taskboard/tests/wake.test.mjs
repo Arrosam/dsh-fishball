@@ -3,50 +3,30 @@
 // is, with or without a routine (WAKING = [in_progress]).
 import assert from 'node:assert/strict'
 import { caseTest } from 'fishball-test-helpers/cases'
-import { HOSTILE_TITLE, ROUTINE_DATA as D, SESSION_MIXES, SESSION_STATE, STATUS, STATUSES, TASK_ID, WAKE_TEXT, WAKING, sessionsOf, taskOf } from './unit/constants.mjs'
+import { HOSTILE_TITLE, SESSION_MIXES, SESSION_STATE, STATUS, STATUSES, TASK_ID, WAKE_TEXT, WAKING, sessionsOf, taskOf } from './unit/constants.mjs'
 import { constants, wake } from './unit/subject.mjs'
 
 const json = (v) => JSON.stringify(v)
-const unlimited = Object.freeze({ maxWakesPerDay: D.smallest, minIntervalSeconds: null, durationSeconds: null, startAt: D.now, expiresAt: null, period: D.period })
-const expiring = Object.freeze({ ...unlimited, durationSeconds: D.durationSeconds, expiresAt: D.now })
-const eligible = ({ task, sessions = [], routine, now = D.now }) => wake.isEligible({ task, sessions, routine, now })
-const ROUTINES = Object.freeze({ none: undefined, unlimited, 'not yet expired': expiring })
+const eligible = (task, sessions = []) => wake.isEligible({ task, sessions })
 
-// DT: status × session mix (no hold, no routine)
+// DT: status × session mix (no hold)
 for (const status of STATUSES) {
   for (const [mix, states] of Object.entries(SESSION_MIXES)) {
-    const expected = WAKING.includes(status) && !states.includes(SESSION_STATE.running) && !states.includes(SESSION_STATE.unknown)
+    const expected = WAKING.includes(status) && !states.includes(SESSION_STATE.waiting) && !states.includes(SESSION_STATE.running) && !states.includes(SESSION_STATE.unknown)
     caseTest('WK-DT-01', status + ' / ' + mix, 'a ' + status + ' task with sessions ' + mix + ' is ' + (expected ? '' : 'not ') + 'eligible', () => {
-      assert.equal(eligible({ task: taskOf(status), sessions: sessionsOf(states) }), expected)
+      assert.equal(eligible(taskOf(status), sessionsOf(states)), expected)
     })
   }
 }
-// EP: hold, routine, blockedReason
-for (const status of WAKING) {
-  caseTest('WK-EP-01', status + ' hold', 'an imported ' + status + ' task with hold is not eligible', () => assert.equal(eligible({ task: taskOf(status, { hold: true }) }), false))
-  for (const [label, routine] of Object.entries(ROUTINES)) {
-    caseTest('WK-EP-02', status + ' ' + label, 'a ' + status + ' task with routine ' + label + ' (before expiry) is eligible', () => assert.equal(eligible({ task: taskOf(status), routine, now: D.now - 1 }), true))
-  }
-  caseTest('WK-BVA-01', status + ' at expiry', 'a ' + status + ' task whose routine expires at now is not eligible', () => assert.equal(eligible({ task: taskOf(status), routine: expiring, now: D.now }), false))
-  caseTest('WK-BVA-01', status + ' after expiry', 'a ' + status + ' task 1 ms after expiry is not eligible', () => assert.equal(eligible({ task: taskOf(status), routine: expiring, now: D.now + 1 }), false))
-}
-// Updated, NTW: on in_progress (todo is never eligible, so a todo row would not isolate the reason).
-caseTest('WK-EP-03', 'blockedReason', '(updated, NTW) an in_progress task carrying blockedReason routine_expired is not eligible', () => assert.equal(eligible({ task: taskOf(STATUS.inProgress, { blockedReason: 'routine_expired' }) }), false))
-
-// NTW EP: a todo task is never eligible, whatever its routine (none / unlimited / expiring), its sessions (none /
-// idle) or the clock (before the expiry, at it); contrast: an in_progress task in the same cell is eligible unless expired.
-for (const [label, routine] of Object.entries(ROUTINES)) {
-  for (const [mix, states] of [['none', SESSION_MIXES.none], ['idle', SESSION_MIXES.idle]]) {
-    for (const [when, now] of [['before expiry', D.now - 1], ['at now', D.now]]) {
-      // C §6: a routine with an expiresAt at or before now is expired; then in_progress is not eligible either.
-      const expired = typeof routine?.expiresAt === 'number' && now >= routine.expiresAt
-      caseTest('WK-EP-05', label + ' / ' + mix + ' / ' + when, 'a todo task with routine ' + label + ', sessions ' + mix + ', ' + when + ' is never eligible (contrast: an in_progress task in the same cell is ' + (expired ? 'not ' : '') + 'eligible)', () => {
-        assert.equal(eligible({ task: taskOf(STATUS.todo), sessions: sessionsOf(states), routine, now }), false)
-        assert.equal(eligible({ task: taskOf(STATUS.inProgress), sessions: sessionsOf(states), routine, now }), !expired, 'contrast: in_progress')
-      })
-    }
-  }
-}
+// Explicitly unlocking a block creates active work; holding an imported task prevents waking.
+caseTest('WK-EP-01', 'hold', 'an imported in-progress task with hold is ineligible', () => {
+  assert.equal(eligible(taskOf(STATUS.inProgress, { hold: true })), false)
+})
+const unlocked = taskOf(STATUS.blocked, { block: { unlockedAt: 1 } })
+caseTest('WK-EP-03', 'unlocked', 'a satisfied authored block is active even while its status remains blocked', () => {
+  assert.equal(eligible(unlocked, sessionsOf([SESSION_STATE.idle])), true)
+  assert.equal(eligible({ ...unlocked, hold: true }), false)
+})
 
 // EP: the fixed entry texts
 const entryOf = (status, states) => wake.wakeEntry({ task: taskOf(status, { title: HOSTILE_TITLE }), sessions: sessionsOf(states) })

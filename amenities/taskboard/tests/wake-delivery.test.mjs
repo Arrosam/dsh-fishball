@@ -4,7 +4,7 @@
 import assert from 'node:assert/strict'
 import { sleep } from 'fishball-test-helpers/wait'
 import { EXPIRY, FAKE_CORE, FIXTURE, MS_PER_SECOND, NTW, PLUGIN_ID, ROUTE, ROUTINE, SESSION_STATE, STATUS, TARGET, TOOL, WAIT, WAITING, WAKE_TEXT } from './system/constants.mjs'
-import { inProgressUnattached, row, setWorker, worker } from './system/cases.mjs'
+import { statusChange, inProgressUnattached, row, setWorker, worker } from './system/cases.mjs'
 import { failed, json, sharedWorld } from './system/world.mjs'
 
 const world = sharedWorld('tb-wake')
@@ -20,10 +20,11 @@ async function wakesOf(tb, taskId, from, count) {
 
 // Updated, NTW: the todo task created beside the in_progress one is no longer woken (was: woken with the todo text).
 row(world, 'TBW-UC-01', 'one notice', '(updated, NTW) a todo task and an in_progress task with no attachment created while Fishball is idle: the in_progress one is woken with one entry and the fixed text (in_progress with no attachment); no wake names the todo one', async (tb) => {
-  const mark = await tb.noticeMark()
   const todo = await tb.addOne(FIXTURE.title('wake todo'))
   const prog = await inProgressUnattached(tb, 'wake progress')
   await tb.quiet()
+  const mark = await tb.noticeMark()
+  await tb.ownerTurn()
   const notices = wakeNotices(await tb.notices(mark))
   assert.ok(notices.length >= 1, 'a wake notice: ' + json(notices))
   for (const n of notices) assert.equal(n.pluginId, PLUGIN_ID)
@@ -159,13 +160,13 @@ row(world, 'TBW-ST-04', 'subagents end', '(updated, ST31) an attached in_progres
   await wakesOf(tb, id, mark, 1)
 })
 for (const status of [STATUS.blocked, STATUS.awaitingReview, STATUS.done, STATUS.dropped]) {
-  row(world, 'TBW-EP-03', status, 'a ' + status + ' task never wakes at a manager stop', async (tb) => {
+  row(world, 'TBW-EP-03', status, 'a ' + status + ' task without a resolved condition never wakes at a manager stop', async (tb) => {
     const id = await tb.addOne(FIXTURE.title(status))
     // No manual todo → blocked (the user's table of 2026-11-30, later revision): blocked comes from in_progress.
-    if (status === STATUS.dropped) await tb.ok(TOOL.update, { id, status })
+    if (status === STATUS.dropped) await tb.ok(TOOL.update, statusChange(id, status))
     else {
       await tb.attach(id, await worker(tb), TARGET.a.targetId)
-      await tb.ok(TOOL.update, { id, status })
+      await tb.ok(TOOL.update, statusChange(id, status))
     }
     await tb.quiet()
     const mark = await tb.noticeMark()

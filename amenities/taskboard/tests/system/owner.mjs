@@ -5,7 +5,7 @@
  */
 import assert from 'node:assert/strict'
 import { FAKE_CORE, FIXTURE, OWNER, ROUTE, STATUS, TARGET, TOOL } from './constants.mjs'
-import { worker } from './cases.mjs'
+import { statusChange, worker } from './cases.mjs'
 import { json } from './world.mjs'
 
 export const drop = (tb, body) => tb.post(ROUTE.drop, body)
@@ -61,7 +61,7 @@ export async function closedTask(tb, label, status, { progress } = {}) {
   const id = await tb.addOne(FIXTURE.title(label))
   if (progress !== undefined) await tb.ok(TOOL.update, { id, progress })
   await tb.ok(TOOL.update, { id, status: STATUS.dropped })
-  if (status !== STATUS.dropped) await tb.ok(TOOL.update, { id, status })
+  if (status !== STATUS.dropped) await tb.ok(TOOL.update, statusChange(id, status))
   return id
 }
 /**
@@ -72,7 +72,7 @@ export async function openTask(tb, label, status, { title = FIXTURE.title(label)
   const id = await tb.addOne(title)
   if (status === STATUS.todo) return id
   await tb.attach(id, await worker(tb), TARGET.a.targetId)
-  if (status !== STATUS.inProgress) await tb.ok(TOOL.update, { id, status })
+  if (status !== STATUS.inProgress) await tb.ok(TOOL.update, statusChange(id, status))
   return id
 }
 /**
@@ -81,8 +81,9 @@ export async function openTask(tb, label, status, { title = FIXTURE.title(label)
  * a status, C §3.1 rule 6). `title` as openTask. Answers its id.
  */
 export async function reviewTask(tb, label, options) {
-  const id = await openTask(tb, label, STATUS.awaitingReview, options)
+  const id = await openTask(tb, label, STATUS.inProgress, options)
   for (const { bindingId } of (await tb.task(id)).sessions) await tb.ok(TOOL.detach, { taskId: id, bindingId })
+  await tb.ok(TOOL.update, statusChange(id, STATUS.awaitingReview))
   const t = await tb.task(id)
   assert.deepEqual([t.status, t.sessions], [STATUS.awaitingReview, []], 'precondition: awaiting_review without a session: ' + json(t))
   return id
@@ -141,6 +142,10 @@ export const activityHas = (task, text, kind) => (task?.activity ?? []).some((a)
 // BAD_DROP_BODIES, which this list restates row for row, so both may share it once the branches meet.
 /** AP: the owner's Approve. */
 export const approve = (tb, body) => tb.post(APPROVE.route, body)
+export async function approveBodyOf(tb, id, extra = {}) {
+  const { version, review } = await tb.task(id)
+  return { taskId: id, expectedVersion: version, ...(review ? { reviewId: review.id } : {}), ...extra }
+}
 /**
  * Q E 1, F, AP: the request bodies an owner write refuses 400 invalid-input — not a record, taskId missing or not a
  * string, expectedVersion not a safe integer — as [label, make(valid body), the field named when the answer names one].

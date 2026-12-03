@@ -7,7 +7,7 @@
 import assert from 'node:assert/strict'
 import { sleep, until } from 'fishball-test-helpers/wait'
 import { BLOCKED_REASON, CLOSING, CODE, FIXTURE, MS_PER_SECOND, OPEN_STATUSES, ROUTE, ROUTINE, SESSION_STATE, STATUS, TARGET, TOOL, WAIT, WAITING, WAKE_TEXT } from './system/constants.mjs'
-import { refused, row, sessionOf, setWorker, worker } from './system/cases.mjs'
+import { statusChange, refused, row, sessionOf, setWorker, worker } from './system/cases.mjs'
 import { answered, ask, blockedByWait, stateIs, taskAt, waitingFrom, whenBlocked } from './system/waiting.mjs'
 import { connected, failed, json, sharedWorld } from './system/world.mjs'
 
@@ -79,6 +79,7 @@ for (const [label, end] of [
     assert.ok(t.version > blocked.version, 'the revert raises the version')
     assert.ok(logged(t, STATUS.blocked, STATUS.inProgress), 'activity logs blocked → in_progress: ' + json(t.activity))
     await tb.quiet()
+    await tb.ownerTurn()
     const wakes = await wakesOf(tb, id, mark)
     assert.equal(wakes.length, 1, 'one wake after the wait ended: ' + json(wakes.map((n) => n.text)))
     assert.equal(entryCount(wakes[0].text, id), 1, 'one entry for the task')
@@ -113,7 +114,7 @@ row(world, 'TBW8-ST-03', 'two waiting', 'W2: two sessions wait; one answered →
 })
 row(world, 'TBW8-ST-04', 'blocked by hand', 'W2 ("don\'t track who set blocked"): a task blocked by hand that then had a waiting session gets reason waiting_for_owner and returns to in_progress when the wait ends', async (tb) => {
   const { id, s } = await taskAt(tb, STATUS.inProgress, 'blocked by hand')
-  await tb.ok(TOOL.update, { id, status: STATUS.blocked })
+  await tb.ok(TOOL.update, statusChange(id, STATUS.blocked))
   await ask(tb, s)
   await whenBlocked(tb, id, s)
   await answered(tb, s)
@@ -204,7 +205,7 @@ for (const to of [STATUS.todo, STATUS.awaitingReview]) {
     await ask(tb, s)
     const before = await whenBlocked(tb, id, s)
     const revision = (await tb.read()).revision
-    refusedWaiting(await tb.tool(TOOL.update, { id, status: to }), { taskId: id, from: STATUS.blocked, to, waiting: [{ bindingId, sessionId: s }] })
+    refusedWaiting(await tb.tool(TOOL.update, statusChange(id, to)), { taskId: id, from: STATUS.blocked, to, waiting: [{ bindingId, sessionId: s }] })
     const after = await tb.task(id)
     assert.deepEqual([after.status, after.version, (await tb.read()).revision], [STATUS.blocked, before.version, revision], 'a refused write changes nothing')
   })
@@ -227,7 +228,7 @@ row(world, 'TBW8-DT-03', 'precedence over running', '(updated, ST31: the change 
   await setWorker(tb, r, { running: true, pendingInteraction: false })
   await ask(tb, s)
   await whenBlocked(tb, id, s)
-  refusedWaiting(await tb.tool(TOOL.update, { id, status: STATUS.awaitingReview }), { taskId: id, from: STATUS.blocked, to: STATUS.awaitingReview, waiting: [{ bindingId, sessionId: s }] })
+  refusedWaiting(await tb.tool(TOOL.update, statusChange(id, STATUS.awaitingReview)), { taskId: id, from: STATUS.blocked, to: STATUS.awaitingReview, waiting: [{ bindingId, sessionId: s }] })
 })
 row(world, 'TBW8-DT-03', 'title only', 'W5 contrast: an update of the title only (no status) while waiting is not a status change and succeeds', async (tb) => {
   const { id, s } = await taskAt(tb, STATUS.inProgress, 'title only')

@@ -6,7 +6,7 @@
  */
 import assert from 'node:assert/strict'
 import { BLOCKED_REASON, FIXTURE, SESSION_STATE, STATUS, TARGET, TOOL } from './constants.mjs'
-import { sessionOf, setWorker, worker } from './cases.mjs'
+import { statusChange, sessionOf, setWorker, worker } from './cases.mjs'
 import { backToTodo } from './owner.mjs'
 import { json } from './world.mjs'
 
@@ -32,7 +32,7 @@ export async function taskAt(tb, status, label = status) {
   const { bindingId } = await tb.attach(id, s, TARGET.a.targetId)
   if (status === STATUS.todo) await backToTodo(tb, id)
   // Blocked by hand from in_progress (no manual todo → blocked since the 2026-11-30 table, later revision).
-  if ([STATUS.blocked, STATUS.awaitingReview, STATUS.done, STATUS.dropped].includes(status)) await tb.ok(TOOL.update, { id, status })
+  if ([STATUS.blocked, STATUS.awaitingReview, STATUS.done, STATUS.dropped].includes(status)) await tb.ok(TOOL.update, statusChange(id, status))
   const t = await tb.task(id)
   assert.equal(t.status, status, 'precondition: the task is ' + status + ': ' + json(t))
   return { id, s, bindingId }
