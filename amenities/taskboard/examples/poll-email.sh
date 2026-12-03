@@ -1,9 +1,14 @@
 #!/usr/bin/env bash
-# READER returns one complete JSON snapshot of currently unread mail.
+# Without CURSOR, READER returns currently unread mail. With it, READER after CURSOR
+# returns deliveries strictly after a baseline obtained before arming.
 set -euo pipefail
-[[ $# == 3 && -n $1 && -n $2 && -n $3 ]] || exit 2
-# The pipeline must both validate the whole snapshot and observe the reader's exit status.
-"$1" | python3 -c '
+readonly usage_error=2 after_command=after
+[[ ( $# == 3 || ( $# == 4 && -n $4 ) ) && -n $1 && -n $2 && -n $3 ]] || exit "$usage_error"
+reader=$1 sender=$2 subject=$3
+shift 3
+if (( $# )); then set -- "$after_command" "$1"; fi
+# Publish the verdict only after the reader and the whole-snapshot check both succeed.
+verdict=$("$reader" "$@" | python3 -c '
 import json
 import sys
 
@@ -23,4 +28,5 @@ sender, subject = sys.argv[1:]
 ascii_lower = str.maketrans("ABCDEFGHIJKLMNOPQRSTUVWXYZ", "abcdefghijklmnopqrstuvwxyz")
 print(json.dumps({"matched": any(message["from"].translate(ascii_lower) == sender.translate(ascii_lower)
                                  and message["subject"] == subject for message in messages)}))
-' "$2" "$3"
+' "$sender" "$subject")
+printf '%s\n' "$verdict"
