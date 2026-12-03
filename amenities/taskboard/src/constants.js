@@ -332,6 +332,7 @@ export const LOG = Object.freeze({
   statusNoticeFailed: 'task board status notice not delivered to the sidebar (%s)',
   reminderUnavailable: 'could not read the task board for the compaction reminder',
   cutover: 'task board cutover: %s (%s)',
+  rollbackFailed: 'Task Board v2 conversion failed (%s); the board remains unavailable. Check the stores and retry by restarting the plugin.',
   inventoryFailed: 'could not read the managed sessions of target %s (%s)',
   /** The reason, then which model-port check refused the reply (`noField` when none named one). */
   updateFailed: 'task board auto-update skipped (%s; check %s)', noField: 'none',

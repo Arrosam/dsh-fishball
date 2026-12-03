@@ -91,9 +91,16 @@ export function attach(doc, { taskId, targetId, endpointEpoch, sessionId, title 
   // A fresh attach on a task moved back to todo reaffirms an existing pair: no duplicate binding,
   // one transition (proposal taskboard_attach). In any other status an active pair is a no-op.
   const existing = activeBindings(doc, taskId).find((binding) => sameSession(binding, { targetId, endpointEpoch, sessionId }))
-  if (existing && task.status !== STATUS.todo) return { doc, binding: existing, from: task.status, to: task.status }
+  if (existing && !existing.requiresReattach && task.status !== STATUS.todo) return { doc, binding: existing, from: task.status, to: task.status }
   const binding = existing ?? { bindingId: newId(ID.binding), taskId, targetId, endpointEpoch, sessionId, title, attachedAt: at, endedAt: null, endReason: null }
-  let next = withActivity(existing ? doc : { ...doc, bindings: pruned([...doc.bindings, binding]) }, taskId, ACTIVITY.attach, sessionId, at)
+  // The owner of a session may have changed and changed back since the v2 snapshot. Only an
+  // explicit attach, already checked against live inventory, authorizes stop/release again.
+  let bindings = doc.bindings
+  if (binding.requiresReattach) {
+    const { requiresReattach: _flag, ...confirmed } = binding
+    bindings = bindings.with(bindings.indexOf(binding), { ...confirmed, title })
+  } else if (!existing) bindings = pruned([...bindings, binding])
+  let next = withActivity(bindings === doc.bindings ? doc : { ...doc, bindings }, taskId, ACTIVITY.attach, sessionId, at)
   if (task.status === STATUS.todo) next = withStatus(next, task, STATUS.inProgress, at)
   return { doc: next, binding, from: task.status, to: next.tasks[index].status }
 }

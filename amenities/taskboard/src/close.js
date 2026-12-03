@@ -21,7 +21,7 @@ export const isClosed = (task) => CLOSED_STATUSES.includes(task.status)
 export function closePlan(doc, taskId) {
   const open = new Set(doc.tasks.filter((task) => !isClosed(task) && task.id !== taskId).map((task) => task.id))
   const others = activeBindings(doc).filter((binding) => open.has(binding.taskId))
-  return activeBindings(doc, taskId).map((binding) => ({ binding, release: !others.some((other) => sameSession(other, binding)) }))
+  return activeBindings(doc, taskId).map((binding) => ({ binding, release: !binding.requiresReattach && !others.some((other) => sameSession(other, binding)) }))
 }
 
 /** Whether a session was not both stopped and released, or the close was overtaken with sessions handled: Fishball must hear of it. */

@@ -47,13 +47,12 @@ window.__ModuleLoader__.load({
        */
       pageStream: Object.freeze({ client: 'fishballPageStream', topic: 'fishball-taskboard' }),
       health: Object.freeze({ live: 'live', closed: 'closed' }),
-      statuses: Object.freeze(['todo', 'in_progress', 'blocked', 'watching', 'awaiting_review', 'done', 'dropped']),
+      statuses: Object.freeze(['todo', 'in_progress', 'blocked', 'awaiting_review', 'done', 'dropped']),
       /**
        * The open statuses in the summary bar's order (the approved design, 2026-11-30): what runs, what
        * is stuck, what waits on the owner, what is next. done and dropped are never counted there.
        */
-      // Watching only comes from a v2 snapshot; it still counts as open work.
-      open: Object.freeze(['in_progress', 'blocked', 'watching', 'awaiting_review', 'todo']),
+      open: Object.freeze(['in_progress', 'blocked', 'awaiting_review', 'todo']),
       awaitingReview: 'awaiting_review',
       done: 'done',
       dropped: 'dropped',
@@ -205,8 +204,6 @@ window.__ModuleLoader__.load({
       collapseSubtasks: 'Collapse subtasks', expandSubtasks: 'Expand subtasks', showDetails: 'Show details',
       showMore: 'Show more', showLess: 'Show less',
       settings: 'Settings', boardSettings: 'Task board settings', backToBoard: 'Back to task board',
-      readOnly: 'Read-only snapshot from Task Board v2. Tasks, reviews and reminders cannot be changed here.',
-      'status.watching': 'Watching',
       'status.todo': 'To do', 'status.in_progress': 'In progress', 'status.blocked': 'Blocked', 'status.awaiting_review': 'Awaiting review', 'status.done': 'Done', 'status.dropped': 'Dropped',
       loading: 'Loading…',
       lost: 'The board cannot be reached right now; retrying.',
@@ -263,8 +260,6 @@ window.__ModuleLoader__.load({
       collapseSubtasks: '收起子任务', expandSubtasks: '展开子任务', showDetails: '显示详情',
       showMore: '展开', showLess: '收起',
       settings: '设置', boardSettings: '任务板设置', backToBoard: '返回任务板',
-      readOnly: '这是任务板 v2 的只读快照。无法在此更改任务、复核或提醒。',
-      'status.watching': '观察中',
       'status.todo': '待办', 'status.in_progress': '进行中', 'status.blocked': '受阻', 'status.awaiting_review': '待复核', 'status.done': '已完成', 'status.dropped': '已放弃',
       loading: '正在载入…',
       lost: '暂时无法连接任务板，正在重试。',
@@ -318,7 +313,7 @@ window.__ModuleLoader__.load({
     const successVar = cssVar(BOARD.token.success)
     /** Each status's colour, for its chip's dot and tint, its summary segment and a condensed row's mark. */
     const TONE = Object.freeze({
-      todo: secondaryVar, in_progress: accentVar, blocked: warnVar, watching: secondaryVar, awaiting_review: reviewVar,
+      todo: secondaryVar, in_progress: accentVar, blocked: warnVar, awaiting_review: reviewVar,
       done: successVar, dropped: cssVar(BOARD.token.tertiary),
     })
     /** Each session state's colour, for its badge: running is the accent, unknown a warning. */
@@ -846,7 +841,7 @@ window.__ModuleLoader__.load({
             open ? h(Meter, { value: task.progress, max: BOARD.progress.max, label: t('progress') }) : null,
             open ? h('span', { className: S.percent }, percentText(task.progress)) : null,
             h(LimitChip, { t, routine: task.routine }),
-            !view.readOnly && h(OwnerActions, { task, kind, view })),
+            h(OwnerActions, { task, kind, view })),
           isPending(view, task, BOARD.owner.drop) ? h(DropConfirm, { task, view }) : null,
           isPending(view, task, BOARD.owner.reopen) ? h(ReopenConfirm, { task, view }) : null,
           open ? h(WakeMeta, { t, task, clock: view.clock }) : null,
@@ -874,7 +869,7 @@ window.__ModuleLoader__.load({
           h(QuoteButton, { task, view }),
           h(Chip, { t, status: task.status }),
           hasDetails ? disclosure({ className: S.toggle, open, label: t('showDetails'), onClick: () => view.flip(BOARD.flip.details + task.id) }, chevron()) : null,
-          !view.readOnly && h(OwnerSlot, { task, kind: BOARD.owner.reopen, view })),
+          h(OwnerSlot, { task, kind: BOARD.owner.reopen, view })),
         isPending(view, task, BOARD.owner.reopen) ? h('div', { className: S.details }, h(ReopenConfirm, { task, view })) : null,
         hasDetails && open
           ? h('div', { className: S.details, [HOOK.details]: true },
@@ -1009,7 +1004,7 @@ window.__ModuleLoader__.load({
       const heading = React.useRef(null)
       const clock = React.useMemo(() => clockOf(board, language), [board.timeZone, board.now, language])
       const go = (name) => { setScreen(name); setMoved(true); setPending(undefined); write.clear() }
-      const lines = [board.readOnly ? { text: t('readOnly') } : null, lost ? { text: closed ? t('closed') : t('lost') } : null, write.outcome ? { text: write.outcome.text, error: write.outcome.error } : null]
+      const lines = [lost ? { text: closed ? t('closed') : t('lost') } : null, write.outcome ? { text: write.outcome.text, error: write.outcome.error } : null]
       // Each screen is keyed by its name, so switching remounts its frame and its heading takes the focus.
       const framed = (content) => h(Root, { mode: BOARD.mode.view }, content)
       // The settings screen's way back is the close button in the corner where the gear was.
@@ -1035,12 +1030,12 @@ window.__ModuleLoader__.load({
       // board's heading, never to another task's action (the approved design).
       const approve = async (task) => { if (await act(BOARD.owner.approve, task)) heading.current?.focus() }
       const view = {
-        t, clock, shape: shapeOf(board.tasks), pending, busy: write.busy, quote, act, approve, readOnly: board.readOnly,
+        t, clock, shape: shapeOf(board.tasks), pending, busy: write.busy, quote, act, approve,
         setPending: (next) => { setPending(next); write.clear() },
         flipped: (key) => flips.has(key),
         flip: (key) => setFlips((current) => { const next = new Set(current); if (!next.delete(key)) next.add(key); return next }),
       }
-      const corner = board.readOnly ? null : h(Corner, { label: t('boardSettings'), Icon: IconSettingsOutlineRegular, onClick: () => go(BOARD.screen.settings), action: BOARD.action.settings })
+      const corner = h(Corner, { label: t('boardSettings'), Icon: IconSettingsOutlineRegular, onClick: () => go(BOARD.screen.settings), action: BOARD.action.settings })
       const unassigned = list(board.unassigned)
       return framed(h(Screen, { key: screen, title: joinText(t('tasks'), t('unfinished', { n: board.tasks.filter(isOpen).length })), corner, focus: moved, headingRef: heading, lines },
         h(Summary, { tasks: board.tasks, t }),

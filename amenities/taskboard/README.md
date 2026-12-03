@@ -37,13 +37,21 @@ This board is first published in `1.1.0-alpha.1` ([recovered releases](<../../do
 
 ## Opening an existing v2 board after rollback
 
-On the default DSH JSON backend, if the profile has `storages/fishball_task_scopes_v2.json`,
-this version displays that snapshot rather than resuming the older board. Identities, nesting, notes,
-progress, statuses, memos and current attachment labels remain visible. Attachment state is unknown.
-V2 hooks, review details, routines and reminders are not activated. Task Board tools, edits and
-automatic wakes are disabled for this profile. The snapshot is read at plugin startup, and neither
-store is changed. An unreadable v2 snapshot makes the board unavailable rather than falling back to
-old data. Profiles without a v2 snapshot use the regular board above.
+On startup with the default DSH JSON backend, a profile with `storages/fishball_task_scopes_v2.json`
+is converted once into `fishball_task_scopes.json`. The plugin saves timestamped, byte-for-byte
+backups beside both existing files before publishing the converted board and its migration marker
+in one write. The v2 source is not rewritten. Later starts use the writable pre-v2 board, including
+any edits made since conversion.
+
+Task IDs, parent links, notes, progress and memos carry over. Block reasons are appended to notes,
+Watching becomes Blocked with a note, and Awaiting review remains available for on-board approval.
+Only representable active bindings on open tasks carry over. A fresh connector inventory retires
+known-stale attachments; unreachable targets remain unknown until proven otherwise. A migrated
+attachment can inform pre-v2 status and return handling, but closing its task only detaches it until
+Fishball explicitly reattaches it. V2 hooks,
+reviews, reminders, routines and queued wakes are not restored. Normal pre-v2 rules run once the
+board opens. If validation or backup fails, the board is unavailable rather than exposing stale v1
+data. A profile without a v2 snapshot opens normally.
 
 ## Structure
 

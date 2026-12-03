@@ -13,7 +13,7 @@ import { defineDomain } from '@deepseek-ai/dsh-storage-domain'
 import { followInstance, reportCoreMissing } from 'fishball-shared/instance-follower'
 import { END_REASON, HOST, LOG, NAMESPACE, PAUSE_REASON, SCHEDULE, CODE, TEXT } from './src/constants.js'
 import { openStore } from './src/store.js'
-import { loadRollbackSnapshot, snapshotService } from './src/rollback-snapshot.js'
+import { migrateRollback } from './src/rollback-migration.js'
 import { cutover, settleStoredReviews } from './src/migration.js'
 import { createModelPort } from './src/model.js'
 import { createSessions } from './src/sessions.js'
@@ -35,13 +35,15 @@ export const inject = ['storage', 'storageDomain', 'connection']
 export async function apply(ctx) {
   const now = Date.now
   const logger = ctx.logger(NAMESPACE)
-  const snapshot = await loadRollbackSnapshot(ctx)
-  const store = snapshot === undefined ? await openStore(ctx, { defineDomain }) : undefined
-  if (store) {
-    ctx.effect(() => () => store.close())
+  const store = await openStore(ctx, { defineDomain })
+  ctx.effect(() => () => store.close())
+  let ready = false
+  try {
+    await migrateRollback(ctx, store, now)
     await cutover(ctx, store, { defineDomain, now })
     await settleStoredReviews(store, now)
-  }
+    ready = true
+  } catch (error) { logger.warn(LOG.rollbackFailed, error?.code ?? error?.name) }
   const model = createModelPort(ctx)
   let models = { at: Number.NEGATIVE_INFINITY, list: Promise.resolve([]) }
   const modelList = () => {
@@ -54,21 +56,12 @@ export async function apply(ctx) {
   const changed = new Set()
   const onBoard = (fn) => { changed.add(fn); return () => changed.delete(fn) }
   const notifyChanged = () => { for (const fn of changed) { try { fn() } catch { /* a listener never fails another */ } } }
-  if (store) ctx.effect(() => store.onChange(notifyChanged))
+  ctx.effect(() => store.onChange(notifyChanged))
   ctx.effect(() => registerRoutes(ctx, { service: () => bound, models: modelList, onBoard }))
 
+  // Never mount writers, reconciliation or schedulers over the stale v1 board after a failure.
+  if (!ready) return
   const binding = followInstance(ctx, HOST, (instance) => {
-    // An existing v2 snapshot is authoritative. Do not install writers, reconciliation, tools,
-    // worker interception or schedulers for that profile on rollback.
-    if (snapshot !== undefined) {
-      const service = snapshotService(snapshot.doc, instance, now)
-      bound = service
-      const topic = service && instance[HOST.pageMember]?.register?.(HOST.pageTopic, {
-        frame: () => ({ managerSessionId: instance.manager.sessionId?.() ?? null, board: service.view() }),
-        onChange: onBoard,
-      })
-      return () => { if (bound === service) bound = undefined; topic?.() }
-    }
     const current = () => (ctx.get(HOST.service) === instance ? instance : undefined)
     const disposers = []
     let disposed = false
