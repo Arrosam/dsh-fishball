@@ -1,12 +1,13 @@
 /** Reserve one merged wake per settled coordinator stop; retry it under the same dedupe key. */
 import { ACTIVITY, CLOSED_STATUSES, LOG, SCHEDULE, NAMESPACE, STATUS } from './constants.js'
 import { HOOK, resolveBlocks } from './blocks.js'
+import { resolveWatches, watchNoticeCurrent } from './watches.js'
 import { isEligible, WAKE_TEXT, wakeEntry, wakeNotice } from './wake.js'
 import { forceHostStatuses, sessionsOf, withActivity } from './tasks.js'
 
 const noticeKey = (noticeId) => SCHEDULE.notifyKeyPrefix + noticeId
 const batchSeparator = '\n\n'
-const ownsWake = (item, task) => item.taskIds?.includes(task.id)
+const ownsWake = (item, task) => item.taskIds?.includes(task.id) && watchNoticeCurrent(item, task)
   && (item.closed ? task.status === STATUS.done : !CLOSED_STATUSES.includes(task.status))
 
 function dependencyChange(task, byId, prior) {
@@ -20,7 +21,8 @@ function dependencyChange(task, byId, prior) {
 
 export function plan(doc, { now, stopKey, deliverable, stateOf, newId, held = new Set() }) {
   const blocks = resolveBlocks(forceHostStatuses(doc, stateOf, { at: now, held }).doc, { now, held })
-  let next = blocks.doc
+  const watches = resolveWatches(blocks.doc, { now, held })
+  let next = watches.doc
   const byId = new Map(next.tasks.map((task) => [task.id, task]))
   const wakes = { ...next.wakes }
   const canReserve = deliverable && stopKey != null && next.stops !== stopKey && !next.outbox.some((item) => item.cycle)
@@ -46,18 +48,26 @@ export function plan(doc, { now, stopKey, deliverable, stateOf, newId, held = ne
   }
   let outbox = next.outbox
   if (canReserve) {
-    const texts = [...(entries.length ? [wakeNotice(entries)] : []), ...actionable.map(({ text }) => text)]
+    const watchCauses = actionable.filter(({ watchId }) => watchId !== undefined)
+    const otherText = [...(entries.length ? [wakeNotice(entries)] : []), ...actionable.filter(({ watchId }) => watchId === undefined).map(({ text }) => text)].join(batchSeparator)
+    const text = [otherText, ...watchCauses.map(({ text }) => text)].filter(Boolean).join(batchSeparator)
     outbox = outbox.filter((item) => !pending.includes(item) || (
       !actionable.includes(item) && item.taskIds?.some((id) => held.has(id) && byId.has(id) && ownsWake(item, byId.get(id)))))
-    if (texts.length > 0) {
+    if (text) {
       // A single old notice can preserve its identity across an upgrade or restart.
       const noticeId = actionable.length === 1 && entries.length === 0 ? actionable[0].noticeId : newId(SCHEDULE.notice.wake)
       for (const taskId of members) next = withActivity(next, taskId, ACTIVITY.wake, noticeId, now)
-      outbox = [...outbox, { noticeId, taskIds: [...members], text: texts.join(batchSeparator), cycle: stopKey, wake: true }]
+      // A watch-only turn already told Fishball about this In progress version.
+      for (const cause of watchCauses) for (const id of cause.taskIds) {
+        wakes[id] = { ...wakes[id], lastAt: now, version: byId.get(id).version }
+      }
+      outbox = [...outbox, { noticeId, taskIds: [...members], text, cycle: stopKey, wake: true,
+        ...(watchCauses.length ? { watchCauses, otherText } : {}) }]
       next = { ...next, stops: stopKey }
     }
   }
-  return { doc: { ...next, wakes, outbox, heldStop: stopKey ?? null }, nextAt: blocks.nextAt }
+  const deadlines = [blocks.nextAt, watches.nextAt].filter(Number.isFinite)
+  return { doc: { ...next, wakes, outbox, heldStop: stopKey ?? null }, nextAt: deadlines.length ? Math.min(...deadlines) : undefined }
 }
 
 /**
@@ -84,6 +94,22 @@ export function createScheduler({ store, stateOf, deliverable, notify, now, newI
 
   const retire = (noticeId) => store.change((doc) => ({ doc: { ...doc, outbox: doc.outbox.filter((entry) => entry.noticeId !== noticeId) } }))
 
+  async function prepareWatchNotice(noticeId) {
+    const { result } = await store.change((doc) => {
+      const item = doc.outbox.find((entry) => entry.noticeId === noticeId)
+      if (!item || !deliverable(doc)) return {}
+      const current = item.watchCauses.filter((cause) => doc.tasks.some((task) => ownsWake(cause, task)))
+      if (current.some((cause) => cause.taskIds.some((id) => holds.has(id)))) return {}
+      // After the first possible handoff, never reuse a dedupe key with another payload.
+      if (item.frozen) return { ready: item }
+      const text = [item.otherText, ...current.map((cause) => cause.text)].filter(Boolean).join(batchSeparator)
+      const ready = text ? { ...item, text, frozen: true } : undefined
+      const outbox = ready ? doc.outbox.with(doc.outbox.indexOf(item), ready) : doc.outbox.filter((entry) => entry !== item)
+      return { doc: { ...doc, outbox }, ready }
+    })
+    return result.ready
+  }
+
   /**
    * Send what the outbox holds; an accepted item leaves it. A wake waits until Fishball may be told
    * (a held report, `wake: false`, is admitted by core at Fishball's next turn and may go now). One
@@ -91,8 +117,10 @@ export function createScheduler({ store, stateOf, deliverable, notify, now, newI
    * dedupe key, which core deduplicates, so the debit is kept and never charged twice.
    */
   async function flush() {
-    for (const item of store.read().outbox) {
-      if (item.wake && (!item.cycle || !deliverable(store.read()))) continue
+    for (const queued of store.read().outbox) {
+      if (queued.wake && (!queued.cycle || !deliverable(store.read()))) continue
+      const item = queued.watchCauses ? await prepareWatchNotice(queued.noticeId) : queued
+      if (!item || (item.wake && !deliverable(store.read()))) continue
       try {
         await notify({ pluginId: NAMESPACE, dedupeKey: noticeKey(item.noticeId), text: item.text, wake: item.wake })
       } catch (error) {

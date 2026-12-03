@@ -10,6 +10,7 @@ import {
 } from './constants.js'
 import { forcedBlocked, forcedInProgress, waitEnded } from './rules.js'
 import { refusal, revisedTask } from './board.js'
+import { recordWatchEvents, WATCH_STATE } from './watches.js'
 
 export const isActive = (binding) => binding.endedAt === null
 export const activeBindings = (doc, taskId) => doc.bindings.filter((binding) => isActive(binding) && (taskId === undefined || binding.taskId === taskId))
@@ -56,7 +57,7 @@ export function withTasks(doc, next, { at, blockedReason }) {
     if (old === undefined || old.status === task.status) return task
     result = withActivity(result, task.id, ACTIVITY.status, old.status + TEXT.arrow + task.status, at)
     // Block metadata describes a single blocked state, not the task that used to be blocked.
-    const { block, review, blockedReason: previousReason, ...rest } = task
+    const { block, review, watch, blockedReason: previousReason, ...rest } = task
     if (old.review && task.status !== STATUS.awaitingReview) {
       result = withActivity(result, task.id, ACTIVITY.review, TEXT.reviewClosed(old.review.id), at)
     }
@@ -65,10 +66,11 @@ export function withTasks(doc, next, { at, blockedReason }) {
       ...rest,
       ...(task.status === STATUS.blocked && block ? { block } : {}),
       ...(task.status === STATUS.awaitingReview && review ? { review } : {}),
+      ...(watch && (task.status === STATUS.watching || (task.status === STATUS.inProgress && watch.state === WATCH_STATE.fired)) ? { watch } : {}),
       ...(reason !== undefined ? { blockedReason: reason } : {}),
     }
   })
-  return { ...result, tasks }
+  return recordWatchEvents({ ...result, tasks }, before, at)
 }
 
 /** Apply a status change and log it; `task` must be the object from `doc.tasks`. */

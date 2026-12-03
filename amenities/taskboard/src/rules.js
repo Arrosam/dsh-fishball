@@ -54,13 +54,13 @@ const FORCING_LOCKS = Object.freeze([
  * an open task (the host holds blocked or in_progress); an unknown one locks only in_progress
  * (unknown never moves a task). A closed task is never locked: the host does not move it.
  */
-function lockOf(task, sessions) {
+function lockOf(task, sessions, to) {
   if (!isOpen(task)) return undefined
   for (const { state, code } of FORCING_LOCKS) {
     const holding = inState(sessions, state)
     if (holding.length > 0) return { code, sessions: holding }
   }
-  if (task.status === STATUS.inProgress && anyIn(sessions, SESSION_STATE.unknown)) return { code: TRANSITION_CODE.stateUnknown }
+  if ((task.status === STATUS.inProgress || task.status === STATUS.watching || to === STATUS.watching) && anyIn(sessions, SESSION_STATE.unknown)) return { code: TRANSITION_CODE.stateUnknown }
   return undefined
 }
 
@@ -77,13 +77,13 @@ export function lockView(task, sessions) {
  */
 export function allowedTargets(task, sessions) {
   const targets = MANUAL_TARGETS[task.status]
-  return lockOf(task, sessions) ? targets.filter((status) => CLOSED_STATUSES.includes(status)) : [...targets]
+  return targets.filter((status) => CLOSED_STATUSES.includes(status) || !lockOf(task, sessions, status))
 }
 
 /** The refusal code of a manual change that allowedTargets does not offer, and the sessions behind it. */
 function lockedOf(task, to, sessions) {
   if (to === STATUS.inProgress) return { code: task.status === STATUS.todo ? TRANSITION_CODE.startViaAttach : TRANSITION_CODE.inProgressViaRunning }
-  return lockOf(task, sessions) ?? { code: TRANSITION_CODE.notAllowed }
+  return lockOf(task, sessions, to) ?? { code: TRANSITION_CODE.notAllowed }
 }
 
 /**
@@ -94,9 +94,10 @@ function lockedOf(task, to, sessions) {
  *   waiting or running ones behind SESSIONS_WAITING_FOR_OWNER / SESSIONS_STILL_RUNNING
  */
 export function transitionRefusal({ task, to, sessions }) {
-  if (to === task.status) return undefined
+  const rearming = to === STATUS.watching && task.status === STATUS.watching
+  if (to === task.status && !rearming) return undefined
   const allowed = allowedTargets(task, sessions)
-  if (allowed.includes(to)) return undefined
+  if (allowed.includes(to) || (rearming && !lockOf(task, sessions, to))) return undefined
   const { code, sessions: holding } = lockedOf(task, to, sessions)
   return {
     ok: false, code, taskId: task.id, from: task.status, to, allowed, hint: TRANSITION_HINT[code],

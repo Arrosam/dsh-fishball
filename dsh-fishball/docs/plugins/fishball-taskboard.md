@@ -56,7 +56,7 @@ Ordinary edits and automatic progress updates apply directly. An explicit move t
 files one review on the task with what the owner is accepting and how they can verify it. The
 owner decides from Fishball chat’s **Waiting for you** panel.
 
-Statuses: `todo`, `in_progress`, `blocked`, `awaiting_review`, `done`, `dropped`. New tasks start
+Statuses: `todo`, `in_progress`, `watching`, `blocked`, `awaiting_review`, `done`, `dropped`. New tasks start
 `todo`. Limits: title 1–200, note 0–2000, memo 1–4000, ≤ 500 tasks, ≤ 200 memos, depth ≤ 5,
 progress integer 0–100. `version` starts at 1 and rises with every change of that task.
 
@@ -113,6 +113,12 @@ already-active pair reuses its `bindingId`. An active binding on a different tas
 releasing the session) refuses a new attachment with `SESSION_ALREADY_BOUND`. Existing shared
 bindings remain readable; replay does not change those bindings. Detach never stops, releases or
 restarts the session; a closed or unknown binding is a no-op (`closed: false`).
+
+### Saved watches
+
+`taskboard_write_watch_hook({instruction})` starts the local DSH `spawn` subagent in the manager's normal composition and saves its validated structured definition. It returns `{ok, revision, hook}` and does not arm anything. The host accepts a positive delay from each arm (`timer`), a future instant with an explicit UTC offset or epoch milliseconds (`time`), or a real transition of another board task to Done (`taskDone`). Saved definitions appear in `taskboard_read.watchHooks` and can be reused on different tasks. A holiday can be represented by a supplied date and explicit offset, not a recurring calendar rule. Email and remote worker lifecycle subscriptions are not supported.
+
+Arm or replace a watch with `taskboard_update({id, status: 'watching', watch: {hookId, taskId?}, expectedVersion?})`. The target must be Todo, In progress, or Watching with no running, waiting or unknown attached session; `taskId` is required only for a `taskDone` source, which cannot be the watching task or be Done already. Fishball can inspect the arm in `task.watch`. Leaving Watching to work, block, review or close retires the arm. When a current arm fires, the task atomically becomes In progress with one durable wake cause. This uses the board's merged stop/idle delivery, not a second scheduler or session. The saved definition is not consumed.
 
 ### Authored blocks
 

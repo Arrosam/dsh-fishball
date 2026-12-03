@@ -5,6 +5,7 @@
 import { DELIVERY, SESSION_STATE, STATUS } from './constants.js'
 import { unfinishedCount } from './board.js'
 import { reviewOf } from './reviews.js'
+import { armedWatch, savedWatches } from './watches.js'
 import { allowedTargets, lockView } from './rules.js'
 import { isEligible } from './wake.js'
 import { HOOK, pendingHook } from './blocks.js'
@@ -32,6 +33,8 @@ function wakeOf(doc, task, sessions) {
   if (anyIn(sessions, SESSION_STATE.unknown)) return at(WAKE_STATE.unknown)
   if (doc.paused) return at(WAKE_STATE.paused)
   if (isEligible({ task, sessions })) return at(WAKE_STATE.due)
+  const watch = armedWatch(task)
+  if (watch) return at(WAKE_STATE.waiting, watch.dueAt)
   const hook = pendingHook(task)
   return hook ? at(WAKE_STATE.waiting, hook.kind === HOOK.time ? hook.at : undefined) : at(WAKE_STATE.notActionable)
 }
@@ -68,7 +71,7 @@ export function boardView(doc, { stateOf, now, timeZone, targets, listed, manage
     unassigned: listed.filter((session) => !attached.has(sessionKey(session)))
       .map(({ targetId, sessionId, title, state }) => ({ targetId, sessionId, title, state })),
     unfinished: unfinishedCount(doc),
-    memos: doc.memos,
+    memos: doc.memos, watchHooks: savedWatches(doc),
     tasks: wanted.map((task) => taskView(doc, task, { stateOf })),
   }
 }

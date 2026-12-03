@@ -23,6 +23,7 @@ import { watchStatusNotices } from './src/notices.js'
 import { reviewProvider } from './src/reviews.js'
 import { FEEDBACK_SOURCE, feedbackProvider } from './src/feedback.js'
 import { createTools } from './src/tools.js'
+import { createWatchAuthor } from './src/watch-author.js'
 import { createReturns } from './src/updater.js'
 import { registerRoutes } from './src/routes.js'
 import { registerGuide } from './src/guide.js'
@@ -143,8 +144,9 @@ export async function apply(ctx) {
     }
     disposers.push(instance.manager.registerSetup(NAMESPACE, (agentCtx, agent) => {
       live = agent
-      const isManager = (exec) => exec?.agent === agent && instance.manager.sessionId?.() === agent.session.id
-      for (const tool of createTools({ service, isManager, notManager: { ok: false, code: CODE.notManager } })) agentCtx.tools.register(tool)
+      const isManager = (exec) => !disposed && current() && exec?.agent === agent && instance.manager.sessionId?.() === agent.session.id
+      const writeWatchHook = createWatchAuthor({ ctx: agentCtx, store, now, newId, isManager })
+      for (const tool of createTools({ service, isManager, notManager: { ok: false, code: CODE.notManager }, writeWatchHook })) agentCtx.tools.register(tool)
       registerGuide(agentCtx)
       registerReminder(agentCtx, agent, store)
       agentCtx.on(HOST.sessionEvent, (session, event) => {

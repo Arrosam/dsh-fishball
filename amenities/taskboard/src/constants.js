@@ -7,6 +7,7 @@ export const NAMESPACE = 'fishball-taskboard'
 export const STATUS = Object.freeze({
   todo: 'todo',
   inProgress: 'in_progress',
+  watching: 'watching',
   blocked: 'blocked',
   /**
    * An ordinary status meaning "waiting for the owner": no review record or confirmation queue goes
@@ -28,8 +29,9 @@ export const ACTIONABLE_STATUSES = Object.freeze([STATUS.todo, STATUS.inProgress
  * end; rules.js). The owner's Reopen of a done or dropped task to todo is the owner's own write (owner.js).
  */
 export const MANUAL_TARGETS = Object.freeze({
-  [STATUS.todo]: Object.freeze([STATUS.dropped]),
-  [STATUS.inProgress]: Object.freeze([STATUS.blocked, STATUS.awaitingReview, STATUS.done, STATUS.dropped]),
+  [STATUS.todo]: Object.freeze([STATUS.watching, STATUS.dropped]),
+  [STATUS.inProgress]: Object.freeze([STATUS.watching, STATUS.blocked, STATUS.awaitingReview, STATUS.done, STATUS.dropped]),
+  [STATUS.watching]: Object.freeze([STATUS.blocked, STATUS.awaitingReview, STATUS.done, STATUS.dropped]),
   [STATUS.blocked]: Object.freeze([STATUS.awaitingReview, STATUS.done, STATUS.dropped]),
   [STATUS.awaitingReview]: Object.freeze([STATUS.dropped]),
   [STATUS.done]: Object.freeze([STATUS.dropped]),
@@ -99,6 +101,8 @@ export const CODE = Object.freeze({
   reviewStale: 'REVIEW_STALE',
   reviewUnavailable: 'REVIEW_UNAVAILABLE',
   notManager: 'not-manager',
+  watchAuthorUnavailable: 'WATCH_AUTHOR_UNAVAILABLE',
+  watchNotWritten: 'WATCH_NOT_WRITTEN',
   dependencyCycle: 'DEPENDENCY_CYCLE',
   sessionNotManaged: 'SESSION_NOT_MANAGED',
   sessionAlreadyBound: 'SESSION_ALREADY_BOUND',
@@ -191,6 +195,7 @@ export const TOOL = Object.freeze({
   read: 'taskboard_read',
   add: 'taskboard_add',
   update: 'taskboard_update',
+  writeWatchHook: 'taskboard_write_watch_hook',
   memo: 'taskboard_memo',
   attach: 'taskboard_attach',
   detach: 'taskboard_detach',

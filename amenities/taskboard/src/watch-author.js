@@ -1,0 +1,53 @@
+/** Run DSH's regular child composition; the parent writer admits only a structured definition. */
+import { CODE, LIMITS } from './constants.js'
+import { extraKey, invalid, isRecord, refusal, taskText } from './board.js'
+import { saveWatch, WATCH_KIND } from './watches.js'
+
+const AUTHOR = Object.freeze({
+  service: 'subagents', provider: 'spawn', label: 'Write a reusable Task Board watch',
+  delivery: 'caller', completed: 'completed', text: 'text', fields: ['instruction'],
+  instructionChars: Object.freeze({ min: 1, max: LIMITS.memoChars.max }),
+  prompt: [
+    'Return one declarative Fishball Task Board hook. Choose exactly one of these shapes:',
+    '{title, kind:"timer", delayMs: positive whole milliseconds from each arm}',
+    '{title, kind:"time", at: a specific future ISO date/time including Z or a numeric UTC offset}',
+    '{title, kind:"taskDone"} (the manager chooses the source task when arming).',
+    'Do not guess dates, time zones, or select a substitute trigger when the requested condition is unsupported.',
+    'The hook cannot contain commands, code, file paths, task IDs, webhooks, or credentials.',
+    'The manager requests the following condition:',
+  ].join('\n'),
+})
+const type = (type) => ({ type })
+const SCHEMA = Object.freeze({
+  type: 'object', properties: {
+    title: type('string'), kind: { type: 'string', enum: Object.values(WATCH_KIND) },
+    delayMs: type('integer'), at: { oneOf: [type('string'), type('integer')] },
+  }, required: ['title', 'kind'], additionalProperties: false,
+})
+
+export function createWatchAuthor({ ctx, store, now, newId, isManager }) {
+  return async (args, exec) => {
+    if (!isRecord(args) || extraKey(args, AUTHOR.fields)) invalid(AUTHOR.fields[0])
+    const instruction = taskText(args.instruction, AUTHOR.instructionChars, AUTHOR.fields[0])
+    const subagents = ctx.get(AUTHOR.service)
+    const provider = subagents?.getProvider(AUTHOR.provider)
+    if (!provider?.prepareContinuable || !provider.capabilities.outputSchema) throw refusal(CODE.watchAuthorUnavailable)
+    // No agent preset, options, policy overrides or custom shell. The live parent's normal DSH policy
+    // and its configured delegation depth control child creation and any tools the child uses.
+    let result
+    try {
+      const child = await subagents.startActivation({
+        provider: provider.name, label: AUTHOR.label, delivery: AUTHOR.delivery,
+        parent: exec.agent, signal: exec.signal, maxDepth: subagents.resolveMaxDepth(),
+        prompt: [{ type: AUTHOR.text, text: AUTHOR.prompt + '\n' + instruction }], outputSchema: SCHEMA,
+      })
+      result = await child.result
+    } catch (error) { throw refusal(CODE.watchAuthorUnavailable, undefined, error) }
+    if (result.stopReason !== AUTHOR.completed || result.structured === undefined) throw refusal(CODE.watchNotWritten)
+    const { after, result: saved } = await store.change((doc) => {
+      if (!isManager(exec) || exec.signal.aborted) throw refusal(CODE.notManager)
+      return saveWatch(doc, result.structured, { at: now(), newId })
+    })
+    return { ok: true, revision: after.revision, ...saved }
+  }
+}

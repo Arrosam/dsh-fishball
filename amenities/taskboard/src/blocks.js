@@ -1,11 +1,11 @@
 /** Authored blocks are additive task data; old waiting/routine blocks have no explicit hook. */
 import { CODE, STATUS } from './constants.js'
+import { explicitInstant } from './time-zone.js'
 import { extraKey, invalid, isRecord, refusal, revisedTask, taskText } from './board.js'
 
 export const HOOK = Object.freeze({ time: 'time', dependency: 'dependency', feedback: 'userFeedback' })
 const BLOCK = Object.freeze({
   idPrefix: 'block:', reasonChars: Object.freeze({ min: 1, max: 500 }),
-  iso: /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(?::\d{2}(?:\.\d{1,3})?)?(?:Z|[+-]\d{2}:\d{2})$/,
   fields: Object.freeze(['reason', 'hook']),
   hookFields: Object.freeze({ [HOOK.time]: ['kind', 'at'], [HOOK.dependency]: ['kind', 'taskId'], [HOOK.feedback]: ['kind', 'question'] }),
 })
@@ -40,19 +40,6 @@ function normalizeFeedbackQuestion(input) {
   }
 }
 
-function instant(value) {
-  if (typeof value === 'string') {
-    if (!BLOCK.iso.test(value)) return NaN
-    // Date.parse normalizes some nonexistent dates; reject those and ISO's special end-of-day hour.
-    const [year, month, day] = value.slice(0, 10).split('-').map(Number)
-    const normalized = new Date(0)
-    normalized.setUTCFullYear(year, month - 1, day)
-    if (normalized.getUTCMonth() !== month - 1 || normalized.getUTCDate() !== day || Number(value.slice(11, 13)) > 23) return NaN
-    value = Date.parse(value)
-  }
-  return Number.isSafeInteger(value) && Number.isFinite(new Date(value).getTime()) ? value : NaN
-}
-
 export function normalizeBlock(doc, task, input, at, newId) {
   if (!isRecord(input) || extraKey(input, BLOCK.fields) || !isRecord(input.hook)) invalid('block')
   const reason = taskText(input.reason, BLOCK.reasonChars, 'block.reason')
@@ -60,7 +47,7 @@ export function normalizeBlock(doc, task, input, at, newId) {
   if (!Object.hasOwn(BLOCK.hookFields, hook.kind) || extraKey(hook, BLOCK.hookFields[hook.kind])) invalid('block.hook')
   const id = newId(BLOCK.idPrefix)
   if (hook.kind === HOOK.time) {
-    const due = instant(hook.at)
+    const due = explicitInstant(hook.at)
     if (!Number.isFinite(due) || due <= at) invalid('block.hook.at')
     return { id, reason, hook: { kind: hook.kind, at: due } }
   }

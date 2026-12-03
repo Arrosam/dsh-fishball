@@ -12,7 +12,7 @@ import { CODE, LEGACY, STORE, GENERAL } from './constants.js'
 import { isRecord, refusal } from './board.js'
 import { latchDependencyChanges } from './blocks.js'
 
-const CONTENT = Object.freeze(['tasks', 'memos', 'bindings'])
+const CONTENT = Object.freeze(['tasks', 'memos', 'bindings', 'watchHooks'])
 // A board stored with the withdrawn review list still reads; migration.js settleStoredReviews drops it.
 const LISTS = Object.freeze(['tasks', 'memos', 'bindings', 'receipts', 'outbox'])
 const MAPS = Object.freeze(['wakes', 'activity'])
@@ -21,7 +21,7 @@ const broken = () => { throw refusal(CODE.unavailable) }
 export const schemaOf = (parse) => ({ parse, safeParse: (value) => { try { return { success: true, data: parse(value) } } catch (error) { return { success: false, error } } } })
 
 export const emptyDoc = () => ({
-  revision: STORE.emptyRevision, tasks: [], memos: [], bindings: [], wakes: {}, activity: {},
+  revision: STORE.emptyRevision, tasks: [], memos: [], bindings: [], wakes: {}, activity: {}, watchHooks: [],
   receipts: [], outbox: [], stops: null, heldStop: null, paused: null, updater: { model: null }, timeZone: null, imported: null, cutover: null, cutoverBlocked: null,
 })
 
@@ -33,6 +33,7 @@ export function assertDoc(value) {
   if (!isRecord(value) || !Number.isSafeInteger(value.revision)) broken()
   if (!LISTS.every((name) => Array.isArray(value[name])) || !MAPS.every((name) => isRecord(value[name]))) broken()
   if (!value.tasks.every((task) => isRecord(task) && typeof task.id === 'string' && Number.isSafeInteger(task.version))) broken()
+  if (value.watchHooks !== undefined && !Array.isArray(value.watchHooks)) broken()
   if (!isRecord(value.updater) || !(value.paused === null || isRecord(value.paused))) broken()
   return value
 }

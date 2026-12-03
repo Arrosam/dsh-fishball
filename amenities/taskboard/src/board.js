@@ -11,13 +11,14 @@ import { CLOSED_STATUSES, CODE, ID, LIMITS, STATUS, STATUSES, TASK_DEFAULTS, TRA
 import { normalizeBlock } from './blocks.js'
 import { transitionRefusal } from './rules.js'
 import { normalizeReview } from './reviews.js'
+import { armWatch } from './watches.js'
 
 const FIELD = Object.freeze({
   memo: Object.freeze(['id', 'text', 'createdAt', 'updatedAt']),
   addItem: Object.freeze(['title', 'note', 'status', 'progress', 'subtasks']),
   addArgs: Object.freeze(['tasks', 'parentId']),
   update: Object.freeze(['title', 'note', 'status', 'progress']),
-  updateArgs: Object.freeze(['id', 'title', 'note', 'status', 'progress', 'expectedVersion', 'block', 'review']),
+  updateArgs: Object.freeze(['id', 'title', 'note', 'status', 'progress', 'expectedVersion', 'block', 'review', 'watch']),
   memoArgs: Object.freeze(['id', 'text', 'delete']),
 })
 
@@ -162,6 +163,8 @@ export function updateTask(doc, args, at, sessionsOf, { newId } = {}) {
   else if (Object.hasOwn(args, 'block')) invalid('block')
   if (changes.status === STATUS.awaitingReview) changes.review = normalizeReview(args.review, at, newId)
   else if (Object.hasOwn(args, 'review')) invalid('review')
+  if (changes.status === STATUS.watching) changes.watch = armWatch(doc, previous, args.watch, { at, newId })
+  else if (Object.hasOwn(args, 'watch')) invalid('watch')
   const task = revisedTask(previous, changes, at)
   return task === previous ? { doc, task } : { doc: { ...doc, tasks: doc.tasks.with(index, task) }, task }
 }
