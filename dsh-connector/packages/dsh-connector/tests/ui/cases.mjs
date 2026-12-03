@@ -440,12 +440,12 @@ function partitions(sdk) {
   }
 
   // UIB-EP-06: the surface.
-  row(sdk, 'UIB-EP-06', '1', 'the service is frozen with apiVersion 1, the six UI routes, contributions and window and Board ports', async (t) => {
+  row(sdk, 'UIB-EP-06', '1', 'the service is frozen with exactly apiVersion 1, routes = UI_ROUTE (frozen, the six paths) and contribute', async (t) => {
     const { mod, backend } = await unitBackend(t, sdk)
     const { service } = backend
     assert.ok(Object.isFrozen(service), 'the service is not frozen')
-    assertKeys(service, ['apiVersion', 'boardAdmission', 'contribute', 'offerWindows', 'routes'])
-    assert.equal(typeof service.boardAdmission, 'function')
+    // Contract A (2026-11-21, entries by window): the service gains offerWindows.
+    assertKeys(service, ['apiVersion', 'contribute', 'offerWindows', 'routes'])
     assert.equal(service.apiVersion, SURFACE.apiVersion)
     assert.equal(service.routes, mod.UI_ROUTE)
     assert.ok(Object.isFrozen(mod.UI_ROUTE), 'UI_ROUTE is not frozen')

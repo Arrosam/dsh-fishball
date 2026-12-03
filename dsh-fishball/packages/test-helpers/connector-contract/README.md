@@ -14,7 +14,7 @@ again, unchanged, from `dsh-connector/packages/dsh-connector/{mcp-schema,tools}`
 (2026-11-30), and their code files again on branch `session-presets` (presets_list and
 `session_start`'s `preset`; the mcp-schema README got that amendment section). Before that the
 copy was the one of `test/fixtures/dsh-connector-contract/` at 165b734c
-and had fallen behind the source. Both folders were refreshed again in the Task Board v2 worktree for the scoped work lifecycle and conditional cleanup amendment.
+and had fallen behind the source.
 
 Rules: never edit a file here by hand. When the connector changes its contract, copy its modules
 again (both folders, unchanged) and update the paragraph above. The modules import no DSH package and

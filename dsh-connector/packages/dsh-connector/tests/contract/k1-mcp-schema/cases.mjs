@@ -136,10 +136,9 @@ export function registerK1Cases(sdk) {
     const names = tools(mod)
     assert.deepEqual(CORE_TOOLS.filter((n) => !names.has(n)), [])
   })
-  caseTest(sdk, 'PLAT-EP-02', '3–4', 'only scoped worker grant tools extend the legacy no-watch contract', (mod) => {
+  caseTest(sdk, 'PLAT-EP-02', '3–4', 'no watch tool and no attention tool is frozen (R-WATCH-03, R-EXT-13); WATCH-UC-03 main', (mod) => {
     const names = [...tools(mod).keys()]
-    const allowed = ['session_watch_grant', 'session_watch_revoke']
-    assert.deepEqual(names.filter((n) => ABSENT_TOOLS.includes(n) || ABSENT_TOOL_WORDS.test(n)), allowed)
+    assert.deepEqual(names.filter((n) => ABSENT_TOOLS.includes(n) || ABSENT_TOOL_WORDS.test(n)), [])
   })
   caseTest(sdk, 'PLAT-EP-02', '1–4', 'every frozen tool definition is a valid MCP Tool for this SDK (name rule, object input schema)', async (mod) => {
     const core = await mcpCore(sdk)

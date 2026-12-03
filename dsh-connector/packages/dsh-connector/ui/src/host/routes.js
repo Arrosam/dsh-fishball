@@ -16,7 +16,7 @@
  * - the admission URL goes only into the admit answer: it is never logged, stored or put in an error;
  * - a locator failure without a K3 code answers REFUSAL.failed and never echoes its message.
  */
-import { ADMIT, BOARD_ADMIT, FETCH, HTTP, LOG, LOOPBACK, REFUSAL, ROUTE, ROUTE_PREFIX, SERVICE } from './constants.js'
+import { ADMIT, FETCH, HTTP, LOG, LOOPBACK, REFUSAL, ROUTE, ROUTE_PREFIX, SERVICE } from './constants.js'
 import { requestHostname } from 'dsh-connector-shared/request-host'
 import { availability, hasConnector, usable } from './services.js'
 
@@ -41,11 +41,9 @@ async function jsonBody(request) {
   try { return JSON.parse(text) } catch { return undefined }
 }
 
-const hasExactly = (value, keys) => isRecord(value) && Object.keys(value).length === keys.length && keys.every((key) => Object.hasOwn(value, key))
-
 /** Admit's closed body `{view, lang}` with K3's values, or undefined. */
 function admitBody(value) {
-  if (!hasExactly(value, ADMIT.bodyKeys)) return undefined
+  if (!isRecord(value) || Object.keys(value).length !== ADMIT.bodyKeys.length || !ADMIT.bodyKeys.every((key) => Object.hasOwn(value, key))) return undefined
   return ADMIT.views.includes(value.view) && ADMIT.langs.includes(value.lang) ? { view: value.view, lang: value.lang } : undefined
 }
 
@@ -77,58 +75,11 @@ function withChild(ctx, answer) {
 const statusOf = (child) => ({ ok: true, status: child.status(), target: child.targetStatus() })
 
 
-/**
- * The Fetch bridge's request.url is internal, including when a TLS proxy is in front of DSH.
- * DSH already fences browser Origin against the trusted Host. Require it here as an exact HTTP(S)
- * origin (not an optional browser marker), and compare under its scheme as DSH does.
- */
-function boardParentOrigin(request) {
-  const origin = request.headers.get(BOARD_ADMIT.headers.origin)
-  const host = request.headers.get(BOARD_ADMIT.headers.host)
-  if (!origin || !host) return undefined
-  try {
-    const url = new URL(origin)
-    if (!BOARD_ADMIT.schemes.includes(url.protocol) || url.origin !== origin) return undefined
-    const authority = new URL(url.protocol + '//' + host)
-    if (authority.href === authority.origin + '/' && authority.origin === origin) return origin
-  } catch { /* not an HTTP(S) origin or authority */ }
-}
-
-function boardAdmissionAnswer(answer, parentOrigin, nonce) {
-  if (answer?.ok !== true || typeof answer.url !== 'string' || typeof answer.ticket !== 'string' || !answer.ticket) return undefined
-  const url = new URL(answer.url)
-  const query = BOARD_ADMIT.query
-  // No redirect URL, credentials or ticket-bearing parameter may enter the frame address.
-  if (!BOARD_ADMIT.schemes.includes(url.protocol) || url.origin === parentOrigin || url.origin !== answer.origin ||
-      !url.pathname.endsWith(BOARD_ADMIT.pagePath) || url.href !== url.origin + url.pathname + url.search ||
-      url.searchParams.size !== Object.keys(query).length ||
-      url.searchParams.get(query.parent) !== parentOrigin || url.searchParams.get(query.nonce) !== nonce) return undefined
-  return { ok: true, url: url.href, origin: url.origin, ticket: answer.ticket }
-}
-
-async function admitBoard(ctx, request) {
-  const ui = usable(ctx, SERVICE.ui)
-  if (!ui) return refused(HTTP.unavailable, REFUSAL.connectorMissing)
-  if (typeof ui.boardAdmission !== 'function') return refused(HTTP.unavailable, REFUSAL.boardUnavailable)
-  const parentOrigin = boardParentOrigin(request)
-  const body = await jsonBody(request)
-  if (!parentOrigin || !hasExactly(body, BOARD_ADMIT.bodyKeys) || typeof body.key !== 'string' || !body.key ||
-      typeof body.nonce !== 'string' || !BOARD_ADMIT.nonce.test(body.nonce)) return refused(HTTP.badRequest, REFUSAL.invalid)
-  try {
-    const answer = await ui.boardAdmission({ key: body.key, nonce: body.nonce, parentOrigin })
-    if (answer?.ok === false) return refused(HTTP.conflict, REFUSAL.boardUnavailable)
-    const admission = boardAdmissionAnswer(answer, parentOrigin, body.nonce)
-    if (admission) return json(HTTP.ok, admission)
-  } catch { /* never expose an exception that may contain connection details or credentials */ }
-  return refused(HTTP.badGateway, REFUSAL.failed)
-}
-
 /** The routes, as `{path, methods, fetch}`. */
 export function routes(ctx) {
   return [
     { path: ROUTE.services, methods: [FETCH.get], fetch: () => json(HTTP.ok, { ok: true, ...availability(ctx, pageRelative), routes: pageRoutes }) },
     { path: ROUTE.status, methods: [FETCH.get], fetch: withChild(ctx, (child) => json(HTTP.ok, statusOf(child))) },
-    { path: ROUTE.boardAdmit, methods: [FETCH.post], fetch: (request) => admitBoard(ctx, request) },
     {
       path: ROUTE.admit,
       methods: [FETCH.post],

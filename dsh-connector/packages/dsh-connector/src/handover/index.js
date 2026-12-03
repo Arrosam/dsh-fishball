@@ -117,8 +117,7 @@ export function createHandover({ managed, produce, pairs, tokens, presence, root
       // offers are retired; the same retirement rule as release (Fishball 2026-11-14).
       const result = await managed.end(root, {
         reason: RETIREMENT_REASON.released,
-        // Opted-in roots already send one non-waking retirement to their previous manager.
-        then: (manager, { scoped }) => scoped ? undefined : produce({ type: EVENT_TYPE.takeback, sessionId: root, followsPrincipal: manager }, draft),
+        then: (manager) => produce({ type: EVENT_TYPE.takeback, sessionId: root, followsPrincipal: manager }, draft),
       })
       return result.ok ? Object.freeze({ ok: true }) : refusal(HANDOVER_REFUSAL.notManaged)
     },

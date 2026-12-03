@@ -6,10 +6,7 @@ import { createHash } from 'node:crypto'
 import { z } from 'zod'
 import { RECORD_KEY, ROUTING_STORE } from './constants.js'
 
-const managedRecord = z.object({
-  sessionId: z.string().min(1), principalKey: z.string().min(1),
-  lifecycle: z.object({ assignmentId: z.string().min(1), authorityEpoch: z.number().int() }).optional(),
-})
+const managedRecord = z.object({ sessionId: z.string().min(1), principalKey: z.string().min(1) })
 
 /** The managed table's key for a session id: a digest, because a session id need not be path-safe. */
 export const managedKeyOf = (sessionId) => createHash(RECORD_KEY.algorithm).update(sessionId).digest(RECORD_KEY.encoding)

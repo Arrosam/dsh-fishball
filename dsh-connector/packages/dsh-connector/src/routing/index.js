@@ -30,12 +30,11 @@
  * Every ledger change (offer commits, `settle`, `withdraw`) and every management change share the
  * managed chain (`managed.withState`), so none of them lands halfway through another (K1c-2).
  */
-import { DECISION_KIND_OF, EVENT_TYPE, OFFER_TYPES, REFUSAL, RETIREMENT_REASON, SETTLED_BY, WORK_LIFECYCLE, formatOfferId, parseOfferId } from '../../mcp-schema/index.js'
-import { diagnosticOf, RefusalError } from '../errors.js'
+import { DECISION_KIND_OF, EVENT_TYPE, OFFER_TYPES, REFUSAL, RETIREMENT_REASON, SETTLED_BY, formatOfferId, parseOfferId } from '../../mcp-schema/index.js'
+import { diagnosticOf } from '../errors.js'
 import { createHandover } from '../handover/index.js'
 import { isNonEmptyString } from '../mailbox/draft.js'
 import { LOG, MISUSE, OFFER_REVISION } from './constants.js'
-import { createWorkLifecycle } from './lifecycle.js'
 import { createManagedState } from './managed.js'
 import { createOfferLedger } from './offers.js'
 import { createRouter } from './router.js'
@@ -131,12 +130,6 @@ export async function openRouting(ctx, storageDomain, { mailbox, pairs, tokens, 
   const disposeAssignmentSource = sessions.setWorkAssignmentSource?.(managed.workAssignmentOf)
   if (disposeAssignmentSource !== undefined) disposers.push(disposeAssignmentSource)
 
-  const lifecycle = createWorkLifecycle({ sessions, managed, mailbox, authorityEpochOf, onError: warn(LOG.watchFailed) })
-  disposers.push(lifecycle.close)
-
-  const cleanupReceipts = new Map()
-  const staleAssignment = () => ({ ok: false, code: REFUSAL.staleAssignment })
-
   // K3 onChange: managed set, names, connection and entry state (handover.d.ts).
   const changes = listenerSet(logger, LOG.format, LOG.listenerFailed)
   const changed = () => changes.fire()
@@ -160,7 +153,6 @@ export async function openRouting(ctx, storageDomain, { mailbox, pairs, tokens, 
   // WAKE-REDUCE (the user, 2026-11-21): no `state` event any more. "Running" is the session tools'
   // own `running` result, "idle" is this `turn-finished`, and a pending interaction is its offer.
   disposers.push(sessions.onTurnFinished((sessionId, { assignment: observed, ...facts }) => {
-    if (lifecycle.suppressOrdinaryReturn(sessionId)) return
     // Keep the existing recipient and report semantics even when the assignment cannot be proved.
     const assignment = managed.workAssignmentOf(sessionId)
     const payload = { sessionId, ...facts, ...(assignment !== undefined && observed?.id === assignment.id ? { assignment } : {}) }
@@ -227,40 +219,6 @@ export async function openRouting(ctx, storageDomain, { mailbox, pairs, tokens, 
   return {
     router,
     managed: managed.state,
-    lifecycle,
-    cleanup({ sessionId, assignmentId, operationId, expectedWatermark }, caller, stop) {
-      return managed.withState(async () => {
-        if (typeof operationId !== 'string' || !operationId || operationId.length > WORK_LIFECYCLE.maxIdentityChars) {
-          return { ok: false, code: REFUSAL.invalidArguments }
-        }
-        if (authorityEpochOf(caller.principalKey) !== caller.generation) return staleAssignment()
-        const admit = () => {
-          const current = managed.lifecycleAssignmentOf(sessionId)
-          if (current === undefined || current.id !== assignmentId ||
-              managed.state.managerOf(sessionId) !== caller.principalKey ||
-              authorityEpochOf(caller.principalKey) !== caller.generation) throw new RefusalError(REFUSAL.staleAssignment)
-        }
-        // Only the management assignment is fenced across stop/release. Keep refusing the
-        // stronger optional watermark contract: connector serialization cannot reserve DSH starts.
-        if (expectedWatermark !== undefined) {
-          admit()
-          const stamp = lifecycle.watermark(sessionId)
-          const stale = stamp !== undefined && stamp.generation === expectedWatermark.generation && stamp.runSequence !== expectedWatermark.runSequence
-          return { ok: false, code: stale ? REFUSAL.staleRun : REFUSAL.featureOff }
-        }
-        const receiptKey = JSON.stringify([caller.principalKey, caller.generation, operationId, sessionId, assignmentId])
-        if (cleanupReceipts.has(receiptKey)) return cleanupReceipts.get(receiptKey)
-        admit()
-        await stop({ sessionId, admit })
-        admit()
-        const released = await managed.endNow(sessionId, { by: caller.principalKey, reason: RETIREMENT_REASON.released })
-        if (!released.ok) return staleAssignment()
-        const result = { ok: true, stopped: true, released: true }
-        if (cleanupReceipts.size >= WORK_LIFECYCLE.cleanupReceipts) cleanupReceipts.delete(cleanupReceipts.keys().next().value)
-        cleanupReceipts.set(receiptKey, result)
-        return result
-      })
-    },
     // An MCP-only start path. The generic host start and handover cannot classify new roots.
     manageWork: (sessionId, { principalKey, generation }) => managed.assign(sessionId, principalKey, { workEpoch: generation }),
     checkCurrentTurn(sessionId, { principalKey, generation }, { assignmentId, turnSeq }) {

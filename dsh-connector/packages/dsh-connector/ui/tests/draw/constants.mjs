@@ -114,13 +114,12 @@ export const ROUTE = Object.freeze({
   services: SHELL_ROUTE.services,
   status: SHELL_ROUTE.status,
   admit: SHELL_ROUTE.admit,
-  boardAdmit: '/api/dsh-connector-ui/board/admit',
   retry: SHELL_ROUTE.retry,
   /**
    * `routes` keys of the services answer, page-relative. I-HOST (QD1 = B, Q-G7) moved model sync to
    * the instance's own settings page, so embed-UI's child/models/* routes are gone.
    */
-  routeKeys: Object.freeze(['services', 'status', 'admit', 'boardAdmit']),
+  routeKeys: Object.freeze(['services', 'status', 'admit']),
   /** The routes that answer connector-missing without a usable connector: every one but services. */
   guarded: Object.freeze([['GET', 'status'], ['POST', 'admit']]),
   /** Keys the services answer has (no legacy flag: V2 never deployed (U-WIRE)). */

@@ -12,11 +12,11 @@
  * The order of TOOLS is the `tools/list` order of the core tools, ahead of every contributed
  * tool (R-EXT-12).
  */
-import { APPROVAL_FIELD_TEXT, APPROVAL_TOOL_TEXT, REFUSAL, RESYNC_REASON, TOOL, WORK_LIFECYCLE } from './constants.js'
+import { APPROVAL_FIELD_TEXT, APPROVAL_TOOL_TEXT, REFUSAL, RESYNC_REASON, TOOL } from './constants.js'
 import { array, boolean, constant, frozen, integer, nullable, object, oneOfStrings, string } from './schema.js'
 import {
   approvalAnswer, riskField, defaultModel, delivery, descriptor, grantSummary, mailboxEvent, modelSummary, promptDecision, presetSummary, promptSummary,
-  questionAnswerItem, readMessage, sessionSummary, time, unavailableProvider, workspaceSummary, workAssignment, workRun, workWatermark,
+  questionAnswerItem, readMessage, sessionSummary, time, unavailableProvider, workspaceSummary,
 } from './shapes.js'
 
 const OK = Object.freeze({ success: true, refusal: false })
@@ -74,18 +74,6 @@ const DEFINITIONS = [
   tool(TOOL.sessionRelease, 'Give a session you manage back to the user, with a reason.',
     object({ sessionId: string(), reason: string() }),
     success({ sessionId: string(), managed: constant(false) })),
-  tool(TOOL.sessionLifecycle, 'Set or read the non-waking work lifecycle opt-in for a managed root and obtain an attachment watermark.',
-    object({ sessionId: string() }, { enabled: boolean() }),
-    success({ assignment: workAssignment(), watermark: workWatermark(), running: boolean() }, { run: workRun() })),
-  tool(TOOL.sessionWatchGrant, 'Delegate permitted settlement selectors for one managed root and binding.',
-    object({ sessionId: string(), assignmentId: string(), taskId: string(), bindingId: string(), selectors: array(oneOfStrings(Object.values(WORK_LIFECYCLE.selector))) }),
-    success({ grantId: string() })),
-  tool(TOOL.sessionWatchRevoke, 'Revoke a worker settlement grant.',
-    object({ sessionId: string(), assignmentId: string(), grantId: string() }),
-    success({ revoked: constant(true) })),
-  tool(TOOL.sessionCleanup, 'Stop and release a root only if its management assignment still matches.',
-    object({ sessionId: string(), assignmentId: string(), operationId: string() }, { expectedWatermark: workWatermark() }),
-    success({ stopped: constant(true), released: constant(true) })),
   tool(TOOL.approvalsList, 'List the live permission requests, questions and plan reviews of a session you manage.',
     object({ sessionId: string() }),
     success({ approvals: array(descriptor()) })),

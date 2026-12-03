@@ -22,7 +22,7 @@
  */
 import { createHash, randomUUID } from 'node:crypto'
 import {
-  CONTRIBUTED_TYPE_PREFIX, EVENT_TYPE, MAILBOX, QUEUE, REFUSAL, RESOURCE, RESYNC_REASON, RETIREMENT_REASON, WORK_LIFECYCLE,
+  CONTRIBUTED_TYPE_PREFIX, EVENT_TYPE, MAILBOX, QUEUE, REFUSAL, RESOURCE, RESYNC_REASON, RETIREMENT_REASON,
 } from '../../mcp-schema/index.js'
 import { EMIT_REFUSAL } from '../../tools/index.js'
 import { canonical } from '../digest.js'
@@ -34,10 +34,8 @@ import { assertDraft, contributorOf, isNonEmptyString } from './draft.js'
 const hash = (text) => createHash(HASH.algorithm).update(text).digest(HASH.encoding)
 
 /** K1 QUEUE: past `maxQueuedInputs`, only these are refused `queue-full`; every other type always commits. */
-function refusedWhenFull({ type, payload }) {
+function refusedWhenFull({ type }) {
   return QUEUE.refusedTypes.includes(type) || (QUEUE.contributedRefused && type.startsWith(CONTRIBUTED_TYPE_PREFIX))
-    || type === EVENT_TYPE.workArmRequest
-    || (type === EVENT_TYPE.workLifecycle && payload.kind !== WORK_LIFECYCLE.kind.historyLost && payload.kind !== WORK_LIFECYCLE.kind.retired)
 }
 
 function assertPrincipal(principalKey) {

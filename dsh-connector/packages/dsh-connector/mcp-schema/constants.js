@@ -252,10 +252,6 @@ export const TOOL = Object.freeze({
   sessionStop: 'session_stop',
   sessionRead: 'session_read',
   sessionRelease: 'session_release',
-  sessionLifecycle: 'session_lifecycle',
-  sessionWatchGrant: 'session_watch_grant',
-  sessionWatchRevoke: 'session_watch_revoke',
-  sessionCleanup: 'session_cleanup',
   approvalsList: 'approvals_list',
   approvalAnswer: 'approval_answer',
   questionAnswer: 'question_answer',
@@ -694,8 +690,6 @@ export const EVENT_TYPE = Object.freeze({
   settlement: 'settlement',
   retirement: 'retirement',
   turnFinished: 'turn-finished',
-  workLifecycle: 'work-lifecycle',
-  workArmRequest: 'work-arm-request',
   state: 'state',
   message: 'message',
   ask: 'ask',
@@ -714,18 +708,6 @@ export const EVENT_TYPE = Object.freeze({
 export const TURN_OUTCOME = Object.freeze({ completed: 'completed', stopped: 'stopped' })
 export const TURN_FINISHED = Object.freeze({ finalMessageBytes: 4096, truncationMarker: '…[truncated]' })
 export const TURN_PROVENANCE = Object.freeze({ version: 1, workPurpose: 'work' })
-
-export const WORK_LIFECYCLE = Object.freeze({
-  kind: Object.freeze({ rootStart: 'root-start', descendantStart: 'descendant-start', descendantSettled: 'descendant-settled',
-    treeSettled: 'tree-settled', retired: 'retired', historyLost: 'history-lost' }),
-  selector: Object.freeze({ treeSettled: 'tree-settled', descendantSettled: 'descendant-settled' }),
-  armKind: 'arm-request',
-  initialSequence: 0,
-  maxIdentityChars: 256,
-  workerTool: 'fishball_watch_arm',
-  workerDescription: 'Arm a one-shot settlement observation using a grant from your coordinator. For descendant-settled, supply its current run ID or omit it to watch your own descendant run.',
-  cleanupReceipts: 200,
-})
 
 /** `contributed:<namespace>.<event>`; the prefix has one owner, K2. */
 export const CONTRIBUTED_TYPE_PREFIX = CONTRIBUTED_EVENT.typePrefix
@@ -916,8 +898,6 @@ export const REFUSAL = Object.freeze({
   imagesUnsupported: 'images-unsupported',
   notManaged: 'not-managed',
   featureOff: 'feature-off',
-  staleAssignment: 'stale-assignment',
-  staleRun: 'stale-run',
   sessionNotLive: 'session-not-live',
   invalidDecision: 'invalid-decision',
   riskRequired: 'risk-required',

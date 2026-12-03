@@ -222,7 +222,6 @@ export async function openV3(ctx, { config, storageDomain, limits, volatileEvent
     await settings.start()
     await revocation.start()
     await hosted.resume()
-    routing.lifecycle.restore()
     // Pushed before the follower, so on close the follower goes first and then the chain drains,
     // before hosted, revocation and routing (pushed earlier) close: no queued sync reaches them.
     closers.push(() => settings.drain())
@@ -232,12 +231,9 @@ export async function openV3(ctx, { config, storageDomain, limits, volatileEvent
     const contributions = createContributions({ mailbox, router: routing.router, sessionExists: sessionExistsIn(ctx), onToolsChanged: () => endpoint?.toolsChanged(), logger })
     const domain = await createSessionDomain(ctx, { storageDomain, readLimits: limits, routing, stoppedByManager: sessions.stoppedByManager, logger })
     closers.push(() => domain.close())
-    const ui = createUiBackend({ handover: routing.handover, pairs, tokens, presence, maxNoteBytes: () => limits().maxMessageBytes, logger })
-    closers.push(ui.close)
     const populate = createCoreTools({
-      lifecycle: routing.lifecycle, cleanup: (args, caller) => routing.cleanup(args, caller, domain.sessions.stop),
       pairs, mailbox, managed: routing.managed, manageWork: routing.manageWork, checkCurrentTurn: routing.checkCurrentTurn,
-      domain, contributions, board: ui.board, now: Date.now, logger,
+      domain, contributions, now: Date.now, logger,
     })
     endpoint = createMcpEndpoint({
       gate, verifier, failures, pairs, secure: facts.secure,
@@ -275,6 +271,8 @@ export async function openV3(ctx, { config, storageDomain, limits, volatileEvent
     }
 
     // Step 5: the host services and the owner-only pages.
+    const ui = createUiBackend({ handover: routing.handover, pairs, maxNoteBytes: () => limits().maxMessageBytes, logger })
+    closers.push(() => ui.close())
     closers.push(routing.provide(ctx))
     closers.push(contributions.provide(ctx))
     closers.push(domain.provide(ctx))
