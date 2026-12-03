@@ -131,7 +131,8 @@ test('startup backs up both originals and atomically commits the converted edita
     assert.equal(task.version, original.version + Number(changed))
     assert.equal(task.updatedAt, changed ? committed.rollbackMigration.at : original.updatedAt)
   }
-  for (const key of ['routines', 'wakes']) assert.deepEqual(committed[key], {}, key + ' reset')
+  assert.equal(Object.hasOwn(committed, 'routines'), false, 'obsolete routine state is not carried forward')
+  assert.deepEqual(committed.wakes, {}, 'active wake receipts are reset')
   assert.deepEqual(committed.outbox, [])
   for (const key of ['archivedRoutines', 'reminders', 'watches']) assert.equal(Object.hasOwn(committed, key), false, key + ' not copied')
   for (const task of committed.tasks) {

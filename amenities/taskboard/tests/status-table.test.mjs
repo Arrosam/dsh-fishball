@@ -43,7 +43,8 @@ for (const from of ALL) {
       const before = await tb.task(id)
       const revision = (await tb.read()).revision
       const replacesBlock = from === STATUS.blocked && to === STATUS.blocked
-      const payload = from === to && !replacesBlock ? { id, status: to } : statusChange(id, to)
+      const replacesReview = from === STATUS.awaitingReview && to === STATUS.awaitingReview
+      const payload = from === to && !replacesBlock && !replacesReview ? { id, status: to } : statusChange(id, to)
       const out = await tb.tool(TOOL.update, payload)
       const after = await tb.task(id)
       if (code !== undefined) {
@@ -54,7 +55,8 @@ for (const from of ALL) {
       }
       assert.equal(out?.ok, true, json(out))
       if (replacesBlock) assert.notEqual(after.block.id, before.block.id)
-      assert.deepEqual([after.status, after.version], [to, to === from && !replacesBlock ? before.version : before.version + 1], json(after))
+      if (replacesReview) assert.notEqual(after.review.id, before.review.id)
+      assert.deepEqual([after.status, after.version], [to, to === from && !replacesBlock && !replacesReview ? before.version : before.version + 1], json(after))
     })
   }
   row(world, 'TBT-EP-01', from, 'the board view and taskboard_read list allowed = the table row of ' + from + ' (' + TABLE[from].join(', ') + ') with an idle session, and no lock', async (tb) => {

@@ -264,7 +264,8 @@ for (const status of [STATUS.inProgress, STATUS.blocked, STATUS.awaitingReview, 
     const from = await tb.call('coreBridgeCount')
     await approveClose(tb, t.id)
     assert.equal((await tb.task(t.id)).status, STATUS.done)
-    assert.deepEqual(await tb.task(other.id), before, 'other task and binding unchanged')
+    const workFacts = ({ wake: { lastAt: _lastAt, ...wake }, activity, ...task }) => ({ ...task, wake, activity: activity.filter(({ kind }) => kind !== 'wake') })
+    assert.deepEqual(workFacts(await tb.task(other.id)), workFacts(before), 'other task and binding unchanged apart from ordinary reminder bookkeeping')
     assert.deepEqual(await sessionOps(tb, from, other.s), [], 'no cleanup of the other worker')
   })
 }
