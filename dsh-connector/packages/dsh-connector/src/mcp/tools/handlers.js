@@ -30,7 +30,7 @@ const unwrapped = (result) => result.structuredContent
  * @param {ReturnType<import('./offers.js').createOfferDesk>} offers
  * @returns {Readonly<Record<string, (args: object, call: {caller: object}) => Promise<object>>>}
  */
-export function createHandlers({ pairs, mailbox, managed, manageWork, checkCurrentTurn, domain, now, logger }, access, offers) {
+export function createHandlers({ pairs, mailbox, managed, manageWork, checkCurrentTurn, domain, quickAccess, now, logger }, access, offers) {
   const { sessions, interactions, attachments, models, workspaces, presets } = domain
 
   /**
@@ -179,5 +179,6 @@ export function createHandlers({ pairs, mailbox, managed, manageWork, checkCurre
      */
     [TOOL.pair]: async (args, { caller }) => pairs.pair(caller.entryKey, caller.clientId, args.name, now(), { hosted: caller.hosted === true }),
     [TOOL.setName]: async (args, { caller }) => pairs.setName(caller.principalKey, args.name),
+    [TOOL.setAccessUrl]: (args, { caller }) => quickAccess?.set(caller, args.url) ?? refused(REFUSAL.featureOff),
   })
 }

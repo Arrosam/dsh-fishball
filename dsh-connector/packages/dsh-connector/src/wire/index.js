@@ -50,6 +50,7 @@ import { registerSettingsPage } from '../settings-page/index.js'
 import { createSettings } from '../settings/index.js'
 import { createTokenRegistry } from '../tokens/index.js'
 import { createUiBackend } from '../ui/index.js'
+import { createQuickAccess } from '../ui/quick-access.js'
 import { WEB_SERVICE } from '../constants.js'
 import { LABEL, LOG, MISUSE, OPTIONAL_WIRE_SERVICE, ROUTE_KIND, TLS_FILE } from './constants.js'
 import { createSessionDomain } from './domain.js'
@@ -231,9 +232,11 @@ export async function openV3(ctx, { config, storageDomain, limits, volatileEvent
     const contributions = createContributions({ mailbox, router: routing.router, sessionExists: sessionExistsIn(ctx), onToolsChanged: () => endpoint?.toolsChanged(), logger })
     const domain = await createSessionDomain(ctx, { storageDomain, readLimits: limits, routing, stoppedByManager: sessions.stoppedByManager, logger })
     closers.push(() => domain.close())
+    const quickAccess = createQuickAccess({ tokens, pairs })
+    closers.push(tokens.onRevoked(quickAccess.revoke))
     const populate = createCoreTools({
       pairs, mailbox, managed: routing.managed, manageWork: routing.manageWork, checkCurrentTurn: routing.checkCurrentTurn,
-      domain, contributions, now: Date.now, logger,
+      domain, contributions, quickAccess, now: Date.now, logger,
     })
     endpoint = createMcpEndpoint({
       gate, verifier, failures, pairs, secure: facts.secure,
@@ -271,7 +274,7 @@ export async function openV3(ctx, { config, storageDomain, limits, volatileEvent
     }
 
     // Step 5: the host services and the owner-only pages.
-    const ui = createUiBackend({ handover: routing.handover, pairs, maxNoteBytes: () => limits().maxMessageBytes, logger })
+    const ui = createUiBackend({ handover: routing.handover, pairs, quickAccess, maxNoteBytes: () => limits().maxMessageBytes, logger })
     closers.push(() => ui.close())
     closers.push(routing.provide(ctx))
     closers.push(contributions.provide(ctx))

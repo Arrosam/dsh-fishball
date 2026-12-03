@@ -302,6 +302,7 @@ export const MCP = Object.freeze({
     inboxAck: 'inbox_ack',
     pair: 'pair',
     setName: 'set_name',
+    setAccessUrl: 'set_access_url',
   }),
   workTurn: Object.freeze({ version: 1, purpose: 'work', checkField: 'checkTurn', noHistory: 0 }),
   eventTypes: Object.freeze({

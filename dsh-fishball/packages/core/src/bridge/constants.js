@@ -52,7 +52,7 @@ export const FACADE = Object.freeze({
    * the pairing module (F-PAIR). The model offer separately excludes light-only attention; these
    * names are withheld from both the model and the operation-scoped bridge.
    */
-  withheld: Object.freeze([TOOL.inboxPoll, TOOL.inboxAck, TOOL.pair, TOOL.setName]),
+  withheld: Object.freeze([TOOL.inboxPoll, TOOL.inboxAck, TOOL.pair, TOOL.setName, TOOL.setAccessUrl]),
   /**
    * The manager→session sends the X19 send gate judges (instance-extension-points §2.5): each
    * connector tool with the operation name the gate is asked with (`X19_OPERATION`).

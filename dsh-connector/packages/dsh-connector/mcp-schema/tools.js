@@ -123,6 +123,9 @@ const DEFINITIONS = [
   tool(TOOL.setName, 'Set your display name, or pass null for a generated one. Names are unique per connector, compared without letter case.',
     object({ name: nullable(string()) }),
     success({ name: nullable(string()) })),
+  tool(TOOL.setAccessUrl, 'Set your in-page quick access URL. Use an absolute HTTP(S) URL without credentials, or null to remove it.',
+    object({ url: nullable(string()) }),
+    success({})),
 ]
 
 /** The core tools in `tools/list` order. Frozen schema data. */

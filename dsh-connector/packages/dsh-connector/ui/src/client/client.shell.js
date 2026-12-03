@@ -1,19 +1,12 @@
 /**
  * dsh-connector-ui, the shell part (U-SHELL, U-DRAW, U-WIRE):
- * 1. The Fishball entries (R-UI-11; the user, 2026-11-21): one fish row in DSH's sidebar panel
- *    list per connected agent with a window this DSH can open (the backend snapshot's `windows`:
- *    by capability, not identity), labelled with that agent's name, first letter capitalised, and
- *    none while there is no such agent. DSH's own brand mark and name are not overridden (no
- *    sidebar.brand.* slot): a brand override would change the host UI for every user of that DSH.
+ * 1. The connector's sidebar shows only the connected agents that published a quick access URL.
+ *    The hosted Fishball portal is separate and opens from the instance settings, not the sidebar.
  * 2. No settings card (R-UI-06, 1.33 Q-D2): the connector's limits are on the connector's own
  *    settings page, and Fishball's two settings entries are fishball-ui's, inside the framed page
  *    (1.34; the user, U-WIRE: the window adds none of its own).
- * 3. The window (U-DRAW; requirements 1.38 Q-U2, 1.41 Q-G3; R-UI-02): DSH's main area, the
- *    `main` slot where a session's conversation shows, one per entry, opened by its row and titled
- *    with the row's label. It opens only the hosted child's page, through the instance's admission.
- *    A child that is not ready shows its state and a Retry link to the instance's own settings page
- *    (decided #77). An agent with no window here has no entry (the user, 2026-11-21, replacing
- *    Q-G3's hint entry); a window whose instance goes while it is open shows the hint.
+ * 3. Both views use DSH's main area. Quick access embeds an agent-supplied URL in isolation;
+ *    the trusted hosted Fishball portal still uses the instance's admission and onboarding gate.
  * 4. The kit the attention part is built from (`exports.kit`): the connector UI backend's
  *    snapshot hook and its POST helper, the style sheet and dictionary, and the seats (SEAT) where
  *    the attention part draws the fish's light and clears it when the window opens. The light with
@@ -54,7 +47,7 @@ window.__ModuleLoader__.load({
     const SERVICE = Object.freeze({ layout: 'layout' })
     /**
      * The Fishball windows (R-UI-02) and their chrome.
-     * `panelIdPrefix` and the agent's principal key make one id shared by a `main` occupant and its
+     * The quick access prefix and the agent's principal key make one id shared by a `main` occupant and its
      * `sidebar.panellist` row, as DSH's Plugins ("plugins") and Tasks ("schedules") panels share
      * theirs; the principal key is opaque and never a token. `panelOrder` puts the first row first,
      * before Plugins (0) and Tasks (10): Fishball is the conversation you open most, so it sits where
@@ -67,7 +60,7 @@ window.__ModuleLoader__.load({
      * The frame's address is only ever admit's one-time URL (CHILD_UI).
      */
     const EMBED_UI = Object.freeze({
-      panelIdPrefix: 'fishball:', panelOrder: -10, panelOrderStep: 0.01, pluginsPanelId: 'plugins', warningIconPx: 24, refreshIconPx: 14,
+      panelOrder: -10, panelOrderStep: 0.01, pluginsPanelId: 'plugins', warningIconPx: 24, refreshIconPx: 14,
       stateTone: Object.freeze({ ready: 'info', failed: 'danger' }), neutralTone: 'neutral',
       /**
        * Clipboard write only, for every origin the frame lands on: admit's one-time URL at the
@@ -83,6 +76,7 @@ window.__ModuleLoader__.load({
        */
       iframeReferrerPolicy: 'no-referrer',
     })
+    const QUICK_ACCESS = Object.freeze({ panelPrefix: 'connector-quick-access:', page: 'quick-access', sandbox: 'allow-scripts' })
     /**
      * DSH's session header (dsh-client-ui-conversation ConversationRoot .header/.titleRow/
      * .crumbCurrent, identical in 0.2.1-rc.5 and 0.2.2-rc.1), without its tab row: the Fishball
@@ -206,12 +200,12 @@ window.__ModuleLoader__.load({
     /**
      * Generic client-side portal gate service provided by the shell so a child-instance plugin can
      * present first-run onboarding inside the Fishball portal without coupling `dsh-connector-ui`
-     * to onboarding logic or state, and hold the portal entry mounted across transient restarts
-     * (`holdPortal() → dispose`).
+     * to onboarding logic or state. The trusted panel stays registered across child restarts.
      */
     const PORTAL_SERVICE = Object.freeze({
       name: 'dshConnectorUiPortal',
       apiVersion: 1,
+      panelId: 'fishball:hosted',
       gateError: 'dshConnectorUiPortal: gate must be a function',
     })
     const SLOT = Object.freeze({
@@ -301,6 +295,8 @@ window.__ModuleLoader__.load({
     const en = {
       ...PROPOSED_WORDING.en,
       ...DRAW_WORDING.en,
+      hostedTitle: 'Fishball', quickAccessLabel: '{name} quick access',
+      quickAccessUnsupported: 'This browser cannot open an isolated quick access frame.',
       embedTitle: 'Fishball chat', embedRefresh: 'Refresh',
       embedState: 'State', embedCode: 'Code',
       frameWaiting: 'Waiting for Fishball to load…',
@@ -314,6 +310,8 @@ window.__ModuleLoader__.load({
     const zh = {
       ...PROPOSED_WORDING.zh,
       ...DRAW_WORDING.zh,
+      hostedTitle: 'Fishball', quickAccessLabel: '{name} 快速访问',
+      quickAccessUnsupported: '此浏览器无法打开隔离的快速访问页面。',
       embedTitle: 'Fishball 聊天', embedRefresh: '刷新',
       embedState: '状态', embedCode: '代码',
       'frameState.loading': '检查中', 'frameState.unknown': '状态未知',
@@ -419,32 +417,6 @@ window.__ModuleLoader__.load({
         use: (seat) => { const store = stores.get(seat); return React.useSyncExternalStore(store.subscribe, store.get) },
       })
     })()
-
-    /**
-     * Reference-counted portal hold used by `holdPortal()`: keeps open Fishball portal views
-     * registered across transient child/host reloads until every active hold disposes.
-     */
-    function createPortalHolds() {
-      let count = 0
-      const listeners = new Set()
-      return {
-        active: () => count > 0,
-        subscribe(listener) {
-          listeners.add(listener)
-          return () => listeners.delete(listener)
-        },
-        hold() {
-          let held = true
-          count += 1
-          return () => {
-            if (!held) return
-            held = false
-            count -= 1
-            if (count === 0) for (const listener of [...listeners]) listener()
-          }
-        },
-      }
-    }
 
     /** The sidebar mark before (or without) the attention part: Fishball's icon alone, with no latch (R-UI-09). */
     const PlainMark = ({ size }) => h(FishballIcon, { size, unread: false })
@@ -773,12 +745,6 @@ window.__ModuleLoader__.load({
      * 需要转去外部实例的页面"; R-UI-08 amended by 1.41): the hint, and no frame, state or Retry. An
      * external agent connected to this connector has its own page, which embed-UI cannot know.
      */
-    function makeHintView(t, useTitle) {
-      return function FishballHintView() {
-        useWindowOpened()
-        return hintChrome(t, useTitle())
-      }
-    }
     /** The hint inside the window's chrome: no frame, no state, no Retry. */
     const hintChrome = (t, title) => h(FrameChrome, {
       t, title, page: FRAME_UI.page.chat,
@@ -801,65 +767,69 @@ window.__ModuleLoader__.load({
       return first.toUpperCase() + rest.join('')
     }
 
-    /**
-     * The Fishball entries (R-UI-11; the user, 2026-11-21): one row in DSH's sidebar panel list and
-     * one `main` view per agent in the backend snapshot's `windows`, followed live. DSH draws each
-     * row, its label and its selected highlight (`aria-current` while its view is open), exactly as
-     * for Plugins and Tasks. The first row's icon is `FirstMark` (the attention part's light, when
-     * that part runs: the light is one per connector, so it sits on one fish); the others draw
-     * `Plain`.
-     *
-     * A row is registered again when its place or label changes (DSH reads a row's order and label
-     * when the slot changes); its view stays registered while its agent is listed, so an open
-     * window survives a rename or a reorder, and goes when the agent goes (DSH then closes it).
-     * A snapshot without `windows` is the store's unknown state (a hidden tab or a dropped stream,
-     * dsh-agent-connector's eventStore), so the entries stay as they were until a real frame.
-     * @param View - `(useTitle) => Component`, the window for one entry.
-     * @param portalHolds - ref-counted hold controller that retains registered entries across transient drops.
-     * @returns the disposer of every entry and the subscription.
-     */
-    function followWindows(ctx, t, store, { View, FirstMark, Plain }, portalHolds) {
-      /** id → {row: {order, label, Icon}, disposeRow, disposeView, title: valueStore} */
+    function makeQuickAccessView(t, useRow) {
+      return function QuickAccessView() {
+        useWindowOpened()
+        const { label, url } = useRow()
+        // Strip the browser's persisted credentials, even on redirects to the parent origin.
+        // Fail closed on browsers without credentialless isolation.
+        const isolated = typeof HTMLIFrameElement !== 'undefined' && 'credentialless' in HTMLIFrameElement.prototype
+        const body = url === undefined ? null : !isolated
+          ? emptyState(warningGlyph(), h('p', { role: 'alert' }, t('quickAccessUnsupported')))
+          : h('iframe', {
+              key: url, className: CLS.embedFrame, src: url, title: label,
+              credentialless: '', sandbox: QUICK_ACCESS.sandbox, referrerPolicy: EMBED_UI.iframeReferrerPolicy,
+              'data-connector-quick-access-frame': true,
+            })
+        return h(FrameChrome, { t, title: label, page: QUICK_ACCESS.page, body })
+      }
+    }
+
+    /** Keep a selected main panel mounted across renames and URL replacements. */
+    function followQuickAccess(ctx, t, store, FirstMark) {
       const entries = new Map()
       const sameRow = (a, b) => a.order === b.order && a.label === b.label && a.Icon === b.Icon
       const registerRow = (id, row) => ctx.slots.register({ name: SLOT.panelList, id, order: row.order, locale: NS, label: () => row.label }, row.Icon)
+      function remove(id, entry) {
+        entry.value.set({ label: entry.row.label })
+        entry.disposeRow()
+        entry.disposeView()
+        entries.delete(id)
+      }
       function reconcile() {
-        const windows = store.get()?.windows
-        if (!Array.isArray(windows)) return
-        const wanted = new Map(windows.map((agent, index) => [EMBED_UI.panelIdPrefix + agent.key, {
+        const snapshot = store.get()
+        if (!Array.isArray(snapshot?.windows) && !Array.isArray(snapshot?.quickAccess)) return // Hidden tabs pause the stream.
+        const agents = snapshot.quickAccess
+        const wanted = new Map((Array.isArray(agents) ? agents : []).map((agent, index) => [QUICK_ACCESS.panelPrefix + agent.key, {
           order: EMBED_UI.panelOrder + index * EMBED_UI.panelOrderStep,
-          label: windowLabel(t, agent),
-          Icon: index === 0 ? FirstMark : Plain,
+          label: t('quickAccessLabel', { name: windowLabel(t, agent) }),
+          Icon: index === 0 ? FirstMark : PlainMark,
+          url: agent.url,
         }]))
-        for (const [id, entry] of [...entries]) {
-          if (wanted.has(id) || portalHolds.active()) continue
-          entry.disposeRow()
-          entry.disposeView()
-          entries.delete(id)
-        }
+        for (const [id, entry] of entries) if (!wanted.has(id)) remove(id, entry)
         for (const [id, row] of wanted) {
           const entry = entries.get(id)
           if (entry === undefined) {
-            const title = valueStore(row.label)
-            const useTitle = () => React.useSyncExternalStore(title.subscribe, title.get)
-            const disposeView = ctx.slots.register({ name: SLOT.main, key: id, locale: NS }, View(useTitle))
-            entries.set(id, { row, title, disposeView, disposeRow: registerRow(id, row) })
-          } else if (!sameRow(entry.row, row)) {
-            entry.disposeRow()
+            const value = valueStore(row)
+            const useRow = () => React.useSyncExternalStore(value.subscribe, value.get)
+            const disposeView = ctx.slots.register({ name: SLOT.main, key: id, locale: NS }, makeQuickAccessView(t, useRow))
+            entries.set(id, { row, value, disposeView, disposeRow: registerRow(id, row) })
+          } else {
+            const chromeChanged = !sameRow(entry.row, row)
+            if (chromeChanged) {
+              entry.disposeRow()
+              entry.disposeRow = registerRow(id, row)
+            }
+            if (chromeChanged || entry.row.url !== row.url) entry.value.set(row)
             entry.row = row
-            entry.title.set(row.label)
-            entry.disposeRow = registerRow(id, row)
           }
         }
       }
-      const unsubscribeStore = store.subscribe(reconcile)
-      const unsubscribeHolds = portalHolds.subscribe(reconcile)
+      const unsubscribe = store.subscribe(reconcile)
       reconcile()
       return () => {
-        unsubscribeStore()
-        unsubscribeHolds()
-        for (const entry of entries.values()) { entry.disposeRow(); entry.disposeView() }
-        entries.clear()
+        unsubscribe()
+        for (const [id, entry] of entries) remove(id, entry)
       }
     }
 
@@ -891,26 +861,27 @@ window.__ModuleLoader__.load({
       const t = ctx.locale.bind(NS)
       ctx.effect(() => ctx.locale.register(NS, { en, zh }), 'fishball: dictionaries')
       ctx.effect(mountStyles, 'fishball: styles')
-      const portalHolds = createPortalHolds()
-      // Expose a generic portal gate registration and hold seam for a child-instance plugin (such
-      // as dsh-instance's first-run onboarding) without adding any onboarding logic here.
+      // Host admission and its onboarding gate never receive an agent-supplied URL.
       ctx.provide(PORTAL_SERVICE.name, Object.freeze({
         apiVersion: PORTAL_SERVICE.apiVersion,
         registerGate(Gate) {
           if (typeof Gate !== 'function') throw new TypeError(PORTAL_SERVICE.gateError)
           return seats.register(SEAT.portalGate, Gate)
         },
-        holdPortal: () => portalHolds.hold(),
+        open() {
+          const layout = ctx.get(SERVICE.layout)
+          if (!available.page || !layout) return false
+          layout.selectPanel(PORTAL_SERVICE.panelId)
+          return true
+        },
       }))
-      // One Fishball view in DSH's main area and one sidebar row per agent with a window here
-      // (followWindows), as Plugins and Tasks register theirs (§7). The window by availability
-      // (UIM-EP-01): the hosted child's window, or the hint if this page loaded without a locator.
-      // client.js starts the shell only with the connector's backend (Q-U1).
-      const View = (useTitle) => (available.page ? makeChildView(ctx, t, available.routes, useTitle) : makeHintView(t, useTitle))
-      const parts = { View, FirstMark: makeMark(PlainMark), Plain: PlainMark }
       const store = snapshotStore(available.ui)
-      // Both slots must be declared before an entry registers, so the follower runs inside both.
-      ctx.effect(() => ctx.slots.inject(SLOT.main, () => ctx.slots.inject(SLOT.panelList, () => followWindows(ctx, t, store, parts, portalHolds))), 'fishball: sidebar rows and windows')
+      ctx.effect(() => ctx.slots.inject(SLOT.main, () => {
+        const disposePortal = available.page ? ctx.slots.register(
+          { name: SLOT.main, key: PORTAL_SERVICE.panelId, locale: NS }, makeChildView(ctx, t, available.routes, () => t('hostedTitle'))) : undefined
+        const stopFollowing = ctx.slots.inject(SLOT.panelList, () => followQuickAccess(ctx, t, store, makeMark(PlainMark)))
+        return () => { stopFollowing(); disposePortal?.() }
+      }), 'fishball: hosted portal and quick access')
     }
     return module.exports
   },

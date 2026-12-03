@@ -10,12 +10,12 @@ workspace. The connector's `cordis.patch.yml` inserts its row (`dsh-connector-ui
 The connector is the backend and this component its frontend. It draws; every state and operation
 is the connector's UI backend (`dshConnectorUi`). It holds no state and stores nothing.
 
-- **Sidebar entries.** One fish entry in DSH's sidebar for each connected agent whose window this
-  DSH can open (today the Fishball that `dsh-instance` hosts here), named after the agent. No entry
-  while there is no such agent. DSH's own brand mark and name are not changed.
-- **The window.** DSH's main area, opened by an entry, showing the hosted child's page through the
-  instance's admission. A child that is not ready shows its state and a Retry link to the
-  instance's own settings page.
+- **Sidebar quick access.** A connected, paired agent may supply one HTTP(S) URL through
+  `set_access_url`. Its optional sidebar entry opens a credentialless, sandboxed frame in DSH's
+  main area, with no referrer or backend proxy. The page must permit framing. Browsers without
+  credentialless frames show a message instead of loading the URL.
+- **Hosted Fishball.** The trusted portal remains available through **Plugins → Fishball instance →
+  Open Fishball** (the in-page onboarding and admission flow). It has no fixed sidebar entry.
 - **The light and the notify prompt.** A dot on the fish while an agent has lit it or a notice is
   waiting; an important one animates the fish. A notice shows as a bubble beside the fish until you
   click it or open the window.

@@ -51,6 +51,7 @@ window.__ModuleLoader__.load({
     const ACTION = Object.freeze({
       reconnectPath: 'api/dsh-instance/reconnect',
       openPath: 'api/dsh-instance/open',
+      portalService: 'dshConnectorUiPortal',
       request: Object.freeze({ method: 'POST', cache: 'no-store', credentials: 'same-origin', headers: Object.freeze({ 'content-type': 'application/json' }) }),
       unreadable: 'request-failed',
       langs: Object.freeze(['zh', 'en']),
@@ -339,7 +340,7 @@ window.__ModuleLoader__.load({
      * Reconnect and Open Fishball (R11; Q-G3, Q7 = A). Reconnect is always shown (Q-B2). Open asks
      * for one admission under this page's own hostname and opens it in a new tab.
      */
-    function Actions({ t, state, CLS, lang, compact }) {
+    function Actions({ t, state, CLS, lang, compact, openPortal }) {
       const [view, setView] = React.useState({ busy: false })
       const ready = state === ACTION.ready
       const reconnect = async () => {
@@ -352,6 +353,7 @@ window.__ModuleLoader__.load({
         setView({ busy: false, message, error: !answer.ok })
       }
       const open = async () => {
+        if (openPortal()) return
         const answer = await actionRequest(ACTION.openPath, { lang: ACTION.langs.includes(lang) ? lang : ACTION.fallbackLang })
         if (answer.ok && typeof answer.url === 'string') { window.open(answer.url, ACTION.target, ACTION.features); return }
         setView({ busy: false, message: refusalText(t, 'openRefused.', answer.code), error: true })
@@ -486,12 +488,12 @@ window.__ModuleLoader__.load({
     }
 
     /** Both placements share one editor and one status poll per mounted editor. */
-    function makeCard(scope, t, shared, CLS, neutralTone, activeLang) {
+    function makeCard(scope, t, shared, CLS, neutralTone, activeLang, openPortal) {
       const { InstanceStatus, useInstanceStatus } = shared
       return function FishballInstanceCard({ compact }) {
         const [status, setStatus] = useInstanceStatus()
         const statusLine = h(InstanceStatus, { t, status, setStatus })
-        const actions = h(Actions, { t, state: status?.state, CLS, lang: activeLang(), compact })
+        const actions = h(Actions, { t, state: status?.state, CLS, lang: activeLang(), compact, openPortal })
         return h(compact ? 'section' : 'div', { className: compact ? [CLS.page, CLS.card, CLS.compact].join(' ') : CLS.page },
           compact ? h('div', { className: CLS.compactHead }, h('h2', { className: CLS.sectionTitle }, t('title')), statusLine) : statusLine,
           compact ? actions : h('section', { className: CLS.section }, h('h3', { className: CLS.sectionTitle }, t('actions')), actions),
@@ -520,7 +522,8 @@ window.__ModuleLoader__.load({
         // control appears only where a configuration exists (the Plugins page asks slot keys for it).
         ctx.effect(() => {
           const scope = ctx.configForms.get(PLUGIN.id)
-          const Card = makeCard(scope, t, shared, CLS, layout.neutralTone, () => ctx.locale.getLocale().active)
+          const Card = makeCard(scope, t, shared, CLS, layout.neutralTone, () => ctx.locale.getLocale().active,
+             () => ctx.get(ACTION.portalService)?.open?.() === true)
           return ctx.configForms.whileServed([PLUGIN.id], () => {
             const legacy = ctx.slots.inject(PLUGIN.slot, () => ctx.slots.register({
               name: PLUGIN.slot,

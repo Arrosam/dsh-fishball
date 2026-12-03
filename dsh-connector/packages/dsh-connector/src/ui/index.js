@@ -69,12 +69,13 @@ function disposeAll(disposers) {
  *   setting bounds a note as the row's default does. C-WIRE always passes the live setting.
  * @param deps.logger - `{warn}`
  */
-export function createUiBackend({ handover, pairs, maxNoteBytes = defaultNoteBytes, logger }) {
+export function createUiBackend({ handover, pairs, quickAccess, maxNoteBytes = defaultNoteBytes, logger }) {
   const streams = createStreams(() => state.snapshot(), logger)
   const windows = createWindowOffers({ changed: () => streams.publish() })
-  const state = createUiState({ handover, pairs, windows, changed: () => streams.publish() })
+  const state = createUiState({ handover, pairs, windows, quickAccess, changed: () => streams.publish() })
   const contributions = new Set()
   let unfollow
+  let unwatchAccess
   let provided = false
   let closed = false
 
@@ -109,6 +110,7 @@ export function createUiBackend({ handover, pairs, maxNoteBytes = defaultNoteByt
     if (closed) return
     closed = true
     unfollow?.()
+    unwatchAccess?.()
     for (const end of [...contributions]) {
       // Its registrations are disposed either way; the failure is only reported.
       try { end() } catch (error) { logger.warn(LOG.format, LOG.endFailed, diagnosticOf(error)) }
@@ -130,7 +132,9 @@ export function createUiBackend({ handover, pairs, maxNoteBytes = defaultNoteByt
       if (provided) throw new Error(MISUSE.provideTwice)
       provided = true
       return ctx.effect(() => {
-        unfollow = handover.onChange(() => streams.publish())
+        const publish = () => streams.publish()
+        unfollow = handover.onChange(publish)
+        unwatchAccess = quickAccess?.onChange(publish)
         const disposers = []
         const end = () => {
           close()

@@ -33,7 +33,7 @@ const CLEARED = Object.freeze({ count: LATCH.clear, important: false })
  * @param deps.windows - the window offers (windows.js `claims`)
  * @param deps.changed - called after every change of the latch or the notice
  */
-export function createUiState({ handover, pairs, windows, changed }) {
+export function createUiState({ handover, pairs, windows, quickAccess, changed }) {
   let latch = CLEARED
   let notice = null
   /** Applies a change. It publishes only if something changed, so a no-op sends no frame. */
@@ -70,8 +70,14 @@ export function createUiState({ handover, pairs, windows, changed }) {
       const targets = freezeAll(listed.map(({ key, name, id, online }) => ({ key, name, id, online })))
       const hasWindow = (row) => row.online && windows.claims(pairs?.byPrincipal(row.key)?.entryKey)
       const windowRows = freezeAll(listed.filter(hasWindow).map(({ key, name, id }) => ({ key, name, id })))
+      const accessRows = quickAccess === undefined ? {} : {
+        quickAccess: freezeAll(targets.flatMap(({ key, name, id, online }) => {
+          const url = online ? quickAccess.effective(key) : undefined
+          return url === undefined ? [] : [{ key, name, id, url }]
+        })),
+      }
       const light = Object.freeze({ on: latch.count === LATCH.set || notice !== null, important: latch.important || notice?.important === true })
-      return Object.freeze({ marks, targets, windows: windowRows, attention: attention(), notice, light })
+      return Object.freeze({ marks, targets, windows: windowRows, ...accessRows, attention: attention(), notice, light })
     },
   })
 }

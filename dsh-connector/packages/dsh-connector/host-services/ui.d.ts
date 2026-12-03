@@ -68,6 +68,8 @@ export interface UiSnapshot {
   readonly marks: readonly UiMark[]
   readonly targets: readonly UiTarget[]
   readonly windows: readonly UiWindow[]
+  /** Online paired agents that provided an access URL. Served only on owner routes. */
+  readonly quickAccess?: readonly (UiWindow & { readonly url: string })[]
   readonly attention: UiAttention
   readonly notice: UiNotice | null
   readonly light: { readonly on: boolean; readonly important: boolean }
