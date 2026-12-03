@@ -297,6 +297,11 @@ caseTest('TBC-ST-03', 'stored reviews settled', 'a stored board with open review
   assertApplied(suggested, [APPLIED.status(STATUS.awaitingReview, APPLIED.suggestion.status), APPLIED.progress(FIXTURE.oldProgress, APPLIED.suggestion.progress)])
   assert.deepEqual([bare.status, bare.progress], [STATUS.awaitingReview, FIXTURE.oldProgress])
   assertApplied(bare, [APPLIED.kept])
-  assertNoReview(f.board)
-  assert.ok(!Object.hasOwn(JSON.parse(f.stored).global, WITHDRAWN.readKey), 'the stored value has no reviews list')
+  assert.equal(suggested.review, undefined, 'the applied review is closed')
+  assert.equal(bare.review?.legacy, true, 'the unresolved status-only review remains visible as legacy')
+  assert.equal(bare.review?.howToVerify, undefined, 'the board does not invent verification instructions')
+  assert.ok(!Object.hasOwn(f.board, WITHDRAWN.readKey), 'the board has no retired review queue')
+  const stored = JSON.parse(f.stored).global
+  assert.ok(!Object.hasOwn(stored, WITHDRAWN.readKey), 'the stored value has no retired review queue')
+  assert.equal(stored.tasks.find((task) => task.id === bare.id).review, undefined, 'the view does not fabricate persisted evidence')
 })
