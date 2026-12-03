@@ -16,6 +16,18 @@ const DATA = Object.freeze({
 })
 const wakes = async (tb, mark) => (await tb.notices(mark)).filter(({ wake }) => wake === true)
 const names = (notice, id) => String(notice.text).includes(id)
+const managerRequests = (tb) => tb.call('requests', { sessionId: tb.manager })
+const requestText = (request) => [request.system, request.texts].join('\n')
+
+async function assertPromptContext(tb, from, checks) {
+  const requests = (await managerRequests(tb)).slice(from)
+  assert.ok(requests.length > 0, 'an actual coordinator model request was captured')
+  const text = requestText(requests.at(-1))
+  for (const [label, fragments] of checks) {
+    assert.ok(text.split('\n').some((line) => fragments.every((fragment) => line.includes(fragment))),
+      'coordinator prompt includes ' + label)
+  }
+}
 const update = (tb, id, status, extra = {}) => tb.ok(TOOL.update, { id, status, ...extra })
 
 async function assertBatch(tb, mark, ids, evidence = []) {
@@ -86,15 +98,17 @@ row(world, 'TBPICK-REVIEW-ST', 'owner decision', 'reviewing → Todo stores feed
   assert.deepEqual(await wakes(tb, retryMark), [], 'neither replay nor the same Todo version wakes again')
 })
 
-row(world, 'TBPICK-NUDGE-DT', 'passive Todo / active in progress', 'new and edited Todo never start Fishball; an active nudge includes Todo as context', async (tb) => {
+row(world, 'TBPICK-NUDGE-DT', 'passive Todo / active in progress', 'new and edited Todo never start Fishball; an independently started turn includes Todo in its prompt', async (tb) => {
   const mark = await tb.noticeMark()
   const todo = await tb.addOne(FIXTURE.title('new passive Todo'))
   const newTitle = FIXTURE.title('edited passive Todo')
   await tb.ok(TOOL.update, { id: todo, title: newTitle })
+  const from = (await managerRequests(tb)).length
   await tb.ownerTurn()
   assert.deepEqual(await wakes(tb, mark), [], 'no wake from either Todo version or the stop')
+  await assertPromptContext(tb, from, [['the edited passive Todo', [todo, newTitle]]])
   const working = await inProgressUnattached(tb, 'active work')
-  await assertBatch(tb, mark, [working, todo], [newTitle])
+  await assertBatch(tb, mark, [working])
 })
 
 row(world, 'TBPICK-NUDGE-ST', 'busy → settled', 'review feedback and a dependency unlock merge after stop; unlocked blocked work stays active and reports dependency current state', async (tb) => {
@@ -115,16 +129,19 @@ row(world, 'TBPICK-NUDGE-ST', 'busy → settled', 'review feedback and a depende
     await tb.taskWhen(waiting, (t) => t.status === STATUS.blocked && t.block?.unlockedAt, 'completed dependency unlocks without changing status')
     assert.deepEqual(await wakes(tb, mark), [], 'events accumulate without waking a busy manager')
     await tb.call('release', session)
-    await assertBatch(tb, mark, [todo, reviewing, waiting, prerequisite], [DATA.feedback])
+    await assertBatch(tb, mark, [reviewing, waiting], [DATA.feedback])
     const delivered = await tb.noticeMark()
     const prior = await tb.task(prerequisite)
     const reopened = await tb.post(ROUTE.reopen, { taskId: prerequisite, expectedVersion: prior.version, instruction: 'Reopen the prerequisite fixture' })
     assert.equal(reopened.status, ROUTE.status.ok, reopened.text)
+    const from = (await managerRequests(tb)).length
     await tb.ownerTurn()
     await assertBatch(tb, delivered, [waiting, prerequisite])
+    await assertPromptContext(tb, from, [
+      ['the passive Todo created while busy', [todo]],
+      ['the dependency in its current Todo state', [prerequisite, STATUS.todo]],
+    ])
     const [later] = await wakes(tb, delivered)
-    assert.ok(String(later.text).split('\n').some((line) => line.includes(prerequisite) && /\btodo\b/i.test(line)),
-      'the wake includes the dependency in its current Todo state, not just the past Done resolution')
     assert.ok(!later.text.includes(DATA.feedback), 'do not redeliver the accepted review feedback')
     const task = await tb.task(waiting)
     assert.ok(task.status === STATUS.blocked && task.block?.unlockedAt, 'reopened dependency does not re-lock a consumed hook')
