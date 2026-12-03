@@ -5,22 +5,22 @@
  * committed; a write whose result is unknown stops all later writes until a restart re-reads.
  *
  * `revision` rises only when something the owner edits or sees as board content changed (tasks,
- * memos, bindings, routines): the scheduler's own bookkeeping (wake instants, the last stop,
+ * memos, bindings): the scheduler's own bookkeeping (wake timestamps, the last stop,
  * activity) must not make the owner's open draft stale.
  */
 import { CODE, LEGACY, STORE, GENERAL } from './constants.js'
 import { isRecord, refusal } from './board.js'
 
-const CONTENT = Object.freeze(['tasks', 'memos', 'bindings', 'routines'])
+const CONTENT = Object.freeze(['tasks', 'memos', 'bindings'])
 // A board stored with the withdrawn review list still reads; migration.js settleStoredReviews drops it.
 const LISTS = Object.freeze(['tasks', 'memos', 'bindings', 'receipts', 'outbox'])
-const MAPS = Object.freeze(['routines', 'wakes', 'activity'])
+const MAPS = Object.freeze(['wakes', 'activity'])
 const broken = () => { throw refusal(CODE.unavailable) }
 /** A schema object in zod's shape (defineDomain probes `safeParse(null)` on a global). */
 export const schemaOf = (parse) => ({ parse, safeParse: (value) => { try { return { success: true, data: parse(value) } } catch (error) { return { success: false, error } } } })
 
 export const emptyDoc = () => ({
-  revision: STORE.emptyRevision, tasks: [], memos: [], bindings: [], routines: {}, wakes: {}, activity: {},
+  revision: STORE.emptyRevision, tasks: [], memos: [], bindings: [], wakes: {}, activity: {},
   receipts: [], outbox: [], stops: null, heldStop: null, paused: null, updater: { model: null }, timeZone: null, imported: null, cutover: null, cutoverBlocked: null,
 })
 

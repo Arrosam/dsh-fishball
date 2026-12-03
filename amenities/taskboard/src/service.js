@@ -5,9 +5,9 @@
  */
 import { randomUUID } from 'node:crypto'
 import { ACTIVITY, CLOSE, CLOSED_STATUSES, CODE, END_REASON, HOST, NAMESPACE, ROUTE, SCHEDULE, SESSION_OUTCOME, SESSION_STATE, STATUS, TEXT } from './constants.js'
-import { addTasks, changeMemo, checkVersion, extraKey, invalid, isRecord, refusal, taskText, updateTask } from './board.js'
-import { isTimeZone, localDay, normalizeRoutine, ROUTINE_ARGS, ROUTINE_FIELDS, usedOn } from './routine.js'
-import { activeBindings, attach, closeBindings, newEpisode, sessionsOf, withActivity, withStatus, withTasks, zoneOf } from './tasks.js'
+import { addTasks, changeMemo, checkVersion, invalid, isRecord, refusal, taskText, updateTask } from './board.js'
+import { isTimeZone } from './time-zone.js'
+import { activeBindings, attach, closeBindings, sessionsOf, withActivity, withStatus, withTasks, zoneOf } from './tasks.js'
 import { OWNER_CLOSE, instructionOf, ownedTask, ownerArgs, reopenCommit } from './owner.js'
 import { closeCommit, closePlan, closeRecord, isClosed, worthTelling } from './close.js'
 import { CLOSE_TEXT } from './wake.js'
@@ -91,40 +91,7 @@ export function createService({ store, sessions, stateOf, scheduler, instance, m
     })
   }
 
-  function setRoutine(args) {
-    if (!isRecord(args)) invalid()
-    const extra = extraKey(args, ROUTINE_ARGS)
-    if (extra !== undefined) invalid(extra)
-    return write((doc, at) => {
-      const task = taskIn(doc, args.taskId)
-      checkVersion(task, args.expectedVersion)
-      const wake = doc.wakes[task.id] ?? { issued: [] }
-      // A routine change is an edge (contract §5): the task's next eligibility is a fresh episode. It
-      // also raises the task's version, so a form or call that read an older version is refused stale.
-      const index = doc.tasks.indexOf(task)
-      const edged = newEpisode({ ...doc, tasks: doc.tasks.with(index, { ...task, version: task.version + 1, updatedAt: at }) }, [task.id])
-      if (args.clear === true) {
-        // Removing the routine removes both gates and its expiry; the issued history (usage) and the
-        // highest period used stay, so clearing and re-adding never refunds or reuses either.
-        const { [task.id]: removed, ...routines } = doc.routines
-        const lastPeriod = Math.max(wake.lastPeriod ?? 0, removed?.period ?? 0)
-        return { doc: { ...edged, routines, wakes: { ...edged.wakes, [task.id]: { ...(edged.wakes[task.id] ?? wake), lastPeriod } } }, routine: null }
-      }
-      if (args.clear !== undefined) invalid('clear')
-      const input = Object.fromEntries(ROUTINE_FIELDS.filter((key) => args[key] !== undefined).map((key) => [key, args[key]]))
-      const routine = normalizeRoutine(input, { now: at, previous: doc.routines[task.id], lastPeriod: wake.lastPeriod, expiredPeriod: wake.expiredPeriod })
-      return { doc: { ...edged, routines: { ...edged.routines, [task.id]: routine } }, routine }
-    }).then((result) => {
-      const doc = store.read()
-      const task = view({ taskIds: [args.taskId] }).tasks[0]
-      const issued = doc.wakes[args.taskId]?.issued ?? []
-      return {
-        ...result, timeZone: timeZone(doc),
-        today: { date: localDay(now(), timeZone(doc)), used: usedOn(issued, now(), timeZone(doc)), limit: result.routine?.maxWakesPerDay ?? null },
-        ...(task?.wake.nextAt === undefined ? {} : { nextAt: task.wake.nextAt }), task,
-      }
-    })
-  }
+
 
   /**
    * The bridge calls of a close, on the session's target epoch (core's per-target bridge, the same
@@ -366,7 +333,7 @@ export function createService({ store, sessions, stateOf, scheduler, instance, m
     // reopened task starts with no session and none is left running unmanaged.
     if (closedTask(store.read(), args.taskId) && activeBindings(store.read(), args.taskId).length > 0) await sweepTask(args.taskId).catch(() => {})
     const done = await write((doc, at) => ({
-      doc: reopenCommit(doc, { task: ownedTask(doc, args), instruction, at, noticeId: newId(SCHEDULE.notice.wake), stateOf, timeZone: timeZone(doc) }),
+      doc: reopenCommit(doc, { task: ownedTask(doc, args), instruction, at, noticeId: newId(SCHEDULE.notice.wake), stateOf }),
     }))
     return { ...done, task: view({ taskIds: [args.taskId] }).tasks[0] }
   }
@@ -406,7 +373,7 @@ export function createService({ store, sessions, stateOf, scheduler, instance, m
     add: (args) => write((doc, at) => { const { doc: next, created } = addTasks(doc, args, at, newId); return { doc: next, created } }),
     update: updateTaskTool,
     memo: (args) => write((doc, at) => { const { doc: next, ...rest } = changeMemo(doc, args, at, newId); return { doc: next, ...rest } }),
-    attach: attachSession, detach: detachSession, setRoutine, settings, drop, approve, sendBack, reopen,
+    attach: attachSession, detach: detachSession, settings, drop, approve, sendBack, reopen,
     closeTask, sweepClosed,
   })
 }

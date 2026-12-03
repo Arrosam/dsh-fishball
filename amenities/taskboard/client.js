@@ -7,9 +7,8 @@
  *
  * Two screens share one frame (`Screen`): the board and the settings (auto-update model,
  * paused-by-Stop, imported tasks). The board is read-only (the user, 2026-11-30): no task detail, no
- * edit mode, no routine form; tasks, statuses and routines are Fishball's, through its tools. It shows
- * one stacked bar of the open tasks per status, their average progress, and each task's activation
- * limit, running sessions and wake. A task's card quotes it into Fishball's composer through DSH's own
+ * edit mode; tasks and statuses are Fishball's, through its tools. It shows one stacked bar of the
+ * open tasks per status, their average progress, and each task's running sessions and wake. A task's card quotes it into Fishball's composer through DSH's own
  * quote action (`inputActions.insertQuote`, the one DSH's "Quote" selection pill calls), so the owner
  * tells Fishball what to do in chat. The owner's only writes are Drop (an open task), Approve (one
  * awaiting review, docs/proposals/taskboard-approve/: one click, done) and Reopen (a done or dropped
@@ -23,12 +22,9 @@ window.__ModuleLoader__.load({
     const {
       Button, Tooltip, IconChecklistOutlineRegular, IconArchiveOutlineRegular, IconRefreshOutlineRegular,
       IconChevronDownOutlineRegular, IconCheckCircleFillRegular, IconCloseCircleFillRegular, IconSettingsOutlineRegular, IconCloseOutlineRegular,
-      IconClockOutlineRegular,
     } = require('@deepseek-ai/dsh-client-ui-primitives')
     const h = React.createElement
 
-    /** Seconds per unit: a routine's minimum interval is seconds on the wire (§2). */
-    const SECONDS = Object.freeze({ second: 1, minute: 60, hour: 3600, day: 86400 })
     /** The row's constants as this chunk needs them (restated: a browser chunk imports no module). */
     const BOARD = Object.freeze({
       name: 'fishball-taskboard',
@@ -61,10 +57,10 @@ window.__ModuleLoader__.load({
       dropped: 'dropped',
       running: 'running',
       /**
-       * The wake states the view acts on (TaskView.wake.state); held, expired and waiting-for-owner stay
+       * The wake states the view acts on (TaskView.wake.state); held and waiting-for-owner stay
        * visible beside running sessions (a waiting session blocks the task even while another runs).
        */
-      wakeState: Object.freeze({ waiting: 'waiting', held: 'held', expired: 'expired', waitingForOwner: 'waiting-for-owner' }),
+      wakeState: Object.freeze({ waiting: 'waiting', held: 'held', waitingForOwner: 'waiting-for-owner' }),
       progress: Object.freeze({ min: 0, max: 100 }),
       /** The Reopen line's bound, restated from the host (OWNER.instructionChars): the field stops there. */
       instructionChars: 500,
@@ -79,8 +75,6 @@ window.__ModuleLoader__.load({
       routeSeparator: ' / ',
       /** A session's short id: this prefix and the first characters of its id (the mock's `S-…`). */
       shortId: Object.freeze({ prefix: 'S-', length: 6 }),
-      /** A span as copy, largest unit first (locale key, seconds); units of zero are left out. */
-      spanUnits: Object.freeze([['days', SECONDS.day], ['hours', SECONDS.hour], ['minutes', SECONDS.minute], ['seconds', SECONDS.second]].map(Object.freeze)),
       code: Object.freeze({ stale: 'stale', unavailable: 'board-unavailable', reviewStale: 'REVIEW_STALE', reviewUnavailable: 'REVIEW_UNAVAILABLE' }),
       http: Object.freeze({ ok: 200 }),
       screen: Object.freeze({ board: 'board', settings: 'settings' }),
@@ -102,8 +96,6 @@ window.__ModuleLoader__.load({
       native: Object.freeze({ button: 'button', text: 'text' }),
       icon: 16,
       smallIcon: 14,
-      /** The limit chip's clock, a size below the small icons so the chip stays one text line high. */
-      limitIcon: 12,
       /**
        * The owner's Drop / Reopen slot box (CSS px): the action and the Cancel that replaces it have this
        * one size whatever their icon, so the way back covers exactly the control that was pressed.
@@ -146,13 +138,13 @@ window.__ModuleLoader__.load({
       flip: Object.freeze({ subtasks: 'subtasks:', details: 'details:', note: 'note:', section: 'section:' }),
       mix: Object.freeze({ chip: '14%', summary: '4%', memo: '5%', glowBorder: '55%', glowRing: '14%', doneFill: '6%', error: '8%', reviewBorder: '45%', reviewFill: '5%', badge: '45%', hover: '6%', approveText: '60%', approveHover: '8%' }),
       /** Locale key prefixes of the server's vocabularies; a value without copy is shown as given (or not at all, `wake.`). */
-      vocab: Object.freeze({ status: 'status.', session: 'session.', wake: 'wake.', reason: 'reason.' }),
+      vocab: Object.freeze({ status: 'status.', session: 'session.', wake: 'wake.' }),
       /** The public hooks of the tab's markup (what tests and other parts may read). */
       hook: Object.freeze({
         root: 'data-fishball-taskboard', task: 'data-fishball-task', status: 'data-status', condensed: 'data-condensed', chip: 'data-fishball-status',
         title: 'data-fishball-title', summary: 'data-fishball-taskboard-summary', count: 'data-fishball-count',
         bar: 'data-fishball-status-bar', segment: 'data-fishball-segment', segmentCount: 'data-count', average: 'data-fishball-average',
-        clean: 'data-fishball-board-clean', fish: 'data-fishball-fish', quote: 'data-fishball-quote', limit: 'data-fishball-limit', running: 'data-fishball-running',
+        clean: 'data-fishball-board-clean', fish: 'data-fishball-fish', quote: 'data-fishball-quote', running: 'data-fishball-running',
         confirm: 'data-fishball-confirm', reopenInput: 'data-fishball-reopen-input',
         section: 'data-fishball-status-section', note: 'data-fishball-note', details: 'data-fishball-task-details', memo: 'data-fishball-memo', empty: 'data-fishball-empty',
         foreign: 'data-fishball-foreign', sessionRow: 'data-fishball-session-row', sessionState: 'data-fishball-session-state', shared: 'data-fishball-shared',
@@ -187,7 +179,7 @@ window.__ModuleLoader__.load({
         clamp: 'fb-tb-clamp', link: 'fb-tb-link', meter: 'fb-tb-meter', fill: 'fb-tb-fill', percent: 'fb-tb-percent',
         chip: 'fb-tb-chip', summary: 'fb-tb-summary', counts: 'fb-tb-counts', count: 'fb-tb-count', overall: 'fb-tb-overall',
         stack: 'fb-tb-stack', segment: 'fb-tb-segment', clean: 'fb-tb-clean', fish: 'fb-tb-fish',
-        quote: 'fb-tb-quote', quoteMark: 'fb-tb-quote-mark', limit: 'fb-tb-limit', running: 'fb-tb-running', owners: 'fb-tb-owners', approve: 'fb-tb-approve', slot: 'fb-tb-slot', confirm: 'fb-tb-confirm', input: 'fb-tb-input',
+        quote: 'fb-tb-quote', quoteMark: 'fb-tb-quote-mark', running: 'fb-tb-running', owners: 'fb-tb-owners', approve: 'fb-tb-approve', slot: 'fb-tb-slot', confirm: 'fb-tb-confirm', input: 'fb-tb-input',
         toggle: 'fb-tb-toggle', chevron: 'fb-tb-chevron', mirror: 'fb-tb-mirror', condensed: 'fb-tb-condensed', line: 'fb-tb-line', mark: 'fb-tb-mark', details: 'fb-tb-details',
         group: 'fb-tb-group', groupToggle: 'fb-tb-group-toggle', memo: 'fb-tb-memo', section: 'fb-tb-section', subheading: 'fb-tb-subheading',
         notice: 'fb-tb-notice', error: 'fb-tb-error', empty: 'fb-tb-empty', select: 'fb-tb-select',
@@ -223,17 +215,14 @@ window.__ModuleLoader__.load({
       progress: 'Progress',
       quoteTask: 'Quote {title} in Fishball chat', quoteLabel: 'Task', quoted: 'Quoted task: {title}',
       quoteRefused: "Can't add a quote to this composer right now.",
-      'limit.daily': '≤ {n} wakes/day', 'limit.interval': '≥ {span} apart',
       running1: '1 session running', runningN: '{n} sessions running',
       sessionsOf: 'Sessions attached to {title}', untitledSession: 'Untitled session',
       'session.running': 'running', 'session.waiting': 'waiting for you', 'session.idle': 'idle', 'session.unknown': 'unknown', shared: 'shared',
       unassigned: 'Unassigned sessions',
-      days: '{n}d', hours: '{n}h', minutes: '{n}m', seconds: '{n}s',
       'wake.due': 'Wakes Fishball', 'wake.next': 'Next wake {time}', 'wake.waiting': 'Waiting for the next opportunity',
-      'wake.unknown': 'State unknown', 'wake.expired': 'Routine expired',
+      'wake.unknown': 'State unknown',
       'wake.waiting-for-owner': 'Waiting for you',
       'wake.held': 'Held until you enable imported tasks', 'wake.paused': 'Paused by your Stop',
-      'reason.daily-limit': 'Daily maximum reached', 'reason.min-interval': 'Minimum interval not yet passed', 'reason.next-day': 'Next local day',
       deliveryUnconfirmed: 'Delivery to Fishball unconfirmed', importBlocked: 'Old board not imported',
       importBlockedText: 'The previous task board could not be imported yet ({why}). Nothing was changed; it is tried again at each start.',
       // The owner's Drop, Approve and Reopen.
@@ -281,17 +270,14 @@ window.__ModuleLoader__.load({
       progress: '进度',
       quoteTask: '在 Fishball 对话中引用 {title}', quoteLabel: '任务', quoted: '已引用任务：{title}',
       quoteRefused: '现在无法向此输入框添加引用。',
-      'limit.daily': '每日 ≤ {n} 次唤醒', 'limit.interval': '间隔 ≥ {span}',
       running1: '1 个会话运行中', runningN: '{n} 个会话运行中',
       sessionsOf: '{title} 的关联会话', untitledSession: '无标题会话',
       'session.running': '运行中', 'session.waiting': '等待你处理', 'session.idle': '空闲', 'session.unknown': '未知', shared: '共用',
       unassigned: '未分配的会话',
-      days: '{n} 天', hours: '{n} 小时', minutes: '{n} 分钟', seconds: '{n} 秒',
       'wake.due': '唤醒 Fishball', 'wake.next': '下次唤醒 {time}', 'wake.waiting': '等待下一次时机',
-      'wake.unknown': '状态未知', 'wake.expired': '例程已到期',
+      'wake.unknown': '状态未知',
       'wake.waiting-for-owner': '等待你处理',
       'wake.held': '暂停，直到你启用导入的任务', 'wake.paused': '已因你的停止而暂停',
-      'reason.daily-limit': '已达每日上限', 'reason.min-interval': '最短间隔未满', 'reason.next-day': '等到本地次日',
       deliveryUnconfirmed: '未确认已送达 Fishball', importBlocked: '旧任务板未导入',
       importBlockedText: '暂时无法导入之前的任务板（{why}）。未作任何改动；每次启动时会重试。',
       cancel: '取消',
@@ -387,7 +373,6 @@ window.__ModuleLoader__.load({
       `:is(.${S.card},.${S.line}):hover .${S.quoteMark},.${S.quote}:focus-visible .${S.quoteMark}{color:${accentVar}}`,
       `.${S.chip}{flex-shrink:0;display:inline-flex;align-items:center;gap:5px;height:20px;padding:0 8px;border-radius:var(--dsw-radius-xl);background:${mix(toneVar, BOARD.mix.chip)};font:var(--dsw-font-xxs-12);color:var(--dsw-alias-label-secondary);white-space:nowrap}`,
       `.${S.chip}::before{content:"";width:6px;height:6px;border-radius:50%;background:${toneVar}}`,
-      `.${S.limit}{flex-shrink:0;display:inline-flex;align-items:center;gap:4px;height:20px;padding:0 7px;border:1px solid var(--dsw-alias-border-l3);border-radius:var(--dsw-radius-xl);font:var(--dsw-font-xxs-12);color:var(--dsw-alias-label-secondary);white-space:nowrap}`,
       `.${S.meta}{display:flex;align-items:center;gap:8px;min-width:0;flex-wrap:wrap;font:var(--dsw-font-xxs-12);color:var(--dsw-alias-label-secondary)}`,
       `.${S.slot}{margin-inline-start:auto;flex:none;display:inline-flex}`,
       // An awaiting-review card's Approve sits immediately left of Drop (the approved design); the pair
@@ -690,42 +675,20 @@ window.__ModuleLoader__.load({
       ? h('ul', { className: S.sessions, 'aria-label': label }, sessions.map((session) => h(SessionRow, { key: session.bindingId ?? session.sessionId, t, session })))
       : null)
 
-    /** "4h", "1h 30m", "1m 30s": a span of seconds exactly. */
-    function spanText(t, seconds) {
-      let rest = seconds
-      return BOARD.spanUnits.map(([key, size]) => { const n = Math.floor(rest / size); rest -= n * size; return n > 0 ? t(key, { n }) : '' })
-        .filter(Boolean).join(BOARD.classSeparator)
-    }
-    /**
-     * A routine's activation limit as the card's chip: "≤ 3 wakes/day", "≥ 4h apart" or both. Nothing
-     * without a gate (the user, 2026-11-30: no "No limit" chip); a duration is the routine's expiry,
-     * not a limit, and shows only as the expired wake.
-     */
-    function limitText(t, routine) {
-      const daily = Number.isInteger(routine?.maxWakesPerDay) ? t('limit.daily', { n: routine.maxWakesPerDay }) : undefined
-      const interval = Number.isInteger(routine?.minIntervalSeconds) ? t('limit.interval', { span: spanText(t, routine.minIntervalSeconds) }) : undefined
-      return joinText(daily, interval) || undefined
-    }
-    const LimitChip = ({ t, routine }) => {
-      const text = limitText(t, routine)
-      return text ? h('span', { className: S.limit, [HOOK.limit]: true }, h(IconClockOutlineRegular, { size: BOARD.limitIcon }), text) : null
-    }
-    /** Why a waiting task waits (daily-limit, min-interval); nothing for a reason that only repeats the state. */
-    const reasonText = (t, wake) => vocabText(t, BOARD.vocab.reason, wake?.reason, null)
     /** A task's wake line; nothing for a state without copy (running, not-actionable). */
     const wakeText = (t, wake, clock) => (wake?.state === BOARD.wakeState.waiting && Number.isFinite(wake.nextAt)
-      ? joinText(t('wake.next', { time: clock(wake.nextAt) }), reasonText(t, wake))
+      ? t('wake.next', { time: clock(wake.nextAt) })
       : vocabText(t, BOARD.vocab.wake, wake?.state, null))
     /** The attached sessions this snapshot confirms running (idle and unknown never count). */
     const runningOf = (task) => list(task.sessions).filter((session) => session.state === BOARD.running).length
 
     /**
      * What keeps a task going, replacing the old "Waiting: session running": "2 sessions running" while
-     * any runs, else the host's wake line. A held or expired wake stays beside running work, so an
+     * any runs, else the host's wake line. A held wake stays beside running work, so an
      * unconfirmed delivery is never masked (the approved design); so does "Waiting for you", since a
      * waiting session holds the task blocked whatever else runs.
      */
-    const BESIDE_RUNNING = Object.freeze([BOARD.wakeState.held, BOARD.wakeState.expired, BOARD.wakeState.waitingForOwner])
+    const BESIDE_RUNNING = Object.freeze([BOARD.wakeState.held, BOARD.wakeState.waitingForOwner])
     function WakeMeta({ t, task, clock }) {
       const running = runningOf(task)
       const wakeShown = running === 0 || BESIDE_RUNNING.includes(task.wake?.state)
@@ -837,7 +800,7 @@ window.__ModuleLoader__.load({
     const TaskNode = ({ task, view }) => h(view.shape.allClosed(task) ? CondensedRow : FullRow, { task, view })
 
     /**
-     * A full card: title (quoting it), status, progress, activation limit and the owner's Drop; what
+     * A full card: title (quoting it), status, progress and the owner's Drop; what
      * keeps it going (running sessions or the wake); its sessions; its note; then its subtasks. A closed
      * parent of open work is a full card too: it shows no progress and offers Reopen.
      */
@@ -859,7 +822,6 @@ window.__ModuleLoader__.load({
             // A closed task's progress and wakes no longer matter (the user, 2026-11-22): no bar.
             open ? h(Meter, { value: task.progress, max: BOARD.progress.max, label: t('progress') }) : null,
             open ? h('span', { className: S.percent }, percentText(task.progress)) : null,
-            h(LimitChip, { t, routine: task.routine }),
             h(OwnerActions, { task, kind, view })),
           isPending(view, task, BOARD.owner.drop) ? h(DropConfirm, { task, view }) : null,
           isPending(view, task, BOARD.owner.reopen) ? h(ReopenConfirm, { task, view }) : null,

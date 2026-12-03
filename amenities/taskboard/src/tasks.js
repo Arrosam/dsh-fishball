@@ -1,16 +1,14 @@
 /**
  * The board document's bookkeeping beside the task rules (contract §2–§3.1, §6): attachments,
  * per-task activity, the host-forced statuses (blocked while a session waits, in_progress while one
- * runs) and routine expiry. There is no review queue (the
- * user, 2026-11-29: every allowed change applies directly; awaiting_review is an ordinary status). Pure: every function
+ * runs). Pure: every function
  * takes the document and returns the next one (the same object when nothing changed); the caller
  * passes the clock, ids and the observed session states (`stateOf(binding)`).
  */
 import {
   ACTIVITY, BLOCKED_REASON, CLOSED_STATUSES, END_REASON, ID, LIMITS, SESSION_STATE, STATUS, TEXT,
 } from './constants.js'
-import { blockedForWaiting, forcedBlocked, forcedInProgress, waitEnded } from './rules.js'
-import { isExpired } from './routine.js'
+import { forcedBlocked, forcedInProgress, waitEnded } from './rules.js'
 import { revisedTask } from './board.js'
 
 export const isActive = (binding) => binding.endedAt === null
@@ -118,32 +116,10 @@ export function closeBindings(doc, match, reason, at) {
   if (closing.length === 0) return doc
   let next = { ...doc, bindings: pruned(doc.bindings.map((binding) => closing.includes(binding) ? { ...binding, endedAt: at, endReason: reason } : binding)) }
   for (const binding of closing) next = withActivity(next, binding.taskId, ACTIVITY.detach, TEXT.because(binding.sessionId, reason), at)
-  // Losing a session is an edge for its task: its next eligibility is a fresh episode.
-  return newEpisode(next, closing.map((binding) => binding.taskId))
+  return next
 }
 
-/** Clear the episode marker without dropping a task's wake history or last stop. */
-export const withoutEpisode = ({ eligibleSince: _gone, ...rest }) => rest
-
-/**
- * Start a new wake episode for these tasks (contract §5 "Edges"): a return, a closed binding or a
- * routine change lets an eligible task wake again at once (or as its gates allow), even when no
- * evaluation saw it ineligible in between (a session may run and return between two polls).
- */
-export function newEpisode(doc, taskIds) {
-  const affected = taskIds.filter((id) => doc.wakes[id]?.eligibleSince !== undefined)
-  if (affected.length === 0) return doc
-  const wakes = { ...doc.wakes }
-  for (const id of affected) wakes[id] = withoutEpisode(wakes[id])
-  return { ...doc, wakes }
-}
-
-/**
- * The status (and block reason) the host forces on this task now (rules.js), or undefined. A wait
- * that ends always returns the task to in_progress (who set blocked is not tracked); a routine that
- * expired meanwhile is handled after this (expireRoutines, in the same evaluation), so the task then
- * goes in_progress → blocked for the expiry rather than being left in_progress with no wake (§6).
- */
+/** The status and reason the host forces from observed session state. */
 function hostChange(task, sessions) {
   // Native waits keep their original lifecycle; an authored block owns its own unblock condition.
   if (task.status === STATUS.blocked && task.block) return undefined
@@ -172,48 +148,4 @@ export function forceHostStatuses(doc, stateOf, { at, held = new Set() }) {
   })
   if (moved.length === 0) return { doc, moved }
   return { doc: withTasks(doc, tasks, { at }), moved }
-}
-
-/**
- * Routine expiry (contract §6): each task whose routine period expired and was not yet handled gets
- * `expiredPeriod`; an in_progress task that is not held by a running or waiting session becomes
- * blocked with reason routine_expired; todo, blocked and awaiting_review keep their status (and a
- * block its reason: who set blocked is not tracked) and get the notice only. A task held by a
- * running or waiting session, or still blocked for a wait (a session's state unknown), is handled
- * once that ends (the period stays pending until then): the scheduler forces host statuses first,
- * so a task whose wait ended is in_progress again and is blocked for the expiry here. Fishball's one
- * notice is sent when the task is actually handled (`held` tasks, being closed, wait); a task that is in_progress again later in the
- * same period (a session ran, or a wait ended) is blocked again without a second notice.
- * done/dropped expire silently.
- * @returns {{doc, notices: {task, from}[]}} the tasks Fishball must be told about once.
- */
-export function expireRoutines(doc, stateOf, { now, held = new Set() }) {
-  const notices = []
-  let next = doc
-  for (const [taskId, routine] of Object.entries(doc.routines)) {
-    const task = next.tasks.find((item) => item.id === taskId)
-    if (!task || held.has(taskId) || !isExpired(routine, now)) continue
-    const handled = next.wakes[taskId]?.expiredPeriod === routine.period
-    // A handled period needs no more unless its task is in_progress again (a session ran, or a wait
-    // ended, after the expiry): it is blocked again, silently (one notice per period), so an expired
-    // task is never left in_progress with no wake (§6).
-    if (handled && task.status !== STATUS.inProgress) continue
-    const sessions = sessionsOf(next, taskId, stateOf)
-    if (anyIn(sessions, SESSION_STATE.running) || anyIn(sessions, SESSION_STATE.waiting) || blockedForWaiting(task)) continue
-    // `issued: []` first: a task never woken yet (now every todo task) still gets a whole wake record,
-    // which the view, the scheduler and the owner's Reopen read.
-    if (!handled) next = { ...next, wakes: { ...next.wakes, [taskId]: { issued: [], ...(next.wakes[taskId] ?? {}), expiredPeriod: routine.period } } }
-    if (CLOSED_STATUSES.includes(task.status)) continue
-    // Only in_progress has an expiry move (the status table, the user 2026-11-30); todo, blocked and
-    // awaiting_review keep their status (and a block its reason) and get the notice only. An expired
-    // routine wakes nothing more (wake.js isEligible) until it is renewed or cleared.
-    if (task.status === STATUS.inProgress) {
-      next = withStatus(next, task, STATUS.blocked, now, BLOCKED_REASON.routineExpired)
-    }
-    const after = next.tasks.find((item) => item.id === taskId).status
-    const moved = after === task.status ? after : task.status + TEXT.arrow + after
-    next = withActivity(next, taskId, ACTIVITY.expiry, TEXT.because(moved, BLOCKED_REASON.routineExpired), now)
-    if (!handled) notices.push({ task: next.tasks.find((item) => item.id === taskId), from: task.status })
-  }
-  return { doc: next, notices }
 }

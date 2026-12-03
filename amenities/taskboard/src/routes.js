@@ -1,8 +1,7 @@
 /**
  * The owner's routes (contract §4) on DSH's owner-only `connection.fetch`: read and follow the one
  * board, drop, approve or reopen a task, change the settings, list the models the updater may use. The
- * board is read-only otherwise (the user, 2026-11-30): the whole-board save and the routine form are gone;
- * tasks, statuses and routines are Fishball's, through its tools. Without a compatible Fishball core every route answers 503
+ * board is read-only otherwise (the user, 2026-11-30): tasks and statuses are Fishball's, through its tools. Without a compatible Fishball core every route answers 503
  * `board-unavailable`: the board is Fishball's, and the general per-session routes are gone
  * (a stale client naming a session is never redirected to Fishball's board).
  */

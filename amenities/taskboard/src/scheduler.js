@@ -1,90 +1,72 @@
-/**
- * Reserve one merged wake per settled coordinator stop. The reservation, Todo version watermarks,
- * and legacy routine debits commit together. Retry the immutable batch with the same dedupe key.
- */
+/** Reserve one merged wake per settled coordinator stop; retry it under the same dedupe key. */
 import { ACTIVITY, CLOSED_STATUSES, LOG, SCHEDULE, NAMESPACE, STATUS } from './constants.js'
-import { resolveBlocks } from './blocks.js'
-import { isEligible, wakeEntry, wakeNotice, expiryNotice } from './wake.js'
-import { dailyUsage, issuedThisEpisode, recordWake, routineOpensAt } from './routine.js'
-import { expireRoutines, forceHostStatuses, sessionsOf, withActivity, withoutEpisode } from './tasks.js'
+import { HOOK, resolveBlocks } from './blocks.js'
+import { isEligible, WAKE_TEXT, wakeEntry, wakeNotice } from './wake.js'
+import { forceHostStatuses, sessionsOf, withActivity } from './tasks.js'
 
 const noticeKey = (noticeId) => SCHEDULE.notifyKeyPrefix + noticeId
-const NOTICE = SCHEDULE.notice
 const batchSeparator = '\n\n'
-const ownsWake = (item, task) => item.owner && item.taskIds?.includes(task.id)
+const ownsWake = (item, task) => item.taskIds?.includes(task.id)
   && (item.closed ? task.status === STATUS.done : !CLOSED_STATUSES.includes(task.status))
 
-export function plan(doc, { now, stopKey, deliverable, stateOf, timeZone, newId, held = new Set() }) {
-  // Expiry wins a tie with a work wake. Owner actions hold their tasks out of host reconciliation.
+function dependencyChange(task, byId, prior) {
+  const block = task.block
+  if (task.status !== STATUS.blocked || block?.hook.kind !== HOOK.dependency || block.unlockedAt != null) return undefined
+  const status = byId.get(block.hook.taskId)?.status ?? null
+  const changed = prior?.id === block.id && prior.status !== status
+  // Capture the baseline even while no delivery is possible. Keep a change pending until reserved.
+  return { id: block.id, status, pending: changed || (prior?.id === block.id && prior.pending === true) }
+}
+
+export function plan(doc, { now, stopKey, deliverable, stateOf, newId, held = new Set() }) {
   const blocks = resolveBlocks(forceHostStatuses(doc, stateOf, { at: now, held }).doc, { now, held })
-  const expired = expireRoutines(blocks.doc, stateOf, { now, held })
-  const expiries = expired.notices
-  let next = expired.doc
-  let nextAt = blocks.nextAt
+  let next = blocks.doc
+  const byId = new Map(next.tasks.map((task) => [task.id, task]))
   const wakes = { ...next.wakes }
   const canReserve = deliverable && stopKey != null && next.stops !== stopKey && !next.outbox.some((item) => item.cycle)
   const pending = next.outbox.filter((item) => item.wake && !item.cycle)
-  const actionable = pending.filter((item) => !item.taskIds?.length || next.tasks.some((task) =>
-    !held.has(task.id) && ownsWake(item, task)))
+  const actionable = pending.filter((item) => !item.taskIds?.length || item.taskIds.some((id) => {
+    const task = byId.get(id)
+    return task && !held.has(id) && ownsWake(item, task)
+  }))
   const entries = []
   const members = new Set(actionable.flatMap((item) => item.taskIds ?? []))
   for (const task of next.tasks) {
     if (held.has(task.id)) continue
-    const before = wakes[task.id] ?? { issued: [] }
+    const prior = wakes[task.id] ?? { issued: [] }
+    const dependency = dependencyChange(task, byId, prior.dependency)
+    if (dependency) wakes[task.id] = { ...prior, dependency }
+    if (!canReserve || task.hold || members.has(task.id)) continue
     const sessions = sessionsOf(next, task.id, stateOf)
-    if (task.status === STATUS.todo && !task.hold && before.todoVersion !== task.version) {
-      if (canReserve) {
-        // Send-back and unblock already explain this exact version; never add a second Todo entry.
-        if (!actionable.some((item) => ownsWake(item, task) && (item.taskVersion ?? task.version) === task.version)) {
-          entries.push(wakeEntry({ task, sessions }))
-        }
-        members.add(task.id)
-        wakes[task.id] = { ...before, todoVersion: task.version }
-      }
-      continue
-    }
-    const routine = next.routines[task.id]
-    if (!isEligible({ task, sessions, routine, now })) {
-      if (before.eligibleSince !== undefined) wakes[task.id] = withoutEpisode(before)
-      continue
-    }
-    const wake = before.eligibleSince === undefined ? { ...before, eligibleSince: now } : before
-    wakes[task.id] = wake
-    const opens = routine ? routineOpensAt(routine, wake, now, timeZone).at : undefined
-    if (opens !== undefined && now < opens) nextAt = Math.min(nextAt ?? opens, opens)
-    if (!canReserve || members.has(task.id) || !(routine ? now >= opens : !issuedThisEpisode(wake))) continue
-    const issued = recordWake(wake.issued, now)
-    wakes[task.id] = { ...wake, issued }
-    entries.push(wakeEntry({ task, sessions, usage: dailyUsage(routine, issued, now, timeZone) }))
+    const active = isEligible({ task, sessions })
+    if (!active && !dependency?.pending) continue
+    entries.push(wakeEntry({ task, sessions, instruction: active ? undefined : WAKE_TEXT.dependencyChanged }))
     members.add(task.id)
-  }
-  for (const routine of Object.values(next.routines)) {
-    if (routine.expiresAt !== null && routine.expiresAt > now) nextAt = Math.min(nextAt ?? routine.expiresAt, routine.expiresAt)
+    wakes[task.id] = { ...prior, lastAt: now, ...(dependency ? { dependency: { ...dependency, pending: false } } : {}) }
   }
   let outbox = next.outbox
-  if (expiries.length > 0) outbox = [...outbox, { noticeId: newId(NOTICE.expiry), taskIds: [], text: expiryNotice(expiries), wake: false }]
   if (canReserve) {
     const texts = [...(entries.length ? [wakeNotice(entries)] : []), ...actionable.map(({ text }) => text)]
-    // A temporarily held task's notice must survive; one already closed/gone cannot become actionable again.
     outbox = outbox.filter((item) => !pending.includes(item) || (
-      !actionable.includes(item) && next.tasks.some((task) => held.has(task.id) && ownsWake(item, task))))
+      !actionable.includes(item) && item.taskIds?.some((id) => held.has(id) && byId.has(id) && ownsWake(item, byId.get(id)))))
     if (texts.length > 0) {
-      const noticeId = newId(NOTICE.wake)
+      // A single old notice can preserve its identity across an upgrade or restart.
+      const noticeId = actionable.length === 1 && entries.length === 0 ? actionable[0].noticeId : newId(SCHEDULE.notice.wake)
       for (const taskId of members) next = withActivity(next, taskId, ACTIVITY.wake, noticeId, now)
       outbox = [...outbox, { noticeId, taskIds: [...members], text: texts.join(batchSeparator), cycle: stopKey, wake: true }]
       next = { ...next, stops: stopKey }
     }
   }
-  return { doc: { ...next, wakes, outbox, heldStop: stopKey ?? null }, expiries, nextAt }
+  return { doc: { ...next, wakes, outbox, heldStop: stopKey ?? null }, nextAt: blocks.nextAt }
 }
 
 /**
  * @param deps.store - the board store; deps.stateOf(binding) - observed session state;
  * @param deps.deliverable(doc) - Fishball idle, not paused (doc.paused), no open card, core bound;
- * @param deps.notify(input) - core's manager.notify; deps.timeZone() - the owner's zone;
+ * @param deps.notify(input) - core's manager.notify;
  * @param deps.now, deps.newId, deps.logger.
  */
-export function createScheduler({ store, stateOf, deliverable, notify, timeZone, now, newId, logger }) {
+export function createScheduler({ store, stateOf, deliverable, notify, now, newId, logger }) {
   let timer
   let tail = Promise.resolve()
   /** taskId → how many owner actions hold it out of waking now (`hold`). */
@@ -130,7 +112,7 @@ export function createScheduler({ store, stateOf, deliverable, notify, timeZone,
       if (disposed || !store.canWrite()) return
       if (stopKey !== undefined) currentCycle = stopKey
       const { result } = await store.change((doc) => {
-        const planned = plan(doc, { now: now(), stopKey: currentCycle, deliverable: deliverable(doc), stateOf, timeZone: timeZone(doc), newId, held: new Set(holds.keys()) })
+        const planned = plan(doc, { now: now(), stopKey: currentCycle, deliverable: deliverable(doc), stateOf, newId, held: new Set(holds.keys()) })
         return { doc: planned.doc, nextAt: planned.nextAt }
       })
       arm(result.nextAt)
@@ -143,7 +125,7 @@ export function createScheduler({ store, stateOf, deliverable, notify, timeZone,
   return Object.freeze({
     evaluate,
     /**
-     * Keep `taskId` from waking Fishball, and from any host-forced status or expiry, until the
+     * Keep `taskId` from waking Fishball, and from any host-forced status change, until the
      * returned release is called (a close, service.js closeTask: its stops end a wait or a run, which
      * would otherwise move the task or wake Fishball for the task being closed). A reserved wake of it
      * is not sent meanwhile either.

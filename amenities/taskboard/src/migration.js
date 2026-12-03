@@ -1,6 +1,6 @@
 /**
  * The one-time cutover into Fishball's board (contract §8; cutover.md). It is a copy: it never
- * attaches a session, sends data to a model, starts a routine or wakes Fishball, and never changes
+ * attaches a session, sends data to a model, or wakes Fishball, and never changes
  * an old domain. Exactly one source is imported, in this order:
  * 1. the staging general board's row of the VERIFIED manager session (`taskboard_sessions`): core's
  *    durable manager record names it and that session's own log, read cold, names the same id;

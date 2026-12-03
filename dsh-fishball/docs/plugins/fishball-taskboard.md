@@ -16,10 +16,8 @@ with the user's decision on `in_progress` of the same day (§3.1). It **replaces
   session is identified by `(targetId, endpointEpoch, sessionId)`: core's local target id and epoch
   and the remote root session id. It may serve several tasks; it is shown under each.
 - **Host-enforced statuses** (§3.1). No model approves or infers a transition.
-- **Event-driven wakes** (§5): a new or changed Todo, an unblock, or a review decision nudges Fishball.
-  One merged nudge per settled stop; each Todo version nudges at most once. Existing work-session
-  eligibility and configured routine gates remain per task.
-- **Routines** (§6): per-task frequency, duration, expiry.
+- **Reminders** (§5): Todo is passive context; unfinished active work, changed or lifted block
+  constraints and fired watches can nudge Fishball. Routines and wake limits are removed.
 - **Auto-update** (§7): when an attached session returns, one tool-less request, with a model the owner
   picked from Fishball's own DSH, records progress and notes on that session's tasks only. Never a status.
 - **Native /goal is no longer taken over**: the bundle patches no longer disable the goal driver or bar.
@@ -33,8 +31,7 @@ starts from the previous commit; a write with an unknown outcome stops all later
 { revision,                         // +1 per committed change
   tasks:  Task[], memos: Memo[],
   bindings: Binding[],              // active and closed attachments (closed kept as history, bounded)
-  routines: { [taskId]: Routine },
-  wakes:  { [taskId]: WakeState },  // issued instants, last stop key, expired period
+  wakes:  { [taskId]: WakeState },  // last wake and dependency observation
   stops:  '<managerSessionId>|<seq>' | null,  // the last manager stop evaluated (dedupe)
   heldStop: same | null,            // a stop that arrived while delivery was held; used when it opens
   outbox: [{noticeId, taskIds, text, wake, unconfirmed?}],  // reserved notices until core accepts them (same dedupe key on retry)
@@ -47,14 +44,11 @@ starts from the previous commit; a write with an unknown outcome stops all later
   cutoverBlocked: null | { why, at },  // the cutover could not run yet (no ownership proof, unreadable source); retried at each start
   activity: { [taskId]: Activity[] } }  // Activity = {at, kind, text}; latest 20 per task, newest first
 Task    = { id: 't_<uuid>', parentId, title, note, status, progress, version, createdAt, updatedAt,
-            blockedReason?: 'routine_expired' | 'waiting_for_owner', hold?: true }   // hold: imported, not yet enabled
+            blockedReason?: 'waiting_for_owner', hold?: true }   // hold: imported, not yet enabled
 Binding = { bindingId, taskId, targetId, endpointEpoch, sessionId, title, attachedAt,
             endedAt: null | number, endReason: null | 'detached'|'released'|'retired'|'deleted'|'dropped'|'closed',
             lastReport?: { at, outcome, text, truncated } }
-Routine = { maxWakesPerDay: int ≥ 1 | null, minIntervalSeconds: int ≥ 1 | null,
-            durationSeconds: int ≥ 1 | null (null = unlimited), startAt, expiresAt | null, period }
-WakeState = { issued: number[] (epoch ms, latest 64), stopKey?: string, edge?: number,
-              expiredPeriod?: number }
+WakeState = { lastAt?: number, dependency?: {id, status, pending} }
 ```
 
 Ordinary edits and automatic progress updates apply directly. An explicit move to `awaiting_review`
@@ -101,13 +95,11 @@ returns the new `revision`.
 | `taskboard_memo` | `id?`, `text?`, `delete?`: no `id` adds a memo (`text`); `id` + `text` replaces its text; `id` + `delete: true` deletes it | `{ok, revision, memo}`; a delete answers `{ok, revision, deleted: id}` |
 | `taskboard_attach` | `taskId`, `sessionId`, `target?` (targetId or target name; optional when exactly one target is connected), `expectedVersion?` | `{ok, revision, bindingId, sessionState, from, to}` |
 | `taskboard_detach` | `taskId`, `bindingId` | `{ok, revision, closed: bool}` |
-| `taskboard_set_routine` | `taskId`, `expectedVersion?`, and either `clear: true` or `maxWakesPerDay?`, `minIntervalSeconds?`, `durationSeconds?` / `unlimited: true`, `renew?` | `{ok, revision, routine, timeZone, today:{date, used, limit}, nextAt?, task}` |
 
 TaskView = Task + `sessions:[{bindingId, targetId, endpointEpoch, sessionId, title, state, shared, lastReport?}]`,
 `allowed` (the statuses a manual change may pick now, §3.1; `[]` while locked), `lock?` (`{code, hint}` while a
-waiting, running or unknown session locks the status), `routine?` (with `today: {date, used, limit}`), `wake: {state, reason, nextAt?, lastAt?}`
-(`state` `waiting-for-owner` while an attached session waits, the card's "Waiting for you"; `reason` is the state, or
-`daily-limit` / `min-interval` / `next-day` while a routine holds it; `delivery: 'unconfirmed'` while a reserved
+waiting, running or unknown session locks the status), `wake: {state, reason, nextAt?, lastAt?}`
+(`state` `waiting-for-owner` while an attached session waits, the card's "Waiting for you"; `reason` is the state; `delivery: 'unconfirmed'` while a reserved
 wake was not accepted by core), `activity`. `unassigned` lists the managed sessions the connected targets list
 now that are attached to no task (shown, never turned into tasks). `unfinished` counts tasks not `done`/`dropped`.
 In the view `imported` also carries `held`, the number of tasks still held.
@@ -228,9 +220,7 @@ A previously stored result summary is displayed as a result; no verification ste
 - **Reopen** (a `done` or `dropped` task, `POST …/reopen {taskId, expectedVersion, instruction}`):
   status `todo` with no session attached (a closed task has none, §3.1), an `owner` activity line, and
   the owner's one-time wake reserved in the same commit: the `todo` wake entry, then the owner's
-  instruction JSON-quoted on its own line. This also counts as the wake for that Todo version (§5).
-  Reopen is debited like any routine wake (today's count, the next
-  interval) but not held by the routine's gates, and is retired unsent only if the task is closed again first. `instruction`: required (the user, 2026-11-30: a reopen says why and how to go on), one line, 1 to 500
+  instruction JSON-quoted on its own line. This is an explicit owner instruction, not a Todo reminder. `instruction`: required (the user, 2026-11-30: a reopen says why and how to go on), one line, 1 to 500
   code points after trimming; missing, blank, multi-line or longer is `invalid-input` field `instruction`. An open task is refused
   `STATUS_TRANSITION_NOT_ALLOWED`.
 - **Approve** (`POST …/approve {taskId, expectedVersion, reviewId, feedback?}`): commit `done` via
@@ -251,8 +241,7 @@ A previously stored result summary is displayed as a result; no verification ste
 The right-sidebar **Task board** tab and its header entry appear only on the Fishball manager's
 conversation (the page stream's frame names `managerSessionId`); another session's tab says the task
 board belongs to Fishball and shows no data. **The board is read-only** (the user, 2026-11-30): there
-is no task detail, no edit mode, no routine form and no hard delete. Tasks, notes, statuses and
-routines are set by Fishball with its tools; the owner tells Fishball in chat. Approved design:
+is no task detail, no edit mode and no hard delete. Tasks, notes and statuses are set by Fishball with its tools; the owner tells Fishball in chat. Approved design:
 [docs/proposals/taskboard-quotes/](<../proposals/taskboard-quotes/README.md>), with the user's later
 change to the summary.
 
@@ -266,10 +255,9 @@ change to the summary.
   parent with their own status chip; a closed root with an open descendant is visible by default.
   Closed-only sections start collapsed.
 - **A card** (closed subtrees condense): title,
-  status, progress (open only), an **activation limit** chip only when the routine sets a gate
-  ("≤ 3 wakes/day", "≥ 4h apart", or both; no chip otherwise), and what keeps the task going: "1
+  status, progress (open only), and what keeps the task going: "1
   session running" / "N sessions running" (running confirmed in this snapshot; idle and unknown never
-  count), else the host's wake line; a held or expired wake stays beside running work. Every attached
+  count), else the host's wake line; a held wake stays beside running work. Every attached
   session is listed (`S-…` short id, title, running / waiting for you / idle / unknown, shared).
   While an attached session waits on the owner the chip reads blocked and the wake line reads "Waiting
   for you", beside any running work.
@@ -315,53 +303,25 @@ Errors: 400 `invalid-input`/`limit-reached` with `field`; 409 `stale` and the tr
 
 ## 5. Waking Fishball
 
-An unheld Todo nudges once for its task version, regardless of routine. An in-progress task is
-eligible when it is not held, its routine has not expired, and no attachment is running, waiting
-or unknown. Zero attachments count as zero running. Without a routine, an unchanged eligible
-in-progress task does not nudge again on the next coordinator stop. A configured routine keeps its
-time gates (§6).
+**Passive:** A Todo never starts a turn. The coordinator sees all Todo tasks in its prompt context
+whenever it runs for something else, alongside each dependency block’s current dependency status
+and any admitted feedback answers for blocks that are still open.
 
-When the coordinator settles idle and is not paused, the scheduler merges eligible work, unblocks
-and review decisions into at most one notification for that stop. The settled stop and each Todo
-version in the reserved batch are recorded in the same write. A retry keeps the batch and its dedupe
-key; it never creates a new wake for the same reservation. Reopen, Send back and unblock do not
-also get a generic Todo entry for the same version. An approved task's Done notice asks for no
-further work.
+**Active:** In-progress tasks with no running, waiting or unknown attached sessions may nudge the
+coordinator when idle. A locked block does not repeat: a dependency status change can nudge once,
+and time, a completed dependency or user feedback unlocks it. An unlocked task that is still
+blocked sends “constraint lifted, task still blocked” on subsequent coordinator stops until it
+leaves `blocked`. A watching hook moves its task to in-progress and supplies the wake reason.
 
-Titles, notes and reports are quoted data. **Owner Stop**: a manager `turn/end` aborted by the user
-latches `paused`; nothing is delivered until the owner's next own message to Fishball or Resume.
-**Returns**: a managed session's `turn-finished` for a session attached to any task is intercepted
-(`events.intercept`), so core does not wake Fishball for it; its report reaches Fishball as a held
-notice (admitted at its next turn) and as the binding's `lastReport`. Unattached sessions keep core's
-ordinary handling.
+At most one reserved task-board wake is sent per settled coordinator stop, including owner
+review decisions. Retries use the same dedupe key. Owner Stop holds automatic wakes until the
+owner speaks or resumes. An attached worker return is intercepted; its report is available as
+held context and on its binding. Other workers keep core’s ordinary return handling.
 
-## 6. Routines
+## 6. Removed routine settings
 
-`maxWakesPerDay` (count of issued wakes in the owner's local calendar day, resetting at local
-midnight) and/or `minIntervalSeconds` (elapsed time since the last issued wake); when both are set,
-both must hold (equality passes). At least one is required. `durationSeconds` gives `expiresAt = startAt +
-duration`; `unlimited` means no expiry. Opportunities:
-- an **edge** (§5) may use a remaining slot as soon as both gates pass, else it waits for the earliest
-  boundary where they do;
-- while a task stays eligible after a wake (nobody changed anything), the next opportunity is
-  `lastWake + minInterval` when an interval is set, else the next local midnight;
-- a Fishball stop alone does not rearm a routine; sleep accrues at most one opportunity.
-Usage is kept as issued instants: editing, clearing, re-adding or renewing never refunds it. An
-ordinary edit keeps `startAt`; `renew` restarts the duration (a new `period`).
-
-**Expiry** (at or after `expiresAt`, checked before any wake, after the host-derived statuses of
-§3.1): only an `in_progress` task changes status (the status table, the user 2026-11-30): it becomes
-`blocked` with `blockedReason: 'routine_expired'`. A `todo`, `blocked` or `awaiting_review` task
-keeps its status (a block keeps its reason: who set it is not tracked) and gets the notice only.
-While an attached session runs or waits, or the task is still `blocked` for a wait (a session's state
-unknown), the expiry waits: when the wait ends the task returns to `in_progress` (rule 0) and is then
-blocked for the expiry in the same evaluation, so an expired task is never left in progress without
-work. The same holds later in a handled period: a task that is `in_progress` again (a session ran
-on it, or a wait ended) is blocked for the expiry again once its sessions stop, without a second notice. Its schedule closes: no further work wakes until the owner
-renews or removes the routine. Fishball gets **one** notice per task and period (not counted as a
-wake). *Provisional (open with the user):* the `todo` case (status kept, one notice, no more wakes).
-`done`/`dropped` tasks expire silently. A routine change raises the task's `version`. Periods only rise: clearing and re-adding a routine starts a
-new period, never one whose expiry was already handled.
+There are no wake limits, repeat intervals, durations or expiries. Existing versions of the store
+are read in place; obsolete routine fields are inert, without a user-data migration.
 
 ## 7. Auto-update
 

@@ -17,7 +17,7 @@ import { createHash } from 'node:crypto'
 import { ACTIONABLE_STATUSES, ACTIVITY, HOST, LIMITS, LOG, NAMESPACE, SCHEDULE, TEXT as BOARD_TEXT } from './constants.js'
 import { ANSWER, WHY } from './updater-constants.js'
 import { codePoints, extraKey, isProgress, isRecord, revisedTask } from './board.js'
-import { activeBindings, isActive, newEpisode, withActivity } from './tasks.js'
+import { activeBindings, isActive, withActivity } from './tasks.js'
 
 const KEY = Object.freeze({ algorithm: 'sha256', encoding: 'hex' })
 const receiptOf = (event) => createHash(KEY.algorithm).update(JSON.stringify([event.source?.targetId, event.source?.endpointEpoch, event.eventId])).digest(KEY.encoding)
@@ -88,7 +88,7 @@ export function createReturns({ store, sessions, scheduler, model, instance, now
         ...doc, receipts: [...doc.receipts, receipt].slice(-LIMITS.receipts), outbox: [...doc.outbox, notice],
         bindings: doc.bindings.map((binding) => ids.has(binding.bindingId) ? { ...binding, lastReport } : binding),
       }
-      next = newEpisode(log(next, taskIds, ACTIVITY.return, lastReport.text, at), taskIds)
+      next = log(next, taskIds, ACTIVITY.return, lastReport.text, at)
       return { doc: next, bindings }
     })
     return result.bindings

@@ -7,11 +7,10 @@
 import { defineTool } from '@deepseek-ai/dsh-tools'
 import { LIMITS, MANUAL_TABLE_TEXT, STATUS, STATUSES, TOOL } from './constants.js'
 import { isRecord, refusalValue } from './board.js'
-import { ROUTINE_ARGS } from './routine.js'
 
 const open = STATUSES.filter((status) => status !== STATUS.inProgress).join(' | ')
 const TEXT = Object.freeze({
-  read: 'Read your task board: every task (a tree by parentId) with its status, progress, note, attached sessions (and whether each is running, waiting for the owner, idle or unknown), routine, wake state, allowed status changes and recent activity; your memos; the connected DSH targets; and the managed sessions attached to no task (unassigned). Pass taskIds to read only those tasks.',
+  read: 'Read your task board: every task (a tree by parentId) with its status, progress, note, attached sessions (and whether each is running, waiting for the owner, idle or unknown), wake state, allowed status changes and recent activity; your memos; the connected DSH targets; and the managed sessions attached to no task (unassigned). Pass taskIds to read only those tasks.',
   taskIds: 'Optional: a JSON array of task ids (t_…) to read; omit for the whole board.',
   add: `Add tasks to your board. To break a goal into parts, pass its id as parentId and the parts as tasks; each item may hold its own subtasks (at most ${LIMITS.depth} levels). New tasks are always todo. One invalid item refuses the whole call.`,
   tasks: `A JSON array of 1 or more items {title, note?, progress?, subtasks?}: title 1–${LIMITS.titleChars.max} characters, note up to ${LIMITS.noteChars.max}, progress a whole number ${LIMITS.progress.min}–${LIMITS.progress.max}.`,
@@ -35,13 +34,6 @@ const TEXT = Object.freeze({
   taskId: 'The task id (t_…).',
   detach: 'Detach one session from one task (bindingId from taskboard_read). It never stops, releases or restarts the session, and never changes the task status.',
   bindingId: 'The binding id (b_…) from taskboard_read.',
-  setRoutine: 'Set or clear a task\'s routine: how often it may wake you. maxWakesPerDay (per the owner\'s local day, resetting at local midnight) and/or minIntervalSeconds (since the last wake); both must hold when both are set. durationSeconds, or unlimited: true. When the routine expires an in_progress task becomes blocked (any other status is kept) and you get one notice; an expired task no longer wakes you. clear: true removes it; renew: true restarts the duration. Only an in_progress task wakes you: without a routine, an in_progress task with no running or waiting session wakes you after each of your turns. A todo task never wakes you, with or without a routine.',
-  clear: 'true: remove the routine.',
-  maxWakesPerDay: 'Optional: a whole number ≥ 1.',
-  minIntervalSeconds: 'Optional: a whole number of seconds ≥ 1.',
-  durationSeconds: 'A whole number of seconds ≥ 1; or pass unlimited: true instead.',
-  unlimited: 'true: the routine never expires.',
-  renew: 'true: restart the duration from now (a new period).',
 })
 
 // defineTool refuses schema violations with its own ToolArgsError, so every field is a free JSON
@@ -58,9 +50,8 @@ const render = (_args, value) => [{ type: 'text', text: JSON.stringify(value) }]
 const isBoolean = (value) => typeof value === 'boolean'
 const DECODES = Object.freeze({
   tasks: Array.isArray, subtasks: Array.isArray, taskIds: Array.isArray, block: isRecord, review: isRecord,
-  progress: Number.isInteger, expectedVersion: Number.isInteger, maxWakesPerDay: Number.isInteger,
-  minIntervalSeconds: Number.isInteger, durationSeconds: Number.isInteger,
-  delete: isBoolean, clear: isBoolean, unlimited: isBoolean, renew: isBoolean,
+  progress: Number.isInteger, expectedVersion: Number.isInteger,
+  delete: isBoolean,
 })
 function decoded(name, value) {
   const wanted = DECODES[name]
@@ -92,6 +83,5 @@ export function createTools({ service, isManager, notManager }) {
     tool(TOOL.memo, TEXT.memo, { id: FIELD(TEXT.memoId), text: FIELD(TEXT.memoText), delete: FIELD(TEXT.memoDelete) }, service.memo),
     tool(TOOL.attach, TEXT.attach, fields(['taskId', 'sessionId', 'target', 'expectedVersion']), service.attach),
     tool(TOOL.detach, TEXT.detach, fields(['taskId', 'bindingId']), service.detach),
-    tool(TOOL.setRoutine, TEXT.setRoutine, fields(ROUTINE_ARGS), service.setRoutine),
   ]
 }

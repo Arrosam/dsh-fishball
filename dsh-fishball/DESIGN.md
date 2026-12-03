@@ -522,8 +522,9 @@ The user: the English original of a managed session's question must never reach 
 The Fishball-only board keeps the migrated store and its task tree. Status sections classify roots
 only; every child keeps its own status under its parent. The Fishball chat waiting panel hosts
 owner review decisions and question cards for user-feedback blocks. Explicit blocks use exactly
-one unblock hook. Coordinator wakes are event-driven and merged, once per Todo version and once
-per settled stop. Task Board v2 reminders and the connector-embedded board are not restored. See
+one unblock hook. Active reminders merge once per settled stop; Todo is passive context only.
+Routines and wake limits are removed. Watching tasks arm reusable hooks. The connector shows
+only an effective quick-access link, not a fixed embedded Task Board. See
 [the Task Board contract](<docs/plugins/fishball-taskboard.md>).
 
 ## Task board for every session, and the turn-end judge (withdrawn 2026-11-29)

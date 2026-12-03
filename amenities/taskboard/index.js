@@ -27,7 +27,7 @@ import { createReturns } from './src/updater.js'
 import { registerRoutes } from './src/routes.js'
 import { registerGuide } from './src/guide.js'
 import { registerReminder } from './src/reminder.js'
-import { activeBindings, closeBindings, zoneOf } from './src/tasks.js'
+import { activeBindings, closeBindings } from './src/tasks.js'
 
 const INITIAL_CYCLE = 'initial'
 
@@ -93,7 +93,6 @@ export async function apply(ctx) {
     const scheduler = createScheduler({
       store, stateOf, deliverable, now, newId, logger,
       notify: (input) => instance.manager.notify(input),
-      timeZone: zoneOf,
     })
     disposers.push(() => scheduler.dispose())
     const service = createService({ store, sessions, stateOf, scheduler, instance: current, model, now })

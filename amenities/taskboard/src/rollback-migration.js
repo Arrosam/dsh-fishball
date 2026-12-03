@@ -4,7 +4,7 @@ import { open, readFile } from 'node:fs/promises'
 import path from 'node:path'
 import { depthOf, isProgress, isRecord, revisedTask } from './board.js'
 import { CLOSED_STATUSES, CUTOVER, LEGACY, STATUS, STATUSES, STORE } from './constants.js'
-import { isTimeZone } from './routine.js'
+import { isTimeZone } from './time-zone.js'
 import { assertDoc, emptyDoc } from './store.js'
 import { isActive } from './tasks.js'
 

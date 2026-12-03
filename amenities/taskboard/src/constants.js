@@ -1,8 +1,6 @@
 /**
  * fishball-taskboard's values (docs/plugins/fishball-taskboard.md). Fishball's own task board: one
- * board per Fishball profile, sessions attached to tasks, host-enforced statuses, per-task wakes and
- * routines (the approved task-scope proposal, docs/proposals/task-scopes/, with the user's decision
- * on in_progress of 2026-11-29: in_progress is host-derived from running attached sessions).
+ * board per Fishball profile, sessions attached to tasks, host-enforced statuses and reminders.
  */
 export const NAMESPACE = 'fishball-taskboard'
 
@@ -19,14 +17,8 @@ export const STATUS = Object.freeze({
   dropped: 'dropped',
 })
 export const STATUSES = Object.freeze(Object.values(STATUS))
-/** The open work statuses the auto-update covers (updater.js); a todo task is actionable but never wakes (WAKING_STATUSES). */
+/** The open work statuses the automatic report updater covers. */
 export const ACTIONABLE_STATUSES = Object.freeze([STATUS.todo, STATUS.inProgress])
-/**
- * What wakes Fishball when no attached session runs (proposal §When a task wakes Fishball). Only
- * in_progress (the user, 2026-12-02: "todo tasks should not wake Fishball", whatever their routine);
- * the owner's Reopen to todo reaches Fishball through its own one-time wake (owner.js reopenCommit).
- */
-export const WAKING_STATUSES = Object.freeze([STATUS.inProgress])
 /**
  * The manual status table (the user, 2026-11-30): where Fishball may move a task by hand; nothing
  * else is allowed. Any status may become dropped; any but todo may become done; only in_progress and
@@ -55,18 +47,13 @@ export const CLOSED_STATUSES = Object.freeze([STATUS.done, STATUS.dropped])
  */
 export const SESSION_STATE = Object.freeze({ running: 'running', waiting: 'waiting', idle: 'idle', unknown: 'unknown' })
 
-/** Why a task is not waking now (the board view's `wake.reason`); otherwise the reason is its state. */
-export const WAKE_REASON = Object.freeze({ dailyLimit: 'daily-limit', minInterval: 'min-interval', nextDay: 'next-day' })
 /** Why a reserved wake is still in the outbox after a failed send (proposal: "delivery unconfirmed"). */
 export const DELIVERY = Object.freeze({ unconfirmed: 'unconfirmed' })
 
 /** Fixed text pieces of activity lines and keys (no model composes them). */
 export const TEXT = Object.freeze({
   arrow: ' → ',
-  /** An expiry notice's line for a task whose status the expiry keeps. */
-  stays: 'stays ',
   because: (text, reason) => text + ' (' + reason + ')',
-  unlimited: 'unlimited',
   /** Separator of composite in-memory keys (target epoch, manager stop). */
   keySeparator: '|',
   listSeparator: ', ',
@@ -132,8 +119,6 @@ export const LIMITS = Object.freeze({
   progress: Object.freeze({ min: 0, max: 100 }),
   /** Activity entries kept per task, newest first (the UI's list). */
   activity: 20,
-  /** Issued wake instants kept per task: enough for any daily cap's day and the last interval. */
-  issued: 64,
   /** Closed bindings kept as history, oldest dropped first. */
   closedBindings: 200,
   /** Return receipts (auto-update dedupe across restarts). */
@@ -160,7 +145,7 @@ export const ID = Object.freeze({
  * set over any earlier block, the owner's or an expiry's (the user: keep it simple, don't track who
  * set blocked). Never on a done or dropped task: attached sessions do not move those.
  */
-export const BLOCKED_REASON = Object.freeze({ routineExpired: 'routine_expired', waitingForOwner: 'waiting_for_owner' })
+export const BLOCKED_REASON = Object.freeze({ waitingForOwner: 'waiting_for_owner' })
 /** `deleted` stays readable: boards saved before the owner's delete was removed (2026-11-30) carry it. `dropped`: the owner's Drop; `closed`: any other close (Fishball's, the owner's Approve, the host's sweep). */
 export const END_REASON = Object.freeze({ detached: 'detached', released: 'released', retired: 'retired', deleted: 'deleted', dropped: 'dropped', closed: 'closed' })
 /**
@@ -177,7 +162,7 @@ export const CLOSE = Object.freeze({
   }),
 })
 /** `review`: an old board's pending review, applied directly at the cutover or at open (migration.js). `owner`: the owner's Drop, Approve or Reopen. */
-export const ACTIVITY = Object.freeze({ wake: 'wake', expiry: 'expiry', return: 'return', update: 'update', status: 'status', attach: 'attach', detach: 'detach', skip: 'skip', review: 'review', owner: 'owner' })
+export const ACTIVITY = Object.freeze({ wake: 'wake', return: 'return', update: 'update', status: 'status', attach: 'attach', detach: 'detach', skip: 'skip', review: 'review', owner: 'owner' })
 export const PAUSE_REASON = Object.freeze({ ownerStop: 'owner-stop' })
 export const IMPORT_SOURCE = Object.freeze({ general: 'general-board', legacy: 'legacy-board' })
 export const CUTOVER = Object.freeze({ empty: 'empty', imported: 'imported', conflict: 'conflict', blocked: 'blocked' })
@@ -208,7 +193,6 @@ export const TOOL = Object.freeze({
   memo: 'taskboard_memo',
   attach: 'taskboard_attach',
   detach: 'taskboard_detach',
-  setRoutine: 'taskboard_set_routine',
 })
 
 /** The guide's prompt section, right after the persona prefix (past core's private-skills section). */
@@ -222,7 +206,7 @@ export const ROUTE = Object.freeze({
   /**
    * The owner's only task writes (the user, 2026-11-30): Drop an open task, Approve one awaiting
    * review (docs/proposals/taskboard-approve/), Reopen a closed one. Everything else (tasks, notes,
-   * statuses, routines) is Fishball's, through its tools.
+   * statuses) is Fishball's, through its tools.
    */
   drop: '/api/fishball-taskboard/drop',
   approve: '/api/fishball-taskboard/approve',
@@ -314,7 +298,7 @@ export const APPROVE = Object.freeze({
 })
 
 /**
- * The scheduler's timing. `maxTimerMs`: a far routine boundary is re-armed in steps, because
+ * The scheduler's timing. `maxTimerMs`: a distant hook boundary is re-armed in steps, because
  * setTimeout's limit is 2^31-1 ms and a woken machine must re-check the clock anyway.
  * `settleMs`: how long after the manager's turn/end the agent may still read running (DSH publishes
  * turn/end before the status edge); the stop is evaluated at the idle edge or after this delay.
@@ -322,7 +306,7 @@ export const APPROVE = Object.freeze({
 export const SCHEDULE = Object.freeze({
   maxTimerMs: 3_600_000, settleMs: 250, notifyKeyPrefix: NAMESPACE + ':',
   /** The kinds of reserved notice; the prefix keeps them apart in core's dedupe keys. */
-  notice: Object.freeze({ wake: 'wake:', expiry: 'expiry:', report: 'return:', owner: 'owner:', close: 'close:' }),
+  notice: Object.freeze({ wake: 'wake:', report: 'return:', owner: 'owner:', close: 'close:' }),
   /**
    * How often the managed sessions of the targets with active attachments are re-read. A session
    * that starts running by itself sends no event (the connector reports running only in its tool
