@@ -27,6 +27,7 @@ const MANAGER_SERVICE = Object.freeze({
   noticeSource: Object.freeze({ kind: 'fishball-notice', form: 'plugin' }),
   userSourceKind: 'user',
   textBlock: 'text',
+  retiredGuardedNoticePlugin: 'fishball-taskboard',
   retiredStatusNotices: Object.freeze({
     pluginId: 'fishball-core',
     // Match the IDs of the two former status producers, not the notice text.
@@ -205,7 +206,12 @@ export function createManagerService(ctx, { hasMailGuard = () => false, isOwnerM
       // Skip retired notices without rewriting the queue during a live reload. Messages already
       // delivered remain in session history; normal compaction can drop the skipped rows later.
       if (entry.pluginId === retired.pluginId && retired.key.test(entry.dedupeKey)) continue
-      remember(entry)
+      // A pending v2 board wake required its scheduler guard. Preserve the dedupe receipt,
+      // but never replay the notice without that guard. Do not alter admitted notices.
+      if (entry.pluginId === MANAGER_SERVICE.retiredGuardedNoticePlugin && entry.wake === true && entry.guarded === true && entry.state === STATE.pending) {
+        remember({ ...entry, state: STATE.accepted, holding: false, wake: false, retired: true })
+        dirty = true
+      } else remember(entry)
     }
     mail.hydrateStop(stopRecord)
     if (dirty) await compact()

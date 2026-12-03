@@ -22,7 +22,13 @@ export const FINISHED = Object.freeze([STATE.closed, STATE.admitted, STATE.disca
 export const ACKABLE = Object.freeze(Object.values(STATE).filter((state) => state !== STATE.offered))
 
 /** What `intake` did with one polled event. */
-export const DISPATCH = Object.freeze({ interceptor: 'interceptor', fishball: 'fishball', duplicate: 'duplicate', closed: 'closed' })
+export const DISPATCH = Object.freeze({ interceptor: 'interceptor', fishball: 'fishball', duplicate: 'duplicate', discarded: 'discarded', closed: 'closed' })
+
+/** Retired Task Board v2 events can still arrive from a persisted mailbox. */
+export const RETIRED_BOARD_EVENT = Object.freeze({
+  types: Object.freeze(['work-lifecycle', 'work-arm-request']),
+  reason: 'retired-task-board-event',
+})
 
 /**
  * DSH host vocabulary the delivery list observes live (dsh-agent / dsh-session types, the same on

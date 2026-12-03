@@ -23,7 +23,7 @@
 import { randomUUID } from 'node:crypto'
 // `LINK.disconnected` is core's own copy of the connector's word (K3a), not read from the link itself.
 import { INTERCEPT, LINK, MCP, REASON, STATE } from '../../contracts/constants.js'
-import { ACKABLE, DISPATCH, HOST, INTERCEPTOR_HELD, LOG, MISUSE, UNDECIDED } from './constants.js'
+import { ACKABLE, DISPATCH, HOST, INTERCEPTOR_HELD, LOG, MISUSE, RETIRED_BOARD_EVENT, UNDECIDED } from './constants.js'
 import { codeOf } from './diagnostics.js'
 import { receiptOf, recordKeyOf } from './ledger.js'
 
@@ -33,6 +33,7 @@ const frozen = (value) => {
   return value
 }
 const snapshotOf = (event) => frozen(structuredClone(event))
+const retiredBoardEvent = (event) => RETIRED_BOARD_EVENT.types.includes(event.type)
 
 /**
  * @param options.ledger - the acceptance ledger (ledger.js `createLedger`).
@@ -75,11 +76,18 @@ export function createInterception({ ledger, registry, delivery, link, logger })
     if (closed) return
     const record = ledger.get(eventId)
     if (record === undefined || record.acked || !ACKABLE.includes(record.state) || !link.live(record.event.source)) return
+    if (retiredBoardEvent(record.event) && INTERCEPTOR_HELD.includes(record.state)) return
     try {
       const result = await link.ack([receiptOf(record)], record.event.source)
       if (result?.ok !== true) { logger?.warn(LOG.ackFailed, record.eventId, codeOf(result)); return }
       await ledger.move(eventId, (current) => !current.acked, () => ({ acked: true }))
     } catch (error) { logger?.warn(LOG.ackFailed, record.eventId, codeOf(error)) }
+  }
+
+  /** The removed board consumer cannot receive these events; finish without fallback or wake. */
+  function discardRetiredBoardEvent(key) {
+    return ledger.move(key, (record) => INTERCEPTOR_HELD.includes(record.state),
+      () => ({ state: STATE.discarded, reason: RETIRED_BOARD_EVENT.reason }))
   }
 
   /**
@@ -225,7 +233,7 @@ export function createInterception({ ledger, registry, delivery, link, logger })
    * `TargetSource` the caller assigns; a `source` member the connector sent is replaced). Resolves
    * once its receiver is decided and recorded; the interceptor's handler and the Fishball delivery
    * continue after it.
-   * @returns {Promise<'interceptor'|'fishball'|'duplicate'|'closed'>} `closed`: after close(), the
+   * @returns {Promise<'interceptor'|'fishball'|'duplicate'|'discarded'|'closed'>} `closed`: after close(), the
    *   event was neither recorded nor acked, so the connector will offer it again.
    */
   async function intake(polled, source) {
@@ -236,8 +244,14 @@ export function createInterception({ ledger, registry, delivery, link, logger })
     const key = recordKeyOf(source, polled.eventId)
     if (ledger.get(key) !== undefined) return replay(key)
     const event = snapshotOf({ ...polled, source })
-    const chosen = registry.choose(event)
     const attempt = randomUUID()
+    if (retiredBoardEvent(event)) {
+      if (!(await ledger.create(key, { state: STATE.open, attempt, eventId: event.eventId, event }))) return replay(key)
+      await discardRetiredBoardEvent(key)
+      void ack(key)
+      return DISPATCH.discarded
+    }
+    const chosen = registry.choose(event)
     const fields = chosen === undefined
       ? { state: STATE.fishball, reason: REASON.noMatch, attempt, eventId: event.eventId, event }
       : { state: STATE.offered, plugin: chosen.pluginId, attempt, eventId: event.eventId, event }
@@ -262,7 +276,9 @@ export function createInterception({ ledger, registry, delivery, link, logger })
 
   /** A known event again (lost ack, reconnect): dropped; only the ack is repeated (S2, S3). */
   async function replay(key) {
-    logger?.info(LOG.replay, ledger.get(key)?.eventId)
+    const record = ledger.get(key)
+    logger?.info(LOG.replay, record?.eventId)
+    if (record !== undefined && retiredBoardEvent(record.event) && INTERCEPTOR_HELD.includes(record.state)) await discardRetiredBoardEvent(key)
     await ack(key)
     return DISPATCH.duplicate
   }
@@ -309,6 +325,7 @@ export function createInterception({ ledger, registry, delivery, link, logger })
       for (const record of ledger.inOrder([STATE.offered, STATE.open, STATE.committing])) {
         // A removed target's or retired epoch's record is history (PLAN-MULTI §5): never re-offered.
         if (!link.live(record.event.source)) continue
+        if (retiredBoardEvent(record.event)) { await discardRetiredBoardEvent(record.key); continue }
         if (record.state === STATE.offered) { await toFishball(record.key, record.attempt, REASON.restartBeforeAccept); continue }
         const entry = registry.chooseFor(record.plugin, record.event)
         if (entry !== undefined) {
