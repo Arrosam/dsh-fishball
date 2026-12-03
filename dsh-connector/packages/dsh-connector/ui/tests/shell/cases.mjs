@@ -110,7 +110,7 @@ const assertNothingDrawn = (setup, regs) => {
   assert.deepEqual(regs.map((r) => r.slot), [], 'embed-UI drew something without a local connector')
   assert.deepEqual(registeredTools(setup), [], 'tools contributed without a local connector')
 }
-const assertNoSidebar = (regs) => assert.deepEqual(bySlot(regs, SLOT.entry).map((r) => r.id), [], 'embed-UI registered a fixed sidebar entry')
+const assertHostedSidebar = (regs) => assert.equal(bySlot(regs, SLOT.entry).length, 1, 'only the hosted Fishball row is present with no quick-access URL')
 const assertNoBrand = (regs) => assert.deepEqual(regs.filter((r) => SLOT.brand.includes(r.slot)), [], 'a sidebar.brand.* slot was used')
 // V2 never deployed (U-WIRE): settings belong inside the child; embed-UI has no card.
 const assertNoCard = (regs) => assert.equal(regs.some((r) => SLOT.card.includes(r.slot)), false, 'embed-UI registered a Plugins card')
@@ -137,13 +137,12 @@ export function registerUShellCases(sdk) {
   registerCleanup()
 
   // ============================================================ UIM-UC-01: the user opens the hosted Fishball page
-  integrationCase(sdk, 'UIM-UC-01', 'main 1', 'C + I + U: the hosted Fishball portal has no fixed sidebar entry', async (t) => {
+  integrationCase(sdk, 'UIM-UC-01', 'main 1', 'C + I + U: the hosted Fishball portal has a sidebar entry with no published URL', async (t) => {
     const { regs } = await shellOf(t, sdk, SCENARIO.all)
-    assertNoSidebar(regs)
+    assertHostedSidebar(regs)
   })
-  integrationCase(sdk, 'UIM-UC-01', 'main 1 (portal)', 'the instance settings action selects the trusted main panel without a sidebar entry', async (t) => {
-    const { page, regs } = await shellOf(t, sdk, SCENARIO.all)
-    assertNoSidebar(regs)
+  integrationCase(sdk, 'UIM-UC-01', 'main 1 (portal)', 'the instance settings action selects the trusted main panel', async (t) => {
+    const { page } = await shellOf(t, sdk, SCENARIO.all)
     assert.equal(pageEntries(page).length, 1, 'one trusted Fishball main panel')
     await openFishball(page)
     assert.equal(page.activePanel(), pageEntries(page)[0].key)
@@ -219,9 +218,9 @@ export function registerUShellCases(sdk) {
   })
 
   // ============================================================ UIM-UC-04 (U-SHELL's parts): the one Fishball entry, no answer control
-  integrationCase(sdk, 'UIM-UC-04', 'main 1', "C + I + U: the hosted portal adds no fixed sidebar entry; DSH's brand mark and name are untouched (no sidebar.brand.* slot)", async (t) => {
+  integrationCase(sdk, 'UIM-UC-04', 'main 1', "C + I + U: the hosted sidebar entry leaves DSH's brand mark and name untouched (no sidebar.brand.* slot)", async (t) => {
     const { regs } = await shellOf(t, sdk, SCENARIO.all)
-    assertNoSidebar(regs)
+    assertHostedSidebar(regs)
     assertNoBrand(regs)
   })
   // Q-G4 = A (R-UI-12 amended, R-UI-13 withdrawn): embed-UI registers no ask_agent view and no record at all, so no answer control can exist.
@@ -347,7 +346,7 @@ export function registerUShellCases(sdk) {
     assert.deepEqual(none.regs, [])
     assertConnectorMissing(none.setup, 1)
     const all = await shellOf(t, sdk, SCENARIO.all)
-    assertOneEntry(all.regs)
+    assertHostedSidebar(all.regs)
     assertNoBrand(all.regs)
   })
   // Q-G4 = A: client.records.js is gone from the split.

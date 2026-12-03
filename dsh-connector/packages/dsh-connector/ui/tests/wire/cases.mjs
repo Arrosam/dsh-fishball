@@ -16,7 +16,7 @@ export function registerUWireCases(sdk) {
     assert.deepEqual(w.logs.filter((l) => l.type === WIRE.error && !l.text.includes(WIRE.missingPrefix)), [], 'loader error')
     assert.equal(w.errors().length, Number(r.u && !r.c))
     assert.equal(w.warns().length, Number(r.u && r.c && !r.i))
-    assert.deepEqual(page.entries(SLOT.fish), [], 'no fixed sidebar entry without a published URL')
+    assert.equal(page.entries(SLOT.fish).length, Number(r.c && r.u && r.i), 'a blank URL adds no quick-access row beside the installed hosted instance')
     assert.equal(w.names().includes(w.publicName(TOOL.notify)), r.u && r.c, 'tools/list notify ownership')
     if (!r.u) { assert.deepEqual(page.embedDrawn(), []); return }
     const answer = await w.request('GET', ROUTE.services)

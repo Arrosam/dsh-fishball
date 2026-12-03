@@ -23,7 +23,7 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 import { caseName } from 'dsh-connector-test-helpers/cases'
 import { FISH, WRENCH } from 'dsh-connector-test-helpers/static/icon-set'
-import { mountFish, mountMain, mountOverlay, world } from './cases.mjs'
+import { mountHostedFish, mountMain, mountOverlay, world } from './cases.mjs'
 import { ATTR, FIXTURE, SLOT, TAG, TOOL, WAIT } from './constants.mjs'
 import { attrOf, byTag, sessionProps, subtreeOf, withAttr } from './world.mjs'
 
@@ -57,7 +57,7 @@ export function registerIconDrawCases(sdk) {
   // ---------------------------------------------------------------- the sidebar fish's states
   draw(sdk, ID.st, 'off → lit(important) → opened', 'the sidebar fish is plain (body + eye, no wrench, no badge) when off; lit and important it wags and shows its dot, still plain; opening the window turns it off and drops the dot, still plain', async (t) => {
     const { w, page } = await world(t, sdk)
-    const fish = await mountFish(page)
+    const fish = await mountHostedFish(page)
     let svg = assertPlainFish(fish.tree(), 'off')
     assert.equal(attrOf(fishOf(fish), ATTR.fishLight), ATTR.off)
     assert.ok(!classesOf(svg).includes(KEEP.wag), 'the fish wags with nothing unread')
@@ -84,7 +84,7 @@ export function registerIconDrawCases(sdk) {
   for (const r of RULES) {
     draw(sdk, ID.dt, 'rule ' + r.rule, `${r.cause} → the sidebar fish is exactly body + eye; dot ${r.lit ? 'shown' : 'none'}, wag ${r.wag ? 'on' : 'off'}`, async (t) => {
       const { w, page } = await world(t, sdk)
-      const fish = await mountFish(page)
+      const fish = await mountHostedFish(page)
       await r.act(w)
       assert.ok(await page.waitFor(() => attrOf(fishOf(fish), ATTR.fishLight) === (r.lit ? ATTR.on : ATTR.off)), 'the light did not settle')
       assert.ok(await page.waitFor(() => classesOf(withAttr(fish.tree(), ATTR.fishMark)[0]).includes(KEEP.wag) === r.wag), 'wag ' + classesOf(withAttr(fish.tree(), ATTR.fishMark)[0]))
@@ -99,7 +99,7 @@ export function registerIconDrawCases(sdk) {
   draw(sdk, ID.hook, 'every surface', `no element of the fish, window, overlay, header, row seats or row menu carries ${WRENCH.attr}`, async (t) => {
     const { w, page } = await world(t, sdk, { principals: [[FIXTURE.navigator, { online: true }]], managed: [[S1, FIXTURE.navigator]] })
     await w.call(TOOL.notify, { message: FIXTURE.message, important: true })
-    await mountFish(page)
+    await mountHostedFish(page)
     await mountOverlay(page)
     for (const slot of [SLOT.header, SLOT.rowLeading, SLOT.rowMenu, TRAILING]) await page.mount(slot, { ...sessionProps(S1), useSessionStatus: statusHook(S1, true) })
     const view = await mountMain(page)

@@ -58,6 +58,8 @@ export const fishEntries = (page) => page.entries(SLOT.fish).filter(isFish).map(
 export const mainEntries = (page) => fishEntries(page).map((f) => page.entries(SLOT.main).find((m) => isMain(m) && m.options.key === f.options.id)).filter(Boolean)
 /** Mounts the `index`-th sidebar entry (the first by default: the one that carries the attention light). */
 export const mountFish = (page, index = 0) => { const entry = fishEntries(page)[index]; return page.mount(SLOT.fish, fishProps(), (e) => e === entry) }
+/** DSH uses the same id for a native sidebar entry and its main panel. */
+export const mountHostedFish = (page) => page.mount(SLOT.fish, fishProps(), (entry) => entry.options.id === PORTAL.panelId)
 /** Opens the trusted panel through the same service as the instance settings action. */
 export async function mountMain(page) {
   assert.ok(await page.waitFor(() => page.portal()), 'no hosted portal service')
@@ -179,7 +181,7 @@ export function registerUDrawCases(sdk) {
   // ============================================================ Use cases
   draw(sdk, 'UDRAW-UC-01', 'main', 'C + I + U: the window frames the one-time admit url and POSTs opened once', 'UIM-UC-01, R-UI-02, Q-G3, §13.6', async (t) => {
     const { w, page } = await world(t, sdk, { quickAccess: false })
-    assert.deepEqual(page.entries(SLOT.fish), [], 'hosted Fishball has no fixed sidebar entry')
+    assert.deepEqual(fishEntries(page), [], 'a blank URL adds no connector quick-access row')
     const view = await mountMain(page)
     assert.equal(withAttr(view.tree(), ATTR.embed).filter((n) => n.tag === TAG.section).length, EXPECT.once, 'section[data-fishball-embed]')
     await assertFramed(page, view, w)
@@ -210,7 +212,7 @@ export function registerUDrawCases(sdk) {
   draw(sdk, 'UDRAW-UC-04', 'main', 'an agent notifies → the bubble shows the message as text with count 1; the fish is lit', 'R-FN-01', async (t) => {
     const { w, page } = await world(t, sdk)
     await mountOverlay(page)
-    const fish = await mountFish(page)
+    const fish = await mountHostedFish(page)
     await w.call(TOOL.notify, { message: P.message })
     assert.ok(await page.waitFor(() => noticeNode(page)), 'no bubble')
     const notice = noticeNode(page)
@@ -223,7 +225,7 @@ export function registerUDrawCases(sdk) {
   draw(sdk, 'UDRAW-UC-04', 'A1', 'an important notice → the bubble and the fish are important', 'R-FN-01', async (t) => {
     const { w, page } = await world(t, sdk)
     await mountOverlay(page)
-    const fish = await mountFish(page)
+    const fish = await mountHostedFish(page)
     await w.call(TOOL.notify, { message: P.message, important: true })
     assert.ok(await page.waitFor(() => withAttr(page.tree(), ATTR.noticeImportant, ATTR.yes).length > 0), 'no important bubble')
     assert.equal(attrOf(fishNode(fish), ATTR.fishImportant), ATTR.yes)
@@ -239,7 +241,7 @@ export function registerUDrawCases(sdk) {
 
   draw(sdk, 'UDRAW-UC-05', 'main', 'attention.signal lights the fish; important animates it; opening the window clears it', 'EXT-UC-04 main 2–3, §13.6, R-UI-04', async (t) => {
     const { w, page } = await world(t, sdk)
-    const fish = await mountFish(page)
+    const fish = await mountHostedFish(page)
     await w.call(TOOL.signal, { important: true })
     assert.ok(await page.waitFor(() => attrOf(fishNode(fish), ATTR.fishLight) === ATTR.on), 'the fish is not lit')
     assert.equal(attrOf(fishNode(fish), ATTR.fishImportant), ATTR.yes)
@@ -356,7 +358,7 @@ export function registerUDrawCases(sdk) {
       assert.ok(page.live().some((x) => x.slot === SLOT.main && x.key === PORTAL.panelId), 'no hosted portal in main')
       // DESIGN.md §28: the marks seats are the connector's part (packages/dsh-connector/tests/marks); embed-UI keeps the overlay.
       assert.ok(page.embedDrawn().some((x) => x.slot === SLOT.overlay), 'nothing of embed-UI in ' + SLOT.overlay)
-      const fish = await mountFish(page)
+      const fish = await mountHostedFish(page)
       assert.equal(withAttr(fish.tree(), ATTR.fishMark).filter((n) => n.tag === TAG.svg).length, EXPECT.once, 'the fish has no svg[data-fishball-mark]')
     })
   }
@@ -440,7 +442,7 @@ export function registerUDrawCases(sdk) {
   for (const r of FISH_RULES) {
     draw(sdk, 'UDRAW-DT-01', 'rule ' + r.rule, `${r.cause} → fish light ${r.light}${r.important ? ', important' : ''}`, '§13.6, R-UI-04, R-FN-01, UIB-DT-01', async (t) => {
       const { w, page } = await world(t, sdk)
-      const fish = await mountFish(page)
+      const fish = await mountHostedFish(page)
       await r.act(w)
       assert.ok(await page.waitFor(() => attrOf(fishNode(fish), ATTR.fishLight) === r.light), 'fish light ' + attrOf(fishNode(fish), ATTR.fishLight))
       assert.equal(attrOf(fishNode(fish), ATTR.fishImportant), r.important ? ATTR.yes : undefined, 'important flag')

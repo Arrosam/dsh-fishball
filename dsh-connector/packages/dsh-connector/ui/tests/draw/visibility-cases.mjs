@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { caseName } from 'dsh-connector-test-helpers/cases'
-import { handOverButtons, mountFish, mountHeader, mountOverlay, noticeNode, online, routePathOf, world } from './cases.mjs'
+import { handOverButtons, mountHostedFish, mountHeader, mountOverlay, noticeNode, online, routePathOf, world } from './cases.mjs'
 import { ATTR, EXPECT, FIXTURE, TOOL } from './constants.mjs'
 import { textIn, withAttr } from './world.mjs'
 
@@ -20,7 +20,7 @@ async function browser(t, sdk, initial, { beforeFrame, ...fixtures } = {}) {
     change = (state) => { set(state); events.dispatchEvent(new Event(VIS.event)); frames.dispatch(VIS.event) }
   }
   const { w, page } = await world(t, sdk, { ...fixtures, page: { prepareBrowser, beforeFrame } })
-  const fish = await mountFish(page)
+  const fish = await mountHostedFish(page)
   const overlay = await mountOverlay(page)
   const sources = () => page.streams.filter((s) => new URL(s.url).pathname === routePathOf('events'))
   const live = () => sources().filter((s) => !s.closed)

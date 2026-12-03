@@ -4,7 +4,7 @@ import test from 'node:test'
 import { caseName } from 'dsh-connector-test-helpers/cases'
 import { FISH } from 'dsh-connector-test-helpers/static/icon-set'
 import { fakeTimers } from '../../../tests/oauth-web/fakes.mjs'
-import { fishEntries, mainEntries, mountFish, mountOverlay, noticeNode, routePathOf } from './cases.mjs'
+import { fishEntries, mainEntries, mountFish, mountHostedFish, mountOverlay, noticeNode, routePathOf } from './cases.mjs'
 import { ATTR, EXPECT, FIXTURE, PORTAL, SLOT, TAG, TEXT, TOOL, WAIT, WINDOW } from './constants.mjs'
 import { attrOf, byTag, hostWorld, openPage, row, subtreeOf, textIn, withAttr } from './world.mjs'
 
@@ -20,7 +20,7 @@ const labelOfEntry = (e) => (typeof e.options.label === 'function' ? e.options.l
 const ids = (page) => fishEntries(page).map((e) => e.options.id)
 const labels = (page) => fishEntries(page).map(labelOfEntry)
 const mainKeys = (page) => mainEntries(page).map((e) => e.options.key)
-const embedSlots = (page) => page.embedDrawn().filter((r) => r.slot === SLOT.fish || r.slot === SLOT.main)
+const embedPanels = (page) => page.embedDrawn().filter((r) => r.slot === SLOT.main).map((r) => r.key)
 const same = (a, b) => JSON.stringify(a) === JSON.stringify(b)
 
 /** Each listed agent publishes a URL unless excluded by the test partition. */
@@ -56,13 +56,13 @@ export function registerWindowDrawCases(sdk) {
     await page.settle()
     assert.deepEqual(w.backend.snapshot().quickAccess, [])
     await expectEntries(page, [], 'no quick access without a publisher')
-    assert.deepEqual(embedSlots(page).map((r) => r.key), [PORTAL.panelId])
+    assert.deepEqual(embedPanels(page), [PORTAL.panelId])
   })
   draw(sdk, ID.bva, '0 (no instance)', 'a connected publisher needs no hosted instance for quick access', async (t) => {
     const { page } = await windowsWorld(t, sdk, { host: { child: null } })
     await page.settle()
     await expectEntries(page, [A1.key], 'quick access with no instance')
-    assert.equal(embedSlots(page).some((r) => r.key === PORTAL.panelId), false)
+    assert.equal(embedPanels(page).includes(PORTAL.panelId), false)
   })
   draw(sdk, ID.bva, '1', `one window-capable agent → one entry connector-quick-access:<key>, order ${WINDOW.order(0)}, its label; one main entry with the same key`, async (t) => {
     const { page } = await windowsWorld(t, sdk)
@@ -70,7 +70,6 @@ export function registerWindowDrawCases(sdk) {
     const [entry] = fishEntries(page)
     assert.equal(entry.options.order, WINDOW.order(0))
     assert.equal(labelOfEntry(entry), labelOf(A1))
-    assert.equal(embedSlots(page).filter((r) => r.slot === SLOT.fish).length, EXPECT.once, 'more than one embed-UI sidebar entry')
   })
   draw(sdk, ID.bva, '2', `two window-capable agents → two entries in snapshot order with orders ${WINDOW.order(0)} and ${WINDOW.order(1)}, both before Plugins (${WINDOW.plugins}) and Tasks (${WINDOW.tasks})`, async (t) => {
     const { page } = await windowsWorld(t, sdk, { agents: [[A1, { online: true }], [A2, { online: true }]] })
@@ -149,9 +148,18 @@ export function registerWindowDrawCases(sdk) {
     }
   })
 
-  // ---------------------------------------------------------------- DT: the attention light sits on the first entry
-  draw(sdk, ID.light, 'first only', 'two entries, signal(important) → the first entry\'s fish is lit (data-fishball-fish-light on, its dot); the second is the plain fish with no light, no dot', async (t) => {
-    const { w, page } = await windowsWorld(t, sdk, { agents: [[A1, { online: true }], [A2, { online: true }]] })
+  // ---------------------------------------------------------------- DT: hosted row, otherwise the first quick-access row
+  draw(sdk, ID.light, 'hosted with quick access', 'signal lights only the hosted Fishball even when its agent publishes a URL', async (t) => {
+    const { w, page } = await windowsWorld(t, sdk, { agents: [[F.fishball, { online: true }]] })
+    await expectEntries(page, [F.fishball.key], 'paired Fishball publishes a URL')
+    const hosted = await mountHostedFish(page)
+    const quick = await mountFish(page)
+    await w.call(TOOL.signal, { important: true })
+    assert.ok(await page.waitFor(() => withAttr(hosted.tree(), ATTR.fishLight, ATTR.on).length === EXPECT.once), 'the hosted Fishball did not light')
+    assert.deepEqual(withAttr(quick.tree(), ATTR.fishLight), [], 'quick access duplicated the hosted attention mark')
+  })
+  draw(sdk, ID.light, 'first only', 'no hosted Fishball, two quick-access entries, signal(important) → the first lights; the second has no light or dot', async (t) => {
+    const { w, page } = await windowsWorld(t, sdk, { host: { child: null }, agents: [[A1, { online: true }], [A2, { online: true }]] })
     await expectEntries(page, [A1.key, A2.key], 'two entries')
     const first = await mountFish(page, 0)
     const second = await mountFish(page, 1)
@@ -163,8 +171,8 @@ export function registerWindowDrawCases(sdk) {
     assert.deepEqual(withAttr(second.tree(), ATTR.fishLight), [], 'the second entry gained the light')
     assert.deepEqual(withAttr(second.tree(), 'data-fishball-dot'), [], 'the second entry shows a light dot')
   })
-  draw(sdk, ID.light, 'moves with the order', 'the light is on whichever entry is first: the agents swap places → the new first entry carries the light mark, the other is plain', async (t) => {
-    const { w, page } = await windowsWorld(t, sdk, { agents: [[A1, { online: true }], [A2, { online: true }]] })
+  draw(sdk, ID.light, 'moves with the order', 'no hosted Fishball: the agents swap places → the new first quick-access entry carries the light mark, the other is plain', async (t) => {
+    const { w, page } = await windowsWorld(t, sdk, { host: { child: null }, agents: [[A1, { online: true }], [A2, { online: true }]] })
     await expectEntries(page, [A1.key, A2.key], 'two entries')
     w.handover.set({ principals: w.handover.principals().reverse() })
     await expectEntries(page, [A2.key, A1.key], 'swapped')
@@ -173,8 +181,8 @@ export function registerWindowDrawCases(sdk) {
     assert.equal(withAttr(first.tree(), ATTR.fishLight).length, EXPECT.once, 'the new first entry has no light mark')
     assert.deepEqual(withAttr(second.tree(), ATTR.fishLight), [], 'the new second entry carries the light mark')
   })
-  draw(sdk, ID.light, 'one entry', 'one entry → it carries the light mark; notify lights it and the bubble shows', async (t) => {
-    const { w, page } = await windowsWorld(t, sdk)
+  draw(sdk, ID.light, 'one entry', 'one quick-access entry and no hosted Fishball → notify lights it and the bubble shows', async (t) => {
+    const { w, page } = await windowsWorld(t, sdk, { host: { child: null } })
     await expectEntries(page, [A1.key], 'one entry')
     await mountOverlay(page)
     const fish = await mountFish(page)

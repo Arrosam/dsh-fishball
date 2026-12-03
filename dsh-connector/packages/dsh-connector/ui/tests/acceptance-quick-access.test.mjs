@@ -42,7 +42,8 @@ forEachVersion((sdk) => {
     const embedded = () => page.entries(SLOT.main).some((entry) => entry.options.key === id)
     const publish = async (url, name) => { await project(url, name); await sidebar.sync() }
     const absent = () => {
-      assert.deepEqual(sidebar.buttons().map(({ props }) => props['aria-label']), [ACCESS.reference], 'with no published URL only native navigation remains')
+      assert.equal(sidebar.buttons(ACCESS.reference).length, 1, 'Plugins navigation remains')
+      for (const name of [ACCESS.name, ACCESS.longName]) assert.deepEqual(sidebar.buttons(name), [], 'the unpublished quick-access row is absent')
       assert.equal(embedded(), false, 'with no published URL there is no matching main panel')
     }
 
