@@ -46,12 +46,12 @@ window.__ModuleLoader__.load({
        */
       pageStream: Object.freeze({ client: 'fishballPageStream', topic: 'fishball-taskboard' }),
       health: Object.freeze({ live: 'live', closed: 'closed' }),
-      statuses: Object.freeze(['todo', 'in_progress', 'blocked', 'awaiting_review', 'done', 'dropped']),
       /**
        * The open statuses in the summary bar's order (the approved design, 2026-11-30): what runs, what
        * is stuck, what waits on the owner, what is next. done and dropped are never counted there.
        */
-      open: Object.freeze(['in_progress', 'blocked', 'awaiting_review', 'todo']),
+      open: Object.freeze(['in_progress', 'blocked', 'awaiting_review', 'watching', 'todo']),
+      closed: Object.freeze(['done', 'dropped']),
       awaitingReview: 'awaiting_review',
       done: 'done',
       dropped: 'dropped',
@@ -132,10 +132,10 @@ window.__ModuleLoader__.load({
         secondary: '--dsw-alias-label-secondary', tertiary: '--dsw-alias-label-tertiary',
         warn: '--dsw-alias-state-warn-primary', success: '--dsw-alias-state-success-primary',
         /** DSH's violet state colour: no other status uses it, so awaiting review reads apart from in progress (accent), blocked (amber) and done (green). */
-        review: '--dsw-alias-state-done-primary',
+        review: '--dsw-alias-state-done-primary', watching: '--dsw-alias-state-business-primary',
       }),
       /** View-only disclosure keys (never saved, reset when the tab remounts); each names a state flipped from its default. */
-      flip: Object.freeze({ subtasks: 'subtasks:', details: 'details:', note: 'note:', section: 'section:' }),
+      flip: Object.freeze({ subtasks: 'subtasks:', details: 'details:', note: 'note:' }),
       mix: Object.freeze({ chip: '14%', summary: '4%', memo: '5%', glowBorder: '55%', glowRing: '14%', doneFill: '6%', error: '8%', reviewBorder: '45%', reviewFill: '5%', badge: '45%', hover: '6%', approveText: '60%', approveHover: '8%' }),
       /** Locale key prefixes of the server's vocabularies; a value without copy is shown as given (or not at all, `wake.`). */
       vocab: Object.freeze({ status: 'status.', session: 'session.', wake: 'wake.' }),
@@ -146,7 +146,7 @@ window.__ModuleLoader__.load({
         bar: 'data-fishball-status-bar', segment: 'data-fishball-segment', segmentCount: 'data-count', average: 'data-fishball-average',
         clean: 'data-fishball-board-clean', fish: 'data-fishball-fish', quote: 'data-fishball-quote', running: 'data-fishball-running',
         confirm: 'data-fishball-confirm', reopenInput: 'data-fishball-reopen-input',
-        section: 'data-fishball-status-section', note: 'data-fishball-note', details: 'data-fishball-task-details', memo: 'data-fishball-memo', empty: 'data-fishball-empty',
+        section: 'data-fishball-status-section', sectionToggle: 'data-fishball-section-toggle', note: 'data-fishball-note', details: 'data-fishball-task-details', memo: 'data-fishball-memo', empty: 'data-fishball-empty',
         foreign: 'data-fishball-foreign', sessionRow: 'data-fishball-session-row', sessionState: 'data-fishball-session-state', shared: 'data-fishball-shared',
         unassigned: 'data-fishball-unassigned', wake: 'data-fishball-wake', settings: 'data-fishball-settings',
         model: 'data-fishball-updater-model', paused: 'data-fishball-paused', imported: 'data-fishball-imported', action: 'data-fishball-action',
@@ -202,7 +202,7 @@ window.__ModuleLoader__.load({
       collapseSubtasks: 'Collapse subtasks', expandSubtasks: 'Expand subtasks', showDetails: 'Show details',
       showMore: 'Show more', showLess: 'Show less',
       settings: 'Settings', boardSettings: 'Task board settings', backToBoard: 'Back to task board',
-      'status.todo': 'To do', 'status.in_progress': 'In progress', 'status.blocked': 'Blocked', 'status.awaiting_review': 'Awaiting review', 'status.done': 'Done', 'status.dropped': 'Dropped',
+      'status.todo': 'To do', 'status.in_progress': 'In progress', 'status.blocked': 'Blocked', 'status.awaiting_review': 'Awaiting review', 'status.watching': 'Watching', 'status.done': 'Done', 'status.dropped': 'Dropped',
       loading: 'Loading…',
       lost: 'The board cannot be reached right now; retrying.',
       closed: 'The board cannot be reached. Reopen this tab to try again.',
@@ -259,7 +259,7 @@ window.__ModuleLoader__.load({
       collapseSubtasks: '收起子任务', expandSubtasks: '展开子任务', showDetails: '显示详情',
       showMore: '展开', showLess: '收起',
       settings: '设置', boardSettings: '任务板设置', backToBoard: '返回任务板',
-      'status.todo': '待办', 'status.in_progress': '进行中', 'status.blocked': '受阻', 'status.awaiting_review': '待复核', 'status.done': '已完成', 'status.dropped': '已放弃',
+      'status.todo': '待办', 'status.in_progress': '进行中', 'status.blocked': '受阻', 'status.awaiting_review': '待复核', 'status.watching': '观察中', 'status.done': '已完成', 'status.dropped': '已放弃',
       loading: '正在载入…',
       lost: '暂时无法连接任务板，正在重试。',
       closed: '无法连接任务板。请重新打开此标签页重试。',
@@ -314,11 +314,12 @@ window.__ModuleLoader__.load({
     /** Each status's colour, for its chip's dot and tint, its summary segment and a condensed row's mark. */
     const TONE = Object.freeze({
       todo: secondaryVar, in_progress: accentVar, blocked: warnVar, awaiting_review: reviewVar,
-      done: successVar, dropped: cssVar(BOARD.token.tertiary),
+      watching: cssVar(BOARD.token.watching), done: successVar, dropped: cssVar(BOARD.token.tertiary),
     })
     /** Each session state's colour, for its badge: running is the accent, unknown a warning. */
     const SESSION_TONE = Object.freeze({ running: accentVar, waiting: warnVar, idle: secondaryVar, unknown: warnVar })
-    const tones = BOARD.statuses.map((status) => [HOOK.status, HOOK.count, HOOK.segment].map((hook) => `.${S.root} [${hook}="${status}"]`).join(',') + `{${BOARD.cssVar.tone}:${TONE[status]}}`)
+    const statuses = [...BOARD.open, ...BOARD.closed]
+    const tones = statuses.map((status) => [HOOK.status, HOOK.count, HOOK.segment].map((hook) => `.${S.root} [${hook}="${status}"]`).join(',') + `{${BOARD.cssVar.tone}:${TONE[status]}}`)
     const sessionTones = Object.entries(SESSION_TONE).map(([state, tone]) => `.${S.root} [${HOOK.sessionState}="${state}"]{${BOARD.cssVar.tone}:${tone}}`)
     const condensedOf = (status) => `.${S.condensed}[${HOOK.status}="${status}"]`
     const focusRing = 'outline:var(--dsw-focus-ring-width) solid var(--dsw-focus-ring-color,var(--dsw-alias-state-business-primary));outline-offset:1px'
@@ -328,7 +329,7 @@ window.__ModuleLoader__.load({
       ...tones,
       ...sessionTones,
       // Only the tab's own native controls: DSH's Buttons keep their own focus style.
-      `${[S.toggle, S.link, S.groupToggle, S.select, S.quote, S.input].map((name) => `.${name}:focus-visible`).join(',')},.${S.root} summary:focus-visible{${focusRing}}`,
+      `${[S.toggle, S.link, S.groupToggle, S.select, S.quote, S.input, S.segment, S.count].map((name) => `.${name}:focus-visible`).join(',')},.${S.root} summary:focus-visible{${focusRing}}`,
       `.${S.screen}{display:flex;flex-direction:column;gap:12px;min-width:0;overflow-wrap:anywhere}`,
       `.${S.screen} :is(h3,p){margin:0}`,
       `.${S.bar}{display:flex;align-items:center;gap:8px;flex-wrap:wrap}`,
@@ -346,17 +347,16 @@ window.__ModuleLoader__.load({
       // The summary: one stacked bar of the open tasks (the user, 2026-11-30), a one-line legend and the average.
       `.${S.summary}{display:flex;flex-direction:column;gap:6px;padding:8px 10px;border:1px solid var(--dsw-alias-border-l2);border-radius:var(--dsw-radius-md);background:${mix(accentVar, BOARD.mix.summary, layer)}}`,
       `.${S.stack}{display:flex;height:8px;border-radius:var(--dsw-radius-xs);overflow:hidden;background:var(--dsw-alias-border-l2)}`,
-      // The fill is a <span>: without display:block it is an inline box whose width is ignored.
-      `.${S.segment}{display:block;height:100%;background:${toneVar}}`,
+      `.${S.segment}{display:block;flex:none;min-width:0;height:100%;padding:0;border:0;background:${toneVar};cursor:pointer}`,
+      `.${S.segment}:focus-visible{outline-offset:-2px}`,
       `.${S.segment}+.${S.segment}{box-shadow:inset 1px 0 0 ${layer}}`,
       `.${S.counts}{display:flex;flex-wrap:wrap;gap:2px 10px;font:var(--dsw-font-xxs-12);color:var(--dsw-alias-label-secondary)}`,
-      `.${S.count}{display:inline-flex;align-items:center;gap:4px;white-space:nowrap}`,
+      `.${S.count}{display:inline-flex;align-items:center;gap:4px;white-space:nowrap;padding:0;border:0;background:none;color:inherit;font:inherit;cursor:pointer}`,
       `.${S.count}::before{content:"";width:6px;height:6px;border-radius:50%;background:${toneVar}}`,
       `.${S.count} strong{font:var(--dsw-font-xxs-strong-12);color:var(--dsw-alias-label-primary)}`,
       `.${S.overall}{display:flex;align-items:center;gap:8px;font:var(--dsw-font-xxs-12);color:var(--dsw-alias-label-secondary)}`,
       `.${S.overall} .${S.meter}{height:4px}`,
       `.${S.clean}{display:flex;align-items:center;gap:10px;color:var(--dsw-alias-label-primary);font:var(--dsw-font-xs-strong-13)}`,
-      `.${S.clean} .${S.stack}{flex:1;min-width:24px}`,
       `.${S.fish}{flex:none;width:${BOARD.fishPx}px;height:${BOARD.fishPx}px}`,
       `.${S.list},.${S.subtasks}{display:flex;flex-direction:column;gap:6px;margin:0;padding:0;list-style:none;min-width:0}`,
       `.${S.list}>li,.${S.subtasks}>li{display:flex;flex-direction:column;gap:6px;min-width:0}`,
@@ -577,14 +577,21 @@ window.__ModuleLoader__.load({
      */
     function shapeOf(tasks) {
       const children = new Map()
-      for (const task of tasks) children.set(task.parentId, [...(children.get(task.parentId) ?? []), task])
+      const byStatus = new Map(statuses.map((status) => [status, { roots: [], count: 0 }]))
+      for (const task of tasks) {
+        children.set(task.parentId, [...(children.get(task.parentId) ?? []), task])
+        const section = byStatus.get(task.status)
+        if (!section) continue
+        section.count += 1
+        if (task.parentId === null) section.roots.push(task)
+      }
       const kids = (id) => children.get(id) ?? []
       const settled = new Map()
       const allClosed = (task) => {
         if (!settled.has(task.id)) settled.set(task.id, !isOpen(task) && kids(task.id).every(allClosed))
         return settled.get(task.id)
       }
-      return { kids, allClosed }
+      return { kids, allClosed, byStatus }
     }
 
     /** A server vocabulary value as copy; a value without copy is shown as given (`fallback` overrides). */
@@ -606,8 +613,8 @@ window.__ModuleLoader__.load({
     const Corner = ({ label, Icon, onClick, action }) => h('span', { className: S.corner }, iconButton(label, Icon, onClick, { [HOOK.action]: action }))
     const chevron = () => h('span', { className: S.chevron, 'aria-hidden': true }, h(IconChevronDownOutlineRegular, { size: BOARD.smallIcon }))
     /** A native disclosure button: `open` is its aria-expanded; the chevron turns with it (sheet). */
-    const disclosure = ({ className, open, onClick, label }, ...children) =>
-      h(BOARD.native.button, { type: BOARD.button.type, className, 'aria-expanded': open, 'aria-label': label, onClick }, ...children)
+    const disclosure = ({ open, label, ...props }, ...children) =>
+      h(BOARD.native.button, { type: BOARD.button.type, 'aria-expanded': open, 'aria-label': label, ...props }, ...children)
 
     /** A task's one status chip: awaiting review is a status of its own, so there is no second tag. */
     const Chip = ({ t, status }) => h('span', { className: S.chip, [HOOK.chip]: status }, statusText(t, status))
@@ -859,49 +866,46 @@ window.__ModuleLoader__.load({
           : null)
     }
 
-    /** A width of a stacked bar's segment: its share of `total` in percent. */
-    const shareOf = (count, total) => percentText(percentOf(count, total))
-    /**
-     * The summary (the user, 2026-11-30): ONE stacked bar of the open tasks, a segment per open status
-     * in BOARD.open's order, wide as its share; a one-line legend of the nonzero counts; and the mean
-     * reported progress of the same open tasks (each counted once, a new task's 0 included). done and
-     * dropped are not counted. With no open task: a full green bar, the onboarding's smiling fish and
-     * "Well done, board clean"; no average.
-     */
-    function Summary({ tasks, t }) {
+    const countText = (t, status, n) => t('statusSection', { status: statusText(t, status), n })
+    const sectionControls = (view, status) => ({
+      open: view.sectionOpen(status), 'aria-controls': view.sectionId(status), onClick: () => view.toggleSection(status),
+    })
+
+    function Summary({ tasks, view }) {
+      const { t } = view
       const open = tasks.filter(isOpen)
       if (open.length === 0) {
         return h('div', { className: S.summary, [HOOK.summary]: true },
-          h('div', { className: S.clean, [HOOK.clean]: true }, h(Fish), h('span', null, t('clean')),
-            h('span', { className: S.stack, 'aria-hidden': true }, h('span', { className: S.segment, [HOOK.segment]: BOARD.done, style: { width: shareOf(1, 1) } }))))
+          h('div', { className: S.clean, [HOOK.clean]: true }, h(Fish), h('span', null, t('clean'))))
       }
-      const counts = BOARD.open.map((status) => [status, open.filter((task) => task.status === status).length]).filter(([, n]) => n > 0)
-      const legend = counts.map(([status, n]) => n + BOARD.classSeparator + statusText(t, status)).join(BOARD.textSeparator)
+      const counts = BOARD.open.map((status) => [status, view.shape.byStatus.get(status).count]).filter(([, n]) => n > 0)
       const average = Math.round(open.reduce((sum, task) => sum + task.progress, 0) / open.length)
       return h('div', { className: S.summary, [HOOK.summary]: true },
-        h('div', { className: S.stack, role: 'img', 'aria-label': t('openByStatus') + ': ' + legend, [HOOK.bar]: true },
-          counts.map(([status, n]) => h('span', { key: status, className: S.segment, [HOOK.segment]: status, [HOOK.segmentCount]: n, style: { width: shareOf(n, open.length) } }))),
-        h('div', { className: S.counts, 'aria-hidden': true }, counts.map(([status, n]) =>
-          h('span', { key: status, className: S.count, [HOOK.count]: status }, h('strong', null, n), statusText(t, status)))),
+        h('div', { className: S.stack, role: 'group', 'aria-label': t('openByStatus'), [HOOK.bar]: true },
+          counts.map(([status, n]) => disclosure({ ...sectionControls(view, status), key: status, label: countText(t, status, n),
+            className: S.segment, [HOOK.segment]: status, [HOOK.segmentCount]: n, style: { width: percentText(percentOf(n, open.length)) } }))),
+        h('div', { className: S.counts }, counts.map(([status, n]) =>
+          disclosure({ ...sectionControls(view, status), key: status, label: countText(t, status, n), className: S.count, [HOOK.count]: status }, h('strong', null, n), statusText(t, status)))),
         h('div', {
-          className: S.overall, role: 'meter', 'aria-label': t('average'), 'aria-valuemin': BOARD.progress.min, 'aria-valuemax': BOARD.progress.max, 'aria-valuenow': average, [HOOK.average]: true,
+          className: S.overall, role: 'meter', 'aria-label': t('average'), 'aria-valuemin': BOARD.progress.min,
+          'aria-valuemax': BOARD.progress.max, 'aria-valuenow': average, [HOOK.average]: true,
         }, h('span', null, t('average')), h(Meter, { value: average, max: BOARD.progress.max, role: null }), h('span', { className: S.percent }, percentText(average))))
     }
 
+    /** Section counts show roots; the summary counts open work at every depth. */
     function StatusSections({ view }) {
-      // Only roots enter the section buckets. TaskNode still renders every child through its parent,
-      // even when that child has a different status. A closed root with open work starts visible.
-      const byStatus = new Map(BOARD.statuses.map((status) => [status, []]))
-      for (const root of view.shape.kids(null)) byStatus.get(root.status)?.push(root)
-      return [...byStatus].filter(([, roots]) => roots.length > 0).map(([status, roots]) => {
-        const key = BOARD.flip.section + status
-        const open = roots.some((root) => !view.shape.allClosed(root)) !== view.flipped(key)
-        const label = view.t('statusSection', { status: statusText(view.t, status), n: roots.length })
+      return [...view.shape.byStatus].filter(([status, { roots, count }]) => roots.length > 0 || (BOARD.open.includes(status) && count > 0)).map(([status, { roots }]) => {
+        const label = countText(view.t, status, roots.length)
+        const controls = sectionControls(view, status)
         return h('section', { key: status, className: S.group, [HOOK.section]: status, 'aria-label': label },
-          h('h3', null, disclosure({ className: S.groupToggle, open, onClick: () => view.flip(key) }, chevron(), label)),
-          open ? h('ul', { className: S.list }, roots.map((task) => h(TaskNode, { key: task.id, task, view }))) : null)
+          h('h3', null, disclosure({ ...controls, className: S.groupToggle, [HOOK.sectionToggle]: status }, chevron(), label)),
+          h('div', { id: view.sectionId(status), hidden: !controls.open }, controls.open ? h(StatusRoots, { tasks: roots, view }) : null))
       })
     }
+
+    const StatusRoots = ({ tasks, view }) => tasks.length > 0
+      ? h('ul', { className: S.list }, tasks.map((task) => h(TaskNode, { key: task.id, task, view })))
+      : h(Empty, { t: view.t })
 
     // ---- Settings ------------------------------------------------------------------------------
 
@@ -979,6 +983,9 @@ window.__ModuleLoader__.load({
       const [moved, setMoved] = React.useState(false)
       const [flips, setFlips] = React.useState(() => new Set())
       const [pending, setPending] = React.useState(undefined)
+      const id = React.useId()
+      const [sections, setSections] = React.useState(() => new Map())
+      const shape = React.useMemo(() => shapeOf(board.tasks), [board.tasks])
       const write = useWrite(t)
       const heading = React.useRef(null)
       const clock = React.useMemo(() => clockOf(board, language), [board.timeZone, board.now, language])
@@ -1011,8 +1018,13 @@ window.__ModuleLoader__.load({
       // An approved task leaves the open list, taking the focused Approve with it: focus goes to the
       // board's heading, never to another task's action (the approved design).
       const approve = async (task) => { if (await act(BOARD.owner.approve, task)) heading.current?.focus() }
+      // Default closed groups are folded, except when folding would hide an open descendant.
+      const defaultSectionOpen = (status) => BOARD.open.includes(status) || shape.byStatus.get(status).roots.some((task) => !shape.allClosed(task))
+      const sectionOpen = (status) => sections.get(status) ?? defaultSectionOpen(status)
       const view = {
-        t, clock, shape: shapeOf(board.tasks), pending, busy: write.busy, quote, act, approve,
+        t, clock, shape, pending, busy: write.busy, quote, act, approve,
+        sectionOpen, sectionId: (status) => id + '-' + status,
+        toggleSection: (status) => setSections((current) => new Map(current).set(status, !(current.get(status) ?? defaultSectionOpen(status)))),
         setPending: (next) => { setPending(next); write.clear() },
         flipped: (key) => flips.has(key),
         flip: (key) => setFlips((current) => { const next = new Set(current); if (!next.delete(key)) next.add(key); return next }),
@@ -1020,7 +1032,7 @@ window.__ModuleLoader__.load({
       const corner = h(Corner, { label: t('boardSettings'), Icon: IconSettingsOutlineRegular, onClick: () => go(BOARD.screen.settings), action: BOARD.action.settings })
       const unassigned = list(board.unassigned)
       return framed(h(Screen, { key: screen, title: joinText(t('tasks'), t('unfinished', { n: board.tasks.filter(isOpen).length })), corner, focus: moved, headingRef: heading, lines },
-        h(Summary, { tasks: board.tasks, t }),
+        h(Summary, { tasks: board.tasks, view }),
         // No hint line between the summary and the list (the user's U1, 2026-11-29): the quote mark and
         // each card's label ("Quote … in Fishball chat") say what a click does.
         board.tasks.length === 0 ? h(Empty, { t }) : h(StatusSections, { view }),
