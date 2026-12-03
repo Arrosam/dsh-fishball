@@ -157,10 +157,10 @@ export function registerSettingsPageCases(sdk) {
   // read-only pair state (R-ID-12, AUTH-UC-09) and approval status (R-OA-20); without it there are two.
   const PATHS = Object.freeze({ two: [[ROUTE.create, [ROUTE.post]], [ROUTE.notice, [ROUTE.get]]], three: [[ROUTE.create, [ROUTE.post]], [ROUTE.notice, [ROUTE.get]], [ROUTE.state, [ROUTE.get]]] })
   const routeSet = (routes) => routes.map((r) => [r.path, r.methods.map((m) => m.toUpperCase()).sort()]).sort()
-  row(sdk, ID.plat03, '1 (routes)', 'without a state port the settings page serves exactly two routes: POST create and GET notice, at the relayed paths', async (t) => {
+  row(sdk, ID.plat03, '1 (routes)', 'without optional ports the settings page serves exactly two routes: POST create and GET notice, at the relayed paths', async (t) => {
     const { routes } = await routeWorld(t, sdk)
     const mod = await pageModule(sdk)
-    assert.deepEqual(mod[SUBJECT.constants].route, { create: ROUTE.create, notice: ROUTE.notice, state: ROUTE.state })
+    assert.deepEqual(mod[SUBJECT.constants].route, { create: ROUTE.create, notice: ROUTE.notice, state: ROUTE.state, quickAccess: ROUTE.quickAccess })
     assert.equal(mod[SUBJECT.constants].maxBodyBytes, ROUTE.maxBodyBytes)
     assert.deepEqual(routeSet(routes), [...PATHS.two].sort())
   })
@@ -173,6 +173,12 @@ export function registerSettingsPageCases(sdk) {
     assertJsonNoStore(answer)
     assert.equal(answer.status, ROUTE.ok)
     assert.deepEqual(answer.json, { ok: true, ...FIXTURE.stateAnswer })
+  })
+  row(sdk, ID.plat03, '1 (routes, quick access)', 'a quick access port adds only the POST override route, independently of the state port', async (t) => {
+    const world = await worldFor(t, sdk)
+    const mod = await pageModule(sdk)
+    const routes = mod[SUBJECT.routes]({ tokens: world.registry, setQuickAccess: async () => true, logger: world.logger })
+    assert.deepEqual(routeSet(routes), [...PATHS.two, [ROUTE.quickAccess, [ROUTE.post]]].sort())
   })
   for (const withState of [false, true]) {
     row(sdk, ID.plat03, `1 (registration${withState ? ', state' : ''})`, 'registerSettingsPage registers exactly those routes with connection.fetch, each with requestBody: buffered, and nothing else', async (t) => {

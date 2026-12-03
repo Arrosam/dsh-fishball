@@ -106,7 +106,7 @@ export const SURFACE = Object.freeze({
   }),
   /** GET state (relayed 2026-11-17, C-WIRE-2: no `designated`, the user's q5): `{ok, entries, approval: {status, port, defaultPort}}`. */
   stateKeys: Object.freeze(['approval', 'entries', 'ok']),
-  stateEntryKeys: Object.freeze(['connected', 'enabled', 'id', 'key', 'label', 'lastSeenAt', 'name', 'paired']),
+  stateEntryKeys: Object.freeze(['connected', 'enabled', 'id', 'key', 'label', 'lastSeenAt', 'name', 'paired', 'quickAccessOverride']),
   approvalKeys: Object.freeze(['defaultPort', 'port', 'status']),
   /** design §1.0c host-only services. */
   service: Object.freeze({

@@ -31,6 +31,7 @@ export const ROUTE = Object.freeze({
   create: '/api/dsh-connector/tokens/create',
   notice: '/api/dsh-connector/tokens/notice',
   state: '/api/dsh-connector/settings/state',
+  quickAccess: '/api/dsh-connector/settings/quick-access',
   /** The page calls them page-relative (resolved against `document.baseURI`). */
   createRelative: 'api/dsh-connector/tokens/create',
   noticeRelative: 'api/dsh-connector/tokens/notice',

@@ -636,7 +636,7 @@ function machineRows(sdk) {
     assert.deepEqual(await tokensOf(w), before)
   })
   // AUTH-UC-09 (integration part) / R13: the state route.
-  row(sdk, 'AUTH-UC-09', 'main (R13)', 'GET state: owner-only JSON no-store {ok, entries, approval} (no designated since C-WIRE-2, q5); entries in settings order with {key, label, enabled, paired, id, name, lastSeenAt, connected}', async (t) => {
+  row(sdk, 'AUTH-UC-09', 'main (R13)', 'GET state: owner-only JSON no-store {ok, entries, approval} (no designated since C-WIRE-2, q5); entries in settings order with {key, label, enabled, paired, id, name, lastSeenAt, connected, quickAccessOverride}', async (t) => {
     const w = await main(sdk)
     const e1 = await createToken(w, FIXTURE.label.a)
     const e2 = await pairedPrincipal(t, w, { label: FIXTURE.label.b, name: fresh(FIXTURE.name.a) })
@@ -652,7 +652,10 @@ function machineRows(sdk) {
     assert.deepEqual(Object.keys(json).sort(), [...SURFACE.stateKeys])
     assert.equal(json.ok, true)
     assert.deepEqual(json.entries.map((e) => e.key), (await tokensOf(w)).map((i) => i.key), 'entries are not in settings order')
-    for (const e of json.entries) assert.deepEqual(Object.keys(e).sort(), [...SURFACE.stateEntryKeys])
+    for (const entry of json.entries) {
+      assert.deepEqual(Object.keys(entry).sort(), [...SURFACE.stateEntryKeys])
+      assert.equal(entry.quickAccessOverride, null, 'an unset owner override is null')
+    }
     const r1 = json.entries.find((e) => e.key === e1.entryKey)
     assert.deepEqual([r1.paired, r1.id, r1.name, r1.lastSeenAt, r1.connected], [false, null, null, null, false])
     const r2 = json.entries.find((e) => e.key === e2.entryKey)
@@ -1135,6 +1138,7 @@ function quickAccessRows(sdk) {
     assert.equal((await entryOf(w, p.entryKey)).quickAccessOverride, QUICK_ACCESS.override)
     await setOverride(null)
     await expect(QUICK_ACCESS.newer)
+    assert.equal((await entryOf(w, p.entryKey)).quickAccessOverride, null)
     await refused(again.client, TOOL.setAccessUrl, { url: QUICK_ACCESS.invalid }, 'invalid-arguments')
     await expect(QUICK_ACCESS.newer)
     await publish(again.client, null)
