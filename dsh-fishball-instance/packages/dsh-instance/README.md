@@ -129,7 +129,9 @@ Fishball tab is `client.fishball.js`, below):
   stopped; disabled while it starts or stops and while a Fishball plugin change runs. Route
   `POST /api/dsh-instance/restart` (queued behind other starts and stops; refused with
   `instance-disabled` while the instance is off and `busy` while a Fishball plugin change runs);
-- **Reconnect** and **Open Fishball** (a new tab; use `127.0.0.1`, `localhost` or the configured HTTPS URL below);
+- **Reconnect** and **Open Fishball**. Open Fishball uses the same trusted panel as the sidebar
+  when the connector UI provides it; otherwise it opens the child in a new tab. Use `127.0.0.1`,
+  `localhost` or the configured HTTPS URL below;
 - `enabled` (saving it off stops the child at once, on starts it; private data is kept);
 - **Model for Fishball**: model sync.
 
