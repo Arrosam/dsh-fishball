@@ -16,7 +16,7 @@ import { caseTest } from 'fishball-test-helpers/cases'
 import { matchesSelector } from 'fishball-test-helpers/fake-dom'
 import { contains, findAll, textOf } from 'fishball-test-helpers/react-shim'
 import { STAND_IN } from 'fishball-test-helpers/dsh-primitives'
-import { AP, BOUND, FIXTURE, HARNESS, HOOK, Q, THEME } from './constants.mjs'
+import { AP, BOUND, FIXTURE, HARNESS, HOOK, Q, STALE_COPY, THEME } from './constants.mjs'
 import { board, inChromium, session, task } from './page.mjs'
 import { actionIn, completedCount, inputOf, norm, onBoard, openCompleted, quoteOf, rowOf, tr } from './quote-cases.mjs'
 
@@ -178,7 +178,8 @@ export function registerApproveCases() {
   }
   const HINT = 'fbtest hint: check the task on the board.'
   for (const [label, answer, line] of [
-    ['stale', { status: 409, json: { ok: false, code: 'stale', field: 'expectedVersion' } }, AP.stale],
+    ['stale task', { status: 409, json: { ok: false, code: 'stale', field: 'expectedVersion' } }, STALE_COPY.task],
+    ['stale review', { status: 409, json: { ok: false, code: 'REVIEW_STALE' } }, STALE_COPY.review],
     ['not allowed', { status: 409, json: { ok: false, code: 'STATUS_TRANSITION_NOT_ALLOWED', taskId: id(1), from: 'in_progress', to: 'done', allowed: [], hint: HINT } }, AP.refused('STATUS_TRANSITION_NOT_ALLOWED', HINT)],
     ['sessions waiting', { status: 409, json: { ok: false, code: 'SESSIONS_WAITING_FOR_OWNER', taskId: id(1), from: 'awaiting_review', to: 'done', allowed: [], hint: HINT, sessions: [] } }, AP.refused('SESSIONS_WAITING_FOR_OWNER', HINT)],
     ['network', 'reject', AP.network],

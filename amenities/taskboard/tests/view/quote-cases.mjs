@@ -13,7 +13,7 @@ import { BROWSER, chromeBinary } from 'fishball-test-helpers/browser'
 import { caseTest } from 'fishball-test-helpers/cases'
 import { contains, findAll, textOf } from 'fishball-test-helpers/react-shim'
 import { STAND_IN } from 'fishball-test-helpers/dsh-primitives'
-import { BOUND, FIXTURE, GLYPH, HOOK, Q, THEME } from './constants.mjs'
+import { BOUND, FIXTURE, GLYPH, HOOK, Q, STALE_COPY, THEME } from './constants.mjs'
 import { board, boardTab, inChromium, quoteSpy, session, task } from './page.mjs'
 
 const show = (v) => JSON.stringify(v)
@@ -390,7 +390,7 @@ export function registerQuoteCases() {
       await tab.press(actionIn(rowOf(tab, 1), Q.action.confirmDrop)[0], 'confirm')
       const alerts = tab.lines(Q.role.alert)
       assert.ok(alerts.length >= 1, 'an error line')
-      if (code === 'stale') assert.ok(alerts.some((l) => norm(l).includes('the board changed meanwhile')), show(alerts))
+      if (code === 'stale') assert.ok(alerts.map(norm).includes(STALE_COPY.task), show(alerts))
       assert.ok(!tab.lines(Q.role.status).some((l) => l.includes('Task dropped')), 'no success line')
     })
   }
@@ -499,7 +499,9 @@ export function registerQuoteCases() {
       await tab.press(reopenOf(tab, 1)[0], 'reopen')
       await tab.type(inputOf(tab, 1), Q.copy.instruction)
       await tab.press(actionIn(rowOf(tab, 1), Q.action.confirmReopen)[0], 'confirm')
-      assert.ok(tab.lines(Q.role.alert).length >= 1, 'an error line: ' + show(tab.lines(Q.role.status)))
+      const alerts = tab.lines(Q.role.alert)
+      assert.ok(alerts.length >= 1, 'an error line: ' + show(alerts))
+      if (code === 'stale') assert.ok(alerts.map(norm).includes(STALE_COPY.task), show(alerts))
       assert.ok(!tab.lines(Q.role.status).some((l) => l.includes('Task reopened')), 'no success line')
     })
   }

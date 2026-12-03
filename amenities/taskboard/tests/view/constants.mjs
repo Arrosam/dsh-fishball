@@ -104,6 +104,12 @@ export const FIXTURE = Object.freeze({
   hostileTitle: 'fbtest "quoted" \\ back <b>bold</b>\nnext line',
 })
 
+/** Owner-action conflict copy: distinguish a changed task from a superseded review. */
+export const STALE_COPY = Object.freeze({
+  task: 'Not done: this task changed meanwhile. Check it and try again.',
+  review: 'Not done: this review is no longer current. Check the task and its attached sessions, then try again.',
+})
+
 /**
  * Q: the read-only board, task quotes, owner Drop / Reopen (the lead's requirements of 2026-11-30, A–F;
  * C §4 as updated for them). The public markup and the English copy they name.
@@ -203,7 +209,6 @@ export const AP = Object.freeze({
   droppedPrefix: 'Task dropped',
   /** C §3.1: the close outcomes an answer's session entry carries. */
   outcome: Object.freeze({ released: 'released', stopped: 'stopped', detached: 'detached', failed: 'failed' }),
-  stale: 'Not done: the board changed meanwhile. The current board is shown; check and try again.',
   refused: (code, hint) => 'Refused (' + code + '). ' + hint,
   network: 'Not done: the board could not be written. Try again.',
   /** Controls the design rules out. */
