@@ -174,6 +174,20 @@ export function createQuestionCards({ table, resolveAgent, ownsSession, flush, w
     if (changed) publish()
   }
 
+  // A failed flush or provider write must never steer the reply again. Reconcile the durable
+  // admission on the next ordinary idle edge or provider rebind, with no retry timer.
+  function retryProjectedReplies() {
+    for (const messageId of outstanding.keys()) {
+      if (!partsOf(messageId).some(({ record }) => record.source && waiting?.()?.questionSource(record.source))) continue
+      void run(async () => {
+        const record = partsOf(messageId)[0]?.record
+        if (!record || !ownsSession(record.sessionId)) return
+        const live = await resolveAgent(record.sessionId)
+        if (live?.id === record.sessionId && admitted(live, messageId) && await flush(live.session)) await complete(messageId)
+      })
+    }
+  }
+
   const unwatch = watchSession((log, event) => {
     if (event.type !== Q.event.admitted || !ownsSession(log.id) || !outstanding.has(event.data.id)) return
     void run(async () => {
@@ -217,7 +231,7 @@ export function createQuestionCards({ table, resolveAgent, ownsSession, flush, w
     admitted: (messageId) => { steeredInto.delete(messageId) },
     dropped: giveBack,
     redeliver: giveBack,
-    idle: () => {},
+    idle: retryProjectedReplies,
     closed: () => closed,
   })
 
@@ -407,15 +421,7 @@ export function createQuestionCards({ table, resolveAgent, ownsSession, flush, w
     },
     providerChanged() {
       publish()
-      for (const messageId of outstanding.keys()) {
-        if (!partsOf(messageId).some(({ record }) => record.source && waiting?.()?.questionSource(record.source))) continue
-        void run(async () => {
-          const record = partsOf(messageId)[0]?.record
-          if (!record || !ownsSession(record.sessionId)) return
-          const live = await resolveAgent(record.sessionId)
-          if (live?.id === record.sessionId && admitted(live, messageId) && await flush(live.session)) await complete(messageId)
-        })
-      }
+      retryProjectedReplies()
     },
     onChange: (fn) => subscribe(listeners, fn),
     answer,

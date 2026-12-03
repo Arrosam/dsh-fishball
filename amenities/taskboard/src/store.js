@@ -10,6 +10,7 @@
  */
 import { CODE, LEGACY, STORE, GENERAL } from './constants.js'
 import { isRecord, refusal } from './board.js'
+import { latchDependencyChanges } from './blocks.js'
 
 const CONTENT = Object.freeze(['tasks', 'memos', 'bindings'])
 // A board stored with the withdrawn review list still reads; migration.js settleStoredReviews drops it.
@@ -62,7 +63,8 @@ export async function openStore(ctx, { defineDomain }) {
     const result = tail.then(async () => {
       if (writesUncertain) throw refusal(CODE.unavailable)
       const before = domain.global.get()
-      const { doc: proposed = before, initialRevision = before.revision, ownerApprovedTaskId, ...rest } = await fn(before)
+      const { doc: changed = before, initialRevision = before.revision, ownerApprovedTaskId, ...rest } = await fn(before)
+      const proposed = latchDependencyChanges(before, changed)
       const content = CONTENT.some((name) => proposed[name] !== before[name])
       const after = proposed === before ? before : { ...proposed, revision: initialRevision + (content ? 1 : 0) }
       if (after !== before) {

@@ -90,6 +90,29 @@ export function unlockBlock(doc, task, at, details = {}) {
   return { ...doc, tasks: doc.tasks.with(doc.tasks.indexOf(task), revisedTask(task, { block }, at)) }
 }
 
+/** Preserve a dependency transition even if another writer changes its status before the scheduler runs. */
+export function latchDependencyChanges(before, proposed) {
+  if (proposed.tasks === before.tasks) return proposed
+  const previous = new Map(before.tasks.map((task) => [task.id, task]))
+  const current = new Map(proposed.tasks.map((task) => [task.id, task]))
+  let next = proposed
+  let wakes = proposed.wakes
+  for (const task of proposed.tasks) {
+    const hook = pendingHook(task)
+    if (hook?.kind !== HOOK.dependency || previous.get(task.id)?.block?.id !== task.block.id) continue
+    const dependency = current.get(hook.taskId)
+    const status = dependency?.status ?? null
+    if (status === (previous.get(hook.taskId)?.status ?? null)) continue
+    if (status === STATUS.done) {
+      next = unlockBlock(next, task, dependency.updatedAt, { taskId: hook.taskId })
+    } else {
+      if (wakes === proposed.wakes) wakes = { ...wakes }
+      wakes[task.id] = { ...wakes[task.id], dependency: { id: task.block.id, status, pending: true } }
+    }
+  }
+  return wakes === proposed.wakes ? next : { ...next, wakes }
+}
+
 /** Resolve persisted hooks without needing a live manager or an open delivery gate. */
 export function resolveBlocks(doc, { now, held = new Set() }) {
   let nextAt
