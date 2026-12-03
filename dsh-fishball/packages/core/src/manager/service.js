@@ -10,6 +10,8 @@ import { open, readFile, rename, writeFile } from 'node:fs/promises'
 import { createUserMessage } from '@deepseek-ai/dsh-llm'
 import { appendPluginRecord } from '@deepseek-ai/dsh-session'
 import { createMailWake, MAIL_WAKE, trustedOwnerMessage } from './mail-wake.js'
+import { PLUGIN_NOTICE_SOURCE } from './notice-source.js'
+import { PENDING_REQUESTS, pendingRequestNoticeSource } from './pending-requests.js'
 
 const MANAGER_SERVICE = Object.freeze({
   /** Accepted notification keys kept for dedupe before the oldest are compacted away. */
@@ -23,8 +25,6 @@ const MANAGER_SERVICE = Object.freeze({
   /** DSH session events this service folds; `running` is the agent status of a turn in flight. */
   event: Object.freeze({ userMessage: 'user/message', inboxSplice: 'agent/inbox/spliced', turnStart: 'turn/start', sessionEvent: 'session/event' }),
   running: 'running',
-  /** A plugin notice's message source: Fishball's own notice, never the user's words. */
-  noticeSource: Object.freeze({ kind: 'fishball-notice', form: 'plugin' }),
   userSourceKind: 'user',
   textBlock: 'text',
   retiredGuardedNoticePlugin: 'fishball-taskboard',
@@ -360,7 +360,9 @@ export function createManagerService(ctx, { hasMailGuard = () => false, isOwnerM
     })
   }
   function noticeMessage(input) {
-    return createUserMessage({ content: [{ type: MANAGER_SERVICE.textBlock, text: input.text }], source: { ...MANAGER_SERVICE.noticeSource, pluginId: input.pluginId } })
+    const source = input.pluginId === PENDING_REQUESTS.pluginId ? pendingRequestNoticeSource()
+      : { ...PLUGIN_NOTICE_SOURCE, pluginId: input.pluginId }
+    return createUserMessage({ content: [{ type: MANAGER_SERVICE.textBlock, text: input.text }], source })
   }
   async function notify(input) {
     requirePublished()

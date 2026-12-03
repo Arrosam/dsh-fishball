@@ -32,6 +32,7 @@ import { ASK_TOOL } from '../asks/constants.js'
 import { codeOf } from '../events/diagnostics.js'
 import { HOST } from '../events/constants.js'
 import { TARGET_SESSIONS } from '../targets/constants.js'
+import { isPluginNoticeFrom, PLUGIN_NOTICE_SOURCE } from './notice-source.js'
 import { REMINDER_SOURCE } from './reminder-tools.js'
 
 export const PENDING_REQUESTS = Object.freeze({
@@ -55,6 +56,13 @@ export const PENDING_REQUESTS = Object.freeze({
 })
 
 const P = PENDING_REQUESTS
+
+// Older reminders were intentionally private. Stamp only new notices so cold reconciliation
+// never promotes their old prose or has to guess from text or wall-clock time.
+const REPLY_SOURCE = Object.freeze({ ...PLUGIN_NOTICE_SOURCE, pluginId: P.pluginId, fishballPendingRequestReply: true })
+export const pendingRequestNoticeSource = () => REPLY_SOURCE
+export const isPendingRequestReplyNotice = (message) => isPluginNoticeFrom(message, P.pluginId)
+  && message.source.fishballPendingRequestReply === REPLY_SOURCE.fishballPendingRequestReply
 
 /** Whether the turn's end lets a reminder go: not a Stop of the owner, not a teardown (events/handover.js claimVerdict). */
 const remindable = (reason) => reason?.kind !== HOST.aborted || (reason.reason?.kind !== HOST.causeUser && reason.reason?.kind !== HOST.causeDisposed)

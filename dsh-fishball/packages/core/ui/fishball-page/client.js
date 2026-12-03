@@ -731,7 +731,7 @@ window.__ModuleLoader__.load({
      *   messages src/events/delivery.js builds;
      * - `fishball-notice` from `fishball-core-pending-requests`: core's turn-end reminder of
      *   undecided managed-session requests, sent through manager.notify, whose source is
-     *   `{kind: 'fishball-notice', form: 'plugin', pluginId}` (src/manager/service.js noticeSource).
+     *   `{kind: 'fishball-notice', form: 'plugin', pluginId}` (src/manager/service.js noticeMessage).
      * Heartbeat and taskboard wakes are internal; Mail triage appears only as Fishball's final report.
      * The user's own messages, card answers, reminders and other plugin notices keep DSH's rows.
      */

@@ -3,6 +3,7 @@ import { appendPluginRecord, isAppendSurfaceEvent, pluginRecordOf } from '@deeps
 import { MESSAGE } from '../../contracts/constants.js'
 import { HOST } from '../events/constants.js'
 import { isMailNoticeMessage } from './mail-wake.js'
+import { isPendingRequestReplyNotice } from './pending-requests.js'
 import { REMINDER_OCCURRENCE } from './reminder-tools.js'
 
 const DIRECT = Object.freeze({
@@ -32,6 +33,8 @@ function eligible(message) {
   const source = message?.source
   return ownerMessage(message) || ownerRetry(message) || source?.kind === MESSAGE.sourceKind
     || REMINDER_OCCURRENCE.matches(message) || isMailNoticeMessage(message)
+    // The reminder payload stays hidden, but Fishball can report its handling of the request.
+    || isPendingRequestReplyNotice(message)
 }
 
 function hasReply(event) {

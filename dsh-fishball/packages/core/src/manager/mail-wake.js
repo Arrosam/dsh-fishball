@@ -1,12 +1,12 @@
 /** Core owns the gated handoff and its reconciliation, not mail eligibility or pacing. */
 import { appendPluginRecord } from '@deepseek-ai/dsh-session'
 import { HOST } from '../events/constants.js'
+import { isPluginNoticeFrom } from './notice-source.js'
 
 export const MAIL_WAKE = Object.freeze({
   pluginId: 'fishball-mail-triage', prefix: 'fishball-mail-triage:', invalid: 'invalid-mail-wake',
   phase: Object.freeze({ handoff: 'handoff', admission: 'admission' }),
   delivery: Object.freeze({ pending: 'pending', admitted: 'admitted', dismissed: 'dismissed', unresolved: 'unresolved' }),
-  source: Object.freeze({ kind: 'fishball-notice', form: 'plugin' }),
   journalKind: 'mail-owner-stop', owner: 'owner', hash: 'sha256', hashEncoding: 'hex',
   event: Object.freeze({ splice: 'agent/inbox/spliced', restored: 'plugin:fishball-mail-wake-unarmed', stream: 'llm/stream' }),
   target: Object.freeze({ turn: 'next-turn', step: 'next-step' }), canceled: 'canceled', interrupted: 'interrupted',
@@ -17,7 +17,7 @@ const { delivery: DELIVERY, event: EVENT, target: TARGET, phase: PHASE } = MAIL_
 const PARKED = Symbol('parked')
 const CLAIMED = Symbol('claimed')
 const INTERRUPTED = Symbol('interrupted')
-export const isMailNoticeMessage = (message) => message?.source?.kind === MAIL_WAKE.source.kind && message.source.form === MAIL_WAKE.source.form && message.source.pluginId === MAIL_WAKE.pluginId
+export const isMailNoticeMessage = (message) => isPluginNoticeFrom(message, MAIL_WAKE.pluginId)
 export const trustedOwnerMessage = (message) => message?.source?.kind === HOST.userSource && message.source.principal?.kind === MAIL_WAKE.owner
 const canceledBy = (end, kind) => end?.kind === HOST.aborted && end.reason?.kind === kind
 
