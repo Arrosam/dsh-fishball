@@ -25,8 +25,10 @@ export function plan(doc, { now, stopKey, deliverable, stateOf, newId, repeatPro
   let next = watches.doc
   const byId = new Map(next.tasks.map((task) => [task.id, task]))
   const wakes = { ...next.wakes }
-  const canReserve = deliverable && stopKey != null && next.stops !== stopKey && !next.outbox.some((item) => item.cycle)
-  const pending = next.outbox.filter((item) => item.wake && !item.cycle)
+  const available = deliverable && !next.outbox.some((item) => item.cycle)
+  const canReserve = available && stopKey != null && next.stops !== stopKey
+  // Reopen is a new explicit owner instruction, not a repeat reminder from an already-spent stop.
+  const pending = next.outbox.filter((item) => item.wake && !item.cycle && (canReserve || item.reopen))
   const actionable = pending.filter((item) => !item.taskIds?.length || item.taskIds.some((id) => {
     const task = byId.get(id)
     return task && !held.has(id) && ownsWake(item, task)
@@ -47,7 +49,7 @@ export function plan(doc, { now, stopKey, deliverable, stateOf, newId, repeatPro
     wakes[task.id] = { ...prior, lastAt: now, version: task.version, ...(dependency ? { dependency: { ...dependency, pending: false } } : {}) }
   }
   let outbox = next.outbox
-  if (canReserve) {
+  if (available && (canReserve || pending.length)) {
     const watchCauses = actionable.filter(({ watchId }) => watchId !== undefined)
     const otherText = [...(entries.length ? [wakeNotice(entries)] : []), ...actionable.filter(({ watchId }) => watchId === undefined).map(({ text }) => text)].join(batchSeparator)
     const text = [otherText, ...watchCauses.map(({ text }) => text)].filter(Boolean).join(batchSeparator)
@@ -61,9 +63,9 @@ export function plan(doc, { now, stopKey, deliverable, stateOf, newId, repeatPro
       for (const cause of watchCauses) for (const id of cause.taskIds) {
         wakes[id] = { ...wakes[id], lastAt: now, version: byId.get(id).version }
       }
-      outbox = [...outbox, { noticeId, taskIds: [...members], text, cycle: stopKey, wake: true,
+      outbox = [...outbox, { noticeId, taskIds: [...members], text, cycle: canReserve ? stopKey : noticeId, wake: true,
         ...(watchCauses.length ? { watchCauses, otherText } : {}) }]
-      next = { ...next, stops: stopKey }
+      if (canReserve) next = { ...next, stops: stopKey }
     }
   }
   const deadlines = [blocks.nextAt, watches.nextAt].filter(Number.isFinite)

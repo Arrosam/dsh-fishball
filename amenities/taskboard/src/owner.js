@@ -113,6 +113,6 @@ export function reopenCommit(doc, { task, instruction, at, noticeId, stateOf }) 
   const reopened = next.tasks[cleared.tasks.indexOf(task)]
   next = withActivity(next, task.id, ACTIVITY.owner, OWNER_TEXT.reopenActivity(instruction), at)
   const text = OWNER_TEXT.reopenNotice(wakeEntry({ task: reopened, sessions }), instruction)
-  const notice = { noticeId, taskIds: [task.id], text, wake: true, owner: true }
+  const notice = { noticeId, taskIds: [task.id], text, wake: true, owner: true, reopen: true }
   return { ...next, outbox: [...next.outbox, notice] }
 }
