@@ -80,12 +80,10 @@ export const REDIRECT = Object.freeze({
 
 /** Where the fakes listen, and harness-only words. */
 export const HARNESS = Object.freeze({
-  /** Dual-stack wildcard: one fake answers 127.0.0.1, localhost and [::1] on one port. */
-  dualStack: '::',
   ipv4Loopback: '127.0.0.1', ipv6Loopback: '::1',
   /** Two loopback names of one fake are two origins (K1 HOSTS). */
   host: Object.freeze({ first: K1.HOSTS.loopbackNames[0], ipv4: '127.0.0.1', other: K1.HOSTS.loopbackNames[1] }),
-  /** Attempts to hold one port on both loopback addresses (startConnectFake). */
+  /** Attempts to hold one port on both loopback addresses. */
   portPairAttempts: 8,
   entryPrefix: 'fbtest-entry-', connectEntryPrefix: 'fbtest-link-save-entry-', principalPrefix: 'fbtest-principal-',
   listener: Object.freeze({ web: 'web', approval: 'approval', trap: 'trap' }),
@@ -148,8 +146,8 @@ function serve(handler, host) {
 
 /**
  * Both loopback addresses on one port, so `localhost` resolves to this fake whichever address it
- * picks. On macOS a wildcard bind can share a port with an existing exact-address listener, so both
- * exact addresses are held; only the port allocation is retried, never an HTTP exchange.
+ * picks. macOS can allocate the same port to IPv4 and dual-stack wildcard listeners, routing
+ * IPv4 requests to the wrong process. Hold both exact addresses; retry only port allocation.
  */
 function serveLoopbacks(handler) {
   const ipv4 = serve(handler, HARNESS.ipv4Loopback)
@@ -289,7 +287,7 @@ export class FakeConnector {
   }
 
   // -- lifecycle (a variant may bind differently)
-  listener() { return serve((req, res) => this.web(req, res), HARNESS.dualStack) }
+  listener() { return serveLoopbacks((req, res) => this.web(req, res)) }
   async open() { this.web$ = this.listener(); await this.web$.listen(); return this }
   get port() { return this.web$.port }
   /** The target becomes unreachable; `restore()` brings it back on the same port. */
@@ -587,7 +585,6 @@ class ConnectConnector extends FakeConnector {
 
   constructor() { super({ pairs: new RetirablePairs() }) }
 
-  listener() { return serveLoopbacks((req, res) => this.web(req, res)) }
   async open() {
     await super.open()
     this.approval = serve((req, res) => this.approvalWeb(req, res), HARNESS.ipv4Loopback)
