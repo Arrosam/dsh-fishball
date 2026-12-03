@@ -140,7 +140,7 @@ window.__ModuleLoader__.load({
         review: '--dsw-alias-state-done-primary',
       }),
       /** View-only disclosure keys (never saved, reset when the tab remounts); each names a state flipped from its default. */
-      flip: Object.freeze({ subtasks: 'subtasks:', details: 'details:', note: 'note:', completed: 'completed' }),
+      flip: Object.freeze({ subtasks: 'subtasks:', details: 'details:', note: 'note:', section: 'section:' }),
       mix: Object.freeze({ chip: '14%', summary: '4%', memo: '5%', glowBorder: '55%', glowRing: '14%', doneFill: '6%', error: '8%', reviewBorder: '45%', reviewFill: '5%', badge: '45%', hover: '6%', approveText: '60%', approveHover: '8%' }),
       /** Locale key prefixes of the server's vocabularies; a value without copy is shown as given (or not at all, `wake.`). */
       vocab: Object.freeze({ status: 'status.', session: 'session.', wake: 'wake.', reason: 'reason.' }),
@@ -151,7 +151,7 @@ window.__ModuleLoader__.load({
         bar: 'data-fishball-status-bar', segment: 'data-fishball-segment', segmentCount: 'data-count', average: 'data-fishball-average',
         clean: 'data-fishball-board-clean', fish: 'data-fishball-fish', quote: 'data-fishball-quote', limit: 'data-fishball-limit', running: 'data-fishball-running',
         confirm: 'data-fishball-confirm', reopenInput: 'data-fishball-reopen-input',
-        completed: 'data-fishball-completed', note: 'data-fishball-note', details: 'data-fishball-task-details', memo: 'data-fishball-memo', empty: 'data-fishball-empty',
+        section: 'data-fishball-status-section', note: 'data-fishball-note', details: 'data-fishball-task-details', memo: 'data-fishball-memo', empty: 'data-fishball-empty',
         foreign: 'data-fishball-foreign', sessionRow: 'data-fishball-session-row', sessionState: 'data-fishball-session-state', shared: 'data-fishball-shared',
         unassigned: 'data-fishball-unassigned', wake: 'data-fishball-wake', settings: 'data-fishball-settings',
         model: 'data-fishball-updater-model', paused: 'data-fishball-paused', imported: 'data-fishball-imported', action: 'data-fishball-action',
@@ -200,7 +200,7 @@ window.__ModuleLoader__.load({
       tasks: 'Tasks', memos: 'Memos',
       unfinished: '{n} unfinished',
       empty: 'Nothing yet.',
-      completed: 'Completed ({n})',
+      statusSection: '{status} ({n})',
       collapseSubtasks: 'Collapse subtasks', expandSubtasks: 'Expand subtasks', showDetails: 'Show details',
       showMore: 'Show more', showLess: 'Show less',
       settings: 'Settings', boardSettings: 'Task board settings', backToBoard: 'Back to task board',
@@ -256,7 +256,7 @@ window.__ModuleLoader__.load({
       tasks: '任务', memos: '备忘',
       unfinished: '{n} 项未完成',
       empty: '还没有内容。',
-      completed: '已结束（{n}）',
+      statusSection: '{status}（{n}）',
       collapseSubtasks: '收起子任务', expandSubtasks: '展开子任务', showDetails: '显示详情',
       showMore: '展开', showLess: '收起',
       settings: '设置', boardSettings: '任务板设置', backToBoard: '返回任务板',
@@ -907,21 +907,19 @@ window.__ModuleLoader__.load({
         }, h('span', null, t('average')), h(Meter, { value: average, max: BOARD.progress.max, role: null }), h('span', { className: S.percent }, percentText(average))))
     }
 
-    const topLevelList = (tasks, view, Row) => h('ul', { className: S.list }, tasks.map((task) => h(Row, { key: task.id, task, view })))
-
-    /** The task list: open top-level work first, then the closed ones in a Completed group (collapsed by default). */
-    function TaskTree({ view }) {
-      const top = view.shape.kids(null)
-      const finished = top.filter(view.shape.allClosed)
-      const open = view.flipped(BOARD.flip.completed)
-      const current = top.filter((task) => !view.shape.allClosed(task))
-      return h(React.Fragment, null,
-        current.length > 0 ? topLevelList(current, view, TaskNode) : null,
-        finished.length > 0
-          ? h('div', { className: S.group, [HOOK.completed]: true },
-            disclosure({ className: S.groupToggle, open, onClick: () => view.flip(BOARD.flip.completed) }, chevron(), view.t('completed', { n: finished.length })),
-            open ? topLevelList(finished, view, CondensedRow) : null)
-          : null)
+    function StatusSections({ view }) {
+      // Only roots enter the section buckets. TaskNode still renders every child through its parent,
+      // even when that child has a different status. A closed root with open work starts visible.
+      const byStatus = new Map(BOARD.statuses.map((status) => [status, []]))
+      for (const root of view.shape.kids(null)) byStatus.get(root.status)?.push(root)
+      return [...byStatus].filter(([, roots]) => roots.length > 0).map(([status, roots]) => {
+        const key = BOARD.flip.section + status
+        const open = roots.some((root) => !view.shape.allClosed(root)) !== view.flipped(key)
+        const label = view.t('statusSection', { status: statusText(view.t, status), n: roots.length })
+        return h('section', { key: status, className: S.group, [HOOK.section]: status, 'aria-label': label },
+          h('h3', null, disclosure({ className: S.groupToggle, open, onClick: () => view.flip(key) }, chevron(), label)),
+          open ? h('ul', { className: S.list }, roots.map((task) => h(TaskNode, { key: task.id, task, view }))) : null)
+      })
     }
 
     // ---- Settings ------------------------------------------------------------------------------
@@ -1041,7 +1039,7 @@ window.__ModuleLoader__.load({
         h(Summary, { tasks: board.tasks, t }),
         // No hint line between the summary and the list (the user's U1, 2026-11-29): the quote mark and
         // each card's label ("Quote … in Fishball chat") say what a click does.
-        board.tasks.length === 0 ? h(Empty, { t }) : h(TaskTree, { view }),
+        board.tasks.length === 0 ? h(Empty, { t }) : h(StatusSections, { view }),
         unassigned.length > 0
           ? h(Section, { title: t('unassigned'), extra: { [HOOK.unassigned]: true } }, h(SessionList, { t, sessions: unassigned, label: t('unassigned') }))
           : null,
