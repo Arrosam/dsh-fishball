@@ -1,7 +1,7 @@
 /** Run DSH's regular child composition; the parent writer admits only a structured definition. */
 import { CODE, LIMITS } from './constants.js'
 import { extraKey, invalid, isRecord, refusal, taskText } from './board.js'
-import { saveWatch, WATCH_KIND } from './watches.js'
+import { POLL, publicWatch, saveWatch, WATCH_KIND } from './watches.js'
 
 const AUTHOR = Object.freeze({
   service: 'subagents', provider: 'spawn', label: 'Write a reusable Task Board watch',
@@ -13,7 +13,9 @@ const AUTHOR = Object.freeze({
     '{title, kind:"time", at: a specific future ISO date/time including Z or a numeric UTC offset}',
     '{title, kind:"taskDone"} (the manager chooses the source task when arming).',
     'Do not guess dates, time zones, or select a substitute trigger when the requested condition is unsupported.',
-    'The hook cannot contain commands, code, file paths, task IDs, webhooks, or credentials.',
+    `{title, kind:"poll", intervalMs: whole milliseconds ${POLL.minIntervalMs}–${POLL.maxIntervalMs}, script: Bash source up to ${POLL.maxScriptBytes} UTF-8 bytes} for read/check conditions that need sampling.`,
+    'Poll source runs as ordinary sandboxed Bash. Exit zero and print exactly {"matched":true} or {"matched":false} on stdout. Fail closed with a nonzero exit for any incomplete or failed read. Keep optional state only in $TASKBOARD_WATCH_STATE_DIR.',
+    'Check only explicitly requested and available sources with ordinary permissions. Do not change external data, start background jobs, or embed credentials. If a source, zone, or date rule is unspecified, do not guess.',
     'The manager requests the following condition:',
   ].join('\n'),
 })
@@ -22,6 +24,8 @@ const SCHEMA = Object.freeze({
   type: 'object', properties: {
     title: type('string'), kind: { type: 'string', enum: Object.values(WATCH_KIND) },
     delayMs: type('integer'), at: { oneOf: [type('string'), type('integer')] },
+    intervalMs: { type: 'integer', minimum: POLL.minIntervalMs, maximum: POLL.maxIntervalMs },
+    script: { type: 'string', minLength: 1, maxLength: POLL.maxScriptBytes },
   }, required: ['title', 'kind'], additionalProperties: false,
 })
 
@@ -48,6 +52,6 @@ export function createWatchAuthor({ ctx, store, now, newId, isManager }) {
       if (!isManager(exec) || exec.signal.aborted) throw refusal(CODE.notManager)
       return saveWatch(doc, result.structured, { at: now(), newId })
     })
-    return { ok: true, revision: after.revision, ...saved }
+    return { ok: true, revision: after.revision, hook: publicWatch(saved.hook) }
   }
 }

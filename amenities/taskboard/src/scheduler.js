@@ -1,7 +1,7 @@
 /** Reserve one merged wake per settled coordinator stop; retry it under the same dedupe key. */
 import { ACTIVITY, CLOSED_STATUSES, LOG, SCHEDULE, NAMESPACE, STATUS } from './constants.js'
 import { HOOK, resolveBlocks } from './blocks.js'
-import { resolveWatches, watchNoticeCurrent } from './watches.js'
+import { POLL, completePoll, nextPoll, reservePoll, resolveWatches, watchNoticeCurrent } from './watches.js'
 import { canRemind, isEligible, WAKE_TEXT, wakeEntry, wakeNotice } from './wake.js'
 import { forceHostStatuses, sessionsOf, withActivity } from './tasks.js'
 
@@ -76,12 +76,47 @@ export function plan(doc, { now, stopKey, deliverable, stateOf, newId, repeatPro
  * @param deps.notify(input) - core's manager.notify;
  * @param deps.now, deps.newId, deps.logger.
  */
-export function createScheduler({ store, stateOf, deliverable, notify, now, newId, logger }) {
+export function createScheduler({ store, stateOf, deliverable, notify, now, newId, logger, runPoll }) {
   let timer
   let tail = Promise.resolve()
   /** taskId → how many owner actions hold it out of waking now (`hold`). */
   const holds = new Map()
   let disposed = false
+  let runningPoll
+  const heldTasks = () => new Set(holds.keys())
+  const cancelStalePoll = (doc) => {
+    if (runningPoll && !nextPoll(doc, heldTasks(), runningPoll.armId)) runningPoll.controller.abort()
+  }
+  const unwatch = runPoll && store.onChange?.(cancelStalePoll)
+
+  /** Keep tool execution off both queues; only its fenced verdict runs under the writer. */
+  async function checkPoll({ watch }) {
+    const controller = new AbortController()
+    runningPoll = { armId: watch.id, controller }
+    try {
+      const attemptId = newId(POLL.attemptPrefix)
+      const { result } = await store.change((doc) => disposed || controller.signal.aborted ? {}
+        : reservePoll(doc, { armId: watch.id, attemptId, held: heldTasks(), now: now() }))
+      if (disposed || controller.signal.aborted || result.script === undefined) return
+      let matched = false
+      try { matched = (await runPoll({ armId: watch.id, script: result.script, signal: controller.signal })) === true } catch { /* a failed read is not a match */ }
+      if (!disposed && !controller.signal.aborted) await store.change((doc) => {
+        if (disposed || controller.signal.aborted) return {}
+        return { doc: completePoll(doc, { armId: watch.id, attemptId, held: heldTasks(), now: now(), matched }) }
+      })
+    } catch (error) { logger.warn(LOG.pollWriteFailed, error?.code ?? error?.name) }
+    finally { runningPoll = undefined; if (!disposed) void evaluate() }
+  }
+
+  function schedule(nextAt) {
+    if (disposed) return
+    const doc = store.read()
+    cancelStalePoll(doc)
+    const poll = runPoll && !runningPoll ? nextPoll(doc, heldTasks()) : undefined
+    if (poll && poll.watch.dueAt <= now()) void checkPoll(poll)
+    else if (poll) nextAt = Math.min(nextAt ?? poll.watch.dueAt, poll.watch.dueAt)
+    arm(nextAt)
+  }
 
   const arm = (nextAt) => {
     if (timer !== undefined) clearTimeout(timer)
@@ -146,18 +181,18 @@ export function createScheduler({ store, stateOf, deliverable, notify, now, newI
         repeatProgress = options?.repeatProgress ?? true
       }
       const reserve = () => store.change((doc) => {
-        const planned = plan(doc, { now: now(), stopKey: currentCycle, deliverable: deliverable(doc), stateOf, newId, repeatProgress, held: new Set(holds.keys()) })
+        const planned = plan(doc, { now: now(), stopKey: currentCycle, deliverable: deliverable(doc), stateOf, newId, repeatProgress, held: heldTasks() })
         return { doc: planned.doc, nextAt: planned.nextAt }
       })
       const recovering = store.read().outbox.some((item) => item.cycle)
       const { result } = await reserve()
-      arm(result.nextAt)
+      schedule(result.nextAt)
       await flush()
       // A recovered or retired batch can make the current stop available to newer pending work.
       const doc = store.read()
       if (recovering && !disposed && deliverable(doc) && doc.stops !== currentCycle && !doc.outbox.some((item) => item.cycle)) {
         const next = await reserve()
-        arm(next.result.nextAt)
+        schedule(next.result.nextAt)
         await flush()
       }
     })
@@ -175,6 +210,7 @@ export function createScheduler({ store, stateOf, deliverable, notify, now, newI
      */
     hold(taskId) {
       holds.set(taskId, (holds.get(taskId) ?? 0) + 1)
+      cancelStalePoll(store.read())
       let released = false
       return () => {
         if (released) return
@@ -185,6 +221,6 @@ export function createScheduler({ store, stateOf, deliverable, notify, now, newI
       }
     },
     flush: () => evaluate(),
-    dispose() { disposed = true; arm(undefined) },
+    dispose() { disposed = true; unwatch?.(); runningPoll?.controller.abort(); arm(undefined) },
   })
 }

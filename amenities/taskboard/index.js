@@ -24,6 +24,7 @@ import { reviewProvider } from './src/reviews.js'
 import { FEEDBACK_SOURCE, feedbackProvider } from './src/feedback.js'
 import { createTools } from './src/tools.js'
 import { createWatchAuthor } from './src/watch-author.js'
+import { createWatchRunner } from './src/watch-runner.js'
 import { createReturns } from './src/updater.js'
 import { registerRoutes } from './src/routes.js'
 import { registerGuide } from './src/guide.js'
@@ -72,6 +73,7 @@ export async function apply(ctx) {
     const disposers = []
     let disposed = false
     let live
+    let pollContext
     let pendingStop
     let repeatProgress = true
     let settleTimer
@@ -96,6 +98,8 @@ export async function apply(ctx) {
     const scheduler = createScheduler({
       store, stateOf, deliverable, now, newId, logger,
       notify: (input) => instance.manager.notify(input),
+      runPoll: createWatchRunner({ newId, context: () => !disposed && current() && live?.status === HOST.idle && pollContext
+        && instance.manager.sessionId?.() === pollContext.agent.session.id ? pollContext : undefined }),
     })
     disposers.push(() => scheduler.dispose())
     const service = createService({ store, sessions, stateOf, scheduler, instance: current, model, now })
@@ -146,6 +150,9 @@ export async function apply(ctx) {
     }
     disposers.push(instance.manager.registerSetup(NAMESPACE, (agentCtx, agent) => {
       live = agent
+      const pollLifetime = new AbortController()
+      const pollScope = { ctx: agentCtx, agent, signal: pollLifetime.signal }
+      pollContext = pollScope
       const isManager = (exec) => !disposed && current() && exec?.agent === agent && instance.manager.sessionId?.() === agent.session.id
       const writeWatchHook = createWatchAuthor({ ctx: agentCtx, store, now, newId, isManager })
       for (const tool of createTools({ service, isManager, notManager: { ok: false, code: CODE.notManager }, writeWatchHook })) agentCtx.tools.register(tool)
@@ -192,7 +199,11 @@ export async function apply(ctx) {
         const key = pendingStop
         void (key === undefined ? scheduler.evaluate() : stopped(key))
       })
-      agentCtx.effect(() => () => { if (live === agent) live = undefined })
+      agentCtx.effect(() => () => {
+        pollLifetime.abort()
+        if (pollContext === pollScope) pollContext = undefined
+        if (live === agent) live = undefined
+      })
       const history = agent.session.snapshotEvents?.() ?? []
       const end = history.findLastIndex((event) => event.type === HOST.turnEnd)
       const lastStop = history[end]

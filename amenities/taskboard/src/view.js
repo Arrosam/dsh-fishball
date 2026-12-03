@@ -5,7 +5,7 @@
 import { DELIVERY, SESSION_STATE, STATUS } from './constants.js'
 import { unfinishedCount } from './board.js'
 import { reviewOf } from './reviews.js'
-import { armedWatch, savedWatches } from './watches.js'
+import { armedWatch, publicWatch, savedWatches } from './watches.js'
 import { allowedTargets, lockView } from './rules.js'
 import { isEligible } from './wake.js'
 import { HOOK, pendingHook } from './blocks.js'
@@ -71,7 +71,7 @@ export function boardView(doc, { stateOf, now, timeZone, targets, listed, manage
     unassigned: listed.filter((session) => !attached.has(sessionKey(session)))
       .map(({ targetId, sessionId, title, state }) => ({ targetId, sessionId, title, state })),
     unfinished: unfinishedCount(doc),
-    memos: doc.memos, watchHooks: savedWatches(doc),
+    memos: doc.memos, watchHooks: savedWatches(doc).map(publicWatch),
     tasks: wanted.map((task) => taskView(doc, task, { stateOf })),
   }
 }

@@ -4,11 +4,12 @@ import { extraKey, invalid, isRecord, refusal, revisedTask, taskText } from './b
 import { explicitInstant } from './time-zone.js'
 import { withTasks } from './tasks.js'
 
-export const WATCH_KIND = Object.freeze({ timer: 'timer', time: 'time', taskDone: 'taskDone' })
+export const WATCH_KIND = Object.freeze({ timer: 'timer', time: 'time', taskDone: 'taskDone', poll: 'poll' })
+export const POLL = Object.freeze({ minIntervalMs: 60_000, maxIntervalMs: 86_400_000, maxScriptBytes: 16_384, attemptPrefix: 'wp_' })
 export const WATCH_STATE = Object.freeze({ armed: 'armed', fired: 'fired' })
 const FIELD = Object.freeze({
   output: 'hook', arm: 'watch', hookId: 'watch.hookId', taskId: 'watch.taskId', hooks: 'watchHooks',
-  delay: 'hook.delayMs', at: 'hook.at', title: 'hook.title',
+  delay: 'hook.delayMs', at: 'hook.at', title: 'hook.title', script: 'hook.script', interval: 'hook.intervalMs',
 })
 const WATCH = Object.freeze({
   hookPrefix: 'wh_', armPrefix: 'wa_', noticePrefix: 'watch:', limit: LIMITS.tasks,
@@ -16,13 +17,14 @@ const WATCH = Object.freeze({
     [WATCH_KIND.timer]: ['title', 'kind', 'delayMs'],
     [WATCH_KIND.time]: ['title', 'kind', 'at'],
     [WATCH_KIND.taskDone]: ['title', 'kind'],
+    [WATCH_KIND.poll]: ['title', 'kind', 'intervalMs', 'script'],
   }),
   arm: Object.freeze(['hookId', 'taskId']),
   notice: (task, watch, evidence) =>
     `Task board: watch ${JSON.stringify(watch.title)} fired for task ${task.id} ${JSON.stringify(task.title)}: ${evidence}.`,
   timerEvidence: 'the timer reached its deadline',
   doneEvidence: (id) => `task ${id} was marked done`,
-
+  pollEvidence: 'the script check matched',
 })
 
 export const savedWatches = (doc) => doc.watchHooks ?? []
@@ -30,7 +32,12 @@ export const armedWatch = (task) => task.status === STATUS.watching && task.watc
 /** Fences notices superseded by another arm or an intervening status change. */
 export const watchNoticeCurrent = (item, task) => !item.watchId || (task.status === STATUS.inProgress && task.watch?.id === item.watchId)
 
-/** The child can return only data; neither a callback nor a path is accepted as a definition. */
+export const validPollScript = (script) => typeof script === 'string' && script.trim() !== ''
+  && !script.includes('\0') && Buffer.byteLength(script) <= POLL.maxScriptBytes
+const validPollInterval = (ms) => Number.isSafeInteger(ms) && ms >= POLL.minIntervalMs && ms <= POLL.maxIntervalMs
+export const publicWatch = ({ script: _script, ...definition }) => definition
+
+/** Persist source as data; only the normal DSH tool executor may run it. */
 export function saveWatch(doc, output, { at, newId }) {
   if (!isRecord(output) || typeof output.kind !== 'string' || !Object.hasOwn(WATCH.fields, output.kind)
       || extraKey(output, WATCH.fields[output.kind])) invalid(FIELD.output)
@@ -44,6 +51,10 @@ export function saveWatch(doc, output, { at, newId }) {
     const dueAt = explicitInstant(output.at)
     if (!Number.isFinite(dueAt) || dueAt <= at) invalid(FIELD.at)
     parameters = { at: dueAt }
+  } else if (kind === WATCH_KIND.poll) {
+    if (!validPollInterval(output.intervalMs)) invalid(FIELD.interval)
+    if (!validPollScript(output.script)) invalid(FIELD.script)
+    parameters = { intervalMs: output.intervalMs, script: output.script }
   }
   const previous = savedWatches(doc)
   if (previous.length >= WATCH.limit) throw refusal(CODE.limitReached, FIELD.hooks)
@@ -63,7 +74,8 @@ export function armWatch(doc, task, input, { at, newId }) {
     selected = { taskId: source.id }
   } else {
     if (Object.hasOwn(input, 'taskId')) invalid(FIELD.taskId)
-    const dueAt = hook.kind === WATCH_KIND.time ? hook.at : explicitInstant(at + hook.delayMs)
+    const delay = hook.kind === WATCH_KIND.poll ? hook.intervalMs : hook.delayMs
+    const dueAt = hook.kind === WATCH_KIND.time ? hook.at : explicitInstant(at + delay)
     if (!Number.isFinite(dueAt) || dueAt <= at) invalid(FIELD.hookId)
     selected = { dueAt }
   }
@@ -84,19 +96,64 @@ export function recordWatchEvents(doc, before, at) {
   return changed ? { ...doc, tasks } : doc
 }
 
-/** Use the scheduler's writer and deadline, without opening another timer or sending a model turn. */
+/** An exact arm remains eligible only while its task is watching and nothing has held it. */
+export function nextPoll(doc, held, armId) {
+  if (doc.paused) return undefined
+  let next
+  for (const task of doc.tasks) {
+    const watch = armedWatch(task)
+    if (watch?.kind === WATCH_KIND.poll && (armId === undefined || armId === watch.id) && Number.isFinite(watch.dueAt)
+        && !task.hold && !held.has(task.id) && (!next || watch.dueAt < next.watch.dueAt)) {
+      const hook = savedWatches(doc).find(({ id }) => id === watch.hookId)
+      if (hook?.kind === WATCH_KIND.poll && validPollInterval(hook.intervalMs) && validPollScript(hook.script)) {
+        next = { task, watch, hook }
+      }
+    }
+  }
+  return next
+}
+
+function fire(task, watch, now, evidence) {
+  const text = WATCH.notice(task, watch, evidence)
+  const notice = { noticeId: WATCH.noticePrefix + watch.id, taskIds: [task.id], watchId: watch.id, text, owner: true, wake: true }
+  return { notice, task: revisedTask(task, { status: STATUS.inProgress, watch: { ...watch, state: WATCH_STATE.fired, firedAt: now } }, now) }
+}
+
+const setPoll = (doc, task, watch) => ({ ...doc, tasks: doc.tasks.with(doc.tasks.indexOf(task), { ...task, watch }) })
+
+/** Reserve cadence before dispatch so a crash or cancelled attempt cannot replay immediately. */
+export function reservePoll(doc, { armId, held, now, attemptId }) {
+  const poll = nextPoll(doc, held, armId)
+  if (!poll || poll.watch.dueAt > now) return {}
+  const { task, watch, hook } = poll
+  return { doc: setPoll(doc, task, { ...watch, dueAt: now + hook.intervalMs, attemptId }), script: hook.script }
+}
+
+/** Failed or unmatched reads only advance that same arm's deadline, without editing the task version. */
+export function completePoll(doc, { armId, attemptId, held, now, matched }) {
+  const current = nextPoll(doc, held, armId)
+  if (!current || current.watch.attemptId !== attemptId) return doc
+  const { task, watch: { attemptId: _attemptId, ...watch }, hook } = current
+  const index = doc.tasks.indexOf(task)
+  if (!matched) return setPoll(doc, task, { ...watch, dueAt: now + hook.intervalMs })
+  const fired = fire(task, watch, now, WATCH.pollEvidence)
+  const changed = withTasks(doc, doc.tasks.with(index, fired.task), { at: now })
+  return { ...changed, outbox: [...doc.outbox, fired.notice] }
+}
+
+/** Built-in watches share the scheduler's writer and deadline; they need no execution. */
 export function resolveWatches(doc, { now, held = new Set() }) {
   let nextAt
   const notices = []
   const tasks = doc.tasks.map((task) => {
     const watch = armedWatch(task)
-    if (!watch || task.hold || held.has(task.id)) return task
+    if (!watch || watch.kind === WATCH_KIND.poll || task.hold || held.has(task.id)) return task
     const timer = watch.kind !== WATCH_KIND.taskDone
     if (timer && watch.dueAt > now) nextAt = Math.min(nextAt ?? watch.dueAt, watch.dueAt)
     if (timer ? !(watch.dueAt <= now) : watch.observedAt === undefined) return task
-    const text = WATCH.notice(task, watch, timer ? WATCH.timerEvidence : WATCH.doneEvidence(watch.taskId))
-    notices.push({ noticeId: WATCH.noticePrefix + watch.id, taskIds: [task.id], watchId: watch.id, text, owner: true, wake: true })
-    return revisedTask(task, { status: STATUS.inProgress, watch: { ...watch, state: WATCH_STATE.fired, firedAt: now } }, now)
+    const fired = fire(task, watch, now, timer ? WATCH.timerEvidence : WATCH.doneEvidence(watch.taskId))
+    notices.push(fired.notice)
+    return fired.task
   })
   if (notices.length === 0) return { doc, nextAt }
   const next = withTasks(doc, tasks, { at: now })
