@@ -62,8 +62,19 @@ async function manager(t, extension) {
   return { h, sessionId, directReply }
 }
 
+async function restartManager(t, { h, sessionId, directReply }) {
+  await h.stop()
+  const restarted = await bootCore(h.home)
+  t.after(() => restarted.stop())
+  const resumed = await post(restarted, F.route)
+  assert.equal(resumed.json?.sessionId, sessionId, 'restart must preserve the same manager session')
+  assert.deepEqual(resumed.json.directReply, directReply, 'boundary must survive restart')
+  return { h: restarted, sessionId, directReply }
+}
+
 const journalOf = ({ h, sessionId }) => h.call('logEvents', { sessionId })
 const send = ({ h, sessionId }, scripts, text = F.input) => h.call('turn', { sessionId, scripts, text })
+const noticeSource = (pluginId) => ({ kind: F.background.noticeKind, form: F.background.noticeForm, pluginId })
 
 async function admit({ h, sessionId }, source, text, scripts) {
   const before = (await h.call('requests', { sessionId })).length
@@ -112,13 +123,7 @@ test('direct reply: preparing a manager is silent and only a completed owner rep
   const expected = [[F.worker], [F.intro], [F.finalA]]
   assert.deepEqual(selectedReplies(await journalOf(world)), expected)
 
-  await h.stop()
-  const restarted = await bootCore(h.home)
-  t.after(() => restarted.stop())
-  const resumed = await post(restarted, F.route)
-  assert.equal(resumed.json?.sessionId, sessionId, 'restart must preserve the same manager session')
-  assert.deepEqual(resumed.json.directReply, directReply, 'boundary must survive restart')
-  const replay = { h: restarted, sessionId }
+  const replay = await restartManager(t, world)
   assert.deepEqual(selectedReplies(await journalOf(replay)), expected)
   await send(replay, [step(F.finalB)])
   assert.deepEqual(welcomeAdmissions(await journalOf(replay)), introductions, 'the persisted conversation has already been introduced')
@@ -186,7 +191,8 @@ async function wakeWithTool(world, pluginId) {
   const events = (await journalOf(world)).filter(({ seq }) => seq > before)
   const origins = eventsOf(events, CORE_WORLD.userMessage).filter(({ data }) => data.content.some(({ text }) => text === B.raw))
   assert.equal(origins.length, 1, 'this background notice must have reached the model')
-  assert.deepEqual(origins[0].data.source, { kind: B.noticeKind, form: B.noticeForm, pluginId })
+  const { kind, form, pluginId: admittedPlugin } = origins[0].data.source ?? {}
+  assert.deepEqual({ kind, form, pluginId: admittedPlugin }, noticeSource(pluginId))
   assert.equal(eventsOf(events, CORE_WORLD.userMessage).some(({ data }) => data.source?.kind === 'user'), false, 'an owner input must not make this wake eligible')
   const [call, ...more] = eventsOf(events, F.grouping.call)
   assert.equal(call?.data.name, F.listTool)
@@ -205,6 +211,31 @@ test('direct reply: a pending-request reminder publishes its short final Markdow
   const B = F.background
   const world = await manager(t)
   assert.deepEqual(await wakeWithTool(world, B.pending), [[B.final]], 'the pending permission report must be selected for a bubble')
+})
+
+test('direct reply: restarting keeps older untagged permission reminders private and preserves the new reply', OPTIONS, async (t) => {
+  const B = F.background
+  const world = await manager(t)
+  const legacy = noticeSource(B.pending)
+  // Admit the historical source shape through DSH; today's manager.notify only generates new notices.
+  await admit(world, legacy, B.raw, [step(B.final)])
+  const history = await journalOf(world)
+  const oldInput = eventsOf(history, CORE_WORLD.userMessage).find(({ data }) => data.content.some(({ text }) => text === B.raw))
+  assert.deepEqual(oldInput?.data.source, legacy, 'the older turn has no new delivery metadata')
+  assert.deepEqual(eventsOf(history, F.assistant).at(-1)?.data.message.content.map(({ text }) => text), [B.final], 'the old final is real, but was private')
+  assert.equal(eventsOf(history, F.end).at(-1)?.data.reason.kind, 'completed')
+  assert.deepEqual(selectedReplies(history), [], 'a matching plugin id alone cannot publish a final')
+
+  await wakeWithTool(world, B.pending)
+  const replay = await restartManager(t, world)
+  const restored = await journalOf(replay)
+  const oldFinalSeq = eventsOf(history, F.assistant).at(-1).seq
+  assert.ok(eventsOf(restored, F.assistant).some(({ seq }) => seq === oldFinalSeq), 'the private final is still present in native history')
+  assert.ok(eventsOf(restored, F.marker).every(({ data }) => data.assistantSeq !== oldFinalSeq), 'cold replay must not backfill old private text')
+  assert.deepEqual(selectedReplies(restored), [[B.final]], 'the same text from the new delivery appears exactly once after restart')
+
+  const [firstOwner] = await send(replay, [step(F.intro)])
+  assert.ok(firstOwner && hasWelcome(firstOwner), 'background replies cannot consume the first owner welcome')
 })
 
 test('direct reply: a heartbeat, taskboard wake and generic notice cannot publish even identical final Markdown', OPTIONS, async (t) => {
