@@ -2,7 +2,7 @@
  * Fishball's own question cards in the waiting panel, including amenity questions it projects.
  * A managed session's request is never one of these cards; there is no connector offer lifecycle.
  */
-import { randomUUID } from 'node:crypto'
+import { createHash, randomUUID } from 'node:crypto'
 import { createUserMessage, freezeMessage } from '@deepseek-ai/dsh-llm'
 import { SEAM_TARGETS } from 'fishball-shared/ui-seam'
 import { MCP } from '../../contracts/constants.js'
@@ -58,6 +58,7 @@ function requestedCards(cards) {
 const invalidText = (problems) => `${Q.invalid.lead} ${problems.join(Q.invalid.separator)}.${Q.invalid.example}${JSON.stringify(Q.invalid.exampleCall)}`
 
 const textBlock = (text) => ({ type: 'text', text })
+const replyContentHash = (text) => createHash('sha256').update(text).digest('hex')
 
 export function createQuestionCards({ table, resolveAgent, ownsSession, flush, watchSession, logger, waiting, managerSessionId }) {
   const listeners = new Set()
@@ -116,7 +117,7 @@ export function createQuestionCards({ table, resolveAgent, ownsSession, flush, w
     return reply === undefined ? [] : [{ record, reply }]
   })
   const textOf = (parts) => replyText(parts.map(({ record, reply }) => ({ record, answers: reply.answers })))
-  const admitted = (live, id) => live.session.snapshotEvents().some((event) => event.type === Q.event.admitted && event.data.id === id)
+  const admitted = (live, id) => live.session.snapshotEvents().find((event) => event.type === Q.event.admitted && event.data.id === id)?.data
   const pendingIn = (live, id) => [live.inbox.nextStep, live.inbox.nextTurn].some((list) => list.some((message) => message.id === id))
   const messageOf = (messageId) => freezeMessage({ id: messageId, role: 'user', source: Q.replySource, content: [textBlock(textOf(partsOf(messageId)))] })
 
@@ -152,9 +153,25 @@ export function createQuestionCards({ table, resolveAgent, ownsSession, flush, w
     .map(({ id }) => id)
 
   /** Records every share of an admitted reply as answered; each card keeps its later replies queued. */
-  async function complete(messageId) {
+  async function complete(message) {
+    const messageId = message.id
+    const parts = partsOf(messageId)
+    if (parts.length === 0) return
+    if (parts.some(({ record, reply }) => record.source || reply.contentHash !== undefined)) {
+      // Queue edits preserve the ID but may replace the content. All shares carry the same hash
+      // because an earlier attempt could already have compacted some shares before retrying.
+      const { record, reply } = parts[0]
+      const expected = parts.find(({ reply }) => reply.contentHash !== undefined)?.reply.contentHash
+        ?? (parts.length === cardsOfReply(record.cardId, reply).length ? replyContentHash(textOf(parts)) : undefined)
+      const [block] = message.content ?? []
+      if (expected === undefined || message.source?.kind !== Q.replySource.kind || message.content?.length !== 1
+          || block?.type !== 'text' || typeof block.text !== 'string' || replyContentHash(block.text) !== expected) {
+        await release(messageId, { returned: true })
+        return
+      }
+    }
     let changed = false
-    for (const { record, reply } of partsOf(messageId)) {
+    for (const { record, reply } of parts) {
       const { answeredIds = [], outbox } = record
       if (record.source) {
         // Leave the durably admitted reply in its outbox until its provider can settle it. Recovery
@@ -183,7 +200,8 @@ export function createQuestionCards({ table, resolveAgent, ownsSession, flush, w
         const record = partsOf(messageId)[0]?.record
         if (!record || !ownsSession(record.sessionId)) return
         const live = await resolveAgent(record.sessionId)
-        if (live?.id === record.sessionId && admitted(live, messageId) && await flush(live.session)) await complete(messageId)
+        const message = live?.id === record.sessionId ? admitted(live, messageId) : undefined
+        if (message && await flush(live.session)) await complete(message)
       })
     }
   }
@@ -193,7 +211,7 @@ export function createQuestionCards({ table, resolveAgent, ownsSession, flush, w
     void run(async () => {
       if (partsOf(event.data.id).length === 0) return
       if (!await flush(log)) throw new Error(Q.answerUnavailable)
-      await complete(event.data.id)
+      await complete(event.data)
     })
   })
 
@@ -312,9 +330,10 @@ export function createQuestionCards({ table, resolveAgent, ownsSession, flush, w
       const { id: messageId } = createUserMessage({ source: Q.replySource, content: [] })
       const cardIds = checked.map(({ record }) => record.cardId)
       const queuedAt = Date.now()
+      const contentHash = checked.some(({ record }) => record.source) ? replyContentHash(replyText(checked)) : undefined
       outstanding.set(messageId, cardIds)
       for (const { record, answers } of checked) {
-        const reply = { messageId, answers, cards: cardIds, queuedAt }
+        const reply = { messageId, answers, cards: cardIds, queuedAt, ...(contentHash === undefined ? {} : { contentHash }) }
         const answered = new Set(answers.map(({ id }) => id))
         // A re-send of returned answers clears them; those not re-sent stay returned.
         const returnedAnswers = (record.returnedAnswers ?? []).filter(({ id }) => !answered.has(id))
@@ -475,10 +494,11 @@ export function createQuestionCards({ table, resolveAgent, ownsSession, flush, w
         if (parts.length === 0 || parts[0].record.sessionId !== sessionId || !ownsSession(sessionId)) return
         const live = await resolveAgent(sessionId)
         if (live?.id !== sessionId) return
-        if (admitted(live, messageId)) {
+        const message = admitted(live, messageId)
+        if (message) {
           // Admitted before the last process recorded it: record it now, once the log is durable.
           if (!await flush(live.session)) throw new Error(Q.answerUnavailable)
-          await complete(messageId)
+          await complete(message)
           return
         }
         // DSH's inbox does not survive a restart (dsh-queue-probe case 6), so it never arrived; a

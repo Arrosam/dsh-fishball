@@ -140,7 +140,7 @@ const idList = (value) => value === undefined || (Array.isArray(value) && value.
 // one-card replies of older builds); `queuedAt`: when it was sent, in ms (absent on older builds).
 const validReply = (questions, reply, cardId) => isRecord(reply) && nonBlank(reply.messageId) && answersOf(questions, reply.answers) !== undefined
   && (reply.cards === undefined || (Array.isArray(reply.cards) && reply.cards.every(nonBlank) && unique(reply.cards) && reply.cards.includes(cardId)))
-  && optional(reply.queuedAt, Number.isSafeInteger)
+  && optional(reply.queuedAt, Number.isSafeInteger) && optional(reply.contentHash, nonBlank)
 
 export const questionSchema = Object.freeze({
   parse(value) {
