@@ -83,7 +83,7 @@ export const TRANSITION_CODE = Object.freeze({
 })
 /** The recovery line each transition refusal carries. */
 export const TRANSITION_HINT = Object.freeze({
-  [TRANSITION_CODE.startViaAttach]: 'From todo you may only set dropped. Use taskboard_attach on this task to start it; the host moves it to in_progress.',
+  [TRANSITION_CODE.startViaAttach]: `To start a ${STATUS.todo} task now, use taskboard_attach; the host moves it to ${STATUS.inProgress}. To wait for a condition, arm a saved hook and set ${STATUS.watching}. You can also set ${STATUS.dropped}.`,
   [TRANSITION_CODE.inProgressViaRunning]: 'Nobody sets in_progress by hand: attach a session to this task and make it run (or prompt an attached one); a running attached session moves an open task to in_progress. A done or dropped task is never moved by its sessions; only the owner can reopen it (to todo).',
   [TRANSITION_CODE.stillRunning]: 'An attached session is still running, which keeps this task in_progress. Stop those sessions first (or wait until they finish), then change the status. Marking it done or dropped is allowed now: that stops, releases and detaches its sessions.',
   [TRANSITION_CODE.waitingForOwner]: 'An attached session is waiting for the owner (a question, plan review or permission), which keeps this task blocked. Once the owner answers, the task returns to in_progress by itself; then change the status if needed. Marking it done or dropped is allowed now: that stops, releases and detaches its sessions (withdrawing the pending question).',
@@ -324,6 +324,7 @@ export const SCHEDULE = Object.freeze({
 
 export const LOG = Object.freeze({
   notifyFailed: 'task board notice not delivered to Fishball (%s)',
+  pollWriteFailed: 'task board poll state could not be written (%s)',
   statusNoticeFailed: 'task board status notice not delivered to the sidebar (%s)',
   reminderUnavailable: 'could not read the task board for the compaction reminder',
   cutover: 'task board cutover: %s (%s)',
