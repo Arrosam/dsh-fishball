@@ -39,7 +39,7 @@ export const MANUAL_TARGETS = Object.freeze({
   [STATUS.todo]: Object.freeze([STATUS.dropped]),
   [STATUS.inProgress]: Object.freeze([STATUS.blocked, STATUS.awaitingReview, STATUS.done, STATUS.dropped]),
   [STATUS.blocked]: Object.freeze([STATUS.awaitingReview, STATUS.done, STATUS.dropped]),
-  [STATUS.awaitingReview]: Object.freeze([STATUS.done, STATUS.dropped]),
+  [STATUS.awaitingReview]: Object.freeze([STATUS.dropped]),
   [STATUS.done]: Object.freeze([STATUS.dropped]),
   [STATUS.dropped]: Object.freeze([STATUS.done]),
 })
@@ -75,6 +75,7 @@ export const TEXT = Object.freeze({
   /** The activity line of an old pending review applied directly (its suggestion, or "kept" without one). */
   reviewApplied: (changes) => 'pending review applied: ' + (changes.length > 0 ? changes.join(', ') : 'kept'),
   reviewField: (name, from, to) => name + ' ' + from + ' → ' + to,
+  reviewClosed: (id) => 'Review closed: ' + id,
 })
 
 /** MANUAL_TARGETS in words ("todo → dropped; …"), so the hint and the tool text never drift from it. */
@@ -108,6 +109,8 @@ export const CODE = Object.freeze({
   limitReached: 'limit-reached',
   unavailable: 'board-unavailable',
   stale: 'stale',
+  reviewStale: 'REVIEW_STALE',
+  reviewUnavailable: 'REVIEW_UNAVAILABLE',
   notManager: 'not-manager',
   dependencyCycle: 'DEPENDENCY_CYCLE',
   sessionNotManaged: 'SESSION_NOT_MANAGED',
@@ -223,6 +226,7 @@ export const ROUTE = Object.freeze({
    */
   drop: '/api/fishball-taskboard/drop',
   approve: '/api/fishball-taskboard/approve',
+  sendBack: '/api/fishball-taskboard/send-back',
   reopen: '/api/fishball-taskboard/reopen',
   models: '/api/fishball-taskboard/models',
   zoneParam: 'tz',

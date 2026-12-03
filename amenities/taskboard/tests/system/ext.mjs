@@ -78,6 +78,10 @@ export const ops = ({ ctx, model, world }) => {
       const assembly = await ctx.get('systemPrompt').assemble({ scope: agent })
       return assembly.sections.map((s) => ({ name: s.name, text: s.text }))
     },
+    coreWaitingRows: ({ source }) => core().waitingProviders.get(source)?.list() ?? [],
+    coreWaitingQuestions: ({ source }) => core().waitingProviders.get(source)?.questions?.list() ?? [],
+    // In the fake Core this operation stands in for admission of a free-text question reply.
+    coreWaitingAnswer: ({ source, ...answer }) => core().waitingProviders.get(source)?.questions?.onAnswer(answer) ?? null,
     coreTopics: () => [...core().topics.keys()],
     coreFrame: ({ topic }) => core().topics.get(topic)?.frame?.(FAKE_CORE.frameUrl) ?? null,
     /**

@@ -16,9 +16,9 @@ with the user's decision on `in_progress` of the same day (§3.1). It **replaces
   session is identified by `(targetId, endpointEpoch, sessionId)`: core's local target id and epoch
   and the remote root session id. It may serve several tasks; it is shown under each.
 - **Host-enforced statuses** (§3.1). No model approves or infers a transition.
-- **Per-task wakes** (§5): a task that is `in_progress` and has no attached session
-  confirmed running (or waiting for the owner) wakes Fishball. A `todo` task never wakes it (the user,
-  2026-12-02), with or without a routine; the owner's Reopen sends its own one-time wake. No fleet-wide "all sessions stopped" rule.
+- **Event-driven wakes** (§5): a new or changed Todo, an unblock, or a review decision nudges Fishball.
+  One merged nudge per settled stop; each Todo version nudges at most once. Existing work-session
+  eligibility and configured routine gates remain per task.
 - **Routines** (§6): per-task frequency, duration, expiry.
 - **Auto-update** (§7): when an attached session returns, one tool-less request, with a model the owner
   picked from Fishball's own DSH, records progress and notes on that session's tasks only. Never a status.
@@ -230,8 +230,8 @@ owner answers in chat and Fishball changes it like any other status.
 - **Reopen** (a `done` or `dropped` task, `POST …/reopen {taskId, expectedVersion, instruction}`):
   status `todo` with no session attached (a closed task has none, §3.1), an `owner` activity line, and
   the owner's one-time wake reserved in the same commit: the `todo` wake entry, then the owner's
-  instruction JSON-quoted on its own line. Since a `todo` task never wakes Fishball (§5), this is the
-  only wake the reopened task sends until a session is attached. It is debited like any wake (today's count, the next
+  instruction JSON-quoted on its own line. This also counts as the wake for that Todo version (§5).
+  Reopen is debited like any routine wake (today's count, the next
   interval) but not held by the routine's gates, and is retired unsent only if the task is closed again first. `instruction`: required (the user, 2026-11-30: a reopen says why and how to go on), one line, 1 to 500
   code points after trimming; missing, blank, multi-line or longer is `invalid-input` field `instruction`. An open task is refused
   `STATUS_TRANSITION_NOT_ALLOWED`.
@@ -270,7 +270,10 @@ change to the summary.
   tasks**: the rounded mean of the same tasks' reported progress, each task once (parents and
   children alike; a new task's 0 counts). With no open task: a full green bar, the smiling fish of the
   instance's onboarding welcome and "Well done, board clean", without the average.
-- **A card** (open work; closed-subtree roots condense into the collapsed **Completed** group): title,
+- **Status sections.** Group only top-level tasks by their own status. Subtasks stay under their
+  parent with their own status chip; a closed root with an open descendant is visible by default.
+  Closed-only sections start collapsed.
+- **A card** (closed subtrees condense): title,
   status, progress (open only), an **activation limit** chip only when the routine sets a gate
   ("≤ 3 wakes/day", "≥ 4h apart", or both; no chip otherwise), and what keeps the task going: "1
   session running" / "N sessions running" (running confirmed in this snapshot; idle and unknown never
@@ -286,14 +289,14 @@ change to the summary.
   as a Markdown blockquote of the sent message. A click never sends, never navigates and never
   changes the task; a refusal says "Can't add a quote to this composer right now." Fishball's guide
   says how to read such a quote (§3).
-- **Drop** (open cards) and **Reopen** (closed tasks, in Completed or as a closed parent): a quiet
+- **Drop** (open cards) and **Reopen** (closed tasks, including closed parents): a quiet
   icon button that becomes **Cancel** in the very same slot while its short confirmation (Drop) or
   its one-line "Why reopen / how to continue (required)" field (Reopen, disabled while it is blank; Enter confirms, Escape
   cancels) is open (§3.1).
 - **Approve** (awaiting-review cards only): a labeled outline button immediately left of Drop. One
   click approves (§3.1); it is a native button outside the title's quote button, so it never quotes
   and leaves the composer draft untouched. Success shows "Approved: <title>." at the top of the board
-  and the task moves to Completed; focus moves to the board heading. When a session could not be
+  and the task moves to its Done section (or stays nested if it is a child); focus moves to the board heading. When a session could not be
   stopped, the line says so for the approval: "Approved: <title>. These sessions could not be stopped
   and were only detached: <ids>. Fishball has been told." (Drop's says "Task dropped. …"). A refusal
   shows the board's error line (stale: "the board changed meanwhile"; otherwise the code and hint).
@@ -321,27 +324,18 @@ Errors: 400 `invalid-input`/`limit-reached` with `field`; 409 `stale` and the tr
 
 ## 5. Waking Fishball
 
-**Eligible task** = status `in_progress`, no import `hold`, routine not expired, no attached
-session `running` or `waiting`, and no attached session `unknown` (unknown never wakes, and never
-auto-switches). A task blocked because a session waits never wakes Fishball: the question reaches it
-through its normal channel; when the wait ends the task returns to `in_progress` (an edge) and wakes
-by the rules below if nothing runs.
-Zero attachments counts as zero running. `todo` (the user, 2026-12-02: whatever its routine), `blocked`,
-`awaiting_review`, `done`, `dropped` never wake. The owner's Reopen (§4) is the one exception: one wake
-for that reopen only, carrying the instruction.
+An unheld Todo nudges once for its task version, regardless of routine. An in-progress task is
+eligible when it is not held, its routine has not expired, and no attachment is running, waiting
+or unknown. Zero attachments count as zero running. Without a routine, an unchanged eligible
+in-progress task does not nudge again on the next coordinator stop. A configured routine keeps its
+time gates (§6).
 
-**When:** Fishball must be idle (its manager agent not running), not paused by the owner, and with no
-open question card. Triggers:
-- **Fishball stop.** Every ordinary manager `turn/end` (not an owner Stop) evaluates every eligible task
-  **without** a routine and wakes them again: no cap, no cooldown. The stop is deduplicated by
-  `managerSessionId:seq`; a replay of the same stop issues nothing.
-- **Edges.** A task becoming eligible (create, attach/detach, status/routine change, an attached
-  session's return, a binding closed) while Fishball is idle wakes it once per edge.
-- **Routine timers** (§6).
-Simultaneous tasks share **one** notice (`manager.notify`, `wake: true`) with one entry per task; each
-entry's fixed text comes from the task's status at issue:
-- `todo` (only in the owner's Reopen wake): "Attach a managed session to this task (taskboard_attach) to start it; the host moves it to in_progress on attach, and you cannot set in_progress yourself. A todo task does not wake you again. You may also mark it dropped."
-- `in_progress`: "No attached session is running. Mark this task blocked, awaiting_review, done or dropped, or prompt its attached session(s) to continue (a running session keeps the task in_progress)." With no attachment: "…Attach a session first if continuing."
+When the coordinator settles idle and is not paused, the scheduler merges eligible work, unblocks
+and review decisions into at most one notification for that stop. The settled stop and each Todo
+version in the reserved batch are recorded in the same write. A retry keeps the batch and its dedupe
+key; it never creates a new wake for the same reservation. Reopen, Send back and unblock do not
+also get a generic Todo entry for the same version. An approved task's Done notice asks for no
+further work.
 
 Titles, notes and reports are quoted data. **Owner Stop**: a manager `turn/end` aborted by the user
 latches `paused`; nothing is delivered until the owner's next own message to Fishball or Resume.

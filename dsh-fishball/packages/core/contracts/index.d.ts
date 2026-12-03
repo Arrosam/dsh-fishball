@@ -45,11 +45,27 @@ import type { FishballTargetBound } from './targets.js'
  * member and the `ui` member (K3a: what fishball-ui draws, `ui.d.ts`). Its other members are the
  * X1–X19 contract and are not restated here; K3b withdraws the Watchdog-only ones.
  */
+/** An owner-facing row projected from another service's durable state. */
+export interface WaitingRow {
+  /** Stable identity for this pending decision; unique within the source. */
+  readonly id: string
+  readonly title: string
+  readonly [field: string]: unknown
+}
+
+export interface WaitingRowProvider {
+  list(): readonly WaitingRow[]
+  /** Notify once per committed snapshot change. */
+  onChange(fn: () => void): () => void
+}
+
 export interface FishballInstance extends FishballTargetBound {
   /** MULTI-0: 2, because `ui`, `bridge` and `attention` changed shape; a reader of 1 attaches nothing. */
   readonly apiVersion: 2
   readonly events: FishballInstanceEvents
   readonly ui: FishballUi
+  /** Additive in v2. Register under an amenity ID; disposal withdraws its rows without a notice. */
+  readonly waiting?: { register(source: string, provider: WaitingRowProvider): () => void }
 }
 
 /**

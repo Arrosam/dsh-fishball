@@ -1,0 +1,136 @@
+// Selective v2 black-box: manager-scoped tools, owner routes and captured Core notices.
+import assert from 'node:assert/strict'
+import { until } from 'fishball-test-helpers/wait'
+import { inProgressUnattached, row, worker } from './system/cases.mjs'
+import { sessionOps } from './system/owner.mjs'
+import { FIXTURE, ROUTE, STATUS, TARGET, TOOL, WAIT, FAKE_CORE, PLUGIN_ID } from './system/constants.mjs'
+import { sharedWorld } from './system/world.mjs'
+
+const world = sharedWorld('tb-pick-flow')
+const DATA = Object.freeze({
+  sendBack: '/api/fishball-taskboard/send-back',
+  review: Object.freeze({ whatToReview: 'Check the synthetic reconciliation', resultSummary: 'All fixture entries matched' }),
+  feedback: 'Please redo reconciliation without the archived entry',
+  unblockReason: 'Wait for the fixture prerequisite to finish',
+  reviewStale: 'REVIEW_STALE',
+})
+const wakes = async (tb, mark) => (await tb.notices(mark)).filter(({ wake }) => wake === true)
+const names = (notice, id) => String(notice.text).includes(id)
+const update = (tb, id, status, extra = {}) => tb.ok(TOOL.update, { id, status, ...extra })
+
+async function assertBatch(tb, mark, ids, evidence = []) {
+  // Stabilise delivery, then count every waking message, including an unexpected second one.
+  await tb.quiet()
+  const found = await wakes(tb, mark)
+  assert.equal(found.length, 1, 'one coordinator wake: ' + JSON.stringify(found))
+  for (const id of ids) assert.ok(names(found[0], id), 'merged wake names task ' + id)
+  for (const text of evidence) assert.ok(found[0].text.includes(text), 'wake delivers ' + text)
+}
+
+async function submitReview(tb, id) {
+  await update(tb, id, STATUS.awaitingReview, { review: DATA.review })
+  const task = await tb.task(id)
+  assert.equal(task.status, STATUS.awaitingReview)
+  assert.ok(task.review?.id, 'the owner decision has a review identity')
+  assert.deepEqual([task.review.whatToReview, task.review.resultSummary], [DATA.review.whatToReview, DATA.review.resultSummary])
+  return { taskId: id, reviewId: task.review.id, expectedVersion: task.version }
+}
+
+async function sendBack(tb, body) {
+  const response = await tb.post(DATA.sendBack, { ...body, feedback: DATA.feedback })
+  assert.equal(response.status, ROUTE.status.ok, response.text)
+  assert.equal(response.json?.task?.status, STATUS.todo, response.text)
+}
+
+row(world, 'TBPICK-REVIEW-ST', 'owner decision', 'reviewing → Todo stores feedback, preserves the idle binding and wakes once; blank, stale and replay do not act', async (tb) => {
+  const id = await tb.addOne(FIXTURE.title('send back'))
+  const remote = await worker(tb)
+  const { bindingId } = await tb.attach(id, remote, TARGET.a.targetId)
+  await tb.quiet()
+  const submission = await tb.noticeMark()
+  const body = await submitReview(tb, id)
+  const before = await tb.task(id)
+  const rows = await tb.call('coreWaitingRows', { source: PLUGIN_ID })
+  assert.equal(rows.length, 1, 'one pending owner row')
+  assert.deepEqual([rows[0].taskId, rows[0].version, rows[0].review.id], [id, before.version, body.reviewId])
+  await tb.ownerTurn()
+  assert.deepEqual(await wakes(tb, submission), [], 'submission and waiting are not coordinator wake causes')
+
+  for (const feedback of [undefined, '', ' \t\n']) {
+    const refused = await tb.post(DATA.sendBack, { ...body, feedback })
+    assert.equal(refused.status, ROUTE.status.badRequest, refused.text)
+  }
+  for (const stale of [{ expectedVersion: body.expectedVersion - 1 }, { expectedVersion: body.expectedVersion + 1 }, { reviewId: 'r_fbtest_wrong' }]) {
+    const refused = await tb.post(DATA.sendBack, { ...body, ...stale, feedback: DATA.feedback })
+    assert.deepEqual([refused.status, refused.json?.code], [ROUTE.status.conflict, DATA.reviewStale], refused.text)
+  }
+  assert.deepEqual(await tb.task(id), before, 'refused decisions do not consume or mutate the review')
+  assert.deepEqual(await wakes(tb, submission), [], 'refusals do not wake')
+  const bridgeMark = await tb.call('coreBridgeCount')
+  await sendBack(tb, body)
+  // The ordinary stop immediately before the decision is unspent. No extra stop is needed to deliver it.
+  await assertBatch(tb, submission, [id], [DATA.feedback])
+  const after = await tb.task(id)
+  assert.ok(after.version > before.version)
+  assert.deepEqual(await tb.call('coreWaitingRows', { source: PLUGIN_ID }), [], 'the decided review leaves the feed')
+  assert.deepEqual(after.sessions.map((s) => s.bindingId), [bindingId])
+  assert.ok(JSON.stringify(after.activity).includes(DATA.feedback), 'task activity retains owner feedback')
+  assert.deepEqual(await sessionOps(tb, bridgeMark), [], 'send back does not stop or release workers')
+  assert.ok((await tb.call('coreBridgeCalls', { from: bridgeMark })).every(({ op }) => op === FAKE_CORE.sessionsList),
+    'send back never starts or prompts the attached worker')
+
+  const retryMark = await tb.noticeMark()
+  const retry = await tb.post(DATA.sendBack, { ...body, feedback: DATA.feedback })
+  assert.equal(retry.status, ROUTE.status.conflict, retry.text)
+  await tb.ownerTurn()
+  assert.deepEqual(await wakes(tb, retryMark), [], 'neither replay nor the same Todo version wakes again')
+})
+
+row(world, 'TBPICK-NUDGE-BVA', 'Todo versions', 'new version wakes once; a second cause in a spent idle cycle waits; no-op edits and later idle observations do not re-arm', async (tb) => {
+  const mark = await tb.noticeMark()
+  const id = await tb.addOne(FIXTURE.title('new Todo'))
+  await assertBatch(tb, mark, [id])
+  const original = await tb.task(id)
+  const spent = await tb.noticeMark()
+  await tb.ok(TOOL.update, { id, title: original.title })
+  assert.equal((await tb.task(id)).version, original.version)
+  const newTitle = FIXTURE.title('changed Todo')
+  await tb.ok(TOOL.update, { id, title: newTitle })
+  assert.ok((await tb.task(id)).version > original.version)
+  await tb.quiet()
+  assert.deepEqual(await wakes(tb, spent), [], 'a changed Todo cannot spend the same stop twice')
+  await tb.ownerTurn()
+  await assertBatch(tb, spent, [id], [newTitle])
+  const delivered = await tb.noticeMark()
+  await tb.board() // Re-reading the frame is not a state transition.
+  await tb.ownerTurn()
+  await tb.ownerTurn()
+  assert.deepEqual(await wakes(tb, delivered), [], 'the same version is quiet on later stops')
+})
+
+row(world, 'TBPICK-NUDGE-DT', 'busy → settled', 'new Todo, review decision and dependency unblock while busy merge into one waking message at the stop', async (tb) => {
+  const reviewing = await inProgressUnattached(tb, 'merge review')
+  const review = await submitReview(tb, reviewing)
+  const prerequisite = await inProgressUnattached(tb, 'merge prerequisite')
+  const waiting = await inProgressUnattached(tb, 'merge blocked')
+  await update(tb, waiting, STATUS.blocked, { block: { reason: DATA.unblockReason, hook: { kind: 'dependency', taskId: prerequisite } } })
+  await tb.quiet()
+  const session = { sessionId: tb.manager }
+  await tb.call('startTurn', { ...session, holdAt: 1 })
+  try {
+    assert.ok(await until(() => tb.call('held', session), WAIT.untilMs, WAIT.pollMs), 'precondition: active coordinator turn')
+    const mark = await tb.noticeMark()
+    const todo = await tb.addOne(FIXTURE.title('merge new Todo'))
+    await sendBack(tb, review)
+    await update(tb, prerequisite, STATUS.done)
+    await tb.taskWhen(waiting, (t) => t.status === STATUS.todo, 'completed dependency unblocks')
+    assert.deepEqual(await wakes(tb, mark), [], 'events accumulate without waking a busy manager')
+    await tb.call('release', session)
+    await assertBatch(tb, mark, [todo, reviewing, waiting], [DATA.feedback])
+    const delivered = await tb.noticeMark()
+    await tb.ownerTurn()
+    assert.deepEqual(await wakes(tb, delivered), [], 'the following stop cannot replay any of the three causes')
+  } finally {
+    if (await tb.call('held', session)) await tb.call('release', session)
+  }
+})

@@ -1,10 +1,6 @@
-// System rows of waking Fishball (C §5, §6 expiry, §7 returns): one notice per evaluation with one
-// entry per eligible task and the fixed texts, the uncapped task woken at every distinct ordinary
-// manager stop and never twice for one, the owner's Stop latch, the question-card hold, the unknown and
-// closed partitions, interception of attached returns, and routine expiry. See system/USE-CASES.md (TBW-*).
-// NTW (the user, 2026-12-02: "todo tasks should not wake Fishball"): only an in_progress task wakes; a todo task never
-// does, with or without a routine, at an edge, at a Fishball stop or at a routine timer. The waking rows use an
-// in_progress task with no attachment (system/cases.mjs inProgressUnattached); the TBW-NT rows cover todo.
+// System wake regressions: eligible episodes, owner Stop, unknown/closed partitions, bound
+// returns and legacy routine gates. Selective v2 Todo version and merged-stop coverage lives
+// in acceptance-task-flow.test.mjs.
 import assert from 'node:assert/strict'
 import { sleep } from 'fishball-test-helpers/wait'
 import { EXPIRY, FAKE_CORE, FIXTURE, MS_PER_SECOND, NTW, PLUGIN_ID, ROUTE, ROUTINE, SESSION_STATE, STATUS, TARGET, TOOL, WAIT, WAITING, WAKE_TEXT } from './system/constants.mjs'

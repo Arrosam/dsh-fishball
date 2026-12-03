@@ -324,6 +324,7 @@ window.__ModuleLoader__.load({
           }
         },
         use: (lang) => page.use(lang),
+        refresh: page.restart,
       })
     }
 
@@ -459,4 +460,4 @@ window.__ModuleLoader__.load({
     return { name: UI.name, apply }
   },
 })
-/* Side-chunk stamp (DSH revisions client.*.js by client.js alone; scripts/client-stamps.mjs): 1a639601d821fbbe */
+/* Side-chunk stamp (DSH revisions client.*.js by client.js alone; scripts/client-stamps.mjs): ae8fc6858d2581f6 */

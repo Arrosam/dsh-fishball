@@ -10,13 +10,14 @@
 import { CLOSED_STATUSES, CODE, ID, LIMITS, STATUS, STATUSES, TASK_DEFAULTS, TRANSITION_CODE, TRANSITION_HINT } from './constants.js'
 import { normalizeBlock } from './blocks.js'
 import { transitionRefusal } from './rules.js'
+import { normalizeReview } from './reviews.js'
 
 const FIELD = Object.freeze({
   memo: Object.freeze(['id', 'text', 'createdAt', 'updatedAt']),
   addItem: Object.freeze(['title', 'note', 'status', 'progress', 'subtasks']),
   addArgs: Object.freeze(['tasks', 'parentId']),
   update: Object.freeze(['title', 'note', 'status', 'progress']),
-  updateArgs: Object.freeze(['id', 'title', 'note', 'status', 'progress', 'expectedVersion', 'block']),
+  updateArgs: Object.freeze(['id', 'title', 'note', 'status', 'progress', 'expectedVersion', 'block', 'review']),
   memoArgs: Object.freeze(['id', 'text', 'delete']),
 })
 
@@ -159,6 +160,8 @@ export function updateTask(doc, args, at, sessionsOf, { newId } = {}) {
   }
   if (changes.status === STATUS.blocked) changes.block = normalizeBlock(doc, previous, args.block, at, newId)
   else if (Object.hasOwn(args, 'block')) invalid('block')
+  if (changes.status === STATUS.awaitingReview) changes.review = normalizeReview(args.review, at, newId)
+  else if (Object.hasOwn(args, 'review')) invalid('review')
   const task = revisedTask(previous, changes, at)
   return task === previous ? { doc, task } : { doc: { ...doc, tasks: doc.tasks.with(index, task) }, task }
 }

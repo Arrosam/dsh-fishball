@@ -49,7 +49,7 @@ export function normalizeBlock(doc, task, input, at, newId) {
     }
     return { id, reason, hook: { kind: hook.kind, taskId: dependency.id } }
   }
-  return { id, reason, hook: { kind: HOOK.feedback, requestId: id } }
+  return { id, reason, createdAt: at, hook: { kind: HOOK.feedback, requestId: id } }
 }
 
 /** Move to Todo and reserve the one-off wake in the same write as the status change. */

@@ -32,7 +32,7 @@ export const state = (globalThis[FAKE_CORE.stateKey] ??= {
   manager: process.env[FAKE_CORE.managerEnv] || undefined,
   setups: [], applied: new WeakMap(), notices: [], keys: new Set(), turnBudget: 0,
   observers: new Set(), intercepts: [], dispatched: [], currentWork: true, bridgeCalls: [],
-  targets: [], sessions: {}, sessionOps: {}, heldOps: [], targetListeners: new Set(), cards: [], asksOffered: false, cardListeners: new Set(), topics: new Map(),
+  targets: [], sessions: {}, sessionOps: {}, heldOps: [], targetListeners: new Set(), cards: [], asksOffered: false, cardListeners: new Set(), topics: new Map(), waitingProviders: new Map(),
 })
 export const name = FAKE_CORE.row
 
@@ -145,6 +145,12 @@ export function apply(ctx) {
   ctx.provide(FAKE_CORE.service, Object.freeze({
     apiVersion: FAKE_CORE.apiVersion,
     manager, events, bridge,
+    waiting: Object.freeze({
+      register(source, provider) {
+        state.waitingProviders.set(source, provider)
+        return () => { if (state.waitingProviders.get(source) === provider) state.waitingProviders.delete(source) }
+      },
+    }),
     page: Object.freeze({
       register(topic, provider) { state.topics.set(topic, provider); return () => { if (state.topics.get(topic) === provider) state.topics.delete(topic) } },
     }),

@@ -58,11 +58,15 @@ export function withTasks(doc, next, { at, blockedReason }) {
     if (old === undefined || old.status === task.status) return task
     result = withActivity(result, task.id, ACTIVITY.status, old.status + TEXT.arrow + task.status, at)
     // Block metadata describes a single blocked state, not the task that used to be blocked.
-    const { block, blockedReason: previousReason, ...rest } = task
+    const { block, review, blockedReason: previousReason, ...rest } = task
+    if (old.review && task.status !== STATUS.awaitingReview) {
+      result = withActivity(result, task.id, ACTIVITY.review, TEXT.reviewClosed(old.review.id), at)
+    }
     const reason = blockedReason ?? (previousReason !== old.blockedReason ? previousReason : undefined)
     return {
       ...rest,
       ...(task.status === STATUS.blocked && block ? { block } : {}),
+      ...(task.status === STATUS.awaitingReview && review ? { review } : {}),
       ...(reason !== undefined ? { blockedReason: reason } : {}),
     }
   })

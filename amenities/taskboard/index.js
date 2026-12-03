@@ -20,6 +20,8 @@ import { createSessions } from './src/sessions.js'
 import { createScheduler } from './src/scheduler.js'
 import { createService, newId } from './src/service.js'
 import { watchStatusNotices } from './src/notices.js'
+import { reviewProvider } from './src/reviews.js'
+import { FEEDBACK_SOURCE, feedbackProvider } from './src/feedback.js'
 import { createTools } from './src/tools.js'
 import { createReturns } from './src/updater.js'
 import { registerRoutes } from './src/routes.js'
@@ -72,7 +74,11 @@ export async function apply(ctx) {
     let settleTimer
     disposers.push(() => { disposed = true; clearTimeout(settleTimer) })
     // Migration has settled, but startup reconciliation has not begun: only new commits count.
-    disposers.push(watchStatusNotices({ store, instance: current, logger }))
+    const reviews = instance.waiting?.register(NAMESPACE, reviewProvider(store))
+    if (reviews) disposers.push(reviews)
+    const feedback = instance.waiting?.register(FEEDBACK_SOURCE, feedbackProvider(store, now))
+    if (feedback) disposers.push(feedback)
+    disposers.push(watchStatusNotices({ store, instance: current, logger, reviewsInPanel: Boolean(reviews) }))
     // The turn-end event can precede the idle edge. Do not reserve against the previous stop then.
     const deliverable = (doc) => doc.paused === null && live?.status === HOST.idle && pendingStop === undefined
     const sessions = createSessions({

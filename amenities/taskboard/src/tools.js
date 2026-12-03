@@ -16,13 +16,14 @@ const TEXT = Object.freeze({
   add: `Add tasks to your board. To break a goal into parts, pass its id as parentId and the parts as tasks; each item may hold its own subtasks (at most ${LIMITS.depth} levels). New tasks are always todo. One invalid item refuses the whole call.`,
   tasks: `A JSON array of 1 or more items {title, note?, progress?, subtasks?}: title 1–${LIMITS.titleChars.max} characters, note up to ${LIMITS.noteChars.max}, progress a whole number ${LIMITS.progress.min}–${LIMITS.progress.max}.`,
   parentId: 'Optional: the id of an existing task to add these under; omit for the top level.',
-  update: `Update one task's title, note, status or progress. Marking a task done or dropped closes it: the host first stops each attached session, detaches it and releases it to the user (a session that also serves another open task is only detached); the result lists each session's outcome (released, stopped, detached, failed), and you get a notice only for one that could not be stopped or released. Status rules are enforced by the host: in_progress is never set by hand (attach a session to a todo task, or a running attached session makes it in_progress); while an attached session waits for the owner (a question, plan review or permission) the host holds an open task blocked and refuses every status change except done or dropped, and returns it to in_progress when the wait ends; a running attached session moves an open task (todo, blocked, awaiting_review) to in_progress, and while one runs only done or dropped can be set by hand; a done or dropped task has no attached sessions. The allowed manual moves: ${MANUAL_TABLE_TEXT} (done or dropped are allowed at any time and stop, release and detach every attached session, except one that also serves another open task, which is only detached; any other move out of in_progress only when none of its attached sessions is running or in an unknown state; for rework on awaiting_review, prompt its attached session: once it runs, the task is in_progress again). An allowed change applies at once (done needs no confirmation; awaiting_review means the task waits for the user, who changes it when they choose). A refusal returns code, allowed statuses and a hint.`,
+  update: `Update one task's title, note, status or progress. Marking a task done or dropped closes it: the host first stops each attached session, detaches it and releases it to the user (a session that also serves another open task is only detached); the result lists each session's outcome (released, stopped, detached, failed), and you get a notice only for one that could not be stopped or released. Status rules are enforced by the host: in_progress is never set by hand (attach a session to a todo task, or a running attached session makes it in_progress); while an attached session waits for the owner (a question, plan review or permission) the host holds an open task blocked and refuses every status change except done or dropped, and returns it to in_progress when the wait ends; a running attached session moves an open task (todo, blocked, awaiting_review) to in_progress, and while one runs only done or dropped can be set by hand; a done or dropped task has no attached sessions. The allowed manual moves: ${MANUAL_TABLE_TEXT} (done or dropped are allowed at any time and stop, release and detach every attached session, except one that also serves another open task, which is only detached; any other move out of in_progress only when none of its attached sessions is running or in an unknown state; for rework on awaiting_review, prompt its attached session: once it runs, the task is in_progress again). An allowed change applies at once. Submit a review with status awaiting_review and a review payload. Only the owner can approve a pending review. A refusal returns code, allowed statuses and a hint.`,
   id: 'The task id (t_…).',
   title: `1–${LIMITS.titleChars.max} characters.`,
   note: `Up to ${LIMITS.noteChars.max} characters; replaces the note.`,
   status: open + '.',
   progress: `A whole number ${LIMITS.progress.min}–${LIMITS.progress.max} (percent).`,
   expectedVersion: 'Optional: the task version you read; a changed task is refused stale.',
+  review: 'Required with status awaiting_review: {whatToReview, resultSummary}. Explain what the owner should check and summarize the result.',
   block: 'Required with status blocked: {reason, hook}. Give exactly one hook: {kind: "time", at: future timestamp (ISO with time zone or epoch milliseconds)}, {kind: "dependency", taskId: unfinished task}, or {kind: "userFeedback"}. Use the reason as the question for user feedback.',
   memo: `Your memo pad: without id, add a memo (text); with id and text, replace it; with id and delete: true, delete it. Text 1–${LIMITS.memoChars.max} characters.`,
   memoId: 'The memo id (m_…); omit to add a memo.',
@@ -56,7 +57,7 @@ const render = (_args, value) => [{ type: 'text', text: JSON.stringify(value) }]
  */
 const isBoolean = (value) => typeof value === 'boolean'
 const DECODES = Object.freeze({
-  tasks: Array.isArray, subtasks: Array.isArray, taskIds: Array.isArray, block: isRecord,
+  tasks: Array.isArray, subtasks: Array.isArray, taskIds: Array.isArray, block: isRecord, review: isRecord,
   progress: Number.isInteger, expectedVersion: Number.isInteger, maxWakesPerDay: Number.isInteger,
   minIntervalSeconds: Number.isInteger, durationSeconds: Number.isInteger,
   delete: isBoolean, clear: isBoolean, unlimited: isBoolean, renew: isBoolean,
@@ -87,7 +88,7 @@ export function createTools({ service, isManager, notManager }) {
   return [
     tool(TOOL.read, TEXT.read, fields(['taskIds']), async ({ taskIds }) => service.view({ taskIds })),
     tool(TOOL.add, TEXT.add, fields(['tasks', 'parentId']), service.add),
-    tool(TOOL.update, TEXT.update, fields(['id', 'title', 'note', 'status', 'progress', 'expectedVersion', 'block']), service.update),
+    tool(TOOL.update, TEXT.update, fields(['id', 'title', 'note', 'status', 'progress', 'expectedVersion', 'block', 'review']), service.update),
     tool(TOOL.memo, TEXT.memo, { id: FIELD(TEXT.memoId), text: FIELD(TEXT.memoText), delete: FIELD(TEXT.memoDelete) }, service.memo),
     tool(TOOL.attach, TEXT.attach, fields(['taskId', 'sessionId', 'target', 'expectedVersion']), service.attach),
     tool(TOOL.detach, TEXT.detach, fields(['taskId', 'bindingId']), service.detach),

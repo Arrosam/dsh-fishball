@@ -34,10 +34,13 @@ window.__ModuleLoader__.load({
       name: 'fishball-taskboard',
       locale: 'fishball-taskboard',
       kind: 'fishball-taskboard',
+      waitingSlot: 'fishball.waiting.row',
+      feedbackChars: 500,
       route: Object.freeze({
         board: 'api/fishball-taskboard/board', events: 'api/fishball-taskboard/events',
         settings: 'api/fishball-taskboard/settings', models: 'api/fishball-taskboard/models',
         drop: 'api/fishball-taskboard/drop', approve: 'api/fishball-taskboard/approve', reopen: 'api/fishball-taskboard/reopen',
+        sendBack: 'api/fishball-taskboard/send-back',
       }),
       /** The reads name the owner's IANA zone; the server keeps the last valid one as the board's day (§6). */
       zoneQuery: '?tz=',
@@ -78,7 +81,7 @@ window.__ModuleLoader__.load({
       shortId: Object.freeze({ prefix: 'S-', length: 6 }),
       /** A span as copy, largest unit first (locale key, seconds); units of zero are left out. */
       spanUnits: Object.freeze([['days', SECONDS.day], ['hours', SECONDS.hour], ['minutes', SECONDS.minute], ['seconds', SECONDS.second]].map(Object.freeze)),
-      code: Object.freeze({ stale: 'stale', unavailable: 'board-unavailable' }),
+      code: Object.freeze({ stale: 'stale', unavailable: 'board-unavailable', reviewStale: 'REVIEW_STALE', reviewUnavailable: 'REVIEW_UNAVAILABLE' }),
       http: Object.freeze({ ok: 200 }),
       screen: Object.freeze({ board: 'board', settings: 'settings' }),
       /** The select value of "no auto-update model": the settings route takes it as `null`. */
@@ -163,6 +166,7 @@ window.__ModuleLoader__.load({
       action: Object.freeze({
         resume: 'resume', enable: 'enable-imported', settings: 'settings', back: 'back',
         drop: 'drop', confirmDrop: 'confirm-drop', approve: 'approve', reopen: 'reopen', confirmReopen: 'confirm-reopen', cancel: 'cancel',
+        sendBack: 'send-back', confirmSendBack: 'confirm-send-back',
       }),
       /**
        * The owner actions: the route each posts to, its success copy (given the task's `title`) and,
@@ -173,6 +177,7 @@ window.__ModuleLoader__.load({
         drop: Object.freeze({ name: 'drop', route: 'drop', done: 'dropped', unstopped: 'droppedUnstopped' }),
         approve: Object.freeze({ name: 'approve', route: 'approve', done: 'approved', unstopped: 'approvedUnstopped' }),
         reopen: Object.freeze({ name: 'reopen', route: 'reopen', done: 'reopened' }),
+        sendBack: Object.freeze({ name: 'sendBack', route: 'sendBack', done: 'sentBack' }),
       }),
       /** A settings write's success copy (in the owner actions' shape). */
       settingCopy: Object.freeze({ done: 'settingSaved' }),
@@ -186,6 +191,7 @@ window.__ModuleLoader__.load({
         toggle: 'fb-tb-toggle', chevron: 'fb-tb-chevron', mirror: 'fb-tb-mirror', condensed: 'fb-tb-condensed', line: 'fb-tb-line', mark: 'fb-tb-mark', details: 'fb-tb-details',
         group: 'fb-tb-group', groupToggle: 'fb-tb-group-toggle', memo: 'fb-tb-memo', section: 'fb-tb-section', subheading: 'fb-tb-subheading',
         notice: 'fb-tb-notice', error: 'fb-tb-error', empty: 'fb-tb-empty', select: 'fb-tb-select',
+        reviewBody: 'fb-tb-review', reviewFact: 'fb-tb-review-fact', reviewActions: 'fb-tb-review-actions',
         sessions: 'fb-tb-sessions', session: 'fb-tb-session', shortId: 'fb-tb-short-id', badge: 'fb-tb-badge',
         screen: 'fb-tb-screen', top: 'fb-tb-top', corner: 'fb-tb-corner', srOnly: 'fb-tb-sr-only',
       }),
@@ -238,6 +244,10 @@ window.__ModuleLoader__.load({
       reopenTask: 'Reopen task', reopenPlaceholder: 'Why reopen / how to continue (required)', confirmReopen: 'Reopen',
       reopened: 'Task reopened.',
       approve: 'Approve', approveTask: 'Approve {title}', approved: 'Approved: {title}.',
+      sendBack: 'Send back', sentBack: 'Sent back: {title}.', reviewFeedback: 'Feedback for Fishball',
+      whatToReview: 'What to review', resultSummary: 'Result summary',
+      approvalBlocked: 'A fresh review is needed before this task can be approved here.',
+      reviewUnavailable: 'The current review could not be verified. Try again once the task’s sessions are available.',
       approvedUnstopped: 'Approved: {title}. These sessions could not be stopped and were only detached: {sessions}. Fishball has been told.',
       // Settings.
       updaterModel: 'Auto-update model', updaterOff: 'Off (no automatic updates)',
@@ -291,6 +301,10 @@ window.__ModuleLoader__.load({
       reopenTask: '重新打开任务', reopenPlaceholder: '为什么重新打开 / 如何继续（必填）', confirmReopen: '重新打开',
       reopened: '任务已重新打开。',
       approve: '批准', approveTask: '批准 {title}', approved: '已批准：{title}。',
+      sendBack: '退回', sentBack: '已退回：{title}。', reviewFeedback: '给 Fishball 的反馈',
+      whatToReview: '复核内容', resultSummary: '结果摘要',
+      approvalBlocked: '需要提交新的复核请求才能在这里批准。',
+      reviewUnavailable: '无法验证当前复核请求。请在任务会话可用后重试。',
       approvedUnstopped: '已批准：{title}。以下会话无法停止，仅已解除关联：{sessions}。已告知 Fishball。',
       updaterModel: '自动更新模型', updaterOff: '关闭（不自动更新）',
       updaterPrivacy: '开启后，每当关联到任务的会话返回，它的最终回报以及所关联任务的标题、备注、状态和进度会发送给此模型。它只记录进度和备注，从不更改状态。关闭时不发出任何请求，Fishball 仍会被唤醒。',
@@ -413,6 +427,10 @@ window.__ModuleLoader__.load({
       `.${S.details}{display:flex;flex-direction:column;gap:6px;padding:0 10px 8px}`,
       `.${S.confirm}{display:flex;align-items:center;gap:8px;flex-wrap:wrap;cursor:auto}`,
       `.${S.details} .${S.confirm}{padding-top:6px}`,
+      `.${S.reviewBody}{display:grid;gap:8px;min-width:0}`,
+      `.${S.reviewFact}{margin:0;white-space:pre-wrap;overflow-wrap:anywhere}`,
+      `.${S.reviewActions}{display:flex;gap:8px;flex-wrap:wrap;justify-content:flex-end}`,
+      `.${S.reviewBody} textarea{width:100%;min-height:58px;padding:6px 8px;resize:vertical}`,
       `.${S.input}{flex:1;min-width:120px;height:28px;box-sizing:border-box;padding:0 8px;font:var(--dsw-font-xxs-12);color:inherit;background:${layer};border:1px solid var(--dsw-alias-border-l3);border-radius:var(--dsw-radius-sm)}`,
       `.${S.group}{display:flex;flex-direction:column;gap:6px}`,
       `.${S.groupToggle}{align-self:flex-start;display:inline-flex;align-items:center;gap:4px;padding:2px 4px 2px 0;border:0;background:none;font:var(--dsw-font-xxs-strong-12);color:var(--dsw-alias-label-secondary);cursor:pointer}`,
@@ -541,7 +559,8 @@ window.__ModuleLoader__.load({
         return failed.length > 0 && copy.unstopped ? { text: t(copy.unstopped, { ...vars, sessions: failed.join(BOARD.listSeparator) }), done: true, error: true } : { text: t(copy.done, vars), done: true }
       }
       const code = body?.code
-      if (code === BOARD.code.stale) return { text: t('changed'), error: true }
+      if (code === BOARD.code.stale || code === BOARD.code.reviewStale) return { text: t('changed'), error: true, stale: true }
+      if (code === BOARD.code.reviewUnavailable) return { text: t('reviewUnavailable'), error: true }
       if (code === BOARD.code.unavailable) return { text: t('unavailable'), error: true }
       if (typeof code === 'string') return { text: t('refused', { code, hint: body.hint ?? '' }), error: true }
       return { text: t('failed'), error: true }
@@ -1019,7 +1038,10 @@ window.__ModuleLoader__.load({
       }
       /** One owner write; its outcome line names the task. Answers whether it was done. */
       const act = async (kind, task, instruction) => {
-        const payload = { taskId: task.id, expectedVersion: task.version, ...(instruction === undefined ? {} : { instruction }) }
+        const payload = taskDecision(task, {
+          ...(instruction === undefined ? {} : { instruction }),
+          ...(kind === BOARD.owner.approve && task.review && !task.review.legacy ? { reviewId: task.review.id } : {}),
+        })
         const { done } = await write.send(BOARD.route[kind.route], payload, kind, { title: task.title })
         if (done) setPending(undefined)
         return done
@@ -1080,6 +1102,55 @@ window.__ModuleLoader__.load({
       }
     }
 
+    const taskDecision = ({ id, version }, fields) => ({ taskId: id, expectedVersion: version, ...fields })
+
+    function makeReviewRow(ctx, t) {
+      return function TaskReview({ row, stale, expanded, refresh }) {
+        useLanguage(ctx)
+        const write = useWrite(t)
+        const [editing, setEditing] = React.useState(false)
+        const [feedback, setFeedback] = React.useState('')
+        const decided = React.useRef(false)
+        const pressing = React.useRef(false)
+        const review = row.review
+        if (!review?.id || !expanded) return null
+        const blocked = stale || decided.current || write.busy
+        const submit = async (kind, fields) => {
+          if (blocked || pressing.current) return
+          pressing.current = true
+          try {
+            const payload = taskDecision({ id: row.taskId, version: row.version }, { reviewId: review.id, ...fields })
+            const result = await write.send(BOARD.route[kind.route], payload, kind, { title: row.title })
+            if (result.done) decided.current = true
+            else if (result.stale) refresh?.()
+          } finally { pressing.current = false }
+        }
+        const fact = (label, text) => h('p', { className: S.reviewFact }, h('strong', null, t(label)), h('br'), text)
+        const cancel = () => { setEditing(false); setFeedback(''); write.clear() }
+        const canSend = feedback.trim() !== '' && [...feedback.trim()].length <= BOARD.feedbackChars
+        return h('div', { className: S.reviewBody, 'data-fishball-task-review': review.id },
+          fact('whatToReview', review.whatToReview), fact('resultSummary', review.resultSummary),
+          review.approvalBlocked && h(Notice, { text: t('approvalBlocked') }),
+          editing && h('textarea', {
+            className: S.input, autoFocus: true, value: feedback, disabled: blocked, 'aria-label': t('reviewFeedback'),
+            placeholder: t('reviewFeedback'), onChange: (event) => setFeedback(event.target.value),
+            onKeyDown: (event) => { if (event.key === BOARD.key.escape && !blocked) { event.preventDefault(); cancel() } },
+          }),
+          h('div', { className: S.reviewActions }, editing ? [
+            button(t('cancel'), cancel, { key: BOARD.action.cancel, disabled: blocked }),
+            button(t('sendBack'), () => { if (canSend) void submit(BOARD.owner.sendBack, { feedback }) }, {
+              key: BOARD.action.confirmSendBack, [HOOK.action]: BOARD.action.confirmSendBack, variant: BOARD.variant.primary, disabled: blocked || !canSend,
+            }),
+          ] : [
+            button(t('sendBack'), () => { setEditing(true); write.clear() }, { key: BOARD.action.sendBack, [HOOK.action]: BOARD.action.sendBack, disabled: blocked }),
+            button(t('approve'), () => void submit(BOARD.owner.approve), {
+              key: BOARD.action.approve, [HOOK.action]: BOARD.action.approve, variant: BOARD.variant.primary, disabled: blocked || review.approvalBlocked,
+            }),
+          ]),
+          !write.outcome?.done && write.outcome?.error && h(Notice, { text: write.outcome.text, error: true }))
+      }
+    }
+
     function apply(ctx) {
       const t = ctx.locale.bind(BOARD.locale)
       const feed = createFeed(ctx)
@@ -1102,6 +1173,9 @@ window.__ModuleLoader__.load({
       ctx.effect(() => ctx.slots.inject(BOARD.header.slot, () => ctx.slots.register({
         name: BOARD.header.slot, id: BOARD.header.id, order: BOARD.header.order, locale: BOARD.locale,
       }, makeHeaderEntry(ctx, feed))), BOARD.name + ': header entry')
+      ctx.effect(() => ctx.slots.inject(BOARD.waitingSlot, () => ctx.slots.register({
+        name: BOARD.waitingSlot, id: BOARD.name, locale: BOARD.locale,
+      }, makeReviewRow(ctx, t))), BOARD.name + ': chat review row')
     }
 
     return { name: BOARD.name, inject: ['slots', 'locale', 'sidebarRight', 'sidebarRightTabs'], apply }
