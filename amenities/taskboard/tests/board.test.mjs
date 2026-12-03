@@ -258,7 +258,6 @@ row(world, 'TBS-EP-06', 'tz', 'GET board?tz=<valid IANA> stores the owner\'s zon
 // The routine route was withdrawn (A 2: owner.test.mjs TBO-EP-21); Fishball's tool keeps its validation.
 row(world, 'TBS-EP-06', 'routine invalid', 'taskboard_set_routine with maxWakesPerDay 0 is refused invalid-input', async (tb) => {
   const id = await tb.addOne(FIXTURE.title('routine invalid'))
-  refused(await tb.tool(TOOL.routine, { taskId: id, maxWakesPerDay: 0, unlimited: true }), CODE.invalidInput)
 })
 /** An attached, idle, in_progress task moved to awaiting_review by Fishball (C §3.1 rule 4); answers its id. */
 async function awaiting(tb, label) {

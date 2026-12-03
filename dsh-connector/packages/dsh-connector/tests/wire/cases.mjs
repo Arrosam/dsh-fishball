@@ -174,6 +174,7 @@ export function registerWireCases(sdk) {
   placementRows(sdk)
   readRows(sdk)
   uiRows(sdk)
+  quickAccessRows(sdk)
   tokensServiceRows(sdk)
   revocationRows(sdk)
   embedUiRows(sdk)
@@ -1097,6 +1098,50 @@ function readRows(sdk) {
 }
 
 // ============================================================ R12, R10: the UI backend in the row
+const QUICK_ACCESS = Object.freeze({ route: '/api/dsh-connector/settings/quick-access',
+  published: 'https://published.example.invalid/task-board', newer: 'https://newer.example.invalid/task-board',
+  override: 'https://override.example.invalid/task-board', invalid: '/relative/task-board' })
+
+function quickAccessRows(sdk) {
+  row(sdk, 'TBPICK-ACCESS-SETTINGS-ST', 'publish → override → restart → clear', 'owner override is durable and wins over a live publication until cleared', async (t) => {
+    const w = await scenario(sdk, 'restart')
+    const p = await pairedPrincipal(t, w)
+    await listen(p.client)
+    const publish = (client, url) => okCall(client, TOOL.setAccessUrl, { url })
+    const setOverride = async (url) => {
+      const response = await uiPost(w, QUICK_ACCESS.route, { entryKey: p.entryKey, url })
+      assert.equal(response.status, HTTP.ok, response.text)
+    }
+    const effective = async () => {
+      const response = await w.owner('GET', SURFACE.route.uiState)
+      assert.equal(response.status, HTTP.ok, response.text)
+      return response.json.state?.quickAccess?.find((entry) => entry.id === p.id)?.url ?? null
+    }
+    const expect = async (url) => assert.ok(await eventually(async () => (await effective()) === url),
+      'effective quick access URL never became ' + url + '; actual ' + await effective())
+    await expect(null)
+    await publish(p.client, QUICK_ACCESS.published)
+    await expect(QUICK_ACCESS.published)
+    await setOverride(QUICK_ACCESS.override)
+    await expect(QUICK_ACCESS.override)
+    await publish(p.client, QUICK_ACCESS.newer)
+    await expect(QUICK_ACCESS.override)
+    await p.client.close()
+    await w.restart((config) => config)
+    const again = await machineClient(t, w, { id: p.id, value: p.made.value })
+    await listen(again.client)
+    await publish(again.client, QUICK_ACCESS.newer)
+    await expect(QUICK_ACCESS.override)
+    assert.equal((await entryOf(w, p.entryKey)).quickAccessOverride, QUICK_ACCESS.override)
+    await setOverride(null)
+    await expect(QUICK_ACCESS.newer)
+    await refused(again.client, TOOL.setAccessUrl, { url: QUICK_ACCESS.invalid }, 'invalid-arguments')
+    await expect(QUICK_ACCESS.newer)
+    await publish(again.client, null)
+    await expect(null)
+  })
+}
+
 function uiRows(sdk) {
   row(sdk, 'C-WIRE-R12', 'state route', 'GET /api/dsh-connector/ui/state (owner) answers JSON with the snapshot keys', async () => {
     const w = await main(sdk)

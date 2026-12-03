@@ -30,7 +30,7 @@ export const connectorTools = (k1Tools) => k1Tools.filter((t) => Object.values(M
 
 /** Connector tools that must remain listed but are never offered to the model. */
 export const CORE_TOOL_VISIBILITY = Object.freeze({
-  linkOwned: Object.freeze([MCP.tools.inboxPoll, MCP.tools.inboxAck, MCP.tools.pair, MCP.tools.setName]),
+  linkOwned: Object.freeze([MCP.tools.inboxPoll, MCP.tools.inboxAck, MCP.tools.pair, MCP.tools.setName, MCP.tools.setAccessUrl]),
 })
 
 /** Generated id / epoch grammars (README "Ids"): prefix + 16 lowercase base32 letters. */

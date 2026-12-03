@@ -112,6 +112,23 @@ export function createReactShim(observe = {}, { renderGuard = SHIM.renderGuard }
     return stack && stack.length ? stack[stack.length - 1] : context.defaultValue
   }
 
+  // Class components need the pre-commit snapshot before descendant host refs change.
+  class Component {
+    constructor(props) { this.props = props; this.state = null }
+  }
+  function renderClass(instance, Type, props, at, visited) {
+    const mounted = instance.classComponent !== undefined
+    const component = instance.classComponent ??= new Type(props)
+    const previous = component.props
+    const previousState = component.state
+    component.props = props
+    const output = component.render()
+    const snapshot = mounted ? component.getSnapshotBeforeUpdate?.(previous, previousState) : undefined
+    if (mounted) instance.pending.push(() => component.componentDidUpdate?.(previous, previousState, snapshot))
+    else instance.pending.push(() => component.componentDidMount?.())
+    return renderNode(output, at, visited)
+  }
+
   function renderNode(node, at, visited, keyedByParent = false) {
     if (node === null || node === undefined || typeof node === 'boolean') return []
     if (typeof node === 'string' || typeof node === 'number') return [String(node)]
@@ -136,6 +153,7 @@ export function createReactShim(observe = {}, { renderGuard = SHIM.renderGuard }
         instances.set(id, inst)
       }
       visited.add(id)
+      if (type.prototype instanceof Component) return renderClass(inst, type, props, id + '/0', visited)
       const previous = current
       current = inst
       inst.cursor = 0
@@ -157,6 +175,7 @@ export function createReactShim(observe = {}, { renderGuard = SHIM.renderGuard }
   function unmount(inst) {
     inst.alive = false
     instances.delete(inst.id)
+    inst.classComponent?.componentWillUnmount?.()
     for (const state of inst.effects) if (typeof state.cleanup === 'function') { const fn = state.cleanup; state.cleanup = undefined; fn() }
   }
   function rerender() {
@@ -177,7 +196,7 @@ export function createReactShim(observe = {}, { renderGuard = SHIM.renderGuard }
   }
 
   const React = {
-    Fragment, createElement, useState, useReducer, useEffect, useLayoutEffect: useEffect, useInsertionEffect: useEffect,
+    Component, Fragment, createElement, createRef: () => ({ current: null }), useState, useReducer, useEffect, useLayoutEffect: useEffect, useInsertionEffect: useEffect,
     useMemo, useCallback, useRef, useSyncExternalStore, useId, createContext, useContext,
     memo: (component) => component,
     forwardRef: (fn) => function ForwardRef(props) { return fn(props, props.ref ?? null) },

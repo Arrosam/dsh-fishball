@@ -189,28 +189,6 @@ row(world, 'TBW-EP-04', 'intercept', 'an attached session\'s turn-finished is in
   await tb.quiet()
   assert.ok((await tb.notices(mark)).some((n) => n.wake === false && String(n.text).includes(report)), 'a held notice carries the report as data')
 })
-// D (the user, 2026-11-30): changed from "blocks the todo task": an expired todo task stays todo, gets one notice
-// "stays todo (routine expired; it no longer wakes you)" and no further wakes.
-row(world, 'TBW-ST-03', 'expiry', 'a routine that expires leaves the todo task todo (wake expired), sends exactly one expiry notice ("stays todo …"), and the task is never woken (NTW: not before the expiry either)', async (tb) => {
-  const id = await tb.addOne(FIXTURE.title('expiry'))
-  await tb.quiet()
-  const mark = await tb.noticeMark()
-  await tb.ok(TOOL.routine, { taskId: id, minIntervalSeconds: FIXTURE.routineSeconds, durationSeconds: FIXTURE.routineSeconds })
-  const t = await tb.taskWhen(id, (x) => x.wake?.state === WAITING.expiredState, 'expired')
-  assert.equal(t.status, STATUS.todo, 'todo stays todo')
-  await sleep(FIXTURE.routineSeconds * MS_PER_SECOND + WAIT.expiryMarginMs)
-  const blockedMark = await tb.noticeMark()
-  await tb.ownerTurn()
-  await tb.ownerTurn()
-  const naming = await tb.noticesOf(id, mark)
-  const isWake = (n) => String(n.text).includes(WAKE_TEXT.todo) || String(n.text).includes(WAKE_TEXT.inProgress)
-  const expiry = naming.filter((n) => !isWake(n))
-  assert.equal(expiry.length, 1, 'exactly one expiry notice: ' + json(naming.map((n) => n.text)))
-  assert.ok(String(expiry[0].text).includes(EXPIRY.stays(STATUS.todo)), 'the notice line: ' + expiry[0].text)
-  await wakesOf(tb, id, blockedMark, 0)
-  assert.equal((await tb.task(id)).status, STATUS.todo)
-})
-
 // ================================================================= NTW: a todo task never wakes Fishball
 // (the user, 2026-12-02). Contrasts use an in_progress task with no attachment in the same world and the same stops.
 /** NTW: the todo task's wake view in taskboard_read and the board view. */
@@ -236,34 +214,6 @@ row(world, 'TBW-NT-01', 'no routine', 'a todo task with no routine: no wake at i
   await wakesOf(tb, id, mark, 0)
   await assertNotActionable(tb, id)
 })
-// NTW DT: routine (gate open / reopened by its timer / closed) × status; a todo task is never woken, an in_progress task
-// with no attachment is woken while its gate is open. [label, routine, gate open: the in_progress contrast is ≥ 1 wake
-// since the case began when open; when the gate is closed (its creation wake spent 1/day or started the 1 h interval)
-// it gets none after the routine is set]
-const ROUTINE_ROWS = Object.freeze([
-  ['daily large, unlimited (gates open)', { maxWakesPerDay: ROUTINE.largeDaily, unlimited: true }, true],
-  ['interval 1 s, unlimited (the timer reopens the gate)', { minIntervalSeconds: FIXTURE.routineSeconds, unlimited: true }, true],
-  ['1/day, unlimited', { maxWakesPerDay: ROUTINE.oneADay, unlimited: true }, false],
-  ['1 h interval, unlimited', { minIntervalSeconds: ROUTINE.hourSeconds, unlimited: true }, false],
-])
-for (const [label, routine, open] of ROUTINE_ROWS) {
-  row(world, 'TBW-NT-02', label, 'a todo task with routine ' + label + ': no wake when the routine is set (an edge), past the routine\'s timer, or at ' + STOPS + ' manager stops; wake.state not-actionable; today.used stays 0; contrast: an in_progress task with no attachment and the same routine is woken ' + (open ? 'at least once' : 'no more after the routine is set (its gate closed)'), async (tb) => {
-    const mark = await tb.noticeMark()
-    const todo = await tb.addOne(FIXTURE.title('todo routine'))
-    const prog = await inProgressUnattached(tb, 'progress routine')
-    await tb.ok(TOOL.routine, { taskId: todo, ...routine })
-    await tb.ok(TOOL.routine, { taskId: prog, ...routine })
-    await tb.quiet()
-    const progMark = await tb.noticeMark()
-    await sleep(FIXTURE.routineSeconds * MS_PER_SECOND + WAIT.expiryMarginMs)
-    await stops(tb, STOPS)
-    await wakesOf(tb, todo, mark, 0)
-    await assertNotActionable(tb, todo)
-    assert.equal((await tb.task(todo)).routine?.today?.used, 0, 'a todo task debits no wake: ' + json((await tb.task(todo)).routine))
-    const progWakes = wakeNotices(await tb.noticesOf(prog, open ? mark : progMark)).length
-    assert.ok(open ? progWakes >= 1 : progWakes === 0, 'contrast: the in_progress task is woken as its gate allows: ' + progWakes)
-  })
-}
 row(world, 'TBW-NT-03', 'todo → in_progress', 'ST: a todo task is not woken at a stop; once a session is attached (in_progress) and detached (nothing attached, nothing running) the next stop wakes it with the in_progress text', async (tb) => {
   const id = await tb.addOne(FIXTURE.title('todo then progress'))
   await tb.quiet()

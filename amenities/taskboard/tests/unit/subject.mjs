@@ -10,6 +10,5 @@ const SRC = path.join(import.meta.dirname, '..', '..', 'src')
 const load = (file) => importBound(path.join(SRC, file))
 
 export const rules = await load('rules.js')
-export const routine = await load('routine.js')
 export const wake = await load('wake.js')
 export const constants = await load('constants.js')

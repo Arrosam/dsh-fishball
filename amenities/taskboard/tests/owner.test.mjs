@@ -439,28 +439,6 @@ row(world, 'TBO-EP-14', 'no binding', '(updated, ST31) reopening a done task who
   const after = await tb.task(id)
   assert.deepEqual([after.status, after.sessions], [STATUS.todo, []], json(after))
 })
-// F: the owner wake passes the routine's gates and counts as a wake of the task.
-// Updated, NTW (the user, 2026-12-02): a todo task never wakes, so its routine never holds it; the gate is spent by an
-// in_progress task with no attachment (woken when the routine is set), which Fishball then closes (in_progress → done).
-for (const [label, gate, reason] of [['daily maximum 1 used', { maxWakesPerDay: ROUTINE.oneADay }, 'daily-limit'], ['1 h interval', { minIntervalSeconds: ROUTINE.hourSeconds }, 'min-interval']]) {
-  row(world, 'TBO-DT-12', label, '(updated, NTW: the gate spent while in_progress) a reopened task whose routine (' + label + ') holds ordinary wakes is still woken once by the reopen, and its today.used rises by 1', async (tb) => {
-    const id = await inProgressUnattached(tb, 'reopen gated')
-    await tb.quiet()
-    await tb.ok(TOOL.routine, { taskId: id, ...gate, unlimited: true })
-    await tb.quiet()
-    assert.equal((await tb.task(id)).wake?.reason, reason, 'precondition: the routine holds the task')
-    await tb.ok(TOOL.update, { id, status: STATUS.done })
-    await tb.quiet()
-    const used = (await tb.task(id)).routine?.today?.used
-    assert.equal(typeof used, 'number', 'precondition: routine.today.used')
-    const mark = await tb.noticeMark()
-    assert.equal((await reopen(tb, await reopenBodyOf(tb, id))).status, ROUTE.status.ok)
-    const wakes = await reopenWakes(tb, id, mark)
-    assert.equal(wakes.length, 1, 'the owner wake passes the gate: ' + json(wakes.map((n) => n.text)))
-    assertReopenWake(wakes[0].text, await tb.task(id))
-    assert.equal((await tb.task(id)).routine?.today?.used, used + 1, 'the reopen wake counts as one wake of the task')
-  })
-}
 // F: the existing delivery rules hold the reopen wake until Fishball may be told, then it is issued once.
 row(world, 'TBO-ST-12', 'paused, then Resume', 'after an owner Stop the reopen wake is held (nothing naming the task wakes); Resume releases exactly one wake carrying the instruction', async (tb) => {
   const id = await closedTask(tb, 'reopen paused', STATUS.done)
@@ -510,48 +488,6 @@ row(world, 'TBO-ST-13', 'one wake per episode', 'the reopen wake is one wake: wi
 const LATER_STOPS = 3
 /** NTW: `count` owner turns, each a distinct ordinary manager stop. */
 async function laterStops(tb, count) { for (let i = 0; i < count; i += 1) await tb.ownerTurn() }
-/** NTW: a done task whose routine (when given) was set while it was todo, closed by legal moves (todo → dropped → done). */
-async function doneWithRoutine(tb, label, routine) {
-  const id = await tb.addOne(FIXTURE.title(label))
-  if (routine) await tb.ok(TOOL.routine, { taskId: id, ...routine })
-  await tb.ok(TOOL.update, { id, status: STATUS.dropped })
-  await tb.ok(TOOL.update, { id, status: STATUS.done })
-  return id
-}
-// ST × routine: done → (Reopen) todo → manager stops (and a routine timer): one wake in all.
-for (const [label, routine] of [
-  ['no routine', undefined],
-  ['a routine whose gates are open (large daily, unlimited)', { maxWakesPerDay: ROUTINE.largeDaily, unlimited: true }],
-  ['a 1 s interval routine (its timer passes)', { minIntervalSeconds: FIXTURE.routineSeconds, unlimited: true }],
-]) {
-  row(world, 'TBO-NT-01', label, 'NTW: a done task with ' + label + ' reopened: exactly one wake (the instruction, the todo entry) at the reopen, none at ' + LATER_STOPS + ' later manager stops' + (routine ? ' or past the routine\'s timer' : '') + '; the task stays todo with wake.state not-actionable', async (tb) => {
-    const id = await doneWithRoutine(tb, 'reopen then stops', routine)
-    await tb.quiet()
-    const mark = await tb.noticeMark()
-    const instruction = OWNER.instruction('stops')
-    assert.equal((await reopen(tb, await bodyOf(tb, id, { instruction }))).status, ROUTE.status.ok)
-    const first = await reopenWakes(tb, id, mark)
-    assert.equal(first.length, 1, 'the reopen wake: ' + json(first.map((n) => n.text)))
-    assertReopenWake(first[0].text, await tb.task(id), instruction)
-    if (routine) await sleep(FIXTURE.routineSeconds * MS_PER_SECOND + WAIT.expiryMarginMs)
-    await laterStops(tb, LATER_STOPS)
-    const all = await wakesNaming(tb, id, mark)
-    assert.equal(all.length, 1, 'no wake after the reopen\'s: ' + json(all.map((n) => n.text)))
-    const t = await tb.task(id)
-    assert.deepEqual([t.status, t.wake?.state], [STATUS.todo, NTW.wakeState.notActionable], json(t.wake))
-  })
-}
-row(world, 'TBO-NT-02', 'debited once', 'NTW: a reopened task under a large daily routine: the reopen wake raises today.used by exactly 1, and later manager stops raise it no more', async (tb) => {
-  const id = await doneWithRoutine(tb, 'reopen debit', { maxWakesPerDay: ROUTINE.largeDaily, unlimited: true })
-  await tb.quiet()
-  const used = (await tb.task(id)).routine?.today?.used
-  assert.equal(typeof used, 'number', 'precondition: routine.today.used')
-  assert.equal((await reopen(tb, await reopenBodyOf(tb, id))).status, ROUTE.status.ok)
-  await tb.quiet()
-  assert.equal((await tb.task(id)).routine?.today?.used, used + 1, 'the reopen wake is debited')
-  await laterStops(tb, LATER_STOPS)
-  assert.equal((await tb.task(id)).routine?.today?.used, used + 1, 'no later debit')
-})
 row(world, 'TBO-NT-03', 'closed before delivery', 'NTW: reopened while Fishball is paused (owner Stop), then dropped by the owner before Resume: the reopen wake is retired unsent; Resume and a later stop wake nothing for the task', async (tb) => {
   const id = await closedTask(tb, 'reopen retired', STATUS.done)
   await tb.quiet()
@@ -620,9 +556,4 @@ row(world, 'TBO-EP-32', 'guide', 'NTW: the guide says "' + NTW.guide.wakes + '�
   assert.ok(text.includes(NTW.guide.wakes), 'the wake line: ' + text)
   assert.ok(text.includes(NTW.guide.reopen), 'the reopen line: ' + text)
   assert.ok(!text.includes(NTW.guide.oldWakes), 'no old wake line: ' + text)
-})
-row(world, 'TBO-EP-32', 'set_routine description', 'NTW: taskboard_set_routine\'s description says "' + NTW.setRoutine.only + '" and "' + NTW.setRoutine.todo + '"', async (tb) => {
-  const description = await tb.call('toolDescription', { sessionId: tb.manager, name: TOOL.routine })
-  assert.equal(typeof description, 'string', 'the tool is visible to the manager')
-  for (const part of Object.values(NTW.setRoutine)) assert.ok(description.includes(part), 'says "' + part + '": ' + description)
 })

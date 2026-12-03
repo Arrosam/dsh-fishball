@@ -265,6 +265,7 @@ export const TOOL = Object.freeze({
   inboxAck: 'inbox_ack',
   pair: 'pair',
   setName: 'set_name',
+  setAccessUrl: 'set_access_url',
 })
 
 /** A pair-only access token reaches exactly these (R-OA-04, R-EXT-05). */

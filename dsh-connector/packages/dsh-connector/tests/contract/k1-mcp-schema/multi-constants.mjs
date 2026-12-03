@@ -6,6 +6,7 @@
  * the resource-updated notification, `Implementation`) come from each SDK's own MCP packages.
  */
 import path from 'node:path'
+import { CORE_TOOLS } from './constants.mjs'
 
 /** README: `RESOURCE.identity` is `dsh-identity`, `dsh-agent://identity`, `application/json`. */
 export const IDENTITY_RESOURCE = Object.freeze({ name: 'dsh-identity', uri: 'dsh-agent://identity', mimeType: 'application/json' })
@@ -44,11 +45,7 @@ export const MULTI_EXPORTS = Object.freeze({
  * (2026-11-30) adds presets_list after models_list (23). No target-selecting argument is added by any
  * of these decisions (session_start's preset names a DSH preset, not a target).
  */
-export const TOOL_NAMES_UNCHANGED = Object.freeze([
-  'sessions_list', 'workspaces_list', 'models_list', 'presets_list', 'session_start', 'session_message', 'session_redirect', 'session_stop', 'session_read', 'session_release',
-  'approvals_list', 'approval_answer', 'question_answer', 'prompts_list', 'prompt_answer',
-  'grants_list', 'grant_revoke', 'attachment_put', 'attachment_read', 'inbox_poll', 'inbox_ack', 'pair', 'set_name',
-])
+export const TOOL_NAMES_UNCHANGED = CORE_TOOLS
 /** D01: no MCP tool gains a target-selecting argument. */
 export const NO_TARGET_ARGUMENT = /^(?:dsh|target|targetId|server)$/
 

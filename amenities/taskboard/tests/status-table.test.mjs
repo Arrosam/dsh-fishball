@@ -31,23 +31,6 @@ async function wait(tb, id, s) {
   return tb.taskWhen(id, stateIs(s, SESSION_STATE.waiting), 'the session waits')
 }
 const SESSION_MOVES = Object.freeze([['running', run], ['waiting', wait]])
-/** C §6: the expiry notices naming the task since `mark` (they carry the "(routine expired; …)" line). */
-const expiryNotices = async (tb, id, mark) => (await tb.noticesOf(id, mark)).filter((n) => String(n.text).includes(EXPIRY.suffix))
-const isWake = (n) => n.wake === true && (String(n.text).includes(WAKE_TEXT.todo) || String(n.text).includes(WAKE_TEXT.inProgress))
-/** Sets a 1 s routine on the task and waits past its expiry (harness timing), then quiet. */
-async function expire(tb, id) {
-  await tb.ok(TOOL.routine, { taskId: id, minIntervalSeconds: FIXTURE.routineSeconds, durationSeconds: FIXTURE.routineSeconds })
-  await sleep(FIXTURE.routineSeconds * MS_PER_SECOND + WAIT.expiryMarginMs)
-  await tb.quiet()
-}
-/** Waits until exactly one expiry notice names the task and answers it (none may follow). */
-async function oneExpiryNotice(tb, id, mark) {
-  assert.ok(await until(async () => (await expiryNotices(tb, id, mark)).length > 0, WAIT.untilMs, WAIT.pollMs), 'an expiry notice: ' + json((await tb.noticesOf(id, mark)).map((n) => n.text)))
-  await tb.quiet()
-  const found = await expiryNotices(tb, id, mark)
-  assert.equal(found.length, 1, 'exactly one expiry notice: ' + json(found.map((n) => n.text)))
-  return found[0]
-}
 /** The task's status, version and activity length: what a host move would change. */
 const footprint = (t) => [t.status, t.version, t.activity?.length]
 
@@ -147,26 +130,6 @@ for (const status of OPEN_STATUSES.filter((s) => s !== STATUS.todo)) {
     assert.equal((await tb.task(id)).status, STATUS.inProgress, 'stopping never rewinds the status')
   })
 }
-row(world, 'TBT-DT-04', 'blocked (expired) × running', 'C rule 1: an in_progress task blocked by routine expiry goes back to in_progress while its attached session runs', async (tb) => {
-  const { id, s } = await taskAt(tb, STATUS.inProgress, 'expired running')
-  await expire(tb, id)
-  await tb.taskWhen(id, (x) => x.status === STATUS.blocked && x.blockedReason === BLOCKED_REASON.routineExpired, 'precondition: blocked by expiry')
-  await run(tb, id, s)
-  await tb.taskWhen(id, (x) => x.status === STATUS.inProgress, 'running forces in_progress')
-})
-row(world, 'TBT-DT-05', 'waiting beats an expiry block', 'C rule 0: a task blocked routine_expired whose session then waits gets blockedReason waiting_for_owner; the wait ends → in_progress and at once blocked routine_expired again; one expiry notice in all', async (tb) => {
-  const { id, s } = await taskAt(tb, STATUS.inProgress, 'expired waiting')
-  const mark = await tb.noticeMark()
-  await expire(tb, id)
-  await tb.taskWhen(id, (x) => x.status === STATUS.blocked && x.blockedReason === BLOCKED_REASON.routineExpired, 'precondition: blocked by expiry')
-  await ask(tb, s)
-  await whenBlocked(tb, id, s, 'the wait takes the block over (waiting_for_owner)')
-  await answered(tb, s)
-  const t = await tb.taskWhen(id, (x) => x.status === STATUS.blocked && x.blockedReason === BLOCKED_REASON.routineExpired, 'back to the expiry block after the wait')
-  assert.ok(json(t.activity).includes(WAITING.transition(STATUS.blocked, STATUS.inProgress)), 'returned to in_progress first: ' + json(t.activity))
-  await oneExpiryNotice(tb, id, mark)
-})
-
 // ================================================================= C: the wait's end returns every open origin to in_progress (ST)
 for (const status of [STATUS.todo, STATUS.awaitingReview]) {
   row(world, 'TBT-ST-01', status, (status === STATUS.todo ? '(updated, ST31: an already-waiting session attached to the todo task) ' : '') + 'C: a ' + status + ' task blocked by its waiting session returns to in_progress when the wait ends (nothing running), blockedReason gone', async (tb) => {
@@ -176,50 +139,3 @@ for (const status of [STATUS.todo, STATUS.awaitingReview]) {
     assert.ok(!t.blockedReason, json(t.blockedReason))
   })
 }
-
-// ================================================================= D: routine expiry per status (DT)
-const EXPIRY_ROWS = Object.freeze([
-  [STATUS.inProgress, STATUS.blocked, EXPIRY.changed(STATUS.inProgress, STATUS.blocked)],
-  [STATUS.todo, STATUS.todo, EXPIRY.stays(STATUS.todo)],
-  [STATUS.blocked, STATUS.blocked, EXPIRY.stays(STATUS.blocked)],
-  [STATUS.awaitingReview, STATUS.awaitingReview, EXPIRY.stays(STATUS.awaitingReview)],
-  [STATUS.done, STATUS.done, undefined],
-  [STATUS.dropped, STATUS.dropped, undefined],
-])
-for (const [status, after, line] of EXPIRY_ROWS) {
-  row(world, 'TBT-DT-06', status, 'D: a ' + status + ' task (idle session) whose routine expires ' + (line ? 'ends ' + after + (after === STATUS.blocked && status === STATUS.inProgress ? ' routine_expired' : ' (reason kept)') + ' with one notice "' + line + '" and no work wake afterwards' : 'expires silently (status kept, no notice)'), async (tb) => {
-    const { id } = await taskAt(tb, status, 'expiry ' + status)
-    await tb.quiet()
-    const before = await tb.task(id)
-    const mark = await tb.noticeMark()
-    await expire(tb, id)
-    const t = await tb.task(id)
-    assert.equal(t.status, after, json(t))
-    if (status === STATUS.inProgress) assert.equal(t.blockedReason, BLOCKED_REASON.routineExpired)
-    else assert.equal(t.blockedReason, before.blockedReason, 'the reason is kept: ' + json([before.blockedReason, t.blockedReason]))
-    if (line === undefined) {
-      await tb.quiet()
-      assert.deepEqual(await expiryNotices(tb, id, mark), [], 'silent')
-      return
-    }
-    const notice = await oneExpiryNotice(tb, id, mark)
-    assert.ok(String(notice.text).includes(line), 'the notice line "' + line + '": ' + notice.text)
-    const wakeMark = await tb.noticeMark()
-    await tb.ownerTurn()
-    assert.deepEqual((await tb.noticesOf(id, wakeMark)).filter(isWake), [], 'an expired task no longer wakes Fishball')
-    assert.equal((await expiryNotices(tb, id, mark)).length, 1, 'one notice per period')
-  })
-}
-row(world, 'TBT-ST-02', 'todo, expiry during a wait', '(updated, ST31: an already-waiting session attached to the todo task) D: a todo task blocked by its waiting session whose routine expires meanwhile: deferred (no notice); the wait ends → in_progress → blocked routine_expired in the same evaluation, one notice "' + EXPIRY.changed(STATUS.inProgress, STATUS.blocked) + '", no work wake', async (tb) => {
-  const { id, s } = await waitingFrom(tb, STATUS.todo, 'todo expiry wait')
-  const mark = await tb.noticeMark()
-  await expire(tb, id)
-  assert.ok(blockedByWait(await tb.task(id)), 'deferred while waiting')
-  assert.deepEqual(await expiryNotices(tb, id, mark), [], 'no notice while waiting')
-  await answered(tb, s)
-  const t = await tb.taskWhen(id, (x) => x.status === STATUS.blocked && x.blockedReason === BLOCKED_REASON.routineExpired, 'expired once the wait ended')
-  assert.ok(json(t.activity).includes(WAITING.transition(STATUS.blocked, STATUS.inProgress)), 'returned to in_progress first: ' + json(t.activity))
-  const notice = await oneExpiryNotice(tb, id, mark)
-  assert.ok(String(notice.text).includes(EXPIRY.changed(STATUS.inProgress, STATUS.blocked)), notice.text)
-  assert.deepEqual((await tb.noticesOf(id, mark)).filter(isWake), [], 'no work wake')
-})

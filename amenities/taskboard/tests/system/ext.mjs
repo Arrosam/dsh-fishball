@@ -28,10 +28,20 @@ const core = () => globalThis[FAKE_CORE.stateKey]
 
 export const ops = ({ ctx, model, world }) => {
   model.updater ??= { answers: [], calls: [], releases: [] }
+  let watchOutput
+  const watchCalls = []
   if (!model.updaterWrapped) {
     model.updaterWrapped = true
     const stream = FakeAdapter.prototype.stream
     FakeAdapter.prototype.stream = async function* (options) {
+      const outputTool = (options.tools ?? []).find(({ name }) => name === 'structured_output')
+      if (watchOutput && outputTool) {
+        watchCalls.push({ sessionId: options.sessionId, name: outputTool.name })
+        const args = watchOutput
+        watchOutput = undefined
+        yield* chunksFor([{ tool: outputTool.name, args }])
+        return
+      }
       const dsh = EXT.dshPurposes.includes(options.purpose)
       const noSession = options.sessionId === undefined || options.sessionId === null
       if (dsh || !(noSession || (options.tools ?? []).length === 0)) { yield* stream.call(this, options); return }
@@ -45,6 +55,8 @@ export const ops = ({ ctx, model, world }) => {
   let callSeq = 0
   const human = (text) => createUserMessage({ content: [{ type: EXT.textBlock, text }], source: { kind: EXT.userKind } })
   return {
+    fakeWatchOutput({ output }) { watchOutput = output; return true },
+    fakeWatchCalls: () => watchCalls,
     // ---- the fake core
     async coreStart({ sessionId }) {
       const s = core()

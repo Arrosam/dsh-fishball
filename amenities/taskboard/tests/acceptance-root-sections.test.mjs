@@ -8,6 +8,8 @@ import { board, boardTab, task } from './view/page.mjs'
 
 const STATUS = Q.hook.status
 const SECTION = 'data-fishball-status-section'
+const TOGGLE = 'data-fishball-section-toggle'
+const ORDER = ['in_progress', 'blocked', 'awaiting_review', 'watching', 'todo', 'done', 'dropped']
 const LABEL = { ...Q.label, done: 'Done', dropped: 'Dropped' }
 const TREE = Object.freeze({ root: 1, child: 2, grandchild: 3, other: 4 })
 const taskRow = (tab, n) => tab.byAttr(Q.hook.task, FIXTURE.id(n))
@@ -46,8 +48,10 @@ test('TBPICK-TREE-DT: closed root with open descendants belongs only to its own 
       assertRow(tab, root, rootStatus)
       assertRow(tab, child, 'blocked', root)
       assertRow(tab, grandchild, 'todo', child)
-      assert.equal(tab.buttons().filter((button) => /^(Blocked|To do)\s*\(?\d/.test(textOf(button).trim())).length, 0,
-        'a status belonging only to descendants does not create a section')
+      for (const status of ['blocked', 'todo']) {
+        const region = tab.byAttr(SECTION, status)
+        assert.equal(tab.byAttr(Q.hook.task, undefined, region).length, 0, 'descendant-only section never duplicates nested work')
+      }
       await tab.press(section(tab, rootStatus, 1))
       assert.equal(taskRow(tab, root).length + taskRow(tab, child).length + taskRow(tab, grandchild).length, 0,
         'folding a root section folds its whole subtree, not just equal-status cards')
@@ -74,4 +78,25 @@ test('TBPICK-TREE-ST: changing a child status neither moves nor hides its parent
   assert.equal(taskRow(tab, other).length, 0)
   assertRow(tab, root, 'in_progress')
   assertRow(tab, child, 'done', root)
+})
+
+test('TBPICK-TREE-ORDER: status order and shared section/bar disclosures', async (t) => {
+  const tab = await boardTab(t)
+  const tasks = ORDER.map((status, index) => task(index + 1, { status })).reverse()
+  await tab.deliver(board(tasks))
+  assert.deepEqual(tab.byAttr(SECTION).map((node) => node.props[SECTION]), ORDER)
+  const segments = () => tab.byAttr(Q.hook.segment)
+  assert.deepEqual(segments().map((node) => node.props[Q.hook.segment]), ORDER.slice(0, -2), 'done and dropped are excluded from the stacked bar')
+  for (const status of ORDER.slice(-2)) assert.equal(String(tab.byAttr(TOGGLE, status)[0]?.props[Q.hook.expanded]), 'false')
+  const status = 'watching'
+  const segment = () => tab.byAttr(Q.hook.segment, status)[0]
+  const disclosure = () => tab.byAttr(TOGGLE, status)[0]
+  assert.ok(disclosure()?.props['aria-controls'])
+  assert.equal(segment()?.props['aria-controls'], disclosure().props['aria-controls'])
+  await tab.press(segment(), 'Watching stacked bar')
+  assert.equal(String(disclosure().props[Q.hook.expanded]), 'false')
+  assert.equal(taskRow(tab, ORDER.indexOf(status) + 1).length, 0)
+  await tab.press(disclosure(), 'Watching section disclosure')
+  assert.equal(String(segment().props[Q.hook.expanded]), 'true')
+  assertRow(tab, ORDER.indexOf(status) + 1, status)
 })
