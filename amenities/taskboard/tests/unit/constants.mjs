@@ -9,7 +9,7 @@
  */
 
 /** C §2 / API src/constants.js STATUS. */
-export const STATUS = Object.freeze({ todo: 'todo', inProgress: 'in_progress', blocked: 'blocked', awaitingReview: 'awaiting_review', done: 'done', dropped: 'dropped' })
+export const STATUS = Object.freeze({ todo: 'todo', inProgress: 'in_progress', watching: 'watching', blocked: 'blocked', awaitingReview: 'awaiting_review', done: 'done', dropped: 'dropped' })
 export const STATUSES = Object.freeze(Object.values(STATUS))
 /** C §2 "Session state" / API SESSION_STATE. */
 /** WAIT (the user, 2026-11-30): SESSION_STATE.waiting = 'waiting'. */
@@ -32,17 +32,18 @@ export const CODE = Object.freeze({
  * table of 2026-11-30 (later revision): todo leaves by hand only to dropped (no manual todo → blocked).
  */
 export const TABLE = Object.freeze({
-  [STATUS.todo]: Object.freeze([STATUS.dropped]),
-  [STATUS.inProgress]: Object.freeze([STATUS.blocked, STATUS.awaitingReview, STATUS.done, STATUS.dropped]),
+  [STATUS.todo]: Object.freeze([STATUS.watching, STATUS.dropped]),
+  [STATUS.watching]: Object.freeze([STATUS.blocked, STATUS.awaitingReview, STATUS.done, STATUS.dropped]),
+  [STATUS.inProgress]: Object.freeze([STATUS.watching, STATUS.blocked, STATUS.awaitingReview, STATUS.done, STATUS.dropped]),
   [STATUS.blocked]: Object.freeze([STATUS.awaitingReview, STATUS.done, STATUS.dropped]),
-  [STATUS.awaitingReview]: Object.freeze([STATUS.done, STATUS.dropped]),
+  [STATUS.awaitingReview]: Object.freeze([STATUS.dropped]),
   [STATUS.done]: Object.freeze([STATUS.dropped]),
   [STATUS.dropped]: Object.freeze([STATUS.done]),
 })
 /** The user's table (2026-11-30, later revision): the start of the START_VIA_ATTACH refusal's hint. */
 export const HINT = Object.freeze({ startViaAttach: 'From todo you may only set dropped.' })
 /** C §3.1 (2026-11-30): open statuses carry the session locks; closed ones (done, dropped) have none. */
-export const OPEN = Object.freeze([STATUS.todo, STATUS.inProgress, STATUS.blocked, STATUS.awaitingReview])
+export const OPEN = Object.freeze([STATUS.todo, STATUS.inProgress, STATUS.watching, STATUS.blocked, STATUS.awaitingReview])
 /**
  * ST31 (the user, 2026-11-30: "As soon as a task enters done or dropped, automatically detach ALL its sessions, even
  * if they are still running"; C §3.1 rule 4, precedence): the closing targets. A manual move to one the table lists is

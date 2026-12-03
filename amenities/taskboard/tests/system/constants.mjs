@@ -23,10 +23,14 @@ export const SUBJECT = Object.freeze({ dir: PACKAGE_DIR, name: 'fishball-taskboa
 /** C §3 (and OLD's taskboard_read/_add/_update/_memo for the cutover's first boot). */
 export const TOOL = Object.freeze({
   read: 'taskboard_read', add: 'taskboard_add', update: 'taskboard_update', memo: 'taskboard_memo',
-  attach: 'taskboard_attach', detach: 'taskboard_detach', routine: 'taskboard_set_routine',
+  attach: 'taskboard_attach', detach: 'taskboard_detach', writeWatchHook: 'taskboard_write_watch_hook',
 })
 export const TOOLS = Object.freeze(Object.values(TOOL))
-export const STATUS = Object.freeze({ todo: 'todo', inProgress: 'in_progress', blocked: 'blocked', awaitingReview: 'awaiting_review', done: 'done', dropped: 'dropped' })
+export const AUTHORED = Object.freeze({
+  block: Object.freeze({ reason: 'Wait for the fixture deadline', hook: Object.freeze({ kind: 'time', at: '2099-01-01T00:00:00Z' }) }),
+  review: Object.freeze({ whatToReview: 'Inspect the synthetic results', howToVerify: 'Compare the report totals' }),
+})
+export const STATUS = Object.freeze({ todo: 'todo', inProgress: 'in_progress', watching: 'watching', blocked: 'blocked', awaitingReview: 'awaiting_review', done: 'done', dropped: 'dropped' })
 /** C §2; WAIT (2026-11-30): 'waiting' (pendingInteraction true), never running at the same time. */
 export const SESSION_STATE = Object.freeze({ running: 'running', waiting: 'waiting', idle: 'idle', unknown: 'unknown' })
 /** C §3, §3.1, §4. */
@@ -39,7 +43,7 @@ export const CODE = Object.freeze({
   waitingForOwner: 'SESSIONS_WAITING_FOR_OWNER',
   notFound: 'not-found',
   /** ST31 (the user, 2026-11-30; C §3.1): taskboard_attach to a done or dropped task. */
-  taskClosed: 'TASK_CLOSED',
+  taskClosed: 'TASK_CLOSED', alreadyBound: 'SESSION_ALREADY_BOUND', reviewStale: 'REVIEW_STALE', reviewUnavailable: 'REVIEW_UNAVAILABLE',
 })
 /**
  * ST31 (the user, 2026-11-30: "As soon as a task enters done or dropped, automatically detach ALL its sessions, even if
@@ -68,10 +72,11 @@ export const WAITING = Object.freeze({
  * the host's moves (a waiting session blocks a todo task, attach / running start it) are unchanged.
  */
 export const TABLE = Object.freeze({
-  todo: Object.freeze(['dropped']),
-  in_progress: Object.freeze(['blocked', 'awaiting_review', 'done', 'dropped']),
+  todo: Object.freeze(['watching', 'dropped']),
+  in_progress: Object.freeze(['watching', 'blocked', 'awaiting_review', 'done', 'dropped']),
+  watching: Object.freeze(['blocked', 'awaiting_review', 'done', 'dropped']),
   blocked: Object.freeze(['awaiting_review', 'done', 'dropped']),
-  awaiting_review: Object.freeze(['done', 'dropped']),
+  awaiting_review: Object.freeze(['dropped']),
   done: Object.freeze(['dropped']),
   dropped: Object.freeze(['done']),
 })

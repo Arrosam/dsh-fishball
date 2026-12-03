@@ -5,7 +5,7 @@
  */
 import assert from 'node:assert/strict'
 import { caseTest } from 'fishball-test-helpers/cases'
-import { CODE, FIXTURE, SUMMARY, TARGET, TOOL, WAIT } from './constants.mjs'
+import { AUTHORED, CODE, FIXTURE, STATUS, SUMMARY, TARGET, TOOL, WAIT } from './constants.mjs'
 import { json } from './world.mjs'
 
 /** One system case on the file's shared world; the board is retired afterwards. */
@@ -14,6 +14,13 @@ export function row(world, id, part, title, fn) {
     const tb = await world()
     try { await fn(tb) } finally { await tb.retire() }
   })
+}
+
+/** Supply valid evidence even when a transition intentionally exercises a state-based refusal. */
+export function statusChange(id, status) {
+  if (status === STATUS.blocked) return { id, status, block: AUTHORED.block }
+  if (status === STATUS.awaitingReview) return { id, status, review: AUTHORED.review }
+  return { id, status }
 }
 
 /** C §3.1: a refusal {ok: false, code, taskId, from, to, allowed, hint}. */

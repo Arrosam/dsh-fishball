@@ -3,7 +3,7 @@
  * 4-6 and the precedence paragraph, as the user decided on 2026-11-30) only; never from the implementation.
  */
 import assert from 'node:assert/strict'
-import { CLOSING, CODE, HINT, OPEN, SESSION_STATE, STATUS, TABLE, TASK_ID, sessionsOf, taskOf } from './constants.mjs'
+import { CLOSING, CODE, OPEN, SESSION_STATE, STATUS, TABLE, TASK_ID, sessionsOf, taskOf } from './constants.mjs'
 
 const has = (states, state) => states.includes(state)
 export const sorted = (list) => [...list].sort()
@@ -13,11 +13,11 @@ const json = (v) => JSON.stringify(v)
  * C §3.1 precedence: the session lock of an open task (waiting, then running, then unknown out of
  * in_progress), or undefined. A closed task has no session lock.
  */
-function lockCode(from, states) {
+function lockCode(from, states, to) {
   if (!OPEN.includes(from)) return undefined
   if (has(states, SESSION_STATE.waiting)) return CODE.waitingForOwner
   if (has(states, SESSION_STATE.running)) return CODE.stillRunning
-  if (from === STATUS.inProgress && has(states, SESSION_STATE.unknown)) return CODE.stateUnknown
+  if ((from === STATUS.inProgress || from === STATUS.watching || to === STATUS.watching) && has(states, SESSION_STATE.unknown)) return CODE.stateUnknown
   return undefined
 }
 /** The session state a lock code lists in its refusal's `sessions`. */
@@ -26,7 +26,7 @@ const LOCKING_STATE = Object.freeze({ [CODE.waitingForOwner]: SESSION_STATE.wait
 /** ST31: the row's closing targets (done / dropped the table lists for `from`). */
 const closingOf = (from) => TABLE[from].filter((s) => CLOSING.includes(s))
 /** C §3.1 (updated, ST31): the statuses a manual change may pick now: the table's row; while locked only its closing targets. */
-export const expectedAllowed = (from, states) => (lockCode(from, states) ? closingOf(from) : [...TABLE[from]])
+export const expectedAllowed = (from, states) => TABLE[from].filter((to) => CLOSING.includes(to) || !lockCode(from, states, to))
 
 /**
  * C §3.1: undefined when from → to is allowed or a no-op, else the refusal code. Updated, ST31: a closing target the
@@ -34,10 +34,10 @@ export const expectedAllowed = (from, states) => (lockCode(from, states) ? closi
  * list (todo → done) keeps the usual precedence (the lock, then STATUS_TRANSITION_NOT_ALLOWED).
  */
 export function expectedCode(from, to, states) {
-  if (to === from) return undefined
+  if (to === from) return to === STATUS.watching ? lockCode(from, states, to) : undefined
   if (to === STATUS.inProgress) return from === STATUS.todo ? CODE.startViaAttach : CODE.inProgressViaRunning
   if (closingOf(from).includes(to)) return undefined
-  return lockCode(from, states) ?? (TABLE[from].includes(to) ? undefined : CODE.notAllowed)
+  return lockCode(from, states, to) ?? (TABLE[from].includes(to) ? undefined : CODE.notAllowed)
 }
 
 /** C §3.1 rules 0, 1: running forces an open task that is not in_progress, unless one waits; closed never. */
@@ -60,7 +60,7 @@ export function assertTransition(rules, from, to, states) {
   assert.ok(!out.allowed.includes(STATUS.inProgress), 'allowed never lists in_progress')
   assert.equal(typeof out.hint, 'string')
   assert.ok(out.hint.trim().length > 0, 'a recovery hint')
-  if (code === CODE.startViaAttach) assert.ok(out.hint.startsWith(HINT.startViaAttach), 'the START_VIA_ATTACH hint begins "' + HINT.startViaAttach + '": ' + json(out.hint))
+  if (code === CODE.startViaAttach) assert.match(out.hint, /taskboard_attach/)
   const locking = LOCKING_STATE[code]
   if (locking === undefined) return
   const pair = (s) => json([s.bindingId, s.sessionId])

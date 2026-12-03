@@ -4,7 +4,7 @@
 // change, and no request for a stopped or truncated turn. See system/USE-CASES.md (TBU-*).
 import assert from 'node:assert/strict'
 import { FAKE_CORE, FIXTURE, MODEL, ROUTE, STATUS, TARGET, TOOL } from './system/constants.mjs'
-import { row } from './system/cases.mjs'
+import { statusChange, row } from './system/cases.mjs'
 import { bound, finish, patch, setModel, settledCalls } from './system/updater.mjs'
 import { json, sharedWorld } from './system/world.mjs'
 
@@ -76,12 +76,11 @@ row(world, 'TBU-EP-03', 'not current work', 'with a model, a turn isCurrentWorkT
   await finish(tb, s)
   assert.deepEqual(await settledCalls(tb, from), [])
 })
-row(world, 'TBU-EP-04', 'only bound open', 'a session bound to an in_progress and an awaiting_review task: only the in_progress one is in scope', async (tb) => {
+row(world, 'TBU-EP-04', 'only bound open', 'a return is scoped only to its own in-progress binding, not a review on a different worker', async (tb) => {
   await setModel(tb, MODEL)
   const { id, s } = await bound(tb, 'open')
-  const review = await tb.addOne(FIXTURE.title('in review'))
-  await tb.attach(review, s, TARGET.a.targetId)
-  await tb.ok(TOOL.update, { id: review, status: STATUS.awaitingReview })
+  const { id: review } = await bound(tb, 'in review')
+  await tb.ok(TOOL.update, statusChange(review, STATUS.awaitingReview))
   const from = await tb.call('updaterCallCount')
   await finish(tb, s)
   const calls = await settledCalls(tb, from)

@@ -7,7 +7,7 @@
 import assert from 'node:assert/strict'
 import { sleep, until } from 'fishball-test-helpers/wait'
 import { BLOCKED_REASON, CLOSED_STATUSES, CODE, EXPIRY, FIXTURE, MS_PER_SECOND, OPEN_STATUSES, SESSION_STATE, STATUS, TABLE, TARGET, TOOL, WAIT, WAITING, WAKE_TEXT } from './system/constants.mjs'
-import { refused, row, setWorker } from './system/cases.mjs'
+import { statusChange, refused, row, setWorker } from './system/cases.mjs'
 import { answered, ask, blockedByWait, stateIs, taskAt, todoWith, waitingFrom, whenBlocked } from './system/waiting.mjs'
 import { json, sharedWorld } from './system/world.mjs'
 
@@ -38,11 +38,13 @@ const footprint = (t) => [t.status, t.version, t.activity?.length]
 for (const from of ALL) {
   for (const to of ALL) {
     const code = codeOf(from, to)
-    row(world, 'TBT-DT-01', from + ' → ' + to, 'taskboard_update ' + from + ' → ' + to + ' with an idle attached session: ' + (code ?? (to === from ? 'a no-op (same version)' : 'allowed (version + 1)')), async (tb) => {
+    row(world, 'TBT-DT-01', from + ' → ' + to, 'taskboard_update ' + from + ' → ' + to + ' with an idle attached session: ' + (code ?? (to === from ? 'a same-status write is atomic' : 'allowed (version + 1)')), async (tb) => {
       const { id } = await taskAt(tb, from, from + ' to ' + to)
       const before = await tb.task(id)
       const revision = (await tb.read()).revision
-      const out = await tb.tool(TOOL.update, { id, status: to })
+      const replacesBlock = from === STATUS.blocked && to === STATUS.blocked
+      const payload = from === to && !replacesBlock ? { id, status: to } : statusChange(id, to)
+      const out = await tb.tool(TOOL.update, payload)
       const after = await tb.task(id)
       if (code !== undefined) {
         refused(out, code, { taskId: id, from, to })
@@ -51,7 +53,8 @@ for (const from of ALL) {
         return
       }
       assert.equal(out?.ok, true, json(out))
-      assert.deepEqual([after.status, after.version], [to, to === from ? before.version : before.version + 1], json(after))
+      if (replacesBlock) assert.notEqual(after.block.id, before.block.id)
+      assert.deepEqual([after.status, after.version], [to, to === from && !replacesBlock ? before.version : before.version + 1], json(after))
     })
   }
   row(world, 'TBT-EP-01', from, 'the board view and taskboard_read list allowed = the table row of ' + from + ' (' + TABLE[from].join(', ') + ') with an idle session, and no lock', async (tb) => {
@@ -91,7 +94,7 @@ for (const status of CLOSED_STATUSES) {
       await tb.quiet()
       const view = (await tb.board()).tasks.find((t) => t.id === id)
       assert.deepEqual([view.allowed, view.lock], [[to], undefined], 'allowed / lock: ' + json([view.allowed, view.lock]))
-      const out = await tb.tool(TOOL.update, { id, status: to })
+      const out = await tb.tool(TOOL.update, statusChange(id, to))
       assert.equal(out?.ok, true, 'allowed by hand: ' + json(out))
       assert.deepEqual(out.sessions, [], 'ST31: an already-closed task has no sessions to handle: ' + json(out.sessions))
       await tb.quiet()
