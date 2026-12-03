@@ -207,7 +207,9 @@ window.__ModuleLoader__.load({
       loading: 'Loading…',
       lost: 'The board cannot be reached right now; retrying.',
       closed: 'The board cannot be reached. Reopen this tab to try again.',
-      changed: 'Not done: the board changed meanwhile. The current board is shown; check and try again.',
+      changed: 'Not done: this task changed meanwhile. Check it and try again.',
+      reviewChanged: 'Not done: this review is no longer current. Check the task and its attached sessions, then try again.',
+      staleCleanup: 'The task’s sessions were already detached; some may still be running.',
       refused: 'Refused ({code}). {hint}',
       failed: 'Not done: the board could not be written. Try again.',
       // The summary.
@@ -264,7 +266,9 @@ window.__ModuleLoader__.load({
       loading: '正在载入…',
       lost: '暂时无法连接任务板，正在重试。',
       closed: '无法连接任务板。请重新打开此标签页重试。',
-      changed: '未完成：任务板期间已被修改。已显示当前任务板，请核对后重试。',
+      changed: '未完成：此任务已发生变化。请核对后重试。',
+      reviewChanged: '未完成：此复核请求已不是最新的。请检查任务及其关联会话后重试。',
+      staleCleanup: '任务的关联会话已解除关联；部分会话可能仍在运行。',
       refused: '被拒绝（{code}）。{hint}',
       failed: '未完成：无法写入任务板，请重试。',
       openByStatus: '按状态统计的未结束任务', average: '未结束任务的平均进度', clean: '干得好，任务板清空了',
@@ -546,7 +550,10 @@ window.__ModuleLoader__.load({
         return failed.length > 0 && copy.unstopped ? { text: t(copy.unstopped, { ...vars, sessions: failed.join(BOARD.listSeparator) }), done: true, error: true } : { text: t(copy.done, vars), done: true }
       }
       const code = body?.code
-      if (code === BOARD.code.stale || code === BOARD.code.reviewStale) return { text: t('changed'), error: true, stale: true }
+      if (code === BOARD.code.stale || code === BOARD.code.reviewStale) {
+        const changed = t(code === BOARD.code.reviewStale ? 'reviewChanged' : 'changed')
+        return { text: list(body?.sessions).length > 0 ? joinText(changed, t('staleCleanup')) : changed, error: true, stale: true }
+      }
       if (code === BOARD.code.reviewUnavailable) return { text: t('reviewUnavailable'), error: true }
       if (code === BOARD.code.unavailable) return { text: t('unavailable'), error: true }
       if (typeof code === 'string') return { text: t('refused', { code, hint: body.hint ?? '' }), error: true }

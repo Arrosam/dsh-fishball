@@ -151,7 +151,7 @@ for (const change of CHANGES) {
     const editedId = unrelated ? await tb.addOne(FIXTURE.title('unrelated to held Drop')) : id
     const before = await tb.board()
     const target = taskOf(before, id)
-    const [{ sessionId }] = target.sessions
+    const [{ bindingId, sessionId, targetId }] = target.sessions
     const body = { taskId: id, expectedVersion: target.version }
     const title = FIXTURE.title('latest title during Drop')
     await tb.call('coreSessionOps', { sessionId, answers: { [FAKE_CORE.sessionStop]: FAKE_CORE.opAnswer.hold } })
@@ -175,6 +175,8 @@ for (const change of CHANGES) {
     else {
       refusedRoute(answer, ROUTE.status.conflict, CODE.stale)
       assert.equal(answer.json?.field, OWNER.field.expectedVersion, answer.text)
+      assert.deepEqual(answer.json?.sessions, [{ bindingId, sessionId, targetId, outcome: OWNER.outcome.released }],
+        'the stale Drop reports the worker it stopped and released')
     }
     const after = await tb.board()
     assert.equal(taskOf(after, editedId).title, title, 'the committed edit survives the Drop')

@@ -34,8 +34,8 @@ const sessionLines = (results) => results.map((result) => '  · ' + sessionLine(
 /** The owner's line in the task's activity: what the owner did, then what was done to each session. */
 const ownerActivity = (action) => (results) => [action, ...results.map(sessionLine)].join('; ')
 /** Fishball changed the task while the owner's close stopped its sessions: those stops stand, the status stays. */
-const ownerOvertaken = (verb, noun) => (task, results) => [
-  `Task board: the owner ${verb} task ${task.id} ${JSON.stringify(task.title)}, but it was already ${task.status}, so its status was kept. Its sessions were handled for the ${noun}:`,
+const ownerOvertaken = (noun) => (task, results) => [
+  `Task board: the owner's ${noun} of task ${task.id} ${JSON.stringify(task.title)} did not apply because the task changed. Its status was kept (${task.status}), but its sessions were already handled:`,
   ...sessionLines(results),
 ].join('\n')
 export const OWNER_TEXT = Object.freeze({
@@ -44,7 +44,7 @@ export const OWNER_TEXT = Object.freeze({
     ...(results.length === 0 ? ['  No session was attached.'] : sessionLines(results)),
   ].join('\n'),
   dropActivity: ownerActivity('dropped by the owner'),
-  dropOvertaken: ownerOvertaken('dropped', 'drop'),
+  dropOvertaken: ownerOvertaken('drop'),
   /**
    * Information only (the approved design): it must not read as a request for more work. The
    * sessions the approval stopped and released (close.js) follow, as a drop's do; none, none listed.
@@ -54,7 +54,7 @@ export const OWNER_TEXT = Object.freeze({
     ...sessionLines(results),
   ].join('\n'),
   approveActivity: ownerActivity('approved by the owner'),
-  approveOvertaken: ownerOvertaken('approved', 'approval'),
+  approveOvertaken: ownerOvertaken('approval'),
   reopenHeading: 'Task board: the owner reopened a task. It is todo again and the host started no session for it. Re-plan it.',
   reopenInstruction: (text) => `  The owner's instruction (their words, quoted): ${JSON.stringify(text)}`,
   reopenNotice: (entry, instruction) => [OWNER_TEXT.reopenHeading, entry, OWNER_TEXT.reopenInstruction(instruction), WAKE_TEXT.closing].join('\n'),

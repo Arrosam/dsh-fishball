@@ -6,7 +6,7 @@
  * (close.js, service.js closeTask), which stops, detaches and releases the sessions.
  */
 import { ACTIVITY, APPROVE, CODE, END_REASON, OWNER, STATUS, TRANSITION_CODE } from './constants.js'
-import { codePoints, invalid, isRecord, refusal, transitionError } from './board.js'
+import { checkVersion, codePoints, invalid, isRecord, refusal, transitionError } from './board.js'
 import { closeBindings, sessionsOf, withActivity, withStatus } from './tasks.js'
 import { isClosed } from './close.js'
 import { OWNER_TEXT, wakeEntry } from './wake.js'
@@ -36,7 +36,7 @@ export function instructionOf(value) {
 export function ownedTask(doc, { taskId, expectedVersion }) {
   const task = doc.tasks.find((item) => item.id === taskId)
   if (task === undefined) throw refusal(CODE.notFound, 'taskId')
-  if (task.version !== expectedVersion) throw refusal(CODE.stale, 'expectedVersion')
+  checkVersion(task, expectedVersion)
   return task
 }
 
@@ -86,11 +86,13 @@ class OwnerClose {
   check(doc, args) {
     const task = ownedTask(doc, args)
     if (!this.kind.from(task)) throw this.refusal(task)
+    return task
   }
-  /** The status change, on the document whose attachments are already closed; undefined when it no longer applies. */
-  change(doc, taskId, at) {
-    const task = doc.tasks.find((item) => item.id === taskId)
-    return this.kind.from(task) ? withStatus(doc, task, this.kind.to[0], at) : undefined
+  /** Apply the close only if it still applies to the same version after stopping the sessions. */
+  change(doc, task, expectedVersion, at) {
+    if (!this.kind.from(task)) return undefined
+    checkVersion(task, expectedVersion)
+    return withStatus(doc, task, this.kind.to[0], at)
   }
   /** The owner's activity line, once the sessions' outcomes are known; none for an overtaken close. */
   record(doc, taskId, { results, overtaken, at }) {

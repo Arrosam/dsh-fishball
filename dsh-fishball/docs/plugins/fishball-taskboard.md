@@ -235,6 +235,8 @@ review, pass `status: 'awaiting_review'` and `review: {whatToReview, howToVerify
 A previously stored result summary is displayed as a result; no verification steps are invented.
 
 **The owner's Drop, Reopen and review decisions** (§4):
+  Owner actions use the selected task's version (and its review ID for structured decisions),
+  never the board revision. Edits to unrelated tasks do not invalidate an action.
 - **Drop** (an open task, `POST …/drop {taskId, expectedVersion}`): the shared close of §3.1: the host
   stops every session attached to the task through core's per-target bridge (`session_stop`, which
   stops the session's turn, subagents and background jobs), detaches it, then gives it back
@@ -247,9 +249,11 @@ A previously stored result summary is displayed as a result; no verification ste
   detached and listed so. A task the host holds `blocked` because an attached session waits on the
   owner (rule 0) is dropped like any open task: Drop is the owner's own answer, so the wait does not
   lock it as it locks Fishball's manual changes; the waiting session is stopped (which withdraws its
-  pending question, plan review or permission prompt) and released as usual. If Fishball closed the task meanwhile, the task keeps its status, its
-  attachments still close, Fishball is told what was done to them, and the owner gets
-  `STATUS_TRANSITION_NOT_ALLOWED` carrying `sessions`. Then one commit:
+  pending question, plan review or permission prompt) and released as usual. If the task was
+  edited during the stops, its status stays as it is, attachment cleanup still finishes, and
+  Fishball is told what was done. The owner gets `stale` if it is still open, or
+  `STATUS_TRANSITION_NOT_ALLOWED` if it closed meanwhile, with the outcomes of any session cleanup.
+  On success:
   every attachment of the task closed (`dropped`), status `dropped`, an `owner` activity line, and
   one notice to Fishball (`wake: false`) naming each session and what happened to it. Subtasks are
   unchanged. Refusals: `invalid-input`, `not-found`, `stale`, and `STATUS_TRANSITION_NOT_ALLOWED`

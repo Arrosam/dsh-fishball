@@ -5,7 +5,7 @@
  */
 import { randomUUID } from 'node:crypto'
 import { ACTIVITY, CLOSE, CLOSED_STATUSES, CODE, END_REASON, HOST, NAMESPACE, ROUTE, SCHEDULE, SESSION_OUTCOME, SESSION_STATE, STATUS, TEXT } from './constants.js'
-import { addTasks, changeMemo, checkVersion, invalid, isRecord, refusal, taskText, updateTask } from './board.js'
+import { addTasks, changeMemo, checkVersion, invalid, isRecord, refusal, refusalValue, taskText, transitionError, updateTask } from './board.js'
 import { isTimeZone } from './time-zone.js'
 import { activeBindings, attach, closeBindings, sessionKey, sessionsOf, withActivity, withStatus, withTasks, zoneOf } from './tasks.js'
 import { OWNER_CLOSE, instructionOf, ownedTask, ownerArgs, reopenCommit } from './owner.js'
@@ -209,6 +209,7 @@ export function createService({ store, sessions, stateOf, scheduler, instance, m
    */
   async function ownerClose(close, body, decision) {
     const args = ownerArgs(body)
+    let stale
     const done = await closeTask({
       taskId: args.taskId, reason: close.reason, endReason: close.endReason, noticePrefix: SCHEDULE.notice.owner,
       ownerApproval: close === OWNER_CLOSE.approve,
@@ -217,14 +218,25 @@ export function createService({ store, sessions, stateOf, scheduler, instance, m
           const task = reviewTask(doc, args)
           if (reviewOf(task).approvalBlocked) throw refusal(CODE.reviewUnavailable)
           await refreshReview(task, args)
-        } else close.check(doc, args)
+        } else {
+          const task = close.check(doc, args)
+          // A version-only Approve is valid only for a legacy, status-only review.
+          if (close === OWNER_CLOSE.approve && task.review) invalid('reviewId')
+        }
       },
       change: (doc, at) => {
-        // closeCommit passes in a snapshot with the attachments detached. The review itself must
-        // still match even if another write won while the existing close was stopping sessions.
-        if (decision && !matchesReview(doc.tasks.find(({ id }) => id === args.taskId), args)) return undefined
-        const next = close.change(doc, args.taskId, at)
-        return next && { doc: decision ? recordDecision(next, args, decision, at) : next }
+        // The stops may take time. Recheck this task in the writer, not the board revision.
+        const task = taskIn(doc, args.taskId)
+        if (decision && !matchesReview(task, args)) return undefined
+        try {
+          const next = close.change(doc, task, args.expectedVersion, at)
+          return next && { doc: decision ? recordDecision(next, args, decision, at) : next }
+        } catch (error) {
+          if (error.code !== CODE.stale) throw error
+          // Keep cleanup for sessions already stopped, without changing the task's status.
+          stale = error
+          return undefined
+        }
       },
       record: (doc, outcome) => close.record(doc, args.taskId, outcome),
       notice: (closed) => decision && !closed.overtaken ? closeNotice(closed) : close.notice(closed),
@@ -233,7 +245,11 @@ export function createService({ store, sessions, stateOf, scheduler, instance, m
     const task = view({ taskIds: [args.taskId] }).tasks[0]
     // Fishball changed the task while its sessions were stopped: what was done to them is recorded and
     // told, and the owner hears that the task kept its own status.
-    if (done.overtaken) throw decision ? refusal(CODE.reviewStale) : close.refusal(task, sessions)
+    if (done.overtaken) {
+      const conflict = decision ? refusal(CODE.reviewStale) : stale
+      if (!conflict) throw close.refusal(task, sessions)
+      throw sessions.length ? transitionError({ ...refusalValue(conflict), sessions }) : conflict
+    }
     return { ok: true, revision: done.revision, task, sessions }
   }
   const drop = (body) => ownerClose(OWNER_CLOSE.drop, body)
@@ -289,11 +305,7 @@ export function createService({ store, sessions, stateOf, scheduler, instance, m
 
   function approve(body) {
     const args = ownerArgs(body)
-    if (args.reviewId === undefined) {
-      // Old open Board views may still submit version-only Approve for a status-only task.
-      if (taskIn(store.read(), args.taskId).review) invalid('reviewId')
-      return ownerClose(OWNER_CLOSE.approve, args)
-    }
+    if (args.reviewId === undefined) return ownerClose(OWNER_CLOSE.approve, args)
     const feedback = args.feedback === undefined ? undefined : taskText(args.feedback, REVIEW.feedback, 'feedback')
     return ownerClose(OWNER_CLOSE.approve, args, { action: REVIEW.approved, detail: REVIEW.approvedDetail, feedback, closed: true })
   }
@@ -319,9 +331,12 @@ export function createService({ store, sessions, stateOf, scheduler, instance, m
    */
   const closedTask = (doc, taskId) => doc.tasks.find((item) => item.id === taskId && isClosed(item))
   /** One closed task's leftover attachments closed by the shared rule; refused when it is open again. */
-  const sweepTask = (taskId) => closeTask({
+  const sweepTask = (taskId, checkOwner) => closeTask({
     taskId, reason: CLOSE.reason.sweep, endReason: END_REASON.closed, noticePrefix: SCHEDULE.notice.close,
-    check: (doc) => { if (!closedTask(doc, taskId)) throw refusal(CODE.notFound, 'taskId') },
+    check: (doc) => {
+      if (!closedTask(doc, taskId)) throw refusal(CODE.notFound, 'taskId')
+      checkOwner?.(doc)
+    },
     change: (doc) => (closedTask(doc, taskId) ? { doc } : undefined),
     notice: closeNotice,
   })
@@ -339,7 +354,11 @@ export function createService({ store, sessions, stateOf, scheduler, instance, m
     const instruction = instructionOf(args.instruction)
     // Leftover attachments of an old board are stopped and released first (the sweep's close), so a
     // reopened task starts with no session and none is left running unmanaged.
-    if (closedTask(store.read(), args.taskId) && activeBindings(store.read(), args.taskId).length > 0) await sweepTask(args.taskId).catch(() => {})
+    const before = store.read()
+    if (closedTask(before, args.taskId) && activeBindings(before, args.taskId).length > 0) {
+      // A queued sweep must not stop workers on behalf of a stale Reopen.
+      await sweepTask(args.taskId, (doc) => ownedTask(doc, args)).catch(() => {})
+    }
     const done = await write((doc, at) => ({
       doc: reopenCommit(doc, { task: ownedTask(doc, args), instruction, at, noticeId: newId(SCHEDULE.notice.wake), stateOf }),
     }))

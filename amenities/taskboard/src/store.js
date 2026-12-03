@@ -4,9 +4,8 @@
  * atomic write. Every change runs through one queue, so it starts from what the previous one
  * committed; a write whose result is unknown stops all later writes until a restart re-reads.
  *
- * `revision` rises only when something the owner edits or sees as board content changed (tasks,
- * memos, bindings): the scheduler's own bookkeeping (wake timestamps, the last stop,
- * activity) must not make the owner's open draft stale.
+ * `revision` tracks board content (tasks, memos, bindings and watch hooks), not scheduler
+ * bookkeeping. It is a read/feed counter, not a precondition for an owner task action.
  */
 import { CODE, LEGACY, STORE, GENERAL } from './constants.js'
 import { isRecord, refusal } from './board.js'
