@@ -13,11 +13,22 @@ export function parseAccessUrl(value) {
   return undefined
 }
 
+const SOURCE = Object.freeze({ override: 'connector-override', published: 'fishball-published' })
+
 /** Agent offers are volatile and belong to the verified, current pairing, not a display name. */
 export function createQuickAccess({ tokens, pairs }) {
   const offers = new Map()
   const listeners = new Set()
   const changed = () => { for (const listener of listeners) listener() }
+  // Settings and the sidebar use the same precedence and must not pick up an old pair's offer.
+  const resolve = (principalKey) => {
+    const pair = pairs.byPrincipal(principalKey)
+    if (pair === undefined) return undefined
+    const override = parseAccessUrl(pair.quickAccessOverride)
+    if (typeof override === 'string') return { url: override, source: SOURCE.override }
+    const offer = offers.get(pair.entryKey)
+    return offer?.principalKey === principalKey ? { url: offer.url, source: SOURCE.published } : undefined
+  }
   return Object.freeze({
     set(caller, value) {
       const { entryKey, principalKey, generation } = caller
@@ -34,13 +45,8 @@ export function createQuickAccess({ tokens, pairs }) {
       }
       return { ok: true }
     },
-    effective(principalKey) {
-      const pair = pairs.byPrincipal(principalKey)
-      const override = parseAccessUrl(pair?.quickAccessOverride)
-      if (typeof override === 'string') return override
-      const offer = offers.get(pair?.entryKey)
-      return offer?.principalKey === principalKey ? offer.url : undefined
-    },
+    resolve,
+    effective: (principalKey) => resolve(principalKey)?.url,
     revoke(entryKey) { if (offers.delete(entryKey)) changed() },
     onChange(listener) {
       listeners.add(listener)

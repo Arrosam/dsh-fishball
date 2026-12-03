@@ -95,6 +95,8 @@ export const CLIENT = Object.freeze({
   visibility: Object.freeze({ hidden: 'hidden', visible: 'visible', event: 'visibilitychange' }),
 })
 
+export const TOKEN_ACTION = Object.freeze({ rename: 'Rename label', label: 'Token label', cancel: 'Cancel', save: 'Save' })
+
 /** Fixture data and harness settings: not product values. */
 export const FIXTURE = Object.freeze({
   baseURI: 'http://dsh.test/',

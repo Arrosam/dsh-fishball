@@ -19,7 +19,7 @@ import assert from 'node:assert/strict'
 import path from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { createBrowserSandbox } from 'dsh-connector-test-helpers/page/browser-sandbox'
-import { byAttr, createReactShim, textOf } from 'dsh-connector-test-helpers/page/react-shim'
+import { byAttr, createReactShim, findAll, textOf, walk } from 'dsh-connector-test-helpers/page/react-shim'
 import { BOOT, runtimeOf } from 'dsh-connector-test-helpers/page/boot'
 import { pageServices } from 'dsh-connector-test-helpers/page/services'
 import { eventually } from '../tokens/world.mjs'
@@ -288,4 +288,37 @@ export function input(node, value) {
 }
 export function click(node) {
   node.props.onClick?.({ preventDefault() {}, stopPropagation() {}, currentTarget: node, target: node })
+}
+
+/** Visible/accessibly named actions; scope to a token row when names repeat. */
+export const buttonsNamed = (nodes, name) => findAll(nodes, (n) => n.tag === 'button' && (n.props['aria-label'] ?? textOf(n).trim()) === name)
+export function buttonNamed(nodes, name) {
+  const found = buttonsNamed(nodes, name)
+  assert.equal(found.length, 1, 'buttons named ' + name)
+  return found[0]
+}
+export function pressNamed(nodes, name) {
+  const button = buttonNamed(nodes, name)
+  assert.ok(!button.props.disabled, name + ' is disabled')
+  assert.equal(typeof button.props.onClick, 'function', name + ' has no action')
+  click(button)
+}
+
+export function fieldsNamed(nodes, name) {
+  const ancestors = new Map()
+  const found = []
+  for (const { node, parent } of walk(nodes)) {
+    ancestors.set(node, parent)
+    const { props } = node
+    if (typeof props.value !== 'string' || typeof (props.onChange ?? props.onInput) !== 'function') continue
+    let label = parent
+    while (label && label.tag !== 'label') label = ancestors.get(label)
+    if ((props['aria-label'] ?? (label && textOf(label).trim())) === name) found.push(node)
+  }
+  return found
+}
+export function fieldNamed(nodes, name) {
+  const found = fieldsNamed(nodes, name)
+  assert.equal(found.length, 1, 'editable fields named ' + name)
+  return found[0]
 }

@@ -225,7 +225,7 @@ function runtimeState(sdk) {
     await sleep(CUI.refreshMs)
     await page.settle()
     assert.equal(s.pairLine()?.props[POLISH.attr.pair], POLISH.paired, 'the pair state did not refresh by itself')
-    assert.ok(text(s.pairLine()).includes(CUI.pairName.fresh))
+    assert.ok(text(s.tokenRow()).includes(CUI.pairName.fresh))
     assert.equal(s.approval(), 'ok', 'the approval status did not refresh by itself')
     assert.equal(page.revision(), revision, 'harness: the config changed')
   })
@@ -284,7 +284,7 @@ function runtimeState(sdk) {
     await page.settle()
     assert.ok(page.stateReads() > before, 'Retry did not re-read the state')
     await page.until(() => s.failures().length === 0 && s.pairLine()?.props[POLISH.attr.pair] === POLISH.paired)
-    assert.ok(text(s.pairLine()).includes(CUI.pairName.fresh))
+    assert.ok(text(s.tokenRow()).includes(CUI.pairName.fresh))
   })
   // A late answer of an older read: read #2 (a poll) is held; a newer read #3 answers first; #2's
   // answer then lands. The dev session (2026-11-18): Retry and a config-revision re-read each start a
@@ -307,10 +307,10 @@ function runtimeState(sdk) {
       await page.until(() => ready(s) && page.stateReads() >= 2)
       fresh = true
       await trigger(page, s)
-      await page.until(() => s.pairLine() !== undefined && text(s.pairLine()).includes(CUI.pairName.fresh))
+      await page.until(() => s.pairLine() !== undefined && text(s.tokenRow()).includes(CUI.pairName.fresh))
       hold.release(answerOf(world, pairedAs(CUI.pairName.old)))
       await page.settle()
-      assert.ok(text(s.pairLine()).includes(CUI.pairName.fresh), 'an older read\'s late answer overwrote the newer one: ' + text(s.pairLine()))
+      assert.ok(text(s.tokenRow()).includes(CUI.pairName.fresh), 'an older read\'s late answer overwrote the newer one: ' + text(s.tokenRow()))
     })
   }
 }

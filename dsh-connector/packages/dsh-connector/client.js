@@ -11,9 +11,9 @@
  *    `ui`): the snapshot stream, the POST helper and the value store. The marks part and
  *    dsh-connector-ui's shell and attention part all draw from it, so a page opens one stream.
  *
- * The page shows the tokens list (label, switch, delete, reorder; one Save writes the list through
- * the row's DSH config form, so every list edit is an ordinary settings save the connector's sync
- * checks), a label field with **New token**, the duplicate notice (R3, R5), and the reveal modal.
+ * Each token group shows the paired agent, inline label and URL settings, and list controls.
+ * Label Save and the staged list's Save both use the DSH config form, so the connector validates
+ * both as ordinary settings writes. New token has its own one-time reveal.
  *
  * The reveal (R-TOK-11): New token POSTs `{label}` to the connector's owner-only create route; its
  * one answer carries the value. The value lives only in the modal's state, shown with **Copy** and
@@ -84,6 +84,7 @@ window.__ModuleLoader__.load({
       get: Object.freeze({ method: 'GET', cache: 'no-store', credentials: 'same-origin' }),
       /** The answer that could not be read: shown as this code. */
       unreadable: 'request-failed',
+      invalidArguments: 'invalid-arguments',
     })
     /** Settings-path writes (dsh-settings SettingsPathOpView). */
     const OP_SET = 'set'
@@ -117,8 +118,7 @@ window.__ModuleLoader__.load({
       limits: 'data-dsh-connector-limits',
       setting: 'data-dsh-connector-setting',
     })
-    /** Stands for a `{name}` that is a node (withName): a character no dictionary or name holds. */
-    const NAME_SLOT = '{name}'
+    const ACCESS_BADGE = Object.freeze({ 'fishball-published': 'publishedUrl', 'connector-override': 'connectorOverride' })
     /** The key that saves a field, as its blur does, and the key that discards its unsaved text. */
     const ENTER_KEY = 'Enter'
     const ESCAPE_KEY = 'Escape'
@@ -212,18 +212,24 @@ window.__ModuleLoader__.load({
       cardRow: Object.freeze({ padding: `${GAP.row} 16px`, minWidth: 0 }),
       cardRule: Object.freeze({ borderTop: TOKEN.rule }),
       empty: Object.freeze({ margin: 0, padding: '20px 16px', textAlign: 'center', color: TOKEN.tertiary }),
-      // A token's label and pair line, then its switch and buttons, which wrap to their own line
-      // (at its end) on a narrow page instead of squeezing the label and touching the pair line.
-      tokenRow: Object.freeze({ ...WRAP.row, columnGap: GAP.row }),
-      tokenMain: Object.freeze({ ...WRAP.main, display: 'grid', gap: GAP.tight }),
+      // Keep header tools together when the name or status pushes them to a second line.
+      tokenLine: Object.freeze({ ...WRAP.row, columnGap: GAP.row }),
+      tokenMain: Object.freeze({ ...WRAP.main, display: 'grid', gap: GAP.hairline, overflowWrap: 'anywhere' }),
+      tokenField: Object.freeze({ paddingInlineStart: 'min(6%, 48px)' }),
+      tokenTitle: Object.freeze({ margin: 0, ...TYPE.heading }),
+      effective: Object.freeze({ display: 'flex', alignItems: 'baseline', flexWrap: 'wrap', gap: GAP.tight, color: TOKEN.secondary, ...TYPE.caption }),
+      badge: Object.freeze({ borderRadius: TOKEN.radiusSmall, background: 'var(--dsw-alias-bg-layer-2)', paddingInline: GAP.tight }),
+      overrideBadge: Object.freeze({ background: 'color-mix(in srgb, currentColor 10%, transparent)' }),
+      fieldTools: Object.freeze({ ...WRAP.endTools, display: 'flex', alignItems: 'center', flexWrap: 'wrap', justifyContent: 'flex-end', gap: GAP.item, flexShrink: 1 }),
+      inlineEditor: Object.freeze({ display: 'grid', gap: GAP.item, marginTop: GAP.row, maxWidth: '480px' }),
       tokenTools: Object.freeze({ ...WRAP.endTools, display: 'flex', alignItems: 'center', gap: GAP.icon }),
       switchGap: Object.freeze({ marginInlineEnd: GAP.item, display: 'inline-flex' }),
       iconButton: Object.freeze({ width: SIZE.iconButton, padding: 0 }),
       pair: Object.freeze({ display: 'flex', alignItems: 'center', gap: GAP.tight, color: TOKEN.tertiary, ...TYPE.caption, minWidth: 0, overflowWrap: 'anywhere' }),
       // The new token's label field, then New token, which wraps under it on a narrow page.
-      addRow: Object.freeze({ ...WRAP.row, columnGap: GAP.item }),
-      addLabel: Object.freeze({ ...WRAP.main, display: 'grid' }),
-      addButton: Object.freeze({ ...WRAP.endTools, display: 'inline-flex' }),
+      addRow: Object.freeze({ ...WRAP.row, columnGap: GAP.item, justifyContent: 'flex-end' }),
+      addLabel: Object.freeze({ ...WRAP.end, maxWidth: SIZE.control, display: 'grid' }),
+      addButton: Object.freeze({ flex: 'none', display: 'inline-flex' }),
       actions: Object.freeze({ display: 'flex', alignItems: 'center', justifyContent: 'flex-end', gap: GAP.item }),
       // DSH's settings row (its general settings rows: words, then the control at the row's end, a
       // 24px gap) as two wrapping lines with the same shares (WRAP): the label (title, input), then
@@ -252,10 +258,9 @@ window.__ModuleLoader__.load({
       field: Object.freeze({ display: 'grid', gap: GAP.tight, minWidth: 0 }),
       statusHead: Object.freeze({ ...STYLE.head, flexWrap: 'wrap', justifyContent: 'space-between' }),
       list: Object.freeze({ ...STYLE.list, gap: GAP.item }),
-      token: Object.freeze({ ...STYLE.section, padding: GAP.row, background: 'var(--dsw-alias-bg-layer-2)', borderRadius: TOKEN.radiusSmall }),
-      tokenHead: Object.freeze({ ...STYLE.head, alignItems: 'center', justifyContent: 'space-between' }),
+      token: Object.freeze({ ...STYLE.card, overflow: 'visible' }),
       addRow: Object.freeze({ ...STYLE.addRow, alignItems: 'flex-end' }),
-      addLabel: Object.freeze({ ...STYLE.addLabel, gap: GAP.tight }),
+      addLabel: Object.freeze({ ...STYLE.addLabel, maxWidth: 'none', gap: GAP.tight }),
       disclosure: Object.freeze({ ...TYPE.heading, cursor: 'pointer' }),
       disclosedFields: Object.freeze({ marginTop: GAP.row }),
     })
@@ -280,7 +285,12 @@ window.__ModuleLoader__.load({
       loading: 'Loading…',
       hint: 'Each agent gets its own token. A token is shown once, when it is created; nobody can view or edit it afterwards. To replace a token, delete it and create a new one.',
       empty: 'No tokens yet.',
-      label: 'Label',
+      label: 'Token label',
+      renameLabel: 'Rename label',
+      labelSource: 'Connector',
+      labelChanged: 'The label changed elsewhere. Cancel and reopen the editor to see the latest value.',
+      labelEmpty: 'No label',
+      cancel: 'Cancel',
       enabled: 'On',
       up: 'Move up',
       down: 'Move down',
@@ -294,10 +304,19 @@ window.__ModuleLoader__.load({
       changedElsewhere: 'This setting was changed elsewhere meanwhile. Leave the field or press Enter again to save your value over it, or press Esc to keep the new one.',
       stateFailed: 'The connector\'s status could not be read ({code}).',
       retry: 'Retry',
-      quickAccessOverride: 'Quick access URL override',
-      quickAccessPlaceholder: 'Follow the agent’s URL',
-      quickAccessClear: 'Clear override',
-      quickAccessFailed: 'Could not save the override. Enter an absolute HTTP(S) URL without credentials.',
+      quickAccessUrl: 'Quick access URL',
+      quickAccessOverride: 'Override URL',
+      quickAccessPlaceholder: 'https://',
+      noQuickAccessUrl: 'No quick access URL',
+      lastKnownUrl: '{value} (last known)',
+      publishedUrl: 'Fishball-published',
+      connectorOverride: 'Connector override',
+      addOverride: 'Add override',
+      editOverride: 'Edit override',
+      quickAccessClear: 'Use Fishball URL',
+      quickAccessClearFailed: 'Could not restore the Fishball URL.',
+      quickAccessFailed: 'Could not save the override.',
+      quickAccessInvalid: 'Enter an absolute HTTP(S) URL without credentials.',
       readOnly: 'This deployment stores settings read-only.',
       unavailable: 'The connector is not loaded, so its tokens cannot be managed right now.',
       newLabel: 'Label for the new token',
@@ -313,10 +332,11 @@ window.__ModuleLoader__.load({
       copied: 'Copied',
       copyFailed: 'Copy failed; select the token and copy it by hand.',
       close: 'Close',
-      paired: 'Paired as {name}',
+      paired: 'Paired agent',
       unpaired: 'Not paired',
-      connected: 'connected',
-      offline: 'not connected',
+      connected: 'Connected',
+      offline: 'Not connected',
+      token: 'Token',
       lastSeen: 'last seen {at}',
       neverSeen: 'never seen',
       idPrefix: 'ID:',
@@ -353,7 +373,12 @@ window.__ModuleLoader__.load({
       loading: '加载中…',
       hint: '每个 agent 使用自己的 token。token 只在创建时显示一次，之后任何人都无法查看或修改。要更换 token，请删除它并新建一个。',
       empty: '还没有 token。',
-      label: '标签',
+      label: 'Token 标签',
+      renameLabel: '重命名标签',
+      labelSource: '连接器',
+      labelChanged: '标签已在别处更新。请取消后重新编辑以查看最新标签。',
+      labelEmpty: '无标签',
+      cancel: '取消',
       enabled: '启用',
       up: '上移',
       down: '下移',
@@ -367,10 +392,19 @@ window.__ModuleLoader__.load({
       changedElsewhere: '此设置已在别处被修改。再次离开此字段或按 Enter 将用你的值覆盖它，按 Esc 则保留新值。',
       stateFailed: '无法读取连接器的状态（{code}）。',
       retry: '重试',
-      quickAccessOverride: '覆盖快速访问 URL',
-      quickAccessPlaceholder: '使用代理提供的 URL',
-      quickAccessClear: '清除覆盖',
-      quickAccessFailed: '无法保存。请输入不含凭据的绝对 HTTP(S) URL。',
+      quickAccessUrl: '快速访问 URL',
+      quickAccessOverride: '覆盖 URL',
+      quickAccessPlaceholder: 'https://',
+      noQuickAccessUrl: '无快速访问 URL',
+      lastKnownUrl: '{value}（上次读取）',
+      publishedUrl: 'Fishball 发布',
+      connectorOverride: '连接器覆盖',
+      addOverride: '添加覆盖',
+      editOverride: '编辑覆盖',
+      quickAccessClear: '使用 Fishball URL',
+      quickAccessClearFailed: '未能恢复 Fishball URL。',
+      quickAccessFailed: '无法保存覆盖 URL。',
+      quickAccessInvalid: '请输入不含凭据的绝对 HTTP(S) URL。',
       readOnly: '本部署的设置是只读的。',
       unavailable: '连接器未加载，暂时无法管理它的 token。',
       newLabel: '新 token 的标签',
@@ -386,10 +420,11 @@ window.__ModuleLoader__.load({
       copied: '已复制',
       copyFailed: '复制失败；请选中 token 手动复制。',
       close: '关闭',
-      paired: '已配对为 {name}',
+      paired: '已配对的 agent',
       unpaired: '未配对',
       connected: '已连接',
       offline: '未连接',
+      token: 'Token',
       lastSeen: '最近一次 {at}',
       neverSeen: '从未连接',
       idPrefix: 'ID:',
@@ -609,27 +644,16 @@ window.__ModuleLoader__.load({
           copy === null ? null : h('p', { style: copied ? STYLE.hint : STYLE.error, role: 'status' }, t(copy))))
     }
 
-    /**
-     * An entry's read-only pair state (R-ID-12, AUTH-UC-09): paired or not, its name (or a bold
-     * `ID:` and its id, R-NAME-08), whether it is connected now and when it was last seen. React
-     * escapes the name, so markup in it is shown, never run. DSH's StateDot leads a paired line
-     * (green connected, grey not); the words say the same, so colour is not the only signal.
-     * `known` is false while the state is not read or its read failed: nothing is claimed then
-     * (review UI-04: a failed read is not "Not paired"; the page shows the failure once).
-     */
-    function PairState({ t, row, known }) {
-      if (!known) return null
-      if (row === undefined || !row.paired) return h('span', { style: STYLE.pair, [DATA.pair]: 'unpaired' }, t('unpaired'))
-      const name = row.name ?? h(React.Fragment, null, h('strong', null, t('idPrefix')), ' ', row.id)
-      const seen = row.lastSeenAt === null ? t('neverSeen') : t('lastSeen', { at: new Date(row.lastSeenAt).toLocaleString() })
-      return h('span', { style: STYLE.pair, [DATA.pair]: 'paired', [DATA.connected]: row.connected },
-        h(StateDot, { state: row.connected ? DOT.on : DOT.off, size: SIZE.dot }),
-        h('span', null, withName(t('paired'), name), ' · ', t(row.connected ? 'connected' : 'offline'), ' · ', seen))
-    }
-    /** `text` with its `{name}` replaced by the node `name` (a name is never formatted into a string). */
-    function withName(text, name) {
-      const at = text.indexOf(NAME_SLOT)
-      return at < 0 ? text : h(React.Fragment, null, text.slice(0, at), name, text.slice(at + NAME_SLOT.length))
+    /** Pair identity is read-only, and a failed state read must not claim a token is unpaired. */
+    function TokenIdentity({ t, pair, known }) {
+      const paired = pair?.paired === true
+      const title = paired ? pair.name ?? h(React.Fragment, null, t('idPrefix'), ' ', pair.id) : t('token')
+      const seen = paired && (pair.lastSeenAt === null ? t('neverSeen') : t('lastSeen', { at: new Date(pair.lastSeenAt).toLocaleString() }))
+      return h('div', { style: STYLE.tokenMain },
+        h('h4', { style: STYLE.tokenTitle }, title),
+        !known ? null : h('span', { style: STYLE.pair, [DATA.pair]: paired ? 'paired' : 'unpaired', [DATA.connected]: paired ? pair.connected : undefined },
+          paired ? h(StateDot, { state: pair.connected ? DOT.on : DOT.off, size: SIZE.dot }) : null,
+          h('span', null, paired ? [t(pair.connected ? 'connected' : 'offline'), t('paired'), seen].join(' · ') : t('unpaired'))))
     }
 
     /** A card row's style: every row after the first carries the l2 rule above it (DSH's settings list). */
@@ -639,54 +663,105 @@ window.__ModuleLoader__.load({
     /** An icon-only ghost button: its words are its name and tooltip, so it reads the same without the glyph. */
     const iconButton = (Icon, label, props) => h(Button, { type: 'button', size: 'sm', variant: 'ghost', 'aria-label': label, title: label, style: STYLE.iconButton, ...props }, h(Icon, { size: SIZE.icon }))
 
-    function AccessOverride({ t, pair, disabled, readState }) {
-      const saved = pair.quickAccessOverride ?? ''
+    /** Inline settings share the edit lifecycle, but each field owns its persistence contract. */
+    function InlineTokenField({ t, title, value, badge, overrideBadge, action, reset, editorLabel = title,
+      saved, save, prepare = (text) => text, type = 'text', placeholder, disabled }) {
       const [draft, setDraft] = React.useState(null)
       const [busy, setBusy] = React.useState(false)
-      const [failed, setFailed] = React.useState(false)
-      const value = draft ?? saved
-      const save = async (url) => {
-        setBusy(true)
-        setFailed(false)
-        const answer = await send(ROUTE.quickAccess, { entryKey: pair.key, url })
-        if (answer.ok) { await readState(); setDraft(null) }
-        else setFailed(true)
-        setBusy(false)
+      const [problem, setProblem] = React.useState(null)
+      const saving = React.useRef(false)
+      const trigger = React.useRef(null)
+      const restoreFocus = React.useRef(false)
+      const editing = draft !== null
+      React.useEffect(() => {
+        if (!editing && !busy && restoreFocus.current) {
+          restoreFocus.current = false
+          // Disabling/removing the active editor can leave focus on the body. Don't pull it
+          // back from another control the user reached while the save was pending.
+          if (document.activeElement === document.body) trigger.current?.focus()
+        }
+      }, [editing, busy])
+      const close = () => {
+        restoreFocus.current = true
+        setDraft(null)
+        setProblem(null)
       }
+      const commit = async (apply) => {
+        if (disabled || saving.current) return
+        saving.current = true
+        setBusy(true)
+        setProblem(null)
+        try {
+          const error = await apply()
+          if (error === null) close()
+          else setProblem(error)
+        } finally {
+          saving.current = false
+          setBusy(false)
+        }
+      }
+      const next = editing ? prepare(draft.text) : null
       const unavailable = disabled || busy
-      return h('div', { style: STYLE.section },
-        h('label', { style: COMPACT.field }, t('quickAccessOverride'), h(Input, {
-          type: 'url', value, disabled: unavailable, placeholder: t('quickAccessPlaceholder'),
-          onChange: (event) => { setDraft(event.target.value); setFailed(false) },
-        })),
-        h('div', { style: STYLE.actions },
-          h(Button, { type: 'button', size: 'sm', variant: 'outline', disabled: unavailable || !value.trim() || value.trim() === saved, onClick: () => void save(value.trim()) }, t('save')),
-          h(Button, { type: 'button', size: 'sm', variant: 'ghost', disabled: unavailable || !saved, onClick: () => void save(null) }, t('quickAccessClear'))),
-        failed ? h('p', { style: STYLE.error, role: 'alert' }, t('quickAccessFailed')) : null)
+      const canSave = editing && next !== null && next !== saved && !unavailable
+      const button = (label, props) => h(Button, { type: 'button', size: 'sm', variant: 'outline', ...props }, t(label))
+      return h('div', { style: { ...RULED_ROW, ...STYLE.tokenField } },
+        h('div', { style: STYLE.tokenLine },
+          h('div', { style: STYLE.tokenMain },
+            h('h5', { style: STYLE.tokenTitle }, title),
+            h('div', { style: STYLE.effective }, h('span', null, value),
+              badge && h('span', { style: overrideBadge ? { ...STYLE.badge, ...STYLE.overrideBadge } : STYLE.badge }, t(badge)))),
+          editing ? null : h('div', { style: STYLE.fieldTools },
+            reset ? button(reset.label, { variant: 'ghost', disabled: unavailable, onClick: () => void commit(reset.save) }) : null,
+            button(action, { ref: trigger, disabled: unavailable, onClick: () => { setProblem(null); setDraft({ text: saved, base: saved }) } }))),
+        editing ? h('div', { style: STYLE.inlineEditor },
+          h('label', { style: COMPACT.field }, editorLabel, h(Input, {
+            type, placeholder, autoFocus: true, value: draft.text, disabled: unavailable,
+            onChange: (event) => { setProblem(null); setDraft({ ...draft, text: event.target.value }) },
+            onKeyDown: (event) => {
+              if (event.nativeEvent?.isComposing) return
+              if (event.key === ESCAPE_KEY && !saving.current) { event.preventDefault(); close() }
+              if (event.key === ENTER_KEY && canSave) { event.preventDefault(); void commit(() => save(next, draft.base)) }
+            },
+          })),
+          h('div', { style: STYLE.actions },
+            button('cancel', { disabled: busy, onClick: close }),
+            button('save', { variant: 'primary', disabled: !canSave, onClick: () => void commit(() => save(next, draft.base)) }))) : null,
+        problem === null ? null : h('p', { style: STYLE.error, role: 'alert' }, t(problem)))
     }
 
-    /**
-     * One list row: the label and its pair state, then the switch, reorder and delete, all staged
-     * until Save; the pair state is read only.
-     */
-    function TokenRow({ t, item, index, count, disabled, edit, pair, known, compact, readState }) {
-      const input = h(Input, { type: 'text', 'aria-label': t('label'), value: item.label, disabled, onChange: (event) => edit.label(index, event.target.value) })
-      const pairState = h(PairState, { t, row: pair, known })
-      const enabled = h(Switch, { checked: item.enabled, label: t('enabled'), title: t('enabled'), disabled, onChange: (on) => edit.enabled(index, on) })
-      const removeProps = { disabled, onClick: () => edit.remove(index) }
+    function AccessOverride({ t, pair, disabled, known, readState }) {
+      const saved = pair.quickAccessOverride ?? ''
+      const override = saved !== ''
+      const save = async (url) => {
+        const answer = await call(ROUTE.quickAccess, { ...ROUTE.post, body: JSON.stringify({ entryKey: pair.key, url }) })
+        if (!answer.ok) {
+          if (url === null) return 'quickAccessClearFailed'
+          return answer.code === ROUTE.invalidArguments ? 'quickAccessInvalid' : 'quickAccessFailed'
+        }
+        await readState()
+        return null
+      }
+      const value = pair.quickAccessUrl ?? t('noQuickAccessUrl')
+      return h(InlineTokenField, {
+        t, title: t('quickAccessUrl'), value: known ? value : t('lastKnownUrl', { value }),
+        badge: ACCESS_BADGE[pair.quickAccessSource], overrideBadge: override,
+        action: override ? 'editOverride' : 'addOverride', reset: override ? { label: 'quickAccessClear', save: () => save(null) } : null,
+        editorLabel: t('quickAccessOverride'), type: 'url', placeholder: t('quickAccessPlaceholder'),
+        saved, save, prepare: (text) => text.trim() || null, disabled: disabled || !known || !pair.enabled || !pair.connected,
+      })
+    }
+
+    function TokenRow({ t, item, index, count, disabled, edit, pair, known, compact, readState, rename, dirty }) {
       const tools = h('div', { style: STYLE.tokenTools },
-        compact ? null : h('span', { style: STYLE.switchGap }, enabled),
+        h('span', { style: STYLE.switchGap }, h(Switch, { checked: item.enabled, label: t('enabled'), title: t('enabled'), disabled, onChange: (on) => edit.enabled(index, on) })),
         iconButton(IconChevronUpOutlineRegular, t('up'), { disabled: disabled || index === 0, onClick: () => edit.move(index, MOVE.up) }),
         iconButton(IconChevronDownOutlineRegular, t('down'), { disabled: disabled || index === count - 1, onClick: () => edit.move(index, MOVE.down) }),
-        compact ? h(Button, { type: 'button', size: 'sm', variant: 'outline', ...removeProps }, t('remove'))
-          : iconButton(IconTrashOutlineRegular, t('remove'), removeProps))
-      const override = pair?.connected && pair.enabled ? h(AccessOverride, { t, pair, disabled, readState }) : null
-      return h('li', { style: compact ? COMPACT.token : { ...cardRowStyle(index), ...STYLE.tokenRow }, [DATA.row]: item.key },
-        compact ? h(React.Fragment, null,
-          h('div', { style: COMPACT.tokenHead }, pairState, h('span', { style: WRAP.endTools }, enabled)),
-          h('label', { style: COMPACT.field }, t('label'), input),
-          override) : h('div', { style: STYLE.tokenMain }, input, pairState, override),
-        tools)
+        iconButton(IconTrashOutlineRegular, t('remove'), { disabled, onClick: () => edit.remove(index) }))
+      return h('li', { style: compact ? COMPACT.token : index === 0 ? undefined : STYLE.cardRule, [DATA.row]: item.key },
+        h('div', { style: { ...STYLE.cardRow, ...STYLE.tokenLine } }, h(TokenIdentity, { t, pair, known }), tools),
+        h(InlineTokenField, { t, title: t('label'), value: item.label || t('labelEmpty'), badge: 'labelSource', action: 'renameLabel',
+          saved: item.label, save: (label, base) => rename(index, label, base), disabled: disabled || dirty }),
+        pair?.paired ? h(AccessOverride, { t, pair, disabled: disabled || !item.enabled, known, readState }) : null)
     }
 
     /** A titled section of the page (DSH's Plugins page section: a heading, an optional count, then its parts). */
@@ -891,7 +966,7 @@ window.__ModuleLoader__.load({
      * a config change) always asks. Only the newest read's answer is kept: an older one that lands
      * later is dropped, and none lands after unmount.
      * @returns `{state, read}`: `state` is `{status: STATE_READ.loading}`, `{status: ok, value}` or
-     *   `{status: failed, code}`.
+     *   `{status: failed, code, value?: last successful response}`.
      */
     function useRuntimeState(active) {
       const [state, setState] = React.useState({ status: STATE_READ.loading })
@@ -903,9 +978,12 @@ window.__ModuleLoader__.load({
         let answer
         try { answer = await call(ROUTE.state, ROUTE.get) } finally { inFlight.current-- }
         if (ticket !== latest.current) return
-        const next = answer.ok ? { status: STATE_READ.ok, value: answer } : { status: STATE_READ.failed, code: answer.code ?? ROUTE.unreadable }
-        // A steady poll changes nothing, so it re-renders nothing (the page's inputs keep their state either way).
-        setState((current) => (JSON.stringify(current) === JSON.stringify(next) ? current : next))
+        setState((current) => {
+          // Keep the last good rows mounted so a transient read failure doesn't discard a URL draft.
+          const next = answer.ok ? { status: STATE_READ.ok, value: answer }
+            : { status: STATE_READ.failed, code: answer.code ?? ROUTE.unreadable, value: current.value }
+          return JSON.stringify(current) === JSON.stringify(next) ? current : next
+        })
       }, [])
       React.useEffect(() => {
         if (!active) return undefined
@@ -966,7 +1044,8 @@ window.__ModuleLoader__.load({
           setNotice(answer.ok ? answer.notice ?? null : null)
         }, [readState])
         React.useEffect(() => { if (onPage) void refreshNotice() }, [refreshNotice, onPage, snapshot?.revision])
-        const state = runtime.state.status === STATE_READ.ok ? runtime.state.value : undefined
+        const known = runtime.state.status === STATE_READ.ok
+        const state = runtime.state.value
         if (!compact && props.view !== PAGE.pageView) return t('summary')
         const title = compact ? h('h2', { style: STYLE.heading }, t('title')) : null
         const renderPage = (...children) => h(compact ? 'section' : 'div', { style: compact ? COMPACT.page : STYLE.page, [DATA.root]: true }, title, ...children)
@@ -986,19 +1065,28 @@ window.__ModuleLoader__.load({
             : { items: change([...saved]), revision: snapshot.revision }))
         }
         const edit = {
-          label: (index, label) => stage((next) => { next[index] = { ...next[index], label }; return next }),
           enabled: (index, enabled) => stage((next) => { next[index] = { ...next[index], enabled }; return next }),
           remove: (index) => stage((next) => { next.splice(index, 1); return next }),
           move: (index, step) => stage((next) => { const [item] = next.splice(index, 1); next.splice(index + step, 0, item); return next }),
         }
-        const save = async () => {
+        const writeTokens = async (items, revision) => {
           setBusy(BUSY.saving)
           let accepted = false
-          try { accepted = await form.mutate([{ op: OP_SET, path: [PAGE.tokensField], value: draft.items }], draft.revision) } catch { accepted = false }
-          setBusy(BUSY.none)
-          if (accepted) setDraft(null)
-          else setProblem(t('saveFailed'))
+          try { accepted = await form.mutate([{ op: OP_SET, path: [PAGE.tokensField], value: items }], revision) } catch { /* unconfirmed */ }
           await refreshNotice()
+          setBusy(BUSY.none)
+          return accepted
+        }
+        const save = async () => {
+          if (await writeTokens(draft.items, draft.revision)) setDraft(null)
+          else setProblem(t('saveFailed'))
+        }
+        const rename = async (index, label, base) => {
+          // Inline Save must not write staged list edits or overwrite another editor's label.
+          if (disabled || dirty) return 'saveFailed'
+          if (saved[index].label !== base) return 'labelChanged'
+          const items = saved.map((item, position) => position === index ? { ...item, label } : item)
+          return (await writeTokens(items, snapshot.revision)) ? null : 'saveFailed'
         }
         const create = async () => {
           setBusy(BUSY.creating)
@@ -1024,7 +1112,7 @@ window.__ModuleLoader__.load({
                 // it; a key two items share is a duplicate (design §5.9), whose second row is keyed apart.
                 list.map((item, index) => h(TokenRow, {
                   key: list.findIndex((other) => other.key === item.key) === index ? item.key : item.key + DUPLICATE_ROW + index,
-                  t, item, index, count: list.length, disabled, edit, known: state !== undefined, pair: state?.entries?.find((row) => row.key === item.key), compact, readState,
+                  t, item, index, count: list.length, disabled, edit, rename, dirty, known, pair: state?.entries?.find((row) => row.key === item.key), compact, readState,
                 }))),
               h('div', { style: compact ? COMPACT.addRow : { ...RULED_ROW, ...STYLE.addRow } },
                 compact ? h('label', { style: COMPACT.addLabel }, t('newLabel'), newLabelInput)
@@ -1034,7 +1122,7 @@ window.__ModuleLoader__.load({
               h(Button, { type: 'button', size: 'sm', variant: 'ghost', disabled: !dirty || busy !== BUSY.none, onClick: () => { setDraft(null); setProblem(null) } }, t('discard')),
               h(Button, { type: 'button', size: 'sm', variant: 'primary', disabled: !dirty || disabled, onClick: () => void save() }, busy === BUSY.saving ? t('saving') : t('save'))) : null,
             problem === null ? null : h('p', { style: STYLE.error, role: 'alert' }, problem)),
-          h(Approval, { ...controls, approval: state?.approval }),
+          h(Approval, { ...controls, approval: known ? state.approval : undefined }),
           h(Limits, controls),
           revealed === null ? null : h(Reveal, { t, value: revealed, onClose: () => setRevealed(null) }))
       }

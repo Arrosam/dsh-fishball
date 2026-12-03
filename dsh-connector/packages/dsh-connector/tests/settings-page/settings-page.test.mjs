@@ -6,6 +6,7 @@ import { registerPolishSettingsCases } from './polish-cases.mjs'
 import { registerCuiSettingsCases } from './cui-cases.mjs'
 import { registerHostFormCases } from './host-form-cases.mjs'
 import { registerMultiSettingsCases } from './multi-cases.mjs'
+import { registerOptionACases } from './option-a-cases.mjs'
 
 forEachVersion((version) => {
   registerSettingsPageCases(version)
@@ -13,4 +14,5 @@ forEachVersion((version) => {
   registerCuiSettingsCases(version)
   registerMultiSettingsCases(version)
   registerHostFormCases(version)
+  registerOptionACases(version)
 })

@@ -28,6 +28,7 @@ import { okCall as wireSuccess, refusedCall as wireRefusal } from 'dsh-connector
 const T = { timeout: BUDGET.testMs }
 const { TOOL, REFUSAL, SCOPE, PATHS, RESOURCE, EVENT_TYPE, READ_ROLE, OAUTH_METADATA, GRANT, APPROVAL_LISTENER, CONNECTOR_STATUS, SETTINGS_REFUSAL, PAIR_ONLY, PROTOCOL, MAILBOX, OAUTH_ERROR } = K1
 const S = SURFACE.settings
+const STATE_ENTRY_KEYS = Object.freeze([...SURFACE.stateEntryKeys, 'quickAccessSource', 'quickAccessUrl'].sort())
 let counter = 0
 /** A fresh fixture id (ids are unique per connector, R-ID-13). */
 const fresh = (base) => `${base}-${process.pid}-${++counter}`
@@ -636,7 +637,7 @@ function machineRows(sdk) {
     assert.deepEqual(await tokensOf(w), before)
   })
   // AUTH-UC-09 (integration part) / R13: the state route.
-  row(sdk, 'AUTH-UC-09', 'main (R13)', 'GET state: owner-only JSON no-store {ok, entries, approval} (no designated since C-WIRE-2, q5); entries in settings order with {key, label, enabled, paired, id, name, lastSeenAt, connected, quickAccessOverride}', async (t) => {
+  row(sdk, 'AUTH-UC-09', 'main (R13)', 'GET state: owner-only JSON no-store {ok, entries, approval} (no designated since C-WIRE-2, q5); entries in settings order with {key, label, enabled, paired, id, name, lastSeenAt, connected, quickAccessOverride, quickAccessSource, quickAccessUrl}', async (t) => {
     const w = await main(sdk)
     const e1 = await createToken(w, FIXTURE.label.a)
     const e2 = await pairedPrincipal(t, w, { label: FIXTURE.label.b, name: fresh(FIXTURE.name.a) })
@@ -653,8 +654,8 @@ function machineRows(sdk) {
     assert.equal(json.ok, true)
     assert.deepEqual(json.entries.map((e) => e.key), (await tokensOf(w)).map((i) => i.key), 'entries are not in settings order')
     for (const entry of json.entries) {
-      assert.deepEqual(Object.keys(entry).sort(), [...SURFACE.stateEntryKeys])
-      assert.equal(entry.quickAccessOverride, null, 'an unset owner override is null')
+      assert.deepEqual(Object.keys(entry).sort(), STATE_ENTRY_KEYS)
+      assert.deepEqual([entry.quickAccessOverride, entry.quickAccessUrl, entry.quickAccessSource], [null, null, null])
     }
     const r1 = json.entries.find((e) => e.key === e1.entryKey)
     assert.deepEqual([r1.paired, r1.id, r1.name, r1.lastSeenAt, r1.connected], [false, null, null, null, false])
@@ -1103,46 +1104,92 @@ function readRows(sdk) {
 // ============================================================ R12, R10: the UI backend in the row
 const QUICK_ACCESS = Object.freeze({ route: '/api/dsh-connector/settings/quick-access',
   published: 'https://published.example.invalid/task-board', newer: 'https://newer.example.invalid/task-board',
-  override: 'https://override.example.invalid/task-board', invalid: '/relative/task-board' })
+  override: 'https://override.example.invalid/task-board', raw: '  HTTP://Override.Example.Invalid:80/board  ',
+  canonical: 'http://override.example.invalid/board', invalid: '/relative/task-board',
+  publishedSource: 'fishball-published', overrideSource: 'connector-override',
+  forbidden: 'forbidden', conflict: 409, invalidArguments: 'invalid-arguments', badBody: 'bad-body', maxBodyBytes: 4096,
+  badUrls: Object.freeze(['/relative/task-board', 'file:///tmp/board', 'https://user:pass@override.example.invalid/board', '', 1]) })
+
+function assertAccessResponse(response, status, json) {
+  assert.equal(response.status, status, response.text)
+  assert.match(response.headers.get(HTTP.contentType) ?? '', HTTP.json)
+  assert.match(response.headers.get(HTTP.cacheControl) ?? '', HTTP.noStore)
+  assert.deepEqual(response.json, json)
+}
+const postAccess = (w, entryKey, url) => uiPost(w, QUICK_ACCESS.route, { entryKey, url })
 
 function quickAccessRows(sdk) {
-  row(sdk, 'TBPICK-ACCESS-SETTINGS-ST', 'publish → override → restart → clear', 'owner override is durable and wins over a live publication until cleared', async (t) => {
+  row(sdk, 'TBPICK-ACCESS-SETTINGS-ST', 'publish → override → restart → clear', 'owner override survives token rename and restart, and wins over a live publication until cleared', async (t) => {
     const w = await scenario(sdk, 'restart')
     const p = await pairedPrincipal(t, w)
     await listen(p.client)
     const publish = (client, url) => okCall(client, TOOL.setAccessUrl, { url })
-    const setOverride = async (url) => {
-      const response = await uiPost(w, QUICK_ACCESS.route, { entryKey: p.entryKey, url })
-      assert.equal(response.status, HTTP.ok, response.text)
-    }
+    const setOverride = async (url) => assertAccessResponse(await postAccess(w, p.entryKey, url), HTTP.ok, { ok: true })
     const effective = async () => {
       const response = await w.owner('GET', SURFACE.route.uiState)
       assert.equal(response.status, HTTP.ok, response.text)
       return response.json.state?.quickAccess?.find((entry) => entry.id === p.id)?.url ?? null
     }
-    const expect = async (url) => assert.ok(await eventually(async () => (await effective()) === url),
-      'effective quick access URL never became ' + url + '; actual ' + await effective())
+    async function expect(url, source = null, override = null) {
+      assert.ok(await eventually(async () => (await effective()) === url), 'sidebar effective URL never became ' + url)
+      const entry = await entryOf(w, p.entryKey)
+      assert.deepEqual([entry.quickAccessUrl, entry.quickAccessSource, entry.quickAccessOverride], [url, source, override])
+    }
+    const expectOverride = () => expect(QUICK_ACCESS.override, QUICK_ACCESS.overrideSource, QUICK_ACCESS.override)
     await expect(null)
     await publish(p.client, QUICK_ACCESS.published)
-    await expect(QUICK_ACCESS.published)
+    await expect(QUICK_ACCESS.published, QUICK_ACCESS.publishedSource)
     await setOverride(QUICK_ACCESS.override)
-    await expect(QUICK_ACCESS.override)
+    await expectOverride()
     await publish(p.client, QUICK_ACCESS.newer)
-    await expect(QUICK_ACCESS.override)
+    await expectOverride()
+    const prior = await entryOf(w, p.entryKey)
+    const renamedTokens = (await tokensOf(w)).map((item) => item.key === p.entryKey ? { ...item, label: FIXTURE.label.copy } : item)
+    assert.equal((await saveTokens(w, renamedTokens)).ok, true)
+    assert.ok(await eventually(async () => (await entryOf(w, p.entryKey))?.label === FIXTURE.label.copy))
+    const after = await entryOf(w, p.entryKey)
+    assert.deepEqual(after, { ...prior, label: FIXTURE.label.copy })
     await p.client.close()
     await w.restart((config) => config)
     const again = await machineClient(t, w, { id: p.id, value: p.made.value })
     await listen(again.client)
     await publish(again.client, QUICK_ACCESS.newer)
-    await expect(QUICK_ACCESS.override)
-    assert.equal((await entryOf(w, p.entryKey)).quickAccessOverride, QUICK_ACCESS.override)
+    await expectOverride()
+    assert.equal((await entryOf(w, p.entryKey)).label, FIXTURE.label.copy, 'the label did not survive the host restart')
     await setOverride(null)
-    await expect(QUICK_ACCESS.newer)
-    assert.equal((await entryOf(w, p.entryKey)).quickAccessOverride, null)
-    await refused(again.client, TOOL.setAccessUrl, { url: QUICK_ACCESS.invalid }, 'invalid-arguments')
-    await expect(QUICK_ACCESS.newer)
+    await expect(QUICK_ACCESS.newer, QUICK_ACCESS.publishedSource)
+    await refused(again.client, TOOL.setAccessUrl, { url: QUICK_ACCESS.invalid }, QUICK_ACCESS.invalidArguments)
+    await expect(QUICK_ACCESS.newer, QUICK_ACCESS.publishedSource)
     await publish(again.client, null)
     await expect(null)
+  })
+
+  row(sdk, 'TBPICK-ACCESS-SETTINGS-VALIDATION', 'URL EP / body BVA / eligibility DT', 'invalid requests preserve the last effective URL and use the existing JSON response contract', async (t) => {
+    const w = await main(sdk)
+    const p = await pairedPrincipal(t, w)
+    const { entryKey: unpaired } = await createToken(w, FIXTURE.label.b)
+    const refusedEntry = async (key) => assertAccessResponse(await postAccess(w, key, QUICK_ACCESS.override),
+      QUICK_ACCESS.conflict, { ok: false, code: QUICK_ACCESS.forbidden })
+    await refusedEntry(unpaired)
+    await refusedEntry(p.entryKey) // Paired, but not yet listening.
+    const sub = await listen(p.client)
+    t.after(() => sub.close().catch(() => {}))
+    assert.ok(await eventually(async () => (await entryOf(w, p.entryKey))?.connected))
+    const refusedBody = async (body, code) => assertAccessResponse(await uiPost(w, QUICK_ACCESS.route, body), HTTP.badRequest, { ok: false, code })
+    const valid = JSON.stringify({ entryKey: p.entryKey, url: QUICK_ACCESS.raw })
+    // JSON whitespace pads the body without changing the URL or encountering a URL-length limit first.
+    const boundary = valid + ' '.repeat(QUICK_ACCESS.maxBodyBytes - Buffer.byteLength(valid))
+    assert.equal(Buffer.byteLength(boundary), QUICK_ACCESS.maxBodyBytes)
+    assertAccessResponse(await uiPost(w, QUICK_ACCESS.route, boundary), HTTP.ok, { ok: true })
+    await refusedBody(boundary + ' ', QUICK_ACCESS.badBody)
+    for (const body of ['{', { url: QUICK_ACCESS.raw }]) await refusedBody(body, QUICK_ACCESS.badBody)
+    for (const url of QUICK_ACCESS.badUrls) await refusedBody({ entryKey: p.entryKey, url }, QUICK_ACCESS.invalidArguments)
+    const entry = await entryOf(w, p.entryKey)
+    assert.deepEqual([entry.quickAccessUrl, entry.quickAccessSource, entry.quickAccessOverride],
+      [QUICK_ACCESS.canonical, QUICK_ACCESS.overrideSource, QUICK_ACCESS.canonical], 'refused requests changed the override')
+    await saveTokens(w, (await tokensOf(w)).map((item) => item.key === p.entryKey ? { ...item, enabled: false } : item))
+    assert.ok(await eventually(async () => (await entryOf(w, p.entryKey))?.enabled === false))
+    await refusedEntry(p.entryKey)
   })
 }
 

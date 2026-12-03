@@ -16,8 +16,8 @@ import test from 'node:test'
 import { caseName } from 'dsh-connector-test-helpers/cases'
 import { textOf } from 'dsh-connector-test-helpers/page/react-shim'
 import { eventually, leaksOf, worldFor } from '../tokens/world.mjs'
-import { CLIENT, FIXTURE, HTTP, ROUTE, SETTINGS_REFUSAL, SUBJECT, VALUE_ANYWHERE, VALUE_PATTERN, WAIT } from './constants.mjs'
-import { click, input, openTokensPage, treeText } from './page.mjs'
+import { CLIENT, FIXTURE, HTTP, ROUTE, SETTINGS_REFUSAL, SUBJECT, TOKEN_ACTION, VALUE_ANYWHERE, VALUE_PATTERN, WAIT } from './constants.mjs'
+import { click, fieldNamed, input, openTokensPage, pressNamed, treeText } from './page.mjs'
 import { clientSource, pageModule, routesOf, send } from './subject.mjs'
 
 const T = { timeout: WAIT.testMs }
@@ -366,10 +366,9 @@ export function registerSettingsPageCases(sdk) {
     view.modal()[0].props.onClose()
     await page.until(() => view.modal().length === 0)
     const [item] = world.doc.tokens
-    await editLabel(page, view, item.key, FIXTURE.renamed)
-    const saveButton = findSave(page, view)
+    await editTokenLabel(page, view, item.key, FIXTURE.renamed)
     const noticesBefore = page.requests.filter((r) => r.url.endsWith(ROUTE.noticeRelative)).length
-    click(saveButton)
+    pressNamed(view.find(CLIENT.attr.row, item.key), TOKEN_ACTION.save)
     await page.until(() => page.mutations.length > 0)
     const [{ ops, expected }] = page.mutations
     assert.equal(expected, FIXTURE.revision)
@@ -386,8 +385,8 @@ export function registerSettingsPageCases(sdk) {
     const page = await openTokensPage(t, { sdk, world, routes: await routesOf(sdk, world) })
     const view = await page.open()
     // An ordinary edit (so the save is not empty), saved together with the hand-added item.
-    await editLabel(page, view, made.entryKey, FIXTURE.renamed)
-    click(findSave(page, view))
+    await editTokenLabel(page, view, made.entryKey, FIXTURE.renamed)
+    pressNamed(view.find(CLIENT.attr.row, made.entryKey), TOKEN_ACTION.save)
     await page.until(() => view.find(CLIENT.attr.notice).length === 1 && textOf(view.one(CLIENT.attr.notice)).includes(FIXTURE.handLabel))
     assert.equal(world.restored.length, 1, 'the refused save was not restored')
     const notice = textOf(view.one(CLIENT.attr.notice))
@@ -397,26 +396,11 @@ export function registerSettingsPageCases(sdk) {
 }
 
 /** Types `label` into the label field of the row of `key` (the row's text input, not its switch). */
-async function editLabel(page, view, key, label) {
-  const field = view.find(CLIENT.attr.row, key).flatMap((r) => [r, ...allBelow(r)])
-    .find((n) => typeof n.props.onChange === 'function' && n.props.type !== 'checkbox' && n.props[CLIENT.primitiveAttr] !== 'Switch')
-  assert.ok(field, 'the row of ' + key + ' has no label field')
-  input(field, label)
+/** Opens the inline editor in the specified row and types a draft. */
+export async function editTokenLabel(page, view, key, label) {
+  const row = () => view.find(CLIENT.attr.row, key)
+  pressNamed(row(), TOKEN_ACTION.rename)
   await page.settle()
-}
-/** Every element below `node`. */
-function allBelow(node) {
-  return (node.children ?? []).filter((c) => typeof c !== 'string').flatMap((c) => [c, ...allBelow(c)])
-}
-/**
- * The page's Save control. The relayed surface gives it no data attribute, so it is found by its en
- * text in the page's own dictionary (a key whose en text is "Save").
- */
-function findSave(page, view) {
-  const dict = page.dictionaries.find((d) => d.ns === CLIENT.localeNamespace)?.dicts.en ?? {}
-  const words = Object.values(dict).filter((v) => typeof v === 'string' && /^\s*save\b/i.test(v)).map((v) => v.trim())
-  assert.ok(words.length > 0, 'the page\'s en dictionary has no "Save" text')
-  const found = view.tree().flatMap((n) => (typeof n === 'string' ? [] : [n, ...allBelow(n)])).filter((n) => n.tag === 'button' && words.includes(textOf(n).trim()))
-  assert.equal(found.length, 1, 'Save buttons: ' + found.length)
-  return found[0]
+  input(fieldNamed(row(), TOKEN_ACTION.label), label)
+  await page.settle()
 }

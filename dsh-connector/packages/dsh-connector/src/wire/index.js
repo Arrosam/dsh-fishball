@@ -283,7 +283,7 @@ export async function openV3(ctx, { config, storageDomain, limits, volatileEvent
     closers.push(ctx.effect(() => ctx.provide(HOSTED_SERVICE.name, hosted.service), LABEL.services))
     closers.push(...registerSettingsPage(ctx, {
       tokens,
-      state: () => settingsState({ tokens, pairs, presence, settings, approval }),
+      state: () => settingsState({ tokens, pairs, presence, quickAccess, approval }),
       setQuickAccess(entryKey, url) {
         const pair = pairs.pairOf(entryKey)
         if (pair === undefined) return false
@@ -303,15 +303,17 @@ export async function openV3(ctx, { config, storageDomain, limits, volatileEvent
  * now; and the approval listener's status and port. No value or digest: neither reaches here.
  * C-WIRE-2 dropped `designated` with the designated agent (the user's answer q5, 2026-11-17).
  */
-function settingsState({ tokens, pairs, presence, settings, approval }) {
+function settingsState({ tokens, pairs, presence, quickAccess, approval }) {
   return Object.freeze({
     entries: tokens.list().map((entry) => {
       const pair = pairs.pairOf(entry.entryKey)
+      const access = pair === undefined ? undefined : quickAccess.resolve(pair.principalKey)
       return Object.freeze({
         key: entry.entryKey, label: entry.label, enabled: entry.enabled, paired: pair !== undefined,
         id: pair?.id ?? null, name: pair?.name ?? null, lastSeenAt: pair?.lastSeenAt ?? null,
         connected: pair !== undefined && presence.isConnected(pair.principalKey),
         quickAccessOverride: pair?.quickAccessOverride ?? null,
+        quickAccessUrl: access?.url ?? null, quickAccessSource: access?.source ?? null,
       })
     }),
     approval: Object.freeze({ status: approval.status(), port: approval.port(), defaultPort: APPROVAL_LISTENER.defaultPort }),
