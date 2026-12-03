@@ -39,9 +39,9 @@ import { fakePrimitives } from 'dsh-connector-test-helpers/page/primitives'
 import { applyPlugins, moduleTable } from 'dsh-connector-test-helpers/page/client-graph'
 import { pageServices } from 'dsh-connector-test-helpers/page/services'
 import { CLIENT as SETTINGS_CLIENT } from '../../../tests/settings-page/constants.mjs'
-import { FakeHandover, FakePairStore, recordingLogger, row, windowSource } from '../../../tests/ui/fakes.mjs'
+import { FakeHandover, FakePairStore, recordingLogger, row } from '../../../tests/ui/fakes.mjs'
 import { SUBJECT as BACKEND_SUBJECT } from '../../../tests/ui/constants.mjs'
-import { ADMIT, ATTR, BACKEND, CHILD, CONNECTOR_CLIENT, DIAGNOSTIC, DSH, EMBED, FIXTURE, K2, MARKS, PAGE_HOST, ROUTE, SERVICE, SLOT, TAG, TEXT, WAIT, WINDOW } from './constants.mjs'
+import { ADMIT, ATTR, BACKEND, CHILD, CONNECTOR_CLIENT, DIAGNOSTIC, DSH, EMBED, FIXTURE, K2, MARKS, PAGE_HOST, PORTAL, ROUTE, SERVICE, SLOT, TAG, TEXT, WAIT, WINDOW } from './constants.mjs'
 
 export { row }
 
@@ -175,24 +175,26 @@ export async function hostWorld(t, sdk, options = {}) {
   if (appReady === 'pending') ctx.provide(SERVICE.appReady, ready.service)
   const handover = new FakeHandover()
   const child = childOptions === null ? null : createChild(childOptions)
-  // Contract A (2026-11-21): the UI backend reads the K1 pair store. By default the world holds the
-  // hosted Fishball agent, online and paired under the entry the child holds (agentEntry), so the
-  // page shows one window entry, as a host with its own hosted Fishball does. `windowAgent: false`
-  // starts with no principal; a case's own principals replace the default (draw/cases.mjs world).
+  // A default hosted pairing does not imply an effective quick access URL.
   const pairs = new FakePairStore()
   if (options.windowAgent !== false) {
     pairs.bind(FIXTURE.fishball, FIXTURE.hostedEntry)
     handover.set({ principals: [row(FIXTURE.fishball, { online: true })] })
   }
 
+  const urls = new Map()
+  const urlListeners = new Set()
+  const quickAccess = {
+    effective: (key) => urls.get(key),
+    onChange(fn) { urlListeners.add(fn); return () => urlListeners.delete(fn) },
+  }
   const world = {
     sdk, ctx, loader, logs, connection, handover, child, ready, pairs,
-    /** Offers one more window source straight to the backend (an agent with a window here other than the hosted one). */
-    offerWindows(entries) {
-      const s = windowSource(entries)
-      s.dispose = world.backend.service.offerWindows(s.source)
-      t.after(() => s.dispose())
-      return s
+    /** Projects an effective URL as the connector's quick access service would. */
+    publishAccess(key, url = WINDOW.url) {
+      if (url === null) urls.delete(key)
+      else urls.set(key, url)
+      for (const fn of urlListeners) fn()
     },
     backend: undefined,
     registry: undefined,
@@ -239,7 +241,7 @@ export async function hostWorld(t, sdk, options = {}) {
         world.registry = contributions
       }
       if (ui) {
-        const backend = uiModule[BACKEND_SUBJECT.factory]({ handover, pairs, logger: recordingLogger() })
+        const backend = uiModule[BACKEND_SUBJECT.factory]({ handover, pairs, quickAccess, logger: recordingLogger() })
         // An apiVersion other than 1 is provided as a copy of the service with that version, over
         // the same routes: the partition is "a UI backend of another version" (Q-U1, K3).
         const provide = (name, value) => cctx.provide(name, uiApiVersion === undefined ? value : { ...value, apiVersion: uiApiVersion })
@@ -399,6 +401,9 @@ export async function openPage(t, world, { host = PAGE_HOST.loopback, failServic
   const PageEventSource = eventSourceClass(world, page, sandbox.sandbox, beforeFrame)
   sandbox.sandbox.EventSource = PageEventSource
   sandbox.window.EventSource = PageEventSource
+  class FrameElement {}
+  FrameElement.prototype.credentialless = false
+  sandbox.sandbox.HTMLIFrameElement = sandbox.window.HTMLIFrameElement = FrameElement
   prepareBrowser?.(sandbox, frames)
 
   prepare(sandbox)
@@ -510,6 +515,8 @@ export async function openPage(t, world, { host = PAGE_HOST.loopback, failServic
   }
   const api = {
     ...page, shim, plugins, registrations,
+    portal: () => root.get(PORTAL.serviceName),
+    activePanel: () => services.layout.panelInfo.getSnapshot().activePanelId,
     /** Live registrations other than the connector's own settings page (plugins.row.config, its card). */
     drawn: () => registrations.filter((r) => !r.disposed && !SLOT.cards.includes(r.slot)),
     /** Live registrations of the marks part (its three slot entry ids, DESIGN.md §28). */

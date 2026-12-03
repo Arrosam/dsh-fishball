@@ -168,6 +168,8 @@ export async function openMainPage(t, { sdk, host, prepare = () => {}, lang = PA
   let mounted = 0
   return {
     graph, scripts, registrations, errors, navigations,
+    service: (name) => root.get(name),
+    activePanel: () => services.layout.panelInfo.getSnapshot().activePanelId,
     entries: (slot) => services.entries.get(slot) ?? [],
     async mount(entry, props = {}) {
       const key = 'entry-' + ++mounted

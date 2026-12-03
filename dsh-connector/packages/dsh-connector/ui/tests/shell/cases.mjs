@@ -110,7 +110,7 @@ const assertNothingDrawn = (setup, regs) => {
   assert.deepEqual(regs.map((r) => r.slot), [], 'embed-UI drew something without a local connector')
   assert.deepEqual(registeredTools(setup), [], 'tools contributed without a local connector')
 }
-const assertOneEntry = (regs) => assert.equal(bySlot(regs, SLOT.entry).length, 1, 'embed-UI\'s sidebar entries: ' + JSON.stringify(bySlot(regs, SLOT.entry).map((r) => r.id ?? r.key)))
+const assertNoSidebar = (regs) => assert.deepEqual(bySlot(regs, SLOT.entry).map((r) => r.id), [], 'embed-UI registered a fixed sidebar entry')
 const assertNoBrand = (regs) => assert.deepEqual(regs.filter((r) => SLOT.brand.includes(r.slot)), [], 'a sidebar.brand.* slot was used')
 // V2 never deployed (U-WIRE): settings belong inside the child; embed-UI has no card.
 const assertNoCard = (regs) => assert.equal(regs.some((r) => SLOT.card.includes(r.slot)), false, 'embed-UI registered a Plugins card')
@@ -137,22 +137,18 @@ export function registerUShellCases(sdk) {
   registerCleanup()
 
   // ============================================================ UIM-UC-01: the user opens the hosted Fishball page
-  integrationCase(sdk, 'UIM-UC-01', 'main 1', 'C + I + U: the sidebar shows the Fishball entry, from embed-UI', async (t) => {
+  integrationCase(sdk, 'UIM-UC-01', 'main 1', 'C + I + U: the hosted Fishball portal has no fixed sidebar entry', async (t) => {
     const { regs } = await shellOf(t, sdk, SCENARIO.all)
-    assertOneEntry(regs)
+    assertNoSidebar(regs)
   })
-  // Entries by window (2026-11-21): the one entry is the hosted agent's: id fishball:<key>, order -10, its label.
-  integrationCase(sdk, 'UIM-UC-01', 'main 1 (window)', 'C + I + U: embed-UI offered the locator\'s agentEntry; the one entry is fishball:<key> at order -10 labelled with the agent\'s name capitalised', async (t) => {
-    const { setup, page, regs } = await shellOf(t, sdk, SCENARIO.all)
-    assertOneEntry(regs)
-    const [entry] = bySlot(regs, SLOT.entry)
-    assert.equal(entry.id, SLOT.pageKeyPrefix + FAKE.window.key)
-    assert.equal(entry.options.order, -10)
-    assert.equal(typeof entry.options.label === 'function' ? entry.options.label() : entry.options.label, FAKE.window.label)
-    assert.deepEqual(pageEntries(page).map((r) => r.key), [entry.id], 'the window is not keyed as its entry')
-    assert.ok(recordsOf(setup, FAKE.kind.offer).some((r) => r.entries.includes(FAKE.window.entry)), 'embed-UI did not offer the locator\'s agentEntry')
+  integrationCase(sdk, 'UIM-UC-01', 'main 1 (portal)', 'the instance settings action selects the trusted main panel without a sidebar entry', async (t) => {
+    const { page, regs } = await shellOf(t, sdk, SCENARIO.all)
+    assertNoSidebar(regs)
+    assert.equal(pageEntries(page).length, 1, 'one trusted Fishball main panel')
+    await openFishball(page)
+    assert.equal(page.activePanel(), pageEntries(page)[0].key)
   })
-  integrationCase(sdk, 'UIM-UC-01', 'main 2', "opening the entry asks the locator for one admission and frames the child at the child's own origin", async (t) => {
+  integrationCase(sdk, 'UIM-UC-01', 'main 2', "opening the hosted portal asks the locator for one admission and frames the child at the child's own origin", async (t) => {
     const { setup, asked, target } = await assertFramedUnder(t, sdk, PAGE_NAME.ipv4)
     const last = asked.at(-1)
     assert.ok(CHILD.views.includes(last.view), 'admit view ' + last.view)
@@ -223,9 +219,9 @@ export function registerUShellCases(sdk) {
   })
 
   // ============================================================ UIM-UC-04 (U-SHELL's parts): the one Fishball entry, no answer control
-  integrationCase(sdk, 'UIM-UC-04', 'main 1', "C + I + U: the sidebar shows exactly one Fishball entry; DSH's brand mark and name are untouched (no sidebar.brand.* slot)", async (t) => {
+  integrationCase(sdk, 'UIM-UC-04', 'main 1', "C + I + U: the hosted portal adds no fixed sidebar entry; DSH's brand mark and name are untouched (no sidebar.brand.* slot)", async (t) => {
     const { regs } = await shellOf(t, sdk, SCENARIO.all)
-    assertOneEntry(regs)
+    assertNoSidebar(regs)
     assertNoBrand(regs)
   })
   // Q-G4 = A (R-UI-12 amended, R-UI-13 withdrawn): embed-UI registers no ask_agent view and no record at all, so no answer control can exist.

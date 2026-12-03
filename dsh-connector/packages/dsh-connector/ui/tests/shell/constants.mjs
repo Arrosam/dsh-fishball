@@ -56,16 +56,12 @@ export const LISTEN_IP = '127.0.0.1'
 
 /** Host-DSH slots (S4 §2.2, R-UI-11, design §4.2; dsh-client-ui-sidebar / -tool slot contracts). */
 export const SLOT = Object.freeze({
-  /** The sidebar Fishball entry (the fish): the one Fishball entry (R-UI-11). */
+  /** Optional quick access entries use the sidebar panel list. */
   entry: 'sidebar.panellist',
   /** DSH's own brand: never used by embed-UI (R-UI-11). */
   brand: Object.freeze(['sidebar.brand.mark', 'sidebar.brand.name']),
-  /**
-   * The Fishball page: the `main` entry keyed as its sidebar entry. Entries by window (2026-11-21):
-   * one per window, id / key `fishball:<principalKey>` (was the one fixed key `fishball`).
-   */
+  /** The trusted hosted portal occupies the main panel. */
   main: 'main',
-  pageKeyPrefix: 'fishball:',
   /** Seats of managed marks and Hand over / Take back (S4 §2.2): absent without the connector's UI backend (requirements 1.34). */
   // UI-FIX-D (2026-11-18): Hand over / Take back sit in the header's utilities seat beside "Managed by" in header.actions.
   marks: Object.freeze(['conversation.session.header.actions', 'conversation.session.header.utilities', 'sidebar.workspaces.session.menu.item', 'sidebar.session.row.leading', 'sidebar.session.row.trailing']),

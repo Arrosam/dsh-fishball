@@ -19,6 +19,7 @@ import { TEST_HOMES } from 'dsh-connector-test-helpers/legacy'
 import { bootHost, newHome, until } from 'dsh-connector-test-helpers/legacy-host/host'
 import { findAll, textOf } from 'dsh-connector-test-helpers/page/react-shim'
 import { runtimeOf } from 'dsh-connector-test-helpers/page/boot'
+import { PORTAL } from '../draw/constants.mjs'
 import { openMainPage } from '../contract/embed/page.mjs'
 import { V3 } from 'dsh-connector-test-helpers/static/constants'
 import { BUDGET, FAKE, HOST, HTTP_OK, INTEGRATION, LISTEN_IP, PAGE_NAME, SCENARIO, SERVICE, SLOT } from './constants.mjs'
@@ -232,8 +233,8 @@ export async function openPage(t, sdk, setup, name = PAGE_NAME.ipv4, options = {
 }
 
 export const bySlot = (regs, slot) => regs.filter((r) => r.slot === slot)
-// Entries by window (2026-11-21): the window main entries are keyed `fishball:<principalKey>`.
-export const pageEntries = (page) => page.embed().filter((r) => r.slot === SLOT.main && String(r.key ?? '').startsWith(SLOT.pageKeyPrefix))
+// Hosted admission is only reachable through the instance settings portal action.
+export const pageEntries = (page) => page.embed().filter((r) => r.slot === SLOT.main && r.key === PORTAL.panelId)
 const iframes = (tree) => findAll(tree, (n) => n.tag === 'iframe')
 const pressables = (tree) => findAll(tree, (n) => typeof n.props.onClick === 'function')
 
@@ -244,19 +245,15 @@ export async function press(node) {
 }
 
 /**
- * "The user opens the Fishball entry" (UIM-UC-01 main 2): click embed-UI's sidebar entry, then
- * render the Fishball page (its `main` entry keyed `fishball`) and wait until it shows a frame or
- * `done(text)` holds for its text. Returns `{ view, iframe(), text(), pressables() }`.
+ * Open the hosted portal via the public service the instance settings action calls.
+ * Wait for a frame or for the supplied refusal predicate to hold.
  */
 export async function openFishball(page, { done = () => false } = {}) {
-  const entry = page.entries(SLOT.entry).find((e) => page.embed().some((r) => r.options === e.options))
-  if (entry) {
-    const fish = await page.mount(entry)
-    const target = pressables(fish.tree())[0]
-    if (target) await press(target)
-  }
-  const main = page.entries(SLOT.main).find((e) => pageEntries(page).some((r) => r.options === e.options))
-  if (!main) throw new Error('embed-UI registered no Fishball page (main, key fishball:<key>)')
+  const portal = page.service(PORTAL.serviceName)
+  if (!portal?.open()) throw new Error('embed-UI could not open the hosted Fishball portal')
+  const panel = page.activePanel()
+  const main = page.entries(SLOT.main).find((e) => panel === PORTAL.panelId && e.options.key === panel)
+  if (!main) throw new Error('embed-UI registered no hosted Fishball main panel')
   const view = await page.mount(main)
   const text = () => textOf({ children: view.tree() })
   await until(() => iframes(view.tree()).length > 0 || done(text()), BUDGET.readyMs, BUDGET.pollMs)

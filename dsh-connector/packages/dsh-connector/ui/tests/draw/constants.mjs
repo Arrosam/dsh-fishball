@@ -209,16 +209,14 @@ export const SLOT = Object.freeze({
   fishSize: 16,
 })
 
-/**
- * Entries by window (the user's requirement and contract D, 2026-11-21): one sidebar.panellist
- * entry per window of the backend snapshot, id `fishball:<principalKey>`, order -10 + i * 0.01
- * (i = 0-based snapshot index; above Plugins at 0 and Tasks at 10), and a main entry with the same
- * key. The label is the agent's name with only its first character capitalised, or `ID: <id>` for
- * a nameless agent. `absent` is the draw world's switch for an older locator without agentEntry.
- */
+/** Trusted portal selection and independent, opt-in quick access registrations. */
+export const PORTAL = Object.freeze({ serviceName: 'dshConnectorUiPortal', apiVersion: 1, panelId: 'fishball:hosted' })
 export const WINDOW = Object.freeze({
-  idPrefix: 'fishball:',
-  id: (key) => 'fishball:' + key,
+  idPrefix: 'connector-quick-access:',
+  id: (key) => 'connector-quick-access:' + key,
+  label: (name) => name + ' quick access',
+  url: 'https://quick-access.example.invalid/board',
+  frame: 'data-connector-quick-access-frame',
   order: (i) => -10 + i * 0.01,
   /** Plugins' and Tasks' own orders: every Fishball entry sorts before both. */
   plugins: 0,

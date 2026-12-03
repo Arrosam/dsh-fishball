@@ -1,32 +1,11 @@
-/**
- * Entries by window: what the browser half draws (the user's requirements 1–5 and contracts B, D;
- * 2026-11-21). The main DSH's sidebar (slot sidebar.panellist, above Plugins at order 0 and Tasks at
- * 10) shows one entry per connected agent that has a window this DSH can open, decided by
- * capability: embed-UI offers the hosted child's `agentEntry()` to the connector's UI backend, which
- * lists the enabled, paired, online agents whose entry an offered source claims. Entry i (snapshot
- * order) is id `fishball:<key>`, order -10 + i * 0.01, label = the name with its first character
- * capitalised (`ID: <id>` when nameless); it opens the main entry with the same key, whose header
- * title is the label. The attention light and the bubble's mark sit on the first entry only. While
- * the snapshot is unknown (hidden tab, a dropped stream not yet back) the entries stay as they are.
- * Written from the requirements and the contracts; no file under src/ was read.
- *
- * Techniques: BVA (0, 1, 2 entries; the orders), EP (capability vs identity; the label's first
- * character: lower, capitalised, non-ASCII, one character, digit, nameless; an older locator, an
- * empty or null agentEntry), Decision table (online × enabled × paired × claimed), State transition
- * (online / offline, offer / dispose, rename, a newer hosted entry, the instance going, hidden /
- * shown, stream dropped / back).
- *
- * Level: integration, the U-DRAW world (world.mjs): the real UI backend over FakeHandover and the
- * fake pair store, embed-UI's real host entry and browser chunks on a scripted page.
- */
+/** Quick access projection: explicit URLs, eligible principals, stable selection and attention. */
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { caseName } from 'dsh-connector-test-helpers/cases'
 import { FISH } from 'dsh-connector-test-helpers/static/icon-set'
 import { fakeTimers } from '../../../tests/oauth-web/fakes.mjs'
-import { FakePairStore } from '../../../tests/ui/fakes.mjs'
-import { assertFramed, fishEntries, mainEntries, mountFish, mountMain, mountOverlay, noticeNode, routePathOf } from './cases.mjs'
-import { ATTR, EXPECT, FIXTURE, SLOT, TAG, TEXT, TOOL, WAIT, WINDOW } from './constants.mjs'
+import { fishEntries, mainEntries, mountFish, mountOverlay, noticeNode, routePathOf } from './cases.mjs'
+import { ATTR, EXPECT, FIXTURE, PORTAL, SLOT, TAG, TEXT, TOOL, WAIT, WINDOW } from './constants.mjs'
 import { attrOf, byTag, hostWorld, openPage, row, subtreeOf, textIn, withAttr } from './world.mjs'
 
 const ID = Object.freeze({ bva: 'WIN-DRAW-BVA-01', cap: 'WIN-DRAW-EP-01', label: 'WIN-DRAW-EP-02', src: 'WIN-DRAW-EP-03', dt: 'WIN-DRAW-DT-01', light: 'WIN-DRAW-DT-02', st: 'WIN-DRAW-ST-01', unknown: 'WIN-DRAW-ST-02', open: 'WIN-DRAW-UC-01' })
@@ -35,7 +14,7 @@ const F = FIXTURE
 const A1 = WINDOW.agent(1, 'fishball2')
 const A2 = WINDOW.agent(2, 'Navigator')
 /** The label rule as the user gave it (requirement 3). */
-const labelOf = (p) => (p.name === null ? TEXT.idLabel(p.id) : p.name.charAt(0).toUpperCase() + p.name.slice(1))
+const labelOf = (p) => WINDOW.label(p.name === null ? TEXT.idLabel(p.id) : p.name.charAt(0).toUpperCase() + p.name.slice(1))
 /** An entry's label as DSH's sidebar resolves it (a string, or a function of the entry's locale). */
 const labelOfEntry = (e) => (typeof e.options.label === 'function' ? e.options.label() : e.options.label)
 const ids = (page) => fishEntries(page).map((e) => e.options.id)
@@ -44,20 +23,22 @@ const mainKeys = (page) => mainEntries(page).map((e) => e.options.key)
 const embedSlots = (page) => page.embedDrawn().filter((r) => r.slot === SLOT.fish || r.slot === SLOT.main)
 const same = (a, b) => JSON.stringify(a) === JSON.stringify(b)
 
-/**
- * A host with `agents` = [[principal, rowOver]]: the first is the hosted agent (paired under the
- * entry the child holds, so embed-UI's source claims it), each later one is paired under its own
- * entry and claimed by a second source straight on the backend (another row with a window here).
- * `claimOthers: false` leaves the later ones unclaimed.
- */
-async function windowsWorld(t, sdk, { agents = [[A1, { online: true }]], host = {}, page: pageOptions = {}, claimOthers = true } = {}) {
+/** Each listed agent publishes a URL unless excluded by the test partition. */
+async function windowsWorld(t, sdk, { agents = [[A1, { online: true }]], host = {}, page: pageOptions = {}, publish = () => true } = {}) {
   const w = await hostWorld(t, sdk, { windowAgent: false, ...host })
-  agents.forEach(([p], i) => w.pairs.bind(p, i === 0 ? F.hostedEntry : FakePairStore.entryOf(p.key)))
-  w.handover.set({ principals: agents.map(([p, over]) => ({ key: p.key, name: p.name, id: p.id, online: false, enabled: true, paired: true, ...over })) })
-  const others = agents.slice(1).map(([p]) => FakePairStore.entryOf(p.key))
-  const second = claimOthers && others.length ? w.offerWindows(others) : undefined
+  w.handover.set({ principals: agents.map(([p, over]) => row(p, over)) })
+  agents.forEach(([p], i) => { if (publish(i)) w.publishAccess(p.key) })
   const page = await openPage(t, w, pageOptions)
-  return { w, page, second }
+  return { w, page }
+}
+const mountAccess = (page, index = 0) => {
+  const entry = mainEntries(page)[index]
+  return page.mount(SLOT.main, {}, (e) => e === entry)
+}
+async function assertAccessFrame(page, view, w) {
+  assert.ok(await page.waitFor(() => withAttr(view.tree(), WINDOW.frame).length === EXPECT.once))
+  assert.equal(withAttr(view.tree(), WINDOW.frame)[0].props.src, WINDOW.url)
+  assert.deepEqual(w.child.admissions, [], 'quick access must never mint a trusted admission')
 }
 const expectEntries = async (page, keys, what) => {
   const want = keys.map(WINDOW.id)
@@ -70,18 +51,20 @@ const headerTitle = (view, label) => { const header = byTag(view.tree(), 'header
 
 export function registerWindowDrawCases(sdk) {
   // ---------------------------------------------------------------- BVA: how many entries
-  draw(sdk, ID.bva, '0 (no agent)', 'no connected agent → no sidebar.panellist entry and no main entry from embed-UI (no hint entry either)', async (t) => {
+  draw(sdk, ID.bva, '0 (no agent)', 'no connected agent → no quick access; only the trusted main panel remains', async (t) => {
     const { w, page } = await windowsWorld(t, sdk, { agents: [] })
     await page.settle()
-    assert.deepEqual(w.backend.snapshot().windows, [])
-    assert.deepEqual(embedSlots(page).map((r) => r.slot + '#' + (r.id ?? r.key)), [])
+    assert.deepEqual(w.backend.snapshot().quickAccess, [])
+    await expectEntries(page, [], 'no quick access without a publisher')
+    assert.deepEqual(embedSlots(page).map((r) => r.key), [PORTAL.panelId])
   })
-  draw(sdk, ID.bva, '0 (no instance)', 'a connected agent but no instance (no dshInstanceChild) → no entry, no main entry, no hint entry', async (t) => {
+  draw(sdk, ID.bva, '0 (no instance)', 'a connected publisher needs no hosted instance for quick access', async (t) => {
     const { page } = await windowsWorld(t, sdk, { host: { child: null } })
     await page.settle()
-    assert.deepEqual(embedSlots(page).map((r) => r.slot + '#' + (r.id ?? r.key)), [])
+    await expectEntries(page, [A1.key], 'quick access with no instance')
+    assert.equal(embedSlots(page).some((r) => r.key === PORTAL.panelId), false)
   })
-  draw(sdk, ID.bva, '1', `one window-capable agent → one entry fishball:<key>, order ${WINDOW.order(0)}, its label; one main entry with the same key`, async (t) => {
+  draw(sdk, ID.bva, '1', `one window-capable agent → one entry connector-quick-access:<key>, order ${WINDOW.order(0)}, its label; one main entry with the same key`, async (t) => {
     const { page } = await windowsWorld(t, sdk)
     await expectEntries(page, [A1.key], 'one entry')
     const [entry] = fishEntries(page)
@@ -97,7 +80,7 @@ export function registerWindowDrawCases(sdk) {
     assert.ok(orders.every((o) => o < WINDOW.plugins && o < WINDOW.tasks), 'an entry sorts after Plugins or Tasks: ' + orders)
     assert.deepEqual(labels(page), [labelOf(A1), labelOf(A2)])
   })
-  draw(sdk, ID.bva, '2 (order)', 'the second source\'s agent listed first in principals() → it is entry 0 (order -10), the hosted one entry 1', async (t) => {
+  draw(sdk, ID.bva, '2 (order)', 'the second publisher moves first in principals() → its entry is first', async (t) => {
     const { w, page } = await windowsWorld(t, sdk, { agents: [[A1, { online: true }], [A2, { online: true }]] })
     await expectEntries(page, [A1.key, A2.key], 'two entries')
     w.handover.set({ principals: w.handover.principals().reverse() })
@@ -106,47 +89,29 @@ export function registerWindowDrawCases(sdk) {
   })
 
   // ---------------------------------------------------------------- EP: capability, not identity
-  draw(sdk, ID.cap, 'Fishball without a window', 'a connected agent named "Fishball" whose entry no source claims → no entry; the claimed agent beside it has one', async (t) => {
-    const { page } = await windowsWorld(t, sdk, { agents: [[A2, { online: true }], [F.fishball, { online: true }]], claimOthers: false })
-    await expectEntries(page, [A2.key], 'only the claimed agent')
+  draw(sdk, ID.cap, 'Fishball without a window', 'a connected agent named "Fishball" without a published URL → no entry; the publisher beside it has one', async (t) => {
+    const { page } = await windowsWorld(t, sdk, { agents: [[A2, { online: true }], [F.fishball, { online: true }]], publish: (i) => i === 0 })
+    await expectEntries(page, [A2.key], 'only the publisher')
   })
-  draw(sdk, ID.cap, 'non-Fishball with a window', 'a connected agent that is not a Fishball (Navigator), claimed by a source → it gets an entry labelled "Navigator"', async (t) => {
+  draw(sdk, ID.cap, 'non-Fishball with a window', 'a connected agent that is not a Fishball (Navigator), publishing a URL → it gets an entry labelled "Navigator quick access"', async (t) => {
     const { page } = await windowsWorld(t, sdk, { agents: [[A2, { online: true }]] })
     await expectEntries(page, [A2.key], 'the non-Fishball entry')
     assert.deepEqual(labels(page), [labelOf(A2)])
   })
 
-  // ---------------------------------------------------------------- EP: the host half's source (contract B)
-  for (const [part, agentEntry] of [['null', null], ['empty string', ''], ['older locator (no agentEntry)', WINDOW.absent], ['another entry', WINDOW.otherEntry]]) {
-    draw(sdk, ID.src, part, `the locator's agentEntry is ${part} → the hosted agent is not claimed: no entry`, async (t) => {
-      const { w, page } = await windowsWorld(t, sdk, { host: { child: { agentEntry } } })
-      await page.settle()
-      assert.deepEqual(w.backend.snapshot().windows, [])
-      assert.deepEqual(ids(page), [])
-    })
-  }
-  draw(sdk, ID.src, 'follows onChange', 'agentEntry null → no entry; the child records the agent\'s entry (onChange) → its entry appears; a newer entry nobody is paired under → it goes', async (t) => {
-    const { w, page } = await windowsWorld(t, sdk, { host: { child: { agentEntry: null } } })
-    await expectEntries(page, [], 'no entry yet')
-    w.child.setAgentEntry(F.hostedEntry)
-    await expectEntries(page, [A1.key], 'the entry after the record')
-    w.child.setAgentEntry(WINDOW.otherEntry)
-    await expectEntries(page, [], 'no entry after a newer unpaired entry')
-  })
-  draw(sdk, ID.src, 'instance goes / comes', 'the instance row switched off → the offer is disposed and the entry goes; on again → it comes back', async (t) => {
+  // The hosted locator must not grant or withdraw any sidebar item.
+  draw(sdk, ID.src, 'locator changes', 'quick access survives a hosted locator change and disposal', async (t) => {
     const { w, page } = await windowsWorld(t, sdk)
-    await expectEntries(page, [A1.key], 'the entry')
+    await expectEntries(page, [A1.key], 'the published URL')
+    w.child.setAgentEntry(null)
     await w.setInstance(true)
-    await expectEntries(page, [], 'no entry without the instance')
-    assert.deepEqual(w.backend.snapshot().windows, [])
-    await w.setInstance(false)
-    await expectEntries(page, [A1.key], 'the entry back with the instance')
+    await expectEntries(page, [A1.key], 'quick access does not depend on the instance')
   })
 
   // ---------------------------------------------------------------- DT: connected = online, enabled, paired
   for (const [rule, title, over] of [[1, 'online, enabled, paired', { online: true }], [2, 'offline', { online: false }], [3, 'disabled', { online: true, enabled: false }], [4, 'unpaired', { online: true, paired: false }]]) {
     const listed = rule === 1
-    draw(sdk, ID.dt, 'rule ' + rule, `the claimed agent ${title} → ${listed ? 'one entry' : 'no entry'}`, async (t) => {
+    draw(sdk, ID.dt, 'rule ' + rule, `the publishing agent ${title} → ${listed ? 'one entry' : 'no entry'}`, async (t) => {
       const { page } = await windowsWorld(t, sdk, { agents: [[A1, over]] })
       await expectEntries(page, listed ? [A1.key] : [], title)
     })
@@ -154,23 +119,23 @@ export function registerWindowDrawCases(sdk) {
 
   // ---------------------------------------------------------------- EP: the label
   for (const [part, name, label] of WINDOW.labels) {
-    draw(sdk, ID.label, part, `name ${JSON.stringify(name)} → label ${JSON.stringify(label)} on the entry and as the window's header title`, async (t) => {
+    draw(sdk, ID.label, part, `name ${JSON.stringify(name)} → label ${JSON.stringify(WINDOW.label(label))} on the entry and as the window's header title`, async (t) => {
       const { w, page } = await windowsWorld(t, sdk, { agents: [[WINDOW.agent(9, name), { online: true }]] })
       await expectEntries(page, [WINDOW.agent(9, name).key], 'the entry')
-      assert.equal(labelOfEntry(fishEntries(page)[0]), label)
-      const view = await mountMain(page)
-      await assertFramed(page, view, w)
-      assert.ok(await page.waitFor(() => headerTitle(view, label)), 'the header does not show ' + JSON.stringify(label) + ': ' + textIn(byTag(view.tree(), 'header')))
+      assert.equal(labelOfEntry(fishEntries(page)[0]), WINDOW.label(label))
+      const view = await mountAccess(page)
+      await assertAccessFrame(page, view, w)
+      assert.ok(await page.waitFor(() => headerTitle(view, WINDOW.label(label))), 'the header does not show ' + JSON.stringify(label) + ': ' + textIn(byTag(view.tree(), 'header')))
     })
   }
   draw(sdk, ID.label, 'nameless', `a nameless agent → "${TEXT.idLabel(WINDOW.namelessId)}" (not capitalised), entry and header`, async (t) => {
     const nameless = { ...WINDOW.agent(8, null), id: WINDOW.namelessId }
     const { w, page } = await windowsWorld(t, sdk, { agents: [[nameless, { online: true }]] })
     await expectEntries(page, [nameless.key], 'the entry')
-    assert.equal(labelOfEntry(fishEntries(page)[0]), TEXT.idLabel(WINDOW.namelessId))
-    const view = await mountMain(page)
-    await assertFramed(page, view, w)
-    assert.ok(await page.waitFor(() => headerTitle(view, TEXT.idLabel(WINDOW.namelessId))), 'the header does not show the ID label')
+    assert.equal(labelOfEntry(fishEntries(page)[0]), labelOf(nameless))
+    const view = await mountAccess(page)
+    await assertAccessFrame(page, view, w)
+    assert.ok(await page.waitFor(() => headerTitle(view, labelOf(nameless))), 'the header does not show the ID label')
   })
 
   // ---------------------------------------------------------------- UC: each entry opens its own window
@@ -178,7 +143,7 @@ export function registerWindowDrawCases(sdk) {
     const { page } = await windowsWorld(t, sdk, { agents: [[A1, { online: true }], [A2, { online: true }]] })
     await expectEntries(page, [A1.key, A2.key], 'two entries')
     for (const [i, p] of [A1, A2].entries()) {
-      const view = await mountMain(page, i)
+      const view = await mountAccess(page, i)
       assert.ok(await page.waitFor(() => headerTitle(view, labelOf(p))), `window ${i} header: ${textIn(byTag(view.tree(), 'header'))}`)
       await view.unmount()
     }
@@ -236,17 +201,18 @@ export function registerWindowDrawCases(sdk) {
     await expectEntries(page, [A2.key], 'the second alone')
     assert.equal(fishEntries(page)[0].options.order, WINDOW.order(0))
   })
-  draw(sdk, ID.st, 'source offered / disposed', 'an agent with a window from a second source: disposed → its entry goes; the hosted entry stays', async (t) => {
-    const { page, second } = await windowsWorld(t, sdk, { agents: [[A1, { online: true }], [A2, { online: true }]] })
+  draw(sdk, ID.st, 'URL withdrawn', 'clearing the second published URL removes only that sidebar entry and its panel', async (t) => {
+    const { w, page } = await windowsWorld(t, sdk, { agents: [[A1, { online: true }], [A2, { online: true }]] })
     await expectEntries(page, [A1.key, A2.key], 'two entries')
-    second.dispose()
-    await expectEntries(page, [A1.key], 'the hosted entry only')
+    w.publishAccess(A2.key, null)
+    await expectEntries(page, [A1.key], 'the remaining published URL')
+    assert.equal(page.entries(SLOT.main).some((e) => e.options.key === WINDOW.id(A2.key)), false)
   })
   draw(sdk, ID.st, 'rename', 'a rename → the entry is re-labelled and the open window\'s header shows the new label', async (t) => {
     const { w, page } = await windowsWorld(t, sdk)
     await expectEntries(page, [A1.key], 'the entry')
-    const view = await mountMain(page)
-    await assertFramed(page, view, w)
+    const view = await mountAccess(page)
+    await assertAccessFrame(page, view, w)
     const renamed = { ...A1, name: F.renamed.toLowerCase() }
     w.pairs.rename(A1.key, renamed.name)
     w.handover.patch(A1.key, { name: renamed.name })

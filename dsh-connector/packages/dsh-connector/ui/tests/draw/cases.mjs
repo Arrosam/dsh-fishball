@@ -15,7 +15,7 @@ import path from 'node:path'
 import test from 'node:test'
 import { caseName } from 'dsh-connector-test-helpers/cases'
 import {
-  ATTR, BACKEND, CHILD, CODES, DECIDED, DIAGNOSTIC, EMBED, EXPECT, FIXTURE, HTTP, MARKUP_TAGS, PAGE_HOST, REFUSAL, ROUTE, SERVICE,
+  ATTR, BACKEND, CHILD, CODES, DECIDED, DIAGNOSTIC, EMBED, EXPECT, FIXTURE, HTTP, MARKUP_TAGS, PAGE_HOST, PORTAL, REFUSAL, ROUTE, SERVICE,
   SLOT, TAG, TEXT, TOOL, UI_KEYS, WAIT, WINDOW,
 } from './constants.mjs'
 import { attrOf, byTag, fishProps, hasBoldId, hostWorld, lightOf, openPage, press, row, sessionProps, subtreeOf, textIn, type, until, withAttr } from './world.mjs'
@@ -31,14 +31,16 @@ const relative = (absolute) => absolute.slice(ROUTE.absolutePrefix.length)
 
 /**
  * Host + page; `principals` are fixture principals (`{online}` per row via `over`), `managed` maps session → principal.
- * Entries by window (2026-11-21): without `principals` the world's default hosted Fishball agent
- * has the one window; given `principals` replace it, and the first of them is paired under the
- * hosted entry the child holds, so it is the agent with a window here (by capability, not name).
+ * Draw cases that exercise the fish icon get one synthetic published URL unless they opt out.
  */
-export async function world(t, sdk, { host: hostOptions = {}, page: pageOptions = {}, principals, managed = [] } = {}) {
+export async function world(t, sdk, { host: hostOptions = {}, page: pageOptions = {}, principals, managed = [], quickAccess = true } = {}) {
   const w = await hostWorld(t, sdk, hostOptions)
   if (principals?.length) w.pairs.bind(principals[0][0], FIXTURE.hostedEntry)
   if (principals !== undefined || managed.length) w.handover.set({ ...(principals === undefined ? {} : { principals: principals.map(([p, over]) => row(p, over)) }), managed: managed.map(([sessionId, p]) => ({ sessionId, principal: p })) })
+  if (quickAccess && w.child) {
+    const agent = principals === undefined ? P.fishball : principals[0]?.[0]
+    if (agent) w.publishAccess(agent.key)
+  }
   const page = await openPage(t, w, pageOptions)
   return { w, page }
 }
@@ -47,8 +49,7 @@ const offline = (p) => [p, { online: false }]
 
 // --------------------------------------------------------------------------------------------- page readers
 
-// Entries by window (2026-11-21): embed-UI's sidebar entries are `fishball:<key>`, one per window,
-// ordered by `order`; the window of entry i is the main entry with the same key.
+// Quick access registrations are separate from the trusted portal and share their sidebar/main key.
 const isFish = (entry) => String(entry.options.id ?? '').startsWith(WINDOW.idPrefix)
 const isMain = (entry) => String(entry.options.key ?? '').startsWith(WINDOW.idPrefix)
 /** Embed-UI's sidebar entries in row order (DSH sorts by `order`; ties keep registration order). */
@@ -57,8 +58,13 @@ export const fishEntries = (page) => page.entries(SLOT.fish).filter(isFish).map(
 export const mainEntries = (page) => fishEntries(page).map((f) => page.entries(SLOT.main).find((m) => isMain(m) && m.options.key === f.options.id)).filter(Boolean)
 /** Mounts the `index`-th sidebar entry (the first by default: the one that carries the attention light). */
 export const mountFish = (page, index = 0) => { const entry = fishEntries(page)[index]; return page.mount(SLOT.fish, fishProps(), (e) => e === entry) }
-/** Mounts the window of the `index`-th entry. */
-export const mountMain = (page, index = 0) => { const entry = mainEntries(page)[index]; return page.mount(SLOT.main, {}, (e) => e === entry) }
+/** Opens the trusted panel through the same service as the instance settings action. */
+export async function mountMain(page) {
+  assert.ok(await page.waitFor(() => page.portal()), 'no hosted portal service')
+  assert.equal(page.portal().open(), true, 'the hosted portal did not open')
+  assert.equal(page.activePanel(), PORTAL.panelId)
+  return page.mount(SLOT.main, {}, (e) => e.options.key === page.activePanel())
+}
 export const mountOverlay = (page) => page.mount(SLOT.overlay)
 export const mountHeader = (page, sessionId = S1) => page.mount(SLOT.header, sessionProps(sessionId))
 export const mountRowMark = (page, sessionId = S1) => page.mount(SLOT.rowLeading, sessionProps(sessionId))
@@ -172,9 +178,8 @@ export const assertBold = (node, p) => assert.equal(hasBoldId(node), p.name === 
 export function registerUDrawCases(sdk) {
   // ============================================================ Use cases
   draw(sdk, 'UDRAW-UC-01', 'main', 'C + I + U: the window frames the one-time admit url and POSTs opened once', 'UIM-UC-01, R-UI-02, Q-G3, §13.6', async (t) => {
-    const { w, page } = await world(t, sdk)
-    // Entries by window (2026-11-21): one window-capable agent (the hosted Fishball) → one entry.
-    assert.equal(fishEntries(page).length, EXPECT.once, 'fish entries')
+    const { w, page } = await world(t, sdk, { quickAccess: false })
+    assert.deepEqual(page.entries(SLOT.fish), [], 'hosted Fishball has no fixed sidebar entry')
     const view = await mountMain(page)
     assert.equal(withAttr(view.tree(), ATTR.embed).filter((n) => n.tag === TAG.section).length, EXPECT.once, 'section[data-fishball-embed]')
     await assertFramed(page, view, w)
@@ -347,8 +352,8 @@ export function registerUDrawCases(sdk) {
         assert.deepEqual(page.embedDrawn().filter((x) => x.slot === SLOT.fish || x.slot === SLOT.main).map((x) => x.id ?? x.key), [], 'an entry without a window')
         return
       }
-      assert.ok(page.live().some((x) => x.slot === SLOT.fish && x.id === WINDOW.id(P.fishball.key)), 'no fish (sidebar.panellist id fishball:<key>)')
-      assert.ok(page.live().some((x) => x.slot === SLOT.main && x.key === WINDOW.id(P.fishball.key)), 'no main entry keyed fishball:<key>')
+      assert.ok(page.live().some((x) => x.slot === SLOT.fish && x.id === WINDOW.id(P.fishball.key)), 'no opt-in quick access entry')
+      assert.ok(page.live().some((x) => x.slot === SLOT.main && x.key === PORTAL.panelId), 'no hosted portal in main')
       // DESIGN.md §28: the marks seats are the connector's part (packages/dsh-connector/tests/marks); embed-UI keeps the overlay.
       assert.ok(page.embedDrawn().some((x) => x.slot === SLOT.overlay), 'nothing of embed-UI in ' + SLOT.overlay)
       const fish = await mountFish(page)
