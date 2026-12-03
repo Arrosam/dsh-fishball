@@ -27,6 +27,8 @@ import { registerGuide } from './src/guide.js'
 import { registerReminder } from './src/reminder.js'
 import { activeBindings, closeBindings, zoneOf } from './src/tasks.js'
 
+const INITIAL_CYCLE = 'initial'
+
 export const name = NAMESPACE
 // `storage` + `storageDomain` for the board, `connection` for the routes; `fishballInstance` and
 // `llm` are looked up, never injected, so the row loads without core (R-FB-06).
@@ -71,9 +73,8 @@ export async function apply(ctx) {
     disposers.push(() => { disposed = true; clearTimeout(settleTimer) })
     // Migration has settled, but startup reconciliation has not begun: only new commits count.
     disposers.push(watchStatusNotices({ store, instance: current, logger }))
-    // Fishball may be told only while it is idle and not stopped by its owner. Core has no permission
-    // cards any more (the user, 2026-11-30: only Fishball asks the user), so no card holds a wake.
-    const deliverable = (doc) => doc.paused === null && live !== undefined && live.status !== HOST.running
+    // The turn-end event can precede the idle edge. Do not reserve against the previous stop then.
+    const deliverable = (doc) => doc.paused === null && live?.status === HOST.idle && pendingStop === undefined
     const sessions = createSessions({
       instance: current, logger,
       onChange: () => { notifyChanged(); void scheduler.evaluate() },
@@ -131,6 +132,8 @@ export async function apply(ctx) {
     async function stopped(stopKey) {
       if (disposed) return
       await refresh()
+      if (pendingStop !== stopKey) return
+      pendingStop = undefined
       await scheduler.evaluate(stopKey)
     }
     disposers.push(instance.manager.registerSetup(NAMESPACE, (agentCtx, agent) => {
@@ -151,6 +154,8 @@ export async function apply(ctx) {
         if (reason?.kind === HOST.aborted && reason.reason?.kind === HOST.humanCancel) {
           // The owner's Stop of Fishball pauses automatic delivery until they speak or resume.
           // A stop held before it is dropped: the owner's Stop is not a stop that continues work.
+          pendingStop = undefined
+          clearTimeout(settleTimer)
           void store.change((doc) => ({ doc: { ...doc, heldStop: null, paused: { reason: PAUSE_REASON.ownerStop, at: now() } } })).catch(() => {})
           return
         }
@@ -158,17 +163,18 @@ export async function apply(ctx) {
         const key = pendingStop
         // The agent may still read running right after turn/end; the idle edge (or this delay) evaluates it.
         clearTimeout(settleTimer)
-        settleTimer = setTimeout(() => { if (pendingStop === key && agent.status !== HOST.running) { pendingStop = undefined; void stopped(key) } }, SCHEDULE.settleMs)
+        settleTimer = setTimeout(() => { if (pendingStop === key && agent.status === HOST.idle) void stopped(key) }, SCHEDULE.settleMs)
         settleTimer.unref?.()
       })
       agentCtx.on(HOST.agentStatus, ({ agent: subject, status }) => {
         if (subject !== agent || status !== HOST.idle) return
         const key = pendingStop
-        pendingStop = undefined
         void (key === undefined ? scheduler.evaluate() : stopped(key))
       })
       agentCtx.effect(() => () => { if (live === agent) live = undefined })
-      void refresh().then(() => scheduler.evaluate())
+      const lastStop = agent.session.snapshotEvents?.().findLast((event) => event.type === HOST.turnEnd)
+      const bootstrap = agent.session.id + TEXT.keySeparator + (lastStop?.seq ?? INITIAL_CYCLE)
+      void refresh().then(() => { if (!disposed && pendingStop === undefined) return scheduler.evaluate(bootstrap) })
     }))
 
     // The board on core's one page stream; the page tells the owner's zone in its query.

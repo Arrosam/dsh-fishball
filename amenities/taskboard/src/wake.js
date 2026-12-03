@@ -2,8 +2,8 @@
  * When a task wakes Fishball, and what the notice says (contract §5; proposal "When a task wakes
  * Fishball" and "Fixed host text per task entry"). Pure.
  *
- * A task is eligible when it is in_progress (a todo task never wakes Fishball, whatever its routine;
- * the owner's Reopen sends its own one-time wake, owner.js), not held by an import, not expired, and none
+ * The scheduler nudges once for each actionable Todo version independently of routines.
+ * In-progress eligibility means the task is not held by an import, not expired, and none
  * of its attached sessions is running, waiting or unknown. Zero attachments count as zero running; an
  * unknown state never wakes (the user, 2026-11-29: an unconfirmed state never acts on its own); a
  * waiting one never wakes either: its question reaches Fishball through its normal channel (the
@@ -18,7 +18,6 @@ const HOLDING_STATES = Object.freeze([SESSION_STATE.running, SESSION_STATE.waiti
 
 /** The instruction each entry ends with, chosen from the task's status at issue (never composed by a model). */
 export const WAKE_TEXT = Object.freeze({
-  // Only the owner's Reopen wake carries a todo entry: a todo task never wakes Fishball on its own.
   [STATUS.todo]: `Attach a managed session to this task (${TOOL.attach}) to start it; the host moves it to in_progress on attach, and you cannot set in_progress yourself. A todo task does not wake you again. You may also mark it dropped.`,
   [STATUS.inProgress]: 'No attached session is running. Mark this task blocked, awaiting_review, done or dropped, or prompt its attached session(s) to continue (a running session keeps the task in_progress).',
   unattached: ' Attach a session first if continuing.',
