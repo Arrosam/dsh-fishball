@@ -156,16 +156,16 @@ from `todo` or `awaiting_review`; only `in_progress` and `blocked` may enter `aw
 `in_progress` may become `blocked` by hand (`todo` leaves by hand only to `dropped`); `in_progress` is never set by hand.
 
 0. **Waiting forces `blocked`.** While any attached session is `waiting`, each open task it is
-   attached to without an authored block becomes `blocked` with `blockedReason: 'waiting_for_owner'`
-   and stays there; waiting beats running (one waiting, one running: `blocked`). When no
+   attached to becomes `blocked` with `blockedReason: 'waiting_for_owner'` (replacing any authored
+   block) and stays there; waiting beats running (one waiting, one running: `blocked`). When no
    attached session waits any more and none is `unknown`, the task returns to `in_progress` and the
    usual rules apply (with nothing running it wakes Fishball; an unknown session moves nothing, so the
    task stays blocked until its state is known). A routine that expired meanwhile is applied once
    the wait has ended (§6).
-1. **Running forces `in_progress`.** Whenever an attached session is confirmed `running`, each open
-   task it is attached to that is not `in_progress` and has no authored block becomes `in_progress`
-   (including a legacy or expired block and `awaiting_review` for rework), and stays there while any
-   attached session runs, unless one waits (rule 0).
+1. **Running forces `in_progress`.** A confirmed running attachment moves its open task to
+   `in_progress`, including from `blocked`, `watching` or `awaiting_review`, unless another
+   attachment is waiting (rule 0). This retires any earlier authored block or pending review: late
+   replies and review actions cannot change the superseded task. Closed tasks are never reopened.
 2. **Nobody sets `in_progress` by hand.** A manual `in_progress` is refused: from `todo`
    `START_VIA_ATTACH`, from any other status `IN_PROGRESS_VIA_RUNNING_SESSION`.
 3. **Attaching starts a `todo` task.** A verified attach to a `todo` task records the binding and

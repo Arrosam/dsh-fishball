@@ -121,8 +121,6 @@ export function closeBindings(doc, match, reason, at) {
 
 /** The status and reason the host forces from observed session state. */
 function hostChange(task, sessions) {
-  // Native waits keep their original lifecycle; an authored block owns its own unblock condition.
-  if (task.status === STATUS.blocked && task.block) return undefined
   if (forcedBlocked(task, sessions)) return { status: STATUS.blocked, blockedReason: BLOCKED_REASON.waitingForOwner }
   if (waitEnded(task, sessions) || forcedInProgress(task, sessions)) return { status: STATUS.inProgress }
   return undefined
@@ -144,7 +142,10 @@ export function forceHostStatuses(doc, stateOf, { at, held = new Set() }) {
     const change = hostChange(task, sessionsOf(doc, task.id, stateOf))
     if (change === undefined) return task
     moved.push(task.id)
-    return revisedTask(task, change, at)
+    // Trusted session state supersedes an authored block, even for blocked → blocked (native wait).
+    // Removing its identity also fences stale feedback replies under the same writer.
+    const { block: _superseded, ...next } = revisedTask(task, change, at)
+    return next
   })
   if (moved.length === 0) return { doc, moved }
   return { doc: withTasks(doc, tasks, { at }), moved }
