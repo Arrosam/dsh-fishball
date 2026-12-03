@@ -26,6 +26,13 @@ const F = {
     admitted: 'admitted',
   }),
   scheduleChange: { kind: 'schedule' },
+  background: Object.freeze({
+    pending: 'fishball-core-pending-requests',
+    quietPlugins: Object.freeze(['fishball-heartbeat', 'fishball-taskboard', 'fbtest-generic-notice']),
+    raw: 'Reminder: a managed-session permission request is still undecided.',
+    final: '**这项权限申请仍在等你确认。**',
+    noticeKind: 'fishball-notice', noticeForm: 'plugin', queued: 'queued',
+  }),
   input: 'What is the build status?', quiet: 'A routine check happened.', worker: 'The worker verified that the build passed.',
   intro: 'I’m Fishball. What would you like to customize? The build passed.',
   draft: 'I will check the schedule first.', finalA: '**Build passed.**', finalB: '\nNo warnings.',
@@ -165,6 +172,47 @@ test('direct reply: coordinator selects short and long Markdown after tool activ
   assert.equal(outputs.length, calls.length, 'each coordinator call ran to a result')
   assert.ok(outputs[1].seq < between?.seq && between.seq < calls[2].seq, 'narration is between executions, not the final reply')
   assert.deepEqual(selectedReplies(journal), [[short], [long]], 'exactly the two completed replies qualify, in turn order')
+})
+
+async function wakeWithTool(world, pluginId) {
+  const { h, sessionId } = world
+  const B = F.background
+  const before = (await journalOf(world)).at(-1).seq
+  await h.call('queue', { sessionId, scripts: [[{ tool: F.listTool, args: {} }], step(B.final)] })
+  const receipt = await h.call('managerNotify', { pluginId, dedupeKey: pluginId + ':direct-reply', text: B.raw, wake: true })
+  assert.equal(receipt.status, B.queued, 'the manager must accept the wake')
+  await h.call('idle', { sessionId })
+
+  const events = (await journalOf(world)).filter(({ seq }) => seq > before)
+  const origins = eventsOf(events, CORE_WORLD.userMessage).filter(({ data }) => data.content.some(({ text }) => text === B.raw))
+  assert.equal(origins.length, 1, 'this background notice must have reached the model')
+  assert.deepEqual(origins[0].data.source, { kind: B.noticeKind, form: B.noticeForm, pluginId })
+  assert.equal(eventsOf(events, CORE_WORLD.userMessage).some(({ data }) => data.source?.kind === 'user'), false, 'an owner input must not make this wake eligible')
+  const [call, ...more] = eventsOf(events, F.grouping.call)
+  assert.equal(call?.data.name, F.listTool)
+  assert.deepEqual(more, [], 'one tool call, not a second tool step')
+  const result = eventsOf(events, F.grouping.result).find(({ data }) => data.message.source.callId === call.data.callId)
+  assert.ok(result && !result.data.message.isError, 'the read-only tool must have run successfully')
+  const [end] = eventsOf(events, F.end)
+  assert.equal(end?.data.reason.kind, 'completed')
+  const terminal = eventsOf(events, F.assistant).at(-1)
+  assert.ok(result.seq < terminal?.seq && terminal.seq < end.seq, 'the final answer is after the tool and before turn close')
+  assert.deepEqual(terminal.data.message.content.map(({ text }) => text), [B.final], 'a complete terminal reply exists in native history')
+  return selectedReplies(events)
+}
+
+test('direct reply: a pending-request reminder publishes its short final Markdown after a tool call', OPTIONS, async (t) => {
+  const B = F.background
+  const world = await manager(t)
+  assert.deepEqual(await wakeWithTool(world, B.pending), [[B.final]], 'the pending permission report must be selected for a bubble')
+})
+
+test('direct reply: a heartbeat, taskboard wake and generic notice cannot publish even identical final Markdown', OPTIONS, async (t) => {
+  const B = F.background
+  const world = await manager(t)
+  for (const pluginId of B.quietPlugins) {
+    assert.deepEqual(await wakeWithTool(world, pluginId), [], pluginId + ' must remain quiet')
+  }
 })
 
 test('direct reply: only an admitted Mail wake selects a chat report', OPTIONS, async (t) => {
