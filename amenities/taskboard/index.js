@@ -13,6 +13,7 @@ import { defineDomain } from '@deepseek-ai/dsh-storage-domain'
 import { followInstance, reportCoreMissing } from 'fishball-shared/instance-follower'
 import { END_REASON, HOST, LOG, NAMESPACE, PAUSE_REASON, SCHEDULE, CODE, TEXT } from './src/constants.js'
 import { openStore } from './src/store.js'
+import { loadRollbackSnapshot, snapshotService } from './src/rollback-snapshot.js'
 import { cutover, settleStoredReviews } from './src/migration.js'
 import { createModelPort } from './src/model.js'
 import { createSessions } from './src/sessions.js'
@@ -34,10 +35,13 @@ export const inject = ['storage', 'storageDomain', 'connection']
 export async function apply(ctx) {
   const now = Date.now
   const logger = ctx.logger(NAMESPACE)
-  const store = await openStore(ctx, { defineDomain })
-  ctx.effect(() => () => store.close())
-  await cutover(ctx, store, { defineDomain, now })
-  await settleStoredReviews(store, now)
+  const snapshot = await loadRollbackSnapshot(ctx)
+  const store = snapshot === undefined ? await openStore(ctx, { defineDomain }) : undefined
+  if (store) {
+    ctx.effect(() => () => store.close())
+    await cutover(ctx, store, { defineDomain, now })
+    await settleStoredReviews(store, now)
+  }
   const model = createModelPort(ctx)
   let models = { at: Number.NEGATIVE_INFINITY, list: Promise.resolve([]) }
   const modelList = () => {
@@ -50,10 +54,21 @@ export async function apply(ctx) {
   const changed = new Set()
   const onBoard = (fn) => { changed.add(fn); return () => changed.delete(fn) }
   const notifyChanged = () => { for (const fn of changed) { try { fn() } catch { /* a listener never fails another */ } } }
-  ctx.effect(() => store.onChange(notifyChanged))
+  if (store) ctx.effect(() => store.onChange(notifyChanged))
   ctx.effect(() => registerRoutes(ctx, { service: () => bound, models: modelList, onBoard }))
 
   const binding = followInstance(ctx, HOST, (instance) => {
+    // An existing v2 snapshot is authoritative. Do not install writers, reconciliation, tools,
+    // worker interception or schedulers for that profile on rollback.
+    if (snapshot !== undefined) {
+      const service = snapshotService(snapshot.doc, instance, now)
+      bound = service
+      const topic = service && instance[HOST.pageMember]?.register?.(HOST.pageTopic, {
+        frame: () => ({ managerSessionId: instance.manager.sessionId?.() ?? null, board: service.view() }),
+        onChange: onBoard,
+      })
+      return () => { if (bound === service) bound = undefined; topic?.() }
+    }
     const current = () => (ctx.get(HOST.service) === instance ? instance : undefined)
     const disposers = []
     let disposed = false

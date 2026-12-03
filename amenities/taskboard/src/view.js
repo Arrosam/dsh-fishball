@@ -46,8 +46,9 @@ const routineView = (routine, wake, { now, timeZone }) => ({
 })
 
 /** One task as the read tool and the UI show it. */
-export function taskView(doc, task, { stateOf, now, timeZone }) {
+export function taskView(doc, task, { stateOf, now, timeZone, readOnly }) {
   const sessions = sessionsOf(doc, task.id, stateOf)
+  if (readOnly) return { ...task, sessions, allowed: [], activity: [] }
   const routine = doc.routines[task.id]
   const lock = lockView(task, sessions)
   return {
@@ -63,7 +64,7 @@ export function taskView(doc, task, { stateOf, now, timeZone }) {
  * The whole board. `listed`: the managed sessions the targets list now, so the ones attached to no
  * task show as unassigned (never as new tasks).
  */
-export function boardView(doc, { stateOf, now, timeZone, targets, listed, managerSessionId, taskIds }) {
+export function boardView(doc, { stateOf, now, timeZone, targets, listed, managerSessionId, taskIds, readOnly }) {
   const attached = new Set(activeBindings(doc).map(sessionKey))
   const wanted = taskIds === undefined ? doc.tasks : doc.tasks.filter((task) => taskIds.includes(task.id))
   const held = doc.tasks.filter((task) => task.hold).length
@@ -78,6 +79,7 @@ export function boardView(doc, { stateOf, now, timeZone, targets, listed, manage
       .map(({ targetId, sessionId, title, state }) => ({ targetId, sessionId, title, state })),
     unfinished: unfinishedCount(doc),
     memos: doc.memos,
-    tasks: wanted.map((task) => taskView(doc, task, { stateOf, now, timeZone })),
+    tasks: wanted.map((task) => taskView(doc, task, { stateOf, now, timeZone, readOnly })),
+    ...(readOnly ? { readOnly } : {}),
   }
 }

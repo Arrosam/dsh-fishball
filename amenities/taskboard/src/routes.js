@@ -36,13 +36,14 @@ export function registerRoutes(ctx, { service, models, onBoard }) {
     const current = service()
     if (!current) throw refusal(CODE.unavailable)
     const zone = new URL(request.url).searchParams.get(ROUTE.zoneParam)
-    if (zone) current.setZone(zone)
+    if (zone && !current.readOnly) current.setZone(zone)
     return current
   }
   const route = (handler) => async (request) => {
     try { return json(ROUTE.status.ok, await handler(request, bound(request))) } catch (error) { return refused(error) }
   }
   const post = (method) => route(async (request, current) => {
+    if (current.readOnly) throw refusal(CODE.unavailable)
     const body = await bodyOf(request)
     return current[method](body)
   })
