@@ -10,7 +10,6 @@ export const STATUS = Object.freeze({
   todo: 'todo',
   inProgress: 'in_progress',
   blocked: 'blocked',
-  watching: 'watching',
   /**
    * An ordinary status meaning "waiting for the owner": no review record or confirmation queue goes
    * with it (the user, 2026-11-29); Fishball changes it like any other status once the owner replies.
@@ -20,24 +19,27 @@ export const STATUS = Object.freeze({
   dropped: 'dropped',
 })
 export const STATUSES = Object.freeze(Object.values(STATUS))
-/** The open work statuses the auto-update covers (updater.js). */
+/** The open work statuses the auto-update covers (updater.js); a todo task is actionable but never wakes (WAKING_STATUSES). */
 export const ACTIONABLE_STATUSES = Object.freeze([STATUS.todo, STATUS.inProgress])
-/** Statuses eligible for a default stop-cycle nudge. The scheduler admits each Todo version once. */
-export const WAKING_STATUSES = Object.freeze([STATUS.todo, STATUS.inProgress])
+/**
+ * What wakes Fishball when no attached session runs (proposal §When a task wakes Fishball). Only
+ * in_progress (the user, 2026-12-02: "todo tasks should not wake Fishball", whatever their routine);
+ * the owner's Reopen to todo reaches Fishball through its own one-time wake (owner.js reopenCommit).
+ */
+export const WAKING_STATUSES = Object.freeze([STATUS.inProgress])
 /**
  * The manual status table (the user, 2026-11-30): where Fishball may move a task by hand; nothing
  * else is allowed. Any status may become dropped; any but todo may become done; only in_progress and
- * blocked may become awaiting_review; Todo can be parked as Blocked
- * with a reason and hook without starting a worker. In progress is
+ * blocked may become awaiting_review; only in_progress may become blocked (todo leaves only to
+ * dropped by hand; the host starts it or blocks it for a wait). in_progress is
  * never set by hand: the host enters it (attach to a todo task, a running attached session, a wait's
  * end; rules.js). The owner's Reopen of a done or dropped task to todo is the owner's own write (owner.js).
  */
 export const MANUAL_TARGETS = Object.freeze({
-  [STATUS.todo]: Object.freeze([STATUS.blocked, STATUS.dropped]),
-  [STATUS.inProgress]: Object.freeze([STATUS.blocked, STATUS.watching, STATUS.awaitingReview, STATUS.done, STATUS.dropped]),
-  [STATUS.blocked]: Object.freeze([STATUS.blocked, STATUS.awaitingReview, STATUS.done, STATUS.dropped]),
-  [STATUS.watching]: Object.freeze([STATUS.watching, STATUS.blocked, STATUS.awaitingReview, STATUS.done, STATUS.dropped]),
-  [STATUS.awaitingReview]: Object.freeze([STATUS.dropped]),
+  [STATUS.todo]: Object.freeze([STATUS.dropped]),
+  [STATUS.inProgress]: Object.freeze([STATUS.blocked, STATUS.awaitingReview, STATUS.done, STATUS.dropped]),
+  [STATUS.blocked]: Object.freeze([STATUS.awaitingReview, STATUS.done, STATUS.dropped]),
+  [STATUS.awaitingReview]: Object.freeze([STATUS.done, STATUS.dropped]),
   [STATUS.done]: Object.freeze([STATUS.dropped]),
   [STATUS.dropped]: Object.freeze([STATUS.done]),
 })
@@ -75,7 +77,7 @@ export const TEXT = Object.freeze({
   reviewField: (name, from, to) => name + ' ' + from + ' → ' + to,
 })
 
-/** MANUAL_TARGETS in words ("todo → blocked or dropped; …"), so the hint and the tool text never drift from it. */
+/** MANUAL_TARGETS in words ("todo → dropped; …"), so the hint and the tool text never drift from it. */
 export const MANUAL_TABLE_TEXT = Object.entries(MANUAL_TARGETS)
   .map(([from, targets]) => from + TEXT.arrow + [targets.slice(0, -1).join(', '), targets.at(-1)].filter(Boolean).join(' or ')).join('; ')
 
@@ -91,7 +93,7 @@ export const TRANSITION_CODE = Object.freeze({
 })
 /** The recovery line each transition refusal carries. */
 export const TRANSITION_HINT = Object.freeze({
-  [TRANSITION_CODE.startViaAttach]: 'From todo you may set blocked (with a reason and hook) or dropped. Use taskboard_attach on this task to start it; the host moves it to in_progress.',
+  [TRANSITION_CODE.startViaAttach]: 'From todo you may only set dropped. Use taskboard_attach on this task to start it; the host moves it to in_progress.',
   [TRANSITION_CODE.inProgressViaRunning]: 'Nobody sets in_progress by hand: attach a session to this task and make it run (or prompt an attached one); a running attached session moves an open task to in_progress. A done or dropped task is never moved by its sessions; only the owner can reopen it (to todo).',
   [TRANSITION_CODE.stillRunning]: 'An attached session is still running, which keeps this task in_progress. Stop those sessions first (or wait until they finish), then change the status. Marking it done or dropped is allowed now: that stops, releases and detaches its sessions.',
   [TRANSITION_CODE.waitingForOwner]: 'An attached session is waiting for the owner (a question, plan review or permission), which keeps this task blocked. Once the owner answers, the task returns to in_progress by itself; then change the status if needed. Marking it done or dropped is allowed now: that stops, releases and detaches its sessions (withdrawing the pending question).',
@@ -112,12 +114,6 @@ export const CODE = Object.freeze({
   targetAmbiguous: 'TARGET_AMBIGUOUS',
   /** An attach to a done or dropped task: a closed task never has sessions (the user, 2026-11-30). */
   taskClosed: 'TASK_CLOSED',
-  alreadyBound: 'SESSION_ALREADY_BOUND',
-  dependencyCycle: 'DEPENDENCY_CYCLE',
-  reviewStale: 'REVIEW_STALE',
-  reviewUnavailable: 'REVIEW_UNAVAILABLE',
-  hookStale: 'HOOK_STALE',
-  watchUnavailable: 'WATCH_UNAVAILABLE',
   ...TRANSITION_CODE,
 })
 
@@ -127,7 +123,6 @@ export const LIMITS = Object.freeze({
   noteChars: Object.freeze({ min: 0, max: 2000 }),
   memoChars: Object.freeze({ min: 1, max: 4000 }),
   tasks: 500,
-  embedOrigins: 16,
   memos: 200,
   depth: 5,
   progress: Object.freeze({ min: 0, max: 100 }),
@@ -172,9 +167,6 @@ export const END_REASON = Object.freeze({ detached: 'detached', released: 'relea
 export const SESSION_OUTCOME = Object.freeze({ released: 'released', stopped: 'stopped', detached: 'detached', failed: 'failed' })
 /** Why the connector is told a session is stopped and given back when a task closes other than by the owner's Drop. */
 export const CLOSE = Object.freeze({
-  recovered: 'Recovered close: ',
-  // Core returns operation-failed when an MCP response may have been lost.
-  retryCodes: Object.freeze(['disconnected', 'operation-failed']),
   reason: Object.freeze({
     fishball: 'Fishball closed the task this session worked on.',
     sweep: 'The task this session worked on is closed.',
@@ -187,7 +179,7 @@ export const IMPORT_SOURCE = Object.freeze({ general: 'general-board', legacy: '
 export const CUTOVER = Object.freeze({ empty: 'empty', imported: 'imported', conflict: 'conflict', blocked: 'blocked' })
 
 /** The one board: one global value of this domain (each change is one atomic write). */
-export const STORE = Object.freeze({ domain: 'fishball_task_scopes_v2', previousDomain: 'fishball_task_scopes', version: 1, emptyRevision: 0 })
+export const STORE = Object.freeze({ domain: 'fishball_task_scopes', version: 1, emptyRevision: 0 })
 
 /** The staging general board (one row per DSH session): read once, never written (cutover.md). */
 export const GENERAL = Object.freeze({ domain: 'taskboard_sessions', version: 1, table: 'boards', importedState: 'imported' })
@@ -212,9 +204,7 @@ export const TOOL = Object.freeze({
   memo: 'taskboard_memo',
   attach: 'taskboard_attach',
   detach: 'taskboard_detach',
-  reminder: 'taskboard_reminder',
-  watchGrant: 'taskboard_watch_grant',
-  watchCancel: 'taskboard_watch_cancel',
+  setRoutine: 'taskboard_set_routine',
 })
 
 /** The guide's prompt section, right after the persona prefix (past core's private-skills section). */
@@ -232,9 +222,6 @@ export const ROUTE = Object.freeze({
    */
   drop: '/api/fishball-taskboard/drop',
   approve: '/api/fishball-taskboard/approve',
-  sendBack: '/api/fishball-taskboard/send-back',
-  feedback: '/api/fishball-taskboard/feedback',
-  reminder: '/api/fishball-taskboard/reminder',
   reopen: '/api/fishball-taskboard/reopen',
   models: '/api/fishball-taskboard/models',
   zoneParam: 'tz',

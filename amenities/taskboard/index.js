@@ -11,24 +11,20 @@
  */
 import { defineDomain } from '@deepseek-ai/dsh-storage-domain'
 import { followInstance, reportCoreMissing } from 'fishball-shared/instance-follower'
-import { END_REASON, HOST, LOG, NAMESPACE, PAUSE_REASON, SCHEDULE, CODE, STATUS, TEXT } from './src/constants.js'
+import { END_REASON, HOST, LOG, NAMESPACE, PAUSE_REASON, SCHEDULE, CODE, TEXT } from './src/constants.js'
 import { openStore } from './src/store.js'
-import { cutover } from './src/migration.js'
-import { boardHostSettings } from './src/embed.js'
-import { createEmbedAdmission } from './src/embed-admission.js'
-import { createBoardEmbed } from './src/embed-routes.js'
+import { cutover, settleStoredReviews } from './src/migration.js'
 import { createModelPort } from './src/model.js'
 import { createSessions } from './src/sessions.js'
 import { createScheduler } from './src/scheduler.js'
 import { createService, newId } from './src/service.js'
 import { watchStatusNotices } from './src/notices.js'
 import { createTools } from './src/tools.js'
-import { WORK, foldWork } from './src/work-hooks.js'
 import { createReturns } from './src/updater.js'
 import { registerRoutes } from './src/routes.js'
 import { registerGuide } from './src/guide.js'
 import { registerReminder } from './src/reminder.js'
-import { activeBindings, closeBindings } from './src/tasks.js'
+import { activeBindings, closeBindings, zoneOf } from './src/tasks.js'
 
 export const name = NAMESPACE
 // `storage` + `storageDomain` for the board, `connection` for the routes; `fishballInstance` and
@@ -40,7 +36,8 @@ export async function apply(ctx) {
   const logger = ctx.logger(NAMESPACE)
   const store = await openStore(ctx, { defineDomain })
   ctx.effect(() => () => store.close())
-  const migrated = await cutover(ctx, store, { defineDomain, now })
+  await cutover(ctx, store, { defineDomain, now })
+  await settleStoredReviews(store, now)
   const model = createModelPort(ctx)
   let models = { at: Number.NEGATIVE_INFINITY, list: Promise.resolve([]) }
   const modelList = () => {
@@ -56,44 +53,19 @@ export async function apply(ctx) {
   ctx.effect(() => store.onChange(notifyChanged))
   ctx.effect(() => registerRoutes(ctx, { service: () => bound, models: modelList, onBoard }))
 
-  if (!migrated) return
-
   const binding = followInstance(ctx, HOST, (instance) => {
     const current = () => (ctx.get(HOST.service) === instance ? instance : undefined)
     const disposers = []
-    const web = ctx.get('webServer')
-    if (web && instance.boardEmbed) {
-      const admission = createEmbedAdmission({ instance: current, settings: () => store.read().boardOrigins,
-        base: () => boardHostSettings(ctx, store.read().boardHost).effective })
-      const frame = createBoardEmbed({ service: () => bound, admission, now })
-      disposers.push(admission.close, frame.close)
-      for (const route of frame.routes) disposers.push(web.register(route))
-      disposers.push(instance.ui.targets.onChange(admission.sync))
-      disposers.push(store.onChange((after, before) => {
-        if (after.boardHost !== before.boardHost || after.boardOrigins !== before.boardOrigins) void admission.sync()
-      }))
-      void admission.sync()
-    }
     let disposed = false
     let live
     let pendingStop
     let settleTimer
     disposers.push(() => { disposed = true; clearTimeout(settleTimer) })
     // Migration has settled, but startup reconciliation has not begun: only new commits count.
-    // Project the committed review, not a second card store. Never expose its worker fence.
-    const reviews = instance.waiting?.register(NAMESPACE, {
-      list: () => store.read().tasks.flatMap(({ id: taskId, status, title, version, review }) => {
-        if (status !== STATUS.awaitingReview || !review?.id) return []
-        const { id, whatToReview, resultSummary, legacy, approvalBlocked } = review
-        return [{ id, taskId, title, version, review: { id, whatToReview, resultSummary, legacy, approvalBlocked } }]
-      }),
-      onChange: (fn) => store.onChange((after, before) => { if (after.tasks !== before.tasks) fn() }),
-    })
-    if (reviews) disposers.push(reviews)
-    disposers.push(watchStatusNotices({ store, instance: current, logger, reviewsInPanel: Boolean(reviews) }))
+    disposers.push(watchStatusNotices({ store, instance: current, logger }))
     // Fishball may be told only while it is idle and not stopped by its owner. Core has no permission
     // cards any more (the user, 2026-11-30: only Fishball asks the user), so no card holds a wake.
-    const deliverable = (doc) => doc.paused === null && live?.status === HOST.idle
+    const deliverable = (doc) => doc.paused === null && live !== undefined && live.status !== HOST.running
     const sessions = createSessions({
       instance: current, logger,
       onChange: () => { notifyChanged(); void scheduler.evaluate() },
@@ -104,13 +76,12 @@ export async function apply(ctx) {
     })
     const stateOf = (item) => sessions.stateOf(item.targetId, item.endpointEpoch, item.sessionId)
     const scheduler = createScheduler({
-      timing: instance.reminderTiming, guarded: typeof instance.manager.registerNoticeGuard === 'function',
       store, stateOf, deliverable, now, newId, logger,
       notify: (input) => instance.manager.notify(input),
+      timeZone: zoneOf,
     })
     disposers.push(() => scheduler.dispose())
-    if (instance.manager.registerNoticeGuard) disposers.push(instance.manager.registerNoticeGuard(NAMESPACE, scheduler.guard))
-    const service = createService({ store, sessions, stateOf, scheduler, instance: current, model, boardHostSettings: (value) => boardHostSettings(ctx, value), now })
+    const service = createService({ store, sessions, stateOf, scheduler, instance: current, model, now })
     bound = service
     disposers.push(() => { if (bound === service) bound = undefined })
 
@@ -140,23 +111,13 @@ export async function apply(ctx) {
     poll.unref?.()
     disposers.push(() => clearInterval(poll))
     // At startup and on target changes, sweep closed tasks after refreshing reachable sessions.
-    const refreshAndSweep = () => { void refresh().then(service.refreshWork).then(service.recoverCloses).then(service.sweepClosed).then(() => scheduler.evaluate()).catch((error) => logger.warn(LOG.inventoryFailed, NAMESPACE, error?.name)) }
+    const refreshAndSweep = () => { void refresh().then(service.sweepClosed).then(() => scheduler.evaluate()) }
     disposers.push(instance.ui?.targets?.onChange?.(refreshAndSweep) ?? (() => {}))
 
     // Returns: attached sessions' turn-finished belong to the board (no competing core wake).
     const returns = createReturns({ store, sessions, scheduler, model, instance: current, now, logger })
     disposers.push(instance.events.intercept(returns.registration, (event, ctl) => returns.intercept(event, ctl)))
     disposers.push(instance.events.observeTurnFinished((event) => returns.observe(event)))
-    disposers.push(instance.events.intercept({ pluginId: NAMESPACE, types: WORK.events }, async (event, ctl) => {
-      if (!await ctl.accept()) return
-      const { result } = await store.change((doc) => foldWork(doc, event, now(), stateOf))
-      if (result.binding && result.kind === WORK.selectors[0]) {
-        const { targetId, endpointEpoch, sessionId } = result.binding
-        sessions.stopped(targetId, endpointEpoch, sessionId)
-        if (event.payload.outcome !== undefined) await returns.observeTree(event, result.binding.bindingId)
-      }
-      void scheduler.evaluate()
-    }))
 
     /** An ordinary Fishball stop, evaluated once the manager reads idle (DSH ends the turn first). */
     async function stopped(stopKey) {
@@ -199,9 +160,7 @@ export async function apply(ctx) {
         void (key === undefined ? scheduler.evaluate() : stopped(key))
       })
       agentCtx.effect(() => () => { if (live === agent) live = undefined })
-      const lastStop = agent.session.snapshotEvents?.().findLast((event) => event.type === HOST.turnEnd)
-      const bootstrap = agent.session.id + TEXT.keySeparator + (lastStop?.seq ?? 'initial')
-      void refresh().then(() => scheduler.evaluate(bootstrap))
+      void refresh().then(() => scheduler.evaluate())
     }))
 
     // The board on core's one page stream; the page tells the owner's zone in its query.

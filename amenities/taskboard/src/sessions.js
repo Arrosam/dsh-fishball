@@ -76,19 +76,8 @@ export function createSessions({ instance, onGone, onChange, logger }) {
     try {
       answer = await bound.bridge(NAMESPACE, [HOST.sessionsList], { targetId, endpointEpoch })
         .call(HOST.sessionsList, { [HOST.listLimitArgument]: HOST.listLimit })
-    } catch (error) { logger.warn(LOG.inventoryFailed, targetId, error?.code ?? error?.name) }
-    if (answer?.ok !== true || !Array.isArray(answer.sessions) || !connected(targetId, endpointEpoch)) {
-      completeEpochs.delete(TEXT.epochKey(targetId, endpointEpoch))
-      let changed = false
-      for (const [key, value] of seen) {
-        const [target, epoch] = JSON.parse(key)
-        if (target !== targetId || epoch !== endpointEpoch || value.state === SESSION_STATE.unknown) continue
-        seen.set(key, { ...value, state: SESSION_STATE.unknown })
-        changed = true
-      }
-      if (changed) onChange()
-      return false
-    }
+    } catch (error) { logger.warn(LOG.inventoryFailed, targetId, error?.code ?? error?.name); return false }
+    if (answer?.ok !== true || !Array.isArray(answer.sessions) || !connected(targetId, endpointEpoch)) return false
     // A full page may have left sessions out: never treat their absence as a release.
     const complete = answer.sessions.length < HOST.listLimit
     if (complete) completeEpochs.add(TEXT.epochKey(targetId, endpointEpoch))

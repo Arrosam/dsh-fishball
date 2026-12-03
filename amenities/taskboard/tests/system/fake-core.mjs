@@ -24,7 +24,7 @@
  * Its state is one global object ext.mjs reads and sets.
  */
 import { importRuntime } from 'fishball-test-helpers/runtime'
-import { FAKE_CORE, SUMMARY, V2 } from './constants.mjs'
+import { FAKE_CORE, SUMMARY } from './constants.mjs'
 
 const { createUserMessage } = await importRuntime('dsh-llm')
 
@@ -32,7 +32,7 @@ export const state = (globalThis[FAKE_CORE.stateKey] ??= {
   manager: process.env[FAKE_CORE.managerEnv] || undefined,
   setups: [], applied: new WeakMap(), notices: [], keys: new Set(), turnBudget: 0,
   observers: new Set(), intercepts: [], dispatched: [], currentWork: true, bridgeCalls: [],
-  targets: [], sessions: {}, sessionOps: {}, lifecycle: {}, heldOps: [], targetListeners: new Set(), cards: [], asksOffered: false, cardListeners: new Set(), topics: new Map(), waiting: new Map(),
+  targets: [], sessions: {}, sessionOps: {}, heldOps: [], targetListeners: new Set(), cards: [], asksOffered: false, cardListeners: new Set(), topics: new Map(),
 })
 export const name = FAKE_CORE.row
 
@@ -126,23 +126,6 @@ export function apply(ctx) {
       return () => { entry.live = false }
     },
   })
-  function lifecycle(t, sessionId) {
-    const session = (state.sessions[t.targetId] ?? []).find((item) => item.sessionId === sessionId)
-    const override = state.lifecycle[sessionId]
-    if (!session || override?.unavailable) return { ok: false }
-    return {
-      ok: true, assignment: { id: FAKE_CORE.assignment }, running: inProgress(session),
-      watermark: { generation: V2.generation, sequence: 0, runSequence: 0 }, ...override,
-    }
-  }
-  async function cleanup(t, args) {
-    const proof = lifecycle(t, args.sessionId)
-    if (!proof.ok || proof.assignment.id !== args.assignmentId || !args.operationId) return { ok: false, code: 'stale-assignment' }
-    const stop = await sessionOp(t, FAKE_CORE.sessionStop, args)
-    if (!stop.ok) return { ok: false }
-    const release = await sessionOp(t, FAKE_CORE.sessionRelease, args)
-    return { ok: release.ok, stopped: true, released: release.ok }
-  }
   function bridge(pluginId, operations, target) {
     const find = () => state.targets.find((t) => t.targetId === target?.targetId && (target.endpointEpoch === undefined || t.endpointEpoch === target.endpointEpoch))
     return Object.freeze({
@@ -152,23 +135,16 @@ export function apply(ctx) {
         const t = find()
         if (!t) return { ok: false, code: FAKE_CORE.unknownTarget }
         if (t.state !== FAKE_CORE.targetState.connected) return { ok: false, code: FAKE_CORE.disconnected }
-        if (op === V2.lifecycle) return lifecycle(t, args.sessionId)
-        if (op === V2.cleanup) return cleanup(t, args)
+        if (FAKE_CORE.sessionOps.includes(op)) return sessionOp(t, op, args)
         if (op !== FAKE_CORE.sessionsList) return { ok: false, code: FAKE_CORE.unknownTarget }
         return { ok: true, sessions: (state.sessions[t.targetId] ?? []).map((s) => ({ ...s })) }
       },
     })
   }
-  const waiting = Object.freeze({
-    register(source, provider) {
-      state.waiting.set(source, provider)
-      return () => { if (state.waiting.get(source) === provider) state.waiting.delete(source) }
-    },
-  })
   const asksFace = Object.freeze({ list: () => state.cards, onChange(fn) { state.cardListeners.add(fn); return () => state.cardListeners.delete(fn) } })
   ctx.provide(FAKE_CORE.service, Object.freeze({
     apiVersion: FAKE_CORE.apiVersion,
-    manager, events, bridge, waiting,
+    manager, events, bridge,
     page: Object.freeze({
       register(topic, provider) { state.topics.set(topic, provider); return () => { if (state.topics.get(topic) === provider) state.topics.delete(topic) } },
     }),

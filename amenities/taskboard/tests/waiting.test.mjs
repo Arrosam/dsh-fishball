@@ -7,12 +7,12 @@
 import assert from 'node:assert/strict'
 import { sleep, until } from 'fishball-test-helpers/wait'
 import { BLOCKED_REASON, CLOSING, CODE, FIXTURE, MS_PER_SECOND, OPEN_STATUSES, ROUTE, ROUTINE, SESSION_STATE, STATUS, TARGET, TOOL, WAIT, WAITING, WAKE_TEXT } from './system/constants.mjs'
-import { refused, row, sessionOf, setWorker, updateAt, worker } from './system/cases.mjs'
+import { refused, row, sessionOf, setWorker, worker } from './system/cases.mjs'
 import { answered, ask, blockedByWait, stateIs, taskAt, waitingFrom, whenBlocked } from './system/waiting.mjs'
 import { connected, failed, json, sharedWorld } from './system/world.mjs'
 
 const world = sharedWorld('tb-waiting')
-const isWake = (notice) => notice.wake === true
+const isWake = (n) => n.wake === true && (String(n.text).includes(WAKE_TEXT.todo) || String(n.text).includes(WAKE_TEXT.inProgress))
 const wakesOf = async (tb, id, from) => (await tb.noticesOf(id, from)).filter(isWake)
 const entryCount = (text, taskId) => String(text).split(taskId).length - 1
 /** W9: whether the task's activity logs the status change from → to ('<from> → <to>'). */
@@ -63,6 +63,9 @@ for (const [label, value] of [['"true"', 'true'], ['1', 1], ['null', null]]) {
 // ---------------------------------------------------------------- W2: the wait ends → in_progress
 for (const [label, end] of [
   ['answered (pendingInteraction false)', (tb, s) => answered(tb, s)],
+  ['the session stopped (idle)', (tb, s) => setWorker(tb, s, { running: false, pendingInteraction: false })],
+  ['detached', async (tb, s, id, bindingId) => { assert.equal((await tb.ok(TOOL.detach, { taskId: id, bindingId })).closed, true) }],
+  ['released (no longer listed)', (tb, s) => setWorker(tb, s, { gone: true })],
 ]) {
   row(world, 'TBW8-ST-01', label, 'W2/W9: blocked by a wait, then ' + label + ' with nothing running → in_progress, blockedReason removed, activity "blocked → in_progress", one wake with one in_progress entry', async (tb) => {
     const { id, s, bindingId } = await taskAt(tb, STATUS.inProgress, 'end ' + label)
@@ -70,15 +73,16 @@ for (const [label, end] of [
     const blocked = await whenBlocked(tb, id, s)
     await tb.quiet()
     const mark = await tb.noticeMark()
-    await end(tb, s)
+    await end(tb, s, id, bindingId)
     const t = await tb.taskWhen(id, (x) => x.status === STATUS.inProgress, 'W2: back to in_progress')
-    assert.ok(!t.block, 'the settled native hook was cleared')
+    assert.ok(!Object.hasOwn(t, 'blockedReason') || t.blockedReason === undefined || t.blockedReason === null, 'blockedReason removed: ' + json(t.blockedReason))
     assert.ok(t.version > blocked.version, 'the revert raises the version')
     assert.ok(logged(t, STATUS.blocked, STATUS.inProgress), 'activity logs blocked → in_progress: ' + json(t.activity))
     await tb.quiet()
-    await tb.ownerTurn()
     const wakes = await wakesOf(tb, id, mark)
     assert.equal(wakes.length, 1, 'one wake after the wait ended: ' + json(wakes.map((n) => n.text)))
+    assert.equal(entryCount(wakes[0].text, id), 1, 'one entry for the task')
+    assert.ok(wakes[0].text.includes(WAKE_TEXT.inProgress), 'the in_progress entry: ' + wakes[0].text)
   })
 }
 row(world, 'TBW8-ST-02', 'ends running', 'W2: the wait ends with the session running → in_progress and no wake', async (tb) => {
@@ -89,7 +93,7 @@ row(world, 'TBW8-ST-02', 'ends running', 'W2: the wait ends with the session run
   const mark = await tb.noticeMark()
   await answered(tb, s, true)
   const t = await tb.taskWhen(id, (x) => x.status === STATUS.inProgress && stateIs(s, SESSION_STATE.running)(x), 'in_progress, running')
-    assert.ok(!t.block, 'the settled native hook was cleared')
+  assert.ok(!t.blockedReason, 'blockedReason removed: ' + json(t.blockedReason))
   await tb.quiet()
   assert.deepEqual(await wakesOf(tb, id, mark), [], 'a running session never wakes')
 })
@@ -109,12 +113,12 @@ row(world, 'TBW8-ST-03', 'two waiting', 'W2: two sessions wait; one answered →
 })
 row(world, 'TBW8-ST-04', 'blocked by hand', 'W2 ("don\'t track who set blocked"): a task blocked by hand that then had a waiting session gets reason waiting_for_owner and returns to in_progress when the wait ends', async (tb) => {
   const { id, s } = await taskAt(tb, STATUS.inProgress, 'blocked by hand')
-  await tb.ok(TOOL.update, updateAt(id, STATUS.blocked))
+  await tb.ok(TOOL.update, { id, status: STATUS.blocked })
   await ask(tb, s)
   await whenBlocked(tb, id, s)
   await answered(tb, s)
   const t = await tb.taskWhen(id, (x) => x.status === STATUS.inProgress, 'in_progress after the wait')
-    assert.ok(!t.block, 'the settled native hook was cleared')
+  assert.ok(!t.blockedReason, json(t))
 })
 // C (the user, 2026-11-30): changed from "done by hand → in_progress at the wait's end": done is never moved by a wait.
 // Updated, ST31: done by hand detaches the session; its listing republished waiting, then answered, moves nothing.
@@ -200,7 +204,7 @@ for (const to of [STATUS.todo, STATUS.awaitingReview]) {
     await ask(tb, s)
     const before = await whenBlocked(tb, id, s)
     const revision = (await tb.read()).revision
-    refusedWaiting(await tb.tool(TOOL.update, updateAt(id, to)), { taskId: id, from: STATUS.blocked, to, waiting: [{ bindingId, sessionId: s }] })
+    refusedWaiting(await tb.tool(TOOL.update, { id, status: to }), { taskId: id, from: STATUS.blocked, to, waiting: [{ bindingId, sessionId: s }] })
     const after = await tb.task(id)
     assert.deepEqual([after.status, after.version, (await tb.read()).revision], [STATUS.blocked, before.version, revision], 'a refused write changes nothing')
   })
@@ -223,7 +227,7 @@ row(world, 'TBW8-DT-03', 'precedence over running', '(updated, ST31: the change 
   await setWorker(tb, r, { running: true, pendingInteraction: false })
   await ask(tb, s)
   await whenBlocked(tb, id, s)
-  refusedWaiting(await tb.tool(TOOL.update, updateAt(id, STATUS.awaitingReview)), { taskId: id, from: STATUS.blocked, to: STATUS.awaitingReview, waiting: [{ bindingId, sessionId: s }] })
+  refusedWaiting(await tb.tool(TOOL.update, { id, status: STATUS.awaitingReview }), { taskId: id, from: STATUS.blocked, to: STATUS.awaitingReview, waiting: [{ bindingId, sessionId: s }] })
 })
 row(world, 'TBW8-DT-03', 'title only', 'W5 contrast: an update of the title only (no status) while waiting is not a status change and succeeds', async (tb) => {
   const { id, s } = await taskAt(tb, STATUS.inProgress, 'title only')
@@ -282,17 +286,56 @@ row(world, 'TBW8-EP-04', 'unassigned', 'W7: an unassigned managed session that w
   const found = await until(async () => { entry = ((await tb.board()).unassigned ?? []).find((x) => x.sessionId === s); return entry?.state === SESSION_STATE.waiting }, WAIT.untilMs, WAIT.pollMs)
   assert.ok(found, 'unassigned waiting entry: ' + json(entry))
 })
-for (const [label, remove] of [
-  ['detach', (tb, { id, bindingId }) => tb.ok(TOOL.detach, { taskId: id, bindingId })],
-  ['release', (tb, { s }) => setWorker(tb, s, { gone: true })],
-]) {
-  row(world, 'TBW8-V2-01', label, 'losing a native wait source asks for board feedback instead of inventing an answer', async (tb) => {
-    const waiting = await waitingFrom(tb, STATUS.inProgress, label)
-    const blocked = await whenBlocked(tb, waiting.id, waiting.s)
-    await remove(tb, waiting)
-    const after = await tb.taskWhen(waiting.id, (t) => t.sessions.length === 0 && t.block?.hook.native !== true)
-    assert.equal(after.status, STATUS.blocked)
-    assert.equal(after.block?.hook.kind, 'userFeedback')
-    assert.notEqual(after.block?.hook.requestId, blocked.block.hook.requestId)
-  })
-}
+// D (the user, 2026-11-30): an expired todo task stays todo; its wake state reads expired.
+row(world, 'TBW8-EP-05', 'expired contrast', 'W7 with D: a todo task whose routine expired (no session) stays todo and shows wake.state expired, not waiting-for-owner', async (tb) => {
+  const id = await tb.addOne(FIXTURE.title('expired view'))
+  await tb.ok(TOOL.routine, { taskId: id, minIntervalSeconds: FIXTURE.routineSeconds, durationSeconds: FIXTURE.routineSeconds })
+  const t = await tb.taskWhen(id, (x) => x.wake?.state === WAITING.expiredState, 'expired')
+  assert.equal(t.status, STATUS.todo, 'D: todo stays todo: ' + json(t))
+})
+row(world, 'TBW8-EP-05', 'waiting is not expired', 'W7: blockedReason waiting_for_owner alone is not expiry: the task with a routine that has not expired reads waiting-for-owner; once answered its wake state is not expired', async (tb) => {
+  const { id, s } = await taskAt(tb, STATUS.inProgress, 'not expired')
+  await tb.ok(TOOL.routine, { taskId: id, maxWakesPerDay: ROUTINE.largeDaily, unlimited: true })
+  await ask(tb, s)
+  const t = await whenBlocked(tb, id, s)
+  assert.equal(t.wake?.state, WAITING.wakeState, json(t.wake))
+  await answered(tb, s)
+  const back = await tb.taskWhen(id, (x) => x.status === STATUS.inProgress, 'answered')
+  assert.notEqual(back.wake?.state, WAITING.expiredState, json(back.wake))
+  assert.notEqual(back.wake?.state, WAITING.wakeState, 'still waiting-for-owner after the wait: ' + json(back.wake))
+})
+
+// ---------------------------------------------------------------- W8: expiry deferred while waiting
+/** C §6: the expiry notice is the one notice naming the task that is not a work wake (as review-findings TBR-ST-01). */
+const expiryNotices = (list) => list.filter((n) => !isWake(n))
+row(world, 'TBW8-ST-07', 'expiry during a wait', 'W8/W7: a routine that expires while the session waits is deferred (blocked waiting_for_owner, wake waiting-for-owner, no expiry notice); answered → blocked routine_expired (not in_progress), one expiry notice, wake expired', async (tb) => {
+  const { id, s } = await taskAt(tb, STATUS.inProgress, 'expiry wait')
+  await ask(tb, s)
+  await whenBlocked(tb, id, s)
+  const mark = await tb.noticeMark()
+  await tb.ok(TOOL.routine, { taskId: id, minIntervalSeconds: FIXTURE.routineSeconds, durationSeconds: FIXTURE.routineSeconds })
+  await sleep(FIXTURE.routineSeconds * MS_PER_SECOND + WAIT.expiryMarginMs)
+  await tb.quiet()
+  const held = await tb.task(id)
+  assert.deepEqual([held.status, held.blockedReason, held.wake?.state], [STATUS.blocked, BLOCKED_REASON.waitingForOwner, WAITING.wakeState], 'deferred while waiting: ' + json([held.status, held.blockedReason, held.wake]))
+  assert.deepEqual(expiryNotices(await tb.noticesOf(id, mark)), [], 'no expiry notice while waiting')
+  await answered(tb, s)
+  const t = await tb.taskWhen(id, (x) => x.status === STATUS.blocked && x.blockedReason === BLOCKED_REASON.routineExpired, 'expiry applied once none waits')
+  assert.equal(t.wake?.state, WAITING.expiredState, json(t.wake))
+  await tb.quiet()
+  const final = await tb.task(id)
+  assert.equal(final.status, STATUS.blocked, 'ends blocked, not in_progress: ' + final.status)
+  assert.equal(expiryNotices(await tb.noticesOf(id, mark)).length, 1, 'one expiry notice: ' + json((await tb.noticesOf(id, mark)).map((n) => n.text)))
+  assert.deepEqual(await wakesOf(tb, id, mark), [], 'no work wake for an expired task')
+})
+row(world, 'TBW8-ST-07', 'wait ends running then stops', 'W8: expired during a wait, answered while running → in_progress, no expiry yet; stopped → blocked routine_expired', async (tb) => {
+  const { id, s } = await taskAt(tb, STATUS.inProgress, 'expiry running')
+  await ask(tb, s)
+  await whenBlocked(tb, id, s)
+  await tb.ok(TOOL.routine, { taskId: id, minIntervalSeconds: FIXTURE.routineSeconds, durationSeconds: FIXTURE.routineSeconds })
+  await sleep(FIXTURE.routineSeconds * MS_PER_SECOND + WAIT.expiryMarginMs)
+  await answered(tb, s, true)
+  await tb.taskWhen(id, (x) => x.status === STATUS.inProgress && stateIs(s, SESSION_STATE.running)(x), 'running keeps it in_progress')
+  await setWorker(tb, s, { running: false, pendingInteraction: false })
+  await tb.taskWhen(id, (x) => x.status === STATUS.blocked && x.blockedReason === BLOCKED_REASON.routineExpired, 'expiry once stopped')
+})

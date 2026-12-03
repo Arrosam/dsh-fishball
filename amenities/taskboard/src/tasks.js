@@ -11,7 +11,6 @@ import {
 } from './constants.js'
 import { blockedForWaiting, forcedBlocked, forcedInProgress, waitEnded } from './rules.js'
 import { isExpired } from './routine.js'
-import { CAUSE, HOOK, withCause } from './hooks.js'
 import { revisedTask } from './board.js'
 
 export const isActive = (binding) => binding.endedAt === null
@@ -33,6 +32,7 @@ export function sessionsOf(doc, taskId, stateOf) {
   return active.filter((binding) => binding.taskId === taskId).map((binding) => ({
     bindingId: binding.bindingId, targetId: binding.targetId, endpointEpoch: binding.endpointEpoch, sessionId: binding.sessionId,
     title: binding.title, state: stateOf(binding),
+    shared: active.some((other) => other !== binding && sameSession(other, binding)),
     ...(binding.lastReport ? { lastReport: binding.lastReport } : {}),
   }))
 }
@@ -49,22 +49,23 @@ export function withActivity(doc, taskId, kind, text, at) {
  * this change sets, or the changed task carries a new reason of its own, as the host's waiting block
  * does) and is logged. `next` is the full new task list.
  */
-export function withTasks(doc, next, { at }) {
+export function withTasks(doc, next, { at, blockedReason }) {
   if (next === doc.tasks) return doc
   const before = new Map(doc.tasks.map((task) => [task.id, task]))
   let result = doc
-  const retireWatches = new Set()
   const tasks = next.map((task) => {
     const old = before.get(task.id)
-    if (!old || old.status === task.status) return task
+    if (old === undefined || old.status === task.status) return task
     result = withActivity(result, task.id, ACTIVITY.status, old.status + TEXT.arrow + task.status, at)
-    if ([STATUS.awaitingReview, ...CLOSED_STATUSES].includes(task.status)) retireWatches.add(task.id)
-    const { block, review, blockedReason, ...rest } = task
-    if (old.review && task.status !== STATUS.awaitingReview) result = withActivity(result, task.id, ACTIVITY.review, 'Review closed: ' + old.review.id, at)
-    return { ...rest, ...(task.status === STATUS.blocked && block ? { block } : {}), ...(task.status === STATUS.awaitingReview && review ? { review } : {}) }
+    // A block reason describes that one blocked state; any later status replaces it.
+    if (blockedReason !== undefined) return { ...task, blockedReason }
+    if (task.blockedReason === undefined || task.blockedReason !== old.blockedReason) return task
+    const { blockedReason: _reason, ...rest } = task
+    return rest
   })
-  return { ...result, tasks, ...(retireWatches.size ? { watches: result.watches.filter(({ taskId }) => !retireWatches.has(taskId)) } : {}) }
+  return { ...result, tasks }
 }
+
 /** Apply a status change and log it; `task` must be the object from `doc.tasks`. */
 export function withStatus(doc, task, status, at, blockedReason) {
   const changed = revisedTask(task, { status }, at)
@@ -129,21 +130,9 @@ export function newEpisode(doc, taskIds) {
  * expired meanwhile is handled after this (expireRoutines, in the same evaluation), so the task then
  * goes in_progress → blocked for the expiry rather than being left in_progress with no wake (§6).
  */
-function hostChange(task, sessions, at) {
-  const waits = sessions.filter(({ state }) => state === SESSION_STATE.waiting).map(({ bindingId }) => bindingId)
-  if (forcedBlocked(task, sessions) || (task.block?.hook.native && waits.length && JSON.stringify(waits) !== JSON.stringify(task.block.hook.bindingIds))) {
-    const id = 'native-wait:' + task.id + ':' + (task.version + 1)
-    return { status: STATUS.blocked, block: { id, reason: 'A managed session is waiting for the owner.', hook: { kind: HOOK.feedback, requestId: id, native: true, bindingIds: waits } } }
-  }
-  if (waitEnded(task, sessions)) {
-    const live = new Set(sessions.map(({ bindingId }) => bindingId))
-    if (!(task.block.hook.bindingIds ?? []).some((id) => live.has(id))) {
-      const id = 'lost-wait:' + task.id + ':' + (task.version + 1)
-      return { block: { id, reason: 'The session that requested feedback is no longer attached.', hook: { kind: HOOK.feedback, requestId: id } } }
-    }
-    return { status: STATUS.inProgress }
-  }
-  if (forcedInProgress(task, sessions)) return { status: STATUS.inProgress }
+function hostChange(task, sessions) {
+  if (forcedBlocked(task, sessions)) return { status: STATUS.blocked, blockedReason: BLOCKED_REASON.waitingForOwner }
+  if (waitEnded(task, sessions) || forcedInProgress(task, sessions)) return { status: STATUS.inProgress }
   return undefined
 }
 
@@ -158,17 +147,15 @@ function hostChange(task, sessions, at) {
  */
 export function forceHostStatuses(doc, stateOf, { at, held = new Set() }) {
   const moved = []
-  let next = doc
   const tasks = doc.tasks.map((task) => {
     if (held.has(task.id)) return task
     const change = hostChange(task, sessionsOf(doc, task.id, stateOf))
     if (change === undefined) return task
     moved.push(task.id)
-    if (task.block?.hook.native && change.status === STATUS.inProgress) next = withCause(next, task.id, CAUSE.unblock, task.block.id)
     return revisedTask(task, change, at)
   })
   if (moved.length === 0) return { doc, moved }
-  return { doc: withTasks(next, tasks, { at }), moved }
+  return { doc: withTasks(doc, tasks, { at }), moved }
 }
 
 /**

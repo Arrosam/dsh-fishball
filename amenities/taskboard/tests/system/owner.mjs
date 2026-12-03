@@ -4,8 +4,8 @@
  * from ./constants.mjs (the requirements), never from the implementation.
  */
 import assert from 'node:assert/strict'
-import { FAKE_CORE, FIXTURE, OWNER, ROUTE, STATUS, TARGET, TOOL, V2 } from './constants.mjs'
-import { updateAt, worker } from './cases.mjs'
+import { FAKE_CORE, FIXTURE, OWNER, ROUTE, STATUS, TARGET, TOOL } from './constants.mjs'
+import { worker } from './cases.mjs'
 import { json } from './world.mjs'
 
 export const drop = (tb, body) => tb.post(ROUTE.drop, body)
@@ -61,7 +61,7 @@ export async function closedTask(tb, label, status, { progress } = {}) {
   const id = await tb.addOne(FIXTURE.title(label))
   if (progress !== undefined) await tb.ok(TOOL.update, { id, progress })
   await tb.ok(TOOL.update, { id, status: STATUS.dropped })
-  if (status !== STATUS.dropped) await tb.ok(TOOL.update, updateAt(id, status))
+  if (status !== STATUS.dropped) await tb.ok(TOOL.update, { id, status })
   return id
 }
 /**
@@ -72,13 +72,57 @@ export async function openTask(tb, label, status, { title = FIXTURE.title(label)
   const id = await tb.addOne(title)
   if (status === STATUS.todo) return id
   await tb.attach(id, await worker(tb), TARGET.a.targetId)
-  if (status !== STATUS.inProgress) await tb.ok(TOOL.update, updateAt(id, status))
+  if (status !== STATUS.inProgress) await tb.ok(TOOL.update, { id, status })
   return id
 }
-/** Assignment cleanup and any prohibited legacy stop/release calls after a bridge-call mark. */
+/**
+ * A (the user's table, 2026-11-30): an awaiting_review task without a session, by legal moves only: add → attach an
+ * idle session (in_progress) → awaiting_review by hand → detach that binding (losing the last attachment never rewinds
+ * a status, C §3.1 rule 6). `title` as openTask. Answers its id.
+ */
+export async function reviewTask(tb, label, options) {
+  const id = await openTask(tb, label, STATUS.awaitingReview, options)
+  for (const { bindingId } of (await tb.task(id)).sessions) await tb.ok(TOOL.detach, { taskId: id, bindingId })
+  const t = await tb.task(id)
+  assert.deepEqual([t.status, t.sessions], [STATUS.awaitingReview, []], 'precondition: awaiting_review without a session: ' + json(t))
+  return id
+}
+/**
+ * C §3.1 (E 2, confirmed by the user, 2026-11-30): the fake core's stop / release failures of one session as
+ * [label, coreSessionOps answers, the close's outcome, the bridge calls made]: session_stop not ok → failed (release
+ * not attempted); stop ok but session_release not ok → stopped.
+ */
+export const OP_FAILURES = Object.freeze([
+  ['stop refused', { [FAKE_CORE.sessionStop]: FAKE_CORE.opAnswer.refuse }, OWNER.outcome.failed, [FAKE_CORE.sessionStop]],
+  ['stop throws', { [FAKE_CORE.sessionStop]: FAKE_CORE.opAnswer.throw }, OWNER.outcome.failed, [FAKE_CORE.sessionStop]],
+  ['release refused', { [FAKE_CORE.sessionRelease]: FAKE_CORE.opAnswer.refuse }, OWNER.outcome.stopped, FAKE_CORE.sessionOps],
+  ['release throws', { [FAKE_CORE.sessionRelease]: FAKE_CORE.opAnswer.throw }, OWNER.outcome.stopped, FAKE_CORE.sessionOps],
+])
+
+/** The session_stop / session_release calls from bridge-call index `from`, optionally of one session. */
 export async function sessionOps(tb, from, sessionId) {
   const calls = await tb.call('coreBridgeCalls', { from })
-  return calls.filter((c) => [V2.cleanup, ...FAKE_CORE.sessionOps].includes(c.op) && (sessionId === undefined || c.args?.sessionId === sessionId))
+  return calls.filter((c) => FAKE_CORE.sessionOps.includes(c.op) && (sessionId === undefined || c.args?.sessionId === sessionId))
+}
+/** E 2: the host stopped then released `sessionId` on target a, each with its sessionId and a non-empty reason on release. */
+export function assertStopThenRelease(ops, sessionId) {
+  assert.deepEqual(ops.map((c) => c.op), [FAKE_CORE.sessionStop, FAKE_CORE.sessionRelease], 'stop then release of ' + sessionId + ': ' + json(ops))
+  for (const c of ops) {
+    assert.equal(c.args?.sessionId, sessionId, c.op + ' sessionId')
+    assert.deepEqual([c.target?.targetId, c.target?.endpointEpoch], [TARGET.a.targetId, TARGET.a.endpointEpoch], c.op + ' through the session\'s own target bridge')
+  }
+  const reason = ops[1].args?.reason
+  assert.ok(typeof reason === 'string' && reason.trim() !== '', 'session_release carries a non-empty reason: ' + json(ops[1].args))
+  if (ops[0].args?.reason !== undefined) assert.equal(typeof ops[0].args.reason, 'string', 'session_stop reason is a string when given')
+}
+/** E 4: exactly one notice naming the task since `mark`, wake false, naming the title and every session. */
+export async function assertDropNotice(tb, { id, title }, mark, sessionIds) {
+  await tb.quiet()
+  const named = await tb.noticesOf(id, mark)
+  assert.equal(named.length, 1, 'one notice naming the dropped task: ' + json(named.map((n) => [n.wake, n.text])))
+  assert.equal(named[0].wake, false, 'the drop notice never wakes')
+  assert.ok(String(named[0].text).includes(title), 'the notice names the title: ' + named[0].text)
+  for (const s of sessionIds) assert.ok(String(named[0].text).includes(s), 'the notice names session ' + s + ': ' + named[0].text)
 }
 /**
  * E 3, C §3.1 Approve: an owner close route's 200 answer {ok, revision, task of `status`, sessions:[{bindingId,
@@ -92,3 +136,25 @@ export function closeRouteAnswer(r, id, status) {
 export const dropAnswer = (r, id) => closeRouteAnswer(r, id, STATUS.dropped)
 /** Whether the task's activity has an entry of kind `kind` (or any kind) whose text includes `text`. */
 export const activityHas = (task, text, kind) => (task?.activity ?? []).some((a) => (kind === undefined || a.kind === kind) && String(a.text ?? '').includes(text))
+// ================================================================= AP: the owner's Approve (owner-approve.test.mjs)
+// Appended (merge hygiene with taskboard-done-ignores-wait, the lead 2026-11-30); owner.test.mjs keeps its own
+// BAD_DROP_BODIES, which this list restates row for row, so both may share it once the branches meet.
+/** AP: the owner's Approve. */
+export const approve = (tb, body) => tb.post(APPROVE.route, body)
+/**
+ * Q E 1, F, AP: the request bodies an owner write refuses 400 invalid-input — not a record, taskId missing or not a
+ * string, expectedVersion not a safe integer — as [label, make(valid body), the field named when the answer names one].
+ */
+export const BAD_BODIES = Object.freeze([
+  ['body null', () => null, undefined],
+  ['body an array', () => [], undefined],
+  ['body a string', () => 'fbtest', undefined],
+  ['taskId missing', (b) => ({ expectedVersion: b.expectedVersion }), OWNER.field.taskId],
+  ['taskId a number', (b) => ({ ...b, taskId: 42 }), OWNER.field.taskId],
+  ['expectedVersion missing', (b) => ({ taskId: b.taskId }), OWNER.field.expectedVersion],
+  ['expectedVersion 1.5', (b) => ({ ...b, expectedVersion: 1.5 }), OWNER.field.expectedVersion],
+  ['expectedVersion "1"', (b) => ({ ...b, expectedVersion: String(b.expectedVersion) }), OWNER.field.expectedVersion],
+  ['expectedVersion MAX_SAFE_INTEGER + 1', (b) => ({ ...b, expectedVersion: Number.MAX_SAFE_INTEGER + 1 }), OWNER.field.expectedVersion],
+  ['expectedVersion null', (b) => ({ ...b, expectedVersion: null }), OWNER.field.expectedVersion],
+])
+import { APPROVE } from './constants.mjs'

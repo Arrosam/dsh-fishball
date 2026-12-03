@@ -5,7 +5,7 @@
  */
 import assert from 'node:assert/strict'
 import { caseTest } from 'fishball-test-helpers/cases'
-import { CODE, FIXTURE, SUMMARY, STATUS, TARGET, TOOL, V2, WAIT } from './constants.mjs'
+import { CODE, FIXTURE, SUMMARY, TARGET, TOOL, WAIT } from './constants.mjs'
 import { json } from './world.mjs'
 
 /** One system case on the file's shared world; the board is retired afterwards. */
@@ -69,7 +69,3 @@ export async function inProgressUnattached(tb, label) {
 }
 /** The task's active session entry for `sessionId`, or undefined. */
 export const sessionOf = (task, sessionId) => (task?.sessions ?? []).find((s) => s.sessionId === sessionId)
-/** Feed the typed payloads required for v2 coordinator transitions. */
-export function updateAt(id, status) {
-  return { id, status, ...(status === STATUS.blocked ? { block: V2.block } : status === STATUS.awaitingReview ? { review: V2.review } : {}) }
-}

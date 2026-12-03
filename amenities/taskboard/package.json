@@ -24,7 +24,6 @@
   },
   "files": [
     "assets/fishball-taskboard-icon.svg",
-    "assets/board-embed/",
     "index.js",
     "client.js",
     "src/",

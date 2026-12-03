@@ -1,5 +1,5 @@
 // rules.js (C §3.1, the user's status table of 2026-11-30): the full manual status-transition decision table
-// (7 sources × 7 targets × session mixes), allowedTargets and forcedInProgress; see USE-CASES.md (RL-*).
+// (6 sources × 6 targets × 7 session mixes), allowedTargets and forcedInProgress; see USE-CASES.md (RL-*).
 import assert from 'node:assert/strict'
 import { caseTest } from 'fishball-test-helpers/cases'
 import { CODE, SESSION_MIXES, SESSION_STATE, STATUS, STATUSES, sessionsOf, taskOf } from './unit/constants.mjs'
@@ -16,6 +16,7 @@ caseTest('RL-EP-01', 'constants', 'src/constants.js exports STATUS, SESSION_STAT
   assert.deepEqual(sorted(Object.values(constants.TRANSITION_CODE)), sorted(Object.values(CODE)))
   // WAIT (the user, 2026-11-30): a task blocked by a waiting session carries blockedReason waiting_for_owner.
   assert.equal(constants.BLOCKED_REASON?.waitingForOwner, 'waiting_for_owner', 'BLOCKED_REASON.waitingForOwner')
+  assert.equal(constants.BLOCKED_REASON?.routineExpired, 'routine_expired', 'BLOCKED_REASON.routineExpired')
 })
 
 for (const from of STATUSES) {
@@ -37,11 +38,12 @@ for (const from of STATUSES) {
 // ST: one task's path through the rules (C §3.1 rules 1-5, the 2026-11-30 table): todo → (attach, host)
 // in_progress → running locks it → stopped, leave to awaiting_review → done ⇄ dropped; a closed task never goes
 // back to an open status by hand (only the owner's Reopen does), never in_progress by hand.
-caseTest('RL-ST-01', 'path', '(updated, ST31) a task path: manual start refused, todo → blocked allowed by the transition table, running lock (closing still allowed), leave when stopped, done ⇄ dropped, no manual way back to open', () => {
+caseTest('RL-ST-01', 'path', '(updated, ST31) a task path: manual start refused, todo → blocked refused (allowed [dropped]), running lock (closing still allowed), leave when stopped, done ⇄ dropped, no manual way back to open', () => {
   const step = (from, to, states) => rules.transitionRefusal({ task: taskOf(from), to, sessions: sessionsOf(states) })
   assert.equal(step(STATUS.todo, STATUS.inProgress, [])?.code, CODE.startViaAttach)
-  // The rules permit the target; the coordinator tool validates the typed block payload separately.
-  assert.equal(step(STATUS.todo, STATUS.blocked, []), undefined)
+  // The user's table of 2026-11-30 (later revision): todo leaves by hand only to dropped.
+  const toBlocked = step(STATUS.todo, STATUS.blocked, [])
+  assert.deepEqual([toBlocked?.code, toBlocked?.allowed], [CODE.notAllowed, [STATUS.dropped]], 'no manual todo → blocked: ' + json(toBlocked))
   assert.equal(step(STATUS.todo, STATUS.dropped, []), undefined)
   assert.equal(rules.forcedInProgress(taskOf(STATUS.todo), sessionsOf([SESSION_STATE.running])), true)
   // Updated, ST31: closing is never locked; leaving to awaiting_review is (allowed then lists only done, dropped).
@@ -49,7 +51,7 @@ caseTest('RL-ST-01', 'path', '(updated, ST31) a task path: manual start refused,
   const locked = step(STATUS.inProgress, STATUS.awaitingReview, [SESSION_STATE.running])
   assert.deepEqual([locked?.code, sorted(locked?.allowed ?? [])], [CODE.stillRunning, sorted([STATUS.done, STATUS.dropped])], json(locked))
   assert.equal(step(STATUS.inProgress, STATUS.awaitingReview, [SESSION_STATE.idle]), undefined)
-  assert.equal(step(STATUS.awaitingReview, STATUS.done, [SESSION_STATE.idle])?.code, CODE.notAllowed)
+  assert.equal(step(STATUS.awaitingReview, STATUS.done, [SESSION_STATE.idle]), undefined)
   assert.equal(step(STATUS.done, STATUS.dropped, [SESSION_STATE.running]), undefined, 'a closed task has no session lock')
   assert.equal(step(STATUS.dropped, STATUS.done, [SESSION_STATE.idle]), undefined)
   assert.equal(step(STATUS.done, STATUS.todo, [])?.code, CODE.notAllowed, 'back to todo only by the owner\'s Reopen')

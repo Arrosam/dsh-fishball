@@ -3,7 +3,6 @@
  * §3 TaskView, §4). Pure: the caller passes the clock, the observed session states and the zone.
  */
 import { BLOCKED_REASON, DELIVERY, SESSION_STATE, WAKING_STATUSES } from './constants.js'
-import { reminderView } from './task-reminders.js'
 import { unfinishedCount } from './board.js'
 import { allowedTargets, lockView } from './rules.js'
 import { isEligible } from './wake.js'
@@ -35,7 +34,7 @@ function wakeOf(doc, task, sessions, routine, { now, timeZone }) {
   if (anyIn(sessions, SESSION_STATE.running)) return at(WAKE_STATE.running)
   if (anyIn(sessions, SESSION_STATE.unknown)) return at(WAKE_STATE.unknown)
   if (doc.paused) return at(WAKE_STATE.paused)
-  if (!isEligible({ task, sessions, todoVersion: wake.todoVersion })) return at(WAKE_STATE.notActionable)
+  if (!isEligible({ task, sessions, routine, now })) return at(WAKE_STATE.notActionable)
   if (!routine) return at(WAKE_STATE.due)
   const opening = routineOpensAt(routine, { ...wake, eligibleSince: wake.eligibleSince ?? now }, now, timeZone)
   return opening.at <= now ? at(WAKE_STATE.due) : at(WAKE_STATE.waiting, opening)
@@ -51,11 +50,8 @@ export function taskView(doc, task, { stateOf, now, timeZone }) {
   const sessions = sessionsOf(doc, task.id, stateOf)
   const routine = doc.routines[task.id]
   const lock = lockView(task, sessions)
-  const { review, ...fields } = task
-  const publicReview = review && Object.fromEntries(Object.entries(review).filter(([key]) => key !== 'work'))
   return {
-    ...fields, ...(publicReview ? { review: publicReview } : {}), sessions, reminders: (doc.reminders ?? []).filter(({ taskId }) => taskId === task.id).map((reminder) => reminderView(reminder, task)),
-    watches: (doc.watches ?? []).filter(({ taskId }) => taskId === task.id).map(({ grant, ...watch }) => watch), allowed: allowedTargets(task, sessions),
+    ...task, sessions, allowed: allowedTargets(task, sessions),
     ...(lock ? { lock } : {}),
     ...(routine ? { routine: routineView(routine, doc.wakes[task.id], { now, timeZone }) } : {}),
     wake: wakeOf(doc, task, sessions, routine, { now, timeZone }),
@@ -67,13 +63,13 @@ export function taskView(doc, task, { stateOf, now, timeZone }) {
  * The whole board. `listed`: the managed sessions the targets list now, so the ones attached to no
  * task show as unassigned (never as new tasks).
  */
-export function boardView(doc, { stateOf, now, timeZone, targets, listed, managerSessionId, taskIds, boardHost, boardOrigins }) {
+export function boardView(doc, { stateOf, now, timeZone, targets, listed, managerSessionId, taskIds }) {
   const attached = new Set(activeBindings(doc).map(sessionKey))
   const wanted = taskIds === undefined ? doc.tasks : doc.tasks.filter((task) => taskIds.includes(task.id))
   const held = doc.tasks.filter((task) => task.hold).length
   return {
     ok: true, revision: doc.revision, managerSessionId: managerSessionId ?? null, timeZone, now, paused: doc.paused,
-    boardHost, boardOrigins, updater: doc.updater, migrationConflicts: doc.migrationConflicts,
+    updater: doc.updater,
     imported: doc.imported && { ...doc.imported, held },
     // The old board could not be imported yet (no ownership proof): shown to the owner, retried at each start.
     cutoverBlocked: doc.cutoverBlocked ?? null,

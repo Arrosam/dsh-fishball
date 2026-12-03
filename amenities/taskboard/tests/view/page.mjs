@@ -20,10 +20,10 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { BROWSER, documentOf, sharedBrowser } from 'fishball-test-helpers/browser'
 import { STAND_IN, frontendAssets } from 'fishball-test-helpers/dsh-primitives'
+import { exportPath } from 'fishball-test-helpers/packages'
 import { findAll, textOf, walk } from 'fishball-test-helpers/react-shim'
-import { loadPage } from 'fishball-test-helpers/scripted-page'
-import { BOUND, FIXTURE, HARNESS, HOOK, TASKBOARD } from './constants.mjs'
-import { taskboardWorld } from './world.mjs'
+import { createWorld, loadPage } from 'fishball-test-helpers/scripted-page'
+import { BOUND, FIXTURE, HARNESS, HOOK, PAGE_STREAM, RIGHT_SIDEBAR, TASKBOARD } from './constants.mjs'
 
 // ------------------------------------------------------------------------------- board data (C §3, §4)
 
@@ -33,17 +33,17 @@ import { taskboardWorld } from './world.mjs'
  * wake view (default the state "due" for a waking status, else the status itself). Updated, NTW (the user,
  * 2026-12-02): only in_progress wakes; a todo task's default wake view is "not-actionable".
  */
-export function task(n, { title = FIXTURE.title(n), status = 'todo', progress = 0, version = 1, parent = null, sessions = [], review, wake } = {}) {
+export function task(n, { title = FIXTURE.title(n), status = 'todo', progress = 0, version = 1, parent = null, sessions = [], routine, wake } = {}) {
   const idle = status === 'in_progress' ? FIXTURE.wakeDue : status === 'todo' ? FIXTURE.notActionable : status
   return {
     id: FIXTURE.id(n), parentId: parent === null ? null : FIXTURE.id(parent), title, note: '', status, progress, version, createdAt: n, updatedAt: n,
     sessions, wake: wake ?? { state: idle, reason: idle }, activity: [],
-    ...(review ? { review } : {}),
+    ...(routine === undefined ? {} : { routine: { maxWakesPerDay: null, minIntervalSeconds: null, durationSeconds: null, startAt: 1, expiresAt: null, period: 1, today: { date: FIXTURE.today, used: 0, limit: routine.maxWakesPerDay ?? null }, ...routine } }),
   }
 }
 /** One attached session of a TaskView (C §3 TaskView.sessions; test data). */
-export function session(sessionId, { state = 'idle', title = FIXTURE.sessionTitle(sessionId) } = {}) {
-  return { bindingId: 'b-' + sessionId, targetId: FIXTURE.targetId, endpointEpoch: FIXTURE.epoch, sessionId, title, state }
+export function session(sessionId, { state = 'idle', shared = false, title = FIXTURE.sessionTitle(sessionId) } = {}) {
+  return { bindingId: 'b-' + sessionId, targetId: FIXTURE.targetId, endpointEpoch: FIXTURE.epoch, sessionId, title, state, shared }
 }
 /** The board view (C §4: taskboard_read's value plus updater and imported). */
 export function board(tasks) {
@@ -88,15 +88,19 @@ export function quoteSpy(answer = true) {
  */
 export async function boardTab(t, { sessionId = FIXTURE.manager, quotes = quoteSpy(), lang = 'en', hostRefs = false } = {}) {
   // hostRefs: a ref'd host element (the heading the Approve row watches) gets a page DOM element with focus().
-  const subscribers = []
-  const w = taskboardWorld({ lang, hostRefs, pageStream: {
-    subscribe(topic, sink) { const s = { topic, sink }; subscribers.push(s); return () => { s.gone = true } },
-  } })
+  const w = createWorld({ lang, hostRefs, clients: [{ id: TASKBOARD.moduleId, file: exportPath(TASKBOARD.package, TASKBOARD.clientExport) }] })
   const answers = new Map([[TASKBOARD.models, () => ({ status: HARNESS.ok, json: { ok: true, models: FIXTURE.models } })]])
+  const subscribers = []
+  Object.assign(w.services, {
+    [RIGHT_SIDEBAR.controller]: { openTab() {}, openResource() {} },
+    [RIGHT_SIDEBAR.tabs]: { register() { return () => {} } },
+    [PAGE_STREAM.client]: { subscribe(topic, sink) { const s = { topic, sink }; subscribers.push(s); return () => { s.gone = true } } },
+  })
+  w.provided.push(RIGHT_SIDEBAR.controller, RIGHT_SIDEBAR.tabs, PAGE_STREAM.client)
   w.fetchOther = (call) => (answers.get(call.path) ?? (() => ({ status: HARNESS.notFound, text: '' })))(call)
   const page = await loadPage(t, w)
   const body = w.entries(TASKBOARD.bodySlot).find((e) => e.options.key === TASKBOARD.moduleId)
-  if (!body) throw new Error(TASKBOARD.moduleId + ' registered no ' + TASKBOARD.bodySlot + ' body: ' + JSON.stringify({ errors: w.errors.map(String), failures: w.failedFibers, console: w.console }))
+  if (!body) throw new Error(TASKBOARD.moduleId + ' registered no ' + TASKBOARD.bodySlot + ' body')
   const owner = { useTabInfo: tabInfo(w.React), sessionId, ...(quotes ? { inputActions: quotes.actions } : {}) }
   await page.mount(FIXTURE.mountKey, () => w.renderEntry(body, owner))
   const tree = () => w.shim.treeOf(FIXTURE.mountKey)
@@ -152,11 +156,6 @@ export async function boardTab(t, { sessionId = FIXTURE.manager, quotes = quoteS
       const target = { value }
       node.props.onChange?.({ target, currentTarget: target })
       node.props.onInput?.({ target, currentTarget: target })
-      await page.settled()
-    },
-    async submit(form) {
-      if (!form?.props.onSubmit) throw new Error("no form to submit")
-      form.props.onSubmit({ preventDefault() {} })
       await page.settled()
     },
     quotes,

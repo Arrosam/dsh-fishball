@@ -23,11 +23,10 @@ export const SUBJECT = Object.freeze({ dir: PACKAGE_DIR, name: 'fishball-taskboa
 /** C §3 (and OLD's taskboard_read/_add/_update/_memo for the cutover's first boot). */
 export const TOOL = Object.freeze({
   read: 'taskboard_read', add: 'taskboard_add', update: 'taskboard_update', memo: 'taskboard_memo',
-  attach: 'taskboard_attach', detach: 'taskboard_detach', reminder: 'taskboard_reminder',
-  watchGrant: 'taskboard_watch_grant', watchCancel: 'taskboard_watch_cancel',
+  attach: 'taskboard_attach', detach: 'taskboard_detach', routine: 'taskboard_set_routine',
 })
 export const TOOLS = Object.freeze(Object.values(TOOL))
-export const STATUS = Object.freeze({ todo: 'todo', inProgress: 'in_progress', blocked: 'blocked', watching: 'watching', awaitingReview: 'awaiting_review', done: 'done', dropped: 'dropped' })
+export const STATUS = Object.freeze({ todo: 'todo', inProgress: 'in_progress', blocked: 'blocked', awaitingReview: 'awaiting_review', done: 'done', dropped: 'dropped' })
 /** C §2; WAIT (2026-11-30): 'waiting' (pendingInteraction true), never running at the same time. */
 export const SESSION_STATE = Object.freeze({ running: 'running', waiting: 'waiting', idle: 'idle', unknown: 'unknown' })
 /** C §3, §3.1, §4. */
@@ -65,17 +64,19 @@ export const WAITING = Object.freeze({
 /**
  * The user's status table of 2026-11-30 (C §3.1): Fishball's manual targets per status when no lock applies, the
  * open statuses (which carry the session locks and the host's moves) and the closed ones (never moved by sessions).
- * The v2 hotfix adds blocked to the Todo row; the tool still requires a valid typed block.
+ * Updated by the user's table of 2026-11-30 (later revision): todo leaves by hand only to dropped (no todo → blocked);
+ * the host's moves (a waiting session blocks a todo task, attach / running start it) are unchanged.
  */
 export const TABLE = Object.freeze({
-  todo: Object.freeze(['blocked', 'dropped']),
-  in_progress: Object.freeze(['blocked', 'watching', 'awaiting_review', 'done', 'dropped']),
-  blocked: Object.freeze(['blocked', 'awaiting_review', 'done', 'dropped']),
-  watching: Object.freeze(['watching', 'blocked', 'awaiting_review', 'done', 'dropped']),
-  awaiting_review: Object.freeze(['dropped']),
+  todo: Object.freeze(['dropped']),
+  in_progress: Object.freeze(['blocked', 'awaiting_review', 'done', 'dropped']),
+  blocked: Object.freeze(['awaiting_review', 'done', 'dropped']),
+  awaiting_review: Object.freeze(['done', 'dropped']),
   done: Object.freeze(['dropped']),
   dropped: Object.freeze(['done']),
 })
+/** The user's table (2026-11-30, later revision): the START_VIA_ATTACH hint's start. */
+export const HINT = Object.freeze({ startViaAttach: 'From todo you may only set dropped.' })
 export const OPEN_STATUSES = Object.freeze(['todo', 'in_progress', 'blocked', 'awaiting_review'])
 export const CLOSED_STATUSES = Object.freeze(['done', 'dropped'])
 /** C §6 (the user, 2026-11-30): the expiry notice's line for a status change, and for a status kept. */
@@ -333,10 +334,4 @@ export const APPROVE = Object.freeze({
   guideLine: '- Besides drop and reopen (below), the user can approve a task that is awaiting_review from the board: it becomes done and you are told once. That notice is information only; do not start more work on the task because of it.',
   /** Test data: a title JSON must escape (quotes, a backslash, markup). */
   hostileTitle: () => 'fbtest "approve" \\ <b>me</b> ' + unique(),
-})
-export const V2 = Object.freeze({
-  lifecycle: 'session_lifecycle', cleanup: 'session_cleanup', generation: 'fbtest-generation',
-  staleReview: 'REVIEW_STALE',
-  block: Object.freeze({ reason: 'Waiting for more information', hook: Object.freeze({ kind: 'userFeedback' }) }),
-  review: Object.freeze({ whatToReview: 'Check the totals', resultSummary: 'Reconciliation is complete' }),
 })

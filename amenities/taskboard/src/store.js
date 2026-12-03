@@ -11,7 +11,7 @@
 import { CODE, LEGACY, STORE, GENERAL } from './constants.js'
 import { isRecord, refusal } from './board.js'
 
-const CONTENT = Object.freeze(['tasks', 'memos', 'bindings', 'reminders', 'watches', 'boardHost', 'boardOrigins'])
+const CONTENT = Object.freeze(['tasks', 'memos', 'bindings', 'routines'])
 // A board stored with the withdrawn review list still reads; migration.js settleStoredReviews drops it.
 const LISTS = Object.freeze(['tasks', 'memos', 'bindings', 'receipts', 'outbox'])
 const MAPS = Object.freeze(['routines', 'wakes', 'activity'])
@@ -21,7 +21,7 @@ export const schemaOf = (parse) => ({ parse, safeParse: (value) => { try { retur
 
 export const emptyDoc = () => ({
   revision: STORE.emptyRevision, tasks: [], memos: [], bindings: [], routines: {}, wakes: {}, activity: {},
-  receipts: [], outbox: [], causes: [], reminders: [], watches: [], migrationConflicts: [], migration: null, boardHost: null, boardOrigins: null, stops: null, heldStop: null, paused: null, updater: { model: null }, timeZone: null, imported: null, cutover: null, cutoverBlocked: null,
+  receipts: [], outbox: [], stops: null, heldStop: null, paused: null, updater: { model: null }, timeZone: null, imported: null, cutover: null, cutoverBlocked: null,
 })
 
 /**
@@ -54,15 +54,16 @@ export async function openStore(ctx, { defineDomain }) {
 
   /**
    * Run `fn(doc)` in the queue; it returns `{doc?, ...result}`. An omitted or identical `doc` writes
-   * nothing. The revision rises by one when board content changed. Listeners hear `(after, before, metadata)` only after the durable commit.
+   * nothing. The revision rises by one when board content changed. Listeners hear `(after, before,
+   * { ownerApprovedTaskId })`. This optional ID is commit provenance only, never saved on the board.
    */
   function change(fn) {
     const result = tail.then(async () => {
       if (writesUncertain) throw refusal(CODE.unavailable)
       const before = domain.global.get()
-      const { doc: proposed = before, initialRevision = before.revision, metadata, ...rest } = await fn(before)
+      const { doc: proposed = before, ownerApprovedTaskId, ...rest } = await fn(before)
       const content = CONTENT.some((name) => proposed[name] !== before[name])
-      const after = proposed === before ? before : { ...proposed, revision: initialRevision + (content ? 1 : 0) }
+      const after = proposed === before ? before : { ...proposed, revision: before.revision + (content ? 1 : 0) }
       if (after !== before) {
         try { await domain.global.set(assertDoc(after)) } catch (error) {
           // A JSON backend may publish a rename and then fail fsync: never write another snapshot
@@ -70,7 +71,7 @@ export async function openStore(ctx, { defineDomain }) {
           writesUncertain = true
           throw refusal(CODE.unavailable, undefined, error)
         }
-        for (const listener of listeners) { try { listener(after, before, metadata) } catch { /* a page listener never fails a commit */ } }
+        for (const listener of listeners) { try { listener(after, before, { ownerApprovedTaskId }) } catch { /* a listener never fails a commit */ } }
       }
       return { before, after, result: rest }
     })

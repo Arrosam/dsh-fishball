@@ -73,11 +73,11 @@ export function createReturns({ store, sessions, scheduler, model, instance, now
    * (the scheduler's flush delivers it, `wake: false`). The return is an edge for every bound task.
    * A duplicate (same receipt) records nothing.
    */
-  async function record(event, bindingId) {
+  async function record(event) {
     const receipt = receiptOf(event)
     const report = reportOf(event)
     const { result } = await store.change((doc) => {
-      const bindings = boundAt(doc, event).filter((binding) => bindingId === undefined || binding.bindingId === bindingId)
+      const bindings = boundAt(doc, event)
       if (bindings.length === 0 || doc.receipts.includes(receipt)) return { bindings: [] }
       const at = now()
       const lastReport = { at, outcome: report.outcome, text: clip(report.text, LIMITS.reportChars), truncated: report.truncated || codePoints(report.text) > LIMITS.reportChars }
@@ -147,10 +147,6 @@ export function createReturns({ store, sessions, scheduler, model, instance, now
       await record(event)
       sessions.stopped(event.source.targetId, event.source.endpointEpoch, event.payload.sessionId)
       void scheduler.evaluate()
-    },
-    async observeTree(event, bindingId) {
-      const bindings = await record(event, bindingId)
-      if (bindings.length) void update(event, bindings)
     },
     /** The observer runs for every trusted return; only attached ones are updated. */
     async observe(event) {
