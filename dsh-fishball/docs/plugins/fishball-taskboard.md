@@ -99,7 +99,7 @@ returns the new `revision`.
 |---|---|---|
 | `taskboard_read` | `taskIds?` (subset) | `{ok, revision, managerSessionId, timeZone, now, paused, updater, imported, cutoverBlocked, targets:[{targetId, name, state}], unassigned:[{targetId, sessionId, title, state}], unfinished, memos, tasks:[TaskView]}` |
 | `taskboard_add` | `tasks` (1+ `{title, note?, status?, progress?, subtasks?}`), `parentId?` | `{ok, revision, created:[{id, parentId, title}]}` |
-| `taskboard_update` | `id`, at least one of `title, note, status, progress`, `expectedVersion?` | `{ok, revision, task}` |
+| `taskboard_update` | `id`, at least one of `title, note, status, progress`, `expectedVersion?`, `block?` (required with `status: blocked`) | `{ok, revision, task}` |
 | `taskboard_memo` | `id?`, `text?`, `delete?`: no `id` adds a memo (`text`); `id` + `text` replaces its text; `id` + `delete: true` deletes it | `{ok, revision, memo}`; a delete answers `{ok, revision, deleted: id}` |
 | `taskboard_attach` | `taskId`, `sessionId`, `target?` (targetId or target name; optional when exactly one target is connected), `expectedVersion?` | `{ok, revision, bindingId, sessionState, from, to}` |
 | `taskboard_detach` | `taskId`, `bindingId` | `{ok, revision, closed: bool}` |
@@ -120,6 +120,16 @@ and is managed by this Fishball (`SESSION_NOT_MANAGED`; `TARGET_UNAVAILABLE` whe
 connected; `TARGET_AMBIGUOUS` when `target` is omitted and not exactly one is connected). An
 already-active pair is a no-op (same `bindingId`). Detach never stops, releases or restarts the
 session; a closed or unknown binding is a no-op (`closed: false`).
+
+### Authored blocks
+
+A `taskboard_update` with `status: 'blocked'` requires `block: {reason, hook}`. The reason is a nonempty string of at most 500 Unicode characters after trimming. The hook is exactly one of:
+
+- `{kind: 'time', at}`: a future epoch millisecond timestamp or an ISO 8601 time with an explicit zone offset. It resolves when that instant is reached.
+- `{kind: 'dependency', taskId}`: an existing task that is not already done. It resolves when that task becomes `done`. Self-dependencies and dependency cycles are refused.
+- `{kind: 'userFeedback'}`: requires an answer from the owner.
+
+Time and dependency hooks return the task to `todo` and reserve one unblock notice. The hook belongs to this block, not to an attached session; host status observation does not replace it. Leaving `blocked` clears the hook. The stored `block` is optional: legacy rows and native waiting and routine-expiry blocks retain their existing behavior and need no migration.
 
 ### 3.1 Status rules (host code; the same rules for every manual change)
 
@@ -146,7 +156,7 @@ the same close; Reopen of such a task sweeps it first.
 |---|---|---|---|
 | `todo` | `dropped` | Drop → `dropped` | → `in_progress` (attach, or a running session); → `blocked` (a waiting session) |
 | `in_progress` | `blocked`, `awaiting_review` (rule 4); `done`, `dropped` (always: closing) | Drop → `dropped` | → `blocked` (a waiting session, or routine expiry) |
-| `blocked` | `awaiting_review`, `done`, `dropped` | Drop → `dropped` | → `in_progress` (a running session, or the end of a wait); a waiting session sets reason `waiting_for_owner` |
+| `blocked` | `awaiting_review`, `done`, `dropped` | Drop → `dropped` | → `todo` (explicit hook resolves); without an explicit hook, → `in_progress` (running session or end of a wait), or a waiting session sets reason `waiting_for_owner` |
 | `awaiting_review` | `done`, `dropped` | Approve → `done`; Drop → `dropped` | → `in_progress` (a running session: rework); → `blocked` (a waiting session) |
 | `done` | `dropped` | Reopen → `todo` (instruction required) | none |
 | `dropped` | `done` | Reopen → `todo` (instruction required) | none |
@@ -156,17 +166,16 @@ Nothing else is allowed. In words: any status may become `dropped`; any but `tod
 `in_progress` may become `blocked` by hand (`todo` leaves by hand only to `dropped`); `in_progress` is never set by hand.
 
 0. **Waiting forces `blocked`.** While any attached session is `waiting`, each open task it is
-   attached to becomes `blocked` with `blockedReason: 'waiting_for_owner'` (an earlier block
-   included), and stays there; waiting beats running (one waiting, one running: `blocked`). When no
+   attached to without an authored block becomes `blocked` with `blockedReason: 'waiting_for_owner'`
+   and stays there; waiting beats running (one waiting, one running: `blocked`). When no
    attached session waits any more and none is `unknown`, the task returns to `in_progress` and the
    usual rules apply (with nothing running it wakes Fishball; an unknown session moves nothing, so the
-   task stays blocked until its state is known). **One line:** a pending wait makes the task blocked;
-   when it ends the task goes back to `in_progress`, whoever had set `blocked` before (who set it is
-   not tracked). A routine that expired meanwhile is applied once the wait has ended (§6).
+   task stays blocked until its state is known). A routine that expired meanwhile is applied once
+   the wait has ended (§6).
 1. **Running forces `in_progress`.** Whenever an attached session is confirmed `running`, each open
-   task it is attached to that is not `in_progress` becomes `in_progress` (a hand-set or expired
-   `blocked`, and `awaiting_review` for rework, included), and stays there while any attached session
-   runs, unless one waits (rule 0).
+   task it is attached to that is not `in_progress` and has no authored block becomes `in_progress`
+   (including a legacy or expired block and `awaiting_review` for rework), and stays there while any
+   attached session runs, unless one waits (rule 0).
 2. **Nobody sets `in_progress` by hand.** A manual `in_progress` is refused: from `todo`
    `START_VIA_ATTACH`, from any other status `IN_PROGRESS_VIA_RUNNING_SESSION`.
 3. **Attaching starts a `todo` task.** A verified attach to a `todo` task records the binding and

@@ -23,6 +23,7 @@ const TEXT = Object.freeze({
   status: open + '.',
   progress: `A whole number ${LIMITS.progress.min}–${LIMITS.progress.max} (percent).`,
   expectedVersion: 'Optional: the task version you read; a changed task is refused stale.',
+  block: 'Required with status blocked: {reason, hook}. Give exactly one hook: {kind: "time", at: future timestamp (ISO with time zone or epoch milliseconds)}, {kind: "dependency", taskId: unfinished task}, or {kind: "userFeedback"}. Use the reason as the question for user feedback.',
   memo: `Your memo pad: without id, add a memo (text); with id and text, replace it; with id and delete: true, delete it. Text 1–${LIMITS.memoChars.max} characters.`,
   memoId: 'The memo id (m_…); omit to add a memo.',
   memoText: 'The memo text.',
@@ -55,7 +56,7 @@ const render = (_args, value) => [{ type: 'text', text: JSON.stringify(value) }]
  */
 const isBoolean = (value) => typeof value === 'boolean'
 const DECODES = Object.freeze({
-  tasks: Array.isArray, subtasks: Array.isArray, taskIds: Array.isArray,
+  tasks: Array.isArray, subtasks: Array.isArray, taskIds: Array.isArray, block: isRecord,
   progress: Number.isInteger, expectedVersion: Number.isInteger, maxWakesPerDay: Number.isInteger,
   minIntervalSeconds: Number.isInteger, durationSeconds: Number.isInteger,
   delete: isBoolean, clear: isBoolean, unlimited: isBoolean, renew: isBoolean,
@@ -86,7 +87,7 @@ export function createTools({ service, isManager, notManager }) {
   return [
     tool(TOOL.read, TEXT.read, fields(['taskIds']), async ({ taskIds }) => service.view({ taskIds })),
     tool(TOOL.add, TEXT.add, fields(['tasks', 'parentId']), service.add),
-    tool(TOOL.update, TEXT.update, fields(['id', 'title', 'note', 'status', 'progress', 'expectedVersion']), service.update),
+    tool(TOOL.update, TEXT.update, fields(['id', 'title', 'note', 'status', 'progress', 'expectedVersion', 'block']), service.update),
     tool(TOOL.memo, TEXT.memo, { id: FIELD(TEXT.memoId), text: FIELD(TEXT.memoText), delete: FIELD(TEXT.memoDelete) }, service.memo),
     tool(TOOL.attach, TEXT.attach, fields(['taskId', 'sessionId', 'target', 'expectedVersion']), service.attach),
     tool(TOOL.detach, TEXT.detach, fields(['taskId', 'bindingId']), service.detach),

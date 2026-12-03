@@ -109,6 +109,7 @@ export const CODE = Object.freeze({
   unavailable: 'board-unavailable',
   stale: 'stale',
   notManager: 'not-manager',
+  dependencyCycle: 'DEPENDENCY_CYCLE',
   sessionNotManaged: 'SESSION_NOT_MANAGED',
   targetUnavailable: 'TARGET_UNAVAILABLE',
   targetAmbiguous: 'TARGET_AMBIGUOUS',

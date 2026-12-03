@@ -199,7 +199,7 @@ export function createService({ store, sessions, stateOf, scheduler, instance, m
    */
   async function updateTaskTool(args) {
     const taskOut = (doc) => doc.tasks.find((item) => item.id === args?.id)
-    const apply = (doc, at) => withTasks(doc, updateTask(doc, args, at, sessionsFor(doc)).doc.tasks, { at })
+    const apply = (doc, at) => withTasks(doc, updateTask(doc, args, at, sessionsFor(doc), { newId }).doc.tasks, { at })
     const applyWithResult = (doc, at) => { const next = apply(doc, at); return { doc: next, task: taskOut(next) } }
     const closing = isRecord(args) && CLOSED_STATUSES.includes(args.status) && typeof args.id === 'string'
       && store.read().tasks.some((task) => task.id === args.id && task.status !== args.status)

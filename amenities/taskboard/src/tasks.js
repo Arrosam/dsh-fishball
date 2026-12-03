@@ -57,11 +57,14 @@ export function withTasks(doc, next, { at, blockedReason }) {
     const old = before.get(task.id)
     if (old === undefined || old.status === task.status) return task
     result = withActivity(result, task.id, ACTIVITY.status, old.status + TEXT.arrow + task.status, at)
-    // A block reason describes that one blocked state; any later status replaces it.
-    if (blockedReason !== undefined) return { ...task, blockedReason }
-    if (task.blockedReason === undefined || task.blockedReason !== old.blockedReason) return task
-    const { blockedReason: _reason, ...rest } = task
-    return rest
+    // Block metadata describes a single blocked state, not the task that used to be blocked.
+    const { block, blockedReason: previousReason, ...rest } = task
+    const reason = blockedReason ?? (previousReason !== old.blockedReason ? previousReason : undefined)
+    return {
+      ...rest,
+      ...(task.status === STATUS.blocked && block ? { block } : {}),
+      ...(reason !== undefined ? { blockedReason: reason } : {}),
+    }
   })
   return { ...result, tasks }
 }
@@ -138,6 +141,8 @@ export function newEpisode(doc, taskIds) {
  * goes in_progress → blocked for the expiry rather than being left in_progress with no wake (§6).
  */
 function hostChange(task, sessions) {
+  // Native waits keep their original lifecycle; an authored block owns its own unblock condition.
+  if (task.status === STATUS.blocked && task.block) return undefined
   if (forcedBlocked(task, sessions)) return { status: STATUS.blocked, blockedReason: BLOCKED_REASON.waitingForOwner }
   if (waitEnded(task, sessions) || forcedInProgress(task, sessions)) return { status: STATUS.inProgress }
   return undefined

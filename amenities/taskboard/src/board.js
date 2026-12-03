@@ -8,6 +8,7 @@
  * task's active attached sessions) come from the caller.
  */
 import { CLOSED_STATUSES, CODE, ID, LIMITS, STATUS, STATUSES, TASK_DEFAULTS, TRANSITION_CODE, TRANSITION_HINT } from './constants.js'
+import { normalizeBlock } from './blocks.js'
 import { transitionRefusal } from './rules.js'
 
 const FIELD = Object.freeze({
@@ -15,7 +16,7 @@ const FIELD = Object.freeze({
   addItem: Object.freeze(['title', 'note', 'status', 'progress', 'subtasks']),
   addArgs: Object.freeze(['tasks', 'parentId']),
   update: Object.freeze(['title', 'note', 'status', 'progress']),
-  updateArgs: Object.freeze(['id', 'title', 'note', 'status', 'progress', 'expectedVersion']),
+  updateArgs: Object.freeze(['id', 'title', 'note', 'status', 'progress', 'expectedVersion', 'block']),
   memoArgs: Object.freeze(['id', 'text', 'delete']),
 })
 
@@ -36,7 +37,7 @@ function checkFields(record, keys, field) {
 export const codePoints = (text) => [...text].length
 export const isRecord = (value) => value !== null && typeof value === 'object' && !Array.isArray(value)
 
-function text(value, bounds, field) {
+export function taskText(value, bounds, field) {
   if (typeof value !== 'string') refuse(CODE.invalidInput, field)
   const trimmed = value.trim()
   const length = codePoints(trimmed)
@@ -53,8 +54,8 @@ function status(value, field) {
   return value
 }
 const TASK_FIELD = Object.freeze({
-  title: (value, field) => text(value, LIMITS.titleChars, field),
-  note: (value, field) => text(value, LIMITS.noteChars, field),
+  title: (value, field) => taskText(value, LIMITS.titleChars, field),
+  note: (value, field) => taskText(value, LIMITS.noteChars, field),
   status,
   progress,
 })
@@ -142,7 +143,7 @@ export function addTasks(doc, args, at, newId) {
 }
 
 /** taskboard_update: one task's title / note / status / progress under the status rules. */
-export function updateTask(doc, args, at, sessionsOf) {
+export function updateTask(doc, args, at, sessionsOf, { newId } = {}) {
   checkFields(args, FIELD.updateArgs)
   if (typeof args.id !== 'string') refuse(CODE.invalidInput, 'id')
   const names = FIELD.update.filter((name) => Object.hasOwn(args, name))
@@ -156,6 +157,8 @@ export function updateTask(doc, args, at, sessionsOf) {
     const refused = transitionRefusal({ task: previous, to: changes.status, sessions: sessionsOf(previous.id) })
     if (refused) throw transitionError(refused)
   }
+  if (changes.status === STATUS.blocked) changes.block = normalizeBlock(doc, previous, args.block, at, newId)
+  else if (Object.hasOwn(args, 'block')) invalid('block')
   const task = revisedTask(previous, changes, at)
   return task === previous ? { doc, task } : { doc: { ...doc, tasks: doc.tasks.with(index, task) }, task }
 }

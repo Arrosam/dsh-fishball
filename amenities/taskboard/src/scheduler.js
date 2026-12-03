@@ -3,6 +3,7 @@
  * and legacy routine debits commit together. Retry the immutable batch with the same dedupe key.
  */
 import { ACTIVITY, CLOSED_STATUSES, LOG, SCHEDULE, NAMESPACE, STATUS } from './constants.js'
+import { resolveBlocks } from './blocks.js'
 import { isEligible, wakeEntry, wakeNotice, expiryNotice } from './wake.js'
 import { dailyUsage, issuedThisEpisode, recordWake, routineOpensAt } from './routine.js'
 import { expireRoutines, forceHostStatuses, sessionsOf, withActivity, withoutEpisode } from './tasks.js'
@@ -15,10 +16,11 @@ const ownsWake = (item, task) => item.owner && item.taskIds?.includes(task.id)
 
 export function plan(doc, { now, stopKey, deliverable, stateOf, timeZone, newId, held = new Set() }) {
   // Expiry wins a tie with a work wake. Owner actions hold their tasks out of host reconciliation.
-  const expired = expireRoutines(forceHostStatuses(doc, stateOf, { at: now, held }).doc, stateOf, { now, held })
+  const blocks = resolveBlocks(forceHostStatuses(doc, stateOf, { at: now, held }).doc, { now, held })
+  const expired = expireRoutines(blocks.doc, stateOf, { now, held })
   const expiries = expired.notices
   let next = expired.doc
-  let nextAt
+  let nextAt = blocks.nextAt
   const wakes = { ...next.wakes }
   const canReserve = deliverable && stopKey != null && next.stops !== stopKey && !next.outbox.some((item) => item.cycle)
   const pending = next.outbox.filter((item) => item.wake && !item.cycle)
