@@ -24,8 +24,9 @@ const SCHEMA = Object.freeze({
   type: 'object', properties: {
     title: type('string'), kind: { type: 'string', enum: Object.values(WATCH_KIND) },
     delayMs: type('integer'), at: { oneOf: [type('string'), type('integer')] },
-    intervalMs: { type: 'integer', minimum: POLL.minIntervalMs, maximum: POLL.maxIntervalMs },
-    script: { type: 'string', minLength: 1, maxLength: POLL.maxScriptBytes },
+    // DSH structured subagents accept a bounded JSON Schema subset, not min/max keywords.
+    // saveWatch owns numerical, byte and shape limits before anything is persisted.
+    intervalMs: type('integer'), script: type('string'),
   }, required: ['title', 'kind'], additionalProperties: false,
 })
 
