@@ -524,7 +524,11 @@ only; every child keeps its own status under its parent. The Fishball chat waiti
 owner review decisions and question cards for user-feedback blocks. Explicit blocks use exactly
 one unblock hook. Active reminders merge once per settled stop; Todo is passive context only.
 Routines and wake limits are removed. Watching tasks arm reusable hooks. The connector shows
-only an effective quick-access link, not a fixed embedded Task Board. See
+an optional quick-access row for a connected agent with an effective URL, not a fixed embedded
+Task Board. The main DSH sidebar also keeps its built-in **Fishball** entry while the hosted
+instance is installed and enabled. This row opens the same trusted portal as **Plugins → Fishball
+instance → Open Fishball**, without depending on pairing or an advertised or overridden URL.
+Quick access uses a separate isolated frame; an agent URL never replaces the hosted portal. See
 [the Task Board contract](<docs/plugins/fishball-taskboard.md>).
 
 ## Task board for every session, and the turn-end judge (withdrawn 2026-11-29)

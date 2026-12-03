@@ -17,8 +17,9 @@ is the connector's UI backend (`dshConnectorUi`). It holds no state and stores n
   **Quick access URL** setting as it changes. The connector owner can set a per-agent **Quick
   access URL override** in Connector settings; it is saved with the pairing. Clearing it resumes
   using the agent’s latest advertised URL, without reconnecting.
-- **Hosted Fishball.** The trusted portal remains available through **Plugins → Fishball instance →
-  Open Fishball** (the in-page onboarding and admission flow). It has no fixed sidebar entry.
+- **Hosted Fishball.** The fixed **Fishball** sidebar entry and **Plugins → Fishball instance →
+  Open Fishball** open the same trusted portal (in-page onboarding and admission). The sidebar
+  entry follows hosted instance availability, not agent connectivity or the Quick access URL.
 - **The light and the notify prompt.** A dot on the fish while an agent has lit it or a notice is
   waiting; an important one animates the fish. A notice shows as a bubble beside the fish until you
   click it or open the window.
@@ -73,7 +74,7 @@ node scripts/test-package.mjs packages/dsh-connector/ui
 | `contract/embed` | R-EMBED: manifests, packed listings and import specifiers; a main DSH boots with and without this component, and the UI comes only from it. |
 | `draw` | U-DRAW: it draws, the connector holds every operation and all state (entries, window, light, notify prompt). |
 | `layout` | UI-FIX-D: the layout at narrow widths, in real DSH processes drawn by a headless Chromium. |
-| `shell` | U-SHELL: one sidebar entry per agent with a window, no brand override, the missing-service lines, the routes. |
+| `shell` | U-SHELL: hosted sidebar entry, optional agent quick access, no brand override, missing services and routes. |
 | `wire` | U-WIRE: install combinations, service availability and `apiVersion`. |
 
 The `shell` and `contract/embed` suites boot DSH with the older host worker in
