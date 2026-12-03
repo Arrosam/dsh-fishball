@@ -27,7 +27,7 @@ import { caseName } from 'dsh-connector-test-helpers/cases'
 import { SURFACE } from 'dsh-connector-test-helpers/connector-world/constants'
 import { withdrawnRow } from 'dsh-connector-test-helpers/withdrawn'
 import { CHROME, FIXTURE, HEADER, NAV, PX, SETTINGS, WIDTH, WINDOW } from './constants.mjs'
-import { apart, gap, measure, near, overlaps, sameLine, show } from './geometry.mjs'
+import { measure, near, overlaps, sameLine, show } from './geometry.mjs'
 import { at, connectorWorld, noBrowser, openConnectorPage, openSession, sessionIn } from './world.mjs'
 
 /** Why the hosted rename row is not run here (its world needs fishball-core, which lives in dsh-fishball since the repo split). */
@@ -298,24 +298,39 @@ function assertStacked(r) {
   for (const a of r.alerts.filter((x) => x.box)) assert.ok(a.box.top >= below - PX.epsilon, `${where}: the error line ${show(a.box)} is not under the ${r.hintRuns.length > 0 ? 'hint' : 'input'}`)
 }
 
-/** Page-side: the token rows and the new-token row, measured. */
-const TOKEN_ROWS = `(() => ({
-  rows: [...document.querySelectorAll('[${SETTINGS.row}]')].map((row) => {
-    const input = row.querySelector('input')
-    let field = input
-    while (field && field.parentElement !== row && field.parentElement.children.length === 1) field = field.parentElement
-    const sw = row.querySelector('[role=${SETTINGS.switchRole}]')
-    const buttons = [...row.querySelectorAll('button')].filter((b) => b !== sw && !sw?.contains(b))
-    return {
-      value: input?.value ?? null, scrollWidth: input?.scrollWidth ?? null, clientWidth: input?.clientWidth ?? null,
-      field: input ? U.box(field) : null, row: U.contentBox(row),
-      pair: U.painted(row.querySelector('[${SETTINGS.pair}]')), pairText: U.text(row.querySelector('[${SETTINGS.pair}]')),
-      controls: [sw, ...buttons].filter(Boolean).map((c) => ({ name: c.getAttribute('aria-label'), box: U.box(c) })),
-    }
-  }),
-  newLabel: U.box(document.querySelector('[${SETTINGS.newLabel}]')),
-  newToken: U.box(document.querySelector('[${SETTINGS.newToken}]')),
-}))()`
+/** Page-side: the known token group in either read or rename mode. */
+const tokenProbe = (entryKey, label, name, body) => `(() => {
+  const row = [...document.querySelectorAll('[${SETTINGS.row}]')].find((r) => r.getAttribute('${SETTINGS.row}') === ${JSON.stringify(entryKey)})
+  if (!row) return null
+  const pair = row.querySelector('[${SETTINGS.pair}="${SETTINGS.paired}"]')
+  const heading = U.byText(row, ${JSON.stringify(name)})
+  const labelText = U.byText(row, ${JSON.stringify(label)})
+  const input = [...row.querySelectorAll('input')].find((i) => U.nameOf(i) === ${JSON.stringify(SETTINGS.labelField)}) ?? null
+  const sw = row.querySelector('[role=${SETTINGS.switchRole}]')
+  const button = (name) => [...row.querySelectorAll('button')].find((b) => b !== sw && (b.getAttribute('aria-label') || U.text(b)) === name)
+  return (${body})
+})()`
+
+const TOKEN_GEOMETRY = `(() => {
+  const control = (el, name) => el && ({ name, ...U.info(el) })
+  const shown = (el) => el && U.info(el)
+  const labelArea = input?.closest('label')
+  // Measure the outer field independently of the native input's own padding and affordances.
+  let field = input
+  while (field && labelArea && field.parentElement !== labelArea) field = field.parentElement
+  return {
+    row: U.contentBox(row), viewport: document.documentElement.clientWidth,
+    heading: shown(heading), pair: shown(pair), label: shown(labelText),
+    field: input && { ...U.info(field), value: input.value, scrollWidth: input.scrollWidth, clientWidth: input.clientWidth },
+    fieldArea: labelArea ? U.contentBox(labelArea) : null,
+    controls: Object.fromEntries([[${JSON.stringify(SETTINGS.switchRole)}, sw], ...${JSON.stringify(SETTINGS.rowActions)}.map((name) => [name, button(name)])]
+      .map(([name, el]) => [name, control(el, name) ?? null])),
+    rename: control(button('${SETTINGS.rename}'), '${SETTINGS.rename}'),
+    edit: [control(button('${SETTINGS.save}'), '${SETTINGS.save}'), control(button('${SETTINGS.cancel}'), '${SETTINGS.cancel}')],
+    newLabel: shown(document.querySelector('[${SETTINGS.newLabel}]')),
+    newToken: shown(document.querySelector('[${SETTINGS.newToken}]')),
+  }
+})()`
 
 async function checkSettingRows(tab, width) {
   const rows = await measure(tab, SETTING_ROWS)
@@ -329,54 +344,83 @@ async function checkSettingRows(tab, width) {
   }
 }
 
-async function checkTokenRows(tab, width) {
-  // DSH 0.2.2-rc.3 shows the package README above the settings, so the token row can start
-  // below the viewport, where it has no painted box. Scroll it into view as a user would.
-  const reveal = `[...document.querySelectorAll('[${SETTINGS.row}]')].find((row) => [...row.querySelectorAll('input')].some((i) => i.value === ${JSON.stringify(SETTINGS.longLabel)}))?.scrollIntoView({ block: 'center' })`
-  // The page keeps laying itself out after a resize (DSH's README above the settings loads late), so a
-  // row revealed once can end up below the fold again: reveal it until its pair line is painted
-  // (harness wait, at most CHROME.revealTries times; the oracle below still judges the result).
-  const pairPainted = `(() => { const row = [...document.querySelectorAll('[${SETTINGS.row}]')].find((r) => [...r.querySelectorAll('input')].some((i) => i.value === ${JSON.stringify(SETTINGS.longLabel)})); return Boolean(row && U.painted(row.querySelector('[${SETTINGS.pair}]'))) })()`
-  for (let i = 0; i < CHROME.revealTries; i += 1) {
-    await tab.evaluate(reveal)
-    await at(tab, width)
-    if (await measure(tab, pairPainted)) break
-  }
-  const { rows, newLabel, newToken } = await measure(tab, TOKEN_ROWS)
-  assert.ok(!overlaps(newLabel, newToken), `the new-label field ${show(newLabel)} overlaps New token ${show(newToken)}`)
-  const r = rows.find((x) => x.value === SETTINGS.longLabel)
-  assert.ok(r, 'no token row labelled ' + SETTINGS.longLabel + ': ' + JSON.stringify(rows.map((x) => x.value)))
-  assert.ok(r.pairText.startsWith(SETTINGS.pairedPrefix), 'pair line: ' + r.pairText)
-  for (const c of r.controls) {
-    assert.ok(apart(r.pair, c.box), `the pair line ${show(r.pair)} touches "${c.name}" ${show(c.box)} (gap ${gap(r.pair, c.box)})`)
-    assert.ok(!overlaps(r.field, c.box), `the label input overlaps "${c.name}"`)
-  }
-  const controlsTop = Math.min(...r.controls.map((c) => c.box.top))
-  const controlsRight = Math.max(...r.controls.map((c) => c.box.right))
-  if (width === WIDTH.narrow) {
-    assert.ok(r.scrollWidth <= r.clientWidth, `the label is cut: scrollWidth ${r.scrollWidth} > clientWidth ${r.clientWidth}`)
-    assert.ok(r.field.width >= r.row.width - PX.edge, `the label input is ${Math.round(r.field.width)}px of a ${Math.round(r.row.width)}px row`)
-    assert.ok(controlsTop >= Math.max(r.field.bottom, r.pair.bottom) - PX.epsilon, 'the switch and buttons are not on their own line under the label and pair')
-    assert.ok(near(controlsRight, r.row.right, PX.edge), `the controls end at ${Math.round(controlsRight)}, the row at ${Math.round(r.row.right)} (not end-aligned)`)
-  }
-  if (width === WIDTH.wide) {
-    for (const c of r.controls) {
-      assert.ok(sameLine(c.box, r.field), `"${c.name}" is not on the label's line`)
-      assert.ok(c.box.left >= Math.max(r.field.right, r.pair.right) - PX.epsilon, `"${c.name}" is not right of the label and pair`)
+/** Content and controls must fit horizontally in the row and must not paint over one another. */
+function assertTokenGeometry(state, elements) {
+  const boxes = Object.entries(elements)
+  for (const [index, [name, info]] of boxes.entries()) {
+    assert.ok(info?.shown, name + ' is missing at ' + state.viewport + 'px')
+    const box = info.box
+    assert.ok(box.left >= state.row.left - PX.edge && box.right <= state.row.right + PX.edge,
+      name + ' ' + show(box) + ' spills out of the token group ' + show(state.row))
+    assert.ok(box.left >= -PX.epsilon && box.right <= state.viewport + PX.epsilon,
+      name + ' ' + show(box) + ' spills out of the viewport')
+    for (const [other, sibling] of boxes.slice(0, index)) {
+      assert.ok(!overlaps(box, sibling.box) && !overlaps(info.painted, sibling.painted),
+        name + ' ' + show(box) + ' overlaps ' + other + ' ' + show(sibling.box))
     }
   }
+}
+
+async function checkTokenRows(tab, b, { entryKey, label, name }, width) {
+  const probe = (body) => tokenProbe(entryKey, label, name, body)
+  const read = () => measure(tab, probe(TOKEN_GEOMETRY))
+  // rc.3 loads the package README above this row. Re-reveal the group while that layout settles.
+  for (let i = 0; i < CHROME.revealTries; i += 1) {
+    await measure(tab, probe(`row.scrollIntoView({ block: 'center' })`))
+    await at(tab, width)
+    if (await measure(tab, probe(`Boolean(pair && U.painted(pair))`))) break
+  }
+  const r = await read()
+  assert.ok(r, 'no token group for ' + label)
+  assert.ok(r.newLabel?.shown && r.newToken?.shown, 'New token controls are missing')
+  assert.ok(!overlaps(r.newLabel.box, r.newToken.box), `the new-label field ${show(r.newLabel.box)} overlaps New token ${show(r.newToken.box)}`)
+  assert.equal(r.field, null, 'the label is editable before Rename label')
+  assertTokenGeometry(r, { heading: r.heading, status: r.pair, label: r.label, [SETTINGS.rename]: r.rename, ...r.controls })
+  assert.equal(r.heading.text, name)
+  assert.equal(r.label.text, label)
+  assert.ok(r.heading.box.top <= r.pair.box.top + PX.epsilon && r.pair.box.bottom <= r.label.box.top + PX.epsilon,
+    'paired identity and status should head the token group')
+  assert.ok(r.rename.hit, 'Rename label is covered at ' + width + 'px')
+  const point = (action) => measure(tab, probe(`U.centre(button(${JSON.stringify(action)}))`))
+  const rename = await point(SETTINGS.rename)
+  await tab.click(rename.x, rename.y)
+  const waitForEditor = (editing) => b.waitFor(tab, `(() => { const U = window.__uifd; return ${probe(editing ? 'Boolean(input)' : '!input')} })()`,
+    CHROME.loadMs, (editing ? 'open' : 'closed') + ' inline token label')
+  await waitForEditor(true)
+  try {
+    const s = await read()
+    const [save, cancel] = s.edit
+    assertTokenGeometry(s, { heading: s.heading, status: s.pair, field: s.field, [SETTINGS.save]: save, [SETTINGS.cancel]: cancel, ...s.controls })
+    assert.equal(s.field.value, label, 'inline editor did not preload the displayed label')
+    assert.ok(s.field.scrollWidth <= s.field.clientWidth, 'the label is clipped in the inline input')
+    assert.ok(s.fieldArea && near(s.field.box.left, s.fieldArea.left, PX.edge) && near(s.field.box.right, s.fieldArea.right, PX.edge),
+      `the inline field ${show(s.field.box)} does not fill the editor's label area ${show(s.fieldArea)}`)
+    assert.ok(Math.min(save.box.top, cancel.box.top) >= s.field.box.bottom - PX.epsilon, 'inline actions are not below the field')
+    assert.ok(sameLine(save.box, cancel.box), 'Save and Cancel unnecessarily wrap onto separate lines')
+    await measure(tab, probe('(() => { input.focus(); input.select() })()'))
+    await tab.type(SETTINGS.renameDraft)
+    assert.equal((await read()).field?.value, SETTINGS.renameDraft, 'the browser did not enter a distinct draft')
+  } finally {
+    // The next width checks the read-only view again, not the previous width's active editor.
+    const cancel = await point(SETTINGS.cancel)
+    await tab.click(cancel.x, cancel.y)
+    await waitForEditor(false)
+  }
+  const restored = await read()
+  assert.ok(restored.label?.shown && restored.label.text === label, 'Cancel did not restore the original label')
+  assert.equal(await measure(tab, probe(`Boolean(U.byText(row, ${JSON.stringify(SETTINGS.renameDraft)}))`)), false, 'Cancel left the draft visible')
 }
 
 function settingsRows(sdk) {
   for (const theme of SETTINGS.themes) {
     const widths = SETTINGS.widthsByTheme[theme]
     row(sdk, ID.settings, `setting and token rows (${theme}; DT, BVA width)`, `${theme}: setting and token rows at ${widths.join(' / ')} px; narrow rows stack without overlap, wide rows stay side by side`, async (t) => {
-      const { w } = await oneTarget(sdk)
-      const { tab } = await openConnectorPage(t, w, theme)
+      const { w, principals: [principal] } = await oneTarget(sdk)
+      const { tab, b } = await openConnectorPage(t, w, theme)
       for (const width of widths) {
         await at(tab, width)
         await t.test(width + 'px: setting rows', () => checkSettingRows(tab, width))
-        await t.test(width + 'px: token rows', () => checkTokenRows(tab, width))
+        await t.test(width + 'px: token rows', () => checkTokenRows(tab, b, principal, width))
       }
     })
   }
