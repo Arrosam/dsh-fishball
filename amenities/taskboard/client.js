@@ -32,6 +32,7 @@ window.__ModuleLoader__.load({
       kind: 'fishball-taskboard',
       waitingSlot: 'fishball.waiting.row',
       feedbackChars: 500,
+      motion: Object.freeze({ query: '(prefers-reduced-motion: reduce)', durationMs: 160, easing: 'ease-out', entryPx: 6 }),
       route: Object.freeze({
         board: 'api/fishball-taskboard/board', events: 'api/fishball-taskboard/events',
         settings: 'api/fishball-taskboard/settings', models: 'api/fishball-taskboard/models',
@@ -324,7 +325,7 @@ window.__ModuleLoader__.load({
     const condensedOf = (status) => `.${S.condensed}[${HOOK.status}="${status}"]`
     const focusRing = 'outline:var(--dsw-focus-ring-width) solid var(--dsw-focus-ring-color,var(--dsw-alias-state-business-primary));outline-offset:1px'
     const css = [
-      `.${S.root}{${BOARD.cssVar.accent}:${BOARD.accent.fishball};display:flex;flex-direction:column;gap:12px;padding:12px;height:100%;box-sizing:border-box;overflow:auto;overflow-x:hidden;font:var(--dsw-font-xs-13);color:var(--dsw-alias-label-primary)}`,
+      `.${S.root}{${BOARD.cssVar.accent}:${BOARD.accent.fishball};position:relative;display:flex;flex-direction:column;gap:12px;padding:12px;height:100%;box-sizing:border-box;overflow:auto;overflow-x:hidden;overflow-anchor:none;font:var(--dsw-font-xs-13);color:var(--dsw-alias-label-primary)}`,
       `[${BOARD.accent.brandAttribute}="${BOARD.accent.deepseek}"] .${S.root}{${BOARD.cssVar.accent}:${cssVar(BOARD.accent.business)}}`,
       ...tones,
       ...sessionTones,
@@ -398,6 +399,7 @@ window.__ModuleLoader__.load({
       `.${S.toggle}:hover{background:var(--dsw-alias-interactive-bg-hover)}`,
       `.${S.chevron}{display:inline-flex;flex-shrink:0;color:var(--dsw-alias-label-tertiary);transition:transform .15s}`,
       `[aria-expanded="false"]>.${S.chevron}{transform:rotate(-90deg)}`,
+      `@media (prefers-reduced-motion:reduce){.${S.chevron}{transition:none}}`,
       // A closed task condensed to one line (the user, 2026-11-22: "condensing, not folding"): done glows green, dropped is grey.
       `li.${S.condensed}{gap:0;border:1px solid var(--dsw-alias-border-l2);border-radius:var(--dsw-radius-sm);background:${layer}}`,
       `${condensedOf(BOARD.done)}{border-color:${mix(toneVar, BOARD.mix.glowBorder)};background:${mix(toneVar, BOARD.mix.doneFill, layer)};box-shadow:0 0 0 3px ${mix(toneVar, BOARD.mix.glowRing)},0 0 10px ${mix(toneVar, BOARD.mix.glowRing)}}`,
@@ -651,7 +653,7 @@ window.__ModuleLoader__.load({
       const own = React.useRef(null)
       // The board passes its own ref, so an action that removes the focused control can move focus here.
       const heading = headingRef ?? own
-      React.useEffect(() => { if (focus) heading.current?.focus() }, [])
+      React.useEffect(() => { if (focus) heading.current?.focus({ preventScroll: true }) }, [])
       return h('section', { className: S.screen, 'aria-label': title, ...extra },
         h('div', { className: S.top },
           h('h2', { className: S.heading, tabIndex: -1, ref: heading }, title),
@@ -760,9 +762,13 @@ window.__ModuleLoader__.load({
     /** Escape closes an open confirmation, as its Cancel does. */
     const closeOnEscape = (view) => (event) => { if (event.key === BOARD.key.escape) { event.preventDefault(); view.setPending(undefined) } }
     /** Drop's short confirmation under the card's facts. */
-    const DropConfirm = ({ task, view }) => h('div', { className: S.confirm, [HOOK.confirm]: BOARD.owner.drop.name, onKeyDown: closeOnEscape(view) },
-      h('span', { className: S.note }, view.t('dropConfirm')),
-      button(view.t('confirmDrop'), () => view.act(BOARD.owner.drop, task), { variant: BOARD.variant.primary, disabled: view.busy, autoFocus: true, [HOOK.action]: BOARD.action.confirmDrop }))
+    function DropConfirm({ task, view }) {
+      const ref = React.useRef(null)
+      React.useLayoutEffect(() => { ref.current?.querySelector(marked(HOOK.action))?.focus({ preventScroll: true }) }, [])
+      return h('div', { ref, className: S.confirm, [HOOK.confirm]: BOARD.owner.drop.name, onKeyDown: closeOnEscape(view) },
+        h('span', { className: S.note }, view.t('dropConfirm')),
+        button(view.t('confirmDrop'), () => view.act(BOARD.owner.drop, task), { variant: BOARD.variant.primary, disabled: view.busy, [HOOK.action]: BOARD.action.confirmDrop }))
+    }
 
     /**
      * Reopen's one line for Fishball, required (the user, 2026-11-30; the host refuses a blank one):
@@ -970,6 +976,163 @@ window.__ModuleLoader__.load({
 
     // ---- The tab -------------------------------------------------------------------------------
 
+    const marked = (hook) => '[' + hook + ']'
+    const attr = (node, hook) => node?.getAttribute(hook)
+    const visibleNodes = (root, ...hooks) => [...root.querySelectorAll(hooks.map(marked).join(','))].filter((node) => node.getClientRects().length > 0)
+    const markedBy = (root, hook, value) => visibleNodes(root, hook).find((node) => attr(node, hook) === value)
+    const markOf = (node) => {
+      const hook = node.hasAttribute(HOOK.task) ? HOOK.task : HOOK.sectionToggle
+      return { hook, value: attr(node, hook) }
+    }
+    const taskStates = (board) => new Map(board.tasks.map(({ id, status, parentId }) => [id, status + ':' + parentId]))
+    const rowFace = (node) => node.hasAttribute(HOOK.task) ? node.firstElementChild : node
+    const sectionOf = (node) => attr(node?.closest(marked(HOOK.section)), HOOK.section)
+    const inPort = (rect, port) => rect.bottom > port.top && rect.top < port.bottom
+    const motionOf = (root) => globalThis.matchMedia?.(BOARD.motion.query).matches !== true && typeof root.animate === 'function'
+    const motionOptions = { duration: BOARD.motion.durationMs, easing: BOARD.motion.easing }
+
+    /** Only the scrollport knows its real pre-commit geometry, including a user's latest real scroll. */
+    class BoardPane extends React.Component {
+      root = React.createRef()
+      animations = new Map()
+      writeFocus = null
+
+      rememberWriteFocus(task) {
+        const root = this.root.current
+        const active = root?.ownerDocument.activeElement
+        const row = active?.closest(marked(HOOK.task))
+        if (row && root.contains(row) && attr(row, HOOK.task) === task.id) this.writeFocus = { id: task.id, status: sectionOf(row) }
+      }
+
+      getSnapshotBeforeUpdate(previous) {
+        const root = this.root.current
+        if (!this.props.active || !previous.active || root.clientHeight === 0) return null
+        const before = taskStates(previous.board)
+        const next = taskStates(this.props.board)
+        const changed = new Set()
+        for (const [id, state] of next) if (state !== before.get(id)) changed.add(id)
+        for (const id of before.keys()) if (!next.has(id)) changed.add(id)
+        const motion = motionOf(root)
+        if (changed.size > 0 || !motion) this.stopMotion()
+        const rect = root.getBoundingClientRect()
+        const rows = visibleNodes(root, HOOK.task, HOOK.sectionToggle).map((node) => ({ ...markOf(node), node, rect: rowFace(node).getBoundingClientRect() }))
+        const visible = rows.filter((row) => inPort(row.rect, rect))
+        const focused = root.ownerDocument.activeElement
+        const active = root.contains(focused) ? focused : null
+        const status = sectionOf(active) ?? attr(active, HOOK.segment) ?? attr(active, HOOK.count)
+        const animate = changed.size > 0 && motion
+        const segments = new Map()
+        if (animate) for (const node of visibleNodes(root, HOOK.segment)) segments.set(attr(node, HOOK.segment), node.getBoundingClientRect())
+        if (animate) for (const row of visible) {
+          if (row.hook !== HOOK.task || !changed.has(row.value)) continue
+          // Snapshot only the task's own face; its separately rendered descendants must not move twice.
+          row.exit = row.node.cloneNode(false)
+          row.exit.append(rowFace(row.node).cloneNode(true))
+        }
+        return { rows, visible, rect, active, status, offset: root.scrollTop, animate, segments, changed }
+      }
+
+      stopMotion() {
+        for (const animation of this.animations.values()) animation.cancel()
+        this.animations.clear()
+      }
+
+      componentWillUnmount() { this.stopMotion() }
+
+      componentDidUpdate(_previous, _state, snapshot) {
+        const root = this.root.current
+        if (!snapshot) return
+        const { rows, visible, rect, active, status, offset } = snapshot
+        const live = new Map(visibleNodes(root, HOOK.task, HOOK.sectionToggle).map((node) => {
+          const { hook, value } = markOf(node)
+          return [JSON.stringify([hook, value]), node]
+        }))
+        const now = ({ hook, value }) => live.get(JSON.stringify([hook, value]))
+        // A task that moved under another heading is not a usable anchor even when still visible.
+        const stable = (row) => {
+          const element = now(row)
+          return element === row.node && (row.hook !== HOOK.task || (!snapshot.changed.has(row.value) && !this.animations.has(rowFace(element))))
+        }
+        const nearest = rows.filter((row) => row.hook === HOOK.sectionToggle).sort((a, b) => Math.abs(a.rect.top - rect.top) - Math.abs(b.rect.top - rect.top))
+        const anchor = visible.find(stable) ?? nearest.find(stable)
+        const target = anchor ? root.scrollTop + rowFace(now(anchor)).getBoundingClientRect().top - anchor.rect.top : offset
+        root.scrollTop = Math.max(0, Math.min(target, root.scrollHeight - root.clientHeight))
+        const focused = root.ownerDocument.activeElement
+        // A write disables its action while waiting, so native focus may blur before the live move.
+        const movedWriteFocus = this.writeFocus && snapshot.changed.has(this.writeFocus.id) ? this.writeFocus : null
+        if (movedWriteFocus) this.writeFocus = null
+        if (!active && movedWriteFocus && focused === root.ownerDocument.body) {
+          this.focusFallback(root, movedWriteFocus.status)
+        } else if (active && (!root.contains(active) || active.getClientRects().length === 0) && (focused === root.ownerDocument.body || focused === active)) {
+          const quote = attr(active, HOOK.quote)
+          const sameControl = quote ? markedBy(root, HOOK.quote, quote) : undefined
+          this.focusFallback(root, status, sameControl)
+        }
+        if (snapshot.animate) this.animateChanges(root, snapshot, now)
+      }
+
+      focusFallback(root, status, control) {
+        const target = control ?? (status ? markedBy(root, HOOK.sectionToggle, status) : undefined) ?? this.props.heading.current
+        target?.focus({ preventScroll: true })
+      }
+
+      animateChanges(root, snapshot, now) {
+        const { changed, rows, segments, rect } = snapshot
+        const before = new Map(rows.filter(({ hook }) => hook === HOOK.task).map((row) => [row.value, row]))
+        const play = (node, frames) => this.playMotion(node, frames)
+        for (const id of changed) {
+          const old = before.get(id)
+          const row = now({ hook: HOOK.task, value: id })
+          if (row) {
+            const node = rowFace(row)
+            const current = node.getBoundingClientRect()
+            if (old && inPort(old.rect, rect) && inPort(current, rect)) {
+              const delta = old.rect.top - current.top
+              if (delta) play(node, [{ transform: 'translateY(' + delta + 'px)' }, { transform: 'none' }])
+            } else if (inPort(current, rect)) {
+              play(node, [{ opacity: 0, transform: 'translateY(' + BOARD.motion.entryPx + 'px)' }, { opacity: 1, transform: 'none' }])
+            } else if (old?.exit) this.animateExit(root, old, rect)
+          } else if (old?.exit) this.animateExit(root, old, rect)
+        }
+        for (const node of visibleNodes(root, HOOK.segment)) {
+          const previous = segments.get(attr(node, HOOK.segment))
+          const current = node.getBoundingClientRect()
+          if (current.width && current.width !== previous?.width) play(node, [
+            { transformOrigin: 'left', transform: 'scaleX(' + (previous?.width ?? 0) / current.width + ')' },
+            { transformOrigin: 'left', transform: 'none' },
+          ])
+        }
+      }
+
+      playMotion(node, frames) {
+        const animation = node.animate(frames, motionOptions)
+        this.animations.set(node, animation)
+        const clear = () => { if (this.animations.get(node) === animation) this.animations.delete(node) }
+        void animation.finished.then(clear, clear)
+        return animation
+      }
+
+      animateExit(root, { exit, rect }, port) {
+        // The outgoing picture is inert and lives outside React's managed board children.
+        const layer = root.ownerDocument.createElement('div')
+        layer.inert = true
+        layer.setAttribute('aria-hidden', 'true')
+        Object.assign(layer.style, { position: 'absolute', insetInline: '0', top: root.scrollTop + 'px', height: root.clientHeight + 'px', overflow: 'hidden', pointerEvents: 'none' })
+        // Remove identity hooks and any copied form IDs from the visual-only clone.
+        exit.removeAttribute(HOOK.task)
+        for (const hook of [HOOK.quote, HOOK.action, HOOK.confirm, HOOK.reopenInput, 'id']) {
+          for (const node of exit.querySelectorAll(marked(hook))) node.removeAttribute(hook)
+        }
+        Object.assign(exit.style, { position: 'absolute', top: rect.top - port.top + 'px', left: rect.left - port.left + 'px', width: rect.width + 'px', margin: '0', listStyle: 'none' })
+        layer.append(exit)
+        root.append(layer)
+        const animation = this.playMotion(exit, [{ opacity: 1 }, { opacity: 0 }])
+        void animation.finished.then(() => layer.remove(), () => layer.remove())
+      }
+
+      render() { return h(Root, { mode: BOARD.mode.view, rootRef: this.root }, this.props.children) }
+    }
+
     /**
      * The manager's board: the board and settings screens, the view's disclosures, and the owner's one
      * pending action (Drop's confirmation or Reopen's line, one card at a time). `inputActions` is DSH's
@@ -988,11 +1151,12 @@ window.__ModuleLoader__.load({
       const shape = React.useMemo(() => shapeOf(board.tasks), [board.tasks])
       const write = useWrite(t)
       const heading = React.useRef(null)
+      const pane = React.useRef(null)
       const clock = React.useMemo(() => clockOf(board, language), [board.timeZone, board.now, language])
-      const go = (name) => { setScreen(name); setMoved(true); setPending(undefined); write.clear() }
+      const go = (name) => { if (pane.current) pane.current.writeFocus = null; setScreen(name); setMoved(true); setPending(undefined); write.clear() }
       const lines = [lost ? { text: closed ? t('closed') : t('lost') } : null, write.outcome ? { text: write.outcome.text, error: write.outcome.error } : null]
       // Each screen is keyed by its name, so switching remounts its frame and its heading takes the focus.
-      const framed = (content) => h(Root, { mode: BOARD.mode.view }, content)
+      const framed = (content) => h(BoardPane, { ref: pane, active: screen === BOARD.screen.board, board, heading }, content)
       // The settings screen's way back is the close button in the corner where the gear was.
       if (screen === BOARD.screen.settings) return framed(h(Settings, { key: screen, t, board, write, back: { label: t('backToBoard'), onClick: () => go(BOARD.screen.board) }, lines }))
       /**
@@ -1007,17 +1171,17 @@ window.__ModuleLoader__.load({
       }
       /** One owner write; its outcome line names the task. Answers whether it was done. */
       const act = async (kind, task, instruction) => {
+        pane.current?.rememberWriteFocus(task)
         const payload = taskDecision(task, {
           ...(instruction === undefined ? {} : { instruction }),
           ...(kind === BOARD.owner.approve && task.review && !task.review.legacy ? { reviewId: task.review.id } : {}),
         })
         const { done } = await write.send(BOARD.route[kind.route], payload, kind, { title: task.title })
         if (done) setPending(undefined)
+        else if (pane.current?.writeFocus?.id === task.id) pane.current.writeFocus = null
         return done
       }
-      // An approved task leaves the open list, taking the focused Approve with it: focus goes to the
-      // board's heading, never to another task's action (the approved design).
-      const approve = async (task) => { if (await act(BOARD.owner.approve, task)) heading.current?.focus() }
+      const approve = (task) => act(BOARD.owner.approve, task)
       // Default closed groups are folded, except when folding would hide an open descendant.
       const defaultSectionOpen = (status) => BOARD.open.includes(status) || shape.byStatus.get(status).roots.some((task) => !shape.allClosed(task))
       const sectionOpen = (status) => sections.get(status) ?? defaultSectionOpen(status)
@@ -1045,7 +1209,7 @@ window.__ModuleLoader__.load({
     }
 
     /** The board's root, wearing its mode for the page's own parts and tests. */
-    const Root = ({ mode, children }) => h('div', { className: S.root, [HOOK.root]: mode }, children)
+    const Root = ({ mode, rootRef, children }) => h('div', { ref: rootRef, className: S.root, [HOOK.root]: mode }, children)
 
     function makeTab(ctx, feed) {
       const t = ctx.locale.bind(BOARD.locale)
