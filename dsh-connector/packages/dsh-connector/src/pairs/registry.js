@@ -56,11 +56,12 @@ export const registrySchema = Object.freeze({
 /** The K1 `Pair` view of a stored pair (or `undefined`): frozen, the optional page fields only when recorded. */
 export function pairView(stored) {
   if (stored === undefined) return undefined
-  const { entryKey, principalKey, id, name, pairedAt, lastSeenAt, clientIdUrl, redirectUri } = stored
+  const { entryKey, principalKey, id, name, pairedAt, lastSeenAt, clientIdUrl, redirectUri, quickAccessOverride } = stored
   return Object.freeze({
     entryKey, principalKey, id, name, pairedAt, lastSeenAt,
     ...(clientIdUrl === undefined ? {} : { clientIdUrl }),
     ...(redirectUri === undefined ? {} : { redirectUri }),
+    ...(typeof quickAccessOverride === 'string' ? { quickAccessOverride } : {}),
   })
 }
 

@@ -79,6 +79,7 @@ window.__ModuleLoader__.load({
       create: 'api/dsh-connector/tokens/create',
       notice: 'api/dsh-connector/tokens/notice',
       state: 'api/dsh-connector/settings/state',
+      quickAccess: 'api/dsh-connector/settings/quick-access',
       post: Object.freeze({ method: 'POST', cache: 'no-store', credentials: 'same-origin', headers: Object.freeze({ 'content-type': 'application/json' }) }),
       get: Object.freeze({ method: 'GET', cache: 'no-store', credentials: 'same-origin' }),
       /** The answer that could not be read: shown as this code. */
@@ -293,6 +294,10 @@ window.__ModuleLoader__.load({
       changedElsewhere: 'This setting was changed elsewhere meanwhile. Leave the field or press Enter again to save your value over it, or press Esc to keep the new one.',
       stateFailed: 'The connector\'s status could not be read ({code}).',
       retry: 'Retry',
+      quickAccessOverride: 'Quick access URL override',
+      quickAccessPlaceholder: 'Follow the agent’s URL',
+      quickAccessClear: 'Clear override',
+      quickAccessFailed: 'Could not save the override. Enter an absolute HTTP(S) URL without credentials.',
       readOnly: 'This deployment stores settings read-only.',
       unavailable: 'The connector is not loaded, so its tokens cannot be managed right now.',
       newLabel: 'Label for the new token',
@@ -362,6 +367,10 @@ window.__ModuleLoader__.load({
       changedElsewhere: '此设置已在别处被修改。再次离开此字段或按 Enter 将用你的值覆盖它，按 Esc 则保留新值。',
       stateFailed: '无法读取连接器的状态（{code}）。',
       retry: '重试',
+      quickAccessOverride: '覆盖快速访问 URL',
+      quickAccessPlaceholder: '使用代理提供的 URL',
+      quickAccessClear: '清除覆盖',
+      quickAccessFailed: '无法保存。请输入不含凭据的绝对 HTTP(S) URL。',
       readOnly: '本部署的设置是只读的。',
       unavailable: '连接器未加载，暂时无法管理它的 token。',
       newLabel: '新 token 的标签',
@@ -630,11 +639,37 @@ window.__ModuleLoader__.load({
     /** An icon-only ghost button: its words are its name and tooltip, so it reads the same without the glyph. */
     const iconButton = (Icon, label, props) => h(Button, { type: 'button', size: 'sm', variant: 'ghost', 'aria-label': label, title: label, style: STYLE.iconButton, ...props }, h(Icon, { size: SIZE.icon }))
 
+    function AccessOverride({ t, pair, disabled, readState }) {
+      const saved = pair.quickAccessOverride ?? ''
+      const [draft, setDraft] = React.useState(null)
+      const [busy, setBusy] = React.useState(false)
+      const [failed, setFailed] = React.useState(false)
+      const value = draft ?? saved
+      const save = async (url) => {
+        setBusy(true)
+        setFailed(false)
+        const answer = await send(ROUTE.quickAccess, { entryKey: pair.key, url })
+        if (answer.ok) { await readState(); setDraft(null) }
+        else setFailed(true)
+        setBusy(false)
+      }
+      const unavailable = disabled || busy
+      return h('div', { style: STYLE.section },
+        h('label', { style: COMPACT.field }, t('quickAccessOverride'), h(Input, {
+          type: 'url', value, disabled: unavailable, placeholder: t('quickAccessPlaceholder'),
+          onChange: (event) => { setDraft(event.target.value); setFailed(false) },
+        })),
+        h('div', { style: STYLE.actions },
+          h(Button, { type: 'button', size: 'sm', variant: 'outline', disabled: unavailable || !value.trim() || value.trim() === saved, onClick: () => void save(value.trim()) }, t('save')),
+          h(Button, { type: 'button', size: 'sm', variant: 'ghost', disabled: unavailable || !saved, onClick: () => void save(null) }, t('quickAccessClear'))),
+        failed ? h('p', { style: STYLE.error, role: 'alert' }, t('quickAccessFailed')) : null)
+    }
+
     /**
      * One list row: the label and its pair state, then the switch, reorder and delete, all staged
      * until Save; the pair state is read only.
      */
-    function TokenRow({ t, item, index, count, disabled, edit, pair, known, compact }) {
+    function TokenRow({ t, item, index, count, disabled, edit, pair, known, compact, readState }) {
       const input = h(Input, { type: 'text', 'aria-label': t('label'), value: item.label, disabled, onChange: (event) => edit.label(index, event.target.value) })
       const pairState = h(PairState, { t, row: pair, known })
       const enabled = h(Switch, { checked: item.enabled, label: t('enabled'), title: t('enabled'), disabled, onChange: (on) => edit.enabled(index, on) })
@@ -645,10 +680,12 @@ window.__ModuleLoader__.load({
         iconButton(IconChevronDownOutlineRegular, t('down'), { disabled: disabled || index === count - 1, onClick: () => edit.move(index, MOVE.down) }),
         compact ? h(Button, { type: 'button', size: 'sm', variant: 'outline', ...removeProps }, t('remove'))
           : iconButton(IconTrashOutlineRegular, t('remove'), removeProps))
+      const override = pair?.connected && pair.enabled ? h(AccessOverride, { t, pair, disabled, readState }) : null
       return h('li', { style: compact ? COMPACT.token : { ...cardRowStyle(index), ...STYLE.tokenRow }, [DATA.row]: item.key },
         compact ? h(React.Fragment, null,
           h('div', { style: COMPACT.tokenHead }, pairState, h('span', { style: WRAP.endTools }, enabled)),
-          h('label', { style: COMPACT.field }, t('label'), input)) : h('div', { style: STYLE.tokenMain }, input, pairState),
+          h('label', { style: COMPACT.field }, t('label'), input),
+          override) : h('div', { style: STYLE.tokenMain }, input, pairState, override),
         tools)
     }
 
@@ -987,7 +1024,7 @@ window.__ModuleLoader__.load({
                 // it; a key two items share is a duplicate (design §5.9), whose second row is keyed apart.
                 list.map((item, index) => h(TokenRow, {
                   key: list.findIndex((other) => other.key === item.key) === index ? item.key : item.key + DUPLICATE_ROW + index,
-                  t, item, index, count: list.length, disabled, edit, known: state !== undefined, pair: state?.entries?.find((row) => row.key === item.key), compact,
+                  t, item, index, count: list.length, disabled, edit, known: state !== undefined, pair: state?.entries?.find((row) => row.key === item.key), compact, readState,
                 }))),
               h('div', { style: compact ? COMPACT.addRow : { ...RULED_ROW, ...STYLE.addRow } },
                 compact ? h('label', { style: COMPACT.addLabel }, t('newLabel'), newLabelInput)

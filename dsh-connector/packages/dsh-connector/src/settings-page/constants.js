@@ -23,6 +23,7 @@ export const SETTINGS_PAGE = Object.freeze({
      * order; the approval listener's status and port (R-OA-20).
      */
     state: '/api/dsh-connector/settings/state',
+    quickAccess: '/api/dsh-connector/settings/quick-access',
   }),
   /**
    * The largest create body read (design §5.9 "JSON body bound"; the value is this route's own

@@ -169,7 +169,7 @@ export async function apply(ctx, config) {
   ctx.effect(() => () => page.dispose())
   targets = createTargets(ctx, {
     tables: targetTables, identityRecords: records, events, recovered: recovery.promise, bridgeOptions, watch: page,
-    settings: { clientId, clientMetadataUrl: () => setting('metadataUrl'), name: () => setting('name') },
+    settings: { clientId, clientMetadataUrl: () => setting('metadataUrl'), name: () => setting('name'), quickAccessUrl: () => setting('quickAccessUrl') },
     logger: ctx.logger(TARGET_LOG.name),
   })
   // 5. Contributions. Each is one X2 registration: only the manager's scope receives it.
@@ -282,6 +282,7 @@ function followSettings(ctx, { targets, session, setting, clientId, warn }) {
   let linkKey = snapshot()
   let nameKey = JSON.stringify(setting('name'))
   let modelKey = JSON.stringify(setting('model'))
+  let lastAccessUrl = setting('quickAccessUrl')
   const changed = () => {
     const nextLink = snapshot()
     const nextName = JSON.stringify(setting('name'))
@@ -290,7 +291,10 @@ function followSettings(ctx, { targets, session, setting, clientId, warn }) {
     linkKey = nextLink
     nameKey = nextName
     // The instance's target (the parent's URL) and its presence are read by the collection itself.
-    targets.settingsChanged({ link, name })
+    const nextAccessUrl = setting('quickAccessUrl')
+    const quickAccess = nextAccessUrl !== lastAccessUrl
+    lastAccessUrl = nextAccessUrl
+    targets.settingsChanged({ link, name, quickAccess })
     const nextModel = JSON.stringify(setting('model'))
     if (nextModel !== modelKey) { modelKey = nextModel; void session.applyModel().catch(warn(MAIN.text.model)) }
   }

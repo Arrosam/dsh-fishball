@@ -326,6 +326,16 @@ function buildPairStore(table, { logger = SILENT_LOGGER, random } = {}) {
       return change(stepOnPrincipal(principalKey, (registry, stored) => setNameStep(registry, stored, name, random)))
     },
 
+    /** Owner-only preference: write to the current pair, not to a reusable agent name. */
+    setQuickAccessOverride(principalKey, quickAccessOverride, admit) {
+      return change((registry) => {
+        const stored = findByPrincipal(registry, principalKey)
+        if (stored === undefined || !admit()) return { result: false }
+        if ((stored.quickAccessOverride ?? null) === quickAccessOverride) return { result: true }
+        return { next: withPairChanged(registry, stored.entryKey, { quickAccessOverride }), result: true }
+      })
+    },
+
     /**
      * Records an authenticated request of `principalKey` at `now` (R-ID-12). Every read shows it at
      * once; the durable write happens when the pair has no `lastSeenAt` yet or its last one is at

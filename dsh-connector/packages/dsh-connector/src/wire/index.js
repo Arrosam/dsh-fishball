@@ -284,6 +284,12 @@ export async function openV3(ctx, { config, storageDomain, limits, volatileEvent
     closers.push(...registerSettingsPage(ctx, {
       tokens,
       state: () => settingsState({ tokens, pairs, presence, settings, approval }),
+      setQuickAccess(entryKey, url) {
+        const pair = pairs.pairOf(entryKey)
+        if (pair === undefined) return false
+        const admit = () => tokens.get(entryKey)?.enabled === true && presence.isConnected(pair.principalKey)
+        return pairs.setQuickAccessOverride(pair.principalKey, url, admit)
+      },
       logger,
     }))
 
@@ -305,6 +311,7 @@ function settingsState({ tokens, pairs, presence, settings, approval }) {
         key: entry.entryKey, label: entry.label, enabled: entry.enabled, paired: pair !== undefined,
         id: pair?.id ?? null, name: pair?.name ?? null, lastSeenAt: pair?.lastSeenAt ?? null,
         connected: pair !== undefined && presence.isConnected(pair.principalKey),
+        quickAccessOverride: pair?.quickAccessOverride ?? null,
       })
     }),
     approval: Object.freeze({ status: approval.status(), port: approval.port(), defaultPort: APPROVAL_LISTENER.defaultPort }),

@@ -35,7 +35,10 @@ export function createQuickAccess({ tokens, pairs }) {
       return { ok: true }
     },
     effective(principalKey) {
-      const offer = offers.get(pairs.byPrincipal(principalKey)?.entryKey)
+      const pair = pairs.byPrincipal(principalKey)
+      const override = parseAccessUrl(pair?.quickAccessOverride)
+      if (typeof override === 'string') return override
+      const offer = offers.get(pair?.entryKey)
       return offer?.principalKey === principalKey ? offer.url : undefined
     },
     revoke(entryKey) { if (offers.delete(entryKey)) changed() },

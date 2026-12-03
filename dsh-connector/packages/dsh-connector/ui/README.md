@@ -13,7 +13,10 @@ is the connector's UI backend (`dshConnectorUi`). It holds no state and stores n
 - **Sidebar quick access.** A connected, paired agent may supply one HTTP(S) URL through
   `set_access_url`. Its optional sidebar entry opens a credentialless, sandboxed frame in DSH's
   main area, with no referrer or backend proxy. The page must permit framing. Browsers without
-  credentialless frames show a message instead of loading the URL.
+  credentialless frames show a message instead of loading the URL. Fishball publishes its optional
+  **Quick access URL** setting as it changes. The connector owner can set a per-agent **Quick
+  access URL override** in Connector settings; it is saved with the pairing. Clearing it resumes
+  using the agent’s latest advertised URL, without reconnecting.
 - **Hosted Fishball.** The trusted portal remains available through **Plugins → Fishball instance →
   Open Fishball** (the in-page onboarding and admission flow). It has no fixed sidebar entry.
 - **The light and the notify prompt.** A dot on the fish while an agent has lit it or a notice is

@@ -64,7 +64,7 @@ window.__ModuleLoader__.load({
       bundle: 'fishball-core',
       settings: Object.freeze({
         namespace: 'fishball-core',
-        fields: Object.freeze(['connect.clientMetadataUrl', 'identity.id', 'identity.name']),
+        fields: Object.freeze(['connect.clientMetadataUrl', 'identity.id', 'identity.name', 'quickAccessUrl']),
       }),
       tokenRef: Object.freeze({ parentId: 'parent', parent: 'DSH_AGENT_TOKEN', prefix: 'FISHBALL_TARGET_TOKEN_', separator: '__', replaced: '-', replacement: '_' }),
       targets: Object.freeze({
@@ -183,6 +183,8 @@ window.__ModuleLoader__.load({
       'hint.identity.id': 'Letters, digits, _ and -, at most 64. Sent to the target as this Fishball\'s id.',
       'field.identity.name': 'Name',
       'hint.identity.name': 'The name the target shows for this Fishball.',
+    'field.quickAccessUrl': 'Quick access URL',
+    'hint.quickAccessUrl': 'Optional HTTP(S) page to embed on connected DSHs. Leave blank to remove it. Do not include secrets.',
       'field.token': 'Token for connecting this DSH',
       'hint.token': 'Paste a token freshly generated in this DSH\'s connector settings. It is saved for the next connection and never shown again.',
       'token.waiting': 'A token is waiting to be used',
@@ -286,6 +288,8 @@ window.__ModuleLoader__.load({
       'hint.identity.id': '字母、数字、_ 和 -，最多 64 个字符。作为这个 Fishball 的 id 发送给目标。',
       'field.identity.name': '名字',
       'hint.identity.name': '目标显示的这个 Fishball 的名字。',
+    'field.quickAccessUrl': '快速访问 URL',
+    'hint.quickAccessUrl': '可在已连接的 DSH 中嵌入 HTTP(S) 页面。留空可移除。请勿包含密钥。',
       'field.token': '连接这个 DSH 的 token',
       'hint.token': '粘贴在这个 DSH 的 connector 设置中新生成的 token。它会保存供下一次连接使用，之后不再显示。',
       'token.waiting': '有一个 token 等待使用',

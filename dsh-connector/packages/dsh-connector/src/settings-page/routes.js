@@ -4,6 +4,8 @@
  * never in a URL, a log or an error. A refusal carries a code only.
  */
 import { API_CODE, HTTP, HTTP_METHOD, RESPONSE_HEADERS } from '../constants.js'
+import { REFUSAL } from '../../mcp-schema/index.js'
+import { parseAccessUrl } from '../ui/quick-access.js'
 import { CREATE_ERROR } from '../tokens/index.js'
 import { LOG, SETTINGS_PAGE } from './constants.js'
 
@@ -31,7 +33,7 @@ async function bodyOf(request) {
  *   registered only when it is given
  * @returns {{path: string, methods: string[], fetch: (request: Request) => Promise<Response>}[]}
  */
-export function routes({ tokens, state, logger }) {
+export function routes({ tokens, state, setQuickAccess, logger }) {
   async function create(request) {
     const body = await bodyOf(request)
     if (body === undefined) return refused(HTTP.badRequest, API_CODE.badBody)
@@ -43,9 +45,22 @@ export function routes({ tokens, state, logger }) {
     logger.info(LOG.created, created.label)
     return json(HTTP.ok, { ok: true, entryKey: created.entryKey, label: created.label, value: created.value })
   }
+  async function override(request) {
+    const body = await bodyOf(request)
+    if (!body || typeof body.entryKey !== 'string' || !Object.hasOwn(body, 'url') || Object.keys(body).length !== 2) {
+      return refused(HTTP.badRequest, API_CODE.badBody)
+    }
+    const url = parseAccessUrl(body.url)
+    if (url === undefined) return refused(HTTP.badRequest, REFUSAL.invalidArguments)
+    try {
+      const saved = await setQuickAccess(body.entryKey, url)
+      return saved ? json(HTTP.ok, { ok: true }) : refused(HTTP.conflict, REFUSAL.forbidden)
+    } catch { return refused(HTTP.serverError, REFUSAL.operationFailed) }
+  }
   return [
     { path: SETTINGS_PAGE.route.create, methods: [HTTP_METHOD.post], fetch: create },
     { path: SETTINGS_PAGE.route.notice, methods: [HTTP_METHOD.get], fetch: async () => json(HTTP.ok, { ok: true, notice: tokens.notice() ?? null }) },
+    ...(setQuickAccess === undefined ? [] : [{ path: SETTINGS_PAGE.route.quickAccess, methods: [HTTP_METHOD.post], fetch: override }]),
     ...(state === undefined ? [] : [{ path: SETTINGS_PAGE.route.state, methods: [HTTP_METHOD.get], fetch: async () => json(HTTP.ok, { ok: true, ...state() }) }]),
   ]
 }

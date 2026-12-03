@@ -24,8 +24,8 @@ export { routes }
  * @returns each route's effect disposer, so an owner that composes the page (C-WIRE) can remove
  *   the routes before the modules behind them close
  */
-export function registerSettingsPage(ctx, { tokens, state, logger }) {
-  return routes({ tokens, state, logger }).map((route) => ctx.effect(() => {
+export function registerSettingsPage(ctx, { tokens, state, setQuickAccess, logger }) {
+  return routes({ tokens, state, setQuickAccess, logger }).map((route) => ctx.effect(() => {
     try { return ctx.connection.fetch.register({ ...route, requestBody: REQUEST_BODY_BUFFERED }) } catch (error) {
       logger.warn(LOG.routeUnavailable, route.path, diagnosticOf(error))
       return () => {}

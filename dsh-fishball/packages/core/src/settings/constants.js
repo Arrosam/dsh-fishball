@@ -17,7 +17,9 @@ import { CONNECT } from '../../contracts/constants.js'
  *   (`identity.id` is `{identity: {id}}`), the shape every design text uses for these settings
  *   (R-ID-10 `identity.id`, R12 `connect.clientMetadataUrl`, one global URL, Q06).
  */
+export const QUICK_ACCESS_FIELD = 'quickAccessUrl'
+
 export const SETTINGS = Object.freeze({
   namespace: 'fishball-core',
-  fields: Object.freeze([CONNECT.setting, 'identity.id', 'identity.name']),
+  fields: Object.freeze([CONNECT.setting, 'identity.id', 'identity.name', QUICK_ACCESS_FIELD]),
 })

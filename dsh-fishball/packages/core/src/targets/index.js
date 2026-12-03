@@ -167,7 +167,7 @@ export function createTargets(ctx, { tables, identityRecords, events, recovered,
       names: () => namesOf(records.get(record.id) ?? record),
       url: () => urlOf(record),
       isClosing: () => closed,
-      clientId: settings.clientId, clientMetadataUrl: settings.clientMetadataUrl, name: settings.name,
+      clientId: settings.clientId, clientMetadataUrl: settings.clientMetadataUrl, name: settings.name, quickAccessUrl: settings.quickAccessUrl,
       onServerName: (serverName) => named(record.id, serverName),
     })
     runtimes.set(record.id, runtime)
@@ -453,11 +453,12 @@ export function createTargets(ctx, { tables, identityRecords, events, recovered,
    * reconnects every link, `name` asks every pairing to send it; the instance's setting is followed
    * by `syncParent` (a new parent epoch, or the parent's appearance or removal).
    */
-  function settingsChanged({ link, name }) {
+  function settingsChanged({ link, name, quickAccess }) {
     void syncParent()
     for (const runtime of runtimes.values()) {
       if (link) runtime.reconnect()
       if (name) void runtime.pairing.nameChanged()
+      if (quickAccess) runtime.announceQuickAccess()
     }
     refresh()
   }

@@ -29,6 +29,7 @@
 import Schema from '@deepseek-ai/schemastery'
 import { SEAM_BRAND } from 'fishball-shared/ui-seam'
 import { WAKE } from '../../contracts/constants.js'
+import { QUICK_ACCESS_FIELD } from '../settings/constants.js'
 import { MANAGER_PTC } from '../manager/ptc.js'
 import { HIGH_RISK } from '../asks/high-risk.js'
 
@@ -40,6 +41,7 @@ export const Config = Schema.object({
   [MANAGER_PTC.setting]: Schema.boolean().default(MANAGER_PTC.default),
   connect: Schema.object({ clientMetadataUrl: text() }),
   identity: Schema.object({ id: text(), name: text() }),
+  [QUICK_ACCESS_FIELD]: text(),
   model: Schema.object({ provider: Schema.string(), model: Schema.string(), reasoningEffort: Schema.string() }).volatile(),
   // An invalid stored value is presentation, not a reason to abort core's startup.
   [SEAM_BRAND.setting]: Schema.string().loose().volatile(),

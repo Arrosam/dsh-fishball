@@ -9,7 +9,7 @@
  * There are no permission cards to store first any more (the user, 2026-11-30: a managed session's
  * request never reaches the user from Fishball's side), so nothing else takes the page.
  */
-import { TARGETS } from '../../contracts/constants.js'
+import { LINK, MCP, TARGETS } from '../../contracts/constants.js'
 import { createBridge } from '../bridge/index.js'
 import { codeOf } from '../events/diagnostics.js'
 import { createPairing, createRecords } from '../identity/index.js'
@@ -38,7 +38,7 @@ const ORIGIN = TARGETS.toolName.origin
  * @param {object} [options.watch] whether a Fishball page watches (targets/index.js `deps.watch`)
  */
 export function createTargetRuntime(ctx, options) {
-  const { record, names, url, clientId, clientMetadataUrl, name, identityRecords, events, bindings, recovered, bridgeOptions, onServerName, watch, logger } = options
+  const { record, names, url, clientId, clientMetadataUrl, name, quickAccessUrl, identityRecords, events, bindings, recovered, bridgeOptions, onServerName, watch, logger } = options
   const targetId = record.id
   const endpointEpoch = record.endpointEpoch
   const listeners = new Set()
@@ -58,6 +58,28 @@ export function createTargetRuntime(ctx, options) {
   const { link } = pairing
   const reconnect = () => { if (!isRetired()) link.reconnect() }
   disposers.push(credentials.onChange(reconnect))
+
+  // Serialize settings writes within the target epoch so an earlier save cannot
+  // overwrite a later one. Re-read the setting when the queued work runs.
+  let pending = Promise.resolve()
+  let announced
+  let connection = 0
+  function announceQuickAccess() {
+    pending = pending.then(async () => {
+      if (isRetired() || !quickAccessUrl || link.status().state !== LINK.state.connected
+        || !link.tools().some(({ name }) => name === MCP.tools.setAccessUrl)) return
+      const url = quickAccessUrl()?.trim() || null
+      if (url === announced) return
+      const epoch = connection
+      const result = await link.callTool(MCP.tools.setAccessUrl, { url })
+      if (result?.ok && connection === epoch) announced = url
+    }).catch(() => { /* Optional capability; never log the advertised URL or transport error. */ })
+  }
+  disposers.push(link.onStatus(({ state }) => {
+    connection++
+    announced = undefined
+    if (state === LINK.state.connected) announceQuickAccess()
+  }), link.onTools(announceQuickAccess))
 
   /** The naming of this epoch's façade (bridge/index.js header): target-qualified, binding-checked. */
   const naming = Object.freeze({
@@ -123,6 +145,7 @@ export function createTargetRuntime(ctx, options) {
     runningSessions: sessions.list,
     start: () => { if (!isRetired()) link.start() },
     reconnect,
+    announceQuickAccess,
     /** Calls `fn()` after any change of what this epoch's view shows. Returns its disposer. */
     onChange: (fn) => subscribe(listeners, fn),
     /** Stops everything of this epoch: no request, status or registration after it. */
