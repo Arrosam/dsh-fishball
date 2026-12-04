@@ -416,7 +416,8 @@ window.__ModuleLoader__.load({
       pending: cssVar(BOARD.token.tertiary), open: accentVar, review: reviewVar, done: successVar, skipped: cssVar(BOARD.token.tertiary),
     })
     const statuses = [...BOARD.open, ...BOARD.closed]
-    const tones = statuses.map((status) => [HOOK.status, HOOK.count, HOOK.segment].map((hook) => `.${S.root} [${hook}="${status}"]`).join(',') + `{${BOARD.cssVar.tone}:${TONE[status]}}`)
+    // A chip carries its own tone, so it reads right outside a task's row too (the procedure screens).
+    const tones = statuses.map((status) => [HOOK.status, HOOK.count, HOOK.segment, HOOK.chip].map((hook) => `.${S.root} [${hook}="${status}"]`).join(',') + `{${BOARD.cssVar.tone}:${TONE[status]}}`)
     const sessionTones = Object.entries(SESSION_TONE).map(([state, tone]) => `.${S.root} [${HOOK.sessionState}="${state}"]{${BOARD.cssVar.tone}:${tone}}`)
     const stepTones = Object.entries(STEP_TONE).map(([state, tone]) => `.${S.root} [${HOOK.stepState}="${state}"]{${BOARD.cssVar.tone}:${tone}}`)
     const condensedOf = (status) => `.${S.condensed}[${HOOK.status}="${status}"]`
@@ -1648,7 +1649,8 @@ window.__ModuleLoader__.load({
         const scopeLabel = draft.project_id === null ? t('global') : forest.path(draft.project_id).map((project) => project.name).join(BOARD.routeSeparator)
         const using = list(board.procedures).find((item) => item.id === draft.id)?.tasks_using ?? 0
         return framed(h(React.Fragment, { key: screen },
-          h(ProcedureEditor, { t, draft, setDraft, busy: write.busy, scopeLabel, invalidField, back: toLibrary, save, remove: () => setRemoving(true), lines }),
+          // An edit clears the host's last refusal mark: it named the draft as it was saved.
+          h(ProcedureEditor, { t, draft, setDraft: (next) => { setInvalidField(undefined); setDraft(next) }, busy: write.busy, scopeLabel, invalidField, back: toLibrary, save, remove: () => setRemoving(true), lines }),
           removing ? h(DeleteDialog, {
             t, titleId: id + '-delete-procedure', title: t('deleteNamed', { name: draft.name }), facts: [['tasksUsing', using]], busy: write.busy,
             confirm: { label: 'deleteProcedure', action: BOARD.action.confirmDeleteProcedure }, onConfirm: remove, onCancel: () => setRemoving(false),
