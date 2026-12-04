@@ -24,7 +24,7 @@ window.__ModuleLoader__.load({
     const {
       Button, Tooltip, IconChecklistOutlineRegular, IconArchiveOutlineRegular, IconRefreshOutlineRegular,
       IconChevronDownOutlineRegular, IconChevronRightOutlineRegular, IconCheckCircleFillRegular, IconCloseCircleFillRegular, IconSettingsOutlineRegular,
-      IconCloseOutlineRegular, IconTrashOutlineRegular,
+      IconCloseOutlineRegular, IconTrashOutlineRegular, IconPlusOutlineRegular,
     } = require('@deepseek-ai/dsh-client-ui-primitives')
     const h = React.createElement
 
@@ -41,6 +41,7 @@ window.__ModuleLoader__.load({
         settings: 'api/fishball-taskboard/settings', models: 'api/fishball-taskboard/models',
         drop: 'api/fishball-taskboard/drop', approve: 'api/fishball-taskboard/approve', reopen: 'api/fishball-taskboard/reopen',
         sendBack: 'api/fishball-taskboard/send-back', projectDelete: 'api/fishball-taskboard/project/delete',
+        procedure: 'api/fishball-taskboard/procedure',
       }),
       /** Home in the view's navigation: no Project (the host's Projects at Home have no parent). */
       home: null,
@@ -93,7 +94,18 @@ window.__ModuleLoader__.load({
         reviewStatusChanged: 'REVIEW_STATUS_CHANGED', reviewReplaced: 'REVIEW_REPLACED', reviewSessionBusy: 'REVIEW_SESSION_BUSY',
       }),
       http: Object.freeze({ ok: 200 }),
-      screen: Object.freeze({ board: 'board', settings: 'settings' }),
+      screen: Object.freeze({ board: 'board', settings: 'settings', procedures: 'procedures', editor: 'editor', flow: 'flow' }),
+      /**
+       * Procedures (docs/design/taskboard-procedure), restated from the host: step states, the
+       * library's actions and bounds (the editor disables what the host would refuse), and the text of
+       * a procedure's one-line outline (data, not copy: step names joined).
+       */
+      procedure: Object.freeze({
+        step: Object.freeze({ pending: 'pending', open: 'open', review: 'review', done: 'done', skipped: 'skipped' }),
+        action: Object.freeze({ create: 'create', update: 'update', delete: 'delete' }),
+        stages: 20, steps: 5,
+        outline: Object.freeze({ parallel: ' ‖ ', next: ' → ' }),
+      }),
       /** The select value of "no auto-update model": the settings route takes it as `null`. */
       offModel: '',
       /** Intl options of the board's clock: a same-day time, or a date and time. */
@@ -127,6 +139,18 @@ window.__ModuleLoader__.load({
       quoteGlyph: Object.freeze({ viewBox: '0 0 24 24', path: 'M4 5h7v6l-4 6H4l3-6H4z M14 5h7v6l-4 6h-3l3-6h-3z', stroke: 1.6 }),
       /** The folder glyph of the approved v3 mock (DSH's own folder icons are open or filled). */
       folderGlyph: Object.freeze({ viewBox: '0 0 24 24', paths: Object.freeze(['M3 7a2 2 0 0 1 2-2h5l2 2.5h7a2 2 0 0 1 2 2V18a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2Z', 'M3 10h18']), stroke: 1.5, size: 19 }),
+      /** The approved procedure mock's glyphs DSH does not ship: the flow, the owner-review loop, a tick and the stage moves. */
+      flowGlyph: Object.freeze({ viewBox: '0 0 24 24', stroke: 1.5, paths: Object.freeze([
+        'M9.5 2.5h5a1.5 1.5 0 0 1 1.5 1.5v2a1.5 1.5 0 0 1-1.5 1.5h-5A1.5 1.5 0 0 1 8 6V4a1.5 1.5 0 0 1 1.5-1.5Z',
+        'M4 16.5h5a1.5 1.5 0 0 1 1.5 1.5v2A1.5 1.5 0 0 1 9 21.5H4A1.5 1.5 0 0 1 2.5 20v-2A1.5 1.5 0 0 1 4 16.5Z',
+        'M15 16.5h5a1.5 1.5 0 0 1 1.5 1.5v2a1.5 1.5 0 0 1-1.5 1.5h-5a1.5 1.5 0 0 1-1.5-1.5v-2a1.5 1.5 0 0 1 1.5-1.5Z',
+        'M12 7.5v4.5M6.5 16.5V12h11v4.5',
+      ]) }),
+      loopGlyph: Object.freeze({ viewBox: '0 0 24 24', stroke: 1.6, paths: Object.freeze(['M20 12a8 8 0 0 1-14 5.3M4 12a8 8 0 0 1 14-5.3', 'M18.5 2.5v4.5H14M5.5 21.5V17H10']) }),
+      tickGlyph: Object.freeze({ viewBox: '0 0 16 16', stroke: 1.6, paths: Object.freeze(['m3.5 8.5 3 3 6-7']) }),
+      upGlyph: Object.freeze({ viewBox: '0 0 16 16', stroke: 1.4, paths: Object.freeze(['M8 13V3M4 7l4-4 4 4']) }),
+      downGlyph: Object.freeze({ viewBox: '0 0 16 16', stroke: 1.4, paths: Object.freeze(['M8 3v10M4 9l4 4 4-4']) }),
+      glyphPx: Object.freeze({ step: 12, loop: 13 }),
       headingIconPx: 18,
       /** What a click on a card's plain parts leaves to the control it landed on, or to an open confirmation (it never quotes then). */
       interactive: 'button,a,input,textarea,select,summary,label,[data-fishball-confirm]',
@@ -159,7 +183,7 @@ window.__ModuleLoader__.load({
       flip: Object.freeze({ details: 'details:', note: 'note:' }),
       mix: Object.freeze({ headingIcon: '9%', chip: '14%', summary: '4%', memo: '5%', glowBorder: '55%', glowRing: '14%', doneFill: '6%', error: '8%', reviewBorder: '45%', reviewFill: '5%', badge: '45%', hover: '6%', approveText: '60%', approveHover: '8%' }),
       /** Locale key prefixes of the server's vocabularies; a value without copy is shown as given (or not at all, `wake.`). */
-      vocab: Object.freeze({ status: 'status.', session: 'session.', wake: 'wake.' }),
+      vocab: Object.freeze({ status: 'status.', session: 'session.', wake: 'wake.', step: 'step.' }),
       /** The public hooks of the tab's markup (what tests and other parts may read). */
       hook: Object.freeze({
         root: 'data-fishball-taskboard', task: 'data-fishball-task', status: 'data-status', condensed: 'data-condensed', chip: 'data-fishball-status',
@@ -173,6 +197,8 @@ window.__ModuleLoader__.load({
         model: 'data-fishball-updater-model', paused: 'data-fishball-paused', action: 'data-fishball-action', delivery: 'data-fishball-delivery',
         sticky: 'data-fishball-sticky', project: 'data-fishball-project', breadcrumb: 'data-fishball-breadcrumb', crumb: 'data-fishball-crumb',
         deleteDialog: 'data-fishball-delete-dialog',
+        procedure: 'data-fishball-procedure', step: 'data-fishball-step', stepState: 'data-fishball-step-state', stage: 'data-fishball-stage',
+        editor: 'data-fishball-procedure-editor', flow: 'data-fishball-procedure-flow', field: 'data-fishball-field',
       }),
       /** The board's root wears its mode: the board is read-only, so always `view`. */
       mode: Object.freeze({ view: 'view' }),
@@ -182,6 +208,9 @@ window.__ModuleLoader__.load({
         toggleCompleted: 'toggle-completed', ancestors: 'ancestors', deleteProject: 'delete-project', confirmDelete: 'confirm-delete-project',
         drop: 'drop', confirmDrop: 'confirm-drop', approve: 'approve', reopen: 'reopen', confirmReopen: 'confirm-reopen', cancel: 'cancel',
         sendBack: 'send-back', confirmSendBack: 'confirm-send-back',
+        procedures: 'procedures', newProcedure: 'new-procedure', openProcedure: 'open-procedure', saveProcedure: 'save-procedure',
+        deleteProcedure: 'delete-procedure', confirmDeleteProcedure: 'confirm-delete-procedure', taskProcedure: 'task-procedure', approveStep: 'approve-step',
+        addStage: 'add-stage', addStep: 'add-step', moveUp: 'move-up', moveDown: 'move-down', removeStage: 'remove-stage', removeStep: 'remove-step',
       }),
       /**
        * The owner actions: the route each posts to, its success copy (given the task's `title`) and,
@@ -194,6 +223,9 @@ window.__ModuleLoader__.load({
         reopen: Object.freeze({ name: 'reopen', route: 'reopen', done: 'reopened' }),
         sendBack: Object.freeze({ name: 'sendBack', route: 'sendBack', done: 'sentBack' }),
         deleteProject: Object.freeze({ name: 'deleteProject', route: 'projectDelete', done: 'projectDeleted', unstopped: 'projectDeletedUnstopped', stale: 'projectChanged' }),
+        approveStep: Object.freeze({ name: 'approveStep', route: 'approve', done: 'approved', unstopped: 'approvedUnstopped' }),
+        saveProcedure: Object.freeze({ name: 'saveProcedure', route: 'procedure', done: 'procedureSaved' }),
+        deleteProcedure: Object.freeze({ name: 'deleteProcedure', route: 'procedure', done: 'procedureDeleted' }),
       }),
       /** A settings write's success copy (in the owner actions' shape). */
       settingCopy: Object.freeze({ done: 'settingSaved' }),
@@ -214,6 +246,10 @@ window.__ModuleLoader__.load({
         reviewBody: 'fb-tb-review', reviewFact: 'fb-tb-review-fact', reviewActions: 'fb-tb-review-actions',
         sessions: 'fb-tb-sessions', session: 'fb-tb-session', shortId: 'fb-tb-short-id', badge: 'fb-tb-badge',
         screen: 'fb-tb-screen', top: 'fb-tb-top', corner: 'fb-tb-corner', srOnly: 'fb-tb-sr-only',
+        crumbActions: 'fb-tb-crumb-actions', stepBadge: 'fb-tb-step-badge', loop: 'fb-tb-loop',
+        cardProc: 'fb-tb-card-proc', procHead: 'fb-tb-proc-head', cardSteps: 'fb-tb-card-steps', cardStep: 'fb-tb-card-step', cardStepHead: 'fb-tb-card-step-head', stepName: 'fb-tb-step-name', noSession: 'fb-tb-no-session',
+        flow: 'fb-tb-flow', flowView: 'fb-tb-flow-view', stage: 'fb-tb-stage', parallel: 'fb-tb-parallel', stageSteps: 'fb-tb-stage-steps', stepNode: 'fb-tb-step-node', stepTop: 'fb-tb-step-top',
+        stageTools: 'fb-tb-stage-tools', connector: 'fb-tb-connector', endNode: 'fb-tb-end-node', field: 'fb-tb-field', area: 'fb-tb-area', check: 'fb-tb-check', invalid: 'fb-tb-invalid', grid: 'fb-tb-grid',
       }),
     })
 
@@ -272,6 +308,15 @@ window.__ModuleLoader__.load({
       whatToReview: 'What to accept', howToVerify: 'How to verify',
       reviewUnavailable: 'Not done: session {session} could not be reached. Try again once it is available.',
       approvedUnstopped: 'Approved: {title}. These sessions could not be stopped and were only detached: {sessions}. Fishball has been told.',
+      // Procedures.
+      procedures: 'Procedures', globalProcedures: 'Global procedures', global: 'Global', newProcedure: 'New procedure', editProcedure: 'Edit procedure',
+      procedureName: 'Name', stepName: 'Step name', instruction: 'Instruction', ownerReview: 'Owner review', parallel: 'Parallel',
+      addStage: 'Add stage', addStep: 'Add parallel step', moveUp: 'Move up', moveDown: 'Move down', removeStage: 'Remove stage', removeStep: 'Remove step',
+      save: 'Save', back: 'Back', deleteProcedure: 'Delete procedure', deleteNamed: 'Delete {name}?', tasksUsing: 'Tasks using it', proceduresToDelete: 'Procedures to delete',
+      procedure: 'Procedure', noSession: 'No session', stages1: '1 stage', stagesN: '{n} stages',
+      procedureSaved: 'Saved: {title}.', procedureDeleted: 'Deleted: {title}.',
+      'step.pending': 'Pending', 'step.open': 'Open', 'step.review': 'Owner review', 'step.done': 'Done', 'step.skipped': 'Skipped',
+      'wake.next-step': 'Needs a session',
       // Settings.
       updaterModel: 'Auto-update model', updaterOff: 'Off (no automatic updates)',
       updaterPrivacy: 'When on, each time a session attached to a task returns, its final report and the attached tasks’ titles, notes and status are sent to this model. It only adds to notes; it never changes a status. Off: no request is made; Fishball is still woken.',
@@ -331,6 +376,14 @@ window.__ModuleLoader__.load({
       whatToReview: '验收内容', howToVerify: '如何验证',
       reviewUnavailable: '未完成：无法连接会话 {session}。请在它可用后重试。',
       approvedUnstopped: '已批准：{title}。以下会话无法停止，仅已解除关联：{sessions}。已告知 Fishball。',
+      procedures: '流程', globalProcedures: '全局流程', global: '全局', newProcedure: '新建流程', editProcedure: '编辑流程',
+      procedureName: '名称', stepName: '步骤名称', instruction: '说明', ownerReview: '由你复核', parallel: '并行',
+      addStage: '添加阶段', addStep: '添加并行步骤', moveUp: '上移', moveDown: '下移', removeStage: '移除阶段', removeStep: '移除步骤',
+      save: '保存', back: '返回', deleteProcedure: '删除流程', deleteNamed: '删除 {name}？', tasksUsing: '使用它的任务', proceduresToDelete: '要删除的流程',
+      procedure: '流程', noSession: '无会话', stages1: '1 个阶段', stagesN: '{n} 个阶段',
+      procedureSaved: '已保存：{title}。', procedureDeleted: '已删除：{title}。',
+      'step.pending': '待开始', 'step.open': '进行中', 'step.review': '待你复核', 'step.done': '已完成', 'step.skipped': '已跳过',
+      'wake.next-step': '需要会话',
       updaterModel: '自动更新模型', updaterOff: '关闭（不自动更新）',
       updaterPrivacy: '开启后，每当关联到任务的会话返回，它的最终回报以及所关联任务的标题、备注和状态会发送给此模型。它只追加备注，从不更改状态。关闭时不发出任何请求，Fishball 仍会被唤醒。',
       modelsFailed: '无法载入模型列表，请稍后重试。',
@@ -356,9 +409,14 @@ window.__ModuleLoader__.load({
     })
     /** Each session state's colour, for its badge: running is the accent, unknown a warning. */
     const SESSION_TONE = Object.freeze({ running: accentVar, waiting: warnVar, idle: secondaryVar, unknown: warnVar })
+    /** Each procedure step state's colour, for its badge and its card row's edge. */
+    const STEP_TONE = Object.freeze({
+      pending: cssVar(BOARD.token.tertiary), open: accentVar, review: reviewVar, done: successVar, skipped: cssVar(BOARD.token.tertiary),
+    })
     const statuses = [...BOARD.open, ...BOARD.closed]
     const tones = statuses.map((status) => [HOOK.status, HOOK.count, HOOK.segment].map((hook) => `.${S.root} [${hook}="${status}"]`).join(',') + `{${BOARD.cssVar.tone}:${TONE[status]}}`)
     const sessionTones = Object.entries(SESSION_TONE).map(([state, tone]) => `.${S.root} [${HOOK.sessionState}="${state}"]{${BOARD.cssVar.tone}:${tone}}`)
+    const stepTones = Object.entries(STEP_TONE).map(([state, tone]) => `.${S.root} [${HOOK.stepState}="${state}"]{${BOARD.cssVar.tone}:${tone}}`)
     const condensedOf = (status) => `.${S.condensed}[${HOOK.status}="${status}"]`
     const focusRing = 'outline:var(--dsw-focus-ring-width) solid var(--dsw-focus-ring-color,var(--dsw-alias-state-business-primary));outline-offset:1px'
     const css = [
@@ -366,6 +424,7 @@ window.__ModuleLoader__.load({
       `[${BOARD.accent.brandAttribute}="${BOARD.accent.deepseek}"] .${S.root}{${BOARD.cssVar.accent}:${cssVar(BOARD.accent.business)}}`,
       ...tones,
       ...sessionTones,
+      ...stepTones,
       // Only the tab's own native controls: DSH's Buttons keep their own focus style.
       `${[S.toggle, S.link, S.groupToggle, S.select, S.quote, S.input, S.segment, S.count, S.crumb, S.ancestor, S.folder, S.reveal].map((name) => `.${name}:focus-visible`).join(',')},.${S.root} summary:focus-visible{${focusRing}}`,
       `.${S.screen}{display:flex;flex-direction:column;gap:12px;min-width:0;overflow-wrap:anywhere}`,
@@ -449,8 +508,8 @@ window.__ModuleLoader__.load({
       // takes the trailing place, so Drop keeps its usual slot.
       `.${S.owners}{margin-inline-start:auto;flex:none;display:inline-flex;align-items:center;gap:4px}`,
       `.${S.owners}>.${S.slot}{margin-inline-start:0}`,
-      `.${S.owners} .${S.approve}{height:${BOARD.slotPx}px;padding:0 10px;border-color:${mix(reviewVar, BOARD.mix.reviewBorder)};background:${layer};color:${mix(reviewVar, BOARD.mix.approveText, 'var(--dsw-alias-label-primary)')};font:var(--dsw-font-xxs-strong-12)}`,
-      `.${S.owners} .${S.approve}:hover{background:${mix(reviewVar, BOARD.mix.approveHover, layer)}}`,
+      `:is(.${S.owners},.${S.cardStepHead}) .${S.approve}{height:${BOARD.slotPx}px;padding:0 10px;border-color:${mix(reviewVar, BOARD.mix.reviewBorder)};background:${layer};color:${mix(reviewVar, BOARD.mix.approveText, 'var(--dsw-alias-label-primary)')};font:var(--dsw-font-xxs-strong-12)}`,
+      `:is(.${S.owners},.${S.cardStepHead}) .${S.approve}:hover{background:${mix(reviewVar, BOARD.mix.approveHover, layer)}}`,
       `.${S.slot} button{box-sizing:border-box;width:${BOARD.slotPx}px;height:${BOARD.slotPx}px;min-width:${BOARD.slotPx}px;padding:0;display:inline-flex;align-items:center;justify-content:center}`,
       `.${S.slot} svg{flex:none}`,
       `.${S.mirror}{display:inline-flex;transform:scaleX(-1)}`,
@@ -497,6 +556,42 @@ window.__ModuleLoader__.load({
       `.${S.error}{margin:0;padding:6px 10px;border-radius:var(--dsw-radius-sm);background:${mix('var(--dsw-alias-state-error-primary)', BOARD.mix.error)};font:var(--dsw-font-xxs-12);color:var(--dsw-alias-state-error-primary)}`,
       `.${S.select}{height:28px;max-width:100%;font:inherit;color:inherit;background:${layer};border:1px solid var(--dsw-alias-border-l3);border-radius:var(--dsw-radius-sm);padding:0 6px}`,
       `.${S.empty}{margin:0;padding:16px 12px;text-align:center;border:1px dashed var(--dsw-alias-border-l3);border-radius:var(--dsw-radius-md);color:var(--dsw-alias-label-tertiary)}`,
+      // Procedures (the approved mock, docs/design/taskboard-procedure): badges, the card's current stage, the flowchart.
+      `.${S.crumbActions}{flex:none;display:inline-flex;gap:2px}`,
+      `.${S.stepBadge}{display:inline-flex;align-items:center;gap:3px;height:18px;padding:0 6px;border-radius:var(--dsw-radius-xs);border:1px solid ${mix(toneVar, BOARD.mix.badge, 'var(--dsw-alias-border-l3)')};font:var(--dsw-font-xxs-12);color:var(--dsw-alias-label-secondary);white-space:nowrap;justify-self:start}`,
+      `.${S.stepBadge} svg{color:${toneVar}}`,
+      `.${S.loop}{display:inline-flex;flex:none;color:${reviewVar}}`,
+      `.${S.cardProc}{display:grid;gap:6px;min-width:0}`,
+      `.${S.procHead}{display:flex;align-items:center;gap:6px;min-width:0;font:var(--dsw-font-xxs-12);color:var(--dsw-alias-label-secondary)}`,
+      `.${S.procHead} .${S.grow}{overflow-wrap:anywhere}`,
+      `.${S.cardSteps}{display:grid;gap:6px;margin:0;padding:0;list-style:none}`,
+      `.${S.cardStep}{display:grid;gap:3px;padding:6px 8px;border-radius:var(--dsw-radius-sm);border:1px solid var(--dsw-alias-border-l2);border-inline-start:3px solid ${toneVar}}`,
+      `.${S.cardStepHead}{display:flex;align-items:center;gap:6px;min-width:0}`,
+      `.${S.stepName}{flex:1;min-width:0;font:var(--dsw-font-xxs-strong-12);overflow-wrap:anywhere}`,
+      `.${S.cardStep} .${S.sessions},.${S.stepNode} .${S.sessions}{margin:0}`,
+      `.${S.noSession}{color:var(--dsw-alias-label-tertiary)}`,
+      `.${S.flow}{display:grid;gap:0;margin:0;padding:0;list-style:none}`,
+      `.${S.stage}{display:grid;gap:6px;padding:8px;border:1px solid var(--dsw-alias-border-l2);border-radius:var(--dsw-radius-md);background:${layer}}`,
+      `.${S.stage}[data-parallel]{border-style:dashed}`,
+      `.${S.stage}[data-current]{border:1.5px solid ${accentVar};box-shadow:0 0 0 3px ${mix(accentVar, BOARD.mix.glowRing)}}`,
+      `.${S.flowView} .${S.stage}:not([data-parallel]):not([data-current]){padding:0;border-color:transparent;background:none}`,
+      `.${S.parallel}{font:var(--dsw-font-xxs-strong-12);color:var(--dsw-alias-label-tertiary)}`,
+      `.${S.stageSteps}{display:flex;flex-wrap:wrap;gap:6px}`,
+      `.${S.stepNode}{flex:1 1 150px;min-width:0;display:grid;align-content:start;gap:5px;padding:8px;border:1px solid var(--dsw-alias-border-l3);border-radius:var(--dsw-radius-sm);background:${layer}}`,
+      `.${S.stepNode}[${HOOK.stepState}="pending"]{opacity:.6}`,
+      `.${S.stepNode}[${HOOK.stepState}="skipped"] strong{text-decoration:line-through;color:var(--dsw-alias-label-tertiary)}`,
+      `.${S.stepTop}{display:flex;align-items:center;gap:6px;min-width:0}`,
+      `.${S.stepTop} strong{flex:1;min-width:0;font:var(--dsw-font-xs-strong-13);overflow-wrap:anywhere}`,
+      `.${S.stepNode} summary{font:var(--dsw-font-xxs-12);color:var(--dsw-alias-label-secondary);cursor:pointer}`,
+      `.${S.check}{display:inline-flex;align-items:center;gap:6px;font:var(--dsw-font-xxs-12);color:var(--dsw-alias-label-secondary);cursor:pointer}`,
+      `.${S.area}{width:100%;height:56px;padding:6px 8px;margin-top:4px;resize:vertical}`,
+      `.${S.invalid}{border-color:var(--dsw-alias-state-error-primary)}`,
+      `.${S.stageTools}{display:flex;align-items:center;gap:2px;flex-wrap:wrap}`,
+      `.${S.stageTools}>:first-child{margin-inline-end:auto}`,
+      `.${S.connector}{position:relative;display:grid;place-items:center;height:28px;color:var(--dsw-alias-label-tertiary)}`,
+      `.${S.endNode}{display:flex;justify-content:center}`,
+      `.${S.field}{display:grid;gap:4px;font:var(--dsw-font-xxs-strong-12);color:var(--dsw-alias-label-secondary)}`,
+      `.${S.grid}{display:grid;gap:8px;min-width:0}`,
     ].join('')
     const url = (path) => new URL(path, document.baseURI)
     /** The browser's IANA zone, sent on each read so the board's day is the owner's (§6). */
@@ -630,7 +725,7 @@ window.__ModuleLoader__.load({
         return { text: list(body?.sessions).length > 0 ? joinText(changed, t('staleCleanup')) : changed, error: true, stale: true }
       }
       if (code === BOARD.code.unavailable) return { text: t('unavailable'), error: true }
-      if (typeof code === 'string') return { text: t('refused', { code, hint: body.hint ?? '' }), error: true }
+      if (typeof code === 'string') return { text: t('refused', { code, hint: body.hint ?? '' }), error: true, field: body.field }
       return { text: t('failed'), error: true }
     }
 
@@ -872,10 +967,45 @@ window.__ModuleLoader__.load({
       ? h('span', { className: S.owners }, h(ApproveButton, { task, view }), h(OwnerSlot, { task, kind, view }))
       : h(OwnerSlot, { task, kind, view }))
 
-    /** Shared card facts, kept as siblings for the full card and the expanded condensed row. */
+    /**
+     * Shared card facts, kept as siblings for the full card and the expanded condensed row. A
+     * procedure step's sessions are listed under their step (CardProcedure), so only the others here.
+     */
     const taskFacts = (task, view, sessions) => {
       const { t } = view
-      return [h(SessionList, { t, sessions, label: t('sessionsOf', { title: task.title }) }), h(Note, { id: task.id, text: task.note, view })]
+      return [h(SessionList, { t, sessions: sessions.filter((session) => !session.stepId), label: t('sessionsOf', { title: task.title }) }), h(Note, { id: task.id, text: task.note, view })]
+    }
+
+    const StepBadge = ({ t, state }) => h('span', { className: S.stepBadge, [HOOK.stepState]: state },
+      state === BOARD.procedure.step.done ? h(Glyph, { glyph: BOARD.tickGlyph, size: BOARD.glyphPx.step }) : null, vocabText(t, BOARD.vocab.step, state))
+    /** A step that ends in the owner's review: the loop mark of the approved mock. */
+    const LoopMark = ({ t }) => h('span', { className: S.loop, role: 'img', title: t('ownerReview'), 'aria-label': t('ownerReview') }, h(Glyph, { glyph: BOARD.loopGlyph, size: BOARD.glyphPx.loop }))
+    /** A step's sessions, or "No session". */
+    const StepSessions = ({ t, sessions, step }) => (sessions.length > 0
+      ? h(SessionList, { t, sessions, label: t('sessionsOf', { title: step.name }) })
+      : h('ul', { className: S.sessions }, h('li', { className: classes(S.session, S.noSession) }, t('noSession'))))
+    const sessionsOfStep = (task, step) => list(task.sessions).filter((session) => list(step.sessions).includes(session.bindingId))
+    const isStepReview = (step) => step.state === BOARD.procedure.step.review && step.review_record
+
+    /**
+     * A procedure task's card: the procedure's name with the way to its flow, then its current stage
+     * only, one row per step with its state, its sessions and, while it awaits the owner, Approve. No
+     * counter, bar or percentage (the approved design).
+     */
+    function CardProcedure({ task, view }) {
+      const { t } = view
+      const { procedure } = task
+      const stage = procedure.stages[procedure.stage]
+      return h('div', { className: S.cardProc, [HOOK.procedure]: task.id },
+        h('div', { className: S.procHead }, h(Glyph, { glyph: BOARD.flowGlyph, size: BOARD.smallIcon }), h('span', { className: S.grow }, procedure.name),
+          h(BOARD.native.button, { type: BOARD.button.type, className: S.link, [HOOK.action]: BOARD.action.taskProcedure, onClick: () => view.openFlow(task.id) }, t('procedure'))),
+        stage ? h('ul', { className: S.cardSteps }, stage.steps.map((step) => h('li', { key: step.id, className: S.cardStep, [HOOK.step]: step.id, [HOOK.stepState]: step.state },
+          h('div', { className: S.cardStepHead },
+            h('span', { className: S.stepName }, step.name), step.review ? h(LoopMark, { t }) : null, h(StepBadge, { t, state: step.state }),
+            isStepReview(step) ? button(t('approve'), () => view.approveStep(task, step), {
+              variant: BOARD.variant.outline, className: S.approve, 'aria-label': t('approveTask', { title: step.name }), disabled: view.busy, [HOOK.action]: BOARD.action.approveStep,
+            }) : null),
+          h(StepSessions, { t, sessions: sessionsOfStep(task, step), step })))) : null)
     }
 
     /** A task as the view draws it: a full card while open, condensed to one line once closed. */
@@ -893,6 +1023,7 @@ window.__ModuleLoader__.load({
           h('div', { className: S.meta }, h(Chip, { t, status: task.status }), h(OwnerActions, { task, kind: BOARD.owner.drop, view })),
           isPending(view, task, BOARD.owner.drop) ? h(DropConfirm, { task, view }) : null,
           h(WakeMeta, { t, task, clock: view.clock }),
+          task.procedure ? h(CardProcedure, { task, view }) : null,
           ...taskFacts(task, view, list(task.sessions))))
     }
 
@@ -968,9 +1099,14 @@ window.__ModuleLoader__.load({
       })
     }
 
-    /** The folder glyph of the approved mock. */
-    const FolderGlyph = () => h('svg', { width: BOARD.folderGlyph.size, height: BOARD.folderGlyph.size, viewBox: BOARD.folderGlyph.viewBox, fill: 'none', 'aria-hidden': true },
-      BOARD.folderGlyph.paths.map((d) => h('path', { key: d, d, stroke: 'currentColor', strokeWidth: BOARD.folderGlyph.stroke, strokeLinecap: 'round', strokeLinejoin: 'round' })))
+    /** A stroked glyph of the approved mocks (`glyph`: one of BOARD's `*Glyph` records). */
+    const Glyph = ({ glyph, size = glyph.size }) => h('svg', { width: size, height: size, viewBox: glyph.viewBox, fill: 'none', 'aria-hidden': true },
+      glyph.paths.map((d) => h('path', { key: d, d, stroke: 'currentColor', strokeWidth: glyph.stroke, strokeLinecap: 'round', strokeLinejoin: 'round' })))
+    /** A glyph as an Icon component (`{size}`), for iconButton. */
+    const glyphIcon = (glyph) => ({ size }) => h(Glyph, { glyph, size })
+    const FlowIcon = glyphIcon(BOARD.flowGlyph)
+    const UpIcon = glyphIcon(BOARD.upGlyph)
+    const DownIcon = glyphIcon(BOARD.downGlyph)
 
     /**
      * The folder rows of the open location: Home lists the root Projects and hides each whose whole
@@ -994,7 +1130,7 @@ window.__ModuleLoader__.load({
             type: BOARD.button.type, className: S.folder, [HOOK.project]: project.id, 'aria-label': project.name + BOARD.listSeparator + tallyText(t, project.subtree),
             onClick: () => view.navigate(project.id),
           },
-          h('span', { className: S.folderIcon }, h(FolderGlyph)),
+          h('span', { className: S.folderIcon }, h(Glyph, { glyph: BOARD.folderGlyph })),
           h('span', { className: S.grow }, h('strong', null, project.name), h('span', { className: S.tally }, tallyText(t, project.subtree))),
           h('span', { className: S.ahead, 'aria-hidden': true }, h(IconChevronRightOutlineRegular, { size: BOARD.smallIcon })))))))
     }
@@ -1034,7 +1170,9 @@ window.__ModuleLoader__.load({
       const deletable = view.location !== BOARD.home && view.location !== view.defaultProjectId
       return h('div', { className: S.crumbRow },
         h('nav', { className: S.crumbs, 'aria-label': t('projectPath'), [HOOK.breadcrumb]: true, onKeyDown: closeMenuOnEscape(view) }, parts),
-        deletable ? iconButton(t('deleteProject'), IconTrashOutlineRegular, view.previewDelete, { [HOOK.action]: BOARD.action.deleteProject, disabled: view.busy }) : null)
+        h('span', { className: S.crumbActions },
+          iconButton(t('procedures'), FlowIcon, view.openProcedures, { [HOOK.action]: BOARD.action.procedures }),
+          deletable ? iconButton(t('deleteProject'), IconTrashOutlineRegular, view.previewDelete, { [HOOK.action]: BOARD.action.deleteProject, disabled: view.busy }) : null))
     }
     const closeMenuOnEscape = (view) => (event) => {
       if (event.key !== BOARD.key.escape || !view.menuOpen) return
@@ -1043,12 +1181,10 @@ window.__ModuleLoader__.load({
     }
 
     /**
-     * Delete project's confirmation with the server preview's facts (the same the manager tool
-     * shows): Projects removed, tasks dropped, sessions stopped and released, and where the tasks go.
-     * Cancel and Escape change nothing.
+     * A deletion's modal confirmation: its title, the facts the owner confirms (label key, value) and
+     * the destructive button. Cancel and Escape change nothing.
      */
-    function DeleteDialog({ view, preview }) {
-      const { t } = view
+    function DeleteDialog({ t, titleId, title, facts, confirm, onConfirm, onCancel, busy, hook }) {
       const ref = React.useRef(null)
       React.useLayoutEffect(() => {
         const dialog = ref.current
@@ -1056,17 +1192,29 @@ window.__ModuleLoader__.load({
         if (typeof dialog?.showModal === 'function') { if (!dialog.open) dialog.showModal() } else dialog?.setAttribute('open', '')
         dialog?.querySelector(marked(HOOK.action))?.focus({ preventScroll: true })
       }, [])
-      const facts = [['projectsToDelete', preview.projects], ['tasksToDrop', preview.tasks], ['sessionsToStop', preview.sessions], ['taskDestination', preview.destination.project_path]]
       return h('dialog', {
-        ref, className: S.dialog, [HOOK.deleteDialog]: preview.id, 'aria-labelledby': view.dialogTitleId,
-        onCancel: (event) => { event.preventDefault(); view.setDeleting(undefined) },
+        ref, className: S.dialog, ...hook, 'aria-labelledby': titleId,
+        onCancel: (event) => { event.preventDefault(); onCancel() },
       },
-      h('div', { className: S.dialogHead }, h(IconTrashOutlineRegular, { size: BOARD.icon }), h('h3', { id: view.dialogTitleId }, t('deleteTitle', { path: preview.project_path }))),
+      h('div', { className: S.dialogHead }, h(IconTrashOutlineRegular, { size: BOARD.icon }), h('h3', { id: titleId }, title)),
       h('dl', null, facts.map(([label, value]) => h(React.Fragment, { key: label }, h('dt', null, t(label)), h('dd', null, value)))),
       h('div', { className: S.dialogActions },
-        button(t('cancel'), () => view.setDeleting(undefined), { variant: BOARD.variant.outline, [HOOK.action]: BOARD.action.cancel }),
-        button(t('deleteProject'), view.confirmDelete, { variant: BOARD.variant.primary, className: S.danger, disabled: view.busy, [HOOK.action]: BOARD.action.confirmDelete })))
+        button(t('cancel'), onCancel, { variant: BOARD.variant.outline, [HOOK.action]: BOARD.action.cancel }),
+        button(t(confirm.label), onConfirm, { variant: BOARD.variant.primary, className: S.danger, disabled: busy, [HOOK.action]: confirm.action })))
     }
+
+    /**
+     * Delete project's confirmation with the server preview's facts (the same the manager tool
+     * shows): Projects removed, tasks dropped, sessions stopped and released, procedures removed (only
+     * when there are any), and where the tasks go.
+     */
+    const ProjectDeleteDialog = ({ view, preview }) => h(DeleteDialog, {
+      t: view.t, titleId: view.dialogTitleId, title: view.t('deleteTitle', { path: preview.project_path }), busy: view.busy,
+      facts: [['projectsToDelete', preview.projects], ['tasksToDrop', preview.tasks], ['sessionsToStop', preview.sessions],
+        ...(preview.procedures > 0 ? [['proceduresToDelete', preview.procedures]] : []), ['taskDestination', preview.destination.project_path]],
+      confirm: { label: 'deleteProject', action: BOARD.action.confirmDelete }, onConfirm: view.confirmDelete, onCancel: () => view.setDeleting(undefined),
+      hook: { [HOOK.deleteDialog]: preview.id },
+    })
 
     // ---- Settings ------------------------------------------------------------------------------
 
@@ -1117,6 +1265,136 @@ window.__ModuleLoader__.load({
             h(Notice, { text: t('paused') }),
             settingButton('resume', { resume: true }, BOARD.action.resume))
           : null)
+    }
+
+    // ---- Procedures ----------------------------------------------------------------------------
+
+    /** A procedure's one-line outline: its steps' names, parallel ones joined, stages in order (data, not copy). */
+    const outlineOf = (stages) => stages.map((stage) => stage.steps.map((step) => step.name).join(BOARD.procedure.outline.parallel)).join(BOARD.procedure.outline.next)
+    const stagesText = (t, n) => (n === 1 ? t('stages1') : t('stagesN', { n }))
+    const plusLabel = (label) => [h(IconPlusOutlineRegular, { key: 'icon', size: BOARD.smallIcon }), label]
+
+    /**
+     * The flowchart the editor and a task's procedure share (the approved mock): stages top to bottom,
+     * parallel steps side by side, then the fixed end node Awaiting review. `stepOf(step, stage, index)`
+     * draws a step; `edit` adds each stage's tools and the insert control between stages.
+     */
+    function Flow({ t, stages, current, stepOf, edit }) {
+      const arrow = (key) => h('li', { key, className: S.connector, 'aria-hidden': true }, h(Glyph, { glyph: BOARD.downGlyph, size: BOARD.smallIcon }))
+      const between = (index) => (edit ? edit.connector(index) : index > 0 ? arrow('arrow-' + index) : null)
+      return h('ol', { className: classes(S.flow, !edit && S.flowView), [HOOK.flow]: true },
+        stages.flatMap((stage, index) => [
+          between(index),
+          h('li', {
+            key: 'stage-' + (stage.key ?? index), className: S.stage, [HOOK.stage]: index,
+            'data-current': index === current || undefined, 'data-parallel': stage.steps.length > 1 || undefined,
+          },
+          stage.steps.length > 1 ? h('span', { className: S.parallel }, t('parallel')) : null,
+          h('div', { className: S.stageSteps }, stage.steps.map((step, at) => stepOf(step, index, at))),
+          edit ? edit.tools(index) : null),
+        ]),
+        edit ? edit.connector(stages.length) : arrow('arrow-end'),
+        h('li', { key: 'end', className: S.endNode }, h(Chip, { t, status: BOARD.awaitingReview })))
+    }
+
+    /** A task's own procedure, read-only: done steps ticked, the current stage outlined, pending muted, skipped struck through. */
+    function TaskFlow({ t, task, back, lines }) {
+      const { procedure } = task
+      const stepOf = (step) => {
+        const sessions = sessionsOfStep(task, step)
+        return h('div', { key: step.id, className: S.stepNode, [HOOK.step]: step.id, [HOOK.stepState]: step.state },
+          h('div', { className: S.stepTop }, h('strong', null, step.name), step.review ? h(LoopMark, { t }) : null),
+          h(StepBadge, { t, state: step.state }),
+          sessions.length > 0 ? h(SessionList, { t, sessions, label: t('sessionsOf', { title: step.name }) }) : null)
+      }
+      return h(Screen, { title: task.title, back, focus: true, lines, extra: { [HOOK.procedure]: task.id } },
+        h('div', { className: S.procHead }, h(Chip, { t, status: task.status }), h(Glyph, { glyph: BOARD.flowGlyph, size: BOARD.smallIcon }), h('span', { className: S.grow }, procedure.name)),
+        h(Flow, { t, stages: procedure.stages, current: procedure.complete ? undefined : procedure.stage, stepOf }))
+    }
+
+    /**
+     * The procedures a location offers: at Home the global library; in a Project its own, then each
+     * ancestor's and the global ones (the owner, Q2: they are inherited), each group labelled by its
+     * scope. A row opens the editor in its procedure's own scope; New adds one to the location's scope.
+     */
+    function ProcedureLibrary({ t, board, forest, scope, open, back, lines }) {
+      const pathOf = (id) => forest.path(id).map((project) => project.name).join(BOARD.routeSeparator)
+      const home = scope === BOARD.home
+      const groups = [...(home ? [] : forest.path(scope).reverse().map((project) => ({ id: project.id, label: pathOf(project.id) }))), { id: null, label: t('global') }]
+      const library = list(board.procedures)
+      return h(Screen, { title: t(home ? 'globalProcedures' : 'procedures'), back, focus: true, lines },
+        groups.map((group, index) => {
+          const items = library.filter((item) => item.project_id === group.id)
+          if (index > 0 && items.length === 0) return null
+          return h('div', { key: String(group.id), className: S.folders },
+            h('div', { className: S.sectionBar }, h('h3', null, group.label),
+              index === 0 ? button(plusLabel(t('newProcedure')), () => open({ project_id: group.id }), { variant: BOARD.variant.outline, [HOOK.action]: BOARD.action.newProcedure }) : null),
+            items.length === 0 ? h(Empty, { t }) : h('ul', { className: S.list }, items.map((item) => h('li', { key: item.id },
+              h(BOARD.native.button, { type: BOARD.button.type, className: S.folder, [HOOK.procedure]: item.id, onClick: () => open(item) },
+                h('span', { className: S.folderIcon }, h(Glyph, { glyph: BOARD.flowGlyph, size: BOARD.folderGlyph.size })),
+                h('span', { className: S.grow }, h('strong', null, item.name), h('span', { className: S.tally }, joinText(stagesText(t, item.stages.length), outlineOf(item.stages)))),
+                h('span', { className: S.ahead, 'aria-hidden': true }, h(IconChevronRightOutlineRegular, { size: BOARD.smallIcon })))))))
+        }))
+    }
+
+    // The editor's draft: stages and steps carry a local key, so a moved or removed one keeps its inputs.
+    let draftKey = 0
+    const keyed = (item) => ({ ...item, key: ++draftKey })
+    const blankStep = () => keyed({ name: '', instruction: '', review: false })
+    /** An editable copy of a library record, or a new one in `project_id`'s scope (null: global). */
+    const draftOf = (item) => ({
+      id: item.id, project_id: item.project_id ?? null, version: item.version, name: item.name ?? '',
+      stages: item.stages ? item.stages.map((stage) => keyed({ steps: stage.steps.map((step) => keyed({ ...step })) })) : [keyed({ steps: [blankStep()] })],
+    })
+    const stagesOut = (stages) => stages.map((stage) => ({ steps: stage.steps.map(({ name, instruction, review }) => ({ name, instruction, review })) }))
+    /** The host's refusal field of one step's input (procedures.js normalizeStages). */
+    const stepField = (stage, index, key) => 'stages[' + stage + '].steps[' + index + '].' + key
+
+    /**
+     * The flowchart editor: the name, then each stage with its parallel steps (name, owner review,
+     * instruction) and its tools. The host validates; its refusal marks the field it names.
+     */
+    function ProcedureEditor({ t, draft, setDraft, busy, scopeLabel, invalidField, back, save, remove, lines }) {
+      const limits = BOARD.procedure
+      const change = (fn) => setDraft((current) => { const next = structuredClone(current); fn(next); return next })
+      const input = (field, value, label, onChange, className) => ({
+        className: classes(S.input, className, invalidField === field && S.invalid), 'aria-invalid': invalidField === field || undefined, [HOOK.field]: field,
+        value, 'aria-label': label, placeholder: label, disabled: busy, onChange: (event) => onChange(event.target.value),
+      })
+      const stepOf = (step, stage, index) => h('div', { key: step.key, className: S.stepNode },
+        h('div', { className: S.stepTop },
+          h('input', { type: BOARD.native.text, ...input(stepField(stage, index, 'name'), step.name, t('stepName'), (value) => change((next) => { next.stages[stage].steps[index].name = value })) }),
+          draft.stages[stage].steps.length > 1
+            ? iconButton(t('removeStep'), IconCloseOutlineRegular, () => change((next) => next.stages[stage].steps.splice(index, 1)), { disabled: busy, [HOOK.action]: BOARD.action.removeStep })
+            : null),
+        h('label', { className: S.check },
+          h('input', { type: 'checkbox', checked: step.review, disabled: busy, onChange: (event) => change((next) => { next.stages[stage].steps[index].review = event.target.checked }) }),
+          h('span', { className: S.loop }, h(Glyph, { glyph: BOARD.loopGlyph, size: BOARD.glyphPx.loop })), t('ownerReview')),
+        h('details', { open: step.instruction ? true : undefined }, h('summary', null, t('instruction')),
+          h('textarea', input(stepField(stage, index, 'instruction'), step.instruction, t('instruction'), (value) => change((next) => { next.stages[stage].steps[index].instruction = value }), S.area))))
+      const moveStage = (from, to) => change((next) => next.stages.splice(to, 0, ...next.stages.splice(from, 1)))
+      const tools = (stage) => h('div', { className: S.stageTools },
+        button(plusLabel(t('addStep')), () => change((next) => next.stages[stage].steps.push(blankStep())), {
+          variant: BOARD.variant.outline, disabled: busy || draft.stages[stage].steps.length >= limits.steps, [HOOK.action]: BOARD.action.addStep,
+        }),
+        iconButton(t('moveUp'), UpIcon, () => moveStage(stage, stage - 1), { disabled: busy || stage === 0, [HOOK.action]: BOARD.action.moveUp }),
+        iconButton(t('moveDown'), DownIcon, () => moveStage(stage, stage + 1), { disabled: busy || stage === draft.stages.length - 1, [HOOK.action]: BOARD.action.moveDown }),
+        iconButton(t('removeStage'), IconTrashOutlineRegular, () => change((next) => next.stages.splice(stage, 1)), { disabled: busy || draft.stages.length === 1, [HOOK.action]: BOARD.action.removeStage }))
+      const connector = (at) => h('li', { key: 'add-' + at, className: S.connector },
+        iconButton(t('addStage'), IconPlusOutlineRegular, () => change((next) => next.stages.splice(at, 0, keyed({ steps: [blankStep()] }))), {
+          disabled: busy || draft.stages.length >= limits.stages, [HOOK.action]: BOARD.action.addStage,
+        }))
+      return h(Screen, { title: t(draft.id ? 'editProcedure' : 'newProcedure'), back, focus: true, lines, extra: { [HOOK.editor]: draft.id ?? '' } },
+        h('div', { className: S.grid },
+          h('small', { className: S.tally }, scopeLabel),
+          h('label', { className: S.field }, h('span', null, t('procedureName')),
+            h('input', { type: BOARD.native.text, ...input('name', draft.name, t('procedureName'), (value) => change((next) => { next.name = value })) }))),
+        h(Flow, { t, stages: draft.stages, stepOf, edit: { tools, connector } }),
+        h('div', { className: S.dialogActions },
+          draft.id ? button(t('deleteProcedure'), remove, { variant: BOARD.variant.outline, disabled: busy, [HOOK.action]: BOARD.action.deleteProcedure }) : null,
+          h('span', { className: S.grow }),
+          button(t('cancel'), back.onClick, { variant: BOARD.variant.outline, disabled: busy, [HOOK.action]: BOARD.action.cancel }),
+          button(t('save'), save, { variant: BOARD.variant.primary, disabled: busy, [HOOK.action]: BOARD.action.saveProcedure })))
     }
 
     // ---- The tab -------------------------------------------------------------------------------
@@ -1303,6 +1581,13 @@ window.__ModuleLoader__.load({
       const [showCompleted, setShowCompleted] = React.useState(false)
       const [menuOpen, setMenuOpen] = React.useState(false)
       const [deleting, setDeleting] = React.useState(undefined)
+      // The procedure screens: the library's location, the editor's draft (with the field the host
+      // refused and its delete confirmation) and the task whose flow is open.
+      const [procedureScope, setProcedureScope] = React.useState(BOARD.home)
+      const [draft, setDraft] = React.useState(undefined)
+      const [invalidField, setInvalidField] = React.useState(undefined)
+      const [removing, setRemoving] = React.useState(false)
+      const [flowTaskId, setFlowTaskId] = React.useState(undefined)
       const forest = React.useMemo(() => forestOf(list(board.projects)), [board.projects])
       const write = useWrite(t)
       const heading = React.useRef(null)
@@ -1334,7 +1619,41 @@ window.__ModuleLoader__.load({
       // Each screen is keyed by its name, so switching remounts its frame and its heading takes the focus.
       const framed = (content) => h(BoardPane, { ref: pane, active: screen === BOARD.screen.board, board, heading }, content)
       // The settings screen's way back is the close button in the corner where the gear was.
-      if (screen === BOARD.screen.settings) return framed(h(Settings, { key: screen, t, board, write, back: { label: t('backToBoard'), onClick: () => go(BOARD.screen.board) }, lines }))
+      const toBoard = { label: t('backToBoard'), onClick: () => go(BOARD.screen.board) }
+      if (screen === BOARD.screen.settings) return framed(h(Settings, { key: screen, t, board, write, back: toBoard, lines }))
+      const toLibrary = { label: t('back'), onClick: () => go(BOARD.screen.procedures) }
+      const openDraft = (item) => { setDraft(draftOf(item)); setInvalidField(undefined); setRemoving(false); go(BOARD.screen.editor) }
+      // A finished library write returns to the list with its outcome line.
+      const toLibraryWith = (result) => { go(BOARD.screen.procedures); write.say(result) }
+      if (screen === BOARD.screen.procedures) return framed(h(ProcedureLibrary, { key: screen, t, board, forest, scope: procedureScope, open: openDraft, back: toBoard, lines }))
+      if (screen === BOARD.screen.editor && draft) {
+        const title = { title: draft.name.trim() }
+        const save = async () => {
+          const fields = { name: draft.name, stages: stagesOut(draft.stages) }
+          const payload = draft.id
+            ? { action: BOARD.procedure.action.update, id: draft.id, expectedVersion: draft.version, ...fields }
+            : { action: BOARD.procedure.action.create, ...(draft.project_id === null ? {} : { project_id: draft.project_id }), ...fields }
+          const result = await write.send(BOARD.route.procedure, payload, BOARD.owner.saveProcedure, title)
+          if (result.done) toLibraryWith(result)
+          else setInvalidField(result.field)
+        }
+        const remove = async () => {
+          const result = await write.send(BOARD.route.procedure, { action: BOARD.procedure.action.delete, id: draft.id }, BOARD.owner.deleteProcedure, title)
+          setRemoving(false)
+          if (result.done) toLibraryWith(result)
+        }
+        const scopeLabel = draft.project_id === null ? t('global') : forest.path(draft.project_id).map((project) => project.name).join(BOARD.routeSeparator)
+        const using = list(board.procedures).find((item) => item.id === draft.id)?.tasks_using ?? 0
+        return framed(h(React.Fragment, { key: screen },
+          h(ProcedureEditor, { t, draft, setDraft, busy: write.busy, scopeLabel, invalidField, back: toLibrary, save, remove: () => setRemoving(true), lines }),
+          removing ? h(DeleteDialog, {
+            t, titleId: id + '-delete-procedure', title: t('deleteNamed', { name: draft.name }), facts: [['tasksUsing', using]], busy: write.busy,
+            confirm: { label: 'deleteProcedure', action: BOARD.action.confirmDeleteProcedure }, onConfirm: remove, onCancel: () => setRemoving(false),
+            hook: { [HOOK.deleteDialog]: draft.id },
+          }) : null))
+      }
+      const flowTask = board.tasks.find((task) => task.id === flowTaskId)
+      if (screen === BOARD.screen.flow && flowTask?.procedure) return framed(h(TaskFlow, { key: screen, t, task: flowTask, back: toBoard, lines }))
       /**
        * Quote one task into the composer. DSH's answer is authoritative: a refusal (a locked or busy
        * composer) changes nothing and says so. Nothing is sent and the task is not touched.
@@ -1358,6 +1677,8 @@ window.__ModuleLoader__.load({
         return done
       }
       const approve = (task) => act(BOARD.owner.approve, task)
+      // A step review's Approve on its card: the same route as the waiting row's, by the step's review ID.
+      const approveStep = (task, step) => write.send(BOARD.route.approve, taskDecision(task, { reviewId: step.review_record.id }), BOARD.owner.approveStep, { title: step.name })
       // A deletion moves the view itself and keeps its outcome line; the owner's own navigation clears it.
       const navigate = (projectId, keepOutcome = false) => {
         navigated.current = true; setLocation(projectId); setPending(undefined); setMenuOpen(false)
@@ -1379,7 +1700,9 @@ window.__ModuleLoader__.load({
         if (done) navigate(forest.byId.get(preview.id)?.parent_project_id ?? BOARD.home, true)
       }
       const view = {
-        t, clock, pending, busy: write.busy, quote, act, approve, location: here, defaultProjectId: board.defaultProjectId,
+        t, clock, pending, busy: write.busy, quote, act, approve, approveStep, location: here, defaultProjectId: board.defaultProjectId,
+        openProcedures: () => { setProcedureScope(here); go(BOARD.screen.procedures) },
+        openFlow: (taskId) => { setFlowTaskId(taskId); go(BOARD.screen.flow) },
         navigate, showCompleted, setShowCompleted, menuOpen, setMenuOpen, menuId: id + '-ancestors', menuRef, currentRef,
         previewDelete, confirmDelete, setDeleting, dialogTitleId: id + '-delete',
         sectionOpen, sectionId: (status) => id + '-' + status,
@@ -1406,7 +1729,7 @@ window.__ModuleLoader__.load({
         home ? h('div', { className: S.bar }, h('h3', { className: S.heading }, t('memos'))) : null,
         home ? (board.memos.length === 0 ? h(Empty, { t }) : h('ul', { className: S.list },
           board.memos.map((memo) => h('li', { key: memo.id, className: classes(S.card, S.memo), [HOOK.memo]: memo.id }, h('p', { className: S.memoText }, memo.text))))) : null,
-        deleting ? h(DeleteDialog, { view, preview: deleting }) : null))
+        deleting ? h(ProjectDeleteDialog, { view, preview: deleting }) : null))
     }
 
     /** The board's root, wearing its mode for the page's own parts and tests. */
