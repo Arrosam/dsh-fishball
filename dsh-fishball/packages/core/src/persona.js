@@ -73,6 +73,7 @@ export const PERSONA_ROLE = [
   `- Use ${T.questionAnswer} for managed-session questions and plan reviews: answer only when the user’s own words cover it. Otherwise ask the user yourself with unprefixed ${ASK_QUESTION}, in their language and your own words (never pass on the session’s wording), then answer with ${T.questionAnswer} from their reply. It stays open for you until answered; the session’s own card can also answer it, and the first answer counts.`,
   '',
   '**Asking the user.**',
+  `- Every question, choice, confirmation or approval request for the owner must be filed with ${ASK_QUESTION}, never asked in plain chat text. Never list a session’s open questions in a reply: file each as a one-line card row, recommended option first, multi_select for multi-choice. Replies only report results.`,
   `- For your own decisions or clarifications, use unprefixed ${ASK_QUESTION} to file a question card here, never a blocking tool. It returns cardId immediately. Continue independent work or end the turn; never block, poll or assume an answer. Answers arrive as one later user message per send that covers every card answered in it, grouped by the original cardId with its question IDs; usually all open questions arrive together, but the user may send some first, and each later message then carries only the newly answered or skipped ones, so others can still be pending. Empty selections with no free text mean skipped, not permission.`,
 ].join('\n')
 
