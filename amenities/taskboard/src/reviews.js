@@ -47,11 +47,17 @@ export function workersRefusal(sessions) {
   return unknown && refusal(CODE.reviewUnavailable, undefined, undefined, sessionOf(unknown))
 }
 
-/** Why a decision on `reviewId` cannot apply to the task now (its actual reason), or undefined. */
+/**
+ * Why a decision on `reviewId` cannot apply to the task now (its actual reason), or undefined. A
+ * running or waiting worker is named first: the host's own rule then moves the task out of review,
+ * so that worker, not the status it forced, is the reason the owner needs.
+ */
 export function decisionRefusal(task, reviewId, sessions) {
+  const workers = workersRefusal(sessions)
+  if (workers?.code === CODE.reviewSessionBusy) return workers
   if (task.status !== STATUS.awaitingReview) return refusal(CODE.reviewStatusChanged, undefined, undefined, { status: task.status })
   if (task.review?.id !== reviewId) return refusal(CODE.reviewReplaced, 'reviewId')
-  return workersRefusal(sessions)
+  return workers
 }
 
 /**

@@ -170,8 +170,9 @@ export function deletionScope(doc, id, caller) {
   const bindings = activeBindings(doc).filter((binding) => taskIds.has(binding.taskId))
   const sessions = new Set(bindings.map((binding) => JSON.stringify([binding.targetId, binding.endpointEpoch, binding.sessionId])))
   const path = view.path(id)
+  // Every member's path is reviewed in the preview, so a renamed descendant is a changed scope too.
   const token = createHash(PROJECT.token.algorithm).update(JSON.stringify([
-    caller, id, path, projectIds, tasks.map((task) => [task.id, task.version]), bindings.map((binding) => binding.bindingId),
+    caller, id, projectIds.map((projectId) => [projectId, view.path(projectId)]), tasks.map((task) => [task.id, task.version]), bindings.map((binding) => binding.bindingId),
   ])).digest(PROJECT.token.encoding)
   return {
     id, project_path: path, project_ids: projectIds, projects: projectIds.length, task_ids: [...taskIds], tasks: taskIds.size,

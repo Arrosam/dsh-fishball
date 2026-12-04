@@ -76,6 +76,7 @@ window.__ModuleLoader__.load({
       key: Object.freeze({ enter: 'Enter', escape: 'Escape' }),
       percent: 100,
       percentSign: '%',
+      pathSeparator: '/',
       classSeparator: ' ',
       textSeparator: ' · ',
       listSeparator: ', ',
@@ -83,7 +84,7 @@ window.__ModuleLoader__.load({
       failedOutcome: 'failed',
       routeSeparator: ' / ',
       /** A session's short id: this prefix and the first characters of its id (the mock's `S-…`). */
-      shortId: Object.freeze({ prefix: 'S-', length: 6 }),
+      shortId: Object.freeze({ prefix: 'S-', length: 6, kind: /^[a-z]+[-_]/i }),
       code: Object.freeze({
         stale: 'stale', unavailable: 'board-unavailable', reviewUnavailable: 'REVIEW_UNAVAILABLE',
         reviewStatusChanged: 'REVIEW_STATUS_CHANGED', reviewReplaced: 'REVIEW_REPLACED', reviewSessionBusy: 'REVIEW_SESSION_BUSY',
@@ -669,7 +670,8 @@ window.__ModuleLoader__.load({
     /** A server vocabulary value as copy; a value without copy is shown as given (`fallback` overrides). */
     const vocabText = (t, prefix, value, fallback = value) => (Object.hasOwn(en, prefix + value) ? t(prefix + value) : fallback)
     const statusText = (t, status) => vocabText(t, BOARD.vocab.status, status)
-    const shortIdOf = (sessionId) => BOARD.shortId.prefix + String(sessionId).slice(0, BOARD.shortId.length)
+    // A DSH session id may begin with its kind ("session-…"): drop that word so the short id tells sessions apart.
+    const shortIdOf = (sessionId) => BOARD.shortId.prefix + String(sessionId).replace(BOARD.shortId.kind, '').slice(0, BOARD.shortId.length)
     const percentOf = (value, max) => (max > 0 ? (value / max) * BOARD.percent : 0)
     const percentText = (value) => value + BOARD.percentSign
     /** Class names joined, the empty ones left out. */

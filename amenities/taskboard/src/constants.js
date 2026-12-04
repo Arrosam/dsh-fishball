@@ -166,8 +166,8 @@ export const BLOCKED_REASON = Object.freeze({ waitingForOwner: 'waiting_for_owne
 export const END_REASON = Object.freeze({ detached: 'detached', released: 'released', retired: 'retired', dropped: 'dropped', closed: 'closed' })
 /**
  * What closing a task (done or dropped; close.js) did to each attached session: stopped and released;
- * stopped but not released (it no longer runs); only detached (it serves another open task, or was
- * attached while the task closed); neither stopped nor released.
+ * stopped but not released (it no longer runs); only detached (attached while the task closed);
+ * neither stopped nor released; unknown (a Project deletion interrupted by a restart after the detach).
  */
 export const SESSION_OUTCOME = Object.freeze({ released: 'released', stopped: 'stopped', detached: 'detached', failed: 'failed', unknown: 'unknown' })
 /** Why the connector is told a session is stopped and given back when a task closes other than by the owner's Drop. */
