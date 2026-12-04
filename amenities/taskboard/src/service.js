@@ -9,8 +9,8 @@ import { addTasks, changeMemo, checkFields, checkVersion, invalid, isRecord, rea
 import { isTimeZone } from './time-zone.js'
 import { activeBindings, attach, closeBindings, sessionKey, sessionsOf, settleProcedure, withActivity, withStatus, withTasks, zoneOf } from './tasks.js'
 import { OWNER_CLOSE, instructionOf, ownedTask, ownerArgs, reopenCommit } from './owner.js'
-import { closeCommit, closePlan, closeRecord, isClosed, worthTelling } from './close.js'
-import { CLOSE_TEXT, OWNER_TEXT } from './wake.js'
+import { closeCommit, closeNotice, closePlan, closeRecord, isClosed, stepCloseNotice } from './close.js'
+import { OWNER_TEXT } from './wake.js'
 import { boardView } from './view.js'
 import { REVIEW, decisionRefusal, normalizeReview, workersRefusal } from './reviews.js'
 import { claimOf, createProject, deletionScope, projectArgs, projection, renameProject, resolveProject } from './projects.js'
@@ -26,10 +26,7 @@ const taskIn = (doc, taskId) => {
   if (!task) throw refusal(CODE.notFound, 'taskId')
   return task
 }
-const closeNotice = (closed) => (worthTelling(closed) ? CLOSE_TEXT.notice(closed) : undefined)
-const stepCloseNotice = (closed) => (worthTelling(closed) ? CLOSE_TEXT.stepNotice(closed) : undefined)
-/** The bindings of a task's procedure steps `stepIds`: a step close ends only these. */
-const ofSteps = (stepIds) => (binding) => stepIds.includes(binding.stepId)
+
 /** The owner route's Project deletion body: the manager tool's delete without its `action`. */
 const OWNER_DELETE_ARGS = Object.freeze(['id', 'confirm_token'])
 const sessionOut = (binding, outcome) => ({ taskId: binding.taskId, bindingId: binding.bindingId, sessionId: binding.sessionId, targetId: binding.targetId, outcome })
@@ -110,7 +107,8 @@ export function createService({ store, sessions, stateOf, scheduler, instance, m
     return write((doc, at) => {
       taskIn(doc, args.taskId)
       const next = closeBindings(doc, (binding) => binding.bindingId === args.bindingId && binding.taskId === args.taskId, END_REASON.detached, at)
-      return { doc: next, closed: next !== doc }
+      // A step's last session leaving is a gate (rule 0b) in this commit, not an error.
+      return { doc: settleProcedure(next, args.taskId, at), closed: next !== doc }
     })
   }
 
@@ -246,13 +244,13 @@ export function createService({ store, sessions, stateOf, scheduler, instance, m
     if (refused) throw refused
   }
 
-  /** Reserve the decision and its stable coordinator message in the same commit as the status. */
+  /** Reserve the decision and its stable coordinator message in the same commit as the status (`wake`: a flag, or a rule on the decided task). */
   function recordDecision(doc, { taskId, reviewId }, { action, detail, feedback, closed, instruction, wake = true }, at) {
     const task = taskIn(doc, taskId)
     const next = withActivity(doc, taskId, ACTIVITY.review, feedback === undefined ? action : action + ': ' + feedback, at)
     const notice = {
       noticeId: SCHEDULE.notice.owner + reviewId, taskIds: [taskId],
-      text: REVIEW.notice(task, action, detail, feedback), wake, owner: true, ...(closed ? { closed: true } : {}), ...(instruction ? { instruction: true } : {}),
+      text: REVIEW.notice(task, action, detail, feedback), wake: typeof wake === 'function' ? wake(task) : wake, owner: true, ...(closed ? { closed: true } : {}), ...(instruction ? { instruction: true } : {}),
     }
     return { ...next, outbox: [...next.outbox, notice] }
   }
@@ -315,8 +313,9 @@ export function createService({ store, sessions, stateOf, scheduler, instance, m
     reviewIdOf(args)
     const feedback = args.feedback === undefined ? undefined : taskText(args.feedback, REVIEW.feedback, 'feedback')
     const step = reviewedStep(args)
-    // Not a task close: Fishball hears it once, as information; the gate or completion wakes it.
-    if (step) return ownerClose(OWNER_CLOSE.approveStep, args, { action: REVIEW.step.approved, detail: REVIEW.step.approvedDetail(step), feedback, wake: false })
+    // Not a task close: Fishball hears it once, as information; the gate or completion wakes it. A
+    // todo task (its review was filed while todo, after a Send back) has neither, so the notice wakes.
+    if (step) return ownerClose(OWNER_CLOSE.approveStep, args, { action: REVIEW.step.approved, detail: REVIEW.step.approvedDetail(step), feedback, wake: (task) => task.status === STATUS.todo })
     return ownerClose(OWNER_CLOSE.approve, args, { action: REVIEW.approved, detail: REVIEW.approvedDetail, feedback, closed: true })
   }
 
@@ -406,6 +405,8 @@ export function createService({ store, sessions, stateOf, scheduler, instance, m
     const done = await closeTask({
       taskId: args.taskId, reason: PROCEDURE.reason, endReason: END_REASON.closed, noticePrefix: SCHEDULE.notice.close,
       check: (doc) => { closing = stepCommit(doc, args, now()).closing },
+      // The check's plan picks what is stopped; the commit plans again on the same writer-ordered close
+      // queue, so both see the same steps unless another write moved the task (then it is overtaken).
       select: (binding) => closing.includes(binding.stepId),
       change: (doc, at) => {
         try { return stepCommit(doc, args, at) } catch (error) { refused = error; return undefined }

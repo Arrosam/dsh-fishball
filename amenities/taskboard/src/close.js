@@ -10,7 +10,8 @@
  * closed task never keeps an attachment, whatever a stop or release did.
  */
 import { CLOSED_STATUSES, SESSION_OUTCOME } from './constants.js'
-import { activeBindings, closeBindings } from './tasks.js'
+import { activeBindings, closeBindings, settleProcedure } from './tasks.js'
+import { CLOSE_TEXT } from './wake.js'
 
 export const isClosed = (task) => CLOSED_STATUSES.includes(task.status)
 
@@ -26,6 +27,9 @@ const UNTOLD = Object.freeze([SESSION_OUTCOME.released, SESSION_OUTCOME.detached
 /** Whether a session was not both stopped and released, or the close was overtaken with sessions handled: Fishball must hear of it. */
 export const worthTelling = ({ results, overtaken }) => (overtaken && results.length > 0)
   || results.some(({ outcome }) => !UNTOLD.includes(outcome))
+/** Fishball's notice of a task close, or of a step close, only when worth telling. */
+export const closeNotice = (closed) => (worthTelling(closed) ? CLOSE_TEXT.notice(closed) : undefined)
+export const stepCloseNotice = (closed) => (worthTelling(closed) ? CLOSE_TEXT.stepNotice(closed) : undefined)
 
 /**
  * The close's first commit, after the stops: every active attachment of the task closed
@@ -40,7 +44,8 @@ export function closeCommit(doc, { taskId, endReason, at, change, select = ALL }
   const detached = closePlan(doc, taskId, select)
   const next = closeBindings(doc, (binding) => detached.includes(binding), endReason, at)
   const changed = before === undefined ? undefined : change(next, at)
-  if (changed === undefined) return { doc: next, before, detached, overtaken: true, extra: {} }
+  // The closed bindings may have staffed a procedure step: its hold applies in this same commit.
+  if (changed === undefined) return { doc: settleProcedure(next, taskId, at), before, detached, overtaken: true, extra: {} }
   const { doc: closed, ...extra } = changed
   return { doc: closed, before, detached, overtaken: false, extra }
 }

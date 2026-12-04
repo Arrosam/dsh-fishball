@@ -39,7 +39,7 @@ const TEXT = Object.freeze({
   stepId: 'The procedure step id (ps_…). Attach: required while the task\'s procedure is incomplete (an open step of its current stage with no session yet: STEP_REQUIRED, STEP_NOT_OPEN, STEP_ALREADY_STAFFED); omit otherwise.',
   procedureTool: `Your procedure library: reusable ordered stages, each of 1–${PROCEDURE.steps.max} parallel steps {name, instruction?, review?} (1–${PROCEDURE.stages.max} stages, step name 1–${PROCEDURE.stepNameChars.max} characters, instruction up to ${PROCEDURE.instructionChars.max}; review: true ends the step in the owner's review). action "list" {project?} answers the procedures a task in that Project may use (its own, its ancestors', the global ones; without project, all); "create" {name, project_id?, stages} (no project_id: global; names are unique per scope, PROCEDURE_NAME_TAKEN); "update" {id, expectedVersion, name?, stages?} replaces the whole stages; "delete" {id}. Tasks keep their own copies: editing or deleting a procedure changes no task. At most ${PROCEDURE.perBoard} procedures.`,
   procedureAction: 'list | create | update | delete.',
-  procedureName: 'The procedure name: 1–200 characters, no "/".',
+  procedureName: `The procedure name: 1–${LIMITS.titleChars.max} characters, no "/".`,
   procedureScope: 'Create only: the owning Project ID (p_…); omit for a global procedure.',
   procedureId: 'The procedure id (pr_…).',
   procedureProject: 'List only: a Project ID or exact path; omit for every procedure.',

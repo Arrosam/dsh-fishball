@@ -121,7 +121,7 @@ window.__ModuleLoader__.load({
       button: Object.freeze({ type: 'button', size: 'sm', variant: 'ghost' }),
       variant: Object.freeze({ primary: 'primary', outline: 'outline' }),
       /** The view's own controls are native elements of these types. */
-      native: Object.freeze({ button: 'button', text: 'text' }),
+      native: Object.freeze({ button: 'button', text: 'text', checkbox: 'checkbox' }),
       icon: 16,
       /** The board pane's padding (CSS px): the sticky unit spans it so cards scroll under it. */
       panePx: 12,
@@ -201,6 +201,7 @@ window.__ModuleLoader__.load({
         deleteDialog: 'data-fishball-delete-dialog',
         procedure: 'data-fishball-procedure', step: 'data-fishball-step', stepState: 'data-fishball-step-state', stage: 'data-fishball-stage',
         editor: 'data-fishball-procedure-editor', flow: 'data-fishball-procedure-flow', field: 'data-fishball-field',
+        current: 'data-current', parallel: 'data-parallel',
       }),
       /** The board's root wears its mode: the board is read-only, so always `view`. */
       mode: Object.freeze({ view: 'view' }),
@@ -576,9 +577,9 @@ window.__ModuleLoader__.load({
       `.${S.noSession}{color:var(--dsw-alias-label-tertiary)}`,
       `.${S.flow}{display:grid;gap:0;margin:0;padding:0;list-style:none}`,
       `.${S.stage}{display:grid;gap:6px;padding:8px;border:1px solid var(--dsw-alias-border-l2);border-radius:var(--dsw-radius-md);background:${layer}}`,
-      `.${S.stage}[data-parallel]{border-style:dashed}`,
-      `.${S.stage}[data-current]{border:1.5px solid ${accentVar};box-shadow:0 0 0 3px ${mix(accentVar, BOARD.mix.glowRing)}}`,
-      `.${S.flowView} .${S.stage}:not([data-parallel]):not([data-current]){padding:0;border-color:transparent;background:none}`,
+      `.${S.stage}[${HOOK.parallel}]{border-style:dashed}`,
+      `.${S.stage}[${HOOK.current}]{border:1.5px solid ${accentVar};box-shadow:0 0 0 3px ${mix(accentVar, BOARD.mix.glowRing)}}`,
+      `.${S.flowView} .${S.stage}:not([${HOOK.parallel}]):not([${HOOK.current}]){padding:0;border-color:transparent;background:none}`,
       `.${S.parallel}{font:var(--dsw-font-xxs-strong-12);color:var(--dsw-alias-label-tertiary)}`,
       `.${S.stageSteps}{display:flex;flex-wrap:wrap;gap:6px}`,
       `.${S.stepNode}{flex:1 1 150px;min-width:0;display:grid;align-content:start;gap:5px;padding:8px;border:1px solid var(--dsw-alias-border-l3);border-radius:var(--dsw-radius-sm);background:${layer}}`,
@@ -945,7 +946,7 @@ window.__ModuleLoader__.load({
     function ReopenConfirm({ task, view }) {
       const [text, setText] = React.useState('')
       const blank = text.trim() === ''
-      const confirm = () => { if (!blank) view.act(BOARD.owner.reopen, task, text) }
+      const confirm = () => { if (!blank) view.act(BOARD.owner.reopen, task, { instruction: text }) }
       // The field takes both keys itself: Enter confirms, Escape cancels (as Drop's confirmation does).
       const onKeyDown = (event) => { if (event.key === BOARD.key.enter) { event.preventDefault(); confirm() } else closeOnEscape(view)(event) }
       return h('div', { className: S.confirm, [HOOK.confirm]: BOARD.owner.reopen.name },
@@ -1276,6 +1277,8 @@ window.__ModuleLoader__.load({
     /** A procedure's one-line outline: its steps' names, parallel ones joined, stages in order (data, not copy). */
     const outlineOf = (stages) => stages.map((stage) => stage.steps.map((step) => step.name).join(BOARD.procedure.outline.parallel)).join(BOARD.procedure.outline.next)
     const stagesText = (t, n) => (n === 1 ? t('stages1') : t('stagesN', { n }))
+    /** A Project's path from Home as one label (a procedure's scope). */
+    const pathText = (forest, id) => forest.path(id).map((project) => project.name).join(BOARD.routeSeparator)
     const plusLabel = (label) => [h(IconPlusOutlineRegular, { key: 'icon', size: BOARD.smallIcon }), label]
 
     /**
@@ -1291,7 +1294,7 @@ window.__ModuleLoader__.load({
           between(index),
           h('li', {
             key: 'stage-' + (stage.key ?? index), className: S.stage, [HOOK.stage]: index,
-            'data-current': index === current || undefined, 'data-parallel': stage.steps.length > 1 || undefined,
+            [HOOK.current]: index === current || undefined, [HOOK.parallel]: stage.steps.length > 1 || undefined,
           },
           stage.steps.length > 1 ? h('span', { className: S.parallel }, t('parallel')) : null,
           h('div', { className: S.stageSteps }, stage.steps.map((step, at) => stepOf(step, index, at))),
@@ -1322,7 +1325,7 @@ window.__ModuleLoader__.load({
      * scope. A row opens the editor in its procedure's own scope; New adds one to the location's scope.
      */
     function ProcedureLibrary({ t, board, forest, scope, open, back, lines }) {
-      const pathOf = (id) => forest.path(id).map((project) => project.name).join(BOARD.routeSeparator)
+      const pathOf = (id) => pathText(forest, id)
       const home = scope === BOARD.home
       const groups = [...(home ? [] : forest.path(scope).reverse().map((project) => ({ id: project.id, label: pathOf(project.id) }))), { id: null, label: t('global') }]
       const library = list(board.procedures)
@@ -1348,7 +1351,8 @@ window.__ModuleLoader__.load({
     /** An editable copy of a library record, or a new one in `project_id`'s scope (null: global). */
     const draftOf = (item) => ({
       id: item.id, project_id: item.project_id ?? null, version: item.version, name: item.name ?? '',
-      stages: item.stages ? item.stages.map((stage) => keyed({ steps: stage.steps.map((step) => keyed({ ...step })) })) : [keyed({ steps: [blankStep()] })],
+      // `shown`: the instruction starts open when it has text; editing it never folds it.
+      stages: item.stages ? item.stages.map((stage) => keyed({ steps: stage.steps.map((step) => keyed({ ...step, shown: step.instruction !== '' })) })) : [keyed({ steps: [blankStep()] })],
     })
     const stagesOut = (stages) => stages.map((stage) => ({ steps: stage.steps.map(({ name, instruction, review }) => ({ name, instruction, review })) }))
     /** The host's refusal field of one step's input (procedures.js normalizeStages). */
@@ -1372,9 +1376,9 @@ window.__ModuleLoader__.load({
             ? iconButton(t('removeStep'), IconCloseOutlineRegular, () => change((next) => next.stages[stage].steps.splice(index, 1)), { disabled: busy, [HOOK.action]: BOARD.action.removeStep })
             : null),
         h('label', { className: S.check },
-          h('input', { type: 'checkbox', checked: step.review, disabled: busy, onChange: (event) => change((next) => { next.stages[stage].steps[index].review = event.target.checked }) }),
+          h('input', { type: BOARD.native.checkbox, checked: step.review, disabled: busy, onChange: (event) => change((next) => { next.stages[stage].steps[index].review = event.target.checked }) }),
           h('span', { className: S.loop }, h(Glyph, { glyph: BOARD.loopGlyph, size: BOARD.glyphPx.loop })), t('ownerReview')),
-        h('details', { open: step.instruction ? true : undefined }, h('summary', null, t('instruction')),
+        h('details', { open: step.shown || undefined }, h('summary', null, t('instruction')),
           h('textarea', input(stepField(stage, index, 'instruction'), step.instruction, t('instruction'), (value) => change((next) => { next.stages[stage].steps[index].instruction = value }), S.area))))
       const moveStage = (from, to) => change((next) => next.stages.splice(to, 0, ...next.stages.splice(from, 1)))
       const tools = (stage) => h('div', { className: S.stageTools },
@@ -1629,7 +1633,9 @@ window.__ModuleLoader__.load({
       const openDraft = (item) => { setDraft(draftOf(item)); setInvalidField(undefined); setRemoving(false); go(BOARD.screen.editor) }
       // A finished library write returns to the list with its outcome line.
       const toLibraryWith = (result) => { go(BOARD.screen.procedures); write.say(result) }
-      if (screen === BOARD.screen.procedures) return framed(h(ProcedureLibrary, { key: screen, t, board, forest, scope: procedureScope, open: openDraft, back: toBoard, lines }))
+      // A deleted Project's library falls back to Home's, so New never lands in a scope it does not name.
+      const libraryScope = procedureScope === BOARD.home || forest.byId.has(procedureScope) ? procedureScope : BOARD.home
+      if (screen === BOARD.screen.procedures) return framed(h(ProcedureLibrary, { key: screen, t, board, forest, scope: libraryScope, open: openDraft, back: toBoard, lines }))
       if (screen === BOARD.screen.editor && draft) {
         const title = { title: draft.name.trim() }
         const save = async () => {
@@ -1642,17 +1648,18 @@ window.__ModuleLoader__.load({
           else setInvalidField(result.field)
         }
         const remove = async () => {
-          const result = await write.send(BOARD.route.procedure, { action: BOARD.procedure.action.delete, id: draft.id }, BOARD.owner.deleteProcedure, title)
+          const result = await write.send(BOARD.route.procedure, { action: BOARD.procedure.action.delete, id: draft.id }, BOARD.owner.deleteProcedure, { title: saved?.name ?? draft.name })
           setRemoving(false)
           if (result.done) toLibraryWith(result)
         }
-        const scopeLabel = draft.project_id === null ? t('global') : forest.path(draft.project_id).map((project) => project.name).join(BOARD.routeSeparator)
-        const using = list(board.procedures).find((item) => item.id === draft.id)?.tasks_using ?? 0
+        const scopeLabel = draft.project_id === null ? t('global') : pathText(forest, draft.project_id)
+        // The dialog names the saved procedure, not the draft's edited name.
+        const saved = list(board.procedures).find((item) => item.id === draft.id)
         return framed(h(React.Fragment, { key: screen },
           // An edit clears the host's last refusal mark: it named the draft as it was saved.
           h(ProcedureEditor, { t, draft, setDraft: (next) => { setInvalidField(undefined); setDraft(next) }, busy: write.busy, scopeLabel, invalidField, back: toLibrary, save, remove: () => setRemoving(true), lines }),
           removing ? h(DeleteDialog, {
-            t, titleId: id + '-delete-procedure', title: t('deleteNamed', { name: draft.name }), facts: [['tasksUsing', using]], busy: write.busy,
+            t, titleId: id + '-delete-procedure', title: t('deleteNamed', { name: saved?.name ?? draft.name }), facts: [['tasksUsing', saved?.tasks_using ?? 0]], busy: write.busy,
             confirm: { label: 'deleteProcedure', action: BOARD.action.confirmDeleteProcedure }, onConfirm: remove, onCancel: () => setRemoving(false),
             hook: { [HOOK.deleteDialog]: draft.id },
           }) : null))
@@ -1669,21 +1676,20 @@ window.__ModuleLoader__.load({
         try { accepted = inputActions?.insertQuote?.(text, { label: t('quoteLabel'), title: task.title, detail: task.id, body: text }) === true } catch { accepted = false }
         write.say(accepted ? { text: t('quoted', { title: task.title }) } : { text: t('quoteRefused'), error: true })
       }
-      /** One owner write; its outcome line names the task. Answers whether it was done. */
-      const act = async (kind, task, instruction) => {
+      /**
+       * One owner write; its outcome line names the task (or `title`, a step's name). `fields` are the
+       * write's own (Reopen's instruction, a decision's review ID). Answers whether it was done.
+       */
+      const act = async (kind, task, fields = {}, title = task.title) => {
         pane.current?.rememberWriteFocus(task)
-        const payload = taskDecision(task, {
-          ...(instruction === undefined ? {} : { instruction }),
-          ...(kind === BOARD.owner.approve ? { reviewId: task.review?.id } : {}),
-        })
-        const { done } = await write.send(BOARD.route[kind.route], payload, kind, { title: task.title })
+        const { done } = await write.send(BOARD.route[kind.route], taskDecision(task, fields), kind, { title })
         if (done) setPending(undefined)
         else if (pane.current?.writeFocus?.id === task.id) pane.current.writeFocus = null
         return done
       }
-      const approve = (task) => act(BOARD.owner.approve, task)
+      const approve = (task) => act(BOARD.owner.approve, task, { reviewId: task.review?.id })
       // A step review's Approve on its card: the same route as the waiting row's, by the step's review ID.
-      const approveStep = (task, step) => write.send(BOARD.route.approve, taskDecision(task, { reviewId: step.review_record.id }), BOARD.owner.approveStep, { title: step.name })
+      const approveStep = (task, step) => act(BOARD.owner.approveStep, task, { reviewId: step.review_record.id }, step.name)
       // A deletion moves the view itself and keeps its outcome line; the owner's own navigation clears it.
       const navigate = (projectId, keepOutcome = false) => {
         navigated.current = true; setLocation(projectId); setPending(undefined); setMenuOpen(false)

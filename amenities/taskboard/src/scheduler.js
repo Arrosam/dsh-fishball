@@ -29,7 +29,8 @@ const withoutOwner = ({ owner: _resolved, ...rest }) => rest
 export function plan(doc, { now, stopKey, deliverable, stateOf, newId, held = new Set() }) {
   const blocks = resolveBlocks(forceHostStatuses(doc, stateOf, { at: now, held }).doc, { now, held })
   const watches = resolveWatches(blocks.doc, { now, held })
-  let next = watches.doc
+  // A fired watch returns its task to in_progress; the procedure's hold (rule 0b) applies before any wake.
+  let next = forceHostStatuses(watches.doc, stateOf, { at: now, held }).doc
   const byId = new Map(next.tasks.map((task) => [task.id, task]))
   const wakes = { ...next.wakes }
   const available = deliverable && !next.outbox.some((item) => item.cycle)

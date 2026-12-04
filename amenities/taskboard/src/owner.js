@@ -8,8 +8,8 @@
 import { ACTIVITY, APPROVE, CODE, END_REASON, OWNER, PROCEDURE, STATUS, TRANSITION_CODE } from './constants.js'
 import { checkVersion, codePoints, invalid, isRecord, refusal, revisedTask, transitionError } from './board.js'
 import { sessionsOf, settleProcedure, withActivity, withStatus } from './tasks.js'
-import { isClosed, worthTelling } from './close.js'
-import { CLOSE_TEXT, OWNER_TEXT, wakeEntry } from './wake.js'
+import { closeNotice, isClosed, stepCloseNotice } from './close.js'
+import { OWNER_TEXT, wakeEntry } from './wake.js'
 import { approvedStep, stepReviewOf } from './procedures.js'
 
 const ALLOWED = Object.freeze({ drop: Object.freeze([STATUS.dropped]), approve: Object.freeze([STATUS.done]), reopen: Object.freeze([STATUS.todo]) })
@@ -106,7 +106,7 @@ class OwnerClose {
   /** Which of the task's bindings it stops and releases: every one (a task close). */
   selector() { return undefined }
   /** Fishball's notice of a decided close: only a session that could not be stopped or released. */
-  closedNotice(closed) { return worthTelling(closed) ? CLOSE_TEXT.notice(closed) : undefined }
+  closedNotice(closed) { return closeNotice(closed) }
   /** The owner's activity line, once the sessions' outcomes are known; none for an overtaken close. */
   record(doc, taskId, { results, overtaken, at }) {
     return overtaken ? doc : withActivity(doc, taskId, ACTIVITY.owner, this.kind.activity(results), at)
@@ -134,7 +134,7 @@ class StepApproval extends OwnerClose {
     const step = stepReviewOf(doc.tasks.find((task) => task.id === args.taskId), args.reviewId)
     return (binding) => step !== undefined && binding.stepId === step.id
   }
-  closedNotice(closed) { return worthTelling(closed) ? CLOSE_TEXT.stepNotice(closed) : undefined }
+  closedNotice(closed) { return stepCloseNotice(closed) }
 }
 export const OWNER_CLOSE = Object.freeze({ drop: new OwnerClose('drop'), approve: new OwnerClose('approve'), approveStep: new StepApproval() })
 

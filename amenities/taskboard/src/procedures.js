@@ -150,6 +150,9 @@ export const isComplete = (procedure) => procedure.stage >= procedure.stages.len
 export const currentSteps = (procedure) => procedure.stages[procedure.stage]?.steps ?? []
 const isIncomplete = (procedure) => procedure !== undefined && !isComplete(procedure)
 
+/** A step of the copy by id, or undefined. */
+export const findStep = (procedure, stepId) => procedure?.stages.flatMap(({ steps }) => steps).find((step) => step.id === stepId)
+
 function locate(procedure, stepId) {
   if (typeof stepId !== 'string') invalid('stepId')
   for (const [stage, { steps }] of procedure.stages.entries()) {
@@ -278,7 +281,10 @@ export function stepped(procedure, change, { at, newId }) {
       // every later step is pending again. Redo means a new session: the step's own ones end too.
       const { stage, step } = locate(procedure, stepId)
       if (stage > procedure.stage) throw refusal(CODE.stepNotOpen, 'stepId')
-      const closing = [stepId, ...procedure.stages.slice(stage + 1).flatMap(({ steps }) => steps.filter((item) => !ENDED.includes(item.state) && item.state !== STATE.pending).map((item) => item.id))]
+      // A complete procedure's rework bindings name no step (null): reopening it ends them too, so
+      // every live binding of an incomplete procedure names a step again.
+      const closing = [stepId, ...(isComplete(procedure) ? [null] : []),
+        ...procedure.stages.slice(stage + 1).flatMap(({ steps }) => steps.filter((item) => !ENDED.includes(item.state) && item.state !== STATE.pending).map((item) => item.id))]
       const rewound = mapSteps(procedure, (item, index) => (item.id === stepId ? reopened(item) : index > stage ? { ...withoutRecord(item), state: STATE.pending } : item))
       return { procedure: { ...rewound, stage }, closing, step }
     }

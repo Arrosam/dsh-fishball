@@ -18,6 +18,7 @@ import { ACTIONABLE_STATUSES, ACTIVITY, HOST, LIMITS, LOG, NAMESPACE, SCHEDULE, 
 import { ANSWER, WHY } from './updater-constants.js'
 import { codePoints, extraKey, isRecord, revisedTask } from './board.js'
 import { activeBindings, isActive, withActivity } from './tasks.js'
+import { findStep } from './procedures.js'
 
 const KEY = Object.freeze({ algorithm: 'sha256', encoding: 'hex' })
 const receiptOf = (event) => createHash(KEY.algorithm).update(JSON.stringify([event.source?.targetId, event.source?.endpointEpoch, event.eventId])).digest(KEY.encoding)
@@ -29,8 +30,7 @@ const TEXT = Object.freeze({
 const taskIdsOf = (bindings) => [...new Set(bindings.map((binding) => binding.taskId))]
 /** The procedure step the returning session works on, so the notes can name it (never a step change). */
 function stepOf(task, bindings) {
-  const stepId = bindings.find((binding) => binding.taskId === task.id)?.stepId
-  const step = stepId && task.procedure?.stages.flatMap(({ steps }) => steps).find((item) => item.id === stepId)
+  const step = findStep(task.procedure, bindings.find((binding) => binding.taskId === task.id)?.stepId)
   return step ? { step: { id: step.id, name: step.name } } : {}
 }
 

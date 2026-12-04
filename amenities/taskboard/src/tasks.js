@@ -11,7 +11,7 @@ import {
 import { forcedBlocked, forcedInProgress, waitEnded } from './rules.js'
 import { refusal, revisedTask } from './board.js'
 import { recordWatchEvents, WATCH_STATE } from './watches.js'
-import { claimStep, procedureChange, supersededReviews, unstaffed, withoutStepReviews } from './procedures.js'
+import { claimStep, procedureChange, stepReviews, supersededReviews, unstaffed, withoutStepReviews } from './procedures.js'
 
 export const isActive = (binding) => binding.endedAt === null
 export const activeBindings = (doc, taskId) => doc.bindings.filter((binding) => isActive(binding) && (taskId === undefined || binding.taskId === taskId))
@@ -125,7 +125,7 @@ export function attach(doc, { taskId, targetId, endpointEpoch, sessionId, title,
   // A verified worker key has at most one live binding on the whole board, across Projects.
   const matching = activeBindings(doc).find((binding) => sameSession(binding, { targetId, endpointEpoch, sessionId }))
   const existing = matching?.taskId === taskId ? matching : undefined
-  if (existing && (closing || task.status !== STATUS.todo)) return { doc, binding: existing, from: task.status, to: task.status }
+  if (existing && (closing || task.status !== STATUS.todo)) return { doc, binding: existing, from: task.status, to: task.status, unstaffed: unstaffed(task.procedure, activeBindings(doc, taskId)) }
   if ((matching && !existing) || closing) throw refusal(CODE.sessionAlreadyBound, 'sessionId')
   const binding = existing ?? {
     bindingId: newId(ID.binding), taskId, targetId, endpointEpoch, sessionId, title,
@@ -170,11 +170,15 @@ function hostChange(task, sessions) {
  */
 export function forceHostStatuses(doc, stateOf, { at, held = new Set() }) {
   const moved = []
+  /** [taskId, reviewId] of each step review a working session superseded, logged as a task review's close is. */
+  const closedReviews = []
   const tasks = doc.tasks.map((original) => {
     if (held.has(original.id)) return original
     const sessions = sessionsOf(doc, original.id, stateOf)
     const procedure = original.procedure && supersededReviews(original.procedure, sessions)
     const task = procedure === original.procedure ? original : revisedTask(original, { procedure }, at)
+    const kept = new Set(stepReviews(task).map((step) => step.id))
+    for (const step of stepReviews(original)) if (!kept.has(step.id)) closedReviews.push([original.id, step.review_record.id])
     const change = hostChange(task, sessions)
     if (change === undefined && task === original) return original
     moved.push(task.id)
@@ -185,5 +189,6 @@ export function forceHostStatuses(doc, stateOf, { at, held = new Set() }) {
     return next
   })
   if (moved.length === 0) return { doc, moved }
-  return { doc: withTasks(doc, tasks, { at }), moved }
+  const next = withTasks(doc, tasks, { at })
+  return { doc: closedReviews.reduce((current, [taskId, id]) => withActivity(current, taskId, ACTIVITY.review, TEXT.reviewClosed(id), at), next), moved }
 }
