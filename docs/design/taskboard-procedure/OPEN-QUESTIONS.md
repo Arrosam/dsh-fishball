@@ -2,6 +2,8 @@
 
 Each question has a recommended answer. The [design](README.md) follows the recommendation until you decide otherwise.
 
+**Owner's answers (2026-12-04):** Q1 yes (one wake per settled stop until a session is attached). Q7 skip and redo happen in chat, not on the board. Every other question: the recommendation.
+
 <a id="q1"></a>**Q1. Does Blocked between steps wake Fishball on its own?** v3 says Blocked never wakes by itself; you said the step gate "keeps waking Fishball".
 *Recommend:* yes, only for the step gate (`next_step`). It wakes once per settled stop, like unattended In progress, and stops when a session is attached. If Fishball adds an authored hook to defer the step, the gate stays quiet until that hook resolves.
 

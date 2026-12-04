@@ -1,6 +1,6 @@
 # Task Board v3 · Procedures
 
-**Design proposal for owner approval. Nothing here is implemented.** Branch `design/taskboard-procedure` (from staging `f269aa42`). [Open the clickable mockup](index.html) and read the [open questions](OPEN-QUESTIONS.md). The mockup uses local fixtures: no build, worker, connector or live board.
+**Approved by the owner on 2026-12-04 and implemented** (branch `feat/taskboard-procedure`; contract: [§9](<../../../dsh-fishball/docs/plugins/fishball-taskboard.md#9-procedures>)). The owner's answers are recorded in the [open questions](OPEN-QUESTIONS.md). [Open the clickable mockup](index.html) and read the [open questions](OPEN-QUESTIONS.md). The mockup uses local fixtures: no build, worker, connector or live board.
 
 A **procedure** is a reusable work procedure: an ordered list of **stages**, each holding one step or several **parallel** steps. A task that follows a procedure is pushed forward one step at a time. Every step is worked on by its **own, newly attached session**. When a step finishes, the task waits (Blocked) until Fishball attaches a session for the next step. The task reaches Awaiting review only after the last stage.
 

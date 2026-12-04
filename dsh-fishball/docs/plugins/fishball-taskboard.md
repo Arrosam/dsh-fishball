@@ -488,6 +488,22 @@ is an empty board with Default Project. A later restart never wipes again. If a 
 stays unavailable (503 `board-unavailable`, no tools) until a restart succeeds. The shared per-session
 `taskboard_sessions` domain is never opened, and no remote session is stopped by the reset.
 
+**v3.1 (procedures, the owner, 2026-12-04):** the board moved to the domain `fishball_task_scopes_v3_1`;
+`fishball_task_scopes_v3.json` joined the deleted files, so the first v3.1 start wipes the v3 board once
+the same way (no migration).
+
 **Known leftovers (by the owner's decision, 2026-12-04):** the shared `taskboard_sessions` table keeps
 its old Fishball manager row; v3 never reads or writes it, and it is not ours to erase. The v2
 rollback's `*.rollback-*.bak` copies beside the old store files are the owner's own backups and stay.
+
+## 9. Procedures
+
+The owner-approved [procedure design](<../../../docs/design/taskboard-procedure/README.md>) (2026-12-04; owner answers: the step gate wakes, skip and redo happen in chat, every other open question as recommended).
+
+- **Library** (`board.procedures`): `{id: 'pr_…', project_id | null, name, stages: [{steps: [{name, instruction, review}]}], version}`. 1–20 stages, 1–5 parallel steps each, names in the Project name grammar (unique per scope), step names 1–200 and instructions 0–2000 code points, at most 100 per board. A task in a Project may use the global procedures and those of its Project and every ancestor. Deleting a Project deletes the procedures of its subtree (preview `procedure_ids`, `procedures`).
+- **Task copy** (`task.procedure`): `{source | null, name, stage, stages}` with step ids `ps_…` and states `pending | open | review | done | skipped`, copied on `taskboard_add` (or set by `taskboard_update` before the task ever had a binding; else `PROCEDURE_STARTED`). Library edits never change a task. Each binding names its `stepId`; while the procedure is incomplete an attach needs an open, unstaffed step of the current stage (`STEP_REQUIRED`, `STEP_NOT_OPEN`, `STEP_ALREADY_STAFFED`).
+- **Rule 0b (host):** an `in_progress` task whose current stage has an open step but no binding on any open step is `blocked` / `next_step`; with no open step and a step in review it is `blocked` / `step_review`. The attach (or step change) that ends the hold returns it to `in_progress` in the same commit; waiting (rule 0) is evaluated first. A running or waiting session of a step in review supersedes that review (the step is open again). An unlocked `next_step` gate wakes Fishball once per settled stop (wake state `next-step`), quiet while an authored hook on it is pending; `step_review` never wakes.
+- **`taskboard_step`** `{taskId, stepId, action: done | skip | redo}` or `{taskId, action: revise, stages}`: `done` ends an open step (its sessions stopped, detached as `closed` and released by the shared close, restricted to that step), or files a review step's review (`review` required, its session idle and kept). The last step's `done` may carry the task's review (→ `awaiting_review`); without it Fishball is woken to file it. `skip` ends an open or in-review step; `redo` reopens a step of the current or an earlier stage (rewinding; its own and later steps' sessions end); `revise` replaces only the stages after the current one. A stage whose steps are all done or skipped opens the next.
+- **Status table:** a procedure task is never set `done` by hand and reaches `awaiting_review` only once complete (`PROCEDURE_INCOMPLETE` with the current steps). Closing a task resets a step in review to open.
+- **Owner:** `POST /api/fishball-taskboard/procedure` `{action: create | update | delete, …}` (the tool's bodies). Approve and Send back take a step review's `reviewId`: Approve ends the step (its sessions released; Fishball told once, no wake), Send back reopens it and returns the task to `todo` with one owner-instruction wake. The waiting panel labels the row *Step review* with the step's name.
+- **UI:** a Procedures button beside the breadcrumb opens the library of the location (Home: global; a Project: its own, then each ancestor's and the global ones), each row opening the flowchart editor (name, stages with parallel steps, owner review, instruction; Save, Cancel, Delete with *Tasks using it*). A procedure card shows its current stage's steps with their state, sessions or *No session*, and Approve for a step in review; *Procedure* opens the task's read-only flow. No counters, bars or percentages.

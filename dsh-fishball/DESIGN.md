@@ -529,6 +529,16 @@ a notice-only turn is removed. **Alpha policy (the owner):** until the switch fr
 upgrade may destroy earlier data with no compatibility, import or rollback. V3 deletes the earlier
 board domains once and starts empty. See [the Task Board contract](<docs/plugins/fishball-taskboard.md>).
 
+## Task Board v3.1: Procedures
+
+The owner-approved [procedure design](<../docs/design/taskboard-procedure/README.md>) (implemented
+2026-12-04): reusable procedures (global or per Project, inherited by subprojects) of stages with
+parallel steps; each step worked by its own newly attached session; a finished step's session is
+released and the task held Blocked until the next step has one (that gate wakes Fishball once per
+settled stop); optional owner review per step; skip, redo and revise only through Fishball in chat;
+Awaiting review only after the last stage. The v3 board is wiped once (alpha policy). See
+[the Task Board contract §9](<docs/plugins/fishball-taskboard.md#9-procedures>).
+
 ## Task Board selective v2 restoration
 
 Its task tree and migrated store are superseded by [Task Board v3](#task-board-v3-projects). The

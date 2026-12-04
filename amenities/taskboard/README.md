@@ -9,11 +9,18 @@ This board is first published in `1.1.0-alpha.1` ([recovered releases](<../../do
 
 ## What it does
 
-- **One board** (domain `fishball_task_scopes_v3`): flat tasks, each in one Project (a nestable
+- **One board** (domain `fishball_task_scopes_v3_1`): flat tasks, each in one Project (a nestable
   folder; a fresh board has only **Default Project**), one status each (`todo`, `in_progress`,
   `blocked`, `awaiting_review`, `watching`, `done`, `dropped`), notes, memos.
 - **Manager-only tools**: `taskboard_read`, `taskboard_add`, `taskboard_update`, `taskboard_project`,
-  `taskboard_memo`, `taskboard_attach`, `taskboard_detach`, `taskboard_write_watch_hook`.
+  `taskboard_memo`, `taskboard_attach`, `taskboard_detach`, `taskboard_write_watch_hook`,
+  `taskboard_procedure`, `taskboard_step`.
+- **Procedures**: a library (global or per Project, inherited by subprojects) of ordered stages of
+  one or more parallel steps. A task copies one when it is added; each step gets its own newly attached
+  session. A finished step's session is stopped, detached and released, and the task is held `blocked`
+  (`next_step`, waking Fishball once per settled stop) until the next step has a session. A step may
+  end in the owner's review (`step_review`, decided in the waiting panel or on the card). The task
+  reaches `awaiting_review` only after its last stage; the owner approves it as done.
 - **Host-enforced statuses**: attaching a session to a `todo` task starts it; a running attached
   session forces and holds `in_progress`; an attached session waiting for the owner (a question,
   plan review or permission) holds the task `blocked` ("Waiting for you") until the wait ends, then
@@ -30,10 +37,11 @@ This board is first published in `1.1.0-alpha.1` ([recovered releases](<../../do
   owner-picked model, a scoped auto-update appends notes, never a status.
 - **Task board tab** on the Fishball page: Home lists root Projects; a Project shows its child
   Projects and its own tasks in status sections, under a sticky breadcrumb and subtree summary. A card
-  quotes its task into the composer. The owner can Drop, Approve, Reopen and delete a Project (its
+  quotes its task into the composer; a procedure task shows its current stage's steps and a link to its
+  flow. **Procedures** (beside the breadcrumb) lists and edits the library. The owner can Drop, Approve, Reopen and delete a Project (its
   tasks are dropped and kept in Default Project), and decide reviews and feedback in the chat waiting
   panel. **Compaction reminder**: memos after compaction.
-- **Alpha reset**: the first v3 start deletes the earlier board domains and imports nothing. The native
+- **Alpha reset**: the first v3.1 start deletes the earlier board domains (v3 included) and imports nothing. The native
   /goal is no longer taken over.
 
 ## Structure
