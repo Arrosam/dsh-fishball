@@ -11,9 +11,9 @@
  *    `ui`): the snapshot stream, the POST helper and the value store. The marks part and
  *    dsh-connector-ui's shell and attention part all draw from it, so a page opens one stream.
  *
- * Each token group shows the paired agent, inline label and URL settings, and list controls.
- * Label Save and the staged list's Save both use the DSH config form, so the connector validates
- * both as ordinary settings writes. New token has its own one-time reveal.
+ * Each token has a compact summary and an expandable editor for its label and quick-access override.
+ * Label saves and staged list saves use the DSH config form; overrides use the connector settings route.
+ * New token has its own one-time reveal.
  *
  * The reveal (R-TOK-11): New token POSTs `{label}` to the connector's owner-only create route; its
  * one answer carries the value. The value lives only in the modal's state, shown with **Copy** and
@@ -212,20 +212,21 @@ window.__ModuleLoader__.load({
       cardRow: Object.freeze({ padding: `${GAP.row} 16px`, minWidth: 0 }),
       cardRule: Object.freeze({ borderTop: TOKEN.rule }),
       empty: Object.freeze({ margin: 0, padding: '20px 16px', textAlign: 'center', color: TOKEN.tertiary }),
-      // Keep header tools together when the name or status pushes them to a second line.
+      // Fit a single summary line where space allows; on narrow pages move the controls together.
       tokenLine: Object.freeze({ ...WRAP.row, columnGap: GAP.row }),
-      tokenMain: Object.freeze({ ...WRAP.main, display: 'grid', gap: GAP.hairline, overflowWrap: 'anywhere' }),
-      tokenField: Object.freeze({ paddingInlineStart: 'min(6%, 48px)' }),
-      tokenTitle: Object.freeze({ margin: 0, ...TYPE.heading }),
-      effective: Object.freeze({ display: 'flex', alignItems: 'baseline', flexWrap: 'wrap', gap: GAP.tight, color: TOKEN.secondary, ...TYPE.caption }),
-      badge: Object.freeze({ borderRadius: TOKEN.radiusSmall, background: 'var(--dsw-alias-bg-layer-2)', paddingInline: GAP.tight }),
+      tokenMain: Object.freeze({ ...WRAP.main, display: 'flex', alignItems: 'center', flexWrap: 'wrap', gap: GAP.row }),
+      ellipsis: Object.freeze({ minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }),
+      tokenTitle: Object.freeze({ margin: 0, maxWidth: SIZE.column, ...TYPE.heading }),
+      effective: Object.freeze({ display: 'flex', alignItems: 'center', minWidth: 0, maxWidth: '100%', gap: GAP.tight, color: TOKEN.secondary, ...TYPE.caption }),
+      urlSummary: Object.freeze({ flex: '1 1 min(100%, 120px)' }),
+      badge: Object.freeze({ flex: 'none', borderRadius: TOKEN.radiusSmall, background: 'var(--dsw-alias-bg-layer-2)', paddingInline: GAP.tight }),
       overrideBadge: Object.freeze({ background: 'color-mix(in srgb, currentColor 10%, transparent)' }),
-      fieldTools: Object.freeze({ ...WRAP.endTools, display: 'flex', alignItems: 'center', flexWrap: 'wrap', justifyContent: 'flex-end', gap: GAP.item, flexShrink: 1 }),
-      inlineEditor: Object.freeze({ display: 'grid', gap: GAP.item, marginTop: GAP.row, maxWidth: '480px' }),
+      tokenEditor: Object.freeze({ display: 'grid', gap: GAP.item, marginTop: GAP.row, paddingTop: GAP.row, borderTop: TOKEN.rule }),
       tokenTools: Object.freeze({ ...WRAP.endTools, display: 'flex', alignItems: 'center', gap: GAP.icon }),
       switchGap: Object.freeze({ marginInlineEnd: GAP.item, display: 'inline-flex' }),
       iconButton: Object.freeze({ width: SIZE.iconButton, padding: 0 }),
-      pair: Object.freeze({ display: 'flex', alignItems: 'center', gap: GAP.tight, color: TOKEN.tertiary, ...TYPE.caption, minWidth: 0, overflowWrap: 'anywhere' }),
+      pair: Object.freeze({ display: 'flex', alignItems: 'center', gap: GAP.tight, color: TOKEN.tertiary, ...TYPE.caption, minWidth: 0, maxWidth: SIZE.column, whiteSpace: 'nowrap' }),
+      statusText: Object.freeze({ flex: 'none' }),
       // The new token's label field, then New token, which wraps under it on a narrow page.
       addRow: Object.freeze({ ...WRAP.row, columnGap: GAP.item, justifyContent: 'flex-end' }),
       addLabel: Object.freeze({ ...WRAP.end, maxWidth: SIZE.control, display: 'grid' }),
@@ -285,9 +286,8 @@ window.__ModuleLoader__.load({
       loading: 'Loading…',
       hint: 'Each agent gets its own token. A token is shown once, when it is created; nobody can view or edit it afterwards. To replace a token, delete it and create a new one.',
       empty: 'No tokens yet.',
-      label: 'Token label',
-      renameLabel: 'Rename label',
-      labelSource: 'Connector',
+      label: 'Label',
+      edit: 'Edit',
       labelChanged: 'The label changed elsewhere. Cancel and reopen the editor to see the latest value.',
       labelEmpty: 'No label',
       cancel: 'Cancel',
@@ -299,6 +299,7 @@ window.__ModuleLoader__.load({
       saving: 'Saving…',
       discard: 'Discard',
       saveFailed: 'The settings were not saved.',
+      labelSaveAfterUrlFailed: 'URL saved. Label not saved.',
       fieldRefused: 'Could not confirm the change. Check the current value and try again if needed.',
       fieldUnconfirmed: 'Could not confirm the save: {reason}',
       changedElsewhere: 'This setting was changed elsewhere meanwhile. Leave the field or press Enter again to save your value over it, or press Esc to keep the new one.',
@@ -307,12 +308,10 @@ window.__ModuleLoader__.load({
       quickAccessUrl: 'Quick access URL',
       quickAccessOverride: 'Override URL',
       quickAccessPlaceholder: 'https://',
-      noQuickAccessUrl: 'No quick access URL',
+      noQuickAccessUrl: 'None',
       lastKnownUrl: '{value} (last known)',
-      publishedUrl: 'Fishball-published',
-      connectorOverride: 'Connector override',
-      addOverride: 'Add override',
-      editOverride: 'Edit override',
+      publishedUrl: 'Fishball',
+      connectorOverride: 'Override',
       quickAccessClear: 'Use Fishball URL',
       quickAccessClearFailed: 'Could not restore the Fishball URL.',
       quickAccessFailed: 'Could not save the override.',
@@ -332,11 +331,11 @@ window.__ModuleLoader__.load({
       copied: 'Copied',
       copyFailed: 'Copy failed; select the token and copy it by hand.',
       close: 'Close',
-      paired: 'Paired agent',
+
       unpaired: 'Not paired',
       connected: 'Connected',
       offline: 'Not connected',
-      token: 'Token',
+
       lastSeen: 'last seen {at}',
       neverSeen: 'never seen',
       idPrefix: 'ID:',
@@ -373,9 +372,8 @@ window.__ModuleLoader__.load({
       loading: '加载中…',
       hint: '每个 agent 使用自己的 token。token 只在创建时显示一次，之后任何人都无法查看或修改。要更换 token，请删除它并新建一个。',
       empty: '还没有 token。',
-      label: 'Token 标签',
-      renameLabel: '重命名标签',
-      labelSource: '连接器',
+      label: '标签',
+      edit: '编辑',
       labelChanged: '标签已在别处更新。请取消后重新编辑以查看最新标签。',
       labelEmpty: '无标签',
       cancel: '取消',
@@ -387,6 +385,7 @@ window.__ModuleLoader__.load({
       saving: '保存中…',
       discard: '放弃',
       saveFailed: '设置没有保存。',
+      labelSaveAfterUrlFailed: 'URL 已保存。标签未保存。',
       fieldRefused: '无法确认更改是否生效。请检查当前值，必要时重试。',
       fieldUnconfirmed: '无法确认保存结果：{reason}',
       changedElsewhere: '此设置已在别处被修改。再次离开此字段或按 Enter 将用你的值覆盖它，按 Esc 则保留新值。',
@@ -395,12 +394,10 @@ window.__ModuleLoader__.load({
       quickAccessUrl: '快速访问 URL',
       quickAccessOverride: '覆盖 URL',
       quickAccessPlaceholder: 'https://',
-      noQuickAccessUrl: '无快速访问 URL',
+      noQuickAccessUrl: '无',
       lastKnownUrl: '{value}（上次读取）',
-      publishedUrl: 'Fishball 发布',
-      connectorOverride: '连接器覆盖',
-      addOverride: '添加覆盖',
-      editOverride: '编辑覆盖',
+      publishedUrl: 'Fishball',
+      connectorOverride: '覆盖',
       quickAccessClear: '使用 Fishball URL',
       quickAccessClearFailed: '未能恢复 Fishball URL。',
       quickAccessFailed: '无法保存覆盖 URL。',
@@ -420,11 +417,11 @@ window.__ModuleLoader__.load({
       copied: '已复制',
       copyFailed: '复制失败；请选中 token 手动复制。',
       close: '关闭',
-      paired: '已配对的 agent',
+
       unpaired: '未配对',
       connected: '已连接',
       offline: '未连接',
-      token: 'Token',
+
       lastSeen: '最近一次 {at}',
       neverSeen: '从未连接',
       idPrefix: 'ID:',
@@ -646,14 +643,25 @@ window.__ModuleLoader__.load({
 
     /** Pair identity is read-only, and a failed state read must not claim a token is unpaired. */
     function TokenIdentity({ t, pair, known }) {
+      if (!known && !pair?.paired) return null
       const paired = pair?.paired === true
-      const title = paired ? pair.name ?? h(React.Fragment, null, t('idPrefix'), ' ', pair.id) : t('token')
-      const seen = paired && (pair.lastSeenAt === null ? t('neverSeen') : t('lastSeen', { at: new Date(pair.lastSeenAt).toLocaleString() }))
-      return h('div', { style: STYLE.tokenMain },
-        h('h4', { style: STYLE.tokenTitle }, title),
-        !known ? null : h('span', { style: STYLE.pair, [DATA.pair]: paired ? 'paired' : 'unpaired', [DATA.connected]: paired ? pair.connected : undefined },
-          paired ? h(StateDot, { state: pair.connected ? DOT.on : DOT.off, size: SIZE.dot }) : null,
-          h('span', null, paired ? [t(pair.connected ? 'connected' : 'offline'), t('paired'), seen].join(' · ') : t('unpaired'))))
+      const name = paired ? pair.name ?? [t('idPrefix'), pair.id].join(' ') : null
+      const seen = paired ? (pair.lastSeenAt === null ? t('neverSeen') : t('lastSeen', { at: new Date(pair.lastSeenAt).toLocaleString() })) : undefined
+      const status = t(paired ? pair.connected ? 'connected' : 'offline' : 'unpaired')
+      return h('span', { style: STYLE.pair, [DATA.pair]: paired ? 'paired' : 'unpaired', [DATA.connected]: paired ? pair.connected : undefined },
+        name && h('span', { style: STYLE.ellipsis, title: name }, name),
+        paired && h(StateDot, { state: pair.connected ? DOT.on : DOT.off, size: SIZE.dot }),
+        h('span', { style: STYLE.statusText, title: seen }, status))
+    }
+
+    function TokenAccess({ t, pair, known }) {
+      if (!known && !pair?.quickAccessUrl) return null
+      const url = pair?.quickAccessUrl
+      const source = ACCESS_BADGE[pair?.quickAccessSource] ?? 'noQuickAccessUrl'
+      const value = known || !url ? url : t('lastKnownUrl', { value: url })
+      return h('span', { style: url ? { ...STYLE.effective, ...STYLE.urlSummary } : STYLE.effective, title: t('quickAccessUrl') },
+        value && h('span', { style: STYLE.ellipsis, title: value }, value),
+        h('span', { style: source === 'connectorOverride' ? { ...STYLE.badge, ...STYLE.overrideBadge } : STYLE.badge }, t(source)))
     }
 
     /** A card row's style: every row after the first carries the l2 rule above it (DSH's settings list). */
@@ -663,21 +671,53 @@ window.__ModuleLoader__.load({
     /** An icon-only ghost button: its words are its name and tooltip, so it reads the same without the glyph. */
     const iconButton = (Icon, label, props) => h(Button, { type: 'button', size: 'sm', variant: 'ghost', 'aria-label': label, title: label, style: STYLE.iconButton, ...props }, h(Icon, { size: SIZE.icon }))
 
-    /** Inline settings share the edit lifecycle, but each field owns its persistence contract. */
-    function InlineTokenField({ t, title, value, badge, overrideBadge, action, reset, editorLabel = title,
-      saved, save, prepare = (text) => text, type = 'text', placeholder, disabled }) {
+    const tokenButton = (t, label, props) => h(Button, { type: 'button', size: 'sm', variant: 'outline', ...props }, t(label))
+
+    async function saveAccessOverride(entryKey, url) {
+      const answer = await call(ROUTE.quickAccess, { ...ROUTE.post, body: JSON.stringify({ entryKey, url }) })
+      if (answer.ok) return null
+      if (url === null) return 'quickAccessClearFailed'
+      return answer.code === ROUTE.invalidArguments ? 'quickAccessInvalid' : 'quickAccessFailed'
+    }
+
+    function TokenEditor({ t, draft, update, close, save, disabled, urlDisabled, publishedUrl, changed }) {
+      const keyDown = (event) => {
+        if (event.nativeEvent?.isComposing || disabled) return
+        if (event.key === ESCAPE_KEY) { event.preventDefault(); close() }
+        if (event.key === ENTER_KEY && changed) { event.preventDefault(); void save() }
+      }
+      const field = (name, value, change, props) => h('label', { style: COMPACT.field }, t(name), h(Input, {
+        value, onChange: (event) => change(event.target.value), onKeyDown: keyDown, ...props,
+      }))
+      return h('div', { style: STYLE.tokenEditor },
+        h('div', { style: COMPACT.fields },
+          field('label', draft.label, (label) => update({ label }), { type: 'text', autoFocus: true, disabled }),
+          field('quickAccessOverride', draft.url, (url) => update({ url }), { type: 'url', placeholder: publishedUrl ?? t('quickAccessPlaceholder'), disabled: disabled || urlDisabled })),
+        h('div', { style: STYLE.actions },
+          tokenButton(t, 'quickAccessClear', { variant: 'ghost', disabled: disabled || urlDisabled || draft.url === '', onClick: () => update({ url: '' }) }),
+          tokenButton(t, 'cancel', { disabled, onClick: close }),
+          tokenButton(t, 'save', { variant: 'primary', disabled: disabled || !changed, onClick: () => void save() })))
+    }
+
+    function TokenRow({ t, item, index, count, disabled, edit, pair, known, compact, readState, prepareRename, dirty, activeRow, setActiveRow, rowKey }) {
       const [draft, setDraft] = React.useState(null)
       const [busy, setBusy] = React.useState(false)
       const [problem, setProblem] = React.useState(null)
       const saving = React.useRef(false)
       const trigger = React.useRef(null)
       const restoreFocus = React.useRef(false)
-      const editing = draft !== null
+      const editing = activeRow === rowKey && draft !== null
+      const override = pair?.quickAccessOverride ?? ''
+      const urlDisabled = !known || !item.enabled || !pair?.enabled || !pair?.connected || !pair?.paired
+      // An untouched URL follows the latest read; a label-only edit must never write it.
+      const nextUrl = draft?.url?.trim()
+      const urlChanged = editing && nextUrl !== undefined && nextUrl !== override
+      const labelChanged = editing && draft.label !== draft.baseLabel
+      const changed = (labelChanged || urlChanged) && !(urlChanged && urlDisabled)
       React.useEffect(() => {
         if (!editing && !busy && restoreFocus.current) {
           restoreFocus.current = false
-          // Disabling/removing the active editor can leave focus on the body. Don't pull it
-          // back from another control the user reached while the save was pending.
+          // Don't pull focus back from another control reached while the save was pending.
           if (document.activeElement === document.body) trigger.current?.focus()
         }
       }, [editing, busy])
@@ -685,83 +725,54 @@ window.__ModuleLoader__.load({
         restoreFocus.current = true
         setDraft(null)
         setProblem(null)
+        setActiveRow((current) => current === rowKey ? null : current)
       }
-      const commit = async (apply) => {
-        if (disabled || saving.current) return
+      const update = (patch) => {
+        setProblem(null)
+        setDraft((current) => ({ ...current, ...patch }))
+      }
+      const save = async () => {
+        if (disabled || dirty || !changed || saving.current) return
+        const rename = labelChanged ? prepareRename(index, draft.label, draft.baseLabel) : null
+        if (typeof rename === 'string') { setProblem(rename); return }
         saving.current = true
         setBusy(true)
         setProblem(null)
         try {
-          const error = await apply()
-          if (error === null) close()
-          else setProblem(error)
+          // Validate and save the URL first: a rejected URL must not commit a label edit.
+          if (urlChanged) {
+            const error = await saveAccessOverride(item.key, nextUrl || null)
+            if (error !== null) { setProblem(error); return }
+            setDraft((current) => ({ ...current, url: undefined }))
+            await readState()
+          }
+          if (rename !== null && !(await rename())) {
+            setProblem(urlChanged ? 'labelSaveAfterUrlFailed' : 'saveFailed')
+            return
+          }
+          close()
         } finally {
           saving.current = false
           setBusy(false)
         }
       }
-      const next = editing ? prepare(draft.text) : null
-      const unavailable = disabled || busy
-      const canSave = editing && next !== null && next !== saved && !unavailable
-      const button = (label, props) => h(Button, { type: 'button', size: 'sm', variant: 'outline', ...props }, t(label))
-      return h('div', { style: { ...RULED_ROW, ...STYLE.tokenField } },
-        h('div', { style: STYLE.tokenLine },
-          h('div', { style: STYLE.tokenMain },
-            h('h5', { style: STYLE.tokenTitle }, title),
-            h('div', { style: STYLE.effective }, h('span', null, value),
-              badge && h('span', { style: overrideBadge ? { ...STYLE.badge, ...STYLE.overrideBadge } : STYLE.badge }, t(badge)))),
-          editing ? null : h('div', { style: STYLE.fieldTools },
-            reset ? button(reset.label, { variant: 'ghost', disabled: unavailable, onClick: () => void commit(reset.save) }) : null,
-            button(action, { ref: trigger, disabled: unavailable, onClick: () => { setProblem(null); setDraft({ text: saved, base: saved }) } }))),
-        editing ? h('div', { style: STYLE.inlineEditor },
-          h('label', { style: COMPACT.field }, editorLabel, h(Input, {
-            type, placeholder, autoFocus: true, value: draft.text, disabled: unavailable,
-            onChange: (event) => { setProblem(null); setDraft({ ...draft, text: event.target.value }) },
-            onKeyDown: (event) => {
-              if (event.nativeEvent?.isComposing) return
-              if (event.key === ESCAPE_KEY && !saving.current) { event.preventDefault(); close() }
-              if (event.key === ENTER_KEY && canSave) { event.preventDefault(); void commit(() => save(next, draft.base)) }
-            },
-          })),
-          h('div', { style: STYLE.actions },
-            button('cancel', { disabled: busy, onClick: close }),
-            button('save', { variant: 'primary', disabled: !canSave, onClick: () => void commit(() => save(next, draft.base)) }))) : null,
-        problem === null ? null : h('p', { style: STYLE.error, role: 'alert' }, t(problem)))
-    }
-
-    function AccessOverride({ t, pair, disabled, known, readState }) {
-      const saved = pair.quickAccessOverride ?? ''
-      const override = saved !== ''
-      const save = async (url) => {
-        const answer = await call(ROUTE.quickAccess, { ...ROUTE.post, body: JSON.stringify({ entryKey: pair.key, url }) })
-        if (!answer.ok) {
-          if (url === null) return 'quickAccessClearFailed'
-          return answer.code === ROUTE.invalidArguments ? 'quickAccessInvalid' : 'quickAccessFailed'
-        }
-        await readState()
-        return null
-      }
-      const value = pair.quickAccessUrl ?? t('noQuickAccessUrl')
-      return h(InlineTokenField, {
-        t, title: t('quickAccessUrl'), value: known ? value : t('lastKnownUrl', { value }),
-        badge: ACCESS_BADGE[pair.quickAccessSource], overrideBadge: override,
-        action: override ? 'editOverride' : 'addOverride', reset: override ? { label: 'quickAccessClear', save: () => save(null) } : null,
-        editorLabel: t('quickAccessOverride'), type: 'url', placeholder: t('quickAccessPlaceholder'),
-        saved, save, prepare: (text) => text.trim() || null, disabled: disabled || !known || !pair.enabled || !pair.connected,
-      })
-    }
-
-    function TokenRow({ t, item, index, count, disabled, edit, pair, known, compact, readState, rename, dirty }) {
+      const toolsDisabled = disabled || activeRow !== null
       const tools = h('div', { style: STYLE.tokenTools },
-        h('span', { style: STYLE.switchGap }, h(Switch, { checked: item.enabled, label: t('enabled'), title: t('enabled'), disabled, onChange: (on) => edit.enabled(index, on) })),
-        iconButton(IconChevronUpOutlineRegular, t('up'), { disabled: disabled || index === 0, onClick: () => edit.move(index, MOVE.up) }),
-        iconButton(IconChevronDownOutlineRegular, t('down'), { disabled: disabled || index === count - 1, onClick: () => edit.move(index, MOVE.down) }),
-        iconButton(IconTrashOutlineRegular, t('remove'), { disabled, onClick: () => edit.remove(index) }))
+        tokenButton(t, 'edit', { ref: trigger, 'aria-expanded': editing, disabled: toolsDisabled || dirty,
+          onClick: () => { setDraft({ label: item.label, baseLabel: item.label }); setActiveRow(rowKey) } }),
+        h('span', { style: STYLE.switchGap }, h(Switch, { checked: item.enabled, label: t('enabled'), title: t('enabled'), disabled: toolsDisabled, onChange: (on) => edit.enabled(index, on) })),
+        iconButton(IconChevronUpOutlineRegular, t('up'), { disabled: toolsDisabled || index === 0, onClick: () => edit.move(index, MOVE.up) }),
+        iconButton(IconChevronDownOutlineRegular, t('down'), { disabled: toolsDisabled || index === count - 1, onClick: () => edit.move(index, MOVE.down) }),
+        iconButton(IconTrashOutlineRegular, t('remove'), { disabled: toolsDisabled, onClick: () => edit.remove(index) }))
+      const label = item.label || t('labelEmpty')
       return h('li', { style: compact ? COMPACT.token : index === 0 ? undefined : STYLE.cardRule, [DATA.row]: item.key },
-        h('div', { style: { ...STYLE.cardRow, ...STYLE.tokenLine } }, h(TokenIdentity, { t, pair, known }), tools),
-        h(InlineTokenField, { t, title: t('label'), value: item.label || t('labelEmpty'), badge: 'labelSource', action: 'renameLabel',
-          saved: item.label, save: (label, base) => rename(index, label, base), disabled: disabled || dirty }),
-        pair?.paired ? h(AccessOverride, { t, pair, disabled: disabled || !item.enabled, known, readState }) : null)
+        h('div', { style: STYLE.cardRow },
+          h('div', { style: STYLE.tokenLine },
+            h('div', { style: STYLE.tokenMain },
+              h('h4', { style: { ...STYLE.tokenTitle, ...STYLE.ellipsis }, title: label }, label),
+              h(TokenIdentity, { t, pair, known }), h(TokenAccess, { t, pair, known })), tools),
+          editing && h(TokenEditor, { t, draft: { ...draft, url: draft.url ?? override }, update, close, save, disabled: disabled || busy, urlDisabled, publishedUrl: pair?.quickAccessPublishedUrl, changed }),
+          problem === null ? null : h('p', { style: STYLE.error, role: 'alert' }, t(problem))))
     }
 
     /** A titled section of the page (DSH's Plugins page section: a heading, an optional count, then its parts). */
@@ -1033,6 +1044,7 @@ window.__ModuleLoader__.load({
         const [problem, setProblem] = React.useState(null)
         const [notice, setNotice] = React.useState(null)
         const [newLabel, setNewLabel] = React.useState('')
+        const [editingKey, setActiveRow] = React.useState(null)
         // The value of the token just created: only here, only until Close (R-TOK-11).
         const [revealed, setRevealed] = React.useState(null)
         const onPage = (compact || props.view === PAGE.pageView) && snapshot !== undefined && snapshot.status !== PAGE.unavailable
@@ -1057,6 +1069,9 @@ window.__ModuleLoader__.load({
         // an item added meanwhile.
         const dirty = draft !== null && !sameList(draft.items, saved)
         const list = dirty ? draft.items : saved
+        // If another tab deletes the edited row, the surviving controls must unlock.
+        const rowKeys = list.map((item, index) => list.findIndex((other) => other.key === item.key) === index ? item.key : item.key + DUPLICATE_ROW + index)
+        const activeRow = rowKeys.includes(editingKey) ? editingKey : null
         const disabled = !snapshot.writable || busy !== BUSY.none
         const stage = (change) => {
           setProblem(null)
@@ -1081,12 +1096,12 @@ window.__ModuleLoader__.load({
           if (await writeTokens(draft.items, draft.revision)) setDraft(null)
           else setProblem(t('saveFailed'))
         }
-        const rename = async (index, label, base) => {
-          // Inline Save must not write staged list edits or overwrite another editor's label.
+        const prepareRename = (index, label, base) => {
+          // Fence the label write at the revision before either field is saved.
           if (disabled || dirty) return 'saveFailed'
           if (saved[index].label !== base) return 'labelChanged'
           const items = saved.map((item, position) => position === index ? { ...item, label } : item)
-          return (await writeTokens(items, snapshot.revision)) ? null : 'saveFailed'
+          return () => writeTokens(items, snapshot.revision)
         }
         const create = async () => {
           setBusy(BUSY.creating)
@@ -1097,8 +1112,9 @@ window.__ModuleLoader__.load({
           setNewLabel('')
           setRevealed(answer.value)
         }
+        const newTokenDisabled = disabled || dirty || activeRow !== null
         const newLabelEmpty = newLabel.trim() === ''
-        const newLabelInput = h(Input, { type: 'text', 'aria-label': t('newLabel'), placeholder: compact ? undefined : t('newLabel'), value: newLabel, disabled: disabled || dirty, [DATA.newLabel]: true, onChange: (event) => setNewLabel(event.target.value) })
+        const newLabelInput = h(Input, { type: 'text', 'aria-label': t('newLabel'), placeholder: compact ? undefined : t('newLabel'), value: newLabel, disabled: newTokenDisabled, [DATA.newLabel]: true, onChange: (event) => setNewLabel(event.target.value) })
         const controls = { t, form, snapshot, disabled, compact }
         return renderPage(
           h(StateFailure, { t, state: runtime.state, retry: readState }),
@@ -1110,14 +1126,17 @@ window.__ModuleLoader__.load({
               list.length === 0 ? h('p', { style: STYLE.empty }, t('empty')) : h('ul', { style: compact ? COMPACT.list : STYLE.list },
                 // Keyed by the entry key, so a reorder moves a row (and its focus) instead of remounting
                 // it; a key two items share is a duplicate (design §5.9), whose second row is keyed apart.
-                list.map((item, index) => h(TokenRow, {
-                  key: list.findIndex((other) => other.key === item.key) === index ? item.key : item.key + DUPLICATE_ROW + index,
-                  t, item, index, count: list.length, disabled, edit, rename, dirty, known, pair: state?.entries?.find((row) => row.key === item.key), compact, readState,
-                }))),
+                 list.map((item, index) => {
+                   const rowKey = rowKeys[index]
+                   return h(TokenRow, {
+                     key: rowKey, rowKey, activeRow, setActiveRow,
+                     t, item, index, count: list.length, disabled, edit, prepareRename, dirty, known, pair: state?.entries?.find((row) => row.key === item.key), compact, readState,
+                   })
+                 })),
               h('div', { style: compact ? COMPACT.addRow : { ...RULED_ROW, ...STYLE.addRow } },
                 compact ? h('label', { style: COMPACT.addLabel }, t('newLabel'), newLabelInput)
                   : h('div', { style: STYLE.addLabel }, newLabelInput),
-                h(Button, { type: 'button', size: 'sm', variant: 'outline', style: STYLE.addButton, icon: h(IconPlusOutlineRegular, { size: SIZE.icon }), disabled: disabled || dirty || newLabelEmpty, [DATA.newToken]: true, onClick: () => void create() }, busy === BUSY.creating ? t('creating') : t('newToken')))),
+                 h(Button, { type: 'button', size: 'sm', variant: 'outline', style: STYLE.addButton, icon: h(IconPlusOutlineRegular, { size: SIZE.icon }), disabled: newTokenDisabled || newLabelEmpty, [DATA.newToken]: true, onClick: () => void create() }, busy === BUSY.creating ? t('creating') : t('newToken')))),
             compact || dirty ? h('div', { style: STYLE.actions },
               h(Button, { type: 'button', size: 'sm', variant: 'ghost', disabled: !dirty || busy !== BUSY.none, onClick: () => { setDraft(null); setProblem(null) } }, t('discard')),
               h(Button, { type: 'button', size: 'sm', variant: 'primary', disabled: !dirty || disabled, onClick: () => void save() }, busy === BUSY.saving ? t('saving') : t('save'))) : null,

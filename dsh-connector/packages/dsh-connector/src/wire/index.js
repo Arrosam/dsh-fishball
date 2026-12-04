@@ -313,6 +313,7 @@ function settingsState({ tokens, pairs, presence, quickAccess, approval }) {
         id: pair?.id ?? null, name: pair?.name ?? null, lastSeenAt: pair?.lastSeenAt ?? null,
         connected: pair !== undefined && presence.isConnected(pair.principalKey),
         quickAccessOverride: pair?.quickAccessOverride ?? null,
+        quickAccessPublishedUrl: pair === undefined ? null : quickAccess.published(pair.principalKey) ?? null,
         quickAccessUrl: access?.url ?? null, quickAccessSource: access?.source ?? null,
       })
     }),

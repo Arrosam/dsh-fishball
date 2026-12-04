@@ -20,14 +20,18 @@ export function createQuickAccess({ tokens, pairs }) {
   const offers = new Map()
   const listeners = new Set()
   const changed = () => { for (const listener of listeners) listener() }
+  const publishedFor = (pair) => {
+    const offer = offers.get(pair.entryKey)
+    return offer?.principalKey === pair.principalKey ? offer.url : undefined
+  }
   // Settings and the sidebar use the same precedence and must not pick up an old pair's offer.
   const resolve = (principalKey) => {
     const pair = pairs.byPrincipal(principalKey)
     if (pair === undefined) return undefined
     const override = parseAccessUrl(pair.quickAccessOverride)
     if (typeof override === 'string') return { url: override, source: SOURCE.override }
-    const offer = offers.get(pair.entryKey)
-    return offer?.principalKey === principalKey ? { url: offer.url, source: SOURCE.published } : undefined
+    const url = publishedFor(pair)
+    return url === undefined ? undefined : { url, source: SOURCE.published }
   }
   return Object.freeze({
     set(caller, value) {
@@ -46,6 +50,10 @@ export function createQuickAccess({ tokens, pairs }) {
       return { ok: true }
     },
     resolve,
+    published(principalKey) {
+      const pair = pairs.byPrincipal(principalKey)
+      return pair === undefined ? undefined : publishedFor(pair)
+    },
     effective: (principalKey) => resolve(principalKey)?.url,
     revoke(entryKey) { if (offers.delete(entryKey)) changed() },
     onChange(listener) {

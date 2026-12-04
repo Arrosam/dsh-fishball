@@ -21,8 +21,8 @@ export const SETTINGS_PAGE = Object.freeze({
      * GET → `{ok: true, entries, approval}`: the page's read-only rows (C-WIRE; R-ID-12,
      * AUTH-UC-09): per entry its pair state, id, name, `lastSeenAt` and connection, in settings
      * order; the approval listener's status and port (R-OA-20). Each entry includes the saved
-     * quickAccessOverride, effective quickAccessUrl and quickAccessSource (connector-override or
-     * fishball-published). Absent values are null.
+     * quickAccessOverride, quickAccessPublishedUrl (even when overridden), effective quickAccessUrl
+     * and quickAccessSource (connector-override or fishball-published). Absent values are null.
      */
     state: '/api/dsh-connector/settings/state',
     quickAccess: '/api/dsh-connector/settings/quick-access',

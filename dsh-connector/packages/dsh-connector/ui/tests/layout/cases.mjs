@@ -298,14 +298,18 @@ function assertStacked(r) {
   for (const a of r.alerts.filter((x) => x.box)) assert.ok(a.box.top >= below - PX.epsilon, `${where}: the error line ${show(a.box)} is not under the ${r.hintRuns.length > 0 ? 'hint' : 'input'}`)
 }
 
-/** Page-side: the known token group in either read or rename mode. */
+/** Page-side: the known token group in either compact or expanded mode. */
 const tokenProbe = (entryKey, label, name, body) => `(() => {
   const row = [...document.querySelectorAll('[${SETTINGS.row}]')].find((r) => r.getAttribute('${SETTINGS.row}') === ${JSON.stringify(entryKey)})
   if (!row) return null
   const pair = row.querySelector('[${SETTINGS.pair}="${SETTINGS.paired}"]')
   const heading = U.byText(row, ${JSON.stringify(name)})
   const labelText = U.byText(row, ${JSON.stringify(label)})
-  const input = [...row.querySelectorAll('input')].find((i) => U.nameOf(i) === ${JSON.stringify(SETTINGS.labelField)}) ?? null
+  const field = (name) => [...row.querySelectorAll('input')].find((i) => U.nameOf(i) === name) ?? null
+  const input = field(${JSON.stringify(SETTINGS.labelField)})
+  const override = field(${JSON.stringify(SETTINGS.overrideField)})
+  const status = ${JSON.stringify(SETTINGS.pairStatuses)}.map((text) => U.byText(row, text)).find(Boolean)
+  const source = U.byText(row, ${JSON.stringify(SETTINGS.noSource)})
   const sw = row.querySelector('[role=${SETTINGS.switchRole}]')
   const button = (name) => [...row.querySelectorAll('button')].find((b) => b !== sw && (b.getAttribute('aria-label') || U.text(b)) === name)
   return (${body})
@@ -314,19 +318,15 @@ const tokenProbe = (entryKey, label, name, body) => `(() => {
 const TOKEN_GEOMETRY = `(() => {
   const control = (el, name) => el && ({ name, ...U.info(el) })
   const shown = (el) => el && U.info(el)
-  const labelArea = input?.closest('label')
-  // Measure the outer field independently of the native input's own padding and affordances.
-  let field = input
-  while (field && labelArea && field.parentElement !== labelArea) field = field.parentElement
+  const editorField = (el) => el && ({ ...U.info(el), value: el.value })
   return {
     row: U.contentBox(row), viewport: document.documentElement.clientWidth,
-    heading: shown(heading), pair: shown(pair), label: shown(labelText),
-    field: input && { ...U.info(field), value: input.value, scrollWidth: input.scrollWidth, clientWidth: input.clientWidth },
-    fieldArea: labelArea ? U.contentBox(labelArea) : null,
+    heading: shown(heading), status: shown(status), label: shown(labelText), source: shown(source),
+    field: editorField(input), override: editorField(override),
     controls: Object.fromEntries([[${JSON.stringify(SETTINGS.switchRole)}, sw], ...${JSON.stringify(SETTINGS.rowActions)}.map((name) => [name, button(name)])]
       .map(([name, el]) => [name, control(el, name) ?? null])),
-    rename: control(button('${SETTINGS.rename}'), '${SETTINGS.rename}'),
-    edit: [control(button('${SETTINGS.save}'), '${SETTINGS.save}'), control(button('${SETTINGS.cancel}'), '${SETTINGS.cancel}')],
+    edit: control(button('${SETTINGS.edit}'), '${SETTINGS.edit}'),
+    editorActions: [control(button('${SETTINGS.save}'), '${SETTINGS.save}'), control(button('${SETTINGS.cancel}'), '${SETTINGS.cancel}')],
     newLabel: shown(document.querySelector('[${SETTINGS.newLabel}]')),
     newToken: shown(document.querySelector('[${SETTINGS.newToken}]')),
   }
@@ -374,32 +374,32 @@ async function checkTokenRows(tab, b, { entryKey, label, name }, width) {
   assert.ok(r, 'no token group for ' + label)
   assert.ok(r.newLabel?.shown && r.newToken?.shown, 'New token controls are missing')
   assert.ok(!overlaps(r.newLabel.box, r.newToken.box), `the new-label field ${show(r.newLabel.box)} overlaps New token ${show(r.newToken.box)}`)
-  assert.equal(r.field, null, 'the label is editable before Rename label')
-  assertTokenGeometry(r, { heading: r.heading, status: r.pair, label: r.label, [SETTINGS.rename]: r.rename, ...r.controls })
+  assert.deepEqual([r.field, r.override], [null, null], 'the compact row displays editor fields')
+  const summary = { heading: r.heading, status: r.status, label: r.label, source: r.source, [SETTINGS.edit]: r.edit, ...r.controls }
+  assertTokenGeometry(r, summary)
   assert.equal(r.heading.text, name)
   assert.equal(r.label.text, label)
-  assert.ok(r.heading.box.top <= r.pair.box.top + PX.epsilon && r.pair.box.bottom <= r.label.box.top + PX.epsilon,
-    'paired identity and status should head the token group')
-  assert.ok(r.rename.hit, 'Rename label is covered at ' + width + 'px')
+  if (width === WIDTH.wide) {
+    for (const [part, info] of Object.entries(summary)) {
+      assert.ok(sameLine(r.label.box, info.box) && info.lines <= 1, part + ' is not on the compact line')
+    }
+  }
+  assert.ok(r.edit.hit, 'Edit is covered at ' + width + 'px')
   const point = (action) => measure(tab, probe(`U.centre(button(${JSON.stringify(action)}))`))
-  const rename = await point(SETTINGS.rename)
-  await tab.click(rename.x, rename.y)
-  const waitForEditor = (editing) => b.waitFor(tab, `(() => { const U = window.__uifd; return ${probe(editing ? 'Boolean(input)' : '!input')} })()`,
-    CHROME.loadMs, (editing ? 'open' : 'closed') + ' inline token label')
+  const edit = await point(SETTINGS.edit)
+  await tab.click(edit.x, edit.y)
+  const waitForEditor = (editing) => b.waitFor(tab, `(() => { const U = window.__uifd; return ${probe(editing ? 'Boolean(input && override)' : '!input && !override')} })()`,
+    CHROME.loadMs, (editing ? 'open' : 'closed') + ' inline token editor')
   await waitForEditor(true)
   try {
     const s = await read()
-    const [save, cancel] = s.edit
-    assertTokenGeometry(s, { heading: s.heading, status: s.pair, field: s.field, [SETTINGS.save]: save, [SETTINGS.cancel]: cancel, ...s.controls })
+    const [save, cancel] = s.editorActions
+    assertTokenGeometry(s, { field: s.field, override: s.override, [SETTINGS.save]: save, [SETTINGS.cancel]: cancel })
     assert.equal(s.field.value, label, 'inline editor did not preload the displayed label')
-    assert.ok(s.field.scrollWidth <= s.field.clientWidth, 'the label is clipped in the inline input')
-    assert.ok(s.fieldArea && near(s.field.box.left, s.fieldArea.left, PX.edge) && near(s.field.box.right, s.fieldArea.right, PX.edge),
-      `the inline field ${show(s.field.box)} does not fill the editor's label area ${show(s.fieldArea)}`)
-    assert.ok(Math.min(save.box.top, cancel.box.top) >= s.field.box.bottom - PX.epsilon, 'inline actions are not below the field')
-    assert.ok(sameLine(save.box, cancel.box), 'Save and Cancel unnecessarily wrap onto separate lines')
+    assert.equal(s.override.value, '', 'the unpublished entry has an override draft')
     await measure(tab, probe('(() => { input.focus(); input.select() })()'))
-    await tab.type(SETTINGS.renameDraft)
-    assert.equal((await read()).field?.value, SETTINGS.renameDraft, 'the browser did not enter a distinct draft')
+    await tab.type(SETTINGS.labelDraft)
+    assert.equal((await read()).field?.value, SETTINGS.labelDraft, 'the browser did not enter a distinct draft')
   } finally {
     // The next width checks the read-only view again, not the previous width's active editor.
     const cancel = await point(SETTINGS.cancel)
@@ -408,7 +408,7 @@ async function checkTokenRows(tab, b, { entryKey, label, name }, width) {
   }
   const restored = await read()
   assert.ok(restored.label?.shown && restored.label.text === label, 'Cancel did not restore the original label')
-  assert.equal(await measure(tab, probe(`Boolean(U.byText(row, ${JSON.stringify(SETTINGS.renameDraft)}))`)), false, 'Cancel left the draft visible')
+  assert.equal(await measure(tab, probe(`Boolean(U.byText(row, ${JSON.stringify(SETTINGS.labelDraft)}))`)), false, 'Cancel left the draft visible')
 }
 
 function settingsRows(sdk) {

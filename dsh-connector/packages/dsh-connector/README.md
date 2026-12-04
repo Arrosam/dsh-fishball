@@ -75,12 +75,12 @@ manager rights over this DSH's sessions.
 - **New token**: enter a label and press **New token**. The value (it starts with `dsht_`) is shown
   **once**, in a dialog with **Copy**. After you close the dialog, nobody can view or edit it. If you
   lose a token, delete it and create a new one.
-- A paired entry is headed by the agent's name or id and connection status. **Rename label**
-  opens the inline editor; its **Save** changes only the connector's token label, not the agent's
+- Each entry shows the token label, the paired agent and its status, and the effective quick-access
+  URL with its source. **Edit** expands **Label** and **Override URL** in the entry. **Save** stores
+  the edits and closes the editor; **Cancel** discards them. The label does not change the agent's
   name or the token itself.
-- **Quick access URL** shows the effective URL and its source. On a connected, enabled pair,
-  **Add override** or **Edit override** saves a connector-specific URL. **Use Fishball URL**
-  clears the override and restores the published URL if Fishball has supplied one.
+- On a connected, enabled pair, **Override URL** shows the Fishball publication as its placeholder.
+  Leave the field empty or choose **Use Fishball URL**, then save to follow the Fishball publication.
 - Each entry keeps its **On** switch, **Delete** and reorder buttons. Press the list's **Save**
   to store those changes.
 - **Off** refuses the agent until you switch the token on again. **Delete** removes it for good.

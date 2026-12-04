@@ -23,7 +23,7 @@ import { byAttr, createReactShim, findAll, textOf, walk } from 'dsh-connector-te
 import { BOOT, runtimeOf } from 'dsh-connector-test-helpers/page/boot'
 import { pageServices } from 'dsh-connector-test-helpers/page/services'
 import { eventually } from '../tokens/world.mjs'
-import { CLIENT, FIXTURE, ROUTE, SUBJECT } from './constants.mjs'
+import { CLIENT, FIXTURE, ROUTE, SUBJECT, TOKEN_ACTION } from './constants.mjs'
 import { clientSource, send } from './subject.mjs'
 
 const settle = async () => { for (let i = 0; i < FIXTURE.settleRounds; i++) await new Promise((resolve) => setImmediate(resolve)) }
@@ -321,4 +321,10 @@ export function fieldNamed(nodes, name) {
   const found = fieldsNamed(nodes, name)
   assert.equal(found.length, 1, 'editable fields named ' + name)
   return found[0]
+}
+
+/** Open the editor through the named action, scoped to the specified token row. */
+export async function openTokenEditor(page, view, key) {
+  pressNamed(view.find(CLIENT.attr.row, key), TOKEN_ACTION.edit)
+  await page.settle()
 }

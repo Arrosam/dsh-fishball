@@ -28,7 +28,7 @@ import { okCall as wireSuccess, refusedCall as wireRefusal } from 'dsh-connector
 const T = { timeout: BUDGET.testMs }
 const { TOOL, REFUSAL, SCOPE, PATHS, RESOURCE, EVENT_TYPE, READ_ROLE, OAUTH_METADATA, GRANT, APPROVAL_LISTENER, CONNECTOR_STATUS, SETTINGS_REFUSAL, PAIR_ONLY, PROTOCOL, MAILBOX, OAUTH_ERROR } = K1
 const S = SURFACE.settings
-const STATE_ENTRY_KEYS = Object.freeze([...SURFACE.stateEntryKeys, 'quickAccessSource', 'quickAccessUrl'].sort())
+const STATE_ENTRY_KEYS = Object.freeze([...SURFACE.stateEntryKeys, 'quickAccessPublishedUrl', 'quickAccessSource', 'quickAccessUrl'].sort())
 let counter = 0
 /** A fresh fixture id (ids are unique per connector, R-ID-13). */
 const fresh = (base) => `${base}-${process.pid}-${++counter}`
@@ -637,7 +637,7 @@ function machineRows(sdk) {
     assert.deepEqual(await tokensOf(w), before)
   })
   // AUTH-UC-09 (integration part) / R13: the state route.
-  row(sdk, 'AUTH-UC-09', 'main (R13)', 'GET state: owner-only JSON no-store {ok, entries, approval} (no designated since C-WIRE-2, q5); entries in settings order with {key, label, enabled, paired, id, name, lastSeenAt, connected, quickAccessOverride, quickAccessSource, quickAccessUrl}', async (t) => {
+  row(sdk, 'AUTH-UC-09', 'main (R13)', 'GET state: owner-only JSON no-store {ok, entries, approval} (no designated since C-WIRE-2, q5); entries in settings order with {key, label, enabled, paired, id, name, lastSeenAt, connected, quickAccessOverride, quickAccessPublishedUrl, quickAccessSource, quickAccessUrl}', async (t) => {
     const w = await main(sdk)
     const e1 = await createToken(w, FIXTURE.label.a)
     const e2 = await pairedPrincipal(t, w, { label: FIXTURE.label.b, name: fresh(FIXTURE.name.a) })
@@ -655,7 +655,7 @@ function machineRows(sdk) {
     assert.deepEqual(json.entries.map((e) => e.key), (await tokensOf(w)).map((i) => i.key), 'entries are not in settings order')
     for (const entry of json.entries) {
       assert.deepEqual(Object.keys(entry).sort(), STATE_ENTRY_KEYS)
-      assert.deepEqual([entry.quickAccessOverride, entry.quickAccessUrl, entry.quickAccessSource], [null, null, null])
+      assert.deepEqual([entry.quickAccessOverride, entry.quickAccessUrl, entry.quickAccessSource, entry.quickAccessPublishedUrl], [null, null, null, null])
     }
     const r1 = json.entries.find((e) => e.key === e1.entryKey)
     assert.deepEqual([r1.paired, r1.id, r1.name, r1.lastSeenAt, r1.connected], [false, null, null, null, false])
@@ -1130,19 +1130,20 @@ function quickAccessRows(sdk) {
       assert.equal(response.status, HTTP.ok, response.text)
       return response.json.state?.quickAccess?.find((entry) => entry.id === p.id)?.url ?? null
     }
-    async function expect(url, source = null, override = null) {
-      assert.ok(await eventually(async () => (await effective()) === url), 'sidebar effective URL never became ' + url)
+    async function expect(url, source = null, override = null, published = url) {
+      assert.ok(await eventually(async () => (await effective()) === url
+        && (await entryOf(w, p.entryKey))?.quickAccessPublishedUrl === published), 'settings and sidebar URL did not settle: ' + url)
       const entry = await entryOf(w, p.entryKey)
       assert.deepEqual([entry.quickAccessUrl, entry.quickAccessSource, entry.quickAccessOverride], [url, source, override])
     }
-    const expectOverride = () => expect(QUICK_ACCESS.override, QUICK_ACCESS.overrideSource, QUICK_ACCESS.override)
+    const expectOverride = (published) => expect(QUICK_ACCESS.override, QUICK_ACCESS.overrideSource, QUICK_ACCESS.override, published)
     await expect(null)
     await publish(p.client, QUICK_ACCESS.published)
     await expect(QUICK_ACCESS.published, QUICK_ACCESS.publishedSource)
     await setOverride(QUICK_ACCESS.override)
-    await expectOverride()
+    await expectOverride(QUICK_ACCESS.published)
     await publish(p.client, QUICK_ACCESS.newer)
-    await expectOverride()
+    await expectOverride(QUICK_ACCESS.newer)
     const prior = await entryOf(w, p.entryKey)
     const renamedTokens = (await tokensOf(w)).map((item) => item.key === p.entryKey ? { ...item, label: FIXTURE.label.copy } : item)
     assert.equal((await saveTokens(w, renamedTokens)).ok, true)
@@ -1154,7 +1155,7 @@ function quickAccessRows(sdk) {
     const again = await machineClient(t, w, { id: p.id, value: p.made.value })
     await listen(again.client)
     await publish(again.client, QUICK_ACCESS.newer)
-    await expectOverride()
+    await expectOverride(QUICK_ACCESS.newer)
     assert.equal((await entryOf(w, p.entryKey)).label, FIXTURE.label.copy, 'the label did not survive the host restart')
     await setOverride(null)
     await expect(QUICK_ACCESS.newer, QUICK_ACCESS.publishedSource)

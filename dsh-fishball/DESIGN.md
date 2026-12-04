@@ -531,11 +531,11 @@ instance → Open Fishball**, without depending on pairing or an advertised or o
 Quick access uses a separate isolated frame; an agent URL never replaces the hosted portal. See
 [the Task Board contract](<docs/plugins/fishball-taskboard.md>).
 
-**Connector Tokens settings (Option A — Inline).** Each paired token is headed by the agent's
-read-only identity and connection status. The Token label editor saves only the local label via
-the DSH config form, separately from staged enable, reorder and delete changes. The Quick access
-URL row shows the same override-first URL as the sidebar, with its source. **Use Fishball URL**
-removes the local override, revealing the current Fishball publication if there is one.
+**Connector Tokens settings.** Each token defaults to a compact line with its label, pair identity
+and status, and the same override-first URL as the sidebar, with its source. **Edit** expands the
+label and override fields in place. **Save** uses the DSH config form for the local label and the
+existing settings route for the override, separately from staged enable, reorder and delete changes.
+**Use Fishball URL** clears the draft override; saving it blank follows the Fishball publication.
 
 ## Task board for every session, and the turn-end judge (withdrawn 2026-11-29)
 

@@ -17,7 +17,7 @@ import { caseName } from 'dsh-connector-test-helpers/cases'
 import { textOf } from 'dsh-connector-test-helpers/page/react-shim'
 import { eventually, leaksOf, worldFor } from '../tokens/world.mjs'
 import { CLIENT, FIXTURE, HTTP, ROUTE, SETTINGS_REFUSAL, SUBJECT, TOKEN_ACTION, VALUE_ANYWHERE, VALUE_PATTERN, WAIT } from './constants.mjs'
-import { click, fieldNamed, input, openTokensPage, pressNamed, treeText } from './page.mjs'
+import { click, fieldNamed, input, openTokenEditor, openTokensPage, pressNamed, treeText } from './page.mjs'
 import { clientSource, pageModule, routesOf, send } from './subject.mjs'
 
 const T = { timeout: WAIT.testMs }
@@ -395,12 +395,9 @@ export function registerSettingsPageCases(sdk) {
   })
 }
 
-/** Types `label` into the label field of the row of `key` (the row's text input, not its switch). */
-/** Opens the inline editor in the specified row and types a draft. */
-export async function editTokenLabel(page, view, key, label) {
-  const row = () => view.find(CLIENT.attr.row, key)
-  pressNamed(row(), TOKEN_ACTION.rename)
-  await page.settle()
-  input(fieldNamed(row(), TOKEN_ACTION.label), label)
+/** Opens the inline editor in the specified row and types a label draft. */
+async function editTokenLabel(page, view, key, label) {
+  await openTokenEditor(page, view, key)
+  input(fieldNamed(view.find(CLIENT.attr.row, key), TOKEN_ACTION.label), label)
   await page.settle()
 }

@@ -20,7 +20,7 @@ import { caseName } from 'dsh-connector-test-helpers/cases'
 import { findAll, textOf, walk } from 'dsh-connector-test-helpers/page/react-shim'
 import { worldFor } from '../tokens/world.mjs'
 import { CLIENT, FIXTURE, POLISH, SUBJECT, TOKEN_ACTION, WAIT } from './constants.mjs'
-import { click, fieldNamed, fieldsNamed, input, openTokensPage, pressNamed } from './page.mjs'
+import { click, fieldNamed, fieldsNamed, input, openTokenEditor, openTokensPage } from './page.mjs'
 import { pageModule } from './subject.mjs'
 
 const T = { timeout: WAIT.testMs }
@@ -178,10 +178,14 @@ export function registerPolishSettingsCases(sdk) {
     const [a, b, c] = world.doc.tokens.map((item) => pairOf(item.key))
     for (const [node, connected, dot, words] of [[a, true, POLISH.dot.connected, 'connected'], [b, false, POLISH.dot.offline, 'not connected']]) {
       assert.equal(String(node.props[POLISH.attr.connected]), String(connected))
-      const glyph = firstElement(node)
-      assert.ok(glyph && isPrimitive(glyph, POLISH.stateDot), 'no StateDot before the words')
-      assert.equal(glyph.props.state, dot)
-      assert.ok(text(node).toLowerCase().includes(words), 'words: ' + text(node))
+      // The compact pair summary can put the agent name before the dot; only the status must follow it.
+      const inOrder = (child) => typeof child === 'string' || isPrimitive(child, POLISH.stateDot)
+        ? [child] : child.children.flatMap(inOrder)
+      const parts = inOrder(node)
+      const glyphs = parts.filter((part) => typeof part !== 'string')
+      assert.deepEqual(glyphs.map((glyph) => glyph.props.state), [dot], 'expected one StateDot for the pair status')
+      const status = parts.slice(parts.indexOf(glyphs[0]) + 1).join('').replace(/\s+/g, ' ').trim().toLowerCase()
+      assert.equal(status, words, 'StateDot must precede the status words')
     }
     assert.ok(text(view.one(CLIENT.attr.row, world.doc.tokens[0].key)).includes(POLISH.pairName + 0))
     assert.ok(!text(a).toLowerCase().includes('not connected'))
@@ -240,16 +244,16 @@ export function registerPolishSettingsCases(sdk) {
 
   // ---------------------------------------------------------------- primitives and glyphs
   row(sdk, ID.primitives, 'inputs', 'the new-label field, each row label and each text setting field are DSH\'s Input, carrying their aria-label / placeholder / data hooks; New token has a plus icon', async (t) => {
-    const { page, view } = await openPolished(t, sdk, { labels: [FIXTURE.labelA] })
+    const { world, page, view } = await openPolished(t, sdk, { labels: [FIXTURE.labelA] })
     const newLabel = view.one(CLIENT.attr.newLabel)
     assert.ok(isPrimitive(newLabel, POLISH.input), 'the new-label field is not Input')
     assert.equal(newLabel.props[POLISH.ariaLabel], newLabel.props.placeholder)
-    assert.deepEqual(fieldsNamed(rowsOf(view), TOKEN_ACTION.label), [], 'token label is read-only until Rename label')
-    pressNamed(rowsOf(view), TOKEN_ACTION.rename)
-    await page.settle()
-    const labelField = fieldNamed(rowsOf(view), TOKEN_ACTION.label)
-    assert.ok(isPrimitive(labelField, POLISH.input), 'the inline label field is not Input')
-    assert.equal(labelField.props.value, FIXTURE.labelA)
+    assert.deepEqual(fieldsNamed(rowsOf(view), TOKEN_ACTION.label), [], 'token label is read-only until Edit')
+    await openTokenEditor(page, view, world.doc.tokens[0].key)
+    for (const name of [TOKEN_ACTION.label, TOKEN_ACTION.override]) {
+      assert.ok(isPrimitive(fieldNamed(rowsOf(view), name), POLISH.input), `the inline ${name} field is not Input`)
+    }
+    assert.equal(fieldNamed(rowsOf(view), TOKEN_ACTION.label).props.value, FIXTURE.labelA)
     for (const setting of findAll(view.tree(), (n) => n.props[POLISH.attr.setting] !== undefined)) {
       assert.equal(setting.tag, 'label', 'a setting row is not a <label>')
       const name = setting.props[POLISH.attr.setting]
