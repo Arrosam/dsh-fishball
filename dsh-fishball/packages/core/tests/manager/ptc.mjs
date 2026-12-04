@@ -23,6 +23,11 @@ const FIXTURE = Object.freeze({
   escalation: Object.freeze({ sandbox_permissions: 'workspace-write', justification: 'Exercise the fixture approval boundary' }),
   allowed: 'allowed-once',
   message: 'message_user',
+  send: Object.freeze({
+    argument: 'message', metadata: 'fishballMessage', description: 'Send two progress updates',
+    markdown: '![Build screenshot](</tmp/fbtest-artifacts/Build report (final).png>)',
+    count: 2,
+  }),
   question: 'ask_user',
   legacyQuestion: 'ask_user_question',
   program: 'run_code',
@@ -114,8 +119,8 @@ function expectPtcPersona({ tools, sections }) {
 function expectPtc(prompt) {
   const prose = expectPtcPersona(prompt)
   const { tools, system } = prompt
-  assert.ok(!tools.includes(FIXTURE.message), 'historical send is not a direct tool')
-  assert.ok(!system.includes(FIXTURE.message), 'historical send is not a PTC binding or an active instruction')
+  assert.ok(!tools.includes(FIXTURE.message), 'the coordinator sends through PTC rather than calling a binding directly')
+  assert.ok(system.includes(FIXTURE.message), 'the PTC coordinator is instructed about its send tool')
   assert.ok(system.includes(FIXTURE.guide), 'manager contribution should still be in the prompt')
   return prose
 }
@@ -175,7 +180,7 @@ caseTest(id, '', 'new Fishball manager uses real scoped PTC without changing a n
     assert.match(prose, /(?:check|inspect|review|verify).*results?.*(?:dependent|depend|next)/i)
     assert.ok(!prose.includes(FIXTURE.legacyQuestion), 'Fishball should not teach the old blocking tool')
     assert.ok(prose.includes(FIXTURE.question), 'Fishball should tell the model how to ask the user')
-    assert.match(prose, /\bfinal\b[^.\n]*\bMarkdown\b/i, 'PTC does not replace the final Markdown reply')
+    assert.match(prose, /\bawait\b[^.\n]*\bmessage_user\b/i, 'PTC awaits owner-facing sends rather than relying on program output')
   })
 }))
 
@@ -255,6 +260,35 @@ for (const [carrier, runtime] of [['scripted', scriptedRuntime], ['installed Nod
   }))
 }
 
+caseTest(id, 'message_user', 'PTC settles each coordinator send with its own durable Markdown', OPTIONS, (t) => withWorld(t, async (world) => {
+  const { argument, metadata, description, markdown, count } = FIXTURE.send
+  const args = { [argument]: markdown }
+  const invocation = FIXTURE.bindingNamespace + '.' + FIXTURE.message + '(' + JSON.stringify(args) + ')'
+  const code = Array.from({ length: count }, () => 'console.log(await ' + invocation + ')').join('; ')
+  const carrier = async ({ program, bindings }) => {
+    assert.equal(program, code)
+    const tools = bindings.find(({ global }) => global === FIXTURE.bindingNamespace).functions
+    assert.equal(typeof tools[FIXTURE.message], 'function', 'the coordinator receives the nested binding')
+    const logs = []
+    for (let i = 0; i < count; i++) logs.push(JSON.stringify(await tools[FIXTURE.message](args)))
+    return { logs }
+  }
+  await world.save({})
+  await world.boot(async (host) => {
+    const manager = await managerAgent(host)
+    const outcome = await world.call(manager, FIXTURE.program, { code, description })
+    assert.equal(outcome.error, false, outcome.text)
+    const settled = manager.session.snapshotEvents().filter(({ type, data }) =>
+      type === FIXTURE.events.result && data.parentCallId === outcome.id && data.name === FIXTURE.message)
+    assert.equal(new Set(settled.map(({ data }) => data.subCallId)).size, count, 'identical Markdown still comes from distinct calls')
+    for (const { data } of settled) {
+      assert.equal(data.isError, false)
+      assert.equal(data.meta?.[metadata], markdown)
+      assert.equal(JSON.parse(data.content.map(({ text }) => text).join('')).shown, true)
+    }
+  }, { executor: 'ptc', scriptedRuntime: carrier })
+}))
+
 caseTest(id, '', 'the recorded Fishball session gets PTC on core resume, DSH resume and already-live adoption', OPTIONS, (t) => withWorld(t, async (world) => {
   await world.save({})
   const id = await world.boot(async (host) => (await managerAgent(host)).id)
@@ -288,7 +322,7 @@ caseTest(id, '', 'persisted ptc=false opts only Fishball out, including a resume
     const agent = await managerAgent(host)
     const prompt = await world.inspect(agent)
     expectNative(prompt)
-    assert.ok(!prompt.tools.includes(FIXTURE.message), 'historical send is not a direct tool')
+    assert.ok(prompt.tools.includes(FIXTURE.message), 'the native coordinator is offered the send tool directly')
     return agent.id
   })
   await world.boot(async (host) => {

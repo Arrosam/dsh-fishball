@@ -12,9 +12,9 @@ import { CORE_WORLD, NATIVE_MANAGER, bootCore, post } from './support/core-world
 const F = {
   route: '/api/fishball/session', version: 1,
   marker: 'plugin:fishball/direct-reply', start: 'turn/start', end: 'turn/end', assistant: 'assistant/message',
-  retiredTool: 'message_user', cardTool: 'ask_user', listTool: 'schedule_list',
+  messageTool: 'message_user', unknownTool: 'fbtest_unknown_tool', cardTool: 'ask_user', listTool: 'schedule_list',
   welcome: /\b(?:greet|introduce)\w*\b[^.\n]*\b(?:owner|Fishball)\b/i,
-  final: /\bfinal\b[^.\n]*\bMarkdown\b|\bMarkdown\b[^.\n]*\bfinal\b/i,
+  sendMarkdown: /\bmessage_user\b[^.\n]*\bMarkdown\b/i,
   retryId: 'owner-continue', retryableError: 'EMPTY_RESPONSE', failureResponses: 8,
   connector: { kind: 'fishball-event', events: [{ key: 'worker-finished', eventId: 'worker-finished', type: 'turn-finished', targetId: 'fixture-target' }] },
   routine: { kind: 'fishball-notice', form: 'plugin', pluginId: 'fishball-heartbeat' },
@@ -36,7 +36,19 @@ const F = {
   input: 'What is the build status?', quiet: 'A routine check happened.', worker: 'The worker verified that the build passed.',
   intro: 'I’m Fishball. What would you like to customize? The build passed.',
   draft: 'I will check the schedule first.', finalA: '**Build passed.**', finalB: '\nNo warnings.',
-  blank: ' \t ', staleSend: 'A retired send must stay private.',
+  blank: ' \t ',
+  delivery: Object.freeze({
+    first: '**Checking the build.**',
+    image: '![Build screenshot](</tmp/fbtest-artifacts/Build report (final).png>)',
+    wake: '**The task board was updated.**',
+    duplicate: 'This final text must not be a second bubble.',
+    fallback: '**A plain final reply.**',
+    blankFallback: '**No update was sent.**',
+    taskboard: 'fishball-taskboard',
+    taskboardKey: 'fishball-taskboard:message-user',
+    taskboardInput: 'Review the task board.',
+    arg: 'message', meta: 'fishballMessage',
+  }),
   grouping: Object.freeze({
     short: '**Ready.**',
     long: ['## Build report', 'The build finished successfully.', '- All checks passed', '- No changes are required'].join('\n\n'),
@@ -112,11 +124,10 @@ test('direct reply: preparing a manager is silent and only a completed owner rep
   assert.deepEqual(selectedReplies(await journalOf(world)), [[F.worker]])
 
   const [first] = await send(world, [step(F.intro)])
-  assert.doesNotMatch(first.system, new RegExp(F.retiredTool))
-  assert.match(first.system, F.final)
+  assert.match(first.system, F.sendMarkdown)
   assert.ok(hasWelcome(first), 'Stop did not consume the welcome')
   assert.ok(first.tools.includes(F.cardTool), 'questions still use cards')
-  assert.ok(!first.tools.includes(F.retiredTool), 'history is not a callable tool')
+  assert.ok(first.tools.includes(F.messageTool), 'the coordinator can send a message')
   const introductions = welcomeAdmissions(await journalOf(world))
   await send(world, [step(F.finalA)])
   assert.deepEqual(welcomeAdmissions(await journalOf(world)), introductions, 'do not admit fresh welcome context after a completed owner reply')
@@ -135,9 +146,9 @@ test('direct reply: admitted origin and terminal step select chat without alteri
   const draftWithTool = [...step(F.draft), { tool: F.listTool, args: {} }]
   assert.equal((await send(world, [draftWithTool, step(F.finalA, F.finalB)])).length, 2)
   assert.equal((await send(world, [draftWithTool, step(F.blank)])).length, 2, 'blank terminal step followed a real draft')
-  const [stale, recovered] = await send(world, [[{ tool: F.retiredTool, args: { message: F.staleSend } }], step(F.finalB)])
-  assert.equal(stale.tools.includes(F.retiredTool), false)
-  assert.ok(recovered.last.some(({ role, isError }) => role === 'tool' && isError), 'a stale call must not execute')
+  const [unknown, recovered] = await send(world, [[{ tool: F.unknownTool, args: {} }], step(F.finalB)])
+  assert.equal(unknown.tools.includes(F.unknownTool), false)
+  assert.ok(recovered.last.some(({ role, isError }) => role === 'tool' && isError), 'an unknown call must not execute')
 
   // Identical user-role prose is not proof of who admitted it.
   await admit(world, F.routine, F.input, [step(F.quiet)])
@@ -177,6 +188,61 @@ test('direct reply: coordinator selects short and long Markdown after tool activ
   assert.equal(outputs.length, calls.length, 'each coordinator call ran to a result')
   assert.ok(outputs[1].seq < between?.seq && between.seq < calls[2].seq, 'narration is between executions, not the final reply')
   assert.deepEqual(selectedReplies(journal), [[short], [long]], 'exactly the two completed replies qualify, in turn order')
+})
+
+test('message_user: coordinator calls persist separately and suppress only their own finals', OPTIONS, async (t) => {
+  const world = await manager(t)
+  const { h, sessionId } = world
+  const D = F.delivery
+  const tool = (message) => ({ tool: F.messageTool, args: { [D.arg]: message } })
+  const finish = step(D.duplicate)
+  await send(world, [[tool(D.first)], [tool(D.image)], finish])
+  await send(world, [[tool(D.image)], finish])
+
+  const schema = await h.call('toolSpec', { sessionId, name: F.messageTool })
+  assert.equal(schema?.parameters?.properties?.[D.arg]?.type, 'string', 'the native coordinator receives a text argument')
+  assert.ok(schema.parameters.required.includes(D.arg), 'the Markdown argument is required')
+
+  await h.call('queue', { sessionId, scripts: [[tool(D.wake)], finish] })
+  const receipt = await h.call('managerNotify', { pluginId: D.taskboard, dedupeKey: D.taskboardKey, text: D.taskboardInput, wake: true })
+  assert.equal(receipt.status, F.background.queued)
+  await h.call('idle', { sessionId })
+  await send(world, [step(D.fallback)])
+  await send(world, [[tool(F.blank)], step(D.blankFallback)])
+
+  const ordinary = await h.call('create')
+  const [ordinaryRequest] = await send({ h, ...ordinary }, [step(D.fallback)])
+  assert.ok(!ordinaryRequest.tools.includes(F.messageTool), 'only the coordinator gets the send tool')
+
+  const journal = await journalOf(world)
+  const wakeInput = eventsOf(journal, CORE_WORLD.userMessage).find(({ data }) => data.content.some(({ text }) => text === D.taskboardInput))
+  assert.equal(wakeInput?.data.source?.pluginId, D.taskboard, 'the task-board wake must be admitted as non-owner input')
+  const { call, result } = F.grouping
+  const calls = eventsOf(journal, call).filter(({ data }) => data.name === F.messageTool)
+  const expected = [[1, D.first], [1, D.image], [2, D.image], [3, D.wake]]
+  assert.deepEqual(calls.map(({ data }) => [data.turn, JSON.parse(data.arguments)[D.arg]]), [...expected, [5, F.blank]])
+  const wakeStart = eventsOf(journal, F.start).find(({ data }) => data.turn === calls[3].data.turn)
+  assert.ok(wakeStart?.seq <= wakeInput.seq && wakeInput.seq < calls[3].seq, 'the third turn sends in response to the task-board wake')
+  const byCallId = new Map(eventsOf(journal, result).map(({ data }) => [data.message.toolCallId, data]))
+  const messages = calls.flatMap(({ data: { callId, turn } }) => {
+    const outcome = byCallId.get(callId)
+    assert.ok(outcome, 'every requested send settles in the native log')
+    const markdown = outcome.meta?.[D.meta]
+    if (markdown === undefined) return []
+    assert.ok(!outcome.message.isError, 'a delivered send executed successfully')
+    assert.equal(JSON.parse(outcome.message.content.map(({ text }) => text).join('')).shown, true)
+    return [[turn, markdown]]
+  })
+  assert.deepEqual(messages, expected, 'successful sends preserve the exact Markdown, including repeated text and image paths; a blank never delivers')
+  assert.deepEqual(eventsOf(journal, F.assistant).filter(({ data }) => data.message.content.some(({ text }) => text === D.duplicate))
+    .map(({ data }) => data.turn), [1, 2, 3], 'the duplicate finals exist in native history')
+  assert.deepEqual(selectedReplies(journal), [[D.fallback], [D.blankFallback]], 'only turns without a delivery publish their eligible final')
+
+  const replay = await restartManager(t, world)
+  const restored = await journalOf(replay)
+  assert.deepEqual(eventsOf(restored, result).filter(({ data }) => data.meta?.[D.meta] !== undefined),
+    eventsOf(journal, result).filter(({ data }) => data.meta?.[D.meta] !== undefined), 'all deliveries survive reopening the manager journal')
+  assert.deepEqual(selectedReplies(restored), [[D.fallback], [D.blankFallback]])
 })
 
 async function wakeWithTool(world, pluginId) {

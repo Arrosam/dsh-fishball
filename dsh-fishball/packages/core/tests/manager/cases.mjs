@@ -23,7 +23,7 @@ import { registerWatchdogPersonaCases } from './watchdog-persona.mjs'
 import { registerPresetsPersonaCases } from './presets-persona.mjs'
 
 const SYS = Object.freeze({ timeout: 900000 })
-const isCoreTool = (name) => TOOLS.reminders.includes(name) || name === TOOLS.ask || name === TOOLS.withdraw || TOOLS.privateSkill.test(name)
+const isCoreTool = (name) => TOOLS.reminders.includes(name) || [TOOLS.ask, TOOLS.withdraw, TOOLS.message].includes(name) || TOOLS.privateSkill.test(name)
 const set = (path, value) => ({ op: OP.set, path: [...path], value })
 const unset = (path) => ({ op: OP.unset, path: [...path] })
 /** Core's own settings namespace through DSH's settings service (the base world ops). */
@@ -213,7 +213,7 @@ export function registerManagerCases() {
     const tools = f.managerTurn[0]?.tools ?? []
     for (const tool of TOOLS.reminders) assert.ok(tools.includes(tool), `${tool} missing from the manager's tools: ${tools.join(', ')}`)
   })
-  test(name('MGR-REM-EP-02', 'an ordinary new session sees none of core\'s tools (reminders, ask_user, private skills)'), async () => {
+  test(name('MGR-REM-EP-02', 'an ordinary new session sees none of core\'s tools (reminders, ask_user, message_user, private skills)'), async () => {
     const f = await read('ordinary')
     assert.notEqual(f.ordinary.sessionId, f.managerA, 'the new session is the manager')
     const tools = f.ordinary.requests[0]?.tools
@@ -286,6 +286,7 @@ export function registerManagerCases() {
     const f = await read('managerTurn')
     const tools = f.managerTurn[0]?.tools ?? []
     assert.ok(tools.includes(TOOLS.ask), 'the manager should offer its own nonblocking question tool')
+    assert.ok(tools.includes(TOOLS.message), 'the manager should offer its own message tool')
     assert.deepEqual(tools.filter((t) => !isCoreTool(t)).sort(), [...TOOLS.base].sort())
   })
   test(name('MGR-SET-EP-03', 'the persona names session_message and approval_answer and none of the V2 names'), async () => {

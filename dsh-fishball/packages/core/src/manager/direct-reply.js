@@ -3,6 +3,7 @@ import { appendPluginRecord, isAppendSurfaceEvent, pluginRecordOf } from '@deeps
 import { MESSAGE } from '../../contracts/constants.js'
 import { HOST } from '../events/constants.js'
 import { isMailNoticeMessage } from './mail-wake.js'
+import { MESSAGE_TOOL } from './message-tools.js'
 import { isPendingRequestReplyNotice } from './pending-requests.js'
 import { REMINDER_OCCURRENCE } from './reminder-tools.js'
 
@@ -44,6 +45,15 @@ function hasReply(event) {
     && message.content.some((block) => block.type === DIRECT.text && typeof block.text === 'string' && block.text.trim() !== '')
 }
 
+/** A nested dispatch is enclosed by its parent run_code and has no turn field of its own. */
+function deliveredMessage(event, turn) {
+  const { type, data } = event
+  const text = data?.meta?.[MESSAGE_TOOL.meta]
+  if (typeof text !== 'string' || text.trim() === '') return false
+  return (type === MESSAGE_TOOL.event.native && isAppendSurfaceEvent(event) && data.turn === turn && data.message?.isError !== true)
+    || (type === MESSAGE_TOOL.event.program && data.name === MESSAGE_TOOL.send && data.isError === false)
+}
+
 /** The same reducer gates live selection, cold reconciliation and welcome completion. */
 function turnReducer() {
   let current
@@ -57,7 +67,7 @@ function turnReducer() {
       const data = event.data
       if (event.type === HOST.turnStart) {
         lastTurn = data.turn
-        current = { turn: data.turn, startSeq: event.seq, eligible: false, owner: false, retry: false }
+        current = { turn: data.turn, startSeq: event.seq, eligible: false, owner: false, retry: false, sent: false }
         return
       }
       if (event.type === HOST.userMessage && isAppendSurfaceEvent(event)) {
@@ -70,7 +80,9 @@ function turnReducer() {
         }
         return
       }
-      if (!current || data?.turn !== current.turn) return
+      if (!current) return
+      current.sent ||= deliveredMessage(event, current.turn)
+      if (data?.turn !== current.turn) return
       switch (event.type) {
         case DIRECT.stepStart:
           // No backward search: starting a later step invalidates every earlier candidate.
@@ -89,8 +101,10 @@ function turnReducer() {
           const closed = current
           current = undefined
           const assistantSeq = closed.step?.ended ? closed.step.reply?.seq : undefined
-          if (closed.eligible && data.reason?.kind === DIRECT.completed && assistantSeq !== undefined) {
-            return { turn: closed.turn, startSeq: closed.startSeq, assistantSeq, owner: closed.owner, retry: closed.retry }
+          if (data.reason?.kind !== DIRECT.completed) break
+          if (closed.sent || (closed.eligible && assistantSeq !== undefined)) {
+            return { turn: closed.turn, startSeq: closed.startSeq, assistantSeq: closed.sent ? undefined : assistantSeq,
+              owner: closed.owner, retry: closed.retry }
           }
           break
         }
@@ -122,7 +136,10 @@ export async function installDirectReplies(agentCtx, live, logger, { existingOnl
   for (const event of session.snapshotEvents()) {
     const reply = reducer.observe(event)
     if (existingOnly && event.type === HOST.turnStart && event.seq >= session.firstLiveSeq) throw new Error(DIRECT.invalidLog)
-    if (reply && isDirect(reply.startSeq)) candidates.set(reply.turn, { ...reply, introduced: completesWelcome(reply) })
+    if (reply && isDirect(reply.startSeq)) {
+      if (reply.assistantSeq === undefined) introduced ||= completesWelcome(reply)
+      else candidates.set(reply.turn, { ...reply, introduced: completesWelcome(reply) })
+    }
     if (event.type === DIRECT.cutover) {
       const data = pluginRecordOf(event)?.data
       if (cutover || reducer.current || data?.version !== DIRECT.version || data.sessionId !== live.id
@@ -157,6 +174,11 @@ export async function installDirectReplies(agentCtx, live, logger, { existingOnl
     const reply = reducer.observe(event)
     if (event.type === HOST.turnEnd) acceptedOwnerTurn = undefined
     if (!reply || !isDirect(reply.startSeq)) return
+    if (reply.assistantSeq === undefined) {
+      // The send is already in the journal, so it can complete the welcome without a final marker.
+      introduced ||= completesWelcome(reply)
+      return
+    }
     // rc.3 rejects reentrant append during publication. Schedule ahead of subsequent step
     // preparation; identify the closed turn explicitly even if another turn/start arrives first.
     queueMicrotask(async () => {

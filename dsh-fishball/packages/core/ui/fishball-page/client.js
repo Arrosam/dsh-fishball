@@ -159,21 +159,20 @@ window.__ModuleLoader__.load({
       failed: Object.freeze({ kind: 'failed', dot: 'error', retry: true }),
       pending: Object.freeze({ kind: 'pending', dot: 'ongoing', retry: true }),
     })
-    /** DSH's turn group keeps Fishball's settled Markdown bubble outside the process disclosure.
-     * Legacy history uses the same renderer, but the retired tool is never a live delivery path. */
+    /** DSH's turn group keeps Fishball's Markdown bubbles outside the process disclosure. */
     const MESSAGE = Object.freeze({
-      tool: 'message_user', argument: 'message',
+      tool: 'message_user', argument: 'message', meta: 'fishballMessage',
       kind: 'fishball-message', target: 'chat', groupTree: 'turn',
       visibility: Object.freeze({ visible: 'visible', hidden: 'hidden' }),
       event: Object.freeze({ direct: 'tool/call', program: 'tool/ptc-dispatch-start', result: 'tool/result',
-        assistant: 'assistant/message', reply: 'plugin:fishball/direct-reply' }),
-      directKey: seq => `reply:${seq}`, final: 'data-fishball-final-step', cutoverVersion: 1,
+        programResult: 'tool/ptc-dispatch', assistant: 'assistant/message', reply: 'plugin:fishball/direct-reply' }),
+      directKey: seq => `reply:${seq}`, sendKey: seq => `send:${seq}`, final: 'data-fishball-final-step', cutoverVersion: 1,
       // DSH ui-conversation's conversationContextKey(kind, id) and assistant-step's turn:step ID.
       nativeStepKey: (kind, turn, step) => `${kind.length}:${kind}${turn}:${step}`,
-      textBlock: 'text', phase: Object.freeze({ legacy: 'legacy', direct: 'direct', unknown: 'unknown' }),
+      append: 'append', textBlock: 'text', phase: Object.freeze({ legacy: 'legacy', sent: 'sent', direct: 'direct', unknown: 'unknown' }),
       role: Object.freeze({ start: 'start', update: 'update' }),
       unknownTool: 'UNKNOWN_TOOL', slot: 'conversation.chat.node', locale: 'chat',
-      bubble: 'data-fishball-message', textInteractionSource: 'data-text-interaction-source',
+      bubble: 'data-fishball-message', sent: 'data-fishball-sent', textInteractionSource: 'data-text-interaction-source',
       // After the call's own tool row: on a reloaded page that row also anchors at the `tool/call` seq
       // (no streamed delta is left), and a tie leaves the order to the engine. DSH places its own
       // synthetic rows the same way (ui-chat CHAT_SYNTHETIC_SEQ_OFFSETS, at most ±0.9).
@@ -199,6 +198,8 @@ window.__ModuleLoader__.load({
     })
     /** The seat DSH draws around one message Node (ChatNodeSeat's `data-chat-flow-kind`, both SDKs). */
     const MESSAGE_ROW = `[data-chat-flow-kind="${MESSAGE.kind}"]`
+    const MESSAGE_BUBBLE = `[${MESSAGE.bubble}]`
+    const PUBLIC_REPLY = `[${MESSAGE.final}],[${MESSAGE.sent}]`
     /**
      * Fishball's ordinary text replies, folded by default (the user: "collapse all other assistant
      * output, expandable on click"). The expansion is DSH's own whole-Turn control (TurnProcessNodeView,
@@ -239,9 +240,9 @@ window.__ModuleLoader__.load({
     const nativeSeat = kind => `[${REPLY_FOLD.flowKind}="${kind}"]`
     const PROCESS_SEAT = [REPLY_FOLD.assistant, REPLY_FOLD.tool].map(nativeSeat).join(',')
     const HISTORY_PREVIEW = REPLY_FOLD.preview
-    const FOLD_RELEVANT = `[${REPLY_FOLD.flowKind}],${REPLY_FOLD.control},${REPLY_FOLD.railMark},${HISTORY_PREVIEW},${REPLY_FOLD.tailActions}`
+    const FOLD_RELEVANT = `[${REPLY_FOLD.flowKind}],${MESSAGE_BUBBLE},${REPLY_FOLD.control},${REPLY_FOLD.railMark},${HISTORY_PREVIEW},${REPLY_FOLD.tailActions}`
     /** The attributes whose change can change the fold: the control's state, a seat's turn and part, and `hidden`. */
-    const FOLD_WATCHED = Object.freeze([REPLY_FOLD.open, REPLY_FOLD.disabled, REPLY_FOLD.expandable, REPLY_FOLD.turnOf, REPLY_FOLD.groupPart, REPLY_FOLD.hidden, REPLY_FOLD.nodeKey, REPLY_FOLD.railDescription, PAGE.ready, MESSAGE.final])
+    const FOLD_WATCHED = Object.freeze([REPLY_FOLD.open, REPLY_FOLD.disabled, REPLY_FOLD.expandable, REPLY_FOLD.turnOf, REPLY_FOLD.groupPart, REPLY_FOLD.hidden, REPLY_FOLD.nodeKey, REPLY_FOLD.railDescription, PAGE.ready, MESSAGE.final, MESSAGE.sent])
     /**
      * The reply's avatar follows the sidebar logo's theme (core's `brandStyle`, LOGO-BUTTON; the user,
      * 2026-11-21): the Fishball theme draws Fishball's fish, V1's FISH_MARK (tag v0.1.0
@@ -664,26 +665,36 @@ window.__ModuleLoader__.load({
       }
     }
 
+    function sentText(data) {
+      const text = data?.meta?.[MESSAGE.meta]
+      return typeof text === 'string' && text.trim() !== '' ? text : null
+    }
+
     /**
-     * The read-only Definition for historical `message_user` calls.
-     * Keep start-based bubbles for interrupted sends. DSH also records direct attempts it rejects
-     * before dispatch, so retract those on the correlated UNKNOWN_TOOL result, not on generic errors.
-     * This matches beside DSH's own tool Definition (no exclusive claim).
+     * Restored sends use the settlement itself: its metadata survives paging without the start.
+     * Legacy calls keep start-based bubbles, with UNKNOWN_TOOL retracted. Both match beside DSH's
+     * own tool Definition so process details remain available for deliberate disclosure.
      */
     function messageDefinition() {
       const match = (event) => event.data?.name === MESSAGE.tool
         ? { id: String(event.data.subCallId ?? event.data.callId), role: MESSAGE.role.start }
         : null
+      const sent = ({ seq }) => ({ id: MESSAGE.sendKey(seq), role: MESSAGE.role.start })
       return {
         kind: MESSAGE.kind,
         target: MESSAGE.target,
         match: {
           [MESSAGE.event.direct]: match,
           [MESSAGE.event.program]: match,
-          [MESSAGE.event.result]: ({ data }) => data?.message?.isError === true
-            && data.error?.code === MESSAGE.unknownTool && typeof data.message.toolCallId === 'string'
-            ? { id: data.message.toolCallId, role: MESSAGE.role.update }
-            : null,
+          [MESSAGE.event.result]: (event) => {
+            const { data } = event
+            // Surface replacements can copy tool metadata; they are model-only, not new sends.
+            if (event.surfaceOp === MESSAGE.append && data?.message?.isError !== true && sentText(data) !== null) return sent(event)
+            return data?.message?.isError === true && data.error?.code === MESSAGE.unknownTool
+              && typeof data.message.toolCallId === 'string' ? { id: data.message.toolCallId, role: MESSAGE.role.update } : null
+          },
+          [MESSAGE.event.programResult]: (event) => event.data?.name === MESSAGE.tool && event.data.isError === false
+            && sentText(event.data) !== null ? sent(event) : null,
           [MESSAGE.event.assistant]: ({ seq }) => ({ id: MESSAGE.directKey(seq), role: MESSAGE.role.start }),
           [MESSAGE.event.reply]: ({ data }) => Number.isSafeInteger(data?.assistantSeq)
             ? { id: MESSAGE.directKey(data.assistantSeq), role: MESSAGE.role.update }
@@ -696,7 +707,9 @@ window.__ModuleLoader__.load({
           const { event, location } = match
           if (event.type === MESSAGE.event.assistant) return { phase: MESSAGE.phase.direct, ready: false,
             seq: event.seq, turn: event.data.turn, step: event.data.step }
-          return { phase: MESSAGE.phase.legacy, ready: true, text: messageOf(event.data.arguments),
+          const settled = event.type === MESSAGE.event.result || event.type === MESSAGE.event.programResult
+          return { phase: settled ? MESSAGE.phase.sent : MESSAGE.phase.legacy, ready: true,
+            text: settled ? sentText(event.data) : messageOf(event.data.arguments),
             seq: event.seq, turn: event.data.turn ?? location?.turn?.turn, visibility: MESSAGE.visibility.visible }
         },
         update: (context, { event }) => {
@@ -709,7 +722,7 @@ window.__ModuleLoader__.load({
         buildViewNode(context) {
           const { state } = context
           if (!state?.ready) return null
-          if (state.phase === MESSAGE.phase.legacy) return messageNode(context, state)
+          if (state.phase !== MESSAGE.phase.direct) return messageNode(context, state)
           const blocks = context.start?.event.data.message?.content
           if (!Array.isArray(blocks)) return null
           const text = blocks.filter(block => block.type === MESSAGE.textBlock && typeof block.text === 'string')
@@ -780,7 +793,9 @@ window.__ModuleLoader__.load({
       }, [t])
       // Opt this custom bubble into DSH's text interactions. DSH owns the quote pill,
       // composer insertion and Markdown serialization, just as for its native bubbles.
+      // ChatView's MarkdownDelegateProvider resolves local image paths through DSH's file API.
       return h('div', { [MESSAGE.bubble]: '', [MESSAGE.textInteractionSource]: '',
+        ...(node.data.phase === MESSAGE.phase.sent ? { [MESSAGE.sent]: '' } : {}),
         ...(node.data.phase === MESSAGE.phase.direct ? { [MESSAGE.final]: MESSAGE.nativeStepKey(REPLY_FOLD.assistant, node.data.turn, node.data.step) } : {}) }, h(MarkdownText, { text: node.data.text, labels, fileMentions }))
     }
 
@@ -811,24 +826,24 @@ window.__ModuleLoader__.load({
      * (FOLD_RELEVANT, FOLD_WATCHED) run it. Its own writes are a no-op the second time: a seat that
      * is already folded with the plain value is not written again, so marking cannot loop.
      */
-    function mountReplyFold(ctx, cutover) {
+    function mountReplyFold(ctx, manager, cutover) {
       const marked = new Set()
       const anchorAliases = new Map()
-      function reconcileAnchors(scope, mode, next) {
+      function reconcileAnchors(scope, sessionId, next) {
         const aliases = new Map()
-        const finals = scope?.querySelectorAll(`[${MESSAGE.final}]`)
-        if (finals?.length && mode !== null && ctx.sessions.binding?.(mode.sessionId)) {
-          const chat = ctx.uiConversation.binding?.(mode.sessionId)?.target?.(MESSAGE.target)?.getSnapshot()
+        const replies = scope?.querySelectorAll(PUBLIC_REPLY)
+        if (replies?.length && sessionId !== null && ctx.sessions.binding?.(sessionId)) {
+          const chat = ctx.uiConversation.binding?.(sessionId)?.target?.(MESSAGE.target)?.getSnapshot()
           const anchors = new Map(chat?.navigation?.items().map(({ turn, anchorKey }) => [String(turn), anchorKey]))
           const hidden = new Set([...next].map(node => node.getAttribute(REPLY_FOLD.nodeKey)))
-          for (const final of finals) {
-            const seat = final.closest(MESSAGE_ROW)
+          for (const reply of replies) {
+            const seat = reply.closest(MESSAGE_ROW)
             const key = anchors.get(seat?.getAttribute(REPLY_FOLD.turnOf))
-            if (seat && key !== undefined && hidden.has(key)) aliases.set(seat, key)
+            if (seat && hidden.delete(key)) aliases.set(seat, key)
           }
         }
         // A partial history window can anchor its rail mark to a hidden draft. Give that
-        // lookup the visible final seat, without changing the seat's exact reading/scroll key.
+        // lookup the first visible reply seat, without changing its exact reading/scroll key.
         for (const [seat, { original, alias }] of anchorAliases) {
           if (aliases.has(seat)) continue
           if (seat.getAttribute(REPLY_FOLD.nodeKey) === alias) seat.setAttribute(REPLY_FOLD.nodeKey, original)
@@ -865,7 +880,12 @@ window.__ModuleLoader__.load({
             }
           }
           const turnOf = seat => seat?.getAttribute(REPLY_FOLD.turnOf)
-          const messaged = new Set([...scope.querySelectorAll(MESSAGE_ROW)].map(turnOf))
+          const messaged = new Set()
+          // Legacy start candidates that render nothing must not leave avatars or paging anchors.
+          for (const seat of scope.querySelectorAll(MESSAGE_ROW)) {
+            if (seat.querySelector(MESSAGE_BUBBLE)) messaged.add(turnOf(seat))
+            else next.add(seat)
+          }
           const finals = new Map([...scope.querySelectorAll(`[${MESSAGE.final}]`)]
             .map(node => [turnOf(node.closest(MESSAGE_ROW)), node.getAttribute(MESSAGE.final)]))
           for (const control of scope.querySelectorAll(REPLY_FOLD.control)) {
@@ -892,7 +912,7 @@ window.__ModuleLoader__.load({
             }
           }
         }
-        reconcileAnchors(scope, cutover.get(), next)
+        reconcileAnchors(scope, manager.get(), next)
         for (const seat of marked) if (!next.has(seat)) unfold(seat)
         // Every folded seat, not only new ones: DSH's fold can lift `hidden` from a reply still folded.
         for (const seat of next) fold(seat)
@@ -1442,27 +1462,31 @@ window.__ModuleLoader__.load({
         // required inject (cordis starts the page only once DSH's conversation service exists, both
         // SDKs), so the messages can always be drawn when replies are folded.
         const cutover = createCell(null)
+        const manager = createCell(null)
         own(cutover.clear)
         own(ctx.uiConversation.events.register(messageDefinition()))
         own(ctx.uiConversation.events.register(hiddenInputDefinition()))
         function ManagerMessage(props) {
+          const sessionId = useCell(manager)
           const boundary = useCell(cutover)
-          if (!boundary || (props.viewedSessionId !== undefined && props.viewedSessionId !== boundary.sessionId)) return null
           const { turn, phase, seq } = props.node.data
-          if (phase === MESSAGE.phase.legacy ? seq > boundary.afterSeq
-            : phaseOf(boundary, turn) !== MESSAGE.phase.direct || seq <= boundary.afterSeq) return null
+          if (sessionId === null || ((phase === MESSAGE.phase.sent || props.viewedSessionId !== undefined)
+            && props.viewedSessionId !== sessionId)) return null
+          // A successful settlement identifies itself; refreshing the cutoff for ambiguous legacy
+          // calls and final markers must not temporarily hide a delivered send.
+          if (phase !== MESSAGE.phase.sent && (!boundary || (phase === MESSAGE.phase.legacy
+            ? seq > boundary.afterSeq : phaseOf(boundary, turn) !== MESSAGE.phase.direct || seq <= boundary.afterSeq))) return null
           const location = props.node.location?.turn
           const fileMentions = phase !== MESSAGE.phase.direct || location === undefined || typeof props.openFile !== 'function'
-            ? undefined : ctx.get?.('chatFileMentions')?.forClosing({ turn: location, seq, openFile: props.openFile }, boundary.sessionId)
+            ? undefined : ctx.get?.('chatFileMentions')?.forClosing({ turn: location, seq, openFile: props.openFile }, sessionId)
           return h(MessageNodeView, { ...props, fileMentions })
         }
         own(ctx.slots.inject(MESSAGE.slot, () => ctx.slots.register({ name: MESSAGE.slot, key: MESSAGE.kind,
           locale: MESSAGE.locale, inject: viewedSessionId => ({ viewedSessionId }) }, ManagerMessage)))
-        own(mountReplyFold(ctx, cutover))
+        own(mountReplyFold(ctx, manager, cutover))
         own(ctx.uiConversation.userText.register(answerEnvelopeRule))
         document.documentElement.setAttribute(PAGE.root, '')
         own(() => document.documentElement.removeAttribute(PAGE.root))
-        const manager = createCell(null)
         const gate = createCell(GATE.pending)
         own(() => { manager.clear(); gate.clear() })
         const shortcuts = mountShortcuts(ctx, gate)

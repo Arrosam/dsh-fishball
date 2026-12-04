@@ -4,7 +4,7 @@ import path from 'node:path'
 import { test } from 'node:test'
 import { createBrowserSandbox } from 'fishball-test-helpers/browser-sandbox'
 import { DSH_RUNTIME } from 'fishball-test-helpers/dsh'
-import { createReactShim, findAll, jsxRuntime, textOf } from 'fishball-test-helpers/react-shim'
+import { createReactShim, deferred, findAll, jsxRuntime, textOf } from 'fishball-test-helpers/react-shim'
 import { NAV_PAGE, navPage } from './support/nav-page.mjs'
 import { realUserText } from './support/user-text-sdk.mjs'
 
@@ -13,7 +13,7 @@ const F = {
   start: 'turn/start', end: 'turn/end', assistant: 'assistant/message', call: 'tool/call',
   marker: 'plugin:fishball/direct-reply', dispatch: 'tool/ptc-dispatch-start',
   oldNative: 'Old native send.', oldPtc: 'Old nested send.', oldPrivate: 'Old private assistant text.',
-  draft: 'New private draft.', stale: 'New attempt to use the retired tool.',
+  draft: 'New private draft.', stale: 'A current send without a settled result.',
   final: ['**Build passed.**', '\nNo warnings.'],
   boundary: { version: 1, sessionId: NAV_PAGE.manager, afterSeq: 7, lastLegacyTurn: 2 },
 }
@@ -32,15 +32,17 @@ function chatFor(page, nativeChat = false) {
   const [views, groups] = nativeChat ? nativeDefinitions(registry) : [{ entries: () => [{ target: F.target, create }] }]
   const assembler = new DSH.ConversationNodeAssembler(registry, views, groups)
   assembler.activateTarget(F.target)
+  function replyNodes() {
+    const snapshot = assembler.get(F.target)
+    const nodes = nativeChat ? snapshot.order.map((key) => snapshot.nodes.get(key)) : [...visible.values()]
+    return Array.from(nodes).filter(({ kind, visibility }) => kind === F.kind && visibility !== 'hidden')
+  }
   return {
     replace(entries, hasMore = false) { assembler.replaceWindow(entries, hasMore); assembler.flush() },
     append(entries) { for (const entry of entries) { assembler.append(entry); assembler.flush() } },
     prepend(entries) { assembler.prepend(entries, false); assembler.flush() },
-    replies(sessionId = NAV_PAGE.manager) {
-      const snapshot = assembler.get(F.target)
-      const nodes = nativeChat ? snapshot.order.map((key) => snapshot.nodes.get(key)) : [...visible.values()]
-      return Array.from(nodes).filter(({ kind, visibility }) => kind === F.kind && visibility !== 'hidden').flatMap((node) =>
-        findAll(page.renderChatNode(node, sessionId), (view) => Object.hasOwn(view.props, F.bubble)).map(textOf))
+    replies(sessionId = NAV_PAGE.manager, nodes = replyNodes()) {
+      return findAll(page.renderChatNodes(nodes, sessionId), ({ props }) => Object.hasOwn(props, F.bubble)).map(textOf)
     },
     processOf(key) { return assembler.get(F.target).nodes.processSource(key).getSnapshot() },
     flow() {
@@ -53,9 +55,13 @@ function chatFor(page, nativeChat = false) {
   }
 }
 
-function transcript() {
+function journalWriter() {
   let seq = 0
-  const record = (type, data, surface) => ({ type: 'event', event: { type, seq: ++seq, time: seq, data, ...surface } })
+  return (type, data, surface) => ({ type: 'event', event: { type, seq: ++seq, time: seq, data, ...surface } })
+}
+
+function transcript() {
+  const record = journalWriter()
   const start = (turn) => record(F.start, { turn })
   const end = (turn) => record(F.end, { turn, reason: { kind: 'completed' } })
   const assistant = (turn, step, ...parts) => record(F.assistant, {
@@ -70,13 +76,16 @@ function transcript() {
   return { legacy, current, settlement }
 }
 
-async function projection(t, boundary, nativeChat) {
+const managerResponse = (boundary) => Response.json({ sessionId: NAV_PAGE.manager, directReply: boundary })
+
+async function projection(t, boundary, nativeChat, pageOptions) {
   const page = await navPage(t, {
-    session: () => Response.json({ sessionId: NAV_PAGE.manager, directReply: boundary }),
+    session: () => managerResponse(boundary),
     primitives: { MarkdownText: ({ text }) => text },
+    ...pageOptions,
   })
   assert.deepEqual(page.log.errors, [], 'must mount the real page before exercising its chat projection')
-  return chatFor(page, nativeChat)
+  return { ...chatFor(page, nativeChat), settle: page.settle }
 }
 
 test('direct reply UI: legacy sends and one selected final survive live updates, reload and paging', async (t) => {
@@ -152,8 +161,7 @@ function nativeDefinitions(events) {
 }
 
 function coordinatorTurns() {
-  let seq = 0
-  const record = (type, data, surface = {}) => ({ type: 'event', event: { type, seq: ++seq, time: seq, data, ...surface } })
+  const record = journalWriter()
   const append = { surfaceOp: 'append' }
   const text = (text) => ({ type: 'text', text })
   const modelStep = (turn, step, content) => record(F.assistant, {
@@ -220,4 +228,175 @@ test('chat tool grouping: short and long final Markdown are bubbles outside tool
   const reloaded = await projection(t, boundary, true)
   reloaded.replace(turns.flatMap(({ opening, calls, answer, closed }) => [...opening, ...calls.flat(), ...answer, ...closed]))
   assertGrouping(reloaded, turns)
+})
+
+const SEND = Object.freeze({
+  turn: Object.freeze({ first: 1, next: 2, wake: 3, fallback: 4 }),
+  step: Object.freeze({ tool: 1, final: 2 }),
+  nestedResult: 'tool/ptc-dispatch', program: 'run_code',
+  first: '**Checking now.**',
+  image: '![Build screenshot](</tmp/fbtest-artifacts/Build report (final).png>)',
+  wake: '**Task board updated.**',
+  duplicate: 'Same-turn final text is not a second reply.',
+  fallback: '**An ordinary final reply.**',
+  taskboard: Object.freeze({ kind: 'fishball-notice', form: 'plugin', pluginId: 'fishball-taskboard' }),
+  owner: Object.freeze({ kind: 'user' }),
+  userText: 'Check the build.', wakeText: 'Review the task board.',
+  deliveryKey: 'fishballMessage',
+  failed: 'Do not publish this rejected attempt.',
+  blank: ' \t ',
+  programArgs: '{}',
+})
+
+function messageTranscript() {
+  const record = journalWriter()
+  const append = { surfaceOp: 'append' }
+  const text = (text) => ({ type: 'text', text })
+  const stepEvent = (type, turn, step) => record(type, { turn, step })
+  const assistant = (turn, step, content) => record(F.assistant, {
+    turn, step, stream: [], message: { id: 'send-assistant-' + turn + '-' + step, role: 'assistant', source: GROUPING.modelSource, content },
+  }, append)
+  const opening = (turn, source = SEND.owner, input = SEND.userText) => [
+    record(F.start, { turn }), record(GROUPING.user, { id: 'send-input-' + turn, role: 'user', source, content: [text(input)] }, append),
+  ]
+  const final = (turn, body, publish = false) => {
+    const step = SEND.step.final
+    const start = stepEvent(GROUPING.stepStart, turn, step)
+    const terminal = assistant(turn, step, [text(body)])
+    const closed = [start, terminal, stepEvent(GROUPING.stepEnd, turn, step), record(F.end, { turn, reason: { kind: 'completed' } })]
+    if (publish) closed.push(record(F.marker, { turn, assistantSeq: terminal.event.seq }, { ignorable: true }))
+    return closed
+  }
+  const call = (id, name, args) => ({ type: GROUPING.toolKind, id, name, arguments: args })
+  const startTools = (turn, calls) => {
+    const step = SEND.step.tool
+    return [stepEvent(GROUPING.stepStart, turn, step), assistant(turn, step, calls), ...calls.map(({ id, name, arguments: args }) =>
+      record(F.call, { turn, step, callId: id, name, arguments: args }))]
+  }
+  const nativeResult = (turn, toolCallId, { body, shown, isError = false }) => record(GROUPING.result, {
+    turn, step: SEND.step.tool,
+    message: { id: 'send-result-' + toolCallId, role: 'tool', toolCallId, source: { callId: toolCallId }, isError,
+      content: [text(JSON.stringify({ shown }))] },
+    ...(body === undefined ? {} : { meta: { [SEND.deliveryKey]: body } }),
+  }, append)
+  const native = (turn, sends, options = {}) => {
+    const open = opening(turn)
+    const calls = sends.map(({ body }, index) => call('send-' + turn + '-' + index, F.legacyTool, JSON.stringify({ message: body })))
+    const tools = startTools(turn, calls)
+    const settlements = sends.map(({ body, shown = true, isError }, index) => nativeResult(turn, calls[index].id, {
+      body: shown ? body : undefined, shown, isError,
+    }))
+    const close = [stepEvent(GROUPING.stepEnd, turn, SEND.step.tool), ...final(turn, options.final ?? SEND.duplicate, options.publish)]
+    return { open, tools, settlements, close }
+  }
+  const { first, next, wake, fallback } = SEND.turn
+  const firstTurn = native(first, [{ body: SEND.first }, { body: SEND.image }, { body: SEND.image }])
+  const nextTurn = native(next, [{ body: SEND.image }])
+  const wakeOpen = opening(wake, SEND.taskboard, SEND.wakeText)
+  const program = call('send-program', SEND.program, SEND.programArgs)
+  const programStart = startTools(wake, [program])
+  const nested = { rootCallId: program.id, parentCallId: program.id, subCallId: program.id + ':ptc:1',
+    name: F.legacyTool, arguments: { message: SEND.wake } }
+  const nestedStart = record(F.dispatch, nested, { ignorable: true })
+  const nestedResult = record(SEND.nestedResult, { ...nested, isError: false, content: [text(JSON.stringify({ shown: true }))],
+    meta: { [SEND.deliveryKey]: SEND.wake } }, { ignorable: true })
+  const wakeTurn = {
+    open: wakeOpen, tools: [...programStart, nestedStart], settlements: [nestedResult],
+    close: [nativeResult(wake, program.id, { shown: true }), stepEvent(GROUPING.stepEnd, wake, SEND.step.tool), ...final(wake, SEND.duplicate)],
+  }
+  const fallbackTurn = native(fallback, [{ body: SEND.failed, shown: false, isError: true }, { body: SEND.blank, shown: false }],
+    { final: SEND.fallback, publish: true })
+  return [firstTurn, nextTurn, wakeTurn, fallbackTurn]
+}
+
+const historyOf = (turns) => turns.flatMap(({ open, tools, settlements, close }) => [...open, ...tools, ...settlements, ...close])
+
+test('message_user UI: every delivered Markdown bubble survives live appends, later turns and history refresh', async (t) => {
+  const boundary = { ...F.boundary, afterSeq: 0, lastLegacyTurn: 0 }
+  const chat = await projection(t, boundary, true)
+  const turns = messageTranscript()
+  const deliveries = [[SEND.first, SEND.image, SEND.image], [SEND.image], [SEND.wake], [null, null]]
+  const expected = [...deliveries.flat().filter((text) => text !== null), SEND.fallback]
+  const visible = []
+  chat.replace([])
+  for (const [index, { open, tools, settlements, close }] of turns.entries()) {
+    chat.append([...open, ...tools])
+    assert.deepEqual(chat.replies(), visible, 'opening a later turn or starting a new call never changes existing bubbles')
+    for (const [settlement, result] of settlements.entries()) {
+      chat.append([result])
+      const text = deliveries[index][settlement]
+      if (text !== null) visible.push(text)
+      assert.deepEqual(chat.replies(), visible, 'only a successful send adds a separate bubble, with exact Markdown')
+    }
+    chat.append(close)
+    if (index === turns.length - 1) visible.push(SEND.fallback)
+    assert.deepEqual(chat.replies(), visible, 'same-turn finals never duplicate delivery; without delivery the final still appears')
+  }
+  assert.deepEqual(chat.replies(NAV_PAGE.other), [], 'another session cannot render the coordinator bubbles')
+  const topLevel = chat.flow().filter((node) => !Array.isArray(node) && node.kind === F.kind && node.visibility !== 'hidden')
+  assert.deepEqual(chat.replies(NAV_PAGE.manager, topLevel), expected, 'every rendered bubble is outside native tool activity')
+
+  const reload = await projection(t, boundary, true)
+  const entries = historyOf(turns)
+  const firstResultIndex = entries.indexOf(turns[0].settlements[0])
+  reload.replace(entries.slice(firstResultIndex), true)
+  assert.deepEqual(reload.replies(), expected, 'settled Markdown remains available even when the call is on an earlier history page')
+  reload.prepend(entries.slice(0, firstResultIndex))
+  assert.deepEqual(reload.replies(), expected, 'loading the starts does not duplicate or reorder delivered bubbles')
+})
+
+test('message_user UI: already delivered bubbles remain visible while replacement history is checked', async (t) => {
+  const boundary = { ...F.boundary, afterSeq: 0, lastLegacyTurn: 0 }
+  const refresh = deferred()
+  let checking = false
+  let requests = 0
+  const subscribers = new Set()
+  const eventSource = {
+    getSnapshot: () => ({ change: { kind: 'replace' } }),
+    subscribe(listener) { subscribers.add(listener); return () => subscribers.delete(listener) },
+  }
+  const chat = await projection(t, boundary, true, {
+    prepare(_page, ctx) { ctx.sessions.binding = (id) => id === NAV_PAGE.manager ? { eventSource } : undefined },
+    session() {
+      if (!checking) return managerResponse(boundary)
+      requests++
+      return refresh.promise
+    },
+  })
+  const entries = historyOf(messageTranscript())
+  const published = [SEND.first, SEND.image, SEND.image, SEND.image, SEND.wake]
+  const complete = [...published, SEND.fallback]
+  chat.replace(entries)
+  assert.deepEqual(chat.replies(), complete)
+
+  checking = true
+  chat.replace(entries)
+  for (const notify of subscribers) notify()
+  await chat.settle()
+  assert.equal(requests, 1, 'replacing native history initiates a new cutoff lookup')
+  assert.deepEqual(chat.replies(), published, 'the lookup cannot hide settled sends or expose unverified direct replies')
+  assert.deepEqual(chat.replies(NAV_PAGE.other), [], 'known settlements are still scoped to the manager')
+
+  refresh.resolve(managerResponse(boundary))
+  await chat.settle()
+  assert.deepEqual(chat.replies(), complete, 'rechecking the cutoff restores the fallback without re-sending messages')
+})
+
+test('message_user UI: a copied tool result from compaction is not a separate send', async (t) => {
+  const chat = await projection(t, { ...F.boundary, afterSeq: 0, lastLegacyTurn: 0 })
+  const [first] = messageTranscript()
+  const entries = historyOf([first])
+  const expected = [SEND.first, SEND.image, SEND.image]
+  chat.replace(entries)
+  assert.deepEqual(chat.replies(), expected)
+
+  // Compaction can copy a tool result with its original presentation metadata.
+  const original = first.settlements[0].event
+  const seq = entries.at(-1).event.seq + 1
+  const compacted = { type: 'event', event: { ...original, seq, time: seq,
+    surfaceOp: { op: 'replace', startSeq: original.seq, endSeq: original.seq }, sourceEventSeqs: [original.seq] } }
+  chat.append([compacted])
+  assert.deepEqual(chat.replies(), expected)
+  chat.replace([...entries, compacted])
+  assert.deepEqual(chat.replies(), expected, 'history refresh must not re-deliver the compacted copy either')
 })

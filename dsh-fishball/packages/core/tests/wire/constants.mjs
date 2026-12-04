@@ -18,8 +18,8 @@ export const C = Object.freeze({
   main: 'fishball-core/main', forbiddenDependency: /^(?:dsh-agent-connector|dsh-connector)(?:$|[-/])/,
   // The scan reads core's own folder only (../support/core-static.mjs): fishball-shared's no-connector
   // rule is fishball-shared's own test; fishball-ui under ui/ is its own package.
-  // The bare ask_user and its ask_user_withdraw belong to the manager; target asks still have target-qualified names.
-  coreTools: ['schedule_create', 'schedule_list', 'schedule_update', 'schedule_delete', 'ask_user', 'ask_user_withdraw'],
+  // The bare ask_user, ask_user_withdraw and message_user belong to the manager; target asks remain qualified.
+  coreTools: ['schedule_create', 'schedule_list', 'schedule_update', 'schedule_delete', 'ask_user', 'ask_user_withdraw', 'message_user'],
   privateSkill: /^private_skill_/,
   baseTools: ['read', 'read_image', 'working_directory'],
   /**
@@ -27,13 +27,13 @@ export const C = Object.freeze({
    * "fishball-board先从这次release中移除，我要改的地方太多了。先封存，留到下一批再说。所以不要预留在子实例的Fishball内。"
    * Core's set check has no board member: with the board absent, present, or present and broken (a copy
    * whose engines.dsh no SDK meets, so DSH skips it as incompatible), core's `set` is `ok`, nothing
-   * missing. Without the board, the manager's prompt never mentions it (no persona or tool mention).
-   * fishball-board was later deleted from the repository (the user, 2026-11-30); the rule still holds.
+   * missing. The standalone manager must not be told that board features or tools are available.
+   * fishball-board was later deleted from the repository (the user, 2026-11-30).
    */
   shelved: Object.freeze({
     set: Object.freeze({ status: 'ok', missing: Object.freeze([]) }),
-    /** REL-PACK's one board-mention rule (test/v3/release/pack SHELVED.mention, restated). */
-    mention: /fishball-board|(?<![a-z])board(?![a-z])/i,
+    wakeCategory: /\bTask Board wakes\b/gi,
+    mention: /fishball-board|taskboard_|(?<![a-z])board(?![a-z])/i,
   }),
   members: ['manager', 'events', 'ui', 'bridge', 'attention'],
   managerMembers: ['sessionId', 'ensureSession', 'registerSetup', 'registerMailWakePolicy', 'refreshMailWakePolicy', 'mailWakeStatus', 'resumeMailWakeAfterOwnerStop', 'notify', 'userTexts'],

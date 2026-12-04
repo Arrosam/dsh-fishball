@@ -62,6 +62,7 @@ export const TOOLS = Object.freeze({
   ask: 'ask_user',
   /** The manager's own withdraw beside ask_user (the user, 2026-11-28), registered with it. */
   withdraw: 'ask_user_withdraw',
+  message: 'message_user',
   privateSkill: /^private_skill_/,
 })
 

@@ -15,7 +15,7 @@
  *    façade and poll pipeline per target epoch (PLAN-MULTI D01), the web callback (Q-A3 B) shared
  *    by state; and status (F-STATUS) over it;
  * 5. the manager-scope contributions: every target's façade tools (namespaced, PLAN-MULTI §4.4), the
- *    reminder tools, the question tools, the private Skills and the turn-end reminder
+ *    reminder tools, message_user, the question tools, the private Skills and the turn-end reminder
  *    of undecided managed-session requests (manager/pending-requests.js), registered through X2 so
  *    they reach only the manager;
  * 6. the routes (the target routes, the web callback, the question cards); the session route is its own row.
@@ -43,6 +43,7 @@ import { createEvents, openLedger } from '../events/index.js'
 import { acceptId, openRecords } from '../identity/index.js'
 import { createWebCallback } from '../link/web-callback.js'
 import { hasManagerMailGuard } from '../manager/mail-guard.js'
+import { registerMessageTools } from '../manager/message-user.js'
 import { createReminders } from '../manager/reminders.js'
 import { createManagerService } from '../manager/service.js'
 import { createManagerSession } from '../manager/session.js'
@@ -180,6 +181,7 @@ export async function apply(ctx, config) {
   // effect of that fiber.
   ctx.effect(() => service.manager.registerSetup(MAIN.setupId.bridge, (agentCtx) => { agentCtx.effect(() => targets.mount(agentCtx.tools)) }))
   ctx.effect(() => service.manager.registerSetup(MAIN.setupId.reminders, (agentCtx) => { reminders.registerTools(agentCtx.tools) }))
+  ctx.effect(() => service.manager.registerSetup(MAIN.setupId.message, (agentCtx) => { registerMessageTools(agentCtx.tools) }))
   ctx.effect(() => service.manager.registerSetup(MAIN.setupId.questions, (agentCtx, live) => {
     agentCtx.tools.register(questions.toolFor(live.id))
     agentCtx.tools.register(questions.withdrawToolFor(live.id))

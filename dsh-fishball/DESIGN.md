@@ -424,20 +424,20 @@ The user's request: Fishball gets tools to create tasks, break goals into subtas
 | Reminder | On a successful `compaction/end` of the manager's session, one runtime-context block in the next model request if any memos exist. It includes the newest memos within a 4,000-character budget and an unfinished-task count. |
 | PENDING | Memo form (list), statuses (todo, in_progress, blocked, done, dropped), who deletes (only the user), limits: provisional recommended values, asked 2026-11-21. |
 
-## 32. Fishball speaks only through `message_user` (2026-11-21)
+## 32. Fishball speaks through `message_user`
 
-**Historical.** [Direct replies](../docs/design/direct-reply.md) replace the live tool and speaking rule. The tool-call projection below remains only for pre-cutover history.
+The explicit reply tool is restored. [Direct replies](../docs/design/direct-reply.md) remain a fallback for turns with no delivered send.
 
-**Why.** The user decided that Fishball's assistant output is collapsed by default and that only messages explicitly sent to the user are shown, through a dedicated tool. The prompt tells Fishball that the user sees only what it surfaces, that anything needing the user's attention or action must be sent proactively, that routine events are never sent, and that what it sends is batched.
+**Why.** Ordinary replies were easy to miss across consecutive turns, wakes and history refresh. Use the tool for all owner-facing prose in the owner's language, regardless of what started the turn. Routine wakes need not produce a message. Interactive cards and sidebar notices are separate.
 
 | Point | Decision |
 |---|---|
-| Tool | Core's `message_user` (`src/manager/message-tools.js` `MESSAGE_TOOL`, `message-user.js`), in the manager's scope only, through X2 (setup `fishball-core-message-user`). One required `message` (Markdown). Returns `{shown: true}`, or `{shown: false, code: 'message-empty'}` when blank after trimming. Nothing is stored: the recorded call is the message. |
+| Tool | Core's `message_user` (`src/manager/message-tools.js` `MESSAGE_TOOL`, `message-user.js`), in the manager's scope only, through X2 (setup `fishball-core-message-user`). One required `message` (Markdown). Returns `{shown: true}`, or `{shown: false, code: 'message-empty'}` when blank after trimming. A successful nonblank send stores its Markdown in DSH’s native or PTC tool settlement; there is no separate store. |
 | Notify | The persona names embed-UI's `notify` (dsh-connector `UI_TOOL.notify`, model base name `embed-ui__notify`) as offered only when the target DSH runs embed-UI (Q-N3). Core adds no notify tool of its own. |
-| Drawing | fishball-page registers a Conversation Definition on `tool/call` and `tool/ptc-dispatch-start` for `message_user`, and a `conversation.chat.node` renderer for its kind `fishball-message`, at group-tree position `turn`, so DSH's turn fold never hides it. The call's own tool row stays in the fold. Fishball's bubble, name and avatar (§22, and the avatar theme) move from assistant replies to this row. |
+| Drawing | Fishball uses its existing `fishball-message` conversation node renderer. Each settlement produces a separate turn-level Markdown bubble, outside the process fold, even when the call start is not in the loaded history page. Chat's native Markdown provider also resolves local images. The call's ordinary tool row stays in the process. |
 | Quoting | The `message_user` bubble opts into DSH's native text interactions on hosts that ship the Quote text action (verified in the Web bundle from 0.2.2-rc.1). DSH inserts a quote in the manager's composer and sends it as a Markdown blockquote. Native user and settled assistant rows keep DSH's existing behavior; raw tool rows remain ineligible even when expanded. |
-| Refused calls | The row is drawn from the start of the dispatched call, not from its result, so a `message_user` call whose turn is stopped before the tool answers, or that the runtime refuses after dispatch, is still drawn. A blank message is never drawn. |
-| Folding | On the Fishball page, assistant reply rows are hidden unless their Turn's own DSH control (`button[data-turn-process]`) is open or disabled. A disabled control without `aria-expanded` has no whole-Turn disclosure (e.g. after steering); it does not reveal replies if the Turn has a `message_user` bubble. Without a bubble the existing fallback still applies. Expanding an operable control shows the folded process and the replies, in DSH's plain look. No new disclosure. A folded seat gets DSH's own `hidden` attribute, which DSH's flow gaps, paging and scroll anchoring skip. |
+| Refused calls | Only accepted nonblank sends produce new bubbles. Pre-cutover history keeps its original call-start rendering and refusal rules. |
+| Folding | If any send was delivered in the turn, core does not select a separate final reply. Otherwise the existing final-reply selection is unchanged. The underlying prose stays in the journal and can be inspected through deliberate process disclosure; it is not a second chat bubble. |
 
 ## 33. Every amenity is its own package; `fishball-amenities` is an umbrella (2026-11-21)
 
@@ -483,7 +483,7 @@ Fishball uses DSH 0.2.2's built-in PTC executor by default, not the shipped codi
 mounts the executor on the Agent identified by its manager record, keeping the preset, permissions,
 and other sessions unchanged. The child profile's `fishball-core.config.ptc` can select native
 execution at the next process start; placement does not own that setting. On the Fishball page,
-Pre-cutover `message_user` bubbles remain visible for both native calls and nested PTC dispatches. New turns use [direct replies](../docs/design/direct-reply.md).
+Native calls and nested PTC dispatches both produce `message_user` bubbles. Pre-cutover calls retain their original rendering.
 On resume DSH restores the same journal and compaction surface, and assembles the current executor’s
 tool list for new work. Fishball does not rewrite tool-call history, force compaction, or fork the
 session as part of this change.

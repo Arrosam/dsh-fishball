@@ -263,7 +263,7 @@ export async function navPage(t, { lang = NAV_PAGE.langs[0], openFails = 0, hold
     register(options, Component) {
       const key = options.name + ':' + (options.id ?? mounted.length)
       log.registrations.push({ name: options.name, id: options.id, key: options.key, priority: options.priority })
-      // DSH draws a chat node slot only for a matching node; tests can mount it via renderChatNode.
+      // DSH draws a chat node slot only for a matching node; tests can mount it via renderChatNodes.
       if (options.name === NAV_PAGE.slot.chatNode) {
         chatRenderers.set(options.key, { Component, inject: options.inject })
         return () => chatRenderers.delete(options.key)
@@ -357,11 +357,14 @@ export async function navPage(t, { lang = NAV_PAGE.langs[0], openFails = 0, hold
   const nav = () => nodes().find((n) => n.tag === NAV_PAGE.nav.tag && n.props.className?.split(' ').includes(NAV_PAGE.nav.className) && n.props['aria-label'] === NAV_PAGE.nav.label)
   return {
     shim, log, nodes, nav, settle, composed, install, replace,
-    renderChatNode(node, sessionId) {
-      const slot = chatRenderers.get(node.kind)
-      if (!slot) throw new Error('No chat renderer for ' + node.kind)
-      shim.mount(node.key, () => React.createElement(slot.Component, { ...slot.inject?.(sessionId), node, t: (key) => key }))
-      try { return shim.tree() } finally { shim.unmountRoot(node.key) }
+    renderChatNodes(nodes, sessionId) {
+      const root = NAV_PAGE.slot.chatNode
+      shim.mount(root, () => nodes.map((node) => {
+        const slot = chatRenderers.get(node.kind)
+        if (!slot) throw new Error('No chat renderer for ' + node.kind)
+        return React.createElement(slot.Component, { key: node.key, ...slot.inject?.(sessionId), node, t: (key) => key })
+      }))
+      try { return shim.treeOf(root) } finally { shim.unmountRoot(root) }
     },
     /** GENTLE-TOOLS avatar: tear the page scope down now (as DSH unmounting the page), keeping the native services. */
     unmount: async () => { dispose(nativeEffects); await settle() },

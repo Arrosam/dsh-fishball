@@ -121,8 +121,10 @@ export function registerWireCases() {
     const clarify = /\b(?:ask|request|confirm|clarify)\b[^.!?;]{0,65}(?:\buser\b[^.!?;]{0,110}|\bfor\s+)\b(?:workspace[\s_-]*(?:id|identifier)|(?:its|the|registered) (?:id|identifier)|(?:registered|absolute) (?:directory |folder )?path)\b/i
     const noSubstitution = /(?:\b(?:never|do not|must not|instead of|rather than|avoid)\b|don['’]t)[^.!?;]{0,100}\b(?:another|different|unrelated|alternate|alternative|arbitrary|fallback|substitute)\s+(?:(?:existing|absolute|workspace|directory)\s+)?(?:workspace|folder|directory|path)\b/i
     assert.ok(workspacePassages.some((part) => clarify.test(part) && noSubstitution.test(part)), 'the workspace guidance must ask the user for an ID or path instead of substituting a different folder')
-    // SHELVE-BOARD: without the board, nothing in the manager's prompt or tools mentions it.
-    assert.equal(C.shelved.mention.exec(JSON.stringify(requests.map((r) => ({ system: r.system, tools: r.tools }))))?.[0], undefined, 'a board mention')
+    // Naming a possible wake category does not tell the manager that the board is installed.
+    const board = C.shelved
+    assert.doesNotMatch(system.replace(board.wakeCategory, C.empty), board.mention, 'the standalone prompt must not assume a board is installed')
+    assert.deepEqual(requests.flatMap(({ tools }) => tools.filter((tool) => board.mention.test(tool))), [], 'no board tools are offered')
     assert.equal(JSON.stringify(requests).includes(C.opaqueSecret), false)
   })
   // MULTI-0 withdrew GET/POST /api/fishball/connect and /connect/cancel for the per-target
