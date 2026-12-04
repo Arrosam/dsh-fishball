@@ -24,6 +24,8 @@ export const CODE = Object.freeze({
   initialTodo: 'INITIAL_STATUS_MUST_BE_TODO',
   /** WAIT W5 (2026-11-30): a manual status change while an attached session waits on the owner. */
   waitingForOwner: 'SESSIONS_WAITING_FOR_OWNER',
+  /** TBP3 §2.5 (Q5): a manual move to awaiting_review / done of a procedure task whose procedure is incomplete. */
+  procedureIncomplete: 'PROCEDURE_INCOMPLETE',
 })
 
 /**

@@ -54,11 +54,30 @@ Withdrawn with PW: TBW-V3-03 (a board-only stop did not re-wake edited work: the
 | TBS-EP-07 | inert | EP | without core every route (project/delete and send-back included) is 503 and no tool exists |
 | TBPV-EP-01..04, BVA-01, BVA-02, ST-01..03 | view (view/project-cases.mjs) | EP, BVA, ST | Home: root folders, no cards, hidden completed roots with Show / Hide completed (N), header unchanged; close last / reopen deep; Project: child folders, direct sections only, subtree summary, trash not on Default; breadcrumb depth 2 / 3 / 5 with the "…" list; delete dialog from the server preview, Cancel, one confirm, landing on the nearest surviving ancestor; no meter, average or percent |
 
+## TBP3 procedures (new)
+
+Sources: the approved design docs/design/taskboard-procedure/README.md (§n), the owner's answers Q1–Q11 and the lead's
+fixed names of 2026-12-05 (system/constants.mjs `PROCEDURE`). Library bounds are driven through the public tool, not a
+pure module.
+
+| ids | file | technique | what |
+|---|---|---|---|
+| TBPR-UC-01, UC-02 | procedure-library | UC, EP | create / list / update / delete through taskboard_procedure and POST procedure: pr_ id, version, trimmed name, revision raised, scope and tasks_using in list and board, stale, 400 / 404 / 409 |
+| TBPR-BVA-01, BVA-02 | procedure-library | BVA | stages 0 / 1 / 20 / 21, steps 0 / 1 / 5 / 6, names 0 / 1 / 200 / 201 code points, instruction 0 / 2000 / 2001, review not boolean; 100 procedures then limit-reached (a temporary procedure not counted) |
+| TBPR-DT-01, EP-01 | procedure-library | DT, EP | PROCEDURE_NAME_TAKEN per scope (padded, NFD/NFC, rename; case variant and other scope accepted); availability by ancestry (Q2), PROCEDURE_NOT_FOUND |
+| TBPR-EP-02, EP-03, ST-01, DT-02, UC-03 | procedure-library | EP, ST, DT | start with library / temporary / none; batch validated whole; copy on use through library update / delete; taskboard_update procedure only before any binding (PROCEDURE_STARTED); Project delete removes owned procedures, tasks keep snapshots |
+| TBPF-EP-01, ST-01, DT-01, ST-02 | procedure-flow | DT, ST | attach STEP_REQUIRED / STEP_NOT_OPEN / STEP_ALREADY_STAFFED; step done → stop, release, ended closed, gated in the answer; gate predicate (todo, staffed, detached); parallel stage gate (Q4) |
+| TBPF-ST-03, ST-04, DT-02 | procedure-flow | ST, DT | completion with review (awaiting_review) and without (in_progress, file-the-review wake, PROCEDURE_COMPLETE, no done by hand); PROCEDURE_INCOMPLETE, dropped allowed (Q5) |
+| TBPF-ST-05..07 | procedure-flow | ST, DT | step refusals (NO_PROCEDURE, STEP_NOT_FOUND, STEP_NOT_OPEN, stale); skip, redo rewind and revise with session cleanup |
+| TBPF-DT-03, ST-08..10, DT-04 | procedure-flow | DT, ST | step review: REVIEW_REQUIRED / BUSY / UNAVAILABLE; step_review with Waiting row; Approve advances; Send back → todo; running supersedes; an unstaffed sibling gates instead (Q8) |
+| TBPF-ST-11..14 | procedure-flow | ST | gate wakes once per settled stop, not after a notice-only stop, paused by Stop, deferred by an authored hook (Q1); Drop / Reopen keep the snapshot and reset the review step |
+
 ## Kept, updated for v3
 
 | file | ids | change |
 |---|---|---|
-| board | TBS-* | eight tools; GET board adds `defaultProjectId` and `projects` |
+| board | TBS-* | ten tools (TBP3: taskboard_procedure, taskboard_step); GET board adds `defaultProjectId`, `projects` and (TBP3) `procedures` |
+| fresh-install, inert, project-delete | TBV3-UP-*, TBS-EP-07, TBP-DEL-* | TBP3 Q10: domain `fishball_task_scopes_v3_1`, `fishball_task_scopes_v3` retired, no procedure on first start; the procedure route 503 without core; the delete preview's keys add `procedure_ids` and `procedures` |
 | owner, owner-approve, owner-waiting, close, status-table, waiting, review-findings, owner-action-delivery, sidebar-notice, poll-watch* , acceptance-binding-invariants, acceptance-watching | TBO-, TBA-, TBOW-, TBC-, TBT-, TBW8-, TBR-, … | subtask row, progress and the stored-board sweep of pre-ST31 boards removed; reopen wake checks the v3 entry head |
 | acceptance-task-flow | TBPICK-NUDGE-* | Send back's own rows moved to send-back; the passive Todo context names the Project (PW above) |
 | acceptance-block-hooks | TBPICK-BLOCK-*, FEEDBACK-ST | the legacy-file row removed (PW above) |

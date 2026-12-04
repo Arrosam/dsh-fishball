@@ -24,14 +24,14 @@ async function blockedTask(tb, label) {
   return { id, s }
 }
 
-row(world, 'TBS-EP-01', 'manager', '(updated, V3) the eight board tools, taskboard_project included, are visible in the Fishball manager\'s scope', async (tb) => {
+row(world, 'TBS-EP-01', 'manager', '(updated, TBP3) the ten board tools, taskboard_project, taskboard_procedure and taskboard_step included, are visible in the Fishball manager\'s scope', async (tb) => {
   assert.deepEqual(await tb.call('visibleTools', { sessionId: tb.manager, names: TOOLS }), Object.fromEntries(TOOLS.map((n) => [n, true])))
 })
 row(world, 'TBS-EP-01', 'other session', 'another DSH session has none of the board tools', async (tb) => {
   const other = await tb.session()
   assert.deepEqual(await tb.call('visibleTools', { sessionId: other, names: TOOLS }), Object.fromEntries(TOOLS.map((n) => [n, false])))
 })
-row(world, 'TBS-EP-02', 'read', '(updated, V3) taskboard_read answers the contract members; GET board adds updater, defaultProjectId, projects and home', async (tb) => {
+row(world, 'TBS-EP-02', 'read', '(updated, TBP3) taskboard_read answers the contract members; GET board adds updater, defaultProjectId, projects, home and procedures', async (tb) => {
   const read = await tb.read()
   for (const key of READ_KEYS) assert.ok(Object.hasOwn(read, key), 'read has ' + key + ': ' + json(Object.keys(read)))
   const board = await tb.board()

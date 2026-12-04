@@ -23,6 +23,8 @@ export const SUBJECT = Object.freeze({ dir: PACKAGE_DIR, name: 'fishball-taskboa
 export const TOOL = Object.freeze({
   read: 'taskboard_read', add: 'taskboard_add', update: 'taskboard_update', memo: 'taskboard_memo',
   attach: 'taskboard_attach', detach: 'taskboard_detach', writeWatchHook: 'taskboard_write_watch_hook', project: 'taskboard_project',
+  /** TBP3 (the lead's implementation decisions, 2026-12-05): the procedure library and the step tool. */
+  procedure: 'taskboard_procedure', step: 'taskboard_step',
 })
 export const TOOLS = Object.freeze(Object.values(TOOL))
 export const AUTHORED = Object.freeze({
@@ -54,7 +56,8 @@ export const CLOSING = Object.freeze(['done', 'dropped'])
 export const CLOSE_END = Object.freeze({ closed: 'closed', dropped: 'dropped' })
 /** C §2 Binding.endReason, Task.blockedReason. */
 export const END_REASON = Object.freeze({ detached: 'detached', released: 'released' })
-export const BLOCKED_REASON = Object.freeze({ routineExpired: 'routine_expired', waitingForOwner: 'waiting_for_owner' })
+/** TBP3 §1: two more host values, the step gate (next_step) and a step awaiting the owner (step_review). */
+export const BLOCKED_REASON = Object.freeze({ routineExpired: 'routine_expired', waitingForOwner: 'waiting_for_owner', nextStep: 'next_step', stepReview: 'step_review' })
 /**
  * WAIT: the user's decisions of 2026-11-30 (relayed by the lead, W1–W9): the refusal while a session
  * waits, the board view's wake states, and the activity line of a status change ('<from> → <to>').
@@ -132,8 +135,8 @@ export const ROUTE = Object.freeze({
   /** 2xx: a route that answered success. */
   success: (status) => status >= 200 && status < 300,
 })
-/** C §4, V3: the board view's members beyond taskboard_read's. */
-export const BOARD_EXTRA_KEYS = Object.freeze(['updater', 'defaultProjectId', 'projects', 'home'])
+/** C §4, V3: the board view's members beyond taskboard_read's; TBP3: the procedure library. */
+export const BOARD_EXTRA_KEYS = Object.freeze(['updater', 'defaultProjectId', 'projects', 'home', 'procedures'])
 export const POST_TASK_KEYS = Object.freeze(['id', 'title', 'note', 'status'])
 export const POST_MEMO_KEYS = Object.freeze(['id', 'text'])
 
@@ -214,11 +217,12 @@ export const WITHDRAWN = Object.freeze({
 })
 /**
  * V3 (the lead's contract, "Storage / upgrade"): the v3 domain, the old board-owned domains a fresh v3 board deletes
- * once, and the shared per-session domain it never opens.
+ * once, and the shared per-session domain it never opens. Updated, TBP3 (Q10, the owner: destructive cutover): the
+ * board lives in fishball_task_scopes_v3_1 and the v3 domain joins the retired ones.
  */
 export const STORE = Object.freeze({
-  domain: 'fishball_task_scopes_v3',
-  oldDomains: Object.freeze(['fishball_task_scopes', 'fishball_task_scopes_v2', 'fishball_taskboard']),
+  domain: 'fishball_task_scopes_v3_1',
+  oldDomains: Object.freeze(['fishball_task_scopes', 'fishball_task_scopes_v2', 'fishball_taskboard', 'fishball_task_scopes_v3']),
   shared: 'taskboard_sessions',
 })
 export const PLUGIN_ID = 'fishball-taskboard'
@@ -366,7 +370,8 @@ export const PROJECT = Object.freeze({
     token: 'confirm_token', action: 'action', title: 'title', status: 'status',
   }),
   entryKeys: Object.freeze(['direct', 'id', 'name', 'parent_project_id', 'project_path', 'subtree']),
-  previewKeys: Object.freeze(['confirm_token', 'destination', 'id', 'project_ids', 'project_path', 'projects', 'sessions', 'task_ids', 'tasks']),
+  /** Updated, TBP3 §2.6: the preview also names the procedures owned by the subtree (procedure_ids, procedures count). */
+  previewKeys: Object.freeze(['confirm_token', 'destination', 'id', 'procedure_ids', 'procedures', 'project_ids', 'project_path', 'projects', 'sessions', 'task_ids', 'tasks']),
   deletedKeys: Object.freeze(['destination', 'id', 'operation_id', 'project_path', 'removed_project_ids', 'sessions', 'task_ids']),
   outcomes: Object.freeze(['released', 'stopped', 'failed', 'detached', 'unknown']),
   route: '/api/fishball-taskboard/project/delete',
@@ -422,4 +427,43 @@ export const WAKE_ENTRY = Object.freeze({ head: (id, title, status) => '- Task '
 export const GUIDE_V3 = Object.freeze({
   projects: 'Create a Project for a group of independent tasks. List Projects to find an ID or exact path; omit project to add to Default. Use a dependency hook when work must wait.',
   gone: Object.freeze([/subtask/i, /parentId/, /\bprogress\b/i, /\bchildren\b/i]),
+})
+// ================================================================= TBP3: procedures
+/**
+ * TBP3: the approved design docs/design/taskboard-procedure/README.md (§n) with the owner's answers to
+ * OPEN-QUESTIONS.md (Q1–Q11, binding) and the lead's fixed names of 2026-12-05 (tools, owner route, codes, ID prefixes,
+ * blockedReason values, the TaskView / board view members, wake.state next-step, the delete answer):
+ * - the two tools' actions, the owner route, the step states and the library bounds (Q9);
+ * - the refusal codes and fields; the delete answer's keys;
+ * - the fixed wake instructions and the per-step wake line (§2.6, verbatim).
+ */
+export const PROCEDURE = Object.freeze({
+  idPrefix: 'pr_', stepPrefix: 'ps_',
+  route: '/api/fishball-taskboard/procedure',
+  action: Object.freeze({ list: 'list', create: 'create', update: 'update', delete: 'delete' }),
+  step: Object.freeze({ done: 'done', skip: 'skip', redo: 'redo', revise: 'revise' }),
+  state: Object.freeze({ pending: 'pending', open: 'open', review: 'review', done: 'done', skipped: 'skipped' }),
+  /** Q9: 1–20 stages, 1–5 steps per stage, names 1–200 code points, instruction 0–2000, 100 procedures per board. */
+  limit: Object.freeze({ stages: 20, steps: 5, name: 200, instruction: 2000, perBoard: 100 }),
+  code: Object.freeze({
+    noProcedure: 'NO_PROCEDURE', stepNotFound: 'STEP_NOT_FOUND', stepNotOpen: 'STEP_NOT_OPEN', stepRequired: 'STEP_REQUIRED',
+    alreadyStaffed: 'STEP_ALREADY_STAFFED', reviewRequired: 'REVIEW_REQUIRED', reviewBusy: 'REVIEW_SESSION_BUSY',
+    reviewUnavailable: 'REVIEW_UNAVAILABLE', complete: 'PROCEDURE_COMPLETE', incomplete: 'PROCEDURE_INCOMPLETE',
+    started: 'PROCEDURE_STARTED', notFound: 'PROCEDURE_NOT_FOUND', nameTaken: 'PROCEDURE_NAME_TAKEN',
+    invalidInput: 'invalid-input', limitReached: 'limit-reached', stale: 'stale',
+  }),
+  field: Object.freeze({ name: 'name', stages: 'stages' }),
+  /** §1 per-task snapshot / the lead: TaskView.procedure's members and a step view's (review_record only in review). */
+  viewKeys: Object.freeze(['complete', 'name', 'source', 'stage', 'stages']),
+  stepKeys: Object.freeze(['id', 'instruction', 'name', 'review', 'sessions', 'state']),
+  sourceKeys: Object.freeze(['id', 'name', 'project_id', 'version']),
+  /** The lead: delete answers {deleted: id, tasks_using: n}; list entries carry scope and tasks_using. */
+  deleted: 'deleted', tasksUsing: 'tasks_using', scope: 'scope',
+  wakeState: 'next-step',
+  wakeText: Object.freeze({
+    nextStep: 'A procedure step has no session. Attach a new managed session to each listed step (taskboard_attach with stepId), or skip or redo it with taskboard_step.',
+    procedureComplete: 'Every procedure step is done. File the review: status awaiting_review with a review payload.',
+  }),
+  /** §2.6: a wake entry's line per current step, here the unstaffed form. */
+  noSessionLine: (stepId, name, state) => '· step ' + stepId + ' ' + JSON.stringify(name) + ' (' + state + '): no session',
 })
