@@ -120,7 +120,8 @@ export function availableTo(doc, projectId) {
 
 /** A library record as the tools and the UI list it: its scope's path, and how many tasks copied it. */
 export const libraryEntry = (doc, projects, procedure) => ({
-  ...procedure, scope: procedure.project_id === null ? null : projects.ref(procedure.project_id), tasks_using: tasksUsing(doc, procedure.id),
+  ...procedure, scope: procedure.project_id === null ? null : { project_id: procedure.project_id, project_path: projects.path(procedure.project_id) },
+  tasks_using: tasksUsing(doc, procedure.id),
 })
 
 // ---- A task's copy --------------------------------------------------------------------------
