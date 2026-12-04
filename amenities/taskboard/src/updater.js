@@ -27,6 +27,12 @@ const TEXT = Object.freeze({
 })
 
 const taskIdsOf = (bindings) => [...new Set(bindings.map((binding) => binding.taskId))]
+/** The procedure step the returning session works on, so the notes can name it (never a step change). */
+function stepOf(task, bindings) {
+  const stepId = bindings.find((binding) => binding.taskId === task.id)?.stepId
+  const step = stepId && task.procedure?.stages.flatMap(({ steps }) => steps).find((item) => item.id === stepId)
+  return step ? { step: { id: step.id, name: step.name } } : {}
+}
 
 /** The bindings of the event's session that were active at the return. */
 const boundAt = (doc, event) => activeBindings(doc).filter((binding) => binding.targetId === event.source?.targetId &&
@@ -107,7 +113,7 @@ export function createReturns({ store, sessions, scheduler, model, instance, now
     const isCurrent = () => instance()?.events?.isCurrentWorkTurn?.(event)
     try {
       if (!await isCurrent()) return skip(WHY.notCurrent)
-      const send = await model.prepare(route, { tasks: tasks.map(({ id, title, status, note }) => ({ id, title, status, note })), report: report.text })
+      const send = await model.prepare(route, { tasks: tasks.map((task) => ({ id: task.id, title: task.title, status: task.status, note: task.note, ...stepOf(task, bindings) })), report: report.text })
       const rows = parsePatch(await send(), new Set(tasks.map((task) => task.id)))
       if (rows.length === 0) return skip(WHY.noChange)
       // The design checks the work turn before the request and again before the commit.

@@ -5,7 +5,7 @@
  * routes and the scheduler enforce one rule set. Tasks are flat and live in Projects (folders).
  */
 import { defineTool } from '@deepseek-ai/dsh-tools'
-import { LIMITS, MANUAL_TABLE_TEXT, PROJECT, STATUS, STATUSES, TOOL } from './constants.js'
+import { LIMITS, MANUAL_TABLE_TEXT, PROCEDURE, PROJECT, STATUS, STATUSES, TOOL } from './constants.js'
 import { isRecord, refusalValue } from './board.js'
 
 const open = STATUSES.filter((status) => status !== STATUS.inProgress).join(' | ')
@@ -15,9 +15,10 @@ const TEXT = Object.freeze({
   project: 'Optional: a Project ID (p_…) or exact path such as "Work/Fishball".',
   add: `Add tasks to one Project of your board. Create a Project for a group of independent tasks. List Projects to find an ID or exact path; omit project to add to ${PROJECT.defaultName}. Use a dependency hook when work must wait. New tasks are always todo. One invalid item refuses the whole call.`,
   addProject: `Optional: the Project ID (p_…) or exact path ("Work/Fishball") for every task in this call; omit for ${PROJECT.defaultName}. A path that does not exist is refused with near matches and is never created.`,
-  tasks: `A JSON array of 1 or more items {title, note?}: title 1–${LIMITS.titleChars.max} characters, note up to ${LIMITS.noteChars.max}.`,
-  update: `Update one task's title, note or status, or move it to another Project (send only id, project_id and optionally expectedVersion: a move changes nothing else). Marking a task done or dropped closes it: the host first stops each attached session, detaches it and releases it to the user; the result lists each session's outcome (released, stopped, detached, failed), and you get a notice only for one that could not be stopped or released. Status rules are enforced by the host: in_progress is never set by hand (attach a session to a todo task, or a running attached session makes it in_progress); while an attached session waits for the owner (a question, plan review or permission) the host holds an open task blocked and refuses every status change except done or dropped, and returns it to in_progress when the wait ends; a running attached session moves an open task (todo, blocked, awaiting_review) to in_progress, and while one runs only done or dropped can be set by hand; a done or dropped task has no attached sessions. The allowed manual moves: ${MANUAL_TABLE_TEXT} (done or dropped are allowed at any time and stop, release and detach every attached session; any other move out of in_progress only when none of its attached sessions is running or in an unknown state; for rework on awaiting_review, prompt its attached session: once it runs, the task is in_progress again). An allowed change applies at once. Arm or replace a saved hook with status watching and a watch payload. Submit a review with status awaiting_review and a review payload. Only the owner can approve a pending review. A refusal returns code, allowed statuses and a hint.`,
+  tasks: `A JSON array of 1 or more items {title, note?, procedure?}: title 1–${LIMITS.titleChars.max} characters, note up to ${LIMITS.noteChars.max}. procedure: a procedure ID (pr_…) available to the Project, or a temporary {name, stages} used by this task only.`,
+  update: `Update one task's title, note or status, or move it to another Project (send only id, project_id and optionally expectedVersion: a move changes nothing else). Marking a task done or dropped closes it: the host first stops each attached session, detaches it and releases it to the user; the result lists each session's outcome (released, stopped, detached, failed), and you get a notice only for one that could not be stopped or released. Status rules are enforced by the host: in_progress is never set by hand (attach a session to a todo task, or a running attached session makes it in_progress); while an attached session waits for the owner (a question, plan review or permission) the host holds an open task blocked and refuses every status change except done or dropped, and returns it to in_progress when the wait ends; a running attached session moves an open task (todo, blocked, awaiting_review) to in_progress, and while one runs only done or dropped can be set by hand; a done or dropped task has no attached sessions. The allowed manual moves: ${MANUAL_TABLE_TEXT} (done or dropped are allowed at any time and stop, release and detach every attached session; any other move out of in_progress only when none of its attached sessions is running or in an unknown state; for rework on awaiting_review, prompt its attached session: once it runs, the task is in_progress again). An allowed change applies at once. Arm or replace a saved hook with status watching and a watch payload. Submit a review with status awaiting_review and a review payload. Only the owner can approve a pending review. A task with a procedure moves through taskboard_step: awaiting_review only after its last stage (else PROCEDURE_INCOMPLETE), and never done by hand. procedure sets, replaces or removes (null) the procedure of a todo task that never had a session. A refusal returns code, allowed statuses and a hint.`,
   id: 'The task id (t_…).',
+  procedure: 'Optional, only on a todo task that never had a session: a procedure ID (pr_…) available to its Project, a temporary {name, stages}, or null to remove it (else PROCEDURE_STARTED; use taskboard_step revise).',
   title: `1–${LIMITS.titleChars.max} characters.`,
   note: `Up to ${LIMITS.noteChars.max} characters; replaces the note.`,
   status: open + '.',
@@ -31,10 +32,21 @@ const TEXT = Object.freeze({
   memoId: 'The memo id (m_…); omit to add a memo.',
   memoText: 'The memo text.',
   memoDelete: 'true: delete the memo with this id.',
-  attach: 'Attach a managed session to a task. The host verifies the session is one you manage on that DSH. Attaching to a todo task moves it to in_progress at once. A done or dropped task takes no session (TASK_CLOSED). While an attached session runs, the task is in_progress; while one waits for the owner, the task is blocked (its question reaches you as usual, not as a wake) and returns to in_progress when the wait ends; when all are stopped, the task wakes you. A session already attached to a different task is refused (SESSION_ALREADY_BOUND). Use a dependency block for dependent tasks instead. Attaching never starts, stops or messages the session.',
+  attach: 'Attach a managed session to a task. The host verifies the session is one you manage on that DSH. Attaching to a todo task moves it to in_progress at once. A done or dropped task takes no session (TASK_CLOSED). While an attached session runs, the task is in_progress; while one waits for the owner, the task is blocked (its question reaches you as usual, not as a wake) and returns to in_progress when the wait ends; when all are stopped, the task wakes you. A session already attached to a different task is refused (SESSION_ALREADY_BOUND). Use a dependency block for dependent tasks instead. Attaching never starts, stops or messages the session. On a task with an unfinished procedure, give the open step\'s stepId; attaching lifts its step gate.',
   sessionId: 'The managed session id on that DSH (as sessions_list shows it).',
   target: 'Optional: the DSH target id or name; may be omitted when exactly one DSH is connected.',
   taskId: 'The task id (t_…).',
+  stepId: 'The procedure step id (ps_…). Attach: required while the task\'s procedure is incomplete (an open step of its current stage with no session yet: STEP_REQUIRED, STEP_NOT_OPEN, STEP_ALREADY_STAFFED); omit otherwise.',
+  procedureTool: `Your procedure library: reusable ordered stages, each of 1–${PROCEDURE.steps.max} parallel steps {name, instruction?, review?} (1–${PROCEDURE.stages.max} stages, step name 1–${PROCEDURE.stepNameChars.max} characters, instruction up to ${PROCEDURE.instructionChars.max}; review: true ends the step in the owner's review). action "list" {project?} answers the procedures a task in that Project may use (its own, its ancestors', the global ones; without project, all); "create" {name, project_id?, stages} (no project_id: global; names are unique per scope, PROCEDURE_NAME_TAKEN); "update" {id, expectedVersion, name?, stages?} replaces the whole stages; "delete" {id}. Tasks keep their own copies: editing or deleting a procedure changes no task. At most ${PROCEDURE.perBoard} procedures.`,
+  procedureAction: 'list | create | update | delete.',
+  procedureName: 'The procedure name: 1–200 characters, no "/".',
+  procedureScope: 'Create only: the owning Project ID (p_…); omit for a global procedure.',
+  procedureId: 'The procedure id (pr_…).',
+  procedureProject: 'List only: a Project ID or exact path; omit for every procedure.',
+  stages: 'A JSON array of stages [{steps: [{name, instruction?, review?}]}].',
+  stepTool: `Push a task's procedure forward. action "done" {stepId}: an open step of the current stage is finished; its session is stopped, released and detached, and the task waits blocked until you attach a new session to the next step. A review step's done needs review {whatToReview, howToVerify} and its session idle: the step then waits for the owner (its session stays attached). Done of the last step may carry the task's review, which moves the task to awaiting_review; without it you are woken to file it. "skip" {stepId}: an open or in-review step is skipped (its sessions end). "redo" {stepId}: a step of the current or an earlier stage is open again with a new session (an earlier one rewinds; later steps become pending; their sessions end). "revise" {stages}: replaces only the stages after the current one in this task's copy. Codes: NO_PROCEDURE, STEP_NOT_FOUND, STEP_NOT_OPEN, REVIEW_REQUIRED, REVIEW_SESSION_BUSY, PROCEDURE_COMPLETE, stale.`,
+  stepAction: 'done | skip | redo | revise.',
+  stepReview: 'Optional with done: {whatToReview, howToVerify}. Required for a review step; on the last step, the task\'s review.',
   detach: 'Detach one session from one task (bindingId from taskboard_read). It never stops, releases or restarts the session, and never changes the task status.',
   bindingId: 'The binding id (b_…) from taskboard_read.',
   project_id: 'Move only: the destination Project ID (p_…), not a path.',
@@ -59,7 +71,8 @@ const render = (_args, value) => [{ type: 'text', text: JSON.stringify(value) }]
  */
 const isBoolean = (value) => typeof value === 'boolean'
 const DECODES = Object.freeze({
-  tasks: Array.isArray, taskIds: Array.isArray, block: isRecord, review: isRecord, watch: isRecord,
+  tasks: Array.isArray, taskIds: Array.isArray, block: isRecord, review: isRecord, watch: isRecord, stages: Array.isArray,
+  procedure: (value) => isRecord(value) || value === null,
   expectedVersion: Number.isInteger,
   delete: isBoolean,
 })
@@ -89,14 +102,22 @@ export function createTools({ service, isManager, notManager, writeWatchHook }) 
   return [
     tool(TOOL.read, TEXT.read, fields(['taskIds', 'project']), async (args) => service.read(args)),
     tool(TOOL.add, TEXT.add, { project: FIELD(TEXT.addProject), tasks: FIELD(TEXT.tasks) }, service.add),
-    tool(TOOL.update, TEXT.update, fields(['id', 'title', 'note', 'status', 'expectedVersion', 'block', 'review', 'watch', 'project_id']), service.update),
+    tool(TOOL.update, TEXT.update, fields(['id', 'title', 'note', 'status', 'expectedVersion', 'block', 'review', 'watch', 'project_id', 'procedure']), service.update),
     tool(TOOL.project, TEXT.projectTool, {
       action: FIELD(TEXT.action), name: FIELD(TEXT.name), parent_project_id: FIELD(TEXT.parentProjectId),
       id: FIELD(TEXT.projectId), confirm_token: FIELD(TEXT.confirmToken),
     }, async (args) => service.project(args)),
     ...(writeWatchHook ? [tool(TOOL.writeWatchHook, TEXT.writeWatchHook, fields(['instruction']), writeWatchHook)] : []),
     tool(TOOL.memo, TEXT.memo, { id: FIELD(TEXT.memoId), text: FIELD(TEXT.memoText), delete: FIELD(TEXT.memoDelete) }, service.memo),
-    tool(TOOL.attach, TEXT.attach, fields(['taskId', 'sessionId', 'target', 'expectedVersion']), service.attach),
+    tool(TOOL.attach, TEXT.attach, fields(['taskId', 'sessionId', 'target', 'expectedVersion', 'stepId']), service.attach),
     tool(TOOL.detach, TEXT.detach, fields(['taskId', 'bindingId']), service.detach),
+    tool(TOOL.procedure, TEXT.procedureTool, {
+      action: FIELD(TEXT.procedureAction), name: FIELD(TEXT.procedureName), project_id: FIELD(TEXT.procedureScope), project: FIELD(TEXT.procedureProject),
+      id: FIELD(TEXT.procedureId), expectedVersion: FIELD(TEXT.expectedVersion), stages: FIELD(TEXT.stages),
+    }, async (args) => service.procedure(args)),
+    tool(TOOL.step, TEXT.stepTool, {
+      taskId: FIELD(TEXT.taskId), stepId: FIELD(TEXT.stepId), action: FIELD(TEXT.stepAction), expectedVersion: FIELD(TEXT.expectedVersion),
+      review: FIELD(TEXT.stepReview), stages: FIELD(TEXT.stages),
+    }, service.step),
   ]
 }

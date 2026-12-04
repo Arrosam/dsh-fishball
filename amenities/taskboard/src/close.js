@@ -1,5 +1,6 @@
 /**
- * The one way a task becomes done or dropped (the user, 2026-11-30): "As soon as a task enters done
+ * The one way a task becomes done or dropped, and the same sequence for the sessions of one ended
+ * procedure step (`select`; docs/design/taskboard-procedure §2.2). The user, 2026-11-30: "As soon as a task enters done
  * or dropped, automatically detach ALL its sessions, even if they are still running. Stop the ones
  * that can be stopped before detaching. Detaching also releases them from Fishball at the same time."
  * Every closer goes through here: Fishball's taskboard_update, the owner's Drop (and Approve), and a
@@ -13,11 +14,13 @@ import { activeBindings, closeBindings } from './tasks.js'
 
 export const isClosed = (task) => CLOSED_STATUSES.includes(task.status)
 
+/** Every binding of the closing task: a task close ends them all; a step close (`select`) only its step's. */
+const ALL = () => true
 /**
- * The task's active attachments, each stopped and given back to the owner: a session has at most one
- * live binding on the board, so none also serves another task.
+ * The task's active attachments `select` picks, each stopped and given back to the owner: a session
+ * has at most one live binding on the board, so none also serves another task.
  */
-export const closePlan = (doc, taskId) => activeBindings(doc, taskId)
+export const closePlan = (doc, taskId, select = ALL) => activeBindings(doc, taskId).filter(select)
 
 const UNTOLD = Object.freeze([SESSION_OUTCOME.released, SESSION_OUTCOME.detached])
 /** Whether a session was not both stopped and released, or the close was overtaken with sessions handled: Fishball must hear of it. */
@@ -32,10 +35,10 @@ export const worthTelling = ({ results, overtaken }) => (overtaken && results.le
  *   someone else closed or changed the task meanwhile; its status is kept)
  * @returns {{doc, before, detached: binding[], overtaken: boolean, extra: object}}
  */
-export function closeCommit(doc, { taskId, endReason, at, change }) {
+export function closeCommit(doc, { taskId, endReason, at, change, select = ALL }) {
   const before = doc.tasks.find((item) => item.id === taskId)
-  const detached = activeBindings(doc, taskId)
-  const next = closeBindings(doc, (binding) => binding.taskId === taskId, endReason, at)
+  const detached = closePlan(doc, taskId, select)
+  const next = closeBindings(doc, (binding) => detached.includes(binding), endReason, at)
   const changed = before === undefined ? undefined : change(next, at)
   if (changed === undefined) return { doc: next, before, detached, overtaken: true, extra: {} }
   const { doc: closed, ...extra } = changed

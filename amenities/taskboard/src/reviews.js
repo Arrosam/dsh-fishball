@@ -7,6 +7,7 @@
 import { extraKey, invalid, isRecord, refusal, taskText } from './board.js'
 import { CODE, SESSION_STATE, STATUS } from './constants.js'
 import { activeBindings } from './tasks.js'
+import { stepReviewOf, stepReviews } from './procedures.js'
 
 export const REVIEW = Object.freeze({
   idPrefix: 'review:',
@@ -19,6 +20,12 @@ export const REVIEW = Object.freeze({
   ].filter(Boolean).join('\n'),
   approvedDetail: 'Task is done. This is information only; no further work is requested.',
   sentBackDetail: 'Task is todo again. Address the owner’s reason or question. No worker was started.',
+  /** A procedure step's review (the owner, Q8): the same row and decisions, scoped to the step. */
+  step: Object.freeze({
+    approved: 'Step review approved', sentBack: 'Step review sent back',
+    approvedDetail: (step) => `Step ${step.id} ${JSON.stringify(step.name)} is done. This is information only.`,
+    sentBackDetail: (step) => `Step ${step.id} ${JSON.stringify(step.name)} is open again and the task is todo. Address the owner’s reason or question. No worker was started.`,
+  }),
 })
 
 export function normalizeReview(value, at, newId) {
@@ -53,10 +60,12 @@ export function workersRefusal(sessions) {
  * so that worker, not the status it forced, is the reason the owner needs.
  */
 export function decisionRefusal(task, reviewId, sessions) {
-  const workers = workersRefusal(sessions)
+  // A step review is decided against that step's own workers; its siblings may keep working.
+  const step = stepReviewOf(task, reviewId)
+  const workers = workersRefusal(step ? sessions.filter((session) => session.stepId === step.id) : sessions)
   if (workers?.code === CODE.reviewSessionBusy) return workers
-  if (task.status !== STATUS.awaitingReview) return refusal(CODE.reviewStatusChanged, undefined, undefined, { status: task.status })
-  if (task.review?.id !== reviewId) return refusal(CODE.reviewReplaced, 'reviewId')
+  if (!step && task.status !== STATUS.awaitingReview) return refusal(CODE.reviewStatusChanged, undefined, undefined, { status: task.status })
+  if (!step && task.review?.id !== reviewId) return refusal(CODE.reviewReplaced, 'reviewId')
   return workers
 }
 
@@ -68,12 +77,18 @@ export function decisionRefusal(task, reviewId, sessions) {
 export function reviewProvider({ store, onBoard, stateOf }) {
   const list = () => {
     const doc = store.read()
+    const row = (task, review, bindings, step) => ({
+      id: review.id, taskId: task.id, title: task.title, version: task.version, review, ...(step ? { step } : {}),
+      sessions: bindings.map((binding) => ({ bindingId: binding.bindingId, sessionId: binding.sessionId, title: binding.title, state: stateOf(binding) })),
+    })
     return doc.tasks.flatMap((task) => {
       const review = reviewOf(task)
-      return review ? [{
-        id: review.id, taskId: task.id, title: task.title, version: task.version, review,
-        sessions: activeBindings(doc, task.id).map((binding) => ({ bindingId: binding.bindingId, sessionId: binding.sessionId, title: binding.title, state: stateOf(binding) })),
-      }] : []
+      const bindings = activeBindings(doc, task.id)
+      return [
+        ...(review ? [row(task, review, bindings)] : []),
+        ...stepReviews(task).map(({ id, name, review_record: { id: reviewId, whatToReview, howToVerify } }) => row(
+          task, { id: reviewId, whatToReview, howToVerify }, bindings.filter((binding) => binding.stepId === id), { id, name })),
+      ]
     })
   }
   return {

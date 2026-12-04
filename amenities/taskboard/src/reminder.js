@@ -6,6 +6,7 @@ import { HOST, LOG, MEMO_CONTEXT, NAMESPACE, STATUS } from './constants.js'
 import { codePoints, unfinishedCount } from './board.js'
 import { HOOK } from './blocks.js'
 import { projection } from './projects.js'
+import { currentSteps } from './procedures.js'
 
 function renderMemos(board, compactionSeq) {
   if (board.memos.length === 0) return MEMO_CONTEXT.absent
@@ -49,7 +50,12 @@ function renderLiveBoard(board) {
   const dependencies = []
   const feedback = []
   for (const task of board.tasks) {
-    if (task.status === STATUS.todo) todo.push({ id: task.id, title: task.title, project_id: task.project_id, project_path: projects.path(task.project_id) })
+    if (task.status === STATUS.todo) {
+      todo.push({
+        id: task.id, title: task.title, project_id: task.project_id, project_path: projects.path(task.project_id),
+        ...(task.procedure ? { procedure: { name: task.procedure.name, steps: currentSteps(task.procedure).map(({ id, name, state }) => ({ id, name, state })) } } : {}),
+      })
+    }
     if (task.status !== STATUS.blocked) continue
     const hook = task.block?.hook
     if (hook?.kind === HOOK.dependency) dependencies.push({ id: task.id, dependsOn: hook.taskId, status: statuses.get(hook.taskId) ?? LIVE_BOARD_CONTEXT.noTask, unlocked: task.block.unlockedAt != null })

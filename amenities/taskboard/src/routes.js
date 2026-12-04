@@ -12,6 +12,7 @@ import { isRecord, refusal, refusalValue } from './board.js'
 /** Each owner write: its route key and the service method it calls. */
 const OWNER_WRITES = Object.freeze([
   ['drop', 'drop'], ['approve', 'approve'], ['sendBack', 'sendBack'], ['reopen', 'reopen'], ['settings', 'settings'], ['projectDelete', 'deleteProject'],
+  ['procedure', 'ownerProcedure'],
 ])
 const STATUS_OF = Object.freeze({
   [CODE.invalidInput]: ROUTE.status.badRequest,
@@ -19,6 +20,7 @@ const STATUS_OF = Object.freeze({
   [CODE.defaultProject]: ROUTE.status.badRequest,
   [CODE.notFound]: ROUTE.status.notFound,
   [CODE.projectNotFound]: ROUTE.status.notFound,
+  [CODE.procedureNotFound]: ROUTE.status.notFound,
   [CODE.unavailable]: ROUTE.status.unavailable,
 })
 const json = (status, value) => new Response(JSON.stringify(value), { status, headers: ROUTE.json })

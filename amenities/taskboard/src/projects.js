@@ -169,13 +169,16 @@ export function deletionScope(doc, id, caller) {
   const taskIds = new Set(tasks.map((task) => task.id))
   const bindings = activeBindings(doc).filter((binding) => taskIds.has(binding.taskId))
   const sessions = new Set(bindings.map((binding) => JSON.stringify([binding.targetId, binding.endpointEpoch, binding.sessionId])))
+  // The subtree's own procedures go with it; tasks keep their copies (docs/design/taskboard-procedure §2.6).
+  const procedureIds = doc.procedures.filter((item) => inside.has(item.project_id)).map((item) => item.id)
   const path = view.path(id)
   // Every member's path is reviewed in the preview, so a renamed descendant is a changed scope too.
   const token = createHash(PROJECT.token.algorithm).update(JSON.stringify([
-    caller, id, projectIds.map((projectId) => [projectId, view.path(projectId)]), tasks.map((task) => [task.id, task.version]), bindings.map((binding) => binding.bindingId),
+    caller, id, projectIds.map((projectId) => [projectId, view.path(projectId)]), tasks.map((task) => [task.id, task.version]), bindings.map((binding) => binding.bindingId), procedureIds,
   ])).digest(PROJECT.token.encoding)
   return {
     id, project_path: path, project_ids: projectIds, projects: projectIds.length, task_ids: [...taskIds], tasks: taskIds.size,
+    procedure_ids: procedureIds, procedures: procedureIds.length,
     sessions: sessions.size, destination: view.ref(PROJECT.defaultId), confirm_token: token,
   }
 }
@@ -199,6 +202,10 @@ export function fenceDeletion(before, proposed, operationId) {
     const next = new Map(proposed.projects.map((project) => [project.id, project]))
     if ([...claim.projects].some((id) => next.get(id) !== prior.get(id))) refuse()
     if (proposed.projects.some((project) => prior.get(project.id) !== project && claim.projects.has(project.parent_project_id))) refuse()
+  }
+  if (proposed.procedures !== before.procedures) {
+    const prior = new Map(before.procedures.map((item) => [item.id, item]))
+    if (proposed.procedures.some((item) => prior.get(item.id) !== item && claim.projects.has(item.project_id))) refuse()
   }
   if (proposed.tasks !== before.tasks) {
     const prior = new Map(before.tasks.map((task) => [task.id, task]))

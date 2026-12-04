@@ -25,6 +25,7 @@ import {
   BLOCKED_REASON, CLOSED_STATUSES, MANUAL_TARGETS, SESSION_STATE, STATUS, TRANSITION_CODE, TRANSITION_HINT,
 } from './constants.js'
 import { anyIn } from './tasks.js'
+import { currentSteps, isComplete } from './procedures.js'
 
 const inState = (sessions, state) => sessions.filter((session) => session.state === state)
 /** Whether attached sessions may move this task's status: not done or dropped (the user, 2026-11-30). */
@@ -71,18 +72,28 @@ export function lockView(task, sessions) {
 }
 
 /**
+ * Whether a procedure task's manual move to `to` is refused (the design §2.5; the owner, Q5): done
+ * never (its review is the owner's to approve), awaiting_review only once the last stage is complete.
+ */
+const procedureRefuses = (task, to) => task.procedure !== undefined
+  && (to === STATUS.done || (to === STATUS.awaitingReview && !isComplete(task.procedure)))
+
+/**
  * The statuses a manual change may pick now (MANUAL_TARGETS), the current one excluded; never
  * in_progress (rule 2). A session lock leaves only the closing targets: closing a task stops and
  * detaches its sessions (close.js; the user, 2026-11-30), so nothing would undo it.
  */
 export function allowedTargets(task, sessions) {
   const targets = MANUAL_TARGETS[task.status]
-  return targets.filter((status) => CLOSED_STATUSES.includes(status) || !lockOf(task, sessions, status))
+  return targets.filter((status) => !procedureRefuses(task, status) && (CLOSED_STATUSES.includes(status) || !lockOf(task, sessions, status)))
 }
 
 /** The refusal code of a manual change that allowedTargets does not offer, and the sessions behind it. */
 function lockedOf(task, to, sessions) {
   if (to === STATUS.inProgress) return { code: task.status === STATUS.todo ? TRANSITION_CODE.startViaAttach : TRANSITION_CODE.inProgressViaRunning }
+  if (procedureRefuses(task, to) && MANUAL_TARGETS[task.status].includes(to) && !isComplete(task.procedure)) {
+    return { code: TRANSITION_CODE.procedureIncomplete, steps: currentSteps(task.procedure).map(({ id, state }) => ({ id, state })) }
+  }
   return lockOf(task, sessions, to) ?? { code: TRANSITION_CODE.notAllowed }
 }
 
@@ -98,9 +109,10 @@ export function transitionRefusal({ task, to, sessions }) {
   if (to === task.status && !rearming) return undefined
   const allowed = allowedTargets(task, sessions)
   if (allowed.includes(to) || (rearming && !lockOf(task, sessions, to))) return undefined
-  const { code, sessions: holding } = lockedOf(task, to, sessions)
+  const { code, sessions: holding, steps } = lockedOf(task, to, sessions)
   return {
     ok: false, code, taskId: task.id, from: task.status, to, allowed, hint: TRANSITION_HINT[code],
     ...(holding ? { sessions: holding.map(({ bindingId, sessionId }) => ({ bindingId, sessionId })) } : {}),
+    ...(steps ? { steps } : {}),
   }
 }

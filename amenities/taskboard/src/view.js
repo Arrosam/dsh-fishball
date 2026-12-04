@@ -8,7 +8,8 @@ import { unfinishedCount } from './board.js'
 import { reviewOf } from './reviews.js'
 import { armedWatch, publicWatch, savedWatches } from './watches.js'
 import { allowedTargets, lockView } from './rules.js'
-import { isEligible, ownerStands } from './wake.js'
+import { isEligible, isStepGate, ownerStands } from './wake.js'
+import { libraryEntry, procedureView } from './procedures.js'
 import { HOOK, pendingHook } from './blocks.js'
 import { activeBindings, anyIn, sessionKey, sessionsOf } from './tasks.js'
 import { projection } from './projects.js'
@@ -18,6 +19,8 @@ export const WAKE_STATE = Object.freeze({
   due: 'due', waiting: 'waiting', running: 'running', unknown: 'unknown', notActionable: 'not-actionable', paused: 'paused',
   /** An attached session waits on the owner: the task is blocked and never wakes (the card's "Waiting for you"). */
   waitingForOwner: 'waiting-for-owner',
+  /** A procedure's step gate that wakes Fishball until a session is attached (the card's "Needs a session"). */
+  nextStep: 'next-step',
 })
 function wakeOf(doc, task, sessions) {
   const wake = doc.wakes[task.id]
@@ -33,7 +36,7 @@ function wakeOf(doc, task, sessions) {
   if (anyIn(sessions, SESSION_STATE.running)) return at(WAKE_STATE.running)
   if (anyIn(sessions, SESSION_STATE.unknown)) return at(WAKE_STATE.unknown)
   if (doc.paused) return at(WAKE_STATE.paused)
-  if (ownerWaits || isEligible({ task, sessions })) return at(WAKE_STATE.due)
+  if (ownerWaits || isEligible({ task, sessions })) return at(isStepGate(task) ? WAKE_STATE.nextStep : WAKE_STATE.due)
   const watch = armedWatch(task)
   if (watch) return at(WAKE_STATE.waiting, watch.dueAt)
   const hook = pendingHook(task)
@@ -47,6 +50,7 @@ export function taskView(doc, task, { stateOf, projects = projection(doc) }) {
   const review = reviewOf(task)
   return {
     ...fields, project_path: projects.path(task.project_id), sessions, allowed: allowedTargets(task, sessions),
+    ...(task.procedure ? { procedure: procedureView(task.procedure, sessions) } : {}),
     ...(review ? { review } : {}),
     ...(lock ? { lock } : {}),
     wake: wakeOf(doc, task, sessions),
@@ -76,6 +80,7 @@ export function boardView(doc, { stateOf, now, timeZone, targets, listed, manage
     memos: doc.memos, watchHooks: savedWatches(doc).map(publicWatch),
     defaultProjectId: PROJECT.defaultId,
     projects: projects.entries(),
+    procedures: doc.procedures.map((item) => libraryEntry(doc, projects, item)),
     /** Home's scope: every task on the board (hidden roots included), from the same projection. */
     home: projects.home,
     ...(scope ? { scope: { project: projects.ref(scope.id), direct: scope.direct, subtree: scope.subtree } } : {}),

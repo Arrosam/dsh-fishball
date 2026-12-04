@@ -11,6 +11,7 @@ import {
 import { forcedBlocked, forcedInProgress, waitEnded } from './rules.js'
 import { refusal, revisedTask } from './board.js'
 import { recordWatchEvents, WATCH_STATE } from './watches.js'
+import { claimStep, procedureChange, supersededReviews, unstaffed, withoutStepReviews } from './procedures.js'
 
 export const isActive = (binding) => binding.endedAt === null
 export const activeBindings = (doc, taskId) => doc.bindings.filter((binding) => isActive(binding) && (taskId === undefined || binding.taskId === taskId))
@@ -26,7 +27,7 @@ export const zoneOf = (doc) => doc.timeZone ?? Intl.DateTimeFormat().resolvedOpt
 export function sessionsOf(doc, taskId, stateOf) {
   return activeBindings(doc, taskId).map((binding) => ({
     bindingId: binding.bindingId, targetId: binding.targetId, endpointEpoch: binding.endpointEpoch, sessionId: binding.sessionId,
-    title: binding.title, state: stateOf(binding),
+    title: binding.title, state: stateOf(binding), stepId: binding.stepId ?? null,
     ...(binding.lastReport ? { lastReport: binding.lastReport } : {}),
   }))
 }
@@ -70,6 +71,7 @@ export function withTasks(doc, next, { at, blockedReason }) {
     const reason = blockedReason ?? (previousReason !== old.blockedReason ? previousReason : undefined)
     return {
       ...rest,
+      ...(rest.procedure && CLOSED_STATUSES.includes(task.status) ? { procedure: withoutStepReviews(rest.procedure) } : {}),
       ...(task.status === STATUS.blocked && block ? { block } : {}),
       ...(task.status === STATUS.awaitingReview && review ? { review } : {}),
       ...(watch && (task.status === STATUS.watching || (task.status === STATUS.inProgress && watch.state === WATCH_STATE.fired)) ? { watch } : {}),
@@ -93,13 +95,29 @@ function pruned(bindings) {
   return bindings.filter((binding) => !drop.has(binding))
 }
 
+/** A status change the host decided (`{status, blockedReason?}`), applied and logged like any other. */
+function withHostChange(doc, task, change, at) {
+  return withTasks(doc, doc.tasks.with(doc.tasks.indexOf(task), revisedTask(task, change, at)), { at, blockedReason: change.blockedReason })
+}
+
+/**
+ * The procedure's hold applied in the same commit as a step or binding change (rule 0b): the gate
+ * between steps, a step review, or its end. Unrelated tasks and statuses are left alone.
+ */
+export function settleProcedure(doc, taskId, at) {
+  const task = doc.tasks.find((item) => item.id === taskId)
+  const change = task && procedureChange(task, activeBindings(doc, taskId))
+  return change ? withHostChange(doc, task, change, at) : doc
+}
+
 /**
  * A verified attach (contract §3.1 rule 3): the binding, and a todo task moved to in_progress in the
- * same commit. This runs inside the writer: a competing claim sees the first committed binding.
- * An already-active pair answers the existing binding.
- * @returns {{doc, binding, from, to}}
+ * same commit; a procedure task's binding names its open step (procedures.js claimStep) and lifts the
+ * step gate in that commit too. This runs inside the writer: a competing claim sees the first
+ * committed binding. An already-active pair answers the existing binding.
+ * @returns {{doc, binding, from, to, unstaffed}}
  */
-export function attach(doc, { taskId, targetId, endpointEpoch, sessionId, title }, { at, newId, closing }) {
+export function attach(doc, { taskId, targetId, endpointEpoch, sessionId, title, stepId }, { at, newId, closing }) {
   const index = doc.tasks.findIndex((task) => task.id === taskId)
   const task = doc.tasks[index]
   // A fresh attach on a task moved back to todo reaffirms an existing pair: no duplicate binding,
@@ -109,11 +127,15 @@ export function attach(doc, { taskId, targetId, endpointEpoch, sessionId, title 
   const existing = matching?.taskId === taskId ? matching : undefined
   if (existing && (closing || task.status !== STATUS.todo)) return { doc, binding: existing, from: task.status, to: task.status }
   if ((matching && !existing) || closing) throw refusal(CODE.sessionAlreadyBound, 'sessionId')
-  const binding = existing ?? { bindingId: newId(ID.binding), taskId, targetId, endpointEpoch, sessionId, title, attachedAt: at, endedAt: null, endReason: null }
+  const binding = existing ?? {
+    bindingId: newId(ID.binding), taskId, targetId, endpointEpoch, sessionId, title,
+    stepId: claimStep(task.procedure, activeBindings(doc, taskId), stepId), attachedAt: at, endedAt: null, endReason: null,
+  }
   const bindings = existing ? doc.bindings : pruned([...doc.bindings, binding])
   let next = withActivity(bindings === doc.bindings ? doc : { ...doc, bindings }, taskId, ACTIVITY.attach, sessionId, at)
   if (task.status === STATUS.todo) next = withStatus(next, task, STATUS.inProgress, at)
-  return { doc: next, binding, from: task.status, to: next.tasks[index].status }
+  next = settleProcedure(next, taskId, at)
+  return { doc: next, binding, from: task.status, to: next.tasks[index].status, unstaffed: unstaffed(next.tasks[index].procedure, activeBindings(next, taskId)) }
 }
 
 /** Close the active bindings `match` selects, with `reason`; closing never touches a status. */
@@ -125,11 +147,16 @@ export function closeBindings(doc, match, reason, at) {
   return next
 }
 
-/** The status and reason the host forces from observed session state. */
+/**
+ * The status and reason the host forces from observed session state, then the procedure's own hold
+ * (rule 0b) on the status that results: a wait is evaluated first and is never overridden.
+ */
 function hostChange(task, sessions) {
   if (forcedBlocked(task, sessions)) return { status: STATUS.blocked, blockedReason: BLOCKED_REASON.waitingForOwner }
-  if (waitEnded(task, sessions) || forcedInProgress(task, sessions)) return { status: STATUS.inProgress }
-  return undefined
+  const base = waitEnded(task, sessions) || forcedInProgress(task, sessions) ? { status: STATUS.inProgress } : undefined
+  const held = procedureChange(task, sessions, base?.status)
+  const change = held ?? base
+  return change && (change.status !== task.status || change.blockedReason !== task.blockedReason) ? change : undefined
 }
 
 /**
@@ -143,11 +170,15 @@ function hostChange(task, sessions) {
  */
 export function forceHostStatuses(doc, stateOf, { at, held = new Set() }) {
   const moved = []
-  const tasks = doc.tasks.map((task) => {
-    if (held.has(task.id)) return task
-    const change = hostChange(task, sessionsOf(doc, task.id, stateOf))
-    if (change === undefined) return task
+  const tasks = doc.tasks.map((original) => {
+    if (held.has(original.id)) return original
+    const sessions = sessionsOf(doc, original.id, stateOf)
+    const procedure = original.procedure && supersededReviews(original.procedure, sessions)
+    const task = procedure === original.procedure ? original : revisedTask(original, { procedure }, at)
+    const change = hostChange(task, sessions)
+    if (change === undefined && task === original) return original
     moved.push(task.id)
+    if (change === undefined) return task
     // Trusted session state supersedes an authored block, even for blocked → blocked (native wait).
     // Removing its identity also fences stale feedback replies under the same writer.
     const { block: _superseded, ...next } = revisedTask(task, change, at)

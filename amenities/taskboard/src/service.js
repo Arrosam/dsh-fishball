@@ -4,16 +4,20 @@
  * the observed session states, then asks the scheduler to evaluate the affected edge.
  */
 import { randomUUID } from 'node:crypto'
-import { ACTIVITY, CLOSE, CLOSED_STATUSES, CODE, END_REASON, HOST, ID, LIMITS, NAMESPACE, PROJECT, ROUTE, SCHEDULE, SESSION_OUTCOME, SESSION_STATE, STATUS, TEXT } from './constants.js'
+import { ACTIVITY, CLOSE, CLOSED_STATUSES, CODE, END_REASON, HOST, ID, LIMITS, NAMESPACE, PROCEDURE, PROJECT, ROUTE, SCHEDULE, SESSION_OUTCOME, SESSION_STATE, STATUS, TEXT } from './constants.js'
 import { addTasks, changeMemo, checkFields, checkVersion, invalid, isRecord, readArgs, refusal, refusalValue, revisedTask, taskText, transitionError, updateTask } from './board.js'
 import { isTimeZone } from './time-zone.js'
-import { activeBindings, attach, closeBindings, sessionKey, sessionsOf, withActivity, withStatus, withTasks, zoneOf } from './tasks.js'
+import { activeBindings, attach, closeBindings, sessionKey, sessionsOf, settleProcedure, withActivity, withStatus, withTasks, zoneOf } from './tasks.js'
 import { OWNER_CLOSE, instructionOf, ownedTask, ownerArgs, reopenCommit } from './owner.js'
 import { closeCommit, closePlan, closeRecord, isClosed, worthTelling } from './close.js'
 import { CLOSE_TEXT, OWNER_TEXT } from './wake.js'
 import { boardView } from './view.js'
-import { REVIEW, decisionRefusal, workersRefusal } from './reviews.js'
+import { REVIEW, decisionRefusal, normalizeReview, workersRefusal } from './reviews.js'
 import { claimOf, createProject, deletionScope, projectArgs, projection, renameProject, resolveProject } from './projects.js'
+import {
+  availableTo, createProcedure, deleteProcedure, isComplete, libraryEntry, procedureArgs, sentBackStep, stepArgs, stepReviewOf, stepped, unstaffed, updateProcedure,
+} from './procedures.js'
+import { transitionRefusal } from './rules.js'
 
 export const newId = (prefix) => prefix + randomUUID()
 const taskIn = (doc, taskId) => {
@@ -23,6 +27,9 @@ const taskIn = (doc, taskId) => {
   return task
 }
 const closeNotice = (closed) => (worthTelling(closed) ? CLOSE_TEXT.notice(closed) : undefined)
+const stepCloseNotice = (closed) => (worthTelling(closed) ? CLOSE_TEXT.stepNotice(closed) : undefined)
+/** The bindings of a task's procedure steps `stepIds`: a step close ends only these. */
+const ofSteps = (stepIds) => (binding) => stepIds.includes(binding.stepId)
 /** The owner route's Project deletion body: the manager tool's delete without its `action`. */
 const OWNER_DELETE_ARGS = Object.freeze(['id', 'confirm_token'])
 const sessionOut = (binding, outcome) => ({ taskId: binding.taskId, bindingId: binding.bindingId, sessionId: binding.sessionId, targetId: binding.targetId, outcome })
@@ -88,10 +95,10 @@ export function createService({ store, sessions, stateOf, scheduler, instance, m
       checkVersion(task, args.expectedVersion)
       // A closed task never has sessions (close.js); reopening it is the owner's.
       if (isClosed(task)) throw refusal(CODE.taskClosed, 'taskId')
-      const claim = { taskId: task.id, targetId: target.targetId, endpointEpoch: target.endpointEpoch, sessionId: args.sessionId, title }
+      const claim = { taskId: task.id, targetId: target.targetId, endpointEpoch: target.endpointEpoch, sessionId: args.sessionId, title, stepId: args.stepId }
       const done = attach(doc, claim, { at, newId, closing: closingSessions.has(sessionKey(claim)) })
       return {
-        doc: done.doc, bindingId: done.binding.bindingId, from: done.from, to: done.to,
+        doc: done.doc, bindingId: done.binding.bindingId, stepId: done.binding.stepId ?? null, from: done.from, to: done.to, unstaffed: done.unstaffed,
         sessionState: sessions.stateOf(target.targetId, target.endpointEpoch, args.sessionId),
       }
     })
@@ -134,7 +141,8 @@ export function createService({ store, sessions, stateOf, scheduler, instance, m
    * one at a time (`closeTail`), each planning from what the previous committed; nothing is stopped
    * while the board cannot be written, or for a task a Project deletion has claimed unless this close
    * is that deletion's own (`operationId`).
-   * @param close - `{taskId, check(doc), reason, endReason, noticePrefix, change(doc, at), record(doc, {results, overtaken, at}), notice(args), ownerApproval?, operationId?}`
+   * @param close - `{taskId, check(doc), reason, endReason, noticePrefix, change(doc, at), record(doc, {results, overtaken, at}), notice(args), ownerApproval?, operationId?, select?}`
+   *   `select(binding)`: only these of the task's bindings are stopped, detached and released (a procedure step's)
    * @returns {Promise<{ok, revision, results, overtaken, ...extra}>} `extra`: what `change` returned beside its doc
    */
   let closeTail = Promise.resolve()
@@ -144,20 +152,20 @@ export function createService({ store, sessions, stateOf, scheduler, instance, m
     return run
   }
   const closeTask = (close) => enqueueClose(() => closeNow(close))
-  async function closeNow({ taskId, check, reason, endReason, noticePrefix, change, record = (doc) => doc, notice, ownerApproval, operationId }) {
+  async function closeNow({ taskId, check, reason, endReason, noticePrefix, change, record = (doc) => doc, notice, ownerApproval, operationId, select }) {
     if (!store.canWrite()) throw refusal(CODE.unavailable)
     const current = store.read()
     if (claimOf(current)?.tasks.has(taskId) && current.deletion.operation_id !== operationId) throw refusal(CODE.projectDeleting)
     await check(store.read())
     const unhold = scheduler.hold(taskId)
     try {
-      const plan = closePlan(store.read(), taskId)
+      const plan = closePlan(store.read(), taskId, select)
       for (const binding of plan) closingSessions.add(sessionKey(binding))
       const stopped = new Map()
       for (const binding of plan) stopped.set(binding.bindingId, await sessionCall(binding, HOST.sessionStop, reason))
       let closed
       await store.change((doc) => {
-        closed = closeCommit(doc, { taskId, endReason, at: now(), change })
+        closed = closeCommit(doc, { taskId, endReason, at: now(), change, select })
         // Only this owner's successful Approve commit suppresses its sidebar edge. While the
         // sessions are stopping, a different write can still move the task and must be observed.
         return { doc: closed.doc, ownerApprovedTaskId: ownerApproval && !closed.overtaken ? taskId : undefined, operationId }
@@ -239,12 +247,12 @@ export function createService({ store, sessions, stateOf, scheduler, instance, m
   }
 
   /** Reserve the decision and its stable coordinator message in the same commit as the status. */
-  function recordDecision(doc, { taskId, reviewId }, { action, detail, feedback, closed, instruction }, at) {
+  function recordDecision(doc, { taskId, reviewId }, { action, detail, feedback, closed, instruction, wake = true }, at) {
     const task = taskIn(doc, taskId)
     const next = withActivity(doc, taskId, ACTIVITY.review, feedback === undefined ? action : action + ': ' + feedback, at)
     const notice = {
       noticeId: SCHEDULE.notice.owner + reviewId, taskIds: [taskId],
-      text: REVIEW.notice(task, action, detail, feedback), wake: true, owner: true, ...(closed ? { closed: true } : {}), ...(instruction ? { instruction: true } : {}),
+      text: REVIEW.notice(task, action, detail, feedback), wake, owner: true, ...(closed ? { closed: true } : {}), ...(instruction ? { instruction: true } : {}),
     }
     return { ...next, outbox: [...next.outbox, notice] }
   }
@@ -263,7 +271,7 @@ export function createService({ store, sessions, stateOf, scheduler, instance, m
     let refused
     const done = await closeTask({
       taskId: args.taskId, reason: close.reason, endReason: close.endReason, noticePrefix: SCHEDULE.notice.owner,
-      ownerApproval: decision !== undefined,
+      ownerApproval: close === OWNER_CLOSE.approve, select: close.selector(store.read(), args),
       check: async (doc) => {
         if (!decision) return close.check(doc, args)
         await verifyDecision(args)
@@ -275,7 +283,7 @@ export function createService({ store, sessions, stateOf, scheduler, instance, m
         refused = decision && decisionRefusal(task, args.reviewId, [])
         if (refused) return undefined
         try {
-          const next = close.change(doc, task, args.expectedVersion, at)
+          const next = close.change(doc, task, args, at)
           return next && { doc: decision ? recordDecision(next, args, decision, at) : next }
         } catch (error) {
           if (error.code !== CODE.stale) throw error
@@ -285,7 +293,7 @@ export function createService({ store, sessions, stateOf, scheduler, instance, m
         }
       },
       record: (doc, outcome) => close.record(doc, args.taskId, outcome),
-      notice: (closed) => decision && !closed.overtaken ? closeNotice(closed) : close.notice(closed),
+      notice: (closed) => decision && !closed.overtaken ? close.closedNotice(closed) : close.notice(closed),
     })
     const sessions = sessionsOut(done.results)
     const task = taskOut(args.taskId)
@@ -299,10 +307,16 @@ export function createService({ store, sessions, stateOf, scheduler, instance, m
   }
   const drop = (body) => ownerClose(OWNER_CLOSE.drop, ownerArgs(body))
 
+  /** A step review's step (the owner, Q8: the same decisions route to it by its review ID), or undefined. */
+  const reviewedStep = (args) => stepReviewOf(store.read().tasks.find((task) => task.id === args.taskId), args.reviewId)
+
   function approve(body) {
     const args = ownerArgs(body)
     reviewIdOf(args)
     const feedback = args.feedback === undefined ? undefined : taskText(args.feedback, REVIEW.feedback, 'feedback')
+    const step = reviewedStep(args)
+    // Not a task close: Fishball hears it once, as information; the gate or completion wakes it.
+    if (step) return ownerClose(OWNER_CLOSE.approveStep, args, { action: REVIEW.step.approved, detail: REVIEW.step.approvedDetail(step), feedback, wake: false })
     return ownerClose(OWNER_CLOSE.approve, args, { action: REVIEW.approved, detail: REVIEW.approvedDetail, feedback, closed: true })
   }
 
@@ -320,8 +334,14 @@ export function createService({ store, sessions, stateOf, scheduler, instance, m
       const task = taskIn(doc, args.taskId)
       const refused = decisionRefusal(task, args.reviewId, sessionsFor(doc)(task.id))
       if (refused) throw refused
-      const next = withStatus(doc, task, STATUS.todo, at)
-      return { doc: recordDecision(next, args, { action: REVIEW.sentBack, detail: REVIEW.sentBackDetail, feedback, instruction: true }, at) }
+      // A step review sent back reopens that step; the task returns to todo as a task Send back does.
+      const step = stepReviewOf(task, args.reviewId)
+      const reopened = step ? revisedTask(task, { procedure: sentBackStep(task.procedure, step.id) }, at) : task
+      const next = withStatus({ ...doc, tasks: doc.tasks.with(doc.tasks.indexOf(task), reopened) }, reopened, STATUS.todo, at)
+      const decision = step
+        ? { action: REVIEW.step.sentBack, detail: REVIEW.step.sentBackDetail(step) }
+        : { action: REVIEW.sentBack, detail: REVIEW.sentBackDetail }
+      return { doc: recordDecision(next, args, { ...decision, feedback, instruction: true }, at) }
     })
     return { ...result, task: taskOut(args.taskId) }
   }
@@ -335,6 +355,94 @@ export function createService({ store, sessions, stateOf, scheduler, instance, m
     }))
     return { ...done, task: taskOut(args.taskId) }
   }
+
+  // ---- Procedures ----------------------------------------------------------------------------
+
+  /**
+   * One step change on the task's copy (docs/design/taskboard-procedure §2.2–§2.4) as the writer
+   * applies it: the procedure, its activity line, a filed step or task review, and the procedure's
+   * hold (rule 0b) in the same commit. `closing`: the steps whose sessions the close ends.
+   */
+  function stepCommit(doc, args, at) {
+    const task = taskIn(doc, args.taskId)
+    checkVersion(task, args.expectedVersion)
+    if (isClosed(task)) throw refusal(CODE.taskClosed, 'taskId')
+    // A task awaiting its final review has a complete procedure: the owner decides it first.
+    if (task.status === STATUS.awaitingReview) throw refusal(CODE.procedureComplete, 'taskId')
+    const sessions = sessionsFor(doc)(task.id)
+    // A review step's done files its review once that step's own workers are verified idle.
+    const stepReview = () => {
+      if (args.review === undefined) throw refusal(CODE.reviewRequired, 'review')
+      const busy = workersRefusal(sessions.filter((session) => session.stepId === args.stepId))
+      if (busy) throw busy
+      return normalizeReview(args.review, at, newId)
+    }
+    const { procedure, closing, step } = stepped(task.procedure, { ...args, review: stepReview }, { at, newId })
+    const finishing = isComplete(procedure) && !isComplete(task.procedure)
+    const taskReview = args.review !== undefined && !step?.review
+    if (taskReview && !finishing) invalid('review')
+    const index = doc.tasks.indexOf(task)
+    let next = withTasks(doc, doc.tasks.with(index, revisedTask(task, { procedure }, at)), { at })
+    next = settleProcedure(withActivity(next, task.id, ACTIVITY.step, PROCEDURE.activity(args.action, step), at), task.id, at)
+    if (taskReview) {
+      // The last stage done with the task's review in the same call: awaiting_review, under the status rules.
+      const reviewed = next.tasks[index]
+      const refused = transitionRefusal({ task: reviewed, to: STATUS.awaitingReview, sessions: sessionsFor(next)(task.id).filter((session) => !closing.includes(session.stepId)) })
+      if (refused) throw transitionError(refused)
+      next = withTasks(next, next.tasks.with(index, revisedTask(reviewed, { status: STATUS.awaitingReview, review: normalizeReview(args.review, at, newId) }, at)), { at })
+    }
+    return { doc: next, closing }
+  }
+
+  /**
+   * Fishball's taskboard_step. Ending steps (done, skip, redo) stop, detach and release only their
+   * sessions through the one close sequence (closeTask with a step selector); a review step's done
+   * keeps its session; revise ends none. Checked before any stop and applied again in the commit.
+   */
+  async function step(args) {
+    stepArgs(args)
+    let closing = []
+    let refused
+    const done = await closeTask({
+      taskId: args.taskId, reason: PROCEDURE.reason, endReason: END_REASON.closed, noticePrefix: SCHEDULE.notice.close,
+      check: (doc) => { closing = stepCommit(doc, args, now()).closing },
+      select: (binding) => closing.includes(binding.stepId),
+      change: (doc, at) => {
+        try { return stepCommit(doc, args, at) } catch (error) { refused = error; return undefined }
+      },
+      notice: stepCloseNotice,
+    })
+    if (refused) throw refused
+    const doc = store.read()
+    const task = taskIn(doc, args.taskId)
+    return {
+      ok: true, revision: done.revision, task: taskOut(task.id), sessions: sessionsOut(done.results),
+      unstaffed: task.procedure ? unstaffed(task.procedure, activeBindings(doc, task.id)) : [],
+    }
+  }
+
+  const procedureWrite = (change) => write((doc, at) => {
+    const { doc: next, id } = change(doc, at)
+    return { doc: next, procedure: libraryEntry(next, projection(next), next.procedures.find((item) => item.id === id)) }
+  })
+
+  /** taskboard_procedure: list (a Project's available ones, or all), create, update, delete. */
+  function procedure(args) {
+    procedureArgs(args)
+    switch (args.action) {
+      case PROCEDURE.action.list: {
+        const doc = store.read()
+        const projects = projection(doc)
+        const items = args.project === undefined ? doc.procedures : availableTo(doc, resolveProject(doc, args.project, 'project', projects).id)
+        return { ok: true, revision: doc.revision, procedures: items.map((item) => libraryEntry(doc, projects, item)) }
+      }
+      case PROCEDURE.action.create: return procedureWrite((doc, at) => createProcedure(doc, args, at, newId))
+      case PROCEDURE.action.update: return procedureWrite((doc, at) => updateProcedure(doc, args, at))
+      default: return write((doc) => deleteProcedure(doc, args))
+    }
+  }
+  /** The owner's library writes: the tool's create, update and delete (the board already lists them). */
+  const ownerProcedure = (body) => (isRecord(body) && body.action === PROCEDURE.action.list ? invalid('action') : procedure(body))
 
   // ---- Projects ------------------------------------------------------------------------------
 
@@ -455,6 +563,7 @@ export function createService({ store, sessions, stateOf, scheduler, instance, m
         ...doc,
         tasks: doc.tasks.map((task) => (tasks.has(task.id) ? revisedTask(task, { project_id: PROJECT.defaultId }, at) : task)),
         projects: doc.projects.filter((item) => !removed.has(item.id)),
+        procedures: doc.procedures.filter((item) => !removed.has(item.project_id)),
         deletion: null,
         deletions: [...doc.deletions, { token: claim.token, deleted }].slice(-LIMITS.deletionReceipts),
         outbox: told ? [...doc.outbox, notice] : doc.outbox,
@@ -500,6 +609,6 @@ export function createService({ store, sessions, stateOf, scheduler, instance, m
     project,
     deleteProject: (body) => { checkFields(body, OWNER_DELETE_ARGS); return deleteProject(body, PROJECT.caller.owner) },
     attach: attachSession, detach: detachSession, settings, drop, approve, sendBack, reopen,
-    closeTask, recoverDeletion,
+    closeTask, recoverDeletion, procedure, ownerProcedure, step,
   })
 }

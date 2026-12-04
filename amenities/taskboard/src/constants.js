@@ -77,6 +77,8 @@ export const TRANSITION_CODE = Object.freeze({
   stateUnknown: 'SESSION_STATE_UNKNOWN',
   notAllowed: 'STATUS_TRANSITION_NOT_ALLOWED',
   initialTodo: 'INITIAL_STATUS_MUST_BE_TODO',
+  /** A procedure task reaches awaiting_review only after its last stage, and is never set done by hand. */
+  procedureIncomplete: 'PROCEDURE_INCOMPLETE',
 })
 /** The recovery line each transition refusal carries. */
 export const TRANSITION_HINT = Object.freeze({
@@ -87,6 +89,7 @@ export const TRANSITION_HINT = Object.freeze({
   [TRANSITION_CODE.stateUnknown]: 'An attached session\'s state is unknown (its DSH is not connected). Wait until it is known, or detach it, then change the status. Marking it done or dropped is allowed now: its sessions are detached (one that cannot be reached is named in the result).',
   [TRANSITION_CODE.notAllowed]: 'Pick one of the allowed statuses. The table: ' + MANUAL_TABLE_TEXT + '. For rework on an awaiting_review task, prompt its attached session: once it runs, the task is in_progress again.',
   [TRANSITION_CODE.initialTodo]: 'New tasks start as todo; attach a session to start one.',
+  [TRANSITION_CODE.procedureIncomplete]: 'This task follows a procedure. Finish its open steps with taskboard_step (done or skip); the last one may carry the review that moves it to awaiting_review. A procedure task is never set done by hand: the owner approves its review. You can always set dropped.',
 })
 
 export const CODE = Object.freeze({
@@ -121,6 +124,17 @@ export const CODE = Object.freeze({
   targetAmbiguous: 'TARGET_AMBIGUOUS',
   /** An attach to a done or dropped task: a closed task never has sessions (the user, 2026-11-30). */
   taskClosed: 'TASK_CLOSED',
+  /** Procedures (docs/design/taskboard-procedure): the library, a task's steps and their attachments. */
+  procedureNotFound: 'PROCEDURE_NOT_FOUND',
+  procedureNameTaken: 'PROCEDURE_NAME_TAKEN',
+  procedureStarted: 'PROCEDURE_STARTED',
+  procedureComplete: 'PROCEDURE_COMPLETE',
+  noProcedure: 'NO_PROCEDURE',
+  stepNotFound: 'STEP_NOT_FOUND',
+  stepNotOpen: 'STEP_NOT_OPEN',
+  stepRequired: 'STEP_REQUIRED',
+  stepAlreadyStaffed: 'STEP_ALREADY_STAFFED',
+  reviewRequired: 'REVIEW_REQUIRED',
   ...TRANSITION_CODE,
 })
 
@@ -153,6 +167,8 @@ export const ID = Object.freeze({
   deletion: 'pd_',
   memo: 'm_',
   binding: 'b_',
+  procedure: 'pr_',
+  step: 'ps_',
   /** The UI's short session label: 'S-' and the first characters of the remote id. */
   shortSessionPrefix: 'S-',
 })
@@ -163,7 +179,15 @@ export const ID = Object.freeze({
  * set over any earlier block, the owner's or an expiry's (the user: keep it simple, don't track who
  * set blocked). Never on a done or dropped task: attached sessions do not move those.
  */
-export const BLOCKED_REASON = Object.freeze({ waitingForOwner: 'waiting_for_owner' })
+export const BLOCKED_REASON = Object.freeze({
+  waitingForOwner: 'waiting_for_owner',
+  /** A procedure's step gate: no session on any open step of the current stage (procedures.js procedureHold). */
+  nextStep: 'next_step',
+  /** Every remaining step of the current stage waits on the owner's step review. */
+  stepReview: 'step_review',
+})
+/** The host's procedure reasons: the host sets and lifts them, Fishball never writes them. */
+export const PROCEDURE_REASONS = Object.freeze([BLOCKED_REASON.nextStep, BLOCKED_REASON.stepReview])
 /** `dropped`: the owner's Drop and a Project deletion; `closed`: any other close (Fishball's, the owner's Approve). */
 export const END_REASON = Object.freeze({ detached: 'detached', released: 'released', retired: 'retired', dropped: 'dropped', closed: 'closed' })
 /**
@@ -177,7 +201,7 @@ export const CLOSE = Object.freeze({
   reason: Object.freeze({ fishball: 'Fishball closed the task this session worked on.' }),
 })
 /** `review`: a review filed, closed or decided. `owner`: the owner's Drop, Approve or Reopen. `project`: a Project deletion's close. */
-export const ACTIVITY = Object.freeze({ wake: 'wake', return: 'return', update: 'update', status: 'status', attach: 'attach', detach: 'detach', skip: 'skip', review: 'review', owner: 'owner', project: 'project' })
+export const ACTIVITY = Object.freeze({ wake: 'wake', return: 'return', update: 'update', status: 'status', attach: 'attach', detach: 'detach', skip: 'skip', review: 'review', owner: 'owner', project: 'project', step: 'step' })
 export const PAUSE_REASON = Object.freeze({ ownerStop: 'owner-stop' })
 
 /**
@@ -187,8 +211,9 @@ export const PAUSE_REASON = Object.freeze({ ownerStop: 'owner-stop' })
  * are never read. The shared per-session `taskboard_sessions` table is not ours to open.
  */
 export const STORE = Object.freeze({
-  domain: 'fishball_task_scopes_v3', version: 1, emptyRevision: 0,
-  retired: Object.freeze(['fishball_task_scopes', 'fishball_task_scopes_v2', 'fishball_taskboard']),
+  domain: 'fishball_task_scopes_v3_1', version: 1, emptyRevision: 0,
+  // v3.1 adds procedures with no reader of the v3 board (the owner, 2026-12-04: wipe v3 once).
+  retired: Object.freeze(['fishball_task_scopes', 'fishball_task_scopes_v2', 'fishball_taskboard', 'fishball_task_scopes_v3']),
   /** dsh-storage-json keeps a single-layout unit at `<profile home>/storages/<name>.json`. */
   directory: 'storages', extension: '.json',
 })
@@ -224,6 +249,27 @@ export const TOOL = Object.freeze({
   project: 'taskboard_project',
   attach: 'taskboard_attach',
   detach: 'taskboard_detach',
+  procedure: 'taskboard_procedure',
+  step: 'taskboard_step',
+})
+
+/**
+ * Procedures (docs/design/taskboard-procedure; the owner's limits, Q9): ordered stages of one or more
+ * parallel steps. A task copies one at use; library records and task copies never share state.
+ * Names follow the Project name grammar (projects.js projectName).
+ */
+export const PROCEDURE = Object.freeze({
+  stages: Object.freeze({ min: 1, max: 20 }),
+  steps: Object.freeze({ min: 1, max: 5 }),
+  stepNameChars: Object.freeze({ min: 1, max: 200 }),
+  instructionChars: Object.freeze({ min: 0, max: 2000 }),
+  perBoard: 100,
+  action: Object.freeze({ list: 'list', create: 'create', update: 'update', delete: 'delete' }),
+  stepAction: Object.freeze({ done: 'done', skip: 'skip', redo: 'redo', revise: 'revise' }),
+  state: Object.freeze({ pending: 'pending', open: 'open', review: 'review', done: 'done', skipped: 'skipped' }),
+  /** Why the connector is told a step's session is stopped and given back. */
+  reason: 'The procedure step this session worked on ended.',
+  activity: (action, step) => (step ? action + ' ' + step.id + ' ' + JSON.stringify(step.name) : action),
 })
 
 /** The guide's prompt section, right after the persona prefix (past core's private-skills section). */
@@ -245,6 +291,8 @@ export const ROUTE = Object.freeze({
   reopen: '/api/fishball-taskboard/reopen',
   /** The owner's Project deletion: `{id}` previews, `{id, confirm_token}` commits (the manager tool's same service). */
   projectDelete: '/api/fishball-taskboard/project/delete',
+  /** The owner's procedure library: `{action: 'create' | 'update' | 'delete', ...}` (the manager tool's same service). */
+  procedure: '/api/fishball-taskboard/procedure',
   models: '/api/fishball-taskboard/models',
   zoneParam: 'tz',
   get: 'GET',
@@ -329,6 +377,7 @@ export const APPROVE = Object.freeze({
   reason: 'The owner approved the task this session worked on.',
   hint: Object.freeze({
     notAwaiting: 'This task is no longer awaiting review, so it was not approved. Check its current status on the board.',
+    stepNotInReview: 'This step is no longer awaiting review, so it was not approved. Check the task on the board.',
   }),
 })
 

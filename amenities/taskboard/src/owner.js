@@ -5,11 +5,12 @@
  * its tools. Pure: the caller passes the clock and ids; Drop and Approve run through the shared close
  * (close.js, service.js closeTask), which stops, detaches and releases the sessions.
  */
-import { ACTIVITY, APPROVE, CODE, END_REASON, OWNER, STATUS, TRANSITION_CODE } from './constants.js'
-import { checkVersion, codePoints, invalid, isRecord, refusal, transitionError } from './board.js'
-import { sessionsOf, withActivity, withStatus } from './tasks.js'
-import { isClosed } from './close.js'
-import { OWNER_TEXT, wakeEntry } from './wake.js'
+import { ACTIVITY, APPROVE, CODE, END_REASON, OWNER, PROCEDURE, STATUS, TRANSITION_CODE } from './constants.js'
+import { checkVersion, codePoints, invalid, isRecord, refusal, revisedTask, transitionError } from './board.js'
+import { sessionsOf, settleProcedure, withActivity, withStatus } from './tasks.js'
+import { isClosed, worthTelling } from './close.js'
+import { CLOSE_TEXT, OWNER_TEXT, wakeEntry } from './wake.js'
+import { approvedStep, stepReviewOf } from './procedures.js'
 
 const ALLOWED = Object.freeze({ drop: Object.freeze([STATUS.dropped]), approve: Object.freeze([STATUS.done]), reopen: Object.freeze([STATUS.todo]) })
 
@@ -73,6 +74,11 @@ const OWNER_CLOSE_KIND = Object.freeze({
     reason: APPROVE.reason, endReason: END_REASON.closed, from: (task) => task.status === STATUS.awaitingReview, to: ALLOWED.approve, hint: APPROVE.hint.notAwaiting,
     activity: OWNER_TEXT.approveActivity, notice: OWNER_TEXT.approveNotice, overtaken: OWNER_TEXT.approveOvertaken,
   }),
+  // A step review's Approve (the owner, Q8): the same route and checks, but it ends the step, not the task.
+  approveStep: Object.freeze({
+    reason: PROCEDURE.reason, endReason: END_REASON.closed, to: ALLOWED.approve, hint: APPROVE.hint.stepNotInReview,
+    activity: OWNER_TEXT.stepApproveActivity, overtaken: OWNER_TEXT.approveOvertaken,
+  }),
 })
 
 /** One owner close (`kind`: drop or approve) as the parts of service.js closeTask. */
@@ -92,11 +98,15 @@ class OwnerClose {
     return task
   }
   /** Apply the close only if it still applies to the same version after stopping the sessions. */
-  change(doc, task, expectedVersion, at) {
+  change(doc, task, args, at) {
     if (!this.kind.from(task)) return undefined
-    checkVersion(task, expectedVersion)
+    checkVersion(task, args.expectedVersion)
     return withStatus(doc, task, this.kind.to[0], at)
   }
+  /** Which of the task's bindings it stops and releases: every one (a task close). */
+  selector() { return undefined }
+  /** Fishball's notice of a decided close: only a session that could not be stopped or released. */
+  closedNotice(closed) { return worthTelling(closed) ? CLOSE_TEXT.notice(closed) : undefined }
   /** The owner's activity line, once the sessions' outcomes are known; none for an overtaken close. */
   record(doc, taskId, { results, overtaken, at }) {
     return overtaken ? doc : withActivity(doc, taskId, ACTIVITY.owner, this.kind.activity(results), at)
@@ -106,7 +116,27 @@ class OwnerClose {
     return (overtaken ? results.length > 0 && this.kind.overtaken(before, results) : this.kind.notice(before, results)) || undefined
   }
 }
-export const OWNER_CLOSE = Object.freeze({ drop: new OwnerClose('drop'), approve: new OwnerClose('approve') })
+/**
+ * The owner's Approve of a step review: the step's sessions only are stopped, detached and released, the
+ * step is done and the procedure may advance (its gate or its completion then wakes Fishball); the task
+ * stays open. Always a decision (service.js ownerClose), so check and notice are the decided ones.
+ */
+class StepApproval extends OwnerClose {
+  constructor() { super('approveStep') }
+  change(doc, task, args, at) {
+    const step = stepReviewOf(task, args.reviewId)
+    if (!step) return undefined
+    checkVersion(task, args.expectedVersion)
+    const next = { ...doc, tasks: doc.tasks.with(doc.tasks.indexOf(task), revisedTask(task, { procedure: approvedStep(task.procedure, step.id, at) }, at)) }
+    return settleProcedure(withActivity(next, task.id, ACTIVITY.step, PROCEDURE.activity(PROCEDURE.stepAction.done, step), at), task.id, at)
+  }
+  selector(doc, args) {
+    const step = stepReviewOf(doc.tasks.find((task) => task.id === args.taskId), args.reviewId)
+    return (binding) => step !== undefined && binding.stepId === step.id
+  }
+  closedNotice(closed) { return worthTelling(closed) ? CLOSE_TEXT.stepNotice(closed) : undefined }
+}
+export const OWNER_CLOSE = Object.freeze({ drop: new OwnerClose('drop'), approve: new OwnerClose('approve'), approveStep: new StepApproval() })
 
 /**
  * Reopen to passive Todo (a closed task has no sessions, so none is started); the owner's

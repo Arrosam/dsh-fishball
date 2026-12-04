@@ -14,16 +14,17 @@ import { transitionRefusal } from './rules.js'
 import { normalizeReview } from './reviews.js'
 import { armWatch } from './watches.js'
 import { projectById, projection, resolveProject } from './projects.js'
+import { snapshotOf } from './procedures.js'
 
 /**
  * Every accepted key. Anything else (the withdrawn `parentId`, `subtasks` and `progress` above all)
  * is refused by name before any value is read, so no normalization can drop it silently.
  */
 const FIELD = Object.freeze({
-  addItem: Object.freeze(['title', 'note', 'status']),
+  addItem: Object.freeze(['title', 'note', 'status', 'procedure']),
   addArgs: Object.freeze(['project', 'tasks']),
-  update: Object.freeze(['title', 'note', 'status']),
-  updateArgs: Object.freeze(['id', 'title', 'note', 'status', 'expectedVersion', 'block', 'review', 'watch', 'project_id']),
+  update: Object.freeze(['title', 'note', 'status', 'procedure']),
+  updateArgs: Object.freeze(['id', 'title', 'note', 'status', 'expectedVersion', 'block', 'review', 'watch', 'project_id', 'procedure']),
   /** A move is its own shape: only these may travel with `project_id`. */
   moveArgs: Object.freeze(['id', 'project_id', 'expectedVersion']),
   readArgs: Object.freeze(['taskIds', 'project']),
@@ -121,6 +122,7 @@ export function addTasks(doc, args, at, newId) {
       id: newId(ID.task), project_id: project.id,
       title: TASK_FIELD.title(fields.title, path + '.title'), note: TASK_FIELD.note(fields.note, path + '.note'),
       status: initialStatus(given.status, path + '.status'),
+      ...(given.procedure === undefined ? {} : { procedure: snapshotOf(doc, project.id, given.procedure, newId, path + '.procedure') }),
       version: LIMITS.firstVersion, createdAt: at, updatedAt: at,
     }
   })
@@ -153,16 +155,26 @@ function taskIndex(doc, args) {
   return index
 }
 
+/**
+ * A procedure set, replaced or removed (null) before work starts: only on a todo task that never had a
+ * binding (the design §3); afterwards PROCEDURE_STARTED, and taskboard_step revise changes what remains.
+ */
+function replacedProcedure(doc, task, value, newId) {
+  if (task.status !== STATUS.todo || doc.bindings.some((binding) => binding.taskId === task.id)) refuse(CODE.procedureStarted, 'procedure')
+  return value === null ? undefined : snapshotOf(doc, task.project_id, value, newId, 'procedure')
+}
+
 /** taskboard_update: one task's title / note / status under the status rules, or a move. */
 export function updateTask(doc, args, at, sessionsOf, { newId } = {}) {
   checkFields(args, FIELD.updateArgs)
   if (Object.hasOwn(args, 'project_id')) return moveTask(doc, args, at)
   const names = FIELD.update.filter((name) => Object.hasOwn(args, name))
   if (names.length === 0) refuse(CODE.invalidInput, FIELD.update.join('|'))
-  const changes = Object.fromEntries(names.map((name) => [name, TASK_FIELD[name](args[name], name)]))
+  const changes = Object.fromEntries(names.filter((name) => name !== 'procedure').map((name) => [name, TASK_FIELD[name](args[name], name)]))
   const index = taskIndex(doc, args)
   const previous = doc.tasks[index]
   checkVersion(previous, args.expectedVersion)
+  if (Object.hasOwn(args, 'procedure')) changes.procedure = replacedProcedure(doc, previous, args.procedure, newId)
   if (changes.status !== undefined) {
     const refused = transitionRefusal({ task: previous, to: changes.status, sessions: sessionsOf(previous.id) })
     if (refused) throw transitionError(refused)
