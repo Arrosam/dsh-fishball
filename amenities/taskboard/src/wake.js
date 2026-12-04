@@ -7,7 +7,7 @@ const HOLDING_STATES = Object.freeze([SESSION_STATE.running, SESSION_STATE.waiti
 
 /** The instruction each entry ends with, chosen from the task's status at issue (never composed by a model). */
 export const WAKE_TEXT = Object.freeze({
-  [STATUS.todo]: `Attach a managed session to this task (${TOOL.attach}) to start it; the host moves it to in_progress on attach, and you cannot set in_progress yourself. A todo task does not wake you again. You may also mark it dropped.`,
+  [STATUS.todo]: `Attach a managed session to this task (${TOOL.attach}) to start it; the host moves it to in_progress on attach, and you cannot set in_progress yourself. Until it leaves todo, the owner's instruction wakes you again after each of your turns. You may also mark it dropped.`,
   [STATUS.blocked]: 'Constraint lifted, task still blocked. Review the condition and move the task forward.',
   dependencyChanged: 'Dependency status changed; check current Task Board context before deciding what to do.',
   [STATUS.inProgress]: 'No attached session is running. Mark this task blocked, awaiting_review, done or dropped, or prompt its attached session(s) to continue (a running session keeps the task in_progress).',
@@ -86,13 +86,13 @@ export const CLOSE_TEXT = Object.freeze({
 
 export const canRemind = (task, sessions) => !HOLDING_STATES.some((state) => anyIn(sessions, state))
 
-/** Only unattended in_progress work starts a coordinator turn by its status; todo is passive. */
-export const isEligible = ({ task, sessions }) => task.status === STATUS.inProgress && canRemind(task, sessions)
+/** Unattended in_progress work and an unlocked block start a coordinator turn by their status; todo is passive. */
+export const isEligible = ({ task, sessions }) => (task.status === STATUS.inProgress || isUnlocked(task)) && canRemind(task, sessions)
 
 /**
- * A lifted constraint of a still-blocked task (its hook resolved). It is reported only beside an
- * independently eligible delivery, never as a wake of its own (docs/design/taskboard-v3 "Wake vs
- * reminder"), and keeps being reported until Fishball moves the task on.
+ * A lifted constraint of a still-blocked task (its hook resolved). It wakes Fishball by itself and
+ * keeps waking it until Fishball moves the task on (the owner, 2026-12-05, replacing v3's "no
+ * standalone Blocked wake").
  */
 export const isUnlocked = (task) => task.status === STATUS.blocked && task.block?.unlockedAt != null
 

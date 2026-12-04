@@ -522,7 +522,10 @@ The user: the English original of a managed session's question must never reach 
 The owner-approved [v3 design](<../docs/design/taskboard-v3/README.md>) (implemented 2026-12-04) replaces
 the task tree with flat tasks in nestable Projects (board folders with a Default Project), drops
 task progress, makes Send back decide the filed review, and lets only unattended In progress work
-wake Fishball by its status. **Alpha policy (the owner):** until the switch from alpha to beta, an
+wake Fishball by its status. **Persistent wakes (the owner, 2026-12-05):** unattended In progress,
+unlocked blocks, fired watches and the owner's Reopen/Send back keep waking an idle Fishball after
+each of its settled turns until resolved, at least 30 s apart; the once-per-episode suppression after
+a notice-only turn is removed. **Alpha policy (the owner):** until the switch from alpha to beta, an
 upgrade may destroy earlier data with no compatibility, import or rollback. V3 deletes the earlier
 board domains once and starts empty. See [the Task Board contract](<docs/plugins/fishball-taskboard.md>).
 

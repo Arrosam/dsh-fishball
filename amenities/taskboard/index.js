@@ -74,7 +74,6 @@ export async function apply(ctx) {
     let live
     let pollContext
     let pendingStop
-    let repeatProgress = true
     let settleTimer
     disposers.push(() => { disposed = true; clearTimeout(settleTimer) })
     // The turn-end event can precede the idle edge. Do not reserve against the previous stop then.
@@ -146,7 +145,7 @@ export async function apply(ctx) {
       await refresh()
       if (pendingStop !== stopKey) return
       pendingStop = undefined
-      await scheduler.evaluate(stopKey, { repeatProgress })
+      await scheduler.evaluate(stopKey)
     }
     disposers.push(instance.manager.registerSetup(NAMESPACE, (agentCtx, agent) => {
       live = agent
@@ -158,16 +157,8 @@ export async function apply(ctx) {
       for (const tool of createTools({ service, isManager, notManager: { ok: false, code: CODE.notManager }, writeWatchHook })) agentCtx.tools.register(tool)
       registerGuide(agentCtx)
       registerReminder(agentCtx, agent, store)
-      let boardOnly = false
-      let receivedOtherInput = false
       agentCtx.on(HOST.sessionEvent, (session, event) => {
         if (session !== agent.session) return
-        if (event.type === HOST.turnStart) { boardOnly = false; receivedOtherInput = false }
-        if (event.type === HOST.userMessage) {
-          const source = event.data?.source
-          if (source?.kind === HOST.noticeSource && source.pluginId === NAMESPACE) boardOnly = true
-          else if (source?.kind === HOST.humanSource || source?.kind === HOST.noticeSource) receivedOtherInput = true
-        }
         if (event.type === HOST.userMessage && event.data?.source?.kind === HOST.humanSource) {
           // The owner's own next message lifts the Stop latch.
           void store.change((doc) => (doc.paused ? { doc: { ...doc, paused: null } } : {})).catch(() => {})
@@ -183,10 +174,9 @@ export async function apply(ctx) {
           void store.change((doc) => ({ doc: { ...doc, heldStop: null, paused: { reason: PAUSE_REASON.ownerStop, at: now() } } })).catch(() => {})
           return
         }
-        // A notice-only turn is not a new reason to remind about unchanged in-progress work.
-        // Unlocked blocked reminders are different: repeat them until Fishball changes the status.
-        repeatProgress = !boardOnly || receivedOtherInput
-        if (!canRepeatAfter(event)) { repeatProgress = false; return }
+        // Every completed turn is a stop, a notice-only one included: a condition it left unresolved
+        // wakes Fishball again (the owner, 2026-12-05). A failed turn is not a stop (the owner's choice).
+        if (!canRepeatAfter(event)) return
         pendingStop = agent.session.id + TEXT.keySeparator + event.seq
         const key = pendingStop
         // The agent may still read running right after turn/end; the idle edge (or this delay) evaluates it.
@@ -204,16 +194,10 @@ export async function apply(ctx) {
         if (pollContext === pollScope) pollContext = undefined
         if (live === agent) live = undefined
       })
-      const history = agent.session.snapshotEvents?.() ?? []
-      const end = history.findLastIndex((event) => event.type === HOST.turnEnd)
-      const lastStop = history[end]
-      const start = history.slice(0, end).findLastIndex((event) => event.type === HOST.turnStart)
-      const sources = history.slice(start + 1, end).filter((event) => event.type === HOST.userMessage).map((event) => event.data?.source)
-      const ownNotice = sources.some((source) => source?.kind === HOST.noticeSource && source.pluginId === NAMESPACE)
-      const otherInput = sources.some((source) => source?.kind === HOST.humanSource || (source?.kind === HOST.noticeSource && source.pluginId !== NAMESPACE))
+      const lastStop = agent.session.snapshotEvents?.().findLast((event) => event.type === HOST.turnEnd)
       const bootstrap = canRepeatAfter(lastStop) ? agent.session.id + TEXT.keySeparator + (lastStop?.seq ?? INITIAL_CYCLE) : undefined
       void refresh().then(() => {
-        if (!disposed && pendingStop === undefined) return scheduler.evaluate(bootstrap, { repeatProgress: !ownNotice || otherInput })
+        if (!disposed && pendingStop === undefined) return scheduler.evaluate(bootstrap)
       })
     }))
 

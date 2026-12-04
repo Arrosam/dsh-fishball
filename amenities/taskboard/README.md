@@ -19,9 +19,11 @@ This board is first published in `1.1.0-alpha.1` ([recovered releases](<../../do
   plan review or permission) holds the task `blocked` ("Waiting for you") until the wait ends, then
   it returns to `in_progress`. A managed session may belong to only one live task. Refusals include
   the allowed statuses and a hint; the [contract](<../../dsh-fishball/docs/plugins/fishball-taskboard.md#31-status-rules-host-code-the-same-rules-for-every-manual-change>) lists the transition rules.
-- **Wakes**: Todo is passive coordinator context. Only unattended In progress work wakes Fishball by
-  its status; lifted block constraints ride along as context. Fired watches and the owner's Reopen and
-  Send back wake it too. There are no routines, repeat limits or expiries.
+- **Wakes**: Todo is passive coordinator context. Unattended In progress work and unattended blocked
+  tasks whose hook resolved wake Fishball by their status; fired watches and the owner's Reopen and
+  Send back wake it too. Every condition wakes Fishball again after each of its settled turns while it
+  is idle, until the condition is resolved, at least 30 s apart (`SCHEDULE.wakeGapMs`). There are no
+  routines, daily limits or expiries.
 - **Blocks and watches**: A manual block requires one time, dependency, or user-feedback hook. A
   saved watch moves the task to Watching when armed, then to In progress when its condition fires.
 - **Returns**: an attached session's `turn-finished` is the board's (no competing core wake); with an

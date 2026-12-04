@@ -1,8 +1,11 @@
-/** Reserve one merged wake per settled coordinator stop; retry it under the same dedupe key. */
+/**
+ * Reserve one merged wake per settled coordinator stop, at least SCHEDULE.wakeGapMs after the last
+ * one, while any wake condition holds; retry it under the same dedupe key.
+ */
 import { ACTIVITY, CLOSED_STATUSES, LOG, SCHEDULE, NAMESPACE, STATUS } from './constants.js'
 import { HOOK, resolveBlocks } from './blocks.js'
 import { POLL, completePoll, nextPoll, reservePoll, resolveWatches, watchNoticeCurrent } from './watches.js'
-import { canRemind, isEligible, isUnlocked, WAKE_TEXT, wakeEntry, wakeNotice } from './wake.js'
+import { canRemind, isEligible, WAKE_TEXT, wakeEntry, wakeNotice } from './wake.js'
 import { forceHostStatuses, sessionsOf, withActivity } from './tasks.js'
 import { claimOf } from './projects.js'
 
@@ -20,21 +23,21 @@ function dependencyChange(task, byId, prior) {
   return { id: block.id, status, pending: changed || (prior?.id === block.id && prior.pending === true) }
 }
 
-/**
- * What makes an in_progress task's idle episode new for a notice-only stop: its status and its arms
- * (docs/design/taskboard-v3: compare actual status/arm changes). Its Project (a move), text and edit
- * version are not part of it, so neither a folder edit nor a note an update appended reads as new work.
- */
-const episodeOf = (task) => JSON.stringify([task.status, task.block?.id, task.watch?.id])
+/** The wake state without its owner instruction: Fishball moved the task out of todo, which resolves it. */
+const withoutOwner = ({ owner: _resolved, ...rest }) => rest
 
-export function plan(doc, { now, stopKey, deliverable, stateOf, newId, repeatProgress = true, held = new Set() }) {
+export function plan(doc, { now, stopKey, deliverable, stateOf, newId, held = new Set() }) {
   const blocks = resolveBlocks(forceHostStatuses(doc, stateOf, { at: now, held }).doc, { now, held })
   const watches = resolveWatches(blocks.doc, { now, held })
   let next = watches.doc
   const byId = new Map(next.tasks.map((task) => [task.id, task]))
   const wakes = { ...next.wakes }
   const available = deliverable && !next.outbox.some((item) => item.cycle)
-  const canReserve = available && stopKey != null && next.stops !== stopKey
+  // Every condition keeps waking Fishball (the owner, 2026-12-05): each settled stop may carry one wake,
+  // whether or not its turn changed the board, but never sooner than the gap after the last wake.
+  const gapEnd = (next.wokeAt ?? Number.NEGATIVE_INFINITY) + SCHEDULE.wakeGapMs
+  const newStop = available && stopKey != null && next.stops !== stopKey
+  const canReserve = newStop && now >= gapEnd
   // Reopen and Send back are new explicit owner instructions, not repeat reminders from an already-spent stop.
   const pending = next.outbox.filter((item) => item.wake && !item.cycle && (canReserve || item.instruction))
   const actionable = pending.filter((item) => !item.taskIds?.length || item.taskIds.some((id) => {
@@ -43,25 +46,30 @@ export function plan(doc, { now, stopKey, deliverable, stateOf, newId, repeatPro
   }))
   const entries = []
   const context = []
+  /** The owner's Reopen or Send back texts that still stand: their tasks are still todo. */
+  const standing = []
   const members = new Set(actionable.flatMap((item) => item.taskIds ?? []))
   for (const task of next.tasks) {
     if (held.has(task.id)) continue
     const prior = wakes[task.id] ?? {}
     const dependency = dependencyChange(task, byId, prior.dependency)
     if (dependency) wakes[task.id] = { ...prior, dependency }
+    if (prior.owner && task.status !== STATUS.todo) wakes[task.id] = withoutOwner(wakes[task.id])
     if (!canReserve || members.has(task.id)) continue
     const sessions = sessionsOf(next, task.id, stateOf)
-    const consumed = { ...wakes[task.id], lastAt: now, episode: episodeOf(task), ...(dependency ? { dependency: { ...dependency, pending: false } } : {}) }
-    if (isEligible({ task, sessions }) && (repeatProgress || prior.episode !== episodeOf(task))) {
-      entries.push(wakeEntry({ task, sessions }))
+    const consumed = { ...wakes[task.id], ...(dependency ? { dependency: { ...dependency, pending: false } } : {}) }
+    const owner = canRemind(task, sessions) ? wakes[task.id]?.owner : undefined
+    if (isEligible({ task, sessions }) || owner) {
+      if (owner) standing.push(owner.text)
+      else entries.push(wakeEntry({ task, sessions }))
       members.add(task.id)
       wakes[task.id] = consumed
-    } else if (canRemind(task, sessions) && (isUnlocked(task) || dependency?.pending)) {
-      // A lifted or changed constraint is context, never a wake of its own: it rides along only below.
-      context.push({ task, consumed, entry: wakeEntry({ task, sessions, instruction: isUnlocked(task) ? undefined : WAKE_TEXT.dependencyChanged }) })
+    } else if (canRemind(task, sessions) && dependency?.pending) {
+      // A changed dependency that did not resolve the hook is context, never a wake of its own.
+      context.push({ task, consumed, entry: wakeEntry({ task, sessions, instruction: WAKE_TEXT.dependencyChanged }) })
     }
   }
-  if (entries.length > 0 || actionable.length > 0) {
+  if (entries.length > 0 || standing.length > 0 || actionable.length > 0) {
     for (const { task, consumed, entry } of context) {
       entries.push(entry)
       members.add(task.id)
@@ -71,24 +79,28 @@ export function plan(doc, { now, stopKey, deliverable, stateOf, newId, repeatPro
   let outbox = next.outbox
   if (available && (canReserve || pending.length)) {
     const watchCauses = actionable.filter(({ watchId }) => watchId !== undefined)
-    const otherText = [...(entries.length ? [wakeNotice(entries)] : []), ...actionable.filter(({ watchId }) => watchId === undefined).map(({ text }) => text)].join(batchSeparator)
+    const otherText = [...(entries.length ? [wakeNotice(entries)] : []), ...actionable.filter(({ watchId }) => watchId === undefined).map(({ text }) => text), ...standing].join(batchSeparator)
     const text = [otherText, ...watchCauses.map(({ text }) => text)].filter(Boolean).join(batchSeparator)
     outbox = outbox.filter((item) => !pending.includes(item) || (
       !actionable.includes(item) && item.taskIds?.some((id) => held.has(id) && byId.has(id) && ownsWake(item, byId.get(id)))))
     if (text) {
       // A single old notice can preserve its identity across an upgrade or restart.
-      const noticeId = actionable.length === 1 && entries.length === 0 ? actionable[0].noticeId : newId(SCHEDULE.notice.wake)
-      for (const taskId of members) next = withActivity(next, taskId, ACTIVITY.wake, noticeId, now)
-      // A watch-only turn already told Fishball about this In progress version.
-      for (const cause of watchCauses) for (const id of cause.taskIds) {
-        wakes[id] = { ...wakes[id], lastAt: now, episode: episodeOf(byId.get(id)) }
+      const noticeId = actionable.length === 1 && entries.length === 0 && standing.length === 0 ? actionable[0].noticeId : newId(SCHEDULE.notice.wake)
+      for (const taskId of members) {
+        next = withActivity(next, taskId, ACTIVITY.wake, noticeId, now)
+        if (byId.has(taskId)) wakes[taskId] = { ...wakes[taskId], lastAt: now }
+      }
+      // An owner instruction stands until Fishball moves its task out of todo: later stops repeat its text.
+      for (const item of actionable) if (item.instruction) for (const id of item.taskIds) {
+        if (byId.get(id)?.status === STATUS.todo) wakes[id] = { ...wakes[id], owner: { text: item.text } }
       }
       outbox = [...outbox, { noticeId, taskIds: [...members], text, cycle: canReserve ? stopKey : noticeId, wake: true,
         ...(watchCauses.length ? { watchCauses, otherText } : {}) }]
-      if (canReserve) next = { ...next, stops: stopKey }
+      next = { ...next, wokeAt: now, ...(canReserve ? { stops: stopKey } : {}) }
     }
   }
-  const deadlines = [blocks.nextAt, watches.nextAt].filter(Number.isFinite)
+  // A stop that came within the gap is evaluated again when the gap ends.
+  const deadlines = [blocks.nextAt, watches.nextAt, newStop && !canReserve ? gapEnd : undefined].filter(Number.isFinite)
   return { doc: { ...next, wakes, outbox, heldStop: stopKey ?? null }, nextAt: deadlines.length ? Math.min(...deadlines) : undefined }
 }
 
@@ -195,17 +207,13 @@ export function createScheduler({ store, stateOf, deliverable, notify, now, newI
   }
 
   let currentCycle
-  let repeatProgress = true
   /** Retain the last settled stop for later timers and owner writes while the coordinator is idle. */
-  function evaluate(stopKey, options) {
+  function evaluate(stopKey) {
     const run = tail.then(async () => {
       if (disposed || !store.canWrite()) return
-      if (stopKey !== undefined) {
-        currentCycle = stopKey
-        repeatProgress = options?.repeatProgress ?? true
-      }
+      if (stopKey !== undefined) currentCycle = stopKey
       const reserve = () => store.change((doc) => {
-        const planned = plan(doc, { now: now(), stopKey: currentCycle, deliverable: deliverable(doc), stateOf, newId, repeatProgress, held: heldTasks(doc) })
+        const planned = plan(doc, { now: now(), stopKey: currentCycle, deliverable: deliverable(doc), stateOf, newId, held: heldTasks(doc) })
         return { doc: planned.doc, nextAt: planned.nextAt }
       })
       const recovering = store.read().outbox.some((item) => item.cycle)

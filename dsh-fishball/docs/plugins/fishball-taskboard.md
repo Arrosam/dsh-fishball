@@ -18,8 +18,9 @@ Status: Task Board v3 (2026-12-04, `feat/taskboard-v3`), the owner-approved
   session is identified by `(targetId, endpointEpoch, sessionId)`: core's local target id and epoch
   and the remote root session id. Each session may be attached to only one live task.
 - **Host-enforced statuses** (§3.1). No model approves or infers a transition.
-- **Wakes** (§5): Todo is passive context; only unattended In progress work wakes Fishball by its
-  status. Fired watches and owner instructions wake it too. Routines and wake limits are removed.
+- **Wakes** (§5): Todo is passive context; unattended In progress work and unlocked blocks wake
+  Fishball by their status. Fired watches and owner instructions wake it too. Every condition keeps
+  waking Fishball after each of its turns until it is resolved. Routines and wake limits are removed.
 - **Auto-update** (§7): when an attached session returns, one tool-less request, with a model the owner
   picked from Fishball's own DSH, appends notes to that session's tasks only. Never a status.
 - **Native /goal is no longer taken over**: the bundle patches no longer disable the goal driver or bar.
@@ -33,8 +34,9 @@ change starts from the previous commit; a write with an unknown outcome stops al
 { revision,                         // +1 per committed change of Projects, tasks, memos, bindings or watch hooks
   projects: Project[], tasks: Task[], memos: Memo[], watchHooks: WatchHook[],
   bindings: Binding[],              // active and closed attachments (closed kept as history, bounded)
-  wakes:  { [taskId]: WakeState },  // last wake and dependency observation
-  stops:  '<managerSessionId>|<seq>' | null,  // the last manager stop evaluated (dedupe)
+  wakes:  { [taskId]: WakeState },  // last wake, dependency observation and standing owner instruction
+  stops:  '<managerSessionId>|<seq>' | null,  // the last manager stop that carried a wake (one wake per stop)
+  wokeAt: number | null,            // when the last wake was reserved (the minimum gap, §5)
   heldStop: same | null,            // a stop that arrived while delivery was held; used when it opens
   outbox: [{noticeId, taskIds, text, wake, …}],  // reserved notices until core accepts them (same dedupe key on retry)
   receipts: string[],               // return receipts already handled (dedupe across restarts; latest 64)
@@ -51,7 +53,7 @@ Task    = { id: 't_<uuid>', project_id, title, note, status, version, createdAt,
 Binding = { bindingId, taskId, targetId, endpointEpoch, sessionId, title, attachedAt,
             endedAt: null | number, endReason: null | 'detached'|'released'|'retired'|'dropped'|'closed',
             lastReport?: { at, outcome, text, truncated } }
-WakeState = { lastAt?: number, dependency?: {id, status, pending} }
+WakeState = { lastAt?: number, dependency?: {id, status, pending}, owner?: {text} }  // owner: a Reopen or Send back notice that stands while the task is todo
 ```
 
 A fresh board holds one Project, `p_default` named **Default Project**, at Home; it is identified by
@@ -306,7 +308,7 @@ or its review ID, never the board revision. Edits to unrelated tasks do not inva
   dropped task.
 - **Reopen** (a `done` or `dropped` task, `POST …/reopen {taskId, expectedVersion, instruction}`):
   status `todo` with no session attached, an `owner` activity line, and one owner instruction
-  reserved in the same commit: the task's wake entry, then the owner's instruction JSON-quoted on its
+  (repeated while the task stays `todo`, §5) reserved in the same commit: the task's wake entry, then the owner's instruction JSON-quoted on its
   own line. `instruction`: required (the user, 2026-11-30: a reopen says why and how to go on), one
   line, 1 to 500 code points after trimming; missing, blank, multi-line or longer is `invalid-input`
   field `instruction`. An open task is refused `STATUS_TRANSITION_NOT_ALLOWED`.
@@ -318,7 +320,7 @@ or its review ID, never the board revision. Edits to unrelated tasks do not inva
 
   | At decision time | Answer |
   |---|---|
-  | Same pending review; no attached session, or all verified idle (even a different set than at filing) | Accept: `todo`, review closed, feedback in the activity, one coordinator wake (dedupe key ending `owner:<reviewId>`). Idle bindings stay attached; no session is started. |
+  | Same pending review; no attached session, or all verified idle (even a different set than at filing) | Accept: `todo`, review closed, feedback in the activity, one coordinator wake (dedupe key ending `owner:<reviewId>`; repeated while the task stays `todo`, §5). Idle bindings stay attached; no session is started. |
   | The task left `awaiting_review` | 409 `REVIEW_STATUS_CHANGED` with its current `status` |
   | Still awaiting review, but a newer review was filed | 409 `REVIEW_REPLACED` |
   | An attached session runs or waits for the owner | 409 `REVIEW_SESSION_BUSY` with `sessionId`, `targetId`, `state`; nothing is stopped |
@@ -417,19 +419,28 @@ content change, an empty new Project included, raises the revision and publishes
 alongside each dependency block’s current dependency status and any admitted feedback answers for
 blocks that are still open.
 
-**Active:** Only an In progress task with no running, waiting or unknown attached session wakes the
-coordinator by its status, at most once per settled coordinator stop. A resolved block (time,
-completed dependency, user feedback) or a dependency status change never starts a turn on its own:
-it rides as context ("constraint lifted, task still blocked") in a wake that happens anyway. A fired
-watch moves its task to In progress and supplies the wake reason. Each entry reads
-`- Task <id> "<title>" (<status>):`. A Project create, rename, move or deletion is never a wake and
-never makes an already woken task wake again. After a stop whose turn only handled board notices, an
-unchanged In progress task wakes again only if its status or its block or watch arm changed (not a
-note, title or Project edit).
+**Active** (the owner, 2026-12-05: every wake condition keeps waking, not once). These conditions
+wake the coordinator, for any task with no running, waiting or unknown attached session:
 
-The owner's instructions (Reopen, Send back) are delivered once, as a wake, without waiting for a new
-settled stop. Approve and Drop are information only. Retries use the same dedupe key. Owner Stop
-holds automatic wakes until the owner speaks or resumes. An attached worker return is intercepted;
+| Condition | Resolved when |
+|---|---|
+| In progress | a session runs or waits, or the status changes |
+| Blocked with a resolved hook (time, completed dependency, user feedback answer): "constraint lifted, task still blocked" | a session runs or waits, or the task leaves Blocked |
+| A fired watch: the task becomes In progress and the watch supplies the first wake's reason | as In progress |
+| Todo after the owner's Reopen or Send back: the owner's notice, repeated as it was | the task leaves Todo (attach, block, watch or close) |
+
+While Fishball is idle (not in a turn, not paused by the owner's Stop) and any condition holds, the
+board wakes it again after **each** of its settled turns, including a turn that only handled board
+notices and did not change the task, until the condition is resolved. One merged wake per settled
+stop (a turn that ended `completed`; a failed turn is not a stop), and never sooner than 30 seconds
+(`SCHEDULE.wakeGapMs`) after the previous wake: an earlier stop is evaluated again when the gap
+ends. That gap is the only brake. A dependency status change that does not resolve the hook never
+starts a turn on its own; it rides as context in a wake that happens anyway. Each entry reads
+`- Task <id> "<title>" (<status>):`. A Project create, rename, move or deletion is never a wake.
+
+The owner's instructions (Reopen, Send back) are first delivered as a wake without waiting for a new
+settled stop or the gap. Approve and Drop are information only; an Approve notice is delivered once.
+Retries use the same dedupe key. Owner Stop holds automatic wakes until the owner speaks or resumes. An attached worker return is intercepted;
 its report is available as held context and on its binding. Other workers keep core’s ordinary
 return handling.
 

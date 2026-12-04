@@ -27,12 +27,14 @@ function wakeOf(doc, task, sessions) {
     state, reason: state, ...(nextAt === undefined ? {} : { nextAt }), ...(lastAt === undefined ? {} : { lastAt }),
     ...(unconfirmed ? { delivery: DELIVERY.unconfirmed } : {}),
   })
+  // The owner's Reopen or Send back wakes Fishball while its task stays todo (scheduler.js plan).
+  const ownerWaits = task.status === STATUS.todo && (wake?.owner !== undefined || doc.outbox.some((item) => item.instruction && item.taskIds?.includes(task.id)))
   if (anyIn(sessions, SESSION_STATE.waiting)) return at(WAKE_STATE.waitingForOwner)
-  if (task.status === STATUS.todo) return at(WAKE_STATE.notActionable)
+  if (task.status === STATUS.todo && !ownerWaits) return at(WAKE_STATE.notActionable)
   if (anyIn(sessions, SESSION_STATE.running)) return at(WAKE_STATE.running)
   if (anyIn(sessions, SESSION_STATE.unknown)) return at(WAKE_STATE.unknown)
   if (doc.paused) return at(WAKE_STATE.paused)
-  if (isEligible({ task, sessions })) return at(WAKE_STATE.due)
+  if (ownerWaits || isEligible({ task, sessions })) return at(WAKE_STATE.due)
   const watch = armedWatch(task)
   if (watch) return at(WAKE_STATE.waiting, watch.dueAt)
   const hook = pendingHook(task)

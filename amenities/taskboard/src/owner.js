@@ -110,7 +110,8 @@ export const OWNER_CLOSE = Object.freeze({ drop: new OwnerClose('drop'), approve
 
 /**
  * Reopen to passive Todo (a closed task has no sessions, so none is started); the owner's
- * instruction is delivered once as an owner instruction (scheduler.js: not held for a new stop).
+ * instruction is delivered as an owner instruction (scheduler.js: not held for a new stop), then
+ * repeated after each of Fishball's turns while the task stays todo.
  */
 export function reopenCommit(doc, { task, instruction, at, noticeId, stateOf }) {
   if (!isClosed(task)) throw notAllowed(task, ALLOWED.reopen, OWNER.hint.open)

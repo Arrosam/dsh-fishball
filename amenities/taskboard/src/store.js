@@ -24,7 +24,7 @@ export const schemaOf = (parse) => ({ parse, safeParse: (value) => { try { retur
 export const emptyDoc = () => ({
   revision: STORE.emptyRevision, projects: [{ id: PROJECT.defaultId, name: PROJECT.defaultName, parent_project_id: null }],
   tasks: [], memos: [], bindings: [], wakes: {}, activity: {}, watchHooks: [], receipts: [], outbox: [],
-  stops: null, heldStop: null, paused: null, updater: { model: null }, timeZone: null, deletion: null, deletions: [], reset: null,
+  stops: null, wokeAt: null, heldStop: null, paused: null, updater: { model: null }, timeZone: null, deletion: null, deletions: [], reset: null,
 })
 
 /**

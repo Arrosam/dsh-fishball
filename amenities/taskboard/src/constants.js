@@ -266,14 +266,14 @@ export const HOST = Object.freeze({
   pageMember: 'page', pageTopic: NAMESPACE,
   llm: 'llm', profileContext: 'profileContext',
   sessionEvent: 'session/event', agentStatus: 'agent/status',
-  turnStart: 'turn/start', turnEnd: 'turn/end', userMessage: 'user/message', compactionEnd: 'compaction/end',
+  turnEnd: 'turn/end', userMessage: 'user/message', compactionEnd: 'compaction/end',
   settledAttempt: Object.freeze(['assistant/message', 'assistant/attempt']),
   assistantStream: 'agent/assistant-stream', streamStart: 'start',
   running: 'running', idle: 'idle',
   /** A turn the owner stopped: `turn/end` reason aborted with the Stop button's cause. */
   aborted: 'aborted', humanCancel: 'user',
   /** The owner's own words in the manager session (dsh-llm MessageSourceMap.user). */
-  humanSource: 'user', noticeSource: 'fishball-notice',
+  humanSource: 'user',
   /** The connector's turn-finished event, its tools, and its work-turn provenance (fishball-core contracts MCP). */
   turnFinished: 'turn-finished', sessionsList: 'sessions_list', listLimit: 100, listLimitArgument: 'limit',
   /** The connector's tree stop and release (fishball-core contracts MCP.tools), which the owner's Drop calls through core's bridge. */
@@ -347,6 +347,12 @@ export const SCHEDULE = Object.freeze({
    * its running-session sidebar list (targets/constants.js TARGET_SESSIONS.watchIntervalMs).
    */
   pollMs: 15000,
+  /**
+   * The least time between two board wakes (the owner, 2026-12-05). Every wake condition keeps waking
+   * Fishball after each of its settled turns until it is resolved; this gap is the only brake, so a
+   * turn that does nothing about the board cannot start the next one at once (no hot loop).
+   */
+  wakeGapMs: 30_000,
 })
 
 export const LOG = Object.freeze({
