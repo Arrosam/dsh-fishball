@@ -13,9 +13,9 @@
  *
  * Each token has a compact summary and an expandable editor for its label and quick-access override.
  * Label saves and staged list saves use the DSH config form; overrides use the connector settings route.
- * New token has its own one-time reveal.
+ * New token opens a blank editor; Cancel discards it without writing anything.
  *
- * The reveal (R-TOK-11): New token POSTs `{label}` to the connector's owner-only create route; its
+ * The reveal (R-TOK-11): saving a new token POSTs `{label}` to the connector's owner-only create route; its
  * one answer carries the value. The value lives only in the modal's state, shown with **Copy** and
  * **Close** (Close works at any time, 1.33 Q-D3 B); closing drops it and nothing re-opens it. It is
  * never put in a URL, the settings document, the console or storage. The list refreshes from the
@@ -107,7 +107,6 @@ window.__ModuleLoader__.load({
     const DATA = Object.freeze({
       root: 'data-dsh-connector-tokens',
       row: 'data-dsh-connector-token-row',
-      newLabel: 'data-dsh-connector-new-label',
       newToken: 'data-dsh-connector-new-token',
       notice: 'data-dsh-connector-notice',
       reveal: 'data-dsh-connector-reveal',
@@ -211,7 +210,6 @@ window.__ModuleLoader__.load({
       list: Object.freeze({ listStyle: 'none', margin: 0, padding: 0, display: 'grid' }),
       cardRow: Object.freeze({ padding: `${GAP.row} 16px`, minWidth: 0 }),
       cardRule: Object.freeze({ borderTop: TOKEN.rule }),
-      empty: Object.freeze({ margin: 0, padding: '20px 16px', textAlign: 'center', color: TOKEN.tertiary }),
       // Fit a single summary line where space allows; on narrow pages move the controls together.
       tokenLine: Object.freeze({ ...WRAP.row, columnGap: GAP.row }),
       tokenMain: Object.freeze({ ...WRAP.main, display: 'flex', alignItems: 'center', flexWrap: 'wrap', gap: GAP.row }),
@@ -221,16 +219,13 @@ window.__ModuleLoader__.load({
       urlSummary: Object.freeze({ flex: '1 1 min(100%, 120px)' }),
       badge: Object.freeze({ flex: 'none', borderRadius: TOKEN.radiusSmall, background: 'var(--dsw-alias-bg-layer-2)', paddingInline: GAP.tight }),
       overrideBadge: Object.freeze({ background: 'color-mix(in srgb, currentColor 10%, transparent)' }),
-      tokenEditor: Object.freeze({ display: 'grid', gap: GAP.item, marginTop: GAP.row, paddingTop: GAP.row, borderTop: TOKEN.rule }),
+      tokenEditor: Object.freeze({ display: 'grid', gap: GAP.item }),
+      tokenEditorRule: Object.freeze({ marginTop: GAP.row, paddingTop: GAP.row, borderTop: TOKEN.rule }),
       tokenTools: Object.freeze({ ...WRAP.endTools, display: 'flex', alignItems: 'center', gap: GAP.icon }),
       switchGap: Object.freeze({ marginInlineEnd: GAP.item, display: 'inline-flex' }),
       iconButton: Object.freeze({ width: SIZE.iconButton, padding: 0 }),
       pair: Object.freeze({ display: 'flex', alignItems: 'center', gap: GAP.tight, color: TOKEN.tertiary, ...TYPE.caption, minWidth: 0, maxWidth: SIZE.column, whiteSpace: 'nowrap' }),
       statusText: Object.freeze({ flex: 'none' }),
-      // The new token's label field, then New token, which wraps under it on a narrow page.
-      addRow: Object.freeze({ ...WRAP.row, columnGap: GAP.item, justifyContent: 'flex-end' }),
-      addLabel: Object.freeze({ ...WRAP.end, maxWidth: SIZE.control, display: 'grid' }),
-      addButton: Object.freeze({ flex: 'none', display: 'inline-flex' }),
       actions: Object.freeze({ display: 'flex', alignItems: 'center', justifyContent: 'flex-end', gap: GAP.item }),
       // DSH's settings row (its general settings rows: words, then the control at the row's end, a
       // 24px gap) as two wrapping lines with the same shares (WRAP): the label (title, input), then
@@ -260,14 +255,15 @@ window.__ModuleLoader__.load({
       statusHead: Object.freeze({ ...STYLE.head, flexWrap: 'wrap', justifyContent: 'space-between' }),
       list: Object.freeze({ ...STYLE.list, gap: GAP.item }),
       token: Object.freeze({ ...STYLE.card, overflow: 'visible' }),
-      addRow: Object.freeze({ ...STYLE.addRow, alignItems: 'flex-end' }),
-      addLabel: Object.freeze({ ...STYLE.addLabel, maxWidth: 'none', gap: GAP.tight }),
       disclosure: Object.freeze({ ...TYPE.heading, cursor: 'pointer' }),
       disclosedFields: Object.freeze({ marginTop: GAP.row }),
     })
     /** DSH's StateDot states the pair line and the listener line use (dsh-client-ui-primitives StateDot). */
     const DOT = Object.freeze({ on: 'done', off: 'idle', problem: 'error' })
-    /** What the page is doing: one action at a time, each with its own button text. */
+    /** A local editor identity that cannot match a persisted key or enter the settings list. */
+    const NEW_TOKEN_ROW = Symbol()
+    const EMPTY_TOKEN_DRAFT = Object.freeze({ label: '', url: '' })
+    /** Only one page-level token write may run at a time. */
     const BUSY = Object.freeze({ none: null, saving: 'saving', creating: 'creating' })
     /** The Copy button's outcome, by its message key. */
     const COPY = Object.freeze({ done: 'copied', failed: 'copyFailed' })
@@ -284,8 +280,6 @@ window.__ModuleLoader__.load({
       tokens: 'Tokens',
       approvalSection: 'Approval page',
       loading: 'Loading…',
-      hint: 'Each agent gets its own token. A token is shown once, when it is created; nobody can view or edit it afterwards. To replace a token, delete it and create a new one.',
-      empty: 'No tokens yet.',
       label: 'Label',
       edit: 'Edit',
       labelChanged: 'The label changed elsewhere. Cancel and reopen the editor to see the latest value.',
@@ -318,9 +312,7 @@ window.__ModuleLoader__.load({
       quickAccessInvalid: 'Enter an absolute HTTP(S) URL without credentials.',
       readOnly: 'This deployment stores settings read-only.',
       unavailable: 'The connector is not loaded, so its tokens cannot be managed right now.',
-      newLabel: 'Label for the new token',
       newToken: 'New token',
-      creating: 'Creating…',
       createFailed: 'No token was created ({code}).',
       notice: 'These tokens are duplicated or were added by hand, so they refuse service until this is fixed: {labels}. Delete them and create new ones.',
       noticeSeparator: '; ',
@@ -370,8 +362,6 @@ window.__ModuleLoader__.load({
       tokens: 'Token',
       approvalSection: '授权页面',
       loading: '加载中…',
-      hint: '每个 agent 使用自己的 token。token 只在创建时显示一次，之后任何人都无法查看或修改。要更换 token，请删除它并新建一个。',
-      empty: '还没有 token。',
       label: '标签',
       edit: '编辑',
       labelChanged: '标签已在别处更新。请取消后重新编辑以查看最新标签。',
@@ -404,9 +394,7 @@ window.__ModuleLoader__.load({
       quickAccessInvalid: '请输入不含凭据的绝对 HTTP(S) URL。',
       readOnly: '本部署的设置是只读的。',
       unavailable: '连接器未加载，暂时无法管理它的 token。',
-      newLabel: '新 token 的标签',
       newToken: '新建 token',
-      creating: '正在创建…',
       createFailed: '没有创建 token（{code}）。',
       notice: '这些 token 重复或是手动添加的，在修复之前拒绝服务：{labels}。请删除它们并新建。',
       noticeSeparator: '；',
@@ -699,6 +687,33 @@ window.__ModuleLoader__.load({
           tokenButton(t, 'save', { variant: 'primary', disabled: disabled || !changed, onClick: () => void save() })))
     }
 
+    function TokenEntry({ compact, index, entryKey, summary, editor, problem }) {
+      return h('li', { style: compact ? COMPACT.token : index === 0 ? undefined : STYLE.cardRule, [DATA.row]: entryKey },
+        h('div', { style: STYLE.cardRow }, summary,
+          editor && (summary ? h('div', { style: STYLE.tokenEditorRule }, editor) : editor),
+          problem && h('p', { style: STYLE.error, role: 'alert' }, problem)))
+    }
+
+    function NewTokenRow({ t, compact, index, disabled, create, close }) {
+      const [draft, setDraft] = React.useState(EMPTY_TOKEN_DRAFT)
+      const [problem, setProblem] = React.useState(null)
+      const saving = React.useRef(false)
+      const changed = draft.label.trim() !== ''
+      const update = (patch) => { setProblem(null); setDraft((current) => ({ ...current, ...patch })) }
+      const save = async () => {
+        if (disabled || saving.current || !changed) return
+        saving.current = true
+        setProblem(null)
+        try {
+          const error = await create(draft.label)
+          if (error) setProblem(error)
+        } finally { saving.current = false }
+      }
+      // Overrides belong to a connected, enabled pair, which does not exist before creation.
+      const editor = h(TokenEditor, { t, draft, update, close, save, disabled, urlDisabled: true, changed })
+      return h(TokenEntry, { compact, index, editor, problem })
+    }
+
     function TokenRow({ t, item, index, count, disabled, edit, pair, known, compact, readState, prepareRename, dirty, activeRow, setActiveRow, rowKey }) {
       const [draft, setDraft] = React.useState(null)
       const [busy, setBusy] = React.useState(false)
@@ -765,14 +780,12 @@ window.__ModuleLoader__.load({
         iconButton(IconChevronDownOutlineRegular, t('down'), { disabled: toolsDisabled || index === count - 1, onClick: () => edit.move(index, MOVE.down) }),
         iconButton(IconTrashOutlineRegular, t('remove'), { disabled: toolsDisabled, onClick: () => edit.remove(index) }))
       const label = item.label || t('labelEmpty')
-      return h('li', { style: compact ? COMPACT.token : index === 0 ? undefined : STYLE.cardRule, [DATA.row]: item.key },
-        h('div', { style: STYLE.cardRow },
-          h('div', { style: STYLE.tokenLine },
-            h('div', { style: STYLE.tokenMain },
-              h('h4', { style: { ...STYLE.tokenTitle, ...STYLE.ellipsis }, title: label }, label),
-              h(TokenIdentity, { t, pair, known }), h(TokenAccess, { t, pair, known })), tools),
-          editing && h(TokenEditor, { t, draft: { ...draft, url: draft.url ?? override }, update, close, save, disabled: disabled || busy, urlDisabled, publishedUrl: pair?.quickAccessPublishedUrl, changed }),
-          problem === null ? null : h('p', { style: STYLE.error, role: 'alert' }, t(problem))))
+      const summary = h('div', { style: STYLE.tokenLine },
+        h('div', { style: STYLE.tokenMain },
+          h('h4', { style: { ...STYLE.tokenTitle, ...STYLE.ellipsis }, title: label }, label),
+          h(TokenIdentity, { t, pair, known }), h(TokenAccess, { t, pair, known })), tools)
+      const editor = editing && h(TokenEditor, { t, draft: { ...draft, url: draft.url ?? override }, update, close, save, disabled: disabled || busy, urlDisabled, publishedUrl: pair?.quickAccessPublishedUrl, changed })
+      return h(TokenEntry, { compact, index, entryKey: item.key, summary, editor, problem: problem === null ? null : t(problem) })
     }
 
     /** A titled section of the page (DSH's Plugins page section: a heading, an optional count, then its parts). */
@@ -1043,8 +1056,16 @@ window.__ModuleLoader__.load({
         const [busy, setBusy] = React.useState(BUSY.none)
         const [problem, setProblem] = React.useState(null)
         const [notice, setNotice] = React.useState(null)
-        const [newLabel, setNewLabel] = React.useState('')
         const [editingKey, setActiveRow] = React.useState(null)
+        const newTokenButton = React.useRef(null)
+        const restoreNewTokenFocus = React.useRef(false)
+        const creatingToken = editingKey === NEW_TOKEN_ROW
+        React.useEffect(() => {
+          if (!creatingToken && restoreNewTokenFocus.current) {
+            restoreNewTokenFocus.current = false
+            if (document.activeElement === document.body) newTokenButton.current?.focus()
+          }
+        }, [creatingToken])
         // The value of the token just created: only here, only until Close (R-TOK-11).
         const [revealed, setRevealed] = React.useState(null)
         const onPage = (compact || props.view === PAGE.pageView) && snapshot !== undefined && snapshot.status !== PAGE.unavailable
@@ -1071,7 +1092,7 @@ window.__ModuleLoader__.load({
         const list = dirty ? draft.items : saved
         // If another tab deletes the edited row, the surviving controls must unlock.
         const rowKeys = list.map((item, index) => list.findIndex((other) => other.key === item.key) === index ? item.key : item.key + DUPLICATE_ROW + index)
-        const activeRow = rowKeys.includes(editingKey) ? editingKey : null
+        const activeRow = creatingToken || rowKeys.includes(editingKey) ? editingKey : null
         const disabled = !snapshot.writable || busy !== BUSY.none
         const stage = (change) => {
           setProblem(null)
@@ -1103,40 +1124,45 @@ window.__ModuleLoader__.load({
           const items = saved.map((item, position) => position === index ? { ...item, label } : item)
           return () => writeTokens(items, snapshot.revision)
         }
-        const create = async () => {
+        const create = async (label) => {
           setBusy(BUSY.creating)
-          setProblem(null)
-          const answer = await call(ROUTE.create, { ...ROUTE.post, body: JSON.stringify({ label: newLabel }) })
+          const answer = await call(ROUTE.create, { ...ROUTE.post, body: JSON.stringify({ label }) })
           setBusy(BUSY.none)
-          if (!answer.ok || typeof answer.value !== 'string') { setProblem(t('createFailed', { code: answer.code ?? ROUTE.unreadable })); return }
-          setNewLabel('')
+          if (!answer.ok || typeof answer.value !== 'string') return t('createFailed', { code: answer.code ?? ROUTE.unreadable })
+          setActiveRow(null)
           setRevealed(answer.value)
         }
-        const newTokenDisabled = disabled || dirty || activeRow !== null
-        const newLabelEmpty = newLabel.trim() === ''
-        const newLabelInput = h(Input, { type: 'text', 'aria-label': t('newLabel'), placeholder: compact ? undefined : t('newLabel'), value: newLabel, disabled: newTokenDisabled, [DATA.newLabel]: true, onChange: (event) => setNewLabel(event.target.value) })
+        const openNewToken = () => {
+          // Only allowed when clean. Forget a staged list that now matches the saved list so
+          // it cannot become dirty again and hide the newly created token.
+          setDraft(null)
+          setProblem(null)
+          setActiveRow(NEW_TOKEN_ROW)
+        }
+        const cancelNewToken = () => {
+          restoreNewTokenFocus.current = true
+          setActiveRow(null)
+        }
         const controls = { t, form, snapshot, disabled, compact }
         return renderPage(
           h(StateFailure, { t, state: runtime.state, retry: readState }),
           section(t('tokens'), compact || list.length === 0 ? undefined : String(list.length), {},
-            compact ? null : h('p', { style: STYLE.lead }, t('hint')),
             snapshot.writable ? null : h('p', { style: STYLE.hint }, t('readOnly')),
             h(Notice, { t, notice }),
             h('div', { style: compact ? STYLE.section : STYLE.card },
-              list.length === 0 ? h('p', { style: STYLE.empty }, t('empty')) : h('ul', { style: compact ? COMPACT.list : STYLE.list },
+              (list.length > 0 || creatingToken) && h('ul', { style: compact ? COMPACT.list : STYLE.list },
                 // Keyed by the entry key, so a reorder moves a row (and its focus) instead of remounting
                 // it; a key two items share is a duplicate (design §5.9), whose second row is keyed apart.
-                 list.map((item, index) => {
-                   const rowKey = rowKeys[index]
-                   return h(TokenRow, {
-                     key: rowKey, rowKey, activeRow, setActiveRow,
-                     t, item, index, count: list.length, disabled, edit, prepareRename, dirty, known, pair: state?.entries?.find((row) => row.key === item.key), compact, readState,
-                   })
-                 })),
-              h('div', { style: compact ? COMPACT.addRow : { ...RULED_ROW, ...STYLE.addRow } },
-                compact ? h('label', { style: COMPACT.addLabel }, t('newLabel'), newLabelInput)
-                  : h('div', { style: STYLE.addLabel }, newLabelInput),
-                 h(Button, { type: 'button', size: 'sm', variant: 'outline', style: STYLE.addButton, icon: h(IconPlusOutlineRegular, { size: SIZE.icon }), disabled: newTokenDisabled || newLabelEmpty, [DATA.newToken]: true, onClick: () => void create() }, busy === BUSY.creating ? t('creating') : t('newToken')))),
+                list.map((item, index) => {
+                  const rowKey = rowKeys[index]
+                  return h(TokenRow, {
+                    key: rowKey, rowKey, activeRow, setActiveRow,
+                    t, item, index, count: list.length, disabled, edit, prepareRename, dirty, known, pair: state?.entries?.find((row) => row.key === item.key), compact, readState,
+                  })
+                }),
+                creatingToken && h(NewTokenRow, { t, compact, index: list.length, disabled, create, close: cancelNewToken })),
+              h('div', { style: compact ? STYLE.actions : { ...cardRowStyle(list.length), ...STYLE.actions } },
+                tokenButton(t, 'newToken', { ref: newTokenButton, icon: h(IconPlusOutlineRegular, { size: SIZE.icon }), disabled: disabled || dirty || activeRow !== null, 'aria-expanded': creatingToken, [DATA.newToken]: true, onClick: openNewToken }))),
             compact || dirty ? h('div', { style: STYLE.actions },
               h(Button, { type: 'button', size: 'sm', variant: 'ghost', disabled: !dirty || busy !== BUSY.none, onClick: () => { setDraft(null); setProblem(null) } }, t('discard')),
               h(Button, { type: 'button', size: 'sm', variant: 'primary', disabled: !dirty || disabled, onClick: () => void save() }, busy === BUSY.saving ? t('saving') : t('save'))) : null,

@@ -20,7 +20,7 @@ import { caseName } from 'dsh-connector-test-helpers/cases'
 import { findAll, textOf, walk } from 'dsh-connector-test-helpers/page/react-shim'
 import { worldFor } from '../tokens/world.mjs'
 import { CLIENT, FIXTURE, POLISH, SUBJECT, TOKEN_ACTION, WAIT } from './constants.mjs'
-import { click, fieldNamed, fieldsNamed, input, openTokenEditor, openTokensPage } from './page.mjs'
+import { click, fieldNamed, fieldsNamed, input, openNewTokenEditor, openTokenEditor, openTokensPage, pressNamed, saveNewToken } from './page.mjs'
 import { pageModule } from './subject.mjs'
 
 const T = { timeout: WAIT.testMs }
@@ -119,7 +119,7 @@ export function registerPolishSettingsCases(sdk) {
       assert.deepEqual(headingsOf(tree).map(text), [...POLISH.headings[lang]])
       const [tokens, approval, limits] = headingsOf(tree).map((h) => sectionOf(tree, h))
       assert.ok(tokens && approval && limits, 'a heading outside a section')
-      for (const node of [view.one(CLIENT.attr.newLabel), view.one(CLIENT.attr.newToken), ...rowsOf(view)]) assert.equal(sectionOf(tree, node), tokens, 'a token part outside the Tokens section')
+      for (const node of [view.one(CLIENT.attr.newToken), ...rowsOf(view)]) assert.equal(sectionOf(tree, node), tokens, 'a token part outside the Tokens section')
       const settings = findAll(tree, (n) => n.props[POLISH.attr.setting] !== undefined)
       assert.deepEqual(settings.filter((n) => sectionOf(tree, n) === approval).map((n) => n.props[POLISH.attr.setting]), ['approval.port', 'approval.dshName'])
       assert.equal(settings.filter((n) => sectionOf(tree, n) === limits).length, 5, 'limit rows')
@@ -243,16 +243,21 @@ export function registerPolishSettingsCases(sdk) {
   }
 
   // ---------------------------------------------------------------- primitives and glyphs
-  row(sdk, ID.primitives, 'inputs', 'the new-label field, each row label and each text setting field are DSH\'s Input, carrying their aria-label / placeholder / data hooks; New token has a plus icon', async (t) => {
+  row(sdk, ID.primitives, 'inputs', 'create and edit use the DSH Input for Label and Override URL, settings keep their Input, and New token has a plus icon', async (t) => {
     const { world, page, view } = await openPolished(t, sdk, { labels: [FIXTURE.labelA] })
-    const newLabel = view.one(CLIENT.attr.newLabel)
-    assert.ok(isPrimitive(newLabel, POLISH.input), 'the new-label field is not Input')
-    assert.equal(newLabel.props[POLISH.ariaLabel], newLabel.props.placeholder)
+    const assertInputs = (nodes) => {
+      for (const name of [TOKEN_ACTION.label, TOKEN_ACTION.override]) {
+        assert.ok(isPrimitive(fieldNamed(nodes, name), POLISH.input), 'the inline ' + name + ' field is not Input')
+      }
+    }
+    assert.match(view.one(CLIENT.attr.newToken).props.icon?.type?.displayName ?? '', POLISH.icon.plus)
+    const creation = await openNewTokenEditor(page, view)
+    assertInputs(creation)
+    pressNamed(creation, TOKEN_ACTION.cancel)
+    await page.settle()
     assert.deepEqual(fieldsNamed(rowsOf(view), TOKEN_ACTION.label), [], 'token label is read-only until Edit')
     await openTokenEditor(page, view, world.doc.tokens[0].key)
-    for (const name of [TOKEN_ACTION.label, TOKEN_ACTION.override]) {
-      assert.ok(isPrimitive(fieldNamed(rowsOf(view), name), POLISH.input), `the inline ${name} field is not Input`)
-    }
+    assertInputs(rowsOf(view))
     assert.equal(fieldNamed(rowsOf(view), TOKEN_ACTION.label).props.value, FIXTURE.labelA)
     for (const setting of findAll(view.tree(), (n) => n.props[POLISH.attr.setting] !== undefined)) {
       assert.equal(setting.tag, 'label', 'a setting row is not a <label>')
@@ -260,14 +265,11 @@ export function registerPolishSettingsCases(sdk) {
       const primitive = POLISH.input
       assert.equal(findAll([setting], (n) => isPrimitive(n, primitive)).length, 1, name + ': ' + primitive)
     }
-    assert.match(view.one(CLIENT.attr.newToken).props.icon?.type?.displayName ?? '', POLISH.icon.plus)
   })
   // UIPD-SET-PRIMITIVES per switch withdrawn: no permission switch is left (UIPD-SET-NODIRECT).
   row(sdk, ID.primitives, 'copy', 'Reveal: Copy keeps the word "Copy" and its copy icon; after a copy its icon is a check and the status says "Copied"', async (t) => {
     const { page, view } = await openPolished(t, sdk)
-    input(view.one(CLIENT.attr.newLabel), FIXTURE.labelA)
-    await page.settle()
-    click(view.one(CLIENT.attr.newToken))
+    await saveNewToken(page, view, FIXTURE.labelA)
     await page.until(() => view.modal().length === 1)
     const copy = () => view.one(CLIENT.attr.copy)
     assert.equal(text(copy()), 'Copy')

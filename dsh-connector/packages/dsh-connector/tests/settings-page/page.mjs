@@ -23,7 +23,7 @@ import { byAttr, createReactShim, findAll, textOf, walk } from 'dsh-connector-te
 import { BOOT, runtimeOf } from 'dsh-connector-test-helpers/page/boot'
 import { pageServices } from 'dsh-connector-test-helpers/page/services'
 import { eventually } from '../tokens/world.mjs'
-import { CLIENT, FIXTURE, ROUTE, SUBJECT, TOKEN_ACTION } from './constants.mjs'
+import { CLIENT, FIXTURE, POLISH, ROUTE, SUBJECT, TOKEN_ACTION } from './constants.mjs'
 import { clientSource, send } from './subject.mjs'
 
 const settle = async () => { for (let i = 0; i < FIXTURE.settleRounds; i++) await new Promise((resolve) => setImmediate(resolve)) }
@@ -321,6 +321,46 @@ export function fieldNamed(nodes, name) {
   const found = fieldsNamed(nodes, name)
   assert.equal(found.length, 1, 'editable fields named ' + name)
   return found[0]
+}
+
+/** The Tokens section, named by its heading (not the page's settings controls). */
+export function tokensSection(view, heading = POLISH.headings.en[0]) {
+  const ancestors = new Map()
+  for (const { node, parent } of walk(view.tree())) {
+    ancestors.set(node, parent)
+    if (node.tag !== POLISH.headingTag || textOf(node).trim() !== heading) continue
+    let section = parent
+    while (section && section.tag !== 'section') section = ancestors.get(section)
+    assert.ok(section, 'Tokens heading has no section')
+    return [section]
+  }
+  assert.fail('Tokens heading is missing')
+}
+
+/** The smallest group containing the two fields and both editor actions. */
+export function tokenEditor(nodes) {
+  const ancestors = new Map([...walk(nodes)].map(({ node, parent }) => [node, parent]))
+  const label = fieldNamed(nodes, TOKEN_ACTION.label)
+  const override = fieldNamed(nodes, TOKEN_ACTION.override)
+  const cancel = buttonNamed(nodes, TOKEN_ACTION.cancel)
+  for (let group = ancestors.get(label); group; group = ancestors.get(group)) {
+    const children = new Set([...walk([group])].map(({ node }) => node))
+    if (children.has(override) && children.has(cancel) && buttonsNamed([group], TOKEN_ACTION.save).length === 1) return [group]
+  }
+  assert.fail('The token editor fields and actions do not belong to one editor')
+}
+
+export async function openNewTokenEditor(page, view) {
+  pressNamed(tokensSection(view), TOKEN_ACTION.create)
+  await page.settle()
+  return tokenEditor(tokensSection(view))
+}
+
+export async function saveNewToken(page, view, label) {
+  const editor = await openNewTokenEditor(page, view)
+  input(fieldNamed(editor, TOKEN_ACTION.label), label)
+  await page.settle()
+  pressNamed(tokenEditor(tokensSection(view)), TOKEN_ACTION.save)
 }
 
 /** Open the editor through the named action, scoped to the specified token row. */

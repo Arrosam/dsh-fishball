@@ -15,7 +15,8 @@ release matrix before a release (`npm test --workspace dsh-agent-connector`; `np
 
 ### AUTH-UC-01 (rewritten) — The owner creates a token for an external agent and it is revealed once
 - **Actor:** the DSH owner. **Pre:** the connector runs; its settings page is open in Plugins.
-- **Main:** 1. The owner types a label and presses **New token**. 2. The page POSTs `{label}` to the
+- **Main:** 1. The owner presses **New token**, types a label in the blank inline editor, and
+  presses **Save**. 2. The page POSTs `{label}` to the
   connector's owner-only create route. 3. The registry generates `dsht_` + 32 random bytes
   (base64url), writes the entry's digest record **first**, then adds `{label, enabled: true, key}`
   through the SettingsWriter. 4. It returns `{entryKey, label, value}` once; the route answers
@@ -32,9 +33,11 @@ release matrix before a release (`npm test --workspace dsh-agent-connector`; `np
   `status: ok`, `hosted: false`; `match(value)` finds it and nothing else does.
 
 ### AUTH-UC-15 (new) — Create a token and copy it once
-- **Main:** New token → modal with the value → **Copy** writes exactly the value to the clipboard →
+- **Main:** New token → inline editor → Save → modal with the value → **Copy** writes exactly the value to the clipboard →
   **Close** → the value is gone from the page; reopening the page shows the entry, never the value.
 - **A1:** Close without Copy (works at any time, Q-D3 B) → the value is gone; replace by delete + New token.
+- **A2:** Cancel a new draft, including after typing → no write, no row, no reveal; opening a new
+  draft again starts with both fields blank.
 - **E1:** the create is refused → no modal; the page shows the refusal code; nothing is created.
 
 ## Derived cases

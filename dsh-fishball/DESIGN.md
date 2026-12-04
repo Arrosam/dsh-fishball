@@ -536,6 +536,9 @@ and status, and the same override-first URL as the sidebar, with its source. **E
 label and override fields in place. **Save** uses the DSH config form for the local label and the
 existing settings route for the override, separately from staged enable, reorder and delete changes.
 **Use Fishball URL** clears the draft override; saving it blank follows the Fishball publication.
+**New token** opens one blank row in the same editor; no other row can be edited at the same time.
+**Cancel** drops the unsaved row, even after typing. **Save** uses the existing create route and
+one-time reveal, leaving a collapsed entry. Overrides still require a connected, enabled pair.
 
 ## Task board for every session, and the turn-end judge (withdrawn 2026-11-29)
 

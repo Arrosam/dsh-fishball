@@ -145,7 +145,7 @@ dsh plugin --profile web add dsh-agent-connector@1.1.0-alpha.1
 dsh plugin --profile web add dsh-connector-amenities@1.1.0-alpha.1
 ```
 
-Start it, open **Plugins → Fishball connector**, enter a label under **Tokens** and click **New token**. Copy the `dsht_...` token now, because it is shown only once.
+Start it, open **Plugins → Fishball connector**, and click **New token** under **Tokens**. Enter a label and click **Save**. Copy the `dsht_...` token now, because it is shown only once.
 
 **2. On the Fishball DSH:** quit it, then install Fishball:
 

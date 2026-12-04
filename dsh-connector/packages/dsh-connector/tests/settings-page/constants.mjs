@@ -80,7 +80,6 @@ export const CLIENT = Object.freeze({
   attr: Object.freeze({
     root: 'data-dsh-connector-tokens',
     row: 'data-dsh-connector-token-row',
-    newLabel: 'data-dsh-connector-new-label',
     newToken: 'data-dsh-connector-new-token',
     notice: 'data-dsh-connector-notice',
     reveal: 'data-dsh-connector-reveal',
@@ -95,7 +94,7 @@ export const CLIENT = Object.freeze({
   visibility: Object.freeze({ hidden: 'hidden', visible: 'visible', event: 'visibilitychange' }),
 })
 
-export const TOKEN_ACTION = Object.freeze({ edit: 'Edit', label: 'Label', override: 'Override URL', clear: 'Use Fishball URL', cancel: 'Cancel', save: 'Save' })
+export const TOKEN_ACTION = Object.freeze({ create: 'New token', edit: 'Edit', label: 'Label', override: 'Override URL', clear: 'Use Fishball URL', cancel: 'Cancel', save: 'Save' })
 
 /** Fixture data and harness settings: not product values. */
 export const FIXTURE = Object.freeze({

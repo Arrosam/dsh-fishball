@@ -3,12 +3,14 @@ import { caseTest } from 'dsh-connector-test-helpers/cases'
 import { findAll, textOf } from 'dsh-connector-test-helpers/page/react-shim'
 import { worldFor } from '../tokens/world.mjs'
 import { CLIENT, FIXTURE, POLISH, ROUTE, SUBJECT, TOKEN_ACTION } from './constants.mjs'
-import { buttonNamed, buttonsNamed, fieldNamed, fieldsNamed, input, openTokenEditor, openTokensPage, pressNamed, treeText } from './page.mjs'
+import { buttonNamed, buttonsNamed, fieldNamed, fieldsNamed, input, openNewTokenEditor, openTokenEditor, openTokensPage, pressNamed, tokenEditor, tokensSection, treeText } from './page.mjs'
 import { entryRow, openPolished, stateWith } from './polish-cases.mjs'
 import { pageModule } from './subject.mjs'
 
 const OPTION = 'SETTINGS-OPTION-A'
-const LABEL = Object.freeze({ shortest: 'X', padded: '  Lab / α <b>x</b>  ' })
+const COMPACT_CREATE = 'SETTINGS-COMPACT-CREATE'
+const LABEL = Object.freeze({ shortest: 'X', padded: '  Lab / α <b>x</b>  ', spaces: '   ' })
+const LEAD = Object.freeze({ en: 'Each agent gets its own token.', zh: '每个 agent 使用自己的 token。' })
 const ACCESS = Object.freeze({
   badge: Object.freeze({ published: 'Fishball', override: 'Override', none: 'None' }),
   source: Object.freeze({ published: 'fishball-published', override: 'connector-override' }),
@@ -22,8 +24,29 @@ const EDITOR_ACTIONS = [TOKEN_ACTION.save, TOKEN_ACTION.cancel, TOKEN_ACTION.cle
 const row = (view, key) => [view.one(CLIENT.attr.row, key)]
 const rowKeys = (view) => view.find(CLIENT.attr.row).map((n) => n.props[CLIENT.attr.row])
 const rowText = (view, key) => textOf(row(view, key)[0])
+const rowSwitch = (view, key) => findAll(row(view, key), (n) => n.props.type === 'checkbox' || n.props.role === 'switch')[0]
 const pairLine = (view, key) => findAll(row(view, key), (n) => n.props[POLISH.attr.pair] !== undefined)[0]
 const byKey = (key, patch) => (item) => item.key === key ? { ...item, ...patch } : item
+
+const editorCounts = (nodes) => FIELDS.map((name) => fieldsNamed(nodes, name).length)
+const posts = (page) => page.requests.filter(({ method }) => method === ROUTE.post)
+
+function assertCreateIdle(view) {
+  const nodes = tokensSection(view)
+  assert.ok(!buttonNamed(nodes, TOKEN_ACTION.create).props.disabled, 'New token is not available')
+  assert.deepEqual(editorCounts(nodes), [0, 0], 'the list has editable token fields')
+  assert.equal(buttonsNamed(nodes, TOKEN_ACTION.cancel).length, 0)
+  assert.deepEqual(findAll(nodes, (n) => n.tag === 'textarea' || n.props[CLIENT.primitiveAttr] === POLISH.input
+    || (n.tag === 'input' && !['checkbox', 'radio'].includes(n.props.type))), [], 'the list has a creation field')
+}
+
+function assertBlankCreation(view, editor) {
+  assert.deepEqual(editorCounts(tokensSection(view)), [1, 1])
+  assert.deepEqual(FIELDS.map((name) => fieldNamed(editor, name).props.value), ['', ''])
+  assert.ok(!fieldNamed(editor, TOKEN_ACTION.label).props.disabled, 'the new label is read-only')
+  assert.equal(fieldNamed(editor, TOKEN_ACTION.override).props.disabled, true, 'an unpaired draft can change its override')
+  assert.equal(view.modal().length, 0, 'New token opens a modal instead of an inline editor')
+}
 
 function assertCompact(view, key) {
   const nodes = row(view, key)
@@ -55,6 +78,106 @@ function accessState(item, { published = null, override = null, ...pair } = {}) 
 }
 
 export function registerOptionACases(sdk) {
+  for (const lang of POLISH.langs) {
+    caseTest(sdk, COMPACT_CREATE, 'list copy EP (' + lang + ')', 'the token list has no explanatory lead', async (t) => {
+      const { view } = await openPolished(t, sdk, { lang })
+      assert.ok(!textOf(tokensSection(view, POLISH.headings[lang][0])[0]).includes(LEAD[lang]))
+    })
+  }
+
+  caseTest(sdk, COMPACT_CREATE, 'Cancel ST / empty list boundary', 'blank inline editor → typed draft → Cancel leaves no token, and reopening starts blank', async (t) => {
+    const { world, page, view } = await openPolished(t, sdk)
+    assertCreateIdle(view)
+    assert.deepEqual(rowKeys(view), [])
+    const editor = await openNewTokenEditor(page, view)
+    assertBlankCreation(view, editor)
+    input(fieldNamed(editor, TOKEN_ACTION.label), FIXTURE.labelA)
+    await page.settle()
+    const current = tokenEditor(tokensSection(view))
+    assert.equal(fieldNamed(current, TOKEN_ACTION.label).props.value, FIXTURE.labelA)
+    pressNamed(current, TOKEN_ACTION.cancel)
+    await page.settle()
+    assertCreateIdle(view)
+    assert.deepEqual(rowKeys(view), [])
+    assert.ok(!treeText(tokensSection(view)).includes(FIXTURE.labelA), 'Cancel left the draft in the list')
+    assert.equal(view.modal().length, 0)
+    assert.deepEqual(posts(page), [], 'opening, typing or cancelling sent a write')
+    assert.deepEqual(page.mutations, [], 'Cancel wrote settings')
+    assert.deepEqual(world.registry.list(), [])
+    assert.deepEqual(world.doc.tokens, [])
+    assertBlankCreation(view, await openNewTokenEditor(page, view))
+  })
+
+  caseTest(sdk, COMPACT_CREATE, 'Save DT / label BVA', 'blank labels are refused; after reversing a staged toggle, a one-character label saves as a collapsed token', async (t) => {
+    const { world, page, view } = await openPolished(t, sdk, { labels: [FIXTURE.labelA] })
+    const before = structuredClone(world.doc.tokens)
+    assertCreateIdle(view)
+    const toggle = () => rowSwitch(view, before[0].key)
+    assert.equal(toggle()?.props.checked, true)
+    for (const enabled of [false, true]) {
+      assert.ok(!toggle().props.disabled)
+      toggle().props.onChange(enabled)
+      await page.settle()
+      assert.equal(toggle().props.checked, enabled)
+    }
+    assert.deepEqual(page.mutations, [], 'the reversed toggle changed saved settings')
+    const editor = () => tokenEditor(tokensSection(view))
+    assertBlankCreation(view, await openNewTokenEditor(page, view))
+    assertCompact(view, before[0].key)
+    assert.equal(buttonNamed(editor(), TOKEN_ACTION.save).props.disabled, true, 'empty label enables Save')
+    input(fieldNamed(editor(), TOKEN_ACTION.label), LABEL.spaces)
+    await page.settle()
+    assert.equal(buttonNamed(editor(), TOKEN_ACTION.save).props.disabled, true, 'whitespace-only label enables Save')
+    input(fieldNamed(editor(), TOKEN_ACTION.label), LABEL.spaces + LABEL.shortest + LABEL.spaces)
+    await page.settle()
+    assert.deepEqual(posts(page), [], 'a token was created before Save')
+    assert.deepEqual(world.doc.tokens, before)
+    pressNamed(editor(), TOKEN_ACTION.save)
+    await page.until(() => view.modal().length === 1)
+    view.modal()[0].props.onClose()
+    const made = world.registry.list().find((item) => item.label === LABEL.shortest)
+    assert.ok(made?.enabled, 'the trimmed one-character token was not created enabled')
+    await page.until(() => view.find(CLIENT.attr.row, made.entryKey).length === 1 && view.modal().length === 0)
+    assertCreateIdle(view)
+    for (const key of [...before.map((item) => item.key), made.entryKey]) assertCompact(view, key)
+    assert.ok(rowText(view, made.entryKey).includes(LABEL.shortest))
+    assert.deepEqual(world.doc.tokens.filter((item) => item.key !== made.entryKey), before, 'Save changed the existing list')
+    assert.equal(world.doc.tokens.length, before.length + 1, 'Save did not add exactly one token')
+    assert.equal(posts(page).length, 1, 'Save did not use a single create request')
+  })
+
+  caseTest(sdk, COMPACT_CREATE, 'editor exclusivity ST', 'a new draft and existing rows never open more than one editor at a time', async (t) => {
+    const { world, page, view } = await openPolished(t, sdk, { labels: [FIXTURE.labelA, FIXTURE.labelB] })
+    const [first, second] = world.doc.tokens.map((item) => item.key)
+    const nodes = () => tokensSection(view)
+    const tryAction = async (scope, action) => {
+      const [button] = buttonsNamed(scope, action)
+      if (button && !button.props.disabled) pressNamed(scope, action)
+      await page.settle()
+      assert.deepEqual(editorCounts(nodes()), [1, 1], 'more than one editor opened')
+      assert.equal(buttonsNamed(nodes(), TOKEN_ACTION.cancel).length, 1)
+    }
+    const closeEditor = async () => {
+      pressNamed(tokenEditor(nodes()), TOKEN_ACTION.cancel)
+      await page.settle()
+      assertCreateIdle(view)
+    }
+
+    await openNewTokenEditor(page, view)
+    await tryAction(nodes(), TOKEN_ACTION.create)
+    await tryAction(row(view, first), TOKEN_ACTION.edit)
+    await closeEditor()
+    await openTokenEditor(page, view, first)
+    await tryAction(row(view, second), TOKEN_ACTION.edit)
+    await tryAction(nodes(), TOKEN_ACTION.create)
+    await closeEditor()
+    await openTokenEditor(page, view, second)
+    assert.equal(fieldNamed(row(view, second), TOKEN_ACTION.label).props.value, FIXTURE.labelB)
+    await closeEditor()
+    assert.deepEqual(posts(page), [])
+    assert.deepEqual(page.mutations, [])
+  })
+
   caseTest(sdk, OPTION, 'compact EP / source DT', 'default rows show label, pair identity/status and only the effective URL and source, with list controls but no editor', async (t) => {
     const pairs = [
       { paired: true, id: POLISH.pairId, name: POLISH.pairName, connected: true, published: ACCESS.published },
@@ -81,8 +204,6 @@ export function registerOptionACases(sdk) {
       assertAccess(view, key, url, source)
     }
     assert.ok(!rowText(view, world.doc.tokens[1].key).includes(ACCESS.published), 'override row still displays the Fishball publication')
-    assert.ok(view.one(CLIENT.attr.newLabel))
-    assert.ok(view.one(CLIENT.attr.newToken))
     assert.deepEqual(page.mutations, [], 'opening compact rows changed settings')
 
     // Disconnected and unpaired tokens can still be renamed but cannot write an override.
@@ -234,7 +355,7 @@ export function registerOptionACases(sdk) {
     await page.until(() => fieldsNamed(nodes(first), TOKEN_ACTION.label).length === 0 && world.registry.get(first.key)?.label === LABEL.shortest)
     assertCompact(view, first.key)
     const before = structuredClone(world.doc.tokens)
-    const [toggle] = findAll(nodes(first), (n) => n.props.type === 'checkbox' || n.props.role === 'switch')
+    const toggle = rowSwitch(view, first.key)
     assert.equal(toggle?.props.checked, true, 'missing enabled token toggle')
     toggle.props.onChange(false)
     await page.settle()

@@ -17,7 +17,7 @@ import { caseName } from 'dsh-connector-test-helpers/cases'
 import { textOf } from 'dsh-connector-test-helpers/page/react-shim'
 import { eventually, leaksOf, worldFor } from '../tokens/world.mjs'
 import { CLIENT, FIXTURE, HTTP, ROUTE, SETTINGS_REFUSAL, SUBJECT, TOKEN_ACTION, VALUE_ANYWHERE, VALUE_PATTERN, WAIT } from './constants.mjs'
-import { click, fieldNamed, input, openTokenEditor, openTokensPage, pressNamed, treeText } from './page.mjs'
+import { click, fieldNamed, input, openTokenEditor, openTokensPage, pressNamed, saveNewToken, treeText } from './page.mjs'
 import { clientSource, pageModule, routesOf, send } from './subject.mjs'
 
 const T = { timeout: WAIT.testMs }
@@ -253,7 +253,7 @@ export function registerSettingsPageCases(sdk) {
     const world = await worldFor(t, sdk)
     const page = await openTokensPage(t, { sdk, world, routes: await routesOf(sdk, world) })
     const view = await page.open()
-    await newToken(page, view, FIXTURE.labelA)
+    await saveNewToken(page, view, FIXTURE.labelA)
     // The create answer lands after real storage writes, so the modal is waited for as in openWithModal.
     await page.until(() => view.modal().length === 1)
     assert.equal(view.modal().length, 1)
@@ -261,15 +261,6 @@ export function registerSettingsPageCases(sdk) {
 
   // ---- AUTH-UC-15 and AUTH-ST-08: create, copy once, close (Use Case, State Transition) ----
 
-  /** Types `label` into the label field and presses New token; waits for the create answer. */
-  async function newToken(page, view, label) {
-    input(view.one(CLIENT.attr.newLabel), label)
-    await page.settle()
-    const before = page.requests.length
-    click(view.one(CLIENT.attr.newToken))
-    await page.until(() => page.requests.length > before)
-    await page.settle()
-  }
   /** The value the modal shows (its value element's text or value). */
   function revealed(view) {
     const node = view.one(CLIENT.attr.reveal)
@@ -280,7 +271,7 @@ export function registerSettingsPageCases(sdk) {
     const page = await openTokensPage(t, { sdk: sdk_, world, routes: await routesOf(sdk_, world) })
     const view = await page.open()
     assert.equal(view.modal().length, 0, 'a modal is open before New token')
-    await newToken(page, view, FIXTURE.labelA)
+    await saveNewToken(page, view, FIXTURE.labelA)
     await page.until(() => view.modal().length === 1)
     const value = revealed(view)
     return { world, page, view, value }
@@ -340,7 +331,7 @@ export function registerSettingsPageCases(sdk) {
     const page = await openTokensPage(t, { sdk, world, routes: await routesOf(sdk, world) })
     const view = await page.open()
     world.failSaves = true
-    await newToken(page, view, FIXTURE.labelA)
+    await saveNewToken(page, view, FIXTURE.labelA)
     await page.until(() => view.text().includes(ROUTE.operationFailed))
     assert.equal(view.modal().length, 0, 'a modal opened for a refused create')
     assert.ok(view.text().includes(ROUTE.operationFailed), 'the refusal code is not shown')

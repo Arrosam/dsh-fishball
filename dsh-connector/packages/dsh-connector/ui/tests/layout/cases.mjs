@@ -327,8 +327,9 @@ const TOKEN_GEOMETRY = `(() => {
       .map(([name, el]) => [name, control(el, name) ?? null])),
     edit: control(button('${SETTINGS.edit}'), '${SETTINGS.edit}'),
     editorActions: [control(button('${SETTINGS.save}'), '${SETTINGS.save}'), control(button('${SETTINGS.cancel}'), '${SETTINGS.cancel}')],
-    newLabel: shown(document.querySelector('[${SETTINGS.newLabel}]')),
-    newToken: shown(document.querySelector('[${SETTINGS.newToken}]')),
+    newTokens: [...row.closest('section').querySelectorAll('button')].filter(U.shown)
+      .filter((b) => (b.getAttribute('aria-label') || U.text(b)) === ${JSON.stringify(SETTINGS.newToken)}).map(shown),
+    tokenInputs: [...row.closest('section').querySelectorAll('input:not([type=checkbox]):not([type=radio]), textarea')].filter(U.shown).length,
   }
 })()`
 
@@ -372,8 +373,10 @@ async function checkTokenRows(tab, b, { entryKey, label, name }, width) {
   }
   const r = await read()
   assert.ok(r, 'no token group for ' + label)
-  assert.ok(r.newLabel?.shown && r.newToken?.shown, 'New token controls are missing')
-  assert.ok(!overlaps(r.newLabel.box, r.newToken.box), `the new-label field ${show(r.newLabel.box)} overlaps New token ${show(r.newToken.box)}`)
+  assert.equal(r.newTokens.length, 1, 'the compact token list needs exactly one New token button')
+  const [{ box: newTokenBox }] = r.newTokens
+  assert.ok(newTokenBox.left >= -PX.epsilon && newTokenBox.right <= r.viewport + PX.epsilon, 'New token spills out of the viewport')
+  assert.equal(r.tokenInputs, 0, 'the compact token list displays an editing field')
   assert.deepEqual([r.field, r.override], [null, null], 'the compact row displays editor fields')
   const summary = { heading: r.heading, status: r.status, label: r.label, source: r.source, [SETTINGS.edit]: r.edit, ...r.controls }
   assertTokenGeometry(r, summary)

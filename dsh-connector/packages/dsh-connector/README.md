@@ -72,9 +72,11 @@ form for the plugin. Every change applies at once, without a restart.
 Each agent gets its own token. A token is the only credential: whoever presents a valid token gets
 manager rights over this DSH's sessions.
 
-- **New token**: enter a label and press **New token**. The value (it starts with `dsht_`) is shown
-  **once**, in a dialog with **Copy**. After you close the dialog, nobody can view or edit it. If you
-  lose a token, delete it and create a new one.
+- **New token** opens a blank entry in the same editor as **Edit**. Enter a label and press **Save**
+  to create the token, or **Cancel** to discard the draft. **Override URL** is unavailable until the
+  token has a connected, enabled pair. The value (it starts with `dsht_`) is shown **once**, in a
+  dialog with **Copy**. After you close it, nobody can view or edit the value. If you lose a token,
+  delete it and create a new one.
 - Each entry shows the token label, the paired agent and its status, and the effective quick-access
   URL with its source. **Edit** expands **Label** and **Override URL** in the entry. **Save** stores
   the edits and closes the editor; **Cancel** discards them. The label does not change the agent's
