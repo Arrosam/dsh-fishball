@@ -96,6 +96,13 @@ export const isEligible = ({ task, sessions }) => (task.status === STATUS.inProg
  */
 export const isUnlocked = (task) => task.status === STATUS.blocked && task.block?.unlockedAt != null
 
+/**
+ * Whether the owner's Reopen or Send back still stands for this todo task: its notice is still to be
+ * sent, or was sent and is repeated after each of Fishball's turns (scheduler.js) until it leaves todo.
+ */
+export const ownerStands = (doc, task) => task.status === STATUS.todo
+  && (doc.wakes[task.id]?.owner !== undefined || doc.outbox.some((item) => item.instruction && item.taskIds?.includes(task.id)))
+
 /** One notice entry: the task as quoted data and the fixed instruction for its status. */
 export function wakeEntry({ task, sessions, instruction: override }) {
   const instruction = override ?? (WAKE_TEXT[task.status] + (task.status === STATUS.inProgress && sessions.length === 0 ? WAKE_TEXT.unattached : ''))

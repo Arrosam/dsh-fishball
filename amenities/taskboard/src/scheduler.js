@@ -2,11 +2,11 @@
  * Reserve one merged wake per settled coordinator stop, at least SCHEDULE.wakeGapMs after the last
  * one, while any wake condition holds; retry it under the same dedupe key.
  */
-import { ACTIVITY, CLOSED_STATUSES, LOG, SCHEDULE, NAMESPACE, STATUS } from './constants.js'
+import { CLOSED_STATUSES, LOG, SCHEDULE, NAMESPACE, STATUS } from './constants.js'
 import { HOOK, resolveBlocks } from './blocks.js'
 import { POLL, completePoll, nextPoll, reservePoll, resolveWatches, watchNoticeCurrent } from './watches.js'
 import { canRemind, isEligible, WAKE_TEXT, wakeEntry, wakeNotice } from './wake.js'
-import { forceHostStatuses, sessionsOf, withActivity } from './tasks.js'
+import { forceHostStatuses, sessionsOf, withWakeActivity } from './tasks.js'
 import { claimOf } from './projects.js'
 
 const noticeKey = (noticeId) => SCHEDULE.notifyKeyPrefix + noticeId
@@ -58,13 +58,14 @@ export function plan(doc, { now, stopKey, deliverable, stateOf, newId, held = ne
     if (!canReserve || members.has(task.id)) continue
     const sessions = sessionsOf(next, task.id, stateOf)
     const consumed = { ...wakes[task.id], ...(dependency ? { dependency: { ...dependency, pending: false } } : {}) }
-    const owner = canRemind(task, sessions) ? wakes[task.id]?.owner : undefined
+    const free = canRemind(task, sessions)
+    const owner = free ? wakes[task.id]?.owner : undefined
     if (isEligible({ task, sessions }) || owner) {
       if (owner) standing.push(owner.text)
       else entries.push(wakeEntry({ task, sessions }))
       members.add(task.id)
       wakes[task.id] = consumed
-    } else if (canRemind(task, sessions) && dependency?.pending) {
+    } else if (free && dependency?.pending) {
       // A changed dependency that did not resolve the hook is context, never a wake of its own.
       context.push({ task, consumed, entry: wakeEntry({ task, sessions, instruction: WAKE_TEXT.dependencyChanged }) })
     }
@@ -87,7 +88,7 @@ export function plan(doc, { now, stopKey, deliverable, stateOf, newId, held = ne
       // A single old notice can preserve its identity across an upgrade or restart.
       const noticeId = actionable.length === 1 && entries.length === 0 && standing.length === 0 ? actionable[0].noticeId : newId(SCHEDULE.notice.wake)
       for (const taskId of members) {
-        next = withActivity(next, taskId, ACTIVITY.wake, noticeId, now)
+        next = withWakeActivity(next, taskId, noticeId, now)
         if (byId.has(taskId)) wakes[taskId] = { ...wakes[taskId], lastAt: now }
       }
       // An owner instruction stands until Fishball moves its task out of todo: later stops repeat its text.
@@ -96,7 +97,8 @@ export function plan(doc, { now, stopKey, deliverable, stateOf, newId, held = ne
       }
       outbox = [...outbox, { noticeId, taskIds: [...members], text, cycle: canReserve ? stopKey : noticeId, wake: true,
         ...(watchCauses.length ? { watchCauses, otherText } : {}) }]
-      next = { ...next, wokeAt: now, ...(canReserve ? { stops: stopKey } : {}) }
+      // An owner instruction sent inside the gap spends a new stop too: a later stop must follow a turn.
+      if (newStop) next = { ...next, stops: stopKey }
     }
   }
   // A stop that came within the gap is evaluated again when the gap ends.
@@ -163,7 +165,10 @@ export function createScheduler({ store, stateOf, deliverable, notify, now, newI
     timer.unref?.()
   }
 
-  const retire = (noticeId) => store.change((doc) => ({ doc: { ...doc, outbox: doc.outbox.filter((entry) => entry.noticeId !== noticeId) } }))
+  /** Retire an accepted item. The gap runs from a wake core accepted, not from its reservation (a late or retired batch). */
+  const retire = (item) => store.change((doc) => ({ doc: {
+    ...doc, outbox: doc.outbox.filter((entry) => entry.noticeId !== item.noticeId), ...(item.wake ? { wokeAt: now() } : {}),
+  } }))
 
   async function prepareWatchNotice(noticeId) {
     const { result } = await store.change((doc) => {
@@ -202,7 +207,7 @@ export function createScheduler({ store, stateOf, deliverable, notify, now, newI
         if (!item.unconfirmed) await store.change((doc) => ({ doc: { ...doc, outbox: doc.outbox.map((entry) => entry.noticeId === item.noticeId ? { ...entry, unconfirmed: true } : entry) } }))
         continue
       }
-      await retire(item.noticeId)
+      await retire(item)
     }
   }
 

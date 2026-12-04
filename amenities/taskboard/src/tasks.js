@@ -38,6 +38,17 @@ export function withActivity(doc, taskId, kind, text, at) {
 }
 
 /**
+ * A wake's activity line. It replaces the newest line when that is a wake too (the owner,
+ * 2026-12-05): a condition that keeps waking Fishball keeps one line, the latest, instead of pushing
+ * the owner's and Fishball's own lines out of the bounded list.
+ */
+export function withWakeActivity(doc, taskId, noticeId, at) {
+  const list = doc.activity[taskId] ?? []
+  const kept = list[0]?.kind === ACTIVITY.wake ? { ...doc, activity: { ...doc.activity, [taskId]: list.slice(1) } } : doc
+  return withActivity(kept, taskId, ACTIVITY.wake, noticeId, at)
+}
+
+/**
  * Commit task changes with their bookkeeping: a status change is applied as it is (no change waits
  * for a confirmation), clears the task's earlier block reason (unless `blockedReason` names the one
  * this change sets, or the changed task carries a new reason of its own, as the host's waiting block

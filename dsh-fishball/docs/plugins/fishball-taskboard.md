@@ -36,7 +36,7 @@ change starts from the previous commit; a write with an unknown outcome stops al
   bindings: Binding[],              // active and closed attachments (closed kept as history, bounded)
   wakes:  { [taskId]: WakeState },  // last wake, dependency observation and standing owner instruction
   stops:  '<managerSessionId>|<seq>' | null,  // the last manager stop that carried a wake (one wake per stop)
-  wokeAt?: number,                  // when the last wake was reserved (the minimum gap, §5); absent before the first
+  wokeAt?: number,                  // when core accepted the last wake (the minimum gap, §5); absent before the first
   heldStop: same | null,            // a stop that arrived while delivery was held; used when it opens
   outbox: [{noticeId, taskIds, text, wake, …}],  // reserved notices until core accepts them (same dedupe key on retry)
   receipts: string[],               // return receipts already handled (dedupe across restarts; latest 64)
@@ -53,7 +53,8 @@ Task    = { id: 't_<uuid>', project_id, title, note, status, version, createdAt,
 Binding = { bindingId, taskId, targetId, endpointEpoch, sessionId, title, attachedAt,
             endedAt: null | number, endReason: null | 'detached'|'released'|'retired'|'dropped'|'closed',
             lastReport?: { at, outcome, text, truncated } }
-WakeState = { lastAt?: number, dependency?: {id, status, pending}, owner?: {text} }  // owner: a Reopen or Send back notice that stands while the task is todo
+WakeState = { lastAt?: number, dependency?: {id, status, pending},
+              owner?: {text} }      // owner: a Reopen or Send back notice that stands while the task is todo
 ```
 
 A fresh board holds one Project, `p_default` named **Default Project**, at Home; it is identified by
@@ -432,21 +433,22 @@ wake the coordinator, for any task with no running, waiting or unknown attached 
 While Fishball is idle (not in a turn, not paused by the owner's Stop) and any condition holds, the
 board wakes it again after **each** of its settled turns, including a turn that only handled board
 notices and did not change the task, until the condition is resolved. One merged wake per settled
-stop (a turn that ended `completed`; a failed turn is not a stop), and never sooner than 30 seconds
-(`SCHEDULE.wakeGapMs`) after the previous wake: an earlier stop is evaluated again when the gap
-ends. That gap is the only brake. A dependency status change that does not resolve the hook never
-starts a turn on its own; it rides as context in a wake that happens anyway. Each entry reads
-`- Task <id> "<title>" (<status>):`. A Project create, rename, move or deletion is never a wake.
+stop (a turn that ended `completed` or with no recorded reason; a failed turn is not a stop), and
+never sooner than 30 seconds (`SCHEDULE.wakeGapMs`) after core accepted the previous wake: an
+earlier stop is evaluated again when the gap ends. That gap is the only brake. A dependency status
+change that does not resolve the hook never starts a turn on its own; it rides as context in a wake
+that happens anyway. Each entry reads `- Task <id> "<title>" (<status>):`. Consecutive wakes of a
+task keep one activity line, the latest. A Project create, rename, move or deletion is never a wake.
 
 The owner's instructions (Reopen, Send back) are first delivered as a wake without waiting for a new
 settled stop or the gap. Approve and Drop are information only; an Approve notice is delivered once.
-Retries use the same dedupe key. Owner Stop holds automatic wakes until the owner speaks or resumes. An attached worker return is intercepted;
-its report is available as held context and on its binding. Other workers keep core’s ordinary
+Retries use the same dedupe key. Owner Stop holds automatic wakes until the owner speaks or
+resumes. An attached worker return is intercepted; its report is available as held context and on its binding. Other workers keep core’s ordinary
 return handling.
 
 ## 6. Removed routine settings
 
-There are no routines, wake limits, repeat intervals, durations or expiries.
+There are no routines, wake limits, durations or expiries; the only spacing is §5's minimum gap.
 
 ## 7. Auto-update
 
