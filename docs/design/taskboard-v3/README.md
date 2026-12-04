@@ -4,6 +4,17 @@
 
 A Project answers *where does this task live?* It does not answer *what must finish first?* For example, `Work/Fishball` can contain a release task and a UI Project. A task in UI can wait for the release task by ID. Neither finishing the release nor renaming Work changes UI's tasks or schedules a Project.
 
+## Review the mockup
+
+Open [index.html](index.html) directly in a browser. The fixture resets on reload. For the owner review:
+
+| Try | What to check |
+|---|---|
+| Start at [Home](screens/home.png), then use Show completed | **Field research** is empty and visible. **Spring handoff** is hidden until requested; its two closed tasks live one folder deeper. The toggle changes the list, not the header counts. |
+| Open [Release kit](screens/project.png) | Two folder rows sit above the direct task sections. Its summary counts **10 tasks**: eight direct, one in Cover artwork and one below Distribution. [Approve a review while scrolled down](screens/sticky-review.png); the sticky header stays put as the direct sections change. |
+| Follow Distribution → Desktop → macOS → Signing, then open the [breadcrumb menu](screens/breadcrumb.png) | Jump back to a middle ancestor without visiting every folder in reverse. |
+| Reload the fixture, reopen Release kit and open [Delete Project](screens/delete.png) | Check **10 tasks**, **3 sessions**, and the destination before confirming. Cancel keeps the fixture unchanged. Confirm affects only mock data; the dropped tasks remain reachable in Default Project. |
+
 ### Starting point
 
 At staging `038eb0b2` the [current contract](../../../dsh-fishball/docs/plugins/fishball-taskboard.md) and [selective v2 restoration](../../../dsh-fishball/DESIGN.md#task-board-selective-v2-restoration) describe a Fishball-only board. The [older task-scope proposal](../../../dsh-fishball/docs/proposals/task-scopes/README.md) is not the status or wake specification. Today [add](../../../amenities/taskboard/src/board.js) walks a bounded task tree; the [tools](../../../amenities/taskboard/src/tools.js) accept nested JSON, and the [client](../../../amenities/taskboard/client.js) groups **roots**, not individual tasks. Replace that hierarchy, not the host state machine. No changes to the connected DSH, its public MCP authority, or native goals.
