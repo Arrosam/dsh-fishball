@@ -151,7 +151,7 @@ window.__ModuleLoader__.load({
     const en = {
       waiting: 'Waiting for you',
       'header.question': 'Question',
-      'header.review': 'Task review',
+      'header.review': 'Task review', 'header.stepReview': 'Step review',
       'question.custom': 'Your own answer (optional)',
       'question.approves': 'Choosing this approves one high-risk request',
       'question.skip': 'Skip',
@@ -167,7 +167,7 @@ window.__ModuleLoader__.load({
     const zh = {
       waiting: '等你处理',
       'header.question': '问题',
-      'header.review': '任务复核',
+      'header.review': '任务复核', 'header.stepReview': '步骤复核',
       'question.custom': '你自己的回答（可选）',
       'question.approves': '选择此项即批准一个高风险请求',
       'question.skip': '跳过',
@@ -484,7 +484,10 @@ window.__ModuleLoader__.load({
      * A row's title: its header, else the question text, since a generic "Question" title would
      * leave collapsed rows indistinguishable.
      */
-    const titleOf = ({ question, contributed }) => contributed?.title ?? (question.header?.trim() || question.question)
+    // A task board step review names its step beside the task's title (the procedure design, Q8).
+    const titleOf = ({ question, contributed }) => (contributed
+      ? [contributed.title, contributed.step?.name].filter(Boolean).join(ASKS_UI.summarySeparator)
+      : question.header?.trim() || question.question)
     const contributedRows = (rows) => (Array.isArray(rows) ? rows : [])
       .filter((row) => typeof row?.id === 'string' && typeof row.source === 'string' && typeof row.title === 'string')
       .map((contributed) => ({ contributed, key: JSON.stringify([contributed.source, contributed.id]) }))
@@ -796,7 +799,7 @@ window.__ModuleLoader__.load({
                 return row.contributed
                   ? h(WaitingRow, {
                     ...props, glyph: GLYPH_NAME.review,
-                    label: row.contributed.source === ASKS_UI.reviewSource ? t('header.review') : undefined,
+                    label: row.contributed.source === ASKS_UI.reviewSource ? t(row.contributed.step ? 'header.stepReview' : 'header.review') : undefined,
                     attributes: { 'data-fishball-waiting-source': row.contributed.source },
                   },
                     renderSlot?.(ASKS_UI.rowSlot, { row: row.contributed, stale, expanded: open && pileOpen, refresh: stream.refresh }, { only: row.contributed.source }))
