@@ -6,14 +6,16 @@
  * any other session's tab says the board belongs to Fishball and shows no data.
  *
  * Two screens share one frame (`Screen`): the board and the settings (auto-update model,
- * paused-by-Stop, imported tasks). The board is read-only (the user, 2026-11-30): no task detail, no
- * edit mode; tasks and statuses are Fishball's, through its tools. It shows one stacked bar of the
- * open tasks per status, their average progress, and each task's running sessions and wake. A task's card quotes it into Fishball's composer through DSH's own
+ * paused-by-Stop). The board is read-only (the user, 2026-11-30): no task detail, no edit mode; tasks
+ * and statuses are Fishball's, through its tools. Tasks live in nested Projects (the approved design,
+ * docs/design/taskboard-v3): Home lists the root Projects, a Project its child folders and the tasks
+ * directly in it, under one sticky unit of breadcrumb and summary (one stacked bar of the scope's open
+ * tasks per status). Navigation is local, by Project ID. A task's card quotes it into Fishball's composer through DSH's own
  * quote action (`inputActions.insertQuote`, the one DSH's "Quote" selection pill calls), so the owner
  * tells Fishball what to do in chat. The owner's only writes are Drop (an open task), Approve (one
- * awaiting review, docs/proposals/taskboard-approve/: one click, done) and Reopen (a done or dropped
- * one, with a required line for Fishball). The server is authoritative for every rule and its refusal
- * is shown as it comes.
+ * awaiting review, docs/proposals/taskboard-approve/: one click, done), Reopen (a done or dropped
+ * one, with a required line for Fishball) and Delete project (after the server's preview). The server
+ * is authoritative for every rule and its refusal is shown as it comes.
  */
 window.__ModuleLoader__.load({
   id: 'fishball-taskboard',
@@ -21,7 +23,8 @@ window.__ModuleLoader__.load({
     const React = require('react')
     const {
       Button, Tooltip, IconChecklistOutlineRegular, IconArchiveOutlineRegular, IconRefreshOutlineRegular,
-      IconChevronDownOutlineRegular, IconCheckCircleFillRegular, IconCloseCircleFillRegular, IconSettingsOutlineRegular, IconCloseOutlineRegular,
+      IconChevronDownOutlineRegular, IconChevronRightOutlineRegular, IconCheckCircleFillRegular, IconCloseCircleFillRegular, IconSettingsOutlineRegular,
+      IconCloseOutlineRegular, IconTrashOutlineRegular,
     } = require('@deepseek-ai/dsh-client-ui-primitives')
     const h = React.createElement
 
@@ -37,8 +40,14 @@ window.__ModuleLoader__.load({
         board: 'api/fishball-taskboard/board', events: 'api/fishball-taskboard/events',
         settings: 'api/fishball-taskboard/settings', models: 'api/fishball-taskboard/models',
         drop: 'api/fishball-taskboard/drop', approve: 'api/fishball-taskboard/approve', reopen: 'api/fishball-taskboard/reopen',
-        sendBack: 'api/fishball-taskboard/send-back',
+        sendBack: 'api/fishball-taskboard/send-back', projectDelete: 'api/fishball-taskboard/project/delete',
       }),
+      /** Home in the view's navigation: no Project (the host's Projects at Home have no parent). */
+      home: null,
+      homeCrumb: 'home',
+      /** A breadcrumb longer than this many levels (Home included) folds its middle ancestors behind "…". */
+      shortPath: 3,
+      ellipsis: '…',
       /** The reads name the owner's IANA zone; the server keeps the last valid one as the board's day (§6). */
       zoneQuery: '?tz=',
       /**
@@ -62,7 +71,6 @@ window.__ModuleLoader__.load({
        * visible beside running sessions (a waiting session blocks the task even while another runs).
        */
       wakeState: Object.freeze({ waiting: 'waiting', held: 'held', waitingForOwner: 'waiting-for-owner' }),
-      progress: Object.freeze({ min: 0, max: 100 }),
       /** The Reopen line's bound, restated from the host (OWNER.instructionChars): the field stops there. */
       instructionChars: 500,
       key: Object.freeze({ enter: 'Enter', escape: 'Escape' }),
@@ -76,7 +84,10 @@ window.__ModuleLoader__.load({
       routeSeparator: ' / ',
       /** A session's short id: this prefix and the first characters of its id (the mock's `S-…`). */
       shortId: Object.freeze({ prefix: 'S-', length: 6 }),
-      code: Object.freeze({ stale: 'stale', unavailable: 'board-unavailable', reviewStale: 'REVIEW_STALE', reviewUnavailable: 'REVIEW_UNAVAILABLE' }),
+      code: Object.freeze({
+        stale: 'stale', unavailable: 'board-unavailable', reviewUnavailable: 'REVIEW_UNAVAILABLE',
+        reviewStatusChanged: 'REVIEW_STATUS_CHANGED', reviewReplaced: 'REVIEW_REPLACED', reviewSessionBusy: 'REVIEW_SESSION_BUSY',
+      }),
       http: Object.freeze({ ok: 200 }),
       screen: Object.freeze({ board: 'board', settings: 'settings' }),
       /** The select value of "no auto-update model": the settings route takes it as `null`. */
@@ -96,6 +107,8 @@ window.__ModuleLoader__.load({
       /** The view's own controls are native elements of these types. */
       native: Object.freeze({ button: 'button', text: 'text' }),
       icon: 16,
+      /** The board pane's padding (CSS px): the sticky unit spans it so cards scroll under it. */
+      panePx: 12,
       smallIcon: 14,
       /**
        * The owner's Drop / Reopen slot box (CSS px): the action and the Cancel that replaces it have this
@@ -108,6 +121,9 @@ window.__ModuleLoader__.load({
       note: Object.freeze({ clampChars: 120, lineBreak: '\n' }),
       /** The quote glyph of the approved mock (DSH ships no quote icon), drawn at the card's top right. */
       quoteGlyph: Object.freeze({ viewBox: '0 0 24 24', path: 'M4 5h7v6l-4 6H4l3-6H4z M14 5h7v6l-4 6h-3l3-6h-3z', stroke: 1.6 }),
+      /** The folder glyph of the approved v3 mock (DSH's own folder icons are open or filled). */
+      folderGlyph: Object.freeze({ viewBox: '0 0 24 24', paths: Object.freeze(['M3 7a2 2 0 0 1 2-2h5l2 2.5h7a2 2 0 0 1 2 2V18a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2Z', 'M3 10h18']), stroke: 1.5, size: 19 }),
+      headingIconPx: 18,
       /** What a click on a card's plain parts leaves to the control it landed on, or to an open confirmation (it never quotes then). */
       interactive: 'button,a,input,textarea,select,summary,label,[data-fishball-confirm]',
       styleId: 'fishball-taskboard-style',
@@ -136,28 +152,30 @@ window.__ModuleLoader__.load({
         review: '--dsw-alias-state-done-primary', watching: '--dsw-alias-state-business-primary',
       }),
       /** View-only disclosure keys (never saved, reset when the tab remounts); each names a state flipped from its default. */
-      flip: Object.freeze({ subtasks: 'subtasks:', details: 'details:', note: 'note:' }),
-      mix: Object.freeze({ chip: '14%', summary: '4%', memo: '5%', glowBorder: '55%', glowRing: '14%', doneFill: '6%', error: '8%', reviewBorder: '45%', reviewFill: '5%', badge: '45%', hover: '6%', approveText: '60%', approveHover: '8%' }),
+      flip: Object.freeze({ details: 'details:', note: 'note:' }),
+      mix: Object.freeze({ headingIcon: '9%', chip: '14%', summary: '4%', memo: '5%', glowBorder: '55%', glowRing: '14%', doneFill: '6%', error: '8%', reviewBorder: '45%', reviewFill: '5%', badge: '45%', hover: '6%', approveText: '60%', approveHover: '8%' }),
       /** Locale key prefixes of the server's vocabularies; a value without copy is shown as given (or not at all, `wake.`). */
       vocab: Object.freeze({ status: 'status.', session: 'session.', wake: 'wake.' }),
       /** The public hooks of the tab's markup (what tests and other parts may read). */
       hook: Object.freeze({
         root: 'data-fishball-taskboard', task: 'data-fishball-task', status: 'data-status', condensed: 'data-condensed', chip: 'data-fishball-status',
         title: 'data-fishball-title', summary: 'data-fishball-taskboard-summary', count: 'data-fishball-count',
-        bar: 'data-fishball-status-bar', segment: 'data-fishball-segment', segmentCount: 'data-count', average: 'data-fishball-average',
+        bar: 'data-fishball-status-bar', segment: 'data-fishball-segment', segmentCount: 'data-count',
         clean: 'data-fishball-board-clean', fish: 'data-fishball-fish', quote: 'data-fishball-quote', running: 'data-fishball-running',
         confirm: 'data-fishball-confirm', reopenInput: 'data-fishball-reopen-input',
         section: 'data-fishball-status-section', sectionToggle: 'data-fishball-section-toggle', note: 'data-fishball-note', details: 'data-fishball-task-details', memo: 'data-fishball-memo', empty: 'data-fishball-empty',
-        foreign: 'data-fishball-foreign', sessionRow: 'data-fishball-session-row', sessionState: 'data-fishball-session-state', shared: 'data-fishball-shared',
+        foreign: 'data-fishball-foreign', sessionRow: 'data-fishball-session-row', sessionState: 'data-fishball-session-state',
         unassigned: 'data-fishball-unassigned', wake: 'data-fishball-wake', settings: 'data-fishball-settings',
-        model: 'data-fishball-updater-model', paused: 'data-fishball-paused', imported: 'data-fishball-imported', action: 'data-fishball-action',
-        cutoverBlocked: 'data-fishball-import-blocked', delivery: 'data-fishball-delivery',
+        model: 'data-fishball-updater-model', paused: 'data-fishball-paused', action: 'data-fishball-action', delivery: 'data-fishball-delivery',
+        sticky: 'data-fishball-sticky', project: 'data-fishball-project', breadcrumb: 'data-fishball-breadcrumb', crumb: 'data-fishball-crumb',
+        deleteDialog: 'data-fishball-delete-dialog',
       }),
       /** The board's root wears its mode: the board is read-only, so always `view`. */
       mode: Object.freeze({ view: 'view' }),
       /** The buttons that tests address (their hook values). */
       action: Object.freeze({
-        resume: 'resume', enable: 'enable-imported', settings: 'settings', back: 'back',
+        resume: 'resume', settings: 'settings', back: 'back',
+        toggleCompleted: 'toggle-completed', ancestors: 'ancestors', deleteProject: 'delete-project', confirmDelete: 'confirm-delete-project',
         drop: 'drop', confirmDrop: 'confirm-drop', approve: 'approve', reopen: 'reopen', confirmReopen: 'confirm-reopen', cancel: 'cancel',
         sendBack: 'send-back', confirmSendBack: 'confirm-send-back',
       }),
@@ -171,14 +189,19 @@ window.__ModuleLoader__.load({
         approve: Object.freeze({ name: 'approve', route: 'approve', done: 'approved', unstopped: 'approvedUnstopped' }),
         reopen: Object.freeze({ name: 'reopen', route: 'reopen', done: 'reopened' }),
         sendBack: Object.freeze({ name: 'sendBack', route: 'sendBack', done: 'sentBack' }),
+        deleteProject: Object.freeze({ name: 'deleteProject', route: 'projectDelete', done: 'projectDeleted', stale: 'projectChanged' }),
       }),
       /** A settings write's success copy (in the owner actions' shape). */
       settingCopy: Object.freeze({ done: 'settingSaved' }),
       css: Object.freeze({
-        root: 'fb-tb', bar: 'fb-tb-bar', heading: 'fb-tb-heading', list: 'fb-tb-list', head: 'fb-tb-head', subtasks: 'fb-tb-subtasks',
+        root: 'fb-tb', bar: 'fb-tb-bar', heading: 'fb-tb-heading', list: 'fb-tb-list', head: 'fb-tb-head',
         card: 'fb-tb-card', title: 'fb-tb-title', memoText: 'fb-tb-memo-text', meta: 'fb-tb-meta', note: 'fb-tb-note', noteBox: 'fb-tb-note-box',
-        clamp: 'fb-tb-clamp', link: 'fb-tb-link', meter: 'fb-tb-meter', fill: 'fb-tb-fill', percent: 'fb-tb-percent',
-        chip: 'fb-tb-chip', summary: 'fb-tb-summary', counts: 'fb-tb-counts', count: 'fb-tb-count', overall: 'fb-tb-overall',
+        clamp: 'fb-tb-clamp', link: 'fb-tb-link',
+        chip: 'fb-tb-chip', summary: 'fb-tb-summary', counts: 'fb-tb-counts', count: 'fb-tb-count', scope: 'fb-tb-scope', tally: 'fb-tb-tally',
+        sticky: 'fb-tb-sticky', crumbRow: 'fb-tb-crumb-row', crumbs: 'fb-tb-crumbs', crumb: 'fb-tb-crumb', current: 'fb-tb-current', separator: 'fb-tb-separator',
+        more: 'fb-tb-more', ancestors: 'fb-tb-ancestors', ancestor: 'fb-tb-ancestor', headingIcon: 'fb-tb-heading-icon',
+        folders: 'fb-tb-folders', sectionBar: 'fb-tb-section-bar', reveal: 'fb-tb-reveal', folder: 'fb-tb-folder', folderIcon: 'fb-tb-folder-icon', grow: 'fb-tb-grow', ahead: 'fb-tb-ahead',
+        dialog: 'fb-tb-dialog', dialogHead: 'fb-tb-dialog-head', dialogActions: 'fb-tb-dialog-actions', danger: 'fb-tb-danger',
         stack: 'fb-tb-stack', segment: 'fb-tb-segment', clean: 'fb-tb-clean', fish: 'fb-tb-fish',
         quote: 'fb-tb-quote', quoteMark: 'fb-tb-quote-mark', running: 'fb-tb-running', owners: 'fb-tb-owners', approve: 'fb-tb-approve', slot: 'fb-tb-slot', confirm: 'fb-tb-confirm', input: 'fb-tb-input',
         toggle: 'fb-tb-toggle', chevron: 'fb-tb-chevron', mirror: 'fb-tb-mirror', condensed: 'fb-tb-condensed', line: 'fb-tb-line', mark: 'fb-tb-mark', details: 'fb-tb-details',
@@ -200,7 +223,13 @@ window.__ModuleLoader__.load({
       unfinished: '{n} unfinished',
       empty: 'Nothing yet.',
       statusSection: '{status} ({n})',
-      collapseSubtasks: 'Collapse subtasks', expandSubtasks: 'Expand subtasks', showDetails: 'Show details',
+      showDetails: 'Show details',
+      home: 'Home', projects: 'Projects', allProjects: 'All projects', projectScope: 'Project + subprojects', projectPath: 'Project path', earlierProjects: 'Earlier projects',
+      tally1: '1 task · {open} unfinished', tallyN: '{n} tasks · {open} unfinished',
+      showCompleted: 'Show completed ({n})', hideCompleted: 'Hide completed ({n})',
+      deleteProject: 'Delete project', deleteTitle: 'Delete {path}?', projectsToDelete: 'Projects to delete', tasksToDrop: 'Tasks to drop',
+      sessionsToStop: 'Sessions to stop and release', taskDestination: 'Task destination',
+      projectDeleted: 'Project deleted: {title}.', projectChanged: 'Not done: this project changed meanwhile. Check it and try again.',
       showMore: 'Show more', showLess: 'Show less',
       settings: 'Settings', boardSettings: 'Task board settings', backToBoard: 'Back to task board',
       'status.todo': 'To do', 'status.in_progress': 'In progress', 'status.blocked': 'Blocked', 'status.awaiting_review': 'Awaiting review', 'status.watching': 'Watching', 'status.done': 'Done', 'status.dropped': 'Dropped',
@@ -208,46 +237,43 @@ window.__ModuleLoader__.load({
       lost: 'The board cannot be reached right now; retrying.',
       closed: 'The board cannot be reached. Reopen this tab to try again.',
       changed: 'Not done: this task changed meanwhile. Check it and try again.',
-      reviewChanged: 'Not done: this review is no longer current. Check the task and its attached sessions, then try again.',
+      reviewStatusChanged: 'Not done: the task is now {status}.', reviewReplaced: 'Not done: a newer review was filed.',
+      reviewSessionBusy: 'Not done: session {session} is {state}.',
       staleCleanup: 'The task’s sessions were already detached; some may still be running.',
       refused: 'Refused ({code}). {hint}',
       failed: 'Not done: the board could not be written. Try again.',
       // The summary.
-      openByStatus: 'Open tasks by status', average: 'Average progress of open tasks', clean: 'Well done, board clean',
+      openByStatus: 'Open tasks by status', clean: 'Well done, board clean',
       // A card.
-      progress: 'Progress',
       quoteTask: 'Quote {title} in Fishball chat', quoteLabel: 'Task', quoted: 'Quoted task: {title}',
       quoteRefused: "Can't add a quote to this composer right now.",
       running1: '1 session running', runningN: '{n} sessions running',
       sessionsOf: 'Sessions attached to {title}', untitledSession: 'Untitled session',
-      'session.running': 'running', 'session.waiting': 'waiting for you', 'session.idle': 'idle', 'session.unknown': 'unknown', shared: 'shared',
+      'session.running': 'running', 'session.waiting': 'waiting for you', 'session.idle': 'idle', 'session.unknown': 'unknown',
       unassigned: 'Unassigned sessions',
       'wake.due': 'Wakes Fishball', 'wake.next': 'Next wake {time}', 'wake.waiting': 'Waiting for the next opportunity',
       'wake.unknown': 'State unknown',
       'wake.waiting-for-owner': 'Waiting for you',
-      'wake.held': 'Held until you enable imported tasks', 'wake.paused': 'Paused by your Stop',
-      deliveryUnconfirmed: 'Delivery to Fishball unconfirmed', importBlocked: 'Old board not imported',
-      importBlockedText: 'The previous task board could not be imported yet ({why}). Nothing was changed; it is tried again at each start.',
+      'wake.paused': 'Paused by your Stop',
+      deliveryUnconfirmed: 'Delivery to Fishball unconfirmed',
       // The owner's Drop, Approve and Reopen.
       cancel: 'Cancel',
-      dropTask: 'Drop task', dropConfirm: 'Drop this task? Its sessions are stopped and handed back to you (one another open task uses is only detached). It keeps its history.', confirmDrop: 'Drop',
+      dropTask: 'Drop task', dropConfirm: 'Drop this task? Its sessions are stopped and handed back to you. It keeps its history.', confirmDrop: 'Drop',
       dropped: 'Task dropped.',
       droppedUnstopped: 'Task dropped. These sessions could not be stopped and were only detached: {sessions}. Fishball has been told.',
       reopenTask: 'Reopen task', reopenPlaceholder: 'Why reopen / how to continue (required)', confirmReopen: 'Reopen',
       reopened: 'Task reopened.',
       approve: 'Approve', approveTask: 'Approve {title}', approved: 'Approved: {title}.',
       sendBack: 'Send back', sentBack: 'Sent back: {title}.', reviewFeedback: 'Reason or question for Fishball',
-      whatToReview: 'What to accept', howToVerify: 'How to verify', resultSummary: 'Result summary',
-      approvalBlocked: 'A fresh review is needed before this task can be approved here.',
-      reviewUnavailable: 'The current review could not be verified. Try again once the task’s sessions are available.',
+      whatToReview: 'What to accept', howToVerify: 'How to verify',
+      reviewUnavailable: 'Not done: session {session} could not be reached. Try again once it is available.',
       approvedUnstopped: 'Approved: {title}. These sessions could not be stopped and were only detached: {sessions}. Fishball has been told.',
       // Settings.
       updaterModel: 'Auto-update model', updaterOff: 'Off (no automatic updates)',
-      updaterPrivacy: 'When on, each time a session attached to a task returns, its final report and the attached tasks’ titles, notes, status and progress are sent to this model. It only records progress and notes; it never changes a status. Off: no request is made; Fishball is still woken.',
+      updaterPrivacy: 'When on, each time a session attached to a task returns, its final report and the attached tasks’ titles, notes and status are sent to this model. It only adds to notes; it never changes a status. Off: no request is made; Fishball is still woken.',
       modelsFailed: 'Could not load the models. Try again later.',
       settingSaved: 'Setting saved.',
       paused: 'Paused by your Stop: tasks do not wake Fishball until you send it a message or resume.', resume: 'Resume',
-      imported: '{n} imported tasks are held: they will not wake Fishball until you enable them.', enableImported: 'Enable imported tasks',
     }
     const zh = {
       title: '任务板',
@@ -259,7 +285,13 @@ window.__ModuleLoader__.load({
       unfinished: '{n} 项未完成',
       empty: '还没有内容。',
       statusSection: '{status}（{n}）',
-      collapseSubtasks: '收起子任务', expandSubtasks: '展开子任务', showDetails: '显示详情',
+      showDetails: '显示详情',
+      home: '首页', projects: '项目', allProjects: '全部项目', projectScope: '项目及子项目', projectPath: '项目路径', earlierProjects: '上层项目',
+      tally1: '1 项任务 · {open} 项未完成', tallyN: '{n} 项任务 · {open} 项未完成',
+      showCompleted: '显示已完成（{n}）', hideCompleted: '隐藏已完成（{n}）',
+      deleteProject: '删除项目', deleteTitle: '删除 {path}？', projectsToDelete: '要删除的项目', tasksToDrop: '要放弃的任务',
+      sessionsToStop: '要停止并交还的会话', taskDestination: '任务去向',
+      projectDeleted: '项目已删除：{title}。', projectChanged: '未完成：此项目已发生变化。请核对后重试。',
       showMore: '展开', showLess: '收起',
       settings: '设置', boardSettings: '任务板设置', backToBoard: '返回任务板',
       'status.todo': '待办', 'status.in_progress': '进行中', 'status.blocked': '受阻', 'status.awaiting_review': '待复核', 'status.watching': '观察中', 'status.done': '已完成', 'status.dropped': '已放弃',
@@ -267,42 +299,39 @@ window.__ModuleLoader__.load({
       lost: '暂时无法连接任务板，正在重试。',
       closed: '无法连接任务板。请重新打开此标签页重试。',
       changed: '未完成：此任务已发生变化。请核对后重试。',
-      reviewChanged: '未完成：此复核请求已不是最新的。请检查任务及其关联会话后重试。',
+      reviewStatusChanged: '未完成：任务现在是{status}。', reviewReplaced: '未完成：已有更新的复核请求。',
+      reviewSessionBusy: '未完成：会话 {session} {state}。',
       staleCleanup: '任务的关联会话已解除关联；部分会话可能仍在运行。',
       refused: '被拒绝（{code}）。{hint}',
       failed: '未完成：无法写入任务板，请重试。',
-      openByStatus: '按状态统计的未结束任务', average: '未结束任务的平均进度', clean: '干得好，任务板清空了',
-      progress: '进度',
+      openByStatus: '按状态统计的未结束任务', clean: '干得好，任务板清空了',
       quoteTask: '在 Fishball 对话中引用 {title}', quoteLabel: '任务', quoted: '已引用任务：{title}',
       quoteRefused: '现在无法向此输入框添加引用。',
       running1: '1 个会话运行中', runningN: '{n} 个会话运行中',
       sessionsOf: '{title} 的关联会话', untitledSession: '无标题会话',
-      'session.running': '运行中', 'session.waiting': '等待你处理', 'session.idle': '空闲', 'session.unknown': '未知', shared: '共用',
+      'session.running': '运行中', 'session.waiting': '等待你处理', 'session.idle': '空闲', 'session.unknown': '未知',
       unassigned: '未分配的会话',
       'wake.due': '唤醒 Fishball', 'wake.next': '下次唤醒 {time}', 'wake.waiting': '等待下一次时机',
       'wake.unknown': '状态未知',
       'wake.waiting-for-owner': '等待你处理',
-      'wake.held': '暂停，直到你启用导入的任务', 'wake.paused': '已因你的停止而暂停',
-      deliveryUnconfirmed: '未确认已送达 Fishball', importBlocked: '旧任务板未导入',
-      importBlockedText: '暂时无法导入之前的任务板（{why}）。未作任何改动；每次启动时会重试。',
+      'wake.paused': '已因你的停止而暂停',
+      deliveryUnconfirmed: '未确认已送达 Fishball',
       cancel: '取消',
-      dropTask: '放弃任务', dropConfirm: '放弃此任务？它的会话会被停止并交还给你（仍被其他未结束任务使用的会话只解除关联）。任务记录会保留。', confirmDrop: '放弃',
+      dropTask: '放弃任务', dropConfirm: '放弃此任务？它的会话会被停止并交还给你。任务记录会保留。', confirmDrop: '放弃',
       dropped: '任务已放弃。',
       droppedUnstopped: '任务已放弃。以下会话无法停止，仅已解除关联：{sessions}。已告知 Fishball。',
       reopenTask: '重新打开任务', reopenPlaceholder: '为什么重新打开 / 如何继续（必填）', confirmReopen: '重新打开',
       reopened: '任务已重新打开。',
       approve: '批准', approveTask: '批准 {title}', approved: '已批准：{title}。',
       sendBack: '退回', sentBack: '已退回：{title}。', reviewFeedback: '给 Fishball 的理由或问题',
-      whatToReview: '验收内容', howToVerify: '如何验证', resultSummary: '结果摘要',
-      approvalBlocked: '需要提交新的复核请求才能在这里批准。',
-      reviewUnavailable: '无法验证当前复核请求。请在任务会话可用后重试。',
+      whatToReview: '验收内容', howToVerify: '如何验证',
+      reviewUnavailable: '未完成：无法连接会话 {session}。请在它可用后重试。',
       approvedUnstopped: '已批准：{title}。以下会话无法停止，仅已解除关联：{sessions}。已告知 Fishball。',
       updaterModel: '自动更新模型', updaterOff: '关闭（不自动更新）',
-      updaterPrivacy: '开启后，每当关联到任务的会话返回，它的最终回报以及所关联任务的标题、备注、状态和进度会发送给此模型。它只记录进度和备注，从不更改状态。关闭时不发出任何请求，Fishball 仍会被唤醒。',
+      updaterPrivacy: '开启后，每当关联到任务的会话返回，它的最终回报以及所关联任务的标题、备注和状态会发送给此模型。它只追加备注，从不更改状态。关闭时不发出任何请求，Fishball 仍会被唤醒。',
       modelsFailed: '无法载入模型列表，请稍后重试。',
       settingSaved: '设置已保存。',
       paused: '已因你的停止而暂停：在你给 Fishball 发消息或恢复之前，任务不会唤醒它。', resume: '恢复',
-      imported: '{n} 个导入的任务被暂停：启用之前它们不会唤醒 Fishball。', enableImported: '启用导入的任务',
     }
     const S = BOARD.css
     const HOOK = BOARD.hook
@@ -329,12 +358,12 @@ window.__ModuleLoader__.load({
     const condensedOf = (status) => `.${S.condensed}[${HOOK.status}="${status}"]`
     const focusRing = 'outline:var(--dsw-focus-ring-width) solid var(--dsw-focus-ring-color,var(--dsw-alias-state-business-primary));outline-offset:1px'
     const css = [
-      `.${S.root}{${BOARD.cssVar.accent}:${BOARD.accent.fishball};position:relative;display:flex;flex-direction:column;gap:12px;padding:12px;height:100%;box-sizing:border-box;overflow:auto;overflow-x:hidden;overflow-anchor:none;font:var(--dsw-font-xs-13);color:var(--dsw-alias-label-primary)}`,
+      `.${S.root}{${BOARD.cssVar.accent}:${BOARD.accent.fishball};position:relative;display:flex;flex-direction:column;gap:12px;padding:${BOARD.panePx}px;height:100%;box-sizing:border-box;overflow:auto;overflow-x:hidden;overflow-anchor:none;font:var(--dsw-font-xs-13);color:var(--dsw-alias-label-primary)}`,
       `[${BOARD.accent.brandAttribute}="${BOARD.accent.deepseek}"] .${S.root}{${BOARD.cssVar.accent}:${cssVar(BOARD.accent.business)}}`,
       ...tones,
       ...sessionTones,
       // Only the tab's own native controls: DSH's Buttons keep their own focus style.
-      `${[S.toggle, S.link, S.groupToggle, S.select, S.quote, S.input, S.segment, S.count].map((name) => `.${name}:focus-visible`).join(',')},.${S.root} summary:focus-visible{${focusRing}}`,
+      `${[S.toggle, S.link, S.groupToggle, S.select, S.quote, S.input, S.segment, S.count, S.crumb, S.ancestor, S.folder, S.reveal].map((name) => `.${name}:focus-visible`).join(',')},.${S.root} summary:focus-visible{${focusRing}}`,
       `.${S.screen}{display:flex;flex-direction:column;gap:12px;min-width:0;overflow-wrap:anywhere}`,
       `.${S.screen} :is(h3,p){margin:0}`,
       `.${S.bar}{display:flex;align-items:center;gap:8px;flex-wrap:wrap}`,
@@ -349,7 +378,7 @@ window.__ModuleLoader__.load({
       `.${S.heading}:focus{outline:none}`,
       `.${S.subheading}{font:var(--dsw-font-xs-strong-13)}`,
       `.${S.section}{display:flex;flex-direction:column;gap:8px;padding:10px 12px;border:1px solid var(--dsw-alias-border-l2);border-radius:var(--dsw-radius-md);background:${layer};min-width:0}`,
-      // The summary: one stacked bar of the open tasks (the user, 2026-11-30), a one-line legend and the average.
+      // The summary: the scope and its total, one stacked bar of its open tasks (the user, 2026-11-30) and a legend.
       `.${S.summary}{display:flex;flex-direction:column;gap:6px;padding:8px 10px;border:1px solid var(--dsw-alias-border-l2);border-radius:var(--dsw-radius-md);background:${mix(accentVar, BOARD.mix.summary, layer)}}`,
       `.${S.stack}{display:flex;height:8px;border-radius:var(--dsw-radius-xs);overflow:hidden;background:var(--dsw-alias-border-l2)}`,
       `.${S.segment}{display:block;flex:none;min-width:0;height:100%;padding:0;border:0;background:${toneVar};cursor:pointer}`,
@@ -359,14 +388,46 @@ window.__ModuleLoader__.load({
       `.${S.count}{display:inline-flex;align-items:center;gap:4px;white-space:nowrap;padding:0;border:0;background:none;color:inherit;font:inherit;cursor:pointer}`,
       `.${S.count}::before{content:"";width:6px;height:6px;border-radius:50%;background:${toneVar}}`,
       `.${S.count} strong{font:var(--dsw-font-xxs-strong-12);color:var(--dsw-alias-label-primary)}`,
-      `.${S.overall}{display:flex;align-items:center;gap:8px;font:var(--dsw-font-xxs-12);color:var(--dsw-alias-label-secondary)}`,
-      `.${S.overall} .${S.meter}{height:4px}`,
+      `span.${S.segment},span.${S.count}{cursor:default}`,
+      `.${S.scope},.${S.sectionBar}{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap}`,
+      `.${S.scope} strong,.${S.sectionBar} h3{font:var(--dsw-font-xs-strong-13)}`,
+      `:is(.${S.scope} small,.${S.tally},.${S.reveal}){font:var(--dsw-font-xxs-12);font-variant-numeric:tabular-nums;color:var(--dsw-alias-label-secondary)}`,
       `.${S.clean}{display:flex;align-items:center;gap:10px;color:var(--dsw-alias-label-primary);font:var(--dsw-font-xs-strong-13)}`,
       `.${S.fish}{flex:none;width:${BOARD.fishPx}px;height:${BOARD.fishPx}px}`,
-      `.${S.list},.${S.subtasks}{display:flex;flex-direction:column;gap:6px;margin:0;padding:0;list-style:none;min-width:0}`,
-      `.${S.list}>li,.${S.subtasks}>li{display:flex;flex-direction:column;gap:6px;min-width:0}`,
-      // A subtask list hangs off its parent on a connector line.
-      `.${S.subtasks}{margin-inline-start:9px;padding-inline-start:10px;border-inline-start:1px solid var(--dsw-alias-border-l2)}`,
+      `.${S.list}{display:flex;flex-direction:column;gap:6px;margin:0;padding:0;list-style:none;min-width:0}`,
+      `.${S.list}>li{display:flex;flex-direction:column;gap:6px;min-width:0}`,
+      // One opaque sticky unit inside the board's own scrollport: breadcrumb and summary, growing as
+      // its text wraps (no second sticky offset). It spans the pane's padding so cards pass under it.
+      `.${S.sticky}{position:sticky;top:calc(-1*${BOARD.panePx}px);z-index:2;display:grid;gap:6px;margin:0 calc(-1*${BOARD.panePx}px);padding:10px ${BOARD.panePx}px;background:${layer};border-bottom:1px solid var(--dsw-alias-border-l2)}`,
+      `.${S.crumbRow}{display:flex;align-items:center;justify-content:space-between;gap:8px;min-height:28px}`,
+      `.${S.crumbs}{display:flex;align-items:center;gap:4px;min-width:0;font:var(--dsw-font-xs-strong-13)}`,
+      `:is(.${S.crumb},.${S.current}){min-width:0;padding:2px 4px;overflow:hidden;white-space:nowrap;text-overflow:ellipsis;border-radius:var(--dsw-radius-xs)}`,
+      `:is(.${S.crumb},.${S.ancestor},.${S.folder},.${S.reveal}){border:0;background:none;font:inherit;color:inherit;cursor:pointer}`,
+      `.${S.crumb},.${S.separator}{color:var(--dsw-alias-label-secondary)}`,
+      `.${S.current}:focus{outline:none}`,
+      `.${S.more}{position:relative;flex:none}`,
+      `.${S.ancestors}{position:absolute;top:100%;left:0;z-index:3;display:grid;min-width:145px;max-height:45vh;overflow:auto;margin:0;padding:4px;list-style:none;border:1px solid var(--dsw-alias-border-l2);border-radius:var(--dsw-radius-sm);background:${layer};box-shadow:0 4px 16px rgba(0,0,0,.14)}`,
+      `.${S.ancestor}{display:flex;width:100%;padding:6px 8px;text-align:start;border-radius:var(--dsw-radius-xs)}`,
+      `:is(.${S.crumb},.${S.ancestor},.${S.folder},.${S.reveal}):hover{background:var(--dsw-alias-interactive-bg-hover);color:var(--dsw-alias-label-primary)}`,
+      `.${S.headingIcon}{flex:none;display:grid;place-items:center;width:26px;height:26px;border-radius:var(--dsw-radius-sm);background:${mix(accentVar, BOARD.mix.headingIcon)};color:${accentVar}}`,
+      `.${S.folders}{display:grid;gap:6px}`,
+      `.${S.reveal}{padding:3px 6px;border-radius:var(--dsw-radius-xs)}`,
+      `.${S.reveal}[aria-pressed="true"]{background:var(--dsw-alias-interactive-bg-hover);color:var(--dsw-alias-label-primary)}`,
+      `.${S.folder}{display:flex;align-items:center;gap:10px;width:100%;padding:8px 10px;text-align:start;border:1px solid var(--dsw-alias-border-l2);border-radius:var(--dsw-radius-md);background:${layer}}`,
+      `.${S.folderIcon}{flex:none;display:grid;place-items:center;width:30px;height:30px;border:1px solid var(--dsw-alias-border-l2);border-radius:var(--dsw-radius-sm);color:var(--dsw-alias-label-secondary)}`,
+      `.${S.grow}{flex:1;min-width:0;display:grid;gap:1px}`,
+      `.${S.grow} strong{font:var(--dsw-font-xs-strong-13);overflow-wrap:anywhere}`,
+      `.${S.ahead}{flex:none;display:inline-flex;color:var(--dsw-alias-label-secondary)}`,
+      `dialog.${S.dialog}{display:grid;gap:15px;width:min(355px,calc(100% - 24px));padding:18px;border:1px solid var(--dsw-alias-border-l2);border-radius:var(--dsw-radius-md);background:${layer};color:var(--dsw-alias-label-primary);box-shadow:0 12px 40px rgba(0,0,0,.2)}`,
+      `dialog.${S.dialog}:not([open]){display:none}`,
+      `dialog.${S.dialog}::backdrop{background:rgba(22,19,27,.24)}`,
+      `.${S.dialogHead}{display:flex;align-items:center;gap:8px;color:var(--dsw-alias-state-error-primary)}`,
+      `.${S.dialogHead} h3{margin:0;font:var(--dsw-font-s-strong-14);color:var(--dsw-alias-label-primary);overflow-wrap:anywhere}`,
+      `.${S.dialog} dl{display:grid;grid-template-columns:1fr auto;gap:7px 12px;margin:0;font:var(--dsw-font-xs-13)}`,
+      `.${S.dialog} dt{color:var(--dsw-alias-label-secondary)}`,
+      `.${S.dialog} dd{margin:0;text-align:end}`,
+      `.${S.dialogActions}{display:flex;justify-content:flex-end;gap:8px;padding-top:12px;border-top:1px solid var(--dsw-alias-border-l2)}`,
+      `.${S.dialogActions} .${S.danger}{background:var(--dsw-alias-state-error-primary);border-color:var(--dsw-alias-state-error-primary);color:#fff}`,
       // A card quotes its task when its plain parts are clicked (TaskCard): it reads as one target.
       `.${S.card}{display:flex;flex-direction:column;gap:6px;padding:10px 12px;border:1px solid var(--dsw-alias-border-l2);border-radius:var(--dsw-radius-md);background:${layer};min-width:0;cursor:pointer}`,
       `:is(.${S.card}:not(.${S.memo}),.${S.line}):hover{background:${mix(accentVar, BOARD.mix.hover, layer)}}`,
@@ -391,10 +452,6 @@ window.__ModuleLoader__.load({
       `.${S.mirror}{display:inline-flex;transform:scaleX(-1)}`,
       `.${S.running}{font:var(--dsw-font-xxs-strong-12);color:var(--dsw-alias-label-primary)}`,
       `.${S.running}::before{content:"";display:inline-block;width:6px;height:6px;margin-inline-end:6px;border-radius:50%;background:${accentVar}}`,
-      `.${S.meter}{flex:1;min-width:24px;height:4px;border-radius:var(--dsw-radius-xs);background:var(--dsw-alias-border-l2);overflow:hidden}`,
-      // The average is one neutral fill (the approved design): it is not a status colour.
-      `.${S.fill}{display:block;height:100%;border-radius:inherit;background:${secondaryVar}}`,
-      `.${S.percent}{flex-shrink:0;min-width:4ch;text-align:end;font:var(--dsw-font-xxs-12);font-variant-numeric:tabular-nums;color:var(--dsw-alias-label-secondary)}`,
       `.${S.noteBox}{display:flex;flex-direction:column;align-items:flex-start;gap:2px;min-width:0}`,
       `.${S.note}{margin:0;white-space:pre-wrap;overflow-wrap:anywhere;font:var(--dsw-font-xxs-12);color:var(--dsw-alias-label-secondary)}`,
       `.${S.clamp}{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden}`,
@@ -538,6 +595,16 @@ window.__ModuleLoader__.load({
       return (at) => (Number.isFinite(at) ? (day.format(at) === today ? time : dated).format(at) : undefined)
     }
 
+    /**
+     * A review decision's refusal, naming its actual reason (the task's status now, a newer review, or
+     * the session that runs, waits or could not be reached), from the host's answer fields.
+     */
+    const REVIEW_REFUSAL = Object.freeze({
+      [BOARD.code.reviewStatusChanged]: (t, body) => t('reviewStatusChanged', { status: statusText(t, body.status) }),
+      [BOARD.code.reviewReplaced]: (t) => t('reviewReplaced'),
+      [BOARD.code.reviewSessionBusy]: (t, body) => t('reviewSessionBusy', { session: shortIdOf(body.sessionId), state: vocabText(t, BOARD.vocab.session, body.state) }),
+      [BOARD.code.reviewUnavailable]: (t, body) => t('reviewUnavailable', { session: shortIdOf(body.sessionId) }),
+    })
     /** A close's (Drop's, Approve's) sessions that could not be stopped or released (the owner's line names them). */
     const failedOf = (body) => list(body?.sessions).filter((session) => session.outcome === BOARD.failedOutcome).map((session) => shortIdOf(session.sessionId))
     /**
@@ -550,11 +617,11 @@ window.__ModuleLoader__.load({
         return failed.length > 0 && copy.unstopped ? { text: t(copy.unstopped, { ...vars, sessions: failed.join(BOARD.listSeparator) }), done: true, error: true } : { text: t(copy.done, vars), done: true }
       }
       const code = body?.code
-      if (code === BOARD.code.stale || code === BOARD.code.reviewStale) {
-        const changed = t(code === BOARD.code.reviewStale ? 'reviewChanged' : 'changed')
+      const refusal = REVIEW_REFUSAL[code]?.(t, body)
+      if (code === BOARD.code.stale || refusal) {
+        const changed = refusal ?? t(copy.stale ?? 'changed')
         return { text: list(body?.sessions).length > 0 ? joinText(changed, t('staleCleanup')) : changed, error: true, stale: true }
       }
-      if (code === BOARD.code.reviewUnavailable) return { text: t('reviewUnavailable'), error: true }
       if (code === BOARD.code.unavailable) return { text: t('unavailable'), error: true }
       if (typeof code === 'string') return { text: t('refused', { code, hint: body.hint ?? '' }), error: true }
       return { text: t('failed'), error: true }
@@ -579,35 +646,31 @@ window.__ModuleLoader__.load({
     }
 
     const isOpen = (task) => BOARD.open.includes(task.status)
+    const openOf = (counts) => BOARD.open.reduce((sum, status) => sum + (counts?.[status] ?? 0), 0)
+    const totalOf = (counts) => statuses.reduce((sum, status) => sum + (counts?.[status] ?? 0), 0)
+    /** A folder whose whole subtree has tasks and all of them are closed (hidden at Home until requested). */
+    const isCompleted = (project) => totalOf(project.subtree) > 0 && openOf(project.subtree) === 0
     /**
-     * The view's reading of the tasks: each task's children in board order, and whether a task's
-     * whole subtree is closed. Only such a task condenses (the user, 2026-11-22): a closed parent with
-     * an open subtask stays a full row, so the open work under it is never hidden.
+     * The view's reading of the board's Projects (the host's preorder with subtree counts): each by ID,
+     * its children, and its path from Home, walked by parent ID (iteratively: no depth limit).
      */
-    function shapeOf(tasks) {
+    function forestOf(projects) {
+      const byId = new Map(projects.map((project) => [project.id, project]))
       const children = new Map()
-      const byStatus = new Map(statuses.map((status) => [status, { roots: [], count: 0 }]))
-      for (const task of tasks) {
-        children.set(task.parentId, [...(children.get(task.parentId) ?? []), task])
-        const section = byStatus.get(task.status)
-        if (!section) continue
-        section.count += 1
-        if (task.parentId === null) section.roots.push(task)
+      for (const project of projects) children.set(project.parent_project_id, [...(children.get(project.parent_project_id) ?? []), project])
+      const path = (id) => {
+        const levels = []
+        for (let project = byId.get(id); project; project = byId.get(project.parent_project_id)) levels.unshift(project)
+        return levels
       }
-      const kids = (id) => children.get(id) ?? []
-      const settled = new Map()
-      const allClosed = (task) => {
-        if (!settled.has(task.id)) settled.set(task.id, !isOpen(task) && kids(task.id).every(allClosed))
-        return settled.get(task.id)
-      }
-      return { kids, allClosed, byStatus }
+      return { byId, children: (id) => children.get(id) ?? [], path }
     }
 
     /** A server vocabulary value as copy; a value without copy is shown as given (`fallback` overrides). */
     const vocabText = (t, prefix, value, fallback = value) => (Object.hasOwn(en, prefix + value) ? t(prefix + value) : fallback)
     const statusText = (t, status) => vocabText(t, BOARD.vocab.status, status)
     const shortIdOf = (sessionId) => BOARD.shortId.prefix + String(sessionId).slice(0, BOARD.shortId.length)
-    const percentOf = (value, max) => (max > 0 ? (value / max) * BOARD.percent : BOARD.progress.min)
+    const percentOf = (value, max) => (max > 0 ? (value / max) * BOARD.percent : 0)
     const percentText = (value) => value + BOARD.percentSign
     /** Class names joined, the empty ones left out. */
     const classes = (...names) => names.filter(Boolean).join(BOARD.classSeparator)
@@ -633,16 +696,8 @@ window.__ModuleLoader__.load({
     /** A titled block of a screen. */
     const Section = ({ title, extra, children }) => h('section', { className: S.section, ...extra }, h('h3', { className: S.subheading }, title), children)
 
-    /** A slim bar; its fill is the first child, `value` of `max` wide. `role`: progressbar for a task, meter for the average. */
-    const Meter = ({ value, max, label, role = 'progressbar', extra }) => h('span', {
-      className: S.meter,
-      // Without a role (drawn inside an element that carries it) the bar is decoration: no aria values.
-      ...(role ? { role, 'aria-label': label, 'aria-valuemin': BOARD.progress.min, 'aria-valuemax': max, 'aria-valuenow': value } : { 'aria-hidden': true }),
-      ...extra,
-    }, h('span', { className: S.fill, style: { width: percentText(percentOf(value, max)) } }))
-
     /** The smiling fish of Fishball's onboarding welcome (BOARD.fish). */
-    const Fish = () => h('svg', { className: S.fish, viewBox: BOARD.fish.viewBox, 'aria-hidden': true, [HOOK.fish]: true },
+    const Fish = ({ size } = {}) => h('svg', { className: size ? undefined : S.fish, width: size, height: size, viewBox: BOARD.fish.viewBox, 'aria-hidden': true, [HOOK.fish]: true },
       h('path', { d: BOARD.fish.body, fill: BOARD.fish.fill }),
       h('path', { d: BOARD.fish.smileEye, fill: BOARD.accent.fishball }))
     /** The quote mark at a card's top right: what activating the card does. */
@@ -663,6 +718,7 @@ window.__ModuleLoader__.load({
       React.useEffect(() => { if (focus) heading.current?.focus({ preventScroll: true }) }, [])
       return h('section', { className: S.screen, 'aria-label': title, ...extra },
         h('div', { className: S.top },
+          h('span', { className: S.headingIcon, 'aria-hidden': true }, h(Fish, { size: BOARD.headingIconPx })),
           h('h2', { className: S.heading, tabIndex: -1, ref: heading }, title),
           back ? h(Corner, { label: back.label, Icon: IconCloseOutlineRegular, onClick: back.onClick, action: BOARD.action.back }) : corner ?? null),
         lines.filter(Boolean).map((line, index) => h(Notice, { key: index, ...line })),
@@ -680,12 +736,11 @@ window.__ModuleLoader__.load({
         long ? disclosure({ className: S.link, open, onClick: () => view.flip(BOARD.flip.note + id) }, view.t(open ? 'showLess' : 'showMore')) : null)
     }
 
-    /** One attached (or unassigned) session: short id, its title (untrusted: plain text), state, shared mark. */
+    /** One attached (or unassigned) session: short id, its title (untrusted: plain text) and state. */
     const SessionRow = ({ t, session }) => h('li', { className: S.session, [HOOK.sessionRow]: session.sessionId },
       h('code', { className: S.shortId }, shortIdOf(session.sessionId)),
       h('span', null, session.title || t('untitledSession')),
-      h('span', { className: S.badge, [HOOK.sessionState]: session.state }, vocabText(t, BOARD.vocab.session, session.state)),
-      session.shared ? h('span', { className: S.badge, [HOOK.shared]: true }, t('shared')) : null)
+      h('span', { className: S.badge, [HOOK.sessionState]: session.state }, vocabText(t, BOARD.vocab.session, session.state)))
     /** Sessions on the connector line. */
     const SessionList = ({ t, sessions, label }) => (sessions.length > 0
       ? h('ul', { className: S.sessions, 'aria-label': label }, sessions.map((session) => h(SessionRow, { key: session.bindingId ?? session.sessionId, t, session })))
@@ -816,52 +871,32 @@ window.__ModuleLoader__.load({
       return [h(SessionList, { t, sessions, label: t('sessionsOf', { title: task.title }) }), h(Note, { id: task.id, text: task.note, view })]
     }
 
-    /** A task as the view draws it: condensed when its whole subtree is closed, else a full card. */
-    const TaskNode = ({ task, view }) => h(view.shape.allClosed(task) ? CondensedRow : FullRow, { task, view })
+    /** A task as the view draws it: a full card while open, condensed to one line once closed. */
+    const TaskNode = ({ task, view }) => h(isOpen(task) ? FullRow : CondensedRow, { task, view })
 
     /**
-     * A full card: title (quoting it), status, progress and the owner's Drop; what
-     * keeps it going (running sessions or the wake); its sessions; its note; then its subtasks. A closed
-     * parent of open work is a full card too: it shows no progress and offers Reopen.
+     * A full card: title (quoting it), status and the owner's Drop (with Approve while it awaits
+     * review); what keeps it going (running sessions or the wake); its sessions; its note.
      */
     function FullRow({ task, view }) {
       const { t } = view
-      const children = view.shape.kids(task.id)
-      const shown = !view.flipped(BOARD.flip.subtasks + task.id)
-      const open = isOpen(task)
-      const kind = open ? BOARD.owner.drop : BOARD.owner.reopen
       return h('li', { [HOOK.task]: task.id, [HOOK.status]: task.status },
         h('div', { className: S.card, onClick: cardClick(task, view) },
-          h('div', { className: S.head },
-            children.length > 0
-              ? disclosure({ className: S.toggle, open: shown, label: t(shown ? 'collapseSubtasks' : 'expandSubtasks'), onClick: () => view.flip(BOARD.flip.subtasks + task.id) }, chevron())
-              : null,
-            h(QuoteButton, { task, view })),
-          h('div', { className: S.meta },
-            h(Chip, { t, status: task.status }),
-            // A closed task's progress and wakes no longer matter (the user, 2026-11-22): no bar.
-            open ? h(Meter, { value: task.progress, max: BOARD.progress.max, label: t('progress') }) : null,
-            open ? h('span', { className: S.percent }, percentText(task.progress)) : null,
-            h(OwnerActions, { task, kind, view })),
+          h('div', { className: S.head }, h(QuoteButton, { task, view })),
+          h('div', { className: S.meta }, h(Chip, { t, status: task.status }), h(OwnerActions, { task, kind: BOARD.owner.drop, view })),
           isPending(view, task, BOARD.owner.drop) ? h(DropConfirm, { task, view }) : null,
-          isPending(view, task, BOARD.owner.reopen) ? h(ReopenConfirm, { task, view }) : null,
-          open ? h(WakeMeta, { t, task, clock: view.clock }) : null,
-          ...taskFacts(task, view, list(task.sessions))),
-        shown ? h(Subtasks, { tasks: children, view }) : null)
+          h(WakeMeta, { t, task, clock: view.clock }),
+          ...taskFacts(task, view, list(task.sessions))))
     }
 
-    const Subtasks = ({ tasks, view }) => (tasks.length > 0 ? h('ul', { className: S.subtasks }, tasks.map((child) => h(TaskNode, { key: child.id, task: child, view }))) : null)
-
     /**
-     * A closed task with a closed subtree, condensed to one line: a mark, the title (quoting it), the
-     * status, its details disclosure and Reopen; done glows green, dropped is grey. A note, sessions
-     * or subtasks hide behind the details disclosure; never a bar.
+     * A closed task condensed to one line: a mark, the title (quoting it), the status, its details
+     * disclosure and Reopen; done glows green, dropped is grey. Its note hides behind the disclosure.
      */
     function CondensedRow({ task, view }) {
       const { t } = view
-      const children = view.shape.kids(task.id)
       const sessions = list(task.sessions)
-      const hasDetails = Boolean(task.note) || children.length > 0 || sessions.length > 0
+      const hasDetails = Boolean(task.note) || sessions.length > 0
       const open = view.flipped(BOARD.flip.details + task.id)
       const Mark = task.status === BOARD.done ? IconCheckCircleFillRegular : IconCloseCircleFillRegular
       return h('li', { className: S.condensed, [HOOK.task]: task.id, [HOOK.status]: task.status, [HOOK.condensed]: true },
@@ -872,53 +907,159 @@ window.__ModuleLoader__.load({
           hasDetails ? disclosure({ className: S.toggle, open, label: t('showDetails'), onClick: () => view.flip(BOARD.flip.details + task.id) }, chevron()) : null,
           h(OwnerSlot, { task, kind: BOARD.owner.reopen, view })),
         isPending(view, task, BOARD.owner.reopen) ? h('div', { className: S.details }, h(ReopenConfirm, { task, view })) : null,
-        hasDetails && open
-          ? h('div', { className: S.details, [HOOK.details]: true },
-            ...taskFacts(task, view, sessions),
-            h(Subtasks, { tasks: children, view }))
-          : null)
+        hasDetails && open ? h('div', { className: S.details, [HOOK.details]: true }, ...taskFacts(task, view, sessions)) : null)
     }
 
     const countText = (t, status, n) => t('statusSection', { status: statusText(t, status), n })
+    const tallyText = (t, counts) => {
+      const n = totalOf(counts)
+      return t(n === 1 ? 'tally1' : 'tallyN', { n, open: openOf(counts) })
+    }
     const sectionControls = (view, status) => ({
       open: view.sectionOpen(status), 'aria-controls': view.sectionId(status), onClick: () => view.toggleSection(status),
     })
 
-    function Summary({ tasks, view }) {
+    /**
+     * The sticky summary of the scope (all Projects at Home, else this Project with its descendants):
+     * its label and total, then one stacked bar of its open tasks per status and the legend. A
+     * segment or count controls a status section only when this Project has direct tasks in that
+     * status; a count of descendants or of Home has no section here, so it is plain data. An all-closed
+     * or empty scope shows its counts and no segments (Home: the board-clean fish).
+     */
+    function Summary({ view, counts, direct }) {
       const { t } = view
-      const open = tasks.filter(isOpen)
-      if (open.length === 0) {
-        return h('div', { className: S.summary, [HOOK.summary]: true },
-          h('div', { className: S.clean, [HOOK.clean]: true }, h(Fish), h('span', null, t('clean'))))
+      const home = view.location === BOARD.home
+      const scope = h('div', { className: S.scope }, h('strong', null, t(home ? 'allProjects' : 'projectScope')), h('small', null, tallyText(t, counts)))
+      const open = openOf(counts)
+      if (open === 0) {
+        return h('div', { className: S.summary, [HOOK.summary]: true }, scope,
+          home ? h('div', { className: S.clean, [HOOK.clean]: true }, h(Fish), h('span', null, t('clean'))) : null)
       }
-      const counts = BOARD.open.map((status) => [status, view.shape.byStatus.get(status).count]).filter(([, n]) => n > 0)
-      const average = Math.round(open.reduce((sum, task) => sum + task.progress, 0) / open.length)
-      return h('div', { className: S.summary, [HOOK.summary]: true },
+      const shown = BOARD.open.filter((status) => counts[status] > 0)
+      const piece = (status, props, ...children) => {
+        const label = countText(t, status, counts[status])
+        return direct.some((task) => task.status === status)
+          ? disclosure({ ...sectionControls(view, status), key: status, label, ...props }, ...children)
+          : h('span', { key: status, title: label, 'aria-label': label, role: 'img', ...props }, ...children)
+      }
+      return h('div', { className: S.summary, [HOOK.summary]: true }, scope,
         h('div', { className: S.stack, role: 'group', 'aria-label': t('openByStatus'), [HOOK.bar]: true },
-          counts.map(([status, n]) => disclosure({ ...sectionControls(view, status), key: status, label: countText(t, status, n),
-            className: S.segment, [HOOK.segment]: status, [HOOK.segmentCount]: n, style: { width: percentText(percentOf(n, open.length)) } }))),
-        h('div', { className: S.counts }, counts.map(([status, n]) =>
-          disclosure({ ...sectionControls(view, status), key: status, label: countText(t, status, n), className: S.count, [HOOK.count]: status }, h('strong', null, n), statusText(t, status)))),
-        h('div', {
-          className: S.overall, role: 'meter', 'aria-label': t('average'), 'aria-valuemin': BOARD.progress.min,
-          'aria-valuemax': BOARD.progress.max, 'aria-valuenow': average, [HOOK.average]: true,
-        }, h('span', null, t('average')), h(Meter, { value: average, max: BOARD.progress.max, role: null }), h('span', { className: S.percent }, percentText(average))))
+          shown.map((status) => piece(status, { className: S.segment, [HOOK.segment]: status, [HOOK.segmentCount]: counts[status], style: { width: percentText(percentOf(counts[status], open)) } }))),
+        h('div', { className: S.counts }, shown.map((status) => piece(status, { className: S.count, [HOOK.count]: status }, h('strong', null, counts[status]), statusText(t, status)))))
     }
 
-    /** Section counts show roots; the summary counts open work at every depth. */
-    function StatusSections({ view }) {
-      return [...view.shape.byStatus].filter(([status, { roots, count }]) => roots.length > 0 || (BOARD.open.includes(status) && count > 0)).map(([status, { roots }]) => {
-        const label = countText(view.t, status, roots.length)
+    /** The direct tasks' sections in status order; each heading counts direct tasks only. */
+    function StatusSections({ view, tasks }) {
+      return statuses.map((status) => [status, tasks.filter((task) => task.status === status)]).filter(([, rows]) => rows.length > 0).map(([status, rows]) => {
+        const label = countText(view.t, status, rows.length)
         const controls = sectionControls(view, status)
         return h('section', { key: status, className: S.group, [HOOK.section]: status, 'aria-label': label },
           h('h3', null, disclosure({ ...controls, className: S.groupToggle, [HOOK.sectionToggle]: status }, chevron(), label)),
-          h('div', { id: view.sectionId(status), hidden: !controls.open }, controls.open ? h(StatusRoots, { tasks: roots, view }) : null))
+          h('div', { id: view.sectionId(status), hidden: !controls.open }, controls.open
+            ? h('ul', { className: S.list }, rows.map((task) => h(TaskNode, { key: task.id, task, view })))
+            : null))
       })
     }
 
-    const StatusRoots = ({ tasks, view }) => tasks.length > 0
-      ? h('ul', { className: S.list }, tasks.map((task) => h(TaskNode, { key: task.id, task, view })))
-      : h(Empty, { t: view.t })
+    /** The folder glyph of the approved mock. */
+    const FolderGlyph = () => h('svg', { width: BOARD.folderGlyph.size, height: BOARD.folderGlyph.size, viewBox: BOARD.folderGlyph.viewBox, fill: 'none', 'aria-hidden': true },
+      BOARD.folderGlyph.paths.map((d) => h('path', { key: d, d, stroke: 'currentColor', strokeWidth: BOARD.folderGlyph.stroke, strokeLinecap: 'round', strokeLinejoin: 'round' })))
+
+    /**
+     * The folder rows of the open location: Home lists the root Projects and hides each whose whole
+     * subtree is closed (never an empty one) until "Show completed (N)", N counting hidden folders;
+     * a Project lists all its child Projects. Each row carries its subtree's counts.
+     */
+    function FolderRows({ view, children }) {
+      const { t } = view
+      if (children.length === 0) return null
+      const home = view.location === BOARD.home
+      const hidden = home ? children.filter(isCompleted).length : 0
+      const visible = children.filter((project) => !home || view.showCompleted || !isCompleted(project))
+      return h('div', { className: S.folders },
+        h('div', { className: S.sectionBar }, h('h3', null, t('projects')),
+          hidden > 0 ? h(BOARD.native.button, {
+            type: BOARD.button.type, className: S.reveal, 'aria-pressed': view.showCompleted, [HOOK.action]: BOARD.action.toggleCompleted,
+            onClick: () => view.setShowCompleted(!view.showCompleted),
+          }, t(view.showCompleted ? 'hideCompleted' : 'showCompleted', { n: hidden })) : null),
+        h('ul', { className: S.list }, visible.map((project) => h('li', { key: project.id },
+          h(BOARD.native.button, {
+            type: BOARD.button.type, className: S.folder, [HOOK.project]: project.id, 'aria-label': project.name + BOARD.listSeparator + tallyText(t, project.subtree),
+            onClick: () => view.navigate(project.id),
+          },
+          h('span', { className: S.folderIcon }, h(FolderGlyph)),
+          h('span', { className: S.grow }, h('strong', null, project.name), h('span', { className: S.tally }, tallyText(t, project.subtree))),
+          h('span', { className: S.ahead, 'aria-hidden': true }, h(IconChevronRightOutlineRegular, { size: BOARD.smallIcon })))))))
+    }
+
+    /**
+     * The breadcrumb from Home to the open Project, each ancestor a jump by ID. A long path keeps Home
+     * and the last two levels and folds the rest behind "…", whose list names the omitted levels in
+     * order. The trash beside it deletes the open Project (never Default).
+     */
+    function CrumbRow({ view, path }) {
+      const { t } = view
+      const levels = [{ id: BOARD.home, name: t('home') }, ...path]
+      const middle = levels.length > BOARD.shortPath ? levels.slice(1, -2) : []
+      const crumbOf = (level) => level.id ?? BOARD.homeCrumb
+      const jump = (level, className) => h(BOARD.native.button, {
+        type: BOARD.button.type, className, title: level.name, [HOOK.crumb]: crumbOf(level), onClick: () => view.navigate(level.id),
+      }, level.name)
+      const separator = (key) => h('span', { key, className: S.separator, 'aria-hidden': true }, BOARD.pathSeparator)
+      const parts = []
+      for (const [index, level] of levels.entries()) {
+        if (middle.includes(level)) {
+          if (level !== middle[0]) continue
+          parts.push(separator('more-separator'), h('span', { key: 'more', className: S.more, ref: view.menuRef },
+            h(BOARD.native.button, {
+              type: BOARD.button.type, className: S.crumb, 'aria-label': t('earlierProjects'), title: t('earlierProjects'),
+              'aria-expanded': view.menuOpen, 'aria-controls': view.menuId, [HOOK.action]: BOARD.action.ancestors,
+              onClick: () => view.setMenuOpen(!view.menuOpen),
+            }, BOARD.ellipsis),
+            h('ul', { className: S.ancestors, id: view.menuId, hidden: !view.menuOpen }, middle.map((ancestor) => h('li', { key: ancestor.id }, jump(ancestor, S.ancestor))))))
+          continue
+        }
+        if (index > 0) parts.push(separator('separator-' + index))
+        parts.push(level.id === view.location
+          ? h('span', { key: crumbOf(level), className: S.current, tabIndex: -1, 'aria-current': 'page', title: level.name, ref: view.currentRef }, level.name)
+          : h(React.Fragment, { key: crumbOf(level) }, jump(level, S.crumb)))
+      }
+      const deletable = view.location !== BOARD.home && view.location !== view.defaultProjectId
+      return h('div', { className: S.crumbRow },
+        h('nav', { className: S.crumbs, 'aria-label': t('projectPath'), [HOOK.breadcrumb]: true, onKeyDown: closeMenuOnEscape(view) }, parts),
+        deletable ? iconButton(t('deleteProject'), IconTrashOutlineRegular, view.previewDelete, { [HOOK.action]: BOARD.action.deleteProject, disabled: view.busy }) : null)
+    }
+    const closeMenuOnEscape = (view) => (event) => {
+      if (event.key !== BOARD.key.escape || !view.menuOpen) return
+      event.preventDefault()
+      view.setMenuOpen(false)
+    }
+
+    /**
+     * Delete project's confirmation with the server preview's facts (the same the manager tool
+     * shows): Projects removed, tasks dropped, sessions stopped and released, and where the tasks go.
+     * Cancel and Escape change nothing.
+     */
+    function DeleteDialog({ view, preview }) {
+      const { t } = view
+      const ref = React.useRef(null)
+      React.useLayoutEffect(() => {
+        const dialog = ref.current
+        // Modal where the browser offers it (focus stays inside, the board stays put underneath).
+        if (typeof dialog?.showModal === 'function') { if (!dialog.open) dialog.showModal() } else dialog?.setAttribute('open', '')
+        dialog?.querySelector(marked(HOOK.action))?.focus({ preventScroll: true })
+      }, [])
+      const facts = [['projectsToDelete', preview.projects], ['tasksToDrop', preview.tasks], ['sessionsToStop', preview.sessions], ['taskDestination', preview.destination.project_path]]
+      return h('dialog', {
+        ref, className: S.dialog, [HOOK.deleteDialog]: preview.id, 'aria-labelledby': view.dialogTitleId,
+        onCancel: (event) => { event.preventDefault(); view.setDeleting(undefined) },
+      },
+      h('div', { className: S.dialogHead }, h(IconTrashOutlineRegular, { size: BOARD.icon }), h('h3', { id: view.dialogTitleId }, t('deleteTitle', { path: preview.project_path }))),
+      h('dl', null, facts.map(([label, value]) => h(React.Fragment, { key: label }, h('dt', null, t(label)), h('dd', null, value)))),
+      h('div', { className: S.dialogActions },
+        button(t('cancel'), () => view.setDeleting(undefined), { variant: BOARD.variant.outline, [HOOK.action]: BOARD.action.cancel }),
+        button(t('deleteProject'), view.confirmDelete, { variant: BOARD.variant.primary, className: S.danger, disabled: view.busy, [HOOK.action]: BOARD.action.confirmDelete })))
+    }
 
     // ---- Settings ------------------------------------------------------------------------------
 
@@ -939,7 +1080,7 @@ window.__ModuleLoader__.load({
       return models
     }
 
-    /** The settings screen: the auto-update model with its privacy note, the Stop pause and the imported tasks. */
+    /** The settings screen: the auto-update model with its privacy note and the Stop pause. */
     function Settings({ t, board, write, back, lines }) {
       const models = useModels()
       const id = React.useId()
@@ -953,7 +1094,6 @@ window.__ModuleLoader__.load({
       }
       const settingButton = (label, payload, action) =>
         h('div', null, button(t(label), () => setting(payload), { variant: BOARD.variant.primary, disabled: write.busy, [HOOK.action]: action }))
-      const held = board.imported?.held ?? 0
       return h(Screen, { title: t('settings'), back, focus: true, lines, extra: { [HOOK.settings]: true } },
         // The section's heading names the picker; the label only ties it to the select (no second heading).
         h(Section, { title: t('updaterModel') },
@@ -969,15 +1109,6 @@ window.__ModuleLoader__.load({
           ? h(Section, { title: t('wake.paused'), extra: { [HOOK.paused]: board.paused.reason } },
             h(Notice, { text: t('paused') }),
             settingButton('resume', { resume: true }, BOARD.action.resume))
-          : null,
-        held > 0
-          ? h(Section, { title: t('enableImported'), extra: { [HOOK.imported]: held } },
-            h(Notice, { text: t('imported', { n: held }) }),
-            settingButton('enableImported', { enableImported: true }, BOARD.action.enable))
-          : null,
-        // The old board could not be imported yet (its owner could not be proved); it is retried at each start.
-        board.cutoverBlocked
-          ? h(Section, { title: t('importBlocked'), extra: { [HOOK.cutoverBlocked]: true } }, h(Notice, { text: t('importBlockedText', { why: board.cutoverBlocked.why }), error: true }))
           : null)
     }
 
@@ -991,10 +1122,15 @@ window.__ModuleLoader__.load({
       const hook = node.hasAttribute(HOOK.task) ? HOOK.task : HOOK.sectionToggle
       return { hook, value: attr(node, hook) }
     }
-    const taskStates = (board) => new Map(board.tasks.map(({ id, status, parentId }) => [id, status + ':' + parentId]))
+    const taskStates = (board) => new Map(board.tasks.map(({ id, status, project_id: projectId }) => [id, status + ':' + projectId]))
     const rowFace = (node) => node.hasAttribute(HOOK.task) ? node.firstElementChild : node
     const sectionOf = (node) => attr(node?.closest(marked(HOOK.section)), HOOK.section)
     const inPort = (rect, port) => rect.bottom > port.top && rect.top < port.bottom
+    /** The part of the scrollport below the sticky unit: rows under it are not visible anchors. */
+    const viewOf = (root, rect) => {
+      const sticky = root.querySelector(marked(HOOK.sticky))
+      return { top: Math.max(rect.top, sticky?.getBoundingClientRect().bottom ?? rect.top), bottom: rect.bottom }
+    }
     const motionOf = (root) => globalThis.matchMedia?.(BOARD.motion.query).matches !== true && typeof root.animate === 'function'
     const motionOptions = { duration: BOARD.motion.durationMs, easing: BOARD.motion.easing }
 
@@ -1022,8 +1158,9 @@ window.__ModuleLoader__.load({
         const motion = motionOf(root)
         if (changed.size > 0 || !motion) this.stopMotion()
         const rect = root.getBoundingClientRect()
+        const port = viewOf(root, rect)
         const rows = visibleNodes(root, HOOK.task, HOOK.sectionToggle).map((node) => ({ ...markOf(node), node, rect: rowFace(node).getBoundingClientRect() }))
-        const visible = rows.filter((row) => inPort(row.rect, rect))
+        const visible = rows.filter((row) => inPort(row.rect, port))
         const focused = root.ownerDocument.activeElement
         const active = root.contains(focused) ? focused : null
         const status = sectionOf(active) ?? attr(active, HOOK.segment) ?? attr(active, HOOK.count)
@@ -1036,7 +1173,7 @@ window.__ModuleLoader__.load({
           row.exit = row.node.cloneNode(false)
           row.exit.append(rowFace(row.node).cloneNode(true))
         }
-        return { rows, visible, rect, active, status, offset: root.scrollTop, animate, segments, changed }
+        return { rows, visible, rect, port, active, status, offset: root.scrollTop, animate, segments, changed }
       }
 
       stopMotion() {
@@ -1084,7 +1221,7 @@ window.__ModuleLoader__.load({
       }
 
       animateChanges(root, snapshot, now) {
-        const { changed, rows, segments, rect } = snapshot
+        const { changed, rows, segments, rect, port } = snapshot
         const before = new Map(rows.filter(({ hook }) => hook === HOOK.task).map((row) => [row.value, row]))
         const play = (node, frames) => this.playMotion(node, frames)
         for (const id of changed) {
@@ -1093,10 +1230,10 @@ window.__ModuleLoader__.load({
           if (row) {
             const node = rowFace(row)
             const current = node.getBoundingClientRect()
-            if (old && inPort(old.rect, rect) && inPort(current, rect)) {
+            if (old && inPort(old.rect, port) && inPort(current, port)) {
               const delta = old.rect.top - current.top
               if (delta) play(node, [{ transform: 'translateY(' + delta + 'px)' }, { transform: 'none' }])
-            } else if (inPort(current, rect)) {
+            } else if (inPort(current, port)) {
               play(node, [{ opacity: 0, transform: 'translateY(' + BOARD.motion.entryPx + 'px)' }, { opacity: 1, transform: 'none' }])
             } else if (old?.exit) this.animateExit(root, old, rect)
           } else if (old?.exit) this.animateExit(root, old, rect)
@@ -1155,11 +1292,36 @@ window.__ModuleLoader__.load({
       const [pending, setPending] = React.useState(undefined)
       const id = React.useId()
       const [sections, setSections] = React.useState(() => new Map())
-      const shape = React.useMemo(() => shapeOf(board.tasks), [board.tasks])
+      const [location, setLocation] = React.useState(BOARD.home)
+      const [showCompleted, setShowCompleted] = React.useState(false)
+      const [menuOpen, setMenuOpen] = React.useState(false)
+      const [deleting, setDeleting] = React.useState(undefined)
+      const forest = React.useMemo(() => forestOf(list(board.projects)), [board.projects])
       const write = useWrite(t)
       const heading = React.useRef(null)
       const pane = React.useRef(null)
+      const currentRef = React.useRef(null)
+      const menuRef = React.useRef(null)
+      // The open folder's ancestors as last drawn: if it is deleted, the view moves to the nearest survivor.
+      const trail = React.useRef([])
+      const here = location === BOARD.home || forest.byId.has(location) ? location : trail.current.findLast((ancestor) => forest.byId.has(ancestor)) ?? BOARD.home
+      const path = here === BOARD.home ? [] : forest.path(here)
+      trail.current = path.map((project) => project.id)
       const clock = React.useMemo(() => clockOf(board, language), [board.timeZone, board.now, language])
+      const navigated = React.useRef(false)
+      React.useLayoutEffect(() => {
+        if (!navigated.current) return
+        navigated.current = false
+        if (pane.current?.root.current) pane.current.root.current.scrollTop = 0
+        ;(currentRef.current ?? heading.current)?.focus({ preventScroll: true })
+      }, [here])
+      React.useEffect(() => {
+        if (!menuOpen) return undefined
+        // A press outside the "…" list closes it, as Escape does.
+        const close = (event) => { if (!menuRef.current?.contains(event.target)) setMenuOpen(false) }
+        document.addEventListener('pointerdown', close)
+        return () => document.removeEventListener('pointerdown', close)
+      }, [menuOpen])
       const go = (name) => { if (pane.current) pane.current.writeFocus = null; setScreen(name); setMoved(true); setPending(undefined); write.clear() }
       const lines = [lost ? { text: closed ? t('closed') : t('lost') } : null, write.outcome ? { text: write.outcome.text, error: write.outcome.error } : null]
       // Each screen is keyed by its name, so switching remounts its frame and its heading takes the focus.
@@ -1181,7 +1343,7 @@ window.__ModuleLoader__.load({
         pane.current?.rememberWriteFocus(task)
         const payload = taskDecision(task, {
           ...(instruction === undefined ? {} : { instruction }),
-          ...(kind === BOARD.owner.approve && task.review && !task.review.legacy ? { reviewId: task.review.id } : {}),
+          ...(kind === BOARD.owner.approve ? { reviewId: task.review?.id } : {}),
         })
         const { done } = await write.send(BOARD.route[kind.route], payload, kind, { title: task.title })
         if (done) setPending(undefined)
@@ -1189,31 +1351,55 @@ window.__ModuleLoader__.load({
         return done
       }
       const approve = (task) => act(BOARD.owner.approve, task)
-      // Default closed groups are folded, except when folding would hide an open descendant.
-      const defaultSectionOpen = (status) => BOARD.open.includes(status) || shape.byStatus.get(status).roots.some((task) => !shape.allClosed(task))
-      const sectionOpen = (status) => sections.get(status) ?? defaultSectionOpen(status)
+      const navigate = (projectId) => { navigated.current = true; setLocation(projectId); setPending(undefined); setMenuOpen(false); write.clear() }
+      const sectionKey = (status) => JSON.stringify([here, status])
+      // Open statuses start expanded, closed ones folded; each folder keeps its own choice.
+      const sectionOpen = (status) => sections.get(sectionKey(status)) ?? BOARD.open.includes(status)
+      /** Delete project: the server's preview first, then the dialog; its confirm posts the preview's token. */
+      const deleteRequest = (payload) => write.send(BOARD.route.projectDelete, payload, BOARD.owner.deleteProject, { title: path.at(-1)?.name })
+      const previewDelete = async () => {
+        const { status, body } = await request(BOARD.route.projectDelete, { id: here })
+        if (status === BOARD.http.ok && body?.ok === true) { write.clear(); setDeleting(body.preview) } else write.say(outcomeOf(t, { status, body }, BOARD.owner.deleteProject, {}))
+      }
+      const confirmDelete = async () => {
+        const preview = deleting
+        const { done } = await deleteRequest({ id: preview.id, confirm_token: preview.confirm_token })
+        setDeleting(undefined)
+        if (done) navigate(forest.byId.get(preview.id)?.parent_project_id ?? BOARD.home)
+      }
       const view = {
-        t, clock, shape, pending, busy: write.busy, quote, act, approve,
+        t, clock, pending, busy: write.busy, quote, act, approve, location: here, defaultProjectId: board.defaultProjectId,
+        navigate, showCompleted, setShowCompleted, menuOpen, setMenuOpen, menuId: id + '-ancestors', menuRef, currentRef,
+        previewDelete, confirmDelete, setDeleting, dialogTitleId: id + '-delete',
         sectionOpen, sectionId: (status) => id + '-' + status,
-        toggleSection: (status) => setSections((current) => new Map(current).set(status, !(current.get(status) ?? defaultSectionOpen(status)))),
+        toggleSection: (status) => setSections((current) => new Map(current).set(sectionKey(status), !sectionOpen(status))),
         setPending: (next) => { setPending(next); write.clear() },
         flipped: (key) => flips.has(key),
         flip: (key) => setFlips((current) => { const next = new Set(current); if (!next.delete(key)) next.add(key); return next }),
       }
+      const home = here === BOARD.home
+      const direct = home ? [] : board.tasks.filter((task) => task.project_id === here)
+      const counts = home ? homeCounts(list(board.projects)) : forest.byId.get(here).subtree
+      const children = forest.children(here)
       const corner = h(Corner, { label: t('boardSettings'), Icon: IconSettingsOutlineRegular, onClick: () => go(BOARD.screen.settings), action: BOARD.action.settings })
       const unassigned = list(board.unassigned)
-      return framed(h(Screen, { key: screen, title: joinText(t('tasks'), t('unfinished', { n: board.tasks.filter(isOpen).length })), corner, focus: moved, headingRef: heading, lines },
-        h(Summary, { tasks: board.tasks, view }),
-        // No hint line between the summary and the list (the user's U1, 2026-11-29): the quote mark and
-        // each card's label ("Quote … in Fishball chat") say what a click does.
-        board.tasks.length === 0 ? h(Empty, { t }) : h(StatusSections, { view }),
-        unassigned.length > 0
+      return framed(h(Screen, { key: screen, title: t('title'), corner, focus: moved, headingRef: heading, lines },
+        h('div', { className: S.sticky, [HOOK.sticky]: true }, h(CrumbRow, { view, path }), h(Summary, { view, counts, direct })),
+        h(FolderRows, { view, children }),
+        h(StatusSections, { view, tasks: direct }),
+        children.length === 0 && direct.length === 0 ? h(Empty, { t }) : null,
+        // Board-wide inventory and memos belong to no Project: Home shows them.
+        home && unassigned.length > 0
           ? h(Section, { title: t('unassigned'), extra: { [HOOK.unassigned]: true } }, h(SessionList, { t, sessions: unassigned, label: t('unassigned') }))
           : null,
-        h('div', { className: S.bar }, h('h3', { className: S.heading }, t('memos'))),
-        board.memos.length === 0 ? h(Empty, { t }) : h('ul', { className: S.list },
-          board.memos.map((memo) => h('li', { key: memo.id, className: classes(S.card, S.memo), [HOOK.memo]: memo.id }, h('p', { className: S.memoText }, memo.text))))))
+        home ? h('div', { className: S.bar }, h('h3', { className: S.heading }, t('memos'))) : null,
+        home ? (board.memos.length === 0 ? h(Empty, { t }) : h('ul', { className: S.list },
+          board.memos.map((memo) => h('li', { key: memo.id, className: classes(S.card, S.memo), [HOOK.memo]: memo.id }, h('p', { className: S.memoText }, memo.text))))) : null,
+        deleting ? h(DeleteDialog, { view, preview: deleting }) : null))
     }
+    /** Home's scope: every task on the board, root Projects' subtrees summed (hidden roots included). */
+    const homeCounts = (projects) => Object.fromEntries(statuses.map((status) => [status, projects
+      .filter((project) => project.parent_project_id === null).reduce((sum, project) => sum + (project.subtree?.[status] ?? 0), 0)]))
 
     /** The board's root, wearing its mode for the page's own parts and tests. */
     const Root = ({ mode, rootRef, children }) => h('div', { ref: rootRef, className: S.root, [HOOK.root]: mode }, children)
@@ -1264,7 +1450,10 @@ window.__ModuleLoader__.load({
           if (blocked || pressing.current) return
           pressing.current = true
           try {
-            const payload = taskDecision({ id: row.taskId, version: row.version }, { reviewId: review.id, ...fields })
+            // Send back decides by the review ID alone; Approve also names the task version it saw.
+            const payload = kind === BOARD.owner.sendBack
+              ? { taskId: row.taskId, reviewId: review.id, ...fields }
+              : taskDecision({ id: row.taskId, version: row.version }, { reviewId: review.id, ...fields })
             const result = await write.send(BOARD.route[kind.route], payload, kind, { title: row.title })
             if (result.done) decided.current = true
             else if (result.stale) refresh?.()
@@ -1275,8 +1464,9 @@ window.__ModuleLoader__.load({
         const canSend = feedback.trim() !== '' && [...feedback.trim()].length <= BOARD.feedbackChars
         return h('div', { className: S.reviewBody, 'data-fishball-task-review': review.id },
           fact('whatToReview', review.whatToReview),
-          review.howToVerify === undefined ? fact('resultSummary', review.resultSummary) : fact('howToVerify', review.howToVerify),
-          review.approvalBlocked && h(Notice, { text: t('approvalBlocked') }),
+          fact('howToVerify', review.howToVerify),
+          // The current roster, refreshed in place on attach, detach and state changes (same row, same draft).
+          h(SessionList, { t, sessions: list(row.sessions), label: t('sessionsOf', { title: row.title }) }),
           editing && h('textarea', {
             className: S.input, autoFocus: true, value: feedback, disabled: blocked, 'aria-label': t('reviewFeedback'),
             placeholder: t('reviewFeedback'), onChange: (event) => setFeedback(event.target.value),
@@ -1290,7 +1480,7 @@ window.__ModuleLoader__.load({
           ] : [
             button(t('sendBack'), () => { setEditing(true); write.clear() }, { key: BOARD.action.sendBack, [HOOK.action]: BOARD.action.sendBack, disabled: blocked }),
             button(t('approve'), () => void submit(BOARD.owner.approve), {
-              key: BOARD.action.approve, [HOOK.action]: BOARD.action.approve, variant: BOARD.variant.primary, disabled: blocked || review.approvalBlocked,
+              key: BOARD.action.approve, [HOOK.action]: BOARD.action.approve, variant: BOARD.variant.primary, disabled: blocked,
             }),
           ]),
           !write.outcome?.done && write.outcome?.error && h(Notice, { text: write.outcome.text, error: true }))
