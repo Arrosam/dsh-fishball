@@ -3,8 +3,8 @@
 const board = new BoardModel(), F = BoardFacts, status = F.status
 const copy = Object.freeze({
   board: 'Task board', home: 'Home', projects: 'Projects', folderScope: 'Project + subprojects', all: 'All projects',
-  path: 'Project path', middle: 'Earlier projects', average: 'Average progress of open tasks', open: 'Open tasks by status',
-  clean: 'Well done, board clean', empty: 'Nothing yet.', progress: 'Progress', details: 'Show details',
+  path: 'Project path', middle: 'Earlier projects', open: 'Open tasks by status',
+  clean: 'Well done, board clean', empty: 'Nothing yet.', details: 'Show details',
   more: 'Show more', less: 'Show less', drop: 'Drop', reopen: 'Reopen', approve: 'Approve', cancel: 'Cancel',
   dropQuestion: 'Drop this task?', stopRelease: 'Sessions to stop and release', dropTasks: 'Tasks to drop', removeFolders: 'Projects to delete', dest: 'Task destination',
   delete: 'Delete project', reopenField: 'Why reopen / how to continue (required)', draft: 'Fishball chat draft',
@@ -30,7 +30,6 @@ function el(tag, attrs = {}, ...children) {
 const box = (name, ...children) => el('div', {class:name}, ...children)
 const span = (name, ...children) => el('span', {class:name}, ...children)
 const fb = name => 'fb-tb-' + name
-const percent = n => n + '%'
 function icon(id, size = 16) {
   const ns = 'http://www.w3.org/2000/svg', svg = document.createElementNS(ns, 'svg'), use = document.createElementNS(ns, 'use')
   svg.setAttribute('width', size); svg.setAttribute('height', size); svg.setAttribute('aria-hidden', 'true')
@@ -42,17 +41,12 @@ const focus = node => node?.focus({preventScroll:true})
 const keyNode = key => key ? document.querySelector('[data-key="' + CSS.escape(key) + '"]') : null
 const keyAttr = key => ({ 'data-key':key })
 const announce = text => { byId('announce').textContent = text }
-const sum = tasks => tasks.reduce((n,t) => n + t.progress, 0)
 const groupKey = s => ui.project + ':' + s
 const isExpanded = s => ui.sections.get(groupKey(s)) ?? F.open.includes(s)
 function toggleSection(s) { ui.sections.set(groupKey(s), !isExpanded(s)); render() }
 function flip(key) { if (!ui.expanded.delete(key)) ui.expanded.add(key); render() }
 function navigate(id) {
   ui.project = id; ui.pending = null; ui.menu = false; render(); port.scrollTop = 0; focus(keyNode('current'))
-}
-function meter(n, label) {
-  return el('span', {class:fb('meter'),role:'meter','aria-label':label,'aria-valuenow':n,'aria-valuemin':0,'aria-valuemax':F.percent},
-    el('span',{class:fb('fill'),style:'width:'+percent(n)}))
 }
 function summary(tasks, direct) {
   const open = tasks.filter(BoardModel.open)
@@ -67,11 +61,10 @@ function summary(tasks, direct) {
     const piece = (kind, children, attrs = {}) => direct.some(t => t.status === s)
       ? button(fb(kind), label, () => toggleSection(s), children, {'data-status':s,'aria-expanded':isExpanded(s),'aria-controls':'section-'+s,...keyAttr(kind+s),...attrs})
       : el('span',{class:fb(kind),'data-status':s,title:label,...attrs},children)
-    stack.append(piece('segment',[],{style:'width:'+percent(n/open.length*F.percent)}))
+    stack.append(piece('segment',[],{style:'flex:'+n}))
     legend.append(piece('count',[el('strong',{},n),name]))
   }
-  const average = Math.round(sum(open)/open.length)
-  return box(fb('summary'),scope,stack,legend,box(fb('overall'),copy.average,meter(average,copy.average),span(fb('percent'),percent(average))))
+  return box(fb('summary'),scope,stack,legend)
 }
 function breadcrumbs() {
   const nav = el('nav',{class:'crumbs','aria-label':copy.path})
@@ -139,7 +132,7 @@ function taskRow(t) {
   const title = button(fb('quote'),copy.quote(t.title),()=>quote(t),[span(fb('title'),t.title),span(fb('quote-mark'),icon('quote',14))])
   const chip = span(fb('chip'),name), n = t.sessions.filter(s => s.state === F.running).length
   const click = e => {if(ui.pending !== t.id && !e.target.closest('button,input,.'+fb('confirm')) && !window.getSelection()?.toString()) quote(t)}
-  const top = open ? el('div',{class:fb('card'),onclick:click},box(fb('head'),title),box(fb('meta'),chip,meter(t.progress,copy.progress),span(fb('percent'),percent(t.progress)),controls(t)),
+  const top = open ? el('div',{class:fb('card'),onclick:click},box(fb('head'),title),box(fb('meta'),chip,controls(t)),
     confirmAction(t), n ? span(fb('running'),copy.total(n,'session')+' running') : null,sessions(t),note(t))
     : el('div',{class:fb('line'),onclick:click},span(fb('mark'),icon(t.status,14)),title,chip,t.note ? button(fb('toggle'),copy.details,()=>flip(key),span(fb('chevron'),icon('chevron',14)),{'aria-expanded':expanded,...keyAttr(key)}) : null,controls(t))
   return el('li',{'data-status':t.status,'data-row':t.id,class:open?null:fb('condensed')},top,
