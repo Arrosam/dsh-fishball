@@ -78,6 +78,26 @@ export async function inProgressUnattached(tb, label) {
   await tb.ok(TOOL.detach, { taskId: id, bindingId })
   return id
 }
+/**
+ * PW R1 b: a blocked task whose dependency hook resolved (its prerequisite, unattended in_progress work, set done): the
+ * status stays blocked with block.unlockedAt set. Answers its id.
+ */
+export async function unlockedBlocked(tb, label) {
+  const prerequisite = await inProgressUnattached(tb, label + ' prerequisite')
+  const id = await inProgressUnattached(tb, label)
+  await tb.ok(TOOL.update, { id, status: STATUS.blocked, block: { reason: FIXTURE.title(label), hook: { kind: 'dependency', taskId: prerequisite } } })
+  await tb.ok(TOOL.update, { id: prerequisite, status: STATUS.done })
+  await tb.taskWhen(id, (t) => t.status === STATUS.blocked && Boolean(t.block?.unlockedAt), 'the done dependency unlocks the block in place')
+  return id
+}
+/** NTW, PW: the task's status and wake.state in taskboard_read and in the board view. */
+export async function assertWakeView(tb, id, status, state) {
+  const view = (await tb.board()).tasks.find((t) => t.id === id)
+  for (const [name, t] of [['read', await tb.task(id)], ['board', view]]) {
+    assert.equal(t.status, status, name + ' status: ' + json(t.status))
+    assert.equal(t.wake?.state, state, name + ' wake: ' + json(t.wake))
+  }
+}
 /** V3: a tool's refusal {ok: false, code} naming `field` (when given). */
 export function refusedWith(out, code, field) {
   assert.equal(out?.ok, false, 'refused: ' + json(out))

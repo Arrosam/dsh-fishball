@@ -3,98 +3,16 @@ import { spawnSync } from 'node:child_process'
 import { mkdtempSync, readdirSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { setImmediate } from 'node:timers/promises'
 import test from 'node:test'
-import { addTasks, updateTask } from '../src/board.js'
-import { createScheduler } from '../src/scheduler.js'
-import { emptyDoc } from '../src/store.js'
 import { createWatchRunner } from '../src/watch-runner.js'
 import { saveWatch } from '../src/watches.js'
+import { emptyDoc } from '../src/store.js'
+import { WAKE_TEXT } from './unit/constants.mjs'
+import { START, WATCH, ids, schedulerFixture } from './unit/scheduler.mjs'
 
-const WATCH = Object.freeze({
-  title: 'Ready signal',
-  kind: 'poll',
-  intervalMs: 60_000,
-  script: 'printf \'%s\\n\' \'{"matched":true}\' # private-script-marker',
-})
 const LIMITS = Object.freeze({ maxIntervalMs: 86_400_000, maxScriptBytes: 16_384 })
-const START = Date.parse('2026-12-24T00:00:00Z')
 const STOPS = Object.freeze({ initial: 'stop-before-poll', later: 'a-later-settled-stop' })
-const OPTIONS = Object.freeze({ repeatProgress: false })
-
-function ids() {
-  let count = 0
-  return (prefix) => prefix + ++count
-}
-
-function memoryStore(initial) {
-  let doc = initial
-  let tail = Promise.resolve()
-  return {
-    read: () => doc,
-    canWrite: () => true,
-    change(fn) {
-      const update = tail.then(async () => {
-        const before = doc
-        const { doc: after = before, ...result } = await fn(before)
-        doc = after
-        return { before, after, result }
-      })
-      tail = update.catch(() => {})
-      return update
-    },
-  }
-}
-
-function setup(t, { titles = ['Watchable task'], run } = {}) {
-  const newId = ids()
-  const saved = saveWatch(emptyDoc(), WATCH, { at: START, newId })
-  const added = addTasks(saved.doc, { tasks: titles.map((title) => ({ title })) }, START, newId)
-  const store = memoryStore(added.doc)
-  const taskIds = added.created.map(({ id }) => id)
-  const calls = []
-  const notices = []
-  let at = START
-  const makeScheduler = () => {
-    const made = createScheduler({
-      store,
-      now: () => at,
-      newId,
-      stateOf: () => 'idle',
-      deliverable: () => true,
-      notify: async (notice) => { notices.push(notice); return { ok: true } },
-      logger: { warn: () => {} },
-      runPoll: ({ armId, script, signal }) => {
-        calls.push({ armId, script, signal })
-        return run(calls.length)
-      },
-    })
-    t.after(() => made.dispose())
-    return made
-  }
-  let scheduler = makeScheduler()
-  const read = (id = taskIds[0]) => store.read().tasks.find((task) => task.id === id)
-  const update = async (status, id = taskIds[0]) => {
-    await store.change((doc) => updateTask(doc, {
-      id, status, ...(status === 'watching' && { watch: { hookId: saved.hook.id } }),
-    }, at, () => [], { newId }))
-    return read(id)
-  }
-  async function evaluate(stop) {
-    await scheduler.evaluate(stop, OPTIONS)
-    // The public evaluate call does not await shell work. Yield once to let already settled fakes
-    // reach their continuation, then drain the board's serialized maintenance and notification queue.
-    await setImmediate()
-    await scheduler.evaluate(undefined, OPTIONS)
-  }
-  return {
-    taskIds, calls, notices, read, update, evaluate,
-    arm: (id) => update('watching', id),
-    advance: (timeMs) => { at += timeMs },
-    restart: () => { scheduler.dispose(); scheduler = makeScheduler() },
-    dispose: () => scheduler.dispose(),
-  }
-}
+const setup = schedulerFixture
 
 const armed = (fixture, armId) => {
   assert.equal(fixture.read().status, 'watching')
@@ -190,7 +108,14 @@ test('poll retries from completion after false and transient failure, and one su
   fixture.advance(WATCH.intervalMs * 3)
   await fixture.evaluate(STOPS.later)
   assert.equal(fixture.calls.length, 3, 'do not replay a successful arm after restart')
-  oneWake(fixture)
+  // Updated, persistent wake (the owner, 2026-12-05, R1 d / R2): the fired task is now unattended in_progress work, so
+  // the later completed stop wakes again with a new key and the in_progress instruction; the watch does not re-fire.
+  assert.equal(fixture.read().watch.state, 'fired')
+  assert.equal(fixture.notices.length, 2, 'one more wake at the later stop')
+  const [fired, again] = fixture.notices
+  assert.equal(again.wake, true)
+  assert.notEqual(again.dedupeKey, fired.dedupeKey, 'a new dedupe key')
+  assert.ok(again.text.includes(WAKE_TEXT.inProgress + WAKE_TEXT.noAttachment), 'the unattended in_progress text: ' + again.text)
   assert.notEqual((await fixture.arm()).watch.id, armId, 'the saved definition can be reused')
 })
 

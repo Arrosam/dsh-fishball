@@ -1,9 +1,32 @@
 # fishball-taskboard: derived cases (v3)
 
 Sources: C §n (the contract), V3 (the approved design docs/design/taskboard-v3/README.md and the lead's contract of
-2026-12-04). Techniques: BVA boundary values, EP equivalence partitions, DT decision tables, ST state transitions, UC use
-cases. "Unchanged" files keep their pre-v3 rows (status table, waiting, close, Drop / Reopen / Approve, watches, wakes),
-updated only where v3 changed the rule (no percent in wake entries, unlocked blocks no standalone wake).
+2026-12-04), PW (the owner's persistent-wake decision of 2026-12-05, R1–R5, and the lead's wording of the same day).
+Techniques: BVA boundary values, EP equivalence partitions, DT decision tables, ST state transitions, UC use cases.
+"Unchanged" files keep their pre-v3 rows (status table, waiting, close, Drop / Reopen / Approve, watches, wakes),
+updated only where v3 or PW changed the rule (no percent in wake entries; PW: standing conditions wake again after every
+completed stop, unlocked blocks wake on their own, an owner instruction repeats while its task stays todo).
+
+## PW: persistent wakes (2026-12-05)
+
+The system worlds share one board per file, so the 30 s gap (SCHEDULE.wakeGapMs) carries across rows: `tb.ownerTurn`
+first waits what remains of it since the last recorded wake (`tb.wakeGap`), and only rows that test the repeat itself
+cross it on purpose (`tb.wakesUntil`). The gap's boundaries are scheduler rows with an injected clock.
+
+| ids | file | technique | what |
+|---|---|---|---|
+| TBWP-BVA-01, DT-01 | wake-persist | BVA, DT | scheduler seam: a stop 29 999 ms after the last wake → no wake, the timer wakes at 30 000 ms; a stop at 30 000 ms wakes at once; at most one wake per stop; time alone is no stop; Fishball busy (running or paused) → none; each wake a new key |
+| TBWP-ST-01 | wake-persist | ST | R1 d → a: a fired watch's task keeps waking as unattended in_progress work; dropped → no more |
+| TBWP-ST-02 | wake-persist | ST | R1 b, R5 b: a resolved time hook wakes on its own with the blocked entry at two stops; done → no more |
+| TBW-ST-01 notice-run turns | wake-delivery | ST | the reported bug: an owner turn wakes an unattended in_progress and an unlocked blocked task; the board-started turn that only handled it ends inside the gap → a second wake at the gap, new key, both entries; no third without a stop |
+| TBW-V3-02 | wake-delivery | ST | (updated) an unlocked dependency block wakes by the next stop with "- Task <id> "<title>" (blocked):" and the blocked text; wake.state due |
+| TB-OWNER-DELIVERY-01..03 | owner-action-delivery | ST, DT | Reopen delivered at once inside the gap, todo due; the next completed stop re-sends the instruction (new key); attached → the in_progress entry only (R5 c); a board turn ending in error is no stop, nothing after the gap, the next completed owner turn re-sends |
+| WK-DT-02, WK-EP-04, WK-EP-06 | wake | DT, EP | unlocked blocked × session mix eligible iff no running / waiting / unknown; the blocked entry text; WAKE_TEXT todo / in_progress / blocked verbatim; SCHEDULE.wakeGapMs 30 000 |
+| TBPICK-NUDGE-ST, TBPICK-BLOCK-ST, TBPICK-FEEDBACK-ST | acceptance-task-flow, acceptance-block-hooks | ST | (updated) after the merged wake the next stop wakes all standing conditions (Send back feedback, Reopen instruction, unlocked block); resolved time / feedback blocks wake with the blocked entry |
+| TBO-EP-32, TBO-NT-04 | owner | EP, ST | (updated) the guide's PW sentences, the old "woken once" gone; the paused Reopen delivered once at Resume |
+| poll-watch restart | poll-watch | ST | (updated) after a restart the fired arm is not replayed, but the later stop wakes the in_progress task again (new key) |
+
+Withdrawn with PW: TBW-V3-03 (a board-only stop did not re-wake edited work: there is no "unchanged" suppression now).
 
 ## V3 (new)
 
@@ -21,7 +44,7 @@ updated only where v3 changed the rule (no percent in wake entries, unlocked blo
 | TBP-DEL-EP-01, DT-01, ST-01 | project-delete | EP, DT, ST | preview facts with no effect; five count-preserving member changes make the confirm stale with no stop, a fresh preview confirms exactly its tasks; the commit drops like Drop (stop then release, dropped unchanged, done → dropped), keeps tasks in Default, removes only the subtree, one receipt, replay same receipt, reopen from Default |
 | TBP-DEL-DT-02, EP-02, UC-01 | project-delete | DT, EP, UC | failed / stopped / released per binding; Default, unknown, extra key, foreign token refused; the owner route's preview / confirm / replay, tokens not interchangeable, 404 / 400, empty folder |
 | TBSB-DT-01, ST-01, BVA-01 | send-back | DT, ST, BVA | accept with no session (last detached) or a different idle set (one wake keyed `owner:<reviewId>` even after a spent stop, bindings kept, no session call, repeat refused with no second notice); refuse REVIEW_STATUS_CHANGED, REVIEW_REPLACED, REVIEW_SESSION_BUSY (running, waiting), REVIEW_UNAVAILABLE (then retry accepts); waiting row refreshed in place on detach / attach / state change; move and title edit do not refuse; feedback 0 / 501 cp refused, 1 / 500 accepted |
-| TBW-V3-01, 02; TBW-UC-01 | wake-delivery | ST, EP | a move and a rename wake nothing; an unlocked dependency block starts no turn alone but rides an independent wake; entries read `- Task <id> "<title>" (<status>):` with no percent |
+| TBW-V3-01; TBW-UC-01 | wake-delivery | ST, EP | a move and a rename wake nothing; entries read `- Task <id> "<title>" (<status>):` with no percent (TBW-V3-02: PW above) |
 | TBU-* | auto-update | EP, BVA, DT | request rows `{id, title, status, note}`; any `progress` row (0, 50, null) rejects the whole answer; noteAppend bounds; fencing; no wake |
 | TBV3-UP-ST-01, EP-01 | fresh-install | ST, EP | first start: only Default, old domain files deleted, taskboard_sessions and other domains untouched; restart keeps v3 edits; an undeletable old file keeps the board unavailable |
 | TBS-EP-07 | inert | EP | without core every route (project/delete and send-back included) is 503 and no tool exists |
@@ -33,11 +56,11 @@ updated only where v3 changed the rule (no percent in wake entries, unlocked blo
 |---|---|---|
 | board | TBS-* | eight tools; GET board adds `defaultProjectId` and `projects` |
 | owner, owner-approve, owner-waiting, close, status-table, waiting, review-findings, owner-action-delivery, sidebar-notice, poll-watch* , acceptance-binding-invariants, acceptance-watching | TBO-, TBA-, TBOW-, TBC-, TBT-, TBW8-, TBR-, … | subtask row, progress and the stored-board sweep of pre-ST31 boards removed; reopen wake checks the v3 entry head |
-| acceptance-task-flow | TBPICK-NUDGE-* | Send back's own rows moved to send-back; after the merged wake an unlocked block alone starts no turn; the passive Todo context names the Project |
-| acceptance-block-hooks | TBPICK-BLOCK-*, FEEDBACK-ST | unlocked time / feedback blocks are no standalone wake; the legacy-file row removed |
+| acceptance-task-flow | TBPICK-NUDGE-* | Send back's own rows moved to send-back; the passive Todo context names the Project (PW above) |
+| acceptance-block-hooks | TBPICK-BLOCK-*, FEEDBACK-ST | the legacy-file row removed (PW above) |
 | owner-approve, view/approve-cases | TBA-*, TBA-V-ST-03 | reviewId mandatory (missing / empty → 400 field reviewId); a task not awaiting review → REVIEW_STATUS_CHANGED {status}; wrong expectedVersion → stale; unreachable worker → REVIEW_UNAVAILABLE naming it; the board shows each refusal's own copy (REVIEW_STALE is gone) |
 | acceptance-owner-stale, acceptance-review-actions, acceptance-board-scroll | TBOWNER-*, TBPICK-REVIEW-UI, CLOSE-SCROLL | a newer review is REVIEW_REPLACED for Approve and Send back; Send back needs no expectedVersion |
-| rules, rules-waiting, wake | RL-, RW-, WK- | tasks carry `project_id`; hold and unlocked-eligibility unit rows removed; entries have the v3 head and no percent |
+| rules, rules-waiting, wake | RL-, RW-, WK- | tasks carry `project_id`; hold rows removed; entries have the v3 head and no percent (PW: WK-DT-02 above) |
 | view (cases, quote-cases, approve-cases) | TBV-, TBQ-, TBRI-, TBA-V- | cards drawn in the Default Project; average, percent, tree, shared-badge and imported rows removed |
 
 Removed with v3: cutover, rollback-snapshot (and system/rollback-fixture.mjs), acceptance-root-sections (task tree),

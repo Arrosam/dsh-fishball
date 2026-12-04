@@ -11,7 +11,7 @@ import path from 'node:path'
 import { after } from 'node:test'
 import { bootWorld, newHome, removeHome } from 'fishball-test-helpers/dsh-world'
 import { sleep, until } from 'fishball-test-helpers/wait'
-import { FAKE_CORE, POST_MEMO_KEYS, POST_TASK_KEYS, PROJECT, ROUTE, STATUS, SUBJECT, TARGET, TOOL, WAIT } from './constants.mjs'
+import { FAKE_CORE, POST_MEMO_KEYS, POST_TASK_KEYS, PROJECT, ROUTE, STATUS, SUBJECT, TARGET, TOOL, WAIT, WAKE_GAP_MS } from './constants.mjs'
 
 const EXTENSION = path.join(import.meta.dirname, 'ext.mjs')
 const FAKE_CORE_FILE = path.join(import.meta.dirname, 'fake-core.mjs')
@@ -117,8 +117,28 @@ export class Taskboard {
   }
 
   // ---- manager turns and notices
-  /** One owner turn on the manager (the scripted model answers plain text), then quiet. */
-  async ownerTurn() { await this.w.call('turn', { sessionId: this.manager }); await this.quiet() }
+  /**
+   * One owner turn on the manager (the scripted model answers plain text), then quiet. It first waits out the wake
+   * gap (wakeGap), so the stop's wake, or its absence, shows at once rather than at a deferred timer.
+   */
+  async ownerTurn() { await this.wakeGap(); await this.turnNow() }
+  /** One owner turn with no wait for the wake gap (a stop that may fall inside it), then quiet. */
+  async turnNow() { await this.w.call('turn', { sessionId: this.manager }); await this.quiet() }
+  /**
+   * PW R3: waits what remains of WAKE_GAP_MS since the newest wake notice the fake core recorded (none: no wait). The
+   * gap runs from core's acceptance, a little after the record (the fake first starts the board turn): WAIT.gapMarginMs.
+   */
+  async wakeGap() {
+    const last = Math.max(0, ...(await this.notices()).filter((n) => n.wake === true).map((n) => n.at))
+    const remaining = last + WAKE_GAP_MS + WAIT.gapMarginMs - Date.now()
+    if (remaining > 0) await sleep(remaining)
+  }
+  /** Waits (harness timing) until at least `count` wake notices naming `taskId` exist since `from`; answers them. */
+  async wakesUntil(taskId, from, count) {
+    let found = []
+    await until(async () => { found = (await this.noticesOf(taskId, from)).filter((n) => n.wake === true); return found.length >= count }, WAKE_GAP_MS + WAIT.untilMs, WAIT.pollMs)
+    return found
+  }
   /**
    * The owner's Stop of a running manager turn: a turn whose first model request is held (the base op
    * startTurn holdAt 1), then the base op stopTurn (DSH's user cancel reason; it lets the held request go).

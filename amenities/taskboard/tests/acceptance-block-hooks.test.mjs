@@ -1,9 +1,9 @@
-// Block hooks through the manager tools and the public Core waiting-provider seam. V3 ("Wakes"): an unlocked block
-// resolves in place and never starts a coordinator turn by itself (wake-delivery.test.mjs TBW-V3-02 shows it riding
-// along with an independent wake).
+// Block hooks through the manager tools and the public Core waiting-provider seam. An unlocked block resolves in place;
+// PW R1 b (the owner, 2026-12-05): it then wakes Fishball on its own, by the next completed stop at the latest, with the
+// blocked entry (wake-delivery.test.mjs TBW-V3-02, TBW-ST-01).
 import assert from 'node:assert/strict'
 import { inProgressUnattached, row } from './system/cases.mjs'
-import { FIXTURE, STATUS, TOOL } from './system/constants.mjs'
+import { FIXTURE, STATUS, TOOL, WAKE_TEXT } from './system/constants.mjs'
 import { sharedWorld } from './system/world.mjs'
 
 const world = sharedWorld('tb-pick-hooks')
@@ -24,6 +24,12 @@ const reply = Object.freeze({ selected: ['Current'], custom: DATA.answer })
 const answer = (tb, card, response = reply) => tb.call('coreWaitingAnswer', { ...DATA.question, cardId: card.cardId, questionId: card.question.id, ...response })
 const unlocked = (task) => task.status === STATUS.blocked && task.block?.unlockedAt
 const wakes = async (tb, id, mark) => (await tb.noticesOf(id, mark)).filter(({ wake }) => wake === true)
+/** PW R1 b: after the next completed stop, the newest wake naming the unlocked task carries the blocked entry. */
+async function assertUnlockedWake(tb, id, mark) {
+  await tb.ownerTurn()
+  const last = (await wakes(tb, id, mark)).at(-1)
+  assert.ok(String(last?.text).includes(WAKE_TEXT.blocked), 'the unlocked block wakes with its own entry: ' + last?.text)
+}
 
 row(world, 'TBPICK-BLOCK-DT', 'nonblank × exactly one hook', 'bad reason, missing/unknown/multiple hook or malformed fields are atomic refusals; each single hook kind accepts', async (tb) => {
   const id = await inProgressUnattached(tb, 'block validation')
@@ -56,9 +62,10 @@ row(world, 'TBPICK-BLOCK-DT', 'nonblank × exactly one hook', 'bad reason, missi
   }
 })
 
-row(world, 'TBPICK-BLOCK-ST', 'timer', '(updated, V3) a future time hook unlocks in place at its deadline and starts no turn by itself, then or at a later stop', async (tb) => {
+row(world, 'TBPICK-BLOCK-ST', 'timer', '(updated, PW R1 b) a future time hook unlocks in place at its deadline (not before) and the unlocked block then wakes Fishball with the blocked entry by the next stop', async (tb) => {
   const id = await inProgressUnattached(tb, 'time hook')
   await tb.quiet()
+  await tb.wakeGap() // the owner turn below must not wait past the deadline
   const at = Date.now() + DATA.requestMs
   const accepted = await change(tb, id, DATA.reason, { kind: K.time, at })
   assert.equal(accepted?.ok, true, JSON.stringify(accepted))
@@ -71,12 +78,10 @@ row(world, 'TBPICK-BLOCK-ST', 'timer', '(updated, V3) a future time hook unlocks
   assert.deepEqual([after.block.id, after.block.reason, after.block.resolution.kind], [before.block.id, DATA.reason, K.time])
   assert.ok(after.version > before.version)
   await tb.quiet()
-  assert.deepEqual(await wakes(tb, id, mark), [], 'the unlock is no wake')
-  await tb.ownerTurn()
-  assert.deepEqual(await wakes(tb, id, mark), [], 'nor is the unlocked block at the next stop')
+  await assertUnlockedWake(tb, id, mark)
 })
 
-row(world, 'TBPICK-FEEDBACK-ST', 'replace → answer → replay', 'creates one question per current block; only the matching admitted reply unlocks, without originating a second wake', async (tb) => {
+row(world, 'TBPICK-FEEDBACK-ST', 'replace → answer → replay', '(updated, PW R1 b) creates one question per current block; only the matching admitted reply unlocks (a stale one wakes nothing); a replay changes nothing; the unlocked block then wakes with the blocked entry by the next stop', async (tb) => {
   const id = await inProgressUnattached(tb, 'feedback block')
   const make = async (reason) => {
     const blocked = await change(tb, id, reason, feedback)
@@ -103,14 +108,11 @@ row(world, 'TBPICK-FEEDBACK-ST', 'replace → answer → replay', 'creates one q
   assert.deepEqual(after.block.resolution.answer, reply)
   assert.deepEqual(await questions(tb), [], 'the answered question leaves the feed')
   await tb.quiet()
-  // The fake seam starts after Core's ordinary question reply has already been admitted.
-  assert.deepEqual(await wakes(tb, id, mark), [], 'settling that reply does not enqueue a separate board wake')
   assert.equal(after.block.resolution.kind, K.feedback, 'store the accepted answer for the Core question reply handoff')
   const replay = await tb.noticeMark()
   await answer(tb, current, { ...reply, custom: 'Unexpected replay payload' })
   await tb.quiet()
   assert.deepEqual(await wakes(tb, id, replay), [], 'answer replay does not trigger another immediate wake')
   assert.deepEqual((await tb.task(id)).block.resolution, after.block.resolution, 'replayed reply cannot overwrite the answer')
-  await tb.ownerTurn()
-  assert.deepEqual(await wakes(tb, id, replay), [], '(updated, V3) the unlocked block alone starts no turn at the next stop')
+  await assertUnlockedWake(tb, id, mark)
 })

@@ -453,11 +453,9 @@ row(world, 'TBO-ST-13', 'one wake per episode', 'the reopen wake is one wake: wi
   assert.deepEqual((await heldNaming(tb, id, mark)).map((n) => n.text), [], 'and no other notice naming it')
 })
 
-// ================================================================= NTW: the reopen wake is the todo task's only wake
-// (the user, 2026-12-02: "todo tasks should not wake Fishball"; the owner's Reopen still sends exactly one wake).
-const LATER_STOPS = 3
-/** NTW: `count` owner turns, each a distinct ordinary manager stop. */
-async function laterStops(tb, count) { for (let i = 0; i < count; i += 1) await tb.ownerTurn() }
+// ================================================================= NTW, PW: the reopen wake while paused
+// (the user, 2026-12-02; PW, the owner, 2026-12-05: the instruction repeats after each completed stop while the task
+// stays todo, owner-action-delivery.test.mjs).
 row(world, 'TBO-NT-03', 'closed before delivery', 'NTW: reopened while Fishball is paused (owner Stop), then dropped by the owner before Resume: the reopen wake is retired unsent; Resume and a later stop wake nothing for the task', async (tb) => {
   const id = await closedTask(tb, 'reopen retired', STATUS.done)
   await tb.quiet()
@@ -473,7 +471,7 @@ row(world, 'TBO-NT-03', 'closed before delivery', 'NTW: reopened while Fishball 
   await tb.ownerTurn()
   assert.deepEqual((await wakesNaming(tb, id, mark)).map((n) => n.text), [], 'the reopen wake was retired with the close')
 })
-row(world, 'TBO-NT-04', 'held, then delivered once', 'NTW contrast: reopened while paused and still todo at Resume: exactly one wake carrying the instruction, then none at later stops', async (tb) => {
+row(world, 'TBO-NT-04', 'held, then delivered once', '(updated, PW) NTW contrast: reopened while paused and still todo at Resume: exactly one wake carrying the instruction at Resume (its repeats need a completed stop: owner-action-delivery)', async (tb) => {
   const id = await closedTask(tb, 'reopen held once', STATUS.dropped)
   await tb.quiet()
   await tb.ownerStop()
@@ -484,8 +482,6 @@ row(world, 'TBO-NT-04', 'held, then delivered once', 'NTW contrast: reopened whi
   const wakes = await reopenWakes(tb, id, mark)
   assert.equal(wakes.length, 1, json(wakes.map((n) => n.text)))
   assertReopenWake(wakes[0].text, await tb.task(id), instruction)
-  await laterStops(tb, LATER_STOPS)
-  assert.equal((await wakesNaming(tb, id, mark)).length, 1, 'still one wake')
 })
 
 // ================================================================= A 2: the withdrawn owner writes
@@ -521,9 +517,8 @@ row(world, 'TBO-EP-31', 'other session', 'another DSH session has no "fishball-t
   assert.equal(await sectionOf(tb, await tb.session()), undefined)
 })
 // NTW (the user, 2026-12-02): the guide and taskboard_set_routine's description say a todo task never wakes Fishball.
-row(world, 'TBO-EP-32', 'guide', 'NTW: the guide says "' + NTW.guide.wakes + '…" and that a reopen wakes Fishball once ("' + NTW.guide.reopen + '"); the old "' + NTW.guide.oldWakes + '" is gone', async (tb) => {
+row(world, 'TBO-EP-32', 'guide', '(updated, PW) the guide says "' + NTW.guide.wakes + '", "' + NTW.guide.persistent + '…" and that a reopen wakes Fishball "' + NTW.guide.reopen + '"; the old "' + NTW.guide.oldWakes + '" and "' + NTW.guide.oldReopen + '" are gone', async (tb) => {
   const text = (await sectionOf(tb, tb.manager))?.text ?? ''
-  assert.ok(text.includes(NTW.guide.wakes), 'the wake line: ' + text)
-  assert.ok(text.includes(NTW.guide.reopen), 'the reopen line: ' + text)
-  assert.ok(!text.includes(NTW.guide.oldWakes), 'no old wake line: ' + text)
+  for (const line of [NTW.guide.wakes, NTW.guide.persistent, NTW.guide.reopen]) assert.ok(text.includes(line), 'the line "' + line + '": ' + text)
+  for (const line of [NTW.guide.oldWakes, NTW.guide.oldReopen]) assert.ok(!text.includes(line), 'no old line "' + line + '": ' + text)
 })

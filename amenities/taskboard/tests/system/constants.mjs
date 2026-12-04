@@ -91,11 +91,13 @@ export const EXPIRY = Object.freeze({
   stays: (status) => 'stays ' + status + EXPIRED_SUFFIX,
 })
 /**
- * C §5: the fixed per-entry instructions, verbatim. NTW (the user, 2026-12-02: "todo tasks should not wake Fishball"):
- * the todo entry, carried only by the owner's Reopen wake.
+ * C §5: the fixed per-entry instructions, verbatim. PW (the owner's persistent-wake decision of 2026-12-05, the lead's
+ * wording of the same day): the todo entry, carried while an owner instruction (Reopen, Send back) stands, and the
+ * entry of a blocked task whose hook resolved (it now wakes on its own).
  */
 export const WAKE_TEXT = Object.freeze({
-  todo: 'Attach a managed session to this task (taskboard_attach) to start it; the host moves it to in_progress on attach, and you cannot set in_progress yourself. A todo task does not wake you again. You may also mark it dropped.',
+  todo: 'Attach a managed session to this task (taskboard_attach) to start it; the host moves it to in_progress on attach, and you cannot set in_progress yourself. Until it leaves todo, the owner\'s instruction wakes you again after each of your turns. You may also mark it dropped.',
+  blocked: 'Constraint lifted, task still blocked. Review the condition and move the task forward.',
   inProgress: 'No attached session is running. Mark this task blocked, awaiting_review, done or dropped, or prompt its attached session(s) to continue (a running session keeps the task in_progress).',
   noAttachment: ' Attach a session first if continuing.',
 })
@@ -108,11 +110,14 @@ export const WAKE_TEXT = Object.freeze({
  */
 export const NTW = Object.freeze({
   wakeState: Object.freeze({ notActionable: 'not-actionable', due: 'due' }),
+  /** PW (the lead's guide wording of 2026-12-05, verbatim in part). */
   guide: Object.freeze({
-    wakes: 'todo is passive: it is listed in your context and never starts a turn by itself.',
-    reopen: 'you are woken once with the user\'s instruction',
-    /** The old wording, now gone. */
+    wakes: 'todo is passive: it is listed in your context and never starts a turn by itself, unless the user reopened it or sent it back (below).',
+    persistent: 'Unattended in_progress work and a blocked task whose hook resolved wake you again after each of your turns until you resolve them',
+    reopen: 'you are woken with the user\'s instruction (a reopen always has one) after each of your turns until it leaves todo',
+    /** The old wordings, now gone. */
     oldWakes: 'for a todo or in_progress task',
+    oldReopen: 'you are woken once with the user\'s instruction',
   }),
   setRoutine: Object.freeze({ only: 'Only an in_progress task wakes you', todo: 'A todo task never wakes you, with or without a routine.' }),
 })
@@ -304,8 +309,13 @@ export const OWNER = Object.freeze({
 /** Code points of a string (an emoji counts once). */
 export const codePoints = (s) => [...s].length
 
+/**
+ * PW R3 (the owner, 2026-12-05; SCHEDULE.wakeGapMs): the minimum time between two board wakes. A stop inside it defers
+ * the wake to the gap's end. The harness waits out its remainder before an owner turn (world.mjs wakeGap).
+ */
+export const WAKE_GAP_MS = 30_000
 /** Harness timing only; never an oracle. */
-export const WAIT = Object.freeze({ pollMs: 100, quietMs: 1500, untilMs: 20000, testMs: 240000, expiryMarginMs: 1500 })
+export const WAIT = Object.freeze({ pollMs: 100, quietMs: 1500, untilMs: 20000, testMs: 240000, expiryMarginMs: 1500, gapMarginMs: 2000 })
 /**
  * AP: the owner's Approve (C §3.1 "Approve", §4 Approve and its routes row; the approved design
  * docs/proposals/taskboard-approve/ on taskboard-approve-design @5227ccf1; the lead's requirements of 2026-11-30):

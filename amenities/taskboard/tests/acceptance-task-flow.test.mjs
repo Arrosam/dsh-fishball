@@ -3,7 +3,7 @@
 import assert from 'node:assert/strict'
 import { until } from 'fishball-test-helpers/wait'
 import { inProgressUnattached, row } from './system/cases.mjs'
-import { FIXTURE, PROJECT, ROUTE, SEND_BACK, STATUS, TOOL, WAIT } from './system/constants.mjs'
+import { FIXTURE, PROJECT, ROUTE, SEND_BACK, STATUS, TOOL, WAIT, WAKE_TEXT } from './system/constants.mjs'
 import { sharedWorld } from './system/world.mjs'
 
 const world = sharedWorld('tb-pick-flow')
@@ -11,6 +11,7 @@ const DATA = Object.freeze({
   review: Object.freeze({ whatToReview: 'Check the synthetic reconciliation', howToVerify: 'Compare the current and prior reports' }),
   feedback: 'Please redo reconciliation without the archived entry',
   unblockReason: 'Wait for the fixture prerequisite to finish',
+  reopen: 'Reopen the prerequisite fixture',
 })
 const wakes = async (tb, mark) => (await tb.notices(mark)).filter(({ wake }) => wake === true)
 const names = (notice, id) => String(notice.text).includes(id)
@@ -65,7 +66,7 @@ row(world, 'TBPICK-NUDGE-DT', 'passive Todo / active in progress', 'new and edit
   await assertBatch(tb, mark, [working])
 })
 
-row(world, 'TBPICK-NUDGE-ST', 'busy → settled', '(updated, V3) send-back feedback and a dependency unlock merge into one wake after the busy turn; afterwards the unlocked block alone starts no turn, while the prompt still lists the reopened dependency as Todo', async (tb) => {
+row(world, 'TBPICK-NUDGE-ST', 'busy → settled', '(updated, PW) send-back feedback and a dependency unlock merge into one wake after the busy turn; the next completed stop wakes once more for all standing conditions (the sent-back and reopened todo tasks with the owner\'s words, the unlocked block with its own entry), while the prompt still lists the reopened dependency as Todo', async (tb) => {
   const reviewing = await inProgressUnattached(tb, 'merge review')
   const review = await submitReview(tb, reviewing)
   const prerequisite = await inProgressUnattached(tb, 'merge prerequisite')
@@ -82,18 +83,21 @@ row(world, 'TBPICK-NUDGE-ST', 'busy → settled', '(updated, V3) send-back feedb
     await update(tb, prerequisite, STATUS.done)
     await tb.taskWhen(waiting, (t) => t.status === STATUS.blocked && t.block?.unlockedAt, 'completed dependency unlocks without changing status')
     assert.deepEqual(await wakes(tb, mark), [], 'events accumulate without waking a busy manager')
+    // PW R3: the stop must fall outside the gap of the setup's wakes; inside it, the owner's feedback would go alone at
+    // once and spend the stop (the unlocked block then waits for the next stop).
+    await tb.wakeGap()
     await tb.call('release', session)
     await assertBatch(tb, mark, [reviewing, waiting], [DATA.feedback])
     const delivered = await tb.noticeMark()
     const prior = await tb.task(prerequisite)
-    const reopened = await tb.post(ROUTE.reopen, { taskId: prerequisite, expectedVersion: prior.version, instruction: 'Reopen the prerequisite fixture' })
+    const reopened = await tb.post(ROUTE.reopen, { taskId: prerequisite, expectedVersion: prior.version, instruction: DATA.reopen })
     assert.equal(reopened.status, ROUTE.status.ok, reopened.text)
     await assertBatch(tb, delivered, [prerequisite])
     const repeated = await tb.noticeMark()
     const from = (await managerRequests(tb)).length
     await tb.ownerTurn()
-    await tb.quiet()
-    assert.deepEqual(await wakes(tb, repeated), [], 'an unlocked block is no standalone wake')
+    // PW R1 b c, R2: every standing condition wakes again after a completed stop.
+    await assertBatch(tb, repeated, [reviewing, waiting, prerequisite], [DATA.feedback, JSON.stringify(DATA.reopen), WAKE_TEXT.blocked])
     await assertPromptContext(tb, from, [
       ['the passive Todo created while busy', [todo, PROJECT.defaultId]],
       ['the dependency in its current Todo state', [prerequisite, PROJECT.defaultId]],

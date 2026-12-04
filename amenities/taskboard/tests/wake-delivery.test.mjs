@@ -1,11 +1,12 @@
 // System wake regressions: eligible episodes, owner Stop, unknown/closed partitions, bound
 // returns and legacy routine gates. Selective v2 Todo version and merged-stop coverage lives
-// in acceptance-task-flow.test.mjs.
+// in acceptance-task-flow.test.mjs. PW (the owner's persistent-wake decision of 2026-12-05): a standing condition wakes
+// again after every completed Fishball turn, at least WAKE_GAP_MS after the previous wake (tb.ownerTurn waits out the
+// gap; its boundaries are scheduler rows in wake-persist.test.mjs).
 import assert from 'node:assert/strict'
 import { sleep } from 'fishball-test-helpers/wait'
-import { EXPIRY, FAKE_CORE, FIXTURE, MS_PER_SECOND, NTW, PLUGIN_ID, PROJECT, ROUTE, ROUTINE, SESSION_STATE, STATUS, TARGET, TOOL, WAIT, WAITING, WAKE_ENTRY, WAKE_TEXT } from './system/constants.mjs'
-import { statusChange, inProgressUnattached, row, setWorker, worker } from './system/cases.mjs'
-import { closedTask, reopen, reopenBodyOf } from './system/owner.mjs'
+import { FAKE_CORE, FIXTURE, NTW, PLUGIN_ID, PROJECT, ROUTE, SESSION_STATE, STATUS, TARGET, TOOL, WAKE_ENTRY, WAKE_TEXT } from './system/constants.mjs'
+import { assertWakeView, statusChange, inProgressUnattached, row, setWorker, unlockedBlocked, worker } from './system/cases.mjs'
 import { failed, json, sharedWorld } from './system/world.mjs'
 
 const world = sharedWorld('tb-wake')
@@ -57,24 +58,28 @@ row(world, 'TBW-ST-01', 'uncapped', '(updated, NTW: an in_progress task with no 
   await tb.ownerTurn()
   await wakesOf(tb, id, mark, 1)
 })
-row(world, 'TBW-ST-01', 'notice-run turns', 'a Task Board-only turn does not recursively nudge unchanged work; a new owner turn still does', async (tb) => {
-  const id = await inProgressUnattached(tb, 'chain')
+// PW R1 a b, R2, R3 (the owner's bug report of 2026-12-05): the turn that only handled a board wake is a stop too.
+row(world, 'TBW-ST-01', 'notice-run turns', '(updated, PW: the reported bug) an unattended in_progress task and an unlocked blocked task: the owner turn wakes Fishball naming both; the board-started turn that only handled that wake ends inside the gap, so the board wakes again at the gap with a new key, naming both; no third wake without another stop', async (tb) => {
+  const prog = await inProgressUnattached(tb, 'chain')
+  const blocked = await unlockedBlocked(tb, 'chain blocked')
   await tb.quiet()
   const mark = await tb.noticeMark()
   const ends = (await tb.call('turnEnds', { sessionId: tb.manager })).length
-  await tb.call('coreBudget', { turns: 2 })
+  await tb.call('coreBudget', { turns: 1 })
   await tb.ownerTurn()
+  await tb.wakesUntil(prog, mark, 2)
   await tb.quiet()
   const stops = (await tb.call('turnEnds', { sessionId: tb.manager })).length - ends
-  const wakes = wakeNotices(await tb.noticesOf(id, mark))
   assert.equal(stops, 2, 'the owner turn and one board-started turn both settled')
-  assert.equal(wakes.length, 1, 'the board-only turn must not start another nudge')
-  assert.equal(wakes[0].startedTurn, true)
-  await tb.call('coreBudget', { turns: 0 })
-  const nextMark = await tb.noticeMark()
-  await tb.ownerTurn()
-  const [next] = await wakesOf(tb, id, nextMark, 1)
-  assert.notEqual(next.dedupeKey, wakes[0].dedupeKey, 'a genuinely new owner stop has its own dedupe key')
+  const [prior, title] = [await tb.task(prog), (await tb.task(blocked)).title]
+  const wakes = wakeNotices(await tb.noticesOf(prog, mark))
+  assert.equal(wakes.length, 2, 'one wake per stop: ' + json(wakes.map((n) => n.text)))
+  assert.deepEqual(wakes.map((n) => n.startedTurn), [true, false], 'the first wake started the board turn; the second found no budget')
+  assert.notEqual(wakes[1].dedupeKey, wakes[0].dedupeKey, 'a new dedupe key')
+  for (const n of wakes) {
+    assert.ok(n.text.includes(WAKE_ENTRY.head(prog, prior.title, STATUS.inProgress)) && n.text.includes(WAKE_TEXT.inProgress + WAKE_TEXT.noAttachment), 'the in_progress entry: ' + n.text)
+    assert.ok(n.text.includes(WAKE_ENTRY.head(blocked, title, STATUS.blocked)) && n.text.includes(WAKE_TEXT.blocked), 'the unlocked blocked entry: ' + n.text)
+  }
 })
 row(world, 'TBW-ST-02', 'owner stop', '(updated, NTW: an in_progress task with no attachment) an owner Stop of Fishball latches pause: later stops deliver nothing until the owner\'s next message', async (tb) => {
   const id = await inProgressUnattached(tb, 'stop')
@@ -202,15 +207,9 @@ row(world, 'TBW-EP-04', 'intercept', 'an attached session\'s turn-finished is in
   assert.ok((await tb.notices(mark)).some((n) => n.wake === false && String(n.text).includes(report)), 'a held notice carries the report as data')
 })
 // ================================================================= NTW: a todo task never wakes Fishball
-// (the user, 2026-12-02). Contrasts use an in_progress task with no attachment in the same world and the same stops.
-/** NTW: the todo task's wake view in taskboard_read and the board view. */
-async function assertNotActionable(tb, id) {
-  const view = (await tb.board()).tasks.find((t) => t.id === id)
-  for (const [name, t] of [['read', await tb.task(id)], ['board', view]]) {
-    assert.equal(t.status, STATUS.todo, name + ' status: ' + json(t.status))
-    assert.equal(t.wake?.state, NTW.wakeState.notActionable, name + ' wake: ' + json(t.wake))
-  }
-}
+// (the user, 2026-12-02; PW keeps it for a todo task with no owner instruction). Contrasts use an in_progress task with
+// no attachment in the same world and the same stops.
+const assertNotActionable = (tb, id) => assertWakeView(tb, id, STATUS.todo, NTW.wakeState.notActionable)
 /** NTW: `stops` owner turns (each a distinct ordinary manager stop). */
 async function stops(tb, count) { for (let i = 0; i < count; i += 1) await tb.ownerTurn() }
 const STOPS = 3
@@ -269,46 +268,15 @@ row(world, 'TBW-V3-01', 'move and rename', 'an already woken in_progress task mo
   await tb.quiet()
   await wakesOf(tb, id, mark, 0)
 })
-row(world, 'TBW-V3-02', 'unlocked block', 'a dependency-blocked task unlocked by its dependency\'s done starts no turn by itself (not at the edge, not at a later stop); a wake that happens anyway carries it as context', async (tb) => {
-  const prerequisite = await tb.addOne(FIXTURE.title('dependency'))
-  const s = await worker(tb, { running: true })
-  await tb.attach(prerequisite, s, TARGET.a.targetId)
-  const waiting = await inProgressUnattached(tb, 'unlocked')
-  await tb.ok(TOOL.update, { id: waiting, status: STATUS.blocked, block: { reason: 'fbtest wait for the dependency', hook: { kind: 'dependency', taskId: prerequisite } } })
-  await tb.quiet()
+row(world, 'TBW-V3-02', 'unlocked block', '(updated, PW R1 b: was "starts no turn by itself") a dependency-blocked task unlocked by its dependency\'s done wakes Fishball on its own by the next stop: an entry "- Task <id> "<title>" (blocked):" with the blocked text; its wake.state is due in read and board', async (tb) => {
   const mark = await tb.noticeMark()
-  await tb.ok(TOOL.update, { id: prerequisite, status: STATUS.done })
-  await tb.taskWhen(waiting, (t) => t.status === STATUS.blocked && Boolean(t.block?.unlockedAt), 'the done dependency unlocks the block in place')
+  const id = await unlockedBlocked(tb, 'unlocked')
   await tb.quiet()
   await tb.ownerTurn()
-  await wakesOf(tb, waiting, mark, 0)
-  const later = await tb.noticeMark()
-  const other = await inProgressUnattached(tb, 'independent wake')
-  await tb.quiet()
-  const carried = wakeNotices(await tb.notices(later)).filter((n) => n.text.includes(other))
-  assert.ok(carried.length >= 1 && carried.some((n) => n.text.includes(waiting)), 'the independent wake carries the unlocked task: ' + json(carried.map((n) => n.text)))
+  const t = await tb.task(id)
+  const own = wakeNotices(await tb.noticesOf(id, mark)).filter((n) => n.text.includes(WAKE_ENTRY.head(id, t.title, STATUS.blocked)))
+  assert.ok(own.length >= 1 && own.every((n) => n.text.includes(WAKE_TEXT.blocked)), 'a wake with its blocked entry: ' + json(own.map((n) => n.text)))
+  await assertWakeView(tb, id, STATUS.blocked, NTW.wakeState.due)
 })
-
-row(world, 'TBW-V3-03', 'edits are not new work', 'an in_progress task woken at an owner stop, then retitled, given a note and moved: the next Task Board-only stop (a board turn started by another task\'s reopen) does not wake it again', async (tb) => {
-  const id = await inProgressUnattached(tb, 'edited after wake')
-  await tb.quiet()
-  const mark = await tb.noticeMark()
-  await tb.ownerTurn()
-  await wakesOf(tb, id, mark, 1)
-  const p = await tb.createProject(FIXTURE.name('edited wake'))
-  await tb.ok(TOOL.update, { id, title: FIXTURE.title('edited title'), note: FIXTURE.title('edited note') })
-  assert.equal((await tb.move(id, p.id))?.ok, true)
-  const other = await closedTask(tb, 'board turn source', STATUS.done)
-  await tb.quiet()
-  const ends = (await tb.call('turnEnds', { sessionId: tb.manager })).length
-  const before = await tb.noticeMark()
-  await tb.call('coreBudget', { turns: 1 })
-  assert.equal((await reopen(tb, await reopenBodyOf(tb, other))).status, ROUTE.status.ok)
-  await tb.quiet()
-  await tb.call('coreBudget', { turns: 0 })
-  assert.equal((await tb.call('turnEnds', { sessionId: tb.manager })).length - ends, 1, 'precondition: one board-started turn settled')
-  const notices = await tb.notices(before)
-  const reopenAt = notices.findIndex((n) => n.wake === true && String(n.text).includes(other))
-  assert.ok(reopenAt >= 0 && notices[reopenAt].startedTurn, 'the reopen wake started the board turn: ' + json(notices.map((n) => n.text)))
-  assert.deepEqual(wakeNotices(notices.slice(reopenAt + 1)).filter((n) => n.text.includes(id)).map((n) => n.text), [], 'the board-only stop does not re-wake the edited task')
-})
+// TBW-V3-03 (edits are not new work: a board-only stop did not re-wake an edited task) was withdrawn with PW R2: every
+// completed stop re-wakes standing work (TBW-ST-01), so there is no "unchanged" suppression left to test.

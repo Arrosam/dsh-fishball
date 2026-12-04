@@ -73,11 +73,13 @@ export const ENTRY_HEAD = (id, title, status) => '- Task ' + id + ' ' + JSON.str
 export const PERCENT = '%'
 
 /**
- * C §5 / API wake.js: the fixed per-entry instructions, verbatim. NTW (the user, 2026-12-02: "todo tasks should not
- * wake Fishball"): the todo entry, now carried only by the owner's Reopen wake, reads as below.
+ * C §5 / API wake.js: the fixed per-entry instructions, verbatim. PW (the owner's persistent-wake decision of
+ * 2026-12-05, the lead's wording of the same day): the todo entry, carried while an owner instruction (Reopen, Send
+ * back) stands, says it wakes again; an unlocked blocked task wakes on its own with the blocked entry.
  */
 export const WAKE_TEXT = Object.freeze({
-  todo: 'Attach a managed session to this task (taskboard_attach) to start it; the host moves it to in_progress on attach, and you cannot set in_progress yourself. A todo task does not wake you again. You may also mark it dropped.',
+  todo: 'Attach a managed session to this task (taskboard_attach) to start it; the host moves it to in_progress on attach, and you cannot set in_progress yourself. Until it leaves todo, the owner\'s instruction wakes you again after each of your turns. You may also mark it dropped.',
+  blocked: 'Constraint lifted, task still blocked. Review the condition and move the task forward.',
   inProgress: 'No attached session is running. Mark this task blocked, awaiting_review, done or dropped, or prompt its attached session(s) to continue (a running session keeps the task in_progress).',
   noAttachment: ' Attach a session first if continuing.',
 })
@@ -86,6 +88,10 @@ export const WAKE_TEXT = Object.freeze({
  * the others never do either.
  */
 export const WAKING = Object.freeze([STATUS.inProgress])
+/** PW R1 b: a blocked task whose hook resolved (block.unlockedAt set) wakes like unattended in_progress work. */
+export const unlockedBlock = (unlockedAt = 1) => Object.freeze({ reason: 'fbtest wait', hook: Object.freeze({ kind: 'time', at: unlockedAt }), unlockedAt })
+/** PW R3 (the owner, 2026-12-05; API src/constants.js SCHEDULE.wakeGapMs): the minimum gap between board wakes. */
+export const WAKE_GAP_MS = 30_000
 
 /** API routine.js: the refusal. */
 export const INVALID = Object.freeze({ code: 'invalid-input' })
