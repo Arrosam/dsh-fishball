@@ -1,0 +1,29 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>Task board · Home vs Project · Fishball</title>
+  <!-- Tokens and board pieces come from the approved v3 mockup; only the cockpit and the comparison frame are new. -->
+  <link rel="stylesheet" href="../taskboard-v3/board.css">
+  <link rel="stylesheet" href="home.css">
+  <script defer src="fixture.js"></script><script defer src="mockup.js"></script>
+</head>
+<body>
+<svg xmlns="http://www.w3.org/2000/svg" width="0" height="0" aria-hidden="true" class="sprite"><defs>
+<symbol id="chevron" viewBox="0 0 16 16"><path d="M4 6L7.3 9.3a1 1 0 0 0 1.4 0L12 6"/></symbol>
+<symbol id="folder" viewBox="0 0 24 24"><path d="M3 7a2 2 0 0 1 2-2h5l2 2.5h7a2 2 0 0 1 2 2V18a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2Z"/><path d="M3 10h18"/></symbol>
+<symbol id="trash" viewBox="0 0 24 24"><path d="M3.5 6.5h17m-13.5 0 1 13h8l1-13M9 6V3.5h6V6m-4.5 3.5v7m3-7v7"/></symbol>
+<symbol id="settings" viewBox="0 0 24 24"><path d="m9.5 3 5 0 .6 2.4 2 .9 2.2-.7 2.1 4-1.8 1.6v2l1.8 1.5-2.1 4-2.2-.7-2 .9-.6 2.2h-5L9 18.9l-2-.9-2.3.7-2.1-4 1.8-1.5v-2L2.6 9.6l2.1-4 2.3.7 2-.9Z"/><circle cx="12" cy="12" r="3"/></symbol>
+<symbol id="close" viewBox="0 0 16 16"><path d="m4 4 8 8m0-8-8 8"/></symbol>
+<symbol id="flow" viewBox="0 0 24 24"><rect x="8" y="2.5" width="8" height="5" rx="1.5"/><rect x="2.5" y="16.5" width="8" height="5" rx="1.5"/><rect x="13.5" y="16.5" width="8" height="5" rx="1.5"/><path d="M12 7.5v4.5M6.5 16.5V12h11v4.5"/></symbol>
+<symbol id="quote" viewBox="0 0 24 24"><path d="M4 5h7v6l-4 6H4l3-6H4z M14 5h7v6l-4 6h-3l3-6h-3z" stroke-width="1.6"/></symbol>
+<symbol id="archive" viewBox="0 0 16 16"><path d="M13.5 2.5h-11a1 1 0 0 0-1 1v1a1 1 0 0 0 1 1h11a1 1 0 0 0 1-1v-1a1 1 0 0 0-1-1ZM2.5 5.5v8a1 1 0 0 0 1 1h9a1 1 0 0 0 1-1v-8M6.5 9.5h3" stroke-width="1"/></symbol>
+<symbol id="fish" viewBox="1.6 4.6 17.8 17.8"><path fill="currentColor" stroke="none" d="M7.4 16.6V9.9l3.9-4.3h7.1v7.1l-4.3 3.9ZM7.4 16.6l-4.8 4.8h4.8Z"/></symbol>
+</defs></svg>
+<div class="compare">
+  <figure><figcaption>Home</figcaption><main id="home-pane" class="pane fb-tb home" aria-label="Task board Home"></main></figure>
+  <figure><figcaption>Project page</figcaption><main id="project-pane" class="pane fb-tb project" aria-label="Task board Project"></main></figure>
+</div>
+<div id="announce" class="fb-tb-sr-only" role="status"></div>
+</body>
+</html>

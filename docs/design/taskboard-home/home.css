@@ -1,0 +1,77 @@
+/* Home vs Project comparison. Everything not here is the approved v3 board stylesheet (../taskboard-v3/board.css). */
+body{display:block;padding:24px}
+.compare{display:flex;flex-wrap:wrap;justify-content:center;gap:28px}
+figure{margin:0;display:grid;gap:8px}
+figcaption{font:var(--dsw-font-xs-strong-13);color:var(--muted)}
+.pane.fb-tb{width:min(100vw - 48px,420px);height:min(820px,calc(100dvh - 90px))}
+.pane.flash{animation:flash .9s ease-out}
+@keyframes flash{from{box-shadow:0 0 0 4px color-mix(in srgb,var(--pink) 45%,transparent)}to{box-shadow:0 8px 30px #1812210b}}
+@media (prefers-reduced-motion:reduce){.pane.flash{animation:none}}
+.port{flex:1;min-height:0;overflow:auto;scrollbar-width:thin}
+.content{padding:12px;display:grid;align-content:start;gap:14px}
+.titlebar{display:flex;align-items:center;gap:8px;min-height:48px;padding:6px 12px;border-bottom:1px solid var(--line)}
+.sticky{position:sticky;top:0;z-index:2;padding:10px 12px;background:var(--surface);border-bottom:1px solid var(--line);display:grid;gap:6px}
+.crumb-actions{display:inline-flex;gap:2px;flex:none}
+.home-crumb{display:inline-flex;align-items:center;gap:4px}
+.home-crumb svg{color:var(--pink)}
+.folders{display:grid;gap:6px}
+
+/* ---- Home: the cockpit. An ink band (light theme) or a magenta-tinted band (dark theme) instead of a breadcrumb. */
+.home{--cockpit-bg:#17131c;--cockpit-ink:#fff;--cockpit-muted:rgb(255 255 255 / 62%);--cockpit-tile:rgb(255 255 255 / 7%);--cockpit-line:rgb(255 255 255 / 12%)}
+@media (prefers-color-scheme:dark){.home{--cockpit-bg:color-mix(in srgb,var(--pink) 20%,#1a1a1b);--cockpit-tile:rgb(255 255 255 / 8%)}}
+.cockpit{display:grid;gap:12px;padding:12px 12px 14px;background:var(--cockpit-bg);color:var(--cockpit-ink)}
+.cockpit.compact{padding-bottom:12px}
+.cockpit-top{display:flex;align-items:center;gap:8px}
+.cockpit h1{font:600 16px/24px var(--dsw-font-family)}
+.cockpit-mark{display:grid;place-items:center;width:28px;height:28px;border-radius:8px;background:var(--pink);color:#fff}
+.cockpit .icon-button{color:var(--cockpit-muted)}
+.cockpit .icon-button:hover{background:var(--cockpit-tile);color:var(--cockpit-ink)}
+/* The pulse: one numeral per open status (no bar). A tile filters Home to that status across every Project. */
+.pulse{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:6px}
+.pulse-tile{display:grid;gap:2px;align-content:start;justify-items:start;padding:8px 8px 7px;border-radius:10px;background:var(--cockpit-tile);border:1px solid var(--cockpit-line);text-align:left;border-top:3px solid var(--fb-tb-tone)}
+.pulse-tile strong{font:600 22px/26px var(--dsw-font-family);font-variant-numeric:tabular-nums}
+.pulse-tile span{font:11px/14px var(--dsw-font-family);color:var(--cockpit-muted);overflow-wrap:anywhere;hyphens:auto}
+.pulse-tile[aria-pressed=true]{background:color-mix(in srgb,var(--fb-tb-tone) 30%,transparent);border-color:var(--fb-tb-tone)}
+.pulse-tile:disabled{opacity:.4;cursor:default}
+.home .fb-tb [data-status=todo],.home [data-status=todo]{--fb-tb-tone:var(--dsw-alias-label-tertiary)}
+/* Zones: what needs the owner first, then what runs, then what is stuck; Projects as tiles last. */
+.zone{display:grid;gap:6px}
+.zone-head{display:flex;align-items:center;gap:6px;font:var(--dsw-font-xs-strong-13)}
+.zone-head .reveal,.zone-head .zone-clear{margin-inline-start:auto}
+.zone-count{min-width:18px;height:18px;padding:0 5px;border-radius:9px;display:inline-grid;place-items:center;font:var(--dsw-font-xxs-strong-12);background:var(--hover)}
+.zone-clear{display:inline-grid;place-items:center;width:22px;height:22px;border-radius:6px;color:var(--muted)}
+.zone[data-zone=needs]{padding:10px;border-radius:12px;background:color-mix(in srgb,var(--dsw-alias-state-done-primary) 9%,var(--surface));border:1px solid color-mix(in srgb,var(--dsw-alias-state-done-primary) 35%,transparent)}
+.zone[data-zone=needs] .zone-count{background:var(--dsw-alias-state-done-primary);color:#fff}
+.home-list{display:grid;gap:4px;list-style:none;padding:0}
+.home-row{display:flex;align-items:center;gap:8px;min-width:0;padding:6px 8px;border-radius:8px;background:var(--surface);border:1px solid var(--line)}
+.row-dot{flex:none;width:8px;height:8px;border-radius:50%;background:var(--fb-tb-tone)}
+.home-row .grow{display:grid;min-width:0}
+.row-title{text-align:left;font:var(--dsw-font-xs-strong-13);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.row-meta{display:flex;align-items:center;gap:6px;min-width:0;font:var(--dsw-font-xxs-12);color:var(--muted)}
+.row-meta>*+*::before{content:"·";margin-inline-end:6px;color:var(--dsw-alias-label-tertiary)}
+.row-path{display:inline-flex;align-items:center;gap:4px;min-width:0;flex:0 1 auto;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
+.row-path:hover,.row-title:hover{text-decoration:underline}
+.row-reason{flex:none;max-width:60%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--ink)}
+.approve{height:26px;border-color:color-mix(in srgb,var(--dsw-alias-state-done-primary) 45%,transparent);color:color-mix(in srgb,var(--dsw-alias-state-done-primary) 65%,var(--ink))}
+.memo{padding:8px 10px;border-radius:8px;background:color-mix(in srgb,var(--pink) 5%,var(--surface));box-shadow:inset 3px 0 0 var(--pink)}
+/* Project tiles: a grid of rolled-up counts (numbers only), a violet badge when something inside needs the owner. */
+.tiles{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;list-style:none;padding:0}
+.tile{width:100%;height:100%;display:grid;align-content:start;gap:6px;padding:10px;text-align:left;border-radius:12px;border:1px solid var(--line);background:color-mix(in srgb,var(--ink) 2%,var(--surface))}
+.tile:hover{border-color:color-mix(in srgb,var(--pink) 45%,var(--line))}
+.tile[data-completed]{opacity:.6}
+.tile-head{display:flex;align-items:center;gap:8px;min-width:0}
+.tile-head strong{font:var(--dsw-font-xs-strong-13);overflow-wrap:anywhere}
+.tile .folder-icon{width:28px;height:28px}
+.need-badge,.tile-num{min-width:20px;height:20px;padding:0 6px;border-radius:10px;display:inline-grid;place-items:center;font:var(--dsw-font-xxs-strong-12)}
+.need-badge{background:var(--dsw-alias-state-done-primary);color:#fff}
+.tile-num{background:var(--hover)}
+.tile-counts{display:flex;flex-wrap:wrap;gap:2px 8px;font:var(--dsw-font-xxs-12);color:var(--muted)}
+.tile-counts .fb-tb-count{font-size:0;gap:3px}.tile-counts .fb-tb-count strong{font:var(--dsw-font-xxs-strong-12)}
+.tile-sub{font:var(--dsw-font-xxs-12);color:var(--dsw-alias-label-tertiary);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.procedures-tile{border-style:dashed;background:transparent}
+@media (max-width:380px){.tiles{grid-template-columns:1fr}.pulse{grid-template-columns:repeat(3,minmax(0,1fr))}}
+/* Mockup chrome: ?theme=light|dark forces a theme over the system one (board.css follows prefers-color-scheme). */
+:root[data-theme=light]{color-scheme:light;--dsw-alias-label-primary:rgb(15,17,21);--dsw-alias-state-business-primary:rgb(65,118,230);--dsw-alias-label-secondary:rgb(97,102,107);--dsw-alias-state-done-primary:rgb(124,58,237);--dsw-alias-label-tertiary:rgb(129,133,140);--dsw-alias-border-l2:rgba(0,0,0,.1);--dsw-alias-bg-layer-1:rgb(255,255,255);--dsw-alias-border-l3:rgba(0,0,0,.12);--dsw-alias-interactive-bg-hover:rgba(38,49,72,.06);--dsw-alias-state-error-primary:rgb(236,19,19)}
+:root[data-theme=light] .home{--cockpit-bg:#17131c;--cockpit-tile:rgb(255 255 255 / 7%)}
+:root[data-theme=dark]{color-scheme:dark;--dsw-alias-label-primary:rgb(249,250,251);--dsw-alias-state-business-primary:rgb(122,170,255);--dsw-alias-label-secondary:rgb(207,211,214);--dsw-alias-state-done-primary:rgb(167,139,250);--dsw-alias-label-tertiary:rgb(173,178,184);--dsw-alias-border-l2:rgba(255,255,255,.12);--dsw-alias-bg-layer-1:rgb(35,35,36);--dsw-alias-border-l3:rgba(255,255,255,.16);--dsw-alias-interactive-bg-hover:rgba(255,255,255,.08);--dsw-alias-state-error-primary:rgb(242,90,90)}
+:root[data-theme=dark] .home{--cockpit-bg:color-mix(in srgb,var(--pink) 20%,#1a1a1b);--cockpit-tile:rgb(255 255 255 / 8%)}
