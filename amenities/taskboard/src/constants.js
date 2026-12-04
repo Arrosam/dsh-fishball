@@ -137,6 +137,8 @@ export const LIMITS = Object.freeze({
   closedBindings: 200,
   /** Return receipts (auto-update dedupe across restarts). */
   receipts: 64,
+  /** Finished Project deletions kept to answer a replayed confirm token (newest last). */
+  deletionReceipts: 64,
   /** One auto-update note fragment; a report is quoted to the activity at most this long. */
   noteAppendChars: 400,
   reportChars: 400,
@@ -162,7 +164,7 @@ export const ID = Object.freeze({
  * set blocked). Never on a done or dropped task: attached sessions do not move those.
  */
 export const BLOCKED_REASON = Object.freeze({ waitingForOwner: 'waiting_for_owner' })
-/** `dropped`: the owner's Drop and a Project deletion; `closed`: any other close (Fishball's, the owner's Approve, the host's sweep). */
+/** `dropped`: the owner's Drop and a Project deletion; `closed`: any other close (Fishball's, the owner's Approve). */
 export const END_REASON = Object.freeze({ detached: 'detached', released: 'released', retired: 'retired', dropped: 'dropped', closed: 'closed' })
 /**
  * What closing a task (done or dropped; close.js) did to each attached session: stopped and released;
@@ -170,12 +172,9 @@ export const END_REASON = Object.freeze({ detached: 'detached', released: 'relea
  * neither stopped nor released; unknown (a Project deletion interrupted by a restart after the detach).
  */
 export const SESSION_OUTCOME = Object.freeze({ released: 'released', stopped: 'stopped', detached: 'detached', failed: 'failed', unknown: 'unknown' })
-/** Why the connector is told a session is stopped and given back when a task closes other than by the owner's Drop. */
+/** Why the connector is told a session is stopped and given back when Fishball closes a task. */
 export const CLOSE = Object.freeze({
-  reason: Object.freeze({
-    fishball: 'Fishball closed the task this session worked on.',
-    sweep: 'The task this session worked on is closed.',
-  }),
+  reason: Object.freeze({ fishball: 'Fishball closed the task this session worked on.' }),
 })
 /** `review`: a review filed, closed or decided. `owner`: the owner's Drop, Approve or Reopen. `project`: a Project deletion's close. */
 export const ACTIVITY = Object.freeze({ wake: 'wake', return: 'return', update: 'update', status: 'status', attach: 'attach', detach: 'detach', skip: 'skip', review: 'review', owner: 'owner', project: 'project' })

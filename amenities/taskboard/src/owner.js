@@ -67,8 +67,8 @@ const OWNER_CLOSE_KIND = Object.freeze({
     activity: OWNER_TEXT.dropActivity, notice: OWNER_TEXT.dropNotice, overtaken: OWNER_TEXT.dropOvertaken,
   }),
   // Approve (the approved design, docs/proposals/taskboard-approve/): only an awaiting_review task, to
-  // done, Fishball told once that it is information only. Not refused while a session runs or waits:
-  // closing is allowed under every lock (C §3.1), and the close stops that session first.
+  // done, Fishball told once that it is information only. It decides a review, so service.js checks it
+  // like Send back (reviews.js decisionRefusal: a running or waiting worker refuses it) plus the version.
   approve: Object.freeze({
     reason: APPROVE.reason, endReason: END_REASON.closed, from: (task) => task.status === STATUS.awaitingReview, to: ALLOWED.approve, hint: APPROVE.hint.notAwaiting,
     activity: OWNER_TEXT.approveActivity, notice: OWNER_TEXT.approveNotice, overtaken: OWNER_TEXT.approveOvertaken,

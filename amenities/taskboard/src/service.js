@@ -381,7 +381,8 @@ export function createService({ store, sessions, stateOf, scheduler, instance, m
 
   const receiptOf = (token) => store.read().deletions.find((item) => item.token === token)
   async function confirmDeletion({ id, confirm_token: token }, caller) {
-    if (!receiptOf(token)) {
+    // A replay of a claimed deletion (a retry after a failure) resumes it rather than claiming again.
+    if (!receiptOf(token) && store.read().deletion?.token !== token) {
       // Claimed inside the close queue, so no individual close is between its stop and its commit.
       await enqueueClose(() => store.change((doc) => {
         if (doc.deletion) throw refusal(CODE.projectDeleting)
@@ -393,8 +394,8 @@ export function createService({ store, sessions, stateOf, scheduler, instance, m
         }
         return { doc: { ...doc, deletion }, operationId: deletion.operation_id }
       }))
-      await finishDeletion()
     }
+    if (!receiptOf(token)) await finishDeletion()
     return { ok: true, revision: store.read().revision, deleted: receiptOf(token).deleted }
   }
 
@@ -455,7 +456,7 @@ export function createService({ store, sessions, stateOf, scheduler, instance, m
         tasks: doc.tasks.map((task) => (tasks.has(task.id) ? revisedTask(task, { project_id: PROJECT.defaultId }, at) : task)),
         projects: doc.projects.filter((item) => !removed.has(item.id)),
         deletion: null,
-        deletions: [...doc.deletions, { token: claim.token, deleted }].slice(-LIMITS.receipts),
+        deletions: [...doc.deletions, { token: claim.token, deleted }].slice(-LIMITS.deletionReceipts),
         outbox: told ? [...doc.outbox, notice] : doc.outbox,
       },
     }

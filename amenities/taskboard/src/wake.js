@@ -71,7 +71,7 @@ export const OWNER_TEXT = Object.freeze({
 })
 
 /**
- * A close by Fishball (or the host's sweep) as Fishball reads it, only when there is something to
+ * A close by Fishball as Fishball reads it, only when there is something to
  * tell: a session that could not be stopped or released, or an update refused after the sessions
  * were handled (the task changed meanwhile). Never a wake.
  */

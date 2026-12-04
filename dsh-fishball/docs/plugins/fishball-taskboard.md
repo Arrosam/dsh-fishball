@@ -100,7 +100,7 @@ returns the new `revision`. An unknown key is refused first, before any other ch
 
 | Tool | Parameters | Success |
 |---|---|---|
-| `taskboard_read` | `taskIds?` (subset), `project?` (ID or exact path) | `{ok, revision, managerSessionId, timeZone, now, paused, updater, targets:[{targetId, name, state}], unassigned:[{targetId, sessionId, title, state}], unfinished, memos, watchHooks, defaultProjectId, projects, scope?, tasks:[TaskView]}` |
+| `taskboard_read` | `taskIds?` (subset), `project?` (ID or exact path) | `{ok, revision, managerSessionId, timeZone, now, paused, updater, targets:[{targetId, name, state}], unassigned:[{targetId, sessionId, title, state}], unfinished, memos, watchHooks, defaultProjectId, projects, home, scope?, tasks:[TaskView]}` (`home`: the Home scope's counts per status, every task on the board) |
 | `taskboard_add` | `tasks` (1+ `{title, note?, status?}`), `project?` (ID or exact path) | `{ok, revision, project:{id, project_path}, created:[{id, title, project_id}]}` |
 | `taskboard_update` | `id`, `expectedVersion?`, and either edits (`title, note, status, block?, review?, watch?`) or a move (`project_id` alone) | `{ok, revision, task}` |
 | `taskboard_project` | `action`: `create {name, parent_project_id?}`, `rename {id, name}`, `list`, `delete {id, confirm_token?}` | see Projects below |
@@ -159,7 +159,8 @@ attached to no task (shown, never turned into tasks). `unfinished` counts tasks 
   `confirm_token`) with no stops. Every subtree task is closed like the owner's Drop (§3.1: stop,
   detach, release; Done becomes Dropped, Dropped stays), then all of them move to Default Project,
   where they can be reopened, and the subtree's Projects are removed. While a deletion is claimed,
-  other writes to its members are refused `PROJECT_DELETING`; a restart resumes it. It answers
+  other writes to its members are refused `PROJECT_DELETING` and its tasks are held from host-forced
+  statuses, hooks and wakes; a restart, or a retried confirm with the same token, resumes it. It answers
   `{ok, revision, deleted:{operation_id, id, project_path, removed_project_ids, task_ids, destination,
   sessions:[{taskId, bindingId, sessionId, targetId, outcome}]}}` with outcome `released`, `stopped`,
   `failed`, `detached` or `unknown`. Replaying the same token returns the same receipt and does
@@ -422,7 +423,9 @@ completed dependency, user feedback) or a dependency status change never starts 
 it rides as context ("constraint lifted, task still blocked") in a wake that happens anyway. A fired
 watch moves its task to In progress and supplies the wake reason. Each entry reads
 `- Task <id> "<title>" (<status>):`. A Project create, rename, move or deletion is never a wake and
-never makes an already woken task wake again.
+never makes an already woken task wake again. After a stop whose turn only handled board notices, an
+unchanged In progress task wakes again only if its status or its block or watch arm changed (not a
+note, title or Project edit).
 
 The owner's instructions (Reopen, Send back) are delivered once, as a wake, without waiting for a new
 settled stop. Approve and Drop are information only. Retries use the same dedupe key. Owner Stop

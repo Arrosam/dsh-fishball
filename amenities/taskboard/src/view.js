@@ -75,6 +75,8 @@ export function boardView(doc, { stateOf, now, timeZone, targets, listed, manage
     memos: doc.memos, watchHooks: savedWatches(doc).map(publicWatch),
     defaultProjectId: PROJECT.defaultId,
     projects: projects.entries(),
+    /** Home's scope: every task on the board (hidden roots included), from the same projection. */
+    home: projects.home,
     ...(scope ? { scope: { project: projects.ref(scope.id), direct: scope.direct, subtree: scope.subtree } } : {}),
     tasks: wanted.map((task) => taskView(doc, task, { stateOf, projects })),
   }

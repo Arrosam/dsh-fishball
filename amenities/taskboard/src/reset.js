@@ -6,7 +6,7 @@
  * wildcard; the shared per-session `taskboard_sessions` table is not opened. A failure leaves the
  * board unavailable (fail closed); the reset stamp makes a restart of an initialized board no wipe.
  */
-import { rm } from 'node:fs/promises'
+import { rm, stat } from 'node:fs/promises'
 import path from 'node:path'
 import { CODE, HOST, STORE } from './constants.js'
 import { refusal } from './board.js'
@@ -15,7 +15,11 @@ export async function resetRetiredBoards(ctx, store, now) {
   if (store.read().reset !== null) return
   const home = ctx.get(HOST.profileContext)?.home
   if (typeof home !== 'string' || !path.isAbsolute(home)) throw refusal(CODE.unavailable)
-  // `force` ignores only a missing file; any other failure stops the cutover.
-  for (const name of STORE.retired) await rm(path.join(home, STORE.directory, name + STORE.extension), { force: true })
+  // The JSON backend's root must exist (the v3 store just opened there); otherwise the units live
+  // elsewhere and nothing could be positively removed. `force` ignores only a missing file; a
+  // directory or any other failure stops the cutover, and the stamp is not written.
+  const root = path.join(home, STORE.directory)
+  if (!(await stat(root)).isDirectory()) throw refusal(CODE.unavailable)
+  for (const name of STORE.retired) await rm(path.join(root, name + STORE.extension), { force: true })
   await store.change((doc) => ({ doc: { ...doc, reset: { at: now() } } }))
 }

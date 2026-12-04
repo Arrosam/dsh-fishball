@@ -28,8 +28,11 @@ import { registerRoutes } from './src/routes.js'
 import { registerGuide } from './src/guide.js'
 import { registerReminder } from './src/reminder.js'
 import { activeBindings, closeBindings } from './src/tasks.js'
+import { claimOf } from './src/projects.js'
 
 const INITIAL_CYCLE = 'initial'
+/** Inventory cleanup leaves a Project deletion's claimed bindings to that deletion's own close. */
+const unclaimed = (doc, binding) => !claimOf(doc)?.tasks.has(binding.taskId)
 const canRepeatAfter = (event) => event?.data?.reason?.kind === undefined || event.data.reason.kind === HOST.outcomeCompleted
 
 export const name = NAMESPACE
@@ -80,7 +83,7 @@ export async function apply(ctx) {
       instance: current, logger,
       onChange: () => { notifyChanged(); void scheduler.evaluate() },
       onGone: (targetId, endpointEpoch, listed) => void store.change((doc) => {
-        const next = closeBindings(doc, (item) => item.targetId === targetId && item.endpointEpoch === endpointEpoch && !listed.has(item.sessionId), END_REASON.released, now())
+        const next = closeBindings(doc, (item) => unclaimed(doc, item) && item.targetId === targetId && item.endpointEpoch === endpointEpoch && !listed.has(item.sessionId), END_REASON.released, now())
         return next === doc ? {} : { doc: next }
       }).catch(() => {}),
     })
@@ -120,7 +123,7 @@ export async function apply(ctx) {
       if (disposed) return
       const targets = sessions.targets()
       const retired = (item) => targets.some((each) => each.targetId === item.targetId && each.endpointEpoch !== item.endpointEpoch && each.state === HOST.targetConnected)
-      await store.change((doc) => { const next = closeBindings(doc, retired, END_REASON.retired, now()); return next === doc ? {} : { doc: next } }).catch(() => {})
+      await store.change((doc) => { const next = closeBindings(doc, (item) => unclaimed(doc, item) && retired(item), END_REASON.retired, now()); return next === doc ? {} : { doc: next } }).catch(() => {})
       await sessions.refreshAll(connectedEpochs())
     }
     // Polled only while something is attached: unattached sessions need no timer of their own.

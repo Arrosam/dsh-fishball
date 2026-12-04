@@ -67,10 +67,10 @@ window.__ModuleLoader__.load({
       dropped: 'dropped',
       running: 'running',
       /**
-       * The wake states the view acts on (TaskView.wake.state); held and waiting-for-owner stay
+       * The wake states the view acts on (TaskView.wake.state); waiting-for-owner stays
        * visible beside running sessions (a waiting session blocks the task even while another runs).
        */
-      wakeState: Object.freeze({ waiting: 'waiting', held: 'held', waitingForOwner: 'waiting-for-owner' }),
+      wakeState: Object.freeze({ waiting: 'waiting', waitingForOwner: 'waiting-for-owner' }),
       /** The Reopen line's bound, restated from the host (OWNER.instructionChars): the field stops there. */
       instructionChars: 500,
       key: Object.freeze({ enter: 'Enter', escape: 'Escape' }),
@@ -80,8 +80,11 @@ window.__ModuleLoader__.load({
       classSeparator: ' ',
       textSeparator: ' · ',
       listSeparator: ', ',
-      /** A close's outcome for a session it could not stop or release (the host's SESSION_OUTCOME.failed). */
-      failedOutcome: 'failed',
+      /**
+       * A close's outcomes for a session it could not stop or release, or whose stop or release a
+       * restart interrupted (the host's SESSION_OUTCOME.failed and .unknown): the owner's line names them.
+       */
+      failedOutcomes: Object.freeze(['failed', 'unknown']),
       routeSeparator: ' / ',
       /** A session's short id: this prefix and the first characters of its id (the mock's `S-…`). */
       shortId: Object.freeze({ prefix: 'S-', length: 6, kind: /^[a-z]+[-_]/i }),
@@ -190,7 +193,7 @@ window.__ModuleLoader__.load({
         approve: Object.freeze({ name: 'approve', route: 'approve', done: 'approved', unstopped: 'approvedUnstopped' }),
         reopen: Object.freeze({ name: 'reopen', route: 'reopen', done: 'reopened' }),
         sendBack: Object.freeze({ name: 'sendBack', route: 'sendBack', done: 'sentBack' }),
-        deleteProject: Object.freeze({ name: 'deleteProject', route: 'projectDelete', done: 'projectDeleted', stale: 'projectChanged' }),
+        deleteProject: Object.freeze({ name: 'deleteProject', route: 'projectDelete', done: 'projectDeleted', unstopped: 'projectDeletedUnstopped', stale: 'projectChanged' }),
       }),
       /** A settings write's success copy (in the owner actions' shape). */
       settingCopy: Object.freeze({ done: 'settingSaved' }),
@@ -230,7 +233,7 @@ window.__ModuleLoader__.load({
       showCompleted: 'Show completed ({n})', hideCompleted: 'Hide completed ({n})',
       deleteProject: 'Delete project', deleteTitle: 'Delete {path}?', projectsToDelete: 'Projects to delete', tasksToDrop: 'Tasks to drop',
       sessionsToStop: 'Sessions to stop and release', taskDestination: 'Task destination',
-      projectDeleted: 'Project deleted: {title}.', projectChanged: 'Not done: this project changed meanwhile. Check it and try again.',
+      projectDeleted: 'Project deleted: {title}.', projectDeletedUnstopped: 'Project deleted: {title}. These sessions could not be stopped or released and were only detached: {sessions}. Fishball has been told.', projectChanged: 'Not done: this project changed meanwhile. Check it and try again.',
       showMore: 'Show more', showLess: 'Show less',
       settings: 'Settings', boardSettings: 'Task board settings', backToBoard: 'Back to task board',
       'status.todo': 'To do', 'status.in_progress': 'In progress', 'status.blocked': 'Blocked', 'status.awaiting_review': 'Awaiting review', 'status.watching': 'Watching', 'status.done': 'Done', 'status.dropped': 'Dropped',
@@ -292,7 +295,7 @@ window.__ModuleLoader__.load({
       showCompleted: '显示已完成（{n}）', hideCompleted: '隐藏已完成（{n}）',
       deleteProject: '删除项目', deleteTitle: '删除 {path}？', projectsToDelete: '要删除的项目', tasksToDrop: '要放弃的任务',
       sessionsToStop: '要停止并交还的会话', taskDestination: '任务去向',
-      projectDeleted: '项目已删除：{title}。', projectChanged: '未完成：此项目已发生变化。请核对后重试。',
+      projectDeleted: '项目已删除：{title}。', projectDeletedUnstopped: '项目已删除：{title}。以下会话无法停止或交还，仅已解除关联：{sessions}。已告知 Fishball。', projectChanged: '未完成：此项目已发生变化。请核对后重试。',
       showMore: '展开', showLess: '收起',
       settings: '设置', boardSettings: '任务板设置', backToBoard: '返回任务板',
       'status.todo': '待办', 'status.in_progress': '进行中', 'status.blocked': '受阻', 'status.awaiting_review': '待复核', 'status.watching': '观察中', 'status.done': '已完成', 'status.dropped': '已放弃',
@@ -607,7 +610,8 @@ window.__ModuleLoader__.load({
       [BOARD.code.reviewUnavailable]: (t, body) => t('reviewUnavailable', { session: shortIdOf(body.sessionId) }),
     })
     /** A close's (Drop's, Approve's) sessions that could not be stopped or released (the owner's line names them). */
-    const failedOf = (body) => list(body?.sessions).filter((session) => session.outcome === BOARD.failedOutcome).map((session) => shortIdOf(session.sessionId))
+    // A close answers its sessions beside the task; a Project deletion inside its receipt.
+    const failedOf = (body) => list(body?.sessions ?? body?.deleted?.sessions).filter((session) => BOARD.failedOutcomes.includes(session.outcome)).map((session) => shortIdOf(session.sessionId))
     /**
      * The outcome line of any write, from the route's answer: `copy.done` names its success copy,
      * `copy.unstopped` (a close's) the one naming sessions it could not stop.
@@ -619,6 +623,8 @@ window.__ModuleLoader__.load({
       }
       const code = body?.code
       const refusal = REVIEW_REFUSAL[code]?.(t, body)
+      // An unreachable worker is a verification failure to retry, not a changed review: no stale refresh.
+      if (code === BOARD.code.reviewUnavailable) return { text: refusal, error: true }
       if (code === BOARD.code.stale || refusal) {
         const changed = refusal ?? t(copy.stale ?? 'changed')
         return { text: list(body?.sessions).length > 0 ? joinText(changed, t('staleCleanup')) : changed, error: true, stale: true }
@@ -757,11 +763,10 @@ window.__ModuleLoader__.load({
 
     /**
      * What keeps a task going, replacing the old "Waiting: session running": "2 sessions running" while
-     * any runs, else the host's wake line. A held wake stays beside running work, so an
-     * unconfirmed delivery is never masked (the approved design); so does "Waiting for you", since a
-     * waiting session holds the task blocked whatever else runs.
+     * any runs, else the host's wake line. "Waiting for you" stays beside running work, since a
+     * waiting session holds the task blocked whatever else runs; so does an unconfirmed delivery.
      */
-    const BESIDE_RUNNING = Object.freeze([BOARD.wakeState.held, BOARD.wakeState.waitingForOwner])
+    const BESIDE_RUNNING = Object.freeze([BOARD.wakeState.waitingForOwner])
     function WakeMeta({ t, task, clock }) {
       const running = runningOf(task)
       const wakeShown = running === 0 || BESIDE_RUNNING.includes(task.wake?.state)
@@ -1381,7 +1386,7 @@ window.__ModuleLoader__.load({
       }
       const home = here === BOARD.home
       const direct = home ? [] : board.tasks.filter((task) => task.project_id === here)
-      const counts = home ? homeCounts(list(board.projects)) : forest.byId.get(here).subtree
+      const counts = home ? board.home : forest.byId.get(here).subtree
       const children = forest.children(here)
       const corner = h(Corner, { label: t('boardSettings'), Icon: IconSettingsOutlineRegular, onClick: () => go(BOARD.screen.settings), action: BOARD.action.settings })
       const unassigned = list(board.unassigned)
@@ -1399,9 +1404,6 @@ window.__ModuleLoader__.load({
           board.memos.map((memo) => h('li', { key: memo.id, className: classes(S.card, S.memo), [HOOK.memo]: memo.id }, h('p', { className: S.memoText }, memo.text))))) : null,
         deleting ? h(DeleteDialog, { view, preview: deleting }) : null))
     }
-    /** Home's scope: every task on the board, root Projects' subtrees summed (hidden roots included). */
-    const homeCounts = (projects) => Object.fromEntries(statuses.map((status) => [status, projects
-      .filter((project) => project.parent_project_id === null).reduce((sum, project) => sum + (project.subtree?.[status] ?? 0), 0)]))
 
     /** The board's root, wearing its mode for the page's own parts and tests. */
     const Root = ({ mode, rootRef, children }) => h('div', { ref: rootRef, className: S.root, [HOOK.root]: mode }, children)

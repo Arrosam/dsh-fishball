@@ -4,6 +4,7 @@ import { HOOK, resolveBlocks } from './blocks.js'
 import { POLL, completePoll, nextPoll, reservePoll, resolveWatches, watchNoticeCurrent } from './watches.js'
 import { canRemind, isEligible, isUnlocked, WAKE_TEXT, wakeEntry, wakeNotice } from './wake.js'
 import { forceHostStatuses, sessionsOf, withActivity } from './tasks.js'
+import { claimOf } from './projects.js'
 
 const noticeKey = (noticeId) => SCHEDULE.notifyKeyPrefix + noticeId
 const batchSeparator = '\n\n'
@@ -20,11 +21,11 @@ function dependencyChange(task, byId, prior) {
 }
 
 /**
- * What makes an in_progress task's idle episode new for a notice-only stop: its own status, text and
- * arms. Its Project (a move) and edit version are deliberately not part of it, so a folder edit never
- * reads as new work (docs/design/taskboard-v3 "Moves must be boring").
+ * What makes an in_progress task's idle episode new for a notice-only stop: its status and its arms
+ * (docs/design/taskboard-v3: compare actual status/arm changes). Its Project (a move), text and edit
+ * version are not part of it, so neither a folder edit nor a note an update appended reads as new work.
  */
-const episodeOf = (task) => JSON.stringify([task.status, task.title, task.note, task.block?.id, task.watch?.id])
+const episodeOf = (task) => JSON.stringify([task.status, task.block?.id, task.watch?.id])
 
 export function plan(doc, { now, stopKey, deliverable, stateOf, newId, repeatProgress = true, held = new Set() }) {
   const blocks = resolveBlocks(forceHostStatuses(doc, stateOf, { at: now, held }).doc, { now, held })
@@ -104,9 +105,11 @@ export function createScheduler({ store, stateOf, deliverable, notify, now, newI
   const holds = new Map()
   let disposed = false
   let runningPoll
-  const heldTasks = () => new Set(holds.keys())
+  // A Project deletion's claimed tasks are held too, also before its close loop takes them (and after
+  // a restart until it resumes): the store fences them, so planning them would fail the whole commit.
+  const heldTasks = (doc = store.read()) => new Set([...holds.keys(), ...(claimOf(doc)?.tasks ?? [])])
   const cancelStalePoll = (doc) => {
-    if (runningPoll && !nextPoll(doc, heldTasks(), runningPoll.armId)) runningPoll.controller.abort()
+    if (runningPoll && !nextPoll(doc, heldTasks(doc), runningPoll.armId)) runningPoll.controller.abort()
   }
   const unwatch = runPoll && store.onChange?.(cancelStalePoll)
 
@@ -117,13 +120,13 @@ export function createScheduler({ store, stateOf, deliverable, notify, now, newI
     try {
       const attemptId = newId(POLL.attemptPrefix)
       const { result } = await store.change((doc) => disposed || controller.signal.aborted ? {}
-        : reservePoll(doc, { armId: watch.id, attemptId, held: heldTasks(), now: now() }))
+        : reservePoll(doc, { armId: watch.id, attemptId, held: heldTasks(doc), now: now() }))
       if (disposed || controller.signal.aborted || result.script === undefined) return
       let matched = false
       try { matched = (await runPoll({ armId: watch.id, script: result.script, signal: controller.signal })) === true } catch { /* a failed read is not a match */ }
       if (!disposed && !controller.signal.aborted) await store.change((doc) => {
         if (disposed || controller.signal.aborted) return {}
-        return { doc: completePoll(doc, { armId: watch.id, attemptId, held: heldTasks(), now: now(), matched }) }
+        return { doc: completePoll(doc, { armId: watch.id, attemptId, held: heldTasks(doc), now: now(), matched }) }
       })
     } catch (error) { logger.warn(LOG.pollWriteFailed, error?.code ?? error?.name) }
     finally { runningPoll = undefined; if (!disposed) void evaluate() }
@@ -133,7 +136,7 @@ export function createScheduler({ store, stateOf, deliverable, notify, now, newI
     if (disposed) return
     const doc = store.read()
     cancelStalePoll(doc)
-    const poll = runPoll && !runningPoll ? nextPoll(doc, heldTasks()) : undefined
+    const poll = runPoll && !runningPoll ? nextPoll(doc, heldTasks(doc)) : undefined
     if (poll && poll.watch.dueAt <= now()) void checkPoll(poll)
     else if (poll) nextAt = Math.min(nextAt ?? poll.watch.dueAt, poll.watch.dueAt)
     arm(nextAt)
@@ -202,7 +205,7 @@ export function createScheduler({ store, stateOf, deliverable, notify, now, newI
         repeatProgress = options?.repeatProgress ?? true
       }
       const reserve = () => store.change((doc) => {
-        const planned = plan(doc, { now: now(), stopKey: currentCycle, deliverable: deliverable(doc), stateOf, newId, repeatProgress, held: heldTasks() })
+        const planned = plan(doc, { now: now(), stopKey: currentCycle, deliverable: deliverable(doc), stateOf, newId, repeatProgress, held: heldTasks(doc) })
         return { doc: planned.doc, nextAt: planned.nextAt }
       })
       const recovering = store.read().outbox.some((item) => item.cycle)
