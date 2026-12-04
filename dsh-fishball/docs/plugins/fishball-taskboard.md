@@ -36,7 +36,7 @@ change starts from the previous commit; a write with an unknown outcome stops al
   bindings: Binding[],              // active and closed attachments (closed kept as history, bounded)
   wakes:  { [taskId]: WakeState },  // last wake, dependency observation and standing owner instruction
   stops:  '<managerSessionId>|<seq>' | null,  // the last manager stop that carried a wake (one wake per stop)
-  wokeAt: number | null,            // when the last wake was reserved (the minimum gap, §5)
+  wokeAt?: number,                  // when the last wake was reserved (the minimum gap, §5); absent before the first
   heldStop: same | null,            // a stop that arrived while delivery was held; used when it opens
   outbox: [{noticeId, taskIds, text, wake, …}],  // reserved notices until core accepts them (same dedupe key on retry)
   receipts: string[],               // return receipts already handled (dedupe across restarts; latest 64)
