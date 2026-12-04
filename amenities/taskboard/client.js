@@ -151,6 +151,8 @@ window.__ModuleLoader__.load({
       upGlyph: Object.freeze({ viewBox: '0 0 16 16', stroke: 1.4, paths: Object.freeze(['M8 13V3M4 7l4-4 4 4']) }),
       downGlyph: Object.freeze({ viewBox: '0 0 16 16', stroke: 1.4, paths: Object.freeze(['M8 3v10M4 9l4 4 4-4']) }),
       glyphPx: Object.freeze({ step: 12, loop: 13 }),
+      /** A card step's name keeps at least this width (em) before its badge and Approve wrap below it. */
+      stepNameEm: 8,
       headingIconPx: 18,
       /** What a click on a card's plain parts leaves to the control it landed on, or to an open confirmation (it never quotes then). */
       interactive: 'button,a,input,textarea,select,summary,label,[data-fishball-confirm]',
@@ -566,8 +568,9 @@ window.__ModuleLoader__.load({
       `.${S.procHead} .${S.grow}{overflow-wrap:anywhere}`,
       `.${S.cardSteps}{display:grid;gap:6px;margin:0;padding:0;list-style:none}`,
       `.${S.cardStep}{display:grid;gap:3px;padding:6px 8px;border-radius:var(--dsw-radius-sm);border:1px solid var(--dsw-alias-border-l2);border-inline-start:3px solid ${toneVar}}`,
-      `.${S.cardStepHead}{display:flex;align-items:center;gap:6px;min-width:0}`,
-      `.${S.stepName}{flex:1;min-width:0;font:var(--dsw-font-xxs-strong-12);overflow-wrap:anywhere}`,
+      // The head wraps rather than squeezing the step's name when its badge and Approve take the row.
+      `.${S.cardStepHead}{display:flex;align-items:center;flex-wrap:wrap;gap:6px;min-width:0}`,
+      `.${S.stepName}{flex:1 1 ${BOARD.stepNameEm}em;min-width:0;font:var(--dsw-font-xxs-strong-12);overflow-wrap:anywhere}`,
       `.${S.cardStep} .${S.sessions},.${S.stepNode} .${S.sessions}{margin:0}`,
       `.${S.noSession}{color:var(--dsw-alias-label-tertiary)}`,
       `.${S.flow}{display:grid;gap:0;margin:0;padding:0;list-style:none}`,
