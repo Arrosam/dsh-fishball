@@ -16,13 +16,13 @@ import { caseTest } from 'fishball-test-helpers/cases'
 import { matchesSelector } from 'fishball-test-helpers/fake-dom'
 import { contains, findAll, textOf } from 'fishball-test-helpers/react-shim'
 import { STAND_IN } from 'fishball-test-helpers/dsh-primitives'
-import { AP, BOUND, FIXTURE, HARNESS, HOOK, Q, STALE_COPY, THEME } from './constants.mjs'
+import { AP, BOUND, FIXTURE, HARNESS, HOOK, Q, REVIEW_COPY, STALE_COPY, THEME } from './constants.mjs'
 import { board, inChromium, session, task } from './page.mjs'
 import { actionIn, completedCount, inputOf, norm, onBoard, openCompleted, quoteOf, rowOf, tr } from './quote-cases.mjs'
 
 const show = (v) => JSON.stringify(v)
 const id = FIXTURE.id
-const P = (n, status, progress = 0, more = {}) => task(n, { status, progress, ...more })
+const P = (n, status, more = {}) => task(n, { status, ...more })
 const approveOf = (tab, n) => actionIn(rowOf(tab, n), AP.action)
 const dropOf = (tab, n) => actionIn(rowOf(tab, n), Q.action.drop)
 const hasClass = (node, name) => String(node?.props?.className ?? '').split(/\s+/).includes(name)
@@ -91,12 +91,12 @@ function assertBesideDrop(tab, n) {
 
 export function registerApproveCases() {
   // ================================================================ where Approve appears (EP)
-  caseTest('TBA-V-EP-01', 'statuses', 'only full awaiting_review cards (a root and a subtask) show one Approve; todo / in_progress / blocked / blocked waiting-for-owner cards, a closed parent with an open child and the condensed done / dropped rows show none', async (c) => {
+  caseTest('TBA-V-EP-01', 'statuses', 'only full awaiting_review cards show one Approve; todo / in_progress / blocked / blocked waiting-for-owner cards and the condensed done / dropped rows show none', async (c) => {
     const W = Q.copy.waitingForOwner
     const tab = await onBoard(c, [
-      P(1, 'todo'), P(2, 'in_progress'), P(3, 'blocked'), P(4, 'awaiting_review', 90),
-      P(5, 'blocked', 0, { sessions: [session(FIXTURE.sessionId(5), { state: W.session })], wake: { state: W.state, reason: W.state } }),
-      P(6, 'done', 100), P(7, 'dropped'), P(8, 'done', 100), P(9, 'awaiting_review', 40, { parent: 8 }),
+      P(1, 'todo'), P(2, 'in_progress'), P(3, 'blocked'), P(4, 'awaiting_review'),
+      P(5, 'blocked', { sessions: [session(FIXTURE.sessionId(5), { state: W.session })], wake: { state: W.state, reason: W.state } }),
+      P(6, 'done'), P(7, 'dropped'), P(8, 'done'), P(9, 'awaiting_review'),
     ])
     await openCompleted(tab)
     for (const n of [4, 9]) assertApproveButton(tab, n, FIXTURE.title(n))
@@ -104,7 +104,7 @@ export function registerApproveCases() {
     assert.equal(tab.action(AP.action).length, 2, 'two Approve buttons on the whole board')
   })
   caseTest('TBA-V-EP-02', 'beside Drop', 'on an awaiting_review card (with or without a session) Approve and Drop are adjacent in one span.' + AP.owners + ', Approve first', async (c) => {
-    const tab = await onBoard(c, [P(1, 'awaiting_review', 100), P(2, 'awaiting_review', 90, { sessions: [session(FIXTURE.sessionId(2))] })])
+    const tab = await onBoard(c, [P(1, 'awaiting_review'), P(2, 'awaiting_review', { sessions: [session(FIXTURE.sessionId(2))] })])
     for (const n of [1, 2]) assertBesideDrop(tab, n)
   })
   caseTest('TBA-V-EP-03', 'zh', 'with DSH in Chinese the button reads "' + AP.label.zh + '"', async (c) => {
@@ -112,8 +112,8 @@ export function registerApproveCases() {
     assertApproveButton(tab, 1, FIXTURE.title(1), 'zh')
   })
   caseTest('TBA-V-EP-04', 'no bulk, no undo', 'no "Approve all" and no Undo control anywhere on the board, with two awaiting_review cards, before and after an approve', async (c) => {
-    const t1 = P(1, 'awaiting_review', 100, { version: 3 })
-    const tab = await onBoard(c, [t1, P(2, 'awaiting_review', 90)])
+    const t1 = P(1, 'awaiting_review', { version: 3 })
+    const tab = await onBoard(c, [t1, P(2, 'awaiting_review')])
     approveRoute(tab, approvedAnswer(t1))
     const offending = () => tab.buttons().map((b) => norm(textOf(b)) + ' ' + String(b.props[HOOK.ariaLabel] ?? '')).filter((t) => AP.forbidden.test(t))
     assert.deepEqual(offending(), [], 'before')
@@ -123,8 +123,8 @@ export function registerApproveCases() {
 
   // ================================================================ one click (UC)
   caseTest('TBA-V-UC-01', 'one click', 'one click POSTs exactly one {taskId, expectedVersion: task.version} to the approve route, with no confirmation and no note field; insertQuote is never called', async (c) => {
-    const t1 = P(1, 'awaiting_review', 100, { version: 7 })
-    const tab = await onBoard(c, [t1, P(2, 'in_progress', 50)])
+    const t1 = P(1, 'awaiting_review', { version: 7 })
+    const tab = await onBoard(c, [t1, P(2, 'in_progress')])
     const calls = approveRoute(tab, approvedAnswer(t1))
     const fields = () => tab.all().filter((n) => ['input', 'textarea'].includes(n.tag)).length
     const before = fields()
@@ -135,7 +135,7 @@ export function registerApproveCases() {
     assert.deepEqual(tab.quotes.calls, [], 'no quote, the composer untouched')
   })
   caseTest('TBA-V-UC-02', 'card click guard', 'a click on Approve bubbling through its card (target the Approve button) adds no quote and sends one approve request', async (c) => {
-    const t1 = P(1, 'awaiting_review', 100, { version: 2 })
+    const t1 = P(1, 'awaiting_review', { version: 2 })
     const tab = await onBoard(c, [t1])
     const calls = approveRoute(tab, approvedAnswer(t1))
     await clickBubbling(tab, approveOf(tab, 1)[0])
@@ -145,8 +145,8 @@ export function registerApproveCases() {
 
   // ================================================================ in flight, success, failure (ST)
   caseTest('TBA-V-ST-01', 'busy', 'while the approve request is in flight the Approve button is disabled (a browser delivers no click to it), one request sent; after the answer the success line shows', async (c) => {
-    const t1 = P(1, 'awaiting_review', 100)
-    const tab = await onBoard(c, [t1, P(2, 'awaiting_review', 90)])
+    const t1 = P(1, 'awaiting_review')
+    const tab = await onBoard(c, [t1, P(2, 'awaiting_review')])
     let release
     const gate = new Promise((resolve) => { release = resolve })
     const calls = approveRoute(tab, () => gate.then(approvedAnswer(t1)))
@@ -160,8 +160,8 @@ export function registerApproveCases() {
   })
   for (const lang of ['en', 'zh']) {
     caseTest('TBA-V-ST-02', 'success ' + lang, 'a 200 answer: the board line (role status, .' + AP.notice + ') reads "' + AP.approved[lang]('<title>') + '", no alert, focus does not jump to the board\'s h2; (en) the new board shows the task in Done without Approve', async (c) => {
-      const t1 = P(1, 'awaiting_review', 100, { version: 4 })
-      const tab = await onBoard(c, [t1, P(2, 'in_progress', 50)], { lang, hostRefs: true })
+      const t1 = P(1, 'awaiting_review', { version: 4 })
+      const tab = await onBoard(c, [t1, P(2, 'in_progress')], { lang, hostRefs: true })
       approveRoute(tab, approvedAnswer(t1))
       await tab.press(approveOf(tab, 1)[0], 'approve')
       assert.deepEqual(notices(tab), [AP.approved[lang](FIXTURE.title(1))], 'the success line: ' + show(tab.lines(Q.role.status)))
@@ -169,7 +169,7 @@ export function registerApproveCases() {
       const h2 = headingElement(tab)
       assert.ok(h2, 'the board\'s h2 has a page element (a ref) to take focus')
       assert.equal(h2.focused, false, 'success does not jump focus to the heading')
-      await tab.deliver(board([{ ...t1, status: 'done', version: 5 }, P(2, 'in_progress', 50)]))
+      await tab.deliver(board([{ ...t1, status: 'done', version: 5 }, P(2, 'in_progress')]))
       assert.ok(completedCount(tab) >= 1, 'in Completed')
       await openCompleted(tab)
       assert.equal(rowOf(tab, 1)?.props[Q.hook.status], 'done')
@@ -177,15 +177,21 @@ export function registerApproveCases() {
     })
   }
   const HINT = 'fbtest hint: check the task on the board.'
+  /** Test data: a session id with a leading kind word, shown as S-428cd4. */
+  const REVIEWED_SESSION = 'session-428cd497-fbtest-view'
   for (const [label, answer, line] of [
     ['stale task', { status: 409, json: { ok: false, code: 'stale', field: 'expectedVersion' } }, STALE_COPY.task],
-    ['stale review', { status: 409, json: { ok: false, code: 'REVIEW_STALE' } }, STALE_COPY.review],
+    ['task left review', { status: 409, json: { ok: false, code: 'REVIEW_STATUS_CHANGED', status: 'todo' } }, REVIEW_COPY.statusChanged(Q.label.todo)],
+    ['newer review', { status: 409, json: { ok: false, code: 'REVIEW_REPLACED' } }, REVIEW_COPY.replaced],
+    ['session running', { status: 409, json: { ok: false, code: 'REVIEW_SESSION_BUSY', sessionId: REVIEWED_SESSION, targetId: FIXTURE.targetId, state: 'running' } }, REVIEW_COPY.running(Q.copy.shortId(REVIEWED_SESSION))],
+    ['session waiting', { status: 409, json: { ok: false, code: 'REVIEW_SESSION_BUSY', sessionId: REVIEWED_SESSION, targetId: FIXTURE.targetId, state: 'waiting' } }, REVIEW_COPY.waiting(Q.copy.shortId(REVIEWED_SESSION))],
+    ['session unreachable', { status: 409, json: { ok: false, code: 'REVIEW_UNAVAILABLE', sessionId: REVIEWED_SESSION, targetId: FIXTURE.targetId } }, REVIEW_COPY.unavailable(Q.copy.shortId(REVIEWED_SESSION))],
     ['not allowed', { status: 409, json: { ok: false, code: 'STATUS_TRANSITION_NOT_ALLOWED', taskId: id(1), from: 'in_progress', to: 'done', allowed: [], hint: HINT } }, AP.refused('STATUS_TRANSITION_NOT_ALLOWED', HINT)],
     ['sessions waiting', { status: 409, json: { ok: false, code: 'SESSIONS_WAITING_FOR_OWNER', taskId: id(1), from: 'awaiting_review', to: 'done', allowed: [], hint: HINT, sessions: [] } }, AP.refused('SESSIONS_WAITING_FOR_OWNER', HINT)],
     ['network', 'reject', AP.network],
   ]) {
     caseTest('TBA-V-ST-03', label, 'an approve that fails (' + label + '): the error line (role alert) reads "' + line + '"; no success line; no quote', async (c) => {
-      const tab = await onBoard(c, [P(1, 'awaiting_review', 100), P(2, 'todo')])
+      const tab = await onBoard(c, [P(1, 'awaiting_review'), P(2, 'todo')])
       approveRoute(tab, () => answer)
       await tab.press(approveOf(tab, 1)[0], 'approve')
       assert.ok(alerts(tab).includes(norm(line)), 'the error line: ' + show(alerts(tab)))
@@ -196,7 +202,7 @@ export function registerApproveCases() {
 
   // ================================================================ Drop and Reopen unchanged (ST)
   caseTest('TBA-V-ST-04', 'Drop beside Approve', 'on an awaiting_review card Drop still opens its confirmation and Confirm POSTs one drop {taskId, expectedVersion}; no approve request, no quote', async (c) => {
-    const t1 = P(1, 'awaiting_review', 100, { version: 6 })
+    const t1 = P(1, 'awaiting_review', { version: 6 })
     const tab = await onBoard(c, [t1])
     const drops = []
     tab.answer(Q.route.drop, (call) => { drops.push(call); return { status: HARNESS.ok, json: { ok: true, revision: 7, task: { ...t1, status: 'dropped', version: 7 }, sessions: [] } } })
@@ -208,7 +214,7 @@ export function registerApproveCases() {
   })
   // B (the user, 2026-11-30): the instruction is required (confirm disabled while blank), so the row types one first.
   caseTest('TBA-V-ST-04', 'Reopen after Approve', 'after an approve the done row in Done offers Reopen; Reopen, an instruction typed, Confirm POSTs one reopen {taskId, expectedVersion, instruction}', async (c) => {
-    const t1 = P(1, 'awaiting_review', 100, { version: 2 })
+    const t1 = P(1, 'awaiting_review', { version: 2 })
     const tab = await onBoard(c, [t1])
     approveRoute(tab, approvedAnswer(t1))
     await tab.press(approveOf(tab, 1)[0], 'approve')
@@ -237,7 +243,7 @@ export function registerApproveCases() {
   ]
   for (const [label, outcomes, lang] of unstoppedRows) {
     caseTest('TBA-V-ST-05', label, 'an approve answer whose sessions have outcomes ' + show(outcomes) + ': the alert line reads "' + AP.approvedUnstopped[lang]('<title>', ['<ids>']) + '" with the failed sessions\' S-<6> ids only, in order; never "' + AP.droppedPrefix + '"', async (c) => {
-      const t1 = P(1, 'awaiting_review', 100, { sessions: outcomes.map((_, i) => session(FIXTURE.sessionId(i + 1))) })
+      const t1 = P(1, 'awaiting_review', { sessions: outcomes.map((_, i) => session(FIXTURE.sessionId(i + 1))) })
       const tab = await onBoard(c, [t1], { lang })
       approveRoute(tab, approvedAnswer(t1, outcomes))
       await tab.press(approveOf(tab, 1)[0], 'approve')
@@ -248,7 +254,7 @@ export function registerApproveCases() {
   }
   caseTest('TBA-V-ST-05', 'no failed outcome', 'an approve answer with sessions released / stopped / detached (none failed): the plain success line "' + AP.approved.en('<title>') + '", no alert line', async (c) => {
     const outcomes = [O.released, O.stopped, O.detached]
-    const t1 = P(1, 'awaiting_review', 100, { sessions: outcomes.map((_, i) => session(FIXTURE.sessionId(i + 1))) })
+    const t1 = P(1, 'awaiting_review', { sessions: outcomes.map((_, i) => session(FIXTURE.sessionId(i + 1))) })
     const tab = await onBoard(c, [t1])
     approveRoute(tab, approvedAnswer(t1, outcomes))
     await tab.press(approveOf(tab, 1)[0], 'approve')
@@ -270,9 +276,9 @@ export function registerApproveCases() {
   const evidence = (name) => (process.env[HARNESS.evidenceEnv] ? path.join(process.env[HARNESS.evidenceEnv], name) : null)
   /** The design's example (board.html; test data): two awaiting-review cards and one in progress. */
   const MOCK = () => [
-    P(1, 'awaiting_review', 100, { title: 'Release notes', version: 3 }),
-    P(2, 'awaiting_review', 90, { title: 'Quick-start guide' }),
-    P(3, 'in_progress', 50, { title: 'Check documentation links', sessions: [session(FIXTURE.sessionId(3), { state: 'running' })] }),
+    P(1, 'awaiting_review', { title: 'Release notes', version: 3 }),
+    P(2, 'awaiting_review', { title: 'Quick-start guide' }),
+    P(3, 'in_progress', { title: 'Check documentation links', sessions: [session(FIXTURE.sessionId(3), { state: 'running' })] }),
   ]
   for (const width of BOUND.widths) {
     tr('TBA-V-BVA-01', width + ' px', 'at a ' + width + ' px tab (rendered, light) Approve is drawn on the line of Drop, its right edge at or left of Drop\'s left edge, both inside one .' + AP.owners + ', each with a size; at 360 px with FBTEST_EVIDENCE_DIR set the before / after PNGs are written', async (c) => {

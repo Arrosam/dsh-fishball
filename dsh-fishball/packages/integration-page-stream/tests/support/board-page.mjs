@@ -5,11 +5,12 @@
  * EventSource stand-in for every source the page opens. The right sidebar's two services are recorded
  * stand-ins; the tab is rendered with the per-tab hook `useTabInfo()` (dsh-client-ui-sidebar-right
  * SidebarRightTabInfo) whose `tab.visible` a case flips. Nothing of either implementation is read: a
- * source's URL, its open/closed state and the drawn text are the observations.
+ * source's URL, its open/closed state and the drawn text are the observations. Task board v3 draws task cards only
+ * inside a Project, so after a tab's first frame the page opens the Default Project by pressing its folder row.
  */
 import { eventSourceClass } from 'fishball-test-helpers/event-source'
 import { exportPath } from 'fishball-test-helpers/packages'
-import { textOf } from 'fishball-test-helpers/react-shim'
+import { byAttr, press, textOf } from 'fishball-test-helpers/react-shim'
 import { createWorld, loadPage } from 'fishball-test-helpers/scripted-page'
 import { CARRIER, TB_PAGE } from '../constants.mjs'
 import { NAMES } from './names.mjs'
@@ -61,7 +62,15 @@ export async function boardPage(t, { withUi = true, lang = TB_PAGE.lang } = {}) 
     madeCarriers: () => sources.opened.filter((s) => pathOf(s) === CARRIER.path),
     others: () => sources.opened.filter((s) => pathOf(s) !== CARRIER.path).map(pathOf),
     service: () => w.root.get(TB_PAGE.client),
-    async push(topic, frame) { for (const s of handle.carriers()) s.deliver({ topic, frame }); await page.settled() },
+    async push(topic, frame) {
+      for (const s of handle.carriers()) s.deliver({ topic, frame })
+      await page.settled()
+      // Navigation is local to each tab: open the Default Project once, where the cards are drawn.
+      for (const [id, tab] of tabs) {
+        const row = tab.opened ? undefined : byAttr(w.shim.treeOf(key(id)), TB_PAGE.project.hook, TB_PAGE.project.id)[0]
+        if (row) { press(row); tab.opened = true; await page.settled() }
+      }
+    },
     async mountBoard(id = 0) {
       const body = w.entries(TB_PAGE.bodySlot).find((e) => e.options.key === NAMES.taskboard)
       if (!body) throw new Error(NAMES.taskboard + ' registered no ' + TB_PAGE.bodySlot + ' body')

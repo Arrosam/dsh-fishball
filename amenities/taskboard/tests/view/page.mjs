@@ -23,31 +23,51 @@ import { STAND_IN, frontendAssets } from 'fishball-test-helpers/dsh-primitives'
 import { exportPath } from 'fishball-test-helpers/packages'
 import { findAll, textOf, walk } from 'fishball-test-helpers/react-shim'
 import { createWorld, loadPage } from 'fishball-test-helpers/scripted-page'
-import { BOUND, FIXTURE, HARNESS, HOOK, PAGE_STREAM, RIGHT_SIDEBAR, TASKBOARD } from './constants.mjs'
+import { BOUND, FIXTURE, HARNESS, HOOK, PAGE_STREAM, RIGHT_SIDEBAR, TASKBOARD, V3 } from './constants.mjs'
 
 // ------------------------------------------------------------------------------- board data (C §3, §4)
 
+/** V3: one Project of the fixture (test data); `parent` is another fixture Project or null (a root). */
+export const project = (id, name, parent = null) => Object.freeze({ id, name, parent })
+export const DEFAULT_PROJECT = project(V3.defaultId, V3.defaultName)
+/** A fixture Project's path from Home: its ancestors' names and its own, joined by '/'. */
+export const pathOf = (p) => (p.parent ? pathOf(p.parent) + V3.separator : '') + p.name
+
 /**
- * One TaskView (C §3; test data): no session, routine or activity unless given. `parent` is the n of
- * the parent task; `routine` the routine's gates (a full Routine view is filled in); `wake` the host's
- * wake view (default the state "due" for a waking status, else the status itself). Updated, NTW (the user,
- * 2026-12-02): only in_progress wakes; a todo task's default wake view is "not-actionable".
+ * One TaskView (C §3; test data): no session, routine or activity unless given; V3: in `project` (default the
+ * Default Project), with no parent or progress. `routine` the routine's gates (a full Routine view is filled in);
+ * `wake` the host's wake view (default the state "due" for a waking status, else the status itself). Updated, NTW
+ * (the user, 2026-12-02): only in_progress wakes; a todo task's default wake view is "not-actionable".
  */
-export function task(n, { title = FIXTURE.title(n), status = 'todo', progress = 0, version = 1, parent = null, sessions = [], routine, wake } = {}) {
+export function task(n, { title = FIXTURE.title(n), status = 'todo', version = 1, sessions = [], routine, wake, project: p = DEFAULT_PROJECT } = {}) {
   const idle = status === 'in_progress' ? FIXTURE.wakeDue : status === 'todo' ? FIXTURE.notActionable : status
   return {
-    id: FIXTURE.id(n), parentId: parent === null ? null : FIXTURE.id(parent), title, note: '', status, progress, version, createdAt: n, updatedAt: n,
+    id: FIXTURE.id(n), project_id: p.id, project_path: pathOf(p), title, note: '', status, version, createdAt: n, updatedAt: n,
     sessions, wake: wake ?? { state: idle, reason: idle }, activity: [],
     ...(routine === undefined ? {} : { routine: { maxWakesPerDay: null, minIntervalSeconds: null, durationSeconds: null, startAt: 1, expiresAt: null, period: 1, today: { date: FIXTURE.today, used: 0, limit: routine.maxWakesPerDay ?? null }, ...routine } }),
   }
 }
 /** One attached session of a TaskView (C §3 TaskView.sessions; test data). */
-export function session(sessionId, { state = 'idle', shared = false, title = FIXTURE.sessionTitle(sessionId) } = {}) {
-  return { bindingId: 'b-' + sessionId, targetId: FIXTURE.targetId, endpointEpoch: FIXTURE.epoch, sessionId, title, state, shared }
+export function session(sessionId, { state = 'idle', title = FIXTURE.sessionTitle(sessionId) } = {}) {
+  return { bindingId: 'b-' + sessionId, targetId: FIXTURE.targetId, endpointEpoch: FIXTURE.epoch, sessionId, title, state }
 }
-/** The board view (C §4: taskboard_read's value plus updater and imported). */
-export function board(tasks) {
-  return { ok: true, revision: 1, timeZone: FIXTURE.timeZone, paused: null, targets: [], tasks, memos: [], updater: { model: null }, imported: null }
+/**
+ * V3: the list entries of `projects` (given in preorder; the Default Project first when absent) with each one's direct
+ * and subtree task counts by status, as the board view carries them (test data, counted here from `tasks`).
+ */
+function projectEntries(projects, tasks) {
+  const all = projects.some((p) => p.id === V3.defaultId) ? projects : [DEFAULT_PROJECT, ...projects]
+  const byId = new Map(all.map((p) => [p.id, p]))
+  const within = (outer, inner) => { for (let at = inner; at; at = at.parent) if (at.id === outer.id) return true; return false }
+  const tally = (keep) => Object.fromEntries(V3.order.map((s) => [s, tasks.filter((t) => t.status === s && keep(t)).length]))
+  return all.map((p) => ({
+    id: p.id, name: p.name, parent_project_id: p.parent?.id ?? null, project_path: pathOf(p),
+    direct: tally((t) => t.project_id === p.id), subtree: tally((t) => within(p, byId.get(t.project_id))),
+  }))
+}
+/** The board view (C §4: taskboard_read's value plus updater; V3: defaultProjectId and projects). */
+export function board(tasks, projects = []) {
+  return { ok: true, revision: 1, timeZone: FIXTURE.timeZone, paused: null, targets: [], tasks, memos: [], updater: { model: null }, defaultProjectId: V3.defaultId, projects: projectEntries(projects, tasks) }
 }
 
 // ------------------------------------------------------------------------------- the tab
@@ -84,9 +104,10 @@ export function quoteSpy(answer = true) {
  * The tab mounted on a scripted page with the page-stream stand-in, in the manager's session (or
  * `sessionId`), with DSH's `inputActions` owner prop (`quotes`: a quoteSpy, or null for none) and the
  * UI language `lang` (`hostRefs`: ref'd host elements get page DOM elements). `tab.answer(path, fn)` answers the tab's requests to `path` (recorded in
- * `tab.fetches()`); unanswered routes are 404.
+ * `tab.fetches()`); unanswered routes are 404. V3: Home shows no task card, so after the first frame the tab opens the
+ * Project `open` (default the Default Project; null stays at Home) by pressing its folder rows from Home.
  */
-export async function boardTab(t, { sessionId = FIXTURE.manager, quotes = quoteSpy(), lang = 'en', hostRefs = true } = {}) {
+export async function boardTab(t, { sessionId = FIXTURE.manager, quotes = quoteSpy(), lang = 'en', hostRefs = true, open = V3.defaultId } = {}) {
   // hostRefs: a ref'd host element (the heading the Approve row watches) gets a page DOM element with focus().
   const w = createWorld({ lang, hostRefs, clients: [{ id: TASKBOARD.moduleId, file: exportPath(TASKBOARD.package, TASKBOARD.clientExport) }] })
   if (hostRefs) {
@@ -121,6 +142,24 @@ export async function boardTab(t, { sessionId = FIXTURE.manager, quotes = quoteS
       if (live.length === 0) throw new Error('the tab subscribed to no ' + PAGE_STREAM.client + ' topic ' + TASKBOARD.topic + '; topics: ' + JSON.stringify(subscribers.map((s) => s.topic)))
       for (const s of live) s.sink.frame?.({ managerSessionId: FIXTURE.manager, board: view })
       await page.settled()
+      tab.view = view
+      if (open !== null && !tab.opened && sessionId === FIXTURE.manager) { tab.opened = true; await tab.openProject(open) }
+    },
+    /** V3: the folder row button of Project `id` on the current screen, if drawn. */
+    folder: (id) => tab.byAttr(V3.hook.project, id)[0],
+    /**
+     * V3: navigates from Home to Project `id` through its ancestors' folder rows (revealing completed roots when the
+     * root is hidden). Harness navigation; the rows that test navigation press the controls themselves.
+     */
+    async openProject(id) {
+      const byId = new Map((tab.view?.projects ?? []).map((p) => [p.id, p]))
+      const chain = []
+      for (let at = byId.get(id); at; at = byId.get(at.parent_project_id)) chain.unshift(at.id)
+      if (chain.length === 0) throw new Error('no Project ' + id + ' in the last frame')
+      const home = tab.byAttr(V3.hook.crumb, V3.home)[0]
+      if (home) await tab.press(home, 'Home')
+      if (!tab.folder(chain[0])) await tab.press(tab.action(V3.action.toggleCompleted)[0], 'Show completed')
+      for (const step of chain) await tab.press(tab.folder(step), 'folder ' + step)
     },
     root: () => all().find((n) => has(n, HOOK.root)),
     mode: () => tab.root()?.props[HOOK.root],

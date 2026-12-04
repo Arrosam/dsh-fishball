@@ -26,5 +26,4 @@ export async function settledCalls(tb, from) { await tb.quiet(); return tb.call(
 export const activityNames = (task, word) => JSON.stringify(task?.activity ?? []).includes(word)
 /** The request's one user message parsed as the JSON C §7 names, or undefined. */
 export function requestOf(call) { try { return JSON.parse(call.user) } catch { return undefined } }
-export const sortedKeys = (value) => Object.keys(value ?? {}).sort()
 export const USER_ONLY = Object.freeze([UPDATER.userRole])

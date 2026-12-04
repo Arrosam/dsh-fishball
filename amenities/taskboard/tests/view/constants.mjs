@@ -104,10 +104,20 @@ export const FIXTURE = Object.freeze({
   hostileTitle: 'fbtest "quoted" \\ back <b>bold</b>\nnext line',
 })
 
-/** Owner-action conflict copy: distinguish a changed task from a superseded review. */
+/** Owner-action conflict copy: a changed task (the ordinary stale). */
 export const STALE_COPY = Object.freeze({
   task: 'Not done: this task changed meanwhile. Check it and try again.',
-  review: 'Not done: this review is no longer current. Check the task and its attached sessions, then try again.',
+})
+/**
+ * V3 review decisions (the lead, 2026-12-04; REVIEW_STALE is gone): each refusal says its cause; `label` is the status's
+ * localized name, `id` the session's short id.
+ */
+export const REVIEW_COPY = Object.freeze({
+  statusChanged: (label) => 'Not done: the task is now ' + label + '.',
+  replaced: 'Not done: a newer review was filed.',
+  running: (id) => 'Not done: session ' + id + ' is running.',
+  waiting: (id) => 'Not done: session ' + id + ' is waiting for you.',
+  unavailable: (id) => 'Not done: session ' + id + ' could not be reached. Try again once it is available.',
 })
 
 /**
@@ -147,7 +157,8 @@ export const Q = Object.freeze({
     /** A: text that must appear nowhere. */
     gone: Object.freeze(['No limit', 'Waiting: session running']),
     sessionState: Object.freeze({ running: 'running', idle: 'idle', unknown: 'unknown' }),
-    shortId: (sessionId) => 'S-' + sessionId.slice(0, 6),
+    /** V3 (the lead, 2026-12-04): a leading kind word ("session-") is dropped before the six characters. */
+    shortId: (sessionId) => 'S-' + sessionId.replace(/^[a-z]+-/, '').slice(0, 6),
   }),
   /** A: actions of the removed screens and modes. */
   removedActions: Object.freeze(['edit', 'add', 'delete', 'save', 'remove-routine', 'renew-routine', 'save-routine']),
@@ -214,4 +225,36 @@ export const AP = Object.freeze({
   /** Controls the design rules out. */
   forbidden: /approve all|undo/i,
   evidence: Object.freeze({ before: 'approve-before.png', after: 'approve-after.png' }),
+})
+/**
+ * V3 (docs/design/taskboard-v3/README.md "Board behaviour", the approved mockup board.js and the lead's contract "UI"):
+ * the reserved Default Project, the public hooks of the folder rows, breadcrumb, completed toggle and delete dialog
+ * (agreed with the lead, 2026-12-04), the English copy the mockup draws, and the path length that collapses the middle
+ * ancestors (the mockup's shortPath: Home plus three levels or more).
+ */
+export const V3 = Object.freeze({
+  defaultId: 'p_default', defaultName: 'Default Project', separator: '/',
+  hook: Object.freeze({
+    project: 'data-fishball-project', crumb: 'data-fishball-crumb', breadcrumb: 'data-fishball-breadcrumb',
+    deleteDialog: 'data-fishball-delete-dialog', section: 'data-fishball-status-section', sectionToggle: 'data-fishball-section-toggle',
+    current: 'aria-current', pressed: 'aria-pressed', expanded: 'aria-expanded',
+  }),
+  home: 'home',
+  action: Object.freeze({ toggleCompleted: 'toggle-completed', ancestors: 'ancestors', deleteProject: 'delete-project', confirmDelete: 'confirm-delete-project', cancel: 'cancel' }),
+  copy: Object.freeze({
+    home: 'Home', projects: 'Projects', all: 'All projects', scope: 'Project + subprojects',
+    tally: (n, m) => n + ' task' + (n === 1 ? '' : 's') + ' · ' + m + ' unfinished',
+    toggle: (shown, n) => (shown ? 'Hide' : 'Show') + ' completed (' + n + ')',
+    deleteTitle: 'Delete ', deleteLabel: 'Delete project',
+    rows: Object.freeze({ projects: 'Projects to delete', tasks: 'Tasks to drop', sessions: 'Sessions to stop and release', destination: 'Task destination' }),
+    /** Words of the removed progress measures; none may be drawn. */
+    gone: /average|\d\s*%/i,
+    goneRoles: Object.freeze(['meter', 'progressbar']),
+  }),
+  /** Section order: open expanded, closed collapsed. */
+  order: Object.freeze(['in_progress', 'blocked', 'awaiting_review', 'watching', 'todo', 'done', 'dropped']),
+  closed: Object.freeze(['done', 'dropped']),
+  /** Home plus this many levels or more collapse the middle ancestors. */
+  collapseLevels: 3,
+  route: '/api/fishball-taskboard/project/delete',
 })

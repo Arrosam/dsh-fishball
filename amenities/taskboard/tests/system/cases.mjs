@@ -58,11 +58,15 @@ export async function worker(tb, { running = false, runningSubagents, pendingInt
   await tb.sessions(target, listed)
   return sessionId
 }
-/** Sets one listed session's running flag, runningSubagents and pendingInteraction (undefined: no field), or removes it (`gone`). */
-export async function setWorker(tb, sessionId, { running, runningSubagents, pendingInteraction, gone = false, target = TARGET.a } = {}) {
+/**
+ * Sets one listed session's running flag, runningSubagents and pendingInteraction (undefined: no field), or removes it
+ * (`gone`). `quiet`: only a fresh read sees the change (ext.mjs coreSessionsQuiet), the host's observation comes later.
+ */
+export async function setWorker(tb, sessionId, { running, runningSubagents, pendingInteraction, gone = false, target = TARGET.a, quiet = false } = {}) {
   const listed = (tb.listed.get(target.targetId) ?? []).filter((s) => !(gone && s.sessionId === sessionId)).map((s) => (s.sessionId === sessionId ? summaryOf(s, running, runningSubagents, pendingInteraction) : s))
   tb.listed.set(target.targetId, listed)
-  await tb.sessions(target, listed)
+  if (quiet) await tb.call('coreSessionsQuiet', { targetId: target.targetId, sessions: listed })
+  else await tb.sessions(target, listed)
 }
 /**
  * NTW: an in_progress task with no attachment (the only kind that wakes with no session): add, attach an idle session
@@ -74,5 +78,18 @@ export async function inProgressUnattached(tb, label) {
   await tb.ok(TOOL.detach, { taskId: id, bindingId })
   return id
 }
+/** V3: a tool's refusal {ok: false, code} naming `field` (when given). */
+export function refusedWith(out, code, field) {
+  assert.equal(out?.ok, false, 'refused: ' + json(out))
+  assert.equal(out.code, code, 'code: ' + json(out))
+  if (field !== undefined) assert.equal(out.field, field, 'field: ' + json(out))
+}
+/** Every object key anywhere inside `value` (V3: no removed key may appear in a view). */
+export function keysDeep(value, into = new Set()) {
+  if (Array.isArray(value)) for (const v of value) keysDeep(v, into)
+  else if (value && typeof value === 'object') for (const [k, v] of Object.entries(value)) { into.add(k); keysDeep(v, into) }
+  return into
+}
+export const sortedKeys = (value) => Object.keys(value ?? {}).sort()
 /** The task's active session entry for `sessionId`, or undefined. */
 export const sessionOf = (task, sessionId) => (task?.sessions ?? []).find((s) => s.sessionId === sessionId)

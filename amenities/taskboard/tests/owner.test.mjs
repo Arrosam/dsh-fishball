@@ -3,7 +3,7 @@
 // and Fishball's guide (G). One booted DSH with the fake core; see USE-CASES.md (TBO-*).
 import assert from 'node:assert/strict'
 import { sleep, until } from 'fishball-test-helpers/wait'
-import { CODE, FAKE_CORE, FIXTURE, MS_PER_SECOND, NTW, OWNER, ROUTE, ROUTINE, SESSION_STATE, STATUS, TARGET, TOOL, WAIT, WAKE_TEXT, codePoints } from './system/constants.mjs'
+import { CODE, FAKE_CORE, FIXTURE, MS_PER_SECOND, NTW, OWNER, ROUTE, ROUTINE, SESSION_STATE, STATUS, TARGET, TOOL, WAIT, WAKE_ENTRY, WAKE_TEXT, codePoints } from './system/constants.mjs'
 import { inProgressUnattached, row, sessionOf, setWorker, worker } from './system/cases.mjs'
 import { OP_FAILURES, activityHas, assertDropNotice, assertStopThenRelease, bodyOf, closeAnswer, closedTask, drop, dropAnswer, openTask, refusedRoute, reopen, reopenBodyOf, sessionOps, unchanged } from './system/owner.mjs'
 import { taskAt } from './system/waiting.mjs'
@@ -82,14 +82,6 @@ for (const status of OPEN) {
     assert.ok((after.activity ?? []).some((a) => a.kind === OWNER.ownerKind), 'an owner line: ' + json(after.activity))
   })
 }
-row(world, 'TBO-EP-05', 'subtasks', 'dropping a parent changes none of its subtasks (status, version)', async (tb) => {
-  const parent = await tb.addOne(FIXTURE.title('drop parent'))
-  const { created } = await tb.ok(TOOL.add, { parentId: parent, tasks: [{ title: FIXTURE.title('drop child') }] })
-  const child = await tb.task(created[0].id)
-  dropAnswer(await drop(tb, await bodyOf(tb, parent)), parent)
-  const after = await tb.task(child.id)
-  assert.deepEqual([after.status, after.version], [child.status, child.version], json(after))
-})
 
 // ================================================================= E: Drop — per-binding outcomes (DT)
 /** An in_progress task with one attached session `s` (running or idle). */
@@ -347,7 +339,8 @@ function assertReopenWake(text, task, instruction) {
   text = String(text)
   assert.ok(text.includes(task.id), 'the wake names the task id: ' + text)
   assert.ok(text.includes(JSON.stringify(task.title)), 'the title JSON-quoted: ' + text)
-  assert.ok(text.includes(OWNER.wakeProgress(task.progress)), 'the "' + OWNER.wakeProgress(task.progress) + '" status part: ' + text)
+  assert.ok(text.includes(WAKE_ENTRY.head(task.id, task.title, STATUS.todo)), 'the entry head (V3: no percent): ' + text)
+  assert.ok(!text.includes(WAKE_ENTRY.percent), 'no percent: ' + text)
   assert.ok(text.includes(WAKE_TEXT.todo), 'the todo instruction: ' + text)
   // The user's table of 2026-11-30 (later revision): the reopen wake's todo text ends "You may also mark it dropped."
   assert.ok(text.includes(OWNER.reopenWakeEnd), 'the reopen wake says "' + OWNER.reopenWakeEnd + '": ' + text)
@@ -448,7 +441,7 @@ for (const [label, offered] of [['no ui.asks', false], ['ui.asks with an open ca
   })
 }
 row(world, 'TBO-ST-13', 'one wake per episode', 'the reopen wake is one wake: with no manager turn started, no second wake for the task follows (only the one naming it)', async (tb) => {
-  const id = await closedTask(tb, 'reopen once', STATUS.done, { progress: FIXTURE.progress })
+  const id = await closedTask(tb, 'reopen once', STATUS.done)
   await tb.quiet()
   const mark = await tb.noticeMark()
   assert.equal((await reopen(tb, await reopenBodyOf(tb, id))).status, ROUTE.status.ok)

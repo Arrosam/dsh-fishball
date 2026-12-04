@@ -3,10 +3,10 @@
  * Reopen"), from the lead's requirements of 2026-11-30 (A–F, with the lead's answers of the same day:
  * the outcome / error lines and their English copy, a failed session's alert) and C §4 alone. page.mjs
  * says how the tab is drawn; the tab gets an inputActions spy (quoteSpy) as DSH's session slot gives it.
- * Techniques: EP (statuses, session states, shared vs not, refusals), BVA (segment widths and the
- * rounding of the average, running counts 0/1/2/3, interval spans), DT (routine gates → chip; running ×
- * wake state → lines), ST (quote insert true / false and again; the inline Drop and Reopen
- * confirmations open → cancel → open → confirm).
+ * Techniques: EP (statuses, session states, refusals), BVA (segment counts, running counts 0/1/2/3), DT (running ×
+ * wake state → lines), ST (quote insert true / false and again; the inline Drop and Reopen confirmations open → cancel →
+ * open → confirm). V3: the cards are drawn in the Project view (page.mjs boardTab opens the Default Project); the
+ * progress percentages, the average meter and the task tree are gone (view/project-cases.mjs checks their absence).
  */
 import assert from 'node:assert/strict'
 import { BROWSER, chromeBinary } from 'fishball-test-helpers/browser'
@@ -69,45 +69,35 @@ async function openCompleted(tab) {
 const labelled = (node, label) => [node.props[HOOK.ariaLabel], norm(textOf(node)), node.props['data-fbtest-tooltip'], node.props.title].includes(label)
 const summary = (tab) => tab.byAttr(HOOK.summary)[0]
 const segments = (tab) => tab.byAttr(H.segment)
-const percentOf = (node) => {
-  const w = node.props.style?.width
-  assert.ok(typeof w === 'string' && w.trim().endsWith('%'), 'segment ' + node.props[H.segment] + ' width is a percentage: ' + show(w))
-  return parseFloat(w)
-}
 const legendOf = (tab, status) => tab.byAttr(H.legend, status)[0]
-const meter = (tab) => tab.byAttr(H.average)[0]
-const parentOf = (tab, node) => tab.walk().find((e) => e.node === node)?.parent
 
 // ------------------------------------------------------------------------------- data
-const P = (n, status, progress, more = {}) => task(n, { status, progress, ...more })
-/** The mock's board (B example): 2 / 1 / 1 / 1 open with progress 60, 25, 90, 25, 0; a done and a dropped at 100. */
-const MOCK = () => [P(1, 'in_progress', 60), P(2, 'blocked', 25), P(3, 'awaiting_review', 90), P(4, 'in_progress', 25), P(5, 'todo', 0), P(6, 'done', 100), P(7, 'dropped', 100)]
+const P = (n, status, more = {}) => task(n, { status, ...more })
+/** The mock's board (B example): 2 / 1 / 1 / 1 open; a done and a dropped. */
+const MOCK = () => [P(1, 'in_progress'), P(2, 'blocked'), P(3, 'awaiting_review'), P(4, 'in_progress'), P(5, 'todo'), P(6, 'done'), P(7, 'dropped')]
 
 export function registerQuoteCases() {
   // ================================================================ B: the summary header
   /** [label, tasks, expected counts by open status] — BVA on the segment math. */
   const SEGMENT_ROWS = [
     ['the mock 2/1/1/1', MOCK(), { in_progress: 2, blocked: 1, awaiting_review: 1, todo: 1 }],
-    ['one status only', [P(1, 'blocked', 10), P(2, 'blocked', 20)], { blocked: 2 }],
-    ['one of each', [P(1, 'todo', 0), P(2, 'awaiting_review', 0), P(3, 'blocked', 0), P(4, 'in_progress', 0)], { in_progress: 1, blocked: 1, awaiting_review: 1, todo: 1 }],
-    ['thirds (1 in progress, 2 to do)', [P(1, 'in_progress', 0), P(2, 'todo', 0), P(3, 'todo', 0), P(4, 'done', 0)], { in_progress: 1, todo: 2 }],
-    ['a single open task', [P(1, 'todo', 0), P(2, 'dropped', 0)], { todo: 1 }],
+    ['one status only', [P(1, 'blocked'), P(2, 'blocked')], { blocked: 2 }],
+    ['one of each', [P(1, 'todo'), P(2, 'awaiting_review'), P(3, 'blocked'), P(4, 'in_progress')], { in_progress: 1, blocked: 1, awaiting_review: 1, todo: 1 }],
+    ['thirds (1 in progress, 2 to do)', [P(1, 'in_progress'), P(2, 'todo'), P(3, 'todo'), P(4, 'done')], { in_progress: 1, todo: 2 }],
+    ['a single open task', [P(1, 'todo'), P(2, 'dropped')], { todo: 1 }],
   ]
   for (const [label, tasks, counts] of SEGMENT_ROWS) {
-    caseTest('TBQ-BVA-01', label, 'the status bar: one segment per open status with count > 0, in the fixed order, data-count = n, width n/open as a percentage, widths summing to 100%; the legend shows each nonzero count with its label', async (c) => {
+    caseTest('TBQ-BVA-01', label, 'the status bar: one segment per open status with count > 0, in the fixed order, data-count = n; the legend shows each nonzero count with its label', async (c) => {
       const tab = await onBoard(c, tasks)
       assert.equal(tab.byAttr(H.statusBar).length, 1, 'one status bar: ' + tab.text().slice(0, 300))
-      const total = Object.values(counts).reduce((a, b) => a + b, 0)
       const expected = Q.open.filter((s) => (counts[s] ?? 0) > 0)
       const segs = segments(tab)
       assert.deepEqual(segs.map((s) => s.props[H.segment]), expected, 'segments in the fixed order, only nonzero')
       for (const s of segs) {
         const n = counts[s.props[H.segment]]
         assert.equal(String(s.props[H.count]), String(n), s.props[H.segment] + ' data-count')
-        assert.ok(Math.abs(percentOf(s) - (100 * n) / total) <= Q.widthSumTolerance, s.props[H.segment] + ' width ' + percentOf(s) + ' vs ' + (100 * n) / total)
         assert.ok(contains(tab.byAttr(H.statusBar)[0], s), 'the segment is inside the bar')
       }
-      assert.ok(Math.abs(segs.reduce((a, s) => a + percentOf(s), 0) - 100) <= Q.widthSumTolerance, 'widths sum to 100%')
       const legends = Q.open.map((s) => legendOf(tab, s)).filter(Boolean)
       for (const s of expected) {
         const item = legendOf(tab, s)
@@ -119,50 +109,14 @@ export function registerQuoteCases() {
       for (const s of Q.closed) assert.equal(legendOf(tab, s), undefined, 'no ' + s + ' legend item')
     })
   }
-  /** [label, open progress values, expected aria-valuenow] — BVA on Math.round of the mean. */
-  const AVERAGE_ROWS = [
-    ['the mock 60/25/90/25/0', null, 40],
-    ['0 and 1 → 0.5 rounds up', [0, 1], 1],
-    ['0, 0, 1 → 0.33 rounds down', [0, 0, 1], 0],
-    ['49 and 50 → 49.5', [49, 50], 50],
-    ['a single 100', [100], 100],
-    ['a single new task (0)', [0], 0],
-  ]
-  for (const [label, values, expected] of AVERAGE_ROWS) {
-    caseTest('TBQ-BVA-02', label, 'the average of the open tasks\' progress (closed ones excluded, a new task\'s 0 counted): role meter, aria-valuenow = Math.round(mean) = ' + expected + ', text "' + expected + '%"', async (c) => {
-      const tasks = values === null ? MOCK() : [...values.map((p, i) => P(i + 1, Q.open[i % Q.open.length], p)), P(90, 'done', 100), P(91, 'dropped', 100)]
-      const tab = await onBoard(c, tasks)
-      const m = meter(tab)
-      assert.ok(m, 'no [' + H.average + ']')
-      assert.equal(m.props.role, Q.role.meter)
-      assert.equal(String(m.props[H.valueNow]), String(expected), 'aria-valuenow')
-      const near = norm(textOf(m)) + ' ' + norm(textOf(parentOf(tab, m) ?? m))
-      assert.ok(near.includes(expected + '%'), 'the meter shows "' + expected + '%": ' + show(near))
-    })
-  }
-  caseTest('TBQ-EP-01', 'parents and children', 'an open parent and its open children each count once in the counts and the average', async (c) => {
-    const tab = await onBoard(c, [P(1, 'blocked', 30), P(2, 'todo', 0, { parent: 1 }), P(3, 'in_progress', 90, { parent: 1 })])
-    assert.deepEqual(segments(tab).map((s) => [s.props[H.segment], String(s.props[H.count])]), [['in_progress', '1'], ['blocked', '1'], ['todo', '1']])
-    assert.equal(String(meter(tab).props[H.valueNow]), '40')
-  })
-  caseTest('TBQ-ST-01', 'collapse', 'counts and average do not change when the parent\'s subtasks are collapsed (its own disclosure toggled)', async (c) => {
-    const tab = await onBoard(c, [P(1, 'blocked', 30), P(2, 'todo', 0, { parent: 1 }), P(3, 'in_progress', 90, { parent: 1 })])
-    const facts = () => show([segments(tab).map((s) => [s.props[H.segment], String(s.props[H.count]), s.props.style?.width]), String(meter(tab)?.props[H.valueNow])])
-    const before = facts()
-    const toggle = own(rowOf(tab, 1)).find((n) => n.tag === HOOK.button && n.props[H.expanded] !== undefined && n.props[H.quote] === undefined)
-    assert.ok(toggle, 'the parent offers a subtask disclosure (a button with aria-expanded)')
-    await tab.press(toggle, 'subtask chevron')
-    assert.equal(facts(), before, 'the summary after collapsing')
-  })
-  for (const [label, tasks] of [['an empty board', []], ['only done and dropped tasks', [P(1, 'done', 100), P(2, 'dropped', 40)]]]) {
-    caseTest('TBQ-EP-02', label, 'no open task: [data-fishball-board-clean] with the svg fish [data-fishball-fish] and "Well done, board clean"; no average meter; no open-status segment', async (c) => {
-      const tab = await onBoard(c, tasks)
+  for (const [label, tasks] of [['an empty board', []], ['only done and dropped tasks', [P(1, 'done'), P(2, 'dropped')]]]) {
+    caseTest('TBQ-EP-02', label, 'no open task: at Home [data-fishball-board-clean] with the svg fish [data-fishball-fish] and "Well done, board clean"; no open-status segment', async (c) => {
+      const tab = await onBoard(c, tasks, { open: null })
       const clean = tab.byAttr(H.clean)[0]
       assert.ok(clean, 'no [' + H.clean + ']: ' + tab.text().slice(0, 300))
       const fish = tab.byAttr(H.fish)[0]
       assert.ok(fish && fish.tag === HOOK.svg, 'an svg [' + H.fish + ']: ' + show(fish?.tag))
       assert.ok(norm(tab.text()).includes(Q.copy.clean), 'the text "' + Q.copy.clean + '"')
-      assert.equal(meter(tab), undefined, 'no average meter')
       assert.deepEqual(segments(tab).filter((s) => Q.open.includes(s.props[H.segment])).map((s) => s.props[H.segment]), [], 'no open segment')
       assert.ok(tab.byAttr(H.statusBar).length <= 1, 'at most one (full, done-coloured) bar')
     })
@@ -170,20 +124,20 @@ export function registerQuoteCases() {
 
   // ================================================================ A: removed
   caseTest('TBQ-EP-03', 'no editing', 'the board screen offers no editing: no input, textarea or select, no [data-fishball-action=edit] and no Edit / Add task / Save / Delete / routine button', async (c) => {
-    const tab = await onBoard(c, [...MOCK(), P(8, 'todo', 0, { routine: { maxWakesPerDay: 2 } })])
+    const tab = await onBoard(c, [...MOCK(), P(8, 'todo', { routine: { maxWakesPerDay: 2 } })])
     assert.deepEqual(tab.all().filter((n) => ['input', 'textarea', 'select'].includes(n.tag)).map((n) => n.tag), [], 'no form field at rest')
     assert.deepEqual(Q.removedActions.filter((a) => tab.action(a).length > 0), [], 'removed actions')
     const forbidden = /^(Edit|Add task|Add subtask|Add memo|Save|Delete task.*|Delete memo|Save routine|Remove routine|Renew( routine)?)$/
     assert.deepEqual(tab.buttons().map((b) => norm(textOf(b)) || String(b.props[HOOK.ariaLabel] ?? '')).filter((t) => forbidden.test(t)), [], 'editing buttons')
   })
   caseTest('TBQ-EP-04', 'removed copy', 'neither "No limit" nor "Waiting: session running" appears, with running sessions and tasks without a routine', async (c) => {
-    const tab = await onBoard(c, [P(1, 'in_progress', 10, { sessions: [session(FIXTURE.sessionId(1), { state: 'running' })] }), P(2, 'todo', 0)])
+    const tab = await onBoard(c, [P(1, 'in_progress', { sessions: [session(FIXTURE.sessionId(1), { state: 'running' })] }), P(2, 'todo')])
     for (const text of Q.copy.gone) assert.ok(!tab.text().includes(text), 'shows "' + text + '"')
   })
 
   // ================================================================ C: cards
   caseTest('TBQ-EP-05', 'rows', 'each task row carries data-fishball-task and data-status; its body is one native <button> [data-fishball-quote=id] holding the title and a glyph (svg), with no control inside', async (c) => {
-    const tab = await onBoard(c, [P(1, 'blocked', 10), P(2, 'todo', 0, { parent: 1, sessions: [session(FIXTURE.sessionId(2))] }), P(3, 'done', 100)])
+    const tab = await onBoard(c, [P(1, 'blocked'), P(2, 'todo', { sessions: [session(FIXTURE.sessionId(2))] }), P(3, 'done')])
     await openCompleted(tab)
     for (const [n, status] of [[1, 'blocked'], [2, 'todo'], [3, 'done']]) {
       const row = rowOf(tab, n)
@@ -200,7 +154,7 @@ export function registerQuoteCases() {
     }
   })
   caseTest('TBQ-DT-01', 'legacy routine', 'old routine data no longer renders cadence or expiry chips', async (c) => {
-    const tab = await onBoard(c, [P(1, 'todo', 0, { routine: { maxWakesPerDay: 2, minIntervalSeconds: 3600 } })])
+    const tab = await onBoard(c, [P(1, 'todo', { routine: { maxWakesPerDay: 2, minIntervalSeconds: 3600 } })])
     assert.deepEqual(ownBy(rowOf(tab, 1), H.limit), [])
   })
   /** [label, session states, running count] — BVA 0/1/2/3; idle and unknown never count. */
@@ -213,7 +167,7 @@ export function registerQuoteCases() {
   for (const [label, states, count] of RUNNING_ROWS) {
     caseTest('TBQ-BVA-03', label, 'sessions ' + show(states) + ': ' + (count ? '[data-fishball-running] "' + Q.copy.running(count) + '"' : 'no [data-fishball-running]') + '; every session listed with S-<6>, title and a localized state badge', async (c) => {
       const sessions = states.map((state, i) => session(FIXTURE.sessionId(i + 1), { state }))
-      const tab = await onBoard(c, [P(1, 'in_progress', 10, { sessions, wake: { state: 'held', reason: 'held' } })])
+      const tab = await onBoard(c, [P(1, 'in_progress', { sessions, wake: { state: 'held', reason: 'held' } })])
       const row = rowOf(tab, 1)
       const running = ownBy(row, H.running)
       if (count === 0) assert.deepEqual(running, [], 'no running count')
@@ -226,29 +180,19 @@ export function registerQuoteCases() {
         const badge = ownBy(line, H.sessionState, s.state)[0]
         assert.ok(badge, 'state badge ' + s.state)
         assert.ok(norm(textOf(badge)).includes(Q.copy.sessionState[s.state]), 'badge text: ' + show(textOf(badge)))
-        assert.deepEqual(ownBy(line, H.shared), [], 'not shared')
       }
     })
   }
-  caseTest('TBQ-EP-06', 'shared', 'a session serving two tasks is listed under both with a [data-fishball-shared] badge', async (c) => {
-    const s = FIXTURE.sessionId(1)
-    const tab = await onBoard(c, [P(1, 'in_progress', 0, { sessions: [session(s, { shared: true })] }), P(2, 'in_progress', 0, { sessions: [session(s, { shared: true })] })])
-    for (const n of [1, 2]) {
-      const line = ownBy(rowOf(tab, n), H.sessionRow, s)[0]
-      assert.ok(line && ownBy(line, H.shared).length === 1, 'shared badge under task ' + n)
-    }
-  })
   /** [label, wake view, sessions, expected wake text (or null: the element only)] */
   const WAKE_ROWS = [
     ['due', { state: 'due', reason: 'due' }, [], Q.copy.wake.due],
     ['waiting', { state: 'waiting', reason: 'min-interval', nextAt: Date.UTC(2026, 10, 30, 9) }, [], Q.copy.wake.waiting],
     ['unknown', { state: 'unknown', reason: 'unknown' }, [session(FIXTURE.sessionId(1), { state: 'unknown' })], Q.copy.wake.unknown],
-    ['held', { state: 'held', reason: 'held' }, [], null],
     ['paused', { state: 'paused', reason: 'paused' }, [], null],
   ]
   for (const [label, wake, sessions, text] of WAKE_ROWS) {
     caseTest('TBQ-DT-02', label + ', nothing running', 'nothing running and the host\'s wake state ' + wake.state + ': [data-fishball-wake=' + wake.state + ']' + (text ? ' "' + text + '…"' : '') + ', no running count', async (c) => {
-      const tab = await onBoard(c, [P(1, 'todo', 0, { sessions, wake })])
+      const tab = await onBoard(c, [P(1, 'todo', { sessions, wake })])
       const row = rowOf(tab, 1)
       const line = ownBy(row, H.wake, wake.state)[0]
       assert.ok(line, 'wake line ' + wake.state + ': ' + ownText(row))
@@ -256,31 +200,15 @@ export function registerQuoteCases() {
       assert.deepEqual(ownBy(row, H.running), [])
     })
   }
-  for (const state of ['held']) {
-    caseTest('TBQ-DT-02', state + ', running', 'a running session and the wake state ' + state + ': both the running count and [data-fishball-wake=' + state + ']', async (c) => {
-      const tab = await onBoard(c, [P(1, 'in_progress', 0, { sessions: [session(FIXTURE.sessionId(1), { state: 'running' })], wake: { state, reason: state } })])
-      const row = rowOf(tab, 1)
-      assert.equal(norm(textOf(ownBy(row, H.running)[0] ?? { children: [] })), Q.copy.running(1))
-      assert.ok(ownBy(row, H.wake, state)[0], 'the wake fact is kept')
-    })
-  }
-  caseTest('TBQ-EP-07', 'progress', 'open tasks show their progress percentage; a closed one does not', async (c) => {
-    const tab = await onBoard(c, [P(1, 'blocked', 37), P(2, 'todo', 12), P(3, 'done', 73), P(4, 'dropped', 64)])
-    await openCompleted(tab)
-    for (const [n, p] of [[1, 37], [2, 12]]) assert.ok(norm(ownText(rowOf(tab, n))).includes(p + '%'), 'task ' + n + ' shows ' + p + '%')
-    for (const [n, p] of [[3, 73], [4, 64]]) assert.ok(!norm(ownText(rowOf(tab, n))).includes(p + '%'), 'closed task ' + n + ' shows ' + p + '%')
-  })
-  caseTest('TBQ-EP-08', 'Completed', 'Done and Dropped count their own roots, and an open child stays under its closed parent', async (c) => {
-    const tab = await onBoard(c, [P(1, 'done', 100), P(2, 'dropped', 0), P(3, 'done', 100, { parent: 2 }), P(4, 'done', 100), P(5, 'todo', 0, { parent: 4 }), P(6, 'todo', 0)])
-    assert.equal(completedCount(tab), 3, 'three closed roots across Done and Dropped')
-    const parent = rowOf(tab, 4)
-    assert.ok(parent && parent.props[H.status] === 'done', 'the closed parent is visible in its own section')
-    assert.ok(rowOf(tab, 5) && actionIn(rowOf(tab, 5), Q.action.drop).length === 1, 'its open child is a full card')
+  caseTest('TBQ-EP-08', 'Completed', '(updated, V3) the Done and Dropped sections count the folder\'s own closed tasks and start collapsed', async (c) => {
+    const tab = await onBoard(c, [P(1, 'done'), P(2, 'dropped'), P(3, 'done'), P(4, 'todo')])
+    assert.equal(completedCount(tab), 3, 'three closed tasks across Done and Dropped')
+    for (const status of CLOSED_SECTIONS) assert.equal(String(sectionToggle(tab, status)?.props[H.expanded]), 'false', status + ' starts collapsed')
   })
 
   // ================================================================ D: quoting
   caseTest('TBQ-ST-02', 'insert true', 'pressing a quote calls insertQuote once with the JSON {id, title} and the Task summary; "Quoted task: <title>" (role status); no request, no navigation; again → a second call', async (c) => {
-    const tab = await onBoard(c, [P(1, 'blocked', 10, { title: FIXTURE.hostileTitle }), P(2, 'todo', 0)])
+    const tab = await onBoard(c, [P(1, 'blocked', { title: FIXTURE.hostileTitle }), P(2, 'todo')])
     const fetches = tab.fetches().length
     const text = JSON.stringify({ id: id(1), title: FIXTURE.hostileTitle })
     await tab.press(quoteOf(tab, 1), 'quote 1')
@@ -295,13 +223,13 @@ export function registerQuoteCases() {
     assert.equal(tab.fetches().length, fetches, 'still no request')
   })
   caseTest('TBQ-ST-02', 'closed task', 'a closed task in Completed is quotable too', async (c) => {
-    const tab = await onBoard(c, [P(1, 'dropped', 0)])
+    const tab = await onBoard(c, [P(1, 'dropped')])
     await openCompleted(tab)
     await tab.press(quoteOf(tab, 1), 'quote closed')
     assert.deepEqual(tab.quotes.calls.map((x) => x.text), [JSON.stringify({ id: id(1), title: FIXTURE.title(1) })])
   })
   caseTest('TBQ-ST-02', 'keyboard', 'Enter or Space on the quote button adds at most one quote each (the native button\'s own activation; no second handler)', async (c) => {
-    const tab = await onBoard(c, [P(1, 'todo', 0)])
+    const tab = await onBoard(c, [P(1, 'todo')])
     await tab.key(quoteOf(tab, 1), Q.key.enter)
     assert.ok(tab.quotes.calls.length <= 1, 'Enter: ' + tab.quotes.calls.length)
     const before = tab.quotes.calls.length
@@ -309,13 +237,13 @@ export function registerQuoteCases() {
     assert.ok(tab.quotes.calls.length - before <= 1, 'Space')
   })
   caseTest('TBQ-EP-09', 'zh', 'with DSH in Chinese the summary label is 任务', async (c) => {
-    const tab = await onBoard(c, [P(1, 'todo', 0)], { lang: 'zh' })
+    const tab = await onBoard(c, [P(1, 'todo')], { lang: 'zh' })
     await tab.press(quoteOf(tab, 1), 'quote')
     assert.equal(tab.quotes.calls[0]?.summary?.label, Q.copy.taskLabel.zh, show(tab.quotes.calls))
   })
   for (const [label, quotes] of [['insert false', quoteSpy(false)], ['no inputActions', null]]) {
     caseTest('TBQ-ST-03', label, label + ': "' + Q.copy.quoteRefused + '" (status or alert); no request, the board unchanged', async (c) => {
-      const tab = await onBoard(c, [P(1, 'todo', 0), P(2, 'blocked', 5)], { quotes })
+      const tab = await onBoard(c, [P(1, 'todo'), P(2, 'blocked')], { quotes })
       const rows = () => show(tab.byAttr(H.task).map((r) => [r.props[H.task], r.props[H.status]]))
       const [before, fetches] = [rows(), tab.fetches().length]
       await tab.press(quoteOf(tab, 1), 'quote')
@@ -327,7 +255,7 @@ export function registerQuoteCases() {
     })
   }
   caseTest('TBQ-EP-10', 'other session', 'in a session other than the manager\'s the tab shows no board (no task row, no quote button)', async (c) => {
-    const tab = await onBoard(c, [P(1, 'todo', 0)], { sessionId: FIXTURE.otherSession })
+    const tab = await onBoard(c, [P(1, 'todo')], { sessionId: FIXTURE.otherSession })
     assert.deepEqual([tab.byAttr(H.task).length, tab.byAttr(H.quote).length], [0, 0])
   })
 
@@ -335,7 +263,7 @@ export function registerQuoteCases() {
   const dropRoute = (tab, answer) => { const bodies = []; tab.answer(Q.route.drop, (call) => { bodies.push(call); return answer(call) }); return bodies }
   const dropOf = (tab, n) => actionIn(rowOf(tab, n), Q.action.drop)
   caseTest('TBQ-EP-11', 'drop buttons', 'each open card has one [data-fishball-action=drop] "Drop task" outside the quote button; closed rows have none', async (c) => {
-    const tab = await onBoard(c, [P(1, 'todo', 0), P(2, 'in_progress', 0), P(3, 'blocked', 0), P(4, 'awaiting_review', 0), P(5, 'done', 0), P(6, 'dropped', 0)])
+    const tab = await onBoard(c, [P(1, 'todo'), P(2, 'in_progress'), P(3, 'blocked'), P(4, 'awaiting_review'), P(5, 'done'), P(6, 'dropped')])
     await openCompleted(tab)
     for (const n of [1, 2, 3, 4]) {
       const [b, more] = dropOf(tab, n)
@@ -346,8 +274,8 @@ export function registerQuoteCases() {
     for (const n of [5, 6]) assert.deepEqual(dropOf(tab, n), [], 'no drop on closed ' + n)
   })
   caseTest('TBQ-ST-04', 'open → cancel → open → confirm', 'Drop shows [data-fishball-confirm=drop] with confirm-drop and a cancel in the drop button\'s place; Cancel restores it with no request; Drop again → Confirm POSTs {taskId, expectedVersion} once; the answer\'s board shows the card in Completed and "Task dropped" (status)', async (c) => {
-    const t1 = P(1, 'blocked', 20, { version: 7 })
-    const tab = await onBoard(c, [t1, P(2, 'todo', 0)])
+    const t1 = P(1, 'blocked', { version: 7 })
+    const tab = await onBoard(c, [t1, P(2, 'todo')])
     const bodies = dropRoute(tab, () => ({ status: 200, json: { ok: true, revision: 9, task: { ...t1, status: 'dropped', version: 8 }, sessions: [] } }))
     await tab.press(dropOf(tab, 1)[0], 'drop')
     const row = () => rowOf(tab, 1)
@@ -360,12 +288,12 @@ export function registerQuoteCases() {
     await tab.press(actionIn(row(), Q.action.confirmDrop)[0], 'confirm')
     assert.equal(bodies.length, 1, 'one POST')
     assert.deepEqual([bodies[0].method, bodies[0].json()], [Q.route.post, { taskId: id(1), expectedVersion: 7 }])
-    await tab.deliver(board([{ ...t1, status: 'dropped', version: 8 }, P(2, 'todo', 0)]))
+    await tab.deliver(board([{ ...t1, status: 'dropped', version: 8 }, P(2, 'todo')]))
     assert.ok(completedCount(tab) >= 1 && rowOf(tab, 1)?.props[H.status] !== 'blocked', 'the card moved into Completed')
     assert.ok(tab.lines(Q.role.status).some((l) => l.includes('Task dropped')), 'outcome line: ' + show([tab.lines(Q.role.status), tab.lines(Q.role.alert)]))
   })
   caseTest('TBQ-ST-04', 'Escape', 'Escape pressed in Drop\'s inline confirmation (on its confirm button, bubbling) cancels it: the drop button is back, no request (the lead\'s review, 2026-11-30)', async (c) => {
-    const tab = await onBoard(c, [P(1, 'todo', 0)])
+    const tab = await onBoard(c, [P(1, 'todo')])
     const bodies = dropRoute(tab, () => ({ status: 500, json: { ok: false } }))
     await tab.press(dropOf(tab, 1)[0], 'drop')
     await tab.keyBubbling(actionIn(rowOf(tab, 1), Q.action.confirmDrop)[0], Q.key.escape)
@@ -373,7 +301,7 @@ export function registerQuoteCases() {
   })
   caseTest('TBQ-EP-12', 'failed sessions', 'a drop answer with sessions that could not be stopped: an alert line naming each such session by S-<6>', async (c) => {
     const [a, b, ok] = [FIXTURE.sessionId(1), FIXTURE.sessionId(2), FIXTURE.sessionId(3)]
-    const t1 = P(1, 'in_progress', 0, { sessions: [session(a), session(b), session(ok)] })
+    const t1 = P(1, 'in_progress', { sessions: [session(a), session(b), session(ok)] })
     const tab = await onBoard(c, [t1])
     dropRoute(tab, () => ({ status: 200, json: { ok: true, revision: 2, task: { ...t1, status: 'dropped', sessions: [] }, sessions: [a, b, ok].map((s, i) => ({ bindingId: 'b-' + s, sessionId: s, targetId: FIXTURE.targetId, outcome: i < 2 ? 'failed' : 'released' })) } }))
     await tab.press(dropOf(tab, 1)[0], 'drop')
@@ -384,7 +312,7 @@ export function registerQuoteCases() {
   })
   for (const [label, status, code] of [['stale', 409, 'stale'], ['not allowed', 409, 'STATUS_TRANSITION_NOT_ALLOWED'], ['unavailable', 503, 'board-unavailable']]) {
     caseTest('TBQ-EP-13', label, 'a drop refused ' + status + ' ' + code + ' shows a non-empty error line (role alert)' + (code === 'stale' ? ' with the stale copy' : ''), async (c) => {
-      const tab = await onBoard(c, [P(1, 'todo', 0)])
+      const tab = await onBoard(c, [P(1, 'todo')])
       dropRoute(tab, () => ({ status, json: { ok: false, code } }))
       await tab.press(dropOf(tab, 1)[0], 'drop')
       await tab.press(actionIn(rowOf(tab, 1), Q.action.confirmDrop)[0], 'confirm')
@@ -403,7 +331,7 @@ export function registerQuoteCases() {
   for (const [label, others, count] of [['waiting only', [], 0], ['waiting + 1 running', ['running'], 1], ['waiting + idle', ['idle'], 0]]) {
     caseTest('TBQ-DT-03', label, 'a blocked card with wake.state ' + W.state + ' and sessions ' + show([W.session, ...others]) + ': "' + W.text + '"' + (count ? ' and "' + Q.copy.running(count) + '"' : ', no running count') + '; one "' + Q.copy.dropLabel + '" button', async (c) => {
       const sessions = [W.session, ...others].map((state, i) => session(FIXTURE.sessionId(i + 1), { state }))
-      const tab = await onBoard(c, [P(1, 'blocked', 30, { sessions, wake: waitingWake })])
+      const tab = await onBoard(c, [P(1, 'blocked', { sessions, wake: waitingWake })])
       const row = rowOf(tab, 1)
       assert.ok(norm(ownText(row)).includes(W.text), 'shows "' + W.text + '": ' + norm(ownText(row)))
       const running = ownBy(row, H.running)
@@ -415,7 +343,7 @@ export function registerQuoteCases() {
   }
   caseTest('TBQ-ST-06', 'drop while waiting', 'R5/R2: on the "' + W.text + '" card Drop → Confirm POSTs {taskId, expectedVersion} once; the answer (released) shows "Task dropped" and no error line', async (c) => {
     const s = FIXTURE.sessionId(1)
-    const t1 = P(1, 'blocked', 30, { version: 5, sessions: [session(s, { state: W.session })], wake: waitingWake })
+    const t1 = P(1, 'blocked', { version: 5, sessions: [session(s, { state: W.session })], wake: waitingWake })
     const tab = await onBoard(c, [t1])
     const bodies = dropRoute(tab, () => ({ status: 200, json: { ok: true, revision: 6, task: { ...t1, status: 'dropped', version: 6, sessions: [], wake: { state: 'dropped', reason: 'dropped' } }, sessions: [{ bindingId: 'b-' + s, sessionId: s, targetId: FIXTURE.targetId, outcome: 'released' }] } }))
     await tab.press(dropOf(tab, 1)[0], 'drop')
@@ -430,7 +358,7 @@ export function registerQuoteCases() {
   const reopenOf = (tab, n) => actionIn(rowOf(tab, n), Q.action.reopen)
   const reopened = (t) => () => ({ status: 200, json: { ok: true, revision: 3, task: { ...t, status: 'todo', version: t.version + 1 } } })
   caseTest('TBQ-EP-14', 'reopen buttons', 'each closed row in Completed has one [data-fishball-action=reopen] "Reopen task"; open cards have none', async (c) => {
-    const tab = await onBoard(c, [P(1, 'done', 0), P(2, 'dropped', 0), P(3, 'todo', 0), P(4, 'blocked', 0)])
+    const tab = await onBoard(c, [P(1, 'done'), P(2, 'dropped'), P(3, 'todo'), P(4, 'blocked')])
     await openCompleted(tab)
     for (const n of [1, 2]) {
       const [b, more] = reopenOf(tab, n)
@@ -440,7 +368,7 @@ export function registerQuoteCases() {
     for (const n of [3, 4]) assert.deepEqual(reopenOf(tab, n), [])
   })
   caseTest('TBQ-ST-05', 'open → cancel → open → confirm', 'Reopen shows the one-line input (a placeholder) and confirm-reopen, a cancel in its place; Cancel closes it with no request; again, type, Confirm POSTs {taskId, expectedVersion, instruction} once; "Task reopened" (status)', async (c) => {
-    const t1 = P(1, 'done', 100, { version: 4 })
+    const t1 = P(1, 'done', { version: 4 })
     const tab = await onBoard(c, [t1])
     const bodies = reopenRoute(tab, reopened(t1))
     await openCompleted(tab)
@@ -464,7 +392,7 @@ export function registerQuoteCases() {
   const confirmReopenOf = (tab, n) => actionIn(rowOf(tab, n), Q.action.confirmReopen)[0]
   for (const [label, value] of Q.copy.blank) {
     caseTest('TBQ-ST-05', 'Enter, ' + label, 'with the line ' + label + ' confirm-reopen is disabled and Enter sends no request; typing an instruction enables it and Enter POSTs it once', async (c) => {
-      const t1 = P(1, 'dropped', 0)
+      const t1 = P(1, 'dropped')
       const tab = await onBoard(c, [t1])
       const bodies = reopenRoute(tab, reopened(t1))
       await openCompleted(tab)
@@ -481,8 +409,8 @@ export function registerQuoteCases() {
     })
   }
   caseTest('TBQ-ST-05', 'Escape', 'Escape in the input closes it without a request; the reopen button is back', async (c) => {
-    const tab = await onBoard(c, [P(1, 'done', 0)])
-    const bodies = reopenRoute(tab, reopened(P(1, 'done', 0)))
+    const tab = await onBoard(c, [P(1, 'done')])
+    const bodies = reopenRoute(tab, reopened(P(1, 'done')))
     await openCompleted(tab)
     await tab.press(reopenOf(tab, 1)[0], 'reopen')
     await tab.type(inputOf(tab, 1), 'fbtest never sent')
@@ -493,7 +421,7 @@ export function registerQuoteCases() {
   // STATUS_TRANSITION_NOT_ALLOWED (an open task, C §3.1 Reopen).
   for (const [label, status, code] of [['stale', 409, 'stale'], ['not allowed', 409, 'STATUS_TRANSITION_NOT_ALLOWED'], ['bad instruction', 400, 'invalid-input']]) {
     caseTest('TBQ-EP-15', label, 'a reopen refused ' + status + ' ' + code + ' shows a non-empty error line (role alert)', async (c) => {
-      const tab = await onBoard(c, [P(1, 'done', 0)])
+      const tab = await onBoard(c, [P(1, 'done')])
       reopenRoute(tab, () => ({ status, json: { ok: false, code, ...(status === 400 ? { field: 'instruction' } : {}) } }))
       await openCompleted(tab)
       await tab.press(reopenOf(tab, 1)[0], 'reopen')
@@ -537,9 +465,8 @@ export function registerQuoteCases() {
   }
   /** [label, tasks, whether task 1 sits in Completed] — task 1 is closed and offers Reopen. */
   const REOPEN_GLYPH_ROWS = [
-    ['done row', [P(1, 'done', 100), P(2, 'todo', 0)], true],
-    ['dropped row', [P(1, 'dropped', 0), P(2, 'in_progress', 10)], true],
-    ['closed parent with an open child', [P(1, 'done', 100), P(2, 'todo', 0, { parent: 1 })], false],
+    ['done row', [P(1, 'done'), P(2, 'todo')], true],
+    ['dropped row', [P(1, 'dropped'), P(2, 'in_progress')], true],
   ]
   for (const [label, tasks, grouped] of REOPEN_GLYPH_ROWS) {
     caseTest('TBRI-EP-01', label, 'the ' + label + '\'s Reopen ("' + Q.copy.reopenLabel + '", name and tooltip) draws only ' + GLYPH.reopen + ', inside an aria-hidden wrapper; no ' + GLYPH.retired + ' anywhere on the board', async (c) => {
@@ -551,7 +478,7 @@ export function registerQuoteCases() {
   }
   for (const [label, status] of [['open card', 'in_progress'], ['awaiting-review card', 'awaiting_review']]) {
     caseTest('TBRI-EP-02', label, 'the ' + label + '\'s Drop ("' + Q.copy.dropLabel + '") keeps ' + GLYPH.drop + ' and no ' + GLYPH.reopen + '; no Refresh or Unarchive glyph elsewhere on the card', async (c) => {
-      const tab = await onBoard(c, [P(1, status, 50)])
+      const tab = await onBoard(c, [P(1, status)])
       const [b] = dropOf(tab, 1)
       assert.ok(b && labelled(b, Q.copy.dropLabel), 'the drop button')
       assert.deepEqual(glyphNames(b), [GLYPH.drop], 'its glyph')
@@ -559,7 +486,7 @@ export function registerQuoteCases() {
     })
   }
   caseTest('TBRI-ST-01', 'reopen → cancel → reopen', 'pressing Reopen turns the slot into Cancel drawing ' + GLYPH.cancel + ' (no Refresh glyph left in the row); Cancel brings back Reopen with ' + GLYPH.reopen, async (c) => {
-    const tab = await onBoard(c, [P(1, 'done', 100)])
+    const tab = await onBoard(c, [P(1, 'done')])
     await openCompleted(tab)
     await tab.press(reopenOf(tab, 1)[0], 'reopen')
     const [cancel] = actionIn(rowOf(tab, 1), Q.action.cancel)
@@ -585,7 +512,7 @@ export function registerQuoteCases() {
     return { width: r.width, height: r.height, mirrored: sign < 0 }
   }
   tr('TBRI-BVA-01', BOUND.tabPx + ' px', 'rendered (light, ' + BOUND.tabPx + ' px): the done row\'s Reopen glyph is ' + GLYPH.px + ' × ' + GLYPH.px + ' px (±' + BOUND.samePx + ') and mirrored horizontally', async (c) => {
-    const tab = await onBoard(c, [P(1, 'done', 100)])
+    const tab = await onBoard(c, [P(1, 'done')])
     await openCompleted(tab)
     const svg = HOOK.svg + '[' + STAND_IN.primitive + '="' + GLYPH.reopen + '"]'
     const drawn = await inChromium(tab, { theme: THEME.light, width: BOUND.tabPx }, (page) => page.evaluate(glyphProbe, { task: id(1), action: Q.action.reopen, svg }))
@@ -595,16 +522,15 @@ export function registerQuoteCases() {
   })
 
   // ================================================================ A 4: settings keeps its content
-  caseTest('TBQ-EP-16', 'settings', 'settings keeps the model picker, Resume (paused) and Enable imported tasks (the board view\'s imported.held > 0, as the host computes it)', async (c) => {
-    const held = { ...P(1, 'todo', 0), hold: true }
-    const tab = await onBoard(c, [held], {}, { paused: { reason: 'owner-stop', at: 1 }, imported: { source: 'fbtest', sourceRevision: 1, fingerprint: 'fbtest', at: 1, held: 1 } })
+  caseTest('TBQ-EP-16', 'settings', '(updated, V3) settings keeps the model picker and Resume (paused); Enable imported tasks is gone', async (c) => {
+    const tab = await onBoard(c, [P(1, 'todo')], {}, { paused: { reason: 'owner-stop', at: 1 } })
     await tab.press(tab.action(HOOK.settingsAction)[0], 'gear')
     const screen = tab.byAttr(HOOK.settingsScreen)[0]
     assert.ok(screen, 'settings opened')
     assert.equal(tab.byAttr(HOOK.updaterModel, undefined, [screen]).length, 1, 'model picker')
     const names = tab.buttons([screen]).map((b) => norm(textOf(b)) || String(b.props[HOOK.ariaLabel] ?? ''))
     assert.ok(names.includes('Resume'), 'Resume: ' + show(names))
-    assert.ok(names.includes('Enable imported tasks'), 'Enable imported tasks: ' + show(names))
+    assert.ok(!names.includes('Enable imported tasks'), 'no Enable imported tasks: ' + show(names))
   })
 
   // ================================================================ E/F: the way back sits where the control was (rendered)
@@ -613,8 +539,8 @@ export function registerQuoteCases() {
   const sel = (action) => '[' + HOOK.action + '="' + action + '"]'
   for (const width of BOUND.widths) {
     for (const [label, tasks, opener, before, needsGroup] of [
-      ['drop', [P(1, 'blocked', 20)], Q.action.drop, Q.action.drop, false],
-      ['reopen', [P(1, 'done', 100)], Q.action.reopen, Q.action.reopen, true],
+      ['drop', [P(1, 'blocked')], Q.action.drop, Q.action.drop, false],
+      ['reopen', [P(1, 'done')], Q.action.reopen, Q.action.reopen, true],
     ]) {
       tr('TBQ-BVA-04', label + ' ' + width + ' px', 'at a ' + width + ' px tab the cancel button of the inline ' + label + ' confirmation has the ' + label + ' button\'s box (±' + BOUND.samePx + ' px)', async (c) => {
         const tab = await onBoard(c, tasks)

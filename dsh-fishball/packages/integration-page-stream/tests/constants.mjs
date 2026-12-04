@@ -83,10 +83,19 @@ export const TB_PAGE = Object.freeze({
   frameOf: (titles, revision = 1) => ({
     managerSessionId: TB_PAGE.manager,
     board: {
-      revision, unfinished: titles.length, memos: [],
-      tasks: titles.map((title, i) => ({ id: 't_00000000-0000-4000-8000-00000000000' + i, parentId: null, title, note: '', status: 'todo', progress: 0, createdAt: 1, updatedAt: 1 })),
+      revision, memos: [], defaultProjectId: TB_PAGE.project.id,
+      // Task board v3 (docs/design/taskboard-v3/README.md): every task lives in a Project; this fixture's live in
+      // the Default Project, whose list entry counts them.
+      projects: [{
+        id: TB_PAGE.project.id, name: TB_PAGE.project.name, parent_project_id: null, project_path: TB_PAGE.project.name,
+        direct: TB_PAGE.counts(titles.length), subtree: TB_PAGE.counts(titles.length),
+      }],
+      tasks: titles.map((title, i) => ({ id: 't_00000000-0000-4000-8000-00000000000' + i, project_id: TB_PAGE.project.id, project_path: TB_PAGE.project.name, title, note: '', status: 'todo', version: 1, createdAt: 1, updatedAt: 1 })),
     },
   }),
+  /** Task board v3: the reserved Default Project, its folder-row hook, and a todo-only count of every status. */
+  project: Object.freeze({ id: 'p_default', name: 'Default Project', hook: 'data-fishball-project' }),
+  counts: (todo) => ({ in_progress: 0, blocked: 0, awaiting_review: 0, watching: 0, todo, done: 0, dropped: 0 }),
   titles: Object.freeze({ first: 'fbtest-conn task first', second: 'fbtest-conn task second', hidden: 'fbtest-conn task while hidden' }),
   invalid: Object.freeze([['null', null], ['a string', 'fbtest-not-a-board']]),
 })

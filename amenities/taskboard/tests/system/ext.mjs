@@ -67,6 +67,13 @@ export const ops = ({ ctx, model, world }) => {
     },
     coreTargets({ targets }) { core().targets = targets.map((t) => ({ ...t })); core().api.targetsChanged(); return true },
     coreSessions({ targetId, sessions }) { core().sessions[targetId] = sessions.map((x) => ({ ...x })); core().api.targetsChanged(); return true },
+    /**
+     * The listing changes without telling the targets' listeners: only a fresh read (sessions_list, ui.targets.list())
+     * sees it. A race stand-in: the board decides before the host's own observation arrives.
+     */
+    coreSessionsQuiet({ targetId, sessions }) { core().sessions[targetId] = sessions.map((x) => ({ ...x })); return true },
+    /** Re-notifies the targets' listeners with the current listing (the observation arriving late). */
+    coreTargetsNotify() { core().api.targetsChanged(); return true },
     /** `offered`: whether ui.asks exists at all (R6: the real core offers none). */
     coreCards({ cards, offered = false }) { core().cards = cards; core().asksOffered = offered; core().api.cardsChanged(); return true },
     coreRefuse({ value }) { core().refuse = value; return true },
@@ -95,6 +102,19 @@ export const ops = ({ ctx, model, world }) => {
     coreWaitingQuestions: ({ source }) => core().waitingProviders.get(source)?.questions?.list() ?? [],
     // In the fake Core this operation stands in for admission of a free-text question reply.
     coreWaitingAnswer: ({ source, ...answer }) => core().waitingProviders.get(source)?.questions?.onAnswer(answer) ?? null,
+    /** Counts a waiting provider's (`kind` waiting) or page topic's (`kind` topic) onChange calls from now on. */
+    coreWatch({ kind, name }) {
+      const s = core()
+      const provider = (kind === FAKE_CORE.watch.waiting ? s.waitingProviders : s.topics).get(name)
+      const key = kind + ':' + name
+      s.watches ??= new Map()
+      s.watches.get(key)?.dispose?.()
+      const entry = { count: 0, dispose: null }
+      entry.dispose = provider?.onChange?.(() => { entry.count += 1 }) ?? null
+      s.watches.set(key, entry)
+      return typeof entry.dispose === 'function'
+    },
+    coreWatchCount: ({ kind, name }) => core().watches?.get(kind + ':' + name)?.count ?? 0,
     coreTopics: () => [...core().topics.keys()],
     coreFrame: ({ topic }) => core().topics.get(topic)?.frame?.(FAKE_CORE.frameUrl) ?? null,
     /**

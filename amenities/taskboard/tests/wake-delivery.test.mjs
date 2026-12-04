@@ -3,7 +3,7 @@
 // in acceptance-task-flow.test.mjs.
 import assert from 'node:assert/strict'
 import { sleep } from 'fishball-test-helpers/wait'
-import { EXPIRY, FAKE_CORE, FIXTURE, MS_PER_SECOND, NTW, PLUGIN_ID, ROUTE, ROUTINE, SESSION_STATE, STATUS, TARGET, TOOL, WAIT, WAITING, WAKE_TEXT } from './system/constants.mjs'
+import { EXPIRY, FAKE_CORE, FIXTURE, MS_PER_SECOND, NTW, PLUGIN_ID, PROJECT, ROUTE, ROUTINE, SESSION_STATE, STATUS, TARGET, TOOL, WAIT, WAITING, WAKE_ENTRY, WAKE_TEXT } from './system/constants.mjs'
 import { statusChange, inProgressUnattached, row, setWorker, worker } from './system/cases.mjs'
 import { failed, json, sharedWorld } from './system/world.mjs'
 
@@ -31,6 +31,10 @@ row(world, 'TBW-UC-01', 'one notice', '(updated, NTW) a todo task and an in_prog
   const progText = notices.filter((n) => n.text.includes(prog)).at(-1)?.text ?? ''
   assert.equal(entryCount(progText, prog), 1, 'one entry for the in_progress task: ' + progText)
   assert.ok(progText.includes(WAKE_TEXT.inProgress + WAKE_TEXT.noAttachment), 'in_progress with no attachment: ' + progText)
+  // V3: the entry reads "- Task <id> "<title>" (<status>):" with no percent anywhere.
+  const t = await tb.task(prog)
+  assert.ok(progText.includes(WAKE_ENTRY.head(prog, t.title, STATUS.inProgress)), 'the entry head: ' + progText)
+  assert.ok(!progText.includes(WAKE_ENTRY.percent), 'no percent: ' + progText)
   assert.deepEqual(notices.filter((n) => n.text.includes(todo)).map((n) => n.text), [], 'NTW: no wake names the todo task')
 })
 row(world, 'TBW-UC-01', 'same evaluation', '(updated, NTW: two in_progress tasks with no attachment) tasks eligible at the same manager stop share one notice, one entry per task', async (tb) => {
@@ -248,4 +252,38 @@ row(world, 'TBW-NT-04', 'resume', 'ST: a todo task created while Fishball is pau
   await tb.quiet()
   await tb.ownerTurn()
   await wakesOf(tb, id, mark, 0)
+})
+// ================================================================= V3: folder edits and unlocked blocks are no wake
+// (docs/design/taskboard-v3/README.md "Wake vs reminder", the lead's contract "Wakes").
+row(world, 'TBW-V3-01', 'move and rename', 'an already woken in_progress task moved to another Project, then that Project renamed: neither edit wakes Fishball', async (tb) => {
+  const [a, b] = [await tb.createProject(FIXTURE.name('wake from')), await tb.createProject(FIXTURE.name('wake to'))]
+  const id = await tb.addOne(FIXTURE.title('woken'), {}, a.id)
+  const { bindingId } = await tb.attach(id, await worker(tb), TARGET.a.targetId)
+  await tb.ok(TOOL.detach, { taskId: id, bindingId })
+  await tb.quiet()
+  const mark = await tb.noticeMark()
+  assert.equal((await tb.move(id, b.id))?.ok, true)
+  await tb.quiet()
+  await tb.ok(TOOL.project, { action: PROJECT.action.rename, id: b.id, name: FIXTURE.name('wake renamed') })
+  await tb.quiet()
+  await wakesOf(tb, id, mark, 0)
+})
+row(world, 'TBW-V3-02', 'unlocked block', 'a dependency-blocked task unlocked by its dependency\'s done starts no turn by itself (not at the edge, not at a later stop); a wake that happens anyway carries it as context', async (tb) => {
+  const prerequisite = await tb.addOne(FIXTURE.title('dependency'))
+  const s = await worker(tb, { running: true })
+  await tb.attach(prerequisite, s, TARGET.a.targetId)
+  const waiting = await inProgressUnattached(tb, 'unlocked')
+  await tb.ok(TOOL.update, { id: waiting, status: STATUS.blocked, block: { reason: 'fbtest wait for the dependency', hook: { kind: 'dependency', taskId: prerequisite } } })
+  await tb.quiet()
+  const mark = await tb.noticeMark()
+  await tb.ok(TOOL.update, { id: prerequisite, status: STATUS.done })
+  await tb.taskWhen(waiting, (t) => t.status === STATUS.blocked && Boolean(t.block?.unlockedAt), 'the done dependency unlocks the block in place')
+  await tb.quiet()
+  await tb.ownerTurn()
+  await wakesOf(tb, waiting, mark, 0)
+  const later = await tb.noticeMark()
+  const other = await inProgressUnattached(tb, 'independent wake')
+  await tb.quiet()
+  const carried = wakeNotices(await tb.notices(later)).filter((n) => n.text.includes(other))
+  assert.ok(carried.length >= 1 && carried.some((n) => n.text.includes(waiting)), 'the independent wake carries the unlocked task: ' + json(carried.map((n) => n.text)))
 })

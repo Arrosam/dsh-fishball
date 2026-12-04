@@ -65,7 +65,12 @@ export const SESSION_MIXES = Object.freeze({
 /** Test data: one active attached session per state of a mix ({bindingId, sessionId, state}, API). */
 export const sessionsOf = (states) => states.map((state, i) => ({ bindingId: 'b_fbtest_' + i, sessionId: 'session-fbtest-' + i, state }))
 export const TASK_ID = 't_00000000-0000-4000-8000-000000000001'
-export const taskOf = (status, extra = {}) => ({ id: TASK_ID, parentId: null, title: 'fbtest task', note: '', status, progress: 0, version: 1, createdAt: 0, updatedAt: 0, ...extra })
+/** V3: a task has a project and no parent or progress. */
+export const DEFAULT_PROJECT = Object.freeze({ id: 'p_default', path: 'Default Project' })
+export const taskOf = (status, extra = {}) => ({ id: TASK_ID, project_id: DEFAULT_PROJECT.id, title: 'fbtest task', note: '', status, version: 1, createdAt: 0, updatedAt: 0, ...extra })
+/** V3 "Wakes": an entry's head, the title JSON-quoted, with no percent. */
+export const ENTRY_HEAD = (id, title, status) => '- Task ' + id + ' ' + JSON.stringify(title) + ' (' + status + '):'
+export const PERCENT = '%'
 
 /**
  * C §5 / API wake.js: the fixed per-entry instructions, verbatim. NTW (the user, 2026-12-02: "todo tasks should not

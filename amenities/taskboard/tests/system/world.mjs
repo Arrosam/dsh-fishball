@@ -11,7 +11,7 @@ import path from 'node:path'
 import { after } from 'node:test'
 import { bootWorld, newHome, removeHome } from 'fishball-test-helpers/dsh-world'
 import { sleep, until } from 'fishball-test-helpers/wait'
-import { FAKE_CORE, POST_MEMO_KEYS, POST_TASK_KEYS, ROUTE, STATUS, SUBJECT, TARGET, TOOL, WAIT } from './constants.mjs'
+import { FAKE_CORE, POST_MEMO_KEYS, POST_TASK_KEYS, PROJECT, ROUTE, STATUS, SUBJECT, TARGET, TOOL, WAIT } from './constants.mjs'
 
 const EXTENSION = path.join(import.meta.dirname, 'ext.mjs')
 const FAKE_CORE_FILE = path.join(import.meta.dirname, 'fake-core.mjs')
@@ -86,8 +86,26 @@ export class Taskboard {
     const lines = await this.w.call('logs', {})
     return lines.filter((l) => (l.name === SUBJECT.name && l.type !== LOG.info) || (l.text ?? '').includes(SUBJECT.name + ' (')).slice(-LOG.tail).map((l) => l.name + ' ' + l.type + ': ' + String(l.text).slice(0, LOG.chars))
   }
-  async addOne(title, extra = {}) { return (await this.ok(TOOL.add, { tasks: [{ title, ...extra }] })).created[0].id }
+  /** V3: taskboard_add of one task, into `project` (an ID or exact path) or, when omitted, Default. */
+  async addOne(title, extra = {}, project) { return (await this.ok(TOOL.add, { ...(project === undefined ? {} : { project }), tasks: [{ title, ...extra }] })).created[0].id }
   async read(taskIds) { return this.ok(TOOL.read, taskIds === undefined ? {} : { taskIds }) }
+
+  // ---- V3 Projects (taskboard_project)
+  project(args) { return this.tool(TOOL.project, args) }
+  /** Creates one Project (under `parent`, an ID, or at Home); answers the result's project. */
+  async createProject(name, parent) {
+    return (await this.ok(TOOL.project, { action: PROJECT.action.create, name, ...(parent === undefined ? {} : { parent_project_id: parent }) })).project
+  }
+  /** Creates a chain of nested Projects named `names` (under `parent` or Home); answers the created projects, outermost first. */
+  async chain(names, parent) {
+    const made = []
+    for (const name of names) made.push(await this.createProject(name, made.at(-1)?.id ?? parent))
+    return made
+  }
+  /** The list action's entries by id. */
+  async projects() { return new Map((await this.ok(TOOL.project, { action: PROJECT.action.list })).projects.map((p) => [p.id, p])) }
+  /** taskboard_update of one task's Project (a move). */
+  move(id, projectId, extra = {}) { return this.tool(TOOL.update, { id, project_id: projectId, ...extra }) }
   async task(id) { return (await this.read([id])).tasks.find((t) => t.id === id) }
   async attach(taskId, sessionId, target) { return this.ok(TOOL.attach, { taskId, sessionId, ...(target === undefined ? {} : { target }) }) }
   /** Waits until the task matches `predicate` (harness timing); answers it. */

@@ -3,7 +3,8 @@
  * Fishball core), each with its source:
  * - C §n: docs/plugins/fishball-taskboard.md (2026-11-29, task scopes), section n; C §3.1 P its
  *   "Precedence of refusals" paragraph;
- * - CUT: docs/proposals/task-scopes/cutover.md;
+ * - V3: the approved design docs/design/taskboard-v3/README.md and the lead's implementation contract of 2026-12-04
+ *   (Projects, the manager tools' shapes, the v3 storage domain, Send back's decision table, project delete);
  * - CORE: fishball-core's published contracts (contracts/index.d.ts, events.d.ts, targets.d.ts, ui.d.ts)
  *   and the members the lead listed for the fake core (2026-11-29);
  * - DSH: the installed DSH's vocabulary (event types, the user cancel reason);
@@ -11,8 +12,6 @@
  *   carries `running` (the root turn runs) and `runningSubagents` (its direct subagents running now);
  *   the session is running when running is true or runningSubagents is an integer > 0 (DSH's sidebar
  *   spinner); a missing field reads 0, a negative or non-integer one does not count;
- * - OLD: this package at commit 32160546 (the general per-session board), booted from git to write real
- *   old data; its tools and the global v1 layout of the original board (the old tests' LEGACY seed).
  * Test data and harness timing are marked as such. No implementation file was read.
  */
 import path from 'node:path'
@@ -20,10 +19,10 @@ import path from 'node:path'
 const PACKAGE_DIR = path.join(import.meta.dirname, '..', '..')
 export const SUBJECT = Object.freeze({ dir: PACKAGE_DIR, name: 'fishball-taskboard' })
 
-/** C §3 (and OLD's taskboard_read/_add/_update/_memo for the cutover's first boot). */
+/** C §3; V3: taskboard_project. */
 export const TOOL = Object.freeze({
   read: 'taskboard_read', add: 'taskboard_add', update: 'taskboard_update', memo: 'taskboard_memo',
-  attach: 'taskboard_attach', detach: 'taskboard_detach', writeWatchHook: 'taskboard_write_watch_hook',
+  attach: 'taskboard_attach', detach: 'taskboard_detach', writeWatchHook: 'taskboard_write_watch_hook', project: 'taskboard_project',
 })
 export const TOOLS = Object.freeze(Object.values(TOOL))
 export const AUTHORED = Object.freeze({
@@ -43,7 +42,7 @@ export const CODE = Object.freeze({
   waitingForOwner: 'SESSIONS_WAITING_FOR_OWNER',
   notFound: 'not-found',
   /** ST31 (the user, 2026-11-30; C §3.1): taskboard_attach to a done or dropped task. */
-  taskClosed: 'TASK_CLOSED', alreadyBound: 'SESSION_ALREADY_BOUND', reviewStale: 'REVIEW_STALE', reviewUnavailable: 'REVIEW_UNAVAILABLE',
+  taskClosed: 'TASK_CLOSED', alreadyBound: 'SESSION_ALREADY_BOUND',
 })
 /**
  * ST31 (the user, 2026-11-30: "As soon as a task enters done or dropped, automatically detach ALL its sessions, even if
@@ -128,9 +127,9 @@ export const ROUTE = Object.freeze({
   /** 2xx: a route that answered success. */
   success: (status) => status >= 200 && status < 300,
 })
-/** C §4: the board view's members beyond taskboard_read's. */
-export const BOARD_EXTRA_KEYS = Object.freeze(['updater', 'imported'])
-export const POST_TASK_KEYS = Object.freeze(['id', 'parentId', 'title', 'note', 'status', 'progress'])
+/** C §4, V3: the board view's members beyond taskboard_read's. */
+export const BOARD_EXTRA_KEYS = Object.freeze(['updater', 'defaultProjectId', 'projects'])
+export const POST_TASK_KEYS = Object.freeze(['id', 'title', 'note', 'status'])
 export const POST_MEMO_KEYS = Object.freeze(['id', 'text'])
 
 /** CORE: the fake core's names (its row, service, apiVersion) and the K1/K3 vocabulary it serves. */
@@ -147,6 +146,8 @@ export const FAKE_CORE = Object.freeze({
   opRefused: 'fbtest-op-refused', opThrown: 'fbtest bridge threw on ',
   targetsVersion: 1, turnFinished: 'turn-finished', outcome: Object.freeze({ completed: 'completed', stopped: 'stopped' }),
   workPurpose: 'work', askOpen: 'open', textBlock: 'text', topic: 'fishball-taskboard',
+  /** ext.mjs coreWatch: which provider's onChange calls are counted. */
+  watch: Object.freeze({ waiting: 'waiting', topic: 'topic' }),
   targetState: Object.freeze({ connected: 'connected', failed: 'failed' }),
   /** Test data the fake fills an event with; "fishball" names core's ordinary delivery. */
   /** CORE manager/service.js ExtensionError code a closed notice path throws. */
@@ -161,12 +162,6 @@ export const TARGET = Object.freeze({
 /** DSH: the world's scripted provider/model (fishball-test-helpers/fake-llm FAKE) and DSH's user cancel. */
 export const MODEL = Object.freeze({ provider: 'fishball-test', model: 'test-model' })
 export const DSH = Object.freeze({ userKind: 'user', textBlock: 'text', turnEnd: 'turn/end', userMessage: 'user/message', storagesDir: 'storages', json: '.json' })
-/** OLD: the original global board's domain and v1 layout; core's manager record. */
-export const OLD = Object.freeze({
-  rev: '32160546', here: '.', prefix: 'fbtest-old-taskboard-', maxBuffer: 1 << 28,
-  globalDomain: 'fishball_taskboard', generalDomain: 'taskboard_sessions', v1: 1,
-  recordDir: 'fishball', recordFile: 'chat.json',
-})
 /** Test data. */
 let counter = 0
 const unique = () => Date.now().toString(36) + '-' + (++counter)
@@ -176,7 +171,7 @@ export const FIXTURE = Object.freeze({
   remoteTitle: 'fbtest worker',
   reportText: (label) => 'fbtest report ' + label + ' ' + unique(),
   noteAppend: 'fbtest updater note',
-  progress: 40, otherProgress: 70, fullProgress: 100, startProgress: 0, emptyText: '', prose: 'fbtest not json',
+  emptyText: '', prose: 'fbtest not json',
   humanText: 'fbtest owner message',
   eventId: () => 'evt-fbtest-' + unique(),
   turnId: () => 'turn-fbtest-' + unique(),
@@ -185,10 +180,11 @@ export const FIXTURE = Object.freeze({
   /** CORE ask-card.d.ts: an open managed question card of the manager. */
   questionCard: (sessionId) => ({ kind: 'question', cardId: 'fbtest-card-' + unique(), handle: 'fbtest-handle-' + unique(), sessionId, questions: [], askedAt: Date.now(), state: 'open' }),
   tz: 'Pacific/Auckland', badTz: 'Not/AZone',
-  oldTitle: (n) => 'fbtest old task ' + n, oldMemo: 'fbtest old memo', privateTitle: 'fbtest private board task',
-  oldProgress: 30, stamp: Date.UTC(2026, 0, 1), oldRevision: 7,
+  /** A well-formed task id no board holds (unknown-task rows). */
   oldId: (n) => 't_00000000-0000-4000-8000-' + String(n).padStart(12, '0'),
-  oldMemoId: 'm_00000000-0000-4000-8000-000000000001',
+  memo: 'fbtest memo',
+  /** V3: a unique Project name (no '/'). */
+  name: (label) => 'fbtest ' + label + ' ' + unique(),
 })
 export const MS_PER_SECOND = 1000
 /** C §3 TaskView.wake.reason while a routine holds a task (065e4eaf contract change 7). */
@@ -206,20 +202,14 @@ export const WITHDRAWN = Object.freeze({
   readKey: 'reviews', taskKey: 'review',
 })
 /**
- * C §8 (e72c10de) and the lead's R-C / R-D (2026-11-29): a pending review is applied to its task and
- * logged as one activity entry of kind 'review' starting 'pending review applied: ', listing
- * 'status <from> → <to>' / 'progress <from> → <to>', or 'kept'.
+ * V3 (the lead's contract, "Storage / upgrade"): the v3 domain, the old board-owned domains a fresh v3 board deletes
+ * once, and the shared per-session domain it never opens.
  */
-export const APPLIED = Object.freeze({
-  kind: 'review', prefix: 'pending review applied: ', kept: 'kept',
-  status: (from, to) => 'status ' + from + ' → ' + to, progress: (from, to) => 'progress ' + from + ' → ' + to,
-  /** The general board's (OLD) and the lead's suggestion of a filed done: done at 100. */
-  suggestion: Object.freeze({ status: 'done', progress: 100 }),
-  /** Test data: suggestion values the contract does not accept (an unknown status, progress over 100). */
-  invalid: Object.freeze({ status: 'fbtest-not-a-status', progress: 150 }),
+export const STORE = Object.freeze({
+  domain: 'fishball_task_scopes_v3',
+  oldDomains: Object.freeze(['fishball_task_scopes', 'fishball_task_scopes_v2', 'fishball_taskboard']),
+  shared: 'taskboard_sessions',
 })
-/** The task-scopes board's storage domain (C §2) and the legacy v2 envelope (CUT; the lead's R-C), test data shape. */
-export const STORE = Object.freeze({ domain: 'fishball_task_scopes', v2: 2, pending: 'pending' })
 export const PLUGIN_ID = 'fishball-taskboard'
 /** RUN: the summary's field names (K1 sessions_list, the connector's runningSubagents). */
 export const SUMMARY = Object.freeze({
@@ -246,13 +236,14 @@ export const RUN_ROWS = Object.freeze([
 /**
  * C §7 (the 2026-11-29 rewrite, lines 234-250; the user: "a simple single-turn request that only updates
  * the task board"): the request's user JSON and its rows, the only accepted answer's keys, the bounds of
- * progress and noteAppend, and the fixed skip words of the task's activity.
+ * noteAppend, and the fixed skip words of the task's activity.
  */
 export const UPDATER = Object.freeze({
   requestKeys: Object.freeze(['report', 'tasks']),
-  taskKeys: Object.freeze(['id', 'note', 'progress', 'status', 'title']),
+  /** V3: the request's task rows carry no progress. */
+  taskKeys: Object.freeze(['id', 'note', 'status', 'title']),
   userRole: 'user',
-  progressMin: 0, progressMax: 100, noteMaxChars: 400,
+  noteMaxChars: 400,
   skip: Object.freeze({ invalidOutput: 'invalid-output', stale: 'stale' }),
 })
 /** Test data of the updater rows (the scripted reply's tool call and error code; fake-llm step kinds). */
@@ -261,7 +252,8 @@ export const UPDATER_FIXTURE = Object.freeze({
   /** A note of exactly n characters, unique per call. */
   noteOf: (n) => { const head = 'fbtest note ' + unique() + ' '; return (head + 'x'.repeat(Math.max(0, n - head.length))).slice(0, n) },
   blank: '   ', fence: '```json\n', fenceEnd: '\n```', around: 'fbtest here is the patch: ', extraKey: 'fbtestExtra',
-  halfProgress: 50.5, stringProgress: '50',
+  /** V3: progress in an answer row rejects the whole answer, whatever its value. */
+  progressValues: Object.freeze([['0', 0], ['50', 50], ['null', null]]),
 })
 /**
  * Q (the lead's requirements of 2026-11-30): the owner's Drop (E) and Reopen (F), and Fishball's guide (G).
@@ -277,8 +269,7 @@ export const OWNER = Object.freeze({
   instructionMax: 500,
   /** B (the user, 2026-11-30): the reopen's activity line carries the instruction. */
   reopenedLine: (instruction) => 'reopened by the owner: ' + instruction,
-  field: Object.freeze({ taskId: 'taskId', expectedVersion: 'expectedVersion', instruction: 'instruction' }),
-  wakeProgress: (progress) => '(todo, ' + progress + '%)',
+  field: Object.freeze({ taskId: 'taskId', expectedVersion: 'expectedVersion', instruction: 'instruction', reviewId: 'reviewId' }),
   /** The user's table (2026-11-30, later revision): the reopen wake's todo text ends so (was "blocked or dropped"). */
   reopenWakeEnd: 'You may also mark it dropped.', oldReopenWakeEnd: 'blocked or dropped',
   guideSection: 'fishball-taskboard',
@@ -328,6 +319,8 @@ export const WAIT = Object.freeze({ pollMs: 100, quietMs: 1500, untilMs: 20000, 
 export const APPROVE = Object.freeze({
   route: '/api/fishball-taskboard/approve',
   to: 'done',
+  /** V3 (the lead, 2026-12-04): reviewId is mandatory; test data for a task that has no review (any id is refused by status). */
+  noReview: 'r_fbtest_none',
   ownerText: 'approved by the owner',
   notice: (title, id) => 'Task board: Owner approved ' + JSON.stringify(title) + ' (task ' + id + '). Task is done. This is information only; no further work is requested.',
   /**
@@ -339,4 +332,78 @@ export const APPROVE = Object.freeze({
   guideLine: '- Besides drop and reopen (below), the user can approve a task that is awaiting_review from the board: it becomes done and you are told once. That notice is information only; do not start more work on the task because of it.',
   /** Test data: a title JSON must escape (quotes, a backslash, markup). */
   hostileTitle: () => 'fbtest "approve" \\ <b>me</b> ' + unique(),
+})
+// ================================================================= V3: Projects (docs/design/taskboard-v3/README.md)
+/**
+ * V3 (the lead's contract, "Data model" and "Manager tools"): the reserved Default Project, the actions of
+ * taskboard_project, its refusal codes and fields, the path separator, the name bound (code points after trimming), the
+ * old-depth boundary (the removed task tree stopped at five levels) and the delete preview / receipt keys.
+ */
+export const PROJECT = Object.freeze({
+  defaultId: 'p_default', defaultName: 'Default Project', idPrefix: 'p_', separator: '/', nameMax: 200,
+  /** One level beyond the removed depth cap of five. */
+  deepLevels: 7,
+  action: Object.freeze({ create: 'create', rename: 'rename', list: 'list', delete: 'delete' }),
+  code: Object.freeze({ notFound: 'PROJECT_NOT_FOUND', nameTaken: 'PROJECT_NAME_TAKEN', isDefault: 'DEFAULT_PROJECT' }),
+  field: Object.freeze({
+    name: 'name', parent: 'parent_project_id', id: 'id', project: 'project', projectId: 'project_id',
+    token: 'confirm_token', action: 'action', title: 'title', status: 'status',
+  }),
+  entryKeys: Object.freeze(['direct', 'id', 'name', 'parent_project_id', 'project_path', 'subtree']),
+  previewKeys: Object.freeze(['confirm_token', 'destination', 'id', 'project_ids', 'project_path', 'projects', 'sessions', 'task_ids', 'tasks']),
+  deletedKeys: Object.freeze(['destination', 'id', 'operation_id', 'project_path', 'removed_project_ids', 'sessions', 'task_ids']),
+  outcomes: Object.freeze(['released', 'stopped', 'failed', 'detached', 'unknown']),
+  route: '/api/fishball-taskboard/project/delete',
+  /** Test data: a Project-ID spelling of the uuid kind, and a well-formed id no board holds. */
+  uuidId: 'p_00000000-0000-4000-8000-000000000001',
+  missingId: 'p_00000000-0000-4000-8000-0000000000ff',
+  /** Test data: one name in NFD and the same name in NFC (equal after normalization). */
+  nfd: 'Cafe\u0301', nfc: 'Caf\u00e9',
+})
+/** V3: the default destination every delete names. */
+export const DEFAULT_DESTINATION = Object.freeze({ id: PROJECT.defaultId, project_path: PROJECT.defaultName })
+/**
+ * V3 ("Reject the old language at the tool boundary"): the removed keys and values the registered tools refuse with
+ * invalid-input naming the key, even when null, zero or empty. [label, where, key, value]; `where` is top (the call's
+ * own arguments) or item (taskboard_add's tasks[i]).
+ */
+export const REMOVED = Object.freeze({
+  keys: Object.freeze(['parentId', 'subtasks', 'progress']),
+  add: Object.freeze([
+    ['parentId null', 'top', 'parentId', null], ['parentId a task id', 'top', 'parentId', 't_00000000-0000-4000-8000-000000000001'],
+    ['subtasks []', 'top', 'subtasks', []], ['progress 0', 'top', 'progress', 0], ['progress null', 'top', 'progress', null],
+    ['tasks[i].subtasks []', 'item', 'subtasks', []], ['tasks[i].parentId null', 'item', 'parentId', null],
+    ['tasks[i].progress 0', 'item', 'progress', 0],
+  ]),
+  update: Object.freeze([['parentId null', 'parentId', null], ['progress 0', 'progress', 0], ['progress 100', 'progress', 100], ['subtasks []', 'subtasks', []]]),
+  read: Object.freeze([['progress 0', 'progress', 0], ['parentId null', 'parentId', null]]),
+  itemField: (i, key) => 'tasks[' + i + '].' + key,
+})
+/**
+ * V3 Send back (the lead's contract, "Owner routes"): the route, the feedback bound (code points after trimming), the
+ * refusal codes, the wake's dedupe-key ending and the waiting panel's source and row keys.
+ */
+/**
+ * V3 (the lead, 2026-12-04): the refusals of an owner review decision, Send back's and Approve's alike (REVIEW_STALE is
+ * gone; Approve's version mismatch is the ordinary stale).
+ */
+export const REVIEW_DECISION = Object.freeze({ statusChanged: 'REVIEW_STATUS_CHANGED', replaced: 'REVIEW_REPLACED', busy: 'REVIEW_SESSION_BUSY', unavailable: 'REVIEW_UNAVAILABLE' })
+export const SEND_BACK = Object.freeze({
+  route: '/api/fishball-taskboard/send-back',
+  feedbackMax: 500, field: 'feedback',
+  code: REVIEW_DECISION,
+  dedupeEnd: (reviewId) => 'owner:' + reviewId,
+  source: 'fishball-taskboard',
+  rowKeys: Object.freeze(['id', 'review', 'sessions', 'taskId', 'title', 'version']),
+  sessionKeys: Object.freeze(['bindingId', 'sessionId', 'state', 'title']),
+  feedback: (label) => 'fbtest feedback ' + label + ' ' + unique(),
+})
+/**
+ * V3 "Wakes": a wake entry's head, with no percent (the title JSON-quoted as before), and the sentences of the manager
+ * guide (the lead's wording, verbatim) and the words it must no longer teach.
+ */
+export const WAKE_ENTRY = Object.freeze({ head: (id, title, status) => '- Task ' + id + ' ' + JSON.stringify(title) + ' (' + status + '):', percent: '%' })
+export const GUIDE_V3 = Object.freeze({
+  projects: 'Create a Project for a group of independent tasks. List Projects to find an ID or exact path; omit project to add to Default. Use a dependency hook when work must wait.',
+  gone: Object.freeze([/subtask/i, /parentId/, /\bprogress\b/i, /\bchildren\b/i]),
 })

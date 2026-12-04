@@ -42,7 +42,9 @@ for (const decision of ['sendBack', 'approve']) {
       press(action('confirm'))
       await page.settled()
     }
-    assert.deepEqual(calls(), [{ taskId: UI.taskId, reviewId: UI.reviewId, expectedVersion: UI.version,
-      ...(decision === 'sendBack' ? { feedback: UI.feedback } : {}) }])
+    // V3: Approve keeps {taskId, expectedVersion, reviewId}; Send back needs only {taskId, reviewId, feedback} (an
+    // expectedVersion, if the client still sends one, is ignored by the route and not compared here).
+    const sent = calls().map(({ expectedVersion, ...rest }) => (decision === 'sendBack' ? rest : { expectedVersion, ...rest }))
+    assert.deepEqual(sent, [decision === 'sendBack' ? { taskId: UI.taskId, reviewId: UI.reviewId, feedback: UI.feedback } : { taskId: UI.taskId, reviewId: UI.reviewId, expectedVersion: UI.version }])
   })
 }

@@ -1,13 +1,10 @@
-// Selective v2: taskboard tools, a booted legacy JSON fixture and the public Core waiting-provider seam.
+// Block hooks through the manager tools and the public Core waiting-provider seam. V3 ("Wakes"): an unlocked block
+// resolves in place and never starts a coordinator turn by itself (wake-delivery.test.mjs TBW-V3-02 shows it riding
+// along with an independent wake).
 import assert from 'node:assert/strict'
-import fs from 'node:fs'
-import path from 'node:path'
-import { test } from 'node:test'
-import { bootWorld, newHome, removeHome } from 'fishball-test-helpers/dsh-world'
 import { inProgressUnattached, row } from './system/cases.mjs'
-import { DSH, FIXTURE, STATUS, TOOL, WAIT } from './system/constants.mjs'
-import { DESTINATION, MIGRATION, TASK, unitBytes } from './system/rollback-fixture.mjs'
-import { sharedWorld, Taskboard, worldOptions } from './system/world.mjs'
+import { FIXTURE, STATUS, TOOL } from './system/constants.mjs'
+import { sharedWorld } from './system/world.mjs'
 
 const world = sharedWorld('tb-pick-hooks')
 const DATA = Object.freeze({
@@ -59,7 +56,7 @@ row(world, 'TBPICK-BLOCK-DT', 'nonblank × exactly one hook', 'bad reason, missi
   }
 })
 
-row(world, 'TBPICK-BLOCK-ST', 'timer', 'a future time hook unlocks in place at its deadline and becomes a recurring active nudge source', async (tb) => {
+row(world, 'TBPICK-BLOCK-ST', 'timer', '(updated, V3) a future time hook unlocks in place at its deadline and starts no turn by itself, then or at a later stop', async (tb) => {
   const id = await inProgressUnattached(tb, 'time hook')
   await tb.quiet()
   const at = Date.now() + DATA.requestMs
@@ -74,10 +71,9 @@ row(world, 'TBPICK-BLOCK-ST', 'timer', 'a future time hook unlocks in place at i
   assert.deepEqual([after.block.id, after.block.reason, after.block.resolution.kind], [before.block.id, DATA.reason, K.time])
   assert.ok(after.version > before.version)
   await tb.quiet()
-  assert.equal((await wakes(tb, id, mark)).length, 1)
-  const delivered = await tb.noticeMark()
+  assert.deepEqual(await wakes(tb, id, mark), [], 'the unlock is no wake')
   await tb.ownerTurn()
-  assert.equal((await wakes(tb, id, delivered)).length, 1, 'unlocked work remains active on the next stop')
+  assert.deepEqual(await wakes(tb, id, mark), [], 'nor is the unlocked block at the next stop')
 })
 
 row(world, 'TBPICK-FEEDBACK-ST', 'replace → answer → replay', 'creates one question per current block; only the matching admitted reply unlocks, without originating a second wake', async (tb) => {
@@ -116,29 +112,5 @@ row(world, 'TBPICK-FEEDBACK-ST', 'replace → answer → replay', 'creates one q
   assert.deepEqual(await wakes(tb, id, replay), [], 'answer replay does not trigger another immediate wake')
   assert.deepEqual((await tb.task(id)).block.resolution, after.block.resolution, 'replayed reply cannot overwrite the answer')
   await tb.ownerTurn()
-  assert.equal((await wakes(tb, id, replay)).length, 1, 'the unlocked block participates in the next settled stop')
-})
-
-test('TBPICK-BLOCK-EP: status-only legacy block remains readable without inventing an unblock', { timeout: WAIT.testMs }, async (t) => {
-  const label = 'tb-pick-legacy-block'
-  const home = newHome(label)
-  const legacy = { ...TASK.stale, status: STATUS.blocked, note: DATA.reason }
-  const dir = path.join(home, DSH.storagesDir)
-  fs.mkdirSync(dir)
-  fs.writeFileSync(path.join(dir, MIGRATION.v1 + DSH.json), unitBytes(MIGRATION.v1, { ...DESTINATION, tasks: [legacy] }))
-  let tb
-  t.after(async () => { try { await tb?.w.stop() } finally { removeHome(home, label) } })
-  tb = new Taskboard(await bootWorld(home, worldOptions()))
-  await tb.startManager()
-  const assertLegacy = async () => {
-    const task = await tb.task(legacy.id)
-    assert.deepEqual([task.id, task.status, task.note, task.version], [legacy.id, legacy.status, legacy.note, legacy.version])
-    assert.ok(!task.block, 'no fabricated hook')
-  }
-  await assertLegacy()
-  const mark = await tb.noticeMark()
-  await tb.ownerTurn()
-  await assertLegacy()
-  assert.deepEqual(await wakes(tb, legacy.id, mark), [])
-  assert.deepEqual(await questions(tb), [])
+  assert.deepEqual(await wakes(tb, id, replay), [], '(updated, V3) the unlocked block alone starts no turn at the next stop')
 })

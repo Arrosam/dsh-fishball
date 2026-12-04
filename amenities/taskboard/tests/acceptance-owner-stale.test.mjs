@@ -4,7 +4,7 @@ import assert from 'node:assert/strict'
 import { caseTest } from 'fishball-test-helpers/cases'
 import { findAll } from 'fishball-test-helpers/react-shim'
 import { until } from 'fishball-test-helpers/wait'
-import { AUTHORED, CODE, FAKE_CORE, FIXTURE, OWNER, PLUGIN_ID, ROUTE, SESSION_STATE, STATUS, TOOL, WAIT } from './system/constants.mjs'
+import { AUTHORED, CODE, FAKE_CORE, FIXTURE, OWNER, PLUGIN_ID, ROUTE, SEND_BACK, SESSION_STATE, STATUS, TOOL, WAIT } from './system/constants.mjs'
 import { row, sessionOf, setWorker, worker } from './system/cases.mjs'
 import { closedTask, drop, dropAnswer, openTask, refusedRoute } from './system/owner.mjs'
 import { sharedWorld } from './system/world.mjs'
@@ -15,15 +15,17 @@ import { openCompleted } from './view/quote-cases.mjs'
 const world = sharedWorld('tb-owner-stale')
 const REVIEW = Object.freeze({
   slot: 'fishball.waiting.row',
-  action: 'send-back', confirm: 'confirm-send-back', route: '/api/fishball-taskboard/send-back',
+  action: 'send-back', confirm: 'confirm-send-back', route: SEND_BACK.route,
   feedback: 'Please reconcile the omitted report line',
   replacement: Object.freeze({ whatToReview: 'Check the revised report', howToVerify: 'Match its rows to the new totals' }),
 })
+// V3 (the lead, 2026-12-04): both review decisions check the review id before Approve's expectedVersion, so a newer
+// review is REVIEW_REPLACED for each.
 const CASES = Object.freeze([
-  { label: 'Approve', route: AP.route, action: AP.action, from: STATUS.awaitingReview, to: STATUS.done, stale: CODE.reviewStale },
-  { label: 'Send back', route: REVIEW.route, action: REVIEW.action, confirm: REVIEW.confirm, from: STATUS.awaitingReview, to: STATUS.todo, stale: CODE.reviewStale },
-  { label: 'Drop', route: ROUTE.drop, action: Q.action.drop, confirm: Q.action.confirmDrop, from: STATUS.todo, to: STATUS.dropped, stale: CODE.stale },
-  { label: 'Reopen', route: ROUTE.reopen, action: Q.action.reopen, confirm: Q.action.confirmReopen, from: STATUS.done, to: STATUS.todo, stale: CODE.stale },
+  { label: 'Approve', route: AP.route, action: AP.action, from: STATUS.awaitingReview, to: STATUS.done, stale: [SEND_BACK.code.replaced] },
+  { label: 'Send back', route: REVIEW.route, action: REVIEW.action, confirm: REVIEW.confirm, from: STATUS.awaitingReview, to: STATUS.todo, stale: [SEND_BACK.code.replaced] },
+  { label: 'Drop', route: ROUTE.drop, action: Q.action.drop, confirm: Q.action.confirmDrop, from: STATUS.todo, to: STATUS.dropped, stale: [CODE.stale] },
+  { label: 'Reopen', route: ROUTE.reopen, action: Q.action.reopen, confirm: Q.action.confirmReopen, from: STATUS.done, to: STATUS.todo, stale: [CODE.stale] },
 ])
 const taskOf = (board, id) => board.tasks.find((task) => task.id === id)
 
@@ -123,8 +125,10 @@ for (const action of CASES) {
         const [{ method, body, reply }] = writes
         const answer = await reply
         assert.equal(method, ROUTE.post)
-        assert.deepEqual(body, {
-          taskId: shown.id, expectedVersion: shown.version,
+        // Send back needs no expectedVersion (V3); the client may still send it, so it is not compared there.
+        const { expectedVersion: _ignored, ...sendBackBody } = body
+        assert.deepEqual(action.route === REVIEW.route ? sendBackBody : body, {
+          taskId: shown.id, ...(action.route === REVIEW.route ? {} : { expectedVersion: shown.version }),
           ...(action.from === STATUS.awaitingReview ? { reviewId: shown.review.id } : {}),
           ...(action.route === REVIEW.route ? { feedback: REVIEW.feedback } : {}),
           ...(action.route === ROUTE.reopen ? { instruction: Q.copy.instruction } : {}),
@@ -135,7 +139,8 @@ for (const action of CASES) {
           assert.equal(taskOf(after, target.id).status, action.to)
           assert.deepEqual(taskOf(after, otherId), taskOf(latest, otherId), 'the unrelated edit survives the owner action')
         } else {
-          refusedRoute(answer, ROUTE.status.conflict, action.stale)
+          assert.deepEqual([answer.status, answer.json?.ok], [ROUTE.status.conflict, false], answer.text)
+          assert.ok(action.stale.includes(answer.json?.code), 'refused with ' + action.stale.join(' or ') + ': ' + answer.text)
           assert.deepEqual(taskOf(after, target.id), current, 'the latest task and its review remain intact')
         }
       } finally { await tb.retire() }

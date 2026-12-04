@@ -4,7 +4,7 @@
  * from ./constants.mjs (the requirements), never from the implementation.
  */
 import assert from 'node:assert/strict'
-import { FAKE_CORE, FIXTURE, OWNER, ROUTE, STATUS, TARGET, TOOL } from './constants.mjs'
+import { APPROVE, FAKE_CORE, FIXTURE, OWNER, ROUTE, STATUS, TARGET, TOOL } from './constants.mjs'
 import { statusChange, worker } from './cases.mjs'
 import { json } from './world.mjs'
 
@@ -55,11 +55,11 @@ export async function unchanged(tb, before, id) {
 
 /**
  * A task taken to a closed status without sessions by legal manual moves: todo → dropped (→ done) (C §3.1 rules 5, 6;
- * updated for the user's table of 2026-11-30, later revision: todo leaves by hand only to dropped).
+ * updated for the user's table of 2026-11-30, later revision: todo leaves by hand only to dropped). V3: added to
+ * `project` (an ID or exact path; omitted: Default).
  */
-export async function closedTask(tb, label, status, { progress } = {}) {
-  const id = await tb.addOne(FIXTURE.title(label))
-  if (progress !== undefined) await tb.ok(TOOL.update, { id, progress })
+export async function closedTask(tb, label, status, { project } = {}) {
+  const id = await tb.addOne(FIXTURE.title(label), {}, project)
   await tb.ok(TOOL.update, { id, status: STATUS.dropped })
   if (status !== STATUS.dropped) await tb.ok(TOOL.update, statusChange(id, status))
   return id
@@ -67,9 +67,10 @@ export async function closedTask(tb, label, status, { progress } = {}) {
 /**
  * An open task of `status`: todo needs no session; the others get an idle attached session (attach → in_progress),
  * then blocked / awaiting_review by hand from in_progress (no manual todo → blocked since the 2026-11-30 table).
+ * V3: `project` as closedTask.
  */
-export async function openTask(tb, label, status, { title = FIXTURE.title(label) } = {}) {
-  const id = await tb.addOne(title)
+export async function openTask(tb, label, status, { title = FIXTURE.title(label), project } = {}) {
+  const id = await tb.addOne(title, {}, project)
   if (status === STATUS.todo) return id
   await tb.attach(id, await worker(tb), TARGET.a.targetId)
   if (status !== STATUS.inProgress) await tb.ok(TOOL.update, statusChange(id, status))
@@ -142,9 +143,10 @@ export const activityHas = (task, text, kind) => (task?.activity ?? []).some((a)
 // BAD_DROP_BODIES, which this list restates row for row, so both may share it once the branches meet.
 /** AP: the owner's Approve. */
 export const approve = (tb, body) => tb.post(APPROVE.route, body)
+/** V3: reviewId is mandatory; a task without a review gets the test-data id (its status refuses it). */
 export async function approveBodyOf(tb, id, extra = {}) {
   const { version, review } = await tb.task(id)
-  return { taskId: id, expectedVersion: version, ...(review ? { reviewId: review.id } : {}), ...extra }
+  return { taskId: id, expectedVersion: version, reviewId: review?.id ?? APPROVE.noReview, ...extra }
 }
 /**
  * Q E 1, F, AP: the request bodies an owner write refuses 400 invalid-input — not a record, taskId missing or not a
@@ -154,12 +156,13 @@ export const BAD_BODIES = Object.freeze([
   ['body null', () => null, undefined],
   ['body an array', () => [], undefined],
   ['body a string', () => 'fbtest', undefined],
-  ['taskId missing', (b) => ({ expectedVersion: b.expectedVersion }), OWNER.field.taskId],
+  ['taskId missing', (b) => ({ expectedVersion: b.expectedVersion, reviewId: b.reviewId }), OWNER.field.taskId],
   ['taskId a number', (b) => ({ ...b, taskId: 42 }), OWNER.field.taskId],
-  ['expectedVersion missing', (b) => ({ taskId: b.taskId }), OWNER.field.expectedVersion],
+  ['expectedVersion missing', (b) => ({ taskId: b.taskId, reviewId: b.reviewId }), OWNER.field.expectedVersion],
+  ['reviewId missing', (b) => ({ taskId: b.taskId, expectedVersion: b.expectedVersion }), OWNER.field.reviewId],
+  ['reviewId empty', (b) => ({ ...b, reviewId: '' }), OWNER.field.reviewId],
   ['expectedVersion 1.5', (b) => ({ ...b, expectedVersion: 1.5 }), OWNER.field.expectedVersion],
   ['expectedVersion "1"', (b) => ({ ...b, expectedVersion: String(b.expectedVersion) }), OWNER.field.expectedVersion],
   ['expectedVersion MAX_SAFE_INTEGER + 1', (b) => ({ ...b, expectedVersion: Number.MAX_SAFE_INTEGER + 1 }), OWNER.field.expectedVersion],
   ['expectedVersion null', (b) => ({ ...b, expectedVersion: null }), OWNER.field.expectedVersion],
 ])
-import { APPROVE } from './constants.mjs'

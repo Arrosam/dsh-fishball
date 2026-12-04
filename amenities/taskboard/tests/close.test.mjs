@@ -2,22 +2,17 @@
 // sessions, even if they are still running. Stop the ones that can be stopped before detaching. Detaching also releases
 // them from Fishball at the same time."; C §3.1 "Closing detaches every session", rule 4, precedence, Drop / Reopen;
 // the lead's requirements and update of the same day): Fishball's taskboard_update to done / dropped × the session's
-// state × the stop / release outcome, the notice only on failed / stopped, a shared session only detached, attach to a
+// state × the stop / release outcome, the notice only on failed / stopped, attach to a
 // closed task refused TASK_CLOSED, closing an already-closed task, the task held while its close runs, an update
-// refused at commit after its sessions were handled, and the host's sweep of a stored closed task that still has
-// attachments. One booted DSH with the fake core (and one scenario home for the sweep); see USE-CASES.md (TBC-*).
+// refused at commit after its sessions were handled. One booted DSH with the fake core; see USE-CASES.md (TBC-*).
 // Oracle values from system/constants.mjs only; no implementation file was read.
 import assert from 'node:assert/strict'
-import fs from 'node:fs'
-import path from 'node:path'
-import { caseTest } from 'fishball-test-helpers/cases'
-import { scenario } from 'fishball-test-helpers/dsh-world'
 import { sleep, until } from 'fishball-test-helpers/wait'
 import { CLOSE_END, CLOSING, CODE, DSH, FAKE_CORE, FIXTURE, OWNER, ROUTE, SESSION_STATE, STATUS, STORE, TABLE, TARGET, TOOL, WAIT } from './system/constants.mjs'
 import { statusChange, refused, row, sessionOf, setWorker, worker } from './system/cases.mjs'
 import { OP_FAILURES, activityHas, assertStopThenRelease, bodyOf, closeAnswer, drop, sessionOps } from './system/owner.mjs'
 import { ask, blockedByWait, stateIs, taskAt, whenBlocked } from './system/waiting.mjs'
-import { Taskboard, connected, failed, json, sharedWorld, worldOptions } from './system/world.mjs'
+import { failed, json, sharedWorld } from './system/world.mjs'
 
 const world = sharedWorld('tb-close')
 const { released, stopped, failed: couldNotStop } = OWNER.outcome
@@ -303,96 +298,4 @@ row(world, 'TBC-EP-13', 'drop end reason', 'the owner\'s Drop of an in_progress 
   const r = await drop(tb, await bodyOf(tb, t.id))
   assert.equal(r.status, ROUTE.status.ok, r.text)
   assert.equal((await endedBinding(tb, t.bindingId)).endReason, CLOSE_END.dropped)
-})
-
-// ================================================================= TBC-ST-14: the start-up sweep (ST, a stored board)
-/**
- * Boot 1 writes a real board: A done (idle session, released), B dropped (session whose stop will be refused), C
- * in_progress with an idle session, and D done. The stored value gives A and B their old active
- * bindings and D a legacy active claim on C's worker
- * (endedAt null, endReason null): a board saved before ST31. Boot 2 lists the sessions, connects target a and the
- * sweep runs.
- */
-const unitFile = (home) => path.join(home, DSH.storagesDir, STORE.domain + DSH.json)
-const sweep = scenario('tb-close-sweep', [
-  async (boot, f) => {
-    f.manager = await new Taskboard(await boot(worldOptions({ core: false, packages: [] }))).session()
-  },
-  async (boot, f) => {
-    const tb = new Taskboard(await boot(worldOptions({ env: { [FAKE_CORE.managerEnv]: f.manager } })))
-    await tb.startManager(f.manager)
-    f.home = tb.w.home
-    f.t = {}
-    for (const [key, to] of [['a', STATUS.done], ['b', STATUS.dropped], ['c', null], ['d', STATUS.done]]) {
-      const t = await attached(tb, 'sweep ' + key)
-      if (to) await tb.ok(TOOL.update, { id: t.id, status: to })
-      f.t[key] = t
-    }
-    await tb.quiet()
-    f.storedEnd = (await storedBoard(tb)).bindings.find((b) => b.bindingId === f.t.a.bindingId)?.endReason
-  },
-  async (boot, f) => {
-    const unit = JSON.parse(fs.readFileSync(unitFile(f.home), 'utf8'))
-    for (const key of ['a', 'b', 'd']) {
-      const b = unit.global.bindings.find((x) => x.bindingId === f.t[key].bindingId)
-      Object.assign(b, { endedAt: null, endReason: null })
-      if (key === 'd') b.sessionId = f.t.c.s
-    }
-    fs.writeFileSync(unitFile(f.home), JSON.stringify(unit, null, 2) + '\n')
-    const tb = new Taskboard(await boot(worldOptions({ env: { [FAKE_CORE.managerEnv]: f.manager } })))
-    // Not startManager: its per-case reset would clear B's refusal. The case's table first, then target a connects.
-    tb.manager = f.manager
-    await tb.call('coreSessionOps', { sessionId: f.t.b.s, answers: { [FAKE_CORE.sessionStop]: FAKE_CORE.opAnswer.refuse } })
-    await tb.call('coreSessions', { targetId: TARGET.a.targetId, sessions: ['a', 'b', 'c'].map((k) => ({ sessionId: f.t[k].s, title: FIXTURE.remoteTitle, running: false })) })
-    const from = await tb.call('coreBridgeCount')
-    const mark = await tb.noticeMark()
-    await tb.call('coreStart', { sessionId: f.manager })
-    await tb.call('coreTargets', { targets: [connected(TARGET.a)] })
-    await until(async () => (await sessionOps(tb, from)).length >= 3, WAIT.untilMs, WAIT.pollMs)
-    await tb.quiet()
-    f.ops = await sessionOps(tb, from)
-    f.notices = await tb.notices(mark)
-    f.board = await tb.board()
-    f.stored = await storedBoard(tb)
-  },
-], {})
-const T = { timeout: WAIT.testMs * 3 }
-const storedOf = (f, key) => f.stored.bindings.find((b) => b.bindingId === f.t[key].bindingId)
-caseTest('TBC-ST-14', 'precondition', 'boot 1: Fishball\'s done ended A\'s binding with endReason closed', T, async () => {
-  const f = await sweep(); assert.ifError(f.error)
-  assert.equal(f.storedEnd, CLOSE_END.closed)
-})
-caseTest('TBC-ST-14', 'released', 'after start a done task\'s stored active binding is swept: session_stop then session_release of its session, the binding ended with endReason closed, the task still done with no session, no notice naming it', T, async () => {
-  const f = await sweep(); assert.ifError(f.error)
-  assertStopThenRelease(f.ops.filter((c) => c.args?.sessionId === f.t.a.s), f.t.a.s)
-  assert.deepEqual([storedOf(f, 'a').endReason, Boolean(storedOf(f, 'a').endedAt)], [CLOSE_END.closed, true], json(storedOf(f, 'a')))
-  const a = f.board.tasks.find((t) => t.id === f.t.a.id)
-  assert.deepEqual([a.status, a.sessions], [STATUS.done, []], json(a))
-  assert.deepEqual(f.notices.filter((n) => String(n.text).includes(f.t.a.id)).map((n) => n.text), [], 'silent when released')
-})
-caseTest('TBC-ST-14', 'failed', 'a dropped task\'s stored active binding whose stop is refused: only session_stop, the binding still ended (closed), the task dropped with no session, one wake:false notice naming the session', T, async () => {
-  const f = await sweep(); assert.ifError(f.error)
-  assert.deepEqual(f.ops.filter((c) => c.args?.sessionId === f.t.b.s).map((c) => c.op), [FAKE_CORE.sessionStop])
-  assert.equal(storedOf(f, 'b').endReason, CLOSE_END.closed, json(storedOf(f, 'b')))
-  const b = f.board.tasks.find((t) => t.id === f.t.b.id)
-  assert.deepEqual([b.status, b.sessions], [STATUS.dropped, []], json(b))
-  const named = f.notices.filter((n) => String(n.text).includes(f.t.b.s))
-  assert.equal(named.length, 1, json(f.notices.map((n) => [n.wake, n.text])))
-  assert.equal(named[0].wake, false)
-})
-caseTest('TBC-ST-14', 'open untouched', 'contrast: the open in_progress task\'s active binding is not swept: no session op for its session, still attached', T, async () => {
-  const f = await sweep(); assert.ifError(f.error)
-  assert.deepEqual(f.ops.filter((c) => c.args?.sessionId === f.t.c.s), [])
-  const c = f.board.tasks.find((t) => t.id === f.t.c.id)
-  assert.deepEqual([c.status, c.sessions.map((s) => s.bindingId)], [STATUS.inProgress, [f.t.c.bindingId]], json(c))
-})
-caseTest('TBC-ST-14', 'legacy shared worker', 'sweeping a closed legacy claim detaches only that claim and preserves the live worker', T, async () => {
-  const f = await sweep(); assert.ifError(f.error)
-  assert.equal(storedOf(f, 'd').endReason, CLOSE_END.closed)
-  assert.ok(storedOf(f, 'd').endedAt)
-  const closed = f.board.tasks.find((task) => task.id === f.t.d.id)
-  const open = f.board.tasks.find((task) => task.id === f.t.c.id)
-  assert.deepEqual([closed.status, closed.sessions], [STATUS.done, []])
-  assert.deepEqual(open.sessions.map((session) => session.sessionId), [f.t.c.s])
-  assert.deepEqual(f.ops.filter((call) => call.args?.sessionId === f.t.c.s), [])
 })

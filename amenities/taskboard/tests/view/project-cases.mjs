@@ -1,0 +1,233 @@
+/**
+ * V3 Projects on the Task board tab (TBPV-*; docs/design/taskboard-v3/README.md "Board behaviour" and "Acceptance
+ * criteria", the approved mockup index.html / board.js / screens, the lead's contract "UI"): Home lists root folders
+ * and no task card, hides completed roots behind Show completed (N) without changing the header counts, a Project
+ * shows its child folders and only its direct tasks by status with a subtree summary, the breadcrumb collapses long
+ * paths behind "…", the trash opens a dialog of the server's preview facts and Delete confirms with its token, and no
+ * progress measure is drawn anywhere. Techniques: EP (Home / Project / Default), BVA (path depth 2 / 3 / 5, completed
+ * roots 0 / 1 / 2), ST (close last → hidden → reopen → shown; trash → cancel → trash → delete → nearest ancestor).
+ * The fixture mirrors the mockup's (test data); its counts come from page.mjs board().
+ */
+import assert from 'node:assert/strict'
+import { caseTest } from 'fishball-test-helpers/cases'
+import { findAll, textOf } from 'fishball-test-helpers/react-shim'
+import { HARNESS, HOOK, Q, V3 } from './constants.mjs'
+import { DEFAULT_PROJECT, board, boardTab, pathOf, project, session, task } from './page.mjs'
+
+const H = V3.hook
+const C = V3.copy
+const norm = (s) => String(s).replace(/[\s\u00a0]+/g, ' ').trim()
+const truthy = (v) => v === true || v === 'true'
+
+// ------------------------------------------------------------------------------- the fixture (test data)
+const P = Object.freeze((() => {
+  const release = project('p_release', 'Release kit')
+  const distribution = project('p_distribution', 'Distribution', release)
+  const desktop = project('p_desktop', 'Desktop', distribution)
+  const mac = project('p_mac', 'macOS', desktop)
+  const spring = project('p_spring', 'Spring handoff')
+  return {
+    release, distribution, desktop, mac, spring,
+    signing: project('p_signing', 'Signing', mac), graphics: project('p_graphics', 'Cover artwork', release),
+    studio: project('p_studio', 'Studio notes'), empty: project('p_empty', 'Field research'), print: project('p_print', 'Print proofs', spring),
+  }
+})())
+/** Preorder: each parent before its children, siblings in creation order. */
+const PROJECTS = [DEFAULT_PROJECT, P.release, P.distribution, P.desktop, P.mac, P.signing, P.graphics, P.studio, P.empty, P.spring, P.print]
+const RELEASE_DIRECT = ['in_progress', 'blocked', 'awaiting_review', 'awaiting_review', 'watching', 'todo', 'done', 'dropped']
+/** `overrides` maps a task number to other options (a status change between frames). */
+function tasks(overrides = {}) {
+  const rows = [
+    [1, DEFAULT_PROJECT, 'todo'],
+    ...RELEASE_DIRECT.map((status, i) => [2 + i, P.release, status, i === 0 ? { sessions: [session('sessrel-fbtest-1', { state: 'running' })] } : {}]),
+    [10, P.signing, 'in_progress'], [11, P.graphics, 'done'], [12, P.studio, 'todo'], [13, P.print, 'done'], [14, P.print, 'dropped'],
+  ]
+  return rows.map(([n, p, status, more = {}]) => task(n, { project: p, status, ...more, ...(overrides[n] ?? {}) }))
+}
+const frame = (overrides, revision = 1) => ({ ...board(tasks(overrides), PROJECTS), revision })
+const OPEN = new Set(['in_progress', 'blocked', 'awaiting_review', 'watching', 'todo'])
+const tally = (list) => C.tally(list.length, list.filter((t) => OPEN.has(t.status)).length)
+/** The fixture tasks within Project `p`'s subtree. */
+const scopeOf = (list, p) => list.filter((t) => t.project_path === pathOf(p) || t.project_path.startsWith(pathOf(p) + V3.separator))
+
+// ------------------------------------------------------------------------------- readers
+const folders = (tab) => tab.byAttr(H.project).map((n) => n.props[H.project])
+const summaryText = (tab) => norm(textOf(tab.byAttr(HOOK.summary)[0] ?? { children: [] }))
+const toggle = (tab) => tab.action(V3.action.toggleCompleted)[0]
+const cards = (tab) => tab.byAttr(Q.hook.task).map((n) => n.props[Q.hook.task])
+/** The breadcrumb jumps the owner can see: a jump inside a `hidden` element (the closed "…" list) does not count. */
+function crumbs(tab) {
+  const parents = new Map(tab.walk().map(({ node, parent }) => [node, parent]))
+  const hidden = (n) => { for (let at = n; at; at = parents.get(at)) if (truthy(at.props?.hidden) || at.props?.hidden === '') return true; return false }
+  return tab.byAttr(H.crumb).filter((n) => !hidden(n)).map((n) => n.props[H.crumb])
+}
+const current = (tab) => norm(textOf(findAll(tab.byAttr(H.breadcrumb), (n) => n.props?.[H.current] === 'page')[0] ?? { children: [] }))
+async function home(c, overrides) {
+  const tab = await boardTab(c, { open: null })
+  await tab.deliver(frame(overrides))
+  return tab
+}
+async function inProject(c, p) {
+  const tab = await boardTab(c, { open: p.id })
+  await tab.deliver(frame())
+  return tab
+}
+
+export function registerProjectCases() {
+  // ================================================================ Home (EP, BVA over the completed roots)
+  caseTest('TBPV-EP-01', 'Home', 'Home shows the root folders (empty Field research included) with "<n> tasks · <m> unfinished", no child folder and no task card; the summary counts every task as All projects', async (c) => {
+    const tab = await home(c)
+    const all = tasks()
+    assert.deepEqual(cards(tab), [], 'no task card on Home')
+    assert.deepEqual(folders(tab), [DEFAULT_PROJECT, P.release, P.studio, P.empty].map((p) => p.id), 'the visible roots in order')
+    for (const p of [DEFAULT_PROJECT, P.release, P.studio, P.empty]) {
+      const row = tab.folder(p.id)
+      assert.equal(row.props[HOOK.ariaLabel], p.name + ', ' + tally(scopeOf(all, p)), 'the row of ' + p.name)
+    }
+    assert.ok(summaryText(tab).includes(C.all) && summaryText(tab).includes(tally(all)), 'the header: ' + summaryText(tab))
+    assert.ok(norm(tab.text()).includes(C.projects), 'the Projects heading')
+  })
+  caseTest('TBPV-BVA-01', 'one completed root', 'a root whose whole subtree is done / dropped is hidden; "Show completed (1)" reveals it and becomes "Hide completed (1)"; the header text never changes', async (c) => {
+    const tab = await home(c)
+    const header = summaryText(tab)
+    assert.ok(!folders(tab).includes(P.spring.id), 'Spring handoff is hidden')
+    assert.deepEqual([norm(textOf(toggle(tab))), String(toggle(tab).props[H.pressed])], [C.toggle(false, 1), 'false'])
+    await tab.press(toggle(tab), 'Show completed')
+    assert.ok(folders(tab).includes(P.spring.id), 'revealed')
+    assert.deepEqual([norm(textOf(toggle(tab))), String(toggle(tab).props[H.pressed])], [C.toggle(true, 1), 'true'])
+    assert.equal(summaryText(tab), header, 'the header counts are unchanged')
+    await tab.press(toggle(tab), 'Hide completed')
+    assert.equal(summaryText(tab), header)
+    assert.ok(!folders(tab).includes(P.spring.id))
+  })
+  caseTest('TBPV-BVA-01', 'no completed root', 'with no completed root there is no Show completed toggle', async (c) => {
+    const tab = await home(c, { 13: { status: 'todo' } })
+    assert.equal(toggle(tab), undefined)
+    assert.ok(folders(tab).includes(P.spring.id))
+  })
+  caseTest('TBPV-ST-01', 'close last → reopen', 'closing Studio notes\' last open task hides it (Show completed (2)); reopening a task two levels below Spring handoff shows that root again without the toggle; the header total stays the same', async (c) => {
+    const tab = await home(c)
+    const total = C.tally(tasks().length, 0).split(' · ')[0]
+    await tab.deliver(frame({ 12: { status: 'done' } }, 2))
+    assert.ok(!folders(tab).includes(P.studio.id), 'the completed root is hidden')
+    assert.equal(norm(textOf(toggle(tab))), C.toggle(false, 2))
+    await tab.deliver(frame({ 12: { status: 'done' }, 13: { status: 'todo' } }, 3))
+    assert.ok(folders(tab).includes(P.spring.id), 'the reopened task\'s root reappears')
+    assert.equal(norm(textOf(toggle(tab))), C.toggle(false, 1))
+    assert.ok(summaryText(tab).includes(total), 'the total is unchanged: ' + summaryText(tab))
+  })
+
+  // ================================================================ a Project (EP)
+  caseTest('TBPV-EP-02', 'Project view', 'Release kit: the breadcrumb Home / Release kit, a trash, its child folders (completed Cover artwork included) before the status sections, and only its 8 direct tasks in the fixed section order; the summary counts its 10-task subtree as Project + subprojects', async (c) => {
+    const tab = await home(c)
+    await tab.press(tab.folder(P.release.id), 'Release kit')
+    assert.equal(current(tab), P.release.name)
+    assert.ok(crumbs(tab).includes(V3.home), 'Home is a jump')
+    assert.equal(tab.action(V3.action.deleteProject).length, 1, 'the trash')
+    assert.deepEqual(folders(tab), [P.distribution.id, P.graphics.id], 'the direct child folders only')
+    const all = tasks()
+    assert.equal(tab.folder(P.graphics.id).props[HOOK.ariaLabel], P.graphics.name + ', ' + tally(scopeOf(all, P.graphics)))
+    await openClosed(tab)
+    const direct = all.filter((t) => t.project_id === P.release.id).map((t) => t.id)
+    assert.deepEqual([...cards(tab)].sort(), [...direct].sort(), 'only direct tasks, each once')
+    const sections = tab.byAttr(H.section).map((n) => n.props[H.section])
+    assert.deepEqual(sections, V3.order.filter((s) => RELEASE_DIRECT.includes(s)), 'the fixed section order')
+    const order = tab.walk().map((e) => e.node)
+    assert.ok(order.indexOf(tab.folder(P.graphics.id)) < order.indexOf(tab.byAttr(H.section)[0]), 'folders before sections')
+    const text = summaryText(tab)
+    assert.ok(text.includes(C.scope) && text.includes(tally(scopeOf(all, P.release))), 'the subtree summary: ' + text)
+  })
+  caseTest('TBPV-EP-03', 'Default', 'the Default Project has no trash; Home has none either', async (c) => {
+    const tab = await inProject(c, DEFAULT_PROJECT)
+    assert.equal(current(tab), DEFAULT_PROJECT.name)
+    assert.deepEqual(tab.action(V3.action.deleteProject), [])
+    await tab.press(tab.byAttr(H.crumb, V3.home)[0], 'Home')
+    assert.deepEqual(tab.action(V3.action.deleteProject), [])
+  })
+  caseTest('TBPV-ST-02', 'sections', 'open sections start expanded and closed ones collapsed; a section toggle folds and unfolds its cards', async (c) => {
+    const tab = await inProject(c, P.release)
+    for (const s of V3.order.filter((x) => RELEASE_DIRECT.includes(x))) {
+      assert.equal(truthy(tab.byAttr(H.sectionToggle, s)[0]?.props[H.expanded]), !V3.closed.includes(s), s + ' disclosure')
+    }
+    const todo = tab.byAttr(H.sectionToggle, 'todo')[0]
+    await tab.press(todo, 'To do')
+    assert.ok(!cards(tab).includes(tasks()[6].id), 'folded')
+    await tab.press(tab.byAttr(H.sectionToggle, 'todo')[0], 'To do again')
+    assert.ok(cards(tab).includes(tasks()[6].id), 'unfolded')
+  })
+
+  // ================================================================ the breadcrumb (BVA over the depth)
+  for (const [label, p, omitted] of [['depth 2', P.distribution, []], ['depth 3', P.desktop, [P.release]], ['depth 5', P.signing, [P.release, P.distribution, P.desktop]]]) {
+    caseTest('TBPV-BVA-02', label, (omitted.length ? 'a ' + label + ' path collapses ' + omitted.map((x) => x.name).join(', ') + ' behind "…"; Home, the parent and the current folder stay; the list jumps to an omitted level' : 'a ' + label + ' path shows every level, no "…"'), async (c) => {
+      const tab = await inProject(c, p)
+      assert.equal(current(tab), p.name)
+      assert.ok(crumbs(tab).includes(V3.home) && crumbs(tab).includes(p.parent.id), 'Home and the parent are jumps: ' + JSON.stringify(crumbs(tab)))
+      const more = tab.action(V3.action.ancestors)[0]
+      if (!omitted.length) { assert.equal(more, undefined, 'no ellipsis'); return }
+      assert.equal(String(more.props[H.expanded]), 'false')
+      for (const o of omitted) assert.ok(!crumbs(tab).includes(o.id), o.name + ' is collapsed')
+      await tab.press(more, '…')
+      assert.equal(String(tab.action(V3.action.ancestors)[0].props[H.expanded]), 'true')
+      assert.deepEqual(crumbs(tab).filter((id) => omitted.some((o) => o.id === id)), omitted.map((o) => o.id), 'the omitted levels in order')
+      await tab.press(tab.byAttr(H.crumb, omitted.at(-1).id)[0], omitted.at(-1).name)
+      assert.equal(current(tab), omitted.at(-1).name, 'jumped')
+    })
+  }
+
+  // ================================================================ delete (ST)
+  for (const [label, target, landing] of [['a root', P.release, null], ['a nested folder', P.desktop, P.distribution]]) {
+    caseTest('TBPV-ST-03', label, 'trash → the server\'s preview in a dialog (Delete <path>?, Projects / Tasks / Sessions / destination) → Cancel sends nothing → trash → Delete posts the token once → the next frame without the folder lands on ' + (landing ? 'its nearest surviving ancestor' : 'Home'), async (c) => {
+      const tab = await inProject(c, target)
+      const preview = { id: target.id, project_path: pathOf(target), project_ids: [target.id], projects: 6, task_ids: [], tasks: 10, sessions: 3, destination: { id: V3.defaultId, project_path: V3.defaultName }, confirm_token: 'fbtest-token' }
+      const calls = []
+      tab.answer(V3.route, (call) => {
+        calls.push(call.json())
+        return call.json()?.confirm_token
+          ? { status: HARNESS.ok, json: { ok: true, revision: 2, deleted: { operation_id: 'fbtest-op', id: target.id, project_path: preview.project_path, removed_project_ids: [target.id], task_ids: [], destination: preview.destination, sessions: [] } } }
+          : { status: HARNESS.ok, json: { ok: true, revision: 1, preview } }
+      })
+      await tab.press(tab.action(V3.action.deleteProject)[0], 'trash')
+      assert.deepEqual(calls, [{ id: target.id }], 'the trash asks the server for the preview')
+      const dialog = () => tab.byAttr(H.deleteDialog)[0]
+      assert.ok(dialog(), 'the dialog opens')
+      const text = norm(textOf(dialog()))
+      assert.ok(text.includes(C.deleteTitle) && pathOf(target).split(V3.separator).every((name) => text.includes(name)), 'the title names the path: ' + text)
+      for (const [labelText, value] of [[C.rows.projects, 6], [C.rows.tasks, 10], [C.rows.sessions, 3], [C.rows.destination, V3.defaultName]]) {
+        assert.ok(text.includes(labelText) && text.includes(String(value)), labelText + ' ' + value + ': ' + text)
+      }
+      await tab.press(tab.action(V3.action.cancel, [dialog()])[0], 'Cancel')
+      assert.equal(dialog(), undefined, 'cancelled')
+      assert.equal(calls.length, 1, 'Cancel sends nothing')
+      await tab.press(tab.action(V3.action.deleteProject)[0], 'trash again')
+      await tab.press(tab.action(V3.action.confirmDelete, [dialog()])[0], 'Delete project')
+      assert.deepEqual(calls.at(-1), { id: target.id, confirm_token: preview.confirm_token })
+      assert.equal(calls.filter((b) => b.confirm_token).length, 1, 'one confirm')
+      const removed = new Set([target.id])
+      for (const p of PROJECTS) if (p.parent && removed.has(p.parent.id)) removed.add(p.id)
+      const left = PROJECTS.filter((p) => !removed.has(p.id))
+      await tab.deliver({ ...board(tasks().filter((t) => !removed.has(t.project_id)), left), revision: 3 })
+      if (landing) assert.equal(current(tab), landing.name, 'the nearest surviving ancestor')
+      else assert.ok(folders(tab).includes(P.studio.id) && cards(tab).length === 0, 'Home')
+    })
+  }
+
+  // ================================================================ no progress measure (EP over the screens)
+  caseTest('TBPV-EP-04', 'no progress', 'neither Home nor a Project draws a meter, a progress bar, an average or a percentage', async (c) => {
+    const tab = await home(c)
+    const check = (where) => {
+      assert.deepEqual(tab.all().filter((n) => C.goneRoles.includes(n.props?.role) || n.props?.[Q.hook.average] !== undefined).map((n) => n.tag), [], where + ': no meter')
+      assert.ok(!C.gone.test(tab.text()), where + ': no average or percentage: ' + norm(tab.text()).slice(0, 300))
+    }
+    check('Home')
+    await tab.press(tab.folder(P.release.id), 'Release kit')
+    await openClosed(tab)
+    check('Release kit')
+  })
+}
+/** Opens the collapsed closed sections of the current Project. */
+async function openClosed(tab) {
+  for (const s of V3.closed) {
+    const t = tab.byAttr(H.sectionToggle, s)[0]
+    if (t && !truthy(t.props[H.expanded])) await tab.press(t, s)
+  }
+}
