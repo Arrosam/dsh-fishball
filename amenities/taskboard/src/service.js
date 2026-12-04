@@ -146,8 +146,8 @@ export function createService({ store, sessions, stateOf, scheduler, instance, m
   const closeTask = (close) => enqueueClose(() => closeNow(close))
   async function closeNow({ taskId, check, reason, endReason, noticePrefix, change, record = (doc) => doc, notice, ownerApproval, operationId }) {
     if (!store.canWrite()) throw refusal(CODE.unavailable)
-    const claimed = store.read().deletion
-    if (claimed && claimOf(store.read()).tasks.has(taskId) && claimed.operation_id !== operationId) throw refusal(CODE.projectDeleting)
+    const current = store.read()
+    if (claimOf(current)?.tasks.has(taskId) && current.deletion.operation_id !== operationId) throw refusal(CODE.projectDeleting)
     await check(store.read())
     const unhold = scheduler.hold(taskId)
     try {
@@ -406,6 +406,7 @@ export function createService({ store, sessions, stateOf, scheduler, instance, m
    */
   async function finishDeletion() {
     const claim = store.read().deletion
+    if (!claim) return undefined
     const unhold = claim.task_ids.map((taskId) => scheduler.hold(taskId))
     try {
       for (const taskId of claim.task_ids) {
