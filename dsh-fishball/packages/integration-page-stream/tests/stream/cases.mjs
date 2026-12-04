@@ -140,6 +140,9 @@ export function registerStreamCases() {
       if (!browser) return
 
       // R1/R2/R7: DSH's real page, every panel, 0 → 1 → 5 amenity topics, the Task board shown and hidden.
+      // DSH draws a conversation's header actions (the Task board's "Open task board" among them) only once the
+      // conversation has a turn; an empty session shows the hero view without them. One ordinary turn first.
+      await h.call('turn', { sessionId: f.manager })
       const page = await openPage(h)
       f.pageReady = await page.ready()
       const counts = {}
