@@ -120,7 +120,7 @@ const checkArgs = (args, keys) => {
   const extra = extraKey(args, keys)
   if (extra !== undefined) invalid(extra)
 }
-const takenUnder = (doc, parentId, name, except) => doc.projects.some((project) => project.parent_project_id === parentId && project.name === name && project.id !== except)
+const takenUnder = (doc, parent, name, except) => doc.projects.some((project) => project.parent_project_id === parent && project.name === name && project.id !== except)
 const ARGS = Object.freeze({
   [PROJECT.action.create]: Object.freeze(['action', 'name', 'parent_project_id']),
   [PROJECT.action.rename]: Object.freeze(['action', 'id', 'name']),
@@ -137,10 +137,10 @@ export function projectArgs(args) {
 /** Create one folder under an existing Project or at Home; only create ever sets a parent. */
 export function createProject(doc, args, newId) {
   const name = projectName(args.name, 'name')
-  const parentId = args.parent_project_id ?? null
-  if (parentId !== null) projectById(doc, parentId, 'parent_project_id')
-  if (takenUnder(doc, parentId, name)) throw refusal(CODE.projectNameTaken, 'name')
-  const project = { id: newId(ID.project), name, parent_project_id: parentId }
+  const parent = args.parent_project_id ?? null
+  if (parent !== null) projectById(doc, parent, 'parent_project_id')
+  if (takenUnder(doc, parent, name)) throw refusal(CODE.projectNameTaken, 'name')
+  const project = { id: newId(ID.project), name, parent_project_id: parent }
   return { doc: { ...doc, projects: [...doc.projects, project] }, id: project.id }
 }
 
