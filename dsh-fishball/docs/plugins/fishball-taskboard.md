@@ -473,3 +473,7 @@ fine), records `reset`, and imports nothing: no tasks, memos, bindings, reviews 
 is an empty board with Default Project. A later restart never wipes again. If a delete fails the board
 stays unavailable (503 `board-unavailable`, no tools) until a restart succeeds. The shared per-session
 `taskboard_sessions` domain is never opened, and no remote session is stopped by the reset.
+
+**Known leftovers (by the owner's decision, 2026-12-04):** the shared `taskboard_sessions` table keeps
+its old Fishball manager row; v3 never reads or writes it, and it is not ours to erase. The v2
+rollback's `*.rollback-*.bak` copies beside the old store files are the owner's own backups and stay.
