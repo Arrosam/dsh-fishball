@@ -66,7 +66,7 @@ StepRun = { id: 'ps_<uuid>', name, instruction, review,          // copied from 
             endedAt? }
 ```
 
-- **Copy on use, never by reference.** Attaching a procedure to a task deep-copies its stages and assigns step IDs. Updating or deleting the library record afterwards changes no task ([Q8](OPEN-QUESTIONS.md#q8)). `source` is provenance only; a deleted source is not an error.
+- **Copy on use, never by reference.** Attaching a procedure to a task deep-copies its stages and assigns step IDs. Updating or deleting the library record afterwards changes no task. `source` is provenance only; a deleted source is not an error.
 - **Temporary procedure:** the same shape with `source: null`, given inline. It exists only on that task. To reuse it, Fishball saves it as a library procedure explicitly.
 - Steps of stage `stage` are `open`, `review`, `done` or `skipped`. Earlier stages hold only `done`/`skipped`; later stages only `pending`.
 - `Binding` gains `stepId: string | null`. **Invariant:** every live binding of a procedure task with an incomplete procedure names an `open` or `review` step of the current stage. A completed procedure's task takes bindings with `stepId: null` (rework after Send back, §2.5).
@@ -97,7 +97,7 @@ A stage is **complete** when all its steps are `done` or `skipped`. Completing t
 Only by an explicit call: `taskboard_step {taskId, stepId, action: 'done', expectedVersion?, review?}`. No model judgement or worker return completes a step; the auto-update still only appends notes. In one serialized operation, using the shared close sequence restricted to that step's bindings:
 
 1. Check: task open, procedure incomplete, step in the current stage and `open`. A `review: true` step needs `review: {whatToReview, howToVerify}` and every session of that step verified idle (the existing `workersRefusal`).
-2. **Non-review step:** stop that step's sessions → commit {detach them (end reason `closed`), step `done`, advance if the stage is complete} → release them → record outcomes. Outcomes are the existing `released / stopped / failed / detached`; a failure is told to Fishball as today.
+2. **Non-review step:** stop that step's sessions ([Q11](OPEN-QUESTIONS.md#q11)) → commit {detach them (end reason `closed`), step `done`, advance if the stage is complete} → release them → record outcomes. Outcomes are the existing `released / stopped / failed / detached`; a failure is told to Fishball as today.
 3. **Review step:** no stop. Commit {step `review` with the review record}. The step's idle sessions stay attached for rework. If no other session of the task is running and the gate (§2.3) does not apply, the task becomes `blocked` / `step_review`. That state waits on the owner and never wakes Fishball, like Awaiting review. If a parallel sibling is still `open` without a session, the gate takes precedence because Fishball has to act.
 4. **Completing the last stage** with `review` given in the same call: the task enters `awaiting_review` with that task review. Without it the task stays `in_progress` and wakes Fishball (unattended) with the fixed instruction to file the review.
 
@@ -133,7 +133,7 @@ Each action writes an activity line (`ACTIVITY.step`, fixed text with step ID an
 | `blocked → blocked` | Allowed only on a `next_step` gate, to add an authored hook (§2.3). |
 | Attach | `stepId` required while the procedure is incomplete: `STEP_REQUIRED`; `STEP_NOT_OPEN` for a step not `open` in the current stage; `STEP_ALREADY_STAFFED` if that step already has a live binding (one session per step, as the owner specified "each with its own session"). Todo → in_progress (rule 3) and gate → in_progress both happen in the attach commit. |
 | Running / waiting sessions | Unchanged rules 0 and 1. A step-review step whose session runs again: the review is superseded and the step is `open` again (rework), as a running session supersedes a task review today. |
-| Owner **Approve** on a step review | Same route and checks (review ID, workers idle). The step becomes `done`; its sessions go through the step close sequence; the stage may advance (gate) or complete (task `in_progress`, wakes to file the task review). Not a task close: one information notice and no wake. The gate or completion produces the wake. |
+| Owner **Approve** on a step review ([Q8](OPEN-QUESTIONS.md#q8)) | Same route and checks (review ID, workers idle). The step becomes `done`; its sessions go through the step close sequence; the stage may advance (gate) or complete (task `in_progress`, wakes to file the task review). Not a task close: one information notice and no wake. The gate or completion produces the wake. |
 | Owner **Send back** on a step review | Same route and checks. The step becomes `open` and the task `todo`. Idle sessions stay attached, with one owner-instruction wake keyed by the review ID. This is exactly the task-level Send back, scoped to the step. |
 | Owner Drop / close of any kind | Unchanged. Additionally, a `review` step is set back to `open` and its record dropped, so a reopened task never carries a stale step review. |
 | Owner Reopen | Unchanged: todo, no session. The snapshot and step states are kept. Fishball continues (attach to an open step) or rewinds (`redo`). |
