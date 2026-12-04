@@ -1358,7 +1358,11 @@ window.__ModuleLoader__.load({
         return done
       }
       const approve = (task) => act(BOARD.owner.approve, task)
-      const navigate = (projectId) => { navigated.current = true; setLocation(projectId); setPending(undefined); setMenuOpen(false); write.clear() }
+      // A deletion moves the view itself and keeps its outcome line; the owner's own navigation clears it.
+      const navigate = (projectId, keepOutcome = false) => {
+        navigated.current = true; setLocation(projectId); setPending(undefined); setMenuOpen(false)
+        if (!keepOutcome) write.clear()
+      }
       const sectionKey = (status) => JSON.stringify([here, status])
       // Open statuses start expanded, closed ones folded; each folder keeps its own choice.
       const sectionOpen = (status) => sections.get(sectionKey(status)) ?? BOARD.open.includes(status)
@@ -1372,7 +1376,7 @@ window.__ModuleLoader__.load({
         const preview = deleting
         const { done } = await deleteRequest({ id: preview.id, confirm_token: preview.confirm_token })
         setDeleting(undefined)
-        if (done) navigate(forest.byId.get(preview.id)?.parent_project_id ?? BOARD.home)
+        if (done) navigate(forest.byId.get(preview.id)?.parent_project_id ?? BOARD.home, true)
       }
       const view = {
         t, clock, pending, busy: write.busy, quote, act, approve, location: here, defaultProjectId: board.defaultProjectId,

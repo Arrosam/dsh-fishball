@@ -287,7 +287,9 @@ row(world, 'TBW-V3-02', 'unlocked block', 'a dependency-blocked task unlocked by
   await tb.quiet()
   const carried = wakeNotices(await tb.notices(later)).filter((n) => n.text.includes(other))
   assert.ok(carried.length >= 1 && carried.some((n) => n.text.includes(waiting)), 'the independent wake carries the unlocked task: ' + json(carried.map((n) => n.text)))
-})row(world, 'TBW-V3-03', 'edits are not new work', 'an in_progress task woken at an owner stop, then retitled, given a note and moved: the next Task Board-only stop (a board turn started by another task\'s reopen) does not wake it again', async (tb) => {
+})
+
+row(world, 'TBW-V3-03', 'edits are not new work', 'an in_progress task woken at an owner stop, then retitled, given a note and moved: the next Task Board-only stop (a board turn started by another task\'s reopen) does not wake it again', async (tb) => {
   const id = await inProgressUnattached(tb, 'edited after wake')
   await tb.quiet()
   const mark = await tb.noticeMark()
