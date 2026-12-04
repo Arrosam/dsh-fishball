@@ -320,7 +320,7 @@ row(world, 'TBP-EP-05', 'read by project', 'read {project} answers only the fold
 })
 
 // ================================================================= the board view and its frame (EP)
-row(world, 'TBP-EP-06', 'board view', 'creating an empty folder raises the revision and publishes one more fishball-taskboard frame whose board lists it; the view has defaultProjectId and projects, and no progress, parentId or subtasks key anywhere', async (tb) => {
+row(world, 'TBP-EP-06', 'board view', 'creating an empty folder raises the revision and publishes one more fishball-taskboard frame whose board lists it; the view has defaultProjectId, projects and home (every task by status), and no progress, parentId or subtasks key anywhere', async (tb) => {
   assert.ok(await tb.call('coreWatch', { kind: FAKE_CORE.watch.topic, name: FAKE_CORE.topic }), 'the topic offers onChange')
   const before = await tb.call('coreFrame', { topic: FAKE_CORE.topic })
   const p = await tb.createProject(FIXTURE.name('empty frame'))
@@ -332,6 +332,7 @@ row(world, 'TBP-EP-06', 'board view', 'creating an empty folder raises the revis
   await tb.addOne(FIXTURE.title('view task'), {}, p.id)
   const board = await tb.board()
   assert.equal(board.defaultProjectId, PROJECT.defaultId)
+  assert.deepEqual(board.home, counts(Object.fromEntries(Object.values(STATUS).map((s) => [s, board.tasks.filter((t) => t.status === s).length]))), 'home counts every task on the board')
   const keys = keysDeep(board)
   assert.deepEqual(REMOVED.keys.filter((k) => keys.has(k)), [], 'no removed key in the view')
 })

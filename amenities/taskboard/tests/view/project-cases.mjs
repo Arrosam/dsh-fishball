@@ -174,16 +174,23 @@ export function registerProjectCases() {
     })
   }
 
-  // ================================================================ delete (ST)
-  for (const [label, target, landing] of [['a root', P.release, null], ['a nested folder', P.desktop, P.distribution]]) {
-    caseTest('TBPV-ST-03', label, 'trash → the server\'s preview in a dialog (Delete <path>?, Projects / Tasks / Sessions / destination) → Cancel sends nothing → trash → Delete posts the token once → the next frame without the folder lands on ' + (landing ? 'its nearest surviving ancestor' : 'Home'), async (c) => {
+  // ================================================================ delete (ST, DT over the receipt's outcomes)
+  // The lead (2026-12-04): the answer's line is "Project deleted: <name>." and, when a session's outcome is failed or
+  // unknown, names those sessions by short id (answer order) as only detached, Fishball told.
+  const DELETE_ROWS = [
+    ['a root', P.release, null, []],
+    ['a nested folder, one failed and one unknown session', P.desktop, P.distribution, ['failed', 'released', 'unknown', 'stopped']],
+  ]
+  for (const [label, target, landing, outcomes] of DELETE_ROWS) {
+    caseTest('TBPV-ST-03', label, 'trash → the server\'s preview in a dialog (Delete <path>?, Projects / Tasks / Sessions / destination) → Cancel sends nothing → trash → Delete posts the token once → the outcome line → the next frame without the folder lands on ' + (landing ? 'its nearest surviving ancestor' : 'Home'), async (c) => {
       const tab = await inProject(c, target)
       const preview = { id: target.id, project_path: pathOf(target), project_ids: [target.id], projects: 6, task_ids: [], tasks: 10, sessions: 3, destination: { id: V3.defaultId, project_path: V3.defaultName }, confirm_token: 'fbtest-token' }
+      const sessions = outcomes.map((outcome, i) => ({ taskId: 't_fbtest_' + i, bindingId: 'b_fbtest_' + i, sessionId: 'session-' + i + 'abcdef-fbtest', targetId: 't-fbtestviewaaaaaaaa', outcome }))
       const calls = []
       tab.answer(V3.route, (call) => {
         calls.push(call.json())
         return call.json()?.confirm_token
-          ? { status: HARNESS.ok, json: { ok: true, revision: 2, deleted: { operation_id: 'fbtest-op', id: target.id, project_path: preview.project_path, removed_project_ids: [target.id], task_ids: [], destination: preview.destination, sessions: [] } } }
+          ? { status: HARNESS.ok, json: { ok: true, revision: 2, deleted: { operation_id: 'fbtest-op', id: target.id, project_path: preview.project_path, removed_project_ids: [target.id], task_ids: [], destination: preview.destination, sessions } } }
           : { status: HARNESS.ok, json: { ok: true, revision: 1, preview } }
       })
       await tab.press(tab.action(V3.action.deleteProject)[0], 'trash')
@@ -201,7 +208,11 @@ export function registerProjectCases() {
       await tab.press(tab.action(V3.action.deleteProject)[0], 'trash again')
       await tab.press(tab.action(V3.action.confirmDelete, [dialog()])[0], 'Delete project')
       assert.deepEqual(calls.at(-1), { id: target.id, confirm_token: preview.confirm_token })
-      assert.equal(calls.filter((b) => b.confirm_token).length, 1, 'one confirm')
+      assert.equal(calls.filter((x) => x.confirm_token).length, 1, 'one confirm')
+      const unstopped = sessions.filter((s) => C.unstopped.includes(s.outcome)).map((s) => Q.copy.shortId(s.sessionId))
+      const line = unstopped.length ? C.deletedUnstopped(target.name, unstopped) : C.deleted(target.name)
+      const lines = [...tab.lines(Q.role.status), ...tab.lines(Q.role.alert)].map(norm)
+      assert.ok(lines.includes(norm(line)), 'the outcome line "' + line + '": ' + JSON.stringify(lines))
       const removed = new Set([target.id])
       for (const p of PROJECTS) if (p.parent && removed.has(p.parent.id)) removed.add(p.id)
       const left = PROJECTS.filter((p) => !removed.has(p.id))

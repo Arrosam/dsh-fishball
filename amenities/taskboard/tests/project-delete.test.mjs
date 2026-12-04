@@ -5,7 +5,8 @@
 // stop / release outcomes; refusals), ST (preview → stale → fresh preview → commit → replay → reopen), EP (tool and
 // route tokens, bodies). No implementation file was read.
 import assert from 'node:assert/strict'
-import { CODE, DEFAULT_DESTINATION, FAKE_CORE, FIXTURE, OWNER, PROJECT, ROUTE, STATUS, TARGET, TOOL } from './system/constants.mjs'
+import { sleep, until } from 'fishball-test-helpers/wait'
+import { CODE, DEFAULT_DESTINATION, FAKE_CORE, FIXTURE, OWNER, PROJECT, ROUTE, STATUS, TARGET, TOOL, WAIT } from './system/constants.mjs'
 import { refusedWith, row, setWorker, sortedKeys, worker } from './system/cases.mjs'
 import { assertStopThenRelease, closedTask, openTask, refusedRoute, reopen, reopenBodyOf, sessionOps } from './system/owner.mjs'
 import { json, sharedWorld } from './system/world.mjs'
@@ -143,6 +144,39 @@ row(world, 'TBP-DEL-ST-01', 'commit and replay', 'confirm drops every subtree ta
   assert.equal(r.status, ROUTE.status.ok, r.text)
   const reopened = await tb.task(f.t.done)
   assert.deepEqual([reopened.status, reopened.project_id], [STATUS.todo, PROJECT.defaultId])
+})
+
+// The lead (2026-12-04): while a deletion is claimed its tasks are held from host-forced statuses and wakes, and a retried
+// confirm with the same token resumes it and answers the same receipt.
+row(world, 'TBP-DEL-ST-02', 'claimed', 'while the confirm\'s session stops are held in flight: a member\'s idle session starting to run does not force its awaiting_review task to in_progress, nothing wakes for the members, and a second confirm with the same token answers the same receipt as the first', async (tb) => {
+  const f = await scope(tb, 'claimed')
+  const sessions = (await Promise.all(f.members.map((id) => tb.task(id)))).flatMap((t) => t.sessions.map((s) => s.sessionId))
+  for (const sessionId of sessions) await tb.call('coreSessionOps', { sessionId, answers: { [FAKE_CORE.sessionStop]: FAKE_CORE.opAnswer.hold } })
+  const { preview } = await tb.ok(TOOL.project, { action: action.delete, id: f.r.id })
+  const mark = await tb.noticeMark()
+  const first = del(tb, { id: f.r.id, confirm_token: preview.confirm_token })
+  let second
+  try {
+    assert.ok(await until(() => tb.call('coreSessionOpsHeld'), WAIT.untilMs, WAIT.pollMs), 'precondition: a stop is held')
+    const [{ sessionId: reviewSession }] = (await tb.task(f.t.review)).sessions
+    await setWorker(tb, reviewSession, { running: true })
+    await sleep(WAIT.quietMs)
+    const held = await tb.task(f.t.review)
+    assert.equal(held.status, STATUS.awaitingReview, 'a claimed task is not forced to in_progress: ' + json(held))
+    second = del(tb, { id: f.r.id, confirm_token: preview.confirm_token })
+  } finally {
+    // Release every stop as it is held (the answers table keeps holding each new stop).
+    let settled = false
+    Promise.allSettled([first, second].filter(Boolean)).then(() => { settled = true })
+    while (!settled) { await tb.call('coreSessionOpsRelease'); await sleep(WAIT.pollMs) }
+  }
+  const [a, b] = [await first, await second]
+  assert.equal(a?.ok, true, json(a))
+  assert.equal(b?.ok, true, 'the retried confirm resumes, not PROJECT_DELETING: ' + json(b))
+  assert.deepEqual(b.deleted, a.deleted, 'the same receipt')
+  await tb.quiet()
+  assert.deepEqual((await tb.notices(mark)).filter((n) => n.wake === true && f.members.some((id) => String(n.text).includes(id))).map((n) => n.text), [], 'no member wakes')
+  for (const id of f.members) assert.equal((await tb.task(id)).status, STATUS.dropped)
 })
 
 /** C §3.1 outcomes (the fake core's answers per session): a refused stop → failed; a refused release → stopped. */

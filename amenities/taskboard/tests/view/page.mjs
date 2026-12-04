@@ -65,9 +65,11 @@ function projectEntries(projects, tasks) {
     direct: tally((t) => t.project_id === p.id), subtree: tally((t) => within(p, byId.get(t.project_id))),
   }))
 }
-/** The board view (C §4: taskboard_read's value plus updater; V3: defaultProjectId and projects). */
+/** V3: counts by status over every task (the Home scope, hidden roots included). */
+const homeCounts = (tasks) => Object.fromEntries(V3.order.map((s) => [s, tasks.filter((t) => t.status === s).length]))
+/** The board view (C §4: taskboard_read's value plus updater; V3: defaultProjectId, projects and the Home scope's counts). */
 export function board(tasks, projects = []) {
-  return { ok: true, revision: 1, timeZone: FIXTURE.timeZone, paused: null, targets: [], tasks, memos: [], updater: { model: null }, defaultProjectId: V3.defaultId, projects: projectEntries(projects, tasks) }
+  return { ok: true, revision: 1, timeZone: FIXTURE.timeZone, paused: null, targets: [], tasks, memos: [], updater: { model: null }, defaultProjectId: V3.defaultId, projects: projectEntries(projects, tasks), home: homeCounts(tasks) }
 }
 
 // ------------------------------------------------------------------------------- the tab

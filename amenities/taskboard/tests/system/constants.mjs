@@ -128,7 +128,7 @@ export const ROUTE = Object.freeze({
   success: (status) => status >= 200 && status < 300,
 })
 /** C §4, V3: the board view's members beyond taskboard_read's. */
-export const BOARD_EXTRA_KEYS = Object.freeze(['updater', 'defaultProjectId', 'projects'])
+export const BOARD_EXTRA_KEYS = Object.freeze(['updater', 'defaultProjectId', 'projects', 'home'])
 export const POST_TASK_KEYS = Object.freeze(['id', 'title', 'note', 'status'])
 export const POST_MEMO_KEYS = Object.freeze(['id', 'text'])
 

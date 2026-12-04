@@ -31,7 +31,7 @@ row(world, 'TBS-EP-01', 'other session', 'another DSH session has none of the bo
   const other = await tb.session()
   assert.deepEqual(await tb.call('visibleTools', { sessionId: other, names: TOOLS }), Object.fromEntries(TOOLS.map((n) => [n, false])))
 })
-row(world, 'TBS-EP-02', 'read', '(updated, V3) taskboard_read answers the contract members; GET board adds updater, defaultProjectId and projects', async (tb) => {
+row(world, 'TBS-EP-02', 'read', '(updated, V3) taskboard_read answers the contract members; GET board adds updater, defaultProjectId, projects and home', async (tb) => {
   const read = await tb.read()
   for (const key of READ_KEYS) assert.ok(Object.hasOwn(read, key), 'read has ' + key + ': ' + json(Object.keys(read)))
   const board = await tb.board()

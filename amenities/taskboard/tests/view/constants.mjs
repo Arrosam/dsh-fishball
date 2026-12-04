@@ -246,6 +246,10 @@ export const V3 = Object.freeze({
     tally: (n, m) => n + ' task' + (n === 1 ? '' : 's') + ' · ' + m + ' unfinished',
     toggle: (shown, n) => (shown ? 'Hide' : 'Show') + ' completed (' + n + ')',
     deleteTitle: 'Delete ', deleteLabel: 'Delete project',
+    /** The lead (2026-12-04): a deletion's outcome line; `ids` the short ids of sessions whose outcome is in `unstopped`. */
+    deleted: (name) => 'Project deleted: ' + name + '.',
+    deletedUnstopped: (name, ids) => 'Project deleted: ' + name + '. These sessions could not be stopped or released and were only detached: ' + ids.join(', ') + '. Fishball has been told.',
+    unstopped: Object.freeze(['failed', 'unknown']),
     rows: Object.freeze({ projects: 'Projects to delete', tasks: 'Tasks to drop', sessions: 'Sessions to stop and release', destination: 'Task destination' }),
     /** Words of the removed progress measures; none may be drawn. */
     gone: /average|\d\s*%/i,

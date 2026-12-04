@@ -5,6 +5,7 @@ import assert from 'node:assert/strict'
 import { sleep } from 'fishball-test-helpers/wait'
 import { EXPIRY, FAKE_CORE, FIXTURE, MS_PER_SECOND, NTW, PLUGIN_ID, PROJECT, ROUTE, ROUTINE, SESSION_STATE, STATUS, TARGET, TOOL, WAIT, WAITING, WAKE_ENTRY, WAKE_TEXT } from './system/constants.mjs'
 import { statusChange, inProgressUnattached, row, setWorker, worker } from './system/cases.mjs'
+import { closedTask, reopen, reopenBodyOf } from './system/owner.mjs'
 import { failed, json, sharedWorld } from './system/world.mjs'
 
 const world = sharedWorld('tb-wake')
@@ -286,4 +287,26 @@ row(world, 'TBW-V3-02', 'unlocked block', 'a dependency-blocked task unlocked by
   await tb.quiet()
   const carried = wakeNotices(await tb.notices(later)).filter((n) => n.text.includes(other))
   assert.ok(carried.length >= 1 && carried.some((n) => n.text.includes(waiting)), 'the independent wake carries the unlocked task: ' + json(carried.map((n) => n.text)))
+})row(world, 'TBW-V3-03', 'edits are not new work', 'an in_progress task woken at an owner stop, then retitled, given a note and moved: the next Task Board-only stop (a board turn started by another task\'s reopen) does not wake it again', async (tb) => {
+  const id = await inProgressUnattached(tb, 'edited after wake')
+  await tb.quiet()
+  const mark = await tb.noticeMark()
+  await tb.ownerTurn()
+  await wakesOf(tb, id, mark, 1)
+  const p = await tb.createProject(FIXTURE.name('edited wake'))
+  await tb.ok(TOOL.update, { id, title: FIXTURE.title('edited title'), note: FIXTURE.title('edited note') })
+  assert.equal((await tb.move(id, p.id))?.ok, true)
+  const other = await closedTask(tb, 'board turn source', STATUS.done)
+  await tb.quiet()
+  const ends = (await tb.call('turnEnds', { sessionId: tb.manager })).length
+  const before = await tb.noticeMark()
+  await tb.call('coreBudget', { turns: 1 })
+  assert.equal((await reopen(tb, await reopenBodyOf(tb, other))).status, ROUTE.status.ok)
+  await tb.quiet()
+  await tb.call('coreBudget', { turns: 0 })
+  assert.equal((await tb.call('turnEnds', { sessionId: tb.manager })).length - ends, 1, 'precondition: one board-started turn settled')
+  const notices = await tb.notices(before)
+  const reopenAt = notices.findIndex((n) => n.wake === true && String(n.text).includes(other))
+  assert.ok(reopenAt >= 0 && notices[reopenAt].startedTurn, 'the reopen wake started the board turn: ' + json(notices.map((n) => n.text)))
+  assert.deepEqual(wakeNotices(notices.slice(reopenAt + 1)).filter((n) => n.text.includes(id)).map((n) => n.text), [], 'the board-only stop does not re-wake the edited task')
 })
