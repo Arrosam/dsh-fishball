@@ -4,7 +4,7 @@
     "test": "node ../../dsh-fishball/scripts/test.mjs fishball-taskboard"
   },
   "version": "1.1.0-alpha.1",
-  "description": "Fishball's own task board: it attaches managed sessions to tasks, enforces task statuses in host code, wakes Fishball per task when no attached session runs, and records returning sessions' progress with an owner-picked model. Needs fishball-core in the same DSH.",
+  "description": "Fishball's own task board: it attaches managed sessions to tasks, enforces task statuses in host code, wakes Fishball per task when no attached session runs, and keeps independent tasks in nested Projects and records returning sessions' notes with an owner-picked model. Needs fishball-core in the same DSH.",
   "icon": "./assets/fishball-taskboard-icon.svg",
   "license": "MIT",
   "repository": {

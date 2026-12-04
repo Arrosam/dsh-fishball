@@ -517,13 +517,21 @@ The user: the English original of a managed session's question must never reach 
 | High risk and incomplete arguments (the user, 2026-11-30, final) | Without `escalate`, two kinds of request could only be rejected. High risk: the connector's owner switch (`requests.allowHighRisk`, refusal `allow-needs-low-risk`) is removed and the switch moves into Fishball ("This high-risk switch should be in Fishball. That way the requests still come in, and inside Fishball you can ask the user for approval through the question card"). Core's setting `approvals.highRiskNeedsUser` (default on, a switch on core's settings page): when on, Fishball's `approval_answer` with `allow` and risk `high` is refused by core before sending unless it carries `userApproval: {cardId, questionId}` naming one of Fishball's own question cards whose answer the user gave and DSH delivered, picking the option Fishball marked `approve: true` (`ask_user` option field; at most one per single-choice question). A skip, free text or another option approves nothing; one approval allows one request (used up; given back if the connector refuses the allow). The gate covers `approval_answer` and `prompt_answer` (a managed session's showing prompt), on the model's calls and on a plugin's scoped bridge client alike; a call that may have reached the connector keeps its approval spent. When off, Fishball allows high risk on its own judgment. Core strips `userApproval` before the call; risk and reason are still sent and logged (`src/asks/high-risk.js`). Known limit: the gate trusts the risk Fishball names; a call it labels `low` is not gated (the persona's rubric decides). The approval is bound to one request (the user, 2026-11-30): a question with an approve option must name `request: {sessionId, requestId}` (the permission's approvalId, or the prompt's promptId), and the gate accepts it only for the allow of that session and request; a settled card keeps the bound requests (`approvedRequests`). On the card the approving option shows a small shield and "Choosing this approves one high-risk request" so the user sees what that choice authorises. A grant stays low risk only (`grant-needs-low-risk`). Incomplete or truncated arguments are always rejected by the connector before any offer, telling the session to split it into shorter calls; the `requests.autoRejectIncompleteArguments` switch is removed. Stored values of the removed connector settings are ignored. |
 | Fishball notice (2026-11-29, kept) | Every new row of the pile (Fishball's own questions) is announced with embed-UI's `notify`, `important: true` (`src/asks/notices.js`): one notice per feed change, "Fishball: <row title>" for one row, "Fishball: N questions need your answer" for several, to the hosted parent's DSH or every connected target when standalone. Rows already pending, at start or announced earlier, are never announced again while their card stays open. A refused notice is logged. The persona tells Fishball not to send its own notice for them. |
 
+## Task Board v3: Projects
+
+The owner-approved [v3 design](<../docs/design/taskboard-v3/README.md>) (implemented 2026-12-04) replaces
+the task tree with flat tasks in nestable Projects (board folders with a Default Project), drops
+task progress, makes Send back decide the filed review, and lets only unattended In progress work
+wake Fishball by its status. **Alpha policy (the owner):** until the switch from alpha to beta, an
+upgrade may destroy earlier data with no compatibility, import or rollback. V3 deletes the earlier
+board domains once and starts empty. See [the Task Board contract](<docs/plugins/fishball-taskboard.md>).
+
 ## Task Board selective v2 restoration
 
-The Fishball-only board keeps the migrated store and its task tree. Status sections classify roots
-only; every child keeps its own status under its parent. The Fishball chat waiting panel hosts
-owner review decisions and question cards for user-feedback blocks. Explicit blocks use exactly
-one unblock hook. Active reminders merge once per settled stop; Todo is passive context only.
-Routines and wake limits are removed. Watching tasks arm reusable hooks. The connector shows
+Its task tree and migrated store are superseded by [Task Board v3](#task-board-v3-projects). The
+Fishball chat waiting panel hosts owner review decisions and question cards for user-feedback
+blocks. Explicit blocks use exactly one unblock hook. Todo is passive context only. Routines and
+wake limits are removed. Watching tasks arm reusable hooks. The connector shows
 an optional quick-access row for a connected agent with an effective URL, not a fixed embedded
 Task Board. The main DSH sidebar also keeps its built-in **Fishball** entry while the hosted
 instance is installed and enabled. This row opens the same trusted portal as **Plugins → Fishball

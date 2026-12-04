@@ -9,7 +9,7 @@ Version `1.1.0-alpha.1`, DSH `>=0.2.2-rc.3 <0.2.3-0`.
 | Package | What it is |
 |---|---|
 | [`fishball-heartbeat`](<../heartbeat/README.md>) | Keeps Fishball's prompt cache warm while it is idle with useful heartbeat turns; off until both of its timer settings are set; when it stops, it compacts a long context once. |
-| [`fishball-taskboard`](<../taskboard/README.md>) | Fishball's own task board and memo pad, which the user views and edits in the right sidebar's **Task board** tab. |
+| [`fishball-taskboard`](<../taskboard/README.md>) | Fishball's own task board (tasks in Projects) and memo pad, shown in the right sidebar's **Task board** tab. |
 | [`fishball-consultant`](<../consultant/README.md>) | Advisory-only second opinions from a tool-less consultant subagent of Fishball's own session, reclaimed after each consultation. |
 
 All three ship through this umbrella (DESIGN §33). Installing `fishball-amenities`

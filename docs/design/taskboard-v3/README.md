@@ -1,6 +1,6 @@
 # Task Board v3 · Projects
 
-**Owner-approved design. Implementation has not started.** [Open the clickable board](index.html). It uses local fixtures: no build, worker, connector or live board.
+**Owner-approved design, implemented on `feat/taskboard-v3`.** [Open the clickable board](index.html). It uses local fixtures: no build, worker, connector or live board.
 
 A Project answers *where does this task live?* It does not answer *what must finish first?* For example, `Work/Fishball` can contain a release task and a UI Project. A task in UI can wait for the release task by ID. Neither finishing the release nor renaming Work changes UI's tasks or schedules a Project.
 
