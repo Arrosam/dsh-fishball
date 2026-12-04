@@ -1,8 +1,7 @@
 /**
  * fishball-taskboard's row (docs/plugins/fishball-taskboard.md): Fishball's own task board, with
- * managed sessions attached to tasks, host-enforced statuses, per-task wakes, routines and a scoped
- * auto-update (the approved task-scope proposal, docs/proposals/task-scopes/). It replaces the
- * general per-session board, its turn-end judge and its /goal takeover.
+ * independent tasks in nested Projects (docs/design/taskboard-v3), managed sessions attached to tasks,
+ * host-enforced statuses, per-task wakes, watches and a scoped auto-update.
  * - The store and the owner's routes exist with the row; the routes answer 503 without core.
  * - While a compatible `fishballInstance` is bound (fishball-shared's instance follower): the
  *   manager-only tools, guide and memo reminder (X2 `registerSetup`), the page-stream topic, the
@@ -13,8 +12,7 @@ import { defineDomain } from '@deepseek-ai/dsh-storage-domain'
 import { followInstance, reportCoreMissing } from 'fishball-shared/instance-follower'
 import { END_REASON, HOST, LOG, NAMESPACE, PAUSE_REASON, SCHEDULE, CODE, TEXT } from './src/constants.js'
 import { openStore } from './src/store.js'
-import { migrateRollback } from './src/rollback-migration.js'
-import { cutover, settleStoredReviews } from './src/migration.js'
+import { resetRetiredBoards } from './src/reset.js'
 import { createModelPort } from './src/model.js'
 import { createSessions } from './src/sessions.js'
 import { createScheduler } from './src/scheduler.js'
@@ -46,11 +44,9 @@ export async function apply(ctx) {
   ctx.effect(() => () => store.close())
   let ready = false
   try {
-    await migrateRollback(ctx, store, now)
-    await cutover(ctx, store, { defineDomain, now })
-    await settleStoredReviews(store, now)
+    await resetRetiredBoards(ctx, store, now)
     ready = true
-  } catch (error) { logger.warn(LOG.rollbackFailed, error?.code ?? error?.name) }
+  } catch (error) { logger.warn(LOG.resetFailed, error?.code ?? error?.name) }
   const model = createModelPort(ctx)
   let models = { at: Number.NEGATIVE_INFINITY, list: Promise.resolve([]) }
   const modelList = () => {
@@ -66,7 +62,7 @@ export async function apply(ctx) {
   ctx.effect(() => store.onChange(notifyChanged))
   ctx.effect(() => registerRoutes(ctx, { service: () => bound, models: modelList, onBoard }))
 
-  // Never mount writers, reconciliation or schedulers over the stale v1 board after a failure.
+  // Never mount writers, reconciliation or schedulers before the earlier boards are retired.
   if (!ready) return
   const binding = followInstance(ctx, HOST, (instance) => {
     const current = () => (ctx.get(HOST.service) === instance ? instance : undefined)
@@ -78,12 +74,6 @@ export async function apply(ctx) {
     let repeatProgress = true
     let settleTimer
     disposers.push(() => { disposed = true; clearTimeout(settleTimer) })
-    // Migration has settled, but startup reconciliation has not begun: only new commits count.
-    const reviews = instance.waiting?.register(NAMESPACE, reviewProvider(store))
-    if (reviews) disposers.push(reviews)
-    const feedback = instance.waiting?.register(FEEDBACK_SOURCE, feedbackProvider(store, now))
-    if (feedback) disposers.push(feedback)
-    disposers.push(watchStatusNotices({ store, instance: current, logger, reviewsInPanel: Boolean(reviews) }))
     // The turn-end event can precede the idle edge. Do not reserve against the previous stop then.
     const deliverable = (doc) => doc.paused === null && live?.status === HOST.idle && pendingStop === undefined
     const sessions = createSessions({
@@ -95,6 +85,12 @@ export async function apply(ctx) {
       }).catch(() => {}),
     })
     const stateOf = (item) => sessions.stateOf(item.targetId, item.endpointEpoch, item.sessionId)
+    // Review rows follow binding and session-state changes as well as task changes (onBoard hears both).
+    const reviews = instance.waiting?.register(NAMESPACE, reviewProvider({ store, onBoard, stateOf }))
+    if (reviews) disposers.push(reviews)
+    const feedback = instance.waiting?.register(FEEDBACK_SOURCE, feedbackProvider(store, now))
+    if (feedback) disposers.push(feedback)
+    disposers.push(watchStatusNotices({ store, instance: current, logger, reviewsInPanel: Boolean(reviews) }))
     const scheduler = createScheduler({
       store, stateOf, deliverable, now, newId, logger,
       notify: (input) => instance.manager.notify(input),
@@ -131,8 +127,9 @@ export async function apply(ctx) {
     const poll = setInterval(() => { if (epochs().length > 0) void refresh() }, SCHEDULE.pollMs)
     poll.unref?.()
     disposers.push(() => clearInterval(poll))
-    // At startup and on target changes, sweep closed tasks after refreshing reachable sessions.
-    const refreshAndSweep = () => { void refresh().then(service.sweepClosed).then(() => scheduler.evaluate()) }
+    // At startup and on target changes: refresh reachable sessions, then finish a Project deletion a
+    // restart interrupted (its stops and releases reconcile against the fresh inventory).
+    const refreshAndSweep = () => { void refresh().then(service.recoverDeletion).catch(() => {}).then(() => scheduler.evaluate()) }
     disposers.push(instance.ui?.targets?.onChange?.(refreshAndSweep) ?? (() => {}))
 
     // Returns: attached sessions' turn-finished belong to the board (no competing core wake).

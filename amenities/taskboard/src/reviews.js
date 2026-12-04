@@ -1,12 +1,17 @@
-/** Structured payload for the current review, kept on the existing task in the v1 board store. */
-import { extraKey, invalid, isRecord, taskText } from './board.js'
-import { STATUS } from './constants.js'
+/**
+ * The current review of a task awaiting it (its structured payload on the task) and the owner's
+ * decision rule. The owner decides a particular review, not the roster of workers that filed it
+ * (docs/design/taskboard-v3 "Send back"): the review ID is the decision token, and only the task
+ * leaving awaiting_review, a newer review, or a current worker running or waiting refuses it.
+ */
+import { extraKey, invalid, isRecord, refusal, taskText } from './board.js'
+import { CODE, SESSION_STATE, STATUS } from './constants.js'
+import { activeBindings } from './tasks.js'
 
 export const REVIEW = Object.freeze({
-  idPrefix: 'review:', legacyPrefix: 'legacy-review:',
+  idPrefix: 'review:',
   fields: Object.freeze(['whatToReview', 'howToVerify']),
   text: Object.freeze({ min: 1, max: 2000 }), feedback: Object.freeze({ min: 1, max: 500 }),
-  missingSummary: 'No result summary was recorded.',
   approved: 'Review approved', sentBack: 'Review sent back',
   notice: (task, action, detail, feedback) => [
     'Task board: ' + action + ' ' + JSON.stringify(task.title) + ' (task ' + task.id + '). ' + detail,
@@ -22,25 +27,59 @@ export function normalizeReview(value, at, newId) {
   return { id: newId(REVIEW.idPrefix), createdAt: at, ...text }
 }
 
-/** Public copy excludes the captured binding IDs. Old tasks get a stable row but no invented result. */
+/** The public copy of the task's pending review, or undefined when it awaits none. */
 export function reviewOf(task) {
-  if (task?.status !== STATUS.awaitingReview) return undefined
-  if (!task.review?.id) return {
-    id: REVIEW.legacyPrefix + task.id + ':' + task.version, whatToReview: task.note?.trim() || task.title,
-    resultSummary: REVIEW.missingSummary, legacy: true, approvalBlocked: true,
-  }
-  // A result summary was accepted before verification instructions were required. Preserve it
-  // as a result, not as invented instructions for how to verify that result.
-  const { id, whatToReview, howToVerify, resultSummary } = task.review
-  return { id, whatToReview, ...(howToVerify === undefined ? { resultSummary } : { howToVerify }) }
+  if (task?.status !== STATUS.awaitingReview || !task.review) return undefined
+  const { id, whatToReview, howToVerify } = task.review
+  return { id, whatToReview, howToVerify }
 }
 
-export function reviewProvider(store) {
-  return {
-    list: () => store.read().tasks.flatMap((task) => {
+const sessionOf = ({ sessionId, targetId }) => ({ sessionId, targetId })
+/**
+ * Why the current workers keep a review from being filed or decided, or undefined when none runs or
+ * waits and every state is known. A running or waiting worker is a definite refusal and wins over
+ * an unknown one, which is a verification failure naming the unreachable session.
+ */
+export function workersRefusal(sessions) {
+  const busy = sessions.find(({ state }) => state === SESSION_STATE.running || state === SESSION_STATE.waiting)
+  if (busy) return refusal(CODE.reviewSessionBusy, undefined, undefined, { ...sessionOf(busy), state: busy.state })
+  const unknown = sessions.find(({ state }) => state !== SESSION_STATE.idle)
+  return unknown && refusal(CODE.reviewUnavailable, undefined, undefined, sessionOf(unknown))
+}
+
+/** Why a decision on `reviewId` cannot apply to the task now (its actual reason), or undefined. */
+export function decisionRefusal(task, reviewId, sessions) {
+  if (task.status !== STATUS.awaitingReview) return refusal(CODE.reviewStatusChanged, undefined, undefined, { status: task.status })
+  if (task.review?.id !== reviewId) return refusal(CODE.reviewReplaced, 'reviewId')
+  return workersRefusal(sessions)
+}
+
+/**
+ * The chat waiting panel's review rows, with each row's current roster. Rows are republished on any
+ * board or session-state change that changes them (a detach of the last worker, an idle attach,
+ * inventory reconciliation), keyed by the review ID so the panel keeps the owner's typed feedback.
+ */
+export function reviewProvider({ store, onBoard, stateOf }) {
+  const list = () => {
+    const doc = store.read()
+    return doc.tasks.flatMap((task) => {
       const review = reviewOf(task)
-      return review ? [{ id: review.id, taskId: task.id, title: task.title, version: task.version, review }] : []
-    }),
-    onChange: (fn) => store.onChange((after, before) => { if (after.tasks !== before.tasks) fn() }),
+      return review ? [{
+        id: review.id, taskId: task.id, title: task.title, version: task.version, review,
+        sessions: activeBindings(doc, task.id).map((binding) => ({ bindingId: binding.bindingId, sessionId: binding.sessionId, title: binding.title, state: stateOf(binding) })),
+      }] : []
+    })
+  }
+  return {
+    list,
+    onChange: (fn) => {
+      let last = JSON.stringify(list())
+      return onBoard(() => {
+        const next = JSON.stringify(list())
+        if (next === last) return
+        last = next
+        fn()
+      })
+    },
   }
 }

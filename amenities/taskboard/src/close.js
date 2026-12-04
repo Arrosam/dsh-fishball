@@ -9,24 +9,20 @@
  * closed task never keeps an attachment, whatever a stop or release did.
  */
 import { CLOSED_STATUSES, SESSION_OUTCOME } from './constants.js'
-import { activeBindings, closeBindings, sameSession } from './tasks.js'
+import { activeBindings, closeBindings } from './tasks.js'
 
 export const isClosed = (task) => CLOSED_STATUSES.includes(task.status)
 
 /**
- * Each active attachment of the task, and whether closing stops and releases its session: a session
- * that also serves another open task is only detached, so that task's work goes on (kept from the
- * owner's Drop, the user 2026-11-30); every other one is stopped and given back to the owner.
+ * The task's active attachments, each stopped and given back to the owner: a session has at most one
+ * live binding on the board, so none also serves another task.
  */
-export function closePlan(doc, taskId) {
-  const open = new Set(doc.tasks.filter((task) => !isClosed(task) && task.id !== taskId).map((task) => task.id))
-  const others = activeBindings(doc).filter((binding) => open.has(binding.taskId))
-  return activeBindings(doc, taskId).map((binding) => ({ binding, release: !binding.requiresReattach && !others.some((other) => sameSession(other, binding)) }))
-}
+export const closePlan = (doc, taskId) => activeBindings(doc, taskId)
 
+const UNTOLD = Object.freeze([SESSION_OUTCOME.released, SESSION_OUTCOME.detached])
 /** Whether a session was not both stopped and released, or the close was overtaken with sessions handled: Fishball must hear of it. */
 export const worthTelling = ({ results, overtaken }) => (overtaken && results.length > 0)
-  || results.some(({ outcome }) => outcome === SESSION_OUTCOME.failed || outcome === SESSION_OUTCOME.stopped)
+  || results.some(({ outcome }) => !UNTOLD.includes(outcome))
 
 /**
  * The close's first commit, after the stops: every active attachment of the task closed

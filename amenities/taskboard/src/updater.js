@@ -7,7 +7,7 @@
  * - `observe`: the scoped auto-update. Only the tasks bound at the return, only todo/in_progress,
  *   only a completed, non-truncated, current work turn, only with an owner-picked model. Exactly one
  *   tool-less model request (model.js); its answer is data, never an action: the only accepted
- *   answer is progress and noteAppend for those tasks, and anything else (a status, an unknown or
+ *   answer is a noteAppend for those tasks, and anything else (a status, a progress, an unknown or
  *   unbound task, another shape) rejects it whole. It is applied all or nothing: when, at the commit,
  *   the turn is no longer the current work turn or any patched task's binding or actionable status
  *   is gone, nothing is written (`stale`). The update itself sends no message and wakes no one.
@@ -16,7 +16,7 @@
 import { createHash } from 'node:crypto'
 import { ACTIONABLE_STATUSES, ACTIVITY, HOST, LIMITS, LOG, NAMESPACE, SCHEDULE, TEXT as BOARD_TEXT } from './constants.js'
 import { ANSWER, WHY } from './updater-constants.js'
-import { codePoints, extraKey, isProgress, isRecord, revisedTask } from './board.js'
+import { codePoints, extraKey, isRecord, revisedTask } from './board.js'
 import { activeBindings, isActive, withActivity } from './tasks.js'
 
 const KEY = Object.freeze({ algorithm: 'sha256', encoding: 'hex' })
@@ -49,16 +49,15 @@ export function parsePatch(text, allowed) {
   return value.patch.map((row) => {
     if (!isRecord(row) || extraKey(row, ANSWER.row) !== undefined || !allowed.has(row.taskId) || seen.has(row.taskId)) throw new Error(WHY.invalidOutput)
     seen.add(row.taskId)
-    if (row.progress !== undefined && !isProgress(row.progress)) throw new Error(WHY.invalidOutput)
     if (row.noteAppend !== undefined && !(typeof row.noteAppend === 'string' && row.noteAppend.trim() !== '' && codePoints(row.noteAppend) <= LIMITS.noteAppendChars)) throw new Error(WHY.invalidOutput)
     return row
   })
 }
 
-/** A task with one patch row applied: progress set, the note appended within its bound. */
+/** A task with one patch row's note appended within its bound. */
 function patched(task, row, at) {
-  const note = row.noteAppend === undefined ? task.note : clip([task.note, row.noteAppend.trim()].filter(Boolean).join('\n'), LIMITS.noteChars.max)
-  return revisedTask(task, { ...(row.progress === undefined ? {} : { progress: row.progress }), note }, at)
+  if (row.noteAppend === undefined) return task
+  return revisedTask(task, { note: clip([task.note, row.noteAppend.trim()].filter(Boolean).join('\n'), LIMITS.noteChars.max) }, at)
 }
 
 /**
@@ -108,7 +107,7 @@ export function createReturns({ store, sessions, scheduler, model, instance, now
     const isCurrent = () => instance()?.events?.isCurrentWorkTurn?.(event)
     try {
       if (!await isCurrent()) return skip(WHY.notCurrent)
-      const send = await model.prepare(route, { tasks: tasks.map(({ id, title, status, progress, note }) => ({ id, title, status, progress, note })), report: report.text })
+      const send = await model.prepare(route, { tasks: tasks.map(({ id, title, status, note }) => ({ id, title, status, note })), report: report.text })
       const rows = parsePatch(await send(), new Set(tasks.map((task) => task.id)))
       if (rows.length === 0) return skip(WHY.noChange)
       // The design checks the work turn before the request and again before the commit.

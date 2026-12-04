@@ -106,7 +106,7 @@ export function resolveBlocks(doc, { now, held = new Set() }) {
   const done = new Set(doc.tasks.filter(({ status }) => status === STATUS.done).map(({ id }) => id))
   for (const task of doc.tasks) {
     const hook = pendingHook(task)
-    if (!hook || task.hold || held.has(task.id)) continue
+    if (!hook || held.has(task.id)) continue
     if (hook.kind === HOOK.time) {
       if (hook.at > now) nextAt = Math.min(nextAt ?? hook.at, hook.at)
       else if (hook.at <= now) doc = unlockBlock(doc, task, now)

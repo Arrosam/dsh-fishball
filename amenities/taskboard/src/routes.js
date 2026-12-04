@@ -1,6 +1,7 @@
 /**
  * The owner's routes (contract §4) on DSH's owner-only `connection.fetch`: read and follow the one
- * board, drop, approve or reopen a task, change the settings, list the models the updater may use. The
+ * board, drop, approve, send back or reopen a task, preview and confirm a Project deletion, change the
+ * settings, list the models the updater may use. The
  * board is read-only otherwise (the user, 2026-11-30): tasks and statuses are Fishball's, through its tools. Without a compatible Fishball core every route answers 503
  * `board-unavailable`: the board is Fishball's, and the general per-session routes are gone
  * (a stale client naming a session is never redirected to Fishball's board).
@@ -8,11 +9,16 @@
 import { CODE, ROUTE } from './constants.js'
 import { isRecord, refusal, refusalValue } from './board.js'
 
-const OWNER_WRITES = Object.freeze(['drop', 'approve', 'sendBack', 'reopen', 'settings'])
+/** Each owner write: its route key and the service method it calls. */
+const OWNER_WRITES = Object.freeze([
+  ['drop', 'drop'], ['approve', 'approve'], ['sendBack', 'sendBack'], ['reopen', 'reopen'], ['settings', 'settings'], ['projectDelete', 'deleteProject'],
+])
 const STATUS_OF = Object.freeze({
   [CODE.invalidInput]: ROUTE.status.badRequest,
   [CODE.limitReached]: ROUTE.status.badRequest,
+  [CODE.defaultProject]: ROUTE.status.badRequest,
   [CODE.notFound]: ROUTE.status.notFound,
+  [CODE.projectNotFound]: ROUTE.status.notFound,
   [CODE.unavailable]: ROUTE.status.unavailable,
 })
 const json = (status, value) => new Response(JSON.stringify(value), { status, headers: ROUTE.json })
@@ -81,7 +87,7 @@ export function registerRoutes(ctx, { service, models, onBoard }) {
     for (const entry of [
       { path: ROUTE.board, methods: [ROUTE.get], fetch: route(async (_request, current) => current.view()) },
       { path: ROUTE.events, methods: [ROUTE.get], fetch: events },
-      ...OWNER_WRITES.map((method) => ({ path: ROUTE[method], methods: [ROUTE.post], fetch: post(method) })),
+      ...OWNER_WRITES.map(([route, method]) => ({ path: ROUTE[route], methods: [ROUTE.post], fetch: post(method) })),
       { path: ROUTE.models, methods: [ROUTE.get], fetch: route(async () => ({ ok: true, models: await models() })) },
     ]) disposers.push(ctx.connection.fetch.register({ ...entry, requestBody: ROUTE.requestBody }))
   } catch (error) {

@@ -22,16 +22,11 @@ export const anyIn = (sessions, state) => sessions.some((session) => session.sta
 /** The host's zone when the owner's page has not told one yet (the proposal: the owner's local zone). */
 export const zoneOf = (doc) => doc.timeZone ?? Intl.DateTimeFormat().resolvedOptions().timeZone
 
-/**
- * The task's active attached sessions with their observed state, as the rules and the view take
- * them; `shared` when the same session also serves another task.
- */
+/** The task's active attached sessions with their observed state, as the rules and the view take them. */
 export function sessionsOf(doc, taskId, stateOf) {
-  const active = activeBindings(doc)
-  return active.filter((binding) => binding.taskId === taskId).map((binding) => ({
+  return activeBindings(doc, taskId).map((binding) => ({
     bindingId: binding.bindingId, targetId: binding.targetId, endpointEpoch: binding.endpointEpoch, sessionId: binding.sessionId,
     title: binding.title, state: stateOf(binding),
-    shared: active.some((other) => other !== binding && sameSession(other, binding)),
     ...(binding.lastReport ? { lastReport: binding.lastReport } : {}),
   }))
 }
@@ -98,22 +93,13 @@ export function attach(doc, { taskId, targetId, endpointEpoch, sessionId, title 
   const task = doc.tasks[index]
   // A fresh attach on a task moved back to todo reaffirms an existing pair: no duplicate binding,
   // one transition (proposal taskboard_attach). In any other status an active pair is a no-op.
-  const matching = activeBindings(doc).filter((binding) => sameSession(binding, { targetId, endpointEpoch, sessionId }))
-  const existing = matching.find((binding) => binding.taskId === taskId)
-  const claimedElsewhere = matching.some((binding) => binding.taskId !== taskId)
-  // Replaying a legacy shared binding must not reaffirm it or reauthorize stop/release.
-  if (existing && (claimedElsewhere || closing || (!existing.requiresReattach && task.status !== STATUS.todo))) {
-    return { doc, binding: existing, from: task.status, to: task.status }
-  }
-  if (claimedElsewhere || closing) throw refusal(CODE.sessionAlreadyBound, 'sessionId')
+  // A verified worker key has at most one live binding on the whole board, across Projects.
+  const matching = activeBindings(doc).find((binding) => sameSession(binding, { targetId, endpointEpoch, sessionId }))
+  const existing = matching?.taskId === taskId ? matching : undefined
+  if (existing && (closing || task.status !== STATUS.todo)) return { doc, binding: existing, from: task.status, to: task.status }
+  if ((matching && !existing) || closing) throw refusal(CODE.sessionAlreadyBound, 'sessionId')
   const binding = existing ?? { bindingId: newId(ID.binding), taskId, targetId, endpointEpoch, sessionId, title, attachedAt: at, endedAt: null, endReason: null }
-  // The owner of a session may have changed and changed back since the v2 snapshot. Only an
-  // explicit attach, already checked against live inventory, authorizes stop/release again.
-  let bindings = doc.bindings
-  if (binding.requiresReattach) {
-    const { requiresReattach: _flag, ...confirmed } = binding
-    bindings = bindings.with(bindings.indexOf(binding), { ...confirmed, title })
-  } else if (!existing) bindings = pruned([...bindings, binding])
+  const bindings = existing ? doc.bindings : pruned([...doc.bindings, binding])
   let next = withActivity(bindings === doc.bindings ? doc : { ...doc, bindings }, taskId, ACTIVITY.attach, sessionId, at)
   if (task.status === STATUS.todo) next = withStatus(next, task, STATUS.inProgress, at)
   return { doc: next, binding, from: task.status, to: next.tasks[index].status }

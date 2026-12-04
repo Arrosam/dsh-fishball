@@ -103,7 +103,7 @@ export function nextPoll(doc, held, armId) {
   for (const task of doc.tasks) {
     const watch = armedWatch(task)
     if (watch?.kind === WATCH_KIND.poll && (armId === undefined || armId === watch.id) && Number.isFinite(watch.dueAt)
-        && !task.hold && !held.has(task.id) && (!next || watch.dueAt < next.watch.dueAt)) {
+        && !held.has(task.id) && (!next || watch.dueAt < next.watch.dueAt)) {
       const hook = savedWatches(doc).find(({ id }) => id === watch.hookId)
       if (hook?.kind === WATCH_KIND.poll && validPollInterval(hook.intervalMs) && validPollScript(hook.script)) {
         next = { task, watch, hook }
@@ -147,7 +147,7 @@ export function resolveWatches(doc, { now, held = new Set() }) {
   const notices = []
   const tasks = doc.tasks.map((task) => {
     const watch = armedWatch(task)
-    if (!watch || watch.kind === WATCH_KIND.poll || task.hold || held.has(task.id)) return task
+    if (!watch || watch.kind === WATCH_KIND.poll || held.has(task.id)) return task
     const timer = watch.kind !== WATCH_KIND.taskDone
     if (timer && watch.dueAt > now) nextAt = Math.min(nextAt ?? watch.dueAt, watch.dueAt)
     if (timer ? !(watch.dueAt <= now) : watch.observedAt === undefined) return task

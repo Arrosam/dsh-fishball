@@ -4,15 +4,16 @@
  * the observed session states, then asks the scheduler to evaluate the affected edge.
  */
 import { randomUUID } from 'node:crypto'
-import { ACTIVITY, CLOSE, CLOSED_STATUSES, CODE, END_REASON, HOST, NAMESPACE, ROUTE, SCHEDULE, SESSION_OUTCOME, SESSION_STATE, STATUS, TEXT } from './constants.js'
-import { addTasks, changeMemo, checkVersion, invalid, isRecord, refusal, refusalValue, taskText, transitionError, updateTask } from './board.js'
+import { ACTIVITY, CLOSE, CLOSED_STATUSES, CODE, END_REASON, HOST, ID, LIMITS, NAMESPACE, PROJECT, ROUTE, SCHEDULE, SESSION_OUTCOME, SESSION_STATE, STATUS, TEXT } from './constants.js'
+import { addTasks, changeMemo, checkFields, checkVersion, invalid, isRecord, readArgs, refusal, refusalValue, revisedTask, taskText, transitionError, updateTask } from './board.js'
 import { isTimeZone } from './time-zone.js'
 import { activeBindings, attach, closeBindings, sessionKey, sessionsOf, withActivity, withStatus, withTasks, zoneOf } from './tasks.js'
 import { OWNER_CLOSE, instructionOf, ownedTask, ownerArgs, reopenCommit } from './owner.js'
 import { closeCommit, closePlan, closeRecord, isClosed, worthTelling } from './close.js'
-import { CLOSE_TEXT } from './wake.js'
+import { CLOSE_TEXT, OWNER_TEXT } from './wake.js'
 import { boardView } from './view.js'
-import { REVIEW, reviewOf } from './reviews.js'
+import { REVIEW, decisionRefusal, workersRefusal } from './reviews.js'
+import { claimOf, createProject, deletionScope, projectArgs, projection, renameProject, resolveProject } from './projects.js'
 
 export const newId = (prefix) => prefix + randomUUID()
 const taskIn = (doc, taskId) => {
@@ -22,6 +23,9 @@ const taskIn = (doc, taskId) => {
   return task
 }
 const closeNotice = (closed) => (worthTelling(closed) ? CLOSE_TEXT.notice(closed) : undefined)
+/** The owner route's Project deletion body: the manager tool's delete without its `action`. */
+const OWNER_DELETE_ARGS = Object.freeze(['id', 'confirm_token'])
+const sessionOut = (binding, outcome) => ({ taskId: binding.taskId, bindingId: binding.bindingId, sessionId: binding.sessionId, targetId: binding.targetId, outcome })
 
 /**
  * @param deps.store, deps.sessions (sessions.js), deps.stateOf(binding) (the observed state),
@@ -38,12 +42,21 @@ export function createService({ store, sessions, stateOf, scheduler, instance, m
     return { ok: true, revision: after.revision, ...result }
   }
 
-  function view({ taskIds } = {}) {
+  function view({ taskIds, project } = {}) {
     const doc = store.read()
     return boardView(doc, {
       stateOf, now: now(), timeZone: timeZone(doc), targets: sessions.targets(), listed: sessions.listed(),
-      managerSessionId: instance()?.manager?.sessionId?.(), taskIds,
+      managerSessionId: instance()?.manager?.sessionId?.(), taskIds, project,
     })
+  }
+  const taskOut = (taskId) => view({ taskIds: [taskId] }).tasks[0]
+
+  /** taskboard_read: the whole board, or one Project's direct tasks with its scope counts. */
+  function read(args) {
+    readArgs(args)
+    const { taskIds, project } = args
+    if (taskIds !== undefined && !(Array.isArray(taskIds) && taskIds.every((id) => typeof id === 'string'))) invalid('taskIds')
+    return view({ taskIds, project: project === undefined ? undefined : resolveProject(store.read(), project, 'project') })
   }
 
   /** Where `target` points: a target id or name, or the one connected target when omitted. */
@@ -94,8 +107,6 @@ export function createService({ store, sessions, stateOf, scheduler, instance, m
     })
   }
 
-
-
   /**
    * The bridge calls of a close, on the session's target epoch (core's per-target bridge, the same
    * public X12 path the session reads use; the connector's own tree stop and release). Never throws:
@@ -110,43 +121,46 @@ export function createService({ store, sessions, stateOf, scheduler, instance, m
 
   /**
    * The one close of a task to done or dropped (close.js; the user, 2026-11-30), for every closer:
-   * Fishball's update, the owner's Drop and Approve, the host's sweep. In the user's order:
+   * Fishball's update, the owner's Drop and Approve, a Project deletion. In the user's order:
    * 1. `check(doc)` throws a refusal before anything is touched;
-   * 2. each attached session is stopped (its turn, subagents and background jobs; one shared with
-   *    another open task is left running);
+   * 2. each attached session is stopped (its turn, subagents and background jobs);
    * 3. one commit detaches every attachment and applies `change` (the status);
    * 4. each stopped session is released to the owner (only after its detach, so the release's
    *    unlisting never closes the binding under another reason);
    * 5. one commit records what was done to each (`record`) and the `notice` to Fishball.
    * Outcomes: released; stopped (release failed); failed (stop failed: it may still run, detached
-   * anyway); detached (shared, or attached while the close ran). The task is held meanwhile
-   * (scheduler.hold: no wake, no host-forced status, no expiry), so the stops cannot move it under the
-   * closer. Closes run one at a time (`closeTail`), each planning from what the previous committed;
-   * nothing is stopped while the board cannot be written.
-   * @param close - `{taskId, check(doc), reason, endReason, noticePrefix, change(doc, at), record(doc, {results, overtaken, at}), notice(args), ownerApproval?}`
+   * anyway); detached (attached while the close ran). The task is held meanwhile (scheduler.hold: no
+   * wake, no host-forced status, no expiry), so the stops cannot move it under the closer. Closes run
+   * one at a time (`closeTail`), each planning from what the previous committed; nothing is stopped
+   * while the board cannot be written, or for a task a Project deletion has claimed unless this close
+   * is that deletion's own (`operationId`).
+   * @param close - `{taskId, check(doc), reason, endReason, noticePrefix, change(doc, at), record(doc, {results, overtaken, at}), notice(args), ownerApproval?, operationId?}`
    * @returns {Promise<{ok, revision, results, overtaken, ...extra}>} `extra`: what `change` returned beside its doc
    */
   let closeTail = Promise.resolve()
-  function closeTask(close) {
-    const run = closeTail.then(() => closeNow(close))
+  const enqueueClose = (work) => {
+    const run = closeTail.then(work)
     closeTail = run.catch(() => {})
     return run
   }
-  async function closeNow({ taskId, check, reason, endReason, noticePrefix, change, record = (doc) => doc, notice, ownerApproval }) {
+  const closeTask = (close) => enqueueClose(() => closeNow(close))
+  async function closeNow({ taskId, check, reason, endReason, noticePrefix, change, record = (doc) => doc, notice, ownerApproval, operationId }) {
     if (!store.canWrite()) throw refusal(CODE.unavailable)
+    const claimed = store.read().deletion
+    if (claimed && claimOf(store.read()).tasks.has(taskId) && claimed.operation_id !== operationId) throw refusal(CODE.projectDeleting)
     await check(store.read())
     const unhold = scheduler.hold(taskId)
     try {
       const plan = closePlan(store.read(), taskId)
-      for (const { binding, release } of plan) if (release) closingSessions.add(sessionKey(binding))
+      for (const binding of plan) closingSessions.add(sessionKey(binding))
       const stopped = new Map()
-      for (const { binding, release } of plan) if (release) stopped.set(binding.bindingId, await sessionCall(binding, HOST.sessionStop, reason))
+      for (const binding of plan) stopped.set(binding.bindingId, await sessionCall(binding, HOST.sessionStop, reason))
       let closed
       await store.change((doc) => {
         closed = closeCommit(doc, { taskId, endReason, at: now(), change })
         // Only this owner's successful Approve commit suppresses its sidebar edge. While the
         // sessions are stopping, a different write can still move the task and must be observed.
-        return { doc: closed.doc, ownerApprovedTaskId: ownerApproval && !closed.overtaken ? taskId : undefined }
+        return { doc: closed.doc, ownerApprovedTaskId: ownerApproval && !closed.overtaken ? taskId : undefined, operationId }
       })
       const results = []
       for (const binding of closed.detached) {
@@ -156,7 +170,7 @@ export function createService({ store, sessions, stateOf, scheduler, instance, m
         results.push({ binding, outcome })
       }
       const { overtaken, before, extra } = closed
-      const done = await write((doc, at) => ({ doc: closeRecord(doc, { taskId, before, results, overtaken, at, record, notice, noticeId: newId(noticePrefix) }) }))
+      const done = await write((doc, at) => ({ doc: closeRecord(doc, { taskId, before, results, overtaken, at, record, notice, noticeId: newId(noticePrefix) }), operationId }))
       return { ...extra, ok: true, revision: done.revision, results, overtaken }
     } finally {
       // Closes are serialized, so nothing else can own a reservation here.
@@ -171,70 +185,102 @@ export function createService({ store, sessions, stateOf, scheduler, instance, m
    * stopped, detached and released, even while they run or wait. The update is checked before any
    * stop and applied again in the detach commit; the task is held meanwhile, so only a change by
    * someone else (a Drop, another tool call) can refuse it there, and then only the sessions'
-   * handling stands (told to Fishball). Any other change is one ordinary write.
+   * handling stands (told to Fishball). Filing a review needs every current worker verified idle.
+   * Any other change, a move included, is one ordinary write.
    */
   async function updateTaskTool(args) {
-    const taskOut = (doc) => doc.tasks.find((item) => item.id === args?.id)
-    const apply = (doc, at) => withTasks(doc, updateTask(doc, args, at, sessionsFor(doc), { newId }).doc.tasks, { at })
-    const applyWithResult = (doc, at) => {
-      const next = apply(doc, at)
-      const task = taskOut(next)
-      if (args.status !== STATUS.awaitingReview) return { doc: next, task }
-      const bindings = activeBindings(doc, task.id)
-      checkIdle(bindings)
-      const reviewed = { ...task, review: { ...task.review, bindingIds: bindings.map(({ bindingId }) => bindingId) } }
-      return { doc: { ...next, tasks: next.tasks.with(next.tasks.indexOf(task), reviewed) }, task: { ...task, review: reviewOf(task) } }
+    const apply = (doc, at) => {
+      const next = withTasks(doc, updateTask(doc, args, at, sessionsFor(doc), { newId }).doc.tasks, { at })
+      if (args.status === STATUS.awaitingReview) {
+        const refused = workersRefusal(sessionsFor(doc)(args.id))
+        if (refused) throw refused
+      }
+      return { doc: next }
     }
     const closing = isRecord(args) && CLOSED_STATUSES.includes(args.status) && typeof args.id === 'string'
       && store.read().tasks.some((task) => task.id === args.id && task.status !== args.status)
-    if (!closing) return write(applyWithResult)
+    if (!closing) {
+      const done = await write(apply)
+      return { ...done, task: taskOut(args.id) }
+    }
     let refused
     const done = await closeTask({
       taskId: args.id, reason: CLOSE.reason.fishball, endReason: END_REASON.closed, noticePrefix: SCHEDULE.notice.close,
       check: (doc) => { apply(doc, now()) },
       change: (doc, at) => {
-        try { return applyWithResult(doc, at) } catch (error) { refused = error; return undefined }
+        try { return apply(doc, at) } catch (error) { refused = error; return undefined }
       },
       notice: closeNotice,
     })
     // Refused in the commit (the task changed meanwhile): the sessions' handling stands and the notice names it.
     if (refused) throw refused
-    return { ok: true, revision: done.revision, task: taskOut(store.read()), sessions: sessionsOut(done.results) }
+    return { ok: true, revision: done.revision, task: taskOut(args.id), sessions: sessionsOut(done.results) }
+  }
+
+  /**
+   * Refresh the currently attached workers of the decided task, then check the decision against
+   * the live set (docs/design/taskboard-v3 "Send back"): a set that changed meanwhile is refreshed
+   * again, never compared with an earlier one; an ended binding is history, and a failed refresh
+   * matters only for a binding that is still live (its session is then unknown).
+   */
+  async function verifyDecision(args) {
+    const refreshed = new Map()
+    const epochsOf = (doc) => new Map(activeBindings(doc, args.taskId).map((binding) => [TEXT.epochKey(binding.targetId, binding.endpointEpoch), binding]))
+    for (let epochs = epochsOf(store.read()); [...epochs.keys()].some((key) => !refreshed.has(key)); epochs = epochsOf(store.read())) {
+      await Promise.all([...epochs].filter(([key]) => !refreshed.has(key)).map(async ([key, { targetId, endpointEpoch }]) => {
+        refreshed.set(key, await sessions.refresh(targetId, endpointEpoch))
+      }))
+    }
+    const doc = store.read()
+    const task = taskIn(doc, args.taskId)
+    const current = sessionsFor(doc)(task.id).map((session) => refreshed.get(TEXT.epochKey(session.targetId, session.endpointEpoch)) ? session : { ...session, state: SESSION_STATE.unknown })
+    const refused = decisionRefusal(task, args.reviewId, current)
+    if (refused) throw refused
+  }
+
+  /** Reserve the decision and its stable coordinator message in the same commit as the status. */
+  function recordDecision(doc, { taskId, reviewId }, { action, detail, feedback, closed, instruction }, at) {
+    const task = taskIn(doc, taskId)
+    const next = withActivity(doc, taskId, ACTIVITY.review, feedback === undefined ? action : action + ': ' + feedback, at)
+    const notice = {
+      noticeId: SCHEDULE.notice.owner + reviewId, taskIds: [taskId],
+      text: REVIEW.notice(task, action, detail, feedback), wake: true, owner: true, ...(closed ? { closed: true } : {}), ...(instruction ? { instruction: true } : {}),
+    }
+    return { ...next, outbox: [...next.outbox, notice] }
+  }
+  const reviewIdOf = (args) => {
+    if (typeof args.reviewId !== 'string' || !args.reviewId) invalid('reviewId')
+    return args.reviewId
   }
 
   /**
    * The owner's Drop and Approve (the user, 2026-11-30; owner.js OWNER_CLOSE): the shared close
-   * (closeTask) to dropped or done, with the owner's activity line and one notice to Fishball. The
+   * (closeTask) to dropped or done, with the owner's activity line and one notice to Fishball. An
+   * Approve decides a review (`decision`): it is checked like Send back, plus the task version. The
    * answer names what was done to each session.
    */
-  async function ownerClose(close, body, decision) {
-    const args = ownerArgs(body)
-    let stale
+  async function ownerClose(close, args, decision) {
+    let refused
     const done = await closeTask({
       taskId: args.taskId, reason: close.reason, endReason: close.endReason, noticePrefix: SCHEDULE.notice.owner,
-      ownerApproval: close === OWNER_CLOSE.approve,
+      ownerApproval: decision !== undefined,
       check: async (doc) => {
-        if (decision) {
-          const task = reviewTask(doc, args)
-          if (reviewOf(task).approvalBlocked) throw refusal(CODE.reviewUnavailable)
-          await refreshReview(task, args)
-        } else {
-          const task = close.check(doc, args)
-          // A version-only Approve is valid only for a legacy, status-only review.
-          if (close === OWNER_CLOSE.approve && task.review) invalid('reviewId')
-        }
+        if (!decision) return close.check(doc, args)
+        await verifyDecision(args)
+        ownedTask(store.read(), args)
       },
       change: (doc, at) => {
         // The stops may take time. Recheck this task in the writer, not the board revision.
         const task = taskIn(doc, args.taskId)
-        if (decision && !matchesReview(task, args)) return undefined
+        refused = decision && decisionRefusal(task, args.reviewId, [])
+        if (refused) return undefined
         try {
           const next = close.change(doc, task, args.expectedVersion, at)
           return next && { doc: decision ? recordDecision(next, args, decision, at) : next }
         } catch (error) {
           if (error.code !== CODE.stale) throw error
           // Keep cleanup for sessions already stopped, without changing the task's status.
-          stale = error
+          refused = error
           return undefined
         }
       },
@@ -242,130 +288,187 @@ export function createService({ store, sessions, stateOf, scheduler, instance, m
       notice: (closed) => decision && !closed.overtaken ? closeNotice(closed) : close.notice(closed),
     })
     const sessions = sessionsOut(done.results)
-    const task = view({ taskIds: [args.taskId] }).tasks[0]
-    // Fishball changed the task while its sessions were stopped: what was done to them is recorded and
-    // told, and the owner hears that the task kept its own status.
+    const task = taskOut(args.taskId)
+    // The task changed while its sessions were stopped: what was done to them is recorded and told,
+    // and the owner hears why the task kept its own status.
     if (done.overtaken) {
-      const conflict = decision ? refusal(CODE.reviewStale) : stale
-      if (!conflict) throw close.refusal(task, sessions)
-      throw sessions.length ? transitionError({ ...refusalValue(conflict), sessions }) : conflict
+      if (!refused) throw close.refusal(task, sessions)
+      throw sessions.length ? transitionError({ ...refusalValue(refused), sessions }) : refused
     }
     return { ok: true, revision: done.revision, task, sessions }
   }
-  const drop = (body) => ownerClose(OWNER_CLOSE.drop, body)
-  const matchesReview = (task, args) => task?.version === args.expectedVersion && reviewOf(task)?.id === args.reviewId
-  function reviewTask(doc, args) {
-    if (typeof args.reviewId !== 'string' || !args.reviewId) invalid('reviewId')
-    const task = taskIn(doc, args.taskId)
-    if (!matchesReview(task, args)) throw refusal(CODE.reviewStale)
-    return task
-  }
-
-  function checkIdle(bindings) {
-    for (const binding of bindings) {
-      const state = stateOf(binding)
-      if (state === SESSION_STATE.unknown) throw refusal(CODE.reviewUnavailable)
-      if (state !== SESSION_STATE.idle) throw refusal(CODE.reviewStale)
-    }
-  }
-
-  function reviewBindings(doc, task) {
-    const bindings = activeBindings(doc, task.id)
-    const captured = task.review?.bindingIds
-    if (captured && (captured.length !== bindings.length || !bindings.every(({ bindingId }) => captured.includes(bindingId)))) {
-      throw refusal(CODE.reviewStale)
-    }
-    return bindings
-  }
-
-  async function refreshReview(task, args) {
-    const bindings = reviewBindings(store.read(), task)
-    const epochs = new Map(bindings.map((binding) => [TEXT.epochKey(binding.targetId, binding.endpointEpoch), binding]))
-    await Promise.all([...epochs.values()].map(async ({ targetId, endpointEpoch }) => {
-      if (!await sessions.refresh(targetId, endpointEpoch)) throw refusal(CODE.reviewUnavailable)
-    }))
-    const doc = store.read()
-    const current = reviewBindings(doc, reviewTask(doc, args))
-    if (current.length !== bindings.length || !current.every(({ bindingId }) => bindings.some((binding) => binding.bindingId === bindingId))) {
-      throw refusal(CODE.reviewStale)
-    }
-    checkIdle(current)
-  }
-
-  /** Reserve the decision and its stable coordinator message in the same commit as the status. */
-  function recordDecision(doc, { taskId, reviewId }, { action, detail, feedback, closed }, at) {
-    const task = taskIn(doc, taskId)
-    const next = withActivity(doc, taskId, ACTIVITY.review, feedback === undefined ? action : action + ': ' + feedback, at)
-    const notice = {
-      noticeId: SCHEDULE.notice.owner + reviewId, taskIds: [taskId], taskVersion: task.version,
-      text: REVIEW.notice(task, action, detail, feedback), wake: true, owner: true, ...(closed ? { closed: true } : {}),
-    }
-    return { ...next, outbox: [...next.outbox, notice] }
-  }
+  const drop = (body) => ownerClose(OWNER_CLOSE.drop, ownerArgs(body))
 
   function approve(body) {
     const args = ownerArgs(body)
-    if (args.reviewId === undefined) return ownerClose(OWNER_CLOSE.approve, args)
+    reviewIdOf(args)
     const feedback = args.feedback === undefined ? undefined : taskText(args.feedback, REVIEW.feedback, 'feedback')
     return ownerClose(OWNER_CLOSE.approve, args, { action: REVIEW.approved, detail: REVIEW.approvedDetail, feedback, closed: true })
   }
 
-  async function sendBack(body) {
-    const args = ownerArgs(body)
-    const feedback = taskText(args.feedback, REVIEW.feedback, 'feedback')
-    await refreshReview(reviewTask(store.read(), args), args)
-    const result = await write((doc, at) => {
-      const task = reviewTask(doc, args)
-      checkIdle(reviewBindings(doc, task))
-      const next = withStatus(doc, task, STATUS.todo, at)
-      return { doc: recordDecision(next, args, { action: REVIEW.sentBack, detail: REVIEW.sentBackDetail, feedback }, at) }
-    })
-    return { ...result, task: view({ taskIds: [args.taskId] }).tasks[0] }
-  }
-
   /**
-   * The host's sweep: a done or dropped task that still has attachments (a board saved before the
-   * close rule) is closed the same way, silently unless a session could not be stopped or released.
-   * Run when a target connects (and once at start), so the stops can reach it; a task reopened
-   * meanwhile is left alone (its check refuses).
+   * Send back: the filed review ID is the decision token (no task version). Accepted with no worker
+   * or only idle ones: Todo, the review closed, the feedback recorded and one owner instruction
+   * reserved under the review ID, in one commit; idle workers stay attached and none is started.
    */
-  const closedTask = (doc, taskId) => doc.tasks.find((item) => item.id === taskId && isClosed(item))
-  /** One closed task's leftover attachments closed by the shared rule; refused when it is open again. */
-  const sweepTask = (taskId, checkOwner) => closeTask({
-    taskId, reason: CLOSE.reason.sweep, endReason: END_REASON.closed, noticePrefix: SCHEDULE.notice.close,
-    check: (doc) => {
-      if (!closedTask(doc, taskId)) throw refusal(CODE.notFound, 'taskId')
-      checkOwner?.(doc)
-    },
-    change: (doc) => (closedTask(doc, taskId) ? { doc } : undefined),
-    notice: closeNotice,
-  })
-  async function sweepClosed() {
-    const connected = new Set(sessions.targets().filter((target) => target.state === HOST.targetConnected).map((target) => TEXT.epochKey(target.targetId, target.endpointEpoch)))
-    const doc = store.read()
-    const due = doc.tasks.filter((task) => isClosed(task) && activeBindings(doc, task.id).some((binding) => connected.has(TEXT.epochKey(binding.targetId, binding.endpointEpoch))))
-    // Reopened meanwhile, or the board cannot be written: the next sweep looks again.
-    for (const task of due) await sweepTask(task.id).catch(() => {})
+  async function sendBack(body) {
+    const args = ownerArgs(body, false)
+    reviewIdOf(args)
+    const feedback = taskText(args.feedback, REVIEW.feedback, 'feedback')
+    await verifyDecision(args)
+    const result = await write((doc, at) => {
+      const task = taskIn(doc, args.taskId)
+      const refused = decisionRefusal(task, args.reviewId, sessionsFor(doc)(task.id))
+      if (refused) throw refused
+      const next = withStatus(doc, task, STATUS.todo, at)
+      return { doc: recordDecision(next, args, { action: REVIEW.sentBack, detail: REVIEW.sentBackDetail, feedback, instruction: true }, at) }
+    })
+    return { ...result, task: taskOut(args.taskId) }
   }
 
   /** The owner's Reopen of a done or dropped task, with its required one-line instruction for Fishball. */
   async function reopen(body) {
     const args = ownerArgs(body)
     const instruction = instructionOf(args.instruction)
-    // Leftover attachments of an old board are stopped and released first (the sweep's close), so a
-    // reopened task starts with no session and none is left running unmanaged.
-    const before = store.read()
-    if (closedTask(before, args.taskId) && activeBindings(before, args.taskId).length > 0) {
-      // A queued sweep must not stop workers on behalf of a stale Reopen.
-      await sweepTask(args.taskId, (doc) => ownedTask(doc, args)).catch(() => {})
-    }
     const done = await write((doc, at) => ({
       doc: reopenCommit(doc, { task: ownedTask(doc, args), instruction, at, noticeId: newId(SCHEDULE.notice.wake), stateOf }),
     }))
-    return { ...done, task: view({ taskIds: [args.taskId] }).tasks[0] }
+    return { ...done, task: taskOut(args.taskId) }
   }
 
-  /** The owner's settings: exactly one of updaterModel, resume, enableImported. */
+  // ---- Projects ------------------------------------------------------------------------------
+
+  const projectOut = (doc, id) => {
+    const { direct: _direct, subtree: _subtree, ...project } = projection(doc).entry(doc.projects.find((item) => item.id === id))
+    return project
+  }
+  const projectWrite = (change) => write((doc) => {
+    const { doc: next, id } = change(doc)
+    return { doc: next, project: projectOut(next, id) }
+  })
+
+  /** The manager's taskboard_project: create, rename, list, delete (preview, then confirm). */
+  function project(args) {
+    projectArgs(args)
+    switch (args.action) {
+      case PROJECT.action.create: return projectWrite((doc) => createProject(doc, args, newId))
+      case PROJECT.action.rename: return projectWrite((doc) => renameProject(doc, args))
+      case PROJECT.action.list: {
+        const doc = store.read()
+        return { ok: true, revision: doc.revision, projects: projection(doc).entries() }
+      }
+      default: return deleteProject(args, PROJECT.caller.manager)
+    }
+  }
+
+  /**
+   * A Project deletion (docs/design/taskboard-v3 "Project deletion is a close operation"): without a
+   * token, the preview, with no effects; with the preview's token, the cascade. Deletions run one at a
+   * time; a replayed token answers the finished deletion's receipt and does nothing more.
+   */
+  let deleteTail = Promise.resolve()
+  function deleteProject(args, caller) {
+    if (!isRecord(args)) invalid()
+    if (args.confirm_token === undefined) {
+      const doc = store.read()
+      return { ok: true, revision: doc.revision, preview: deletionScope(doc, args.id, caller) }
+    }
+    if (typeof args.confirm_token !== 'string') invalid('confirm_token')
+    const run = deleteTail.then(() => confirmDeletion(args, caller))
+    deleteTail = run.catch(() => {})
+    return run
+  }
+
+  const receiptOf = (token) => store.read().deletions.find((item) => item.token === token)
+  async function confirmDeletion({ id, confirm_token: token }, caller) {
+    if (!receiptOf(token)) {
+      // Claimed inside the close queue, so no individual close is between its stop and its commit.
+      await enqueueClose(() => store.change((doc) => {
+        if (doc.deletion) throw refusal(CODE.projectDeleting)
+        const scope = deletionScope(doc, id, caller)
+        if (scope.confirm_token !== token) throw refusal(CODE.stale, 'confirm_token')
+        const deletion = {
+          operation_id: newId(ID.deletion), token, caller, id, project_path: scope.project_path,
+          project_ids: scope.project_ids, task_ids: scope.task_ids, at: now(), closed: [], sessions: [],
+        }
+        return { doc: { ...doc, deletion }, operationId: deletion.operation_id }
+      }))
+      await finishDeletion()
+    }
+    return { ok: true, revision: store.read().revision, deleted: receiptOf(token).deleted }
+  }
+
+  /**
+   * Close every claimed task through the shared close as an ordinary Drop does, then, in one commit,
+   * keep them in Default Project and remove the claimed Projects. Each task's outcomes are recorded
+   * with its close, so after a restart the remaining tasks are closed and an interrupted one reports
+   * its ended bindings as `unknown` rather than repeating a remote effect it cannot verify.
+   */
+  async function finishDeletion() {
+    const claim = store.read().deletion
+    const unhold = claim.task_ids.map((taskId) => scheduler.hold(taskId))
+    try {
+      for (const taskId of claim.task_ids) {
+        if (store.read().deletion.closed.includes(taskId)) continue
+        await closeTask({
+          taskId, operationId: claim.operation_id, reason: PROJECT.reason, endReason: END_REASON.dropped, noticePrefix: SCHEDULE.notice.close,
+          check: () => {},
+          change: (doc, at) => {
+            const task = taskIn(doc, taskId)
+            return { doc: task.status === STATUS.dropped ? doc : withStatus(doc, task, STATUS.dropped, at) }
+          },
+          record: (doc, { results, at }) => recordDeleted(doc, taskId, results, at),
+          notice: () => undefined,
+        })
+      }
+      return await write((doc, at) => finalizeDeletion(doc, at))
+    } finally {
+      for (const release of unhold) release()
+    }
+  }
+
+  function recordDeleted(doc, taskId, results, at) {
+    const claim = doc.deletion
+    const handled = new Set(results.map(({ binding }) => binding.bindingId))
+    const interrupted = doc.bindings.filter((binding) => binding.taskId === taskId && binding.endedAt !== null && binding.endedAt >= claim.at
+      && binding.endReason === END_REASON.dropped && !handled.has(binding.bindingId))
+    const outcomes = [...results.map(({ binding, outcome }) => sessionOut(binding, outcome)), ...interrupted.map((binding) => sessionOut(binding, SESSION_OUTCOME.unknown))]
+    const next = withActivity(doc, taskId, ACTIVITY.project, PROJECT.activity(claim.project_path), at)
+    return { ...next, deletion: { ...claim, closed: [...claim.closed, taskId], sessions: [...claim.sessions, ...outcomes] } }
+  }
+
+  function finalizeDeletion(doc, at) {
+    const claim = doc.deletion
+    const tasks = new Set(claim.task_ids)
+    const removed = new Set(claim.project_ids)
+    const deleted = {
+      operation_id: claim.operation_id, id: claim.id, project_path: claim.project_path, removed_project_ids: claim.project_ids,
+      task_ids: claim.task_ids, destination: projection(doc).ref(PROJECT.defaultId), sessions: claim.sessions,
+    }
+    const told = claim.caller === PROJECT.caller.owner || claim.sessions.some(({ outcome }) => outcome !== SESSION_OUTCOME.released)
+    const notice = { noticeId: newId(SCHEDULE.notice.close), taskIds: [], text: OWNER_TEXT.deleteNotice(deleted), wake: false }
+    return {
+      operationId: claim.operation_id,
+      doc: {
+        ...doc,
+        tasks: doc.tasks.map((task) => (tasks.has(task.id) ? revisedTask(task, { project_id: PROJECT.defaultId }, at) : task)),
+        projects: doc.projects.filter((item) => !removed.has(item.id)),
+        deletion: null,
+        deletions: [...doc.deletions, { token: claim.token, deleted }].slice(-LIMITS.receipts),
+        outbox: told ? [...doc.outbox, notice] : doc.outbox,
+      },
+    }
+  }
+
+  /** A deletion interrupted by a restart continues before anything else may touch its members. */
+  const recoverDeletion = () => {
+    if (!store.read().deletion) return Promise.resolve()
+    const run = deleteTail.then(finishDeletion)
+    deleteTail = run.catch(() => {})
+    return run
+  }
+
+  /** The owner's settings: exactly one of updaterModel, resume. */
   async function settings(body) {
     const keys = isRecord(body) ? Object.keys(body) : []
     if (keys.length !== 1) invalid()
@@ -378,14 +481,6 @@ export function createService({ store, sessions, stateOf, scheduler, instance, m
       return write((doc) => ({ doc: { ...doc, updater: { model: value } } }))
     }
     if (key === ROUTE.settingKeys.resume && value === true) return write((doc) => (doc.paused ? { doc: { ...doc, paused: null } } : {}))
-    if (key === ROUTE.settingKeys.enableImported && value === true) {
-      return write((doc, at) => {
-        if (!doc.tasks.some((task) => task.hold)) return {}
-        let next = { ...doc, tasks: doc.tasks.map((task) => { if (!task.hold) return task; const { hold: _hold, ...rest } = task; return rest }) }
-        for (const task of doc.tasks.filter((item) => item.hold)) next = withActivity(next, task.id, ACTIVITY.status, ROUTE.settingKeys.enableImported, at)
-        return { doc: next }
-      })
-    }
     return invalid(key)
   }
 
@@ -396,11 +491,13 @@ export function createService({ store, sessions, stateOf, scheduler, instance, m
   }
 
   return Object.freeze({
-    stateOf, timeZone, view, setZone,
-    add: (args) => write((doc, at) => { const { doc: next, created } = addTasks(doc, args, at, newId); return { doc: next, created } }),
+    stateOf, timeZone, view, read, setZone,
+    add: (args) => write((doc, at) => addTasks(doc, args, at, newId)),
     update: updateTaskTool,
-    memo: (args) => write((doc, at) => { const { doc: next, ...rest } = changeMemo(doc, args, at, newId); return { doc: next, ...rest } }),
+    memo: (args) => write((doc, at) => changeMemo(doc, args, at, newId)),
+    project,
+    deleteProject: (body) => { checkFields(body, OWNER_DELETE_ARGS); return deleteProject(body, PROJECT.caller.owner) },
     attach: attachSession, detach: detachSession, settings, drop, approve, sendBack, reopen,
-    closeTask, sweepClosed,
+    closeTask, recoverDeletion,
   })
 }

@@ -7,17 +7,20 @@
  */
 import { ACTIVITY, APPROVE, CODE, END_REASON, OWNER, STATUS, TRANSITION_CODE } from './constants.js'
 import { checkVersion, codePoints, invalid, isRecord, refusal, transitionError } from './board.js'
-import { closeBindings, sessionsOf, withActivity, withStatus } from './tasks.js'
+import { sessionsOf, withActivity, withStatus } from './tasks.js'
 import { isClosed } from './close.js'
 import { OWNER_TEXT, wakeEntry } from './wake.js'
 
 const ALLOWED = Object.freeze({ drop: Object.freeze([STATUS.dropped]), approve: Object.freeze([STATUS.done]), reopen: Object.freeze([STATUS.todo]) })
 
-/** The owner's request `{taskId, expectedVersion, ...}` checked as a record with these two fields. */
-export function ownerArgs(body) {
+/**
+ * The owner's request `{taskId, expectedVersion, ...}` checked as a record with these two fields;
+ * Send back's `{taskId, reviewId, ...}` decides by its review ID and needs no version (`versioned` false).
+ */
+export function ownerArgs(body, versioned = true) {
   if (!isRecord(body)) invalid()
   if (typeof body.taskId !== 'string') invalid('taskId')
-  if (!Number.isSafeInteger(body.expectedVersion)) invalid('expectedVersion')
+  if (versioned && !Number.isSafeInteger(body.expectedVersion)) invalid('expectedVersion')
   return body
 }
 
@@ -50,7 +53,7 @@ const notAllowed = (task, to, hint, code = TRANSITION_CODE.notAllowed) => transi
 
 /**
  * The owner's two closes (the user, 2026-11-30: a task that becomes done or dropped by any path has
- * its sessions stopped, detached and released; one shared with another open task is only detached),
+ * its sessions stopped, detached and released),
  * each one shared close (close.js, service.js ownerClose) that differs only in these parts:
  * - `reason`, `endReason`: the connector's stop/release reason and the attachments' end reason;
  * - `from(task)`: whether the task may be closed so (checked before any stop, and again in the
@@ -105,16 +108,16 @@ class OwnerClose {
 }
 export const OWNER_CLOSE = Object.freeze({ drop: new OwnerClose('drop'), approve: new OwnerClose('approve') })
 
-/** Reopen to passive Todo; the independent owner instruction is delivered once. */
+/**
+ * Reopen to passive Todo (a closed task has no sessions, so none is started); the owner's
+ * instruction is delivered once as an owner instruction (scheduler.js: not held for a new stop).
+ */
 export function reopenCommit(doc, { task, instruction, at, noticeId, stateOf }) {
   if (!isClosed(task)) throw notAllowed(task, ALLOWED.reopen, OWNER.hint.open)
-  // Legacy closed rows may have attachments left over; detach them without starting a session.
-  const cleared = closeBindings(doc, (binding) => binding.taskId === task.id, END_REASON.closed, at)
-  const sessions = sessionsOf(cleared, task.id, stateOf)
-  let next = withStatus(cleared, task, STATUS.todo, at)
-  const reopened = next.tasks[cleared.tasks.indexOf(task)]
+  let next = withStatus(doc, task, STATUS.todo, at)
+  const reopened = next.tasks[doc.tasks.indexOf(task)]
   next = withActivity(next, task.id, ACTIVITY.owner, OWNER_TEXT.reopenActivity(instruction), at)
-  const text = OWNER_TEXT.reopenNotice(wakeEntry({ task: reopened, sessions }), instruction)
-  const notice = { noticeId, taskIds: [task.id], text, wake: true, owner: true, reopen: true }
+  const text = OWNER_TEXT.reopenNotice(wakeEntry({ task: reopened, sessions: sessionsOf(next, task.id, stateOf) }), instruction)
+  const notice = { noticeId, taskIds: [task.id], text, wake: true, owner: true, instruction: true }
   return { ...next, outbox: [...next.outbox, notice] }
 }

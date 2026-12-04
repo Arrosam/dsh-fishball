@@ -7,7 +7,7 @@ const FEEDBACK = Object.freeze({ received: 'User feedback received' })
 
 const requestOf = (task) => {
   const hook = pendingHook(task)
-  return !task.hold && hook?.kind === HOOK.feedback && !hook.native ? hook.requestId : undefined
+  return hook?.kind === HOOK.feedback && !hook.native ? hook.requestId : undefined
 }
 
 const questionOf = (task, id) => ({ id, header: task.title, question: task.block.reason, ...task.block.hook.question })

@@ -61,9 +61,6 @@ export const TEXT = Object.freeze({
   listSeparator: ', ',
   /** The in-memory key of one target endpoint epoch. */
   epochKey: (targetId, endpointEpoch) => targetId + '|' + endpointEpoch,
-  /** The activity line of an old pending review applied directly (its suggestion, or "kept" without one). */
-  reviewApplied: (changes) => 'pending review applied: ' + (changes.length > 0 ? changes.join(', ') : 'kept'),
-  reviewField: (name, from, to) => name + ' ' + from + ' → ' + to,
   reviewClosed: (id) => 'Review closed: ' + id,
 })
 
@@ -98,8 +95,22 @@ export const CODE = Object.freeze({
   limitReached: 'limit-reached',
   unavailable: 'board-unavailable',
   stale: 'stale',
-  reviewStale: 'REVIEW_STALE',
+  /**
+   * A review decision refused for its actual reason (docs/design/taskboard-v3 "Send back"): the task
+   * left awaiting_review (`status` names where it is now), a newer review replaced it, or an attached
+   * session runs or waits (`sessionId`, `state`). An unknown session state is a verification
+   * failure (`reviewUnavailable` naming the session), never a stale review.
+   */
+  reviewStatusChanged: 'REVIEW_STATUS_CHANGED',
+  reviewReplaced: 'REVIEW_REPLACED',
+  reviewSessionBusy: 'REVIEW_SESSION_BUSY',
   reviewUnavailable: 'REVIEW_UNAVAILABLE',
+  projectNotFound: 'PROJECT_NOT_FOUND',
+  projectNameTaken: 'PROJECT_NAME_TAKEN',
+  /** The Default Project is never deleted (enforced by ID, not by its display name). */
+  defaultProject: 'DEFAULT_PROJECT',
+  /** A write to a folder, task or binding that a Project deletion has claimed. */
+  projectDeleting: 'PROJECT_DELETING',
   notManager: 'not-manager',
   watchAuthorUnavailable: 'WATCH_AUTHOR_UNAVAILABLE',
   watchNotWritten: 'WATCH_NOT_WRITTEN',
@@ -113,15 +124,13 @@ export const CODE = Object.freeze({
   ...TRANSITION_CODE,
 })
 
-/** Unicode code points after trimming; a top-level task has depth 1. */
+/** Unicode code points after trimming. */
 export const LIMITS = Object.freeze({
   titleChars: Object.freeze({ min: 1, max: 200 }),
   noteChars: Object.freeze({ min: 0, max: 2000 }),
   memoChars: Object.freeze({ min: 1, max: 4000 }),
   tasks: 500,
   memos: 200,
-  depth: 5,
-  progress: Object.freeze({ min: 0, max: 100 }),
   /** Activity entries kept per task, newest first (the UI's list). */
   activity: 20,
   /** Closed bindings kept as history, oldest dropped first. */
@@ -134,10 +143,12 @@ export const LIMITS = Object.freeze({
   firstVersion: 1,
 })
 
-export const TASK_DEFAULTS = Object.freeze({ note: '', status: STATUS.todo, progress: LIMITS.progress.min })
+export const TASK_DEFAULTS = Object.freeze({ note: '', status: STATUS.todo })
 
 export const ID = Object.freeze({
   task: 't_',
+  project: 'p_',
+  deletion: 'pd_',
   memo: 'm_',
   binding: 'b_',
   /** The UI's short session label: 'S-' and the first characters of the remote id. */
@@ -151,14 +162,14 @@ export const ID = Object.freeze({
  * set blocked). Never on a done or dropped task: attached sessions do not move those.
  */
 export const BLOCKED_REASON = Object.freeze({ waitingForOwner: 'waiting_for_owner' })
-/** `deleted` stays readable: boards saved before the owner's delete was removed (2026-11-30) carry it. `dropped`: the owner's Drop; `closed`: any other close (Fishball's, the owner's Approve, the host's sweep). */
-export const END_REASON = Object.freeze({ detached: 'detached', released: 'released', retired: 'retired', deleted: 'deleted', dropped: 'dropped', closed: 'closed' })
+/** `dropped`: the owner's Drop and a Project deletion; `closed`: any other close (Fishball's, the owner's Approve, the host's sweep). */
+export const END_REASON = Object.freeze({ detached: 'detached', released: 'released', retired: 'retired', dropped: 'dropped', closed: 'closed' })
 /**
  * What closing a task (done or dropped; close.js) did to each attached session: stopped and released;
  * stopped but not released (it no longer runs); only detached (it serves another open task, or was
  * attached while the task closed); neither stopped nor released.
  */
-export const SESSION_OUTCOME = Object.freeze({ released: 'released', stopped: 'stopped', detached: 'detached', failed: 'failed' })
+export const SESSION_OUTCOME = Object.freeze({ released: 'released', stopped: 'stopped', detached: 'detached', failed: 'failed', unknown: 'unknown' })
 /** Why the connector is told a session is stopped and given back when a task closes other than by the owner's Drop. */
 export const CLOSE = Object.freeze({
   reason: Object.freeze({
@@ -166,29 +177,43 @@ export const CLOSE = Object.freeze({
     sweep: 'The task this session worked on is closed.',
   }),
 })
-/** `review`: an old board's pending review, applied directly at the cutover or at open (migration.js). `owner`: the owner's Drop, Approve or Reopen. */
-export const ACTIVITY = Object.freeze({ wake: 'wake', return: 'return', update: 'update', status: 'status', attach: 'attach', detach: 'detach', skip: 'skip', review: 'review', owner: 'owner' })
+/** `review`: a review filed, closed or decided. `owner`: the owner's Drop, Approve or Reopen. `project`: a Project deletion's close. */
+export const ACTIVITY = Object.freeze({ wake: 'wake', return: 'return', update: 'update', status: 'status', attach: 'attach', detach: 'detach', skip: 'skip', review: 'review', owner: 'owner', project: 'project' })
 export const PAUSE_REASON = Object.freeze({ ownerStop: 'owner-stop' })
-export const IMPORT_SOURCE = Object.freeze({ general: 'general-board', legacy: 'legacy-board' })
-export const CUTOVER = Object.freeze({ empty: 'empty', imported: 'imported', conflict: 'conflict', blocked: 'blocked' })
 
-/** The one board: one global value of this domain (each change is one atomic write). */
-export const STORE = Object.freeze({ domain: 'fishball_task_scopes', version: 1, emptyRevision: 0 })
+/**
+ * The one v3 board: one global value of this domain (each change is one atomic write). Task Board v3
+ * is a destructive alpha cutover (docs/design/taskboard-v3 "Destructive alpha cutover"): `retired`
+ * names the board-owned domains of earlier boards that the one-time reset deletes (reset.js); they
+ * are never read. The shared per-session `taskboard_sessions` table is not ours to open.
+ */
+export const STORE = Object.freeze({
+  domain: 'fishball_task_scopes_v3', version: 1, emptyRevision: 0,
+  retired: Object.freeze(['fishball_task_scopes', 'fishball_task_scopes_v2', 'fishball_taskboard']),
+  /** dsh-storage-json keeps a single-layout unit at `<profile home>/storages/<name>.json`. */
+  directory: 'storages', extension: '.json',
+})
 
-/** The staging general board (one row per DSH session): read once, never written (cutover.md). */
-export const GENERAL = Object.freeze({ domain: 'taskboard_sessions', version: 1, table: 'boards', importedState: 'imported' })
-/** The original Fishball-only board (v1 bare board, v2 {board, auto}): read once, never written. */
-export const LEGACY = Object.freeze({
-  domain: 'fishball_taskboard',
-  version: 1,
-  envelopeVersion: 2,
-  emptyRevision: 0,
-  /** Core's durable manager record under the profile home (fishball-core manager/session.js). */
-  record: Object.freeze({ directory: 'fishball', file: 'chat.json', encoding: 'utf8', maxChars: 4096 }),
-  profileService: 'profileContext',
-  pendingReview: 'pending',
-  /** The list a board stored before the review queue was removed may still carry (settleStoredReviews). */
-  reviewsField: 'reviews',
+/**
+ * Projects (docs/design/taskboard-v3): board folders, never DSH working directories. The Default
+ * Project is identified by its reserved ID, never by its display name, and is never deleted.
+ * `idSpelling`: names that would read as a Project ID are reserved, so a one-segment path is never
+ * ambiguous with an ID.
+ */
+export const PROJECT = Object.freeze({
+  defaultId: 'p_default',
+  defaultName: 'Default Project',
+  separator: '/',
+  dotSegments: Object.freeze(['.', '..']),
+  normalForm: 'NFC',
+  idSpelling: /^p_(?:default|[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$/,
+  action: Object.freeze({ create: 'create', rename: 'rename', list: 'list', delete: 'delete' }),
+  /** Who asked for a deletion preview; a confirm token is valid only for the same caller. */
+  caller: Object.freeze({ owner: 'owner', manager: 'manager' }),
+  token: Object.freeze({ algorithm: 'sha256', encoding: 'hex' }),
+  /** Why the connector is told a session is stopped and given back by a Project deletion. */
+  reason: 'The project of the task this session worked on was deleted.',
+  activity: (path) => 'dropped with project ' + path,
 })
 
 export const TOOL = Object.freeze({
@@ -197,6 +222,7 @@ export const TOOL = Object.freeze({
   update: 'taskboard_update',
   writeWatchHook: 'taskboard_write_watch_hook',
   memo: 'taskboard_memo',
+  project: 'taskboard_project',
   attach: 'taskboard_attach',
   detach: 'taskboard_detach',
 })
@@ -218,6 +244,8 @@ export const ROUTE = Object.freeze({
   approve: '/api/fishball-taskboard/approve',
   sendBack: '/api/fishball-taskboard/send-back',
   reopen: '/api/fishball-taskboard/reopen',
+  /** The owner's Project deletion: `{id}` previews, `{id, confirm_token}` commits (the manager tool's same service). */
+  projectDelete: '/api/fishball-taskboard/project/delete',
   models: '/api/fishball-taskboard/models',
   zoneParam: 'tz',
   get: 'GET',
@@ -229,7 +257,7 @@ export const ROUTE = Object.freeze({
   frame: (json) => `data: ${json}\n\n`,
   abort: 'abort',
   /** The settings route's body keys (exactly one per POST). */
-  settingKeys: Object.freeze({ updaterModel: 'updaterModel', resume: 'resume', enableImported: 'enableImported' }),
+  settingKeys: Object.freeze({ updaterModel: 'updaterModel', resume: 'resume' }),
 })
 
 /** DSH's and fishball-core's names this row reads. */
@@ -237,7 +265,7 @@ export const HOST = Object.freeze({
   /** Fishball core: looked up, never injected (R-FB-06); its page stream member and topic. */
   service: 'fishballInstance', apiVersion: 2, serviceEvent: 'internal/service', appReady: 'appReady',
   pageMember: 'page', pageTopic: NAMESPACE,
-  llm: 'llm', sessionQuery: 'sessionQuery', profileContext: 'profileContext',
+  llm: 'llm', profileContext: 'profileContext',
   sessionEvent: 'session/event', agentStatus: 'agent/status',
   turnStart: 'turn/start', turnEnd: 'turn/end', userMessage: 'user/message', compactionEnd: 'compaction/end',
   settledAttempt: Object.freeze(['assistant/message', 'assistant/attempt']),
@@ -327,8 +355,7 @@ export const LOG = Object.freeze({
   pollWriteFailed: 'task board poll state could not be written (%s)',
   statusNoticeFailed: 'task board status notice not delivered to the sidebar (%s)',
   reminderUnavailable: 'could not read the task board for the compaction reminder',
-  cutover: 'task board cutover: %s (%s)',
-  rollbackFailed: 'Task Board v2 conversion failed (%s); the board remains unavailable. Check the stores and retry by restarting the plugin.',
+  resetFailed: 'Task Board v3 could not retire the earlier board (%s); the board remains unavailable. Check the stores and retry by restarting the plugin.',
   inventoryFailed: 'could not read the managed sessions of target %s (%s)',
   /** The reason, then which model-port check refused the reply (`noField` when none named one). */
   updateFailed: 'task board auto-update skipped (%s; check %s)', noField: 'none',

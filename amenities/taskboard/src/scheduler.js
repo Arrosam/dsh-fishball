@@ -2,7 +2,7 @@
 import { ACTIVITY, CLOSED_STATUSES, LOG, SCHEDULE, NAMESPACE, STATUS } from './constants.js'
 import { HOOK, resolveBlocks } from './blocks.js'
 import { POLL, completePoll, nextPoll, reservePoll, resolveWatches, watchNoticeCurrent } from './watches.js'
-import { canRemind, isEligible, WAKE_TEXT, wakeEntry, wakeNotice } from './wake.js'
+import { canRemind, isEligible, isUnlocked, WAKE_TEXT, wakeEntry, wakeNotice } from './wake.js'
 import { forceHostStatuses, sessionsOf, withActivity } from './tasks.js'
 
 const noticeKey = (noticeId) => SCHEDULE.notifyKeyPrefix + noticeId
@@ -19,6 +19,13 @@ function dependencyChange(task, byId, prior) {
   return { id: block.id, status, pending: changed || (prior?.id === block.id && prior.pending === true) }
 }
 
+/**
+ * What makes an in_progress task's idle episode new for a notice-only stop: its own status, text and
+ * arms. Its Project (a move) and edit version are deliberately not part of it, so a folder edit never
+ * reads as new work (docs/design/taskboard-v3 "Moves must be boring").
+ */
+const episodeOf = (task) => JSON.stringify([task.status, task.title, task.note, task.block?.id, task.watch?.id])
+
 export function plan(doc, { now, stopKey, deliverable, stateOf, newId, repeatProgress = true, held = new Set() }) {
   const blocks = resolveBlocks(forceHostStatuses(doc, stateOf, { at: now, held }).doc, { now, held })
   const watches = resolveWatches(blocks.doc, { now, held })
@@ -27,26 +34,38 @@ export function plan(doc, { now, stopKey, deliverable, stateOf, newId, repeatPro
   const wakes = { ...next.wakes }
   const available = deliverable && !next.outbox.some((item) => item.cycle)
   const canReserve = available && stopKey != null && next.stops !== stopKey
-  // Reopen is a new explicit owner instruction, not a repeat reminder from an already-spent stop.
-  const pending = next.outbox.filter((item) => item.wake && !item.cycle && (canReserve || item.reopen))
+  // Reopen and Send back are new explicit owner instructions, not repeat reminders from an already-spent stop.
+  const pending = next.outbox.filter((item) => item.wake && !item.cycle && (canReserve || item.instruction))
   const actionable = pending.filter((item) => !item.taskIds?.length || item.taskIds.some((id) => {
     const task = byId.get(id)
     return task && !held.has(id) && ownsWake(item, task)
   }))
   const entries = []
+  const context = []
   const members = new Set(actionable.flatMap((item) => item.taskIds ?? []))
   for (const task of next.tasks) {
     if (held.has(task.id)) continue
     const prior = wakes[task.id] ?? {}
     const dependency = dependencyChange(task, byId, prior.dependency)
     if (dependency) wakes[task.id] = { ...prior, dependency }
-    if (!canReserve || task.hold || members.has(task.id)) continue
+    if (!canReserve || members.has(task.id)) continue
     const sessions = sessionsOf(next, task.id, stateOf)
-    const active = isEligible({ task, sessions }) && (repeatProgress || task.status !== STATUS.inProgress || prior.version !== task.version)
-    if (!active && !(dependency?.pending && canRemind(task, sessions))) continue
-    entries.push(wakeEntry({ task, sessions, instruction: active ? undefined : WAKE_TEXT.dependencyChanged }))
-    members.add(task.id)
-    wakes[task.id] = { ...prior, lastAt: now, version: task.version, ...(dependency ? { dependency: { ...dependency, pending: false } } : {}) }
+    const consumed = { ...wakes[task.id], lastAt: now, episode: episodeOf(task), ...(dependency ? { dependency: { ...dependency, pending: false } } : {}) }
+    if (isEligible({ task, sessions }) && (repeatProgress || prior.episode !== episodeOf(task))) {
+      entries.push(wakeEntry({ task, sessions }))
+      members.add(task.id)
+      wakes[task.id] = consumed
+    } else if (canRemind(task, sessions) && (isUnlocked(task) || dependency?.pending)) {
+      // A lifted or changed constraint is context, never a wake of its own: it rides along only below.
+      context.push({ task, consumed, entry: wakeEntry({ task, sessions, instruction: isUnlocked(task) ? undefined : WAKE_TEXT.dependencyChanged }) })
+    }
+  }
+  if (entries.length > 0 || actionable.length > 0) {
+    for (const { task, consumed, entry } of context) {
+      entries.push(entry)
+      members.add(task.id)
+      wakes[task.id] = consumed
+    }
   }
   let outbox = next.outbox
   if (available && (canReserve || pending.length)) {
@@ -61,7 +80,7 @@ export function plan(doc, { now, stopKey, deliverable, stateOf, newId, repeatPro
       for (const taskId of members) next = withActivity(next, taskId, ACTIVITY.wake, noticeId, now)
       // A watch-only turn already told Fishball about this In progress version.
       for (const cause of watchCauses) for (const id of cause.taskIds) {
-        wakes[id] = { ...wakes[id], lastAt: now, version: byId.get(id).version }
+        wakes[id] = { ...wakes[id], lastAt: now, episode: episodeOf(byId.get(id)) }
       }
       outbox = [...outbox, { noticeId, taskIds: [...members], text, cycle: canReserve ? stopKey : noticeId, wake: true,
         ...(watchCauses.length ? { watchCauses, otherText } : {}) }]
