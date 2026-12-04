@@ -1,0 +1,32 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>Task board · Procedures · Fishball</title>
+  <!-- Base tokens and board styles come from the approved v3 mockup; only procedure pieces are new. -->
+  <link rel="stylesheet" href="../taskboard-v3/board.css">
+  <link rel="stylesheet" href="procedure.css">
+  <script defer src="fixture.js"></script><script defer src="mockup.js"></script>
+</head>
+<body>
+<svg xmlns="http://www.w3.org/2000/svg" width="0" height="0" aria-hidden="true" class="sprite"><defs>
+<symbol id="chevron" viewBox="0 0 16 16"><path d="M4 6L7.3 9.3a1 1 0 0 0 1.4 0L12 6"/></symbol>
+<symbol id="folder" viewBox="0 0 24 24"><path d="M3 7a2 2 0 0 1 2-2h5l2 2.5h7a2 2 0 0 1 2 2V18a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2Z"/><path d="M3 10h18"/></symbol>
+<symbol id="trash" viewBox="0 0 24 24"><path d="M3.5 6.5h17m-13.5 0 1 13h8l1-13M9 6V3.5h6V6m-4.5 3.5v7m3-7v7"/></symbol>
+<symbol id="flow" viewBox="0 0 24 24"><rect x="8" y="2.5" width="8" height="5" rx="1.5"/><rect x="2.5" y="16.5" width="8" height="5" rx="1.5"/><rect x="13.5" y="16.5" width="8" height="5" rx="1.5"/><path d="M12 7.5v4.5M6.5 16.5V12h11v4.5"/></symbol>
+<symbol id="loop" viewBox="0 0 24 24"><path d="M20 12a8 8 0 0 1-14 5.3M4 12a8 8 0 0 1 14-5.3"/><path d="M18.5 2.5v4.5H14M5.5 21.5V17H10"/></symbol>
+<symbol id="plus" viewBox="0 0 16 16"><path d="M8 3v10M3 8h10"/></symbol>
+<symbol id="close" viewBox="0 0 16 16"><path d="m4 4 8 8m0-8-8 8"/></symbol>
+<symbol id="up" viewBox="0 0 16 16"><path d="M8 13V3M4 7l4-4 4 4"/></symbol>
+<symbol id="down" viewBox="0 0 16 16"><path d="M8 3v10M4 9l4 4 4-4"/></symbol>
+<symbol id="check" viewBox="0 0 16 16"><path d="m3.5 8.5 3 3 6-7"/></symbol>
+<symbol id="quote" viewBox="0 0 24 24"><path d="M4 5h7v6l-4 6H4l3-6H4z M14 5h7v6l-4 6h-3l3-6h-3z" stroke-width="1.6"/></symbol>
+</defs></svg>
+<main class="pane fb-tb" aria-label="Task board">
+  <header id="titlebar"></header>
+  <div id="port"><div id="sticky"></div><div id="content"></div></div>
+</main>
+<dialog id="delete-dialog" class="fb-tb" aria-labelledby="delete-title"></dialog>
+<div id="announce" class="fb-tb-sr-only" role="status"></div>
+</body>
+</html>
