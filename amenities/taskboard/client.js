@@ -1156,7 +1156,7 @@ window.__ModuleLoader__.load({
 
       getSnapshotBeforeUpdate(previous) {
         const root = this.root.current
-        if (!this.props.active || !previous.active || root.clientHeight === 0) return null
+        if (!root || !this.props.active || !previous.active || root.clientHeight === 0) return null
         const before = taskStates(previous.board)
         const next = taskStates(this.props.board)
         const changed = new Set()

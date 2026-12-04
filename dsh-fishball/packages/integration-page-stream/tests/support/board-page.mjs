@@ -39,7 +39,12 @@ function tabInfo(React, id) {
 /** The page; `withUi` false: fishball-taskboard alone (no fishballPageStream, its standalone path). */
 export async function boardPage(t, { withUi = true, lang = TB_PAGE.lang } = {}) {
   const sources = eventSourceClass()
-  const w = createWorld({ clients: [...(withUi ? [client(NAMES.ui)] : []), client(NAMES.taskboard)], lang })
+  // hostRefs: the v3 tab measures its scroll container and sticky header through refs to host elements, as in a
+  // browser; the scripted page has no layout, so a zero-sized box stands in (the taskboard's own view harness does the same).
+  const w = createWorld({ clients: [...(withUi ? [client(NAMES.ui)] : []), client(NAMES.taskboard)], lang, hostRefs: true })
+  const element = w.dom.Element.prototype
+  Object.defineProperty(element, 'ownerDocument', { get: () => w.document })
+  element.getBoundingClientRect ??= () => ({ x: 0, y: 0, top: 0, bottom: 0, left: 0, right: 0, width: 0, height: 0 })
   w.tabTypes = []
   Object.assign(w.services, {
     [TB_PAGE.right.controller]: { openTab() {}, openResource() {} },

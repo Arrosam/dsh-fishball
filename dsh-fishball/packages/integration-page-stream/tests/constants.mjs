@@ -90,6 +90,8 @@ export const TB_PAGE = Object.freeze({
         id: TB_PAGE.project.id, name: TB_PAGE.project.name, parent_project_id: null, project_path: TB_PAGE.project.name,
         direct: TB_PAGE.counts(titles.length), subtree: TB_PAGE.counts(titles.length),
       }],
+      // The Home scope's counts (every task on the board), as GET board answers them.
+      home: TB_PAGE.counts(titles.length),
       tasks: titles.map((title, i) => ({ id: 't_00000000-0000-4000-8000-00000000000' + i, project_id: TB_PAGE.project.id, project_path: TB_PAGE.project.name, title, note: '', status: 'todo', version: 1, createdAt: 1, updatedAt: 1 })),
     },
   }),
