@@ -82,6 +82,8 @@ export async function apply(ctx) {
     let pollContext
     let pendingStop
     let settleTimer
+    /** Raised by every manager turn start: work begun for an earlier turn's stop (its refresh) is void. */
+    let turnGeneration = 0
     disposers.push(() => { disposed = true; clearTimeout(settleTimer) })
     // The turn-end event can precede the idle edge. Do not reserve against the previous stop then.
     const deliverable = (doc) => doc.paused === null && live?.status === HOST.idle && pendingStop === undefined
@@ -173,9 +175,16 @@ export async function apply(ctx) {
           void store.change((doc) => (doc.paused ? { doc: { ...doc, paused: null } } : {})).catch(() => {})
           return
         }
-        // A new turn supersedes the stop held so far (one still waiting for the gap, or the setup's):
-        // only this turn's own end may wake Fishball next, so a failed turn is still no stop.
-        if (event.type === HOST.turnStart) { void scheduler.evaluate(null); return }
+        // A new turn supersedes the stop held so far (one still waiting for the gap, its settle delay or
+        // its refresh, or the setup's): only this turn's own end may wake Fishball next, so a failed
+        // turn is still no stop.
+        if (event.type === HOST.turnStart) {
+          turnGeneration += 1
+          pendingStop = undefined
+          clearTimeout(settleTimer)
+          void scheduler.evaluate(null)
+          return
+        }
         if (event.type !== HOST.turnEnd) return
         const reason = event.data?.reason
         if (reason?.kind === HOST.aborted && reason.reason?.kind === HOST.humanCancel) {
@@ -210,9 +219,11 @@ export async function apply(ctx) {
       // end left an idle Fishball unwoken after the restart until someone else started a turn.
       const lastStop = agent.session.snapshotEvents?.().findLast((event) => event.type === HOST.turnEnd)
       const bootstrap = canRepeatAfter(lastStop) || cutByHost(lastStop) ? agent.session.id + TEXT.keySeparator + (lastStop?.seq ?? INITIAL_CYCLE) : undefined
+      const generation = turnGeneration
       void refresh().then(() => {
-        // A turn already running at setup (a reload mid-turn, or a recovered notice) settles by its own end.
-        if (!disposed && pendingStop === undefined) return scheduler.evaluate(agent.status === HOST.idle ? bootstrap : null)
+        // A turn already running at setup (a reload mid-turn, or a recovered notice) settles by its own
+        // end; a turn started during this refresh superseded the setup's stop.
+        if (!disposed && pendingStop === undefined && generation === turnGeneration) return scheduler.evaluate(agent.status === HOST.idle ? bootstrap : null)
       })
     }))
 
