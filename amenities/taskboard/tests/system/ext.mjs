@@ -83,6 +83,14 @@ export const ops = ({ ctx, model, world }) => {
     /** session ops kept in flight by a `hold` answer, and their release (all of them). */
     coreSessionOpsHeld: () => core().heldOps.length,
     coreSessionOpsRelease() { for (const release of core().heldOps.splice(0)) release(); return true },
+    /** Holds every sessions_list call in flight (a slow inventory read) while `value`; false lets the held ones go. */
+    coreListHold({ value }) {
+      const s = core()
+      s.listHold = value
+      if (!value) for (const release of s.heldLists.splice(0)) release()
+      return true
+    },
+    coreListHeld: () => core().heldLists.length,
     coreBudget({ turns }) { core().turnBudget = turns; return true },
     coreCurrentWork({ value }) { core().currentWork = value; return true },
     /** Harness diagnostics: what the fake core holds (setups, the manager, whether its agent is live). */

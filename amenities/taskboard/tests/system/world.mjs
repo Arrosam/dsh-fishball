@@ -62,6 +62,7 @@ export class Taskboard {
     await this.call('coreCurrentWork', { value: true })
     await this.call('coreRefuse', { value: false })
     await this.call('coreSessionOpsReset')
+    await this.call('coreListHold', { value: false })
     // A case's unused updater answers or held requests never reach the next case.
     await this.call('updaterRelease')
     await this.call('updaterReset')

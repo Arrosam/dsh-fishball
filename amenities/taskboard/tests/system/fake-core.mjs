@@ -16,7 +16,8 @@
  *   session_stop / session_release {sessionId, reason} (the owner's Drop, C §4) are recorded with their
  *   args and answer from the case's table per session and operation (`sessionOps`, ext.mjs
  *   coreSessionOps): ok (the default) → {ok: true}, refuse → {ok: false, code}, throw → a thrown error,
- *   hold → kept in flight until coreSessionOpsRelease, then ok.
+ *   hold → kept in flight until coreSessionOpsRelease, then ok. While the case holds the listing (ext.mjs coreListHold),
+ *   every sessions_list call is kept in flight until it lets go, then answered from the table as it is then;
  *   An accepted stop makes the listed session idle; an accepted release removes it from the listing
  *   (it is no longer managed), as the connector's own operations do;
  * - ui.targets.list()/onChange, ui.managerSessionId(), page.register; no ui.asks, as the real core since the
@@ -32,7 +33,7 @@ export const state = (globalThis[FAKE_CORE.stateKey] ??= {
   manager: process.env[FAKE_CORE.managerEnv] || undefined,
   setups: [], applied: new WeakMap(), notices: [], keys: new Set(), turnBudget: 0,
   observers: new Set(), intercepts: [], dispatched: [], currentWork: true, bridgeCalls: [],
-  targets: [], sessions: {}, sessionOps: {}, heldOps: [], targetListeners: new Set(), cards: [], asksOffered: false, cardListeners: new Set(), topics: new Map(), waitingProviders: new Map(),
+  targets: [], sessions: {}, sessionOps: {}, heldOps: [], listHold: false, heldLists: [], targetListeners: new Set(), cards: [], asksOffered: false, cardListeners: new Set(), topics: new Map(), waitingProviders: new Map(),
 })
 export const name = FAKE_CORE.row
 
@@ -137,6 +138,7 @@ export function apply(ctx) {
         if (t.state !== FAKE_CORE.targetState.connected) return { ok: false, code: FAKE_CORE.disconnected }
         if (FAKE_CORE.sessionOps.includes(op)) return sessionOp(t, op, args)
         if (op !== FAKE_CORE.sessionsList) return { ok: false, code: FAKE_CORE.unknownTarget }
+        if (state.listHold) await new Promise((resolve) => state.heldLists.push(resolve))
         return { ok: true, sessions: (state.sessions[t.targetId] ?? []).map((s) => ({ ...s })) }
       },
     })

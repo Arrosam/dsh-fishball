@@ -126,6 +126,29 @@ row(world, 'TBW-ST-06', 'new turn drops a held stop', 'an unattended in_progress
   await tb.ownerTurn()
   await wakesOf(tb, id, mark, 1)
 })
+// R3 (review fishball-taskboard-v2 P2 "Superseded stop can wake after a failed turn", relayed by the lead 2026-12-06):
+// a stop whose evaluation is still pending (its inventory refresh is slow) is superseded by the next turn's start like
+// a held one; when that turn fails, the late refresh must not bring the old stop back.
+row(world, 'R3-P2-stop', 'superseded delayed stop', 'an unattended in_progress task, the gap elapsed: turn A completes while its stop\'s inventory read (sessions_list) is held; turn B then starts and ends in error; the held read let go: no wake; the next completed owner turn (C) wakes once', async (tb) => {
+  const id = await inProgressUnattached(tb, 'superseded stop')
+  await tb.quiet()
+  await tb.wakeGap()
+  const mark = await tb.noticeMark()
+  const ends = (await tb.call('turnEnds', { sessionId: tb.manager })).length
+  await tb.call('coreListHold', { value: true })
+  try {
+    await tb.turnNow()
+    assert.ok(await tb.call('coreListHeld') > 0, 'precondition: turn A\'s stop waits on a held inventory read')
+    await tb.failedTurn()
+    assert.deepEqual((await tb.call('turnEnds', { sessionId: tb.manager })).slice(ends).map((e) => e.kind), [TURN_END.completed, TURN_END.error], 'precondition: A completed, then B failed')
+  } finally {
+    await tb.call('coreListHold', { value: false })
+  }
+  await tb.quiet()
+  await wakesOf(tb, id, mark, 0)
+  await tb.ownerTurn()
+  await wakesOf(tb, id, mark, 1)
+})
 row(world, 'TBW-ST-02', 'owner stop', '(updated, NTW: an in_progress task with no attachment) an owner Stop of Fishball latches pause: later stops deliver nothing until the owner\'s next message', async (tb) => {
   const id = await inProgressUnattached(tb, 'stop')
   await tb.quiet()
