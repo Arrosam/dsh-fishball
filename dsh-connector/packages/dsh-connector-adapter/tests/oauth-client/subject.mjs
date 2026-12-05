@@ -18,6 +18,7 @@ import assert from 'node:assert/strict'
 import fs from 'node:fs'
 import path from 'node:path'
 import { pathToFileURL } from 'node:url'
+import { openHost as openHostWith } from 'dsh-test-support/dsh-host'
 import { canonicalTmp, tempRoot as tempRootWith } from 'dsh-test-support/temp-dirs'
 import { INSTANCE } from 'dsh-connector-test-helpers/legacy'
 import { importInstance, importSdk } from 'dsh-connector-test-helpers/sdk'
@@ -46,48 +47,15 @@ export const libraryModule = (sdk) => requireModule(sdk, LIBRARY)
 /** The MCP client SDK installed with `sdk` (the one both hosts ship). */
 export const mcpSdk = (sdk) => import(pathToFileURL(path.join(SDK.versionsDir, sdk, SDK.nodeModules, SDK.mcpClient.name, SDK.mcpClient.entry)).href)
 
-const parts = new Map()
-/** DSH's packages of one SDK, imported once. */
-export function hostParts(sdk) {
-  if (!parts.has(sdk)) {
-    const names = [DSH.cordis, DSH.credentials, DSH.credentialsLocal, DSH.authorization, DSH.launchEnvironment, DSH.systemPrompt, DSH.tools, DSH.mcpClient]
-    parts.set(sdk, Promise.all(names.map((n) => importSdk(sdk, n))).then((mods) => Object.fromEntries(names.map((n, i) => [n, mods[i]]))))
-  }
-  return parts.get(sdk)
-}
-
-/** One logger line as plain text (cordis message args joined the way the tokens suite does). */
-const lineOf = (m) => ({ name: m.name, type: m.type, text: m.args.map((a) => (typeof a === 'string' ? a : a instanceof Error ? a.stack ?? a.message : JSON.stringify(a) ?? String(a))).join(' ') })
+/** DSH's packages of `sdk` by name without their scope (dsh-test-support's host imports them through this). */
+const importPart = (sdk) => (name) => importSdk(sdk, DSH.scope + name)
 
 /**
- * One in-process DSH host over `root`. `tools: true` adds the system prompt and the tool registry
- * (the adapter registers its sign-in tool there and the stock MCP client its tools).
+ * One in-process DSH host over `root` (dsh-test-support's openHost on `sdk`). `tools: true` adds the
+ * system prompt and the tool registry (the adapter registers its sign-in tool there and the stock MCP
+ * client its tools); `parts` also holds DSH's MCP client.
  */
-export async function openHost(sdk, root, { tools = false } = {}) {
-  const p = await hostParts(sdk)
-  const ctx = new p[DSH.cordis].Context()
-  const logs = []
-  ctx.logger.exporter({ levels: { default: DSH.allLevels }, export: (m) => logs.push(lineOf(m)) })
-  const env = p[DSH.launchEnvironment]
-  ctx.provide(env.DSH_LAUNCH_ENVIRONMENT_KEY, env.createLaunchEnvironmentSnapshot([{ source: DSH.processLayer, values: {} }]))
-  const credentialsFile = path.join(root, p[DSH.credentialsLocal].CREDENTIALS_FILENAME)
-  await ctx.plugin(p[DSH.credentialsLocal].LocalCredentialProvider, { path: credentialsFile, dshHome: root }).await()
-  await ctx.plugin(p[DSH.authorization].AuthorizationService).await()
-  if (tools) {
-    await ctx.plugin(p[DSH.systemPrompt].SystemPrompt, {}).await()
-    await ctx.plugin(p[DSH.tools].default).await()
-  }
-  let closed = false
-  return {
-    ctx, logs, credentialsFile, parts: p,
-    credentialKey: p[DSH.credentials].credentialKey,
-    async close() {
-      if (closed) return
-      closed = true
-      await ctx.fiber.dispose()
-    },
-  }
-}
+export const openHost = (sdk, root, { tools = false } = {}) => openHostWith(root, { importPart: importPart(sdk), plugins: tools ? DSH.toolPlugins : [], parts: [DSH.mcpClient] })
 
 /** A fresh temp root removed by `scope`'s cleanup (dsh-test-support's guarded delete). */
 export const tempRoot = (scope, prefix = FIXTURE.tempPrefix) => tempRootWith(scope, prefix)
@@ -103,5 +71,4 @@ export function sweepableHome() {
   return home !== undefined && home.startsWith(base + path.sep) ? [home] : []
 }
 
-/** The logger's lines as one text. */
-export const logText = (logs) => logs.map((l) => `${l.type} ${l.name} ${l.text}`).join('\n')
+export { logText } from 'dsh-test-support/dsh-host'

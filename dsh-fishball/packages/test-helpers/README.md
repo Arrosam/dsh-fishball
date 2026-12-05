@@ -25,7 +25,7 @@ instance helpers) and are re-exported here; `./dsh-primitives` and `./dsh-patch`
 | `./world-home` | `WorldHomeHelper(root)`: `allocate(label)` (one path component), `contains(home)`, `remove(home)` (own allocations only), `root()`; `TEST_HOMES`, `HOMES` |
 | `./pending-requests` † | `PendingRequests`: `request(send, {timeoutMs, timeoutError})`, `resolve`/`reject(id, …)` (false when late), `rejectAll(error)` once a peer is gone |
 | `./fake-connector` | fake connector peers over loopback: `FakeConnector` (base), `startFakeConnector`, `startFakeDsh`, `startConnectFake` + `approvalBrowser`, `startFakeTarget`, `FakePairs`, `RetirablePairs`, `newToken`, `clientOf`; `RPC`, `WEB`, `OAUTH`, `MAILBOX`, `FAKE_DSH`, `REDIRECT`, `HARNESS` |
-| `./dsh-host` | an in-process cordis host with DSH's `dsh-credentials-local` and `dsh-authorization` (+ caller-chosen plugins): `openHost(root, {plugins})`, `tempRoot`, `cleanups`, `canonicalTmp`, `logText` |
+| `./dsh-host` † | an in-process cordis host with DSH's `dsh-credentials-local` and `dsh-authorization` (+ caller-chosen plugins): `openHost(root, {plugins})`, `tempRoot`, `cleanups`, `canonicalTmp`, `logText` |
 | `./temp-dirs` † | `TempDirsHelper`: `make(prefix)`, `remove(dir)`, `removeAll()`, `within(prefix, fn)` (own folders under the canonical temp dir only); `canonicalTmp` |
 | `./connector-contract/mcp-schema`, `./connector-contract/tools` | the dsh-connector's published K1 / K2 modules, vendored ([README](<connector-contract/README.md>)) |
 | `./temp-path` † | `tempPath(target, {root, allowRoot, boundary})`: canonical containment below a temp root |

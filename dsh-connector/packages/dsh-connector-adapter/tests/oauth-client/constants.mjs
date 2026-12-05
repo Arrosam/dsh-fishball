@@ -26,20 +26,12 @@ export const SDK = Object.freeze({
   mcpClient: Object.freeze({ name: '@modelcontextprotocol/client', entry: path.join('dist', 'index.mjs') }),
 })
 
-/** DSH's own packages the in-process host is composed from (both SDKs). */
+/** DSH's own packages the in-process host adds (dsh-test-support's host composes the rest; both SDKs). */
 export const DSH = Object.freeze({
-  cordis: '@deepseek-ai/cordis',
-  credentials: '@deepseek-ai/dsh-credentials',
-  credentialsLocal: '@deepseek-ai/dsh-credentials-local',
-  authorization: '@deepseek-ai/dsh-authorization',
-  launchEnvironment: '@deepseek-ai/dsh-launch-environment',
-  systemPrompt: '@deepseek-ai/dsh-system-prompt',
-  tools: '@deepseek-ai/dsh-tools',
-  mcpClient: '@deepseek-ai/dsh-mcp-client',
-  /** dsh-launch-environment's inherited-environment layer. */
-  processLayer: 'process',
-  /** cordis LoggerLevel.DEBUG: the exporter takes every level, so nothing logged is missed. */
-  allLevels: 3,
+  scope: '@deepseek-ai/',
+  /** With `tools`: the system prompt, then the tool registry. */
+  toolPlugins: Object.freeze([Object.freeze({ name: 'dsh-system-prompt', export: 'SystemPrompt' }), Object.freeze({ name: 'dsh-tools' })]),
+  mcpClient: 'dsh-mcp-client',
   /** R-OA-21 rule 9 / S7c S1: the credential file's mode. */
   fileMode: 0o600,
   /** dsh-atomic-write's in-flight copy: `<file>.<random hex>.tmp`, renamed onto the file when written. */
