@@ -7,6 +7,9 @@
  * - `StreamingRouteHelper` adds SSE responses, each ended once (the reader's cancel, the request's
  *   abort, a failed enqueue, or the withdrawal, which closes every open stream before the routes go).
  * Route handlers and their statuses stay with each route's owner.
+ *
+ * Core-only for now (owner, 2026-12-05): fishball-taskboard's routes repeat the same registration and
+ * stream lifetime, so its R3 pass may promote this module to fishball-shared.
  */
 
 export const HTTP = Object.freeze({
