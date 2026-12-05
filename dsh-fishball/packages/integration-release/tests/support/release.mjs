@@ -16,31 +16,56 @@ import path from 'node:path'
 import test from 'node:test'
 import { gunzipSync } from 'node:zlib'
 import { DSH_RUNTIME } from 'fishball-test-helpers/dsh'
-import { BUDGET, DSH, INSTALL_DOC, ISOLATION, JUNK, MANIFEST, PACK, RELEASE, VERSION, tarballName } from '../constants.mjs'
+import { BUDGET, DSH, INSTALL_DOC, ISOLATION, JUNK, MANIFEST, PACK, RELEASE, RELEASED, VERSION, tarballName } from '../constants.mjs'
 
 const TAR = Object.freeze({
-  block: 512, name: [0, 100], size: [124, 136], type: 156, linkname: [157, 257], magic: [257, 263], prefix: [345, 500],
-  magicPrefix: 'ustar', octal: 8, base256Flag: 0x80,
+  block: 512, name: [0, 100], size: [124, 136], checksum: [148, 156], type: 156, linkname: [157, 257], magic: [257, 263], prefix: [345, 500],
+  magicPrefix: 'ustar', octal: 8, base256Flag: 0x80, checksumBlank: 0x20, octalField: /^[0-7]*$/, newline: 0x0a, paxSeparator: '=',
   regular: Object.freeze(['0', '7']), hardLink: '1', symlink: '2', directory: '5',
   paxLocal: 'x', paxGlobal: 'g', gnuLongName: 'L', gnuLongLink: 'K', paxPath: 'path', paxLinkpath: 'linkpath',
 })
 const NUL_TAIL = /\0.*$/s
+// A PAX record starts '<decimal length> '; 32 bytes hold any length a tarball can carry.
 const PAX_RECORD = /^(\d+) /
+const PAX_HEAD_BYTES = 32
 const field = (header, [from, to]) => header.subarray(from, to).toString('utf8').replace(NUL_TAIL, '')
-function parsePax(body) {
+/** An octal numeric header field (NUL- or space-padded; empty is 0); anything else is damage. */
+function octal(header, at, fail) {
+  const text = field(header, at).trim()
+  if (!TAR.octalField.test(text)) fail(`non-octal header field ${JSON.stringify(text)}`)
+  return parseInt(text || '0', TAR.octal)
+}
+/** The header checksum: every header byte summed, its own field counted as blanks. */
+function checksumOf(header) {
+  let sum = 0
+  header.forEach((b, i) => { sum += i >= TAR.checksum[0] && i < TAR.checksum[1] ? TAR.checksumBlank : b })
+  return sum
+}
+// Every record must advance and stay inside the body, so a damaged length cannot loop or read past it.
+function parsePax(body, fail) {
   const out = {}
   for (let at = 0; at < body.length;) {
-    const head = PAX_RECORD.exec(body.subarray(at, at + 32).toString('utf8'))
-    if (head === null) break
-    const record = body.subarray(at + head[0].length, at + Number(head[1]) - 1).toString('utf8')
-    const eq = record.indexOf('=')
-    out[record.slice(0, eq)] = record.slice(eq + 1)
-    at += Number(head[1])
+    const head = PAX_RECORD.exec(body.subarray(at, at + PAX_HEAD_BYTES).toString('utf8'))
+    const length = head === null ? NaN : Number(head[1])
+    if (!(length > head?.[0].length) || at + length > body.length) fail(`PAX record at byte ${at} has a bad length`)
+    const record = body.subarray(at + head[0].length, at + length)
+    if (record.at(-1) !== TAR.newline) fail(`PAX record at byte ${at} does not end in a newline`)
+    const text = record.subarray(0, -1).toString('utf8')
+    const eq = text.indexOf(TAR.paxSeparator)
+    if (eq < 1) fail(`PAX record at byte ${at} has no key=value`)
+    out[text.slice(0, eq)] = text.slice(eq + 1)
+    at += length
   }
   return out
 }
-/** Every entry of a .tgz: { path, type, linkname, data } in archive order. */
+/**
+ * Every entry of a .tgz: { path, type, linkname, data } in archive order. Throws (naming the file)
+ * on any structural damage — a bad checksum, size or PAX record, an entry past the archive's end, a
+ * missing end-of-archive block — so a damaged artifact fails its row instead of hanging the reader
+ * or yielding partial entries.
+ */
 export function parseTarball(file) {
+  const fail = (reason) => { throw new Error(`${file}: ${reason}`) }
   const buf = gunzipSync(fs.readFileSync(file))
   const entries = []
   let pax = {}
@@ -48,13 +73,16 @@ export function parseTarball(file) {
   let longLink
   for (let at = 0; at + TAR.block <= buf.length;) {
     const header = buf.subarray(at, at + TAR.block)
-    if (header.every((b) => b === 0)) break
-    if (header[TAR.size[0]] & TAR.base256Flag) throw new Error(file + ': base-256 size field is not supported by this parser')
-    const size = parseInt(field(header, TAR.size).trim() || '0', TAR.octal)
+    if (header.every((b) => b === 0)) return entries
+    if (header[TAR.size[0]] & TAR.base256Flag) fail('base-256 size field is not supported by this parser')
+    if (octal(header, TAR.checksum, fail) !== checksumOf(header)) fail(`header at byte ${at} has a bad checksum`)
+    const size = octal(header, TAR.size, fail)
+    const next = at + TAR.block + Math.ceil(size / TAR.block) * TAR.block
+    if (next > buf.length) fail(`entry at byte ${at} (size ${size}) runs past the end of the archive`)
     const type = header[TAR.type] === 0 ? TAR.regular[0] : String.fromCharCode(header[TAR.type])
     const data = buf.subarray(at + TAR.block, at + TAR.block + size)
-    at += TAR.block + Math.ceil(size / TAR.block) * TAR.block
-    if (type === TAR.paxLocal) { pax = parsePax(data); continue }
+    at = next
+    if (type === TAR.paxLocal) { pax = parsePax(data, fail); continue }
     if (type === TAR.paxGlobal) continue
     if (type === TAR.gnuLongName) { longName = data.toString('utf8').replace(NUL_TAIL, ''); continue }
     if (type === TAR.gnuLongLink) { longLink = data.toString('utf8').replace(NUL_TAIL, ''); continue }
@@ -64,7 +92,7 @@ export function parseTarball(file) {
     longName = undefined
     longLink = undefined
   }
-  return entries
+  return fail('no end-of-archive block')
 }
 export const isRegular = (e) => TAR.regular.includes(e.type)
 export const isDirectory = (e) => e.type === TAR.directory
@@ -138,12 +166,19 @@ export function resolveIn(has, fromDir, name, stopAt) {
 
 // ---- isolated processes and throwaway folders
 
-/** Run a program; resolves { code, stdout, output } (never rejects on a non-zero exit). */
+/**
+ * Run a program; resolves { code, stdout, output } when it exited by itself (code: its numeric exit
+ * status, non-zero included). Rejects when it could not run to its own exit (not launched, killed by
+ * the timeout or a signal, output over budget): a "must fail" row may never count such an
+ * infrastructure failure as the program's rejection.
+ */
 export function runTool(file, args, { env, cwd, timeoutMs = BUDGET.toolMs }) {
-  return new Promise((resolve) => {
+  return new Promise((resolve, reject) => {
     execFile(file, args, { env, cwd, timeout: timeoutMs, maxBuffer: BUDGET.maxOutputBytes }, (error, stdout, stderr) => {
-      const code = error ? (typeof error.code === 'number' ? error.code : error.signal ?? String(error.code)) : 0
-      resolve({ code, stdout, output: `${stdout}\n${stderr}` })
+      const output = `${stdout}\n${stderr}`
+      if (!error) resolve({ code: 0, stdout, output })
+      else if (typeof error.code === 'number' && !error.killed && error.signal === null) resolve({ code: error.code, stdout, output })
+      else reject(new Error(`${file} did not run to its own exit (${error.signal ?? error.code}): ${error.message}\n${tail(output)}`))
     })
   })
 }
@@ -246,20 +281,53 @@ export function fencedBlocks(lines) {
   })
   return blocks
 }
-export const isAddLine = (line) => INSTALL_DOC.addLine.test(line)
-const tarballsOf = (line) => line.match(INSTALL_DOC.tarballArg) ?? []
-const specsOf = (line) => [...line.matchAll(INSTALL_DOC.onlineSpec)].map((m) => m[1])
-/** The one fenced block whose add line's .tgz arguments are exactly `names`' tarballs, in order. */
+/**
+ * The documented `dsh plugin --profile web add …` command of `line`, every word after `add`
+ * classified: { specs: [{name, version|null, raw}], tarballs: [basename], options:
+ * [name] }; null when the line holds no add command. Unsupported syntax (another option, an
+ * unbalanced quote, a shell operator, an unreadable operand) throws rather than being skipped, so no
+ * operand can escape the release checks.
+ */
+export function addCommand(line) {
+  const at = INSTALL_DOC.addCommand.exec(line)
+  if (at === null) return null
+  const rest = line.slice(at.index + at[0].length)
+  const refuse = (why) => { throw new Error(`unsupported add command (${why}): ${line}`) }
+  if (rest.split(INSTALL_DOC.quote).length % 2 === 0) refuse('unbalanced quote')
+  if (INSTALL_DOC.operator.test(rest.replace(INSTALL_DOC.quoted, ''))) refuse('shell operator')
+  const command = { specs: [], tarballs: [], options: [] }
+  for (const raw of (rest.match(INSTALL_DOC.word) ?? []).map((w) => w.replaceAll(INSTALL_DOC.quote, ''))) {
+    if (raw.startsWith(INSTALL_DOC.optionStart)) {
+      const name = raw.split(INSTALL_DOC.optionValue)[0]
+      if (!INSTALL_DOC.options.includes(name)) refuse('option ' + name)
+      command.options.push(name)
+    } else if (raw.endsWith(RELEASE.tarballSuffix)) command.tarballs.push(path.posix.basename(raw))
+    else {
+      const spec = INSTALL_DOC.spec.exec(raw) ?? refuse('operand ' + raw)
+      command.specs.push({ name: spec[1], version: spec[2] ?? null, raw })
+    }
+  }
+  return command
+}
+/** True when `command` adds exactly `names`' tarballs (offline form) or `names` at VERSION (online form), in order, and nothing else. */
+const addsExactly = (command, names, offline) => command !== null && (offline
+  ? command.specs.length === 0 && show(command.tarballs) === show(names.map(tarballName))
+  : command.tarballs.length === 0 && show(command.specs.map((s) => [s.name, s.version])) === show(names.map((n) => [n, VERSION])))
+/** The one fenced block with an add line of exactly `names`' tarballs, in order. */
 export function offlineBlock(lines, names) {
-  const want = show(names.map(tarballName))
-  const found = fencedBlocks(lines).filter((b) => b.lines.some((l) => isAddLine(l) && show(tarballsOf(l)) === want))
-  assert.equal(found.length, 1, `${RELEASE.install} has ${found.length} fenced blocks adding exactly ${want} (one expected)`)
+  const found = fencedBlocks(lines).filter((b) => b.lines.some((l) => addsExactly(addCommand(l), names, true)))
+  assert.equal(found.length, 1, `${RELEASE.install} has ${found.length} fenced blocks adding exactly ${show(names.map(tarballName))} (one expected)`)
   return found[0]
 }
 /** The first add line naming exactly `names` as `<name>@VERSION`, in order, with no tarball; -1 when none. */
-export function onlineLineIndex(lines, names) {
-  const want = show(names)
-  return lines.findIndex((l) => isAddLine(l) && tarballsOf(l).length === 0 && show(specsOf(l)) === want)
+export const onlineLineIndex = (lines, names) => lines.findIndex((l) => addsExactly(addCommand(l), names, false))
+/** Every operand of a fenced add line that is not a released package at VERSION (a spec as written, a tarball by its basename). */
+export function unreleasedAddOperands(lines) {
+  const released = new Set(RELEASED.map(tarballName))
+  return fencedBlocks(lines).flatMap((b) => b.lines.map(addCommand).filter(Boolean)).flatMap((c) => [
+    ...c.specs.filter((s) => !RELEASED.includes(s.name) || s.version !== VERSION).map((s) => s.raw),
+    ...c.tarballs.filter((t) => !released.has(t)),
+  ])
 }
 /**
  * A DSH home under `scratch` for running INSTALL.md as a user would: `dsh` on PATH is the current DSH's

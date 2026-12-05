@@ -68,6 +68,7 @@ export const SCAN = Object.freeze({
   execArgv: Object.freeze(['--expose-internals', '--no-warnings']),
   js: /\.(?:c|m)?js$/,
   digest: 'sha256',
+  unparsed: 'shipped JS that does not parse: ',
 })
 
 /** The test restructure (2026-11-22): what never ships and what no package under test imports. */
@@ -224,10 +225,15 @@ export const SETS = Object.freeze([
 ])
 export const INSTALL_DOC = Object.freeze({
   fence: /^\s*```/,
-  addLine: /\bdsh plugin --profile web add\s/,
-  tarballArg: /[\w.-]+\.tgz/g,
-  // Derived from VERSION so a release bump cannot leave the online-add parser on the old version.
-  onlineSpec: new RegExp('([\\w.-]+)@' + VERSION.replaceAll('.', '\\.'), 'g'),
+  /** The documented add command; what follows it is parsed word by word (support/release.mjs addCommand). */
+  addCommand: /\bdsh plugin --profile web add(?=\s|$)/,
+  /** The only options the documented forms use (scripts/release/document-tools.mjs); any other is refused. */
+  options: Object.freeze(['--offline', '--store-dir', '--cache-dir', '--registry']),
+  optionStart: '--', optionValue: '=', quote: '"',
+  quoted: /"[^"]*"/g, word: /(?:[^\s"]+|"[^"]*")+/g,
+  /** Shell syntax the documented add line never carries after `add` (a chained or redirected command). */
+  operator: /[;|&<>()`]/,
+  spec: /^(@?[^@\s]+)(?:@([^@\s]+))?$/,
   offlineFlag: '--offline',
   shell: '/bin/bash', shellArgs: Object.freeze(['-e', '-c']),
   binDir: 'bin', cliName: 'dsh', laterDir: 'later', runs: 2,

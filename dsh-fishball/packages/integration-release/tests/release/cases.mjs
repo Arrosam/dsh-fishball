@@ -28,9 +28,9 @@ import { WORKSPACE_ROOT, packageByName } from 'fishball-test-helpers/packages'
 import { BUDGET, CASE, CONSULTANT_RELEASE, CORE_CLOSURE, DSH, FIELDS, FISHBALL, INSTALL_DOC, ISOLATION, JUNK, LIBRARIES, MANIFEST, PACK, PACK_SCRIPT, RELEASE, RELEASED, SETS, STAGED, TESTS_RULE, VERSION, tarballName } from '../constants.mjs'
 import { packedFiles } from '../support/scan.mjs'
 import {
-  assertFromOwnBundle, copyRelease, describeEntry, docLines, docProfile, dshAdd, dshModule, fencedBlocks, flipByte, installAndCheck, installProblems,
-  isAddLine, isDirectory, isJunk, isLink, isRegular, isolatedEnv, json, offlineBlock, onlineLineIndex, releaseDir, releaseTest, resolveIn, runTool,
-  sha256, show, tail, tarListing, tarball, tarballPath, withCountingProxy, withScratch,
+  assertFromOwnBundle, copyRelease, describeEntry, docLines, docProfile, dshAdd, dshModule, flipByte, installAndCheck, installProblems,
+  addCommand, isDirectory, isJunk, isLink, isRegular, isolatedEnv, json, offlineBlock, onlineLineIndex, releaseDir, releaseTest, resolveIn, runTool,
+  sha256, show, tail, tarListing, tarball, tarballPath, unreleasedAddOperands, withCountingProxy, withScratch,
 } from '../support/release.mjs'
 
 const relCase = (id, row, title, fn, timeout) => releaseTest(caseName(id, row, title), timeout === undefined ? {} : { timeout }, fn)
@@ -330,7 +330,7 @@ function registerDocs() {
     relCase(CASE.docOrder, set.key, `${RELEASE.install} shows the online add of ${set.pkgs.join(', ')} at ${VERSION} before its one offline block, whose add line is ${INSTALL_DOC.offlineFlag}`, () => {
       const doc = docLines(RELEASE.install)
       const block = offlineBlock(doc, set.pkgs)
-      assert.ok(block.lines.filter(isAddLine).every((l) => l.includes(INSTALL_DOC.offlineFlag)), 'the offline add line lacks ' + INSTALL_DOC.offlineFlag)
+      assert.ok(block.lines.map(addCommand).filter(Boolean).every((c) => c.options.includes(INSTALL_DOC.offlineFlag)), 'the offline add line lacks ' + INSTALL_DOC.offlineFlag)
       const online = onlineLineIndex(doc, set.pkgs)
       assert.ok(online >= 0, 'no online add of ' + set.pkgs.join(', '))
       assert.ok(online < block.open, `the online add (line ${online + 1}) comes after the offline block (line ${block.open + 1})`)
@@ -361,7 +361,6 @@ function registerDocs() {
     })), BUDGET.docCaseMs)
   }
   relCase(CASE.docOrder, 'fenced', `every fenced add line of ${RELEASE.install} names only released packages`, () => {
-    const named = fencedBlocks(docLines(RELEASE.install)).flatMap((b) => b.lines.filter(isAddLine)).flatMap((l) => [...(l.match(INSTALL_DOC.tarballArg) ?? []), ...[...l.matchAll(INSTALL_DOC.onlineSpec)].map((m) => tarballName(m[1]))])
-    assert.deepEqual(named.filter((t) => !RELEASED.map(tarballName).includes(t)), [])
+    assert.deepEqual(unreleasedAddOperands(docLines(RELEASE.install)), [])
   })
 }

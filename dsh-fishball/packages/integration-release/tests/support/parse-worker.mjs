@@ -19,10 +19,11 @@ const SOURCE_TYPES = Object.freeze(['module', 'script'])
 const KIND = Object.freeze({ static: 'static', dynamic: 'dynamic-import', require: 'require', requireResolve: 'require.resolve', metaResolve: 'import.meta.resolve' })
 const LABEL = Object.freeze({ name: 'name', privateId: 'privateId', string: 'string', template: 'template' })
 
+// The module parse's error is the one reported: a script retry fails on any import/export first.
 function withSourceType(fn) {
-  let last
-  for (const sourceType of SOURCE_TYPES) { try { return fn({ ...PARSE, sourceType }) } catch (error) { last = error } }
-  throw last
+  let first
+  for (const sourceType of SOURCE_TYPES) { try { return fn({ ...PARSE, sourceType }) } catch (error) { first ??= error } }
+  throw first
 }
 function literal(node) {
   if (node?.type === 'Literal' && typeof node.value === 'string') return node.value
