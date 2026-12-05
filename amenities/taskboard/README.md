@@ -58,6 +58,7 @@ This board is first published in `1.1.0-alpha.1` ([recovered releases](<../../do
 | `src/board.js`, `src/rules.js`, `src/tasks.js`, `src/bindings.js` | task/memo rules; the status rules; activity and host-forced statuses; the binding and session-identity reads |
 | `src/input.js`, `src/revision.js` | the input boundary (refusals, key checks, bounded text, action → keys dispatch); versioned records |
 | `src/projects.js` | Projects: names, paths, counts, the deletion scope and its fence |
+| `src/procedure-library.js`, `src/procedure-snapshot.js`, `src/procedure-transitions.js` | procedures: the library; a task's copy and its hold; the step actions |
 | `src/wake.js`, `src/scheduler.js` | reminder eligibility, wake text and delivery |
 | `src/blocks.js`, `src/watches.js`, `src/watch-author.js` | block resolution; reusable watch definitions and arms; subagent authoring |
 | `src/sessions.js`, `src/updater.js`, `src/model.js`, `src/updater-constants.js` | session states; returns and auto-update; the model port |

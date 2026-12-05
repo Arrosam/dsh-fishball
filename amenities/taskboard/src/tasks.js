@@ -15,7 +15,7 @@ import { activeBindings, isActive, sameSession } from './bindings.js'
 import { refusal } from './input.js'
 import { revisedTask } from './revision.js'
 import { recordWatchEvents, WATCH_STATE } from './watches.js'
-import { claimStep, procedureChange, stepReviews, supersededReviews, unstaffed, withoutStepReviews } from './procedures.js'
+import { claimStep, procedureChange, stepReviews, supersededReviews, unstaffed, withoutStepReviews } from './procedure-snapshot.js'
 
 /** The host's zone when the owner's page has not told one yet (the proposal: the owner's local zone). */
 export const zoneOf = (doc) => doc.timeZone ?? Intl.DateTimeFormat().resolvedOptions().timeZone

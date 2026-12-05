@@ -24,7 +24,7 @@ import { codePoints, extraKey, isRecord } from './input.js'
 import { revisedTask } from './revision.js'
 import { activeBindings, isActive } from './bindings.js'
 import { withActivity } from './tasks.js'
-import { findStep } from './procedures.js'
+import { findStep } from './procedure-snapshot.js'
 
 const KEY = Object.freeze({ algorithm: 'sha256', encoding: 'hex' })
 const receiptOf = (event) => createHash(KEY.algorithm).update(JSON.stringify([event.source?.targetId, event.source?.endpointEpoch, event.eventId])).digest(KEY.encoding)

@@ -25,9 +25,9 @@ import { OWNER_TEXT } from './wake.js'
 import { boardView } from './view.js'
 import { REVIEW, decisionRefusal, normalizeReview, workersRefusal } from './reviews.js'
 import { claimOf, createProject, deletionScope, projectArgs, projection, renameProject, resolveProject } from './projects.js'
-import {
-  availableTo, createProcedure, deleteProcedure, isComplete, libraryEntry, procedureArgs, sentBackStep, stepArgs, stepReviewOf, stepped, unstaffed, updateProcedure,
-} from './procedures.js'
+import { availableTo, createProcedure, deleteProcedure, libraryEntry, procedureArgs, updateProcedure } from './procedure-library.js'
+import { isComplete, stepReviewOf, unstaffed } from './procedure-snapshot.js'
+import { sentBackStep, stepArgs, stepped } from './procedure-transitions.js'
 import { transitionRefusal } from './rules.js'
 
 export const newId = (prefix) => prefix + randomUUID()

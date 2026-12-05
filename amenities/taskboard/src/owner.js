@@ -15,7 +15,8 @@ import { checkVersion, revisedTask } from './revision.js'
 import { sessionsOf, settleProcedure, withActivity, withStatus } from './tasks.js'
 import { closeNotice, isClosed, stepCloseNotice } from './close.js'
 import { OWNER_TEXT, wakeEntry } from './wake.js'
-import { approvedStep, stepReviewOf } from './procedures.js'
+import { stepReviewOf } from './procedure-snapshot.js'
+import { approvedStep } from './procedure-transitions.js'
 
 const ALLOWED = Object.freeze({ drop: Object.freeze([STATUS.dropped]), approve: Object.freeze([STATUS.done]), reopen: Object.freeze([STATUS.todo]) })
 

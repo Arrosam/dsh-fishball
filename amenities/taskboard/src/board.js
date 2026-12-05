@@ -19,7 +19,7 @@ import { transitionRefusal } from './rules.js'
 import { normalizeReview } from './reviews.js'
 import { armWatch } from './watches.js'
 import { projectById, projection, resolveProject } from './projects.js'
-import { snapshotOf } from './procedures.js'
+import { snapshotOf } from './procedure-snapshot.js'
 
 /**
  * Every accepted key. Anything else (the withdrawn `parentId`, `subtasks` and `progress` above all)

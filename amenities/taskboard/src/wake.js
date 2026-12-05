@@ -4,7 +4,7 @@ import { TEXT } from './constants/presentation.js'
 import { BLOCKED_REASON, SESSION_STATE, STATUS } from './constants/statuses.js'
 import { anyIn } from './bindings.js'
 import { pendingHook } from './blocks.js'
-import { currentSteps, isComplete } from './procedures.js'
+import { currentSteps, isComplete } from './procedure-snapshot.js'
 
 /** Unknown or waiting session state is not proof of a stopped worker. */
 const HOLDING_STATES = Object.freeze([SESSION_STATE.running, SESSION_STATE.waiting, SESSION_STATE.unknown])

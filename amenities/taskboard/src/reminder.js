@@ -9,7 +9,7 @@ import { unfinishedCount } from './board.js'
 import { codePoints } from './input.js'
 import { HOOK } from './blocks.js'
 import { projection } from './projects.js'
-import { currentSteps } from './procedures.js'
+import { currentSteps } from './procedure-snapshot.js'
 
 function renderMemos(board, compactionSeq) {
   if (board.memos.length === 0) return MEMO_CONTEXT.absent
