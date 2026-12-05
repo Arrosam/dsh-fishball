@@ -24,6 +24,7 @@ import path from 'node:path'
 import { createBrowserSandbox } from './browser-sandbox.mjs'
 import { DSH_VERSION, dshPackageDir } from './dsh.mjs'
 import { STAND_IN } from './dsh-primitives.mjs'
+import { PendingRequests } from './pending-requests.mjs'
 import { createReactShim, jsxRuntime } from './react-shim.mjs'
 import { sleep } from './wait.mjs'
 
@@ -43,6 +44,7 @@ export const BROWSER = Object.freeze({
   pollMs: 20,
   /** Why a browser row is skipped (harness only). */
   skipNoChrome: 'no Chromium on this machine (set FBTEST_CHROME, or install the Playwright headless shell)',
+  socketClosed: 'DevTools connection closed', socketFailed: 'DevTools socket failed',
   args: Object.freeze(['--headless', '--use-mock-keychain', '--password-store=basic', '--no-first-run', '--no-default-browser-check', '--disable-gpu', '--no-sandbox', '--remote-allow-origins=*', '--remote-debugging-port=0']),
   noStore: 'no-store',
   types: Object.freeze({ html: 'text/html', js: 'text/javascript', css: 'text/css', text: 'text/plain' }),
@@ -93,29 +95,26 @@ async function until(read, budgetMs, what) {
   }
 }
 
-/** Minimal flat-session DevTools client over Node's global WebSocket. */
-class Devtools {
+/**
+ * Minimal flat-session DevTools client over a WebSocket-like `socket` (Node's global WebSocket). A
+ * closed or failed socket rejects every request still waiting, and every later one.
+ */
+export class Devtools {
   constructor(socket) {
     this.socket = socket
-    this.next = 0
-    this.pending = new Map()
+    this.pending = new PendingRequests()
     this.listeners = new Set()
     socket.addEventListener('message', (message) => {
       const data = JSON.parse(String(message.data))
       // Protocol events (no id) go to onEvent listeners; replies settle their request.
       if (data.id === undefined) { for (const listener of this.listeners) listener(data); return }
-      const waiter = this.pending.get(data.id)
-      this.pending.delete(data.id)
-      if (data.error) waiter?.reject(new Error(data.error.message))
-      else waiter?.resolve(data.result)
+      if (data.error) this.pending.reject(data.id, new Error(data.error.message))
+      else this.pending.resolve(data.id, data.result)
     })
+    for (const type of ['close', 'error']) socket.addEventListener(type, () => this.pending.rejectAll(new Error(BROWSER.socketClosed)))
   }
   send(method, params = {}, sessionId) {
-    const id = ++this.next
-    return new Promise((resolve, reject) => {
-      this.pending.set(id, { resolve, reject })
-      this.socket.send(JSON.stringify({ id, method, params, ...(sessionId ? { sessionId } : {}) }))
-    })
+    return this.pending.request((id) => this.socket.send(JSON.stringify({ id, method, params, ...(sessionId ? { sessionId } : {}) })))
   }
   /** Subscribe to protocol events (`{method, params, sessionId}`); returns the unsubscribe. */
   onEvent(listener) { this.listeners.add(listener); return () => this.listeners.delete(listener) }
@@ -153,7 +152,7 @@ async function launchInto(parts, binary) {
   }, BROWSER.startBudgetMs, 'Chromium DevTools port')
   const socket = new WebSocket(`ws://${BROWSER.loopback}:${port}${wsPath}`)
   parts.socket = socket
-  await new Promise((resolve, reject) => { socket.addEventListener('open', resolve, { once: true }); socket.addEventListener('error', () => reject(new Error('DevTools socket failed')), { once: true }) })
+  await new Promise((resolve, reject) => { socket.addEventListener('open', resolve, { once: true }); socket.addEventListener('error', () => reject(new Error(BROWSER.socketFailed)), { once: true }) })
   return new Devtools(socket)
 }
 

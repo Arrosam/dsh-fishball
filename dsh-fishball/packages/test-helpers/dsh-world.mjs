@@ -30,6 +30,7 @@ import path from 'node:path'
 import { after } from 'node:test'
 import { DSH_ENV } from './dsh.mjs'
 import { RUNTIME } from './runtime.mjs'
+import { PendingRequests } from './pending-requests.mjs'
 import { until } from './wait.mjs'
 import { HOMES, TEST_HOMES, WorldHomeHelper } from './world-home.mjs'
 
@@ -105,21 +106,21 @@ export async function bootWorld(home, { packages = [], env = {}, extension, over
   let output = ''
   let exited = null
   let ready = false
-  let nextId = 0
-  const pending = new Map()
+  const pending = new PendingRequests()
+  const tail = () => output.slice(-WORLD.outputTail)
   child.stdout.setEncoding('utf8').on('data', (d) => { output += d })
   child.stderr.setEncoding('utf8').on('data', (d) => { output += d })
   child.on('exit', (code, signal) => { exited = { code, signal } })
+  // Replies travel on the IPC channel, so its end (not 'exit', which can overtake a final reply) settles the rest.
+  const gone = () => pending.rejectAll(new Error('world disconnected (exit ' + JSON.stringify(exited) + ')\n' + tail()))
+  child.on('disconnect', gone)
+  child.on('error', gone)
   child.on('message', (msg) => {
     if (msg?.type === WORLD.message.ready) ready = true
     if (msg?.type !== WORLD.message.reply) return
-    const p = pending.get(msg.id)
-    if (!p) return
-    pending.delete(msg.id)
-    if (msg.ok) p.resolve(msg.value)
-    else p.reject(Object.assign(new Error('world op failed: ' + msg.error?.message), { info: msg.error }))
+    if (msg.ok) pending.resolve(msg.id, msg.value)
+    else pending.reject(msg.id, Object.assign(new Error('world op failed: ' + msg.error?.message), { info: msg.error }))
   })
-  const tail = () => output.slice(-WORLD.outputTail)
   const forceExit = (timeout) => {
     child.kill('SIGKILL')
     return until(() => exited, timeout, WORLD_BUDGET.pollMs)
@@ -130,12 +131,10 @@ export async function bootWorld(home, { packages = [], env = {}, extension, over
     get exited() { return exited },
     call(op, args = {}, timeout = WORLD_BUDGET.callMs) {
       if (exited) return Promise.reject(new Error('world exited ' + JSON.stringify(exited) + '\n' + tail()))
-      const id = ++nextId
-      return new Promise((resolve, reject) => {
-        const timer = setTimeout(() => { pending.delete(id); reject(new Error('world op ' + op + ' timed out')) }, timeout)
-        pending.set(id, { resolve: (v) => { clearTimeout(timer); resolve(v) }, reject: (e) => { clearTimeout(timer); reject(e) } })
-        child.send({ type: WORLD.message.call, id, op, args })
-      })
+      return pending.request(
+        (id) => child.send({ type: WORLD.message.call, id, op, args }, (error) => { if (error) pending.reject(id, error) }),
+        { timeoutMs: timeout, timeoutError: () => new Error('world op ' + op + ' timed out') },
+      )
     },
     /** An owner request to DSH's web origin (login cookie, same-origin Origin), JSON both ways. */
     async request(route, { method = 'GET', body, headers = {}, cookie: withCookie = true } = {}) {
