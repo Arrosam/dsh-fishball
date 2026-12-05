@@ -734,6 +734,18 @@ window.__ModuleLoader__.load({
 
     // ---- Plugins
 
+    /**
+     * Fishball's own plugins: the installed, non-official bundles, less those another enabled bundle carries. A
+     * member that fishball-core depends on and whose rows core's patch inserts (heartbeat, task board, consultant;
+     * DESIGN §36) is installed as a bundle of its own but switched off as one; switching that layer on would insert
+     * the same row ids twice, which stops DSH's boot. Its switch is its add-on card's (a plugin row), not here.
+     */
+    function ownPlugins(bundles) {
+      const carried = new Set(bundles.filter((bundle) => bundle.enabled).flatMap((bundle) => (bundle.rows ?? []).map((row) => row.rowId)))
+      return bundles.filter((bundle) => bundle.installed && !bundle.official
+        && (bundle.enabled || !(bundle.rows ?? []).length || !(bundle.rows ?? []).every((row) => carried.has(row.rowId))))
+    }
+
     /** Fishball's own plugins: name, version, switch (core itself cannot be switched off from its own page). */
     function PluginsCard({ card }) {
       const { ctx, kit } = card
@@ -741,7 +753,7 @@ window.__ModuleLoader__.load({
       const read = React.useCallback(async () => {
         try {
           const answer = await ctx.get(PAGE.remotePlugins).listBundles()
-          setBundles((answer?.ok === true ? answer.value : []).filter((bundle) => bundle.installed && !bundle.official))
+          setBundles(ownPlugins(answer?.ok === true ? answer.value : []))
         } catch { setBundles(null) }
       }, [])
       React.useEffect(() => { void read() }, [read])
