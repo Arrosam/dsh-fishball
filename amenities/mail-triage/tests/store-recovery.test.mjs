@@ -7,7 +7,7 @@ import { test } from 'node:test'
 import { openShadowStore } from '../src/store.js'
 import { MAIL, temps, world } from './fixtures.mjs'
 
-const SCHEMA_BYTES = Object.freeze({ rule: 1_024, confirmation: 256, oversizedConfirmation: 300 })
+const SCHEMA_BYTES = Object.freeze({ rule: 1_024, confirmation: 256 })
 const MULTIBYTE = '会' // three UTF-8 bytes
 const MULTIBYTE_BYTES = Buffer.byteLength(MULTIBYTE)
 // A string of exactly `size` UTF-8 bytes, mostly multibyte so code-unit counts differ from byte counts.
@@ -58,7 +58,7 @@ test('a syntactically valid but malformed store pauses recovery without overwrit
 
 for (const [label, set, limit, oversized] of [
   ['rule instruction', (draft, value) => { draft.rules.instruction = value }, SCHEMA_BYTES.rule, SCHEMA_BYTES.rule + 1],
-  ['rule confirmation marker', (draft, value) => { draft.lastRuleConfirmation = value }, SCHEMA_BYTES.confirmation, SCHEMA_BYTES.oversizedConfirmation],
+  ['rule confirmation marker', (draft, value) => { draft.lastRuleConfirmation = value }, SCHEMA_BYTES.confirmation, SCHEMA_BYTES.confirmation + 1],
 ]) {
   test(`store refuses to commit a ${oversized}-byte ${label} and keeps the previous file readable`, async (t) => {
     const w = await world(t)

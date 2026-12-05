@@ -1,9 +1,9 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { setImmediate } from 'node:timers/promises'
+import { settle } from 'fishball-test-helpers/wait'
 import { createShadow } from '../src/shadow.js'
 import { openShadowStore } from '../src/store.js'
-import { INSTANT, MAIL, PRIMARY, ZONE } from './fixtures.mjs'
+import { gate, INSTANT, MAIL, PRIMARY, ZONE } from './fixtures.mjs'
 import { DENIED, hostedRow } from './host.mjs'
 
 const FIRST = 1
@@ -127,36 +127,95 @@ test('hosted settings authorize the exact model and only fresh Live mail reaches
   assert.equal(http.route, undefined, 'unload unmounts owner settings')
 })
 
-test('a startup failure after registration withdraws the settings route and wake policy and releases the store lease', { timeout: 5_000 }, async (t) => {
-  const policy = { registered: 0, withdrawn: 0 }
+/**
+ * A bound row with idle timers whose ports report into one ordered `events` log. `openGate` holds the
+ * store open; `setupThrows` fails startup at the last registration.
+ */
+function recordedRow(t, { openGate, setupThrows = false } = {}) {
+  const events = []
   const opened = []
-  const released = Promise.withResolvers()
+  const registered = { policy: 0, setup: 0 }
+  const watcherClosed = Promise.withResolvers()
+  const leaseReleased = Promise.withResolvers()
   const row = hostedRow(t, {
     config: CONFIG,
+    log: events,
     manager: {
-      registerSetup() { throw new Error('Synthetic setup registration failure') },
-      registerMailWakePolicy() { policy.registered++; return () => { policy.withdrawn++ } },
+      registerSetup() {
+        registered.setup++
+        if (setupThrows) throw new Error('Synthetic setup registration failure')
+        return () => { events.push('setup withdrawn') }
+      },
+      registerMailWakePolicy() { registered.policy++; return () => { events.push('policy withdrawn') } },
     },
     ports: {
       setTimeout: () => ({ unref() {} }),
       clearTimeout() {},
-      createImap: quietImap,
+      createImap: () => ({ ...quietImap(), async close() { events.push('mailbox closed') } }),
+      createShadow(input) {
+        const shadow = createShadow(input)
+        return { ...shadow, close() { events.push('watcher closed'); const closing = shadow.close(); watcherClosed.resolve(closing); return closing } }
+      },
       async openShadowStore(...args) {
         opened.push(args)
+        await openGate?.hold()
         const store = await openShadowStore(...args)
-        return { ...store, async close() { try { await store.close() } finally { released.resolve() } } }
+        return { ...store, async close() { events.push('lease closing'); try { await store.close() } finally { leaseReleased.resolve() } } }
       },
     },
   })
-  await row.apply()
-  await row.readyAll()
-  await released.promise
-  await setImmediate()
-  const { counts } = row.http
-  assert.ok(counts.registered > 0 && policy.registered === 1, 'startup reached the registrations before failing')
+  return {
+    row, events, registered, watcherClosed: watcherClosed.promise, leaseReleased: leaseReleased.promise,
+    /** The same account store opened by this test: proof the row's lease is free (or 'store-busy'). */
+    async reopen() { const store = await openShadowStore(...opened[0]); await store.close() },
+  }
+}
+const withdrawals = (events) => events.filter((event) => event.endsWith(' withdrawn'))
+
+test('a startup failure withdraws its registrations, closes the mailbox, then releases the store lease', { timeout: 5_000 }, async (t) => {
+  const r = recordedRow(t, { setupThrows: true })
+  await r.row.apply()
+  await r.row.readyAll()
+  await r.leaseReleased
+  await settle()
+  const { counts } = r.row.http
+  assert.ok(counts.registered > 0 && r.registered.policy === 1 && r.registered.setup === 1, 'startup reached the registrations before failing')
   assert.equal(counts.withdrawn, counts.registered, 'failed startup withdraws its settings route')
-  assert.equal(row.http.route, undefined, 'owner settings are no longer served')
-  assert.equal(policy.withdrawn, policy.registered, 'failed startup drops its manager wake policy')
-  const again = await openShadowStore(...opened[0])
-  await again.close()
+  assert.equal(r.row.http.route, undefined, 'owner settings are no longer served')
+  assert.ok(r.events.includes('policy withdrawn'), 'failed startup drops its manager wake policy')
+  assert.ok(r.events.includes('mailbox closed'), 'failed startup closes the mailbox port')
+  assert.ok(r.events.lastIndexOf('policy withdrawn') < r.events.indexOf('lease closing') &&
+    r.events.lastIndexOf('route withdrawn') < r.events.indexOf('lease closing'), 'registrations are withdrawn before the lease is released: ' + r.events)
+  await r.reopen()
+})
+
+test('stop closes the watcher at once but keeps the store lease until the route withdrawal settles', { timeout: 5_000 }, async (t) => {
+  const r = recordedRow(t)
+  await r.row.start()
+  const settleWithdrawal = r.row.http.holdWithdrawals()
+  const stopping = r.row.stop()
+  await r.watcherClosed
+  await settle()
+  assert.ok(r.events.includes('watcher closed'), 'polling stops immediately')
+  assert.ok(withdrawals(r.events).length > 0, 'registrations are being withdrawn')
+  assert.ok(!r.events.includes('lease closing'), 'the store lease is held while a route withdrawal is pending: ' + r.events)
+  await assert.rejects(r.reopen(), { code: 'store-busy' })
+  settleWithdrawal()
+  await stopping
+  assert.ok(r.events.includes('lease closing'))
+  await r.reopen()
+})
+
+test('stop while the store is still opening registers nothing and then frees the lease', { timeout: 5_000 }, async (t) => {
+  const openGate = gate()
+  const r = recordedRow(t, { openGate })
+  await r.row.apply()
+  await r.row.readyAll()
+  await openGate.entered
+  const stopping = r.row.stop()
+  openGate.release()
+  await stopping
+  assert.deepEqual([r.row.http.counts.registered, r.registered.policy, r.registered.setup], [0, 0, 0], 'no route, wake policy or setup')
+  assert.ok(r.events.includes('lease closing'))
+  await r.reopen()
 })

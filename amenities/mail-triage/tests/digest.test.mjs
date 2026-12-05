@@ -103,28 +103,32 @@ test('offline catch-up records only the latest missed occurrence, even before to
   assert.deepEqual(digests(await w.tick()), [batch])
 })
 
-// Live delivery of the daily digest is the held-only wake. The default 09:00 owner-local boundary is
-// pinned above in Shadow; Live shares that schedule, so this case uses a configured time.
-test('configured 10:25 held-only wake occurs once per owner-local day, even across restarts', async (t) => {
-  const { w, sent } = await liveWorld(t, { start: '2026-02-10T13:00:00Z', timeZone: ZONE.newYork, digestTime: '10:25', initialMode: 'live' })
-  const held = w.add(FIRST, { answer: VERDICT.ambiguous })
-  const routine = w.add(FIRST + 1)
-  await w.after(POLL_MS)
-  await w.at('2026-02-10T15:24:59.999Z')
-  assert.deepEqual(sent, [], 'not due in the configured timezone yet')
-  await w.at('2026-02-10T15:25:00Z')
-  assert.equal(sent.length, 1)
-  includesMail(sent[0], [held], [routine])
-  await w.reopen()
-  const another = w.add(FIRST + 2, { answer: VERDICT.ambiguous })
-  await w.at('2026-02-10T16:00:00Z')
-  await w.at('2026-02-11T15:24:59.999Z')
-  assert.equal(sent.length, 1, 'restart and newly held work cannot repeat the local daily wake')
-  await w.at('2026-02-11T15:25:00Z')
-  assert.equal(sent.length, 2)
-  assert.notEqual(sent[1].dedupeKey, sent[0].dedupeKey)
-  includesMail(sent[1], [another], [held, routine])
-})
+// Live delivery of the daily digest is the held-only wake, scheduled on the separate Live plan clock.
+for (const [label, digestTime, before, due, later, nextBefore, nextDue] of [
+  ['default 09:00', undefined, '2026-02-10T13:59:59.999Z', '2026-02-10T14:00:00Z', '2026-02-10T15:00:00Z', '2026-02-11T13:59:59.999Z', '2026-02-11T14:00:00Z'],
+  ['configured 10:25', '10:25', '2026-02-10T15:24:59.999Z', '2026-02-10T15:25:00Z', '2026-02-10T16:00:00Z', '2026-02-11T15:24:59.999Z', '2026-02-11T15:25:00Z'],
+]) {
+  test(label + ' Live held-only wake occurs once per owner-local day, even across restarts', async (t) => {
+    const { w, sent } = await liveWorld(t, { start: '2026-02-10T13:00:00Z', timeZone: ZONE.newYork, digestTime, initialMode: 'live' })
+    const held = w.add(FIRST, { answer: VERDICT.ambiguous })
+    const routine = w.add(FIRST + 1)
+    await w.after(POLL_MS)
+    await w.at(before)
+    assert.deepEqual(sent, [], 'not due in the owner timezone yet')
+    await w.at(due)
+    assert.equal(sent.length, 1)
+    includesMail(sent[0], [held], [routine])
+    await w.reopen()
+    const another = w.add(FIRST + 2, { answer: VERDICT.ambiguous })
+    await w.at(later)
+    await w.at(nextBefore)
+    assert.equal(sent.length, 1, 'restart and newly held work cannot repeat the local daily wake')
+    await w.at(nextDue)
+    assert.equal(sent.length, 2)
+    assert.notEqual(sent[1].dedupeKey, sent[0].dedupeKey)
+    includesMail(sent[1], [another], [held, routine])
+  })
+}
 
 test('disabling the daily digest parks a sealed digest without blocking important wakes; re-enabling retries it', async (t) => {
   const clock = { start: '2026-02-10T08:00:00Z', firstDue: '2026-02-10T09:00:00Z', nextDue: '2026-02-11T09:00:00Z' }

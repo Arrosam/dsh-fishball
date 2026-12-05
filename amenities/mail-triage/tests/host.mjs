@@ -15,12 +15,15 @@ export const CATALOG = Object.freeze({
 })
 
 /** DSH's owner Fetch registry; DSH authenticates the principal before dispatch, so this seam exercises origin checks. */
-export function fakeOwnerConnection() {
+export function fakeOwnerConnection({ log = [] } = {}) {
   const routes = new Map()
   const counts = { registered: 0, withdrawn: 0 }
   let mounted = Promise.withResolvers()
+  let pending
   return {
     counts,
+    /** Route withdrawals stay pending until the returned function is called. */
+    holdWithdrawals() { pending = Promise.withResolvers(); return pending.resolve },
     get route() { return routes.get(ENDPOINT) },
     /** Resolves when the settings route is next registered. */
     nextMount() { mounted = Promise.withResolvers(); return mounted.promise },
@@ -30,7 +33,12 @@ export function fakeOwnerConnection() {
         counts.registered++
         routes.set(value.path, value)
         if (value.path === ENDPOINT) mounted.resolve()
-        return () => { counts.withdrawn++; routes.delete(value.path) }
+        return () => {
+          counts.withdrawn++
+          routes.delete(value.path)
+          log.push('route withdrawn')
+          return pending?.promise
+        }
       } },
     },
     async request(payload, { browser = OWNER_BROWSER, path = ENDPOINT, query = '' } = {}) {
@@ -83,9 +91,9 @@ export function fakeLlm({ catalog = CATALOG, finish = { kind: 'stop' } } = {}) {
  * One hosted plugin row on a Fishball child: the services index.js needs, with code-only port overrides.
  * `apply()` loads the row; `readyAll()` signals child readiness; `start()` does both and awaits the settings route.
  */
-export function hostedRow(t, { config, manager, ports, credential = 'SYNTHETIC_RESOLVED_CREDENTIAL' } = {}) {
+export function hostedRow(t, { config, manager, ports, log, credential = 'SYNTHETIC_RESOLVED_CREDENTIAL' } = {}) {
   const home = temps.make('mail-triage-row-')
-  const http = fakeOwnerConnection()
+  const http = fakeOwnerConnection({ log })
   const sdk = fakeLlm()
   const ready = new Set()
   const logs = []
