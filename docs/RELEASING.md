@@ -13,8 +13,9 @@ Packages, in publish order: `dsh-connector-shared`, `fishball-shared`, `dsh-conn
 heartbeat, task board and consultant, so installing either brings its side's plugins
 ([packaging-bundle](design/packaging-bundle/README.md)). The former umbrellas
 `dsh-connector-amenities` and `fishball-amenities` are no longer released; their published versions
-stay on npm (deprecating them is the owner's call, for example
-`npm deprecate dsh-connector-amenities "Included in dsh-agent-connector; remove it before upgrading"`).
+stay on npm and are deprecated at the first release without them (step 6 below; the owner, 2026-12-06).
+`fishball-mail-triage` stays private and is not part of `fishball-core` until it is tested (the owner,
+2026-12-06).
 
 ## One-time setup
 
@@ -88,6 +89,27 @@ leaked token) can no longer publish. Publishing from your terminal then needs yo
 5. It publishes in the order above under a dist-tag taken from the version: `X.Y.Z` → `latest`,
    `X.Y.Z-alpha.N` → `alpha`, any other prerelease (`beta`, `rc`, …) → `next`. A package waits,
    reading the registry directly, until the release packages it depends on are live.
+6. **First release without the umbrellas only** (the owner, 2026-12-06): once `dsh-agent-connector` and
+   `fishball-core` of this version are live, deprecate both umbrellas from your terminal (the workflow
+   does not; a deprecation needs your npm login and 2FA, and keeps every published version installable).
+   Give the range every published version, so whichever one a user holds shows the message:
+
+   ```bash
+   npm deprecate dsh-connector-amenities@"*" "Included in dsh-agent-connector since <version>. Before upgrading: dsh plugin --profile <profile> remove dsh-connector-amenities, then dsh plugin --profile <profile> add dsh-agent-connector@<version>."
+   npm deprecate fishball-amenities@"*" "Included in fishball-core since <version>. Before upgrading: dsh plugin --profile <profile> remove fishball-amenities, then dsh plugin --profile <profile> add fishball-core@<version>."
+   npm view dsh-connector-amenities deprecated   # check
+   ```
+
+   Replace `<version>` with the release version. Upgrade steps for users, as the README's upgrade note
+   gives them:
+   - **Embedded** (`dsh-fishball-bundle`): nothing to do. The parent never had an umbrella, and
+     `dsh-instance` removes `fishball-amenities` from the Fishball child at its next start.
+   - **Standalone managed DSH**: quit DSH, run `dsh plugin --profile <profile> remove dsh-connector-amenities`,
+     then upgrade `dsh-agent-connector`. The adapter and Watchdog keep their saved settings (same row ids).
+   - **Standalone Fishball DSH**: quit DSH, run `dsh plugin --profile <profile> remove fishball-amenities`,
+     then upgrade `fishball-core`. Heartbeat, task board and Consultant keep their saved settings.
+   - Skipping the removal leaves two bundles inserting the same rows, and DSH does not start; removing the
+     umbrella then fixes it with nothing lost.
 
 Re-running the workflow (or a manual **Run workflow**, which publishes the root `package.json`
 version) is safe: a version already on npm with the same bytes is skipped; one with different bytes
