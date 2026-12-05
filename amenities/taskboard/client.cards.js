@@ -8,8 +8,8 @@ window.__ModuleLoader__.load({
   chunk: 'client.cards.js',
   factory() {
     function part({
-      React, h, ui, BOARD, S, HOOK, statuses, list, isOpen, openStatusesOf, statusText, classes,
-      projectTarget, button, iconButton, chevron, disclosure, Chip, codePoints, overChars, sendable,
+      React, h, ui, BOARD, S, HOOK, statuses, list, request, outcomeOf, isOpen, openStatusesOf, statusText,
+      classes, projectTarget, button, iconButton, chevron, disclosure, Chip, codePoints, overChars, sendable,
       SessionList, wakeText, runningText, runningOf, countText, tallyText, Glyph, DeleteDialog, marked,
       StepBadge, LoopMark, sessionsOfStep, isStepReview, currentStepsOf, REVIEW_DECISION, Approve,
     }) {
@@ -86,6 +86,31 @@ window.__ModuleLoader__.load({
         const x = pointer ? event.clientX : rect ? rect.left + rect.width / 2 : box.left
         const y = pointer ? event.clientY : rect ? rect.top : box.top
         return { x: x - box.left + root.scrollLeft, y: y - box.top + root.scrollTop }
+      }
+      /**
+       * Quoting a task into the composer (`inputActions`, DSH's session composer face): `quote(task, event)`,
+       * and `tip`, the brief "Quoted" tip's element while it shows (in the board's scrolled content,
+       * `rootRef`). DSH's answer is authoritative: a refusal (a locked or busy composer) changes nothing
+       * and says so. Nothing is sent and the task is not touched.
+       */
+      function useQuote({ t, write, inputActions, rootRef }) {
+        // Where the tip shows (`{x, y}`), until BOARD.quoteTip.ms pass.
+        const [at, setAt] = React.useState(undefined)
+        React.useEffect(() => {
+          if (!at) return undefined
+          const timer = setTimeout(() => setAt(undefined), BOARD.quoteTip.ms)
+          return () => clearTimeout(timer)
+        }, [at])
+        const quote = (task, event) => {
+          const text = quoteTextOf(task)
+          let accepted = false
+          try { accepted = inputActions?.insertQuote?.(text, { label: t('quoteLabel'), title: task.title, detail: task.id, body: text }) === true } catch { accepted = false }
+          // A quote that went in says so beside the pointer, briefly (the owner, 2026-12-05: the outcome
+          // line was easy to miss); a refusal stays an outcome line.
+          if (accepted) { write.clear(); setAt(tipAt(rootRef.current, event)) } else write.say({ text: t('quoteRefused'), error: true })
+        }
+        const tip = at ? h('div', { className: S.quoteTip, role: 'status', [HOOK.quoteTip]: true, style: { left: at.x, top: at.y } }, t('quotedTip')) : null
+        return { quote, tip }
       }
 
       /**
@@ -281,14 +306,38 @@ window.__ModuleLoader__.load({
        * shows): Projects removed, tasks dropped, sessions stopped and released, procedures removed (only
        * when there are any), and where the tasks go.
        */
-      const ProjectDeleteDialog = ({ view, preview }) => h(DeleteDialog, {
-        t: view.t, titleId: view.dialogTitleId, title: view.t('deleteTitle', { path: preview.project_path }), busy: view.busy,
+      const ProjectDeleteDialog = ({ view, deletion: { preview, titleId, confirm, cancel } }) => h(DeleteDialog, {
+        t: view.t, titleId, title: view.t('deleteTitle', { path: preview.project_path }), busy: view.busy,
         facts: [['projectsToDelete', preview.projects], ['tasksToDrop', preview.tasks], ['sessionsToStop', preview.sessions],
           ...(preview.procedures > 0 ? [['proceduresToDelete', preview.procedures]] : []), ['taskDestination', preview.destination.project_path]],
-        confirm: { label: 'deleteProject', action: BOARD.action.confirmDelete }, onConfirm: view.confirmDelete, onCancel: () => view.setDeleting(undefined),
+        confirm: { label: 'deleteProject', action: BOARD.action.confirmDelete }, onConfirm: confirm, onCancel: cancel,
         hook: { [HOOK.deleteDialog]: preview.id },
       })
-      return { quoteTextOf, tipAt, Summary, StatusSections, FolderRows, ProjectDeleteDialog }
+
+      /**
+       * Delete project at the board's current place (`places`, usePlaces): `ask` reads the server's preview,
+       * whose dialog (`preview`, while open) confirms with the preview's token. An answer asked for at one
+       * place is dropped once the owner has moved on (even back to it), so a slow preview never opens, or
+       * confirms, at another folder. A deletion moves the view itself and keeps its outcome line; the
+       * owner's own navigation clears it.
+       */
+      function useProjectDelete({ t, write, forest, places, titleId }) {
+        const [preview, setPreview] = React.useState(undefined)
+        const ask = async () => {
+          const asked = places.moves.current
+          const { status, body } = await request(BOARD.route.projectDelete, { id: places.here })
+          if (places.moves.current !== asked) return
+          if (status === BOARD.http.ok && body?.ok === true) { write.clear(); setPreview(body.preview) } else write.say(outcomeOf(t, { status, body }, BOARD.owner.deleteProject, {}))
+        }
+        const confirm = async () => {
+          const shown = preview
+          const { done } = await write.send(BOARD.route.projectDelete, { id: shown.id, confirm_token: shown.confirm_token }, BOARD.owner.deleteProject, { title: places.path.at(-1)?.name })
+          setPreview(undefined)
+          if (done) places.visit({ at: forest.byId.get(shown.id)?.parent_project_id ?? BOARD.home, back: true, keepOutcome: true })
+        }
+        return { preview, titleId, ask, confirm, cancel: () => setPreview(undefined) }
+      }
+      return { useQuote, Summary, StatusSections, FolderRows, ProjectDeleteDialog, useProjectDelete }
     }
     return { part }
   },

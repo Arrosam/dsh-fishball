@@ -8,8 +8,8 @@ window.__ModuleLoader__.load({
   chunk: 'client.procedure.js',
   factory() {
     function part({
-      h, ui, BOARD, S, HOOK, list, vocabText, classes, joinText, button, iconButton, Chip, Empty, SessionList,
-      Glyph, glyphIcon, Screen,
+      React, h, ui, BOARD, S, HOOK, list, vocabText, classes, joinText, button, iconButton, Chip, Empty,
+      SessionList, Glyph, glyphIcon, DeleteDialog, Screen,
     }) {
       const {
         IconChevronRightOutlineRegular, IconCloseOutlineRegular, IconPlusOutlineRegular,
@@ -162,9 +162,45 @@ window.__ModuleLoader__.load({
             button(t('cancel'), back.onClick, { variant: BOARD.variant.outline, disabled: busy, [HOOK.action]: BOARD.action.cancel }),
             button(t('save'), save, { variant: BOARD.variant.primary, disabled: busy, [HOOK.action]: BOARD.action.saveProcedure })))
       }
+
+      /**
+       * The editor's screen: the editor and, once Delete procedure is pressed, its confirmation. `write` is
+       * the board's write (its outcome line and busy state); `done(result)` takes a finished save or
+       * deletion back to the library. The field the host refused is marked until the next edit.
+       */
+      function ProcedureEditorScreen({ t, board, draft, setDraft, write, back, trail, lines, titleId, done }) {
+        const [invalidField, setInvalidField] = React.useState(undefined)
+        const [removing, setRemoving] = React.useState(false)
+        // The dialog names the saved procedure, not the draft's edited name.
+        const saved = list(board.procedures).find((item) => item.id === draft.id)
+        const save = async () => {
+          const fields = { name: draft.name, stages: stagesOut(draft.stages) }
+          const payload = draft.id
+            ? { action: BOARD.procedure.action.update, id: draft.id, expectedVersion: draft.version, ...fields }
+            : { action: BOARD.procedure.action.create, ...(draft.project_id === null ? {} : { project_id: draft.project_id }), ...fields }
+          const result = await write.send(BOARD.route.procedure, payload, BOARD.owner.saveProcedure, { title: draft.name.trim() })
+          if (result.done) done(result)
+          else setInvalidField(result.field)
+        }
+        const remove = async () => {
+          const result = await write.send(BOARD.route.procedure, { action: BOARD.procedure.action.delete, id: draft.id }, BOARD.owner.deleteProcedure, { title: saved?.name ?? draft.name })
+          setRemoving(false)
+          if (result.done) done(result)
+        }
+        return h(React.Fragment, null,
+          // An edit clears the host's last refusal mark: it named the draft as it was saved.
+          h(ProcedureEditor, {
+            t, draft, setDraft: (next) => { setInvalidField(undefined); setDraft(next) }, busy: write.busy, invalidField, back, save, remove: () => setRemoving(true), lines, trail,
+          }),
+          removing ? h(DeleteDialog, {
+            t, titleId, title: t('deleteNamed', { name: saved?.name ?? draft.name }), facts: [['tasksUsing', saved?.tasks_using ?? 0]], busy: write.busy,
+            confirm: { label: 'deleteProcedure', action: BOARD.action.confirmDeleteProcedure }, onConfirm: remove, onCancel: () => setRemoving(false),
+            hook: { [HOOK.deleteDialog]: draft.id },
+          }) : null)
+      }
       return {
         StepBadge, LoopMark, sessionsOfStep, isStepReview, FlowIcon, currentStepsOf, stepReviewsOf, TaskFlow,
-        ProcedureLibrary, draftOf, stagesOut, ProcedureEditor,
+        ProcedureLibrary, draftOf, ProcedureEditorScreen,
       }
     }
     return { part }

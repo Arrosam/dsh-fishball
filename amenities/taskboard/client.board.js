@@ -8,10 +8,10 @@ window.__ModuleLoader__.load({
   chunk: 'client.board.js',
   factory() {
     function part({
-      React, h, ui, BOARD, en, zh, S, HOOK, list, request, useLanguage, outcomeOf, useWrite, iconButton,
-      Notice, Empty, DeleteDialog, Root, css, createFeed, useFeed, Corner, cornerButton, Screen, BoardPane,
-      FlowIcon, TaskFlow, ProcedureLibrary, draftOf, stagesOut, ProcedureEditor, taskDecision, makeReviewRow,
-      quoteTextOf, tipAt, Summary, StatusSections, FolderRows, ProjectDeleteDialog, Pulse, Home, Settings,
+      React, h, ui, BOARD, en, zh, HOOK, list, useLanguage, useWrite, iconButton, Notice, Empty, Root, css,
+      createFeed, useFeed, Corner, cornerButton, Screen, BoardPane, usePlaces, FlowIcon, TaskFlow,
+      ProcedureLibrary, draftOf, ProcedureEditorScreen, taskDecision, makeReviewRow, useQuote, Summary,
+      StatusSections, FolderRows, ProjectDeleteDialog, useProjectDelete, Pulse, Home, Settings,
     }) {
       const { IconChecklistOutlineRegular, IconSettingsOutlineRegular, IconTrashOutlineRegular } = ui
       /**
@@ -54,89 +54,40 @@ window.__ModuleLoader__.load({
        * and serializes the quote's text as a Markdown blockquote when the owner sends.
        */
       function ManagerBoard({ t, board, lost, closed, language, inputActions }) {
-        const [screen, setScreen] = React.useState(BOARD.screen.board)
-        // Focus moves to a screen's heading on every switch, but not when the tab first mounts.
-        const [moved, setMoved] = React.useState(false)
         const [flips, setFlips] = React.useState(() => new Set())
         const [pending, setPending] = React.useState(undefined)
         const id = React.useId()
         const [sections, setSections] = React.useState(() => new Map())
-        const [location, setLocation] = React.useState(BOARD.home)
         const [showCompleted, setShowCompleted] = React.useState(false)
-        // The brief "Quoted" tip: where it shows in the board's content (`{x, y}`), until BOARD.quoteTip.ms pass.
-        const [tip, setTip] = React.useState(undefined)
-        React.useEffect(() => {
-          if (!tip) return undefined
-          const timer = setTimeout(() => setTip(undefined), BOARD.quoteTip.ms)
-          return () => clearTimeout(timer)
-        }, [tip])
         // Home's pressed pulse numeral: the open status it lists across every Project (none: the zones).
         const [homeFilter, setHomeFilter] = React.useState(undefined)
-        const [deleting, setDeleting] = React.useState(undefined)
-        // The procedure screens: the library's location, the editor's draft (with the field the host
-        // refused and its delete confirmation) and the task whose flow is open.
+        // The procedure screens: the library's location, the editor's draft and the task whose flow is open.
         const [procedureScope, setProcedureScope] = React.useState(BOARD.home)
         const [draft, setDraft] = React.useState(undefined)
-        const [invalidField, setInvalidField] = React.useState(undefined)
-        const [removing, setRemoving] = React.useState(false)
         const [flowTaskId, setFlowTaskId] = React.useState(undefined)
         const forest = React.useMemo(() => forestOf(list(board.projects)), [board.projects])
         const write = useWrite(t)
-        const heading = React.useRef(null)
-        const pane = React.useRef(null)
-        // Each place's last scroll offset (a board location or a screen): Back returns to it where it was left.
-        const scrolls = React.useRef(new Map())
-        const scrollRoot = React.useRef(null)
-        const restore = React.useRef(undefined)
-        // The open folder's ancestors as last drawn: if it is deleted, the view moves to the nearest survivor.
-        const trail = React.useRef([])
-        const here = location === BOARD.home || forest.byId.has(location) ? location : trail.current.findLast((ancestor) => forest.byId.has(ancestor)) ?? BOARD.home
-        const path = here === BOARD.home ? [] : forest.path(here)
-        trail.current = path.map((project) => project.id)
+        // A move leaves the place's filter, pending action and (unless it reports one) outcome line behind.
+        const places = usePlaces({
+          t, forest,
+          onMove: ({ located, keepOutcome }) => {
+            if (located) setHomeFilter(undefined)
+            setPending(undefined)
+            if (!keepOutcome) write.clear()
+          },
+        })
+        const { screen, here, visit, go, trailTo } = places
         const clock = React.useMemo(() => clockOf(board, language), [board.timeZone, board.now, language])
-        const navigated = React.useRef(false)
-        // Counts the owner's moves: an answer asked for at one place is dropped once the owner has moved on
-        // (even back to it), so a slow Delete-project preview never opens, or confirms, at another folder.
-        const moves = React.useRef(0)
-        React.useLayoutEffect(() => {
-          if (!navigated.current) return
-          navigated.current = false
-          heading.current?.focus({ preventScroll: true })
-        }, [screen, here])
-        const placeOf = (name, at) => (name === BOARD.screen.board ? JSON.stringify([name, at]) : name)
-        /**
-         * Every move between places (a screen, or a board location `at`): it keeps the place it leaves
-         * scrolled where it was, and a move `back` returns to the target's own offset; any other opens at
-         * the top. The outcome line stays only for a move that reports it (`keepOutcome`).
-         */
-        const visit = ({ name = BOARD.screen.board, at = here, back = false, keepOutcome = false }) => {
-          const root = scrollRoot.current
-          moves.current += 1
-          if (root) scrolls.current.set(placeOf(screen, here), root.scrollTop)
-          restore.current = back ? scrolls.current.get(placeOf(name, at)) ?? 0 : 0
-          if (pane.current) pane.current.writeFocus = null
-          if (name !== screen) { setScreen(name); setMoved(true) }
-          if (at !== here) { navigated.current = true; setLocation(at); setHomeFilter(undefined) }
-          setPending(undefined)
-          if (!keepOutcome) write.clear()
-        }
-        const go = (name, back = false) => visit({ name, back })
-        /** The directory's levels from Home to Project `at` (Home alone for Home), each opening its board place. */
-        const trailTo = (at) => [
-          { key: BOARD.homeCrumb, name: t('home'), home: true, onOpen: () => visit({ at: BOARD.home, back: true }) },
-          ...(at === BOARD.home ? [] : forest.path(at).map((project) => ({ key: project.id, name: project.name, onOpen: () => visit({ at: project.id, back: true }) }))),
-        ]
+        const { quote, tip } = useQuote({ t, write, inputActions, rootRef: places.scrollport.rootRef })
+        const deletion = useProjectDelete({ t, write, forest, places, titleId: id + '-delete' })
         const lines = [lost ? { text: closed ? t('closed') : t('lost') } : null, write.outcome ? { text: write.outcome.text, error: write.outcome.error } : null]
         // Each screen is keyed by its name, so switching remounts its frame and its heading takes the focus.
-        const framed = (content) => h(BoardPane, { ref: pane, rootRef: scrollRoot, place: placeOf(screen, here), restore, active: screen === BOARD.screen.board, board, heading }, content,
-          tip ? h('div', { className: S.quoteTip, role: 'status', [HOOK.quoteTip]: true, style: { left: tip.x, top: tip.y } }, t('quotedTip')) : null)
+        const framed = (content) => h(BoardPane, { ...places.scrollport, board }, content, tip)
         // A screen's Back returns to the board place it was opened from, as that place was left.
         const toBoard = { label: t('back'), onClick: () => go(BOARD.screen.board, true) }
         if (screen === BOARD.screen.settings) return framed(h(Settings, { key: screen, t, board, write, back: toBoard, trail: trailTo(BOARD.home), lines }))
         const toLibrary = { label: t('back'), onClick: () => go(BOARD.screen.procedures, true) }
-        const openDraft = (item) => { setDraft(draftOf(item)); setInvalidField(undefined); setRemoving(false); go(BOARD.screen.editor) }
-        // A finished library write returns to the list with its outcome line.
-        const toLibraryWith = (result) => { go(BOARD.screen.procedures, true); write.say(result) }
+        const openDraft = (item) => { setDraft(draftOf(item)); go(BOARD.screen.editor) }
         // A deleted Project's library falls back to Home's, so New never lands in a scope it does not name.
         const libraryScope = procedureScope === BOARD.home || forest.byId.has(procedureScope) ? procedureScope : BOARD.home
         const libraryTitle = t(libraryScope === BOARD.home ? 'globalProcedures' : 'procedures')
@@ -144,54 +95,21 @@ window.__ModuleLoader__.load({
           return framed(h(ProcedureLibrary, { key: screen, t, board, forest, scope: libraryScope, title: libraryTitle, open: openDraft, back: toBoard, trail: trailTo(libraryScope), lines }))
         }
         if (screen === BOARD.screen.editor && draft) {
-          const title = { title: draft.name.trim() }
-          const save = async () => {
-            const fields = { name: draft.name, stages: stagesOut(draft.stages) }
-            const payload = draft.id
-              ? { action: BOARD.procedure.action.update, id: draft.id, expectedVersion: draft.version, ...fields }
-              : { action: BOARD.procedure.action.create, ...(draft.project_id === null ? {} : { project_id: draft.project_id }), ...fields }
-            const result = await write.send(BOARD.route.procedure, payload, BOARD.owner.saveProcedure, title)
-            if (result.done) toLibraryWith(result)
-            else setInvalidField(result.field)
-          }
-          const remove = async () => {
-            const result = await write.send(BOARD.route.procedure, { action: BOARD.procedure.action.delete, id: draft.id }, BOARD.owner.deleteProcedure, { title: saved?.name ?? draft.name })
-            setRemoving(false)
-            if (result.done) toLibraryWith(result)
-          }
-          // The dialog names the saved procedure, not the draft's edited name.
-          const saved = list(board.procedures).find((item) => item.id === draft.id)
-          return framed(h(React.Fragment, { key: screen },
-            // An edit clears the host's last refusal mark: it named the draft as it was saved.
-            h(ProcedureEditor, {
-              t, draft, setDraft: (next) => { setInvalidField(undefined); setDraft(next) }, busy: write.busy, invalidField, back: toLibrary, save, remove: () => setRemoving(true), lines,
-              trail: [...trailTo(libraryScope), { key: BOARD.screen.procedures, name: libraryTitle, onOpen: toLibrary.onClick }],
-            }),
-            removing ? h(DeleteDialog, {
-              t, titleId: id + '-delete-procedure', title: t('deleteNamed', { name: saved?.name ?? draft.name }), facts: [['tasksUsing', saved?.tasks_using ?? 0]], busy: write.busy,
-              confirm: { label: 'deleteProcedure', action: BOARD.action.confirmDeleteProcedure }, onConfirm: remove, onCancel: () => setRemoving(false),
-              hook: { [HOOK.deleteDialog]: draft.id },
-            }) : null))
+          return framed(h(ProcedureEditorScreen, {
+            key: screen, t, board, draft, setDraft, write, back: toLibrary, lines, titleId: id + '-delete-procedure',
+            trail: [...trailTo(libraryScope), { key: BOARD.screen.procedures, name: libraryTitle, onOpen: toLibrary.onClick }],
+            // A finished library write returns to the list with its outcome line.
+            done: (result) => { go(BOARD.screen.procedures, true); write.say(result) },
+          }))
         }
         const flowTask = board.tasks.find((task) => task.id === flowTaskId)
         if (screen === BOARD.screen.flow && flowTask?.procedure) return framed(h(TaskFlow, { key: screen, t, task: flowTask, back: toBoard, trail: trailTo(flowTask.project_id), lines }))
-        /**
-         * Quote one task into the composer. DSH's answer is authoritative: a refusal (a locked or busy
-         * composer) changes nothing and says so. Nothing is sent and the task is not touched.
-         */
-        const quote = (task, event) => {
-          const text = quoteTextOf(task)
-          let accepted = false
-          try { accepted = inputActions?.insertQuote?.(text, { label: t('quoteLabel'), title: task.title, detail: task.id, body: text }) === true } catch { accepted = false }
-          // A quote that went in says so beside the pointer, briefly (the owner, 2026-12-05: the outcome
-          // line was easy to miss); a refusal stays an outcome line.
-          if (accepted) { write.clear(); setTip(tipAt(scrollRoot.current, event)) } else write.say({ text: t('quoteRefused'), error: true })
-        }
         /**
          * One owner write; its outcome line names the task (or `title`, a step's name). `fields` are the
          * write's own (Reopen's instruction, a decision's review ID). Answers whether it was done.
          */
         const act = async (kind, task, fields = {}, title = task.title) => {
+          const pane = places.scrollport.ref
           pane.current?.rememberWriteFocus(task)
           const { done } = await write.send(BOARD.route[kind.route], taskDecision(task, fields), kind, { title })
           if (done) setPending(undefined)
@@ -201,33 +119,17 @@ window.__ModuleLoader__.load({
         const approve = (task) => act(BOARD.owner.approve, task, { reviewId: task.review?.id })
         // A step review's Approve on its card: the same route as the waiting row's, by the step's review ID.
         const approveStep = (task, step) => act(BOARD.owner.approveStep, task, { reviewId: step.review_record.id }, step.name)
-        // A deletion moves the view itself and keeps its outcome line; the owner's own navigation clears it.
         /** Open a board location: a folder, a tile, a row's path (forward, from the top). */
         const navigate = (projectId) => visit({ at: projectId })
         const sectionKey = (status) => JSON.stringify([here, status])
         // Open statuses start expanded, closed ones folded; each folder keeps its own choice.
         const sectionOpen = (status) => sections.get(sectionKey(status)) ?? BOARD.open.includes(status)
-        /** Delete project: the server's preview first, then the dialog; its confirm posts the preview's token. */
-        const deleteRequest = (payload) => write.send(BOARD.route.projectDelete, payload, BOARD.owner.deleteProject, { title: path.at(-1)?.name })
-        const previewDelete = async () => {
-          const asked = moves.current
-          const { status, body } = await request(BOARD.route.projectDelete, { id: here })
-          if (moves.current !== asked) return
-          if (status === BOARD.http.ok && body?.ok === true) { write.clear(); setDeleting(body.preview) } else write.say(outcomeOf(t, { status, body }, BOARD.owner.deleteProject, {}))
-        }
-        const confirmDelete = async () => {
-          const preview = deleting
-          const { done } = await deleteRequest({ id: preview.id, confirm_token: preview.confirm_token })
-          setDeleting(undefined)
-          if (done) visit({ at: forest.byId.get(preview.id)?.parent_project_id ?? BOARD.home, back: true, keepOutcome: true })
-        }
         const view = {
-          t, clock, pending, busy: write.busy, quote, act, approve, approveStep, location: here, defaultProjectId: board.defaultProjectId, forest,
+          t, clock, pending, busy: write.busy, quote, act, approve, approveStep, forest,
           filter: homeFilter, setFilter: setHomeFilter,
           openProcedures: () => { setProcedureScope(here); go(BOARD.screen.procedures) },
           openFlow: (taskId) => { setFlowTaskId(taskId); go(BOARD.screen.flow) },
           navigate, showCompleted, setShowCompleted,
-          previewDelete, confirmDelete, setDeleting, dialogTitleId: id + '-delete',
           sectionOpen, sectionId: (status) => id + '-' + status,
           toggleSection: (status) => setSections((current) => new Map(current).set(sectionKey(status), !sectionOpen(status))),
           setPending: (next) => { setPending(next); write.clear() },
@@ -235,7 +137,7 @@ window.__ModuleLoader__.load({
           flip: (key) => setFlips((current) => { const next = new Set(current); if (!next.delete(key)) next.add(key); return next }),
         }
         const settings = cornerButton(t('boardSettings'), IconSettingsOutlineRegular, () => go(BOARD.screen.settings), BOARD.action.settings)
-        const frame = { key: screen, t, focus: moved, headingRef: heading, lines }
+        const frame = { key: screen, t, focus: places.moved, headingRef: places.scrollport.heading, lines }
         // Home is the cockpit (docs/design/taskboard-home): its band, the procedures beside settings, no breadcrumb.
         if (here === BOARD.home) {
           return framed(h(Screen, {
@@ -254,12 +156,12 @@ window.__ModuleLoader__.load({
           band: h(Summary, { view, counts: project.subtree, direct }),
           corner: h(Corner, null,
             cornerButton(t('procedures'), FlowIcon, view.openProcedures, BOARD.action.procedures),
-            here === board.defaultProjectId ? null : iconButton(t('deleteProject'), IconTrashOutlineRegular, previewDelete, { [HOOK.action]: BOARD.action.deleteProject, disabled: write.busy })),
+            here === board.defaultProjectId ? null : iconButton(t('deleteProject'), IconTrashOutlineRegular, deletion.ask, { [HOOK.action]: BOARD.action.deleteProject, disabled: write.busy })),
         },
         h(FolderRows, { view, children }),
         h(StatusSections, { view, tasks: direct }),
         children.length === 0 && direct.length === 0 ? h(Empty, { t }) : null,
-        deleting ? h(ProjectDeleteDialog, { view, preview: deleting }) : null))
+        deletion.preview ? h(ProjectDeleteDialog, { view, deletion }) : null))
       }
 
       function makeTab(ctx, feed) {
