@@ -82,6 +82,8 @@ export const SURFACE = Object.freeze({
     removedAllowHighRisk: 'allowHighRisk',
     maxQueuedInputs: 'maxQueuedInputs',
     maxMessageBytes: 'maxMessageBytes',
+    /** Connector tool overrides (docs/design/connector-tool-override): the owner's off switches, a list of override ids, [] by default. */
+    disabledOverrides: 'disabledOverrides',
     /**
      * The kept limits and their defaults. C-WIRE-2 (decision list item 9) removed maxActiveWatches,
      * maxPendingApprovals and auditEntriesKept (the user: "No cap on pending approvals"; q6 no audit)
@@ -104,8 +106,11 @@ export const SURFACE = Object.freeze({
     uiTakeBack: '/api/dsh-connector/ui/takeback',
     uiPrefix: '/api/dsh-connector/ui/',
   }),
-  /** GET state (relayed 2026-11-17, C-WIRE-2: no `designated`, the user's q5): `{ok, entries, approval: {status, port, defaultPort}}`. */
-  stateKeys: Object.freeze(['approval', 'entries', 'ok']),
+  /**
+   * GET state (relayed 2026-11-17, C-WIRE-2: no `designated`, the user's q5): `{ok, entries, approval: {status, port, defaultPort}}`;
+   * connector tool overrides add `overrides`, the override table's owner view.
+   */
+  stateKeys: Object.freeze(['approval', 'entries', 'ok', 'overrides']),
   stateEntryKeys: Object.freeze(['connected', 'enabled', 'id', 'key', 'label', 'lastSeenAt', 'name', 'paired', 'quickAccessOverride']),
   approvalKeys: Object.freeze(['defaultPort', 'port', 'status']),
   /** design §1.0c host-only services. */

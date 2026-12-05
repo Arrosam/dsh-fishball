@@ -42,9 +42,11 @@ export const storedBrief = (sessionId, { paused = false } = {}) => ({
 
 /**
  * Opens a world. `briefs`: records written to briefs.json before the row starts (a restart with
- * stored briefs).
+ * stored briefs). `overrides`: `{apiVersion}` provides a fake `dshConnectorToolOverrides` that
+ * records each `override(definition)` in `w.overrides.live` until its disposer runs (`all` keeps
+ * every one); absent, the service is not provided.
  */
-export async function watchdogWorld(t, sdk, { config = {}, briefs } = {}) {
+export async function watchdogWorld(t, sdk, { config = {}, briefs, overrides } = {}) {
   t.mock.timers.enable({ apis: ['setTimeout', 'Date'], now: TIME.epochMs })
   const root = await realpath(os.tmpdir())
   const home = await mkdtemp(path.join(root, FIXTURE.tempPrefix))
@@ -78,6 +80,13 @@ export async function watchdogWorld(t, sdk, { config = {}, briefs } = {}) {
     emit: async () => ({ ok: true, eventId: 'fbtest-event' }),
     mine: () => [...tools.keys()].map((name) => ({ name, publicName: WATCHDOG.name + '.' + name, state: 'active' })),
   })
+  const overrideLog = { all: [], live: new Set() }
+  if (overrides !== undefined) {
+    ctx.provide(WATCHDOG.services.overrides, {
+      apiVersion: overrides.apiVersion,
+      override(def) { overrideLog.all.push(def); overrideLog.live.add(def); return () => overrideLog.live.delete(def) },
+    })
+  }
   ctx.loader.builtins[WATCHDOG.name] = mod
   const id = await ctx.loader.create({ name: SDK.builtinPrefix + WATCHDOG.name, config })
   await ctx.loader.await().catch(() => {})
@@ -90,7 +99,7 @@ export async function watchdogWorld(t, sdk, { config = {}, briefs } = {}) {
   })
   const fiber = () => ctx.loader.resolve(id)?.fiber
   const w = {
-    mod, ctx, logs, reads, stops, tools, delegates, home, fiber,
+    mod, ctx, logs, reads, stops, tools, delegates, home, fiber, overrides: overrideLog,
     active: () => fiber()?.state === SDK.fiberActive,
     async configure(next) {
       await ctx.loader.update(id, { config: next }).catch(() => {})

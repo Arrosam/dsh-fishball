@@ -227,7 +227,9 @@ function staticRows(sdk) {
     // Unset optional dshName resolves to a present key with value undefined (Schemastery; relayed 2026-11-17).
     assert.deepEqual(value[S.approval], { [S.port]: APPROVAL_LISTENER.defaultPort, [S.dshName]: undefined })
     for (const [k, d] of Object.entries(S.limits)) assert.equal(value[k], d, 'default of ' + k)
-    assert.deepEqual(Object.keys(value).sort(), [S.tokens, S.approval, ...Object.keys(S.limits)].sort())
+    // Connector tool overrides: the owner's off switches, none by default.
+    assert.deepEqual(value[S.disabledOverrides], [])
+    assert.deepEqual(Object.keys(value).sort(), [S.tokens, S.approval, S.disabledOverrides, ...Object.keys(S.limits)].sort())
   })
   // H1 / H2 / NO-DIRECT part 2: removed switches do not change the kept settings, even when malformed.
   row(sdk, 'C-WIRE-R2', 'removed switch matrix', 'stored requests switches do not change the kept settings', async () => {
@@ -637,7 +639,7 @@ function machineRows(sdk) {
     assert.deepEqual(await tokensOf(w), before)
   })
   // AUTH-UC-09 (integration part) / R13: the state route.
-  row(sdk, 'AUTH-UC-09', 'main (R13)', 'GET state: owner-only JSON no-store {ok, entries, approval} (no designated since C-WIRE-2, q5); entries in settings order with {key, label, enabled, paired, id, name, lastSeenAt, connected, quickAccessOverride, quickAccessPublishedUrl, quickAccessSource, quickAccessUrl}', async (t) => {
+  row(sdk, 'AUTH-UC-09', 'main (R13)', 'GET state: owner-only JSON no-store {ok, entries, approval, overrides} (no designated since C-WIRE-2, q5); entries in settings order with {key, label, enabled, paired, id, name, lastSeenAt, connected, quickAccessOverride, quickAccessPublishedUrl, quickAccessSource, quickAccessUrl}', async (t) => {
     const w = await main(sdk)
     const e1 = await createToken(w, FIXTURE.label.a)
     const e2 = await pairedPrincipal(t, w, { label: FIXTURE.label.b, name: fresh(FIXTURE.name.a) })
@@ -652,6 +654,8 @@ function machineRows(sdk) {
     const json = answer.json
     assert.deepEqual(Object.keys(json).sort(), [...SURFACE.stateKeys])
     assert.equal(json.ok, true)
+    // No plugin overrides a tool and nothing is switched off in this DSH.
+    assert.deepEqual(json.overrides, [])
     assert.deepEqual(json.entries.map((e) => e.key), (await tokensOf(w)).map((i) => i.key), 'entries are not in settings order')
     for (const entry of json.entries) {
       assert.deepEqual(Object.keys(entry).sort(), STATE_ENTRY_KEYS)

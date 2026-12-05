@@ -12,7 +12,7 @@
  */
 import assert from 'node:assert/strict'
 import { assertField, fieldsOf, servedNamespace } from 'dsh-connector-test-helpers/dsh/settings-schema'
-import { ALL_FIELDS, FIELDS, FIXTURE, MODEL_FIELD, TIME, WATCHDOG } from './constants.mjs'
+import { ALL_FIELDS, FIELDS, FIXTURE, MODEL_FIELD, START_FIELDS, TIME, WATCHDOG } from './constants.mjs'
 import { caseTest, rowModule, storedBrief, watchdogWorld } from './world.mjs'
 
 const S = TIME.secondMs
@@ -49,7 +49,7 @@ export function registerWatchdogLiveConfigCases(sdk) {
   // ============================================================================================
   // R2: the schema
 
-  caseTest(sdk, 'WD-LC-SC-01', 'schema', 'Config exposes ordered volatile model and numeric fields with defaults and input boundaries', async () => {
+  caseTest(sdk, 'WD-LC-SC-01', 'schema', 'Config exposes ordered volatile model, numeric and session-start fields with defaults and input boundaries', async () => {
     const { Config } = await rowModule(sdk)
     const fields = fieldsOf(Config)
     assert.deepEqual(Object.keys(fields), ALL_FIELDS)
@@ -64,15 +64,19 @@ export function registerWatchdogLiveConfigCases(sdk) {
         assert.throws(() => Config({ [field.name]: invalid }), undefined, field.name + ' rejects ' + invalid)
       }
     }
+    for (const field of START_FIELDS) {
+      assertField(fields[field.name], { ...field, volatile: true, absent: ['description'] }, field.name)
+      assert.equal(Config({})[field.name].get(), field.default, field.name + ' default')
+    }
   })
-  caseTest(sdk, 'WD-LC-SC-02', 1, 'DSH\'s settings service serves the dsh-connector-watchdog namespace with model and all four limit fields', async () => {
+  caseTest(sdk, 'WD-LC-SC-02', 1, 'DSH\'s settings service serves the dsh-connector-watchdog namespace with model, all four limit fields and the two session-start fields', async () => {
     const { Config } = await rowModule(sdk)
     const raw = { minCheckIntervalSeconds: FIXTURE.interval.first }
     const view = await servedNamespace(sdk, { id: WATCHDOG.name, Config, raw })
     assert.ok(view, 'the namespace is served')
     assert.deepEqual(Object.keys(view.value).sort(), [...ALL_FIELDS].sort())
     assert.equal(view.value.minCheckIntervalSeconds, FIXTURE.interval.first)
-    for (const f of FIELDS.slice(1)) assert.equal(view.value[f.name], f.default, f.name)
+    for (const f of [...FIELDS.slice(1), ...START_FIELDS]) assert.equal(view.value[f.name], f.default, f.name)
     assert.deepEqual(view.user, raw, 'the user layer holds what the user set')
   })
 

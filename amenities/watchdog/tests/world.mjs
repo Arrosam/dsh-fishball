@@ -39,8 +39,9 @@ function script(call, answer) {
 /**
  * verdicts: the judge's answers in call order; a later call is held until answer(i, value) and
  * ignores its signal (a judge that answers late). start(input, w): dshConnectorSessions.start.
+ * config: settings added to (or replacing) CONFIG, e.g. superviseAllStarts and defaultScope.
  */
-export async function watchdogWorld(t, { manager = P, messages = [], verdicts = [], start, dir } = {}) {
+export async function watchdogWorld(t, { manager = P, messages = [], verdicts = [], start, dir, config = {} } = {}) {
   const logs = []
   const logger = { warn: (...args) => logs.push(args) }
   const state = { manager, messages: [...messages], verdicts: [...verdicts], calls: [], stops: [], events: [], starts: [], deferred: [], writes: 0 }
@@ -64,7 +65,7 @@ export async function watchdogWorld(t, { manager = P, messages = [], verdicts = 
     return call.promise
   }
   let connected = true
-  const wd = createWatchdog({ store, services: () => (connected ? { sessions, emit } : undefined), judge: { judge }, config: CONFIG, timers, now: () => 1, logger, defer: (fn) => state.deferred.push(fn) })
+  const wd = createWatchdog({ store, services: () => (connected ? { sessions, emit } : undefined), judge: { judge }, config: { ...CONFIG, ...config }, timers, now: () => 1, logger, defer: (fn) => state.deferred.push(fn) })
   t.after(() => wd.close())
   return Object.assign(w, {
     wd,

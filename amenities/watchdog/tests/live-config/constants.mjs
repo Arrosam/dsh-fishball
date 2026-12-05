@@ -15,7 +15,9 @@ export const WATCHDOG = Object.freeze({
   name: 'dsh-connector-watchdog',
   entry: path.resolve(import.meta.dirname, '../../index.js'),
   inject: 'sessionController',
-  services: Object.freeze({ sessions: 'dshConnectorSessions', tools: 'dshConnectorTools', apiVersion: 1, profile: 'profileContext' }),
+  services: Object.freeze({ sessions: 'dshConnectorSessions', tools: 'dshConnectorTools', overrides: 'dshConnectorToolOverrides', apiVersion: 1, profile: 'profileContext' }),
+  /** The override Watchdog registers: session_start's afterManaged stage only. */
+  startOverride: Object.freeze({ tool: 'session_start', stage: 'afterManaged' }),
   tool: Object.freeze({ brief: 'watchdog_brief', refine: 'watchdog_refine', pause: 'watchdog_pause', resume: 'watchdog_resume' }),
   store: Object.freeze({ dir: 'dsh-connector-watchdog', file: 'briefs.json', version: 1 }),
 })
@@ -36,7 +38,16 @@ export const FIELDS = Object.freeze([
   Object.freeze({ name: 'checkTimeoutSeconds', type: 'number', step: 1, default: 120, min: 30, max: 900, description: 'How long one judgement may take; a late one passes the request to the manager.' }),
 ])
 
-export const ALL_FIELDS = Object.freeze([MODEL_FIELD.name, ...FIELDS.map((f) => f.name)])
+/**
+ * Connector tool overrides (docs/design/connector-tool-override, "Watchdog"): supervise every
+ * session_start, and the scope those briefs get. Volatile, no description (relayed 2026-12-05).
+ */
+export const START_FIELDS = Object.freeze([
+  Object.freeze({ name: 'superviseAllStarts', type: 'boolean', default: false }),
+  Object.freeze({ name: 'defaultScope', type: 'string', default: '' }),
+])
+
+export const ALL_FIELDS = Object.freeze([MODEL_FIELD.name, ...FIELDS.map((f) => f.name), ...START_FIELDS.map((f) => f.name)])
 
 export const SDK = Object.freeze({ versions: Object.freeze(['0.2.2-rc.3']), cordis: '@deepseek-ai/cordis', loader: '@deepseek-ai/cordis-plugin-loader', builtinPrefix: 'cordis:', fiberActive: 2 })
 

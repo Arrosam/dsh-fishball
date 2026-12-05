@@ -19,6 +19,9 @@ const FIXED = Object.freeze({
   assignmentPurpose: 'work',
   attachmentRefs: Object.freeze([]),
   requiredProofKeys: Object.freeze(['assignmentId', 'turnSeq']),
+  /** The plugin-facing start (host-services/sessions.d.ts): `start({principalKey, args})`. */
+  sessionsService: 'dshConnectorSessions',
+  startMethod: 'start',
 })
 const { EVENT_TYPE, READ_ROLE, TOOL, TURN_OUTCOME } = K1
 const world = (sdk) => scenario(sdk, CASE.toLowerCase(), {
@@ -52,14 +55,27 @@ async function report(client, sessionId, excludedEventIds = []) {
   return entry
 }
 
-async function ordinaryRoot(w, client) {
+async function startArgs(w) {
   const folder = await w.call('folder', { name: fresh(FIXTURE.folder) })
-  const { sessionId } = await okCall(client, TOOL.sessionStart, {
-    folder, title: FIXTURE.title, message: FIXTURE.message, attachments: FIXED.attachmentRefs,
-  })
+  return { folder, title: FIXTURE.title, message: FIXTURE.message, attachments: FIXED.attachmentRefs }
+}
+
+/** A root started by `start(args)` (answers its sessionId), its first report and its turn end. */
+async function startedRoot(w, client, start) {
+  const sessionId = await start(await startArgs(w))
   const entry = await report(client, sessionId)
   return { sessionId, entry, end: await latestEnd(w, sessionId) }
 }
+
+/** A root started with the native MCP session_start. */
+const ordinaryRoot = (w, client) => startedRoot(w, client, async (args) => (await okCall(client, TOOL.sessionStart, args)).sessionId)
+
+/** A root started for `principalKey` through the plugin-facing dshConnectorSessions.start (Watchdog's path). */
+const pluginRoot = (w, client, principalKey) => startedRoot(w, client, async (args) => {
+  const started = await w.service(FIXED.sessionsService, FIXED.startMethod, { principalKey, args })
+  assert.deepEqual([started.value?.ok, started.value?.managed], [true, true], JSON.stringify(started))
+  return started.value.sessionId
+})
 
 function finalOf({ payload }, end) {
   const final = payload.turnFinal
@@ -135,6 +151,12 @@ export function registerTaskboardCheckTurnCases(sdk) {
     const next = await report(client, sessionId, [entry.eventId])
     await check(client, sessionId, proof, false)
     await check(client, sessionId, proofOf(next, await latestEnd(w, sessionId)), true)
+  })
+
+  // Connector tool overrides, side defect: the plugin start makes the same work assignment as session_start.
+  row('plugin start', 'a root started through dshConnectorSessions.start reports an assignment, and checkTurn answers current for its settled turn as for session_start', async (w, { client, principalKey }) => {
+    const { sessionId, entry, end } = await pluginRoot(w, client, principalKey)
+    await check(client, sessionId, proofOf(entry, end), true)
   })
 
   row('reassign', 'take-back and same-principal handover retire the generation; an old sequence stays stale', async (w, { client, principalKey }) => {
