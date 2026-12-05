@@ -5,11 +5,14 @@
  * (a matching param, a missing param, none); ST for the page language (same language: no-op; a new
  * one: revision + 1, listeners told, one re-render); EP for resolveText's input (string, {lang},
  * {en} only); ST for a slot entry and a dictionary (registered → unregistered → unregistered again);
- * EP for an injected effect (a function, an iterable of disposers, nothing).
+ * EP for an injected effect (a function, an iterable of disposers, nothing); DT for a dictionary
+ * lookup (own key / dotted path / own key and path both / path through a non-object / non-text value);
+ * ST for a PageServices subclass over a shared state (overridden setLang, localeInfo and
+ * registerLocale each calling the base behaviour; state.lang read and written).
  */
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { pageServices } from 'dsh-test-support/page-services'
+import { PageServices, pageServices } from 'dsh-test-support/page-services'
 
 const T = Object.freeze({
   lang: 'zh', other: 'fr', fallback: 'en',
@@ -23,6 +26,12 @@ const T = Object.freeze({
   otherParams: Object.freeze({ title: 'x' }),
   missingKey: 'tstest.missing {name}',
   text: 'tstest text',
+  pathNs: 'tstest-path-ns',
+  pathDicts: Object.freeze({
+    zh: Object.freeze({ 'menu.open': '自有', menu: Object.freeze({ open: '路径', save: '保存' }), count: 3 }),
+    en: Object.freeze({ menu: Object.freeze({ close: 'Close {name}' }), list: Object.freeze(['x']) }),
+  }),
+  languages: Object.freeze(['zh', 'en']),
 })
 
 /** Page services over a fake shim whose rerender only counts. */
@@ -122,4 +131,58 @@ test('TS-PSVC-EP-02 slots.inject answers one idempotent disposer of the callback
     dispose(); dispose()
     assert.deepEqual(log, r.order, `row ${r.row}: ${r.why}, once`)
   }
+})
+
+// ------------------------------------------------------------------------------- lookup
+
+const LOOKUP_ROWS = Object.freeze([
+  { row: 1, key: 'menu.save', text: '保存', why: 'a dotted path into the active language' },
+  { row: 2, key: 'menu.open', text: '自有', why: 'an own key wins over the same dotted path' },
+  { row: 3, key: 'menu.close', params: T.params, text: 'Close Ada', why: 'a dotted path into en, params filled' },
+  { row: 4, key: 'menu.open.deeper', text: 'menu.open.deeper', why: 'a path through a string: the key' },
+  { row: 5, key: 'count', text: 'count', why: 'a number: the key' },
+  { row: 6, key: 'menu', text: 'menu', why: 'an object: the key' },
+  { row: 7, key: 'list', text: 'list', why: 'an array, only in en: the key' },
+])
+test('TS-PSVC-DT-02 a key is an own property or a dotted path; a non-text value answers the key', () => {
+  const { locale } = services()
+  locale.register(T.pathNs, T.pathDicts)
+  const t = locale.bind(T.pathNs)
+  for (const r of LOOKUP_ROWS) assert.equal(t(r.key, r.params), r.text, `row ${r.row}: ${r.why}`)
+})
+
+// ------------------------------------------------------------------------------- subclass
+
+/** A page whose language switch always takes effect, whose locale lists its languages and whose registrations are recorded. */
+class RecordingPage extends PageServices {
+  registered = []
+  setLang(next) { this.changeLang(next) }
+  localeInfo() { return { ...super.localeInfo(), languages: T.languages } }
+  registerLocale(ns, dicts) { this.registered.push(ns); return super.registerLocale(ns, dicts) }
+}
+
+test('TS-PSVC-ST-04 a subclass overrides setLang, localeInfo and registerLocale over the base behaviour; the state object holds the language', () => {
+  const shim = { renders: 0, rerender() { this.renders += 1 } }
+  const state = { lang: T.lang }
+  const page = new RecordingPage(shim, state)
+  const off = page.locale.register(T.ns, T.dicts)
+  assert.deepEqual(page.registered, [T.ns], 'recorded')
+  const t = page.locale.bind(T.ns)
+  assert.equal(t('both', T.params), '你好 Ada', 'and registered by the base')
+  assert.deepEqual(page.locale.getLocale(), { ...page.locale.getSnapshot(), languages: T.languages }, 'the base info plus the added field')
+  let heard = 0
+  page.locale.subscribe(() => { heard += 1 })
+  const revision = page.locale.getSnapshot().revision
+  page.setLang(T.lang)
+  assert.deepEqual([page.locale.getSnapshot().revision, heard], [revision + 1, 1], 'the same language now switches too')
+  page.setLang(T.fallback)
+  assert.equal(state.lang, T.fallback, 'written to the shared state')
+  assert.equal(page.locale.getLocale().active, T.fallback)
+  assert.equal(t('both', T.params), 'Hello Ada')
+  state.lang = T.lang
+  assert.equal(page.locale.getSnapshot().active, T.lang, 'read from the shared state')
+  assert.equal(t('both', T.params), '你好 Ada')
+  assert.equal(page.locale.resolveText({ [T.lang]: '中', [T.fallback]: 'en' }), '中')
+  off()
+  assert.equal(t('both'), 'both', 'the base disposer still removes it')
 })

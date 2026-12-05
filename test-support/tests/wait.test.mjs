@@ -3,11 +3,13 @@
  * Techniques: BVA for until's deadline (0: one call; a deadline the predicate meets on a later poll;
  * one it never meets), EP for the predicate's answers (truthy at once, falsy then truthy, falsy
  * throughout, answering the last falsy value), ST for a deferred (pending → resolved / rejected),
- * EP for the loop waits (settle over a promise chain, spin, settleFor under mocked timers, sleep).
+ * EP for the loop waits (settle over a promise chain, spin, settleFor under mocked timers, sleep);
+ * DT for untilOrFail (truthy at once / later → its value; budget 0 with each falsy value → the named
+ * timeout; a predicate that throws → that error).
  */
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { deferred, settle, settleFor, sleep, spin, until } from 'dsh-test-support/wait'
+import { deferred, settle, settleFor, sleep, spin, until, untilOrFail } from 'dsh-test-support/wait'
 
 const T = Object.freeze({
   stepMs: 1,
@@ -19,6 +21,9 @@ const T = Object.freeze({
   falsy: Object.freeze([0, '', null, false]),
   value: 'done',
   failure: 'tstest deferred failure',
+  what: 'tstest condition',
+  timedOut: 'timed out waiting for tstest condition',
+  thrown: 'tstest predicate failure',
   /** A promise chain shorter than settle's default rounds. */
   chain: 10,
   realMs: 5,
@@ -82,4 +87,23 @@ test('TS-WAIT-EP-02 settle runs a pending promise chain; spin, sleep and settleF
   await spin()
   await settleFor(T.realMs)
   // Reached: neither waits on a mocked timer.
+})
+
+const OR_FAIL_ROWS = Object.freeze([
+  { row: 1, answers: [T.truthy], timeoutMs: T.longMs, result: T.truthy, why: 'truthy at once: its value' },
+  { row: 2, answers: [null, T.truthy], timeoutMs: T.longMs, result: T.truthy, why: 'falsy, then truthy: the truthy value' },
+  { row: 3, answers: [T.truthy], timeoutMs: 0, result: T.truthy, why: 'budget 0, truthy: its value' },
+  ...T.falsy.map((falsy, i) => ({ row: 4 + i, answers: [falsy], timeoutMs: 0, error: T.timedOut, why: 'budget 0, ' + JSON.stringify(falsy) + ': the named timeout' })),
+])
+test('TS-WAIT-DT-01 untilOrFail answers the truthy value, or throws "timed out waiting for <what>"', async () => {
+  for (const r of OR_FAIL_ROWS) {
+    const wait = untilOrFail(scripted(r.answers), r.timeoutMs, T.what, T.stepMs)
+    if (r.error) await assert.rejects(wait, { message: r.error }, `row ${r.row}: ${r.why}`)
+    else assert.equal(await wait, r.result, `row ${r.row}: ${r.why}`)
+  }
+})
+
+test('TS-WAIT-DT-02 a predicate that throws rejects untilOrFail with that error', async () => {
+  const thrown = new Error(T.thrown)
+  await assert.rejects(untilOrFail(() => { throw thrown }, T.longMs, T.what, T.stepMs), (error) => error === thrown)
 })
