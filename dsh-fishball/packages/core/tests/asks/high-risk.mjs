@@ -257,7 +257,7 @@ export function registerHighRiskCases() {
       assert.deepEqual(g.sent, [])
     })
     // HR-BIND-ST-01 (settled card keeps the approval): the approved one-question card has left the pile.
-    row('HR-GATE-ST-01 HR-BIND-ST-01', tool + ' valid → used (settled card)', `ON: a valid approval (its card answered, admitted and settled off the pile) → sent once WITHOUT userApproval; the same approval again → ${HR.code.used}, nothing more sent`, async (t) => {
+    row('HR-GATE-ST-01 HR-BIND-ST-01', tool + ' valid → used (settled card) → restart', `ON: a valid approval (its card answered, admitted and settled off the pile) → sent once WITHOUT userApproval; the same approval again → ${HR.code.used}, nothing more sent; after a restart it is still ${HR.code.used}`, async (t) => {
       const w = await cardWorld(t)
       const ref = await approvedCard(w, tool)
       assert.deepEqual(w.questions.list().filter((c) => c.cardId === ref.cardId), [], 'precondition: the card settled and left the pile')
@@ -267,6 +267,10 @@ export function registerHighRiskCases() {
       assert.deepEqual(g.sent, [{ tool, args: argsOf(tool, { decision: D.allow, risk: D.high }) }])
       assert.deepEqual(refusalOf(await g.call(tool, args)), { ok: false, code: HR.code.used })
       assert.equal(g.sent.length, 1)
+      await w.restart()
+      const after = await w.gate()
+      assert.deepEqual(refusalOf(await after.call(tool, args)), { ok: false, code: HR.code.used }, 'the spent approval came back after a restart')
+      assert.deepEqual(after.sent, [])
     })
     // The give-back rule reads only the call's answer, not the tool: every answer partition runs on
     // approval_answer; prompt_answer keeps one given-back and the kept-spent partition (its own request

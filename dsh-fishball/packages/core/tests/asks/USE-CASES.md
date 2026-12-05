@@ -48,7 +48,7 @@ target-namespaced `ask_user`; no escalation at a turn end; notices only for new 
 | HR-GATE-EP-03 | EP | HIGH_RISK frozen, setting approvals.highRiskNeedsUser default on; gate tools exactly approval_answer, prompt_answer; argument userApproval |
 | HR-BIND-DT-01 | DT | an approval cited for another request id / another session / the other tool's request → user-approval-other-request (message), nothing sent, still usable for its own request |
 | HR-BIND-EP-02 | EP | useApproval gets {sessionId, requestId: approvalId} / {sessionId, requestId: promptId}; a give-back repeats ref and request |
-| HR-BIND-ST-01 | ST | merged into the HR-GATE-ST-01 rows (named with both IDs): a settled card keeps its unused approval (once); given back after a refusal → sent again, then used |
+| HR-BIND-ST-01 | ST | merged into the HR-GATE-ST-01 rows (named with both IDs): a settled card keeps its unused approval (once), still used after a restart; given back after a refusal → sent again, then used |
 | HR-BRIDGE-EP-01 | EP | real bridge: both façade schemas expose optional userApproval {cardId, questionId}; a plugin's scoped client is gated (nothing reaches the link) and stripped when off |
 
 Withdrawn with the permission card store (each drove `createAsks`, `ask_user({offer_id})`, handles, voiding,
