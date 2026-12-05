@@ -22,8 +22,8 @@ Counts are the pre-merge baseline for entries present before the staging port. S
 |---|---|---|---|---|
 | `asks.test.mjs` | [asks/](<asks/README.md>) | ask cards: `ask_user` per target, the card store, answers committed once, settlement, startup reconciliation, the two routes, failed writes | ASK-*, PLAT-UC-07, MULTI-ASK-*, RFIX-F12-* | 107 |
 | `bridge.test.mjs` | [bridge/](<bridge/README.md>) | the façade: offered tools and names, call gates, X12 bridge, X8 attention, `attachment_read` as an image | EXT-UC-02/04, EXT-DT-03, F-FACADE, K2-AMEND-1, RFIX-F13-* | 58 |
-| `child-plugins.test.mjs` | [child-plugins/](<child-plugins/README.md>) | which mode row core's patch turns on, instance-run child or standalone (DESIGN §28) | CP-R1-01…06 | 12 |
-| `contracts.test.mjs` | [contracts/](<contracts/README.md>) | `contracts/` against the vendored connector K1/K2 and DSH's grammars; no generated schema | K3a-*, K3a-MULTI-*, K3a-MULTI-SEC-*, OWN-ARCH | 196 |
+| `child-plugins.test.mjs` | [child-plugins/](<child-plugins/README.md>) | which mode row core's patch turns on, instance-run child or standalone (DESIGN §28) | CP-R1-01…09 | 7 |
+| `contracts.test.mjs` | [contracts/](<contracts/README.md>) | `contracts/` against the vendored connector K1/K2 and DSH's grammars; no generated schema | K3a-*, K3a-MULTI-*, K3a-MULTI-SEC-*, OWN-ARCH | 99 |
 | `events.test.mjs` | [events/](<events/README.md>) | interception, acceptance ledger, one wake per event, presenter retry, crash recovery, per-target tuples, wake batching | EVT-*, MULTI-EVT-*, RFIX-F11/F14-*, WAKE-EVT-* | 163 |
 | `identity.test.mjs` | [identity/](<identity/README.md>) | identity and pairing against a fake connector | AUTH-*, NAME-*, HOST-UC-04, TOKEN-REVOKED, OWN-NAME | 94 |
 | `link-save.test.mjs` | [link-save/](<link-save/USE-CASES.md>) | saved credentials and Connect over DSH's real credential store and authorization | REM-UC/ST-*, FLS-*, EFIX3-LS-*, MULTI-CRED-*, RFIX-F01/F10/F16-* | 167 |
@@ -32,9 +32,9 @@ Counts are the pre-merge baseline for entries present before the staging port. S
 | `manager.test.mjs` | [manager/](<manager/README.md>) | the manager session: reminders, singleton, generated identity, model, review fixes, Watchdog persona | MGR-REM/SET/ID/MOD-*, RFIX-F05…F18, RFIX2-*, WD-PERSONA-* | 116 |
 | [direct-reply.test.mjs](direct-reply.test.mjs) | — | Manager chat cutover, first-run prompt and eligible final replies | — | — |
 | `package.test.mjs` | [package/](<package/README.md>) | core's manifest, bundle patch and shipped source (static) | HOST-EP-03 and the package rows | 8 |
-| `persona.test.mjs` | [persona/](<persona/README.md>) | the bold-punctuation rule against DSH's own chat markdown parser | PBR-01…06 | 30 |
+| `persona.test.mjs` | [persona/](<persona/README.md>) | the bold-punctuation rule against DSH's own chat markdown parser | PBR-01…06 | 27 |
 | `settings.test.mjs` | [settings/](<settings/README.md>) | core's settings page in a scripted DSH page: form, per-target cards, Connect races, model select, logo, wake settings | SET3-*, MULTI-SET-*, CONNECT-*, EFIX3-SET-*, BRAND-SET/STATUS-*, WAKE-SET-* | 102 |
-| `skills.test.mjs` | [skills/](<skills/README.md>) | private Skills tools, provider and confined store | SK-UC/EP/BVA/DT/ST-* | 178 |
+| `skills.test.mjs` | [skills/](<skills/README.md>) | private Skills tools, provider and confined store | SK-UC/EP/BVA/DT/ST-* (one row per scenario, every id named) | 45 |
 | `start-panels.test.mjs` | — | Fishball Start entries and workspace-files guards against real DSH | START-PANELS-DT-01 | 3 scenarios |
 | `status.test.mjs` | [status/](<status/README.md>) | the status snapshot, strip line, set check, guards notice, gentle tools notice | UC-STATUS-*, F-STATUS-*, MULTI-STATUS-*, TOOLS-*, PLAT-*, HOST-DT, REM-DT | 42 |
 | `wire.test.mjs` | [wire/](<wire/README.md>) | the main row in a booted standalone DSH, multiple targets, hosted lifecycle, retirement, running sessions, brand config, wake from the manager | WIRE-*, MULTI-TGT/HOST/CRED/NAME/TOOL/CONN/SVC/EVT-SYS/ASK-SYS-*, MULTI-LIFE-*, MULTI-1-FIX, SESSIONS(-WATCH), BRAND-CONFIG-*, WAKE-SYS-* | 137 |
