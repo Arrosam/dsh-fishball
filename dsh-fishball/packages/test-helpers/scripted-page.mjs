@@ -34,6 +34,7 @@
  * Observation points: the rendered trees (./react-shim), every recorded service call, request,
  * opened window, page console line, module error and failed Cordis fiber.
  */
+import { PageServices } from 'dsh-test-support/page-services'
 import { DSH_VERSION, importDsh } from './dsh.mjs'
 import { applyPlugins, loadClients } from './client-graph.mjs'
 import { createBrowserSandbox } from './browser-sandbox.mjs'
@@ -159,6 +160,28 @@ function recordingNamespace(world, ns, known = {}) {
       return (...args) => { world.remoteOther.push({ name: ns + '.' + member, args }); return Promise.resolve({ ok: false, error: { message: 'not scripted' } }) }
     },
   })
+}
+
+/**
+ * The page services of a scripted world: the language lives on the world (`world.lang`); a switch also
+ * sets `<html lang>` and always counts (the scripted user may pick the active language again and DSH's
+ * page still re-renders); `getLocale` lists the page's locales; every locale registration is recorded
+ * in `world.localeRegistrations`.
+ */
+class ScriptedServices extends PageServices {
+  constructor(shim, world, locales) {
+    super(shim, world)
+    this.locales = locales
+  }
+  registerLocale(ns, dicts) {
+    this.state.localeRegistrations.push({ ns, dicts })
+    return super.registerLocale(ns, dicts)
+  }
+  localeInfo() { return { ...super.localeInfo(), locales: this.locales.map((id) => ({ id })) } }
+  setLang(next) {
+    this.state.html.lang = next
+    this.changeLang(next)
+  }
 }
 
 /**
@@ -315,40 +338,12 @@ export function createWorld({
   })
   world.emitRemote = (event, ...args) => { for (const r of world.remoteEvents.filter((x) => x.live && x.event === event)) r.callback(...args) }
 
-  // ---- locale ------------------------------------------------------------------------------
-  const dictionaries = new Map()
-  const localeListeners = new Set()
-  const lookup = (dict, key) => (dict && Object.hasOwn(dict, key) ? dict[key] : key.split('.').reduce((v, part) => (v && typeof v === 'object' ? v[part] : undefined), dict))
-  /** DSH's translate: the active language, then en, then the key; `{name}` interpolation. */
-  const translate = (ns, key, params) => {
-    const dicts = dictionaries.get(ns)
-    const template = lookup(dicts?.[world.lang], key) ?? lookup(dicts?.en, key) ?? key
-    if (typeof template !== 'string') return key
-    return params ? template.replace(/\{(\w+)\}/g, (m, name) => (name in params ? String(params[name]) : m)) : template
-  }
-  world.translate = translate
-  let localeRevision = 0
+  // ---- locale and slots (dsh-test-support's page services, bound to this world) ------------------
+  const services = new ScriptedServices(shim, world, locales)
+  const { locale, slots } = services
+  world.translate = (ns, key, params) => services.translate(ns, key, params)
   /** The user switches DSH's UI language: the locale snapshot changes and its subscribers are told. */
-  world.setLang = (next) => {
-    world.lang = next
-    localeRevision += 1
-    world.html.lang = next
-    for (const fn of [...localeListeners]) fn()
-    shim.rerender()
-  }
-  const locale = {
-    register(ns, dicts) {
-      world.localeRegistrations.push({ ns, dicts })
-      dictionaries.set(ns, dicts)
-      shim.rerender()
-      return idempotent(() => { if (dictionaries.get(ns) === dicts) dictionaries.delete(ns) })
-    },
-    bind: (ns) => (key, params) => translate(ns, key, params),
-    getSnapshot: () => ({ active: world.lang, revision: localeRevision }),
-    getLocale: () => ({ active: world.lang, revision: localeRevision, locales: locales.map((id) => ({ id })) }),
-    subscribe: (fn) => { localeListeners.add(fn); return () => localeListeners.delete(fn) },
-    resolveText: (text) => (typeof text === 'string' ? text : text?.[world.lang] ?? text?.en),
-  }
+  world.setLang = (next) => services.setLang(next)
 
   // ---- layout and navigation ---------------------------------------------------------------
   let active = activePanel
@@ -366,22 +361,6 @@ export function createWorld({
     openList() { world.openList += 1 },
   }
 
-  // ---- slots -------------------------------------------------------------------------------
-  const slotEntries = new Map()
-  const slots = {
-    register(options, Component) {
-      const list = slotEntries.get(options.name) ?? []
-      slotEntries.set(options.name, list)
-      const entry = { options, Component }
-      list.push(entry)
-      shim.rerender()
-      return idempotent(() => { const at = list.indexOf(entry); if (at >= 0) list.splice(at, 1); shim.rerender() })
-    },
-    inject: (_name, callback) => effectDisposer(callback()),
-    entries: (name) => [...(slotEntries.get(name) ?? [])],
-    subscribe: () => () => {},
-    getVersion: () => 0,
-  }
   world.entries = (name) => slots.entries(name)
   /** The Plugins page's configuration entries of one bundle (slot `plugins.bundle.config`, `key` = bundle). */
   world.configEntries = (bundle) => world.entries(DSH_PAGE.slot.bundleConfig).filter((e) => e.options.key === bundle)
