@@ -2,7 +2,8 @@
 import { STATUS } from './constants/statuses.js'
 import { CODE } from './constants/transitions.js'
 import { explicitInstant } from './time-zone.js'
-import { extraKey, invalid, isRecord, refusal, revisedTask, taskText } from './board.js'
+import { extraKey, invalid, isRecord, refusal, taskText } from './input.js'
+import { revisedTask } from './revision.js'
 
 export const HOOK = Object.freeze({ time: 'time', dependency: 'dependency', feedback: 'userFeedback' })
 const BLOCK = Object.freeze({

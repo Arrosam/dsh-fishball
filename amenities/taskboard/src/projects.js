@@ -9,8 +9,8 @@ import { ID, LIMITS } from './constants/persistence.js'
 import { PROJECT } from './constants/projects.js'
 import { STATUSES } from './constants/statuses.js'
 import { CODE } from './constants/transitions.js'
-import { activeBindings } from './tasks.js'
-import { extraKey, invalid, isRecord, refusal, taskText } from './board.js'
+import { activeBindings } from './bindings.js'
+import { actionArgs, invalid, isRecord, refusal, taskText } from './input.js'
 
 const zero = () => Object.fromEntries(STATUSES.map((status) => [status, 0]))
 const add = (into, counts) => { for (const status of STATUSES) into[status] += counts[status] }
@@ -118,11 +118,6 @@ export function resolveProject(doc, value, field, view = projection(doc)) {
   return view.byId.get(parent)
 }
 
-const checkArgs = (args, keys) => {
-  if (!isRecord(args)) invalid()
-  const extra = extraKey(args, keys)
-  if (extra !== undefined) invalid(extra)
-}
 const takenUnder = (doc, parent, name, except) => doc.projects.some((project) => project.parent_project_id === parent && project.name === name && project.id !== except)
 const ARGS = Object.freeze({
   [PROJECT.action.create]: Object.freeze(['action', 'name', 'parent_project_id']),
@@ -131,11 +126,7 @@ const ARGS = Object.freeze({
   [PROJECT.action.delete]: Object.freeze(['action', 'id', 'confirm_token']),
 })
 /** The tool's request checked against its action's keys (an unknown action names `action`). */
-export function projectArgs(args) {
-  if (!isRecord(args) || !Object.hasOwn(ARGS, args.action)) invalid('action')
-  checkArgs(args, ARGS[args.action])
-  return args
-}
+export const projectArgs = (args) => actionArgs(args, ARGS)
 
 /** Create one folder under an existing Project or at Home; only create ever sets a parent. */
 export function createProject(doc, args, newId) {

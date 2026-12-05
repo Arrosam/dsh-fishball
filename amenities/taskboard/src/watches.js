@@ -2,7 +2,8 @@
 import { LIMITS } from './constants/persistence.js'
 import { STATUS } from './constants/statuses.js'
 import { CODE } from './constants/transitions.js'
-import { extraKey, invalid, isRecord, refusal, revisedTask, taskText } from './board.js'
+import { extraKey, invalid, isRecord, refusal, taskText } from './input.js'
+import { revisedTask } from './revision.js'
 import { explicitInstant } from './time-zone.js'
 import { withTasks } from './tasks.js'
 

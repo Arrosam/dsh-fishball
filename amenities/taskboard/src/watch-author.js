@@ -1,7 +1,7 @@
 /** Run DSH's regular child composition; the parent writer admits only a structured definition. */
 import { LIMITS } from './constants/persistence.js'
 import { CODE } from './constants/transitions.js'
-import { extraKey, invalid, isRecord, refusal, taskText } from './board.js'
+import { extraKey, invalid, isRecord, refusal, taskText } from './input.js'
 import { POLL, publicWatch, saveWatch, WATCH_KIND } from './watches.js'
 
 const AUTHOR = Object.freeze({

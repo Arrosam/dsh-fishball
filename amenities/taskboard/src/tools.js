@@ -11,7 +11,7 @@ import { PROCEDURE } from './constants/procedures.js'
 import { PROJECT } from './constants/projects.js'
 import { STATUS, STATUSES } from './constants/statuses.js'
 import { MANUAL_TABLE_TEXT } from './constants/transitions.js'
-import { isRecord, refusalValue } from './board.js'
+import { isRecord, refusalValue } from './input.js'
 
 const open = STATUSES.filter((status) => status !== STATUS.inProgress).join(' | ')
 const TEXT = Object.freeze({

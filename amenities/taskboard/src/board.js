@@ -12,6 +12,8 @@ import { ID, LIMITS } from './constants/persistence.js'
 import { PROJECT } from './constants/projects.js'
 import { CLOSED_STATUSES, STATUS, STATUSES, TASK_DEFAULTS } from './constants/statuses.js'
 import { CODE, TRANSITION_CODE, TRANSITION_HINT } from './constants/transitions.js'
+import { checkFields, invalid, refusal, taskText, transitionError } from './input.js'
+import { checkVersion, revisedTask } from './revision.js'
 import { normalizeBlock } from './blocks.js'
 import { transitionRefusal } from './rules.js'
 import { normalizeReview } from './reviews.js'
@@ -34,35 +36,8 @@ const FIELD = Object.freeze({
   memoArgs: Object.freeze(['id', 'text', 'delete']),
 })
 
-/** A refusal; `details` are extra answer fields (a near match, the status or session a decision met). */
-export const refusal = (code, field, cause, details) => Object.assign(new Error(code, { cause }), {
-  code, ...(field === undefined ? {} : { field }), ...(details === undefined ? {} : { details }),
-})
-const refuse = (code, field) => { throw refusal(code, field) }
-export const invalid = (field) => refuse(CODE.invalidInput, field)
-/** A transition refusal (rules.js) as a thrown error that keeps its whole value. */
-export const transitionError = (value) => Object.assign(new Error(value.code), { code: value.code, transition: value })
-
-export const extraKey = (record, keys) => Object.keys(record).find((key) => !keys.includes(key))
-
-export function checkFields(record, keys, field) {
-  if (!isRecord(record)) invalid(field)
-  const extra = extraKey(record, keys)
-  if (extra !== undefined) invalid(field ? field + '.' + extra : extra)
-}
-// Bounds count Unicode code points, not UTF-16 units.
-export const codePoints = (text) => [...text].length
-export const isRecord = (value) => value !== null && typeof value === 'object' && !Array.isArray(value)
-
-export function taskText(value, bounds, field) {
-  if (typeof value !== 'string') refuse(CODE.invalidInput, field)
-  const trimmed = value.trim()
-  const length = codePoints(trimmed)
-  if (length < bounds.min || length > bounds.max) refuse(CODE.invalidInput, field)
-  return trimmed
-}
 function status(value, field) {
-  if (!STATUSES.includes(value)) refuse(CODE.invalidInput, field)
+  if (!STATUSES.includes(value)) invalid(field)
   return value
 }
 const TASK_FIELD = Object.freeze({
@@ -71,17 +46,11 @@ const TASK_FIELD = Object.freeze({
   status,
 })
 
-/** A refusal value as the tools and routes answer it; anything uncoded is a storage failure. */
-export function refusalValue(error) {
-  if (error?.transition) return error.transition
-  if (!Object.values(CODE).includes(error?.code)) return { ok: false, code: CODE.unavailable }
-  return { ok: false, code: error.code, ...(error.field === undefined ? {} : { field: error.field }), ...error.details }
-}
 const itemPath = (field, index) => field + '[' + index + ']'
 
 function checkCounts(tasks, memos) {
-  if (tasks.length > LIMITS.tasks) refuse(CODE.limitReached, 'tasks')
-  if (memos.length > LIMITS.memos) refuse(CODE.limitReached, 'memos')
+  if (tasks.length > LIMITS.tasks) throw refusal(CODE.limitReached, 'tasks')
+  if (memos.length > LIMITS.memos) throw refusal(CODE.limitReached, 'memos')
 }
 
 /** A new task always starts todo (contract §3: INITIAL_STATUS_MUST_BE_TODO); in_progress comes only from the host. */
@@ -92,16 +61,6 @@ function initialStatus(value, field, taskId) {
     ok: false, code: TRANSITION_CODE.initialTodo, field, ...(taskId === undefined ? {} : { taskId }), from: null, to: value,
     allowed: [STATUS.todo], hint: TRANSITION_HINT[TRANSITION_CODE.initialTodo],
   })
-}
-
-export const checkVersion = (task, expected) => {
-  if (expected !== undefined && expected !== task.version) refuse(CODE.stale, 'expectedVersion')
-}
-
-/** The task with `changes` applied, its version raised; the same task when nothing differs. */
-export function revisedTask(task, changes, at) {
-  if (Object.entries(changes).every(([name, value]) => task[name] === value)) return task
-  return { ...task, ...changes, version: task.version + 1, updatedAt: at }
 }
 
 /**
@@ -152,9 +111,9 @@ function moveTask(doc, args, at) {
 }
 
 function taskIndex(doc, args) {
-  if (typeof args.id !== 'string') refuse(CODE.invalidInput, 'id')
+  if (typeof args.id !== 'string') invalid('id')
   const index = doc.tasks.findIndex((task) => task.id === args.id)
-  if (index < 0) refuse(CODE.notFound, 'id')
+  if (index < 0) throw refusal(CODE.notFound, 'id')
   return index
 }
 
@@ -166,7 +125,7 @@ function taskIndex(doc, args) {
  */
 function replacedProcedure(doc, task, value, newId) {
   const attached = task.everAttached || doc.bindings.some((binding) => binding.taskId === task.id)
-  if (task.status !== STATUS.todo || attached) refuse(CODE.procedureStarted, 'procedure')
+  if (task.status !== STATUS.todo || attached) throw refusal(CODE.procedureStarted, 'procedure')
   return value === null ? undefined : snapshotOf(doc, task.project_id, value, newId, 'procedure')
 }
 
@@ -175,7 +134,7 @@ export function updateTask(doc, args, at, sessionsOf, { newId } = {}) {
   checkFields(args, FIELD.updateArgs)
   if (Object.hasOwn(args, 'project_id')) return moveTask(doc, args, at)
   const names = FIELD.update.filter((name) => Object.hasOwn(args, name))
-  if (names.length === 0) refuse(CODE.invalidInput, FIELD.update.join('|'))
+  if (names.length === 0) invalid(FIELD.update.join('|'))
   const changes = Object.fromEntries(names.filter((name) => name !== 'procedure').map((name) => [name, TASK_FIELD[name](args[name], name)]))
   const index = taskIndex(doc, args)
   const previous = doc.tasks[index]
@@ -202,18 +161,18 @@ export const readArgs = (args) => { checkFields(args, FIELD.readArgs); return ar
 export function changeMemo(doc, args, at, newId) {
   checkFields(args, FIELD.memoArgs)
   if (args.id === undefined) {
-    if (args.delete !== undefined) refuse(CODE.invalidInput, 'delete')
+    if (args.delete !== undefined) invalid('delete')
     const memo = { id: newId(ID.memo), text: taskText(args.text, LIMITS.memoChars, 'text'), createdAt: at, updatedAt: at }
     const memos = [...doc.memos, memo]
     checkCounts(doc.tasks, memos)
     return { doc: { ...doc, memos }, memo }
   }
-  if (typeof args.id !== 'string') refuse(CODE.invalidInput, 'id')
+  if (typeof args.id !== 'string') invalid('id')
   const deleting = args.delete !== undefined
-  if (deleting ? args.delete !== true || args.text !== undefined : args.text === undefined) refuse(CODE.invalidInput, deleting ? 'delete' : 'text')
+  if (deleting ? args.delete !== true || args.text !== undefined : args.text === undefined) invalid(deleting ? 'delete' : 'text')
   const replacement = deleting ? undefined : taskText(args.text, LIMITS.memoChars, 'text')
   const index = doc.memos.findIndex((memo) => memo.id === args.id)
-  if (index < 0) refuse(CODE.notFound, 'id')
+  if (index < 0) throw refusal(CODE.notFound, 'id')
   if (deleting) return { doc: { ...doc, memos: doc.memos.toSpliced(index, 1) }, deleted: args.id }
   const previous = doc.memos[index]
   if (previous.text === replacement) return { doc, memo: previous }

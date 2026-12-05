@@ -11,7 +11,7 @@ import path from 'node:path'
 import { HOST } from './constants/host.js'
 import { STORE } from './constants/persistence.js'
 import { CODE } from './constants/transitions.js'
-import { refusal } from './board.js'
+import { refusal } from './input.js'
 
 export async function resetRetiredBoards(ctx, store, now) {
   if (store.read().reset !== null) return

@@ -11,7 +11,7 @@
 import { STORE } from './constants/persistence.js'
 import { PROJECT } from './constants/projects.js'
 import { CODE } from './constants/transitions.js'
-import { isRecord, refusal } from './board.js'
+import { isRecord, refusal } from './input.js'
 import { latchDependencyChanges } from './blocks.js'
 import { assertForest, fenceDeletion } from './projects.js'
 

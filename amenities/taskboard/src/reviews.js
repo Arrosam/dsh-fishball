@@ -4,10 +4,10 @@
  * (docs/design/taskboard-v3 "Send back"): the review ID is the decision token, and only the task
  * leaving awaiting_review, a newer review, or a current worker running or waiting refuses it.
  */
-import { extraKey, invalid, isRecord, refusal, taskText } from './board.js'
+import { extraKey, invalid, isRecord, refusal, taskText } from './input.js'
 import { SESSION_STATE, STATUS } from './constants/statuses.js'
 import { CODE } from './constants/transitions.js'
-import { activeBindings } from './tasks.js'
+import { activeBindings } from './bindings.js'
 import { stepReviewOf, stepReviews } from './procedures.js'
 
 export const REVIEW = Object.freeze({

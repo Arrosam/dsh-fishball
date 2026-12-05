@@ -25,7 +25,7 @@
 import { HOST, NAMESPACE } from './constants/host.js'
 import { LOG, TEXT } from './constants/presentation.js'
 import { SESSION_STATE } from './constants/statuses.js'
-import { sessionKey as keyOf } from './tasks.js'
+import { sessionKey as keyOf } from './bindings.js'
 import { sessionRunning, sessionWaiting } from 'fishball-shared/session-running'
 
 const sessionKey = (targetId, endpointEpoch, sessionId) => keyOf({ targetId, endpointEpoch, sessionId })

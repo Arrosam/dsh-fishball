@@ -11,17 +11,12 @@ import { ACTIVITY, TEXT } from './constants/presentation.js'
 import { BLOCKED_REASON, CLOSED_STATUSES, SESSION_STATE, STATUS } from './constants/statuses.js'
 import { CODE } from './constants/transitions.js'
 import { forcedBlocked, forcedInProgress, waitEnded } from './rules.js'
-import { refusal, revisedTask } from './board.js'
+import { activeBindings, isActive, sameSession } from './bindings.js'
+import { refusal } from './input.js'
+import { revisedTask } from './revision.js'
 import { recordWatchEvents, WATCH_STATE } from './watches.js'
 import { claimStep, procedureChange, stepReviews, supersededReviews, unstaffed, withoutStepReviews } from './procedures.js'
 
-export const isActive = (binding) => binding.endedAt === null
-export const activeBindings = (doc, taskId) => doc.bindings.filter((binding) => isActive(binding) && (taskId === undefined || binding.taskId === taskId))
-/** The one identity of a managed session: (targetId, endpointEpoch, remote root sessionId). */
-export const sessionKey = ({ targetId, endpointEpoch, sessionId }) => JSON.stringify([targetId, endpointEpoch, sessionId])
-export const sameSession = (a, b) => sessionKey(a) === sessionKey(b)
-/** Whether any of `sessions` is in `state`. */
-export const anyIn = (sessions, state) => sessions.some((session) => session.state === state)
 /** The host's zone when the owner's page has not told one yet (the proposal: the owner's local zone). */
 export const zoneOf = (doc) => doc.timeZone ?? Intl.DateTimeFormat().resolvedOptions().timeZone
 

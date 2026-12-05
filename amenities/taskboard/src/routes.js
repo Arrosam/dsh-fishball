@@ -8,7 +8,7 @@
  */
 import { ROUTE } from './constants/host.js'
 import { CODE } from './constants/transitions.js'
-import { isRecord, refusal, refusalValue } from './board.js'
+import { isRecord, refusal, refusalValue } from './input.js'
 
 /** Each owner write: its route key and the service method it calls. */
 const OWNER_WRITES = Object.freeze([

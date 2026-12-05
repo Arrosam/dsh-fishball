@@ -11,7 +11,8 @@
  */
 import { SESSION_OUTCOME } from './constants/closes.js'
 import { CLOSED_STATUSES } from './constants/statuses.js'
-import { activeBindings, closeBindings, settleProcedure } from './tasks.js'
+import { activeBindings } from './bindings.js'
+import { closeBindings, settleProcedure } from './tasks.js'
 import { CLOSE_TEXT } from './wake.js'
 
 export const isClosed = (task) => CLOSED_STATUSES.includes(task.status)

@@ -13,7 +13,8 @@ import { allowedTargets, lockView } from './rules.js'
 import { isEligible, isStepGate, ownerStands } from './wake.js'
 import { libraryEntry, procedureView } from './procedures.js'
 import { HOOK, pendingHook } from './blocks.js'
-import { activeBindings, anyIn, sessionKey, sessionsOf } from './tasks.js'
+import { activeBindings, anyIn, sessionKey } from './bindings.js'
+import { sessionsOf } from './tasks.js'
 import { projection } from './projects.js'
 
 /** The wake line's states (the UI's vocabulary). */

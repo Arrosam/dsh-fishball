@@ -20,8 +20,10 @@ import { ACTIVITY, LOG, TEXT as BOARD_TEXT } from './constants/presentation.js'
 import { SCHEDULE } from './constants/scheduling.js'
 import { ACTIONABLE_STATUSES } from './constants/statuses.js'
 import { ANSWER, WHY } from './updater-constants.js'
-import { codePoints, extraKey, isRecord, revisedTask } from './board.js'
-import { activeBindings, isActive, withActivity } from './tasks.js'
+import { codePoints, extraKey, isRecord } from './input.js'
+import { revisedTask } from './revision.js'
+import { activeBindings, isActive } from './bindings.js'
+import { withActivity } from './tasks.js'
 import { findStep } from './procedures.js'
 
 const KEY = Object.freeze({ algorithm: 'sha256', encoding: 'hex' })

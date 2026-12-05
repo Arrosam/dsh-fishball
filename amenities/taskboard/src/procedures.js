@@ -9,7 +9,8 @@ import { ID, LIMITS } from './constants/persistence.js'
 import { PROCEDURE } from './constants/procedures.js'
 import { BLOCKED_REASON, PROCEDURE_REASONS, SESSION_STATE, STATUS } from './constants/statuses.js'
 import { CODE } from './constants/transitions.js'
-import { checkFields, checkVersion, invalid, isRecord, refusal, revisedTask, taskText } from './board.js'
+import { actionArgs, checkFields, invalid, refusal, taskText } from './input.js'
+import { checkVersion, revisedTask } from './revision.js'
 import { projectById, projectName } from './projects.js'
 
 const STATE = PROCEDURE.state
@@ -20,16 +21,20 @@ const FIELD = Object.freeze({
   stage: Object.freeze(['steps']),
   step: Object.freeze(['name', 'instruction', 'review']),
   inline: Object.freeze(['name', 'stages']),
+})
+/** taskboard_procedure's (and the owner route's) keys per action. */
+const LIBRARY_ARGS = Object.freeze({
   [PROCEDURE.action.list]: Object.freeze(['action', 'project']),
   [PROCEDURE.action.create]: Object.freeze(['action', 'name', 'project_id', 'stages']),
   [PROCEDURE.action.update]: Object.freeze(['action', 'id', 'expectedVersion', 'name', 'stages']),
   [PROCEDURE.action.delete]: Object.freeze(['action', 'id']),
-  stepArgs: Object.freeze({
-    [PROCEDURE.stepAction.done]: Object.freeze(['taskId', 'stepId', 'action', 'expectedVersion', 'review']),
-    [PROCEDURE.stepAction.skip]: Object.freeze(['taskId', 'stepId', 'action', 'expectedVersion']),
-    [PROCEDURE.stepAction.redo]: Object.freeze(['taskId', 'stepId', 'action', 'expectedVersion']),
-    [PROCEDURE.stepAction.revise]: Object.freeze(['taskId', 'action', 'stages', 'expectedVersion']),
-  }),
+})
+/** taskboard_step's keys per action. */
+const STEP_ARGS = Object.freeze({
+  [PROCEDURE.stepAction.done]: Object.freeze(['taskId', 'stepId', 'action', 'expectedVersion', 'review']),
+  [PROCEDURE.stepAction.skip]: Object.freeze(['taskId', 'stepId', 'action', 'expectedVersion']),
+  [PROCEDURE.stepAction.redo]: Object.freeze(['taskId', 'stepId', 'action', 'expectedVersion']),
+  [PROCEDURE.stepAction.revise]: Object.freeze(['taskId', 'action', 'stages', 'expectedVersion']),
 })
 const path = (field, index, key) => field + '[' + index + ']' + (key ? '.' + key : '')
 const inRange = (list, bounds) => Array.isArray(list) && list.length >= bounds.min && list.length <= bounds.max
@@ -57,11 +62,7 @@ export function normalizeStages(value, field, bounds = PROCEDURE.stages) {
 }
 
 /** The tool's (and the owner route's) request checked against its action's keys. */
-export function procedureArgs(args) {
-  if (!isRecord(args) || !Object.values(PROCEDURE.action).includes(args.action)) invalid('action')
-  checkFields(args, FIELD[args.action])
-  return args
-}
+export const procedureArgs = (args) => actionArgs(args, LIBRARY_ARGS)
 
 const indexOf = (doc, id) => {
   if (typeof id !== 'string') invalid('id')
@@ -252,8 +253,7 @@ export const stepReviews = (task) => (isIncomplete(task.procedure) ? currentStep
 
 /** taskboard_step's request checked against its action's keys. */
 export function stepArgs(args) {
-  if (!isRecord(args) || !Object.hasOwn(FIELD.stepArgs, args.action)) invalid('action')
-  checkFields(args, FIELD.stepArgs[args.action])
+  actionArgs(args, STEP_ARGS)
   if (typeof args.taskId !== 'string') invalid('taskId')
   return args
 }
