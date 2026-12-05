@@ -313,13 +313,20 @@ export function createHostedTokens({ table, tokens, pairs, routing, writer, note
      * The one hosted entry the hosted Fishball's page URL belongs to, or undefined; connector-internal.
      * Both `set_page_url` acceptance and the sidebar's Fishball entry use this rule, so a URL is never
      * accepted from an entry the sidebar ignores: the first entry in settings order that is hosted
-     * (hostedOf), enabled, paired, and not marked for succession. A prepared succession marks the old
-     * entry before anything moves (module comment), so from then on its successor is the current one.
+     * (hostedOf), enabled, paired, and not marked for succession — the one connected now when there is one,
+     * else the first. A prepared succession marks the old entry before anything moves (module comment), so
+     * from then on its successor is the current one. Connected first because older hosted entries whose
+     * retirement has not run yet (an instance reinstalled while its succession was pending) stay eligible,
+     * and only the live Fishball sends a page URL (found in the lab, 2026-12-06: "Refused" from the
+     * running Fishball while an older offline entry came first).
      */
-    currentHosted: () => tokens.list().find(({ entryKey }) => {
-      const hosted = hostedOf(entryKey)
-      return hosted !== undefined && hosted.entry.enabled === true && hosted.record.succeededBy === undefined && pairs.pairOf(entryKey) !== undefined
-    })?.entryKey,
+    currentHosted: () => {
+      const eligible = tokens.list().filter(({ entryKey }) => {
+        const hosted = hostedOf(entryKey)
+        return hosted !== undefined && hosted.entry.enabled === true && hosted.record.succeededBy === undefined && pairs.pairOf(entryKey) !== undefined
+      })
+      return (eligible.find(({ entryKey }) => presence?.isConnected(pairs.pairOf(entryKey).principalKey) === true) ?? eligible[0])?.entryKey
+    },
     /**
      * Run once at start (C-WIRE), after the token registry's start sync: settles every succession
      * journalled before the connector stopped (module comment). A committed one (the old entry has
