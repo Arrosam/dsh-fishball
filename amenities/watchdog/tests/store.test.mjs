@@ -1,9 +1,7 @@
 /**
- * The briefs store (src/store.js): persistence across a reopen and recovery from a corrupt file
- * (a real temp directory), and the watermark's progress through core.js judgements (tests/world.mjs,
- * counted in-memory writes): it never goes backwards, an unchanged one is not written, an
- * unreadable answer still consumes its messages. Sources: the user's decision of 2026-11-20 ("persist
- * them per session"); notes §2.6; R3 review #4. Techniques: ST, EP, BVA.
+ * src/store.js: persistence across a reopen and a corrupt file (a real temp dir); the watermark's
+ * progress through core.js judgements (tests/world.mjs, counted writes). Sources: the user,
+ * 2026-11-20 ("persist them per session"); notes §2.6; R3 review #4. Techniques: ST, EP, BVA.
  */
 import assert from 'node:assert/strict'
 import fs from 'node:fs'
@@ -13,13 +11,8 @@ import { test } from 'node:test'
 import { openBriefStore } from '../src/store.js'
 import { ALLOW, flush, msgs, ROOT, watchdogWorld } from './world.mjs'
 
-const STORE_FILE = 'briefs.json'
-const tempDir = (t) => {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'wd-store-'))
-  t.after(() => fs.rmSync(dir, { recursive: true, force: true }))
-  return dir
-}
-const reopen = (dir, logger = { warn() {} }) => openBriefStore({ dir, logger, write: (file, text) => fs.promises.writeFile(file, text) })
+const tempDir = (t) => { const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'wd-store-')); t.after(() => fs.rmSync(dir, { recursive: true, force: true })); return dir }
+const open = (dir, logs = []) => openBriefStore({ dir, logger: { warn: (...args) => logs.push(args) }, write: fs.promises.writeFile })
 
 test('ST: briefs persist — a reopened store has each brief as it was last changed', async (t) => {
   const dir = tempDir(t)
@@ -27,19 +20,26 @@ test('ST: briefs persist — a reopened store has each brief as it was last chan
   await w.brief({ scope: 'tests' })
   await w.store.update(ROOT, { paused: true })
   await w.store.drain()
-  const reopened = await reopen(dir)
-  assert.deepEqual(reopened.list(), [w.store.get(ROOT)])
-  assert.equal(reopened.get(ROOT).paused, true)
+  assert.deepEqual((await open(dir)).list(), [{ ...w.store.get(ROOT), paused: true }])
 })
 
 test('EP: a corrupt briefs file is logged and read as empty', async (t) => {
   const dir = tempDir(t)
-  fs.writeFileSync(path.join(dir, STORE_FILE), '{not json')
+  fs.writeFileSync(path.join(dir, 'briefs.json'), '{not json')
   const logs = []
-  const store = await reopen(dir, { warn: (...args) => logs.push(args) })
-  assert.deepEqual(store.list(), [])
-  assert.equal(logs.length, 1)
+  assert.deepEqual([(await open(dir, logs)).list(), logs.length], [[], 1])
 })
+
+/** One judgement of messages 1..3 answered with answer: the world and whether decide resolved or rejected. */
+async function judgedOnce(t, answer) {
+  const w = await watchdogWorld(t, { messages: msgs(1, 3) })
+  await w.brief()
+  const decided = w.decide().then(() => 'resolved', () => 'rejected')
+  await w.answer(0, answer)
+  const outcome = await decided
+  await w.store.drain()
+  return { w, outcome }
+}
 
 test('ST: the stored watermark never goes backwards (A reads up to 5, B up to 9; B completes first)', async (t) => {
   const w = await watchdogWorld(t, { messages: msgs(1, 5) })
@@ -55,10 +55,7 @@ test('ST: the stored watermark never goes backwards (A reads up to 5, B up to 9;
 })
 
 test('BVA: a judgement with no message newer than the watermark (newest seq = watermark) writes nothing', async (t) => {
-  const w = await watchdogWorld(t, { messages: msgs(1, 3) })
-  await w.brief()
-  const first = w.decide()
-  await w.answer(0, ALLOW); await first; await w.store.drain()
+  const { w } = await judgedOnce(t, ALLOW)
   assert.equal(w.watermark(), 3)
   const before = w.state.writes
   const second = w.decide()
@@ -67,10 +64,6 @@ test('BVA: a judgement with no message newer than the watermark (newest seq = wa
 })
 
 test('EP: an unreadable answer still advances the watermark', async (t) => {
-  const w = await watchdogWorld(t, { messages: msgs(1, 3) })
-  await w.brief()
-  const pending = w.decide()
-  await w.answer(0, undefined)
-  await assert.rejects(pending)
-  assert.equal(w.watermark(), 3)
+  const { w, outcome } = await judgedOnce(t, undefined)
+  assert.deepEqual([outcome, w.watermark()], ['rejected', 3])
 })

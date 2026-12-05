@@ -1,80 +1,69 @@
 /**
- * Watchdog's dedicated judge model (src/model.js; src/judge.js bound to the installed DSH, with
- * that DSH's real AgentModel and model-selection fold over tests/world.mjs's side session): the
- * setting's normal form, its routability (never a silent fallback to DSH's default model), and the
- * side session's selection across a resume and a live switch. Techniques: EP, DT, ST.
+ * The dedicated judge model: src/model.js, and src/judge.js with the installed DSH's real AgentModel
+ * and selection fold over tests/world.mjs's side session — the setting's normal form, routability
+ * (never a silent fallback to DSH's default), the selection across a resume and a live switch.
  */
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { importSdk, versions } from 'dsh-connector-test-helpers/sdk'
 import { JUDGE_FAILURE } from '../src/constants.js'
 import { readModelSelection, validateModelSelection } from '../src/model.js'
-import { fakeLlm, fakeLogger, JUDGE_MODEL, judgeWorld, llmContext } from './world.mjs'
+import { fakeLlm, fakeLogger, JUDGE_MODEL as PLAIN, judgeWorld, llmContext } from './world.mjs'
 
 const { AgentModel, modelSelectionProjectionDefinition: fold } = await importSdk(versions()[0], '@deepseek-ai/dsh-agent')
-const PLAIN = JUDGE_MODEL
 const REASONING = Object.freeze({ ...PLAIN, model: 'mini-reason', reasoningEffort: 'low' })
 const DEFAULT = Object.freeze({ provider: 'other', model: 'profile-default' })
-const VERDICT_TEXT = '{"verdict":"allow","reason":"in scope"}'
 
-// EP over the configured value → its normal form (undefined: unset or incomplete, Watchdog disabled).
+// EP: the configured value → its normal form (undefined: unset or incomplete, Watchdog disabled).
 const SELECTIONS = Object.freeze([
-  [undefined, undefined], [null, undefined], [{}, undefined],
-  [{ provider: 'cheap' }, undefined], [{ model: 'mini' }, undefined],
-  [{ provider: '  ', model: 'mini' }, undefined], [{ provider: 'cheap', model: '  ' }, undefined],
+  ...[undefined, null, {}, { provider: 'cheap' }, { model: 'mini' }, { provider: '  ', model: 'mini' }, { provider: 'cheap', model: '  ' }].map((value) => [value, undefined]),
   [{ provider: ' cheap ', model: ' mini ' }, PLAIN],
   [{ provider: 'cheap', model: 'mini', reasoningEffort: '   ' }, PLAIN],
   [{ provider: 'cheap', model: 'mini-reason', reasoningEffort: ' low ' }, REASONING],
 ])
-test('EP: readModelSelection trims a complete choice and treats unset, incomplete or whitespace fields as undefined', () => {
+test('EP: readModelSelection trims a complete choice; unset, incomplete or whitespace fields → undefined', () => {
   for (const [value, expected] of SELECTIONS) assert.deepEqual(readModelSelection(value), expected, JSON.stringify(value))
 })
 
 const substitutes = (route) => fakeLlm({ resolve: async () => route })
-// DT over (llm service, selection) → refused with JUDGE_FAILURE.failed and one warning.
-const UNROUTABLE = Object.freeze([
+// DT: (llm service, selection) → accepted with no warning, or JUDGE_FAILURE.failed with one.
+const ROUTES = Object.freeze([
+  ['a routable model', fakeLlm(), PLAIN, true],
+  ['a routable reasoning effort', fakeLlm(), REASONING, true],
   ['unset model', fakeLlm(), undefined],
   ['missing llm service', undefined, PLAIN],
   ['removed provider', fakeLlm({ providers: [] }), PLAIN],
-  ['removed model', fakeLlm({ models: { cheap: [] } }), PLAIN],
+  ['removed model', fakeLlm({ models: [] }), PLAIN],
   ['unsupported reasoning effort', fakeLlm(), { ...REASONING, reasoningEffort: 'max' }],
   ['effort on a non-reasoning model', fakeLlm(), { ...PLAIN, reasoningEffort: 'low' }],
-  ['silent provider substitution', substitutes({ provider: 'expensive', model: 'mini' }), PLAIN],
-  ['silent model substitution', substitutes({ provider: 'cheap', model: 'frontier' }), PLAIN],
+  ['silent provider substitution', substitutes({ ...PLAIN, provider: 'expensive' }), PLAIN],
+  ['silent model substitution', substitutes({ ...PLAIN, model: 'frontier' }), PLAIN],
   ['silent effort substitution', substitutes({ ...REASONING, reasoningEffort: 'high' }), REASONING],
   ['resolveCallConfig throws', fakeLlm({ resolve: async () => { throw new Error('missing key') } }), PLAIN],
 ])
-test('DT: validateModelSelection accepts routable models and refuses any unroutable or silently substituted one with JUDGE_FAILURE.failed (logged once)', async () => {
-  for (const selection of [PLAIN, REASONING]) {
+test('DT: validateModelSelection accepts routable models and refuses an unroutable or silently substituted one with JUDGE_FAILURE.failed (logged once)', async () => {
+  for (const [label, llm, selection, routable = false] of ROUTES) {
     const logger = fakeLogger()
-    await validateModelSelection(llmContext(fakeLlm()), selection, logger)
-    assert.equal(logger.warnings.length, 0, JSON.stringify(selection))
-  }
-  for (const [label, llm, selection] of UNROUTABLE) {
-    const logger = fakeLogger()
-    await assert.rejects(() => validateModelSelection(llmContext(llm), selection, logger), (err) => err?.code === JUDGE_FAILURE.failed, label)
-    assert.equal(logger.warnings.length, 1, label + ': logged warning')
+    const outcome = await validateModelSelection(llmContext(llm), selection, logger).then(() => 'accepted', (err) => err?.code)
+    assert.deepEqual([outcome, logger.warnings.length], routable ? ['accepted', 0] : [JUDGE_FAILURE.failed, 1], label)
   }
 })
 
 test('ST: the judge selects its dedicated model, resumes without a duplicate selection, switches live and clears the effort; DSH\'s default stays', async () => {
   const profile = { ...DEFAULT }
-  const w = await judgeWorld({ answer: VERDICT_TEXT, agentModel: (session) => new AgentModel(() => session.snapshotEvents().reduce(fold.apply, fold.init()), session, profile) })
-  assert.deepEqual(await w.judgeWith(PLAIN), JSON.parse(VERDICT_TEXT))
+  const answer = '{"verdict":"allow","reason":"in scope"}'
+  const w = await judgeWorld({ answer, agentModel: (session) => new AgentModel(() => session.snapshotEvents().reduce(fold.apply, fold.init()), session, profile) })
+  assert.deepEqual(await w.judgeWith(PLAIN), JSON.parse(answer))
   w.reopen()
-  await w.judgeWith(PLAIN)
-  await w.judgeWith(REASONING)
   const cleared = { provider: REASONING.provider, model: REASONING.model }
-  await w.judgeWith(cleared)
+  for (const model of [PLAIN, REASONING, cleared]) await w.judgeWith(model)
   assert.deepEqual(w.selections(), [PLAIN, REASONING, cleared])
   assert.deepEqual(w.state.routed, [PLAIN, PLAIN, REASONING, cleared])
-  assert.deepEqual(profile, DEFAULT)
-  assert.equal(w.state.creates, 0, 'the saved side session was not reused')
+  assert.deepEqual([profile, w.state.creates], [DEFAULT, 0])
 })
 
 test('DT: an unroutable model refuses (judge-failed, logged) before the side session is resolved or created', async () => {
   const w = await judgeWorld({ llm: substitutes(DEFAULT) })
   await assert.rejects(w.judgeWith(PLAIN), { code: JUDGE_FAILURE.failed })
-  assert.equal(w.logger.warnings.length, 1)
-  assert.deepEqual({ resolves: w.state.resolves, creates: w.state.creates, steers: w.state.steers }, { resolves: 0, creates: 0, steers: 0 })
+  assert.deepEqual([w.logger.warnings.length, w.state.resolves, w.state.creates, w.state.steers], [1, 0, 0, 0])
 })
