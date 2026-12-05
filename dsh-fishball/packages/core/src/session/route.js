@@ -5,6 +5,7 @@
  * standalone DSH and in a hosted child alike. Until I-HOST the hosted child's instance row served
  * it (dsh-instance `session-route.js`), so a hosted child had no Fishball page from fishball-ui.
  */
+import { jsonResponse } from '../http/routes.js'
 import { MAIN } from '../main/constants.js'
 
 const SESSION_ROUTE = Object.freeze({
@@ -30,9 +31,7 @@ const METHODS = Object.freeze([SESSION_ROUTE.read, SESSION_ROUTE.ensure])
 
 function isSessionId(value) { return typeof value === 'string' && value.trim() !== '' }
 
-function json(status, body) {
-  return new Response(JSON.stringify(body), { status, headers: SESSION_ROUTE.headers })
-}
+const json = (status, body) => jsonResponse(status, body, SESSION_ROUTE.headers)
 
 /** Resolve per request: service replacement, absence and manager changes must not be cached. */
 function manager(ctx, member) {

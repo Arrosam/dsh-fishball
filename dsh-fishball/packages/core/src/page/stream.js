@@ -15,15 +15,10 @@
  * only worth refreshing while someone looks at it (the targets' running sessions) polls only then.
  */
 import { SEAM_PAGE_STREAM } from 'fishball-shared/ui-seam'
+import { HTTP, StreamingRouteHelper } from '../http/routes.js'
 
 export const PAGE_STREAM = Object.freeze({
   ...SEAM_PAGE_STREAM,
-  get: 'GET',
-  requestBody: 'buffered',
-  ok: 200,
-  abort: 'abort',
-  headers: Object.freeze({ 'content-type': 'text/event-stream; charset=utf-8', 'cache-control': 'no-store', connection: 'keep-alive' }),
-  sse: (json) => `data: ${json}\n\n`,
   misuse: Object.freeze({
     topic: 'fishball page stream: a topic is a non-empty string',
     provider: 'fishball page stream: a provider has frame(url) and onChange(fn)',
@@ -70,55 +65,37 @@ export function createPageStream(ctx, logger) {
     }
   }
 
-  function events(request) {
-    const encoder = new TextEncoder()
-    let close = () => {}
-    const body = new ReadableStream({
-      start(controller) {
-        // The last frame sent per topic on this stream: an unchanged view is not sent again.
-        const sent = new Map()
-        const push = (topic) => {
-          const provider = topics.get(topic)
-          if (provider === undefined) return
-          let json
-          try {
-            json = JSON.stringify({ [PAGE_STREAM.field.topic]: topic, [PAGE_STREAM.field.frame]: provider.frame(request.url) })
-          } catch (error) {
-            logger?.warn(PAGE_STREAM.log, topic, error?.code ?? error?.name)
-            return
-          }
-          if (sent.get(topic) === json) return
-          sent.set(topic, json)
-          // A stream the browser already closed throws on enqueue; close it so it never breaks a listener.
-          try { controller.enqueue(encoder.encode(PAGE_STREAM.sse(json))) } catch { close() }
-        }
-        let stream
-        close = () => {
-          if (!streams.delete(stream)) return
-          watched(true)
-          request.signal?.removeEventListener(PAGE_STREAM.abort, close)
-          try { controller.close() } catch { /* already closed by the reader */ }
-        }
-        stream = Object.freeze({ push, drop: (topic) => sent.delete(topic), close: () => close() })
-        const before = streams.size > 0
-        streams.add(stream)
-        watched(before)
-        request.signal?.addEventListener(PAGE_STREAM.abort, close)
-        for (const topic of [...topics.keys()]) push(topic)
-      },
-      cancel: () => close(),
-    })
-    return new Response(body, { status: PAGE_STREAM.ok, headers: PAGE_STREAM.headers })
-  }
+  const routes = new StreamingRouteHelper(ctx.connection.fetch)
+  const events = (request) => routes.stream(request, (send) => {
+    // The last frame sent per topic on this stream: an unchanged view is not sent again.
+    const sent = new Map()
+    const push = (topic) => {
+      const provider = topics.get(topic)
+      if (provider === undefined) return
+      let json
+      try {
+        json = JSON.stringify({ [PAGE_STREAM.field.topic]: topic, [PAGE_STREAM.field.frame]: provider.frame(request.url) })
+      } catch (error) {
+        logger?.warn(PAGE_STREAM.log, topic, error?.code ?? error?.name)
+        return
+      }
+      if (sent.get(topic) === json) return
+      sent.set(topic, json)
+      send(json)
+    }
+    const stream = Object.freeze({ push, drop: (topic) => sent.delete(topic) })
+    const before = streams.size > 0
+    streams.add(stream)
+    watched(before)
+    for (const topic of [...topics.keys()]) push(topic)
+    return () => { if (streams.delete(stream)) watched(true) }
+  })
 
-  const withdraw = ctx.connection.fetch.register({ path: PAGE_STREAM.route, methods: [PAGE_STREAM.get], requestBody: PAGE_STREAM.requestBody, fetch: events })
+  const dispose = routes.install([{ path: PAGE_STREAM.route, methods: [HTTP.get], fetch: events }])
   return Object.freeze({
     register,
     watching: () => streams.size > 0,
     onWatch(fn) { watchers.add(fn); return () => watchers.delete(fn) },
-    async dispose() {
-      for (const stream of [...streams]) stream.close()
-      await withdraw?.()
-    },
+    dispose,
   })
 }
