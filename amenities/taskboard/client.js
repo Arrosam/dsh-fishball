@@ -25,7 +25,7 @@ window.__ModuleLoader__.load({
     const {
       Button, Tooltip, IconChecklistOutlineRegular, IconArchiveOutlineRegular, IconRefreshOutlineRegular,
       IconChevronDownOutlineRegular, IconChevronRightOutlineRegular, IconCheckCircleFillRegular, IconCloseCircleFillRegular, IconSettingsOutlineRegular,
-      IconCloseOutlineRegular, IconTrashOutlineRegular, IconPlusOutlineRegular,
+      IconCloseOutlineRegular, IconTrashOutlineRegular, IconPlusOutlineRegular, IconChevronLeftOutlineRegular,
     } = require('@deepseek-ai/dsh-client-ui-primitives')
     const h = React.createElement
 
@@ -47,6 +47,10 @@ window.__ModuleLoader__.load({
       /** Home in the view's navigation: no Project (the host's Projects at Home have no parent). */
       home: null,
       homeCrumb: 'home',
+      /** The directory's own React keys beside its levels' IDs. */
+      crumbKey: Object.freeze({ more: 'more', current: 'current' }),
+      /** The most of a narrow title bar one ancestor crumb may take before it ellipsizes. */
+      crumbShare: '40%',
       /** A breadcrumb longer than this many levels (Home included) folds its middle ancestors behind "…". */
       shortPath: 3,
       ellipsis: '…',
@@ -259,7 +263,7 @@ window.__ModuleLoader__.load({
         card: 'fb-tb-card', title: 'fb-tb-title', memoText: 'fb-tb-memo-text', meta: 'fb-tb-meta', note: 'fb-tb-note', noteBox: 'fb-tb-note-box',
         clamp: 'fb-tb-clamp', link: 'fb-tb-link',
         chip: 'fb-tb-chip', summary: 'fb-tb-summary', counts: 'fb-tb-counts', count: 'fb-tb-count', scope: 'fb-tb-scope', tally: 'fb-tb-tally',
-        sticky: 'fb-tb-sticky', crumbRow: 'fb-tb-crumb-row', crumbs: 'fb-tb-crumbs', crumb: 'fb-tb-crumb', current: 'fb-tb-current', separator: 'fb-tb-separator',
+        sticky: 'fb-tb-sticky', homeCrumb: 'fb-tb-home-crumb', crumbs: 'fb-tb-crumbs', crumb: 'fb-tb-crumb', current: 'fb-tb-current', separator: 'fb-tb-separator',
         more: 'fb-tb-more', ancestors: 'fb-tb-ancestors', ancestor: 'fb-tb-ancestor', headingIcon: 'fb-tb-heading-icon',
         folders: 'fb-tb-folders', sectionBar: 'fb-tb-section-bar', reveal: 'fb-tb-reveal', folder: 'fb-tb-folder', folderIcon: 'fb-tb-folder-icon', grow: 'fb-tb-grow', ahead: 'fb-tb-ahead',
         dialog: 'fb-tb-dialog', dialogHead: 'fb-tb-dialog-head', dialogActions: 'fb-tb-dialog-actions', danger: 'fb-tb-danger',
@@ -271,7 +275,7 @@ window.__ModuleLoader__.load({
         reviewBody: 'fb-tb-review', reviewFact: 'fb-tb-review-fact', reviewActions: 'fb-tb-review-actions',
         sessions: 'fb-tb-sessions', session: 'fb-tb-session', shortId: 'fb-tb-short-id', badge: 'fb-tb-badge',
         screen: 'fb-tb-screen', top: 'fb-tb-top', corner: 'fb-tb-corner', srOnly: 'fb-tb-sr-only',
-        crumbActions: 'fb-tb-crumb-actions', stepBadge: 'fb-tb-step-badge', loop: 'fb-tb-loop',
+        stepBadge: 'fb-tb-step-badge', loop: 'fb-tb-loop',
         cardProc: 'fb-tb-card-proc', procHead: 'fb-tb-proc-head', cardSteps: 'fb-tb-card-steps', cardStep: 'fb-tb-card-step', cardStepHead: 'fb-tb-card-step-head', stepName: 'fb-tb-step-name', noSession: 'fb-tb-no-session',
         flow: 'fb-tb-flow', flowView: 'fb-tb-flow-view', stage: 'fb-tb-stage', parallel: 'fb-tb-parallel', stageSteps: 'fb-tb-stage-steps', stepNode: 'fb-tb-step-node', stepTop: 'fb-tb-step-top',
         cockpit: 'fb-tb-cockpit', pulse: 'fb-tb-pulse', pulseTile: 'fb-tb-pulse-tile', zone: 'fb-tb-zone', zoneHead: 'fb-tb-zone-head', zoneCount: 'fb-tb-zone-count',
@@ -300,7 +304,7 @@ window.__ModuleLoader__.load({
       sessionsToStop: 'Sessions to stop and release', taskDestination: 'Task destination',
       projectDeleted: 'Project deleted: {title}.', projectDeletedUnstopped: 'Project deleted: {title}. These sessions could not be stopped or released and were only detached: {sessions}. Fishball has been told.', projectChanged: 'Not done: this project changed meanwhile. Check it and try again.',
       showMore: 'Show more', showLess: 'Show less',
-      settings: 'Settings', boardSettings: 'Task board settings', backToBoard: 'Back to task board',
+      settings: 'Settings', boardSettings: 'Task board settings',
       'status.todo': 'To do', 'status.in_progress': 'In progress', 'status.blocked': 'Blocked', 'status.awaiting_review': 'Awaiting review', 'status.watching': 'Watching', 'status.done': 'Done', 'status.dropped': 'Dropped',
       loading: 'Loading…',
       lost: 'The board cannot be reached right now; retrying.',
@@ -372,7 +376,7 @@ window.__ModuleLoader__.load({
       sessionsToStop: '要停止并交还的会话', taskDestination: '任务去向',
       projectDeleted: '项目已删除：{title}。', projectDeletedUnstopped: '项目已删除：{title}。以下会话无法停止或交还，仅已解除关联：{sessions}。已告知 Fishball。', projectChanged: '未完成：此项目已发生变化。请核对后重试。',
       showMore: '展开', showLess: '收起',
-      settings: '设置', boardSettings: '任务板设置', backToBoard: '返回任务板',
+      settings: '设置', boardSettings: '任务板设置',
       'status.todo': '待办', 'status.in_progress': '进行中', 'status.blocked': '受阻', 'status.awaiting_review': '待复核', 'status.watching': '观察中', 'status.done': '已完成', 'status.dropped': '已放弃',
       loading: '正在载入…',
       lost: '暂时无法连接任务板，正在重试。',
@@ -488,14 +492,17 @@ window.__ModuleLoader__.load({
       `.${S.list}>li{display:flex;flex-direction:column;gap:6px;min-width:0}`,
       // One opaque sticky unit inside the board's own scrollport: breadcrumb and summary, growing as
       // its text wraps (no second sticky offset). It spans the pane's padding so cards pass under it.
-      `.${S.sticky}{position:sticky;top:calc(-1*${BOARD.panePx}px);z-index:2;display:grid;gap:6px;margin:0 calc(-1*${BOARD.panePx}px);padding:10px ${BOARD.panePx}px;background:${layer};border-bottom:1px solid var(--dsw-alias-border-l2)}`,
-      `.${S.crumbRow}{display:flex;align-items:center;justify-content:space-between;gap:8px;min-height:28px}`,
-      `.${S.crumbs}{display:flex;align-items:center;gap:4px;min-width:0;font:var(--dsw-font-xs-strong-13)}`,
+      // A child screen's title bar (Back, directory, tools) and its band stay at the top as one opaque unit.
+      `.${S.sticky}{position:sticky;top:calc(-1*${BOARD.panePx}px);z-index:2;display:grid;gap:8px;margin:calc(-1*${BOARD.panePx}px) calc(-1*${BOARD.panePx}px) 0;padding:${BOARD.panePx}px ${BOARD.panePx}px 10px;background:${layer};border-bottom:1px solid var(--dsw-alias-border-l2)}`,
+      `.${S.crumbs}{flex:1;display:flex;align-items:center;gap:2px;min-width:0;font:var(--dsw-font-xs-strong-13)}`,
       `:is(.${S.crumb},.${S.current}){min-width:0;padding:2px 4px;overflow:hidden;white-space:nowrap;text-overflow:ellipsis;border-radius:var(--dsw-radius-xs)}`,
+      // In a narrow bar an ancestor gives way first: the current level (the heading) keeps the rest.
+      `.${S.crumbs} .${S.crumb}{flex:0 1 auto;max-width:${BOARD.crumbShare}}`,
+      `.${S.crumbs} .${S.current}{flex:1;font:var(--dsw-font-s-strong-14)}`,
       `:is(.${S.crumb},.${S.ancestor},.${S.folder},.${S.reveal}){border:0;background:none;font:inherit;color:inherit;cursor:pointer}`,
       `.${S.crumb},.${S.separator}{color:var(--dsw-alias-label-secondary)}`,
-      // Home's crumb carries the Fishball mark, as Home's cockpit does: it reads as the way back to the overview.
-      `.${S.crumb} svg{display:inline-block;vertical-align:-2px;margin-inline-end:4px;color:${accentVar}}`,
+      // Home's crumb is the Fishball mark, as Home's title bar is: it reads as the way back to the overview.
+      `.${S.crumbs} .${S.homeCrumb}{flex:none;display:inline-grid;place-items:center;color:${accentVar}}`,
       `.${S.current}:focus{outline:none}`,
       `.${S.more}{position:relative;flex:none}`,
       `.${S.ancestors}{position:absolute;top:100%;left:0;z-index:3;display:grid;min-width:145px;max-height:45vh;overflow:auto;margin:0;padding:4px;list-style:none;border:1px solid var(--dsw-alias-border-l2);border-radius:var(--dsw-radius-sm);background:${layer};box-shadow:0 4px 16px rgba(0,0,0,.14)}`,
@@ -586,7 +593,6 @@ window.__ModuleLoader__.load({
       `.${S.select}{height:28px;max-width:100%;font:inherit;color:inherit;background:${layer};border:1px solid var(--dsw-alias-border-l3);border-radius:var(--dsw-radius-sm);padding:0 6px}`,
       `.${S.empty}{margin:0;padding:16px 12px;text-align:center;border:1px dashed var(--dsw-alias-border-l3);border-radius:var(--dsw-radius-md);color:var(--dsw-alias-label-tertiary)}`,
       // Procedures (the approved mock, docs/design/taskboard-procedure): badges, the card's current stage, the flowchart.
-      `.${S.crumbActions}{flex:none;display:inline-flex;gap:2px}`,
       `.${S.stepBadge}{display:inline-flex;align-items:center;gap:3px;height:18px;padding:0 6px;border-radius:var(--dsw-radius-xs);border:1px solid ${mix(toneVar, BOARD.mix.badge, 'var(--dsw-alias-border-l3)')};font:var(--dsw-font-xxs-12);color:var(--dsw-alias-label-secondary);white-space:nowrap;justify-self:start}`,
       `.${S.stepBadge} svg{color:${toneVar}}`,
       `.${S.loop}{display:inline-flex;flex:none;color:${reviewVar}}`,
@@ -891,22 +897,71 @@ window.__ModuleLoader__.load({
      * Every screen's frame: its heading (focused when the screen opens, so a keyboard or screen-reader
      * user lands on it), its corner control (`corner`: the board's settings gear, or `back`: the close
      * button the settings screen puts in that same corner) and its outcome and connection lines. The
-     * header never wraps the corner: it stays at the top right on every screen. `band` makes the header
-     * Home's sticky cockpit (docs/design/taskboard-home): the heading row above the band's content.
+     * header never wraps the corner: it stays at the top right on every screen. Home's title bar is the
+     * fish and the title inside the cockpit band (docs/design/taskboard-home); every other screen's is
+     * Back and its directory (`trail`: the levels above it, `title` its own), the owner, 2026-12-05:
+     * "子级页面里改为显示返回按钮和 directory 导航". That bar stays at the top with its `band` (a
+     * Project's summary) as one sticky unit.
      */
-    function Screen({ title, back, corner, band, focus, headingRef, lines, extra, children }) {
+    function Screen({ t, title, back, trail, corner, band, focus, headingRef, lines, extra, children }) {
       const own = React.useRef(null)
       // The board passes its own ref, so an action that removes the focused control can move focus here.
       const heading = headingRef ?? own
       React.useEffect(() => { if (focus) heading.current?.focus({ preventScroll: true }) }, [])
-      const top = h('div', { className: S.top },
-        h('span', { className: S.headingIcon, 'aria-hidden': true }, h(Fish, { size: BOARD.headingIconPx })),
-        h('h2', { className: S.heading, tabIndex: -1, ref: heading }, title),
-        back ? h(Corner, null, cornerButton(back.label, IconCloseOutlineRegular, back.onClick, BOARD.action.back)) : corner ?? null)
+      const top = back
+        ? h('div', { className: S.top },
+          iconButton(back.label, IconChevronLeftOutlineRegular, back.onClick, { [HOOK.action]: BOARD.action.back }),
+          h(Crumbs, { t, trail, title, headingRef: heading }), corner ?? null)
+        : h('div', { className: S.top },
+          h('span', { className: S.headingIcon, 'aria-hidden': true }, h(Fish, { size: BOARD.headingIconPx })),
+          h('h2', { className: S.heading, tabIndex: -1, ref: heading }, title), corner ?? null)
       return h('section', { className: S.screen, 'aria-label': title, ...extra },
-        band ? h('header', { className: S.cockpit, [HOOK.sticky]: true }, top, band) : top,
+        h('header', { className: back ? S.sticky : S.cockpit, [HOOK.sticky]: true }, top, band),
         lines.filter(Boolean).map((line, index) => h(Notice, { key: index, ...line })),
         children)
+    }
+
+    /**
+     * A child screen's directory: its levels from Home (the fish mark) to itself, each a jump. A path of
+     * more than BOARD.shortPath levels keeps Home, the parent and itself and folds the rest behind "…",
+     * whose list names them in order; in a narrow bar the parent gives way first, so the current level
+     * (the screen's heading) always shows. `trail`: `[{key, name, home?, onOpen}]`, Home first.
+     */
+    function Crumbs({ t, trail, title, headingRef }) {
+      const [open, setOpen] = React.useState(false)
+      const menu = React.useRef(null)
+      const menuId = React.useId()
+      React.useEffect(() => {
+        if (!open) return undefined
+        // A press outside the "…" list closes it, as Escape does.
+        const close = (event) => { if (!menu.current?.contains(event.target)) setOpen(false) }
+        document.addEventListener('pointerdown', close)
+        return () => document.removeEventListener('pointerdown', close)
+      }, [open])
+      const folded = trail.length + 1 > BOARD.shortPath ? trail.slice(1, -1) : []
+      const jump = (level, className) => h(BOARD.native.button, {
+        key: level.key, type: BOARD.button.type, className, title: level.name, [HOOK.crumb]: level.key, onClick: level.onOpen,
+        ...(level.home ? { 'aria-label': level.name } : {}),
+      }, level.home ? h(Fish, { size: BOARD.smallIcon }) : level.name)
+      const separator = (key) => h('span', { key, className: S.separator, 'aria-hidden': true }, BOARD.pathSeparator)
+      const parts = trail.filter((level) => !folded.includes(level)).flatMap((level, index) => [
+        index > 0 ? separator(level.key) : null,
+        jump(level, classes(S.crumb, level.home && S.homeCrumb)),
+        index === 0 && folded.length > 0 ? [separator(BOARD.crumbKey.more), h('span', { key: BOARD.crumbKey.more, className: S.more, ref: menu },
+          h(BOARD.native.button, {
+            type: BOARD.button.type, className: S.crumb, 'aria-label': t('earlierProjects'), title: t('earlierProjects'),
+            'aria-expanded': open, 'aria-controls': menuId, [HOOK.action]: BOARD.action.ancestors, onClick: () => setOpen(!open),
+          }, BOARD.ellipsis),
+          h('ul', { className: S.ancestors, id: menuId, hidden: !open }, folded.map((level) => h('li', { key: level.key }, jump(level, S.ancestor)))))] : null,
+      ])
+      const onKeyDown = (event) => {
+        if (event.key !== BOARD.key.escape || !open) return
+        event.preventDefault()
+        setOpen(false)
+      }
+      return h('nav', { className: S.crumbs, 'aria-label': t('projectPath'), [HOOK.breadcrumb]: true, onKeyDown },
+        parts, trail.length > 0 ? separator(BOARD.crumbKey.current) : null,
+        h('h2', { className: classes(S.heading, S.current), tabIndex: -1, 'aria-current': 'page', title, ref: headingRef }, title))
     }
 
     const codePoints = (text) => [...text].length
@@ -1337,51 +1392,6 @@ window.__ModuleLoader__.load({
     }
 
     /**
-     * The breadcrumb from Home to the open Project, each ancestor a jump by ID. A long path keeps Home
-     * and the last two levels and folds the rest behind "…", whose list names the omitted levels in
-     * order. The trash beside it deletes the open Project (never Default).
-     */
-    function CrumbRow({ view, path }) {
-      const { t } = view
-      const levels = [{ id: BOARD.home, name: t('home') }, ...path]
-      const middle = levels.length > BOARD.shortPath ? levels.slice(1, -2) : []
-      const crumbOf = (level) => level.id ?? BOARD.homeCrumb
-      const jump = (level, className) => h(BOARD.native.button, {
-        type: BOARD.button.type, className, title: level.name, [HOOK.crumb]: crumbOf(level), onClick: () => view.navigate(level.id),
-      }, level.id === BOARD.home ? h(Fish, { size: BOARD.smallIcon }) : null, level.name)
-      const separator = (key) => h('span', { key, className: S.separator, 'aria-hidden': true }, BOARD.pathSeparator)
-      const parts = []
-      for (const [index, level] of levels.entries()) {
-        if (middle.includes(level)) {
-          if (level !== middle[0]) continue
-          parts.push(separator('more-separator'), h('span', { key: 'more', className: S.more, ref: view.menuRef },
-            h(BOARD.native.button, {
-              type: BOARD.button.type, className: S.crumb, 'aria-label': t('earlierProjects'), title: t('earlierProjects'),
-              'aria-expanded': view.menuOpen, 'aria-controls': view.menuId, [HOOK.action]: BOARD.action.ancestors,
-              onClick: () => view.setMenuOpen(!view.menuOpen),
-            }, BOARD.ellipsis),
-            h('ul', { className: S.ancestors, id: view.menuId, hidden: !view.menuOpen }, middle.map((ancestor) => h('li', { key: ancestor.id }, jump(ancestor, S.ancestor))))))
-          continue
-        }
-        if (index > 0) parts.push(separator('separator-' + index))
-        parts.push(level.id === view.location
-          ? h('span', { key: crumbOf(level), className: S.current, tabIndex: -1, 'aria-current': 'page', title: level.name, ref: view.currentRef }, level.name)
-          : h(React.Fragment, { key: crumbOf(level) }, jump(level, S.crumb)))
-      }
-      const deletable = view.location !== BOARD.home && view.location !== view.defaultProjectId
-      return h('div', { className: S.crumbRow },
-        h('nav', { className: S.crumbs, 'aria-label': t('projectPath'), [HOOK.breadcrumb]: true, onKeyDown: closeMenuOnEscape(view) }, parts),
-        h('span', { className: S.crumbActions },
-          iconButton(t('procedures'), FlowIcon, view.openProcedures, { [HOOK.action]: BOARD.action.procedures }),
-          deletable ? iconButton(t('deleteProject'), IconTrashOutlineRegular, view.previewDelete, { [HOOK.action]: BOARD.action.deleteProject, disabled: view.busy }) : null))
-    }
-    const closeMenuOnEscape = (view) => (event) => {
-      if (event.key !== BOARD.key.escape || !view.menuOpen) return
-      event.preventDefault()
-      view.setMenuOpen(false)
-    }
-
-    /**
      * A deletion's modal confirmation: its title, the facts the owner confirms (label key, value) and
      * the destructive button. Cancel and Escape change nothing.
      */
@@ -1437,7 +1447,7 @@ window.__ModuleLoader__.load({
     }
 
     /** The settings screen: the auto-update model with its privacy note and the Stop pause. */
-    function Settings({ t, board, write, back, lines }) {
+    function Settings({ t, board, write, back, trail, lines }) {
       const models = useModels()
       const id = React.useId()
       const choices = new Map(list(models?.list).map((model) => [modelKey(model), model]))
@@ -1450,7 +1460,7 @@ window.__ModuleLoader__.load({
       }
       const settingButton = (label, payload, action) =>
         h('div', null, button(t(label), () => setting(payload), { variant: BOARD.variant.primary, disabled: write.busy, [HOOK.action]: action }))
-      return h(Screen, { title: t('settings'), back, focus: true, lines, extra: { [HOOK.settings]: true } },
+      return h(Screen, { t, title: t('settings'), back, trail, focus: true, lines, extra: { [HOOK.settings]: true } },
         // The section's heading names the picker; the label only ties it to the select (no second heading).
         h(Section, { title: t('updaterModel') },
           h('label', { htmlFor: id, className: S.srOnly }, t('updaterModel')),
@@ -1501,7 +1511,7 @@ window.__ModuleLoader__.load({
     }
 
     /** A task's own procedure, read-only: done steps ticked, the current stage outlined, pending muted, skipped struck through. */
-    function TaskFlow({ t, task, back, lines }) {
+    function TaskFlow({ t, task, back, trail, lines }) {
       const { procedure } = task
       const stepOf = (step) => {
         const sessions = sessionsOfStep(task, step)
@@ -1510,7 +1520,7 @@ window.__ModuleLoader__.load({
           h(StepBadge, { t, state: step.state }),
           sessions.length > 0 ? h(SessionList, { t, sessions, label: t('sessionsOf', { title: step.name }) }) : null)
       }
-      return h(Screen, { title: task.title, back, focus: true, lines, extra: { [HOOK.procedure]: task.id } },
+      return h(Screen, { t, title: task.title, back, trail, focus: true, lines, extra: { [HOOK.procedure]: task.id } },
         h('div', { className: S.procHead }, h(Chip, { t, status: task.status }), h(Glyph, { glyph: BOARD.flowGlyph, size: BOARD.smallIcon }), h('span', { className: S.grow }, procedure.name)),
         h(Flow, { t, stages: procedure.stages, current: procedure.complete ? undefined : procedure.stage, stepOf }))
     }
@@ -1520,12 +1530,12 @@ window.__ModuleLoader__.load({
      * ancestor's and the global ones (the owner, Q2: they are inherited), each group labelled by its
      * scope. A row opens the editor in its procedure's own scope; New adds one to the location's scope.
      */
-    function ProcedureLibrary({ t, board, forest, scope, open, back, lines }) {
+    function ProcedureLibrary({ t, board, forest, scope, title, open, back, trail, lines }) {
       const pathOf = (id) => pathText(forest, id)
       const home = scope === BOARD.home
       const groups = [...(home ? [] : forest.path(scope).reverse().map((project) => ({ id: project.id, label: pathOf(project.id) }))), { id: null, label: t('global') }]
       const library = list(board.procedures)
-      return h(Screen, { title: t(home ? 'globalProcedures' : 'procedures'), back, focus: true, lines },
+      return h(Screen, { t, title, back, trail, focus: true, lines },
         groups.map((group, index) => {
           const items = library.filter((item) => item.project_id === group.id)
           if (index > 0 && items.length === 0) return null
@@ -1558,7 +1568,7 @@ window.__ModuleLoader__.load({
      * The flowchart editor: the name, then each stage with its parallel steps (name, owner review,
      * instruction) and its tools. The host validates; its refusal marks the field it names.
      */
-    function ProcedureEditor({ t, draft, setDraft, busy, scopeLabel, invalidField, back, save, remove, lines }) {
+    function ProcedureEditor({ t, draft, setDraft, busy, invalidField, back, trail, save, remove, lines }) {
       const limits = BOARD.procedure
       const change = (fn) => setDraft((current) => { const next = structuredClone(current); fn(next); return next })
       const input = (field, value, label, onChange, className) => ({
@@ -1588,9 +1598,8 @@ window.__ModuleLoader__.load({
         iconButton(t('addStage'), IconPlusOutlineRegular, () => change((next) => next.stages.splice(at, 0, keyed({ steps: [blankStep()] }))), {
           disabled: busy || draft.stages.length >= limits.stages, [HOOK.action]: BOARD.action.addStage,
         }))
-      return h(Screen, { title: t(draft.id ? 'editProcedure' : 'newProcedure'), back, focus: true, lines, extra: { [HOOK.editor]: draft.id ?? '' } },
+      return h(Screen, { t, title: t(draft.id ? 'editProcedure' : 'newProcedure'), back, trail, focus: true, lines, extra: { [HOOK.editor]: draft.id ?? '' } },
         h('div', { className: S.grid },
-          h('small', { className: S.tally }, scopeLabel),
           h('label', { className: S.field }, h('span', null, t('procedureName')),
             h('input', { type: BOARD.native.text, ...input('name', draft.name, t('procedureName'), (value) => change((next) => { next.name = value })) }))),
         h(Flow, { t, stages: draft.stages, stepOf, edit: { tools, connector } }),
@@ -1776,7 +1785,6 @@ window.__ModuleLoader__.load({
       const [showCompleted, setShowCompleted] = React.useState(false)
       // Home's pressed pulse numeral: the open status it lists across every Project (none: the zones).
       const [homeFilter, setHomeFilter] = React.useState(undefined)
-      const [menuOpen, setMenuOpen] = React.useState(false)
       const [deleting, setDeleting] = React.useState(undefined)
       // The procedure screens: the library's location, the editor's draft (with the field the host
       // refused and its delete confirmation) and the task whose flow is open.
@@ -1789,8 +1797,9 @@ window.__ModuleLoader__.load({
       const write = useWrite(t)
       const heading = React.useRef(null)
       const pane = React.useRef(null)
-      const currentRef = React.useRef(null)
-      const menuRef = React.useRef(null)
+      // Each place's last scroll offset (a board location or a screen): Back returns to it where it was left.
+      const scrolls = React.useRef(new Map())
+      const restore = React.useRef(undefined)
       // The open folder's ancestors as last drawn: if it is deleted, the view moves to the nearest survivor.
       const trail = React.useRef([])
       const here = location === BOARD.home || forest.byId.has(location) ? location : trail.current.findLast((ancestor) => forest.byId.has(ancestor)) ?? BOARD.home
@@ -1799,32 +1808,51 @@ window.__ModuleLoader__.load({
       const clock = React.useMemo(() => clockOf(board, language), [board.timeZone, board.now, language])
       const navigated = React.useRef(false)
       React.useLayoutEffect(() => {
+        const offset = restore.current
+        restore.current = undefined
+        if (offset !== undefined && pane.current?.root.current) pane.current.root.current.scrollTop = offset
         if (!navigated.current) return
         navigated.current = false
-        if (pane.current?.root.current) pane.current.root.current.scrollTop = 0
-        ;(currentRef.current ?? heading.current)?.focus({ preventScroll: true })
-      }, [here])
-      React.useEffect(() => {
-        if (!menuOpen) return undefined
-        // A press outside the "…" list closes it, as Escape does.
-        const close = (event) => { if (!menuRef.current?.contains(event.target)) setMenuOpen(false) }
-        document.addEventListener('pointerdown', close)
-        return () => document.removeEventListener('pointerdown', close)
-      }, [menuOpen])
-      const go = (name) => { if (pane.current) pane.current.writeFocus = null; setScreen(name); setMoved(true); setPending(undefined); write.clear() }
+        heading.current?.focus({ preventScroll: true })
+      }, [screen, here])
+      const placeOf = (name, at) => (name === BOARD.screen.board ? JSON.stringify([name, at]) : name)
+      /**
+       * Every move between places (a screen, or a board location `at`): it keeps the place it leaves
+       * scrolled where it was, and a move `back` returns to the target's own offset; any other opens at
+       * the top. The outcome line stays only for a move that reports it (`keepOutcome`).
+       */
+      const visit = ({ name = BOARD.screen.board, at = here, back = false, keepOutcome = false }) => {
+        const root = pane.current?.root.current
+        if (root) scrolls.current.set(placeOf(screen, here), root.scrollTop)
+        restore.current = back ? scrolls.current.get(placeOf(name, at)) ?? 0 : 0
+        if (pane.current) pane.current.writeFocus = null
+        if (name !== screen) { setScreen(name); setMoved(true) }
+        if (at !== here) { navigated.current = true; setLocation(at); setHomeFilter(undefined) }
+        setPending(undefined)
+        if (!keepOutcome) write.clear()
+      }
+      const go = (name, back = false) => visit({ name, back })
+      /** The directory's levels from Home to Project `at` (Home alone for Home), each opening its board place. */
+      const trailTo = (at) => [
+        { key: BOARD.homeCrumb, name: t('home'), home: true, onOpen: () => visit({ at: BOARD.home, back: true }) },
+        ...(at === BOARD.home ? [] : forest.path(at).map((project) => ({ key: project.id, name: project.name, onOpen: () => visit({ at: project.id, back: true }) }))),
+      ]
       const lines = [lost ? { text: closed ? t('closed') : t('lost') } : null, write.outcome ? { text: write.outcome.text, error: write.outcome.error } : null]
       // Each screen is keyed by its name, so switching remounts its frame and its heading takes the focus.
       const framed = (content) => h(BoardPane, { ref: pane, active: screen === BOARD.screen.board, board, heading }, content)
-      // The settings screen's way back is the close button in the corner where the gear was.
-      const toBoard = { label: t('backToBoard'), onClick: () => go(BOARD.screen.board) }
-      if (screen === BOARD.screen.settings) return framed(h(Settings, { key: screen, t, board, write, back: toBoard, lines }))
-      const toLibrary = { label: t('back'), onClick: () => go(BOARD.screen.procedures) }
+      // A screen's Back returns to the board place it was opened from, as that place was left.
+      const toBoard = { label: t('back'), onClick: () => go(BOARD.screen.board, true) }
+      if (screen === BOARD.screen.settings) return framed(h(Settings, { key: screen, t, board, write, back: toBoard, trail: trailTo(BOARD.home), lines }))
+      const toLibrary = { label: t('back'), onClick: () => go(BOARD.screen.procedures, true) }
       const openDraft = (item) => { setDraft(draftOf(item)); setInvalidField(undefined); setRemoving(false); go(BOARD.screen.editor) }
       // A finished library write returns to the list with its outcome line.
-      const toLibraryWith = (result) => { go(BOARD.screen.procedures); write.say(result) }
+      const toLibraryWith = (result) => { go(BOARD.screen.procedures, true); write.say(result) }
       // A deleted Project's library falls back to Home's, so New never lands in a scope it does not name.
       const libraryScope = procedureScope === BOARD.home || forest.byId.has(procedureScope) ? procedureScope : BOARD.home
-      if (screen === BOARD.screen.procedures) return framed(h(ProcedureLibrary, { key: screen, t, board, forest, scope: libraryScope, open: openDraft, back: toBoard, lines }))
+      const libraryTitle = t(libraryScope === BOARD.home ? 'globalProcedures' : 'procedures')
+      if (screen === BOARD.screen.procedures) {
+        return framed(h(ProcedureLibrary, { key: screen, t, board, forest, scope: libraryScope, title: libraryTitle, open: openDraft, back: toBoard, trail: trailTo(libraryScope), lines }))
+      }
       if (screen === BOARD.screen.editor && draft) {
         const title = { title: draft.name.trim() }
         const save = async () => {
@@ -1841,12 +1869,14 @@ window.__ModuleLoader__.load({
           setRemoving(false)
           if (result.done) toLibraryWith(result)
         }
-        const scopeLabel = draft.project_id === null ? t('global') : pathText(forest, draft.project_id)
         // The dialog names the saved procedure, not the draft's edited name.
         const saved = list(board.procedures).find((item) => item.id === draft.id)
         return framed(h(React.Fragment, { key: screen },
           // An edit clears the host's last refusal mark: it named the draft as it was saved.
-          h(ProcedureEditor, { t, draft, setDraft: (next) => { setInvalidField(undefined); setDraft(next) }, busy: write.busy, scopeLabel, invalidField, back: toLibrary, save, remove: () => setRemoving(true), lines }),
+          h(ProcedureEditor, {
+            t, draft, setDraft: (next) => { setInvalidField(undefined); setDraft(next) }, busy: write.busy, invalidField, back: toLibrary, save, remove: () => setRemoving(true), lines,
+            trail: [...trailTo(libraryScope), { key: BOARD.screen.procedures, name: libraryTitle, onOpen: toLibrary.onClick }],
+          }),
           removing ? h(DeleteDialog, {
             t, titleId: id + '-delete-procedure', title: t('deleteNamed', { name: saved?.name ?? draft.name }), facts: [['tasksUsing', saved?.tasks_using ?? 0]], busy: write.busy,
             confirm: { label: 'deleteProcedure', action: BOARD.action.confirmDeleteProcedure }, onConfirm: remove, onCancel: () => setRemoving(false),
@@ -1854,7 +1884,7 @@ window.__ModuleLoader__.load({
           }) : null))
       }
       const flowTask = board.tasks.find((task) => task.id === flowTaskId)
-      if (screen === BOARD.screen.flow && flowTask?.procedure) return framed(h(TaskFlow, { key: screen, t, task: flowTask, back: toBoard, lines }))
+      if (screen === BOARD.screen.flow && flowTask?.procedure) return framed(h(TaskFlow, { key: screen, t, task: flowTask, back: toBoard, trail: trailTo(flowTask.project_id), lines }))
       /**
        * Quote one task into the composer. DSH's answer is authoritative: a refusal (a locked or busy
        * composer) changes nothing and says so. Nothing is sent and the task is not touched.
@@ -1880,10 +1910,8 @@ window.__ModuleLoader__.load({
       // A step review's Approve on its card: the same route as the waiting row's, by the step's review ID.
       const approveStep = (task, step) => act(BOARD.owner.approveStep, task, { reviewId: step.review_record.id }, step.name)
       // A deletion moves the view itself and keeps its outcome line; the owner's own navigation clears it.
-      const navigate = (projectId, keepOutcome = false) => {
-        navigated.current = true; setLocation(projectId); setPending(undefined); setMenuOpen(false); setHomeFilter(undefined)
-        if (!keepOutcome) write.clear()
-      }
+      /** Open a board location: a folder, a tile, a row's path (forward, from the top). */
+      const navigate = (projectId) => visit({ at: projectId })
       const sectionKey = (status) => JSON.stringify([here, status])
       // Open statuses start expanded, closed ones folded; each folder keeps its own choice.
       const sectionOpen = (status) => sections.get(sectionKey(status)) ?? BOARD.open.includes(status)
@@ -1897,14 +1925,14 @@ window.__ModuleLoader__.load({
         const preview = deleting
         const { done } = await deleteRequest({ id: preview.id, confirm_token: preview.confirm_token })
         setDeleting(undefined)
-        if (done) navigate(forest.byId.get(preview.id)?.parent_project_id ?? BOARD.home, true)
+        if (done) visit({ at: forest.byId.get(preview.id)?.parent_project_id ?? BOARD.home, back: true, keepOutcome: true })
       }
       const view = {
         t, clock, pending, busy: write.busy, quote, act, approve, approveStep, location: here, defaultProjectId: board.defaultProjectId, forest,
         filter: homeFilter, setFilter: setHomeFilter,
         openProcedures: () => { setProcedureScope(here); go(BOARD.screen.procedures) },
         openFlow: (taskId) => { setFlowTaskId(taskId); go(BOARD.screen.flow) },
-        navigate, showCompleted, setShowCompleted, menuOpen, setMenuOpen, menuId: id + '-ancestors', menuRef, currentRef,
+        navigate, showCompleted, setShowCompleted,
         previewDelete, confirmDelete, setDeleting, dialogTitleId: id + '-delete',
         sectionOpen, sectionId: (status) => id + '-' + status,
         toggleSection: (status) => setSections((current) => new Map(current).set(sectionKey(status), !sectionOpen(status))),
@@ -1913,22 +1941,30 @@ window.__ModuleLoader__.load({
         flip: (key) => setFlips((current) => { const next = new Set(current); if (!next.delete(key)) next.add(key); return next }),
       }
       const settings = cornerButton(t('boardSettings'), IconSettingsOutlineRegular, () => go(BOARD.screen.settings), BOARD.action.settings)
-      const frame = { key: screen, title: t('title'), focus: moved, headingRef: heading, lines }
+      const frame = { key: screen, t, focus: moved, headingRef: heading, lines }
       // Home is the cockpit (docs/design/taskboard-home): its band, the procedures beside settings, no breadcrumb.
       if (here === BOARD.home) {
         return framed(h(Screen, {
-          ...frame, band: h(Pulse, { view, counts: board.home }),
+          ...frame, title: t('title'), band: h(Pulse, { view, counts: board.home }),
           corner: h(Corner, null, cornerButton(t('procedures'), FlowIcon, view.openProcedures, BOARD.action.procedures), settings),
         }, h(Home, { view, board })))
       }
       const direct = board.tasks.filter((task) => task.project_id === here)
       const children = forest.children(here)
-      return framed(h(Screen, { ...frame, corner: h(Corner, null, settings) },
-        h('div', { className: S.sticky, [HOOK.sticky]: true }, h(CrumbRow, { view, path }), h(Summary, { view, counts: forest.byId.get(here).subtree, direct })),
-        h(FolderRows, { view, children }),
-        h(StatusSections, { view, tasks: direct }),
-        children.length === 0 && direct.length === 0 ? h(Empty, { t }) : null,
-        deleting ? h(ProjectDeleteDialog, { view, preview: deleting }) : null))
+      const project = forest.byId.get(here)
+      // A Project's title bar: Back to its parent level, its directory, then its own tools (never Default's delete).
+      return framed(h(Screen, {
+        ...frame, title: project.name, trail: trailTo(project.parent_project_id ?? BOARD.home),
+        back: { label: t('back'), onClick: () => visit({ at: project.parent_project_id ?? BOARD.home, back: true }) },
+        band: h(Summary, { view, counts: project.subtree, direct }),
+        corner: h(Corner, null,
+          cornerButton(t('procedures'), FlowIcon, view.openProcedures, BOARD.action.procedures),
+          here === board.defaultProjectId ? null : iconButton(t('deleteProject'), IconTrashOutlineRegular, previewDelete, { [HOOK.action]: BOARD.action.deleteProject, disabled: write.busy }),
+          settings),
+      },
+      h(StatusSections, { view, tasks: direct }),
+      children.length === 0 && direct.length === 0 ? h(Empty, { t }) : null,
+      deleting ? h(ProjectDeleteDialog, { view, preview: deleting }) : null))
     }
 
     /** The board's root, wearing its mode for the page's own parts and tests. */
