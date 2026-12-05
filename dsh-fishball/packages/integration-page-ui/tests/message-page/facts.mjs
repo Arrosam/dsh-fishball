@@ -1,11 +1,11 @@
 import assert from 'node:assert/strict'
 import { after } from 'node:test'
-import { chromeBinary, stopBrowser } from 'fishball-test-helpers/browser'
+import { BROWSER, chromeBinary, stopBrowser } from 'fishball-test-helpers/browser'
 import { caseTest } from 'fishball-test-helpers/cases'
 import { scenario } from 'fishball-test-helpers/dsh-world'
 import { TranscriptTab } from '../support/page.mjs'
 import { pageWorld } from '../support/world.mjs'
-import { BUDGET, PAGE, READ_ONLY_TOOL, SESSION_ROUTE, SKIP_NO_CHROME } from './constants.mjs'
+import { BUDGET, PAGE, READ_ONLY_TOOL, SESSION_ROUTE } from './constants.mjs'
 
 export const draftStep = (text) => [{ text }, READ_ONLY_TOOL]
 // DSH 0.2.2-rc.3 appends the send time to an owner row's text, so the owner's words only start it.
@@ -47,7 +47,7 @@ export function releaseCases(home, run) {
     const h = await boot()
     await run(h, await managerSession(h), f)
   }], pageWorld())
-  return (id, title, check) => caseTest(id, '', title, browser ? { timeout: BUDGET.caseMs } : { skip: SKIP_NO_CHROME }, async () => {
+  return (id, title, check) => caseTest(id, '', title, browser ? { timeout: BUDGET.caseMs } : { skip: BROWSER.skipNoChrome }, async () => {
     const f = await facts()
     if (f.error) throw f.error
     await check(f)

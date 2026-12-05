@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { caseTest } from 'fishball-test-helpers/cases'
-import { chromeBinary, launchChromium } from 'fishball-test-helpers/browser'
+import { BROWSER, chromeBinary, launchChromium } from 'fishball-test-helpers/browser'
 import { DshTab } from './support/page.mjs'
 import { DSH_RUNTIME } from 'fishball-test-helpers/dsh'
 import { FIXTURE } from './fixtures/selection-quote-host.mjs'
@@ -27,7 +27,7 @@ const TEXT = Object.freeze({
   draft: 'Draft stays intact', assistant: '雪', first: 'keep Ωmega', second: 'second line',
 })
 const excerpt = TEXT.first + '\n' + TEXT.second
-const unavailable = !chromeBinary() && 'no headless Chromium'
+const unavailable = !chromeBinary() && BROWSER.skipNoChrome
 
 /** The first visible match of `selector`: its centre and whether it is the topmost element there. */
 const AIM_VISIBLE = String(function aim(selector) {

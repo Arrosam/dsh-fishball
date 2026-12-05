@@ -78,4 +78,3 @@ export const PAGING = Object.freeze({
 export const BUDGET = Object.freeze({ heldMs: 30000, pollMs: 100, streamPollMs: 50, streamMs: 30000, caseMs: 900000 })
 export const HOME = Object.freeze({ page: 'fbpui-msg', paging: 'fbpui-paging' })
 export const HOLD_AFTER_TOOL = 2
-export const SKIP_NO_CHROME = 'no Chromium on this machine (set FBTEST_CHROME, or install the Playwright headless shell)'
