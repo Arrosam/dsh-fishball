@@ -29,13 +29,18 @@ Design: [watchdog-project-notes.md](../../dsh-connector/docs/watchdog-project-no
 ```
 amenities/watchdog/
   index.js          the row: wires core.js to the connector's services, the judge and the store
-  src/core.js       the behaviour over injected ports: briefs, permission decisions, patrol, drift
+  src/core.js       wires the behaviour over injected ports, and the drift (stop + event)
+  src/commands.js   the manager's tools: brief, refine, pause, resume, session start
+  src/judgement.js  one judgement's order (lease → read → judge → watermark → verdict); permission and patrol variants
+  src/lease.js      supervision authority: a judgement acts only while its brief and manager are unchanged
+  src/patrol.js     the patrol timers
   src/judge.js      the judge: one side session per supervised session on the `watchdog` preset
   src/verdict.js    reads the judge's `{verdict, reason}` answer and its failures
   src/tools.js      the contributed tools (`watchdog_brief`, `_refine`, `_pause`, `_resume`, `watchdog_session_start`)
   src/store.js      briefs persisted in `<DSH home>/dsh-connector-watchdog/briefs.json`
   src/config.js     the settings
   src/model.js      resolves the configured model
+  src/text.js       trimming and clipping text
   src/constants.js  names, the brief record, tool wording and codes, the judge's instructions
   cordis.patch.yml  inserts the `preset-watchdog` and `dsh-connector-watchdog` rows
   assets/           the icon

@@ -9,11 +9,7 @@
 import { LEASE } from './constants.js'
 
 class SupervisionLease {
-  constructor(brief, signal, active) {
-    this.brief = brief
-    this.signal = signal
-    this.active = active
-  }
+  constructor(brief, signal, active) { Object.assign(this, { brief, signal, active }) }
   get sessionId() { return this.brief.sessionId }
   /** Whether the brief this judgement started under still speaks for its manager. */
   get current() { return !this.signal.aborted && this.active(this.sessionId)?.principalKey === this.brief.principalKey }
@@ -26,10 +22,7 @@ export class SupervisionLeases {
   #closed = false
 
   /** @param store - store.js; @param services - `() => {sessions} | undefined` */
-  constructor(store, services) {
-    this.store = store
-    this.services = services
-  }
+  constructor(store, services) { Object.assign(this, { store, services }) }
 
   /** The brief Watchdog acts on for a root session now: unpaused and still from its manager. */
   active(sessionId) {

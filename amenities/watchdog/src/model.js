@@ -4,6 +4,7 @@
  * session's Agent without ever writing DSH's profile default model.
  */
 import { JUDGE_FAILURE, LOG, WATCHDOG } from './constants.js'
+import { trimmed } from './text.js'
 import { judgeFailure } from './verdict.js'
 
 const MODEL_REASON = Object.freeze({
@@ -17,7 +18,6 @@ const MODEL_REASON = Object.freeze({
 })
 
 const isRecord = (value) => value !== null && typeof value === 'object' && !Array.isArray(value)
-const trimmed = (value) => (typeof value === 'string' ? value.trim() : '')
 
 /**
  * Normalizes a configured `model` value to `{provider, model, reasoningEffort?}`, or `undefined`

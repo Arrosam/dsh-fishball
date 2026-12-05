@@ -4,6 +4,9 @@
  * judge's instructions. Model-facing text is English only, as the adapter's.
  */
 
+/** The settings' seconds as timer milliseconds. */
+export const MS_PER_SECOND = 1000
+
 export const WATCHDOG = Object.freeze({
   name: 'dsh-connector-watchdog',
   /** Its agent preset (notes 1.24 "Watchdog也是一个预设"), declared in the bundle's cordis.patch.yml. */
