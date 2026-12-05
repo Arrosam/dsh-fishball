@@ -74,6 +74,27 @@ row(world, 'TB-OWNER-DELIVERY-02', 'busy then idle', 'a Reopen issued during a t
   assertInstruction((await wakesWithKeys(tb, closed, mark, 1))[0])
 })
 
+// R3 (review fishball-taskboard-v2 P2 "Wake content outlives its cause", relayed by the lead 2026-12-06; C §5: the
+// owner's instruction stands until the task leaves todo): an instruction queued while Fishball is busy whose task is
+// attached (todo → in_progress) before Fishball is idle again was resolved before its first handoff: never delivered.
+row(world, 'R3-P2-cause', 'resolved while queued', 'a Reopen issued during a running turn, then a session attached to the reopened task in the same turn (in_progress); once idle, no notice carries the owner\'s instruction', async (tb) => {
+  const closed = await closedTask(tb, 'resolved instruction', STATUS.dropped)
+  const manager = { sessionId: tb.manager }
+  const mark = await tb.noticeMark()
+  await tb.call('startTurn', { ...manager, holdAt: 1 })
+  try {
+    assert.ok(await until(() => tb.call('held', manager), WAIT.untilMs, WAIT.pollMs), 'coordinator remains busy')
+    await issueReopen(tb, closed)
+    await tb.attach(closed, await worker(tb), TARGET.a.targetId)
+    assert.equal((await tb.task(closed)).status, STATUS.inProgress, 'precondition: the attach left todo')
+  } finally {
+    if (await tb.call('held', manager)) await tb.call('release', manager)
+  }
+  await tb.quiet()
+  const stale = (await tb.noticesOf(closed, mark)).filter((n) => String(n.text).includes(JSON.stringify(OWNER.instruction)))
+  assert.deepEqual(stale.map((n) => n.text), [], 'no obsolete instruction')
+})
+
 row(world, 'TB-OWNER-DELIVERY-03', 'failed coordinator turn', '(updated, PW R4) the board turn the Reopen wake started fails (error): no stop, so no further wake even after the gap; the next completed owner turn re-sends the instruction', async (tb) => {
   const closed = await closedTask(tb, 'explicit instruction after failure', STATUS.done)
   await tb.quiet()
