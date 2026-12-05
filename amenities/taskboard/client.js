@@ -944,7 +944,8 @@ window.__ModuleLoader__.load({
         key: level.key, type: BOARD.button.type, className, title: level.name, [HOOK.crumb]: level.key, onClick: level.onOpen,
         ...(level.home ? { 'aria-label': level.name } : {}),
       }, level.home ? h(Fish, { size: BOARD.smallIcon }) : level.name)
-      const separator = (key) => h('span', { key, className: S.separator, 'aria-hidden': true }, BOARD.pathSeparator)
+      // A separator's key is the level's after it, marked so it never collides with that level's own.
+      const separator = (key) => h('span', { key: BOARD.pathSeparator + key, className: S.separator, 'aria-hidden': true }, BOARD.pathSeparator)
       const parts = trail.filter((level) => !folded.includes(level)).flatMap((level, index) => [
         index > 0 ? separator(level.key) : null,
         jump(level, classes(S.crumb, level.home && S.homeCrumb)),
