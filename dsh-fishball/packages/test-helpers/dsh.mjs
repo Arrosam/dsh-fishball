@@ -9,10 +9,9 @@
  */
 import path from 'node:path'
 import { pathToFileURL } from 'node:url'
-import { DSH_ENV, LAUNCHER, VERSIONS_DIR, entryOf, isInstalled, launcherVersion, runtimeOf } from './sdk-location.mjs'
+import { DSH_ENV, LAUNCHER, VERSIONS_DIR, entryOf, isInstalled, launcherVersion, packageDirIn, runtimeOf, selectedVersion } from './sdk-location.mjs'
 
 export { DSH_ENV, VERSIONS_DIR, isInstalled, launcherVersion, runtimeOf }
-const LAYOUT = Object.freeze({ scope: '@deepseek-ai' })
 
 /**
  * The DSH versions a release is tested on: the versions the root README supports, and the current
@@ -22,7 +21,7 @@ export const SUPPORTED = Object.freeze(['0.2.2-rc.3'])
 
 /** The version this process tests on: FBTEST_DSH_VERSION, else the launcher's. Throws when neither is installed. */
 export function currentVersion() {
-  const version = process.env[DSH_ENV.version] ?? launcherVersion()
+  const version = selectedVersion()
   if (!version) throw new Error('no current DSH: set ' + DSH_ENV.version + ' or install DSH (' + LAUNCHER.file + ' is missing)')
   if (!isInstalled(version)) throw new Error('DSH ' + version + ' is not installed under ' + VERSIONS_DIR)
   return version
@@ -31,7 +30,7 @@ export function currentVersion() {
 export const RELEASE_MATRIX = Object.freeze([...new Set([...SUPPORTED, ...(launcherVersion() ? [launcherVersion()] : [])])])
 
 /** The folder of one installed DSH package (`@deepseek-ai/<name>`). */
-export const dshPackageDir = (name, version = currentVersion()) => path.join(runtimeOf(version), LAYOUT.scope, name)
+export const dshPackageDir = (name, version = currentVersion()) => packageDirIn(runtimeOf(version), name)
 /**
  * Import one installed DSH package by its own manifest's ESM entry (as Node would resolve the bare
  * name from inside that DSH), or a named file of it. Most DSH packages use `lib/index.js`; some

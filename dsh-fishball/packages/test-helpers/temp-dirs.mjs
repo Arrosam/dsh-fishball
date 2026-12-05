@@ -13,7 +13,12 @@ import os from 'node:os'
 import path from 'node:path'
 import { tempPath } from './temp-path.mjs'
 
-export const TEMP_DIRS = Object.freeze({ refused: 'refusing to remove a folder this helper did not make: ', trailingSeparators: /\/+$/ })
+export const TEMP_DIRS = Object.freeze({
+  refused: 'refusing to remove a folder this helper did not make: ', badPrefix: 'a temp prefix must be one path component: ',
+  trailingSeparators: /\/+$/,
+  /** A prefix is the start of one folder name: it may not climb or descend (mkdtemp appends to it). */
+  prefix: /^[\w.-]+$/,
+})
 
 /** The canonical OS temp folder (`/private/var/...` on macOS), with no trailing separator. */
 export const canonicalTmp = () => fs.realpathSync(os.tmpdir()).replace(TEMP_DIRS.trailingSeparators, '')
@@ -22,6 +27,7 @@ export class TempDirsHelper {
   #made = new Set()
 
   make(prefix) {
+    if (typeof prefix !== 'string' || !TEMP_DIRS.prefix.test(prefix)) throw new Error(TEMP_DIRS.badPrefix + JSON.stringify(prefix))
     const dir = fs.mkdtempSync(path.join(canonicalTmp(), prefix))
     this.#made.add(dir)
     return dir

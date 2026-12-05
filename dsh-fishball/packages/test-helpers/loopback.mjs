@@ -11,6 +11,7 @@ export const LOOPBACK = Object.freeze({ ipv4: '127.0.0.1', ipv6: '::1', anyPort:
 export class LoopbackListener {
   #sockets = new Set()
   #port
+  #listening = Promise.resolve()
 
   /** @param {(req, res) => Promise<unknown> | unknown} handler @param {string} [host] */
   constructor(handler, host = LOOPBACK.ipv4) {
@@ -26,14 +27,17 @@ export class LoopbackListener {
 
   /** Listen on `requested` (any free port by default); answers the port. */
   listen(requested = LOOPBACK.anyPort) {
-    return new Promise((resolve, reject) => {
+    const listening = new Promise((resolve, reject) => {
       this.server.once('error', reject)
       this.server.listen(requested, this.host, () => { this.server.off('error', reject); this.#port = this.server.address().port; resolve(this.#port) })
     })
+    this.#listening = listening.catch(() => {})
+    return listening
   }
 
-  /** Stop listening and end every open connection; safe when not listening. */
-  close() {
+  /** Stop listening and end every open connection; safe when not listening, and waits for a listen in flight. */
+  async close() {
+    await this.#listening
     return new Promise((resolve) => {
       for (const socket of this.#sockets) socket.destroy()
       if (!this.server.listening) return resolve()

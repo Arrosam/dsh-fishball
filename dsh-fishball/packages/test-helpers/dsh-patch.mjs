@@ -67,8 +67,8 @@ export class DshPatchHelper {
 
   /** A row value (a `!!js` expression or a plain value) as DSH's loader resolves it in `contextFor(profileContext)`. */
   async resolve(value, profileContext, ...more) {
-    const [ctx, { interpolate }] = await Promise.all([this.contextFor(profileContext, ...more), importDsh('cordis-plugin-loader')])
-    try { return interpolate(ctx, { value }).value } finally { await ctx.fiber?.dispose?.() }
+    const ctx = await this.contextFor(profileContext, ...more)
+    try { return (await importDsh('cordis-plugin-loader')).interpolate(ctx, { value }).value } finally { await ctx.fiber?.dispose?.() }
   }
 
   /** A `profileContext` value: the bundles already started and the launch overlays. */

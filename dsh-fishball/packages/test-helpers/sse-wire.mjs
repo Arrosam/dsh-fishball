@@ -11,16 +11,19 @@
 import { WAIT, until } from './wait.mjs'
 
 export const SSE_WIRE = Object.freeze({
-  accept: 'text/event-stream', data: 'data:', leadingSpace: /^ /, eventEnd: /\r?\n\r?\n/, lineEnd: /\r?\n/, dataJoin: '\n',
+  accept: 'text/event-stream', field: 'data', data: 'data:', leadingSpace: /^ /, eventEnd: /(?:\r\n|\r(?!\n)|\n){2}/, carriageReturn: '\r', lineEnd: /\r\n|\r|\n/, dataJoin: '\n',
   /** Harness budget for one expected message (not a product oracle). */
   waitMs: 10000, failed: 'the event stream failed: ',
 })
 
 /** The data of each complete event in `buffer`, and the incomplete rest. */
 export function sseEvents(buffer) {
-  const blocks = buffer.split(SSE_WIRE.eventEnd)
-  const rest = blocks.pop()
-  const data = blocks.map((block) => block.split(SSE_WIRE.lineEnd).filter((line) => line.startsWith(SSE_WIRE.data))).filter((lines) => lines.length > 0)
+  // A trailing CR may be the first half of a CRLF still in flight: it stays in the rest.
+  const held = buffer.endsWith(SSE_WIRE.carriageReturn) ? SSE_WIRE.carriageReturn : ''
+  const blocks = buffer.slice(0, buffer.length - held.length).split(SSE_WIRE.eventEnd)
+  const rest = blocks.pop() + held
+  // A bare `data` line (no colon) is an empty data line.
+  const data = blocks.map((block) => block.split(SSE_WIRE.lineEnd).filter((line) => line === SSE_WIRE.field || line.startsWith(SSE_WIRE.data))).filter((lines) => lines.length > 0)
     .map((lines) => lines.map((line) => line.slice(SSE_WIRE.data.length).replace(SSE_WIRE.leadingSpace, '')).join(SSE_WIRE.dataJoin))
   return { data, rest }
 }

@@ -181,7 +181,7 @@ function tabFace(devtools, targetId, sessionId) {
     targetId, sessionId, evaluate,
     resize: (width, height) => devtools.send('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 1, mobile: false }, sessionId),
     /** `fn` (a function or its source) applied in the page to `args` passed as JSON; its JSON value. */
-    call: (fn, ...args) => evaluate('(' + fn + ')(' + args.map((a) => JSON.stringify(a)).join(',') + ')'),
+    call: (fn, ...args) => evaluate('(' + fn + ')(' + args.map((a) => JSON.stringify(a) ?? String(undefined)).join(',') + ')'),
     /** A real (trusted, user-activating) mouse click at viewport coordinates. */
     async click(x, y, button = 'left') {
       for (const type of ['mousePressed', 'mouseReleased']) await devtools.send('Input.dispatchMouseEvent', { type, x, y, button, clickCount: 1 }, sessionId)

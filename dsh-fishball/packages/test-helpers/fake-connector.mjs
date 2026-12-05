@@ -82,7 +82,7 @@ export const REDIRECT = Object.freeze({
 export const HARNESS = Object.freeze({
   ipv4Loopback: LOOPBACK.ipv4, ipv6Loopback: LOOPBACK.ipv6,
   /** Two loopback names of one fake are two origins (K1 HOSTS). */
-  host: Object.freeze({ first: K1.HOSTS.loopbackNames[0], ipv4: '127.0.0.1', other: K1.HOSTS.loopbackNames[1] }),
+  host: Object.freeze({ first: K1.HOSTS.loopbackNames[0], ipv4: LOOPBACK.ipv4, other: K1.HOSTS.loopbackNames[1] }),
   /** Attempts to hold one port on both loopback addresses. */
   portPairAttempts: 8,
   entryPrefix: 'fbtest-entry-', connectEntryPrefix: 'fbtest-link-save-entry-', principalPrefix: 'fbtest-principal-',
@@ -721,10 +721,12 @@ class ConnectConnector extends FakeConnector {
     return res.end()
   }
 
-  /** Revocation also ends the entry's refresh chains: a refresh token issued before it never works again. */
+  /** Revocation also ends the entry's refresh chains and unexchanged codes: nothing issued before it works again. */
   revokeEntry(entryKey) {
     super.revokeEntry(entryKey)
     for (const { chain } of this.refresh.values()) if (chain.entryKey === entryKey) chain.live = false
+    // An approved code not yet exchanged would otherwise start a fresh chain after re-enabling.
+    for (const code of this.codes.values()) if (code.entryKey === entryKey) code.used = true
   }
 
   /** The entry is deleted (or retired by a succession): its tokens die and its pair is gone. */

@@ -259,7 +259,8 @@ test('HLP-FC-EP-07 target DSH: the name is only at _meta[serverInfo].name; a ren
 })
 
 /** Approve T.id on a fresh Connect fake and exchange the code (PKCE S256): the first token response of a chain. */
-async function approvedChain(t) {
+/** An approved Connect flow; `exchanged` false leaves the code unexchanged (`first` null). */
+async function approvedChain(t, exchanged = true) {
   const fake = await startConnectFake()
   t.after(() => fake.stop())
   const { entryKey, secret } = fake.addEntry()
@@ -271,9 +272,10 @@ async function approvedChain(t) {
   const approved = await approvalBrowser.approve(authorize.href, { token: secret, name: T.name })
   const back = new URL(approved.location).searchParams
   const exchange = async (body) => asJson(await fetch(originOf(resource) + K1.PATHS.token, form(body)))
-  const first = await exchange({ grant_type: K1.GRANT.authorizationCode, code: back.get('code'), code_verifier: verifier, client_id: T.callback, redirect_uri: T.callback, resource })
+  const code = { grant_type: K1.GRANT.authorizationCode, code: back.get('code'), code_verifier: verifier, client_id: T.callback, redirect_uri: T.callback, resource }
+  const first = exchanged ? await exchange(code) : null
   const refreshOf = (refreshToken) => ({ grant_type: K1.GRANT.refreshToken, refresh_token: refreshToken, client_id: T.callback, resource })
-  return { fake, entryKey, back, exchange, first, refreshOf }
+  return { fake, entryKey, back, exchange, first, refreshOf, code }
 }
 
 test('HLP-FC-UC-02 Connect fake: approval binds the id, PKCE S256 code exchange issues a chain, a reused refresh token is refused', async (t) => {
@@ -288,12 +290,16 @@ test('HLP-FC-UC-02 Connect fake: approval binds the id, PKCE S256 code exchange 
   assert.ok(fake.planted.has(first.json.refresh_token), 'issued secrets are planted for leak sweeps')
 })
 
-test('HLP-FC-ST-03 Connect fake: switching an entry off ends its refresh chain for good; switched back on, the unused refresh token is invalid_grant', async (t) => {
+test('HLP-FC-ST-03 Connect fake: switching an entry off ends its refresh chain and unexchanged code for good; switched back on, both are invalid_grant', async (t) => {
   const { fake, entryKey, exchange, first, refreshOf } = await approvedChain(t)
   assert.equal(first.status, K1.HTTP_STATUS.ok)
   fake.setEnabled(entryKey, false)
   fake.setEnabled(entryKey, true)
   assert.deepEqual((await exchange(refreshOf(first.json.refresh_token))).json, K1.oauthErrorBody(K1.OAUTH_ERROR.invalidGrant))
+  const pending = await approvedChain(t, false)
+  pending.fake.setEnabled(pending.entryKey, false)
+  pending.fake.setEnabled(pending.entryKey, true)
+  assert.deepEqual((await pending.exchange(pending.code)).json, K1.oauthErrorBody(K1.OAUTH_ERROR.invalidGrant))
 })
 
 test('HLP-FC-EP-08 metadata-only target: K1 metadata, every client refused, MCP answers the Bearer challenge', async (t) => {

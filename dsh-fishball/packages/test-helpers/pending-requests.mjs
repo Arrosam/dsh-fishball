@@ -6,6 +6,8 @@
  *
  * Protocol parsing stays in each adapter; only the waiting lives here.
  */
+export const PENDING = Object.freeze({ timedOut: 'request timed out' })
+
 export class PendingRequests {
   #waiters = new Map()
   #next = 0
@@ -17,9 +19,9 @@ export class PendingRequests {
   /**
    * Register one request and transmit it with `send(id)`; answers the reply's promise.
    * @param {(id: number) => void} send - throws (or calls `reject(id, error)`) when transmission fails.
-   * @param {{timeoutMs?: number, timeoutError?: () => Error}} [options] - no timeout when omitted.
+   * @param {{timeoutMs?: number, timeoutError?: () => Error}} [options] - no timeout when `timeoutMs` is omitted.
    */
-  request(send, { timeoutMs, timeoutError } = {}) {
+  request(send, { timeoutMs, timeoutError = () => new Error(PENDING.timedOut) } = {}) {
     if (this.#gone) return Promise.reject(this.#gone)
     const id = ++this.#next
     const reply = new Promise((resolve, reject) => {

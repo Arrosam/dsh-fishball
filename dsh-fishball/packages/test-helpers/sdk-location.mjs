@@ -35,6 +35,12 @@ export const isInstalled = (version) => fs.existsSync(path.join(VERSIONS_DIR, ve
 /** `versions/<v>/node_modules` of one version. */
 export const runtimeOf = (version) => path.join(VERSIONS_DIR, version, LAYOUT.modules)
 
+/** The folder of one DSH package (`@deepseek-ai/<name>`) in a runtime folder. */
+export const packageDirIn = (runtime, name) => path.join(runtime, LAYOUT.scope, name)
+
+/** The version a run selects: FBTEST_DSH_VERSION, else the launcher's; null when neither (not checked as installed). */
+export const selectedVersion = () => process.env[DSH_ENV.version] ?? launcherVersion()
+
 /** A DSH package folder's ESM entry (relative), as its own manifest names it: most use `lib/index.js`, some (schemastery) another. */
 export function entryOf(dir) {
   const manifest = JSON.parse(fs.readFileSync(path.join(dir, LAYOUT.manifest), 'utf8'))
@@ -47,13 +53,13 @@ export function entryOf(dir) {
 export function optionalRuntime() {
   const named = process.env[DSH_ENV.runtime]
   if (named && fs.existsSync(named)) return named
-  const version = process.env[DSH_ENV.version] ?? launcherVersion()
+  const version = selectedVersion()
   return version && isInstalled(version) ? runtimeOf(version) : undefined
 }
 
 /** The file: URL of an installed DSH package's entry (`@deepseek-ai/<name>`) in optionalRuntime(), or undefined. */
 export function optionalDshUrl(name) {
   const runtime = optionalRuntime()
-  const dir = runtime && path.join(runtime, LAYOUT.scope, name)
+  const dir = runtime && packageDirIn(runtime, name)
   return dir && fs.existsSync(dir) ? pathToFileURL(path.join(dir, entryOf(dir))).href : undefined
 }

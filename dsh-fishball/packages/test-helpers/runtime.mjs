@@ -7,13 +7,14 @@
 import path from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { DSH_ENV, DSH_RUNTIME } from './dsh.mjs'
+import { packageDirIn } from './sdk-location.mjs'
 
-const LAYOUT = Object.freeze({ scope: '@deepseek-ai', entry: path.join('lib', 'index.js') })
+const LAYOUT = Object.freeze({ entry: path.join('lib', 'index.js') })
 
 export const RUNTIME = process.env[DSH_ENV.runtime] ?? DSH_RUNTIME
 
 /** The absolute path of one file of an installed DSH package (`lib/index.js` by default). */
-export const runtimeFile = (name, file = LAYOUT.entry) => path.join(RUNTIME, LAYOUT.scope, name, file)
+export const runtimeFile = (name, file = LAYOUT.entry) => path.join(packageDirIn(RUNTIME, name), file)
 
 /**
  * Import one installed DSH package (`@deepseek-ai/<name>`) from RUNTIME, by its `lib/index.js` or a
