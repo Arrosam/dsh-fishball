@@ -124,10 +124,12 @@ export const LINT = Object.freeze([
 ].map(Object.freeze))
 
 /**
- * PI-DT-03: the visibility measure over one control. A fixed black mark reads on light and not on
- * dark, so it gives both outcomes of the measure under both schemes; a white mark (its mirror) and an
- * empty drawing (the dark row's outcome) added only browser tabs, not partitions.
+ * PI-DT-03: the visibility measure over controls, one per scheme × outcome cell: a black mark reads
+ * on light and not on dark, a white mark the reverse. An empty drawing added no cell (the probe paints
+ * the background first, so it measures as the black mark on dark does) and was dropped.
  */
+const mark = (fill) => '<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24"><rect width="24" height="24" fill="' + fill + '"/></svg>'
 export const VISIBLE = Object.freeze([
-  { partition: 'black mark', svg: '<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24"><rect width="24" height="24" fill="#000000"/></svg>', light: true, dark: false },
+  { partition: 'black mark', svg: mark('#000000'), light: true, dark: false },
+  { partition: 'white mark', svg: mark('#FFFFFF'), light: false, dark: true },
 ].map(Object.freeze))

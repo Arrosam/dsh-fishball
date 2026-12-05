@@ -44,10 +44,20 @@ export class PackageContract {
   ownRow() { return { id: this.name, name: this.name } }
 }
 
+/**
+ * A row config holding no nested rows (DSH nests rows in a group's config list or a preset's
+ * config.plugins): `shaped` keeps an array config whole and projects an object onto `plugins`, so
+ * either kind of nesting fails the comparison.
+ */
+const NO_NESTED_ROWS = Object.freeze({ plugins: undefined })
+
 /** A member: its own patch inserts exactly these rows, and the umbrella's patch carries them unchanged. */
 export class MemberContract extends PackageContract {
-  /** The shape of each inserted row, in order: only the keys named here are compared. */
-  expectedRows() { return [this.ownRow()] }
+  /**
+   * The shape of each inserted top-level row (compared by id, not order): only the keys named here are
+   * compared, so a plain member row also states its config is no list of nested rows.
+   */
+  expectedRows() { return [{ ...this.ownRow(), config: NO_NESTED_ROWS }] }
 }
 
 /**
@@ -70,9 +80,9 @@ export const MEMBERS = Object.freeze([
   new ConsultantContract('fishball-consultant', { browser: true }),
 ])
 
-/** The umbrella: its patch inserts its own row, then every member's rows (DSH bundles only direct dependencies). */
+/** The umbrella: its patch inserts its own row and every member's rows (DSH bundles only direct dependencies). */
 export class UmbrellaContract extends PackageContract {
-  expectedRows() { return [this.ownRow(), ...MEMBERS.flatMap((m) => m.expectedRows())] }
+  expectedRows() { return [{ ...this.ownRow(), config: NO_NESTED_ROWS }, ...MEMBERS.flatMap((m) => m.expectedRows())] }
 }
 
 export const UMBRELLA = new UmbrellaContract('fishball-amenities', { browser: true, own: true })

@@ -10,8 +10,8 @@ fishball-taskboard, fishball-consultant: the roster in [../support/packages.mjs]
 fishball-shared is the library (PI-DT-01 rule 2).
 
 **Techniques.** EP per package (PI-EP-01…05), pairwise distinctness (PI-EP-06), DT package kind × icon (PI-DT-01),
-the oracle's own checks (PI-DT-02 self-containment over synthetic SVGs, PI-DT-03 visibility over one black-mark
-control, visible on light and not on dark), BVA on DSH's 256 KiB limit through its reader (PI-BVA-01: max − 1, max,
+the oracle's own checks (PI-DT-02 self-containment over synthetic SVGs, PI-DT-03 visibility over a black and a white
+mark, one per scheme × outcome cell), BVA on DSH's 256 KiB limit through its reader (PI-BVA-01: max − 1, max,
 max + 1), the light/dark scheme state (PI-RENDER-01), the ICON-SET base (PI-CONSIST).
 
 **How it is observed** ([observe.mjs](<observe.mjs>)). Manifests and icon files are read from each package's folder

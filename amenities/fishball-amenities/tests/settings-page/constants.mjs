@@ -28,6 +28,8 @@ export const PAGE = Object.freeze({
   view: Object.freeze({ summary: 'summary', page: 'page' }),
   status: Object.freeze({ ready: 'ready', unavailable: 'unavailable' }),
   op: Object.freeze({ set: 'set', unset: 'unset' }),
+  /** A setting's kind in FORMS: number boundaries (min−1, max+1, a fraction, text) apply to numbers only. */
+  kind: Object.freeze({ number: 'number' }),
   /** The settings service a page reads (configForms) and the schema helper (settingsSchema). */
   services: Object.freeze({ configForms: 'configForms', settingsSchema: 'settingsSchema' }),
   /** The implementer's DOM hooks. */

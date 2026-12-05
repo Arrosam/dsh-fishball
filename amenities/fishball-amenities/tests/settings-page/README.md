@@ -2,8 +2,10 @@
 
 Black-box cases for R4 (the umbrella's client pages) and R5 (manifests), relayed by the lead on
 2026-11-22, and the page's public hooks the implementer relayed the same day (dictionary keys `hint`,
-`title.<row>`, `field.<field>`, `save`, `unavailable`…; data attributes `data-amenities-setting`,
-`data-amenities-list`; `role="alert"` errors). `client.js` was not read. Names:
+`summary.<row>`, `field.<field>`, `save`, `unavailable`…; data attributes `data-amenities-setting`,
+`data-amenities-list`; `role="alert"` errors). Later, the Settings editor placement (slot
+`fishball.settings.editor`, an entry per row by `id`, labelled by `title.<row>`) joined them; its cases
+(PG-EP-07, PG-ST-04) came with R3 phase 2 (2026-12-05). `client.js` was not read. Names:
 `<case id> <row> [DSH <v>] <title>`, on the current DSH. Two business areas share one world:
 
 | entry | cases | area |

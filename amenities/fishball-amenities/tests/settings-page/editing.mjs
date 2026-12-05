@@ -71,7 +71,8 @@ export function registerEditingCases() {
       assert.deepEqual(v.controls(), expectedControls(fields))
     })
 
-    for (const f of form.settings) {
+    const numbers = form.settings.filter((s) => s.kind === PAGE.kind.number)
+    for (const f of numbers) {
       const max = f.max === undefined ? [] : [f.max]
       const invalid = [f.min - 1, ...max.map((m) => m + 1), f.min + PAGE.fraction, PAGE.text]
       pageCase('PG-BVA-01', f.name, f.name + ': invalid drafts block writes; the legal boundaries save a number', async (t) => {
@@ -93,7 +94,7 @@ export function registerEditingCases() {
         }
       })
     }
-    const [a, b] = form.settings
+    const [a, b] = numbers
     pageCase('PG-UC-02', form.row, `${form.row}: two fields staged are written together by one Save (one mutate, two ops)`, async (t) => {
       const { p, v } = await opened(t, form.row)
       await p.edit(v.input(a.name), String(a.min))
@@ -102,7 +103,7 @@ export function registerEditingCases() {
       assert.equal(p.host(form.row).mutations.length, 1)
       assert.deepEqual(lastMutation(p, form.row).ops.sort(byPath), [set(a.name, a.min), set(b.name, b.min)].sort(byPath))
     })
-    for (const f of form.settings.filter((s) => form.unsetPartitions.includes(s.name))) {
+    for (const f of numbers.filter((s) => form.unsetPartitions.includes(s.name))) {
       pageCase('PG-UC-03', f.name, `${f.name} set by the user, emptied and saved → mutate([{op: 'unset', path: ['${f.name}']}])`, async (t) => {
         const { p, v } = await opened(t, form.row, { users: { [form.row]: { [f.name]: f.min } } })
         assert.equal(v.input(f.name).props.value, String(f.min), 'shows the stored value')

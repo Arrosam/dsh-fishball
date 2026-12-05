@@ -189,7 +189,9 @@ export async function openUmbrellaPage(t, { lang = PAGE.lang.en, served = UMBREL
     /** Renders an entry in a new root, as the Plugins page opens it (owner props view and form). */
     async open(slot, key, view = PAGE.view.page) {
       const entry = page.entry(slot, key)
-      assert.ok(entry, `no live ${slot} entry with key ${key}; live: ${JSON.stringify(world.entries(slot).map((e) => e.options.key))}`)
+      assert.ok(entry, `no live ${slot} entry ${key}; live: ${JSON.stringify(world.entries(slot).map((e) => e.options.key ?? e.options.id))}`)
+      // A Configure entry gets DSH's owner `form` prop; the Settings editor gets none (its rowOfKey is
+      // undefined) and reads the namespace through ctx.configForms, as client.js does in both placements.
       const rowId = PAGE.rowOfKey(key)
       const form = rowId && host.hosts.get(rowId) ? { get state() { return host.formSnapshot(rowId) }, mutate: (ops, rev) => host.mutate(rowId, ops, rev) } : undefined
       const id = PAGE.mountPrefix + ++mounted
