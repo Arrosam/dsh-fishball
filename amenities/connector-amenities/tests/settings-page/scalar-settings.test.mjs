@@ -41,6 +41,7 @@ forEachVersion((sdk) => {
     await press(p, v.button(p.text(PAGE.key.reset), v.setting(interval.name))[0])
     await press(p, formSave(p, v))
     assert.deepEqual(lastMutation(p, interval.row).ops, unsetOp(interval.name))
+    assert.equal(Object.hasOwn(p.host(interval.row).user, interval.name), false)
   })
 
   row(sdk, 'PG-UC-03', interval.name, 'a stored number emptied and saved is an unset', async (t) => {
@@ -52,8 +53,10 @@ forEachVersion((sdk) => {
     assert.equal(Object.hasOwn(p.host(interval.row).user, interval.name), false)
   })
 
-  row(sdk, 'PG-UC-04', text.name, 'a text field typed and saved sets the string; emptied and saved, it is an unset', async (t) => {
-    const { p, v } = await opened(t, sdk, text.row)
+  row(sdk, 'PG-UC-03/04', text.name, 'a stored text value is shown; typed and saved, the field sets the string; emptied and saved, it is an unset', async (t) => {
+    const stored = 'https://agent.example/fbtest-stored.json'
+    const { p, v } = await opened(t, sdk, text.row, { users: { [text.row]: { [text.name]: stored } } })
+    assert.equal(inputOf(v, text.name).props.value, stored, 'shows the stored value')
     await edit(p, inputOf(v, text.name), text.sample)
     await press(p, formSave(p, v))
     assert.deepEqual(lastMutation(p, text.row)?.ops, setOp(text.name, text.sample))

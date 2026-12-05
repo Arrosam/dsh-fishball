@@ -34,7 +34,7 @@ function listOf(p, v) {
 }
 
 forEachVersion((sdk) => {
-  row(sdk, 'PG-LS-UC-01', L, 'one labelled item per stored entry and no Save before an edit; Add adds an empty item, filled and saved → one set of the whole list at the read revision', async (t) => {
+  row(sdk, 'PG-LS-EP-01/UC-01', L, 'one labelled item per stored entry and no Save before an edit; Add adds an empty item, filled and saved → one set of the whole list at the read revision', async (t) => {
     const { p, v } = await opened(t, sdk, form.row, start())
     const ls = listOf(p, v)
     assert.deepEqual(ls.items().map((_, i) => Object.fromEntries(list.item.map((f) => [f, ls.inputs(i)[f]?.props.value]))), list.start)

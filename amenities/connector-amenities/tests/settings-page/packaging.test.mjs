@@ -10,7 +10,7 @@ import { UMBRELLA } from './constants.mjs'
 
 const manifestOf = (dir) => JSON.parse(fs.readFileSync(path.join(dir, 'package.json'), 'utf8'))
 
-test('PG-MF-01 the umbrella\'s dsh.client.inject includes ' + UMBRELLA.clientInject + '; the members and the umbrella depend on and bundle ' + UMBRELLA.library, () => {
+test('PG-MF-01/02 the umbrella\'s dsh.client.inject includes ' + UMBRELLA.clientInject + '; the members and the umbrella depend on and bundle ' + UMBRELLA.library, () => {
   assert.ok(manifestOf(path.dirname(UMBRELLA.manifest)).dsh?.client?.inject?.includes(UMBRELLA.clientInject))
   for (const dir of UMBRELLA.libraryUsers) {
     const manifest = manifestOf(dir)

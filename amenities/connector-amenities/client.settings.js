@@ -49,6 +49,10 @@ globalThis.__ModuleLoader__?.load({
     /** ConfigFormSnapshot.status while the namespace is not served to this client. */
     const UNAVAILABLE = 'unavailable'
     const ROLE = Object.freeze({ status: 'status', alert: 'alert' })
+    /** DSH Button props of the list editor: Add and Remove are outlined, Discard ghost, Save primary. */
+    const BUTTON = Object.freeze({ type: 'button', size: 'sm', variant: Object.freeze({ add: 'outline', remove: 'outline', discard: 'ghost', save: 'primary' }) })
+    /** Heading levels: the card's title, and a list's title under the row page's or the card's heading. */
+    const HEADING = Object.freeze({ card: 'h2', rowList: 'h4', cardList: 'h3' })
     /** useWrite's states: one write at a time, and whether the last one was refused. */
     const WRITE = Object.freeze({ idle: Object.freeze({ busy: false, failed: false }), busy: Object.freeze({ busy: true, failed: false }), failed: Object.freeze({ busy: false, failed: true }) })
     /** A label's dictionary key: `field.<field>`, and `field.<list>.<item field>` inside a list. */
@@ -236,29 +240,32 @@ globalThis.__ModuleLoader__?.load({
     const alert = (text) => h('p', { style: STYLE.error, role: ROLE.alert }, text)
 
     /**
-     * Where an editor is drawn. RowLayout is the Plugins row's compact page (plugins.row.config): it
-     * shows each schema description as a hint and lays a list item's inputs in one wrapping line.
-     * CardLayout is Fishball's settings card (fishball.settings.editor): the editor is framed under
-     * its heading, fields sit in a grid with their labels, and the card shows no hints.
+     * Where an editor is drawn. EditorLayout holds what both placements share: the action row and
+     * an unframed body with plain fields and no hints. RowLayout is the Plugins row's compact page
+     * (plugins.row.config): schema descriptions as hints and a list item's inputs in one wrapping
+     * line. CardLayout is Fishball's settings card (fishball.settings.editor): the editor framed under
+     * its heading, fields in a grid with visible labels, Add apart from Discard and Save.
      */
-    class RowLayout {
-      get listTitle() { return 'h4' }
-      get bodyStyle() { return STYLE.page }
-      hint(node) { return hintOf(node) }
-      inputHints(label, inner) { return { placeholder: label, title: hintOf(inner) } }
+    class EditorLayout {
+      hint() { return undefined }
+      inputHints() { return {} }
       frame(body) { return body }
       fields(fields) { return fields }
-      itemField(key, label, input) { return h('span', { key, style: STYLE.itemField }, input) }
-      item(props, fields, remove) { return h('div', { ...props, style: STYLE.item }, ...fields, remove) }
       actions(...buttons) { return h('div', { style: STYLE.actions }, ...buttons) }
       listActions(...buttons) { return this.actions(...buttons) }
     }
-    class CardLayout extends RowLayout {
-      get listTitle() { return 'h3' }
+    class RowLayout extends EditorLayout {
+      get listTitle() { return HEADING.rowList }
+      get bodyStyle() { return STYLE.page }
+      hint(node) { return hintOf(node) }
+      inputHints(label, inner) { return { placeholder: label, title: hintOf(inner) } }
+      itemField(key, label, input) { return h('span', { key, style: STYLE.itemField }, input) }
+      item(props, fields, remove) { return h('div', { ...props, style: STYLE.item }, ...fields, remove) }
+    }
+    class CardLayout extends EditorLayout {
+      get listTitle() { return HEADING.cardList }
       get bodyStyle() { return CARD.body }
-      hint() { return undefined }
-      inputHints() { return {} }
-      frame(body, heading, id) { return h('section', { style: CARD.frame, 'aria-labelledby': id }, h('h2', { id, style: CARD.heading }, heading), body) }
+      frame(body, heading, id) { return h('section', { style: CARD.frame, 'aria-labelledby': id }, h(HEADING.card, { id, style: CARD.heading }, heading), body) }
       fields(fields) { return [h('div', { style: CARD.fields }, ...super.fields(fields))] }
       itemField(key, label, input) { return h('label', { key, style: CARD.itemField }, label, input) }
       item(props, fields, remove) { return h('div', { ...props, style: CARD.listItem }, ...this.fields(fields), this.actions(remove)) }
@@ -390,10 +397,10 @@ globalThis.__ModuleLoader__?.load({
         if (await write.run(() => scope.mutate([{ op: OP_SET, path: [field], value: draft.items }], draft.revision))) setDraft(null)
       }
       const off = disabled || write.busy
-      const listButton = (variant, disabled, onClick, word) => h(Button, { type: 'button', size: 'sm', variant, disabled, onClick }, t(word))
-      const add = listButton('outline', off, () => stage((next) => [...next, Object.fromEntries(itemFields.map(([name]) => [name, '']))]), 'add')
-      const discard = draft === null ? null : listButton('ghost', write.busy, () => { setDraft(null); write.clear() }, 'discard')
-      const submit = draft === null ? null : listButton('primary', off || invalid, () => void save(), write.busy ? 'saving' : 'save')
+      const listButton = (variant, disabled, onClick, word) => h(Button, { type: BUTTON.type, size: BUTTON.size, variant, disabled, onClick }, t(word))
+      const add = listButton(BUTTON.variant.add, off, () => stage((next) => [...next, Object.fromEntries(itemFields.map(([name]) => [name, '']))]), 'add')
+      const discard = draft === null ? null : listButton(BUTTON.variant.discard, write.busy, () => { setDraft(null); write.clear() }, 'discard')
+      const submit = draft === null ? null : listButton(BUTTON.variant.save, off || invalid, () => void save(), write.busy ? 'saving' : 'save')
       return h('section', { style: STYLE.list, 'data-amenities-list': field },
         h(layout.listTitle, { style: STYLE.title }, labelOf(t, [field])),
         caption(layout.hint(node)),
@@ -406,7 +413,7 @@ globalThis.__ModuleLoader__?.load({
               onChange: (event) => stage((next) => { next[index] = { ...next[index], [name]: event.target.value }; return next }),
             }))
           }),
-          listButton('outline', off, () => stage((next) => { next.splice(index, 1); return next }), 'remove'))),
+          listButton(BUTTON.variant.remove, off, () => stage((next) => { next.splice(index, 1); return next }), 'remove'))),
         layout.listActions(add, discard, submit),
         invalid ? alert(broken.length > 0 ? broken.map((word) => t(word)).join(' ') : t('invalid')) : null,
         write.failed ? alert(t('saveFailed')) : null)

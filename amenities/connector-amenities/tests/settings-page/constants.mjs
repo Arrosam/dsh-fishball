@@ -47,7 +47,7 @@ export const PAGE = frozen({
   /** The implementer's dictionary keys (namespace = the umbrella id). */
   key: {
     hint: 'hint', unavailable: 'unavailable', save: 'save', reset: 'reset', add: 'add', remove: 'remove', discard: 'discard',
-    modelDisabled: 'modelDisabled', modelNone: 'modelNone', modelFailed: 'modelFailed', modelSaveFailed: 'modelSaveFailed',
+    modelDisabled: 'modelDisabled', modelInherited: 'modelInherited', modelNone: 'modelNone', modelFailed: 'modelFailed', modelSaveFailed: 'modelSaveFailed',
     field: (name) => 'field.' + name, item: (list, name) => 'field.' + list + '.' + name,
   },
   /** The first revision the scripted Host serves (non-zero, so an omitted revision shows). */

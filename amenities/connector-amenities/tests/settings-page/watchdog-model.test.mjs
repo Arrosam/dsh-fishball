@@ -43,14 +43,17 @@ forEachVersion((sdk) => {
     assert.equal(host.mutations.length, 3)
   })
 
-  row(sdk, 'PG-MD-DT-01', 'inherited', 'over an inherited model the empty option names that model instead of "Disabled"; clearing the override re-inherits it', async (t) => {
-    const { p, v } = await opened(t, sdk, WD_ROW, { inherited: { [WD_ROW]: { [MODEL_FIELD]: CATALOG.plainSelection } }, users: { [WD_ROW]: { [MODEL_FIELD]: CATALOG.effortSelection } } })
-    assert.equal(v.select(MODEL_FIELD).props.value, choiceVal(CATALOG.effortSelection), 'the override is shown')
-    assert.notEqual(textOf(emptyOption(v)), p.text(PAGE.key.modelDisabled), 'not labelled Disabled: ' + textOf(emptyOption(v)))
-    assert.ok(textOf(emptyOption(v)).includes('Cheap / Mini'), 'names the inherited model: ' + textOf(emptyOption(v)))
-    await pick(p, v, '')
-    assert.deepEqual(lastMutation(p, WD_ROW)?.ops, unsetOp(MODEL_FIELD))
-    assert.equal(v.select(MODEL_FIELD).props.value, choiceVal(CATALOG.plainSelection), 'the inherited model is effective again')
+  row(sdk, 'PG-MD-DT-01', 'inherited', 'over an inherited model the empty option names that model (en, zh) instead of "Disabled"; clearing the override re-inherits it', async (t) => {
+    for (const lang of [PAGE.lang.en, PAGE.lang.zh]) {
+      const { p, v } = await opened(t, sdk, WD_ROW, { lang, inherited: { [WD_ROW]: { [MODEL_FIELD]: CATALOG.plainSelection } }, users: { [WD_ROW]: { [MODEL_FIELD]: CATALOG.effortSelection } } })
+      const inheritedLabel = p.text(PAGE.key.modelInherited, lang)?.replace('{model}', 'Cheap / Mini')
+      assert.equal(v.select(MODEL_FIELD).props.value, choiceVal(CATALOG.effortSelection), 'the override is shown')
+      assert.equal(textOf(emptyOption(v)), inheritedLabel, lang + ': the empty option names the inherited model')
+      await pick(p, v, '')
+      assert.deepEqual(lastMutation(p, WD_ROW)?.ops, unsetOp(MODEL_FIELD))
+      assert.equal(v.select(MODEL_FIELD).props.value, choiceVal(CATALOG.plainSelection), 'the inherited model is effective again')
+      assert.equal(textOf(emptyOption(v)), inheritedLabel, lang + ': still names it after the unset')
+    }
   })
 
   row(sdk, 'PG-MD-DT-01', 'stale-saved', 'a saved model missing from the catalog stays selected with a readable fallback label and can still be cleared', async (t) => {

@@ -33,7 +33,7 @@ forEachVersion((sdk) => {
     assert.ok(p.text(PAGE.key.hint, PAGE.lang.zh)?.length > 0, 'a zh hint')
   })
 
-  row(sdk, 'PG-ST-01', 'served lifecycle', 'Configure entries track served member rows independently, ignoring other namespaces; disposal withdraws them', async (t) => {
+  row(sdk, 'PG-DT-01/ST-01', 'served lifecycle', 'Configure entries track served member rows independently, ignoring other namespaces; disposal withdraws them', async (t) => {
     const p = await openUmbrellaPage(t, { sdk, served: [] })
     const keys = (slot = PAGE.slot.row) => p.entries(slot).map((e) => e.options.key ?? e.options.id).sort()
     const both = ROW_IDS.map(PAGE.rowKey).sort()
@@ -67,7 +67,7 @@ forEachVersion((sdk) => {
   })
 
   for (const form of FORMS) {
-    row(sdk, 'PG-EP-04', form.row, `${form.row}: one control per served field in schema order (models, scalars, lists), each labelled by the dictionary in en and zh, hinted by its description`, async (t) => {
+    row(sdk, 'PG-EP-04/05', form.row, `${form.row}: one control per served field in schema order (models, scalars, lists), each labelled by the dictionary in en and zh, hinted by its description`, async (t) => {
       for (const lang of [PAGE.lang.en, PAGE.lang.zh]) {
         const { p, v } = await opened(t, sdk, form.row, { lang })
         const fields = servedFields(p.host(form.row).view.schema)
@@ -85,39 +85,51 @@ forEachVersion((sdk) => {
       }
     })
 
-    row(sdk, 'PG-ST-02', form.row, `${form.row}: writable false disables every control; status 'unavailable' then replaces them with the unavailable message`, async (t) => {
+    row(sdk, 'PG-ST-02/03', form.row, `${form.row}: writable false disables every control, true enables them again; status 'unavailable' then replaces them with the unavailable message`, async (t) => {
       const { p, v } = await opened(t, sdk, form.row)
+      const controls = () => [...v.inputs(), ...v.selects()]
       await p.setWritable(false)
       assert.ok(v.inputs().length > 0)
-      for (const control of [...v.inputs(), ...v.selects(), ...v.buttons()]) assert.equal(control.props.disabled, true, 'disabled: ' + textOf(control) + show(control.props))
+      for (const control of [...controls(), ...v.buttons()]) assert.equal(control.props.disabled, true, 'disabled: ' + textOf(control) + show(control.props))
+      await p.setWritable(true)
+      for (const control of controls()) assert.notEqual(control.props.disabled, true, 'enabled again: ' + show(control.props))
       await p.setStatus(form.row, PAGE.status.unavailable)
-      assert.equal(v.inputs().length + v.selects().length, 0, 'no control: ' + v.text())
+      assert.equal(controls().length, 0, 'no control: ' + v.text())
       assert.ok(v.text().includes(p.text(PAGE.key.unavailable)), 'the unavailable message: ' + show(v.text()))
+    })
+
+    row(sdk, 'PG-EP-04/06', form.row + ' appended', 'an unlabelled scalar field appended to the served schema renders under its own name after the other scalars and before any list', async (t) => {
+      const extend = { [form.row]: (Schema, Config) => Schema.object({ ...Config.dict, [PAGE.unlabelledField]: Schema.natural().min(1).volatile().description('fbtest unlabelled') }) }
+      const { p, v } = await opened(t, sdk, form.row, { extend })
+      const fields = servedFields(p.host(form.row).view.schema)
+      assert.equal(fields.at(-1).name, PAGE.unlabelledField, 'fixture: appended last')
+      assert.deepEqual(v.controls(), expectedControls(fields))
+      assert.equal(p.text(PAGE.key.field(PAGE.unlabelledField)), undefined, 'fixture: no label')
+      assert.equal(findLabel(v.setting(PAGE.unlabelledField)), PAGE.unlabelledField)
     })
   }
 
   const adapter = FORMS.find((f) => f.lists.length > 0)
-  row(sdk, 'PG-EP-05', adapter.row + ' appended', 'an unlabelled scalar field appended to the served schema renders under its own name after the other scalars and before any list', async (t) => {
-    const extend = { [adapter.row]: (Schema, Config) => Schema.object({ ...Config.dict, [PAGE.unlabelledField]: Schema.natural().min(1).volatile().description('fbtest unlabelled') }) }
-    const { p, v } = await opened(t, sdk, adapter.row, { extend })
-    const fields = servedFields(p.host(adapter.row).view.schema)
-    assert.equal(fields.at(-1).name, PAGE.unlabelledField, 'fixture: appended last')
-    assert.deepEqual(v.controls(), expectedControls(fields))
-    assert.equal(p.text(PAGE.key.field(PAGE.unlabelledField)), undefined, 'fixture: no label')
-    assert.equal(findLabel(v.setting(PAGE.unlabelledField)), PAGE.unlabelledField)
-  })
-
-  row(sdk, 'PG-EP-06', 'two placements', 'the settings card frames the editor under its heading with labelled list inputs; it and the Plugins row page keep independent drafts', async (t) => {
+  row(sdk, 'PG-EP-07', 'two placements', 'the settings card frames the editor under its heading with labelled list inputs and no hints, the row page hints its inputs; the two keep independent drafts', async (t) => {
     const [setting] = adapter.settings
     const list = adapter.lists[0]
     const p = await openUmbrellaPage(t, { sdk, users: { [adapter.row]: { [list.name]: structuredClone(list.start) } } })
     const card = await openRow(p, adapter.row, PAGE.view.page, PAGE.slot.editor)
     const page = await openRow(p, adapter.row)
-    const heading = card.tree().find((n) => n.tag === 'section')?.children?.find((n) => n.tag === 'h2')
+    const section = card.tree().find((n) => n.tag === 'section')
+    const heading = section?.children?.find((n) => n.tag === 'h2')
     assert.ok(heading && textOf(heading).length > 0, 'the card is headed: ' + show(card.text()))
+    assert.equal(section.props['aria-labelledby'], heading.props.id, 'the card is labelled by its heading')
     assert.deepEqual(card.controls(), page.controls(), 'both placements show the same controls')
-    const [item] = card.items(list.name)
-    assert.equal(findLabel(item), p.text(PAGE.key.item(list.name, list.item[0])), 'card list inputs carry visible labels')
+    const label = p.text(PAGE.key.item(list.name, list.item[0]))
+    assert.equal(findLabel(card.items(list.name)[0]), label, 'card list inputs carry visible labels')
+    const [cardInput] = card.inputs(card.items(list.name)[0])
+    assert.deepEqual([cardInput.props.placeholder, cardInput.props.title], [undefined, undefined], 'no placeholder or title hint on the card')
+    const [rowInput] = page.inputs(page.items(list.name)[0])
+    assert.equal(rowInput.props.placeholder, label, 'the row page uses the label as placeholder')
+    assert.ok(rowInput.props.title?.length > 0, 'the row page hints the item field with its description')
+    const description = servedFields(p.host(adapter.row).view.schema).find((f) => f.name === setting.name).node.meta.description
+    assert.ok(page.text().includes(description) && !card.text().includes(description), 'hints show on the row page only')
     await edit(p, inputOf(card, setting.name), setting.sample)
     assert.notEqual(inputOf(page, setting.name).props.value, setting.sample, 'the row page keeps its own draft')
     assert.equal(formSave(p, page)?.props.disabled, true, 'the row page has nothing to save')
