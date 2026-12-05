@@ -122,11 +122,13 @@ export function registerStreamCases() {
       f.zhAtOpen = [...zh.messages]
       await h.call('pageThrow', { topic: TOPIC.fake(1), throws: false })
       await h.call('pageDispose', { topic: TOPIC.fake(0) })
+      const disposedBefore = en.of(TOPIC.fake(0)).map((m) => m.frame)
       await h.call('pageChange', { topic: TOPIC.fake(0), value: fakeFrame(0, 3) })
       await h.call('pageChange', { topic: TOPIC.fake(1), value: fakeFrame(1, 2) })
-      await en.wait((m) => m.some((x) => x?.topic === TOPIC.fake(1) && x.frame?.n === 2))
+      // The survivor's new frame is the barrier: a silent carrier must not pass for "nothing more sent".
+      const survived = Boolean(await en.wait((m) => m.some((x) => x?.topic === TOPIC.fake(1) && x.frame?.n === 2)))
       await quiet()
-      f.afterDispose = en.of(TOPIC.fake(0)).map((m) => m.frame)
+      f.afterDispose = { survived, before: disposedBefore, after: en.of(TOPIC.fake(0)).map((m) => m.frame), survivor: en.of(TOPIC.fake(1)).map((m) => m.frame) }
       await en.close()
       await zh.close()
       await h.call('pageDisposeAll')
@@ -145,23 +147,27 @@ export function registerStreamCases() {
       await h.call('turn', { sessionId: f.manager })
       const page = await openPage(h)
       f.pageReady = await page.ready()
+      // Each sample records whether its state was reached (true, else why not): a count taken in a
+      // state never reached proves nothing.
       const counts = {}
-      const measure = async (label) => { counts[label] = await page.settled((s) => s.fishball.length >= COUNT.fishball) }
-      await measure('topics 0')
-      await h.call('pageRegister', { topic: TOPIC.fake('p0'), value: fakeFrame(0) })
-      await measure('topics 1')
-      for (let i = 1; i < COUNT.topics.at(-1); i++) await h.call('pageRegister', { topic: TOPIC.fake('p' + i), value: fakeFrame(i) })
-      await measure('topics 5')
+      const measure = async (label, reached) => { counts[label] = { reached, split: await page.settled((s) => s.fishball.length >= COUNT.fishball) } }
+      /** Registers fake topics p<from>…p<to - 1>; true when every registration succeeded. */
+      const register = async (from, to) => {
+        const answers = []
+        for (let i = from; i < to; i++) answers.push(await h.call('pageRegister', { topic: TOPIC.fake('p' + i), value: fakeFrame(i) }))
+        return answers.every((a) => a.ok) || show(answers)
+      }
+      await measure('topics 0', f.pageReady)
+      await measure('topics 1', await register(0, COUNT.topics[1]))
+      await measure('topics 5', await register(COUNT.topics[1], COUNT.topics[2]))
       f.boardOpened = await page.openTaskBoard()
-      await measure('Task board shown')
+      await measure('Task board shown', f.boardOpened)
       f.send = await page.send(UI.text)
       f.imageAttached = await page.attachImage()
       f.imageSend = await page.send(UI.imageText)
-      await measure('after the sends')
-      f.collapsed = await page.collapseRight()
-      await measure('Task board hidden')
-      await h.call('pageDisposeAll')
-      await measure('topics withdrawn')
+      await measure('after the sends', Boolean(f.send.received && f.imageSend.received) || show([f.send, f.imageSend]))
+      await measure('Task board hidden', await page.collapseRight())
+      await measure('topics withdrawn', await h.call('pageDisposeAll'))
       f.counts = counts
       f.ever = page.ever()
       f.pageConsole = page.console()
@@ -288,14 +294,16 @@ export function registerStreamCases() {
   })
   wireTest('CONN-SYS-ST-04', 'disposed topic', 'after its dispose a topic sends nothing more, while another still does', async () => {
     const f = await read('afterDispose')
-    assert.equal(f.afterDispose.some((frame) => frame?.n === 3), false, show(f.afterDispose))
+    assert.equal(f.afterDispose.survived, true, 'the surviving topic sent no new frame: ' + show(f.afterDispose))
+    assert.deepEqual(f.afterDispose.after, f.afterDispose.before, 'the disposed topic sent after its dispose')
   })
 
   // ------------------------------------------------------------------ R1/R2/R7: DSH's real page
   pageTest('CONN-SYS-DT-01', 'constant count', `DSH's real Fishball page with every panel: 0, 1, 5 amenity topics, the Task board shown, after two sends, the Task board hidden, topics withdrawn → each time exactly ${COUNT.origin} EventSources to the origin (DSH's /plugins/events and the carrier), ${COUNT.fishball} of them Fishball's`, async () => {
     const f = await read('counts', 'pageReady')
     assert.equal(f.pageReady, true, "the Fishball page with DSH's composer never appeared")
-    for (const [label, split] of Object.entries(f.counts)) {
+    for (const [label, { reached, split }] of Object.entries(f.counts)) {
+      assert.equal(reached, true, label + ': the state was not reached: ' + show(reached))
       assert.equal(split.fishball.length, COUNT.fishball, label + ': ' + show(split))
       assert.equal(split.fishball[0].split('?')[0], CARRIER.path, label + ': ' + show(split))
       assert.equal(split.origin.length, COUNT.origin, label + ': ' + show(split))

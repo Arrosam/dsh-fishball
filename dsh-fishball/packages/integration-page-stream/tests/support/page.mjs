@@ -10,35 +10,19 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { sharedBrowser } from 'fishball-test-helpers/browser'
+import { JsonSseProbe } from 'fishball-test-helpers/sse-wire'
 import { sleep, until } from 'fishball-test-helpers/wait'
 import { BUDGET, CARRIER, PAGE, UI } from '../constants.mjs'
 
-const SSE = Object.freeze({ data: 'data:', separator: /\r?\n\r?\n/, line: /\r?\n/, accept: 'text/event-stream', eventSource: 'EventSource' })
+const SSE = Object.freeze({ eventSource: 'EventSource' })
 
-/** The carrier read from Node: parsed messages in order, `wait(test)`, `of(topic)`, `close()`. */
+/**
+ * The carrier read from Node (fishball-test-helpers JsonSseProbe: a read failure other than its own close
+ * fails `wait`): parsed messages in order, `wait(test)`, `of(topic)`, `close()`.
+ */
 export async function openWire(h, query) {
-  const controller = new AbortController()
-  const res = await fetch(h.origin + CARRIER.path + query, { headers: { cookie: h.cookie, origin: h.origin, accept: SSE.accept }, signal: controller.signal })
-  const wire = { status: res.status, type: res.headers.get('content-type'), messages: [] }
-  const decoder = new TextDecoder()
-  let buffer = ''
-  const pump = (async () => {
-    try {
-      for await (const chunk of res.body) {
-        buffer += decoder.decode(chunk, { stream: true })
-        const blocks = buffer.split(SSE.separator)
-        buffer = blocks.pop()
-        for (const block of blocks) {
-          const data = block.split(SSE.line).filter((l) => l.startsWith(SSE.data)).map((l) => l.slice(SSE.data.length).replace(/^ /, '')).join('\n')
-          if (data === '') continue
-          try { wire.messages.push(JSON.parse(data)) } catch { wire.messages.push({ unparsable: data }) }
-        }
-      }
-    } catch { /* aborted */ }
-  })()
-  wire.wait = (test, budgetMs = BUDGET.frameMs) => until(() => test(wire.messages), budgetMs, BUDGET.pollMs)
+  const wire = await JsonSseProbe.world(h, CARRIER.path + query)
   wire.of = (topic) => wire.messages.filter((m) => m?.topic === topic)
-  wire.close = async () => { controller.abort(); await pump }
   return wire
 }
 
@@ -132,7 +116,12 @@ export async function openPage(h, route = PAGE.root) {
       const visible = await until(() => evaluate(AIM, UI.taskBoard), BUDGET.uiMs, BUDGET.pollMs)
       return visible ? true : 'Task board did not become visible'
     },
-    collapseRight: () => page.click(null, UI.collapseRight),
+    /** Collapses the right sidebar: true once the Task board is seen hidden, else why not. */
+    async collapseRight() {
+      if (!(await page.click(null, UI.collapseRight))) return 'no ' + UI.collapseRight + ' action'
+      const hidden = await until(async () => !(await evaluate(AIM, UI.taskBoard)), BUDGET.uiMs, BUDGET.pollMs)
+      return hidden || 'the Task board stayed visible'
+    },
     async settled(test, budgetMs = BUDGET.uiMs) {
       await until(() => test(page.split()), budgetMs, BUDGET.pollMs)
       await sleep(BUDGET.quietMs)
