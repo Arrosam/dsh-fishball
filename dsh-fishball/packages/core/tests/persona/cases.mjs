@@ -23,49 +23,42 @@ const { words: WORDS, punct: PUNCT } = PERSONA_BOLD
 const outside = (words, punct, after) => PERSONA_BOLD.marker + words + PERSONA_BOLD.marker + punct + after
 const inside = (words, punct, after) => PERSONA_BOLD.marker + words + punct + PERSONA_BOLD.marker + after
 
+/** The example's own follower ("dsh"): a letter, after which the forbidden form shows its asterisks. */
+const EXAMPLE_AFTER = 'latin'
 
 let renderer
 /** The renderer, built once per process (one bundle extraction for every row). */
 const show = async (markdown) => boldSummary((await (renderer ??= loadRenderer())).parse(markdown))
 
-export function registerPersonaBoldCases() {
-  caseTest('PBR-01', undefined, PERSONA_BOLD.bad + 'dsh keeps its asterisks', async () => {
-    const shown = await show(PERSONA_BOLD.bad + AFTER_PUNCT.latin)
-    assert.deepEqual(shown.strong, [])
-    assert.equal(shown.plain, PERSONA_BOLD.bad + AFTER_PUNCT.latin)
-  })
-
-  caseTest('PBR-02', undefined, PERSONA_BOLD.good + 'dsh is bold with no asterisks', async () => {
-    const shown = await show(PERSONA_BOLD.good + AFTER_PUNCT.latin)
-    assert.deepEqual(shown.strong, [WORDS])
-    assert.equal(shown.plain, PUNCT + AFTER_PUNCT.latin)
-    assert.equal(shown.plain.includes(PERSONA_BOLD.asterisk), false)
-  })
-
-  for (const [name, after] of Object.entries(AFTER_PUNCT)) {
-    caseTest('PBR-03', name, 'what follows the punctuation: ' + name + ' (' + JSON.stringify(after) + ')', async () => {
-      const closed = await show(outside(WORDS, PUNCT, after))
-      assert.deepEqual(closed.strong, [WORDS], 'the rule\'s form is bold')
-      assert.equal(closed.plain, PUNCT + after)
-      const unclosed = await show(inside(WORDS, PUNCT, after))
-      if (AFTER_WORD.includes(name)) {
-        assert.deepEqual(unclosed.strong, [], 'the form the rule forbids shows its asterisks')
-        assert.equal(unclosed.plain, inside(WORDS, PUNCT, after))
-      } else {
-        assert.ok(AFTER_NON_WORD.includes(name), name + ' is classified')
-        assert.deepEqual(unclosed.strong, [WORDS + PUNCT], 'closed by the renderer here, so the rule is only needed after a letter or digit')
-      }
-    })
+/**
+ * `**words**<punct><after>` (the rule's form) is bold with the punctuation outside; `**words<punct>**<after>`
+ * (the form the rule forbids) shows its asterisks verbatim after a letter or digit, and is closed by
+ * the renderer otherwise, so the rule is only needed after a letter or digit.
+ */
+async function assertForms(punct, name) {
+  const after = AFTER_PUNCT[name]
+  const closed = await show(outside(WORDS, punct, after))
+  assert.deepEqual(closed.strong, [WORDS], 'the rule\'s form is bold')
+  assert.equal(closed.plain, punct + after)
+  const unclosed = await show(inside(WORDS, punct, after))
+  if (AFTER_WORD.includes(name)) {
+    assert.deepEqual(unclosed.strong, [], 'the form the rule forbids shows its asterisks')
+    assert.equal(unclosed.plain, inside(WORDS, punct, after))
+  } else {
+    assert.ok(AFTER_NON_WORD.includes(name), name + ' is classified')
+    assert.deepEqual(unclosed.strong, [WORDS + punct], 'closed by the renderer here')
   }
+}
 
-  for (const mark of CHINESE_PUNCT) {
-    caseTest('PBR-04', undefined, 'Chinese mark ' + mark, async () => {
-      const closed = await show(outside(WORDS, mark, AFTER_PUNCT.latin))
-      assert.deepEqual(closed.strong, [WORDS])
-      assert.equal(closed.plain, mark + AFTER_PUNCT.latin)
-      const unclosed = await show(inside(WORDS, mark, AFTER_PUNCT.latin))
-      assert.deepEqual(unclosed.strong, [], 'the form the rule forbids shows its asterisks')
-    })
+export function registerPersonaBoldCases() {
+  // PBR-03 over what follows the example's mark, PBR-04 over each mark with a letter after it. Their
+  // shared row (the example's mark, then "dsh") is PBR-01's text (asterisks shown) and PBR-02's (bold).
+  for (const [name, after] of Object.entries(AFTER_PUNCT)) {
+    const ids = name === EXAMPLE_AFTER ? 'PBR-01 PBR-02 PBR-03 PBR-04' : 'PBR-03'
+    caseTest(ids, name, `${PERSONA_BOLD.bad}/${PERSONA_BOLD.good} followed by ${name} (${JSON.stringify(after)})`, () => assertForms(PUNCT, name))
+  }
+  for (const mark of CHINESE_PUNCT.filter((m) => m !== PUNCT)) {
+    caseTest('PBR-04', undefined, 'Chinese mark ' + mark, () => assertForms(mark, EXAMPLE_AFTER))
   }
 
   for (const [name, { text, strong }] of Object.entries(BOLD_SENTENCES)) {

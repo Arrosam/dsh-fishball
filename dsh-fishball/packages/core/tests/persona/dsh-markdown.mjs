@@ -15,10 +15,10 @@
  * The mdast -> React step of the chat is not run: a `strong` node is what the chat shows as bold text.
  */
 import fs from 'node:fs'
-import os from 'node:os'
 import path from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { DSH_VERSION, dshPackageDir } from 'fishball-test-helpers/dsh'
+import { TempDirsHelper } from 'fishball-test-helpers/temp-dirs'
 import { DSH_MARKDOWN, MDAST } from './constants.mjs'
 
 const extensionCount = (match) => match[4].split(DSH_MARKDOWN.extensionSeparator).length + match[5].split(DSH_MARKDOWN.extensionSeparator).length
@@ -48,20 +48,22 @@ export async function loadRenderer() {
     slice,
     'export{' + parserName + ' as parse};',
   ].join('\n')
-  const dir = fs.mkdtempSync(path.join(fs.realpathSync(os.tmpdir()), DSH_MARKDOWN.tempPrefix))
-  fs.copyFileSync(path.join(assets, vendorName), path.join(dir, DSH_MARKDOWN.vendorModule))
-  fs.writeFileSync(path.join(dir, DSH_MARKDOWN.indexModule), body)
-  const hadDocument = Object.hasOwn(globalThis, 'document')
-  const saved = globalThis.document
-  // The entity decoder gets an element whose text is the markup it was given (so it decodes nothing); no test text has an entity.
-  globalThis.document = { compatMode: DSH_MARKDOWN.compatMode, createElement: () => { let html = ''; return { set innerHTML(v) { html = v }, get textContent() { return html } } } }
-  try {
-    const mod = await import(pathToFileURL(path.join(dir, DSH_MARKDOWN.indexModule)).href)
-    return { parse: mod.parse }
-  } finally {
-    if (hadDocument) globalThis.document = saved
-    else delete globalThis.document
-  }
+  // The two modules are only needed while they load: the folder is removed once they are imported.
+  return new TempDirsHelper().within(DSH_MARKDOWN.tempPrefix, async (dir) => {
+    fs.copyFileSync(path.join(assets, vendorName), path.join(dir, DSH_MARKDOWN.vendorModule))
+    fs.writeFileSync(path.join(dir, DSH_MARKDOWN.indexModule), body)
+    const hadDocument = Object.hasOwn(globalThis, 'document')
+    const saved = globalThis.document
+    // The entity decoder gets an element whose text is the markup it was given (so it decodes nothing); no test text has an entity.
+    globalThis.document = { compatMode: DSH_MARKDOWN.compatMode, createElement: () => { let html = ''; return { set innerHTML(v) { html = v }, get textContent() { return html } } } }
+    try {
+      const mod = await import(pathToFileURL(path.join(dir, DSH_MARKDOWN.indexModule)).href)
+      return { parse: mod.parse }
+    } finally {
+      if (hadDocument) globalThis.document = saved
+      else delete globalThis.document
+    }
+  })
 }
 
 /**
