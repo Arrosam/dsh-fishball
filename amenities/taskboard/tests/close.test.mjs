@@ -299,3 +299,21 @@ row(world, 'TBC-EP-13', 'drop end reason', 'the owner\'s Drop of an in_progress 
   assert.equal(r.status, ROUTE.status.ok, r.text)
   assert.equal((await endedBinding(tb, t.bindingId)).endReason, CLOSE_END.dropped)
 })
+
+// ================================================================= R3-P1-1: a detach while the close's stop is in flight
+// (review fishball-taskboard-v2 P1-1, relayed by the lead 2026-12-06): a session the close planned and stopped stays in
+// its accounting even when Fishball detaches it meanwhile: it is released exactly once and has exactly one outcome.
+row(world, 'R3-P1-1', 'detach during a delayed stop', 'Fishball\'s → done of an in_progress task whose session_stop is held; meanwhile Fishball detaches that session (refused or not); the stop released: the close answers exactly one entry for the session, outcome released, and the host called session_stop then session_release once each', async (tb) => {
+  const t = await attached(tb, 'detach while stopping')
+  await tb.quiet()
+  const from = await tb.call('coreBridgeCount')
+  const { pending } = await heldClose(tb, t.id, t.s, STATUS.done)
+  const detach = await tb.tool(TOOL.detach, { taskId: t.id, bindingId: t.bindingId })
+  await releaseHeld(tb, t.s)
+  const out = await pending
+  closeAnswer(out, t.id, STATUS.done)
+  await tb.quiet()
+  const entries = out.sessions.filter((s) => s.sessionId === t.s)
+  assert.deepEqual(entries.map((s) => [s.bindingId, s.outcome]), [[t.bindingId, released]], 'one outcome for the stopped session (detach answered ' + json(detach) + '): ' + json(out.sessions))
+  assertStopThenRelease(await sessionOps(tb, from, t.s), t.s)
+})
