@@ -132,8 +132,13 @@ export function attach(doc, { taskId, targetId, endpointEpoch, sessionId, title,
     stepId: claimStep(task.procedure, activeBindings(doc, taskId), stepId), attachedAt: at, endedAt: null, endReason: null,
   }
   const bindings = existing ? doc.bindings : pruned([...doc.bindings, binding])
-  let next = withActivity(bindings === doc.bindings ? doc : { ...doc, bindings }, taskId, ACTIVITY.attach, sessionId, at)
-  if (task.status === STATUS.todo) next = withStatus(next, task, STATUS.inProgress, at)
+  // The ever-attached fact outlives the bounded binding history (pruned) that would otherwise be the
+  // only record of it, so a once-staffed task can never take a new procedure (board.js). Bookkeeping,
+  // not an edit: it raises no version (an attach to a non-todo task records the binding only).
+  const marked = task.everAttached ? task : { ...task, everAttached: true }
+  const tasks = marked === task ? doc.tasks : doc.tasks.with(index, marked)
+  let next = withActivity(bindings === doc.bindings && tasks === doc.tasks ? doc : { ...doc, bindings, tasks }, taskId, ACTIVITY.attach, sessionId, at)
+  if (task.status === STATUS.todo) next = withStatus(next, marked, STATUS.inProgress, at)
   next = settleProcedure(next, taskId, at)
   return { doc: next, binding, from: task.status, to: next.tasks[index].status, unstaffed: unstaffed(next.tasks[index].procedure, activeBindings(next, taskId)) }
 }

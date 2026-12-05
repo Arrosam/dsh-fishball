@@ -158,9 +158,12 @@ function taskIndex(doc, args) {
 /**
  * A procedure set, replaced or removed (null) before work starts: only on a todo task that never had a
  * binding (the design §3); afterwards PROCEDURE_STARTED, and taskboard_step revise changes what remains.
+ * `everAttached` (tasks.js attach) is the durable fact; the binding history is bounded, so it only
+ * still answers for a task attached before that fact was recorded.
  */
 function replacedProcedure(doc, task, value, newId) {
-  if (task.status !== STATUS.todo || doc.bindings.some((binding) => binding.taskId === task.id)) refuse(CODE.procedureStarted, 'procedure')
+  const attached = task.everAttached || doc.bindings.some((binding) => binding.taskId === task.id)
+  if (task.status !== STATUS.todo || attached) refuse(CODE.procedureStarted, 'procedure')
   return value === null ? undefined : snapshotOf(doc, task.project_id, value, newId, 'procedure')
 }
 
