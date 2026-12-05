@@ -10,7 +10,7 @@
 import assert from 'node:assert/strict'
 import { caseTest } from 'fishball-test-helpers/cases'
 import { contains, findAll, textOf } from 'fishball-test-helpers/react-shim'
-import { FIXTURE, HOME, V3 } from './constants.mjs'
+import { AP, FIXTURE, HOME, V3 } from './constants.mjs'
 import { DEFAULT_PROJECT, board, boardTab, project, session, task } from './page.mjs'
 
 const H = HOME.hook
@@ -96,6 +96,18 @@ const ELSEWHERE = Object.freeze([8, 9, 11, 12])
  */
 const TILE_ORDER = [P.gamma.id, P.alpha.id, DEFAULT_PROJECT.id, P.busy.id, P.zeta.id]
 const NEEDS_BADGE = Object.freeze({ [P.gamma.id]: 2, [P.alpha.id]: 1, [DEFAULT_PROJECT.id]: 1 })
+/** R3-P2: two sibling steps of one stage, both with the owner's review pending in `states` order (test data). */
+const SIBLINGS = Object.freeze([
+  Object.freeze({ id: 'ps_fbtest_r3_first', name: 'fbtest R3 first check', reviewId: 'r_fbtest_r3_first' }),
+  Object.freeze({ id: 'ps_fbtest_r3_second', name: 'fbtest R3 second check', reviewId: 'r_fbtest_r3_second' }),
+])
+const siblingsTask = (states) => task(20, {
+  project: P.beta, status: 'blocked', blockedReason: 'step_review',
+  procedure: {
+    source: null, name: 'fbtest R3 flow', stage: 0, complete: false,
+    stages: [{ steps: SIBLINGS.map((s, i) => ({ id: s.id, name: s.name, instruction: '', review: true, state: states[i], sessions: [], ...(states[i] === 'review' ? { review_record: { id: s.reviewId, ...REVIEW } } : {}) })) }],
+  },
+})
 async function home(c, options = {}) {
   const tab = await boardTab(c, { open: null, ...options })
   await tab.deliver({ ...board(homeTasks(), PROJECTS), memos: [{ id: 'm_fbtest', text: 'fbtest memo', createdAt: 1, updatedAt: 1 }] })
@@ -163,6 +175,23 @@ export function registerHomeCases() {
     assert.deepEqual([zoneOf(tab, HOME.zone.filter), truthy(blocked().props[H.pressed])], [undefined, false], 'a second press releases it')
     await tab.deliver({ ...board(homeTasks({ watching: false }), PROJECTS), revision: 2 })
     assert.deepEqual([pulseCount(tab, 'watching'), String(pulseOf(tab, 'watching')?.props[H.disabled])], [0, 'true'], 'a zero numeral')
+  })
+  // R3-P2 (the independent review, relayed by the lead 2026-12-06): parallel decisions are each the owner's; a filtered
+  // Home lists every step review's Approve by its step name, as Needs you does. ST: filter → approve the second → frame.
+  caseTest('R3-P2-filter', 'sibling step reviews', 'with two sibling steps in review, the Blocked filter offers Approve step for each step by its name; approving the second posts only its review id; the next frame keeps the first one\'s Approve pending in the filter', async (c) => {
+    const tab = await boardTab(c, { open: null })
+    await tab.deliver(board([siblingsTask(['review', 'review'])], PROJECTS))
+    const stepApproves = () => actionsIn(zoneOf(tab, HOME.zone.filter), HOME.action.approveStep)
+    const labels = () => stepApproves().map((n) => n.props['aria-label']).sort()
+    const calls = []
+    tab.answer(HOME.route.approve, (call) => { calls.push(call.json()); return { status: 200, json: { ok: true, revision: 2, task: siblingsTask(['review', 'done']), sessions: [] } } })
+    await tab.press(pulseOf(tab, 'blocked'), 'Blocked numeral')
+    assert.deepEqual(labels(), SIBLINGS.map((s) => AP.aria(s.name)).sort(), 'one Approve step per sibling review, by name')
+    const [first, second] = SIBLINGS
+    await tab.press(stepApproves().find((n) => n.props['aria-label'] === AP.aria(second.name)), 'Approve ' + second.name)
+    assert.deepEqual(calls.map((b) => [b?.taskId, b?.reviewId]), [[id(20), second.reviewId]], 'only the second step\'s decision: ' + show(calls))
+    await tab.deliver({ ...board([siblingsTask(['review', 'done'])], PROJECTS), revision: 2 })
+    assert.deepEqual(labels(), [AP.aria(first.name)], 'the first step\'s review is still pending')
   })
   caseTest('TBH-BVA-01', 'tiles', 'Q4: the root tiles order the ones needing the owner first (by open count, a tie by name) before a busier tile with no needs, then the empty one; each needing tile has its needs badge with the subtree count; the completed root is hidden until Show completed, then drawn with data-fishball-completed', async (c) => {
     const tab = await home(c)
