@@ -10,6 +10,7 @@
     "../amenities/taskboard",
     "../amenities/consultant",
     "../amenities/fishball-amenities",
+    "../amenities/mail-triage",
     "packages/shared",
     "packages/test-helpers",
     "packages/integration-*"

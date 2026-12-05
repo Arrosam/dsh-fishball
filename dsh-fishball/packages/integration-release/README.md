@@ -8,7 +8,7 @@ for this repository (the DSH-side packages left in 6b7c53bf).
 
 Integrates (manifest `dependencies`, each found by name through `fishball-test-helpers/packages`):
 fishball-shared, fishball-core, fishball-ui, fishball-heartbeat, fishball-taskboard, fishball-consultant,
-fishball-amenities. fishball-board was deleted (the user, 2026-11-30).
+fishball-amenities, fishball-mail-triage. fishball-board was deleted (the user, 2026-11-30).
 
 ## Run
 
