@@ -35,7 +35,9 @@ Counts are the pre-merge baseline for entries present before the staging port. S
 | `members.test.mjs` | [members/](<members/README.md>) | the members core depends on and bundles: manifests, patches (core carries each member's rows), DSH's inspection, pack listing, member imports | AM-* | 21 |
 | `package.test.mjs` | [package/](<package/README.md>) | core's manifest, bundle patch and shipped source (static) | HOST-EP-03 and the package rows | 9 |
 | `persona.test.mjs` | [persona/](<persona/README.md>) | the bold-punctuation rule against DSH's own chat markdown parser | PBR-01…06 | 27 |
-| `settings.test.mjs` | [settings/](<settings/README.md>) | core's settings page in a scripted DSH page: form, per-target cards, Connect races, model select, logo, wake settings | SET3-*, MULTI-SET-*, CONNECT-*, EFIX3-SET-*, BRAND-SET/STATUS-*, WAKE-SET-* | 102 |
+| `settings.test.mjs` | [settings/](<settings/README.md>) | core's settings page (settings redesign) in a scripted DSH page: five tabs, immediate and staged saves, targets and their Connect races, the hosted Exposed URL card and Fishball port, add-ons and plugins; core's Config and brand status | SET4-*, CONNECT-*, HIGHRISK-CFG-*, WAKE-SET-CFG-*, BRAND-STATUS-* | 103 |
+| `native-fishball-settings.test.mjs` | [settings/](<settings/README.md>) | the page's two hosts: Settings → Fishball and Plugins → fishball-core | SET4-HOSTS-* | 6 |
+| `exposure.test.mjs` | [exposure/](<exposure/README.md>) | the Exposed URL rule and settings, the Test route against a fake site, the delivery to the parent | EXPOSE-* | 72 |
 | `skills.test.mjs` | [skills/](<skills/README.md>) | private Skills tools, provider and confined store | SK-UC/EP/BVA/DT/ST-* (one row per scenario, every id named) | 45 |
 | `start-panels.test.mjs` | — | Fishball Start entries and workspace-files guards against real DSH | START-PANELS-DT-01 | 3 scenarios |
 | `status.test.mjs` | [status/](<status/README.md>) | the status snapshot, strip line, set check, guards notice, gentle tools notice | UC-STATUS-*, F-STATUS-*, MULTI-STATUS-*, TOOLS-*, PLAT-*, HOST-DT, REM-DT | 42 |
