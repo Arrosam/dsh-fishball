@@ -18,7 +18,7 @@ This board is first published in `1.1.0-alpha.1` ([recovered releases](<../../do
 - **Procedures**: a library (global or per Project, inherited by subprojects) of ordered stages of
   one or more parallel steps. A task copies one when it is added; each step gets its own newly attached
   session. A finished step's session is stopped, detached and released, and the task is held `blocked`
-  (`next_step`, waking Fishball once per settled stop) until the next step has a session. A step may
+  (`next_step`, a wake condition until the next step has a session). A step may
   end in the owner's review (`step_review`, decided in the waiting panel or on the card). The task
   reaches `awaiting_review` only after its last stage; the owner approves it as done.
 - **Host-enforced statuses**: attaching a session to a `todo` task starts it; a running attached
@@ -35,10 +35,12 @@ This board is first published in `1.1.0-alpha.1` ([recovered releases](<../../do
   saved watch moves the task to Watching when armed, then to In progress when its condition fires.
 - **Returns**: an attached session's `turn-finished` is the board's (no competing core wake); with an
   owner-picked model, a scoped auto-update appends notes, never a status.
-- **Task board tab** on the Fishball page: Home lists root Projects; a Project shows its child
-  Projects and its own tasks in status sections, under a sticky breadcrumb and subtree summary. A card
-  quotes its task into the composer; a procedure task shows its current stage's steps and a link to its
-  flow. **Procedures** (beside the breadcrumb) lists and edits the library. The owner can Drop, Approve, Reopen and delete a Project (its
+- **Task board tab** on the Fishball page. **Home** is a cockpit: a dark band with one numeral per
+  open status (no bars), then **Needs you** (with Approve), Running and Blocked rows across Projects,
+  root Project tiles and the global procedures. A **Project** shows its child Projects and its own tasks
+  in status sections under a sticky breadcrumb and summary counts. A card quotes its task into the
+  composer; a procedure task shows its current stage's steps and a link to its flow. **Procedures**
+  lists and edits the library. The owner can Drop, Approve, Reopen and delete a Project (its
   tasks are dropped and kept in Default Project), and decide reviews and feedback in the chat waiting
   panel. **Compaction reminder**: memos after compaction.
 - **Alpha reset**: the first v3.1 start deletes the earlier board domains (v3 included) and imports nothing. The native

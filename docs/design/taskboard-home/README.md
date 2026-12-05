@@ -1,6 +1,6 @@
 # Task Board v3 · Home redesign
 
-**Design for owner approval. Nothing here is implemented.** The owner sent the Procedure review back: Home looked too much like a Project page to tell apart at a glance. [Open the clickable mockup](index.html) (Home on the left, a Project page on the right; `?theme=light` or `?theme=dark` forces a theme). It uses a local fixture: no build, worker or live board.
+**Approved by the owner on 2026-12-05 with the recommended answers below, and implemented** (contract §4). The owner had sent the Procedure review back: Home looked too much like a Project page to tell apart at a glance. [Open the clickable mockup](index.html) (Home on the left, a Project page on the right; `?theme=light` or `?theme=dark` forces a theme). It uses a local fixture: no build, worker or live board.
 
 ## What differs and why
 

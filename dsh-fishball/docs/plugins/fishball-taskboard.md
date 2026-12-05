@@ -346,20 +346,31 @@ Reopen, Send back and deleting a Project. The approved mockup is the
 [v3 design](<../../../docs/design/taskboard-v3/README.md>); quotes follow
 [docs/proposals/taskboard-quotes/](<../proposals/taskboard-quotes/README.md>).
 
-- **Sticky scope.** A breadcrumb (Home / … / current) and a summary card stay together at the top of
-  the board's scroll area. The summary names its scope (Home: "All projects", counting every task;
-  a Project: "Project + subprojects", counting its subtree), "<n> tasks · <m> unfinished", one
-  stacked bar of the **open** tasks with a segment per status and a legend of the counts. With no open
-  task: a full green bar, the smiling fish of the instance's onboarding welcome and "Well done, board
-  clean". A path deeper than Home plus three levels folds its middle ancestors into a "…" button that
-  lists them.
-- **Home** lists only root Projects, each "<n> task(s) · <m> unfinished" with a chevron; no task
-  cards. A root whose whole subtree has at least one task and only done or dropped ones is hidden;
-  "Show completed (N)" / "Hide completed (N)" appears only when N > 0 and never changes the counts.
-- **A Project** lists all its child Projects (empty and completed included), then its **direct**
-  tasks in status sections: In progress, Blocked, Awaiting review, Watching, To do, Done, Dropped;
-  open sections expanded, closed ones collapsed with condensed rows. A segment of the bar toggles the
-  section of the same status when it has direct tasks.
+- **No bars** (the owner, 2026-12-05): counts are numbers only, everywhere.
+- **Home is the cockpit** ([Home design](<../../../docs/design/taskboard-home/README.md>), approved
+  2026-12-05). There is no breadcrumb. A sticky dark band holds the title, Procedures and Settings, and
+  one numeral per open status. Pressing a numeral lists every open task in that status across
+  Projects. With none pressed, Home shows these zones in order:
+  - **Needs you**: a task review or step review (each with Approve), a session waiting for the owner,
+    or an unanswered question hook.
+  - **Running**.
+  - **Blocked**: the rest of Blocked, such as "Needs a session".
+  - **Projects** as tiles: open counts as dots and numbers, child names and a badge counting what
+    needs the owner inside. Tiles with something that needs the owner come first, then by open count,
+    then by name. A root whose whole subtree is done or dropped is hidden behind "Show completed (N)".
+  - A **Global procedures** tile.
+  - **Unassigned sessions**, shown only when there are any.
+  - **Memos**.
+
+  On Home a task is a two-line row, never a card: its title quotes it, and its Project path opens that
+  Project. With no open task, Home shows the smiling fish and "Well done, board clean".
+- **A Project page** keeps a sticky unit: the breadcrumb (Home, with the Fishball mark, / … /
+  current; a path deeper than Home plus three levels folds its middle into "…") and the summary
+  ("Project + subprojects", "<n> tasks · <m> unfinished", and the open counts; a count toggles the
+  section of its status when it has direct tasks). It lists all its child Projects (empty and
+  completed included) as rows, then its **direct** tasks in status sections: In progress, Blocked,
+  Awaiting review, Watching, To do, Done, Dropped. Open sections start expanded; closed ones start
+  collapsed with condensed rows.
 - **A card**: title, status, and what keeps the task going: "1 session running" / "N sessions
   running" (running confirmed in this snapshot; idle and unknown never count), else the host's wake
   line. Every attached session is listed (`S-…` short id, title, running / waiting for you / idle /
@@ -502,7 +513,7 @@ The owner-approved [procedure design](<../../../docs/design/taskboard-procedure/
 
 - **Library** (`board.procedures`): `{id: 'pr_…', project_id | null, name, stages: [{steps: [{name, instruction, review}]}], version}`. 1–20 stages, 1–5 parallel steps each, names in the Project name grammar (unique per scope), step names 1–200 and instructions 0–2000 code points, at most 100 per board. A task in a Project may use the global procedures and those of its Project and every ancestor. Deleting a Project deletes the procedures of its subtree (preview `procedure_ids`, `procedures`).
 - **Task copy** (`task.procedure`): `{source | null, name, stage, stages}` with step ids `ps_…` and states `pending | open | review | done | skipped`, copied on `taskboard_add` (or set by `taskboard_update` before the task ever had a binding; else `PROCEDURE_STARTED`). Library edits never change a task. Each binding names its `stepId`; while the procedure is incomplete an attach needs an open, unstaffed step of the current stage (`STEP_REQUIRED`, `STEP_NOT_OPEN`, `STEP_ALREADY_STAFFED`).
-- **Rule 0b (host):** an `in_progress` task whose current stage has an open step but no binding on any open step is `blocked` / `next_step`; with no open step and a step in review it is `blocked` / `step_review`. The attach (or step change) that ends the hold returns it to `in_progress` in the same commit; waiting (rule 0) is evaluated first. A running or waiting session of a step in review supersedes that review (the step is open again). An unlocked `next_step` gate wakes Fishball once per settled stop (wake state `next-step`), quiet while an authored hook on it is pending; `step_review` never wakes.
+- **Rule 0b (host):** an `in_progress` task whose current stage has an open step but no binding on any open step is `blocked` / `next_step`; with no open step and a step in review it is `blocked` / `step_review`. The attach (or step change) that ends the hold returns it to `in_progress` in the same commit; waiting (rule 0) is evaluated first. A running or waiting session of a step in review supersedes that review (the step is open again). A `next_step` gate is a wake condition like unattended in_progress. It wakes Fishball at every settled stop, at least the wake gap after the last wake, until a session is attached (wake state `next-step`). It stays quiet while an authored hook on it is pending. `step_review` never wakes.
 - **`taskboard_step`** `{taskId, stepId, action: done | skip | redo}` or `{taskId, action: revise, stages}`: `done` ends an open step (its sessions stopped, detached as `closed` and released by the shared close, restricted to that step), or files a review step's review (`review` required, its session idle and kept). The last step's `done` may carry the task's review (→ `awaiting_review`); without it Fishball is woken to file it. `skip` ends an open or in-review step; `redo` reopens a step of the current or an earlier stage (rewinding; its own and later steps' sessions end); `revise` replaces only the stages after the current one. A stage whose steps are all done or skipped opens the next.
 - **Status table:** a procedure task is never set `done` by hand and reaches `awaiting_review` only once complete (`PROCEDURE_INCOMPLETE` with the current steps). Closing a task resets a step in review to open.
 - **Owner:** `POST /api/fishball-taskboard/procedure` `{action: create | update | delete, …}` (the tool's bodies). Approve and Send back take a step review's `reviewId`: Approve ends the step (its sessions released; Fishball told once, no wake), Send back reopens it and returns the task to `todo` with one owner-instruction wake. The waiting panel labels the row *Step review* with the step's name.
