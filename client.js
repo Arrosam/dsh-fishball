@@ -6,8 +6,8 @@
  *    settings (`dsh-agent-connector`) in an accessible tab switcher without requiring users to
  *    navigate into separate sub-bundles.
  * 2. Loads `./client.amenities.js` (a generated copy of dsh-agent-connector's, scripts/client-stamps.mjs)
- *    so `dsh-connector-adapter` and `dsh-connector-watchdog` in the Components section keep their
- *    clickable Configure pages (`plugins.row.config`).
+ *    with the settings kit (`./client.settings-kit.js`, another generated copy) so `dsh-connector-adapter` and
+ *    `dsh-connector-watchdog` in the Components section keep their clickable Configure pages (`plugins.row.config`).
  */
 window.__ModuleLoader__.load({
   id: 'dsh-fishball-bundle',
@@ -22,6 +22,8 @@ window.__ModuleLoader__.load({
       pageView: 'page',
       summaryView: 'summary',
       amenitiesChunk: './client.amenities.js',
+      // The settings kit (a generated copy, scripts/client-stamps.mjs): the members' cards are drawn with it.
+      kitChunk: './client.settings-kit.js',
       tabs: Object.freeze([
         Object.freeze({ id: 'instance', slotKey: 'dsh-instance' }),
         Object.freeze({ id: 'connector', slotKey: 'dsh-agent-connector' }),
@@ -151,8 +153,8 @@ window.__ModuleLoader__.load({
     function apply(ctx) {
       ctx.effect(() => {
         let live = true
-        require.async(BUNDLE.amenitiesChunk)
-          .then((module) => { if (live) ctx.plugin(module.amenitiesPart(BUNDLE.id)) })
+        Promise.all([require.async(BUNDLE.kitChunk), require.async(BUNDLE.amenitiesChunk)])
+          .then(([kit, module]) => { if (live) ctx.plugin(module.amenitiesPart(BUNDLE.id, kit)) })
           .catch((error) => { ctx.logger?.warn?.(BUNDLE.effect.unavailable, BUNDLE.amenitiesChunk, error) })
         return () => { live = false }
       }, BUNDLE.effect.amenities)
@@ -169,4 +171,4 @@ window.__ModuleLoader__.load({
     return { name: BUNDLE.id, inject: ['slots', 'locale'], apply }
   },
 })
-/* Side-chunk stamp (DSH revisions client.*.js by client.js alone; scripts/client-stamps.mjs): b5de541c81a613b2 */
+/* Side-chunk stamp (DSH revisions client.*.js by client.js alone; scripts/client-stamps.mjs): 5c3b3853ad436e05 */

@@ -935,10 +935,11 @@ window.__ModuleLoader__.load({
       /** Children enter one after another (README §4: --stagger). Non-elements pass through unchanged. */
       function Staggered({ children }) {
         let index = 0
-        return React.Children.map(children, (child) => {
+        // Children.toArray, not Children.map: it is the one Children helper every React-compatible renderer offers.
+        return React.Children.toArray(children).map((child, position) => {
           if (!React.isValidElement(child)) return child
           const i = Math.min(index++, KIT.staggerMax)
-          return h('div', { className: CSS.enter, style: { '--fbk-i': i, minWidth: 0 } }, child)
+          return h('div', { key: child.key ?? position, className: CSS.enter, style: { '--fbk-i': i, minWidth: 0 } }, child)
         })
       }
 
@@ -1099,7 +1100,7 @@ window.__ModuleLoader__.load({
        * (another writer) resets an untouched draft only. `writeOnly` fields (secrets) are never read back, so a
        * successful Save empties them itself.
        */
-      function useStaged({ id, values, rules = {}, save, extraDirty = false, onDiscard, writeOnly = [] }) {
+      function useStaged({ id, values, rules = {}, save, extraDirty = false, onDiscard, writeOnly = [], verbatim = [] }) {
         const [draft, setDraft] = React.useState(values)
         const [shown, setShown] = React.useState({})
         const [refused, setRefused] = React.useState({})
@@ -1136,7 +1137,9 @@ window.__ModuleLoader__.load({
           }
           setSaving(true)
           let answer = false
-          try { answer = await save(Object.fromEntries(fields.map((field) => [field, String(draft[field] ?? '').trim()]))) } catch { answer = false }
+          // A `verbatim` field is saved exactly as typed (e.g. the connector's DSH name, kept with its spaces, D06).
+          const text = (field) => String(draft[field] ?? '')
+          try { answer = await save(Object.fromEntries(fields.map((field) => [field, verbatim.includes(field) ? text(field) : text(field).trim()]))) } catch { answer = false }
           setSaving(false)
           if (answer === true) {
             touched.current = false
