@@ -69,9 +69,12 @@ export function startHeartbeat({ agentCtx, agent, config, notify, readFocus, log
   const disposal = new AbortController()
   const compactOnce = createCompactor({ agentCtx, agent, thresholdTokens: config.compactThresholdTokens, logger, signal: disposal.signal })
 
-  /** The heartbeat gives up on this gap: compact once (compactor.js) unless a turn or an attempt came first. */
-  function cool() {
-    const gap = generation
+  /**
+   * The heartbeat gives up on gap `gap` (the generation it was armed in): compact once (compactor.js)
+   * unless a turn or an attempt came first. The gap is always the caller's own, never read here: a
+   * send that fails after a later turn started must not cool that turn's gap.
+   */
+  function cool(gap) {
     void compactOnce({
       current: () => !disposed && gap === generation && !state.compacted,
       claim: () => { state = { ...state, compacted: true } },
@@ -90,7 +93,7 @@ export function startHeartbeat({ agentCtx, agent, config, notify, readFocus, log
     const late = now() - dueAt(end)
     if (late > TIME.lateToleranceMs) {
       logger.warn(LOG.lateDropped, late)
-      return cool()
+      return cool(gap)
     }
     let focus = ''
     try { focus = await readFocus() } catch (error) { logger.warn(LOG.focusUnreadable, reasonOf(error)) }
@@ -101,21 +104,21 @@ export function startHeartbeat({ agentCtx, agent, config, notify, readFocus, log
       await notify({ pluginId: NAMESPACE, dedupeKey: dedupeKey(session.id, end.seq), text, wake: true })
     } catch (error) {
       logger.warn(LOG.notifyFailed, reasonOf(error))
-      cool()
+      cool(gap)
     }
   }
 
   function arm() {
     clear()
     const end = state.lastEnd
+    const gap = generation
     // No ended turn yet: nothing is cached to keep warm (and nothing to cool).
     if (disposed || state.open || end === undefined) return
-    if (state.consecutive >= config.maxConsecutive) return cool()
+    if (state.consecutive >= config.maxConsecutive) return cool(gap)
     // Capped at the interval: a wall clock set back would otherwise ask for more than setTimeout's
     // limit, which Node replaces with 1 ms.
     const delay = Math.min(dueAt(end) - now(), intervalMs)
-    if (delay <= 0) return cool()
-    const gap = generation
+    if (delay <= 0) return cool(gap)
     timer = setTimeout(() => {
       timer = undefined
       void fire(gap, end)
