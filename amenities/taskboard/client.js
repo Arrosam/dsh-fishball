@@ -506,6 +506,8 @@ window.__ModuleLoader__.load({
       `.${S.crumbs} .${S.homeCrumb}{flex:none;display:inline-grid;place-items:center;color:${accentVar}}`,
       `.${S.current}:focus{outline:none}`,
       `.${S.more}{position:relative;flex:none}`,
+      // The list's own display would beat the hidden attribute: a folded path showed it open.
+      `.${S.ancestors}[hidden]{display:none}`,
       `.${S.ancestors}{position:absolute;top:100%;left:0;z-index:3;display:grid;min-width:145px;max-height:45vh;overflow:auto;margin:0;padding:4px;list-style:none;border:1px solid var(--dsw-alias-border-l2);border-radius:var(--dsw-radius-sm);background:${layer};box-shadow:0 4px 16px rgba(0,0,0,.14)}`,
       `.${S.ancestor}{display:flex;width:100%;padding:6px 8px;text-align:start;border-radius:var(--dsw-radius-xs)}`,
       `:is(.${S.crumb},.${S.ancestor},.${S.folder},.${S.reveal}):hover{background:var(--dsw-alias-interactive-bg-hover);color:var(--dsw-alias-label-primary)}`,
