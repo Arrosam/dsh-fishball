@@ -20,7 +20,7 @@ Supported: DeepSeek Harness (DSH) ${SDKS.join(' and ')}.
 ## Managed DSH (connector + connector UI components, with dsh-connector-adapter and dsh-connector-watchdog)
 
 The connector bundles both amenities and loads them; remove an older \`dsh-connector-amenities\` first
-(\`dsh plugin remove dsh-connector-amenities\`): it would insert the same rows and DSH would not start.
+(\`dsh plugin --profile ${PROFILE} remove dsh-connector-amenities\`): it would insert the same rows and DSH would not start.
 
 ${installBlocks('managed', packages)}
 

@@ -21,7 +21,7 @@ Supported: DeepSeek Harness (DSH) ${SDKS.join(' and ')}.
 ## Standalone Fishball DSH
 
 \`fishball-core\` includes \`fishball-ui\` and bundles and loads \`${name('heartbeat')}\`, \`${name('taskboard')}\` and
-\`${name('consultant')}\`. Remove an older \`fishball-amenities\` first (\`dsh plugin remove fishball-amenities\`):
+\`${name('consultant')}\`. Remove an older \`fishball-amenities\` first (\`dsh plugin --profile ${PROFILE} remove fishball-amenities\`):
 it would insert the same rows and DSH would not start.
 
 ${installBlocks('standalone', name)}
