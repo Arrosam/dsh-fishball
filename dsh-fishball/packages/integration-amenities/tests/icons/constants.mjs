@@ -1,15 +1,9 @@
 /**
- * Oracle values of the family icon rows. They come from the requirement the lead relayed (2026-11-21:
- * every amenities package gets a plugin icon), the ICON-SET criteria (the user, 2026-11-18) and DSH's
- * own manifest-icon reader, dsh-app-boot src/package-meta.ts (iconOf / readPluginMeta), never from an
- * implementation:
- * - a package declares a manifest "icon" naming an existing SVG under the package, listed in its
- *   "files" so it ships; DSH accepts a relative path with no URL scheme, inside the manifest's folder
- *   after realpath, a regular file of at most 256 KiB, embedded as a base64 data URL;
- * - it is a valid SVG (well-formed XML, an <svg> root with a viewBox) that renders in an <img> on
- *   light and dark themes, so it depends on no currentColor and no external reference, and runs no script;
- * - every icon keeps the family base and draws its own glyph in the badge; icons are distinct per package.
- * The per-amenity rows, their shape against ICON-SET and the oracles' BVA rows are fishball-amenities' own.
+ * Oracle values of the family icon rows, from the requirement the lead relayed (2026-11-21: every
+ * amenities package gets a plugin icon), the ICON-SET criteria (the user, 2026-11-18) and DSH's own
+ * manifest-icon reader, dsh-app-boot src/package-meta.ts (iconOf / readPluginMeta), never from an
+ * implementation: a shipped, DSH-readable, self-contained SVG that shows on light and dark themes,
+ * keeps the family base and draws its own glyph, distinct per package.
  */
 
 export const ID = Object.freeze({
