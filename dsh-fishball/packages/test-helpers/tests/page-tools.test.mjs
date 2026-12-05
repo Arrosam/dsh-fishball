@@ -2,7 +2,8 @@
  * fishball-test-helpers ./fake-dom, ./browser-sandbox, ./event-source and ./client-graph.
  * Techniques: EP over selector kinds and event phases, DT for MutationObserver options × the
  * changed attribute, ST for an EventSource's states (CONNECTING → OPEN → CONNECTING / CLOSED, page
- * close), EP for the module table's specifier kinds (platform, graph entry, chunk, asset, miss).
+ * close), EP for the module table's specifier kinds (platform, graph entry, chunk, asset, miss) and
+ * for a chunk's owner (a scoped id outside the graph, an unscoped graph entry).
  */
 import assert from 'node:assert/strict'
 import path from 'node:path'
@@ -281,4 +282,32 @@ test('HLP-GRAPH-EP-03 applyPlugins applies each plugin entry to the Cordis root;
   assert.equal(page.window.applied, true)
   assert.deepEqual(errors, ['fbtest-broken: fbtest broken factory'])
   for (const p of plugins) await p.fiber.dispose()
+})
+
+// A registration whose id is not a graph entry (or is scoped, so contains a slash) still owns its
+// chunks: the owner is the registering entry's own id, never a prefix cut at the slash.
+const OWNED = Object.freeze({ chunk: 'fbtest-owned.part.js' })
+const OWNER_ROWS = Object.freeze([
+  { row: 1, owner: '@fbtest/scoped', inGraph: false, why: 'scoped id, not in the graph' },
+  { row: 2, owner: 'fbtest-plain', inGraph: true, why: 'unscoped id, a graph entry' },
+])
+test('HLP-GRAPH-EP-04 require.async asks loadChunk for the registering entry\'s own id and answers the chunk registered under it', async () => {
+  const chunkFile = OWNED.chunk
+  // Registrations are pushed after the table is built: the table re-reads them.
+  const page = { registrations: [] }
+  const graph = OWNER_ROWS.filter((r) => r.inGraph).map((r) => ({ id: r.owner }))
+  const asked = []
+  const loadChunk = async (owner, file, entry) => {
+    asked.push({ owner, file, entry })
+    page.registrations.push({ id: owner, chunk: file, factory: () => ({ word: owner }) })
+  }
+  const table = moduleTable({ page, platform: {}, graph, loadChunk })
+  for (const r of OWNER_ROWS) page.registrations.push({ id: r.owner, factory: (require) => ({ part: () => require.async('./' + chunkFile) }) })
+  for (const r of OWNER_ROWS) {
+    const part = await table.materialize(r.owner).part()
+    assert.equal(part.word, r.owner, r.why)
+    assert.deepEqual(asked.at(-1), { owner: r.owner, file: chunkFile, entry: graph.find((e) => e.id === r.owner) }, r.why)
+    assert.ok(table.has(r.owner + '/' + chunkFile), r.why)
+  }
+  assert.equal(asked.length, OWNER_ROWS.length, 'one load per owner')
 })
