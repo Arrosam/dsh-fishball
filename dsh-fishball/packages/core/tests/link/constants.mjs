@@ -9,12 +9,12 @@
  * 6b7c53bf), and core's own K3a copy (core's ./contracts export). The link's log line and reason
  * (F-FIX-3) are imported from core's published ./link export, never restated.
  */
-import { randomBytes } from 'node:crypto'
 import path from 'node:path'
 import * as K1 from 'fishball-test-helpers/connector-contract/mcp-schema'
 import { LINK, LINK_BACKOFF } from 'fishball-core/contracts'
 import { LINK_MCP, LINK_SAVE } from 'fishball-core/link'
 import { DSH_RUNTIME } from 'fishball-test-helpers/dsh'
+import { newToken } from 'fishball-test-helpers/fake-connector'
 
 export { K1, LINK, LINK_BACKOFF, LINK_MCP, LINK_SAVE }
 
@@ -35,11 +35,8 @@ export const RPC = Object.freeze({
   toolsList: 'tools/list',
   toolsCall: 'tools/call',
   listen: 'subscriptions/listen',
-  resourceUpdated: 'notifications/resources/updated',
   legacyInitialize: 'initialize',
-  jsonrpc: '2.0',
   protocolHeader: 'mcp-protocol-version',
-  subscriptionIdKey: 'io.modelcontextprotocol/subscriptionId',
 })
 
 /** HTTP words the cases and the fake use. */
@@ -54,7 +51,7 @@ export const WEB = Object.freeze({
  * The principal the cases authenticate as (R-FB-04: client id = fishball id, secret = the token).
  * The secrets are generated per run with K1's token shape, so no secret is a literal of this file.
  */
-export const token = () => K1.TOKEN_VALUE.generatedPrefix + randomBytes(K1.TOKEN_VALUE.generatedBytes).toString('base64url')
+export const token = newToken
 export const PRINCIPAL = Object.freeze({ clientId: 'fbtest-f-link', secret: token(), wrongSecret: token(), entryKey: 'fbtest-f-link-entry' })
 
 /** REM-EP-01 target classes. Host names are the case rows' test data; paths are K1's. */
@@ -64,10 +61,7 @@ export const TARGET = Object.freeze({
   anyLoopback: K1.HOSTS.loopbackNames[0],
   otherLoopback: K1.HOSTS.loopbackNames[1],
   remoteHost: 'b.example',
-  privateHost: '192.168.1.5',
   ftpScheme: 'ftp:',
-  malformed: 'not a url',
-  blank: '',
 })
 /** `<scheme>//<host>[:port]<mcp path>` for a host. */
 export const mcpUrl = (scheme, host, port) => `${scheme}//${host}${port === undefined ? '' : ':' + port}${K1.PATHS.mcp}`
@@ -85,22 +79,16 @@ export const OFFER_PAYLOAD = Object.freeze({
   approvalId: ANSWER.approvalId, offerId: ANSWER.offerId, kind: K1.DECISION_KIND.approval, prompt: 'run the build',
   choices: Object.freeze([]), title: 'shell', at: 0, toolName: 'bash', callId: null, reason: 'needs approval', quotes: Object.freeze([]),
 })
-/** REM-UC-02 A1: the user settled the offer in S1 while F was offline. */
-export const SETTLEMENT_PAYLOAD = Object.freeze({ approvalId: ANSWER.approvalId, outcome: K1.SETTLEMENT_OUTCOME.allowed, by: K1.SETTLED_BY.user })
 /** The offer descriptor of an answerable event (K1 MAILBOX_EVENT_SCHEMA `offer`). */
 export const OFFER = Object.freeze({ offerId: ANSWER.offerId, revision: K1.OFFER_ID.firstRevision, decisionKind: K1.DECISION_KIND_OF[K1.EVENT_TYPE.permission] })
-/** Tools that would stop or let go of a managed session (REM-UC-02 postcondition: none is called). */
-export const STOPPING_TOOLS = Object.freeze([K1.TOOL.sessionStop, K1.TOOL.sessionRelease])
 
 /** Fake mailbox data (test fixtures; K1 fixes only their shapes). */
 export const MAILBOX = Object.freeze({ generation: 'g1', digestFill: 'a' })
 
 /**
- * The link module, the one seam between these cases and F-LINK (packages/core/src/link/): its
- * entry is core's published `./link` export; the folder is read for the import rule (done 5).
+ * The link module, the one seam between these cases and F-LINK (packages/core/src/link/).
  */
 export const LINK_MODULE = Object.freeze({
-  dir: path.join(CORE_DIR, 'src', 'link'),
   entry: path.join(CORE_DIR, 'src', 'link', 'index.js'),
   factory: 'createLink',
 })
@@ -117,15 +105,13 @@ export const CLIENT_PIN = Object.freeze({ name: '@modelcontextprotocol/client', 
  */
 export const DSH_CLIENT = Object.freeze({ file: path.join(DSH_RUNTIME, '@modelcontextprotocol', 'client', 'dist', 'index.mjs') })
 
-/** The connector's npm name (F-LINK done 5: the link imports nothing from it). */
-export const CONNECTOR_PACKAGE = 'dsh-agent-connector'
-
-/** Harness waits and polls only; never a product oracle. */
+/**
+ * Harness waits and polls only, never a product oracle; shared by the link, identity and link-save
+ * areas. `quietMs` is how long a "nothing happens" check watches before it decides.
+ */
+export const WAITS = Object.freeze({ settleMs: 20000, pollMs: 25, quietMs: 1500 })
 export const HARNESS = Object.freeze({
-  settleMs: 20000,
-  pollMs: 25,
-  /** How long a "nothing happens" check watches before it decides. */
-  quietMs: 1500,
+  ...WAITS,
   /** A "no value stored" credential reference (R-FB-03): resolveSecret answers undefined. */
   noSecret: null,
   /** Dual-stack wildcard: one fake answers 127.0.0.1, localhost and [::1] on one port. */

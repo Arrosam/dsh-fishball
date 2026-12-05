@@ -96,13 +96,30 @@ export async function openRawLink(t, options) {
   }
 }
 
-/** Waits until the link reports `state`; returns the last status (the assertion message shows it). */
-export async function untilState(link, state, timeoutMs = HARNESS.settleMs) {
-  await until(() => link.status()?.state === state, timeoutMs, HARNESS.pollMs)
-  const status = link.status()
-  assert.equal(status?.state, state, `target status after ${timeoutMs} ms: ${JSON.stringify(status)}`)
-  return status
+/** Waits until `predicate()` holds (harness wait only); answers its last value. */
+export const untilTrue = (predicate, timeoutMs = HARNESS.settleMs) => until(predicate, timeoutMs, HARNESS.pollMs)
+
+/**
+ * Waits until `read()` reports `{state}`, then asserts it; answers the last value. `label` names what
+ * is read and `context()` adds what else the failure message shows. The one wait the three areas'
+ * worlds (link status, pairing view, Connect status) share.
+ */
+export async function untilStateOf(read, state, { label, context = () => '', timeoutMs = HARNESS.settleMs }) {
+  await untilTrue(() => read()?.state === state, timeoutMs)
+  assert.equal(read()?.state, state, `${label} after ${timeoutMs} ms: ${JSON.stringify(read())}${context()}`)
+  return read()
 }
 
-/** Waits until `predicate()` holds (harness wait only). */
-export const untilTrue = (predicate, timeoutMs = HARNESS.settleMs) => until(predicate, timeoutMs, HARNESS.pollMs)
+/** Waits until the link reports `state`; returns the last status (the assertion message shows it). */
+export const untilState = (link, state, timeoutMs) => untilStateOf(() => link.status(), state, { label: 'target status', timeoutMs })
+
+/**
+ * Runs `run(row)` for every row side by side (each row its own fake world), so the rows' "nothing
+ * happens" windows overlap instead of adding up. Every row settles before this answers (no row
+ * outlives the test); a failing row's error is reported with its label.
+ */
+export async function sideBySide(rows, run, labelOf = (row) => row.label ?? String(row)) {
+  const settled = await Promise.allSettled(rows.map((row) => run(row)))
+  const failures = settled.flatMap((s, i) => (s.status === 'rejected' ? [`${labelOf(rows[i])}: ${s.reason?.stack ?? s.reason}`] : []))
+  assert.deepEqual(failures, [], 'rows failed')
+}

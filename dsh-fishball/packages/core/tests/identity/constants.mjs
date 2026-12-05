@@ -12,11 +12,12 @@
  * (`token-revoked` = refused after the child had paired with it). Tunable values are imported from
  * K1, never restated. No value comes from F-PAIR's implementation.
  */
-import { randomBytes } from 'node:crypto'
 import path from 'node:path'
 import * as K1 from 'fishball-test-helpers/connector-contract/mcp-schema'
+import { WAITS, token } from '../link/constants.mjs'
 
-export { K1 }
+/** `token()`: a token value of K1's generated shape, fresh per call, so no secret is a literal of this folder. */
+export { K1, token }
 
 /** Core's target status words (K1 is their one runtime owner, DECIDED D7; K3 child.d.ts types them). */
 export const STATE = K1.TARGET_STATE
@@ -38,9 +39,6 @@ export const IDENTITY = Object.freeze({
   /** R-NAME-03: an empty `identity.name` clears the name (NAME-UC-02 E3). */
   cleared: '',
 })
-
-/** How many generated ids the generation row draws: enough that a fixed or short-period source shows. */
-export const GENERATION_SAMPLE = 32
 
 /**
  * AUTH-EP-03 and AUTH-BVA-02 id rows that `fishball-core` checks when the setting is saved
@@ -84,14 +82,9 @@ export const NAME = Object.freeze({
   renamed: 'Navigator',
   other: 'Ops',
   otherFolded: 'ops',
-  ownCaseOnly: 'fishball',
   /** NAME-UC-02 E2: 65 characters, one over R-NAME-02's maximum. */
   tooLong: 'n'.repeat(K1.NAME_RULES.maxChars + 1),
-  given: 'Bob',
 })
-
-/** A token value of K1's generated shape, fresh per call, so no secret is a literal of this folder. */
-export const token = () => K1.TOKEN_VALUE.generatedPrefix + randomBytes(K1.TOKEN_VALUE.generatedBytes).toString('base64url')
 
 /** Fixture ids and references (opaque test data; R-ID-02-valid ids). */
 export const FIXTURE = Object.freeze({
@@ -108,8 +101,6 @@ export const FIXTURE = Object.freeze({
   refNext: 'fishball/token-b',
   /** C-PAIR's entry keys are opaque; any stable string a token registry might hand out. */
   entry: (n) => `fbtest-f-pair-entry-${n}`,
-  /** A fixed `lastSeenAt` of a pre-bound entry (A1: the warning names it). */
-  lastSeenAt: Date.UTC(2026, 10, 14, 9, 30),
   pairedAt: Date.UTC(2026, 10, 1),
 })
 
@@ -134,14 +125,9 @@ export const SUBJECT = Object.freeze({
   createRecords: 'createRecords',
   generateId: 'generateId',
   acceptId: 'acceptId',
-  requestedName: 'requestedName',
   functions: Object.freeze(['createPairing', 'openRecords', 'createRecords', 'generateId', 'acceptId', 'requestedName']),
   // Only the constants the cases read are required (the relay also named CHOICES_OF, CHOICE_REFUSAL, NO_CHOICES, SCOPE_LIST).
   constants: Object.freeze(['IDENTITY', 'PAIRING_STATE', 'CHOICE']),
-  identity: 'IDENTITY',
-  states: 'PAIRING_STATE',
-  choices: 'CHOICE',
-  choicesOf: 'CHOICES_OF',
 })
 
 /**
@@ -162,15 +148,12 @@ export const RELAYED = Object.freeze({
     idMismatch: 'id-mismatch',
   }),
   choice: Object.freeze({ continue: 'continue', newTokenAndId: 'new-token-and-id', newToken: 'new-token' }),
-  refusal: Object.freeze({ notConfirmed: 'not-confirmed', notOffered: 'not-offered', notSaved: 'not-saved' }),
+  refusal: Object.freeze({ notConfirmed: 'not-confirmed', notOffered: 'not-offered' }),
 })
 
-/** Harness waits and polls only; never a product oracle. */
+/** Harness waits and polls only (the link area's, ../link/constants.mjs WAITS); never a product oracle. */
 export const HARNESS = Object.freeze({
-  settleMs: 20000,
-  pollMs: 25,
-  /** How long a "nothing happens" check watches before it decides. */
-  quietMs: 1500,
+  ...WAITS,
   loopback: K1.HOSTS.loopbackNames[0],
   tempPrefix: 'fbtest-f-pair-',
 })
