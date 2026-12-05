@@ -6,6 +6,8 @@
  * - the child-side row reads core's two settings and reports them, and asks for a restart, on the
  *   `child-exposure` channel (src/child/exposure-target.js). Here the child asks and the host
  *   answers, the reverse of the other channels, so the ends are named by role, not by side.
+ * Both ends normalize with the same `normalizeExposure`: each value on its own, an invalid one
+ * reading as null, so a report is always accepted and the child never keeps a stale "sent" mark.
  */
 import net from 'node:net'
 import path from 'node:path'
@@ -17,28 +19,24 @@ const { op: OP } = EXPOSURE
 /** Neither a fixed port nor an Exposed URL: an automatic port and no extra trusted host, as before. */
 export const NO_EXPOSURE = Object.freeze({ port: null, exposedUrl: null })
 
-/** An integer within EXPOSURE.port, or null (automatic); undefined when invalid. */
-function validPort(value) {
-  if (value === null) return null
-  return Number.isInteger(value) && value >= EXPOSURE.port.min && value <= EXPOSURE.port.max ? value : undefined
-}
-/** An absolute http(s) URL without user or password, as its href, or null (none); undefined when invalid. */
+/** An integer within EXPOSURE.port, else null (automatic). */
+const validPort = (value) => (Number.isInteger(value) && value >= EXPOSURE.port.min && value <= EXPOSURE.port.max ? value : null)
+/** A URL core's rule accepts (EXPOSURE.url), as its href, else null (none: the local default). */
 function validUrl(value) {
-  if (value === null) return null
-  if (typeof value !== 'string') return undefined
+  if (typeof value !== 'string') return null
+  const text = value.trim()
+  if (text === '' || EXPOSURE.url.forbidden.some((mark) => text.includes(mark))) return null
   let url
-  try { url = new URL(value) } catch { return undefined }
-  return EXPOSURE.protocols.includes(url.protocol) && !url.username && !url.password ? url.href : undefined
+  try { url = new URL(text) } catch { return null }
+  const scheme = url.protocol === EXPOSURE.url.secure || (url.protocol === EXPOSURE.url.plain && EXPOSURE.url.loopbackHosts.includes(url.hostname))
+  return scheme && !url.username && !url.password ? url.href : null
 }
 /**
- * The host's check of a report: `{port, exposedUrl}` with absent values as null, or undefined when
- * either is invalid (then nothing is kept). Other fields are dropped.
+ * `{port, exposedUrl}` from a report, a kept file or core's settings: each value checked on its own,
+ * an absent or invalid one as null. Other fields are dropped.
  */
 export function normalizeExposure(value) {
-  if (!isRecord(value)) return undefined
-  const port = validPort(value.port ?? null)
-  const exposedUrl = validUrl(value.exposedUrl ?? null)
-  return port === undefined || exposedUrl === undefined ? undefined : Object.freeze({ port, exposedUrl })
+  return isRecord(value) ? Object.freeze({ port: validPort(value.port), exposedUrl: validUrl(value.exposedUrl) }) : NO_EXPOSURE
 }
 
 const exposureFile = (root) => path.join(root, EXPOSURE.file)
@@ -49,7 +47,7 @@ const exposureFile = (root) => path.join(root, EXPOSURE.file)
 export async function readExposure(root) {
   try {
     const kept = await jsonPrivate(exposureFile(root))
-    return (kept?.format === EXPOSURE.format && normalizeExposure(kept)) || NO_EXPOSURE
+    return kept?.format === EXPOSURE.format ? normalizeExposure(kept) : NO_EXPOSURE
   } catch { return NO_EXPOSURE }
 }
 /** Keeps a normalized exposure for the next launch (private file, atomic replace). */
@@ -91,19 +89,20 @@ export function trustedAuthority(exposedUrl) {
 export const originPort = (origin) => (typeof origin === 'string' ? Number(new URL(origin).port) : null)
 
 /**
- * The child's `GET api/dsh-instance-child/launch` answer: the launch's requested port (child-row
- * config), the port it listens on, and `busy` when a requested port could not be used.
+ * The child's `GET api/dsh-instance-child/launch` answer: the launch's requested port and the
+ * authority it passed as `--trusted-host` (child-row config; null without one), the port it listens
+ * on, and `busy` when a requested port could not be used. With `trustedHost` the page can tell a
+ * saved Exposed URL whose host this launch does not trust yet (Restart needed).
  */
-export function childLaunch(requestedPort, origin) {
+export function childLaunch(requestedPort, trustedHost, origin) {
   const port = originPort(origin)
-  return { version: EXPOSURE.launchVersion, requestedPort, port, busy: requestedPort !== null && port !== requestedPort }
+  return { version: EXPOSURE.launchVersion, requestedPort, port, busy: requestedPort !== null && port !== requestedPort, trustedHost }
 }
 
-/** Core's two settings, as reported, from its `settings.describe()` row: '' and absent are null. */
+/** Core's two settings, normalized as the host keeps them, from its `settings.describe()` row. */
 export function exposureOf(descriptor) {
   const read = (keys) => keys.reduce((value, key) => (isRecord(value) ? value[key] : undefined), descriptor?.value)
-  const url = read(EXPOSURE.urlPath)
-  return { port: read(EXPOSURE.portPath) ?? null, exposedUrl: url === '' ? null : url ?? null }
+  return normalizeExposure({ port: read(EXPOSURE.portPath), exposedUrl: read(EXPOSURE.urlPath) })
 }
 
 /**
@@ -118,7 +117,8 @@ export function createExposureClient(transport, { timeoutMs }) {
   }
   return Object.freeze({
     report: (exposure) => ask({ op: OP.report, port: exposure.port, exposedUrl: exposure.exposedUrl }),
-    restart: () => ask({ op: OP.restart }),
+    /** Carries the current values: the host keeps them before restarting (createExposureReceiver). */
+    restart: (exposure) => ask({ op: OP.restart, port: exposure.port, exposedUrl: exposure.exposedUrl }),
     close: () => rpc.close(),
   })
 }
@@ -126,18 +126,32 @@ export function createExposureClient(transport, { timeoutMs }) {
 /**
  * The answering end (the host).
  * @param {{save(exposure): Promise<void>, restart(): {ok: boolean, code?: string}}} deps - `save`
- *   keeps a valid report; `restart` answers at once and restarts after the reply is sent.
+ *   keeps a report; `restart` answers at once and restarts after the reply is sent.
  * @returns {{attach(transport): void, close(): void}}
+ *
+ * A restart frame carries the values and they are saved before the restart: the receiver answers
+ * frames concurrently (channel-rpc.js), so an earlier fire-and-forget report could still be saving
+ * when a restart arrives, and the new launch would read the old file. Saves also run one after
+ * another in arrival order, so a slow earlier report never overwrites the restart's newer values.
+ * A failed save refuses the restart rather than launching on stale values.
  */
 export function createExposureReceiver({ save, restart }) {
+  let saving = Promise.resolve()
+  /** Saves after every earlier save settled; this save's own failure rejects only its caller. */
+  const keep = (request) => {
+    const mine = saving.then(() => save(normalizeExposure(request)))
+    saving = mine.catch(() => {})
+    return mine
+  }
   async function answer(request) {
     if (request.op === OP.report) {
-      const exposure = normalizeExposure(request)
-      if (exposure === undefined) return { ok: false, code: REFUSAL.invalid }
-      await save(exposure)
+      await keep(request)
       return { ok: true }
     }
-    if (request.op === OP.restart) return restart()
+    if (request.op === OP.restart) {
+      await keep(request)
+      return restart()
+    }
     return { ok: false, code: REFUSAL.invalid }
   }
   return createChannelReceiver(answer, () => ({ ok: false, code: REFUSAL.failed }))

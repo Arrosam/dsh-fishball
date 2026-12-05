@@ -155,6 +155,10 @@ DSH over the authenticated lifecycle wire (channel `child-exposure`); this DSH k
   with the port it used (Decision 1, an assumption the owner may revise);
 - a non-loopback host of the Exposed URL is passed to the child as `--trusted-host`.
 
+Both values are checked on their own with Fishball's rules (port 1024–65535; Exposed URL https, or
+http only on localhost, 127.0.0.1 or [::1], no user or password, no `?` or `#`); an invalid one
+counts as unset, so a report is always kept.
+
 The hosted Fishball gets exactly these permissions beyond before (the minimal set):
 
 1. it binds a fixed loopback port;
@@ -165,9 +169,11 @@ required on every page (no unauthenticated page is added); debugger flags are st
 inspector stays off); it has no TLS of its own; plugin operations still run from the main DSH.
 
 In the child, two authenticated routes (page-relative, on DSH's Connection fetch registry) serve
-Fishball's settings: `GET api/dsh-instance-child/launch` → `{version: 1, requestedPort, port, busy}`,
-and `POST api/dsh-instance-child/restart` → `{ok: true}` or `{ok: false, code}`, which asks this DSH
-to restart Fishball as the instance page's **Restart** does (same refusals).
+Fishball's settings: `GET api/dsh-instance-child/launch` → `{version: 1, requestedPort, port, busy,
+trustedHost}` (`trustedHost`: the authority this start passed as `--trusted-host`, or null), and
+`POST api/dsh-instance-child/restart` → `{ok: true}` or `{ok: false, code}`, which carries the
+current values (kept first, so the restart never reads an older report) and asks this DSH to restart
+Fishball as the instance page's **Restart** does (same refusals).
 
 ## Remote embedding (opt-in)
 

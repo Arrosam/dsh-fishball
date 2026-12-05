@@ -41,6 +41,7 @@ export const Config = Schema.object({
   // The launch's requested Fishball port, or null (automatic); written by the launch overlay and
   // read by this row only, so it is not volatile and no settings form lists it.
   [EXPOSURE.requestedPortField]: Schema.natural(),
+  [EXPOSURE.trustedHostField]: Schema.string(),
 })
 // The provider-sync target's inject list is the one core's row had (no `sessionController`), so
 // moving it changed nothing it does; the row gates on no session service. `pluginManager` left

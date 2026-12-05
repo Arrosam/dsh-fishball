@@ -514,8 +514,12 @@ export const CHILD_MODEL = Object.freeze({
  * and the host answers (the reverse of the other channels); the host keeps them in `file` under the
  * runtime root for the next launch (src/native-runtime/exposure.js).
  * - `port`: the fixed port's bounds; a busy one launches on RUNTIME.automaticPort (Decision 1);
- * - `protocols`: the Exposed URL's schemes; a non-loopback host of it becomes `--trusted-host`;
- * - `requestedPortField`: the child-side row's config field with the launch's requested port;
+ * - `url`: core's Exposed URL rule (owned by core src/exposure/url.js; restated, keep in step):
+ *   https, or http only on a loopback host; no user or password; no `?` or `#` anywhere in the
+ *   text. A non-loopback host of a valid URL becomes `--trusted-host`. Each value is checked on its
+ *   own, and an invalid one reads as null (none), as core's own read of the setting does;
+ * - `requestedPortField` / `trustedHostField`: the child-side row's config fields with the
+ *   launch's requested port and the authority it passed as `--trusted-host`;
  * - `route`: the child's own authenticated routes (child-row.js), `launchVersion` their answer's.
  */
 export const EXPOSURE = Object.freeze({
@@ -528,8 +532,14 @@ export const EXPOSURE = Object.freeze({
   file: 'exposure.json',
   format: 1,
   port: Object.freeze({ min: 1024, max: 65535 }),
-  protocols: Object.freeze(['http:', 'https:']),
+  url: Object.freeze({
+    secure: 'https:',
+    plain: 'http:',
+    loopbackHosts: Object.freeze(['localhost', '127.0.0.1', '[::1]']),
+    forbidden: Object.freeze(['?', '#']),
+  }),
   requestedPortField: 'requestedPort',
+  trustedHostField: 'trustedHost',
   // DSH events after which core's settings may read differently (core follows the same two).
   events: Object.freeze(['loader/volatile-update', 'settings/document-updated']),
   route: Object.freeze({ launch: '/api/dsh-instance-child/launch', restart: '/api/dsh-instance-child/restart' }),

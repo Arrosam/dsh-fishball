@@ -16,7 +16,7 @@ const ROW = Object.freeze({
 // start's (launchOverlay `ports`), the one its `--port` names too (index.js launch).
 const WEB_CONFIG = Object.freeze({ host: RUNTIME.host, tls: undefined })
 /** An automatic launch: what a caller that names no port gets. */
-const AUTOMATIC = Object.freeze({ requestedPort: null, port: RUNTIME.automaticPort })
+const AUTOMATIC = Object.freeze({ requestedPort: null, port: RUNTIME.automaticPort, trustedHost: null })
 const WEB_RUNTIME_CONFIG = Object.freeze({ openBrowser: false, printUrl: false, publicUrl: undefined })
 /**
  * What the launch overlay carries (R-HOST-04; design §6.2; Q-5 and the isolation patches decided
@@ -37,8 +37,8 @@ const WEB_RUNTIME_CONFIG = Object.freeze({ openBrowser: false, printUrl: false, 
  *
  * Whole-row replacement preserves standard native configuration and tool declarations.
  * @param child - `{targetUrl}` for the child-side row ('' when there is no target)
- * @param ports - the start's `{requestedPort, port}` (exposure.js launchPort): the webserver row
- *   listens on `port`; the child-side row gets `requestedPort` to report it.
+ * @param ports - the start's `{requestedPort, port, trustedHost}` (index.js launch): the webserver
+ *   row listens on `port`; the child-side row gets `requestedPort` and `trustedHost` to report them.
  */
 export function launchOverlay(paths, record, childModule, limits, control, entries, child = { [HOSTED.targetField]: '' }, hmrRoots = [], ports = AUTOMATIC) {
   const rows = new Map()
@@ -93,7 +93,7 @@ export function launchOverlay(paths, record, childModule, limits, control, entri
       // admission route is up (child.js childReadiness), so a row that cannot load fails the
       // child's boot at once. A part of it that fails later is logged by the row and leaves the
       // child `starting`, which the host reports as a failed start at its startup bound.
-      { id: ROW.child, name: path.join(path.dirname(childModule), RUNTIME.snapshot.childRow), required: true, config: { ...child, [EXPOSURE.requestedPortField]: ports.requestedPort } },
+      { id: ROW.child, name: path.join(path.dirname(childModule), RUNTIME.snapshot.childRow), required: true, config: { ...child, [EXPOSURE.requestedPortField]: ports.requestedPort, [EXPOSURE.trustedHostField]: ports.trustedHost ?? null } },
     ] },
   ]
 }
