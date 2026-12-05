@@ -42,9 +42,10 @@ export const UI_GUARDS = Object.freeze({
 })
 
 /**
- * Core's `fishballInstance` service and the `apiVersion` whose `ui` member (`UI_SEAM.member`)
- * fishball-ui draws (K3 `index.d.ts`). fishball-ui reads the pairing from it (R-FIX-FUI); core's main
- * row takes both values from here. Its own object, because `UI_SEAM` is K3a's frozen set.
+ * Core's `fishballInstance` service name, which core's main row takes from here. `apiVersion` is the
+ * pre-MULTI-0 value (R-FIX-FUI) kept unchanged for readers of the old seam: core publishes 2 and no
+ * current reader uses this 1; bind through `FISHBALL_HOST` (./instance-follower) instead. Its own
+ * object, because `UI_SEAM` is K3a's frozen set.
  */
 export const UI_INSTANCE = Object.freeze({
   service: 'fishballInstance',

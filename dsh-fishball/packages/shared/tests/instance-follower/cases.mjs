@@ -11,11 +11,12 @@
  * - FOLLOW-ST-01: the walk present → replaced → removed → present, then FOLLOW-ST-02 one row per
  *   transition (incompatible replacements, unrelated services, a provider still loading, the row's
  *   own disposal);
- * - CORE-MISSING-DT-01: reportCoreMissing's one warning over appReady × core × moment.
+ * - CORE-MISSING-DT-01: reportCoreMissing's one warning over appReady × core × moment;
+ * - FOLLOW-HOST-01 / -02: the shared v2 host contract and followCore binding and reporting over it.
  */
 import assert from 'node:assert/strict'
 import { caseTest } from 'fishball-test-helpers/cases'
-import { followInstance } from 'fishball-shared/instance-follower'
+import { FISHBALL_HOST, followInstance } from 'fishball-shared/instance-follower'
 import { ABSENT_VERSION, API, BOUNDS, FIXTURE, HOST, PARTITIONS } from './constants.mjs'
 import { worldFor } from './world.mjs'
 
@@ -198,6 +199,22 @@ export function registerInstanceFollowerCases() {
       for (const step of steps) await STEP[step](w)
       assert.equal(w.warnings, expected, 'warnings after ' + (steps.join(', ') || 'load'))
       if (steps.at(-1) === 'core') assert.equal(w.binding.attached(), true, 'the late core is attached')
+    })
+  }
+
+  // ================================================================ FOLLOW-HOST-01 / -02: the shared v2 host
+  caseTest('FOLLOW-HOST-01', 'contract', 'FISHBALL_HOST is the frozen v2 contract: fishballInstance, apiVersion 2, internal/service, appReady', () => {
+    assert.deepEqual(FISHBALL_HOST, { ...HOST, apiVersion: API.current })
+    assert.ok(Object.isFrozen(FISHBALL_HOST), 'frozen')
+  })
+  for (const [row, core, attached, warnings] of [['compatible', API.current, true, 0], ['older', API.older, false, 1]]) {
+    caseTest('FOLLOW-HOST-02', row, `followCore with the default host, ${row} core at ready: ${attached ? 'attached' : 'not attached'}, ${warnings} warning(s)`, async (t) => {
+      const w = await worldFor(t, { appReady: true, viaFollowCore: true })
+      const instance = await w.provideCore(core)
+      await w.loadRow()
+      await w.ready()
+      assertBound(w, attached ? instance : null, row)
+      assert.equal(w.warnings, warnings, 'warnings after ready')
     })
   }
 }

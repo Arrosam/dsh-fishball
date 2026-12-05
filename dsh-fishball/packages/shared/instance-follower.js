@@ -1,9 +1,30 @@
 /**
  * fishball-shared's instance follower: the one implementation of "bind to a compatible
  * fishballInstance, report its absence once" (extension points §1). It lives in the library because
- * fishball-heartbeat, fishball-taskboard and fishball-consultant each use it and are separate packages
- * since the amenities split (the user, 2026-11-21); it imports nothing, so each member bundles it.
+ * the amenities (fishball-heartbeat, -taskboard, -consultant, -mail-triage) and fishball-ui's Node row
+ * use it and are separate packages since the amenities split (the user, 2026-11-21). It reads only the
+ * data-only ui-seam beside it, so each member that bundles the library has everything it needs.
  */
+import { SEAM_PAGE_STREAM, UI_INSTANCE } from './ui-seam.js'
+
+/**
+ * The host contract of core's current `fishballInstance` (MULTI-0, apiVersion 2): the one copy every
+ * Fishball row binds through, so a row cannot drift to another version and silently never attach.
+ * - `service`: core's service name (`UI_INSTANCE.service`);
+ * - `apiVersion`: the version core's main row publishes. It is `SEAM_PAGE_STREAM.apiVersion` (the
+ *   instance that carries the page member), never `UI_INSTANCE.apiVersion`, which still reads the
+ *   pre-MULTI-0 1 for old readers;
+ * - `serviceEvent`: Cordis' service-change event (both supported SDKs);
+ * - `appReady`: DSH's app-ready service (reportCoreMissing).
+ * A row that reads more host services extends it, `Object.freeze({...FISHBALL_HOST, profile: …})`;
+ * a row bound to another version passes its own host to followInstance / reportCoreMissing.
+ */
+export const FISHBALL_HOST = Object.freeze({
+  service: UI_INSTANCE.service,
+  apiVersion: SEAM_PAGE_STREAM.apiVersion,
+  serviceEvent: 'internal/service',
+  appReady: 'appReady',
+})
 
 /**
  * Keep one contribution bound to the live, compatible `fishballInstance` (extension points §1).
@@ -92,4 +113,20 @@ export function reportCoreMissing(ctx, host, binding, warn) {
   }
   // The disposer cancels a listener that has not fired when the row is disabled before ready.
   ctx.effect(() => appReady.onReady(check))
+}
+
+/**
+ * An amenity row's whole core binding: followInstance, then reportCoreMissing, over one host.
+ *
+ * @param {object} ctx - the row's Cordis context (`get`, `on`, `effect`).
+ * @param {(instance: object) => (() => void)} attach - as followInstance's.
+ * @param {() => void} warn - writes the row's one missing-core line (reportCoreMissing).
+ * @param {{service: string, apiVersion: number, serviceEvent: string, appReady: string}} [host]
+ *   defaults to FISHBALL_HOST; pass an extension of it when the row reads more services.
+ * @returns {{attached: () => boolean}} followInstance's binding.
+ */
+export function followCore(ctx, attach, warn, host = FISHBALL_HOST) {
+  const binding = followInstance(ctx, host, attach)
+  reportCoreMissing(ctx, host, binding, warn)
+  return binding
 }

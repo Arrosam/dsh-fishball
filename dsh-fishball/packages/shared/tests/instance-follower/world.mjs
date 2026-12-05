@@ -12,7 +12,7 @@
  */
 import { importDsh } from 'fishball-test-helpers/dsh'
 import { settle } from 'fishball-test-helpers/wait'
-import { followInstance, reportCoreMissing } from 'fishball-shared/instance-follower'
+import { followCore, followInstance, reportCoreMissing } from 'fishball-shared/instance-follower'
 import { ABSENT_VERSION, FIXTURE, HOST } from './constants.mjs'
 
 const { Context } = await importDsh('cordis')
@@ -24,9 +24,10 @@ const fakeInstance = (apiVersion, gen) => (apiVersion === ABSENT_VERSION ? { gen
  * A fresh host, disposed by `t`'s cleanup. Options: `apiVersion` (the row's host version),
  * `appReady` (provide the readiness stand-in),
  * `report` (also call reportCoreMissing), `failingAttaches` (the first n attach calls throw
- * ATTACH_FAILURE before contributing anything; each try is counted in `attempts`).
+ * FIXTURE.attachFailure before contributing anything; each try is counted in `attempts`),
+ * `viaFollowCore` (bind and report through followCore with its default host; `apiVersion` unused).
  */
-export async function worldFor(t, { apiVersion, appReady = false, report = false, failingAttaches = 0 }) {
+export async function worldFor(t, { apiVersion, appReady = false, report = false, failingAttaches = 0, viaFollowCore = false }) {
   const ctx = new Context()
   t.after(() => ctx.fiber.dispose())
   const ready = { fired: false, listeners: new Set() }
@@ -63,13 +64,16 @@ export async function worldFor(t, { apiVersion, appReady = false, report = false
       rowFiber = ctx.plugin({
         name: FIXTURE.row,
         apply(c) {
-          binding = followInstance(c, host, (instance) => {
+          const attach = (instance) => {
             if (++attempts <= failingAttaches) throw new Error(FIXTURE.attachFailure)
             const entry = { instance, disposed: 0 }
             attaches.push(entry)
             return () => { entry.disposed++ }
-          })
-          if (report) reportCoreMissing(c, host, binding, () => { warnings++ })
+          }
+          const warn = () => { warnings++ }
+          if (viaFollowCore) { binding = followCore(c, attach, warn); return }
+          binding = followInstance(c, host, attach)
+          if (report) reportCoreMissing(c, host, binding, warn)
         },
       })
       await rowFiber
