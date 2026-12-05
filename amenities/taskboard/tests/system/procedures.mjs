@@ -5,8 +5,7 @@
  * never from the implementation.
  */
 import assert from 'node:assert/strict'
-import { until } from 'fishball-test-helpers/wait'
-import { AUTHORED, BLOCKED_REASON, FIXTURE, PROCEDURE, SEND_BACK, STATUS, STORE, TARGET, TOOL, WAIT } from './constants.mjs'
+import { AUTHORED, BLOCKED_REASON, FIXTURE, PROCEDURE, SEND_BACK, STATUS, TARGET, TOOL, WAKE_ENTRY } from './constants.mjs'
 import { worker } from './cases.mjs'
 import { json } from './world.mjs'
 
@@ -48,6 +47,8 @@ export function assertStates(task, expected, why = 'step states') {
   const views = stepsOf(task)
   assert.deepEqual(Object.fromEntries(Object.keys(expected).map((n) => [n, views[n]?.state])), expected, why + ': ' + json(task?.procedure))
 }
+/** A todo task with an inline procedure of `spec` (see stagesOf); answers its id. */
+export const taskWith = (tb, label, spec) => procedureTask(tb, label, bodyOf(label, spec))
 /** §2.3: the step gate; §2.2: a step waiting on the owner. */
 export const gated = (t) => t?.status === STATUS.blocked && t.blockedReason === BLOCKED_REASON.nextStep
 export const inStepReview = (t) => t?.status === STATUS.blocked && t.blockedReason === BLOCKED_REASON.stepReview
@@ -85,19 +86,22 @@ export async function inReview(tb, id, name) {
   return { ...staffed, task, recordId }
 }
 
-// ---------------------------------------------------------------- the waiting panel, the stored board, wakes
+/** A gated task: [A] done, the single-step stage [B] open with no session. Answers {id, task}. */
+export async function gatedTask(tb, label) {
+  const id = await taskWith(tb, label, [['A'], ['B']])
+  await finish(tb, id, 'A')
+  const task = await tb.task(id)
+  assert.ok(gated(task), 'precondition: gated: ' + json(task))
+  return { id, task }
+}
+/** §2.6: a gate wake's entry: the head (blocked), the next-step text and the open step B's "no session" line. */
+export function assertGateEntry(notice, id, task) {
+  for (const part of [WAKE_ENTRY.head(id, task.title, STATUS.blocked), PROCEDURE.wakeText.nextStep, PROCEDURE.noSessionLine(stepIdOf(task, 'B'), 'B', PROCEDURE.state.open)]) {
+    assert.ok(notice.text.includes(part), 'the wake carries ' + json(part) + ': ' + notice.text)
+  }
+}
+
+// ---------------------------------------------------------------- the waiting panel, wakes
 /** Q8: the task's row in the Waiting-for-you provider (the task review row reused), or undefined. */
 export const waitingRow = async (tb, taskId) => (await tb.call('coreWaitingRows', { source: SEND_BACK.source })).find((r) => r.taskId === taskId)
-/** Q11: waits until the stored binding has ended and answers it (C §2 Binding; harness timing). */
-export async function endedBinding(tb, bindingId) {
-  let found
-  const ok = await until(async () => {
-    const raw = await tb.call('storageUnit', { domain: STORE.domain })
-    found = raw === null ? undefined : JSON.parse(raw).global?.bindings?.find((b) => b.bindingId === bindingId)
-    return Boolean(found?.endedAt)
-  }, WAIT.untilMs, WAIT.pollMs)
-  assert.ok(ok, 'the stored binding ended: ' + json(found))
-  return found
-}
 /** The wake notices naming `id` since `mark`. */
-export const wakesOf = async (tb, id, mark) => (await tb.noticesOf(id, mark)).filter((n) => n.wake === true)

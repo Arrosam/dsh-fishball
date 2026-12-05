@@ -5,20 +5,20 @@
 // and WAKE_GAP_MS has passed since the last accepted wake; later completed turns wake again (R1). A setup after an error
 // turn or the owner's Stop (whose pause outlives the restart) holds no stop, and a reload whose last turn end was already
 // used by a wake does not wake again. Technique: ST over one scenario home (start → cut turn → restart → owner turn →
-// owner Stop → restart → owner turn → restart → error turn → restart). The gap and a used stop across a restart are
-// also scheduler rows (wake-persist TBWP-BVA-02, TBWP-ST-03). No implementation file was read.
+// owner Stop → restart → owner turn → restart → error turn → restart). The real restarts prove how the host's stored turn
+// ends are read (cut, Stop, completed-and-used, error); the elapsed-time side of each negative is proven at the scheduler
+// seam (wake-persist TBWP-BVA-02, TBWP-ST-03, TBWP-ST-04: nothing at 29 999 ms, at 30 000 ms or after). So a negative row
+// here waits only until a held stop would be due (the gap since the last wake before the restart), not a whole gap from
+// the setup. No implementation file was read.
 import assert from 'node:assert/strict'
 import { caseTest } from 'fishball-test-helpers/cases'
 import { scenario } from 'fishball-test-helpers/dsh-world'
-import { sleep } from 'fishball-test-helpers/wait'
 import { DSH, FAKE_CORE, FIXTURE, SESSION_STATE, STATUS, TARGET, TURN_END, WAIT, WAKE_ENTRY, WAKE_GAP_MS, WAKE_TEXT } from './system/constants.mjs'
 import { sessionOf, worker } from './system/cases.mjs'
 import { Taskboard, json, worldOptions } from './system/world.mjs'
 
-/** Harness: five boots and three whole gaps run inside the first case that reads the scenario. */
+/** Harness: five boots and the gaps they wait out run inside the first case that reads the scenario. */
 const T = { timeout: WAIT.testMs * 4 }
-const wakeNotices = (notices) => notices.filter((n) => n.wake === true)
-const wakesOf = async (tb, f) => wakeNotices(await tb.noticesOf(f.task))
 const lastEnd = async (tb, f) => (await tb.call('turnEnds', { sessionId: f.manager })).at(-1) ?? null
 /**
  * R2 a: the two stored ends of a turn the host's stop cut. The world's held model request ignores the abort, so the
@@ -37,13 +37,18 @@ async function restart(boot, f) {
   await tb.startManager(f.manager)
   return { tb, end: await lastEnd(tb, f) }
 }
-/** The wakes naming the task after a whole WAKE_GAP_MS from now (a held stop would have woken by then). */
-async function wakesAfterAGap(tb, f) {
+/**
+ * The wakes naming the task once a stop held by the setup would have woken: R2 defers it at most to WAKE_GAP_MS after
+ * the last accepted wake (f.lastWakeAt, recorded before the restart), and an idle Fishball is woken at once after that.
+ */
+async function wakesWhenDue(tb, f) {
   await tb.quiet()
-  await sleep(WAKE_GAP_MS + WAIT.gapMarginMs)
+  await tb.wakeGap(f.lastWakeAt)
   await tb.quiet()
-  return wakesOf(tb, f)
+  return tb.wakesOf(f.task)
 }
+/** Records the newest wake of this boot for the next restart's wakesWhenDue (none: the earlier record stands). */
+async function recordLastWake(tb, f) { f.lastWakeAt = Math.max(f.lastWakeAt ?? 0, await tb.lastWakeAt()) }
 
 const restarted = scenario('tb-wake-restart', [
   // Start: an in_progress task attached to an idle session; then a manager turn left running when DSH shuts down.
@@ -55,7 +60,7 @@ const restarted = scenario('tb-wake-restart', [
     f.session = await worker(tb)
     await tb.attach(f.task, f.session, TARGET.a.targetId)
     await tb.quiet()
-    f.firstWakes = await wakesOf(tb, f)
+    f.firstWakes = await tb.wakesOf(f.task)
     await tb.heldTurn()
   },
   // Restart after the cut turn (R2 a): the wake with no new turn, then R1 at the owner's completed turn; the owner's Stop.
@@ -68,27 +73,29 @@ const restarted = scenario('tb-wake-restart', [
     await tb.quiet()
     const mark = await tb.noticeMark()
     await tb.ownerTurn()
-    f.turnWakes = wakeNotices(await tb.noticesOf(f.task, mark))
+    f.turnWakes = await tb.wakesOf(f.task, mark)
     await tb.ownerStop()
     f.pausedBefore = (await tb.read()).paused
+    await recordLastWake(tb, f)
   },
   // Restart after the owner's Stop (R2 b): paused, no wake for a whole gap; the owner's own turn clears it and wakes.
   async (boot, f) => {
     const { tb, end } = await restart(boot, f)
-    f.stopped = { end, paused: (await tb.read()).paused, wakes: await wakesAfterAGap(tb, f) }
+    f.stopped = { end, paused: (await tb.read()).paused, wakes: await wakesWhenDue(tb, f) }
     await tb.ownerTurn()
-    f.spoken = { paused: (await tb.read()).paused, wakes: await wakesOf(tb, f) }
+    f.spoken = { paused: (await tb.read()).paused, wakes: await tb.wakesOf(f.task) }
+    await recordLastWake(tb, f)
   },
   // Reload after a used stop (R2 c): the last turn end is the completed turn that already woke; then an error turn.
   async (boot, f) => {
     const { tb, end } = await restart(boot, f)
-    f.used = { end, wakes: await wakesAfterAGap(tb, f) }
+    f.used = { end, wakes: await wakesWhenDue(tb, f) }
     await tb.failedTurn()
   },
   // Restart after an error turn (R2 b): no stop, no wake.
   async (boot, f) => {
     const { tb, end } = await restart(boot, f)
-    f.failed = { end, wakes: await wakesAfterAGap(tb, f) }
+    f.failed = { end, wakes: await wakesWhenDue(tb, f) }
   },
 ])
 
@@ -112,7 +119,7 @@ caseTest('TBW-RS-02', 'then every completed stop', 'R1 after the restart: the ow
   assert.notEqual(next.dedupeKey, f.cut.wake.dedupeKey, 'a new dedupe key')
   assert.ok(next.at - f.cut.wake.at >= WAKE_GAP_MS, 'spaced by the gap: ' + (next.at - f.cut.wake.at) + ' ms')
 })
-caseTest('TBW-RS-03', 'restart after the owner\'s Stop', 'the last stored turn/end is the owner\'s Stop (aborted, cause user) and its pause outlives the restart: no wake for a whole WAKE_GAP_MS after the setup; the owner\'s own turn clears the pause and wakes once', T, async () => {
+caseTest('TBW-RS-03', 'restart after the owner\'s Stop', 'the last stored turn/end is the owner\'s Stop (aborted, cause user) and its pause outlives the restart: no wake by the time a held stop would be due (WAKE_GAP_MS after the last wake; the elapsed-time boundary: TBWP-ST-04); the owner\'s own turn clears the pause and wakes once', T, async () => {
   const f = await restarted(); assert.ifError(f.error)
   assert.deepEqual([f.stopped.end?.kind, f.stopped.end?.cause], [TURN_END.aborted, DSH.userKind], 'precondition: the owner\'s Stop ended the last turn: ' + json(f.stopped.end))
   assert.ok(f.pausedBefore && f.stopped.paused, 'paused before and after the restart: ' + json([f.pausedBefore, f.stopped.paused]))
@@ -120,12 +127,12 @@ caseTest('TBW-RS-03', 'restart after the owner\'s Stop', 'the last stored turn/e
   assert.equal(f.spoken.paused, null, 'the owner\'s turn clears the pause')
   assert.equal(f.spoken.wakes.length, 1, 'one wake after the owner speaks: ' + json(f.spoken.wakes.map((n) => n.text)))
 })
-caseTest('TBW-RS-04', 'reload after a used stop', 'a restart whose last stored turn/end is the completed turn that already woke Fishball wakes nothing for a whole WAKE_GAP_MS', T, async () => {
+caseTest('TBW-RS-04', 'reload after a used stop', 'a restart whose last stored turn/end is the completed turn that already woke Fishball wakes nothing by the time a held stop would be due (the elapsed-time boundary: TBWP-ST-03)', T, async () => {
   const f = await restarted(); assert.ifError(f.error)
   assert.equal(f.used.end?.kind, TURN_END.completed, 'precondition: the last turn completed: ' + json(f.used.end))
   assert.deepEqual(f.used.wakes, [], 'the used stop wakes no more')
 })
-caseTest('TBW-RS-05', 'restart after an error turn', 'a restart whose last stored turn/end is an error holds no stop: no wake for a whole WAKE_GAP_MS', T, async () => {
+caseTest('TBW-RS-05', 'restart after an error turn', 'a restart whose last stored turn/end is an error holds no stop: no wake by the time a held stop would be due (the elapsed-time boundary: TBWP-ST-04)', T, async () => {
   const f = await restarted(); assert.ifError(f.error)
   assert.equal(f.failed.end?.kind, TURN_END.error, 'precondition: the last turn failed: ' + json(f.failed.end))
   assert.deepEqual(f.failed.wakes, [], 'no wake after an error turn')

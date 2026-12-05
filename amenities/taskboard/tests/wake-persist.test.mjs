@@ -97,6 +97,28 @@ test('TBWP-ST-03: R2 c: after a restart the setup reads the stop that already wo
   wakesSoFar(fixture, 1, 'a used stop wakes no more')
 })
 
+// R2 b at the seam (the elapsed-time side of wake-restart TBW-RS-03 and RS-05): a setup whose last stored turn end is no
+// stop (an error, or the owner's Stop whose pause outlives the restart) is an evaluation with no key, here with
+// Fishball idle (error) or not deliverable (paused). The system rows prove which stored ends are no stop.
+for (const [label, paused] of [['an error turn', false], ['the owner\'s Stop, paused', true]]) {
+  test('TBWP-ST-04: R2 b: a restart after ' + label + ' holds no stop: no wake at 29 999 ms, at 30 000 ms or a gap later' + (paused ? '; the owner\'s next completed turn wakes' : ''), async (t) => {
+    const { fixture, gate } = await firedTask(t)
+    fixture.restart()
+    gate.idle = !paused
+    await fixture.evaluate()
+    for (const [step, label] of [[WAKE_GAP_MS - 1, '29 999 ms'], [1, '30 000 ms'], [WAKE_GAP_MS, 'a gap later']]) {
+      fixture.advance(step)
+      t.mock.timers.tick(step)
+      await fixture.evaluate()
+      wakesSoFar(fixture, 1, 'no wake at ' + label)
+    }
+    if (!paused) return
+    gate.idle = true
+    await fixture.evaluate('owner')
+    wakesSoFar(fixture, 2, 'the owner\'s completed turn wakes')
+  })
+}
+
 test('TBWP-ST-01: R5 a: the condition resolved (the task left in_progress) ends the repeats; a later stop wakes nothing', async (t) => {
   const { fixture } = await firedTask(t)
   fixture.advance(WAKE_GAP_MS)
