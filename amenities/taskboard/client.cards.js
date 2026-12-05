@@ -11,7 +11,7 @@ window.__ModuleLoader__.load({
       React, h, ui, BOARD, S, HOOK, statuses, list, isOpen, openStatusesOf, statusText, classes,
       projectTarget, button, iconButton, chevron, disclosure, Chip, codePoints, overChars, sendable,
       SessionList, wakeText, runningText, runningOf, countText, tallyText, Glyph, DeleteDialog, marked,
-      StepBadge, LoopMark, sessionsOfStep, isStepReview, currentStepsOf, TaskApprove, StepApprove,
+      StepBadge, LoopMark, sessionsOfStep, isStepReview, currentStepsOf, REVIEW_DECISION, Approve,
     }) {
       const {
         IconArchiveOutlineRegular, IconCheckCircleFillRegular, IconChevronRightOutlineRegular,
@@ -147,7 +147,7 @@ window.__ModuleLoader__.load({
 
       /** The owner's controls of an open card: Approve immediately left of Drop on a task awaiting review; else Drop alone. */
       const OwnerActions = ({ task, kind, view }) => (task.status === BOARD.awaitingReview
-        ? h('span', { className: S.owners }, h(TaskApprove, { task, view }), h(OwnerSlot, { task, kind, view }))
+        ? h('span', { className: S.owners }, h(Approve, { view, decision: REVIEW_DECISION.task(view, task) }), h(OwnerSlot, { task, kind, view }))
         : h(OwnerSlot, { task, kind, view }))
 
       /**
@@ -179,7 +179,7 @@ window.__ModuleLoader__.load({
           steps.length > 0 ? h('ul', { className: S.cardSteps }, steps.map((step) => h('li', { key: step.id, className: S.cardStep, [HOOK.step]: step.id, [HOOK.stepState]: step.state },
             h('div', { className: S.cardStepHead },
               h('span', { className: S.stepName }, step.name), step.review ? h(LoopMark, { t }) : null, h(StepBadge, { t, state: step.state }),
-              isStepReview(step) ? h(StepApprove, { view, task, step }) : null),
+              isStepReview(step) ? h(Approve, { view, decision: REVIEW_DECISION.step(view, task, step) }) : null),
             h(StepSessions, { t, sessions: sessionsOfStep(task, step), step })))) : null)
       }
 
