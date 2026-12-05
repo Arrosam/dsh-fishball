@@ -43,8 +43,8 @@ const SETTINGS_CHUNK = 'client.fishball-settings.js'
 const CLIENT_COPIES = Object.freeze([
   Object.freeze({ from: 'dsh-fishball-instance/packages/dsh-instance/' + SETTINGS_CHUNK,
     to: 'dsh-fishball/packages/core/' + SETTINGS_CHUNK, fromId: 'dsh-instance', toId: 'fishball-core' }),
-  Object.freeze({ from: 'amenities/connector-amenities/client.settings.js', to: 'client.amenities.js',
-    fromId: 'dsh-connector-amenities', toId: 'dsh-fishball-bundle' }),
+  Object.freeze({ from: 'dsh-connector/packages/dsh-connector/client.amenities.js', to: 'client.amenities.js',
+    fromId: 'dsh-agent-connector', toId: 'dsh-fishball-bundle' }),
 ])
 
 function pendingCopies(root) {

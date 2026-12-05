@@ -1,6 +1,6 @@
 /**
  * dsh-connector's browser half (task C-TOKENS-REVEAL; design §5.9, §28; requirements 1.27, 1.28 R2;
- * R-ARCH-03, R-CON-10, R-TOK-03, R-TOK-11). It does three things, and works with dsh-connector-ui
+ * R-ARCH-03, R-CON-10, R-TOK-03, R-TOK-11). It does four things, and works with dsh-connector-ui
  * uninstalled:
  * 1. its own plugin settings page: the Plugins page's `plugins.bundle.config` entry for the connector's
  *    own bundle, keyed `dsh-agent-connector`, while DSH serves that bundle's settings (below);
@@ -9,7 +9,9 @@
  *    connector install has it"), so every DSH with the connector shows it, with or without Embed UI;
  * 3. the one home of the browser helpers over the connector UI backend (`UI_CLIENT`, exported as
  *    `ui`): the snapshot stream, the POST helper and the value store. The marks part and
- *    dsh-connector-ui's shell and attention part all draw from it, so a page opens one stream.
+ *    dsh-connector-ui's shell and attention part all draw from it, so a page opens one stream;
+ * 4. the amenities part (client.amenities.js): the Configure pages of its bundled members
+ *    dsh-connector-adapter and dsh-connector-watchdog (packaging-bundle, 2026-12-05).
  *
  * Each token has a compact summary and an expandable editor for its label and quick-access override.
  * Label saves and staged list saves use the DSH config form; overrides use the connector settings route.
@@ -278,6 +280,12 @@ window.__ModuleLoader__.load({
     const MOVE = Object.freeze({ up: -1, down: 1 })
     /** The marks part's chunk (beside this file: DSH serves only client.<name>.js there), its effect label and its load-failure line. */
     const MARKS = Object.freeze({ chunk: './client.marks.js', effect: 'dsh-connector: marks part', unavailable: 'dsh-connector: part unavailable' })
+    /**
+     * The settings pages of the bundled members (client.amenities.js: dsh-connector-adapter and
+     * dsh-connector-watchdog have no browser code). The connector depends on both and its patch
+     * inserts their rows, so it carries their pages, as the dsh-connector-amenities umbrella did.
+     */
+    const AMENITIES = Object.freeze({ chunk: './client.amenities.js', effect: 'dsh-connector: amenities part', unavailable: MARKS.unavailable })
 
     const en = {
       title: 'Connector',
@@ -1220,21 +1228,23 @@ window.__ModuleLoader__.load({
     }
 
     /**
-     * The marks part (client.marks.js) as a sub-plugin while this row runs, as dsh-connector-ui
+     * One chunk's part (MARKS or AMENITIES) as a sub-plugin while this row runs, as dsh-connector-ui
      * starts its parts: the load is held by an effect, so a chunk that arrives after the row stopped
-     * starts nothing, and a chunk that fails to load loses only the marks, logged once.
+     * starts nothing, and a chunk that fails to load loses only that part, logged once.
+     * @param plugin - the part to start, from the loaded chunk's module.
      */
-    function startMarks(ctx) {
+    function startPart(ctx, part, plugin) {
       ctx.effect(() => {
         let live = true
-        require.async(MARKS.chunk).then((module) => { if (live) ctx.plugin(module.marksPart(UI_CLIENT)) })
-          .catch((error) => { ctx.logger?.warn?.(MARKS.unavailable, MARKS.chunk, error) })
+        require.async(part.chunk).then((module) => { if (live) ctx.plugin(plugin(module)) })
+          .catch((error) => { ctx.logger?.warn?.(part.unavailable, part.chunk, error) })
         return () => { live = false }
-      }, MARKS.effect)
+      }, part.effect)
     }
 
     function apply(ctx) {
-      startMarks(ctx)
+      startPart(ctx, MARKS, (module) => module.marksPart(UI_CLIENT))
+      startPart(ctx, AMENITIES, (module) => module.amenitiesPart(PAGE.packageName))
       const t = ctx.locale.bind(PAGE.locale)
       ctx.effect(() => ctx.locale.register(PAGE.locale, { en, zh }), PAGE.effect.locale)
       // Registered only while DSH serves the row's settings, so a deployment without the row shows
@@ -1265,4 +1275,4 @@ window.__ModuleLoader__.load({
     return { name: PAGE.id, inject: ['slots', 'locale', 'configForms'], apply, ui: UI_CLIENT }
   },
 })
-/* Side-chunk stamp (DSH revisions client.*.js by client.js alone; scripts/client-stamps.mjs): c50282c783a99a06 */
+/* Side-chunk stamp (DSH revisions client.*.js by client.js alone; scripts/client-stamps.mjs): 8bd0dd495b13b948 */

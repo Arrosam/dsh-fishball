@@ -17,15 +17,16 @@ function installMarkdown(packages) {
 
 Supported: DeepSeek Harness (DSH) ${SDKS.join(' and ')}.
 
-## Managed DSH (connector + connector UI components)
+## Managed DSH (connector + connector UI components, with dsh-connector-adapter and dsh-connector-watchdog)
+
+The connector bundles both amenities and loads them; remove an older \`dsh-connector-amenities\` first
+(\`dsh plugin remove dsh-connector-amenities\`): it would insert the same rows and DSH would not start.
 
 ${installBlocks('managed', packages)}
 
-## Amenities, all together (the dsh-connector-amenities umbrella: the adapter and the watchdog)
-
-${installBlocks('amenities', packages)}
-
 ## One amenity on its own
+
+Install an amenity either through the connector or on its own, not both: each would insert the same rows.
 
 dsh-connector-adapter:
 

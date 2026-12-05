@@ -1,5 +1,10 @@
-// Generated from amenities/connector-amenities/client.settings.js; run node scripts/client-stamps.mjs.
-/** Canonical Adapter and Watchdog client. The root bundle ships this chunk with a different loader id and chunk name. */
+// Generated from dsh-connector/packages/dsh-connector/client.amenities.js; run node scripts/client-stamps.mjs.
+/**
+ * The settings pages of the connector's bundled members, dsh-connector-adapter and
+ * dsh-connector-watchdog, which have no browser code of their own. dsh-agent-connector's client
+ * starts this part (it depends on and bundles both, and its patch inserts their rows); the root
+ * bundle ships a generated copy under its own loader id (scripts/client-stamps.mjs).
+ */
 globalThis.__ModuleLoader__?.load({
   id: 'dsh-fishball-bundle',
   chunk: 'client.amenities.js',
@@ -9,7 +14,8 @@ globalThis.__ModuleLoader__?.load({
       Button, Input, SettingsForm, SettingsFormModel, SettingsValueField, settingsNumberField, settingsTextField,
     } = require('@deepseek-ai/dsh-client-ui-primitives')
     const h = React.createElement
-    const STANDALONE = 'dsh-connector-amenities'
+    /** The connector's own package: the origin whose editors yield to the embedded bundle's. */
+    const STANDALONE = 'dsh-agent-connector'
     const PART = Object.freeze({
       inject: Object.freeze(['slots', 'locale', 'configForms', 'settingsSchema']),
       rows: Object.freeze([
@@ -17,13 +23,16 @@ globalThis.__ModuleLoader__?.load({
         Object.freeze({ id: 'dsh-connector-watchdog', order: 40, heading: 'heading.watchdog' }),
       ]),
       rowKeySeparator: '#',
-      slot: Object.freeze({ bundle: 'plugins.bundle.config', row: 'plugins.row.config', editor: 'fishball.settings.editor' }),
+      // No plugins.bundle.config entry: that key is the host bundle's own page (the connector's settings, the root's tabs).
+      slot: Object.freeze({ row: 'plugins.row.config', editor: 'fishball.settings.editor' }),
       summaryView: 'summary',
+      // Own dictionaries, never the connector's or the bundle's page namespaces.
+      standaloneLocale: 'dsh-agent-connector-amenities',
       embeddedLocale: 'dsh-fishball-bundle-amenities',
       // List cells elect the lowest priority for each id: prefer the embedded editor when
       // both origins are live, without taking away either Plugins Configure entry.
       priority: Object.freeze({ embedded: 0, standalone: 1 }),
-      effect: Object.freeze({ locale: ': locale', hint: ': hint', page: ': settings page ' }),
+      effect: Object.freeze({ locale: ': locale', page: ': settings page ' }),
     })
     /**
      * The page is built from the schema DSH serves for the namespace (dsh-settings: only the row's
@@ -63,7 +72,6 @@ globalThis.__ModuleLoader__?.load({
     /** DSH's theme tokens and its settings-field type steps (12/18 captions), as dsh-agent-connector's page uses them. */
     const STYLE = Object.freeze({
       page: Object.freeze({ display: 'grid', gap: '24px' }),
-      hintLine: Object.freeze({ margin: 0, fontSize: '13px', opacity: 0.78 }),
       list: Object.freeze({ display: 'grid', gap: '8px' }),
       select: Object.freeze({
         boxSizing: 'border-box', width: '100%', height: '34px', padding: '0 12px', border: '.5px solid var(--dsw-alias-border-l4)',
@@ -107,7 +115,6 @@ globalThis.__ModuleLoader__?.load({
     const en = {
       'heading.adapter': 'Adapter',
       'heading.watchdog': 'Watchdog',
-      hint: 'This installs the DSH Connector amenities, dsh-connector-adapter and dsh-connector-watchdog (each also installable on its own). Open a component below to configure it.',
       'summary.dsh-connector-adapter': 'Signs this DSH in to other DSHs\' connectors.',
       'summary.dsh-connector-watchdog': 'Supervises managed sessions for their managers.',
       'field.clientMetadataUrl': 'Client metadata URL',
@@ -143,7 +150,6 @@ globalThis.__ModuleLoader__?.load({
     const zh = {
       'heading.adapter': '适配器',
       'heading.watchdog': 'Watchdog',
-      hint: '此插件一并安装 DSH Connector 的附加组件 dsh-connector-adapter 与 dsh-connector-watchdog（二者也可单独安装）。点开下方的组件即可配置它。',
       'summary.dsh-connector-adapter': '让此 DSH 登录其他 DSH 的 connector。',
       'summary.dsh-connector-watchdog': '为管理者监督其管理的会话。',
       'field.clientMetadataUrl': '客户端元数据地址',
@@ -497,7 +503,7 @@ globalThis.__ModuleLoader__?.load({
 
     function amenitiesPart(bundleId) {
       const standalone = bundleId === STANDALONE
-      const locale = standalone ? STANDALONE : PART.embeddedLocale
+      const locale = standalone ? PART.standaloneLocale : PART.embeddedLocale
       return {
         name: bundleId + ': amenities settings',
         inject: [...PART.inject],
@@ -506,9 +512,6 @@ globalThis.__ModuleLoader__?.load({
           /** Registers one entry in slot `name` while it is injected; returns its disposer. */
           const fill = (name, options, render) => ctx.slots.inject(name, () => ctx.slots.register({ name, locale, ...options }, render))
           ctx.effect(() => ctx.locale.register(locale, { en, zh }), bundleId + PART.effect.locale)
-          if (standalone) {
-            ctx.effect(() => fill(PART.slot.bundle, { key: bundleId }, () => h('p', { style: STYLE.hintLine }, t('hint'))), bundleId + PART.effect.hint)
-          }
           for (const { id: rowId, order, heading } of PART.rows) {
             // Only the owning namespace gates an editor; either row can be installed on its own.
             ctx.effect(() => ctx.configForms.whileServed([rowId], () => {

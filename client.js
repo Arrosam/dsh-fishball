@@ -5,8 +5,9 @@
  *    presents both the Fishball instance settings (`dsh-instance`) and the Connector / Token
  *    settings (`dsh-agent-connector`) in an accessible tab switcher without requiring users to
  *    navigate into separate sub-bundles.
- * 2. Loads `./client.amenities.js` so `dsh-connector-adapter` and `dsh-connector-watchdog` in
- *    the Components section keep their clickable Configure pages (`plugins.row.config`).
+ * 2. Loads `./client.amenities.js` (a generated copy of dsh-agent-connector's, scripts/client-stamps.mjs)
+ *    so `dsh-connector-adapter` and `dsh-connector-watchdog` in the Components section keep their
+ *    clickable Configure pages (`plugins.row.config`).
  */
 window.__ModuleLoader__.load({
   id: 'dsh-fishball-bundle',
@@ -168,4 +169,4 @@ window.__ModuleLoader__.load({
     return { name: BUNDLE.id, inject: ['slots', 'locale'], apply }
   },
 })
-/* Side-chunk stamp (DSH revisions client.*.js by client.js alone; scripts/client-stamps.mjs): d3dd54944fc0706f */
+/* Side-chunk stamp (DSH revisions client.*.js by client.js alone; scripts/client-stamps.mjs): b5de541c81a613b2 */

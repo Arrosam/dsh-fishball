@@ -1,7 +1,7 @@
 {
   "name": "dsh-fishball-bundle",
   "version": "1.1.0-alpha.1",
-  "description": "All-in-one Fishball embedded edition for DeepSeek Harness (DSH): bundles dsh-agent-connector, dsh-connector-adapter, dsh-connector-watchdog, and dsh-instance in one install.",
+  "description": "All-in-one Fishball embedded edition for DeepSeek Harness (DSH): bundles dsh-agent-connector (with its dsh-connector-adapter and dsh-connector-watchdog) and dsh-instance in one install.",
   "icon": "./assets/fishball-icon.svg",
   "license": "MIT",
   "repository": {
@@ -35,10 +35,9 @@
     "node": ">=22.14",
     "dsh": ">=0.2.2-rc.3 <0.2.3-0"
   },
+  "//dependencies": "dsh-agent-connector brings (and bundles) dsh-connector-adapter and dsh-connector-watchdog (docs/design/packaging-bundle). This patch still inserts their rows: DSH applies only a direct dependency's patch, and the rows resolve through the connector's dependency closure.",
   "dependencies": {
     "dsh-agent-connector": "1.1.0-alpha.1",
-    "dsh-connector-adapter": "1.1.0-alpha.1",
-    "dsh-connector-watchdog": "1.1.0-alpha.1",
     "dsh-instance": "1.1.0-alpha.1"
   },
   "peerDependencies": {
@@ -88,7 +87,6 @@
     "amenities/mail-triage",
     "amenities/taskboard",
     "amenities/consultant",
-    "amenities/fishball-amenities",
     "dsh-fishball/packages/shared",
     "dsh-fishball/packages/test-helpers",
     "dsh-fishball/packages/integration-*",
@@ -101,7 +99,6 @@
     "dsh-connector/packages/dsh-connector-shared",
     "dsh-connector/packages/dsh-connector-test-helpers",
     "dsh-connector/integration/*",
-    "amenities/connector-amenities",
     "amenities/watchdog",
     "dsh-fishball-instance/packages/*",
     "dsh-fishball-instance/integration/*"

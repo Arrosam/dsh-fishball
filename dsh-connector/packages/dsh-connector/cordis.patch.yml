@@ -1,7 +1,30 @@
+# The connector's rows, and the rows of the plugins it depends on (dsh-connector-adapter,
+# dsh-connector-watchdog), each its own package. DSH makes only a profile's direct dependencies
+# bundles, so the connector brings its members' rows in its own patch (as DSH's dsh-cua-bundle does);
+# each member installed alone uses its own patch instead. The member rows repeat each member's own
+# cordis.patch.yml and the root bundle's: change them together. Do not also install a member as a
+# direct dependency beside the connector: both would insert the same rows.
 - insert:
     - id: dsh-connector
       name: 'dsh-agent-connector'
       config: {}
     - id: dsh-connector-ui
       name: ./ui/index.js
+      config: {}
+    - id: dsh-connector-adapter
+      name: 'dsh-connector-adapter'
+      config: {}
+    - id: preset-watchdog
+      name: '@deepseek-ai/dsh-agent-preset'
+      config:
+        id: watchdog
+        name: Watchdog
+        description: Supervises a managed session for its manager (dsh-connector-watchdog).
+        order: 90
+        plugins:
+          - id: tool-fs
+            name: '@deepseek-ai/dsh-tool-fs'
+            config: { read: true, readImage: true, write: false, edit: false }
+    - id: dsh-connector-watchdog
+      name: 'dsh-connector-watchdog'
       config: {}

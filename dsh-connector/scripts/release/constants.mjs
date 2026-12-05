@@ -9,19 +9,18 @@ export const RELEASE_ROOT = path.join(REPO, '.runtime', 'release')
 
 export const PACKAGES = Object.freeze([
   Object.freeze({ key: 'dshShared', folder: 'dsh-connector/packages/dsh-connector-shared', library: true }),
-  Object.freeze({ key: 'connector', folder: 'dsh-connector/packages/dsh-connector' }),
+  // The amenities before the connector, which depends on and bundles them (docs/design/packaging-bundle).
   Object.freeze({ key: 'adapter', folder: 'dsh-connector/packages/dsh-connector-adapter' }),
   Object.freeze({ key: 'watchdog', folder: 'amenities/watchdog' }),
-  Object.freeze({ key: 'amenities', folder: 'amenities/connector-amenities' }),
+  Object.freeze({ key: 'connector', folder: 'dsh-connector/packages/dsh-connector' }),
 ])
 
 export const HOSTED_SET = Object.freeze([])
 export const SET_CARRIER = null
 
 export const INSTALL_SETS = Object.freeze({
+  // The connector bundles its amenities, so its one tarball installs them all; each can also be installed alone.
   managed: Object.freeze(['connector']),
-  // The umbrella installs its amenities; each can also be installed alone.
-  amenities: Object.freeze(['adapter', 'watchdog', 'amenities']),
   adapter: Object.freeze(['adapter']),
   watchdog: Object.freeze(['watchdog']),
 })

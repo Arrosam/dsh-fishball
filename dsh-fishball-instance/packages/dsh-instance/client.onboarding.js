@@ -50,7 +50,8 @@ window.__ModuleLoader__.load({
 
     const WATCHDOG_PLUGIN = Object.freeze({
       standalone: 'dsh-connector-watchdog',
-      umbrella: 'dsh-connector-amenities',
+      // The bundle that carries Watchdog's row besides its own: the connector depends on and bundles it.
+      umbrella: 'dsh-agent-connector',
       rowId: 'dsh-connector-watchdog',
       phaseFailed: 'failed',
       phasePending: 'pending',
@@ -319,7 +320,7 @@ window.__ModuleLoader__.load({
       'watchdog.lead': 'Watchdog supervises sessions you hand over to Fishball and can automatically handle in-scope permission approvals using its own dedicated model.',
       'watchdog.label': 'Watchdog model',
       'watchdog.disabled': 'Disabled (no model selected)',
-      'watchdog.tip': 'A fast, lightweight model works great for Watchdog checks. You can change or disable this anytime in Plugins → dsh-connector-amenities.',
+      'watchdog.tip': 'A fast, lightweight model works great for Watchdog checks. You can change or disable this anytime in Plugins, under dsh-connector-watchdog.',
       'watchdog.checking': 'Checking Watchdog status…',
       'watchdog.loading': 'Loading models from this DSH…',
       'watchdog.none': 'No models are configured in this DSH yet.',
@@ -327,9 +328,9 @@ window.__ModuleLoader__.load({
       'watchdog.saved': 'Watchdog model saved.',
       'watchdog.saveFailed': 'Could not save the Watchdog model. Please try again.',
       'watchdog.missing': 'Watchdog (dsh-connector-watchdog) is not installed in this DSH.',
-      'watchdog.missingHint': 'Continue without it for now. To add it later, open Plugins in this DSH and install dsh-connector-amenities (it includes Watchdog), then choose its model in Plugins → dsh-connector-amenities.',
+      'watchdog.missingHint': 'Continue without it for now. To add it later, install dsh-agent-connector (it includes Watchdog) from Plugins in this DSH, then choose Watchdog\'s model under dsh-connector-watchdog.',
       'watchdog.notEnabled': 'Watchdog is installed, but currently disabled.',
-      'watchdog.notEnabledHint': 'Continue for now. To use it, enable dsh-connector-amenities / dsh-connector-watchdog in Plugins and choose its model there.',
+      'watchdog.notEnabledHint': 'Continue for now. To use it, enable dsh-connector-watchdog in Plugins and choose its model there.',
       'watchdog.error': 'Watchdog encountered a loading error and is currently unavailable.',
       'watchdog.errorHint': 'Continue for now, and check Watchdog\'s status in Plugins to resolve the issue and configure it later.',
       'watchdog.schemaOld': 'The currently loaded Watchdog version does not expose a dedicated model setting yet. Continue for now and configure it once updated.',
@@ -407,7 +408,7 @@ window.__ModuleLoader__.load({
       'watchdog.lead': 'Watchdog 会在后台监督交由 Fishball 托管的会话，并使用独立模型自动判断并处理授权范围内的权限请求。',
       'watchdog.label': 'Watchdog 模型',
       'watchdog.disabled': '未配置（暂不启用 Watchdog）',
-      'watchdog.tip': '建议为 Watchdog 选择响应较快、性价比高的模型。之后随时可在“插件 → dsh-connector-amenities”中修改或停用。',
+      'watchdog.tip': '建议为 Watchdog 选择响应较快、性价比高的模型。之后随时可在“插件”中的 dsh-connector-watchdog 下修改或停用。',
       'watchdog.checking': '正在检查 Watchdog 状态…',
       'watchdog.loading': '正在读取当前 DSH 的可用模型…',
       'watchdog.none': '当前 DSH 还没有配置模型。',
@@ -415,9 +416,9 @@ window.__ModuleLoader__.load({
       'watchdog.saved': 'Watchdog 模型已保存。',
       'watchdog.saveFailed': '未能保存 Watchdog 模型，请重试。',
       'watchdog.missing': '当前 DSH 尚未安装 Watchdog（dsh-connector-watchdog）。',
-      'watchdog.missingHint': '可以先继续。之后需要时，在当前 DSH 的插件页安装 dsh-connector-amenities（包含 Watchdog），再到“插件 → dsh-connector-amenities”中选择它的模型。',
+      'watchdog.missingHint': '可以先继续。之后需要时，在当前 DSH 的插件页安装 dsh-agent-connector（包含 Watchdog），再在 dsh-connector-watchdog 下选择它的模型。',
       'watchdog.notEnabled': 'Watchdog 已安装，但当前未启用。',
-      'watchdog.notEnabledHint': '可以先继续。需要时在插件页启用 dsh-connector-amenities / dsh-connector-watchdog，再在那里选择模型。',
+      'watchdog.notEnabledHint': '可以先继续。需要时在插件页启用 dsh-connector-watchdog，再在那里选择模型。',
       'watchdog.error': 'Watchdog 插件加载出错，当前不可用。',
       'watchdog.errorHint': '可以先继续，之后在插件页查看并修复 Watchdog 错误后再配置。',
       'watchdog.schemaOld': '当前加载的 Watchdog 版本尚未包含独立模型配置项。可以先继续，更新后再来配置。',
@@ -611,9 +612,9 @@ window.__ModuleLoader__.load({
         if (entry.name === WATCHDOG_PLUGIN.standalone) return true
         const hasWatchdogRow = Array.isArray(entry.rows) && entry.rows.some((r) => r?.rowId === WATCHDOG_PLUGIN.rowId || r?.moduleName === WATCHDOG_PLUGIN.standalone)
         if (hasWatchdogRow) return true
-        // Match the umbrella bundle by name only when its rows are absent/empty (e.g. load failure
+        // Match the carrier bundle by name only when its rows are absent/empty (e.g. load failure
         // or disabled bundle whose rows were not expanded), avoiding false positives on older
-        // umbrella versions whose non-empty rows do not include Watchdog.
+        // connector versions whose non-empty rows do not include Watchdog.
         return entry.name === WATCHDOG_PLUGIN.umbrella && (!Array.isArray(entry.rows) || entry.rows.length === 0)
       })
       if (row?.fiberPhase === WATCHDOG_PLUGIN.phaseFailed) {
