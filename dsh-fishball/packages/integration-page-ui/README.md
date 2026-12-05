@@ -13,8 +13,8 @@ Integration tests (private, never shipped) for **fishball-ui's page parts over f
   runs in the scripted page after DSH's real locale runtime and the Plugins / Discover dictionaries. Its sheets are
   laid over PluginManagerPage-like markup in Chromium.
 
-Integrates fishball-core and fishball-ui, both found by name: `createRequire` from this package's manifest for core
-(fishball-shared through core's own dependency), and `fishball-test-helpers/packages` `packageByName('fishball-ui')`.
+Integrates fishball-core and fishball-ui, both found by name through this package's dependencies
+([tests/support/page-files.mjs](<tests/support/page-files.mjs>); fishball-shared through core's own dependency).
 No folder strings are used.
 
 ## Run
@@ -64,5 +64,5 @@ no browser.
 
 - MSG-PAGE-EP-04 ("outside the Fishball page nothing changes"): it cannot be observed. fishball-page's guards keep
   DSH's web UI of a core + fishball-ui install on the manager session, and no public route shows another session there.
-  MSG-PAGE-ST-08 covers "with fishball-page off, nothing of it is left".
+ 
 - CP-R2-09 "aria-label" and CP-R4-05: old todos for an accepted limit and an unspecified placement (see the mapping).
