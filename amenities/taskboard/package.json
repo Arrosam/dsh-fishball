@@ -35,6 +35,7 @@
     "client.procedure.js",
     "client.resources.js",
     "client.review.js",
+    "client.settings.js",
     "client.style.js",
     "src/",
     "examples/",
