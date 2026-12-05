@@ -10,7 +10,7 @@
  */
 import assert from 'node:assert/strict'
 import { caseTest } from 'fishball-test-helpers/cases'
-import { manifestOf, UMBRELLA as UMBRELLA_PKG } from '../support/packages.mjs'
+import { UMBRELLA as UMBRELLA_PKG } from '../support/packages.mjs'
 import { FORMS, PAGE, UMBRELLA } from './constants.mjs'
 import { click, openUmbrellaPage, servedFields, textOf, type } from './page.mjs'
 
@@ -222,7 +222,7 @@ export function registerUmbrellaPageCases() {
 
   // ---- PG-MF-*: manifests (R5)
   row('PG-MF-01', UMBRELLA.id, `${UMBRELLA.id}'s dsh.client.inject includes ${UMBRELLA.clientInject}`, () => {
-    const manifest = manifestOf(UMBRELLA_PKG)
+    const manifest = UMBRELLA_PKG.manifest()
     assert.ok(manifest.dsh?.client?.inject?.includes(UMBRELLA.clientInject), show(manifest.dsh?.client))
   })
 }

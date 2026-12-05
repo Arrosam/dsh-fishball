@@ -10,21 +10,22 @@ import { pathToFileURL } from 'node:url'
 import { sharedBrowser } from 'fishball-test-helpers/browser'
 import { importDsh } from 'fishball-test-helpers/dsh'
 import { contrast } from 'fishball-test-helpers/wcag'
-import { MANIFEST_FILE, dirOf, manifestOf } from '../support/packages.mjs'
-import { tempDir } from '../support/temp.mjs'
+import { TempDirsHelper } from 'fishball-test-helpers/temp-dirs'
+import { MANIFEST_FILE } from '../support/packages.mjs'
 import { CONTAINED, READER, RENDER, RULE, SIZE, SVG, TEMP } from './constants.mjs'
 import { walk } from './icon-set.mjs'
 
+export const temps = new TempDirsHelper()
 const posix = (p) => p.split(path.sep).join('/')
 
 // ------------------------------------------------------------------------- manifest and files
 
 /** The declared icon, its package-relative POSIX path and its absolute file (undefined when none is declared). */
 export function iconOf(pkg) {
-  const declared = manifestOf(pkg)[RULE.field]
+  const declared = pkg.manifest()[RULE.field]
   if (typeof declared !== 'string') return { declared }
-  const file = path.resolve(dirOf(pkg), declared)
-  return { declared, file, rel: posix(path.relative(dirOf(pkg), file)) }
+  const file = path.resolve(pkg.dir, declared)
+  return { declared, file, rel: posix(path.relative(pkg.dir, file)) }
 }
 
 /** Whether a manifest `files` list names `rel`: the file, a folder holding it, or a glob matching it (npm's forms). */
@@ -40,7 +41,7 @@ export function filesName(files, rel) {
 
 /** A resolution root whose node_modules links each `{name, dir}`, as a profile's install would; returns its parentURL. */
 function linkedRoot(pkgs) {
-  const root = tempDir(TEMP.prefix)
+  const root = temps.make(TEMP.prefix)
   fs.writeFileSync(path.join(root, MANIFEST_FILE), '{}')
   for (const p of pkgs) {
     const at = path.join(root, TEMP.modules, p.name)
@@ -56,14 +57,14 @@ let root
 /** readPluginMeta(name) of the current DSH over a root linking `all` (the packages these rows read). */
 export async function metaOf(pkg, all) {
   const read = await readPluginMeta()
-  root ??= linkedRoot(all.map((p) => ({ name: p.name, dir: dirOf(p) })))
+  root ??= linkedRoot(all.map((p) => ({ name: p.name, dir: p.dir })))
   return read(pkg.name, root)
 }
 
 /** PI-BVA-01: readPluginMeta of a synthetic package whose icon file is exactly `bytes` bytes long. */
 export async function metaOfSize(bytes) {
   const read = await readPluginMeta()
-  const dir = tempDir(TEMP.prefix)
+  const dir = temps.make(TEMP.prefix)
   const name = SIZE.namePrefix + bytes
   const filler = bytes - Buffer.byteLength(SIZE.svg.head + SIZE.svg.tail)
   const content = SIZE.svg.head + SIZE.svg.pad.repeat(filler) + SIZE.svg.tail

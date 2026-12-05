@@ -26,12 +26,11 @@ import fs from 'node:fs'
 import { after } from 'node:test'
 import { BROWSER, chromeBinary, stopBrowser } from 'fishball-test-helpers/browser'
 import { caseTest } from 'fishball-test-helpers/cases'
-import { LIBRARY, MEMBERS, UMBRELLA, dirOf, manifestOf } from '../support/packages.mjs'
+import { LIBRARY, MEMBERS, UMBRELLA } from '../support/packages.mjs'
 import { packedFiles } from '../support/pack.mjs'
-import { removeTemps } from '../support/temp.mjs'
 import { ID, LINT, RENDER, RULE, SIZE, VISIBLE } from './constants.mjs'
 import { glyphPaths, iconMismatch, parseXml } from './icon-set.mjs'
-import { containmentProblems, drawingOf, filesName, iconOf, metaOf, metaOfSize, renderIcon, rootProblems, visiblePixels } from './observe.mjs'
+import { containmentProblems, drawingOf, filesName, iconOf, metaOf, metaOfSize, renderIcon, rootProblems, temps, visiblePixels } from './observe.mjs'
 
 const json = (v) => JSON.stringify(v)
 /** The packages whose icons are this package's concern: the umbrella and the members it ships. */
@@ -53,7 +52,7 @@ async function rendered(t, scheme, src) {
 }
 
 export function registerPackageIconCases() {
-  after(async () => { await stopBrowser(); removeTemps() })
+  after(async () => { await stopBrowser(); temps.removeAll() })
 
   for (const pkg of SUBJECTS) {
     caseTest(ID.meta, pkg.name, `${pkg.name}: published icon is a safe, self-contained SVG read by DSH`, async () => {
@@ -65,11 +64,11 @@ export function registerPackageIconCases() {
       assert.ok(declared.toLowerCase().endsWith(RULE.extension), 'not an .svg file: ' + declared)
       assert.ok(fs.existsSync(file), file + ' does not exist')
       assert.ok(fs.statSync(file).isFile(), file + ' is not a regular file')
-      assert.ok(fs.realpathSync(file).startsWith(dirOf(pkg) + '/'), 'the icon leaves the package: ' + fs.realpathSync(file))
+      assert.ok(fs.realpathSync(file).startsWith(pkg.dir + '/'), 'the icon leaves the package: ' + fs.realpathSync(file))
       const { rel } = iconOf(pkg)
       assert.ok(rel, pkg.name + ' declares no icon')
-      assert.ok(filesName(manifestOf(pkg)[RULE.files], rel), rel + ' is not in files: ' + json(manifestOf(pkg)[RULE.files]))
-      assert.ok((await packedFiles(dirOf(pkg))).includes(rel), 'npm pack does not ship ' + rel)
+      assert.ok(filesName(pkg.manifest()[RULE.files], rel), rel + ' is not in files: ' + json(pkg.manifest()[RULE.files]))
+      assert.ok((await packedFiles(pkg.dir)).includes(rel), 'npm pack does not ship ' + rel)
       const meta = await metaOf(pkg, READ)
       assert.equal(meta?.error, undefined, pkg.name + ': DSH reported ' + meta?.error)
       assert.equal(typeof meta?.icon, 'string', pkg.name + ': DSH read no icon')
@@ -112,14 +111,14 @@ export function registerPackageIconCases() {
 
   // Decision table, package kind × icon: rule 1 plugin → declares one (the rows above); rule 2 library → none.
   caseTest(ID.library, 'rule 2 ' + LIBRARY.name, `${LIBRARY.name} (a library, no dsh field) declares no icon, and DSH reads none for it`, async () => {
-    const manifest = manifestOf(LIBRARY)
+    const manifest = LIBRARY.manifest()
     assert.equal(manifest.dsh, undefined, LIBRARY.name + ' is not a library: it has a dsh field')
     assert.equal(manifest[RULE.field], undefined, LIBRARY.name + ' declares an icon')
     const meta = await metaOf(LIBRARY, READ)
     assert.equal(meta?.error, undefined, 'DSH reported ' + meta?.error)
     assert.equal(meta?.icon, undefined, 'DSH read an icon')
   })
-  for (const r of SIZE.rows.filter(({ bytes }) => bytes >= RULE.maxBytes)) {
+  for (const r of SIZE.rows) {
     caseTest(ID.size, r.partition, `DSH's readPluginMeta of a synthetic plugin whose icon is ${r.bytes} bytes → ${r.accepted ? 'its data URL' : 'an error and no icon'}`, async () => {
       const { meta, content } = await metaOfSize(r.bytes)
       if (r.accepted) {

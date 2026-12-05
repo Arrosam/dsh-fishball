@@ -1,9 +1,13 @@
 /**
- * The packages the umbrella's rows read: fishball-amenities itself (this folder's package) and the
- * packages its manifest depends on (fishball-heartbeat, fishball-taskboard, fishball-consultant,
- * fishball-shared), each found BY NAME as Node resolves it from here — the umbrella bundles them
- * (bundleDependencies), so their manifests and icons ship inside its tarball. No other package of the
- * repository is reached (docs/testing/README.md "Independence, enforced").
+ * The packages the umbrella's rows read, as one independent expected roster: fishball-amenities itself
+ * (this folder's package), the members its manifest depends on (fishball-heartbeat, fishball-taskboard,
+ * fishball-consultant) and their library fishball-shared, each found BY NAME as Node resolves it from
+ * here — the umbrella bundles them (bundleDependencies), so their manifests and icons ship inside its
+ * tarball. No other package of the repository is reached (docs/testing/README.md "Independence, enforced").
+ *
+ * The roster is written from the requirements, never read from a manifest or patch, so a wrong patch
+ * cannot also become its own oracle. Every member passes the same contracts; the consultant differs
+ * only in the rows its patch inserts (ConsultantContract.expectedRows).
  */
 import fs from 'node:fs'
 import { createRequire } from 'node:module'
@@ -15,28 +19,76 @@ export const MANIFEST_FILE = 'package.json'
 /** The release version every package of the split carries (the user's decision, 2026-11-21). */
 export const VERSION = '1.1.0-alpha.1'
 
-/**
- * The packages of the split. `browser`: the package has browser code (the lead's layout: the
- * umbrella's settings-page hint and fishball-taskboard's Task board tab), so it, and only it, carries dsh.client.
- * `own`: this package (located by its folder, not by name).
- * MEMBERS leaves out the consultant: its own patch also inserts its agent preset, so it has its own
- * AM-COLLECTION rows instead of the one-row member rows. fishball-board was deleted (the user, 2026-11-30).
- */
-const pkg = (name, browser, own = false) => Object.freeze({ name, browser, own })
-export const UMBRELLA = pkg('fishball-amenities', true, true)
-export const CONSULTANT = pkg('fishball-consultant', true)
-export const MEMBERS = Object.freeze([pkg('fishball-heartbeat', false), pkg('fishball-taskboard', true)])
-export const PACKAGES = Object.freeze([...MEMBERS, UMBRELLA])
-/** The Fishball side's library the members bundle (no dsh field: not a plugin). */
-export const LIBRARY = pkg('fishball-shared', false)
-
 const OWN_DIR = path.resolve(import.meta.dirname, '..', '..')
 const dirs = new Map()
-/** A package's folder (realpath): this package's own, or a dependency's as Node resolves its manifest from here. */
-export function dirOf(p) {
-  if (!dirs.has(p.name)) dirs.set(p.name, fs.realpathSync(p.own ? OWN_DIR : path.dirname(require.resolve(p.name + '/' + MANIFEST_FILE))))
-  return dirs.get(p.name)
+
+/** One package of the split. `browser`: it has browser code, so it, and only it, carries dsh.client. */
+export class PackageContract {
+  constructor(name, { browser = false, own = false } = {}) {
+    this.name = name
+    this.browser = browser
+    this.own = own
+    Object.freeze(this)
+  }
+
+  /** Its folder (realpath): this package's own, or a dependency's as Node resolves its manifest from here. */
+  get dir() {
+    if (!dirs.has(this.name)) dirs.set(this.name, fs.realpathSync(this.own ? OWN_DIR : path.dirname(require.resolve(this.name + '/' + MANIFEST_FILE))))
+    return dirs.get(this.name)
+  }
+
+  manifest() { return JSON.parse(fs.readFileSync(this.file(MANIFEST_FILE), 'utf8')) }
+  /** A file of the package, named by its package-relative path. */
+  file(...parts) { return path.join(this.dir, ...parts) }
+  /** The row a package inserts for itself: id and module both its package name, never a path. */
+  ownRow() { return { id: this.name, name: this.name } }
 }
-export const manifestOf = (p) => JSON.parse(fs.readFileSync(path.join(dirOf(p), MANIFEST_FILE), 'utf8'))
-/** A file of a package, named by its package-relative path. */
-export const fileOf = (p, ...parts) => path.join(dirOf(p), ...parts)
+
+/** A member: its own patch inserts exactly these rows, and the umbrella's patch carries them unchanged. */
+export class MemberContract extends PackageContract {
+  /** The shape of each inserted row, in order: only the keys named here are compared. */
+  expectedRows() { return [this.ownRow()] }
+}
+
+/**
+ * The consultant's patch also inserts its own agent preset (the lead's requirement, 2026-11-29):
+ * consultant_ask selects it by config.id, and its only plugin is the advisor (no tool plugins).
+ */
+export class ConsultantContract extends MemberContract {
+  static PRESET = Object.freeze({
+    id: 'preset-fishball-consultant',
+    name: '@deepseek-ai/dsh-agent-preset',
+    config: Object.freeze({ id: 'fishball-consultant', plugins: Object.freeze([Object.freeze({ id: 'fishball-consultant-advisor', name: 'fishball-consultant/advisor' })]) }),
+  })
+
+  expectedRows() { return [...super.expectedRows(), ConsultantContract.PRESET] }
+}
+
+export const MEMBERS = Object.freeze([
+  new MemberContract('fishball-heartbeat'),
+  new MemberContract('fishball-taskboard', { browser: true }),
+  new ConsultantContract('fishball-consultant', { browser: true }),
+])
+
+/** The umbrella: its patch inserts its own row, then every member's rows (DSH bundles only direct dependencies). */
+export class UmbrellaContract extends PackageContract {
+  expectedRows() { return [this.ownRow(), ...MEMBERS.flatMap((m) => m.expectedRows())] }
+}
+
+export const UMBRELLA = new UmbrellaContract('fishball-amenities', { browser: true, own: true })
+/** The packages with a bundle patch: every member, then the umbrella. */
+export const PACKAGES = Object.freeze([...MEMBERS, UMBRELLA])
+/** The members' bundled library (no dsh field: not a plugin). */
+export const LIBRARY = new PackageContract('fishball-shared')
+
+/**
+ * `actual` cut down to the keys `want` names, recursively (arrays item by item; extra items kept
+ * whole), so deepEqual compares exactly the required fields and still reports extra rows.
+ */
+export function shaped(actual, want) {
+  if (Array.isArray(want) && Array.isArray(actual)) return actual.map((item, i) => (i < want.length ? shaped(item, want[i]) : item))
+  if (want !== null && typeof want === 'object' && actual !== null && typeof actual === 'object' && !Array.isArray(actual)) {
+    return Object.fromEntries(Object.keys(want).map((key) => [key, shaped(actual[key], want[key])]))
+  }
+  return actual
+}
