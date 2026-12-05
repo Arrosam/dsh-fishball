@@ -40,6 +40,7 @@ window.__ModuleLoader__.load({
         './client.kit.js',
         './client.style.js',
         './client.feed.js',
+        './client.directory.js',
         './client.board.js',
       ]),
       unavailable: 'fishball-taskboard: part unavailable',
@@ -64,4 +65,4 @@ window.__ModuleLoader__.load({
     return { name: ENTRY.name, inject: ENTRY.inject, apply }
   },
 })
-/* Side-chunk stamp (DSH revisions client.*.js by client.js alone; scripts/client-stamps.mjs): 50a58631c0600871 */
+/* Side-chunk stamp (DSH revisions client.*.js by client.js alone; scripts/client-stamps.mjs): 26f2ba075df11084 */
