@@ -9,7 +9,8 @@
 // states × actions, stage advance), DT (the gate predicate; step refusals), EP (review vs non-review steps). No
 // implementation file was read.
 import assert from 'node:assert/strict'
-import { AUTHORED, CLOSE_END, FIXTURE, OWNER, PROCEDURE, ROUTE, SEND_BACK, SESSION_STATE, STATUS, TARGET, TOOL, WAKE_ENTRY } from './system/constants.mjs'
+import { until } from 'fishball-test-helpers/wait'
+import { AUTHORED, CLOSE_END, FIXTURE, OWNER, PROCEDURE, ROUTE, SEND_BACK, SESSION_STATE, STATUS, TARGET, TOOL, WAIT, WAKE_ENTRY, WAKE_GAP_MS } from './system/constants.mjs'
 import { refusedWith, row, sessionOf, setWorker, statusChange, worker } from './system/cases.mjs'
 import { approve, assertStopThenRelease, bodyOf as ownerBodyOf, drop, reopen, reopenBodyOf, sessionOps } from './system/owner.mjs'
 import { connected, failed, json, sharedWorld } from './system/world.mjs'
@@ -23,14 +24,24 @@ const { code, state, step } = PROCEDURE
 const { released } = OWNER.outcome
 /** Test data: a well-formed step ID no task holds. */
 const MISSING_STEP = 'ps_00000000-0000-4000-8000-0000000000ff'
-/** Harness timing: an authored time hook far enough ahead that one owner turn settles before it fires. */
-const HOOK_MS = 10_000
+/**
+ * Harness timing: an authored time hook far enough ahead that one owner turn settles before it fires (PW: an owner turn
+ * first waits out the wake gap, up to WAKE_GAP_MS + WAIT.gapMarginMs), and the wait for it to fire.
+ */
+const HOOK_MS = WAKE_GAP_MS * 2
+const HOOK_WAIT_MS = HOOK_MS + WAIT.untilMs
 /** A todo task with an inline procedure of `spec` (see procedures.mjs stagesOf); answers its id. */
 const taskWith = (tb, label, spec) => procedureTask(tb, label, bodyOf(label, spec))
 const sendBack = (tb, body) => tb.post(SEND_BACK.route, body)
 /** The session_stop / session_release calls of `s` since bridge index `from` are stop then release. */
 const stoppedThenReleased = async (tb, from, s) => assertStopThenRelease(await sessionOps(tb, from, s), s)
 /** A gated task: [A] done, the single-step stage [B] open with no session. Answers {id, task}. */
+/** §2.6: a gate wake's entry: the head (blocked), the next-step text and the open step B's "no session" line. */
+function assertGateEntry(notice, id, task) {
+  for (const part of [WAKE_ENTRY.head(id, task.title, STATUS.blocked), PROCEDURE.wakeText.nextStep, PROCEDURE.noSessionLine(stepIdOf(task, 'B'), 'B', state.open)]) {
+    assert.ok(notice.text.includes(part), 'the wake carries ' + json(part) + ': ' + notice.text)
+  }
+}
 async function gatedTask(tb, label) {
   const id = await taskWith(tb, label, [['A'], ['B']])
   await finish(tb, id, 'A')
@@ -219,7 +230,7 @@ row(world, 'TBPF-DT-03', 'review refusals', 'done of a review step: without a pa
   assertStates(await tb.task(id), { R: state.open })
   assert.deepEqual(await sessionOps(tb, from), [], 'nothing stopped')
 })
-row(world, 'TBPF-ST-08', 'step review approve', 'done of a review step with a payload: the step is in review with its record, the task blocked / step_review (not awaiting_review), the session kept and nothing stopped, a Waiting-for-you row keyed by the record id; the owner\'s Approve with that reviewId marks the step done, stops then releases its session, advances to the next stage (gated) and the row leaves', async (tb) => {
+row(world, 'TBPF-ST-08', 'step review approve', 'done of a review step with a payload: the step is in review with its record, the task blocked / step_review (not awaiting_review), the session kept and nothing stopped, a Waiting-for-you row keyed by the record id, no wake at an owner stop (PW); the owner\'s Approve with that reviewId marks the step done, stops then releases its session, advances to the next stage (gated) and the row leaves', async (tb) => {
   const id = await taskWith(tb, 'step approve', [[reviewStep('R')], ['B']])
   const { s, bindingId } = await staff(tb, id, 'R')
   const from = await tb.call('coreBridgeCount')
@@ -231,6 +242,11 @@ row(world, 'TBPF-ST-08', 'step review approve', 'done of a review step with a pa
   assert.deepEqual(await sessionOps(tb, from), [], 'a review step stops nothing')
   const r = await waitingRow(tb, id)
   assert.deepEqual([r?.id, r?.taskId], [record.id, id], json(r))
+  // PW (the lead, 2026-12-05): step_review waits on the owner and never wakes Fishball, not even at an owner stop.
+  await tb.quiet()
+  const mark = await tb.noticeMark()
+  await tb.ownerTurn()
+  assert.deepEqual((await wakesOf(tb, id, mark)).map((n) => n.text), [], 'step_review never wakes')
   const approveFrom = await tb.call('coreBridgeCount')
   const answer = await approve(tb, { taskId: id, expectedVersion: t.version, reviewId: record.id })
   assert.equal(answer.status, ROUTE.status.ok, answer.text)
@@ -278,31 +294,44 @@ row(world, 'TBPF-DT-04', 'review beside an unstaffed step', 'a review filed in a
 })
 
 // ================================================================= the gate's wakes (Q1)
-row(world, 'TBPF-ST-11', 'gate wakes per stop', 'a gated task wakes Fishball once per settled owner stop (two turns, two wakes) with its entry head (blocked), the next-step text and the open step\'s "no session" line; a stop of the board-started turn does not repeat it; once the step\'s session runs no stop wakes it', async (tb) => {
+// PW (the owner's persistent-wake decision of 2026-12-05, relayed by the lead): the gate is eligible like unattended
+// in_progress and wakes after every completed Fishball turn, at least WAKE_GAP_MS after the previous wake (tb.ownerTurn
+// waits out the gap). Updated: the old "a board-started turn does not repeat it" assertion is withdrawn (TBPF-ST-15).
+row(world, 'TBPF-ST-11', 'gate wakes per stop', '(updated, PW) a gated task wakes Fishball once per settled owner stop (two turns, two wakes, two keys) with its entry head (blocked), the next-step text and the open step\'s "no session" line; once the step\'s session runs no stop wakes it', async (tb) => {
   const { id, task } = await gatedTask(tb, 'gate wakes')
   await tb.quiet()
+  const keys = []
   for (let turn = 0; turn < 2; turn += 1) {
     const mark = await tb.noticeMark()
     await tb.ownerTurn()
     const wakes = await wakesOf(tb, id, mark)
     assert.equal(wakes.length, 1, 'turn ' + turn + ': ' + json(wakes.map((n) => n.text)))
-    for (const part of [WAKE_ENTRY.head(id, task.title, STATUS.blocked), PROCEDURE.wakeText.nextStep, PROCEDURE.noSessionLine(stepIdOf(task, 'B'), 'B', state.open)]) {
-      assert.ok(wakes[0].text.includes(part), 'the wake carries ' + json(part) + ': ' + wakes[0].text)
-    }
+    assertGateEntry(wakes[0], id, task)
+    keys.push(wakes[0].dedupeKey)
   }
-  const [ends, mark] = [(await tb.call('turnEnds', { sessionId: tb.manager })).length, await tb.noticeMark()]
-  await tb.call('coreBudget', { turns: 2 })
-  await tb.ownerTurn()
-  await tb.quiet()
-  await tb.call('coreBudget', { turns: 0 })
-  assert.equal((await tb.call('turnEnds', { sessionId: tb.manager })).length - ends, 2, 'precondition: the owner turn and one board-started turn settled')
-  assert.equal((await wakesOf(tb, id, mark)).length, 1, 'the notice-only stop does not repeat the unchanged gate')
+  assert.notEqual(keys[1], keys[0], 'a new dedupe key per stop')
   const { s } = await staff(tb, id, 'B', { running: true })
   await tb.taskWhen(id, (t) => t.status === STATUS.inProgress && sessionOf(t, s)?.state === SESSION_STATE.running, 'the next step runs')
   await tb.quiet()
   const later = await tb.noticeMark()
   await tb.ownerTurn()
   assert.deepEqual((await wakesOf(tb, id, later)).map((n) => n.text), [], 'a staffed running step no longer wakes')
+})
+row(world, 'TBPF-ST-15', 'gate repeats after a board turn', 'PW: the owner turn wakes the gated task and that wake starts a board turn; the board turn ends inside the gap, so the gate wakes again at the gap with a new key and the same entry (no notice-only exception); no third wake without another stop', async (tb) => {
+  const { id, task } = await gatedTask(tb, 'gate board turn')
+  await tb.quiet()
+  const [ends, mark] = [(await tb.call('turnEnds', { sessionId: tb.manager })).length, await tb.noticeMark()]
+  await tb.call('coreBudget', { turns: 1 })
+  await tb.ownerTurn()
+  await tb.wakesUntil(id, mark, 2)
+  await tb.quiet()
+  await tb.call('coreBudget', { turns: 0 })
+  assert.equal((await tb.call('turnEnds', { sessionId: tb.manager })).length - ends, 2, 'precondition: the owner turn and one board-started turn settled')
+  const wakes = await wakesOf(tb, id, mark)
+  assert.equal(wakes.length, 2, 'one wake per stop: ' + json(wakes.map((n) => n.text)))
+  assert.deepEqual(wakes.map((n) => n.startedTurn), [true, false], 'the first wake started the board turn; the second found no budget')
+  assert.notEqual(wakes[1].dedupeKey, wakes[0].dedupeKey, 'a new dedupe key')
+  for (const n of wakes) assertGateEntry(n, id, task)
 })
 row(world, 'TBPF-ST-12', 'owner stop', 'the owner\'s Stop pauses gate wakes: the stopped turn\'s stop wakes nothing for the gated task; the owner\'s next message wakes it once', async (tb) => {
   const { id } = await gatedTask(tb, 'gate paused')
@@ -326,7 +355,7 @@ row(world, 'TBPF-ST-13', 'authored hook', 'an authored time hook added on the ga
   await tb.ownerTurn()
   assert.ok(!(await tb.task(id)).block?.unlockedAt, 'precondition: the hook is still pending')
   assert.deepEqual((await wakesOf(tb, id, mark)).map((n) => n.text), [], 'a pending hook keeps the gate quiet')
-  await tb.taskWhen(id, (t) => Boolean(t.block?.unlockedAt), 'the hook resolves')
+  assert.ok(await until(async () => Boolean((await tb.task(id)).block?.unlockedAt), HOOK_WAIT_MS, WAIT.pollMs), 'the hook resolves')
   await tb.quiet()
   const next = await tb.noticeMark()
   await tb.ownerTurn()

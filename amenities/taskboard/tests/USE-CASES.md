@@ -52,7 +52,7 @@ Withdrawn with PW: TBW-V3-03 (a board-only stop did not re-wake edited work: the
 | TBU-* | auto-update | EP, BVA, DT | request rows `{id, title, status, note}`; any `progress` row (0, 50, null) rejects the whole answer; noteAppend bounds; fencing; no wake |
 | TBV3-UP-ST-01, EP-01 | fresh-install | ST, EP | first start: only Default, old domain files deleted, taskboard_sessions and other domains untouched; restart keeps v3 edits; an undeletable old file keeps the board unavailable |
 | TBS-EP-07 | inert | EP | without core every route (project/delete and send-back included) is 503 and no tool exists |
-| TBPV-EP-01..04, BVA-01, BVA-02, ST-01..03 | view (view/project-cases.mjs) | EP, BVA, ST | Home: root folders, no cards, hidden completed roots with Show / Hide completed (N), header unchanged; close last / reopen deep; Project: child folders, direct sections only, subtree summary, trash not on Default; breadcrumb depth 2 / 3 / 5 with the "…" list; delete dialog from the server preview, Cancel, one confirm, landing on the nearest surviving ancestor; no meter, average or percent |
+| TBPV-EP-01..04, BVA-01, BVA-02, ST-01..03 | view (view/project-cases.mjs) | EP, BVA, ST | (updated, HOME: tiles in Q4 order, sticky pulse instead of the Home summary; TBQ-BVA-01 / EP-02: no status bar anywhere, Q1) Home: root folders, no cards, hidden completed roots with Show / Hide completed (N), header unchanged; close last / reopen deep; Project: child folders, direct sections only, subtree summary, trash not on Default; breadcrumb depth 2 / 3 / 5 with the "…" list; delete dialog from the server preview, Cancel, one confirm, landing on the nearest surviving ancestor; no meter, average or percent |
 
 ## TBP3 procedures (new)
 
@@ -70,7 +70,16 @@ pure module.
 | TBPF-ST-03, ST-04, DT-02 | procedure-flow | ST, DT | completion with review (awaiting_review) and without (in_progress, file-the-review wake, PROCEDURE_COMPLETE, no done by hand); PROCEDURE_INCOMPLETE, dropped allowed (Q5) |
 | TBPF-ST-05..07 | procedure-flow | ST, DT | step refusals (NO_PROCEDURE, STEP_NOT_FOUND, STEP_NOT_OPEN, stale); skip, redo rewind and revise with session cleanup |
 | TBPF-DT-03, ST-08..10, DT-04 | procedure-flow | DT, ST | step review: REVIEW_REQUIRED / BUSY / UNAVAILABLE; step_review with Waiting row; Approve advances; Send back → todo; running supersedes; an unstaffed sibling gates instead (Q8) |
-| TBPF-ST-11..14 | procedure-flow | ST | gate wakes once per settled stop, not after a notice-only stop, paused by Stop, deferred by an authored hook (Q1); Drop / Reopen keep the snapshot and reset the review step |
+| TBPF-ST-11..15 | procedure-flow | ST | (updated, PW) the gate wakes once per settled stop with a new key each time, again after the board-started turn (at the 30 s gap, ST-15), paused by Stop, quiet while an authored hook is pending (Q1); step_review never wakes (ST-08); Drop / Reopen keep the snapshot and reset the review step |
+
+## HOME: the Task board Home cockpit (new; docs/design/taskboard-home/README.md, the owner's answers Q1–Q7)
+
+| ids | file | technique | what |
+|---|---|---|---|
+| TBH-EP-01 | view (view/home-cases.mjs) | EP | Home vs a Project page: no breadcrumb, sticky pulse numerals with counts, zones in order, memo and Global procedures tile, no card, no unassigned, no bar; the Project page keeps breadcrumb and counts, no pulse / zone / bar |
+| TBH-DT-01, UC-01 | view | DT, UC | Needs you = awaiting_review, step review, waiting for the owner, unresolved userFeedback; Running; Blocked = gate and pending hook; todo / watching in no zone; Approve / Approve step only on review rows (Q2), each posting its own review id; a row title quotes |
+| TBH-ST-01 | view | ST, BVA | pulse pressed → filter of every blocked task (Approve kept) → clear-filter; pressed twice releases; a zero numeral is 0 and aria-disabled |
+| TBH-BVA-01 | view | BVA | Q4 tile order (needs first over a busier tile, tie by name, empty last), needs badges with subtree counts, completed root hidden then data-fishball-completed |
 
 ## Kept, updated for v3
 

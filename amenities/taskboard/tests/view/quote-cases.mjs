@@ -87,17 +87,11 @@ export function registerQuoteCases() {
     ['a single open task', [P(1, 'todo'), P(2, 'dropped')], { todo: 1 }],
   ]
   for (const [label, tasks, counts] of SEGMENT_ROWS) {
-    caseTest('TBQ-BVA-01', label, 'the status bar: one segment per open status with count > 0, in the fixed order, data-count = n; the legend shows each nonzero count with its label', async (c) => {
+    // Updated, HOME Q1 (the owner, 2026-12-05): the stacked status bar is removed everywhere; the summary keeps the counts.
+    caseTest('TBQ-BVA-01', label, '(updated, HOME Q1) the Project summary draws no status bar and no segment; its counts show each nonzero open count with its label, in the fixed order', async (c) => {
       const tab = await onBoard(c, tasks)
-      assert.equal(tab.byAttr(H.statusBar).length, 1, 'one status bar: ' + tab.text().slice(0, 300))
+      assert.deepEqual([tab.byAttr(H.statusBar).length, segments(tab).length], [0, 0], 'no status bar, no segment')
       const expected = Q.open.filter((s) => (counts[s] ?? 0) > 0)
-      const segs = segments(tab)
-      assert.deepEqual(segs.map((s) => s.props[H.segment]), expected, 'segments in the fixed order, only nonzero')
-      for (const s of segs) {
-        const n = counts[s.props[H.segment]]
-        assert.equal(String(s.props[H.count]), String(n), s.props[H.segment] + ' data-count')
-        assert.ok(contains(tab.byAttr(H.statusBar)[0], s), 'the segment is inside the bar')
-      }
       const legends = Q.open.map((s) => legendOf(tab, s)).filter(Boolean)
       for (const s of expected) {
         const item = legendOf(tab, s)
@@ -110,15 +104,14 @@ export function registerQuoteCases() {
     })
   }
   for (const [label, tasks] of [['an empty board', []], ['only done and dropped tasks', [P(1, 'done'), P(2, 'dropped')]]]) {
-    caseTest('TBQ-EP-02', label, 'no open task: at Home [data-fishball-board-clean] with the svg fish [data-fishball-fish] and "Well done, board clean"; no open-status segment', async (c) => {
+    caseTest('TBQ-EP-02', label, '(updated, HOME Q1) no open task: at Home [data-fishball-board-clean] with the svg fish [data-fishball-fish] and "Well done, board clean"; no status bar or segment', async (c) => {
       const tab = await onBoard(c, tasks, { open: null })
       const clean = tab.byAttr(H.clean)[0]
       assert.ok(clean, 'no [' + H.clean + ']: ' + tab.text().slice(0, 300))
       const fish = tab.byAttr(H.fish)[0]
       assert.ok(fish && fish.tag === HOOK.svg, 'an svg [' + H.fish + ']: ' + show(fish?.tag))
       assert.ok(norm(tab.text()).includes(Q.copy.clean), 'the text "' + Q.copy.clean + '"')
-      assert.deepEqual(segments(tab).filter((s) => Q.open.includes(s.props[H.segment])).map((s) => s.props[H.segment]), [], 'no open segment')
-      assert.ok(tab.byAttr(H.statusBar).length <= 1, 'at most one (full, done-coloured) bar')
+      assert.deepEqual([tab.byAttr(H.statusBar).length, segments(tab).length], [0, 0], 'no status bar, no segment')
     })
   }
 

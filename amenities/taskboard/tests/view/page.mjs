@@ -39,11 +39,13 @@ export const pathOf = (p) => (p.parent ? pathOf(p.parent) + V3.separator : '') +
  * `wake` the host's wake view (default the state "due" for a waking status, else the status itself). Updated, NTW
  * (the user, 2026-12-02): only in_progress wakes; a todo task's default wake view is "not-actionable".
  */
-export function task(n, { title = FIXTURE.title(n), status = 'todo', version = 1, sessions = [], routine, wake, project: p = DEFAULT_PROJECT } = {}) {
+export function task(n, { title = FIXTURE.title(n), status = 'todo', version = 1, sessions = [], routine, wake, project: p = DEFAULT_PROJECT, ...more } = {}) {
   const idle = status === 'in_progress' ? FIXTURE.wakeDue : status === 'todo' ? FIXTURE.notActionable : status
   return {
     id: FIXTURE.id(n), project_id: p.id, project_path: pathOf(p), title, note: '', status, version, createdAt: n, updatedAt: n,
     sessions, wake: wake ?? { state: idle, reason: idle }, activity: [],
+    // Other TaskView members as given (blockedReason, block, review, procedure; test data).
+    ...more,
     ...(routine === undefined ? {} : { routine: { maxWakesPerDay: null, minIntervalSeconds: null, durationSeconds: null, startAt: 1, expiresAt: null, period: 1, today: { date: FIXTURE.today, used: 0, limit: routine.maxWakesPerDay ?? null }, ...routine } }),
   }
 }
@@ -67,9 +69,12 @@ function projectEntries(projects, tasks) {
 }
 /** V3: counts by status over every task (the Home scope, hidden roots included). */
 const homeCounts = (tasks) => Object.fromEntries(V3.order.map((s) => [s, tasks.filter((t) => t.status === s).length]))
-/** The board view (C §4: taskboard_read's value plus updater; V3: defaultProjectId, projects and the Home scope's counts). */
+/**
+ * The board view (C §4: taskboard_read's value plus updater; V3: defaultProjectId, projects and the Home scope's counts;
+ * TBP3: the procedure library, empty here).
+ */
 export function board(tasks, projects = []) {
-  return { ok: true, revision: 1, timeZone: FIXTURE.timeZone, paused: null, targets: [], tasks, memos: [], updater: { model: null }, defaultProjectId: V3.defaultId, projects: projectEntries(projects, tasks), home: homeCounts(tasks) }
+  return { ok: true, revision: 1, timeZone: FIXTURE.timeZone, paused: null, targets: [], tasks, memos: [], updater: { model: null }, defaultProjectId: V3.defaultId, projects: projectEntries(projects, tasks), home: homeCounts(tasks), procedures: [] }
 }
 
 // ------------------------------------------------------------------------------- the tab

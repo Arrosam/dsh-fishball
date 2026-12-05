@@ -11,8 +11,9 @@
 import assert from 'node:assert/strict'
 import { caseTest } from 'fishball-test-helpers/cases'
 import { findAll, textOf } from 'fishball-test-helpers/react-shim'
-import { HARNESS, HOOK, Q, V3 } from './constants.mjs'
+import { HARNESS, HOME, HOOK, Q, V3 } from './constants.mjs'
 import { DEFAULT_PROJECT, board, boardTab, pathOf, project, session, task } from './page.mjs'
+import { pulseCounts, tileIds } from './home-cases.mjs'
 
 const H = V3.hook
 const C = V3.copy
@@ -53,6 +54,10 @@ const scopeOf = (list, p) => list.filter((t) => t.project_path === pathOf(p) || 
 // ------------------------------------------------------------------------------- readers
 const folders = (tab) => tab.byAttr(H.project).map((n) => n.props[H.project])
 const summaryText = (tab) => norm(textOf(tab.byAttr(HOOK.summary)[0] ?? { children: [] }))
+/** HOME: the cockpit's sticky header (the pulse numerals), which replaced Home's summary. */
+const stickyText = (tab) => norm(textOf(tab.byAttr(HOME.hook.sticky)[0] ?? { children: [] }))
+/** HOME: the pulse's oracle, the open tasks of a frame by status. */
+const openCounts = (list) => Object.fromEntries(HOME.pulse.map((s) => [s, list.filter((t) => t.status === s).length]))
 const toggle = (tab) => tab.action(V3.action.toggleCompleted)[0]
 const cards = (tab) => tab.byAttr(Q.hook.task).map((n) => n.props[Q.hook.task])
 /** The breadcrumb jumps the owner can see: a jump inside a `hidden` element (the closed "…" list) does not count. */
@@ -75,29 +80,28 @@ async function inProject(c, p) {
 
 export function registerProjectCases() {
   // ================================================================ Home (EP, BVA over the completed roots)
-  caseTest('TBPV-EP-01', 'Home', 'Home shows the root folders (empty Field research included) with "<n> tasks · <m> unfinished", no child folder and no task card; the summary counts every task as All projects', async (c) => {
+  // Updated, HOME (the owner's Home answers of 2026-12-05): roots are tiles ordered by Q4 (was creation order) and Home
+  // has no breadcrumb or summary; the pulse numerals count every open task (TBH-EP-01).
+  caseTest('TBPV-EP-01', 'Home', '(updated, HOME Q4) Home shows the visible root Projects (empty Field research included) as tiles: Release kit (two reviews need the owner) first, then Default Project and Studio notes (one open task each, by name), then Field research; no child folder, no task card, no breadcrumb; the numerals count every open task', async (c) => {
     const tab = await home(c)
-    const all = tasks()
     assert.deepEqual(cards(tab), [], 'no task card on Home')
-    assert.deepEqual(folders(tab), [DEFAULT_PROJECT, P.release, P.studio, P.empty].map((p) => p.id), 'the visible roots in order')
-    for (const p of [DEFAULT_PROJECT, P.release, P.studio, P.empty]) {
-      const row = tab.folder(p.id)
-      assert.equal(row.props[HOOK.ariaLabel], p.name + ', ' + tally(scopeOf(all, p)), 'the row of ' + p.name)
-    }
-    assert.ok(summaryText(tab).includes(C.all) && summaryText(tab).includes(tally(all)), 'the header: ' + summaryText(tab))
+    assert.deepEqual(tileIds(tab), [P.release, DEFAULT_PROJECT, P.studio, P.empty].map((p) => p.id), 'the visible roots in Q4 order')
+    assert.deepEqual(tab.byAttr(H.breadcrumb), [], 'no breadcrumb on Home')
+    assert.deepEqual(pulseCounts(tab), openCounts(tasks()), 'the numerals')
     assert.ok(norm(tab.text()).includes(C.projects), 'the Projects heading')
   })
-  caseTest('TBPV-BVA-01', 'one completed root', 'a root whose whole subtree is done / dropped is hidden; "Show completed (1)" reveals it and becomes "Hide completed (1)"; the header text never changes', async (c) => {
+  caseTest('TBPV-BVA-01', 'one completed root', '(updated, HOME: the header is the sticky pulse) a root whose whole subtree is done / dropped is hidden; "Show completed (1)" reveals it and becomes "Hide completed (1)"; the header text never changes', async (c) => {
     const tab = await home(c)
-    const header = summaryText(tab)
+    const header = stickyText(tab)
+    assert.ok(header !== '', 'precondition: the sticky header is drawn')
     assert.ok(!folders(tab).includes(P.spring.id), 'Spring handoff is hidden')
     assert.deepEqual([norm(textOf(toggle(tab))), String(toggle(tab).props[H.pressed])], [C.toggle(false, 1), 'false'])
     await tab.press(toggle(tab), 'Show completed')
     assert.ok(folders(tab).includes(P.spring.id), 'revealed')
     assert.deepEqual([norm(textOf(toggle(tab))), String(toggle(tab).props[H.pressed])], [C.toggle(true, 1), 'true'])
-    assert.equal(summaryText(tab), header, 'the header counts are unchanged')
+    assert.equal(stickyText(tab), header, 'the header counts are unchanged')
     await tab.press(toggle(tab), 'Hide completed')
-    assert.equal(summaryText(tab), header)
+    assert.equal(stickyText(tab), header)
     assert.ok(!folders(tab).includes(P.spring.id))
   })
   caseTest('TBPV-BVA-01', 'no completed root', 'with no completed root there is no Show completed toggle', async (c) => {
@@ -105,16 +109,16 @@ export function registerProjectCases() {
     assert.equal(toggle(tab), undefined)
     assert.ok(folders(tab).includes(P.spring.id))
   })
-  caseTest('TBPV-ST-01', 'close last → reopen', 'closing Studio notes\' last open task hides it (Show completed (2)); reopening a task two levels below Spring handoff shows that root again without the toggle; the header total stays the same', async (c) => {
+  caseTest('TBPV-ST-01', 'close last → reopen', '(updated, HOME: the header is the pulse) closing Studio notes\' last open task hides it (Show completed (2)) and the To do numeral drops by one; reopening a task two levels below Spring handoff shows that root again without the toggle and the numerals count it', async (c) => {
     const tab = await home(c)
-    const total = C.tally(tasks().length, 0).split(' · ')[0]
     await tab.deliver(frame({ 12: { status: 'done' } }, 2))
+    assert.deepEqual(pulseCounts(tab), openCounts(tasks({ 12: { status: 'done' } })), 'the numerals after the close')
     assert.ok(!folders(tab).includes(P.studio.id), 'the completed root is hidden')
     assert.equal(norm(textOf(toggle(tab))), C.toggle(false, 2))
     await tab.deliver(frame({ 12: { status: 'done' }, 13: { status: 'todo' } }, 3))
     assert.ok(folders(tab).includes(P.spring.id), 'the reopened task\'s root reappears')
     assert.equal(norm(textOf(toggle(tab))), C.toggle(false, 1))
-    assert.ok(summaryText(tab).includes(total), 'the total is unchanged: ' + summaryText(tab))
+    assert.deepEqual(pulseCounts(tab), openCounts(tasks({ 12: { status: 'done' }, 13: { status: 'todo' } })), 'the numerals after the reopen')
   })
 
   // ================================================================ a Project (EP)

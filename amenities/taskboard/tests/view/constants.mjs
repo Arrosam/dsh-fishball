@@ -262,3 +262,26 @@ export const V3 = Object.freeze({
   collapseLevels: 3,
   route: '/api/fishball-taskboard/project/delete',
 })
+/**
+ * HOME: the Home cockpit (docs/design/taskboard-home/README.md; the owner's answers Q1–Q7 and the lead's public hooks of
+ * 2026-12-05): no breadcrumb; the sticky header holds one pulse numeral per open status (its strong text is the count,
+ * aria-pressed; pressing lists every open task in that status across Projects in the filter zone, clear-filter returns);
+ * zones in priority order (needs / running / blocked omitted when empty; projects and memos always); task rows with a
+ * quoting title and Approve only for Awaiting review and Step review (Q2); Project tiles ordered needs first, then open
+ * count, then name (Q4) with a needs badge; completed roots hidden until Show completed; no status bar anywhere (Q1).
+ */
+export const HOME = Object.freeze({
+  hook: Object.freeze({
+    sticky: 'data-fishball-sticky', pulse: 'data-fishball-pulse', zone: 'data-fishball-zone', row: 'data-fishball-home-row',
+    completed: 'data-fishball-completed', needs: 'data-fishball-needs', memo: 'data-fishball-memo', unassigned: 'data-fishball-unassigned',
+    count: 'data-fishball-count', statusBar: 'data-fishball-status-bar', segment: 'data-fishball-segment',
+    pressed: 'aria-pressed', disabled: 'aria-disabled', strong: 'strong',
+  }),
+  zone: Object.freeze({ needs: 'needs', running: 'running', blocked: 'blocked', projects: 'projects', memos: 'memos', filter: 'filter' }),
+  /** The zones' fixed order on Home (the design's "Body" row). */
+  zoneOrder: Object.freeze(['needs', 'running', 'blocked', 'projects', 'memos']),
+  action: Object.freeze({ clearFilter: 'clear-filter', approve: 'approve', approveStep: 'approve-step', proceduresTile: 'procedures-tile', toggleCompleted: 'toggle-completed' }),
+  /** The pulse: one numeral per open status. */
+  pulse: Object.freeze(['in_progress', 'blocked', 'awaiting_review', 'watching', 'todo']),
+  route: Object.freeze({ approve: '/api/fishball-taskboard/approve' }),
+})
