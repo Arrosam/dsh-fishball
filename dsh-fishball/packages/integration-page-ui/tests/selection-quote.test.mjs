@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import { caseTest } from 'fishball-test-helpers/cases'
 import { chromeBinary, launchChromium } from 'fishball-test-helpers/browser'
+import { DshTab } from './support/page.mjs'
 import { DSH_RUNTIME } from 'fishball-test-helpers/dsh'
 import { FIXTURE } from './fixtures/selection-quote-host.mjs'
 import { QuoteHostHelper } from './support/quote-host.mjs'
@@ -8,7 +9,6 @@ import { QuoteHostHelper } from './support/quote-host.mjs'
 const id = 'SELECTION-QUOTE'
 const HOST = Object.freeze({
   launchUrl: /dsh web: (http:\/\/127\.0\.0\.1:\d+\/\?token=\S+)/,
-  viewport: { width: 1280, height: 900, deviceScaleFactor: 1, mobile: false },
   bootMs: 45000, interactionMs: 5000, caseMs: 180000, requests: 'requests',
   redact: Object.freeze({ with: 'DSH Web started' }),
 })
@@ -29,6 +29,15 @@ const TEXT = Object.freeze({
 const excerpt = TEXT.first + '\n' + TEXT.second
 const unavailable = !chromeBinary() && 'no headless Chromium'
 
+/** The first visible match of `selector`: its centre and whether it is the topmost element there. */
+const AIM_VISIBLE = String(function aim(selector) {
+  const element = [...document.querySelectorAll(selector)].find(element => element.checkVisibility({ visibilityProperty: true }))
+  if (!element) return { missing: 'no visible ' + selector }
+  const box = element.getBoundingClientRect()
+  const x = box.left + box.width / 2, y = box.top + box.height / 2
+  return { x, y, onTarget: element.contains(document.elementFromPoint(x, y)), cover: null }
+})
+
 async function openFishball(t) {
   const host = new QuoteHostHelper(t, new URL('./fixtures/selection-quote-host.mjs', import.meta.url),
     { ...process.env, FBTEST_DSH_RUNTIME: DSH_RUNTIME, DSH_TELEMETRY_DISABLED: '1' }, { ...HOST.redact, pattern: HOST.launchUrl })
@@ -40,21 +49,9 @@ async function openFishball(t) {
   url.searchParams.set('lang', 'en')
   const { devtools, stop } = await launchChromium()
   t.after(stop)
-  const { targetId } = await devtools.send('Target.createTarget', { url: 'about:blank' })
-  const { sessionId: tabId } = await devtools.send('Target.attachToTarget', { targetId, flatten: true })
-  const send = (name, params) => devtools.send(name, params, tabId)
-  const page = async (fn, ...args) => {
-    const expression = '(' + fn + ')(' + args.map(arg => JSON.stringify(arg)).join(',') + ')'
-    const { result, exceptionDetails } = await send('Runtime.evaluate', { expression, awaitPromise: true, returnByValue: true })
-    if (exceptionDetails) throw new Error(exceptionDetails.exception?.description ?? exceptionDetails.text)
-    return result.value
-  }
-  await send('Emulation.setDeviceMetricsOverride', HOST.viewport)
-  const errors = []
-  const off = devtools.onEvent(event => { if (event.sessionId === tabId && event.method === 'Runtime.exceptionThrown') errors.push(event.params.exceptionDetails.exception?.description) })
-  t.after(off)
-  await send('Runtime.enable')
-  await send('Page.navigate', { url: url.href })
+  const tab = await DshTab.open(devtools, url.href)
+  t.after(() => tab.close())
+  const page = (fn, ...args) => tab.call(fn, ...args)
   const visible = selector => page(selector => [...document.querySelectorAll(selector)].some(element => element.checkVisibility({ visibilityProperty: true })), selector)
   const waitFor = (selector, ms) => until(() => visible(selector), selector, ms)
   await waitFor(UI.page)
@@ -63,23 +60,16 @@ async function openFishball(t) {
     await waitFor(UI.message)
   } catch (error) {
     t.diagnostic(JSON.stringify(await page(() => ({ text: document.body.innerText.slice(0, 800), hiddenText: document.body.textContent.slice(-1500), htmlAttributes: document.documentElement.getAttributeNames(), editors: [...document.querySelectorAll('[contenteditable]')].map(el => el.outerHTML.slice(0, 350)), session: location.hash }))))
-    t.diagnostic(JSON.stringify(errors))
+    t.diagnostic(JSON.stringify(tab.errors))
     throw error
   }
   return {
     page, waitFor, visible, until,
+    /** One trusted click on the first visible match, which must be the topmost element at its centre. */
     async click(selector) {
-      const at = await page(selector => {
-        const element = [...document.querySelectorAll(selector)].find(element => element.checkVisibility({ visibilityProperty: true }))
-        if (!element) return null
-        const box = element.getBoundingClientRect()
-        const x = box.left + box.width / 2, y = box.top + box.height / 2
-        return element.contains(document.elementFromPoint(x, y)) ? { x, y } : null
-      }, selector)
-      assert.ok(at, 'Control is not clickable: ' + selector)
-      for (const type of ['mousePressed', 'mouseReleased']) await send('Input.dispatchMouseEvent', { type, ...at, button: 'left', clickCount: 1 })
+      assert.equal(await tab.clickAimed(AIM_VISIBLE, [selector], 1), true, 'Control is not clickable: ' + selector)
     },
-    type: text => send('Input.insertText', { text }),
+    type: text => tab.send('Input.insertText', { text }),
     async requestWith(text) {
       return until(async (remainingMs) => {
         const requests = await host.request(HOST.requests, remainingMs)
