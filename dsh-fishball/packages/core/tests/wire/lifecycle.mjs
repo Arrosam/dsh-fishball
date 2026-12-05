@@ -52,9 +52,11 @@ export function registerLifecycleCases() {
   const hosted = multiWorld({ child: { targetUrl: LIFE.placeholderUrl }, liveChild: true })
 
   // ================================================================ 1. startup credential cleanup
-  row('MULTI-LIFE-CRED-DT-01', '1 same URL', 'parent connected on E1 (hosted copy bound to E1) → restart with the same instance URL → the epoch is kept, the hosted copy is kept and used (connected), nothing re-presented from a reference', async () => {
+  // Row 5 is this row's first start: a handoff written before any connection is kept and used.
+  row('MULTI-LIFE-CRED-DT-01', '1 same URL', 'a handoff value written at the first start (no binding yet) is kept and used for the current epoch, startup cleanup does not delete it (row 5 unbound handoff before any connection); parent connected on E1 (hosted copy bound to E1) → restart with the same instance URL → the epoch is kept, the hosted copy is kept and used (connected), nothing re-presented from a reference', async () => {
     const fake = await hostedFake()
-    const { w, epoch } = await connectedParent(hosted, fake)
+    const { w, entry, epoch } = await connectedParent(hosted, fake)
+    assert.ok(fake.presented().some((p) => p.secret === entry.secret), 'the first start\'s handoff was not used')
     const home = w.h.home
     await w.stop()
     const again = await hosted({ home, child: { targetUrl: parentUrl(fake) }, expect: 1 })
@@ -114,14 +116,6 @@ export function registerLifecycleCases() {
     assert.equal(fb.presented().filter((p) => p.secret === entry.secret).length, 0, 'the retired E1 copy was presented to B')
     assert.equal((await bindingOf(again, PARENT_NAMES.savedRecord))?.endpointEpoch, view.endpointEpoch, 'the saved copy is not bound to the new epoch')
   })
-  row('MULTI-LIFE-CRED-DT-01', '5 unbound handoff before any connection', 'a handoff value written at the first start (no binding yet) is kept and used for the current epoch; startup cleanup does not delete it', async () => {
-    const fake = await hostedFake()
-    const entry = fake.addEntry()
-    const w = await hosted({ child: { targetUrl: parentUrl(fake) }, handoff: entry.secret, expect: 1 })
-    await w.until(TARGETS.parentId, (v) => v.state === S.connected, 'connected')
-    assert.ok(fake.presented().some((p) => p.secret === entry.secret))
-  })
-
   // N3 (the lead, 2026-11-18): an interrupted retirement. The durable parent ALREADY holds the current
   // URL and its epoch E2 (no URL change at this start), but the fixed parent records still name E1, as
   // if the retirement's deletes never landed. The changed-URL rows above run a normal retirement and
@@ -200,18 +194,28 @@ export function registerLifecycleCases() {
 
   // ================================================================ 3. shutdown drain
   const standalone = multiWorld()
-  for (const [part, close] of [['core switched off', (w) => w.h.call('disableCoreAt')], ['DSH shutdown', (w) => w.h.call('shutdownAt')]]) {
-    row('MULTI-LIFE-DRAIN-ST-01', part, `two connected targets, then ${part} → after it resolves no request reaches either target and no listen stream stays open (nothing leaks, nothing restarts)`, async () => {
+  /** Each close: its op, and what follows it (`then(w, targets)`; switched off, core comes back: MULTI-LIFE-DRAIN-ST-03). */
+  const CLOSES = [
+    ['core switched off', 'disableCoreAt', `; core switched on again in the same DSH → exactly one runtime per target (one open listen stream each), the targets listed as before (MULTI-LIFE-DRAIN-ST-03 core back on)`, async (w, targets) => {
+      assert.equal(await w.h.call('enableCore'), true, 'core did not come back')
+      for (const { target } of targets) await w.until(target.targetId, (v) => v.state === S.connected, 'reconnected')
+      await quiet()
+      for (const { fake } of targets) assert.equal(fake.openListens().length, 1, 'not exactly one runtime for the target: ' + fake.openListens().length)
+    }],
+    ['DSH shutdown', 'shutdownAt', '', async () => {}],
+  ]
+  for (const [part, op, more, then] of CLOSES) {
+    row('MULTI-LIFE-DRAIN-ST-01', part, `two connected targets, then ${part} → after it resolves no request reaches either target and no listen stream stays open (nothing leaks, nothing restarts)${more}`, async () => {
       const w = await standalone()
-      const fa = await w.fake({ name: MULTI.name.office })
-      const fb = await w.fake({ name: MULTI.name.lab })
-      await w.connect(fa); await w.connect(fb)
-      const at = await close(w)
+      const targets = []
+      for (const name of [MULTI.name.office, MULTI.name.lab]) { const fake = await w.fake({ name }); targets.push({ fake, target: await w.connect(fake) }) }
+      const at = await w.h.call(op)
       await sleep(LIFE.afterCloseMs)
-      for (const f of [fa, fb]) {
-        assert.deepEqual(f.requestsAfter(at).map((r) => r.method + ' ' + r.path), [], 'a request after the close')
-        assert.equal(f.openListens().length, 0, 'a listen stream left open after the close')
+      for (const { fake } of targets) {
+        assert.deepEqual(fake.requestsAfter(at).map((r) => r.method + ' ' + r.path), [], 'a request after the close')
+        assert.equal(fake.openListens().length, 0, 'a listen stream left open after the close')
       }
+      await then(w, targets)
     })
   }
   row('MULTI-LIFE-DRAIN-ST-02', 'add in flight', 'an add() issued in the same turn as core\'s close → the close drains it: afterwards no request reaches the new target and nothing listens on it, whatever add() answered', async () => {
@@ -222,16 +226,6 @@ export function registerLifecycleCases() {
     await sleep(LIFE.afterCloseMs)
     assert.deepEqual(f.requestsAfter(at).map((r) => r.method + ' ' + r.path), [], 'a runtime for the added target ran after the close')
     assert.equal(f.openListens().length, 0)
-  })
-  row('MULTI-LIFE-DRAIN-ST-03', 'core back on', 'core switched off and on again in the same DSH: exactly one runtime per target (one open listen stream each), the targets listed as before', async () => {
-    const w = await standalone()
-    const fa = await w.fake({ name: MULTI.name.office })
-    const a = await w.connect(fa)
-    await w.h.call('disableCoreAt')
-    assert.equal(await w.h.call('enableCore'), true, 'core did not come back')
-    await w.until(a.targetId, (v) => v.state === S.connected, 'reconnected')
-    await quiet()
-    assert.equal(fa.openListens().length, 1, 'not exactly one runtime for the target: ' + fa.openListens().length)
   })
 }
 

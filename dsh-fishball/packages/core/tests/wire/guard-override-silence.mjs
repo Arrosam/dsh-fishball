@@ -16,6 +16,8 @@ const CASES = Object.freeze([
   { label: 'one missing tool', readImage: false, write: false, offered: C.baseTools.filter((name) => name !== 'read_image') },
 ])
 
+/** GUARD-SILENT (one boot per override) and GUARD-UPGRADE (registered by the entry). */
+export function registerGuardOverrideCases() {
 for (const { label, readImage, write, offered } of CASES) {
   caseTest('GUARD-SILENT', label, 'Fishball loads and its manager conversation receives no guard-override notice', TEST, async (t) => {
     const homePatch = [{ id: PRESET.row, config: { id: PRESET.id, plugins: [{
@@ -79,3 +81,4 @@ caseTest('GUARD-UPGRADE', 'held notices', 'on restart skip unconsumed legacy gua
   assert.deepEqual(after.slice(0, history.length), history, 'delivered history was rewritten')
   assert.deepEqual(after.slice(history.length).map(({ text }) => text), [LEGACY.unrelated], 'only the unrelated notice should be delivered')
 })
+}
