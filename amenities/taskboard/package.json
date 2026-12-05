@@ -26,6 +26,8 @@
     "assets/fishball-taskboard-icon.svg",
     "index.js",
     "client.js",
+    "client.board.js",
+    "client.resources.js",
     "src/",
     "examples/",
     "cordis.patch.yml",
