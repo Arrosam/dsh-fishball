@@ -49,5 +49,5 @@ Configurable rows: `fishball-heartbeat`; never: `fishball-taskboard`, `fishball-
 | PG-ST-02/03 | ST | ready → unavailable shows the message instead of controls; writable false disables every control |
 | PG-ST-04 | ST | per-placement drafts: a save in one keeps the other's draft over an equivalent re-served schema; a changed schema rebuilds it |
 
-The generic list editor in client.js has no case: no configurable row serves a list (a schema contract;
-see the package README's open decision).
+The generic list editor in client.js has no case: no configurable row serves a list. Whether to keep it
+as a schema contract or retire it is an open owner decision.
