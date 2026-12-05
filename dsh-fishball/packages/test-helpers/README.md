@@ -13,9 +13,7 @@ rules it serves.
 | `./bind` | `importBound(file)`: a repository module with its `@deepseek-ai/*` imports bound to the current DSH |
 | `./cases` | `caseName` / `caseTest`: `<ID> <row> [DSH <v>] <title>` |
 | `./wait` | `until`, `settle`, `settleFor`, `sleep` |
-| `./packages` | the package catalogue (`packageByName`, `testFiles`, `exportPath`) |
-| `./boundaries` | the independence check `scripts/test.mjs` runs first |
-| `./runner` | `runFiles(files, version)` in an isolated environment |
+| `./packages` | the package catalogue (`packages`, `packageByName`, `exportPath`, `REPO`, `WORKSPACE_ROOT`) |
 | `./runtime` | `RUNTIME` (FBTEST_DSH_RUNTIME, else the current DSH's), `importRuntime(name)`, `runtimeFile(name, file)` |
 | `./fake-llm` | the scripted model row (`FAKE`, `FAKE_MODELS`, `FAKE_WINDOW`, `REQUEST_PLACEHOLDER`, `FAKE_LLM_MODULE`, `model`, `chunksFor`, `FakeAdapter`) |
 | `./dsh-world` | a booted standalone DSH in a child process: `bootWorld(home, {packages, env, extension, overlay})`, `scenario(label, steps, options)`, `newHome(label)`, `removeHome`; base ops in `dsh-world-child.mjs` |

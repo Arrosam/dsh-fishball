@@ -1,20 +1,16 @@
 /**
- * fishball-test-helpers' own cases: the current-DSH choice, the release matrix, case names, the
- * package catalogue and the independence rule (docs/testing/README.md). Techniques: EP over the
- * version sources and the import kinds, BVA on the case-name row part, DT for the boundary rule
- * (specifier kind × where it points).
+ * fishball-test-helpers' own cases: the current-DSH choice, the release matrix, case names and the
+ * package catalogue. Techniques: EP over the version sources and the catalogue's packages, BVA on the
+ * case-name row part. (The independence rule is scripts/test-independence.mjs, tested with the runner.)
  */
 import assert from 'node:assert/strict'
-import fs from 'node:fs'
-import os from 'node:os'
 import path from 'node:path'
 import test from 'node:test'
-import { checkFile } from '../boundaries.mjs'
 import { caseName } from '../cases.mjs'
 import { DSH_VERSION, RELEASE_MATRIX, SUPPORTED, isInstalled, launcherVersion } from '../dsh.mjs'
-import { REPO, packageByName, packageOf, packages, testFiles } from '../packages.mjs'
+import { exportPath, packageByName, packages } from '../packages.mjs'
 
-const T = Object.freeze({ id: 'HLP-EP-01', core: 'fishball-core', ui: 'fishball-ui', self: 'fishball-test-helpers' })
+const T = Object.freeze({ core: 'fishball-core', ui: 'fishball-ui', self: 'fishball-test-helpers', client: './client', missing: './fbtest-missing' })
 
 test('HLP-DSH-EP-01 the current DSH is installed and is the launcher\'s unless FBTEST_DSH_VERSION names one', () => {
   assert.ok(isInstalled(DSH_VERSION))
@@ -35,44 +31,13 @@ test('HLP-CASE-BVA-01 case names: a digit row is "row n", any other part as give
   assert.equal(caseName('X-UC-01', undefined, 't', '9.9.9'), 'X-UC-01 [DSH 9.9.9] t')
 })
 
-test('HLP-PKG-EP-01 the catalogue recognizes Fishball packages and assigns nested UI files to fishball-ui', () => {
+test('HLP-PKG-EP-01 the catalogue finds Fishball packages by name (fishball-ui inside core\'s folder too), their exports, and the helpers declare no dependency', () => {
   for (const name of [T.core, T.ui, 'fishball-heartbeat', 'fishball-consultant', 'fishball-amenities', 'fishball-shared', T.self]) assert.ok(packages().has(name), name)
   const core = packageByName(T.core)
-  assert.ok(core.excludes.includes(packageByName(T.ui).abs), "fishball-ui's folder is not fishball-core's")
-  assert.equal(packageOf(path.join(packageByName(T.ui).abs, 'client.js')).name, T.ui)
-  assert.equal(packageOf(path.join(core.abs, 'client.js')).name, T.core)
-})
-
-test('HLP-PKG-EP-02 testFiles lists only *.test.mjs under the package\'s tests folder', () => {
-  const own = testFiles(packageByName(T.self))
-  assert.ok(own.length > 0)
-  for (const f of own) assert.match(f, /^packages\/test-helpers\/tests\/.+\.test\.mjs$/)
-})
-
-/**
- * Decision table: one probe file inside a package's tests, one source line per row. The rows are data
- * (fixtures/boundary-rows.json), so this file's own imports stay the only ones the rule reads here.
- * Use a scratch package with core's name and a nested UI boundary; never write into another workspace.
- */
-const RULE_ROWS = JSON.parse(fs.readFileSync(path.join(import.meta.dirname, 'fixtures', 'boundary-rows.json'), 'utf8'))
-
-test('HLP-BND-DT-01 independence distinguishes allowed imports, foreign package paths and import-like text', (t) => {
-  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'fbtest-boundary-'))
-  t.after(() => fs.rmSync(root, { recursive: true, force: true }))
-  const abs = path.join(root, 'core')
-  const dir = path.join(abs, 'tests', 'probe')
-  const file = path.join(dir, 'probe.mjs')
-  const pkg = { name: T.core, abs, excludes: [path.join(abs, 'ui')], uses: ['fishball-shared', '@deepseek-ai/dsh-tools'] }
-  fs.mkdirSync(dir, { recursive: true })
-  for (const r of RULE_ROWS) {
-    fs.writeFileSync(file, r.spec + '\n')
-    const problems = checkFile(pkg, file)
-    assert.equal(problems.length === 0, r.ok, `${r.why}: ${JSON.stringify(problems)}`)
-  }
-})
-
-test('HLP-BND-EP-03 the helpers import no package under test', () => {
-  const self = packageByName(T.self)
-  assert.deepEqual(self.uses, [], 'fishball-test-helpers declares no dependency')
-  assert.ok(fs.existsSync(path.join(REPO, 'package.json')))
+  const ui = packageByName(T.ui)
+  assert.equal(path.dirname(ui.abs), core.abs, "fishball-ui is its own package inside core's folder")
+  assert.equal(exportPath(T.ui, T.client), path.join(ui.abs, ui.manifest.exports[T.client]))
+  assert.throws(() => exportPath(T.ui, T.missing), /exports no/)
+  assert.throws(() => packageByName(T.missing), /unknown package/)
+  assert.deepEqual(packageByName(T.self).uses, [], 'fishball-test-helpers declares no dependency')
 })

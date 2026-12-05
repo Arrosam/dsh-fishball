@@ -14,11 +14,11 @@
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
-import { RUN } from './runner.mjs'
 import { tempPath } from './temp-path.mjs'
 
+/** The env name and folder mirror the repository runner's layout (scripts/test-execution.mjs RUN). */
 export const HOMES = Object.freeze({
-  env: RUN.homesEnv, marker: RUN.dirs.homes, separator: '-', standalonePrefix: 'fbtest-',
+  env: 'FBTEST_TEST_HOMES', marker: path.join('.runtime', 'test-homes'), separator: '-', standalonePrefix: 'fbtest-',
   /** One path component: a label may not climb, descend or be empty. */
   label: /^(?!\.{1,2}$)[\w.-]+$/,
   badLabel: 'a home label must be one path component: ', badRoot: 'refusing test-homes root ', outside: 'not a test home: ',

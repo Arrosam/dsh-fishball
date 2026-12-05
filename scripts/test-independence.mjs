@@ -9,9 +9,6 @@ import { owner, testTree } from './test-workspaces.mjs'
 const SOURCE = /\.[cm]?[jt]sx?$/
 const FILE_URL = /\bnew\s+URL\(\s*(['"])([^'"\n]+)\1\s*,\s*import\.meta\.url\s*\)/g
 const LITERAL = /(['"`])((?:(?!\1)[^\\\n]|\\.)*)\1/g
-// The old checker remains solely for its historical decision-table tests.
-const LEGACY_CHECKER = 'dsh-fishball/packages/test-helpers/boundaries.mjs'
-const LEGACY_POLICY = new Set(['../../../scripts/module-specifiers.mjs', '../../../scripts/amenity-boundaries.mjs'])
 const REPOSITORY_METADATA = 'dsh-fishball-instance/integration/release/tests/pack.test.mjs'
 const REPO_PATH = /(?:^|[\/\s])(?:packages|amenities|integration)\/[\w./-]+/
 
@@ -26,7 +23,6 @@ function checkSource(pkg, catalog, file) {
   }
   for (const match of specifiers(code, { commonJS: true })) {
     const spec = match[2]
-    if (path.relative(pkg.root, file) === LEGACY_CHECKER && LEGACY_POLICY.has(spec)) continue
     if (spec.startsWith('.') || path.isAbsolute(spec) || spec.startsWith('file:')) ownPath(match.index, spec)
     else if (!isBuiltin(spec) && bareName(spec) !== pkg.name && !pkg.uses.has(bareName(spec))) report(match.index, spec, 'not declared by ' + pkg.name)
   }
