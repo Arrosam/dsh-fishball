@@ -30,7 +30,6 @@ import { registerReminder } from './src/reminder.js'
 import { activeBindings, closeBindings } from './src/tasks.js'
 import { claimOf } from './src/projects.js'
 
-const INITIAL_CYCLE = 'initial'
 /** Inventory cleanup leaves a Project deletion's claimed bindings to that deletion's own close. */
 const unclaimed = (doc, binding) => !claimOf(doc)?.tasks.has(binding.taskId)
 const canRepeatAfter = (event) => event?.data?.reason?.kind === undefined || event.data.reason.kind === HOST.outcomeCompleted
@@ -194,8 +193,12 @@ export async function apply(ctx) {
         if (pollContext === pollScope) pollContext = undefined
         if (live === agent) live = undefined
       })
-      const lastStop = agent.session.snapshotEvents?.().findLast((event) => event.type === HOST.turnEnd)
-      const bootstrap = canRepeatAfter(lastStop) ? agent.session.id + TEXT.keySeparator + (lastStop?.seq ?? INITIAL_CYCLE) : undefined
+      // A setup (a start or restart) is a settled point of its own: the manager is idle and no turn of
+      // this process has ended yet. It is not keyed by the last stored turn end: a restart cuts the
+      // running turn (aborted: disposed, or interrupted after a crash), which is not a stop, so that key
+      // left an idle Fishball unwoken until someone else started a turn (the owner, 2026-12-05). A
+      // fresh key per setup is never already spent; the gap (wokeAt is stored) still spaces the wake.
+      const bootstrap = agent.session.id + TEXT.keySeparator + newId(SCHEDULE.startCycle)
       void refresh().then(() => {
         if (!disposed && pendingStop === undefined) return scheduler.evaluate(bootstrap)
       })

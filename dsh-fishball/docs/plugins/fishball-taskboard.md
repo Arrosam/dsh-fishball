@@ -433,8 +433,9 @@ wake the coordinator, for any task with no running, waiting or unknown attached 
 While Fishball is idle (not in a turn, not paused by the owner's Stop) and any condition holds, the
 board wakes it again after **each** of its settled turns, including a turn that only handled board
 notices and did not change the task, until the condition is resolved. One merged wake per settled
-stop (a turn that ended `completed` or with no recorded reason; a failed turn is not a stop), and
-never sooner than 30 seconds (`SCHEDULE.wakeGapMs`) after core accepted the previous wake: an
+stop (a turn that ended `completed` or with no recorded reason; a failed turn is not a stop; each
+manager setup, a start or restart, is a stop of its own, so a restart that cut a turn still leaves
+an idle Fishball woken), and never sooner than 30 seconds (`SCHEDULE.wakeGapMs`) after core accepted the previous wake: an
 earlier stop is evaluated again when the gap ends. That gap is the only brake. A dependency status
 change that does not resolve the hook never starts a turn on its own; it rides as context in a wake
 that happens anyway. Each entry reads `- Task <id> "<title>" (<status>):`. Consecutive wakes of a
