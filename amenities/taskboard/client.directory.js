@@ -126,6 +126,8 @@ window.__ModuleLoader__.load({
         return { top: Math.max(rect.top, sticky?.getBoundingClientRect().bottom ?? rect.top), bottom: rect.bottom }
       }
       const motionOf = (root) => !reducedMotion() && typeof root.getAnimations === 'function'
+      /** The shared motion classes a row can wear (client.style.js). */
+      const MOTIONS = Object.freeze([S.enter, S.move, S.recolor])
 
       /** Only the scrollport knows its real pre-commit geometry, including a user's latest real scroll. */
       class BoardPane extends React.Component {
@@ -153,9 +155,10 @@ window.__ModuleLoader__.load({
           for (const [id, state] of next) if (state !== before.get(id)) changed.add(id)
           for (const id of before.keys()) if (!next.has(id)) changed.add(id)
           // Any new board frame may move, add or remove rows: each one animates (unless the owner asked for
-          // reduced motion). Running motions stop first, so every row is measured where it really is.
+          // reduced motion). Rows are measured as drawn, mid-motion included, so a frame arriving while
+          // rows still move carries them on from where they are (animateChanges).
           const animate = previous.board !== this.props.board && motionOf(root)
-          if (animate || !motionOf(root)) this.stopMotion()
+          if (!motionOf(root)) this.stopMotion()
           const rect = root.getBoundingClientRect()
           const port = viewOf(root, rect)
           const rows = visibleNodes(root, ...TRACKED).map((node) => ({ ...markOf(node), node, rect: rowFace(node).getBoundingClientRect() }))
@@ -164,9 +167,11 @@ window.__ModuleLoader__.load({
           const active = root.contains(focused) ? focused : null
           const status = sectionOf(active) ?? attr(active, HOOK.count)
           if (animate) for (const row of visible) {
+            row.seen = true
             if (!isRow(row)) continue
             row.exit = exitCopyOf(row.node)
             row.tone = toneOf(row.node)
+            row.status = attr(row.node, HOOK.status)
           }
           return { rows, visible, rect, port, active, status, offset: root.scrollTop, animate, changed }
         }
@@ -191,7 +196,7 @@ window.__ModuleLoader__.load({
           // A task that moved under another heading is not a usable anchor even when still visible.
           const stable = (row) => {
             const element = now(row)
-            return element === row.node && (!isRow(row) || (!snapshot.changed.has(row.value) && !this.animations.has(rowFace(element))))
+            return element === row.node && (!isRow(row) || (!snapshot.changed.has(row.value) && !this.animations.has(element)))
           }
           const nearest = rows.filter((row) => row.hook === HOOK.sectionToggle).sort((a, b) => Math.abs(a.rect.top - rect.top) - Math.abs(b.rect.top - rect.top))
           const anchor = visible.find(stable) ?? nearest.find(stable)
@@ -215,37 +220,33 @@ window.__ModuleLoader__.load({
           const target = control ?? (status ? markedBy(root, HOOK.sectionToggle, status) : undefined) ?? this.props.heading.current
           target?.focus({ preventScroll: true })
         }
-
         /**
-         * The frame's row motions, all CSS (BOARD.motion, client.style.js): a row seen before and after
-         * slides from where it was and, when its status colour changed, recolours from it; a row that came
-         * into view enters; one that left the view fades out as an inert copy.
+         * The frame's motions, all CSS (BOARD.motion, client.style.js), each on the whole row (a condensed
+         * row draws its own box): a row or section heading seen before and after slides from where it was
+         * seen and a row whose status changed recolours from the colour it showed; a row that came into view
+         * enters; one that left the view fades out as an inert copy. One this frame did not move or restatus
+         * keeps any motion it is still playing (frames come in bursts).
          */
         animateChanges(root, { rows, rect, port }, live) {
-          // Only the rows that were in view carry their exit copy and colour (getSnapshotBeforeUpdate).
-          const before = new Map(rows.filter((row) => isRow(row) && row.exit).map((row) => [keyOf(row), row]))
+          // Only what was in view carries its place (and a row its exit copy and colour): getSnapshotBeforeUpdate.
+          const before = new Map(rows.filter((row) => row.seen).map((row) => [keyOf(row), row]))
           for (const [key, old] of before) {
             const node = live.get(key)
-            if (!node || !inPort(rowFace(node).getBoundingClientRect(), port)) this.animateExit(root, old, rect)
+            if (isRow(old) && (!node || !inPort(rowFace(node).getBoundingClientRect(), port))) this.animateExit(root, old, rect)
           }
           for (const [key, node] of live) {
-            if (!isRow(markOf(node))) continue
-            const face = rowFace(node)
-            const current = face.getBoundingClientRect()
-            if (!inPort(current, port)) continue
+            const row = isRow(markOf(node))
+            const seen = rowFace(node).getBoundingClientRect()
+            if (!inPort(seen, port)) continue
             const old = before.get(key)
-            if (!old) { this.playMotion(face, [S.enter]); continue }
-            // A Home row is its own face, so its move and recolor may land on one node: they play together.
-            const plans = new Map()
-            const plan = (target, name, properties) => {
-              const next = plans.get(target) ?? { names: [], properties: {} }
-              plans.set(target, { names: [...next.names, name], properties: { ...next.properties, ...properties } })
-            }
-            const delta = old.rect.top - current.top
-            if (delta) plan(face, S.move, { [BOARD.motion.fromY]: delta + 'px' })
-            // The colour lives on the row (a condensed row draws its own glow), so it recolours there.
-            if (old.tone !== toneOf(node)) plan(node, S.recolor, { [BOARD.motion.fromTone]: old.tone })
-            for (const [target, { names, properties }] of plans) this.playMotion(target, names, properties)
+            if (!old) { if (row && !this.animations.has(node)) this.playMotion(node, [S.enter]); continue }
+            const restatus = row && old.status !== attr(node, HOOK.status)
+            if (seen.top === old.rect.top && !restatus) continue
+            // Its layout changed: a running motion stops, and it moves on from where it was seen.
+            this.animations.get(node)?.stop()
+            const delta = old.rect.top - rowFace(node).getBoundingClientRect().top
+            const motions = [delta ? [S.move, { [BOARD.motion.fromY]: delta + 'px' }] : null, restatus ? [S.recolor, { [BOARD.motion.fromTone]: old.tone }] : null].filter(Boolean)
+            if (motions.length > 0) this.playMotion(node, motions.map(([name]) => name), Object.assign({}, ...motions.map(([, properties]) => properties)))
           }
         }
 
@@ -286,8 +287,8 @@ window.__ModuleLoader__.load({
           // Remove identity hooks and any copied form IDs from the visual-only clone.
           exit.removeAttribute(HOOK.task)
           exit.removeAttribute(HOOK.homeRow)
-          // Its parts that entered when drawn must not enter again inside the leaving picture.
-          for (const node of exit.querySelectorAll('.' + S.enter)) node.classList.remove(S.enter)
+          // Its parts' motions (an entry when drawn, a move still playing) must not replay in the leaving picture.
+          for (const node of [exit, ...exit.querySelectorAll(MOTIONS.map((name) => '.' + name).join(','))]) node.classList.remove(...MOTIONS)
           for (const hook of [HOOK.quote, HOOK.action, HOOK.confirm, HOOK.reopenInput, 'id']) {
             for (const node of exit.querySelectorAll(marked(hook))) node.removeAttribute(hook)
           }
