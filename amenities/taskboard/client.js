@@ -1952,15 +1952,15 @@ window.__ModuleLoader__.load({
       const direct = board.tasks.filter((task) => task.project_id === here)
       const children = forest.children(here)
       const project = forest.byId.get(here)
-      // A Project's title bar: Back to its parent level, its directory, then its own tools (never Default's delete).
+      // A Project's title bar: Back to its parent level, its directory, then its own tools (never Default's
+      // delete). The board's settings stay on Home's bar, so a narrow bar keeps room for the directory.
       return framed(h(Screen, {
         ...frame, title: project.name, trail: trailTo(project.parent_project_id ?? BOARD.home),
         back: { label: t('back'), onClick: () => visit({ at: project.parent_project_id ?? BOARD.home, back: true }) },
         band: h(Summary, { view, counts: project.subtree, direct }),
         corner: h(Corner, null,
           cornerButton(t('procedures'), FlowIcon, view.openProcedures, BOARD.action.procedures),
-          here === board.defaultProjectId ? null : iconButton(t('deleteProject'), IconTrashOutlineRegular, previewDelete, { [HOOK.action]: BOARD.action.deleteProject, disabled: write.busy }),
-          settings),
+          here === board.defaultProjectId ? null : iconButton(t('deleteProject'), IconTrashOutlineRegular, previewDelete, { [HOOK.action]: BOARD.action.deleteProject, disabled: write.busy })),
       },
       h(FolderRows, { view, children }),
       h(StatusSections, { view, tasks: direct }),
