@@ -2,15 +2,34 @@
 
 Core's one manager session (F-WIRE, DESIGN §20): reminders in the manager (MGR-REM), the singleton and
 its setup (MGR-SET), the generated identity (MGR-ID, RFIX-F09), Fishball's model (MGR-MOD), the
-R-FIX-CORE review fixes (RFIX-F05…F18, RFIX2) and the Watchdog persona (WD-PERSONA). Row index:
-[USE-CASES.md](<USE-CASES.md>); entry [../manager.test.mjs](<../manager.test.mjs>).
+R-FIX-CORE review fixes (RFIX-F05…F18, RFIX2, R3-CORE), the persona (MGR-SET-EP-04, WD-PERSONA,
+PRESETS-PERSONA), PTC (MGR-PTC), question cards (MGR-QUESTION, MGR-QBATCH, MGR-MERGED, MGR-QVAL,
+MGR-QSUM, MGR-QMULTI) and the pending-request reminder (PEND). Row index: [USE-CASES.md](<USE-CASES.md>);
+entry [../manager.test.mjs](<../manager.test.mjs>).
 
-| file | rows |
-|---|---|
-| [cases.mjs](<cases.mjs>) | MGR-REM, MGR-SET, MGR-ID, RFIX-F09, MGR-MOD (one scenario: boot A, then boot B after a downtime) |
-| [rfix.mjs](<rfix.mjs>), [rfix2.mjs](<rfix2.mjs>) | RFIX-F05..F18, RFIX2-* (in-process, [inproc.mjs](<inproc.mjs>)) |
-| [watchdog-persona.mjs](<watchdog-persona.mjs>) | WD-PERSONA-* |
-| [r3-reminder-store.mjs](<r3-reminder-store.mjs>) | R3-CORE-REM-STORE-BVA-01 (the store is read with a bound: maxBytes / maxBytes + 1 / endless FIFO / missing; in-process) |
+One module per business area; every module is registration-free (it exports a `register…Cases()`), and the
+entry imports and registers each one explicitly, in this order:
+
+| module | business area | rows |
+|---|---|---|
+| [ptc.mjs](<ptc.mjs>) | programmatic tool calling | MGR-PTC |
+| [question-lifecycle.mjs](<question-lifecycle.mjs>) | a card's lifecycle and withdrawal | MGR-QUESTION (offer, cardId, reload/restart, refused steer, withdraw) |
+| [question-batching.mjs](<question-batching.mjs>) | several answers / cards in one send | MGR-QBATCH, MGR-MERGED BVA/REG/EP/DT-01/ST-01/ST-02 |
+| [question-delivery.mjs](<question-delivery.mjs>) | held delivery and restart (R1–R4) | MGR-MERGED ST-03…05, DT-02…10; MGR-QUESTION partial restart |
+| [manager-session.mjs](<manager-session.mjs>) | the manager session over DSH's agents | RFIX-F05, F06, F18 |
+| [reminder-store.mjs](<reminder-store.mjs>) | the reminder store and its bounds | R3-CORE-REM-STORE-BVA-01, RFIX-F07, RFIX2 CREATE/UPDATE/ABOVE-DT/FULL |
+| [reminder-delivery.mjs](<reminder-delivery.mjs>) | a reminder coming due | RFIX-F08, RFIX2 DELIVER/ABOVE-ST, RFIX-F15 |
+| [cases.mjs](<cases.mjs>) | the booted manager (one scenario: boot A, then boot B after a downtime) | MGR-REM, MGR-SET, MGR-ID, RFIX-F09, MGR-MOD, WD-PERSONA-SYS-01 |
+| [persona.mjs](<persona.mjs>) | the persona text | MGR-SET-EP-04, WD-PERSONA, PRESETS-PERSONA |
+| [question-validation.mjs](<question-validation.mjs>) | what ask_user accepts; the answer summary | MGR-QVAL, MGR-QSUM, MGR-QMULTI |
+| [pending-requests.mjs](<pending-requests.mjs>) | the turn-end reminder of undecided requests (unit) | PEND |
+
+Fixtures (no cases): [ptc-host.mjs](<ptc-host.mjs>) (the in-process host over the installed SDK and the
+`ManagerHostWorld` base; `PtcWorld` and `QuestionWorld` override its mount, call and inspect),
+[question-fixture.mjs](<question-fixture.mjs>) (`QuestionWorld` and the question oracles),
+[inproc.mjs](<inproc.mjs>) and [reminder-fixture.mjs](<reminder-fixture.mjs>) (the reminder words, sizing and
+delivery helpers), [constants.mjs](<constants.mjs>), and the mail-wake world of the sibling entries
+([mail-wake-world.mjs](<mail-wake-world.mjs>), [mail-wake-fixture.mjs](<mail-wake-fixture.mjs>)).
 
 ## How it is observed
 
@@ -19,29 +38,47 @@ R-FIX-CORE review fixes (RFIX-F05…F18, RFIX2) and the Watchdog persona (WD-PER
   default. Facts: DSH's session controller and persistence, settings, agent presets, the scripted
   model's requests, the owner routes, core's guard report. The generated id is seen as the `agent_id`
   core's Connect passes to a metadata-only target (fishball-test-helpers/fake-connector `startFakeTarget`).
-- **In-process rows** ([inproc.mjs](<inproc.mjs>)): the current DSH's real parts (cordis, sessions with
-  JSONL persistence, agent loop, tools, llm) by name (fishball-test-helpers/dsh `importDsh`); core's
-  manager modules imported bound to that DSH (`importBound`). Fakes: the model adapter only.
-- **Persona rows**: PERSONA_ROLE as published. WD-PERSONA-ST-01 reads the persona before the Watchdog
-  change with `git archive` of core's own folder at the parent of the commit that brought WATCHDOG into
-  persona.js; fishball-shared is linked by name for its imports.
+  The first case that reads the facts (MGR-REM-EP-01) carries the scenario's whole cost (two DSH boots and
+  the downtime the missed reminder needs); every other system case reads the same facts at no cost.
+- **In-process rows** ([inproc.mjs](<inproc.mjs>), [ptc-host.mjs](<ptc-host.mjs>)): the current DSH's real
+  parts by name; core's manager modules imported bound to that DSH. Fakes: the model adapter only.
+- **Persona rows**: PERSONA_ROLE as published.
+
+## Slimmed (R3 phase 2, 2026-12-05)
+
+Merged rows keep every requirement id in their name, so `--test-name-pattern=<ID>` still finds them:
+
+- MGR-QUESTION "a four-question batch …" → MGR-QBATCH-BVA-01 4 of 4 (which now also checks the replay and
+  that filing fabricates no input); "singleton submissions in order" → MGR-QBATCH-ST-01 (each send is one
+  model turn; its refusals are MGR-QBATCH-DT-01's partitions); "an answer accepted during a live turn comes
+  back after a clean restart" → MGR-MERGED-ST-03 (its card B is that free-text card).
+- MGR-MERGED-REG-B3 idle 2 / 3 → MGR-MERGED-BVA-01 2 / 3 cards (the model-turn check moved there); busy 3 →
+  MGR-MERGED-ST-01 (now 3 cards); busy 2 → MGR-MERGED-ST-04 (its {B, C} send).
+- MGR-QSUM-DT-01 one question and MGR-QMULTI-BVA-02 answers share one table (every label count, custom,
+  skip on single and multi choice); MGR-QVAL-DT-01 / MGR-QMULTI-DT-02 "through DSH" share one world.
+- RFIX-F07-EP-01 "over the byte limit" → R3-CORE-REM-STORE-BVA-01 row 2 (maxBytes + 1 is its boundary);
+  "missing file" → row 4 (which now also creates). RFIX-F08-ST-01 "idle → admitted" → RFIX2-DELIVER-ST-01
+  one-shot (also: admitted as source kind "schedule"); RFIX-F08-ST-02 "recurring" → RFIX2-DELIVER-ST-01
+  recurring. RFIX2-ABOVE-DT-01's five rows are subtests of one store above 90%.
+- PEND-EP-01 plan and PEND-ST-01 "no answers sent" → PEND-UC-01; PEND-DT-02 completed → PEND-DT-01 work user.
+- Fixed sleeps in RFIX-F08 replaced by positive anchors (pending recorded, one-shot removed) plus a quiet
+  window; the scenario polls every 250 ms and waits only the missed reminder's delay while DSH is down.
 
 ## UX-POLISH rows (2026-11-29)
 
-[question-validation.mjs](<question-validation.mjs>) (registered by `../manager.test.mjs`), from the lead's
+[question-validation.mjs](<question-validation.mjs>), from the lead's
 requirements R1 and R2 only: MGR-QVAL-EP-01 (one partition per validation rule, the exact
 `<path>: <rule>` problem), -DT-01 (every problem of one call listed with "; ", nothing filed; the same message
 through DSH's tool batch), -UC-01 (the message's example is itself a valid call), -EP-02 (valid inputs:
 extra fields, optional parts, empty options), and MGR-QSUM-DT-01 (the answer summary: labels / custom /
 both / skipped, trimmed custom, question order). The manager's own `ask_user` is looked up in its scope
-(`ctx.tools.get('ask_user', manager)`) in the booted world of [question-cards.mjs](<question-cards.mjs>), whose
+(`ctx.tools.get('ask_user', manager)`) in the booted world of [question-fixture.mjs](<question-fixture.mjs>); the
 MGR-QUESTION rows now expect the summary, a blank line and the unchanged envelope as the last line
 (`expectUserAnswer`), including after a refused enqueue is retried and after restart recovery.
 
 ## Batched question answers (2026-11-29)
 
-From the user's requirements R8 and R9 only, in [question-cards.mjs](<question-cards.mjs>) (registered by
-`../manager.test.mjs`), MGR-QBATCH (8 cases): -BVA-01 (one POST naming 1, 2, 3 or all 4 pending questions is
+From the user's requirements R8 and R9 only, in the question suites, MGR-QBATCH (8 cases): -BVA-01 (one POST naming 1, 2, 3 or all 4 pending questions is
 accepted and queues ONE user message: summary lines in question order, a blank line, the envelope with those
 answers in question order), -ST-01 (some first, the rest later; replays refused already-settled), -DT-01 (an
 answered question in the request -> already-settled, a withdrawn one -> expired, unknown id / duplicate id /
@@ -55,7 +92,7 @@ and the legacy full batch are subsets.
 ## Merged send (2026-11-30)
 
 From the user's requirements F, G, I and the final delivery rules R1–R4 (2026-11-30) only, in
-[question-cards.mjs](<question-cards.mjs>) (registered by `../manager.test.mjs`), MGR-MERGED (28 cases): one POST
+the question suites, MGR-MERGED (28 cases): one POST
 `{cards: [{cardId, answers}, …]}` is ONE request, accepted all-or-nothing, delivered as ONE ordinary user message
 whatever the number of cards (every card's "Answered: … / Skipped: …" lines in request order, each in question order, a
 blank line, then the envelope `{cards: [...]}`).
@@ -87,8 +124,7 @@ restart (R3(c)) and the enqueue row a refused steer (R4).
 ## Multi-choice questions (2026-12-01)
 
 From the lead's requirements R1–R4 of fix-ask-user-multiselect only (the model had called ask_user with the connector's
-camelCase `multiSelect`, which was dropped), in [question-multiselect.mjs](<question-multiselect.mjs>) (registered by
-`../manager.test.mjs`, reusing [question-validation.mjs](<question-validation.mjs>)'s helpers), MGR-QMULTI (11 cases,
+camelCase `multiSelect`, which was dropped), in [question-validation.mjs](<question-validation.mjs>), MGR-QMULTI (11 cases,
 33 rows): -EP-01 the offered description names "multi_select: true" and that selected lists every ticked option; -EP-02 / -BVA-01 / -DT-01 /
 -DT-02 an own key `multiSelect` (any value, any index, also through DSH's tool batch) is refused with
 "questions[<i>].multiSelect: not a field; use multi_select", after a multi_select problem and before approve / request
@@ -102,11 +138,11 @@ multi_select question refused (HR-SHAPE-EP-01).
 ## Regression rows
 
 RFIX2 (the 90% create/update bound, fix 9c1a2057): `node scripts/test.mjs fishball-core --against=08c81c9f --
---test-name-pattern=RFIX2` fails the six over-the-bound rows (CREATE-BVA-01 boundary+1 and 91%,
-UPDATE-BVA-01 boundary+1 and 91%, ABOVE-DT-01 grow by one byte and create: "was not refused
-schedule-store-full") and passes the at-or-under rows; the normal run passes all 16. constants.mjs
-imports core's contracts and fishball-shared's ui-seam as namespaces so these rows still load on a commit
-older than WATCHDOG and SEAM_TARGETS.
+--test-name-pattern=RFIX2` fails the over-the-bound rows (CREATE-BVA-01 boundary+1 and 91%,
+UPDATE-BVA-01 boundary+1 and 91%, ABOVE-DT-01 "grow by one byte" and "create": "was not refused
+schedule-store-full") and passes the at-or-under rows. constants.mjs imports core's contracts and
+fishball-shared's ui-seam as namespaces so these rows still load on a commit older than WATCHDOG and
+SEAM_TARGETS.
 
 ## Not ported
 

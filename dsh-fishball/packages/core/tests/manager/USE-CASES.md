@@ -12,15 +12,15 @@ One scenario per SDK, two boots of one home under the repo's TEST_HOMES (os.tmpd
 
 | Row | Technique | Steps | Oracle |
 | --- | --- | --- | --- |
-| PEND-UC-01 | UC (R3, 2026-11-30) | a work turn ends with a permission, a question and a plan review undecided | one notify {pluginId fishball-core-pending-requests, dedupeKey (session + turn/end seq), text, wake: true}; reads sessions_list {limit: 100} then approvals_list {sessionId}; each line: target, session, quoted title, kind, id; ask_user / question_answer / approval_answer guidance |
-| PEND-EP-01 ×4 | EP (descriptor kinds) | approval / question / question with a plan-review intent / plain question | "permission request" / "question" / "plan review" / not "plan review" |
-| PEND-DT-01 ×12 | DT (admitted sources) | user, fishball-event, schedule → reminder; time-context, runtime-context, compact-checkpoint, own notice, another plugin's notice, notices + context, no message → none (no read); notice + user → reminder | lead's update 2026-11-30: a positive source list |
-| PEND-DT-02 ×7 | DT (turn-end reason) | completed, error, max-tokens, hook, parent → reminder; owner Stop, teardown (disposed) → none | |
+| PEND-UC-01 (+ PEND-EP-01 plan, PEND-ST-01 no answers sent) | UC (R3, 2026-11-30) | a work turn ends with a permission, a question and a plan review undecided | one notify {pluginId fishball-core-pending-requests, dedupeKey (session + turn/end seq), text, wake: true}; reads sessions_list {limit: 100} then approvals_list {sessionId}; each line: target, session, quoted title, kind, id; ask_user / question_answer / approval_answer guidance |
+| PEND-EP-01 | EP (descriptor kinds) | approval / question / plan review in PEND-UC-01; a question with a plain intent here | "permission request" / "question" / "plan review" / not "plan review" |
+| PEND-DT-01 ×11 | DT (admitted sources; "work user" also PEND-DT-02 completed) | user, fishball-event, schedule → reminder; time-context, runtime-context, compact-checkpoint, own notice, another plugin's notice, notices + context, no message → none (no read); notice + user → reminder | lead's update 2026-11-30: a positive source list |
+| PEND-DT-02 ×4 | DT (turn-end reason) | hook, parent → reminder (completed: PEND-DT-01 work user); owner Stop, teardown (disposed) → none | |
 | PEND-DT-03 ×5 | DT (read failures) | sessions_list refused / throws on one target; approvals_list refused / throws for one session; every read fails | that target / session counts as none, the others listed; logged; all fail → none |
 | PEND-EP-02 ×2 | EP (target states) | connecting / failed / not-set never read; no target → none | |
 | PEND-BVA-01 ×3 | BVA (requests) | 0 → no notify; 4 over 2 targets and 3 sessions → one notify listing all; a title with quotes, newline and markup → quoted, no line of its own | |
 | PEND-EP-03 / -04 / -05 | EP | another session's turn → nothing; a failing notify → logged, the next work turn reminds again; PENDING_REQUESTS frozen with its pluginId | |
-| PEND-ST-01 ×4 | ST | work → reminder turn (notice only, none) → work (second reminder, other dedupeKey) → nothing undecided (none); stopped work then a notice turn → none; one per turn end; never answers | |
+| PEND-ST-01 ×2 | ST | work → reminder turn (notice only, none) → work (second reminder, other dedupeKey) → nothing undecided (none); stopped work then a notice turn → none; one per turn end; never answers | |
 | MGR-SET-EP-04 3 / 4 / 9 / 10 | EP (R7 persona) | approval_answer's decisions allow / grant / reject; no escalate, autoEscalatePermissions, offer_id, Allow once or permission card; a rule "only you ask the user" naming unprefixed ask_user, the user's language, own words and the reminder; question_answer and approval_answer named; identity line unchanged | |
 | MGR-REM-EP-01 | EP (manager scope) | manager turn | the request's tools include schedule_create/list/update/delete |
 | MGR-REM-EP-02 | EP (other scope) | `sessionController.create` + a turn | no core tool (reminders, ask_user, private_skill_*) |
@@ -54,23 +54,23 @@ One scenario per SDK, two boots of one home under the repo's TEST_HOMES (os.tmpd
 | MGR-ID-ST-01 | ST across restart | Connect in B | the same id |
 | MGR-ID-ST-02 / 03 | ST | set `identity.id` = `fbtest-owner-id-1` / unset it | that id / the generated id again |
 | MGR-MOD-ST-01…06 | ST | unset → routable → unroutable → unset → routable → (restart) → unset | request model: default, b, default, default, b on activation, default |
-| MGR-QBATCH-BVA-01 ×4 | BVA (1, 2, 3, 4 of 4) | POST {cardId, answers} naming that many pending questions, out of order | accepted; ONE user message: "Answered: … / Skipped: …" lines in question order, blank line, envelope with those answers in question order; the rest stay pending |
-| MGR-QBATCH-ST-01 | ST pending → partly → answered | two, then the other two | two messages, each with only its answers; the card leaves the list; replays already-settled |
+| MGR-QBATCH-BVA-01 ×4 (4 of 4 also MGR-QUESTION four-question batch) | BVA (1, 2, 3, 4 of 4) | POST {cardId, answers} naming that many pending questions, out of order | accepted; ONE user message and one model turn; a replay refused already-settled; "Answered: … / Skipped: …" lines in question order, blank line, envelope with those answers in question order; the rest stay pending |
+| MGR-QBATCH-ST-01 (+ MGR-QUESTION singleton submissions) | ST pending → partly → answered | two, then the other two | two messages, each with only its answers; the card leaves the list; replays already-settled |
 | MGR-QBATCH-DT-01 (6 rows in one case) | DT (named question state) | answered / withdrawn / unknown / duplicate / malformed / none beside a pending one | already-settled / expired / invalid-arguments ×4; nothing changes, nothing is sent |
 | MGR-QBATCH-DT-02 | DT (queued) | manager busy: send, identical retry, a part, a queued one beside a pending one, the rest | accepted, retry (no second message), already-settled ×2, accepted; two messages after the turn |
 | MGR-QBATCH-EP-01 | EP (prose) | ask_user description and the guidance line naming it | names cardId; "later", "together/one message", "skip"; never "its own message" / "answered independently" |
-| MGR-MERGED-BVA-01 ×3 | BVA (1, 2, 3 cards) | POST {cards} of fully answered cards in reverse order | ONE message: every card's lines in request order, blank line, envelope {cards} |
-| MGR-MERGED-REG-B3 ×4 | regression (2, 3 cards × idle / busy) | every card answered in one POST | exactly ONE admitted message carrying every card |
+| MGR-MERGED-BVA-01 ×3 (2, 3 also REG-B3 idle) | BVA (1, 2, 3 cards) | POST {cards} of fully answered cards in reverse order | ONE message: every card's lines in request order, blank line, envelope {cards} |
+| MGR-MERGED-REG-B3 | regression (2, 3 cards × idle / busy) | every card answered in one POST | exactly ONE admitted message carrying every card: idle in BVA-01 2 / 3, busy 3 in ST-01, busy 2 in ST-04 |
 | MGR-MERGED-REG-B2 | regression (partial) | only the confirmed answers of three cards | one message with exactly those; the rest pending, later one more message |
 | MGR-MERGED-EP-01 | EP (body shape) | legacy {cardId, answers}; {cards:[one]}; neither | one-card batch, {cards} envelope; 400 invalid-arguments |
 | MGR-MERGED-DT-01 (10 rows in one case) | DT (one bad card beside a good one) | unknown / withdrawn / settled / empty / duplicate / empty answers / no cardId / unknown question / malformed / not an array | 404 / 409 expired / 409 already-settled / 400 ×7; nothing claimed or sent |
-| MGR-MERGED-ST-01 | ST (queued → retry → delivered → replay) | manager busy | retry accepted, nothing new; a part already-settled; one message; replay already-settled |
+| MGR-MERGED-ST-01 (+ REG-B3 3 cards busy) | ST (queued → retry → delivered → replay) | manager busy, three cards | retry accepted, nothing new; a part already-settled; one message; replay already-settled |
 | MGR-MERGED-ST-02 | ST (queued → withdrawn) | ask_user_withdraw on a queued batch's cards | answered / skipped reported; the one message still arrives once |
 | MGR-MERGED-ST-04 | R1 (busy) | two sends during a turn | off the pile; admitted at the next step of the same turn, one message each, in send order |
 | MGR-MERGED-DT-05 ×2 | R2 (Stop keeping the inbox / model error) | send queued while busy, then the turn ends | stays queued, off the pile, nothing given back; arrives with the next send |
 | MGR-MERGED-DT-03 ×2 | R3(a) (cancel clearing the queue / message removed from the queue) | send queued while busy | back with returnedAnswers; not admitted; one re-send arrives once and clears them |
 | MGR-MERGED-DT-02 ×2 | R3(b) (claiming turn ends: user Stop / teardown) | cancel in pre-step of the turn that holds the envelope | back with returnedAnswers; the model never saw it; one re-send arrives once |
-| MGR-MERGED-ST-03 / ST-05 | R3(c) (restart) | one batch / three separate sends never admitted; clean restart | back with returnedAnswers; nothing delivered alone; a re-send (of all / of one) arrives once and clears only its own |
+| MGR-MERGED-ST-03 (+ MGR-QUESTION restart of one answer) / ST-05 | R3(c) (restart) | one batch / three separate sends never admitted; clean restart | back with returnedAnswers; nothing delivered alone; a re-send (of all / of one) arrives once and clears only its own |
 | MGR-MERGED-DT-06 | R4 (steer refused) | DSH's steer throws | 409 operation-failed; nothing queued; pending without returnedAnswers; later send arrives once |
 | MGR-MERGED-DT-04 | DT (replaced manager) | send never admitted; restart without `fishball/chat.json` → new manager; it files and gets an answer | the new manager's answer arrives once |
 | MGR-MERGED-DT-07 | DT (queue edit) | busy; the queued answer replaced in place (inbox.replace, same id) | not given back; admitted once |
@@ -84,7 +84,7 @@ One scenario per SDK, two boots of one home under the repo's TEST_HOMES (os.tmpd
 | MGR-QMULTI-DT-01 ×2 | DT (problem list) | multiSelect on two questions beside a header and a duplicate-label problem; one question with a bad multi_select, multiSelect, two approve options, no request | every problem once with "; ", example still valid JSON; in one question: multi_select problem < multiSelect < approve / request problems |
 | MGR-QMULTI-DT-02 | DT (through DSH) | the model's call with multiSelect: true via DSH's tool batch | a tool error carrying the problem; no card |
 | MGR-QMULTI-EP-03 ×4 | EP (other extra fields) | multiselect, multiple, foo, multi-select | accepted; the listed card has no such field (equals the question without it) |
-| MGR-QMULTI-BVA-02 ×6 | BVA (R3/R4) | multi_select: true, 5 options: filed; answered with 1 / 2 / 5 labels, 2 labels + custom, [] | listed with multi_select: true; accepted; "Answered: <q> → A, B[, custom]" or "Skipped: <q>", blank line, {cards} envelope with selected as sent |
+| MGR-QMULTI-BVA-02 ×6 (one table with MGR-QSUM-DT-01 one question) | BVA (R3/R4) | multi_select: true, 5 options: filed; answered with 1 / 2 / 5 labels, 2 labels + custom, [] | listed with multi_select: true; accepted; "Answered: <q> → A, B[, custom]" or "Skipped: <q>", blank line, {cards} envelope with selected as sent |
 | MGR-QMULTI-DT-03 ×6 | DT (answer refusals) | multi: duplicate label, a duplicate among 3, unknown beside known, only unknown; single (absent / false): 2 labels | refused, pending, nothing sent; then a 1-label answer is accepted and delivered |
 
 ## Todo rows (owners)

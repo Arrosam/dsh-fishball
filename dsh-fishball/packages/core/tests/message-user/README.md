@@ -1,17 +1,8 @@
 # fishball-core tests: message-user
 
-Core's manager-only `message_user` tool (MSG-USER spec items 1–3: its table, scope and
-model-facing result) and the persona's rules for it (item 4). Entry
-[../message-user.test.mjs](<../message-user.test.mjs>); rows in [cases.mjs](<cases.mjs>), values in
-[constants.mjs](<constants.mjs>).
-
-| rows | technique | observed |
-|---|---|---|
-| MSG-TOOL-EP-01 | EP | core's message-tools.js text (import-free) |
-| MSG-TOOL-EP-03..04, MSG-TOOL-DT-01 | EP, BVA, DT | a real standalone DSH with core ([../support/core-world.mjs](<../support/core-world.mjs>)): the manager's model request offers the tool; the tool-role result of each argument partition; an ordinary session is not offered it |
-| MSG-PERSONA-EP-01..07 | EP | PERSONA_ROLE as published, read sentence by sentence |
-
-## Integration rows (moved out)
-
-MSG-PAGE-*, MSG-PAGING-*, MSG-STREAM-* (items 5–7) draw fishball-ui's fishball-page in a headless
-Chromium over the real DSH page: they need fishball-ui installed beside core.
+Retired folder. The MSG-USER rows that lived here (MSG-TOOL-*, MSG-PERSONA-*) were replaced on 2026-12-03
+(commit 2c2f5eab, direct chat replies): core's `message_user` tool, its manager-only scope and its persisted
+Markdown are now covered by [../direct-reply.test.mjs](<../direct-reply.test.mjs>) ("message_user: coordinator calls
+persist separately …") and the PTC row MGR-PTC message_user ([../manager/ptc.mjs](<../manager/ptc.mjs>)); the
+persona's send guidance by the PTC rows' prose checks. The page rows (MSG-PAGE-*, MSG-PAGING-*, MSG-STREAM-*)
+run in the integration packages.

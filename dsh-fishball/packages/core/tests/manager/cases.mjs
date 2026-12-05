@@ -105,7 +105,6 @@ export function registerManagerCases() {
       f.serviceA = await h.call('managerId')
       const id = f.posts[2].json?.sessionId
       f.managerA = id
-      f.presetsA = await h.call('presets', { sessionId: id })
       f.managerTurn = await turnOf(h, id)
       f.ordinary = await newSession(h)
       f.retired = []
@@ -347,6 +346,7 @@ export function registerManagerCases() {
 
   // ------------------------------------------------------------------ MGR-MOD: Fishball's model (DESIGN §20)
   const modelRows = [
+    ['MGR-MOD-ST-01', 'unset: DSH\'s default', 'modelUnset', MODEL.dshDefault.model],
     ['MGR-MOD-ST-02', 'set to a routable model: the live manager uses it, no restart', 'modelSet', MODEL.routable.model],
     ['MGR-MOD-ST-03', 'set to an unroutable model: DSH\'s default is kept', 'modelUnroutable', MODEL.dshDefault.model],
     ['MGR-MOD-ST-04', 'unset again: DSH\'s default', 'modelUnsetAgain', MODEL.dshDefault.model],
