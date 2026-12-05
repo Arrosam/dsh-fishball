@@ -10,6 +10,7 @@ R-FIX-CORE review fixes (RFIX-F05…F18, RFIX2) and the Watchdog persona (WD-PER
 | [cases.mjs](<cases.mjs>) | MGR-REM, MGR-SET, MGR-ID, RFIX-F09, MGR-MOD (one scenario: boot A, then boot B after a downtime) |
 | [rfix.mjs](<rfix.mjs>), [rfix2.mjs](<rfix2.mjs>) | RFIX-F05..F18, RFIX2-* (in-process, [inproc.mjs](<inproc.mjs>)) |
 | [watchdog-persona.mjs](<watchdog-persona.mjs>) | WD-PERSONA-* |
+| [r3-reminder-store.mjs](<r3-reminder-store.mjs>) | R3-CORE-REM-STORE-BVA-01 (the store is read with a bound: maxBytes / maxBytes + 1 / endless FIFO / missing; in-process) |
 
 ## How it is observed
 

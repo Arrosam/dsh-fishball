@@ -9,6 +9,7 @@ import './manager/question-cards.mjs'
 import { registerQuestionValidationCases } from './manager/question-validation.mjs'
 import { registerPendingRequestCases } from './manager/pending-requests.mjs'
 import { registerQuestionMultiCases } from './manager/question-multiselect.mjs'
+import { registerR3ReminderStoreCases } from './manager/r3-reminder-store.mjs'
 
 registerManagerCases()
 registerQuestionValidationCases()
@@ -16,3 +17,5 @@ registerQuestionValidationCases()
 registerPendingRequestCases()
 // fix-ask-user-multiselect (the lead, 2026-12-01, R1–R4): multi-choice questions and the refused multiSelect.
 registerQuestionMultiCases()
+// R3-CORE (the lead, 2026-12-05): the reminder store is read with a bound.
+registerR3ReminderStoreCases()
