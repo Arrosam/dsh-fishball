@@ -1,18 +1,13 @@
 /**
- * A scripted Plugins page for an umbrella's settings pages (R4). No browser, no React: the repo's
- * harness parts are reused, as the connector's own settings-page suite does:
- * - the browser sandbox runs the classic client and any package-local chunks it requests;
- * - dsh-connector-test-helpers/page/react-shim is the React shim (hooks, effects, re-render) and tree queries;
- * - fishball-core/package/page.mjs `pageServices` gives the `slots` and `locale` page services;
- * - primitives.mjs gives DSH's own SettingsForm, SettingsValueField, settingsNumberField,
- *   settingsTextField and SettingsFormModel (Button and Input are pass-through fakes);
- * - the SDK's own cordis Context applies the client plugin with its declared `inject`.
- * Scripted here, from DSH's dsh-client-ui-settings contracts (config-form.ts, settings-mirror.ts,
- * schema.ts): `configForms` (describe() mirror, get(ns) ConfigForm, whileServed as DSH implements it)
- * and `settingsSchema` (rehydrate = new Schema(json), validate). The Host is a model per namespace:
- * its view (schema, value, base, user) is what DSH's own dsh-settings serves for the member's real
- * Config (amenity-settings.mjs servedNamespace); a mutate checks the expected revision, applies the
- * ops to the user layer, re-validates with the Config, bumps the revision and re-serves.
+ * A scripted Plugins page for the umbrella's settings pages (R4). No browser, no React: the browser
+ * sandbox runs client.js and the chunks it requests; the React shim, `pageServices` (slots, locale)
+ * and DSH's own form primitives (primitives.mjs) render it; the SDK's cordis Context applies the
+ * plugin with its declared `inject`. Scripted from DSH's dsh-client-ui-settings contracts:
+ * `configForms` (describe() mirror, get(ns) ConfigForm, whileServed as DSH implements it) and
+ * `settingsSchema` (rehydrate = new Schema(json), validate). The Host is a model per namespace whose
+ * view (schema, value, base, user) is what DSH's own dsh-settings serves for the member's real Config;
+ * a mutate checks the expected revision, applies the ops to the user layer, re-validates with the
+ * Config, bumps the revision and re-serves.
  *
  * LIMIT: not React's reconciler and not a DOM; interactions call the rendered elements' handlers.
  */
@@ -34,7 +29,7 @@ const settle = async () => { for (let i = 0; i < PAGE.settleRounds; i++) await n
 const sdkUrl = (sdk, ...parts) => pathToFileURL(path.join(PAGE.versionsDir, sdk, 'node_modules', ...parts)).href
 
 /** A member row's real Config, bound to `sdk`. */
-export async function memberConfig(sdk, row) {
+async function memberConfig(sdk, row) {
   const mod = await importInstance(sdk, path.relative(INSTANCE.dir, row.configModule))
   assert.ok(mod.Config, row.configModule + ' exports no Config')
   return mod.Config
@@ -47,11 +42,15 @@ export function servedFields(json) {
   return Object.entries(root.dict).map(([name, uid]) => ({ name, node: resolve(uid) }))
 }
 
-/** Applies one `{op, path, value}` to a plain object (set / unset at a path). */
-function applyOp(target, op) {
-  const parent = op.path.slice(0, -1).reduce((node, key) => (node[key] ??= {}), target)
-  if (op.op === PAGE.op.set) parent[op.path.at(-1)] = structuredClone(op.value)
-  else delete parent[op.path.at(-1)]
+/** A copy of `user` with each `{op, path, value}` applied (set / unset at a path). */
+function applied(user, ops) {
+  const next = structuredClone(user)
+  for (const op of ops) {
+    const parent = op.path.slice(0, -1).reduce((node, key) => (node[key] ??= {}), next)
+    if (op.op === PAGE.op.set) parent[op.path.at(-1)] = structuredClone(op.value)
+    else delete parent[op.path.at(-1)]
+  }
+  return next
 }
 
 /**
@@ -60,6 +59,7 @@ function applyOp(target, op) {
  * @param options.lang - 'en' or 'zh'.
  * @param options.served - the namespaces the Host serves at the start (default: every configurable row).
  * @param options.users - the starting user layer per namespace.
+ * @param options.inherited - the composition layer DSH resolves each namespace's user layer over.
  * @param options.extend - per namespace, `(Schema, Config) => Config` replacing the served Config.
  */
 export async function openUmbrellaPage(t, {
@@ -67,6 +67,7 @@ export async function openUmbrellaPage(t, {
   lang = PAGE.lang.en,
   served = UMBRELLA.rows.map((r) => r.id),
   users = {},
+  inherited = {},
   extend = {},
   remoteSession = { modelCatalog: async () => ({ ok: true, value: CATALOG.default }) },
 } = {}) {
@@ -81,7 +82,8 @@ export async function openUmbrellaPage(t, {
     let Config = row ? await memberConfig(sdk, row) : Schema.object({ [PAGE.otherField]: Schema.string().volatile() })
     if (extend[id]) Config = extend[id](Schema, Config)
     const host = { id, Config, user: structuredClone(users[id] ?? {}), revision: PAGE.firstRevision, status: undefined, refuse: 0, view: undefined, mutations: [] }
-    host.view = await servedNamespace(sdk, { id, Config, raw: host.user })
+    host.reserve = async () => { host.view = await servedNamespace(sdk, { id, Config, raw: host.user, inherited: inherited[id] }) }
+    await host.reserve()
     assert.ok(host.view, 'DSH serves no namespace for ' + id)
     hosts.set(id, host)
     return host
@@ -119,14 +121,17 @@ export async function openUmbrellaPage(t, {
     if (host.refuse > 0) { host.refuse -= 1; return false }
     if (!writable || !servedSet.has(id)) return false
     if (expected !== undefined && expected !== host.revision) return false
-    const next = structuredClone(host.user)
-    for (const op of plain) applyOp(next, op)
+    const next = applied(host.user, plain)
     try { host.Config(next) } catch { return false }
-    host.user = next
-    host.view = await servedNamespace(sdk, { id, Config: host.Config, raw: host.user })
+    await commit(host, next)
+    return true
+  }
+  /** Stores a new user layer, re-serves it at the next revision and publishes. */
+  async function commit(host, user) {
+    host.user = user
+    await host.reserve()
     host.revision += 1
     publish()
-    return true
   }
   const forms = new Map()
   const configForms = {
@@ -140,7 +145,7 @@ export async function openUmbrellaPage(t, {
       if (!forms.has(id)) {
         forms.set(id, {
           getSnapshot: () => formSnapshot(id),
-          subscribe: (fn) => { if (!formListeners.has(id)) formListeners.set(id, new Set()); formListeners.get(id).add(fn); return () => formListeners.get(id).delete(fn) },
+          subscribe: (fn) => { const set = formListeners.get(id) ?? formListeners.set(id, new Set()).get(id); set.add(fn); return () => set.delete(fn) },
           mutate: (ops, expected) => mutate(id, ops, expected),
           set: (field, value) => mutate(id, [{ op: PAGE.op.set, path: [field], value }]),
           unset: (field) => mutate(id, [{ op: PAGE.op.unset, path: [field] }]),
@@ -150,7 +155,6 @@ export async function openUmbrellaPage(t, {
     },
     // DSH's own whileServed (dsh-client-ui-settings config-form.ts), over this mirror.
     whileServed(namespaces, register) {
-      watches.push([...namespaces])
       let off
       const sync = () => {
         const now = new Set(mirrorSnapshot.view?.namespaces.map((v) => v.ns) ?? [])
@@ -163,7 +167,6 @@ export async function openUmbrellaPage(t, {
       return () => { mirrorListeners.delete(sync); off?.(); off = undefined }
     },
   }
-  const watches = []
   const settingsSchema = {
     rehydrate: (json) => new Schema(json),
     validate(schema, draft) { try { schema(draft); return undefined } catch (error) { return error instanceof Error ? error.message : String(error) } },
@@ -240,36 +243,26 @@ export async function openUmbrellaPage(t, {
   const live = () => registrations.filter((r) => !r.disposed)
   const dict = () => dictionaries.get(UMBRELLA.id)
   const page = {
-    definition, plugin, injected, required, registrations, errors, watches, fiber, hosts, settle,
+    definition, plugin, injected, required, errors, fiber, settle,
     host: (id) => hosts.get(id),
-    dictionary: dict,
     /** The text the umbrella's dictionary gives `key` in `language` (undefined when absent). */
     text: (key, language = lang) => dict()?.[language]?.[key],
     entries: (slot) => live().filter((r) => r.options.name === slot),
-    entry: (slot, key) => live().find((r) => r.options.name === slot && r.options.key === key),
+    /** A live entry of `slot` by its key (Plugins slots) or its id (the Fishball settings editor). */
+    entry: (slot, key) => live().find((r) => r.options.name === slot && (r.options.key ?? r.options.id) === key),
     /** The Host starts or stops serving a namespace. */
     async serve(id, on = true) { if (on) { await hostOf(id); servedSet.add(id) } else servedSet.delete(id); publish(); await settle() },
     async setWritable(value) { writable = value; publish(); await settle() },
     async setStatus(id, status) { hosts.get(id).status = status; publish(); await settle() },
     /** Another editor (another tab) saves `ops` at the live revision. */
-    async external(id, ops) {
-      const host = hosts.get(id)
-      for (const op of ops) applyOp(host.user, op)
-      host.view = await servedNamespace(sdk, { id, Config: host.Config, raw: host.user })
-      host.revision += 1
-      publish()
-      await settle()
-    },
+    async external(id, ops) { await commit(hosts.get(id), applied(hosts.get(id).user, ops)); await settle() },
     refuseNext(id) { hosts.get(id).refuse += 1 },
-    setLang: async (next) => { services.setLang(next); await settle() },
     /** Renders an entry in a new root, as the Plugins page opens it. */
     async open(slot, key, view = PAGE.view.page) {
       const entry = page.entry(slot, key)
       assert.ok(entry, `no live ${slot} entry with key ${key}; live: ${JSON.stringify(live().map((r) => [r.options.name, r.options.key]))}`)
-      const rowId = key.split('#')[1]
       const id = 'root-' + ++mounted
-      const form = rowId && hosts.get(rowId) ? { get state() { return formSnapshot(rowId) }, mutate: (ops, rev) => mutate(rowId, ops, rev) } : undefined
-      shim.mount(id, () => React.createElement(entry.Component, { view, form }))
+      shim.mount(id, () => React.createElement(entry.Component, { view }))
       await settle()
       return viewOf(() => shim.treeOf(id), () => shim.unmountRoot(id))
     },
@@ -277,28 +270,27 @@ export async function openUmbrellaPage(t, {
   return page
 }
 
+/** The kinds of top-level control, by the data attribute that marks each. */
+const CONTROL_KINDS = Object.freeze([['model', PAGE.attr.model], ['setting', PAGE.attr.setting], ['list', PAGE.attr.list]])
+
 /** Queries over one rendered root. */
 function viewOf(tree, close) {
-  const all = () => findAll(tree(), () => true)
+  const tagged = (tag) => (node) => findAll(node ? [node] : tree(), (n) => n.tag === tag)
+  const role = (name) => () => findAll(tree(), (n) => n.props.role === name)
+  const first = (attr) => (name) => byAttr(tree(), attr, name)[0]
   const v = {
     tree, close,
     text: () => textOf({ children: tree() }),
-    find: (attr, value) => byAttr(tree(), attr, value),
     /** The top-level controls in tree order: [{kind: 'model'|'setting'|'list', name}]. */
-    controls: () => all().flatMap((n) => (
-      n.props[PAGE.attr.model] !== undefined ? [{ kind: 'model', name: n.props[PAGE.attr.model] }]
-        : n.props[PAGE.attr.setting] !== undefined ? [{ kind: 'setting', name: n.props[PAGE.attr.setting] }]
-        : n.props[PAGE.attr.list] !== undefined ? [{ kind: 'list', name: n.props[PAGE.attr.list] }]
-        : []
-    )),
-    model: (name) => byAttr(tree(), PAGE.attr.model, name)[0],
-    select: (name) => byAttr(tree(), PAGE.attr.modelSelect, name)[0],
-    selects: (node) => findAll(node ? [node] : tree(), (n) => n.tag === 'select'),
-    options: (node) => findAll(node ? [node] : tree(), (n) => n.tag === 'option'),
-    setting: (name) => byAttr(tree(), PAGE.attr.setting, name)[0],
-    list: (name) => byAttr(tree(), PAGE.attr.list, name)[0],
-    inputs: (node) => findAll(node ? [node] : tree(), (n) => n.tag === 'input'),
-    buttons: (node) => findAll(node ? [node] : tree(), (n) => n.tag === 'button'),
+    controls: () => findAll(tree(), () => true).flatMap((n) => CONTROL_KINDS.filter(([, attr]) => n.props[attr] !== undefined).map(([kind, attr]) => ({ kind, name: n.props[attr] }))),
+    model: first(PAGE.attr.model),
+    select: first(PAGE.attr.modelSelect),
+    setting: first(PAGE.attr.setting),
+    list: first(PAGE.attr.list),
+    selects: tagged('select'),
+    options: tagged('option'),
+    inputs: tagged('input'),
+    buttons: tagged('button'),
     /** Buttons whose text is `label`, outside every list section unless `within` is given. */
     button(label, within) {
       const lists = byAttr(tree(), PAGE.attr.list)
@@ -306,8 +298,8 @@ function viewOf(tree, close) {
       return v.buttons(within).filter((b) => textOf(b).trim() === label && (within !== undefined || !inList(b)))
     },
     items: (name) => byAttr([v.list(name)], PAGE.attr.item),
-    alerts: () => findAll(tree(), (n) => n.props.role === 'alert'),
-    statuses: () => findAll(tree(), (n) => n.props.role === 'status'),
+    alerts: role('alert'),
+    statuses: role('status'),
   }
   return v
 }

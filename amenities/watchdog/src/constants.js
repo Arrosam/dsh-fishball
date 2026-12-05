@@ -4,6 +4,9 @@
  * judge's instructions. Model-facing text is English only, as the adapter's.
  */
 
+/** The settings' seconds as timer milliseconds. */
+export const MS_PER_SECOND = 1000
+
 export const WATCHDOG = Object.freeze({
   name: 'dsh-connector-watchdog',
   /** Its agent preset (notes 1.24 "Watchdog也是一个预设"), declared in the bundle's cordis.patch.yml. */
@@ -133,6 +136,11 @@ export const JUDGE = Object.freeze({
   patrolRules: 'Patrol check: judge only whether the session is still working towards its purpose. Answer {"verdict":"ok","reason":"..."} or {"verdict":"drifted","reason":"..."}.',
 })
 
+/** A revoked lease's abort reason (lease.js): the brief's policy changed during the judgement. */
+export const LEASE = Object.freeze({
+  revoked: 'the brief changed or Watchdog closed during the judgement',
+})
+
 export const LOG = Object.freeze({
   format: '%s: %s (%s)',
   modelUnset: 'no model is configured; Watchdog is disabled',
@@ -145,4 +153,6 @@ export const LOG = Object.freeze({
   patrolFailed: 'a patrol failed',
   stopFailed: 'a drifted session could not be stopped',
   emitRefused: 'the drift event was refused',
+  /** The emit failure's code when the connector's services are gone. */
+  noService: 'no-service',
 })

@@ -52,6 +52,13 @@ export async function openBriefStore({ dir, logger, write = atomicWrite }) {
     return run
   }
 
+  function update(sessionId, change) {
+    const brief = briefs.get(sessionId)
+    if (brief === undefined) return undefined
+    briefs.set(sessionId, pick({ ...brief, ...change }))
+    return persist().then(() => briefs.get(sessionId))
+  }
+
   return Object.freeze({
     get: (sessionId) => briefs.get(sessionId),
     list: () => [...briefs.values()],
@@ -61,11 +68,15 @@ export async function openBriefStore({ dir, logger, write = atomicWrite }) {
       return persist()
     },
     /** Changes some fields of an existing brief; undefined when there is none. */
-    update(sessionId, change) {
+    update,
+    /**
+     * Moves the brief's watermark forward to `watermark`. Judgements read outside the judge's
+     * queue, so an older read can finish last: a watermark that is not newer is neither applied nor
+     * written (R3 review #4).
+     */
+    advanceWatermark(sessionId, watermark) {
       const brief = briefs.get(sessionId)
-      if (brief === undefined) return undefined
-      briefs.set(sessionId, pick({ ...brief, ...change }))
-      return persist().then(() => briefs.get(sessionId))
+      return brief === undefined || watermark <= brief.watermark ? Promise.resolve(brief) : update(sessionId, { watermark })
     },
     remove(sessionId) {
       if (!briefs.delete(sessionId)) return Promise.resolve()

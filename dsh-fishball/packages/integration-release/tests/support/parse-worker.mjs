@@ -3,10 +3,12 @@
  * itself (the repository installs no parser). Started with `--expose-internals` (SCAN.execArgv in
  * ./scan.mjs). A file is parsed as a module first, then as a script.
  *
- * Input (workerData): { files: string[] (absolute) }.
- * Output (one message): { results: { [file]: { error?, refs: {kind, specifier|null}[], names: string[], strings: string[] } } }
+ * Input (workerData): { files: string[] (absolute), digest: hash algorithm }.
+ * Output (one message): { results: { [file]: { error?, digest, refs: {kind, specifier|null}[], names: string[], strings: string[] } } }
+ * (the digest is of the very bytes parsed, so a file is read once).
  * (`specifier` null: a non-literal argument; names are identifiers, strings the string and template parts).
  */
+import { createHash } from 'node:crypto'
 import fs from 'node:fs'
 import { createRequire } from 'node:module'
 import { parentPort, workerData } from 'node:worker_threads'
@@ -19,10 +21,11 @@ const SOURCE_TYPES = Object.freeze(['module', 'script'])
 const KIND = Object.freeze({ static: 'static', dynamic: 'dynamic-import', require: 'require', requireResolve: 'require.resolve', metaResolve: 'import.meta.resolve' })
 const LABEL = Object.freeze({ name: 'name', privateId: 'privateId', string: 'string', template: 'template' })
 
+// The module parse's error is the one reported: a script retry fails on any import/export first.
 function withSourceType(fn) {
-  let last
-  for (const sourceType of SOURCE_TYPES) { try { return fn({ ...PARSE, sourceType }) } catch (error) { last = error } }
-  throw last
+  let first
+  for (const sourceType of SOURCE_TYPES) { try { return fn({ ...PARSE, sourceType }) } catch (error) { first ??= error } }
+  throw first
 }
 function literal(node) {
   if (node?.type === 'Literal' && typeof node.value === 'string') return node.value
@@ -59,10 +62,11 @@ function tokensOf(source) {
 const results = {}
 for (const file of workerData.files) {
   try {
-    const source = fs.readFileSync(file, 'utf8')
-    results[file] = { refs: refsOf(source), ...tokensOf(source) }
+    const bytes = fs.readFileSync(file)
+    const source = bytes.toString('utf8')
+    results[file] = { digest: createHash(workerData.digest).update(bytes).digest('hex'), refs: refsOf(source), ...tokensOf(source) }
   } catch (error) {
-    results[file] = { error: error.message, refs: [], names: [], strings: [] }
+    results[file] = { error: error.message }
   }
 }
 parentPort.postMessage({ results })

@@ -1,49 +1,25 @@
 /**
- * DSH's real web UI of a booted world in headless Chromium (fishball-test-helpers/browser), logged in
- * with the boot's owner cookie, with EventSource accounting from DevTools: `Network.requestWillBeSent`
- * with type EventSource opens one, `Network.loadingFinished` / `loadingFailed` ends it. DSH's composer,
- * right sidebar and file input are driven with trusted input through their public markup and English
- * labels (constants.mjs UI). Ported from the old fishball-ui/connections system.mjs and
- * fishball-core/message-user page.mjs.
+ * DSH's real web UI of a booted world in headless Chromium, as one StreamTab: a fishball-test-helpers
+ * `attachTab` (blank, configured, then navigated) logged in with the boot's owner cookie, with
+ * EventSource accounting from its first request (`Network.requestWillBeSent` of type EventSource opens
+ * one, `loadingFinished` / `loadingFailed` ends it). DSH's composer, right sidebar and file input are
+ * driven with trusted input through their public markup and English labels (constants.mjs UI).
  */
+import { performance } from 'node:perf_hooks'
 import fs from 'node:fs'
-import os from 'node:os'
 import path from 'node:path'
-import { sharedBrowser } from 'fishball-test-helpers/browser'
+import { attachTab, sharedBrowser } from 'fishball-test-helpers/browser'
+import { TempDirsHelper } from 'fishball-test-helpers/temp-dirs'
 import { sleep, until } from 'fishball-test-helpers/wait'
 import { BUDGET, CARRIER, PAGE, UI } from '../constants.mjs'
 
-const SSE = Object.freeze({ data: 'data:', separator: /\r?\n\r?\n/, line: /\r?\n/, accept: 'text/event-stream', eventSource: 'EventSource' })
-
-/** The carrier read from Node: parsed messages in order, `wait(test)`, `of(topic)`, `close()`. */
-export async function openWire(h, query) {
-  const controller = new AbortController()
-  const res = await fetch(h.origin + CARRIER.path + query, { headers: { cookie: h.cookie, origin: h.origin, accept: SSE.accept }, signal: controller.signal })
-  const wire = { status: res.status, type: res.headers.get('content-type'), messages: [] }
-  const decoder = new TextDecoder()
-  let buffer = ''
-  const pump = (async () => {
-    try {
-      for await (const chunk of res.body) {
-        buffer += decoder.decode(chunk, { stream: true })
-        const blocks = buffer.split(SSE.separator)
-        buffer = blocks.pop()
-        for (const block of blocks) {
-          const data = block.split(SSE.line).filter((l) => l.startsWith(SSE.data)).map((l) => l.slice(SSE.data.length).replace(/^ /, '')).join('\n')
-          if (data === '') continue
-          try { wire.messages.push(JSON.parse(data)) } catch { wire.messages.push({ unparsable: data }) }
-        }
-      }
-    } catch { /* aborted */ }
-  })()
-  wire.wait = (test, budgetMs = BUDGET.frameMs) => until(() => test(wire.messages), budgetMs, BUDGET.pollMs)
-  wire.of = (topic) => wire.messages.filter((m) => m?.topic === topic)
-  wire.close = async () => { controller.abort(); await pump }
-  return wire
-}
-
+/** Where to click `selector` (or the button labelled `label`), or null while none is drawn in the viewport. */
 const AIM = String(function aim(selector, label) {
-  const visible = (el) => el && el.checkVisibility() && el.getBoundingClientRect().width > 0
+  // A collapsed sidebar slides off-screen and stays rendered: visible means drawn inside the viewport.
+  const visible = (el) => {
+    const r = el?.checkVisibility() && el.getBoundingClientRect()
+    return Boolean(r) && r.width > 0 && r.right > 0 && r.left < innerWidth && r.bottom > 0 && r.top < innerHeight
+  }
   let el = selector ? document.querySelector(selector) : null
   if (!el && label) {
     const all = [...document.querySelectorAll('button, [role=button], a')]
@@ -67,109 +43,146 @@ const COMPOSER = String(function composer(editor, sending, image, sendLabel, mar
   const send = [...document.querySelectorAll('[data-composer-card] button[aria-label]')].find((b) => b.getAttribute('aria-label') === sendLabel)
   return { canSend: Boolean(send && !send.disabled), sending: Boolean(document.querySelector(sending)), text: e ? e.textContent : null, images: document.querySelectorAll(image).length, page: document.documentElement.hasAttribute(mark) }
 })
+/** The composer has left sending: an editor on the Fishball page, empty, with no sending mark. */
+const leftSending = (state) => state.page && state.text !== null && !state.sending && state.text.trim() === ''
 
-/** One logged-in tab on the world's DSH origin (at `route`) with EventSource accounting from its first request. */
-export async function openPage(h, route = PAGE.root) {
-  const { devtools } = await sharedBrowser()
-  const { targetId } = await devtools.send('Target.createTarget', { url: PAGE.blank })
-  const { sessionId } = await devtools.send('Target.attachToTarget', { targetId, flatten: true })
-  const live = new Map()
-  const ever = []
-  const consoleLines = []
-  const exceptions = []
-  const off = devtools.onEvent((event) => {
-    if (event.sessionId !== sessionId) return
-    const p = event.params
-    if (event.method === 'Network.requestWillBeSent' && p.type === SSE.eventSource) { live.set(p.requestId, p.request.url); ever.push(p.request.url) }
-    if (event.method === 'Network.loadingFinished' || event.method === 'Network.loadingFailed') live.delete(p.requestId)
-    if (event.method === 'Runtime.consoleAPICalled') consoleLines.push({ type: p.type, text: p.args.map((a) => a.value ?? a.description ?? '').join(' ') })
-    if (event.method === 'Runtime.exceptionThrown') exceptions.push(String(p.exceptionDetails.exception?.description ?? p.exceptionDetails.text).slice(0, 400))
-  })
-  const [name, ...value] = h.cookie.split(';')[0].split('=')
-  await devtools.send('Network.enable', {}, sessionId)
-  await devtools.send('Runtime.enable', {}, sessionId)
-  await devtools.send('Network.setCookie', { name, value: value.join('='), url: h.origin }, sessionId)
-  await devtools.send('Emulation.setDeviceMetricsOverride', { ...PAGE.viewport, deviceScaleFactor: 1, mobile: false }, sessionId)
-  const evaluate = async (fn, ...args) => {
-    const result = await devtools.send('Runtime.evaluate', { expression: '(' + fn + ')(' + args.map((a) => JSON.stringify(a)).join(',') + ')', awaitPromise: true, returnByValue: true }, sessionId)
-    if (result.exceptionDetails) throw new Error('page evaluation failed: ' + (result.exceptionDetails.exception?.description ?? result.exceptionDetails.text))
-    return result.result.value
+export class StreamTab {
+  #live = new Map()
+  #ever = []
+  #console = []
+  #temp = new TempDirsHelper()
+  #h
+  #devtools
+  #tab
+  #off
+
+  constructor(h, devtools, tab) {
+    this.#h = h
+    this.#devtools = devtools
+    this.#tab = tab
+    this.#off = devtools.onEvent((event) => { if (event.sessionId === tab.sessionId) this.#observe(event.method, event.params) })
   }
-  const mouse = async (at) => { for (const type of ['mousePressed', 'mouseReleased']) await devtools.send('Input.dispatchMouseEvent', { type, x: at.x, y: at.y, button: 'left', clickCount: 1 }, sessionId) }
-  await devtools.send('Page.navigate', { url: h.origin + route }, sessionId)
-  const page = {
-    devtools, sessionId, evaluate,
-    open: () => [...live.values()],
-    ever: () => [...ever],
-    console: () => [...consoleLines],
-    exceptions: () => [...exceptions],
-    /** Open EventSources: to the origin, Fishball's (its routes), and to other origins. */
-    split() {
-      const urls = page.open().map((u) => new URL(u))
-      const same = urls.filter((u) => u.origin === h.origin)
-      return { origin: same.map((u) => u.pathname + u.search), fishball: same.filter((u) => CARRIER.fishballRoutes.test(u.pathname)).map((u) => u.pathname + u.search), other: urls.filter((u) => u.origin !== h.origin).map(String) }
-    },
-    /** The Fishball page drawn with DSH's composer; any Preview Notice's Continue is clicked. */
-    async ready() {
-      const ok = await until(() => evaluate(PAGE_READY, UI.pageMark, UI.editor).catch(() => false), BUDGET.pageMs, BUDGET.pollMs * 3)
-      for (let i = 0; i < UI.noticeTries; i++) {
-        const at = await evaluate(DIALOG_CONTINUE, UI.dialog, UI.previewContinue.source).catch(() => null)
-        if (!at) break
-        await mouse(at)
-        await sleep(BUDGET.settleMs / 2)
-      }
-      return Boolean(ok)
-    },
-    async click(selector, label) {
-      const at = await until(() => evaluate(AIM, selector, label).catch(() => null), BUDGET.uiMs, BUDGET.pollMs * 2)
-      if (!at) return false
-      await mouse(at)
-      return true
-    },
-    async openTaskBoard() {
-      // The sidebar can reopen on an existing tab instead of showing its guide. Use the header action.
-      if (!(await page.click(null, UI.openTaskBoard))) return 'no ' + UI.openTaskBoard + ' header action'
-      const visible = await until(() => evaluate(AIM, UI.taskBoard), BUDGET.uiMs, BUDGET.pollMs)
-      return visible ? true : 'Task board did not become visible'
-    },
-    collapseRight: () => page.click(null, UI.collapseRight),
-    async settled(test, budgetMs = BUDGET.uiMs) {
-      await until(() => test(page.split()), budgetMs, BUDGET.pollMs)
-      await sleep(BUDGET.quietMs)
-      return page.split()
-    },
-    composer: () => evaluate(COMPOSER, UI.editor, UI.sending, UI.composerImage, UI.sendLabel, UI.pageMark),
-    async attachImage() {
-      const dir = fs.mkdtempSync(path.join(os.tmpdir(), UI.tempPrefix))
-      const file = path.join(dir, UI.pngName)
-      fs.writeFileSync(file, Buffer.from(UI.png, 'base64'))
-      const { root } = await devtools.send('DOM.getDocument', { depth: 0 }, sessionId)
-      const { nodeId } = await devtools.send('DOM.querySelector', { nodeId: root.nodeId, selector: UI.fileInput }, sessionId)
-      if (!nodeId) return 'no ' + UI.fileInput
-      await devtools.send('DOM.setFileInputFiles', { nodeId, files: [file] }, sessionId)
-      return Boolean(await until(async () => { const c = await page.composer(); return c.images > 0 && c.canSend }, BUDGET.uiMs, BUDGET.pollMs))
-    },
-    /** Types `text`, presses Enter: {ms, received, left, state, carries} within BUDGET.sendMs. */
-    async send(text) {
-      if (!(await page.click(UI.editor))) return { error: 'no composer editor' }
-      await devtools.send('Input.insertText', { text }, sessionId)
-      await until(async () => (await page.composer()).canSend, BUDGET.uiMs, BUDGET.pollMs)
-      const before = await h.call('requestCount')
-      const started = Date.now()
-      await devtools.send('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13, text: '\r' }, sessionId)
-      await devtools.send('Input.dispatchKeyEvent', { type: 'keyUp', key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13 }, sessionId)
-      const result = { received: false, left: false }
-      await until(async () => {
-        result.received ||= (await h.call('requestCount')) > before
-        result.state = await page.composer()
-        result.left = !result.state.sending && (result.state.text ?? '').trim() === ''
-        return result.received && result.left
-      }, BUDGET.sendMs, BUDGET.pollMs)
-      result.ms = Date.now() - started
-      result.carries = await h.call('requestsCarry', { from: before, text })
-      return result
-    },
-    close: () => { off(); return devtools.send('Target.closeTarget', { targetId }).catch(() => {}) },
+
+  /** Every EventSource URL the page ever opened, and its console lines (`{type, text}`): copies. */
+  get ever() { return [...this.#ever] }
+  get consoleLines() { return [...this.#console] }
+
+  /** A logged-in tab at the world's root, observed from its first request; closed again when setup fails. */
+  static async open(h) {
+    const { devtools } = await sharedBrowser()
+    const page = new StreamTab(h, devtools, await attachTab(devtools))
+    try {
+      const [name, ...value] = h.cookie.split(';')[0].split('=')
+      for (const domain of ['Network', 'Runtime']) await page.#send(domain + '.enable')
+      await page.#send('Network.setCookie', { name, value: value.join('='), url: h.origin })
+      await page.#tab.resize(PAGE.viewport.width, PAGE.viewport.height)
+      await page.#tab.navigate(h.origin + PAGE.root)
+    } catch (error) { await page.close(); throw error }
+    return page
   }
-  return page
+
+  #send(method, params = {}) { return this.#devtools.send(method, params, this.#tab.sessionId) }
+
+  #observe(method, p) {
+    if (method === 'Network.requestWillBeSent' && p.type === PAGE.eventSource) { this.#live.set(p.requestId, p.request.url); this.#ever.push(p.request.url) }
+    if (method === 'Network.loadingFinished' || method === 'Network.loadingFailed') this.#live.delete(p.requestId)
+    if (method === 'Runtime.consoleAPICalled') this.#console.push({ type: p.type, text: p.args.map((a) => a.value ?? a.description ?? '').join(' ') })
+  }
+
+  /** Open EventSources: to the origin, Fishball's (its routes), and to other origins. */
+  split() {
+    const urls = [...this.#live.values()].map((u) => new URL(u))
+    const same = urls.filter((u) => u.origin === this.#h.origin)
+    return { origin: same.map((u) => u.pathname + u.search), fishball: same.filter((u) => CARRIER.fishballRoutes.test(u.pathname)).map((u) => u.pathname + u.search), other: urls.filter((u) => u.origin !== this.#h.origin).map(String) }
+  }
+
+  /** `split()` once `test` holds and the quiet window passed (a connection opened late is counted). */
+  async settled(test) {
+    await until(() => test(this.split()), BUDGET.uiMs, BUDGET.pollMs)
+    await sleep(BUDGET.quietMs)
+    return this.split()
+  }
+
+  /** AIM's answer (null: not drawn in the viewport), or undefined while the page cannot be evaluated (the caller's wait retries). */
+  #aim(selector, label) { return this.#tab.call(AIM, selector, label).catch(() => undefined) }
+
+  /** The Fishball page drawn with DSH's composer; any Preview Notice's Continue is clicked. */
+  async ready() {
+    const ok = await until(() => this.#tab.call(PAGE_READY, UI.pageMark, UI.editor).catch(() => false), BUDGET.pageMs, BUDGET.pollMs * 3)
+    for (let i = 0; i < UI.noticeTries; i++) {
+      const at = await this.#tab.call(DIALOG_CONTINUE, UI.dialog, UI.previewContinue.source).catch(() => null)
+      if (!at) break
+      await this.#tab.click(at.x, at.y)
+      await sleep(BUDGET.noticeMs)
+    }
+    return Boolean(ok)
+  }
+
+  async click(selector, label) {
+    const at = await until(() => this.#aim(selector, label), BUDGET.uiMs, BUDGET.pollMs * 2)
+    if (!at) return false
+    await this.#tab.click(at.x, at.y)
+    return true
+  }
+
+  /** The Task board through its header action (the sidebar can reopen on another tab): true once seen, else why not. */
+  async openTaskBoard() {
+    if (!(await this.click(null, UI.openTaskBoard))) return 'no ' + UI.openTaskBoard + ' header action'
+    return Boolean(await until(() => this.#aim(UI.taskBoard), BUDGET.uiMs, BUDGET.pollMs)) || 'the Task board did not become visible'
+  }
+
+  /** Collapses the right sidebar: true once the Task board is seen hidden, else why not. */
+  async collapseRight() {
+    if (!(await this.click(null, UI.collapseRight))) return 'no ' + UI.collapseRight + ' action'
+    return Boolean(await until(async () => (await this.#aim(UI.taskBoard)) === null, BUDGET.uiMs, BUDGET.pollMs)) || 'the Task board stayed visible'
+  }
+
+  composer() { return this.#tab.call(COMPOSER, UI.editor, UI.sending, UI.composerImage, UI.sendLabel, UI.pageMark) }
+
+  /** A PNG through the composer's file input; its folder lives until the tab closes (the send uploads it). */
+  async attachImage() {
+    const file = path.join(this.#temp.make(UI.tempPrefix), UI.pngName)
+    fs.writeFileSync(file, Buffer.from(UI.png, 'base64'))
+    const { root } = await this.#send('DOM.getDocument', { depth: 0 })
+    const { nodeId } = await this.#send('DOM.querySelector', { nodeId: root.nodeId, selector: UI.fileInput })
+    if (!nodeId) return 'no ' + UI.fileInput
+    await this.#send('DOM.setFileInputFiles', { nodeId, files: [file] })
+    return Boolean(await until(async () => { const c = await this.composer(); return c.images > 0 && c.canSend }, BUDGET.uiMs, BUDGET.pollMs))
+  }
+
+  /**
+   * Types `text` and presses Enter: `{received, left, state, carries}`, where `received` (the model got a
+   * request) and `left` (leftSending, on a poll that saw the request) are the monotonic ms after Enter at which each was first observed
+   * (each observation timed once it returned), or null when not observed by BUDGET.sendMs. Nothing is
+   * observed after the deadline; a composer that never allows sending answers `{error, state}` without Enter.
+   */
+  async send(text) {
+    if (!(await this.click(UI.editor))) return { error: 'no composer editor' }
+    await this.#send('Input.insertText', { text })
+    if (!(await until(async () => (await this.composer()).canSend, BUDGET.uiMs, BUDGET.pollMs))) return { error: 'the composer never allowed sending', state: await this.composer() }
+    const before = await this.#h.call('requestCount')
+    const started = performance.now()
+    const elapsed = () => Math.round(performance.now() - started)
+    await this.#tab.press(PAGE.enter)
+    const result = { received: null, left: null, state: null }
+    while (elapsed() < BUDGET.sendMs && (result.received === null || result.left === null)) {
+      const received = (await this.#h.call('requestCount')) > before
+      result.state = await this.composer()
+      const at = elapsed()
+      if (received) result.received ??= at
+      // As on staging, idle-and-empty counts only once the model has the request: the editor clears on
+      // Enter before the sending mark appears, and that gap must not pass for "left sending".
+      if (received && leftSending(result.state)) result.left ??= at
+      await sleep(BUDGET.pollMs)
+    }
+    result.carries = await this.#h.call('requestsCarry', { from: before, text })
+    return result
+  }
+
+  /** Closes the tab, then removes its temp folders; never throws, so it cannot hide the failure that led here. */
+  async close() {
+    this.#off()
+    await this.#tab.close()
+    try { this.#temp.removeAll() } catch (error) { console.warn(UI.tempLeft + error.message) }
+  }
 }

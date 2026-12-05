@@ -2,7 +2,7 @@
 # depends on, each its own package (dsh-connector-adapter, dsh-connector-watchdog). DSH makes only a
 # profile's direct dependencies bundles, so an umbrella brings its members' rows in its own patch
 # (as DSH's own dsh-cua-bundle does); each member installed alone uses its own patch instead.
-# The watchdog rows repeat dsh-connector-watchdog's cordis.patch.yml: change both together.
+# The member rows repeat each member's own cordis.patch.yml: change both together (PG-MF-03 checks).
 - insert:
     - id: dsh-connector-amenities
       name: 'dsh-connector-amenities'

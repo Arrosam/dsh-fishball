@@ -6,6 +6,7 @@
  * fishball-ui.connections requirements R1–R8 (2026-11-22, the image-loop fix) and DSH's public markup.
  * Harness budgets are marked.
  */
+import { keyFor } from 'fishball-test-helpers/browser'
 import { FAKE, FAKE_MODELS } from 'fishball-test-helpers/fake-llm'
 import { FISHBALL_MODEL } from 'fishball-core/contracts'
 import { SEAM_PAGE_STREAM } from 'fishball-shared/ui-seam'
@@ -32,8 +33,16 @@ export const TOPIC = Object.freeze({
   /** R3's malformed arguments (EP). */
   badTopics: Object.freeze([['empty', ''], ['number', 7], ['null', null]]),
   badProviders: Object.freeze(['none', 'null', 'string', 'noFrame', 'noOnChange', 'frameNotFn']),
+  /** Any provider name outside world-ext's malformed shapes is a well-formed provider. */
+  validProvider: 'ok',
   typeError: 'TypeError',
 })
+/** The topic sets a carrier sends at open: core's built-ins, with the bound taskboard, with one fake amenity topic. */
+const BASE_TOPICS = Object.freeze([TOPIC.asks, TOPIC.strip].sort())
+const BUILT_IN_TOPICS = Object.freeze([...BASE_TOPICS, TOPIC.taskboard].sort())
+export const TOPICS = Object.freeze({ base: BASE_TOPICS, builtIn: BUILT_IN_TOPICS, open: Object.freeze([...BUILT_IN_TOPICS, TOPIC.fake(0)].sort()) })
+/** The carrier languages the rows open (the strip is drawn in each). */
+export const LANG = Object.freeze({ en: 'en', zh: 'zh' })
 export const TASKBOARD = Object.freeze({
   board: '/api/fishball-taskboard/board',
   /** The board route's query that stores the owner's zone (docs/plugins/fishball-taskboard.md §4). */
@@ -53,17 +62,21 @@ export const MODEL = Object.freeze({ namespace: NAMES.coreNamespace, path: FISHB
 export const SESSION_ROUTE = '/api/fishball/session'
 export const NO_WARNING = Object.freeze({ prefix: 'fishball-ui: more live streams open than its connection budget allows', word: /connection budget/i })
 
-export const PAGE = Object.freeze({ root: '/', blank: 'about:blank', viewport: Object.freeze({ width: 1280, height: 900 }) })
+export const PAGE = Object.freeze({
+  root: '/', viewport: Object.freeze({ width: 1280, height: 900 }), eventSource: 'EventSource',
+  /** Enter with its character, so the composer's keydown submits as a typed Enter would. */
+  enter: Object.freeze({ ...keyFor('Enter'), text: '\r' }),
+})
 export const UI = Object.freeze({
   editor: '[data-composer-card] [contenteditable=true]', sending: '[data-sending]', fileInput: 'input[type=file]', composerImage: '[data-composer-card] img',
   sendLabel: 'Send message', pageMark: 'data-fishball-page', collapseRight: 'Collapse right sidebar',
   openTaskBoard: 'Open task board', taskBoard: '[data-fishball-taskboard]',
   previewContinue: /^(Continue|继续)$/, dialog: '[role=dialog]', noticeTries: 3,
   text: 'fbtest-ps send', imageText: 'fbtest-ps send with an image',
-  png: 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==', pngName: 'fbtest-ps.png', tempPrefix: 'fbtest-ps-',
+  png: 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==', pngName: 'fbtest-ps.png', tempPrefix: 'fbtest-ps-', tempLeft: 'fbtest: a temp image folder was not removed: ',
 })
 /** Harness waits; sendMs is R7's "within a few seconds". */
-export const BUDGET = Object.freeze({ sendMs: 5000, pageMs: 90000, uiMs: 20000, settleMs: 1500, quietMs: 1000, frameMs: 10000, pollMs: 100, caseMs: 900000 })
+export const BUDGET = Object.freeze({ sendMs: 5000, pageMs: 90000, uiMs: 20000, noticeMs: 750, quietMs: 1000, pollMs: 100, caseMs: 900000 })
 /** The scripted page of the CONN-TB rows: DSH's right-sidebar contracts and the hooks of the two clients. */
 export const TB_PAGE = Object.freeze({
   clientExport: './client', lang: 'en', notFound: 404, mountKey: 'fbtest-ps-board-', idPrefix: 'fbtest-ps-',

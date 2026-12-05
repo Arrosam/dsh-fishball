@@ -27,20 +27,19 @@ the reason** "release folder missing: run `node scripts/pack-v3.mjs` first" when
 
 ## Cases
 
-| entry | ids | what | technique |
+One row covers a whole table: every partition (package, tarball, sample, state) is still checked, and a
+failing row names each failing partition (`support/report.mjs` `everyPartition`).
+
+| entry | area ([module](<tests>)) | ids | what |
 |---|---|---|---|
-| `boundaries.test.mjs` ([boundaries/](<tests/boundaries/cases.mjs>)) | PLAT-EP-07 rows 3/7b, 4, 5, 6 | fishball-shared is a library: no dsh field, refused by DSH's own bundle inspection, imports nothing, every importer (or its carrier: fishball-ui ships in core's tarball) depends on and bundles it, every module used by ≥ 2 packages, no live copy elsewhere | EP per module; BVA/EP on the counting rule over synthetic tables (`6 rule`) |
-| | PLAT-EP-07 rows 1, 2, 7c | core ↔ fishball-ui never reach each other; no amenity reaches core, another amenity, the ui or the umbrella; only the umbrella names amenities; every cross-package import names a published export; `dsh.client` exactly where a client entry ships | EP per package |
-| | HOST-EP-03 row 1 | skills-store.js takes nothing from fishball-shared; core imports none of the modules REMOVE-V2b moved into it | EP |
-| | SHELVE-EP-01 | core and fishball-ui name the board in no shipped JS token, data file or manifest field (the rule that still holds after 2e1dbfd4, and after fishball-board's deletion on 2026-11-30) | EP holder × reference kind; the rule's own samples |
-| | REL-TESTS, REL-HELPERS (**new**) | no package's `npm pack` listing holds a tests/ folder (fishball-core's carries `ui/`: `!ui/tests/` must hold); a controlled synthetic package shows the row fails when a tests folder is shipped; fishball-test-helpers is private; no shipped file of a package imports it and no manifest names it | EP per package; controlled world (ships / excluded) |
-| `release.test.mjs` ([release/](<tests/release/cases.mjs>)) | REL-ORACLE | junk, SHA256SUMS and publish-line rules on samples; the tarball parser equals `tar -tzf` | BVA, EP |
-| | REL-EP-01…03, REL-EP-02, REL-EP-14 | the folder layout (6 tarballs: fishball-shared, fishball-core, fishball-heartbeat, fishball-taskboard, fishball-consultant, fishball-amenities; docs, offline-store.mjs, warmed store), SHA256SUMS lines and digests, PUBLISH.md's one `--tag alpha` line per tarball (library first) | EP per tarball, BVA |
-| | REL-EP-04, REL-DT-01, REL-DT-02 | each tarball manifest (name, version, engines, license, repository.directory = its folder, publishConfig, zod and host peers, MCP pin); engines.dsh: the current DSH admitted, 0.2.1-rc.4 not; libraries carry none; internal deps exact | DT plugin × library, BVA |
-| | REL-EP-05, 06, 08, 09, REL-DT-03, REL-TESTS | no link entries, no junk, no tests/ in any tarball, the folder's own dry-run listing equals the tarball (less staged node_modules/), library copies byte-identical, core's closure and MCP client bundled | EP, DT |
-| | REL-ST-01 | `--check`: absent folder fails; valid → tampered (first/middle/last byte) → restored; tarball removed / stray tarball (reported unexpected) / each doc removed → restored | ST, BVA |
-| | REL-SYS-02, 03, REL-DT-04 | every tarball alone, each INSTALL.md set, core with an empty store: `dsh plugin add` offline with the current DSH's CLI | EP, DT |
-| | REL-EP-10, REL-ST-02 | INSTALL.md: per set the online add before its one `--offline` block, only released packages named; each offline block run as written, twice, then a later `--offline` add from elsewhere, no network request (counting proxy) | ST |
+| `observation.test.mjs` | the oracles themselves (no release needed) | REL-ORACLE, PLAT-EP-07 6 rule, SHELVE-EP-01 rule, REL-TESTS rule/controlled, REL-DT-01 range | runTool (exit vs no own exit), the tar reader (every entry kind; damaged metadata throws), the INSTALL.md add-command parser, parseFiles/observePackages (unparsable shipped JS rejects); junk, SHA256SUMS, publish-line, board-mention, tests-folder and library-users rules on their samples; engines.dsh BVA |
+| `boundaries.test.mjs` | [library](<tests/boundaries/library.mjs>) | PLAT-EP-07 4, 5, 6, HOST-EP-03 | fishball-shared is no bundle (no dsh field; DSH's own inspection refuses it), every importer (or its carrier) depends on and bundles it, every module used by ≥ 2 packages, no live copy elsewhere; skills-store.js and core take nothing REMOVE-V2b moved |
+| | [dependencies](<tests/boundaries/dependencies.mjs>) | PLAT-EP-07 1, 2, 3/7b, 7c, SHELVE-EP-01 | one row per package from `BOUNDARY_POLICY` (core ↔ ui; no amenity — heartbeat, taskboard, consultant — reaches core, ui, another amenity or the umbrella; only the umbrella names amenities; the library reaches nothing); published exports only; `dsh.client` exactly where a client entry ships; core and ui name the board nowhere |
+| | [shipping](<tests/boundaries/shipping.mjs>) | REL-TESTS, REL-HELPERS | no package's `npm pack` listing holds a tests/ folder; fishball-test-helpers is private and reached by no shipped file or runtime field |
+| `release.test.mjs` | [artifact](<tests/release/artifact.mjs>) | REL-CONSULTANT, REL-ORACLE tar, REL-EP-01…05, 06, 08, 09, 14, REL-DT-01…03 | layout, SHA256SUMS, PUBLISH.md, every tarball manifest, no links, no junk or tests/, dry-run listing equals the tarball, byte-identical library copies, core's closure and MCP client |
+| | [check](<tests/release/check.mjs>) | REL-ST-01 | `--check`: absent folder fails; a copy: valid → each damage (byte flipped first/middle/last, tarball removed, stray tarball reported unexpected, each document removed) fails → undone passes |
+| | [install](<tests/release/install.mjs>) | REL-SYS-02, 03, REL-DT-04 | each distinct ordered set (every tarball alone, every INSTALL.md set) installed once offline with the current DSH's CLI; core with an empty store |
+| | [docs](<tests/release/docs.mjs>) | REL-EP-10, REL-ST-02 | INSTALL.md: per set the online add before its one `--offline` block, only released operands; each offline block run as written, twice, then a later `--offline` add from elsewhere, no network request (counting proxy) |
 
 Techniques of observation: `npm pack --dry-run --ignore-scripts` offline (under the runner's isolated HOME and
 cache), Node's built-in acorn in a worker (`--expose-internals`) for specifiers and tokens, a gzip + ustar/pax

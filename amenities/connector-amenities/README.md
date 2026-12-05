@@ -57,7 +57,7 @@ npm test --workspace dsh-connector-amenities
 
 | `tests/` folder | What it checks |
 | --- | --- |
-| `settings-page` | The members' settings pages (`client.js`) in a scripted Plugins page served by DSH's own settings service: entries, fields and bounds, the adapter's list rules, Save, read-only and unavailable states, the manifests ([use cases](<tests/settings-page/USE-CASES.md>)). |
+| `settings-page` | The members' settings pages (`client.js`) in a scripted Plugins page served by DSH's own settings service, one suite per area: `placement` (entries, both placements, controls, labels, read-only and unavailable states), `scalar-settings`, `adapter-servers` (the list rules), `watchdog-model`, and `packaging` (manifests, the umbrella patch's member rows) ([use cases](<tests/settings-page/USE-CASES.md>)). |
 
 Its icon is checked with the others in
 [`integration/package-icons`](<../../dsh-connector/integration/package-icons/README.md>), before a release. See

@@ -15,5 +15,4 @@ export const NAMES = Object.freeze({
   imageModalities: Object.freeze(['text', 'image']),
   providerFailure: 'fbtest provider failure',
   toolCallPrefix: 'fbtest-ps-call-',
-  budget: Object.freeze({ readyMs: 60000, pollMs: 100 }),
 })
