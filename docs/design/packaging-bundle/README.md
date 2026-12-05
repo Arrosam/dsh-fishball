@@ -86,10 +86,10 @@ dsh-instance, dsh-fishball-bundle (members before their hosts).
 
 1. Consultant: fishball side (a subagent of Fishball's session), not the connector. **Applied.**
 2. Mail triage: stays private and opt-in. Adding it would publish a new package name and switch on
-   an experimental mail pilot for everyone. **Applied; owner may decide to publish it later.**
+   an experimental mail pilot for everyone. **Owner, 2026-12-06: not included for now; it still needs testing.**
 3. Bundle or plain dependency: bundle (offline install, instance fallback, same bytes as before).
 4. Adapter/Watchdog installed alone still have no settings page (unchanged known limit).
-5. Deprecate the two umbrellas on npm with "Now included in dsh-agent-connector / fishball-core;
-   remove before upgrading" (owner, after the release).
+5. Deprecate the two umbrellas on npm. **Owner, 2026-12-06: at the first release without them**, a
+   release-time step with the users' upgrade steps (docs/RELEASING.md step 6); never run from a branch.
 6. Lab controller: the branch updates `tools/local-test-envs`; the installed controller is updated
    only after merge (skill rule). The dev-2 check uses this branch's copy of the controller.
