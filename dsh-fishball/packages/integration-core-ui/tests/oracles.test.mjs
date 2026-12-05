@@ -3,6 +3,7 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { ROW_STATE, rowsNotIn } from './support/rows.mjs'
+import { assertEmptyStrip } from './system/strip.mjs'
 
 test('row state: a guard or picker the probe does not find is neither off nor back on', () => {
   const rows = [{ id: 'listed-off', present: true, disabled: true, active: false }, { id: 'missing', present: false, disabled: false, active: false }]
@@ -10,4 +11,11 @@ test('row state: a guard or picker the probe does not find is neither off nor ba
   assert.deepEqual(rowsNotIn(rows, ['missing', 'unlisted'], ROW_STATE.running), ['missing', 'unlisted'])
   assert.deepEqual(rowsNotIn([{ id: 'idle', present: true, disabled: false, active: false }], ['idle'], ROW_STATE.running), ['idle'])
   assert.deepEqual(rowsNotIn(rows, ['missing', 'unlisted'], ROW_STATE.absent), [])
+})
+test('strip: an off frame, or one listing a target, is not the standalone empty strip', () => {
+  const frame = { on: true, title: 'Fishball', empty: 'No DSH yet', notices: [], targets: [], words: {}, brandStyle: {} }
+  assertEmptyStrip(frame)
+  for (const wrong of [{ on: false }, { targets: [{ targetId: 't' }] }, { empty: '' }, { empty: null }]) {
+    assert.throws(() => assertEmptyStrip({ ...frame, ...wrong }), JSON.stringify(wrong))
+  }
 })

@@ -23,6 +23,7 @@ import { NAMES } from '../support/names.mjs'
 import { ROW_STATE, assertRows, waitRows } from '../support/rows.mjs'
 import { EXTENSION, corePackages } from '../support/world.mjs'
 import { SYS } from './constants.mjs'
+import { assertEmptyStrip } from './strip.mjs'
 
 const show = (v) => JSON.stringify(v)
 // These rows assert directly offered tools, not the default PTC transport.
@@ -179,9 +180,7 @@ export function registerSystemCases() {
       const r = (await readBoth('strip')).strip[lang]
       assert.equal(r.status, SYS.ok)
       assert.ok(r.type.includes(SYS.sse.type), r.type)
-      assert.deepEqual(Object.keys(r.frame ?? {}).sort(), [...SYS.frameKeys].sort())
-      assert.ok(Array.isArray(r.frame.targets) && Array.isArray(r.frame.notices))
-      if (r.frame.on && r.frame.targets.length === 0) assert.ok(typeof r.frame.empty === 'string' && r.frame.empty.length > 0, 'no empty text')
+      assertEmptyStrip(r.frame)
     })
   }
   t('STRIP-DT-02', 'unknown target', "core's per-target Connect route (SEAM_TARGETS.route.connect) answers an unknown targetId 404 unknown-target; the withdrawn K3a route is gone", async () => {
