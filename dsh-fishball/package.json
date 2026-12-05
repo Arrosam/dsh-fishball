@@ -12,6 +12,7 @@
     "../amenities/fishball-amenities",
     "packages/shared",
     "packages/test-helpers",
+    "../test-support",
     "packages/integration-*"
   ],
   "engines": {

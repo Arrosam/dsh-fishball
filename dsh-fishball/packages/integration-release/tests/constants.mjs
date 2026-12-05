@@ -23,6 +23,8 @@ export const FISHBALL = Object.freeze({
   consultant: 'fishball-consultant',
   helpers: 'fishball-test-helpers',
 })
+/** The private test tools no shipped file may reach: Fishball's helpers and the neutral dsh-test-support both sides use. */
+export const TEST_TOOLS = Object.freeze([FISHBALL.helpers, 'dsh-test-support'])
 /** Every package under test (fishball-test-helpers is a test tool, not one of them). */
 export const NAMES = Object.freeze([FISHBALL.library, FISHBALL.core, FISHBALL.ui, FISHBALL.heartbeat, FISHBALL.taskboard, FISHBALL.consultant, FISHBALL.amenities])
 /**

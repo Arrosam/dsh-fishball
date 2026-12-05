@@ -1,11 +1,11 @@
 /**
  * What never ships (the test restructure, docs/testing/README.md, 2026-11-22): no package's `npm pack`
- * listing holds a tests/ folder, and fishball-test-helpers is private and reached by no shipped file
- * or runtime manifest field. The rule's own samples and controlled world are in observation.test.mjs.
+ * listing holds a tests/ folder, and the test tools (fishball-test-helpers, dsh-test-support) are
+ * private and reached by no shipped file or runtime manifest field. The rule's own samples and controlled world are in observation.test.mjs.
  */
 import assert from 'node:assert/strict'
 import { caseTest } from 'fishball-test-helpers/cases'
-import { CASE, FIELDS, FISHBALL, NAMES, TESTS_RULE } from '../constants.mjs'
+import { CASE, FIELDS, NAMES, TESTS_RULE, TEST_TOOLS } from '../constants.mjs'
 import { bareName, describeRef, dirOf, manifestNames, observe, packedFiles, readManifest } from '../support/scan.mjs'
 
 export function registerShippingCases() {
@@ -13,11 +13,12 @@ export function registerShippingCases() {
     const listed = await Promise.all(NAMES.map(async (name) => (await packedFiles(name)).filter((f) => TESTS_RULE.folder.test(f)).map((f) => name + '/' + f)))
     assert.deepEqual(listed.flat(), [])
   })
-  caseTest(CASE.helpers, 'packages', `${FISHBALL.helpers} is private; no shipped file of a Fishball package imports it and no manifest names it outside devDependencies`, async () => {
-    assert.equal(readManifest(dirOf(FISHBALL.helpers))[FIELDS.private], true, FISHBALL.helpers + ' is not private')
+  caseTest(CASE.helpers, 'packages', `${TEST_TOOLS.join(' and ')} are private; no shipped file of a Fishball package imports them and no manifest names them outside devDependencies`, async () => {
+    for (const tool of TEST_TOOLS) assert.equal(readManifest(dirOf(tool))[FIELDS.private], true, tool + ' is not private')
+    const tool = (name) => TEST_TOOLS.includes(name)
     const reached = [...(await observe()).values()].flatMap((unit) => [
-      ...unit.refs.filter((r) => r.specifier !== null && bareName(r.specifier) === FISHBALL.helpers).map(describeRef),
-      ...manifestNames(unit.manifest, [...FIELDS.deps, ...FIELDS.bundled, FIELDS.peersMeta]).filter((e) => e.name === FISHBALL.helpers && e.field !== FIELDS.dev).map((e) => 'package.json ' + e.field),
+      ...unit.refs.filter((r) => r.specifier !== null && tool(bareName(r.specifier))).map(describeRef),
+      ...manifestNames(unit.manifest, [...FIELDS.deps, ...FIELDS.bundled, FIELDS.peersMeta]).filter((e) => tool(e.name) && e.field !== FIELDS.dev).map((e) => 'package.json ' + e.field + ' ' + e.name),
     ].map((what) => unit.name + ' ' + what))
     assert.deepEqual(reached, [])
   })
