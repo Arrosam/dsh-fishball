@@ -18,15 +18,15 @@
  */
 import { spawn } from 'node:child_process'
 import { existsSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync } from 'node:fs'
-import http from 'node:http'
 import os from 'node:os'
 import path from 'node:path'
 import { createBrowserSandbox } from './browser-sandbox.mjs'
+import { LOOPBACK, LoopbackListener } from './loopback.mjs'
 import { DSH_VERSION, dshPackageDir } from './dsh.mjs'
 import { STAND_IN } from './dsh-primitives.mjs'
 import { PendingRequests } from './pending-requests.mjs'
 import { createReactShim, jsxRuntime } from './react-shim.mjs'
-import { sleep } from './wait.mjs'
+import { until as poll } from './wait.mjs'
 
 export const BROWSER = Object.freeze({
   env: 'FBTEST_CHROME',
@@ -36,7 +36,7 @@ export const BROWSER = Object.freeze({
   shell: Object.freeze(['chrome-headless-shell-mac-arm64', 'chrome-headless-shell']),
   tempPrefix: 'fbtest-chrome-',
   portFile: 'DevToolsActivePort',
-  loopback: '127.0.0.1',
+  loopback: LOOPBACK.ipv4,
   blank: 'about:blank',
   startBudgetMs: 15000,
   stopBudgetMs: 3000,
@@ -85,14 +85,11 @@ export function chromeBinary() {
   return null
 }
 
+/** wait.until that throws, naming `what`, when the budget ends without a value. */
 async function until(read, budgetMs, what) {
-  const start = Date.now()
-  for (;;) {
-    const value = await read()
-    if (value) return value
-    if (Date.now() - start > budgetMs) throw new Error('timed out waiting for ' + what)
-    await sleep(BROWSER.pollMs)
-  }
+  const value = await poll(read, budgetMs, BROWSER.pollMs)
+  if (!value) throw new Error('timed out waiting for ' + what)
+  return value
 }
 
 /**
@@ -131,7 +128,7 @@ async function teardown({ socket, proc, servers, dir, anchor }) {
     await exited
     clearTimeout(forced)
   }
-  await Promise.all(servers.filter(Boolean).map((server) => new Promise((resolve) => { server.closeAllConnections?.(); server.close(() => resolve()) })))
+  await Promise.all(servers.map((server) => server.close()))
   // Remove only the profile directory this module created under the OS temp dir.
   if (dir && path.dirname(dir) === anchor && path.basename(dir).startsWith(BROWSER.tempPrefix)) rmSync(dir, { recursive: true, force: true })
 }
@@ -209,14 +206,6 @@ export async function openTab(devtools, url, { platform } = {}) {
   return tabFace(devtools, targetId, sessionId)
 }
 
-function serve(handler) {
-  return new Promise((resolve, reject) => {
-    const server = http.createServer(handler)
-    server.on('error', reject)
-    server.listen(0, BROWSER.loopback, () => resolve(server))
-  })
-}
-
 /** A content type from a file name (`.js`, `.mjs`, `.css`, `.html`), else text. */
 const typeOf = (name) => (/\.m?js$/.test(name) ? BROWSER.types.js : /\.css$/.test(name) ? BROWSER.types.css : /(\.html?|\/)$/.test(name) ? BROWSER.types.html : BROWSER.types.text)
 
@@ -236,7 +225,7 @@ export async function startEnvironment({ origins = {} } = {}) {
   try {
     const urls = {}
     for (const [name, routes] of Object.entries(origins)) {
-      const server = await serve(async (req, res) => {
+      const server = new LoopbackListener(async (req, res) => {
         const url = new URL(req.url, 'http://' + req.headers.host)
         const route = typeof routes === 'function' ? () => routes(url) : routes[url.pathname]
         const answer = route ? await route(url) : undefined
@@ -246,12 +235,12 @@ export async function startEnvironment({ origins = {} } = {}) {
         res.end(full.body)
       })
       parts.servers.push(server)
-      urls[name] = `http://${BROWSER.loopback}:${server.address().port}`
+      urls[name] = `http://${BROWSER.loopback}:${await server.listen()}`
     }
     const devtools = await launchInto(parts, binary)
-    const closed = await serve(() => {})
-    const closedOrigin = `http://${BROWSER.loopback}:${closed.address().port}`
-    await new Promise((resolve) => closed.close(resolve))
+    const closed = new LoopbackListener(() => {})
+    const closedOrigin = `http://${BROWSER.loopback}:${await closed.listen()}`
+    await closed.close()
     const origin = (name) => { if (!(name in urls)) throw new Error('no origin ' + name); return urls[name] }
     return {
       devtools, origin, closedOrigin,
@@ -293,7 +282,11 @@ export async function stopBrowser() {
  * `viewport` `{width, height}` (CSS px) is emulated before the document loads, so media queries see it.
  */
 export async function measure(html, expression, arg, viewport) {
-  const { devtools } = await sharedBrowser()
+  return measureIn((await sharedBrowser()).devtools, html, expression, arg, viewport)
+}
+
+/** `measure` in a browser the caller already holds (a startEnvironment's `devtools`): no second Chromium. */
+export async function measureIn(devtools, html, expression, arg, viewport) {
   const { targetId } = await devtools.send('Target.createTarget', { url: BROWSER.blank })
   try {
     const { sessionId } = await devtools.send('Target.attachToTarget', { targetId, flatten: true })
