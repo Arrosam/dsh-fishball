@@ -31,7 +31,7 @@ Counts are the pre-merge baseline for entries present before the staging port. S
 | `mail-wake.test.mjs` | — | guarded manager mail handoff, stable keys, Stop/Resume, five durable crash cuts, non-mail regression | MAIL-* | 8 |
 | `manager.test.mjs` | [manager/](<manager/README.md>) | the manager session: reminders, singleton, generated identity, model, review fixes, Watchdog persona | MGR-REM/SET/ID/MOD-*, RFIX-F05…F18, RFIX2-*, WD-PERSONA-* | 116 |
 | [direct-reply.test.mjs](direct-reply.test.mjs) | — | Manager chat cutover, first-run prompt and eligible final replies | — | 7 |
-| `package.test.mjs` | [package/](<package/README.md>) | core's manifest, bundle patch and shipped source (static) | HOST-EP-03 and the package rows | 8 |
+| `package.test.mjs` | [package/](<package/README.md>) | core's manifest, bundle patch and shipped source (static) | HOST-EP-03 and the package rows | 9 |
 | `persona.test.mjs` | [persona/](<persona/README.md>) | the bold-punctuation rule against DSH's own chat markdown parser | PBR-01…06 | 27 |
 | `settings.test.mjs` | [settings/](<settings/README.md>) | core's settings page in a scripted DSH page: form, per-target cards, Connect races, model select, logo, wake settings | SET3-*, MULTI-SET-*, CONNECT-*, EFIX3-SET-*, BRAND-SET/STATUS-*, WAKE-SET-* | 102 |
 | `skills.test.mjs` | [skills/](<skills/README.md>) | private Skills tools, provider and confined store | SK-UC/EP/BVA/DT/ST-* (one row per scenario, every id named) | 45 |
