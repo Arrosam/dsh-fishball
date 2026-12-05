@@ -5,7 +5,7 @@
  * with its declared `inject`, so a plugin starts only when the services it names are provided.
  *
  * Scripted (public seams only): React (react-shim.mjs), the primitives the caller picks, the page
- * services `slots` and `locale` (pageServices below), any other root service the caller provides, and
+ * services `slots` and `locale` (dsh-test-support pageServices), any other root service the caller provides, and
  * the page's `fetch` (the caller's `respond(request)`).
  *
  * Observation points: the slot entries the plugins register (mount one with `mountEntry`), every
@@ -14,6 +14,7 @@
 import fs from 'node:fs'
 import path from 'node:path'
 import { pathToFileURL } from 'node:url'
+import { pageServices } from 'dsh-test-support/page-services'
 import { settle as settleRounds } from 'dsh-test-support/wait'
 import { createBrowserSandbox } from './browser-sandbox.mjs'
 import { applyPlugins, moduleTable } from './client-graph.mjs'
@@ -24,58 +25,8 @@ import { cordisOf } from './sdk.mjs'
 /** Let the page's pending promise chains and immediates run (`rounds` event-loop turns). */
 export const settle = (rounds = PAGE.settleRounds) => settleRounds(rounds)
 
-/**
- * The page services `slots` and `locale` as DSH's renderer and locale client expose them
- * (register/inject/entries; register/bind/getLocale/subscribe). `setLang` switches the page language.
- */
-export function pageServices(shim, lang) {
-  const entries = new Map()
-  const bump = () => shim.rerender()
-  const slots = {
-    register(options, Component) {
-      const list = entries.get(options.name) ?? []
-      entries.set(options.name, list)
-      const entry = { options, Component }
-      list.push(entry)
-      bump()
-      return () => { const at = list.indexOf(entry); if (at >= 0) { list.splice(at, 1); bump() } }
-    },
-    // The slot is always declared here, so the injection runs once and its effect is disposed with it.
-    inject(_name, callback) {
-      const effect = callback()
-      const disposers = typeof effect === 'function' ? [effect] : effect && typeof effect[Symbol.iterator] === 'function' ? [...effect] : []
-      return () => { for (const dispose of disposers.reverse()) if (typeof dispose === 'function') dispose() }
-    },
-    entries: (name) => [...(entries.get(name) ?? [])],
-    entriesOfSlot: (name) => [...(entries.get(name) ?? [])],
-    subscribe: () => () => {},
-    getVersion: () => 0,
-  }
-  const dictionaries = new Map()
-  const listeners = new Set()
-  const translate = (ns, key, params) => {
-    const dicts = dictionaries.get(ns)
-    const template = dicts?.[lang]?.[key] ?? dicts?.en?.[key] ?? key
-    return params && typeof template === 'string' ? template.replace(/\{(\w+)\}/g, (m, name) => (name in params ? String(params[name]) : m)) : template
-  }
-  let snapshot = { active: lang, revision: 0 }
-  const locale = {
-    register(ns, dicts) { dictionaries.set(ns, dicts); bump(); return () => { if (dictionaries.get(ns) === dicts) dictionaries.delete(ns) } },
-    bind: (ns) => (key, params) => translate(ns, key, params),
-    getSnapshot: () => snapshot,
-    getLocale: () => snapshot,
-    subscribe: (fn) => { listeners.add(fn); return () => listeners.delete(fn) },
-    resolveText: (text) => (typeof text === 'string' ? text : text?.[lang] ?? text?.en),
-  }
-  const setLang = (next) => {
-    if (next === lang) return
-    lang = next
-    snapshot = { active: lang, revision: snapshot.revision + 1 }
-    for (const notify of [...listeners]) notify()
-    bump()
-  }
-  return { slots, locale, entries, setLang }
-}
+/** The page services `slots` and `locale` (dsh-test-support/page-services); `setLang` switches the page language. */
+export { pageServices }
 
 /** Observe locale registration and missing active-language keys without changing the rendered copy. */
 export function trackLocale() {
