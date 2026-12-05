@@ -10,6 +10,7 @@
  * offer (`delegate {outcome: failed, reason: code}`). A judgement whose lease went stale during the
  * wait acts on nothing: no verdict, no watermark, no stop.
  */
+import { untilAborted } from './abort.js'
 import { DURING, JUDGE, JUDGE_FAILURE, LOG, MS_PER_SECOND, VERDICT } from './constants.js'
 import { isJudgeFailure, judgeFailure, PATROL_VERDICTS, PERMISSION_VERDICTS, readable } from './verdict.js'
 
@@ -24,38 +25,37 @@ const PASS = Object.freeze({ verdict: VERDICT.pass })
 class JudgementHelper {
   constructor(ports) { this.ports = ports }
 
-  /** Judges `fresh` and commits its watermark; `{verdict, reason}`, or undefined when nothing was judged. */
+  /** Asks the judge about `fresh`: `{answer, watermark}`, or undefined when nothing is to be judged. */
   async check(lease, fresh, signal, extra) {
     const { brief } = lease
     const prompt = [JUDGE.intro, JUDGE.purpose(brief.purpose), JUDGE.scope(brief.scope), fresh.section, ...(extra === undefined ? [] : [extra]), this.rules].join('\n\n')
-    const answer = await this.ports.judge.judge(brief, prompt, signal)
-    lease.assertCurrent()
-    // A returned answer consumes the messages even if its verdict is unreadable.
-    await this.ports.store.advanceWatermark(lease.sessionId, fresh.watermark)
-    return readable(answer, this.verdicts)
+    return { answer: await this.ports.judge.judge(brief, prompt, signal), watermark: fresh.watermark }
   }
 
   /**
    * `{lease, verdict, reason}`, or undefined when Watchdog holds no current lease on the session
-   * (none, or it went stale during the wait) or `check` judged nothing.
+   * (none, or it went stale during the wait) or `check` judged nothing. Only the judge call is under
+   * `checkTimeoutSeconds` (as before); the caller's signal and the lease bound the read too.
    */
   async run(sessionId, callerSignal, extra) {
     const lease = this.ports.leases.acquire(sessionId)
     if (lease === undefined) return undefined
-    let timeout
+    const bounds = [lease.signal, ...(callerSignal === undefined ? [] : [callerSignal])]
+    let timeout, judged
     try {
-      const fresh = await this.ports.read(lease.brief)
+      const fresh = await untilAborted(this.ports.read(lease.brief), AbortSignal.any(bounds))
       timeout = AbortSignal.timeout(this.ports.config.checkTimeoutSeconds * MS_PER_SECOND)
-      const signal = AbortSignal.any([lease.signal, timeout, ...(callerSignal === undefined ? [] : [callerSignal])])
-      const judged = await this.check(lease, fresh, signal, extra)
-      lease.assertCurrent()
-      return judged === undefined ? undefined : { lease, ...judged }
+      judged = await this.check(lease, fresh, AbortSignal.any([...bounds, timeout]), extra)
     } catch (error) {
       if (callerSignal?.aborted) throw callerSignal.reason
       if (!lease.current) return undefined
       if (timeout?.aborted) throw judgeFailure(JUDGE_FAILURE.timeout, error)
       throw isJudgeFailure(error) ? error : judgeFailure(JUDGE_FAILURE.failed, error)
     }
+    if (judged === undefined || !lease.current) return undefined
+    // A returned answer consumes the messages even if its verdict is unreadable.
+    await this.ports.store.advanceWatermark(lease.sessionId, judged.watermark)
+    return lease.current ? { lease, ...readable(judged.answer, this.verdicts) } : undefined
   }
 }
 

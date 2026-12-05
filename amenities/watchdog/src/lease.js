@@ -13,7 +13,6 @@ class SupervisionLease {
   get sessionId() { return this.brief.sessionId }
   /** Whether the brief this judgement started under still speaks for its manager. */
   get current() { return !this.signal.aborted && this.active(this.sessionId)?.principalKey === this.brief.principalKey }
-  assertCurrent() { if (!this.current) throw new Error(LEASE.stale) }
 }
 
 export class SupervisionLeases {
@@ -31,9 +30,12 @@ export class SupervisionLeases {
     return this.services()?.sessions.managerOf(sessionId) === brief.principalKey ? brief : undefined
   }
 
-  /** A lease on the active brief, or undefined when there is none (or the row is closed). */
+  /** The active brief the delegate claims, unless the row is closed. */
+  claimed(sessionId) { return this.#closed ? undefined : this.active(sessionId) }
+
+  /** A lease on the claimed brief, or undefined when there is none. */
   acquire(sessionId) {
-    const brief = this.#closed ? undefined : this.active(sessionId)
+    const brief = this.claimed(sessionId)
     if (brief === undefined) return undefined
     if (!this.#controllers.has(sessionId)) this.#controllers.set(sessionId, new AbortController())
     return new SupervisionLease(brief, this.#controllers.get(sessionId).signal, (id) => this.active(id))

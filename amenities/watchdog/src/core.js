@@ -55,7 +55,7 @@ export function createWatchdog({ store, services, judge, config, timers = global
     const sent = await emit?.({
       event: DRIFT_EVENT.name, sessionId, payload: { sessionId, during, reason }, summary: clip(text, DRIFT_EVENT.summaryChars),
     }).catch((error) => ({ ok: false, code: error?.code ?? error?.name }))
-    if (sent?.ok !== true) warn(LOG.emitRefused, sent?.code ?? 'no-service')
+    if (sent?.ok !== true) warn(LOG.emitRefused, sent?.code ?? LOG.noService)
   }
 
   const ports = { leases, read, judge, store, config, warn, drift, defer }
@@ -68,7 +68,7 @@ export function createWatchdog({ store, services, judge, config, timers = global
     start: () => patrols.start(),
     delegate: Object.freeze({
       name: WATCHDOG.delegate,
-      claims: (sessionId) => leases.active(sessionId) !== undefined,
+      claims: (sessionId) => leases.claimed(sessionId) !== undefined,
       decide: (request, options) => permission.decide(request, options),
     }),
     /** `(toolName, args, principalKey) → ContributedResult` */

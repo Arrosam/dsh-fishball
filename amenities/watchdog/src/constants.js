@@ -136,10 +136,9 @@ export const JUDGE = Object.freeze({
   patrolRules: 'Patrol check: judge only whether the session is still working towards its purpose. Answer {"verdict":"ok","reason":"..."} or {"verdict":"drifted","reason":"..."}.',
 })
 
-/** Why a judgement acts on nothing (lease.js): its brief's policy or manager changed during the wait. */
+/** A revoked lease's abort reason (lease.js): the brief's policy changed during the judgement. */
 export const LEASE = Object.freeze({
   revoked: 'the brief changed or Watchdog closed during the judgement',
-  stale: 'the brief no longer speaks for the session\'s manager',
 })
 
 export const LOG = Object.freeze({
@@ -154,4 +153,6 @@ export const LOG = Object.freeze({
   patrolFailed: 'a patrol failed',
   stopFailed: 'a drifted session could not be stopped',
   emitRefused: 'the drift event was refused',
+  /** The emit failure's code when the connector's services are gone. */
+  noService: 'no-service',
 })

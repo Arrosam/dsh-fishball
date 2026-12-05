@@ -80,13 +80,18 @@ export class BriefCommands {
     return ok(view(await this.store.update(root, change)))
   }
 
-  /** "Pause stops the session first" (notes §3). */
+  /**
+   * "Pause stops the session first" (notes §3). Revoked before the stop and again once paused: a
+   * judgement that took a lease while the stop was awaited would otherwise keep its side turn.
+   */
   async pause({ sessionId }, principalKey) {
     const { sessionId: root } = this.own(sessionId, principalKey)
     this.leases.revoke(root)
     await this.services().sessions.stop({ sessionId: root, reason: TEXT.paused })
     this.patrols.disarm(root)
-    return ok(view(await this.store.update(root, { paused: true })))
+    const paused = await this.store.update(root, { paused: true })
+    this.leases.revoke(root)
+    return ok(view(paused))
   }
 
   async resume({ sessionId }, principalKey) {

@@ -8,32 +8,22 @@
  *   kept in the brief, so a restart resumes the same conversation.
  * - Judgements of one side session run one after another (a queue per session). The caller's signal
  *   (Stop, `checkTimeoutSeconds`, a revoked lease) bounds the caller's wait, queued time included,
- *   and stops the side turn. A judgement whose caller gave up keeps its place in the queue until its
- *   work actually stops (a model lookup cannot be cancelled), so two side turns never overlap.
+ *   and cancels the side turn. A judgement whose caller gave up keeps its place in the queue until its
+ *   work actually stops (a model lookup cannot be cancelled), and a side turn starts only once the
+ *   side agent is idle (a cancelled turn ends later), so two side turns never overlap.
  * - A side turn with no assistant text rejects with JUDGE_FAILURE.noAnswer; an answer that is not
  *   one JSON object with a string `verdict` resolves undefined (read as unreadable).
  */
 import { mkdir } from 'node:fs/promises'
 import path from 'node:path'
 import { createUserMessage } from '@deepseek-ai/dsh-llm'
+import { checkAborted, untilAborted } from './abort.js'
 import { JUDGE_FAILURE, SIDE, STORE, WATCHDOG } from './constants.js'
 import { validateModelSelection } from './model.js'
 import { judgeFailure, parseVerdict } from './verdict.js'
 
 const textOf = (event) => (event.data?.message?.content ?? []).filter((block) => block?.type === SIDE.textBlock).map((block) => block.text).join('')
-const checkAborted = (signal) => { if (signal?.aborted) throw signal.reason }
 const ignore = () => undefined
-
-/** `promise`, or its caller's rejection with `signal.reason` as soon as `signal` aborts. */
-function untilAborted(promise, signal) {
-  if (signal === undefined) return promise
-  return new Promise((resolve, reject) => {
-    const onAbort = () => reject(signal.reason)
-    if (signal.aborted) onAbort()
-    else signal.addEventListener('abort', onAbort, { once: true })
-    promise.then(resolve, reject).finally(() => signal.removeEventListener('abort', onAbort))
-  })
-}
 
 /**
  * @param ctx - the row's context (`sessionController`, `on`, `get`)
@@ -59,27 +49,29 @@ export function createJudge(ctx, { home, store, model, logger }) {
   }
 
   /**
-   * Steers `prompt` into the side session and waits for its `turn/end`. The listener is installed
-   * before the steer (its events may be synchronous) and removed on every exit, so a failed steer
-   * leaves no waiter behind; an abort while waiting cancels the side turn.
+   * Steers `prompt` into the idle side session and returns the events of its turn. Waiting for idle
+   * first keeps a cancelled earlier turn, still converging, from taking this steer or ending this
+   * wait with its own `turn/end`. The listener is installed before the steer (its events may be
+   * synchronous) and removed on every exit, so a failed steer leaves no waiter behind; an abort while
+   * waiting cancels the side turn.
    */
   async function sideTurn(agent, prompt, signal) {
     const sessionId = agent.session.id
-    const { promise: ended, resolve, reject } = Promise.withResolvers()
+    await untilAborted(agent.whenIdle(), signal)
+    const before = agent.session.snapshotEvents().length
+    const { promise: ended, resolve } = Promise.withResolvers()
     const off = ctx.on(SIDE.sessionEvent, (session, event) => { if (session.id === sessionId && event.type === SIDE.turnEnd) resolve() })
-    const onAbort = () => {
-      void Promise.resolve(ctx.sessionController.cancel({ sessionId })).catch(ignore)
-      reject(signal.reason)
-    }
+    const cancel = () => { void Promise.resolve(ctx.sessionController.cancel({ sessionId })).catch(ignore) }
     try {
       checkAborted(signal)
-      signal?.addEventListener('abort', onAbort, { once: true })
+      signal?.addEventListener('abort', cancel, { once: true })
       agent.steer(createUserMessage({ content: [{ type: SIDE.textBlock, text: prompt }], source: { kind: SIDE.userSource } }))
-      await ended
+      await untilAborted(ended, signal)
     } finally {
       off()
-      signal?.removeEventListener('abort', onAbort)
+      signal?.removeEventListener('abort', cancel)
     }
+    return agent.session.snapshotEvents().slice(before)
   }
 
   async function once(brief, prompt, signal) {
@@ -92,9 +84,8 @@ export function createJudge(ctx, { home, store, model, logger }) {
     checkAborted(signal)
     // DSH owns the persisted selection and skips unchanged choices when a side session resumes.
     agent.model.select(model)
-    const before = agent.session.snapshotEvents().length
-    await sideTurn(agent, prompt, signal)
-    const answer = agent.session.snapshotEvents().slice(before).filter((event) => event.type === SIDE.assistantEvent).map(textOf).filter((t) => t !== '').at(-1)
+    const events = await sideTurn(agent, prompt, signal)
+    const answer = events.filter((event) => event.type === SIDE.assistantEvent).map(textOf).filter((t) => t !== '').at(-1)
     if (answer === undefined) throw judgeFailure(JUDGE_FAILURE.noAnswer)
     return parseVerdict(answer)
   }
