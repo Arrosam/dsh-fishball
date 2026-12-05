@@ -195,9 +195,9 @@ export function registerPtcCases() {
     await world.save({})
     await world.boot(async (host) => {
       const { sections } = await world.inspect(await managerAgent(host))
-      const role = sections.find(({ name, text }) => !name.startsWith('tools:') && text.includes('One session serves one target'))
+      const role = sections.find(({ name, text }) => !name.startsWith('tools:') && text.includes('One session does one thing only'))
       assert.ok(role, 'missing the exact one-target regression anchor')
-      const lifecycle = role.text.split(/\n\s*\n/).find((part) => part.includes('One session serves one target'))
+      const lifecycle = role.text.split(/\n\s*\n/).find((part) => part.includes('One session does one thing only'))
       const release = lifecycle.split(/(?<=[.!?])\s+|\n+/).find((part) => /\bsession_release\b/.test(part))
       assert.ok(release, 'missing session_release in the lifecycle rule')
       assert.match(release, /\b(?:done|complet\w*|finish\w*)\b/i)
