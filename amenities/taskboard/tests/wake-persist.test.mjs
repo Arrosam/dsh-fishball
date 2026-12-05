@@ -17,17 +17,18 @@ const json = (value) => JSON.stringify(value)
 async function settle() { for (let i = 0; i < SEAM.yields; i += 1) await setImmediate() }
 
 /**
- * One task fired by its poll watch at stop `s1` (R1 d: in_progress, woken with the watch reason): the first wake. The
- * fixture's `idle` switch stands for "Fishball reads idle and is not paused".
+ * The fixture's tasks (one unless `options.titles`) fired by their poll watches at stop `s1` (R1 d: in_progress, woken
+ * with the watch reason): the first wake. The `gate.idle` switch stands for "Fishball reads idle and is not paused";
+ * `options` pass the fixture's `refuse` / `onCommit`.
  */
-async function firedTask(t) {
+async function firedTask(t, { gate = { idle: true }, ...options } = {}) {
   t.mock.timers.enable({ apis: SEAM.mockApis })
-  const gate = { idle: true }
-  const fixture = schedulerFixture(t, { run: async () => true, deliverable: () => gate.idle })
-  await fixture.arm()
+  const fixture = schedulerFixture(t, { run: async () => true, deliverable: () => gate.idle, ...options })
+  for (const id of fixture.taskIds) await fixture.arm(id)
   fixture.advance(WATCH.intervalMs)
   await fixture.evaluate('s1')
-  assert.equal(fixture.read().status, STATUS.inProgress, 'the fired watch starts the task')
+  await settle()
+  for (const id of fixture.taskIds) assert.equal(fixture.read(id).status, STATUS.inProgress, 'the fired watch starts the task')
   assert.equal(fixture.notices.length, 1, 'the watch wake: ' + json(fixture.notices))
   return { fixture, gate }
 }
@@ -128,4 +129,77 @@ test('TBWP-ST-02: R1 b, R5 b: a blocked task whose time hook resolved wakes on i
   fixture.advance(WAKE_GAP_MS)
   await fixture.evaluate('s4')
   wakesSoFar(fixture, 3, 'no wake once it left blocked')
+})
+
+// ================================================================= R3 (review fishball-taskboard-v2, 2026-12-06)
+/**
+ * Test data: how far the fake clock may run for a bounded retry to happen. The requirement (the lead, relaying the
+ * review: "arm bounded retries with the same key") fixes no delay or count and the board has no retry constant, so the
+ * window is a generous five minutes, stepped like a coarse real clock; only the injected clock moves.
+ */
+const RETRY = Object.freeze({ stepMs: 1_000, windowMs: 300_000 })
+
+/** Advances the injected clock and its timers in RETRY steps, with no evaluation, until `done()` or the window ends. */
+async function runClock(t, fixture, done) {
+  for (let spent = 0; spent < RETRY.windowMs && !done(); spent += RETRY.stepMs) {
+    fixture.advance(RETRY.stepMs)
+    t.mock.timers.tick(RETRY.stepMs)
+    await settle()
+  }
+}
+
+test('R3-P1-2: an unattended wake whose first notify core rejects is retried by the clock alone (no evaluation, no stop, no owner action) under the same key, accepted once, and its reservation retired', async (t) => {
+  // Attempt 1 is the watch wake; attempt 2, the unattended wake at stop s2, is the one core rejects once.
+  const { fixture } = await firedTask(t, { refuse: (attempt) => attempt === 2 })
+  fixture.advance(WAKE_GAP_MS)
+  await fixture.evaluateOnce('s2')
+  const rejected = fixture.attempts.at(-1)
+  assert.equal(fixture.attempts.length, 2, 'precondition: the unattended wake was handed to core once and rejected')
+  assert.ok(rejected.text.includes(UNATTENDED), 'precondition: the unattended in_progress text: ' + rejected.text)
+  await runClock(t, fixture, () => fixture.notices.length > 1)
+  const accepted = wakesSoFar(fixture, 2, 'the rejected wake is accepted on a retry within ' + RETRY.windowMs + ' ms of fake time')
+  assert.deepEqual([accepted.dedupeKey, accepted.text], [rejected.dedupeKey, rejected.text], 'the retry reuses the reserved key and payload')
+  assert.deepEqual(fixture.doc().outbox.filter((item) => accepted.dedupeKey.endsWith(item.noticeId)), [], 'the accepted reservation is retired')
+  const settled = fixture.attempts.length
+  await runClock(t, fixture, () => false)
+  assert.equal(fixture.attempts.length, settled, 'no further attempt once core accepted it: ' + json(fixture.attempts.slice(settled)))
+})
+
+test('R3-P2-cause: a reserved two-task wake not yet handed off is not sent while one task is held; that task closed, the wake carries only its sibling under the reserved key, and a rejected handoff is retried with that same payload', async (t) => {
+  const gate = { idle: true }
+  /** From `first` on: Fishball turns busy right after the commit that reserves a wake of every task (nothing handed off). */
+  const trap = { first: Number.POSITIVE_INFINITY, armed: false }
+  const batchOf = (doc, ids) => doc.outbox.find((item) => item.wake && ids.every((id) => item.taskIds?.includes(id)))
+  let ids = []
+  const onCommit = (doc) => { if (trap.armed && batchOf(doc, ids)) { trap.armed = false; gate.idle = false } }
+  const { fixture } = await firedTask(t, { titles: ['Closing sibling', 'Valid sibling'], gate, onCommit, refuse: (attempt) => attempt === trap.first })
+  ids = fixture.taskIds
+  const [closing, valid] = ids
+  // s2 spends the second watch cause; s3 reserves the plain unattended batch of both.
+  fixture.advance(WAKE_GAP_MS)
+  await fixture.evaluate('s2')
+  fixture.advance(WAKE_GAP_MS)
+  const before = fixture.attempts.length
+  Object.assign(trap, { first: before + 1, armed: true })
+  await fixture.evaluate('s3')
+  const reserved = batchOf(fixture.doc(), ids)
+  assert.ok(reserved && fixture.attempts.length === before, 'precondition: a batch of both reserved, not handed off: ' + json(fixture.doc().outbox))
+  const heads = Object.fromEntries(ids.map((id) => [id, ENTRY_HEAD(id, fixture.read(id).title, STATUS.inProgress)]))
+  const release = fixture.hold(closing)
+  gate.idle = true
+  await fixture.evaluate()
+  assert.deepEqual(fixture.attempts.slice(before).filter((n) => n.text.includes(heads[closing])).map((n) => n.text), [], 'a held task\'s reserved entry is not sent')
+  await fixture.update(STATUS.dropped, closing)
+  release()
+  await fixture.evaluate()
+  await fixture.evaluate()
+  const sent = fixture.attempts.slice(before)
+  assert.ok(sent.length >= 2, 'precondition: the first handoff was rejected and retried: ' + json(sent))
+  assert.equal(fixture.notices.at(-1), sent.at(-1), 'the retry was accepted')
+  for (const n of sent) {
+    assert.ok(n.dedupeKey.endsWith(reserved.noticeId), 'the reserved identity: ' + json([n.dedupeKey, reserved.noticeId]))
+    assert.ok(!n.text.includes(heads[closing]), 'no entry of the closed task: ' + n.text)
+    assert.ok(n.text.includes(heads[valid]) && n.text.includes(UNATTENDED), 'the valid sibling\'s entry: ' + n.text)
+  }
+  assert.equal(new Set(sent.map((n) => n.text)).size, 1, 'one payload once handed off: ' + json(sent.map((n) => n.text)))
 })

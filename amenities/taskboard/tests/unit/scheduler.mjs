@@ -18,13 +18,16 @@ export const WATCH = Object.freeze({
   script: 'printf \'%s\\n\' \'{"matched":true}\' # private-script-marker',
 })
 export const START = Date.parse('2026-12-24T00:00:00Z')
+/** Test data: a transient rejection by core's notify. */
+const FAILURE = Object.freeze({ message: 'fbtest notify unavailable', code: 'fbtest-notify-unavailable' })
 
 export function ids() {
   let count = 0
   return (prefix) => prefix + ++count
 }
 
-function memoryStore(initial) {
+/** `onCommit(doc)`: the test's view of each committed document (e.g. Fishball turning busy right after a write). */
+function memoryStore(initial, onCommit) {
   let doc = initial
   let tail = Promise.resolve()
   return {
@@ -35,6 +38,7 @@ function memoryStore(initial) {
         const before = doc
         const { doc: after = before, ...result } = await fn(before)
         doc = after
+        onCommit?.(after)
         return { before, after, result }
       })
       tail = update.catch(() => {})
@@ -45,16 +49,19 @@ function memoryStore(initial) {
 
 /**
  * A board of `titles` (todo) and one saved poll watch; `run(attempt)` answers each poll; `deliverable()` stands for
- * "Fishball reads idle and is not paused". Answers the fixture's handles.
+ * "Fishball reads idle and is not paused"; `refuse(attempt)` (1-based over every notify call) makes core reject that
+ * call (a transient failure; default none); `onCommit(doc)` sees each committed board. `notices` are the calls core
+ * accepted, `attempts` every call. Answers the fixture's handles.
  */
-export function schedulerFixture(t, { titles = ['Watchable task'], run, deliverable = () => true } = {}) {
+export function schedulerFixture(t, { titles = ['Watchable task'], run, deliverable = () => true, refuse = () => false, onCommit } = {}) {
   const newId = ids()
   const saved = saveWatch(emptyDoc(), WATCH, { at: START, newId })
   const added = addTasks(saved.doc, { tasks: titles.map((title) => ({ title })) }, START, newId)
-  const store = memoryStore(added.doc)
+  const store = memoryStore(added.doc, onCommit)
   const taskIds = added.created.map(({ id }) => id)
   const calls = []
   const notices = []
+  const attempts = []
   let at = START
   const makeScheduler = () => {
     const made = createScheduler({
@@ -63,7 +70,12 @@ export function schedulerFixture(t, { titles = ['Watchable task'], run, delivera
       newId,
       stateOf: () => 'idle',
       deliverable,
-      notify: async (notice) => { notices.push(notice); return { ok: true } },
+      notify: async (notice) => {
+        attempts.push(notice)
+        if (refuse(attempts.length)) throw Object.assign(new Error(FAILURE.message), { code: FAILURE.code })
+        notices.push(notice)
+        return { ok: true }
+      },
       logger: { warn: () => {} },
       runPoll: ({ armId, script, signal }) => {
         calls.push({ armId, script, signal })
@@ -90,7 +102,13 @@ export function schedulerFixture(t, { titles = ['Watchable task'], run, delivera
     await scheduler.evaluate()
   }
   return {
-    taskIds, calls, notices, read, update, evaluate,
+    taskIds, calls, notices, attempts, read, update, evaluate,
+    /** One evaluation of a settled stop as the host makes it, with no draining re-evaluation (cf. `evaluate`). */
+    evaluateOnce: (stop) => scheduler.evaluate(stop),
+    /** The stored board (C §2: its `outbox` holds reserved notices until core accepts them). */
+    doc: () => store.read(),
+    /** The scheduler's hold of one task (a close holds its task); answers the release. */
+    hold: (id) => scheduler.hold(id),
     arm: (id) => update('watching', id),
     advance: (timeMs) => { at += timeMs },
     now: () => at,
