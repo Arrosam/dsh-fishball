@@ -35,12 +35,11 @@ export function moduleTable({ page, platform, graph, loadChunk }) {
   const materialize = (key) => {
     refresh()
     if (!registered.has(key)) throw new Error('scripted page: nothing registered as ' + JSON.stringify(key))
-    if (!exportsOf.has(key)) exportsOf.set(key, registered.get(key).factory(requireFor(key.split(GRAPH.separator)[0], key)))
+    // The owner is the registration's own id: a scoped id (`@scope/name`) holds a separator itself.
+    if (!exportsOf.has(key)) { const registration = registered.get(key); exportsOf.set(key, registration.factory(requireFor(registration.id))) }
     return exportsOf.get(key)
   }
-  function requireFor(ownerId, ownerKey) {
-    // A scoped id (`@scope/name`) holds a separator itself: the owner is the graph entry the key starts with.
-    const owner = graph.find((entry) => ownerKey === entry.id || ownerKey.startsWith(entry.id + GRAPH.separator))?.id ?? ownerId
+  function requireFor(owner) {
     const require = (spec) => {
       required.push(spec)
       if (spec in platform) return platform[spec]
