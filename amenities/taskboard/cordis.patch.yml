@@ -1,6 +1,6 @@
 # fishball-taskboard's own row (docs/plugins/fishball-taskboard.md), used when this package is
-# installed on its own (the fishball-amenities umbrella's patch inserts the same row: change both
-# together). The row names the package, so its browser half is this package's own dsh.client.
+# installed on its own (fishball-core's patch inserts the same row, because core depends on this
+# package: change both together). The row names the package, so its browser half is this package's own dsh.client.
 # The general board's /goal takeover is withdrawn (task-scopes cutover.md): this patch no longer
 # disables the native goal round driver or the Goal bar; DSH's own composition decides them again.
 - insert:

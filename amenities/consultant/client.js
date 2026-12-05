@@ -8,11 +8,12 @@ window.__ModuleLoader__.load({
     // Browser copy of the row's settings contract (src/constants.js MODEL_SETTING); this factory cannot import Node modules.
     // The model picker below follows core's ModelControl (client.settings.js). Each DSH client module is a
     // self-contained ModuleLoader factory that cannot import another package's browser code, so the small
-    // catalog helpers are restated here, as connector-amenities' ModelField restates them.
+    // catalog helpers are restated here, as dsh-agent-connector's amenities part's ModelField restates them.
     const ROW = 'fishball-consultant'
     const SLOT = Object.freeze({ row: 'plugins.row.config', editor: 'fishball.settings.editor' })
     const EDITOR_ORDER = 30
-    const ROW_KEYS = Object.freeze(['fishball-consultant#fishball-consultant', 'fishball-amenities#fishball-consultant'])
+    // `<bundle>#<row>`: installed alone (its own bundle), or through fishball-core, whose patch inserts the row.
+    const ROW_KEYS = Object.freeze(['fishball-consultant#fishball-consultant', 'fishball-core#fishball-consultant'])
     const FIELD = 'model'
     const SUMMARY = 'summary'
     const UNSET = ''

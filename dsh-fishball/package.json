@@ -1,7 +1,7 @@
 {
   "name": "dsh-fishball",
   "private": true,
-  "description": "Fishball for DeepSeek Harness: fishball-core (core + UI components), the amenities fishball-heartbeat, fishball-taskboard and fishball-consultant (each its own package) with their fishball-amenities umbrella, and fishball-shared. The root is not a plugin package.",
+  "description": "Fishball for DeepSeek Harness: fishball-core (core + UI components), the amenities fishball-heartbeat, fishball-taskboard and fishball-consultant (each its own package, installed with fishball-core), and fishball-shared. The root is not a plugin package.",
   "license": "MIT",
   "type": "module",
   "workspaces": [
@@ -9,7 +9,6 @@
     "../amenities/heartbeat",
     "../amenities/taskboard",
     "../amenities/consultant",
-    "../amenities/fishball-amenities",
     "../amenities/mail-triage",
     "packages/shared",
     "packages/test-helpers",

@@ -20,17 +20,15 @@ Supported: DeepSeek Harness (DSH) ${SDKS.join(' and ')}.
 
 ## Standalone Fishball DSH
 
-Install \`fishball-core\` last; it includes \`fishball-ui\`:
+\`fishball-core\` includes \`fishball-ui\` and bundles and loads \`${name('heartbeat')}\`, \`${name('taskboard')}\` and
+\`${name('consultant')}\`. Remove an older \`fishball-amenities\` first (\`dsh plugin remove fishball-amenities\`):
+it would insert the same rows and DSH would not start.
 
 ${installBlocks('standalone', name)}
 
-## Amenities, all together (the fishball-amenities umbrella)
-
-${installBlocks('amenities', name)}
-
 ## One amenity on its own
 
-Install an amenity either through the umbrella or on its own, not both: each would insert the same rows.
+Install an amenity either through fishball-core or on its own, not both: each would insert the same rows.
 
 ${name('heartbeat')}:
 
@@ -44,7 +42,7 @@ ${name('consultant')}:
 
 ${installBlocks('consultant', name)}
 
-When provided by the umbrella, Consultant can be disabled as a row, not removed separately.
+When provided by fishball-core, Consultant can be disabled as a row, not removed separately.
 Consultant runs a tool-less subagent inside Fishball; choose its model in Plugins → fishball-consultant.
 
 For the DSH-side connector plugins, see the \`dsh-connector\` repository. For running Fishball as a hosted child inside your main DSH, see the \`dsh-fishball-instance\` repository.

@@ -19,11 +19,13 @@
   "main": "./index.js",
   "exports": {
     ".": "./index.js",
+    "./client": "./client.js",
     "./package.json": "./package.json"
   },
   "files": [
     "assets/fishball-heartbeat-icon.svg",
     "index.js",
+    "client.js",
     "src/",
     "cordis.patch.yml",
     "README.md",
@@ -48,10 +50,18 @@
     "@deepseek-ai/dsh-tools": "*",
     "@deepseek-ai/schemastery": "*"
   },
-  "//dsh": "No dsh.client: this package has no browser code (only a package with browser code declares one, so no package resolves from two loader sources).",
+  "//dsh": "client.js is its settings page (moved here from the deleted fishball-amenities umbrella), registered for both bundles that insert its row: this package alone, or fishball-core.",
   "dsh": {
     "bundle": {
       "patch": "./cordis.patch.yml"
+    },
+    "client": {
+      "platform": "web",
+      "inject": [
+        "@deepseek-ai/dsh-client-locale",
+        "@deepseek-ai/dsh-client-ui-settings",
+        "@deepseek-ai/dsh-client-ui-plugin-manager"
+      ]
     }
   }
 }

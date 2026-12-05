@@ -1,4 +1,5 @@
-# This standalone row is also inserted by the collection when installed through it.
+# Used when this package is installed on its own; fishball-core's patch inserts the same two rows,
+# because core depends on this package: change both together.
 - insert:
     - id: fishball-consultant
       name: 'fishball-consultant'

@@ -302,8 +302,8 @@ async function resolveBundledRoot(anchor, member, name) {
 
 /**
  * A placed bundle's own libraries: the names in its `bundleDependencies`, each resolved from the
- * bundle's folder, as the bundle's modules resolve it (fishball-core's fishball-shared, or
- * fishball-amenities's bundled amenity packages and fishball-shared). They come
+ * bundle's folder, as the bundle's modules resolve it (fishball-core's fishball-shared and its
+ * bundled members fishball-heartbeat, fishball-taskboard and fishball-consultant). They come
  * from the bundle's dependency graph, never the instance's, because the instance depends on no
  * Fishball-side package (requirements 1.40, design §1.0b row 5); they are copied as files only.
  * Resolution walks up past the bundle's folder (with checkout-layout fallbacks), so
@@ -358,7 +358,13 @@ async function copiedSources() {
 const copyParents = [PLACEMENT.vendor, PLACEMENT.modules]
 
 /**
- * Delete what a copy placement left of a retired library (PLACEMENT.checkout.retiredLibraries):
+ * The packages no placement declares any more: the retired libraries and the withdrawn bundles
+ * (constants.js PLACEMENT.withdrawnBundles). Their declarations, live links and copies are removed.
+ */
+const retiredPackages = [...PLACEMENT.checkout.retiredLibraries, ...PLACEMENT.withdrawnBundles]
+
+/**
+ * Delete what a copy placement left of a retired package (retiredPackages), library or bundle:
  * its `vendor/` and `node_modules/` copies and any interrupted swap beside them. Nothing loads or
  * declares them any more, but the files would stay forever (the user, 2026-11-30: delete them).
  * Only an owned real directory holding that package's manifest is removed: a link is the live-link
@@ -371,7 +377,7 @@ async function removeRetiredCopies(profile) {
   for (const parent of copyParents) {
     const directory = path.join(profile, parent)
     if (!owned(await exists(directory))) continue
-    for (const { name } of PLACEMENT.checkout.retiredLibraries) {
+    for (const { name } of retiredPackages) {
       await removeLeftovers(directory, name)
       const slot = path.join(directory, name)
       // lstat: a link is never a directory here, so its target is never reached.
@@ -382,8 +388,8 @@ async function removeRetiredCopies(profile) {
 
 /** The only top-level profile slots live placement owns. */
 const livePackages = [...PLACEMENT.bundles, ...PLACEMENT.checkout.libraries]
-/** Slots an earlier instance may have declared: the current ones and the retired libraries, which are only unlinked. */
-const declaredPackages = [...livePackages, ...PLACEMENT.checkout.retiredLibraries]
+/** Slots an earlier instance may have declared: the current ones and the retired packages, which are only unlinked. */
+const declaredPackages = [...livePackages, ...retiredPackages]
 
 /** Exact managed link targets as declared by the previously validated profile manifest. */
 export async function declaredLiveLinks(profile) {
@@ -455,6 +461,22 @@ async function retireLiveLinks(profile, previous, next) {
 }
 
 /**
+ * `manifest` without the withdrawn bundles' declarations and `dsh.profile.bundles` entries
+ * (PLACEMENT.withdrawnBundles), or undefined when it holds none of them. Every other bundle keeps
+ * its place.
+ * @returns {{manifest: object, bundles: string[]} | undefined}
+ */
+function withoutWithdrawnBundles(manifest) {
+  const names = PLACEMENT.withdrawnBundles.map(({ name }) => name)
+  const bundles = manifest.dsh?.profile?.bundles ?? []
+  const held = (name) => Object.hasOwn(manifest.dependencies ?? {}, name) || bundles.includes(name)
+  if (!names.some(held)) return undefined
+  const dependencies = { ...manifest.dependencies }
+  for (const name of names) delete dependencies[name]
+  return { manifest: { ...manifest, dependencies }, bundles: bundles.filter((name) => !names.includes(name)) }
+}
+
+/**
  * Place the set and its libraries into the child profile, before it
  * loads (design §8.1). Every start installs or refreshes the set, then writes
  * `dsh.profile.bundles`:
@@ -464,7 +486,9 @@ async function retireLiveLinks(profile, previous, next) {
  *   while off returns off (R-BND-02). The manifest is read before the install, because the install
  *   itself declares the members;
  * - every other bundle keeps its place, and the placed ones follow in PLACEMENT.bundles order:
- *   fishball-amenities, then fishball-core last so its guards apply to the preceding rows (R-FB-12).
+ *   fishball-core last so its guards apply to the preceding rows (R-FB-12);
+ * - a withdrawn bundle (PLACEMENT.withdrawnBundles: fishball-amenities) is dropped from the
+ *   manifest and the bundle list first, then its live link or copy is removed like a retired library's.
  * Copy/packed placement completes before the final bundle selection is written.
  * Live placement declares the links first so a partial link swap is recoverable.
  * @param paths - the runtime layout (files.js pathsFor).
@@ -475,7 +499,7 @@ async function retireLiveLinks(profile, previous, next) {
  * @returns a map of live package names to canonical roots (empty for copies/releases).
  */
 export async function placeBundles(paths, boot, installation, signal, fishballLiveRepo) {
-  const before = boot.readProfileManifest(RUNTIME.profileName, paths.profile)
+  let before = boot.readProfileManifest(RUNTIME.profileName, paths.profile)
   const recordFile = path.join(paths.profile, PLACEMENT.record)
   const placed = await readRecord(recordFile)
   const linked = fishballLiveRepo !== undefined
@@ -483,6 +507,13 @@ export async function placeBundles(paths, boot, installation, signal, fishballLi
   const liveLinks = new Map(live.map(({ name, root }) => [name, root]))
   const previous = liveDependencies(before.dependencies)
   await retireLiveLinks(paths.profile, previous, liveLinks)
+  // Withdraw a former set bundle before anything is installed: once the new fishball-core is in
+  // place, a still-selected fishball-amenities would insert the same rows and stop the child's boot.
+  const withdrawal = withoutWithdrawnBundles(before)
+  if (withdrawal) {
+    await writeProfileBundles(boot, paths.profile, withdrawal.manifest, withdrawal.bundles)
+    before = boot.readProfileManifest(RUNTIME.profileName, paths.profile)
+  }
   const set = linked ? undefined : await packedSet()
   // pnpm must not consume live specs or mistake a same-version link for a packed release.
   if (set && previous.size) {
@@ -509,7 +540,7 @@ export async function placeBundles(paths, boot, installation, signal, fishballLi
   const dependencies = { ...declared }
   if (!linked && !set) for (const name of previous.keys()) delete dependencies[name]
   // A retired library is never placed again; its old declaration (live link or vendored copy) goes.
-  for (const { name } of PLACEMENT.checkout.retiredLibraries) delete dependencies[name]
+  for (const { name } of retiredPackages) delete dependencies[name]
   for (const source of sources) dependencies[source.name] = source.dependency ?? PLACEMENT.dependency(source.name)
   const unchanged = sameBundles(current, bundles) && Object.keys(declared).length === Object.keys(dependencies).length
     && Object.entries(dependencies).every(([name, spec]) => declared[name] === spec)

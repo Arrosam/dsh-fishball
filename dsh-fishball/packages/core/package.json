@@ -48,14 +48,22 @@
     "dsh": ">=0.2.2-rc.3 <0.2.3-0"
   },
   "//dependencies": "fishball-shared is the Fishball side's library (R-ARCH-08): core's seam with fishball-ui (./ui-seam), the one module two Fishball-side packages use; core's OAuth client copy and file helper are its own (src/link/oauth-client.js, src/manager/skills-store.js), as R-ARCH-08 strict puts a single-user module in its user (REMOVE-V2b); core shares no module with the instance (requirements 1.40); it is bundled, so the tarball carries it. @modelcontextprotocol/client is core's own MCP client for its link (F-LINK; design §5a.1, §6.3, §9.1), never the host's transitive copy: pinned at 2.4.0 alongside the adapter's client and the connector's server.",
+  "//dependencies:members": "Installing Fishball installs its side's plugins (the owner, 2026-12-05; docs/design/packaging-bundle): fishball-heartbeat, fishball-taskboard and fishball-consultant, each still its own package. DSH makes only a profile's direct dependencies bundles, so cordis.patch.yml inserts their rows (as DSH's dsh-cua-bundle does); they resolve through these dependencies. None of them imports core, and core imports none of them.",
   "dependencies": {
     "@modelcontextprotocol/client": "2.4.0",
-    "fishball-shared": "1.1.0-alpha.1"
+    "fishball-consultant": "1.1.0-alpha.1",
+    "fishball-heartbeat": "1.1.0-alpha.1",
+    "fishball-shared": "1.1.0-alpha.1",
+    "fishball-taskboard": "1.1.0-alpha.1"
   },
   "//bundleDependencies": "Both dependencies ship inside the tarball (REL-PACK item 2, Fishball decision B 2026-11-15): fishball-shared as the Fishball side's library, and @modelcontextprotocol/client with its whole runtime closure (core, cross-spawn, eventsource, jose, pkce-challenge, zod and theirs), which scripts/pack-v3.mjs resolves once and copies in without their tests. Without it an offline `pnpm add` in the hosted child failed with ERR_PNPM_NO_OFFLINE_META, and a standalone install needs no registry for core either. The bundled zod is the client's own dependency; core imports no zod itself, so no zod peer is declared.",
+  "//bundleDependencies:members": "The members are bundled too, as the fishball-amenities umbrella bundled them: the one tarball installs online or offline, and dsh-instance's offline fallback (its bundled/ core tarball) needs no other.",
   "bundleDependencies": [
     "@modelcontextprotocol/client",
-    "fishball-shared"
+    "fishball-consultant",
+    "fishball-heartbeat",
+    "fishball-shared",
+    "fishball-taskboard"
   ],
   "//peerDependencies": "Host packages are resolved from the running DSH installation, as for any plugin; '*' because engines.dsh is the real compatibility gate. dsh-atomic-write (the plugin manager's profile-manifest lock) and dsh-app-boot are used by the one-time bundle reorder; dsh-storage-domain and schemastery by the main row (its tables and its settings schema); the others by the manager session, its persona, reminders and private Skills. No DSH-side package is a peer (R-ARCH-10; the dsh-connector peer went with the V2 child path, REMOVE-V2 / F-WIRE).",
   "peerDependencies": {

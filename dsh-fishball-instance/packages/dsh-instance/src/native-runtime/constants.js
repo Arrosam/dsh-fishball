@@ -190,16 +190,27 @@ export const PLACEMENT = Object.freeze({
    * fishball-core last, so its guard patch reaches every row the others insert (R-FB-12).
    * `directory` names the legacy workspace folder; `monorepoDirectory` is relative to the monorepo
    * root. A packed instance ships the member as `bundled/<tarball(name, version)>` instead
-   * (REL-PACK output, never committed; Q-22). The hosted set is `fishball-amenities` (umbrella bundling
-   * `fishball-heartbeat`, `fishball-taskboard`, `fishball-consultant`) and `fishball-core` (which includes `fishball-ui`),
-   * installed together on child setup (the user, 2026-11-23).
+   * (REL-PACK output, never committed; Q-22). The hosted set is `fishball-core` alone (which includes
+   * `fishball-ui`): it depends on and bundles `fishball-heartbeat`, `fishball-taskboard` and
+   * `fishball-consultant` and its patch inserts their rows (the owner, 2026-12-05,
+   * docs/design/packaging-bundle; before, the `fishball-amenities` umbrella carried them).
    */
   bundles: Object.freeze([
-    Object.freeze({ name: 'fishball-amenities', directory: 'fishball-amenities', monorepoDirectory: `${AMENITIES_COMPONENT}/fishball-amenities` }),
     Object.freeze({ name: 'fishball-core', directory: 'core', monorepoDirectory: `${FISHBALL_PACKAGES}/core` }),
   ]),
   /** The set's former UI bundle, still held by children an earlier instance set up (CHILD_OWN_BUNDLES). */
   retiredBundle: 'fishball-ui',
+  /**
+   * Former set bundles that placement withdraws from a child an earlier instance set up: their
+   * declaration (registry spec, vendored copy or live link) and their `dsh.profile.bundles` entry are
+   * removed before anything is installed, a managed live link is unlinked and an owned copy deleted.
+   * Unlike fishball-ui they cannot stay: fishball-amenities' patch inserts the rows fishball-core's
+   * patch now inserts (same ids, so their saved settings carry over), and DSH refuses to boot a
+   * profile in which two bundles insert one row id.
+   */
+  withdrawnBundles: Object.freeze([
+    Object.freeze({ name: 'fishball-amenities', directory: 'fishball-amenities', monorepoDirectory: `${AMENITIES_COMPONENT}/fishball-amenities` }),
+  ]),
   /**
    * The library placed beside the bundles, never listed as a bundle (R-ARCH-08, one per side,
    * requirements 1.40): dsh-connector-shared, the instance's bundled dependency that its placed
@@ -218,8 +229,8 @@ export const PLACEMENT = Object.freeze({
   // npm pack's file name for an unscoped package, as REL-PACK writes the set into `bundled/`.
   tarball: (name, version) => name + '-' + version + '.tgz',
   /**
-   * The packed set's install (REL-PACK item 5). `order` is the order the user gave for the add
-   * (fishball-ui, then fishball-core last); the bundle order above is separate.
+   * The packed set's install (REL-PACK item 5). `order` is the add's package list: fishball-core alone,
+   * whose tarball bundles its members; the bundle order above is separate.
    * DSH's own plugin-manager operation runs pnpm in the child profile under the profile lock, with
    * the plugin manager's default limits (PluginManager.Config) and the installation's own pnpm
    * (profileContext.packageManager, when DSH supplies one). `activateNewBundles: false` because DSH
@@ -238,7 +249,7 @@ export const PLACEMENT = Object.freeze({
    * as any DSH plugin install does; the offline fallback needs none of them.
    */
   install: Object.freeze({
-    order: Object.freeze(['fishball-amenities', 'fishball-core']),
+    order: Object.freeze(['fishball-core']),
     operations: '@deepseek-ai/dsh-plugin-manager/operations',
     manager: '@deepseek-ai/dsh-plugin-manager',
     command: 'add',
@@ -351,14 +362,16 @@ export const REFUSAL = Object.freeze({
  * `fishball-ui` is no longer placed (it became fishball-core's own UI row), but earlier instances
  * installed and selected it as a bundle, and existing children still hold it (the user's child,
  * 2026-11-20); it stays protected so the tab neither lists that leftover nor offers to remove a part
- * of Fishball. The Fishball tab reads the list from the Host (GET /api/dsh-instance/plugins
- * `protected`), so the browser keeps no copy.
+ * of Fishball. The withdrawn bundles (PLACEMENT.withdrawnBundles) are protected for the same reason
+ * until the next start removes them. The Fishball tab reads the list from the Host
+ * (GET /api/dsh-instance/plugins `protected`), so the browser keeps no copy.
  */
 export const CHILD_OWN_BUNDLES = Object.freeze([
   ...RUNTIME.profile.bundles,
   ...PLACEMENT.bundles.map((bundle) => bundle.name),
   ...PLACEMENT.checkout.libraries.map((library) => library.name),
   PLACEMENT.retiredBundle,
+  ...PLACEMENT.withdrawnBundles.map((bundle) => bundle.name),
   INSTANCE_PACKAGE,
 ])
 

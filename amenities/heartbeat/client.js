@@ -1,5 +1,10 @@
+/**
+ * fishball-heartbeat's browser half: its settings page, as a Plugins Configure page and a Fishball
+ * settings editor. It was the fishball-amenities umbrella's until the umbrella was deleted
+ * (docs/design/packaging-bundle); the heartbeat now carries it, as fishball-consultant carries its own.
+ */
 window.__ModuleLoader__.load({
-  id: 'fishball-amenities',
+  id: 'fishball-heartbeat',
   factory(require) {
     const React = require('react')
     const {
@@ -7,21 +12,24 @@ window.__ModuleLoader__.load({
     } = require('@deepseek-ai/dsh-client-ui-primitives')
     const h = React.createElement
     /**
-     * The umbrella's identity and its members' settings pages (each its own package). DSH's Plugins page
-     * gives a component row a Configure control only when a client registers `plugins.row.config`
-     * keyed `<bundle package>#<row id>`. This umbrella registers heartbeat's page while its namespace
-     * is served. Consultant registers its own page under either installation origin.
+     * The heartbeat's identity and its settings page. DSH's Plugins page gives a component row a
+     * Configure control only when a client registers `plugins.row.config` keyed
+     * `<bundle package>#<row id>`. The row is in this package's own bundle when it is installed alone,
+     * and in fishball-core's when core brings it (core depends on it and its patch inserts the row),
+     * so the page is registered under both keys while the namespace is served, as consultant's is.
      */
-    const UMBRELLA = Object.freeze({
-      id: 'fishball-amenities',
-      locale: 'fishball-amenities',
-      /** The member rows with settings, by row id (cordis.patch.yml); fishball-taskboard has none, so it serves none. */
-      rows: Object.freeze(["fishball-heartbeat"]),
+    const HEARTBEAT = Object.freeze({
+      id: 'fishball-heartbeat',
+      locale: 'fishball-heartbeat',
+      /** The row with settings, by row id (cordis.patch.yml). */
+      rows: Object.freeze(['fishball-heartbeat']),
+      /** The bundles that insert the row: this package alone, or fishball-core. */
+      bundles: Object.freeze(['fishball-heartbeat', 'fishball-core']),
       rowKeySeparator: '#',
-      slot: Object.freeze({ bundle: 'plugins.bundle.config', row: 'plugins.row.config', editor: 'fishball.settings.editor' }),
+      slot: Object.freeze({ row: 'plugins.row.config', editor: 'fishball.settings.editor' }),
       editorOrder: 20,
       summaryView: 'summary',
-      effect: Object.freeze({ locale: 'fishball-amenities: locale', hint: 'fishball-amenities: hint', page: 'fishball-amenities: settings page ' }),
+      effect: Object.freeze({ locale: 'fishball-heartbeat: locale', page: 'fishball-heartbeat: settings page ' }),
     })
     /**
      * The page is built from the schema DSH serves for the namespace (dsh-settings: only the row's
@@ -45,7 +53,6 @@ window.__ModuleLoader__.load({
       page: Object.freeze({ display: 'grid', gap: '24px', minWidth: 0 }),
       card: Object.freeze({ display: 'grid', gap: '12px', minWidth: 0, padding: '14px 16px', borderRadius: 'var(--dsw-radius-xl)', background: 'var(--dsw-alias-settings-card-fill)', boxShadow: 'inset 0 0 0 .5px var(--dsw-alias-settings-card-stroke)' }),
       fields: Object.freeze({ display: 'grid', gap: '8px 12px', gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 190px), 1fr))' }),
-      hintLine: Object.freeze({ margin: 0, fontSize: '13px', opacity: 0.78 }),
       list: Object.freeze({ display: 'grid', gap: '8px' }),
       title: Object.freeze({ margin: 0, fontSize: '13px', fontWeight: 500 }),
       caption: Object.freeze({ margin: 0, fontSize: '12px', lineHeight: '18px', color: 'var(--dsw-alias-label-tertiary)' }),
@@ -58,7 +65,6 @@ window.__ModuleLoader__.load({
     const FORM_WORDS = Object.freeze(['unavailable', 'readOnly', 'saveFailed', 'save', 'saving'])
 
     const en = {
-      hint: 'This installs the Fishball amenities, fishball-heartbeat, fishball-taskboard and fishball-consultant (each also installable on its own). Open a component below to configure it.',
       'title.fishball-heartbeat': 'Heartbeat',
       'summary.fishball-heartbeat': 'Keeps Fishball\'s prompt cache warm while it is idle.',
       'field.intervalSeconds': 'Heartbeat interval (seconds)',
@@ -78,7 +84,6 @@ window.__ModuleLoader__.load({
       discard: 'Discard',
     }
     const zh = {
-      hint: '此插件一并安装 Fishball 的附加组件 fishball-heartbeat、fishball-taskboard 与 fishball-consultant（也可分别单独安装）。点开下方的组件即可配置它。',
       'title.fishball-heartbeat': '心跳',
       'summary.fishball-heartbeat': '在 Fishball 空闲时保持其提示缓存温热。',
       'field.intervalSeconds': '心跳间隔（秒）',
@@ -133,7 +138,7 @@ window.__ModuleLoader__.load({
      * Save writing the whole list, fenced by the revision read when editing began, so a list
      * changed elsewhere meanwhile refuses the save instead of being overwritten. Save waits until
      * the list is valid under its schema; a refused save keeps the draft. Rules a schema cannot state
-     * (the adapter's unique names and allowed URLs) are dsh-connector-amenities' own, not served here.
+     * (the adapter's unique names and allowed URLs) are dsh-agent-connector's amenities part's own, not served here.
      */
     function ListField({ ctx, t, scope, field, node, disabled, settings }) {
       const snapshot = useSnapshot(scope)
@@ -253,24 +258,23 @@ window.__ModuleLoader__.load({
     }
 
     function apply(ctx) {
-      const t = ctx.locale.bind(UMBRELLA.locale)
-      /** One entry in slot `name`, under this umbrella's dictionary; returns its disposer. */
-      const inject = (name, options, render) => ctx.slots.inject(name, () => ctx.slots.register({ name, locale: UMBRELLA.locale, ...options }, render))
-      ctx.effect(() => ctx.locale.register(UMBRELLA.locale, { en, zh }), UMBRELLA.effect.locale)
-      ctx.effect(() => inject(UMBRELLA.slot.bundle, { key: UMBRELLA.id }, () => h('p', { style: STYLE.hintLine }, t('hint'))), UMBRELLA.effect.hint)
+      const t = ctx.locale.bind(HEARTBEAT.locale)
+      /** One entry in slot `name`, under this package's dictionary; returns its disposer. */
+      const inject = (name, options, render) => ctx.slots.inject(name, () => ctx.slots.register({ name, locale: HEARTBEAT.locale, ...options }, render))
+      ctx.effect(() => ctx.locale.register(HEARTBEAT.locale, { en, zh }), HEARTBEAT.effect.locale)
       // Registered only while DSH serves the row's namespace (configForms.whileServed), as DSH's own
       // settings pages and dsh-agent-connector's page are: a row that is not running has no page.
-      for (const rowId of UMBRELLA.rows) {
+      for (const rowId of HEARTBEAT.rows) {
         ctx.effect(() => ctx.configForms.whileServed([rowId], () => {
-          const row = inject(UMBRELLA.slot.row, { key: UMBRELLA.id + UMBRELLA.rowKeySeparator + rowId },
-            ({ view }) => view === UMBRELLA.summaryView ? t(SUMMARY_PREFIX + rowId) : h(RowEditor, { ctx, t, rowId }))
-          const editor = inject(UMBRELLA.slot.editor, { id: rowId, order: UMBRELLA.editorOrder, label: () => t(TITLE_PREFIX + rowId) },
+          const rows = HEARTBEAT.bundles.map((bundle) => inject(HEARTBEAT.slot.row, { key: bundle + HEARTBEAT.rowKeySeparator + rowId },
+            ({ view }) => view === HEARTBEAT.summaryView ? t(SUMMARY_PREFIX + rowId) : h(RowEditor, { ctx, t, rowId })))
+          const editor = inject(HEARTBEAT.slot.editor, { id: rowId, order: HEARTBEAT.editorOrder, label: () => t(TITLE_PREFIX + rowId) },
             () => h(RowEditor, { ctx, t, rowId, settings: true }))
-          return () => { editor(); row() }
-        }), UMBRELLA.effect.page + rowId)
+          return () => { editor(); for (const off of rows) off() }
+        }), HEARTBEAT.effect.page + rowId)
       }
     }
 
-    return { name: UMBRELLA.id, inject: ['slots', 'locale', 'configForms', 'settingsSchema'], apply }
+    return { name: HEARTBEAT.id, inject: ['slots', 'locale', 'configForms', 'settingsSchema'], apply }
   },
 })

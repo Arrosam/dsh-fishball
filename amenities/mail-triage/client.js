@@ -286,9 +286,8 @@ window.__ModuleLoader__.load({
         return () => style.remove()
       })
       ctx.effect(() => ctx.slots.inject(SLOT, () => {
-        const keys = [ROW + '#' + ROW, 'fishball-amenities#' + ROW]
-        const remove = keys.map(key => ctx.slots.register({ name: SLOT, key, locale: ROW }, props => h(Config, { ...props, ctx })))
-        return () => remove.forEach(dispose => dispose())
+        // Only its own bundle inserts the row: no other package depends on this opt-in pilot.
+        return ctx.slots.register({ name: SLOT, key: ROW + '#' + ROW, locale: ROW }, props => h(Config, { ...props, ctx }))
       }))
     }
 

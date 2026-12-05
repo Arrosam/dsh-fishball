@@ -163,3 +163,31 @@
     - id: fishball-child-plugins
       name: ./ui/fishball-child-plugins/index.js
       disabled: !!js "((profile = ctx.get('profileContext')) => profile?.overlays?.some((patch) => patch.insert?.some((row) => row.id === 'dsh-instance-child')) !== true)()"
+    # The plugins core depends on (package.json; docs/design/packaging-bundle), each its own package.
+    # DSH makes only a profile's direct dependencies bundles, so core inserts their rows (as DSH's
+    # dsh-cua-bundle does); each member installed alone uses its own patch instead. These rows repeat
+    # each member's own cordis.patch.yml: change both together. Do not also install a member as a
+    # direct dependency beside core: both would insert the same rows.
+    # Inert until the user sets both intervalSeconds and maxConsecutive in its settings.
+    - id: fishball-heartbeat
+      name: 'fishball-heartbeat'
+      config: {}
+    # Fishball's task board: sessions attached to tasks, per-task wakes and routines (docs/plugins/fishball-taskboard.md).
+    - id: fishball-taskboard
+      name: 'fishball-taskboard'
+      config: {}
+    - id: fishball-consultant
+      name: 'fishball-consultant'
+      config: {}
+    # The consultant subagent's own tool-less agent preset (fishball-consultant src/advisor.js);
+    # consultant_ask selects it by id, it is never the default, and a high order keeps it last.
+    - id: preset-fishball-consultant
+      name: '@deepseek-ai/dsh-agent-preset'
+      config:
+        id: fishball-consultant
+        name: Fishball Consultant
+        description: Advisory-only consultant subagent with no tools.
+        order: 1000
+        plugins:
+          - id: fishball-consultant-advisor
+            name: 'fishball-consultant/advisor'
