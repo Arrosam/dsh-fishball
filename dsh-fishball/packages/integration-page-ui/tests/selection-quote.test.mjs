@@ -1,17 +1,16 @@
 import assert from 'node:assert/strict'
-import { fork } from 'node:child_process'
-import { once } from 'node:events'
 import { caseTest } from 'fishball-test-helpers/cases'
-import { setTimeout as sleep } from 'node:timers/promises'
 import { chromeBinary, launchChromium } from 'fishball-test-helpers/browser'
 import { DSH_RUNTIME } from 'fishball-test-helpers/dsh'
 import { FIXTURE } from './fixtures/selection-quote-host.mjs'
+import { QuoteHostHelper } from './support/quote-host.mjs'
 
 const id = 'SELECTION-QUOTE'
 const HOST = Object.freeze({
   launchUrl: /dsh web: (http:\/\/127\.0\.0\.1:\d+\/\?token=\S+)/,
   viewport: { width: 1280, height: 900, deviceScaleFactor: 1, mobile: false },
-  bootMs: 45000, shutdownMs: 3000, interactionMs: 5000,
+  bootMs: 45000, interactionMs: 5000, caseMs: 180000, requests: 'requests',
+  redact: Object.freeze({ with: 'DSH Web started' }),
 })
 const UI = Object.freeze({
   page: 'html[data-fishball-page]',
@@ -30,35 +29,13 @@ const TEXT = Object.freeze({
 const excerpt = TEXT.first + '\n' + TEXT.second
 const unavailable = !chromeBinary() && 'no headless Chromium'
 
-async function until(read, what, budget = FIXTURE.waitMs) {
-  const deadline = Date.now() + budget
-  do {
-    const result = await read()
-    if (result) return result
-    await sleep(FIXTURE.pollMs)
-  } while (Date.now() < deadline)
-  assert.fail('Timed out waiting for ' + what)
-}
-
 async function openFishball(t) {
-  const child = fork(new URL('./fixtures/selection-quote-host.mjs', import.meta.url), {
-    env: { ...process.env, FBTEST_DSH_RUNTIME: DSH_RUNTIME, DSH_TELEMETRY_DISABLED: '1' }, silent: true,
-  })
-  const exited = once(child, 'exit')
-  let output = ''
-  for (const stream of [child.stdout, child.stderr]) stream.setEncoding('utf8').on('data', chunk => { output += chunk })
-  t.after(async () => {
-    if (child.connected) child.disconnect()
-    const kill = setTimeout(() => child.kill('SIGKILL'), HOST.shutdownMs)
-    try { await exited } finally { clearTimeout(kill) }
-  })
-  let fixture
-  child.once('message', message => { fixture = message })
-  const terminal = exited.then(([code, signal]) => { throw new Error('Fixture exited (' + (code ?? signal) + '):\n' + output.replace(HOST.launchUrl, 'DSH Web started')) })
-  const [, launchUrl] = await Promise.race([
-    until(() => fixture && HOST.launchUrl.exec(output), 'DSH Web and the seeded transcript', HOST.bootMs), terminal,
-  ])
-  const { sessionId } = fixture
+  const host = new QuoteHostHelper(t, new URL('./fixtures/selection-quote-host.mjs', import.meta.url),
+    { ...process.env, FBTEST_DSH_RUNTIME: DSH_RUNTIME, DSH_TELEMETRY_DISABLED: '1' }, { ...HOST.redact, pattern: HOST.launchUrl })
+  const until = (read, what, budget = FIXTURE.waitMs) => host.until(read, what, budget)
+  // The fixture reports its session once DSH Web has printed its launch URL and the transcript is seeded.
+  const { sessionId } = await host.request(undefined, HOST.bootMs)
+  const [, launchUrl] = await until(() => HOST.launchUrl.exec(host.output()), 'DSH Web')
   const url = new URL(launchUrl)
   url.searchParams.set('lang', 'en')
   const { devtools, stop } = await launchChromium()
@@ -90,7 +67,7 @@ async function openFishball(t) {
     throw error
   }
   return {
-    page, waitFor, visible,
+    page, waitFor, visible, until,
     async click(selector) {
       const at = await page(selector => {
         const element = [...document.querySelectorAll(selector)].find(element => element.checkVisibility({ visibilityProperty: true }))
@@ -104,10 +81,8 @@ async function openFishball(t) {
     },
     type: text => send('Input.insertText', { text }),
     async requestWith(text) {
-      return until(async () => {
-        const pending = once(child, 'message')
-        child.send('requests')
-        const [requests] = await Promise.race([pending, terminal])
+      return until(async (remainingMs) => {
+        const requests = await host.request(HOST.requests, remainingMs)
         return requests.find(request => request.sessionId === sessionId && request.last.some(message => message.role === 'user' && message.text.includes(text)))
           ?.last.findLast(message => message.role === 'user')?.text
       }, 'the Fishball model to receive the draft')
@@ -159,7 +134,7 @@ const draftState = tab => tab.page(({ editor, attachment, quote }) => {
 async function enterDraft(tab) {
   await tab.click(UI.editor)
   await tab.type(TEXT.draft)
-  await until(async () => (await draftState(tab)).draft === TEXT.draft, 'the draft to appear')
+  await tab.until(async () => (await draftState(tab)).draft === TEXT.draft, 'the draft to appear')
 }
 
 async function attach(tab, source, first, last, expected) {
@@ -171,7 +146,7 @@ async function attach(tab, source, first, last, expected) {
   assert.deepEqual(await draftState(tab), { draft: TEXT.draft, text: [expected], quoteVisible: false })
 }
 
-caseTest(id, '', 'selection-to-quote in the Fishball conversation', { skip: unavailable }, async t => {
+caseTest(id, '', 'selection-to-quote in the Fishball conversation', { skip: unavailable, timeout: HOST.caseMs }, async t => {
   const tab = await openFishball(t)
   await enterDraft(tab)
 
