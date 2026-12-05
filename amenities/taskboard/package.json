@@ -30,6 +30,7 @@
     "client.directory.js",
     "client.feed.js",
     "client.kit.js",
+    "client.procedure.js",
     "client.resources.js",
     "client.style.js",
     "src/",
