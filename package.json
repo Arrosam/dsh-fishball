@@ -82,6 +82,7 @@
     }
   },
   "workspaces": [
+    "test-support",
     "dsh-fishball/packages/core",
     "amenities/heartbeat",
     "amenities/mail-triage",

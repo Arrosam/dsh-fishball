@@ -1,0 +1,58 @@
+# dsh-test-support
+
+Neutral test support for every package in this monorepo — the Fishball side (`dsh-fishball/`,
+the Fishball amenities) and the connector / instance side (`dsh-connector/`, `dsh-fishball-instance/`,
+the connector amenities). **Private, test-only, never packed or published**; no product file imports it.
+
+## Why a separate package
+
+The independence rule forbids the connector side from importing a Fishball package, so the
+connector and instance test helpers kept their own copies of tools fishball-test-helpers already had
+(the client module loader, the React shim, its tree queries, the DSH primitives stand-ins, the
+SDK binding hook, temp folders, waits). This package is the one home both sides may use.
+
+## Rules
+
+- **Neutral.** No dependency of any kind on a `fishball-*` or `dsh-connector-*` package (or any
+  other workspace), and no knowledge of either side: the runner checks every import of this package
+  against its manifest, which declares none.
+- **No DSH discovery.** Which DSH a run uses is each side's policy (fishball-test-helpers `./dsh`,
+  dsh-connector-test-helpers `./config`, @dsh-instance/test-helpers `./constants`). Anything that
+  needs an installed DSH takes it from the caller: a versions folder (`SdkBinder`), a frontend
+  assets folder (`primitivesFor`), or an overridden lookup (`DshPatchHelper`).
+- **Only what both sides use.** A module moves here when the same code exists (or is needed) on both
+  sides. Side-specific worlds, fakes, runners, case naming and DSH selection stay in their side's
+  helpers, which re-export these modules under their old names so no consumer changes.
+- Consumers declare it as a dev dependency (TESTING.md).
+
+## Modules
+
+| module | what it gives | was |
+|---|---|---|
+| `./client-graph` | DSH's browser module table: `moduleTable({page, platform, graph, loadChunk})` (`materialize`, `has`, `required`; a chunk's owner is its registration's own id, so scoped ids work), `applyPlugins(root, graph, table, errors)`, `loadClients(page, clients, {platform, chunkFiles})` | three copies |
+| `./browser-sandbox`, `./fake-dom` | a node:vm page for classic client scripts over a small DOM: `createBrowserSandbox({lang, baseURI, hash, fetch, console, EventSource, media, dom})`; `createDom`, `createEvent`, `matchesSelector` | three copies (connector and instance had a stub-DOM subset) |
+| `./react-shim` | `createReactShim(observe, {renderGuard})`, `jsxRuntime`, `reactDomModules`, `primitivesModule`, `fakePrimitives` (Button a `<button type="button">`), `markedPrimitives` (Button a `<button data-primitive>`), `snapshotStore`, `SHIM`; the tree queries re-exported | three copies |
+| `./tree-queries` | `textOf`, `walk`, `findAll`, `byAttr`, `subtree`, `contains`, `buttons`, `press`, `edit` | three copies |
+| `./primitives` | DSH's primitives module for a scripted page: `realFormLogic(assets)` (DSH's own `SettingsFormModel`/`settingsTextField` cut from the frontend bundle in `assets`), `primitivesFor(React, {assets, modal, extra})`, `STAND_IN`, `DESIGN` | two copies |
+| `./sdk-binder` | `SdkBinder({tag, versionsDir, roots})`: `url(file, version)`, `import(file, version)`, `versionOf(url)`, `addRoot(dir)`; a module graph whose DSH imports (`fromSdk`, override with super to add more) resolve from one installed version | three copies |
+| `./dsh-patch` | `DshPatchHelper({label, shipped})`: `load`, `compose`, `walk`, `findRows`, `insertedRows`, `rowFile`, `resolve`, `contextFor`, `profileContextOf`; a side binds it to its DSH by overriding `dshModule(name)` and `dshPackageDir(name)` | Fishball only; the connector side re-implemented `insertedRows` because it could not import it |
+| `./frozen` | `FrozenObjectHelper` / `FrozenDataHelper`, `frozenObjects`, `frozenData` | Fishball class; inline copies on the connector side |
+| `./temp-path`, `./temp-dirs`, `./scope` | `tempPath(target, {root, allowRoot, boundary})`; `TempDirsHelper`, `canonicalTmp`, `tempRoot(scope, prefix)`; `cleanups(t)` (one LIFO cleanup stack per test) | two copies of cleanups / tempRoot / canonicalTmp |
+| `./wait` | `sleep`, `until(predicate, timeoutMs, stepMs)`, `spin`, `settle(rounds)`, `settleFor(ms)`, `deferred()` | two copies |
+
+## What stays out
+
+Anything that names a side or a DSH selection policy: DSH version discovery and release matrices,
+case naming (`[DSH v]` vs `[SDK v]`), DSH worlds and workers, fake connectors and models, scripted
+pages and their services, the headless-Chromium tools, package catalogues and the runner. The
+instance helpers' deadline-free waits (`gate`, `hold`, `until(cond, step)`) have a different
+contract from `./wait` and stay there.
+
+## Testing
+
+```bash
+npm test -w dsh-test-support
+```
+
+Runs without DSH. What needs a real DSH (patch composition, DSH's form logic) is covered through
+each side's binding in that side's helper suites.

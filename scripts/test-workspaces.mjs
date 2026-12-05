@@ -7,7 +7,7 @@ const TESTS = 'tests'
 const MODULES = 'node_modules'
 const SUITE = '.test.mjs'
 const DEPENDENCIES = ['dependencies', 'peerDependencies', 'optionalDependencies', 'devDependencies']
-const HELPERS = new Set(['fishball-test-helpers', 'dsh-connector-test-helpers', '@dsh-instance/test-helpers'])
+const HELPERS = new Set(['dsh-test-support', 'fishball-test-helpers', 'dsh-connector-test-helpers', '@dsh-instance/test-helpers'])
 const RELEASE_PATH = /(?:^|\/)integration\/[^/]+$|(?:^|\/)packages\/integration-[^/]+$/
 export const within = (dir, file) => file === dir || file.startsWith(dir.endsWith(path.sep) ? dir : dir + path.sep)
 export const readJson = (file) => JSON.parse(fs.readFileSync(file, 'utf8'))
