@@ -15,6 +15,7 @@ import { caseTest } from 'fishball-test-helpers/cases'
 import { scenario } from 'fishball-test-helpers/dsh-world'
 import { startFakeDsh } from 'fishball-test-helpers/fake-connector'
 import { TOOL } from 'fishball-test-helpers/connector-contract/mcp-schema'
+import { JsonSseProbe, SSE_WIRE } from 'fishball-test-helpers/sse-wire'
 import { until } from 'fishball-test-helpers/wait'
 import { TARGETS } from 'fishball-core/contracts'
 import { SEAM_PAGE_STREAM, SEAM_TARGETS } from 'fishball-shared/ui-seam'
@@ -30,28 +31,6 @@ const show = (v) => JSON.stringify(v)
 const NATIVE_MANAGER = [{ id: NAMES.core, config: { ptc: false } }]
 
 const settledSet = async (h) => { let s; await until(async () => { s = await h.call('snapshot'); return s?.set != null }, SYS.callMs, SYS.pollMs); return s?.set }
-/** The SSE route read from Node until its first data line (or every message, with `all`). */
-async function readStream(h, route) {
-  const controller = new AbortController()
-  const res = await fetch(h.origin + route, { headers: { cookie: h.cookie, origin: h.origin }, signal: controller.signal })
-  const stream = { status: res.status, type: res.headers.get('content-type') ?? '', messages: [] }
-  const pump = (async () => {
-    let buffer = ''
-    try {
-      for await (const chunk of res.body) {
-        buffer += new TextDecoder().decode(chunk)
-        const blocks = buffer.split(SYS.sse.separator)
-        buffer = blocks.pop()
-        for (const block of blocks) {
-          const data = block.split(SYS.sse.line).filter((l) => l.startsWith(SYS.sse.data)).map((l) => l.slice(SYS.sse.data.length).trim()).join('')
-          if (data) { try { stream.messages.push(JSON.parse(data)) } catch { stream.messages.push({ unparsable: data }) } }
-        }
-      }
-    } catch { /* aborted */ }
-  })()
-  stream.close = async () => { controller.abort(); await pump }
-  return stream
-}
 const query = (lang) => '?' + new URLSearchParams({ [SEAM_PAGE_STREAM.langParameter]: lang, [SEAM_PAGE_STREAM.zoneParameter]: Intl.DateTimeFormat().resolvedOptions().timeZone })
 /** The ids of the page's boot graph (DSH's __DSH_BOOT__ entries), DSH's own packages left out. */
 async function graphIds(h) {
@@ -83,10 +62,11 @@ export function registerSystemCases() {
     // STRIP-SYS-01: the strip route's immediate first frame, per language.
     f.strip = {}
     for (const lang of SYS.langs) {
-      const s = await readStream(h, SYS.stripRoute + lang)
-      await until(() => s.messages.length > 0, SYS.frameMs, SYS.pollMs)
-      f.strip[lang] = { status: s.status, type: s.type, frame: s.messages[0] }
-      await s.close()
+      const s = await JsonSseProbe.world(h, SYS.stripRoute + lang)
+      try {
+        await s.wait((messages) => messages.length > 0, SYS.frameMs)
+        f.strip[lang] = { status: s.status, type: s.type, frame: s.messages[0] }
+      } finally { await s.close() }
     }
     // STRIP-DT-02: core's per-target Connect route with an unknown id; the withdrawn K3a route.
     f.connectUnknown = await h.request(SEAM_TARGETS.route.connect, { method: 'POST', body: { [SEAM_TARGETS.route.targetIdField]: SYS.unknownTarget } })
@@ -116,14 +96,14 @@ export function registerSystemCases() {
       let n = reads()
       await new Promise((resolve) => setTimeout(resolve, SYS.watch.intervalMs + SYS.watch.marginMs))
       f.s4idle = reads() - n
-      const stream = await readStream(h, SEAM_PAGE_STREAM.route + query(SYS.langs[0]))
+      const stream = await JsonSseProbe.world(h, SEAM_PAGE_STREAM.route + query(SYS.langs[0]))
       try {
         f.streamStatus = stream.status
         f.s3 = Boolean(await until(() => reads() > n, SYS.watch.atOnceMs, SYS.pollMs))
         sessions.push({ ...SYS.watch.session })
         const id = SYS.watch.session.sessionId
         f.s1 = Boolean(await until(async () => (await view())?.runningSessions?.some((x) => x.sessionId === id), SYS.watch.intervalMs + SYS.watch.marginMs, SYS.pollMs))
-        f.s1strip = Boolean(await until(() => stream.messages.some((m) => m?.topic === SEAM_PAGE_STREAM.topic.strip && m.frame?.targets?.some((t) => t.sessions?.some((x) => x.sessionId === id))), SYS.watch.marginMs, SYS.pollMs))
+        f.s1strip = Boolean(await stream.wait((messages) => messages.some((m) => m?.topic === SEAM_PAGE_STREAM.topic.strip && m.frame?.targets?.some((t) => t.sessions?.some((x) => x.sessionId === id))), SYS.watch.marginMs))
         sessions[0].running = false
         f.s2 = Boolean(await until(async () => (await view())?.runningSessions?.length === 0, SYS.watch.intervalMs + SYS.watch.marginMs, SYS.pollMs))
       } finally { await stream.close() }
@@ -179,7 +159,7 @@ export function registerSystemCases() {
     t('STRIP-SYS-01', lang, `(${lang}) fishball-ui's strip route answers text/event-stream with an immediate frame {${SYS.frameKeys.join(', ')}}; standalone with no target: on, empty list, an empty text`, async () => {
       const r = (await readBoth('strip')).strip[lang]
       assert.equal(r.status, SYS.ok)
-      assert.ok(r.type.includes(SYS.sse.type), r.type)
+      assert.ok(r.type.includes(SSE_WIRE.accept), r.type)
       assertEmptyStrip(r.frame)
     })
   }

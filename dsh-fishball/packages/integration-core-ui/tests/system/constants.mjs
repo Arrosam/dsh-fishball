@@ -29,7 +29,6 @@ export const SYS = Object.freeze({
   bootGraph: /(?:globalThis\["__DSH_BOOT__"\]|window\.__DSH_BOOT__)\s*=\s*(\{.*?\});?\s*<\/script>/s,
   dshScope: '@deepseek-ai/',
   targetName: 'Office-DSH',
-  sse: Object.freeze({ type: 'text/event-stream', separator: /\r?\n\r?\n/, line: /\r?\n/, data: 'data:' }),
   /** DESIGN §35: TARGET_SESSIONS.watchIntervalMs 15 s; "at once" is well inside one interval (harness margins). */
   watch: Object.freeze({
     intervalMs: 15000, marginMs: 5000, atOnceMs: 5000,
