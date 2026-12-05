@@ -116,16 +116,16 @@ export function createLedger(table, now) {
      * @returns whether this call won the move.
      */
     async move(key, guard, next) {
-      let won = false
+      let won
       await table.update(key, (current) => {
         if (!guard(current)) return current
-        won = true
         const moved = { ...current, ...next(current) }
-        const stamped = FINISHED.includes(moved.state) && moved.finishedAt === undefined ? { ...moved, finishedAt: now() } : moved
-        if (stamped.finishedAt !== undefined) sweepAt = Math.min(sweepAt, expiryOf(stamped))
-        return stamped
+        won = FINISHED.includes(moved.state) && moved.finishedAt === undefined ? { ...moved, finishedAt: now() } : moved
+        return won
       })
-      return won
+      // Only once the write is stored: a sweep in between would not see it and set `sweepAt` past it.
+      if (won?.finishedAt !== undefined) sweepAt = Math.min(sweepAt, expiryOf(won))
+      return won !== undefined
     },
     /**
      * Delete acked records (or, MULTI-1, records of an epoch `live` says is retired) that finished
@@ -156,7 +156,7 @@ export function createLedger(table, now) {
       }
       return expired.length
     },
-    /** An epoch was retired: its expired records may go now, so the next `prune` sweeps. */
+    /** An epoch stopped being live (retired, or its runtime stopped): its expired records may go now, so the next `prune` sweeps. */
     sweepSoon() { sweepAt = -Infinity },
   })
 }

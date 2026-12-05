@@ -82,7 +82,7 @@ function instanceOf(ctx) {
  * @param {object} deps
  * @param {{targets: object, bindings: object}} deps.tables the target records and tool bindings (`openTargets`)
  * @param {object} deps.identityRecords the identity records KvTable
- * @param {object} deps.events the interception service's intake (events/index.js)
+ * @param {object} deps.events the interception service (events/index.js): `intake`, `retire`, `sweepSoon`
  * @param {Promise<void>} deps.recovered settles once the ledger's recovery ran
  * @param {object} deps.settings `{clientId, clientMetadataUrl, name}` live reads of core's settings
  * @param {object} deps.bridgeOptions the façade options every target shares
@@ -181,6 +181,8 @@ export function createTargets(ctx, { tables, identityRecords, events, recovered,
     const runtime = runtimes.get(id)
     if (runtime === undefined) return undefined
     runtimes.delete(id)
+    // Its epoch is no longer live, so its expired event records may be pruned now (events retention).
+    events.sweepSoon()
     for (const mount of mounts) { mount.disposers.get(runtime)?.(); mount.disposers.delete(runtime) }
     await runtime.dispose()
     return runtime

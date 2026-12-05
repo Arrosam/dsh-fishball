@@ -209,14 +209,13 @@ const TEXT = Object.freeze({
   date: 'Four-digit ISO calendar date, for example 2026-11-06.',
 })
 
+/** The zone of every zoned selector, and the local time of daily, weekly and a local `at`. */
+const TIME_ZONE = Object.freeze({ time_zone: Object.freeze({ ...STRING, required: true, description: TEXT.zone }) })
+const LOCAL_TIME = Object.freeze({ time: Object.freeze({ ...STRING, required: true, description: TEXT.time }), ...TIME_ZONE })
 /**
  * The schedule tool's selector parameters, shared by create and update. DSH's generated catalog
  * states the same order and wording; one definition here keeps two tools from drifting apart.
  */
-const LOCAL_TIME = Object.freeze({
-  time: Object.freeze({ ...STRING, required: true, description: TEXT.time }),
-  time_zone: Object.freeze({ ...STRING, required: true, description: TEXT.zone }),
-})
 const SELECTOR_PARAMETERS = Object.freeze({
   every_seconds: Object.freeze({ ...NUMBER, description: TEXT.everySeconds }),
   daily: Object.freeze({
@@ -240,7 +239,7 @@ const SELECTOR_PARAMETERS = Object.freeze({
     description: TEXT.cron,
     properties: Object.freeze({
       expression: Object.freeze({ ...STRING, required: true, description: TEXT.cronExpression }),
-      time_zone: Object.freeze({ ...STRING, required: true, description: TEXT.zone }),
+      ...TIME_ZONE,
     }),
   }),
   at: Object.freeze({
@@ -252,8 +251,7 @@ const SELECTOR_PARAMETERS = Object.freeze({
         additionalProperties: false,
         properties: Object.freeze({
           date: Object.freeze({ ...STRING, required: true, description: TEXT.date }),
-          time: Object.freeze({ ...STRING, required: true, description: TEXT.time }),
-          time_zone: Object.freeze({ ...STRING, required: true, description: TEXT.zone }),
+          ...LOCAL_TIME,
         }),
       }),
     ]),

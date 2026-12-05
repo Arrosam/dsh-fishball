@@ -31,7 +31,11 @@ export const eventKey = (source, eventId) => keyOf(TARGETS.key.kind.event, sourc
 /** A source's target epoch (MULTI-1: `{targetId, endpointEpoch}`). */
 const epochOf = (source) => JSON.stringify([source.targetId, source.endpointEpoch])
 
-/** A Map-backed KvTable. `reads` counts `entries()` calls; `failDeletes(n)` rejects the next n deletes. */
+/**
+ * A Map-backed KvTable. `reads` counts `entries()` calls; `failDeletes(n)` rejects the next n deletes.
+ * `update` computes the new value at once and stores it a microtask later, as DSH's write chain
+ * stores it only after its asynchronous write.
+ */
 export function memoryTable(records = []) {
   const rows = new Map(records.map((record) => [record.key, record]))
   let failing = 0
@@ -40,7 +44,11 @@ export function memoryTable(records = []) {
     get: (key) => rows.get(key),
     entries() { table.reads += 1; return rows.entries() },
     async put(key, value) { rows.set(key, value) },
-    async update(key, next) { rows.set(key, next(rows.get(key))) },
+    async update(key, next) {
+      const value = next(rows.get(key))
+      await Promise.resolve()
+      rows.set(key, value)
+    },
     async delete(key) {
       if (failing > 0) { failing -= 1; throw new Error('fbtest: injected delete failure') }
       rows.delete(key)

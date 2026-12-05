@@ -61,7 +61,7 @@ async function world(t, parentUrl, durable = stores()) {
   const settings = { describe: () => parentUrl ? [{ ns: row, value: { [field]: parentUrl } }] : [] }
   const controller = createTargets({ credentials, settings, on: () => () => {} }, {
     tables: { targets, bindings }, identityRecords,
-    asks: { voidWhere: async () => {} }, events: { retire() {} }, recovered: Promise.resolve(),
+    asks: { voidWhere: async () => {} }, events: { retire() {}, sweepSoon() {} }, recovered: Promise.resolve(),
     settings: { clientId: () => FIXTURE.coreId, clientMetadataUrl: () => MULTI.metadataUrl, name: () => FIXTURE.boundName },
   })
   t.after(() => controller.close())

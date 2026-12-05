@@ -391,6 +391,8 @@ export function createInterception({ ledger, registry, delivery, link, logger })
       delivery.retire(retired)
       ledger.sweepSoon()
     },
+    /** A target epoch stopped being live without a retirement (its runtime stopped): see `retire`'s sweep. */
+    sweepSoon: () => ledger.sweepSoon(),
     close() { closed = true; turnObservers.clear(); delivery.close() },
   })
 }

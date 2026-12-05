@@ -59,6 +59,11 @@ async function play(records, steps) {
       if (step.read !== undefined) assert.equal(table.reads > before, step.read, `${at}: the prune ${step.read ? 'did not read' : 'read'} the table`)
     } else if (step.do === 'ack') {
       assert.equal(await ledger.move(eventKey(step.source ?? SOURCE.a, step.name), () => true, () => ({ acked: true })), true, `${at}: harness: the ack move lost`)
+    } else if (step.do === 'ack while pruning') {
+      // The prune runs while the ack's write is in flight: it cannot see the ack yet.
+      const acking = ledger.move(eventKey(SOURCE.a, step.name), () => true, () => ({ acked: true }))
+      await ledger.prune(live)
+      assert.equal(await acking, true, `${at}: harness: the ack move lost`)
     } else if (step.do === 'finish') {
       assert.equal(await ledger.move(eventKey(SOURCE.a, step.name), (current) => current.state === STATE.fishball, () => ({ state: STATE.admitted })), true, `${at}: harness: the finish move lost`)
     } else if (step.do === 'retire') {
@@ -117,6 +122,15 @@ const ROWS = [
       { do: 'prune', at: T0 + 1, read: false, left: ['retired', 'current'] },
       { do: 'retire', source: SOURCE.a, at: T0 + 2 },
       { do: 'prune', at: T0 + 2, read: true, left: ['current'] },
+    ],
+  },
+  {
+    part: '7 ack in flight', title: 'a prune during an expired record\'s ack write keeps it; the next prune deletes it',
+    records: [stored('unacked', { acked: false, finishedAt: T0 - R - 1 })],
+    steps: [
+      { do: 'prune', at: T0, read: true, left: ['unacked'] },
+      { do: 'ack while pruning', name: 'unacked', at: T0 + 1, left: ['unacked'] },
+      { do: 'prune', at: T0 + 1, read: true, left: [] },
     ],
   },
   {

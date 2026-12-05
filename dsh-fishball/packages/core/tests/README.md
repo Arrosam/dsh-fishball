@@ -20,7 +20,7 @@ Counts are the pre-merge baseline for entries present before the staging port. S
 
 | entry | area README | what it covers | case-id prefixes | cases |
 |---|---|---|---|---|
-| `asks.test.mjs` | [asks/](<asks/README.md>) | ask cards: `ask_user` per target, the card store, answers committed once, settlement, startup reconciliation, the two routes, failed writes | ASK-*, PLAT-UC-07, MULTI-ASK-*, RFIX-F12-* | 107 |
+| `asks.test.mjs` | [asks/](<asks/README.md>) | ask cards: `ask_user` per target, the card store, answers committed once, settlement, startup reconciliation, the two routes, failed writes | ASK-*, PLAT-UC-07, MULTI-ASK-*, RFIX-F12-* | 108 |
 | `bridge.test.mjs` | [bridge/](<bridge/README.md>) | the façade: offered tools and names, call gates, X12 bridge, X8 attention, `attachment_read` as an image | EXT-UC-02/04, EXT-DT-03, F-FACADE, K2-AMEND-1, RFIX-F13-* | 58 |
 | `child-plugins.test.mjs` | [child-plugins/](<child-plugins/README.md>) | which mode row core's patch turns on, instance-run child or standalone (DESIGN §28) | CP-R1-01…09 | 7 |
 | `contracts.test.mjs` | [contracts/](<contracts/README.md>) | `contracts/` against the vendored connector K1/K2 and DSH's grammars; no generated schema | K3a-*, K3a-MULTI-*, K3a-MULTI-SEC-*, OWN-ARCH | 99 |

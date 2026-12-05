@@ -53,8 +53,9 @@ export function registerAskRoutes(ctx, { service, managerSessionId, onManagerCha
   },
 }) {
   const routes = new StreamingRouteHelper(ctx.connection.fetch)
-  const events = (request) => routes.stream(request, (send) => {
-    const push = () => send(JSON.stringify(frame()))
+  const events = (request) => routes.stream(request, (send, close) => {
+    // A frame that cannot be built ends this stream, never the card store's listener.
+    const push = () => { try { send(JSON.stringify(frame())) } catch { close() } }
     const unsubscribe = onChange(push)
     push()
     return unsubscribe

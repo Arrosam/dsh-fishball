@@ -52,16 +52,20 @@ export class RouteRegistrationHelper {
 export class StreamingRouteHelper extends RouteRegistrationHelper {
   /** The `close` of every open stream. */
   #streams = new Set()
+  /** Set once `withdraw` began: a stream opened while DSH's disposers run ends at once. */
+  #withdrawn = false
 
   /**
-   * One SSE response. `attach(send)` runs when the stream starts and returns its `detach`, called
-   * once when the stream ends; `send(json)` writes one frame (a stream the browser already closed
-   * throws on enqueue, which ends it, so it never breaks the caller's listener).
+   * One SSE response. `attach(send, close)` runs when the stream starts and returns its `detach`,
+   * called once when the stream ends; `send(json)` writes one frame (a stream the browser already
+   * closed throws on enqueue, which ends it, so it never breaks the caller's listener) and `close()`
+   * ends the stream (a frame that cannot be built). A throwing `attach` ends the stream too.
    */
   stream(request, attach) {
     let close = () => {}
     const body = new ReadableStream({
       start: (controller) => {
+        if (this.#withdrawn) return controller.close()
         let detach
         close = () => {
           if (!this.#streams.delete(close)) return
@@ -71,7 +75,13 @@ export class StreamingRouteHelper extends RouteRegistrationHelper {
         }
         this.#streams.add(close)
         request.signal?.addEventListener(HTTP.abort, close)
-        const attached = attach((json) => { try { controller.enqueue(encoder.encode(HTTP.sse(json))) } catch { close() } })
+        let attached
+        try {
+          attached = attach((json) => { try { controller.enqueue(encoder.encode(HTTP.sse(json))) } catch { close() } }, () => close())
+        } catch (error) {
+          close()
+          throw error
+        }
         // Ended while attaching (its first frame failed): nothing may stay subscribed.
         if (this.#streams.has(close)) detach = attached
         else attached?.()
@@ -82,6 +92,7 @@ export class StreamingRouteHelper extends RouteRegistrationHelper {
   }
 
   async withdraw() {
+    this.#withdrawn = true
     for (const close of [...this.#streams]) close()
     await super.withdraw()
   }

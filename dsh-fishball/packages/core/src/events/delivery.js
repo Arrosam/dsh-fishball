@@ -197,10 +197,6 @@ export function createDelivery({ ledger, fishball, logger, delay = realDelay, li
     return write
   }
 
-  /**
-   * The end of one message of core's, observed live (never by reading the log, decision 4.A): the
-   * same outcome for every record it carries. `reasonOf(key)` gives each record's ledger reason.
-   */
   /** Forget a message of core's that reached its outcome; returns the batch it was handed as, if any. */
   function release(messageId) {
     const batch = handed.get(messageId)
@@ -210,6 +206,10 @@ export function createDelivery({ ledger, fishball, logger, delay = realDelay, li
     return batch
   }
 
+  /**
+   * The end of one message of core's, observed live (never by reading the log, decision 4.A): the
+   * same outcome for every record it carries. `reasonOf(key)` gives each record's ledger reason.
+   */
   function settle(messageId, state, reasonOf) {
     const keys = (keysOf(messageId) ?? []).filter(isTracked)
     release(messageId)

@@ -70,7 +70,7 @@ export async function targetsWorld(t, links, deps = {}) {
   const controller = createTargets({ credentials, settings: { describe: () => [] }, on: () => () => {} }, {
     tables: { targets: table(), bindings: table() }, identityRecords: table(),
     asks: { take: async () => [], drained: async () => {}, reconcile: async () => {}, voidWhere: async () => {} },
-    events: { intake: async () => {}, retire() {} }, recovered: Promise.resolve(),
+    events: { intake: async () => {}, retire() {}, sweepSoon() {} }, recovered: Promise.resolve(),
     settings: { clientId: () => FIXTURE.coreId, clientMetadataUrl: () => MULTI.metadataUrl, name: () => FIXTURE.boundName },
     ...deps,
   })
