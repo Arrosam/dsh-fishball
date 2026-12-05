@@ -266,12 +266,14 @@ export const HOST = Object.freeze({
   pageMember: 'page', pageTopic: NAMESPACE,
   llm: 'llm', profileContext: 'profileContext',
   sessionEvent: 'session/event', agentStatus: 'agent/status',
-  turnEnd: 'turn/end', userMessage: 'user/message', compactionEnd: 'compaction/end',
+  turnStart: 'turn/start', turnEnd: 'turn/end', userMessage: 'user/message', compactionEnd: 'compaction/end',
   settledAttempt: Object.freeze(['assistant/message', 'assistant/attempt']),
   assistantStream: 'agent/assistant-stream', streamStart: 'start',
   running: 'running', idle: 'idle',
   /** A turn the owner stopped: `turn/end` reason aborted with the Stop button's cause. */
   aborted: 'aborted', humanCancel: 'user',
+  /** A turn the host itself cut: aborted by its disposal (a stop or restart), or closed as interrupted after a crash. */
+  hostCancel: 'disposed', interrupted: 'interrupted',
   /** The owner's own words in the manager session (dsh-llm MessageSourceMap.user). */
   humanSource: 'user',
   /** The connector's turn-finished event, its tools, and its work-turn provenance (fishball-core contracts MCP). */
@@ -340,8 +342,6 @@ export const SCHEDULE = Object.freeze({
   maxTimerMs: 3_600_000, settleMs: 250, notifyKeyPrefix: NAMESPACE + ':',
   /** The kinds of reserved notice; the prefix keeps them apart in core's dedupe keys. */
   notice: Object.freeze({ wake: 'wake:', report: 'return:', owner: 'owner:', close: 'close:' }),
-  /** The prefix of the settled point each manager setup (a start or restart) opens (index.js). */
-  startCycle: 'start:',
   /**
    * How often the managed sessions of the targets with active attachments are re-read. A session
    * that starts running by itself sends no event (the connector reports running only in its tool

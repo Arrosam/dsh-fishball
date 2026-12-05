@@ -212,7 +212,11 @@ export function createScheduler({ store, stateOf, deliverable, notify, now, newI
   }
 
   let currentCycle
-  /** Retain the last settled stop for later timers and owner writes while the coordinator is idle. */
+  /**
+   * Retain the last settled stop for later timers and owner writes while the coordinator is idle.
+   * `stopKey`: a new settled stop; null drops the retained one (a manager turn started); omitted
+   * re-evaluates against the retained one.
+   */
   function evaluate(stopKey) {
     const run = tail.then(async () => {
       if (disposed || !store.canWrite()) return
