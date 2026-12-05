@@ -86,7 +86,7 @@ window.__ModuleLoader__.load({
        * visible beside running sessions (a waiting session blocks the task even while another runs).
        */
       wakeState: Object.freeze({ waiting: 'waiting', waitingForOwner: 'waiting-for-owner' }),
-      /** The Reopen line's bound, restated from the host (OWNER.instructionChars): the field stops there. */
+      /** The Reopen line's bound, restated from the host (OWNER.instructionChars), in its unit: code points of the trimmed line. */
       instructionChars: 500,
       key: Object.freeze({ enter: 'Enter', escape: 'Escape' }),
       pathSeparator: '/',
@@ -989,6 +989,14 @@ window.__ModuleLoader__.load({
     }
 
     const codePoints = (text) => [...text].length
+    /**
+     * Past the host's bound for an owner's required text, counted as the host counts it: trimmed, in
+     * code points. Never HTML maxlength: it counts UTF-16 units, so an astral character counts twice and
+     * a line the host accepts could not be typed or pasted whole.
+     */
+    const overChars = (text, maxChars) => codePoints(text.trim()) > maxChars
+    /** An owner's required text the host takes: not blank and within its bound. */
+    const sendable = (text, maxChars) => text.trim() !== '' && !overChars(text, maxChars)
     /** A muted note; a long one (BOARD.note) is clamped behind Show more / Show less. */
     function Note({ id, text, view }) {
       if (!text) return null
@@ -1111,21 +1119,23 @@ window.__ModuleLoader__.load({
 
     /**
      * Reopen's one line for Fishball, required (the user, 2026-11-30; the host refuses a blank one):
-     * Reopen stays disabled until it holds text. Enter confirms, Escape closes it as Cancel does.
+     * Reopen stays disabled until it holds text within the host's bound; a line past it is marked
+     * invalid, as the procedure editor marks a refused field. Enter confirms, Escape closes it as Cancel does.
      */
     function ReopenConfirm({ task, view }) {
       const [text, setText] = React.useState('')
-      const blank = text.trim() === ''
-      const confirm = () => { if (!blank) view.act(BOARD.owner.reopen, task, { instruction: text }) }
+      const ready = sendable(text, BOARD.instructionChars)
+      const over = overChars(text, BOARD.instructionChars)
+      const confirm = () => { if (ready) view.act(BOARD.owner.reopen, task, { instruction: text }) }
       // The field takes both keys itself: Enter confirms, Escape cancels (as Drop's confirmation does).
       const onKeyDown = (event) => { if (event.key === BOARD.key.enter) { event.preventDefault(); confirm() } else closeOnEscape(view)(event) }
       return h('div', { className: S.confirm, [HOOK.confirm]: BOARD.owner.reopen.name },
         h('input', {
-          type: BOARD.native.text, className: S.input, [HOOK.reopenInput]: true, value: text, autoFocus: true, maxLength: BOARD.instructionChars,
+          type: BOARD.native.text, className: classes(S.input, over && S.invalid), 'aria-invalid': over || undefined, [HOOK.reopenInput]: true, value: text, autoFocus: true,
           placeholder: view.t('reopenPlaceholder'), 'aria-label': view.t('reopenPlaceholder'), disabled: view.busy,
           onChange: (event) => setText(event.target.value), onKeyDown,
         }),
-        button(view.t('confirmReopen'), confirm, { variant: BOARD.variant.primary, disabled: view.busy || blank, [HOOK.action]: BOARD.action.confirmReopen }))
+        button(view.t('confirmReopen'), confirm, { variant: BOARD.variant.primary, disabled: view.busy || !ready, [HOOK.action]: BOARD.action.confirmReopen }))
     }
 
     /**
@@ -2091,7 +2101,7 @@ window.__ModuleLoader__.load({
         }
         const fact = (label, text) => h('p', { className: S.reviewFact }, h('strong', null, t(label)), h('br'), text)
         const cancel = () => { setEditing(false); setFeedback(''); write.clear() }
-        const canSend = feedback.trim() !== '' && [...feedback.trim()].length <= BOARD.feedbackChars
+        const canSend = sendable(feedback, BOARD.feedbackChars)
         return h('div', { className: S.reviewBody, 'data-fishball-task-review': review.id },
           fact('whatToReview', review.whatToReview),
           fact('howToVerify', review.howToVerify),
