@@ -95,5 +95,12 @@ export function iconMismatch(svg) {
 /** An icon's base, element by element: tag and attributes, the glyph group by its frame (transform, stroke) only. */
 export const baseOf = (svg) => svg.children.map((e) => ({ tag: e.tag, attrs: e.tag === ICON.glyph.tag ? { transform: e.attrs.transform, stroke: e.attrs.stroke } : e.attrs }))
 
+const GLYPH = Object.freeze({ path: 'path', none: 'the badge draws no glyph', blank: 'a glyph path has no path data' })
 /** The glyph group's path data, in order. */
-export const glyphPaths = (svg) => (svg.children.find((e) => e.tag === ICON.glyph.tag)?.children ?? []).filter((e) => e.tag === 'path').map((e) => e.attrs.d)
+export const glyphPaths = (svg) => (svg.children.find((e) => e.tag === ICON.glyph.tag)?.children ?? []).filter((e) => e.tag === GLYPH.path).map((e) => e.attrs.d)
+/** Why the badge draws no glyph of its own: no path in the glyph group, or a path whose data is missing or blank. */
+export function glyphProblems(svg) {
+  const paths = glyphPaths(svg)
+  if (paths.length === 0) return [GLYPH.none]
+  return paths.filter((d) => typeof d !== 'string' || d.trim() === '').map(() => GLYPH.blank)
+}

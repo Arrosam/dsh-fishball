@@ -21,7 +21,7 @@ import { PKG, REFERENCE, SUBJECTS, dirOf, manifestOf } from '../support/packages
 import { packedFiles } from '../support/pack.mjs'
 import { removeTemps } from '../support/temp.mjs'
 import { ID, RENDER, RULE } from './constants.mjs'
-import { baseOf, glyphPaths, iconMismatch, parseXml } from './icon-set.mjs'
+import { baseOf, glyphPaths, glyphProblems, iconMismatch, parseXml } from './icon-set.mjs'
 import { containmentProblems, drawingOf, filesName, iconOf, metaOf, renderIcon, rootProblems, visiblePixels } from './observe.mjs'
 
 const json = (v) => JSON.stringify(v)
@@ -30,10 +30,27 @@ const READ = Object.freeze([REFERENCE, ...SUBJECTS, PKG.shared])
 /** Every drawn icon of the family: the subjects, the reference and fishball-ui's shipped asset. */
 const DRAWN = Object.freeze([...SUBJECTS, REFERENCE, PKG.ui])
 const REF_LABEL = REFERENCE.name + ' (reference)'
+/** The glyph rule's partitions: no path, missing / empty / blank data, drawn data (alone and beside a blank one). */
+const GLYPH_ORACLE = Object.freeze([
+  { paths: '', drawn: false },
+  { paths: '<path/>', drawn: false },
+  { paths: '<path d=""/>', drawn: false },
+  { paths: '<path d=" "/>', drawn: false },
+  { paths: '<path d="M1 1H2"/><path d=""/>', drawn: false },
+  { paths: '<path d="M1 1H2"/>', drawn: true },
+].map(Object.freeze))
+const GLYPH_SVG = (paths) => `<svg xmlns="http://www.w3.org/2000/svg"><g>${paths}</g></svg>`
+const ORACLE_DIR = '/package'
 
-/** The icon a package draws: its manifest icon, else (fishball-ui) the asset it ships. */
+/**
+ * The file a package's family icon is drawn from: the asset the family names for it (fishball-ui's
+ * shipped icon, even if it later declares a manifest icon), else its manifest icon.
+ */
+export const drawnFile = (pkg, dir, declaredFile) => (pkg.asset === undefined ? declaredFile : path.join(dir, pkg.asset))
+
+/** The icon a package draws (drawnFile), read and parsed. */
 function readSvg(pkg) {
-  const file = iconOf(pkg).file ?? (pkg.asset === undefined ? undefined : path.join(dirOf(pkg), pkg.asset))
+  const file = drawnFile(pkg, dirOf(pkg), iconOf(pkg).file)
   assert.ok(file, pkg.name + ' declares no icon')
   const text = fs.readFileSync(file, 'utf8')
   return { text, svg: parseXml(text) }
@@ -96,17 +113,28 @@ export function registerFamilyIconCases() {
       const { svg } = readSvg(subject)
       assert.deepEqual(iconMismatch(svg), [], 'base and badge')
       assert.deepEqual(baseOf(svg), baseOf(readSvg(REFERENCE).svg), "the base or the glyph frame differs from the reference's")
-      assert.ok(glyphPaths(svg).length > 0, 'the badge draws no glyph')
+      assert.deepEqual(glyphProblems(svg), [], 'its own glyph')
     })
   }
 
   caseTest(ID.distinct, 'all icons', `the icons of ${DRAWN.map((p) => p.name).join(', ')} are pairwise different drawings and glyphs`, () => {
     const drawn = DRAWN.map((p) => ({ name: p.name, svg: readSvg(p).svg }))
+    // An empty glyph is trivially "different" from a drawn one, so every icon must draw one first.
+    assert.deepEqual(drawn.flatMap((d) => glyphProblems(d.svg).map((p) => d.name + ': ' + p)), [])
     const same = []
     drawn.forEach((a, i) => drawn.slice(i + 1).forEach((b) => {
       if (drawingOf(a.svg) === drawingOf(b.svg)) same.push(a.name + ' = ' + b.name + ' (drawing)')
       else if (json(glyphPaths(a.svg)) === json(glyphPaths(b.svg))) same.push(a.name + ' = ' + b.name + ' (glyph)')
     }))
     assert.deepEqual(same, [])
+  })
+
+  caseTest(ID.family, 'glyph oracle', 'the glyph rule refuses a badge with no glyph path or one whose data is missing or blank, and accepts drawn path data', () => {
+    const verdicts = GLYPH_ORACLE.map((row) => glyphProblems(parseXml(GLYPH_SVG(row.paths))).length === 0)
+    assert.deepEqual(verdicts, GLYPH_ORACLE.map((row) => row.drawn))
+  })
+  caseTest(ID.distinct, 'asset oracle', `a package the family names an asset for is drawn from that asset, even beside a manifest icon`, () => {
+    assert.equal(drawnFile(PKG.ui, ORACLE_DIR, path.join(ORACLE_DIR, RULE.extension)), path.join(ORACLE_DIR, PKG.ui.asset))
+    assert.equal(drawnFile(REFERENCE, ORACLE_DIR, ORACLE_DIR), ORACLE_DIR)
   })
 }
