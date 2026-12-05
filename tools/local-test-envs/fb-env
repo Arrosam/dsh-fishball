@@ -200,6 +200,8 @@ class Slot:
             origin = self.env / 'checkout'
         profile = self.env / provision.PROFILE
         declared = json.loads((profile / 'package.json').read_text()).get('dependencies', {})
+        if any(name in declared for name in provision.RETIRED_PLUGINS):
+            raise ValueError('Parent profile declares a retired plugin; reinstall or relink')
         for name, sub in provision.PLUGIN_PATHS.items():
             if name in provision.OPTIONAL_PLUGINS and provision.PLUGIN_NAMES[name] not in declared:
                 continue

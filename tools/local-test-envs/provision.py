@@ -10,23 +10,26 @@ from runtime import json_write
 
 GIT = '/usr/bin/git'
 PLUGIN_PATHS = {
+    # Brings dsh-connector-watchdog (and the adapter), so onboarding's Watchdog step is testable.
     'connector': 'dsh-connector/packages/dsh-connector',
     'instance': 'dsh-fishball-instance/packages/dsh-instance',
-    # Brings dsh-connector-watchdog (and the adapter), so onboarding's Watchdog step is testable.
-    'connector_amenities': 'amenities/connector-amenities',
 }
 FISHBALL = 'dsh-fishball'
 AMENITIES = 'amenities'
 BASE_BUNDLES = ('@deepseek-ai/dsh-base', '@deepseek-ai/dsh-web-app')
-PLUGIN_NAMES = {'connector': 'dsh-agent-connector', 'instance': 'dsh-instance',
-                'connector_amenities': 'dsh-connector-amenities'}
-# Umbrellas whose patch inserts rows for their bundled member packages. DSH resolves every row's
-# module from the profile root, and a packed install brings the members along, but a bare link:
-# does not, so the members are linked beside it (never declared, so they are not extra bundles).
-UMBRELLAS = ('connector_amenities',)
+PLUGIN_NAMES = {'connector': 'dsh-agent-connector', 'instance': 'dsh-instance'}
+# Plugins whose patch inserts rows for their bundled member packages (the connector: its adapter and
+# watchdog, docs/design/packaging-bundle). DSH resolves every row's module from the profile root, and
+# a packed install brings the members along, but a bare link: does not, so the members are linked
+# beside it (never declared, so they are not extra bundles).
+UMBRELLAS = ('connector',)
 BUNDLED_FIELD = 'bundleDependencies'
 # Slots installed before a plugin was added keep working until their next reinstall/relink/wipe.
-OPTIONAL_PLUGINS = ('connector_amenities',)
+OPTIONAL_PLUGINS = ()
+# Plugins a slot provisioned from an older source may still declare (the deleted
+# dsh-connector-amenities umbrella, whose rows the connector now inserts). Such a slot needs a
+# reinstall or relink: both would insert the same rows and DSH would refuse to start.
+RETIRED_PLUGINS = ('dsh-connector-amenities',)
 COPY_DIRS = (FISHBALL, AMENITIES, 'dsh-connector', 'dsh-fishball-instance')
 PROFILE = 'dsh-home/profiles/web'
 WORKSPACE_REGISTRY = 'dsh-home/storages/workspace.json'
@@ -64,7 +67,7 @@ def plan_source(source, staging, live=False):
         raise ValueError('Integration must use the main staging checkout')
     roots = {key: path / subdir for key, subdir in PLUGIN_PATHS.items()}
     fishball = path / FISHBALL
-    if not all((p / 'package.json').is_file() for p in [*roots.values(), fishball, path / AMENITIES / 'fishball-amenities']):
+    if not all((p / 'package.json').is_file() for p in [*roots.values(), fishball]):
         raise ValueError('Source must have the post-cutover monorepo layout')
     return {'layout': 'monorepo', 'source': str(path), 'head': git(path, 'rev-parse', 'HEAD').strip(),
             'fishball': str(fishball), **{key: str(p) for key, p in roots.items()},
