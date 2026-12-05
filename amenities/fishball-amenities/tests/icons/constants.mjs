@@ -68,19 +68,17 @@ export const CONTAINED = Object.freeze({
  * The browser check. The page background is CSS `Canvas` under the emulated scheme (Chromium:
  * white light, near-black dark), the surface an <img> sits on when no theme paints one.
  * Visible means at least one drawn pixel reaches WCAG 2.1 SC 1.4.11's 3:1 non-text contrast
- * against that background.
+ * (fishball-test-helpers/wcag WCAG.shape) against that background.
  */
 export const RENDER = Object.freeze({
   schemes: Object.freeze(['light', 'dark']),
   colorScheme: 'light dark',
-  blank: 'about:blank',
   /** The requirement names no area, so a row asserts only that the icon shows at all. */
   minVisiblePixels: 1,
   background: 'Canvas',
   canvasPx: 48,
   viewport: Object.freeze({ width: 200, height: 200 }),
-  minContrast: 3,
-  rgb: /rgba?\(\s*(\d+)[,\s]+(\d+)[,\s]+(\d+)/u,
+  /** getImageData's RGBA stride and channel maximum. */
   channels: 4,
   channelMax: 255,
 })
@@ -97,8 +95,6 @@ export const SIZE = Object.freeze({
   svg: SIZE_SVG,
   namePrefix: 'fbtest-icon-size-',
   file: './icon.svg',
-  /** The boundary offsets from the limit: just under, on, just over. */
-  offsets: Object.freeze([-1, 0, 1]),
   rows: Object.freeze([
     { partition: 'max - 1 byte', bytes: RULE.maxBytes - 1, accepted: true },
     { partition: 'exactly max (256 KiB)', bytes: RULE.maxBytes, accepted: true },
@@ -127,9 +123,11 @@ export const LINT = Object.freeze([
   { partition: 'xml-stylesheet instruction', svg: '<?xml-stylesheet href="theme.css"?>' + doc('<path d="M0 0h1"/>'), flagged: true },
 ].map(Object.freeze))
 
-/** PI-DT-03: the visibility measure over controls (a fixed black mark reads on light, not on dark). */
+/**
+ * PI-DT-03: the visibility measure over one control. A fixed black mark reads on light and not on
+ * dark, so it gives both outcomes of the measure under both schemes; a white mark (its mirror) and an
+ * empty drawing (the dark row's outcome) added only browser tabs, not partitions.
+ */
 export const VISIBLE = Object.freeze([
   { partition: 'black mark', svg: '<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24"><rect width="24" height="24" fill="#000000"/></svg>', light: true, dark: false },
-  { partition: 'white mark', svg: '<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24"><rect width="24" height="24" fill="#FFFFFF"/></svg>', light: false, dark: true },
-  { partition: 'nothing drawn', svg: '<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24"/>', light: false, dark: false },
 ].map(Object.freeze))

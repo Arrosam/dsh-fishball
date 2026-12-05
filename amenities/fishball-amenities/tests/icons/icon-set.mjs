@@ -65,7 +65,6 @@ export function parseXml(text) {
   return root.children[0]
 }
 
-
 /** Every element under `el`, depth first, `el` included. */
 export const walk = (el) => [el, ...el.children.flatMap(walk)]
 
@@ -89,7 +88,6 @@ export function iconMismatch(svg) {
   ICON_ORDER.forEach((key, i) => out.push(...shapeMismatch(drawn[i], ICON[key], key)))
   return out
 }
-
 
 /** The glyph group's path data, in order. */
 export const glyphPaths = (svg) => (svg.children.find((e) => e.tag === ICON.glyph.tag)?.children ?? []).filter((e) => e.tag === 'path').map((e) => e.attrs.d)

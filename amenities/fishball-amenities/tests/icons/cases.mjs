@@ -26,6 +26,7 @@ import fs from 'node:fs'
 import { after } from 'node:test'
 import { BROWSER, chromeBinary, stopBrowser } from 'fishball-test-helpers/browser'
 import { caseTest } from 'fishball-test-helpers/cases'
+import { WCAG } from 'fishball-test-helpers/wcag'
 import { LIBRARY, MEMBERS, UMBRELLA } from '../support/packages.mjs'
 import { packedFiles } from '../support/pack.mjs'
 import { ID, LINT, RENDER, RULE, SIZE, VISIBLE } from './constants.mjs'
@@ -56,7 +57,7 @@ export function registerPackageIconCases() {
 
   for (const pkg of SUBJECTS) {
     caseTest(ID.meta, pkg.name, `${pkg.name}: published icon is a safe, self-contained SVG read by DSH`, async () => {
-      const { declared, file } = iconOf(pkg)
+      const { declared, file, rel } = iconOf(pkg)
       assert.equal(typeof declared, 'string', pkg.name + ': no manifest icon (' + json(declared) + ')')
       assert.notEqual(declared.trim(), '', 'an empty icon')
       assert.doesNotMatch(declared, RULE.scheme, 'a URL, not a relative path')
@@ -65,8 +66,6 @@ export function registerPackageIconCases() {
       assert.ok(fs.existsSync(file), file + ' does not exist')
       assert.ok(fs.statSync(file).isFile(), file + ' is not a regular file')
       assert.ok(fs.realpathSync(file).startsWith(pkg.dir + '/'), 'the icon leaves the package: ' + fs.realpathSync(file))
-      const { rel } = iconOf(pkg)
-      assert.ok(rel, pkg.name + ' declares no icon')
       assert.ok(filesName(pkg.manifest()[RULE.files], rel), rel + ' is not in files: ' + json(pkg.manifest()[RULE.files]))
       assert.ok((await packedFiles(pkg.dir)).includes(rel), 'npm pack does not ship ' + rel)
       const meta = await metaOf(pkg, READ)
@@ -75,7 +74,7 @@ export function registerPackageIconCases() {
       assert.ok(meta.icon.startsWith(RULE.dataPrefix), 'not an SVG data URL: ' + meta.icon.slice(0, RULE.dataPrefix.length))
       const bytes = Buffer.from(meta.icon.slice(RULE.dataPrefix.length), 'base64')
       assert.ok(bytes.length > 0 && bytes.length <= RULE.maxBytes, bytes.length + ' bytes')
-      assert.ok(bytes.equals(fs.readFileSync(iconOf(pkg).file)), "DSH's icon is not the declared file")
+      assert.ok(bytes.equals(fs.readFileSync(file)), "DSH's icon is not the declared file")
     })
     caseTest(ID.svg, pkg.name, `${pkg.name}: valid, self-contained SVG document with no external references or scripts`, () => {
       const { svg, text } = readSvg(pkg)
@@ -83,7 +82,7 @@ export function registerPackageIconCases() {
       assert.deepEqual(containmentProblems(svg, text), [])
     })
     for (const scheme of RENDER.schemes) {
-      caseTest(ID.render, `${pkg.name} ${scheme}`, `${pkg.name}: DSH's data URL decodes in an <img> under the ${scheme} scheme and draws pixels at ≥ ${RENDER.minContrast}:1 against the page`, async (t) => {
+      caseTest(ID.render, `${pkg.name} ${scheme}`, `${pkg.name}: DSH's data URL decodes in an <img> under the ${scheme} scheme and draws pixels at ≥ ${WCAG.shape}:1 against the page`, async (t) => {
         const meta = await metaOf(pkg, READ)
         assert.equal(typeof meta?.icon, 'string', pkg.name + ': DSH read no icon')
         const r = await rendered(t, scheme, meta.icon)

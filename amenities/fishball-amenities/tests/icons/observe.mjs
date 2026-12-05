@@ -7,9 +7,9 @@
 import fs from 'node:fs'
 import path from 'node:path'
 import { pathToFileURL } from 'node:url'
-import { sharedBrowser } from 'fishball-test-helpers/browser'
+import { attachTab, sharedBrowser } from 'fishball-test-helpers/browser'
 import { importDsh } from 'fishball-test-helpers/dsh'
-import { contrast } from 'fishball-test-helpers/wcag'
+import { WCAG, contrast, parseColour } from 'fishball-test-helpers/wcag'
 import { TempDirsHelper } from 'fishball-test-helpers/temp-dirs'
 import { MANIFEST_FILE } from '../support/packages.mjs'
 import { CONTAINED, READER, RENDER, RULE, SIZE, SVG, TEMP } from './constants.mjs'
@@ -144,27 +144,23 @@ const PROBE = String(async function probe(arg) {
  */
 export async function renderIcon(scheme, src) {
   const { devtools } = await sharedBrowser()
-  const { targetId } = await devtools.send('Target.createTarget', { url: RENDER.blank })
+  const tab = await attachTab(devtools)
   try {
-    const { sessionId } = await devtools.send('Target.attachToTarget', { targetId, flatten: true })
-    await devtools.send('Emulation.setDeviceMetricsOverride', { ...RENDER.viewport, deviceScaleFactor: 1, mobile: false }, sessionId)
-    await devtools.send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-color-scheme', value: scheme }] }, sessionId)
-    const expression = '(' + PROBE + ')(' + JSON.stringify({ src, colorScheme: RENDER.colorScheme, background: RENDER.background, px: RENDER.canvasPx }) + ')'
-    const r = await devtools.send('Runtime.evaluate', { expression, awaitPromise: true, returnByValue: true }, sessionId)
-    if (r.exceptionDetails) throw new Error('page evaluation failed: ' + (r.exceptionDetails.exception?.description ?? r.exceptionDetails.text))
-    return r.result.value
+    await tab.resize(RENDER.viewport.width, RENDER.viewport.height)
+    await devtools.send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-color-scheme', value: scheme }] }, tab.sessionId)
+    return await tab.call(PROBE, { src, colorScheme: RENDER.colorScheme, background: RENDER.background, px: RENDER.canvasPx })
   } finally {
-    await devtools.send('Target.closeTarget', { targetId }).catch(() => {})
+    await tab.close()
   }
 }
 
-const rgbOf = (css) => { const m = RENDER.rgb.exec(css); if (!m) throw new Error('not an rgb colour: ' + css); return m.slice(1, 4).map(Number) }
-const unit = ([r, g, b]) => ({ r: r / RENDER.channelMax, g: g / RENDER.channelMax, b: b / RENDER.channelMax })
-
-/** How many drawn pixels reach RENDER.minContrast against the page background (WCAG 2.1 SC 1.4.11). */
+/** How many drawn pixels reach WCAG 2.1 SC 1.4.11's graphics contrast against the page background. */
 export function visiblePixels(result) {
-  const bg = unit(rgbOf(result.background))
+  const bg = parseColour(result.background)
   let n = 0
-  for (let i = 0; i < result.pixels.length; i += RENDER.channels) if (contrast(unit(result.pixels.slice(i, i + 3)), bg) >= RENDER.minContrast) n++
+  for (let i = 0; i < result.pixels.length; i += RENDER.channels) {
+    const [r, g, b] = result.pixels.slice(i, i + 3).map((c) => c / RENDER.channelMax)
+    if (contrast({ r, g, b }, bg) >= WCAG.shape) n++
+  }
   return n
 }
