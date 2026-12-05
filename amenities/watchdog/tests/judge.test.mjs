@@ -1,23 +1,53 @@
 /**
  * src/judge.js over tests/world.mjs's fake row context: the side-turn waiter is removed on every
- * exit, the caller's signal bounds the wait (queued time included), the per-session queue never
- * overlaps two side turns (R3 review #2, #3); parseVerdict reads the answer. Techniques: ST, EP.
+ * exit, the caller's signal bounds the wait (queued and idle-wait time included), the per-session
+ * queue and the idle wait never overlap two side turns (R3 review #2, #3); parseVerdict reads the
+ * answer. Techniques: ST, EP.
  */
 import assert from 'node:assert/strict'
+import { getEventListeners } from 'node:events'
 import { test } from 'node:test'
+import { JUDGE_FAILURE } from '../src/constants.js'
 import { parseVerdict } from '../src/verdict.js'
-import { flush, JUDGE_MODEL, judgeWorld, observe } from './world.mjs'
+import { flush, JUDGE_MODEL, judgeWorld, observe, SIDE_ID } from './world.mjs'
 
 const stuckLookup = () => Promise.withResolvers()
 const abortSoon = async (controller, why) => { await flush(); const reason = new Error(why); controller.abort(reason); await flush(2); return reason }
 
-test('ST: steer throws → judge rejects, its turn/end subscription is removed at once, a later abort cancels nothing', async () => {
-  const w = await judgeWorld({ steer: () => { throw new Error('steer failed') } })
+// ST: how a side turn ends → judge's outcome; every exit removes the turn/end subscription and the
+// abort listener, and only an abort during the turn cancels it (once, by the side session's id).
+const TURN_EXITS = Object.freeze([
+  ['steer throws', () => { throw new Error('steer failed') }, (run) => run.error.message, 'steer failed', []],
+  ['abort during the side turn', () => {}, (run, reason) => run.error === reason, true, [{ sessionId: SIDE_ID }]],
+  ['a normal finish', undefined, (run) => run.value, { verdict: 'ok', reason: 'fine' }, []],
+])
+test('ST: steer throws / abort during the turn / normal finish → rejected / signal.reason (side turn cancelled) / the verdict; the subscription and abort listener are gone', async () => {
+  for (const [label, steer, outcome, expected, cancels] of TURN_EXITS) {
+    const w = await judgeWorld({ steer })
+    const controller = new AbortController()
+    const run = observe(w.judge('prompt', controller.signal))
+    const reason = await abortSoon(controller, 'caller stop')
+    assert.deepEqual(outcome(run, reason), expected, label)
+    assert.deepEqual([w.state.cancels, w.state.handlers.size, w.state.offs, getEventListeners(controller.signal, 'abort').length], [cancels, 0, 1, 0], label)
+  }
+})
+
+test('ST: a cancelled earlier turn still running → the next judgement waits for whenIdle (its own abort ends that wait) and reads its answer only from events after it', async () => {
+  // This turn answers no text: the earlier turn's message, if it were read, would be taken as the verdict.
+  const w = await judgeWorld({ answer: '' })
+  const busy = Promise.withResolvers()
+  w.state.idle = busy.promise
   const controller = new AbortController()
-  await assert.rejects(w.judge('prompt', controller.signal))
-  assert.deepEqual([w.state.handlers.size, w.state.offs], [0, 1], 'a session/event handler remains')
-  await abortSoon(controller, 'caller stop')
-  assert.equal(w.state.cancels, 0, 'the abort after the failure cancelled a side turn')
+  const aborted = observe(w.judge('first', controller.signal))
+  const reason = await abortSoon(controller, 'caller stop')
+  assert.deepEqual([aborted.error, w.state.steers], [reason, 0], 'the idle wait did not end with the abort')
+  const next = observe(w.judge('second'))
+  await flush()
+  w.say('{"verdict":"drifted","reason":"the earlier turn"}')
+  assert.equal(w.state.steers, 0, 'steered before the side agent was idle')
+  busy.resolve()
+  await assert.rejects(next.promise, { code: JUDGE_FAILURE.noAnswer })
+  assert.equal(w.state.steers, 1)
 })
 
 test('ST: the caller\'s abort rejects promptly with its reason while the model lookup hangs; nothing starts afterwards', async () => {

@@ -8,7 +8,7 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { CODE, TOOL } from '../src/constants.js'
 import { watchdogTools } from '../src/tools.js'
-import { CONFIG, MS, P, PURPOSE, Q, ROOT, watchdogWorld } from './world.mjs'
+import { ALLOW, CONFIG, MS, P, PURPOSE, Q, ROOT, watchdogWorld } from './world.mjs'
 
 const START_ARGS = Object.freeze({ folder: '/work/login', title: 'Login fix', message: 'Fix the login bug', attachments: [] })
 const startCall = (w, args = {}) => w.wd.call(TOOL.sessionStart, { ...START_ARGS, purpose: PURPOSE, ...args }, P)
@@ -21,15 +21,18 @@ const startsWith = ({ managed = true, manager = (key) => key, answer = {} } = {}
   return { ok: true, sessionId: ROOT, managed, running: true, ...answer }
 }
 const refusesWith = (code, message) => async (input, w) => { w.state.starts.push({ args: input.args }); return { ok: false, code, message } }
-const startWorld = (t, start) => watchdogWorld(t, { manager: undefined, start })
+const startWorld = (t, start, verdicts) => watchdogWorld(t, { manager: undefined, start, verdicts })
 
 test('UC: start(principalKey, args without purpose and scope); briefed inside afterManaged (stored, patrol armed, claimed) → {ok, data: start\'s fields + supervised: true}', async (t) => {
-  const w = await startWorld(t, startsWith())
+  const w = await startWorld(t, startsWith(), [ALLOW])
   const extra = { preset: 'fbtest-preset', model: 'fake/fbtest', reasoningEffort: 'high' }
   assert.deepEqual(await startCall(w, { scope: 'running the test suite', ...extra }), { ok: true, data: { sessionId: ROOT, managed: true, running: true, supervised: true } })
   assert.deepEqual(w.state.starts, [{ principalKey: P, args: { ...START_ARGS, ...extra } }])
   const { claims, brief, timers } = w.state.duringStart
   assert.deepEqual([claims, brief?.purpose, brief?.scope, brief?.principalKey, timers], [true, PURPOSE, 'running the test suite', P, [CONFIG.minCheckIntervalSeconds * MS]])
+  // The session's very first permission request is judged against that brief.
+  assert.deepEqual(await w.decide(), ALLOW)
+  assert.ok([PURPOSE, 'running the test suite'].every((part) => w.state.calls[0].prompt.includes(part)), 'not judged against the brief')
 })
 
 test('EP: the start\'s optional fields pass through (titleError, workspaceError); no scope → scope ""; purpose trimmed as watchdog_brief trims it', async (t) => {

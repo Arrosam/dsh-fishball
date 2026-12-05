@@ -1,8 +1,9 @@
 /**
  * The policy suites' shared fixture; no DSH is booted. watchdogWorld: src/core.js over fake connector
  * services, a scripted judge, fake patrol timers and held defers, with the real store.js writing in
- * memory (store.test.mjs passes a real dir). judgeWorld: src/judge.js bound to the installed DSH over
- * a fake row context whose saved side session answers each steer.
+ * memory (store.test.mjs passes a real dir); state.reading and state.stopping hold sessions.read and
+ * sessions.stop while set. judgeWorld: src/judge.js bound to the installed DSH over a fake row context
+ * whose saved side session answers each steer once state.idle (agent.whenIdle) resolves.
  */
 import assert from 'node:assert/strict'
 import fs from 'node:fs'
@@ -51,8 +52,8 @@ export async function watchdogWorld(t, { manager = P, messages = [], verdicts = 
   const sessions = {
     rootOf: (id) => (id === CHILD ? ROOT : id),
     managerOf: (id) => (id === ROOT ? state.manager : undefined),
-    read: async ({ maxMessages }) => ({ messages: state.messages.slice(-maxMessages), truncated: state.messages.length > maxMessages }),
-    stop: async (input) => { state.stops.push({ ...input }) },
+    read: async ({ maxMessages }) => { await state.reading; return { messages: state.messages.slice(-maxMessages), truncated: state.messages.length > maxMessages } },
+    stop: async (input) => { state.stops.push({ ...input }); await state.stopping },
     ...(start && { start: (input) => start(input, w) }),
   }
   const emit = async (event) => { state.events.push(event); return { ok: true } }
@@ -79,7 +80,7 @@ export async function watchdogWorld(t, { manager = P, messages = [], verdicts = 
 }
 
 export const JUDGE_MODEL = Object.freeze({ provider: 'cheap', model: 'mini' })
-const SIDE_ID = 'side-1'
+export const SIDE_ID = 'side-1'
 
 /** A fake DSH llm: cheap/mini and cheap/mini-reason (efforts low, high); resolves a route unchanged. */
 export function fakeLlm({ providers = [{ id: 'cheap' }], models = [{ id: 'mini' }, { id: 'mini-reason' }], resolve = async (req) => ({ ...req }), listModels = async () => models } = {}) {
@@ -96,16 +97,20 @@ export const fakeLogger = () => { const warnings = []; return { warnings, warn: 
  */
 export async function judgeWorld({ steer, lookup, llm, agentModel, answer = '{"verdict":"ok","reason":"fine"}' } = {}) {
   const { createJudge } = await importBound(versions()[0], path.join(import.meta.dirname, '../src/judge.js'))
-  const state = { handlers: new Set(), events: [], routed: [], offs: 0, cancels: 0, creates: 0, resolves: 0, steers: 0, lookups: 0 }
+  const state = { handlers: new Set(), events: [], routed: [], cancels: [], offs: 0, creates: 0, resolves: 0, steers: 0, lookups: 0, idle: Promise.resolve() }
   const session = { id: SIDE_ID, append: (type, data) => state.events.push({ type, data }), snapshotEvents: () => [...state.events] }
+  const say = (text) => session.append('assistant/message', { message: { content: [{ type: 'text', text }] } })
   function reply(agent) {
     const config = agent.model.current?.()
     if (config) { state.routed.push(config); session.append('request/header', { header: { config } }) }
-    session.append('assistant/message', { message: { content: [{ type: 'text', text: answer }] } })
+    say(answer)
     for (const handler of [...state.handlers]) handler(session, { type: 'turn/end' })
   }
   const makeAgent = () => {
-    const agent = { session, model: agentModel?.(session) ?? { select() {} }, steer: (m) => { state.steers++; return steer ? steer(m) : queueMicrotask(() => reply(agent)) } }
+    const agent = {
+      session, model: agentModel?.(session) ?? { select() {} }, whenIdle: () => state.idle,
+      steer: (m) => { state.steers++; return steer ? steer(m) : queueMicrotask(() => reply(agent)) },
+    }
     return agent
   }
   let agent = makeAgent()
@@ -115,7 +120,7 @@ export async function judgeWorld({ steer, lookup, llm, agentModel, answer = '{"v
     sessionController: {
       create: async () => { state.creates++; return { sessionId: SIDE_ID } },
       resolveAgent: async () => { state.resolves++; return { agent } },
-      cancel: () => { state.cancels++ },
+      cancel: (input) => { state.cancels.push(input) },
     },
   }
   const logger = fakeLogger()
@@ -124,7 +129,7 @@ export async function judgeWorld({ steer, lookup, llm, agentModel, answer = '{"v
   const judgeFor = (model) => createJudge(ctx, { home: path.join(path.sep, 'nonexistent-watchdog-home'), store: { get() {}, async update() {} }, model, logger })
   const judge = judgeFor(JUDGE_MODEL)
   return {
-    state, logger,
+    state, logger, say,
     judge: (prompt, signal) => judge.judge(brief, prompt, signal),
     /** A judgement on a new judge for model (a settings change makes a new judge). */
     judgeWith: (model) => judgeFor(model).judge(brief, 'Judge this request'),
