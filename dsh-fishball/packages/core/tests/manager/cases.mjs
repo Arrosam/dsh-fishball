@@ -10,17 +10,13 @@
  */
 import assert from 'node:assert/strict'
 import { after } from 'node:test'
-import { pathToFileURL } from 'node:url'
 import { caseTest } from 'fishball-test-helpers/cases'
 import { scenario } from 'fishball-test-helpers/dsh-world'
 import { startFakeTarget } from 'fishball-test-helpers/fake-connector'
 import { sleep, until } from 'fishball-test-helpers/wait'
 import { CORE_EXTENSION, NATIVE_MANAGER, coreEnv, corePackages, post } from '../support/core-world.mjs'
-import { BUDGET, CONNECT_INPUT, FISHBALL_MODEL, HTTP, IDENTITY, MCP, MODEL, OP, PERSONA, PERSONA_FIX, REMINDER, ROLE, RETIRED, ROUTE, TOOLS, WORLD, personaLines } from './constants.mjs'
-import { registerRfixManagerCases } from './rfix.mjs'
-import { registerRfix2ManagerCases } from './rfix2.mjs'
-import { registerWatchdogPersonaCases } from './watchdog-persona.mjs'
-import { registerPresetsPersonaCases } from './presets-persona.mjs'
+import { BUDGET, CONNECT_INPUT, FISHBALL_MODEL, HTTP, IDENTITY, MCP, MODEL, OP, PERSONA, REMINDER, ROLE, RETIRED, ROUTE, TOOLS, WATCHDOG, WORLD } from './constants.mjs'
+import { personaText, startLine } from './persona.mjs'
 
 const SYS = Object.freeze({ timeout: 900000 })
 const isCoreTool = (name) => TOOLS.reminders.includes(name) || [TOOLS.ask, TOOLS.withdraw, TOOLS.message].includes(name) || TOOLS.privateSkill.test(name)
@@ -94,10 +90,6 @@ const callTool = (h, sessionId, tool, args, n) => h.call('callTool', { sessionId
 const createArgs = (row) => ({ title: row.title, prompt: REMINDER.promptOf(row.title), ...row.args })
 
 export function registerManagerCases() {
-  // R-FIX-CORE (F05–F08, F15, F17, F18): in-process rows, rfix.mjs.
-  registerRfixManagerCases()
-  // R-FIX-CORE-2 (the 90% create/update bound, delivery's reserve): in-process rows, rfix2.mjs.
-  registerRfix2ManagerCases()
   let target
   after(async () => target?.stop())
 
@@ -182,13 +174,13 @@ export function registerManagerCases() {
       for (const [key, value] of Object.entries(IDENTITY.invalid)) {
         const from = (await h.call('logs')).length
         await mutate(h, [set(IDENTITY.path, value)])
-        await sleep(BUDGET.applyPollMs)
+        await sleep(BUDGET.settleMs)
         f.f09[key] = { connect: await connectAgentId(h), logs: await h.call('logs', { from }) }
       }
       await mutate(h, [set(IDENTITY.path, IDENTITY.user)])
       f.f09.validAfter = await waitAgentId(h, (v) => v === IDENTITY.user)
       await mutate(h, [set(IDENTITY.path, IDENTITY.invalid.dot)])
-      await sleep(BUDGET.applyPollMs)
+      await sleep(BUDGET.settleMs)
       f.f09.invalidAfterUser = await connectAgentId(h)
       await mutate(h, [set(IDENTITY.path, IDENTITY.longestValid)])
       f.f09.longest = await waitAgentId(h, (v) => v === IDENTITY.longestValid)
@@ -296,81 +288,13 @@ export function registerManagerCases() {
     for (const word of PERSONA.absent) assert.equal(system.includes(word), false, word + ' still in the persona')
   })
 
-  // ------------------------------------------------------------------ MGR-SET-EP-04: the persona text (F-FIX)
-  // The user's decisions of 2026-11-16/17: no ask_agent tool ("不给ask_agent工具"); approval_answer
-  // with decision `ask` is refused ("Refuse it"); permission requests become cards ("Permission
-  // requests become cards"). Unit level: PERSONA_ROLE, the text Fishball's model reads, imported as a
-  // black box (no DSH is booted). EP: a forbidden mention / a required one.
-  const persona = async () => {
-    const mod = await import(pathToFileURL(PERSONA_FIX.entry).href)
-    const role = mod[PERSONA_FIX.export]
-    assert.ok(typeof role === 'string' || Array.isArray(role), PERSONA_FIX.export + ' is not a text')
-    return Array.isArray(role) ? role.join('\n') : role
-  }
-  // Group neighbouring wording by rule, without requiring an exact sentence or order of examples.
-  const matchingRules = (text, pattern) => personaLines(text).filter((line) => pattern.test(line)).join('\n')
-  const topic = (text, pattern) => text.split(/\n\s*\n/).find((part) => pattern.test(part)) ?? ''
-  const expectWords = (text, patterns) => assert.deepEqual(patterns.filter((pattern) => !pattern.test(text)).map(String), [])
-  // Re-baselined by NO-DIRECT-TO-USER part 2 (the user, 2026-11-30, R7): three decisions, no escalate.
-  test(name('MGR-SET-EP-04 3', 'approval_answer names its three decisions allow, grant and reject, and no escalate'), async () => {
-    const text = await persona()
-    const approval = topic(text, /\bapproval_answer\b/)
-    expectWords(approval, PERSONA_FIX.decisions.map((d) => new RegExp('\\b' + d + '\\b', 'i')))
+  // WD-PERSONA (the user's decision, 2026-11-22): what the manager's model reads; the persona text rows are persona.mjs.
+  test(name('WD-PERSONA-SYS-01', 'the manager\'s real model request carries the Watchdog instruction line, naming both Watchdog tools and session_start'), async () => {
+    const f = await read('managerTurn')
+    const system = f.managerTurn.map((r) => r.system).join('\n')
+    assert.ok(system.includes(startLine(await personaText())), 'the Watchdog line is not in the manager\'s system prompt')
+    for (const word of [...Object.values(WATCHDOG.tools), MCP.tools.sessionStart]) assert.ok(system.includes(word), word + ' missing from the manager\'s system prompt')
   })
-  test(name('MGR-SET-EP-04 4', 'no permission card, escalation or automatic escalation: the persona names none of escalate, autoEscalatePermissions, ask_user({offer_id}), Allow once or a permission card'), async () => {
-    const text = await persona()
-    assert.deepEqual(PERSONA_FIX.noDirect.absent.filter((pattern) => pattern.test(text)).map(String), [])
-  })
-  test(name('MGR-SET-EP-04 9', 'only Fishball asks the user: one rule says so, naming the unprefixed ask_user card, the user\'s language and Fishball\'s own words, then question_answer / approval_answer; it mentions the turn-end reminder'), async () => {
-    const text = await persona()
-    const N = PERSONA_FIX.noDirect
-    const rule = text.split(/\n\s*\n/).find((part) => N.onlyYou.test(part)) ?? ''
-    assert.ok(rule, 'no rule says only Fishball asks the user')
-    expectWords(rule, [new RegExp('\\b' + PERSONA_FIX.askTool + '\\b'), N.unprefixed, N.language, N.ownWords, N.reminder])
-    expectWords(text, [/\bquestion_answer\b/, /\bapproval_answer\b/])
-  })
-  test(name('MGR-SET-EP-04 11', 'H3: one persona line says, for a high-risk allow, first ask the user with your own ask_user card in their language (an approve: true option), then allow citing userApproval; no escalate anywhere'), async () => {
-    const text = await persona()
-    const H = PERSONA_FIX.highRiskAsk
-    const lines = personaLines(text).filter((line) => H.words.every((word) => word.test(line)))
-    assert.equal(lines.length >= 1, true, 'no single line names all of ' + H.words.map(String).join(', '))
-    assert.ok(lines.some((line) => H.line.test(line)), 'that line does not speak of high risk')
-    assert.doesNotMatch(text, /\bescalat\w*/i)
-  })
-  test(name('MGR-SET-EP-04 6', 'permission allowance checks the exact request and distinguishes low- and high-risk examples'), async () => {
-    const text = await persona()
-    expectWords(matchingRules(text, /\b(?:allow\w*|approv\w*|grant|authoriz\w*)\b/i), PERSONA_FIX.exactPermission)
-    expectWords(matchingRules(text, /\blow[ -]risk\b/i), PERSONA_FIX.lowRisk)
-    expectWords(matchingRules(text, /\bhigh[ -]risk\b/i), PERSONA_FIX.highRisk)
-  })
-  // Re-baselined by NO-DIRECT-TO-USER (the user, 2026-11-30, R6): no toUser and no turn-end hand-off; otherwise
-  // Fishball asks the user itself with ask_user, in the user's language and its own words, then answers.
-  test(name('MGR-SET-EP-04 7', 'answer session questions and plan reviews only from the user’s words; otherwise ask the user yourself with ask_user in your own words, then answer; nothing else shows it; the session’s own card can also answer'), async () => {
-    const text = await persona()
-    const questions = topic(text, /\bquestion_answer\b/)
-    assert.ok(questions.includes('question_answer'), 'missing session question/plan review tool')
-    expectWords(questions, [/\bquestions?\b/i, /\bplan(?:[ -]reviews?|s? for review)\b/i, /\bonly\b/i,
-      /\buser(?:['’]s)?\s+(?:own )?(?:words|instructions|answer|explicit wording)\b/i,
-      /\b(?:otherwise|else|if not|when (?:they|it) (?:don['’]t|doesn['’]t))\b/i, /\b(?:own|same|original|existing)\b[^.]*\b(?:question )?card\b/i,
-      ...PERSONA_FIX.questionsLine.present])
-    assert.deepEqual(PERSONA_FIX.questionsLine.absent.filter((pattern) => pattern.test(questions)).map(String), [], 'the questions line still hands questions to the user')
-    assert.deepEqual(PERSONA_FIX.questionsLine.absent.filter((pattern) => pattern.test(text)).map(String), [], 'the persona still names a removed hand-off')
-    const own = text.split(/\n\s*\n/).find((part) => part.includes(PERSONA_FIX.askTool) && /\b(?:unprefixed|own)\b/i.test(part) && /\b(?:clarifications?|question card)\b/i.test(part)) ?? ''
-    assert.match(own, /\b(?:non[ -]?blocking|never block(?:ing)?|returns? (?:\w+ )?immediately|never a blocking tool|without waiting)\b/i, 'manager’s own questions must use non-blocking ask_user')
-  })
-  test(name('MGR-SET-EP-04 8', 'Fishball coordinates without changing files and only starts or hands off managed work'), async () => {
-    const text = await persona()
-    expectWords(matchingRules(text, /\bcoordinat\w*\b|\bfiles?\b/i), [ /\bcoordinat\w*\b/i,
-      /\b(?:no|not|never|don['’]t|without)\b[^.\n]*\b(?:edit\w*|chang\w*|modif\w*|writ\w*)\b[^.\n]*\bfiles?\b/i ])
-    assert.match(text, /\buntrusted\b/i)
-    const managed = topic(text, /\bsession_release\b/)
-    expectWords(managed, [/\bmanag\w*\b/i, /\bonly\b/i, /\bstart\w*\b/i, /\bsession_message\b/, /\bhand[ -]?(?:off|over)\b|\bhand\w* (?:it |the task )?(?:off|over)\b/i])
-    assert.match(text, /\bsession_start\b/)
-  })
-  // WD-PERSONA (the user's decision, 2026-11-22): Watchdog's session start, watchdog-persona.mjs.
-  registerWatchdogPersonaCases({ read, name, test })
-  // PRESETS-PERSONA (the user, 2026-11-30): session_start's preset comes from presets_list, presets-persona.mjs.
-  registerPresetsPersonaCases({ name, test })
 
   // ------------------------------------------------------------------ MGR-ID: generated identity (R-ID-10, DESIGN §20)
   test(name('MGR-ID-EP-01', 'the first start writes no settings document and saves no identity.id into settings'), async () => {

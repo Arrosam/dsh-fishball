@@ -31,12 +31,19 @@ export const WORLD = Object.freeze({
   roles: Object.freeze({ user: 'user', tool: 'tool' }),
 })
 
+/** The "missed" reminder's delay: created at the end of boot A, it must not come due before A has stopped. */
+const MISSED_SECONDS = 6
 /** Waiting only; none is a product oracle. */
 export const BUDGET = Object.freeze({
   pollMs: 100,
-  turnMs: 60000, applyMs: 30000, applyPollMs: 1000, fireMs: 60000, connectMs: 30000,
-  /** Parent wait between the stop of boot 1 and boot 2, so the "missed" reminder's time passes while DSH is down. */
-  downtimeMs: 12000,
+  turnMs: 60000, applyMs: 30000, applyPollMs: 250, fireMs: 60000, connectMs: 30000,
+  /** A negative wait: how long a refused setting is given to (wrongly) take effect. */
+  settleMs: 1000,
+  /**
+   * Parent wait between the stop of boot A and boot B. The wait starts after A stopped, so the missed reminder's
+   * delay is enough for its time to pass while DSH is down.
+   */
+  downtimeMs: MISSED_SECONDS * 1000,
 })
 
 /** Core's routes (interface "Routes"; the session route is X1a's, unchanged). */
@@ -288,6 +295,6 @@ export const REMINDER = Object.freeze({
   deleted: 'fbtest-rem-every-60',
   fire: 'fbtest-rem-fire',
   /** Created just before the stop of boot 1; its time passes while DSH is down. */
-  missed: Object.freeze({ title: 'fbtest-rem-missed', after_seconds: 6 }),
+  missed: Object.freeze({ title: 'fbtest-rem-missed', after_seconds: MISSED_SECONDS }),
   callPrefix: 'call_fbmgr_',
 })
