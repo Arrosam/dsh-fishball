@@ -9,10 +9,10 @@ import path from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { caseTest } from 'fishball-test-helpers/cases'
 import { WORKSPACE_ROOT, packageByName } from 'fishball-test-helpers/packages'
-import { CASE, CONSULTANT_RELEASE, CORE_CLOSURE, FIELDS, FISHBALL, LIBRARIES, MANIFEST, PACK, PACK_SCRIPT, RELEASE, RELEASED, STAGED, VERSION, tarballName } from '../constants.mjs'
+import { CASE, CONSULTANT_RELEASE, CORE_CLOSURE, FIELDS, FISHBALL, LIBRARIES, MANIFEST, PACK, PACK_SCRIPT, RELEASE, RELEASED, STAGED, TESTS_RULE, VERSION, tarballName } from '../constants.mjs'
 import { describeEntry, isDirectory, isLink, isRegular, json, tarListing } from '../support/archive.mjs'
 import { docLines, isJunk, releaseCase, releaseDir, resolveIn, sha256, tarball } from '../support/release.mjs'
-import { show, tail } from '../support/report.mjs'
+import { everyPartition, show, tail } from '../support/report.mjs'
 import { packedFiles } from '../support/scan.mjs'
 
 const lines = (doc) => docLines(doc).filter((l) => l !== '')
@@ -98,14 +98,12 @@ export function registerArtifactCases() {
     assert.deepEqual([INSTALL_SETS[member], INSTALL_SETS[collection]], [[member], [collection]])
   })
   releaseCase(CASE.oracle, 'tar', 'the parsed entries of every release tarball are exactly what tar -tzf lists', async () => {
-    const differ = []
-    for (const name of RELEASED) {
+    await everyPartition(RELEASED, async (name) => {
       const { file, entries } = tarball(name)
       const r = await tarListing(file)
       assert.equal(r.code, 0, tail(r.output))
-      if (show(entries.map((e) => e.path).sort()) !== show(r.stdout.split(RELEASE.lineBreak).filter(Boolean).sort())) differ.push(tarballName(name))
-    }
-    assert.deepEqual(differ, [])
+      assert.deepEqual(entries.map((e) => e.path).sort(), r.stdout.split(RELEASE.lineBreak).filter(Boolean).sort())
+    }, tarballName)
   })
   releaseCase(CASE.layout, 'files', `the release holds every package tarball as a file, ${[...RELEASE.docs, RELEASE.offlineStore].join(', ')} non-empty and the warmed ${RELEASE.store}/ and ${RELEASE.cache}/ non-empty`, () => {
     const at = (name) => path.join(releaseDir(), name)
@@ -140,15 +138,13 @@ export function registerArtifactCases() {
     assert.deepEqual(everyTarball((name, { entries }) => entries.filter(isLink).map(describeEntry)), [])
   })
   releaseCase(CASE.junk, 'tarballs', `no tarball holds test or runtime junk, bundled node_modules included (${CASE.tests}: no tests/ folder; fishball-core's ui/tests must not ship)`, () => {
-    assert.deepEqual(everyTarball((name, { files }) => [...files.keys()].filter(isJunk)), [])
+    assert.deepEqual(everyTarball((name, { files }) => [...files.keys()].filter((f) => isJunk(f) || TESTS_RULE.folder.test(f))), [])
   })
   releaseCase(CASE.dryRun, 'tarballs', "npm pack --dry-run of each package's folder lists its tarball's paths (less the staged node_modules/)", async () => {
-    const differ = []
-    for (const name of RELEASED) {
+    await everyPartition(RELEASED, async (name) => {
       const packed = [...tarball(name).files].filter(([rel, e]) => rel !== '' && (isRegular(e) || isLink(e)) && !STAGED.some((re) => re.test(rel))).map(([rel]) => rel).sort()
-      if (show(await packedFiles(name)) !== show(packed)) differ.push(tarballName(name))
-    }
-    assert.deepEqual(differ, [])
+      assert.deepEqual(await packedFiles(name), packed)
+    }, tarballName)
   })
   for (const lib of LIBRARIES) {
     releaseCase(CASE.bundling, lib, `every package listing ${lib} in dependencies bundles a byte-identical real copy of its shipped files; no other package ships one`, () => {

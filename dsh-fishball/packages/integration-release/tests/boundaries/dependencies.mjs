@@ -9,7 +9,7 @@ import path from 'node:path'
 import { caseTest } from 'fishball-test-helpers/cases'
 import { BOUNDARY_POLICY, CASE, CLIENT, FIELDS, NAMES, PACK, SCAN, SHELVED_BOARD } from '../constants.mjs'
 import { show } from '../support/report.mjs'
-import { bareName, describeRef, manifestNames, observe } from '../support/scan.mjs'
+import { bareName, describeRef, isPath, manifestNames, observe } from '../support/scan.mjs'
 
 const DEPENDENCY_FIELDS = Object.freeze([...FIELDS.deps, ...FIELDS.bundled])
 const unique = (values) => [...new Set(values)]
@@ -36,7 +36,7 @@ export function registerDependencyCases() {
   caseTest(CASE.plat, '7c', 'every cross-package import names a published export of its target (no deep path into another package)', async () => {
     const units = await observe()
     const deep = [...units.values()].flatMap((u) => u.refs.filter((r) => r.target !== undefined && r.specifier !== null).flatMap((r) => {
-      if (r.specifier.startsWith('.') || r.specifier.startsWith('/')) return [`${u.name} ${describeRef(r)} (a path into ${r.target})`]
+      if (isPath(r.specifier)) return [`${u.name} ${describeRef(r)} (a path into ${r.target})`]
       // 'fishball-shared' is export '.', 'fishball-shared/x' is './x'.
       const sub = '.' + r.specifier.slice(bareName(r.specifier).length)
       const exported = units.get(r.target)?.manifest?.[FIELDS.exports] ?? {}

@@ -9,8 +9,8 @@ import path from 'node:path'
 import { caseTest } from 'fishball-test-helpers/cases'
 import { BUDGET, CASE, PACK_SCRIPT, RELEASE, tarballName } from '../constants.mjs'
 import { isolatedEnv, runTool, withScratch } from '../support/process.mjs'
-import { copyRelease, releaseCase, tarballPath } from '../support/release.mjs'
-import { tail } from '../support/report.mjs'
+import { copyRelease, releaseCase, releaseDir, tarballPath } from '../support/release.mjs'
+import { everyPartition, tail } from '../support/report.mjs'
 
 function runCheck(scratch, dir) {
   assert.ok(fs.existsSync(PACK_SCRIPT.file), PACK_SCRIPT.file + ' is missing')
@@ -43,10 +43,13 @@ function damages(copy) {
 
 export function registerCheckCases() {
   caseTest(CASE.check, 'absent', `${PACK_SCRIPT.check} ${PACK_SCRIPT.out} <a folder that does not exist> exits non-zero`, { timeout: BUDGET.checkCaseMs }, () => withScratch(async (scratch) => {
-    const r = await runCheck(scratch, path.join(scratch, PACK_SCRIPT.absentDir))
+    const absent = path.join(scratch, PACK_SCRIPT.absentDir)
+    const r = await runCheck(scratch, absent)
     assert.notEqual(r.code, PACK_SCRIPT.okExit, tail(r.output))
+    // A crash (a missing module, say) also exits non-zero; the report must be about the absent folder.
+    assert.ok(r.output.includes(absent), 'the report does not name the absent folder: ' + tail(r.output))
   }))
-  releaseCase(CASE.check, 'states', `a copied release passes ${PACK_SCRIPT.check} (${PACK_SCRIPT.okExit}); each damage fails it (non-zero) and its undo passes again: a tarball byte flipped at the first/middle/last offset (BVA), the tarball removed, a stray .tgz (reported unexpected), each document removed`, () => withScratch(async (scratch) => {
+  releaseCase(CASE.check, 'states', `the release and a copy of it pass ${PACK_SCRIPT.check} (${PACK_SCRIPT.okExit}); each damage fails it (non-zero) and its undo passes again: a tarball byte flipped at the first/middle/last offset (BVA), the tarball removed, a stray .tgz (reported unexpected), each document removed`, () => withScratch(async (scratch) => {
     const copy = copyRelease(scratch)
     const expectCheck = async (state, ok) => {
       const r = await runCheck(scratch, copy)
@@ -54,12 +57,14 @@ export function registerCheckCases() {
       else assert.notEqual(r.code, PACK_SCRIPT.okExit, `${state}: --check passed`)
       return r
     }
+    const valid = await runCheck(scratch, releaseDir())
+    assert.equal(valid.code, PACK_SCRIPT.okExit, 'the release: ' + tail(valid.output))
     await expectCheck('copied', true)
-    for (const { state, apply, undo, verify } of damages(copy)) {
+    // Each damage is undone even when its check fails, so one failing state does not hide the others.
+    await everyPartition(damages(copy), async ({ state, apply, undo, verify }) => {
       apply()
-      verify?.(await expectCheck(state, false))
-      undo()
+      try { verify?.(await expectCheck(state, false)) } finally { undo() }
       await expectCheck('undone: ' + state, true)
-    }
+    }, (d) => d.state)
   }), BUDGET.checkStatesMs)
 }

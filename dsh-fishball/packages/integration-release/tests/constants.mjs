@@ -84,7 +84,7 @@ export const SCAN = Object.freeze({
   execArgv: Object.freeze(['--expose-internals', '--no-warnings']),
   js: /\.(?:c|m)?js$/,
   digest: 'sha256',
-  unparsed: 'shipped JS that does not parse: ',
+  unparsed: 'shipped JS that does not parse: ', workerExit: 'the parse worker exited without its results, code ',
 })
 
 /** The test restructure (2026-11-22): what never ships and what no package under test imports. */
@@ -240,8 +240,11 @@ export const SETS = Object.freeze([
 ])
 export const INSTALL_DOC = Object.freeze({
   fence: /^\s*```/,
-  /** The documented add command; what follows it is parsed word by word (support/release.mjs addCommand). */
+  /** The documented add command; what follows it is parsed word by word (support/install-doc.mjs addCommand). */
   addCommand: /\bdsh plugin --profile web add(?=\s|$)/,
+  /** Any call of `dsh … add`: inside a fenced block it must be the documented form. */
+  anyDshAdd: /\bdsh\b.*\sadd(?=\s|$)/,
+  releaseFolder: '$PWD',
   /** The only options the documented forms use (scripts/release/document-tools.mjs); any other is refused. */
   options: Object.freeze(['--offline', '--store-dir', '--cache-dir', '--registry']),
   optionStart: '--', optionValue: '=', quote: '"',

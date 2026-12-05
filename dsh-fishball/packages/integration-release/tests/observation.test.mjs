@@ -22,7 +22,7 @@ import { caseTest } from 'fishball-test-helpers/cases'
 import { DSH_VERSION } from 'fishball-test-helpers/dsh'
 import { TempDirsHelper } from 'fishball-test-helpers/temp-dirs'
 import { underusedModules } from './boundaries/library.mjs'
-import { CASE, FISHBALL, JUNK, MANIFEST, RELEASE, SHELVED_BOARD, TESTS_RULE, USERS_RULE, VERSION } from './constants.mjs'
+import { CASE, FISHBALL, ISOLATION, JUNK, MANIFEST, RELEASE, RELEASED, SHELVED_BOARD, TESTS_RULE, USERS_RULE, VERSION } from './constants.mjs'
 import { parseTarball } from './support/archive.mjs'
 import { addCommand, onlineLineIndex, unreleasedAddOperands } from './support/install-doc.mjs'
 import { runTool } from './support/process.mjs'
@@ -31,14 +31,14 @@ import { everyPartition, show } from './support/report.mjs'
 import { observePackages, packedFilesAt, parseFiles } from './support/scan.mjs'
 
 const F = Object.freeze({
-  id: 'REL-ORACLE', options: Object.freeze({ timeout: 10000 }), prefix: 'fbtest-int-release-obs-',
+  options: Object.freeze({ timeout: 10000 }), prefix: 'fbtest-int-release-obs-',
   env: Object.freeze({ PATH: process.env.PATH ?? '/usr/bin:/bin' }),
   run: Object.freeze({
     missing: '/nonexistent/fbtest-no-such-tool', out: 'fbtest-out', err: 'fbtest-err', codes: [0, 1, 3, 255], timeoutMs: 200,
     hang: 'setTimeout(()=>{},60000)', selfKill: "process.kill(process.pid, 'SIGKILL')",
   }),
   tar: Object.freeze({
-    bin: '/usr/bin/tar', list: '-tzf', listEnv: Object.freeze({ LC_ALL: 'en_US.UTF-8' }), file: 'archive.tgz', block: 512, endBlocks: 2,
+    listEnv: Object.freeze({ LC_ALL: 'en_US.UTF-8' }), file: 'archive.tgz', block: 512, endBlocks: 2,
     layout: Object.freeze({ name: [0, 100], mode: [100, 8], uid: [108, 8], gid: [116, 8], size: [124, 12], mtime: [136, 12], chksum: [148, 8], type: [156, 1], linkname: [157, 100], magic: [257, 6], version: [263, 2], prefix: [345, 155] }),
     fixed: Object.freeze({ mode: '0000644\0', uid: '0000000\0', gid: '0000000\0', mtime: '00000000000\0', magic: 'ustar\0', version: '00' }),
     sumBlank: ' '.repeat(8), sumDigits: 6, sumTail: '\0 ', octal: 8,
@@ -49,20 +49,20 @@ const F = Object.freeze({
   doc: Object.freeze({
     add: 'dsh plugin --profile web add', fence: '```', opts: '--offline --store-dir="$FISHBALL_STORE" --cache-dir="$PWD/pnpm-cache" --registry=https://registry.npmjs.org',
     optNames: ['--offline', '--store-dir', '--cache-dir', '--registry'],
-    released: ['fishball-shared', 'fishball-core', 'fishball-heartbeat', 'fishball-taskboard', 'fishball-consultant', 'fishball-amenities'],
     core: 'fishball-core', heartbeat: 'fishball-heartbeat', ui: 'fishball-ui', board: 'fishball-board', leftPad: 'left-pad', otherVersion: '1.0.0', older: '1.1.0-alpha.0',
-    scoped: '@scope/pkg', storeLine: 'FISHBALL_STORE="$(node "$PWD/offline-store.mjs" "$PWD/pnpm-store" "$(dsh plugin --profile web root --silent)" "$(dsh plugin --profile web store path --silent)")" &&',
+    scoped: '@scope/pkg', elsewhere: '/tmp/elsewhere',
+    undocumented: ['dsh plugin add --profile web fishball-core', 'dsh plugin --profile web  add fishball-core', 'dsh --profile web plugin add fishball-core'], storeLine: 'FISHBALL_STORE="$(node "$PWD/offline-store.mjs" "$PWD/pnpm-store" "$(dsh plugin --profile web root --silent)" "$(dsh plugin --profile web store path --silent)")" &&',
   }),
   js: Object.freeze({
     esm: 'import "./dep.js"\nexport const a = 1\n', dep: './dep.js', script: 'with (Math) { max(1, 2) }\n', bad: 'export const = ;\n', bad2: 'function (\n',
-    pkg: 'fbtest-obs-pkg', manifest: 'package.json', index: 'index.js', libBad: 'lib/bad.js', rootBad: 'bad2.js', good: 'export const a = 1\n',
+    pkg: 'fbtest-obs-pkg', version: '0.0.0', manifest: 'package.json', index: 'index.js', libBad: 'lib/bad.js', rootBad: 'bad2.js', good: 'export const a = 1\n',
   }),
 })
 const { tar: TAR, doc: DOC, js: JS } = F
 const dirs = new TempDirsHelper()
 after(() => dirs.removeAll())
 /** One row over a whole table: `[title, ...]` partitions, each failing one named. */
-const table = (row, title, partitions, check) => caseTest(F.id, row, title, F.options, () => everyPartition(partitions, check, (p) => p[0]))
+const table = (row, title, partitions, check) => caseTest(CASE.oracle, row, title, F.options, () => everyPartition(partitions, check, (p) => p[0]))
 /** A rule's samples: every `hit` matches `test`, no `clean` one does. */
 const samplesRow = (id, row, title, test, { hit, clean }) => caseTest(id, row, title, () => {
   assert.deepEqual(hit.filter((s) => !test(s)), [], 'missed')
@@ -131,7 +131,7 @@ table('B valid', 'parseTarball reads every supported entry kind exactly as the s
   ...[0, TAR.block, TAR.block + 1].map((size) => [`file of size ${size} then the next entry`, [entry({ name: 'package/sized' }, 's'.repeat(size)), entry({ name: 'package/next' }, 'n')], [e('package/sized', 's'.repeat(size)), e('package/next', 'n')]]),
 ], ([, parts, expected]) => {
   const file = tgz(parts)
-  const listed = execFileSync(TAR.bin, [TAR.list, file], { env: { ...F.env, ...TAR.listEnv } }).toString('utf8').split('\n').filter(Boolean)
+  const listed = execFileSync(ISOLATION.tar, [ISOLATION.tarList, file], { env: { ...F.env, ...TAR.listEnv } }).toString('utf8').split('\n').filter(Boolean)
   // The system tar may print names in another Unicode normalization form (macOS), so compare NFC forms.
   assert.deepEqual(listed.map(nfc), expected.map((x) => nfc(x.path)), 'fixture check: the system tar lists the expected paths')
   const entries = parseTarball(file)
@@ -183,6 +183,7 @@ table('C refuse', 'addCommand throws naming the line on unsupported syntax', [
   ['an unsupported option', online(CORE, '--force')],
   ['an unbalanced double quote', online(`"$PWD/${tgzName(DOC.core)}`)],
   ...[';', '|', '&&'].map((op) => [`the shell operator ${op}`, online(CORE, op, 'echo fbtest')]),
+  ...[`"${DOC.elsewhere}/${tgzName(DOC.core)}"`, tgzName(DOC.core)].map((t) => [`a tarball outside the release folder ${t}`, online(t, DOC.opts)]),
 ], ([, line]) => rejectsNaming(() => addCommand(line), line))
 
 const NAMES = [DOC.core, DOC.heartbeat]
@@ -202,13 +203,15 @@ table('C online', 'onlineLineIndex finds only an online add of exactly the names
 const BOARD_TGZ = tgzName(DOC.board)
 // Operands are reported as written; a tarball's '$PWD/' folder is not part of the contract, so compare basenames.
 table('C unreleased', 'unreleasedAddOperands reports every fenced add operand that is not a released package at VERSION', [
-  ['a valid doc', [...fenced(online(...DOC.released.map((n) => at(n)))), ...fenced(offline(...DOC.released))], []],
+  ['a valid doc', [...fenced(online(...RELEASED.map((n) => at(n)))), ...fenced(offline(...RELEASED))], []],
   ...[at(DOC.core, VERSION + '0'), DOC.leftPad, at(DOC.ui)].map((x) => [`the operand ${x}`, fenced(online(CORE, x)), [x]]),
   ['an unreleased tarball', fenced(online(quoted(DOC.core), `"$PWD/${BOARD_TGZ}"`, DOC.opts)), [BOARD_TGZ]],
   ['two unreleased operands in order', fenced(online(DOC.leftPad, CORE, at(DOC.ui))), [DOC.leftPad, at(DOC.ui)]],
   ['add lines outside fences', [online(DOC.leftPad), ...fenced(online(CORE)), online(at(DOC.ui))], []],
   ['an indented fence', ['  ' + DOC.fence + 'sh', online(DOC.leftPad), '  ' + DOC.fence], [DOC.leftPad]],
 ], ([, lines, expected]) => assert.deepEqual(unreleasedAddOperands(lines).map((x) => path.posix.basename(x)), expected))
+table('C undocumented', 'unreleasedAddOperands throws on a fenced dsh add in any undocumented form (it would run unchecked)', DOC.undocumented.map((line) => [line, fenced(line)]),
+  ([line, lines]) => rejectsNaming(() => unreleasedAddOperands(lines), line))
 
 // ---- D parseFiles / observePackages ----------------------------------------------------------------------
 function jsFiles(names) {
@@ -233,7 +236,7 @@ table('D parse', 'parseFiles reads modules and scripts, and rejects naming every
 
 function pkg(files, manifest = {}) {
   const dir = dirs.make(F.prefix)
-  writeFiles(dir, { [JS.manifest]: JSON.stringify({ name: JS.pkg, version: '0.0.0', ...manifest }), [JS.index]: JS.good, ...files })
+  writeFiles(dir, { [JS.manifest]: JSON.stringify({ name: JS.pkg, version: JS.version, ...manifest }), [JS.index]: JS.good, ...files })
   return [{ name: JS.pkg, dir }]
 }
 table('D observe', 'observePackages reads what a package ships and rejects naming the package and each unparsable shipped file', [

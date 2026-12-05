@@ -7,7 +7,7 @@ import assert from 'node:assert/strict'
 import fs from 'node:fs'
 import path from 'node:path'
 import { BUDGET, CASE, DSH, INSTALL_DOC, RELEASE, SETS, VERSION, tarballName } from '../constants.mjs'
-import { addCommand, offlineBlock, onlineLineIndex, unreleasedAddOperands } from '../support/install-doc.mjs'
+import { blockAddCommands, offlineBlock, onlineLineIndex, unreleasedAddOperands } from '../support/install-doc.mjs'
 import { DocProfileHelper } from '../support/profile.mjs'
 import { withCountingProxy, withScratch } from '../support/process.mjs'
 import { copyRelease, docLines, releaseCase, tarballPath } from '../support/release.mjs'
@@ -20,7 +20,7 @@ export function registerDocCases() {
     const doc = docLines(RELEASE.install)
     await everyPartition(SETS, (set) => {
       const block = offlineBlock(doc, set.pkgs)
-      assert.ok(block.lines.map(addCommand).filter(Boolean).every((c) => c.options.includes(INSTALL_DOC.offlineFlag)), 'the offline add line lacks ' + INSTALL_DOC.offlineFlag)
+      assert.ok(blockAddCommands(block.lines).every((c) => c.options.includes(INSTALL_DOC.offlineFlag)), 'the offline add line lacks ' + INSTALL_DOC.offlineFlag)
       const online = onlineLineIndex(doc, set.pkgs)
       assert.ok(online >= 0, 'no online add of ' + set.pkgs.join(', '))
       assert.ok(online < block.open, `the online add (line ${online + 1}) comes after the offline block (line ${block.open + 1})`)

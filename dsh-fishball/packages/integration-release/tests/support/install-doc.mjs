@@ -38,7 +38,11 @@ export function addCommand(line) {
       const name = raw.split(INSTALL_DOC.optionValue)[0]
       if (!INSTALL_DOC.options.includes(name)) refuse('option ' + name)
       command.options.push(name)
-    } else if (raw.endsWith(RELEASE.tarballSuffix)) command.tarballs.push(path.posix.basename(raw))
+    } else if (raw.endsWith(RELEASE.tarballSuffix)) {
+      // The documented offline form adds tarballs of the release folder itself, never from elsewhere.
+      if (path.posix.dirname(raw) !== INSTALL_DOC.releaseFolder) refuse('tarball outside the release folder ' + raw)
+      command.tarballs.push(path.posix.basename(raw))
+    }
     else {
       const spec = INSTALL_DOC.spec.exec(raw) ?? refuse('operand ' + raw)
       command.specs.push({ name: spec[1], version: spec[2] ?? null, raw })
@@ -58,10 +62,21 @@ export function offlineBlock(lines, names) {
 }
 /** The first add line naming exactly `names` as `<name>@VERSION`, in order, with no tarball; -1 when none. */
 export const onlineLineIndex = (lines, names) => lines.findIndex((l) => addsExactly(addCommand(l), names, false))
+/**
+ * The add commands of a fenced block's lines. A line that calls `dsh … add` in any other form throws:
+ * the block is run as written, so an add the parser cannot read would install unchecked.
+ */
+export function blockAddCommands(lines) {
+  return lines.flatMap((line) => {
+    const command = addCommand(line)
+    if (command === null && INSTALL_DOC.anyDshAdd.test(line)) throw new Error('unsupported add command (not the documented form): ' + line)
+    return command === null ? [] : [command]
+  })
+}
 /** Every operand of a fenced add line that is not a released package at VERSION (a spec as written, a tarball by its basename). */
 export function unreleasedAddOperands(lines) {
   const released = new Set(RELEASED.map(tarballName))
-  return fencedBlocks(lines).flatMap((b) => b.lines.map(addCommand).filter(Boolean)).flatMap((c) => [
+  return fencedBlocks(lines).flatMap((b) => blockAddCommands(b.lines)).flatMap((c) => [
     ...c.specs.filter((s) => !RELEASED.includes(s.name) || s.version !== VERSION).map((s) => s.raw),
     ...c.tarballs.filter((t) => !released.has(t)),
   ])

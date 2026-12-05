@@ -46,6 +46,8 @@ export async function parseFiles(files, label = (file) => file) {
     const worker = new Worker(SCAN.worker, { workerData: { files, digest: SCAN.digest }, execArgv: [...SCAN.execArgv] })
     worker.once('message', (m) => { resolve(m.results); worker.terminate() })
     worker.once('error', reject)
+    // A worker that ends without its message must not leave the scan pending (a no-op after resolve).
+    worker.once('exit', (code) => reject(new Error(SCAN.workerExit + code)))
   })
   const failed = files.filter((f) => results[f].error !== undefined).map((f) => `${label(f)}: ${results[f].error}`)
   if (failed.length > 0) throw new Error(SCAN.unparsed + failed.join('; '))
