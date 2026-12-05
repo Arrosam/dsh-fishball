@@ -3,8 +3,8 @@
  * rows PLAT-DT-01, PLAT-DT-04, HOST-ST-01 rows 1 and 3, HOST-UC-06 post, HOST-UC-08 main 1 and A3,
  * HOST-EP-03 row 7, LITE-UC-03 hosted; HOST-UC-01 E2).
  *
- * Amenities and core are selected bundles, with core last so its guards can reach earlier rows.
- * The amenities' packages are copied dependencies, not separately selected bundles.
+ * Core is the one selected Fishball bundle, last so its guards can reach earlier rows (owner decision
+ * 2026-12-05). The amenity packages it bundles are copied dependencies, not separately selected bundles.
  *
  * One hosted setup per SDK; the cases run in order and later ones restart the same home. Changes to
  * the child profile are made while the host (and so the child) is down, as an owner's switch would be.
@@ -23,7 +23,7 @@ import {
   CHILD, HTTP, INCOMPATIBLE, OVERLAY, SET, STATE, admitChild, blockedBy, disabledIds, graphIds, hostedWorld, incompatibleCoreRepo, insertedIds, perSdk, readJson, show,
 } from '../support/hosted-child.mjs'
 
-/** The packages supplied by amenities are file dependencies only; standalone UI is absent. */
+/** The amenity packages core bundles are file dependencies only; standalone UI is absent. */
 function assertAmenityPlacement(child) {
   const bundles = child.bundles()
   const record = child.record()[CHILD.record.key]
@@ -66,13 +66,13 @@ eachSdk((sdk) => {
       assert.ok(child.cookie, 'the admission set no cookie')
       assert.notEqual(child.origin, w.host.origin, 'the admission URL is not the child\'s own origin')
     })
-    row('HOST-UC-08', 'main 1', "the child's profile enables amenities and core, in that order, after all other bundles", async () => {
+    row('HOST-UC-08', 'main 1', "the child's profile enables core after all other bundles", async () => {
       const child = await ready()
       const bundles = child.bundles()
       assert.deepEqual(bundles.slice(-SET.placed.length), [...SET.placed], show(bundles))
       assert.equal(bundles.includes(SET.retired), false, 'the retired fishball-ui is placed: ' + show(bundles))
     })
-    row('HOST-UC-08', 'main 1', "the child's plugin list (DSH's own profile reader) lists both set members as installed bundles, enabled", async () => {
+    row('HOST-UC-08', 'main 1', "the child's plugin list (DSH's own profile reader) lists every set member as an installed bundle, enabled", async () => {
       const child = await ready()
       const { readProfilePlugins } = await importSdk(sdk, '@deepseek-ai/dsh-app-boot')
       const { dependencies } = readProfilePlugins({ binName: 'dsh', profileDir: child.profile, installAnchor: path.join(runtimeOf(sdk), '@deepseek-ai', 'dsh', 'package.json') })
@@ -114,7 +114,7 @@ eachSdk((sdk) => {
     })
 
     // ============================================================== HOST-EP-03 row 7
-    row('HOST-EP-03', 7, 'the child enables amenities then core and records both, with no other Fishball bundle or record entry', async () => {
+    row('HOST-EP-03', 7, 'the child enables core and records it, with no other Fishball bundle or record entry', async () => {
       const child = await ready()
       const fishball = (list) => list.filter((n) => n.startsWith('fishball-'))
       assert.deepEqual(fishball(child.record()[CHILD.record.key]).sort(), [...SET.placed].sort())
@@ -204,8 +204,7 @@ eachSdk((sdk) => {
         for (const dir of CHILD.copyDirs) assert.ok(fs.existsSync(path.join(child.copy(SET.core, dir), CHILD.manifest)), SET.core + ' not in ' + dir + '/')
         assert.equal(on(SET.core), expectOn, `on/off after rule ${rule}: ${show(child.bundles())}`)
         assert.ok(child.record()[CHILD.record.key].includes(SET.core), 'still recorded')
-        assert.ok(on(SET.amenities), 'changing core must leave amenities on')
-        if (expectOn) assert.deepEqual(child.bundles().slice(-SET.placed.length), SET.placed, 'amenities then core last')
+        if (expectOn) assert.deepEqual(child.bundles().slice(-SET.placed.length), SET.placed, 'core last')
       })
       if (rule === 3) {
         // R-FB-10 as amended by 1.39: the instance reports only generic child states; no fishball-off.
@@ -237,7 +236,7 @@ eachSdk((sdk) => {
       const back = await w.restart(() => switchCoreOn(w.child))
       assert.equal(back?.state, STATE.ready, 'the child did not start again from the real source: ' + show(back))
       assert.equal(engineThen, INCOMPATIBLE.impossibleEngine, 'fixture core was not placed: ' + show(status))
-      assert.ok(bundlesThen.includes(SET.amenities), 'the incompatible-core boot switched amenities off: ' + show(bundlesThen))
+      for (const base of SET.base) assert.ok(bundlesThen.includes(base), 'the incompatible-core boot switched ' + base + ' off: ' + show(bundlesThen))
       return { status, bundlesThen }
     }
     row('PLAT-DT-01', 7, 'core off and incompatible → the start is not blocked (only enabled bundles block)', async () => {

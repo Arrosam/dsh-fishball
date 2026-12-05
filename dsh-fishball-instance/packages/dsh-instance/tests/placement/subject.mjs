@@ -12,7 +12,7 @@ import path from 'node:path'
 import { bindRoot, importBound, importSdk, runtimeOf } from '@dsh-instance/test-helpers/sdk'
 import { tempRoot } from '@dsh-instance/test-helpers/scratch'
 import { importInstance } from '../support/instance.mjs'
-import { AMENITY_PACKAGES, CHILD, FAKE_REPO, MANIFEST, PLACEMENT_FROM, PLACEMENT_MODULE, RUNTIME_MODULE, SET, SHIPPED_PRESETS } from './constants.mjs'
+import { CHILD, FAKE_REPO, MANIFEST, MEMBER_PACKAGES, PLACEMENT_FROM, PLACEMENT_MODULE, RUNTIME_MODULE, SET, SHIPPED_PRESETS } from './constants.mjs'
 
 /** A POSIX fixture path in the platform's separator. */
 export const native = (posix) => posix.split('/').join(path.sep)
@@ -88,11 +88,15 @@ export function tracesOf(mainHome, name) {
   ]
 }
 
+/** A bundle whose patch inserts nothing, and a library (no dsh field): the fixture package kinds besides core. */
+export const EMPTY_BUNDLE = Object.freeze({ files: Object.freeze([FAKE_REPO.patch]), patch: '[]\n' })
+const LIBRARY_PACKAGE = Object.freeze({ files: FAKE_REPO.libraryFiles, tree: FAKE_REPO.libraryFiles })
+
 /** The fake core's guard patch: what K3 says core's patch does to the DSH-shipped presets (switches them off). */
 const corePatch = (presets) => presets.map((id) => `- { id: ${id}, disabled: true }`).join('\n') + '\n'
 
 /** Write a fixture bundle or library with pinned bundled dependencies when supplied. */
-function writePackage(root, name, { files, tree = [], patch, bundled = [], engines }) {
+export function writePackage(root, name, { files, tree = [], patch, bundled = [], engines }) {
   writeFile(path.join(root, MANIFEST), {
     name, version: SET.version, type: 'module', files, engines,
     ...(bundled.length ? { dependencies: Object.fromEntries(bundled.map((dep) => [dep, SET.version])), bundleDependencies: bundled } : {}),
@@ -103,9 +107,10 @@ function writePackage(root, name, { files, tree = [], patch, bundled = [], engin
 }
 
 /**
- * A fake checkout: core lists its real file exclusions; both bundles resolve a hoisted shared
- * library, and amenities resolves its member packages from sibling workspace folders. The
- * retired standalone UI is present as a source but stays out of a fresh child profile.
+ * A fake checkout: core lists its real file exclusions, resolves a hoisted shared library and its
+ * member packages from sibling workspace folders, and bundles them all (2026-12-05). The retired
+ * standalone UI is present as a source but stays out of a fresh child profile; the withdrawn
+ * fishball-amenities is not in the checkout any more.
  */
 export function fakeFishball(root, { presets = SHIPPED_PRESETS, engines = FAKE_REPO.engines } = {}) {
   const repo = path.join(root, FAKE_REPO.root)
@@ -113,15 +118,12 @@ export function fakeFishball(root, { presets = SHIPPED_PRESETS, engines = FAKE_R
   const core = path.join(packages, FAKE_REPO.coreFolder)
   writeFile(path.join(repo, MANIFEST), { name: FAKE_REPO.root, private: true })
   writePackage(core, SET.core, {
-    files: FAKE_REPO.coreFiles, tree: FAKE_REPO.coreTree, patch: corePatch(presets), bundled: [SET.library], engines,
+    files: FAKE_REPO.coreFiles, tree: FAKE_REPO.coreTree, patch: corePatch(presets), bundled: [...MEMBER_PACKAGES, SET.library], engines,
   })
-  const emptyPatch = { files: [FAKE_REPO.patch], patch: '[]\n' }
-  writePackage(path.join(packages, SET.amenities), SET.amenities, { ...emptyPatch, bundled: [...AMENITY_PACKAGES, SET.library] })
-  writePackage(path.join(packages, SET.retired), SET.retired, emptyPatch)
+  writePackage(path.join(packages, SET.retired), SET.retired, EMPTY_BUNDLE)
 
-  const library = { files: FAKE_REPO.libraryFiles, tree: FAKE_REPO.libraryFiles }
-  writePackage(path.join(repo, FAKE_REPO.modules, SET.library), SET.library, library)
-  for (const name of AMENITY_PACKAGES) writePackage(path.join(packages, name), name, library)
+  writePackage(path.join(repo, FAKE_REPO.modules, SET.library), SET.library, LIBRARY_PACKAGE)
+  for (const name of MEMBER_PACKAGES) writePackage(path.join(packages, name), name, LIBRARY_PACKAGE)
   return { repo, core }
 }
 

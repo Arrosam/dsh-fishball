@@ -2,8 +2,8 @@
  * Values the cases check. Guard policy: core's contract README "Guards" (the guard rows are read from
  * core's patch by guards.mjs, since bafdd900 removed them from contracts/guards.d.ts); launch overlay: the instance README ("How it
  * starts": HMR off, the two instance rows, the isolation; "No guard row and no token") and design
- * §6.2 (R-HOST-04); placement: README "Placement" (amenities then core; fishball-ui retired
- * as a standalone bundle, the amenity members supplied by amenities).
+ * §6.2 (R-HOST-04); placement: README "Placement" (core alone, last; fishball-ui retired as a
+ * standalone bundle, the amenity members supplied by core, which bundles them since 2026-12-05).
  */
 export const OVERLAY = Object.freeze({
   hmr: 'hmr',
@@ -46,8 +46,11 @@ export const CORE_ROWS = Object.freeze({
   uiPackageRows: Object.freeze(['fishball-page', 'fishball-recommend-plugins', 'fishball-child-plugins']),
 })
 
-/** The placed set (README "Placement"); an amenity member (heartbeat) is a dependency of amenities, not a selected bundle. */
-export const SET = Object.freeze({ placed: Object.freeze(['fishball-amenities', 'fishball-core']), retired: 'fishball-ui', member: 'fishball-heartbeat' })
+/**
+ * The placed set (README "Placement"): fishball-core alone since the owner's decision of 2026-12-05;
+ * an amenity member (heartbeat) is a dependency core bundles, not a selected bundle.
+ */
+export const SET = Object.freeze({ placed: Object.freeze(['fishball-core']), retired: 'fishball-ui', member: 'fishball-heartbeat' })
 
 /** SHIP-UC-01: npm pack's own file list of fishball-core (dry run, isolated), less what placement never ships. */
 export const PACK = Object.freeze({

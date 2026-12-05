@@ -1,8 +1,10 @@
 /**
- * PINST: a PACKED dsh-instance places fishball-amenities, then fishball-core, from its bundled
- * tarballs (README "Placement"). It tries exact npm specs first, falls back to those tarballs
- * offline when the registry fails, and skips installation when both members are already at that
- * version. A disable survives (R-BND-02); if neither install works, PLACEMENT_INSTALL_FAILED.
+ * PINST: a PACKED dsh-instance places fishball-core (which bundles the amenities since the owner's
+ * decision of 2026-12-05) from its bundled tarball (README "Placement"). It tries the exact npm spec
+ * first, falls back to that tarball offline when the registry fails, and skips installation when core
+ * is already at that version. A disable survives (R-BND-02); if neither install works,
+ * PLACEMENT_INSTALL_FAILED. A child an earlier instance set up with the fishball-amenities umbrella
+ * loses its declaration and selection before the install runs (PINST-WITHDRAWN).
  *
  * The packed instance is this file's own build (`node scripts/pack.mjs`), its tarball unpacked into
  * scratch; its public seam is the manifest export './native-runtime' `composedProfile({mainHome,
@@ -13,7 +15,10 @@
  * Techniques: State Transition (PINST-ST-01: fresh → placed by the fallback → re-run skipped →
  * disabled by the owner → stays off), Decision Table (PINST-DT-01: stale (BVA, the version just
  * below) or missing → installed again; tampered (first/middle/last byte, BVA) or missing tarball →
- * PLACEMENT_INSTALL_FAILED), RFI-F02 (a vendor/ symlink is never written through).
+ * PLACEMENT_INSTALL_FAILED), RFI-F02 (a vendor/ symlink is never written through), State Transition
+ * PINST-WITHDRAWN (placed with the umbrella declared as a registry spec or a vendored copy and selected
+ * before core → a run that must install (core stale) → no umbrella left; the install succeeded offline,
+ * so the umbrella was no longer declared when it ran → a second run is idempotent).
  *
  * One packed instance per SDK, the ST-01 and skip rows sharing one main home in order; each failure
  * row uses a fresh main home and restores the bundled tarball.
@@ -26,7 +31,7 @@ import { pathToFileURL } from 'node:url'
 import { caseTest, eachSdk } from '@dsh-instance/test-helpers/cases'
 import { tempRoot } from '@dsh-instance/test-helpers/scratch'
 import { runtimeOf } from '@dsh-instance/test-helpers/sdk'
-import { CORE, DEAD, INSTANCE, NOT_STANDALONE, PACK, PROXIES, SET, VERSION, build, flipByte, missingRelease, tail, unpack } from './support/release.mjs'
+import { CORE, DEAD, INSTANCE, NOT_STANDALONE, PACK, PROXIES, SET, VERSION, WITHDRAWN, build, flipByte, missingRelease, tail, unpack } from './support/release.mjs'
 
 const skip = missingRelease()
 const show = (v) => JSON.stringify(v)
@@ -100,6 +105,33 @@ function standaloneTraces(home) {
     ...(JSON.stringify(m).includes(name + '@') ? ['install spec ' + name] : []),
   ])
 }
+/** Make the installed core look stale, so the next run must install the set again. */
+function staleCore(home) {
+  const file = path.join(installed(home, CORE.name), 'package.json')
+  fs.writeFileSync(file, JSON.stringify({ ...readJson(file), version: STALE }, null, 2))
+}
+/** A package folder of the umbrella (its manifest), as an earlier install or copy left it. */
+const writeUmbrella = (dir) => { fs.mkdirSync(dir, { recursive: true }); fs.writeFileSync(path.join(dir, 'package.json'), JSON.stringify({ name: WITHDRAWN, version: VERSION })) }
+/**
+ * PINST-WITHDRAWN seeds: how an earlier instance left the umbrella in the child: [part, the dependency
+ * spec, the folders it left (relative to the profile)]. Both are selected before core.
+ */
+const WITHDRAWN_SEEDS = [
+  ['registry spec', VERSION, ['node_modules/' + WITHDRAWN]],
+  ['vendored copy', 'file:./vendor/' + WITHDRAWN, ['vendor/' + WITHDRAWN, 'node_modules/' + WITHDRAWN]],
+]
+/** Declares and selects the umbrella before core in a placed child, with its folders. */
+function seedWithdrawn(home, spec, folders) {
+  const file = path.join(childProfile(home), 'package.json')
+  const m = readJson(file)
+  m.dependencies = { ...m.dependencies, [WITHDRAWN]: spec }
+  const others = m.dsh.profile.bundles.filter((b) => b !== CORE.name)
+  m.dsh.profile.bundles = [...others, WITHDRAWN, CORE.name]
+  fs.writeFileSync(file, JSON.stringify(m, null, 2))
+  for (const rel of folders) writeUmbrella(path.join(childProfile(home), ...rel.split('/')))
+  return others
+}
+
 async function withTarball(pkg, change, fn) {
   const file = bundled(pkg)
   const pristine = fs.readFileSync(file)
@@ -133,7 +165,7 @@ eachSdk((sdk) => {
     bytes().forEach((b, i) => assert.ok(b.equals(before[i]), ['package.json', CHILD.lock][i] + ' changed'))
     assert.deepEqual(standaloneTraces(h), [], 'after the second run')
   }, { skip })
-  caseTest(sdk, 'PINST-ST-01', 'disable ' + CORE.name, `${CORE.name} disabled by the owner (bundles edited while the child is down) → the next run keeps it off and the other member on (R-BND-02)`, async () => {
+  caseTest(sdk, 'PINST-ST-01', 'disable ' + CORE.name, `${CORE.name} disabled by the owner (bundles edited while the child is down) → the next run keeps it off and every other set member on (R-BND-02)`, async () => {
     const h = placed()
     const file = path.join(childProfile(h), 'package.json')
     const original = fs.readFileSync(file)
@@ -148,8 +180,7 @@ eachSdk((sdk) => {
   }, { skip })
   caseTest(sdk, 'PINST-DT-01', 'stale ' + CORE.name, `installed ${CORE.name} at ${STALE} (just below the instance version) → the next run installs again: the set back at the instance version`, async () => {
     const h = placed()
-    const file = path.join(installed(h, CORE.name), 'package.json')
-    fs.writeFileSync(file, JSON.stringify({ ...readJson(file), version: STALE }, null, 2))
+    staleCore(h)
     await compose(sdk, h)
     assertPlaced(h)
   }, { skip })
@@ -181,11 +212,25 @@ eachSdk((sdk) => {
     assert.equal(path.dirname(vendor), profile)
     fs.rmSync(vendor, { recursive: true, force: true })
     fs.symlinkSync(outside, vendor)
-    const file = path.join(installed(h, CORE.name), 'package.json')
-    fs.writeFileSync(file, JSON.stringify({ ...readJson(file), version: STALE }, null, 2))
+    staleCore(h)
     await refused(compose(sdk, h), UNSAFE)
     for (const pkg of SET) assert.equal(fs.readFileSync(path.join(outside, pkg.tarball), 'utf8'), planted, pkg.tarball + ' outside the profile changed')
     assert.deepEqual(fs.readdirSync(outside).sort(), SET.map((p) => p.tarball).sort(), 'the outside folder changed')
   }, { skip })
-  caseTest(sdk, 'PINST-UC-01', 'main', `a reachable registry: DSH's plugin-manager add of ${SET.map((p) => p.name + '@<v>').join(', ')} places the set (no vendor fallback)`, () => {}, { skip: 'REL-PUBLISH: the registry spec path needs both hosted bundles published at the instance version; nothing is published, and this package runs offline' })
+  for (const [part, spec, folders] of WITHDRAWN_SEEDS) {
+    caseTest(sdk, 'PINST-WITHDRAWN', part, `ST placed child with ${WITHDRAWN} (${part}) selected before core, core stale, registry dead → the run installs offline and leaves no ${WITHDRAWN} (dependency, bundle, vendor/ or node_modules/ copy); core last, the other bundles in order; a second run keeps it so`, async () => {
+      const h = newHome()
+      await compose(sdk, h)
+      const others = seedWithdrawn(h, spec, folders)
+      staleCore(h)
+      // Were the umbrella still declared when the offline install ran, pnpm could not resolve it and the run would fail.
+      for (const run of ['first', 'second']) {
+        await compose(sdk, h)
+        assertPlaced(h)
+        assert.deepEqual(bundlesOf(h), [...others, CORE.name], run + ': the bundles')
+        assert.deepEqual(standaloneTraces(h), [], run + ': traces')
+      }
+    }, { skip })
+  }
+  caseTest(sdk, 'PINST-UC-01', 'main', `a reachable registry: DSH's plugin-manager add of ${SET.map((p) => p.name + '@<v>').join(', ')} places the set (no vendor fallback)`, () => {}, { skip: 'REL-PUBLISH: the registry spec path needs the hosted bundle published at the instance version; nothing is published, and this package runs offline' })
 })

@@ -7,7 +7,7 @@ area, each registering its cases once on the current DSH. They reach only core's
 several areas are in [support/](<support/README.md>).
 
 ```bash
-node scripts/test.mjs fishball-core                 # all 17 entry files
+node scripts/test.mjs fishball-core                 # every entry file
 node scripts/test.mjs fishball-core --list          # the entry files, nothing run
 node scripts/test.mjs fishball-core --file=events   # one entry file
 node scripts/test.mjs fishball-core --against=<ref> -- --test-name-pattern=<ID>
@@ -25,12 +25,14 @@ Counts are the pre-merge baseline for entries present before the staging port. S
 | `child-plugins.test.mjs` | [child-plugins/](<child-plugins/README.md>) | which mode row core's patch turns on, instance-run child or standalone (DESIGN §28) | CP-R1-01…09 | 7 |
 | `contracts.test.mjs` | [contracts/](<contracts/README.md>) | `contracts/` against the vendored connector K1/K2 and DSH's grammars; no generated schema | K3a-*, K3a-MULTI-*, K3a-MULTI-SEC-*, OWN-ARCH | 99 |
 | `events.test.mjs` | [events/](<events/README.md>) | interception, acceptance ledger, one wake per event, presenter retry, crash recovery, per-target tuples, wake batching | EVT-*, MULTI-EVT-*, RFIX-F11/F14-*, WAKE-EVT-*, TURN-OBSERVER, R3-CORE-* | 116 |
+| `icons.test.mjs` | [icons/](<icons/README.md>) | core's and its members' package icons: DSH's reader, SVG, self-containment, light/dark render, ICON-SET family | PI-* | 43 |
 | `identity.test.mjs` | [identity/](<identity/README.md>) | identity and pairing against a fake connector | AUTH-*, NAME-*, HOST-UC-04, TOKEN-REVOKED, OWN-NAME | 30 |
 | `link-save.test.mjs` | [link-save/](<link-save/USE-CASES.md>) | saved credentials and Connect over DSH's real credential store and authorization | REM-UC/ST-*, FLS-*, EFIX3-LS-*, MULTI-CRED-*, RFIX-F01/F10/F16-* | 54 |
 | `link.test.mjs` | [link/](<link/README.md>) | the MCP link: target URL classes, status, drop and return, where the secret may go, client-import failures | REM-UC-02, REM-EP-01, REM-DT-01, F-LINK, LNK-FIX3-*, RFIX-F02/F03/F04-* | 40 |
 | `mail-wake.test.mjs` | — | guarded manager mail handoff, stable keys, Stop/Resume, five durable crash cuts, non-mail regression | MAIL-* | 8 |
 | `manager.test.mjs` | [manager/](<manager/README.md>) | the manager session: reminders, singleton, generated identity, model, review fixes, Watchdog persona | MGR-REM/SET/ID/MOD-*, RFIX-F05…F18, RFIX2-*, WD-PERSONA-* | 116 |
 | [direct-reply.test.mjs](direct-reply.test.mjs) | — | Manager chat cutover, first-run prompt and eligible final replies | — | 7 |
+| `members.test.mjs` | [members/](<members/README.md>) | the members core depends on and bundles: manifests, patches (core carries each member's rows), DSH's inspection, pack listing, member imports | AM-* | 21 |
 | `package.test.mjs` | [package/](<package/README.md>) | core's manifest, bundle patch and shipped source (static) | HOST-EP-03 and the package rows | 9 |
 | `persona.test.mjs` | [persona/](<persona/README.md>) | the bold-punctuation rule against DSH's own chat markdown parser | PBR-01…06 | 27 |
 | `settings.test.mjs` | [settings/](<settings/README.md>) | core's settings page in a scripted DSH page: form, per-target cards, Connect races, model select, logo, wake settings | SET3-*, MULTI-SET-*, CONNECT-*, EFIX3-SET-*, BRAND-SET/STATUS-*, WAKE-SET-* | 102 |
@@ -51,6 +53,5 @@ MULTI-1-FIX (`--against=8421cfee`, [wire](<wire/README.md>)); EFIX3-SET-MUT-01 (
 
 Rows that need fishball-ui (or another package) beside core are listed in each area README and run in
 the integration packages: [`integration-page-stream`](<../../integration-page-stream/>),
-[`integration-release`](<../../integration-release/>) and
-[`integration-amenities`](<../../integration-amenities/README.md>). What the old `test/` tree covered,
+and [`integration-release`](<../../integration-release/>). What the old `test/` tree covered,
 case id by case id, is in [docs/testing/inventory/fishball-core.md](<../../../docs/testing/inventory/fishball-core.md>).

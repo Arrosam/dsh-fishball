@@ -66,6 +66,28 @@ export const PORTAL = Object.freeze({
 
 export const WATCHDOG_NS = 'dsh-connector-watchdog'
 
+/**
+ * The Watchdog step's carrier bundle and copy (the owner decision of 2026-12-05, relayed by the lead):
+ * Watchdog ships inside dsh-agent-connector, which the step checks by name; the deleted
+ * dsh-connector-amenities umbrella is no carrier any more and no string mentions it.
+ */
+export const WATCHDOG_CARRIER = Object.freeze({
+  name: 'dsh-agent-connector',
+  retired: 'dsh-connector-amenities',
+  copy: Object.freeze({
+    en: Object.freeze({
+      tip: 'A fast, lightweight model works great for Watchdog checks. You can change or disable this anytime in Plugins, under dsh-connector-watchdog.',
+      missingHint: "Continue without it for now. To add it later, install dsh-agent-connector (it includes Watchdog) from Plugins in this DSH, then choose Watchdog's model under dsh-connector-watchdog.",
+      notEnabledHint: 'Continue for now. To use it, enable dsh-connector-watchdog in Plugins and choose its model there.',
+    }),
+    zh: Object.freeze({
+      tip: '建议为 Watchdog 选择响应较快、性价比高的模型。之后随时可在“插件”中的 dsh-connector-watchdog 下修改或停用。',
+      missingHint: '可以先继续。之后需要时，在当前 DSH 的插件页安装 dsh-agent-connector（包含 Watchdog），再在 dsh-connector-watchdog 下选择它的模型。',
+      notEnabledHint: '可以先继续。需要时在插件页启用 dsh-connector-watchdog，再在那里选择模型。',
+    }),
+  }),
+})
+
 export const MEMORY_PLUGINS = Object.freeze([
   'meow-memory',
   '@a9i5k4/dsh-auto-memory',

@@ -10,7 +10,7 @@
  *   followed by the hand-over sentence;
  * - EP ONBOARD-UXP-EP-01 (R5): every memory recommendation counts as "memory set";
  * - DT ONBOARD-UXP-DT-02 (R6): Watchdog state (loading / ready / missing / disabled / error / unsupported) ×
- *   saved model → the forward button's label and variant; the missing hint names Plugins and dsh-connector-amenities;
+ *   saved model → the forward button's label and variant; the missing hint names Plugins and dsh-agent-connector;
  * - ST ONBOARD-UXP-ST-01 (R6): ready, unsaved "Skip for now" → a model saved "Next" → cleared "Skip for now";
  *   missing "Continue" → ready "Skip for now";
  * - DT ONBOARD-UXP-DT-03 (R6): the model and memory steps are unchanged (Skip for now until set, then Next).
@@ -20,9 +20,8 @@ import { describe } from 'node:test'
 import { caseTest, eachSdk } from '@dsh-instance/test-helpers/cases'
 import { textOf } from '@dsh-instance/test-helpers/react-shim'
 import { FIXTURE, LANGS, MEMORY_PLUGINS, UI_ATTR, UI_STEP, WATCHDOG_NS, WATCHDOG_STATE } from './constants.mjs'
-import { openOnboardingPage } from './page.mjs'
+import { advanceTo, openOnboardingPage, waitForStep } from './page.mjs'
 
-const ORDER = Object.freeze([UI_STEP.fishballModel, UI_STEP.watchdog, UI_STEP.memory, UI_STEP.welcome])
 const VARIANT = 'data-fbtest-variant'
 const COPY = Object.freeze({
   en: Object.freeze({
@@ -39,21 +38,11 @@ const COPY = Object.freeze({
     fishball: (items) => 'Fishball 已就绪。以下为可选项，之后可在插件页设置：' + items + '。',
     join: '、',
   }),
-  missingHint: Object.freeze([/Plugins/, /dsh-connector-amenities/]),
-  missingHintZh: Object.freeze([/插件|Plugins/, /dsh-connector-amenities/]),
+  missingHint: Object.freeze([/Plugins/, /dsh-agent-connector/]),
+  missingHintZh: Object.freeze([/插件|Plugins/, /dsh-agent-connector/]),
   primary: 'primary',
 })
 
-async function waitForStep(page, step) {
-  assert.ok(await page.until(() => page.byAttr(UI_ATTR.step, step).length === 1), 'expected step ' + step + '; text: ' + page.text())
-}
-async function advanceTo(page, step) {
-  await waitForStep(page, ORDER[0])
-  for (let i = 0; i < ORDER.indexOf(step); i += 1) {
-    await page.press(page.byAttr(UI_ATTR.next)[0])
-    await waitForStep(page, ORDER[i + 1])
-  }
-}
 const nextButton = (page) => { const [node] = page.byAttr(UI_ATTR.next); assert.ok(node, 'no [data-onboarding-next]'); return node }
 const label = (node) => textOf(node).replace(/\s+/g, ' ').trim()
 const stateOf = (page) => page.byAttr(UI_ATTR.watchdogState)[0]?.props[UI_ATTR.watchdogState]
@@ -166,7 +155,7 @@ eachSdk((sdk) => {
       }
     }
     for (const lang of LANGS) {
-      caseTest(sdk, 'ONBOARD-UXP-DT-02', 'missing hint ' + lang, '(' + lang + ') R6: the missing hint says how to install later: Plugins and dsh-connector-amenities', async (t) => {
+      caseTest(sdk, 'ONBOARD-UXP-DT-02', 'missing hint ' + lang, '(' + lang + ') R6: the missing hint says how to install later: Plugins and dsh-agent-connector', async (t) => {
         const page = await openOnboardingPage(t, sdk, { lang, ...NOT_CONFIGURABLE[0][1] })
         await page.mountGate()
         await advanceTo(page, UI_STEP.watchdog)

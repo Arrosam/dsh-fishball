@@ -89,13 +89,14 @@ function closureProblems(files) {
 }
 
 export function registerArtifactCases() {
-  caseTest(CASE.consultant, 'catalog', 'release stages the standalone consultant before the collection that bundles it', async () => {
+  caseTest(CASE.consultant, 'catalog', 'release packs fishball-shared, the three amenities, then core that bundles them (no umbrella); core installs everything, each amenity alone', async () => {
     const { PACKAGES, INSTALL_SETS } = await import(pathToFileURL(PACK_SCRIPT.catalog).href)
-    const { member, collection } = CONSULTANT_RELEASE
+    const { member, carrier, packages, installSets } = CONSULTANT_RELEASE
+    assert.deepEqual(PACKAGES.map((pkg) => pkg.key), packages)
     const atMember = PACKAGES.findIndex((pkg) => pkg.key === member)
-    assert.ok(atMember !== -1 && atMember < PACKAGES.findIndex((pkg) => pkg.key === collection), 'consultant must precede amenities in publish order')
+    assert.ok(atMember < PACKAGES.findIndex((pkg) => pkg.key === carrier), 'consultant must precede core in publish order')
     assert.equal(PACKAGES[atMember].folder, repositoryDir(FISHBALL.consultant))
-    assert.deepEqual([INSTALL_SETS[member], INSTALL_SETS[collection]], [[member], [collection]])
+    assert.deepEqual(JSON.parse(JSON.stringify(INSTALL_SETS)), installSets)
   })
   releaseCase(CASE.oracle, 'tar', 'the parsed entries of every release tarball are exactly what tar -tzf lists', async () => {
     await everyPartition(RELEASED, async (name) => {

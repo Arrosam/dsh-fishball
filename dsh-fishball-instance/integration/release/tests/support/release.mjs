@@ -30,12 +30,17 @@ export const INSTANCE = Object.freeze({
 const SHARED = 'fishball-shared'
 const AMENITY_PACKAGES = Object.freeze(['fishball-consultant', 'fishball-heartbeat', 'fishball-taskboard'])
 const setMember = (name, libraries) => Object.freeze({ name, tarball: name + '-' + VERSION + '.tgz', libraries: Object.freeze(libraries) })
-const AMENITIES = setMember('fishball-amenities', [...AMENITY_PACKAGES, SHARED])
-export const CORE = setMember('fishball-core', [SHARED, '@modelcontextprotocol/client'])
-/** The hosted set a packed instance carries in bundled/, in profile bundle order (README "Placement"). */
-export const SET = Object.freeze([AMENITIES, CORE])
-/** No standalone UI bundle on a fresh profile; the amenity packages ship inside the umbrella tarball. */
-export const NOT_STANDALONE = Object.freeze(['fishball-ui', ...AMENITY_PACKAGES])
+/** fishball-core bundles its amenities, its library and its MCP client (owner decision 2026-12-05). */
+export const CORE = setMember('fishball-core', [SHARED, '@modelcontextprotocol/client', ...AMENITY_PACKAGES])
+/** The hosted set a packed instance carries in bundled/, in profile bundle order (README "Placement"): core alone. */
+export const SET = Object.freeze([CORE])
+/** The umbrella that carried the amenities before 2026-12-05; placement withdraws it from existing children. */
+export const WITHDRAWN = 'fishball-amenities'
+/**
+ * Never at the profile level of a placed child: the retired standalone UI bundle, the amenity packages
+ * (they ship inside core's tarball) and the withdrawn umbrella.
+ */
+export const NOT_STANDALONE = Object.freeze(['fishball-ui', ...AMENITY_PACKAGES, WITHDRAWN])
 
 export const PACK = Object.freeze({
   script: path.join(REPO, 'scripts', 'pack.mjs'),

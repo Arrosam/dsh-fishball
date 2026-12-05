@@ -7,7 +7,7 @@
  * | Case | Technique | Input | Expected |
  * |---|---|---|---|
  * | CPU-EP-LIST | EP over source | registry on/off, file:, link:, git#sha, tarball, shipped, alias | source class, updatable only for own-name registry rows |
- * | CPU-EP-MANAGED | EP over ownership | placed set (vendor copy, packed exact pin, legacy ui), base, members, dsh-instance | managed rows for the set only; never in bundles; others nowhere |
+ * | CPU-EP-MANAGED | EP over ownership | placed set (vendor copy, legacy ui), withdrawn umbrella (packed exact pin), base, members, dsh-instance | managed rows for the set only; the umbrella never in bundles; others nowhere |
  * | CPU-EP-ICON | EP over icon | ./icon.svg, none, absolute path | data: URL from DSH's meta, omitted, omitted |
  * | CPU-DT-RECOMMEND | decision table (bundle × incompatible × deprecated × prerelease × omitted) | 14 rows | update target / current / unsure / failed |
  * | CPU-EP-ELIGIBLE | EP | the source partitions above | only registry rows are looked up; instance-owned never |
@@ -66,7 +66,7 @@ const ELIGIBLE = Object.freeze(['fbtest-s-registry', 'fbtest-s-registry-off'])
 /** Fishball's own placed bundles in their placement forms, and names that are never shown. */
 const OWNED = Object.freeze({
   'fishball-core': pkg(OWN.vendor('fishball-core')),
-  'fishball-amenities': pkg('1.0.0'), // the packed distribution's exact registry pin: still instance-owned
+  [OWN.withdrawn]: pkg('1.0.0'), // an older packed child's exact registry pin: still instance-owned
   'fishball-ui': pkg(OWN.vendor('fishball-ui')),
   'fishball-shared': pkg('1.0.0', { enabled: false }),
   'dsh-instance': pkg('1.0.0'),
@@ -98,7 +98,7 @@ for (const sdk of SDKS.inventory) {
     const w = await updateWorld(t, sdk, { packages: { ...OWNED, 'fbtest-s-registry': pkg('1.0.0') } })
     const list = await w.plugins.list()
     assert.equal(list.ok, true, show(list))
-    assert.deepEqual(names(list.managed), [...OWN.managed].sort(), show(list.managed))
+    assert.deepEqual(names(list.managed).filter((name) => name !== OWN.withdrawn), [...OWN.managed].sort(), show(list.managed))
     for (const row of list.managed) {
       assert.equal(row.version, FIX.old, show(row))
       assert.ok(SOURCES.includes(row.source), show(row))

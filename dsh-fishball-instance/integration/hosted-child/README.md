@@ -9,7 +9,7 @@ into a child it launches. **Release only** — never run it during development; 
 
 | File | Behaviour |
 | --- | --- |
-| `tests/placement.test.mjs` | Placement (README "Placement"): the set (fishball-amenities, then fishball-core), its record, on/off rules PLAT-DT-01 1–9, the incompatible-member block, the amenity members placed as dependencies of the umbrella rather than as standalone bundles (fishball-board was removed on 2026-11-30), the launch overlay's shape and removal, what the child page serves (HOST-UC-08 A3), HOST-ST-01 rows 1–3, HOST-UC-01 E2. |
+| `tests/placement.test.mjs` | Placement (README "Placement"): the set (fishball-core alone since 2026-12-05), its record, on/off rules PLAT-DT-01 1–9, the incompatible-member block, the amenity members placed as dependencies of core rather than as standalone bundles (fishball-board was removed on 2026-11-30), the launch overlay's shape and removal, what the child page serves (HOST-UC-08 A3), HOST-ST-01 rows 1–3, HOST-UC-01 E2. |
 | `tests/child-plugins.test.mjs` | The Fishball tab's routes (README "Plugins for Fishball", "Settings page" Restart): CP-R1…R10 — fences, list, install, use, protected bundles, uninstall, remove-failed, restart (ready, queued, failed), busy and cancel on a registry that never answers, switched off, not-ready. |
 | `tests/private-sdk-copy.test.mjs` | A compatible private SDK copy remains in place across child restarts (R4-EP-01, R4-ST-01). |
 | `tests/hosted-token.test.mjs` | The hosted token and lifecycle (README "The hosted token", "Ready", "Model sync", "Uninstall"): the first start's one entry and the child's pairing, restart and Reconnect, where the value may appear, model sync and its one automatic run, ready/stop/fatal start, reinstall succession, the uninstall command, the child stopping with its host. |
@@ -21,7 +21,7 @@ of a file run in order and later ones build on the earlier ones' state (restarts
 
 - The installed DSH SDK `0.2.2-rc.3` (`FBTEST_DSH_VERSIONS` moves their folder).
 - In-tree sources, **read only**: the connector and its shared library are linked into the host
-  profile; Fishball core, amenities and their shipped dependencies are copied into the child under
+  profile; Fishball core and its shipped dependencies (the amenities among them) are copied into the child under
   the throwaway home. `DSH_CONNECTOR_REPO` and `FISHBALL_REPO` can override these sources. If either
   source is absent, cases are registered as skipped with the reason.
 - `npm` on the PATH, for `npm pack --offline` of the fixtures in `fixtures/` (written into the

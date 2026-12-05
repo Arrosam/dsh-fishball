@@ -4,7 +4,8 @@ The package's own tests (docs/testing/README.md). They are black box: they obser
 fishball-core can observe (the notices sent, the manager scope's tools, the session log, files under the
 profile home, log lines by level, the Loader's fibers, DSH's settings service) and the exported contracts
 of `src/turns.js` (`initialTurns`, `foldTurn`), `src/focus.js` (`createFocusStore`) and
-`src/live-settings.js`. They import only `node:`, this package's own files and `fishball-test-helpers/*`;
+`src/live-settings.js`. The settings page cases run this package's `client.js` unread in fishball-test-helpers' scripted DSH page.
+They import only `node:`, this package's own files and `fishball-test-helpers/*`;
 DSH's packages come through `importDsh`, the code under test through `importBound`/`rowModule`.
 
 | entry | business area |
@@ -15,6 +16,8 @@ DSH's packages come through `importDsh`, the code under test through `importBoun
 | [binding.test.mjs](<binding.test.mjs>) | the core seam (X2), disabling and disposal, the row's live settings, `src/live-settings.js` on a fixture row |
 | [cooling.test.mjs](<cooling.test.mjs>) | compaction on cooling: threshold, reasons, engines, once per cooling, stale sends |
 | [caused.test.mjs](<caused.test.mjs>) | what the heartbeat's own compaction causes is no activity: anchor, count, restarts, the incident of 2026-11-22 |
+| [settings-discovery.test.mjs](<settings-discovery.test.mjs>) | the settings page's placements: both Configure keys (alone, through fishball-core), the Settings editor, no bundle hint, the summary, the client manifest ([settings-page/](<settings-page/README.md>)) |
+| [settings-editing.test.mjs](<settings-editing.test.mjs>) | editing the settings on that page: fields, labels, boundaries, save/unset, states, drafts ([settings-page/](<settings-page/README.md>)) |
 | [support/](<support/README.md>) | constants, the in-process world, the scenario helpers, the live-settings fixture row |
 
 ## Running
@@ -53,6 +56,7 @@ write waits for the earlier one".
 | LS-EP-01/02, LS-UC-01, LS-ST-01, LS-DT-01 | EP/UC/ST/DT | binding | `settingsSnapshot`, `runWithSettings` |
 | HB-CMP-EP/BVA/DT/ST/INT | all | cooling | compaction on cooling (ST 9/10: a send refused after a later turn started cools nothing) |
 | HB-CAU-ST 1–5, HB-CAU-INT | ST/INT | caused | the row's anchor and count around its own compaction, restarts, the incident |
+| PG-EP-01…08, PG-DT-01, PG-ST-01…04, PG-BVA-01, PG-UC-02/03, PG-MF-01 | EP/DT/ST/BVA/UC | settings-discovery, settings-editing | the settings page ([settings-page/](<settings-page/README.md>)) |
 
 ## Retired rows
 

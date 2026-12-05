@@ -15,5 +15,5 @@ Support: `support/consultation.mjs` (a consultant over fresh fakes and the share
 `support/settings-page.mjs` (client.js run unread in node:vm on fishball-test-helpers' React shim
 with a fake config form, catalog and locale) and `support/sdk.mjs` (maps `@deepseek-ai/schemastery` to
 the installed DSH's through fishball-test-helpers' SDK-optional discovery; without an installed DSH an
-inert double is used and the parsing and patch cases skip). The collection's copy of the rows is
-checked by fishball-amenities' own tests, because this package may not read another workspace.
+inert double is used and the parsing and patch cases skip). fishball-core's copy of the rows (core
+bundles this package) is checked by fishball-core's own tests, because this package may not read another workspace.

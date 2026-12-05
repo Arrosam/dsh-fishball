@@ -3,77 +3,15 @@ import assert from 'node:assert/strict'
 import fs from 'node:fs'
 import path from 'node:path'
 import { caseTest, eachSdk } from '@dsh-instance/test-helpers/cases'
-import { cleanups } from '@dsh-instance/test-helpers/scratch'
-import { AMENITY_PACKAGES, BUNDLES, CHILD, CODE, FAKE_REPO, MANIFEST, OVERLAY, RETIRED_BOARD, RETIRED_COPIES, SET } from './constants.mjs'
-import { childProfile, composeWorld, deleteCopies, fakeFishball, fishballBundles, native, placedCopy, profileBundles, profileManifest, setProfileBundles, tracesOf, writeFile } from './subject.mjs'
+import { BUNDLES, CHILD, CODE, FAKE_REPO, MANIFEST, MEMBER_PACKAGES, OVERLAY, RETIRED_BOARD, RETIRED_COPIES, SET } from './constants.mjs'
+import {
+  LIVE, LIVE_PACKAGES, MODULES, VENDOR, assertDefaultPlacement, assertLiveResolution, declareDependencies, declareUnrelated, filesBelow, linkSpec, liveDependencySpecs,
+  liveWorld, packages, writePackageFolder,
+} from './live-world.mjs'
+import { childProfile, deleteCopies, fishballBundles, native, placedCopy, profileBundles, profileManifest, setProfileBundles, tracesOf, writeFile } from './subject.mjs'
 
-const LIVE = Object.freeze({
-  checkout: 'live checkout',
-  consultant: 'fishball-consultant',
-  sharedFolder: 'shared',
-  unrelated: 'unrelated-plugin',
-  missingRoot: 'no checkout',
-  emptyRoot: 'empty checkout',
-  movedCheckout: 'moved checkout',
-  staleTarball: SET.core + '-' + SET.version + '.tgz',
-})
-const LIVE_PACKAGES = Object.freeze([
-  [SET.core, FAKE_REPO.coreFolder],
-  [SET.library, LIVE.sharedFolder],
-  ...[SET.amenities, ...AMENITY_PACKAGES, LIVE.consultant].map((name) => [name, name]),
-])
-const [VENDOR, MODULES] = CHILD.copyDirs
-const packages = (repo, ...segments) => path.join(repo, FAKE_REPO.packages, ...segments)
-const linkSpec = (target) => 'link:' + target
-
-async function liveWorld(t, sdk, { shadowShared = false } = {}) {
-  const world = await composeWorld(cleanups(t), sdk)
-  // Keep the configured live repo independent of the default copy source (FISHBALL_REPO).
-  const { repo: liveRepo } = fakeFishball(path.join(world.root, LIVE.checkout))
-  const sharedLookup = path.join(liveRepo, FAKE_REPO.modules, SET.library)
-  const sharedRoot = packages(liveRepo, LIVE.sharedFolder)
-  if (shadowShared) {
-    fs.cpSync(sharedLookup, sharedRoot, { recursive: true })
-  } else {
-    // Workspace Node resolution and the child's live link must reach the same package root.
-    fs.renameSync(sharedLookup, sharedRoot)
-    fs.symlinkSync(sharedRoot, sharedLookup, 'dir')
-  }
-  writeFile(packages(liveRepo, LIVE.consultant, MANIFEST), { name: LIVE.consultant, version: SET.version })
-  return { ...world, liveRepo, composeLive: () => world.compose({ fishballLiveRepo: liveRepo }) }
-}
-
-function fishballDependencies(mainHome) {
-  return Object.fromEntries(Object.entries(profileManifest(mainHome).dependencies).filter(([name]) => name.startsWith(SET.prefix)))
-}
-
-const liveDependencySpecs = (repo) => Object.fromEntries(LIVE_PACKAGES.map(([name, folder]) => [name, linkSpec(packages(repo, folder))]))
-
-function declareDependencies(mainHome, specs) {
-  const manifest = profileManifest(mainHome)
-  Object.assign(manifest.dependencies, specs)
-  writeFile(path.join(childProfile(mainHome), MANIFEST), manifest)
-  return manifest
-}
-
-function assertLiveResolution({ mainHome, liveRepo }) {
-  assert.deepEqual(fishballDependencies(mainHome), liveDependencySpecs(liveRepo))
-  for (const [name, folder] of LIVE_PACKAGES) {
-    const target = packages(liveRepo, folder)
-    assert.equal(fs.realpathSync(placedCopy(mainHome, name, MODULES)), fs.realpathSync(target), name + ' resolves to checkout')
-  }
-}
-
-function assertDefaultPlacement({ mainHome }) {
-  const names = [...BUNDLES, ...AMENITY_PACKAGES, SET.library]
-  assert.deepEqual(fishballDependencies(mainHome), Object.fromEntries(names.map((name) => [name, CHILD.dependency(name)])))
-  for (const dir of CHILD.copyDirs) {
-    const core = placedCopy(mainHome, SET.core, dir)
-    assert.ok(fs.lstatSync(core).isDirectory(), dir + ': core must be a real copy')
-    assert.ok(fs.existsSync(path.join(core, native(FAKE_REPO.mustShip))), dir + ': included source must be copied')
-    assert.equal(fs.existsSync(path.join(core, native(FAKE_REPO.excluded))), false, dir + ': release exclusion must still apply')
-  }
-}
+/** The member a live checkout can lack, and a managed slot can be mismatched for. */
+const MEMBER = MEMBER_PACKAGES.at(-1)
 
 /**
  * PLACE-RETIRED: how an earlier instance left fishball-board in the child. Each seed returns the
@@ -103,20 +41,11 @@ const BOARD_STARTS = [
   ['default start', (world) => world.compose(), assertDefaultPlacement, true],
 ]
 
-/** A package folder (its manifest and one file) at `at`; name null leaves the manifest out. */
-function writePackageFolder(at, name) {
-  if (name !== null) writeFile(path.join(at, MANIFEST), { name, version: SET.version })
-  writeFile(path.join(at, RETIRED_COPIES.content), '// ' + path.basename(at) + '\n')
-}
-
 /**
  * A folder named `entry` in one of the profile's copy folders. A board copy or swap leftover holds the
  * board's own manifest, as placement writes it (what makes it placement-owned); a near miss its own name.
  */
-const writeBoardCopy = (mainHome, dir, entry, name = boardOwned(entry) ? RETIRED_BOARD.name : entry) => writePackageFolder(placedCopy(mainHome, entry, dir), name)
-
-/** Every file below a folder, relative and sorted: what "untouched" compares. */
-const filesBelow = (at) => fs.readdirSync(at, { recursive: true }).sort()
+const writeBoardCopy = (mainHome, dir, entry, name = boardOwned(entry) ? RETIRED_BOARD.name : entry) => writePackageFolder(placedCopy(mainHome, entry, dir), name, RETIRED_COPIES.content)
 
 /** Whether a copy-folder entry is one the copy start owns for the board (R1): the folder or a swap leftover. */
 const boardOwned = (entry) => entry === RETIRED_BOARD.name || RETIRED_COPIES.swapMarks.some((mark) => entry.startsWith(RETIRED_BOARD.name + mark))
@@ -134,7 +63,7 @@ function otherState(mainHome) {
 /** A folder outside the profile under the temp root, holding a board-named package. */
 function outsideBoard(world) {
   const target = path.join(world.root, RETIRED_COPIES.outside)
-  writePackageFolder(target, RETIRED_BOARD.name)
+  writePackageFolder(target, RETIRED_BOARD.name, RETIRED_COPIES.content)
   return target
 }
 
@@ -145,8 +74,8 @@ const FOREIGN_SLOTS = [
     fs.symlinkSync(target, slot, 'dir')
     return target
   }],
-  ['folder without package.json', (world, slot) => (writePackageFolder(slot, null), slot)],
-  ['folder of another package', (world, slot) => (writePackageFolder(slot, LIVE.unrelated), slot)],
+  ['folder without package.json', (world, slot) => (writePackageFolder(slot, null, RETIRED_COPIES.content), slot)],
+  ['folder of another package', (world, slot) => (writePackageFolder(slot, LIVE.unrelated, RETIRED_COPIES.content), slot)],
 ]
 
 /** The profile's vendor/ folder, removed with a guard: the copy folder directly inside the child profile. */
@@ -166,7 +95,7 @@ const VENDOR_STATES = [
   ['missing', ({ mainHome }) => (removeVendor(mainHome), { kept: null, link: null }), null],
   ['a symlink to a folder with a board copy', (world) => {
     const kept = path.join(world.root, RETIRED_COPIES.outsideVendor)
-    writePackageFolder(path.join(kept, RETIRED_BOARD.name), RETIRED_BOARD.name)
+    writePackageFolder(path.join(kept, RETIRED_BOARD.name), RETIRED_BOARD.name, RETIRED_COPIES.content)
     const link = removeVendor(world.mainHome)
     fs.symlinkSync(kept, link, 'dir')
     return { kept, link }
@@ -187,21 +116,15 @@ const COPY_STATES = [
   ['both copies and swap leftovers', CHILD.copyDirs.flatMap((dir) => [[dir, RETIRED_BOARD.name], ...allLeftovers(dir)]), true],
 ]
 
-/** An unrelated plugin the owner installed in the child (a registry spec with its installed folder). */
-function declareUnrelated(mainHome) {
-  writeFile(path.join(placedCopy(mainHome, LIVE.unrelated, MODULES), MANIFEST), { name: LIVE.unrelated, version: SET.version })
-  declareDependencies(mainHome, { [LIVE.unrelated]: SET.version })
-}
-
 const INVALID_REPOS = [
   ['relative', () => LIVE.checkout, /fishballLiveRepo|absolute/i],
   ['missing', ({ root }) => path.join(root, LIVE.missingRoot), /fishballLiveRepo|no checkout/i],
   ['file, not a directory', ({ liveRepo }) => path.join(liveRepo, MANIFEST), /fishballLiveRepo|package[.]json/i],
   ['missing packages directory', ({ root }) => fs.mkdtempSync(path.join(root, LIVE.emptyRoot)), /fishballLiveRepo|packages/i],
   ['missing member', ({ liveRepo }) => {
-    fs.renameSync(packages(liveRepo, LIVE.consultant, MANIFEST), packages(liveRepo, LIVE.consultant, MANIFEST + '.absent'))
+    fs.renameSync(packages(liveRepo, MEMBER, MANIFEST), packages(liveRepo, MEMBER, MANIFEST + '.absent'))
     return liveRepo
-  }, /fishball-consultant/i],
+  }, new RegExp(MEMBER, 'i')],
   ['wrong package identity', ({ liveRepo }) => {
     writeFile(packages(liveRepo, LIVE.sharedFolder, MANIFEST), { name: LIVE.unrelated, version: SET.version })
     return liveRepo
@@ -223,7 +146,7 @@ eachSdk((sdk) => {
     }
   })
 
-  caseTest(sdk, 'LIVE-UC-01', 'fresh', 'links the six checkout packages without making vendor copies or enabling extra bundles', async (t) => {
+  caseTest(sdk, 'LIVE-UC-01', 'fresh', 'links core, its members and its library from the checkout without making vendor copies or enabling extra bundles', async (t) => {
     const world = await liveWorld(t, sdk)
     await world.composeLive()
     assertLiveResolution(world)
@@ -243,11 +166,11 @@ eachSdk((sdk) => {
     writeFile(placedCopy(world.mainHome, LIVE.staleTarball, VENDOR), 'not a usable tarball')
     await world.composeLive()
     assertLiveResolution(world)
-    assert.deepEqual(fishballBundles(world.mainHome), [SET.amenities])
+    assert.deepEqual(fishballBundles(world.mainHome), [])
     await world.compose()
+    // assertDefaultPlacement also checks that no live link of a member survives copy placement.
     assertDefaultPlacement(world)
-    assert.deepEqual(fishballBundles(world.mainHome), [SET.amenities])
-    assert.equal(fs.lstatSync(placedCopy(world.mainHome, LIVE.consultant, MODULES), { throwIfNoEntry: false }), undefined, 'live-only consultant link must not survive copy placement')
+    assert.deepEqual(fishballBundles(world.mainHome), [])
   })
 
   caseTest(sdk, 'LIVE-ST-02', 'retry and restore', 'repairs a partially switched profile and restores copies after the checkout moves', async (t) => {
@@ -256,9 +179,9 @@ eachSdk((sdk) => {
     await world.compose()
     // Simulate an interruption after publishing the links, before repairing all package slots.
     declareDependencies(mainHome, liveDependencySpecs(liveRepo))
-    deleteCopies(mainHome, SET.amenities)
+    deleteCopies(mainHome, MEMBER)
     assert.ok(fs.lstatSync(placedCopy(mainHome, SET.core, MODULES)).isDirectory(), 'core is still a snapshot')
-    assert.ok(!fs.existsSync(placedCopy(mainHome, SET.amenities, MODULES)), 'the amenities slot is still missing')
+    assert.ok(!fs.existsSync(placedCopy(mainHome, MEMBER, MODULES)), 'the member slot is still missing')
     await world.composeLive()
     assertLiveResolution(world)
     assert.deepEqual(fishballBundles(mainHome), BUNDLES)
@@ -267,9 +190,9 @@ eachSdk((sdk) => {
     const coreSlot = placedCopy(mainHome, SET.core, MODULES)
     assert.ok(fs.lstatSync(coreSlot).isSymbolicLink() && !fs.existsSync(coreSlot), 'the managed core link is now dangling')
     await world.compose()
+    // assertDefaultPlacement: every dangling managed link became a real copy again.
     assertDefaultPlacement(world)
     assert.deepEqual(fishballBundles(mainHome), BUNDLES)
-    assert.equal(fs.lstatSync(placedCopy(mainHome, LIVE.consultant, MODULES), { throwIfNoEntry: false }), undefined, 'default placement removes the dangling live-only link')
   })
 
   for (const [id, seedTitle, seed] of BOARD_SEEDS) {
@@ -364,11 +287,13 @@ eachSdk((sdk) => {
     const { mainHome, liveRepo } = world
     await world.compose()
     const target = packages(liveRepo, LIVE.unrelated)
-    writeFile(path.join(target, MANIFEST), { name: LIVE.consultant, version: SET.version })
-    const slot = placedCopy(mainHome, LIVE.consultant, MODULES)
+    writeFile(path.join(target, MANIFEST), { name: MEMBER, version: SET.version })
+    const slot = placedCopy(mainHome, MEMBER, MODULES)
+    // The copy start placed the member as a real copy; an interrupted switch left a link to elsewhere in its slot.
+    deleteCopies(mainHome, MEMBER)
     fs.symlinkSync(target, slot, 'dir')
     const before = declareDependencies(mainHome, liveDependencySpecs(liveRepo))
-    await assert.rejects(world.composeLive(), /fishball-consultant/i)
+    await assert.rejects(world.composeLive(), new RegExp(MEMBER, 'i'))
     assert.equal(fs.readlinkSync(slot), target, 'the mismatched link must not be replaced')
     assert.deepEqual(profileManifest(mainHome), before)
     assert.ok(fs.lstatSync(placedCopy(mainHome, SET.core, MODULES)).isDirectory(), 'other managed slots must not be replaced')

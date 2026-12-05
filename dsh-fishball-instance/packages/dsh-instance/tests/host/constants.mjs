@@ -120,8 +120,8 @@ export const MEMBER_CASE = Object.freeze({
   notOfficial: 'not-official',
   /** The pnpm command an uninstall of a declared package runs first (README). */
   remove: 'remove',
-  /** The set's bundle packages in this checkout (test-helpers siblingPackage folders). */
-  setSources: Object.freeze(['fishball-amenities', 'core']),
+  /** The set's bundle packages in this checkout (test-helpers siblingPackage folders): fishball-core alone since 2026-12-05. */
+  setSources: Object.freeze(['core']),
 })
 
 /** A child package's fixture state: in the profile's dependencies, copied into node_modules, in dsh.profile.bundles. */

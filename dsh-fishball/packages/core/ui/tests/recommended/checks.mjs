@@ -60,10 +60,11 @@ export const RP_CHECK = freezeData({
    * against AC9. What AC9 still forbids is anything placed, inserted or depended on *because of* the
    * tab: a recommended package, the recommendation module as a standalone bundle, or a feature plugin
    * the tab would need (install matrix row 13b: core alone is a full Fishball DSH, so the tab cannot
-   * require an amenity). The feature plugins are the optional Fishball amenities and their umbrella;
-   * fishball-board, once the only one listed here, was deleted (the user, 2026-11-30).
+   * require an amenity). The feature plugins are the optional Fishball amenities (their umbrella was
+   * deleted on 2026-12-05; core now bundles them); fishball-board, once the only one listed here, was
+   * deleted (the user, 2026-11-30).
    */
-  featurePlugins: ['fishball-amenities', 'fishball-heartbeat', 'fishball-taskboard', 'fishball-consultant'],
+  featurePlugins: ['fishball-heartbeat', 'fishball-taskboard', 'fishball-consultant'],
   dependencyFields: ['dependencies', 'peerDependencies', 'optionalDependencies', 'bundleDependencies', 'bundledDependencies'],
   manifest: 'package.json',
   noteKeyOwner: 'meow-memory',

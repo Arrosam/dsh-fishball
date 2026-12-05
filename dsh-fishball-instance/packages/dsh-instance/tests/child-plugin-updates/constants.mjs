@@ -101,9 +101,14 @@ export const FIX = Object.freeze({
   mainProfile: Object.freeze(['profiles', 'default']),
 })
 
-/** Fishball's own placed bundles (shown read-only as managed) and the names never shown at all. */
+/**
+ * Fishball's own placed bundles (shown read-only as managed), the names never shown at all, and the
+ * withdrawn umbrella (2026-12-05): still instance-owned (protected) until the next start removes it, so
+ * never an ordinary bundle row; whether it shows as managed is not required.
+ */
 export const OWN = Object.freeze({
-  managed: Object.freeze(['fishball-amenities', 'fishball-core', 'fishball-ui']),
+  managed: Object.freeze(['fishball-core', 'fishball-ui']),
+  withdrawn: 'fishball-amenities',
   hidden: Object.freeze(['@deepseek-ai/dsh-base', '@deepseek-ai/dsh-web-app', 'fishball-consultant', 'fishball-heartbeat', 'fishball-shared', 'fishball-taskboard', 'dsh-instance']),
   vendor: (name) => 'file:./' + path.posix.join('vendor', name),
 })

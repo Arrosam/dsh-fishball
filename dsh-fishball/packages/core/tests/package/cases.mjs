@@ -9,10 +9,8 @@ import assert from 'node:assert/strict'
 import fs from 'node:fs'
 import path from 'node:path'
 import { caseTest } from 'fishball-test-helpers/cases'
-import { importDsh } from 'fishball-test-helpers/dsh'
-import { TempDirsHelper } from 'fishball-test-helpers/temp-dirs'
-import { CORE_FILES, coreImports, coreManifest, corePatchRows, insertedRows } from '../support/core-static.mjs'
-import { CORE, INSPECT } from './constants.mjs'
+import { CORE_FILES, INSPECT, coreImports, coreManifest, corePatchRows, dshInspect, insertedRows } from '../support/core-static.mjs'
+import { CORE } from './constants.mjs'
 
 const F = CORE.fields
 const bare = (specifier) => (specifier.startsWith('@') ? specifier.split('/').slice(0, 2).join('/') : specifier.split('/')[0])
@@ -20,18 +18,6 @@ const bare = (specifier) => (specifier.startsWith('@') ? specifier.split('/').sl
 const namesIn = (manifest, fields) => fields.flatMap((f) => (Array.isArray(manifest[f]) ? manifest[f] : Object.keys(manifest[f] ?? {})))
 /** Whether a row's module `name` is a module of package `pkg` (its name or a subpath of it). */
 const isModuleOf = (name, pkg) => typeof name === 'string' && (name === pkg || name.startsWith(pkg + '/'))
-
-/** DSH's own inspection of a local path (the Plugins page's add), in a throwaway profile; nothing is fetched. */
-async function dshInspect(dir) {
-  const { PluginManager } = await importDsh('dsh-plugin-manager')
-  return new TempDirsHelper().within(INSPECT.tempPrefix, (scratch) => {
-    fs.writeFileSync(path.join(scratch, INSPECT.manifest), JSON.stringify({ name: INSPECT.profileName, dependencies: {} }))
-    fs.writeFileSync(path.join(scratch, INSPECT.anchor), JSON.stringify({ dependencies: {} }))
-    // Only the fields inspect() reads for a local path; registries are answered empty, so nothing is fetched.
-    const self = { profile: { dir: scratch, installAnchor: path.join(scratch, INSPECT.anchor) }, registries: async () => ({ registry: null, fallbackRegistries: [], resolved: null }) }
-    return PluginManager.prototype.inspect.call(self, dir)
-  })
-}
 
 export function registerPackageCases() {
   const row = (part, title, fn) => caseTest('HOST-EP-03', part, title, fn)

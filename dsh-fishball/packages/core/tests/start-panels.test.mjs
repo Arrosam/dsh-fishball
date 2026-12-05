@@ -1,4 +1,6 @@
-// Core's patch composed by the real DSH host; the Task board amenity's contribution is scripted.
+// Core's patch composed by the real DSH host; the Task board amenity's contribution is scripted. Since
+// the owner's decision of 2026-12-05 core's own patch inserts the fishball-taskboard row (core depends
+// on and bundles the amenity), so a Fishball DSH always has it; the amenity alone inserts it too.
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
@@ -71,12 +73,12 @@ function applyWorkspaceProvider(ctx) {
   }).apply(ctx)
 }
 
-async function startContributions({ fishball, boardEnabled }) {
+async function startContributions({ fishball, boardAlone }) {
   const startedBundles = [...HOST_BUNDLES.map(dir => manifest(dir).name)]
-  if (boardEnabled) startedBundles.push(BOARD.row)
+  if (boardAlone) startedBundles.push(BOARD.row)
   if (fishball) startedBundles.push(manifest(CORE).name)
-  // Model only an amenity's contributed row and guide entry, not its package or runtime.
-  const amenityLayer = boardEnabled ? [{ insert: [{ id: BOARD.row, name: BOARD.row }] }] : []
+  // The amenity installed on its own: model only its own patch's row and guide entry, not its package or runtime.
+  const amenityLayer = boardAlone ? [{ insert: [{ id: BOARD.row, name: BOARD.row }] }] : []
   const rows = [...activeRows(await patches.compose(amenityLayer, ...(fishball ? [coreLayer] : [])), {
     get: key => key === 'profileContext' ? { name: PROFILE, startedBundles } : undefined,
   })]
@@ -119,16 +121,16 @@ async function startContributions({ fishball, boardEnabled }) {
 }
 
 for (const scenario of [
-  { name: 'ordinary DSH', fishball: false, boardEnabled: false },
-  { name: 'Fishball with Task board enabled', fishball: true, boardEnabled: true },
-  { name: 'Fishball without the Task board amenity', fishball: true, boardEnabled: false },
+  { name: 'ordinary DSH', fishball: false, boardAlone: false },
+  { name: 'Fishball (core inserts the Task board row)', fishball: true, boardAlone: false },
+  { name: 'the Task board amenity installed alone', fishball: false, boardAlone: true },
 ]) {
   caseTest('START-PANELS-DT-01', scenario.name, 'composes Workspace files and Task board contributions', async (t) => {
     const { start, filesTab, filesCommand } = await startContributions(scenario)
     const workspaceAvailable = !scenario.fishball
     await t.test('Start pane entries', () => {
       assert.equal(start.includes(WORKSPACE.title), workspaceAvailable, WORKSPACE.title)
-      assert.equal(start.includes(BOARD.title), scenario.boardEnabled, BOARD.title)
+      assert.equal(start.includes(BOARD.title), scenario.fishball || scenario.boardAlone, BOARD.title)
     })
     await t.test('Workspace files command, palette registration, and keyboard shortcut', () => {
       // DSH dispatches bindings and populates the palette from the same command registration.

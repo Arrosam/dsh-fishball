@@ -10,6 +10,7 @@
 import fs from 'node:fs'
 import path from 'node:path'
 import { dshPackageDir, importDsh } from 'fishball-test-helpers/dsh'
+import { TempDirsHelper } from 'fishball-test-helpers/temp-dirs'
 
 export const CORE_FILES = Object.freeze({
   dir: path.join(import.meta.dirname, '..', '..'),
@@ -68,6 +69,24 @@ export async function resolvedWith(value, profileContext) {
   try { return interpolate(ctx, { value }).value } finally { await ctx.fiber?.dispose?.() }
 }
 
+/** DSH's own path inspection (the Plugins page's add): its answers for a bundle (dsh-plugin-manager). */
+export const INSPECT = Object.freeze({ manager: 'dsh-plugin-manager', refused: 'refused', tempPrefix: 'fbtest-core-inspect-', manifest: 'package.json', anchor: 'anchor.json', profileName: 'fbtest-inspect-profile' })
+
+/** DSH's own inspection of a local package folder (the Plugins page's add), in a throwaway profile; nothing is fetched. */
+export async function dshInspect(dir) {
+  const { PluginManager } = await importDsh(INSPECT.manager)
+  return new TempDirsHelper().within(INSPECT.tempPrefix, (scratch) => {
+    fs.writeFileSync(path.join(scratch, INSPECT.manifest), JSON.stringify({ name: INSPECT.profileName, dependencies: {} }))
+    fs.writeFileSync(path.join(scratch, INSPECT.anchor), JSON.stringify({ dependencies: {} }))
+    // Only the fields inspect() reads for a local path; registries are answered empty, so nothing is fetched.
+    const self = { profile: { dir: scratch, installAnchor: path.join(scratch, INSPECT.anchor) }, registries: async () => ({ registry: null, fallbackRegistries: [], resolved: null }) }
+    return PluginManager.prototype.inspect.call(self, dir)
+  })
+}
+
+/** The import specifiers one source text names (the same pattern coreImports scans with). */
+export const specifiersIn = (text) => [...text.matchAll(F.specifier)].map((m) => m[1])
+
 /** Every import specifier of core's shipped source files: `{file, specifier}` (paths relative to core). */
 export function coreImports() {
   const found = []
@@ -76,7 +95,7 @@ export function coreImports() {
       if (F.scanSkip.includes(e.name)) continue
       const file = path.join(dir, e.name)
       if (e.isDirectory()) visit(file)
-      else if (F.source.test(file)) for (const m of fs.readFileSync(file, F.encoding).matchAll(F.specifier)) found.push({ file: path.relative(F.dir, file), specifier: m[1] })
+      else if (F.source.test(file)) for (const specifier of specifiersIn(fs.readFileSync(file, F.encoding))) found.push({ file: path.relative(F.dir, file), specifier })
     }
   }
   visit(F.dir)

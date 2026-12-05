@@ -26,7 +26,10 @@ import { load, pluginWorld, scopeOf } from './worlds.mjs'
 const STATES = Object.values(PACKAGE_STATE)
 const sorted = (names) => [...new Set(names)].sort()
 const show = (value) => JSON.stringify(value)
-/** Earlier-protected bundles a child really holds as packages (the set it places). */
+/**
+ * Earlier-protected bundles a child really holds as packages: the set it places (fishball-core) and
+ * the withdrawn fishball-amenities, which a child an earlier instance set up holds until its next start.
+ */
 const PLACED_SET = Object.freeze(['fishball-amenities', 'fishball-core'])
 
 /** A child holding every member (in each state in turn), the placed set, the toggle fixture and a third-party bundle. */

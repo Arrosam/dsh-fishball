@@ -5,7 +5,7 @@ The instance's hosted-child composition with the **real** `fishball-core` from t
 ## What it tests
 
 The instance's public `composedProfile` (manifest export `./native-runtime`) does what a start does
-without launching anything: layout, placement of fishball-amenities and fishball-core from the Fishball sources, profile load and launch overlay. Its result is composed with each SDK's own
+without launching anything: layout, placement of fishball-core (which bundles the amenities) from the Fishball sources, profile load and launch overlay. Its result is composed with each SDK's own
 `dsh-app-boot`.
 
 - `tests/guards.test.mjs`: the guards come from core's own patch. `LITE-UC-03`, `LITE-EP-13` and
@@ -16,8 +16,8 @@ without launching anything: layout, placement of fishball-amenities and fishball
   SDK parses it); the policy is core's contract README "Guards" (`tests/support/constants.mjs` `POLICY`).
 - `tests/core-patch.test.mjs` (`HOST-EP-03 row 7`): core's patch rows as each SDK parses them (the
   guards path row, the unified UI rows into their own `ui/` packages, no slim rows, the
-  `fishball-core/main` row). A placed child enables fishball-amenities before fishball-core;
-  Fishball UI and the amenity members are not independent bundles (fishball-board was removed on
+  `fishball-core/main` row). A placed child enables fishball-core alone, last;
+  Fishball UI and the amenity members core bundles are not independent bundles (fishball-board was removed on
   2026-11-30).
 - `tests/shipped-files.test.mjs` (`SHIP-UC-01`): the copy placed in the child is exactly
   `npm pack --dry-run --json` of the real core minus `README.md`, so the `!ui/tests/` exclusion

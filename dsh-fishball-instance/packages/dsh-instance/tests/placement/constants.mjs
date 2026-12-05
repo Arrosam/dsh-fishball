@@ -6,11 +6,18 @@
  *   or without a trailing '/') and everything under it, whatever the order, as npm pack reads it; a
  *   nonexistent exclusion is not refused; a name-prefix sibling is kept; a missing positive entry
  *   rejects PLACEMENT_SOURCE_UNAVAILABLE and a symlink in a shipped tree UNSAFE_PLACEMENT_SOURCE;
- * - placement (README "Placement", constants.js PLACEMENT): at every start fishball-amenities
- *   and fishball-core are copied into <profile>/vendor/<name> and <profile>/node_modules/<name>,
- *   declared file:./vendor/<name>, and appended to the bundles in that order. Their bundled
- *   dependencies go beside them, never as bundles; the record fishball-placement.json keeps the
- *   owner's switches. The old standalone fishball-ui is no longer placed;
+ * - placement (README "Placement", constants.js PLACEMENT): at every start fishball-core (the
+ *   hosted set alone since the owner's decision of 2026-12-05) is copied into
+ *   <profile>/vendor/<name> and <profile>/node_modules/<name>, declared file:./vendor/<name>, and
+ *   appended last to the bundles. Its bundled dependencies (fishball-heartbeat, fishball-taskboard,
+ *   fishball-consultant, fishball-shared) go beside it, never as bundles; the record
+ *   fishball-placement.json keeps the owner's switches. The old standalone fishball-ui is no longer
+ *   placed;
+ * - the withdrawn umbrella (2026-12-05): a child that declares fishball-amenities (registry spec,
+ *   file:./vendor copy or link: into the checkout) and/or selects it in dsh.profile.bundles neither
+ *   declares nor selects it after any start; its managed live link is removed, its owned copies
+ *   under vendor/ and node_modules/ too; other bundles keep their relative order with fishball-core
+ *   last; a child without it is unaffected; repeated starts are idempotent;
  * - the launch overlay (README "How it starts", R-HOST-04, design §6.2): HMR off, origin and port,
  *   the two instance rows, the isolation of instructions and skills; no guard row, no token.
  * Fixture paths are POSIX and converted to the platform separator by the cases.
@@ -111,16 +118,18 @@ export const REFUSALS = Object.freeze([
 
 // ------------------------------------------------------------------ the placed set (PLACE-*, PLAT-DT-01)
 
-/** The hosted set (README "Placement") and the retired standalone UI bundle. */
+const FAKE_REPO_PACKAGES = 'packages'
+
+/** The hosted set (README "Placement"), the retired standalone UI bundle and the withdrawn umbrella. */
 export const SET = Object.freeze({
-  amenities: 'fishball-amenities',
   core: 'fishball-core',
+  withdrawn: 'fishball-amenities',
   library: 'fishball-shared',
   retired: 'fishball-ui',
   version: '1.0.0-alpha.1',
   prefix: 'fishball-',
 })
-export const BUNDLES = Object.freeze([SET.amenities, SET.core])
+export const BUNDLES = Object.freeze([SET.core])
 /**
  * The package removed from the repository on 2026-11-30 (README "Plugins for Fishball"). A child an
  * earlier instance set up may still declare it, as a live link into the checkout's amenities/board
@@ -144,13 +153,25 @@ export const RETIRED_COPIES = Object.freeze({
   outsideVendor: 'outside vendor',
   content: 'index.js',
 })
-export const AMENITY_PACKAGES = Object.freeze(['fishball-heartbeat', 'fishball-taskboard'])
+/** The members fishball-core depends on and bundles (2026-12-05): placed beside it, never as bundles. */
+export const MEMBER_PACKAGES = Object.freeze(['fishball-heartbeat', 'fishball-taskboard', 'fishball-consultant'])
+
+/**
+ * The withdrawn umbrella in a child an earlier instance set up (PLACE-WITHDRAWN-*). `liveFolder`:
+ * where its live link pointed in the (fake, legacy-layout) checkout; `ownerBundle`: a bundle of the
+ * owner's own, whose place among the bundles must survive the withdrawal.
+ */
+export const WITHDRAWN = Object.freeze({
+  name: SET.withdrawn,
+  liveFolder: Object.freeze([FAKE_REPO_PACKAGES, SET.withdrawn]),
+  ownerBundle: 'fbtest-owner-bundle',
+})
 
 /** The fake dsh-fishball checkout FISHBALL_REPO points at: packages/<folder> per package. */
 export const FAKE_REPO = Object.freeze({
   env: 'FISHBALL_REPO',
   root: 'dsh-fishball',
-  packages: 'packages',
+  packages: FAKE_REPO_PACKAGES,
   coreFolder: 'core',
   modules: 'node_modules',
   patch: 'cordis.patch.yml',

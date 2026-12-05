@@ -34,6 +34,3 @@ export const CORE = Object.freeze({
   /** Core's own settings page root (F-SETTINGS, 1.34 item 4), a marker core ships. */
   corePage: 'data-fishball-core-settings',
 })
-
-/** DSH's own path inspection (the Plugins page's add): its answers for a bundle (dsh-plugin-manager). */
-export const INSPECT = Object.freeze({ refused: 'refused', tempPrefix: 'fbtest-core-inspect-', manifest: 'package.json', anchor: 'anchor.json', profileName: 'fbtest-inspect-profile' })

@@ -76,13 +76,16 @@ export const CHILD = Object.freeze({
   savedRecord: 'fishball-core/hosted-agent',
 })
 
-/** The placed bundles and their file-only dependencies (README "Placement"). */
+/**
+ * The placed bundles and their file-only dependencies (README "Placement"): fishball-core alone, which
+ * depends on and bundles the amenity packages since the owner's decision of 2026-12-05. The withdrawn
+ * umbrella stays protected (CHILD_OWN_BUNDLES) until a start removes it from an older child.
+ */
 const CORE_BUNDLE = 'fishball-core'
-const AMENITIES_BUNDLE = 'fishball-amenities'
 export const SET = Object.freeze({
   core: CORE_BUNDLE,
-  amenities: AMENITIES_BUNDLE,
-  placed: Object.freeze([AMENITIES_BUNDLE, CORE_BUNDLE]),
+  withdrawn: 'fishball-amenities',
+  placed: Object.freeze([CORE_BUNDLE]),
   amenityPackages: Object.freeze(['fishball-consultant', 'fishball-heartbeat', 'fishball-taskboard']),
   library: 'fishball-shared',
   retired: 'fishball-ui',
@@ -113,7 +116,7 @@ export const HTTP = Object.freeze({ ok: 200, seeOther: 303, badRequest: 400, for
  * included), and the set's member packages the instance places with it at every start (README
  * "Plugins for Fishball": the member libraries are never listed or uninstalled).
  */
-export const PROTECTED = Object.freeze([...SET.base, ...SET.placed, ...SET.amenityPackages, SET.library, SET.retired, SET.instance])
+export const PROTECTED = Object.freeze([...SET.base, ...SET.placed, SET.withdrawn, ...SET.amenityPackages, SET.library, SET.retired, SET.instance])
 /** DSH's cancelInstall outcomes (dsh-plugin-manager CancelInstallOutcome, both SDKs). */
 export const CANCEL_OUTCOMES = Object.freeze(['cancelled', 'too-late', 'not-running'])
 
@@ -471,8 +474,8 @@ export async function connectorEntries(host) {
 
 /**
  * A scratch checkout for FISHBALL_REPO with only core made incompatible (an engines.dsh range
- * no SDK meets). Amenities and its workspace packages are linked as siblings, and fishball-shared
- * is linked in node_modules. Placement reads those links without modifying the real checkout.
+ * no SDK meets). Core's bundled workspace packages (the amenities) are linked as siblings, and
+ * fishball-shared is linked in node_modules. Placement reads those links without modifying the real checkout.
  * Answers `{repo, remove}`.
  */
 export function incompatibleCoreRepo() {
@@ -482,10 +485,10 @@ export function incompatibleCoreRepo() {
   const source = (folder) => siblingPackage('fishball', folder)
   const core = path.join(packages, 'core')
   fs.cpSync(source('core'), core, { recursive: true, filter: (src) => path.basename(src) !== CHILD.nodeModules })
-  const amenities = readJson(path.join(source(SET.amenities), CHILD.manifest))
-  const bundledWorkspace = (amenities.bundleDependencies ?? []).filter((name) =>
-    name !== SET.library && amenities.dependencies?.[name] === amenities.version)
-  for (const name of [SET.amenities, ...bundledWorkspace]) fs.symlinkSync(source(name), path.join(packages, name), 'dir')
+  const coreManifest = readJson(path.join(core, CHILD.manifest))
+  const bundledWorkspace = (coreManifest.bundleDependencies ?? []).filter((name) =>
+    name !== SET.library && coreManifest.dependencies?.[name] === coreManifest.version)
+  for (const name of bundledWorkspace) fs.symlinkSync(source(name), path.join(packages, name), 'dir')
   const manifestFile = path.join(core, CHILD.manifest)
   const manifest = JSON.parse(fs.readFileSync(manifestFile, 'utf8'))
   manifest.engines = { ...manifest.engines, dsh: INCOMPATIBLE.impossibleEngine }

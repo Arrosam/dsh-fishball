@@ -49,7 +49,7 @@ eachSdk((sdk) => {
     assert.deepEqual(rows.filter((r) => r.id === CORE_ROWS.main.id).map((r) => r.name), [CORE_ROWS.main.name])
   }, { skip })
 
-  caseTest(sdk, 'HOST-EP-03', 7, 'a hosted child places amenities before core (core last), with an amenity member copied as a dependency, not selected or recorded, and no standalone fishball-ui', async (t) => {
+  caseTest(sdk, 'HOST-EP-03', 7, 'a hosted child places core as its only Fishball bundle (last), with an amenity member core bundles copied as a dependency, not selected or recorded, and no standalone fishball-ui', async (t) => {
     const c = await composeChild(sdk, cleanups(t))
     const manifest = readJson(path.join(c.profile, 'package.json'))
     const bundles = manifest.dsh.profile.bundles

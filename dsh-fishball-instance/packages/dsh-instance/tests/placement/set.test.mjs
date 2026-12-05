@@ -3,8 +3,9 @@
  * "./native-runtime": a start's layout, placement and profile load, no child process), with
  * FISHBALL_REPO pointing at a fake dsh-fishball checkout (subject.mjs fakeFishball).
  *
- * Requirements: README "Placement"; R-BND-01…03 and R-FB-12. Amenities precedes core, with
- * the amenity packages placed only as its dependencies. The standalone fishball-ui is retired.
+ * Requirements: README "Placement"; R-BND-01…03 and R-FB-12. fishball-core is the only placed
+ * bundle (2026-12-05), with its member packages placed only as its dependencies. The standalone
+ * fishball-ui is retired.
  *
  * - EP PLACE Q2 / Q1: which Fishball packages a child holds, and where;
  * - State transition PLACE restart: fresh → first compose → second compose on the same home;
@@ -18,7 +19,7 @@ import { caseTest, eachSdk } from '@dsh-instance/test-helpers/cases'
 import { show } from '@dsh-instance/test-helpers/json'
 import { cleanups, modeOf } from '@dsh-instance/test-helpers/scratch'
 import { packageFile } from '../support/instance.mjs'
-import { AMENITY_PACKAGES, BUNDLES, CHILD, CODE, FAKE_REPO, MANIFEST, SET } from './constants.mjs'
+import { BUNDLES, CHILD, CODE, FAKE_REPO, MANIFEST, MEMBER_PACKAGES, SET } from './constants.mjs'
 import {
   composeWorld, fishballBundles, placedCopy, placementRecord, placementRecordFile, profileBundles, profileManifest, deleteCopies, setProfileBundles, tracesOf,
 } from './subject.mjs'
@@ -44,25 +45,25 @@ function makeIncompatible(core) {
 
 eachSdk((sdk) => {
   // ============================================================== EP: what a child holds
-  caseTest(sdk, 'PLACE', 'Q2', 'amenities and core are the only Fishball bundles and end the composed profile list in that order', async (t) => {
+  caseTest(sdk, 'PLACE', 'Q2', 'core is the only Fishball bundle and ends the composed profile list', async (t) => {
     const world = await composeWorld(cleanups(t), sdk)
     await world.compose()
     const bundles = profileBundles(world.mainHome)
     assert.deepEqual(fishballBundles(world.mainHome), BUNDLES, show(bundles))
     assert.deepEqual(bundles.slice(-BUNDLES.length), BUNDLES, show(bundles))
   })
-  caseTest(sdk, 'PLACE', 'Q2 copies', 'both bundles are copied to vendor/ and node_modules/ and declared as vendor dependencies', async (t) => {
+  caseTest(sdk, 'PLACE', 'Q2 copies', 'the placed bundle is copied to vendor/ and node_modules/ and declared as a vendor dependency', async (t) => {
     const world = await composeWorld(cleanups(t), sdk)
     await world.compose()
     for (const name of BUNDLES) assertCopies(world.mainHome, name)
   })
-  caseTest(sdk, 'PLACE', 'Q1', 'the amenity packages and shared library are copied as dependencies, not enabled or recorded as bundles', async (t) => {
+  caseTest(sdk, 'PLACE', 'Q1', "core's member packages and shared library are copied as dependencies, not enabled or recorded as bundles", async (t) => {
     const world = await composeWorld(cleanups(t), sdk)
     await world.compose()
     const bundles = profileBundles(world.mainHome)
     const record = placementRecord(world.mainHome)?.[CHILD.record.key]
     assert.ok(Array.isArray(record), 'placement record has no bundle list')
-    for (const name of [...AMENITY_PACKAGES, SET.library]) {
+    for (const name of [...MEMBER_PACKAGES, SET.library]) {
       assertCopies(world.mainHome, name)
       assert.equal(bundles.includes(name), false, name + ' is a bundle')
       assert.equal(record.includes(name), false, name + ' is recorded as a bundle')
@@ -81,7 +82,7 @@ eachSdk((sdk) => {
   })
 
   // ============================================================== ST: the same placed set over two starts
-  caseTest(sdk, 'PLACE', 'restart', 'two starts on the same home keep the amenities/core order and do not revive standalone fishball-ui', async (t) => {
+  caseTest(sdk, 'PLACE', 'restart', 'two starts on the same home keep core last and do not revive standalone fishball-ui', async (t) => {
     const world = await composeWorld(cleanups(t), sdk)
     for (const start of ['first', 'second']) {
       await world.compose()
@@ -91,7 +92,7 @@ eachSdk((sdk) => {
   })
 
   // ============================================================== DT: PLAT-DT-01
-  caseTest(sdk, 'PLAT-DT-01', 1, 'first placement: amenities and core enabled, and recorded in a format-1 record readable by the owner only (0600)', async (t) => {
+  caseTest(sdk, 'PLAT-DT-01', 1, 'first placement: core enabled, and recorded in a format-1 record readable by the owner only (0600)', async (t) => {
     const world = await composeWorld(cleanups(t), sdk)
     await world.compose()
     const record = placementRecord(world.mainHome)
@@ -113,8 +114,8 @@ eachSdk((sdk) => {
       whileDown(world.mainHome)
       await world.compose()
       assertCopies(world.mainHome, SET.core)
-      assert.deepEqual(fishballBundles(world.mainHome), on ? BUNDLES : [SET.amenities], show(profileBundles(world.mainHome)))
-      assert.deepEqual(placementRecord(world.mainHome)?.[CHILD.record.key], BUNDLES, 'both still recorded')
+      assert.deepEqual(fishballBundles(world.mainHome), on ? BUNDLES : [], show(profileBundles(world.mainHome)))
+      assert.deepEqual(placementRecord(world.mainHome)?.[CHILD.record.key], BUNDLES, 'still recorded')
       if (on) assert.equal(profileBundles(world.mainHome).at(-1), SET.core, 'core last')
     })
   }

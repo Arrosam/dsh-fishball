@@ -28,7 +28,8 @@ export function registerDocCases() {
     assert.deepEqual(unreleasedAddOperands(doc), [])
   })
   for (const set of SETS) {
-    releaseCase(CASE.docFresh, set.key, `${set.key} offline block as written on a fresh profile: exit 0 twice on pnpm's own store, no request; with the release folder kept, a later --offline add of ${set.other} from elsewhere exits 0 on the same store`, () => withScratch((scratch) => withCountingProxy(async (proxy, hits) => {
+    const laterTitle = set.other === null ? '' : `; with the release folder kept, a later --offline add of ${set.other} from elsewhere exits 0 on the same store`
+    releaseCase(CASE.docFresh, set.key, `${set.key} offline block as written on a fresh profile: exit 0 twice on pnpm's own store, no request${laterTitle}`, () => withScratch((scratch) => withCountingProxy(async (proxy, hits) => {
       const copy = copyRelease(scratch)
       const profile = new DocProfileHelper(scratch, proxy)
       const block = offlineBlock(docLines(RELEASE.install, copy), set.pkgs)
@@ -42,6 +43,8 @@ export function registerDocCases() {
         assert.equal(profile.storeDir(), store, what + ': node_modules moved to another store')
         assert.deepEqual(hits, [], what + ': a network request was sent')
       }
+      // The standalone set has no other plugin to add later: core's tarball carries every amenity.
+      if (set.other === null) return
       const later = path.join(scratch, INSTALL_DOC.laterDir, tarballName(set.other))
       fs.mkdirSync(path.dirname(later))
       fs.copyFileSync(tarballPath(set.other, copy), later)

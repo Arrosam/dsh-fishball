@@ -6,7 +6,7 @@
  *
  * Only what applies to this repository is kept from the old test/v3/release/pack suite: since the
  * split (a9c8832) this repo packs one tarball, dsh-instance; the connector and Fishball tarballs
- * are their repositories' releases. The instance carries fishball-amenities and fishball-core in bundled/.
+ * are their repositories' releases. The instance carries fishball-core (which bundles the amenities) alone in bundled/.
  *
  * Techniques: EP per rule over the one tarball, BVA (sha line shape; engines.dsh just below its
  * bound), State Transition under --check (layout removed/added → restored). Tarball checksum state
@@ -135,7 +135,7 @@ eachSdk((sdk) => {
   // PLAT-EP-07 row 5 (P-1 mechanism B), on this release: the instance lists no library dependency
   // any more (it imports no dsh-connector-shared: 98f0b93 / src/native-runtime/placement.js
   // librarySources is empty), so it bundles none; the hosted set members bundle their own libraries.
-  caseTest(sdk, 'PLAT-EP-07', 5, "every importer's tarball carries real copies of its bundled libraries (P-1 mechanism B), including the packages inside the amenities umbrella", (t) => {
+  caseTest(sdk, 'PLAT-EP-07', 5, "every importer's tarball carries real copies of its bundled libraries (P-1 mechanism B), including the amenity packages inside fishball-core", (t) => {
     const m = manifest()
     const files = filesOf(tarball())
     for (const dep of Object.keys(m.dependencies ?? {})) {

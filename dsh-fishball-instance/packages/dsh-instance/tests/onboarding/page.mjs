@@ -4,7 +4,24 @@ import { json as jsonResponse, openPage, trackLocale } from '@dsh-instance/test-
 import { primitivesFor } from '@dsh-instance/test-helpers/primitives'
 import { findAll, textOf } from '@dsh-instance/test-helpers/react-shim'
 import { PACKAGE_DIR } from '../support/instance.mjs'
-import { FIXTURE, INSTANCE_ROUTES, ONBOARDING_ROUTES, PORTAL, UI_ATTR, WATCHDOG_NS, WATCHDOG_STATE } from './constants.mjs'
+import { FIXTURE, INSTANCE_ROUTES, ONBOARDING_ROUTES, PORTAL, UI_ATTR, UI_STEP, WATCHDOG_NS, WATCHDOG_STATE } from './constants.mjs'
+
+/** The onboarding steps in the order the forward button walks them. */
+export const STEP_ORDER = Object.freeze([UI_STEP.fishballModel, UI_STEP.watchdog, UI_STEP.memory, UI_STEP.welcome])
+
+/** Waits until exactly one step `step` is shown. */
+export async function waitForStep(page, step) {
+  assert.ok(await page.until(() => page.byAttr(UI_ATTR.step, step).length === 1), 'expected step ' + step + '; text: ' + page.text())
+}
+
+/** Walks forward from the first step to `step` with the forward button. */
+export async function advanceTo(page, step) {
+  await waitForStep(page, STEP_ORDER[0])
+  for (let i = 0; i < STEP_ORDER.indexOf(step); i += 1) {
+    await page.press(page.byAttr(UI_ATTR.next)[0])
+    await waitForStep(page, STEP_ORDER[i + 1])
+  }
+}
 
 /**
  * Scripted DSH main page for `packages/dsh-instance/client.js` + `client.onboarding.js`.
@@ -326,7 +343,7 @@ export async function openOnboardingPage(t, sdk, {
       : {}),
   }
 
-  const { missingKeys, decorateLocale } = trackLocale()
+  const { missingKeys, registeredDicts, decorateLocale } = trackLocale()
   const page = await openPage(t, {
     sdk, packageDir: PACKAGE_DIR, id: FIXTURE.rowId, entry: FIXTURE.entryFile, lang, base: FIXTURE.pageBase,
     primitives: (React) => primitivesFor(sdk, React, { modal: true }),
@@ -353,6 +370,8 @@ export async function openOnboardingPage(t, sdk, {
     world,
     shim,
     missingKeys,
+    /** Every locale dictionary the page's clients registered, by namespace: { [ns]: { [lang]: { [key]: text } } }. */
+    registeredDicts,
     portalRegistrations,
     portalHolds,
     get gate() { return activeGate },

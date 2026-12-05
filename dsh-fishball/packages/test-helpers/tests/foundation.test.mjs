@@ -32,7 +32,7 @@ test('HLP-CASE-BVA-01 case names: a digit row is "row n", any other part as give
 })
 
 test('HLP-PKG-EP-01 the catalogue finds Fishball packages by name (fishball-ui inside core\'s folder too), their exports, and the helpers declare no dependency', () => {
-  for (const name of [T.core, T.ui, 'fishball-heartbeat', 'fishball-consultant', 'fishball-amenities', 'fishball-shared', T.self]) assert.ok(packages().has(name), name)
+  for (const name of [T.core, T.ui, 'fishball-heartbeat', 'fishball-taskboard', 'fishball-consultant', 'fishball-shared', T.self]) assert.ok(packages().has(name), name)
   const core = packageByName(T.core)
   const ui = packageByName(T.ui)
   assert.equal(path.dirname(ui.abs), core.abs, "fishball-ui is its own package inside core's folder")

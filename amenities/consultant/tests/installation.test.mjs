@@ -27,7 +27,7 @@ const ORDER = 4200
 const RETIRED_INJECTS = Object.freeze(['storage', 'storageDomain', 'connection'])
 const ANSWER = Object.freeze({ ok: true, advice: 'Prefer plan B.' })
 const QUESTION = 'Which migration is easier to roll back?'
-const CLIENT = Object.freeze({ row: 'plugins.row.config', editor: 'fishball.settings.editor', rowKeys: ['fishball-consultant#fishball-consultant', 'fishball-amenities#fishball-consultant'] })
+const CLIENT = Object.freeze({ row: 'plugins.row.config', editor: 'fishball.settings.editor', rowKeys: ['fishball-consultant#fishball-consultant', 'fishball-core#fishball-consultant'] })
 
 describe('package', () => {
   test('EP: exports include ./advisor, ., ./client and ./package.json; the only peer is schemastery', () => {
@@ -156,7 +156,8 @@ describe('advisor and browser rows', () => {
     assert.deepEqual([plugin.name, [...plugin.inject]], [NAME, ['slots', 'locale', 'configForms']])
     plugin.apply(ctx)
     assert.deepEqual(served, [[NAME]])
-    assert.deepEqual(registered.filter((s) => s.name === CLIENT.row).map((s) => s.key), CLIENT.rowKeys)
+    // One key per installation mode: the package alone, or through fishball-core (order not required).
+    assert.deepEqual(registered.filter((s) => s.name === CLIENT.row).map((s) => s.key).sort(), [...CLIENT.rowKeys].sort())
     assert.deepEqual(registered.filter((s) => s.name === CLIENT.editor).map((s) => s.id), [NAME])
   })
 })
