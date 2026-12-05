@@ -47,7 +47,6 @@ window.__ModuleLoader__.load({
         `${[S.toggle, S.link, S.groupToggle, S.select, S.quote, S.input, S.count, S.pulseTile, S.rowTitle, S.rowPath, S.tile, S.crumb, S.ancestor, S.folder, S.reveal].map((name) => `.${name}:focus-visible`).join(',')},.${S.root} summary:focus-visible{${focusRing}}`,
         `.${S.screen}{display:flex;flex-direction:column;gap:12px;min-width:0;overflow-wrap:anywhere}`,
         `.${S.screen} :is(h3,p){margin:0}`,
-        `.${S.bar}{display:flex;align-items:center;gap:8px;flex-wrap:wrap}`,
         `.${S.heading}{margin:0;font:var(--dsw-font-s-strong-14);flex:1;min-width:0}`,
         // A screen's header: the heading and the corner control, which never wraps and sits at the top
         // right, so a screen switch never moves it.

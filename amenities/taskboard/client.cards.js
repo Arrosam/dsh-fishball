@@ -11,11 +11,12 @@ window.__ModuleLoader__.load({
       React, h, ui, BOARD, S, HOOK, statuses, list, request, outcomeOf, isOpen, openStatusesOf, statusText,
       classes, projectTarget, button, iconButton, chevron, disclosure, Chip, codePoints, overChars, sendable,
       SessionList, wakeText, runningText, runningOf, countText, tallyText, Glyph, DeleteDialog, marked,
-      StepBadge, LoopMark, sessionsOfStep, isStepReview, currentStepsOf, REVIEW_DECISION, Approve,
+      FolderSection, FolderRow, StepBadge, LoopMark, sessionsOfStep, isStepReview, currentStepsOf,
+      REVIEW_DECISION, Approve,
     }) {
       const {
-        IconArchiveOutlineRegular, IconCheckCircleFillRegular, IconChevronRightOutlineRegular,
-        IconCloseCircleFillRegular, IconCloseOutlineRegular, IconRefreshOutlineRegular,
+        IconArchiveOutlineRegular, IconCheckCircleFillRegular, IconCloseCircleFillRegular,
+        IconCloseOutlineRegular, IconRefreshOutlineRegular,
       } = ui
       /** The quote mark at a card's top right: what activating the card does. */
       const QuoteGlyph = () => h('span', { className: S.quoteMark, 'aria-hidden': true },
@@ -290,15 +291,10 @@ window.__ModuleLoader__.load({
       function FolderRows({ view, children }) {
         const { t } = view
         if (children.length === 0) return null
-        return h('div', { className: S.folders },
-          h('div', { className: S.sectionBar }, h('h3', null, t('projects'))),
-          h('ul', { className: S.list }, children.map((project) => h('li', { key: project.id },
-            h(BOARD.native.button, {
-              type: BOARD.button.type, className: S.folder, 'aria-label': project.name + BOARD.listSeparator + tallyText(t, project.subtree), ...projectTarget(view, project),
-            },
-            h('span', { className: S.folderIcon }, h(Glyph, { glyph: BOARD.folderGlyph })),
-            h('span', { className: S.grow }, h('strong', null, project.name), h('span', { className: S.tally }, tallyText(t, project.subtree))),
-            h('span', { className: S.ahead, 'aria-hidden': true }, h(IconChevronRightOutlineRegular, { size: BOARD.smallIcon })))))))
+        return h(FolderSection, { title: t('projects') }, h('ul', { className: S.list }, children.map((project) => h(FolderRow, {
+          key: project.id, glyph: BOARD.folderGlyph, name: project.name, line: tallyText(t, project.subtree),
+          attrs: { 'aria-label': project.name + BOARD.listSeparator + tallyText(t, project.subtree), ...projectTarget(view, project) },
+        }))))
       }
 
       /**

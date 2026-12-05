@@ -10,7 +10,7 @@ window.__ModuleLoader__.load({
     function part({
       React, h, ui, BOARD, S, HOOK, list, isOpen, openOf, isCompleted, openStatusesOf, statusText, classes,
       joinText, countLabel, projectTarget, iconButton, Empty, Fish, SessionList, wakeText, runningText,
-      runningOf, countText, tallyText, Glyph, needsOf,
+      runningOf, countText, tallyText, Glyph, FolderIcon, needsOf,
     }) {
       const { IconCloseOutlineRegular } = ui
       /** What keeps an open task going, or what it waits on, in one phrase. */
@@ -64,7 +64,7 @@ window.__ModuleLoader__.load({
       /** One Home tile: a glyph, a name, an optional badge, then its lines. `label` names the whole tile for screen readers. */
       const Tile = ({ glyph, name, badge, label, className, attrs, onClick, children }) => h('li', null, h(BOARD.native.button, {
         type: BOARD.button.type, className: classes(S.tile, className), 'aria-label': label, onClick, ...attrs,
-      }, h('span', { className: S.tileHead }, h('span', { className: S.folderIcon }, h(Glyph, { glyph, size: BOARD.folderGlyph.size })), h('strong', null, name), badge), children))
+      }, h('span', { className: S.tileHead }, h(FolderIcon, { glyph }), h('strong', null, name), badge), children))
       /** Names joined on one quiet line (a tile's child folders or procedures). */
       const NamesLine = ({ items }) => (items.length > 0 ? h('span', { className: S.tileSub }, items.map((item) => item.name).join(BOARD.textSeparator)) : null)
 

@@ -242,7 +242,7 @@ window.__ModuleLoader__.load({
         /** A settings write's success copy (in the owner actions' shape). */
         settingCopy: Object.freeze({ done: 'settingSaved' }),
         css: Object.freeze({
-          root: 'fb-tb', bar: 'fb-tb-bar', heading: 'fb-tb-heading', list: 'fb-tb-list', head: 'fb-tb-head',
+          root: 'fb-tb', heading: 'fb-tb-heading', list: 'fb-tb-list', head: 'fb-tb-head',
           card: 'fb-tb-card', title: 'fb-tb-title', memoText: 'fb-tb-memo-text', meta: 'fb-tb-meta', note: 'fb-tb-note', noteBox: 'fb-tb-note-box',
           clamp: 'fb-tb-clamp', link: 'fb-tb-link',
           chip: 'fb-tb-chip', summary: 'fb-tb-summary', counts: 'fb-tb-counts', count: 'fb-tb-count', scope: 'fb-tb-scope', tally: 'fb-tb-tally',

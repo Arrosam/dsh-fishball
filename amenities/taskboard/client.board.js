@@ -137,12 +137,13 @@ window.__ModuleLoader__.load({
           flip: (key) => setFlips((current) => { const next = new Set(current); if (!next.delete(key)) next.add(key); return next }),
         }
         const settings = cornerButton(t('boardSettings'), IconSettingsOutlineRegular, () => go(BOARD.screen.settings), BOARD.action.settings)
+        const procedures = cornerButton(t('procedures'), FlowIcon, view.openProcedures, BOARD.action.procedures)
         const frame = { key: screen, t, focus: places.moved, headingRef: places.scrollport.heading, lines }
         // Home is the cockpit (docs/design/taskboard-home): its band, the procedures beside settings, no breadcrumb.
         if (here === BOARD.home) {
           return framed(h(Screen, {
             ...frame, title: t('title'), band: h(Pulse, { view, counts: board.home }),
-            corner: h(Corner, null, cornerButton(t('procedures'), FlowIcon, view.openProcedures, BOARD.action.procedures), settings),
+            corner: h(Corner, null, procedures, settings),
           }, h(Home, { view, board })))
         }
         const direct = board.tasks.filter((task) => task.project_id === here)
@@ -155,7 +156,7 @@ window.__ModuleLoader__.load({
           back: { label: t('back'), onClick: () => visit({ at: project.parent_project_id ?? BOARD.home, back: true }) },
           band: h(Summary, { view, counts: project.subtree, direct }),
           corner: h(Corner, null,
-            cornerButton(t('procedures'), FlowIcon, view.openProcedures, BOARD.action.procedures),
+            procedures,
             here === board.defaultProjectId ? null : iconButton(t('deleteProject'), IconTrashOutlineRegular, deletion.ask, { [HOOK.action]: BOARD.action.deleteProject, disabled: write.busy })),
         },
         h(FolderRows, { view, children }),
@@ -164,8 +165,7 @@ window.__ModuleLoader__.load({
         deletion.preview ? h(ProjectDeleteDialog, { view, deletion }) : null))
       }
 
-      function makeTab(ctx, feed) {
-        const t = ctx.locale.bind(BOARD.locale)
+      function makeTab(ctx, feed, t) {
         /**
          * The tab on one session: the board itself only on the manager's conversation, a short note on
          * any other (the board's data is never drawn there). `inputActions` is that session's composer.
@@ -173,14 +173,15 @@ window.__ModuleLoader__.load({
         return function TaskboardTab({ sessionId, inputActions }) {
           const language = useLanguage(ctx)
           const { board, lost, closed, unavailable } = useFeed(feed)
-          if (board === undefined) return h(Root, { mode: BOARD.mode.view }, h(Notice, { text: unavailable ? t('unavailable') : lost ? t(closed ? 'closed' : 'lost') : t('loading') }))
-          if (board.managerSessionId !== sessionId) return h(Root, { mode: BOARD.mode.view }, h(Notice, { text: t('foreign'), extra: { [HOOK.foreign]: true } }))
+          // Without the board, the tab holds one line in the board's root.
+          const note = (notice) => h(Root, { mode: BOARD.mode.view }, h(Notice, notice))
+          if (board === undefined) return note({ text: unavailable ? t('unavailable') : lost ? t(closed ? 'closed' : 'lost') : t('loading') })
+          if (board.managerSessionId !== sessionId) return note({ text: t('foreign'), extra: { [HOOK.foreign]: true } })
           return h(ManagerBoard, { t, board, lost, closed, language, inputActions })
         }
       }
 
-      function makeHeaderEntry(ctx, feed) {
-        const t = ctx.locale.bind(BOARD.locale)
+      function makeHeaderEntry(ctx, feed, t) {
         /**
          * The checklist button, only on the manager's conversation: it needs the board's
          * `managerSessionId`, so a mounted entry holds the board feed like a mounted tab does.
@@ -211,10 +212,10 @@ window.__ModuleLoader__.load({
           id: BOARD.name, kind: BOARD.kind, keepMounted: true, title: () => t('title'),
           guide: [{ id: BOARD.guide.id, order: BOARD.guide.order, title: () => t('title'), description: () => t('guideDescription'), icon: IconChecklistOutlineRegular }],
         }), BOARD.name + ': tab type')
-        ctx.effect(() => ctx.slots.inject(BOARD.tabSlot, () => ctx.slots.register({ name: BOARD.tabSlot, key: BOARD.name, locale: BOARD.locale }, makeTab(ctx, feed))), BOARD.name + ': tab body')
+        ctx.effect(() => ctx.slots.inject(BOARD.tabSlot, () => ctx.slots.register({ name: BOARD.tabSlot, key: BOARD.name, locale: BOARD.locale }, makeTab(ctx, feed, t))), BOARD.name + ': tab body')
         ctx.effect(() => ctx.slots.inject(BOARD.header.slot, () => ctx.slots.register({
           name: BOARD.header.slot, id: BOARD.header.id, order: BOARD.header.order, locale: BOARD.locale,
-        }, makeHeaderEntry(ctx, feed))), BOARD.name + ': header entry')
+        }, makeHeaderEntry(ctx, feed, t))), BOARD.name + ': header entry')
         ctx.effect(() => ctx.slots.inject(BOARD.waitingSlot, () => ctx.slots.register({
           name: BOARD.waitingSlot, id: BOARD.name, locale: BOARD.locale,
         }, makeReviewRow(ctx, t))), BOARD.name + ': chat review row')

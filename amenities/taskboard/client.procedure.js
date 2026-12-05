@@ -9,12 +9,9 @@ window.__ModuleLoader__.load({
   factory() {
     function part({
       React, h, ui, BOARD, S, HOOK, list, vocabText, classes, joinText, button, iconButton, Chip, Empty,
-      SessionList, Glyph, glyphIcon, DeleteDialog, Screen,
+      SessionList, Glyph, glyphIcon, DeleteDialog, FolderSection, FolderRow, Screen,
     }) {
-      const {
-        IconChevronRightOutlineRegular, IconCloseOutlineRegular, IconPlusOutlineRegular,
-        IconTrashOutlineRegular,
-      } = ui
+      const { IconCloseOutlineRegular, IconPlusOutlineRegular, IconTrashOutlineRegular } = ui
       const StepBadge = ({ t, state }) => h('span', { className: S.stepBadge, [HOOK.stepState]: state },
         state === BOARD.procedure.step.done ? h(Glyph, { glyph: BOARD.tickGlyph, size: BOARD.glyphPx.step }) : null, vocabText(t, BOARD.vocab.step, state))
       /** A step that ends in the owner's review: the loop mark of the approved mock. */
@@ -92,14 +89,12 @@ window.__ModuleLoader__.load({
           groups.map((group, index) => {
             const items = library.filter((item) => item.project_id === group.id)
             if (index > 0 && items.length === 0) return null
-            return h('div', { key: String(group.id), className: S.folders },
-              h('div', { className: S.sectionBar }, h('h3', null, group.label),
-                index === 0 ? button(plusLabel(t('newProcedure')), () => open({ project_id: group.id }), { variant: BOARD.variant.outline, [HOOK.action]: BOARD.action.newProcedure }) : null),
-              items.length === 0 ? h(Empty, { t }) : h('ul', { className: S.list }, items.map((item) => h('li', { key: item.id },
-                h(BOARD.native.button, { type: BOARD.button.type, className: S.folder, [HOOK.procedure]: item.id, onClick: () => open(item) },
-                  h('span', { className: S.folderIcon }, h(Glyph, { glyph: BOARD.flowGlyph, size: BOARD.folderGlyph.size })),
-                  h('span', { className: S.grow }, h('strong', null, item.name), h('span', { className: S.tally }, joinText(stagesText(t, item.stages.length), outlineOf(item.stages)))),
-                  h('span', { className: S.ahead, 'aria-hidden': true }, h(IconChevronRightOutlineRegular, { size: BOARD.smallIcon })))))))
+            const tools = index === 0 ? button(plusLabel(t('newProcedure')), () => open({ project_id: group.id }), { variant: BOARD.variant.outline, [HOOK.action]: BOARD.action.newProcedure }) : null
+            return h(FolderSection, { key: String(group.id), title: group.label, tools },
+              items.length === 0 ? h(Empty, { t }) : h('ul', { className: S.list }, items.map((item) => h(FolderRow, {
+                key: item.id, glyph: BOARD.flowGlyph, name: item.name, line: joinText(stagesText(t, item.stages.length), outlineOf(item.stages)),
+                attrs: { [HOOK.procedure]: item.id, onClick: () => open(item) },
+              }))))
           }))
       }
 

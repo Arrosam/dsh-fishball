@@ -8,7 +8,11 @@ window.__ModuleLoader__.load({
   chunk: 'client.kit.js',
   factory() {
     function part({ React, h, ui, BOARD, en, S, HOOK }) {
-      const { Button, IconChevronDownOutlineRegular, IconTrashOutlineRegular, Tooltip } = ui
+      const {
+        Button, IconChevronDownOutlineRegular, IconChevronRightOutlineRegular, IconTrashOutlineRegular,
+        Tooltip,
+      } = ui
+      /** Every status in the board's order: the open ones, then the closed ones. */
       const statuses = [...BOARD.open, ...BOARD.closed]
 
       const url = (path) => new URL(path, document.baseURI)
@@ -161,6 +165,16 @@ window.__ModuleLoader__.load({
         glyph.paths.map((d) => h('path', { key: d, d, stroke: 'currentColor', strokeWidth: glyph.stroke, strokeLinecap: 'round', strokeLinejoin: 'round' })))
       /** A glyph as an Icon component (`{size}`), for iconButton. */
       const glyphIcon = (glyph) => ({ size }) => h(Glyph, { glyph, size })
+      /** A row's icon box: a glyph at the folder icon's size (a folder or procedure row, a Home tile). */
+      const FolderIcon = ({ glyph }) => h('span', { className: S.folderIcon }, h(Glyph, { glyph, size: BOARD.folderGlyph.size }))
+      /** A titled list of rows (a Project's child Projects, one scope of the procedure library), `tools` beside its title. */
+      const FolderSection = ({ title, tools, children }) => h('div', { className: S.folders },
+        h('div', { className: S.sectionBar }, h('h3', null, title), tools), children)
+      /** One row that opens what it names: its glyph, its name over `line`, then the chevron; `attrs` are its hooks and press. */
+      const FolderRow = ({ glyph, name, line, attrs }) => h('li', null, h(BOARD.native.button, { type: BOARD.button.type, className: S.folder, ...attrs },
+        h(FolderIcon, { glyph }),
+        h('span', { className: S.grow }, h('strong', null, name), h('span', { className: S.tally }, line)),
+        h('span', { className: S.ahead, 'aria-hidden': true }, h(IconChevronRightOutlineRegular, { size: BOARD.smallIcon }))))
 
       /**
        * A deletion's modal confirmation: its title, the facts the owner confirms (label key, value) and
@@ -196,6 +210,7 @@ window.__ModuleLoader__.load({
         iconButton, chevron, disclosure, Chip, Notice, Empty, Section, Fish, codePoints, overChars, sendable,
         SessionList, wakeText, runningText, runningOf, countText, tallyText, Glyph, glyphIcon, DeleteDialog,
         marked, attr, Root,
+        FolderIcon, FolderSection, FolderRow,
       }
     }
     return { part }
