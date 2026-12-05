@@ -539,6 +539,13 @@ settled stop); optional owner review per step; skip, redo and revise only throug
 Awaiting review only after the last stage. The v3 board is wiped once (alpha policy). See
 [the Task Board contract §9](<docs/plugins/fishball-taskboard.md#9-procedures>).
 
+## Task Board Home: the cockpit
+
+The owner sent the procedure review back because Home looked like a Project page. The approved
+[Home design](<../docs/design/taskboard-home/README.md>) (2026-12-05) makes Home a cockpit: a dark
+band with one numeral per open status, Needs you / Running / Blocked rows across Projects, and Project
+tiles. Project pages keep the breadcrumb and folder layout. Every progress or status bar is removed.
+
 ## Task Board selective v2 restoration
 
 Its task tree and migrated store are superseded by [Task Board v3](#task-board-v3-projects). The
