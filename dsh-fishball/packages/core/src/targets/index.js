@@ -501,7 +501,9 @@ export function createTargets(ctx, { tables, identityRecords, events, recovered,
      */
     parentPageUrl() {
       const offer = runtimes.get(TARGETS.parentId)?.offers.pageUrl
-      return offer === undefined ? undefined : Object.freeze({ state: offer.state(), name: namesOf(records.get(TARGETS.parentId)).name })
+      const record = records.get(TARGETS.parentId)
+      // A runtime and its record come and go together; the guard keeps a removal in between from throwing.
+      return offer === undefined || record === undefined ? undefined : Object.freeze({ state: offer.state(), name: namesOf(record).name })
     },
     /** Resolves once the parent follows the instance's current setting (a start or change in flight). */
     settled: () => parentSync,

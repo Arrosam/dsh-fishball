@@ -83,7 +83,11 @@ window.__ModuleLoader__.load({
         read: 'api/fishball/exposure', test: 'api/fishball/exposure/test', version: 1,
         delivery: Object.freeze({ sent: 'sent', waiting: 'waiting', refused: 'refused', none: 'none' }),
       }),
-      hosted: Object.freeze({ namespace: 'dsh-instance-child', launch: 'api/dsh-instance-child/launch', restart: 'api/dsh-instance-child/restart' }),
+      hosted: Object.freeze({
+        namespace: 'dsh-instance-child', launch: 'api/dsh-instance-child/launch', restart: 'api/dsh-instance-child/restart',
+        // The launch answer's field naming the --trusted-host this start passed, and the restart refusals with shipped words.
+        trustedHost: 'trustedHost', refusals: Object.freeze(['busy', 'recovery-required']),
+      }),
       /**
        * fishball-taskboard's public routes and row (amenities/taskboard src/constants.js ROUTE; restated, keep in
        * step). The task board's Add-ons card is drawn here, from its routes, so the task board package itself is
@@ -102,7 +106,7 @@ window.__ModuleLoader__.load({
       slot: Object.freeze({
         bundle: 'plugins.bundle.config', editor: 'fishball.settings.editor',
         // DSH child slots are named globally even when their parents are in different surfaces, so each host has its own.
-        addonsSettings: 'fishball.settings.addon', addonsPlugin: 'fishball.plugins.addon',
+
       }),
       childSlot: Object.freeze({ kind: 'list', scope: 'root' }),
       editorOrder: 10,
@@ -146,7 +150,8 @@ window.__ModuleLoader__.load({
       /** Where the tunnel points: the child listens on loopback only (IMPLEMENTATION.md, Instance). */
       tunnel: Object.freeze({ prefix: 'http://127.0.0.1:', suffix: '/' }),
       trailingSlash: '/',
-      formStatus: Object.freeze({ loading: 'loading', unavailable: 'unavailable' }),
+      /** The loopback names the child already admits (the Exposed URL rule's http names). */
+      loopback: Object.freeze(['localhost', '127.0.0.1', '[::1]']),
       remotePlugins: 'remote.pluginManager',
       navigation: 'pluginNavigation',
     })
@@ -175,6 +180,9 @@ window.__ModuleLoader__.load({
       'config.web-callback-insecure': 'Connect from this address needs https.',
       'config.unknown': 'Connect needs configuration ({code}).',
       modelDefault: 'This DSH\'s default model',
+      // dsh-instance's shipped restart refusals (client.status.js), restated: the child's restart route answers the same codes.
+      'restartRefused.busy': 'A Fishball plugin change is still running. Wait for it, then restart.',
+      'restartRefused.recovery-required': 'A failed plugin update left Fishball\'s plugin files unverified. Use Check for updates on Plugins → Fishball first.',
       brandFishball: 'Fishball', brandDeepseek: 'DeepSeek',
       saveFailed: 'The deployment did not accept these values; they were left for you to correct.',
     }
@@ -202,6 +210,8 @@ window.__ModuleLoader__.load({
       'config.web-callback-insecure': '从这个地址使用 Connect 需要 https。',
       'config.unknown': 'Connect 需要先完成配置（{code}）。',
       modelDefault: '此 DSH 的默认模型',
+      'restartRefused.busy': 'Fishball 插件更改仍在进行。请等它结束后再重启。',
+      'restartRefused.recovery-required': '一次失败的插件更新使 Fishball 的插件文件处于未验证状态。请先在“插件 → Fishball”中使用“检查更新”。',
       brandFishball: 'Fishball', brandDeepseek: 'DeepSeek',
       saveFailed: '部署没有接受这些值；它们已保留，供你修改。',
     }
@@ -360,8 +370,7 @@ window.__ModuleLoader__.load({
     function useCardContext(ctx, kit, t) {
       const form = ctx.configForms.get(SHARED.namespace)
       const snapshot = useForm(form)
-      const state = snapshot.status === PAGE.formStatus.loading || snapshot.value === undefined ? 'loading'
-        : snapshot.status === PAGE.formStatus.unavailable ? 'unavailable' : snapshot.writable ? undefined : 'readonly'
+      const state = kit.formCardState(snapshot)
       /** Writes several nested paths in one save; true when DSH accepted them. */
       const write = async (ops) => {
         try { return Boolean(await form.mutate(ops)) } catch { return false }
@@ -466,8 +475,8 @@ window.__ModuleLoader__.load({
           h(kit.Button, { type: 'button', size: PAGE.button.size, variant: PAGE.button.outline, disabled: card.disabled, onClick: () => setAdding(true), 'data-fishball-target-add-open': true },
             h(IconPlusOutlineRegular, { size: PAGE.icon }), kit.copy.word('addDsh'))),
         h(AddTarget, { card, open: adding, close: () => setAdding(false), refresh, invalidate }),
-        targets === null ? h(kit.Card, { k: 'fb.card.targets', state: 'unavailable', onRetry: refresh })
-          : targets === undefined ? h(kit.Card, { k: 'fb.card.targets', state: 'loading' })
+        targets === null ? h(kit.Card, { k: 'fb.card.targets', state: kit.state.unavailable, onRetry: refresh })
+          : targets === undefined ? h(kit.Card, { k: 'fb.card.targets', state: kit.state.loading })
             : list.length === 0 ? h(kit.Card, { k: 'fb.card.targets', purpose: null }, h(kit.Line, null, h('span', { className: kit.css.muted }, kit.copy.word('noTargets'))))
               : list.map((target) => h(TargetCard, { key: target.targetId + ':' + target.endpointEpoch, card, target, token, refresh, invalidate })))
     }
@@ -596,7 +605,7 @@ window.__ModuleLoader__.load({
           h('span', { className: kit.css.muted, style: { minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', flex: '1 1 0' } }, open ? null : target.url))
       return h(kit.Card, {
         k: 'fb.card.targets', title: name, purpose: parent ? undefined : null, tags, end: stateLine, dirty: staged.dirty, saved: staged.saved,
-        state: card.state === 'readonly' ? 'readonly' : undefined, footer: open ? staged.footer : null,
+        state: card.state === kit.state.readonly ? kit.state.readonly : undefined, footer: open ? staged.footer : null,
         'data-fishball-target': target.targetId, 'data-fishball-target-state': target.state,
         headProps: parent ? undefined : { role: 'button', tabIndex: 0, 'aria-expanded': open, style: { cursor: 'pointer' }, onClick: (event) => { if (!event.target.closest('button')) setOpen(!open) },
           onKeyDown: (event) => { if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); setOpen(!open) } } },
@@ -628,7 +637,7 @@ window.__ModuleLoader__.load({
         const failure = kit.rules.exposedUrl(url)
         staged.blur('url')
         if (failure || url === '') return
-        setTest('busy')
+        setTest(kit.state.busy)
         const answer = await request(SHARED.exposure.test, { url: withSlash(url) })
         setTest(answer?.ok === true && typeof answer.result === 'string' ? answer.result : 'unreachable')
       }
@@ -636,9 +645,9 @@ window.__ModuleLoader__.load({
       const delivery = exposure?.delivery
       const deliveryTag = savedUrl === '' ? h(kit.KitTag, { tone: 'plain' }, kit.copy.word('localDefault'))
         : delivery?.state === SHARED.exposure.delivery.sent ? h(kit.KitTag, { tone: 'ok' }, kit.copy.word('sentTo', { n: delivery.target ?? '' }))
-          : delivery?.state === SHARED.exposure.delivery.refused ? h(kit.KitTag, { tone: 'bad' }, kit.copy.word('failed'))
+          : delivery?.state === SHARED.exposure.delivery.refused ? h(kit.KitTag, { tone: 'bad' }, kit.copy.word('refused'))
             : h(kit.KitTag, { tone: 'plain' }, kit.copy.word('waiting'))
-      const testTag = test === null ? null : test === 'busy' ? h(kit.StateLine, { tone: 'busy' }, kit.copy.word('testing'))
+      const testTag = test === null ? null : test === kit.state.busy ? h(kit.StateLine, { tone: 'busy' }, kit.copy.word('testing'))
         : h(kit.KitTag, { tone: PAGE.testTone[test] ?? 'bad' }, kit.copy.test(test))
       const portTag = savedPort === null ? h(kit.KitTag, { tone: 'plain' }, kit.copy.word('automatic'))
         : launch?.busy === true ? h(kit.KitTag, { tone: 'warn' }, kit.copy.word('portBusy', { p: launch.requestedPort, q: launch.port }))
@@ -647,7 +656,7 @@ window.__ModuleLoader__.load({
       const tunnel = PAGE.tunnel.prefix + draftPort + PAGE.tunnel.suffix
       return h(kit.Card, { k: 'fb.card.exposure', state: card.state, dirty: staged.dirty, saved: staged.saved, footer: staged.footer, 'data-fishball-exposure': true },
         h(kit.StagedRow, { k: 'fb.exposedUrl', staged, field: 'url', inputProps: { placeholder: kit.copy.word('localDefault'), disabled: card.disabled, 'data-fishball-exposed-url': true } },
-          h(kit.Button, { type: 'button', size: PAGE.button.size, variant: PAGE.button.outline, disabled: test === 'busy' || staged.draft.url.trim() === '', onClick: () => void runTest(), 'data-fishball-exposed-test': true }, kit.copy.word('test'))),
+          h(kit.Button, { type: 'button', size: PAGE.button.size, variant: PAGE.button.outline, disabled: test === kit.state.busy || staged.draft.url.trim() === '', onClick: () => void runTest(), 'data-fishball-exposed-test': true }, kit.copy.word('test'))),
         h(kit.Row, { label: '' }, h(kit.Line, null, deliveryTag, testTag)),
         h(kit.StagedRow, { k: 'fb.port', staged, field: 'port', input: kit.NumberInput, inputProps: { placeholder: kit.copy.word('automatic'), disabled: card.disabled, 'data-fishball-port': true } }),
         portTag ? h(kit.Row, { label: '' }, h(kit.Line, null, portTag)) : null,
@@ -737,13 +746,20 @@ window.__ModuleLoader__.load({
       }, [])
       React.useEffect(() => { void read() }, [read])
       const [saved, flash] = kit.useSavedFlash()
+      const [failed, setFailed] = React.useState(false)
       const toggle = async (name, on) => {
         setBundles((current) => current.map((bundle) => (bundle.name === name ? { ...bundle, enabled: on } : bundle)))
-        try { await ctx.get(PAGE.remotePlugins).setBundleEnabled(name, on); flash() } catch { /* the reread shows the real state */ }
+        let answer
+        try { answer = await ctx.get(PAGE.remotePlugins).setBundleEnabled(name, on) } catch { answer = undefined }
+        const ok = answer?.ok === true && answer.value?.application !== 'failed'
+        setFailed(!ok)
+        if (ok) flash()
+        // The reread shows the real state either way.
         await read()
       }
       const open = (name) => ctx.get(PAGE.navigation)?.openBundle?.(name)
-      return h(kit.Card, { k: 'fb.card.plugins', saved, state: bundles === undefined ? 'loading' : bundles === null ? 'unavailable' : undefined, onRetry: () => void read() },
+      return h(kit.Card, { k: 'fb.card.plugins', saved, state: bundles === undefined ? kit.state.loading : bundles === null ? kit.state.unavailable : undefined, onRetry: () => void read() },
+        failed ? h(kit.FieldError, { text: card.t('saveFailed') }) : null,
         bundles?.length ? h('div', { className: kit.css.list, style: { margin: '0 -16px -16px' } },
           bundles.map((bundle) => h(kit.Item, {
             key: bundle.name, name: bundle.name, sub: bundle.version, 'data-fishball-plugin': bundle.name,
@@ -759,13 +775,14 @@ window.__ModuleLoader__.load({
      * The task board's add-on card: its row switch and its auto-update model (the board's own settings route,
      * which accepts only a model this DSH can call now). Drawn only while the task board row exists.
      */
-    function TaskboardCard({ ctx, kit, t, registry, requestRestart }) {
+    function TaskboardCard({ kit, t, requestRestart }) {
       const row = kit.usePluginRow(SHARED.taskboard.row)
-      const [board] = useRoute(SHARED.taskboard.board, isObject, row.state === 'ready')
-      const [models] = useRoute(SHARED.taskboard.models, (answer) => answer?.ok === true && Array.isArray(answer.models), row.state === 'ready')
+      const ready = row.state === kit.state.ready
+      const [board] = useRoute(SHARED.taskboard.board, isObject, ready)
+      const [models] = useRoute(SHARED.taskboard.models, (answer) => answer?.ok === true && Array.isArray(answer.models), ready)
       const [saved, flash] = kit.useSavedFlash()
       const [failed, setFailed] = React.useState(false)
-      if (row.state === 'absent') return null
+      if (row.state === kit.state.absent) return null
       const stored = (board?.updater ?? board?.board?.updater)?.model ?? undefined
       // The board lists one entry per model; as the kit's catalog groups: one group per provider.
       const groups = []
@@ -779,38 +796,67 @@ window.__ModuleLoader__.load({
         setFailed(answer?.ok !== true)
         if (answer?.ok === true) flash()
       }
-      const toggle = async (on) => { if (await row.set(on)) requestRestart?.() }
-      return h(kit.DirtyBridge, { registry },
-        h(kit.Card, { k: 'fb.card.taskboard', saved, state: row.state === 'ready' ? undefined : 'loading', 'data-fishball-addon': SHARED.taskboard.row,
-          end: h(kit.Switch, { checked: row.enabled === true, label: kit.copy.label('fb.card.taskboard'), disabled: row.locked, onChange: (on) => void toggle(on) }) },
-        h(kit.ModelRows, { k: 'fb.tb.autoModel', value: stored, groups, status: models === undefined ? 'loading' : models === null ? 'failed' : 'ready', unsetLabel: PAGE.noModel,
-          disabled: row.enabled !== true, onChange: (selection) => void pick(selection) }),
-        failed ? h(kit.FieldError, { text: t('saveFailed') }) : null))
+      return h(kit.Card, { k: 'fb.card.taskboard', saved, state: ready ? undefined : kit.state.loading, 'data-fishball-addon': SHARED.taskboard.row,
+        end: h(kit.AddonSwitch, { k: 'fb.card.taskboard', row, requestRestart }) },
+      h(kit.ModelRows, { k: 'fb.tb.autoModel', value: stored, groups, unsetLabel: PAGE.noModel,
+        status: models === undefined ? kit.catalog.loading : models === null ? kit.catalog.failed : kit.catalog.ready,
+        disabled: row.enabled !== true, onChange: (selection) => void pick(selection) }),
+      failed ? h(kit.FieldError, { text: t('saveFailed') }) : null)
     }
 
     // ---- the page
 
+    /**
+     * The trusted host a saved Exposed URL needs: its authority, unless it is a loopback name (the child admits those
+     * already), else null. Compared with the launch's `trustedHost`: the child reads it only at start.
+     */
+    function trustedHostOf(url) {
+      if (url === '') return null
+      try {
+        const parsed = new URL(url)
+        return PAGE.loopback.includes(parsed.hostname) ? null : parsed.host
+      } catch { return null }
+    }
+
+    /**
+     * What this start differs in from the saved settings (hosted only): the Fishball port, and the Exposed URL's
+     * trusted host (a launch that does not report it, an older instance, is not compared).
+     */
+    function restartReasons(value, launch) {
+      if (!launch) return false
+      const requested = Number.isSafeInteger(launch.requestedPort) ? launch.requestedPort : null
+      const portChanged = portOf(at(value, SHARED.path.port)) !== requested
+      const hostChanged = Object.hasOwn(launch, SHARED.hosted.trustedHost) && trustedHostOf(text(at(value, SHARED.path.exposedUrl))) !== (launch.trustedHost ?? null)
+      return portChanged || hostChanged
+    }
+
     function FishballSettings({ ctx, kit, t, renderSlot, addonSlot }) {
       kit.useLanguage()
       const card = useCardContext(ctx, kit, t)
-      const directory = React.useSyncExternalStore((listener) => ctx.configForms.describe().subscribe(listener), () => ctx.configForms.describe().getSnapshot())
-      const hosted = directory.view?.namespaces?.some(({ ns }) => ns === SHARED.hosted.namespace) === true
+      const directory = React.useMemo(() => ctx.configForms.describe(), [ctx])
+      const listing = React.useSyncExternalStore((listener) => directory.subscribe(listener), () => directory.getSnapshot())
+      const hosted = listing.view?.namespaces?.some(({ ns }) => ns === SHARED.hosted.namespace) === true
       const [exposure, refreshExposure] = useRoute(SHARED.exposure.read, isExposure, hosted)
       const [launch] = useRoute(SHARED.hosted.launch, isLaunch, hosted)
-      const [restart, setRestart] = React.useState({ asked: false, running: false })
-      const savedPort = portOf(at(card.value, SHARED.path.port))
-      const portChanged = hosted && launch && savedPort !== (Number.isSafeInteger(launch.requestedPort) ? launch.requestedPort : null)
-      const restartNeeded = Boolean(portChanged) || restart.asked
+      const [restart, setRestart] = React.useState({ asked: false, running: false, refused: null })
+      const restartNeeded = (hosted && restartReasons(card.value, launch)) || restart.asked
       const runRestart = async () => {
-        setRestart({ asked: true, running: true })
+        setRestart({ asked: true, running: true, refused: null })
         const answer = await request(SHARED.hosted.restart, {})
-        if (answer?.ok !== true) setRestart({ asked: true, running: false })
+        if (answer?.ok !== true) setRestart({ asked: true, running: false, refused: typeof answer?.code === 'string' ? answer.code : CONNECT_UNAVAILABLE })
       }
-      const bar = hosted ? h(kit.RestartBar, { open: restartNeeded || restart.running, restarting: restart.running, onRestart: () => void runRestart() }) : null
+      // A refusal the instance names (a plugin change running, recovery needed) in its own shipped words; others say Unavailable.
+      const refusal = restart.refused === null ? null : SHARED.hosted.refusals.includes(restart.refused) ? t('restartRefused.' + restart.refused) : kit.copy.word('unavailable')
+      const bar = hosted ? h(React.Fragment, null,
+        h(kit.RestartBar, { open: restartNeeded || restart.running, restarting: restart.running, onRestart: () => void runRestart() }),
+        h(kit.FieldError, { text: refusal })) : null
+      // Decision 1: a busy fixed port also shows as a bar on Connections, with the port actually used.
+      const busy = hosted && launch?.busy === true
+        ? h(kit.Bar, { key: 'busy', open: true, 'data-fishball-port-busy': true }, kit.copy.word('portBusy', { p: launch.requestedPort, q: launch.port })) : null
       const S = PAGE.section
       const sections = [
         { id: S.general, key: 'fb.general', render: () => [h(ModelCard, { key: 'model', card }), h(LogoCard, { key: 'logo', card }), h(IdentityCard, { key: 'identity', card })] },
-        { id: S.connections, key: 'fb.connections', render: () => h(ConnectionsSection, { card, hosted, launch, exposure, refreshExposure }) },
+        { id: S.connections, key: 'fb.connections', render: () => [busy, h(ConnectionsSection, { key: 'connections', card, hosted, launch, exposure, refreshExposure })] },
         { id: S.approvals, key: 'fb.approvals', render: () => [h(ApprovalsCard, { key: 'approvals', card }), h(WakeCard, { key: 'wake', card }), h(EventsCard, { key: 'events', card })] },
         { id: S.addons, key: 'fb.addons', render: ({ registry }) => renderSlot?.(addonSlot, { registry, hosted, requestRestart: () => setRestart((current) => ({ ...current, asked: true })) }) ?? null },
         { id: S.plugins, key: 'fb.plugins', render: () => h(PluginsCard, { card }) },
@@ -826,24 +872,23 @@ window.__ModuleLoader__.load({
         const t = ctx.locale.bind(PAGE.locale)
         ctx.effect(() => ctx.locale.register(PAGE.locale, { en, zh }), 'fishball core settings: dictionaries')
         const kit = settingsKit(ctx, PAGE.kit)
+        const [addonsSettings, addonsPlugin] = kit.addonSlots
         const page = (addonSlot) => ({ view, renderSlot }) => (view === PAGE.summary ? kit.copy.purpose('fb.general') : h(FishballSettings, { ctx, kit, t, renderSlot, addonSlot }))
         ctx.effect(() => ctx.configForms.whileServed([SHARED.namespace], () => {
           const bundle = ctx.slots.inject(PAGE.slot.bundle, () => ctx.slots.register({
             name: PAGE.slot.bundle, key: SHARED.bundle, locale: PAGE.locale,
-            children: { [PAGE.slot.addonsPlugin]: PAGE.childSlot },
-          }, page(PAGE.slot.addonsPlugin)))
+            children: { [addonsPlugin]: PAGE.childSlot },
+          }, page(addonsPlugin)))
           const editor = ctx.slots.inject(PAGE.slot.editor, () => ctx.slots.register({
             name: PAGE.slot.editor, id: SHARED.namespace, order: PAGE.editorOrder,
             label: () => kit.copy.word('settings'), locale: PAGE.locale,
-            children: { [PAGE.slot.addonsSettings]: PAGE.childSlot },
-          }, page(PAGE.slot.addonsSettings)))
+            children: { [addonsSettings]: PAGE.childSlot },
+          }, page(addonsSettings)))
           return () => { editor(); bundle() }
         }), 'fishball core settings: page')
-        // The task board's card, in both add-on slots (each host's own child slot).
-        for (const slot of [PAGE.slot.addonsSettings, PAGE.slot.addonsPlugin]) {
-          ctx.effect(() => ctx.slots.inject(slot, () => ctx.slots.register({ name: slot, id: SHARED.taskboard.row, order: PAGE.taskboardOrder, locale: PAGE.locale },
-            (props) => h(TaskboardCard, { ctx, kit, t, ...props }))), 'fishball core settings: task board card')
-        }
+        // The task board's card, in both add-on slots.
+        ctx.effect(() => kit.registerAddon({ id: SHARED.taskboard.row, order: PAGE.taskboardOrder, locale: PAGE.locale, render: (props) => h(TaskboardCard, { kit, t, ...props }) }),
+          'fishball core settings: task board card')
       },
     })
 

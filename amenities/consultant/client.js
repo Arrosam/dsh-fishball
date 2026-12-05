@@ -17,7 +17,7 @@ window.__ModuleLoader__.load({
     const CONSULTANT = Object.freeze({
       kit: './client.settings-kit.js',
       kitNamespace: 'fishball-consultant-settings-kit',
-      slot: Object.freeze({ row: 'plugins.row.config', addons: Object.freeze(['fishball.settings.addon', 'fishball.plugins.addon']) }),
+      slot: Object.freeze({ row: 'plugins.row.config' }),
       // `<bundle>#<row>`: installed alone (its own bundle), or through fishball-core, whose patch inserts the row.
       rowKeys: Object.freeze(['fishball-consultant#fishball-consultant', 'fishball-core#fishball-consultant']),
       /** The design's add-on order: heartbeat, consultant, task board, mail triage. */
@@ -30,10 +30,6 @@ window.__ModuleLoader__.load({
     })
     // Browser copy of the row's settings contract (src/constants.js MODEL_SETTING); this factory cannot import Node modules.
     const FIELD = 'model'
-    /** ConfigFormSnapshot.status values (dsh-client-ui-settings). */
-    const FORM = Object.freeze({ loading: 'loading', unavailable: 'unavailable' })
-    /** The kit's usePluginRow states. */
-    const ROW_STATE = Object.freeze({ loading: 'loading', ready: 'ready', absent: 'absent' })
 
     const en = Object.freeze({
       summary: 'Advisory-only second opinions for Fishball. Fishball decides and acts.',
@@ -59,18 +55,6 @@ window.__ModuleLoader__.load({
       return reasoningEffort ? { provider, model, reasoningEffort } : { provider, model }
     }
 
-    /**
-     * The card's state. The add-on card stays while the row is off or unloaded (its namespace not served), so the
-     * row can be switched back on: it then has no body, or shows Unavailable while the row is on.
-     * Answers { state, body } (body false: switch only).
-     */
-    function cardState(snapshot, row) {
-      if (snapshot.status === FORM.unavailable) {
-        return { state: row.state === ROW_STATE.loading ? 'loading' : row.enabled === true ? 'unavailable' : undefined, body: row.enabled === true }
-      }
-      return { state: snapshot.status === FORM.loading || snapshot.value === undefined ? 'loading' : snapshot.writable ? undefined : 'readonly', body: true }
-    }
-
     /** The consultant card: its plugin row's switch in the head, and the model (with its effort), saved at once. */
     function ConsultantCard({ ctx, kit, t, requestRestart }) {
       kit.useLanguage()
@@ -80,7 +64,7 @@ window.__ModuleLoader__.load({
       const [saved, flash] = kit.useSavedFlash()
       const [saving, setSaving] = React.useState(false)
       const [failed, setFailed] = React.useState(false)
-      const { state, body } = cardState(snapshot, row)
+      const { state, body, hidden } = kit.addonCardState(snapshot, row)
       const save = async (selection) => {
         if (saving) return
         setSaving(true)
@@ -90,12 +74,10 @@ window.__ModuleLoader__.load({
         setFailed(!ok)
         if (ok) flash()
       }
-      const toggle = async (on) => { if (await row.set(on)) requestRestart?.() }
-      // Installed without its row (no plugin row, no namespace): nothing to switch or edit.
-      if (row.state === ROW_STATE.absent && snapshot.status === FORM.unavailable) return null
+      if (hidden) return null
       return h(kit.Card, {
         k: CONSULTANT.card, state, saved, 'data-fishball-addon': ROW, 'data-fishball-consultant': true,
-        end: row.state === ROW_STATE.ready ? h(kit.Switch, { checked: row.enabled === true, label: kit.copy.label(CONSULTANT.card), disabled: row.locked, onChange: (on) => void toggle(on) }) : null,
+        end: h(kit.AddonSwitch, { k: CONSULTANT.card, row, requestRestart }),
       },
       body ? h(kit.ModelRows, { k: 'fb.consultant.model', effortKey: 'fb.effort', value: routeOf(snapshot.value?.[FIELD]), unsetLabel: CONSULTANT.unset,
         disabled: state !== undefined || saving, onChange: (selection) => void save(selection) }) : null,
@@ -118,17 +100,14 @@ window.__ModuleLoader__.load({
         ctx.effect(() => ctx.locale.register(ROW, { en, zh }), CONSULTANT.effect.locale)
         const t = ctx.locale.bind(ROW)
         const kit = settingsKit(ctx, CONSULTANT.kitNamespace)
-        // Core's page passes its dirty registry and restart request; the Configure page passes neither.
-        const card = (component) => ({ registry, requestRestart }) => h(kit.DirtyBridge, { registry }, h(component, { ctx, kit, t, requestRestart }))
-        const configure = card(ConsultantPage)
-        const row = (props) => (props.view === CONSULTANT.summaryView ? t('summary') : configure(props))
-        const addon = card(ConsultantCard)
+        // The Configure page passes no registry or restart request.
+        const row = (props) => (props.view === CONSULTANT.summaryView ? t('summary') : h(ConsultantPage, { ctx, kit, t }))
         const inject = (name, options, render) => ctx.slots.inject(name, () => ctx.slots.register({ name, locale: ROW, ...options }, render))
         const all = (offs) => () => { for (const off of offs) off() }
         // The Configure page only while DSH serves the row's namespace: a row that is not running has no page.
         ctx.effect(() => ctx.configForms.whileServed([ROW], () => all(CONSULTANT.rowKeys.map((key) => inject(CONSULTANT.slot.row, { key }, row)))), CONSULTANT.effect.page)
         // The add-on card always: switched off, the row is not served, and its switch is the way back on.
-        ctx.effect(() => all(CONSULTANT.slot.addons.map((name) => inject(name, { id: ROW, order: CONSULTANT.addonOrder }, addon))), CONSULTANT.effect.addon)
+        ctx.effect(() => kit.registerAddon({ id: ROW, order: CONSULTANT.addonOrder, locale: ROW, render: (props) => h(ConsultantCard, { ctx, kit, t, ...props }) }), CONSULTANT.effect.addon)
       },
     })
 
@@ -147,4 +126,4 @@ window.__ModuleLoader__.load({
     return { default: { name: ROW, apply } }
   },
 })
-/* Side-chunk stamp (DSH revisions client.*.js by client.js alone; scripts/client-stamps.mjs): 7571e67b091f387b */
+/* Side-chunk stamp (DSH revisions client.*.js by client.js alone; scripts/client-stamps.mjs): ccae6ca188f7f1b7 */

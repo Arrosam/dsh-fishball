@@ -57,6 +57,14 @@ window.__ModuleLoader__.load({
       /** setPluginEnabled's answer that the change applies at the next start (dsh-plugin-manager ChangeResult). */
       restartRequired: 'restart-required',
     })
+    /**
+     * A card's or a plugin row's state words, shared by every page (Card's `state` prop, usePluginRow's `state`).
+     * FORM is DSH's ConfigFormSnapshot.status words the kit reads.
+     */
+    const STATE = Object.freeze({ loading: 'loading', unavailable: 'unavailable', readonly: 'readonly', ready: 'ready', absent: 'absent', busy: 'busy' })
+    const FORM = Object.freeze({ loading: 'loading', unavailable: 'unavailable' })
+    /** The add-on slots core's page declares (its Add-ons tab), one per host: DSH's Settings window and the Plugins page. */
+    const ADDON_SLOTS = Object.freeze(['fishball.settings.addon', 'fishball.plugins.addon'])
     const CSS = Object.freeze({
       page: 'fbk-page', tabs: 'fbk-tabs', tab: 'fbk-tab', ink: 'fbk-ink', dot: 'fbk-dot', purpose: 'fbk-purpose', section: 'fbk-section',
       card: 'fbk-card', head: 'fbk-head', title: 'fbk-title', end: 'fbk-end', body: 'fbk-body', foot: 'fbk-foot', dirty: 'fbk-dirty',
@@ -66,6 +74,8 @@ window.__ModuleLoader__.load({
       fade: 'fbk-fade', off: 'fbk-off', enter: 'fbk-enter', list: 'fbk-list', item: 'fbk-item', name: 'fbk-name', sub: 'fbk-sub', dim: 'fbk-dim',
       state: 'fbk-state', empty: 'fbk-empty', check: 'fbk-check',
     })
+    // "w.refused" is the README's delivery word (§6: Sent / Waiting / Refused), and the four x.* Test results are the
+    // mockup's (RESULT_TONE): the design gives them in English only, so zh shows them in English until the owner adds them.
     const COPY = {
       en: {
         "l.fb.general": "General",
@@ -365,6 +375,7 @@ window.__ModuleLoader__.load({
         "v.noUser": "No user or password",
         "v.noQuery": "No ? or # part",
         "v.useHttps": "Use https",
+        "w.refused": "Refused",
         "x.reachable": "Reachable",
         "x.unreachable": "Not reachable",
         "x.not-fishball": "Not Fishball",
@@ -669,6 +680,7 @@ window.__ModuleLoader__.load({
         "v.noUser": "不能含用户名或密码",
         "v.noQuery": "不能含 ? 或 #",
         "v.useHttps": "请使用 https",
+        "w.refused": "Refused",
         "x.reachable": "Reachable",
         "x.unreachable": "Not reachable",
         "x.not-fishball": "Not Fishball",
@@ -696,6 +708,9 @@ window.__ModuleLoader__.load({
       '.fbk-purpose{margin:0;color:var(--dsw-alias-label-secondary);font:var(--dsw-font-xxs-12);line-height:17px}',
       '.fbk-section{display:grid;gap:16px;min-width:0}',
       '.fbk-enter{animation:fbk-enter var(--fbk-dur-2) var(--fbk-ease-out) both;animation-delay:calc(var(--fbk-i,0) * var(--fbk-stagger))}',
+      // A section child that draws several cards (a fragment) keeps the section's spacing between them.
+      '.fbk-section>.fbk-enter{display:grid;gap:16px}',
+      '.fbk-label:empty{min-height:0}',
       '.fbk-card{display:grid;min-width:0;border-radius:var(--dsw-radius-xl);background:var(--dsw-alias-settings-card-fill);box-shadow:inset 0 0 0 .5px var(--dsw-alias-settings-card-stroke)}',
       '.fbk-head{display:flex;align-items:center;flex-wrap:wrap;gap:8px;min-height:44px;padding:10px 16px 4px}',
       '.fbk-title{margin:0;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font:var(--dsw-font-xs-strong-13)}',
@@ -863,6 +878,7 @@ window.__ModuleLoader__.load({
        * Arrow keys, Home and End move between tabs; the ink slides to the selected one.
        */
       function Tabs({ items, value, onSelect, dirty, label }) {
+        const language = useLanguage()
         const list = React.useRef(null)
         const [ink, setInk] = React.useState(null)
         React.useLayoutEffect(() => {
@@ -870,7 +886,7 @@ window.__ModuleLoader__.load({
           if (!tab) return
           setInk({ x: tab.offsetLeft, width: tab.offsetWidth })
           tab.scrollIntoView?.({ block: 'nearest', inline: 'nearest' })
-        }, [value, items.length, useLanguage()])
+        }, [value, items.length, language])
         const keys = { ArrowLeft: -1, ArrowRight: 1 }
         const onKeyDown = (event, index) => {
           const step = keys[event.key]
@@ -882,7 +898,7 @@ window.__ModuleLoader__.load({
         }
         return h('div', { ref: list, role: 'tablist', 'aria-label': label, className: CSS.tabs },
           items.map((item, index) => h('button', {
-            key: item.id, id: 'fbk-tab-' + item.id, type: 'button', role: 'tab', className: CSS.tab, 'aria-selected': item.id === value,
+            key: item.id, id: 'fbk-tab-' + item.id, type: 'button', role: 'tab', className: CSS.tab, 'aria-selected': item.id === value, 'aria-controls': 'fbk-panel-' + item.id,
             tabIndex: item.id === value ? 0 : -1, onClick: () => onSelect(item.id), onKeyDown: (event) => onKeyDown(event, index), 'data-settings-tab': item.id,
           }, item.label, dirty?.has(item.id) ? h('span', { className: CSS.dot, 'aria-hidden': true }) : null)),
           ink ? h('span', { className: CSS.ink, 'aria-hidden': true, style: { width: ink.width + 'px', transform: 'translateX(' + ink.x + 'px)' } }) : null)
@@ -926,7 +942,7 @@ window.__ModuleLoader__.load({
         return h('div', { className: CSS.page, ...dataset },
           sections.length > 1 ? h(Tabs, { items: sections.map((s) => ({ id: s.id, label: copy.label(s.key) })), value: current.id, onSelect: select, dirty: dirtyTabs, label }) : null,
           before ?? null,
-          h('div', { key: current.id, role: sections.length > 1 ? 'tabpanel' : undefined, 'aria-labelledby': sections.length > 1 ? 'fbk-tab-' + current.id : undefined, className: CSS.section, 'data-settings-section': current.id },
+          h('div', { key: current.id, id: 'fbk-panel-' + current.id, role: sections.length > 1 ? 'tabpanel' : undefined, 'aria-labelledby': sections.length > 1 ? 'fbk-tab-' + current.id : undefined, className: CSS.section, 'data-settings-section': current.id },
             purpose ? h('p', { className: CSS.purpose + ' ' + CSS.enter }, purpose) : null,
             h(DirtyContext.Provider, { value: registry }, h(Staggered, null, current.render({ registry })))),
           asking === null ? null : h(ConfirmDiscard, { onKeep: () => setAsking(null), onDiscard: discardAndGo }))
@@ -970,11 +986,11 @@ window.__ModuleLoader__.load({
             tags ?? null,
             h('div', { className: CSS.end },
               h(SavedTag, { on: saved === true }),
-              state === 'readonly' ? h(KitTag, { tone: 'plain' }, copy.word('readOnly')) : null,
+              state === STATE.readonly ? h(KitTag, { tone: 'plain' }, copy.word('readOnly')) : null,
               end ?? null)),
           text ? h('p', { className: CSS.purpose }, text) : null,
-          state === 'loading' ? h(Skeleton)
-            : state === 'unavailable' ? h(Unavailable, { onRetry })
+          state === STATE.loading ? h(Skeleton)
+            : state === STATE.unavailable ? h(Unavailable, { onRetry })
               : children === null || children === undefined || children === false ? null : h('div', { className: CSS.body }, children),
           footer ?? null)
       }
@@ -992,10 +1008,12 @@ window.__ModuleLoader__.load({
       }
 
       const Grid = ({ children }) => h('div', { className: CSS.grid }, children)
-      const Line = ({ children, grow, ...rest }) => h('div', { className: CSS.line, ...rest }, children)
+      const Line = ({ children, ...rest }) => h('div', { className: CSS.line, ...rest }, children)
 
       function Label({ k, label, htmlFor }) {
         const text = label ?? copy.label(k)
+        // A row with no label (a status line under a field) keeps the control column, without a label's height.
+        if (text === '' && !k) return h('span', { className: CSS.label })
         return h('span', { className: CSS.label },
           htmlFor ? h('label', { htmlFor }, text) : h('span', null, text),
           k ? h(InfoTip, { k, label: text }) : null)
@@ -1076,13 +1094,15 @@ window.__ModuleLoader__.load({
         h(StateLine, { tone: 'bad' }, copy.word('unavailable')),
         onRetry ? h('div', { className: CSS.end }, h(Button, { type: 'button', size: KIT.button.size, variant: KIT.button.outline, onClick: onRetry }, copy.word('retry'))) : null)
 
+      /** A section's warning bar (README §3): one line at the top of a section, with an optional action at its end. */
+      const Bar = ({ open, children, ...rest }) => h(Collapse, { open }, h('div', { className: CSS.bar, role: 'status', ...rest }, children))
+
       /** Restart needed: one bar at the top of a section, with Restart Fishball (progress while restarting). */
       function RestartBar({ open, restarting, onRestart }) {
-        return h(Collapse, { open },
-          h('div', { className: CSS.bar, role: 'status', 'data-settings-restart': true },
+        return h(Bar, { open, 'data-settings-restart': true },
             restarting ? copy.word('restarting') : copy.word('restartNeeded'),
             restarting ? h('div', { className: CSS.progress }) : h('div', { className: CSS.end },
-              h(Button, { type: 'button', size: KIT.button.size, variant: KIT.button.primary, onClick: onRestart, 'data-settings-restart-button': true }, copy.word('restartFishball')))))
+              h(Button, { type: 'button', size: KIT.button.size, variant: KIT.button.primary, onClick: onRestart, 'data-settings-restart-button': true }, copy.word('restartFishball'))))
       }
 
       /** Discard / Save, sliding in while the card is dirty. */
@@ -1279,7 +1299,7 @@ window.__ModuleLoader__.load({
        * the change needs a restart, false when applied, undefined when refused.
        */
       function usePluginRow(rowId) {
-        const [view, setView] = React.useState({ state: KIT.catalog.loading })
+        const [view, setView] = React.useState({ state: STATE.loading })
         const read = React.useCallback(async () => {
           try {
             const manager = ctx.get(KIT.service.plugins)
@@ -1287,12 +1307,12 @@ window.__ModuleLoader__.load({
             const unwrap = (answer) => (answer?.ok === true ? answer.value : Array.isArray(answer) ? answer : [])
             const entryId = unwrap(bundles).flatMap((bundle) => bundle.rows ?? []).find((row) => row.rowId === rowId)?.entryId
             const plugin = unwrap(plugins).find((entry) => entry.entryId === entryId)
-            setView(plugin ? { state: 'ready', entryId, enabled: plugin.enabled, locked: plugin.readOnlyReason !== undefined } : { state: 'absent' })
-          } catch { setView({ state: 'absent' }) }
+            setView(plugin ? { state: STATE.ready, entryId, enabled: plugin.enabled, locked: plugin.readOnlyReason !== undefined } : { state: STATE.absent })
+          } catch { setView({ state: STATE.absent }) }
         }, [rowId])
         React.useEffect(() => { void read() }, [read])
         const set = async (on) => {
-          if (view.state !== 'ready') return undefined
+          if (view.state !== STATE.ready) return undefined
           setView((current) => ({ ...current, enabled: on }))
           let answer
           try { answer = await ctx.get(KIT.service.plugins).setPluginEnabled(view.entryId, on) } catch { answer = undefined }
@@ -1303,18 +1323,56 @@ window.__ModuleLoader__.load({
         return { ...view, set }
       }
 
+      // ---- add-ons (cards other packages draw into core's Add-ons tab)
+
+      /** A settings form's card state: loading, unavailable, read-only, or undefined when editable. */
+      const formCardState = (snapshot) => (snapshot.status === FORM.loading || (snapshot.value === undefined && snapshot.status !== FORM.unavailable) ? STATE.loading
+        : snapshot.status === FORM.unavailable ? STATE.unavailable : snapshot.writable ? undefined : STATE.readonly)
+
+      /**
+       * An add-on card's state from its form and its plugin row. The card stays while the row is off or unloaded
+       * (its namespace not served), so the row can be switched back on: it then has no body, or Unavailable while
+       * the row is on. `hidden`: installed without a row or settings, so nothing to switch or edit.
+       */
+      function addonCardState(snapshot, row) {
+        if (snapshot.status !== FORM.unavailable) return { state: formCardState(snapshot), body: true, hidden: false }
+        return {
+          state: row.state === STATE.loading ? STATE.loading : row.enabled === true ? STATE.unavailable : undefined,
+          body: row.enabled === true, hidden: row.state === STATE.absent,
+        }
+      }
+
+      /** An add-on's on/off in its card head: its plugin row (usePluginRow); a change that needs a restart asks for one. */
+      function AddonSwitch({ k, row, requestRestart }) {
+        if (row.state !== STATE.ready) return null
+        const toggle = async (on) => { if (await row.set(on)) requestRestart?.() }
+        return h(Switch, { checked: row.enabled === true, label: copy.label(k), disabled: row.locked, onChange: (on) => void toggle(on) })
+      }
+
+      /**
+       * Registers an add-on card into both add-on slots, always (a switched-off add-on's switch is the way back on),
+       * wrapped so its staged edits report to the page's registry. `render(props)` gets the slot's
+       * `{hosted, requestRestart}`. Run inside an effect; returns its disposer.
+       */
+      function registerAddon({ id, order, locale, render }) {
+        const card = ({ registry, ...props }) => h(DirtyBridge, { registry }, render(props))
+        const offs = ADDON_SLOTS.map((name) => ctx.slots.inject(name, () => ctx.slots.register({ name, id, order, locale }, card)))
+        return () => { for (const off of offs) off() }
+      }
+
       /** Lets cards drawn by another package's kit report to this page (a page passes its registry through a slot). */
       const DirtyBridge = ({ registry, children }) => h(DirtyContext.Provider, { value: registry ?? null }, children)
 
       return Object.freeze({
         DirtyBridge, ModelRows, useModelCatalog, usePluginRow, modelValue, modelChoices,
+        state: STATE, catalog: KIT.catalog, addonSlots: ADDON_SLOTS, formCardState, addonCardState, AddonSwitch, registerAddon,
         copy, rules: RULES, css: CSS, useLanguage, useDirtyReport, useSavedFlash, useStaged, useFlip,
         SettingsPage, Tabs, Card, Row, Field, Grid, Line, Label, InfoTip, FieldError, TextInput, NumberInput, Select, Segmented,
         Switch, Checkbox, Button, Input, KitTag, StateLine, SavedTag, Collapse, CopyButton, Skeleton, Unavailable, RestartBar,
-        StagedFooter, StagedRow, StagedField, ConfirmDiscard, Item,
+        StagedFooter, StagedRow, StagedField, ConfirmDiscard, Item, Bar,
       })
     }
 
-    return { settingsKit, KIT_RULES: RULES }
+    return { settingsKit }
   },
 })

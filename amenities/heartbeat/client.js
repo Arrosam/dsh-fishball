@@ -29,18 +29,14 @@ window.__ModuleLoader__.load({
       /** The bundles that insert the row: this package alone, or fishball-core. */
       bundles: Object.freeze(['fishball-heartbeat', 'fishball-core']),
       rowKeySeparator: '#',
-      slot: Object.freeze({ row: 'plugins.row.config', addons: Object.freeze(['fishball.settings.addon', 'fishball.plugins.addon']) }),
+      slot: Object.freeze({ row: 'plugins.row.config' }),
       /** The design's add-on order: heartbeat, consultant, task board, mail triage. */
       addonOrder: 10,
       summaryView: 'summary',
       card: 'fb.card.heartbeat',
       effect: Object.freeze({ locale: 'fishball-heartbeat: locale', load: 'fishball-heartbeat: settings kit', page: 'fishball-heartbeat: settings page', addon: 'fishball-heartbeat: add-on card', unavailable: 'fishball-heartbeat: settings page unavailable' }),
     })
-    /** ConfigFormSnapshot.status values (dsh-client-ui-settings). */
-    const FORM = Object.freeze({ loading: 'loading', unavailable: 'unavailable' })
     const OP = Object.freeze({ set: 'set', unset: 'unset' })
-    /** The kit's usePluginRow states. */
-    const ROW_STATE = Object.freeze({ loading: 'loading', ready: 'ready', absent: 'absent' })
     // The largest delay setTimeout accepts (2^31 − 1 ms), in whole seconds: src/config.js MAX_TIMER_SECONDS.
     const TIMER = Object.freeze({ maxMs: 2 ** 31 - 1, msPerSecond: 1000 })
     const MAX_TIMER_SECONDS = Math.floor(TIMER.maxMs / TIMER.msPerSecond)
@@ -77,18 +73,6 @@ window.__ModuleLoader__.load({
       return own && Number.isSafeInteger(value) ? String(value) : ''
     }
     /**
-     * The card's state. The add-on card stays while the row is off or unloaded (its namespace not served), so the
-     * row can be switched back on: it then has no body, or shows Unavailable while the row is on.
-     * Answers { state, body } (body false: switch only).
-     */
-    function cardState(snapshot, row) {
-      if (snapshot.status === FORM.unavailable) {
-        return { state: row.state === ROW_STATE.loading ? 'loading' : row.enabled === true ? 'unavailable' : undefined, body: row.enabled === true }
-      }
-      return { state: snapshot.status === FORM.loading || snapshot.value === undefined ? 'loading' : snapshot.writable ? undefined : 'readonly', body: true }
-    }
-
-    /**
      * The heartbeat card: its plugin row's switch in the head, and the three numbers staged together (one
      * atomic write of the changed fields; an emptied timer is cleared, which turns heartbeats off).
      */
@@ -97,7 +81,7 @@ window.__ModuleLoader__.load({
       const form = ctx.configForms.get(HEARTBEAT.row)
       const snapshot = useSnapshot(form)
       const row = kit.usePluginRow(HEARTBEAT.row)
-      const { state, body } = cardState(snapshot, row)
+      const { state, body, hidden } = kit.addonCardState(snapshot, row)
       const values = Object.fromEntries(FIELDS.map((field) => [field.name, textOf(snapshot, field)]))
       const staged = kit.useStaged({
         id: HEARTBEAT.card, values,
@@ -110,12 +94,10 @@ window.__ModuleLoader__.load({
           return ok || { [changed[0].name]: t('saveFailed') }
         },
       })
-      const toggle = async (on) => { if (await row.set(on)) requestRestart?.() }
-      // Installed without its row (no plugin row, no namespace): nothing to switch or edit.
-      if (row.state === ROW_STATE.absent && snapshot.status === FORM.unavailable) return null
+      if (hidden) return null
       return h(kit.Card, {
         k: HEARTBEAT.card, state, dirty: staged.dirty, saved: staged.saved, footer: body ? staged.footer : null, 'data-fishball-addon': HEARTBEAT.row,
-        end: row.state === ROW_STATE.ready ? h(kit.Switch, { checked: row.enabled === true, label: kit.copy.label(HEARTBEAT.card), disabled: row.locked, onChange: (on) => void toggle(on) }) : null,
+        end: h(kit.AddonSwitch, { k: HEARTBEAT.card, row, requestRestart }),
       },
       body ? h(kit.Grid, null, FIELDS.map((field) => h(kit.StagedField, {
         key: field.name, k: field.k, staged, field: field.name, input: kit.NumberInput,
@@ -134,10 +116,10 @@ window.__ModuleLoader__.load({
         const kit = settingsKit(ctx, HEARTBEAT.kitNamespace)
         /** One entry in slot `name`, under this package's dictionary; returns its disposer. */
         const inject = (name, options, render) => ctx.slots.inject(name, () => ctx.slots.register({ name, locale: HEARTBEAT.locale, ...options }, render))
-        // Core's page passes its dirty registry and restart request; the Configure page passes neither (the card
-        // then reports nowhere) and is framed as a kit page, whose width the rows' stacking follows.
-        const addon = ({ registry, requestRestart }) => h(kit.DirtyBridge, { registry }, h(HeartbeatCard, { ctx, kit, t, requestRestart }))
-        const configure = ({ view }) => (view === HEARTBEAT.summaryView ? t('summary.' + HEARTBEAT.row) : h('div', { className: kit.css.page }, addon({})))
+        // The Configure page passes no registry or restart request (the card then reports nowhere) and is framed as a
+        // kit page, whose width the rows' stacking follows.
+        const card = (props) => h(HeartbeatCard, { ctx, kit, t, ...props })
+        const configure = ({ view }) => (view === HEARTBEAT.summaryView ? t('summary.' + HEARTBEAT.row) : h('div', { className: kit.css.page }, card({})))
         // The Configure page is registered only while DSH serves the row's namespace (configForms.whileServed), as
         // DSH's own settings pages and dsh-agent-connector's page are: a row that is not running has no page.
         ctx.effect(() => ctx.configForms.whileServed([HEARTBEAT.row], () => {
@@ -145,10 +127,7 @@ window.__ModuleLoader__.load({
           return () => { for (const off of offs) off() }
         }), HEARTBEAT.effect.page)
         // The add-on card always: switched off, the row is not served, and its switch is the way back on.
-        ctx.effect(() => {
-          const offs = HEARTBEAT.slot.addons.map((name) => inject(name, { id: HEARTBEAT.row, order: HEARTBEAT.addonOrder }, addon))
-          return () => { for (const off of offs) off() }
-        }, HEARTBEAT.effect.addon)
+        ctx.effect(() => kit.registerAddon({ id: HEARTBEAT.row, order: HEARTBEAT.addonOrder, locale: HEARTBEAT.locale, render: card }), HEARTBEAT.effect.addon)
       },
     })
 
@@ -167,4 +146,4 @@ window.__ModuleLoader__.load({
     return { name: HEARTBEAT.id, apply }
   },
 })
-/* Side-chunk stamp (DSH revisions client.*.js by client.js alone; scripts/client-stamps.mjs): 604b0db48d20c9a5 */
+/* Side-chunk stamp (DSH revisions client.*.js by client.js alone; scripts/client-stamps.mjs): 0ab1ac9fbfae7ee2 */
