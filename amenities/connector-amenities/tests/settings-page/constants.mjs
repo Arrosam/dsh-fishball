@@ -29,14 +29,13 @@ export const PAGE = Object.freeze({
   baseURI: 'http://127.0.0.1:4100/',
   lang: Object.freeze({ en: 'en', zh: 'zh' }),
   require: Object.freeze({ react: 'react', primitives: '@deepseek-ai/dsh-client-ui-primitives' }),
-  slot: Object.freeze({ bundle: 'plugins.bundle.config', row: 'plugins.row.config' }),
+  slot: Object.freeze({ bundle: 'plugins.bundle.config', row: 'plugins.row.config', editor: 'fishball.settings.editor' }),
   rowKey: (rowId) => 'dsh-connector-amenities#' + rowId,
   view: Object.freeze({ summary: 'summary', page: 'page' }),
-  status: Object.freeze({ ready: 'ready', loading: 'loading', unavailable: 'unavailable' }),
+  status: Object.freeze({ ready: 'ready', unavailable: 'unavailable' }),
   op: Object.freeze({ set: 'set', unset: 'unset' }),
   /** The implementer's DOM hooks. */
   attr: Object.freeze({
-    root: 'data-amenities-settings',
     setting: 'data-amenities-setting',
     list: 'data-amenities-list',
     item: 'data-amenities-list-item',
@@ -45,9 +44,8 @@ export const PAGE = Object.freeze({
   }),
   /** The implementer's dictionary keys (namespace = the umbrella id). */
   key: Object.freeze({
-    hint: 'hint', summary: (rowId) => 'summary.' + rowId, unavailable: 'unavailable', readOnly: 'readOnly', save: 'save', saving: 'saving', reset: 'reset',
-    saveFailed: 'saveFailed', invalid: 'invalid', unique: 'invalid.unique', url: 'invalid.url', add: 'add', remove: 'remove', discard: 'discard',
-    modelDisabled: 'modelDisabled', modelLoading: 'modelLoading', modelNone: 'modelNone', modelFailed: 'modelFailed', modelSaveFailed: 'modelSaveFailed',
+    hint: 'hint', unavailable: 'unavailable', save: 'save', reset: 'reset', add: 'add', remove: 'remove', discard: 'discard',
+    modelDisabled: 'modelDisabled', modelNone: 'modelNone', modelFailed: 'modelFailed', modelSaveFailed: 'modelSaveFailed',
     field: (name) => 'field.' + name, item: (list, name) => 'field.' + list + '.' + name,
   }),
   /** The first revision the scripted Host serves (non-zero, so an omitted revision shows). */
@@ -104,11 +102,10 @@ export const FORMS = Object.freeze([
     row: 'dsh-connector-watchdog',
     order: Object.freeze(['model', 'minCheckIntervalSeconds', 'readMaxMessages', 'readMaxBytes', 'checkTimeoutSeconds']),
     models: Object.freeze(['model']),
+    // Two number fields serve the scalar cases; every field's exact bounds are the member schema suite's.
     settings: Object.freeze([
       Object.freeze({ name: 'minCheckIntervalSeconds', kind: 'number', min: 60, max: 86_400 }),
       Object.freeze({ name: 'readMaxMessages', kind: 'number', min: 1, max: 100 }),
-      Object.freeze({ name: 'readMaxBytes', kind: 'number', min: 1024, max: 1_048_576 }),
-      Object.freeze({ name: 'checkTimeoutSeconds', kind: 'number', min: 30, max: 900 }),
     ]),
     lists: Object.freeze([]),
   }),

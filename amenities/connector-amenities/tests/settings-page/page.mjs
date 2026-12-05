@@ -34,7 +34,7 @@ const settle = async () => { for (let i = 0; i < PAGE.settleRounds; i++) await n
 const sdkUrl = (sdk, ...parts) => pathToFileURL(path.join(PAGE.versionsDir, sdk, 'node_modules', ...parts)).href
 
 /** A member row's real Config, bound to `sdk`. */
-export async function memberConfig(sdk, row) {
+async function memberConfig(sdk, row) {
   const mod = await importInstance(sdk, path.relative(INSTANCE.dir, row.configModule))
   assert.ok(mod.Config, row.configModule + ' exports no Config')
   return mod.Config
@@ -153,7 +153,6 @@ export async function openUmbrellaPage(t, {
     },
     // DSH's own whileServed (dsh-client-ui-settings config-form.ts), over this mirror.
     whileServed(namespaces, register) {
-      watches.push([...namespaces])
       let off
       const sync = () => {
         const now = new Set(mirrorSnapshot.view?.namespaces.map((v) => v.ns) ?? [])
@@ -166,7 +165,6 @@ export async function openUmbrellaPage(t, {
       return () => { mirrorListeners.delete(sync); off?.(); off = undefined }
     },
   }
-  const watches = []
   const settingsSchema = {
     rehydrate: (json) => new Schema(json),
     validate(schema, draft) { try { schema(draft); return undefined } catch (error) { return error instanceof Error ? error.message : String(error) } },
@@ -243,13 +241,13 @@ export async function openUmbrellaPage(t, {
   const live = () => registrations.filter((r) => !r.disposed)
   const dict = () => dictionaries.get(UMBRELLA.id)
   const page = {
-    definition, plugin, injected, required, registrations, errors, watches, fiber, hosts, settle,
+    definition, plugin, injected, required, errors, fiber, settle,
     host: (id) => hosts.get(id),
-    dictionary: dict,
     /** The text the umbrella's dictionary gives `key` in `language` (undefined when absent). */
     text: (key, language = lang) => dict()?.[language]?.[key],
     entries: (slot) => live().filter((r) => r.options.name === slot),
-    entry: (slot, key) => live().find((r) => r.options.name === slot && r.options.key === key),
+    /** A live entry of `slot` by its key (Plugins slots) or its id (the Fishball settings editor). */
+    entry: (slot, key) => live().find((r) => r.options.name === slot && (r.options.key ?? r.options.id) === key),
     /** The Host starts or stops serving a namespace. */
     async serve(id, on = true) { if (on) { await hostOf(id); servedSet.add(id) } else servedSet.delete(id); publish(); await settle() },
     async setWritable(value) { writable = value; publish(); await settle() },
@@ -264,15 +262,12 @@ export async function openUmbrellaPage(t, {
       await settle()
     },
     refuseNext(id) { hosts.get(id).refuse += 1 },
-    setLang: async (next) => { services.setLang(next); await settle() },
     /** Renders an entry in a new root, as the Plugins page opens it. */
     async open(slot, key, view = PAGE.view.page) {
       const entry = page.entry(slot, key)
       assert.ok(entry, `no live ${slot} entry with key ${key}; live: ${JSON.stringify(live().map((r) => [r.options.name, r.options.key]))}`)
-      const rowId = key.split('#')[1]
       const id = 'root-' + ++mounted
-      const form = rowId && hosts.get(rowId) ? { get state() { return formSnapshot(rowId) }, mutate: (ops, rev) => mutate(rowId, ops, rev) } : undefined
-      shim.mount(id, () => React.createElement(entry.Component, { view, form }))
+      shim.mount(id, () => React.createElement(entry.Component, { view }))
       await settle()
       return viewOf(() => shim.treeOf(id), () => shim.unmountRoot(id))
     },
