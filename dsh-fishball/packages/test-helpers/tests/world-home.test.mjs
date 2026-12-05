@@ -18,33 +18,33 @@ const T = Object.freeze({
   prefix: 'fbtest-world-home-', runtime: '.runtime', homes: 'test-homes', label: 'fbtest-home', climb: '../x',
   validLabels: ['...', '.x', 'a_b-c.d'], badLabels: ['', '.', '..', 'a/b', '../x', 'a b', undefined, null, 7, {}],
   sibling: 'other', nested: 'nested', file: 'payload.txt', text: 'x', outsideDir: 'fbtest-outside-tmp-parent', unmarkedSuffix: 'x',
-  /** Where a fresh root's mkdtemp folder goes: inside the temp folder, and beside it in the temp parent (the edge the rule admits). */
-  placements: Object.freeze({ tmp: () => os.tmpdir(), tmpParent: () => path.dirname(fs.realpathSync(os.tmpdir())) }),
+  /** The temp folder's parent: only the runner's own `<parent>/.runtime/test-homes` may lie there (EP-04 runs on it under the runner). */
+  tmpParent: () => path.dirname(fs.realpathSync(os.tmpdir())),
 })
 
 /** A fresh marked root below a mkdtemp folder (the root itself not created yet), removed after the test. */
-function freshRoot(t, placement = T.placements.tmp) {
-  const base = fs.mkdtempSync(path.join(placement(), T.prefix))
+function freshRoot(t) {
+  const base = fs.mkdtempSync(path.join(os.tmpdir(), T.prefix))
   t.after(() => fs.rmSync(base, { recursive: true, force: true }))
   return { base, root: path.join(base, T.runtime, T.homes), canonical: path.join(fs.realpathSync(base), T.runtime, T.homes) }
 }
 const tree = (dir) => fs.readdirSync(dir, { recursive: true }).sort()
 
-test('HLP-HOME-EP-01 root(): the marked root inside the temp parent is answered canonically; unmarked or outside roots are refused', (t) => {
+test('HLP-HOME-EP-01 root(): a marked root under the temp folder is answered canonically; unmarked, beside-the-temp-folder or outside roots are refused', (t) => {
   const { base, root, canonical } = freshRoot(t)
+  const beside = path.join(T.tmpParent(), T.prefix + T.sibling, HOMES.marker)
   assert.equal(HOMES.marker, path.join(T.runtime, T.homes))
   assert.equal(new WorldHomeHelper(root).root(), canonical)
   // Just outside the temp parent, and a repository folder: both marked, both refused.
-  const outsides = [path.dirname(T.placements.tmpParent()), import.meta.dirname].map((dir) => path.join(dir, T.outsideDir))
-  for (const refused of [base, path.join(base, T.homes), root + T.unmarkedSuffix, ...outsides.map((dir) => path.join(dir, HOMES.marker))]) {
+  const outsides = [path.dirname(T.tmpParent()), import.meta.dirname].map((dir) => path.join(dir, T.outsideDir))
+  for (const refused of [base, path.join(base, T.homes), root + T.unmarkedSuffix, beside, ...outsides.map((dir) => path.join(dir, HOMES.marker))]) {
     assert.throws(() => new WorldHomeHelper(refused).root(), undefined, refused)
   }
-  for (const dir of outsides) assert.equal(fs.existsSync(dir), false, 'a refused root is not created')
+  for (const dir of [...outsides, beside]) assert.equal(fs.existsSync(dir), false, 'a refused root is not created')
 })
 
-for (const [where, placement] of Object.entries(T.placements)) {
-test(`HLP-HOME-EP-02 allocate() [${where}]: a label is one [\\w.-] component; refused labels create nothing; valid ones make distinct direct children`, (t) => {
-  const { base, root, canonical } = freshRoot(t, placement)
+test(`HLP-HOME-EP-02 allocate(): a label is one [\\w.-] component; refused labels create nothing; valid ones make distinct direct children`, (t) => {
+  const { base, root, canonical } = freshRoot(t)
   const helper = new WorldHomeHelper(root)
   // Back to back, and from a second helper on the same root: every allocation is a new home.
   const allocated = [helper.allocate(T.label), helper.allocate(T.label), new WorldHomeHelper(root).allocate(T.label)]
@@ -65,8 +65,8 @@ test(`HLP-HOME-EP-02 allocate() [${where}]: a label is one [\\w.-] component; re
   }
 })
 
-test(`HLP-HOME-DT-01 remove() [${where}]: only a home this helper allocated is deleted (true); a sibling, another helper's home, the root or outside are kept (false); twice is false`, (t) => {
-  const { base, root, canonical } = freshRoot(t, placement)
+test(`HLP-HOME-DT-01 remove(): only a home this helper allocated is deleted (true); a sibling, another helper's home, the root or outside are kept (false); twice is false`, (t) => {
+  const { base, root, canonical } = freshRoot(t)
   const helper = new WorldHomeHelper(root)
   const own = helper.allocate(T.label)
   fs.writeFileSync(path.join(own, T.file), T.text)
@@ -82,8 +82,8 @@ test(`HLP-HOME-DT-01 remove() [${where}]: only a home this helper allocated is d
   assert.equal(helper.remove(own), false, 'a home is removed once')
 })
 
-test(`HLP-HOME-EP-03 contains() [${where}]: a direct child answers its canonical path; the root, a grandchild and an outside path throw`, (t) => {
-  const { base, root, canonical } = freshRoot(t, placement)
+test(`HLP-HOME-EP-03 contains(): a direct child answers its canonical path; the root, a grandchild and an outside path throw`, (t) => {
+  const { base, root, canonical } = freshRoot(t)
   const helper = new WorldHomeHelper(root)
   const home = helper.allocate(T.label)
   assert.equal(helper.contains(path.join(root, path.basename(home))), home)
@@ -91,7 +91,6 @@ test(`HLP-HOME-EP-03 contains() [${where}]: a direct child answers its canonical
   fs.mkdirSync(nested)
   for (const refused of [root, canonical, nested, base, os.homedir()]) assert.throws(() => helper.contains(refused), undefined, refused)
 })
-}
 
 test('HLP-HOME-EP-04 dsh-world newHome/removeHome: a climbing label is refused; removeHome deletes its own home but not a hand-made sibling', (t) => {
   assert.throws(() => newHome(T.climb))

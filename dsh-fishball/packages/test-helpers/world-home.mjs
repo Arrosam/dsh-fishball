@@ -2,9 +2,9 @@
  * The throwaway DSH homes of system tests, one owner for their allocation, validation and deletion.
  *
  * The homes root is the runner's (FBTEST_TEST_HOMES: `<base>/.runtime/test-homes`, a sibling of the
- * worker's TMPDIR `<base>/tmp`), else a private folder under the OS temp folder. Either way it must end
- * with the homes marker and lie inside the parent of the canonical temp folder, so a misconfigured root
- * can never point a recursive delete at the user's files.
+ * worker's TMPDIR `<base>/tmp`), else a private folder under the OS temp folder. It must end with the
+ * homes marker and lie inside its trusted boundary: `<base>` for exactly the runner layout, else the
+ * canonical temp folder itself, so a misconfigured root can never point a recursive delete elsewhere.
  *
  * - `allocate(label)`: a fresh direct child of the root; `label` must be one path component.
  * - `contains(home)`: the canonical home when it is a direct child of the validated root, else throws
@@ -27,8 +27,15 @@ export const HOMES = Object.freeze({
 /** The root of the throwaway homes: the runner's FBTEST_TEST_HOMES, else a private folder under the OS temp folder. */
 export const TEST_HOMES = process.env[HOMES.env] ?? path.join(os.tmpdir(), HOMES.standalonePrefix + process.pid, HOMES.marker)
 
-/** The runner's TMPDIR and homes are siblings under its private base: that base is the trusted boundary. */
-const boundary = () => path.dirname(fs.realpathSync(os.tmpdir()))
+const canonical = (dir) => (fs.existsSync(dir) ? fs.realpathSync(dir) : dir)
+/**
+ * The trusted boundary of `root`: the runner's TMPDIR and homes are siblings under its private base, so
+ * that base when `root` is `<parent of TMPDIR>/<marker>`; any other root must lie under TMPDIR itself.
+ */
+function boundaryOf(root) {
+  const tmp = fs.realpathSync(os.tmpdir())
+  return root.endsWith(path.sep + HOMES.marker) && canonical(root.slice(0, -(HOMES.marker.length + 1))) === path.dirname(tmp) ? path.dirname(tmp) : tmp
+}
 
 export class WorldHomeHelper {
   /** Process-wide, so two helpers on one root never pick the same name in the same millisecond. */
@@ -38,16 +45,16 @@ export class WorldHomeHelper {
 
   /** The canonical root (it may not exist yet), refused outside the temp folder's parent or without the marker. */
   root() {
-    const edge = boundary()
-    const root = tempPath(path.resolve(this.configuredRoot), { root: edge, boundary: edge })
-    if (!root.endsWith(path.sep + HOMES.marker)) throw new Error(HOMES.badRoot + this.configuredRoot)
-    return root
+    const configured = path.resolve(this.configuredRoot)
+    if (!configured.endsWith(path.sep + HOMES.marker)) throw new Error(HOMES.badRoot + this.configuredRoot)
+    const edge = boundaryOf(configured)
+    return tempPath(configured, { root: edge, boundary: edge })
   }
 
   /** The canonical `home` when it is a direct child of the root; anything else throws. */
   contains(home) {
     const root = this.root()
-    const resolved = tempPath(home, { root, boundary: boundary() })
+    const resolved = tempPath(home, { root, boundary: boundaryOf(root) })
     if (path.dirname(resolved) !== root) throw new Error(HOMES.outside + home)
     return resolved
   }

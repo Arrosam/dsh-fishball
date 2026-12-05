@@ -29,6 +29,7 @@ const CHILD = Object.freeze({
 // ---- the home: refuse anything outside the test homes ------------------------------------------
 const homesRoot = process.env[WORLD.env.homes]
 const home = (() => {
+  if (!homesRoot) throw new Error('the DSH world needs ' + WORLD.env.homes + ' (its parent sets it)')
   // A home is a direct child of a validated homes root, never merely a path that mentions one.
   try { return new WorldHomeHelper(homesRoot).contains(process.env.DSH_HOME) } catch (cause) {
     throw new Error('the DSH world refuses a DSH_HOME outside the test homes (' + homesRoot + '): ' + process.env.DSH_HOME, { cause })
