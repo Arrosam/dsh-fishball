@@ -38,7 +38,8 @@ export function openPage({ form = { status: FORM.ready, value: {}, writable: tru
   const respond = async () => (typeof answer === 'function' ? answer() : answer)
   const configForm = {
     getSnapshot: store.getSnapshot, subscribe: store.subscribe,
-    set: (field, value) => { writes.push(['set', field, value]); return respond() },
+    // Cloned into this realm: values built inside the vm page have that realm's Object prototype.
+    set: (field, value) => { writes.push(['set', field, structuredClone(value)]); return respond() },
     unset: (field) => { writes.push(['unset', field]); return respond() },
   }
   const catalog = deferred()
