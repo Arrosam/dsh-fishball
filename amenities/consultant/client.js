@@ -21,6 +21,8 @@ window.__ModuleLoader__.load({
     const FORM_NOTE = Object.freeze({ loading: 'formLoading', unavailable: 'unavailable' })
     const REMOTE_SESSION = 'remote.session'
     const CATALOG = Object.freeze({ loading: 'loading', ready: 'ready', failed: 'failed' })
+    // A catalog that is not ready shows its own status instead of the "no model configured" note.
+    const CATALOG_NOTE = Object.freeze({ [CATALOG.loading]: 'loading', [CATALOG.failed]: 'failed' })
     const STYLE = Object.freeze({
       page: { display: 'grid', gap: '16px', minWidth: 0 },
       card: { display: 'grid', gap: '8px', minWidth: 0, border: '1px solid var(--dsw-alias-border-weak)', borderRadius: '8px', padding: '12px' },
@@ -32,6 +34,16 @@ window.__ModuleLoader__.load({
       select: { width: '100%', minWidth: 0, padding: '6px', border: '1px solid var(--dsw-alias-border-weak)', borderRadius: '6px', background: 'var(--dsw-alias-surface-primary)', color: 'var(--dsw-alias-label-primary)', font: 'inherit' },
       caption: { margin: 0, fontSize: '12px', lineHeight: '18px', color: 'var(--dsw-alias-label-secondary)', overflowWrap: 'anywhere' },
       error: { margin: 0, fontSize: '12px', lineHeight: '18px', color: 'var(--dsw-alias-state-error-primary)' },
+    })
+
+    /**
+     * The page's two placements: the row's Configure page (full guidance; its status says whether the
+     * consultant is on) and the namespace editor in Settings (compact; its status reports only a
+     * read-only deployment). Each entry answers the status key, or undefined for none.
+     */
+    const LAYOUT = Object.freeze({
+      configure: Object.freeze({ fields: STYLE.page, card: STYLE.card, heading: false, guide: true, status: (snapshot, stored) => (stored ? 'ready' : 'off') }),
+      editor: Object.freeze({ fields: STYLE.fields, card: STYLE.editorCard, heading: true, guide: false, status: (snapshot) => (snapshot.writable ? undefined : 'readOnly') }),
     })
 
     const en = Object.freeze({
@@ -104,6 +116,8 @@ window.__ModuleLoader__.load({
       return catalog
     }
 
+    const caption = (text, role) => h('p', { style: STYLE.caption, role }, text)
+
     function Select({ id, value, disabled, onChange, children }) {
       return h('select', { id, style: STYLE.select, value, disabled, onChange: (event) => onChange(event.target.value) }, children)
     }
@@ -116,7 +130,8 @@ window.__ModuleLoader__.load({
       const modelId = React.useId()
       const effortId = React.useId()
       const formNote = FORM_NOTE[snapshot.status]
-      if (formNote) return h('p', { style: STYLE.caption, role: 'status' }, t(formNote))
+      if (formNote) return caption(t(formNote), 'status')
+      const layout = settings ? LAYOUT.editor : LAYOUT.configure
       const choices = catalog.status === CATALOG.ready ? modelChoices(catalog.value) : []
       const stored = routeOf(snapshot.value?.[FIELD])
       const current = modelValue(stored)
@@ -142,8 +157,9 @@ window.__ModuleLoader__.load({
       const pickEffort = (reasoningEffort) => {
         if (supportsEffort(reasoningEffort)) void save({ ...selected.selection, reasoningEffort })
       }
-      const note = catalog.status === CATALOG.loading ? t('loading') : catalog.status === CATALOG.failed ? t('failed') : choices.length === 0 ? t('none') : null
-      const fields = h('div', { style: settings ? STYLE.fields : STYLE.page },
+      const note = CATALOG_NOTE[catalog.status] ?? (choices.length === 0 ? 'none' : undefined)
+      const status = layout.status(snapshot, stored)
+      const fields = h('div', { style: layout.fields },
         h('div', { style: STYLE.field },
           h('label', { style: STYLE.label, htmlFor: modelId }, t('model')),
           h(Select, { id: modelId, value: current, disabled: off, onChange: pickModel },
@@ -158,17 +174,16 @@ window.__ModuleLoader__.load({
             effortSupported ? null : h('option', { key: UNSET, value: UNSET, hidden: true, disabled: true }, t('effortUnset')),
             ...efforts.map((effort) => h('option', { key: effort.id, value: effort.id }, effort.name)))))
       return h('div', { style: STYLE.page, 'data-fishball-consultant': true },
-        h('section', { style: settings ? STYLE.editorCard : STYLE.card },
-          settings ? h('h2', { style: STYLE.title }, t('title')) : null,
+        h('section', { style: layout.card },
+          layout.heading ? h('h2', { style: STYLE.title }, t('title')) : null,
           fields,
-          selected && stored.reasoningEffort !== undefined && !effortSupported ? h('p', { style: STYLE.caption }, t('effortUnavailable', { effort: stored.reasoningEffort })) : null,
-          !settings && efforts.length > 0 ? h('p', { style: STYLE.caption }, t('effortNote')) : null,
-          settings ? null : h('p', { style: STYLE.caption }, t('modelNote')),
-          note ? h('p', { style: STYLE.caption, role: 'status' }, note) : null,
-          settings ? (!snapshot.writable ? h('p', { style: STYLE.caption, role: 'status' }, t('readOnly')) : null)
-            : h('p', { style: STYLE.caption, role: 'status' }, t(stored ? 'ready' : 'off')),
+          selected && stored.reasoningEffort !== undefined && !effortSupported ? caption(t('effortUnavailable', { effort: stored.reasoningEffort })) : null,
+          layout.guide && efforts.length > 0 ? caption(t('effortNote')) : null,
+          layout.guide ? caption(t('modelNote')) : null,
+          note ? caption(t(note), 'status') : null,
+          status ? caption(t(status), 'status') : null,
           failed ? h('p', { style: STYLE.error, role: 'alert' }, t('saveFailed')) : null),
-        settings ? null : h('section', { style: STYLE.card }, h('h3', { style: STYLE.title }, t('how')), h('p', { style: STYLE.caption }, t('howText'))))
+        layout.guide ? h('section', { style: STYLE.card }, h('h3', { style: STYLE.title }, t('how')), caption(t('howText'))) : null)
     }
 
     /** ModuleLoader named export, usable by either row registration. */

@@ -1,20 +1,14 @@
 import { Buffer } from 'node:buffer'
-import { C, LIMIT, LOG, PROMPT, STOP, SUBAGENT, TEXT_BLOCK, TOOL, refuse } from './constants.js'
+import { ASK_FIELDS, C, LOG, PROMPT, STOP, SUBAGENT, TEXT_BLOCK, refuse } from './constants.js'
 
 const record = (v) => v !== null && typeof v === 'object' && !Array.isArray(v)
 const text = (v, cap) => typeof v === 'string' && v.trim() !== '' && v.isWellFormed() && Buffer.byteLength(v, 'utf8') <= cap
-const INPUT_CHECKS = Object.freeze([
-  ['question', LIMIT.questionBytes, true],
-  ['subject', LIMIT.subjectBytes, false],
-  ['evidence', LIMIT.evidenceBytes, false],
-])
+const FIELD_NAMES = Object.freeze(ASK_FIELDS.map((field) => field.name))
 const trimmed = (v) => typeof v === 'string' ? v.trim() : ''
 
-export const askInput = (v) => record(v) && Object.keys(v).every((key) => TOOL.fields.includes(key))
-  && INPUT_CHECKS.every(([field, cap, required]) => {
-    const value = v[field]
-    return (value === undefined && !required) || text(value, cap)
-  })
+/** Only known fields; each present one non-blank, well-formed and within its byte cap; required ones present. */
+export const askInput = (v) => record(v) && Object.keys(v).every((key) => FIELD_NAMES.includes(key))
+  && ASK_FIELDS.every(({ name, required, bytes }) => (v[name] === undefined && !required) || text(v[name], bytes))
 
 /** The saved route as child Agent options, or undefined while the setting is incomplete or malformed. */
 export function modelOf(value) {

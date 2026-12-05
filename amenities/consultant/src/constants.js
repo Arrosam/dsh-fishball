@@ -1,5 +1,4 @@
 export const ID = 'fishball-consultant'
-export const HOST = Object.freeze({ service: 'fishballInstance', apiVersion: 2, serviceEvent: 'internal/service', appReady: 'appReady' })
 /** The settings field holding the consultant route: `{provider, model, reasoningEffort?}` from this DSH's model catalog. */
 export const MODEL_SETTING = Object.freeze({
   field: 'model', keys: Object.freeze(['provider', 'model', 'reasoningEffort']),
@@ -12,9 +11,19 @@ export const MODEL_SETTING = Object.freeze({
  * tool instead of waking Fishball with a completion notice.
  */
 export const SUBAGENT = Object.freeze({ service: 'subagents', provider: 'spawn', preset: ID, delivery: 'caller', label: 'Consultant' })
-export const TOOL = Object.freeze({ ask: 'consultant_ask', fields: Object.freeze(['subject', 'question', 'evidence']) })
-/** Input bounds, kept from the previous design (`subject` takes the old topic-title bound). */
-export const LIMIT = Object.freeze({ subjectBytes: 256, questionBytes: 4096, evidenceBytes: 8192 })
+export const TOOL = Object.freeze({ ask: 'consultant_ask' })
+/**
+ * consultant_ask's input fields, in schema order: the one owner of both the advertised schema
+ * (src/host.js) and the validation (askInput), so neither can accept or offer a field the other does
+ * not know. `bytes` is a UTF-8 byte cap kept from the previous design (`subject` takes the old
+ * topic-title bound); JSON Schema's maxLength counts characters, so askInput enforces it and the
+ * schema only states it.
+ */
+export const ASK_FIELDS = Object.freeze([
+  Object.freeze({ name: 'subject', required: false, bytes: 256, description: 'Optional short label for what the consultation is about' }),
+  Object.freeze({ name: 'question', required: true, bytes: 4096, description: 'The one question to answer, self-contained' }),
+  Object.freeze({ name: 'evidence', required: false, bytes: 8192, description: 'Optional facts, excerpts or earlier advice the consultant needs' }),
+])
 export const TEXT_BLOCK = 'text'
 export const STOP = Object.freeze({ completed: 'completed', aborted: 'aborted' })
 export const PROMPT = Object.freeze({
@@ -32,4 +41,7 @@ const MESSAGE = Object.freeze({
   [C.input]: 'Invalid or oversized consultant input.',
 })
 export const refuse = (code, extra = {}) => ({ ok: false, code, message: MESSAGE[code], ...extra })
-export const LOG = Object.freeze({ reclaimed: 'consultation %s reclaimed', reclaimFailed: 'consultation %s could not be reclaimed: %s' })
+export const LOG = Object.freeze({
+  reclaimed: 'consultation %s reclaimed', reclaimFailed: 'consultation %s could not be reclaimed: %s',
+  coreMissing: 'No compatible Fishball core: consultant manager tools were not registered.',
+})
