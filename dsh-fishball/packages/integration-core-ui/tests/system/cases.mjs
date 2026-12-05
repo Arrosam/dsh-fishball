@@ -20,6 +20,7 @@ import { TARGETS } from 'fishball-core/contracts'
 import { SEAM_PAGE_STREAM, SEAM_TARGETS } from 'fishball-shared/ui-seam'
 import { NOTICE, ROWS } from '../patch/constants.mjs'
 import { NAMES } from '../support/names.mjs'
+import { ROW_STATE, assertRows, waitRows } from '../support/rows.mjs'
 import { EXTENSION, corePackages } from '../support/world.mjs'
 import { SYS } from './constants.mjs'
 
@@ -91,7 +92,7 @@ export function registerSystemCases() {
     f.withdrawn = await h.request(SYS.withdrawnConnect, { method: 'POST', body: {} })
     // MODEL-ST-03: core switched off live (HMR): its UI rows go, DSH's picker returns, no strip, no Connect.
     await h.call('setCore', { enabled: false })
-    await until(async () => (await h.call('rows', { ids: [SYS.modelRow] }))[0].disabled === false, SYS.callMs, SYS.pollMs)
+    await waitRows(h, [SYS.modelRow], ROW_STATE.running, { budgetMs: SYS.callMs, pollMs: SYS.pollMs })
     f.off = {
       rows: await h.call('activeRows', { ids: [SYS.modelRow, ROWS.coreMissing, ...Object.keys(ROWS.component)] }),
       strip: (await h.request(SYS.stripRoute + SYS.langs[0])).status,
@@ -139,7 +140,6 @@ export function registerSystemCases() {
   }
   const readBoth = reader(both)
   const t = (id, row, title, fn) => caseTest(id, row, title, { timeout: SYS.caseMs }, fn)
-  const state = (rows) => Object.fromEntries(rows.map((r) => [r.id, r]))
 
   // ---------------------------------------------------------------- UI-UC-01 (core + its UI component)
   t('UI-UC-01', 'main 1', 'core is the started bundle; fishball-ui is its ./ui/ component row, not a bundle', async () => {
@@ -148,13 +148,12 @@ export function registerSystemCases() {
     assert.equal(f.started.includes(NAMES.ui), false, show(f.started))
   })
   t('UI-UC-01', 'main 2', `core + fishball-ui: the ${ROWS.guards.length} UI guard rows are disabled`, async () => {
-    const f = await readBoth('rows')
-    assert.deepEqual(f.rows.filter((r) => ROWS.guards.includes(r.id) && r.present && !r.disabled).map((r) => r.id), [])
+    assertRows((await readBoth('rows')).rows, ROWS.guards, ROW_STATE.off)
   })
   t('UI-UC-01', 'main 2', 'core + its UI component: fishball-ui, fishball-page and fishball-recommend-plugins run; there is no core-missing row', async () => {
-    const s = state((await readBoth('rows')).rows)
-    for (const id of Object.keys(ROWS.component)) assert.ok(s[id]?.present && !s[id].disabled && s[id].active, id + ': ' + show(s[id]))
-    assert.equal(s[ROWS.coreMissing]?.present, false)
+    const { rows } = await readBoth('rows')
+    assertRows(rows, Object.keys(ROWS.component), ROW_STATE.running)
+    assertRows(rows, [ROWS.coreMissing], ROW_STATE.absent)
   })
   t('UI-UC-01', 'main 5', "core + fishball-ui: the page serves fishball-ui's client entry, the page and the tab; the tab's route answers", async () => {
     const f = await readBoth('graph', 'tab')
@@ -173,9 +172,7 @@ export function registerSystemCases() {
 
   // ---------------------------------------------------------------- the model dialog's live core
   t('MODEL-SYS-01', '', "core + fishball-ui: DSH's composer model picker row (ui-model-selection) is present and off", async () => {
-    const s = state((await readBoth('rows')).rows)
-    assert.ok(s[SYS.modelRow]?.present, show(s[SYS.modelRow]))
-    assert.equal(s[SYS.modelRow].disabled, true)
+    assertRows((await readBoth('rows')).rows, [SYS.modelRow], ROW_STATE.off)
   })
   for (const lang of SYS.langs) {
     t('STRIP-SYS-01', lang, `(${lang}) fishball-ui's strip route answers text/event-stream with an immediate frame {${SYS.frameKeys.join(', ')}}; standalone with no target: on, empty list, an empty text`, async () => {
@@ -195,10 +192,9 @@ export function registerSystemCases() {
   })
   t('MODEL-ST-03', 'core off', 'core switched off live (HMR): its UI component rows go, the composer picker returns, the strip is not served and Connect answers 404 or 503', async () => {
     const f = await readBoth('off')
-    const s = state(f.off.rows)
-    assert.equal(s[SYS.modelRow].disabled, false, show(s[SYS.modelRow]))
-    assert.equal(s[ROWS.coreMissing].present, false)
-    for (const id of Object.keys(ROWS.component)) assert.equal(s[id].active, false, id + ' still runs: ' + show(s[id]))
+    assertRows(f.off.rows, [SYS.modelRow], ROW_STATE.running)
+    assertRows(f.off.rows, [ROWS.coreMissing], ROW_STATE.absent)
+    assertRows(f.off.rows, Object.keys(ROWS.component), ROW_STATE.stopped)
     assert.equal(f.off.strip, SEAM_TARGETS.http.notFound)
     assert.ok([SEAM_TARGETS.http.notFound, SEAM_TARGETS.http.unavailable].includes(f.off.connect.status), f.off.connect.status + ' ' + f.off.connect.text)
   })

@@ -11,6 +11,7 @@ import { caseTest } from 'fishball-test-helpers/cases'
 import { WORLD, scenario } from 'fishball-test-helpers/dsh-world'
 import { until } from 'fishball-test-helpers/wait'
 import { NAMES, NATIVE_MANAGER_TOOLS } from '../support/names.mjs'
+import { ROW_STATE, assertRows, waitRows } from '../support/rows.mjs'
 import { EXTENSION, corePackages } from '../support/world.mjs'
 import { FIXTURE, G, GUARDS, OWNER } from './constants.mjs'
 
@@ -40,13 +41,10 @@ async function waitForChange(read, matches, description) {
   return value
 }
 
-const waitRow = (h, id, disabled) => waitForChange(
-  async () => (await h.call('rows', { ids: [id] }))[0],
-  (row) => row.present && row.disabled === disabled,
-  `row ${id} did not become ${disabled ? 'disabled' : 'enabled'}`,
-)
+const waitRow = async (h, id, disabled) => (await waitRows(h, [id], disabled ? ROW_STATE.off : ROW_STATE.on, { budgetMs: G.recomposeMs, pollMs: G.pollMs }))[0]
 
-const needGuardsHeld = (rows) => assert.equal(rows.find((r) => r.id === FIXTURE.instance)?.disabled, true, "precondition: core's guards hold (dsh-instance off): " + show(rows))
+/** Precondition: core's guards hold (dsh-instance present and off). */
+const needGuardsHeld = (rows) => assertRows(rows, [FIXTURE.instance], ROW_STATE.off)
 
 export function registerGuardCases() {
   const t = (id, row, title, fn) => caseTest(id, row, title, { timeout: G.caseMs }, fn)
@@ -98,9 +96,7 @@ export function registerGuardCases() {
   ], { extension: EXTENSION }))
 
   t('PLAT-UC-04', 'main', 'the guarded rows and the shipped preset rows are present and switched off (not deleted) once core holds', async () => {
-    const f = await native()
-    assert.deepEqual(f.rows1.filter((r) => r.present && !r.disabled).map((r) => r.id), [], 'enabled guard rows')
-    assert.deepEqual(f.rows1.filter((r) => GUARDS.shippedPresets.includes(r.id) && !r.present).map((r) => r.id), [], 'a shipped preset row was deleted')
+    assertRows((await native()).rows1, ALL_GUARD_ROWS, ROW_STATE.off)
   })
   t('PLAT-UC-04', 'main', 'the effective policy is the intended one (sandbox, approval read directly, permission presets, defaults)', async () => {
     assert.deepEqual((await native()).policy1, { ...GUARDS.policy, permissionPresets: [...GUARDS.policy.permissionPresets] })
@@ -143,8 +139,7 @@ export function registerGuardCases() {
     assert.deepEqual(f.bundles1.filter((b) => installed.includes(b)), installed)
   })
   t('PLAT-DT-04', '3a', 'DSH recomposes live: dsh-instance is off in the same process', async () => {
-    const f = await native()
-    assert.equal(f.rows1.find((r) => r.id === FIXTURE.instance)?.disabled, true)
+    needGuardsHeld((await native()).rows1)
   })
   t('PLAT-DT-04', '3c', 'a later start that finds core last writes nothing (manifest unchanged); dsh-instance never starts', async () => {
     const f = await native()
@@ -199,12 +194,12 @@ export function registerGuardCases() {
   t('PLAT-UC-04', 'A2', "the owner disables fishball-core: core's guards are off at once (live)", async () => {
     const f = await coreOff()
     needGuardsHeld(f.before)
-    assert.deepEqual(f.rows.filter((r) => r.present && r.disabled).map((r) => r.id), [])
+    assertRows(f.rows, [GUARDS.coreRow, GUARDS.instanceRow, ...GUARDS.shippedPresets], ROW_STATE.on)
     assert.notEqual(f.policy.sandbox, GUARDS.policy.sandbox)
   })
   t('PLAT-UC-04', 'A2', 'the owner disables fishball-core: from the next start every guard row is on again, the UI rows included', async () => {
     const f = await coreOff()
-    assert.deepEqual(f.rowsNext.filter((r) => r.present && r.disabled).map((r) => r.id), [])
+    assertRows(f.rowsNext, ALL_GUARD_ROWS, ROW_STATE.on)
     assert.notEqual(f.policyNext.sandbox, GUARDS.policy.sandbox)
   })
 
@@ -228,18 +223,18 @@ export function registerGuardCases() {
     const f = await nohmr()
     assert.equal(f.reorder1.outcome, G.reorderRecord.moved)
     assert.equal(f.bundles1.at(-1), CORE, show(f.bundles1))
-    assert.equal(f.rows1[0].disabled, false, show(f.rows1))
+    assertRows(f.rows1, [FIXTURE.instance], ROW_STATE.on)
   })
   t('PLAT-DT-04', '3b', 'from the next start the instance is never started; HMR off: that start writes nothing', async () => {
     const f = await nohmr()
-    assert.equal(f.rows2[0].disabled, true, show(f.rows2))
+    assertRows(f.rows2, [FIXTURE.instance], ROW_STATE.off)
     assert.deepEqual(f.starts2.filter((s) => s.row === FIXTURE.instance), [])
     assert.equal(f.manifest2.text, f.manifest1.text)
   })
   t('UIM-DT-01', '10b', 'F + I: after one restart dsh-instance is off and core is last; the instance never ran in the restarted DSH', async () => {
     const f = await nohmr()
     assert.equal(f.bundles1.at(-1), CORE)
-    assert.equal(f.rows2[0].disabled, true)
+    assertRows(f.rows2, [FIXTURE.instance], ROW_STATE.off)
     assert.deepEqual(f.starts2, [])
   })
 
@@ -299,7 +294,7 @@ export function registerGuardCases() {
   t('PLAT-DT-04', 1, 'core last, HMR off: guards apply from the first start; dsh-instance never started', async () => {
     const f = await shaped()
     assert.equal(f.reorder.outcome, G.reorderRecord.unchanged)
-    assert.equal(f.rows[0].disabled, true)
+    assertRows(f.rows, [FIXTURE.instance], ROW_STATE.off)
     assert.deepEqual(f.starts.filter((s) => s.row === FIXTURE.instance), [])
     assert.equal(f.bundles.at(-1), CORE)
   })
