@@ -29,22 +29,16 @@
  *
  * Techniques: EP HR-SHAPE-EP-01 (approve option partitions), DT HR-APPROVE-DT-01 (reply × admitted → approved),
  * DT HR-GATE-DT-01 (setting × decision × risk × tool → gated / sent), EP HR-GATE-EP-01 (userApproval shapes → code),
- * ST HR-GATE-ST-01 (approval: given → used → given back / kept spent), EP HR-GATE-EP-02 (the check fails),
+ * ST HR-GATE-ST-01 with HR-BIND-ST-01 (approval: given → settled card → used → given back / kept spent), EP HR-GATE-EP-02 (the check fails),
  * EP HR-BRIDGE-EP-01 (façade schemas; plugin client gated), BVA HR-APPROVE-BVA-01 (selections 0 / 1 / 2).
  */
 import assert from 'node:assert/strict'
 import path from 'node:path'
-import test from 'node:test'
 import { importBound } from 'fishball-test-helpers/bind'
-import { caseName } from 'fishball-test-helpers/cases'
 import { TOOL, TOOLS as K1_TOOLS, TARGET_STATE } from 'fishball-test-helpers/connector-contract/mcp-schema'
-import { FIXTURE, SUBJECT, WAIT } from './constants.mjs'
-import { turns, worldFor } from './world.mjs'
+import { AGENT, FIXTURE, SUBJECT } from './constants.mjs'
+import { FakeManager, json, row, turns, worldFor } from './world.mjs'
 import { connectorTools } from '../support/targets-oracle.mjs'
-
-const T = { timeout: WAIT.testMs }
-const row = (id, part, title, fn) => test(caseName(id, part, title), T, fn)
-const json = (v) => JSON.stringify(v)
 
 /** The requirements' words. */
 const HR = Object.freeze({
@@ -66,7 +60,6 @@ const HR = Object.freeze({
     requestNoApprove: Object.freeze({ path: 'questions[1].options', rule: 'needs exactly one option with approve: true' }),
   }),
   code2: Object.freeze({ otherRequest: 'user-approval-other-request' }),
-  event: Object.freeze({ admitted: 'user/message' }),
   plugin: 'fbtest-high-risk-plugin',
   maybeSent: /may have reached the connector/i,
 })
@@ -91,37 +84,33 @@ function argsOf(tool, { decision, risk, ref, sessionId = REQ.sessionId, requestI
 }
 
 /**
- * A live manager stand-in with only the public surface the cards use (steer, inbox, session, ctx.on), plus
- * `admit(message)`: DSH admits the steered message (a user/message event with its id, fired to the store's watcher).
+ * The idle manager stand-in whose replies DSH can admit: `admit(message)` appends a user/message event with
+ * its id and fires it to the store's session watchers (`watch`).
  */
-function liveManager(watchers) {
-  const listeners = new Map()
-  const events = []
-  const agent = {
-    id: FIXTURE.managerSession, status: 'idle',
-    inbox: { nextStep: [], nextTurn: [], remove(id) { agent.inbox.nextStep = agent.inbox.nextStep.filter((m) => m.id !== id) } },
-    session: { id: FIXTURE.managerSession, snapshotEvents: () => events },
-    steer(message) { agent.inbox.nextStep.push(message) },
-    whenIdle: async () => {},
-    ctx: { on(name, fn) { if (!listeners.has(name)) listeners.set(name, new Set()); listeners.get(name).add(fn); return () => listeners.get(name)?.delete(fn) } },
-    emit(name, ...args) { for (const fn of [...(listeners.get(name) ?? [])]) fn(...args) },
-    async admit(message) {
-      const event = { type: HR.event.admitted, data: { id: message.id, role: 'user' } }
-      events.push(event)
-      agent.inbox.nextStep = agent.inbox.nextStep.filter((m) => m.id !== message.id)
-      for (const fn of watchers) fn(agent.session, event)
-      await turns()
-    },
+class AdmittingManager extends FakeManager {
+  status = AGENT.status.idle
+  #events = []
+  #watchers = new Set()
+  admittedEvents() { return this.#events }
+  watch(fn) { this.#watchers.add(fn); return () => this.#watchers.delete(fn) }
+  async admit(message) {
+    const event = { type: AGENT.event.admitted, data: { id: message.id, role: AGENT.userRole } }
+    this.#events.push(event)
+    this.inbox.nextStep = this.inbox.nextStep.filter((m) => m.id !== message.id)
+    for (const fn of this.#watchers) fn(this.session, event)
+    await turns()
   }
-  return agent
 }
 
-/** A world: the cards with a live manager; `answer(cards, {admit})` sends and, by default, has DSH admit it. */
+/**
+ * A world: the cards with an admitting manager; `send(cards, {admit})` sends and, by default, has DSH admit it;
+ * `gate(options)` is the real gate over these cards' `useApproval`.
+ */
 async function cardWorld(t) {
-  const watchers = new Set()
-  const agent = liveManager(watchers)
-  const w = await worldFor(t, { agent, watch: (fn) => { watchers.add(fn); return () => watchers.delete(fn) } })
+  const agent = new AdmittingManager()
+  const w = await worldFor(t, { agent })
   return Object.assign(w, {
+    gate: (options) => gateFor({ useApproval: (ref, request, give) => w.questions.useApproval(ref, request, give), ...options }),
     agent,
     async send(cards, { admit = true } = {}) {
       const result = await w.questions.answer(cards)
@@ -219,8 +208,7 @@ export function registerHighRiskCases() {
     const w = await cardWorld(t)
     const cardId = await w.ask(APPROVE_Q)
     const message = await w.send([{ cardId, answers: [{ id: APPROVE_Q.id, selected: ['Approve'] }] }], { admit: false })
-    w.agent.inbox.nextStep = []
-    w.agent.emit('agent/inbox/discarded', { agent: w.agent, message: { id: message.id } })
+    w.agent.discard(message)
     await turns()
     assert.deepEqual(refusalOf(await w.questions.useApproval({ cardId, questionId: APPROVE_Q.id }, APPROVE_Q.request)), { ok: false, code: HR.code.notGiven })
   })
@@ -240,7 +228,7 @@ export function registerHighRiskCases() {
   for (const tool of HR.tools) {
     row('HR-GATE-EP-01', tool + ' no approval', `ON: ${tool} allow + high without userApproval → ${HR.code.required} with a message; nothing is sent`, async (t) => {
       const w = await cardWorld(t)
-      const g = await gateFor({ useApproval: (ref, request, give) => w.questions.useApproval(ref, request, give) })
+      const g = await w.gate()
       const result = await g.call(tool, argsOf(tool, { decision: D.allow, risk: D.high }))
       assert.deepEqual(refusalOf(result), { ok: false, code: HR.code.required })
       assert.equal(typeof result.message, 'string')
@@ -250,48 +238,50 @@ export function registerHighRiskCases() {
       ['a string', 'fbtest'], ['null', null], ['no questionId', { cardId: 'x' }], ['empty cardId', { cardId: '', questionId: 'q' }],
       ['empty questionId', { cardId: 'x', questionId: '' }], ['numbers', { cardId: 1, questionId: 2 }],
     ]) {
-      row('HR-GATE-EP-01', `${tool} userApproval ${label}`, `ON: userApproval ${label} → ${HR.code.invalid}; nothing is sent`, async (t) => {
-        const w = await cardWorld(t)
-        const g = await gateFor({ useApproval: (r, request, give) => w.questions.useApproval(r, request, give) })
+      row('HR-GATE-EP-01', `${tool} userApproval ${label}`, `ON: userApproval ${label} → ${HR.code.invalid}; nothing is sent and no approval is checked`, async () => {
+        // The shape is the gate's own check: a stand-in that would approve anything shows it refuses first.
+        let checks = 0
+        const g = await gateFor({ useApproval: async () => { checks += 1; return { ok: true } } })
         assert.deepEqual(refusalOf(await g.call(tool, argsOf(tool, { decision: D.allow, risk: D.high, ref }))), { ok: false, code: HR.code.invalid })
-        assert.deepEqual(g.sent, [])
+        assert.deepEqual([g.sent, checks], [[], 0])
       })
     }
-    row('HR-GATE-EP-01', tool + ' unknown card', `ON: userApproval naming no card → ${HR.code.unknown}; nothing is sent`, async (t) => {
-      const w = await cardWorld(t)
-      const g = await gateFor({ useApproval: (r, request, give) => w.questions.useApproval(r, request, give) })
-      assert.deepEqual(refusalOf(await g.call(tool, argsOf(tool, { decision: D.allow, risk: D.high, ref: { cardId: FIXTURE.unknownCard, questionId: APPROVE_Q.id } }))), { ok: false, code: HR.code.unknown })
-      assert.deepEqual(g.sent, [])
-    })
-    row('HR-GATE-EP-01', tool + ' not given', `ON: a card whose question was declined → ${HR.code.notGiven}; nothing is sent`, async (t) => {
+    row('HR-GATE-EP-01', tool + ' unknown card / not given', `ON: userApproval naming no card → ${HR.code.unknown}; a card whose question was declined → ${HR.code.notGiven}; nothing is sent`, async (t) => {
       const w = await cardWorld(t)
       const cardId = await w.ask(approveQ(tool))
       await w.send([{ cardId, answers: [{ id: APPROVE_Q.id, selected: ['Decline'] }] }])
-      const g = await gateFor({ useApproval: (r, request, give) => w.questions.useApproval(r, request, give) })
-      assert.deepEqual(refusalOf(await g.call(tool, argsOf(tool, { decision: D.allow, risk: D.high, ref: { cardId, questionId: APPROVE_Q.id } }))), { ok: false, code: HR.code.notGiven })
+      const g = await w.gate()
+      for (const [ref, code] of [[{ cardId: FIXTURE.unknownCard, questionId: APPROVE_Q.id }, HR.code.unknown], [{ cardId, questionId: APPROVE_Q.id }, HR.code.notGiven]]) {
+        assert.deepEqual(refusalOf(await g.call(tool, argsOf(tool, { decision: D.allow, risk: D.high, ref }))), { ok: false, code })
+      }
       assert.deepEqual(g.sent, [])
     })
-    row('HR-GATE-ST-01', tool + ' valid → used', `ON: a valid approval → sent once WITHOUT userApproval; the same approval again → ${HR.code.used}, nothing more sent`, async (t) => {
+    // HR-BIND-ST-01 (settled card keeps the approval): the approved one-question card has left the pile.
+    row('HR-GATE-ST-01 HR-BIND-ST-01', tool + ' valid → used (settled card)', `ON: a valid approval (its card answered, admitted and settled off the pile) → sent once WITHOUT userApproval; the same approval again → ${HR.code.used}, nothing more sent`, async (t) => {
       const w = await cardWorld(t)
       const ref = await approvedCard(w, tool)
-      const g = await gateFor({ useApproval: (r, request, give) => w.questions.useApproval(r, request, give) })
+      assert.deepEqual(w.questions.list().filter((c) => c.cardId === ref.cardId), [], 'precondition: the card settled and left the pile')
+      const g = await w.gate()
       const args = argsOf(tool, { decision: D.allow, risk: D.high, ref })
       assert.equal((await g.call(tool, args)).ok, true)
       assert.deepEqual(g.sent, [{ tool, args: argsOf(tool, { decision: D.allow, risk: D.high }) }])
       assert.deepEqual(refusalOf(await g.call(tool, args)), { ok: false, code: HR.code.used })
       assert.equal(g.sent.length, 1)
     })
-    for (const [label, reply, keptSpent] of [
-      ['connector refusal', () => ({ ok: false, code: 'expired' }), false],
-      ['refused before sending', () => ({ ok: false, code: 'disconnected' }), false],
-      ['failed before sending', () => ({ ok: false, code: 'operation-failed', message: 'The call failed before it was sent; nothing reached the connector.' }), false],
-      ['maybe sent', () => ({ ok: false, code: 'operation-failed', message: 'The call failed after it was sent, so it may have reached the connector. Check its effect before you repeat it.' }), true],
-    ]) {
-      row('HR-GATE-ST-01', `${tool} ${label}`, `ON: a valid approval, the call answers "${label}" → the approval is ${keptSpent ? 'kept spent (a retry → ' + HR.code.used + ')' : 'given back (a retry is sent)'}`, async (t) => {
+    // The give-back rule reads only the call's answer, not the tool: every answer partition runs on
+    // approval_answer; prompt_answer keeps one given-back and the kept-spent partition (its own request
+    // on a give-back is HR-BIND-EP-02's).
+    for (const [label, reply, keptSpent, tools] of [
+      ['connector refusal', () => ({ ok: false, code: 'expired' }), false, HR.tools],
+      ['refused before sending', () => ({ ok: false, code: 'disconnected' }), false, [TOOL.approvalAnswer]],
+      ['failed before sending', () => ({ ok: false, code: 'operation-failed', message: 'The call failed before it was sent; nothing reached the connector.' }), false, [TOOL.approvalAnswer]],
+      ['maybe sent', () => ({ ok: false, code: 'operation-failed', message: 'The call failed after it was sent, so it may have reached the connector. Check its effect before you repeat it.' }), true, HR.tools],
+    ].filter(([, , , tools]) => tools.includes(tool))) {
+      row('HR-GATE-ST-01 HR-BIND-ST-01', `${tool} ${label}`, `ON: a valid approval, the call answers "${label}" → the approval is ${keptSpent ? 'kept spent (a retry → ' + HR.code.used + ')' : 'given back (a retry is sent; a third → ' + HR.code.used + ')'}`, async (t) => {
         const w = await cardWorld(t)
         const ref = await approvedCard(w, tool)
         let first = true
-        const g = await gateFor({ useApproval: (r, request, give) => w.questions.useApproval(r, request, give), reply: () => (first ? (first = false, reply()) : { ok: true }) })
+        const g = await w.gate({ reply: () => (first ? (first = false, reply()) : { ok: true }) })
         const args = argsOf(tool, { decision: D.allow, risk: D.high, ref })
         assert.equal((await g.call(tool, args)).ok, false)
         const again = await g.call(tool, args)
@@ -300,6 +290,7 @@ export function registerHighRiskCases() {
           assert.equal(g.sent.length, 1)
         } else {
           assert.equal(again.ok, true, json(again))
+          assert.deepEqual(refusalOf(await g.call(tool, args)), { ok: false, code: HR.code.used })
           assert.equal(g.sent.length, 2)
         }
       })
@@ -364,7 +355,7 @@ export function registerHighRiskCases() {
       row('HR-BIND-DT-01', `${tool} ${label}`, `ON: an approval whose question names its own request, cited for ${label} → ${HR.code2.otherRequest} with a message, nothing sent; the approval stays unused: its own request is then allowed`, async (t) => {
         const w = await cardWorld(t)
         const ref = await approvedCard(w, tool)
-        const g = await gateFor({ useApproval: (r, request, give) => w.questions.useApproval(r, request, give) })
+        const g = await w.gate()
         const foreign = await g.call(tool, argsOf(tool, { decision: D.allow, risk: D.high, ref, ...other }))
         assert.deepEqual(refusalOf(foreign), { ok: false, code: HR.code2.otherRequest })
         assert.equal(typeof foreign.message, 'string')
@@ -377,7 +368,7 @@ export function registerHighRiskCases() {
       const w = await cardWorld(t)
       const otherTool = tool === TOOL.promptAnswer ? TOOL.approvalAnswer : TOOL.promptAnswer
       const ref = await approvedCard(w, otherTool)
-      const g = await gateFor({ useApproval: (r, request, give) => w.questions.useApproval(r, request, give) })
+      const g = await w.gate()
       assert.equal((await g.call(tool, argsOf(tool, { decision: D.allow, risk: D.high, ref }))).code, HR.code2.otherRequest)
       assert.deepEqual(g.sent, [])
     })
@@ -397,27 +388,6 @@ export function registerHighRiskCases() {
       { ref, request: requestFor(TOOL.approvalAnswer), give: true },
       { ref, request: requestFor(TOOL.promptAnswer), give: false },
     ])
-  })
-  row('HR-BIND-ST-01', 'settled card keeps the approval', 'a one-question card answered Approve and admitted leaves the pile (settled); its still-unused approval keeps working for its own request, once; after a restart it is still used', async (t) => {
-    const w = await cardWorld(t)
-    const ref = await approvedCard(w)
-    assert.deepEqual(w.questions.list().filter((c) => c.cardId === ref.cardId), [], 'precondition: the card settled and left the pile')
-    const g = await gateFor({ useApproval: (r, request, give) => w.questions.useApproval(r, request, give) })
-    const args = argsOf(TOOL.approvalAnswer, { decision: D.allow, risk: D.high, ref })
-    assert.equal((await g.call(TOOL.approvalAnswer, args)).ok, true)
-    assert.equal((await g.call(TOOL.approvalAnswer, args)).code, HR.code.used)
-    assert.equal(g.sent.length, 1)
-  })
-  row('HR-BIND-ST-01', 'given back after a refusal', 'a valid approval, the connector refuses the allow → given back: a second allow of the same request is sent, a third is user-approval-used', async (t) => {
-    const w = await cardWorld(t)
-    const ref = await approvedCard(w)
-    let first = true
-    const g = await gateFor({ useApproval: (r, request, give) => w.questions.useApproval(r, request, give), reply: () => (first ? (first = false, { ok: false, code: 'expired' }) : { ok: true }) })
-    const args = argsOf(TOOL.approvalAnswer, { decision: D.allow, risk: D.high, ref })
-    assert.equal((await g.call(TOOL.approvalAnswer, args)).ok, false)
-    assert.equal((await g.call(TOOL.approvalAnswer, args)).ok, true)
-    assert.equal((await g.call(TOOL.approvalAnswer, args)).code, HR.code.used)
-    assert.equal(g.sent.length, 2)
   })
   row('HR-GATE-EP-03', 'exports', 'HIGH_RISK is frozen with the setting path approvals.highRiskNeedsUser, default on; the gate covers exactly approval_answer and prompt_answer and names its argument userApproval', async () => {
     const m = await gateModule()

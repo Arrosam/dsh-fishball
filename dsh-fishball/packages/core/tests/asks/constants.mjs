@@ -22,7 +22,6 @@ export const SUBJECT = Object.freeze({
   questions: src('asks', 'questions.js'),
   notices: src('asks', 'notices.js'),
   routes: src('asks', 'routes.js'),
-  constants: src('asks', 'constants.js'),
   persona: src('persona.js'),
   /** The removed permission card store (R2): it must not come back. */
   removedStore: Object.freeze([src('asks', 'index.js'), src('asks', 'store.js')]),
@@ -47,9 +46,6 @@ export const ROUTE = Object.freeze({
   post: 'POST',
   sse: 'text/event-stream',
   contentType: 'content-type',
-  framePrefix: 'data: ',
-  frameEnd: '\n\n',
-  lineEnd: '\n',
   status: Object.freeze({ ok: 200, badRequest: 400, notFound: SEAM_TARGETS.http.notFound, conflict: 409 }),
   pageStream: SEAM_PAGE_STREAM,
 })
@@ -72,6 +68,14 @@ export const DSH = Object.freeze({
   storageDomain: 'dsh-storage-domain',
   storageJson: 'dsh-storage-json',
   jsonBackend: 'json',
+})
+
+/** DSH's live agent vocabulary the stand-in manager speaks (world.mjs FakeManager). */
+export const AGENT = Object.freeze({
+  status: Object.freeze({ running: 'running', idle: 'idle' }),
+  /** DSH discards a steered message from the inbox (a give-back); DSH admits a reply into the session. */
+  event: Object.freeze({ discarded: 'agent/inbox/discarded', admitted: 'user/message' }),
+  userRole: 'user',
 })
 
 /** Fixture data: not product values. */
@@ -97,4 +101,4 @@ export const FIXTURE = Object.freeze({
 })
 
 /** Harness waits only; never a product oracle. */
-export const WAIT = Object.freeze({ settleMs: 15000, pollMs: 20, quietMs: 300, frameMs: 5000, testMs: 120000, immediateTurns: 10 })
+export const WAIT = Object.freeze({ settleMs: 15000, pollMs: 20, quietMs: 30, frameMs: 5000, testMs: 120000 })

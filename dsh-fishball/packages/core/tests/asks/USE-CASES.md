@@ -41,14 +41,14 @@ target-namespaced `ask_user`; no escalation at a turn end; notices only for new 
 | HR-BIND-EP-01 ×10 | EP | request missing → "questions[i].request: required on a question with an approve option"; a string / null / missing, empty, blank or non-string id → "must be {sessionId, requestId}, both non-empty strings"; a request without an approve option → "questions[i].options: needs exactly one option with approve: true"; extra request fields dropped |
 | HR-APPROVE-DT-01 ×6 | DT | Approve picked and admitted → approved; not admitted yet / other option / skip / custom text only / given back undelivered → user-approval-not-given |
 | HR-APPROVE-BVA-01 ×2 | BVA | only the question whose Approve was picked; unknown card → user-approval-unknown |
-| HR-GATE-EP-01 | EP | ON, per tool: no userApproval → required (message); 6 malformed shapes → invalid; unknown card → unknown; declined → not-given; nothing sent |
-| HR-GATE-ST-01 | ST | valid → sent once without userApproval, then used; connector refusal / refused or failed before sending → given back; "may have reached the connector" → kept spent |
+| HR-GATE-EP-01 | EP | ON, per tool: no userApproval → required (message); 6 malformed shapes → invalid, checked by the gate before any approval (stand-in cards); unknown card → unknown and declined → not-given (one row); nothing sent |
+| HR-GATE-ST-01 | ST | valid → sent once without userApproval, then used; connector refusal / refused or failed before sending → given back (then used); "may have reached the connector" → kept spent. Every answer partition on approval_answer; prompt_answer keeps connector refusal and maybe sent (R3 slimming: the give-back reads only the answer) |
 | HR-GATE-EP-02 | EP | the check itself fails → "The approval could not be checked; nothing was sent. Try again." |
 | HR-GATE-DT-01 | DT | ON: allow low, reject (with / without risk), grant low / high never gated (userApproval stripped); OFF: allow high sent unchecked (stripped); ON → OFF → ON live |
 | HR-GATE-EP-03 | EP | HIGH_RISK frozen, setting approvals.highRiskNeedsUser default on; gate tools exactly approval_answer, prompt_answer; argument userApproval |
 | HR-BIND-DT-01 | DT | an approval cited for another request id / another session / the other tool's request → user-approval-other-request (message), nothing sent, still usable for its own request |
 | HR-BIND-EP-02 | EP | useApproval gets {sessionId, requestId: approvalId} / {sessionId, requestId: promptId}; a give-back repeats ref and request |
-| HR-BIND-ST-01 ×2 | ST | a settled card keeps its unused approval (once); given back after a refusal → sent again, then used |
+| HR-BIND-ST-01 | ST | merged into the HR-GATE-ST-01 rows (named with both IDs): a settled card keeps its unused approval (once); given back after a refusal → sent again, then used |
 | HR-BRIDGE-EP-01 | EP | real bridge: both façade schemas expose optional userApproval {cardId, questionId}; a plugin's scoped client is gated (nothing reaches the link) and stripped when off |
 
 Withdrawn with the permission card store (each drove `createAsks`, `ask_user({offer_id})`, handles, voiding,
@@ -186,3 +186,12 @@ turn-end `toUser`, collected row answers, plan-review answers) are withdrawn.
 | NODIRECT-LEGACY-DT-01 | Decision table, reconcile | legacy records only (this epoch / several epochs) → deleted, nothing sent; beside an ended unfiled permission and a card → the only call is `approvals_list` for the permission's session; legacy and ended deleted; the card stays |
 | NODIRECT-LEGACY-ST-01 | State transitions | stored → opened (unlisted) → reconciled (deleted) → restarted (still gone, `unknown-target`), nothing ever sent |
 | NOTICE-EP-01 / -DT-01 / -DT-02 (re-baselined) | EP, DT | a polled managed question / plan review (every title partition) → no notice; the target-row destination is shown with a permission; a turn end over managed offers → no notice, no row, no question_answer; beside an opted-in permission → one notice, the permission's |
+
+## R3 slimming (phase 2, 2026-12-05)
+
+- NOTICE-EP-01 (header title) is BVA-01's 1-question row and NOTICE-EP-02 (question text title) DT-01's
+  standalone row; both rows carry the two IDs.
+- NOTICE-ST-02's two rows are one sequence: partial withdrawal → nothing; a later card → its single title;
+  withdrawing that card and the first card's last question → nothing more.
+- The notices settle on loop turns plus a 30 ms spell instead of 300 ms: the notices have no timer of their
+  own (one dispatch per feed change).

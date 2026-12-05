@@ -2,21 +2,26 @@
  * One in-process store world for the asks area (the user, 2026-11-30: only Fishball's own question
  * cards are cards; the target permission card store is removed). From the current DSH's real parts:
  * cordis, the storage hub, dsh-storage-json and dsh-storage-domain (the question cards' table). The
- * only fakes are the agent resolver (none: an answer that needs Fishball's live agent is refused,
- * which the system rows in ../manager/question-cards.mjs cover with a real agent) and the Fetch
- * registry the routes register on. Everything observed is public: the store's list / onChange /
+ * only fakes are the live manager (FakeManager: an answer that needs Fishball's live agent is refused
+ * without one, which the system rows in ../manager/question-cards.mjs cover with a real agent) and the
+ * Fetch registry the routes register on. Everything observed is public: the store's list / onChange /
  * toolFor / withdrawToolFor, the routes' Responses and the notices' recorded target calls.
  */
 import assert from 'node:assert/strict'
-import { mkdtemp, realpath, rm } from 'node:fs/promises'
-import os from 'node:os'
 import path from 'node:path'
+import test from 'node:test'
 import { importBound } from 'fishball-test-helpers/bind'
+import { caseName } from 'fishball-test-helpers/cases'
 import { importDsh } from 'fishball-test-helpers/dsh'
+import { sseEvents } from 'fishball-test-helpers/sse-wire'
+import { TempDirsHelper } from 'fishball-test-helpers/temp-dirs'
+import { settle } from 'fishball-test-helpers/wait'
 import { dshParts } from '../support/events-dsh.mjs'
-import { DSH, FIXTURE, ROUTE, SUBJECT, WAIT } from './constants.mjs'
+import { AGENT, DSH, FIXTURE, ROUTE, SUBJECT, WAIT } from './constants.mjs'
 
-const json = (value) => JSON.stringify(value)
+export const json = (value) => JSON.stringify(value)
+/** One test per case row, named by fishball-test-helpers/cases. */
+export const row = (id, part, title, fn) => test(caseName(id, part, title), { timeout: WAIT.testMs }, fn)
 
 /** The current DSH's storage parts, imported once per process. */
 let parts
@@ -28,31 +33,49 @@ export const subject = async () => (modules ??= {
   questions: await importBound(SUBJECT.questions),
   notices: await importBound(SUBJECT.notices),
   routes: await importBound(SUBJECT.routes),
-  constants: await importBound(SUBJECT.constants),
 })
 
-/** A few event-loop turns: lets a settled promise's tail run before a negative oracle reads. */
-export async function turns() {
-  for (let i = 0; i < WAIT.immediateTurns; i += 1) await new Promise((resolve) => setImmediate(resolve))
+/** Lets a settled promise's tail run before a negative oracle reads (fishball-test-helpers/wait). */
+export const turns = () => settle()
+
+/**
+ * A live manager agent with only the surface the cards use (the lead, 2026-11-30): id, steer(message)
+ * parks the message in inbox.nextStep (a busy turn), session.snapshotEvents() (`admittedEvents()`:
+ * none here), inbox.remove, status, whenIdle, and ctx.on(name, fn), whose listeners a case fires with
+ * `emit` (DSH's own events, here driven by the case). Subclasses override what DSH admits.
+ */
+export class FakeManager {
+  id = FIXTURE.managerSession
+  status = AGENT.status.running
+  #listeners = new Map()
+  inbox = { nextStep: [], nextTurn: [], remove: (id) => { this.inbox.nextStep = this.inbox.nextStep.filter((m) => m.id !== id) } }
+  session = { id: FIXTURE.managerSession, snapshotEvents: () => this.admittedEvents() }
+  ctx = { on: (name, fn) => { if (!this.#listeners.has(name)) this.#listeners.set(name, new Set()); this.#listeners.get(name).add(fn); return () => this.#listeners.get(name)?.delete(fn) } }
+  admittedEvents() { return [] }
+  steer(message) { this.inbox.nextStep.push(message) }
+  async whenIdle() {}
+  emit(name, ...args) { for (const fn of [...(this.#listeners.get(name) ?? [])]) fn(...args) }
+  /** DSH discards `message` from the queue (never admitted): the cards give its answers back. */
+  discard(message) {
+    this.inbox.nextStep = this.inbox.nextStep.filter((m) => m.id !== message.id)
+    this.emit(AGENT.event.discarded, { agent: this, message: { id: message.id } })
+  }
 }
 
 /**
  * The world of one case: the question cards over a real table, owned by `FIXTURE.managerSession`;
- * `agent` (optional) is the live manager the store resolves for answers; `watch` (optional) is the store's
- * `watchSession(fn)`, through which a case reports DSH's session events (an admitted reply).
+ * `agent` (optional) is the live manager the store resolves for answers, and its `watch` (when it has
+ * one) the store's `watchSession(fn)`, through which DSH's session events (an admitted reply) reach it.
  * `t.after` closes it and removes its root. `restart()` closes the store and opens a new one over
  * the same table.
  */
-export async function worldFor(t, { agent, watch } = {}) {
-  const root = await mkdtemp(path.join(await realpath(os.tmpdir()), FIXTURE.tempPrefix))
+export async function worldFor(t, { agent } = {}) {
+  const dirs = new TempDirsHelper()
+  const root = dirs.make(FIXTURE.tempPrefix)
   const mod = await subject()
   let closers = []
   const closeAll = async () => { while (closers.length > 0) await closers.pop()() }
-  t.after(async () => {
-    await closeAll()
-    assert.ok(root.startsWith(await realpath(os.tmpdir())) && path.basename(root).startsWith(FIXTURE.tempPrefix), 'refusing to remove ' + root)
-    await rm(root, { recursive: true, force: true })
-  })
+  t.after(async () => { await closeAll(); dirs.removeAll() })
   const world = { root, mod }
   async function open() {
     const p = await dshPartsOnce()
@@ -64,10 +87,8 @@ export async function worldFor(t, { agent, watch } = {}) {
     const opened = await mod.questions.openQuestionCards(ctx, await importDsh(DSH.storageDomain))
     closers.push(() => opened.close())
     const questions = mod.questions.createQuestionCards({
-      // `agent`: a live manager stand-in (NOTICE-ST-05); without it an answer that needs Fishball's agent is refused.
       table: opened.table, ownsSession: (id) => id === FIXTURE.managerSession, resolveAgent: async (id) => (id === FIXTURE.managerSession ? agent : undefined),
-      // `watch`: the case's own stand-in for DSH's session events (H3: an admitted reply), else none.
-      flush: async () => true, watchSession: watch ?? (() => () => {}), logger: ctx.logger(FIXTURE.loggerName),
+      flush: async () => true, watchSession: (fn) => agent?.watch?.(fn) ?? (() => {}), logger: ctx.logger(FIXTURE.loggerName),
     })
     closers.push(() => questions.close())
     Object.assign(world, { ctx, questions })
@@ -109,29 +130,28 @@ export function request(route, method, body) {
   return new Request(FIXTURE.origin + route, init)
 }
 
-/** Reads SSE frames (`data: <json>\n\n`) from a Response body; `next()` waits for one frame. */
+/**
+ * The JSON frames of an in-process SSE Response (parsed as fishball-test-helpers/sse-wire does;
+ * its JsonSseProbe needs a URL, these routes are fetched in process). `next()` waits for one frame.
+ */
 export function frames(response) {
   const reader = response.body.getReader()
   const decoder = new TextDecoder()
   let buffer = ''
+  const queue = []
   async function next(timeoutMs = WAIT.frameMs) {
     const deadline = Date.now() + timeoutMs
-    for (;;) {
-      const end = buffer.indexOf(ROUTE.frameEnd)
-      if (end >= 0) {
-        const frame = buffer.slice(0, end)
-        buffer = buffer.slice(end + ROUTE.frameEnd.length)
-        const data = frame.split(ROUTE.lineEnd).filter((l) => l.startsWith(ROUTE.framePrefix)).map((l) => l.slice(ROUTE.framePrefix.length)).join(ROUTE.lineEnd)
-        if (data !== '') return JSON.parse(data)
-        continue
-      }
+    while (queue.length === 0) {
       const left = deadline - Date.now()
       if (left <= 0) throw new Error('timed out waiting for an SSE frame') // harness wait, not an oracle
       const chunk = await Promise.race([reader.read(), new Promise((resolve) => setTimeout(resolve, left, { timeout: true }))])
       if (chunk.timeout) continue
       if (chunk.done) throw new Error('the SSE stream ended')
-      buffer += decoder.decode(chunk.value, { stream: true })
+      const { data, rest } = sseEvents(buffer + decoder.decode(chunk.value, { stream: true }))
+      buffer = rest
+      queue.push(...data.filter((text) => text !== '').map((text) => JSON.parse(text)))
     }
+    return queue.shift()
   }
   return { next, cancel: () => reader.cancel().catch(() => {}) }
 }

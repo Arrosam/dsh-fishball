@@ -21,16 +21,10 @@
  */
 import assert from 'node:assert/strict'
 import fs from 'node:fs'
-import test from 'node:test'
 import { setTimeout as sleep } from 'node:timers/promises'
-import { caseName } from 'fishball-test-helpers/cases'
 import { CARD, CODE, FIXTURE, REMOVED, ROUTE, SUBJECT, WAIT } from './constants.mjs'
-import { frames, request, routesFor, turns, worldFor } from './world.mjs'
-import { registerAskNoticeCases } from './notices.mjs'
+import { frames, json, request, routesFor, row, turns, worldFor } from './world.mjs'
 
-const T = { timeout: WAIT.testMs }
-const row = (id, part, title, fn) => test(caseName(id, part, title), T, fn)
-const json = (value) => JSON.stringify(value)
 const Q = FIXTURE.question
 const ID = Object.freeze({
   uc01: 'ASKQ-UC-01', uc02: 'ASKQ-UC-02', ep01: 'ASKQ-EP-01', ep02: 'ASKQ-EP-02', bva01: 'ASKQ-BVA-01', dt01: 'ASKQ-DT-01', st01: 'ASKQ-ST-01',
@@ -54,8 +48,6 @@ async function post(routes, body) {
 }
 
 export function registerAskCases() {
-  registerAskNoticeCases()
-
   // ============================================================== the removed store
   row(ID.ep01, 'store removed', 'the permission card store (src/asks/index.js, store.js) is gone', () => {
     for (const file of SUBJECT.removedStore) assert.equal(fs.existsSync(file), false, file + ' still exists')
@@ -130,7 +122,7 @@ export function registerAskCases() {
     await stream.next()
     await r.dispose()
     assert.equal(r.disposed(), 2)
-    await assert.rejects(stream.next(WAIT.quietMs), 'the stream did not end with the routes')
+    await assert.rejects(stream.next(WAIT.frameMs), /the SSE stream ended/, 'the stream did not end with the routes')
   })
   row(ID.uc02, 'events', 'GET events: an SSE stream; the first frame is {managerSessionId, cards} at once; each ask_user or withdrawal adds one frame with only question cards', async (t) => {
     const w = await worldFor(t)
