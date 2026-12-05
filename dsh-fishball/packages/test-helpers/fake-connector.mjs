@@ -26,8 +26,8 @@
  * `checkName` / `nameKey`); `RetirablePairs` adds retired entries.
  */
 import { createHash, randomBytes } from 'node:crypto'
-import http from 'node:http'
 import * as K1 from './connector-contract/mcp-schema/index.js'
+import { LOOPBACK, LoopbackListener } from './loopback.mjs'
 
 /** MCP 2026-07-28 method names and JSON-RPC words (spec vocabulary, not product values). */
 export const RPC = Object.freeze({
@@ -80,7 +80,7 @@ export const REDIRECT = Object.freeze({
 
 /** Where the fakes listen, and harness-only words. */
 export const HARNESS = Object.freeze({
-  ipv4Loopback: '127.0.0.1', ipv6Loopback: '::1',
+  ipv4Loopback: LOOPBACK.ipv4, ipv6Loopback: LOOPBACK.ipv6,
   /** Two loopback names of one fake are two origins (K1 HOSTS). */
   host: Object.freeze({ first: K1.HOSTS.loopbackNames[0], ipv4: '127.0.0.1', other: K1.HOSTS.loopbackNames[1] }),
   /** Attempts to hold one port on both loopback addresses. */
@@ -126,39 +126,21 @@ export function clientOf(headers, form) {
   return { clientId: form.get(OAUTH.clientId), secret: form.get(OAUTH.clientSecret) }
 }
 
-/** One HTTP listener on `host`; `listen(port)` (0: any) can be called again after `close()` (same port). */
-function serve(handler, host) {
-  let port
-  const server = http.createServer((req, res) => { handler(req, res).catch(() => { try { res.destroy() } catch { /* gone */ } }) })
-  const sockets = new Set()
-  server.on('connection', (s) => { sockets.add(s); s.on('close', () => sockets.delete(s)) })
-  const listen = (requested = 0) => new Promise((resolve, reject) => {
-    server.once('error', reject)
-    server.listen(requested, host, () => { server.off('error', reject); port = server.address().port; resolve(port) })
-  })
-  const close = () => new Promise((resolve) => {
-    for (const s of sockets) s.destroy()
-    if (!server.listening) return resolve()
-    server.close(() => resolve())
-  })
-  return { listen, close, get port() { return port } }
-}
-
 /**
  * Both loopback addresses on one port, so `localhost` resolves to this fake whichever address it
  * picks. macOS can allocate the same port to IPv4 and dual-stack wildcard listeners, routing
  * IPv4 requests to the wrong process. Hold both exact addresses; retry only port allocation.
  */
 function serveLoopbacks(handler) {
-  const ipv4 = serve(handler, HARNESS.ipv4Loopback)
-  const ipv6 = serve(handler, HARNESS.ipv6Loopback)
+  const ipv4 = new LoopbackListener(handler, LOOPBACK.ipv4)
+  const ipv6 = new LoopbackListener(handler, LOOPBACK.ipv6)
   const close = () => Promise.all([ipv4.close(), ipv6.close()])
-  async function listen(requested = 0) {
+  async function listen(requested = LOOPBACK.anyPort) {
     for (let attempt = 1; ; attempt++) {
       const port = await ipv4.listen(requested)
       try { await ipv6.listen(port); return port } catch (error) {
         await ipv4.close()
-        if (requested !== 0 || error.code !== 'EADDRINUSE' || attempt >= HARNESS.portPairAttempts) throw error
+        if (requested !== LOOPBACK.anyPort || error.code !== 'EADDRINUSE' || attempt >= HARNESS.portPairAttempts) throw error
       }
     }
   }
@@ -595,12 +577,12 @@ class ConnectConnector extends FakeConnector {
 
   async open() {
     await super.open()
-    this.approval = serve((req, res) => this.approvalWeb(req, res), HARNESS.ipv4Loopback)
-    this.trap = serve((req, res) => this.trapWeb(req, res), HARNESS.ipv4Loopback)
+    this.approval = new LoopbackListener((req, res) => this.approvalWeb(req, res))
+    this.trap = new LoopbackListener((req, res) => this.trapWeb(req, res))
     try { await this.approval.listen(); await this.trap.listen() } catch (error) { await this.stop(); throw error }
     return this
   }
-  stop() { return Promise.all([this.web$.close(), this.approval?.close(), this.trap?.close()]) }
+  stop() { return Promise.all([super.stop(), this.approval?.close(), this.trap?.close()]) }
 
   remember(value) { if (typeof value === 'string' && value.length > 0) this.planted.add(value); return value }
   /** A token value of the connector's shape that no entry holds; planted for the sweep. */
@@ -624,19 +606,19 @@ class ConnectConnector extends FakeConnector {
     return undefined
   }
   async beforeRoute(req, res, url, body) {
-    if (this.script.redirect !== undefined && this.stepOf(req.method, url.pathname, body) === this.script.redirect.step) {
+    const step = this.stepOf(req.method, url.pathname, body)
+    if (this.script.redirect !== undefined && step === this.script.redirect.step) {
       res.writeHead(this.script.redirect.status, { [WEB.location]: this.trapUrl() })
       res.end()
       return true
     }
-    const discovery = this.stepOf(req.method, url.pathname, body)
-    if ((discovery === REDIRECT.step.protectedResource || discovery === REDIRECT.step.authorizationServer) && this.script.discoveryHold !== undefined) await this.script.discoveryHold
+    if ((step === REDIRECT.step.protectedResource || step === REDIRECT.step.authorizationServer) && this.script.discoveryHold !== undefined) await this.script.discoveryHold
     return false
   }
-  protectedResource(origin) {
+  protectedResource(origin, resourcePath) {
     const m = this.script.metadata ?? {}
     const doc = {
-      ...K1.protectedResourceMetadata(origin),
+      ...super.protectedResource(origin, resourcePath),
       ...(m.resource === undefined ? {} : { resource: m.resource(origin) }),
       ...(m.authorizationServers === undefined ? {} : { authorization_servers: m.authorizationServers(origin) }),
       ...(m.scopes === undefined ? {} : { scopes_supported: m.scopes }),
@@ -788,7 +770,7 @@ export const approvalBrowser = Object.freeze({
 /** Metadata only: no entry exists, so every token request is `invalid_client` and the MCP endpoint answers the Bearer challenge. */
 class MetadataTarget extends FakeConnector {
   defaultHost = HARNESS.host.ipv4
-  listener() { return serve((req, res) => this.web(req, res), HARNESS.ipv4Loopback) }
+  listener() { return new LoopbackListener((req, res) => this.web(req, res)) }
 }
 
 /** Starts the metadata-only target; answers `{url, requests, stop}` (and the rest of FakeConnector). */
