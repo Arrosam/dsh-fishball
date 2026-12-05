@@ -106,7 +106,11 @@ function lockedOf(task, to, sessions) {
  */
 export function transitionRefusal({ task, to, sessions }) {
   const rearming = to === STATUS.watching && task.status === STATUS.watching
-  if (to === task.status && !rearming) return undefined
+  // blocked → blocked adds an authored hook, which defers a next_step gate (docs/design/taskboard-
+  // procedure §2.5). A step_review hold waits on the owner and never wakes Fishball: a hook there
+  // would unlock it into a wake that repeats while the owner has still to decide, so it is refused.
+  const hookOnReview = to === STATUS.blocked && task.blockedReason === BLOCKED_REASON.stepReview
+  if (to === task.status && !rearming && !hookOnReview) return undefined
   const allowed = allowedTargets(task, sessions)
   if (allowed.includes(to) || (rearming && !lockOf(task, sessions, to))) return undefined
   const { code, sessions: holding, steps } = lockedOf(task, to, sessions)
