@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto'
 import { localDate } from 'fishball-shared/wall-clock'
 import { LIMITS, MODE, TIME } from './config-values.js'
+import { RuleConfirmation } from './rules.js'
 import { DELIVERY, outstanding, unsettled } from './store.js'
 import { KIND, STATE, bodyOf, importantDueAt, localDay, nextDigestAt, plan, planClock, readVerdict, senderOf, subjectOf } from './plans.js'
 
@@ -10,6 +11,8 @@ const WATCH_CODES = new Set([CODE.rate, CODE.epoch, CODE.auth, CODE.tls, CODE.bu
 const PROBE_CODES = new Set([CODE.rate, CODE.privacy, CODE.unverified, CODE.model, 'unavailable', 'timeout', 'model-failed'])
 const boundedUid = (value, low, high) => Number.isSafeInteger(value) && value >= low && value <= high
 const error = (code) => Object.assign(new Error(code), { code })
+// DOM abort errors carry a numeric code; only the store's own string codes end a tick.
+const storeFailure = cause => typeof cause?.code === 'string' && cause.code.startsWith('store-')
 const due = (at, now) => at === null || at <= now
 const hint = error => Number.isSafeInteger(error?.retryAfterMs) && error.retryAfterMs > 0 ? error.retryAfterMs : 0
 const hold = (row, reason, at, retryAt = null) => Object.assign(row, { state: STATE.held, reason, heldAt: row.heldAt ?? at, retryAt })
@@ -53,10 +56,13 @@ export function createShadow({ config, store, mail, model, wake, now = Date.now,
   const patch = fn => store.change(state => { lifetime.throwIfAborted(); return fn(state) })
 
   async function watch() {
-    const signal = AbortSignal.any([lifetime, AbortSignal.timeout(TIME.operationMs)])
+    // An owner Save (Off included) ends this poll: it must not read headers, move the cursor or count a failure.
+    const active = generation.signal
+    const signal = operation(active)
     try {
       const startedLive = runtime().mode === MODE.live
       const { uidValidity, uidNext } = await mail.snapshot(signal)
+      active.throwIfAborted()
       if (!boundedUid(uidValidity, 1, LIMITS.uid) || !boundedUid(uidNext, 1, LIMITS.uid + 1)) throw error('invalid-snapshot')
       const snapshot = store.read()
       const ceiling = uidNext - 1
@@ -69,7 +75,7 @@ export function createShadow({ config, store, mail, model, wake, now = Date.now,
       const at = now()
       await patch(state => {
         const current = effective(state)
-        if (current.mode === MODE.off) return
+        if (current.mode === MODE.off || active.aborted) return
         const pollMs = current.pollIntervalSeconds * TIME.secondMs
         const live = startedLive && current.mode === MODE.live
         const existing = new Set(state.rows.filter(row => row.uidValidity === uidValidity).map(row => row.uid))
@@ -82,9 +88,10 @@ export function createShadow({ config, store, mail, model, wake, now = Date.now,
         state.resetWindow = resetWindow > to ? resetWindow : null
         Object.assign(state.health, { watch: 'ready', failures: 0, nextPollAt: at + pollMs, lastScanAt: at, epochChanged: state.health.epochChanged || reset })
       })
-      nextPollAt = store.read().health.nextPollAt
+      nextPollAt = store.read(state => state.health.nextPollAt)
     } catch (cause) {
-      if (controller.signal.aborted || cause?.code?.startsWith('store-')) throw cause
+      if (controller.signal.aborted || storeFailure(cause)) throw cause
+      if (active.aborted) return
       const at = now()
       const health = store.read().health
       const pollMs = runtime().pollIntervalSeconds * TIME.secondMs
@@ -171,7 +178,7 @@ export function createShadow({ config, store, mail, model, wake, now = Date.now,
         else if (answer.verdict === 'ignore' && !clipped) await outcome(row, STATE.routine, answer.reason, revision, null, true)
         else await outcome(row, STATE.held, answer.verdict === 'uncertain' ? answer.reason : 'insufficient_evidence', revision, TIME.retryHeldMs, true)
       } catch (cause) {
-        if (controller.signal.aborted || cause?.code?.startsWith('store-')) throw cause
+        if (controller.signal.aborted || storeFailure(cause)) throw cause
         if (active.aborted) return
         if (PROBE_CODES.has(cause?.code)) await holdModel(row, cause, revision)
         else await outcome(row, STATE.held, CODE.invalid, revision, TIME.retryHeldMs)
@@ -301,9 +308,9 @@ export function createShadow({ config, store, mail, model, wake, now = Date.now,
           !Number.isSafeInteger(expectedRevision) || expectedRevision < 0) return Promise.resolve({ ok: false, code: 'invalid-rule' })
       return store.change(state => {
         if (state.rules.revision !== expectedRevision || expectedRevision === Number.MAX_SAFE_INTEGER) return { ok: false, code: 'revision-conflict' }
-        if (confirmation !== undefined && confirmation === state.lastRuleConfirmation) return { ok: false, code: 'owner-confirmation-required' }
+        if (confirmation !== undefined && RuleConfirmation.consumed(state.lastRuleConfirmation, confirmation)) return { ok: false, code: 'owner-confirmation-required' }
         state.rules = { instruction, revision: expectedRevision + 1 }
-        state.lastRuleConfirmation = confirmation ?? null
+        state.lastRuleConfirmation = confirmation === undefined ? null : RuleConfirmation.marker(confirmation)
         return { ok: true, rules: structuredClone(state.rules) }
       })
     },

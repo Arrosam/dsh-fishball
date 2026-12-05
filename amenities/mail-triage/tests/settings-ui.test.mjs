@@ -11,6 +11,8 @@ const POLL = { defaultSeconds: 30, minSeconds: 15, maxSeconds: 600 }
 const MODE = { off: 'off', shadow: 'shadow', live: 'live' }
 const DIGEST = { defaultTime: '09:00', updatedTime: '08:15' }
 const QUIET = { enabled: true, from: '22:00', to: '07:00' }
+// The only quiet-hours record the persisted owner-settings schema currently accepts.
+const QUIET_OFF = { ...QUIET, enabled: false }
 const BINDING = { host: 'fixture.example.test', user: MAIL.sender, credentialRef: 'FIXTURE_CREDENTIAL', timeZone: ZONE.utc }
 const SECRET = { stored: 'SYNTHETIC_RESOLVED_CREDENTIAL', submitted: 'SYNTHETIC_SUBMITTED_PASSWORD' }
 
@@ -178,7 +180,7 @@ test('disabling the daily digest suspends sealing and delivery, not important wa
   async function enableDigest(digestEnabled) {
     const settings = { revision: ++revision, mode: MODE.live, route: PRIMARY, excerptConsent: true,
       wakeConsent: true, pollIntervalSeconds: POLL.minSeconds, digestTime: DIGEST.defaultTime,
-      timeZone: ZONE.utc, digestEnabled }
+      timeZone: ZONE.utc, digestEnabled, quietHours: QUIET_OFF, alwaysWakeSenders: [] }
     await w.store.change((draft) => { draft.ownerSettings = settings })
     await w.shadow.settingsChanged?.()
   }

@@ -1,8 +1,10 @@
 import assert from 'node:assert/strict'
 import { mkdtemp, rm } from 'node:fs/promises'
 import { test } from 'node:test'
+import { setImmediate } from 'node:timers/promises'
 import { applyWith } from '../index.js'
 import { createShadow } from '../src/shadow.js'
+import { openShadowStore } from '../src/store.js'
 import { INSTANT, MAIL, ZONE } from './fixtures.mjs'
 import { DENIED, fakeOwnerConnection } from './phase2-http.mjs'
 import { fakeLlm, PRIMARY } from './phase2-llm.mjs'
@@ -146,4 +148,70 @@ test('hosted settings authorize the exact model and only fresh Live mail reaches
   assert.equal(timers.size, 0, 'unload cancels polling')
   assert.equal(policy, undefined, 'unload drops manager policy')
   assert.equal(http.route, undefined, 'unload unmounts owner settings')
+})
+
+test('a startup failure after registration withdraws the settings route and wake policy and releases the store lease', { timeout: 5_000 }, async (t) => {
+  const home = await mkdtemp('/tmp/mail-triage-plugin-')
+  const disposers = []
+  t.after(async () => {
+    try { for (const dispose of disposers.reverse()) await dispose() }
+    finally { await rm(home, { recursive: true, force: true }) }
+  })
+  const http = fakeOwnerConnection()
+  const routes = { registered: 0, withdrawn: 0 }
+  const policy = { registered: 0, withdrawn: 0 }
+  const ready = new Set()
+  const opened = []
+  const released = Promise.withResolvers()
+  const manager = {
+    apiVersion: 2,
+    sessionId: () => 'fixture-manager',
+    registerSetup() { throw new Error('Synthetic setup registration failure') },
+    registerMailWakePolicy() { policy.registered++; return () => { policy.withdrawn++ } },
+    async notify() { return { status: 'held', delivery: 'pending' } },
+  }
+  const services = {
+    llm: fakeLlm().llm,
+    fishballInstance: { apiVersion: 2, manager },
+    nativeRuntime: { hostId: 'fixture-host', instanceId: 'fixture-child' },
+    profileContext: { home },
+    credentials: { resolve: async () => ({ value: 'synthetic-only' }) },
+    appReady: { onReady(callback) { ready.add(callback); return () => ready.delete(callback) } },
+  }
+  const connection = { ...http.connection, fetch: { register(route) {
+    routes.registered++
+    const dispose = http.connection.fetch.register(route)
+    return () => { routes.withdrawn++; dispose() }
+  } } }
+  const ctx = {
+    connection,
+    get: (name) => services[name],
+    on() { return () => {} },
+    effect(factory) { disposers.push(factory()) },
+    logger: () => ({ info() {}, warn() {}, error() {} }),
+  }
+  await applyWith(ctx, CONFIG, {
+    setTimeout: () => ({ unref() {} }),
+    clearTimeout() {},
+    createImap: () => ({
+      async snapshot() { return { uidNext: FIRST, uidValidity: MAIL.epoch } },
+      async headers() { return [] },
+      async body() { return null },
+      async close() {},
+    }),
+    async openShadowStore(...args) {
+      opened.push(args)
+      const store = await openShadowStore(...args)
+      return { ...store, async close() { try { await store.close() } finally { released.resolve() } } }
+    },
+  })
+  for (const callback of [...ready]) await callback()
+  await released.promise
+  await setImmediate()
+  assert.ok(routes.registered > 0 && policy.registered === 1, 'startup reached the registrations before failing')
+  assert.equal(routes.withdrawn, routes.registered, 'failed startup withdraws its settings route')
+  assert.equal(http.route, undefined, 'owner settings are no longer served')
+  assert.equal(policy.withdrawn, policy.registered, 'failed startup drops its manager wake policy')
+  const again = await openShadowStore(...opened[0])
+  await again.close()
 })

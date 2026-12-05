@@ -125,9 +125,10 @@ export async function openShadowStore(directory, binding) {
   return Object.freeze({
     signal: privacy.signal,
     onSettingsChange(fn) { settingsListeners.add(fn); return () => settingsListeners.delete(fn) },
-    read() {
+    // A caller that needs one field passes a projection, so a consent check does not copy the whole journal.
+    read(select = whole => whole) {
       if (uncertain) throw error('store-reconcile-required')
-      return structuredClone(state)
+      return structuredClone(select(state))
     },
     change(fn) {
       if (closed) return Promise.reject(error('store-closed'))
@@ -138,6 +139,8 @@ export async function openShadowStore(directory, binding) {
         const text = JSON.stringify(draft)
         if (text === JSON.stringify(state)) return result
         if (Buffer.byteLength(text) > LIMITS.storeBytes) throw error('store-full')
+        // The reader rejects the whole journal for one bad field, so never make durable what it would refuse.
+        if (!validState(draft)) throw error('store-invalid')
         // The temp inode is durable before rename; an uncertain directory sync fences further writes.
         const temp = file + '.' + randomUUID() + '.tmp'
         try {

@@ -24,17 +24,20 @@ const splice = (message, target = 'next-turn') => ({ type: 'agent/inbox/spliced'
 const opening = (message) => [splice(message), begin, message]
 const confirm = (input = payload(), options) => event(confirmation(input), options)
 
-async function boundary(t) {
+async function boundary(t, { sessionId = MANAGER_ID } = {}) {
   const w = await world(t)
   const tools = new Map()
   let events = []
-  let activeId = MANAGER_ID
+  let activeId = sessionId
   const manager = { sessionId: () => activeId }
-  const live = { session: { id: MANAGER_ID, snapshotEvents: () => [...events] } }
-  mountRules({ tools: { register(tool) { tools.set(tool.name, tool) } } }, live, manager, w.shadow)
+  const live = { session: { id: sessionId, snapshotEvents: () => [...events] } }
+  // Remounting after a restart binds the tools to the reopened store's watcher.
+  const mount = () => mountRules({ tools: { register(tool) { tools.set(tool.name, tool) } } }, live, manager, w.shadow)
+  mount()
   assert.ok(tools.has(GET) && tools.has(SET), 'mounts both public manager tools')
   return {
     w, live,
+    async reopen() { await w.reopen(); mount() },
     events(input) { events = input },
     notActive() { activeId = OTHER_ID },
     set: (input, agent = live) => tools.get(SET).execute(input, { agent }),
@@ -95,4 +98,38 @@ test('exact current owner confirmation commits one revision and becomes the dura
   b.w.add(1, { answer: VERDICT.match })
   assert.equal((await b.w.after()).counts.eligible, 1)
   assert.deepEqual(b.w.calls.classify[0].rules, written.rules)
+})
+
+const LONG_IDENTITY = '会'.repeat(300) // 900 UTF-8 bytes
+const FIRST = { instruction: RULE, revision: EMPTY.revision + 1 }
+// The marker is the owner prompt identity, so a replay is the same session + rpcId confirming the
+// current revision; it must be refused whichever of the revision and marker checks runs first.
+const replayOf = (rules) => payload(DIFFERENT, rules.revision)
+
+for (const [label, sessionId, rpcId] of [
+  ['session id', LONG_IDENTITY, undefined],
+  ['prompt rpcId', MANAGER_ID, LONG_IDENTITY],
+]) {
+  test('a confirmation with a long multibyte ' + label + ' saves, keeps the store readable and cannot be replayed', async (t) => {
+    const b = await boundary(t, { sessionId })
+    const identity = rpcId === undefined ? undefined : { rpcId }
+    b.events(opening(confirm(payload(), identity)))
+    assert.deepEqual(await b.set(payload()), { ok: true, rules: FIRST })
+    await assert.doesNotReject(b.reopen(), 'a successful save leaves the account store readable')
+    b.events(opening(confirm(replayOf(FIRST), identity)))
+    assert.deepEqual(await b.set(replayOf(FIRST)), REQUIRED)
+    assert.deepEqual(await b.w.shadow.getRules(), FIRST)
+  })
+}
+
+test('a raw confirmation marker written by the previous release still refuses the same owner prompt', async (t) => {
+  const b = await boundary(t)
+  await b.w.store.change((draft) => {
+    draft.rules = FIRST
+    draft.lastRuleConfirmation = JSON.stringify([MANAGER_ID, editable.data.source.rpcId])
+  })
+  await b.reopen()
+  b.events(opening(confirm(replayOf(FIRST))))
+  assert.deepEqual(await b.set(replayOf(FIRST)), REQUIRED)
+  assert.deepEqual(await b.w.shadow.getRules(), FIRST)
 })

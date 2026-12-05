@@ -5,7 +5,7 @@ import { setImmediate } from 'node:timers/promises'
 import { test } from 'node:test'
 import { normalizeConfig } from '../src/config-values.js'
 import { openShadowStore } from '../src/store.js'
-import { codedError, gate, INTERVAL, MAIL, VERDICT, world } from './fixtures.mjs'
+import { codedError, gate, INTERVAL, MAIL, VERDICT, world, ZONE } from './fixtures.mjs'
 
 const UID = Object.freeze({ old: 12, fresh: 15, newest: 18 })
 const BOUNDARY = 1
@@ -15,6 +15,15 @@ const MAX_CLASSIFICATIONS = 10
 const SERVER_COOLDOWN = 20 * 60_000
 const cursor = (uid, uidValidity = MAIL.epoch) => ({ uidValidity, uid })
 const bodyUids = (w) => w.calls.body.map(({ uid }) => uid)
+const SECOND_MS = 1_000
+const FIRST_REVISION = 1
+const SCHEMA_BYTES = Object.freeze({ rule: 1_024, confirmation: 256, oversizedConfirmation: 300 })
+const MULTIBYTE = '会' // three UTF-8 bytes
+// A string of exactly `size` UTF-8 bytes, mostly multibyte so code-unit counts differ from byte counts.
+const ofBytes = (size) => MULTIBYTE.repeat(Math.floor(size / Buffer.byteLength(MULTIBYTE))) + 'x'.repeat(size % Buffer.byteLength(MULTIBYTE))
+const ownerSettings = (changes) => ({ revision: FIRST_REVISION, mode: 'shadow', route: null, excerptConsent: false, wakeConsent: false,
+  pollIntervalSeconds: INTERVAL.standard / SECOND_MS, digestTime: '09:00', timeZone: ZONE.utc, ...changes })
+const watchHealth = ({ watch, failures, nextPollAt }) => ({ watch, failures, nextPollAt })
 
 test('default mode is Shadow; explicit Off never touches mailbox or model', async (t) => {
   assert.equal(normalizeConfig({}).mode, 'shadow')
@@ -232,3 +241,48 @@ test('Gmail throttle honors the longer retry hint, persists across reopen and in
   assert.deepEqual(recovered.cursor, cursor(UID.fresh))
   assert.equal(recovered.health.nextPollAt, w.now() + INTERVAL.custom)
 })
+
+for (const [label, changes] of [
+  ['Off', { mode: 'off' }],
+  ['a poll interval change', { pollIntervalSeconds: INTERVAL.custom / SECOND_MS }],
+]) {
+  test(`owner saving ${label} during a pending snapshot neither advances the cursor nor records a watch failure`, { timeout: 5_000 }, async (t) => {
+    const w = await world(t, { oldUids: [UID.old] })
+    await w.tick()
+    const before = w.store.read()
+    w.add(UID.fresh)
+    const slow = gate()
+    w.mailbox.onSnapshot = () => { w.mailbox.onSnapshot = null; return slow.hold() }
+    const poll = w.after()
+    try {
+      await slow.entered
+      // The same commit + notification the runtime performs for an owner Save.
+      await w.store.change((draft) => { draft.ownerSettings = ownerSettings(changes) })
+      await w.shadow.settingsChanged()
+    } finally { slow.release() }
+    await poll
+    if (changes.mode === 'off') assert.deepEqual(w.calls.headers, [], 'Off stops fetching even when saved mid-poll')
+    const after = w.store.read()
+    assert.deepEqual(after.cursor, before.cursor, 'an invalidated poll commits no frontier')
+    assert.deepEqual(watchHealth(after.health), watchHealth(before.health), 'an invalidated poll is not a provider failure')
+  })
+}
+
+for (const [label, set, limit, oversized] of [
+  ['rule instruction', (draft, value) => { draft.rules.instruction = value }, SCHEMA_BYTES.rule, SCHEMA_BYTES.rule + 1],
+  ['rule confirmation marker', (draft, value) => { draft.lastRuleConfirmation = value }, SCHEMA_BYTES.confirmation, SCHEMA_BYTES.oversizedConfirmation],
+]) {
+  test(`store refuses to commit a ${oversized}-byte ${label} and keeps the previous file readable`, async (t) => {
+    const w = await world(t)
+    await w.tick()
+    const before = w.store.read()
+    await assert.rejects(w.store.change((draft) => { set(draft, ofBytes(oversized)) }), { code: 'store-invalid' })
+    assert.deepEqual(w.store.read(), before, 'a refused change leaves the live state unchanged')
+    await w.reopen()
+    assert.deepEqual(w.store.read(), before, 'the file still holds the previous readable state')
+    await w.store.change((draft) => { set(draft, ofBytes(limit)) })
+    const accepted = w.store.read()
+    await w.reopen()
+    assert.deepEqual(w.store.read(), accepted, `a ${limit}-byte ${label} still commits and reopens`)
+  })
+}

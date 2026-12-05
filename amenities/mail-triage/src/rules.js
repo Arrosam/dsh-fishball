@@ -1,4 +1,7 @@
+import { createHash } from 'node:crypto'
+
 const RULES = Object.freeze({
+  digest: 'sha256', digestEncoding: 'hex',
   get: 'mail_triage_get_rules', set: 'mail_triage_set_rules',
   start: 'turn/start', end: 'turn/end', stepEnd: 'step/end', message: 'user/message', splice: 'agent/inbox/spliced',
   nextTurn: 'next-turn', user: 'user', owner: 'owner', text: 'text', append: 'append',
@@ -7,6 +10,15 @@ const RULES = Object.freeze({
   prefix: revision => `Confirm mail triage rule revision ${revision}: `,
   getDescription: 'Read the current mail triage instruction and revision.',
   setDescription: 'Replace or clear the standing instruction. It can be sent to the opted-in triage model. Only the owner’s exact direct confirmation in the current turn authorizes a write.',
+})
+
+/**
+ * The durable replay marker for one owner confirmation. Its session/RPC ids have no length bound, so
+ * the store keeps a fixed-length digest; a marker written raw before the digest still counts as consumed.
+ */
+export const RuleConfirmation = Object.freeze({
+  marker: confirmation => createHash(RULES.digest).update(confirmation).digest(RULES.digestEncoding),
+  consumed: (saved, confirmation) => saved !== null && (saved === confirmation || saved === RuleConfirmation.marker(confirmation)),
 })
 
 const refuse = (code) => ({ ok: false, code })
