@@ -12,12 +12,10 @@ import assert from 'node:assert/strict'
 import { scenario } from 'fishball-test-helpers/dsh-world'
 import { HOME, LANG, TASKBOARD, TOPIC, TOPICS } from '../constants.mjs'
 import { NAMES } from '../support/names.mjs'
-import { EXTENSION, corePackages } from '../support/world.mjs'
-import { atOpen, framesOf, hasTopics, quiet, show, topicsOf, withWire, zone } from '../support/wire.mjs'
+import { EXTENSION, corePackages, readBoard } from '../support/world.mjs'
+import { atOpen, framesOf, hasTopics, quiet, show, topicsOf, withWire } from '../support/wire.mjs'
 import { StreamArea, collected } from './area.mjs'
 
-/** GET /api/fishball-taskboard/board in the owner's zone, as the Task board reads it. */
-export const readBoard = async (h) => (await h.request(TASKBOARD.board + '?' + new URLSearchParams({ [TASKBOARD.zoneParam]: zone }))).json
 /** A board view without its read-time clock (TASKBOARD.clock), so a frame and a GET of one revision compare equal. */
 const timeless = (board) => { const { [TASKBOARD.clock]: _clock, ...rest } = board ?? {}; return rest }
 const expected = (manager, board) => ({ managerSessionId: manager, board: timeless(board) })
@@ -46,6 +44,12 @@ export class BoardArea extends StreamArea {
     f.whenOff = await atOpen(h, TOPICS.base)
     await h.call('setRowEnabled', { id: NAMES.taskboardRow, enabled: true })
     f.whenOn = await atOpen(h, TOPICS.builtIn)
+  }
+
+  /** The taskboard's row back on even when the off → on step failed, so the page area keeps its Task board. */
+  async reset(h) {
+    await h.call('setRowEnabled', { id: NAMES.taskboardRow, enabled: true })
+    await super.reset(h)
   }
 
   rows() {

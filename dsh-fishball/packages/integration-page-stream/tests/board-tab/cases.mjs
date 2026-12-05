@@ -63,6 +63,9 @@ export function registerBoardTabCases() {
       await p.push(TOPIC.taskboard, first)
       await p.push(TOPIC.taskboard, frame)
       assert.ok(p.text().includes(TB_PAGE.titles.first), label + ': the last good board is gone: ' + p.text().slice(0, 200))
+      // Positive control: the tab still draws a later good board (a dead tab would keep the old DOM).
+      await p.push(TOPIC.taskboard, TB_PAGE.frameOf([TB_PAGE.titles.second], 2))
+      assert.ok(p.text().includes(TB_PAGE.titles.second), label + ': no board is drawn after it')
     }
   })
   caseTest('CONN-TB-05', 'standalone fallback', `without fishball-ui (no fishballPageStream) the Task board tab opens its own ${TB_PAGE.events} and no carrier; unmounted → closed`, async (t) => {

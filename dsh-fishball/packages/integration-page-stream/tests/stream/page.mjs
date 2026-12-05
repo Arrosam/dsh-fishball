@@ -17,6 +17,7 @@ const SENDS = Object.freeze([
   ['CONN-SYS-UC-02', 'send', 'send', null, 'a text send'],
   ['CONN-SYS-UC-03', 'send with an image', 'imageSend', 'imageAttached', "a send with an image attached through the composer's file input"],
 ])
+const SAMPLE = Object.freeze({ topics: 'topics ' })
 const withinSend = (ms) => typeof ms === 'number' && ms <= BUDGET.sendMs
 
 export class PageArea extends StreamArea {
@@ -42,9 +43,13 @@ export class PageArea extends StreamArea {
         return answers.every((a) => a.ok) || show(answers)
       }
       f.pageReady = await page.ready()
-      await measure('topics 0', f.pageReady)
-      await measure('topics 1', await register(0, COUNT.topics[1]))
-      await measure('topics 5', await register(COUNT.topics[1], COUNT.topics[2]))
+      // One sample per boundary of COUNT.topics, each over a ready page with every registration done.
+      let registered = 0
+      for (const topics of COUNT.topics) {
+        const done = await register(registered, topics)
+        registered = topics
+        await measure(SAMPLE.topics + topics, done === true ? f.pageReady : done)
+      }
       f.boardOpened = await page.openTaskBoard()
       await measure('Task board shown', f.boardOpened)
       f.send = await page.send(UI.text)

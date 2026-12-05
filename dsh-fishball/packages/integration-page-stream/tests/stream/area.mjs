@@ -2,7 +2,8 @@
  * One business area of the stream rows. Every area shares ONE booted world (a boot is most of the run):
  * the entry runs the common setup, then each area's `collect` in order, each into its own facts and
  * behind a reset boundary (its page topics withdrawn afterwards), so a failing area turns only its own
- * rows red. A subclass overrides `collect` and `rows`; the browser area overrides `options`.
+ * rows red. A subclass overrides `collect` and `rows`, and `reset` (calling super) when it changes more
+ * than page topics; the browser area overrides `options`.
  */
 import { caseTest } from 'fishball-test-helpers/cases'
 import { BUDGET } from '../constants.mjs'
@@ -14,6 +15,7 @@ export function collected(f, keys) {
 }
 
 export class StreamArea {
+  #facts
   constructor(name) { this.name = name }
 
   /** Collect this area's facts `f` on the booted world `h`; `base` holds the common setup's facts. */
@@ -26,17 +28,26 @@ export class StreamArea {
 
   test(id, row, title, fn) { return caseTest(id, row, title, this.options(), fn) }
 
+  /** Undo what `collect` may have left behind, even after a failure (base: withdraw the page topics). */
+  async reset(h) { await h.call('pageDisposeAll') }
+
   async run(h, base) {
     const f = {}
     try { await this.collect(h, f, base) } catch (error) { f.error = error } finally {
-      await h.call('pageDisposeAll').catch((error) => { f.error ??= error })
+      await this.reset(h).catch((error) => { f.error ??= error })
     }
     return f
   }
 
+  /** Register this area's rows over the shared `facts` source. */
+  register(facts) {
+    this.#facts = facts
+    this.rows()
+  }
+
   /** The common facts with this area's, once `keys` were collected. */
   async read(...keys) {
-    const all = await this.facts()
+    const all = await this.#facts()
     return collected({ ...all, ...all[this.name] }, keys)
   }
 }

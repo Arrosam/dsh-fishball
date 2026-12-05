@@ -48,17 +48,24 @@ const leftSending = (state) => state.page && state.text !== null && !state.sendi
 
 export class StreamTab {
   #live = new Map()
+  #ever = []
+  #console = []
   #temp = new TempDirsHelper()
-  /** Every EventSource URL the page ever opened, and its console lines (`{type, text}`). */
-  ever = []
-  consoleLines = []
+  #h
+  #devtools
+  #tab
+  #off
 
   constructor(h, devtools, tab) {
-    this.h = h
-    this.devtools = devtools
-    this.tab = tab
-    this.off = devtools.onEvent((event) => { if (event.sessionId === tab.sessionId) this.#observe(event.method, event.params) })
+    this.#h = h
+    this.#devtools = devtools
+    this.#tab = tab
+    this.#off = devtools.onEvent((event) => { if (event.sessionId === tab.sessionId) this.#observe(event.method, event.params) })
   }
+
+  /** Every EventSource URL the page ever opened, and its console lines (`{type, text}`): copies. */
+  get ever() { return [...this.#ever] }
+  get consoleLines() { return [...this.#console] }
 
   /** A logged-in tab at the world's root, observed from its first request; closed again when setup fails. */
   static async open(h) {
@@ -68,25 +75,25 @@ export class StreamTab {
       const [name, ...value] = h.cookie.split(';')[0].split('=')
       for (const domain of ['Network', 'Runtime']) await page.#send(domain + '.enable')
       await page.#send('Network.setCookie', { name, value: value.join('='), url: h.origin })
-      await page.tab.resize(PAGE.viewport.width, PAGE.viewport.height)
-      await page.tab.navigate(h.origin + PAGE.root)
+      await page.#tab.resize(PAGE.viewport.width, PAGE.viewport.height)
+      await page.#tab.navigate(h.origin + PAGE.root)
     } catch (error) { await page.close(); throw error }
     return page
   }
 
-  #send(method, params = {}) { return this.devtools.send(method, params, this.tab.sessionId) }
+  #send(method, params = {}) { return this.#devtools.send(method, params, this.#tab.sessionId) }
 
   #observe(method, p) {
-    if (method === 'Network.requestWillBeSent' && p.type === PAGE.eventSource) { this.#live.set(p.requestId, p.request.url); this.ever.push(p.request.url) }
+    if (method === 'Network.requestWillBeSent' && p.type === PAGE.eventSource) { this.#live.set(p.requestId, p.request.url); this.#ever.push(p.request.url) }
     if (method === 'Network.loadingFinished' || method === 'Network.loadingFailed') this.#live.delete(p.requestId)
-    if (method === 'Runtime.consoleAPICalled') this.consoleLines.push({ type: p.type, text: p.args.map((a) => a.value ?? a.description ?? '').join(' ') })
+    if (method === 'Runtime.consoleAPICalled') this.#console.push({ type: p.type, text: p.args.map((a) => a.value ?? a.description ?? '').join(' ') })
   }
 
   /** Open EventSources: to the origin, Fishball's (its routes), and to other origins. */
   split() {
     const urls = [...this.#live.values()].map((u) => new URL(u))
-    const same = urls.filter((u) => u.origin === this.h.origin)
-    return { origin: same.map((u) => u.pathname + u.search), fishball: same.filter((u) => CARRIER.fishballRoutes.test(u.pathname)).map((u) => u.pathname + u.search), other: urls.filter((u) => u.origin !== this.h.origin).map(String) }
+    const same = urls.filter((u) => u.origin === this.#h.origin)
+    return { origin: same.map((u) => u.pathname + u.search), fishball: same.filter((u) => CARRIER.fishballRoutes.test(u.pathname)).map((u) => u.pathname + u.search), other: urls.filter((u) => u.origin !== this.#h.origin).map(String) }
   }
 
   /** `split()` once `test` holds and the quiet window passed (a connection opened late is counted). */
@@ -96,24 +103,25 @@ export class StreamTab {
     return this.split()
   }
 
-  #aim(selector, label) { return this.tab.call(AIM, selector, label) }
+  /** AIM's answer (null: not drawn in the viewport), or undefined while the page cannot be evaluated (the caller's wait retries). */
+  #aim(selector, label) { return this.#tab.call(AIM, selector, label).catch(() => undefined) }
 
   /** The Fishball page drawn with DSH's composer; any Preview Notice's Continue is clicked. */
   async ready() {
-    const ok = await until(() => this.tab.call(PAGE_READY, UI.pageMark, UI.editor).catch(() => false), BUDGET.pageMs, BUDGET.pollMs * 3)
+    const ok = await until(() => this.#tab.call(PAGE_READY, UI.pageMark, UI.editor).catch(() => false), BUDGET.pageMs, BUDGET.pollMs * 3)
     for (let i = 0; i < UI.noticeTries; i++) {
-      const at = await this.tab.call(DIALOG_CONTINUE, UI.dialog, UI.previewContinue.source).catch(() => null)
+      const at = await this.#tab.call(DIALOG_CONTINUE, UI.dialog, UI.previewContinue.source).catch(() => null)
       if (!at) break
-      await this.tab.click(at.x, at.y)
+      await this.#tab.click(at.x, at.y)
       await sleep(BUDGET.noticeMs)
     }
     return Boolean(ok)
   }
 
   async click(selector, label) {
-    const at = await until(() => this.#aim(selector, label).catch(() => null), BUDGET.uiMs, BUDGET.pollMs * 2)
+    const at = await until(() => this.#aim(selector, label), BUDGET.uiMs, BUDGET.pollMs * 2)
     if (!at) return false
-    await this.tab.click(at.x, at.y)
+    await this.#tab.click(at.x, at.y)
     return true
   }
 
@@ -126,10 +134,10 @@ export class StreamTab {
   /** Collapses the right sidebar: true once the Task board is seen hidden, else why not. */
   async collapseRight() {
     if (!(await this.click(null, UI.collapseRight))) return 'no ' + UI.collapseRight + ' action'
-    return Boolean(await until(async () => !(await this.#aim(UI.taskBoard)), BUDGET.uiMs, BUDGET.pollMs)) || 'the Task board stayed visible'
+    return Boolean(await until(async () => (await this.#aim(UI.taskBoard)) === null, BUDGET.uiMs, BUDGET.pollMs)) || 'the Task board stayed visible'
   }
 
-  composer() { return this.tab.call(COMPOSER, UI.editor, UI.sending, UI.composerImage, UI.sendLabel, UI.pageMark) }
+  composer() { return this.#tab.call(COMPOSER, UI.editor, UI.sending, UI.composerImage, UI.sendLabel, UI.pageMark) }
 
   /** A PNG through the composer's file input; its folder lives until the tab closes (the send uploads it). */
   async attachImage() {
@@ -144,7 +152,7 @@ export class StreamTab {
 
   /**
    * Types `text` and presses Enter: `{received, left, state, carries}`, where `received` (the model got a
-   * request) and `left` (leftSending) are the monotonic ms after Enter at which each was first observed
+   * request) and `left` (leftSending, on a poll that saw the request) are the monotonic ms after Enter at which each was first observed
    * (each observation timed once it returned), or null when not observed by BUDGET.sendMs. Nothing is
    * observed after the deadline; a composer that never allows sending answers `{error, state}` without Enter.
    */
@@ -152,26 +160,29 @@ export class StreamTab {
     if (!(await this.click(UI.editor))) return { error: 'no composer editor' }
     await this.#send('Input.insertText', { text })
     if (!(await until(async () => (await this.composer()).canSend, BUDGET.uiMs, BUDGET.pollMs))) return { error: 'the composer never allowed sending', state: await this.composer() }
-    const before = await this.h.call('requestCount')
+    const before = await this.#h.call('requestCount')
     const started = performance.now()
     const elapsed = () => Math.round(performance.now() - started)
-    await this.tab.press(PAGE.enter)
+    await this.#tab.press(PAGE.enter)
     const result = { received: null, left: null, state: null }
     while (elapsed() < BUDGET.sendMs && (result.received === null || result.left === null)) {
-      const received = (await this.h.call('requestCount')) > before
+      const received = (await this.#h.call('requestCount')) > before
       result.state = await this.composer()
       const at = elapsed()
       if (received) result.received ??= at
-      if (leftSending(result.state)) result.left ??= at
+      // As on staging, idle-and-empty counts only once the model has the request: the editor clears on
+      // Enter before the sending mark appears, and that gap must not pass for "left sending".
+      if (received && leftSending(result.state)) result.left ??= at
       await sleep(BUDGET.pollMs)
     }
-    result.carries = await this.h.call('requestsCarry', { from: before, text })
+    result.carries = await this.#h.call('requestsCarry', { from: before, text })
     return result
   }
 
+  /** Closes the tab, then removes its temp folders; never throws, so it cannot hide the failure that led here. */
   async close() {
-    this.off()
-    await this.tab.close()
-    this.#temp.removeAll()
+    this.#off()
+    await this.#tab.close()
+    try { this.#temp.removeAll() } catch (error) { console.warn(UI.tempLeft + error.message) }
   }
 }

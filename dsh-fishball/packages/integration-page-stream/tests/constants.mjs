@@ -73,7 +73,7 @@ export const UI = Object.freeze({
   openTaskBoard: 'Open task board', taskBoard: '[data-fishball-taskboard]',
   previewContinue: /^(Continue|继续)$/, dialog: '[role=dialog]', noticeTries: 3,
   text: 'fbtest-ps send', imageText: 'fbtest-ps send with an image',
-  png: 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==', pngName: 'fbtest-ps.png', tempPrefix: 'fbtest-ps-',
+  png: 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==', pngName: 'fbtest-ps.png', tempPrefix: 'fbtest-ps-', tempLeft: 'fbtest: a temp image folder was not removed: ',
 })
 /** Harness waits; sendMs is R7's "within a few seconds". */
 export const BUDGET = Object.freeze({ sendMs: 5000, pageMs: 90000, uiMs: 20000, noticeMs: 750, quietMs: 1000, pollMs: 100, caseMs: 900000 })

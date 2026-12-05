@@ -1,8 +1,8 @@
 /**
  * R4: the carrier's delivery and language (CONN-SYS-UC-01, EP-05…07, ST-01…04). A fake amenity topic
  * beside the built-ins; ST over change / same value / registered while open / throwing / disposed. Each
- * positive step waits for its own message; negative ones (no repeat, nothing after dispose) need a
- * later message of another topic as their barrier, then the quiet window.
+ * positive step waits for its own message; negative ones need a later message as their barrier (no
+ * repeat: ST-03's n=2 frame on the same ordered stream; nothing after dispose: the survivor's frame).
  */
 import assert from 'node:assert/strict'
 import { CARRIER, LANG, TOPIC, TOPICS, fakeFrame } from '../constants.mjs'
@@ -96,7 +96,8 @@ export class CarrierArea extends StreamArea {
     this.test('CONN-SYS-ST-03', 'a throwing provider', "a provider whose frame() throws: that topic is skipped, another topic's change still arrives; a carrier opened meanwhile still sends the other topics", async () => {
       const f = await this.read('throwing', 'zhAtOpen')
       assert.deepEqual(f.throwing.thrower, [fakeFrame(1)], 'the throwing topic sent something')
-      assert.deepEqual(f.throwing.other.at(-1), fakeFrame(0, 2), 'the other topic stopped')
+      // The whole sequence after the n=2 barrier: also the barrier ST-01's "no repeat" lacks on its own.
+      assert.deepEqual(f.throwing.other, [fakeFrame(0), fakeFrame(0, 1), fakeFrame(0, 2)], 'the other topic stopped or repeated')
       assert.ok(hasTopics(f.zhAtOpen, TOPICS.open), show(f.zhAtOpen.map((m) => m.topic)))
       assert.equal(hasTopics(f.zhAtOpen, [fake(1)]), false, 'the throwing topic was sent at open')
     })

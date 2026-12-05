@@ -11,7 +11,7 @@ export const zone = Intl.DateTimeFormat().resolvedOptions().timeZone
 export const show = (v) => JSON.stringify(v)
 /** The bounded quiet window of negative and duplicate assertions: a late or extra message lands first. */
 export const quiet = () => sleep(BUDGET.quietMs)
-export const of = (messages, topic) => messages.filter((m) => m?.topic === topic)
+const of = (messages, topic) => messages.filter((m) => m?.topic === topic)
 export const framesOf = (messages, topic) => of(messages, topic).map((m) => m.frame)
 export const frameOf = (messages, topic) => framesOf(messages, topic)[0]
 export const topicsOf = (messages) => [...new Set(messages.map((m) => m?.topic))].sort()

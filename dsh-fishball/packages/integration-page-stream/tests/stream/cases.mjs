@@ -12,8 +12,8 @@
 import { scenario } from 'fishball-test-helpers/dsh-world'
 import { HOME, MODEL, SESSION_ROUTE } from '../constants.mjs'
 import { quiet } from '../support/wire.mjs'
-import { EXTENSION, corePackages, taskboardPackage } from '../support/world.mjs'
-import { BoardArea, readBoard } from './board.mjs'
+import { EXTENSION, corePackages, readBoard, taskboardPackage } from '../support/world.mjs'
+import { BoardArea } from './board.mjs'
 import { CarrierArea } from './carrier.mjs'
 import { PageArea } from './page.mjs'
 import { RegistrationArea } from './registration.mjs'
@@ -39,8 +39,5 @@ export function registerStreamCases() {
     await setup(h, f)
     for (const area of areas) f[area.name] = await area.run(h, f)
   }], { packages: [...corePackages(), taskboardPackage()], extension: EXTENSION })
-  for (const area of areas) {
-    area.facts = facts
-    area.rows()
-  }
+  for (const area of areas) area.register(facts)
 }
