@@ -10,6 +10,7 @@
  * - `appReady` (optional) is DSH's launcher readiness stand-in: `onReady(fn) → dispose`, a late
  *   listener called at once, fired by `w.ready()`.
  */
+import assert from 'node:assert/strict'
 import { importDsh } from 'fishball-test-helpers/dsh'
 import { settle } from 'fishball-test-helpers/wait'
 import { followCore, followInstance, reportCoreMissing } from 'fishball-shared/instance-follower'
@@ -123,4 +124,11 @@ export async function worldFor(t, { apiVersion, appReady = false, report = false
     },
   }
   return w
+}
+
+/** Exactly `instance` (or nothing, for null) is attached and live, and attached() says so. */
+export function assertBound(w, instance, what) {
+  assert.equal(w.binding.attached(), instance !== null, what + ': attached()')
+  assert.deepEqual(w.live(), instance === null ? [] : [instance], what + ': the live attachment')
+  if (instance !== null) assert.equal(w.live()[0], instance, what + ': the same instance object')
 }

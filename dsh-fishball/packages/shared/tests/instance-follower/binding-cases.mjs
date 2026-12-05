@@ -1,66 +1,60 @@
 /**
- * fishball-shared's `./instance-follower`: how each amenity (fishball-heartbeat, fishball-taskboard,
- * fishball-consultant) binds one contribution to a compatible `fishballInstance` and reports a missing
- * core once (README; DESIGN.md §33; extension points §1; R-FB-06). Black box over a real cordis
- * Context of the current DSH (world.mjs): the observations are `binding.attached()`, the instances
- * `attach` is handed, the disposes it returns being called, and `warn`'s calls. Oracles and their
- * sources: constants.mjs. The id index is ../README.md.
+ * fishball-shared's `./instance-follower`, the binding lifecycle: how a row keeps one contribution
+ * bound to the live, compatible `fishballInstance` (README; DESIGN.md §33; extension points §1).
+ * Black box over a real cordis Context of the current DSH (world.mjs): the observations are
+ * `binding.attached()`, the instances `attach` is handed and the disposes it returns being called.
+ * Oracles and their sources: constants.mjs. The id index is ../README.md.
  *
  * - FOLLOW-EP-01 / FOLLOW-EP-02: newer or unversioned at load; compatible, older, newer or unversioned on arrival;
- * - FOLLOW-BVA-01: apiVersion v − 1, v, v + 1 for a consumer requesting v1;
+ * - FOLLOW-BVA-01: apiVersion v − 1, v, v + 1 for a row requesting v1 (the host's version is honoured);
  * - FOLLOW-ST-01: the walk present → replaced → removed → present, then FOLLOW-ST-02 one row per
  *   transition (incompatible replacements, unrelated services, a provider still loading, the row's
- *   own disposal);
- * - CORE-MISSING-DT-01: reportCoreMissing's one warning over appReady × core × moment;
- * - FOLLOW-HOST-01 / -02: the shared v2 host contract and followCore binding and reporting over it.
+ *   own disposal, a failed attach, a replacement during attach);
+ * - FOLLOW-HOST-01: the shared v2 host contract.
  */
 import assert from 'node:assert/strict'
 import { caseTest } from 'fishball-test-helpers/cases'
 import { FISHBALL_HOST, followInstance } from 'fishball-shared/instance-follower'
 import { ABSENT_VERSION, API, BOUNDS, FIXTURE, HOST, PARTITIONS } from './constants.mjs'
-import { worldFor } from './world.mjs'
+import { assertBound, worldFor } from './world.mjs'
 
 const versionLabel = (v) => (v === ABSENT_VERSION ? 'none' : String(v))
 
-/** Exactly `instance` (or nothing, for null) is attached and live, and attached() says so. */
-function assertBound(w, instance, what) {
-  assert.equal(w.binding.attached(), instance !== null, what + ': attached()')
-  assert.deepEqual(w.live(), instance === null ? [] : [instance], what + ': the live attachment')
-  if (instance !== null) assert.equal(w.live()[0], instance, what + ': the same instance object')
-}
 /** Every attachment so far was disposed exactly once, except the live ones (never disposed). */
 function assertDisposedOnce(w, what) {
   assert.deepEqual(w.attaches.filter((a) => a.disposed > 1).map((a) => a.instance.gen), [], what + ': disposed more than once')
 }
 
-export function registerInstanceFollowerCases() {
+export function registerBindingCases() {
   // ================================================================ FOLLOW-EP-01 / -02: the partitions
-  for (const p of PARTITIONS) {
-    if (p.atLoad) caseTest('FOLLOW-EP-01', p.row, `at load, ${p.label}: nothing attached`, async (t) => {
+  caseTest('FOLLOW-EP-01', 'at load', 'a newer or unversioned instance present at load: nothing attached', async (t) => {
+    for (const p of PARTITIONS.filter((p) => p.atLoad)) {
       const w = await worldFor(t, { apiVersion: API.current })
       await w.provideCore(p.instance)
       await w.loadRow()
       assertBound(w, null, p.label)
-      assert.equal(w.attaches.length, 0, 'attach calls')
-    })
-    caseTest('FOLLOW-EP-02', p.row, `arriving after load, ${p.label}: ${p.attached ? 'followed through internal/service and attached' : 'still nothing attached'}`, async (t) => {
+      assert.equal(w.attaches.length, 0, p.label + ': attach calls')
+    }
+  })
+  caseTest('FOLLOW-EP-02', 'on arrival', 'arriving after load, followed through internal/service: only a compatible instance is attached', async (t) => {
+    for (const p of PARTITIONS) {
       const w = await worldFor(t, { apiVersion: API.current })
       await w.loadRow()
-      assertBound(w, null, 'before')
+      assertBound(w, null, p.label + ', before')
       const instance = await w.provideCore(p.instance)
       assertBound(w, p.attached ? instance : null, p.label)
-      assert.equal(w.attaches.length, p.attached ? 1 : 0, 'attach calls')
-    })
-  }
+      assert.equal(w.attaches.length, p.attached ? 1 : 0, p.label + ': attach calls')
+    }
+  })
 
   // ================================================================ FOLLOW-BVA-01: apiVersion boundaries
-  BOUNDS.forEach((b, index) => {
-    caseTest('FOLLOW-BVA-01', index + 1, `host apiVersion ${b.host}, instance ${versionLabel(b.instance)}: ${b.attached ? 'attached' : 'not attached'}`, async (t) => {
+  caseTest('FOLLOW-BVA-01', 'v1 host', 'a row requesting v1 attaches exactly v1: not v0, not v2', async (t) => {
+    for (const b of BOUNDS) {
       const w = await worldFor(t, { apiVersion: b.host })
       const instance = await w.provideCore(b.instance)
       await w.loadRow()
-      assertBound(w, b.attached ? instance : null, `${b.host} vs ${b.instance}`)
-    })
+      assertBound(w, b.attached ? instance : null, `host ${b.host}, instance ${versionLabel(b.instance)}`)
+    }
   })
 
   // ================================================================ FOLLOW-ST-01: the main walk
@@ -163,58 +157,9 @@ export function registerInstanceFollowerCases() {
     assert.deepEqual(disposed, [first.gen, second.gen], 'the newer binding is released on removal')
   })
 
-  // ================================================================ CORE-MISSING-DT-01: the one warning
-  /**
-   * Decision table: [appReady, core at load, steps after load, warnings expected after the steps].
-   * Steps: 'ready' fires app ready; 'core' provides a compatible core; 'older' an older one;
-   * 'remove' removes it; 'dispose' disposes the row. `atLoad`: warnings right after load.
-   */
-  const NONE = null
-  const READY = Object.freeze({ none: false, live: true, fired: 'fired' })
-  const STEP = Object.freeze({
-    ready: (w) => w.ready(),
-    core: (w) => w.provideCore(API.current),
-    older: (w) => w.provideCore(API.older),
-    remove: (w) => w.removeCore(),
-    dispose: (w) => w.disposeRow(),
-  })
-  const RULES = [
-    [2, 'no appReady, compatible core', READY.none, API.current, 0, [], 0],
-    [3, 'no appReady, older core', READY.none, API.older, 1, [], 1],
-    [4, 'no appReady, no core, a core arrives later: the line stands, the core is still attached', READY.none, NONE, 1, ['core'], 1],
-    [6, 'appReady, a core arriving before ready: no line', READY.live, NONE, 0, ['core', 'ready'], 0],
-    [8, 'appReady, core removed before ready: one line at ready', READY.live, API.current, 0, ['remove', 'ready'], 1],
-    [10, 'appReady already fired (a row enabled after boot), no core: one line at once', READY.fired, NONE, 1, [], 1],
-    [11, 'appReady already fired, compatible core: no line', READY.fired, API.current, 0, [], 0],
-    [12, 'appReady, row disposed before ready: no line at ready', READY.live, NONE, 0, ['dispose', 'ready'], 0],
-    [13, 'appReady, no core, ready, then core events: still one line per load (HB-EP-02 row 5)', READY.live, NONE, 0, ['ready', 'older', 'remove', 'core', 'remove'], 1],
-  ]
-  for (const [row, title, appReady, core, atLoad, steps, expected] of RULES) {
-    caseTest('CORE-MISSING-DT-01', row, `${title}: ${expected} warning(s)`, async (t) => {
-      const w = await worldFor(t, { apiVersion: API.current, appReady: appReady !== READY.none, report: true })
-      if (appReady === READY.fired) await w.ready()
-      if (core !== NONE) await w.provideCore(core)
-      await w.loadRow()
-      assert.equal(w.warnings, atLoad, 'warnings at load')
-      for (const step of steps) await STEP[step](w)
-      assert.equal(w.warnings, expected, 'warnings after ' + (steps.join(', ') || 'load'))
-      if (steps.at(-1) === 'core') assert.equal(w.binding.attached(), true, 'the late core is attached')
-    })
-  }
-
   // ================================================================ FOLLOW-HOST-01 / -02: the shared v2 host
   caseTest('FOLLOW-HOST-01', 'contract', 'FISHBALL_HOST is the frozen v2 contract: fishballInstance, apiVersion 2, internal/service, appReady', () => {
     assert.deepEqual(FISHBALL_HOST, { ...HOST, apiVersion: API.current })
     assert.ok(Object.isFrozen(FISHBALL_HOST), 'frozen')
   })
-  for (const [row, core, attached, warnings] of [['compatible', API.current, true, 0], ['older', API.older, false, 1]]) {
-    caseTest('FOLLOW-HOST-02', row, `followCore with the default host, ${row} core at ready: ${attached ? 'attached' : 'not attached'}, ${warnings} warning(s)`, async (t) => {
-      const w = await worldFor(t, { appReady: true, viaFollowCore: true })
-      const instance = await w.provideCore(core)
-      await w.loadRow()
-      await w.ready()
-      assertBound(w, attached ? instance : null, row)
-      assert.equal(w.warnings, warnings, 'warnings after ready')
-    })
-  }
 }

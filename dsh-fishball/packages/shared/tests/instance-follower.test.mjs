@@ -1,6 +1,5 @@
-// fishball-shared's ./instance-follower (FOLLOW-* and CORE-MISSING-DT-01: followInstance and
-// reportCoreMissing over a real cordis Context), registered once on the current DSH
-// (fishball-test-helpers/dsh DSH_VERSION); see instance-follower/cases.mjs and README.md.
-import { registerInstanceFollowerCases } from './instance-follower/cases.mjs'
+// fishball-shared's ./instance-follower, the binding lifecycle (FOLLOW-*: followInstance over a real
+// cordis Context); see instance-follower/binding-cases.mjs and README.md.
+import { registerBindingCases } from './instance-follower/binding-cases.mjs'
 
-registerInstanceFollowerCases()
+registerBindingCases()
