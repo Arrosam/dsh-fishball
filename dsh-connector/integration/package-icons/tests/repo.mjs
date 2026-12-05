@@ -2,7 +2,8 @@
  * dsh-connector's bindings of the package-icon rows (constants.mjs, observe.mjs and cases.mjs are
  * the same files in dsh-fishball): which packages the rows read, the shared ICON-SET reader
  * (../package-boundaries/icon-set.mjs) and the layout rows' Chromium.
- * The subjects are the three amenities packages (the requirement); dsh-agent-connector's icon is
+ * The subjects are the connector's amenities packages, the adapter and Watchdog (the requirement;
+ * their dsh-connector-amenities umbrella was deleted on 2026-12-05); dsh-agent-connector's icon is
  * the family reference; the DSH side's library declares none. dsh-connector-ui (the connector's
  * inner package) ships assets/connector-ui-icon.svg without a manifest icon, so that asset joins
  * only the distinctness row (`asset`), as the family's other drawn icon.
@@ -16,7 +17,7 @@ import { baseOf, glyphPaths, iconMismatch, parseXml, walk } from 'dsh-connector-
 import { RENDER } from './constants.mjs'
 
 export const PACKAGES = Object.freeze({
-  subjects: Object.freeze([PRODUCT.amenities, V3.adapter, PRODUCT.watchdog]),
+  subjects: Object.freeze([V3.adapter, PRODUCT.watchdog]),
   reference: V3.connector,
   others: Object.freeze([Object.freeze({ ...V3.embed, asset: path.join(V3.embed.dir, 'assets', 'connector-ui-icon.svg') })]),
   libraries: Object.freeze([V3.dshShared]),

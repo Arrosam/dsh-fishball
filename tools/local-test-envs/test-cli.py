@@ -39,7 +39,6 @@ class Contract:
         "fishball": "dsh-fishball",
         "connector": "dsh-connector/packages/dsh-connector",
         "instance": "dsh-fishball-instance/packages/dsh-instance",
-        "connector_amenities": "amenities/connector-amenities",
     }
     INSTALL_COMMANDS = ("create", "wipe", "reinstall")
     NO_ONBOARDING = "--no-onboarding"
@@ -50,8 +49,12 @@ class Contract:
         "dsh-agent-connector": "dsh-connector/packages/dsh-connector",
         "dsh-instance": "dsh-fishball-instance/packages/dsh-instance",
     }
-    AMENITIES_PACKAGE = "dsh-connector-amenities"
-    AMENITIES_DIR = "amenities/connector-amenities"
+    CONNECTOR = "dsh-agent-connector"
+    # Deleted umbrellas (owner decision 2026-12-05): the connector bundles its amenities instead.
+    WITHDRAWN_PACKAGE = "dsh-connector-amenities"
+    WITHDRAWN_DIRS = ("amenities/connector-amenities", "amenities/fishball-amenities")
+    # plan_source requires these folders (with a package.json) besides the two plugins.
+    FISHBALL_DIR = "dsh-fishball"
     PROFILE = "dsh-home/profiles/web"
     WORKSPACE_JSON = "dsh-home/storages/workspace.json"
     HOME_CHECKED = (
@@ -232,7 +235,7 @@ class LabHarness(unittest.TestCase):
 
     @staticmethod
     def build_checkout(destination):
-        for sub in (*Contract.PLUGIN_LINKS.values(), Contract.AMENITIES_DIR):
+        for sub in Contract.PLUGIN_LINKS.values():
             (destination / sub).mkdir(parents=True)
             (destination / sub / "package.json").write_text("{}\n")
         return destination
@@ -808,7 +811,7 @@ class ProvisionHomeReferencesTest(unittest.TestCase):
 
 
 class ProvisionProfileTest(LabHarness):
-    """R3/R4: provision writes the Documents row and links the connector amenities plugin."""
+    """R3/R4: provision writes the Documents row and links exactly the connector and the instance."""
 
     def setUp(self):
         super().setUp()
@@ -824,9 +827,9 @@ class ProvisionProfileTest(LabHarness):
     def patch_rows(self):
         return json.loads((self.profile / "cordis.patch.yml").read_text())
 
-    def test_plugin_tables_include_connector_amenities(self):
-        self.assertEqual(provision.PLUGIN_PATHS["connector_amenities"], Contract.AMENITIES_DIR)
-        self.assertEqual(provision.PLUGIN_NAMES["connector_amenities"], Contract.AMENITIES_PACKAGE)
+    def test_plugin_tables_are_the_connector_and_the_instance(self):
+        self.assertEqual(set(provision.PLUGIN_NAMES.values()), set(Contract.PLUGIN_LINKS))
+        self.assertEqual(set(provision.PLUGIN_PATHS), set(provision.PLUGIN_NAMES))
         for name, sub in Contract.PLUGIN_LINKS.items():
             key = next(k for k, v in provision.PLUGIN_NAMES.items() if v == name)
             self.assertEqual(provision.PLUGIN_PATHS[key], sub)
@@ -856,20 +859,23 @@ class ProvisionProfileTest(LabHarness):
         self.provision()
         self.assertEqual(len(workspace_rows(self.patch_rows())), 1)
         manifest = json.loads((self.profile / "package.json").read_text())
-        self.assertEqual(manifest["dsh"]["profile"]["bundles"].count(Contract.AMENITIES_PACKAGE), 1)
-        self.assertTrue((self.profile / "node_modules" / Contract.AMENITIES_PACKAGE).is_symlink())
+        for name in Contract.PLUGIN_LINKS:
+            with self.subTest(plugin=name):
+                self.assertEqual(manifest["dsh"]["profile"]["bundles"].count(name), 1)
+                self.assertTrue((self.profile / "node_modules" / name).is_symlink())
 
-    def test_manifest_and_link_for_connector_amenities(self):
+    def test_manifest_and_links_name_only_the_connector_and_the_instance(self):
         self.provision()
         manifest = json.loads((self.profile / "package.json").read_text())
-        target = self.source / Contract.AMENITIES_DIR
-        self.assertEqual(manifest["dependencies"][Contract.AMENITIES_PACKAGE], f"link:{target}")
+        self.assertEqual(manifest["dependencies"],
+                         {name: f"link:{self.source / sub}" for name, sub in Contract.PLUGIN_LINKS.items()})
+        self.assertEqual(manifest["dsh"]["profile"]["bundles"], list(Contract.BASE_BUNDLES))
         for name, sub in Contract.PLUGIN_LINKS.items():
-            self.assertEqual(manifest["dependencies"][name], f"link:{self.source / sub}")
-        self.assertEqual(manifest["dsh"]["profile"]["bundles"], [*Contract.BASE_BUNDLES, Contract.AMENITIES_PACKAGE])
-        link = self.profile / "node_modules" / Contract.AMENITIES_PACKAGE
-        self.assertTrue(link.is_symlink())
-        self.assertEqual(link.resolve(strict=True), target)
+            with self.subTest(plugin=name):
+                link = self.profile / "node_modules" / name
+                self.assertTrue(link.is_symlink())
+                self.assertEqual(link.resolve(strict=True), self.source / sub)
+        self.assertFalse((self.profile / "node_modules" / Contract.WITHDRAWN_PACKAGE).exists(follow_symlinks=False))
 
 
 class FbEnvWorkspaceLifecycleTest(LabHarness):
@@ -935,7 +941,7 @@ class FbEnvWorkspaceLifecycleTest(LabHarness):
 
 
 class SlotVerifySourceTest(LabHarness):
-    """R4: decision table for parent plugin links, with and without a declared amenities plugin."""
+    """R4: decision table for the parent's connector and instance links."""
 
     SLOT = "dev-1"
 
@@ -954,19 +960,11 @@ class SlotVerifySourceTest(LabHarness):
         # ValueError) is acceptable there. Missing or mismatched links are a ValueError by contract.
         return self.assertRaises((ValueError, OSError) if mode == "dangling" else ValueError)
 
-    def make_old_manifest(self):
-        manifest_path = self.env / Contract.PROFILE / "package.json"
-        manifest = json.loads(manifest_path.read_text())
-        manifest["dependencies"].pop(Contract.AMENITIES_PACKAGE)
-        manifest["dsh"]["profile"]["bundles"].remove(Contract.AMENITIES_PACKAGE)
-        manifest_path.write_text(json.dumps(manifest))
-        (self.modules / Contract.AMENITIES_PACKAGE).unlink()
-
     def set_link(self, name, mode):
         link = self.modules / name
         if link.is_symlink():
             link.unlink()
-        sub = Contract.PLUGIN_LINKS.get(name, Contract.AMENITIES_DIR)
+        sub = Contract.PLUGIN_LINKS[name]
         if mode == "wrong":
             link.symlink_to(self.elsewhere / sub, target_is_directory=True)
         elif mode == "directory":
@@ -979,37 +977,25 @@ class SlotVerifySourceTest(LabHarness):
     def test_fresh_install_verifies(self):
         self.assertEqual(self.verify(), self.origin)
 
-    def test_old_manifest_without_amenities_verifies(self):
-        self.make_old_manifest()
-        self.assertEqual(self.verify(), self.origin)
-
-    def test_declared_amenities_link_must_point_at_origin(self):
-        for mode in ("missing", "wrong", "directory", "dangling", "other-plugin"):
-            with self.subTest(mode=mode):
-                self.set_link(Contract.AMENITIES_PACKAGE, mode)
-                with self.assert_refused(mode):
-                    self.verify()
-                if (self.modules / Contract.AMENITIES_PACKAGE).is_dir() and not (
-                        self.modules / Contract.AMENITIES_PACKAGE).is_symlink():
-                    (self.modules / Contract.AMENITIES_PACKAGE).rmdir()
+    def test_connector_and_instance_links_must_point_at_origin(self):
+        for name in Contract.PLUGIN_LINKS:
+            for mode in ("missing", "wrong", "directory", "dangling", "other-plugin"):
+                if mode == "other-plugin" and name == "dsh-instance":
+                    continue  # the instance link pointing at the instance is the valid state
+                with self.subTest(plugin=name, mode=mode):
+                    self.provision_slot(self.env, self.origin)
+                    self.set_link(name, mode)
+                    with self.assert_refused(mode):
+                        self.verify()
+                    link = self.modules / name
+                    if link.is_dir() and not link.is_symlink():
+                        link.rmdir()
         self.provision_slot(self.env, self.origin)
         self.assertEqual(self.verify(), self.origin)
 
-    def test_connector_and_instance_links_are_always_required(self):
-        for old_manifest in (False, True):
-            for name in Contract.PLUGIN_LINKS:
-                for mode in ("missing", "wrong", "dangling"):
-                    with self.subTest(old_manifest=old_manifest, plugin=name, mode=mode):
-                        self.provision_slot(self.env, self.origin)
-                        if old_manifest:
-                            self.make_old_manifest()
-                        self.set_link(name, mode)
-                        with self.assert_refused(mode):
-                            self.verify()
-
 
 class ProvisionBundledMembersTest(unittest.TestCase):
-    """R5: umbrella members are found through the source's node_modules and must stay inside it."""
+    """R5: the connector's bundled packages are found through the source's node_modules and stay inside it."""
 
     REAL_MEMBERS = {"@modelcontextprotocol/client", "dsh-connector-adapter",
                     "dsh-connector-watchdog", "dsh-connector-shared"}
@@ -1017,13 +1003,13 @@ class ProvisionBundledMembersTest(unittest.TestCase):
     def setUp(self):
         self.root = Path(self.enterContext(tempfile.TemporaryDirectory())).resolve()
         self.source = self.root / "source"
-        self.umbrella = self.source / Contract.AMENITIES_DIR
-        self.umbrella.mkdir(parents=True)
+        self.host = self.source / Contract.PLUGIN_LINKS[Contract.CONNECTOR]
+        self.host.mkdir(parents=True)
         (self.source / "node_modules").mkdir()
 
-    def umbrella_manifest(self, *names, field=True):
-        manifest = {"name": Contract.AMENITIES_PACKAGE, **({"bundleDependencies": list(names)} if field else {})}
-        (self.umbrella / "package.json").write_text(json.dumps(manifest))
+    def host_manifest(self, *names, field=True):
+        manifest = {"name": Contract.CONNECTOR, **({"bundleDependencies": list(names)} if field else {})}
+        (self.host / "package.json").write_text(json.dumps(manifest))
 
     def linked_member(self, name, target):
         target.mkdir(parents=True, exist_ok=True)
@@ -1037,14 +1023,11 @@ class ProvisionBundledMembersTest(unittest.TestCase):
         folder.mkdir(parents=True)
         return folder
 
-    def test_umbrella_table(self):
-        self.assertEqual(provision.UMBRELLAS, ("connector_amenities",))
-
     def test_missing_or_empty_field_means_no_members(self):
         for field, names in ((False, ()), (True, ())):
             with self.subTest(field=field):
-                self.umbrella_manifest(*names, field=field)
-                self.assertEqual(provision.bundled_members(self.source, self.umbrella), {})
+                self.host_manifest(*names, field=field)
+                self.assertEqual(provision.bundled_members(self.source, self.host), {})
 
     def test_members_resolve_to_their_real_folders(self):
         expected = {
@@ -1053,8 +1036,8 @@ class ProvisionBundledMembersTest(unittest.TestCase):
             "@scope/pkg": self.plain_member("@scope/pkg"),
             "@scope/linked": self.linked_member("@scope/linked", self.source / "pkgs/scoped-linked"),
         }
-        self.umbrella_manifest(*expected)
-        result = provision.bundled_members(self.source, self.umbrella)
+        self.host_manifest(*expected)
+        result = provision.bundled_members(self.source, self.host)
         self.assertEqual(result, expected)
         self.assertEqual(list(result), list(expected))
         for name, folder in result.items():
@@ -1068,9 +1051,9 @@ class ProvisionBundledMembersTest(unittest.TestCase):
             with self.subTest(target=target):
                 name = f"escape-{index}"
                 self.linked_member(name, target)
-                self.umbrella_manifest(name)
+                self.host_manifest(name)
                 with self.assertRaises(ValueError):
-                    provision.bundled_members(self.source, self.umbrella)
+                    provision.bundled_members(self.source, self.host)
 
     def test_missing_member_is_an_os_error(self):
         self.linked_member("present", self.source / "pkgs/present")
@@ -1078,25 +1061,28 @@ class ProvisionBundledMembersTest(unittest.TestCase):
         dangling.symlink_to(self.source / "pkgs/never", target_is_directory=True)
         for names in (("absent",), ("present", "absent"), ("@scope/absent",), ("dangling",)):
             with self.subTest(names=names):
-                self.umbrella_manifest(*names)
+                self.host_manifest(*names)
                 with self.assertRaises(FileNotFoundError):
-                    provision.bundled_members(self.source, self.umbrella)
+                    provision.bundled_members(self.source, self.host)
 
-    def test_real_checkouts_bundle_the_connector_members(self):
-        # Read-only: only package manifests and node_modules links are resolved.
-        for checkout in dict.fromkeys((Contract.WORKTREE, Contract.PRIMARY)):
-            with self.subTest(checkout=checkout):
-                if not (checkout / "node_modules").is_dir():
-                    self.skipTest(f"{checkout} has no installed node_modules")
-                members = provision.bundled_members(checkout, checkout / Contract.AMENITIES_DIR)
-                self.assertEqual(set(members), self.REAL_MEMBERS)
-                for name, folder in members.items():
-                    self.assertTrue(folder.is_relative_to(checkout), name)
-                    self.assertTrue((folder / "package.json").is_file(), name)
+    def test_this_checkout_bundles_the_connector_members(self):
+        # Read-only: only package manifests and node_modules links are resolved. The checkout these
+        # tests ship in; the primary checkout may still carry the umbrella layout.
+        host = Contract.WORKTREE / Contract.PLUGIN_LINKS[Contract.CONNECTOR]
+        declared = json.loads((host / "package.json").read_text()).get("bundleDependencies", [])
+        self.assertEqual(set(declared), self.REAL_MEMBERS)
+        missing = [name for name in declared if not (Contract.WORKTREE / "node_modules" / name).exists()]
+        if missing:
+            self.skipTest(f"{Contract.WORKTREE} node_modules lacks {missing}")
+        members = provision.bundled_members(Contract.WORKTREE, host)
+        self.assertEqual(set(members), self.REAL_MEMBERS)
+        for name, folder in members.items():
+            self.assertTrue(folder.is_relative_to(Contract.WORKTREE), name)
+            self.assertTrue((folder / "package.json").is_file(), name)
 
 
 class ProvisionBundledLinksTest(LabHarness):
-    """R5: provision links umbrella members into the profile without declaring them."""
+    """R5: provision links the connector's bundled packages into the profile without declaring them."""
 
     MEMBERS = {"dsh-connector-watchdog": "amenities/watchdog",
                "dsh-connector-shared": "dsh-connector/packages/dsh-connector-shared",
@@ -1119,8 +1105,11 @@ class ProvisionBundledLinksTest(LabHarness):
                 (self.source / sub).mkdir(parents=True, exist_ok=True)
                 link.symlink_to(os.path.relpath(self.source / sub, link.parent), target_is_directory=True)
                 self.folders[name] = self.source / sub
-        (self.source / Contract.AMENITIES_DIR / "package.json").write_text(
-            json.dumps({"name": Contract.AMENITIES_PACKAGE, "bundleDependencies": list(self.MEMBERS)}))
+        self.write_connector(bundleDependencies=list(self.MEMBERS))
+
+    def write_connector(self, **fields):
+        (self.source / Contract.PLUGIN_LINKS[Contract.CONNECTOR] / "package.json").write_text(
+            json.dumps({"name": Contract.CONNECTOR, **fields}))
 
     def provision(self):
         self.provision_slot(self.env, self.source)
@@ -1135,15 +1124,21 @@ class ProvisionBundledLinksTest(LabHarness):
     def test_members_are_linked_beside_the_declared_plugins(self):
         self.provision()
         self.assert_member_links()
-        for name, sub in {**Contract.PLUGIN_LINKS, Contract.AMENITIES_PACKAGE: Contract.AMENITIES_DIR}.items():
+        for name, sub in Contract.PLUGIN_LINKS.items():
             self.assertEqual((self.modules / name).resolve(strict=True), self.source / sub, name)
-        self.assertEqual(self.cli.Slot.__name__, "Slot")
 
     def test_members_are_not_declared_in_the_profile_manifest(self):
         self.provision()
         manifest = json.loads((self.env / Contract.PROFILE / "package.json").read_text())
-        self.assertEqual(set(manifest["dependencies"]), {*Contract.PLUGIN_LINKS, Contract.AMENITIES_PACKAGE})
-        self.assertEqual(manifest["dsh"]["profile"]["bundles"], [*Contract.BASE_BUNDLES, Contract.AMENITIES_PACKAGE])
+        self.assertEqual(set(manifest["dependencies"]), set(Contract.PLUGIN_LINKS))
+        self.assertEqual(manifest["dsh"]["profile"]["bundles"], list(Contract.BASE_BUNDLES))
+
+    def test_withdrawn_umbrella_is_neither_declared_nor_linked(self):
+        self.provision()
+        manifest = json.loads((self.env / Contract.PROFILE / "package.json").read_text())
+        self.assertNotIn(Contract.WITHDRAWN_PACKAGE, manifest["dependencies"])
+        self.assertNotIn(Contract.WITHDRAWN_PACKAGE, manifest["dsh"]["profile"]["bundles"])
+        self.assertFalse((self.modules / Contract.WITHDRAWN_PACKAGE).exists(follow_symlinks=False))
 
     def test_reprovision_replaces_existing_member_links(self):
         self.provision()
@@ -1157,12 +1152,13 @@ class ProvisionBundledLinksTest(LabHarness):
         self.provision()
         self.assert_member_links()
 
-    def test_umbrella_without_members_adds_no_extra_links(self):
-        (self.source / Contract.AMENITIES_DIR / "package.json").write_text(
-            json.dumps({"name": Contract.AMENITIES_PACKAGE}))
-        self.provision()
-        top = {p.name for p in self.modules.iterdir()}
-        self.assertEqual(top, {*Contract.PLUGIN_LINKS, Contract.AMENITIES_PACKAGE})
+    def test_connector_without_bundled_packages_adds_no_extra_links(self):
+        for fields in ({}, {"bundleDependencies": []}):
+            with self.subTest(fields=fields):
+                shutil.rmtree(self.modules, ignore_errors=True)
+                self.write_connector(**fields)
+                self.provision()
+                self.assertEqual({p.name for p in self.modules.iterdir()}, set(Contract.PLUGIN_LINKS))
 
     def test_installed_slot_with_members_still_verifies(self):
         env = self.slot_env("dev-1")
@@ -1172,6 +1168,48 @@ class ProvisionBundledLinksTest(LabHarness):
         (env / ".slot").write_text(state["token"])
         self.provision()
         self.assertEqual(self.cli.Slot("dev-1").verify_source(), self.source)
+
+
+class PlanSourceTest(unittest.TestCase):
+    """plan_source: decision table over the folders a checkout must have; the umbrellas are not required."""
+
+    GIT_ENV = {**os.environ, "GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_NOSYSTEM": "1"}
+    REQUIRED = {"connector": Contract.PLUGIN_LINKS[Contract.CONNECTOR],
+                "instance": Contract.PLUGIN_LINKS["dsh-instance"],
+                "fishball": Contract.FISHBALL_DIR}
+
+    def checkout(self, omit=None):
+        """A one-commit Git checkout with every required folder except `omit` and no umbrella folder."""
+        path = Path(self.enterContext(tempfile.TemporaryDirectory())).resolve() / "source"
+        for key, sub in self.REQUIRED.items():
+            if key != omit:
+                (path / sub).mkdir(parents=True)
+                (path / sub / "package.json").write_text("{}\n")
+        (path / "amenities").mkdir(parents=True, exist_ok=True)
+        for command in (["init", "--quiet"], ["-c", "user.name=fbtest", "-c", "user.email=fbtest@example.invalid",
+                                              "-c", f"core.hooksPath={os.devnull}",
+                                              "commit", "--quiet", "--allow-empty", "-m", "fixture"]):
+            subprocess.run(["git", "-C", path, *command], env=self.GIT_ENV, check=True, capture_output=True,
+                           timeout=Contract.TIMEOUT_SECONDS)
+        return path
+
+    def test_a_source_without_the_umbrella_folders_is_accepted(self):
+        source = self.checkout()
+        for sub in Contract.WITHDRAWN_DIRS:
+            self.assertFalse((source / sub).exists(), sub)
+        plan = provision.plan_source(source, source)
+        self.assertEqual(plan["layout"], "monorepo")
+        self.assertEqual(plan["source"], str(source))
+        for key, sub in self.REQUIRED.items():
+            self.assertEqual(plan[key], str(source / sub), key)
+        self.assertNotIn("connector_amenities", plan)
+
+    def test_each_required_folder_is_required(self):
+        for omit in self.REQUIRED:
+            with self.subTest(missing=omit):
+                source = self.checkout(omit=omit)
+                with self.assertRaises(ValueError):
+                    provision.plan_source(source, source)
 
 
 if __name__ == "__main__":

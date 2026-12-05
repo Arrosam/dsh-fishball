@@ -54,6 +54,11 @@ export const CONNECTOR_CLIENT = Object.freeze({
   goneFiles: Object.freeze(['client.records.js']),
   /** DESIGN.md §28: the marks part is the connector's chunk beside its entry. */
   marksChunk: 'client.marks.js',
+  /**
+   * The Adapter + Watchdog settings part, moved here from the deleted dsh-connector-amenities umbrella
+   * (owner decision 2026-12-05): only its chunk fills the Plugins page's row slot, one entry per member row.
+   */
+  amenities: Object.freeze({ chunk: 'client.amenities.js', slot: 'plugins.row.config' }),
 })
 
 /** The V2 main-DSH client manifests R-EMBED moves (their combined inject list, design §9.1). */

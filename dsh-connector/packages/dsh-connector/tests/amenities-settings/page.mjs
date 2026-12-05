@@ -1,13 +1,13 @@
 /**
- * A scripted Plugins page for the umbrella's settings pages (R4). No browser, no React: the browser
- * sandbox runs client.js and the chunks it requests; the React shim, `pageServices` (slots, locale)
- * and DSH's own form primitives (primitives.mjs) render it; the SDK's cordis Context applies the
- * plugin with its declared `inject`. Scripted from DSH's dsh-client-ui-settings contracts:
- * `configForms` (describe() mirror, get(ns) ConfigForm, whileServed as DSH implements it) and
- * `settingsSchema` (rehydrate = new Schema(json), validate). The Host is a model per namespace whose
- * view (schema, value, base, user) is what DSH's own dsh-settings serves for the member's real Config;
- * a mutate checks the expected revision, applies the ops to the user layer, re-validates with the
- * Config, bumps the revision and re-serves.
+ * A scripted Plugins page for the Adapter + Watchdog settings part (client.amenities.js). No browser,
+ * no React: the browser sandbox runs the part's chunk (or the connector's client.js, which requests
+ * it); the React shim, `pageServices` (slots, locale) and DSH's own form primitives (primitives.mjs)
+ * render it; the SDK's cordis Context applies the plugin with its declared `inject`. Scripted from
+ * DSH's dsh-client-ui-settings contracts: `configForms` (describe() mirror, get(ns) ConfigForm,
+ * whileServed as DSH implements it) and `settingsSchema` (rehydrate = new Schema(json), validate).
+ * The Host is a model per namespace whose view (schema, value, base, user) is what DSH's own
+ * dsh-settings serves for the member's real Config; a mutate checks the expected revision, applies
+ * the ops to the user layer, re-validates with the Config, bumps the revision and re-serves.
  *
  * LIMIT: not React's reconciler and not a DOM; interactions call the rendered elements' handlers.
  */
@@ -23,7 +23,7 @@ import { FIBER, pageServices } from 'dsh-connector-test-helpers/page/services'
 import { importInstance } from 'dsh-connector-test-helpers/sdk'
 import { INSTANCE } from 'dsh-connector-test-helpers/legacy'
 import { primitivesModule } from './primitives.mjs'
-import { CATALOG, PAGE, UMBRELLA } from './constants.mjs'
+import { AMENITIES, CATALOG, OWNERS, PAGE, VIA } from './constants.mjs'
 
 const settle = async () => { for (let i = 0; i < PAGE.settleRounds; i++) await new Promise((resolve) => setImmediate(resolve)) }
 const sdkUrl = (sdk, ...parts) => pathToFileURL(path.join(PAGE.versionsDir, sdk, 'node_modules', ...parts)).href
@@ -53,24 +53,55 @@ function applied(user, ops) {
   return next
 }
 
+/** Runs one client file in the sandbox and returns the one ModuleLoader registration it made. */
+function runClient(sandbox, file) {
+  assert.ok(fs.existsSync(file), file + ' does not exist')
+  const before = sandbox.registrations.length
+  sandbox.run(fs.readFileSync(file, 'utf8'), file)
+  const made = sandbox.registrations.slice(before)
+  assert.equal(made.length, 1, path.basename(file) + ': __ModuleLoader__.load calls: ' + made.length)
+  return made[0]
+}
+
+/**
+ * The plugin the page applies, by `via`: the chunk's `amenitiesPart(owner.bundleId)` (VIA.part), or
+ * the connector's client.js, which starts the part itself (VIA.entry). `definition` is the
+ * registration the page loaded first.
+ */
+function loadPlugin(sandbox, require, via, owner) {
+  if (via === VIA.entry) {
+    const definition = runClient(sandbox, AMENITIES.entry)
+    return { definition, plugin: definition.factory(require) }
+  }
+  const definition = runClient(sandbox, AMENITIES.chunk)
+  const exports = definition.factory(require)
+  assert.equal(typeof exports?.[AMENITIES.exportName], 'function', AMENITIES.chunkName + ' exports no ' + AMENITIES.exportName)
+  return { definition, exports, plugin: exports[AMENITIES.exportName](owner.bundleId) }
+}
+
 /**
  * Opens the page.
  * @param options.sdk - the SDK whose cordis applies the client plugin and whose dsh-settings serves.
+ * @param options.owner - OWNERS row: the bundleId the part is started with (VIA.entry: the connector).
+ * @param options.via - VIA.part (the chunk's export) or VIA.entry (the connector's client.js).
  * @param options.lang - 'en' or 'zh'.
  * @param options.served - the namespaces the Host serves at the start (default: every configurable row).
  * @param options.users - the starting user layer per namespace.
  * @param options.inherited - the composition layer DSH resolves each namespace's user layer over.
  * @param options.extend - per namespace, `(Schema, Config) => Config` replacing the served Config.
  */
-export async function openUmbrellaPage(t, {
+export async function openAmenitiesPage(t, {
   sdk,
+  owner = OWNERS.connector,
+  via = VIA.part,
   lang = PAGE.lang.en,
-  served = UMBRELLA.rows.map((r) => r.id),
+  served = AMENITIES.rows.map((r) => r.id),
   users = {},
   inherited = {},
   extend = {},
   remoteSession = { modelCatalog: async () => ({ ok: true, value: CATALOG.default }) },
 } = {}) {
+  assert.ok(via === VIA.part || owner === OWNERS.connector, 'fixture: only the connector\'s client.js starts the part')
   const Schema = (await import(sdkUrl(sdk, '@deepseek-ai', 'schemastery', 'lib', 'index.mjs'))).default
   const { Context } = await import(sdkUrl(sdk, '@deepseek-ai', 'cordis', 'lib', 'index.js'))
 
@@ -78,7 +109,7 @@ export async function openUmbrellaPage(t, {
   const hosts = new Map()
   async function hostOf(id) {
     if (hosts.has(id)) return hosts.get(id)
-    const row = UMBRELLA.rows.find((r) => r.id === id)
+    const row = AMENITIES.rows.find((r) => r.id === id)
     let Config = row ? await memberConfig(sdk, row) : Schema.object({ [PAGE.otherField]: Schema.string().volatile() })
     if (extend[id]) Config = extend[id](Schema, Config)
     const host = { id, Config, user: structuredClone(users[id] ?? {}), revision: PAGE.firstRevision, status: undefined, refuse: 0, view: undefined, mutations: [] }
@@ -178,16 +209,12 @@ export async function openUmbrellaPage(t, {
   const errors = []
   const pageConsole = { ...console, error: (...a) => errors.push(a.map(String).join(' ')), warn: () => {}, log: () => {}, info: () => {}, debug: () => {} }
   const sandbox = createBrowserSandbox({ lang, baseURI: PAGE.baseURI, fetch: async () => new Response('', { status: 404 }), console: pageConsole })
-  assert.ok(fs.existsSync(UMBRELLA.client), UMBRELLA.client + ' does not exist')
-  sandbox.run(fs.readFileSync(UMBRELLA.client, 'utf8'), UMBRELLA.client)
-  assert.equal(sandbox.registrations.length, 1, '__ModuleLoader__.load calls: ' + sandbox.registrations.length)
-  const [definition] = sandbox.registrations
   const { React } = shim
   const modules = { [PAGE.require.react]: React, [PAGE.require.primitives]: primitivesModule(React, PAGE.versionsDir) }
   const required = []
   const require = (spec) => {
     required.push(spec)
-    if (!(spec in modules)) throw new Error('client.js required ' + JSON.stringify(spec))
+    if (!(spec in modules)) throw new Error('the client required ' + JSON.stringify(spec))
     return modules[spec]
   }
   const chunks = new Map()
@@ -195,15 +222,13 @@ export async function openUmbrellaPage(t, {
     if (!chunks.has(spec)) chunks.set(spec, Promise.resolve().then(() => {
       const local = spec.startsWith('./') && spec.slice(2)
       assert.ok(local && BOOT.clientFile.test(local), 'expected a package-local client chunk: ' + spec)
-      const file = path.join(path.dirname(UMBRELLA.client), local)
-      sandbox.run(fs.readFileSync(file, 'utf8'), file)
-      const chunk = sandbox.registrations.find((entry) => entry.id === definition.id && entry.chunk === local)
-      assert.ok(chunk, 'client did not register its chunk: ' + local)
+      const chunk = runClient(sandbox, path.join(path.dirname(AMENITIES.entry), local))
+      assert.deepEqual([chunk.id, chunk.chunk], [AMENITIES.loaderId, local], 'the chunk registers under the connector\'s id and its own name')
       return chunk.factory(require)
     }))
     return chunks.get(spec)
   }
-  const plugin = definition.factory(require)
+  const { definition, exports, plugin } = loadPlugin(sandbox, require, via, owner)
   const services = pageServices(shim, lang)
   const registrations = []
   const slots = {
@@ -231,6 +256,7 @@ export async function openUmbrellaPage(t, {
   const fiber = root.plugin(plugin.default ?? plugin)
   await settle()
   await Promise.all(chunks.values())
+  await settle()
   // A split client declares the editor's service dependencies on its child fiber, not its loader.
   const injected = [...activeFibers].flatMap(({ inject }) => Object.keys(inject))
 
@@ -241,12 +267,17 @@ export async function openUmbrellaPage(t, {
     await fiber.dispose?.()
   })
   const live = () => registrations.filter((r) => !r.disposed)
-  const dict = () => dictionaries.get(UMBRELLA.id)
   const page = {
-    definition, plugin, injected, required, errors, fiber, settle,
+    owner, definition, exports, plugin, injected, required, errors, fiber, settle, dictionaries,
+    /** The chunks the page requested (require.async specifiers). */
+    chunks: () => [...chunks.keys()],
     host: (id) => hosts.get(id),
-    /** The text the umbrella's dictionary gives `key` in `language` (undefined when absent). */
-    text: (key, language = lang) => dict()?.[language]?.[key],
+    /** This owner's Plugins row key of a member row. */
+    rowKey: (rowId) => PAGE.rowKey(owner.bundleId, rowId),
+    /** The owner's dictionary for `language` (undefined when the part registered none). */
+    dictionary: (language = lang) => dictionaries.get(owner.locale)?.[language],
+    /** The text the owner's dictionary gives `key` in `language` (undefined when absent). */
+    text: (key, language = lang) => page.dictionary(language)?.[key],
     entries: (slot) => live().filter((r) => r.options.name === slot),
     /** A live entry of `slot` by its key (Plugins slots) or its id (the Fishball settings editor). */
     entry: (slot, key) => live().find((r) => r.options.name === slot && (r.options.key ?? r.options.id) === key),
@@ -260,7 +291,7 @@ export async function openUmbrellaPage(t, {
     /** Renders an entry in a new root, as the Plugins page opens it. */
     async open(slot, key, view = PAGE.view.page) {
       const entry = page.entry(slot, key)
-      assert.ok(entry, `no live ${slot} entry with key ${key}; live: ${JSON.stringify(live().map((r) => [r.options.name, r.options.key]))}`)
+      assert.ok(entry, `no live ${slot} entry with key ${key}; live: ${JSON.stringify(live().map((r) => [r.options.name, r.options.key ?? r.options.id]))}`)
       const id = 'root-' + ++mounted
       shim.mount(id, () => React.createElement(entry.Component, { view }))
       await settle()

@@ -12,9 +12,10 @@ const FIXTURE = Object.freeze({
   prefix: '.pack-manifest-test-',
   component: path.relative(MONOREPO, COMPONENT),
   packages: Object.freeze([
-    CONNECTOR, 'dsh-connector-shared', 'dsh-connector-adapter',
-    'dsh-connector-watchdog', 'dsh-connector-amenities',
+    CONNECTOR, 'dsh-connector-shared', 'dsh-connector-adapter', 'dsh-connector-watchdog',
   ]),
+  /** The deleted umbrella (owner decision 2026-12-05): no tarball, and nothing to publish. */
+  withdrawn: 'dsh-connector-amenities',
   prereleaseSequence: Object.freeze({ min: 1_000, maxExclusive: 10_000 }),
   manifest: 'package.json',
   scripts: 'scripts',
@@ -112,5 +113,6 @@ test('pack derives the release version from the connector manifest and keeps eac
       assert.ok(install.includes(`"$PWD/${name}"`), `offline install guide names ${name}`)
     }
   }
+  assert.ok(!publish.includes(FIXTURE.withdrawn), `the publish guide does not name ${FIXTURE.withdrawn}`)
   assert.equal(run('--check').trim(), `release ${release} is intact`)
 })

@@ -14,7 +14,7 @@ declare none. No single package can check that alone.
 
 | Cases | Rule |
 | --- | --- |
-| PI-EP-01…06 | Each subject package (`dsh-connector-amenities`, `dsh-connector-adapter`, `dsh-connector-watchdog`) declares a manifest icon that DSH's own reader accepts, that ships, and is a valid self-contained SVG that differs from every other package's icon (including `dsh-connector-ui`'s shipped icon); the reference `dsh-agent-connector` passes the same rules. |
+| PI-EP-01…06 | Each subject package (`dsh-connector-adapter`, `dsh-connector-watchdog`) declares a manifest icon that DSH's own reader accepts, that ships, and is a valid self-contained SVG that differs from every other package's icon (including `dsh-connector-ui`'s shipped icon); the reference `dsh-agent-connector` passes the same rules. |
 | PI-DT-01…03 | Package kind × icon: a plugin declares one, a library (`dsh-connector-shared`) declares none and DSH reads none; the self-contained rule over synthetic SVGs; the visibility measure over control drawings. |
 | PI-BVA-01 | DSH's 256 KiB icon limit through DSH's reader (max − 1, max, max + 1). |
 | PI-RENDER-01 | Each icon is visible in an `<img>` under the light and the dark scheme, in a real Chromium. |

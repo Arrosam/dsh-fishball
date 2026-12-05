@@ -19,6 +19,7 @@ test('the all-in-one client exposes Configure without loading or registering a n
   }, { filename: file })
   assert.equal(entry?.id, BUNDLE.name)
   const chunks = []
+  const parts = []
   const plugins = []
   const registrations = []
   const require = Object.assign((name) => {
@@ -27,7 +28,7 @@ test('the all-in-one client exposes Configure without loading or registering a n
   }, {
     async: async (file) => {
       chunks.push(file)
-      return { amenitiesPart: () => ({ name: file }) }
+      return { amenitiesPart: (bundleId) => { parts.push(bundleId); return { name: file } } }
     },
   })
   const ctx = {
@@ -44,6 +45,7 @@ test('the all-in-one client exposes Configure without loading or registering a n
 
   assert.ok(!chunks.includes(BUNDLE.shellChunk), 'the root client does not request the native shell chunk')
   assert.ok(plugins.includes(BUNDLE.amenitiesChunk), 'unrelated amenities still load')
+  assert.deepEqual(parts, [BUNDLE.name], 'the bundle starts its Adapter + Watchdog part under its own name')
   assert.deepEqual(registrations.filter(([name]) => name === BUNDLE.settingsSection), [])
   assert.deepEqual(registrations.filter(([name]) => name === BUNDLE.configure), [[BUNDLE.configure, BUNDLE.name]])
 })

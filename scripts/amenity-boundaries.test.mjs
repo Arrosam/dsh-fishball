@@ -5,14 +5,14 @@ import { dirname, join } from 'node:path';
 import test from 'node:test';
 import { checkAmenity } from './amenity-boundaries.mjs';
 
+// The amenity umbrellas are deleted (owner decision 2026-12-05): the hosts (core, connector) depend
+// on and bundle their members instead, and the umbrella folders are no longer part of the policy.
 const LAYOUT = {
   consultant: ['amenities/consultant', 'fishball-consultant'],
   heartbeat: ['amenities/heartbeat', 'fishball-heartbeat'],
   taskboard: ['amenities/taskboard', 'fishball-taskboard'],
   watchdog: ['amenities/watchdog', 'dsh-connector-watchdog'],
   adapter: ['dsh-connector/packages/dsh-connector-adapter', 'dsh-connector-adapter'],
-  fishballUmbrella: ['amenities/fishball-amenities', 'fishball-amenities'],
-  connectorUmbrella: ['amenities/connector-amenities', 'dsh-connector-amenities'],
   core: ['dsh-fishball/packages/core', 'fishball-core'],
   fishballShared: ['dsh-fishball/packages/shared', 'fishball-shared'],
   connector: ['dsh-connector/packages/dsh-connector', 'dsh-agent-connector'],
@@ -69,10 +69,12 @@ async function assertForbiddenEdge(root, directory, addEdge, removeEdge) {
   assert.equal((await checkAmenity(root, directory)).length, 0, 'forbidden edge removed');
 }
 
-for (const [owners, environment, shared] of [
+const ENVIRONMENTS = [
   [['consultant', 'heartbeat', 'taskboard'], 'core', 'fishballShared'],
   [['watchdog', 'adapter'], 'connector', 'connectorShared'],
-]) {
+];
+
+for (const [owners, environment, shared] of ENVIRONMENTS) {
   for (const owner of owners) {
     test(`${owner} may use its environment, env-shared, and its own private helper`, async (t) => {
       const { root, packages } = fixture(t);
@@ -86,10 +88,21 @@ for (const [owners, environment, shared] of [
   }
 }
 
+// A host depending on and bundling all its members is the new packaging: it adds no member-to-member edge.
+for (const [owners, environment] of ENVIRONMENTS) {
+  test(`${environment} depending on and bundling ${owners.join(', ')} leaves each member clean`, async (t) => {
+    const { root, packages } = fixture(t);
+    const names = owners.map((owner) => packages[owner].name);
+    packages[environment].writeManifest({
+      dependencies: Object.fromEntries(names.map((name) => [name, FIXTURE.version])),
+      bundleDependencies: names,
+    });
+    for (const owner of owners) assert.equal((await checkAmenity(root, packages[owner].directory)).length, 0, owner);
+  });
+}
+
 const MANIFEST_CASES = [
   ['consultant', 'dependencies', 'heartbeat'],
-  ['consultant', 'dependencies', 'fishballUmbrella'],
-  ['consultant', 'dependencies', 'connectorUmbrella'],
   ['heartbeat', 'dependencies', 'taskboard'],
   ['consultant', 'devDependencies', 'heartbeat'],
   ['watchdog', 'peerDependencies', 'adapter'],
@@ -141,8 +154,6 @@ const SOURCE_CASES = [
     from
         '${p.heartbeat.name}';
 `],
-  ['consultant', 'Fishball umbrella import', (p) => staticImport(p.fishballUmbrella.name)],
-  ['consultant', 'Connector umbrella subpath import', (p) => staticImport(`${p.connectorUmbrella.name}/feature`)],
   ['consultant', 'sibling subpath re-export', (p) => `export * from '${p.heartbeat.name}/feature';\n`],
   ['heartbeat', 'scoped sibling import', (p) => staticImport(p.consultant.name), { scoped: true }],
   ['heartbeat', 'scoped sibling subpath import', (p) => staticImport(`${p.consultant.name}/feature`), { scoped: true }],
@@ -151,8 +162,6 @@ const SOURCE_CASES = [
   ['consultant', 'relative sibling entry import', () => staticImport('../../heartbeat/src/index.js')],
   ['consultant', 'normalized relative import of a sibling’s private shared code',
     () => staticImport('./private/../../../heartbeat/src/private/shared.js')],
-  ['consultant', 'relative Fishball umbrella import', () => staticImport('../../fishball-amenities/src/index.js')],
-  ['consultant', 'relative Connector umbrella import', () => staticImport('../../connector-amenities/src/index.js')],
   ['consultant', 'relative source import of its environment',
     () => staticImport('../../../dsh-fishball/packages/core/src/index.js')],
   ['watchdog', 'relative adapter import across layout roots',

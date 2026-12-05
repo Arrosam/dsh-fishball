@@ -3,7 +3,7 @@
 import assert from 'node:assert/strict'
 import { forEachVersion } from 'dsh-connector-test-helpers/cases'
 import { FORMS, PAGE } from './constants.mjs'
-import { openUmbrellaPage } from './page.mjs'
+import { openAmenitiesPage } from './page.mjs'
 import { edit, formSave, inputOf, lastMutation, opened, openRow, press, row, setOp, unsetOp } from './steps.mjs'
 
 const settingsOf = (kind) => FORMS.flatMap((f) => f.settings.filter((s) => s.kind === kind).map((s) => ({ ...s, row: f.row })))
@@ -24,7 +24,7 @@ forEachVersion((sdk) => {
   })
 
   row(sdk, 'PG-UC-02', interval.row, 'closing discards the draft; Save batches min and max as Numbers at the read revision; reset unsets', async (t) => {
-    const p = await openUmbrellaPage(t, { sdk })
+    const p = await openAmenitiesPage(t, { sdk })
     const draft = await openRow(p, interval.row)
     const original = inputOf(draft, interval.name).props.value
     await edit(p, inputOf(draft, interval.name), String(interval.max))

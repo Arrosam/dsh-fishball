@@ -178,11 +178,14 @@ export function registerEmbedCases(sdk) {
     assert.ok(packed[V3.connector.name].includes(CONNECTOR_CLIENT.entry), 'client.js is not packed')
     assert.deepEqual(packed[V3.connector.name].filter((f) => CONNECTOR_CLIENT.goneFiles.includes(f)), [])
   })
-  // DESIGN.md §28 (R1): the marks part is the connector's too, so its slots join the settings page's.
-  caseTest(sdk, 'PLAT-EP-03', 1, `the connector's shipped code names no host-DSH slot but ${CONNECTOR_CLIENT.slot} (its settings page) and the marks part's slots`, async () => {
+  // DESIGN.md §28 (R1): the marks part is the connector's too, so its slots join the settings page's;
+  // the Adapter + Watchdog part (2026-12-05) adds the row slot, in its own chunk only.
+  caseTest(sdk, 'PLAT-EP-03', 1, `the connector's shipped code names no host-DSH slot but ${CONNECTOR_CLIENT.slot} (its settings page), the marks part's slots and ${CONNECTOR_CLIENT.amenities.slot} in ${CONNECTOR_CLIENT.amenities.chunk}`, async () => {
     const allowed = new Set([CONNECTOR_CLIENT.slot, ...EXPECTED_MARKS.map((e) => e.slot), 'sidebar.session.row.trailing'])
+    const amenitiesAllowed = new Set([...allowed, CONNECTOR_CLIENT.amenities.slot])
+    const allowedIn = (file) => (path.posix.basename(file) === CONNECTOR_CLIENT.amenities.chunk ? amenitiesAllowed : allowed)
     const slots = []
-    for (const [file, t] of await unitTokens(V3.connector)) for (const s of t.strings) if (HOST_SLOTS.includes(s) && !allowed.has(s)) slots.push(file + ': ' + s)
+    for (const [file, t] of await unitTokens(V3.connector)) for (const s of t.strings) if (HOST_SLOTS.includes(s) && !allowedIn(file).has(s)) slots.push(file + ': ' + s)
     assert.deepEqual(slots, [])
   })
   // R-ARCH-05 amended by 1.33 / QD1 = B: the instance's only browser code is its own settings page, so these rows are withdrawn.

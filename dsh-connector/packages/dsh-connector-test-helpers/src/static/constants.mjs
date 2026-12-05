@@ -15,7 +15,6 @@ export const PRODUCT = Object.freeze({
   ui: pkg('dsh-connector-ui', packageDir('dsh-connector', 'ui')),
   adapter: pkg('dsh-connector-adapter', packageDir('dsh-connector-adapter')),
   watchdog: pkg('dsh-connector-watchdog', amenityDir('watchdog')),
-  amenities: pkg('dsh-connector-amenities', amenityDir('connector-amenities')),
   shared: pkg('dsh-connector-shared', packageDir('dsh-connector-shared')),
 })
 export const PRODUCT_NAMES = Object.freeze(Object.values(PRODUCT).map((p) => p.name))
