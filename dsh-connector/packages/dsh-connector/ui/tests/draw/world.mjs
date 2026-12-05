@@ -157,6 +157,7 @@ function createAppReady() {
  * @param options.embed - false leaves embed-UI uninstalled (U-WIRE matrix).
  * @param options.windowAgent - false: no default hosted Fishball principal (see below).
  * @param options.child.agentEntry - the entry key the fake locator answers (null, or 'absent' for an older locator).
+ * @param options.embedConfig - the config of embed-UI's row (e.g. `{remotePageUrl}`, R1); none by default.
  */
 export async function hostWorld(t, sdk, options = {}) {
   const { ui = true, tools = true, uiApiVersion, child: childOptions = {}, legacy = false, appReady = 'none', embedFirst = false } = options
@@ -255,7 +256,7 @@ export async function hostWorld(t, sdk, options = {}) {
   loader.builtins.legacy = { name: SERVICE.legacy, apply(cctx) { cctx.provide(SERVICE.legacy, { fbtestLegacy: true }) } }
 
   const connectorRow = async () => { if (ui || tools) world.connectorId = await loader.create({ name: FIXTURE.builtinPrefix + 'connector' }) }
-  const embedRow = async () => { if (options.embed !== false) world.embedId = await loader.create({ name: embedUrl(sdk) }) }
+  const embedRow = async () => { if (options.embed !== false) world.embedId = await loader.create({ name: embedUrl(sdk), ...(options.embedConfig ? { config: options.embedConfig } : {}) }) }
   if (child) world.instanceId = await loader.create({ name: FIXTURE.builtinPrefix + 'instance', ...(childOptions?.disabled ? { disabled: true } : {}) })
   if (legacy) await loader.create({ name: FIXTURE.builtinPrefix + 'legacy' })
   await loader.await()

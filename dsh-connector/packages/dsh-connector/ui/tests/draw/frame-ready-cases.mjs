@@ -1,12 +1,10 @@
 import assert from 'node:assert/strict'
 import { caseTest } from 'dsh-connector-test-helpers/cases'
 import { mountMain } from './cases.mjs'
+import { FRAME_READY } from './constants.mjs'
 import { byTag, hostWorld, openPage, press, textIn } from './world.mjs'
 
-const READY = Object.freeze({ type: 'fishball:frame-ready', version: 1 })
-const DEADLINE = 15_000
-const AGAIN = 'Open Fishball again'
-const TIMEOUT = "Fishball didn't load"
+const { message: READY, deadlineMs: DEADLINE, again: AGAIN, timeout: TIMEOUT } = FRAME_READY
 
 // Only the scripted page's timeout queue is virtual. SDK activity and the suite keep their own clocks.
 function clock() {
@@ -72,10 +70,11 @@ function pathTo(nodes, target) {
 }
 const concealed = (node) => node.props.hidden === true || node.props.style?.display === 'none' || node.props.style?.visibility === 'hidden'
 
-async function windowView(t, host) {
+/** The hosted window with a virtual timeout queue and addressable frames; `pageOptions` open the page (e.g. its host). */
+export async function windowView(t, host, pageOptions = {}) {
   const timer = clock()
   const { adaptReact, source } = frameRefs()
-  const page = await openPage(t, host, { prepare: timer.install, adaptReact })
+  const page = await openPage(t, host, { ...pageOptions, prepare: timer.install, adaptReact })
   const view = await mountMain(page)
   const frame = () => byTag(view.tree(), 'iframe')[0]
   assert.ok(await page.waitFor(frame), 'the host mounted no child frame')

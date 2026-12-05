@@ -106,7 +106,8 @@ export const ROUTE = Object.freeze({
   // #77: no retry route any more. I-HOST (QD1 = B): no child/models/* either (model sync is the instance's page).
   child: Object.freeze(['status', 'admit']),
   // U-DRAW: availability is connector / page (no legacy flag: V2 never deployed (U-WIRE)); no handover or tools flags.
-  servicesKeys: Object.freeze(['ok', 'connector', 'page', 'routes', 'ui']),
+  // Remote page URL (R2): the answer gains remotePageUrl (the normalised href, or null).
+  servicesKeys: Object.freeze(['ok', 'connector', 'page', 'routes', 'ui', 'remotePageUrl']),
   removedKeys: Object.freeze(['legacy', 'handover', 'tools']),
   statusKeys: Object.freeze(['ok', 'status', 'target']),
 })

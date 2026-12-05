@@ -122,8 +122,8 @@ export const ROUTE = Object.freeze({
   routeKeys: Object.freeze(['services', 'status', 'admit']),
   /** The routes that answer connector-missing without a usable connector: every one but services. */
   guarded: Object.freeze([['GET', 'status'], ['POST', 'admit']]),
-  /** Keys the services answer has (no legacy flag: V2 never deployed (U-WIRE)). */
-  servicesKeys: Object.freeze(['ok', 'connector', 'page', 'routes', 'ui']),
+  /** Keys the services answer has (no legacy flag: V2 never deployed (U-WIRE)); remotePageUrl since the remote page URL (R2). */
+  servicesKeys: Object.freeze(['ok', 'connector', 'page', 'routes', 'ui', 'remotePageUrl']),
   /** V2's availability flags the services answer no longer carries (U-DRAW brief). */
   removedKeys: Object.freeze(['legacy', 'handover', 'tools']),
   /** A page-relative path has no leading slash. */
@@ -434,4 +434,80 @@ export const CUI = Object.freeze({
   resize: 'resize',
   /** The fish moved down and right (the sidebar re-laid out). */
   movedRect: Object.freeze({ left: 40, top: 300, right: 56, bottom: 316, width: 16, height: 16, x: 40, y: 300 }),
+})
+
+/**
+ * The hosted frame's readiness contract (FRAME-READY rows, frame-ready-cases.mjs): the one message
+ * that reveals a waiting frame, the deadline after which recovery shows, and its words.
+ */
+export const FRAME_READY = Object.freeze({
+  message: Object.freeze({ type: 'fishball:frame-ready', version: 1 }),
+  deadlineMs: 15_000,
+  again: 'Open Fishball again',
+  timeout: "Fishball didn't load",
+  /** The smallest step past a boundary (one millisecond past the deadline, one version past the contract's). */
+  step: 1,
+})
+
+/**
+ * The remote page URL of the hosted Fishball window (remote-page-cases.mjs; requirements R1–R5 as
+ * relayed for feat/connector-ui-remote-page-url). The row's config key, the row logger the invalid
+ * value is reported by, the configured page and what the services answer and the frame must carry,
+ * and the partitions of the setting. Every invalid non-empty value holds `marker`, so a log line
+ * that repeated the value would be found. Fixture hosts only (example / invalid TLDs).
+ */
+const remoteSetting = (row, label, value, href, warns) => Object.freeze({ row, label, value, href, warns })
+export const REMOTE = Object.freeze({
+  id: Object.freeze({ setting: 'REMOTE-EP-01', fields: 'REMOTE-EP-02', availability: 'REMOTE-EP-03', dt: 'REMOTE-DT-01', ready: 'REMOTE-FR-01', st: 'REMOTE-ST-01', lang: 'REMOTE-EP-04', fallback: 'REMOTE-EP-05' }),
+  key: 'remotePageUrl',
+  logger: 'dsh-connector-ui',
+  warnType: 'warn',
+  marker: 'fbtest-remote',
+  /** The configured page: upper-case scheme and host, the default port, a query and a fragment of its own. */
+  page: 'HTTPS://Fishball.Example:443/board?team=a#old',
+  href: 'https://fishball.example/board?team=a#old',
+  origin: 'https://fishball.example',
+  hostname: 'fishball.example',
+  /** What the window frames: the href with its fragment replaced by view=chat&lang=<lang>. */
+  framed: (lang) => 'https://fishball.example/board?team=a#view=chat&lang=' + lang,
+  /** The neighbour of 127.0.0.1 (BVA): not one of the three loopback names. */
+  edgeHost: '127.0.0.2',
+  /** [row, label, configured value, services remotePageUrl, warnings of the row logger]; value undefined = absent. */
+  settings: Object.freeze([
+    remoteSetting(1, 'absent', undefined, null, 0),
+    remoteSetting(2, 'empty', '', null, 0),
+    remoteSetting(3, 'https, normalised', 'HTTPS://Fishball.Example:443/board?team=a#old', 'https://fishball.example/board?team=a#old', 0),
+    remoteSetting(4, 'http, bare host', 'http://fishball.example', 'http://fishball.example/', 0),
+    remoteSetting(5, 'port 65535 (BVA)', 'https://fishball.example:65535/board', 'https://fishball.example:65535/board', 0),
+    remoteSetting(6, 'port 65536 (BVA, unparsable)', 'https://fishball.example:65536/fbtest-remote', null, 1),
+    remoteSetting(7, 'relative path', 'fbtest-remote/board', null, 1),
+    remoteSetting(8, 'path-absolute relative', '/fbtest-remote/board', null, 1),
+    remoteSetting(9, 'javascript: scheme', 'javascript:void("fbtest-remote")', null, 1),
+    remoteSetting(10, 'file: scheme', 'file:///fbtest-remote/index.html', null, 1),
+    remoteSetting(11, 'ftp: scheme', 'ftp://fishball.example/fbtest-remote', null, 1),
+    remoteSetting(12, 'data: scheme', 'data:text/html,fbtest-remote', null, 1),
+    remoteSetting(13, 'username', 'https://fbtest-remote@fishball.example/board', null, 1),
+    remoteSetting(14, 'password only', 'https://:fbtest-remote@fishball.example/board', null, 1),
+    remoteSetting(15, 'username and password', 'https://owner:fbtest-remote@fishball.example/board', null, 1),
+    remoteSetting(16, 'unparsable host', 'https://fbtest-remote example/', null, 1),
+  ]),
+  /** Setting rows a non-loopback page is drawn with for "remotePageUrl null" (DT-01 rule 3). */
+  nullOnPage: Object.freeze([1, 2, 9, 15]),
+  /** Setting row of the credentials-bearing URL (security note). */
+  credentialsRow: 15,
+  /** Availability partitions the field must not depend on (R2: the answer always carries it). */
+  availability: Object.freeze([
+    Object.freeze({ label: 'no instance', host: Object.freeze({ child: null }) }),
+    Object.freeze({ label: 'no connector', host: Object.freeze({ ui: false, tools: false }) }),
+  ]),
+  /** [label, origin] of messages that must not reveal the remote frame: near misses of REMOTE.origin. */
+  otherOrigins: Object.freeze([
+    Object.freeze(['the page origin', PAGE_HOST.scheme + PAGE_HOST.tunnel + ':' + PAGE_HOST.port]),
+    Object.freeze(['an admitted child origin', PAGE_HOST.scheme + PAGE_HOST.tunnel + ':' + SHELL_CHILD.port]),
+    Object.freeze(['http instead of https', 'http://fishball.example']),
+    Object.freeze(['another port', 'https://fishball.example:8443']),
+    Object.freeze(['a longer host', 'https://fishball.example.invalid']),
+    Object.freeze(['a trailing slash', 'https://fishball.example/']),
+    Object.freeze(['an opaque origin', 'null']),
+  ]),
 })

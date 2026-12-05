@@ -207,3 +207,26 @@ animation frames and window events are scripted (world.mjs). The header gets DSH
 ## DESIGN.md §28 (2026-11-20): the marks part left embed-UI
 
 Hand over / Take back, "Managed by", the managed row mark and their rows (UDRAW-UC-02, UC-03, EP-04, EP-05, BVA-01, BVA-04, DT-03, ST-01 #3/#4, ST-02, RFC-UI01, ICON-DRAW-EP-01, U-WIRE HAND-UC-02 main 3) moved to packages/dsh-connector/tests/marks (moved-cases.mjs, with the new R1–R6 rows in cases.mjs). The page here now loads dsh-agent-connector's browser entry before embed-UI's; "nothing registered" rows count embed-UI's own registrations only; EP-02 no longer expects embed-UI in the marks seats; EP-07 row 1 also requires client.marks.js gone from embed-UI.
+
+## Remote page URL (remote-page-cases.mjs)
+
+Written from requirements R1–R5 of feat/connector-ui-remote-page-url alone (the production diff was
+not read). Embed-UI's row is configured through the world's `embedConfig` (its `remotePageUrl`); the
+window's readiness is scripted with FRAME-READY's `windowView` (virtual deadline, addressable frames).
+The services answer's key list (`ROUTE.servicesKeys`, here and in ../shell and ../wire) now holds
+`remotePageUrl`. Ids `REMOTE-*`; one test per row.
+
+| Id | Technique | Rows |
+|---|---|---|
+| REMOTE-EP-01 | EP / BVA (the setting) | absent, `''` → `null`, no warning; `HTTPS://Fishball.Example:443/board?team=a#old` → its WHATWG href; `http://fishball.example` → `http://fishball.example/`; port 65535 → kept, 65536 → `null`; relative, path-absolute, `javascript:`, `file:`, `ftp:`, `data:`, username, password only, both, an unparsable host → `null` and exactly one `warn` by the `dsh-connector-ui` logger over two reads; no log line holds the value |
+| REMOTE-EP-02 | EP | a valid setting: the answer's keys are `servicesKeys`; every other field equals the unset answer |
+| REMOTE-EP-03 | EP (availability) | no instance; no connector → the field is still the href |
+| REMOTE-DT-01 | DT (page hostname loopback? × remotePageUrl) | rule 1: 127.0.0.1, localhost, [::1] × set → one admit POST, the frame is its url, the remote host never in an admit body or admission, never framed; rule 2: loopback × null (credentials) → admit; rule 3: tunnel × absent / empty / `javascript:` / credentials → admit POSTed, hostname refusal, no frame, the value never framed; rule 4: tunnel, 127.0.0.2 (BVA) × set → no admit POST, no admission, frame = `https://fishball.example/board?team=a#view=chat&lang=en`, hidden until frame-ready from the remote origin |
+| REMOTE-FR-01 | EP / BVA (readiness) | origin: the page origin, an admitted-child origin, http instead of https, another port, a longer host, a trailing slash, `null`, another source, another version → hidden; current source + remote origin → shown. Timeout: 14999 ms no recovery, 15000 ms "Fishball didn't load" + Open again → a fresh frame at the same src, hidden, a stale message cannot reveal it, its own readiness does; no admit POST |
+| REMOTE-ST-01 | ST | ready –Refresh→ fresh document, same src, hidden until its own readiness; en –page switches to zh→ src `…#view=chat&lang=zh`; failed child → state, code, Retry link, no frame, no admit POST –child ready→ the remote frame, no admit POST |
+| REMOTE-EP-04 | EP (language) | a page opened in zh → `lang=zh` (en is DT-01 rule 4) |
+| REMOTE-EP-05 | EP (client default) | services read fails → nothing registered, no admission; an answer without the field (an older host half) → admit as today (assumption: the absent field reads as `null`) |
+
+Assumptions: a language change is checked by the frame's src only (whether the fragment change
+re-creates the document is not stated); "logged once" is checked over two services reads of one
+activation.
