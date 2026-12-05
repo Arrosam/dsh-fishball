@@ -6,10 +6,11 @@
 // route tokens, bodies). No implementation file was read.
 import assert from 'node:assert/strict'
 import { sleep, until } from 'fishball-test-helpers/wait'
-import { CODE, DEFAULT_DESTINATION, FAKE_CORE, FIXTURE, OWNER, PROJECT, ROUTE, STATUS, TARGET, TOOL, WAIT } from './system/constants.mjs'
+import { CODE, DEFAULT_DESTINATION, FAKE_CORE, FIXTURE, OWNER, PROCEDURE, PROJECT, ROUTE, STATUS, TARGET, TOOL, WAIT } from './system/constants.mjs'
 import { refusedWith, row, setWorker, sortedKeys, worker } from './system/cases.mjs'
 import { assertStopThenRelease, closedTask, openTask, refusedRoute, reopen, reopenBodyOf, sessionOps } from './system/owner.mjs'
 import { json, sharedWorld } from './system/world.mjs'
+import { bodyOf as procedureBody, createProcedure, idsOf, listed, procedureTask, procedureTool, staff } from './system/procedures.mjs'
 
 const world = sharedWorld('tb-project-delete')
 const { action, code, field } = PROJECT
@@ -177,6 +178,37 @@ row(world, 'TBP-DEL-ST-02', 'claimed', 'while the confirm\'s session stops are h
   await tb.quiet()
   assert.deepEqual((await tb.notices(mark)).filter((n) => n.wake === true && f.members.some((id) => String(n.text).includes(id))).map((n) => n.text), [], 'no member wakes')
   for (const id of f.members) assert.equal((await tb.task(id)).status, STATUS.dropped)
+})
+
+// R3 P2 (the review of 2026-12-06; C §3 Projects "While a deletion is claimed, other writes to its members are refused
+// PROJECT_DELETING"; TBP3 §2.6: the procedures a subtree owns are part of its deletion): deleting a claimed Project's own
+// procedure removes a member, so it is refused while the claim stands; an unrelated global procedure is no member.
+row(world, 'R3-P2-claim:', 'procedure delete while claimed', 'while the confirm\'s session stop is held: deleting the Project\'s own procedure (used by the claimed task) is PROJECT_DELETING with no revision and it stays listed; deleting an unrelated global procedure succeeds; once released the deletion completes and removes the Project\'s procedure', async (tb) => {
+  const p = await tb.createProject(FIXTURE.name('claim procedures'))
+  const local = await createProcedure(tb, procedureBody('claim local', [['A']]), p.id)
+  const global = await createProcedure(tb, procedureBody('claim global', [['A']]))
+  const id = await procedureTask(tb, 'claimed procedure', local.id, p.id)
+  const { s } = await staff(tb, id, 'A')
+  await tb.quiet()
+  await tb.call('coreSessionOps', { sessionId: s, answers: { [FAKE_CORE.sessionStop]: FAKE_CORE.opAnswer.hold } })
+  const { preview } = await tb.ok(TOOL.project, { action: action.delete, id: p.id })
+  assert.deepEqual(preview.procedure_ids, [local.id], 'precondition: the Project owns its procedure: ' + json(preview))
+  const pending = del(tb, { id: p.id, confirm_token: preview.confirm_token })
+  try {
+    assert.ok(await until(() => tb.call('coreSessionOpsHeld'), WAIT.untilMs, WAIT.pollMs), 'precondition: the claimed task\'s stop is held')
+    const revision = (await tb.read()).revision
+    refusedWith(await procedureTool(tb, { action: PROCEDURE.action.delete, id: local.id }), code.deleting)
+    assert.equal((await tb.read()).revision, revision, 'a refused delete writes nothing')
+    assert.ok(idsOf(await listed(tb)).includes(local.id), 'the claimed procedure stays')
+    const out = await procedureTool(tb, { action: PROCEDURE.action.delete, id: global.id })
+    assert.equal(out?.ok, true, 'an unrelated global procedure deletes: ' + json(out))
+  } finally {
+    await tb.call('coreSessionOpsRelease')
+    await pending
+  }
+  assert.equal((await pending)?.ok, true, json(await pending))
+  const left = idsOf(await listed(tb))
+  assert.deepEqual([local.id, global.id].filter((x) => left.includes(x)), [], 'both procedures are gone')
 })
 
 /** C §3.1 outcomes (the fake core's answers per session): a refused stop → failed; a refused release → stopped. */
