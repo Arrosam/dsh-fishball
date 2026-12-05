@@ -167,7 +167,7 @@ export function registerStreamCases() {
       f.send = await page.send(UI.text)
       f.imageAttached = await page.attachImage()
       f.imageSend = await page.send(UI.imageText)
-      await measure('after the sends', Boolean(f.send.received && f.imageSend.received) || show([f.send, f.imageSend]))
+      await measure('after the sends', [f.send, f.imageSend].every((s) => typeof s.received === 'number') || show([f.send, f.imageSend]))
       await measure('Task board hidden', await page.collapseRight())
       await measure('topics withdrawn', await h.call('pageDisposeAll'))
       f.counts = counts
@@ -218,8 +218,10 @@ export function registerStreamCases() {
     const f = await read('boardFrames', 'boardAfter', 'boardSave')
     assert.equal(f.boardSave.offered, true, show(f.boardSave))
     assert.equal(f.boardSave.value?.ok, true, show(f.boardSave))
-    assert.equal(f.boardFrames.length, 1, 'not exactly one new board frame: ' + show(f.boardFrames))
-    assert.deepEqual(boardFrame(f.boardFrames[0]), { managerSessionId: f.manager, board: timeless(f.boardAfter) })
+    // The owner (2026-12-05): duplicates of the same view are tolerated (fishball-taskboard re-emits an
+    // unchanged view; its defect, fixed there); a stale or different view still fails.
+    assert.ok(f.boardFrames.length >= 1, 'no new board frame')
+    for (const frame of f.boardFrames) assert.deepEqual(boardFrame(frame), { managerSessionId: f.manager, board: timeless(f.boardAfter) })
     assert.ok(f.boardAfter.tasks.some((t) => t.title === TASKBOARD.title), show(f.boardAfter))
   })
 
@@ -325,8 +327,9 @@ export function registerStreamCases() {
       const f = await read(key, 'boardOpened', ...(attached ? [attached] : []))
       assert.equal(f.boardOpened, true, String(f.boardOpened))
       if (attached) assert.equal(f[attached], true, 'the image never reached the composer: ' + show(f[attached]))
-      assert.equal(f[key].received, true, 'the model never received the send: ' + show(f[key]))
-      assert.equal(f[key].left, true, 'the composer stayed sending: ' + show(f[key].state))
+      const within = (ms) => ms !== null && ms !== undefined && ms <= BUDGET.sendMs
+      assert.ok(within(f[key].received), 'the model did not receive the send within ' + BUDGET.sendMs + ' ms: ' + show(f[key]))
+      assert.ok(within(f[key].left), 'the composer did not leave sending within ' + BUDGET.sendMs + ' ms: ' + show(f[key]))
       assert.equal(f[key].carries, true, 'no model request of the send carries its text')
     })
   }

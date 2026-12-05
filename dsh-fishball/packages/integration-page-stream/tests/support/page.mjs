@@ -7,6 +7,7 @@
  * fishball-core/message-user page.mjs.
  */
 import fs from 'node:fs'
+import { performance } from 'node:perf_hooks'
 import os from 'node:os'
 import path from 'node:path'
 import { sharedBrowser } from 'fishball-test-helpers/browser'
@@ -27,7 +28,11 @@ export async function openWire(h, query) {
 }
 
 const AIM = String(function aim(selector, label) {
-  const visible = (el) => el && el.checkVisibility() && el.getBoundingClientRect().width > 0
+  // A collapsed sidebar slides off-screen and stays rendered: visible means drawn inside the viewport.
+  const visible = (el) => {
+    const r = el?.checkVisibility() && el.getBoundingClientRect()
+    return Boolean(r) && r.width > 0 && r.right > 0 && r.left < innerWidth && r.bottom > 0 && r.top < innerHeight
+  }
   let el = selector ? document.querySelector(selector) : null
   if (!el && label) {
     const all = [...document.querySelectorAll('button, [role=button], a')]
@@ -138,23 +143,31 @@ export async function openPage(h, route = PAGE.root) {
       await devtools.send('DOM.setFileInputFiles', { nodeId, files: [file] }, sessionId)
       return Boolean(await until(async () => { const c = await page.composer(); return c.images > 0 && c.canSend }, BUDGET.uiMs, BUDGET.pollMs))
     },
-    /** Types `text`, presses Enter: {ms, received, left, state, carries} within BUDGET.sendMs. */
+    /**
+     * Types `text` and presses Enter: `{received, left, state, carries}`, where `received` (the model got a
+     * request) and `left` (an editor on the Fishball page, empty, no sending mark) are the monotonic ms
+     * after Enter at which each was first observed (each observation timed once it returned), or null
+     * when not observed by BUDGET.sendMs. Nothing is observed after the deadline; a composer that never
+     * allows sending answers `{error, state}` without Enter.
+     */
     async send(text) {
       if (!(await page.click(UI.editor))) return { error: 'no composer editor' }
       await devtools.send('Input.insertText', { text }, sessionId)
-      await until(async () => (await page.composer()).canSend, BUDGET.uiMs, BUDGET.pollMs)
+      if (!(await until(async () => (await page.composer()).canSend, BUDGET.uiMs, BUDGET.pollMs))) return { error: 'the composer never allowed sending', state: await page.composer() }
       const before = await h.call('requestCount')
-      const started = Date.now()
+      const started = performance.now()
+      const elapsed = () => Math.round(performance.now() - started)
       await devtools.send('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13, text: '\r' }, sessionId)
       await devtools.send('Input.dispatchKeyEvent', { type: 'keyUp', key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13 }, sessionId)
-      const result = { received: false, left: false }
-      await until(async () => {
-        result.received ||= (await h.call('requestCount')) > before
+      const result = { received: null, left: null, state: null }
+      while (elapsed() < BUDGET.sendMs && (result.received === null || result.left === null)) {
+        const received = (await h.call('requestCount')) > before
         result.state = await page.composer()
-        result.left = !result.state.sending && (result.state.text ?? '').trim() === ''
-        return result.received && result.left
-      }, BUDGET.sendMs, BUDGET.pollMs)
-      result.ms = Date.now() - started
+        const at = elapsed()
+        if (received) result.received ??= at
+        if (result.state.page && result.state.text !== null && !result.state.sending && result.state.text.trim() === '') result.left ??= at
+        await sleep(BUDGET.pollMs)
+      }
       result.carries = await h.call('requestsCarry', { from: before, text })
       return result
     },
