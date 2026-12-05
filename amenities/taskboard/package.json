@@ -27,6 +27,7 @@
     "index.js",
     "client.js",
     "client.board.js",
+    "client.kit.js",
     "client.resources.js",
     "src/",
     "examples/",

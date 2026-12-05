@@ -1,16 +1,24 @@
 /**
- * The Task board tab itself (see client.js): styles, feed, screens and their wiring. A package-local
- * chunk of fishball-taskboard's client; client.js composes its `part`.
+ * The tab itself: the manager's board (its screens, places and the owner's writes), the tab body, the
+ * header entry, and the registrations that start them.
+ * A package-local chunk of fishball-taskboard's client; client.js composes its `part`.
  */
 window.__ModuleLoader__.load({
   id: 'fishball-taskboard',
   chunk: 'client.board.js',
   factory() {
-    function part({ React, h, ui, BOARD, en, zh, S, HOOK }) {
+    function part({
+      React, h, ui, BOARD, en, zh, S, HOOK, statuses, url, list, request, useLanguage, outcomeOf, useWrite,
+      isOpen, openOf, isCompleted, openStatusesOf, vocabText, statusText, classes, joinText, countLabel,
+      projectTarget, button, iconButton, chevron, disclosure, Chip, Notice, Empty, Section, Fish, codePoints,
+      overChars, sendable, SessionList, wakeText, runningText, runningOf, countText, tallyText, Glyph,
+      glyphIcon, DeleteDialog, marked, attr, Root,
+    }) {
       const {
-        Button, Tooltip, IconChecklistOutlineRegular, IconArchiveOutlineRegular, IconRefreshOutlineRegular,
-        IconChevronDownOutlineRegular, IconChevronRightOutlineRegular, IconCheckCircleFillRegular, IconCloseCircleFillRegular, IconSettingsOutlineRegular,
-        IconCloseOutlineRegular, IconTrashOutlineRegular, IconPlusOutlineRegular, IconChevronLeftOutlineRegular,
+        IconArchiveOutlineRegular, IconCheckCircleFillRegular, IconChecklistOutlineRegular,
+        IconChevronLeftOutlineRegular, IconChevronRightOutlineRegular, IconCloseCircleFillRegular,
+        IconCloseOutlineRegular, IconPlusOutlineRegular, IconRefreshOutlineRegular,
+        IconSettingsOutlineRegular, IconTrashOutlineRegular,
       } = ui
       const mix = (color, share, base = 'transparent') => `color-mix(in srgb,${color} ${share},${base})`
       const layer = 'var(--dsw-alias-bg-layer-1)'
@@ -35,7 +43,7 @@ window.__ModuleLoader__.load({
       const STEP_TONE = Object.freeze({
         pending: cssVar(BOARD.token.tertiary), open: accentVar, review: reviewVar, done: successVar, skipped: cssVar(BOARD.token.tertiary),
       })
-      const statuses = [...BOARD.open, ...BOARD.closed]
+
       // A chip carries its own tone, so it reads right outside a task's row too (the procedure screens).
       const tones = statuses.map((status) => [HOOK.status, HOOK.count, HOOK.chip].map((hook) => `.${S.root} [${hook}="${status}"]`).join(',') + `{${BOARD.cssVar.tone}:${TONE[status]}}`)
       const sessionTones = Object.entries(SESSION_TONE).map(([state, tone]) => `.${S.root} [${HOOK.sessionState}="${state}"]{${BOARD.cssVar.tone}:${tone}}`)
@@ -265,25 +273,15 @@ window.__ModuleLoader__.load({
         `.${S.tileSub}{font:var(--dsw-font-xxs-12);color:var(--dsw-alias-label-tertiary);overflow:hidden;white-space:nowrap;text-overflow:ellipsis}`,
         `@container (max-width:${BOARD.grid.narrowPx}px){.${S.tiles}{grid-template-columns:1fr}.${S.pulse}{grid-template-columns:repeat(${BOARD.grid.narrowPulse},minmax(0,1fr))}}`,
       ].join('')
-      const url = (path) => new URL(path, document.baseURI)
+
       /** The browser's IANA zone, sent on each read so the board's day is the owner's (§6). */
       const zonePath = (path) => {
         const zone = Intl.DateTimeFormat().resolvedOptions().timeZone
         return zone ? path + BOARD.zoneQuery + encodeURIComponent(zone) : path
       }
-      /** A field that may be missing or broken on a frame, read as a list. */
-      const list = (value) => (Array.isArray(value) ? value : [])
+
       // A frame that is not a board keeps the last good one, so the tab never draws a broken board.
       const isBoard = (value) => value !== null && typeof value === 'object' && Array.isArray(value.tasks) && Array.isArray(value.memos)
-
-      /** Same-origin board requests; status 0 when no answer came. Never throws. */
-      async function request(path, payload, signal) {
-        try {
-          const write = payload === undefined ? {} : { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(payload) }
-          const response = await fetch(url(path), { credentials: 'same-origin', cache: 'no-store', signal, ...write })
-          return { status: response.status, body: await response.json().catch(() => null) }
-        } catch { return { status: 0, body: null } }
-      }
 
       // What the feed holds with no subscriber: nothing of an earlier subscription's board survives it.
       const FEED_START = Object.freeze({ board: undefined, lost: false, closed: false, unavailable: false })
@@ -362,8 +360,6 @@ window.__ModuleLoader__.load({
         }
       }
 
-      /** The active language, re-rendering on its change (copy and dates follow it). */
-      const useLanguage = (ctx) => React.useSyncExternalStore((listener) => ctx.locale.subscribe(listener), () => ctx.locale.getLocale().active)
       const useFeed = (feed) => React.useSyncExternalStore(feed.subscribe, feed.get)
 
       /**
@@ -383,66 +379,6 @@ window.__ModuleLoader__.load({
       }
 
       /**
-       * A review decision's refusal, naming its actual reason (the task's status now, a newer review, or
-       * the session that runs, waits or could not be reached), from the host's answer fields.
-       */
-      const REVIEW_REFUSAL = Object.freeze({
-        [BOARD.code.reviewStatusChanged]: (t, body) => t('reviewStatusChanged', { status: statusText(t, body.status) }),
-        [BOARD.code.reviewReplaced]: (t) => t('reviewReplaced'),
-        [BOARD.code.reviewSessionBusy]: (t, body) => t('reviewSessionBusy', { session: shortIdOf(body.sessionId), state: vocabText(t, BOARD.vocab.session, body.state) }),
-        [BOARD.code.reviewUnavailable]: (t, body) => t('reviewUnavailable', { session: shortIdOf(body.sessionId) }),
-      })
-      /** A close's (Drop's, Approve's) sessions that could not be stopped or released (the owner's line names them). */
-      // A close answers its sessions beside the task; a Project deletion inside its receipt.
-      const failedOf = (body) => list(body?.sessions ?? body?.deleted?.sessions).filter((session) => BOARD.failedOutcomes.includes(session.outcome)).map((session) => shortIdOf(session.sessionId))
-      /**
-       * The outcome line of any write, from the route's answer: `copy.done` names its success copy,
-       * `copy.unstopped` (a close's) the one naming sessions it could not stop.
-       */
-      function outcomeOf(t, { status, body }, copy, vars) {
-        if (status === BOARD.http.ok && body?.ok === true) {
-          const failed = failedOf(body)
-          return failed.length > 0 && copy.unstopped ? { text: t(copy.unstopped, { ...vars, sessions: failed.join(BOARD.listSeparator) }), done: true, error: true } : { text: t(copy.done, vars), done: true }
-        }
-        const code = body?.code
-        const refusal = REVIEW_REFUSAL[code]?.(t, body)
-        // An unreachable worker is a verification failure to retry, not a changed review: no stale refresh.
-        if (code === BOARD.code.reviewUnavailable) return { text: refusal, error: true }
-        if (code === BOARD.code.stale || refusal) {
-          const changed = refusal ?? t(copy.stale ?? 'changed')
-          return { text: list(body?.sessions).length > 0 ? joinText(changed, t('staleCleanup')) : changed, error: true, stale: true }
-        }
-        if (code === BOARD.code.unavailable) return { text: t('unavailable'), error: true }
-        if (typeof code === 'string') return { text: t('refused', { code, hint: body.hint ?? '' }), error: true, field: body.field }
-        return { text: t('failed'), error: true }
-      }
-
-      /**
-       * One write at a time for a screen; its outcome line stays until the next write or screen. `say`
-       * shows a line that is no write's (the quote's answer), in the same place.
-       */
-      function useWrite(t) {
-        const [busy, setBusy] = React.useState(false)
-        const [outcome, setOutcome] = React.useState(undefined)
-        const send = async (path, payload, copy, vars) => {
-          setBusy(true)
-          setOutcome(undefined)
-          const result = outcomeOf(t, await request(path, payload), copy, vars)
-          setBusy(false)
-          setOutcome(result)
-          return result
-        }
-        return { busy, outcome, send, say: setOutcome, clear: () => setOutcome(undefined) }
-      }
-
-      const isOpen = (task) => BOARD.open.includes(task.status)
-      const openOf = (counts) => BOARD.open.reduce((sum, status) => sum + (counts?.[status] ?? 0), 0)
-      const totalOf = (counts) => statuses.reduce((sum, status) => sum + (counts?.[status] ?? 0), 0)
-      /** A folder whose whole subtree has tasks and all of them are closed (hidden at Home until requested). */
-      const isCompleted = (project) => totalOf(project.subtree) > 0 && openOf(project.subtree) === 0
-      /** The open statuses with a count in `counts`, in BOARD.open's order. */
-      const openStatusesOf = (counts) => BOARD.open.filter((status) => counts?.[status] > 0)
-      /**
        * The view's reading of the board's Projects (the host's preorder with subtree counts): each by ID,
        * its children, and its path from Home, walked by parent ID (iteratively: no depth limit).
        */
@@ -458,20 +394,6 @@ window.__ModuleLoader__.load({
         return { byId, children: (id) => children.get(id) ?? [], path }
       }
 
-      /** A server vocabulary value as copy; a value without copy is shown as given (`fallback` overrides). */
-      const vocabText = (t, prefix, value, fallback = value) => (Object.hasOwn(en, prefix + value) ? t(prefix + value) : fallback)
-      const statusText = (t, status) => vocabText(t, BOARD.vocab.status, status)
-      // A DSH session id may begin with its kind ("session-…"): drop that word so the short id tells sessions apart.
-      const shortIdOf = (sessionId) => BOARD.shortId.prefix + String(sessionId).replace(BOARD.shortId.kind, '').slice(0, BOARD.shortId.length)
-      /** Class names joined, the empty ones left out. */
-      const classes = (...names) => names.filter(Boolean).join(BOARD.classSeparator)
-      const joinText = (...parts) => parts.filter(Boolean).join(BOARD.textSeparator)
-      /** A label and its number as one phrase ("Needs you · 2"). */
-      const countLabel = (label, n) => joinText(label, String(n))
-      /** A control that opens a Project: its hook and the jump by ID (a folder row, a tile). */
-      const projectTarget = (view, project) => ({ [HOOK.project]: project.id, onClick: () => view.navigate(project.id) })
-      const button = (label, onClick, props) => h(Button, { ...BOARD.button, onClick, ...props }, label)
-      const iconButton = (label, Icon, onClick, extra) => h(Tooltip, { ...BOARD.tooltip, label }, h(Button, { ...BOARD.button, 'aria-label': label, onClick, ...extra }, h(Icon, { size: BOARD.icon })))
       /**
        * The screen header's corner control, icon-only and quiet until hovered: the board's settings gear,
        * and on the settings screen the way back in exactly the same spot and size (the user, 2026-11-29:
@@ -479,23 +401,7 @@ window.__ModuleLoader__.load({
        */
       const Corner = ({ children }) => h('span', { className: S.corner }, children)
       const cornerButton = (label, Icon, onClick, action) => iconButton(label, Icon, onClick, { [HOOK.action]: action })
-      const chevron = () => h('span', { className: S.chevron, 'aria-hidden': true }, h(IconChevronDownOutlineRegular, { size: BOARD.smallIcon }))
-      /** A native disclosure button: `open` is its aria-expanded; the chevron turns with it (sheet). */
-      const disclosure = ({ open, label, ...props }, ...children) =>
-        h(BOARD.native.button, { type: BOARD.button.type, 'aria-expanded': open, 'aria-label': label, ...props }, ...children)
 
-      /** A task's one status chip: awaiting review is a status of its own, so there is no second tag. */
-      const Chip = ({ t, status }) => h('span', { className: S.chip, [HOOK.chip]: status }, statusText(t, status))
-      /** A line for the user: an error is an alert, anything else a polite status. */
-      const Notice = ({ text, error = false, extra }) => h('p', { className: error ? S.error : S.notice, role: error ? 'alert' : 'status', ...extra }, text)
-      const Empty = ({ t }) => h('p', { className: S.empty, [HOOK.empty]: true }, t('empty'))
-      /** A titled block of a screen. */
-      const Section = ({ title, extra, children }) => h('section', { className: S.section, ...extra }, h('h3', { className: S.subheading }, title), children)
-
-      /** The smiling fish of Fishball's onboarding welcome (BOARD.fish). */
-      const Fish = ({ size } = {}) => h('svg', { className: size ? undefined : S.fish, width: size, height: size, viewBox: BOARD.fish.viewBox, 'aria-hidden': true, [HOOK.fish]: true },
-        h('path', { d: BOARD.fish.body, fill: BOARD.fish.fill }),
-        h('path', { d: BOARD.fish.smileEye, fill: BOARD.accent.fishball }))
       /** The quote mark at a card's top right: what activating the card does. */
       const QuoteGlyph = () => h('span', { className: S.quoteMark, 'aria-hidden': true },
         h('svg', { width: BOARD.smallIcon, height: BOARD.smallIcon, viewBox: BOARD.quoteGlyph.viewBox, fill: 'none' },
@@ -573,15 +479,6 @@ window.__ModuleLoader__.load({
           h('h2', { className: classes(S.heading, S.current), tabIndex: -1, 'aria-current': 'page', title, ref: headingRef }, title))
       }
 
-      const codePoints = (text) => [...text].length
-      /**
-       * Past the host's bound for an owner's required text, counted as the host counts it: trimmed, in
-       * code points. Never HTML maxlength: it counts UTF-16 units, so an astral character counts twice and
-       * a line the host accepts could not be typed or pasted whole.
-       */
-      const overChars = (text, maxChars) => codePoints(text.trim()) > maxChars
-      /** An owner's required text the host takes: not blank and within its bound. */
-      const sendable = (text, maxChars) => text.trim() !== '' && !overChars(text, maxChars)
       /** A muted note; a long one (BOARD.note) is clamped behind Show more / Show less. */
       function Note({ id, text, view }) {
         if (!text) return null
@@ -591,24 +488,6 @@ window.__ModuleLoader__.load({
           h('p', { className: classes(S.note, long && !open && S.clamp), [HOOK.note]: true }, text),
           long ? disclosure({ className: S.link, open, onClick: () => view.flip(BOARD.flip.note + id) }, view.t(open ? 'showLess' : 'showMore')) : null)
       }
-
-      /** One attached (or unassigned) session: short id, its title (untrusted: plain text) and state. */
-      const SessionRow = ({ t, session }) => h('li', { className: S.session, [HOOK.sessionRow]: session.sessionId },
-        h('code', { className: S.shortId }, shortIdOf(session.sessionId)),
-        h('span', null, session.title || t('untitledSession')),
-        h('span', { className: S.badge, [HOOK.sessionState]: session.state }, vocabText(t, BOARD.vocab.session, session.state)))
-      /** Sessions on the connector line. */
-      const SessionList = ({ t, sessions, label }) => (sessions.length > 0
-        ? h('ul', { className: S.sessions, 'aria-label': label }, sessions.map((session) => h(SessionRow, { key: session.bindingId ?? session.sessionId, t, session })))
-        : null)
-
-      /** A task's wake line; nothing for a state without copy (running, not-actionable). */
-      const wakeText = (t, wake, clock) => (wake?.state === BOARD.wakeState.waiting && Number.isFinite(wake.nextAt)
-        ? t('wake.next', { time: clock(wake.nextAt) })
-        : vocabText(t, BOARD.vocab.wake, wake?.state, null))
-      const runningText = (t, n) => (n === 1 ? t('running1') : t('runningN', { n }))
-      /** The attached sessions this snapshot confirms running (idle and unknown never count). */
-      const runningOf = (task) => list(task.sessions).filter((session) => session.state === BOARD.running).length
 
       /**
        * What keeps a task going, replacing the old "Waiting: session running": "2 sessions running" while
@@ -819,11 +698,6 @@ window.__ModuleLoader__.load({
           hasDetails && open ? h('div', { className: S.details, [HOOK.details]: true }, ...taskFacts(task, view, sessions)) : null)
       }
 
-      const countText = (t, status, n) => t('statusSection', { status: statusText(t, status), n })
-      const tallyText = (t, counts) => {
-        const n = totalOf(counts)
-        return t(n === 1 ? 'tally1' : 'tallyN', { n, open: openOf(counts) })
-      }
       const sectionControls = (view, status) => ({
         open: view.sectionOpen(status), 'aria-controls': view.sectionId(status), onClick: () => view.toggleSection(status),
       })
@@ -862,11 +736,6 @@ window.__ModuleLoader__.load({
         })
       }
 
-      /** A stroked glyph of the approved mocks (`glyph`: one of BOARD's `*Glyph` records). */
-      const Glyph = ({ glyph, size = glyph.size }) => h('svg', { width: size, height: size, viewBox: glyph.viewBox, fill: 'none', 'aria-hidden': true },
-        glyph.paths.map((d) => h('path', { key: d, d, stroke: 'currentColor', strokeWidth: glyph.stroke, strokeLinecap: 'round', strokeLinejoin: 'round' })))
-      /** A glyph as an Icon component (`{size}`), for iconButton. */
-      const glyphIcon = (glyph) => ({ size }) => h(Glyph, { glyph, size })
       const FlowIcon = glyphIcon(BOARD.flowGlyph)
       const UpIcon = glyphIcon(BOARD.upGlyph)
       const DownIcon = glyphIcon(BOARD.downGlyph)
@@ -1025,29 +894,6 @@ window.__ModuleLoader__.load({
           h(Zone, { key: BOARD.zone.memos, zone: BOARD.zone.memos, title: t('memos') }, board.memos.length === 0 ? h(Empty, { t }) : h('ul', { className: S.list },
             board.memos.map((memo) => h('li', { key: memo.id, className: classes(S.card, S.memo), [HOOK.memo]: memo.id }, h('p', { className: S.memoText }, memo.text))))),
         ]
-      }
-
-      /**
-       * A deletion's modal confirmation: its title, the facts the owner confirms (label key, value) and
-       * the destructive button. Cancel and Escape change nothing.
-       */
-      function DeleteDialog({ t, titleId, title, facts, confirm, onConfirm, onCancel, busy, hook }) {
-        const ref = React.useRef(null)
-        React.useLayoutEffect(() => {
-          const dialog = ref.current
-          // Modal where the browser offers it (focus stays inside, the board stays put underneath).
-          if (typeof dialog?.showModal === 'function') { if (!dialog.open) dialog.showModal() } else dialog?.setAttribute('open', '')
-          dialog?.querySelector(marked(HOOK.action))?.focus({ preventScroll: true })
-        }, [])
-        return h('dialog', {
-          ref, className: S.dialog, ...hook, 'aria-labelledby': titleId,
-          onCancel: (event) => { event.preventDefault(); onCancel() },
-        },
-        h('div', { className: S.dialogHead }, h(IconTrashOutlineRegular, { size: BOARD.icon }), h('h3', { id: titleId }, title)),
-        h('dl', null, facts.map(([label, value]) => h(React.Fragment, { key: label }, h('dt', null, t(label)), h('dd', null, value)))),
-        h('div', { className: S.dialogActions },
-          button(t('cancel'), onCancel, { variant: BOARD.variant.outline, [HOOK.action]: BOARD.action.cancel }),
-          button(t(confirm.label), onConfirm, { variant: BOARD.variant.primary, className: S.danger, disabled: busy, [HOOK.action]: confirm.action })))
       }
 
       /**
@@ -1248,8 +1094,6 @@ window.__ModuleLoader__.load({
 
       // ---- The tab -------------------------------------------------------------------------------
 
-      const marked = (hook) => '[' + hook + ']'
-      const attr = (node, hook) => node?.getAttribute(hook)
       const visibleNodes = (root, ...hooks) => [...root.querySelectorAll(hooks.map(marked).join(','))].filter((node) => node.getClientRects().length > 0)
       const markedBy = (root, hook, value) => visibleNodes(root, hook).find((node) => attr(node, hook) === value)
       const markOf = (node) => {
@@ -1625,9 +1469,6 @@ window.__ModuleLoader__.load({
         children.length === 0 && direct.length === 0 ? h(Empty, { t }) : null,
         deleting ? h(ProjectDeleteDialog, { view, preview: deleting }) : null))
       }
-
-      /** The board's root, wearing its mode for the page's own parts and tests. */
-      const Root = ({ mode, rootRef, children }) => h('div', { ref: rootRef, className: S.root, [HOOK.root]: mode }, children)
 
       function makeTab(ctx, feed) {
         const t = ctx.locale.bind(BOARD.locale)
