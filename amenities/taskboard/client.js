@@ -737,24 +737,27 @@ window.__ModuleLoader__.load({
       const pageBoard = (frame) => (isBoard(frame?.board) && frame.managerSessionId !== undefined ? { ...frame.board, managerSessionId: frame.managerSessionId } : frame?.board)
       function open() {
         const abort = new AbortController()
+        // What this subscription hears is dropped once it is left: a sink may still deliver after its
+        // unsubscribe, and nothing of a left subscription may reach the next one.
+        const own = (handle) => (value) => !abort.signal.aborted && handle(value)
         // Only a frame of this subscription supersedes its opening read: the read is then older news. A
         // board left from an earlier subscription never does (it may be another manager's, or the core
         // may have gone: the read's answer, a 503 included, is what the tab shows).
         let framed = false
-        const takeFrame = (board) => {
+        const takeFrame = own((board) => {
           const taken = take(board)
           framed ||= taken
           return taken
-        }
-        void request(zonePath(BOARD.route.board), undefined, abort.signal).then(({ body }) => {
-          if (abort.signal.aborted || framed || take(body)) return
-          set({ unavailable: body?.code === BOARD.code.unavailable })
         })
+        void request(zonePath(BOARD.route.board), undefined, abort.signal).then(own(({ body }) => {
+          if (framed || take(body)) return
+          set({ unavailable: body?.code === BOARD.code.unavailable })
+        }))
         const shared = ctx.get(BOARD.pageStream.client)
         const leaveSource = typeof shared?.subscribe === 'function'
           ? shared.subscribe(BOARD.pageStream.topic, {
             frame: (frame) => takeFrame(pageBoard(frame)),
-            health: (word) => set({ lost: word !== BOARD.health.live, closed: word === BOARD.health.closed }),
+            health: own((word) => set({ lost: word !== BOARD.health.live, closed: word === BOARD.health.closed })),
           })
           : ownSource(takeFrame)
         return () => { abort.abort(); leaveSource?.() }
