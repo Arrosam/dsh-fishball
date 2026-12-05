@@ -311,13 +311,19 @@ export class McpLink {
     if (this.#status === STATUS.connected) this.#setStatus(STATUS.unreachable)
   }
 
-  #restart() {
+  /**
+   * Ends the current generation first (so a status listener that reconnects at once wins), with no
+   * retry pending and a connected link saying so; `next(generation)` runs after the teardown.
+   */
+  #renew(next) {
+    const generation = ++this.#generation
     this.#failures = 0
     this.#cancelTimer()
     this.#leaveConnected()
-    const generation = ++this.#generation
-    void this.#teardown().then(() => this.#attempt(generation))
+    void this.#teardown().then(() => next(generation))
   }
+
+  #restart() { this.#renew((generation) => this.#attempt(generation)) }
 
   #cancelTimer() {
     if (this.#timer !== undefined) this.#options.clearTimer(this.#timer)
@@ -404,11 +410,7 @@ export class McpLink {
     const open = this.#open
     if (open === undefined || this.#connected !== client || !this.#current(open.generation)) return
     if (failureStatus(this.#options.sdk ?? {}, error, undefined) !== STATUS.refused) return
-    const generation = ++this.#generation
-    this.#failures = 0
-    this.#cancelTimer()
-    this.#leaveConnected()
-    void this.#teardown().then(() => this.#settleFailure(generation, error, open.attempt, { mcpStatus: undefined }, open.credentials))
+    this.#renew((generation) => this.#settleFailure(generation, error, open.attempt, { mcpStatus: undefined }, open.credentials))
   }
 
   /** The status of a failed or held attempt (status rules 2, 4, 4a, 6, or the gate's hold). */
