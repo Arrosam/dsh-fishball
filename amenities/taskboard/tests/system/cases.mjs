@@ -68,6 +68,21 @@ export async function setWorker(tb, sessionId, { running, runningSubagents, pend
   else await tb.sessions(target, listed)
 }
 /**
+ * Lists exactly `count` managed sessions on `target`: the already listed `keep` ids first, then new idle sessions (test
+ * data); every other session is left out. Answers {ids, restore}: the listed ids, and a step that lists what was listed
+ * before (call it in a finally, so a full page never leaks into the file's later rows).
+ */
+export async function listPage(tb, count, keep = [], target = TARGET.a) {
+  const before = (tb.listed ??= new Map()).get(target.targetId) ?? []
+  const kept = before.filter((s) => keep.includes(s.sessionId))
+  const added = Array.from({ length: count - kept.length }, () => summaryOf({ sessionId: FIXTURE.remoteSession(), title: FIXTURE.remoteTitle }, false))
+  const listed = [...kept, ...added]
+  tb.listed.set(target.targetId, listed)
+  await tb.sessions(target, listed)
+  const restore = async () => { tb.listed.set(target.targetId, before); await tb.sessions(target, before) }
+  return { ids: listed.map((s) => s.sessionId), restore }
+}
+/**
  * NTW: an in_progress task with no attachment (the only kind that wakes with no session): add, attach an idle session
  * (attach starts it, C §3.1 rule 3), detach it (status kept, rule 7). Answers its id.
  */

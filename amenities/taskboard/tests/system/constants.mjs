@@ -233,6 +233,18 @@ export const SUMMARY = Object.freeze({
   pending: 'pendingInteraction', state: Object.freeze({ running: 'running', waiting: 'waiting' }),
 })
 /**
+ * C §2 "Session state", §3 Attach (the review of 2026-12-06, P1-3): the board reads one sessions_list page of at most
+ * `pageLimit` managed sessions. A shorter answer lists every managed session, so one left out is not managed here; a
+ * full page may leave sessions out, so their absence proves nothing and a session read earlier is no longer verified.
+ */
+export const INVENTORY = Object.freeze({ pageLimit: 100 })
+/**
+ * TBP3 §1 (taskboard_update sets a procedure only "before the task ever had a binding"; the review of 2026-12-06, P2):
+ * the board keeps at most `closedBindings` closed bindings as history, oldest out first. Having been attached is a
+ * fact of the task that this pruning must not erase.
+ */
+export const BINDING_HISTORY = Object.freeze({ closedBindings: 200 })
+/**
  * RUN / C §2: the state an attached session's summary gives (R4 d and its contrast rows).
  * `runningSubagents: undefined` is a summary without the field (an older connector).
  */
@@ -364,7 +376,8 @@ export const PROJECT = Object.freeze({
   /** One level beyond the removed depth cap of five. */
   deepLevels: 7,
   action: Object.freeze({ create: 'create', rename: 'rename', list: 'list', delete: 'delete' }),
-  code: Object.freeze({ notFound: 'PROJECT_NOT_FOUND', nameTaken: 'PROJECT_NAME_TAKEN', isDefault: 'DEFAULT_PROJECT' }),
+  /** C §3 Projects: `deleting` refuses a write to a member of a claimed deletion. */
+  code: Object.freeze({ notFound: 'PROJECT_NOT_FOUND', nameTaken: 'PROJECT_NAME_TAKEN', isDefault: 'DEFAULT_PROJECT', deleting: 'PROJECT_DELETING' }),
   field: Object.freeze({
     name: 'name', parent: 'parent_project_id', id: 'id', project: 'project', projectId: 'project_id',
     token: 'confirm_token', action: 'action', title: 'title', status: 'status',

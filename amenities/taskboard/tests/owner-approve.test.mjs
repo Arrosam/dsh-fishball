@@ -7,8 +7,8 @@
 // release still approves); the owner line and the notice name each session's outcome. One booted DSH with the fake
 // core; see USE-CASES.md "The owner's Approve" (TBA-*).
 import assert from 'node:assert/strict'
-import { APPROVE, CODE, FAKE_CORE, FIELD, OWNER, REVIEW_DECISION, ROUTE, SESSION_STATE, STATUS, TARGET, FIXTURE, TOOL, WAKE_TEXT } from './system/constants.mjs'
-import { refused, row, statusChange, sessionOf, setWorker, worker } from './system/cases.mjs'
+import { APPROVE, CODE, FAKE_CORE, FIELD, INVENTORY, OWNER, REVIEW_DECISION, ROUTE, SESSION_STATE, STATUS, TARGET, FIXTURE, TOOL, WAKE_TEXT } from './system/constants.mjs'
+import { listPage, refused, row, statusChange, sessionOf, setWorker, worker } from './system/cases.mjs'
 import { BAD_BODIES, OP_FAILURES, activityHas, approve, assertStopThenRelease, approveBodyOf, closeRouteAnswer, closedTask, openTask, refusedRoute, reopen, reopenBodyOf, reviewTask, sessionOps, unchanged } from './system/owner.mjs'
 import { ask, stateIs, taskAt, whenBlocked } from './system/waiting.mjs'
 import { failed, json, sharedWorld } from './system/world.mjs'
@@ -245,6 +245,22 @@ row(world, 'TBA-DT-02', 'target unreachable', 'an unverifiable worker leaves the
   assert.deepEqual([r.json?.sessionId, r.json?.targetId], [t.s, TARGET.a.targetId], 'names the unreachable session: ' + r.text)
   await unchanged(tb, before, t.id)
   assert.deepEqual(await sessionOps(tb, from, t.s), [], 'unverified worker is not touched')
+})
+// R3 P1-3 (the review of 2026-12-06; C §2 "Session state"): a worker left out of a full sessions_list page is not
+// verified by its earlier idle read, so Approve refuses it like an unreachable one and touches nothing.
+row(world, 'R3-P1-3:', 'approve, 100 listed (a full page)', 'an awaiting_review task whose idle worker is left out of a full page (after a fresh read): Approve is 409 REVIEW_UNAVAILABLE naming the worker; nothing changes and no session_stop / release', async (tb) => {
+  const t = await taskAt(tb, STATUS.awaitingReview, 'approve full page')
+  const page = await listPage(tb, INVENTORY.pageLimit)
+  try {
+    // A verified attach of a session on that page: a fresh read has seen it.
+    await tb.attach(await tb.addOne(FIXTURE.title('approve full page fresh read')), page.ids[0], TARGET.a.targetId)
+    const [before, from] = [await tb.read(), await tb.call('coreBridgeCount')]
+    const r = await approve(tb, await approveBodyOf(tb, t.id))
+    refusedRoute(r, ROUTE.status.conflict, REVIEW_DECISION.unavailable)
+    assert.deepEqual([r.json?.sessionId, r.json?.targetId], [t.s, TARGET.a.targetId], 'names the unverified worker: ' + r.text)
+    await unchanged(tb, before, t.id)
+    assert.deepEqual(await sessionOps(tb, from, t.s), [], 'an unverified worker is not touched')
+  } finally { await page.restore() }
 })
 for (const [label, answers, outcome, ops] of OP_FAILURES) {
   row(world, 'TBA-DT-02', label, 'session_' + label + ' (fake core): calls ' + ops.join(' then ') + ', outcome ' + outcome + '; the task is still approved (done, the binding closed); the owner line and the one notice name the session as ' + outcome, async (tb) => {
