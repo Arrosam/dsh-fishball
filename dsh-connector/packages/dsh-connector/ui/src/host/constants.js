@@ -72,6 +72,18 @@ export const ROUTE = Object.freeze({
   admit: '/api/dsh-connector-ui/child/admit',
 })
 
+/**
+ * The optional `remotePageUrl` setting: the hosted Fishball page's own address for a browser that
+ * opened DSH under a non-loopback name (behind a reverse proxy or tunnel the owner runs). Such a
+ * browser cannot reach the child's one-time loopback admission, so the window frames this page
+ * instead, and the page signs its visitor in itself. Only an absolute http(s) URL without
+ * credentials is used: anything else would put a secret or a script into the frame's address.
+ */
+export const REMOTE_PAGE = Object.freeze({
+  protocols: Object.freeze(['https:', 'http:']),
+  description: 'Fishball page address for browsers that open DSH under a non-loopback name (your own HTTPS proxy or tunnel). That page must sign its visitor in itself. Leave empty to keep the loopback admission everywhere.',
+})
+
 /** The Fetch registration's fixed parts (connection.fetch: methods, requestBody). */
 export const FETCH = Object.freeze({ get: 'GET', post: 'POST', body: 'buffered' })
 
@@ -114,6 +126,7 @@ export const LOG = Object.freeze({
   instanceMissing: 'instance-missing: no dshInstanceChild with apiVersion %d; the window shows the no-instance hint',
   routeUnavailable: 'route %s not registered (%s)',
   toolsRefused: 'notify and attention tools not declared (%s)',
+  remotePageInvalid: 'remotePageUrl ignored: not an absolute http(s) URL without credentials',
 })
 
 /** Cordis effect labels. */

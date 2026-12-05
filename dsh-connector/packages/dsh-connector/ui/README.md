@@ -20,6 +20,15 @@ is the connector's UI backend (`dshConnectorUi`). It holds no state and stores n
 - **Hosted Fishball.** The fixed **Fishball** sidebar entry and **Plugins → Fishball instance →
   Open Fishball** open the same trusted portal (in-page onboarding and admission). The sidebar
   entry follows hosted instance availability, not agent connectivity or the Quick access URL.
+  The frame opens through a one-time loopback admission, so it works on a DSH page opened under
+  `127.0.0.1`, `localhost` or `[::1]`. For a DSH page opened under any other name (your own HTTPS
+  proxy or tunnel), set the row's optional **remotePageUrl** (`dsh-connector-ui` in Plugins) to
+  the Fishball page's own address there, for example `https://fishball.example.com/`. On such a
+  page the entry frames that address instead, with the view and language in its fragment, and
+  never asks for an admission; that page must sign its visitor in itself and permit framing by
+  your DSH address. Loopback pages keep the admission either way. The quick access frame cannot
+  serve this purpose: its sandbox gives the page no origin of its own, so DSH's own pages cannot
+  sign in there.
 - **The light and the notify prompt.** A dot on the fish while an agent has lit it or a notice is
   waiting; an important one animates the fish. A notice shows as a bubble beside the fish until you
   click it or open the window.

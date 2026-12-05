@@ -75,10 +75,13 @@ function withChild(ctx, answer) {
 const statusOf = (child) => ({ ok: true, status: child.status(), target: child.targetStatus() })
 
 
-/** The routes, as `{path, methods, fetch}`. */
-export function routes(ctx) {
+/**
+ * The routes, as `{path, methods, fetch}`. `services` also answers the owner's `remotePageUrl`
+ * (remote-page.js; null when unset), which the client frames only on a non-loopback page.
+ */
+export function routes(ctx, remotePageUrl = null) {
   return [
-    { path: ROUTE.services, methods: [FETCH.get], fetch: () => json(HTTP.ok, { ok: true, ...availability(ctx, pageRelative), routes: pageRoutes }) },
+    { path: ROUTE.services, methods: [FETCH.get], fetch: () => json(HTTP.ok, { ok: true, ...availability(ctx, pageRelative), routes: pageRoutes, remotePageUrl }) },
     { path: ROUTE.status, methods: [FETCH.get], fetch: withChild(ctx, (child) => json(HTTP.ok, statusOf(child))) },
     {
       path: ROUTE.admit,
@@ -101,8 +104,8 @@ export function routes(ctx) {
  * claimed, leaves that route out and logs it (the client then reads "unavailable"); it never
  * fails the row, as the instance's own routes do (dsh-instance src/host/fetch-routes.js).
  */
-export function registerRoutes(ctx, logger) {
-  for (const route of routes(ctx)) {
+export function registerRoutes(ctx, logger, remotePageUrl = null) {
+  for (const route of routes(ctx, remotePageUrl)) {
     try { ctx.connection.fetch.register({ ...route, requestBody: FETCH.body }) } catch (error) { logger.warn(LOG.routeUnavailable, route.path, error?.message ?? String(error)) }
   }
 }

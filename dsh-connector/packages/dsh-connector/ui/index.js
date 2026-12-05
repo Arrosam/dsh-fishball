@@ -14,21 +14,29 @@
  *   can open (src/host/services.js `offerWindows`), which decides the sidebar entries.
  * - Registers its own owner-only Fetch routes for availability, the child's status and admission
  *   (src/host/routes.js), which re-serve the locator to embed-UI's web client.
- * It holds no state and stores nothing (R-UI-06).
+ * It holds no state and stores nothing (R-UI-06). Its one optional setting, `remotePageUrl`
+ * (src/host/constants.js REMOTE_PAGE), is read at activation and answered by the `services` route.
  *
  * `connection` is the only inject: the Fetch registry is read as a property, which Cordis refuses
  * without it, and it is a dsh-base row on both SDKs, so it never gates this row in practice.
  */
-import { ROW } from './src/host/constants.js'
+import Schema from '@deepseek-ai/schemastery'
+import { LOG, REMOTE_PAGE, ROW } from './src/host/constants.js'
 import { contributeTools, offerWindows, reportMissing } from './src/host/services.js'
 import { registerRoutes } from './src/host/routes.js'
+import { parseRemotePageUrl } from './src/host/remote-page.js'
 
 export const name = ROW.name
 export const inject = ['connection']
+export const Config = Schema.object({
+  remotePageUrl: Schema.string().description(REMOTE_PAGE.description),
+})
 
-export function apply(ctx) {
+export function apply(ctx, config) {
   const logger = ctx.logger(ROW.logger)
-  registerRoutes(ctx, logger)
+  const remotePageUrl = parseRemotePageUrl(config?.remotePageUrl)
+  if (remotePageUrl === undefined) logger.warn(LOG.remotePageInvalid)
+  registerRoutes(ctx, logger, remotePageUrl ?? null)
   reportMissing(ctx, logger)
   contributeTools(ctx, logger)
   offerWindows(ctx)

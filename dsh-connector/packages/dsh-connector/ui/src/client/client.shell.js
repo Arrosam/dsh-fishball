@@ -63,8 +63,8 @@ window.__ModuleLoader__.load({
        * Clipboard write only, for every origin the frame lands on: admit's one-time URL at the
        * child's own loopback origin (design §4.1) and the child's redirect to its clean page, where
        * native copy actions would otherwise be refused. The wildcard is safe because `src` is only
-       * ever the host half's admit URL, and the grant is write-only: no clipboard-read or any other
-       * feature (Fishball's decision, 2026-11-10).
+       * ever the host half's admit URL or the owner's own `remotePageUrl`, and the grant is
+       * write-only: no clipboard-read or any other feature (Fishball's decision, 2026-11-10).
        */
       iframeAllow: 'clipboard-write *',
       /**
@@ -119,7 +119,10 @@ window.__ModuleLoader__.load({
      * The V3 frame (U-SHELL; design §4.1, §4.2; R-UI-02, R-UI-03): the instance locator
      * `dshInstanceChild` as embed-UI's host half re-serves it. The host half's routes come from its
      * `services` answer (`routes`, page-relative; client.js reads it), so none is kept here.
-     * - The frame's `src` is only ever `admit`'s one-time URL, asked for afresh for each frame
+     * - On a page opened under a non-loopback name with the owner's `remotePageUrl` set (the host
+     *   half's `services` answer), the frame's `src` is that page instead (remoteFrameUrl): such a
+     *   browser cannot reach the child's loopback admission, and that page signs its visitor in.
+     * - Otherwise the frame's `src` is only ever `admit`'s one-time URL, asked for afresh for each frame
      *   document (first open, a language change, Refresh, or a not-ready state the 1 s status poll
      *   saw; a restart faster than the poll keeps the frame, which then reloads by Refresh); it is
      *   never stored or logged, and the address holds no token (the ticket is redeemed by the child
@@ -135,6 +138,10 @@ window.__ModuleLoader__.load({
       hostnameRefused: 'hostname-refused',
       /** The host half's refusal without a usable locator (src/host/constants.js REFUSAL.unavailable). */
       instanceMissing: 'instance-missing',
+      /** The host half's loopback names (src/host/constants.js LOOPBACK.hostnames; not importable here). */
+      loopbackHostnames: Object.freeze(['127.0.0.1', 'localhost', '[::1]']),
+      /** The view and language fragment fishball-page reads, as an admission's landing carries it. */
+      fragment: Object.freeze({ view: 'view', lang: 'lang' }),
     })
     /**
      * PROPOSED wording (W3 brief P-3): new copy with no text in the spec, except `hostnameRefused`,
@@ -665,6 +672,19 @@ window.__ModuleLoader__.load({
     }
 
     /**
+     * The frame's address on a page this browser opened under a non-loopback name, when the owner set
+     * the hosted page's own address (`remotePageUrl`, the host half's services answer). The page's
+     * own name decides, not the request's Host, which a reverse proxy may rewrite to a loopback
+     * authority. Undefined on a loopback page or without the setting: admission is then unchanged.
+     */
+    function remoteFrameUrl(remotePageUrl, view, lang) {
+      if (typeof remotePageUrl !== 'string' || CHILD_UI.loopbackHostnames.includes(window.location.hostname)) return undefined
+      const url = new URL(remotePageUrl)
+      url.hash = new URLSearchParams({ [CHILD_UI.fragment.view]: view, [CHILD_UI.fragment.lang]: lang }).toString()
+      return url.href
+    }
+
+    /**
      * The Retry link of a child that is not ready (decided #77; R-UI-03 amended by 1.33): it opens
      * the instance's own settings page, where Retry is, through DSH's plugin navigation. A link,
      * not a button, because it takes the user to another page and starts nothing itself.
@@ -685,9 +705,10 @@ window.__ModuleLoader__.load({
      * #77): the child's state and code outside the frame, and the frame's address from admit only.
      * A child that is not ready shows its state and the Retry link, no frame. A page opened under
      * any name but a loopback one gets `hostname-refused` and shows R-UI-02's text instead of a
-     * frame. Only an admitted page's fixed document-ready marker can reveal that frame.
+     * frame. Only an admitted page's fixed document-ready marker can reveal that frame. With
+     * `remotePageUrl` on a non-loopback page, that page is framed under the same readiness rule.
      */
-    function makeChildView(ctx, t, route, useTitle) {
+    function makeChildView(ctx, t, route, remotePageUrl, useTitle) {
       const frameLang = frameLangStore(ctx.locale)
       function FishballChildFrame({ title }) {
         const page = FRAME_UI.page.chat
@@ -700,7 +721,10 @@ window.__ModuleLoader__.load({
         const state = check?.unreadable ? FRAME_UI.unknown : status?.status?.state ?? FRAME_UI.loading
         const code = check?.unreadable ? null : status?.status?.code
         const ready = status?.status?.state === CHILD_UI.readyState
-        const admission = useAdmission(route.admit, page, lang, ready, generation)
+        const remoteUrl = remoteFrameUrl(remotePageUrl, page, lang)
+        // A remote page is never admitted: its address must not reach the admit route.
+        const admitted = useAdmission(route.admit, page, lang, ready && remoteUrl === undefined, generation)
+        const admission = remoteUrl === undefined ? admitted : ready ? { url: remoteUrl } : undefined
         const refresh = () => {
           setStatusGeneration((value) => value + 1)
           // With a status warning, Refresh retries the probe without retiring the current chat.
@@ -884,7 +908,7 @@ window.__ModuleLoader__.load({
       const AttentionMark = makeMark(PlainMark)
       ctx.effect(() => ctx.slots.inject(SLOT.main, () => {
         const disposePortal = available.page ? ctx.slots.register(
-          { name: SLOT.main, key: PORTAL_SERVICE.panelId, locale: NS }, makeChildView(ctx, t, available.routes, hostedTitle)) : undefined
+          { name: SLOT.main, key: PORTAL_SERVICE.panelId, locale: NS }, makeChildView(ctx, t, available.routes, available.remotePageUrl, hostedTitle)) : undefined
         const disposeRows = ctx.slots.inject(SLOT.panelList, () => {
           // The trusted launcher follows the hosted panel, not pairing or the agent's URL.
           const disposeHostedRow = available.page ? registerPanelRow(ctx, PORTAL_SERVICE.panelId,
