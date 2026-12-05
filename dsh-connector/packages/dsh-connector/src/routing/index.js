@@ -214,13 +214,24 @@ export async function openRouting(ctx, storageDomain, { mailbox, pairs, tokens, 
     rootOf: sessions.rootOf ?? (async (sessionId) => ((await sessions.exists(sessionId)) ? sessionId : undefined)),
   })
 
+  // A start path only: handover and restored rows cannot classify a new root as work.
+  const manageWork = (sessionId, { principalKey, generation }) => managed.assign(sessionId, principalKey, { workEpoch: generation })
+
   // Not frozen: this is the composition C-WIRE wires from, not a service handed to another plugin
   // (the K3 service and the K1 objects inside it are frozen).
   return {
     router,
     managed: managed.state,
-    // An MCP-only start path. The generic host start and handover cannot classify new roots.
-    manageWork: (sessionId, { principalKey, generation }) => managed.assign(sessionId, principalKey, { workEpoch: generation }),
+    // The native MCP start, with the credential generation of the request that started it.
+    manageWork,
+    /**
+     * A plugin's start for a principal (dshConnectorSessions.start, e.g. watchdog_session_start):
+     * the same work assignment as the native start, so session_read's checkTurn and turn-finished's
+     * assignment hold for it too. A plugin call carries no request generation, so the principal's
+     * current one stands in: a disabled or revoked entry has none, and the session is then managed
+     * without proof, as before.
+     */
+    manageWorkNow: (sessionId, principalKey) => manageWork(sessionId, { principalKey, generation: authorityEpochOf(principalKey) }),
     checkCurrentTurn(sessionId, { principalKey, generation }, { assignmentId, turnSeq }) {
       return managed.withState(() => managed.state.managerOf(sessionId) === principalKey
         && generation === authorityEpochOf(principalKey)

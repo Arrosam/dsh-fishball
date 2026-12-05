@@ -179,7 +179,8 @@ export async function createSessionDomain(ctx, { storageDomain, readLimits, rout
       const argumentRefusal = argumentsRefusal(START_INPUT, args, { rule: (checked) => payloadRefusal(TOOL.sessionStart, checked, now()), invalidCode: REFUSAL.invalidArguments, emptyArrays: EMPTY_ARRAYS })
       if (argumentRefusal !== undefined) return refused(argumentRefusal.code, argumentRefusal.message)
       try {
-        return Object.freeze(await startManaged({ sessions, managed: routing.managed, logger }, args, principalKey, afterManaged))
+        // manageWorkNow: the native start's work assignment (routing/index.js), so checkTurn holds.
+        return Object.freeze(await startManaged({ sessions, managed: routing.managed, logger, manage: routing.manageWorkNow }, args, principalKey, afterManaged))
       } catch (error) {
         if (error instanceof RefusalError) return refused(error.code, refusalDetail(error))
         logger.warn(LOG.format, LOG.pluginStartFailed, diagnosticOf(error))
