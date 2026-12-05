@@ -10,11 +10,9 @@ import { importBound } from 'fishball-test-helpers/bind'
 import { assertField, fieldsOf, servedNamespace } from 'fishball-test-helpers/settings'
 import { DSH, HEARTBEAT, LIVE, LIVE_ROW, TIME, TURN } from './support/constants.mjs'
 import { countConfig, fixtureSchema, liveSettings, liveWorld } from './support/live-row.mjs'
-import { HALF_MS, HeartbeatScenarioHelper, INTERVAL_MS, ONE, ROOMY, assertNoticeShape, config, row, show } from './support/scenario.mjs'
+import { HALF_MS, HeartbeatScenarioHelper, INTERVAL_MS, ONE, ROOMY, TWO, assertNoticeShape, config, row, show } from './support/scenario.mjs'
 
 const CFG = HEARTBEAT.config
-const TWO = 2
-const open = (t, cfg, options) => HeartbeatScenarioHelper.open(t, cfg, options)
 
 /** The row's scenario with R3's oracle: a live change keeps the same row fiber, passing through no state. */
 class LiveScenarioHelper extends HeartbeatScenarioHelper {
@@ -36,7 +34,7 @@ for (const p of [
   { part: 2, label: 'a fishballInstance with apiVersion 1', core: HEARTBEAT.olderApiVersion },
 ]) {
   row('HB-EP-02', p.part, `${p.label}: exactly one fishball-core-missing warning at load; nothing else`, async (t) => {
-    const s = await open(t, config(ROOMY), { core: p.core })
+    const s = await HeartbeatScenarioHelper.open(t, config(ROOMY), { core: p.core })
     assert.ok(s.w.active(), 'the row booted')
     const lines = s.w.linesWith(HEARTBEAT.coreMissing)
     assert.equal(lines.length, ONE, 'one line: ' + show(lines))
@@ -47,20 +45,20 @@ for (const p of [
   })
 }
 row('HB-EP-02', 3, 'with an appReady service the core check runs at ready, not at load', async (t) => {
-  const s = await open(t, config(ROOMY), { core: null, appReady: true })
+  const s = await HeartbeatScenarioHelper.open(t, config(ROOMY), { core: null, appReady: true })
   assert.deepEqual(s.w.linesWith(HEARTBEAT.coreMissing), [], 'no line before ready')
   await s.w.ready()
   assert.equal(s.w.linesWith(HEARTBEAT.coreMissing).length, ONE, 'one line at ready')
 })
 row('HB-EP-02', 4, 'with appReady, a core that arrives before ready is bound and no line is logged', async (t) => {
-  const s = await open(t, config(ROOMY), { core: null, appReady: true })
+  const s = await HeartbeatScenarioHelper.open(t, config(ROOMY), { core: null, appReady: true })
   await s.w.provideCore(HEARTBEAT.apiVersion)
   await s.w.ready()
   assert.deepEqual(s.w.linesWith(HEARTBEAT.coreMissing), [], 'no line')
   await s.expectEnabled('bound')
 })
 row('HB-EP-02', 5, 'a core arriving after load is followed: X2 setup, tool and heartbeats; still one warning in total', async (t) => {
-  const s = await open(t, config(ROOMY), { core: null })
+  const s = await HeartbeatScenarioHelper.open(t, config(ROOMY), { core: null })
   await s.w.provideCore(HEARTBEAT.olderApiVersion)
   await s.w.removeCore()
   await s.w.provideCore(HEARTBEAT.apiVersion)
@@ -69,7 +67,7 @@ row('HB-EP-02', 5, 'a core arriving after load is followed: X2 setup, tool and h
   assertNoticeShape(await s.expectEnabled('late core'))
 })
 row('HB-EP-02', 6, 'the core going away while armed removes the tool and nothing is sent', async (t) => {
-  const s = await open(t, config(ROOMY))
+  const s = await HeartbeatScenarioHelper.open(t, config(ROOMY))
   await s.w.turn(TURN.real)
   await s.advance(HALF_MS)
   await s.w.removeCore()
@@ -78,7 +76,7 @@ row('HB-EP-02', 6, 'the core going away while armed removes the tool and nothing
   await s.expectSilent('no heartbeat after the core left')
 })
 row('HB-EP-02', 7, 'a core replaced mid-gap: the new instance gets the setup and the gap\'s heartbeat; the old one gets nothing', async (t) => {
-  const s = await open(t, config(ROOMY))
+  const s = await HeartbeatScenarioHelper.open(t, config(ROOMY))
   const first = s.w.generation
   await s.w.turn(TURN.real)
   await s.advance(HALF_MS)
@@ -96,7 +94,7 @@ for (const p of [
   { part: 4, label: 'disposing the X2 registration', dispose: (w) => w.disposeSetups() },
 ]) {
   row('HB-INT', p.part, `${p.label} while armed clears the timer and removes the tool; no listener survives`, async (t) => {
-    const s = await open(t, config(ROOMY))
+    const s = await HeartbeatScenarioHelper.open(t, config(ROOMY))
     await s.w.turn(TURN.real)
     await s.advance(HALF_MS)
     await p.dispose(s.w)
@@ -226,7 +224,7 @@ row('LS-UC-01', 2, 'runWithSettings resolves only once an async first run has se
   const fixture = await w.mount(countConfig(LIVE_ROW.initial), { body: async () => { await gate }, wait: false })
   let settled = false
   fixture.result.then(() => { settled = true }, () => { settled = true })
-  await w.settle()
+  await w.settleAsyncBody()
   assert.equal(settled, false, 'still pending while the body is')
   release()
   await fixture.result
@@ -235,7 +233,7 @@ row('LS-UC-01', 2, 'runWithSettings resolves only once an async first run has se
 row('LS-UC-01', 4, 'a first run that rejects asynchronously: runWithSettings rejects with that error', async (t) => {
   const w = await liveWorld(t)
   const failure = new Error(LIVE_ROW.asyncFailure)
-  const fixture = await w.mount(countConfig(LIVE_ROW.initial), { body: async () => { await w.settle(); throw failure }, wait: false })
+  const fixture = await w.mount(countConfig(LIVE_ROW.initial), { body: async () => { await w.settleAsyncBody(); throw failure }, wait: false })
   assert.equal(await fixture.result.then(() => undefined, (e) => e), failure)
 })
 row('LS-ST-01', 1, 'a volatile-only change: the old child is disposed, then body runs again with the new values; the row is not remounted', async (t) => {
@@ -282,7 +280,7 @@ row('LS-DT-01', 2, 'a re-run whose async body rejects: the row is restarted too'
   const w = await liveWorld(t)
   let thrown = false
   const body = async (scope, settings) => {
-    await w.settle()
+    await w.settleAsyncBody()
     if (settings.count === LIVE_ROW.failMarker && !thrown) { thrown = true; throw new Error(LIVE_ROW.rerunFailure) }
   }
   const fixture = await w.mount(countConfig(LIVE_ROW.initial), { body })

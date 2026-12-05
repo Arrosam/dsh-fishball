@@ -15,11 +15,10 @@
  */
 import assert from 'node:assert/strict'
 import { COMPACT, DSH, FIXTURE, HEARTBEAT, SOURCE, TIME, TURN } from './support/constants.mjs'
-import { EDGE_MS, HALF_MS, INTERVAL_MS, IncidentScenarioHelper, ONE, QuietScenarioHelper, THRESHOLD, config, row, show } from './support/scenario.mjs'
+import { EDGE_MS, HALF_MS, INTERVAL_MS, IncidentScenarioHelper, ONE, QuietScenarioHelper, THRESHOLD, TWO, config, row, show } from './support/scenario.mjs'
 
 /** The incident's maxConsecutive (3 heartbeats, then cooling). */
 const INCIDENT_MAX = 3
-const TWO = 2
 const INCIDENT = config(INCIDENT_MAX, TIME.intervalSeconds, THRESHOLD)
 const MAX_ONE = config(ONE, TIME.intervalSeconds, THRESHOLD)
 

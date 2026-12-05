@@ -13,12 +13,11 @@
 import assert from 'node:assert/strict'
 import { importBound } from 'fishball-test-helpers/bind'
 import { COMPACT, DSH, FIXTURE, HEARTBEAT, SOURCE, TURN } from './support/constants.mjs'
-import { EDGE_MS, HALF_MS, HeartbeatScenarioHelper, INTERVAL_MS, ONE, ROOMY, config, row, show } from './support/scenario.mjs'
+import { EDGE_MS, HALF_MS, HeartbeatScenarioHelper, INTERVAL_MS, ONE, ROOMY, TWO, config, row, show } from './support/scenario.mjs'
 import { openLog } from './support/world.mjs'
 
 const ID = Object.freeze({ dt: 'HB-DT-01', cauDt: 'HB-CAU-DT', cauBva: 'HB-CAU-BVA', cauSt: 'HB-CAU-ST', bva04: 'HB-BVA-04', bva07: 'HB-BVA-07', st02: 'HB-ST-02' })
 const OUTCOME = Object.freeze({ real: 'real', heartbeat: 'heartbeat', neutral: 'neutral' })
-const TWO = 2
 
 /** The fold over every record of `log` so far. */
 async function folded(log) {

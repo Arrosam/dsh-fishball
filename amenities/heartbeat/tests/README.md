@@ -43,6 +43,11 @@ Case names are `<ID> <row> [DSH <version>] <title>`.
 | HB-BVA-04, HB-BVA-07, HB-ST-02 | BVA/ST | turns | restart edge, delay cap after the clock was set back, rebuilt count and anchor, X2 create late, reload keeps the dedupeKey |
 | HB-EP-03, HB-BVA-03 | EP/BVA | focus | the tool's callers and arguments; focus 2000/2001 code points through the tool and in a stored file |
 | HB-INT 1, 5–7, HB-UC-01 | INT/UC | focus | persistence; write order across stores of one home; the whole flow |
+
+HB-INT 5–7 on the pre-fix code (before 948aa181) stop at their first check, "the store's write went
+through its writeFile", because that code ignores the `writeFile` option. The ordering itself was
+verified by a mutation: a per-store queue with `writeFile` honoured fails HB-INT 5 with "the later
+write waits for the earlier one".
 | HB-EP-02, HB-INT 3/4 | EP/INT | binding | the core seam; disabling and X2 disposal |
 | HB-LC-SC-01, HB-LC-EP-01, HB-LC-ST-01, HB-LC-BVA-01 | EP/ST/BVA | binding | the row's schema, served namespace, live changes, a refused live max + 1 |
 | LS-EP-01/02, LS-UC-01, LS-ST-01, LS-DT-01 | EP/UC/ST/DT | binding | `settingsSnapshot`, `runWithSettings` |

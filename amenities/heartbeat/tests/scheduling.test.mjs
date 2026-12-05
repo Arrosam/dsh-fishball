@@ -14,11 +14,10 @@ import { EDGE_MS, HALF_MS, HeartbeatScenarioHelper, INTERVAL_MS, ONE, ROOMY, ass
 import { NOTIFY_MODE } from './support/world.mjs'
 
 const LIMIT = HEARTBEAT.limit
-const open = (t, cfg, options) => HeartbeatScenarioHelper.open(t, cfg, options)
 
 // HB-EP-01 / HB-BVA-05: both settings set; the firing edge; one notice per idle gap.
 row('HB-EP-01', 4, 'both set: nothing before a first turn; a real turn arms one heartbeat at exactly the interval (none at interval - 1 ms), once per gap; the tool is in the manager scope only', async (t) => {
-  const s = await open(t, config(ROOMY))
+  const s = await HeartbeatScenarioHelper.open(t, config(ROOMY))
   assert.ok(s.w.active(), 'the row is active')
   assert.ok(s.w.manager.setups.includes(HEARTBEAT.name), 'registered its X2 setup under fishball-heartbeat')
   await s.expectSilent('no turn end to measure from yet')
@@ -33,7 +32,7 @@ for (const p of [
   { part: 3, label: 'intervalSeconds 2147483 (max)', interval: LIMIT.intervalMax },
 ]) {
   row('HB-BVA-01', p.part, `${p.label}: fires exactly interval after the turn end, not 1 ms before`, async (t) => {
-    const s = await open(t, config(ROOMY, p.interval))
+    const s = await HeartbeatScenarioHelper.open(t, config(ROOMY, p.interval))
     await s.expectEnabled(p.label, p.interval * TIME.secondMs)
   })
 }
@@ -44,13 +43,13 @@ for (const p of [
   { id: 'HB-BVA-02', part: 1, label: 'maxConsecutive 0', cfg: config(LIMIT.maxMin - 1) },
 ]) {
   row(p.id, p.part, `${p.label} (below min) is refused: no tool, no heartbeat`, async (t) => {
-    const s = await open(t, p.cfg)
+    const s = await HeartbeatScenarioHelper.open(t, p.cfg)
     await s.expectInert(p.label)
   })
 }
 
 row('HB-BVA-05', 3, 'no heartbeat while a turn is open: the timer is cleared at turn/start and re-armed at its turn/end', async (t) => {
-  const s = await open(t, config(ROOMY))
+  const s = await HeartbeatScenarioHelper.open(t, config(ROOMY))
   await s.w.turn(TURN.real)
   await s.advance(HALF_MS)
   const turn = await s.w.beginTurn(TURN.real)
@@ -65,7 +64,7 @@ for (const p of [
   { part: 2, lateMs: HEARTBEAT.lateToleranceMs + EDGE_MS, sent: false },
 ]) {
   row('HB-BVA-06', p.part, `a timer firing ${p.lateMs} ms after due: ${p.sent ? 'sent' : 'not sent, a warning logged, the next turn re-arms'}`, async (t) => {
-    const s = await open(t, config(ROOMY))
+    const s = await HeartbeatScenarioHelper.open(t, config(ROOMY))
     await s.w.turn(TURN.real)
     await s.advance(INTERVAL_MS - EDGE_MS)
     assert.deepEqual(s.w.notices, [], 'not due yet')
@@ -84,7 +83,7 @@ for (const p of [
 
 // HB-EP-04: only the manager's session counts.
 row('HB-EP-04', 1, 'another session\'s turns neither arm, clear, re-arm the timer nor reset the manager\'s count (max 1)', async (t) => {
-  const s = await open(t, config(ONE), { autoTurn: true })
+  const s = await HeartbeatScenarioHelper.open(t, config(ONE), { autoTurn: true })
   const other = s.w.otherLog()
   await s.w.turn(TURN.real, { log: other })
   await s.expectSilent('another session\'s turn arms nothing')
@@ -98,7 +97,7 @@ row('HB-EP-04', 1, 'another session\'s turns neither arm, clear, re-arm the time
 
 // HB-ST-01: the walk to the limit, reset by a real turn.
 row('HB-ST-01', 1, 'a real turn in the middle of the run resets the count (max 2: hb, real, hb, hb, then cool)', async (t) => {
-  const s = await open(t, config(LIMIT.maxMin + 1), { autoTurn: true })
+  const s = await HeartbeatScenarioHelper.open(t, config(LIMIT.maxMin + 1), { autoTurn: true })
   await s.w.turn(TURN.real)
   await s.expectFire(INTERVAL_MS, 'hb 1')
   await s.advance(HALF_MS)
@@ -110,7 +109,7 @@ row('HB-ST-01', 1, 'a real turn in the middle of the run resets the count (max 2
 
 // HB-INT 2: a refused send (compaction on that cooling: cooling.test.mjs HB-CMP-DT 3/4, HB-CMP-ST 9/10).
 row('HB-INT', 2, 'a rejected notify is logged as a warning, not retried, and the next turn end arms again', async (t) => {
-  const s = await open(t, config(ROOMY), { notify: NOTIFY_MODE.reject })
+  const s = await HeartbeatScenarioHelper.open(t, config(ROOMY), { notify: NOTIFY_MODE.reject })
   const before = s.w.warnings().length
   await s.expectEnabled('the attempt')
   assert.ok(s.w.warnings().length > before, 'a warning was logged: ' + show(s.w.logs.slice(-5)))

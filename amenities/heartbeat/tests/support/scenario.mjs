@@ -19,6 +19,7 @@ export const EDGE_MS = 1
 /** A maxConsecutive no case reaches, so only the timer is under test. */
 export const ROOMY = 1000
 export const ONE = 1
+export const TWO = 2
 /** Test values: a configured threshold small enough to read, and a context just over it. */
 export const THRESHOLD = 1000
 export const OVER = THRESHOLD + EDGE_MS
@@ -157,7 +158,9 @@ export class CoolingScenarioHelper extends HeartbeatScenarioHelper {
 const quiet = (Base) => class extends Base {
   silenceMs = INTERVAL_MS * 3
 
-  async advance(ms) { for (let passed = 0; passed < ms; passed += HEARTBEAT.lateToleranceMs) await super.advance(HEARTBEAT.lateToleranceMs) }
+  async advance(ms) {
+    for (let passed = 0; passed < ms; passed += HEARTBEAT.lateToleranceMs) await super.advance(Math.min(HEARTBEAT.lateToleranceMs, ms - passed))
+  }
 }
 
 /** A plain scenario whose silence is watched in steps (what the heartbeat's own compaction causes). */

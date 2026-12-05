@@ -34,7 +34,7 @@ export async function fixtureSchema() {
 export const countConfig = (count) => ({ count })
 
 /** Spins, then waits a little real time (no mocked timers here) so an async body's work finishes. */
-async function settle() {
+async function settleAsyncBody() {
   await settleRounds(WAIT.settleRounds)
   await sleep(WAIT.asyncBodyMs)
   await settleRounds(WAIT.settleRounds)
@@ -49,9 +49,9 @@ export async function liveWorld(t) {
   const loader = ctx.loader
   t.after(() => ctx.fiber.dispose())
   let seq = 0
-  const step = async (change) => { await change.catch(() => {}); await loader.await().catch(() => {}); await settle() }
+  const step = async (change) => { await change.catch(() => {}); await loader.await().catch(() => {}); await settleAsyncBody() }
   return {
-    settle,
+    settleAsyncBody,
     /**
      * Mounts one row with `config`. `body(scope, settings)` runs after the recording; `wait: false`
      * does not wait for the row to settle (a first run that hangs or fails).
@@ -79,7 +79,7 @@ export async function liveWorld(t) {
       const created = loader.create({ name: DSH.builtinPrefix + module.name, config })
       created.then((id) => { row.id = id }, () => {})
       if (wait) await step(created)
-      else await settle()
+      else await settleAsyncBody()
       assert.ok(row.applies >= 1, 'the row never applied')
       Object.defineProperty(row, 'result', { get: () => row.results[0] })
       row.fiber = () => loader.resolve(row.id)?.fiber
