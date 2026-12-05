@@ -5,15 +5,14 @@
 // dropped for good, Fishball gets one wake-less notice, and Reopen works as usual. One booted DSH with the fake
 // core; see USE-CASES.md "Drop while a session waits" (TBOW-*).
 import assert from 'node:assert/strict'
-import { BLOCKED_REASON, CLOSING, CODE, FAKE_CORE, FIXTURE, OPEN_STATUSES, OWNER, ROUTE, SESSION_STATE, STATUS, TARGET, TOOL, WAITING, WAKE_TEXT } from './system/constants.mjs'
-import { statusChange, refused, row, sessionOf, setWorker, worker } from './system/cases.mjs'
+import { CLOSING, BLOCKED_REASON, CODE, FAKE_CORE, OPEN_STATUSES, OWNER, ROUTE, SESSION_STATE, STATUS, TARGET, TOOL, WAITING, WAKE_TEXT } from './system/constants.mjs'
+import { inputs, statusChange, refused, row, setWorker, worker } from './system/cases.mjs'
 import { OP_FAILURES, assertDropNotice, assertStopThenRelease, bodyOf, drop, dropAnswer, refusedRoute, reopen, reopenBodyOf, sessionOps, unchanged } from './system/owner.mjs'
 import { ask, blockedByWait, stateIs, taskAt, waitingFrom, whenBlocked } from './system/waiting.mjs'
 import { connected, failed, json, sharedWorld } from './system/world.mjs'
 
 const world = sharedWorld('tb-owner-waiting')
 const { released, detached, failed: couldNotStop } = OWNER.outcome
-const wakesNaming = async (tb, id, from) => (await tb.noticesOf(id, from)).filter((n) => n.wake === true)
 
 /**
  * A task that started at `status`, held blocked (waiting_for_owner) by its one attached session `s` that waits;
@@ -48,17 +47,20 @@ async function assertDroppedForGood(tb, id, version) {
   }
 }
 /**
- * R2: afterwards (the session's listing republished when it is still managed, then a manager stop) the task
- * stays dropped, is never woken, and the drop's one wake-less notice is the only notice naming it.
+ * R2: afterwards (each session's listing republished when it is still managed, then one manager stop for all) every
+ * dropped task stays dropped, is never woken, and its drop's one wake-less notice is the only notice naming it.
+ * `dropped`: [label, t, mark, sessionIds, relist] per task; one stop serves them all (each is named on its own).
  */
-async function assertStaysDropped(tb, t, mark, sessionIds, relist) {
-  if (relist) await ask(tb, t.s)
+async function assertStayDropped(tb, dropped) {
+  for (const [, t, , , relist] of dropped) if (relist) await ask(tb, t.s)
   await tb.quiet()
   await tb.ownerTurn()
-  const after = await tb.task(t.id)
-  assert.deepEqual([after.status, after.sessions.length], [STATUS.dropped, 0], 'not forced back to blocked or in_progress: ' + json(after))
-  assert.deepEqual(await wakesNaming(tb, t.id, mark), [], 'the dropped task is never woken')
-  await assertDropNotice(tb, t, mark, sessionIds)
+  await inputs(dropped, async (label, t, mark, sessionIds) => {
+    const after = await tb.task(t.id)
+    assert.deepEqual([after.status, after.sessions.length], [STATUS.dropped, 0], 'not forced back to blocked or in_progress: ' + json(after))
+    assert.deepEqual(await tb.wakesOf(t.id, mark), [], 'the dropped task is never woken')
+    await assertDropNotice(tb, t, mark, sessionIds)
+  })
 }
 /** Harness only: a released session is no longer listed (as the fake core does), so later listings leave it out. */
 const forget = (tb, s) => setWorker(tb, s, { gone: true })
@@ -66,8 +68,9 @@ const forget = (tb, s) => setWorker(tb, s, { gone: true })
 // ================================================================= R2: allowed from any open origin status (EP)
 // C (the user, 2026-11-30): a wait never moves a done / dropped task, so only open origins become waiting-blocked
 // (the closed origins were removed from this row; a closed task's Drop stays refused, TBO-EP-03).
-for (const status of OPEN_STATUSES) {
-  row(world, 'TBOW-EP-01', 'from ' + status, '(updated, ST31) R1/R2: a ' + status + ' task forced blocked by its waiting session (Fishball\'s → awaiting_review refused SESSIONS_WAITING_FOR_OWNER): the owner\'s Drop answers 200, session_stop then session_release (non-empty reason), outcome released; dropped at a higher version, no attachment, no waiting block or wake state; one wake:false notice; never woken or forced back afterwards', async (tb) => {
+row(world, 'TBOW-EP-01', 'from every open status', '(updated, ST31) R1/R2: a ' + OPEN_STATUSES.join(' / ') + ' task forced blocked by its waiting session (Fishball\'s → awaiting_review refused SESSIONS_WAITING_FOR_OWNER): the owner\'s Drop answers 200, session_stop then session_release (non-empty reason), outcome released; dropped at a higher version, no attachment, no waiting block or wake state; one wake:false notice; never woken or forced back afterwards', async (tb) => {
+  const dropped = []
+  await inputs(OPEN_STATUSES.map((status) => ['from ' + status, status]), async (label, status) => {
     const t = await waitingTask(tb, status, 'drop waiting ' + status)
     await assertFishballRefused(tb, t.id)
     const [mark, from] = [await tb.noticeMark(), await tb.call('coreBridgeCount')]
@@ -76,15 +79,17 @@ for (const status of OPEN_STATUSES) {
     assertStopThenRelease(await sessionOps(tb, from, t.s), t.s)
     await assertDroppedForGood(tb, t.id, t.version)
     await forget(tb, t.s)
-    await assertStaysDropped(tb, t, mark, [t.s], false)
+    dropped.push([label, t, mark, [t.s], false])
   })
-}
+  await assertStayDropped(tb, dropped)
+})
 
 // ================================================================= R2: the usual outcomes when core refuses (DT)
 // The fake core's refused stop / release leaves the session listed and waiting; its binding is closed by the drop,
 // so the waiting session no longer holds the dropped task (republished afterwards to prove it).
-for (const [label, answers, outcome, ops] of OP_FAILURES) {
-  row(world, 'TBOW-DT-01', label, 'R2: a waiting-blocked task, session_' + label + ': calls ' + ops.join(' then ') + ', outcome ' + outcome + ', the drop still commits for good (the session still waits, now unattached); one wake:false notice', async (tb) => {
+row(world, 'TBOW-DT-01', 'core refuses', 'R2: a waiting-blocked task per core answer — ' + OP_FAILURES.map(([label, , outcome, ops]) => 'session_' + label + ': ' + ops.join(' then ') + ', ' + outcome).join('; ') + '; target unreachable (W3: unknown, still blocked waiting_for_owner): failed — the drop still commits for good (the session still waits, now unattached; the target back does not force the task back); one wake:false notice each', async (tb) => {
+  const dropped = []
+  await inputs(OP_FAILURES, async (label, answers, outcome, ops) => {
     const t = await waitingTask(tb, STATUS.inProgress, 'drop waiting ' + label)
     await tb.call('coreSessionOps', { sessionId: t.s, answers })
     const [mark, from] = [await tb.noticeMark(), await tb.call('coreBridgeCount')]
@@ -92,19 +97,20 @@ for (const [label, answers, outcome, ops] of OP_FAILURES) {
     assert.equal(outcomes.get(t.s)?.outcome, outcome, json([...outcomes.values()]))
     assert.deepEqual((await sessionOps(tb, from, t.s)).map((c) => c.op), [...ops], 'the bridge calls')
     await assertDroppedForGood(tb, t.id, t.version)
-    await assertStaysDropped(tb, t, mark, [t.s], true)
+    dropped.push([label, t, mark, [t.s], true])
   })
-}
-row(world, 'TBOW-DT-01', 'target unreachable', 'R2 with W3: the waiting session\'s target disconnects (unknown; the task stays blocked waiting_for_owner): Drop answers 200, outcome failed, dropped for good; the target back with the session still waiting does not force the task back', async (tb) => {
-  const t = await waitingTask(tb, STATUS.inProgress, 'drop waiting unreachable')
-  await tb.call('coreTargets', { targets: [failed(TARGET.a)] })
-  await tb.taskWhen(t.id, (x) => blockedByWait(x) && stateIs(t.s, SESSION_STATE.unknown)(x), 'precondition: unknown, still blocked by the wait')
-  const mark = await tb.noticeMark()
-  const outcomes = dropAnswer(await drop(tb, await bodyOf(tb, t.id)), t.id)
-  assert.equal(outcomes.get(t.s)?.outcome, couldNotStop, json([...outcomes.values()]))
-  await assertDroppedForGood(tb, t.id, t.version)
-  await tb.call('coreTargets', { targets: [connected(TARGET.a)] })
-  await assertStaysDropped(tb, t, mark, [t.s], true)
+  await inputs([['target unreachable']], async (label) => {
+    const t = await waitingTask(tb, STATUS.inProgress, 'drop waiting unreachable')
+    await tb.call('coreTargets', { targets: [failed(TARGET.a)] })
+    await tb.taskWhen(t.id, (x) => blockedByWait(x) && stateIs(t.s, SESSION_STATE.unknown)(x), 'precondition: unknown, still blocked by the wait')
+    const mark = await tb.noticeMark()
+    const outcomes = dropAnswer(await drop(tb, await bodyOf(tb, t.id)), t.id)
+    assert.equal(outcomes.get(t.s)?.outcome, couldNotStop, json([...outcomes.values()]))
+    await assertDroppedForGood(tb, t.id, t.version)
+    await tb.call('coreTargets', { targets: [connected(TARGET.a)] })
+    dropped.push([label, t, mark, [t.s], true])
+  })
+  await assertStayDropped(tb, dropped)
 })
 row(world, 'TBOW-DT-02', 'waiting + running', 'R2: one waiting and one running session on the task: both stopped then released, both released, one wake:false notice naming both', async (tb) => {
   const t = await taskAt(tb, STATUS.inProgress, 'drop waiting and running')
@@ -121,7 +127,7 @@ row(world, 'TBOW-DT-02', 'waiting + running', 'R2: one waiting and one running s
   for (const s of [t.s, r]) assertStopThenRelease(await sessionOps(tb, from, s), s)
   await assertDroppedForGood(tb, t.id, blocked.version)
   for (const s of [t.s, r]) await forget(tb, s)
-  await assertStaysDropped(tb, { ...t, title: blocked.title }, mark, [t.s, r], false)
+  await assertStayDropped(tb, [['waiting + running', { ...t, title: blocked.title }, mark, [t.s, r], false]])
 })
 
 // A separate worker's native wait is not cleared by dropping this task.
@@ -140,9 +146,9 @@ row(world, 'TBOW-DT-03', 'independent wait', 'dropping one waiting task stops on
 })
 
 // ================================================================= R2: the lock is lifted, the other refusals stay (BVA)
-for (const [label, at] of [['version - 1', (v) => v - 1], ['version + 1', (v) => v + 1]]) {
-  row(world, 'TBOW-BVA-01', label, 'R2: a drop of the waiting-blocked task with expectedVersion ' + label + ' is still 409 stale: nothing changes, no session touched, still blocked waiting_for_owner', async (tb) => {
-    const t = await waitingTask(tb, STATUS.inProgress, 'drop waiting stale')
+row(world, 'TBOW-BVA-01', 'stale', 'R2: a drop of the waiting-blocked task with expectedVersion version - 1 and version + 1 is still 409 stale: nothing changes, no session touched, still blocked waiting_for_owner', async (tb) => {
+  const t = await waitingTask(tb, STATUS.inProgress, 'drop waiting stale')
+  await inputs([['version - 1', (v) => v - 1], ['version + 1', (v) => v + 1]], async (label, at) => {
     const before = await tb.read()
     const from = await tb.call('coreBridgeCount')
     refusedRoute(await drop(tb, { taskId: t.id, expectedVersion: at(t.version) }), ROUTE.status.conflict, CODE.stale)
@@ -150,7 +156,7 @@ for (const [label, at] of [['version - 1', (v) => v - 1], ['version + 1', (v) =>
     assert.deepEqual(await sessionOps(tb, from), [], 'no session_stop / session_release')
     assert.ok(blockedByWait(await tb.task(t.id)), 'still blocked by the wait')
   })
-}
+})
 
 // ================================================================= R4: Reopen afterwards (ST blocked(waiting) → dropped → todo)
 for (const [label, answers, relist] of [
@@ -173,7 +179,7 @@ for (const [label, answers, relist] of [
     const after = await tb.task(t.id)
     assert.deepEqual([after.status, after.version, after.sessions.length], [STATUS.todo, dropped.version + 1, 0], json(after))
     assert.notEqual(after.blockedReason, BLOCKED_REASON.waitingForOwner, json(after.blockedReason))
-    const wakes = await wakesNaming(tb, t.id, mark)
+    const wakes = await tb.wakesOf(t.id, mark)
     assert.equal(wakes.length, 1, 'one reopen wake: ' + json(wakes.map((n) => n.text)))
     assert.ok(String(wakes[0].text).includes(WAKE_TEXT.todo), 'the todo entry: ' + wakes[0].text)
   })

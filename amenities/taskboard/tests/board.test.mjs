@@ -3,8 +3,9 @@
 // task in progress), detach and release, and the owner's routes. One booted DSH with the fake core;
 // see system/USE-CASES.md (TBS-*).
 import assert from 'node:assert/strict'
-import { AUTHORED, CLOSING, CODE, FIXTURE, ROUTE, RUN_ROWS, SESSION_STATE, STATUS, TABLE, TARGET, TOOL, TOOLS, BOARD_EXTRA_KEYS, WITHDRAWN } from './system/constants.mjs'
+import { BOARD_EXTRA_KEYS, CLOSING, AUTHORED, CODE, FIXTURE, NTW, OWNER, ROUTE, ROUTINE, RUN_ROWS, SESSION_STATE, STATUS, TABLE, TARGET, TOOL, TOOLS, WITHDRAWN } from './system/constants.mjs'
 import { statusChange, refused, row, sessionOf, setWorker, worker } from './system/cases.mjs'
+import { unchanged } from './system/owner.mjs'
 import { connected, failed, json, sharedWorld } from './system/world.mjs'
 
 const world = sharedWorld('tb-board')
@@ -249,7 +250,7 @@ row(world, 'TBS-UC-02', 'exclusive', 'a second claim leaves the original binding
 
 // ---------------------------------------------------------------- the owner's routes
 // TBS-EP-05 (the owner's whole-board save) was withdrawn with the board's Edit mode (the lead's requirements of
-// 2026-11-30, A 2); a POST board now changes nothing: owner.test.mjs TBO-EP-21.
+// 2026-11-30, A 2); a POST board now changes nothing: TBO-EP-21 below.
 row(world, 'TBS-EP-06', 'tz', 'GET board?tz=<valid IANA> stores the owner\'s zone; an invalid one is not stored', async (tb) => {
   assert.equal((await tb.board('?' + ROUTE.tzParam + '=' + encodeURIComponent(FIXTURE.tz))).timeZone, FIXTURE.tz)
   await tb.get(ROUTE.board + '?' + ROUTE.tzParam + '=' + encodeURIComponent(FIXTURE.badTz))
@@ -293,7 +294,7 @@ row(world, 'TBS-ST-06', 'no review route', 'a POST to the withdrawn review route
 })
 // R-B (the lead, 2026-11-29): awaiting_review is ordinary; the user's table of 2026-11-30 (C §3.1): by hand it goes
 // to done or dropped only (→ todo / → blocked refused STATUS_TRANSITION_NOT_ALLOWED, allowed = that row). TBS-ST-08's
-// owner saves were withdrawn with Edit (A 2); the owner's way out is Drop (owner.test.mjs TBO-EP-04).
+// owner saves were withdrawn with Edit (A 2); the owner's way out is Drop (owner-drop.test.mjs TBO-EP-04).
 for (const to of [STATUS.todo, STATUS.blocked, STATUS.done, STATUS.dropped]) {
   const allowed = TABLE[STATUS.awaitingReview].includes(to)
   row(world, 'TBS-ST-08', '→ ' + to, allowed ? '(updated, ST31) Fishball moves an awaiting_review task to ' + to + ' at once (the task\'s version rises once)' : 'Fishball\'s awaiting_review → ' + to + ' is refused STATUS_TRANSITION_NOT_ALLOWED (allowed [dropped]); nothing changes', async (tb) => {
@@ -320,4 +321,44 @@ row(world, 'TBS-ST-08', '→ in_progress', 'Fishball\'s awaiting_review → in_p
   refused(await tb.tool(TOOL.update, { id, status: STATUS.inProgress }), CODE.inProgressViaRunning, { taskId: id })
   await sameRevision(tb, before)
   assert.equal((await tb.task(id)).status, STATUS.awaitingReview)
+})
+
+// Moved from owner.test.mjs (split by business area): the withdrawn owner writes and the manager guide are board-wide.
+// ================================================================= A 2: the withdrawn owner writes
+// Updated: the legal change is todo → dropped (todo → blocked is no longer a manual move, the user's table of 2026-11-30).
+row(world, 'TBO-EP-21', 'POST board', 'the withdrawn whole-board save (a legal todo → dropped) answers non-2xx and changes nothing', async (tb) => {
+  const id = await tb.addOne(FIXTURE.title('save withdrawn'))
+  const before = await tb.read()
+  const { response } = await tb.save((body) => ({ ...body, tasks: body.tasks.map((t) => (t.id === id ? { ...t, status: STATUS.dropped } : t)) }))
+  assert.ok(!ROUTE.success(response.status), 'not a save: ' + response.status + ' ' + response.text)
+  await unchanged(tb, before, id)
+})
+row(world, 'TBO-EP-21', 'POST routine', 'the withdrawn routine route (a valid daily routine) answers non-2xx and sets no routine', async (tb) => {
+  const id = await tb.addOne(FIXTURE.title('routine withdrawn'))
+  const before = await tb.read()
+  const r = await tb.post(ROUTE.routine, { taskId: id, expectedVersion: before.tasks.find((t) => t.id === id).version, routine: { maxWakesPerDay: ROUTINE.oneADay, unlimited: true } })
+  assert.ok(!ROUTE.success(r.status), 'not a routine write: ' + r.status + ' ' + r.text)
+  await unchanged(tb, before, id)
+  assert.equal((await tb.task(id)).routine ?? null, null, 'no routine set')
+})
+row(world, 'TBO-EP-21', 'GET board ?tz', 'GET board?tz=… is unchanged: the board view with a valid zone stored', async (tb) => {
+  assert.equal((await tb.board('?' + ROUTE.tzParam + '=' + encodeURIComponent(FIXTURE.tz))).timeZone, FIXTURE.tz)
+})
+
+// ================================================================= G: Fishball's guide
+const sectionOf = async (tb, sessionId) => (await tb.call('promptSections', { sessionId })).find((s) => s.name === OWNER.guideSection)
+row(world, 'TBO-EP-31', 'manager', 'the manager\'s system prompt has the "fishball-taskboard" section: it names taskboard_read, quotes, id and title, drop and reopen', async (tb) => {
+  const section = await sectionOf(tb, tb.manager)
+  assert.ok(section, 'no ' + OWNER.guideSection + ' section in the manager\'s system prompt')
+  const missing = OWNER.guide.filter(([, pattern]) => !pattern.test(section.text)).map(([what]) => what)
+  assert.deepEqual(missing, [], 'the guide: ' + section.text)
+})
+row(world, 'TBO-EP-31', 'other session', 'another DSH session has no "fishball-taskboard" section', async (tb) => {
+  assert.equal(await sectionOf(tb, await tb.session()), undefined)
+})
+// NTW (the user, 2026-12-02): the guide and taskboard_set_routine's description say a todo task never wakes Fishball.
+row(world, 'TBO-EP-32', 'guide', '(updated, PW) the guide says "' + NTW.guide.wakes + '", "' + NTW.guide.persistent + '…" and that a reopen wakes Fishball "' + NTW.guide.reopen + '"; the old "' + NTW.guide.oldWakes + '" and "' + NTW.guide.oldReopen + '" are gone', async (tb) => {
+  const text = (await sectionOf(tb, tb.manager))?.text ?? ''
+  for (const line of [NTW.guide.wakes, NTW.guide.persistent, NTW.guide.reopen]) assert.ok(text.includes(line), 'the line "' + line + '": ' + text)
+  for (const line of [NTW.guide.oldWakes, NTW.guide.oldReopen]) assert.ok(!text.includes(line), 'no old line "' + line + '": ' + text)
 })

@@ -7,16 +7,15 @@
 // release still approves); the owner line and the notice name each session's outcome. One booted DSH with the fake
 // core; see USE-CASES.md "The owner's Approve" (TBA-*).
 import assert from 'node:assert/strict'
-import { APPROVE, CODE, FAKE_CORE, FIELD, INVENTORY, OWNER, REVIEW_DECISION, ROUTE, SESSION_STATE, STATUS, TARGET, FIXTURE, TOOL, WAKE_TEXT } from './system/constants.mjs'
-import { listPage, refused, row, statusChange, sessionOf, setWorker, worker } from './system/cases.mjs'
-import { BAD_BODIES, OP_FAILURES, activityHas, approve, assertStopThenRelease, approveBodyOf, closeRouteAnswer, closedTask, openTask, refusedRoute, reopen, reopenBodyOf, reviewTask, sessionOps, unchanged } from './system/owner.mjs'
+import { APPROVE, CLOSED_STATUSES, CODE, FAKE_CORE, INVENTORY, OWNER, REVIEW_DECISION, ROUTE, SESSION_STATE, STATUS, TARGET, FIXTURE, TOOL, WAKE_TEXT } from './system/constants.mjs'
+import { inputs, listPage, refused, row, statusChange, setWorker, worker } from './system/cases.mjs'
+import { BAD_BODIES, BAD_REVIEW_BODIES, OP_FAILURES, activityHas, approve, assertStopThenRelease, approveBodyOf, closeRouteAnswer, closedTask, openTask, refusedRoute, reopen, reopenBodyOf, reviewTask, sessionOps, unchanged } from './system/owner.mjs'
 import { ask, stateIs, taskAt, whenBlocked } from './system/waiting.mjs'
-import { failed, json, sharedWorld } from './system/world.mjs'
+import { failed, isWake, json, sharedWorld } from './system/world.mjs'
 
 const world = sharedWorld('tb-owner-approve')
 /** C §2 statuses other than awaiting_review: each refused (EP). */
 const NOT_AWAITING = Object.freeze([STATUS.todo, STATUS.inProgress, STATUS.blocked, STATUS.done, STATUS.dropped])
-const CLOSED = Object.freeze([STATUS.done, STATUS.dropped])
 
 const { released, stopped, detached, failed: couldNotStop } = OWNER.outcome
 
@@ -24,7 +23,7 @@ const { released, stopped, detached, failed: couldNotStop } = OWNER.outcome
  * A task of `status`: closed ones without a session (closedTask), awaiting_review without a session (reviewTask:
  * attach → in_progress → awaiting_review → detach, the user's table of 2026-11-30), the others as openTask.
  */
-const taskOf = (tb, label, status) => (CLOSED.includes(status) ? closedTask(tb, label, status) : status === STATUS.awaitingReview ? reviewTask(tb, label) : openTask(tb, label, status))
+const taskOf = (tb, label, status) => (CLOSED_STATUSES.includes(status) ? closedTask(tb, label, status) : status === STATUS.awaitingReview ? reviewTask(tb, label) : openTask(tb, label, status))
 /** An awaiting_review task without a session (`options` as reviewTask), the manager quiet; answers its id. */
 async function awaiting(tb, label, options) {
   const id = await reviewTask(tb, label, options)
@@ -65,19 +64,38 @@ function assertApprovedActivity(t, lines = []) {
  * one "  · " line per session (`lines`; none without a session).
  */
 async function assertOneNotice(tb, id, title, mark) {
-  const decision = APPROVE.decisionNotice(title, id)
   await tb.ownerTurn()
+  await assertDecisionNotice(tb, id, title, mark)
+}
+/** AP: assertOneNotice's checks once the owner turn ran (one turn may serve several approved tasks). */
+async function assertDecisionNotice(tb, id, title, mark) {
+  const decision = APPROVE.decisionNotice(title, id)
   const named = await namingAfterQuiet(tb, id, mark)
   assert.equal(named.filter((n) => n.text.includes(decision)).length, 1, 'one information-only decision in the coordinator batch: ' + json(named))
-  assert.equal(named.filter((n) => n.wake === true).length, 1, 'no duplicate or recurring wake once Done')
+  assert.equal(named.filter(isWake).length, 1, 'no duplicate or recurring wake once Done')
 }
 /**
- * C §3.1 Approve, the shared close: approves `id` at its current version and checks the close — one answer entry per
- * attached session, done at a higher version with no session left, the status line, and the owner line and the one
- * notice each naming every session's outcome in the answer's order. Answers {...the answer, outcomes, from} (`from`:
- * the bridge-call index before the approve).
+ * C §3.1 Approve, the shared close, for each [label, id] of `closes`: approves the task at its current version and
+ * checks the close — one answer entry per attached session, done at a higher version with no session left, the status
+ * line, and the owner line and the one notice each naming every session's outcome in the answer's order. One owner turn
+ * after all the approvals serves every notice check (each task is named on its own), so a table pays one wake gap.
+ * Answers [label, {...the answer, outcomes, from}] per close (`from`: the bridge-call index before its approve).
  */
-async function approveClose(tb, id) {
+async function approveCloses(tb, closes) {
+  const done = []
+  await inputs(closes, async (label, id) => done.push([label, id, await approveCommit(tb, id)]))
+  await tb.ownerTurn()
+  await inputs(done, async (label, id, { answer, before, mark }) => {
+    await assertDecisionNotice(tb, id, before.title, mark)
+    for (const session of answer.sessions.filter((s) => [stopped, couldNotStop].includes(s.outcome))) {
+      const notices = await tb.noticesOf(id, mark)
+      assert.ok(notices.some((n) => !n.wake && n.text.includes(OWNER.sessionLine(session.sessionId, session.targetId, session.outcome))), 'cleanup failure is reported separately')
+    }
+  })
+  return done.map(([label, , { answer, from }]) => [label, { ...answer, from }])
+}
+/** One close of approveCloses up to its notice: answers {answer, before, mark, from}. */
+async function approveCommit(tb, id) {
   await tb.quiet()
   const before = await tb.task(id)
   const [mark, from] = [await tb.noticeMark(), await tb.call('coreBridgeCount')]
@@ -88,13 +106,10 @@ async function approveClose(tb, id) {
   assert.ok(after.version > before.version, 'a higher version: ' + json([before.version, after.version]))
   const lines = answer.sessions.map((x) => OWNER.sessionLine(x.sessionId, x.targetId, x.outcome))
   assertApprovedActivity(after, lines)
-  await assertOneNotice(tb, id, before.title, mark)
-  for (const session of answer.sessions.filter((s) => [stopped, couldNotStop].includes(s.outcome))) {
-    const notices = await tb.noticesOf(id, mark)
-    assert.ok(notices.some((n) => !n.wake && n.text.includes(OWNER.sessionLine(session.sessionId, session.targetId, session.outcome))), 'cleanup failure is reported separately')
-  }
-  return { ...answer, from }
+  return { answer, before, mark, from }
 }
+/** approveCloses of one task; answers its {...the answer, outcomes, from}. */
+const approveClose = async (tb, id) => (await approveCloses(tb, [['approve', id]]))[0][1]
 /** C §3.1: the answer's entry of session `s`: its outcome, bindingId and target a. */
 function assertEntry(outcomes, s, outcome, bindingId) {
   const e = outcomes.get(s)
@@ -132,14 +147,15 @@ row(world, 'TBA-EP-02', 'awaiting_review', 'POST approve of an awaiting_review t
 })
 
 // ================================================================= AP: bad requests (EP, BVA)
-for (const [label, make, field] of BAD_BODIES) {
-  row(world, 'TBA-EP-03', label, 'POST approve with ' + label + ' is 400 invalid-input' + (field ? ' (field ' + field + ' when named)' : '') + '; nothing changes, no notice', async (tb) => {
-    const id = await awaiting(tb, 'approve bad')
+const APPROVE_BAD_BODIES = Object.freeze([...BAD_BODIES, ...BAD_REVIEW_BODIES])
+row(world, 'TBA-EP-03', 'malformed bodies', 'POST approve with each malformed body (' + APPROVE_BAD_BODIES.map(([label]) => label).join('; ') + ') is 400 invalid-input, naming its field when the answer names one; nothing changes, no notice', async (tb) => {
+  const id = await awaiting(tb, 'approve bad')
+  await inputs(APPROVE_BAD_BODIES, async (label, make, field) => {
     const [before, mark] = [await tb.read(), await tb.noticeMark()]
     refusedRoute(await approve(tb, make(await approveBodyOf(tb, id))), ROUTE.status.badRequest, CODE.invalidInput, field)
     await assertNothing(tb, before, id, mark)
   })
-}
+})
 row(world, 'TBA-EP-04', 'unknown task', 'POST approve of an unknown task id is 404 not-found, field taskId; no revision', async (tb) => {
   const before = await tb.read()
   const r = await approve(tb, { taskId: FIXTURE.oldId(998), expectedVersion: 1, reviewId: APPROVE.noReview })
@@ -192,7 +208,7 @@ row(world, 'TBA-ST-01', 'awaiting_review → done → todo', 'awaiting_review �
   assert.deepEqual([after.status, after.version], [STATUS.todo, v0 + 2], json(after))
   assertApprovedActivity(after)
   assert.ok(activityHas(after, OWNER.statusLine(STATUS.done, STATUS.todo)), json(after.activity))
-  const wakes = (await namingAfterQuiet(tb, id, mark)).filter((n) => n.wake === true)
+  const wakes = (await namingAfterQuiet(tb, id, mark)).filter(isWake)
   assert.equal(wakes.length, 1, 'one reopen wake: ' + json(wakes.map((n) => n.text)))
   assert.ok(String(wakes[0].text).includes(WAKE_TEXT.todo), wakes[0].text)
   statusChanged(await approve(tb, await approveBodyOf(tb, id)), STATUS.todo)
@@ -228,11 +244,23 @@ for (const [label, start, from] of [
     assert.deepEqual(await sessionOps(tb, ops), [], 'no session_stop / session_release')
   })
 }
-row(world, 'TBA-DT-02', 'idle, ok', 'an awaiting_review task with one idle unshared session: Approve 200 {ok, revision, task, sessions}; session_stop then session_release (non-empty reason) through its target\'s bridge, outcome released; done at a higher version with no session; the owner line and the one notice name "session <id> on <target>: stopped and released to the user"', async (tb) => {
-  const t = await taskAt(tb, STATUS.awaitingReview, 'approve idle')
-  const { outcomes, from } = await approveClose(tb, t.id)
-  assertEntry(outcomes, t.s, released, t.bindingId)
-  assertStopThenRelease(await sessionOps(tb, from, t.s), t.s)
+// C §3.1 (E 2): ok, and each failing core answer (OP_FAILURES) of the one idle unshared session; one table case.
+const CLOSE_ANSWERS = Object.freeze([['idle, ok', {}, released, FAKE_CORE.sessionOps], ...OP_FAILURES])
+row(world, 'TBA-DT-02', 'core answers', 'an awaiting_review task with one idle unshared session, per core answer (' + CLOSE_ANSWERS.map(([label, , outcome]) => label + ' → ' + outcome).join('; ') + '): Approve 200 {ok, revision, task, sessions}; the calls made (ok: session_stop then session_release with a non-empty reason through its target\'s bridge); the task approved (done at a higher version, no session); the owner line and the one notice name "session <id> on <target>: <outcome text>"', async (tb) => {
+  const cases = []
+  for (const [label, answers, outcome, ops] of CLOSE_ANSWERS) {
+    const t = await taskAt(tb, STATUS.awaitingReview, 'approve ' + label)
+    await tb.call('coreSessionOps', { sessionId: t.s, answers })
+    cases.push([label, t, outcome, ops])
+  }
+  const closed = new Map(await approveCloses(tb, cases.map(([label, t]) => [label, t.id])))
+  await inputs(cases, async (label, t, outcome, ops) => {
+    const { outcomes, from } = closed.get(label)
+    assertEntry(outcomes, t.s, outcome, t.bindingId)
+    const calls = await sessionOps(tb, from, t.s)
+    assert.deepEqual(calls.map((c) => c.op), [...ops], 'the bridge calls')
+    if (outcome === released) assertStopThenRelease(calls, t.s)
+  })
 })
 row(world, 'TBA-DT-02', 'target unreachable', 'an unverifiable worker leaves the review pending without cleanup', async (tb) => {
   const t = await taskAt(tb, STATUS.awaitingReview, 'approve unreachable')
@@ -262,29 +290,22 @@ row(world, 'R3-P1-3:', 'approve, 100 listed (a full page)', 'an awaiting_review 
     assert.deepEqual(await sessionOps(tb, from, t.s), [], 'an unverified worker is not touched')
   } finally { await page.restore() }
 })
-for (const [label, answers, outcome, ops] of OP_FAILURES) {
-  row(world, 'TBA-DT-02', label, 'session_' + label + ' (fake core): calls ' + ops.join(' then ') + ', outcome ' + outcome + '; the task is still approved (done, the binding closed); the owner line and the one notice name the session as ' + outcome, async (tb) => {
-    const t = await taskAt(tb, STATUS.awaitingReview, 'approve ' + label)
-    await tb.call('coreSessionOps', { sessionId: t.s, answers })
-    const { outcomes, from } = await approveClose(tb, t.id)
-    assertEntry(outcomes, t.s, outcome, t.bindingId)
-    assert.deepEqual((await sessionOps(tb, from, t.s)).map((c) => c.op), [...ops], 'the bridge calls')
-  })
-}
-for (const status of [STATUS.inProgress, STATUS.blocked, STATUS.awaitingReview, STATUS.done]) {
-  row(world, 'TBA-DT-03', 'other task ' + status, 'closing only affects its own worker, not a different task', async (tb) => {
-    const t = await taskAt(tb, STATUS.awaitingReview, 'isolated close')
-    const other = await taskAt(tb, status, 'different worker')
-    await tb.quiet()
-    const before = await tb.task(other.id)
-    const from = await tb.call('coreBridgeCount')
-    await approveClose(tb, t.id)
-    assert.equal((await tb.task(t.id)).status, STATUS.done)
-    const workFacts = ({ wake: { lastAt: _lastAt, ...wake }, activity, ...task }) => ({ ...task, wake, activity: activity.filter(({ kind }) => kind !== 'wake') })
-    assert.deepEqual(workFacts(await tb.task(other.id)), workFacts(before), 'other task and binding unchanged apart from ordinary reminder bookkeeping')
+row(world, 'TBA-DT-03', 'other tasks', 'closing only affects its own worker: other tasks at in_progress, blocked, awaiting_review and done keep their task and binding (apart from ordinary reminder bookkeeping) and their workers are not cleaned up', async (tb) => {
+  const t = await taskAt(tb, STATUS.awaitingReview, 'isolated close')
+  const others = []
+  for (const status of [STATUS.inProgress, STATUS.blocked, STATUS.awaitingReview, STATUS.done]) others.push([status, await taskAt(tb, status, 'different worker')])
+  await tb.quiet()
+  const before = new Map()
+  for (const [, other] of others) before.set(other.id, await tb.task(other.id))
+  const from = await tb.call('coreBridgeCount')
+  await approveClose(tb, t.id)
+  assert.equal((await tb.task(t.id)).status, STATUS.done)
+  const workFacts = ({ wake: { lastAt: _lastAt, ...wake }, activity, ...task }) => ({ ...task, wake, activity: activity.filter(({ kind }) => kind !== 'wake') })
+  await inputs(others, async (status, other) => {
+    assert.deepEqual(workFacts(await tb.task(other.id)), workFacts(before.get(other.id)), 'other task and binding unchanged apart from ordinary reminder bookkeeping')
     assert.deepEqual(await sessionOps(tb, from, other.s), [], 'no cleanup of the other worker')
   })
-}
+})
 row(world, 'TBA-DT-04', 'three sessions', 'one review closes three sessions with released, failed and stopped outcomes', async (tb) => {
   const t = await taskAt(tb, STATUS.inProgress, 'approve mixed')
   const [refusing, unreleased] = [await worker(tb), await worker(tb)]

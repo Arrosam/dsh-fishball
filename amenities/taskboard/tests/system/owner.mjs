@@ -1,11 +1,11 @@
 /**
- * Shared steps and oracle checks of the owner's Drop / Reopen rows (owner.test.mjs; the lead's
+ * Shared steps and oracle checks of the owner's Drop / Reopen rows (owner-drop.test.mjs, owner-reopen.test.mjs, owner-action-delivery.test.mjs; the lead's
  * requirements of 2026-11-30, E and F). Test data and harness steps only; every expected value comes
  * from ./constants.mjs (the requirements), never from the implementation.
  */
 import assert from 'node:assert/strict'
-import { APPROVE, FAKE_CORE, FIXTURE, OWNER, ROUTE, STATUS, TARGET, TOOL } from './constants.mjs'
-import { statusChange, worker } from './cases.mjs'
+import { APPROVE, CODE, FAKE_CORE, FIXTURE, OWNER, ROUTE, STATUS, TARGET, TOOL, WAKE_ENTRY, WAKE_TEXT } from './constants.mjs'
+import { inputs, row, statusChange, worker } from './cases.mjs'
 import { json } from './world.mjs'
 
 export const drop = (tb, body) => tb.post(ROUTE.drop, body)
@@ -139,8 +139,6 @@ export const dropAnswer = (r, id) => closeRouteAnswer(r, id, STATUS.dropped)
 /** Whether the task's activity has an entry of kind `kind` (or any kind) whose text includes `text`. */
 export const activityHas = (task, text, kind) => (task?.activity ?? []).some((a) => (kind === undefined || a.kind === kind) && String(a.text ?? '').includes(text))
 // ================================================================= AP: the owner's Approve (owner-approve.test.mjs)
-// Appended (merge hygiene with taskboard-done-ignores-wait, the lead 2026-11-30); owner.test.mjs keeps its own
-// BAD_DROP_BODIES, which this list restates row for row, so both may share it once the branches meet.
 /** AP: the owner's Approve. */
 export const approve = (tb, body) => tb.post(APPROVE.route, body)
 /** V3: reviewId is mandatory; a task without a review gets the test-data id (its status refuses it). */
@@ -149,8 +147,9 @@ export async function approveBodyOf(tb, id, extra = {}) {
   return { taskId: id, expectedVersion: version, reviewId: review?.id ?? APPROVE.noReview, ...extra }
 }
 /**
- * Q E 1, F, AP: the request bodies an owner write refuses 400 invalid-input — not a record, taskId missing or not a
- * string, expectedVersion not a safe integer — as [label, make(valid body), the field named when the answer names one].
+ * Q E 1, F, AP: the request bodies every owner write by task version (Drop, Reopen, Approve) refuses 400 invalid-input —
+ * not a record, taskId missing or not a string, expectedVersion not a safe integer — as [label, make(valid body), the
+ * field named when the answer names one]. A rebuilt body keeps only the members its row names (reviewId: Approve's).
  */
 export const BAD_BODIES = Object.freeze([
   ['body null', () => null, undefined],
@@ -159,10 +158,74 @@ export const BAD_BODIES = Object.freeze([
   ['taskId missing', (b) => ({ expectedVersion: b.expectedVersion, reviewId: b.reviewId }), OWNER.field.taskId],
   ['taskId a number', (b) => ({ ...b, taskId: 42 }), OWNER.field.taskId],
   ['expectedVersion missing', (b) => ({ taskId: b.taskId, reviewId: b.reviewId }), OWNER.field.expectedVersion],
-  ['reviewId missing', (b) => ({ taskId: b.taskId, expectedVersion: b.expectedVersion }), OWNER.field.reviewId],
-  ['reviewId empty', (b) => ({ ...b, reviewId: '' }), OWNER.field.reviewId],
   ['expectedVersion 1.5', (b) => ({ ...b, expectedVersion: 1.5 }), OWNER.field.expectedVersion],
   ['expectedVersion "1"', (b) => ({ ...b, expectedVersion: String(b.expectedVersion) }), OWNER.field.expectedVersion],
   ['expectedVersion MAX_SAFE_INTEGER + 1', (b) => ({ ...b, expectedVersion: Number.MAX_SAFE_INTEGER + 1 }), OWNER.field.expectedVersion],
   ['expectedVersion null', (b) => ({ ...b, expectedVersion: null }), OWNER.field.expectedVersion],
 ])
+/** V3 (the lead, 2026-12-04): Approve's reviewId is mandatory: the bodies only Approve refuses on top of BAD_BODIES. */
+export const BAD_REVIEW_BODIES = Object.freeze([
+  ['reviewId missing', (b) => ({ taskId: b.taskId, expectedVersion: b.expectedVersion }), OWNER.field.reviewId],
+  ['reviewId empty', (b) => ({ ...b, reviewId: '' }), OWNER.field.reviewId],
+])
+/** BVA around the task's version: a safe integer that differs is stale (0, -1, v - 1, v + 1, MAX_SAFE_INTEGER). */
+export const STALE_VERSIONS = Object.freeze([
+  ['version - 1', (v) => v - 1], ['version + 1', (v) => v + 1], ['0', () => 0], ['-1', () => -1], ['MAX_SAFE_INTEGER', () => Number.MAX_SAFE_INTEGER],
+])
+/**
+ * E 1, F: the refusals Drop and Reopen share, one case per table: every BAD_BODIES body 400 invalid-input, every
+ * STALE_VERSIONS version 409 stale, an unknown task 404 not-found; none changes the board. `ids` {bodies, stale,
+ * unknown}; `subject(tb)` makes a task the route would otherwise accept; `body(tb, id)` its valid body.
+ */
+export function versionedWriteRefusals(world, { route, call, ids, subject, body }) {
+  row(world, ids.bodies, 'malformed bodies', 'POST ' + route + ' with each malformed body (' + BAD_BODIES.map(([label]) => label).join('; ') + ') is 400 invalid-input, naming its field when the answer names one; nothing changes', async (tb) => {
+    const id = await subject(tb)
+    await inputs(BAD_BODIES, async (label, make, field) => {
+      const before = await tb.read()
+      refusedRoute(await call(tb, make(await body(tb, id))), ROUTE.status.badRequest, CODE.invalidInput, field)
+      await unchanged(tb, before, id)
+    })
+  })
+  row(world, ids.stale, 'stale versions', 'POST ' + route + ' with expectedVersion ' + STALE_VERSIONS.map(([label]) => label).join(', ') + ' (each a safe integer ≠ the version) is 409 stale; nothing changes', async (tb) => {
+    const id = await subject(tb)
+    await inputs(STALE_VERSIONS, async (label, at) => {
+      const before = await tb.read()
+      const valid = await body(tb, id)
+      refusedRoute(await call(tb, { ...valid, expectedVersion: at(valid.expectedVersion) }), ROUTE.status.conflict, CODE.stale)
+      await unchanged(tb, before, id)
+    })
+  })
+  row(world, ids.unknown, 'unknown task', 'POST ' + route + ' of an unknown task id is 404 not-found', async (tb) => {
+    const valid = await body(tb, await subject(tb))
+    const before = await tb.read()
+    refusedRoute(await call(tb, { ...valid, taskId: FIXTURE.oldId(999), expectedVersion: 1 }), ROUTE.status.notFound, CODE.notFound)
+    await unchanged(tb, before)
+  })
+}
+
+// ================================================================= F: the reopen wake (owner-reopen, owner-action-delivery)
+/** F: the reopen wake notices naming the task since `mark` (after quiet). */
+export async function reopenWakes(tb, id, mark) { await tb.quiet(); return tb.wakesOf(id, mark) }
+/** F: the entry of the todo wake for `task` inside `text`, and the owner's instruction on a line of its own. */
+export function assertReopenWake(text, task, instruction) {
+  text = String(text)
+  assert.ok(text.includes(task.id), 'the wake names the task id: ' + text)
+  assert.ok(text.includes(JSON.stringify(task.title)), 'the title JSON-quoted: ' + text)
+  assert.ok(text.includes(WAKE_ENTRY.head(task.id, task.title, STATUS.todo)), 'the entry head (V3: no percent): ' + text)
+  assert.ok(!text.includes(WAKE_ENTRY.percent), 'no percent: ' + text)
+  assert.ok(text.includes(WAKE_TEXT.todo), 'the todo instruction: ' + text)
+  // The user's table of 2026-11-30 (later revision): the reopen wake's todo text ends "You may also mark it dropped."
+  assert.ok(text.includes(OWNER.reopenWakeEnd), 'the reopen wake says "' + OWNER.reopenWakeEnd + '": ' + text)
+  assert.ok(!text.includes(OWNER.oldReopenWakeEnd), 'no longer "' + OWNER.oldReopenWakeEnd + '": ' + text)
+  if (instruction === undefined) return
+  const quoted = JSON.stringify(instruction)
+  const lines = text.split('\n').filter((l) => l.includes(quoted))
+  assert.ok(lines.length >= 1, 'the owner\'s instruction JSON-quoted: ' + text)
+  assert.ok(lines.some((l) => !l.includes(task.id) && !l.includes(WAKE_TEXT.todo)), 'the instruction on its own line: ' + text)
+}
+/** F: exactly one reopen wake naming `id` since `mark`, with the todo entry and (when given) the instruction. */
+export async function assertOneReopenWake(tb, id, mark, instruction) {
+  const wakes = await reopenWakes(tb, id, mark)
+  assert.equal(wakes.length, 1, 'one reopen wake: ' + json(wakes.map((n) => n.text)))
+  assertReopenWake(wakes[0].text, await tb.task(id), instruction)
+}
