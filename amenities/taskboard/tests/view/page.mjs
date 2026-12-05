@@ -23,7 +23,7 @@ import { STAND_IN, frontendAssets } from 'fishball-test-helpers/dsh-primitives'
 import { exportPath } from 'fishball-test-helpers/packages'
 import { findAll, textOf, walk } from 'fishball-test-helpers/react-shim'
 import { createWorld, loadPage } from 'fishball-test-helpers/scripted-page'
-import { BOUND, FIXTURE, HARNESS, HOOK, PAGE_STREAM, RIGHT_SIDEBAR, TASKBOARD, V3 } from './constants.mjs'
+import { BOUND, FIXTURE, HARNESS, HOOK, MOTION, PAGE_STREAM, RIGHT_SIDEBAR, TASKBOARD, V3 } from './constants.mjs'
 
 // ------------------------------------------------------------------------------- board data (C §3, §4)
 
@@ -120,9 +120,11 @@ export function throwingQuoteSpy() {
  * `tab.fetches()`); unanswered routes are 404. V3: Home shows no task card, so after the first frame the tab opens the
  * Project `open` (default the Default Project; null stays at Home) by pressing its folder rows from Home.
  */
-export async function boardTab(t, { sessionId = FIXTURE.manager, quotes = quoteSpy(), lang = 'en', hostRefs = true, open = V3.defaultId } = {}) {
+export async function boardTab(t, { sessionId = FIXTURE.manager, quotes = quoteSpy(), lang = 'en', hostRefs = true, open = V3.defaultId, media } = {}) {
   // hostRefs: a ref'd host element (the heading the Approve row watches) gets a page DOM element with focus().
   const w = createWorld({ lang, hostRefs, clients: [{ id: TASKBOARD.moduleId, file: exportPath(TASKBOARD.package, TASKBOARD.clientExport) }] })
+  // MOTION: what the page's matchMedia answers ((query) => boolean; the reduced-motion rows), when given.
+  if (media) w.media = media
   if (hostRefs) {
     const element = w.dom.Element.prototype
     Object.defineProperty(element, 'ownerDocument', { get: () => w.document })
@@ -351,9 +353,9 @@ function reactStyled(nodes) {
 /**
  * The tab's current screen laid out in Chromium in a wrapper `width` CSS px wide. `steps(page)` runs
  * with `page.evaluate(fn, arg)`, `page.forcePseudo(selector, states)` and `page.screenshot(file)`;
- * its value is returned. The tab closes afterwards.
+ * its value is returned. The tab closes afterwards. `reducedMotion` emulates prefers-reduced-motion: reduce.
  */
-export async function inChromium(tab, { theme, width }, steps) {
+export async function inChromium(tab, { theme, width, reducedMotion = false }, steps) {
   const wrapper = { tag: 'div', props: { [FIXTURE.tabAttr]: '', style: { width: width + 'px' } }, children: reactStyled(tab.tree()) }
   const html = documentOf({ tree: [wrapper], sheets: tab.sheets(), dark: theme.dark })
   const { devtools } = await sharedBrowser()
@@ -363,6 +365,8 @@ export async function inChromium(tab, { theme, width }, steps) {
     const send = (method, params = {}) => devtools.send(method, params, sessionId)
     await send('Emulation.setDeviceMetricsOverride', { width: width + BOUND.tabPx, height: HARNESS.viewportHeight, deviceScaleFactor: 1, mobile: false })
     await send('Page.enable')
+    // MOTION: the reduced-motion rows emulate the owner's "reduce motion" setting before the document loads.
+    if (reducedMotion) await send('Emulation.setEmulatedMedia', { features: [MOTION.reduce.feature] })
     const { frameTree } = await send('Page.getFrameTree')
     await send('Page.setDocumentContent', { frameId: frameTree.frame.id, html })
     const page = {

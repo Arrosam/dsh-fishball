@@ -351,9 +351,35 @@ export const DIR = Object.freeze({
 export const TIP = Object.freeze({
   hook: 'data-fishball-quote-tip', role: 'status',
   text: Object.freeze({ en: 'Quoted', zh: '已引用' }),
-  presentMs: 1400, goneMs: 1600,
+  /**
+   * Updated, MOTION (feature 3): the tip stays ~1500 ms, then leaves with the 100 ms exit before it is removed, so it is
+   * gone by stay + exit + harness slack (1700 ms); under reduced motion it is just removed (gone by reducedGoneMs).
+   */
+  presentMs: 1400, goneMs: 1700, reducedGoneMs: 1600,
+  /** Harness: how often the tip is read while it leaves. */
+  pollMs: 10,
   /** Test reading of "just above": the tip's bottom edge within this many px above the point (rendered rows). */
   abovePx: 48, slackPx: 2,
+})
+/**
+ * MOTION: transition animations (the owner's requirements of 2026-12-06, relayed by the lead, feature 3): CSS only, shared
+ * classes in the tab's one style element; tokens enter 160 ms ease-out, exit 100 ms ease-in, move 160 ms ease-out, change
+ * (recolor and controls' colour / state) 120 ms; none animate under prefers-reduced-motion: reduce. Motion classes are
+ * transient (removed when the animation ends).
+ */
+export const MOTION = Object.freeze({
+  styleId: 'fishball-taskboard-style',
+  cls: Object.freeze({ enter: 'fb-tb-enter', exit: 'fb-tb-exit', move: 'fb-tb-move', recolor: 'fb-tb-recolor' }),
+  token: Object.freeze({
+    enter: Object.freeze({ ms: 160, easing: 'ease-out' }), exit: Object.freeze({ ms: 100, easing: 'ease-in' }),
+    move: Object.freeze({ ms: 160, easing: 'ease-out' }), recolor: Object.freeze({ ms: 120 }),
+  }),
+  controlMs: 120,
+  /** Home's own controls whose colour / state changes transition (test reading: a pulse numeral and a row title). */
+  controls: Object.freeze(['[data-fishball-pulse]', '[data-fishball-home-row] [data-fishball-quote]']),
+  reduce: Object.freeze({ pattern: /prefers-reduced-motion\s*:\s*reduce/, feature: Object.freeze({ name: 'prefers-reduced-motion', value: 'reduce' }) }),
+  /** Harness only: how long the scripted page may take to add a transient class (the longest token plus slack). */
+  settleMs: 400,
 })
 /**
  * R3: the independent review's regressions (relayed by the lead, 2026-12-06), from C §4 and the owner's requirements:

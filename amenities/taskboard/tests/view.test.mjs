@@ -4,7 +4,7 @@
 // Approve (C §4, docs/proposals/taskboard-approve/), V3 Projects (docs/design/taskboard-v3/) and the Home cockpit
 // (docs/design/taskboard-home/). See view/cases.mjs, view/card-cases.mjs, view/quote-cases.mjs, view/owner-action-cases.mjs, view/approve-cases.mjs,
 // view/project-cases.mjs, view/home-cases.mjs, the title bar and directory (view/directory-cases.mjs), the quote tip
-// (view/quote-tip-cases.mjs) and USE-CASES.md "View".
+// (view/quote-tip-cases.mjs), transition animations (view/motion-cases.mjs) and USE-CASES.md "View".
 import { registerCornerCases } from './view/cases.mjs'
 import { registerCardCases } from './view/card-cases.mjs'
 import { registerQuoteCases } from './view/quote-cases.mjs'
@@ -15,6 +15,7 @@ import { registerHomeCases } from './view/home-cases.mjs'
 import { registerDirectoryCases } from './view/directory-cases.mjs'
 import { registerQuoteTipCases } from './view/quote-tip-cases.mjs'
 import { registerFeedCases } from './view/feed-cases.mjs'
+import { registerMotionCases } from './view/motion-cases.mjs'
 
 registerCornerCases()
 registerCardCases()
@@ -26,3 +27,4 @@ registerHomeCases()
 registerDirectoryCases()
 registerQuoteTipCases()
 registerFeedCases()
+registerMotionCases()

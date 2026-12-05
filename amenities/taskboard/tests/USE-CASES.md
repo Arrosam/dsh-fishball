@@ -82,6 +82,18 @@ Withdrawn with PW: TBW-V3-03 (a board-only stop did not re-wake edited work: the
 | TBQT-EP-01, EP-02 | view | EP | quote button, plain card click, keyboard activation, Home row title: one quote each, the tip anchored at the point (root coordinates) or the control's centre; zh 已引用 |
 | TBQT-BVA-02 | view | BVA | rendered 360 / 320 px: the drawn tip's bottom just above its anchor, spanning its x |
 | TBQ-ST-02, ST-03 | view | — | (updated) success: no "Quoted task" line, the tip; refusal (false, throws, no inputActions): the old line, no tip |
+| TBQT-BVA-01, TBD-ST-06 | view | BVA | (updated, MOTION) the tip stays ~1500 ms and leaves with the 100 ms exit: present at 1.4 s, gone by 1.7 s (was 1.6 s) |
+| TBQT-ST-01, ST-02 | view | ST, DT | (MOTION) the tip enters wearing fb-tb-enter, is there at 1.4 s, wears fb-tb-exit while leaving, gone by 1.7 s; with reduced motion (the page's matchMedia) never fb-tb-exit, gone by 1.6 s |
+
+## MOTION: transition animations (new; the owner's requirements of 2026-12-06, relayed by the lead, feature 3)
+
+| ids | file | technique | what |
+|---|---|---|---|
+| TBM-EP-01 | view (view/motion-cases.mjs) | EP | one style#fishball-taskboard-style defines fb-tb-enter / exit / move / recolor and a prefers-reduced-motion: reduce rule |
+| TBM-EP-02 | view | EP | rendered probes: enter 160 ms ease-out, exit 100 ms ease-in, move 160 ms ease-out (running), recolor 120 ms; Home's pulse numeral and row title transition over 120 ms |
+| TBM-DT-01, DT-02 | view | DT | rendered with emulated reduced motion: no class or control animates or transitions, nothing runs; a status change under reduced motion (the page's matchMedia): the card in its new section, nothing runs |
+
+Not covered here, verified by lab video evidence (the lead's decision of 2026-12-06): frame-driven row motion — a card's move + recolor on a status change, a card entering, the leaving card's inert clone and its removal. The board measures them from real layout and Animation.finished on page elements; the scripted page has no layout and draws only ref'd elements, and the rendered rows are a static snapshot with no client script, so no frame-driven layout harness exists.
 
 ## TBP3 procedures (new)
 

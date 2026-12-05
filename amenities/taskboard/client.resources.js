@@ -15,7 +15,21 @@ window.__ModuleLoader__.load({
         kind: 'fishball-taskboard',
         waitingSlot: 'fishball.waiting.row',
         feedbackChars: 500,
-        motion: Object.freeze({ query: '(prefers-reduced-motion: reduce)', durationMs: 160, easing: 'ease-out', entryPx: 6 }),
+        /**
+         * The board's motion tokens (the owner, 2026-12-06): what appears, leaves, moves and changes colour or
+         * state, as CSS (client.style.js, one class per motion); the scrollport only measures and adds the
+         * classes. `fromY` and `fromTone` are the custom properties a move reads: where the row was and its
+         * status colour then. Reduced motion turns every one off.
+         */
+        motion: Object.freeze({
+          query: '(prefers-reduced-motion: reduce)',
+          enter: Object.freeze({ ms: 160, easing: 'ease-out' }),
+          exit: Object.freeze({ ms: 100, easing: 'ease-in' }),
+          move: Object.freeze({ ms: 160, easing: 'ease-out' }),
+          change: Object.freeze({ ms: 120 }),
+          entryPx: 6,
+          fromY: '--fb-tb-from-y', fromTone: '--fb-tb-from-tone',
+        }),
         route: Object.freeze({
           board: 'api/fishball-taskboard/board', events: 'api/fishball-taskboard/events',
           settings: 'api/fishball-taskboard/settings', models: 'api/fishball-taskboard/models',
@@ -271,6 +285,8 @@ window.__ModuleLoader__.load({
           homeList: 'fb-tb-home-list', homeRow: 'fb-tb-home-row', rowDot: 'fb-tb-row-dot', rowTitle: 'fb-tb-row-title', rowMeta: 'fb-tb-row-meta', rowPath: 'fb-tb-row-path', rowState: 'fb-tb-row-state',
           tiles: 'fb-tb-tiles', tile: 'fb-tb-tile', tileHead: 'fb-tb-tile-head', tileCounts: 'fb-tb-tile-counts', tileSub: 'fb-tb-tile-sub', needBadge: 'fb-tb-need-badge',
           zoneToggle: 'fb-tb-zone-toggle', peek: 'fb-tb-peek', currentQuote: 'fb-tb-current-quote',
+          // The shared motions: each class names its own @keyframes.
+          enter: 'fb-tb-enter', exit: 'fb-tb-exit', move: 'fb-tb-move', recolor: 'fb-tb-recolor',
           stageTools: 'fb-tb-stage-tools', connector: 'fb-tb-connector', endNode: 'fb-tb-end-node', field: 'fb-tb-field', area: 'fb-tb-area', check: 'fb-tb-check', invalid: 'fb-tb-invalid', grid: 'fb-tb-grid',
         }),
       })

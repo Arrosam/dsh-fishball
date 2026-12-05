@@ -36,6 +36,33 @@ window.__ModuleLoader__.load({
       const sessionTones = Object.entries(SESSION_TONE).map(([state, tone]) => `.${S.root} [${HOOK.sessionState}="${state}"]{${BOARD.cssVar.tone}:${tone}}`)
       const stepTones = Object.entries(STEP_TONE).map(([state, tone]) => `.${S.root} [${HOOK.stepState}="${state}"]{${BOARD.cssVar.tone}:${tone}}`)
       const condensedOf = (status) => `.${S.condensed}[${HOOK.status}="${status}"]`
+      const M = BOARD.motion
+      /**
+       * The board's shared motions (BOARD.motion), CSS only: each class names its own keyframes. A move slides
+       * from `fromY` and a recolor animates the registered status colour from `fromTone` (both set by the
+       * scrollport); a row that moves and recolours wears both. Enter slides by `translate`, so it composes
+       * with a positioning transform (the "Quoted" tip's). Changes of colour or state (a status, a pressed or
+       * hovered control, a chevron turning) transition over the change token. Reduced motion turns all off.
+       */
+      const CHANGING = [
+        ...[HOOK.status, HOOK.chip, HOOK.count, HOOK.sessionState, HOOK.stepState].map((hook) => `.${S.root} [${hook}]`),
+        ...[S.card, S.line, S.homeRow, S.tile, S.pulseTile, S.folder, S.crumb, S.ancestor, S.reveal, S.zoneToggle, S.toggle, S.chevron, S.quote, S.quoteMark, S.count, S.rowTitle, S.rowPath, S.currentQuote, S.link, S.groupToggle].map((name) => '.' + name),
+      ]
+      const motionCss = [
+        `@property ${BOARD.cssVar.tone}{syntax:'<color>';inherits:true;initial-value:transparent}`,
+        `@keyframes ${S.enter}{from{opacity:0;translate:0 ${M.entryPx}px}}`,
+        `@keyframes ${S.exit}{to{opacity:0}}`,
+        `@keyframes ${S.move}{from{transform:translateY(var(${M.fromY}))}}`,
+        `@keyframes ${S.recolor}{from{${BOARD.cssVar.tone}:var(${M.fromTone})}}`,
+        `.${S.enter}{animation:${S.enter} ${M.enter.ms}ms ${M.enter.easing} backwards}`,
+        `.${S.exit}{animation:${S.exit} ${M.exit.ms}ms ${M.exit.easing} forwards}`,
+        `.${S.move}{animation:${S.move} ${M.move.ms}ms ${M.move.easing}}`,
+        `.${S.recolor}{animation:${S.recolor} ${M.change.ms}ms}`,
+        `.${S.move}.${S.recolor}{animation:${S.move} ${M.move.ms}ms ${M.move.easing},${S.recolor} ${M.change.ms}ms}`,
+        `:is(${CHANGING.join(',')}){transition-property:${BOARD.cssVar.tone},background-color,border-color,color,opacity,box-shadow,transform;transition-duration:${M.change.ms}ms}`,
+        // Important: the reduced-motion choice beats every motion rule above, whatever its specificity.
+        `@media ${M.query}{.${S.root},.${S.root} *{animation:none!important;transition:none!important}}`,
+      ]
       const focusRing = 'outline:var(--dsw-focus-ring-width) solid var(--dsw-focus-ring-color,var(--dsw-alias-state-business-primary));outline-offset:1px'
       const css = [
         `.${S.root}{${BOARD.cssVar.accent}:${BOARD.accent.fishball};position:relative;display:flex;flex-direction:column;gap:12px;padding:${BOARD.panePx}px;height:100%;box-sizing:border-box;overflow:auto;overflow-x:hidden;overflow-anchor:none;font:var(--dsw-font-xs-13);color:var(--dsw-alias-label-primary)}`,
@@ -146,9 +173,8 @@ window.__ModuleLoader__.load({
         `.${S.link}{padding:0;border:0;background:none;font:var(--dsw-font-xxs-strong-12);color:var(--dsw-alias-label-primary);cursor:pointer}`,
         `.${S.toggle}{flex-shrink:0;display:inline-flex;align-items:center;justify-content:center;width:20px;height:20px;padding:0;border:0;border-radius:var(--dsw-radius-xs);background:none;color:var(--dsw-alias-label-tertiary);cursor:pointer}`,
         `.${S.toggle}:hover{background:var(--dsw-alias-interactive-bg-hover)}`,
-        `.${S.chevron}{display:inline-flex;flex-shrink:0;color:var(--dsw-alias-label-tertiary);transition:transform .15s}`,
+        `.${S.chevron}{display:inline-flex;flex-shrink:0;color:var(--dsw-alias-label-tertiary)}`,
         `[aria-expanded="false"]>.${S.chevron}{transform:rotate(-90deg)}`,
-        `@media (prefers-reduced-motion:reduce){.${S.chevron}{transition:none}}`,
         // A closed task condensed to one line (the user, 2026-11-22: "condensing, not folding"): done glows green, dropped is grey.
         `li.${S.condensed}{gap:0;border:1px solid var(--dsw-alias-border-l2);border-radius:var(--dsw-radius-sm);background:${layer}}`,
         `${condensedOf(BOARD.done)}{border-color:${mix(toneVar, BOARD.mix.glowBorder)};background:${mix(toneVar, BOARD.mix.doneFill, layer)};box-shadow:0 0 0 3px ${mix(toneVar, BOARD.mix.glowRing)},0 0 10px ${mix(toneVar, BOARD.mix.glowRing)}}`,
@@ -262,6 +288,7 @@ window.__ModuleLoader__.load({
         `.${S.tileHead} strong{flex:1;min-width:0;font:var(--dsw-font-xs-strong-13);overflow-wrap:anywhere}`,
         `.${S.tileCounts}{display:flex;flex-wrap:wrap;gap:2px 8px}`,
         `.${S.tileSub}{font:var(--dsw-font-xxs-12);color:var(--dsw-alias-label-tertiary);overflow:hidden;white-space:nowrap;text-overflow:ellipsis}`,
+        ...motionCss,
         `@container (max-width:${BOARD.grid.narrowPx}px){.${S.tiles}{grid-template-columns:1fr}.${S.pulse}{grid-template-columns:repeat(${BOARD.grid.narrowPulse},minmax(0,1fr))}}`,
       ].join('')
       return { css }

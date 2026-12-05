@@ -9,7 +9,7 @@ window.__ModuleLoader__.load({
   factory() {
     function part({
       React, h, ui, BOARD, S, HOOK, statuses, list, request, outcomeOf, isOpen, openStatusesOf, statusText,
-      classes, projectTarget, button, iconButton, chevron, disclosure, Chip, codePoints, overChars, sendable,
+      reducedMotion, classes, projectTarget, button, iconButton, chevron, disclosure, Chip, codePoints, overChars, sendable,
       SessionList, wakeText, runningText, runningOf, countText, tallyText, Glyph, DeleteDialog, marked,
       FolderSection, FolderRow, StepBadge, LoopMark, sessionsOfStep, isStepReview, currentStepsOf,
       REVIEW_DECISION, Approve,
@@ -96,11 +96,13 @@ window.__ModuleLoader__.load({
        * and the board is not touched.
        */
       function useQuote({ t, write, inputActions, rootRef }) {
-        // Where the tip shows (`{x, y}`), until BOARD.quoteTip.ms pass.
+        // Where the tip shows (`{x, y}`) for BOARD.quoteTip.ms, then `leaving` while its exit motion plays
+        // (none under reduced motion, so it simply goes).
         const [at, setAt] = React.useState(undefined)
         React.useEffect(() => {
           if (!at) return undefined
-          const timer = setTimeout(() => setAt(undefined), BOARD.quoteTip.ms)
+          const leave = !at.leaving && !reducedMotion()
+          const timer = setTimeout(() => setAt(leave ? { ...at, leaving: true } : undefined), at.leaving ? BOARD.motion.exit.ms : BOARD.quoteTip.ms)
           return () => clearTimeout(timer)
         }, [at])
         /** One quote of `{ id, title }`; `kind` is the chip's label, if any. */
@@ -115,7 +117,10 @@ window.__ModuleLoader__.load({
         const quote = (task, event) => insert(task, { label: t('quoteLabel') }, event)
         // A Project's quote carries no label: its p_… id tells Fishball what it is (the owner, 2026-12-06: no new copy).
         const quoteProject = (project, event) => insert({ id: project.id, title: project.name }, {}, event)
-        const tip = at ? h('div', { className: S.quoteTip, role: 'status', [HOOK.quoteTip]: true, style: { left: at.x, top: at.y } }, t('quotedTip')) : null
+        // Keyed by its place, so a new quote's tip enters afresh.
+        const tip = at ? h('div', {
+          key: at.x + BOARD.classSeparator + at.y, className: classes(S.quoteTip, at.leaving ? S.exit : S.enter), role: 'status', [HOOK.quoteTip]: true, style: { left: at.x, top: at.y },
+        }, t('quotedTip')) : null
         return { quote, quoteProject, tip }
       }
 
@@ -150,7 +155,7 @@ window.__ModuleLoader__.load({
       function DropConfirm({ task, view }) {
         const ref = React.useRef(null)
         React.useLayoutEffect(() => { ref.current?.querySelector(marked(HOOK.action))?.focus({ preventScroll: true }) }, [])
-        return h('div', { ref, className: S.confirm, [HOOK.confirm]: BOARD.owner.drop.name, onKeyDown: closeOnEscape(view) },
+        return h('div', { ref, className: classes(S.confirm, S.enter), [HOOK.confirm]: BOARD.owner.drop.name, onKeyDown: closeOnEscape(view) },
           h('span', { className: S.note }, view.t('dropConfirm')),
           button(view.t('confirmDrop'), () => view.act(BOARD.owner.drop, task), { variant: BOARD.variant.primary, disabled: view.busy, [HOOK.action]: BOARD.action.confirmDrop }))
       }
@@ -167,7 +172,7 @@ window.__ModuleLoader__.load({
         const confirm = () => { if (ready) view.act(BOARD.owner.reopen, task, { instruction: text }) }
         // The field takes both keys itself: Enter confirms, Escape cancels (as Drop's confirmation does).
         const onKeyDown = (event) => { if (event.key === BOARD.key.enter) { event.preventDefault(); confirm() } else closeOnEscape(view)(event) }
-        return h('div', { className: S.confirm, [HOOK.confirm]: BOARD.owner.reopen.name },
+        return h('div', { className: classes(S.confirm, S.enter), [HOOK.confirm]: BOARD.owner.reopen.name },
           h('input', {
             type: BOARD.native.text, className: classes(S.input, over && S.invalid), 'aria-invalid': over || undefined, [HOOK.reopenInput]: true, value: text, autoFocus: true,
             placeholder: view.t('reopenPlaceholder'), 'aria-label': view.t('reopenPlaceholder'), disabled: view.busy,
@@ -251,7 +256,7 @@ window.__ModuleLoader__.load({
             hasDetails ? disclosure({ className: S.toggle, open, label: t('showDetails'), onClick: () => view.flip(BOARD.flip.details + task.id) }, chevron()) : null,
             h(OwnerSlot, { task, kind: BOARD.owner.reopen, view })),
           isPending(view, task, BOARD.owner.reopen) ? h('div', { className: S.details }, h(ReopenConfirm, { task, view })) : null,
-          hasDetails && open ? h('div', { className: S.details, [HOOK.details]: true }, ...taskFacts(task, view, sessions)) : null)
+          hasDetails && open ? h('div', { className: classes(S.details, S.enter), [HOOK.details]: true }, ...taskFacts(task, view, sessions)) : null)
       }
 
       const sectionControls = (view, status) => ({

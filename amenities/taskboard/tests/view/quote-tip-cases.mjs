@@ -12,10 +12,11 @@ import assert from 'node:assert/strict'
 import { sleep } from 'fishball-test-helpers/wait'
 import { caseTest } from 'fishball-test-helpers/cases'
 import { findAll, textOf } from 'fishball-test-helpers/react-shim'
-import { BOUND, FIXTURE, Q, THEME, TIP } from './constants.mjs'
+import { BOUND, FIXTURE, MOTION, Q, THEME, TIP } from './constants.mjs'
 import { inChromium, layoutRoot, task } from './page.mjs'
 import { clickBubbling } from './approve-cases.mjs'
 import { norm, onBoard, quoteOf, rowOf, tr } from './board-readers.mjs'
+import { classOn, reducedMotion, soon } from './motion-cases.mjs'
 
 const show = (v) => JSON.stringify(v)
 const id = FIXTURE.id
@@ -73,6 +74,20 @@ export async function assertTipLifetime(tab, at) {
   await tab.settle()
   assert.deepEqual(tipTexts(tab), [], 'gone by ' + TIP.goneMs + ' ms')
 }
+/**
+ * MOTION: reads the tip every TIP.pollMs from now until `at` + `goneMs`: whether a drawn tip ever wore the exit class
+ * while it was still there, and whether it is gone at the end.
+ */
+async function watchTipLeave(tab, at, goneMs) {
+  let exited = false
+  while (Date.now() < at + goneMs) {
+    await tab.settle()
+    if (tips(tab).length > 0 && classOn(tab, TIP.hook, undefined, MOTION.cls.exit)) exited = true
+    await sleep(TIP.pollMs)
+  }
+  await tab.settle()
+  return { exited, gone: tips(tab).length === 0 }
+}
 /** The tip's anchor (its style left / top) is the point in the root's content coordinates, within TIP.slackPx. */
 function assertAnchor(tip, x, [yLow, yHigh], why) {
   const { left, top } = tip.props.style ?? {}
@@ -95,7 +110,7 @@ const tipProbe = (sel) => {
 }
 
 export function registerQuoteTipCases() {
-  caseTest('TBQT-BVA-01', 'timing', 'a pointer click on a card\'s quote inserts the same quote once and shows one "Quoted" tip (role status), still there at 1.4 s and gone by 1.6 s; no outcome line at any time', async (c) => {
+  caseTest('TBQT-BVA-01', 'timing', '(updated, MOTION: the exit added) a pointer click on a card\'s quote inserts the same quote once and shows one "Quoted" tip (role status), still there at ' + TIP.presentMs + ' ms and gone by ' + TIP.goneMs + ' ms; no outcome line at any time', async (c) => {
     const tab = await onBoard(c, [task(1, { status: 'blocked' })])
     const at = Date.now()
     await activate(tab, quoteOf(tab, 1), 'pointer')
@@ -128,6 +143,26 @@ export function registerQuoteTipCases() {
     await activate(tab, quoteOf(tab, 1), 'pointer')
     assert.deepEqual(tab.quotes.calls, [quoteOfTask(1, FIXTURE.title(1), 'zh')])
     assertTip(tab, 'zh')
+  })
+  // ================================================================ MOTION: the tip's enter and exit (feature 3)
+  caseTest('TBQT-ST-01', 'motion', 'the tip enters wearing ' + MOTION.cls.enter + ', is still there at ' + TIP.presentMs + ' ms, then wears ' + MOTION.cls.exit + ' while it leaves and is gone by ' + TIP.goneMs + ' ms', async (c) => {
+    const tab = await onBoard(c, [task(1)])
+    const at = Date.now()
+    await activate(tab, quoteOf(tab, 1), 'pointer')
+    assert.ok(await soon(tab, () => classOn(tab, TIP.hook, undefined, MOTION.cls.enter)), 'the tip enters: ' + show(tips(tab).map((n) => n.props)))
+    await sleep(Math.max(0, at + TIP.presentMs - Date.now()))
+    await tab.settle()
+    assertTip(tab)
+    assert.deepEqual(await watchTipLeave(tab, at, TIP.goneMs), { exited: true, gone: true }, 'it leaves with the exit animation, then is removed')
+  })
+  caseTest('TBQT-ST-02', 'reduced motion', 'with reduced motion the tip is still there at ' + TIP.presentMs + ' ms, then just removed (never wearing ' + MOTION.cls.exit + '), gone by ' + TIP.reducedGoneMs + ' ms', async (c) => {
+    const tab = await onBoard(c, [task(1)], { media: reducedMotion })
+    const at = Date.now()
+    await activate(tab, quoteOf(tab, 1), 'pointer')
+    await sleep(Math.max(0, at + TIP.presentMs - Date.now()))
+    await tab.settle()
+    assertTip(tab)
+    assert.deepEqual(await watchTipLeave(tab, at, TIP.reducedGoneMs), { exited: false, gone: true }, 'just removed')
   })
   for (const width of BOUND.widths) {
     tr('TBQT-BVA-02', width + ' px', 'rendered at ' + width + ' px: the drawn tip sits just above its anchor (its bottom within ' + TIP.abovePx + ' px above the anchor point, its box spanning the anchor\'s x)', async (c) => {

@@ -65,7 +65,8 @@ window.__ModuleLoader__.load({
        * are the zone's own hooks (the unassigned sessions keep theirs); `heading` replaces the title's text
        * inside the heading (an expandable zone's button).
        */
-      const Zone = ({ zone, title, heading = title, count, tools, attrs, children }) => h('section', { className: S.zone, [HOOK.zone]: zone, 'aria-label': title, ...attrs },
+      // A zone enters as it appears (Home, a filter, a new zone); Home's screen itself does not, so they never double up.
+      const Zone = ({ zone, title, heading = title, count, tools, attrs, children }) => h('section', { className: classes(S.zone, S.enter), [HOOK.zone]: zone, 'aria-label': title, ...attrs },
         h('div', { className: S.zoneHead }, h('h3', null, heading), count === undefined ? null : h('span', { className: S.zoneCount }, count), tools), children)
       /** The × that releases Home's filter (a numeral's status or an expanded zone). */
       const clearFilter = (view) => iconButton(view.t('back'), IconCloseOutlineRegular, () => view.setFilter(undefined), { [HOOK.action]: BOARD.action.clearFilter })

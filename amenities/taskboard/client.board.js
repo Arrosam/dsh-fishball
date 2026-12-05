@@ -82,7 +82,8 @@ window.__ModuleLoader__.load({
         const { quote, quoteProject, tip } = useQuote({ t, write, inputActions, rootRef: places.scrollport.rootRef })
         const deletion = useProjectDelete({ t, write, forest, places, titleId: id + '-delete' })
         const lines = [lost ? { text: closed ? t('closed') : t('lost') } : null, write.outcome ? { text: write.outcome.text, error: write.outcome.error } : null]
-        // Each screen is keyed by its name, so switching remounts its frame and its heading takes the focus.
+        // Each screen is keyed by its name (a board place by its place), so switching remounts its frame, which
+        // enters, and its heading takes the focus.
         const framed = (content) => h(BoardPane, { ...places.scrollport, board }, content, tip)
         // A screen's Back returns to the board place it was opened from, as that place was left.
         const toBoard = { label: t('back'), onClick: () => go(BOARD.screen.board, true) }
@@ -139,7 +140,7 @@ window.__ModuleLoader__.load({
         }
         const settings = cornerButton(t('boardSettings'), IconSettingsOutlineRegular, () => go(BOARD.screen.settings), BOARD.action.settings)
         const procedures = cornerButton(t('procedures'), FlowIcon, view.openProcedures, BOARD.action.procedures)
-        const frame = { key: screen, t, focus: places.moved, headingRef: places.scrollport.heading, lines }
+        const frame = { key: places.scrollport.place, t, focus: places.moved, headingRef: places.scrollport.heading, lines }
         // Home is the cockpit (docs/design/taskboard-home): its band, the procedures beside settings, no breadcrumb.
         if (here === BOARD.home) {
           return framed(h(Screen, {

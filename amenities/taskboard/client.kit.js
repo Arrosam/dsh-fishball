@@ -98,6 +98,8 @@ window.__ModuleLoader__.load({
       const statusText = (t, status) => vocabText(t, BOARD.vocab.status, status)
       // A DSH session id may begin with its kind ("session-…"): drop that word so the short id tells sessions apart.
       const shortIdOf = (sessionId) => BOARD.shortId.prefix + String(sessionId).replace(BOARD.shortId.kind, '').slice(0, BOARD.shortId.length)
+      /** Whether the owner asked for reduced motion (then no part of the board animates). */
+      const reducedMotion = () => globalThis.matchMedia?.(BOARD.motion.query).matches === true
       /** Class names joined, the empty ones left out. */
       const classes = (...names) => names.filter(Boolean).join(BOARD.classSeparator)
       const joinText = (...parts) => parts.filter(Boolean).join(BOARD.textSeparator)
@@ -116,7 +118,7 @@ window.__ModuleLoader__.load({
       /** A task's one status chip: awaiting review is a status of its own, so there is no second tag. */
       const Chip = ({ t, status }) => h('span', { className: S.chip, [HOOK.chip]: status }, statusText(t, status))
       /** A line for the user: an error is an alert, anything else a polite status. */
-      const Notice = ({ text, error = false, extra }) => h('p', { className: error ? S.error : S.notice, role: error ? 'alert' : 'status', ...extra }, text)
+      const Notice = ({ text, error = false, extra }) => h('p', { className: classes(error ? S.error : S.notice, S.enter), role: error ? 'alert' : 'status', ...extra }, text)
       const Empty = ({ t }) => h('p', { className: S.empty, [HOOK.empty]: true }, t('empty'))
       /** A titled block of a screen. */
       const Section = ({ title, extra, children }) => h('section', { className: S.section, ...extra }, h('h3', { className: S.subheading }, title), children)
@@ -189,7 +191,7 @@ window.__ModuleLoader__.load({
           dialog?.querySelector(marked(HOOK.action))?.focus({ preventScroll: true })
         }, [])
         return h('dialog', {
-          ref, className: S.dialog, ...hook, 'aria-labelledby': titleId,
+          ref, className: classes(S.dialog, S.enter), ...hook, 'aria-labelledby': titleId,
           onCancel: (event) => { event.preventDefault(); onCancel() },
         },
         h('div', { className: S.dialogHead }, h(IconTrashOutlineRegular, { size: BOARD.icon }), h('h3', { id: titleId }, title)),
@@ -206,7 +208,7 @@ window.__ModuleLoader__.load({
       const Root = ({ mode, rootRef, children }) => h('div', { ref: rootRef, className: S.root, [HOOK.root]: mode }, children)
       return {
         statuses, url, list, request, useLanguage, outcomeOf, useWrite, isOpen, openOf, isCompleted,
-        openStatusesOf, vocabText, statusText, classes, joinText, countLabel, projectTarget, button,
+        openStatusesOf, vocabText, statusText, reducedMotion, classes, joinText, countLabel, projectTarget, button,
         iconButton, chevron, disclosure, Chip, Notice, Empty, Section, Fish, codePoints, overChars, sendable,
         SessionList, wakeText, runningText, runningOf, countText, tallyText, Glyph, glyphIcon, DeleteDialog,
         marked, attr, Root,
