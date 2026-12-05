@@ -497,7 +497,8 @@ window.__ModuleLoader__.load({
       `.${S.crumbs}{flex:1;display:flex;align-items:center;gap:2px;min-width:0;font:var(--dsw-font-xs-strong-13)}`,
       `:is(.${S.crumb},.${S.current}){min-width:0;padding:2px 4px;overflow:hidden;white-space:nowrap;text-overflow:ellipsis;border-radius:var(--dsw-radius-xs)}`,
       // In a narrow bar an ancestor gives way first: the current level (the heading) keeps the rest.
-      `.${S.crumbs} .${S.crumb}{flex:0 1 auto;max-width:${BOARD.crumbShare}}`,
+      // Only the directory's own levels: the "…" toggle and its list size to their content.
+      `.${S.crumbs}>.${S.crumb}{flex:0 1 auto;max-width:${BOARD.crumbShare}}`,
       `.${S.crumbs} .${S.current}{flex:1;font:var(--dsw-font-s-strong-14)}`,
       `:is(.${S.crumb},.${S.ancestor},.${S.folder},.${S.reveal}){border:0;background:none;font:inherit;color:inherit;cursor:pointer}`,
       `.${S.crumb},.${S.separator}{color:var(--dsw-alias-label-secondary)}`,
