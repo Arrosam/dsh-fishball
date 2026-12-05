@@ -4,7 +4,7 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 import { ROW_STATE, rowsNotIn } from './support/rows.mjs'
 import { markupElements } from './asks/cases.mjs'
-import { assertEmptyStrip } from './system/strip.mjs'
+import { assertEmptyStrip } from './system/model-strip.mjs'
 
 test('row state: a guard or picker the probe does not find is neither off nor back on', () => {
   const rows = [{ id: 'listed-off', present: true, disabled: true, active: false }, { id: 'missing', present: false, disabled: false, active: false }]

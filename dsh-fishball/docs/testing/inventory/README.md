@@ -52,11 +52,11 @@ These are entry files, not registered cases or execution results.
 | fishball-shared | 2 |
 | fishball-test-helpers | 11 |
 | fishball-integration-amenities | 2 |
-| fishball-integration-core-ui | 5 |
+| fishball-integration-core-ui | 8 |
 | fishball-integration-page-stream | 2 |
 | fishball-integration-page-ui | 6 |
 | fishball-integration-release | 2 |
-| **Total** | **57** |
+| **Total** | **60** |
 
 The nested fishball-child-plugins, fishball-page and fishball-recommend-plugins workspaces have no
 entry files of their own; their existing coverage stays in fishball-ui or the integration suites.

@@ -12,7 +12,19 @@ import { ROWS } from '../patch/constants.mjs'
 import { show, timedCase } from '../support/cases.mjs'
 import { ROW_STATE, assertRows } from '../support/rows.mjs'
 import { SYS } from './constants.mjs'
-import { assertEmptyStrip } from './strip.mjs'
+
+/**
+ * The strip's first frame on a standalone DSH with no target (MULTI-3 B: targetsView's frame): exactly the
+ * documented keys, on, no target, a list of notices and a nonempty empty-state text, all unconditionally.
+ */
+export function assertEmptyStrip(frame) {
+  assert.deepEqual(Object.keys(frame ?? {}).sort(), [...SYS.frameKeys].sort())
+  assert.equal(frame.on, true, 'the strip is off')
+  assert.deepEqual(frame.targets, [])
+  assert.ok(Array.isArray(frame.notices), 'notices is not a list')
+  assert.equal(typeof frame.empty, 'string')
+  assert.notEqual(frame.empty.length, 0, 'no empty text')
+}
 
 export function registerModelStripCases(facts) {
   const t = timedCase(SYS.caseMs)
