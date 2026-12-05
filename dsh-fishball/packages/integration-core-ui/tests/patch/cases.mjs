@@ -181,7 +181,7 @@ export function registerPatchCases() {
     assert.equal(Object.hasOwn(CONTRACTS, CORE_SPLIT.movedExport), false)
     assert.ok(SEAM[CORE_SPLIT.movedExport], 'fishball-shared exports no ' + CORE_SPLIT.movedExport)
   })
-  caseTest('UI-UC-08', 'client', "core's client.js registers fishball-core and loads only client.settings.js (no fishball-ui chunk)", async () => {
+  caseTest('UI-UC-08', 'client', `core's client.js registers fishball-core and loads only its own chunks (${CORE_CLIENT.chunks.join(', ')}; no fishball-ui chunk)`, async () => {
     const page = createBrowserSandbox({ lang: 'en', baseURI: CORE_CLIENT.base, fetch: async () => new Response('', { status: 404 }) })
     const file = fileOf(NAME.core, CORE_CLIENT.file)
     page.runFile(file)

@@ -55,5 +55,5 @@ export const OVERLAYS = Object.freeze([
 ])
 /** fishball-shared's ui-seam (UI-UC-07 E1): SEAM_STATUS key → [core contracts export, member]. */
 export const SEAM_DRIFT = Object.freeze({ link: Object.freeze(['LINK', 'state']), connect: Object.freeze(['CONNECT', 'state']) })
-/** Core's browser entry and the one chunk it loads (UI-UC-08). */
-export const CORE_CLIENT = Object.freeze({ file: 'client.js', moduleId: 'fishball-core', chunks: Object.freeze(['./client.settings.js']), partName: (file) => 'fbtest stand-in part ' + file, base: 'http://fishball-core.test/' })
+/** Core's browser entry and its own chunks, none of fishball-ui's (UI-UC-08; the native Fishball Settings section since 4c49f749). */
+export const CORE_CLIENT = Object.freeze({ file: 'client.js', moduleId: 'fishball-core', chunks: Object.freeze(['./client.fishball-settings.js', './client.settings.js']), partName: (file) => 'fbtest stand-in part ' + file, base: 'http://fishball-core.test/' })
