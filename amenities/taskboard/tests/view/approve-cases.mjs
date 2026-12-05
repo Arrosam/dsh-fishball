@@ -1,7 +1,7 @@
 /**
  * The owner's Approve on the Task board tab (TBA-V-*; tests/USE-CASES.md "View: the owner's Approve"), from C §4
  * Approve, the approved design docs/proposals/taskboard-approve/ (README.md, board.html; taskboard-approve-design
- * @5227ccf1) and the lead's requirements of 2026-11-30 alone. page.mjs says how the tab is drawn; quote-cases.mjs
+ * @5227ccf1) and the lead's requirements of 2026-11-30 alone. page.mjs says how the tab is drawn; board-readers.mjs
  * holds the shared readers. Techniques: EP (statuses and row kinds that show Approve; the refusal kinds), UC (one
  * click, one request, no quote), ST (idle → in flight (disabled) → success / failure lines), BVA (rendered order at
  * 360 / 320 px).
@@ -18,7 +18,7 @@ import { contains, findAll, textOf } from 'fishball-test-helpers/react-shim'
 import { STAND_IN } from 'fishball-test-helpers/dsh-primitives'
 import { AP, BOUND, FIXTURE, HARNESS, HOOK, Q, REVIEW_COPY, STALE_COPY, THEME } from './constants.mjs'
 import { board, inChromium, session, task } from './page.mjs'
-import { actionIn, completedCount, inputOf, norm, onBoard, openCompleted, quoteOf, rowOf, tr } from './quote-cases.mjs'
+import { actionIn, completedCount, inputOf, norm, onBoard, openCompleted, quoteOf, rowOf, tr } from './board-readers.mjs'
 
 const show = (v) => JSON.stringify(v)
 const id = FIXTURE.id

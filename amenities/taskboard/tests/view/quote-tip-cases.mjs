@@ -15,7 +15,7 @@ import { findAll, textOf } from 'fishball-test-helpers/react-shim'
 import { BOUND, FIXTURE, Q, THEME, TIP } from './constants.mjs'
 import { inChromium, layoutRoot, task } from './page.mjs'
 import { clickBubbling } from './approve-cases.mjs'
-import { norm, onBoard, quoteOf, rowOf, tr } from './quote-cases.mjs'
+import { norm, onBoard, quoteOf, rowOf, tr } from './board-readers.mjs'
 
 const show = (v) => JSON.stringify(v)
 const id = FIXTURE.id
