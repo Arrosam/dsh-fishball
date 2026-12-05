@@ -32,35 +32,25 @@ no browser.
 
 ## Cases
 
-| entry | ids | level | what |
-|---|---|---|---|
-| `message-page.test.mjs` ([message-page/cases.mjs](<tests/message-page/cases.mjs>)) | MSG-PAGE-EP-00…03, DT-01…03, ST-01, ST-01b, ST-02…09 (17) | system, real DSH page | one row per non-empty call, in call order, Markdown drawn; blank, non-string, missing and unparsable calls draw none; rows visible outside the fold; avatar, label and bubble; replies hidden behind a closed enabled control, shown when it is open or disabled (plain turn, stopped turn, verbose work details); running → completed / stopped; reload; the fishball-page row off / on in DSH's Plugins |
-| `message-paging.test.mjs` ([message-page/paging.mjs](<tests/message-page/paging.mjs>)) | MSG-PAGING-EP-00…02, ST-01/02, MSG-STREAM-EP-01, ST-01/02 (8) | system, real DSH page | 40 turns: the first window, each older page in order and all visible, the anchor row kept within 2 px, hidden seats 0×0 with no extra gap, no Fishball exception; a 400-delta stream hidden while it streams, complete when opened |
-| `child-plugins.test.mjs` ([child-plugins/cases.mjs](<tests/child-plugins/cases.mjs>)) | CP-R2-01…09, CP-R3-01…10, CP-R4-01…04, CP-R5-01…04 (45) | integration (composition + scripted page + Chromium) | Add plugin / menu anchor / Uninstall / every Update hidden in instance-run, all shown standalone (the control rows); the Host's plugin-management rows unchanged and the Node half reads nothing; the Discover tab rules; the en / zh notice following the language (ja falls back to en); hiding kept across language switches |
-
-The technique of each row (EP, BVA, DT, ST) is in its id and in each cases file's header table.
+| entry | what | level |
+|---|---|---|
+| `message-page.test.mjs` | MSG-PAGE-ST-01…04 ([message-page/README.md](<tests/message-page/README.md>)): drafts and streaming prose never painted in an open turn, one Markdown final; Stop; reload into a new document; a delivered `message_user` send is the turn's one reply | system, real DSH page |
+| `message-paging.test.mjs` | MSG-PAGING-ST-01: 40 turns, older pages prepended in order, the anchor kept within 2 px | system, real DSH page |
+| `message-user-fold.test.mjs`, `message-user-ptc.test.mjs` | MSG-FOLD, MSG-PTC: legacy-transcript fold and direct / nested projection on fishball-page's client over inert host ports ([support/legacy-host.mjs](<tests/support/legacy-host.mjs>)) | integration, no browser |
+| `selection-quote.test.mjs` | SELECTION-QUOTE: selection-to-quote in a booted DSH Web's Fishball conversation | system, real DSH page |
+| `child-plugins.test.mjs` | CP-R2…R5 ([child-plugins/README.md](<tests/child-plugins/README.md>)) | integration (composition + scripted page + Chromium) |
+| `transcript-tab.test.mjs`, `quote-host.test.mjs` | the drivers' own guards: replay only from a new document; bounded fixture IPC | unit, no browser |
 
 ## Observation
 
-- **System rows**: `fishball-test-helpers/dsh-world` boots a real standalone DSH with the scripted model. It uses only
-  the world's base ops: turns, held / released / stopped turns, settings `mutate` (core's `model`, DSH's
-  `ui-chat.transcriptView`) and DSH's plugin-manager row switch. [tests/support/world-ext.mjs](<tests/support/world-ext.mjs>)
-  only waits for core's `fishballInstance`. The page is read through DSH's public chat markup and fishball-page's
-  published hooks (`<html data-fishball-page>`, `fishball-message` rows, `div[data-fishball-message]`,
-  `data-fishball-folded`). Input is trusted (DevTools mouse and wheel events).
-- **Child-plugins rows**: [tests/child-plugins/subject.mjs](<tests/child-plugins/subject.mjs>). The mode is not a flag.
-  The row's client is put on the page exactly when DSH's loader runs the composed `fishball-child-plugins` row (each
-  case first checks that precondition). The row's folder is the composed row's `name`, and that sub-package's own
-  manifest names its entries. "Hidden" means Chromium's `checkVisibility()` is false.
-
-## Copied support (candidate for fishball-test-helpers)
-
-[tests/support/page.mjs](<tests/support/page.mjs>) is a Chromium driver for DSH's real web UI. Its tab opening
-follows `fishball-integration-page-stream`'s `tests/support/page.mjs`, and its snapshot, viewport, gap and aim
-probes are the old `test/v3/fishball-core/message-user/page.mjs`. It is copied, not imported, because the
-independence rule forbids reaching another package's tests. The lead may move the shared part into
-fishball-test-helpers. [tests/child-plugins/subject.mjs](<tests/child-plugins/subject.mjs>) repeats the composition
-helpers of `packages/core/tests/support/core-static.mjs` for the same reason.
+- **System rows**: `fishball-test-helpers/dsh-world` boots a real standalone DSH with the scripted model and its base
+  ops (turns, held / released / stopped turns). [tests/support/world-ext.mjs](<tests/support/world-ext.mjs>) only waits
+  for core's `fishballInstance`. [tests/support/page.mjs](<tests/support/page.mjs>) reads the page through DSH's public
+  chat markup and fishball-page's published hooks (`<html data-fishball-page>`, `fishball-message` rows,
+  `div[data-fishball-message]`); input is trusted (DevTools mouse and wheel events).
+- **Child-plugins rows**: [tests/child-plugins/subject.mjs](<tests/child-plugins/subject.mjs>). The mode is not a flag:
+  the row's client is put on the page exactly when DSH's loader runs the composed `fishball-child-plugins` row. "Hidden"
+  means Chromium's `checkVisibility()` is false.
 
 ## DSH 0.2.2-rc.3 changes these rows absorb (test-side, not product)
 
