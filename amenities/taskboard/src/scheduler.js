@@ -220,7 +220,11 @@ export function createScheduler({ store, stateOf, deliverable, notify, now, newI
       const item = doc.outbox.find((entry) => entry.noticeId === noticeId)
       if (!item || !deliverable(doc)) return {}
       const byId = new Map(doc.tasks.map((task) => [task.id, task]))
-      const standing = item.causes.filter((cause) => causeStands(cause, byId))
+      // A task entry stands only while its task would still wake Fishball now; it no longer does once a
+      // session started running or Fishball moved the task (e.g. to awaiting_review) since the reservation.
+      const eligible = (cause) => !cause.entry || cause.context
+        || cause.taskIds.some((id) => byId.has(id) && isEligible({ task: byId.get(id), sessions: sessionsOf(doc, id, stateOf) }))
+      const standing = item.causes.filter((cause) => causeStands(cause, byId) && eligible(cause))
       const current = standing.some((cause) => !cause.context) ? standing : []
       const held = heldTasks(doc)
       if (current.some((cause) => cause.taskIds.some((id) => held.has(id)))) return {}
