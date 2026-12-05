@@ -5,55 +5,34 @@
  * to every import that lands inside the repository, and resolves DSH's own packages
  * (`@deepseek-ai/*` and the runtime packages a profile takes from DSH, such as zod) from that
  * version's node_modules. So a case exercises the module against the version it names, and the SDK
- * packages a case imports itself (`importSdk`) are the same instances the module sees.
+ * packages a case imports itself (`importSdk`) are the same instances the module sees. The hook is
+ * dsh-test-support's SdkBinder.
  */
-import { createRequire, registerHooks } from 'node:module'
+import { createRequire } from 'node:module'
 import path from 'node:path'
 import { pathToFileURL } from 'node:url'
+import { SdkBinder } from 'dsh-test-support/sdk-binder'
 import { runVersions, sdkRoot, versionsDir } from './config.mjs'
 import { SDK_LAYOUT, VERSION_TAG } from './constants.mjs'
 import { MONOREPO, REPO } from './repo.mjs'
 
-const REPO_URL = pathToFileURL(MONOREPO + path.sep).href
-const NODE_SCHEME = 'node:'
 /** Packages outside @deepseek-ai/ that DSH ships and a DSH profile resolves from DSH, not from the repo. */
 const RUNTIME_PACKAGES = Object.freeze(['zod', 'yaml'])
-let hooked = false
 
-const tagged = (url, version) => {
-  const next = new URL(url)
-  next.searchParams.set(VERSION_TAG, version)
-  return next.href
+/** The connector side also takes DSH's runtime packages from the bound version. */
+class ConnectorBinder extends SdkBinder {
+  fromSdk(specifier) { return super.fromSdk(specifier) || RUNTIME_PACKAGES.includes(specifier) }
 }
+const binder = new ConnectorBinder({ tag: VERSION_TAG, versionsDir, roots: [MONOREPO] })
+
 /** The version a repository module URL was bound to, or undefined. */
-export const versionOf = (url) => (url?.startsWith(REPO_URL) ? new URL(url).searchParams.get(VERSION_TAG) ?? undefined : undefined)
-const fromDsh = (specifier) => specifier.startsWith(SDK_LAYOUT.scope) || RUNTIME_PACKAGES.includes(specifier)
-
-function install() {
-  if (hooked) return
-  hooked = true
-  registerHooks({
-    resolve(specifier, context, nextResolve) {
-      const version = versionOf(context.parentURL)
-      if (version === undefined || specifier.startsWith(NODE_SCHEME)) return nextResolve(specifier, context)
-      if (!fromDsh(specifier)) {
-        const resolved = nextResolve(specifier, context)
-        return resolved.url.startsWith(REPO_URL) ? { ...resolved, url: tagged(resolved.url, version) } : resolved
-      }
-      // A parent inside the version directory makes Node find that version's own copy.
-      return nextResolve(specifier, { ...context, parentURL: pathToFileURL(path.join(sdkRoot(version), SDK_LAYOUT.packageFile)).href })
-    },
-  })
-}
+export const versionOf = (url) => binder.versionOf(url)
 
 /** The DSH versions this run covers (the current DSH, unless the release matrix is set). */
 export const versions = () => runVersions()
 
 /** A repository file URL tagged for `version` (for loaders that take a URL, such as a Cordis loader row). */
-export function boundUrl(version, file) {
-  install()
-  return tagged(pathToFileURL(file).href, version)
-}
+export const boundUrl = (version, file) => binder.url(file, version)
 
 /** Import a repository file (absolute path) bound to DSH `version`. */
 export const importBound = (version, file) => import(boundUrl(version, file))

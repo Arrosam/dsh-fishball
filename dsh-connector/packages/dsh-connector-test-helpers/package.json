@@ -17,6 +17,7 @@
   },
   "devDependencies": {
     "@deepseek-ai/schemastery": "*",
-    "dsh-agent-connector": "1.1.0-alpha.1"
+    "dsh-agent-connector": "1.1.0-alpha.1",
+    "dsh-test-support": "1.0.0-alpha.1"
   }
 }

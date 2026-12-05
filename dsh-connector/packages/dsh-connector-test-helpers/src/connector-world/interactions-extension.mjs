@@ -13,6 +13,7 @@
 import fs from 'node:fs'
 import path from 'node:path'
 import { pathToFileURL } from 'node:url'
+import { frozenObjects } from 'dsh-test-support/frozen'
 import { RUNTIME_ENV } from '../dsh/fake-llm-constants.mjs'
 import { IX } from './interactions-constants.mjs'
 
@@ -116,8 +117,7 @@ export async function ops({ ctx, model, agentOf, eventSummary, errorInfo, plain,
     /** dshConnectorSessions.startInput as JSON, and whether it (and its nested objects) is frozen. */
     startInput() {
       const s = ctx.get(IX.delegate.service).startInput
-      const deepFrozen = (o) => o === null || typeof o !== 'object' || (Object.isFrozen(o) && Object.values(o).every(deepFrozen))
-      return { schema: plain(s), frozen: Object.isFrozen(s), deepFrozen: deepFrozen(s), type: typeof s }
+      return { schema: plain(s), frozen: Object.isFrozen(s), deepFrozen: frozenObjects.unfrozen(s, IX.delegate.service).length === 0, type: typeof s }
     },
     registerErrors: () => store.registerErrors,
     /** A session in a fresh folder on `preset` (no turn). */

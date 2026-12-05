@@ -7,6 +7,10 @@ package's tests or sources.
 
 ## What it provides
 
+`./wait`, `./page/browser-sandbox`, `./page/client-graph`, `./page/react-shim` and `./page/primitives` re-export
+[dsh-test-support](<../../../test-support/README.md>), the neutral package both sides share; `./sdk` binds
+through its `SdkBinder`. They keep their names here so no suite changes.
+
 | Export | What it is |
 | --- | --- |
 | `./runner` (`src/runner/run.mjs`) | `runPackage(dir, args)`: runs one package's suites (`tests/**/*.test.mjs`, a nested package's suites excluded) in one `node --test` process with a throwaway HOME/TMPDIR/XDG tree. No time limit. Workspace `npm test` uses the [root testing entry](../../../TESTING.md). |
