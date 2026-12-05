@@ -14,20 +14,6 @@
  *   messages `{topic, frame}`, `fishballInstance.page.register` additive in apiVersion 2, topics
  *   `asks` and `strip`, the client service `fishballPageStream`, one Fishball connection per page).
  */
-import path from 'node:path'
-
-/** fishball-shared's own folder (tests/ui-seam/ → the package root). */
-const PACKAGE_DIR = path.join(import.meta.dirname, '..', '..')
-
-export const SUBJECT = Object.freeze({
-  /** The published specifier (by name, the package's own export). */
-  specifier: 'fishball-shared/ui-seam',
-  exportKey: './ui-seam',
-  exportFile: './ui-seam.js',
-  file: path.join(PACKAGE_DIR, 'ui-seam.js'),
-  manifest: path.join(PACKAGE_DIR, 'package.json'),
-})
-
 /** The documented exports of ./ui-seam (its module header lists each one). */
 export const EXPORTS = Object.freeze(['UI_SEAM', 'UI_STATUS', 'UI_GUARDS', 'UI_INSTANCE', 'SEAM_PAIRING', 'SEAM_STATUS', 'SEAM_BRAND', 'SEAM_TARGETS', 'SEAM_PAGE_STREAM'])
 
@@ -115,16 +101,5 @@ export const SEAM_PAGE_STREAM = Object.freeze({
   member: 'page',
   topic: Object.freeze({ asks: 'asks', strip: 'strip' }),
   client: 'fishballPageStream',
-
 })
 
-/**
- * "Data only" (UI-UC-07): a module both sides load imports nothing. The source is read with comments
- * blanked; any static import, re-export `from` or dynamic import/require is an import.
- */
-export const DATA_ONLY = Object.freeze({
-  blockComment: /\/\*[\s\S]*?\*\//g,
-  lineComment: /^\s*\/\/.*$/gm,
-  importForms: Object.freeze([/^\s*import\b/m, /\bexport\s[^;]*?\bfrom\s*['"]/, /\bimport\s*\(/, /\brequire\s*\(/]),
-  functionType: 'function',
-})

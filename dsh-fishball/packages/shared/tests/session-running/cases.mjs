@@ -1,107 +1,118 @@
 /**
- * fishball-shared's `./session-running`: the one rule for whether a connector `sessions_list` summary
- * counts as running (DSH's sidebar spinner rule: `running === true` or `runningSubagents` an integer
- * > 0), which fishball-core's running-session list and fishball-taskboard's session state both apply
- * (the user, 2026-11-29: R1, R2). Black box: the module is imported by its published name
- * (`fishball-shared/session-running`) and its manifest export is read; every expected value is in
- * constants.mjs with its source. Every summary handed in is frozen, so a write to it would throw.
- * The index of ids and techniques is ../README.md.
+ * fishball-shared's `./session-running`: whether a connector `sessions_list` summary counts as running
+ * (DSH's sidebar spinner) and whether it waits on the owner (DSH's warning dot, which beats the
+ * spinner), the one rule fishball-core's running-session list and fishball-taskboard's session state
+ * both apply. Black box: the module is imported by its published name; every expected value is in
+ * constants.mjs with its source. Every summary is frozen, so a write to it would throw, and each
+ * row checks both predicates for exactly `true` / `false`. Row labels keep the old case ids.
  *
- * - SR-UC-01: the export, the exports, SESSION_RUNNING's frozen value, and imports nothing;
- * - SR-DT-01: older summaries with missing running or runningSubagents;
- * - SR-BVA-01: runningSubagents -1, 0, 1, 2, MAX_SAFE_INTEGER, 0.5, with no running root;
- * - SR-EP-01: malformed runningSubagents kinds do not count, but do not stop a running root;
- * - SR-EP-02: a `running` other than true does not count;
- * - SR-EP-03: with no summary both predicates are false;
- * - SR-EP-04: background-job members do not count.
+ * - SR-UC-01: exports, SESSION_RUNNING's frozen fields, imports nothing;
+ * - SR-DT-01: activity without waiting: running × runningSubagents (omitted fields, the count's
+ *   boundaries, malformed counts and root flags, background jobs);
+ * - SW-DT-01: waiting precedence: pendingInteraction exactly true beats every activity source;
+ * - SW-EP-02: malformed input is neither running nor waiting;
+ * - SW-ST-01: one session over successive reads.
  */
 import assert from 'node:assert/strict'
-import fs from 'node:fs'
 import { caseTest } from 'fishball-test-helpers/cases'
 import * as subject from 'fishball-shared/session-running'
-import { ABSENT, BOUNDS, DECISION, EXPORTS, JOB_FIELDS, MALFORMED_COUNTS, NOT_TRUE_RUNNING, SESSION_RUNNING, SUBJECT, SUMMARY_BASE } from './constants.mjs'
-// The same "imports nothing" source check as UI-UC-07 (one definition of an import form).
-import { DATA_ONLY } from '../ui-seam/constants.mjs'
+import { EXPORTS, FIELD, JOB_FIELDS, SESSION_RUNNING, SUMMARY_BASE } from './constants.mjs'
+import { PublishedModule, assertDeepFrozen } from '../support/module.mjs'
 
-const FUNCTION = 'function'
+/**
+ * A frozen summary from named fields (`running`, `subagents`, `pending`); a field not named is
+ * absent, as from an older connector. `extra` adds other members.
+ */
+function summary({ running, subagents, pending } = {}, extra = {}) {
+  const fields = { ...SUMMARY_BASE, ...extra }
+  for (const [name, value] of [[FIELD.running, running], [FIELD.subagents, subagents], [FIELD.pending, pending]]) {
+    if (value !== undefined) fields[name] = value
+  }
+  return Object.freeze(fields)
+}
 
-/** A frozen sessions_list summary with the oracle's field names; ABSENT leaves a field out. */
-function summary(running, runningSubagents, extra = {}) {
-  const s = { ...SUMMARY_BASE, ...extra }
-  if (running !== ABSENT) s[SESSION_RUNNING.runningField] = running
-  if (runningSubagents !== ABSENT) s[SESSION_RUNNING.subagentsField] = runningSubagents
-  return Object.freeze(s)
+/** Outcomes: [running, waiting]. */
+const IDLE = Object.freeze([false, false])
+const RUNS = Object.freeze([true, false])
+const WAITS = Object.freeze([false, true])
+
+/** Each row is [label, input, [running, waiting]]; asserts the whole table, listing every mismatch. */
+function assertTable(rows) {
+  const wrong = rows.flatMap(([label, input, [running, waiting]]) => {
+    const actual = [subject.sessionRunning(input), subject.sessionWaiting(input)]
+    return actual[0] === running && actual[1] === waiting ? [] : [`${label}: [running, waiting] = ${actual}`]
+  })
+  assert.deepEqual(wrong, [])
 }
-/** sessionRunning(input) is exactly the boolean `expected` (not merely truthy/falsy). */
-function assertRunning(input, expected, what) {
-  assert.equal(subject.sessionRunning(input), expected, what)
-}
-/** Paths of every object reachable from `value` that is not frozen. */
-const unfrozen = (value, at) => (value === null || typeof value !== 'object' ? [] : [...(Object.isFrozen(value) ? [] : [at]), ...Object.entries(value).flatMap(([k, v]) => unfrozen(v, at + '.' + k))])
 
 export function registerSessionRunningCases() {
   // ================================================================ SR-UC-01: the module
-  caseTest('SR-UC-01', 'main', `fishball-shared exports ${SUBJECT.exportKey} → ${SUBJECT.exportFile}`, () => {
-    const manifest = JSON.parse(fs.readFileSync(SUBJECT.manifest, 'utf8'))
-    assert.equal(manifest.exports?.[SUBJECT.exportKey], SUBJECT.exportFile)
-  })
-  caseTest('SR-UC-01', 'exports', `session-running exports exactly ${EXPORTS.join(', ')}; both predicates are functions`, () => {
+  caseTest('SR-UC-01', 'module', `session-running exports exactly ${EXPORTS.join(', ')}; SESSION_RUNNING has R2's fields, deeply frozen; it imports nothing`, () => {
     assert.deepEqual(Object.keys(subject).sort(), [...EXPORTS].sort())
-    assert.equal(typeof subject.sessionRunning, FUNCTION)
-    assert.equal(typeof subject.sessionWaiting, FUNCTION)
-  })
-  // W-A (2026-11-30): SESSION_RUNNING may gain the field name 'pendingInteraction'; only these three are asserted.
-  caseTest('SR-UC-01', 'SESSION_RUNNING', 'SESSION_RUNNING has runningField running, subagentsField runningSubagents, noSubagents 0, deeply frozen', () => {
     for (const [key, value] of Object.entries(SESSION_RUNNING)) assert.equal(subject.SESSION_RUNNING[key], value, key)
-    assert.deepEqual(unfrozen(subject.SESSION_RUNNING, 'SESSION_RUNNING'), [])
-  })
-  caseTest('SR-UC-01', 'data only', 'session-running imports nothing', () => {
-    const code = fs.readFileSync(SUBJECT.file, 'utf8').replace(DATA_ONLY.blockComment, '').replace(DATA_ONLY.lineComment, '')
-    assert.deepEqual(DATA_ONLY.importForms.filter((form) => form.test(code)).map(String), [])
+    assertDeepFrozen(subject.SESSION_RUNNING, 'SESSION_RUNNING')
+    new PublishedModule('session-running').assertImportsNothing()
   })
 
-  // ================================================================ SR-DT-01: running × runningSubagents
-  DECISION.forEach((d) => {
-    caseTest('SR-DT-01', d.row, `running ${d.runLabel} × runningSubagents ${d.countLabel} → ${d.expected ? 'running' : 'not running'}`, () => {
-      assertRunning(summary(d.running, d.runningSubagents), d.expected, `running ${d.runLabel}, runningSubagents ${d.countLabel}`)
-    })
+  // ================================================================ SR-DT-01: activity, nothing waiting
+  caseTest('SR-DT-01', 'activity', 'running === true or an integer runningSubagents > 0 runs; omitted fields read 0; malformed values and job members never count', () => {
+    assertTable([
+      ['DT row 1: root runs, count omitted', summary({ running: true }), RUNS],
+      ['DT row 4: root idle, count omitted', summary({ running: false }), IDLE],
+      ['DT row 9: root flag omitted, count 1', summary({ subagents: 1 }), RUNS],
+      ['BVA: count -1', summary({ running: false, subagents: -1 }), IDLE],
+      ['BVA: count 0', summary({ running: false, subagents: 0 }), IDLE],
+      ['BVA: count 1', summary({ running: false, subagents: 1 }), RUNS],
+      ['BVA: count MAX_SAFE_INTEGER', summary({ running: false, subagents: Number.MAX_SAFE_INTEGER }), RUNS],
+      ['BVA: count 0.5', summary({ running: false, subagents: 0.5 }), IDLE],
+      ...[['"1"', '1'], ['NaN', Number.NaN], ['true', true], ['null', null], ['Infinity', Number.POSITIVE_INFINITY], ['an object', Object.freeze({ count: 1 })], ['[1]', Object.freeze([1])]]
+        .map(([label, value]) => [`EP-01: count ${label}`, summary({ running: false, subagents: value }), IDLE]),
+      ['EP-01: a running root with a malformed count', summary({ running: true, subagents: 0.5 }), RUNS],
+      ...[['1', 1], ['"true"', 'true'], ['null', null], ['an object', Object.freeze({})]]
+        .map(([label, value]) => [`EP-02: root flag ${label}`, summary({ running: value, subagents: 0 }), IDLE]),
+      ['EP-04: job members on an idle summary', summary({ running: false, subagents: 0 }, JOB_FIELDS), IDLE],
+      ['EP-04: job members beside a running subagent', summary({ running: false, subagents: 1 }, JOB_FIELDS), RUNS],
+    ])
   })
 
-  // ================================================================ SR-BVA-01: the count's edges
-  BOUNDS.forEach((b, i) => {
-    caseTest('SR-BVA-01', i + 1, `without a running root, subagents ${b.label} → ${b.counts ? 'running' : 'not running'}`, () => {
-      assertRunning(summary(false, b.value), b.counts, b.label)
-    })
+  // ================================================================ SW-DT-01: waiting beats running
+  caseTest('SW-DT-01', 'waiting', 'pendingInteraction exactly true waits and is never running; any other value leaves the running rule as before', () => {
+    assertTable([
+      ['child-only activity, waiting', summary({ pending: true, running: false, subagents: 2 }), WAITS],
+      ['root running, waiting', summary({ pending: true, running: true, subagents: 0 }), WAITS],
+      ['fractional count, waiting', summary({ pending: true, running: false, subagents: 0.5 }), WAITS],
+      ['child-only activity, pending false (a waiting child still counts)', summary({ pending: false, running: false, subagents: 2 }), RUNS],
+      ['child-only activity, pending omitted', summary({ running: false, subagents: 2 }), RUNS],
+      ['idle, pending omitted', summary({ running: false, subagents: 0 }), IDLE],
+      ...[['"true"', 'true'], ['1', 1], ['null', null], ['an object', Object.freeze({})]]
+        .map(([label, value]) => [`EP-01: pending ${label}, root running`, summary({ pending: value, running: true, subagents: 0 }), RUNS]),
+    ])
   })
 
-  // ================================================================ SR-EP-01: malformed counts
-  MALFORMED_COUNTS.forEach((m) => {
-    caseTest('SR-EP-01', m.row, `running false × runningSubagents ${m.label} does not count (reads 0): not running`, () => {
-      assertRunning(summary(false, m.value), false, m.label)
-    })
-  })
-  caseTest('SR-EP-01', 'root runs', 'a running root still counts when the child count is malformed', () => {
-    const malformed = BOUNDS.at(-1)
-    assertRunning(summary(true, malformed.value), true, malformed.label)
-  })
-
-  // ================================================================ SR-EP-02: running other than true
-  NOT_TRUE_RUNNING.forEach((r, i) => {
-    caseTest('SR-EP-02', i + 1, `running ${r.label} (not true) with no running subagents: not running`, () => {
-      assertRunning(summary(r.value, 0), false, r.label + ', 0')
-    })
+  // ================================================================ SW-EP-02: malformed input
+  caseTest('SW-EP-02', 'malformed', 'no summary, a scalar, a symbol, an array carrying the fields, or {} is neither running nor waiting, without throwing', () => {
+    const fieldArray = Object.freeze(Object.assign([], { [FIELD.running]: true, [FIELD.subagents]: 2, [FIELD.pending]: true }))
+    assertTable([
+      ['no argument', undefined, IDLE],
+      ['null', null, IDLE],
+      ['a string', FIELD.pending, IDLE],
+      ['the number 1', 1, IDLE],
+      ['true', true, IDLE],
+      ['a symbol', Symbol('summary'), IDLE],
+      ['an array carrying running and pendingInteraction', fieldArray, IDLE],
+      ['{}', Object.freeze({}), IDLE],
+    ])
   })
 
-  caseTest('SR-EP-03', 'no argument', 'without a summary neither predicate is true', () => {
-    assert.equal(subject.sessionRunning(), false)
-    assert.equal(subject.sessionWaiting(), false)
-  })
-
-  // ================================================================ SR-EP-04: background jobs
-  caseTest('SR-EP-04', 'jobs', 'job members on an idle summary do not make it running', () => {
-    assertRunning(summary(false, 0, JOB_FIELDS), false, 'running false, runningSubagents 0, jobs')
-  })
-  caseTest('SR-EP-04', 'jobs and a subagent', 'job members change nothing when a subagent runs: still running', () => {
-    assertRunning(summary(false, 1, JOB_FIELDS), true, 'running false, runningSubagents 1, jobs')
+  // ================================================================ SW-ST-01: one session over reads
+  caseTest('SW-ST-01', 'walk', 'one session over reads: running → waiting (question) → running (answered) → idle → waiting (idle root) → idle', () => {
+    assertTable([
+      ['its turn runs', summary({ pending: false, running: true, subagents: 0 }), RUNS],
+      ['it asks a question', summary({ pending: true, running: true, subagents: 0 }), WAITS],
+      ['answered, it runs on', summary({ pending: false, running: true, subagents: 1 }), RUNS],
+      ['its turn ended', summary({ pending: false, running: false, subagents: 0 }), IDLE],
+      ['a plan review waits', summary({ pending: true, running: false, subagents: 0 }), WAITS],
+      ['withdrawn', summary({ pending: false, running: false, subagents: 0 }), IDLE],
+    ])
   })
 }
