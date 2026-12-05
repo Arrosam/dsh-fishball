@@ -676,10 +676,13 @@ window.__ModuleLoader__.load({
      * the hosted page's own address (`remotePageUrl`, the host half's services answer). The page's
      * own name decides, not the request's Host, which a reverse proxy may rewrite to a loopback
      * authority. Undefined on a loopback page or without the setting: admission is then unchanged.
+     * An unparsable value is treated as unset rather than thrown during render (`new URL`, not
+     * URL.parse: a remote owner's browser may predate URL.parse, Safari < 18).
      */
     function remoteFrameUrl(remotePageUrl, view, lang) {
       if (typeof remotePageUrl !== 'string' || CHILD_UI.loopbackHostnames.includes(window.location.hostname)) return undefined
-      const url = new URL(remotePageUrl)
+      let url
+      try { url = new URL(remotePageUrl) } catch { return undefined }
       url.hash = new URLSearchParams({ [CHILD_UI.fragment.view]: view, [CHILD_UI.fragment.lang]: lang }).toString()
       return url.href
     }
@@ -702,7 +705,8 @@ window.__ModuleLoader__.load({
 
     /**
      * The window over the instance locator (U-SHELL, U-DRAW; design §4.2; R-UI-02; Q-G3; decided
-     * #77): the child's state and code outside the frame, and the frame's address from admit only.
+     * #77): the child's state and code outside the frame, and the frame's address from admit, or
+     * the owner's `remotePageUrl` on a non-loopback page (remoteFrameUrl).
      * A child that is not ready shows its state and the Retry link, no frame. A page opened under
      * any name but a loopback one gets `hostname-refused` and shows R-UI-02's text instead of a
      * frame. Only an admitted page's fixed document-ready marker can reveal that frame. With
@@ -725,6 +729,10 @@ window.__ModuleLoader__.load({
         // A remote page is never admitted: its address must not reach the admit route.
         const admitted = useAdmission(route.admit, page, lang, ready && remoteUrl === undefined, generation)
         const admission = remoteUrl === undefined ? admitted : ready ? { url: remoteUrl } : undefined
+        // fishball-page reads its fragment once per document, and a fragment-only src change loads no
+        // new document, so a remote page gets a fresh frame per address (a language change). An
+        // admission already gets a new one-time URL, and so a new document, for each.
+        const frameKey = remoteUrl === undefined ? generation : `${generation}${remoteUrl}`
         const refresh = () => {
           setStatusGeneration((value) => value + 1)
           // With a status warning, Refresh retries the probe without retiring the current chat.
@@ -744,7 +752,7 @@ window.__ModuleLoader__.load({
                 ? emptyState(warningGlyph(), hostnameRefused
                   ? h('p', { role: 'alert', 'data-fishball-hostname-refused': true }, t('hostnameRefused'))
                   : h('p', { role: 'alert', 'data-fishball-admit-refused': admission.refused ?? '' }, t('admitFailed')))
-                : h(AdmittedFrame, { key: generation, t, src: admission.url, onRetry: reopen })
+                : h(AdmittedFrame, { key: frameKey, t, src: admission.url, onRetry: reopen })
         return h(FrameChrome, {
           t, title, page, state, code, statusWarning: check?.unreadable,
           canRefresh: !hostnameRefused && (check?.unreadable || (status !== undefined && (!ready || admission !== undefined))),

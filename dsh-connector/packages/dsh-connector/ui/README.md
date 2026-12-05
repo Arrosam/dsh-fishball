@@ -26,7 +26,10 @@ is the connector's UI backend (`dshConnectorUi`). It holds no state and stores n
   the Fishball page's own address there, for example `https://fishball.example.com/`. On such a
   page the entry frames that address instead, with the view and language in its fragment, and
   never asks for an admission; that page must sign its visitor in itself and permit framing by
-  your DSH address. Loopback pages keep the admission either way. The quick access frame cannot
+  your DSH address. Loopback pages keep the admission either way. Use an `https:` address when DSH
+  itself is served over HTTPS: browsers block an `http:` frame there as mixed content, and the
+  entry shows "Fishball didn't load" after 15 s. A value that is not an absolute http(s) URL
+  without credentials is ignored with one warning in the log, and the admission is used. The quick access frame cannot
   serve this purpose: its sandbox gives the page no origin of its own, so DSH's own pages cannot
   sign in there.
 - **The light and the notify prompt.** A dot on the fish while an agent has lit it or a notice is
