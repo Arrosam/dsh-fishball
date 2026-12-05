@@ -9,11 +9,11 @@
  * `scope`'s cleanup; `cleanups(t)` is that scope for one node:test case (last in, first out, so a
  * host closes before its root is removed).
  */
-import assert from 'node:assert/strict'
-import fs from 'node:fs'
-import os from 'node:os'
 import path from 'node:path'
 import { importRuntime } from './runtime.mjs'
+import { TempDirsHelper, canonicalTmp } from './temp-dirs.mjs'
+
+export { canonicalTmp }
 
 export const DSH_HOST = Object.freeze({
   cordis: 'cordis', credentials: 'dsh-credentials', credentialsLocal: 'dsh-credentials-local',
@@ -23,7 +23,6 @@ export const DSH_HOST = Object.freeze({
   /** cordis LoggerLevel.DEBUG: the exporter takes every level, so nothing logged is missed. */
   allLevels: 3,
   tempPrefix: 'fbtest-dsh-host-',
-  refusedRemoval: 'refusing to remove ',
 })
 
 /**
@@ -67,9 +66,6 @@ export async function openHost(root, { plugins = [] } = {}) {
   return { ctx, logs, credentialsFile, parts, credentialKey: parts[DSH_HOST.credentials].credentialKey, close }
 }
 
-/** The canonical OS temp folder (`/private/var/...` on macOS), with no trailing separator. */
-export const canonicalTmp = () => fs.realpathSync(os.tmpdir()).replace(/\/+$/, '')
-
 /** One cleanup stack per test, run last in first out from a single `t.after`; the first error is rethrown. */
 export function cleanups(t) {
   const stack = []
@@ -83,12 +79,9 @@ export function cleanups(t) {
 
 /** A fresh folder under the canonical temp folder, removed by `scope`'s cleanup (the one recursive delete, guarded). */
 export function tempRoot(scope, prefix = DSH_HOST.tempPrefix) {
-  const base = canonicalTmp()
-  const root = fs.mkdtempSync(path.join(base, prefix))
-  scope.defer(() => {
-    assert.ok(path.dirname(root) === base && path.basename(root).startsWith(prefix), DSH_HOST.refusedRemoval + root)
-    fs.rmSync(root, { recursive: true, force: true })
-  })
+  const dirs = new TempDirsHelper()
+  const root = dirs.make(prefix)
+  scope.defer(() => dirs.remove(root))
   return root
 }
 
