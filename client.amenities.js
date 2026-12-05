@@ -120,6 +120,7 @@ globalThis.__ModuleLoader__?.load({
       'field.readMaxBytes': 'Bytes read per judgement',
       'field.checkTimeoutSeconds': 'Judgement time limit (seconds)',
       modelDisabled: 'Disabled (no model selected)',
+      modelInherited: 'Use inherited model ({model})',
       modelEffort: '{model} · {effort}',
       modelLoading: 'Loading available models…',
       modelNone: 'No model is configured in this DSH yet.',
@@ -155,6 +156,7 @@ globalThis.__ModuleLoader__?.load({
       'field.readMaxBytes': '每次判断读取的字节数',
       'field.checkTimeoutSeconds': '判断时限（秒）',
       modelDisabled: '未配置（停用 Watchdog）',
+      modelInherited: '使用继承的模型（{model}）',
       modelEffort: '{model} · {effort}',
       modelLoading: '正在读取可用模型…',
       modelNone: '此 DSH 还没有配置模型。',
@@ -266,6 +268,10 @@ globalThis.__ModuleLoader__?.load({
      * A dedicated model selector (Watchdog's `model` field): a native select over DSH's live model
      * catalog (`remote.session.modelCatalog`), defaulting to unset (disabled). Selecting a model
      * writes `{provider, model, reasoningEffort?}` immediately; choosing the empty option unsets it.
+     * An unset field re-inherits the composition layer (ConfigForm.unset), so while that layer
+     * (`snapshot.base`) holds a model the empty option says it brings that model back instead of
+     * claiming to disable Watchdog. Disabling over an inherited model needs an "off" value Watchdog
+     * has not agreed to, so none is written here.
      */
     function ModelField({ ctx, t, scope, field, node, disabled, showHints }) {
       const snapshot = useSnapshot(scope)
@@ -287,6 +293,8 @@ globalThis.__ModuleLoader__?.load({
       const choices = catalog.status === MODEL.catalog.ready ? modelChoices(catalog.value, t) : []
       const saved = storedModel(snapshot.value?.[field])
       const current = modelChoiceValue(saved)
+      const inherited = storedModel(snapshot.base?.[field])
+      const labelOfModel = (selection) => choices.find((entry) => entry.value === modelChoiceValue(selection))?.label ?? fallbackModelLabel(selection, t)
       const pick = async (value) => {
         if (busy) return
         const choice = choices.find((entry) => entry.value === value)
@@ -311,10 +319,10 @@ globalThis.__ModuleLoader__?.load({
           id, style: STYLE.select, value: current, disabled: off, 'data-amenities-model-select': field,
           onChange: (event) => void pick(event.target.value),
         },
-          h('option', { value: MODEL.unset }, t('modelDisabled')),
+          h('option', { value: MODEL.unset }, inherited === undefined ? t('modelDisabled') : t('modelInherited', { model: labelOfModel(inherited) })),
           // A saved model missing from the current catalog stays shown so the select never pretends it is unset.
           saved !== undefined && !choices.some((entry) => entry.value === current)
-            ? h('option', { value: current }, fallbackModelLabel(saved, t))
+            ? h('option', { value: current }, labelOfModel(saved))
             : null,
           choices.map((entry) => h('option', { key: entry.value, value: entry.value }, entry.label))),
         hint === undefined ? null : h('p', { style: STYLE.caption }, hint),

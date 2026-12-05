@@ -55,6 +55,6 @@ Configurable rows: `dsh-connector-adapter`, `dsh-connector-watchdog`; never: `pr
 | PG-LS-ST-01 | ST | a refused save shows an error and keeps the draft, the retry lands; a stale revision is refused, the draft kept |
 | PG-MD-EP-01 | EP | model selector defaults to disabled (empty) and lists plain + per-effort catalog models in en and zh |
 | PG-MD-UC-01..03 | UC | picking a plain or reasoning-effort model writes `{provider, model, reasoningEffort?}` immediately; picking disabled unsets `model` |
-| PG-MD-DT-01 | DT | a saved model missing from the catalog stays shown with a readable fallback label and can still be cleared |
+| PG-MD-DT-01 | DT | a saved model missing from the catalog stays shown with a readable fallback label and can still be cleared; over an inherited model the empty option names that model (not "Disabled") and clearing re-inherits it |
 | PG-MD-ST-01 | ST | missing / failed / empty catalog shows a status note without breaking other settings; a refused save shows an alert |
 | PG-MF-01/02 | EP | the umbrella's dsh.client.inject includes @deepseek-ai/dsh-client-ui-settings; dsh-connector-adapter, dsh-connector-watchdog and dsh-connector-amenities depend on and bundle dsh-connector-shared |

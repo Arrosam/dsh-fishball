@@ -60,6 +60,7 @@ function applyOp(target, op) {
  * @param options.lang - 'en' or 'zh'.
  * @param options.served - the namespaces the Host serves at the start (default: every configurable row).
  * @param options.users - the starting user layer per namespace.
+ * @param options.inherited - the composition layer DSH resolves each namespace's user layer over.
  * @param options.extend - per namespace, `(Schema, Config) => Config` replacing the served Config.
  */
 export async function openUmbrellaPage(t, {
@@ -67,6 +68,7 @@ export async function openUmbrellaPage(t, {
   lang = PAGE.lang.en,
   served = UMBRELLA.rows.map((r) => r.id),
   users = {},
+  inherited = {},
   extend = {},
   remoteSession = { modelCatalog: async () => ({ ok: true, value: CATALOG.default }) },
 } = {}) {
@@ -81,7 +83,8 @@ export async function openUmbrellaPage(t, {
     let Config = row ? await memberConfig(sdk, row) : Schema.object({ [PAGE.otherField]: Schema.string().volatile() })
     if (extend[id]) Config = extend[id](Schema, Config)
     const host = { id, Config, user: structuredClone(users[id] ?? {}), revision: PAGE.firstRevision, status: undefined, refuse: 0, view: undefined, mutations: [] }
-    host.view = await servedNamespace(sdk, { id, Config, raw: host.user })
+    host.reserve = async () => { host.view = await servedNamespace(sdk, { id, Config, raw: host.user, inherited: inherited[id] }) }
+    await host.reserve()
     assert.ok(host.view, 'DSH serves no namespace for ' + id)
     hosts.set(id, host)
     return host
@@ -123,7 +126,7 @@ export async function openUmbrellaPage(t, {
     for (const op of plain) applyOp(next, op)
     try { host.Config(next) } catch { return false }
     host.user = next
-    host.view = await servedNamespace(sdk, { id, Config: host.Config, raw: host.user })
+    await host.reserve()
     host.revision += 1
     publish()
     return true
@@ -255,7 +258,7 @@ export async function openUmbrellaPage(t, {
     async external(id, ops) {
       const host = hosts.get(id)
       for (const op of ops) applyOp(host.user, op)
-      host.view = await servedNamespace(sdk, { id, Config: host.Config, raw: host.user })
+      await host.reserve()
       host.revision += 1
       publish()
       await settle()

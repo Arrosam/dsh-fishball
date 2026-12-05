@@ -420,6 +420,17 @@ export function registerUmbrellaPageCases(sdk) {
     assert.equal(host.mutations.length, 3)
   })
 
+  row(sdk, 'PG-MD-DT-01', 'inherited', 'over an inherited model the empty option names that model instead of "Disabled"; clearing the override re-inherits it', async (t) => {
+    const { p, v } = await opened(t, sdk, WD_ROW, { inherited: { [WD_ROW]: { [MODEL_FIELD]: CATALOG.plainSelection } }, users: { [WD_ROW]: { [MODEL_FIELD]: CATALOG.effortSelection } } })
+    assert.equal(v.select(MODEL_FIELD).props.value, choiceVal(CATALOG.effortSelection), 'the override is shown')
+    const empty = () => v.options(v.select(MODEL_FIELD)).find((o) => o.props.value === '')
+    assert.notEqual(textOf(empty()), p.text(PAGE.key.modelDisabled), 'not labelled Disabled: ' + textOf(empty()))
+    assert.ok(textOf(empty()).includes('Cheap / Mini'), 'names the inherited model: ' + textOf(empty()))
+    await edit(p, v.select(MODEL_FIELD), '')
+    assert.deepEqual(lastMutation(p, WD_ROW)?.ops, [{ op: PAGE.op.unset, path: [MODEL_FIELD] }])
+    assert.equal(v.select(MODEL_FIELD).props.value, choiceVal(CATALOG.plainSelection), 'the inherited model is effective again')
+  })
+
   row(sdk, 'PG-MD-DT-01', 'stale-saved', 'a saved model missing from the catalog stays selected with a readable fallback label and can still be cleared', async (t) => {
     const { p, v } = await opened(t, sdk, WD_ROW, { users: { [WD_ROW]: { [MODEL_FIELD]: CATALOG.staleSelection } } })
     const select = v.select(MODEL_FIELD)
