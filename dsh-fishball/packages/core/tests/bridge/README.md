@@ -14,10 +14,12 @@ Entry [../bridge.test.mjs](<../bridge.test.mjs>).
 
 ## How it is observed
 
-[world.mjs](<world.mjs>): a real DSH of the current version (tools, agent loop, sessions) runs the Fishball agent
-with a fake model that records the tool schemas it is offered and can call one tool; core's link is
-[fakes.mjs](<fakes.mjs>) (its public API, K1 shapes). EXT-UC-02 A3 also runs core's real events module
-(the events area's `WAKE_CONTRACT.immediate`). The connector's tool list comes from
+[world.mjs](<world.mjs>), one class per level: `FacadeWorld` (the façade over the fake link, mounted into a
+recording registry: present, attention, X12, the count, the programmatic attachment caller);
+`AgentFacadeWorld` (a real DSH of the current version, tools, agent loop, sessions, running the Fishball agent
+with a fake model that records the tool schemas it is offered and can call one tool); `EventsFacadeWorld`
+(also core's real events module, the events area's `WAKE_CONTRACT.immediate`, for EXT-UC-02 A3). Core's
+link is [fakes.mjs](<fakes.mjs>) (its public API, K1 shapes). The connector's tool list comes from
 `fishball-test-helpers/connector-contract/mcp-schema` restricted to core's own `MCP.tools`
 (`connectorTools`, ../support/targets-oracle.mjs); K2 values from `…/connector-contract/tools`. One static
 row (K2-AMEND-1 static) reads core's own `src/bridge/*.js` for a restated `'__'` literal.
@@ -30,3 +32,13 @@ row (K2-AMEND-1 static) reads core's own `src/bridge/*.js` for a restated `'__'`
   `contributedTools` (MULTI-STATUS-EP-01).
 - MODEL 'browser page reload…' was attributed to this suite by the baseline's ambiguous matcher; it is
   fishball-ui's model-dialog todo, not a bridge row.
+
+## Merged rows (R3 slimming, 2026-12-05)
+
+Each merged row keeps every ID it covers in its name:
+- EXT-UC-02 A3, A3 (other registration), A3 (intercepted partition) and post (one wake): one world, one event
+  per partition; a delivery that must not wake waits a 300 ms spell after intake settled it, not 3 s.
+- EXT-UC-04 A1 / main 2 (core side) are X8 rules 1 and 4; F-FACADE EP names (Q-8) is EXT-DT-03 E8;
+  F-FACADE EP call (contributed, link up) is K2-AMEND-1 EP 4; F-FACADE BVA model name 64 and EP refused name
+  (over 64 (65)) are K2-AMEND-1 BVA 64 / 65 (65 also re-lists and is still logged once); F-FACADE EP call
+  (contributed tool, link down) is the first step of F-FACADE ST link down → up.

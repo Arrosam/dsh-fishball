@@ -8,15 +8,16 @@
  * block saying the image is unavailable, with no base64 in model text. A scoped programmatic
  * caller (`bridge(...)`) still gets the structured result.
  *
- * Level: integration, in F-FACADE's world (world.mjs: real DSH tools and agent loop, a scripted
- * model, the fake link answering `attachment_read`), with a recording attachment store. The
+ * Level: integration, in F-FACADE's worlds (world.mjs: real DSH tools and agent loop, a scripted
+ * model, the fake link answering `attachment_read`; the programmatic caller needs only the façade),
+ * with a recording attachment store. The
  * limits are the connector contract's §4.4 (docs/connector-contract.md), stated here as test data.
  */
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
 import { caseTest } from 'fishball-test-helpers/cases'
 import { FIXTURE, GATE, TOOLS } from './constants.mjs'
-import { worldFor } from './world.mjs'
+import { AgentFacadeWorld, FacadeWorld } from './world.mjs'
 
 const json = (value) => JSON.stringify(value)
 /** Connector contract §4.4: chunk size, image limit and media types (test data restating the contract). */
@@ -60,7 +61,7 @@ function recordingStore() {
 
 /** The model's attachment_read result content, in a world whose fake link answers `answer`. */
 async function modelRead(t, answer, { store } = {}) {
-  const w = await worldFor(t, { tools: [...TOOLS], answers: { [GATE.imageTool]: () => answer } }, { imagesSupported: true, ...(store === undefined ? {} : { attachments: () => store }) })
+  const w = await AgentFacadeWorld.open(t, { tools: [...TOOLS], answers: { [GATE.imageTool]: () => answer } }, { imagesSupported: true, ...(store === undefined ? {} : { attachments: () => store }) })
   const result = await w.modelCalls(GATE.imageTool, readArgs)
   return { w, content: result.content ?? [] }
 }
@@ -130,7 +131,7 @@ export function registerRfixBridgeCases() {
   caseTest('RFIX-F13-DT-01', 'programmatic caller', 'a scoped programmatic caller (bridge(...)) still gets the structured result, chunks included', async (t) => {
     const rec = recordingStore()
     const answer = readResult(PNG)
-    const w = await worldFor(t, { tools: [...TOOLS], answers: { [GATE.imageTool]: () => answer } }, { imagesSupported: true, attachments: () => rec.store })
+    const w = await FacadeWorld.open(t, { tools: [...TOOLS], answers: { [GATE.imageTool]: () => answer } }, { imagesSupported: true, attachments: () => rec.store })
     const got = await w.bridge.bridge(FIXTURE.pluginX12, [GATE.imageTool]).call(GATE.imageTool, readArgs)
     assert.deepEqual(got?.chunks, answer.chunks, 'the scoped caller did not get the chunks: ' + json(got).slice(0, 200))
     assert.equal(got?.sha256, answer.sha256)

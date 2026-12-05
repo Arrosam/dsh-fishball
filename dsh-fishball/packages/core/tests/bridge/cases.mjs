@@ -10,9 +10,11 @@
  * or down), Boundary Values (the contributed-tool count at 0, 1 and n) and State Transitions (the
  * offered set across `tools/list_changed`, the link going down and coming back).
  *
- * Level: integration in one process. A real DSH of each SDK (tools, agent loop, sessions) runs
- * Fishball's agent with a fake model that records what it is offered; core's link is a fake that
- * speaks only its public API (fakes.mjs); EXT-UC-02 A3 also runs the real F-INTERCEPT module.
+ * Level: integration in one process (world.mjs). Rows about what the model is offered or gets run a real
+ * DSH (tools, agent loop, sessions) with a fake model that records what it is offered (AgentFacadeWorld);
+ * rows on the façade's own API (present, attention, X12, the count) mount it into a recording registry
+ * (FacadeWorld); core's link is a fake that speaks only its public API (fakes.mjs); EXT-UC-02 A3 also
+ * runs the real F-INTERCEPT module (EventsFacadeWorld).
  * Two-DSH rows (a real connector with real contributors) are X-REMOTE's and stay `todo`.
  *
  * Model-facing names (Fishball 2026-11-15, Q-8 decided; constants.mjs MODEL_NAME): every `.` of a
@@ -34,7 +36,7 @@ import {
   modelName,
 } from './constants.mjs'
 import { bridgeExport, bridgeSources } from './subject.mjs'
-import { worldFor } from './world.mjs'
+import { AgentFacadeWorld, EventsFacadeWorld, FacadeWorld } from './world.mjs'
 import { registerRfixBridgeCases } from './rfix.mjs'
 
 const json = (value) => JSON.stringify(value)
@@ -67,6 +69,17 @@ function assertNoRawMcp(offered) {
 const offeredContributed = (offered) => names(offered.filter(isContributed))
 /** One contributed tool descriptor with a given public name (fixture). */
 const toolNamed = (name) => ({ ...FIXTURE.x[1], name })
+/** `name` is refused: not offered (under either name), the other tools are, and it is logged once, also after a re-list. */
+async function assertRefused(t, name) {
+  const tool = toolNamed(name)
+  const w = await AgentFacadeWorld.open(t, { tools: listed(FIXTURE.remote, [tool]) })
+  const offered = await w.offered()
+  assert.equal(offered.find((o) => o.name === modelName(name) || o.name === name), undefined, `${name} is offered`)
+  assertOffersEvery(offered, listed(FIXTURE.remote))
+  w.link.listChanged(listed(FIXTURE.remote, [tool]))
+  await w.offered()
+  assert.equal(w.logsWith(name).length, 1, `${name} is not logged exactly once: ${json(w.logsWith(name))}`)
+}
 /** A fake X19 gate: records every check and answers `answer`. */
 function fakeGate(answer) {
   const checks = []
@@ -91,41 +104,24 @@ export function registerFacadeCases() {
   registerRfixBridgeCases()
   // ------------------------------------------------------------------ EXT-UC-02 A3 (use case)
 
-  caseTest('EXT-UC-02', 'A3', 'a contributed event nobody in the Fishball DSH intercepts reaches the Fishball agent through the façade\'s present', async (t) => {
-    const w = await worldFor(t, { tools: listed(FIXTURE.x) }, { events: true })
-    const marker = 'FBTEST-A3-BUILD-42-FAILED'
-    await w.deliver(contributedEvent('ci-watch', 'build.failed', marker))
-    assert.ok(w.modelRequestsWith(marker).length > 0, 'the event never reached Fishball\'s model')
-  })
-
-  caseTest('EXT-UC-02', 'A3 (other registration)', 'a registration for other types (permission, settlement, retirement) never sees a contributed event; Fishball does', async (t) => {
-    const w = await worldFor(t, { tools: listed(FIXTURE.x) }, { events: true })
+  // One world for the use case's partitions: the uncaught event, another registration, the intercepted
+  // type, and a second delivery of the same eventId (each partition with its own event).
+  caseTest('EXT-UC-02', 'A3 + A3 (other registration) + A3 (intercepted partition) + post (one wake)', 'a contributed event nobody in the Fishball DSH intercepts reaches the Fishball agent through the façade\'s present, once: a second delivery of the same eventId wakes none, and a registration for other types (permission, settlement, retirement) never sees it (R-INT-07); an event of a type a plugin registered for goes to that plugin only and Fishball\'s model never sees it (R-EXT-20)', async (t) => {
+    const w = await EventsFacadeWorld.open(t, { tools: listed(FIXTURE.x) })
     const other = await w.interceptor(FIXTURE.pluginOther, OTHER_TYPES)
-    const marker = 'FBTEST-A3-OTHER'
-    await w.deliver(contributedEvent('ci-watch', 'build.failed', marker))
-    assert.deepEqual(other.seen, [], 'the other registration\'s handler got a contributed event (R-INT-07)')
-    assert.ok(w.modelRequestsWith(marker).length > 0, 'the event never reached Fishball\'s model')
-  })
-
-  caseTest('EXT-UC-02', 'A3 (intercepted partition)', 'a plugin registered for that contributed type gets it, and Fishball\'s model never sees it (R-EXT-20)', async (t) => {
-    const w = await worldFor(t, { tools: listed(FIXTURE.x) }, { events: true })
-    const event = contributedEvent('ci-watch', 'build.failed', 'FBTEST-A3-INTERCEPTED')
-    const plugin = await w.interceptor(FIXTURE.plugin, [event.type])
-    await w.deliver(event)
-    assert.deepEqual(plugin.seen.map((e) => e.eventId), [event.eventId])
-    assert.deepEqual(w.modelRequestsWith('FBTEST-A3-INTERCEPTED'), [], 'an intercepted contributed event reached Fishball\'s model')
-  })
-
-  caseTest('EXT-UC-02', 'post (one wake)', 'one contributed event wakes Fishball for one turn, and a second delivery of the same eventId wakes none', async (t) => {
-    const w = await worldFor(t, { tools: listed(FIXTURE.x) }, { events: true })
+    const intercepted = contributedEvent('ci-watch', 'build.intercepted', 'FBTEST-A3-INTERCEPTED')
+    const plugin = await w.interceptor(FIXTURE.plugin, [intercepted.type])
     const marker = 'FBTEST-A3-ONCE'
     const event = contributedEvent('ci-watch', 'build.failed', marker)
     await w.deliver(event)
-    await w.deliver(event)
+    await w.deliver(event, { wakes: false })
     const users = w.requests.map((r) => r.messages.filter((m) => m.role === 'user' && json(m).includes(marker)).length)
     assert.equal(Math.max(0, ...users), 1, 'the event was admitted to Fishball more than once, or never')
+    assert.deepEqual(other.seen, [], 'the other registration\'s handler got a contributed event (R-INT-07)')
+    await w.deliver(intercepted, { wakes: false })
+    assert.deepEqual(plugin.seen.map((e) => e.eventId), [intercepted.eventId])
+    assert.deepEqual(w.modelRequestsWith('FBTEST-A3-INTERCEPTED'), [], 'an intercepted contributed event reached Fishball\'s model')
   })
-
 
   // present(event) renders every event (Fishball 2026-11-15, answer 3; Q-11 decided: F-FACADE's).
   const PRESENT_ROWS = [
@@ -136,7 +132,7 @@ export function registerFacadeCases() {
   ]
   for (const [partition, event, known] of PRESENT_ROWS) {
     caseTest('EXT-UC-02', `A3 (present: ${partition})`, known ? `present(event) is one text block whose header names the type ${event.type}` : 'present(event) of a type K1 does not know is one text block saying "unknown type"', async (t) => {
-      const w = await worldFor(t, { tools: listed() })
+      const w = await FacadeWorld.open(t, { tools: listed() })
       const blocks = await w.bridge.present(event)
       assert.equal(blocks?.length, 1, `present returned ${json(blocks)}`)
       assert.equal(blocks[0].type, PRESENT.blockType)
@@ -151,36 +147,22 @@ export function registerFacadeCases() {
 
   // ------------------------------------------------------------------ EXT-UC-04 A1 (use case, core side)
 
-  caseTest('EXT-UC-04', 'A1', `without embed-UI at the target, core's attention.signal answers ${K1.unsupported} and sends no attention call`, async (t) => {
-    const w = await worldFor(t, { tools: listed(FIXTURE.x) })
-    const result = await w.bridge.attention.signal(FIXTURE.plugin, { important: true })
-    assert.equal(result?.ok, false)
-    assert.equal(result?.code, K1.unsupported)
-    assert.deepEqual(w.link.sent(ATTENTION.signal), [], 'an attention call reached the connector')
-  })
-
-  caseTest('EXT-UC-04', 'main 2 (core side)', `with embed-UI at the target, attention.signal calls ${ATTENTION.signal} with exactly {important} and returns its acceptance`, async (t) => {
-    const w = await worldFor(t, { tools: listed(FIXTURE.attention), answers: { [ATTENTION.signal]: () => ATTENTION.accepted } })
-    const result = await w.bridge.attention.signal(FIXTURE.plugin, { important: true })
-    assert.deepEqual(result, ATTENTION.accepted)
-    // X8: no plugin identity is added to the wire.
-    assert.deepEqual(w.link.sent(ATTENTION.signal).map((c) => c.args), [{ important: true }])
-  })
-
   // ------------------------------------------------------------------ X8 attention decision table (core side)
 
+  // EXT-UC-04 A1 (without embed-UI → unsupported, nothing sent) is rule 1; its main 2 (core side: exactly
+  // {important} is sent and the acceptance returned) is rule 4.
   const ATTENTION_RULES = [
-    { rule: 1, listedTool: false, up: true, important: true, expect: K1.unsupported },
+    { rule: '1 = A1', listedTool: false, up: true, important: true, expect: K1.unsupported },
     { rule: 2, listedTool: false, up: true, important: false, expect: K1.unsupported },
     // Link down is checked before "not listed" (Fishball 2026-11-15, answer 2).
     { rule: 3, listedTool: false, up: false, important: true, expect: K1.disconnected },
-    { rule: 4, listedTool: true, up: true, important: true, expect: 'accepted' },
+    { rule: '4 = main 2 (core side)', listedTool: true, up: true, important: true, expect: 'accepted' },
     { rule: 5, listedTool: true, up: true, important: false, expect: 'accepted' },
     { rule: 6, listedTool: true, up: false, important: true, expect: K1.disconnected },
   ]
   for (const r of ATTENTION_RULES) {
     caseTest('EXT-UC-04 A1 (DT)', `rule ${r.rule}`, `tool ${r.listedTool ? 'listed' : 'absent'}, link ${r.up ? 'up' : 'down'}, important ${r.important} → ${r.expect}`, async (t) => {
-      const w = await worldFor(t, {
+      const w = await FacadeWorld.open(t, {
         tools: listed(r.listedTool ? FIXTURE.attention : []),
         status: r.up ? K1.connected : K1.down,
         answers: { [ATTENTION.signal]: () => ATTENTION.accepted },
@@ -198,7 +180,7 @@ export function registerFacadeCases() {
   }
 
   caseTest('EXT-UC-04 A1 (ST)', 'absent → listed → absent', `attention.signal follows tools/list_changed: ${K1.unsupported}, then accepted, then ${K1.unsupported} again`, async (t) => {
-    const w = await worldFor(t, { tools: listed(), answers: { [ATTENTION.signal]: () => ATTENTION.accepted } })
+    const w = await FacadeWorld.open(t, { tools: listed(), answers: { [ATTENTION.signal]: () => ATTENTION.accepted } })
     assert.equal((await w.bridge.attention.signal(FIXTURE.plugin, { important: false }))?.code, K1.unsupported)
     w.link.listChanged(listed(FIXTURE.attention))
     assert.deepEqual(await w.bridge.attention.signal(FIXTURE.plugin, { important: false }), ATTENTION.accepted)
@@ -209,18 +191,21 @@ export function registerFacadeCases() {
 
   // ------------------------------------------------------------------ EXT-DT-03 (decision table, Fishball side)
 
-  caseTest('EXT-DT-03', 'E8', 'standalone F → C: Fishball\'s model is offered the public model tools, including contributed tools other than the attention signal', async (t) => {
+  // F-FACADE EP names (Q-8): core tools keep their names (assertOffersEvery: a core name maps to itself),
+  // every contributed `<ns>.<name>` is offered as `<ns>__<name>`, no dotted name, none starts with mcp__.
+  caseTest('EXT-DT-03 F-FACADE EP', 'E8 + names (Q-8)', 'standalone F → C: Fishball\'s model is offered the public model tools under their model names (core names kept, every `.` → `__`, no dotted or mcp__ name), including contributed tools other than the attention signal', async (t) => {
     const contributed = [...FIXTURE.x, ...FIXTURE.attention]
     const tools = listed(contributed)
-    const w = await worldFor(t, { tools })
+    const w = await AgentFacadeWorld.open(t, { tools })
     const offered = await w.offered()
     assertOffersEvery(offered, tools)
     assert.deepEqual(offeredContributed(offered), modelNames(offerable(contributed)), 'only the attention signal is withheld among contributed tools')
+    assert.deepEqual(offered.filter((o) => o.name.includes(K2.separator)).map((o) => o.name), [], 'a dotted name reaches the model')
     assertNoRawMcp(offered)
   })
 
   caseTest('EXT-DT-03', 'E6', 'hosted, remote C\': Fishball\'s model is offered C\'\'s contributions only; no embed-UI attention tool when C\' lists none (R-UI-09)', async (t) => {
-    const w = await worldFor(t, { tools: listed(FIXTURE.remote) })
+    const w = await AgentFacadeWorld.open(t, { tools: listed(FIXTURE.remote) })
     const offered = await w.offered()
     assertOffersEvery(offered, listed(FIXTURE.remote))
     assert.deepEqual(offeredContributed(offered), modelNames(FIXTURE.remote))
@@ -235,7 +220,7 @@ export function registerFacadeCases() {
   // ------------------------------------------------------------------ EP: what the target lists
 
   caseTest('F-FACADE EP', 'core only (E1 seen by F)', 'C lists no contributed tool: every model-visible core tool is offered and no contributed one', async (t) => {
-    const w = await worldFor(t, { tools: listed() })
+    const w = await AgentFacadeWorld.open(t, { tools: listed() })
     const offered = await w.offered()
     assertOffersEvery(offered, CORE_OFFERED)
     assert.deepEqual(offeredContributed(offered), [])
@@ -243,64 +228,30 @@ export function registerFacadeCases() {
   })
 
   caseTest('F-FACADE EP', 'embed-UI only (E4 seen by F)', `C lists only embed-UI attention tools: ${ATTENTION.state} is offered, but ${ATTENTION.signal} is withheld`, async (t) => {
-    const w = await worldFor(t, { tools: listed(FIXTURE.attention) })
+    const w = await AgentFacadeWorld.open(t, { tools: listed(FIXTURE.attention) })
     const offered = await w.offered()
     assert.deepEqual(offeredContributed(offered), [modelName(ATTENTION.state)])
   })
 
-  caseTest('F-FACADE EP', 'names (Q-8)', 'core tools keep their names and every model-visible contributed `<ns>.<name>` is offered as `<ns>__<name>`; none starts with mcp__ (Fishball 2026-11-15)', async (t) => {
-    const contributed = [...FIXTURE.x, ...FIXTURE.attention.filter(({ name }) => name === ATTENTION.state)]
-    const w = await worldFor(t, { tools: listed(contributed) })
-    const offered = await w.offered()
-    for (const tool of CORE_OFFERED) assert.ok(offered.some((o) => o.name === tool.name), `core tool ${tool.name} is not offered under its own name`)
-    for (const tool of contributed) assert.ok(offeredNamed(offered, tool.name), `${tool.name} is not offered as ${modelName(tool.name)}`)
-    assert.deepEqual(offered.filter((o) => o.name.includes(K2.separator)).map((o) => o.name), [], 'a dotted name reaches the model')
-    assertNoRawMcp(offered)
-  })
-
   caseTest('F-FACADE EP', 'withheld core tools', `${MODEL_NAME.withheld.join(', ')} are never offered to the model, and X12 does not support them (Fishball 2026-11-15)`, async (t) => {
-    const w = await worldFor(t, { tools: listed(FIXTURE.x) })
+    const w = await AgentFacadeWorld.open(t, { tools: listed(FIXTURE.x) })
     const offered = await w.offered()
     for (const name of MODEL_NAME.withheld) assert.equal(offered.find((o) => o.name === name), undefined, `${name} is offered to the model`)
     const x12 = w.bridge.bridge(FIXTURE.pluginX12, MODEL_NAME.withheld)
     for (const name of MODEL_NAME.withheld) assert.equal(x12.supports(name), false, `X12 supports ${name}`)
   })
 
-  // Names the mapping refuses: not offered, logged once (Fishball 2026-11-15). BVA on the 64-character
-  // limit: a 14-character namespace and a 48-character local name (K2's maximum) map to exactly 64; one
-  // `.` in the same local name maps to 65 (each `.` becomes two characters).
-  const NS14 = 'fbtest-bva-ns1'
-  const LOCAL48 = 'a'.repeat(48)
-  const LOCAL48_DOT = 'a'.repeat(23) + '.' + 'a'.repeat(24)
-  const REFUSED = [
-    ['over 64 (65)', NS14 + K2.separator + LOCAL48_DOT],
-    ['starts with mcp__', 'mcp' + K2.separator + 'lookup'],
-    ['not namespaced', 'fbtest_plain'],
-  ]
-  caseTest('F-FACADE BVA', 'model name 64', `a mapped name of exactly ${MODEL_NAME.maxChars} characters is offered`, async (t) => {
-    const tool = toolNamed(NS14 + K2.separator + LOCAL48)
-    assert.equal(modelName(tool.name).length, MODEL_NAME.maxChars, 'fixture')
-    const w = await worldFor(t, { tools: listed([tool]) })
-    assert.ok(offeredNamed(await w.offered(), tool.name), `${modelName(tool.name)} is not offered`)
-  })
-  for (const [partition, name] of REFUSED) {
-    caseTest('F-FACADE EP', `refused name (${partition})`, `${name} is not offered, the other tools are, and it is logged once`, async (t) => {
-      const tool = toolNamed(name)
-      const w = await worldFor(t, { tools: listed(FIXTURE.remote, [tool]) })
-      const offered = await w.offered()
-      assert.equal(offered.find((o) => o.name === modelName(name) || o.name === name), undefined, `${name} is offered`)
-      assertOffersEvery(offered, listed(FIXTURE.remote))
-      w.link.listChanged(listed(FIXTURE.remote, [tool]))
-      await w.offered()
-      assert.equal(w.logsWith(name).length, 1, `${name} is not logged exactly once: ${json(w.logsWith(name))}`)
-    })
+  // Names the mapping refuses: not offered, logged once (Fishball 2026-11-15). The 64-character limit
+  // (F-FACADE BVA 'model name 64', EP 'refused name (over 64 (65))') is K2-AMEND-1's BVA 64 / 65 rows.
+  for (const [partition, name] of [['starts with mcp__', 'mcp' + K2.separator + 'lookup'], ['not namespaced', 'fbtest_plain']]) {
+    caseTest('F-FACADE EP', 'refused name (' + partition + ')', name + ' is not offered, the other tools are, and it is logged once', (t) => assertRefused(t, name))
   }
   // Which of two clashing names (if either) stays offered is not decided; the oracle is "never two
   // tools under one model name, and the rest unaffected".
   caseTest('F-FACADE EP', 'refused name (clash)', 'two public names mapping to one model name (`a.b__c`, `a.b.c`): at most one tool under that name; the others are offered', async (t) => {
     const clash = [toolNamed('fbtest-x' + K2.separator + 'b__c'), toolNamed('fbtest-x' + K2.separator + 'b' + K2.separator + 'c')]
     assert.equal(modelName(clash[0].name), modelName(clash[1].name), 'fixture')
-    const w = await worldFor(t, { tools: listed(FIXTURE.remote, clash) })
+    const w = await AgentFacadeWorld.open(t, { tools: listed(FIXTURE.remote, clash) })
     const offered = await w.offered()
     assert.ok(offered.filter((o) => o.name === modelName(clash[0].name)).length <= 1, 'two tools are offered under one model name')
     assertOffersEvery(offered, listed(FIXTURE.remote))
@@ -308,32 +259,21 @@ export function registerFacadeCases() {
 
   // ------------------------------------------------------------------ calls through the façade
 
-  caseTest('F-FACADE EP', 'call (contributed, link up)', 'the model\'s call of a contributed tool goes to the link under its public name with its arguments, and the result reaches the model', async (t) => {
-    const [tool] = FIXTURE.x
-    const w = await worldFor(t, { tools: listed(FIXTURE.x) })
-    const result = await w.modelCalls(modelName(tool.name), { q: FIXTURE.query })
-    assert.deepEqual(w.link.sent(tool.name).map((c) => c.args), [{ q: FIXTURE.query }])
-    assert.ok(json(result.content).includes(FIXTURE.resultMarker), `the connector's result did not reach the model: ${json(result.content)}`)
-  })
-
-  // The names are taken when the row runs: a contract without EXTERNAL_NAME fails the row, not the file.
-  for (const [partition, nameOf, args] of [
-    ['core tool', () => CORE_OFFERED.find((t) => !(t.inputSchema.required ?? []).length).name, {}],
-    ['contributed tool', () => modelName(FIXTURE.x[0].name), { q: FIXTURE.query }],
-  ]) {
-    caseTest('F-FACADE EP', `call (${partition}, link down)`, `a call while the link is down answers ${K1.disconnected} and nothing reaches the connector`, async (t) => {
-      const w = await worldFor(t, { tools: listed(FIXTURE.x), status: K1.down })
-      const result = await w.modelCalls(nameOf(), args)
-      assert.ok(json(result.content).includes(K1.disconnected), `the model got no ${K1.disconnected}: ${json(result.content)}`)
-      assert.deepEqual(w.link.sent(), [], 'a request reached the connector while the link was down')
-    })
+  /** The model's call while the link is down: disconnected, and nothing reaches the connector. */
+  async function assertDownCall(w, name, args) {
+    const result = await w.modelCalls(name, args)
+    assert.ok(json(result.content).includes(K1.disconnected), `the model got no ${K1.disconnected}: ${json(result.content)}`)
+    assert.deepEqual(w.link.sent(), [], 'a request reached the connector while the link was down')
   }
-
-  caseTest('F-FACADE ST', 'link down → up', `a call answers ${K1.disconnected} while down, and the same call reaches the connector once the link is back`, async (t) => {
+  caseTest('F-FACADE EP', 'call (core tool, link down)', `a call while the link is down answers ${K1.disconnected} and nothing reaches the connector`, async (t) => {
+    const w = await AgentFacadeWorld.open(t, { tools: listed(FIXTURE.x), status: K1.down })
+    await assertDownCall(w, CORE_OFFERED.find((tool) => !(tool.inputSchema.required ?? []).length).name, {})
+  })
+  // EP 'call (contributed tool, link down)' is this row's first step.
+  caseTest('F-FACADE ST F-FACADE EP', 'link down → up = call (contributed tool, link down)', `a contributed call answers ${K1.disconnected} while down and nothing reaches the connector, and the same call reaches the connector once the link is back`, async (t) => {
     const [tool] = FIXTURE.x
-    const w = await worldFor(t, { tools: listed(FIXTURE.x), status: K1.down })
-    const down = await w.modelCalls(modelName(tool.name), { q: FIXTURE.query })
-    assert.ok(json(down.content).includes(K1.disconnected))
+    const w = await AgentFacadeWorld.open(t, { tools: listed(FIXTURE.x), status: K1.down })
+    await assertDownCall(w, modelName(tool.name), { q: FIXTURE.query })
     w.link.setStatus(K1.connected)
     const up = await w.modelCalls(modelName(tool.name), { q: FIXTURE.query })
     assert.ok(json(up.content).includes(FIXTURE.resultMarker))
@@ -348,13 +288,13 @@ export function registerFacadeCases() {
   const sendArgs = { sessionId: FIXTURE.sessionId, message: FIXTURE.query, attachments: [] }
   const readArgs = { sessionId: FIXTURE.sessionId, attachmentId: FIXTURE.attachmentId }
   caseTest('F-FACADE DT (order)', 'rule 1', `link down and the tool not listed → ${K1.disconnected} (down is checked first)`, async (t) => {
-    const w = await worldFor(t, { tools: listed(), status: K1.down })
+    const w = await FacadeWorld.open(t, { tools: listed(), status: K1.down })
     const result = await w.bridge.bridge(FIXTURE.pluginX12, [FIXTURE.x[0].name]).call(FIXTURE.x[0].name, { q: FIXTURE.query })
     assert.equal(result?.code, K1.disconnected)
     assert.deepEqual(w.link.sent(), [])
   })
   caseTest('F-FACADE DT (order)', 'rule 2', `link up, tool no longer listed → ${K1.unsupported}`, async (t) => {
-    const w = await worldFor(t, { tools: listed() })
+    const w = await FacadeWorld.open(t, { tools: listed() })
     const result = await w.bridge.bridge(FIXTURE.pluginX12, [FIXTURE.x[0].name]).call(FIXTURE.x[0].name, { q: FIXTURE.query })
     assert.equal(result?.code, K1.unsupported)
     assert.deepEqual(w.link.sent(), [])
@@ -362,7 +302,7 @@ export function registerFacadeCases() {
   for (const [tool, operation] of Object.entries(GATE.sends)) {
     caseTest('F-FACADE DT (order)', `rule 3 (${tool})`, `the X19 gate refuses ${operation}: the model gets the gate's code and nothing is sent`, async (t) => {
       const gate = fakeGate(FIXTURE.gateRefusal)
-      const w = await worldFor(t, { tools: listed() }, { gate })
+      const w = await AgentFacadeWorld.open(t, { tools: listed() }, { gate })
       const result = await w.modelCalls(tool, sendArgs)
       assert.deepEqual(gate.checks, [{ operation, sessionId: FIXTURE.sessionId }])
       assert.ok(json(result.content).includes(FIXTURE.gateRefusal.code), `the model did not get the gate's code: ${json(result.content)}`)
@@ -370,30 +310,30 @@ export function registerFacadeCases() {
     })
     caseTest('F-FACADE DT (order)', `rule 4 (${tool})`, `the X19 gate passes ${operation}: the call reaches the connector`, async (t) => {
       const gate = fakeGate({ ok: true })
-      const w = await worldFor(t, { tools: listed() }, { gate })
+      const w = await AgentFacadeWorld.open(t, { tools: listed() }, { gate })
       await w.modelCalls(tool, sendArgs)
       assert.deepEqual(gate.checks, [{ operation, sessionId: FIXTURE.sessionId }])
       assert.deepEqual(w.link.sent(tool).map((c) => c.args), [sendArgs])
     })
   }
   caseTest('F-FACADE DT (order)', 'rule 5', `the model's ${GATE.imageTool} without image support → ${K1.imagesUnsupported}, nothing sent`, async (t) => {
-    const w = await worldFor(t, { tools: listed() }, { imagesSupported: false })
+    const w = await AgentFacadeWorld.open(t, { tools: listed() }, { imagesSupported: false })
     const result = await w.modelCalls(GATE.imageTool, readArgs)
     assert.ok(json(result.content).includes(K1.imagesUnsupported), `the model got no ${K1.imagesUnsupported}: ${json(result.content)}`)
     assert.deepEqual(w.link.sent(), [])
   })
   caseTest('F-FACADE DT (order)', 'rule 6', `the model's ${GATE.imageTool} with image support reaches the connector`, async (t) => {
-    const w = await worldFor(t, { tools: listed() }, { imagesSupported: true })
+    const w = await AgentFacadeWorld.open(t, { tools: listed() }, { imagesSupported: true })
     await w.modelCalls(GATE.imageTool, readArgs)
     assert.deepEqual(w.link.sent(GATE.imageTool).map((c) => c.args), [readArgs])
   })
   caseTest('F-FACADE DT (order)', 'rule 7', `an X12 ${GATE.imageTool} is not image-gated (model calls only): it reaches the connector`, async (t) => {
-    const w = await worldFor(t, { tools: listed() }, { imagesSupported: false })
+    const w = await FacadeWorld.open(t, { tools: listed() }, { imagesSupported: false })
     await w.bridge.bridge(FIXTURE.pluginX12, [GATE.imageTool]).call(GATE.imageTool, readArgs)
     assert.deepEqual(w.link.sent(GATE.imageTool).map((c) => c.args), [readArgs])
   })
   caseTest('F-FACADE DT (order)', 'X12 scope', `an X12 call of a tool outside its operations → ${K1.forbidden}, nothing sent`, async (t) => {
-    const w = await worldFor(t, { tools: listed() })
+    const w = await FacadeWorld.open(t, { tools: listed() })
     const result = await w.bridge.bridge(FIXTURE.pluginX12, [TOOL.sessionsList]).call(TOOL.sessionStop, { sessionId: FIXTURE.sessionId })
     assert.equal(result?.code, K1.forbidden)
     assert.deepEqual(w.link.sent(), [])
@@ -402,7 +342,7 @@ export function registerFacadeCases() {
   // ------------------------------------------------------------------ ST: tools/list_changed
 
   caseTest('F-FACADE ST', 'list_changed (add)', 'a tool C adds is offered on Fishball\'s next turn, with no restart', async (t) => {
-    const w = await worldFor(t, { tools: listed(FIXTURE.x) })
+    const w = await AgentFacadeWorld.open(t, { tools: listed(FIXTURE.x) })
     assert.equal(offeredNamed(await w.offered(), FIXTURE.added.name), undefined)
     w.link.listChanged(listed(FIXTURE.x, [FIXTURE.added]))
     const offered = await w.offered()
@@ -411,7 +351,7 @@ export function registerFacadeCases() {
 
   caseTest('F-FACADE ST', 'list_changed (remove)', 'a tool C withdraws is no longer offered on the next turn; the rest stay', async (t) => {
     const [kept, removed] = FIXTURE.x
-    const w = await worldFor(t, { tools: listed(FIXTURE.x) })
+    const w = await AgentFacadeWorld.open(t, { tools: listed(FIXTURE.x) })
     assert.ok(offeredNamed(await w.offered(), removed.name))
     w.link.listChanged(listed([kept]))
     const offered = await w.offered()
@@ -420,7 +360,7 @@ export function registerFacadeCases() {
   })
 
   caseTest('F-FACADE ST', 'list_changed (all contributed gone)', 'C withdraws every contributed tool: only model-visible core tools are offered', async (t) => {
-    const w = await worldFor(t, { tools: listed(FIXTURE.x, FIXTURE.attention) })
+    const w = await AgentFacadeWorld.open(t, { tools: listed(FIXTURE.x, FIXTURE.attention) })
     w.link.listChanged(listed())
     const offered = await w.offered()
     assert.deepEqual(offeredContributed(offered), [])
@@ -432,13 +372,13 @@ export function registerFacadeCases() {
   for (const [label, contributed] of [['0', []], ['1', FIXTURE.remote], ['n', [...FIXTURE.x, ...FIXTURE.attention]]]) {
     const modelVisibleCount = offerable(contributed).length
     caseTest('F-FACADE BVA', `count ${label}`, `the model-visible contributed-tool count is ${modelVisibleCount} of ${contributed.length} listed`, async (t) => {
-      const w = await worldFor(t, { tools: listed(contributed) })
+      const w = await FacadeWorld.open(t, { tools: listed(contributed) })
       assert.equal(w.bridge.contributedCount(), modelVisibleCount)
     })
   }
 
   caseTest('F-FACADE BVA', 'count follows list_changed', 'the count moves 2 → 3 → 0 with each re-list', async (t) => {
-    const w = await worldFor(t, { tools: listed(FIXTURE.x) })
+    const w = await FacadeWorld.open(t, { tools: listed(FIXTURE.x) })
     assert.equal(w.bridge.contributedCount(), FIXTURE.x.length)
     w.link.listChanged(listed(FIXTURE.x, [FIXTURE.added]))
     assert.equal(w.bridge.contributedCount(), FIXTURE.x.length + 1)
@@ -481,26 +421,31 @@ function externalNameCases() {
     const map = await modelNameOf()
     assert.deepEqual(TOOLS.map((t) => map(t.name)), TOOLS.map((t) => t.name))
   })
-  rule('EP 4 (offered, several dots)', 'a contributed tool whose local name holds dots is offered under the name with every dot replaced, and is called under its public name', async (t) => {
+  // F-FACADE EP 'call (contributed, link up)': the call goes to the link under its public name with its
+  // arguments, and the connector's result reaches the model.
+  caseTest(EXTERNAL.id + ' F-FACADE EP', 'EP 4 (offered, several dots) + call (contributed, link up)', 'a contributed tool whose local name holds dots is offered under the name with every dot replaced; the model\'s call goes to the link under its public name with its arguments, and the result reaches the model', async (t) => {
     const [, , [publicName, mapped]] = EXTERNAL.mapped
-    const tool = toolNamed(publicName)
-    const w = await worldFor(t, { tools: listed([tool]) })
+    const w = await AgentFacadeWorld.open(t, { tools: listed([toolNamed(publicName)]) })
     assert.ok((await w.offered()).some((o) => o.name === mapped), `${mapped} is not offered`)
-    await w.modelCalls(mapped, { q: FIXTURE.query })
+    const result = await w.modelCalls(mapped, { q: FIXTURE.query })
     assert.deepEqual(w.link.sent(publicName).map((c) => c.args), [{ q: FIXTURE.query }])
+    assert.ok(json(result.content).includes(FIXTURE.resultMarker), `the connector's result did not reach the model: ${json(result.content)}`)
   })
-  for (const [part, dots, offered] of [['BVA 64 (dots)', EXTERNAL.dotsAt64, true], ['BVA 65 (dots)', EXTERNAL.dotsAt64 + 1, false]]) {
-    const name = EXTERNAL.bvaNamespace + K2.separator + dottedLocal(dots)
-    const mappedChars = MODEL_NAME.maxChars + (offered ? 0 : 1)
-    rule(part, `${name} (${name.length} characters, ${dots + 1} dots) maps to ${mappedChars}: ${offered ? 'offered' : 'not offered, logged once; the rest offered'}`, async (t) => {
-      assert.equal(modelName(name).length, mappedChars, 'fixture')
-      const w = await worldFor(t, { tools: listed(FIXTURE.remote, [toolNamed(name)]) })
-      const got = await w.offered()
-      assert.equal(offeredNamed(got, name) !== undefined, offered, `${modelName(name)} ${offered ? 'is not' : 'is'} offered`)
-      assertOffersEvery(got, listed(FIXTURE.remote))
-      if (!offered) assert.equal(w.logsWith(name).length, 1, `${name} is not logged exactly once`)
-    })
-  }
+  // F-FACADE BVA 'model name 64' and EP 'refused name (over 64 (65))' are these two rows.
+  const dotted = (dots) => EXTERNAL.bvaNamespace + K2.separator + dottedLocal(dots)
+  const at64 = dotted(EXTERNAL.dotsAt64)
+  caseTest(EXTERNAL.id + ' F-FACADE BVA', 'BVA 64 (dots) = model name 64', `${at64} (${at64.length} characters, ${EXTERNAL.dotsAt64 + 1} dots) maps to exactly ${MODEL_NAME.maxChars}: offered, the rest too`, async (t) => {
+    assert.equal(modelName(at64).length, MODEL_NAME.maxChars, 'fixture')
+    const w = await AgentFacadeWorld.open(t, { tools: listed(FIXTURE.remote, [toolNamed(at64)]) })
+    const got = await w.offered()
+    assert.ok(offeredNamed(got, at64), `${modelName(at64)} is not offered`)
+    assertOffersEvery(got, listed(FIXTURE.remote))
+  })
+  const at65 = dotted(EXTERNAL.dotsAt64 + 1)
+  caseTest(EXTERNAL.id + ' F-FACADE EP', 'BVA 65 (dots) = refused name (over 64 (65))', `${at65} (${at65.length} characters, ${EXTERNAL.dotsAt64 + 2} dots) maps to ${MODEL_NAME.maxChars + 1}: not offered, logged once (also after a re-list); the rest offered`, async (t) => {
+    assert.equal(modelName(at65).length, MODEL_NAME.maxChars + 1, 'fixture')
+    await assertRefused(t, at65)
+  })
   rule('static', 'the bridge source restates no `__` string literal: the mapping is imported from K2 (constants defined once)', () => {
     const restated = bridgeSources().filter((file) => EXTERNAL.restated.test(fs.readFileSync(file, 'utf8')))
     assert.deepEqual(restated.map((file) => path.basename(file)), [], 'bridge files that write the `__` literal themselves')
