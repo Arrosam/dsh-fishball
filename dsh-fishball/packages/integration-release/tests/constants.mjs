@@ -25,8 +25,24 @@ export const FISHBALL = Object.freeze({
 })
 /** Every package under test (fishball-test-helpers is a test tool, not one of them). */
 export const NAMES = Object.freeze([FISHBALL.library, FISHBALL.core, FISHBALL.ui, FISHBALL.heartbeat, FISHBALL.taskboard, FISHBALL.consultant, FISHBALL.amenities])
-/** The amenities: each finds core only through the optional `fishballInstance` service (design §9.1), never by import. */
-export const FEATURES = Object.freeze([FISHBALL.heartbeat, FISHBALL.taskboard])
+/**
+ * The amenities, the one list every rule reads (DESIGN.md: heartbeat, taskboard and consultant, each
+ * its own package, collected by the fishball-amenities umbrella): each finds core only through the
+ * optional `fishballInstance` service (design §9.1), never by import.
+ */
+const AMENITIES = Object.freeze([FISHBALL.heartbeat, FISHBALL.taskboard, FISHBALL.consultant])
+/**
+ * PLAT-EP-07 rows 1, 2, 3/7b and 7c as one expected policy (never derived from actual imports): each
+ * rule names the packages it binds and what their code and manifests may never reach (a package never
+ * counts against itself). The umbrella is the exception: only it may name the amenities.
+ */
+export const BOUNDARY_POLICY = Object.freeze([
+  { row: '1', from: [FISHBALL.core], to: [FISHBALL.ui] },
+  { row: '2', from: [FISHBALL.ui], to: [FISHBALL.core] },
+  { row: '3/7b', from: [FISHBALL.library], to: NAMES, outside: true },
+  { row: '7c', from: AMENITIES, to: [FISHBALL.core, FISHBALL.ui, ...AMENITIES, FISHBALL.amenities] },
+  { row: '7c', from: [FISHBALL.core, FISHBALL.ui, FISHBALL.library], to: [...AMENITIES, FISHBALL.amenities] },
+].map(Object.freeze))
 
 /**
  * The release: one tarball per published package (scripts/release/constants.mjs PACKAGES is the pack's
@@ -95,7 +111,7 @@ export const MOVED_INTO_CORE = Object.freeze(['files', 'oauth-client'].map((modu
 export const SHARED_READER = 'skills-store.js'
 /** Row 6 self-check of the counting rule on synthetic importer tables (no package is read). */
 export const USERS_RULE = Object.freeze({
-  module: 'fbtest-module.js', reexport: 'fbtest-reexport.js',
+  module: 'fbtest-module.js', reexport: 'fbtest-reexport.js', selfFile: 'fbtest-self-', importerFile: 'fbtest-',
   cases: Object.freeze([
     { partition: 'BVA no importer', direct: [], via: [], pass: false },
     { partition: 'BVA one importer', direct: [FISHBALL.core], via: [], pass: false },
@@ -128,7 +144,7 @@ export const SHELVED_BOARD = Object.freeze({
 export const CLIENT = Object.freeze({ file: /^client(?:\.[\w-]+)?\.js$/ })
 
 /** DSH's own path inspection (the Plugins page's add) refuses a package with no dsh.bundle with this problem. */
-export const INSPECT = Object.freeze({ manager: 'dsh-plugin-manager', refused: 'refused', notABundle: 'not-a-bundle', tempPrefix: 'fbtest-int-release-inspect-', profileName: 'fbtest-inspect-profile', manifest: 'package.json', anchor: 'anchor.json' })
+export const INSPECT = Object.freeze({ manager: 'dsh-plugin-manager', refused: 'refused', notABundle: 'not-a-bundle', profileName: 'fbtest-inspect-profile', manifest: 'package.json', anchor: 'anchor.json' })
 
 /** The release folder (written beforehand by `node scripts/pack-v3.mjs`; FBTEST_RELEASE_DIR moves it). */
 export const RELEASE = Object.freeze({
@@ -206,7 +222,6 @@ export const DSH = Object.freeze({
   bundlesPath: Object.freeze(['dsh', 'profile', 'bundles']),
   cacheArgs: (cache) => ['--cache-dir=' + cache, '--registry=https://registry.npmjs.org'],
   pluginArgs: (profile, tarballs, store, cache) => ['plugin', '--profile', profile, 'add', ...tarballs, '--offline', '--store-dir=' + store, ...DSH.cacheArgs(cache), '--ignore-scripts'],
-  storePathArgs: (profile) => ['plugin', '--profile', profile, 'store', 'path'],
   /** A later install with no --store-dir (INSTALL.md: keep the folder; a later --offline add needs its cache and the registry). */
   laterArgs: (profile, tarball, cache) => ['plugin', '--profile', profile, 'add', tarball, '--offline', ...DSH.cacheArgs(cache)],
 })
@@ -247,10 +262,10 @@ export const ISOLATION = Object.freeze({
   deadProxy: 'http://127.0.0.1:9', proxyScheme: 'http://', proxyHost: '127.0.0.1',
   proxyVars: Object.freeze(['HTTPS_PROXY', 'HTTP_PROXY', 'https_proxy', 'http_proxy', 'npm_config_https_proxy', 'npm_config_proxy']),
   homeDir: 'home', npmCacheDir: 'npm-cache', dshHomeDir: 'dsh-home', emptyStoreDir: 'empty-store', emptyCacheDir: 'empty-cache', copyDir: 'release-copy',
-  tempPrefix: 'fbtest-int-release-', tar: '/usr/bin/tar', tarList: '-tzf', npm: '/opt/homebrew/bin/npm',
+  tempPrefix: 'fbtest-int-release-', tar: '/usr/bin/tar', tarList: '-tzf',
 })
 /** Harness budgets (waiting only). */
-export const BUDGET = Object.freeze({ toolMs: 300000, checkCaseMs: 1800000, installCaseMs: 600000, docCaseMs: 1200000, maxOutputBytes: 64 * 1024 * 1024, tailChars: 4000 })
+export const BUDGET = Object.freeze({ toolMs: 300000, checkCaseMs: 1800000, checkStatesMs: 3600000, installCaseMs: 600000, docCaseMs: 1200000, maxOutputBytes: 64 * 1024 * 1024, tailChars: 4000 })
 
 /** Case ids: the old suites' families. */
 export const CONSULTANT_RELEASE = Object.freeze({ member: 'consultant', collection: 'amenities' })

@@ -1,12 +1,16 @@
 /**
- * Black-box regression cases for the release oracles' own observation helpers (tests/support): runTool,
- * parseTarball, the INSTALL.md add-command readers, parseFiles and observePackages. Written from the
- * requirements only; the helpers are driven through their exports.
+ * The oracles' own checks, needing no release folder: the observation helpers of tests/support
+ * (runTool, parseTarball, the INSTALL.md add-command readers, parseFiles and observePackages; written
+ * from their requirements, black box) and the rules the boundary and release rows apply (junk,
+ * SHA256SUMS, publish line, engines.dsh range, library users, board mention, tests folder), each on
+ * its own samples. One row per table: everyPartition names each failing partition.
  *
  * Techniques: EP (A exit vs failure classes, B tar entry kinds and malformed classes, C line kinds,
- * D parse outcomes), BVA (exit codes 0/1/255, data sizes 0/512/513, PAX lengths 0 / below prefix /
- * past body, a version that only starts with VERSION), DT (C options, quotes and operators; the
- * operand tables of onlineLineIndex and unreleasedAddOperands).
+ * D parse outcomes, the rules' hit/clean samples), BVA (exit codes 0/1/255, data sizes 0/512/513, PAX
+ * lengths 0 / below prefix / past body, a version that only starts with VERSION, 63/64/65 hex, the
+ * engines.dsh floor and cap, 0/1/2 library users), DT (C options, quotes and operators; the operand
+ * tables of onlineLineIndex and unreleasedAddOperands), a controlled world (a synthetic package that
+ * ships or excludes its tests folder).
  */
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
@@ -15,10 +19,16 @@ import path from 'node:path'
 import { after } from 'node:test'
 import zlib from 'node:zlib'
 import { caseTest } from 'fishball-test-helpers/cases'
+import { DSH_VERSION } from 'fishball-test-helpers/dsh'
 import { TempDirsHelper } from 'fishball-test-helpers/temp-dirs'
-import { VERSION } from './constants.mjs'
-import { addCommand, onlineLineIndex, parseTarball, runTool, unreleasedAddOperands } from './support/release.mjs'
-import { observePackages, parseFiles } from './support/scan.mjs'
+import { underusedModules } from './boundaries/library.mjs'
+import { CASE, FISHBALL, JUNK, MANIFEST, RELEASE, SHELVED_BOARD, TESTS_RULE, USERS_RULE, VERSION } from './constants.mjs'
+import { parseTarball } from './support/archive.mjs'
+import { addCommand, onlineLineIndex, unreleasedAddOperands } from './support/install-doc.mjs'
+import { runTool } from './support/process.mjs'
+import { dshModule, isJunk } from './support/release.mjs'
+import { everyPartition, show } from './support/report.mjs'
+import { observePackages, packedFilesAt, parseFiles } from './support/scan.mjs'
 
 const F = Object.freeze({
   id: 'REL-ORACLE', options: Object.freeze({ timeout: 10000 }), prefix: 'fbtest-int-release-obs-',
@@ -51,7 +61,13 @@ const F = Object.freeze({
 const { tar: TAR, doc: DOC, js: JS } = F
 const dirs = new TempDirsHelper()
 after(() => dirs.removeAll())
-const row = (part, title, fn) => caseTest(F.id, part, title, F.options, fn)
+/** One row over a whole table: `[title, ...]` partitions, each failing one named. */
+const table = (row, title, partitions, check) => caseTest(F.id, row, title, F.options, () => everyPartition(partitions, check, (p) => p[0]))
+/** A rule's samples: every `hit` matches `test`, no `clean` one does. */
+const samplesRow = (id, row, title, test, { hit, clean }) => caseTest(id, row, title, () => {
+  assert.deepEqual(hit.filter((s) => !test(s)), [], 'missed')
+  assert.deepEqual(clean.filter(test), [], 'flagged')
+})
 
 /** Rejects (sync throw or rejected promise) with an Error whose message contains every needle. */
 const rejectsNaming = (fn, ...needles) => assert.rejects(async () => fn(), (e) => {
@@ -66,15 +82,15 @@ const writeFiles = (dir, files) => Object.entries(files).forEach(([rel, text]) =
 // ---- A runTool -------------------------------------------------------------------------------------------
 const node = (code, timeoutMs) => runTool(process.execPath, ['-e', code], { env: F.env, cwd: dirs.make(F.prefix), timeoutMs })
 const R = F.run
-R.codes.forEach((code, i) => row(`A${i + 1}`, `runTool resolves the numeric exit status ${code} with stdout and output`, async () => {
+table('A exit', `runTool resolves the numeric exit status (${R.codes.join(', ')}) with stdout and output`, R.codes.map((code) => [String(code), code]), async ([, code]) => {
   const r = await node(`process.stdout.write(${JSON.stringify(R.out)}); process.stderr.write(${JSON.stringify(R.err)}); process.exit(${code})`)
   assert.deepEqual({ code: r.code, stdout: r.stdout, output: r.output }, { code, stdout: R.out, output: `${R.out}\n${R.err}` })
-}))
-;[
+})
+table('A no exit', 'runTool rejects naming the program when it did not run to its own exit', [
   ['missing executable', () => runTool(R.missing, [], { env: F.env, cwd: dirs.make(F.prefix) }), R.missing],
   ['killed after timeoutMs', () => node(R.hang, R.timeoutMs), process.execPath],
   ['killed by a signal', () => node(R.selfKill), process.execPath],
-].forEach(([what, run, file], i) => row(`A${R.codes.length + i + 1}`, `runTool rejects naming the program: ${what}`, () => rejectsNaming(run, file)))
+], ([, run, file]) => rejectsNaming(run, file))
 
 // ---- B parseTarball --------------------------------------------------------------------------------------
 const octal = (n, width) => n.toString(TAR.octal).padStart(width - 1, '0') + TAR.nul
@@ -100,7 +116,7 @@ function tgz(parts, end = true) {
 const e = (p, data = '', type = TAR.type.file, linkname = '') => ({ path: p, type, linkname, data })
 const T = TAR.type
 const nfc = (s) => s.normalize('NFC')
-const VALID = [
+table('B valid', 'parseTarball reads every supported entry kind exactly as the system tar lists it', [
   ['plain regular file', [entry({ name: 'package/index.js' }, 'hello')], [e('package/index.js', 'hello')]],
   ['NUL typeflag is reported as 0', [entry({ name: 'package/a.js', type: T.nul }, 'a')], [e('package/a.js', 'a')]],
   ['directory', [entry({ name: 'package/lib/', type: T.dir }), entry({ name: 'package/lib/x.js' }, 'x')], [e('package/lib/', '', T.dir), e('package/lib/x.js', 'x')]],
@@ -113,18 +129,17 @@ const VALID = [
   ['GNU long link', [gnu(T.longLink, TAR.target), entry({ name: 'package/link', type: T.symlink, linkname: 'package/x' })], [e('package/link', '', T.symlink, TAR.target)]],
   ['hard link', [entry({ name: 'package/index.js' }, 'h'), entry({ name: 'package/hard', type: T.hard, linkname: 'package/index.js' })], [e('package/index.js', 'h'), e('package/hard', '', T.hard, 'package/index.js')]],
   ...[0, TAR.block, TAR.block + 1].map((size) => [`file of size ${size} then the next entry`, [entry({ name: 'package/sized' }, 's'.repeat(size)), entry({ name: 'package/next' }, 'n')], [e('package/sized', 's'.repeat(size)), e('package/next', 'n')]]),
-]
-VALID.forEach(([title, parts, expected], i) => row(`B${i + 1}`, `parseTarball reads ${title}`, async () => {
+], ([, parts, expected]) => {
   const file = tgz(parts)
   const listed = execFileSync(TAR.bin, [TAR.list, file], { env: { ...F.env, ...TAR.listEnv } }).toString('utf8').split('\n').filter(Boolean)
   // The system tar may print names in another Unicode normalization form (macOS), so compare NFC forms.
   assert.deepEqual(listed.map(nfc), expected.map((x) => nfc(x.path)), 'fixture check: the system tar lists the expected paths')
-  const entries = await parseTarball(file)
+  const entries = parseTarball(file)
   assert.ok(entries.every((x) => Buffer.isBuffer(x.data)), 'data is a Buffer')
   assert.deepEqual(entries.map((x) => ({ path: x.path, type: x.type, linkname: x.linkname || '', data: x.data.toString('utf8') })), expected)
-}))
+})
 const NEXT = entry({ name: 'package/next.js' }, 'n')
-const MALFORMED = [
+table('B malformed', 'parseTarball throws naming the file (never hangs or returns partial entries) on damaged metadata', [
   ['a PAX record of declared length 0', [pax('0 path=x\n'), NEXT]],
   ['a PAX record shorter than its own length prefix', [pax('1 path=x\n'), NEXT]],
   ['a PAX record running past the PAX body', [pax('30 path=x\n'), NEXT]],
@@ -134,11 +149,10 @@ const MALFORMED = [
   ['a size field that is not octal', [entry({ name: 'package/s.js', sizeField: TAR.badSize }, 'x'), NEXT]],
   ['a header checksum that does not match', [entry({ name: 'package/c.js', badSum: true }, 'x'), NEXT]],
   ['no end-of-archive zero block', [entry({ name: 'package/a.js' }, 'a'), NEXT], false],
-]
-MALFORMED.forEach(([title, parts, end = true], i) => row(`B${VALID.length + i + 1}`, `parseTarball throws naming the file for ${title}`, () => {
+], ([, parts, end = true]) => {
   const file = tgz(parts, end)
   return rejectsNaming(() => parseTarball(file), file)
-}))
+})
 
 // ---- C INSTALL.md add commands ---------------------------------------------------------------------------
 const at = (name, version = VERSION) => `${name}@${version}`
@@ -150,7 +164,7 @@ const fenced = (...lines) => [DOC.fence + 'sh', ...lines, DOC.fence]
 const spec = (name, version = VERSION) => ({ name, version })
 const parsed = (specs = [], tarballs = [], options = []) => ({ specs, tarballs, options })
 const CORE = at(DOC.core)
-const ADD_ROWS = [
+table('C read', 'addCommand classifies every word of the documented add forms and is null for any other line', [
   ['prose', 'Install the packages with the commands below.', null],
   ['npm publish', `npm publish ${tgzName(DOC.core)}`, null],
   ['the store line', DOC.storeLine, null],
@@ -161,22 +175,20 @@ const ADD_ROWS = [
   ['a double-quoted spec', online(`"${CORE}"`), parsed([spec(DOC.core)])],
   ['the offline form', offline(DOC.core, DOC.heartbeat), parsed([], [tgzName(DOC.core), tgzName(DOC.heartbeat)], DOC.optNames)],
   ['options kept in order', online(CORE, '--registry=https://registry.npmjs.org', '--offline'), parsed([spec(DOC.core)], [], ['--registry', '--offline'])],
-]
-ADD_ROWS.forEach(([title, line, expected], i) => row(`C${i + 1}`, `addCommand reads ${title}`, () => {
+], ([, line, expected]) => {
   const r = addCommand(line)
   assert.deepEqual(r && { specs: r.specs.map(({ name, version }) => ({ name, version })), tarballs: r.tarballs, options: r.options }, expected)
-}))
-const ADD_THROWS = [
+})
+table('C refuse', 'addCommand throws naming the line on unsupported syntax', [
   ['an unsupported option', online(CORE, '--force')],
   ['an unbalanced double quote', online(`"$PWD/${tgzName(DOC.core)}`)],
   ...[';', '|', '&&'].map((op) => [`the shell operator ${op}`, online(CORE, op, 'echo fbtest')]),
-]
-ADD_THROWS.forEach(([title, line], i) => row(`C${ADD_ROWS.length + i + 1}`, `addCommand throws naming the line for ${title}`, () => rejectsNaming(() => addCommand(line), line)))
+], ([, line]) => rejectsNaming(() => addCommand(line), line))
 
 const NAMES = [DOC.core, DOC.heartbeat]
 const MATCH = online(CORE, at(DOC.heartbeat))
 const docWith = (...lines) => ['# Install', ...fenced(offline(...NAMES), ...lines)]
-const ONLINE_ROWS = [
+table('C online', 'onlineLineIndex finds only an online add of exactly the names at exactly VERSION, in order', [
   ['the exact online line', docWith(MATCH), 3],
   ['the first of two matches', docWith(MATCH, MATCH), 3],
   ['no online line (tarball form only)', docWith(), -1],
@@ -185,23 +197,18 @@ const ONLINE_ROWS = [
   ['a missing operand', docWith(online(CORE)), -1],
   ['a different order', docWith(online(at(DOC.heartbeat), CORE)), -1],
   ['an extra tarball', docWith(online(CORE, at(DOC.heartbeat), quoted(DOC.core))), -1],
-]
-ONLINE_ROWS.forEach(([title, lines, expected], i) => row(`C${ADD_ROWS.length + ADD_THROWS.length + i + 1}`, `onlineLineIndex: ${title}`, () => assert.equal(onlineLineIndex(lines, NAMES), expected)))
+], ([, lines, expected]) => assert.equal(onlineLineIndex(lines, NAMES), expected))
 
 const BOARD_TGZ = tgzName(DOC.board)
-const UNRELEASED_ROWS = [
+// Operands are reported as written; a tarball's '$PWD/' folder is not part of the contract, so compare basenames.
+table('C unreleased', 'unreleasedAddOperands reports every fenced add operand that is not a released package at VERSION', [
   ['a valid doc', [...fenced(online(...DOC.released.map((n) => at(n)))), ...fenced(offline(...DOC.released))], []],
   ...[at(DOC.core, VERSION + '0'), DOC.leftPad, at(DOC.ui)].map((x) => [`the operand ${x}`, fenced(online(CORE, x)), [x]]),
   ['an unreleased tarball', fenced(online(quoted(DOC.core), `"$PWD/${BOARD_TGZ}"`, DOC.opts)), [BOARD_TGZ]],
   ['two unreleased operands in order', fenced(online(DOC.leftPad, CORE, at(DOC.ui))), [DOC.leftPad, at(DOC.ui)]],
   ['add lines outside fences', [online(DOC.leftPad), ...fenced(online(CORE)), online(at(DOC.ui))], []],
   ['an indented fence', ['  ' + DOC.fence + 'sh', online(DOC.leftPad), '  ' + DOC.fence], [DOC.leftPad]],
-]
-const UNRELEASED_FROM = ADD_ROWS.length + ADD_THROWS.length + ONLINE_ROWS.length
-// Operands are reported as written; a tarball's '$PWD/' folder is not part of the contract, so compare basenames.
-UNRELEASED_ROWS.forEach(([title, lines, expected], i) => row(`C${UNRELEASED_FROM + i + 1}`, `unreleasedAddOperands: ${title}`, () => {
-  assert.deepEqual(unreleasedAddOperands(lines).map((x) => path.posix.basename(x)), expected)
-}))
+], ([, lines, expected]) => assert.deepEqual(unreleasedAddOperands(lines).map((x) => path.posix.basename(x)), expected))
 
 // ---- D parseFiles / observePackages ----------------------------------------------------------------------
 function jsFiles(names) {
@@ -209,36 +216,76 @@ function jsFiles(names) {
   writeFiles(dir, Object.fromEntries(names.map((n) => [`${n}.js`, JS[n]])))
   return names.map((n) => path.join(dir, `${n}.js`))
 }
-row('D1', 'parseFiles resolves module and script files with refs, names and strings', async () => {
-  const [esm, script] = jsFiles(['esm', 'script'])
-  const r = await parseFiles([esm, script])
-  assert.deepEqual(Object.keys(r).sort(), [esm, script].sort())
-  for (const f of [esm, script]) for (const k of ['refs', 'names', 'strings']) assert.ok(k in r[f], `${f} lacks ${k}`)
-  assert.ok(r[esm].refs.some((x) => x.specifier === JS.dep), 'the ESM import is a ref')
-})
-row('D2', 'parseFiles resolves {} for no files', async () => assert.deepEqual(await parseFiles([]), {}))
-;[['one broken file among good ones', ['esm', 'bad', 'script'], ['bad']], ['every broken file', ['bad', 'esm', 'bad2'], ['bad', 'bad2']]].forEach(([title, names, broken], i) =>
-  row(`D${3 + i}`, `parseFiles rejects naming ${title}`, () => {
+table('D parse', 'parseFiles reads modules and scripts, and rejects naming every file that does not parse', [
+  ['module and script', async () => {
+    const [esm, script] = jsFiles(['esm', 'script'])
+    const r = await parseFiles([esm, script])
+    assert.deepEqual(Object.keys(r).sort(), [esm, script].sort())
+    for (const f of [esm, script]) for (const k of ['digest', 'refs', 'names', 'strings']) assert.ok(k in r[f], `${f} lacks ${k}`)
+    assert.ok(r[esm].refs.some((x) => x.specifier === JS.dep), 'the ESM import is a ref')
+  }],
+  ['no files', async () => assert.deepEqual(await parseFiles([]), {})],
+  ...[['one broken file among good ones', ['esm', 'bad', 'script'], ['bad']], ['every broken file', ['bad', 'esm', 'bad2'], ['bad', 'bad2']]].map(([title, names, broken]) => [title, () => {
     const files = jsFiles(names)
     return rejectsNaming(() => parseFiles(files), ...broken.map((b) => files[names.indexOf(b)]))
-  }))
+  }]),
+], ([, check]) => check())
 
 function pkg(files, manifest = {}) {
   const dir = dirs.make(F.prefix)
   writeFiles(dir, { [JS.manifest]: JSON.stringify({ name: JS.pkg, version: '0.0.0', ...manifest }), [JS.index]: JS.good, ...files })
   return [{ name: JS.pkg, dir }]
 }
-row('D5', 'observePackages resolves a valid package with its shipped JS', async () => {
-  const units = await observePackages(pkg({}))
-  assert.ok(units.get(JS.pkg).js.includes(JS.index))
+table('D observe', 'observePackages reads what a package ships and rejects naming the package and each unparsable shipped file', [
+  ['a valid package', {}, {}, null],
+  ['a broken file that is not shipped', { [JS.libBad]: JS.bad }, { files: [JS.index] }, null],
+  ['one broken shipped file', { [JS.libBad]: JS.bad }, {}, [JS.libBad]],
+  ['every broken shipped file', { [JS.libBad]: JS.bad, [JS.rootBad]: JS.bad2 }, {}, [JS.libBad, JS.rootBad]],
+], async ([, files, manifest, broken]) => {
+  const pkgs = pkg(files, manifest)
+  if (broken !== null) return rejectsNaming(() => observePackages(pkgs), JS.pkg, ...broken)
+  assert.deepEqual((await observePackages(pkgs)).get(JS.pkg).js, [JS.index])
 })
-row('D6', 'observePackages ignores a broken file that is not shipped', async () => {
-  const units = await observePackages(pkg({ [JS.libBad]: JS.bad }, { files: [JS.index] }))
-  assert.ok(units.get(JS.pkg).js.includes(JS.index))
-  assert.ok(!units.get(JS.pkg).js.includes(JS.libBad))
+
+// ---- the rules on their own samples ----------------------------------------------------------------------
+samplesRow(CASE.oracle, 'junk', 'the junk rule flags each banned segment and name and none of its look-alikes (BVA)', isJunk, { hit: JUNK.samples.junk, clean: JUNK.samples.clean })
+samplesRow(CASE.oracle, 'sums', 'the SHA256SUMS line shape admits 64 hex + two spaces + a name and nothing at 63/65 hex, one or three spaces (BVA)', (l) => RELEASE.sumLine.test(l), { hit: RELEASE.sumSamples.valid, clean: RELEASE.sumSamples.invalid })
+samplesRow(CASE.oracle, 'publish line', 'the publish-line rule reads the tarball of each npm publish line and of nothing else', (l) => RELEASE.publishLine.test(l), RELEASE.publishSamples)
+samplesRow(CASE.shelve, 'rule', 'the board-mention rule flags the package name, a board route, the board_ tool prefix and the word, and none of dashboard, clipboard, onboarding, keyboard, taskboard', (t) => SHELVED_BOARD.mention.test(t), SHELVED_BOARD.samples)
+samplesRow(CASE.tests, 'rule', 'the tests-folder rule flags a tests/, test/ or __tests__/ segment and none of its look-alikes', (s) => TESTS_RULE.folder.test(s), TESTS_RULE.samples)
+caseTest(CASE.engines, 'range', `engines.dsh ${MANIFEST.enginesDsh}: the current DSH and ${MANIFEST.dshInside.join(', ')} satisfy it; ${[MANIFEST.dshBelowBound, ...MANIFEST.dshAboveCap].join(', ')} do not (BVA)`, () => {
+  const semver = dshModule(MANIFEST.semver)
+  const admits = (v) => semver.satisfies(v, MANIFEST.enginesDsh, MANIFEST.dshSemverOptions)
+  assert.deepEqual([DSH_VERSION, ...MANIFEST.dshInside].filter((v) => !admits(v)), [], 'refused')
+  assert.deepEqual([MANIFEST.dshBelowBound, ...MANIFEST.dshAboveCap].filter(admits), [], 'admitted')
 })
-;[['one broken shipped file', { [JS.libBad]: JS.bad }], ['every broken shipped file', { [JS.libBad]: JS.bad, [JS.rootBad]: JS.bad2 }]].forEach(([title, files], i) =>
-  row(`D${7 + i}`, `observePackages rejects naming the package and ${title}`, () => {
-    const pkgs = pkg(files)
-    return rejectsNaming(() => observePackages(pkgs), JS.pkg, ...Object.keys(files))
-  }))
+
+/** A synthetic unit table for one USERS_RULE case: importers of the module, directly or through a re-exporting library module. */
+function usersRuleUnits({ direct, via }) {
+  const library = FISHBALL.library
+  const libraryRefs = [{ file: USERS_RULE.reexport, specifier: './' + USERS_RULE.module, libraryModule: USERS_RULE.module }]
+  const importers = new Map()
+  const add = (name, libraryModule) => {
+    if (name === library) { libraryRefs.push({ file: USERS_RULE.selfFile + libraryRefs.length, specifier: './' + USERS_RULE.module, libraryModule }); return }
+    const refs = importers.get(name) ?? []
+    refs.push({ file: USERS_RULE.importerFile + refs.length, specifier: library, target: library, libraryModule })
+    importers.set(name, refs)
+  }
+  for (const name of direct) add(name, USERS_RULE.module)
+  for (const name of via) add(name, USERS_RULE.reexport)
+  return new Map([[library, { name: library, refs: libraryRefs }], ...[...importers].map(([name, refs]) => [name, { name, refs }])])
+}
+caseTest(CASE.plat, '6 rule', 'the at-least-two-users check on synthetic importer tables (BVA 0/1/2 importers; EP repeats, self-use, re-exports)', () => everyPartition(USERS_RULE.cases, (c) => {
+  assert.equal(underusedModules(usersRuleUnits(c), FISHBALL.library, [USERS_RULE.module]).length === 0, c.pass)
+}, (c) => c.partition))
+
+// Meaningful in a controlled world: a package shipping a folder whose tests/ is not excluded does list
+// it, and the exclusion core's manifest uses for fishball-ui (`!ui/tests/`) drops it, so the shipping
+// row would fail if a package shipped its tests.
+caseTest(CASE.tests, 'controlled', `a synthetic package ships its ${TESTS_RULE.sample.file} with files ["ui/"] and not with ["ui/", "!ui/tests/"] (npm pack --dry-run, the rule above)`, () => everyPartition(TESTS_RULE.controlled, async (c) => {
+  const dir = dirs.make(TESTS_RULE.sample.prefix)
+  writeFiles(dir, { [JS.manifest]: show({ name: TESTS_RULE.sample.name, version: TESTS_RULE.sample.version, files: c.files }), [TESTS_RULE.sample.file]: '', [TESTS_RULE.sample.kept]: '' })
+  const listed = await packedFilesAt(dir)
+  assert.ok(listed.includes(TESTS_RULE.sample.kept), 'precondition: the folder ships: ' + show(listed))
+  assert.equal(listed.some((f) => TESTS_RULE.folder.test(f)), c.ships, show(listed))
+}, (c) => c.partition))
