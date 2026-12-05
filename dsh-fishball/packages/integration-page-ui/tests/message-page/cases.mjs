@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { sleep, until } from 'fishball-test-helpers/wait'
-import { BUDGET, HOLD_AFTER_TOOL, HOME, LIVE, STOPPED } from './constants.mjs'
-import { controlOf, draftStep, markedRows, releaseCases, turnOf, visibleTexts, waitForPage, withPage } from './facts.mjs'
+import { BUDGET, HOLD_AFTER_TOOL, HOME, LIVE, SENT, STOPPED } from './constants.mjs'
+import { controlOf, draftStep, markedRows, releaseCases, turnOf, visibleRows, visibleTexts, waitForPage, withPage } from './facts.mjs'
 
 async function startHeld(h, sessionId, turn, final) {
   const scripts = [draftStep(turn.draft), ...(final ? [[final]] : [])]
@@ -11,7 +11,9 @@ async function startHeld(h, sessionId, turn, final) {
 
 const ownerVisible = (snap, turn) => visibleTexts(snap, turn.owner).length > 0
 const settled = (snap, turn) => ownerVisible(snap, turn) && Boolean(controlOf(snap, turnOf(snap, turn.owner)))
+const sentVisible = (snap) => settled(snap, SENT) && visibleTexts(snap, SENT.marker).length > 0
 
+/** Polls the closing turn: the distinct lengths its hidden reply reached (proof that it streamed). */
 async function sampleUntilClosed(tab) {
   const streamingLengths = new Set()
   const untilMs = Date.now() + BUDGET.streamMs
@@ -27,14 +29,28 @@ async function sampleUntilClosed(tab) {
   throw new Error('DSH never showed the closed turn')
 }
 
-function assertFinal(snap) {
-  const visible = markedRows(snap, LIVE.marker).filter((row) => row.visible)
-  assert.deepEqual(visible.map((row) => row.text), [LIVE.finalText], 'expected only one visible copy of the complete final')
-  assert.ok(visible[0].html?.includes(LIVE.strongHtml), 'the final did not render as Markdown')
+/** One visible copy of `text`, drawn as Markdown (its bold word), and nothing else under `marker`. */
+function assertOnlyReply(snap, marker, text, bold, why) {
+  const visible = visibleRows(snap, marker)
+  assert.deepEqual(visible.map((row) => row.text), [text], why + ': expected exactly one visible copy')
+  assert.ok(visible[0].strong.includes(bold), why + ': not drawn as Markdown')
+  return visible[0]
+}
+const assertFinal = (snap) => assertOnlyReply(snap, LIVE.marker, LIVE.finalText, LIVE.bold, 'the completed final')
+function assertSent(snap, phase) {
+  assert.ok(assertOnlyReply(snap, SENT.marker, SENT.messageText, SENT.bold, phase + ' send').bubble, phase + ': the send is not a Fishball bubble')
+  assert.deepEqual(visibleTexts(snap, SENT.after), [], phase + ': the ordinary final also showed beside the delivered send')
+}
+
+/** What the frame probe saw of `turn`'s assistant text while DSH had not closed it. */
+function openTurnText(f, turn) {
+  assert.ok(f.probe?.frames > 0, 'the frame probe never ran')
+  return f.probe.seen.filter((seen) => seen.turn === turn).map((seen) => seen.text)
 }
 
 export function registerMessagePageCases() {
   const test = releaseCases(HOME.page, (h, id, f) => withPage(h, async (tab) => {
+    await tab.startProbe()
     await startHeld(h, id, LIVE, { text: LIVE.final, deltas: LIVE.deltas, delayMs: LIVE.delayMs })
     f.held = await waitForPage(tab, (s) => ownerVisible(s, LIVE), 'the running turn did not appear')
     assert.equal(await h.call('release', { sessionId: id }), true)
@@ -42,29 +58,41 @@ export function registerMessagePageCases() {
     assert.equal(await h.call('idle', { sessionId: id }), true)
     f.completed = await waitForPage(tab, (s) => settled(s, LIVE) && visibleTexts(s, LIVE.marker).includes(LIVE.finalText), 'the settled final did not appear')
 
+    f.sendRequests = await h.call('turn', { sessionId: id, text: SENT.owner, scripts: [[{ tool: SENT.tool, args: { message: SENT.message } }], [{ text: SENT.after }]] })
+    f.sent = await waitForPage(tab, sentVisible, 'the delivered send did not appear')
+
     await startHeld(h, id, STOPPED)
     f.beforeStop = await waitForPage(tab, (s) => ownerVisible(s, STOPPED), 'the turn to stop did not appear')
     assert.equal(await h.call('stopTurn', { sessionId: id }), true)
     f.stopped = await waitForPage(tab, (s) => settled(s, STOPPED), 'DSH did not show that the stopped turn closed')
+    f.probe = await tab.stopProbe()
+    f.turns = { live: turnOf(f.completed, LIVE.owner), sent: turnOf(f.sent, SENT.owner), stopped: turnOf(f.stopped, STOPPED.owner) }
 
-    await tab.reload()
-    f.reloaded = await waitForPage(tab, (s) => settled(s, STOPPED) && visibleTexts(s, LIVE.marker).includes(LIVE.finalText), 'the two turns did not replay after reload')
+    await tab.reloadForReplay()
+    f.reloaded = await waitForPage(tab, (s) => settled(s, STOPPED) && sentVisible(s) && visibleTexts(s, LIVE.marker).includes(LIVE.finalText), 'the turns did not replay after reload')
   }))
 
   test('MSG-PAGE-ST-01', 'a tool-calling draft and a streaming reply stay hidden; only the completed Markdown final appears', (f) => {
     assert.deepEqual(visibleTexts(f.held, LIVE.marker), [], 'assistant text was visible between requests')
+    assert.deepEqual(openTurnText(f, f.turns.live), [], 'assistant text was painted while the turn was open')
     assert.ok(f.streamingLengths >= LIVE.minDistinctLengths, 'did not observe the reply growing before completion')
     assertFinal(f.completed)
   })
   test('MSG-PAGE-ST-02', 'owner Stop closes the turn without promoting the draft', (f) => {
     assert.equal(settled(f.beforeStop, STOPPED), false, 'the turn was already closed before Stop')
-    for (const snap of [f.beforeStop, f.stopped]) {
-      assert.deepEqual(visibleTexts(snap, STOPPED.draft), [], 'the stopped turn exposed its draft')
-    }
+    assert.deepEqual(openTurnText(f, f.turns.stopped), [], 'the stopped turn painted its draft while open')
+    assert.deepEqual(visibleTexts(f.stopped, STOPPED.draft), [], 'the stopped turn exposed its draft')
     assertFinal(f.stopped)
   })
-  test('MSG-PAGE-ST-03', 'reload restores the same final and keeps the stopped turn quiet', (f) => {
+  test('MSG-PAGE-ST-03', 'reload (a new document) restores the same final and keeps the stopped turn quiet', (f) => {
     assertFinal(f.reloaded)
     assert.deepEqual(visibleTexts(f.reloaded, STOPPED.draft), [], 'reload promoted the stopped draft')
+  })
+  test('MSG-PAGE-ST-04', 'a delivered send is the turn\'s one visible reply, live and after reload; its ordinary final stays hidden', (f) => {
+    assert.equal(f.sendRequests.length, 2, 'the send turn did not run both scripted steps')
+    assert.ok(f.sendRequests[0].tools.includes(SENT.tool), 'the manager was not offered ' + SENT.tool)
+    assert.deepEqual(openTurnText(f, f.turns.sent), [], 'the send turn painted assistant text while open')
+    assertSent(f.sent, 'live')
+    assertSent(f.reloaded, 'replay')
   })
 }

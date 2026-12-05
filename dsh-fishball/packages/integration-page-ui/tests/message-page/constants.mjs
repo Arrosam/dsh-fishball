@@ -17,17 +17,12 @@ export const PAGE = Object.freeze({
     kind: 'data-chat-flow-kind',
     part: 'data-chat-group-part',
     turn: 'data-chat-turn',
-    content: ':scope > [data-slot="conversation.chat.node"] > *',
-    toolAttr: '[data-tool]',
-    toolName: 'data-tool',
-    folded: 'data-fishball-folded',
     conversation: '[data-slot="main.conversation"]',
-    processBody: '[data-step-process-body]',
-    processMember: 'data-turn-process-member',
     bubble: '[data-fishball-message]',
+    // DSH's ordinary assistant reply seat (also a turn's tool-calling draft).
+    response: '[data-chat-flow-kind="assistant-step"][data-chat-group-part="response"]',
     control: 'button[data-turn-process]',
     controlAttr: 'data-turn-process',
-    open: 'data-open',
     pageMark: 'data-fishball-page',
     scroller: '[data-conversation-scroll]',
     messageKind: 'fishball-message',
@@ -46,12 +41,23 @@ export const LIVE = Object.freeze({
   draft: marker + ' DRAFT',
   final: streamed,
   finalText: streamed.replace('**' + bold + '**', bold),
-  strongHtml: '<strong>' + bold + '</strong>',
+  bold,
   deltas: 100,
   delayMs: 50,
   minDistinctLengths: 2,
 })
 export const STOPPED = Object.freeze({ owner: 'fbtest-owner-stop', draft: 'fbtest-direct-stop DRAFT' })
+// A delivered current-format send, then terminal prose that must not also show (docs/design/direct-reply.md).
+const sentBold = 'delivered'
+export const SENT = Object.freeze({
+  owner: 'fbtest-owner-send',
+  tool: 'message_user',
+  marker: 'fbtest-direct-sent',
+  message: 'fbtest-direct-sent **' + sentBold + '** once',
+  messageText: 'fbtest-direct-sent ' + sentBold + ' once',
+  bold: sentBold,
+  after: 'fbtest-direct-after terminal prose',
+})
 
 // DSH opens a Turn-aligned window of at least 50 messages. Each scripted turn adds the owner's
 // input, a tool-calling step, a tool result and a final, so this history spans more than one window.

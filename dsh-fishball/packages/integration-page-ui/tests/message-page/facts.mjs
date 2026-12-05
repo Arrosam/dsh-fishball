@@ -3,7 +3,7 @@ import { after } from 'node:test'
 import { chromeBinary, stopBrowser } from 'fishball-test-helpers/browser'
 import { caseTest } from 'fishball-test-helpers/cases'
 import { scenario } from 'fishball-test-helpers/dsh-world'
-import { openDsh } from '../support/page.mjs'
+import { TranscriptTab } from '../support/page.mjs'
 import { pageWorld } from '../support/world.mjs'
 import { BUDGET, PAGE, READ_ONLY_TOOL, SESSION_ROUTE, SKIP_NO_CHROME } from './constants.mjs'
 
@@ -11,7 +11,8 @@ export const draftStep = (text) => [{ text }, READ_ONLY_TOOL]
 // DSH 0.2.2-rc.3 appends the send time to an owner row's text, so the owner's words only start it.
 export const turnOf = (snap, owner) => snap.rows.find((row) => row.text.startsWith(owner))?.turn
 export const markedRows = (snap, marker) => snap.rows.filter((row) => row.inConversation && row.text.startsWith(marker))
-export const visibleTexts = (snap, marker) => markedRows(snap, marker).filter((row) => row.visible).map((row) => row.text)
+export const visibleRows = (snap, marker) => markedRows(snap, marker).filter((row) => row.visible)
+export const visibleTexts = (snap, marker) => visibleRows(snap, marker).map((row) => row.text)
 export const controlOf = (snap, turn) => snap.controls.find((control) => control.turn === turn)
 
 export async function waitForPage(tab, condition, message, budgetMs) {
@@ -27,8 +28,8 @@ async function managerSession(h) {
   return id
 }
 
-export async function withPage(h, run) {
-  const tab = await openDsh(h, PAGE.root, PAGE.selectors)
+export async function withPage(h, run, Tab = TranscriptTab) {
+  const tab = await Tab.openIn(h, PAGE.root, PAGE.selectors)
   try {
     await waitForPage(tab, () => true, 'Fishball page did not open')
     return await run(tab)

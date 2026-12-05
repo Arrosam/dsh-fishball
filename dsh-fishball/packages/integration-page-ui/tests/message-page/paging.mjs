@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import { sleep } from 'fishball-test-helpers/wait'
 import { HOME, PAGING, READ_ONLY_TOOL } from './constants.mjs'
+import { PagingTab } from '../support/page.mjs'
 import { draftStep, releaseCases, visibleTexts, waitForPage, withPage } from './facts.mjs'
 
 const finals = Array.from({ length: PAGING.turns }, (_, i) => PAGING.final(i))
@@ -78,7 +79,7 @@ export function registerPagingCases() {
       f.loaded = viewport.messages.map((m) => m.text)
       f.older = viewport.older
       f.reachedTop = await tab.scrollToTop()
-    })
+    }, PagingTab)
   })
 
   test('MSG-PAGING-ST-01', 'older pages prepend only the ordered final replies and preserve the visible scroll anchor', (f) => {

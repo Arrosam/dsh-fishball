@@ -1,66 +1,185 @@
 /**
- * DSH's real web UI of a booted world in headless Chromium (fishball-test-helpers/browser's shared
- * browser), logged in with the boot's owner cookie. Everything read is DSH's public chat markup
- * (data-chat-flow-kind, data-chat-turn, data-chat-group-part, button[data-turn-process] with data-open /
- * disabled, the step-process body, the scrollport [data-conversation-scroll], DSH's "Load earlier"
- * control) and fishball-page's published hooks (<html data-fishball-page>, the fishball-message row,
- * its div[data-fishball-message] bubble, data-fishball-folded); no product file is read. Input is
- * trusted (DevTools Input.dispatchMouseEvent).
+ * DSH's real web UI in headless Chromium. Each tab is a blank tab (fishball-test-helpers attachTab)
+ * configured before it navigates and closed again when setup fails. Everything read is DSH's public chat
+ * markup and fishball-page's published hooks (see the callers' selector constants); input is trusted
+ * (DevTools mouse and wheel events).
  *
- * Copied, not imported (the independence rule forbids reaching another package's tests): the tab
- * opening (cookie, viewport, DevTools events) follows fishball-integration-page-stream's
- * tests/support/page.mjs `openPage`; the snapshot, viewport, gap and aiming probes are the old
- * test/v3/fishball-core/message-user/page.mjs. A candidate for fishball-test-helpers.
+ * - DshTab: a tab on a URL, recording uncaught page exceptions; trusted clicks on aimed controls.
+ * - TranscriptTab: logged in with the world's owner cookie; the transcript snapshot, a reload proven to
+ *   land in a new document, and an animation-frame probe of assistant text shown in open turns.
+ * - PagingTab: the scrollport, DSH's "Load earlier" control and trusted wheel input.
  */
-import { sharedBrowser } from 'fishball-test-helpers/browser'
-import { sleep } from 'fishball-test-helpers/wait'
+import { attachTab, sharedBrowser } from 'fishball-test-helpers/browser'
+import { sleep, until } from 'fishball-test-helpers/wait'
 
 /** Harness values of the driver (none is a product oracle). */
-const DRIVER = Object.freeze({
-  blank: 'about:blank', viewport: Object.freeze({ width: 1280, height: 900 }),
-  budgetMs: 20000, pollMs: 150, aimTries: 40, exceptionChars: 400,
+export const DRIVER = Object.freeze({
+  viewport: Object.freeze({ width: 1280, height: 900 }),
+  budgetMs: 20000, pollMs: 150, aimTries: 40, exceptionChars: 400, textChars: 200,
   /** Trusted wheel input toward the top: steps, pixels per step, pause between steps. */
   wheel: Object.freeze({ steps: 80, delta: 800, pauseMs: 50 }),
   exceptionEvent: 'Runtime.exceptionThrown',
+  /** A window property only the outgoing document carries, and the frame probe's records. */
+  staleDocument: '__fbtestOutgoingDocument', probe: '__fbtestOpenTurnProbe',
+  noReload: 'no new Fishball document after reload', notAimed: 'covered by ',
+})
+
+/** One logged-out tab: open() configures it (beforeNavigate) and navigates; a failure closes it. */
+export class DshTab {
+  static async open(devtools, url, ...rest) {
+    const tab = new this(devtools, await attachTab(devtools), ...rest)
+    try {
+      await tab.beforeNavigate()
+      await tab.raw.navigate(url)
+    } catch (error) {
+      await tab.close()
+      throw error
+    }
+    return tab
+  }
+
+  constructor(devtools, raw) {
+    this.devtools = devtools
+    this.raw = raw
+    this.errors = []
+    this.off = devtools.onEvent((event) => {
+      if (event.sessionId !== raw.sessionId || event.method !== DRIVER.exceptionEvent) return
+      const d = event.params.exceptionDetails
+      this.errors.push({ text: String(d.exception?.description ?? d.text).slice(0, DRIVER.exceptionChars), url: d.url ?? d.stackTrace?.callFrames?.[0]?.url ?? null })
+    })
+  }
+
+  async beforeNavigate() {
+    await this.send('Runtime.enable')
+    await this.raw.resize(DRIVER.viewport.width, DRIVER.viewport.height)
+  }
+
+  send(method, params = {}) { return this.devtools.send(method, params, this.raw.sessionId) }
+  /** `fn` applied in the page to `args` (JSON); its JSON value. */
+  call(fn, ...args) { return this.raw.call(fn, ...args) }
+
+  /**
+   * A trusted click on the control `aim(...args)` locates in the page ({x, y, onTarget, cover} or
+   * {missing}), once it is the topmost element there: true, or why not after `tries` attempts.
+   */
+  async clickAimed(aim, args, tries = DRIVER.aimTries) {
+    let at
+    for (let i = 0; i < tries; i++) {
+      at = await this.call(aim, ...args)
+      if (at.missing) return at.missing
+      if (at.onTarget) { await this.raw.click(at.x, at.y); return true }
+      await sleep(DRIVER.pollMs)
+    }
+    return DRIVER.notAimed + at?.cover
+  }
+
+  close() { this.off(); return this.raw.close() }
+}
+
+/** Marks the current document so a reload can tell it from its successor. */
+const MARK_DOCUMENT = String(function mark(key) { window[key] = true })
+/** A new, complete Fishball document: no outgoing mark, ready, fishball-page's root hook set. */
+const NEW_DOCUMENT = String(function fresh(key, pageMark) { return !window[key] && document.readyState === 'complete' && document.documentElement.hasAttribute(pageMark) })
+
+/** The transcript facts the cases read, in one page evaluation (`P`: the selectors); `strong` is the Markdown evidence. */
+const SNAPSHOT = String(function snapshot(P) {
+  const rows = [...document.querySelectorAll(P.row)].map((el) => {
+    return {
+      kind: el.getAttribute(P.kind), part: el.getAttribute(P.part), turn: el.getAttribute(P.turn),
+      text: el.textContent.replace(/\s+/g, ' ').trim().slice(0, P.textChars), length: el.textContent.length,
+      strong: [...el.querySelectorAll('strong')].map((s) => s.textContent),
+      visible: el.checkVisibility(), inConversation: Boolean(el.closest(P.conversation)), bubble: Boolean(el.querySelector(P.bubble)),
+    }
+  })
+  const controls = [...document.querySelectorAll(P.control)].map((el) => ({ turn: el.getAttribute(P.controlAttr) }))
+  return { page: document.documentElement.hasAttribute(P.pageMark), rows, controls }
 })
 
 /**
+ * The open-turn probe: on every animation frame (the state about to be painted, after fishball-page's
+ * fold has run), every visible nonempty assistant response seat of a turn DSH has not closed yet (no
+ * turn control) is recorded once as {turn, text}. A poll can miss a brief disclosure or a partial
+ * prefix; a frame cannot. `frames` proves the probe ran.
+ */
+const PROBE_START = String(function start(P, key) {
+  const state = { frames: 0, seen: new Map() }
+  window[key] = state
+  const tick = () => {
+    if (window[key] !== state) return
+    state.frames++
+    const closed = new Set([...document.querySelectorAll(P.control)].map((el) => el.getAttribute(P.controlAttr)))
+    for (const el of document.querySelectorAll(P.response)) {
+      const turn = el.getAttribute(P.turn)
+      const text = el.textContent.replace(/\s+/g, ' ').trim().slice(0, P.textChars)
+      if (text && !closed.has(turn) && el.checkVisibility()) state.seen.set(turn + '\n' + text, { turn, text })
+    }
+    requestAnimationFrame(tick)
+  }
+  requestAnimationFrame(tick)
+})
+const PROBE_STOP = String(function stop(key) {
+  const state = window[key]
+  window[key] = null
+  return state ? { frames: state.frames, seen: [...state.seen.values()] } : null
+})
+
+/** A tab on the world's DSH, logged in with the boot's owner cookie; `selectors` are the caller's words. */
+export class TranscriptTab extends DshTab {
+  static openIn(h, route, selectors) { return sharedBrowser().then(({ devtools }) => this.open(devtools, h.origin + route, h, selectors)) }
+
+  constructor(devtools, raw, h, selectors) {
+    super(devtools, raw)
+    this.h = h
+    this.selectors = Object.freeze({ ...selectors, textChars: DRIVER.textChars })
+  }
+
+  async beforeNavigate() {
+    await super.beforeNavigate()
+    const [name, ...value] = this.h.cookie.split(';')[0].split('=')
+    await this.send('Network.enable')
+    await this.send('Network.setCookie', { name, value: value.join('='), url: this.h.origin })
+  }
+
+  snapshot() { return this.call(SNAPSHOT, this.selectors) }
+
+  /** Polls the snapshot until `test(snapshot)`; answers the last snapshot either way (undefined while navigating). */
+  async until(test, budgetMs = DRIVER.budgetMs) {
+    const deadline = Date.now() + budgetMs
+    for (;;) {
+      const last = await this.snapshot().catch(() => undefined)
+      if ((last && test(last)) || Date.now() > deadline) return last
+      await sleep(DRIVER.pollMs)
+    }
+  }
+
+  /**
+   * Reload, then wait for a successful evaluation in a new, ready Fishball document: an answer from the
+   * outgoing document (still marked) or an evaluation error during navigation is not readiness.
+   */
+  async reloadForReplay(budgetMs = DRIVER.budgetMs) {
+    await this.call(MARK_DOCUMENT, DRIVER.staleDocument)
+    await this.send('Page.reload')
+    const fresh = await until(() => this.call(NEW_DOCUMENT, DRIVER.staleDocument, this.selectors.pageMark).catch(() => false), budgetMs, DRIVER.pollMs)
+    if (!fresh) throw new Error(DRIVER.noReload)
+  }
+
+  startProbe() { return this.call(PROBE_START, this.selectors, DRIVER.probe) }
+  /** The probe's records ({frames, seen}); it stops. */
+  stopProbe() { return this.call(PROBE_STOP, DRIVER.probe) }
+}
+
+/**
  * The label a DSH history control shows. DSH 0.2.2-rc.3 renders every state's label (Load earlier,
- * Loading earlier, …) inside the one button and hides all but the current one (aria-hidden, visibility
- * hidden); 0.2.2-rc.1 renders only the current label. Spliced into the page probes below as SHOWN_LABEL.
+ * Loading earlier, …) inside the one button and hides all but the current one (aria-hidden); 0.2.2-rc.1
+ * renders only the current label. Spliced into the paging probes as SHOWN_LABEL.
  */
 function shownLabel(button) {
-  const spans = [...button.children].filter((c) => c.tagName === 'SPAN')
-  const live = spans.filter((s) => s.getAttribute('aria-hidden') !== 'true')
+  const live = [...button.children].filter((c) => c.tagName === 'SPAN' && c.getAttribute('aria-hidden') !== 'true')
   return (live.length > 0 ? live.map((s) => s.textContent).join('') : button.textContent).trim()
 }
 const withLabel = (fn) => String(fn).replace('SHOWN_LABEL', String(shownLabel))
 
-/** The DOM facts of the conversation, read in the page (one JSON value). */
-const SNAPSHOT = String(function snapshot(P) {
-  const pick = (el, pseudo) => {
-    if (!el) return null
-    const s = getComputedStyle(el, pseudo)
-    const mask = [s.maskImage, s.webkitMaskImage].find((v) => v && v !== 'none') || 'none'
-    return { content: s.content, mask: mask.slice(0, 64), backgroundImage: s.backgroundImage.slice(0, 64), backgroundColor: s.backgroundColor, borderRadius: s.borderRadius, padding: s.padding, display: s.display }
-  }
-  const rows = [...document.querySelectorAll(P.row)].map((el, index) => {
-    const content = el.querySelector(P.content)
-    const tool = el.querySelector(P.toolAttr)?.getAttribute(P.toolName) ?? null
-    return {
-      index, kind: el.getAttribute(P.kind), part: el.getAttribute(P.part), turn: el.getAttribute(P.turn), tool,
-      text: el.textContent.replace(/\s+/g, ' ').trim().slice(0, 200), length: el.textContent.length, height: el.getBoundingClientRect().height, html: content ? content.innerHTML.replace(/ class="[^"]*"/g, '').slice(0, 400) : null,
-      visible: el.checkVisibility(), folded: el.hasAttribute(P.folded), inConversation: Boolean(el.closest(P.conversation)),
-      inProcess: Boolean(el.closest(P.processBody) || el.hasAttribute(P.processMember)), bubble: Boolean(el.querySelector(P.bubble)),
-      before: pick(el, '::before'), after: pick(el, '::after'), inner: pick(content),
-    }
-  })
-  const controls = [...document.querySelectorAll(P.control)].map((el) => ({ turn: el.getAttribute(P.controlAttr), open: el.hasAttribute(P.open), disabled: el.disabled }))
-  const html = document.documentElement
-  return { page: html.hasAttribute(P.pageMark), rows, controls, folded: document.querySelectorAll('[' + P.folded + ']').length, href: location.href }
-})
-
-/** PAGING: the scrollport, every message row's top relative to it, and DSH's "Load earlier" control. */
+/** The scrollport, every message row's top relative to it, and DSH's "Load earlier" control. */
 const VIEWPORT = withLabel(function viewport(P) {
   const label = SHOWN_LABEL
   const scroller = document.querySelector(P.scroller)
@@ -71,44 +190,14 @@ const VIEWPORT = withLabel(function viewport(P) {
     return { text: el.textContent.replace(/\s+/g, ' ').trim(), y: r.top - top, height: r.height, visible: el.checkVisibility() }
   })
   const older = [...document.querySelectorAll('button')].find((b) => P.loadOlder.includes(label(b)))
-  return { scrollTop: scroller.scrollTop, scrollHeight: scroller.scrollHeight, clientHeight: scroller.clientHeight, messages, older: older ? { disabled: older.disabled, text: label(older) } : null }
+  return { scrollTop: scroller.scrollTop, clientHeight: scroller.clientHeight, messages, older: older ? { disabled: older.disabled } : null }
 })
 
-/**
- * PAGING-GAP: every hidden assistant reply seat: its own box, and the gap between the nearest visible
- * rows around it, measured with the seat in place and again with every seat taken out of the document
- * (put back in the same task, so nothing renders in between).
- */
-const GAPS = String(function gaps(P) {
-  const shown = (el) => el.checkVisibility() && el.getBoundingClientRect().height > 0
-  const seats = [...document.querySelectorAll('[' + P.kind + '="' + P.replyKind + '"][' + P.part + '="' + P.response + '"]')].filter((el) => !el.checkVisibility())
-  const around = (el) => {
-    let prev = el.previousElementSibling
-    while (prev && !shown(prev)) prev = prev.previousElementSibling
-    let next = el.nextElementSibling
-    while (next && !shown(next)) next = next.nextElementSibling
-    return { prev, next }
-  }
-  const pairs = seats.map((el) => ({ el, ...around(el) })).filter((p) => p.prev && p.next)
-  const gap = (p) => p.next.getBoundingClientRect().top - p.prev.getBoundingClientRect().bottom
-  const label = (el) => (el.getAttribute(P.kind) ?? el.tagName.toLowerCase()) + ':' + el.textContent.replace(/\s+/g, ' ').trim().slice(0, 24)
-  const withSeat = pairs.map(gap)
-  const boxes = seats.map((el) => { const r = el.getBoundingClientRect(); return { text: el.textContent.trim().slice(0, 24), height: r.height, width: r.width } })
-  const taken = seats.map((el) => ({ el, parent: el.parentNode, next: el.nextSibling }))
-  for (const t of taken) t.el.remove()
-  const withoutSeat = pairs.map(gap)
-  for (const t of taken.reverse()) t.parent.insertBefore(t.el, t.next)
-  return { seats: boxes, pairs: pairs.map((p, i) => ({ seat: p.el.textContent.trim().slice(0, 24), prev: label(p.prev), next: label(p.next), withSeat: withSeat[i], withoutSeat: withoutSeat[i] })) }
-})
-
-/** The centre of a control, once it is the topmost element there: DSH's turn control of `turn` (scrolled into view), or "Load earlier". */
-const AIM = withLabel(function aim(P, turn) {
+/** The centre of DSH's "Load earlier" control and whether it is the topmost element there. */
+const AIM_LOAD_OLDER = withLabel(function aim(P) {
   const label = SHOWN_LABEL
-  const button = turn === null
-    ? [...document.querySelectorAll('button')].find((b) => P.loadOlder.includes(label(b)))
-    : document.querySelector(P.control + '[' + P.controlAttr + '="' + turn + '"]')
-  if (!button) return { missing: true }
-  if (turn !== null) button.scrollIntoView({ block: 'center', behavior: 'instant' })
+  const button = [...document.querySelectorAll('button')].find((b) => P.loadOlder.includes(label(b)))
+  if (!button) return { missing: 'no control Load earlier' }
   const r = button.getBoundingClientRect()
   const x = r.x + r.width / 2
   const y = r.y + r.height / 2
@@ -118,85 +207,31 @@ const AIM = withLabel(function aim(P, turn) {
 
 /** The scrollport's centre (where wheel input is sent). */
 const SCROLLER_POINT = String(function scrollerPoint(P) {
-  const r = document.querySelector(P.scroller)?.getBoundingClientRect()
-  return r ? { x: r.x + r.width / 2, y: r.y + Math.min(r.height / 2, 200), scrollTop: document.querySelector(P.scroller).scrollTop } : null
+  const scroller = document.querySelector(P.scroller)
+  const r = scroller?.getBoundingClientRect()
+  return r ? { x: r.x + r.width / 2, y: r.y + Math.min(r.height / 2, 200), scrollTop: scroller.scrollTop } : null
 })
 
-/**
- * One logged-in tab on the world's DSH origin at `route`. `selectors` are DSH's and the page's markup
- * words (the caller's constants). Uncaught page exceptions are recorded with their script URL.
- */
-export async function openDsh(h, route, selectors) {
-  const { devtools } = await sharedBrowser()
-  const { targetId } = await devtools.send('Target.createTarget', { url: DRIVER.blank })
-  const { sessionId } = await devtools.send('Target.attachToTarget', { targetId, flatten: true })
-  const exceptions = []
-  const off = devtools.onEvent((event) => {
-    if (event.sessionId !== sessionId || event.method !== DRIVER.exceptionEvent) return
-    const d = event.params.exceptionDetails
-    exceptions.push({ text: String(d.exception?.description ?? d.text).slice(0, DRIVER.exceptionChars), url: d.url ?? d.stackTrace?.callFrames?.[0]?.url ?? null })
-  })
-  const [name, ...value] = h.cookie.split(';')[0].split('=')
-  await devtools.send('Network.enable', {}, sessionId)
-  await devtools.send('Runtime.enable', {}, sessionId)
-  await devtools.send('Network.setCookie', { name, value: value.join('='), url: h.origin }, sessionId)
-  await devtools.send('Emulation.setDeviceMetricsOverride', { ...DRIVER.viewport, deviceScaleFactor: 1, mobile: false }, sessionId)
-  const evaluate = async (fn, ...args) => {
-    const result = await devtools.send('Runtime.evaluate', { expression: '(' + fn + ')(' + args.map((a) => JSON.stringify(a)).join(',') + ')', awaitPromise: true, returnByValue: true }, sessionId)
-    if (result.exceptionDetails) throw new Error('page evaluation failed: ' + (result.exceptionDetails.exception?.description ?? result.exceptionDetails.text))
-    return result.result.value
+export class PagingTab extends TranscriptTab {
+  viewport() { return this.call(VIEWPORT, this.selectors) }
+  /** A trusted click on DSH's own "Load earlier" control: true, or why not. */
+  clickLoadOlder() { return this.clickAimed(AIM_LOAD_OLDER, [this.selectors]) }
+
+  /**
+   * One trusted wheel step toward the top of the scrollport: the distance it asked to scroll (its delta,
+   * capped by the distance left to the top), or 0 when there is no scrollport or it is at the top.
+   */
+  async wheelUp() {
+    const at = await this.call(SCROLLER_POINT, this.selectors)
+    if (!at || at.scrollTop <= 0) return 0
+    await this.send('Input.dispatchMouseEvent', { type: 'mouseWheel', x: at.x, y: at.y, deltaX: 0, deltaY: -DRIVER.wheel.delta })
+    await sleep(DRIVER.wheel.pauseMs)
+    return Math.min(DRIVER.wheel.delta, at.scrollTop)
   }
-  const mouse = async (at) => { for (const type of ['mousePressed', 'mouseReleased']) await devtools.send('Input.dispatchMouseEvent', { type, x: at.x, y: at.y, button: 'left', clickCount: 1 }, sessionId) }
-  /** A trusted click on a control AIM finds (a turn's, or "Load earlier" for null): true, or why not. */
-  const clickAimed = async (turn) => {
-    let at
-    for (let i = 0; i < DRIVER.aimTries; i++) {
-      at = await evaluate(AIM, selectors, turn)
-      if (at.missing) return 'no control ' + (turn ?? 'Load earlier')
-      if (at.onTarget) { await mouse(at); return true }
-      await sleep(DRIVER.pollMs)
-    }
-    return 'covered by ' + at?.cover
+
+  /** Trusted wheel input on the scrollport until it is at the top (or the step budget runs out). */
+  async scrollToTop() {
+    for (let i = 0; i < DRIVER.wheel.steps && (await this.wheelUp()); i++) { /* one step each */ }
+    return (await this.call(SCROLLER_POINT, this.selectors))?.scrollTop <= 0
   }
-  const tab = {
-    snapshot: () => evaluate(SNAPSHOT, selectors),
-    /** Polls the snapshot until `test(snapshot)`; answers the last snapshot either way. */
-    async until(test, budgetMs = DRIVER.budgetMs) {
-      const start = Date.now()
-      let last
-      for (;;) {
-        try { last = await tab.snapshot() } catch { last = undefined }
-        if (last && test(last)) return last
-        if (Date.now() - start > budgetMs) return last
-        await sleep(DRIVER.pollMs)
-      }
-    },
-    reload: () => devtools.send('Page.reload', {}, sessionId),
-    /** A trusted click on DSH's own turn-process control of `turn`. */
-    clickControl: (turn) => clickAimed(String(turn)),
-    /** A trusted click on DSH's own "Load earlier" control. */
-    clickLoadOlder: () => clickAimed(null),
-    exceptions: () => [...exceptions],
-    viewport: () => evaluate(VIEWPORT, selectors),
-    gaps: () => evaluate(GAPS, selectors),
-    /**
-     * One trusted wheel step toward the top of the scrollport: the distance it asked to scroll (its delta,
-     * capped by the distance left to the top), or 0 when there is no scrollport or it is at the top.
-     */
-    async wheelUp() {
-      const at = await evaluate(SCROLLER_POINT, selectors)
-      if (!at || at.scrollTop <= 0) return 0
-      await devtools.send('Input.dispatchMouseEvent', { type: 'mouseWheel', x: at.x, y: at.y, deltaX: 0, deltaY: -DRIVER.wheel.delta }, sessionId)
-      await sleep(DRIVER.wheel.pauseMs)
-      return Math.min(DRIVER.wheel.delta, at.scrollTop)
-    },
-    /** Trusted wheel input on the scrollport until it is at the top (or the step budget runs out). */
-    async scrollToTop() {
-      for (let i = 0; i < DRIVER.wheel.steps && (await tab.wheelUp()); i++) { /* one step each */ }
-      return (await evaluate(SCROLLER_POINT, selectors))?.scrollTop <= 0
-    },
-    close: () => { off(); return devtools.send('Target.closeTarget', { targetId }).catch(() => {}) },
-  }
-  await devtools.send('Page.navigate', { url: h.origin + route }, sessionId)
-  return tab
 }
