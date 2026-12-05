@@ -59,11 +59,13 @@ export function registerRestartCases(sdk) {
   })
 
   // ------------------------------------------------------------------------- settings (the user's decisions)
-  row(sdk, 'IX-SET-01', 'EP (settings schema and defaults)', `the settings hold exactly tokens, approval, ${Object.keys(RELAYED.kept).join(', ')}; limits retain their defaults; no ${REQUESTS} section`, async () => {
+  // Connector tool overrides add disabledOverrides: the owner's off switches, none by default.
+  row(sdk, 'IX-SET-01', 'EP (settings schema and defaults)', `the settings hold exactly tokens, approval, ${SURFACE.settings.disabledOverrides}, ${Object.keys(RELAYED.kept).join(', ')}; limits retain their defaults, ${SURFACE.settings.disabledOverrides} is []; no ${REQUESTS} section`, async () => {
     const w = await world(sdk)
     const { value: v } = await w.settings()
-    assert.deepEqual(Object.keys(v).sort(), [SET.tokens, SET.approval, ...Object.keys(RELAYED.kept)].sort())
+    assert.deepEqual(Object.keys(v).sort(), [SET.tokens, SET.approval, SURFACE.settings.disabledOverrides, ...Object.keys(RELAYED.kept)].sort())
     for (const [k, d] of Object.entries(RELAYED.kept)) assert.equal(v[k], d, k)
+    assert.deepEqual(v[SURFACE.settings.disabledOverrides], [])
   })
   row(sdk, 'IX-SET-02', 'EP (removed fields)', `none of ${RELAYED.removed.join(', ')} is a setting; no routing.agentToken (${DECISION_TEXT.q5}); no requests.${REMOVED_REQUESTS.join(' / ')} in the value or the schema (NO-DIRECT-TO-USER part 2, H1, H2)`, async () => {
     const w = await world(sdk)
@@ -90,10 +92,12 @@ export function registerRestartCases(sdk) {
   })
   // MULTI-2 user naming decision (2026-11-18): approval reuses the bare resolved base;
   // only MCP discovery/resource identity appends -DSH. URL/origin is no longer a fallback.
-  row(sdk, 'IX-SET-05', 'EP (the state route)', 'GET state answers {ok, entries, approval}: no designated field (q5)', async () => {
+  // Connector tool overrides add `overrides`: the override table's owner view (an array).
+  row(sdk, 'IX-SET-05', 'EP (the state route)', 'GET state answers {ok, entries, approval, overrides}: no designated field (q5); overrides is an array', async () => {
     const w = await world(sdk)
     const r = await w.owner('GET', SURFACE.route.state)
-    assert.deepEqual(Object.keys(r.json).sort(), ['approval', 'entries', 'ok'])
+    assert.deepEqual(Object.keys(r.json).sort(), [...SURFACE.stateKeys])
+    assert.ok(Array.isArray(r.json.overrides), 'overrides is not an array: ' + JSON.stringify(r.json.overrides))
     assert.deepEqual(Object.keys(r.json.approval).sort(), [...SURFACE.approvalKeys])
   })
   row(sdk, 'IX-SET-06', 'EP (no V2 service)', 'the dshConnector and fishballSessionState services are gone', async () => {
