@@ -6,7 +6,7 @@
  *
  * - `openHostedStore(ctx, {defineDomain, domainTable})` → `{table, close}`: which instance each
  *   hosted entry was made for.
- * - `createHostedTokens(ports)` → `{service, isHosted, resume, close}`.
+ * - `createHostedTokens(ports)` → `{service, isHosted, currentHosted, resume, close}`.
  *
  * `retire(old, successor)`: the refusals first, as data, each moving nothing (`unknown-entry`,
  * `not-hosted`, `successor-unpaired`), then the transfer as one step on the managed chain
@@ -103,7 +103,7 @@ const labelOf = (pair) => {
  * @param ports.notes - K1d `SessionNotes`
  * @param ports.timers - `{setTimeout, clearTimeout}`, the globals by default
  * @param ports.logger - `{warn}`
- * @returns `{service, isHosted, resume, close}`; `service` is the frozen K3 `DshConnectorTokens`
+ * @returns `{service, isHosted, currentHosted, resume, close}`; `service` is the frozen K3 `DshConnectorTokens`
  */
 export function createHostedTokens({ table, tokens, pairs, routing, writer, notes, presence, waitForRevocation, timers = globalThis, logger }) {
   const warn = (line) => (error) => logger.warn(LOG.format, line, diagnosticOf(error))
@@ -309,6 +309,17 @@ export function createHostedTokens({ table, tokens, pairs, routing, writer, note
     service,
     /** Whether `entryKey` is a current hosted entry (made by `createHosted`, not succeeded); connector-internal. */
     isHosted: (entryKey) => hostedOf(entryKey) !== undefined,
+    /**
+     * The one hosted entry the hosted Fishball's page URL belongs to, or undefined; connector-internal.
+     * Both `set_page_url` acceptance and the sidebar's Fishball entry use this rule, so a URL is never
+     * accepted from an entry the sidebar ignores: the first entry in settings order that is hosted
+     * (hostedOf), enabled, paired, and not marked for succession. A prepared succession marks the old
+     * entry before anything moves (module comment), so from then on its successor is the current one.
+     */
+    currentHosted: () => tokens.list().find(({ entryKey }) => {
+      const hosted = hostedOf(entryKey)
+      return hosted !== undefined && hosted.entry.enabled === true && hosted.record.succeededBy === undefined && pairs.pairOf(entryKey) !== undefined
+    })?.entryKey,
     /**
      * Run once at start (C-WIRE), after the token registry's start sync: settles every succession
      * journalled before the connector stopped (module comment). A committed one (the old entry has

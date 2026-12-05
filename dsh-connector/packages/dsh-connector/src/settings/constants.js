@@ -49,7 +49,7 @@ export const SETTING_TEXT = Object.freeze({
   tokenEnabled: 'Off: the agent using this token is refused until it is switched on again.',
   tokenKey: 'The entry\'s key, written when it was created. Do not edit it.',
   // The design's copy (settings redesign copy.js 'cn.sidebar.show').
-  tokenSidebar: 'Show in sidebar. All agents are shown by default.',
+  tokenSidebar: 'All agents are shown by default. A link appears while the agent is connected and has a URL to open; offline agents stay listed, greyed out, and keep this choice.',
   approvalPort: 'The port of the approval page that browser agents sign in on. It binds the same host as DSH.',
   dshName: 'The DSH name shown on the approval page and advertised over MCP with -DSH appended. Empty: the OS device name.',
 })

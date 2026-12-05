@@ -98,6 +98,18 @@ export const UI_TOOL = Object.freeze({
  * Exposed URL (`set_page_url`), another agent's quick access URL (`set_access_url`), the hosted
  * entry's local default (no URL), or none.
  */
+/**
+ * The Exposed URL rule `set_page_url` applies (IMPLEMENTATION.md "Fishball side", the same rule core's
+ * src/exposure/url.js checks before it sends): https, or http only on these loopback hosts (URL
+ * hostnames, so IPv6 keeps its brackets); no user or password; no query or fragment, not even empty.
+ */
+export const EXPOSED_URL = Object.freeze({
+  https: 'https:',
+  http: 'http:',
+  loopbackHosts: Object.freeze(['localhost', '127.0.0.1', '[::1]']),
+  forbidden: Object.freeze(['?', '#']),
+})
+
 export const SIDEBAR_SOURCE = Object.freeze({ override: 'override', exposed: 'exposed', agent: 'agent', local: 'local', none: 'none' })
 
 /**

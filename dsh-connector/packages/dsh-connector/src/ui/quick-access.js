@@ -1,5 +1,5 @@
 import { REFUSAL } from '../../mcp-schema/index.js'
-import { SIDEBAR_SOURCE } from './constants.js'
+import { EXPOSED_URL, SIDEBAR_SOURCE } from './constants.js'
 
 const WEB_URL = /^https?:\/\/[^/\\\s?#]/i
 
@@ -15,10 +15,22 @@ export function parseAccessUrl(value) {
 }
 
 /**
- * One kind of agent-offered URL, kept per token entry. Offers are volatile and belong to the
- * verified, current pairing, not a display name; `admits(entryKey)` narrows which entries may offer.
+ * The Exposed URL (`set_page_url`): parseAccessUrl's answers, narrowed to https, or http on a loopback
+ * host, with no query or fragment (EXPOSED_URL). Never echo the input.
  */
-function createOfferStore({ tokens, pairs, admits, changed }) {
+export function parseExposedUrl(value) {
+  const url = parseAccessUrl(value)
+  if (typeof url !== 'string' || EXPOSED_URL.forbidden.some((mark) => value.includes(mark))) return url === null ? null : undefined
+  const { protocol, hostname } = new URL(url)
+  return protocol === EXPOSED_URL.https || (protocol === EXPOSED_URL.http && EXPOSED_URL.loopbackHosts.includes(hostname)) ? url : undefined
+}
+
+/**
+ * One kind of agent-offered URL, kept per token entry. Offers are volatile and belong to the
+ * verified, current pairing, not a display name; `admits(entryKey)` narrows which entries may offer and
+ * `parse` is the kind's URL rule (undefined refuses, null withdraws).
+ */
+function createOfferStore({ tokens, pairs, admits, parse, changed }) {
   const offers = new Map()
   return Object.freeze({
     set(caller, value) {
@@ -26,7 +38,7 @@ function createOfferStore({ tokens, pairs, admits, changed }) {
       const entry = tokens.get(entryKey)
       if (principalKey === undefined || pairs.pairOf(entryKey)?.principalKey !== principalKey
         || entry?.enabled !== true || entry.generation !== generation || !admits(entryKey)) return { ok: false, code: REFUSAL.forbidden }
-      const url = parseAccessUrl(value)
+      const url = parse(value)
       if (url === undefined) return { ok: false, code: REFUSAL.invalidArguments }
       if (url === null) {
         if (offers.delete(entryKey)) changed()
@@ -48,15 +60,18 @@ function createOfferStore({ tokens, pairs, admits, changed }) {
 /**
  * The agents' URL offers and the one sidebar rule built on them (settings state and the sidebar
  * both read `sidebar`). Two offer stores of one kind: `set_access_url` (any paired agent's quick
- * access URL) and `set_page_url` (the Exposed URL, admitted only from the current hosted entry,
- * `isHosted`). A revocation clears both.
- * @param deps.isHosted - `(entryKey) => boolean`: the entry is a current hosted entry (hosted/ `isHosted`)
+ * access URL, parseAccessUrl) and `set_page_url` (the Exposed URL, parseExposedUrl, admitted only from
+ * the current hosted entry). A revocation clears both.
+ * @param deps.isHosted - `(entryKey) => boolean`: the entry is a hosted entry (hosted/ `isHosted`): its tag and source words
+ * @param deps.currentHosted - `() => entryKey | undefined`: hosted/ `currentHosted`, the one rule both
+ *   `set_page_url` acceptance and the sidebar's Fishball entry follow
  */
-export function createQuickAccess({ tokens, pairs, isHosted }) {
+export function createQuickAccess({ tokens, pairs, isHosted, currentHosted }) {
   const listeners = new Set()
   const changed = () => { for (const listener of listeners) listener() }
-  const access = createOfferStore({ tokens, pairs, admits: () => true, changed })
-  const page = createOfferStore({ tokens, pairs, admits: isHosted, changed })
+  const isCurrentHosted = (entryKey) => entryKey !== undefined && entryKey === currentHosted()
+  const access = createOfferStore({ tokens, pairs, admits: () => true, parse: parseAccessUrl, changed })
+  const page = createOfferStore({ tokens, pairs, admits: isCurrentHosted, parse: parseExposedUrl, changed })
 
   /**
    * An entry's sidebar entry (IMPLEMENTATION.md "Connector"): the hosted entry opens Override URL ▸
@@ -66,7 +81,8 @@ export function createQuickAccess({ tokens, pairs, isHosted }) {
   function sidebar(entryKey) {
     const pair = pairs.pairOf(entryKey)
     const hosted = isHosted(entryKey)
-    const exposedUrl = hosted && pair !== undefined ? page.of(pair) ?? null : null
+    // Only the current hosted entry's offer counts, so an entry that stopped being current shows none.
+    const exposedUrl = isCurrentHosted(entryKey) && pair !== undefined ? page.of(pair) ?? null : null
     const agentUrl = !hosted && pair !== undefined ? access.of(pair) ?? null : null
     const override = parseAccessUrl(pair?.quickAccessOverride)
     const offered = hosted ? exposedUrl : agentUrl
@@ -90,10 +106,10 @@ export function createQuickAccess({ tokens, pairs, isHosted }) {
       const row = pair === undefined ? undefined : sidebar(pair.entryKey)
       return row === undefined || row.hosted || !row.show || row.url === null ? undefined : row.url
     },
-    /** The first current hosted entry's sidebar entry, in settings order, or null without one. */
+    /** The current hosted entry's sidebar entry (currentHosted), or null without one. */
     hostedSidebar() {
-      const entry = tokens.list().find(({ entryKey }) => isHosted(entryKey))
-      return entry === undefined ? null : sidebar(entry.entryKey)
+      const entryKey = currentHosted()
+      return entryKey === undefined ? null : sidebar(entryKey)
     },
     revoke(entryKey) {
       access.revoke(entryKey)

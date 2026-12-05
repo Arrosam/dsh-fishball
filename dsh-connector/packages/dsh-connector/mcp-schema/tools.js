@@ -127,7 +127,7 @@ const DEFINITIONS = [
     object({ url: nullable(string()) }),
     success({})),
   // Settings redesign (IMPLEMENTATION.md "Connector"): the hosted agent's Exposed URL, which its sidebar entry opens.
-  tool(TOOL.setPageUrl, 'Set the address of your own page that this DSH\'s Fishball sidebar entry opens. Only the hosted agent may set it. Use an absolute HTTP(S) URL without credentials, or null to remove it.',
+  tool(TOOL.setPageUrl, 'Set the address of your own page that this DSH\'s Fishball sidebar entry opens. Only the hosted agent may set it. Use https (http only on localhost, 127.0.0.1 or [::1]) without credentials, query or fragment, or null to remove it.',
     object({ url: nullable(string()) }),
     success({})),
 ]

@@ -235,7 +235,7 @@ export async function openV3(ctx, { config, storageDomain, limits, volatileEvent
     const overrides = createToolOverrides({ logger, disabled: () => settings.read().disabledOverrides })
     const domain = await createSessionDomain(ctx, { storageDomain, readLimits: limits, routing, stoppedByManager: sessions.stoppedByManager, logger })
     closers.push(() => domain.close())
-    const quickAccess = createQuickAccess({ tokens, pairs, isHosted: hosted.isHosted })
+    const quickAccess = createQuickAccess({ tokens, pairs, isHosted: hosted.isHosted, currentHosted: hosted.currentHosted })
     closers.push(tokens.onRevoked(quickAccess.revoke))
     const populate = createCoreTools({
       pairs, mailbox, managed: routing.managed, manageWork: routing.manageWork, checkCurrentTurn: routing.checkCurrentTurn,

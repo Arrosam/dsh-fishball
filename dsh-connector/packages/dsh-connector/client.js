@@ -133,26 +133,37 @@ window.__ModuleLoader__.load({
     const STATE_POLL_MS = 1000
     /** The read-only state's three conditions: not read yet, read, or its last read failed. */
     const STATE_READ = Object.freeze({ loading: 'loading', ok: 'ok', failed: 'failed' })
+    /** The kit Card's `state` values this page sets (client.settings-kit.js Card). */
+    const CARD_STATE = Object.freeze({ loading: 'loading', unavailable: 'unavailable', readonly: 'readonly' })
+    /** A token's group by its pair state: the keys of GROUP below. */
+    const GROUP_ID = Object.freeze({ connected: 'connected', offline: 'offline', unused: 'unused' })
     /**
      * A token's group on Access tokens and the filter's values: by its pair state (design: Connected, Offline,
      * Never paired), with the copy key of each group's label and tip and the tone of its state dot.
      */
     const GROUP = Object.freeze({
-      connected: Object.freeze({ k: 'cn.token.connected', tone: 'ok' }),
-      offline: Object.freeze({ k: 'cn.token.offline', tone: 'bad' }),
-      unused: Object.freeze({ k: 'cn.token.unused', tone: 'idle' }),
+      [GROUP_ID.connected]: Object.freeze({ k: 'cn.token.connected', tone: 'ok' }),
+      [GROUP_ID.offline]: Object.freeze({ k: 'cn.token.offline', tone: 'bad' }),
+      [GROUP_ID.unused]: Object.freeze({ k: 'cn.token.unused', tone: 'idle' }),
     })
     const ALL = 'all'
     /** A long group shows this many rows, then "Show {n} more" (mockup.js UNUSED_SHOWN). */
     const GROUP_SHOWN = 4
-    /** The Sidebar row's source words (src/ui/quick-access.js SIDEBAR_SOURCE → the kit's words). */
+    /** The Sidebar row's source words (src/ui/constants.js SIDEBAR_SOURCE → the kit's words). */
     const SOURCE_WORD = Object.freeze({ override: 'override', exposed: 'fromFishball', agent: 'fromAgent', local: 'localDefault', none: 'notSet' })
+    /** SIDEBAR_SOURCE.none: an entry the state route did not describe (yet). */
+    const NO_SOURCE = 'none'
     /** The design's placeholder for a URL that is not set (mockup.js sidebarItem). */
     const NO_URL = '—'
     const SEPARATOR = ' · '
     /** The ⋯ menu's two items. */
     const MENU = Object.freeze({ toggle: 'toggle', remove: 'remove', glyph: '⋯' })
-    const MOVE = Object.freeze({ up: -1, down: 1 })
+    /**
+     * The order buttons: a step and the arrow each one draws. The design gives the buttons no words, so each
+     * button's accessible name is the copy's 'Order' label, the agent's name and its arrow (read out as "up
+     * arrow" / "down arrow"), which keeps every button's name distinct without new words.
+     */
+    const MOVE = Object.freeze({ up: Object.freeze({ step: -1, arrow: '↑' }), down: Object.freeze({ step: 1, arrow: '↓' }) })
     const ICON = 14
     /** The marks part's chunk (beside this file: DSH serves only client.<name>.js there), its effect label and its load-failure line. */
     const MARKS = Object.freeze({ chunk: './client.marks.js', effect: 'dsh-connector: marks part', unavailable: 'dsh-connector: part unavailable' })
@@ -373,7 +384,7 @@ window.__ModuleLoader__.load({
     const valueAt = (value, path) => path.reduce((node, key) => node?.[key], value)
     /** One op for a path: '' or undefined clears it (the row's default comes back). */
     const op = (path, value) => (value === '' || value === undefined ? { op: OP.unset, path: [...path] } : { op: OP.set, path: [...path], value })
-    const groupOf = (entry) => (entry?.paired !== true ? 'unused' : entry.connected ? 'connected' : 'offline')
+    const groupOf = (entry) => (entry?.paired !== true ? GROUP_ID.unused : entry.connected ? GROUP_ID.connected : GROUP_ID.offline)
     /** The agent's own name as the pair state gives it, else its bound id. */
     const agentName = (t, entry) => (entry?.paired ? entry.name ?? (entry.id ? t('idPrefix') + ' ' + entry.id : null) : null)
 
@@ -425,7 +436,7 @@ window.__ModuleLoader__.load({
         setNotice(answer.ok ? answer.notice ?? null : null)
       }, [runtime.read])
       React.useEffect(() => { if (served) void refreshNotice() }, [refreshNotice, served, snapshot?.revision])
-      const cardState = !served ? 'unavailable' : snapshot.status === PAGE.status.loading || snapshot.value === undefined ? 'loading' : snapshot.writable ? undefined : 'readonly'
+      const cardState = !served ? CARD_STATE.unavailable : snapshot.status === PAGE.status.loading || snapshot.value === undefined ? CARD_STATE.loading : snapshot.writable ? undefined : CARD_STATE.readonly
       /** Writes ops fenced by the revision read now; true when DSH accepted them. */
       const write = async (ops) => {
         let accepted = false
@@ -435,9 +446,11 @@ window.__ModuleLoader__.load({
       }
       const list = listOf(snapshot?.value)
       const known = runtime.state.status === STATE_READ.ok
+      // A list card waits for both the form and the first state read (its rows need the pair states).
+      const listState = cardState ?? (known ? undefined : CARD_STATE.loading)
       const state = runtime.state.value
       return {
-        ctx, kit, t, value: snapshot?.value ?? {}, list, cardState, disabled: cardState !== undefined, write, runtime, known, notice,
+        ctx, kit, t, value: snapshot?.value ?? {}, list, cardState, listState, disabled: cardState !== undefined, write, runtime, known, notice,
         entryOf: (key) => state?.entries?.find((entry) => entry.key === key),
         state,
         /** One write of the whole token list, changed by `change(items)`. */
@@ -445,7 +458,10 @@ window.__ModuleLoader__.load({
       }
     }
 
-    /** A card whose controls save at once: ✓ Saved after an accepted write, the failure line after a refused one. */
+    /**
+     * A card whose controls save at once: ✓ Saved after an accepted write, the failure line (the shipped
+     * saveFailed) after a refused one. `run(write)` checks the write's answer.
+     */
     function useImmediate(page) {
       const [saved, flash] = page.kit.useSavedFlash()
       const [failed, setFailed] = React.useState(false)
@@ -526,14 +542,14 @@ window.__ModuleLoader__.load({
     }
 
     /** One token row: label (sub: the agent's name), Hosted, its state, the enabled switch and the ⋯ menu. */
-    function TokenRow({ page, item, index, fresh }) {
+    function TokenRow({ page, immediate, item, index, fresh }) {
       const { kit, t } = page
       const [menu, setMenu] = React.useState(false)
       const entry = page.entryOf(item.key)
       const group = GROUP[groupOf(entry)]
       const label = item.label || t('labelEmpty')
-      const setEnabled = (enabled) => page.writeList((items) => { items[index] = { ...items[index], enabled }; return items })
-      const remove = () => page.writeList((items) => items.filter((_, position) => position !== index))
+      const setEnabled = (enabled) => immediate.run(() => page.writeList((items) => { items[index] = { ...items[index], enabled }; return items }))
+      const remove = () => immediate.run(() => page.writeList((items) => items.filter((_, position) => position !== index)))
       const trigger = h(kit.Button, { type: 'button', size: 'sm', variant: 'ghost', 'aria-label': kit.copy.word('edit'), 'aria-haspopup': 'menu', 'aria-expanded': menu, disabled: page.disabled, onClick: () => setMenu(!menu) }, MENU.glyph)
       return h(kit.Item, {
         name: label, sub: agentName(t, entry), className: kit.css.item + (fresh ? ' ' + kit.css.enter : ''), [DATA.row]: item.key,
@@ -550,7 +566,7 @@ window.__ModuleLoader__.load({
     }
 
     /** One group (Connected, Offline, Never paired) with its count, folding open from its head; long groups show more on request. */
-    function TokenGroup({ page, id, rows, fresh, onDeleteUnused }) {
+    function TokenGroup({ page, immediate, id, rows, fresh, onDeleteUnused }) {
       const { kit } = page
       const [open, setOpen] = React.useState(true)
       const [all, setAll] = React.useState(false)
@@ -565,7 +581,7 @@ window.__ModuleLoader__.load({
           onDeleteUnused ? h('span', { className: kit.css.end }, h(kit.Button, { type: 'button', size: 'sm', variant: 'ghost', disabled: page.disabled, onClick: onDeleteUnused, style: { color: 'var(--dsw-alias-state-error-primary)' } },
             kit.copy.label('cn.deleteUnused')), h(kit.InfoTip, { k: 'cn.deleteUnused' })) : null),
         h(kit.Collapse, { open },
-          shown.map(({ item, index }) => h(TokenRow, { key: item.key + ':' + index, page, item, index, fresh: fresh.has(item.key) })),
+          shown.map(({ item, index }) => h(TokenRow, { key: item.key + ':' + index, page, immediate, item, index, fresh: fresh.has(item.key) })),
           rows.length > shown.length ? h('div', { className: kit.css.item }, h(kit.Button, { type: 'button', size: 'sm', variant: 'ghost', onClick: () => setAll(true) }, kit.copy.word('moreRows', { n: rows.length - shown.length }))) : null))
     }
 
@@ -576,17 +592,17 @@ window.__ModuleLoader__.load({
       const [creating, setCreating] = React.useState(false)
       const [confirm, setConfirm] = React.useState(false)
       const [fresh, setFresh] = React.useState(() => new Set())
+      const immediate = useImmediate(page)
       const needle = query.trim().toLowerCase()
       const rows = page.list.map((item, index) => ({ item, index, entry: page.entryOf(item.key) }))
         .filter(({ item, entry }) => needle === '' || [item.label, entry?.name ?? ''].join(' ').toLowerCase().includes(needle))
       const groups = Object.keys(GROUP).filter((id) => filter === ALL || filter === id)
         .map((id) => [id, rows.filter((row) => groupOf(row.entry) === id)]).filter(([, members]) => members.length > 0)
-      const unused = new Set(page.list.filter((item) => groupOf(page.entryOf(item.key)) === 'unused').map((item) => item.key))
+      const unused = new Set(page.list.filter((item) => groupOf(page.entryOf(item.key)) === GROUP_ID.unused).map((item) => item.key))
       const deleteUnused = async () => {
         setConfirm(false)
-        await page.writeList((items) => items.filter((item) => !unused.has(item.key)))
+        await immediate.run(() => page.writeList((items) => items.filter((item) => !unused.has(item.key))))
       }
-      const state = page.cardState ?? (page.known ? undefined : 'loading')
       return [
         h(kit.Line, { key: 'filters' },
           h('div', { className: kit.css.grow }, h(kit.TextInput, { type: 'search', value: query, placeholder: kit.copy.word('search'), 'aria-label': kit.copy.word('search'), onChange: (event) => setQuery(event.target.value) })),
@@ -598,10 +614,11 @@ window.__ModuleLoader__.load({
             h(kit.InfoTip, { k: 'cn.newToken' }))),
         h(NewTokenPanel, { key: 'new', page, open: creating, close: () => setCreating(false), onCreated: (key) => setFresh((current) => new Set([...current, key])) }),
         h(Notice, { key: 'notice', page }),
-        h(kit.Card, { key: 'tokens', k: 'cn.card.tokens', state, end: h('span', { className: kit.css.muted }, String(page.list.length)), [DATA.root]: true },
+        h(kit.Card, { key: 'tokens', k: 'cn.card.tokens', state: page.listState, saved: immediate.saved, end: h('span', { className: kit.css.muted }, String(page.list.length)), [DATA.root]: true },
+          immediate.error,
           groups.length === 0 ? h('span', { className: kit.css.muted }, kit.copy.word('noTokens'))
             : h('div', { className: kit.css.list, style: { margin: '0 -16px -16px' } },
-              groups.map(([id, members]) => h(TokenGroup, { key: id, page, id, rows: members, fresh, onDeleteUnused: id === 'unused' ? () => setConfirm(true) : undefined })))),
+              groups.map(([id, members]) => h(TokenGroup, { key: id, page, immediate, id, rows: members, fresh, onDeleteUnused: id === GROUP_ID.unused ? () => setConfirm(true) : undefined })))),
         confirm ? h(Modal, {
           key: 'confirm', open: true, onClose: () => setConfirm(false), title: kit.copy.label('cn.deleteUnused'), description: kit.copy.tip('cn.deleteUnused'), closeLabel: kit.copy.word('cancel'),
           footer: h(React.Fragment, null,
@@ -618,7 +635,7 @@ window.__ModuleLoader__.load({
      * sidebar, and Edit, which folds open the drawer (display name, Override URL; for the hosted Fishball also the
      * Exposed URL it sent and whether the override wins). Offline agents are dimmed but keep every control.
      */
-    function AgentRow({ page, item, index, position, count, move }) {
+    function AgentRow({ page, immediate, item, index, position, count, move }) {
       const { kit, t } = page
       const entry = page.entryOf(item.key)
       const [open, setOpen] = React.useState(false)
@@ -637,26 +654,27 @@ window.__ModuleLoader__.load({
           return true
         },
       })
-      const sidebar = entry?.sidebar ?? { show: item.sidebar !== false, url: null, source: 'none' }
-      const show = (on) => page.writeList((items) => {
+      const sidebar = entry?.sidebar ?? { show: item.sidebar !== false, url: null, source: NO_SOURCE }
+      const show = (on) => immediate.run(() => page.writeList((items) => {
         const { sidebar: _hidden, ...rest } = items[index]
         items[index] = on ? rest : { ...rest, sidebar: false }
         return items
-      })
+      }))
+      const label = item.label || t('labelEmpty')
       const close = () => { staged.discard(); setOpen(false) }
       const save = async () => { if (await staged.submit()) setOpen(false) }
-      const orderButton = (step, Icon) => h(kit.Button, { type: 'button', size: 'sm', variant: 'ghost', 'aria-label': kit.copy.label('cn.sidebar.order'), disabled: page.disabled || position + step < 0 || position + step >= count,
-        onClick: () => move(position, step), style: { height: '16px', padding: 0 } }, h(Icon, { size: 10 }))
+      const orderButton = ({ step, arrow }, Icon) => h(kit.Button, { type: 'button', size: 'sm', variant: 'ghost', 'aria-label': [kit.copy.label('cn.sidebar.order'), label, arrow].join(SEPARATOR),
+        disabled: page.disabled || position + step < 0 || position + step >= count, onClick: () => move(position, step), style: { height: '16px', padding: 0 } }, h(Icon, { size: 10 }))
       return h('div', { 'data-flip': item.key, [DATA.agent]: item.key },
         h(kit.Item, {
           name: h('span', null, h('span', { style: { display: 'inline-flex', flexDirection: 'column', verticalAlign: 'middle', marginInlineEnd: '8px' } },
-            orderButton(MOVE.up, IconChevronUpOutlineRegular), orderButton(MOVE.down, IconChevronDownOutlineRegular)), item.label || t('labelEmpty')),
+            orderButton(MOVE.up, IconChevronUpOutlineRegular), orderButton(MOVE.down, IconChevronDownOutlineRegular)), label),
           sub: (sidebar.url ?? NO_URL) + SEPARATOR + kit.copy.word(SOURCE_WORD[sidebar.source] ?? SOURCE_WORD.none),
           dim: entry?.connected !== true,
           tags: entry?.hosted ? h(kit.KitTag, { tone: 'accent' }, kit.copy.word('hosted')) : null,
           end: h(React.Fragment, null,
             entry?.connected ? null : h(kit.StateLine, { tone: GROUP.offline.tone }, kit.copy.label(GROUP.offline.k)),
-            h('span', { className: kit.css.check }, h(kit.Switch, { checked: sidebar.show, label: kit.copy.label('cn.sidebar.show'), disabled: page.disabled, onChange: (on) => void show(on) }), h(kit.InfoTip, { k: 'cn.sidebar.show' })),
+            h('span', { className: kit.css.check }, h(kit.Switch, { checked: sidebar.show, label: kit.copy.label('cn.sidebar.show') + SEPARATOR + label, disabled: page.disabled, onChange: (on) => void show(on) }), h(kit.InfoTip, { k: 'cn.sidebar.show' })),
             h(kit.Button, { type: 'button', size: 'sm', variant: 'outline', 'aria-expanded': open, disabled: page.disabled, onClick: () => (open ? close() : setOpen(true)) }, kit.copy.word('edit'))),
         }),
         h(kit.Collapse, { open },
@@ -675,18 +693,20 @@ window.__ModuleLoader__.load({
       const { kit } = page
       const container = React.useRef(null)
       const capture = kit.useFlip(container)
+      const immediate = useImmediate(page)
       const paired = page.list.map((item, index) => ({ item, index })).filter(({ item }) => page.entryOf(item.key)?.paired === true)
       // Moving among the paired agents swaps their places in the whole token list (the sidebar's order).
       const move = (position, step) => {
         const from = paired[position].index
         const to = paired[position + step].index
         capture()
-        void page.writeList((items) => { [items[from], items[to]] = [items[to], items[from]]; return items })
+        void immediate.run(() => page.writeList((items) => { [items[from], items[to]] = [items[to], items[from]]; return items }))
       }
-      return h(kit.Card, { k: 'cn.card.agents', state: page.cardState ?? (page.known ? undefined : 'loading') },
+      return h(kit.Card, { k: 'cn.card.agents', state: page.listState, saved: immediate.saved },
+        immediate.error,
         paired.length === 0 ? h('span', { className: kit.css.muted }, kit.copy.word('none'))
           : h('div', { ref: container, className: kit.css.list, style: { margin: '0 -16px -16px' } },
-            paired.map(({ item, index }, position) => h(AgentRow, { key: item.key, page, item, index, position, count: paired.length, move }))))
+            paired.map(({ item, index }, position) => h(AgentRow, { key: item.key, page, immediate, item, index, position, count: paired.length, move }))))
     }
 
     // ---------------------------------------------------------------- Tool overrides
@@ -699,7 +719,7 @@ window.__ModuleLoader__.load({
       const off = valueAt(page.value, SETTING_PATH.disabledOverrides) ?? []
       const toggle = (id, on) => immediate.run(() => page.write([op(SETTING_PATH.disabledOverrides, on ? off.filter((each) => each !== id) : [...off, id])]))
       const stateWord = (state) => (state === OVERRIDE.active ? kit.copy.word('active') : state === OVERRIDE.disabled ? kit.copy.word('off') : t(OVERRIDE.stateKey + state))
-      return h(kit.Card, { k: 'cn.card.overrides', state: page.cardState ?? (page.known ? undefined : 'loading'), saved: immediate.saved },
+      return h(kit.Card, { k: 'cn.card.overrides', state: page.listState, saved: immediate.saved },
         overrides.length === 0 ? h('span', { className: kit.css.muted }, kit.copy.word('noOverrides'))
           : h('div', { className: kit.css.list, style: { margin: '0 -16px -16px' } }, overrides.map((row) => h(kit.Item, {
             key: row.id, [DATA.override]: row.id, name: h('span', { className: kit.css.mono }, row.tool ?? row.id), sub: row.plugin ?? row.namespace,
@@ -773,7 +793,7 @@ window.__ModuleLoader__.load({
         } catch { setReadme(null) }
       }
       return [
-        h(kit.Card, { key: 'about', k: 'cn.about', purpose: null, state: bundle === undefined ? 'loading' : undefined },
+        h(kit.Card, { key: 'about', k: 'cn.about', purpose: null, state: bundle === undefined ? CARD_STATE.loading : undefined },
           h(kit.Row, { k: 'cn.about.version' }, h('span', null, bundle?.version ?? NO_URL)),
           h(kit.Row, { k: 'cn.about.package' }, h('span', { className: kit.css.mono }, PAGE.packageName))),
         // Without a listed bundle (the connector came with the root bundle) DSH has no README to give here.
@@ -857,4 +877,4 @@ window.__ModuleLoader__.load({
     return { name: PAGE.id, inject: ['slots', 'locale', 'configForms'], apply, ui: UI_CLIENT }
   },
 })
-/* Side-chunk stamp (DSH revisions client.*.js by client.js alone; scripts/client-stamps.mjs): 46919728da4d9c15 */
+/* Side-chunk stamp (DSH revisions client.*.js by client.js alone; scripts/client-stamps.mjs): e70e6eab03aef008 */
