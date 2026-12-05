@@ -26,16 +26,15 @@ export const PAGE = Object.freeze({
   rowKey: (rowId) => 'fishball-amenities#' + rowId,
   rowOfKey: (key) => key.split('#')[1],
   view: Object.freeze({ summary: 'summary', page: 'page' }),
-  status: Object.freeze({ ready: 'ready', loading: 'loading', unavailable: 'unavailable' }),
+  status: Object.freeze({ ready: 'ready', unavailable: 'unavailable' }),
   op: Object.freeze({ set: 'set', unset: 'unset' }),
   /** The settings service a page reads (configForms) and the schema helper (settingsSchema). */
   services: Object.freeze({ configForms: 'configForms', settingsSchema: 'settingsSchema' }),
   /** The implementer's DOM hooks. */
-  attr: Object.freeze({ root: 'data-amenities-settings', setting: 'data-amenities-setting', list: 'data-amenities-list', item: 'data-amenities-list-item' }),
+  attr: Object.freeze({ setting: 'data-amenities-setting', list: 'data-amenities-list' }),
   /** The implementer's dictionary keys (namespace = the umbrella id). */
   key: Object.freeze({
-    hint: 'hint', summary: (rowId) => 'summary.' + rowId, title: (rowId) => 'title.' + rowId, unavailable: 'unavailable', readOnly: 'readOnly', save: 'save', saving: 'saving',
-    saveFailed: 'saveFailed', invalid: 'invalid', add: 'add', remove: 'remove', discard: 'discard',
+    hint: 'hint', title: (rowId) => 'title.' + rowId, unavailable: 'unavailable', save: 'save',
     field: (name) => 'field.' + name,
   }),
   /** The hint names "a component" to open (R4). */
@@ -58,6 +57,8 @@ export const PAGE = Object.freeze({
 /**
  * The one configurable row's form (R2, R4): three number fields, no list. compactThresholdTokens
  * came with feat/heartbeat-compact (merged 2026-11-22); it has a default, so it has no max here.
+ * `unsetPartitions`: emptying a field is one partition per kind, a timer field without a default
+ * (intervalSeconds; maxConsecutive behaves the same) and a defaulted field (compactThresholdTokens).
  */
 export const FORMS = Object.freeze([
   Object.freeze({
@@ -68,10 +69,6 @@ export const FORMS = Object.freeze([
       Object.freeze({ name: 'maxConsecutive', kind: 'number', min: 1 }),
       Object.freeze({ name: 'compactThresholdTokens', kind: 'number', min: 0 }),
     ]),
+    unsetPartitions: Object.freeze(['intervalSeconds', 'compactThresholdTokens']),
   }),
-])
-
-/** R5: fishball-heartbeat already depends on and bundles fishball-shared (unchanged). */
-export const MANIFESTS = Object.freeze([
-  Object.freeze({ pkg: 'fishball-heartbeat', depends: Object.freeze(['fishball-shared']), bundles: Object.freeze(['fishball-shared']) }),
 ])

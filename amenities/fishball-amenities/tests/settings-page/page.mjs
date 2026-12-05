@@ -22,7 +22,8 @@ import fs from 'node:fs'
 import { createRequire } from 'node:module'
 import { importBound } from 'fishball-test-helpers/bind'
 import { importDsh } from 'fishball-test-helpers/dsh'
-import { byAttr, findAll, textOf } from 'fishball-test-helpers/react-shim'
+import { caseTest } from 'fishball-test-helpers/cases'
+import { byAttr, contains, edit, findAll, press, textOf } from 'fishball-test-helpers/tree-queries'
 import { createWorld, loadPage } from 'fishball-test-helpers/scripted-page'
 import { servedNamespace } from 'fishball-test-helpers/settings'
 import { realPrimitives } from './primitives.mjs'
@@ -60,7 +61,6 @@ function hostModel(Schema, { users, extend, rerender }) {
   const mirrorListeners = new Set()
   const formListeners = new Map()
   const snapshots = new Map()
-  const watches = []
   const serve = async (host) => { host.view = await servedNamespace({ id: host.id, Config: host.Config, raw: host.user }) }
   async function hostOf(id) {
     if (hosts.has(id)) return hosts.get(id)
@@ -122,7 +122,6 @@ function hostModel(Schema, { users, extend, rerender }) {
     },
     // DSH's own whileServed (dsh-client-ui-settings config-form.d.ts), over this mirror.
     whileServed(namespaces, register) {
-      watches.push([...namespaces])
       let off
       const sync = () => {
         const now = new Set(mirror.view?.namespaces.map((v) => v.ns) ?? [])
@@ -136,7 +135,7 @@ function hostModel(Schema, { users, extend, rerender }) {
     },
   }
   return {
-    hosts, watches, configForms, formSnapshot, mutate, publish,
+    hosts, configForms, formSnapshot, mutate,
     async start(ids) { for (const id of ids) { await hostOf(id); served.add(id) } publish() },
     async serve(id, on) { if (on) { await hostOf(id); served.add(id) } else served.delete(id); publish() },
     setWritable(value) { writable = value; publish() },
@@ -170,7 +169,7 @@ export async function openUmbrellaPage(t, { lang = PAGE.lang.en, served = UMBREL
   const dictionary = () => world.localeRegistrations.findLast((r) => r.ns === UMBRELLA.id)?.dicts
   let mounted = 0
   const page = {
-    world, host: (id) => host.hosts.get(id), watches: host.watches, settle,
+    world, host: (id) => host.hosts.get(id), settle,
     /** The one __ModuleLoader__ registration and the plugin its factory made. */
     definition: () => world.page.registrations,
     plugin: () => world.table.materialize(UMBRELLA.id),
@@ -197,9 +196,21 @@ export async function openUmbrellaPage(t, { lang = PAGE.lang.en, served = UMBREL
       await handle.mount(id, () => world.renderEntry(entry, { view, form }))
       return viewOf(() => world.shim.treeOf(id))
     },
+    /** A member row's Configure entry, opened in `view`. */
+    openRow: (rowId, view) => page.open(PAGE.slot.row, PAGE.rowKey(rowId), view),
+    /** The user types `text` into a control, then the page settles. */
+    async edit(node, text) { assert.ok(node, 'no control to type into'); edit(node, text); await settle() },
+    /** The user clicks a control (a browser fires nothing on a disabled one), then the page settles. */
+    async press(node) { assert.ok(node, 'no control to click'); if (node.props.disabled !== true) press(node); await settle() },
+    /** The form's own Save in a view (outside every list). */
+    formSave: (v) => v.button(page.text(PAGE.key.save))[0],
   }
   return page
 }
+
+/** One case of this area: the shared timeout, named `<id> <part> [DSH <v>] <title>`. */
+export const pageCase = (id, part, title, fn) => caseTest(id, part, title, { timeout: PAGE.testMs }, fn)
+export const show = (value) => JSON.stringify(value)
 
 /** Queries over one rendered root. */
 function viewOf(tree) {
@@ -210,29 +221,18 @@ function viewOf(tree) {
     /** The top-level controls in tree order: [{kind: 'setting'|'list', name}]. */
     controls: () => all().flatMap((n) => (n.props[PAGE.attr.setting] !== undefined ? [{ kind: 'setting', name: n.props[PAGE.attr.setting] }] : n.props[PAGE.attr.list] !== undefined ? [{ kind: 'list', name: n.props[PAGE.attr.list] }] : [])),
     setting: (name) => byAttr(tree(), PAGE.attr.setting, name)[0],
+    /** The text input of one scalar setting. */
+    input: (name) => v.inputs(v.setting(name))[0],
     list: (name) => byAttr(tree(), PAGE.attr.list, name)[0],
     inputs: (node) => findAll(node ? [node] : tree(), (n) => n.tag === 'input'),
     buttons: (node) => findAll(node ? [node] : tree(), (n) => n.tag === 'button'),
     /** Buttons whose text is `label`, outside every list section. */
     button(label) {
       const lists = byAttr(tree(), PAGE.attr.list)
-      const inList = (b) => lists.some((l) => findAll([l], (n) => n === b).length > 0)
+      const inList = (b) => lists.some((l) => contains(l, b))
       return v.buttons().filter((b) => textOf(b).trim() === label && !inList(b))
     },
   }
   return v
-}
-
-/** A user's input into a text control (its onChange with the new value). */
-export function type(node, value) {
-  assert.ok(node, 'no control to type into')
-  const event = { target: { value }, currentTarget: { value }, preventDefault() {}, stopPropagation() {} }
-  ;(node.props.onChange ?? node.props.onInput)?.(event)
-}
-/** A click; a browser fires none on a disabled button. */
-export function click(node) {
-  assert.ok(node, 'no control to click')
-  if (node.props.disabled === true) return
-  node.props.onClick?.({ preventDefault() {}, stopPropagation() {}, currentTarget: node, target: node })
 }
 export { textOf }
