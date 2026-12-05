@@ -16,6 +16,7 @@
     "mail.svg",
     "index.js",
     "client.js",
+    "client.settings-kit.js",
     "status.js",
     "src/",
     "locale/",

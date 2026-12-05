@@ -694,7 +694,7 @@ window.__ModuleLoader__.load({
       return h(kit.Card, { k: 'fb.card.wake', state: card.state, dirty: staged.dirty, saved: staged.saved, footer: staged.footer, 'data-fishball-wake': true },
         h(kit.Grid, null,
           h(kit.StagedField, { k: 'fb.quietWindow', staged, field: W.window, input: kit.NumberInput, inputProps: { unit: 's', placeholder: String(W.defaults[W.window]), disabled: card.disabled, 'data-fishball-wake-setting': W.window } }),
-          h(kit.StagedField, { k: 'fb.largestBatch', staged, field: W.maxBatch, input: kit.NumberInput, inputProps: { unit: kit.copy.word('events'), placeholder: String(W.defaults[W.maxBatch]), disabled: card.disabled, 'data-fishball-wake-setting': W.maxBatch } })))
+          h(kit.StagedField, { k: 'fb.largestBatch', staged, field: W.maxBatch, input: kit.NumberInput, inputProps: { placeholder: String(W.defaults[W.maxBatch]), disabled: card.disabled, 'data-fishball-wake-setting': W.maxBatch } })))
     }
 
     /** Each event type's class (Wake or Quiet), staged together (the design's per-event card). */
