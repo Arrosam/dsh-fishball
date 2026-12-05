@@ -96,11 +96,13 @@ export function registerStreamCases() {
       f.urls = await h.call('pageUrls', { topic: TOPIC.fake(0) })
       // PS-TB-ST-02: a committed board change is one more fishball-taskboard frame, equal to the new GET body.
       // The owner's board is read-only since e3c8ceaa: Fishball adds the task with its own tool.
+      // Counted from just before the tool call; the quiet window after the new frame catches a duplicate.
+      const boardBefore = en.of(TOPIC.taskboard).length
       f.boardSave = await h.call('managerTool', { sessionId: f.manager, name: TASKBOARD.addTool, args: TASKBOARD.addArgs(TASKBOARD.title) })
-      await en.wait((m) => m.filter((x) => x?.topic === TOPIC.taskboard).length >= 2)
+      await en.wait((m) => m.filter((x) => x?.topic === TOPIC.taskboard).length > boardBefore)
       await quiet()
       f.boardAfter = (await h.request(TASKBOARD.board + boardQuery)).json
-      f.boardFrames = en.of(TOPIC.taskboard).map((m) => m.frame)
+      f.boardFrames = en.of(TOPIC.taskboard).slice(boardBefore).map((m) => m.frame)
       await h.call('pageChange', { topic: TOPIC.fake(0), value: fakeFrame(0, 1) })
       await en.wait((m) => m.filter((x) => x?.topic === TOPIC.fake(0)).length >= 2)
       await h.call('pageTouch', { topic: TOPIC.fake(0) })
@@ -216,8 +218,8 @@ export function registerStreamCases() {
     const f = await read('boardFrames', 'boardAfter', 'boardSave')
     assert.equal(f.boardSave.offered, true, show(f.boardSave))
     assert.equal(f.boardSave.value?.ok, true, show(f.boardSave))
-    assert.ok(f.boardFrames.length >= 2, show(f.boardFrames))
-    assert.deepEqual(boardFrame(f.boardFrames.at(-1)), { managerSessionId: f.manager, board: timeless(f.boardAfter) })
+    assert.equal(f.boardFrames.length, 1, 'not exactly one new board frame: ' + show(f.boardFrames))
+    assert.deepEqual(boardFrame(f.boardFrames[0]), { managerSessionId: f.manager, board: timeless(f.boardAfter) })
     assert.ok(f.boardAfter.tasks.some((t) => t.title === TASKBOARD.title), show(f.boardAfter))
   })
 
