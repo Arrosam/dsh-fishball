@@ -10,4 +10,5 @@ import { dirOf } from './packages.mjs'
 export const EXTENSION = path.join(import.meta.dirname, 'world-ext.mjs')
 export const SHARED_PACKAGE = Object.freeze({ dir: dirOf(NAMES.shared), name: NAMES.shared, selected: false })
 export const CORE_PACKAGE = Object.freeze({ dir: dirOf(NAMES.core), name: NAMES.core })
-export const corePackages = (more = []) => [SHARED_PACKAGE, ...more, CORE_PACKAGE]
+// Fresh copies: a boot may annotate the package entries it is given.
+export const corePackages = (more = []) => [{ ...SHARED_PACKAGE }, ...more, { ...CORE_PACKAGE }]
