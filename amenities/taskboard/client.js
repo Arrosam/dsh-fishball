@@ -51,10 +51,10 @@ window.__ModuleLoader__.load({
       crumbKey: Object.freeze({ more: 'more', current: 'current' }),
       /**
        * A narrow title bar: an ancestor takes at most `crumbShare` and shrinks `crumbGive` times faster
-       * than the current level, down to `crumbMinEm` (its first letters); the current level keeps at
-       * least `currentShare` of the directory (or its whole name).
+       * than the current level, down to `crumbMinEm` (an ellipsis); the current level keeps at least
+       * `currentShare` of the directory.
        */
-      crumbShare: '40%', crumbGive: 100, crumbMinEm: 2.5, currentShare: '45%',
+      crumbShare: '40%', crumbGive: 100, crumbMinEm: 1.5, currentShare: '40%',
       /** A breadcrumb longer than this many levels (Home included) folds its middle ancestors behind "…". */
       shortPath: 3,
       ellipsis: '…',
@@ -503,7 +503,7 @@ window.__ModuleLoader__.load({
       // In a narrow bar an ancestor gives way first: the current level (the heading) keeps the rest.
       // Only the directory's own levels: the "…" toggle and its list size to their content.
       `.${S.crumbs}>.${S.crumb}{flex:0 ${BOARD.crumbGive} auto;min-width:${BOARD.crumbMinEm}em;max-width:${BOARD.crumbShare}}`,
-      `.${S.crumbs} .${S.current}{flex:1 1 auto;min-width:min(max-content,${BOARD.currentShare});font:var(--dsw-font-s-strong-14)}`,
+      `.${S.crumbs} .${S.current}{flex:1 1 auto;min-width:${BOARD.currentShare};font:var(--dsw-font-s-strong-14)}`,
       `:is(.${S.crumb},.${S.ancestor},.${S.folder},.${S.reveal}){border:0;background:none;font:inherit;color:inherit;cursor:pointer}`,
       `.${S.crumb},.${S.separator}{color:var(--dsw-alias-label-secondary)}`,
       // Home's crumb is the Fishball mark, as Home's title bar is: it reads as the way back to the overview.
