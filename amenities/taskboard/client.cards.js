@@ -99,6 +99,13 @@ window.__ModuleLoader__.load({
         // Where the tip shows (`{x, y}`) for BOARD.quoteTip.ms, then `leaving` while its exit motion plays
         // (none under reduced motion, so it simply goes).
         const [at, setAt] = React.useState(undefined)
+        // A tip that would rise above the board (a quote from the directory bar at its top) shows below
+        // the pointer instead, so it is never clipped out of sight.
+        React.useLayoutEffect(() => {
+          const root = rootRef.current
+          const tip = root?.querySelector(marked(HOOK.quoteTip))
+          if (at && !at.below && tip && root && tip.getBoundingClientRect().top < root.getBoundingClientRect().top) setAt({ ...at, below: true })
+        }, [at])
         React.useEffect(() => {
           if (!at) return undefined
           const leave = !at.leaving && !reducedMotion()
@@ -119,7 +126,7 @@ window.__ModuleLoader__.load({
         const quoteProject = (project, event) => insert({ id: project.id, title: project.name }, {}, event)
         // Keyed by its place, so a new quote's tip enters afresh.
         const tip = at ? h('div', {
-          key: at.x + BOARD.classSeparator + at.y, className: classes(S.quoteTip, at.leaving ? S.exit : S.enter), role: 'status', [HOOK.quoteTip]: true, style: { left: at.x, top: at.y },
+          key: at.x + BOARD.classSeparator + at.y, className: classes(S.quoteTip, at.below && S.tipBelow, at.leaving ? S.exit : S.enter), role: 'status', [HOOK.quoteTip]: true, style: { left: at.x, top: at.y },
         }, t('quotedTip')) : null
         return { quote, quoteProject, tip }
       }

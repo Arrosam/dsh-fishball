@@ -103,6 +103,7 @@ window.__ModuleLoader__.load({
         // its text wraps (no second sticky offset). It spans the pane's padding so cards pass under it.
         // The "Quoted" tip: a small label just above where the quote was asked for; it never takes a click.
         `.${S.quoteTip}{position:absolute;z-index:5;transform:translate(-50%,calc(-100% - ${BOARD.quoteTip.gapPx}px));padding:3px 8px;border-radius:var(--dsw-radius-xs);background:var(--dsw-alias-label-primary);color:${layer};font:var(--dsw-font-xxs-strong-12);white-space:nowrap;pointer-events:none}`,
+        `.${S.quoteTip}.${S.tipBelow}{transform:translate(-50%,${BOARD.quoteTip.gapPx}px)}`,
         // A screen's title bar and its band stay at the top as one opaque unit, set off from the content by
         // one line: a child screen's (Back, directory, tools) and Home's cockpit (which takes the pane's own
         // background below: the owner, 2026-12-06, wants no tint of its own there).
