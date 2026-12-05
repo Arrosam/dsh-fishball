@@ -1,8 +1,9 @@
 /**
  * UI-FIX-D black-box layout rows (narrow-width fixes; requirements R1–R4 relayed 2026-11-18, with the
  * implementer's corrections of the same day: the hand-over control sits in DSH's
- * `conversation.session.header.utilities`; a setting row's `<label data-dsh-connector-setting>` holds
- * the title and a wrapper with the input, the hint and errors are its siblings in the row).
+ * `conversation.session.header.utilities`). R2 follows the settings redesign (2026-12-06): the kit's rows (a
+ * label left, its control right, stacked below 560 px), compact token rows with their actions in the ⋯ menu,
+ * and one short phrase under an invalid field.
  *
  * Level: system. Real DSH processes (world.mjs) drawn by a real headless Chromium (browser.mjs), so
  * every box is real CSS layout; nothing of the implementation is read or stubbed.
@@ -12,8 +13,8 @@
  *   width at the "Managed by" boundary (540 px: display:none; 541 px: shown; DSH's container query);
  * - EP over the session's control state (managed → Take back + Managed by; unmanaged with one target
  *   → Hand over to <name>; with several → Handover to…) and over the theme (light, dark);
- * - decision table of R2's row layout: wide enough (1440) → side by side (hint under the title);
- *   not (390) → stacked in DSH's settings-field order: title, full-width input, hint, error;
+ * - decision table of R2's row layout: wide enough (1440) → label and input side by side; not (390) →
+ *   stacked (the input under its label); every width: a token row's label, state, switch and ⋯ apart;
  * - state transition: Managed –Take back (a real click at 390 / 1440)→ Unmanaged (Hand over back);
  *   Unmanaged –Hand over (a real click)→ the note dialog opens.
  *
@@ -235,216 +236,102 @@ function headerRows(sdk) {
 }
 
 // ============================================================================================ R2
+// The redesigned settings page (docs/design/settings-redesign README §2: a row's label left and its control right,
+// stacked below 560 px; list rows keep their actions in the ⋯ menu; one short phrase under a field).
 
-/** Page-side: every setting row, measured (title, hint, input field, alerts, the row's content box). */
-const SETTING_ROWS = `(() => [...document.querySelectorAll('[${SETTINGS.setting}]')].map((label) => {
-  const path = label.getAttribute('${SETTINGS.setting}')
-  // Every setting row is a text field since the request switches were removed (NO-DIRECT part 2, H1, H2).
-  const control = label.querySelector('input')
-  const row = label.parentElement
-  const title = control ? [...label.children].find((c) => !c.contains(control)) : null
-  // The control and its wrappers up to the first wrapper holding anything else.
-  let field = control
-  while (field && field.parentElement !== label && field.parentElement.children.length === 1) field = field.parentElement
-  const isAlert = (n) => Boolean(n.parentElement?.closest('[role=${SETTINGS.alert}]'))
-  const runs = (root, keep) => { const out = []; const walk = document.createTreeWalker(root, NodeFilter.SHOW_TEXT); for (let n = walk.nextNode(); n; n = walk.nextNode()) { if (!n.textContent.trim() || !keep(n)) continue; const r = document.createRange(); r.selectNodeContents(n); for (const b of r.getClientRects()) if (b.width > 0 && b.height > 0) out.push(U.box({ getBoundingClientRect: () => b })) } return out }
-  const hintRuns = [...row.children].filter((c) => c !== label).flatMap((c) => runs(c, (n) => !isAlert(n) && !field?.contains(n)))
-  return {
-    path,
-    tag: label.tagName,
-    name: control ? U.nameOf(control) : null,
-    titleText: title ? U.text(title) : null,
-    titleRuns: title ? runs(title, () => true) : [],
-    titleColumn: title ? U.column(title) : null,
-    hintRuns,
-    field: field ? U.box(field) : null,
-    row: U.contentBox(row),
-    alerts: [...row.querySelectorAll('[role=${SETTINGS.alert}]')].filter(U.shown).map((a) => ({ text: U.text(a), box: U.painted(a) })),
-  }
-}))()`
+/** Page-side: every labelled field of the card `k` (label → its input), measured. */
+const CARD_ROWS = (k) => `(() => {
+  const card = document.querySelector('[${SETTINGS.card}="' + ${JSON.stringify(k)} + '"]')
+  if (!card) return null
+  return [...card.querySelectorAll('label[for]')].map((label) => {
+    const input = document.getElementById(label.getAttribute('for'))
+    return { name: U.text(label), label: U.painted(label), input: input && U.shown(input) ? U.box(input) : null, alerts: [...card.querySelectorAll('[role=${SETTINGS.alert}]')].filter(U.shown).map((a) => ({ text: U.text(a), box: U.painted(a) })) }
+  })
+})()`
 
-/** R2's invariants for one setting row (every width and theme). */
-function assertSettingRow(r, width) {
-  const where = `${r.path} at ${width}px`
-  assert.ok(r.field, where + ': no setting control')
-  assert.ok(r.titleText, where + ': no title')
-  assert.equal(r.name, r.titleText, where + ': the input is not named by its title (getByLabel(title))')
-  for (const run of [...r.titleRuns, ...r.hintRuns]) assert.ok(!overlaps(run, r.field), `${where}: words ${show(run)} overlap the input ${show(r.field)}`)
-  assert.ok(r.titleColumn.width >= r.field.width - PX.epsilon, `${where}: the title's column (${Math.round(r.titleColumn.width)}px) is narrower than the input (${Math.round(r.field.width)}px)`)
-}
-const top = (runs) => Math.min(...runs.map((b) => b.top))
-const bottom = (runs) => Math.max(...runs.map((b) => b.bottom))
-
-/** Side by side (wide enough): the words left (the hint under the title), the input ≈ 240 px at the right, on the title's line. */
-function assertSideBySide(r) {
-  const where = r.path + ' (side by side)'
-  assert.ok(near(r.field.width, SETTINGS.columnPx, SETTINGS.columnSlackPx), `${where}: input ${Math.round(r.field.width)}px wide, not ≈ ${SETTINGS.columnPx}`)
-  assert.ok(near(r.field.right, r.row.right, PX.edge), `${where}: the input ends at ${Math.round(r.field.right)}, the row at ${Math.round(r.row.right)}`)
-  for (const run of [...r.titleRuns, ...r.hintRuns]) assert.ok(run.right <= r.field.left + PX.epsilon, `${where}: words ${show(run)} are not left of the input ${show(r.field)}`)
-  assert.ok(sameLine(r.titleRuns[0], r.field), `${where}: the title ${show(r.titleRuns[0])} and the input ${show(r.field)} are not side by side`)
-  if (r.hintRuns.length > 0) assert.ok(top(r.hintRuns) >= bottom(r.titleRuns) - PX.epsilon, `${where}: the hint is not under the title`)
-}
-/**
- * Stacked (too narrow), DSH's own settings-field order (dsh-client-ui-primitives SettingsValueField):
- * the title, then the input across the row, then the hint (with the approval status line), then the
- * error line, each on its own lines.
- */
-function assertStacked(r) {
-  const where = r.path + ' (stacked)'
-  assert.ok(bottom(r.titleRuns) <= r.field.top + PX.epsilon, `${where}: the input is not under the title`)
-  assert.ok(r.field.width >= r.row.width - PX.edge, `${where}: the input is ${Math.round(r.field.width)}px of a ${Math.round(r.row.width)}px row`)
-  if (r.hintRuns.length > 0) assert.ok(top(r.hintRuns) >= r.field.bottom - PX.epsilon, `${where}: the hint is not under the input`)
-  const below = r.hintRuns.length > 0 ? bottom(r.hintRuns) : r.field.bottom
-  for (const a of r.alerts.filter((x) => x.box)) assert.ok(a.box.top >= below - PX.epsilon, `${where}: the error line ${show(a.box)} is not under the ${r.hintRuns.length > 0 ? 'hint' : 'input'}`)
-}
-
-/** Page-side: the known token group in either compact or expanded mode. */
-const tokenProbe = (entryKey, label, name, body) => `(() => {
-  const row = [...document.querySelectorAll('[${SETTINGS.row}]')].find((r) => r.getAttribute('${SETTINGS.row}') === ${JSON.stringify(entryKey)})
+/** Page-side: one token row's parts (its label, state line, enabled switch, ⋯ menu), measured. */
+const TOKEN_PARTS = (entryKey, label) => `(() => {
+  const row = document.querySelector('[${SETTINGS.row}="' + ${JSON.stringify(entryKey)} + '"]')
   if (!row) return null
-  const pair = row.querySelector('[${SETTINGS.pair}="${SETTINGS.paired}"]')
-  const heading = U.byText(row, ${JSON.stringify(name)})
-  const labelText = U.byText(row, ${JSON.stringify(label)})
-  const field = (name) => [...row.querySelectorAll('input')].find((i) => U.nameOf(i) === name) ?? null
-  const input = field(${JSON.stringify(SETTINGS.labelField)})
-  const override = field(${JSON.stringify(SETTINGS.overrideField)})
-  const status = ${JSON.stringify(SETTINGS.pairStatuses)}.map((text) => U.byText(row, text)).find(Boolean)
-  const source = U.byText(row, ${JSON.stringify(SETTINGS.noSource)})
-  const sw = row.querySelector('[role=${SETTINGS.switchRole}]')
-  const button = (name) => [...row.querySelectorAll('button')].find((b) => b !== sw && (b.getAttribute('aria-label') || U.text(b)) === name)
-  return (${body})
-})()`
-
-const TOKEN_GEOMETRY = `(() => {
-  const control = (el, name) => el && ({ name, ...U.info(el) })
-  const shown = (el) => el && U.info(el)
-  const editorField = (el) => el && ({ ...U.info(el), value: el.value })
+  row.scrollIntoView({ block: 'center' })
+  const part = (el) => (el ? U.info(el) : null)
   return {
-    row: U.contentBox(row), viewport: document.documentElement.clientWidth,
-    heading: shown(heading), status: shown(status), label: shown(labelText), source: shown(source),
-    field: editorField(input), override: editorField(override),
-    controls: Object.fromEntries([[${JSON.stringify(SETTINGS.switchRole)}, sw], ...${JSON.stringify(SETTINGS.rowActions)}.map((name) => [name, button(name)])]
-      .map(([name, el]) => [name, control(el, name) ?? null])),
-    edit: control(button('${SETTINGS.edit}'), '${SETTINGS.edit}'),
-    editorActions: [control(button('${SETTINGS.save}'), '${SETTINGS.save}'), control(button('${SETTINGS.cancel}'), '${SETTINGS.cancel}')],
-    newTokens: [...row.closest('section').querySelectorAll('button')].filter(U.shown)
-      .filter((b) => (b.getAttribute('aria-label') || U.text(b)) === ${JSON.stringify(SETTINGS.newToken)}).map(shown),
-    tokenInputs: [...row.closest('section').querySelectorAll('input:not([type=checkbox]):not([type=radio]), textarea')].filter(U.shown).length,
+    row: U.box(row), viewport: document.documentElement.clientWidth,
+    parts: {
+      label: part(U.byText(row, ${JSON.stringify(label)})),
+      state: part(row.querySelector('[role=${SETTINGS.status}]')),
+      switch: part(row.querySelector('[role=${SETTINGS.switchRole}]')),
+      menu: part(row.querySelector('[aria-haspopup=${SETTINGS.menu}]')),
+    },
   }
 })()`
 
-async function checkSettingRows(tab, width) {
-  const rows = await measure(tab, SETTING_ROWS)
-  assert.ok(rows.length >= SETTINGS.minRows, 'setting rows: ' + rows.length)
-  for (const path of SETTINGS.removedSwitchPaths) assert.equal(rows.some((r) => r.path === path), false, path + ': a removed setting row is drawn')
+const selectTab = (tab, b, id) => b.waitFor(tab, `(() => { const t = document.querySelector('[${SETTINGS.tab}="${id}"]'); if (!t) return false; t.click(); return document.querySelector('[${SETTINGS.section}="${id}"]') !== null })()`, CHROME.loadMs, 'the ' + id + ' tab')
+
+/** A card's rows: each label and its input apart and inside the viewport; stacked when narrow, side by side when wide. */
+async function checkCardRows(tab, width, k) {
+  const rows = await measure(tab, CARD_ROWS(k))
+  assert.ok(rows?.length >= SETTINGS.minRows, k + ' rows: ' + JSON.stringify(rows))
+  const viewport = await measure(tab, 'document.documentElement.clientWidth')
   for (const r of rows) {
-    assert.equal(r.tag, 'LABEL', r.path + ': the setting hook is not on a <label>')
-    assertSettingRow(r, width)
-    if (width === WIDTH.wide) assertSideBySide(r)
-    if (width === WIDTH.narrow) assertStacked(r)
+    const where = r.name + ' at ' + width + 'px'
+    assert.ok(r.input, where + ': no input')
+    assert.ok(!overlaps(r.label, r.input), `${where}: the label ${show(r.label)} overlaps its input ${show(r.input)}`)
+    assert.ok(r.input.left >= -PX.epsilon && r.input.right <= viewport + PX.epsilon, `${where}: the input ${show(r.input)} spills out of the viewport`)
+    if (width === WIDTH.narrow) assert.ok(r.input.top >= r.label.bottom - PX.epsilon, `${where}: not stacked (label ${show(r.label)}, input ${show(r.input)})`)
+    if (width === WIDTH.wide) assert.ok(sameLine(r.label, r.input) && r.input.left >= r.label.right - PX.epsilon, `${where}: not side by side (label ${show(r.label)}, input ${show(r.input)})`)
   }
 }
 
-/** Content and controls must fit horizontally in the row and must not paint over one another. */
-function assertTokenGeometry(state, elements) {
-  const boxes = Object.entries(elements)
-  for (const [index, [name, info]] of boxes.entries()) {
-    assert.ok(info?.shown, name + ' is missing at ' + state.viewport + 'px')
-    const box = info.box
-    assert.ok(box.left >= state.row.left - PX.edge && box.right <= state.row.right + PX.edge,
-      name + ' ' + show(box) + ' spills out of the token group ' + show(state.row))
-    assert.ok(box.left >= -PX.epsilon && box.right <= state.viewport + PX.epsilon,
-      name + ' ' + show(box) + ' spills out of the viewport')
-    for (const [other, sibling] of boxes.slice(0, index)) {
-      assert.ok(!overlaps(box, sibling.box) && !overlaps(info.painted, sibling.painted),
-        name + ' ' + show(box) + ' overlaps ' + other + ' ' + show(sibling.box))
-    }
+/** A token row's parts: each shown, inside the row and the viewport, none over another; its switch and ⋯ reachable. */
+async function checkTokenRow(tab, { entryKey, label }, width) {
+  const r = await measure(tab, TOKEN_PARTS(entryKey, label))
+  assert.ok(r, 'no token row for ' + label)
+  const parts = Object.entries(r.parts)
+  for (const [index, [name, info]] of parts.entries()) {
+    assert.ok(info?.shown, name + ' is missing at ' + width + 'px')
+    const box = info.painted ?? info.box
+    assert.ok(box.left >= r.row.left - PX.edge && box.right <= r.row.right + PX.edge, `${name} ${show(box)} spills out of the row ${show(r.row)} at ${width}px`)
+    assert.ok(box.left >= -PX.epsilon && box.right <= r.viewport + PX.epsilon, `${name} ${show(box)} spills out of the viewport at ${width}px`)
+    for (const [other, sibling] of parts.slice(0, index)) assert.ok(!overlaps(box, sibling.painted ?? sibling.box), `${name} overlaps ${other} at ${width}px`)
   }
-}
-
-async function checkTokenRows(tab, b, { entryKey, label, name }, width) {
-  const probe = (body) => tokenProbe(entryKey, label, name, body)
-  const read = () => measure(tab, probe(TOKEN_GEOMETRY))
-  // rc.3 loads the package README above this row. Re-reveal the group while that layout settles.
-  for (let i = 0; i < CHROME.revealTries; i += 1) {
-    await measure(tab, probe(`row.scrollIntoView({ block: 'center' })`))
-    await at(tab, width)
-    if (await measure(tab, probe(`Boolean(pair && U.painted(pair))`))) break
-  }
-  const r = await read()
-  assert.ok(r, 'no token group for ' + label)
-  assert.equal(r.newTokens.length, 1, 'the compact token list needs exactly one New token button')
-  const [{ box: newTokenBox }] = r.newTokens
-  assert.ok(newTokenBox.left >= -PX.epsilon && newTokenBox.right <= r.viewport + PX.epsilon, 'New token spills out of the viewport')
-  assert.equal(r.tokenInputs, 0, 'the compact token list displays an editing field')
-  assert.deepEqual([r.field, r.override], [null, null], 'the compact row displays editor fields')
-  const summary = { heading: r.heading, status: r.status, label: r.label, source: r.source, [SETTINGS.edit]: r.edit, ...r.controls }
-  assertTokenGeometry(r, summary)
-  assert.equal(r.heading.text, name)
-  assert.equal(r.label.text, label)
-  if (width === WIDTH.wide) {
-    for (const [part, info] of Object.entries(summary)) {
-      assert.ok(sameLine(r.label.box, info.box) && info.lines <= 1, part + ' is not on the compact line')
-    }
-  }
-  assert.ok(r.edit.hit, 'Edit is covered at ' + width + 'px')
-  const point = (action) => measure(tab, probe(`U.centre(button(${JSON.stringify(action)}))`))
-  const edit = await point(SETTINGS.edit)
-  await tab.click(edit.x, edit.y)
-  const waitForEditor = (editing) => b.waitFor(tab, `(() => { const U = window.__uifd; return ${probe(editing ? 'Boolean(input && override)' : '!input && !override')} })()`,
-    CHROME.loadMs, (editing ? 'open' : 'closed') + ' inline token editor')
-  await waitForEditor(true)
-  try {
-    const s = await read()
-    const [save, cancel] = s.editorActions
-    assertTokenGeometry(s, { field: s.field, override: s.override, [SETTINGS.save]: save, [SETTINGS.cancel]: cancel })
-    assert.equal(s.field.value, label, 'inline editor did not preload the displayed label')
-    assert.equal(s.override.value, '', 'the unpublished entry has an override draft')
-    await measure(tab, probe('(() => { input.focus(); input.select() })()'))
-    await tab.type(SETTINGS.labelDraft)
-    assert.equal((await read()).field?.value, SETTINGS.labelDraft, 'the browser did not enter a distinct draft')
-  } finally {
-    // The next width checks the read-only view again, not the previous width's active editor.
-    const cancel = await point(SETTINGS.cancel)
-    await tab.click(cancel.x, cancel.y)
-    await waitForEditor(false)
-  }
-  const restored = await read()
-  assert.ok(restored.label?.shown && restored.label.text === label, 'Cancel did not restore the original label')
-  assert.equal(await measure(tab, probe(`Boolean(U.byText(row, ${JSON.stringify(SETTINGS.labelDraft)}))`)), false, 'Cancel left the draft visible')
+  assert.ok(r.parts.switch.hit && r.parts.menu.hit, 'the switch or ⋯ is covered at ' + width + 'px')
 }
 
 function settingsRows(sdk) {
   for (const theme of SETTINGS.themes) {
     const widths = SETTINGS.widthsByTheme[theme]
-    row(sdk, ID.settings, `setting and token rows (${theme}; DT, BVA width)`, `${theme}: setting and token rows at ${widths.join(' / ')} px; narrow rows stack without overlap, wide rows stay side by side`, async (t) => {
+    row(sdk, ID.settings, `token row and card rows (${theme}; DT, BVA width)`, `${theme}: at ${widths.join(' / ')} px a token row's label, state, switch and ⋯ fit without overlap; the approval card's rows stack when narrow and sit side by side when wide`, async (t) => {
       const { w, principals: [principal] } = await oneTarget(sdk)
       const { tab, b } = await openConnectorPage(t, w, theme)
       for (const width of widths) {
         await at(tab, width)
-        await t.test(width + 'px: setting rows', () => checkSettingRows(tab, width))
-        await t.test(width + 'px: token rows', () => checkTokenRows(tab, b, principal, width))
+        await selectTab(tab, b, SETTINGS.tabs.tokens)
+        await t.test(width + 'px: token row', () => checkTokenRow(tab, { entryKey: principal.entryKey, label: SETTINGS.longLabel }, width))
+        await selectTab(tab, b, SETTINGS.tabs.advanced)
+        await t.test(width + 'px: card rows', () => checkCardRows(tab, width, SETTINGS.approvalCard))
       }
     })
   }
 
   for (const width of WIDTH.clickable) {
-    row(sdk, ID.settings, `error line ${width} (EP invalid)`, `${width}px: typing "${SETTINGS.invalidValue}" into ${SETTINGS.limitPath} → "${SETTINGS.errorText}" in the row, under the input (and, stacked, under the hint), over nothing`, async (t) => {
+    row(sdk, ID.settings, `error line ${width} (EP invalid)`, `${width}px: "${SETTINGS.invalidValue}" typed into ${SETTINGS.limitPath} → "${SETTINGS.errorText}" under its input, over nothing`, async (t) => {
       const { w } = await oneTarget(sdk)
       const { tab, b } = await openConnectorPage(t, w)
       await at(tab, width)
-      const field = `document.querySelector('[${SETTINGS.setting}="${SETTINGS.limitPath}"] input')`
-      await tab.evaluate(`(() => { const i = ${field}; i.focus(); i.select(); return true })()`)
+      await selectTab(tab, b, SETTINGS.tabs.advanced)
+      const field = `document.querySelector('[${SETTINGS.limit}="${SETTINGS.limitPath}"]')`
+      await tab.evaluate(`(() => { const i = ${field}; i.scrollIntoView({ block: 'center' }); i.focus(); i.select(); return true })()`)
       await tab.type(SETTINGS.invalidValue)
-      await b.waitFor(tab, `[...${field}.closest('[${SETTINGS.setting}]').parentElement.querySelectorAll('[role=${SETTINGS.alert}]')].some((a) => a.textContent.includes(${JSON.stringify(SETTINGS.errorText)}))`, CHROME.loadMs, 'the error line')
+      await tab.evaluate(`${field}.blur()`)
+      await b.waitFor(tab, `[...document.querySelectorAll('[${SETTINGS.card}="${SETTINGS.limitsCard}"] [role=${SETTINGS.alert}]')].some((a) => a.textContent.includes(${JSON.stringify(SETTINGS.errorText)}))`, CHROME.loadMs, 'the error line')
       await sleep(CHROME.settleMs)
-      const r = (await measure(tab, SETTING_ROWS)).find((x) => x.path === SETTINGS.limitPath)
-      const alert = r.alerts.find((a) => a.text.includes(SETTINGS.errorText))
+      const input = await measure(tab, `U.box(${field})`)
+      const rows = await measure(tab, CARD_ROWS(SETTINGS.limitsCard))
+      const alert = rows[0].alerts.find((a) => a.text.includes(SETTINGS.errorText))
       assert.ok(alert?.box, 'the error line is not shown')
-      assert.ok(alert.box.top >= r.field.bottom - PX.epsilon, `the error line ${show(alert.box)} is not under the input ${show(r.field)}`)
-      for (const run of [...r.titleRuns, ...r.hintRuns]) assert.ok(!overlaps(run, alert.box), `the error line ${show(alert.box)} overlaps words ${show(run)}`)
-      assertSettingRow(r, width)
-      if (width === WIDTH.narrow) assertStacked(r)
+      assert.ok(alert.box.top >= input.bottom - PX.epsilon, `the error line ${show(alert.box)} is not under the input ${show(input)}`)
+      for (const r of rows) assert.ok(!overlaps(r.label, alert.box) && !overlaps(r.input, alert.box), `the error line ${show(alert.box)} overlaps ${r.name}`)
     })
   }
 }

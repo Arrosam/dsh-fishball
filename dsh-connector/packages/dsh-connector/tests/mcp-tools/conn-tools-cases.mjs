@@ -55,7 +55,7 @@ async function unknown(client, code, name, args) {
 }
 
 export function registerConnToolsBoundaryCases(sdk) {
-  row(sdk, 'CONN-TOOLS-EP-03', 'tools/list', 'two independently authenticated clients each see exactly the 23 core tools (the retained 20, DISCOVERY-TOOLS\' two and SESSION-PRESETS\' presets_list), in order', async (t) => {
+  row(sdk, 'CONN-TOOLS-EP-03', 'tools/list', `two independently authenticated clients each see exactly the ${C.retained.length} core tools (the retained 20, DISCOVERY-TOOLS' two, SESSION-PRESETS' presets_list and the settings redesign's set_page_url), in order`, async (t) => {
     const w = await toolsWorld(t, sdk)
     for (const [id, name] of [[FIXTURE.idP, FIXTURE.nameP], [FIXTURE.idQ, FIXTURE.nameQ]]) {
       const { token } = await w.full(id, name)

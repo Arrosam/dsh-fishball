@@ -157,7 +157,8 @@ function createAppReady() {
  * @param options.embed - false leaves embed-UI uninstalled (U-WIRE matrix).
  * @param options.windowAgent - false: no default hosted Fishball principal (see below).
  * @param options.child.agentEntry - the entry key the fake locator answers (null, or 'absent' for an older locator).
- * @param options.embedConfig - the config of embed-UI's row (e.g. `{remotePageUrl}`, R1); none by default.
+ * @param options.embedConfig - the config of embed-UI's row; none by default.
+ * @param options.hosted - the hosted entry the quick access service states ({show, url} or null); undefined: none stated.
  */
 export async function hostWorld(t, sdk, options = {}) {
   const { ui = true, tools = true, uiApiVersion, child: childOptions = {}, legacy = false, appReady = 'none', embedFirst = false } = options
@@ -185,9 +186,13 @@ export async function hostWorld(t, sdk, options = {}) {
 
   const urls = new Map()
   const urlListeners = new Set()
+  // The hosted Fishball entry as the connector's quick access service answers it ({show, url} or null);
+  // undefined leaves `hostedSidebar` out, as a port without it (the snapshot then states no `hosted`).
+  let hostedEntry = options.hosted
   const quickAccess = {
     effective: (key) => urls.get(key),
     onChange(fn) { urlListeners.add(fn); return () => urlListeners.delete(fn) },
+    ...(hostedEntry === undefined ? {} : { hostedSidebar: () => hostedEntry }),
   }
   const world = {
     sdk, ctx, loader, logs, connection, handover, child, ready, pairs,
@@ -195,6 +200,12 @@ export async function hostWorld(t, sdk, options = {}) {
     publishAccess(key, url = WINDOW.url) {
       if (url === null) urls.delete(key)
       else urls.set(key, url)
+      for (const fn of urlListeners) fn()
+    },
+    /** Projects the hosted entry ({show, url} or null) as the connector's quick access service would (needs `options.hosted`). */
+    publishHosted(next) {
+      assert.ok(quickAccess.hostedSidebar, 'fixture: the world was made without options.hosted')
+      hostedEntry = next
       for (const fn of urlListeners) fn()
     },
     backend: undefined,
@@ -298,9 +309,13 @@ function primitivesFor(React) {
   return new Proxy(base, { get: (target, name) => (Object.hasOwn(own, name) ? own[name] : target[name]) })
 }
 
-/** `configForms` as a Plugins card reads it: every namespace served, no values (the card is not under test). */
+/**
+ * `configForms` as a Plugins card and a Settings section read it: every namespace served, no values, an
+ * empty namespace directory (`describe()`, DSH 0.2.2-rc.3); the settings pages are not under test here.
+ */
 const configForms = () => ({
   get: () => ({ getSnapshot: () => ({ value: {}, revision: 0 }), subscribe: () => () => {}, set: async () => ({ ok: true }), dispose() {} }),
+  describe: () => ({ getSnapshot: () => ({ status: 'ready', view: { namespaces: [] }, error: null }), subscribe: () => () => {} }),
   whileServed(_ns, register) { const dispose = register(); return () => { if (typeof dispose === 'function') dispose() } },
 })
 

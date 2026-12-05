@@ -122,8 +122,8 @@ export const ROUTE = Object.freeze({
   routeKeys: Object.freeze(['services', 'status', 'admit']),
   /** The routes that answer connector-missing without a usable connector: every one but services. */
   guarded: Object.freeze([['GET', 'status'], ['POST', 'admit']]),
-  /** Keys the services answer has (no legacy flag: V2 never deployed (U-WIRE)); remotePageUrl since the remote page URL (R2). */
-  servicesKeys: Object.freeze(['ok', 'connector', 'page', 'routes', 'ui', 'remotePageUrl']),
+  /** Keys the services answer has (no legacy flag: V2 never deployed (U-WIRE); no remotePageUrl since the settings redesign). */
+  servicesKeys: Object.freeze(['ok', 'connector', 'page', 'routes', 'ui']),
   /** V2's availability flags the services answer no longer carries (U-DRAW brief). */
   removedKeys: Object.freeze(['legacy', 'handover', 'tools']),
   /** A page-relative path has no leading slash. */
@@ -195,7 +195,9 @@ export const SLOT = Object.freeze({
   rowMenu: 'sidebar.workspaces.session.menu.item',
   rowTrailing: 'sidebar.session.row.trailing',
   /** The Plugins page's card seats: the connector's own settings page registers there whatever the backend. */
-  cards: Object.freeze(['plugins.bundle.config', 'plugins.row.config']),
+  // The connector's settings pages (not embed-UI's drawing): Plugins cards and, since the settings redesign, its
+  // "Fishball connector" Settings section and that section's editor slot.
+  cards: Object.freeze(['plugins.bundle.config', 'plugins.row.config', 'settings.section', 'dsh-connector.settings.editor']),
   /** Q-G4 = A: embed-UI registers neither (no inline records). */
   withdrawn: Object.freeze(['tool.call.toolview', 'conversation.chat.node']),
   /**
@@ -450,61 +452,39 @@ export const FRAME_READY = Object.freeze({
 })
 
 /**
- * The remote page URL of the hosted Fishball window (remote-page-cases.mjs; requirements R1–R5 as
- * relayed for feat/connector-ui-remote-page-url). The row's config key, the row logger the invalid
- * value is reported by, the configured page and what the services answer and the frame must carry,
- * and the partitions of the setting. Every invalid non-empty value holds `marker`, so a log line
- * that repeated the value would be found. Fixture hosts only (example / invalid TLDs).
+ * The hosted Fishball window's page URL (hosted-page-cases.mjs; the settings redesign, IMPLEMENTATION.md
+ * "Connector"): the connector's UI snapshot states the hosted entry as `hosted: {show, url}` (url the Override URL ▸
+ * Exposed URL, null for the local default; null without a hosted entry). On a page opened under a non-loopback name
+ * the window frames `url` (its fragment replaced by the view and the language) and never asks for an admission;
+ * loopback pages keep the admission. `show: false` hides the Fishball sidebar row only. The row's old
+ * `remotePageUrl` setting is removed. Fixture hosts only (example / invalid TLDs).
  */
-const remoteSetting = (row, label, value, href, warns) => Object.freeze({ row, label, value, href, warns })
 export const REMOTE = Object.freeze({
-  id: Object.freeze({ setting: 'REMOTE-EP-01', fields: 'REMOTE-EP-02', availability: 'REMOTE-EP-03', dt: 'REMOTE-DT-01', ready: 'REMOTE-FR-01', st: 'REMOTE-ST-01', lang: 'REMOTE-EP-04', fallback: 'REMOTE-EP-05', loopback: 'REMOTE-LOOPBACK' }),
-  key: 'remotePageUrl',
-  logger: 'dsh-connector-ui',
-  warnType: 'warn',
-  marker: 'fbtest-remote',
-  /** The configured page: upper-case scheme and host, the default port, a query and a fragment of its own. */
-  page: 'HTTPS://Fishball.Example:443/board?team=a#old',
-  href: 'https://fishball.example/board?team=a#old',
+  id: Object.freeze({ dt: 'HOSTED-PAGE-DT-01', live: 'HOSTED-PAGE-ST-02', ready: 'HOSTED-PAGE-FR-01', st: 'HOSTED-PAGE-ST-01', lang: 'HOSTED-PAGE-EP-04', fallback: 'HOSTED-PAGE-EP-05', removed: 'HOSTED-PAGE-EP-06', show: 'HOSTED-SHOW-ST-01', loopback: 'HOSTED-PAGE-LOOPBACK' }),
+  /** The removed row setting, configured by hand on an old profile: it must change nothing. */
+  removedKey: 'remotePageUrl',
+  removedValue: 'https://fbtest-removed.example/board',
+  removedHost: 'fbtest-removed.example',
+  /** The hosted page URL the snapshot states: a query of its own, which the window keeps. */
+  page: 'https://fishball.example/board?team=a',
   origin: 'https://fishball.example',
   hostname: 'fishball.example',
-  /** What the window frames: the href with its fragment replaced by view=chat&lang=<lang>. */
+  /** What the window frames: the page URL with the fragment view=chat&lang=<lang>. */
   framed: (lang) => 'https://fishball.example/board?team=a#view=chat&lang=' + lang,
-  /** A string the browser cannot parse as a URL (port above 65535), served as remotePageUrl (EP-05). */
-  unparsable: 'https://fishball.example:65536/board',
+  /** A second page URL (the live switch): another origin. */
+  newer: 'https://fishball-newer.example/',
+  newerFramed: (lang) => 'https://fishball-newer.example/#view=chat&lang=' + lang,
   /** The browser half's loopback names: this property of the shell chunk, read by the parser worker. */
   shellChunk: 'client.shell.js',
   clientLoopbackKey: 'loopbackHostnames',
   namesWorker: './loopback-names-worker.mjs',
   /** The neighbour of 127.0.0.1 (BVA): not one of the three loopback names. */
   edgeHost: '127.0.0.2',
-  /** [row, label, configured value, services remotePageUrl, warnings of the row logger]; value undefined = absent. */
-  settings: Object.freeze([
-    remoteSetting(1, 'absent', undefined, null, 0),
-    remoteSetting(2, 'empty', '', null, 0),
-    remoteSetting(3, 'https, normalised', 'HTTPS://Fishball.Example:443/board?team=a#old', 'https://fishball.example/board?team=a#old', 0),
-    remoteSetting(4, 'http, bare host', 'http://fishball.example', 'http://fishball.example/', 0),
-    remoteSetting(5, 'port 65535 (BVA)', 'https://fishball.example:65535/board', 'https://fishball.example:65535/board', 0),
-    remoteSetting(6, 'port 65536 (BVA, unparsable)', 'https://fishball.example:65536/fbtest-remote', null, 1),
-    remoteSetting(7, 'relative path', 'fbtest-remote/board', null, 1),
-    remoteSetting(8, 'path-absolute relative', '/fbtest-remote/board', null, 1),
-    remoteSetting(9, 'javascript: scheme', 'javascript:void("fbtest-remote")', null, 1),
-    remoteSetting(10, 'file: scheme', 'file:///fbtest-remote/index.html', null, 1),
-    remoteSetting(11, 'ftp: scheme', 'ftp://fishball.example/fbtest-remote', null, 1),
-    remoteSetting(12, 'data: scheme', 'data:text/html,fbtest-remote', null, 1),
-    remoteSetting(13, 'username', 'https://fbtest-remote@fishball.example/board', null, 1),
-    remoteSetting(14, 'password only', 'https://:fbtest-remote@fishball.example/board', null, 1),
-    remoteSetting(15, 'username and password', 'https://owner:fbtest-remote@fishball.example/board', null, 1),
-    remoteSetting(16, 'unparsable host', 'https://fbtest-remote example/', null, 1),
-  ]),
-  /** Setting rows a non-loopback page is drawn with for "remotePageUrl null" (DT-01 rule 3). */
-  nullOnPage: Object.freeze([1, 2, 9, 15]),
-  /** Setting row of the credentials-bearing URL (security note). */
-  credentialsRow: 15,
-  /** Availability partitions the field must not depend on (R2: the answer always carries it). */
-  availability: Object.freeze([
-    Object.freeze({ label: 'no instance', host: Object.freeze({ child: null }) }),
-    Object.freeze({ label: 'no connector', host: Object.freeze({ ui: false, tools: false }) }),
+  /** [label, the hosted option] that leave a non-loopback page on the admission (DT-01 rule 3). */
+  noPage: Object.freeze([
+    Object.freeze(['url null (local default)', Object.freeze({ show: true, url: null })]),
+    Object.freeze(['no hosted entry (null)', null]),
+    Object.freeze(['hosted not stated', undefined]),
   ]),
   /** [label, origin] of messages that must not reveal the remote frame: near misses of REMOTE.origin. */
   otherOrigins: Object.freeze([

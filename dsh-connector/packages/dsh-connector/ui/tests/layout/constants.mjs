@@ -57,37 +57,27 @@ export const HEADER = Object.freeze({
 
 /** R2: the connector settings page's hooks and words. */
 export const SETTINGS = Object.freeze({
+  /** The connector page's hooks: its token card, token rows and limit fields, and the settings kit's tabs, sections and cards. */
   tokens: 'data-dsh-connector-tokens',
   row: 'data-dsh-connector-token-row',
-  pair: 'data-dsh-connector-pair',
-  newToken: 'New token',
-  approval: 'data-dsh-connector-approval',
-  limits: 'data-dsh-connector-limits',
-  setting: 'data-dsh-connector-setting',
-  /** The row's label holds the title and wrapped control; hint and errors are its siblings. */
+  limit: 'data-dsh-connector-limit',
+  tab: 'data-settings-tab',
+  section: 'data-settings-section',
+  card: 'data-settings-card',
+  tabs: Object.freeze({ tokens: 'tokens', advanced: 'advanced' }),
+  approvalCard: 'cn.card.approval',
+  limitsCard: 'cn.card.limits',
+  /** The approval card's two rows (port, DSH name). */
+  minRows: 2,
   limitPath: 'maxQueuedInputs',
-  /** NO-DIRECT-TO-USER part 2, H1, H2 (2026-11-30): every request switch is removed; no row carries any of them. */
-  removedSwitchPaths: Object.freeze(['requests.autoEscalatePermissions', 'requests.allowHighRisk', 'requests.autoRejectIncompleteArguments']),
-  minRows: 7,
-  /** Side by side needs ≥ 240 px for the words and for the input, plus the gap. */
-  columnPx: 240,
-  /** "≈ 240 px wide" at 1440 (the input's column). */
-  columnSlackPx: 24,
   alert: 'alert',
+  status: 'status',
   switchRole: 'switch',
-  errorText: 'Enter a whole number.',
+  menu: 'menu',
+  /** The design's phrase for a limit (whole number, 1 or more). */
+  errorText: '≥ 1',
   invalidValue: 'abc',
   longLabel: 'Claude Code (MacBook Pro)',
-  labelDraft: 'Unsaved token label',
-  paired: 'paired',
-  pairStatuses: Object.freeze(['Connected', 'Not connected']),
-  noSource: 'None',
-  edit: 'Edit',
-  labelField: 'Label',
-  overrideField: 'Override URL',
-  cancel: 'Cancel',
-  save: 'Save',
-  rowActions: Object.freeze(['Move up', 'Move down', 'Delete']),
   // The theme does not select a layout mode. Cover every specified width in light,
   // and both named layout modes in dark without repeating the intermediate widths.
   widthsByTheme: Object.freeze({ light: WIDTH.all, dark: Object.freeze([WIDTH.narrow, WIDTH.wide]) }),
