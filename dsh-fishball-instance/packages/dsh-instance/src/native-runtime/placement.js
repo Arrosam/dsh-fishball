@@ -487,8 +487,9 @@ function withoutWithdrawnBundles(manifest) {
  *   itself declares the members;
  * - every other bundle keeps its place, and the placed ones follow in PLACEMENT.bundles order:
  *   fishball-core last so its guards apply to the preceding rows (R-FB-12);
- * - a withdrawn bundle (PLACEMENT.withdrawnBundles: fishball-amenities) is dropped from the
- *   manifest and the bundle list first, then its live link or copy is removed like a retired library's.
+ * - a withdrawn bundle (PLACEMENT.withdrawnBundles: fishball-amenities) loses its managed live link
+ *   first (retireLiveLinks), then its declaration and bundle entry, before anything is installed; a
+ *   copy or packed start then deletes its owned copies like a retired library's.
  * Copy/packed placement completes before the final bundle selection is written.
  * Live placement declares the links first so a partial link swap is recoverable.
  * @param paths - the runtime layout (files.js pathsFor).

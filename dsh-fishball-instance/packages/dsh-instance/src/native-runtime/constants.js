@@ -203,10 +203,13 @@ export const PLACEMENT = Object.freeze({
   /**
    * Former set bundles that placement withdraws from a child an earlier instance set up: their
    * declaration (registry spec, vendored copy or live link) and their `dsh.profile.bundles` entry are
-   * removed before anything is installed, a managed live link is unlinked and an owned copy deleted.
+   * removed before anything is installed, a managed live link is unlinked, and a copy or packed start
+   * deletes an owned copy (a live start leaves an inert one, as for a retired library).
    * Unlike fishball-ui they cannot stay: fishball-amenities' patch inserts the rows fishball-core's
    * patch now inserts (same ids, so their saved settings carry over), and DSH refuses to boot a
-   * profile in which two bundles insert one row id.
+   * profile in which two bundles insert one row id. The member rows then come from the newly installed
+   * fishball-core, so a packed release that withdraws the umbrella must carry a new version: an old
+   * core at the same version counts as installed and is kept (installPackedSet).
    */
   withdrawnBundles: Object.freeze([
     Object.freeze({ name: 'fishball-amenities', directory: 'fishball-amenities', monorepoDirectory: `${AMENITIES_COMPONENT}/fishball-amenities` }),

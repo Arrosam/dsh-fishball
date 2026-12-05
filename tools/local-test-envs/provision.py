@@ -25,6 +25,7 @@ PLUGIN_NAMES = {'connector': 'dsh-agent-connector', 'instance': 'dsh-instance'}
 UMBRELLAS = ('connector',)
 BUNDLED_FIELD = 'bundleDependencies'
 # Slots installed before a plugin was added keep working until their next reinstall/relink/wipe.
+# None today (the connector carries what dsh-connector-amenities was optional for); fb-env keeps the check.
 OPTIONAL_PLUGINS = ()
 # Plugins a slot provisioned from an older source may still declare (the deleted
 # dsh-connector-amenities umbrella, whose rows the connector now inserts). Such a slot needs a

@@ -51,7 +51,7 @@ window.__ModuleLoader__.load({
     const WATCHDOG_PLUGIN = Object.freeze({
       standalone: 'dsh-connector-watchdog',
       // The bundle that carries Watchdog's row besides its own: the connector depends on and bundles it.
-      umbrella: 'dsh-agent-connector',
+      carrier: 'dsh-agent-connector',
       rowId: 'dsh-connector-watchdog',
       phaseFailed: 'failed',
       phasePending: 'pending',
@@ -615,7 +615,7 @@ window.__ModuleLoader__.load({
         // Match the carrier bundle by name only when its rows are absent/empty (e.g. load failure
         // or disabled bundle whose rows were not expanded), avoiding false positives on older
         // connector versions whose non-empty rows do not include Watchdog.
-        return entry.name === WATCHDOG_PLUGIN.umbrella && (!Array.isArray(entry.rows) || entry.rows.length === 0)
+        return entry.name === WATCHDOG_PLUGIN.carrier && (!Array.isArray(entry.rows) || entry.rows.length === 0)
       })
       if (row?.fiberPhase === WATCHDOG_PLUGIN.phaseFailed) {
         return { state: WATCHDOG_STATE.error, diagnostic: typeof row.diagnostic === 'string' && row.diagnostic.trim() !== '' ? row.diagnostic.trim() : null }
