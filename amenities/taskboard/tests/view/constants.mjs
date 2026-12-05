@@ -54,7 +54,8 @@ export const HOOK = Object.freeze({
 /** English copy U1–U6 name. */
 export const COPY = Object.freeze({
   settings: 'Task board settings',
-  back: 'Back to task board',
+  /** Updated, DIR (the owner, 2026-12-05): every child screen's way back is "Back" (was "Back to task board"). */
+  back: 'Back',
   /** U1: text buttons that must not exist on the board screen (U6: the judge text nowhere in settings). */
   forbiddenButtons: Object.freeze(['Settings', 'Turn-end judge']),
   judge: 'Turn-end judge',
@@ -186,6 +187,10 @@ export const GLYPH = Object.freeze({
 /** Harness only, never an oracle. */
 export const HARNESS = Object.freeze({
   viewportHeight: 900,
+  /** One animation frame of the scripted page (page.mjs gives the sandbox a requestAnimationFrame that runs). */
+  frameMs: 16,
+  /** page.mjs layoutRoot: the root's content height in viewports (test data: room to scroll). */
+  contentScreens: 10,
   notFound: 404,
   ok: 200,
   /** Opt-in evidence: PNGs are written only when this variable names a directory. */
@@ -284,4 +289,45 @@ export const HOME = Object.freeze({
   /** The pulse: one numeral per open status. */
   pulse: Object.freeze(['in_progress', 'blocked', 'awaiting_review', 'watching', 'todo']),
   route: Object.freeze({ approve: '/api/fishball-taskboard/approve' }),
+})
+
+/**
+ * DIR: the title bar and directory (the owner, 2026-12-05, relayed by the lead): Home's title bar is the fish and
+ * "Task board" in the cockpit band, with no breadcrumb; every child screen's title bar holds Back (aria-label "Back") and
+ * the directory nav: Home as the fish mark only (crumb "home", aria-label "Home"), each ancestor as a crumb button (the
+ * editor also a "procedures" crumb), then the current level as the screen's h2 with aria-current="page" (it takes focus
+ * after a move). More than 3 levels (Home and the current included) keep Home, the parent and the current and fold the
+ * rest behind "ancestors" (aria-expanded; Escape or a press outside closes the list). Project corner tools: Procedures
+ * and Delete project (never on the Default Project); the Settings gear is on Home only. Back returns to the parent level
+ * or to the place a screen was opened from and restores that place's scroll offset (read on leaving the
+ * [data-fishball-taskboard] root, written back on arrival); a forward move opens at the top.
+ */
+export const DIR = Object.freeze({
+  hook: Object.freeze({
+    sticky: 'data-fishball-sticky', breadcrumb: 'data-fishball-breadcrumb', crumb: 'data-fishball-crumb', fish: 'data-fishball-fish',
+    current: 'aria-current', expanded: 'aria-expanded', count: 'data-fishball-count', procedure: 'data-fishball-procedure',
+    root: 'data-fishball-taskboard',
+  }),
+  crumb: Object.freeze({ home: 'home', procedures: 'procedures' }),
+  action: Object.freeze({ back: 'back', ancestors: 'ancestors', procedures: 'procedures', proceduresTile: 'procedures-tile', deleteProject: 'delete-project', settings: 'settings', taskProcedure: 'task-procedure' }),
+  copy: Object.freeze({ title: 'Task board', back: 'Back', home: 'Home' }),
+  page: 'page',
+  /** More than this many levels, Home and the current included, fold the middle ones. */
+  foldAbove: 3,
+  key: Object.freeze({ escape: 'Escape' }),
+  /** Outside presses a list may listen for (test reading of "a press outside"). */
+  outsidePress: Object.freeze(['pointerdown', 'mousedown']),
+})
+/**
+ * TIP: a successful quote's tip (the owner, 2026-12-05): no outcome line any more; [data-fishball-quote-tip] role status
+ * "Quoted" (zh "已引用") just above the pointer (a pointer click, event.detail > 0) or above the activated control's centre
+ * (a keyboard activation, detail 0), present at ~1.4 s and gone by ~1.6 s. A refused quote keeps the old error line and
+ * shows no tip.
+ */
+export const TIP = Object.freeze({
+  hook: 'data-fishball-quote-tip', role: 'status',
+  text: Object.freeze({ en: 'Quoted', zh: '已引用' }),
+  presentMs: 1400, goneMs: 1600,
+  /** Test reading of "just above": the tip's bottom edge within this many px above the point (rendered rows). */
+  abovePx: 48, slackPx: 2,
 })

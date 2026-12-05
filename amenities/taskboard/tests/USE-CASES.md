@@ -54,6 +54,26 @@ Withdrawn with PW: TBW-V3-03 (a board-only stop did not re-wake edited work: the
 | TBS-EP-07 | inert | EP | without core every route (project/delete and send-back included) is 503 and no tool exists |
 | TBPV-EP-01..04, BVA-01, BVA-02, ST-01..03 | view (view/project-cases.mjs) | EP, BVA, ST | (updated, HOME: tiles in Q4 order, sticky pulse instead of the Home summary; TBQ-BVA-01 / EP-02: no status bar anywhere, Q1) Home: root folders, no cards, hidden completed roots with Show / Hide completed (N), header unchanged; close last / reopen deep; Project: child folders, direct sections only, subtree summary, trash not on Default; breadcrumb depth 2 / 3 / 5 with the "…" list; delete dialog from the server preview, Cancel, one confirm, landing on the nearest surviving ancestor; no meter, average or percent |
 
+## DIR: the title bar and directory (new; the owner, 2026-12-05)
+
+| ids | file | technique | what |
+|---|---|---|---|
+| TBD-EP-01, EP-02 | view (view/directory-cases.mjs) | EP | Home: fish + "Task board" in the cockpit band, no directory, no Back, the gear; Default / root / nested Project: Back "Back" and the directory (Home fish crumb, ancestors, current h2 aria-current page) in the sticky header with the counts, no title, no gear, Procedures, Delete project except on Default |
+| TBD-ST-01 | view | ST | the "…" list (5 levels) opens the folded levels in order; Escape and a press outside close it (the fold's 3 / 4-level boundary: TBPV-BVA-02) |
+| TBD-ST-02, ST-03 | view | ST | Back climbs to the parent level each time, the current h2 takes focus; crumb jumps |
+| TBD-ST-04 | view | ST | Settings, the library (from Home / a Project), the editor ("procedures" crumb; Back → library) and a task's flow show Back + directory and return to where they were opened |
+| TBD-ST-05 | view | ST | forward moves open at the top; Back and crumb jumps restore the place's offset |
+| TBV-UC-01, ST-01, BVA-01, DT-01, EP-03; TBQ-EP-16 | view | — | (updated) the gear is on Home only; Settings' back is "Back" and starts the title bar before the directory (rendered) |
+
+## TIP: the quote tip (new; the owner, 2026-12-05)
+
+| ids | file | technique | what |
+|---|---|---|---|
+| TBQT-BVA-01 | view (view/quote-tip-cases.mjs) | BVA | the same quote; one "Quoted" tip (role status), present at 1.4 s, gone by 1.6 s; no outcome line |
+| TBQT-EP-01, EP-02 | view | EP | quote button, plain card click, keyboard activation, Home row title: one quote each, the tip anchored at the point (root coordinates) or the control's centre; zh 已引用 |
+| TBQT-BVA-02 | view | BVA | rendered 360 / 320 px: the drawn tip's bottom just above its anchor, spanning its x |
+| TBQ-ST-02, ST-03 | view | — | (updated) success: no "Quoted task" line, the tip; refusal (false, throws, no inputActions): the old line, no tip |
+
 ## TBP3 procedures (new)
 
 Sources: the approved design docs/design/taskboard-procedure/README.md (§n), the owner's answers Q1–Q11 and the lead's

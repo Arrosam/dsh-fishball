@@ -44,9 +44,10 @@ const headingElement = (tab) => tab.world.dom.hosted().find((e) => e.localName =
 /**
  * A click on `node` bubbling through its ancestors' onClick as in the DOM: target = the node, as an element with
  * getAttribute / matches / closest over the drawn tree, so a card's own click guard sees a click that came from
- * inside a button.
+ * inside a button. `extra` adds event members (TIP: a click's detail, clientX, clientY); `rect` (TIP, test data) is what
+ * every element's getBoundingClientRect answers (the activated control's box for a keyboard activation).
  */
-async function clickBubbling(tab, node) {
+export async function clickBubbling(tab, node, extra = {}, rect = { x: 0, y: 0, left: 0, top: 0, width: 0, height: 0, right: 0, bottom: 0 }) {
   const parents = new Map(tab.walk().map(({ node: n, parent }) => [n, parent]))
   const attr = (n, k) => { const v = n.props?.[k === 'class' ? 'className' : k]; return v === undefined || v === false || v === null ? null : String(v) }
   const asElement = (n) => ({
@@ -55,11 +56,12 @@ async function clickBubbling(tab, node) {
     classList: { contains: (c) => hasClass(n, c) },
     matches: (sel) => matchesSelector(asElement(n), sel),
     closest(sel) { for (let at = n; at; at = parents.get(at)) if (typeof at !== 'string' && matchesSelector(asElement(at), sel)) return asElement(at); return null },
+    getBoundingClientRect: () => ({ ...rect }),
   })
   let stopped = false
   const target = asElement(node)
   for (let at = node; at && !stopped; at = parents.get(at)) {
-    at.props?.onClick?.({ button: 0, target, currentTarget: asElement(at), nativeEvent: { target }, preventDefault() {}, stopPropagation() { stopped = true } })
+    at.props?.onClick?.({ button: 0, ...extra, target, currentTarget: asElement(at), nativeEvent: { target, ...extra }, preventDefault() {}, stopPropagation() { stopped = true } })
   }
   await tab.settle()
 }

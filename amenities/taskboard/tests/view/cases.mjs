@@ -15,7 +15,7 @@ import { BROWSER, chromeBinary, stopBrowser } from 'fishball-test-helpers/browse
 import { caseTest } from 'fishball-test-helpers/cases'
 import { contains, textOf } from 'fishball-test-helpers/react-shim'
 import { parseColour } from 'fishball-test-helpers/wcag'
-import { BOUND, COPY, FIXTURE, HARNESS, HOOK, PSEUDO, THEME } from './constants.mjs'
+import { BOUND, COPY, DIR, FIXTURE, HARNESS, HOOK, PSEUDO, THEME } from './constants.mjs'
 import { board, boardTab, cornerProbe, inChromium, task } from './page.mjs'
 
 const show = (v) => JSON.stringify(v)
@@ -26,11 +26,14 @@ const tr = (id, row, title, fn) => caseTest(id, row, title, async (c) => {
   await fn(c)
 })
 
-/** The tab with one board delivered on the page stream (two tasks; the first's title optionally long). */
+/**
+ * The tab at Home with one board delivered on the page stream (two tasks; the first's title optionally long). Updated,
+ * DIR: the Settings gear is on Home only, so the corner rows start at Home (was the Default Project).
+ */
 async function onBoard(c, { title } = {}) {
-  const tab = await boardTab(c)
+  const tab = await boardTab(c, { open: null })
   await tab.deliver(board([task(1, title ? { title } : {}), task(2)]))
-  assert.ok(tab.byAttr(HOOK.summary).length === 1, 'precondition: the board screen is drawn: ' + tab.text().slice(0, 300))
+  assert.ok(tab.byAttr(DIR.hook.sticky).length === 1, 'precondition: Home is drawn: ' + tab.text().slice(0, 300))
   return tab
 }
 const gear = (tab) => tab.action(HOOK.settingsAction)
@@ -52,16 +55,10 @@ async function assertIconOnly(tab, nodes, label, what) {
 }
 /** U2: the back controls of a screen: [data-fishball-action=back] and any button named or reading "back". */
 const backControls = (tab) => tab.buttons().filter((b) => b.props[HOOK.action] === HOOK.backAction || COPY.backWord.test(String(b.props[HOOK.ariaLabel] ?? '')) || COPY.backWord.test(textOf(b)))
-/** The header row: the nearest ancestor of `node` that also holds an h2 (the screen's heading). */
-function headerOf(tab, node) {
-  const parents = new Map(tab.walk().map(({ node: n, parent }) => [n, parent]))
-  for (let at = parents.get(node); at; at = parents.get(at)) if (tab.walk().some(({ node: n }) => n.tag === HOOK.heading && contains(at, n))) return at
-  return null
-}
-/** Back on the board: the tab's root, the summary and the gear drawn, no settings screen (there is no edit mode any more, A 1). */
+/** Back at Home: the tab's root, the cockpit band and the gear drawn, no settings screen (there is no edit mode any more, A 1). */
 function assertBoard(tab, why) {
   assert.ok(tab.root(), why + ': the tab root is drawn')
-  assert.equal(tab.byAttr(HOOK.summary).length, 1, why + ': the board summary is drawn')
+  assert.equal(tab.byAttr(DIR.hook.sticky).length, 1, why + ': Home\'s cockpit band is drawn')
   assert.equal(settingsScreen(tab), undefined, why + ': the settings screen is gone')
   assert.equal(gear(tab).length, 1, why + ': the gear is back')
 }
@@ -70,13 +67,11 @@ export function registerCornerCases() {
   after(stopBrowser)
 
   // ------------------------------------------------------------------ U1: the gear
-  caseTest('TBV-UC-01', 'gear', 'the board screen has one icon-only [data-fishball-action=settings] in its header: aria-label and tooltip "Task board settings", svg content, no visible text', async (c) => {
+  caseTest('TBV-UC-01', 'gear', '(updated, DIR: Home only) Home has one icon-only [data-fishball-action=settings] in its cockpit band: aria-label and tooltip "Task board settings", svg content, no visible text', async (c) => {
     const tab = await onBoard(c)
     const [button] = gear(tab)
-    assert.ok(button, 'no settings gear on the board screen')
-    const header = headerOf(tab, button)
-    assert.ok(header, 'the gear sits in no header row with the screen heading')
-    assert.ok(!contains(tab.byAttr(HOOK.summary)[0], button), 'the gear is inside the summary bar, not the header')
+    assert.ok(button, 'no settings gear on Home')
+    assert.ok(contains(tab.byAttr(DIR.hook.sticky)[0], button), 'the gear sits in Home\'s cockpit band')
     await assertIconOnly(tab, gear(tab), COPY.settings, 'the settings gear')
   })
   for (const label of COPY.forbiddenButtons) {
@@ -87,7 +82,7 @@ export function registerCornerCases() {
     })
   }
   // ------------------------------------------------------------------ U2, U6: settings and its way back
-  caseTest('TBV-ST-01', 'board → settings → board', 'pressing the gear opens [data-fishball-settings]; its one back control is icon-only [data-fishball-action=back] "Back to task board"; pressing it returns to the board', async (c) => {
+  caseTest('TBV-ST-01', 'board → settings → board', '(updated, DIR: "Back") pressing the gear opens [data-fishball-settings]; its one back control is icon-only [data-fishball-action=back] "Back"; pressing it returns to Home', async (c) => {
     const tab = await onBoard(c)
     await openSettings(tab)
     await assertIconOnly(tab, back(tab), COPY.back, 'the settings back button')
@@ -104,7 +99,7 @@ export function registerCornerCases() {
     assert.ok(!tab.text().includes(COPY.judge), 'settings mentions "' + COPY.judge + '"')
   })
 
-  // ------------------------------------------------------------------ U3: the same spot (rendered)
+  // ------------------------------------------------------------------ U3: the gear's corner; DIR: Back starts the title bar (rendered)
   /** U3's corner clauses for one probe; the list of those broken. */
   function cornerViolations(p, what) {
     const out = []
@@ -115,7 +110,23 @@ export function registerCornerCases() {
     if (!(p.control.width > 0 && p.control.height > 0)) out.push(what + ' has no size: ' + show(p.control))
     return out
   }
-  const sameBox = (a, b) => ['left', 'top', 'width', 'height'].filter((k) => !near(a[k], b[k], BOUND.samePx)).map((k) => `${k} ${a[k]} vs ${b[k]}`)
+  /**
+   * DIR (the owner, 2026-12-05; supersedes U3's "Back in the gear's spot"): a child screen's Back starts its title bar —
+   * its left edge at the screen's content left edge (±BOUND.cornerPx), the directory nav after it on the same row.
+   */
+  function startViolations(p, what) {
+    const out = []
+    if (!near(p.control.left, p.root.left, BOUND.cornerPx)) out.push(`${what} left ${p.control.left}, screen content left ${p.root.left} (±${BOUND.cornerPx})`)
+    if (!p.nav) out.push(what + ': no directory nav')
+    else {
+      if (p.nav.left < p.control.right - BOUND.samePx) out.push(`the nav starts at ${p.nav.left}, before ${what}'s right edge ${p.control.right}`)
+      if (p.nav.top > p.control.bottom || p.nav.bottom < p.control.top) out.push(`the nav ${show(p.nav)} is not on ${what}'s row ${show(p.control)}`)
+    }
+    if (!(p.control.width > 0 && p.control.height > 0)) out.push(what + ' has no size: ' + show(p.control))
+    return out
+  }
+  /** Page-side: the box of the directory nav (plain source). */
+  const navProbe = (sel) => { const el = document.querySelector(sel); if (!el) return null; const r = el.getBoundingClientRect(); return { left: r.left, right: r.right, top: r.top, bottom: r.bottom } }
   const probe = (tab, width, action, shot) => inChromium(tab, { theme: THEME.light, width }, async (page) => {
     const p = await page.evaluate(cornerProbe, { action })
     if (shot) await page.screenshot(shot)
@@ -123,14 +134,15 @@ export function registerCornerCases() {
   })
   const evidence = (name) => (process.env[HARNESS.evidenceEnv] ? path.join(process.env[HARNESS.evidenceEnv], name) : null)
   for (const width of BOUND.widths) {
-    tr('TBV-BVA-01', width + ' px', `at a ${width} px tab the settings back button's box equals the gear's (x, y, width, height ±${BOUND.samePx} px), both in the header's top-right corner (right edge ±${BOUND.cornerPx} px of the screen's content edge, top at the header row)`, async (c) => {
+    tr('TBV-BVA-01', width + ' px', `(updated, DIR) at a ${width} px tab Home's gear is in the header's top-right corner (right edge ±${BOUND.cornerPx} px of the screen's content edge, top at the header row); Settings' Back starts its title bar (left edge ±${BOUND.cornerPx} px of the content edge) with the directory nav after it on the same row`, async (c) => {
       const tab = await onBoard(c)
       const shoot = width === BOUND.tabPx
       const g = await probe(tab, width, HOOK.settingsAction, shoot && evidence(HARNESS.evidence.board))
       await openSettings(tab)
       const b = await probe(tab, width, HOOK.backAction, shoot && evidence(HARNESS.evidence.settings))
+      const nav = await inChromium(tab, { theme: THEME.light, width }, (page) => page.evaluate(navProbe, '[' + DIR.hook.breadcrumb + ']'))
       assert.ok(!g.missing && !b.missing, 'not drawn: ' + show([g, b]))
-      assert.deepEqual([...cornerViolations(g, 'gear'), ...cornerViolations(b, 'settings back'), ...sameBox(b.control, g.control)], [], 'gear ' + show(g.control) + ' back ' + show(b.control))
+      assert.deepEqual([...cornerViolations(g, 'gear'), ...startViolations({ ...b, nav }, 'settings back')], [], 'gear ' + show(g.control) + ' back ' + show(b.control) + ' nav ' + show(nav))
     })
   }
 

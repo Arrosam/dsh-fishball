@@ -3,15 +3,20 @@
 // read-only board with task quotes, owner Drop and Reopen (the lead's requirements of 2026-11-30), and the owner's
 // Approve (C §4, docs/proposals/taskboard-approve/), V3 Projects (docs/design/taskboard-v3/) and the Home cockpit
 // (docs/design/taskboard-home/). See view/cases.mjs, view/quote-cases.mjs, view/approve-cases.mjs,
-// view/project-cases.mjs, view/home-cases.mjs and USE-CASES.md "View".
+// view/project-cases.mjs, view/home-cases.mjs, the title bar and directory (view/directory-cases.mjs), the quote tip
+// (view/quote-tip-cases.mjs) and USE-CASES.md "View".
 import { registerCornerCases } from './view/cases.mjs'
 import { registerQuoteCases } from './view/quote-cases.mjs'
 import { registerApproveCases } from './view/approve-cases.mjs'
 import { registerProjectCases } from './view/project-cases.mjs'
 import { registerHomeCases } from './view/home-cases.mjs'
+import { registerDirectoryCases } from './view/directory-cases.mjs'
+import { registerQuoteTipCases } from './view/quote-tip-cases.mjs'
 
 registerCornerCases()
 registerQuoteCases()
 registerApproveCases()
 registerProjectCases()
 registerHomeCases()
+registerDirectoryCases()
+registerQuoteTipCases()

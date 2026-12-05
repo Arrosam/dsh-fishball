@@ -61,12 +61,12 @@ const openCounts = (list) => Object.fromEntries(HOME.pulse.map((s) => [s, list.f
 const toggle = (tab) => tab.action(V3.action.toggleCompleted)[0]
 const cards = (tab) => tab.byAttr(Q.hook.task).map((n) => n.props[Q.hook.task])
 /** The breadcrumb jumps the owner can see: a jump inside a `hidden` element (the closed "…" list) does not count. */
-function crumbs(tab) {
+export function crumbs(tab) {
   const parents = new Map(tab.walk().map(({ node, parent }) => [node, parent]))
   const hidden = (n) => { for (let at = n; at; at = parents.get(at)) if (truthy(at.props?.hidden) || at.props?.hidden === '') return true; return false }
   return tab.byAttr(H.crumb).filter((n) => !hidden(n)).map((n) => n.props[H.crumb])
 }
-const current = (tab) => norm(textOf(findAll(tab.byAttr(H.breadcrumb), (n) => n.props?.[H.current] === 'page')[0] ?? { children: [] }))
+export const current = (tab) => norm(textOf(findAll(tab.byAttr(H.breadcrumb), (n) => n.props?.[H.current] === 'page')[0] ?? { children: [] }))
 async function home(c, overrides) {
   const tab = await boardTab(c, { open: null })
   await tab.deliver(frame(overrides))

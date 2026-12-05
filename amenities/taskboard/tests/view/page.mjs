@@ -123,6 +123,21 @@ export async function boardTab(t, { sessionId = FIXTURE.manager, quotes = quoteS
     // The scripted page has no layout engine; a zero-sized DOMRect still exercises lifecycle without fake layout.
     element.getBoundingClientRect ??= () => ({ x: 0, y: 0, top: 0, bottom: 0, left: 0, right: 0, width: 0, height: 0 })
   }
+  // The sandbox document's addEventListener is a no-op; record its listeners so a case can fire a document event (DIR:
+  // a press outside the ancestors list, Escape) as a browser delivers it to the page's document listeners.
+  const documentListeners = new Map()
+  w.onDocument = (doc) => {
+    doc.addEventListener = (type, fn) => { documentListeners.set(type, [...(documentListeners.get(type) ?? []), fn]) }
+    doc.removeEventListener = (type, fn) => { documentListeners.set(type, (documentListeners.get(type) ?? []).filter((f) => f !== fn)) }
+  }
+  // Browser facts the sandbox window lacks: a viewport size (the rendered rows' tab width × viewport height) and an
+  // animation frame that does run (the sandbox's requestAnimationFrame never calls back). Harness only.
+  w.onSandbox = (sandbox) => {
+    Object.assign(sandbox, { innerWidth: BOUND.tabPx, innerHeight: HARNESS.viewportHeight })
+    sandbox.requestAnimationFrame = (fn) => sandbox.setTimeout(() => fn(Date.now()), HARNESS.frameMs)
+    sandbox.cancelAnimationFrame = (id) => sandbox.clearTimeout(id)
+  }
+  Object.assign(w.dom.html, { clientWidth: BOUND.tabPx, clientHeight: HARNESS.viewportHeight })
   const answers = new Map([[TASKBOARD.models, () => ({ status: HARNESS.ok, json: { ok: true, models: FIXTURE.models } })]])
   const subscribers = []
   Object.assign(w.services, {
@@ -213,6 +228,12 @@ export async function boardTab(t, { sessionId = FIXTURE.manager, quotes = quoteS
     quotes,
     /** Lets pending answers and renders run (an answer released by the case). */
     settle: () => page.settled(),
+    /** Fires a document event (type, props) to the page's document listeners, then lets renders run. */
+    async dispatchDocument(type, props = {}) {
+      const event = { type, ...props, preventDefault() {}, stopPropagation() {} }
+      for (const fn of [...(documentListeners.get(type) ?? [])]) (typeof fn === 'function' ? fn : fn.handleEvent.bind(fn))(event)
+      await page.settled()
+    },
     answer(path, fn) { answers.set(path, fn) },
     fetches: () => w.fetches,
     /** Text-bearing `role` nodes (status / alert lines). */
@@ -231,6 +252,28 @@ export async function boardTab(t, { sessionId = FIXTURE.manager, quotes = quoteS
     },
   }
   return tab
+}
+
+/**
+ * Gives the tab root's page element ([data-fishball-taskboard]) a browser's layout facts: its box at `origin` (default
+ * the viewport origin, as the rendered rows lay it out), `width` × HARNESS.viewportHeight (clientWidth / clientHeight), and a browser's
+ * scrollTop (a write of a non-finite or negative value reads 0) with scrollTo. Answers the element. Harness only.
+ */
+export function layoutRoot(tab, width = BOUND.tabPx, origin = { left: 0, top: 0 }) {
+  const roots = tab.world.dom.hosted().filter((e) => e.getAttribute(HOOK.root) !== null)
+  if (roots.length !== 1) throw new Error('expected one page element for the tab root, found ' + roots.length)
+  const [root] = roots
+  let top = 0
+  const height = HARNESS.viewportHeight
+  Object.defineProperty(root, 'scrollTop', { configurable: true, get: () => top, set: (v) => { const n = Number(v); top = Number.isFinite(n) && n > 0 ? n : 0 } })
+  Object.assign(root, {
+    clientWidth: width, clientHeight: height, offsetWidth: width, offsetHeight: height, scrollLeft: 0,
+    // Test data: content taller than the viewport, so a restored offset is within the scroll range.
+    scrollWidth: width, scrollHeight: height * HARNESS.contentScreens,
+    getBoundingClientRect: () => ({ x: origin.left, y: origin.top, left: origin.left, top: origin.top, width, height, right: origin.left + width, bottom: origin.top + height }),
+    scrollTo(x, y) { root.scrollTop = typeof x === 'object' && x !== null ? x.top ?? root.scrollTop : y },
+  })
+  return root
 }
 
 // ------------------------------------------------------------------------------- DSH's icon sizes

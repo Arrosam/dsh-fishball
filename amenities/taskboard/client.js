@@ -1047,16 +1047,17 @@ window.__ModuleLoader__.load({
     }, h('span', { className: S.title }, task.title), h(QuoteGlyph))
     const cardClick = (task, view) => (event) => { if (quotesOnClick(event)) view.quote(task, event) }
     /**
-     * Where the "Quoted" tip shows, in the board's scrolled content (`root`, its containing block): just
+     * Where the "Quoted" tip shows, in the board's scrolled content (its root, the containing block): just
      * above a pointer's click, else above the activated control (a key press has no pointer).
      */
     function tipAt(root, event) {
+      const pointer = event?.detail > 0
+      const control = event?.currentTarget ?? root?.ownerDocument.activeElement
       if (!root) return { x: 0, y: 0 }
       const box = root.getBoundingClientRect()
-      const pointer = event?.detail > 0
-      const control = pointer ? null : (event?.currentTarget ?? root.ownerDocument.activeElement)?.getBoundingClientRect?.()
-      const x = pointer ? event.clientX : control ? control.left + control.width / 2 : box.left
-      const y = pointer ? event.clientY : control ? control.top : box.top
+      const rect = pointer ? null : control?.getBoundingClientRect?.()
+      const x = pointer ? event.clientX : rect ? rect.left + rect.width / 2 : box.left
+      const y = pointer ? event.clientY : rect ? rect.top : box.top
       return { x: x - box.left + root.scrollLeft, y: y - box.top + root.scrollTop }
     }
 
@@ -1659,7 +1660,8 @@ window.__ModuleLoader__.load({
 
     /** Only the scrollport knows its real pre-commit geometry, including a user's latest real scroll. */
     class BoardPane extends React.Component {
-      root = React.createRef()
+      // The board's scroll root: the owner's ref when given (ManagerBoard reads its offset and places the quote tip).
+      root = this.props.rootRef ?? React.createRef()
       animations = new Map()
       writeFocus = null
 
@@ -1831,6 +1833,7 @@ window.__ModuleLoader__.load({
       const pane = React.useRef(null)
       // Each place's last scroll offset (a board location or a screen): Back returns to it where it was left.
       const scrolls = React.useRef(new Map())
+      const scrollRoot = React.useRef(null)
       const restore = React.useRef(undefined)
       // The open folder's ancestors as last drawn: if it is deleted, the view moves to the nearest survivor.
       const trail = React.useRef([])
@@ -1842,7 +1845,7 @@ window.__ModuleLoader__.load({
       React.useLayoutEffect(() => {
         const offset = restore.current
         restore.current = undefined
-        if (offset !== undefined && pane.current?.root.current) pane.current.root.current.scrollTop = offset
+        if (offset !== undefined && scrollRoot.current) scrollRoot.current.scrollTop = offset
         if (!navigated.current) return
         navigated.current = false
         heading.current?.focus({ preventScroll: true })
@@ -1854,7 +1857,7 @@ window.__ModuleLoader__.load({
        * the top. The outcome line stays only for a move that reports it (`keepOutcome`).
        */
       const visit = ({ name = BOARD.screen.board, at = here, back = false, keepOutcome = false }) => {
-        const root = pane.current?.root.current
+        const root = scrollRoot.current
         if (root) scrolls.current.set(placeOf(screen, here), root.scrollTop)
         restore.current = back ? scrolls.current.get(placeOf(name, at)) ?? 0 : 0
         if (pane.current) pane.current.writeFocus = null
@@ -1871,7 +1874,7 @@ window.__ModuleLoader__.load({
       ]
       const lines = [lost ? { text: closed ? t('closed') : t('lost') } : null, write.outcome ? { text: write.outcome.text, error: write.outcome.error } : null]
       // Each screen is keyed by its name, so switching remounts its frame and its heading takes the focus.
-      const framed = (content) => h(BoardPane, { ref: pane, active: screen === BOARD.screen.board, board, heading }, content,
+      const framed = (content) => h(BoardPane, { ref: pane, rootRef: scrollRoot, active: screen === BOARD.screen.board, board, heading }, content,
         tip ? h('div', { className: S.quoteTip, role: 'status', [HOOK.quoteTip]: true, style: { left: tip.x, top: tip.y } }, t('quotedTip')) : null)
       // A screen's Back returns to the board place it was opened from, as that place was left.
       const toBoard = { label: t('back'), onClick: () => go(BOARD.screen.board, true) }
@@ -1928,7 +1931,7 @@ window.__ModuleLoader__.load({
         try { accepted = inputActions?.insertQuote?.(text, { label: t('quoteLabel'), title: task.title, detail: task.id, body: text }) === true } catch { accepted = false }
         // A quote that went in says so beside the pointer, briefly (the owner, 2026-12-05: the outcome
         // line was easy to miss); a refusal stays an outcome line.
-        if (accepted) { write.clear(); setTip(tipAt(pane.current?.root.current, event)) } else write.say({ text: t('quoteRefused'), error: true })
+        if (accepted) { write.clear(); setTip(tipAt(scrollRoot.current, event)) } else write.say({ text: t('quoteRefused'), error: true })
       }
       /**
        * One owner write; its outcome line names the task (or `title`, a step's name). `fields` are the

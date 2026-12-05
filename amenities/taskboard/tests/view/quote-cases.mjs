@@ -13,7 +13,7 @@ import { BROWSER, chromeBinary } from 'fishball-test-helpers/browser'
 import { caseTest } from 'fishball-test-helpers/cases'
 import { contains, findAll, textOf } from 'fishball-test-helpers/react-shim'
 import { STAND_IN } from 'fishball-test-helpers/dsh-primitives'
-import { BOUND, FIXTURE, GLYPH, HOOK, Q, STALE_COPY, THEME } from './constants.mjs'
+import { BOUND, FIXTURE, GLYPH, HOOK, Q, STALE_COPY, THEME, TIP } from './constants.mjs'
 import { board, boardTab, inChromium, quoteSpy, session, task } from './page.mjs'
 
 const show = (v) => JSON.stringify(v)
@@ -200,16 +200,19 @@ export function registerQuoteCases() {
   })
 
   // ================================================================ D: quoting
-  caseTest('TBQ-ST-02', 'insert true', 'pressing a quote calls insertQuote once with the JSON {id, title} and the Task summary; "Quoted task: <title>" (role status); no request, no navigation; again → a second call', async (c) => {
+  // Updated, TIP (the owner, 2026-12-05): a successful quote shows the brief "Quoted" tip instead of an outcome line
+  // (view/quote-tip-cases.mjs holds the tip's own rows).
+  caseTest('TBQ-ST-02', 'insert true', '(updated, TIP) pressing a quote calls insertQuote once with the JSON {id, title} and the Task summary; no outcome line ("Quoted task: <title>" is gone), the "Quoted" tip instead; no request, no navigation; again → a second call', async (c) => {
     const tab = await onBoard(c, [P(1, 'blocked', { title: FIXTURE.hostileTitle }), P(2, 'todo')])
     const fetches = tab.fetches().length
     const text = JSON.stringify({ id: id(1), title: FIXTURE.hostileTitle })
     await tab.press(quoteOf(tab, 1), 'quote 1')
     assert.deepEqual(tab.quotes.calls, [{ text, summary: { label: Q.copy.taskLabel.en, title: FIXTURE.hostileTitle, detail: id(1), body: text } }])
     assert.deepEqual(JSON.parse(tab.quotes.calls[0].text), { id: id(1), title: FIXTURE.hostileTitle }, 'proper JSON')
-    assert.ok(tab.lines(Q.role.status).some((l) => norm(l) === norm(Q.copy.quoted(FIXTURE.hostileTitle))), 'status line: ' + show(tab.lines(Q.role.status)))
+    assert.ok(!tab.lines(Q.role.status).some((l) => norm(l).startsWith(norm(Q.copy.quoted('')))), 'no outcome line: ' + show(tab.lines(Q.role.status)))
+    assert.deepEqual(tab.byAttr(TIP.hook).map((n) => norm(textOf(n))), [TIP.text.en], 'the tip')
     assert.equal(tab.fetches().length, fetches, 'no request: ' + show(tab.fetches().slice(fetches).map((f) => f.method + ' ' + f.path)))
-    assert.ok(summary(tab) && tab.action(HOOK.settingsAction).length === 1 && tab.action(HOOK.backAction).length === 0, 'still the board screen')
+    assert.ok(summary(tab) && quoteOf(tab, 1), 'still the same Project screen (DIR: a Project has Back and no gear)')
     await tab.press(quoteOf(tab, 1), 'quote 1 again')
     await tab.press(quoteOf(tab, 2), 'quote 2')
     assert.deepEqual(tab.quotes.calls.map((x) => JSON.parse(x.text).id), [id(1), id(1), id(2)], 'one call per press, in click order')
@@ -234,8 +237,10 @@ export function registerQuoteCases() {
     await tab.press(quoteOf(tab, 1), 'quote')
     assert.equal(tab.quotes.calls[0]?.summary?.label, Q.copy.taskLabel.zh, show(tab.quotes.calls))
   })
-  for (const [label, quotes] of [['insert false', quoteSpy(false)], ['no inputActions', null]]) {
-    caseTest('TBQ-ST-03', label, label + ': "' + Q.copy.quoteRefused + '" (status or alert); no request, the board unchanged', async (c) => {
+  /** TIP: an insertQuote that throws (test data), a refusal like false. */
+  const throwingSpy = () => { const spy = quoteSpy(); spy.actions = Object.freeze({ insertQuote(text, summary) { spy.calls.push({ text, summary }); throw new Error('fbtest composer refused') } }); return spy }
+  for (const [label, quotes] of [['insert false', quoteSpy(false)], ['insert throws', throwingSpy()], ['no inputActions', null]]) {
+    caseTest('TBQ-ST-03', label, '(updated, TIP) ' + label + ': "' + Q.copy.quoteRefused + '" (status or alert) and no "Quoted" tip; no request, the board unchanged', async (c) => {
       const tab = await onBoard(c, [P(1, 'todo'), P(2, 'blocked')], { quotes })
       const rows = () => show(tab.byAttr(H.task).map((r) => [r.props[H.task], r.props[H.status]]))
       const [before, fetches] = [rows(), tab.fetches().length]
@@ -244,6 +249,7 @@ export function registerQuoteCases() {
       const lines = [...tab.lines(Q.role.status), ...tab.lines(Q.role.alert)].map(norm)
       assert.ok(lines.includes(norm(Q.copy.quoteRefused)), show(lines))
       assert.ok(!lines.some((l) => l.startsWith('Quoted task')), 'no success line')
+      assert.deepEqual(tab.byAttr(TIP.hook), [], 'no tip for a refused quote')
       assert.deepEqual([rows(), tab.fetches().length], [before, fetches])
     })
   }
@@ -516,7 +522,8 @@ export function registerQuoteCases() {
 
   // ================================================================ A 4: settings keeps its content
   caseTest('TBQ-EP-16', 'settings', '(updated, V3) settings keeps the model picker and Resume (paused); Enable imported tasks is gone', async (c) => {
-    const tab = await onBoard(c, [P(1, 'todo')], {}, { paused: { reason: 'owner-stop', at: 1 } })
+    // Updated, DIR: the Settings gear is on Home only.
+    const tab = await onBoard(c, [P(1, 'todo')], { open: null }, { paused: { reason: 'owner-stop', at: 1 } })
     await tab.press(tab.action(HOOK.settingsAction)[0], 'gear')
     const screen = tab.byAttr(HOOK.settingsScreen)[0]
     assert.ok(screen, 'settings opened')
