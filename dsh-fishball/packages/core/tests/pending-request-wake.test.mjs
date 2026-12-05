@@ -10,13 +10,11 @@ import { multiWorld } from './wire/world.mjs'
 const FIX = Object.freeze({
   target: 'FBTEST managed DSH', sessionId: 'fbtest-pending-session', title: 'FBTEST managed session',
   approvalId: 'apr_' + 'a'.repeat(32), permission: 'FBTEST allow the build?', tool: 'bash',
-  userText: 'FBTEST user asks for status', stoppedText: 'FBTEST user starts work then stops',
+  userText: 'FBTEST user asks for status',
   eventId: 'fbtest-reminder-mailbox-event', eventText: 'FBTEST connector update',
   finishedText: 'FBTEST managed turn finished',
-  schedule: { title: 'FBTEST scheduled work', prompt: 'FBTEST scheduled check-in', after_seconds: 5 },
-  scheduleTool: 'schedule_create',
-  card: { id: 'branch', question: 'Which branch?', reply: 'FBTEST selected branch' },
-  plugins: { heartbeat: 'fishball-heartbeat', taskboard: 'fishball-taskboard', pending: 'fishball-core-pending-requests' },
+  card: { id: 'branch', question: 'Which branch?' },
+  plugins: { taskboard: 'fishball-taskboard', pending: 'fishball-core-pending-requests' },
   noticeKind: 'fishball-notice', contextKinds: ['runtime-context', 'time-context', 'compact-checkpoint'],
   taskboardNotices: ['FBTEST task-board approval', 'FBTEST task-board drop'],
   event: { message: 'user/message', end: 'turn/end' },
@@ -26,7 +24,7 @@ const open = multiWorld({ coreConfig: { ptc: false, wake: { quietWindowSeconds: 
 const options = { timeout: FIX.timeout }
 const askArgs = { questions: [{ id: FIX.card.id, question: FIX.card.question }] }
 
-async function fixture(t, pending = true, beforeApprovals = () => {}) {
+async function fixture(t, beforeApprovals = () => {}) {
   let approvalReads = 0
   const world = await open()
   t.after(() => world.stop())
@@ -38,9 +36,9 @@ async function fixture(t, pending = true, beforeApprovals = () => {}) {
     at: Date.now(), toolName: FIX.tool, callId: null, reason: FIX.permission, quotes: [],
   }
   const remote = await world.fake({ name: FIX.target, onTool(name, args) {
-    if (name === TOOL.sessionsList) return { sessions: pending ? [session] : [] }
+    if (name === TOOL.sessionsList) return { sessions: [session] }
     if (name === TOOL.approvalsList && args.sessionId === FIX.sessionId) {
-      const result = { approvals: pending ? [approval] : [] }
+      const result = { approvals: [approval] }
       return Promise.resolve(beforeApprovals(++approvalReads)).then(() => result)
     }
   } })
@@ -49,14 +47,6 @@ async function fixture(t, pending = true, beforeApprovals = () => {}) {
   const manager = (op, args = {}) => h.call(op, { sessionId, ...args })
   return {
     h, remote, world, manager,
-    async setupBeforeRequest(action) {
-      // Connecting can already list sessions. Wait for a new read from the setup turn, not a connect read.
-      const before = remote.callsOf(TOOL.sessionsList).length
-      const result = await action()
-      assert.ok(await until(() => remote.callsOf(TOOL.sessionsList).length > before, FIX.waitMs, FIX.pollMs), 'setup turn did not check the target while no request was pending')
-      pending = true
-      return result
-    },
     async after(action) {
       const initial = (await h.call('managerTurnJournal')).length
       await action()
@@ -139,7 +129,7 @@ test('pending requests: connector event-batch turn reminds once', options, async
 
 test('pending requests: overlapping checks do not emit a stale second reminder', options, async (t) => {
   const older = Promise.withResolvers()
-  const f = await fixture(t, true, (readNumber) => readNumber === 1 ? older.promise : undefined)
+  const f = await fixture(t, (readNumber) => readNumber === 1 ? older.promise : undefined)
   try {
     const event = mailboxEvent(EVENT_TYPE.turnFinished, {
       sessionId: FIX.sessionId, outcome: 'completed', finalMessage: { text: FIX.finishedText, truncated: false },
@@ -167,72 +157,31 @@ test('pending requests: overlapping checks do not emit a stale second reminder',
   }
 })
 
-for (const [pluginId, texts] of [
-  [FIX.plugins.heartbeat, ['FBTEST heartbeat']],
-  [FIX.plugins.taskboard, FIX.taskboardNotices],
-]) {
-  test('pending requests: no reminder after a ' + pluginId + '-only wake', options, async (t) => {
-    const f = await fixture(t)
-    const submitsCard = pluginId === FIX.plugins.taskboard
-    const read = await f.after(async () => {
-      if (submitsCard) await f.manager('queue', { scripts: [[{ tool: MULTI.ask, args: askArgs }]] })
-      // Hold the first task-board notice for the one turn the second notice wakes.
-      for (const [index, text] of texts.entries()) {
-        const wake = index === texts.length - 1
-        const receipt = await f.h.call('managerNotify', { pluginId, dedupeKey: text, text, wake })
-        assert.equal(receipt.status, wake ? 'queued' : 'held')
-      }
-    })
-    const events = await completed(read, texts.at(-1), 1)
-    const inputs = noticeInputs(events, 0, turnEnds(events)[0].seq)
-    assert.deepEqual(inputs.map(({ text }) => text).sort(), [...texts].sort(), 'expected all notices in one turn without other input')
-    assert.deepEqual(inputs.map(({ source }) => [source?.kind, source?.pluginId]), texts.map(() => [FIX.noticeKind, pluginId]))
-    if (submitsCard) {
-      const requests = await f.manager('requests')
-      const result = requests[1]?.last.filter(({ role }) => role === 'tool').at(-1)
-      assert.equal(result?.isError, false, 'ask_user did not succeed: ' + JSON.stringify(result))
-      assert.ok(JSON.parse(result.text).cardId, 'the task-board-only turn did not file a card')
-    }
-    await expectNoMore(read, 0, 'a plugin-only wake emitted a pending-request reminder')
-  })
-}
-
-test('pending requests: no reminder after the user stops a work turn', options, async (t) => {
+// A heartbeat-only wake is the unit row PEND-DT-01 "only another plugin notice" (manager/pending-requests.mjs).
+const [pluginId, texts] = [FIX.plugins.taskboard, FIX.taskboardNotices]
+test('pending requests: no reminder after a ' + pluginId + '-only wake', options, async (t) => {
   const f = await fixture(t)
   const read = await f.after(async () => {
-    await f.manager('startTurn', { text: FIX.stoppedText, holdAt: 1 })
-    assert.ok(await until(() => f.manager('held'), FIX.waitMs, FIX.pollMs), 'model request was not held')
-    await f.manager('stopTurn')
+    await f.manager('queue', { scripts: [[{ tool: MULTI.ask, args: askArgs }]] })
+    // Hold the first task-board notice for the one turn the second notice wakes.
+    for (const [index, text] of texts.entries()) {
+      const wake = index === texts.length - 1
+      const receipt = await f.h.call('managerNotify', { pluginId, dedupeKey: text, text, wake })
+      assert.equal(receipt.status, wake ? 'queued' : 'held')
+    }
   })
-  const events = await completed(read, FIX.stoppedText, 1)
-  assert.deepEqual(turnEnds(events)[0].reason, { kind: 'aborted', reason: { kind: 'user' } })
-  await expectNoMore(read, 0, 'stopping a turn emitted a pending-request reminder')
+  const events = await completed(read, texts.at(-1), 1)
+  const inputs = noticeInputs(events, 0, turnEnds(events)[0].seq)
+  assert.deepEqual(inputs.map(({ text }) => text).sort(), [...texts].sort(), 'expected all notices in one turn without other input')
+  assert.deepEqual(inputs.map(({ source }) => [source?.kind, source?.pluginId]), texts.map(() => [FIX.noticeKind, pluginId]))
+  const requests = await f.manager('requests')
+  const result = requests[1]?.last.filter(({ role }) => role === 'tool').at(-1)
+  assert.equal(result?.isError, false, 'ask_user did not succeed: ' + JSON.stringify(result))
+  assert.ok(JSON.parse(result.text).cardId, 'the task-board-only turn did not file a card')
+  await expectNoMore(read, 0, 'a plugin-only wake emitted a pending-request reminder')
 })
 
-test('pending requests: a scheduled reminder turn is eligible', options, async (t) => {
-  const f = await fixture(t, false)
-  const read = await f.after(() => f.setupBeforeRequest(async () => {
-    const { offered, result } = await f.h.call('managerCall', { tool: FIX.scheduleTool, args: FIX.schedule })
-    assert.ok(offered.includes(FIX.scheduleTool))
-    assert.equal(result?.isError, false, JSON.stringify(result))
-  }))
-  await expectOneReminder(async () => {
-    const events = await read()
-    return events.slice(events.indexOf(turnEnds(events)[0]) + 1)
-  }, FIX.schedule.prompt)
-})
-
-test('pending requests: a Fishball card answer turn is eligible', options, async (t) => {
-  const f = await fixture(t, false)
-  const { id, reply } = FIX.card
-  const { offered, result } = await f.setupBeforeRequest(() => f.h.call('managerCall', { tool: MULTI.ask, args: askArgs }))
-  assert.ok(offered.includes(MULTI.ask))
-  assert.equal(result?.isError, false, JSON.stringify(result))
-  const { cardId } = JSON.parse(result.text)
-  assert.ok(cardId)
-  const read = await f.after(async () => {
-    const response = await f.world.route(MULTI.askAnswerRoute, { cardId, answers: [{ id, selected: [], custom: reply }] })
-    assert.equal(response.json?.ok, true, response.text)
-  })
-  await expectOneReminder(read, reply)
-})
+// Covered faster elsewhere (the slow booted rows were removed): a turn the owner stopped (PEND-DT-02 "stopped by the
+// owner"; DSH's Stop reason shape in mail-wake MAIL-ST), a scheduled reminder turn (PEND-DT-01 "work schedule"; the
+// reminder admitted as source kind "schedule" in RFIX2-DELIVER-ST-01) and a card answer turn (PEND-DT-01 "work user";
+// answers admitted as source kind "user" in the MGR-QUESTION / MGR-MERGED rows).

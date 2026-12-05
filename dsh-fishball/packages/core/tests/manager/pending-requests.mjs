@@ -176,7 +176,7 @@ const onePlan = (approvals = [request('permission')], title = 'FBTEST session on
 
 export function registerPendingRequestCases() {
   // ============================================================== PEND-UC-01
-  row('PEND-UC-01', 'main', 'a work turn ends while a managed session has a permission, a question and a plan review undecided → one notify {pluginId, dedupeKey, text, wake: true}: the reads are sessions_list {limit: 100} then approvals_list {sessionId}, only; the text lists all three with target, session, quoted title, kind and id, and the ask_user / answer guidance', async () => {
+  row('PEND-UC-01', 'main; PEND-EP-01 plan; PEND-ST-01 no answers sent', 'a work turn ends while a managed session has a permission, a question and a plan review undecided → one notify {pluginId, dedupeKey, text, wake: true}: the reads are sessions_list {limit: 100} then approvals_list {sessionId}, only (it never answers anything); the text lists all three ("permission request", "question", "plan review") with target, session, quoted title, kind and id, and the ask_user / answer guidance', async () => {
     const approvals = [request('permission'), request('question'), request('plan')]
     const w = await watched([A], onePlan(approvals))
     const seq = w.turn(['user'])
@@ -196,16 +196,7 @@ export function registerPendingRequestCases() {
     assertGuidance(n.text)
   })
 
-  // ============================================================== PEND-EP-01: kinds
-  for (const [kind, label] of [  ['plan', R.kind.planReview]]) {
-    row('PEND-EP-01', kind, `a single ${kind} request → its line says "${label}"`, async () => {
-      const d = request(kind)
-      const w = await watched([A], onePlan([d]))
-      w.turn(['user'])
-      await w.settle(1)
-      assertListed(w.notified[0].text, { view: A, sessionId: 'fbtest-s1', title: 'FBTEST session one', kind: label, approvalId: d.approvalId })
-    })
-  }
+  // ============================================================== PEND-EP-01: kinds (plan review: PEND-UC-01)
   row('PEND-EP-01', 'question with a plain intent', 'a question whose questions carry no plan-review intent is a "question", not a "plan review"', async () => {
     const d = request('question')
     const w = await watched([A], onePlan([d]))
@@ -217,7 +208,7 @@ export function registerPendingRequestCases() {
 
   // ============================================================== PEND-DT-01: what makes a work turn
   for (const kind of R.workSources) {
-    row('PEND-DT-01', 'work ' + kind, `a turn that admitted a user/message of source ${kind} → one reminder`, async () => {
+    row('PEND-DT-01', 'work ' + kind + (kind === 'user' ? '; PEND-DT-02 completed' : ''), `a turn that admitted a user/message of source ${kind} → one reminder`, async () => {
       const w = await watched([A], onePlan())
       w.turn([kind])
       await w.settle(1)
@@ -248,7 +239,6 @@ export function registerPendingRequestCases() {
 
   // ============================================================== PEND-DT-02: how the turn ended
   for (const [label, reason, reminds] of [
-    ['completed', R.reason.completed, true],
     ['aborted by a hook', R.reason.hook, true],
     ['aborted by the parent', R.reason.parent, true],
     ['stopped by the owner', R.reason.stopped, false],
@@ -272,20 +262,18 @@ export function registerPendingRequestCases() {
     assert.equal(w.notified[0].text.includes(A.name), false)
     assert.ok(w.warnings.length > 0, 'the refusal was not logged')
   })
-  for (const failure of ['refused', ]) {
-    row('PEND-DT-03', 'approvals_list ' + failure + ' for one session', `one target, two sessions: approvals_list ${failure} for s1, s2 lists a request → one reminder with s2's request only; logged`, async () => {
-      const d = request('plan')
-      const w = await watched([A], { [A.targetId]: { sessions: [
-        { session: session('fbtest-s1', 'one'), [failure]: true },
-        { session: session('fbtest-s2', 'two'), approvals: [d] },
-      ] } })
-      w.turn(['user'])
-      await w.settle(1)
-      assertListed(w.notified[0].text, { view: A, sessionId: 'fbtest-s2', title: 'two', kind: R.kind.planReview, approvalId: d.approvalId })
-      assert.equal(w.notified[0].text.includes('fbtest-s1'), false)
-      assert.ok(w.warnings.length > 0, 'the failure was not logged')
-    })
-  }
+  row('PEND-DT-03', 'approvals_list refused for one session', 'one target, two sessions: approvals_list refused for s1, s2 lists a request → one reminder with s2\'s request only; logged', async () => {
+    const d = request('plan')
+    const w = await watched([A], { [A.targetId]: { sessions: [
+      { session: session('fbtest-s1', 'one'), refused: true },
+      { session: session('fbtest-s2', 'two'), approvals: [d] },
+    ] } })
+    w.turn(['user'])
+    await w.settle(1)
+    assertListed(w.notified[0].text, { view: A, sessionId: 'fbtest-s2', title: 'two', kind: R.kind.planReview, approvalId: d.approvalId })
+    assert.equal(w.notified[0].text.includes('fbtest-s1'), false)
+    assert.ok(w.warnings.length > 0, 'the failure was not logged')
+  })
   row('PEND-DT-03', 'every read fails', 'every read refused or throwing → no reminder; logged', async () => {
     const w = await watched([A, B], { [A.targetId]: { refused: true, sessions: [] }, [B.targetId]: { sessions: [{ session: session('fbtest-sb', 'B'), throws: true }] } })
     w.turn(['user'])
@@ -380,11 +368,5 @@ export function registerPendingRequestCases() {
     await w.settle(1)
     await sleep(R.quietMs)
     assert.equal(w.notified.length, 1)
-  })
-  row('PEND-ST-01', 'no answers sent', 'a reminder never answers anything: the only tools called are sessions_list and approvals_list (no approval_answer, no question_answer)', async () => {
-    const w = await watched([A], onePlan([request('permission'), request('question')]))
-    w.turn(['user'])
-    await w.settle(1)
-    assert.deepEqual([...new Set(w.calls.map((c) => c.name))].sort(), [TOOL.approvalsList, TOOL.sessionsList].sort())
   })
 }
