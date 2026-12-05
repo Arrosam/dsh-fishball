@@ -55,8 +55,14 @@ npm test --workspace dsh-connector-watchdog
 
 | `tests/` | What it checks |
 | --- | --- |
-| `core.test.mjs` | `src/core.js` and `src/store.js` over fake connector services, a fake judge and fake timers: briefs, decisions, patrol timing, drift, persistence. No DSH is booted. |
-| `model.test.mjs` | Resolves the configured Watchdog model. |
+| `world.mjs` | The shared fixture: `src/core.js` over fake connector services, a scripted judge, fake patrol timers and an in-memory store write; `src/judge.js` over a fake row context and `llm` service. No DSH is booted. |
+| `permissions.test.mjs` | The permission delegate: claims, the verdict table, judge failures (timeout, no answer, unreadable, failed), the caller's abort, the deferred drift stop, stale leases. |
+| `patrol.test.mjs` | Patrol timers and re-arming, an empty read, drift, failed ticks, a stale tick (refine, close). |
+| `briefs.test.mjs` | `watchdog_brief`, `_refine`, `_pause`, `_resume`: state transitions, the timer they arm, the refusal table. |
+| `session-start.test.mjs` | `watchdog_session_start`: briefed inside `afterManaged`, pass-through arguments (preset), refusals, its input schema. |
+| `store.test.mjs` | Briefs persist across a reopen, a corrupt file reads as empty, the watermark never goes backwards and an unchanged one is not written. |
+| `judge.test.mjs` | The side session's turn waiter, bounded waits and per-session queue; `parseVerdict`. |
+| `model.test.mjs` | The dedicated judge model: its normal form, routability (no silent fallback) and selection across a resume and a live switch. |
 | `live-config/` | Its settings are live: model enable/disable and field bounds, a change re-arms every unpaused brief's patrol ([use cases](<tests/live-config/USE-CASES.md>)). |
 
 Watchdog running beside the connector in one real DSH (WD-L01…13: the delegate path, Stop,
