@@ -176,7 +176,8 @@ export const ops = ({ ctx, model, world }) => {
     // ---- the manager session
     async humanFollowup({ sessionId, text }) { (await world.agentOf(sessionId)).followup(human(text)); return true },
     async status({ sessionId }) { const a = await world.agentOf(sessionId); return { status: a.status, turn: a.inbox.nextTurn.length, step: a.inbox.nextStep.length } },
-    async turnEnds({ sessionId }) { return (await world.logEvents(sessionId)).filter((e) => e.type === EXT.turnEnd).map((e) => ({ seq: e.seq, kind: e.data.reason?.kind ?? null })) },
+    /** The session's stored turn ends: the reason's kind and, for a nested reason (aborted), its own kind (`cause`). */
+    async turnEnds({ sessionId }) { return (await world.logEvents(sessionId)).filter((e) => e.type === EXT.turnEnd).map((e) => ({ seq: e.seq, kind: e.data.reason?.kind ?? null, cause: e.data.reason?.reason?.kind ?? null })) },
     async userTexts({ sessionId }) { return (await world.logEvents(sessionId)).filter((e) => e.type === EXT.userMessage).map((e) => ({ kind: e.data.source?.kind ?? null, text: textOf(e.data.content) })) },
     modelId: () => FAKE,
     /** The board row's storage files as DSH's JSON storage units (<home>/storages/<domain>.json), raw text or null. */

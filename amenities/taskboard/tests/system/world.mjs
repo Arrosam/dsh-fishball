@@ -11,7 +11,7 @@ import path from 'node:path'
 import { after } from 'node:test'
 import { bootWorld, newHome, removeHome } from 'fishball-test-helpers/dsh-world'
 import { sleep, until } from 'fishball-test-helpers/wait'
-import { FAKE_CORE, POST_MEMO_KEYS, POST_TASK_KEYS, PROJECT, ROUTE, STATUS, SUBJECT, TARGET, TOOL, WAIT, WAKE_GAP_MS } from './constants.mjs'
+import { FAKE_CORE, POST_MEMO_KEYS, POST_TASK_KEYS, PROJECT, ROUTE, STATUS, SUBJECT, TARGET, TOOL, TURN_END, WAIT, WAKE_GAP_MS } from './constants.mjs'
 
 const EXTENSION = path.join(import.meta.dirname, 'ext.mjs')
 const FAKE_CORE_FILE = path.join(import.meta.dirname, 'fake-core.mjs')
@@ -124,6 +124,8 @@ export class Taskboard {
   async ownerTurn() { await this.wakeGap(); await this.turnNow() }
   /** One owner turn with no wait for the wake gap (a stop that may fall inside it), then quiet. */
   async turnNow() { await this.w.call('turn', { sessionId: this.manager }); await this.quiet() }
+  /** One owner turn, with no wait for the wake gap, whose model request fails (turn/end error: no stop), then quiet. */
+  async failedTurn() { await this.call('failNextTurn', { sessionId: this.manager, code: TURN_END.failure }); await this.turnNow() }
   /**
    * PW R3: waits what remains of WAKE_GAP_MS since the newest wake notice the fake core recorded (none: no wait). The
    * gap runs from core's acceptance, a little after the record (the fake first starts the board turn): WAIT.gapMarginMs.
@@ -139,13 +141,14 @@ export class Taskboard {
     await until(async () => { found = (await this.noticesOf(taskId, from)).filter((n) => n.wake === true); return found.length >= count }, WAKE_GAP_MS + WAIT.untilMs, WAIT.pollMs)
     return found
   }
-  /**
-   * The owner's Stop of a running manager turn: a turn whose first model request is held (the base op
-   * startTurn holdAt 1), then the base op stopTurn (DSH's user cancel reason; it lets the held request go).
-   */
-  async ownerStop() {
+  /** A manager turn left running: its first model request is held (the base op startTurn holdAt 1). */
+  async heldTurn() {
     await this.w.call('startTurn', { sessionId: this.manager, holdAt: 1 })
     assert.ok(await until(() => this.w.call('held', { sessionId: this.manager }), WAIT.untilMs, WAIT.pollMs), 'precondition: the manager turn is running')
+  }
+  /** The owner's Stop of a running manager turn: a held turn, then the base op stopTurn (DSH's user cancel reason; it lets the held request go). */
+  async ownerStop() {
+    await this.heldTurn()
     await this.w.call('stopTurn', { sessionId: this.manager })
     await this.quiet()
   }

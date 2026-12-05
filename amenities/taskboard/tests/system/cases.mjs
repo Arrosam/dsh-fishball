@@ -49,9 +49,8 @@ function summaryOf(base, running, runningSubagents, pendingInteraction) {
     ...(pendingInteraction === undefined ? {} : { [SUMMARY.pending]: pendingInteraction }),
   }
 }
-/** A managed remote session on target a (test data), listed by the fake connector. */
-export async function worker(tb, { running = false, runningSubagents, pendingInteraction, target = TARGET.a, title = FIXTURE.remoteTitle } = {}) {
-  const sessionId = FIXTURE.remoteSession()
+/** A managed remote session on target a (test data; a new id unless `sessionId` lists a known one again), listed by the fake connector. */
+export async function worker(tb, { sessionId = FIXTURE.remoteSession(), running = false, runningSubagents, pendingInteraction, target = TARGET.a, title = FIXTURE.remoteTitle } = {}) {
   const others = (tb.listed ??= new Map()).get(target.targetId) ?? []
   const listed = [...others, summaryOf({ sessionId, title }, running, runningSubagents, pendingInteraction)]
   tb.listed.set(target.targetId, listed)
