@@ -47,34 +47,36 @@ export const FISHBALL_HOST = Object.freeze({
 export function followInstance(ctx, host, attach) {
   let bound
   let detach
-  // The instance whose attach is running now. It is not `bound` yet: an attach that throws
-  // contributed nothing, so it must read as unbound and be retried on the next service event.
+  // The instance whose attach is running now. It is not `bound` until attach returns: one that
+  // throws contributed nothing, so the row reads as unbound and the next service event for the
+  // instance retries it. (At load the error fails the row's apply instead; on an event it reaches
+  // whoever emitted `internal/service`, unchanged, so the failure stays visible.)
   let attempt
+  // Also ends a running attempt, so a row disposed or a core replaced or removed while attach runs
+  // makes that attempt give its contribution back instead of binding.
   const release = () => {
     const done = detach
-    bound = detach = undefined
+    bound = detach = attempt = undefined
     done?.()
   }
   const sync = () => {
     // Strict get: a provider that is not ACTIVE (still loading or unloading) reads as absent.
     const instance = ctx.get(host.service)
-    // An event for the instance being attached (attach providing a service re-enters) changes nothing.
-    if (instance === bound || (attempt !== undefined && instance === attempt)) return
+    // While attach runs, only another instance (or none) is a change: attach may provide a service
+    // and re-enter for the same one.
+    if (instance === (attempt ?? bound)) return
     // Never keep contributions in a replaced or removed instance.
     release()
-    attempt = undefined
     if (instance?.apiVersion !== host.apiVersion) return
     attempt = instance
     let dispose
     try {
       dispose = attach(instance)
     } catch (error) {
-      // A failed attach leaves nothing bound, so the next event for this instance retries it.
       if (attempt === instance) attempt = undefined
       throw error
     }
-    // A re-entrant sync for a newer instance or a removal ran inside attach and superseded this
-    // attempt: give its contribution back at once and never touch the newer binding.
+    // Superseded while attach ran: give the contribution back at once, never touching a newer binding.
     if (attempt !== instance) return void dispose?.()
     attempt = undefined
     bound = instance

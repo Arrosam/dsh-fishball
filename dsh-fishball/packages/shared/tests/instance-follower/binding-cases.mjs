@@ -17,6 +17,7 @@ import { caseTest } from 'fishball-test-helpers/cases'
 import { FISHBALL_HOST, followInstance } from 'fishball-shared/instance-follower'
 import { ABSENT_VERSION, API, BOUNDS, FIXTURE, HOST, PARTITIONS } from './constants.mjs'
 import { assertBound, worldFor } from './world.mjs'
+import { assertTable } from '../support/table.mjs'
 
 const versionLabel = (v) => (v === ABSENT_VERSION ? 'none' : String(v))
 
@@ -137,24 +138,34 @@ export function registerBindingCases() {
     })
   }
 
-  caseTest('FOLLOW-ST-02', 8, 'core replaced while attach runs: the obsolete attempt is given back at once, the newer instance stays bound', () => {
-    // A synchronous stand-in host: cordis cannot replace a provider inside a listener call.
-    const listeners = []
-    const host = { service: HOST.service, serviceEvent: HOST.serviceEvent, apiVersion: API.current }
+  caseTest('FOLLOW-ST-02', 8, 'events while attach runs: the same instance is not attached twice; a replacement, a removal or the row\'s disposal makes the attempt give its contribution back and never leaves a stale binding', () => {
+    // A synchronous stand-in host: cordis cannot change a provider inside a listener call.
     const [first, second] = [{ apiVersion: API.current, gen: 1 }, { apiVersion: API.current, gen: 2 }]
-    let current
-    const announce = (instance) => { current = instance; for (const listener of listeners) listener(HOST.service) }
-    const disposed = []
-    const ctx = { get: () => current, on: (_event, listener) => listeners.push(listener), effect: () => {} }
-    const binding = followInstance(ctx, host, (instance) => {
-      if (instance === first) announce(second)
-      return () => disposed.push(instance.gen)
+    const DURING = Object.freeze({
+      'same instance announced': [(h) => h.announce(first), { attached: true, attaches: [1], disposed: [] }],
+      'replaced': [(h) => h.announce(second), { attached: true, attaches: [1, 2], disposed: [1] }],
+      'removed': [(h) => h.announce(undefined), { attached: false, attaches: [1], disposed: [1] }],
+      'row disposed': [(h) => h.disposeRow(), { attached: false, attaches: [1], disposed: [1] }],
     })
-    announce(first)
-    assert.equal(binding.attached(), true, 'the newer instance is bound')
-    assert.deepEqual(disposed, [first.gen], 'only the obsolete attempt was given back')
-    announce(undefined)
-    assert.deepEqual(disposed, [first.gen, second.gen], 'the newer binding is released on removal')
+    return assertTable(Object.entries(DURING).map(([label, [during, expected]]) => ({ label, during, expected })), ({ during }) => {
+      const listeners = []
+      const effects = []
+      let current
+      const h = {
+        announce(instance) { current = instance; for (const listener of [...listeners]) listener(HOST.service) },
+        disposeRow() { for (const cleanup of effects.splice(0)) cleanup(); listeners.length = 0 },
+      }
+      const ctx = { get: () => current, on: (_event, listener) => listeners.push(listener), effect: (fn) => effects.push(fn()) }
+      const attaches = []
+      const disposed = []
+      const binding = followInstance(ctx, { ...HOST, apiVersion: API.current }, (instance) => {
+        attaches.push(instance.gen)
+        if (instance === first) during(h)
+        return () => disposed.push(instance.gen)
+      })
+      h.announce(first)
+      return { attached: binding.attached(), attaches, disposed }
+    })
   })
 
   // ================================================================ FOLLOW-HOST-01 / -02: the shared v2 host

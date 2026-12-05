@@ -33,13 +33,13 @@ observed in their suites.
 - **instance-follower:** in-process ([world.mjs](<instance-follower/world.mjs>)): the current DSH's real
   cordis `Context`; a row plugin calling the follower the way the amenities do; the fake core as its
   own plugin fiber, so its arrival, reload and removal are cordis' own `internal/service` events; an
-  `appReady` stand-in with DSH's `onReady(fn) → dispose` shape. FOLLOW-ST-02 row 8 (a replacement
-  while attach runs) uses a synchronous stand-in host, because cordis cannot replace a provider inside
-  a listener call.
+  `appReady` stand-in with DSH's `onReady(fn) → dispose` shape. FOLLOW-ST-02 row 8 (events while
+  attach runs: the same instance, a replacement, a removal, the row's disposal) uses a synchronous
+  stand-in host, because cordis cannot change a provider inside a listener call.
 - **wall-clock:** pure calls with frozen inputs; expected instants worked out by hand from published
   UTC offsets, never from the subject.
 - **notify-transport:** a fake targets port recording `callTool` and answering scripted outcomes; no
   network or timers; failures read after `settle()`.
 
 **Regression.** FOLLOW-ST-02 row 7 (a failed attach left `attached()` true and was never retried) and
-row 8 (an obsolete attempt could overwrite a newer binding) pin the R3 follower fix.
+row 8 (a core removed or a row disposed while attach ran left a stale binding) pin the R3 follower fix.
