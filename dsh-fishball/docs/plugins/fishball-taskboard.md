@@ -460,7 +460,10 @@ task keep one activity line, the latest. A Project create, rename, move or delet
 
 The owner's instructions (Reopen, Send back) are first delivered as a wake without waiting for a new
 settled stop or the gap. Approve and Drop are information only; an Approve notice is delivered once.
-Retries use the same dedupe key. Owner Stop holds automatic wakes until the owner speaks or
+Retries use the same dedupe key and text: after a failed delivery the board retries on its own timer,
+5 s doubling to a 5-minute cap (`SCHEDULE.notifyRetry`), until core accepts it. Before its first
+delivery attempt a reserved wake drops each cause that no longer stands (a task closed, an owner
+instruction whose task left todo) and waits while one of its tasks is being closed. Owner Stop holds automatic wakes until the owner speaks or
 resumes. An attached worker return is intercepted; its report is available as held context and on its binding. Other workers keep core’s ordinary
 return handling.
 
