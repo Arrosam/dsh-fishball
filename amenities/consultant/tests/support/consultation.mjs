@@ -4,10 +4,12 @@
  */
 import { createConsultant } from '../../src/consultant.js'
 import { FakeSubagents, fakeExec } from './fakes.mjs'
+import { ROUTE } from './routes.mjs'
+
+export { ROUTE }
 
 export const CODE = Object.freeze({ model: 'CONFIGURE_MODEL', unavailable: 'UNAVAILABLE', failed: 'CONSULTATION_FAILED', input: 'INVALID_INPUT', empty: 'EMPTY_ADVICE' })
 export const EMPTY_REFUSAL = Object.freeze({ ok: false, code: CODE.empty, message: 'The consultant gave no advice; you can ask again.' })
-export const ROUTE = Object.freeze({ provider: 'review-provider', model: 'review-model' })
 export const QUESTION = 'Which migration is easier to roll back?'
 export const SUBJECT = 'Migration review'
 export const EVIDENCE = 'Plan A drops a column; plan B adds a view.'
@@ -24,6 +26,16 @@ export function assertRefusal(assert, value, code) {
   assert.equal(value.ok, false)
   assert.equal(value.code, code)
   assert.equal(typeof value.message, 'string')
+}
+
+/**
+ * Resolves once the ask reads its child's result; fails (instead of hanging) when the ask answers first.
+ * The early branch is handled so its later rejection, after the normal path won, is not unhandled.
+ */
+export function untilWaiting(run, pending) {
+  const early = pending.then((value) => { throw new Error('answered before waiting for the result: ' + JSON.stringify(value)) })
+  early.catch(() => {})
+  return Promise.race([run.waiting.promise, early])
 }
 
 export class Consultation {
@@ -50,7 +62,7 @@ export class Consultation {
     const { exec, controller } = fakeExec(AGENT)
     const pending = this.ask(input, exec)
     const run = this.subagents.runs.at(-1)
-    await run.waiting.promise
+    await untilWaiting(run, pending)
     return { pending, controller, exec, run }
   }
 

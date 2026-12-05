@@ -7,7 +7,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { describe, test } from 'node:test'
 import { optionalDshUrl } from 'fishball-test-helpers/sdk-location'
-import { SDK } from './support/sdk.mjs'
+import './support/sdk.mjs'
 import { SECTION_ORDER, fakeAgentCtx, fakeExec, fakeLogger } from './support/fakes.mjs'
 import { clientModule } from './support/settings-page.mjs'
 
@@ -24,6 +24,7 @@ const ADVISOR_ROW = Object.freeze({ id: 'fishball-consultant-advisor', name: 'fi
 const INSTANCE = Object.freeze({ service: 'fishballInstance', apiVersion: 2 })
 const FIELDS = Object.freeze({ subject: false, question: true, evidence: false })
 const ORDER = 4200
+const RETIRED_INJECTS = Object.freeze(['storage', 'storageDomain', 'connection'])
 const ANSWER = Object.freeze({ ok: true, advice: 'Prefer plan B.' })
 const QUESTION = 'Which migration is easier to roll back?'
 const CLIENT = Object.freeze({ row: 'plugins.row.config', editor: 'fishball.settings.editor', rowKeys: ['fishball-consultant#fishball-consultant', 'fishball-amenities#fishball-consultant'] })
@@ -35,7 +36,7 @@ describe('package', () => {
   })
 
   // The patch loader is the installed DSH's; DshPatchHelper is imported only when one is installed.
-  test('EP: the standalone patch inserts only the consultant row and its preset with the advisor plugin', { skip: optionalDshUrl('dsh-app-boot') ? false : SDK.skip }, async () => {
+  test('EP: the standalone patch inserts only the consultant row and its preset with the advisor plugin', { skip: optionalDshUrl('dsh-app-boot') ? false : 'no installed DSH patch loader' }, async () => {
     const { DshPatchHelper } = await import('fishball-test-helpers/dsh-patch')
     const patch = new DshPatchHelper()
     const rows = patch.insertedRows(await patch.load(path.join(PACKAGE_DIR, MANIFEST.dsh.bundle.patch)))
@@ -58,6 +59,8 @@ describe('entry', () => {
   test('ST: a compatible instance gets one manager setup that mounts only consultant_ask; nothing is reported missing', async () => {
     assert.equal(entry.name, NAME)
     assert.ok(entry.Config)
+    const injected = Array.isArray(entry.inject) ? entry.inject : Object.keys(entry.inject ?? {})
+    assert.deepEqual(injected.filter((name) => RETIRED_INJECTS.includes(name)), [])
     const setups = []
     const { ctx, warnings } = rowCtx({ [INSTANCE.service]: instance(setups) })
     entry.apply(ctx, {})

@@ -24,6 +24,8 @@ export const ASK_FIELDS = Object.freeze([
   Object.freeze({ name: 'question', required: true, bytes: 4096, description: 'The one question to answer, self-contained' }),
   Object.freeze({ name: 'evidence', required: false, bytes: 8192, description: 'Optional facts, excerpts or earlier advice the consultant needs' }),
 ])
+/** A field's advertised description: its own text and its byte cap. */
+export const describeField = ({ description, bytes }) => description + ' (at most ' + bytes + ' UTF-8 bytes).'
 export const TEXT_BLOCK = 'text'
 export const STOP = Object.freeze({ completed: 'completed', aborted: 'aborted' })
 export const PROMPT = Object.freeze({

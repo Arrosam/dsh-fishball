@@ -8,6 +8,7 @@ import {
   ADVICE, AGENT, CODE, Consultation, EMPTY_REFUSAL, EVIDENCE, QUESTION, ROUTE, STOP, SUBJECT,
   assertRefusal, codeError, completed, text,
 } from './support/consultation.mjs'
+import { INCOMPLETE_ROUTES, NORMALIZED_ROUTES } from './support/routes.mjs'
 
 const LIMIT_BYTES = Object.freeze({ subject: 256, question: 4096, evidence: 8192 })
 const EMOJI = '\u{1F600}'
@@ -18,11 +19,7 @@ const ONE_CHAR = 'x'
 const PARTIAL = 'Half an answer'
 const DIAGNOSTIC = Object.freeze({ message: 'provider overloaded' })
 const CONFIGURE_MESSAGE = 'Configure the consultant model in Plugins \u2192 fishball-consultant.'
-const EFFORT = 'high'
 const NON_TEXT = Object.freeze([{ type: 'image', data: 'ignored-bytes' }, { type: 'tool-use', text: 'ignored text of a non-text block' }])
-/** Saved values the consultant cannot run: unset, empty, the retired string form, partial, wrong types. */
-const INCOMPLETE_ROUTES = Object.freeze([undefined, {}, ROUTE.provider + '/' + ROUTE.model, { provider: ROUTE.provider }, { model: ROUTE.model },
-  { provider: 1, model: ROUTE.model }, { ...ROUTE, reasoningEffort: 5 }])
 
 /** A string of exactly n UTF-8 bytes of emoji, filled up with ASCII. */
 const ofBytes = (n) => EMOJI.repeat(Math.floor(n / EMOJI_BYTES)) + ONE_CHAR.repeat(n % EMOJI_BYTES)
@@ -71,11 +68,7 @@ describe('model route', () => {
   })
 
   test('EP: the child runs the trimmed route; a blank effort is omitted', async () => {
-    const rows = [
-      [{ provider: PAD + ROUTE.provider + PAD, model: PAD + ROUTE.model, reasoningEffort: EFFORT + PAD }, { ...ROUTE, reasoningEffort: EFFORT }],
-      [{ ...ROUTE, reasoningEffort: PAD }, ROUTE],
-    ]
-    for (const [route, options] of rows) {
+    for (const [route, options] of NORMALIZED_ROUTES) {
       const c = new Consultation({ route })
       await c.answer(completed(ADVICE))
       assert.deepEqual(c.subagents.calls[0].agentOptions, options)
@@ -106,6 +99,7 @@ describe('host', () => {
     const c = new Consultation()
     assertRefusal(assert, await c.askValid({ signal: new AbortController().signal }), CODE.unavailable)
     assertRefusal(assert, await c.askValid(fakeExec(undefined).exec), CODE.unavailable)
+    assertRefusal(assert, await c.askValid({ agent: AGENT }), CODE.unavailable)
     assert.equal(c.subagents.calls.length, 0)
   })
 

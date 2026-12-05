@@ -4,6 +4,7 @@
 import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
 import { SDK } from './support/sdk.mjs'
+import { INCOMPLETE_ROUTES, NORMALIZED_ROUTES } from './support/routes.mjs'
 import { FORM, PAGE, encode, openPage } from './support/settings-page.mjs'
 
 const { Config, readModel } = await import('../src/config.js')
@@ -17,6 +18,27 @@ const ROUTE = Object.freeze({ provider: 'p', model: 'm', reasoningEffort: 'low' 
 const MISSING = Object.freeze({ provider: 'gone', model: 'old' })
 const ready = (value, writable = true) => ({ form: { status: FORM.ready, value: { [PAGE.field]: value }, writable } })
 
+describe('the row Config', () => {
+  test('EP: the volatile model field parses unset, a route with or without effort, and the retired string as unset', { skip: SDK.skip }, () => {
+    assert.equal(Config.dict?.[PAGE.field]?.meta?.volatile, true)
+    assert.equal(typeof Config({ model: ROUTE })[PAGE.field].get, 'function', 'a live reference')
+    for (const [model, read] of [[undefined, {}], [MISSING, MISSING], [ROUTE, ROUTE], ['review-provider/review-model', {}]]) {
+      assert.deepEqual(readModel(Config(model === undefined ? {} : { model })), read, JSON.stringify(model))
+    }
+  })
+
+  test('DT: readModel reads a live reference at each call, a plain value, or undefined', () => {
+    let current = MISSING
+    const live = { model: { get: () => current } }
+    assert.equal(readModel(live), MISSING)
+    current = ROUTE
+    assert.equal(readModel(live), ROUTE)
+    assert.equal(readModel({ model: ROUTE }), ROUTE)
+    assert.equal(readModel({}), undefined)
+    assert.equal(readModel(undefined), undefined)
+  })
+})
+
 describe('saved route as the consultant reads it', () => {
   test('a padded saved route matches its catalog entry and keeps its effort control', async () => {
     const page = openPage(ready({ provider: ' p ', model: 'm  ', reasoningEffort: ' low ' }))
@@ -28,11 +50,34 @@ describe('saved route as the consultant reads it', () => {
     assert.deepEqual(page.roles(PAGE.status), ['ready'])
   })
 
-  test('a non-string effort is a malformed route: the page reads off, as consultant_ask does', async () => {
-    const page = openPage(ready({ provider: 'p', model: 'm', reasoningEffort: 5 }))
-    await page.resolveCatalog(CATALOG)
-    assert.deepEqual(page.roles(PAGE.status), ['off'])
+  test('the page reads off exactly for the routes consultant_ask refuses, and selects the route it runs', async () => {
+    for (const route of INCOMPLETE_ROUTES) {
+      const page = openPage(ready(route))
+      await page.resolveCatalog(CATALOG)
+      assert.deepEqual(page.roles(PAGE.status), ['off'], JSON.stringify(route))
+    }
+    for (const [route, runs] of NORMALIZED_ROUTES) {
+      const page = openPage(ready(route))
+      await page.resolveCatalog(CATALOG)
+      assert.deepEqual([page.selects()[0].props.value, page.roles(PAGE.status)], [encode(runs.provider, runs.model), ['ready']], JSON.stringify(route))
+    }
   })
+
+  test('a saved effort the selected model does not offer is reported', async () => {
+    const page = openPage(ready({ ...ROUTE, reasoningEffort: 'max' }))
+    await page.resolveCatalog(CATALOG)
+    assert.ok(page.text().includes('effortUnavailable max'))
+  })
+})
+
+test('placements: the Configure page carries the guidance, the Settings editor only a heading', async () => {
+  const GUIDE = ['effortNote', 'modelNote', 'howText']
+  for (const [settings, shown, hidden] of [[false, GUIDE, ['title']], [true, ['title'], GUIDE]]) {
+    const page = openPage({ ...ready(ROUTE), settings })
+    await page.resolveCatalog(CATALOG)
+    for (const key of shown) assert.ok(page.text().includes(key), key + ' shown, settings ' + settings)
+    for (const key of hidden) assert.ok(!page.text().includes(key), key + ' hidden, settings ' + settings)
+  }
 })
 
 describe('loading and unknown states are not decisions', () => {
@@ -72,27 +117,6 @@ describe('loading and unknown states are not decisions', () => {
     assert.deepEqual(page.options(model).find(([value]) => value === model.props.value), [encode('gone', 'old'), 'stored gone / old', true])
   })
 })
-describe('the row Config', () => {
-  test('EP: the volatile model field parses unset, a route with or without effort, and the retired string as unset', { skip: SDK.skip }, () => {
-    assert.equal(Config.dict?.[PAGE.field]?.meta?.volatile, true)
-    assert.equal(typeof Config({ model: ROUTE })[PAGE.field].get, 'function', 'a live reference')
-    for (const [model, read] of [[undefined, {}], [MISSING, MISSING], [ROUTE, ROUTE], ['review-provider/review-model', {}]]) {
-      assert.deepEqual(readModel(Config(model === undefined ? {} : { model })), read, JSON.stringify(model))
-    }
-  })
-
-  test('DT: readModel reads a live reference at each call, a plain value, or undefined', () => {
-    let current = MISSING
-    const live = { model: { get: () => current } }
-    assert.equal(readModel(live), MISSING)
-    current = ROUTE
-    assert.equal(readModel(live), ROUTE)
-    assert.equal(readModel({ model: ROUTE }), ROUTE)
-    assert.equal(readModel({}), undefined)
-    assert.equal(readModel(undefined), undefined)
-  })
-})
-
 describe('picking writes the whole field', () => {
   const p = (model, reasoningEffort) => ({ provider: 'p', model, ...(reasoningEffort && { reasoningEffort }) })
   /** [saved route, select (0 model, 1 effort), picked value, expected writes]. */

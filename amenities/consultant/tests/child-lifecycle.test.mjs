@@ -2,16 +2,28 @@
 // once whatever the outcome and before answering, cancellation, and independent concurrent asks.
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
+import { settle } from 'fishball-test-helpers/wait'
 import { FakeSubagents, fakeExec, fakeLogger } from './support/fakes.mjs'
 import {
   ADVICE, AGENT, CODE, Consultation, EMPTY_REFUSAL, EVIDENCE, QUESTION, ROUTE, STOP, SUBJECT,
-  assertRefusal, codeError, completed,
+  assertRefusal, codeError, completed, untilWaiting,
 } from './support/consultation.mjs'
 
 const SPEC = Object.freeze({ provider: 'spawn', agentPreset: 'fishball-consultant', delivery: 'caller' })
 const ABSENT_SPEC_KEYS = Object.freeze(['name', 'outputSchema', 'childId'])
 const START_CODE = 'CHILD_START_REFUSED'
 const RETURNED = 'returned'
+
+/**
+ * A cancelled consultation still answers only with its child's result. Absence of an answer can only
+ * be observed after letting pending work run, hence the one bounded settle here.
+ */
+async function assertUnanswered(pending) {
+  let answered = false
+  pending.then(() => { answered = true })
+  await settle()
+  assert.equal(answered, false, 'answered before the child result settled')
+}
 
 test('EP: startActivation gets the spawn spec once, with the calling agent as parent, the route and the call signal', async () => {
   const c = new Consultation()
@@ -82,6 +94,7 @@ test('ST: cancelling while waiting disposes at once, before the result settles; 
   assert.equal(run.disposals, 0)
   controller.abort()
   assert.equal(run.disposals, 1, 'disposed on abort')
+  await assertUnanswered(pending)
   run.result.resolve({ output: [], stopReason: STOP.aborted })
   const value = await pending
   assertRefusal(assert, value, CODE.failed)
@@ -94,8 +107,9 @@ test('ST: a call cancelled while its child was starting disposes the child as so
   const c = new Consultation({ subagents: new FakeSubagents({ onStart: () => controller.abort() }) })
   const pending = c.ask({ question: QUESTION }, exec)
   const [run] = c.subagents.runs
-  await run.waiting.promise
+  await untilWaiting(run, pending)
   assert.equal(run.disposals, 1, 'disposed though no abort event fires after the start')
+  await assertUnanswered(pending)
   run.result.reject(codeError('CHILD_LOST'))
   assertRefusal(assert, await pending, CODE.failed)
   assert.equal(run.disposals, 1)
