@@ -170,16 +170,18 @@ export async function launchChromium() {
   }
 }
 
-/** One tab's face: evaluate, trusted mouse and key input, resize, close. */
+/** One tab's face: evaluate/call, trusted mouse and key input, resize, close. */
 function tabFace(devtools, targetId, sessionId) {
+  const evaluate = async (expression) => {
+    const result = await devtools.send('Runtime.evaluate', { expression, awaitPromise: true, returnByValue: true }, sessionId)
+    if (result.exceptionDetails) throw new Error('page evaluation failed: ' + (result.exceptionDetails.exception?.description ?? result.exceptionDetails.text))
+    return result.result.value
+  }
   return {
-    targetId, sessionId,
+    targetId, sessionId, evaluate,
     resize: (width, height) => devtools.send('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 1, mobile: false }, sessionId),
-    async evaluate(expression) {
-      const result = await devtools.send('Runtime.evaluate', { expression, awaitPromise: true, returnByValue: true }, sessionId)
-      if (result.exceptionDetails) throw new Error('page evaluation failed: ' + (result.exceptionDetails.exception?.description ?? result.exceptionDetails.text))
-      return result.result.value
-    },
+    /** `fn` (a function or its source) applied in the page to `args` passed as JSON; its JSON value. */
+    call: (fn, ...args) => evaluate('(' + fn + ')(' + args.map((a) => JSON.stringify(a)).join(',') + ')'),
     /** A real (trusted, user-activating) mouse click at viewport coordinates. */
     async click(x, y, button = 'left') {
       for (const type of ['mousePressed', 'mouseReleased']) await devtools.send('Input.dispatchMouseEvent', { type, x, y, button, clickCount: 1 }, sessionId)
@@ -194,16 +196,31 @@ function tabFace(devtools, targetId, sessionId) {
   }
 }
 
-/** Open a new tab (attached, flat session) at `url`; `platform` overrides navigator.platform. */
-export async function openTab(devtools, url, { platform } = {}) {
+/**
+ * A new blank tab attached in a flat session, NOT navigated: its face plus `navigate(url)`, so a caller
+ * configures it first (cookies, domains, viewport, event listeners) and observes from the first request.
+ * `platform` overrides navigator.platform. A failure once the target exists closes it again.
+ */
+export async function attachTab(devtools, { platform } = {}) {
   const { targetId } = await devtools.send('Target.createTarget', { url: BROWSER.blank })
-  const { sessionId } = await devtools.send('Target.attachToTarget', { targetId, flatten: true })
-  if (platform) {
-    const { userAgent } = await devtools.send('Browser.getVersion')
-    await devtools.send('Emulation.setUserAgentOverride', { userAgent, platform }, sessionId)
+  try {
+    const { sessionId } = await devtools.send('Target.attachToTarget', { targetId, flatten: true })
+    if (platform) {
+      const { userAgent } = await devtools.send('Browser.getVersion')
+      await devtools.send('Emulation.setUserAgentOverride', { userAgent, platform }, sessionId)
+    }
+    return { ...tabFace(devtools, targetId, sessionId), navigate: (url) => devtools.send('Page.navigate', { url }, sessionId) }
+  } catch (error) {
+    await devtools.send('Target.closeTarget', { targetId }).catch(() => {})
+    throw error
   }
-  await devtools.send('Page.navigate', { url }, sessionId)
-  return tabFace(devtools, targetId, sessionId)
+}
+
+/** Open a new tab (attached, flat session) at `url`; `platform` overrides navigator.platform. */
+export async function openTab(devtools, url, options) {
+  const tab = await attachTab(devtools, options)
+  try { await tab.navigate(url) } catch (error) { await tab.close(); throw error }
+  return tab
 }
 
 /** A content type from a file name (`.js`, `.mjs`, `.css`, `.html`), else text. */
@@ -287,17 +304,15 @@ export async function measure(html, expression, arg, viewport) {
 
 /** `measure` in a browser the caller already holds (a startEnvironment's `devtools`): no second Chromium. */
 export async function measureIn(devtools, html, expression, arg, viewport) {
-  const { targetId } = await devtools.send('Target.createTarget', { url: BROWSER.blank })
+  const tab = await attachTab(devtools)
   try {
-    const { sessionId } = await devtools.send('Target.attachToTarget', { targetId, flatten: true })
-    const tab = tabFace(devtools, targetId, sessionId)
     if (viewport) await tab.resize(viewport.width, viewport.height)
-    await devtools.send('Page.enable', {}, sessionId)
-    const { frameTree } = await devtools.send('Page.getFrameTree', {}, sessionId)
-    await devtools.send('Page.setDocumentContent', { frameId: frameTree.frame.id, html }, sessionId)
-    return await tab.evaluate(`(${expression})(${JSON.stringify(arg)})`)
+    await devtools.send('Page.enable', {}, tab.sessionId)
+    const { frameTree } = await devtools.send('Page.getFrameTree', {}, tab.sessionId)
+    await devtools.send('Page.setDocumentContent', { frameId: frameTree.frame.id, html }, tab.sessionId)
+    return await tab.call(expression, arg)
   } finally {
-    await devtools.send('Target.closeTarget', { targetId }).catch(() => {})
+    await tab.close()
   }
 }
 
