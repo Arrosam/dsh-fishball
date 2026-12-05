@@ -11,7 +11,6 @@
     "fishball-heartbeat": "1.1.0-alpha.1",
     "fishball-taskboard": "1.1.0-alpha.1",
     "fishball-consultant": "1.1.0-alpha.1",
-    "fishball-amenities": "1.1.0-alpha.1",
     "fishball-mail-triage": "1.1.0-alpha.1"
   },
   "devDependencies": {
