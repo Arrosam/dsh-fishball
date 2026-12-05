@@ -472,8 +472,9 @@ On a trusted `turn-finished` (`events.observeTurnFinished`) of a session with ac
 - exactly one plain model request per return (the user, 2026-11-29: "a simple single-turn request that
   only updates the task board"): DSH's `llm.prepareCall` and one stream, no agent loop, no session, no
   tool declarations, no retry, no subagent, no message and no wake. It sends the fixed instructions as
-  the system text and one user message, the JSON `{tasks:[{id, title, status, note}], report}`
-  (`<`/`｜` escaped; over 8192 bytes → skipped `input-budget`, never trimmed). A model that offers
+  the system text and one user message, the JSON `{tasks:[{id, title, status, note, step?: {id, name}}], report}`
+  (`step`: the procedure step the returning session's binding to that task names, if any; the settings'
+  privacy note discloses it, the owner, 2026-12-06) (`<`/`｜` escaped; over 8192 bytes → skipped `input-budget`, never trimmed). A model that offers
   reasoning off gets it off and `maxTokens` 1024; one that cannot gets `maxTokens` 8192 as reasoning
   headroom, while the visible answer stays capped at 1024 tokens' worth of bytes. A reply that ends in
   tool calls or at max-tokens, or carries any other chunk, is `invalid-output`;

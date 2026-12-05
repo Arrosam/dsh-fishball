@@ -356,7 +356,7 @@ window.__ModuleLoader__.load({
       'wake.next-step': 'Needs a session',
       // Settings.
       updaterModel: 'Auto-update model', updaterOff: 'Off (no automatic updates)',
-      updaterPrivacy: 'When on, each time a session attached to a task returns, its final report and the attached tasks’ titles, notes and status are sent to this model. It only adds to notes; it never changes a status. Off: no request is made; Fishball is still woken.',
+      updaterPrivacy: 'When on, each time a session attached to a task returns, its final report and the attached tasks’ titles, notes and status, and the procedure step (id and name) each task is bound to, are sent to this model. It only adds to notes; it never changes a status. Off: no request is made; Fishball is still woken.',
       modelsFailed: 'Could not load the models. Try again later.',
       settingSaved: 'Setting saved.',
       paused: 'Paused by your Stop: tasks do not wake Fishball until you send it a message or resume.', resume: 'Resume',
@@ -423,7 +423,7 @@ window.__ModuleLoader__.load({
       'step.pending': '待开始', 'step.open': '进行中', 'step.review': '待你复核', 'step.done': '已完成', 'step.skipped': '已跳过',
       'wake.next-step': '需要会话',
       updaterModel: '自动更新模型', updaterOff: '关闭（不自动更新）',
-      updaterPrivacy: '开启后，每当关联到任务的会话返回，它的最终回报以及所关联任务的标题、备注和状态会发送给此模型。它只追加备注，从不更改状态。关闭时不发出任何请求，Fishball 仍会被唤醒。',
+      updaterPrivacy: '开启后，每当关联到任务的会话返回，它的最终回报以及所关联任务的标题、备注和状态，以及每个任务绑定的流程步骤（编号和名称）会发送给此模型。它只追加备注，从不更改状态。关闭时不发出任何请求，Fishball 仍会被唤醒。',
       modelsFailed: '无法载入模型列表，请稍后重试。',
       settingSaved: '设置已保存。',
       paused: '已因你的停止而暂停：在你给 Fishball 发消息或恢复之前，任务不会唤醒它。', resume: '恢复',
