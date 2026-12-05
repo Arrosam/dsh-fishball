@@ -1962,6 +1962,7 @@ window.__ModuleLoader__.load({
           here === board.defaultProjectId ? null : iconButton(t('deleteProject'), IconTrashOutlineRegular, previewDelete, { [HOOK.action]: BOARD.action.deleteProject, disabled: write.busy }),
           settings),
       },
+      h(FolderRows, { view, children }),
       h(StatusSections, { view, tasks: direct }),
       children.length === 0 && direct.length === 0 ? h(Empty, { t }) : null,
       deleting ? h(ProjectDeleteDialog, { view, preview: deleting }) : null))
