@@ -51,7 +51,10 @@ This board is first published in `1.1.0-alpha.1` ([recovered releases](<../../do
 | path | what |
 |---|---|
 | `index.js` | the row: store, reset, routes; while core is bound: tools, guide, reminder, observers, scheduler, page topic |
-| `client.js` | the Task board tab (browser half) |
+| `client.js` | the Task board tab (browser half): the entry, which loads its parts and starts the tab |
+| `client.resources.js`, `client.kit.js`, `client.style.js` | the browser constants and copy (en/zh); the shared kit (requests, write outcomes, primitives); the style sheet |
+| `client.feed.js`, `client.directory.js` | the board feed; the screen frame, directory and scrollport (places, scroll, focus) |
+| `client.home.js`, `client.cards.js`, `client.procedure.js`, `client.review.js`, `client.settings.js`, `client.board.js` | Home; a Project page's cards; procedures; review decisions and the chat review row; settings; the manager's board and the registrations |
 | `src/board.js`, `src/rules.js`, `src/tasks.js` | task/memo rules; the status rules; bindings, activity and host-forced statuses |
 | `src/projects.js` | Projects: names, paths, counts, the deletion scope and its fence |
 | `src/wake.js`, `src/scheduler.js` | reminder eligibility, wake text and delivery |
