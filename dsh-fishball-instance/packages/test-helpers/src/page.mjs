@@ -14,14 +14,15 @@
 import fs from 'node:fs'
 import path from 'node:path'
 import { pathToFileURL } from 'node:url'
+import { settle as settleRounds } from 'dsh-test-support/wait'
 import { createBrowserSandbox } from './browser-sandbox.mjs'
 import { applyPlugins, moduleTable } from './client-graph.mjs'
 import { PAGE } from './constants.mjs'
 import { createReactShim, findAll, textOf } from './react-shim.mjs'
 import { cordisOf } from './sdk.mjs'
 
-const settleOnce = () => new Promise((resolve) => setImmediate(resolve))
-export async function settle(rounds = PAGE.settleRounds) { for (let i = 0; i < rounds; i++) await settleOnce() }
+/** Let the page's pending promise chains and immediates run (`rounds` event-loop turns). */
+export const settle = (rounds = PAGE.settleRounds) => settleRounds(rounds)
 
 /**
  * The page services `slots` and `locale` as DSH's renderer and locale client expose them

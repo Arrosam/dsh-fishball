@@ -14,7 +14,6 @@ export const SDK = Object.freeze({
   versions: Object.freeze(['0.2.2-rc.3']),
   nodeModules: 'node_modules',
   entry: path.join('lib', 'index.js'),
-  packageFile: 'package.json',
   /** Only DSH's own packages are taken from the selected SDK. */
   scope: '@deepseek-ai/',
   /** Query tag that binds one module graph to one installed SDK version. */
@@ -22,9 +21,6 @@ export const SDK = Object.freeze({
   cordisEntry: path.join('@deepseek-ai', 'cordis', 'lib', 'index.js'),
   frontendAssets: path.join('@deepseek-ai', 'dsh-web-frontend', 'dist', 'assets'),
 })
-
-/** The React stand-in's runaway guard. */
-export const SHIM = Object.freeze({ renderGuard: 200 })
 
 /** What a scripted DSH page offers a classic client script. */
 export const PAGE = Object.freeze({

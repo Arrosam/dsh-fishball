@@ -10,5 +10,8 @@
   },
   "scripts": {
     "test": "node ../../scripts/test-package.mjs"
+  },
+  "devDependencies": {
+    "dsh-test-support": "1.0.0-alpha.1"
   }
 }

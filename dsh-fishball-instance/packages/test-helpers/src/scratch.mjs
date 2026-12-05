@@ -1,39 +1,18 @@
 /**
- * Scratch space and leak sweeps. Every recursive delete is guarded: only a folder a helper made under
- * the canonical OS temp dir, with the helpers' prefix, is ever removed.
+ * Scratch space and leak sweeps. `cleanups`, `tempRoot` and `canonicalTmp` are dsh-test-support's
+ * (./scope, ./temp-dirs): its one guarded recursive delete removes only a folder it made under the
+ * canonical OS temp dir.
  */
-import assert from 'node:assert/strict'
 import fs from 'node:fs'
-import os from 'node:os'
 import path from 'node:path'
+import { tempRoot as tempRootWith } from 'dsh-test-support/temp-dirs'
 import { SCRATCH } from './constants.mjs'
-/** The canonical OS temp dir (`/private/var/...` on macOS), with no trailing separator. */
-export const canonicalTmp = () => fs.realpathSync(os.tmpdir()).replace(/\/+$/, '')
 
-/**
- * One cleanup stack per test, run last-in first-out from a single `t.after`, so a host closes before
- * its connector stops and before its temp root is removed.
- */
-export function cleanups(t) {
-  const stack = []
-  t.after(async () => {
-    const errors = []
-    for (const fn of stack.reverse()) { try { await fn() } catch (error) { errors.push(error) } }
-    if (errors.length > 0) throw errors[0]
-  })
-  return { defer: (fn) => { stack.push(fn) } }
-}
+export { canonicalTmp } from 'dsh-test-support/temp-dirs'
+export { cleanups } from 'dsh-test-support/scope'
 
-/** A fresh temp root removed by `scope`'s cleanup (the one recursive delete, guarded). */
-export function tempRoot(scope, prefix = SCRATCH.prefix) {
-  const base = canonicalTmp()
-  const root = fs.mkdtempSync(path.join(base, prefix))
-  scope.defer(() => {
-    assert.ok(path.dirname(root) === base && path.basename(root).startsWith(prefix), 'refusing to remove ' + root)
-    fs.rmSync(root, { recursive: true, force: true })
-  })
-  return root
-}
+/** A fresh temp root removed by `scope`'s cleanup, named with the helpers' prefix by default. */
+export const tempRoot = (scope, prefix = SCRATCH.prefix) => tempRootWith(scope, prefix)
 
 /**
  * Every regular file under `dir` (not following links), as `[path, latin1 text]`. A file that

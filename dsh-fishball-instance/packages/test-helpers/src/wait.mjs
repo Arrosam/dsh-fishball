@@ -3,6 +3,7 @@
  * comes shows as a hang, never as a pass (docs/testing/writing-tests.md "No time limits"). Turns are
  * setImmediate turns, which the cases' timer mocks never replace.
  */
+import { spin as turn } from 'dsh-test-support/wait'
 
 export const WAIT = Object.freeze({
   /** How many turns `drain` lets pass by default. */
@@ -32,8 +33,8 @@ export function hold() {
   return { reached: entered.promise, open: () => opened.open(), enter, wait: (value) => async () => { await enter(); return value } }
 }
 
-/** One event-loop turn. */
-export const turn = () => new Promise((resolve) => setImmediate(resolve))
+/** One event-loop turn (dsh-test-support's `spin`). */
+export { turn }
 
 /** Wait until `cond()` (sync or async) holds, taking `step()` (default one turn) between checks. */
 export async function until(cond, step = turn) {
