@@ -24,7 +24,7 @@ Counts are the pre-merge baseline for entries present before the staging port. S
 | `bridge.test.mjs` | [bridge/](<bridge/README.md>) | the façade: offered tools and names, call gates, X12 bridge, X8 attention, `attachment_read` as an image | EXT-UC-02/04, EXT-DT-03, F-FACADE, K2-AMEND-1, RFIX-F13-* | 58 |
 | `child-plugins.test.mjs` | [child-plugins/](<child-plugins/README.md>) | which mode row core's patch turns on, instance-run child or standalone (DESIGN §28) | CP-R1-01…09 | 7 |
 | `contracts.test.mjs` | [contracts/](<contracts/README.md>) | `contracts/` against the vendored connector K1/K2 and DSH's grammars; no generated schema | K3a-*, K3a-MULTI-*, K3a-MULTI-SEC-*, OWN-ARCH | 99 |
-| `events.test.mjs` | [events/](<events/README.md>) | interception, acceptance ledger, one wake per event, presenter retry, crash recovery, per-target tuples, wake batching | EVT-*, MULTI-EVT-*, RFIX-F11/F14-*, WAKE-EVT-* | 163 |
+| `events.test.mjs` | [events/](<events/README.md>) | interception, acceptance ledger, one wake per event, presenter retry, crash recovery, per-target tuples, wake batching | EVT-*, MULTI-EVT-*, RFIX-F11/F14-*, WAKE-EVT-*, TURN-OBSERVER, R3-CORE-* | 116 |
 | `identity.test.mjs` | [identity/](<identity/README.md>) | identity and pairing against a fake connector | AUTH-*, NAME-*, HOST-UC-04, TOKEN-REVOKED, OWN-NAME | 30 |
 | `link-save.test.mjs` | [link-save/](<link-save/USE-CASES.md>) | saved credentials and Connect over DSH's real credential store and authorization | REM-UC/ST-*, FLS-*, EFIX3-LS-*, MULTI-CRED-*, RFIX-F01/F10/F16-* | 54 |
 | `link.test.mjs` | [link/](<link/README.md>) | the MCP link: target URL classes, status, drop and return, where the secret may go, client-import failures | REM-UC-02, REM-EP-01, REM-DT-01, F-LINK, LNK-FIX3-*, RFIX-F02/F03/F04-* | 40 |
@@ -37,7 +37,7 @@ Counts are the pre-merge baseline for entries present before the staging port. S
 | `skills.test.mjs` | [skills/](<skills/README.md>) | private Skills tools, provider and confined store | SK-UC/EP/BVA/DT/ST-* (one row per scenario, every id named) | 45 |
 | `start-panels.test.mjs` | — | Fishball Start entries and workspace-files guards against real DSH | START-PANELS-DT-01 | 3 scenarios |
 | `status.test.mjs` | [status/](<status/README.md>) | the status snapshot, strip line, set check, guards notice, gentle tools notice | UC-STATUS-*, F-STATUS-*, MULTI-STATUS-*, TOOLS-*, PLAT-*, HOST-DT, REM-DT | 42 |
-| `wire.test.mjs` | [wire/](<wire/README.md>) | the main row in a booted standalone DSH, multiple targets, hosted lifecycle, retirement, running sessions, brand config, wake from the manager | WIRE-*, MULTI-TGT/HOST/CRED/NAME/TOOL/CONN/SVC/EVT-SYS/ASK-SYS-*, MULTI-LIFE-*, MULTI-1-FIX, SESSIONS(-WATCH), BRAND-CONFIG-*, WAKE-SYS-* | 137 |
+| `wire.test.mjs` | [wire/](<wire/README.md>) | the main row in a booted standalone DSH, multiple targets, hosted lifecycle, retirement, running sessions, brand config, wake from the manager | WIRE-*, MULTI-TGT/HOST/CRED/NAME/TOOL/CONN/SVC/EVT-SYS/ASK-SYS-*, MULTI-LIFE-*, MULTI-1-FIX, SESSIONS(-WATCH), BRAND-CONFIG-*, WAKE-SYS-*, PERMISSION-NODIRECT, GUARD-*, CORE-WIRE-B1 | 128 |
 
 ## Regression rows
 

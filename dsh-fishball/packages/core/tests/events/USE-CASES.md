@@ -29,13 +29,13 @@ Authority: the user-approved wake-batching design relayed 2026-11-21 (items 1–
 | Row | Technique | Oracle |
 | --- | --- | --- |
 | WAKE-EVT-EP-00 contract / no batching option | EP | WAKE.defaults = 10 s, 20, the listed classes; without `batching` a message waits the 10 s default |
-| WAKE-EVT-EP-01 <type> (9 K1 types, drift, other contributed) | EP | alone: no delivery at window − 1 ms, one at the window |
-| WAKE-EVT-EP-02 state / settlement / retirement / timer | EP, ST | alone: never a turn, acked, recorded; the next wake delivery holds it; never starts or restarts the timer |
-| WAKE-EVT-DT-01 wake→silent / silent→wake / window / max batch | DT (live setting) | a changed `batching()` applies to the next event |
+| WAKE-EVT-EP-01 <type> (9 K1 types, drift, other contributed; unit) | EP | alone: no hand-over at window − 1 ms, one at the window |
+| WAKE-EVT-EP-02 state / settlement / retirement / timer (unit); state, system | EP, ST | alone: never a turn, acked, recorded; the next wake delivery holds it; never starts or restarts the timer |
+| WAKE-EVT-DT-01 wake→silent / silent→wake / window / max batch (unit) | DT (live setting) | a changed `batching()` applies to the next event |
 | WAKE-EVT-ST-01 main | ST | events at 0, 6, 12 s → nothing at 21.999 s, one turn at 22 s with all three |
-| WAKE-EVT-BVA-01 restart at window − 1 ms / window 0 / real clock | BVA | restart; window 0 = next idle; a real 1 s window is honoured |
-| WAKE-EVT-BVA-02 19 / 20 / 21 / silent not counted / max batch 1 | BVA | flush at the limit with TEXT.batchLimit(n); the 21st starts a new buffer |
-| WAKE-EVT-DT-02 wake / silent only / wake + silent / nothing (control) | DT | a user message clears the timer; one turn, one model step with the user text and every buffered event; no later turn |
+| WAKE-EVT-BVA-01 window 0 (unit) / real clock | BVA | restart; window 0 = next idle; a real 1 s window is honoured |
+| WAKE-EVT-BVA-02 19 / 20 / 21 / silent not counted / max batch 1 (unit); 21, system | BVA | flush at the limit with TEXT.batchLimit(n); the 21st starts a new buffer |
+| WAKE-EVT-DT-02 silent only / wake + silent / busy, user queued | DT | a user message clears the timer; one turn, one model step with the user text and every buffered event; no later turn |
 | WAKE-EVT-ST-02 admitted / Stop / restart while buffered | ST | ledger admitted once each; a Stop discards every record of the batch, acked once, no retry; buffered at close → delivered once after the restart |
 | WAKE-EVT-UC-01 interceptor first | UC | an interceptor keeps its event; only the Fishball branch is batched |
 | WAKE-SET-EP-01/02, BVA-01, CFG-01/02 | EP, BVA, DT | core's page shows and writes the three settings at nested paths; out-of-bounds → alert, no write; Config volatile and normalizing |

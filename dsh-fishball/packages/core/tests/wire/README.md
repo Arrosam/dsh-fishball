@@ -19,8 +19,10 @@ record); entry [../wire.test.mjs](<../wire.test.mjs>).
 | [lifecycle.mjs](<lifecycle.mjs>) | MULTI-LIFE-CRED-DT-01, -CRED-ST-02, -SAVE-ST-01, -DRAIN-ST-01..03 |
 | [retirement.mjs](<retirement.mjs>) | MULTI-1-FIX (with its sub-cases "replacement probe…", "live retry…") |
 | [running-sessions.mjs](<running-sessions.mjs>), [running-sessions-watch.mjs](<running-sessions-watch.mjs>), [running-sessions-subagents.mjs](<running-sessions-subagents.mjs>) | SESSIONS, SESSIONS-WATCH, SESSIONS-SUBAGENTS (unit and createTargets levels) |
-| [brand-config.mjs](<brand-config.mjs>) | BRAND-CONFIG-DT-01, -ST-01 |
+| [brand-config.mjs](<brand-config.mjs>) | BRAND-CONFIG-DT-01 (every stored value through core's Config and status, unit; one malformed cold start), -ST-01 |
 | [batch.mjs](<batch.mjs>) | WAKE-SYS-TOOL-01, -EP-01, -EP-02, -ST-01 |
+| [permission-handoff.mjs](<permission-handoff.mjs>) | PERMISSION-NODIRECT, MANAGED-WITHDRAW-DT-01, NOTICE-SYS-01 |
+| [guard-admission.mjs](<guard-admission.mjs>), [guard-override-silence.mjs](<guard-override-silence.mjs>) | CORE-WIRE-B1, GUARD-SILENT, GUARD-UPGRADE |
 
 ## How it is observed
 
@@ -55,6 +57,18 @@ record); entry [../wire.test.mjs](<../wire.test.mjs>).
 - WIRE-SYS: only the fishball-core composition stays; fishball-ui + core is an integration row. The
   board stand-in and broken-board compositions were dropped with fishball-board (the user, 2026-11-30). WIRE-EP-02 scans core's folder only (fishball-shared's own rule
   is fishball-shared's test).
+
+## Merged rows
+
+A booted DSH costs seconds, so rows with the same setup run in one world as one state path; each
+merged title names every id it carries: MULTI-TGT-EP-01 is in WIRE-SYS's shape row; MULTI-TGT-EP-03 and
+MULTI-CRED-EP-02 in MULTI-TGT-EP-02; MULTI-TGT-EP-04 in MULTI-TGT-DT-01; MULTI-NAME-EP-01, -EP-02, -ST-03,
+-ST-04, -ST-05 in MULTI-NAME-ST-02; MULTI-SVC-ST-01 in MULTI-TOOL-EP-01; MULTI-TOOL-EP-02 in
+MULTI-TOOL-BVA-01; MULTI-SVC-EP-01 in MULTI-ASK-SYS-01; MULTI-ASK-SYS-02 in MULTI-EVT-SYS-01 (window 0 s);
+MULTI-LIFE-CRED-DT-01 5 in its row 1; MULTI-LIFE-DRAIN-ST-03 in DRAIN-ST-01 core switched off; WAKE-SYS-TOOL-01
+offered and WAKE-SYS-EP-01 in WAKE-SYS-ST-01; PERMISSION-NODIRECT EP-01 and EP-02 in its DT-01;
+BRAND-CONFIG-DT-01 deepseek (cold start) in BRAND-CONFIG-ST-01. The MULTI-CONN rows share one booted world
+(each on its own fakes and targets).
 
 ## Integration rows (moved out)
 

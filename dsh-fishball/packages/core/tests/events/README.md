@@ -10,9 +10,12 @@ presenter retry and give-up, recovery after a crash, MULTI-1's per-target tuples
 | file | rows |
 |---|---|
 | [cases.mjs](<cases.mjs>) | EVT-UC-02, EVT-UC-03, EVT-EP-03, EVT-EP-05, EVT-DT-02…04, EVT-ST-02 (incl. the close() rows 5h–5k and the decisions of 2026-11-14) |
+| [discard-unit.mjs](<discard-unit.mjs>) | EVT-ST-02 12a stop / error / parent (the claiming turn's end; unit level) |
 | [rfix.mjs](<rfix.mjs>) | RFIX-F11-ST-01, RFIX-F14-DT-01 |
 | [multi.mjs](<multi.mjs>), [retired.mjs](<retired.mjs>) | MULTI-EVT-EP-01, -DT-01, -ST-01, MULTI-EVT-RETIRED-ST-01 |
-| [batch.mjs](<batch.mjs>) | WAKE-EVT-* (the wake batching design of 2026-11-21) |
+| [batch.mjs](<batch.mjs>) | WAKE-EVT-* system rows (the wake batching design of 2026-11-21): one per rule |
+| [batch-unit.mjs](<batch-unit.mjs>) | WAKE-EVT-EP-01, -EP-02, -DT-01, -BVA-01 window 0, -BVA-02: every value, over core's delivery list (unit level) |
+| [turn-observer.mjs](<turn-observer.mjs>) | TURN-OBSERVER |
 | [r3-redeliver.mjs](<r3-redeliver.mjs>) | R3-CORE-EVT-REDELIVER-ST-01 (teardown redelivery drops retired epochs; unit level) |
 | [r3-silent-backlog.mjs](<r3-silent-backlog.mjs>) | R3-CORE-EVT-SILENT-BVA-01 (150 000 silent events ride along; unit level) |
 | [r3-ledger-retention.mjs](<r3-ledger-retention.mjs>) | R3-CORE-LEDGER-RETENTION-ST-01 (prune reads the table only once a record may have expired; unit level) |
@@ -33,7 +36,7 @@ Crash rows ([crash.mjs](<crash.mjs>), [retired.mjs](<retired.mjs>)) SIGKILL a re
 reopen the same root in a second one (the child inherits FBTEST_DSH_VERSION). Wake batching runs on an
 injected fake clock (`fakeClock`); one row keeps the real clock.
 
-The R3-CORE rows (r3-*.mjs) are unit level instead: [unit-fakes.mjs](<unit-fakes.mjs>) composes core's real
+The R3-CORE rows (r3-*.mjs), batch-unit.mjs and discard-unit.mjs are unit level instead: [unit-fakes.mjs](<unit-fakes.mjs>) composes core's real
 ledger and delivery list over a Map-backed KvTable, fake quiet-window timers and a fake agent that plays
 DSH's claim, turn-end and idle events.
 
@@ -46,6 +49,15 @@ when they need the batching option (bridge/world.mjs does).
 EVT-ST-02 5h–5k (close() while an offer is in flight: f1dc747e, 0daf0370, 55cab94a), MULTI-EVT-RETIRED-ST-01
 (a721df21) and RFIX-F11 / RFIX-F14 (45e8d398) fail against the commit before each fix and pass now:
 see `.runtime/port/port-core-events-failures.md`.
+
+## Merged rows
+
+Rows with the same setup, input and oracle run once; the merged title names every id:
+EVT-UC-02 A2 and EVT-EP-03 5 are EVT-ST-02 6; EVT-EP-03 6 is EVT-UC-03 main; EVT-UC-03 A1 is EVT-DT-02 1;
+EVT-ST-02 5e / 5f are the EVT-DT-04 7 / 8 crashes (same scenario); MULTI-EVT-DT-01 2 is MULTI-EVT-EP-01 1;
+MULTI-EVT-EP-01 3 is MULTI-EVT-DT-01 3. The WAKE-EVT per-type, live-setting, window-0 and max-batch
+values and EVT-ST-02 12a error / parent are unit rows; one system row per rule stays (EP-00 no batching
+option, EP-02 state, ST-01, BVA-01 real clock, BVA-02 21, DT-02, ST-02, UC-01, 12a stop).
 
 ## Not ported
 
