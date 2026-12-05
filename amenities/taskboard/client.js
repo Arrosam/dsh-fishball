@@ -1675,6 +1675,8 @@ window.__ModuleLoader__.load({
 
       getSnapshotBeforeUpdate(previous) {
         const root = this.root.current
+        // A move to another place owns the offset: the one Back returns to, else the top (ManagerBoard visit).
+        if (previous.place !== this.props.place) return { jump: this.props.restore.current ?? 0 }
         if (!root || !this.props.active || !previous.active || root.clientHeight === 0) return null
         const before = taskStates(previous.board)
         const next = taskStates(this.props.board)
@@ -1710,6 +1712,11 @@ window.__ModuleLoader__.load({
       componentDidUpdate(_previous, _state, snapshot) {
         const root = this.root.current
         if (!snapshot) return
+        if (snapshot.jump !== undefined) {
+          this.props.restore.current = undefined
+          if (root) root.scrollTop = snapshot.jump
+          return
+        }
         const { rows, visible, rect, active, status, offset } = snapshot
         const live = new Map(visibleNodes(root, HOOK.task, HOOK.sectionToggle).map((node) => {
           const { hook, value } = markOf(node)
@@ -1843,9 +1850,6 @@ window.__ModuleLoader__.load({
       const clock = React.useMemo(() => clockOf(board, language), [board.timeZone, board.now, language])
       const navigated = React.useRef(false)
       React.useLayoutEffect(() => {
-        const offset = restore.current
-        restore.current = undefined
-        if (offset !== undefined && scrollRoot.current) scrollRoot.current.scrollTop = offset
         if (!navigated.current) return
         navigated.current = false
         heading.current?.focus({ preventScroll: true })
@@ -1874,7 +1878,7 @@ window.__ModuleLoader__.load({
       ]
       const lines = [lost ? { text: closed ? t('closed') : t('lost') } : null, write.outcome ? { text: write.outcome.text, error: write.outcome.error } : null]
       // Each screen is keyed by its name, so switching remounts its frame and its heading takes the focus.
-      const framed = (content) => h(BoardPane, { ref: pane, rootRef: scrollRoot, active: screen === BOARD.screen.board, board, heading }, content,
+      const framed = (content) => h(BoardPane, { ref: pane, rootRef: scrollRoot, place: placeOf(screen, here), restore, active: screen === BOARD.screen.board, board, heading }, content,
         tip ? h('div', { className: S.quoteTip, role: 'status', [HOOK.quoteTip]: true, style: { left: tip.x, top: tip.y } }, t('quotedTip')) : null)
       // A screen's Back returns to the board place it was opened from, as that place was left.
       const toBoard = { label: t('back'), onClick: () => go(BOARD.screen.board, true) }
