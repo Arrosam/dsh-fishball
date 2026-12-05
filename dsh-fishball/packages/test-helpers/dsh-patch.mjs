@@ -1,0 +1,76 @@
+/**
+ * A bundle patch as the current DSH reads it, for the static rows of several packages: parsed by
+ * dsh-app-boot `loadOverlayPatches`, composed after DSH's shipped bundles by `composeEntries`
+ * (`bundlePatchPaths` of dsh-base and dsh-web-app), walked through nested group and preset rows, and a
+ * row value resolved by DSH's own loader (cordis-plugin-loader `interpolate`) against a real Cordis
+ * Context that provides `profileContext` as DSH's Loader does at entry activation.
+ *
+ * Variation is by subclass: a suite that needs more services in the Context (e.g. `hmr`) overrides
+ * `contextFor`, calls super and provides them. Which patch, which row and which labels stay local.
+ */
+import fs from 'node:fs'
+import path from 'node:path'
+import { fileURLToPath } from 'node:url'
+import { dshPackageDir, importDsh } from './dsh.mjs'
+
+export const DSH_PATCH = Object.freeze({
+  label: 'fbtest-dsh-patch', manifest: 'package.json', encoding: 'utf8', fileScheme: 'file:', profileContext: 'profileContext',
+  /** DSH's shipped bundles every profile composes before a package's own bundle, in order. */
+  shipped: Object.freeze(['dsh-base', 'dsh-web-app']),
+})
+
+/** The rows nested in one row: a group's config list, else a preset's plugins, else none. */
+const childrenOf = (row) => (row?.group && Array.isArray(row.config) ? row.config : Array.isArray(row?.config?.plugins) ? row.config.plugins : [])
+
+export class DshPatchHelper {
+  /** @param {{label?: string, shipped?: readonly string[]}} [options] - the patch label DSH records, the shipped bundles composed first. */
+  constructor({ label = DSH_PATCH.label, shipped = DSH_PATCH.shipped } = {}) {
+    this.label = label
+    this.shipped = shipped
+  }
+
+  /** One patch file as the current DSH parses it. */
+  async load(file) { return (await importDsh('dsh-app-boot')).loadOverlayPatches(this.label, file) }
+
+  /** The entry list DSH composes from its shipped bundles, then `layers` (patch lists) in order. */
+  async compose(...layers) {
+    const boot = await importDsh('dsh-app-boot')
+    const shipped = this.shipped.map((name) => {
+      const dir = dshPackageDir(name)
+      const manifest = JSON.parse(fs.readFileSync(path.join(dir, DSH_PATCH.manifest), DSH_PATCH.encoding))
+      return boot.bundlePatchPaths(dir, manifest.dsh.bundle).flatMap((file) => boot.loadOverlayPatches(this.label, file))
+    })
+    return boot.composeEntries([...shipped, ...layers])
+  }
+
+  /** Every row of `rows` matching `predicate`, depth first, nested group and preset rows included. */
+  walk(rows, predicate) { return rows.flatMap((row) => [...(predicate(row) ? [row] : []), ...this.walk(childrenOf(row), predicate)]) }
+  /** Every row with `id` in a composed entry list. */
+  findRows(rows, id) { return this.walk(rows, (row) => row?.id === id) }
+  /** Every row a patch list inserts, nested rows included. */
+  insertedRows(patches) { return this.walk(patches.flatMap((op) => (Array.isArray(op?.insert) ? op.insert : [])), () => true) }
+
+  /** A row module name as a file path (a `file:` URL or an absolute path), or null for a package name or subpath. */
+  rowFile(name) {
+    if (typeof name !== 'string') return null
+    if (name.startsWith(DSH_PATCH.fileScheme)) return fileURLToPath(name)
+    return path.isAbsolute(name) ? name : null
+  }
+
+  /** The Cordis Context a value is resolved in; `profileContext` null provides none. Override to provide more. */
+  async contextFor(profileContext) {
+    const { Context } = await importDsh('cordis')
+    const ctx = new Context()
+    if (profileContext !== null) ctx.provide(DSH_PATCH.profileContext, Object.freeze({ ...profileContext }))
+    return ctx
+  }
+
+  /** A row value (a `!!js` expression or a plain value) as DSH's loader resolves it in `contextFor(profileContext)`. */
+  async resolve(value, profileContext, ...more) {
+    const [ctx, { interpolate }] = await Promise.all([this.contextFor(profileContext, ...more), importDsh('cordis-plugin-loader')])
+    try { return interpolate(ctx, { value }).value } finally { await ctx.fiber?.dispose?.() }
+  }
+
+  /** A `profileContext` value: the bundles already started and the launch overlays. */
+  profileContextOf(startedBundles, overlays = []) { return { startedBundles: Object.freeze([...startedBundles]), overlays: Object.freeze([...overlays]) } }
+}
