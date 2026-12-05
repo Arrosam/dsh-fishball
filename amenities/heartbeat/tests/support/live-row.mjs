@@ -1,36 +1,37 @@
 /**
- * The live-settings cases' world: one fixture row per mount, on the current DSH's real cordis and
- * cordis-plugin-loader (fishball-test-helpers/dsh importDsh). The row's apply returns `runWithSettings(ctx, config, body)`; every run of
- * the body is recorded (its settings and scope), and registers one effect whose disposer is logged,
- * so "the old child was disposed before the new run" is the order of the log. `applies` counts the
- * row's own apply calls: a remount or a restart runs it again, a live re-run does not.
+ * The live-settings fixture world: one fixture row per mount, on the current DSH's real cordis and
+ * cordis-plugin-loader (fishball-test-helpers/dsh importDsh), whose apply returns
+ * `runWithSettings(ctx, config, body)` of src/live-settings.js. Every run of the body is recorded
+ * (its settings and scope) and registers one effect whose disposer is logged, so "the old child was
+ * disposed before the new run" is the order of the log. `applies` counts the row's own apply calls:
+ * a remount or a restart runs it again, a live re-run does not. A config change is
+ * `loader.update(id, {config})`, so a volatile-only change is the Loader's own commit.
  */
 import assert from 'node:assert/strict'
 import { importBound } from 'fishball-test-helpers/bind'
-import { caseTest as namedCase } from 'fishball-test-helpers/cases'
 import { importDsh } from 'fishball-test-helpers/dsh'
 import { settle as settleRounds, sleep } from 'fishball-test-helpers/wait'
-import { DSH, ROW, SUBJECT, WAIT } from './constants.mjs'
+import { DSH, HEARTBEAT, LIVE_ROW, WAIT } from './constants.mjs'
 
-export const caseTest = (id, row, title, fn) => namedCase(id, row, title, { timeout: WAIT.testMs }, fn)
+const EXPORTS = Object.freeze(['settingsSnapshot', 'runWithSettings'])
 
 /** The module under test (bound to the current DSH), with its exports required. */
-export async function subject() {
-  const mod = await importBound(SUBJECT.file)
-  for (const name of SUBJECT.exports) assert.equal(typeof mod[name], 'function', SUBJECT.file + ' exports no ' + name + '()')
+export async function liveSettings() {
+  const mod = await importBound(HEARTBEAT.module.liveSettings)
+  for (const name of EXPORTS) assert.equal(typeof mod[name], 'function', 'live-settings.js exports no ' + name + '()')
   return mod
 }
 
 /** The fixture row's Config, built with the current DSH's schemastery. */
-export async function schemaOf() {
+export async function fixtureSchema() {
   const Schema = (await importDsh(DSH.schemastery)).default
   return Schema.object({
-    count: Schema.natural().min(ROW.min).max(ROW.max).volatile(),
+    count: Schema.natural().min(LIVE_ROW.min).max(LIVE_ROW.max).volatile(),
     label: Schema.string().volatile(),
-    mode: Schema.string().default(ROW.ordinaryDefault),
+    mode: Schema.string().default(LIVE_ROW.ordinaryDefault),
   })
 }
-export const plainConfig = (count) => ({ count })
+export const countConfig = (count) => ({ count })
 
 /** Spins, then waits a little real time (no mocked timers here) so an async body's work finishes. */
 async function settle() {
@@ -40,7 +41,7 @@ async function settle() {
 }
 
 export async function liveWorld(t) {
-  const [{ Context }, { Loader }, Config, live] = await Promise.all([importDsh(DSH.cordis), importDsh(DSH.loader), schemaOf(), subject()])
+  const [{ Context }, { Loader }, Config, live] = await Promise.all([importDsh(DSH.cordis), importDsh(DSH.loader), fixtureSchema(), liveSettings()])
   const ctx = new Context()
   // The Loader logs refused values and failed runs; the cases read outcomes, not lines.
   ctx.logger.exporter({ levels: { default: 0 }, export() {} })
@@ -48,13 +49,14 @@ export async function liveWorld(t) {
   const loader = ctx.loader
   t.after(() => ctx.fiber.dispose())
   let seq = 0
-  const w = {
+  const step = async (change) => { await change.catch(() => {}); await loader.await().catch(() => {}); await settle() }
+  return {
     settle,
     /**
      * Mounts one row with `config`. `body(scope, settings)` runs after the recording; `wait: false`
      * does not wait for the row to settle (a first run that hangs or fails).
      */
-    async mount(config, { body, wait = true, name = ROW.name } = {}) {
+    async mount(config, { body, wait = true, name = LIVE_ROW.name } = {}) {
       const row = { id: undefined, applies: 0, applyCtx: undefined, runs: [], log: [], results: [] }
       const module = {
         name: name + '-' + ++seq,
@@ -76,11 +78,8 @@ export async function liveWorld(t) {
       loader.builtins[module.name] = module
       const created = loader.create({ name: DSH.builtinPrefix + module.name, config })
       created.then((id) => { row.id = id }, () => {})
-      if (wait) {
-        row.id = await created
-        await loader.await().catch(() => {})
-      }
-      await settle()
+      if (wait) await step(created)
+      else await settle()
       assert.ok(row.applies >= 1, 'the row never applied')
       Object.defineProperty(row, 'result', { get: () => row.results[0] })
       row.fiber = () => loader.resolve(row.id)?.fiber
@@ -88,16 +87,7 @@ export async function liveWorld(t) {
       return row
     },
     /** loader.update(id, {config}): a volatile-only change, or an ordinary one. */
-    async update(row, config) {
-      await loader.update(row.id, { config }).catch(() => {})
-      await loader.await().catch(() => {})
-      await settle()
-    },
-    async disable(row) {
-      await loader.update(row.id, { disabled: true }).catch(() => {})
-      await loader.await().catch(() => {})
-      await settle()
-    },
+    update: (row, config) => step(loader.update(row.id, { config })),
+    disable: (row) => step(loader.update(row.id, { disabled: true })),
   }
-  return w
 }

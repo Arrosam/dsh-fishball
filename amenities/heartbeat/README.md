@@ -41,14 +41,17 @@ Install it on its own, or with the other amenities through the [`fishball-amenit
 
 ```bash
 node scripts/test.mjs fishball-heartbeat                                   # everything, current DSH
-node scripts/test.mjs fishball-heartbeat --file=live-settings              # one entry file
-node scripts/test.mjs fishball-heartbeat --against=23e334c8 -- --test-name-pattern=HB-CAU   # the regression rows on the code before 2a375e82 (9 fail)
+node scripts/test.mjs fishball-heartbeat --file=cooling                    # one business area
 ```
 
 | entry | what it covers |
 |---|---|
-| `heartbeat.test.mjs` | the heartbeat row: timer, count, `heartbeat_focus`, restart, the core seam, live settings, compaction on cooling, what its own compaction causes (199 cases) |
-| `live-settings.test.mjs` | `src/live-settings.js` on a fixture row (25 cases) |
+| `scheduling.test.mjs` | the timer, the count limit, late and overdue heartbeats, delivery |
+| `turns.test.mjs` | turn classification (the pure fold, plus one real-session case) and restart replay |
+| `focus.test.mjs` | `heartbeat_focus`, the focus file, its limit and write order |
+| `binding.test.mjs` | the core seam and live settings (`src/live-settings.js`) |
+| `cooling.test.mjs` | compaction on cooling |
+| `caused.test.mjs` | what the heartbeat's own compaction causes |
 
 Details and the case-id index: [tests/README.md](<tests/README.md>). Integration:
 [`integration-amenities`](<../../dsh-fishball/packages/integration-amenities/README.md>) (the icon
