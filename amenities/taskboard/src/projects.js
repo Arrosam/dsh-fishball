@@ -204,8 +204,12 @@ export function fenceDeletion(before, proposed, operationId) {
     if (proposed.projects.some((project) => prior.get(project.id) !== project && claim.projects.has(project.parent_project_id))) refuse()
   }
   if (proposed.procedures !== before.procedures) {
-    const prior = new Map(before.procedures.map((item) => [item.id, item]))
-    if (proposed.procedures.some((item) => prior.get(item.id) !== item && claim.projects.has(item.project_id))) refuse()
+    // Both membership sets count: a claimed folder's record removed (a competing delete) changes it as
+    // much as one added or edited, and the deletion's own commit is the one that removes them.
+    const claimed = (doc) => new Map(doc.procedures.filter((item) => claim.projects.has(item.project_id)).map((item) => [item.id, item]))
+    const prior = claimed(before)
+    const next = claimed(proposed)
+    if (prior.size !== next.size || [...next].some(([id, item]) => prior.get(id) !== item)) refuse()
   }
   if (proposed.tasks !== before.tasks) {
     const prior = new Map(before.tasks.map((task) => [task.id, task]))
