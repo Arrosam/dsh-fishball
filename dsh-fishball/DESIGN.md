@@ -613,3 +613,19 @@ are deleted. Plan and migration: [packaging-bundle](<../docs/design/packaging-bu
 | Hosted child | dsh-instance places `fishball-core` alone and withdraws an older `fishball-amenities` from an existing child before installing (no user action). |
 | Standalone migration | Remove `dsh-connector-amenities` / `fishball-amenities` **before** upgrading: two bundles inserting one row id stop DSH's boot. |
 | Release | 11 published packages, members before their hosts ([RELEASING.md](<../docs/RELEASING.md>)). |
+
+## 37. Settings redesign: one settings system, Exposed URL and a fixed Fishball port (2026-12-06)
+
+**Why.** The owner approved the settings redesign ([design branch `design/fb-exposed-url`](<../docs/design/settings-redesign/IMPLEMENTATION.md>)):
+one look, save rule and motion for every Fishball and connector page in both hosts, and a way for the main DSH to open
+Fishball at the owner's own public address.
+
+| Point | Decision |
+|---|---|
+| Kit | `fishball-core/client.settings-kit.js` is the one source (tabs, cards, rows, (i) tooltips, staged save, motion tokens, the design's copy); `scripts/client-stamps.mjs` copies it into the connector, heartbeat, consultant, mail triage and the root bundle. |
+| Copy | Only the design's `copy.js`/`mockup.js` words or already shipped strings. "Refused" and the four Test results have no Chinese yet. |
+| Fishball page | Tabs General, Connections, Approvals & wake, Add-ons (a slot the add-ons register into), Plugins; the Fishball section shows only core's editor. |
+| Exposed URL | `exposure.url` (https, http only on loopback, no user, `?` or `#`); sent to the parent only with `set_page_url`; the connector accepts it only from the current hosted entry; Override URL ▸ Exposed URL ▸ local default; `remotePageUrl` removed. |
+| Fishball port | `exposure.port` (1024–65535); the child reports it to the host, which probes it at launch and falls back to an automatic port with a warning (Decision 1, an assumption). |
+| Hosted permissions | Only a fixed loopback port and the Exposed URL host on the /api fence; sign-in, debugger-flag removal and plugin operations from the main DSH are unchanged ([instance README](<../dsh-fishball-instance/packages/dsh-instance/README.md>)). |
+| Connector | Tabs Access tokens, Sidebar (show, display name, Override URL, order), Watchdog, Tool overrides, Advanced, About, on the Plugins page and as a "Fishball connector" Settings section. |
