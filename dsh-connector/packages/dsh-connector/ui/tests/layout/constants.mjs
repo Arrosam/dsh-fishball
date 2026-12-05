@@ -4,20 +4,12 @@
  * names) and from the relayed data hooks. Everything else is fixture data or harness timing.
  */
 export const CHROME = Object.freeze({
-  cache: Object.freeze(['Library', 'Caches', 'ms-playwright']),
-  shellPrefix: 'chromium_headless_shell-',
-  shell: Object.freeze(['chrome-headless-shell-mac-arm64', 'chrome-headless-shell']),
+  /** The variable naming this suite's Chromium binary (the launcher keeps the brief's mock keychain, basic password store and temp profile). */
+  env: 'FBTEST_CHROME',
   tempPrefix: 'fbtest-uifixd-chrome-',
-  // The brief: Chrome only with a mock keychain, basic password store and a temp profile.
-  flags: Object.freeze(['--use-mock-keychain', '--password-store=basic', '--no-first-run', '--no-default-browser-check', '--disable-gpu', '--no-sandbox',
-    '--remote-allow-origins=*', '--remote-debugging-address=127.0.0.1', '--remote-debugging-port=0']),
-  height: 900,
   /** Harness only: how many times a measured row is scrolled back into view while the page settles. */
   revealTries: 5,
-  startMs: 20000,
-  stopMs: 3000,
   loadMs: 45000,
-  pollMs: 100,
   /** After a viewport change: layout and DSH's own width budget settle. */
   settleMs: 700,
   /** How long a fresh profile may take to show DSH's first-run notice (absent on SDKs without one). */

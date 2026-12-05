@@ -1,7 +1,7 @@
 /** Waiting helpers. Harness timing only: never an oracle of the code under test. */
 import { performance } from 'node:perf_hooks'
 
-export const WAIT = Object.freeze({ pollMs: 50, settleRounds: 40 })
+export const WAIT = Object.freeze({ pollMs: 50, settleRounds: 40, timedOut: 'timed out waiting for ' })
 
 export const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms))
 
@@ -13,6 +13,13 @@ export async function until(predicate, timeoutMs, stepMs = WAIT.pollMs) {
     if (value || Date.now() >= end) return value
     await sleep(stepMs)
   }
+}
+
+/** `until` that throws `timed out waiting for <what>` when the budget ends without a truthy value. */
+export async function untilOrFail(predicate, timeoutMs, what, stepMs = WAIT.pollMs) {
+  const value = await until(predicate, timeoutMs, stepMs)
+  if (!value) throw new Error(WAIT.timedOut + what)
+  return value
 }
 
 /** One turn of the event loop that mocked timers do not stop (setImmediate is never mocked here). */

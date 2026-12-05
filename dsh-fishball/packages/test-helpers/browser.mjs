@@ -2,10 +2,10 @@
  * A real headless Chromium for browser rows, driven over the DevTools protocol on loopback only,
  * and the current DSH's page styles to load in it.
  *
- * - The browser: `FBTEST_CHROME`, else the newest local Playwright headless shell. A fresh temp
- *   profile, the mock keychain and the basic password store (never the user's keychain), no network
- *   but loopback. `launchChromium()` answers null when no Chromium is installed, so a case can skip
- *   with BROWSER.skipNoChrome.
+ * - The browser: dsh-test-support's launcher (./chromium there) with `FBTEST_CHROME`, else the newest
+ *   local Playwright headless shell; a fresh temp profile, the mock keychain and the basic password
+ *   store, loopback DevTools only. `launchChromium()` answers null when no Chromium is installed, so a
+ *   case can skip with BROWSER.skipNoChrome.
  * - Loopback origins: `startEnvironment({origins})` serves each origin's route table on its own port
  *   (distinct ports are distinct browser origins, so storage is really partitioned) and opens tabs.
  * - Measuring: `measure(html, fn, arg)` loads a document in a fresh tab of one shared browser and
@@ -16,212 +16,42 @@
  *   page's own sheets and a ./react-shim tree written as HTML. Chromium resolves `var(--dsw-…)`,
  *   `color-mix()`, the cascade and `::placeholder` as DSH's page does, so rows need no CSS evaluator.
  */
-import { spawn } from 'node:child_process'
-import { existsSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync } from 'node:fs'
-import os from 'node:os'
+import { readFileSync } from 'node:fs'
 import path from 'node:path'
+import { CHROMIUM, chromeBinary as chromeBinaryOf, launchChromium as launchWith, openTab } from 'dsh-test-support/chromium'
+import { untilOrFail } from 'dsh-test-support/wait'
 import { createBrowserSandbox } from './browser-sandbox.mjs'
 import { LOOPBACK, LoopbackListener } from './loopback.mjs'
 import { DSH_VERSION, dshPackageDir } from './dsh.mjs'
 import { STAND_IN } from './dsh-primitives.mjs'
-import { PendingRequests } from './pending-requests.mjs'
 import { createReactShim, jsxRuntime } from './react-shim.mjs'
-import { until as poll } from './wait.mjs'
+
+// The launcher, the DevTools client and tabs are dsh-test-support's (./chromium there), shared with
+// the connector side; re-exported for existing imports.
+export { Devtools, KEYS, attachTab, keyFor, openTab } from 'dsh-test-support/chromium'
+import { attachTab } from 'dsh-test-support/chromium'
 
 export const BROWSER = Object.freeze({
   env: 'FBTEST_CHROME',
-  // Isolated runners replace HOME, not the location of the installed test browser.
-  cache: path.join(os.userInfo().homedir, 'Library', 'Caches', 'ms-playwright'),
-  shellPrefix: 'chromium_headless_shell-',
-  shell: Object.freeze(['chrome-headless-shell-mac-arm64', 'chrome-headless-shell']),
   tempPrefix: 'fbtest-chrome-',
-  portFile: 'DevToolsActivePort',
   loopback: LOOPBACK.ipv4,
-  blank: 'about:blank',
-  startBudgetMs: 15000,
-  stopBudgetMs: 3000,
+  blank: CHROMIUM.blank,
   loadBudgetMs: 15000,
   pollMs: 20,
   /** Why a browser row is skipped (harness only). */
   skipNoChrome: 'no Chromium on this machine (set FBTEST_CHROME, or install the Playwright headless shell)',
-  socketClosed: 'DevTools connection closed', socketFailed: 'DevTools socket failed',
-  args: Object.freeze(['--headless', '--use-mock-keychain', '--password-store=basic', '--no-first-run', '--no-default-browser-check', '--disable-gpu', '--no-sandbox', '--remote-allow-origins=*', '--remote-debugging-port=0']),
   noStore: 'no-store',
   types: Object.freeze({ html: 'text/html', js: 'text/javascript', css: 'text/css', text: 'text/plain' }),
 })
 
-/** DevTools key input vocabulary (Input.dispatchKeyEvent modifier bit mask, named keys). */
-export const KEYS = Object.freeze({
-  modifierBits: Object.freeze({ alt: 1, control: 2, meta: 4, shift: 8 }),
-  named: Object.freeze({
-    Enter: Object.freeze({ key: 'Enter', keyCode: 13 }),
-    Escape: Object.freeze({ key: 'Escape', keyCode: 27 }),
-    Tab: Object.freeze({ key: 'Tab', keyCode: 9 }),
-    Space: Object.freeze({ key: ' ', keyCode: 32 }),
-    Comma: Object.freeze({ key: ',', keyCode: 188 }),
-    Slash: Object.freeze({ key: '/', keyCode: 191 }),
-    ContextMenu: Object.freeze({ key: 'ContextMenu', keyCode: 93 }),
-    F10: Object.freeze({ key: 'F10', keyCode: 121 }),
-  }),
-})
-
-/** Key description for a physical code (`Key[A-Z]` or a KEYS.named key) plus modifiers. */
-export function keyFor(code, modifiers = []) {
-  const letter = /^Key([A-Z])$/.exec(code)
-  const base = letter ? { key: letter[1].toLowerCase(), keyCode: letter[1].charCodeAt(0) } : KEYS.named[code]
-  if (!base) throw new Error('no key description for ' + code)
-  return { ...base, code, modifiers }
-}
-
 /** The Chromium binary: FBTEST_CHROME (null if it does not exist), else the newest Playwright headless shell, else null. */
-export function chromeBinary() {
-  if (process.env[BROWSER.env]) return existsSync(process.env[BROWSER.env]) ? process.env[BROWSER.env] : null
-  if (!existsSync(BROWSER.cache)) return null
-  const shells = readdirSync(BROWSER.cache).filter((name) => name.startsWith(BROWSER.shellPrefix)).sort().reverse()
-  for (const dir of shells) {
-    const binary = path.join(BROWSER.cache, dir, ...BROWSER.shell)
-    if (existsSync(binary)) return binary
-  }
-  return null
-}
-
-/** wait.until that throws, naming `what`, when the budget ends without a value. */
-async function until(read, budgetMs, what) {
-  const value = await poll(read, budgetMs, BROWSER.pollMs)
-  if (!value) throw new Error('timed out waiting for ' + what)
-  return value
-}
-
-/**
- * Minimal flat-session DevTools client over a WebSocket-like `socket` (Node's global WebSocket). A
- * closed or failed socket rejects every request still waiting, and every later one.
- */
-export class Devtools {
-  constructor(socket) {
-    this.socket = socket
-    this.pending = new PendingRequests()
-    this.listeners = new Set()
-    socket.addEventListener('message', (message) => {
-      const data = JSON.parse(String(message.data))
-      // Protocol events (no id) go to onEvent listeners; replies settle their request.
-      if (data.id === undefined) { for (const listener of this.listeners) listener(data); return }
-      if (data.error) this.pending.reject(data.id, new Error(data.error.message))
-      else this.pending.resolve(data.id, data.result)
-    })
-    for (const type of ['close', 'error']) socket.addEventListener(type, () => this.pending.rejectAll(new Error(BROWSER.socketClosed)))
-  }
-  send(method, params = {}, sessionId) {
-    return this.pending.request((id) => this.socket.send(JSON.stringify({ id, method, params, ...(sessionId ? { sessionId } : {}) })))
-  }
-  /** Subscribe to protocol events (`{method, params, sessionId}`); returns the unsubscribe. */
-  onEvent(listener) { this.listeners.add(listener); return () => this.listeners.delete(listener) }
-}
-
-/** Stop Chromium, the servers and the temp profile; safe when any part never started or already exited. */
-async function teardown({ socket, proc, servers, dir, anchor }) {
-  try { socket?.close() } catch {}
-  if (proc && proc.exitCode === null && proc.signalCode === null) {
-    const exited = new Promise((resolve) => proc.once('exit', resolve))
-    proc.kill()
-    // Bounded: a Chromium that ignores SIGTERM is killed hard instead of hanging the run.
-    const forced = setTimeout(() => { if (proc.exitCode === null && proc.signalCode === null) proc.kill('SIGKILL') }, BROWSER.stopBudgetMs)
-    await exited
-    clearTimeout(forced)
-  }
-  await Promise.all(servers.map((server) => server.close()))
-  // Remove only the profile directory this module created under the OS temp dir.
-  if (dir && path.dirname(dir) === anchor && path.basename(dir).startsWith(BROWSER.tempPrefix)) rmSync(dir, { recursive: true, force: true })
-}
-
-/** Spawn Chromium on a fresh temp profile and connect DevTools, filling `parts` so teardown(parts) cleans what started. */
-async function launchInto(parts, binary) {
-  parts.anchor = realpathSync(os.tmpdir())
-  parts.dir = mkdtempSync(path.join(parts.anchor, BROWSER.tempPrefix))
-  parts.proc = spawn(binary, [...BROWSER.args, '--user-data-dir=' + parts.dir, BROWSER.blank], { stdio: 'ignore' })
-  let spawnError = null
-  parts.proc.once('error', (error) => { spawnError = error })
-  const portFile = path.join(parts.dir, BROWSER.portFile)
-  const [port, wsPath] = await until(() => {
-    if (spawnError) throw spawnError
-    if (parts.proc.exitCode !== null || parts.proc.signalCode !== null) throw new Error('Chromium exited during startup (' + (parts.proc.exitCode ?? parts.proc.signalCode) + ')')
-    const lines = existsSync(portFile) ? readFileSync(portFile, 'utf8').trim().split('\n') : []
-    return lines.length === 2 ? lines : null
-  }, BROWSER.startBudgetMs, 'Chromium DevTools port')
-  const socket = new WebSocket(`ws://${BROWSER.loopback}:${port}${wsPath}`)
-  parts.socket = socket
-  await new Promise((resolve, reject) => { socket.addEventListener('open', resolve, { once: true }); socket.addEventListener('error', () => reject(new Error(BROWSER.socketFailed)), { once: true }) })
-  return new Devtools(socket)
-}
+export const chromeBinary = () => chromeBinaryOf(BROWSER.env)
 
 /**
  * Start a bare headless Chromium: `{devtools, stop}`, or null when no Chromium binary exists. A
  * Chromium that exists but cannot start rejects after cleanup.
  */
-export async function launchChromium() {
-  const binary = chromeBinary()
-  if (!binary) return null
-  const parts = { servers: [] }
-  try {
-    const devtools = await launchInto(parts, binary)
-    return { devtools, stop: () => teardown(parts) }
-  } catch (error) {
-    await teardown(parts)
-    throw error
-  }
-}
-
-/** One tab's face: evaluate/call, trusted mouse and key input, resize, close. */
-function tabFace(devtools, targetId, sessionId) {
-  const evaluate = async (expression) => {
-    const result = await devtools.send('Runtime.evaluate', { expression, awaitPromise: true, returnByValue: true }, sessionId)
-    if (result.exceptionDetails) throw new Error('page evaluation failed: ' + (result.exceptionDetails.exception?.description ?? result.exceptionDetails.text))
-    return result.result.value
-  }
-  return {
-    targetId, sessionId, evaluate,
-    resize: (width, height) => devtools.send('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 1, mobile: false }, sessionId),
-    /** `fn` (a function or its source) applied in the page to `args` passed as JSON; its JSON value. */
-    call: (fn, ...args) => evaluate('(' + fn + ')(' + args.map((a) => JSON.stringify(a) ?? String(undefined)).join(',') + ')'),
-    /** A real (trusted, user-activating) mouse click at viewport coordinates. */
-    async click(x, y, button = 'left') {
-      for (const type of ['mousePressed', 'mouseReleased']) await devtools.send('Input.dispatchMouseEvent', { type, x, y, button, clickCount: 1 }, sessionId)
-    },
-    /** A trusted key press (keydown + keyup) through the browser's input pipeline (`keyFor(code)`, `text` for a character). */
-    async press({ key, code, keyCode, modifiers = [], text }) {
-      const mask = modifiers.reduce((bits, name) => bits | KEYS.modifierBits[name], 0)
-      // Native button activation needs the character-producing event, not just a raw key.
-      for (const type of [text === undefined ? 'rawKeyDown' : 'keyDown', 'keyUp']) await devtools.send('Input.dispatchKeyEvent', { type, key, code, windowsVirtualKeyCode: keyCode, nativeVirtualKeyCode: keyCode, modifiers: mask, ...(type === 'keyDown' ? { text } : {}) }, sessionId)
-    },
-    close: () => devtools.send('Target.closeTarget', { targetId }).catch(() => {}),
-  }
-}
-
-/**
- * A new blank tab attached in a flat session, NOT navigated: its face plus `navigate(url)`, so a caller
- * configures it first (cookies, domains, viewport, event listeners) and observes from the first request.
- * `platform` overrides navigator.platform. A failure once the target exists closes it again.
- */
-export async function attachTab(devtools, { platform } = {}) {
-  const { targetId } = await devtools.send('Target.createTarget', { url: BROWSER.blank })
-  try {
-    const { sessionId } = await devtools.send('Target.attachToTarget', { targetId, flatten: true })
-    if (platform) {
-      const { userAgent } = await devtools.send('Browser.getVersion')
-      await devtools.send('Emulation.setUserAgentOverride', { userAgent, platform }, sessionId)
-    }
-    return { ...tabFace(devtools, targetId, sessionId), navigate: (url) => devtools.send('Page.navigate', { url }, sessionId) }
-  } catch (error) {
-    await devtools.send('Target.closeTarget', { targetId }).catch(() => {})
-    throw error
-  }
-}
-
-/** Open a new tab (attached, flat session) at `url`; `platform` overrides navigator.platform. */
-export async function openTab(devtools, url, options) {
-  const tab = await attachTab(devtools, options)
-  try { await tab.navigate(url) } catch (error) { await tab.close(); throw error }
-  return tab
-}
+export const launchChromium = () => launchWith({ env: BROWSER.env, tempPrefix: BROWSER.tempPrefix, pollMs: BROWSER.pollMs })
 
 /** A content type from a file name (`.js`, `.mjs`, `.css`, `.html`), else text. */
 const typeOf = (name) => (/\.m?js$/.test(name) ? BROWSER.types.js : /\.css$/.test(name) ? BROWSER.types.css : /(\.html?|\/)$/.test(name) ? BROWSER.types.html : BROWSER.types.text)
@@ -236,9 +66,13 @@ const typeOf = (name) => (/\.m?js$/.test(name) ? BROWSER.types.js : /\.css$/.tes
  *   `open` opens a tab on one origin and waits until its document is complete.
  */
 export async function startEnvironment({ origins = {} } = {}) {
-  const binary = chromeBinary()
-  if (!binary) return null
-  const parts = { servers: [] }
+  if (!chromeBinary()) return null
+  const servers = []
+  let browser = null
+  const stop = async () => {
+    await browser?.stop()
+    await Promise.all(servers.map((server) => server.close()))
+  }
   try {
     const urls = {}
     for (const [name, routes] of Object.entries(origins)) {
@@ -251,10 +85,13 @@ export async function startEnvironment({ origins = {} } = {}) {
         res.writeHead(full.status ?? 200, { 'content-type': full.type ?? typeOf(url.pathname), 'cache-control': BROWSER.noStore })
         res.end(full.body)
       })
-      parts.servers.push(server)
+      servers.push(server)
       urls[name] = `http://${BROWSER.loopback}:${await server.listen()}`
     }
-    const devtools = await launchInto(parts, binary)
+    browser = await launchChromium()
+    // The binary vanished since the check above: as if none were installed.
+    if (!browser) { await stop(); return null }
+    const { devtools } = browser
     const closed = new LoopbackListener(() => {})
     const closedOrigin = `http://${BROWSER.loopback}:${await closed.listen()}`
     await closed.close()
@@ -264,13 +101,13 @@ export async function startEnvironment({ origins = {} } = {}) {
       openTab: (url, options) => openTab(devtools, url, options),
       async open(name, pathname = '/', options) {
         const tab = await openTab(devtools, origin(name) + pathname, options)
-        await until(() => tab.evaluate('document.readyState === "complete"').catch(() => false), BROWSER.loadBudgetMs, name + pathname)
+        await untilOrFail(() => tab.evaluate('document.readyState === "complete"').catch(() => false), BROWSER.loadBudgetMs, name + pathname, BROWSER.pollMs)
         return tab
       },
-      stop: () => teardown(parts),
+      stop,
     }
   } catch (error) {
-    await teardown(parts)
+    await stop()
     throw error
   }
 }

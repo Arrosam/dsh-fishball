@@ -7,7 +7,7 @@ package's tests or sources.
 
 ## What it provides
 
-`./wait`, `./page/browser-sandbox`, `./page/client-graph`, `./page/react-shim` and `./page/primitives` re-export
+`./page/chrome` launches through its `./chromium`; `./wait`, `./page/browser-sandbox`, `./page/client-graph`, `./page/react-shim` and `./page/primitives` re-export
 [dsh-test-support](<../../../test-support/README.md>), the neutral package both sides share; `./sdk` binds
 through its `SdkBinder`. They keep their names here so no suite changes.
 
