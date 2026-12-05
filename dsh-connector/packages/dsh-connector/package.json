@@ -51,7 +51,7 @@
     "dsh": ">=0.2.2-rc.3 <0.2.3-0"
   },
   "//dependencies": "Fishball owns the MCP server: both supported hosts provide a client, not a server. Node 2.1.2 requires server ^2.4.0; pin the pair exactly (K1 SDK_PINS). The HTTP endpoint uses toNodeHandler, not serveStatic. hono satisfies the HTTP adapter stack in DSH's hoisted pnpm profiles with autoInstallPeers disabled.",
-  "//dependencies:members": "Installing the connector installs its side's plugins (the owner, 2026-12-05; docs/design/packaging-bundle): dsh-connector-adapter and dsh-connector-watchdog, each still its own package. DSH makes only a profile's direct dependencies bundles, so cordis.patch.yml inserts their rows (as DSH's dsh-cua-bundle does); they resolve through these dependencies. @modelcontextprotocol/client is the bundled adapter's one third-party dependency, pinned as the adapter pins it.",
+  "//dependencies:members": "Installing the connector installs its side's plugins (the owner, 2026-12-05; docs/design/packaging-bundle): dsh-connector-adapter and dsh-connector-watchdog, each still its own package. DSH makes only a profile's direct dependencies bundles, so cordis.patch.yml inserts their rows (as DSH's dsh-cua-bundle does); they resolve through these dependencies. @modelcontextprotocol/client is the bundled adapter's one third-party dependency, pinned as the adapter pins it and declared here because a bundled package's own dependencies are not installed.",
   "dependencies": {
     "@modelcontextprotocol/client": "2.4.0",
     "@modelcontextprotocol/node": "2.1.2",
@@ -61,9 +61,8 @@
     "dsh-connector-watchdog": "1.1.0-alpha.1",
     "hono": "^4.11.4"
   },
-  "//bundleDependencies": "dsh-connector-shared (R-ARCH-08, the DSH side's library) is bundled, as in the instance, so the tarball carries it and an install fetches nothing from a registry. The connector uses its ./redact, the secret-shape scrub a contributed tool's refusal message passes (design §13.5; C-EXT, decided by Fishball 2026-11-14); the members use its ./live-settings. The members and the adapter's @modelcontextprotocol/client (with its closure) are bundled too, as the dsh-connector-amenities umbrella bundled them, so the one tarball installs online or offline.",
+  "//bundleDependencies": "dsh-connector-shared (R-ARCH-08, the DSH side's library) is bundled, as in the instance, so the tarball carries it and an install fetches nothing from a registry. The connector uses its ./redact, the secret-shape scrub a contributed tool's refusal message passes (design §13.5; C-EXT, decided by Fishball 2026-11-14); the members use its ./live-settings. The members are bundled too, as the dsh-connector-amenities umbrella bundled them. @modelcontextprotocol/client is not (the owner, 2026-12-06): bundling it copied its closure, zod included, into this package's node_modules, where the connector's own zod imports would resolve that copy instead of the profile's pnpm-installed zod. pnpm installs it in the profile beside the connector's other MCP SDK packages, and the bundled adapter resolves it there; an offline add takes it from the release's store.",
   "bundleDependencies": [
-    "@modelcontextprotocol/client",
     "dsh-connector-adapter",
     "dsh-connector-shared",
     "dsh-connector-watchdog"

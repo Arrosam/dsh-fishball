@@ -19,13 +19,15 @@ packages `dsh-connector-amenities` and `fishball-amenities` (and the private int
 ```
 dsh-fishball-bundle (embedded, parent)  -> dsh-agent-connector, dsh-instance   (patch: every parent row)
 dsh-agent-connector (managed DSH)       -> dsh-connector-adapter, dsh-connector-watchdog, dsh-connector-shared
-                                           (+ @modelcontextprotocol/client for the bundled adapter)
+                                           (+ @modelcontextprotocol/client for the adapter: declared, not bundled,
+                                            so no zod copy shadows the profile's; owner, 2026-12-06)
 dsh-instance (parent)                   -> places fishball-core in the child (bundled/ tarball)
 fishball-core (Fishball DSH / child)    -> fishball-heartbeat, fishball-taskboard, fishball-consultant, fishball-shared
 ```
 
-- Members are `dependencies` **and** `bundleDependencies` of their host, exactly as the umbrellas
-  bundled them: one tarball installs offline, and the instance's offline fallback keeps working.
+- Members are `dependencies` **and** `bundleDependencies` of their host, as the umbrellas bundled
+  them: one tarball installs offline, and the instance's offline fallback keeps working. Third-party
+  packages are not bundled into the connector (its own code imports zod).
 - Host patches insert the member rows with **unchanged row ids** (`dsh-connector-adapter`,
   `preset-watchdog`, `dsh-connector-watchdog`, `fishball-heartbeat`, `fishball-taskboard`,
   `fishball-consultant`, `preset-fishball-consultant`), so saved row config survives the move.
