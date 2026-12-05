@@ -42,6 +42,9 @@ for (const [label, status, extra] of [
     await tb.ok(TOOL.update, { id, status, ...extra })
     const before = await tb.task(id)
     assert.equal(before.status, status)
+    // Harness: the attach left the task in_progress with an idle session for a moment; a wake the board took then (the
+    // gap having elapsed) settles before the mark, so the mark counts only what the running state and the stop cause.
+    await tb.quiet()
     const mark = await tb.noticeMark()
     await setWorker(tb, sessionId, { running: true, pendingInteraction: false })
     const after = await tb.taskWhen(id, (task) => task.status === STATUS.inProgress && sessionOf(task, sessionId)?.state === SESSION_STATE.running)
