@@ -118,7 +118,9 @@ export function createChain({ table, logger, timeoutMs = TOOL_LIMITS.ceiling.tim
       failed(entry, HOOK.replace, broke ?? HOOK_FAILURE.invalidAnswer)
     }
     if (entry.def.failure === FAILURE_POLICY.closed) return closedResult()
-    return ran ?? port.body(args, stages)
+    // Held in `ran`, so a timed-out replacement that calls `next` late cannot run the body again.
+    ran ??= port.body(args, stages)
+    return ran
   }
 
   /**
