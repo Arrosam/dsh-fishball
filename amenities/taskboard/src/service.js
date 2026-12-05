@@ -9,7 +9,7 @@ import { addTasks, changeMemo, checkFields, checkVersion, invalid, isRecord, rea
 import { isTimeZone } from './time-zone.js'
 import { activeBindings, attach, closeBindings, sessionKey, sessionsOf, settleProcedure, withActivity, withStatus, withTasks, zoneOf } from './tasks.js'
 import { OWNER_CLOSE, instructionOf, ownedTask, ownerArgs, reopenCommit } from './owner.js'
-import { closeCommit, closeNotice, closePlan, closeRecord, isClosed, stepCloseNotice } from './close.js'
+import { closeCommit, closeNotice, closePlan, closeRecord, closeRecovery, isClosed, journaled, sessionOut, stepCloseNotice, stopOutcome } from './close.js'
 import { OWNER_TEXT } from './wake.js'
 import { boardView } from './view.js'
 import { REVIEW, decisionRefusal, normalizeReview, workersRefusal } from './reviews.js'
@@ -29,7 +29,6 @@ const taskIn = (doc, taskId) => {
 
 /** The owner route's Project deletion body: the manager tool's delete without its `action`. */
 const OWNER_DELETE_ARGS = Object.freeze(['id', 'confirm_token'])
-const sessionOut = (binding, outcome) => ({ taskId: binding.taskId, bindingId: binding.bindingId, sessionId: binding.sessionId, targetId: binding.targetId, outcome })
 
 /**
  * @param deps.store, deps.sessions (sessions.js), deps.stateOf(binding) (the observed state),
@@ -135,7 +134,10 @@ export function createService({ store, sessions, stateOf, scheduler, instance, m
    *    unlisting never closes the binding under another reason);
    * 5. one commit records what was done to each (`record`) and the `notice` to Fishball.
    * Outcomes: released; stopped (release failed); failed (stop failed: it may still run, detached
-   * anyway); detached (attached while the close ran). The task is held meanwhile (scheduler.hold: no
+   * anyway); detached (attached while the close ran). A planned session that another write detached
+   * during its stop is still released and reported by this close (close.js closeCommit), and commit 3
+   * journals every planned session (`doc.closing`) until commit 5, so a restart in between reports
+   * them once (recoverClose) instead of losing them. The task is held meanwhile (scheduler.hold: no
    * wake, no host-forced status, no expiry), so the stops cannot move it under the closer. Closes run
    * one at a time (`closeTail`), each planning from what the previous committed; nothing is stopped
    * while the board cannot be written, or for a task a Project deletion has claimed unless this close
@@ -164,16 +166,19 @@ export function createService({ store, sessions, stateOf, scheduler, instance, m
       for (const binding of plan) stopped.set(binding.bindingId, await sessionCall(binding, HOST.sessionStop, reason))
       let closed
       await store.change((doc) => {
-        closed = closeCommit(doc, { taskId, endReason, at: now(), change, select })
+        closed = closeCommit(doc, { taskId, endReason, at: now(), change, select, planned: plan, stopped })
         // Only this owner's successful Approve commit suppresses its sidebar edge. While the
         // sessions are stopping, a different write can still move the task and must be observed.
         return { doc: closed.doc, ownerApprovedTaskId: ownerApproval && !closed.overtaken ? taskId : undefined, operationId }
       })
       const results = []
-      for (const binding of closed.detached) {
-        const outcome = !stopped.has(binding.bindingId) ? SESSION_OUTCOME.detached
-          : !stopped.get(binding.bindingId) ? SESSION_OUTCOME.failed
-            : await sessionCall(binding, HOST.sessionRelease, reason) ? SESSION_OUTCOME.released : SESSION_OUTCOME.stopped
+      for (const binding of closed.handled) {
+        let outcome = stopOutcome(stopped, binding)
+        if (outcome === undefined) {
+          outcome = await sessionCall(binding, HOST.sessionRelease, reason) ? SESSION_OUTCOME.released : SESSION_OUTCOME.stopped
+          // Journal the answered release before the next one; a failed write only leaves it reported unknown.
+          await store.change((doc) => ({ doc: journaled(doc, binding.bindingId, outcome) })).catch(() => {})
+        }
         results.push({ binding, outcome })
       }
       const { overtaken, before, extra } = closed
@@ -573,6 +578,18 @@ export function createService({ store, sessions, stateOf, scheduler, instance, m
     }
   }
 
+  /**
+   * A close a restart interrupted after its detach commit (`doc.closing`) is reported once, queued
+   * before any new close could overwrite its journal (close.js closeRecovery: no stop or release is
+   * repeated). A Project deletion's own close is left to that deletion's recovery, which reports it in
+   * its receipt (recordDeleted) when it closes the task again.
+   */
+  const recoverClose = () => enqueueClose(async () => {
+    if (!store.read().closing) return
+    await write((doc, at) => (doc.closing && !claimOf(doc)?.tasks.has(doc.closing.taskId)
+      ? { doc: closeRecovery(doc, { at, noticeId: newId(SCHEDULE.notice.close) }) } : {}))
+  })
+
   /** A deletion interrupted by a restart continues before anything else may touch its members. */
   const recoverDeletion = () => {
     if (!store.read().deletion) return Promise.resolve()
@@ -611,6 +628,6 @@ export function createService({ store, sessions, stateOf, scheduler, instance, m
     project,
     deleteProject: (body) => { checkFields(body, OWNER_DELETE_ARGS); return deleteProject(body, PROJECT.caller.owner) },
     attach: attachSession, detach: detachSession, settings, drop, approve, sendBack, reopen,
-    closeTask, recoverDeletion, procedure, ownerProcedure, step,
+    closeTask, recoverClose, recoverDeletion, procedure, ownerProcedure, step,
   })
 }

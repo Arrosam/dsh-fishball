@@ -44,6 +44,8 @@ change starts from the previous commit; a write with an unknown outcome stops al
   updater: { model: null | { provider, model } },
   timeZone: string | null,          // owner's IANA zone (last sent by the owner's page), else the host's
   deletion: null | Claim,           // a Project deletion in flight; fences its members, resumed after restart
+  closing: null | { taskId, step, overtaken, sessions: [{taskId, bindingId, sessionId, targetId, outcome}] },
+                                    // the close between its detach and its record commit (§3.1); reported once after a restart
   deletions: [{token, deleted}],    // finished deletion receipts (latest 64), so a replayed confirm repeats its receipt
   reset: null | { at },             // the one-time alpha reset ran (§8)
   activity: { [taskId]: Activity[] } }  // Activity = {at, kind, text}; latest 20 per task, newest first
@@ -230,7 +232,11 @@ for each attached session, in order, `session_stop`, detach (one commit with the
 cannot move it under the closer. A stop or release that fails (the session unreachable, a refusal) still closes the task and detaches the
 session; the result names its outcome (`released`, `stopped`, `detached`, `failed`) and Fishball gets
 a notice naming it. So a closed task never has attachments, attaching to one is refused `TASK_CLOSED`,
-and a reopened task starts with no session.
+and a reopened task starts with no session. A session the close planned and stopped stays the close's
+until its release, even if a detach ended its binding meanwhile: it is released once and reported. The
+detach commit journals every planned session (`closing`); a restart before the record commit reports
+them once in Fishball's close notice, a session whose release was pending as `unknown`, and never
+repeats a stop or release.
 
 | From | By hand (Fishball's `taskboard_update`) | By the owner (board) | By the host |
 |---|---|---|---|

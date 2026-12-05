@@ -23,6 +23,18 @@ const ALL = () => true
  */
 export const closePlan = (doc, taskId, select = ALL) => activeBindings(doc, taskId).filter(select)
 
+/** One session's outcome as a close reports it (a tool's `sessions`, a deletion receipt, the close journal). */
+export const sessionOut = (binding, outcome) => ({ taskId: binding.taskId, bindingId: binding.bindingId, sessionId: binding.sessionId, targetId: binding.targetId, outcome })
+
+/**
+ * What the stops left for `binding` before any release: `detached` (not planned, so never stopped),
+ * `failed` (its stop failed), or undefined (stopped: its release decides released or stopped).
+ */
+export const stopOutcome = (stopped, binding) => {
+  if (!stopped.has(binding.bindingId)) return SESSION_OUTCOME.detached
+  return stopped.get(binding.bindingId) ? undefined : SESSION_OUTCOME.failed
+}
+
 const UNTOLD = Object.freeze([SESSION_OUTCOME.released, SESSION_OUTCOME.detached])
 /** Whether a session was not both stopped and released, or the close was overtaken with sessions handled: Fishball must hear of it. */
 export const worthTelling = ({ results, overtaken }) => (overtaken && results.length > 0)
@@ -32,22 +44,45 @@ export const closeNotice = (closed) => (worthTelling(closed) ? CLOSE_TEXT.notice
 export const stepCloseNotice = (closed) => (worthTelling(closed) ? CLOSE_TEXT.stepNotice(closed) : undefined)
 
 /**
+ * The close's journal (`doc.closing`), written by its detach commit and cleared by its record commit:
+ * the planned bindings and what to report for each if a restart interrupts the close in between. A
+ * session still awaiting its release reads `unknown`: the release may or may not have happened, and
+ * recovery never repeats it (closeRecovery). Closes run one at a time, so one journal suffices.
+ */
+const journalOf = ({ taskId, select, handled, stopped, overtaken }) => ({
+  taskId, step: select !== ALL, overtaken,
+  sessions: handled.map((binding) => sessionOut(binding, stopOutcome(stopped, binding) ?? SESSION_OUTCOME.unknown)),
+})
+
+/** The journal with one session's outcome settled (its release answered), so a restart reports what is known. */
+export const journaled = (doc, bindingId, outcome) => (doc.closing ? {
+  ...doc, closing: { ...doc.closing, sessions: doc.closing.sessions.map((item) => (item.bindingId === bindingId ? { ...item, outcome } : item)) },
+} : doc)
+
+/**
  * The close's first commit, after the stops: every active attachment of the task closed
- * (`endReason`), then the closer's own status change on that document. Never refuses: the stops
- * already happened, so the attachments close even when the closer's change no longer applies.
+ * (`endReason`), then the closer's own status change on that document, and the close's journal.
+ * Never refuses: the stops already happened, so the attachments close even when the closer's change
+ * no longer applies.
  * @param close.change(doc, at) - `{doc, ...extra}`, or undefined when it no longer applies (`overtaken`:
  *   someone else closed or changed the task meanwhile; its status is kept)
- * @returns {{doc, before, detached: binding[], overtaken: boolean, extra: object}}
+ * @param close.planned - the bindings the close planned (and stopped, `stopped`: bindingId → stop succeeded)
+ * @returns {{doc, before, handled: binding[], overtaken: boolean, extra: object}} `handled`: every session the
+ *   close reports (and releases when stopped): those it detached now and the planned ones already ended
  */
-export function closeCommit(doc, { taskId, endReason, at, change, select = ALL }) {
+export function closeCommit(doc, { taskId, endReason, at, change, select = ALL, planned = [], stopped = new Map() }) {
   const before = doc.tasks.find((item) => item.id === taskId)
   const detached = closePlan(doc, taskId, select)
   const next = closeBindings(doc, (binding) => detached.includes(binding), endReason, at)
+  // A planned binding another write ended during the stops (a detach) was still stopped by this close,
+  // which owns its session until the release (service.js closingSessions): it is released and reported too.
+  const handled = [...detached, ...planned.filter((binding) => !detached.some((item) => item.bindingId === binding.bindingId))]
   const changed = before === undefined ? undefined : change(next, at)
+  const overtaken = changed === undefined
   // The closed bindings may have staffed a procedure step: its hold applies in this same commit.
-  if (changed === undefined) return { doc: settleProcedure(next, taskId, at), before, detached, overtaken: true, extra: {} }
-  const { doc: closed, ...extra } = changed
-  return { doc: closed, before, detached, overtaken: false, extra }
+  const { doc: closed, ...extra } = overtaken ? { doc: settleProcedure(next, taskId, at) } : changed
+  const closing = journalOf({ taskId, select, handled, stopped, overtaken })
+  return { doc: { ...closed, closing }, before, handled, overtaken, extra }
 }
 
 /**
@@ -57,7 +92,24 @@ export function closeCommit(doc, { taskId, endReason, at, change, select = ALL }
  * @param close.notice({before, task, results, overtaken}) - the notice text, or undefined for none
  */
 export function closeRecord(doc, { taskId, before, results, overtaken, at, record, notice, noticeId }) {
-  const next = record(doc, { results, overtaken, at })
+  const next = { ...record(doc, { results, overtaken, at }), closing: null }
   const text = before && notice({ before, task: next.tasks.find((item) => item.id === taskId), results, overtaken })
   return text ? { ...next, outbox: [...next.outbox, { noticeId, taskIds: [], text, wake: false }] } : next
+}
+
+/**
+ * A close a restart interrupted between its two commits (`doc.closing`): its journaled outcomes are
+ * recorded once, with Fishball's notice of a task or step close naming them. No stop or release is
+ * repeated: an uncertain remote effect is reported (`unknown`), never replayed. The closer's own
+ * record (e.g. the owner's activity line) belonged to a request that is gone.
+ */
+export function closeRecovery(doc, { at, noticeId }) {
+  const journal = doc.closing
+  if (!journal) return doc
+  const task = doc.tasks.find((item) => item.id === journal.taskId)
+  const results = journal.sessions.map(({ outcome, ...binding }) => ({ binding, outcome }))
+  return closeRecord(doc, {
+    taskId: journal.taskId, before: task, results, overtaken: journal.overtaken, at, record: (same) => same,
+    notice: journal.step ? stepCloseNotice : closeNotice, noticeId,
+  })
 }

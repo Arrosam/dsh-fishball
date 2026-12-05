@@ -108,6 +108,8 @@ export async function apply(ctx) {
     })
     disposers.push(() => scheduler.dispose())
     const service = createService({ store, sessions, stateOf, scheduler, instance: current, model, now })
+    // First on the close queue, before any route or tool can start a close over its journal.
+    void service.recoverClose().catch(() => {})
     bound = service
     disposers.push(() => { if (bound === service) bound = undefined })
 
