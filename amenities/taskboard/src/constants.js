@@ -404,6 +404,13 @@ export const SCHEDULE = Object.freeze({
    * turn that does nothing about the board cannot start the next one at once (no hot loop).
    */
   wakeGapMs: 30_000,
+  /**
+   * After a failed notify the scheduler re-evaluates by its own timer (the owner, 2026-12-06): the
+   * delay doubles from `firstMs` up to `maxMs` with each consecutive failing flush, with no attempt
+   * limit (a limit would silence an unattended board again once spent), and resets after a flush
+   * with no failure. The retry keeps the reserved item's dedupe key and frozen text.
+   */
+  notifyRetry: Object.freeze({ firstMs: 5_000, maxMs: 300_000, factor: 2 }),
 })
 
 export const LOG = Object.freeze({

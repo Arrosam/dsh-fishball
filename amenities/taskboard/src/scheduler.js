@@ -157,13 +157,31 @@ export function createScheduler({ store, stateOf, deliverable, notify, now, newI
     arm(nextAt)
   }
 
-  const arm = (nextAt) => {
+  /** The board's next deadline (a hook, a watch, the gap's end) and a failed notify's retry time. */
+  let deadline
+  let retryAt
+  /** Consecutive flushes with a failed notify: each doubles the retry delay (SCHEDULE.notifyRetry). */
+  let failedFlushes = 0
+  const arm = (nextAt) => { deadline = nextAt; rearm() }
+  const rearm = () => {
     if (timer !== undefined) clearTimeout(timer)
     timer = undefined
-    if (disposed || nextAt === undefined) return
-    timer = setTimeout(() => { timer = undefined; void evaluate() }, Math.min(Math.max(nextAt - now(), 0), SCHEDULE.maxTimerMs))
+    // A retry time already passed was served by the flush that follows this arm: never a 0 ms re-attempt.
+    const due = Math.min(deadline ?? Number.POSITIVE_INFINITY, retryAt > now() ? retryAt : Number.POSITIVE_INFINITY)
+    if (disposed || !Number.isFinite(due)) return
+    timer = setTimeout(() => { timer = undefined; void evaluate() }, Math.min(Math.max(due - now(), 0), SCHEDULE.maxTimerMs))
     // As core's reminder timer: a pending wake never keeps a stopping process alive.
     timer.unref?.()
+  }
+  /**
+   * A failed notify leaves its item reserved; nothing else may evaluate again soon (an unattended board
+   * has no binding to poll and Fishball stays idle), so the scheduler's own timer retries it.
+   */
+  const retryAfter = (failed) => {
+    const { firstMs, maxMs, factor } = SCHEDULE.notifyRetry
+    failedFlushes = failed ? failedFlushes + 1 : 0
+    retryAt = failed ? now() + Math.min(firstMs * factor ** (failedFlushes - 1), maxMs) : undefined
+    rearm()
   }
 
   /** Retire an accepted item. The gap runs from a wake core accepted, not from its reservation (a late or retired batch). */
@@ -195,6 +213,7 @@ export function createScheduler({ store, stateOf, deliverable, notify, now, newI
    * dedupe key, which core deduplicates, so the debit is kept and never charged twice.
    */
   async function flush() {
+    let failed = false
     for (const queued of store.read().outbox) {
       if (disposed) return
       if (queued.wake && (!queued.cycle || !deliverable(store.read()))) continue
@@ -205,11 +224,13 @@ export function createScheduler({ store, stateOf, deliverable, notify, now, newI
       } catch (error) {
         logger.warn(LOG.notifyFailed, error?.code ?? error?.name)
         // Kept reserved (no second debit); the view shows its tasks' delivery as unconfirmed.
+        failed = true
         if (!item.unconfirmed) await store.change((doc) => ({ doc: { ...doc, outbox: doc.outbox.map((entry) => entry.noticeId === item.noticeId ? { ...entry, unconfirmed: true } : entry) } }))
         continue
       }
       await retire(item)
     }
+    retryAfter(failed)
   }
 
   let currentCycle
