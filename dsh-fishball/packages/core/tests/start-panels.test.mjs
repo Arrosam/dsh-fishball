@@ -6,10 +6,13 @@ import { fileURLToPath, pathToFileURL } from 'node:url'
 import { runInNewContext } from 'node:vm'
 import { caseTest } from 'fishball-test-helpers/cases'
 import { DSH_RUNTIME, dshPackageDir, importDsh } from 'fishball-test-helpers/dsh'
+import { DSH_PATCH, DshPatchHelper } from 'fishball-test-helpers/dsh-patch'
 
 const PROFILE = 'web'
 const CORE = fileURLToPath(new URL('../', import.meta.url))
-const HOST_BUNDLES = ['dsh-base', 'dsh-web-app'].map((name) => dshPackageDir(name))
+/** DSH's shipped bundles, composed first by the shared patch helper. */
+const patches = new DshPatchHelper({ label: PROFILE })
+const HOST_BUNDLES = DSH_PATCH.shipped.map((name) => dshPackageDir(name))
 const HOST_ROWS = ['ui-sidebar-right', 'shortcuts', 'ui-shortcuts']
 const WORKSPACE = {
   provider: '@deepseek-ai/dsh-client-ui-sidebar-files',
@@ -33,15 +36,9 @@ function hostExport(dir, subpath) {
   return join(dir, manifest(dir).exports[subpath].default)
 }
 
-const { bundlePatchPaths, composeEntries, loadOverlayPatches } = await importDsh('dsh-app-boot')
+const { bundlePatchPaths } = await importDsh('dsh-app-boot')
 const { evaluate, isJsExpr } = await importDsh('cordis-plugin-loader')
-
-function bundlePatches(dir) {
-  return bundlePatchPaths(dir, manifest(dir).dsh.bundle).flatMap(file => loadOverlayPatches(PROFILE, file))
-}
-
-const hostLayers = HOST_BUNDLES.map(bundlePatches)
-const coreLayer = bundlePatches(CORE)
+const coreLayer = (await Promise.all(bundlePatchPaths(CORE, manifest(CORE).dsh.bundle).map(file => patches.load(file)))).flat()
 
 function* activeRows(rows, ctx) {
   for (const row of rows) {
@@ -74,14 +71,13 @@ function applyWorkspaceProvider(ctx) {
   }).apply(ctx)
 }
 
-function startContributions({ fishball, boardEnabled }) {
+async function startContributions({ fishball, boardEnabled }) {
   const startedBundles = [...HOST_BUNDLES.map(dir => manifest(dir).name)]
   if (boardEnabled) startedBundles.push(BOARD.row)
   if (fishball) startedBundles.push(manifest(CORE).name)
   // Model only an amenity's contributed row and guide entry, not its package or runtime.
   const amenityLayer = boardEnabled ? [{ insert: [{ id: BOARD.row, name: BOARD.row }] }] : []
-  const layers = [...hostLayers, amenityLayer, ...(fishball ? [coreLayer] : [])]
-  const rows = [...activeRows(composeEntries(layers), {
+  const rows = [...activeRows(await patches.compose(amenityLayer, ...(fishball ? [coreLayer] : [])), {
     get: key => key === 'profileContext' ? { name: PROFILE, startedBundles } : undefined,
   })]
   for (const id of HOST_ROWS) assert.ok(rows.some(row => row.id === id), 'Expected active host row: ' + id)
@@ -128,7 +124,7 @@ for (const scenario of [
   { name: 'Fishball without the Task board amenity', fishball: true, boardEnabled: false },
 ]) {
   caseTest('START-PANELS-DT-01', scenario.name, 'composes Workspace files and Task board contributions', async (t) => {
-    const { start, filesTab, filesCommand } = startContributions(scenario)
+    const { start, filesTab, filesCommand } = await startContributions(scenario)
     const workspaceAvailable = !scenario.fishball
     await t.test('Start pane entries', () => {
       assert.equal(start.includes(WORKSPACE.title), workspaceAvailable, WORKSPACE.title)
