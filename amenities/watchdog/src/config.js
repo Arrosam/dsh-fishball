@@ -27,6 +27,16 @@ export const LIMITS = Object.freeze([
   ['checkTimeoutSeconds', 120, 30, 900, 'How long one judgement may take; a late one passes the request to the manager.'],
 ].map(([field, defaultValue, min, max, description]) => Object.freeze({ field, defaultValue, min, max, description })))
 
+/**
+ * Supervise every start (the owner's decision, 方案 B): while `superviseAllStarts` is on, every
+ * session started with the connector's `session_start` is briefed with a purpose taken from its
+ * title and message and `defaultScope` as its scope (src/supervise-all.js).
+ */
+export const SUPERVISE_SETTING = Object.freeze({
+  enabled: Object.freeze({ field: 'superviseAllStarts', defaultValue: false, description: 'Supervise every session started with session_start. Its purpose is taken from the session\'s title and first message.' }),
+  scope: Object.freeze({ field: 'defaultScope', defaultValue: '', description: 'Approvable scope of those sessions. Empty: every permission request goes to the manager.' }),
+})
+
 export const Config = Schema.object({
   [MODEL_SETTING.field]: Schema.object({
     provider: Schema.string(),
@@ -36,4 +46,6 @@ export const Config = Schema.object({
   ...Object.fromEntries(LIMITS.map(({ field, defaultValue, min, max, description }) => [
     field, Schema.natural().min(min).max(max).default(defaultValue).description(description).volatile(),
   ])),
+  [SUPERVISE_SETTING.enabled.field]: Schema.boolean().default(SUPERVISE_SETTING.enabled.defaultValue).description(SUPERVISE_SETTING.enabled.description).volatile(),
+  [SUPERVISE_SETTING.scope.field]: Schema.string().default(SUPERVISE_SETTING.scope.defaultValue).description(SUPERVISE_SETTING.scope.description).volatile(),
 })

@@ -32,6 +32,7 @@
 >     - `watchdog_session_start` takes `session_start`'s arguments plus `purpose` and `scope`. It runs the connector's own start, `dshConnectorSessions.start({principalKey, args, afterManaged})`, which shares `session_start`'s code path and checks. Its `afterManaged` step briefs the session after the session is managed and before its first message is sent, so the delegate claims the session before its first turn.
 >     - `watchdog_brief` still covers only requests made after the brief.
 >     - Overriding the core `session_start` tool was rejected: the connector's contribution surface lets an amenity add namespaced tools only, never change a core tool.
+>     - Superseded (the owner, 方案 B): the connector now offers `dshConnectorToolOverrides`, with which a plugin can wrap or replace any built-in tool ([design](<../../docs/design/connector-tool-override/README.md>)). Watchdog uses it for `superviseAllStarts`: every `session_start` session is briefed before its first message. `watchdog_session_start` stays.
 
 Moved here from dsh-fishball's untracked `.runtime/reports/watchdog-project-notes.md` on 2026-11-20 (Watchdog is a DSH-side plugin, §4). Originally written 2026-11-16. Fishball V3 builds **none** of this. Watchdog is a DSH-side plugin: it depends on nothing of the Fishball side (requirements 1.39). The user's words
 are quoted verbatim. Everything here was taken out of Fishball V3's requirements (R-WD-*, R-INT-07,

@@ -14,8 +14,9 @@ export const WATCHDOG = Object.freeze({
   /** The delegate name the manager sees in `settlement.delegate.name`. */
   delegate: 'watchdog',
   /** Services looked up at runtime: a consumer must load without them (host-services README). */
-  service: Object.freeze({ sessions: 'dshConnectorSessions', tools: 'dshConnectorTools', llm: 'llm', apiVersion: 1 }),
+  service: Object.freeze({ sessions: 'dshConnectorSessions', tools: 'dshConnectorTools', overrides: 'dshConnectorToolOverrides', llm: 'llm', apiVersion: 1 }),
   effect: Object.freeze({
+    overrides: 'dsh-connector-watchdog: session_start override',
     services: 'dsh-connector-watchdog: connector services',
     tools: 'dsh-connector-watchdog: tools',
     delegate: 'dsh-connector-watchdog: delegate',
@@ -58,6 +59,19 @@ export const TOOL = Object.freeze({
   pause: 'watchdog_pause',
   resume: 'watchdog_resume',
   sessionStart: 'watchdog_session_start',
+})
+
+/**
+ * superviseAllStarts (src/supervise-all.js): the connector's built-in tool and the stage of it
+ * Watchdog overrides (dsh-agent-connector host-services/overrides.d.ts), and the derived purpose's
+ * bound. 500 code points: long enough for a title and the gist of a first message, short enough
+ * that a pasted document does not become the whole brief (a choice of this change, not a user value).
+ */
+export const SUPERVISE_ALL = Object.freeze({
+  tool: 'session_start',
+  stage: 'afterManaged',
+  purposeChars: 500,
+  purposeSeparator: '\n',
 })
 
 /** Domain refusal codes (K2 NAME_GRAMMAR.code); `forbidden` and `conflict` are K2 shared codes. */
@@ -149,6 +163,9 @@ export const LOG = Object.freeze({
   storeWriteFailed: 'the briefs file could not be written',
   servicesMissing: 'dsh-agent-connector\'s dshConnectorSessions or dshConnectorTools is not available; Watchdog is idle',
   toolsRefused: 'the connector refused the Watchdog tools',
+  overrideRefused: 'the connector refused the session_start override; superviseAllStarts has no effect',
+  overridesMissing: 'dsh-agent-connector\'s dshConnectorToolOverrides is not available; superviseAllStarts has no effect',
+  startBriefFailed: 'a session started with session_start could not be briefed',
   judgeFailed: 'a judgement failed; the request goes to the manager as failed',
   patrolFailed: 'a patrol failed',
   stopFailed: 'a drifted session could not be stopped',

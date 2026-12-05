@@ -12,7 +12,8 @@
  *   and the bound `dshConnectorTools.emit`, while both are there
  * @param deps.judge - judge.js `{judge(brief, prompt, signal) → Promise<{verdict, reason} | undefined>}`
  *   (undefined: an unreadable answer)
- * @param deps.config - `{minCheckIntervalSeconds, readMaxMessages, readMaxBytes, checkTimeoutSeconds}`
+ * @param deps.config - `{minCheckIntervalSeconds, readMaxMessages, readMaxBytes, checkTimeoutSeconds,
+ *   superviseAllStarts?, defaultScope?}`
  * @param deps.timers - `{setTimeout, clearTimeout}`; @param deps.now - epoch ms; @param deps.logger - `{warn}`
  * @param deps.defer - runs a function after the current request is answered (setImmediate)
  */
@@ -21,6 +22,7 @@ import { DRIFT_EVENT, JUDGE, LOG, TEXT, WATCHDOG } from './constants.js'
 import { PatrolCheck, PermissionCheck } from './judgement.js'
 import { SupervisionLeases } from './lease.js'
 import { PatrolScheduler } from './patrol.js'
+import { startOverride } from './supervise-all.js'
 import { clip } from './text.js'
 
 export function createWatchdog({ store, services, judge, config, timers = globalThis, now = Date.now, logger, defer = setImmediate }) {
@@ -63,6 +65,7 @@ export function createWatchdog({ store, services, judge, config, timers = global
   const patrolCheck = new PatrolCheck(ports)
   const patrols = new PatrolScheduler({ store, config, timers, check: (sessionId) => patrolCheck.patrol(sessionId) })
   const commands = new BriefCommands({ store, services, leases, patrols, now })
+  const call = (toolName, args, principalKey) => commands.call(toolName, args, principalKey)
 
   return Object.freeze({
     start: () => patrols.start(),
@@ -72,7 +75,9 @@ export function createWatchdog({ store, services, judge, config, timers = global
       decide: (request, options) => permission.decide(request, options),
     }),
     /** `(toolName, args, principalKey) → ContributedResult` */
-    call: (toolName, args, principalKey) => commands.call(toolName, args, principalKey),
+    call,
+    /** superviseAllStarts' session_start override (supervise-all.js), or undefined while it is off. */
+    startOverride: startOverride({ config, call, warn }),
     /** For the cases: fire a patrol now. */
     patrol: (sessionId) => patrols.fire(sessionId),
     close() {

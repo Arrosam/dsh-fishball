@@ -9,6 +9,8 @@
  * It needs dsh-agent-connector's `dshConnectorSessions` (its permission delegate, reads, Stop) and
  * `dshConnectorTools` (its four tools and its drift event), both looked up at runtime: without them
  * the row loads and stays idle (host-services README: a consumer never lists them in `inject`).
+ * With `superviseAllStarts` on it also overrides the connector's `session_start` through
+ * `dshConnectorToolOverrides` (src/supervise-all.js), so every started session is briefed.
  * It depends on nothing of the Fishball side.
  */
 import path from 'node:path'
@@ -81,5 +83,22 @@ async function applyWith(ctx, config) {
       }
       return () => { for (const dispose of disposers.splice(0).reverse()) dispose() }
     }, WATCHDOG.effect.tools)
+  })
+
+  // superviseAllStarts: a separate sub-scope, so Watchdog's tools and delegate work without the
+  // override service, and the override leaves with that service alone.
+  if (watchdog.startOverride === undefined) return
+  ctx.inject([WATCHDOG.service.overrides], (scope) => {
+    if (!usable(scope[WATCHDOG.service.overrides])) {
+      logger.warn(LOG.format, WATCHDOG.name, LOG.overridesMissing, 'api-version')
+      return
+    }
+    scope.effect(() => {
+      // Called through the sub-scope's own handle, so the connector traces this package as its owner.
+      try { return scope[WATCHDOG.service.overrides].override(watchdog.startOverride) } catch (error) {
+        logger.warn(LOG.format, WATCHDOG.name, LOG.overrideRefused, error?.code ?? error?.message)
+        return () => {}
+      }
+    }, WATCHDOG.effect.overrides)
   })
 }
