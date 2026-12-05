@@ -141,6 +141,7 @@ function hostModel(Schema, { users, extend, rerender }) {
     async serve(id, on) { if (on) { await hostOf(id); served.add(id) } else served.delete(id); publish() },
     setWritable(value) { writable = value; publish() },
     setStatus(id, status) { hosts.get(id).status = status; publish() },
+    async reschema(id, change) { const h = hosts.get(id); h.Config = change(Schema, h.Config); await serve(h); publish() },
   }
 }
 
@@ -178,11 +179,14 @@ export async function openUmbrellaPage(t, { lang = PAGE.lang.en, served = UMBREL
     /** The text the umbrella's dictionary gives `key` in `language` (undefined when absent). */
     text: (key, language = lang) => dictionary()?.[language]?.[key],
     entries: (slot) => world.entries(slot),
-    entry: (slot, key) => world.entries(slot).find((e) => e.options.key === key),
+    /** An entry by its key (Plugins slots) or its id (the Settings editor slot). */
+    entry: (slot, key) => world.entries(slot).find((e) => e.options.key === key || e.options.id === key),
     /** The Host starts or stops serving a namespace. */
     async serve(id, on = true) { await host.serve(id, on); await settle() },
     async setWritable(value) { host.setWritable(value); await settle() },
     async setStatus(id, status) { host.setStatus(id, status); await settle() },
+    /** The Host serves a changed schema for a namespace: `(Schema, Config) => Config`. */
+    async reschema(id, extend) { await host.reschema(id, extend); await settle() },
     /** Renders an entry in a new root, as the Plugins page opens it (owner props view and form). */
     async open(slot, key, view = PAGE.view.page) {
       const entry = page.entry(slot, key)

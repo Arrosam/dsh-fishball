@@ -21,7 +21,8 @@ export const UMBRELLA = Object.freeze({
 export const PAGE = Object.freeze({
   lang: Object.freeze({ en: 'en', zh: 'zh' }),
   require: Object.freeze({ react: 'react', primitives: '@deepseek-ai/dsh-client-ui-primitives' }),
-  slot: Object.freeze({ bundle: 'plugins.bundle.config', row: 'plugins.row.config' }),
+  /** The Plugins page's slots, and the Settings page's editor slot (an entry per row, by `id`). */
+  slot: Object.freeze({ bundle: 'plugins.bundle.config', row: 'plugins.row.config', editor: 'fishball.settings.editor' }),
   rowKey: (rowId) => 'fishball-amenities#' + rowId,
   rowOfKey: (key) => key.split('#')[1],
   view: Object.freeze({ summary: 'summary', page: 'page' }),
@@ -33,7 +34,7 @@ export const PAGE = Object.freeze({
   attr: Object.freeze({ root: 'data-amenities-settings', setting: 'data-amenities-setting', list: 'data-amenities-list', item: 'data-amenities-list-item' }),
   /** The implementer's dictionary keys (namespace = the umbrella id). */
   key: Object.freeze({
-    hint: 'hint', summary: (rowId) => 'summary.' + rowId, unavailable: 'unavailable', readOnly: 'readOnly', save: 'save', saving: 'saving',
+    hint: 'hint', summary: (rowId) => 'summary.' + rowId, title: (rowId) => 'title.' + rowId, unavailable: 'unavailable', readOnly: 'readOnly', save: 'save', saving: 'saving',
     saveFailed: 'saveFailed', invalid: 'invalid', add: 'add', remove: 'remove', discard: 'discard',
     field: (name) => 'field.' + name,
   }),

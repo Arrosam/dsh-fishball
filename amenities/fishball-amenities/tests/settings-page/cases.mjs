@@ -46,6 +46,10 @@ function expectedControls(fields) {
   return [...fields.filter((f) => !isList(f)), ...fields.filter(isList)].map((f) => ({ kind: isList(f) ? 'list' : 'setting', name: f.name }))
 }
 
+/** The live placements: Configure entry keys and Settings editor ids, sorted. */
+const placements = (p) => ({ rows: p.entries(PAGE.slot.row).map((e) => e.options.key).sort(), editors: p.entries(PAGE.slot.editor).map((e) => e.options.id).sort() })
+const NONE = Object.freeze({ rows: [], editors: [] })
+
 /** Opens one row's page. */
 async function opened(t, rowId, options = {}) {
   const p = await openUmbrellaPage(t, options)
@@ -80,32 +84,30 @@ export function registerUmbrellaPageCases() {
   })
 
   // ---- PG-DT-01: served namespaces × configure entries
-  row('PG-DT-01', 'excluded', `served ${show(UMBRELLA.excluded)} too: still no entry for them`, async (t) => {
+  row('PG-DT-01', 'excluded', `served ${show(UMBRELLA.excluded)} too: still no Configure entry or Settings editor for them`, async (t) => {
     const p = await openUmbrellaPage(t)
     for (const id of UMBRELLA.excluded) await p.serve(id)
-    const keys = p.entries(PAGE.slot.row).map((e) => e.options.key)
-    for (const id of UMBRELLA.excluded) assert.ok(!keys.includes(PAGE.rowKey(id)), id + ': ' + show(keys))
-    assert.deepEqual(keys.sort(), ROW_IDS.map(PAGE.rowKey).sort())
+    assert.deepEqual(placements(p), { rows: ROW_IDS.map(PAGE.rowKey).sort(), editors: [...ROW_IDS].sort() })
   })
   // ---- PG-ST-01: served → withdrawn → served
   for (const id of ROW_IDS) {
-    row('PG-ST-01', id, `${id}: the entry appears when DSH serves it, is withdrawn when it stops, and comes back`, async (t) => {
+    row('PG-ST-01', id, `${id}: its Configure entry and Settings editor appear when DSH serves it, are withdrawn when it stops, and come back once`, async (t) => {
       const p = await openUmbrellaPage(t, { served: [] })
-      assert.equal(p.entry(PAGE.slot.row, PAGE.rowKey(id)), undefined, 'not served → no entry')
+      const both = { rows: [PAGE.rowKey(id)], editors: [id] }
+      assert.deepEqual(placements(p), NONE, 'not served')
       await p.serve(id)
-      assert.ok(p.entry(PAGE.slot.row, PAGE.rowKey(id)), 'served → entry')
+      assert.deepEqual(placements(p), both, 'served')
       await p.serve(id, false)
-      assert.equal(p.entry(PAGE.slot.row, PAGE.rowKey(id)), undefined, 'withdrawn')
+      assert.deepEqual(placements(p), NONE, 'withdrawn')
       await p.serve(id)
-      assert.ok(p.entry(PAGE.slot.row, PAGE.rowKey(id)), 'served again')
-      assert.equal(p.entries(PAGE.slot.row).length, 1, 'one entry, no duplicate')
+      assert.deepEqual(placements(p), both, 'served again, no duplicate')
     })
   }
-  row('PG-ST-01', 'dispose', 'disposing the client plugin withdraws every entry it registered', async (t) => {
+  row('PG-ST-01', 'dispose', 'disposing the client plugin withdraws every entry it registered (hint, Configure entries, Settings editors)', async (t) => {
     const p = await openUmbrellaPage(t)
     await p.fiber().dispose()
     await p.settle()
-    assert.deepEqual(p.entries(PAGE.slot.row), [])
+    assert.deepEqual({ ...placements(p), hints: p.entries(PAGE.slot.bundle) }, { ...NONE, hints: [] })
   })
 
   // ---- PG-EP-03: summary
@@ -152,6 +154,36 @@ export function registerUmbrellaPageCases() {
       const fields = servedFields(p.host(form.row).view.schema)
       assert.equal(fields.at(-1).name, PAGE.unlabelledField, 'fixture: appended last')
       assert.deepEqual(v.controls(), expectedControls(fields))
+    })
+  }
+
+  // ---- PG-EP-07 / PG-ST-04: the Settings editor placement of each row
+  for (const form of FORMS) {
+    row('PG-EP-07', form.row, `${form.row}: the Settings editor is labelled with the row's title and shows it over the same fields as the Configure page`, async (t) => {
+      const p = await openUmbrellaPage(t)
+      const entry = p.entry(PAGE.slot.editor, form.row)
+      assert.ok(entry, 'an editor entry with id ' + form.row)
+      const title = p.text(PAGE.key.title(form.row))
+      assert.ok(title?.length > 0, 'the dictionary titles ' + form.row)
+      assert.equal(entry.options.label(), title)
+      const editor = await p.open(PAGE.slot.editor, form.row)
+      assert.ok(editor.text().startsWith(title), 'titled: ' + show(editor.text()))
+      assert.deepEqual(editor.controls(), (await openRow(p, form.row)).controls())
+    })
+    const [a, b] = form.settings
+    row('PG-ST-04', form.row, `${form.row}: each placement keeps its own draft; saving one leaves the other's draft across the equivalent re-served schema, and a changed schema rebuilds it`, async (t) => {
+      const p = await openUmbrellaPage(t)
+      const configure = await openRow(p, form.row)
+      const editor = await p.open(PAGE.slot.editor, form.row)
+      await edit(p, inputOf(configure, a.name), String(a.min))
+      await edit(p, inputOf(editor, b.name), String(b.min))
+      assert.equal(inputOf(configure, b.name).props.value, '', 'the drafts are per placement')
+      await press(p, formSave(p, configure))
+      assert.deepEqual(lastMutation(p, form.row).ops, [{ op: PAGE.op.set, path: [a.name], value: a.min }])
+      assert.equal(inputOf(editor, b.name).props.value, String(b.min), 'the other draft survives the refresh')
+      await p.reschema(form.row, withUnlabelled(form.row)[form.row])
+      assert.equal(inputOf(editor, b.name).props.value, '', 'a changed schema rebuilds the draft')
+      assert.ok(editor.setting(PAGE.unlabelledField), 'and shows the new field')
     })
   }
 
