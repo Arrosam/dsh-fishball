@@ -36,7 +36,8 @@ The guard override notice was removed by user decision. Other status and pairing
   `message_user` rows (DESIGN §32: assistant replies are folded, only `message_user` messages stay in
   view) and the reply avatar.
 - **`fishball-recommend-plugins/`** (standalone only): the **Fishball Recommended** tab on DSH's Plugins
-  page and its `GET /api/fishball/recommended` (data: `src/recommended.js`).
+  page and its `GET /api/fishball/recommended` (data: fishball-shared's `recommended`, which core's persona
+  reads too).
 - **`fishball-child-plugins/`** (instance-run child only): hides DSH's own install entries on the child's
   Plugins page and says plugins are installed from the main DSH (DESIGN §28).
 
@@ -54,7 +55,6 @@ Which of the last two runs, and whether any of fishball-ui runs, is decided by c
 | `src/status/` | the sidebar targets' view model, its copy and route |
 | `src/pairing/` | a target's pairing view model and its copy |
 | `src/stream.js` | the live view route helper |
-| `src/recommended.js` | the curated recommended plugins |
 | `src/core-missing.js` | a row that logs `fishball-core-missing` (exported as `./core-missing`; no patch row inserts it today) |
 | `fishball-page/`, `fishball-recommend-plugins/`, `fishball-child-plugins/` | sub-packages, each with `index.js` and `client.js` |
 | `assets/` | the plugin icon |

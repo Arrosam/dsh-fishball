@@ -1,9 +1,9 @@
 /** Fishball's manager-only persona. Tool names are base names; target names are resolved at runtime. */
+import { RECOMMENDED_PLUGINS } from 'fishball-shared/recommended'
 import { APPROVAL, MCP, TARGETS, WATCHDOG } from '../contracts/constants.js'
 import { ASK_TOOL } from './asks/constants.js'
 import { FACADE } from './bridge/constants.js'
 import { modelNameOf } from './bridge/names.js'
-import { RECOMMENDED_PLUGINS } from '../ui/src/recommended.js'
 import { MESSAGE_TOOL } from './manager/message-tools.js'
 import { MANAGER_PTC } from './manager/ptc.js'
 import { TOOL as REMINDER_TOOL } from './manager/reminder-tools.js'

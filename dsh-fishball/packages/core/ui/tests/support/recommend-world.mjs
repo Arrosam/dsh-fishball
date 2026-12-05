@@ -36,7 +36,8 @@ export const RP = Object.freeze({
   pluginDir: path.dirname(fileURLToPath(import.meta.resolve('fishball-recommend-plugins/package.json'))),
   clientFile: fileURLToPath(import.meta.resolve('fishball-recommend-plugins/client')),
   indexModule: fileURLToPath(import.meta.resolve('fishball-recommend-plugins')),
-  dataModule: 'src/recommended.js',
+  // The tab's data, shared with core's persona (fishball-shared, since core never imports fishball-ui).
+  dataModule: 'fishball-shared/recommended',
   moduleId: 'fishball-recommend-plugins',
   baseURI: 'http://child.test/fishball-child/',
   listPath: 'api/fishball/recommended',

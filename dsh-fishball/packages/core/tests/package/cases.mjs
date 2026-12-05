@@ -74,6 +74,11 @@ export function registerPackageCases() {
   row(1, 'core imports nothing of dsh-agent-connector, dsh-instance or dsh-connector-shared (no ./contract either)', () => {
     assert.deepEqual(coreImports().filter((r) => Object.values(CORE.dshSide).includes(bare(r.specifier))).map((r) => r.file + ': ' + r.specifier), [])
   })
+  row(1, 'core imports nothing of fishball-ui, by name or by a path into its ui/ folder (core is the backend; Q-G1)', () => {
+    const uiDir = path.join(CORE_FILES.dir, CORE.ui.folder)
+    const intoUi = (r) => r.specifier.startsWith('.') && path.resolve(CORE_FILES.dir, path.dirname(r.file), r.specifier).startsWith(uiDir + path.sep)
+    assert.deepEqual(coreImports().filter((r) => bare(r.specifier) === CORE.ui.name || intoUi(r)).map((r) => r.file + ': ' + r.specifier), [])
+  })
   // Re-baselined (F-WIRE): DESIGN.md §20 deletes `src/slim/**` and the V2 child rows ("V2 was never deployed").
   row(1, 'core ships no file under src/slim/ (DESIGN §20 deletes it)', () => {
     // core ships src/ whole (manifest `files`), so a src/slim/ folder would ship.

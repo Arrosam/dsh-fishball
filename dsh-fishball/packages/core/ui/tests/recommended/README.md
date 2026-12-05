@@ -1,7 +1,7 @@
 # fishball-ui.recommended: the Fishball Recommended tab (T-RP)
 
 fishball-ui's `fishball-recommend-plugins` (the child Plugins page's `plugins.tab` entry and its Node half's
-`GET /api/fishball/recommended`), with its data `src/recommended.js`. Requirements:
+`GET /api/fishball/recommended`), with its data fishball-shared's `recommended` module. Requirements:
 docs/test-design/v2-recommendation-tab.md (AC1–AC11, §3 EP, §4 BVA, §5 decision table, §6 state transitions)
 and the review requirements RV-A…RV-E.
 
