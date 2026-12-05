@@ -58,7 +58,8 @@ const SERVICE = DSH.services
 const EVENT = DSH.event
 const json = (value) => JSON.stringify(value)
 const OWN_SERVICE_PREFIX = 'fishball'
-const NOTIFY_MODE = Object.freeze({ queued: 'queued', reject: 'reject' })
+/** How the fake core answers notify: queued at once, rejected at once, or held until the case refuses it (`w.refuseHeld()`). */
+const NOTIFY_MODE = Object.freeze({ queued: 'queued', reject: 'reject', held: 'held' })
 export { NOTIFY_MODE }
 
 /** Real-time pause that lets the row's async work run while mocked timers stand still. */
@@ -247,7 +248,7 @@ export async function labFor(t, { now = TIME.epochMs } = {}) {
 /**
  * Options: `core` (the fake instance's apiVersion, or null for none), `appReady` (provide DSH's
  * ready service, fired by `w.ready()`), `managerLive` (false: the manager is created later by
- * `w.startManager()`), `notify` (NOTIFY_MODE), `autoTurn` (run the heartbeat turn after a queued
+ * `w.startManager()`), `notify` (NOTIFY_MODE; held sends are refused by `w.refuseHeld()`), `autoTurn` (run the heartbeat turn after a queued
  * notice), `seedFrom` (`w.snapshot()` of an earlier world: this manager resumes that session, same id and log).
  */
 async function openWorld([{ Context }, { Loader }, { SessionStore, appendPluginRecord }, { createUserMessage }], home, options) {
@@ -284,6 +285,8 @@ async function openWorld([{ Context }, { Loader }, { SessionStore, appendPluginR
   const scopeTools = new Map()
   const manager = { live: undefined, registrations: new Set(), setups: [] }
   const notices = []
+  /** The settle functions of notify calls left pending (NOTIFY_MODE.held), oldest first. */
+  const heldSends = []
 
   /** One X2 setup fiber: fn(scope, live) with tools owned by the fiber. */
   function runSetup(registration) {
@@ -370,6 +373,7 @@ async function openWorld([{ Context }, { Loader }, { SessionStore, appendPluginR
       async notify(input) {
         notices.push({ ...structuredClone(input), at: Date.now(), generation: gen })
         if (notify === NOTIFY_MODE.reject) throw new Error(FIXTURE.rejectMessage)
+        if (notify === NOTIFY_MODE.held) return new Promise((resolve, reject) => heldSends.push({ resolve, reject }))
         // Real core appends the notice as a user/message and starts a turn; here, after the answer.
         if (autoTurn) Promise.resolve().then(() => beginTurn([SOURCE.heartbeat], manager.live.session).end())
         return { status: NOTIFY_MODE.queued }
@@ -401,6 +405,13 @@ async function openWorld([{ Context }, { Loader }, { SessionStore, appendPluginR
     ctx, logs, global, notices, scopeTools, manager, seam,
     /** compactNow calls, in order: {provider, agent, signal, abortedAtCall, at}. */
     get compactions() { return seam.calls },
+    /** Rejects the oldest notify still held (NOTIFY_MODE.held), as core refusing a send it had not answered yet. */
+    async refuseHeld() {
+      const send = heldSends.shift()
+      assert.ok(send, 'no notify is held')
+      send.reject(new Error(FIXTURE.rejectMessage))
+      await settle()
+    },
     get measures() { return seam.measures },
     setTokens(tokens) { seam.tokens = tokens },
     setCompactionResult(result) { seam.result = result },

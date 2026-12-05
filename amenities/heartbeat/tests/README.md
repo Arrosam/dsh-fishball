@@ -37,7 +37,7 @@ node scripts/test.mjs fishball-heartbeat --against=23e334c8 -- --test-name-patte
 | HB-EP-05 | EP | core's event batches are work; undelivered events change nothing |
 | HB-BVA-01 | BVA | intervalSeconds 0 / 1 / max / max+1 / 1.5 |
 | HB-BVA-02 | BVA | maxConsecutive 0 / 1 / 2 |
-| HB-BVA-03 | BVA | focus length 2000 / 2001 code points (ASCII, astral, trimmed) |
+| HB-BVA-03 | BVA | focus length 2000 / 2001 code points (ASCII, astral, trimmed), through the tool and in a stored file |
 | HB-BVA-04 | BVA | restart edge: interval/2, interval−1 ms, interval, interval+1 ms |
 | HB-BVA-05 | BVA | the firing edge, reset by every turn, none while a turn is open |
 | HB-BVA-06 | BVA | late timer: 5000 ms sent, 5001 ms dropped with a warning |
@@ -46,7 +46,7 @@ node scripts/test.mjs fishball-heartbeat --against=23e334c8 -- --test-name-patte
 | HB-ST-01 | ST | a real turn mid-run resets the count |
 | HB-ST-02 | ST | restart reconstruction of count and anchor, X2 create late, reload keeps the dedupeKey |
 | HB-UC-01 | UC | the main flow over a real Session |
-| HB-INT | INT | focus persistence, rejected notify, disable, X2 disposal, no interval/limit through the tool |
+| HB-INT | INT | focus persistence, rejected notify, disable, X2 disposal, focus writes in call order across stores of one home |
 
 ### Live settings of the row (heartbeat/live-cases.mjs)
 
@@ -65,7 +65,7 @@ node scripts/test.mjs fishball-heartbeat --against=23e334c8 -- --test-name-patte
 | HB-CMP-EP | EP | off configs never compact; warming never compacts; Fishball cannot set the threshold |
 | HB-CMP-BVA | BVA | threshold −1 / = / +1, the default 256000, 0 tokens, invalid thresholds |
 | HB-CMP-DT | DT | cooling reason × size, which engine, missing services, failing engines |
-| HB-CMP-ST | ST | once per cooling, a new cooling after a real turn, restart, whenIdle, disposal aborts |
+| HB-CMP-ST | ST | once per cooling, a new cooling after a real turn, restart, whenIdle, disposal aborts, a send refused after a later turn started cools nothing |
 | HB-CMP-INT | INT | the whole flow over a real Session |
 
 ### What its own compaction causes (heartbeat/caused-cases.mjs): regression rows of 2a375e82

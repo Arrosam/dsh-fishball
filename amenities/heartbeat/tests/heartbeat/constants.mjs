@@ -22,6 +22,8 @@ export const DSH = Object.freeze({
   loader: 'cordis-plugin-loader',
   session: 'dsh-session',
   llm: 'dsh-llm',
+  /** The atomic writer the focus store uses by default (writeFileAtomic). */
+  atomicWrite: 'dsh-atomic-write',
   /** A loader row naming a built-in plugin. */
   builtinPrefix: 'cordis:',
   /** cordis LoggerLevel.DEBUG: the exporter takes every level, so no line is missed. */
@@ -59,6 +61,18 @@ export const HEARTBEAT = Object.freeze({
   coreMissing: 'fishball-core-missing',
   /** <home>/fishball-heartbeat/ holds the saved focus. */
   storeDir: PLUGIN_ID,
+  /** The focus file in it: JSON {v: 1, focus: string} (the lead, 2026-12-05). */
+  storeFile: 'focus.json',
+  storeVersion: 1,
+  /**
+   * The focus store's module: createFocusStore({home, writeFile?}) → {read(), write(focus)}; every
+   * write to one resolved focus file is serialized process-wide in call order, across stores (D2,
+   * the lead, 2026-12-05).
+   */
+  focusModule: path.join(PACKAGE_DIR, 'src', 'focus.js'),
+  /** The heartbeat text without a focus, and the log line of an unreadable focus file (D3, the lead's wording). */
+  noFocusText: 'No focus was set',
+  focusUnreadableLog: 'heartbeat focus could not be read (',
   tool: 'heartbeat_focus',
   argument: 'focus',
   code: Object.freeze({ notManager: 'not-manager', invalidInput: 'invalid-input', focusUnavailable: 'focus-unavailable' }),
@@ -140,6 +154,11 @@ export const FIXTURE = Object.freeze({
   profileName: 'fishball',
   callIdPrefix: 'fbtest-call-',
   rejectMessage: 'fbtest notify refused',
+  writeRejectMessage: 'fbtest focus write refused',
+  /** Two focus writes racing for one file, and a third for another home. */
+  olderFocus: 'fbtest-focus-old',
+  newerFocus: 'fbtest-focus-new',
+  otherHome: 'fbtest-other-home',
   focus: 'fbtest-focus: check managed sessions A and B',
   otherFocus: 'fbtest-focus-2: review the board',
   padded: '  fbtest-padded focus \n',

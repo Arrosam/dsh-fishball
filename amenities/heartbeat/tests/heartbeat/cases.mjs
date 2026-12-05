@@ -35,7 +35,9 @@
 import assert from 'node:assert/strict'
 import fs from 'node:fs'
 import path from 'node:path'
+import { importBound } from 'fishball-test-helpers/bind'
 import { caseTest } from 'fishball-test-helpers/cases'
+import { importDsh } from 'fishball-test-helpers/dsh'
 import { DSH, FIXTURE, HEARTBEAT, TIME, TURN, WAIT } from './constants.mjs'
 import { NOTIFY_MODE, labFor } from './world.mjs'
 
@@ -64,6 +66,48 @@ const STRING_WORD = /\bstring\b/i
 
 // ------------------------------------------------------------------------------------------------
 // Helpers
+
+/** A focus of exactly the limit in code points, half of them astral: 1.5 × the limit in UTF-16 units. */
+const HALF_LIMIT = LIMIT.focusCodePoints / 2
+const FOCUS_AT_LIMIT = FIXTURE.astral.repeat(HALF_LIMIT) + FIXTURE.ascii.repeat(HALF_LIMIT)
+
+/** Writes a version-correct focus file under `home` directly (as another writer left it); returns its path. */
+function writeFocusFile(home, focus) {
+  const dir = path.join(home, HEARTBEAT.storeDir)
+  fs.mkdirSync(dir, { recursive: true })
+  const file = path.join(dir, HEARTBEAT.storeFile)
+  fs.writeFileSync(file, JSON.stringify({ v: HEARTBEAT.storeVersion, focus }))
+  return file
+}
+
+/** Whether `promise` has settled, read without awaiting it. */
+function settledState(promise) {
+  const state = { done: false }
+  promise.then(() => { state.done = true }, () => { state.done = true })
+  return state
+}
+
+/**
+ * The focus store bound to the current DSH (the module instances the row uses) and `held(home)`: a
+ * store over `home` whose writeFile counts its calls and waits until the case releases it (then the
+ * real writeFileAtomic runs) or refuses it (then it rejects).
+ */
+async function focusStores() {
+  const [{ createFocusStore }, { writeFileAtomic }] = await Promise.all([importBound(HEARTBEAT.focusModule), importDsh(DSH.atomicWrite)])
+  function held(home) {
+    let release, refuse
+    const gate = new Promise((resolve, reject) => { release = resolve; refuse = () => reject(new Error(FIXTURE.writeRejectMessage)) })
+    const writer = { calls: 0 }
+    const writeFile = async (...args) => { writer.calls++; await gate; return writeFileAtomic(...args) }
+    return { store: createFocusStore({ home, writeFile }), writer, release, refuse }
+  }
+  return { createFocusStore, held }
+}
+
+/** Asserts `held`'s write reached its own writeFile and waits there. */
+async function assertHeld(lab, held) {
+  assert.ok(await lab.until(() => held.writer.calls === 1), 'the store\'s write went through its writeFile: ' + held.writer.calls + ' call(s)')
+}
 
 /** A lab and one world with the row loaded under `cfg`; `options` are world options. */
 export async function loaded(t, cfg, options = {}) {
@@ -616,6 +660,27 @@ export function registerHeartbeatCases() {
     })
   }
 
+  // D3 (the lead, 2026-12-05): a stored focus obeys the tool's limit; a longer one is unreadable
+  // (sent with no focus, logged), never truncated or rewritten.
+  for (const p of [
+    { part: 5, label: 'exactly 2000 code points (1000 astral)', focus: FOCUS_AT_LIMIT, ok: true },
+    { part: 6, label: '2001 code points', focus: FOCUS_AT_LIMIT + FIXTURE.ascii, ok: false },
+  ]) {
+    row(ID.bva03, p.part, `a stored focus file of ${p.label}: ${p.ok ? 'sent in full' : 'unreadable: no focus sent, logged, file left as it is'}`, async (t) => {
+      const { lab, w } = await loaded(t, config(ROOMY))
+      const file = writeFocusFile(lab.home, p.focus)
+      const bytes = fs.readFileSync(file)
+      const text = await nextText(lab, w)
+      if (p.ok) {
+        assert.ok(text.includes(p.focus) && !text.includes(HEARTBEAT.noFocusText), 'the whole stored focus is carried')
+      } else {
+        assert.ok(text.includes(HEARTBEAT.noFocusText) && !text.includes(FIXTURE.astral), 'sent with no focus: ' + show(text.slice(0, 120)))
+        assert.ok(w.linesWith(HEARTBEAT.focusUnreadableLog).length > 0, 'the unreadable focus is logged: ' + show(w.logs.slice(-3)))
+      }
+      assert.deepEqual(fs.readFileSync(file), bytes, 'the file is neither truncated nor rewritten')
+    })
+  }
+
   // ============================================================================================
   // HB-INT: persistence, notify rejection, disposal.
 
@@ -657,5 +722,52 @@ export function registerHeartbeatCases() {
     await assertSilent(lab, w, 'setup disposed')
     await w.turn(TURN.real)
     await assertSilent(lab, w, 'no listener survives the setup')
+  })
+  // D2 (the lead, 2026-12-05): writes to one focus file land in call order across every store of
+  // that home (a live settings change or a row replacement makes a new store), not across homes.
+  row(ID.int, 5, 'focus writes to one file land in call order across stores: a later store\'s write waits for a held earlier one', async (t) => {
+    const lab = await labFor(t)
+    const { createFocusStore, held } = await focusStores()
+    const earlier = held(lab.home)
+    // The same home spelled differently: the queue is the resolved focus file's.
+    const later = createFocusStore({ home: lab.home + path.sep + '.' })
+    const first = earlier.store.write(FIXTURE.olderFocus)
+    const second = later.write(FIXTURE.newerFocus)
+    const secondState = settledState(second)
+    await assertHeld(lab, earlier)
+    assert.equal(secondState.done, false, 'the later write waits for the earlier one')
+    earlier.release()
+    await Promise.all([first, second])
+    assert.equal(await later.read(), FIXTURE.newerFocus, 'the write accepted last wins')
+    assert.equal(await earlier.store.read(), FIXTURE.newerFocus, 'both stores read it')
+  })
+  row(ID.int, 6, 'a held focus write does not hold a store of another home', async (t) => {
+    const lab = await labFor(t)
+    const { createFocusStore, held } = await focusStores()
+    const otherHome = path.join(path.dirname(lab.home), FIXTURE.otherHome)
+    fs.mkdirSync(otherHome)
+    const earlier = held(lab.home)
+    const first = earlier.store.write(FIXTURE.olderFocus)
+    await assertHeld(lab, earlier)
+    const other = createFocusStore({ home: otherHome })
+    const otherState = settledState(other.write(FIXTURE.newerFocus))
+    assert.ok(await lab.until(() => otherState.done), 'the other home\'s write finished while the first is held')
+    assert.equal(await other.read(), FIXTURE.newerFocus, 'the other home has its focus')
+    earlier.release()
+    await first
+    assert.equal(await earlier.store.read(), FIXTURE.olderFocus, 'the held home has its own')
+  })
+  row(ID.int, 7, 'a refused held focus write rejects to its caller only and the next write still lands', async (t) => {
+    const lab = await labFor(t)
+    const { createFocusStore, held } = await focusStores()
+    const earlier = held(lab.home)
+    const later = createFocusStore({ home: lab.home })
+    const first = earlier.store.write(FIXTURE.olderFocus)
+    const second = later.write(FIXTURE.newerFocus)
+    await assertHeld(lab, earlier)
+    earlier.refuse()
+    await assert.rejects(first, { message: FIXTURE.writeRejectMessage }, 'the refused write rejects to its caller')
+    await second
+    assert.equal(await later.read(), FIXTURE.newerFocus, 'the next write landed')
   })
 }

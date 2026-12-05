@@ -23,6 +23,7 @@
 import assert from 'node:assert/strict'
 import { caseTest } from 'fishball-test-helpers/cases'
 import { COMPACT, DSH, HEARTBEAT, TIME, TURN, WAIT } from './constants.mjs'
+import { assertFiresAfter } from './cases.mjs'
 import { NOTIFY_MODE, labFor } from './world.mjs'
 
 const T = { timeout: WAIT.testMs }
@@ -87,6 +88,24 @@ async function earlierWith(lab, config, turns) {
   return earlier
 }
 
+/**
+ * A real turn and its gap's heartbeat sent with `notify` (NOTIFY_MODE): refused at once, or held
+ * unanswered until the case refuses it (`w.refuseHeld()`).
+ */
+async function sentGap(t, options, config, notify) {
+  const { lab, w } = await loaded(t, config, { ...options, notify })
+  await w.turn(TURN.real)
+  await lab.tick(INTERVAL_MS)
+  assert.equal(w.notices.length, ONE, 'the send was attempted')
+  return { lab, w }
+}
+
+/** Asserts no token measurement and no compaction so far. */
+async function assertNoCooling(lab, w, label) {
+  await assertCompactions(lab, w, 0, label)
+  assert.equal(w.measures.length, 0, `${label}: no token measurement, got ${w.measures.length}`)
+}
+
 const COOLING = Object.freeze({
   /** maxConsecutive 1: a real turn, its heartbeat, the heartbeat turn ends at the limit. */
   async limit(t, options, config = cfg(ONE)) {
@@ -97,12 +116,13 @@ const COOLING = Object.freeze({
     return { lab, w }
   },
   /** The heartbeat's send is refused: no retry, the cache cools. */
-  async notifyFailed(t, options, config = cfg(ROOMY)) {
-    const { lab, w } = await loaded(t, config, { ...options, notify: NOTIFY_MODE.reject })
-    await w.turn(TURN.real)
-    await lab.tick(INTERVAL_MS)
-    assert.equal(w.notices.length, ONE, 'the send was attempted')
-    return { lab, w }
+  notifyFailed: (t, options, config = cfg(ROOMY)) => sentGap(t, options, config, NOTIFY_MODE.reject),
+  /** The send is refused only after half an interval with no turn since: still that gap's cooling. */
+  async notifyFailedLater(t, options, config = cfg(ROOMY)) {
+    const world = await sentGap(t, options, config, NOTIFY_MODE.held)
+    await world.lab.tick(HALF_MS)
+    await world.w.refuseHeld()
+    return world
   },
   /** The timer fires past the late tolerance: the heartbeat is dropped. */
   async lateDropped(t, options, config = cfg(ROOMY)) {
@@ -254,7 +274,7 @@ export function registerHeartbeatCompactCases() {
   // ============================================================================================
   // HB-CMP-DT: cooling reason × size vs threshold (preset engine).
 
-  for (const [part, reason] of [[3, 'notifyFailed'], [5, 'lateDropped'], [7, 'restartOverdue'], [9, 'restartAtLimit']]) {
+  for (const [part, reason] of [[3, 'notifyFailed'], [4, 'notifyFailedLater'], [5, 'lateDropped'], [7, 'restartOverdue'], [9, 'restartAtLimit']]) {
     row(ID.dt, part, `cooling by ${reason}, context over the threshold → one compaction`, async (t) => {
       const { lab, w } = await cooled(t, reason, seamOptions(OVER))
       await assertCompactions(lab, w, ONE, reason)
@@ -356,6 +376,26 @@ export function registerHeartbeatCompactCases() {
     await assertCompactions(lab, w, 0, 'superseded by the real turn')
     await lab.tick(2 * INTERVAL_MS)
     await assertCompactions(lab, w, ONE, 'the real turn\'s own cooling')
+  })
+  // D1 (the lead, 2026-12-05): a failed send cools only its own gap; a turn started after that gap
+  // supersedes the cooling (no measurement, no compaction), and the next gap's timer is untouched.
+  row(ID.st, 9, 'a held send refused after a real turn started and ended: no measurement, no compaction, the next gap fires on time', async (t) => {
+    const { lab, w } = await sentGap(t, seamOptions(OVER), cfg(ROOMY), NOTIFY_MODE.held)
+    await w.turn(TURN.real)
+    await w.refuseHeld()
+    await assertNoCooling(lab, w, 'the stale refusal')
+    await assertFiresAfter(lab, w, INTERVAL_MS, 'the next gap\'s heartbeat')
+    await lab.tick(SILENCE_MS)
+    await assertNoCooling(lab, w, 'later')
+  })
+  row(ID.st, 10, 'a held send refused while a real turn is open: no measurement, no compaction', async (t) => {
+    const { lab, w } = await sentGap(t, seamOptions(OVER), cfg(ROOMY), NOTIFY_MODE.held)
+    const open = await w.beginTurn(TURN.real)
+    await w.refuseHeld()
+    await assertNoCooling(lab, w, 'refused inside the turn')
+    await open.end()
+    await lab.tick(INTERVAL_MS)
+    await assertNoCooling(lab, w, 'after the turn ended')
   })
   for (const p of [
     { part: 7, label: 'disabling the row', dispose: (w) => w.disable() },
