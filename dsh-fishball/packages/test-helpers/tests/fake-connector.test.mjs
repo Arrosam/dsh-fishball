@@ -2,7 +2,8 @@
  * fishball-test-helpers ./fake-connector, black box over HTTP: what a client of the connector sees.
  * Expected values come from the vendored K1 contract (./connector-contract/mcp-schema), never from the
  * fake. EP over the endpoints (metadata, token, MCP) and the token classes; DT for FakePairs' pair
- * rules (bound entry × same id × id held elsewhere × name state); ST for an entry switched off and on.
+ * rules (bound entry × same id × id held elsewhere × name state); ST for an entry switched off and on
+ * (its access tokens and Connect refresh chains stay dead, the other entry's keep working).
  */
 import assert from 'node:assert/strict'
 import { createHash, randomBytes } from 'node:crypto'
@@ -16,6 +17,8 @@ const T = Object.freeze({
   entry: 'fbtest-entry-a', other: 'fbtest-entry-b', now: Date.UTC(2026, 10, 22), server: 'Office-DSH', renamed: 'Lab-DSH',
   json: 'application/json', sse: 'text/event-stream', callback: 'http://127.0.0.1:1/callback', event: 'fbtest-e1',
   pkceBytes: 32, state: 's1', s256: 'S256', frameEnd: '\n\n', dataPrefix: 'data: ',
+  /** Harness budget for one pushed SSE frame: a frame that never comes fails the test instead of hanging it. */
+  frameMs: 2000, frameTimeout: 'no SSE frame within ', streamEnded: 'listen stream ended before the next frame',
 })
 
 const basic = (id, secret) => 'Basic ' + Buffer.from(encodeURIComponent(id) + ':' + encodeURIComponent(secret)).toString('base64')
@@ -38,12 +41,32 @@ async function rpc(fake, accessToken, method, params = {}) {
 }
 const call = (fake, at, name, args = {}) => rpc(fake, at, 'tools/call', { name, arguments: args })
 
-/** Open a listen stream; resolves at its first SSE frame and leaves the stream open (`close`). */
+/**
+ * Open a listen stream; resolves at its first SSE frame and leaves the stream open (`close`). Later
+ * frames keep arriving in `frames`; `nextFrame(ms)` answers the next one not yet read (the first is
+ * read on open) and rejects when none comes within `ms` or the stream ends first.
+ */
 function listen(fake, accessToken, subscriptions) {
   return new Promise((resolve, reject) => {
     const req = http.request(fake.url(), { method: 'POST', headers: { 'content-type': T.json, authorization: 'Bearer ' + accessToken } }, (res) => {
       let buffer = ''
+      let read = 1
+      let ended = false
+      let waiter = null
       const frames = []
+      const wake = () => { if (waiter) waiter() }
+      const nextFrame = (ms) => new Promise((resolveFrame, rejectFrame) => {
+        const timer = setTimeout(() => { waiter = null; rejectFrame(new Error(T.frameTimeout + ms)) }, ms)
+        waiter = () => {
+          if (read < frames.length) resolveFrame(frames[read++])
+          else if (ended) rejectFrame(new Error(T.streamEnded))
+          else return
+          clearTimeout(timer)
+          waiter = null
+        }
+        waiter()
+      })
+      const stream = { status: res.statusCode, type: res.headers['content-type'], frames, nextFrame, close: () => req.destroy() }
       res.setEncoding('utf8').on('data', (d) => {
         buffer += d
         for (let cut = buffer.indexOf(T.frameEnd); cut >= 0; cut = buffer.indexOf(T.frameEnd)) {
@@ -51,8 +74,10 @@ function listen(fake, accessToken, subscriptions) {
           frames.push(JSON.parse(data.slice(T.dataPrefix.length)))
           buffer = buffer.slice(cut + T.frameEnd.length)
         }
-        if (frames.length > 0) resolve({ status: res.statusCode, type: res.headers['content-type'], frames, close: () => req.destroy() })
+        if (frames.length > 0) resolve(stream)
+        wake()
       })
+      res.on('close', () => { ended = true; wake() })
     })
     req.on('error', reject)
     req.end(envelope('subscriptions/listen', { notifications: { resourceSubscriptions: subscriptions } }))
@@ -142,14 +167,18 @@ test('HLP-FC-EP-06 MCP listen: the stream acknowledges its filter in an SSE fram
   assert.equal(fake.eventListens().length, 1)
 })
 
-test('HLP-FC-ST-01 an entry switched off kills its tokens at once; switched on, a new token works', async (t) => {
+test('HLP-FC-ST-01 an entry switched off kills its tokens for good, not the other entry\'s; switched on, only a new token works', async (t) => {
   const { fake, entries } = await pairingFake(t)
   const at = (await tokenFor(fake, entries[0].secret)).json.access_token
+  const otherAt = (await tokenFor(fake, entries[1].secret)).json.access_token
+  const discover = async (token) => (await rpc(fake, token, 'server/discover')).status
   fake.setEnabled(T.entry, false)
-  assert.equal((await rpc(fake, at, 'server/discover')).status, K1.HTTP_STATUS.unauthorized)
+  assert.equal(await discover(at), K1.HTTP_STATUS.unauthorized)
   assert.equal((await tokenFor(fake, entries[0].secret)).status, K1.OAUTH_ERROR_STATUS[K1.OAUTH_ERROR.invalidClient])
+  assert.equal(await discover(otherAt), K1.HTTP_STATUS.ok, 'the other entry is untouched')
   fake.setEnabled(T.entry, true)
-  assert.equal((await rpc(fake, (await tokenFor(fake, entries[0].secret)).json.access_token, 'server/discover')).status, K1.HTTP_STATUS.ok)
+  assert.equal(await discover(at), K1.HTTP_STATUS.unauthorized, 'a token issued before the switch stays dead')
+  assert.equal(await discover((await tokenFor(fake, entries[0].secret)).json.access_token), K1.HTTP_STATUS.ok)
 })
 
 test('HLP-FC-ST-02 drop() makes the fake unreachable; restore() brings it back on the same port', async (t) => {
@@ -223,10 +252,14 @@ test('HLP-FC-EP-07 target DSH: the name is only at _meta[serverInfo].name; a ren
   t.after(stream.close)
   assert.equal(fake.rename(T.server), 0, 'an unchanged name pushes nothing')
   assert.equal(fake.rename(T.renamed), 1)
+  const pushed = await stream.nextFrame(T.frameMs)
+  assert.equal(pushed.method, K1.SERVER_IDENTITY.updatedNotification)
+  assert.equal(pushed.params.uri, K1.RESOURCE.identity.uri)
   assert.equal(JSON.parse((await rpc(fake, full, 'resources/read', { uri: K1.RESOURCE.identity.uri })).json.result.contents[0].text).name, T.renamed)
 })
 
-test('HLP-FC-UC-02 Connect fake: approval binds the id, PKCE S256 code exchange issues a chain, a reused refresh token is refused', async (t) => {
+/** Approve T.id on a fresh Connect fake and exchange the code (PKCE S256): the first token response of a chain. */
+async function approvedChain(t) {
   const fake = await startConnectFake()
   t.after(() => fake.stop())
   const { entryKey, secret } = fake.addEntry()
@@ -237,16 +270,30 @@ test('HLP-FC-UC-02 Connect fake: approval binds the id, PKCE S256 code exchange 
   for (const [k, v] of Object.entries(query)) authorize.searchParams.set(k, v)
   const approved = await approvalBrowser.approve(authorize.href, { token: secret, name: T.name })
   const back = new URL(approved.location).searchParams
-  assert.equal(back.get('state'), T.state)
-  assert.equal(fake.pairs.pairOf(entryKey).id, T.id, 'the approval page bound the entry to agent_id')
   const exchange = async (body) => asJson(await fetch(originOf(resource) + K1.PATHS.token, form(body)))
   const first = await exchange({ grant_type: K1.GRANT.authorizationCode, code: back.get('code'), code_verifier: verifier, client_id: T.callback, redirect_uri: T.callback, resource })
+  const refreshOf = (refreshToken) => ({ grant_type: K1.GRANT.refreshToken, refresh_token: refreshToken, client_id: T.callback, resource })
+  return { fake, entryKey, back, exchange, first, refreshOf }
+}
+
+test('HLP-FC-UC-02 Connect fake: approval binds the id, PKCE S256 code exchange issues a chain, a reused refresh token is refused', async (t) => {
+  const { fake, entryKey, back, exchange, first, refreshOf } = await approvedChain(t)
+  assert.equal(back.get('state'), T.state)
+  assert.equal(fake.pairs.pairOf(entryKey).id, T.id, 'the approval page bound the entry to agent_id')
   assert.equal(first.status, K1.HTTP_STATUS.ok)
   assert.equal(first.json.scope, K1.SCOPE.full)
-  const refresh = { grant_type: K1.GRANT.refreshToken, refresh_token: first.json.refresh_token, client_id: T.callback, resource }
+  const refresh = refreshOf(first.json.refresh_token)
   assert.equal((await exchange(refresh)).status, K1.HTTP_STATUS.ok)
   assert.deepEqual((await exchange(refresh)).json, K1.oauthErrorBody(K1.OAUTH_ERROR.invalidGrant))
   assert.ok(fake.planted.has(first.json.refresh_token), 'issued secrets are planted for leak sweeps')
+})
+
+test('HLP-FC-ST-03 Connect fake: switching an entry off ends its refresh chain for good; switched back on, the unused refresh token is invalid_grant', async (t) => {
+  const { fake, entryKey, exchange, first, refreshOf } = await approvedChain(t)
+  assert.equal(first.status, K1.HTTP_STATUS.ok)
+  fake.setEnabled(entryKey, false)
+  fake.setEnabled(entryKey, true)
+  assert.deepEqual((await exchange(refreshOf(first.json.refresh_token))).json, K1.oauthErrorBody(K1.OAUTH_ERROR.invalidGrant))
 })
 
 test('HLP-FC-EP-08 metadata-only target: K1 metadata, every client refused, MCP answers the Bearer challenge', async (t) => {
