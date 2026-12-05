@@ -223,10 +223,10 @@ The services answer's key list (`ROUTE.servicesKeys`, here and in ../shell and .
 | REMOTE-EP-03 | EP (availability) | no instance; no connector → the field is still the href |
 | REMOTE-DT-01 | DT (page hostname loopback? × remotePageUrl) | rule 1: 127.0.0.1, localhost, [::1] × set → one admit POST, the frame is its url, the remote host never in an admit body or admission, never framed; rule 2: loopback × null (credentials) → admit; rule 3: tunnel × absent / empty / `javascript:` / credentials → admit POSTed, hostname refusal, no frame, the value never framed; rule 4: tunnel, 127.0.0.2 (BVA) × set → no admit POST, no admission, frame = `https://fishball.example/board?team=a#view=chat&lang=en`, hidden until frame-ready from the remote origin |
 | REMOTE-FR-01 | EP / BVA (readiness) | origin: the page origin, an admitted-child origin, http instead of https, another port, a longer host, a trailing slash, `null`, another source, another version → hidden; current source + remote origin → shown. Timeout: 14999 ms no recovery, 15000 ms "Fishball didn't load" + Open again → a fresh frame at the same src, hidden, a stale message cannot reveal it, its own readiness does; no admit POST |
-| REMOTE-ST-01 | ST | ready –Refresh→ fresh document, same src, hidden until its own readiness; en –page switches to zh→ src `…#view=chat&lang=zh`; failed child → state, code, Retry link, no frame, no admit POST –child ready→ the remote frame, no admit POST |
+| REMOTE-ST-01 | ST | ready –Refresh→ fresh document, same src, hidden until its own readiness; ready en frame –page switches to zh→ a NEW document (fresh browsing context) at `…#view=chat&lang=zh`, hidden until its own readiness, a stale message cannot reveal it (R4 refined after review); failed child → state, code, Retry link, no frame, no admit POST –child ready→ the remote frame, no admit POST |
 | REMOTE-EP-04 | EP (language) | a page opened in zh → `lang=zh` (en is DT-01 rule 4) |
-| REMOTE-EP-05 | EP (client default) | services read fails → nothing registered, no admission; an answer without the field (an older host half) → admit as today (assumption: the absent field reads as `null`) |
+| REMOTE-EP-05 | EP (client default) | services read fails → nothing registered, no admission; an answer without the field (an older host half; assumption: reads as `null`) or with a string the browser cannot parse as a URL (`https://fishball.example:65536/board`) → admit as today, the hostname refusal, no frame, no page error |
+| REMOTE-LOOPBACK | consistency | the shell chunk's `loopbackHostnames` (read by Node's acorn in loopback-names-worker.mjs) equal the host half's `LOOPBACK.hostnames` (src/host/constants.js) |
 
-Assumptions: a language change is checked by the frame's src only (whether the fragment change
-re-creates the document is not stated); "logged once" is checked over two services reads of one
+Assumption: "logged once" is checked over two services reads of one
 activation.

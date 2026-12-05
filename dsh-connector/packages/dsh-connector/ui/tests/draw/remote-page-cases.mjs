@@ -6,11 +6,15 @@
  * requirements alone; no production code of the feature was read.
  */
 import assert from 'node:assert/strict'
+import path from 'node:path'
 import test from 'node:test'
+import { pathToFileURL } from 'node:url'
 import { caseName } from 'dsh-connector-test-helpers/cases'
+import { readWithWorker } from 'dsh-connector-test-helpers/static/worker'
 import { assertNotReady, mountMain, world } from './cases.mjs'
 import { windowView } from './frame-ready-cases.mjs'
-import { ATTR, CHILD, EXPECT, FRAME_READY, HTTP, LOOPBACK, PAGE_HOST, POLISH, REMOTE, ROUTE, TAG, TEXT, WAIT } from './constants.mjs'
+import { ATTR, CHILD, EMBED, EXPECT, FRAME_READY, HTTP, LOOPBACK, PAGE_HOST, POLISH, REMOTE, ROUTE, TAG, TEXT, WAIT } from './constants.mjs'
+import { HOST_CONSTANTS } from '../shell/constants.mjs'
 import { byTag, hostWorld, press, textIn, until, withAttr } from './world.mjs'
 
 const [en, zh] = TEXT.langs
@@ -59,6 +63,12 @@ async function assertAdmittedFrame(v) {
   assert.equal(remoteSentToAdmit(v.page, v.w), false, 'the configured page reached the admit route')
   assert.deepEqual(framesNaming(v.view.tree(), REMOTE.hostname), [], 'the configured page was framed on a loopback page')
 }
+/** A page fetch that answers the services read with `rewrite(answer)` (the host half as another version would answer). */
+const servicesRewritten = (rewrite) => async (pathname, _signal, send) => {
+  const reply = await send()
+  if (pathname !== ROUTE.services) return reply
+  return new Response(JSON.stringify(rewrite(await reply.json())), { status: reply.status, headers: reply.headers })
+}
 /** Today's non-loopback behaviour: the window POSTs admit and shows the hostname refusal, no frame. */
 async function assertAdmitRefused(page) {
   const view = await mountMain(page)
@@ -66,10 +76,10 @@ async function assertAdmitRefused(page) {
   assert.ok(await page.waitFor(() => withAttr(view.tree(), ATTR.hostnameRefused).length > 0), 'no hostname refusal: ' + textIn(view.tree()))
   assert.deepEqual(byTag(view.tree(), TAG.iframe), [], 'a frame beside the refusal')
 }
-/** A fresh frame (new browsing context) at the same remote src, hidden until its own readiness; the old frame's message cannot reveal it. */
-async function assertFreshRemoteFrame(v, stale) {
+/** A fresh frame (new browsing context) at the remote src for `lang`, hidden until its own readiness; the old frame's message cannot reveal it. */
+async function assertFreshRemoteFrame(v, stale, lang = en) {
   assert.ok(await v.page.waitFor(() => v.source() && v.source() !== stale), 'no fresh browsing context')
-  await assertRemoteFrame(v)
+  await assertRemoteFrame(v, lang)
   assert.ok(v.hidden(), 'the fresh frame showed before its readiness')
   await v.signal({ source: stale, origin: REMOTE.origin })
   assert.ok(v.hidden(), "the old frame's readiness revealed the fresh one")
@@ -172,11 +182,14 @@ export function registerRemotePageCases(sdk) {
     await press(v.page, refreshButton(v.view))
     await assertFreshRemoteFrame(v, stale)
   })
-  remote(sdk, REMOTE.id.st, 'language', 'remote frame in en –the page switches to zh→ the frame is the remote page with #view=chat&lang=zh; no admit POST', async (t) => {
+  remote(sdk, REMOTE.id.st, 'language', 'ready remote frame in en –the page switches to zh→ a NEW document at #view=chat&lang=zh, hidden until its own readiness; no admit POST', async (t) => {
     const v = await remoteWindow(t, sdk, PAGE_HOST.tunnel)
     await assertRemoteFrame(v, en)
+    await v.signal({ origin: REMOTE.origin })
+    assert.equal(v.hidden(), false)
+    const stale = v.source()
     v.page.setLang(zh)
-    await assertRemoteFrame(v, zh)
+    await assertFreshRemoteFrame(v, stale, zh)
   })
   remote(sdk, REMOTE.id.st, 'not ready → ready', 'non-loopback page, remote page set, child failed → state, code and Retry link, no frame, no admit POST; the child becomes ready → the remote frame, still no admit POST', async (t) => {
     const failed = CHILD.notReady.find((s) => s.code !== null)
@@ -200,14 +213,21 @@ export function registerRemotePageCases(sdk) {
     assert.deepEqual(page.embedDrawn().map((r) => r.slot), [], 'embed-UI registered without its services')
     assertNoAdmission({ page, w })
   })
-  // Assumption (R5): an answer without the field (a host half older than this feature) is read as remotePageUrl null.
-  remote(sdk, REMOTE.id.fallback, 'field absent', 'a services answer without remotePageUrl on a non-loopback page → POST admit as today: the hostname refusal, no frame', async (t) => {
-    const strip = async (pathname, _signal, send) => {
-      const reply = await send()
-      if (pathname !== ROUTE.services) return reply
-      return new Response(JSON.stringify(withoutRemote(await reply.json())), { status: reply.status, headers: reply.headers })
-    }
-    const { page } = await world(t, sdk, { host: configured(REMOTE.page), page: { host: PAGE_HOST.tunnel, interceptFetch: strip }, quickAccess: false })
-    await assertAdmitRefused(page)
+  // Field absent: assumption (R5), a host half older than this feature reads as remotePageUrl null.
+  // Unparsable: a string the browser cannot parse as a URL is unset, and the window does not throw.
+  for (const [part, rewrite] of [['field absent', withoutRemote], ['unparsable', (answer) => ({ ...answer, [REMOTE.key]: REMOTE.unparsable })]]) {
+    remote(sdk, REMOTE.id.fallback, part, `a services answer with remotePageUrl ${part} on a non-loopback page → POST admit as today: the hostname refusal, no frame, no page error`, async (t) => {
+      const { page } = await world(t, sdk, { host: configured(REMOTE.page), page: { host: PAGE_HOST.tunnel, interceptFetch: servicesRewritten(rewrite) }, quickAccess: false })
+      await assertAdmitRefused(page)
+      assert.deepEqual(page.errors, [], 'the page reported an error')
+    })
+  }
+
+  // ============================================================ the browser half's loopback names equal the host half's
+  remote(sdk, REMOTE.id.loopback, 'consistency', "client.shell.js's loopbackHostnames equal the host half's LOOPBACK.hostnames", async () => {
+    const { LOOPBACK: host } = await import(pathToFileURL(HOST_CONSTANTS.file).href)
+    const shell = path.join(EMBED.clientDir, REMOTE.shellChunk)
+    const { [shell]: read } = await readWithWorker(new URL(REMOTE.namesWorker, import.meta.url), { files: [shell] })
+    assert.deepEqual(read.lists, [[...host.hostnames]], read.error ?? 'loopbackHostnames in ' + REMOTE.shellChunk)
   })
 }

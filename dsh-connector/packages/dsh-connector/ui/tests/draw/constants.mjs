@@ -458,7 +458,7 @@ export const FRAME_READY = Object.freeze({
  */
 const remoteSetting = (row, label, value, href, warns) => Object.freeze({ row, label, value, href, warns })
 export const REMOTE = Object.freeze({
-  id: Object.freeze({ setting: 'REMOTE-EP-01', fields: 'REMOTE-EP-02', availability: 'REMOTE-EP-03', dt: 'REMOTE-DT-01', ready: 'REMOTE-FR-01', st: 'REMOTE-ST-01', lang: 'REMOTE-EP-04', fallback: 'REMOTE-EP-05' }),
+  id: Object.freeze({ setting: 'REMOTE-EP-01', fields: 'REMOTE-EP-02', availability: 'REMOTE-EP-03', dt: 'REMOTE-DT-01', ready: 'REMOTE-FR-01', st: 'REMOTE-ST-01', lang: 'REMOTE-EP-04', fallback: 'REMOTE-EP-05', loopback: 'REMOTE-LOOPBACK' }),
   key: 'remotePageUrl',
   logger: 'dsh-connector-ui',
   warnType: 'warn',
@@ -470,6 +470,12 @@ export const REMOTE = Object.freeze({
   hostname: 'fishball.example',
   /** What the window frames: the href with its fragment replaced by view=chat&lang=<lang>. */
   framed: (lang) => 'https://fishball.example/board?team=a#view=chat&lang=' + lang,
+  /** A string the browser cannot parse as a URL (port above 65535), served as remotePageUrl (EP-05). */
+  unparsable: 'https://fishball.example:65536/board',
+  /** The browser half's loopback names: this property of the shell chunk, read by the parser worker. */
+  shellChunk: 'client.shell.js',
+  clientLoopbackKey: 'loopbackHostnames',
+  namesWorker: './loopback-names-worker.mjs',
   /** The neighbour of 127.0.0.1 (BVA): not one of the three loopback names. */
   edgeHost: '127.0.0.2',
   /** [row, label, configured value, services remotePageUrl, warnings of the row logger]; value undefined = absent. */
