@@ -15,7 +15,8 @@
  */
 import assert from 'node:assert/strict'
 import { caseTest } from 'fishball-test-helpers/cases'
-import { ABSENT_VERSION, API, BOUNDS, PARTITIONS } from './constants.mjs'
+import { followInstance } from 'fishball-shared/instance-follower'
+import { ABSENT_VERSION, API, BOUNDS, FIXTURE, HOST, PARTITIONS } from './constants.mjs'
 import { worldFor } from './world.mjs'
 
 const versionLabel = (v) => (v === ABSENT_VERSION ? 'none' : String(v))
@@ -119,14 +120,47 @@ export function registerInstanceFollowerCases() {
       assert.equal(w.attaches.length, 1, 'no attach after the row left')
       assert.equal(w.attaches[0].disposed, 1, 'not disposed twice')
     }],
+    [7, 'attach throws → same instance announced again', 'a failed attach is not a binding: the error reaches the caller, attached() stays false, the next announcement retries and binds once, disposed once with the row', async (w) => {
+      await w.loadRow()
+      await assert.rejects(w.provideCore(API.current), { message: FIXTURE.attachFailure }, 'the attach error is preserved')
+      assertBound(w, null, 'after the failed attach')
+      await w.announceCore()
+      assert.equal(w.attempts, 2, 'retried on the same-instance announcement')
+      assert.equal(w.attaches.length, 1, 'one successful attach')
+      assertBound(w, w.attaches[0].instance, 'after the retry')
+      await w.announceCore()
+      assert.equal(w.attempts, 2, 'a bound instance is not attached again')
+      await w.disposeRow()
+      assert.equal(w.attaches[0].disposed, 1, 'disposed once with the row')
+    }, { failingAttaches: 1 }],
   ]
-  for (const [row, from, title, walk] of TRANSITIONS) {
+  for (const [row, from, title, walk, options] of TRANSITIONS) {
     caseTest('FOLLOW-ST-02', row, `${from}: ${title}`, async (t) => {
-      const w = await worldFor(t, { apiVersion: API.current })
+      const w = await worldFor(t, { apiVersion: API.current, ...options })
       await walk(w)
       assertDisposedOnce(w, from)
     })
   }
+
+  caseTest('FOLLOW-ST-02', 8, 'core replaced while attach runs: the obsolete attempt is given back at once, the newer instance stays bound', () => {
+    // A synchronous stand-in host: cordis cannot replace a provider inside a listener call.
+    const listeners = []
+    const host = { service: HOST.service, serviceEvent: HOST.serviceEvent, apiVersion: API.current }
+    const [first, second] = [{ apiVersion: API.current, gen: 1 }, { apiVersion: API.current, gen: 2 }]
+    let current
+    const announce = (instance) => { current = instance; for (const listener of listeners) listener(HOST.service) }
+    const disposed = []
+    const ctx = { get: () => current, on: (_event, listener) => listeners.push(listener), effect: () => {} }
+    const binding = followInstance(ctx, host, (instance) => {
+      if (instance === first) announce(second)
+      return () => disposed.push(instance.gen)
+    })
+    announce(first)
+    assert.equal(binding.attached(), true, 'the newer instance is bound')
+    assert.deepEqual(disposed, [first.gen], 'only the obsolete attempt was given back')
+    announce(undefined)
+    assert.deepEqual(disposed, [first.gen, second.gen], 'the newer binding is released on removal')
+  })
 
   // ================================================================ CORE-MISSING-DT-01: the one warning
   /**

@@ -49,4 +49,5 @@ export const FIXTURE = Object.freeze({
   row: 'fbtest-amenity-row',
   core: 'fbtest-core',
   otherService: 'fbtestOtherService',
+  attachFailure: 'fbtest attach failure',
 })

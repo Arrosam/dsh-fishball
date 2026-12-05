@@ -23,9 +23,10 @@ const fakeInstance = (apiVersion, gen) => (apiVersion === ABSENT_VERSION ? { gen
 /**
  * A fresh host, disposed by `t`'s cleanup. Options: `apiVersion` (the row's host version),
  * `appReady` (provide the readiness stand-in),
- * `report` (also call reportCoreMissing).
+ * `report` (also call reportCoreMissing), `failingAttaches` (the first n attach calls throw
+ * ATTACH_FAILURE before contributing anything; each try is counted in `attempts`).
  */
-export async function worldFor(t, { apiVersion, appReady = false, report = false }) {
+export async function worldFor(t, { apiVersion, appReady = false, report = false, failingAttaches = 0 }) {
   const ctx = new Context()
   t.after(() => ctx.fiber.dispose())
   const ready = { fired: false, listeners: new Set() }
@@ -42,6 +43,7 @@ export async function worldFor(t, { apiVersion, appReady = false, report = false
   /** attach calls ({instance, disposed}) in order, and warn calls. */
   const attaches = []
   let warnings = 0
+  let attempts = 0
   let binding
   let rowFiber
   let coreFiber
@@ -52,6 +54,7 @@ export async function worldFor(t, { apiVersion, appReady = false, report = false
     ctx,
     attaches,
     get warnings() { return warnings },
+    get attempts() { return attempts },
     get binding() { return binding },
     /** Instances currently attached (attached and not yet disposed). */
     live: () => attaches.filter((a) => !a.disposed).map((a) => a.instance),
@@ -61,6 +64,7 @@ export async function worldFor(t, { apiVersion, appReady = false, report = false
         name: FIXTURE.row,
         apply(c) {
           binding = followInstance(c, host, (instance) => {
+            if (++attempts <= failingAttaches) throw new Error(FIXTURE.attachFailure)
             const entry = { instance, disposed: 0 }
             attaches.push(entry)
             return () => { entry.disposed++ }
@@ -104,6 +108,8 @@ export async function worldFor(t, { apiVersion, appReady = false, report = false
       await fiber.dispose()
       await settle()
     },
+    /** Re-announces the current core provider (cordis' `internal/service` for the same instance). */
+    async announceCore() { ctx.emit(HOST.serviceEvent, HOST.service); await settle() },
     /** Fires DSH's app ready (appReady: true). */
     async ready() {
       ready.fired = true
