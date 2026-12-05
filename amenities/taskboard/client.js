@@ -50,10 +50,10 @@ window.__ModuleLoader__.load({
       /** The directory's own React keys beside its levels' IDs. */
       crumbKey: Object.freeze({ more: 'more', current: 'current' }),
       /**
-       * A narrow title bar's ancestors: each takes at most `crumbShare` and shrinks `crumbGive` times
-       * faster than the current level, down to `crumbMinEm`, so the current level ellipsizes last.
+       * A narrow title bar: an ancestor takes at most `crumbShare` and shrinks `crumbGive` times faster
+       * than the current level, which keeps at least `currentShare` of the directory (or its whole name).
        */
-      crumbShare: '40%', crumbGive: 100, crumbMinEm: 3,
+      crumbShare: '40%', crumbGive: 100, currentShare: '55%',
       /** A breadcrumb longer than this many levels (Home included) folds its middle ancestors behind "…". */
       shortPath: 3,
       ellipsis: '…',
@@ -501,8 +501,8 @@ window.__ModuleLoader__.load({
       `:is(.${S.crumb},.${S.current}){min-width:0;padding:2px 4px;overflow:hidden;white-space:nowrap;text-overflow:ellipsis;border-radius:var(--dsw-radius-xs)}`,
       // In a narrow bar an ancestor gives way first: the current level (the heading) keeps the rest.
       // Only the directory's own levels: the "…" toggle and its list size to their content.
-      `.${S.crumbs}>.${S.crumb}{flex:0 ${BOARD.crumbGive} auto;min-width:${BOARD.crumbMinEm}em;max-width:${BOARD.crumbShare}}`,
-      `.${S.crumbs} .${S.current}{flex:1 1 auto;font:var(--dsw-font-s-strong-14)}`,
+      `.${S.crumbs}>.${S.crumb}{flex:0 ${BOARD.crumbGive} auto;max-width:${BOARD.crumbShare}}`,
+      `.${S.crumbs} .${S.current}{flex:1 1 auto;min-width:min(max-content,${BOARD.currentShare});font:var(--dsw-font-s-strong-14)}`,
       `:is(.${S.crumb},.${S.ancestor},.${S.folder},.${S.reveal}){border:0;background:none;font:inherit;color:inherit;cursor:pointer}`,
       `.${S.crumb},.${S.separator}{color:var(--dsw-alias-label-secondary)}`,
       // Home's crumb is the Fishball mark, as Home's title bar is: it reads as the way back to the overview.
