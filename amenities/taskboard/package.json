@@ -29,6 +29,7 @@
     "client.board.js",
     "client.kit.js",
     "client.resources.js",
+    "client.style.js",
     "src/",
     "examples/",
     "cordis.patch.yml",
