@@ -2,8 +2,7 @@
  * `@deepseek-ai/dsh-client-ui-primitives` for a scripted page, over ./react-shim's React.
  *
  * The form logic is DSH's own: `SettingsFormModel` and `settingsTextField` are cut unchanged from
- * the current DSH's shipped web frontend bundle (dsh-web-frontend/dist/assets/index-*.js) and
- * evaluated here, so a page's staging, plan, save order and failure flag are the real ones. The
+ * a DSH's shipped web frontend bundle (dsh-web-frontend/dist/assets/index-*.js) and evaluated here, so a page's staging, plan, save order and failure flag are the real ones. The
  * bundle cannot be imported in Node (a browser build that touches the DOM at load), so the two
  * definitions are found by their export names and evaluated alone. The model's one outside
  * dependency, the bundle's snapshot store (`bind`), is ./react-shim `snapshotStore` (same face:
@@ -24,15 +23,18 @@
  * - every other export a generic `<div data-primitive="<name>">`.
  * `data-fbtest-*` attributes (STAND_IN) are this harness's handles on the stand-ins, never product
  * markers.
+ *
+ * Which DSH: the caller passes that DSH's frontend assets folder (`assets`); each side's helpers
+ * know where their DSH is installed (this package has no DSH discovery of its own).
  */
 import fs from 'node:fs'
 import path from 'node:path'
-import { DSH_VERSION, dshPackageDir } from './dsh.mjs'
 import { SHIM, primitivesModule, snapshotStore } from './react-shim.mjs'
 
+/** Where a DSH keeps its web frontend: the package, and its assets folder inside it. */
+export const FRONTEND = Object.freeze({ package: 'dsh-web-frontend', assets: path.join('dist', 'assets') })
+
 const BUNDLE = Object.freeze({
-  package: 'dsh-web-frontend',
-  assets: path.join('dist', 'assets'),
   file: /^index-[\w-]+\.js$/,
   exportOf: (name) => new RegExp('[{,]' + name + ':([\\w$]+)[,}]'),
   /** SettingsFormModel.bind(e) makes its store with one factory call: `bind(e){const t=<store>(e())`. */
@@ -40,8 +42,8 @@ const BUNDLE = Object.freeze({
   classOpen: '=class',
 })
 
-/** The frontend assets folder of one DSH version. */
-export const frontendAssets = (version = DSH_VERSION) => path.join(dshPackageDir(BUNDLE.package, version), BUNDLE.assets)
+/** The assets folder of an installed dsh-web-frontend package folder. */
+export const frontendAssetsIn = (packageDir) => path.join(packageDir, FRONTEND.assets)
 
 /** The text of one balanced `{…}` block starting at `open`. */
 function block(source, open) {
@@ -54,23 +56,22 @@ function block(source, open) {
 }
 
 const cache = new Map()
-/** `{SettingsFormModel, settingsTextField}` of one DSH version (default the current one): DSH's own code. */
-export function realFormLogic(version = DSH_VERSION) {
-  if (cache.has(version)) return cache.get(version)
-  const dir = frontendAssets(version)
-  const file = fs.readdirSync(dir).find((f) => BUNDLE.file.test(f))
-  if (!file) throw new Error('no web frontend bundle in ' + dir)
-  const source = fs.readFileSync(path.join(dir, file), 'utf8')
+/** `{SettingsFormModel, settingsTextField}` of the DSH whose frontend assets folder is `assets`: DSH's own code. */
+export function realFormLogic(assets) {
+  if (cache.has(assets)) return cache.get(assets)
+  const file = fs.readdirSync(assets).find((f) => BUNDLE.file.test(f))
+  if (!file) throw new Error('no web frontend bundle in ' + assets)
+  const source = fs.readFileSync(path.join(assets, file), 'utf8')
   const local = (name) => {
     const match = source.match(BUNDLE.exportOf(name))
-    if (!match) throw new Error('the DSH ' + version + ' bundle exports no ' + name)
+    if (!match) throw new Error('the DSH bundle in ' + assets + ' exports no ' + name)
     return match[1]
   }
   const model = local('SettingsFormModel')
   const classAt = source.indexOf(model + BUNDLE.classOpen + '{')
   const classText = 'class' + block(source, classAt + model.length + BUNDLE.classOpen.length)
   const storeName = classText.match(BUNDLE.storeCall)?.[1]
-  if (!storeName) throw new Error('SettingsFormModel.bind no longer calls one store factory (DSH ' + version + ')')
+  if (!storeName) throw new Error('SettingsFormModel.bind no longer calls one store factory (' + assets + ')')
   const field = local('settingsTextField')
   const fnAt = source.indexOf('function ' + field + '(')
   const braceAt = source.indexOf('{', fnAt)
@@ -79,7 +80,7 @@ export function realFormLogic(version = DSH_VERSION) {
     SettingsFormModel: new Function(storeName, 'return (' + classText + ')')(snapshotStore),
     settingsTextField: new Function('return (' + fieldText + ')')(),
   })
-  cache.set(version, logic)
+  cache.set(assets, logic)
   return logic
 }
 
@@ -218,14 +219,14 @@ function designStandIns(React, { modal = false } = {}) {
 }
 
 /**
- * The primitives module of one DSH version, rendering through `React` (./react-shim).
- * @param options.version - the DSH whose form logic runs (default the current one).
+ * The primitives module of one DSH, rendering through `React` (./react-shim).
+ * @param options.assets - that DSH's frontend assets folder (its form logic runs).
  * @param options.modal - include the faithful Modal stand-in (off: Modal is a generic element, so a
  *   harness that wraps createElement for its own Modal keeps it).
  * @param options.extra - more components by export name (they win over the stand-ins).
  */
-export function primitivesFor(React, { version = DSH_VERSION, modal = false, extra = {} } = {}) {
-  const { SettingsFormModel, settingsTextField } = realFormLogic(version)
+export function primitivesFor(React, { assets, modal = false, extra = {} }) {
+  const { SettingsFormModel, settingsTextField } = realFormLogic(assets)
   const design = designStandIns(React, { modal })
   return primitivesModule(React, { SettingsFormModel, settingsTextField, ...formStandIns(React), ...design.known, ...extra }, design.icon)
 }

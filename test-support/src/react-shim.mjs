@@ -264,36 +264,19 @@ export function fakePrimitives(React) {
   })
 }
 
+/**
+ * Fake primitives where every export, Button included, carries its `data-primitive` name: Button is a
+ * host `<button data-primitive="Button">` (no `type`), every other export generic. The connector and
+ * instance pages' cases find DSH's Button by that handle, so it differs from fakePrimitives on purpose.
+ */
+export function markedPrimitives(React) {
+  return primitivesModule(React, {
+    Button: function Primitive({ children, ...rest }) { return React.createElement('button', { [SHIM.primitive]: 'Button', ...rest }, children) },
+  })
+}
+
 // Queries over the rendered host tree live in ./tree-queries (re-exported here for existing imports).
 export { buttons, byAttr, contains, edit, findAll, press, subtree, textOf, walk } from './tree-queries.mjs'
-
-// ---------------------------------------------------------------------------------------------
-// Small tools pages share
-// ---------------------------------------------------------------------------------------------
-
-/** `{promise, resolve, reject}`: a promise a case settles when it chooses. */
-export function deferred() {
-  let resolve
-  let reject
-  const promise = new Promise((res, rej) => { resolve = res; reject = rej })
-  return { promise, resolve, reject }
-}
-
-/** A disposer that runs `fn` once, however often it is called. */
-export function idempotent(fn) {
-  let done = false
-  return () => { if (done) return; done = true; fn() }
-}
-
-/**
- * The disposer of an effect's result, as Cordis's `ctx.effect` takes it: a function, an iterable of
- * functions (disposed in reverse order), or nothing. Idempotent.
- */
-export function effectDisposer(effect) {
-  if (typeof effect === 'function') return idempotent(effect)
-  if (effect && typeof effect[Symbol.iterator] === 'function') { const all = [...effect]; return idempotent(() => { for (const fn of all.reverse()) fn?.() }) }
-  return () => {}
-}
 
 /** A snapshot store with DSH's client-store face: `getSnapshot`, `subscribe`, `set`, `update(draft => …)`. */
 export function snapshotStore(initial) {

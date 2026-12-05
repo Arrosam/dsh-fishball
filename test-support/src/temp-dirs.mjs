@@ -6,7 +6,8 @@
  * - `make(prefix)`: a fresh real folder named `<prefix>…`;
  * - `remove(dir)` / `removeAll()`: delete what this helper made (anything else throws; removeAll
  *   removes every one before rethrowing the first error), safe to call from an `after` hook;
- * - `within(prefix, fn)`: `fn(dir)` with a folder removed afterwards, even when `fn` throws.
+ * - `within(prefix, fn)`: `fn(dir)` with a folder removed afterwards, even when `fn` throws;
+ * - `tempRoot(scope, prefix)`: one such folder removed by a cleanup scope (./scope `cleanups`).
  */
 import fs from 'node:fs'
 import os from 'node:os'
@@ -50,4 +51,12 @@ export class TempDirsHelper {
     const dir = this.make(prefix)
     try { return await fn(dir) } finally { this.remove(dir) }
   }
+}
+
+/** A fresh folder under the canonical temp folder, removed by `scope`'s cleanup (the one recursive delete, guarded). */
+export function tempRoot(scope, prefix) {
+  const dirs = new TempDirsHelper()
+  const root = dirs.make(prefix)
+  scope.defer(() => dirs.remove(root))
+  return root
 }

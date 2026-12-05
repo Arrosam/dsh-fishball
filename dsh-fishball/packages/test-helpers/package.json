@@ -43,6 +43,9 @@
   "scripts": {
     "test": "node ../../scripts/test.mjs fishball-test-helpers"
   },
+  "devDependencies": {
+    "dsh-test-support": "1.0.0-alpha.1"
+  },
   "engines": {
     "node": ">=22.14"
   }

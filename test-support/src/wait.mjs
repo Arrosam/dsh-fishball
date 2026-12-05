@@ -23,6 +23,14 @@ export async function settle(rounds = WAIT.settleRounds) {
   for (let i = 0; i < rounds; i++) await spin()
 }
 
+/** `{promise, resolve, reject}`: a promise a case settles when it chooses. */
+export function deferred() {
+  let resolve
+  let reject
+  const promise = new Promise((res, rej) => { resolve = res; reject = rej })
+  return { promise, resolve, reject }
+}
+
 /** Spin in real time for `ms` (MockTimers stand still meanwhile). */
 export async function settleFor(ms) {
   const start = performance.now()

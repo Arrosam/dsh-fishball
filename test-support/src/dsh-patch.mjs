@@ -1,20 +1,23 @@
 /**
- * A bundle patch as the current DSH reads it, for the static rows of several packages: parsed by
+ * A bundle patch as an installed DSH reads it, for the static rows of several packages: parsed by
  * dsh-app-boot `loadOverlayPatches`, composed after DSH's shipped bundles by `composeEntries`
  * (`bundlePatchPaths` of dsh-base and dsh-web-app), walked through nested group and preset rows, and a
  * row value resolved by DSH's own loader (cordis-plugin-loader `interpolate`) against a real Cordis
  * Context that provides `profileContext` as DSH's Loader does at entry activation.
  *
- * Variation is by subclass: a suite that needs more services in the Context (e.g. `hmr`) overrides
- * `contextFor`, calls super and provides them. Which patch, which row and which labels stay local.
+ * Variation is by subclass:
+ * - which DSH: this package has no DSH discovery, so a side's helpers bind the class to their DSH by
+ *   overriding `dshModule(name)` and `dshPackageDir(name)` (`name` without the `@deepseek-ai/` scope);
+ * - a suite that needs more services in the Context (e.g. `hmr`) overrides `contextFor`, calls
+ *   super and provides them.
+ * Which patch, which row and which labels stay local.
  */
 import fs from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { dshPackageDir, importDsh } from './dsh.mjs'
 
 export const DSH_PATCH = Object.freeze({
-  label: 'fbtest-dsh-patch', manifest: 'package.json', encoding: 'utf8', fileScheme: 'file:', profileContext: 'profileContext',
+  label: 'fbtest-dsh-patch', unbound: 'DshPatchHelper is not bound to a DSH: override dshModule and dshPackageDir', manifest: 'package.json', encoding: 'utf8', fileScheme: 'file:', profileContext: 'profileContext',
   /** DSH's shipped bundles every profile composes before a package's own bundle, in order. */
   shipped: Object.freeze(['dsh-base', 'dsh-web-app']),
 })
@@ -29,14 +32,19 @@ export class DshPatchHelper {
     this.shipped = shipped
   }
 
-  /** One patch file as the current DSH parses it. */
-  async load(file) { return (await importDsh('dsh-app-boot')).loadOverlayPatches(this.label, file) }
+  /** One installed DSH package's module (`name` without its scope, e.g. `dsh-app-boot`). Bind by overriding. */
+  async dshModule(name) { throw new Error(DSH_PATCH.unbound + ' (' + name + ')') }
+  /** One installed DSH package's folder. Bind by overriding. */
+  dshPackageDir(name) { throw new Error(DSH_PATCH.unbound + ' (' + name + ')') }
+
+  /** One patch file as the bound DSH parses it. */
+  async load(file) { return (await this.dshModule('dsh-app-boot')).loadOverlayPatches(this.label, file) }
 
   /** The entry list DSH composes from its shipped bundles, then `layers` (patch lists) in order. */
   async compose(...layers) {
-    const boot = await importDsh('dsh-app-boot')
+    const boot = await this.dshModule('dsh-app-boot')
     const shipped = this.shipped.map((name) => {
-      const dir = dshPackageDir(name)
+      const dir = this.dshPackageDir(name)
       const manifest = JSON.parse(fs.readFileSync(path.join(dir, DSH_PATCH.manifest), DSH_PATCH.encoding))
       return boot.bundlePatchPaths(dir, manifest.dsh.bundle).flatMap((file) => boot.loadOverlayPatches(this.label, file))
     })
@@ -59,7 +67,7 @@ export class DshPatchHelper {
 
   /** The Cordis Context a value is resolved in; `profileContext` null provides none. Override to provide more. */
   async contextFor(profileContext) {
-    const { Context } = await importDsh('cordis')
+    const { Context } = await this.dshModule('cordis')
     const ctx = new Context()
     if (profileContext !== null) ctx.provide(DSH_PATCH.profileContext, Object.freeze({ ...profileContext }))
     return ctx
@@ -68,7 +76,7 @@ export class DshPatchHelper {
   /** A row value (a `!!js` expression or a plain value) as DSH's loader resolves it in `contextFor(profileContext)`. */
   async resolve(value, profileContext, ...more) {
     const ctx = await this.contextFor(profileContext, ...more)
-    try { return (await importDsh('cordis-plugin-loader')).interpolate(ctx, { value }).value } finally { await ctx.fiber?.dispose?.() }
+    try { return (await this.dshModule('cordis-plugin-loader')).interpolate(ctx, { value }).value } finally { await ctx.fiber?.dispose?.() }
   }
 
   /** A `profileContext` value: the bundles already started and the launch overlays. */

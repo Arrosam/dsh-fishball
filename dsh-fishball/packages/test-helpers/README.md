@@ -7,13 +7,17 @@ rules it serves.
 
 ## Modules
 
+Modules marked † live in [dsh-test-support](<../../../test-support/README.md>) (shared with the connector and
+instance helpers) and are re-exported here; `./dsh-primitives` and `./dsh-patch` bind them to the current DSH,
+`./bind` uses its `SdkBinder`, `./dsh-host` its `cleanups` and `tempRoot`.
+
 | module | what it gives |
 |---|---|
 | `./dsh` | the current DSH (`DSH_VERSION`, `DSH_RUNTIME`), the release matrix, `importDsh(name)` |
 | `./sdk-location` | the same discovery without requiring DSH (never throws): `optionalRuntime()`, `optionalDshUrl(name)`, `entryOf`, `launcherVersion`, `isInstalled`, `runtimeOf`, `VERSIONS_DIR`, `DSH_ENV` |
 | `./bind` | `importBound(file)`: a repository module with its `@deepseek-ai/*` imports bound to the current DSH |
 | `./cases` | `caseName` / `caseTest`: `<ID> <row> [DSH <v>] <title>` |
-| `./wait` | `until`, `settle`, `settleFor`, `sleep` |
+| `./wait` † | `until`, `settle`, `settleFor`, `sleep` |
 | `./packages` | the package catalogue (`packages`, `packageByName`, `exportPath`, `REPO`, `WORKSPACE_ROOT`) |
 | `./runtime` | `RUNTIME` (FBTEST_DSH_RUNTIME, else the current DSH's), `importRuntime(name)`, `runtimeFile(name, file)` |
 | `./fake-llm` | the scripted model row (`FAKE`, `FAKE_MODELS`, `FAKE_WINDOW`, `REQUEST_PLACEHOLDER`, `FAKE_LLM_MODULE`, `model`, `chunksFor`, `FakeAdapter`) |
@@ -22,21 +26,21 @@ rules it serves.
 | `./pending-requests` | `PendingRequests`: `request(send, {timeoutMs, timeoutError})`, `resolve`/`reject(id, …)` (false when late), `rejectAll(error)` once a peer is gone |
 | `./fake-connector` | fake connector peers over loopback: `FakeConnector` (base), `startFakeConnector`, `startFakeDsh`, `startConnectFake` + `approvalBrowser`, `startFakeTarget`, `FakePairs`, `RetirablePairs`, `newToken`, `clientOf`; `RPC`, `WEB`, `OAUTH`, `MAILBOX`, `FAKE_DSH`, `REDIRECT`, `HARNESS` |
 | `./dsh-host` | an in-process cordis host with DSH's `dsh-credentials-local` and `dsh-authorization` (+ caller-chosen plugins): `openHost(root, {plugins})`, `tempRoot`, `cleanups`, `canonicalTmp`, `logText` |
-| `./temp-dirs` | `TempDirsHelper`: `make(prefix)`, `remove(dir)`, `removeAll()`, `within(prefix, fn)` (own folders under the canonical temp dir only); `canonicalTmp` |
+| `./temp-dirs` † | `TempDirsHelper`: `make(prefix)`, `remove(dir)`, `removeAll()`, `within(prefix, fn)` (own folders under the canonical temp dir only); `canonicalTmp` |
 | `./connector-contract/mcp-schema`, `./connector-contract/tools` | the dsh-connector's published K1 / K2 modules, vendored ([README](<connector-contract/README.md>)) |
-| `./temp-path` | `tempPath(target, {root, allowRoot, boundary})`: canonical containment below a temp root |
-| `./fake-dom` | a DOM for node:vm pages: `createDom()` (elements, simple selectors, capture/bubble events, attribute MutationObservers, `hostRef` for the React shim), `createEvent`, `matchesSelector` |
-| `./browser-sandbox` | `createBrowserSandbox({lang, baseURI, hash, fetch, console, EventSource, media, dom})`: a node:vm page for classic client scripts (`registrations`, `run`, `runFile`, `dispatchWindow`, `setMedia`, `styleTexts`, `clearTimers`) |
-| `./tree-queries` | over a rendered host tree: `textOf`, `walk`, `findAll`, `byAttr`, `subtree`, `contains`, `buttons`, `press`, `edit` |
-| `./react-shim` | `createReactShim(observe, {renderGuard})` (hooks, effects with cleanup, re-render, unmount), `jsxRuntime`, `reactDomModules`, `primitivesModule`, `fakePrimitives`; the `./tree-queries` (re-exported); `deferred`, `idempotent`, `effectDisposer`, `snapshotStore` |
-| `./client-graph` | DSH's browser module table: `moduleTable({page, platform, graph, loadChunk})`, `applyPlugins(root, graph, table, errors)`, `loadClients(page, clients, {platform, chunkFiles})` |
-| `./dsh-primitives` | `primitivesFor(React, {version, modal, extra})`: the primitives module with DSH's own `SettingsFormModel`/`settingsTextField` (`realFormLogic(version)`) and faithful stand-ins; `STAND_IN`, `DESIGN`, `frontendAssets` |
+| `./temp-path` † | `tempPath(target, {root, allowRoot, boundary})`: canonical containment below a temp root |
+| `./fake-dom` † | a DOM for node:vm pages: `createDom()` (elements, simple selectors, capture/bubble events, attribute MutationObservers, `hostRef` for the React shim), `createEvent`, `matchesSelector` |
+| `./browser-sandbox` † | `createBrowserSandbox({lang, baseURI, hash, fetch, console, EventSource, media, dom})`: a node:vm page for classic client scripts (`registrations`, `run`, `runFile`, `dispatchWindow`, `setMedia`, `styleTexts`, `clearTimers`) |
+| `./tree-queries` † | over a rendered host tree: `textOf`, `walk`, `findAll`, `byAttr`, `subtree`, `contains`, `buttons`, `press`, `edit` |
+| `./react-shim` † | `createReactShim(observe, {renderGuard})` (hooks, effects with cleanup, re-render, unmount), `jsxRuntime`, `reactDomModules`, `primitivesModule`, `fakePrimitives`; the `./tree-queries` (re-exported); `deferred`, `idempotent`, `effectDisposer`, `snapshotStore` |
+| `./client-graph` † | DSH's browser module table: `moduleTable({page, platform, graph, loadChunk})`, `applyPlugins(root, graph, table, errors)`, `loadClients(page, clients, {platform, chunkFiles})` |
+| `./dsh-primitives` † | `primitivesFor(React, {version, modal, extra})`: the primitives module with DSH's own `SettingsFormModel`/`settingsTextField` (`realFormLogic(version)`) and faithful stand-ins; `STAND_IN`, `DESIGN`, `frontendAssets` |
 | `./scripted-page` | the scripted DSH page: `createWorld({clients: [{id, file}], …})`, `loadPage(t, world)` → page handle, `cordisRemote`, `loadChunkAlone(file)`, `applyOps`, `settle`; `DSH_PAGE`, `SCRIPTED` |
 | `./event-source` | `eventSourceClass()` → `{EventSource, opened, live, at}`: a health-aware EventSource stand-in; `SOURCE_STATE` |
 | `./browser` | headless Chromium over CDP, loopback only: `chromeBinary`, `launchChromium`, `startEnvironment({origins})`, `attachTab` (blank, configure, then `navigate`), `openTab`, `Devtools`, `keyFor`, `KEYS`; `measure`, `measureIn(devtools, …)`, `sharedBrowser`, `stopBrowser`, `PROBE`; DSH's styles `frontendStyles`, `themeSheets`, `dshSheetCount`, `documentOf`, `htmlOf`; `BROWSER`, `DSH_STYLES` |
-| `./dsh-patch` | `DshPatchHelper({label, shipped})`: `load(file)`, `compose(...layers)`, `walk(rows, predicate)`, `findRows`, `insertedRows`, `rowFile`, `resolve(value, profileContext)`, override `contextFor` (e.g. hmr) via super; `DSH_PATCH` |
+| `./dsh-patch` † | `DshPatchHelper({label, shipped})`: `load(file)`, `compose(...layers)`, `walk(rows, predicate)`, `findRows`, `insertedRows`, `rowFile`, `resolve(value, profileContext)`, override `contextFor` (e.g. hmr) via super; `DSH_PATCH` |
 | `./sse-wire` | `JsonSseProbe.open(url, {headers})` / `.world(h, route)`: `status`, `type`, `messages`, `error`, `wait(test, ms)`, `close()`; `sseEvents(buffer)` |
-| `./frozen` | `FrozenObjectHelper` / `FrozenDataHelper` (functions rejected too): `unfrozen(value, name)`, `assertDeepFrozen`; `frozenObjects`, `frozenData` |
+| `./frozen` † | `FrozenObjectHelper` / `FrozenDataHelper` (functions rejected too): `unfrozen(value, name)`, `assertDeepFrozen`; `frozenObjects`, `frozenData` |
 | `./loopback` (internal) | `LoopbackListener(handler, host)`: re-listenable loopback HTTP listener |
 | `./wcag` | WCAG 2.x arithmetic: `parseColour`, `over`, `backdrop`, `luminance`, `contrast`, `meets`, `shown`; `WCAG` |
 

@@ -7,41 +7,15 @@
  * bare specifier (`fishball-shared/*`, `@modelcontextprotocol/client`) resolves normally from the
  * importing file and keeps the tag when it lands inside the repository, so its own DSH imports bind to
  * the same version. The DSH packages themselves are the plain installed modules, the same instances
- * importDsh answers.
+ * importDsh answers. The hook is dsh-test-support's SdkBinder.
  */
-import { registerHooks } from 'node:module'
 import path from 'node:path'
-import { pathToFileURL } from 'node:url'
+import { SdkBinder } from 'dsh-test-support/sdk-binder'
 import { DSH_VERSION, VERSIONS_DIR } from './dsh.mjs'
 import { WORKSPACE_ROOT } from './packages.mjs'
 
-const BIND = Object.freeze({ tag: 'fbsdk', nodeScheme: 'node:', dshScope: '@deepseek-ai/', manifest: 'package.json' })
-const REPO_URL = pathToFileURL(WORKSPACE_ROOT + path.sep).href
-let hooked = false
-
-const tagged = (url, version) => {
-  const next = new URL(url)
-  next.searchParams.set(BIND.tag, version)
-  return next.href
-}
-const versionOf = (url) => (url?.startsWith(REPO_URL) ? new URL(url).searchParams.get(BIND.tag) ?? undefined : undefined)
-
-function install() {
-  if (hooked) return
-  hooked = true
-  registerHooks({
-    resolve(specifier, context, nextResolve) {
-      const version = versionOf(context.parentURL)
-      if (version === undefined || specifier.startsWith(BIND.nodeScheme)) return nextResolve(specifier, context)
-      if (!specifier.startsWith(BIND.dshScope)) {
-        const resolved = nextResolve(specifier, context)
-        return resolved.url.startsWith(REPO_URL) ? { ...resolved, url: tagged(resolved.url, version) } : resolved
-      }
-      // A parent inside the version folder makes Node find that version's own copy.
-      return nextResolve(specifier, { ...context, parentURL: pathToFileURL(path.join(VERSIONS_DIR, version, BIND.manifest)).href })
-    },
-  })
-}
+const BIND = Object.freeze({ tag: 'fbsdk' })
+const binder = new SdkBinder({ tag: BIND.tag, versionsDir: VERSIONS_DIR, roots: [WORKSPACE_ROOT] })
 
 /**
  * A plugin row module (`{name, apply, Config?, inject?}`) bound to the current DSH, as DSH's loader
@@ -58,6 +32,5 @@ export async function rowModule(file) {
 /** Import `file` (an absolute path inside the repository) bound to the current DSH. */
 export function importBound(file, version = DSH_VERSION) {
   if (!path.isAbsolute(file)) throw new Error('importBound needs an absolute path: ' + file)
-  install()
-  return import(tagged(pathToFileURL(file).href, version))
+  return binder.import(file, version)
 }

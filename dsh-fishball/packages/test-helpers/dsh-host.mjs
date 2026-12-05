@@ -5,15 +5,15 @@
  * records every line. Observation stays public: the credential store, the authorization seam, the
  * files on disk and the log.
  *
- * `tempRoot(scope, prefix)` makes a fresh folder under the canonical OS temp folder and removes it in
- * `scope`'s cleanup; `cleanups(t)` is that scope for one node:test case (last in, first out, so a
- * host closes before its root is removed).
+ * `tempRoot(scope, prefix)` and `cleanups(t)` are dsh-test-support's (./temp-dirs, ./scope), with this
+ * host's folder prefix as the default (last in, first out, so a host closes before its root is removed).
  */
 import path from 'node:path'
+import { canonicalTmp, tempRoot as tempRootWith } from 'dsh-test-support/temp-dirs'
 import { importRuntime } from './runtime.mjs'
-import { TempDirsHelper, canonicalTmp } from './temp-dirs.mjs'
 
 export { canonicalTmp }
+export { cleanups } from 'dsh-test-support/scope'
 
 export const DSH_HOST = Object.freeze({
   cordis: 'cordis', credentials: 'dsh-credentials', credentialsLocal: 'dsh-credentials-local',
@@ -66,24 +66,8 @@ export async function openHost(root, { plugins = [] } = {}) {
   return { ctx, logs, credentialsFile, parts, credentialKey: parts[DSH_HOST.credentials].credentialKey, close }
 }
 
-/** One cleanup stack per test, run last in first out from a single `t.after`; the first error is rethrown. */
-export function cleanups(t) {
-  const stack = []
-  t.after(async () => {
-    const errors = []
-    for (const fn of stack.reverse()) { try { await fn() } catch (error) { errors.push(error) } }
-    if (errors.length > 0) throw errors[0]
-  })
-  return { defer: (fn) => { stack.push(fn) } }
-}
-
-/** A fresh folder under the canonical temp folder, removed by `scope`'s cleanup (the one recursive delete, guarded). */
-export function tempRoot(scope, prefix = DSH_HOST.tempPrefix) {
-  const dirs = new TempDirsHelper()
-  const root = dirs.make(prefix)
-  scope.defer(() => dirs.remove(root))
-  return root
-}
+/** A fresh folder under the canonical temp folder, removed by `scope`'s cleanup. */
+export const tempRoot = (scope, prefix = DSH_HOST.tempPrefix) => tempRootWith(scope, prefix)
 
 /** The logger's lines as one text. */
 export const logText = (logs) => logs.map((l) => `${l.type} ${l.name} ${l.text}`).join('\n')
