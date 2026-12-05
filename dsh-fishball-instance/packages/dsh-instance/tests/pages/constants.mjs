@@ -67,7 +67,7 @@ export const DETAIL = Object.freeze({ uninstall: 'Uninstall from Fishball', use:
 
 /** The page's own handles. */
 export const HOOK = Object.freeze({
-  state: 'data-fishball-instance-state', retry: 'data-fishball-instance-retry',
+  state: 'data-fishball-instance-state', retry: 'data-fishball-instance-retry', port: 'data-fishball-instance-port',
   open: 'data-dsh-instance-open', reconnect: 'data-dsh-instance-reconnect', target: 'data-dsh-instance-target',
   check: 'data-fishball-model-check', add: 'data-fishball-model-add', entry: 'data-fishball-model-entry',
   tab: 'data-fishball-tab', installOpen: 'data-fishball-install-open',
@@ -77,6 +77,19 @@ export const HOOK = Object.freeze({
 /** The settings page's section headings in page order (README order: actions, model sync, launch). */
 export const HEADINGS = Object.freeze({ en: Object.freeze(['Fishball', 'Model for Fishball', 'Launch']), zh: Object.freeze(['Fishball', 'Fishball 的模型', '启动']) })
 export const WORDS = Object.freeze({ open: Object.freeze({ en: 'Open Fishball', zh: '打开 Fishball' }), retry: Object.freeze({ en: 'Retry', zh: '重试' }), targetLabel: Object.freeze({ en: 'Remote target', zh: '远程目标' }) })
+
+/**
+ * The status card's read-only Fishball port row (README "Fishball port and Exposed URL"; the design's
+ * copy): its label and words, and the status's `launch` {requestedPort, port, busy} that drive it.
+ */
+export const PORT_ROW = Object.freeze({
+  label: 'Fishball port',
+  automatic: 'Automatic',
+  listening: (p) => `Listening on ${p}`,
+  busy: (p, q) => `${p} in use · on ${q}`,
+  requested: 8443,
+  actual: 52011,
+})
 
 /** Stored-only Reconnect acknowledges storage without promising successful pairing. */
 export const RECONNECT_COPY = Object.freeze({

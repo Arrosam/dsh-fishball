@@ -8,6 +8,7 @@
  * |---|---|---|---|
  * | HOST-EP-01 row 4 shipped | EP | the manifest | dsh.client web, ./client → client.js, client.js and its chunks exist and ship in files |
  * | HOST-EP-01 row 4 slots | EP | the page applied | registers Plugins Configure, the native Fishball section and Instance editor, and only the existing Fishball Plugins extension slots (tab, Add menu, detail action, shell overlay) |
+ * | HOST-SET-EP-02 editors | EP | the Fishball section mounted in the main DSH | it renders the fishball.settings.editor slot for dsh-instance only (the connector's editors moved to its own section) |
  * | HOST-EP-01 row 4 not served | EP | the Host serves no dsh-instance namespace | no settings entry |
  * | HOST-EP-01 row 4 summary | EP over the view | view summary | the one-liner, no form |
  * | HOST-EP-01 row 4 no token | EP | every action pressed | no password field; no request or text names a token or the credential reference |
@@ -66,6 +67,16 @@ eachSdk((sdk) => {
     assert.deepEqual(page.entriesOf(SLOT.fishballEditor).map((e) => e.options.id), [PAGE_UI.id])
     assert.deepEqual(page.entriesOf(SLOT.rowConfig), [], 'a row configuration page')
     for (const name of [SLOT.tab, SLOT.addActions, SLOT.detailActions, SLOT.overlay]) assert.equal(page.entriesOf(name).length, 1, name)
+  })
+
+  caseTest(sdk, 'HOST-SET-EP-02', 'editors', "the main DSH's Fishball section lists only the instance's editor", async (t) => {
+    const page = await openInstancePage(t, { sdk, respond: scriptedInstance().respond })
+    const [section] = page.entriesOf(SLOT.settingsSection)
+    const editors = new Set()
+    const renderSlot = (name, props, options) => { if (name === SLOT.fishballEditor) editors.add(options?.only); return null }
+    await page.mount(SLOT.settingsSection, section, { close() {}, renderSlot })
+    await page.until(() => editors.size > 0)
+    assert.deepEqual([...editors], [PAGE_UI.id])
   })
 
   caseTest(sdk, 'HOST-EP-01', '4 not served', 'while the Host serves no dsh-instance namespace the page registers no settings entry', async (t) => {

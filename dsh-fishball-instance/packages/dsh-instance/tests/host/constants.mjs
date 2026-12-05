@@ -31,6 +31,8 @@ export const IMPORT = Object.freeze({
   ...HOSTED_IMPORT,
   childRow: 'dsh-instance-child',
   targetField: 'targetUrl',
+  /** The child-side row's launch fields for a launch that names no Fishball port or trusted host. */
+  noLaunchExposure: Object.freeze({ requestedPort: null, trustedHost: null }),
 })
 
 /** <DSH_HOME>/fishball/hosted.json (README), private, {format: 1, instanceId, entries, runtime?}. */
@@ -87,8 +89,9 @@ export const ROUTE = Object.freeze({
   reconnect: '/api/dsh-instance/reconnect',
   open: '/api/dsh-instance/open',
   models: Object.freeze({ check: '/api/dsh-instance/models/check', add: '/api/dsh-instance/models/add' }),
-  // fafbb5f: the status answer gained busy (the page disables Restart while a Fishball plugin change runs).
-  statusKeys: Object.freeze(['state', 'code', 'detail', 'notice', 'busy']),
+  // fafbb5f: the status answer gained busy (the page disables Restart while a Fishball plugin change runs);
+  // the settings redesign added launch, the Fishball port row's {requestedPort, port, busy}.
+  statusKeys: Object.freeze(['state', 'code', 'detail', 'notice', 'busy', 'launch']),
   openView: 'chat',
   noStore: 'no-store',
   json: /^application\/json/,
@@ -180,4 +183,6 @@ export const FIXTURE = Object.freeze({
   timeoutMs: 5000,
   detail: 'fbtest detail',
   bundle: 'fishball-ui',
+  /** A launch whose requested Fishball port was busy, so the ready child listens on another one. */
+  busyLaunch: Object.freeze({ requestedPort: 8443, port: 52011, busy: true }),
 })

@@ -3,8 +3,9 @@
  * for one host-row world (its URL carries the world's tag). It plays only the runtime's documented
  * surface (index.js JSDoc and exports): `RUNTIME_LIMITS` and `createNativeRuntime(options)` with
  * `start`, `stop`, `shutdown`, `parentExit`, `health`, `mintTicket`, `childOrigin`, `hostId`,
- * `limits`, `onCredentialTransport`, `onProviderSyncTransport`, and `onChildModelTransport`;
- * no child process is launched.
+ * `limits`, `onCredentialTransport`, `onProviderSyncTransport` and `onExposureTransport`, plus
+ * `launchPorts` (the world's `ports`, else automatic) and `saveExposure` (recorded in the world's
+ * `saved`; each launch notes the newest one kept by then); the other members are runtime-surface.mjs's. No child process is launched.
  *
  * A start calls `options.child()` once as it prepares the launch (the overlay's `{targetUrl}`, kept
  * in `launches`), even while queued behind an earlier step; it may wait on the world's `startGate`
@@ -12,28 +13,34 @@
  * once the world opens `cleanupGate`; `failNext` makes the next start reject with that error. A
  * ready start offers the world's provider-sync transport (when it has one) and, when the world has
  * a child store, the credential channel of a new in-memory wire whose child end is the package's
- * real credential receiver over that store. The package modules it needs (RUNTIME_LIMITS,
+ * real credential receiver over that store. Every ready start also offers the host end of a new
+ * in-memory `child-exposure` wire (kept in `exposureWires`) and hands the whole wire to the world's
+ * `onExposureWire`, whose child end a case answers from or attaches a child-side row to. The package modules it needs (RUNTIME_LIMITS,
  * createCredentialReceiver) come from the world, which imported them bound to the case's SDK.
  */
 import { worldOf } from '@dsh-instance/test-helpers/swap'
 import { ROW } from './constants.mjs'
 import { memoryWire } from './fakes.mjs'
+import { RuntimeSurface } from './runtime-surface.mjs'
 
 const world = () => worldOf(ROW.tag, import.meta.url)
 const interrupted = () => Object.assign(new Error(ROW.interrupted), { code: ROW.interrupted })
 
 export const RUNTIME_LIMITS = world().runtimeLimits
 
-class FakeRuntime {
+class FakeRuntime extends RuntimeSurface {
   #ctl = world()
   #credentialListeners = new Set()
   #syncListeners = new Set()
+  #exposureListeners = new Set()
   #wire
+  #exposureWire
   #receiver
   #pending = Promise.resolve()
   #abort
   #ready = false
   constructor(options) {
+    super()
     this.options = options
     this.hostId = this.#ctl.hostId
     this.limits = RUNTIME_LIMITS
@@ -48,8 +55,13 @@ class FakeRuntime {
     this.#syncListeners.add(listener)
     return () => this.#syncListeners.delete(listener)
   }
-  // These worlds do not publish a child-model channel; the host still subscribes and disposes it.
-  onChildModelTransport() { return () => {} }
+  onExposureTransport(listener) {
+    this.#exposureListeners.add(listener)
+    if (this.#exposureWire?.open) listener(this.#exposureWire.host, { instanceId: this.#ctl.generation })
+    return () => this.#exposureListeners.delete(listener)
+  }
+  launchPorts() { return this.#ctl.ports === undefined ? super.launchPorts() : { ...this.#ctl.ports } }
+  async saveExposure(exposure) { this.#ctl.saved.push(exposure) }
   childOrigin() { return this.#ready ? this.#ctl.childOrigin : undefined }
   async mintTicket(claims) { this.#ctl.minted.push(claims); return this.#ctl.launchToken }
   async health() { return { state: this.#ready ? ROW.state.ready : ROW.state.stopped, warnings: [] } }
@@ -61,8 +73,9 @@ class FakeRuntime {
   start() {
     const ctl = this.#ctl
     ctl.calls.start += 1
-    // The launch is prepared at once (the overlay's child-side setting), even while queued.
-    ctl.launches.push({ child: this.options.child?.() })
+    // The launch is prepared at once (the overlay's child-side setting, and the exposure kept by
+    // then, which a real launch reads), even while queued.
+    ctl.launches.push({ child: this.options.child?.(), exposure: ctl.saved?.at(-1) })
     let aborted
     const abort = new Promise((resolve) => { aborted = resolve })
     this.#abort = aborted
@@ -85,6 +98,11 @@ class FakeRuntime {
     this.#drop()
     const ctl = this.#ctl
     if (ctl.syncTransport !== undefined) for (const listener of [...this.#syncListeners]) listener(ctl.syncTransport, { instanceId: this.hostId })
+    const exposure = memoryWire()
+    this.#exposureWire = exposure
+    ctl.exposureWires.push(exposure)
+    ctl.onExposureWire?.(exposure)
+    for (const listener of [...this.#exposureListeners]) listener(exposure.host, { instanceId: ctl.generation })
     if (ctl.credentials === undefined) return
     const wire = memoryWire()
     this.#receiver = ctl.createCredentialReceiver({ credentials: ctl.credentials })
@@ -97,6 +115,7 @@ class FakeRuntime {
     this.#ready = false
     this.#receiver?.close()
     this.#wire?.lose()
+    this.#exposureWire?.lose()
   }
   #halt(kind) {
     this.#ctl.calls[kind] += 1

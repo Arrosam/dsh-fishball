@@ -62,13 +62,15 @@ export function startOnReady(fireReady, service) {
   return service.start()
 }
 
-export async function nativeLaunchWorld(t, sdk, home) {
+/** @param options.onSpawn - sees each spawn's arguments (command, args, options) at the OS boundary, before it is refused. */
+export async function nativeLaunchWorld(t, sdk, home, { onSpawn = () => {} } = {}) {
   // The swap hook must be installed after the SDK hook so both tags propagate through host imports.
   await importInstance(sdk, MODULE.constants)
   const scope = scopeOf(t)
   const spawns = []
   const id = worlds.open({ spawn(...args) {
     spawns.push(args)
+    onSpawn(...args)
     // The canonical control can reach the OS boundary, but no case can start a subprocess.
     throw Object.assign(new Error(LAUNCH.spawnObserved), { code: LAUNCH.spawnObserved })
   } })
