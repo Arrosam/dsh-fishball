@@ -7,6 +7,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { describe } from 'node:test'
 import { caseTest, eachSdk } from '@dsh-instance/test-helpers/cases'
+import { deferred } from 'dsh-test-support/wait'
 import { CHILD_MODEL_CONTRACT, FIXTURE, HTTP, ONBOARDING_CONTRACT, ONBOARDING_ROUTES } from './constants.mjs'
 import { onboardingModule, onboardingRoutesWorld, tempDir } from './subject.mjs'
 
@@ -19,13 +20,6 @@ const MARKER_MODE = Object.freeze({
 function writeMarkerFile(markerPath, raw, mode = MARKER_MODE.private) {
   fs.writeFileSync(markerPath, raw, { mode })
   fs.chmodSync(markerPath, mode)
-}
-
-function deferred() {
-  let resolve
-  let reject
-  const promise = new Promise((res, rej) => { resolve = res; reject = rej })
-  return { promise, resolve, reject }
 }
 
 function assertInProgressMarker(markerPath) {

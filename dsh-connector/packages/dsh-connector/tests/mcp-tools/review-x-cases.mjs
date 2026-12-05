@@ -22,6 +22,7 @@
  */
 import assert from 'node:assert/strict'
 import { caseTest } from 'dsh-connector-test-helpers/cases'
+import { deferred } from 'dsh-test-support/wait'
 import { assertRefusal, assertSuccess } from './cases.mjs'
 import { DECISION, FIXTURE, REFUSAL, REVIEW_X as RX, RISK, TOOL } from './constants.mjs'
 import { toolsWorld } from './subject.mjs'
@@ -29,12 +30,6 @@ import { toolsWorld } from './subject.mjs'
 const G = RX.gate
 const E = RX.effect
 
-/** A deferred promise: `{promise, resolve}`. */
-function deferred() {
-  let resolve
-  const promise = new Promise((r) => { resolve = r })
-  return { promise, resolve }
-}
 
 /**
  * The fake domain port (index.js's shape). `hold(gate)` makes the next lookup of that gate wait;

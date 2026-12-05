@@ -18,6 +18,7 @@ import path from 'node:path'
 import { blankComments, model, splitTop, unwrapPromise } from '../k3-host-services/declarations.mjs'
 import { RESOLVE_DEPTH } from '../k3-host-services/constants.mjs'
 import { SKILL_SDK } from 'dsh-connector-test-helpers/sdk'
+import { frozenObjects } from 'dsh-test-support/frozen'
 import { caseTest, declarationText } from './cases.mjs'
 import { MCP } from './constants.mjs'
 import { folderTexts, leaves } from './schema-module.mjs'
@@ -25,7 +26,6 @@ import { ADMIT_ORDER_KEYS, ADMIT_SURFACES, ALLOW_SEPARATOR, BUILT_IN_GRANT_KEYS,
 
 const isObject = (v) => v !== null && typeof v === 'object'
 const sorted = (list) => [...list].sort()
-const deepFrozen = (v) => !isObject(v) || (Object.isFrozen(v) && Object.values(v).every(deepFrozen))
 
 /** A K1b or K1 constant of the loaded module, required to be an exported object. */
 const exported = (mod, name) => {
@@ -115,7 +115,7 @@ export function registerK1bCases(sdk) {
   // Both exports exist, with the right shape
   // ======================================================================================
   caseTest(sdk, 'K1b-EP-01', 1, `the five K1b constants are exported and deeply frozen: ${Object.values(K1B_EXPORTS).join(', ')}`, (mod) => {
-    assert.deepEqual(Object.values(K1B_EXPORTS).filter((n) => !isObject(mod[n]) || !deepFrozen(mod[n])), [])
+    assert.deepEqual(Object.values(K1B_EXPORTS).filter((n) => !isObject(mod[n]) || frozenObjects.unfrozen(mod[n], n).length > 0), [])
   })
   caseTest(sdk, 'K1b-EP-02', 1, `${K1B_EXPORTS.gate} has exactly {${GATE_FIELDS.join(', ')}}`, (mod) => {
     assert.deepEqual(sorted(Object.keys(gate(mod))), sorted(GATE_FIELDS))

@@ -13,6 +13,7 @@ import assert from 'node:assert/strict'
 import fs from 'node:fs'
 import path from 'node:path'
 import { REPO } from 'dsh-connector-test-helpers/legacy'
+import { frozenObjects } from 'dsh-test-support/frozen'
 import { caseTest } from './cases.mjs'
 import { declarations, declaredConstType, readme, section, unquote } from './k1c-cases.mjs'
 import { DECLARED_EXPORT } from './k1c-constants.mjs'
@@ -20,7 +21,6 @@ import { EVENTS_RESOURCE, IDENTITY_RESOURCE, MULTI_EXPORTS as X, MULTI_README, N
 import { mcpClient, mcpCore, rootPropertyNames } from './schema-module.mjs'
 
 const sorted = (list) => [...list].sort()
-const isDeepFrozen = (v) => v === null || typeof v !== 'object' || (Object.isFrozen(v) && Object.values(v).every(isDeepFrozen))
 /** The literal-typed members of `export declare const <name>: {…}` (or of a nested member of it) as a plain object. */
 function declaredLiterals(m, type) {
   return Object.fromEntries([...m.members(type)].map(([k, v]) => [k, unquote(v.type.trim())]))
@@ -37,7 +37,7 @@ export function registerK1MultiCases(sdk) {
   })
   caseTest(sdk, 'K1-MULTI-BVA-01', 'resource count', `RESOURCE has exactly ${RESOURCE_KEYS.join(' and ')} (two; no third resource), deeply frozen`, (mod) => {
     assert.deepEqual(sorted(Object.keys(mod[X.resource])), sorted(RESOURCE_KEYS))
-    assert.ok(isDeepFrozen(mod[X.resource]), 'RESOURCE is not deeply frozen')
+    frozenObjects.assertDeepFrozen(mod[X.resource], X.resource)
   })
   caseTest(sdk, 'K1-MULTI-EP-01', 'distinct', 'the identity resource differs from the events resource in name and uri', (mod) => {
     const { events, identity } = mod[X.resource]
@@ -48,7 +48,7 @@ export function registerK1MultiCases(sdk) {
   // ------------------------------------------------------------------ SERVER_IDENTITY
   caseTest(sdk, 'K1-MULTI-EP-02', 'values', `SERVER_IDENTITY is exactly ${JSON.stringify(SERVER_IDENTITY_VALUES)}, frozen`, (mod) => {
     assert.deepEqual({ ...mod[X.serverIdentity] }, SERVER_IDENTITY_VALUES)
-    assert.ok(isDeepFrozen(mod[X.serverIdentity]), 'SERVER_IDENTITY is not frozen')
+    frozenObjects.assertDeepFrozen(mod[X.serverIdentity], X.serverIdentity)
   })
   caseTest(sdk, 'K1-MULTI-DT-01', 'meta key', 'SERVER_IDENTITY.discoverMetaKey equals the SDK client\'s SERVER_INFO_META_KEY (the standard _meta location)', async (mod) => {
     const client = await mcpClient(sdk)
