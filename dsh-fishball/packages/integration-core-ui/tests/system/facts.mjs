@@ -16,7 +16,6 @@ import { SYS } from './constants.mjs'
 
 // These rows assert directly offered tools, not the default PTC transport.
 const NATIVE_MANAGER = Object.freeze([Object.freeze({ id: NAMES.core, config: Object.freeze({ ptc: false }) })])
-const COMPONENT_IDS = Object.keys(ROWS.component)
 
 const settledSet = async (h) => { let s; await until(async () => { s = await h.call('snapshot'); return s?.set != null }, SYS.callMs, SYS.pollMs); return s?.set }
 const connectUnknown = (h) => h.request(SEAM_TARGETS.route.connect, { method: 'POST', body: { [SEAM_TARGETS.route.targetIdField]: SYS.unknownTarget } })
@@ -38,7 +37,7 @@ async function firstStripFrame(h, lang) {
 export const bothFacts = () => factsOf(scenario(SYS.home, [async (boot, f) => {
   const h = await boot({ overlay: NATIVE_MANAGER })
   f.started = await h.call('startedBundles')
-  f.rows = await h.call('activeRows', { ids: [...ROWS.guards, ...COMPONENT_IDS, ROWS.coreMissing] })
+  f.rows = await h.call('activeRows', { ids: [...ROWS.guards, ...ROWS.componentIds, ROWS.coreMissing] })
   f.notice = await h.call('rowConfig', { id: NOTICE.row, field: NOTICE.field })
   f.graph = await graphIds(h)
   f.tab = (await h.request(SYS.recommendedRoute)).status
@@ -48,7 +47,8 @@ export const bothFacts = () => factsOf(scenario(SYS.home, [async (boot, f) => {
   f.set = await settledSet(h)
   f.tools = await h.call('managerTools')
   f.strip = {}
-  for (const lang of SYS.langs) f.strip[lang] = await firstStripFrame(h, lang)
+  // A failed strip stream is kept per language, so only STRIP-SYS-01 reports it and the later facts are still collected.
+  for (const lang of SYS.langs) f.strip[lang] = await firstStripFrame(h, lang).catch((error) => ({ error: error.message }))
   // STRIP-DT-02: core's per-target Connect route with an unknown id; the withdrawn K3a route.
   f.connectUnknown = await connectUnknown(h)
   f.withdrawn = await h.request(SYS.withdrawnConnect, { method: 'POST', body: {} })
@@ -56,7 +56,7 @@ export const bothFacts = () => factsOf(scenario(SYS.home, [async (boot, f) => {
   await h.call('setCore', { enabled: false })
   await waitRows(h, [SYS.modelRow], ROW_STATE.running, { budgetMs: SYS.callMs, pollMs: SYS.pollMs })
   f.off = {
-    rows: await h.call('activeRows', { ids: [SYS.modelRow, ROWS.coreMissing, ...COMPONENT_IDS] }),
+    rows: await h.call('activeRows', { ids: [SYS.modelRow, ROWS.coreMissing, ...ROWS.componentIds] }),
     strip: (await h.request(SYS.stripRoute + SYS.langs[0])).status,
     connect: await connectUnknown(h),
   }

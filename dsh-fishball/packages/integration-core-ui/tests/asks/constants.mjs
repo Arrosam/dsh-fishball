@@ -13,7 +13,7 @@ export const ASK = Object.freeze({
   /** fishball-ui's row title: the own session's label, the separator, then the header or the question. */
   ownSession: 'Fishball', titleSeparator: ' · ',
   label: Object.freeze({ confirm: /^confirm$/i, skip: /^skip$/i, allow: /^allow\b/i, reject: /^reject\b/i }),
-  /** Inert tag names no dock draws, one per field, so any element the markup creates is its own (R3 #8). */
+  /** Inert custom tag names, one per field: no dock draws them, so any element of these names was created from markup. */
   markupTags: Object.freeze(['fbtest-markup-q', 'fbtest-markup-h', 'fbtest-markup-o']),
   kind: 'question',
   state: Object.freeze({ open: 'open' }),

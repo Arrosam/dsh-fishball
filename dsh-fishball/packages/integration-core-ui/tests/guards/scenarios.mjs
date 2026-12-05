@@ -3,12 +3,10 @@
  * per test file and read by every area: core's install position (first / last), HMR on / off, core switched
  * off, a late install and one more preset bundle. Stand-in bundles are in ../fixtures/.
  */
-import assert from 'node:assert/strict'
 import fs from 'node:fs'
 import path from 'node:path'
 import { WORLD, scenario } from 'fishball-test-helpers/dsh-world'
-import { until } from 'fishball-test-helpers/wait'
-import { factsOf } from '../support/cases.mjs'
+import { factsOf, waitFor } from '../support/cases.mjs'
 import { NAMES } from '../support/names.mjs'
 import { ROW_STATE, assertRows, waitRows } from '../support/rows.mjs'
 import { CORE_PACKAGE, EXTENSION, SHARED_PACKAGE } from '../support/world.mjs'
@@ -26,17 +24,14 @@ const install = (order, deselected = []) => [
   ...deselected.map((name) => fixture(name, false)),
 ]
 
-async function waitForChange(read, matches, description) {
-  const value = await until(async () => { const actual = await read(); return matches(actual) && actual }, G.recomposeMs, G.pollMs)
-  assert.ok(value, description)
-  return value
-}
+const RECOMPOSE = Object.freeze({ budgetMs: G.recomposeMs, pollMs: G.pollMs })
+const waitForChange = (read, matches, description) => waitFor(read, matches, description, RECOMPOSE)
 // Reorder starts asynchronously. Its durable record follows the manifest decision, even if no move is needed.
 function waitReorder(h) {
   const file = path.join(h.home, ...G.reorderRecord.directory, WORLD.profile + G.reorderRecord.suffix)
   return waitForChange(() => fs.existsSync(file) && JSON.parse(fs.readFileSync(file, 'utf8')), Boolean, 'no reorder record: ' + file)
 }
-const waitRow = async (h, id, disabled) => (await waitRows(h, [id], disabled ? ROW_STATE.off : ROW_STATE.on, { budgetMs: G.recomposeMs, pollMs: G.pollMs }))[0]
+const waitRow = async (h, id, disabled) => (await waitRows(h, [id], disabled ? ROW_STATE.off : ROW_STATE.on, RECOMPOSE))[0]
 const startsIn = async (h) => (await h.call('standinStarts')).filter((s) => s.pid === h.pid)
 
 /** Precondition: core's guards hold (dsh-instance present and off). */

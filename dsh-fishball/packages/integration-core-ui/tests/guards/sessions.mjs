@@ -9,7 +9,7 @@ import { NATIVE_MANAGER_TOOLS } from '../support/names.mjs'
 import { G, GUARDS, OWNER } from './constants.mjs'
 
 // These sessions are created by the DSH controller, not by Fishball, even on the same preset.
-const CONTROLLER_TOOLS = Object.freeze([...NATIVE_MANAGER_TOOLS, 'ask_user_question'].sort())
+const CONTROLLER_TOOLS = Object.freeze([...NATIVE_MANAGER_TOOLS, GUARDS.controllerAskTool].sort())
 
 /** A controller session that answered with exactly the native tools, read-only under the default permission preset. */
 function assertNativeReadOnly(session) {

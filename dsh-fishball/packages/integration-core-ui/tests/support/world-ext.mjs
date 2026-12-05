@@ -9,6 +9,7 @@ import { until } from 'fishball-test-helpers/wait'
 import { NAMES } from './names.mjs'
 
 const SHAPE_DEPTH = 3
+/** Cordis's fiber state for an active (running) plugin. */
 const RUNNING_FIBER = 2
 const WORLD_FILES = Object.freeze({ standinLog: 'standin.log', manifest: 'package.json', profilePatch: 'cordis.patch.yml' })
 const CONTROLLER_TURN_TEXT = 'fbtest controller turn'

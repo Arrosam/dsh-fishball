@@ -21,7 +21,7 @@ const noticeOp = async () => {
   return ops[0]
 }
 const versionIn = async (config, started, overlays) => (await patches.resolve(config, started === NO_PROFILE_CONTEXT ? null : patches.profileContextOf(started, overlays)))?.[NOTICE.field]
-const HOSTED = NOTICE_INPUTS.find(([, , , hosted]) => hosted)
+const [, HOSTED_STARTED, HOSTED_OVERLAYS] = NOTICE_INPUTS.find(([, , , hosted]) => hosted)
 
 export function registerNoticeCases() {
   caseTest('EFIX3-UI-SHAPE-01', 'row', `core's patch has one op {id: ${NOTICE.row}, config: {${NOTICE.field}: …}}: only that config key, no disabled, no name`, async () => {
@@ -50,6 +50,6 @@ export function registerNoticeCases() {
   })
   caseTest('EFIX3-UI-OWNER-01', 'owner layer', `the owner's profile layer setting ${NOTICE.row}.config.${NOTICE.field} still wins over core's (composed by DSH after the bundle patches)`, async () => {
     const [row] = patches.findRows(await composedWithCore([{ id: NOTICE.row, config: { [NOTICE.field]: NOTICE.ownerValue } }]), NOTICE.row)
-    assert.equal(await versionIn(row.config, HOSTED[1], HOSTED[2]), NOTICE.ownerValue)
+    assert.equal(await versionIn(row.config, HOSTED_STARTED, HOSTED_OVERLAYS), NOTICE.ownerValue)
   })
 }

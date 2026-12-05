@@ -1,8 +1,8 @@
 /**
  * The two Fishball-page header entries and the `#view=settings` continuation (old test/v3/fishball-core/
  * settings with CLIENTS.both: SET3-UC-07 main 1 / F-UI ids, SET3-BVA-03 entries, SET3-DT-02/03/04,
- * SET3-UC-08, SET3-EP-05, SET3-ST-04, SET3-UC-10's entries halves (main 3: held by the exact per-locale labels), UIPF-ENTRY-EP-01 / ST-01). Since F-UI the
- * entries are fishball-ui's (client.entries.js); what they open is core's own settings page (its bundle
+ * SET3-UC-08, SET3-EP-05, SET3-ST-04, SET3-UC-10's entries halves (main 3: held by the exact per-locale
+ * labels), UIPF-ENTRY-EP-01 / ST-01). Since F-UI the entries are fishball-ui's (client.entries.js); what they open is core's own settings page (its bundle
  * `fishball-core`, served by core's client.js). Requirements 7, 8 and 10 of F-SETTINGS, UI-POLISH-F §5.
  *
  * Techniques: DT (SET3-DT-02 pluginNavigation present / absent; SET3-DT-03 launcher on / off / later;

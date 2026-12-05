@@ -25,7 +25,7 @@ export function registerCompositionCases(facts) {
   t('UI-UC-01', 'main 2', `core + fishball-ui: the ${ROWS.guards.length} UI guard rows (DSH's composer model picker ${SYS.modelRow} included: MODEL-SYS-01) are present and off; fishball-ui, fishball-page and fishball-recommend-plugins run; there is no core-missing row`, async () => {
     const { rows } = await facts('rows')
     assertRows(rows, ROWS.guards, ROW_STATE.off)
-    assertRows(rows, Object.keys(ROWS.component), ROW_STATE.running)
+    assertRows(rows, ROWS.componentIds, ROW_STATE.running)
     assertRows(rows, [ROWS.coreMissing], ROW_STATE.absent)
   })
   t('UI-UC-01', 'main 5', "core + fishball-ui: the page serves fishball-ui's client entry, the page and the tab; the tab's route answers", async () => {

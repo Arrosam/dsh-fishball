@@ -31,7 +31,8 @@ export function registerModelStripCases(facts) {
   t('STRIP-SYS-01', SYS.langs.join(' '), `fishball-ui's strip route answers text/event-stream with an immediate frame {${SYS.frameKeys.join(', ')}} in each language; standalone with no target: on, empty list, a nonempty empty text`, async () => {
     const { strip } = await facts('strip')
     for (const lang of SYS.langs) {
-      assert.equal(strip[lang]?.status, SYS.ok, lang)
+      assert.equal(strip[lang]?.error, undefined, lang)
+      assert.equal(strip[lang].status, SYS.ok, lang)
       assert.ok(strip[lang].type.includes(SSE_WIRE.accept), lang + ': ' + strip[lang].type)
       assertEmptyStrip(strip[lang].frame)
     }
@@ -46,7 +47,7 @@ export function registerModelStripCases(facts) {
     const { off } = await facts('off')
     assertRows(off.rows, [SYS.modelRow], ROW_STATE.running)
     assertRows(off.rows, [ROWS.coreMissing], ROW_STATE.absent)
-    assertRows(off.rows, Object.keys(ROWS.component), ROW_STATE.stopped)
+    assertRows(off.rows, ROWS.componentIds, ROW_STATE.stopped)
     assert.equal(off.strip, SEAM_TARGETS.http.notFound)
     assert.ok([SEAM_TARGETS.http.notFound, SEAM_TARGETS.http.unavailable].includes(off.connect.status), show(off.connect))
   })

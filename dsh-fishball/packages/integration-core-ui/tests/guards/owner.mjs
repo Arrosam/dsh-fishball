@@ -41,7 +41,7 @@ export function registerOwnerCases({ native, coreOff, preset }) {
   })
   t('PLAT-UC-04', 'post', 'no stand-in bundle file was changed by core (only DSH and the owner write)', async () => {
     needGuardsHeld((await native()).rows1)
-    assert.deepEqual(JSON.parse(fs.readFileSync(path.join(FIXTURES, FIXTURE.instance, 'cordis.patch.yml'), 'utf8')), [{ insert: [{ id: FIXTURE.instance, name: FIXTURE.instance, config: {} }] }])
+    assert.deepEqual(JSON.parse(fs.readFileSync(path.join(FIXTURES, FIXTURE.instance, FIXTURE.patchFile), 'utf8')), [{ insert: [{ id: FIXTURE.instance, name: FIXTURE.instance, config: {} }] }])
   })
   t('PLAT-UC-04', 'A1', "a shipped preset switched on is offered alongside core's", async () => {
     const { rows } = (await native()).override
