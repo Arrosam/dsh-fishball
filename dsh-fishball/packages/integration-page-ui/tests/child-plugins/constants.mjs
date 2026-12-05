@@ -73,11 +73,7 @@ export const DSH = Object.freeze({
   }),
   /** Host rows of DSH's plugin management (composition must keep them as DSH wrote them). */
   hostRowName: /dsh-(client-ui-)?plugin-(manager|market)/,
-  /** DSH's shipped bundles every profile composes before a Fishball bundle. */
-  shipped: Object.freeze(['dsh-base', 'dsh-web-app']),
   patchFile: 'cordis.patch.yml',
-  profileContext: 'profileContext',
-  fileScheme: 'file:',
 })
 
 /** The page as these rows draw it (PluginManagerPage.tsx markup). */

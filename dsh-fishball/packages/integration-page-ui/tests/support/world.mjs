@@ -8,9 +8,8 @@ import { createRequire } from 'node:module'
 import path from 'node:path'
 import { PAGE_CORE_PATCH } from '../message-page/constants.mjs'
 import { NAMES } from './names.mjs'
+import { CORE_DIR } from './page-files.mjs'
 
-const own = createRequire(path.join(import.meta.dirname, '..', '..', 'package.json'))
-const CORE_DIR = path.dirname(own.resolve(NAMES.core + '/package.json'))
 const SHARED_DIR = path.dirname(createRequire(path.join(CORE_DIR, 'package.json')).resolve(NAMES.shared + '/package.json'))
 
 export const EXTENSION = path.join(import.meta.dirname, 'world-ext.mjs')

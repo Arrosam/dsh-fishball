@@ -1,7 +1,8 @@
 /**
  * What the CHILD-PLUGINS page rows read, and how (black box: no module of the implementation is read).
  *
- * - The mode (R1, decided by fishball-core): the current DSH's dsh-app-boot composes its shipped bundles,
+ * - The mode (R1, decided by fishball-core), through fishball-test-helpers' DshPatchHelper, once per mode
+ *   and suite (ModeFixtureHelper): the current DSH's dsh-app-boot composes its shipped bundles,
  *   core's cordis.patch.yml and the launch overlay files (loadOverlayPatches, composeEntries); the
  *   fishball-child-plugins row's `disabled` is resolved by DSH's own loader (cordis-plugin-loader
  *   interpolate) against a real cordis Context providing `profileContext` with those overlays. Its
@@ -21,102 +22,65 @@
  */
 import { EventEmitter } from 'node:events'
 import fs from 'node:fs'
-import { mkdtemp, realpath, rm, writeFile } from 'node:fs/promises'
-import { createRequire } from 'node:module'
-import os from 'node:os'
+import { writeFile } from 'node:fs/promises'
 import path from 'node:path'
-import { fileURLToPath } from 'node:url'
+import { after } from 'node:test'
 import { importBound } from 'fishball-test-helpers/bind'
 import { measure } from 'fishball-test-helpers/browser'
 import { createBrowserSandbox } from 'fishball-test-helpers/browser-sandbox'
-import { dshPackageDir, importDsh } from 'fishball-test-helpers/dsh'
-import { packageByName } from 'fishball-test-helpers/packages'
+import { dshPackageDir } from 'fishball-test-helpers/dsh'
+import { DshPatchHelper } from 'fishball-test-helpers/dsh-patch'
+import { TempDirsHelper } from 'fishball-test-helpers/temp-dirs'
 import { settle } from 'fishball-test-helpers/wait'
+import { CORE_DIR } from '../support/page-files.mjs'
 import { CHILD_PACKAGE, DSH, PAGE, ROWS, SCRATCH } from './constants.mjs'
 
 const UTF8 = 'utf8'
-const NAME = Object.freeze({ core: 'fishball-core', ui: 'fishball-ui' })
-/** fishball-core's folder, by name (this package's dependency). */
-export const CORE_DIR = path.dirname(createRequire(path.join(import.meta.dirname, '..', '..', 'package.json')).resolve(NAME.core + '/package.json'))
-/** fishball-ui's folder, by name (the helpers' package catalogue). */
-export const UI_DIR = fs.realpathSync(packageByName(NAME.ui).abs)
 const readJson = (file) => JSON.parse(fs.readFileSync(file, UTF8))
 
 // ------------------------------------------------------------------------------------------ the mode
 
+/** DSH's own composition, row walk and loader resolution (fishball-test-helpers/dsh-patch). */
+export const patches = new DshPatchHelper({ label: SCRATCH.label })
+
 /** One launch overlay file's text: a patch inserting the given row ids. */
-const overlayYaml = (ids) => SCRATCH.insertHead + ids.map((id) => '    - { id: ' + id + ', name: ' + ROWS.moduleName + ' }\n').join('')
-
-/** A scratch folder removed when the test ends (guarded: only one this helper created). */
-async function scratch(t) {
-  const tmp = await realpath(os.tmpdir())
-  const dir = await mkdtemp(path.join(tmp, SCRATCH.prefix))
-  t.after(async () => {
-    if (path.dirname(dir) !== tmp || !path.basename(dir).startsWith(SCRATCH.prefix)) throw new Error('unexpected temp dir ' + dir)
-    await rm(dir, { recursive: true, force: true })
-  })
-  return dir
-}
-
-const patchOf = async (file) => (await importDsh('dsh-app-boot')).loadOverlayPatches(SCRATCH.label, file)
-
-/** The entry list DSH composes from its shipped bundles, then `layers` (patch lists) in order. */
-export async function composedWith(...layers) {
-  const boot = await importDsh('dsh-app-boot')
-  const shipped = DSH.shipped.map((name) => {
-    const dir = dshPackageDir(name)
-    return boot.bundlePatchPaths(dir, readJson(path.join(dir, CHILD_PACKAGE.manifest)).dsh.bundle).flatMap((file) => boot.loadOverlayPatches(SCRATCH.label, file))
-  })
-  return boot.composeEntries([...shipped, ...layers])
-}
-
-/** Every row with `id` in a composed entry list, nested group and preset rows included. */
-function findRows(rows, id, out = []) {
-  for (const row of rows) {
-    if (row?.id === id) out.push(row)
-    if (row?.group && Array.isArray(row.config)) findRows(row.config, id, out)
-    if (Array.isArray(row?.config?.plugins)) findRows(row.config.plugins, id, out)
-  }
-  return out
-}
-
-/** A row value (a `!!js` expression or a plain value) as DSH's loader resolves it. */
-async function resolvedWith(value, profileContext) {
-  const [{ Context }, { interpolate }] = await Promise.all([importDsh('cordis'), importDsh('cordis-plugin-loader')])
-  const ctx = new Context()
-  ctx.provide(DSH.profileContext, Object.freeze({ ...profileContext }))
-  try { return interpolate(ctx, { value }).value } finally { await ctx.fiber?.dispose?.() }
-}
-
-/**
- * A launch with these overlay files (each a list of inserted row ids): the composed rows, whether
- * DSH runs the fishball-child-plugins row, and that row's folder (its `name` resolved in core's folder).
- */
-export async function launch(t, overlayFiles) {
-  const dir = await scratch(t)
-  const overlays = []
-  for (const [i, ids] of overlayFiles.entries()) {
-    const file = path.join(dir, i + '-' + SCRATCH.overlayFile)
-    await writeFile(file, ids.length === 0 ? SCRATCH.empty : overlayYaml(ids))
-    overlays.push(await patchOf(file))
-  }
-  const rows = await composedWith(await patchOf(path.join(CORE_DIR, DSH.patchFile)), ...overlays)
-  const [row] = findRows(rows, ROWS.child)
-  if (!row) throw new Error('core\'s patch composes no ' + ROWS.child + ' row')
-  const runs = !(await resolvedWith(row.disabled, { startedBundles: Object.freeze([]), overlays: Object.freeze(overlays.flat()) }))
-  // DSH's composition resolves a path row's name against its bundle folder into a file: URL.
-  const entry = String(row.name).startsWith(DSH.fileScheme) ? fileURLToPath(row.name) : path.resolve(CORE_DIR, row.name)
-  return { rows, runs, rowDir: path.dirname(entry) }
-}
+const overlayYaml = (ids) => (ids.length === 0 ? SCRATCH.empty : SCRATCH.insertHead + ids.map((id) => '    - { id: ' + id + ', name: ' + ROWS.moduleName + ' }\n').join(''))
 
 /** The composed Host rows of DSH's plugin management (the Plugins page, the Host manager, Discover, their tools). */
-export function hostRows(rows, out = []) {
-  for (const row of rows) {
-    if (DSH.hostRowName.test(String(row?.name))) out.push(row)
-    if (row?.group && Array.isArray(row.config)) hostRows(row.config, out)
-    if (Array.isArray(row?.config?.plugins)) hostRows(row.config.plugins, out)
+export const hostRows = (rows) => patches.walk(rows, (row) => DSH.hostRowName.test(String(row?.name)))
+
+/**
+ * The launch of each mode, composed once per suite (a launch is immutable; pages are made fresh per
+ * case): the composed rows, whether DSH runs the fishball-child-plugins row, and that row's folder (its
+ * `name` resolved in core's folder). Overlay files stay in one scratch folder until the suite ends.
+ */
+export class ModeFixtureHelper {
+  #launches = new Map()
+  #temp = new TempDirsHelper()
+  #dir = null
+
+  constructor() { after(() => this.#temp.removeAll()) }
+
+  launch(mode) {
+    if (!this.#launches.has(mode.name)) this.#launches.set(mode.name, this.#compose(mode))
+    return this.#launches.get(mode.name)
   }
-  return out
+
+  async #compose(mode) {
+    this.#dir ??= this.#temp.make(SCRATCH.prefix)
+    const overlays = []
+    for (const [i, ids] of mode.overlays.entries()) {
+      const file = path.join(this.#dir, mode.name + '-' + i + '-' + SCRATCH.overlayFile)
+      await writeFile(file, overlayYaml(ids))
+      overlays.push(await patches.load(file))
+    }
+    const rows = await patches.compose(await patches.load(path.join(CORE_DIR, DSH.patchFile)), ...overlays)
+    const [row] = patches.findRows(rows, ROWS.child)
+    if (!row) throw new Error('core\'s patch composes no ' + ROWS.child + ' row')
+    const runs = !(await patches.resolve(row.disabled, patches.profileContextOf([], overlays.flat())))
+    // DSH's composition resolves a path row's name against its bundle folder into a file: URL.
+    return { rows, runs, rowDir: path.dirname(patches.rowFile(row.name) ?? path.resolve(CORE_DIR, row.name)) }
+  }
 }
 
 const childManifest = (rowDir) => readJson(path.join(rowDir, CHILD_PACKAGE.manifest))
@@ -136,7 +100,7 @@ export async function applyNodeHalf(rowDir) {
 // ------------------------------------------------------------------------------------- browser
 
 /** CSS.escape as the CSSOM spec defines it (a browser global the scripted page lacks). */
-export function cssEscape(value) {
+function cssEscape(value) {
   const text = String(value)
   let out = ''
   for (let i = 0; i < text.length; i++) {

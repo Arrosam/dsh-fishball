@@ -8,11 +8,13 @@ fishball-core's own (`packages/core/tests/child-plugins`).
 
 | file | what |
 |---|---|
-| [cases.mjs](<cases.mjs>) (entry `../child-plugins.test.mjs`) | CP-R2-01…09, CP-R3-01…10, CP-R4-01…04, CP-R5-01…04 and their table |
-| [subject.mjs](<subject.mjs>) | the launch (DSH's composition of core's patch with overlay files, the row resolved by DSH's loader), the scripted child page, the drawn PluginManagerPage markup, the Chromium probe |
+| [cases.mjs](<cases.mjs>) (entry `../child-plugins.test.mjs`) | the case table (CP-R2-01…09, CP-R3-01…10, CP-R4-02…04, CP-R5-01…04; R2-08 and R4-01 map onto R5 and R4-03) and the registration |
+| [install.mjs](<install.mjs>), [tabs.mjs](<tabs.mjs>), [language.mjs](<language.mjs>) | R2 install entries and Host rows; R3 tab navigation; R4 notices and R5 language switching |
+| [fixture.mjs](<fixture.mjs>) | the suite (mode launches, fresh pages), one drawn state read back, the visibility assertions |
+| [subject.mjs](<subject.mjs>) | ModeFixtureHelper (DSH's composition of core's patch with overlay files via DshPatchHelper, the row resolved by DSH's loader), the scripted child page, the drawn PluginManagerPage markup, the Chromium probe |
 | [constants.mjs](<constants.mjs>) | row ids, modes, the notice, DSH's package and word keys, tabs, bundles, versions |
 
-**Techniques.** EP (states, bundle titles, languages), DT (R3's tab rules 1–7; R2-07's mode × page × busy, 12 rows),
+**Techniques.** EP (states, bundle titles, languages), DT (R3's tab rules 1–7; R2-07's mode × page × busy, 12 states in 2 rows),
 BVA (look-alike tab id and action text, three extra tabs, version strings), ST (Installed → Discover → Installed,
 en → zh → en, zh → en).
 
