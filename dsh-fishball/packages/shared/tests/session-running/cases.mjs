@@ -18,6 +18,7 @@ import { caseTest } from 'fishball-test-helpers/cases'
 import * as subject from 'fishball-shared/session-running'
 import { EXPORTS, FIELD, JOB_FIELDS, SESSION_RUNNING, SUMMARY_BASE } from './constants.mjs'
 import { PublishedModule, assertDeepFrozen } from '../support/module.mjs'
+import { assertTable } from '../support/table.mjs'
 
 /**
  * A frozen summary from named fields (`running`, `subagents`, `pending`); a field not named is
@@ -36,14 +37,9 @@ const IDLE = Object.freeze([false, false])
 const RUNS = Object.freeze([true, false])
 const WAITS = Object.freeze([false, true])
 
-/** Each row is [label, input, [running, waiting]]; asserts the whole table, listing every mismatch. */
-function assertTable(rows) {
-  const wrong = rows.flatMap(([label, input, [running, waiting]]) => {
-    const actual = [subject.sessionRunning(input), subject.sessionWaiting(input)]
-    return actual[0] === running && actual[1] === waiting ? [] : [`${label}: [running, waiting] = ${actual}`]
-  })
-  assert.deepEqual(wrong, [])
-}
+/** Each row is [label, input, [running, waiting]]: both predicates over the whole table (support/table.mjs). */
+const assertBoth = (rows) => assertTable(rows.map(([label, input, expected]) => ({ label, input, expected })),
+  ({ input }) => [subject.sessionRunning(input), subject.sessionWaiting(input)])
 
 export function registerSessionRunningCases() {
   // ================================================================ SR-UC-01: the module
@@ -56,7 +52,7 @@ export function registerSessionRunningCases() {
 
   // ================================================================ SR-DT-01: activity, nothing waiting
   caseTest('SR-DT-01', 'activity', 'running === true or an integer runningSubagents > 0 runs; omitted fields read 0; malformed values and job members never count', () => {
-    assertTable([
+    return assertBoth([
       ['DT row 1: root runs, count omitted', summary({ running: true }), RUNS],
       ['DT row 4: root idle, count omitted', summary({ running: false }), IDLE],
       ['DT row 9: root flag omitted, count 1', summary({ subagents: 1 }), RUNS],
@@ -77,7 +73,7 @@ export function registerSessionRunningCases() {
 
   // ================================================================ SW-DT-01: waiting beats running
   caseTest('SW-DT-01', 'waiting', 'pendingInteraction exactly true waits and is never running; any other value leaves the running rule as before', () => {
-    assertTable([
+    return assertBoth([
       ['child-only activity, waiting', summary({ pending: true, running: false, subagents: 2 }), WAITS],
       ['root running, waiting', summary({ pending: true, running: true, subagents: 0 }), WAITS],
       ['fractional count, waiting', summary({ pending: true, running: false, subagents: 0.5 }), WAITS],
@@ -92,7 +88,7 @@ export function registerSessionRunningCases() {
   // ================================================================ SW-EP-02: malformed input
   caseTest('SW-EP-02', 'malformed', 'no summary, a scalar, a symbol, an array carrying the fields, or {} is neither running nor waiting, without throwing', () => {
     const fieldArray = Object.freeze(Object.assign([], { [FIELD.running]: true, [FIELD.subagents]: 2, [FIELD.pending]: true }))
-    assertTable([
+    return assertBoth([
       ['no argument', undefined, IDLE],
       ['null', null, IDLE],
       ['a string', FIELD.pending, IDLE],
@@ -106,7 +102,7 @@ export function registerSessionRunningCases() {
 
   // ================================================================ SW-ST-01: one session over reads
   caseTest('SW-ST-01', 'walk', 'one session over reads: running → waiting (question) → running (answered) → idle → waiting (idle root) → idle', () => {
-    assertTable([
+    return assertBoth([
       ['its turn runs', summary({ pending: false, running: true, subagents: 0 }), RUNS],
       ['it asks a question', summary({ pending: true, running: true, subagents: 0 }), WAITS],
       ['answered, it runs on', summary({ pending: false, running: true, subagents: 1 }), RUNS],
