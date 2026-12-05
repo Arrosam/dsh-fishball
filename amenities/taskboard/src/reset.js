@@ -8,7 +8,9 @@
  */
 import { rm, stat } from 'node:fs/promises'
 import path from 'node:path'
-import { CODE, HOST, STORE } from './constants.js'
+import { HOST } from './constants/host.js'
+import { STORE } from './constants/persistence.js'
+import { CODE } from './constants/transitions.js'
 import { refusal } from './board.js'
 
 export async function resetRetiredBoards(ctx, store, now) {

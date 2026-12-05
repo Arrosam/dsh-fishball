@@ -1,6 +1,8 @@
 /** Sidebar notices follow committed task status, not manager wakes or close follow-up work. */
 import { createNotifyTransport } from 'fishball-shared/notify-transport'
-import { LOG, NAMESPACE, STATUS } from './constants.js'
+import { NAMESPACE } from './constants/host.js'
+import { LOG } from './constants/presentation.js'
+import { STATUS } from './constants/statuses.js'
 
 const STATUS_NOTICE = Object.freeze({
   label: Object.freeze({ [STATUS.blocked]: 'Blocked', [STATUS.awaitingReview]: 'Awaiting review', [STATUS.done]: 'Done' }),

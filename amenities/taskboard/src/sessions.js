@@ -22,7 +22,9 @@
  * Reads happen on demand (attach, a Fishball stop, a return) and on a bounded poll only while some
  * binding is active; no per-task pollers, no transcript reads.
  */
-import { HOST, LOG, NAMESPACE, SESSION_STATE, TEXT } from './constants.js'
+import { HOST, NAMESPACE } from './constants/host.js'
+import { LOG, TEXT } from './constants/presentation.js'
+import { SESSION_STATE } from './constants/statuses.js'
 import { sessionKey as keyOf } from './tasks.js'
 import { sessionRunning, sessionWaiting } from 'fishball-shared/session-running'
 

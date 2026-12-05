@@ -8,7 +8,9 @@
  * bookkeeping: an empty new folder publishes too. It is a read/feed counter, not a precondition for an
  * owner task action. There is no reader of earlier boards: v3 is a destructive alpha cutover (reset.js).
  */
-import { CODE, PROJECT, STORE } from './constants.js'
+import { STORE } from './constants/persistence.js'
+import { PROJECT } from './constants/projects.js'
+import { CODE } from './constants/transitions.js'
 import { isRecord, refusal } from './board.js'
 import { latchDependencyChanges } from './blocks.js'
 import { assertForest, fenceDeletion } from './projects.js'

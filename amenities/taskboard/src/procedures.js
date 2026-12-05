@@ -5,7 +5,10 @@
  * newly attached session. Pure: the caller passes the board, ids and clocks; the service runs the
  * stops and releases of a step's sessions through the shared close (service.js closeTask).
  */
-import { BLOCKED_REASON, CODE, ID, LIMITS, PROCEDURE, PROCEDURE_REASONS, SESSION_STATE, STATUS } from './constants.js'
+import { ID, LIMITS } from './constants/persistence.js'
+import { PROCEDURE } from './constants/procedures.js'
+import { BLOCKED_REASON, PROCEDURE_REASONS, SESSION_STATE, STATUS } from './constants/statuses.js'
+import { CODE } from './constants/transitions.js'
 import { checkFields, checkVersion, invalid, isRecord, refusal, revisedTask, taskText } from './board.js'
 import { projectById, projectName } from './projects.js'
 

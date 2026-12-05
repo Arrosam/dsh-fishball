@@ -21,9 +21,8 @@
  * - in_progress leaves by hand to an open status only when no attached session is unknown either.
  * The same rules serve every manual change (Fishball's tools); an allowed change applies at once (no change waits for a confirmation; the user, 2026-11-29).
  */
-import {
-  BLOCKED_REASON, CLOSED_STATUSES, MANUAL_TARGETS, SESSION_STATE, STATUS, TRANSITION_CODE, TRANSITION_HINT,
-} from './constants.js'
+import { BLOCKED_REASON, CLOSED_STATUSES, SESSION_STATE, STATUS } from './constants/statuses.js'
+import { MANUAL_TARGETS, TRANSITION_CODE, TRANSITION_HINT } from './constants/transitions.js'
 import { anyIn } from './tasks.js'
 import { currentSteps, isComplete } from './procedures.js'
 

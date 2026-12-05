@@ -14,7 +14,11 @@
  * Both then mark the session idle and ask the scheduler to evaluate.
  */
 import { createHash } from 'node:crypto'
-import { ACTIONABLE_STATUSES, ACTIVITY, HOST, LIMITS, LOG, NAMESPACE, SCHEDULE, TEXT as BOARD_TEXT } from './constants.js'
+import { HOST, NAMESPACE } from './constants/host.js'
+import { LIMITS } from './constants/persistence.js'
+import { ACTIVITY, LOG, TEXT as BOARD_TEXT } from './constants/presentation.js'
+import { SCHEDULE } from './constants/scheduling.js'
+import { ACTIONABLE_STATUSES } from './constants/statuses.js'
 import { ANSWER, WHY } from './updater-constants.js'
 import { codePoints, extraKey, isRecord, revisedTask } from './board.js'
 import { activeBindings, isActive, withActivity } from './tasks.js'

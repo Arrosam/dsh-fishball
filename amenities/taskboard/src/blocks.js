@@ -1,5 +1,6 @@
 /** Authored blocks are additive task data; old waiting/routine blocks have no explicit hook. */
-import { CODE, STATUS } from './constants.js'
+import { STATUS } from './constants/statuses.js'
+import { CODE } from './constants/transitions.js'
 import { explicitInstant } from './time-zone.js'
 import { extraKey, invalid, isRecord, refusal, revisedTask, taskText } from './board.js'
 

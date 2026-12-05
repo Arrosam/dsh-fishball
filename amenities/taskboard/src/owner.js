@@ -5,7 +5,11 @@
  * its tools. Pure: the caller passes the clock and ids; Drop and Approve run through the shared close
  * (close.js, service.js closeTask), which stops, detaches and releases the sessions.
  */
-import { ACTIVITY, APPROVE, CODE, END_REASON, OWNER, PROCEDURE, STATUS, TRANSITION_CODE } from './constants.js'
+import { APPROVE, END_REASON, OWNER } from './constants/closes.js'
+import { ACTIVITY } from './constants/presentation.js'
+import { PROCEDURE } from './constants/procedures.js'
+import { STATUS } from './constants/statuses.js'
+import { CODE, TRANSITION_CODE } from './constants/transitions.js'
 import { checkVersion, codePoints, invalid, isRecord, refusal, revisedTask, transitionError } from './board.js'
 import { sessionsOf, settleProcedure, withActivity, withStatus } from './tasks.js'
 import { closeNotice, isClosed, stepCloseNotice } from './close.js'

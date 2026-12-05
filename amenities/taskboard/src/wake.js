@@ -1,5 +1,7 @@
 /** The task statuses that can nudge the coordinator and their fixed notice copy. */
-import { BLOCKED_REASON, SESSION_STATE, STATUS, TEXT, TOOL } from './constants.js'
+import { TOOL } from './constants/host.js'
+import { TEXT } from './constants/presentation.js'
+import { BLOCKED_REASON, SESSION_STATE, STATUS } from './constants/statuses.js'
 import { anyIn } from './tasks.js'
 import { pendingHook } from './blocks.js'
 import { currentSteps, isComplete } from './procedures.js'

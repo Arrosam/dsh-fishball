@@ -5,7 +5,10 @@
  * and the deletion preview alike, so they can never disagree. Pure: the caller passes ids and clocks.
  */
 import { createHash } from 'node:crypto'
-import { CODE, ID, LIMITS, PROJECT, STATUSES } from './constants.js'
+import { ID, LIMITS } from './constants/persistence.js'
+import { PROJECT } from './constants/projects.js'
+import { STATUSES } from './constants/statuses.js'
+import { CODE } from './constants/transitions.js'
 import { activeBindings } from './tasks.js'
 import { extraKey, invalid, isRecord, refusal, taskText } from './board.js'
 

@@ -5,7 +5,12 @@
  * routes and the scheduler enforce one rule set. Tasks are flat and live in Projects (folders).
  */
 import { defineTool } from '@deepseek-ai/dsh-tools'
-import { LIMITS, MANUAL_TABLE_TEXT, PROCEDURE, PROJECT, STATUS, STATUSES, TOOL } from './constants.js'
+import { TOOL } from './constants/host.js'
+import { LIMITS } from './constants/persistence.js'
+import { PROCEDURE } from './constants/procedures.js'
+import { PROJECT } from './constants/projects.js'
+import { STATUS, STATUSES } from './constants/statuses.js'
+import { MANUAL_TABLE_TEXT } from './constants/transitions.js'
 import { isRecord, refusalValue } from './board.js'
 
 const open = STATUSES.filter((status) => status !== STATUS.inProgress).join(' | ')

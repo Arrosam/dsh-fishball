@@ -10,7 +10,7 @@
  * dropped and only the visible text is returned for the updater's strict parse.
  */
 import { Buffer } from 'node:buffer'
-import { HOST } from './constants.js'
+import { HOST } from './constants/host.js'
 import { UPDATE_LIMIT, UPDATE_SYSTEM as SYSTEM, MODEL, WHY } from './updater-constants.js'
 
 const identifier = (value) => typeof value === 'string' && value.length > 0 && value.length <= UPDATE_LIMIT.idChars

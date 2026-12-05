@@ -1,5 +1,7 @@
 /** A saved definition is immutable; each task arm has its own ID and one consumption. */
-import { CODE, LIMITS, STATUS } from './constants.js'
+import { LIMITS } from './constants/persistence.js'
+import { STATUS } from './constants/statuses.js'
+import { CODE } from './constants/transitions.js'
 import { extraKey, invalid, isRecord, refusal, revisedTask, taskText } from './board.js'
 import { explicitInstant } from './time-zone.js'
 import { withTasks } from './tasks.js'

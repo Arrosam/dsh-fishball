@@ -3,7 +3,9 @@
  * §3 TaskView, §4). Pure: the caller passes the clock, the observed session states and the zone.
  * Projects and their counts come from the one projection (projects.js) the tools also use.
  */
-import { DELIVERY, PROJECT, SESSION_STATE, STATUS } from './constants.js'
+import { PROJECT } from './constants/projects.js'
+import { DELIVERY } from './constants/scheduling.js'
+import { SESSION_STATE, STATUS } from './constants/statuses.js'
 import { unfinishedCount } from './board.js'
 import { reviewOf } from './reviews.js'
 import { armedWatch, publicWatch, savedWatches } from './watches.js'

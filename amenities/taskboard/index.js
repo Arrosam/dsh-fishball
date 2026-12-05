@@ -10,7 +10,11 @@
  */
 import { defineDomain } from '@deepseek-ai/dsh-storage-domain'
 import { followInstance, reportCoreMissing } from 'fishball-shared/instance-follower'
-import { END_REASON, HOST, LOG, NAMESPACE, PAUSE_REASON, SCHEDULE, CODE, TEXT } from './src/constants.js'
+import { END_REASON } from './src/constants/closes.js'
+import { HOST, NAMESPACE } from './src/constants/host.js'
+import { LOG, TEXT } from './src/constants/presentation.js'
+import { PAUSE_REASON, SCHEDULE } from './src/constants/scheduling.js'
+import { CODE } from './src/constants/transitions.js'
 import { openStore } from './src/store.js'
 import { resetRetiredBoards } from './src/reset.js'
 import { createModelPort } from './src/model.js'

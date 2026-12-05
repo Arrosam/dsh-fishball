@@ -2,7 +2,9 @@
  * The compaction reminder (contract §1): Fishball's memos once, on its first model request after a
  * successful compaction, so its own notes survive the context cut.
  */
-import { HOST, LOG, MEMO_CONTEXT, NAMESPACE, STATUS } from './constants.js'
+import { HOST, NAMESPACE } from './constants/host.js'
+import { LOG, MEMO_CONTEXT } from './constants/presentation.js'
+import { STATUS } from './constants/statuses.js'
 import { codePoints, unfinishedCount } from './board.js'
 import { HOOK } from './blocks.js'
 import { projection } from './projects.js'

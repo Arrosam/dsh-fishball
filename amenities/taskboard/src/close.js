@@ -9,7 +9,8 @@
  * releases them, then commits `closeRecord` (what was done to each, and Fishball's notice). So a
  * closed task never keeps an attachment, whatever a stop or release did.
  */
-import { CLOSED_STATUSES, SESSION_OUTCOME } from './constants.js'
+import { SESSION_OUTCOME } from './constants/closes.js'
+import { CLOSED_STATUSES } from './constants/statuses.js'
 import { activeBindings, closeBindings, settleProcedure } from './tasks.js'
 import { CLOSE_TEXT } from './wake.js'
 

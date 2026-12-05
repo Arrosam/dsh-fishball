@@ -6,7 +6,10 @@
  * coordinate the sessions"). The tool descriptions say how; this says when. The user quotes tasks into
  * the chat instead of editing them (2026-11-30): the guide says how to read such a quote.
  */
-import { GUIDE, MANUAL_TABLE_TEXT, PROJECT, STATUS, TOOL } from './constants.js'
+import { GUIDE, TOOL } from './constants/host.js'
+import { PROJECT } from './constants/projects.js'
+import { STATUS } from './constants/statuses.js'
+import { MANUAL_TABLE_TEXT } from './constants/transitions.js'
 
 export const GUIDE_TEXT = [
   '**Task board.** Your task board is the plan of the work you manage. Keep it current.',

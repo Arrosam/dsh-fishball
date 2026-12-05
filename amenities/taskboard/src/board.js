@@ -8,7 +8,10 @@
  * Pure: `at` (epoch ms), `newId(prefix)` and `sessionsOf(taskId)` (the observed state of the
  * task's active attached sessions) come from the caller.
  */
-import { CLOSED_STATUSES, CODE, ID, LIMITS, PROJECT, STATUS, STATUSES, TASK_DEFAULTS, TRANSITION_CODE, TRANSITION_HINT } from './constants.js'
+import { ID, LIMITS } from './constants/persistence.js'
+import { PROJECT } from './constants/projects.js'
+import { CLOSED_STATUSES, STATUS, STATUSES, TASK_DEFAULTS } from './constants/statuses.js'
+import { CODE, TRANSITION_CODE, TRANSITION_HINT } from './constants/transitions.js'
 import { normalizeBlock } from './blocks.js'
 import { transitionRefusal } from './rules.js'
 import { normalizeReview } from './reviews.js'

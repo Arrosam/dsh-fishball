@@ -4,7 +4,15 @@
  * the observed session states, then asks the scheduler to evaluate the affected edge.
  */
 import { randomUUID } from 'node:crypto'
-import { ACTIVITY, CLOSE, CLOSED_STATUSES, CODE, END_REASON, HOST, ID, LIMITS, NAMESPACE, PROCEDURE, PROJECT, ROUTE, SCHEDULE, SESSION_OUTCOME, SESSION_STATE, STATUS, TEXT } from './constants.js'
+import { CLOSE, END_REASON, SESSION_OUTCOME } from './constants/closes.js'
+import { HOST, NAMESPACE, ROUTE } from './constants/host.js'
+import { ID, LIMITS } from './constants/persistence.js'
+import { ACTIVITY, TEXT } from './constants/presentation.js'
+import { PROCEDURE } from './constants/procedures.js'
+import { PROJECT } from './constants/projects.js'
+import { SCHEDULE } from './constants/scheduling.js'
+import { CLOSED_STATUSES, SESSION_STATE, STATUS } from './constants/statuses.js'
+import { CODE } from './constants/transitions.js'
 import { addTasks, changeMemo, checkFields, checkVersion, invalid, isRecord, readArgs, refusal, refusalValue, revisedTask, taskText, transitionError, updateTask } from './board.js'
 import { isTimeZone } from './time-zone.js'
 import { activeBindings, attach, closeBindings, sessionKey, sessionsOf, settleProcedure, withActivity, withStatus, withTasks, zoneOf } from './tasks.js'

@@ -2,7 +2,10 @@
  * Reserve one merged wake per settled coordinator stop, at least SCHEDULE.wakeGapMs after the last
  * one, while any wake condition holds; retry it under the same dedupe key.
  */
-import { CLOSED_STATUSES, LOG, SCHEDULE, NAMESPACE, STATUS } from './constants.js'
+import { NAMESPACE } from './constants/host.js'
+import { LOG } from './constants/presentation.js'
+import { SCHEDULE } from './constants/scheduling.js'
+import { CLOSED_STATUSES, STATUS } from './constants/statuses.js'
 import { HOOK, resolveBlocks } from './blocks.js'
 import { POLL, completePoll, nextPoll, reservePoll, resolveWatches, watchNoticeCurrent } from './watches.js'
 import { canRemind, isEligible, WAKE_TEXT, wakeEntry, wakeNotice } from './wake.js'

@@ -5,9 +5,11 @@
  * takes the document and returns the next one (the same object when nothing changed); the caller
  * passes the clock, ids and the observed session states (`stateOf(binding)`).
  */
-import {
-  ACTIVITY, BLOCKED_REASON, CODE, CLOSED_STATUSES, END_REASON, ID, LIMITS, SESSION_STATE, STATUS, TEXT,
-} from './constants.js'
+import { END_REASON } from './constants/closes.js'
+import { ID, LIMITS } from './constants/persistence.js'
+import { ACTIVITY, TEXT } from './constants/presentation.js'
+import { BLOCKED_REASON, CLOSED_STATUSES, SESSION_STATE, STATUS } from './constants/statuses.js'
+import { CODE } from './constants/transitions.js'
 import { forcedBlocked, forcedInProgress, waitEnded } from './rules.js'
 import { refusal, revisedTask } from './board.js'
 import { recordWatchEvents, WATCH_STATE } from './watches.js'

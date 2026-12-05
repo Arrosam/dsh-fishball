@@ -1,4 +1,5 @@
-import { ACTIVITY, NAMESPACE } from './constants.js'
+import { NAMESPACE } from './constants/host.js'
+import { ACTIVITY } from './constants/presentation.js'
 import { HOOK, pendingHook, unlockBlock } from './blocks.js'
 import { withActivity } from './tasks.js'
 

@@ -6,7 +6,8 @@
  * `board-unavailable`: the board is Fishball's, and the general per-session routes are gone
  * (a stale client naming a session is never redirected to Fishball's board).
  */
-import { CODE, ROUTE } from './constants.js'
+import { ROUTE } from './constants/host.js'
+import { CODE } from './constants/transitions.js'
 import { isRecord, refusal, refusalValue } from './board.js'
 
 /** Each owner write: its route key and the service method it calls. */

@@ -5,7 +5,8 @@
  * leaving awaiting_review, a newer review, or a current worker running or waiting refuses it.
  */
 import { extraKey, invalid, isRecord, refusal, taskText } from './board.js'
-import { CODE, SESSION_STATE, STATUS } from './constants.js'
+import { SESSION_STATE, STATUS } from './constants/statuses.js'
+import { CODE } from './constants/transitions.js'
 import { activeBindings } from './tasks.js'
 import { stepReviewOf, stepReviews } from './procedures.js'
 

@@ -63,7 +63,8 @@ This board is first published in `1.1.0-alpha.1` ([recovered releases](<../../do
 | `src/service.js`, `src/tools.js`, `src/routes.js`, `src/view.js` | shared operations; tools; owner routes; the board view |
 | `src/owner.js`, `src/reviews.js`, `src/close.js` | the owner's Drop, Approve and Reopen; review decisions; the shared close |
 | `src/store.js`, `src/reset.js` | the store; the one-time alpha reset |
-| `src/guide.js`, `src/reminder.js`, `src/constants.js` | the prompt guide; the compaction reminder; the values |
+| `src/guide.js`, `src/reminder.js` | the prompt guide; the compaction reminder |
+| `src/constants/*.js`, `src/constants.js` | the values by business area (host names, statuses, transitions and refusal codes, persistence, closes, Projects, procedures, presentation, scheduling); `constants.js` re-exports them all |
 
 ## Testing
 
