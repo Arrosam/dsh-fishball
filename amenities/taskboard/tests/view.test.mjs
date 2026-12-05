@@ -12,6 +12,7 @@ import { registerProjectCases } from './view/project-cases.mjs'
 import { registerHomeCases } from './view/home-cases.mjs'
 import { registerDirectoryCases } from './view/directory-cases.mjs'
 import { registerQuoteTipCases } from './view/quote-tip-cases.mjs'
+import { registerFeedCases } from './view/feed-cases.mjs'
 
 registerCornerCases()
 registerQuoteCases()
@@ -20,3 +21,4 @@ registerProjectCases()
 registerHomeCases()
 registerDirectoryCases()
 registerQuoteTipCases()
+registerFeedCases()

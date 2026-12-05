@@ -331,3 +331,19 @@ export const TIP = Object.freeze({
   /** Test reading of "just above": the tip's bottom edge within this many px above the point (rendered rows). */
   abovePx: 48, slackPx: 2,
 })
+/**
+ * R3: the independent review's regressions (relayed by the lead, 2026-12-06), from C §4 and the owner's requirements:
+ * - P1-4: a remounted tab draws only what its own subscription or its own read says; a GET naming another manager, or
+ *   503 `board-unavailable` (C §4 routes), shows no board; `nextManager` is test data (a later manager's session);
+ * - P3: Reopen's instruction is one line of 1–500 code points after trimming (C §3.1, OWNER.instructionChars); an
+ *   astral symbol is one code point and two UTF-16 units (test data); the browser's own input rules (harness model of the
+ *   HTML standard): `maxlength` counts UTF-16 code units and a type=text value drops line breaks.
+ */
+export const R3 = Object.freeze({
+  nextManager: 'session-fbtest-r3-next-manager',
+  unavailable: Object.freeze({ status: 503, json: Object.freeze({ ok: false, code: 'board-unavailable' }) }),
+  instructionMax: 500,
+  astral: '🐟',
+  lineBreaks: /[\r\n]/g,
+  textInput: 'text',
+})

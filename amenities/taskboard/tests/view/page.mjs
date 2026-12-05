@@ -167,6 +167,15 @@ export async function boardTab(t, { sessionId = FIXTURE.manager, quotes = quoteS
       tab.view = view
       if (open !== null && !tab.opened && sessionId === FIXTURE.manager) { tab.opened = true; await tab.openProject(open) }
     },
+    /** R3: the tab unmounted (its pane closed or the conversation left); the page, its client and its feed stay loaded. */
+    async unmount() { await page.unmount(FIXTURE.mountKey) },
+    /** R3: the tab mounted again in conversation `id` (default the manager's) with no frame delivered: only its own read decides. */
+    async remount(id = sessionId) { await page.mount(FIXTURE.mountKey, () => w.renderEntry(body, { ...owner, sessionId: id })) },
+    /** R3: a page-stream frame arriving late on the subscriptions the tab already left (never on a live one). */
+    async lateFrame(view) {
+      for (const s of subscribers.filter((x) => x.gone && x.topic === TASKBOARD.topic)) s.sink.frame?.({ managerSessionId: FIXTURE.manager, board: view })
+      await page.settled()
+    },
     /** V3: the folder row button of Project `id` on the current screen, if drawn. */
     folder: (id) => tab.byAttr(V3.hook.project, id)[0],
     /**
