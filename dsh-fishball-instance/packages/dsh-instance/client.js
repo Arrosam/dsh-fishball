@@ -29,7 +29,8 @@ window.__ModuleLoader__.load({
         // Instance owns the section in both standalone and all-in-one installations.
         bundledDetails: 'dsh-fishball-bundle',
         bundles: Object.freeze(['dsh-fishball-bundle', 'dsh-instance']),
-        editors: Object.freeze(['dsh-instance', 'dsh-connector', 'dsh-connector-adapter', 'dsh-connector-watchdog']),
+        // The connector's editors moved to its own Settings section (settings redesign, Decision 5).
+        editors: Object.freeze(['dsh-instance']),
       }),
       fishball: './client.fishball.js',
       onboarding: './client.onboarding.js',
@@ -68,4 +69,4 @@ window.__ModuleLoader__.load({
     return { name: PAGE.name, apply }
   },
 })
-/* Side-chunk stamp (DSH revisions client.*.js by client.js alone; scripts/client-stamps.mjs): 538193a3d218fefa */
+/* Side-chunk stamp (DSH revisions client.*.js by client.js alone; scripts/client-stamps.mjs): 02aeba10d91e2fc1 */

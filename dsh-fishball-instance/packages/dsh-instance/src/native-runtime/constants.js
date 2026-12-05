@@ -23,6 +23,9 @@ export const RUNTIME = Object.freeze({
   // instance is its only user), where it was placed as a library.
   snapshot: Object.freeze({ lifecycle: 'native-child.js', childRow: 'child-row.js', entries: Object.freeze(['src/native-runtime/parent-watch.js', 'src/lib/provider-sync-host.js']) }),
   host: '127.0.0.1',
+  // The child web's automatic port (`--port 0`, the OS picks a free one): the launch's port when
+  // no fixed Fishball port is set or the set one is busy (EXPOSURE, index.js launch).
+  automaticPort: 0,
   socketName: 'control.sock',
   socketPathBytes: 100,
   privateDirectoryMode: 0o700,
@@ -503,6 +506,37 @@ export const CHILD_MODEL = Object.freeze({
 })
 
 /**
+ * The hosted Fishball's own port and Exposed URL (settings redesign, IMPLEMENTATION.md "Instance";
+ * Decision 2: its port may be published and bound). Core owns the published setting names
+ * (`fishball-core` row, `exposure.port` and `exposure.url`); this is the instance's own copy, as
+ * HOSTED is of core's HOSTED_IMPORT. The child-side row reads them through DSH's `settings` and
+ * reports `{port, exposedUrl}` to the host on the `child-exposure` channel, on which the child asks
+ * and the host answers (the reverse of the other channels); the host keeps them in `file` under the
+ * runtime root for the next launch (src/native-runtime/exposure.js).
+ * - `port`: the fixed port's bounds; a busy one launches on RUNTIME.automaticPort (Decision 1);
+ * - `protocols`: the Exposed URL's schemes; a non-loopback host of it becomes `--trusted-host`;
+ * - `requestedPortField`: the child-side row's config field with the launch's requested port;
+ * - `route`: the child's own authenticated routes (child-row.js), `launchVersion` their answer's.
+ */
+export const EXPOSURE = Object.freeze({
+  settingsNamespace: CHILD_MODEL.settingsNamespace,
+  portPath: Object.freeze(['exposure', 'port']),
+  urlPath: Object.freeze(['exposure', 'url']),
+  channel: 'child-exposure',
+  op: Object.freeze({ report: 'report', restart: 'restart' }),
+  code: Object.freeze({ unavailable: 'EXPOSURE_CHANNEL_UNAVAILABLE' }),
+  file: 'exposure.json',
+  format: 1,
+  port: Object.freeze({ min: 1024, max: 65535 }),
+  protocols: Object.freeze(['http:', 'https:']),
+  requestedPortField: 'requestedPort',
+  // DSH events after which core's settings may read differently (core follows the same two).
+  events: Object.freeze(['loader/volatile-update', 'settings/document-updated']),
+  route: Object.freeze({ launch: '/api/dsh-instance-child/launch', restart: '/api/dsh-instance-child/restart' }),
+  launchVersion: 1,
+})
+
+/**
  * First-run onboarding completion marker under `<home>/fishball/runtime`, so `uninstall.js`
  * removes it along with the runtime tree and a reinstall starts onboarding fresh.
  */
@@ -574,7 +608,7 @@ export const LOOPBACK = Object.freeze({
 const CHILD_ORIGIN = Object.freeze({ protocol: 'http:', root: '/', queryMark: '?', fragmentMark: '#' })
 /**
  * The child web's own origin (I-READY): `http://127.0.0.1:<port>` exactly, as the child's
- * `webServer.getOrigin()` answers it for the launch's `--host 127.0.0.1 --port 0` (with or without
+ * `webServer.getOrigin()` answers it for the launch's `--host 127.0.0.1 --port <port>` (with or without
  * its root slash). The locator rewrites only its hostname (locator.js), so anything else would
  * send a frame somewhere the child does not listen.
  * @returns {string} the origin, without a trailing slash

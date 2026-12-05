@@ -62,15 +62,20 @@ export function sameOriginJsonPost(connection, sameOrigin, { failCode, invalidCo
 }
 
 /**
- * Register one exact GET route. An absent registry or a path another row already claimed leaves
- * the page without it (the page then reads "unavailable"), never failing the row.
+ * Register one exact route for one method. An absent registry or a path another row already
+ * claimed leaves the page without it (the page then reads "unavailable"), never failing the row.
  * @param {object} ctx - the row's context (needs `connection`).
  * @param {{path: string, fetch: (request: Request) => Promise<Response>|Response}} route
+ * @param {string} method - FETCH.get or FETCH.method (POST)
  * @returns a disposer; a no-op when nothing was registered.
  */
-export function registerGetRoute(ctx, route) {
-  try { return ctx.connection.fetch.register({ methods: [FETCH.get], requestBody: FETCH.body, ...route }) } catch { return () => {} }
+export function registerRoute(ctx, route, method) {
+  try { return ctx.connection.fetch.register({ methods: [method], requestBody: FETCH.body, ...route }) } catch { return () => {} }
 }
+/** One exact GET route (registerRoute). */
+export const registerGetRoute = (ctx, route) => registerRoute(ctx, route, FETCH.get)
+/** One exact POST route outside an effect (registerRoute); registerPostRoutes registers a set inside one. */
+export const registerPostRoute = (ctx, route) => registerRoute(ctx, route, FETCH.method)
 
 /**
  * Register exact POST routes for one feature.

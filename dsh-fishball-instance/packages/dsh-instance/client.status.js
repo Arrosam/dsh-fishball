@@ -2,7 +2,7 @@
  * The instance's status line (task I1, inst-OQ-01; I-HOST): the state tag, the safe code, its
  * reason, the failed start's detail and Retry while the instance is `failed`, and the notice
  * Retry leaves when the hosted entry was deleted (R-HOST-10; R6 = B), polled from the instance's
- * status route. A chunk of the instance's own settings page (client.js): DSH's client modules serve
+ * status route, and the read-only Fishball port row (settings redesign, Decision 1). A chunk of the instance's own settings page (client.js): DSH's client modules serve
  * a package's `client.<name>.js` siblings of its `client.js` (CLIENT_CHUNK, both SDKs). It moved
  * here from `src/child-settings/` with I-HOST, when the page moved from dsh-connector-ui to the
  * instance (requirements 1.33 Q-D1 = B, R-ARCH-05), so no symlink is needed any more.
@@ -46,6 +46,9 @@ window.__ModuleLoader__.load({
       failed: 'failed',
       stateTone: Object.freeze({ ready: 'info', failed: 'danger' }),
       neutralTone: 'neutral',
+      /** The Fishball port row's cases (PortRow, its `port.<case>` words) and each one's Tag tone; busy is the warning. */
+      portCase: Object.freeze({ listening: 'listening', busy: 'busy', automatic: 'automatic' }),
+      portTone: Object.freeze({ listening: 'info', busy: 'warning', automatic: 'neutral' }),
       /**
        * DSH's StateDot per state (green running, red failed, grey at rest); a state not listed is
        * moving (starting, stopping, waiting, checking) and shows DSH's spinner. The Tag's words
@@ -114,6 +117,11 @@ window.__ModuleLoader__.load({
       'restartRefused.recovery-required': 'A failed plugin update left Fishball\'s plugin files unverified. Use Check for updates on Plugins → Fishball first.',
       'notice.hosted-entry-deleted': 'The hosted token entry was deleted in the connector, so Retry created no token. To connect again, press Reconnect below, or generate a new token in the connector\'s settings and paste it into the token field in Fishball\'s settings, or use Connect there.',
       'notice.hosted-record-unreadable': 'Could not read or create the hosted token record (fishball/hosted.json), so Fishball cannot pair or appear in the sidebar. Check the permissions and contents of <DSH_HOME>/fishball/ and restart DSH.',
+      // The settings redesign's words (copy.js `fb.port`, mockup.js T).
+      port: 'Fishball port',
+      'port.listening': 'Listening on {p}',
+      'port.busy': '{p} in use · on {q}',
+      'port.automatic': 'Automatic',
     }
     const zh = {
       status: '状态',
@@ -141,6 +149,10 @@ window.__ModuleLoader__.load({
       'restartRefused.recovery-required': '一次失败的插件更新使 Fishball 的插件文件处于未验证状态。请先在“插件 → Fishball”中使用“检查更新”。',
       'notice.hosted-entry-deleted': '连接器中的托管 token 条目已被删除，所以重试没有创建 token。要重新连接，请点击下方的“重新连接”；或在连接器设置中生成新 token，粘贴到 Fishball 设置的 token 输入框；或在那里使用 Connect。',
       'notice.hosted-record-unreadable': '无法读取或创建托管 token 记录（fishball/hosted.json），因此 Fishball 无法自动配对或显示在侧边栏。请检查 <DSH_HOME>/fishball/ 目录权限及文件内容后重启 DSH。',
+      port: 'Fishball 端口',
+      'port.listening': '监听 {p}',
+      'port.busy': '{p} 被占用 · 改用 {q}',
+      'port.automatic': '自动',
     }
 
     /**
@@ -214,6 +226,22 @@ window.__ModuleLoader__.load({
     }
 
     /**
+     * The Fishball port, read-only (status `launch`, src/host/routes.js): "Automatic" without a
+     * requested port; with one, the port the ready child listens on, or the busy warning with the
+     * requested and the actual port. Nothing while a requested port's child is not running.
+     */
+    function PortRow({ t, launch }) {
+      if (launch === null || typeof launch !== 'object') return null
+      const CASE = STATUS_UI.portCase
+      const kind = launch.requestedPort === null ? CASE.automatic : launch.port === null ? null : launch.busy ? CASE.busy : CASE.listening
+      if (kind === null) return null
+      const text = t('port.' + kind, { p: kind === CASE.busy ? launch.requestedPort : launch.port, q: launch.port })
+      return h('div', { className: CLS.statusRow, 'data-fishball-instance-port': kind },
+        h('span', null, t('port')),
+        h(Tag, { tone: STATUS_UI.portTone[kind] }, text))
+    }
+
+    /**
      * The status line: DSH's Tag with the state, the safe code beside it, the reason (the
      * state's or the code's own text), Retry for `failed` and Restart (RestartAction).
      * @param t - a reader bound to {@link LOCALE}.
@@ -249,6 +277,7 @@ window.__ModuleLoader__.load({
               ? h(Button, { type: 'button', size: 'sm', variant: 'primary', disabled: retrying, 'data-fishball-instance-retry': true, onClick: () => void retry() }, retrying ? t('retrying') : t('retry'))
               : null,
             h(RestartAction, { t, status, setStatus }))),
+        h(PortRow, { t, launch: status?.launch }),
         reason ? h('p', { className: CLS.hint }, reason) : null,
         // A failed start's specific cause (host.js, already sanitized and bounded by the route).
         typeof status?.detail === 'string' && status.detail ? h('p', { className: CLS.hint, 'data-fishball-instance-detail': true }, status.detail) : null,

@@ -7,6 +7,8 @@
  * child's first start and on Reconnect, and finishes a reinstall's succession (src/host/hosted.js,
  * I-SUCCEED), supplies the child its target URL
  * (the child-side row's `targetUrl`), and serves its own settings page's routes (src/host/routes.js).
+ * It keeps the child's reported Fishball port and Exposed URL for the next launch, and restarts
+ * Fishball when the child asks (src/native-runtime/exposure.js).
  * It imports no Fishball-side code (R-ARCH-10).
  */
 import path from 'node:path'
@@ -16,6 +18,7 @@ import { INSTANCE_PACKAGE, LIFETIME, HOSTED, LOCATOR, LOOPBACK, CHILD_STATE, LIF
 import { ensureFishballDirectory, existingLayout, pathsFor, privateDirectory } from './src/native-runtime/files.js'
 import { createCredentialClient } from './src/native-runtime/credential.js'
 import { createChildModelClient } from './src/native-runtime/child-model.js'
+import { createExposureReceiver, originPort } from './src/native-runtime/exposure.js'
 import { openHostedRecord } from './src/host/hosted-record.js'
 import { childTargetUrl, createHostedToken, usableTokens } from './src/host/hosted.js'
 import { createChildLocator } from './src/host/locator.js'
@@ -173,6 +176,9 @@ export async function apply(ctx, config) {
   let childModelClient
   let unsubscribeChildModel = () => {}
   let unsubscribeChildModelClose = () => {}
+  /** The child's port and Exposed URL reports and restart requests (exposure.js), for every wire. */
+  let exposureReceiver
+  let unsubscribeExposure = () => {}
   /** Listeners of the locator's onChange (K3: status, origin or target status changed). */
   const changeListeners = new Set()
   const changed = () => { for (const listener of [...changeListeners]) { try { listener() } catch { /* one listener never stops the others */ } } }
@@ -323,6 +329,10 @@ export async function apply(ctx, config) {
       childModelClient = next
       unsubscribeChildModelClose = transport.onClose(() => { if (childModelClient === next) childModelClient = undefined })
     })
+    // The child reports its port and Exposed URL (kept for the next launch, index.js) and asks for
+    // a restart (core's Fishball port row) on its own channel of each wire.
+    exposureReceiver = createExposureReceiver({ save: (exposure) => owner.saveExposure(exposure), restart: () => restartFromChild() })
+    unsubscribeExposure = owner.onExposureTransport((transport) => { if (!closed) exposureReceiver.attach(transport) })
   } catch (error) { failStart(error, PLUGIN.code.failed) }
 
   /** The state of an instance with no child: off, or stopped. */
@@ -428,6 +438,28 @@ export async function apply(ctx, config) {
   function requestRestart() {
     return follow(() => (enabled ? restart() : { ...status(), refused: REFUSAL.disabled }))
   }
+  /**
+   * Why the page's Restart is refused now, or undefined: while a Fishball plugin change (or the
+   * restart it queued) runs, and while a failed update left the child's plugin files unverified
+   * (design: freeze the restart affordance until reconciled). That change's own restart goes
+   * straight to requestRestart, so it is never refused this way.
+   */
+  function restartRefusal() {
+    if (childPlugins.busy()) return CHILD_PLUGINS.code.busy
+    if (childPlugins.recoveryRequired()) return CHILD_UPDATES.code.recovery
+    return undefined
+  }
+  /**
+   * Restart asked by the child itself (`POST api/dsh-instance-child/restart`): the page's Restart,
+   * answered at once. The restart begins only after the reply is on the wire, because it closes
+   * the wire that carries it.
+   */
+  function restartFromChild() {
+    const refused = restartRefusal()
+    if (refused !== undefined) return { ok: false, code: refused }
+    setImmediate(() => { void requestRestart() })
+    return { ok: true }
+  }
   let stopped = false
   let hostedDrained
   function shutdown() {
@@ -443,6 +475,8 @@ export async function apply(ctx, config) {
       unsubscribeChildModelClose = () => {}
       childModelClient?.close()
       childModelClient = undefined
+      unsubscribeExposure()
+      exposureReceiver?.close()
       // Its steps still running end here (the credential channel just closed, so none waits long);
       // the successor opens the record only after this disposal (below).
       hostedDrained = hostedNow?.close()
@@ -540,10 +574,13 @@ export async function apply(ctx, config) {
       await locator.retry()
       return status()
     },
-    // The page's Restart is refused while a Fishball plugin change (or the restart it queued) runs;
-    // that change's own restart goes straight to requestRestart, so it is never refused this way.
-    restart: () => (childPlugins.busy() ? { ...status(), refused: CHILD_PLUGINS.code.busy }
-      : childPlugins.recoveryRequired() ? { ...status(), refused: CHILD_UPDATES.code.recovery } : requestRestart()),
+    restart: () => {
+      const refused = restartRefusal()
+      return refused === undefined ? requestRestart() : { ...status(), refused }
+    },
+    // The Fishball port row (Decision 1): the last launch's requested port and whether it was busy,
+    // and the port the ready child listens on (its origin).
+    launch: () => ({ ...(owner?.launchPorts() ?? { requestedPort: null, busy: false }), port: originPort(state === CHILD_STATE.ready ? childOrigin() : undefined) }),
     reconnect: () => locator.reconnect(),
     open: async ({ hostname, lang, request }) => {
       try {

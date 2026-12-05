@@ -137,7 +137,37 @@ Fishball tab is `client.fishball.js`, below):
   when the connector UI provides it; otherwise it opens the child in a new tab. Use `127.0.0.1`,
   `localhost` or the configured HTTPS URL below;
 - `enabled` (saving it off stops the child at once, on starts it; private data is kept);
-- **Model for Fishball**: model sync.
+- **Model for Fishball**: model sync;
+- **Fishball port**, read-only (below): "Automatic", "Listening on <port>", or the warning
+  "<port> in use · on <actual port>". `GET /api/dsh-instance/status` carries it as
+  `launch: {requestedPort, port, busy}`.
+
+## Fishball port and Exposed URL
+
+Fishball's own port may be published and bound (settings redesign, Decision 2). Fishball's
+settings hold **Fishball port** (`exposure.port`, 1024–65535, empty = automatic) and **Exposed URL**
+(`exposure.url`). The child-side row reads both through DSH's settings and reports them to this
+DSH over the authenticated lifecycle wire (channel `child-exposure`); this DSH keeps them in
+`<home>/fishball/runtime/exposure.json` and uses them at the next Fishball start:
+
+- with a port, it checks that `127.0.0.1:<port>` is free and starts Fishball on it; if the port is
+  busy, Fishball starts on an automatic port and the instance page and Fishball show the warning
+  with the port it used (Decision 1, an assumption the owner may revise);
+- a non-loopback host of the Exposed URL is passed to the child as `--trusted-host`.
+
+The hosted Fishball gets exactly these permissions beyond before (the minimal set):
+
+1. it binds a fixed loopback port;
+2. it accepts the Exposed URL's host on DSH's /api trust fence.
+
+Unchanged: the child binds `127.0.0.1` only (the tunnel connects to it); DSH's token sign-in is
+required on every page (no unauthenticated page is added); debugger flags are still dropped (the
+inspector stays off); it has no TLS of its own; plugin operations still run from the main DSH.
+
+In the child, two authenticated routes (page-relative, on DSH's Connection fetch registry) serve
+Fishball's settings: `GET api/dsh-instance-child/launch` → `{version: 1, requestedPort, port, busy}`,
+and `POST api/dsh-instance-child/restart` → `{ok: true}` or `{ok: false, code}`, which asks this DSH
+to restart Fishball as the instance page's **Restart** does (same refusals).
 
 ## Remote embedding (opt-in)
 
@@ -153,7 +183,7 @@ Set `remoteEmbedUrl` on the host's `dsh-instance` row using an instance patch (p
 Preserve other values in the row if editing an existing override, then restart the main DSH. Without the field (or with an empty string), only the original local access is available.
 
 - For sidebar access, install a connector built with the [companion change](../../patches/dsh-connector-remote-embed.patch). Older connectors refuse non-loopback sidebar admission; the instance settings page's **Open Fishball** does not depend on that change.
-- Continue to configure the main DSH's `--trusted-host` and TLS as usual. If an outer reverse proxy terminates TLS, it must preserve `Host`, strip only the main DSH prefix (`/ui` in the example), and forward WebSocket upgrades at `/ui/fishball/api/remote.mux` to the **main** DSH. Do not publish the child's port. Use the native Node Web host with mount-aware frontend assets and the Connection owner APIs (0.2.2-rc.3 Web SDK contract).
+- Continue to configure the main DSH's `--trusted-host` and TLS as usual. If an outer reverse proxy terminates TLS, it must preserve `Host`, strip only the main DSH prefix (`/ui` in the example), and forward WebSocket upgrades at `/ui/fishball/api/remote.mux` to the **main** DSH. This relay never needs the child's port; publishing Fishball's own port is the separate path above (Fishball port and Exposed URL). Use the native Node Web host with mount-aware frontend assets and the Connection owner APIs (0.2.2-rc.3 Web SDK contract).
 - HTTP requests and WebSocket handshakes require the existing main DSH browser-owner session. The relay exchanges a one-use ticket with the ready child, and keeps the resulting child credential server-side. Connector tokens are not used for webpage authentication.
 - **Trust boundary:** the proxied page and its frontend plugins share the main DSH's browser origin. A path prefix is not a JavaScript or browser-storage sandbox; enable this only for Fishball plugins you also trust with the main DSH web session. Child login endpoints, the experimental inspector and requests to register a child Service Worker are not relayed.
 
