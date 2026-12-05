@@ -3,6 +3,7 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { ROW_STATE, rowsNotIn } from './support/rows.mjs'
+import { markupElements } from './asks/cases.mjs'
 import { assertEmptyStrip } from './system/strip.mjs'
 
 test('row state: a guard or picker the probe does not find is neither off nor back on', () => {
@@ -18,4 +19,7 @@ test('strip: an off frame, or one listing a target, is not the standalone empty 
   for (const wrong of [{ on: false }, { targets: [{ targetId: 't' }] }, { empty: '' }, { empty: null }]) {
     assert.throws(() => assertEmptyStrip({ ...frame, ...wrong }), JSON.stringify(wrong))
   }
+})
+test('markup: an element the markup creates counts even where the dock draws its own tags', () => {
+  assert.deepEqual(markupElements(['div', 'b', 'i', 'fbtest-markup-h', 'button']), ['fbtest-markup-h'])
 })

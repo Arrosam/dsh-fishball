@@ -93,6 +93,8 @@ const has = (buttons, label) => buttons.some((b) => label.test(b))
 const answerable = (buttons) => has(buttons, ASK.label.confirm) && has(buttons, ASK.label.skip)
 const noPermission = (buttons) => !has(buttons, ASK.label.allow) && !has(buttons, ASK.label.reject)
 const titleOf = (text) => ASK.ownSession + ASK.titleSeparator + text
+/** The elements the card markup would create: every tag named by the markup's inert tag names. */
+export const markupElements = (tags) => tags.filter((tag) => ASK.markupTags.includes(tag))
 
 export function registerAskCardCases() {
   caseTest('ASK-UI-01', 'own question', 'an own question card with a header shows "Fishball · <header>", the question, its options, and Confirm and Skip (no Allow or Reject)', async (t) => {
@@ -118,11 +120,7 @@ export function registerAskCardCases() {
     await p.show([questionCard({ question: F.markupQuestion, header: F.markupHeader, options: [F.markupOption] })])
     const strings = p.strings().join('\n')
     for (const value of [F.markupQuestion, F.markupHeader, F.markupOption]) assert.ok(strings.includes(value), value + ' in ' + strings)
-    // The dock draws its own <b>/<i> (an option's label, the title); only the markup's elements must be absent.
-    const before = await cardPage(t)
-    await before.show([questionCard()])
-    const own = new Set(before.tags())
-    assert.deepEqual(p.tags().filter((tag) => ASK.markupTags.includes(tag) && !own.has(tag)), [])
+    assert.deepEqual(markupElements(p.tags()), [])
   })
   for (const status of F.removed.argumentsStatus) {
     caseTest('ASK-UI-01', 'removed permission card ' + status, `a card in the removed permission shape (arguments ${status}) draws no row and no Allow or Reject, alone or beside an own question card`, async (t) => {
