@@ -20,10 +20,9 @@ import { caseTest } from 'fishball-test-helpers/cases'
 import { STAND_IN } from 'fishball-test-helpers/dsh-primitives'
 import { findAll, textOf } from 'fishball-test-helpers/react-shim'
 import { CORE, DSH } from './constants.mjs'
-import { corePage, settle } from './page.mjs'
+import { corePage, settle, show } from './page.mjs'
 import { worldFor } from '../status/world.mjs'
 
-const show = (v) => JSON.stringify(v)
 const BRAND = Object.freeze({
   hook: 'data-fishball-brand-style',
   field: 'brandStyle',

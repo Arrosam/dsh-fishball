@@ -12,15 +12,15 @@
  * - State transition CONNECT-ST-01…: the races of F5 (read vs newer read, read vs press, settle
  *   after unmount) and the review's "only the latest press opens its page / publishes its notice";
  * - Decision table CONNECT-DT-01: press refusal × first status after the press × later status →
- *   the alert shown or gone (F6), en and zh.
+ *   the alert shown or gone (F6), every rule in en; zh repeats the rule whose oracle reads the alert's
+ *   own text ("another code of the same state"), the others read only whether an alert is shown.
  */
 import assert from 'node:assert/strict'
 import { caseTest } from 'fishball-test-helpers/cases'
 import { textOf } from 'fishball-test-helpers/react-shim'
-import { CONNECT, DSH, FIXTURE, MULTI_SET as M, OPEN, OUTCOME, ROUTE } from './constants.mjs'
+import { CONNECT, DSH, FIXTURE, MULTI_SET as M, OPEN, OUTCOME, ROUTE, STORED } from './constants.mjs'
 import { coreWorld, loadCorePage, settle } from './page.mjs'
 
-const STORED = Object.freeze({ connect: { clientMetadataUrl: FIXTURE.storedMetadataUrl }, identity: { id: FIXTURE.coreId, name: FIXTURE.storedName } })
 /**
  * The list answer whose card A carries Connect status (state, code). Its public state follows the
  * SEAM_TARGETS.state rule for a link not connected unless authorized (a fixture choice): authorized
@@ -140,8 +140,9 @@ export function registerConnectRaceCases() {
     ['web-callback-insecure, status needs-authorization', { outcome: OUTCOME.configuration, code: C.webCallbackInsecure }, status(S.needsAuthorization), [[status(S.needsAuthorization), true], [status(S.needsAuthorization), true], [status(S.authorized), false]], S.authorized],
     ['unavailable press, status unchanged then changed', null, status(S.needsAuthorization), [[status(S.needsAuthorization), true], [status(S.failed), false]], S.failed],
   ]
+  const [en, zh] = DSH.locales
   for (const lang of DSH.locales) {
-    for (const [rule, press, first, later, finalState, codeChange] of rules) {
+    for (const [rule, press, first, later, finalState, codeChange] of rules.filter((r) => lang === en || (lang === zh && r[5]))) {
       t('CONNECT-DT-01', `${rule} ${lang}`, `(${lang}) press refused → first status after it → ${later.map(([s, a]) => `${s.state}${s.code ? '/' + s.code : ''}: alert ${a ? 'shown' : 'gone'}`).join(' → ')}`, async (c) => {
         const p = await pageWith(c, lang)
         await p.script.get(0, first)

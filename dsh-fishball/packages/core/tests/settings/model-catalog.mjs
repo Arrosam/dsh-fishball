@@ -13,20 +13,18 @@
  * own `remote` tracker and `remote.session` is its own plugin fiber's service, as DSH's gateway
  * mounts it, so a page that did not inject it cannot read it (EFIX3-SET-RULE-01 proves the harness
  * enforces that). Expected values are the requirement's (constants.mjs MODEL_SELECT, CATALOG).
+ *
+ * The model and effort pickers (SET-MODEL-PICKER-*, formerly model-picker.mjs) run over the same catalog:
+ * a stored selection is shown in both pickers (ST-01); the effort resolution on a model switch (keep a
+ * supported effort, else a supported default, else the first; DT-01) and the stale-effort clearing through a
+ * model without efforts (ST-02: one effort, `efforts: []`, no reasoning) are steps of EFIX3-SET-UC-01.
  */
 import assert from 'node:assert/strict'
-import { execFileSync } from 'node:child_process'
-import fs from 'node:fs'
-import os from 'node:os'
-import path from 'node:path'
 import { caseTest } from 'fishball-test-helpers/cases'
-import { WORKSPACE_ROOT } from 'fishball-test-helpers/packages'
 import { textOf } from 'fishball-test-helpers/react-shim'
 import { until } from 'fishball-test-helpers/wait'
-import { CATALOG, CATALOG_ANSWER, CORE, DSH, HARNESS, MARK, MODEL_SELECT, SUBJECT } from './constants.mjs'
-import { corePage, settle } from './page.mjs'
-
-const show = (v) => JSON.stringify(v)
+import { CATALOG, CATALOG_ANSWER, CORE, DSH, HARNESS, MARK, MODEL_SELECT } from './constants.mjs'
+import { corePage, settle, show } from './page.mjs'
 
 /** DSH's `remote.session` face: `modelCatalog()` answers as `how` says; every call counted. */
 function sessionFace(catalog, how = CATALOG_ANSWER.ok) {
@@ -43,12 +41,9 @@ function sessionFace(catalog, how = CATALOG_ANSWER.ok) {
   return face
 }
 
-/**
- * Core's settings page open (view `page`) with the session face given (`null`: no `remote.session`).
- * `chunk` loads another copy of client.settings.js (the base-commit check).
- */
-async function catalogPage(t, { lang = DSH.locales[0], session, chunk } = {}) {
-  const page = await corePage(t, { lang, core: {}, remoteSession: session, chunkFiles: chunk ? { [SUBJECT.chunkName]: chunk } : {} })
+/** Core's settings page open (view `page`) with the session face given (`null`: no `remote.session`) and core's stored value. */
+async function catalogPage(t, { lang = DSH.locales[0], session, core = {} } = {}) {
+  const page = await corePage(t, { lang, core, remoteSession: session })
   // The catalog read is asynchronous: wait for it to have been asked and answered.
   if (session) await until(() => session.calls > 0, HARNESS.waitMs, HARNESS.pollMs)
   await settle()
@@ -64,8 +59,6 @@ function expectedChoices(catalog) {
     ? m.reasoning.efforts.map((e) => ({ label: `${m.name} / ${e.name}`, model: m.name, effort: e.name }))
     : [{ label: m.name, model: m.name }])))
 }
-/** The historical combined-choice oracle, kept for the boundary and base-commit checks. */
-
 const PICKER = {
   field: 'model',
   en: { model: "Fishball's model", effort: 'Reasoning effort', dshDefault: "This DSH's default model" },
@@ -83,9 +76,12 @@ const thinkingModel = (id, name, efforts, defaultEffort) => ({ id, name, reasoni
 const overlap = thinkingModel('m-overlap', 'Fbtest Overlap Model', [quick, deep], quick)
 const fallback = thinkingModel('m-fallback', 'Fbtest Default Effort Model', [fast, peak], peak)
 const invalidDefault = thinkingModel('m-invalid', 'Fbtest Unsupported Default Model', [quick, deep], peak)
+/** SET-MODEL-PICKER-ST-02: one supported effort, and an empty effort list. */
+const solo = { id: 'm-solo-effort', name: 'Fbtest Solo Effort Model', reasoning: { efforts: [deep] } }
+const noEfforts = { id: 'm-no-efforts', name: 'Fbtest Empty Efforts Model', reasoning: { efforts: [] } }
 const pickerCatalog = { groups: [
-  { ...plainProvider, models: [...plainProvider.models, overlap] },
-  { ...reasoningProvider, models: [...reasoningProvider.models, fallback, invalidDefault] },
+  { ...plainProvider, models: [...plainProvider.models, overlap, noEfforts] },
+  { ...reasoningProvider, models: [...reasoningProvider.models, fallback, invalidDefault, solo] },
 ] }
 
 function dropdowns(page, caption) {
@@ -137,28 +133,10 @@ function assertPageRendered(page) {
   assert.deepEqual(page.world.errors, [], 'module errors')
 }
 
-/**
- * client.settings.js at the base commit, read from the historical Git tree into a scratch folder
- * removed after the test.
- */
-function baseChunk(t) {
-  const root = fs.realpathSync(os.tmpdir())
-  const dir = fs.mkdtempSync(path.join(root, MODEL_SELECT.tempPrefix))
-  t.after(() => {
-    if (path.dirname(dir) !== root || !path.basename(dir).startsWith(MODEL_SELECT.tempPrefix)) throw new Error('unexpected temp dir ' + dir)
-    fs.rmSync(dir, { recursive: true, force: true })
-  })
-  const file = path.join(dir, SUBJECT.chunkName)
-  fs.writeFileSync(file, execFileSync('git', ['show', `${MODEL_SELECT.baseRef}:${MODEL_SELECT.baseChunk}`], { cwd: WORKSPACE_ROOT, encoding: 'utf8' }))
-  return file
-}
-
 export function registerModelCatalogCases() {
-  // ---------------------------------------------------------------- the harness enforces Cordis's rule (precondition)
-
   // ---------------------------------------------------------------- EFIX3-SET-UC-01: the catalog is listed (main flow), en and zh
   for (const lang of DSH.locales) {
-    caseTest('EFIX3-SET-UC-01', `main ${lang}`, `remote.session provided (own fiber, Cordis's rule): one option per model, a separate supported-effort dropdown, and unchanged model writes; no "${MODEL_SELECT.failed[lang]}"`, async (t) => {
+    caseTest('EFIX3-SET-UC-01 SET-MODEL-PICKER-DT-01 SET-MODEL-PICKER-ST-02', `main ${lang}`, `remote.session provided (own fiber, Cordis's rule): one option per model, a separate supported-effort dropdown, and unchanged model writes; no "${MODEL_SELECT.failed[lang]}"`, async (t) => {
       const session = sessionFace(pickerCatalog)
       const page = await catalogPage(t, { lang, session })
       assertPageRendered(page)
@@ -187,6 +165,9 @@ export function registerModelCatalogCases() {
         [labels.model, overlap.name, plainProvider, overlap, deep], // Keep deep even though quick is the default.
         [labels.model, fallback.name, reasoningProvider, fallback, peak], // Deep is unsupported; use peak, not first-listed fast.
         [labels.model, invalidDefault.name, reasoningProvider, invalidDefault, quick], // Both current and advertised default are unsupported.
+        [labels.model, solo.name, reasoningProvider, solo, deep], // One effort: its only choice.
+        [labels.model, noEfforts.name, plainProvider, noEfforts], // efforts: [] → no effort dropdown, no reasoningEffort.
+        [labels.model, thinker.name, reasoningProvider, thinker, quick], // The cleared effort stays cleared: the first, not Solo's deep.
         [labels.model, plain.name, plainProvider, plain], // Hide the effort dropdown and save without reasoningEffort.
         [labels.model, labels.dshDefault],
       ]) {
@@ -200,6 +181,21 @@ export function registerModelCatalogCases() {
       }
     })
   }
+
+  // ---------------------------------------------------------------- SET-MODEL-PICKER-ST-01: a stored selection
+  caseTest('SET-MODEL-PICKER-ST-01', 'stored selection', 'the stored model and effort are shown in their own pickers without a write; choosing another effort writes the model with it', async (t) => {
+    const labels = PICKER.en
+    const stored = { provider: reasoningProvider.id, model: thinker.id, reasoningEffort: deep.id }
+    const page = await catalogPage(t, { session: sessionFace(pickerCatalog), core: { [PICKER.field]: stored } })
+    const modelSelect = dropdown(page, labels.model)
+    selectedOption(modelSelect, namedOption(options(page, modelSelect.children), thinker.name))
+    assertEffort(page, labels.effort, thinker, deep)
+    assert.deepEqual(page.world.mutations, [], 'rendering the stored values must not save')
+    const effortSelect = dropdown(page, labels.effort)
+    await choose(effortSelect, namedOption(options(page, effortSelect.children), quick.name))
+    assertEffort(page, labels.effort, thinker, quick)
+    assert.deepEqual(page.world.mutations.map(({ ns, ops }) => ({ ns, ops })), [modelWrite(reasoningProvider, thinker, quick)])
+  })
 
   // ---------------------------------------------------------------- EFIX3-SET-BVA-01: catalog size 0 / 1
   caseTest('EFIX3-SET-BVA-01', '0 groups', `an empty catalog (groups: []) → "${MODEL_SELECT.none.en}"; no "could not be read"`, async (t) => {
@@ -225,6 +221,4 @@ export function registerModelCatalogCases() {
       })
     }
   }
-
-  // ---------------------------------------------------------------- EFIX3-SET-MUT-01: the base commit fails the historical catalog oracle
 }

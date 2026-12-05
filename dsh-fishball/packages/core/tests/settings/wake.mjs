@@ -21,13 +21,12 @@ import assert from 'node:assert/strict'
 import { importBound } from 'fishball-test-helpers/bind'
 import { caseTest } from 'fishball-test-helpers/cases'
 import { CORE, SUBJECT, WAKE_REQUIRED as R } from './constants.mjs'
-import { corePage, settle } from './page.mjs'
+import { corePage, settle, show, change } from './page.mjs'
 
 const MARK = Object.freeze({ setting: 'data-fishball-wake-setting', klass: 'data-fishball-wake-class', alert: 'alert' })
 const FIELD = Object.freeze({ window: 'quietWindowSeconds', maxBatch: 'maxBatch' })
 const TYPES = Object.freeze([...R.wake, R.drift, ...R.silent])
 const CLASS = R.class
-const show = (v) => JSON.stringify(v)
 
 /** Core's client alone: the wake controls are core's page. */
 const pageOf = (t, core = {}) => corePage(t, { core })
@@ -44,7 +43,6 @@ const selectOf = (page, type) => {
   assert.equal(nodes[0].tag, 'select', type + ' is not a select')
   return nodes[0]
 }
-const change = async (node, value) => { node.props.onChange?.({ target: { value }, currentTarget: { value } }); await settle() }
 const stored = (page) => page.coreValue()?.wake
 const alerts = (page) => page.alerts()
 
